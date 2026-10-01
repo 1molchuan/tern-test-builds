@@ -8,6 +8,10 @@
 //! `TermHost::grid_text` ([`insert`]); `edit.*` keybinds run [`run`]. A
 //! change to the text or caret goes to the program as one `edit` event,
 //! written to the pty at once so it stays in order with the keys around it.
+//! Only a program that applies that event (its `hello` lists `edit`) gets a
+//! native selection; another keeps every key.
+//!
+//! On Apple keyboards:
 //!
 //! | Keys | |
 //! | --- | --- |
@@ -19,11 +23,26 @@
 //! | ⌘C, ⌘X or ⌃X | copy, cut the selection |
 //! | ←/→/↑/↓ … , ⌫, ⌦, typing, pasting | collapse, delete or replace the selection |
 //!
+//! On PC keyboards (Windows, Linux), as their text fields have it:
+//!
+//! | Keys | |
+//! | --- | --- |
+//! | Shift+←/→, Ctrl+Shift+←/→ (word), Shift+Home/End (line), Ctrl+Shift+Home/End (text) | extend the selection |
+//! | Shift+↑/↓ (visual line) | extend the selection |
+//! | ↑/↓ | as on Apple keyboards |
+//! | Home/End, Ctrl+Home/End | the drawn line's or the text's start or end |
+//! | Ctrl+A | select all |
+//! | Ctrl+C, Ctrl+X | copy, cut the selection |
+//! | ←/→/↑/↓ …, Backspace, Delete (Ctrl: word), typing, pasting | collapse, delete or replace the selection |
+//!
+//! Alt and the Windows/Super key chords stay the program's and the app's.
+//!
 //! Without a selection only the selecting keys and the drawn-line moves are
-//! Tern's; the rest stay the program's (⌃←/→ its word moves, ⌃X), and so
-//! does every key while it edits in Vim mode or when the composer is empty.
-//! ⌃A stays the program's line start; `"ctrl+a": "edit.select_all"` in
-//! `keybinds` makes it select all.
+//! Tern's; the rest stay the program's (its word and text moves, ⌃X, and on
+//! PCs Ctrl+C and Ctrl+Backspace), and so does every key while it edits in
+//! Vim mode or when the composer is empty. On Apple keyboards ⌃A stays the
+//! program's line start; `"ctrl+a": "edit.select_all"` in `keybinds` makes it
+//! select all.
 
 use stencil_surface::EditOp;
 use stencil_termview::Keyboard;
@@ -32,18 +51,58 @@ use stencil_ui::{EditCommand, Key, Modifiers};
 use super::Tern;
 
 /// The text-field command `key` with `m` is on `keyboard`, for the keys the
-/// composer may take: macOS bindings, never with ⌥⌘ (pane focus and moves)
-/// or ⌃, the program's control keys, but for the selecting ⇧⌃←/→ beside the
-/// program's ⌃←/→ word moves and cut on ⌃X on Apple keyboards (`ctrl` is
-/// the Windows or Super key on PCs).
+/// composer may take ([`apple_command`], [`pc_command`]).
 const fn command(keyboard: Keyboard, key: &Key, m: Modifiers) -> Option<EditCommand> {
+	if keyboard.is_pc() {
+		pc_command(key, m)
+	} else {
+		apple_command(key, m)
+	}
+}
+
+/// [`command`] on PC keyboards, whose hosts report Ctrl as `meta` and the
+/// Windows or Super key as `ctrl`: Windows' and GTK's text-field bindings,
+/// Ctrl moving and deleting by word, never with Alt (the program's word
+/// moves, Tern's split resizing) or the Windows/Super key (the app's).
+const fn pc_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
+	use EditCommand as E;
+	let (extend, word) = (m.shift, m.meta);
+	if m.ctrl || m.alt {
+		return None;
+	}
+	Some(match key {
+		Key::Left if word => E::MoveWordLeft { extend },
+		Key::Left => E::MoveLeft { extend },
+		Key::Right if word => E::MoveWordRight { extend },
+		Key::Right => E::MoveRight { extend },
+		Key::Up if !word => E::MoveUp { extend },
+		Key::Down if !word => E::MoveDown { extend },
+		Key::Home if word => E::MoveDocStart { extend },
+		Key::Home => E::MoveLineStart { extend },
+		Key::End if word => E::MoveDocEnd { extend },
+		Key::End => E::MoveLineEnd { extend },
+		Key::Backspace if word => E::DeleteWordBackward,
+		Key::Backspace => E::DeleteBackward,
+		Key::Delete if word => E::DeleteWordForward,
+		Key::Delete => E::DeleteForward,
+		Key::Char('a' | 'A') if word && !m.shift => E::SelectAll,
+		Key::Char('c' | 'C') if word && !m.shift => E::Copy,
+		Key::Char('x' | 'X') if word && !m.shift => E::Cut,
+		_ => return None,
+	})
+}
+
+/// [`command`] on Apple keyboards: macOS bindings, never with ⌥⌘ (pane
+/// focus and moves) or ⌃, the program's control keys, but for the
+/// selecting ⇧⌃←/→ beside the program's ⌃←/→ word moves and cut on ⌃X.
+const fn apple_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 	use EditCommand as E;
 	let extend = m.shift;
 	if m.meta && m.alt {
 		return None;
 	}
 	if m.ctrl {
-		if keyboard.is_pc() || m.meta || m.alt {
+		if m.meta || m.alt {
 			return None;
 		}
 		return match key {
@@ -193,6 +252,28 @@ mod tests {
 		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
 			assert_eq!(on(keyboard, Key::Left, ctrl_shift), None);
 			assert_eq!(on(keyboard, Key::Char('x'), ctrl), None);
+		}
+	}
+
+	#[test]
+	fn pc_ctrl_selects_all_and_moves_and_deletes_by_word() {
+		use EditCommand as E;
+		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
+			// The physical keys held, reported as the host reports them.
+			let on = |key: Key, ctrl: bool, shift: bool, alt: bool| {
+				let held = Modifiers { shift, ctrl, alt, ..Modifiers::default() };
+				command(keyboard, &key, keyboard.physical(held))
+			};
+			assert_eq!(on(Key::Char('a'), true, false, false), Some(E::SelectAll));
+			assert_eq!(on(Key::Left, true, true, false), Some(E::MoveWordLeft { extend: true }));
+			assert_eq!(on(Key::Backspace, true, false, false), Some(E::DeleteWordBackward));
+			assert_eq!(on(Key::Delete, true, false, false), Some(E::DeleteWordForward));
+			assert_eq!(on(Key::End, true, true, false), Some(E::MoveDocEnd { extend: true }));
+			// Alt+Shift+arrows resize the split; Alt+←/→ are the program's
+			// word moves.
+			assert_eq!(on(Key::Left, false, true, true), None);
+			assert_eq!(on(Key::Up, false, true, true), None);
+			assert_eq!(on(Key::Right, false, false, true), None);
 		}
 	}
 }
