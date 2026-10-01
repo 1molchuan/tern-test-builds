@@ -4,9 +4,8 @@
 
 /* tool cards: the role icon carries the tool; outputs sit on a faint well */
 .sf-card[data-role^="omp.tool"]>.sf-card-head .sf-head{color:var(--t1)}
-/* inline tools (bash, eval, proc: frameless in omp's ANSI render) stay
-   frameless: output sits under a hairline rule, no inset box */
-[data-role="omp.tool.bash.output"],[data-role="omp.tool.eval.cell"],[data-role="omp.tool.proc.log"]{padding-left:10px;box-shadow:inset 1px 0 0 var(--l2)}
+/* inline shell/process output sits under a hairline rule, no inset box */
+[data-role="omp.tool.bash.output"],[data-role="omp.tool.proc.log"]{padding-left:10px;box-shadow:inset 1px 0 0 var(--l2)}
 [data-role="omp.tool.bash.command"]{color:var(--t1)}
 .sf-code[data-role="omp.tool.bash.command"]{background:none;box-shadow:none}
 .sf-code[data-role="omp.tool.bash.command"] .sf-code-body{padding:0}

@@ -472,7 +472,11 @@ impl Views {
 	/// [`Views::live`], to edit through.
 	pub fn live_mut(&mut self, term: &Terminal) -> Option<&mut View> {
 		let live = term.screen().surfaces().live_id()?;
-		self.mounted.iter_mut().find(|m| m.key == live).map(|m| &mut m.view)
+		self
+			.mounted
+			.iter_mut()
+			.find(|m| m.key == live)
+			.map(|m| &mut m.view)
 	}
 
 	/// Whether any surface is mounted.

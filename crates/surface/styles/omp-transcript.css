@@ -139,9 +139,13 @@
 .sf-card[data-role="omp.welcome"]{max-width:880px;overflow:hidden;background:linear-gradient(180deg,rgba(var(--accent-rgb),.06),transparent 70%),var(--sf-card-bg);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.2),0 12px 40px -24px rgba(var(--accent-rgb),.5)}
 [data-theme=light] .sf-card[data-role="omp.welcome"]{background:rgba(var(--accent-rgb),.04);box-shadow:inset 0 0 0 1px var(--l2)}
 .sf-card[data-role="omp.welcome"]>.sf-card-body{gap:0;padding:0}
+/* The grid wraps below 560px: the brand then takes the whole first row and the info the next.
+   The divider follows the wrap with no query: the brand draws it to its right, the info above
+   itself, and whichever lands on the card's edge is clipped by the card. The info's grow wins
+   every spare pixel side by side; the brand's only fills a row of its own. */
 [data-role="omp.welcome.grid"]{align-items:stretch}
-/* brand: display greeting, omp's gradient mark (traced, filled, hue sweep settling once), model chip */
-[data-role="omp.welcome.brand"]{flex:0 1 300px;min-width:200px;justify-content:center;gap:4px;padding:14px 24px 16px}
+/* brand: display greeting, omp's gradient mark (traced, filled, hue sweep settling once) */
+[data-role="omp.welcome.brand"]{flex:1 1 300px;min-width:200px;justify-content:center;gap:4px;padding:14px 24px 16px;box-shadow:1px 0 0 var(--l2)}
 [data-role="omp.welcome.greeting"]{font:600 17px/1.3 var(--sans);letter-spacing:-.012em;color:var(--t1)}
 [data-role="omp.welcome.logo"]{margin:14px 0 16px;animation:omp-welcome-rise .7s var(--out) both}
 [data-role="omp.welcome.logo"] .trace{stroke-dasharray:1 1;animation:omp-welcome-trace 1.5s var(--out) both}
@@ -161,18 +165,19 @@
 @keyframes omp-welcome-s0d{0%{stop-color:#5ad8e6}50%{stop-color:#9b4dff}100%{stop-color:#ed4abf}}
 @keyframes omp-welcome-s1d{0%{stop-color:#ed4abf}50%{stop-color:#5ad8e6}100%{stop-color:#9b4dff}}
 @keyframes omp-welcome-s2d{0%{stop-color:#9b4dff}50%{stop-color:#ed4abf}100%{stop-color:#5ad8e6}}
-[data-role="omp.welcome.model"]{padding:2px 9px;border-radius:999px;font:500 11.5px/1.5 var(--sans);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.2)}
-[data-role="omp.welcome.provider"]{font:11px/1.4 var(--sans);color:var(--t3)}
-[data-role="omp.welcome.recent"]>[data-role="omp.welcome.session"]{flex:1;color:var(--t1)}
-[data-role="omp.welcome.age"]{flex:none;font-variant-numeric:tabular-nums;color:var(--t3)}
-
-
-/* info: sentence-case sections beside a hairline; version top-right */
-[data-role="omp.welcome.info"]{position:relative;flex:2 1 260px;gap:14px;padding:16px 20px 16px 22px;box-shadow:inset 1px 0 0 var(--l2)}
+/* info: sentence-case sections past the divider; version top-right */
+[data-role="omp.welcome.info"]{position:relative;flex:1000 1 260px;gap:14px;padding:16px 20px 16px 22px;box-shadow:0 -1px 0 var(--l2)}
 [data-role="omp.welcome.version"]{position:absolute;top:12px;right:16px;font:11px var(--mono);color:var(--t4)}
 [data-role="omp.welcome.heading"]{font:550 12px/1.5 var(--sans);color:var(--sf-p-mdHeading,var(--accent-ink))}
 [data-role="omp.welcome.heading"] *{color:inherit}
-[data-role="omp.welcome.tips"] .sf-row{gap:8px}
+/* tips: four across when the column fits four --wt-tip cells, else two by two, else one per line —
+   never three and one. Each cell's width steps between 25%, 50% and 100% on the column's width
+   (a clamp that flips at 4 and 2 cells: `(n * cell - 100%) * 999` is hugely negative or positive),
+   capped at 1.5 cells so a wide column keeps them close: three capped cells still overflow four. */
+[data-role="omp.welcome.tips"]{--wt-tip:156px;flex-direction:row;flex-wrap:wrap;column-gap:0}
+[data-role="omp.welcome.tips"]>[data-role="omp.welcome.heading"]{flex:1 1 100%}
+[data-role="omp.welcome.tips"]>.sf-row{flex:none;min-width:0;gap:8px;
+  width:min(1.5 * var(--wt-tip),clamp(25%,(4 * var(--wt-tip) - 100%) * 999,clamp(50%,(2 * var(--wt-tip) - 100%) * 999,100%)))}
 [data-role="omp.welcome.recent"]{margin:0 -6px;padding:2px 6px;border-radius:6px;cursor:pointer;transition:background .12s}
 [data-role="omp.welcome.recent"]:hover{background:var(--l1)}
 [data-role="omp.welcome.recent"]>[data-role="omp.welcome.session"]{flex:1;color:var(--t1)}

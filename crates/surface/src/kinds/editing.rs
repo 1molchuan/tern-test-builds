@@ -4,7 +4,10 @@
 //!
 //! The program keeps the text and its caret; keys still reach it as pty
 //! input. The terminal adds what a terminal program cannot see: a selection
-//! made with ⇧ and the arrows (or the mouse), select all, copy and cut.
+//! made with ⇧ and the arrows (or the mouse), select all, copy and cut, and
+//! the moves that depend on where the text wraps (↑/↓ between drawn lines,
+//! ⌘←/⌘→ to a drawn line's ends): the program wraps its draft at its own
+//! cell width, not where the terminal draws it.
 //! [`plan`] decides what an editing operation does to it. Moving the
 //! selection is local (the view redraws); a change to the text or caret goes
 //! back to the program as one `edit` event ([`Plan::Replace`],
@@ -101,6 +104,12 @@ impl Motion {
 		matches!(self, Self::Up | Self::Down)
 	}
 
+	/// Whether the motion depends on where the text wraps (the view
+	/// resolves it from layout, the program cannot).
+	pub const fn is_drawn(self) -> bool {
+		matches!(self, Self::Up | Self::Down | Self::LineStart | Self::LineEnd)
+	}
+
 	/// Whether the motion heads towards the text's start.
 	const fn backward(self) -> bool {
 		matches!(self, Self::Left | Self::WordLeft | Self::LineStart | Self::Up | Self::DocStart)
@@ -133,20 +142,24 @@ pub enum Plan {
 
 /// What `op` does to an editor showing `text` with the program's caret at
 /// `cursor` and the terminal's selection `sel`; `None`: nothing here, the
-/// key goes on to the program. `vertical(at, down)` resolves a line up or
-/// down from `at` through layout.
+/// key goes on to the program. `drawn(at, m)` resolves a motion that
+/// depends on wrapping ([`Motion::is_drawn`]) from `at` through layout:
+/// `None` for ↑/↓ past the first or last drawn line.
 ///
 /// With no selection, only the operations that start one apply (extending
-/// moves, select all); everything else is the program's own editing. With
-/// one, moves collapse it, and deletes, typing, cut and copy act on it. An
-/// empty text has nothing to select: every key stays the program's (omp's
-/// ⇧↑ recalls a queued message there).
+/// moves, select all), and the drawn-line moves (↑/↓ while there is a line
+/// to reach, a line's start and end); everything else is the program's own
+/// editing, and so is ↑ on the first line and ↓ on the last (omp's
+/// history). With one, moves collapse it, and
+/// deletes, typing, cut and copy act on it. An empty text has nothing to
+/// select: every key stays the program's (omp's ⇧↑ recalls a queued message
+/// there).
 pub fn plan(
 	text: &str,
 	cursor: usize,
 	sel: Option<Sel>,
 	op: Op<'_>,
-	mut vertical: impl FnMut(usize, bool) -> usize,
+	mut drawn: impl FnMut(usize, Motion) -> Option<usize>,
 ) -> Option<Plan> {
 	let len = len16(text);
 	if len == 0 {
@@ -154,8 +167,9 @@ pub fn plan(
 	}
 	let sel = sel.filter(|s| !s.is_empty());
 	let mut go = |at: usize, m: Motion| {
-		if m.is_vertical() {
-			vertical(at, m == Motion::Down).min(len)
+		if m.is_drawn() {
+			// Past the first or last line: the text's start or end.
+			drawn(at, m).map_or_else(|| step(text, at, m), |to| to.min(len))
 		} else {
 			step(text, at, m)
 		}
@@ -181,6 +195,9 @@ pub fn plan(
 					_ if m.backward() => go(start, m),
 					_ => go(end, m),
 				}))
+			},
+			(false, None) if m.is_drawn() => {
+				drawn(cursor.min(len), m).map(|to| Plan::Caret(to.min(len)))
 			},
 			(false, None) => None,
 		};
@@ -223,29 +240,39 @@ pub fn step(text: &str, at: usize, m: Motion) -> usize {
 		Motion::LineEnd => line_end(b),
 		Motion::DocStart => 0,
 		Motion::DocEnd => text.len(),
-		Motion::Up | Motion::Down => {
-			let start = line_start(b);
-			let col = text[start..b].chars().count();
-			let (from, to) = if m == Motion::Up {
-				if start == 0 {
-					return 0;
-				}
-				let end = start - 1;
-				(line_start(end), end)
-			} else {
-				let end = line_end(b);
-				if end == text.len() {
-					return len16(text);
-				}
-				(end + 1, line_end(end + 1))
-			};
-			text[from..to]
-				.char_indices()
-				.nth(col)
-				.map_or(to, |(i, _)| from + i)
-		},
+		Motion::Up => return line(text, at, false).unwrap_or(0),
+		Motion::Down => return line(text, at, true).unwrap_or_else(|| len16(text)),
 	};
 	byte_to_utf16(text, to)
+}
+
+/// The logical line up or down from `at` in `text` at the same column
+/// (UTF-16 offsets), `None` from the first or last line: the fallback when
+/// layout cannot tell drawn lines.
+pub fn line(text: &str, at: usize, down: bool) -> Option<usize> {
+	let b = utf16_to_byte(text, at);
+	let line_start = |b: usize| text[..b].rfind('\n').map_or(0, |i| i + 1);
+	let line_end = |b: usize| text[b..].find('\n').map_or(text.len(), |i| b + i);
+	let start = line_start(b);
+	let col = text[start..b].chars().count();
+	let (from, to) = if down {
+		let end = line_end(b);
+		if end == text.len() {
+			return None;
+		}
+		(end + 1, line_end(end + 1))
+	} else {
+		if start == 0 {
+			return None;
+		}
+		let end = start - 1;
+		(line_start(end), end)
+	};
+	let to = text[from..to]
+		.char_indices()
+		.nth(col)
+		.map_or(to, |(i, _)| from + i);
+	Some(byte_to_utf16(text, to))
 }
 
 /// The UTF-16 length of `text`.
@@ -271,8 +298,9 @@ mod tests {
 
 	/// No layout: vertical motions take the logical-line fallback.
 	fn run(text: &str, cursor: usize, sel: Option<Sel>, op: Op<'_>) -> Option<Plan> {
-		plan(text, cursor, sel, op, |at, down| {
-			step(text, at, if down { Motion::Down } else { Motion::Up })
+		plan(text, cursor, sel, op, |at, m| match m {
+			Motion::Up | Motion::Down => line(text, at, m == Motion::Down),
+			_ => Some(step(text, at, m)),
 		})
 	}
 
@@ -295,6 +323,13 @@ mod tests {
 			run(t, 5, None, cmd(EditCommand::SelectAll)),
 			Some(Plan::Select(Sel { anchor: 0, head: 11 }))
 		);
+		// ↑/↓ reach the drawn line past, where there is one; the program
+		// keeps them on the first and last (its history).
+		let t2 = "one two\nthree";
+		assert_eq!(run(t2, 10, None, cmd(EditCommand::MoveUp { extend: false })), Some(Plan::Caret(2)));
+		assert_eq!(run(t2, 2, None, cmd(EditCommand::MoveDown { extend: false })), Some(Plan::Caret(10)));
+		assert_eq!(run(t2, 2, None, cmd(EditCommand::MoveUp { extend: false })), None);
+		assert_eq!(run(t2, 10, None, cmd(EditCommand::MoveDown { extend: false })), None);
 		// The program keeps its own editing.
 		for c in [
 			EditCommand::MoveLeft { extend: false },

@@ -13,13 +13,15 @@
 //! | --- | --- |
 //! | ⇧ ←/→, ⇧⌥ ←/→ (word), ⇧⌘ ←/→ or ⇧Home/End (line) | extend the selection |
 //! | ⇧ ↑/↓ (visual line), ⇧⌘ ↑/↓ (text) | extend the selection |
+//! | ↑/↓ | the drawn line above or below (the program wraps at its own width); on the first or last line, and while a list is open at the caret, the program's |
+//! | ⌘←/⌘→, Home/End | the drawn line's start or end |
 //! | ⌘A | select all |
 //! | ⌘C, ⌘X | copy, cut the selection |
 //! | ←/→/↑/↓ … , ⌫, ⌦, typing, pasting | collapse, delete or replace the selection |
 //!
-//! Without a selection only the selecting keys are Tern's; the rest stay the
-//! program's, and so does every key while it edits in Vim mode or when the
-//! composer is empty.
+//! Without a selection only the selecting keys and the drawn-line moves are
+//! Tern's; the rest stay the program's, and so does every key while it
+//! edits in Vim mode or when the composer is empty.
 
 use stencil_surface::EditOp;
 use stencil_ui::{EditCommand, Key, Modifiers};
@@ -86,7 +88,7 @@ pub fn accepts(app: &Tern, op: EditOp<'_>) -> bool {
 	app.stage
 		.surfaces(id)
 		.and_then(|v| v.live(term))
-		.is_some_and(|v| v.accepts(op))
+		.is_some_and(|v| v.accepts(&app.ui, op))
 }
 
 /// Runs `key` in the focused composer; false when it is not the

@@ -101,6 +101,7 @@ kinds! {
 	Chart = "chart": "Series data: a heatmap, bars or a sparkline.",
 	Meter = "meter": "A value as a bar, ring or block grid (context %, usage).",
 	Block = "block": "A shell command's output: its `native` lens view and its `raw` ANSI bytes.",
+	Effort = "effort": "A thinking-effort glyph: a ring filling with the level, a fireball at `max`.",
 }
 
 impl Kind {

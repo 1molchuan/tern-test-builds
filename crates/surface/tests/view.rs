@@ -580,6 +580,67 @@ fn typing_in_the_dock_leaves_the_transcript_alone() {
 }
 
 #[test]
+fn arrows_move_between_the_lines_the_text_is_drawn_on() {
+	// The program wraps its draft at its own cell width; ↑/↓ must follow
+	// where the text wraps here. At 350px the first line wraps before
+	// "layout" and the second before "jumps".
+	let text = "resizing up|down feels rather _meh_ in the new layout\nspecifically, it goes down a bit, then it jumps (goes back up)\nwhereas resizing left<-> right is super smooth\ncan you fix this";
+	let at = |s: &str| text.find(s).expect("in the text");
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(350.0, 600.0, 1.0);
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": text, "cursor": 0}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync(None);
+	let up = EditOp::Command(EditCommand::MoveUp { extend: false });
+	let down = EditOp::Command(EditCommand::MoveDown { extend: false });
+	// The caret the key asks the program for; `None`: the key is the program's.
+	let press = |pane: &mut Pane, from: usize, op: EditOp<'_>| {
+		pane.frame(json!([["set", "ed", {"cursor": from}]]));
+		pane.sync(None);
+		let taken = pane.view.accepts(&pane.app.ui, op);
+		let edited = pane.view.edit(&mut pane.app.ui, op);
+		assert_eq!(taken, edited.is_some(), "a key taken from the program is applied");
+		edited.and_then(|e| e.event).map(|e| e["cursor"].as_u64().expect("a caret") as usize)
+	};
+	// Past the end of the wrapped-off "layout": its end, not the line above it.
+	assert_eq!(press(&mut pane, at("it goes") + 7, up), Some(at("layout") + 6));
+	// From a line's start, the start of the drawn line above.
+	assert_eq!(press(&mut pane, at("whereas"), up), Some(at("jumps")));
+	assert_eq!(press(&mut pane, at("jumps"), down), Some(at("whereas")));
+	// A caret at a soft wrap is on the line the wrap starts: ↓ from the
+	// text's start reaches it, and ↑/↓ from it leave that line.
+	assert_eq!(press(&mut pane, 0, down), Some(at("new layout")));
+	assert_eq!(press(&mut pane, at("new layout"), down), Some(at("specifically")));
+	assert_eq!(press(&mut pane, at("new layout"), up), Some(0));
+	// …and draws there, not after the trailing space above.
+	let caret_at = |pane: &mut Pane, cursor: usize| {
+		pane.frame(json!([["set", "ed", {"cursor": cursor}]]));
+		pane.sync(None);
+		let el = pane.view.caret(&pane.app.ui).expect("caret drawn");
+		pane.app.ui.rect(el)
+	};
+	let (top, wrapped) = (caret_at(&mut pane, 0), caret_at(&mut pane, at("new layout")));
+	assert!(wrapped.y > top.y && (wrapped.x - top.x).abs() < 1.0, "{wrapped:?} starts the line below {top:?}");
+	// ⌘←/⌘→ reach the drawn line's ends; the end stops before the soft wrap.
+	let start = EditOp::Command(EditCommand::MoveLineStart { extend: false });
+	let end = EditOp::Command(EditCommand::MoveLineEnd { extend: false });
+	assert_eq!(press(&mut pane, at("goes back"), start), Some(at("jumps")));
+	assert_eq!(press(&mut pane, at("it goes"), end), Some(at("jumps") - 1));
+	// The first and last drawn lines leave ↑ and ↓ to the program (its history).
+	assert_eq!(press(&mut pane, 3, up), None);
+	assert_eq!(press(&mut pane, text.len(), down), None);
+	// So does a list open at the caret (omp's autocomplete walks it).
+	pane.frame(json!([["add", "ac", "dock", null, {"id": "ac", "k": "overlay",
+		"p": {"anchor": {"caret": "ed"}, "role": "omp.autocomplete"},
+		"c": [{"id": "ac.t", "k": "text", "p": {"text": "/model"}}]}]]));
+	assert_eq!(press(&mut pane, at("whereas"), up), None);
+}
+
+#[test]
 fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	let mut pane = Pane::new();
 	pane.frame(json!([
@@ -624,11 +685,65 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	);
 	assert_eq!(selected(&pane), "");
 	// Without a selection, deleting is the program's own key.
-	assert!(!pane.view.accepts(EditOp::Command(EditCommand::DeleteBackward)));
+	assert!(!pane.view.accepts(&pane.app.ui, EditOp::Command(EditCommand::DeleteBackward)));
 	// In Vim mode the program keeps every key.
 	pane.frame(json!([["set", "ed", {"mode": "NORMAL"}]]));
 	pane.sync(None);
-	assert!(!pane.view.accepts(up));
+	assert!(!pane.view.accepts(&pane.app.ui, up));
+}
+
+#[test]
+fn a_run_of_arrows_keeps_the_caret_x_across_a_short_row() {
+	let mut pane = Pane::new();
+	// A line soft-wrapping over several rows, its last one short; the caret
+	// ends the longer line after it.
+	let long = format!("{}end", "wrapping words ".repeat(30));
+	let text = format!("one\n{long}\nand a last line that runs on well past the end of the row above");
+	let n = text.encode_utf16().count();
+	let long_at = 4..4 + long.len();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": text, "cursor": n}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync(None);
+	let caret = |pane: &mut Pane| {
+		let el = pane.view.caret(&pane.app.ui).expect("caret drawn");
+		pane.app.ui.rect(el)
+	};
+	// Tern answers the key with a caret move, which the program echoes.
+	let press = |pane: &mut Pane, down: bool| {
+		let op = EditOp::Command(if down {
+			EditCommand::MoveDown { extend: false }
+		} else {
+			EditCommand::MoveUp { extend: false }
+		});
+		let edited = pane.view.edit(&mut pane.app.ui, op)?;
+		let cursor = edited.event.expect("a caret move for the program")["cursor"]
+			.as_u64()
+			.expect("cursor") as usize;
+		pane.frame(json!([["set", "ed", {"cursor": cursor}]]));
+		pane.sync(None);
+		Some(cursor)
+	};
+	let start = caret(&mut pane);
+	let row = |from: f32, to: f32| ((from - to) / start.h).round();
+	// ↑: the wrapped line's last drawn row, one row up, at its end.
+	let at = press(&mut pane, false).expect("a row above");
+	assert_eq!(at, 4 + long.len(), "the wrapped line's end");
+	let one = caret(&mut pane);
+	assert_eq!(row(start.y, one.y), 1.0, "one drawn row up");
+	assert!(one.x < start.x - 10.0, "the row above is shorter");
+	// ↑ again: a full row, back at the caret's x though the last row was short.
+	let at = press(&mut pane, false).expect("a row above");
+	assert!(long_at.contains(&at));
+	let two = caret(&mut pane);
+	assert_eq!(row(start.y, two.y), 2.0);
+	assert!((two.x - start.x).abs() < 10.0, "x {} kept near {}", two.x, start.x);
+	// ↓↓: back where it started.
+	press(&mut pane, true).expect("a row below");
+	assert_eq!(press(&mut pane, true), Some(n));
 }
 
 #[test]
@@ -704,6 +819,59 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 	pane.sync(None);
 	assert!(caption(&pane, "n2").is_none());
 	assert!(!pane.app.ui.contains(el));
+}
+
+#[test]
+fn the_folded_caption_previews_an_unsent_draft() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "chips", "k": "row", "p": {"role": "omp.composer.chips", "hidden": true}},
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0, "placeholder": "Ask omp"}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}},
+		]},
+	]}]]));
+	pane.focused = false;
+	pane.sync(None);
+	let caption = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let bar = pane.el("bar").expect("bar drawn");
+		ui.children(bar)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-caption"))
+			.map(|el| ui.text_content(el))
+	};
+	// No name, nothing typed (the placeholder isn't a draft): no caption.
+	assert_eq!(caption(&pane), None);
+	// A draft alone is enough, on one line with its whitespace collapsed.
+	pane.frame(json!([["set", "ed", {"text": "  keep this\n\n  for later ", "cursor": 24}]]));
+	pane.sync(None);
+	assert_eq!(caption(&pane).as_deref(), Some("keep this for later"));
+	// The name leads it.
+	pane.caption = "Budget".into();
+	pane.sync(None);
+	assert_eq!(caption(&pane).as_deref(), Some("Budgetkeep this for later"));
+	// A long draft is cut to a bounded preview.
+	let long = "word ".repeat(100);
+	pane.frame(json!([["set", "ed", {"text": long, "cursor": 500}]]));
+	pane.sync(None);
+	assert_eq!(caption(&pane).map(|t| t.chars().count()), Some("Budget".len() + 160));
+	// Only attachments wait: their count.
+	pane.frame(json!([
+		["set", "ed", {"text": "", "cursor": 0}],
+		["set", "chips", {"hidden": false}],
+		["add", "c1", "chips", null, {"id": "c1", "k": "card", "p": {"role": "omp.composer.chip"}}],
+		["add", "c2", "chips", null, {"id": "c2", "k": "card", "p": {"role": "omp.composer.chip"}}],
+	]));
+	pane.sync(None);
+	assert_eq!(caption(&pane).as_deref(), Some("Budget2 attachments"));
+	// Sent: the name alone again.
+	pane.frame(json!([["del", "c1"], ["del", "c2"], ["set", "chips", {"hidden": true}]]));
+	pane.sync(None);
+	assert_eq!(caption(&pane).as_deref(), Some("Budget"));
 }
 
 #[test]

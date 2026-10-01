@@ -37,8 +37,10 @@ use std::{ops::Range, rc::Rc};
 use serde_json::{Value, json};
 use stencil_kit::highlight::{Grammar, Spans, Token};
 use stencil_term::{Kind, Node};
+use stencil_textbuf::segment;
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, NodeKind, PointerButton, Tag, TextPos, Ui, input::selection_range,
+	Event, EventKind, HasUi, NodeId, NodeKind, PointerButton, Tag, TextPos, Ui, gfx,
+	input::selection_range,
 };
 
 use super::editing::{self, Motion, Op, Plan, Sel, byte_to_utf16, len16};
@@ -292,6 +294,9 @@ struct Ed {
 	sel:     Option<Sel>,
 	/// The x (viewport px) a run of ↑/↓ keeps to.
 	goal:    Option<f32>,
+	/// How far the caret is drawn from where it is laid out (px,
+	/// [`place_caret`]).
+	nudge:   [f32; 2],
 }
 
 /// One text node drawing part of the editor's text.
@@ -475,6 +480,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ed.sel = None;
 		ed.goal = None;
 	}
+	// The program moved its caret itself (←/→, typing): a run of ↑/↓
+	// starts over from where it is.
+	if ed.cursor != cursor.min(len16(text)) {
+		ed.goal = None;
+	}
 	ed.cursor = cursor.min(len16(text));
 	ed.anchor = anchor;
 	ed.modal = mode.is_some() || readonly;
@@ -534,14 +544,25 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 }
 
-/// Whether native editing applies `op` to editor `m` now.
-pub fn accepts(m: &Mounted, op: Op<'_>) -> bool {
+/// Whether native editing applies `op` to editor `m` now, read from the
+/// layout last flushed (↑/↓ apply only while there is a drawn line to
+/// reach). While that layout is stale (the text redrawn since) ↑/↓ read
+/// logical lines: a logical line past the caret is a drawn one too, so
+/// [`edit`], which lays out first, never finds less than this promised.
+pub fn accepts<A: 'static>(ui: &Ui<A>, m: &Mounted, op: Op<'_>) -> bool {
 	let Some(ed) = m.get::<Ed>().filter(|ed| !ed.modal) else {
 		return false;
 	};
-	ed.drawn
-		.as_ref()
-		.is_some_and(|d| editing::plan(&d.text, ed.cursor, ed.sel, op, |at, _| at).is_some())
+	let (Some(d), Some(flow)) = (&ed.drawn, ed.text) else {
+		return false;
+	};
+	let current = !ui.styles.dirty && !ui.layout.dirty;
+	let mut goal = ed.goal;
+	editing::plan(&d.text, ed.cursor, ed.sel, op, |at, m| {
+		let runs = runs(ui, flow, d.text.len()).filter(|_| current);
+		drawn(ui, runs.as_deref(), &d.text, at, m, &mut goal)
+	})
+	.is_some()
 }
 
 /// Applies `op` to editor `id` natively ([`super::editing::plan`]): moves
@@ -549,18 +570,18 @@ pub fn accepts(m: &Mounted, op: Op<'_>) -> bool {
 /// passes on. `None` when native editing does not apply (the key goes on to
 /// the program).
 pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -> Option<Edited> {
-	if !accepts(m, op) {
+	ui.flush();
+	if !accepts(ui, m, op) {
 		return None;
 	}
 	let el = m.el;
 	let ed = m.state::<Ed>();
 	let text = ed.drawn.as_ref()?.text.clone();
 	let flow = ed.text?;
-	ui.flush();
 	let runs = runs(ui, flow, text.len());
 	let mut goal = ed.goal;
-	let plan = editing::plan(&text, ed.cursor, ed.sel, op, |at, down| {
-		vertical(ui, runs.as_deref(), &text, at, down, &mut goal)
+	let plan = editing::plan(&text, ed.cursor, ed.sel, op, |at, m| {
+		drawn(ui, runs.as_deref(), &text, at, m, &mut goal)
 	})?;
 	let upright = matches!(op, Op::Command(c) if Motion::of(c).is_some_and(|(m, _)| m.is_vertical()));
 	ed.goal = goal.filter(|_| upright);
@@ -690,18 +711,58 @@ fn byte_at(runs: &[Run], pos: TextPos) -> Option<usize> {
 }
 
 /// The document position of text byte `byte`: in the run holding it, the
-/// earlier one at a boundary.
+/// later one at a boundary (the caret splits the text there, and after a
+/// newline the earlier run's end is still on the line above); the last
+/// run's end at the text's end.
 fn pos_of(runs: &[Run], byte: usize) -> Option<TextPos> {
 	runs
 		.iter()
-		.find(|r| byte <= r.start + r.len)
-		.map(|r| TextPos::new(r.node, byte.saturating_sub(r.start)))
+		.find(|r| byte < r.start + r.len)
+		.or_else(|| runs.last())
+		.map(|r| TextPos::new(r.node, byte.saturating_sub(r.start).min(r.len)))
 }
 
-/// A visual line up or down from UTF-16 offset `at`, at x `goal` (set from
-/// the caret on the first of a run of ↑/↓): past the first or last line,
-/// the text's start or end. Without a layout to read ([`runs`] failed),
-/// logical lines ([`editing::step`]).
+/// Motion `m` (one of [`Motion::is_drawn`]) from UTF-16 offset `at` in
+/// `text` as drawn: `None` for ↑/↓ past the first or last line.
+fn drawn<A: 'static>(
+	ui: &Ui<A>,
+	runs: Option<&[Run]>,
+	text: &str,
+	at: usize,
+	m: Motion,
+	goal: &mut Option<f32>,
+) -> Option<usize> {
+	match m {
+		Motion::Up | Motion::Down => vertical(ui, runs, text, at, m == Motion::Down, goal),
+		_ => Some(
+			runs.and_then(|runs| line_edge(ui, runs, text, at, m == Motion::LineEnd))
+				.unwrap_or_else(|| editing::step(text, at, m)),
+		),
+	}
+}
+
+/// The start or `end` of the drawn line holding UTF-16 offset `at`. At a soft
+/// wrap the end stops before the break, so the caret stays on the line.
+/// `None` when layout cannot tell (the point lands on a prompt or ghost).
+fn line_edge<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str, at: usize, end: bool) -> Option<usize> {
+	let r = line_of(ui, runs, text, utf16_to_byte(text, at))?;
+	// The text's highlight is one rect per drawn line: this line's spans it.
+	let line = ui
+		.text_rects(pos_of(runs, 0)?, pos_of(runs, text.len())?)
+		.into_iter()
+		.find(|l| (l.y + l.h / 2.0 - (r.y + r.h / 2.0)).abs() < r.h * 0.5)?;
+	let x = if end { line.x + line.w - 0.5 } else { line.x + 0.5 };
+	let mut b = byte_at(runs, ui.text_position_at([x, r.y + r.h / 2.0])?)?;
+	if end && line_of(ui, runs, text, b).is_some_and(|l| (l.y - r.y).abs() >= r.h * 0.5) {
+		b = segment::prev_grapheme(text, b);
+	}
+	Some(byte_to_utf16(text, b))
+}
+
+/// The drawn line up or down from UTF-16 offset `at`, at x `goal` (set from
+/// the caret on the first of a run of ↑/↓); `None` past the first or last
+/// line. Without a layout to read ([`runs`] failed), logical lines
+/// ([`editing::line`]).
 fn vertical<A: 'static>(
 	ui: &Ui<A>,
 	runs: Option<&[Run]>,
@@ -709,25 +770,31 @@ fn vertical<A: 'static>(
 	at: usize,
 	down: bool,
 	goal: &mut Option<f32>,
-) -> usize {
-	let edge = if down { len16(text) } else { 0 };
-	let here = runs.and_then(|runs| {
-		let rect = ui.caret_rect(pos_of(runs, utf16_to_byte(text, at))?)?;
-		Some((runs, rect))
-	});
+) -> Option<usize> {
+	let here = runs.and_then(|runs| Some((runs, line_of(ui, runs, text, utf16_to_byte(text, at))?)));
 	let Some((runs, r)) = here else {
-		return editing::step(text, at, if down { Motion::Down } else { Motion::Up });
+		return editing::line(text, at, down);
 	};
 	let x = *goal.get_or_insert(r.x);
 	let y = if down { r.y + r.h * 1.5 } else { r.y - r.h * 0.5 };
-	ui.text_position_at([x, y])
-		.and_then(|p| {
-			let b = byte_at(runs, p)?;
-			// A hit on the same line: there is no line past it.
-			let line = ui.caret_rect(p)?;
-			((line.y - r.y).abs() >= r.h * 0.5).then(|| byte_to_utf16(text, b))
-		})
-		.unwrap_or(edge)
+	let p = ui.text_position_at([x, y])?;
+	let b = byte_at(runs, p)?;
+	// A hit on the same line: there is no line past it.
+	let line = line_of(ui, runs, text, b)?;
+	((line.y - r.y).abs() >= r.h * 0.5).then(|| byte_to_utf16(text, b))
+}
+
+/// Where byte `b` of `text` is drawn, as a caret rect spanning its line box:
+/// the left edge of the character at `b` (at a soft wrap, on the line that
+/// character starts), the caret's own at a line's or the text's end.
+fn line_of<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str, b: usize) -> Option<gfx::Rect> {
+	let at = pos_of(runs, b)?;
+	let next = segment::next_grapheme(text, b);
+	if next == b || text[b..].starts_with('\n') {
+		return ui.caret_rect(at);
+	}
+	let glyph = *ui.text_rects(at, pos_of(runs, next)?).first()?;
+	Some(gfx::Rect::new(glyph.x, glyph.y, 0.0, glyph.h))
 }
 
 /// Builds the retained elements into `m.el`.
@@ -820,6 +887,9 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 /// `input`.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let multi = node.kind() == Kind::Editor;
+	if multi {
+		place_caret(cx.ui, m.state::<Ed>());
+	}
 	let Some(ed) = m.get::<Ed>() else { return };
 	let (Some(scroll), Some(caret)) = (ed.scroll, ed.caret) else {
 		return;
@@ -844,6 +914,35 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let left = c.x - s.x + at[0];
 		let x = reveal(left - air, left + c.w + air, at[0], view[0], content[0]);
 		ui.set_scroll(scroll, x, at[1]);
+	}
+}
+
+/// Draws a caret laid out at a soft wrap (after the trailing space of the
+/// line above, where the break put it) at the start of the line below,
+/// where the character after it is and where ↑/↓ read it. Anywhere else it
+/// draws where it is laid out.
+fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed) {
+	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, &ed.drawn) else {
+		return;
+	};
+	if ui.parent(caret).is_none() {
+		return;
+	}
+	let drawn = ui.rect(caret);
+	let laid = [drawn.x - ed.nudge[0], drawn.y - ed.nudge[1]];
+	let b = utf16_to_byte(&d.text, ed.selection().0);
+	let nudge = runs(ui, flow, d.text.len())
+		.and_then(|runs| line_of(ui, &runs, &d.text, b))
+		.filter(|to| (to.y - laid[1]).abs() >= drawn.h * 0.5)
+		.map_or([0.0; 2], |to| [to.x - laid[0], to.y - laid[1]]);
+	if nudge != ed.nudge {
+		ed.nudge = nudge;
+		let shift = if nudge == [0.0; 2] {
+			String::new()
+		} else {
+			format!("translate({}px,{}px)", nudge[0], nudge[1])
+		};
+		ui.set_style_prop(caret, "transform", &shift);
 	}
 }
 

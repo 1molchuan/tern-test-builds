@@ -31,6 +31,7 @@ pub mod data;
 pub mod diff;
 pub mod editing;
 pub mod editor;
+pub mod effort;
 pub mod layout;
 pub mod list;
 pub mod md;
@@ -85,7 +86,8 @@ pub const fn tag(kind: Kind) -> Tag {
 		| Kind::Spinner
 		| Kind::Shimmer
 		| Kind::Elapsed
-		| Kind::Rate => Tag::Span,
+		| Kind::Rate
+		| Kind::Effort => Tag::Span,
 		_ => Tag::Div,
 	}
 }
@@ -115,6 +117,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Prefs => prefs::render(cx, node, m, pass),
 		Kind::Chart => chart::render_chart(cx, node, m, pass),
 		Kind::Meter => meter::render(cx, node, m, pass),
+		Kind::Effort => effort::render(cx, node, m, pass),
 		Kind::Tool => tool::render(cx, node, m, pass),
 		Kind::Checklist | Kind::Agent => work::render(cx, node, m, pass),
 		Kind::Block => block::render(cx, node, m, pass),

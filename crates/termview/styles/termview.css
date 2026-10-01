@@ -66,23 +66,19 @@
 .tv-input.ime{opacity:1;width:240px;padding:0 4px;color:var(--tv-fg);background:var(--tv-bg);border-radius:4px;
   box-shadow:0 0 0 1px rgba(var(--accent-rgb),.5),0 8px 24px -10px rgba(0,0,0,.35)}
 
-/* ---------- back to live: a glass pill (arrow · "N lines below") that
-   folds to a round arrow button (.min, Grid::tick) a moment after the view
-   last moved; hovering unfolds it */
+/* ---------- back to live: a faint round arrow button that unfolds into a
+   glass pill (arrow · "N lines below") only under the pointer */
 .tv-back{position:absolute;right:calc(12px + var(--tv-aside,0px));bottom:12px;z-index:4;display:none;align-items:center;height:30px;padding:0 8px;
-  border-radius:999px;font:500 12px/1 var(--sans);letter-spacing:-.003em;font-variant-numeric:tabular-nums;color:var(--t2);cursor:default;
+  border-radius:999px;font:500 12px/1 var(--sans);letter-spacing:-.003em;font-variant-numeric:tabular-nums;color:var(--t2);cursor:default;opacity:.45;
   background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),0 12px 30px -14px rgba(0,0,0,.4),inset 0 1px 0 var(--glass-hi);
   transition:color .15s var(--ease),opacity .3s var(--ease),transform .15s var(--ease);animation:tvBack .3s var(--out)}
-.tv-back:hover{color:var(--t1)}
+.tv-back:hover{color:var(--t1);opacity:1}
 .tv-back:active{transform:scale(.97)}
 .tv-back .ico{flex:none;width:14px;height:14px}
-.tv-back .lbl{max-width:160px;overflow:hidden;white-space:nowrap;padding:0 4px 0 6px;
+.tv-back .lbl{max-width:0;padding:0;opacity:0;overflow:hidden;white-space:nowrap;
   transition:max-width .4s var(--out),padding .4s var(--out),opacity .25s var(--ease)}
-.tv-back.min{opacity:.72}
-.tv-back.min .lbl{max-width:0;padding:0;opacity:0}
-.tv-back.min:hover{opacity:1}
-.tv-back.min:hover .lbl{max-width:160px;padding:0 4px 0 6px;opacity:1}
+.tv-back:hover .lbl{max-width:160px;padding:0 4px 0 6px;opacity:1}
 .tv.scrolled .tv-back{display:inline-flex}
 @keyframes tvBack{from{opacity:0;transform:translateY(6px) scale(.96)}}
 

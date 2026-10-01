@@ -219,15 +219,38 @@
 @keyframes sf-indet{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
 .sf-progress .lbl{flex:none;color:var(--t3);font-variant-numeric:tabular-nums}
 .sf-shimmer{white-space:pre}
+/* effort (kinds/effort.rs): a ring filling rung by rung in the level's colour; at max it closes and catches fire */
+.sf-effort{display:inline-grid;place-items:center;flex:none;width:14px;height:14px;
+  --fire:color-mix(in srgb,var(--sf-p-thinkingMax,var(--bad)) 45%,#ff5a1f);--fire-hi:#ffc24a}
+.sf-eff{width:100%;height:100%;overflow:visible}
+.sf-eff .lo{stop-color:var(--fire)}
+.sf-eff .hi{stop-color:var(--fire-hi)}
+.sf-eff .track,.sf-eff .arc,.sf-eff .blaze{fill:none;stroke-width:2}
+.sf-eff .track{stroke:var(--l3);transition:opacity .3s var(--ease)}
+.sf-eff .arc{stroke-linecap:round;transition:stroke-dasharray .45s var(--out),stroke .3s var(--ease),opacity .3s var(--ease)}
+.sf-eff .arc.sf-hidden{display:inline;opacity:0}
+.sf-effort.unknown .track{stroke-dasharray:1.6 1.7}
+/* the fire: hidden below max, then the ring blazes and the crown rises off it */
+.sf-eff .blaze{stroke-width:2.2;opacity:0;transition:opacity .35s var(--ease)}
+.sf-eff .crown{opacity:0;transform:scale(.7,.2);transform-origin:8px 8px;transition:opacity .3s var(--ease),transform .5s var(--out)}
+.sf-eff .ember{fill:#ffe08a;opacity:0;transform:scale(.3);transform-origin:8px 11px;transition:opacity .3s var(--ease) .1s,transform .45s var(--out) .1s}
+.sf-effort[data-level=max] .blaze,.sf-effort[data-level=max] .crown,.sf-effort[data-level=max] .ember{opacity:1;transform:none}
+.sf-effort[data-level=max] .track,.sf-effort[data-level=max] .arc{opacity:0}
+.sf-effort[data-level=max] .crown{animation:sf-flame 1.4s var(--ease) .5s infinite}
+.sf-effort[data-level=max] .ember{animation:sf-ember .9s var(--ease) .5s infinite alternate}
+@keyframes sf-flame{0%,100%{transform:none}30%{transform:scale(.96,1.08)}55%{transform:scale(1.03,.93)}80%{transform:scale(.98,1.04)}}
+@keyframes sf-ember{from{transform:none;opacity:1}to{transform:scale(.8,1.12);opacity:.7}}
 
 /* reduced motion (Tern's setting; the system one is kit's motion.css plus these):
    spinners hold their first frame, shimmer and pulses stop, timers still tick */
 .sf-still .sf-spin .strip,.sf-still .sf-dots>i,.sf-still .sf-orbit,.sf-still .sf-sh,.sf-still .sf-fx-pulse,.sf-still .sf-chip .dot,
-.sf-paused .sf-spin .strip,.sf-paused .sf-dots>i,.sf-paused .sf-orbit,.sf-paused .sf-sh,.sf-paused .sf-fx-pulse{animation:none}
+.sf-paused .sf-spin .strip,.sf-paused .sf-dots>i,.sf-paused .sf-orbit,.sf-paused .sf-sh,.sf-paused .sf-fx-pulse,
+.sf-still .sf-eff *,.sf-paused .sf-eff *{animation:none}
+.sf-still .sf-eff *{transition:none}
 .sf-still .sf-sh{color:inherit}
 .sf-still .sf-progress.indeterminate .fill{animation:none;width:100%;opacity:.35}
 @media (prefers-reduced-motion:reduce){
-  .sf-spin .strip,.sf-dots>i,.sf-orbit,.sf-sh,.sf-fx-pulse,.sf-chip .dot{animation:none!important}
+  .sf-spin .strip,.sf-dots>i,.sf-orbit,.sf-sh,.sf-fx-pulse,.sf-chip .dot,.sf-eff *{animation:none!important}
   .sf-sh{color:inherit}
   .sf-progress.indeterminate .fill{animation:none!important;width:100%;opacity:.35}
 }

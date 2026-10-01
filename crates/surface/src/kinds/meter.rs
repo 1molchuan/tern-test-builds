@@ -7,8 +7,9 @@
 //! and take the colour a span of their token draws in ([`tokens::fill_color`]).
 //! On first show the fill grows from zero (`meter-fill`, .6s); later values
 //! ease (.4s, CSS). Reduced motion draws the value at once. A block grid
-//! with `steps` is one row of that many cells (`data-steps`: omp's effort
-//! meter, `▮▮▮▯`), else 10 columns by the size's rows.
+//! with `steps` is one row of that many cells (`data-steps`: the effort
+//! meter omp sends terminals without the `effort` kind, `▮▮▮▯`), else 10
+//! columns by the size's rows.
 //!
 //! DOM: `div.sf-meter[data-style][data-size][data-level](role=meter) >
 //! [div.sf-mt-track > (div.sf-mt-fill | div.sf-mt-part…), div.sf-mt-mark…]

@@ -125,7 +125,7 @@
 [data-role="omp.composer.model"]>.sf-icon:last-child{width:12px;height:12px;color:var(--t3)}
 [data-role="omp.composer.model"]>.sf-icon:last-child .ico{width:12px;height:12px}
 [data-role="omp.composer.model"]>.sf-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
-/* effort: a 4-step meter (▮▮▮▯) and the level */
+/* effort: the `effort` glyph (surface.css) and the level; an omp without that kind sends a 4-step meter (▮▮▮▯) */
 [data-role="omp.composer.effort"] .sf-meter{--mt:rgb(var(--sf-info-rgb));gap:0}
 [data-role="omp.composer.effort"]>.sf-text{white-space:pre}
 /* facts: the rarer status-line segments as small mono facts, right-aligned
@@ -179,7 +179,9 @@
    moves. The context hairline stays on its edge; the working row, queue
    and HUD above it stay too, so a running pane still says what it is
    doing. The caption only shows folded: focused, the tab (or the pane
-   header) names the pane. */
+   header) names the pane. A draft the pane holds unsent follows the name
+   as a dim mono preview behind a pen (`.sf-caption-draft`), so folding
+   never hides what waits to be sent. */
 .sf-col[data-role^="omp.editor"]{transition:box-shadow .3s var(--ease),padding .32s var(--ease),gap .32s var(--ease)}
 .sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.focus"],[data-role="omp.composer.line"],[data-role="omp.composer.chips"],.sf-editor){min-height:0;overflow:hidden;
   transition:max-height .32s var(--ease),opacity .18s var(--ease),margin .32s var(--ease)}
@@ -190,9 +192,14 @@
   transition:max-height .32s var(--ease),opacity .18s var(--ease),margin .32s var(--ease),padding .32s var(--ease),box-shadow .18s var(--ease)}
 .sf-unfocused .sf-col[data-role^="omp.editor"]>[data-role="omp.composer.focus"]{margin-top:0;padding-bottom:0;box-shadow:none}
 .sf-row[data-role="omp.composer.bar"]{position:relative;transition:gap .32s var(--ease),margin .32s var(--ease),min-height .32s var(--ease),height .32s var(--ease)}
-.sf-caption{position:absolute;left:0;top:50%;right:40%;margin-top:-8px;overflow:hidden;opacity:0;text-overflow:ellipsis;white-space:pre;
+.sf-caption{position:absolute;left:0;top:50%;right:40%;margin-top:-8px;display:flex;align-items:center;gap:10px;overflow:hidden;opacity:0;
   font:500 12px/16px var(--sans);letter-spacing:-.003em;color:var(--t2);pointer-events:none;transform:translateY(-3px);
   transition:opacity .14s var(--ease),transform .32s var(--ease)}
+.sf-caption-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.sf-drafted>.sf-caption-name{flex:none;max-width:60%}
+.sf-caption-draft{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:5px;font:400 11.5px/16px var(--tv-font,var(--mono));letter-spacing:0;color:var(--t3)}
+.sf-caption-draft>.ico{flex:none;width:12px;height:12px;color:var(--accent-ink)}
+.sf-caption-draft>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .sf-unfocused .sf-caption{opacity:1;transform:none;transition:opacity .22s var(--ease) .1s,transform .32s var(--ease)}
 /* the chips, facts and send fade and sink; their boxes, and so the usage, stay put */
 .sf-row[data-role="omp.composer.bar"]>:is([data-role="omp.composer.model"],[data-role="omp.composer.effort"],[data-role="omp.composer.extras"],[data-role="omp.composer.send"],[data-role="omp.composer.stop"]){

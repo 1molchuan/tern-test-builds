@@ -5,11 +5,13 @@
 
 /* ---------- tool: frame */
 .sf-tool{position:relative;display:flex;flex-direction:column;min-width:0;flex:none}
-.sf-tool.card{border-radius:var(--r-card);box-shadow:inset 0 0 0 1px var(--l2);background:transparent;
+/* the running tint's fallback alpha is a variable so light mode can raise it
+   without a [data-theme] selector outranking the chat styles' frameless tools */
+.sf-tool.card{--sf-run-a:.04;border-radius:var(--r-card);box-shadow:inset 0 0 0 1px var(--l2);background:transparent;
   transition:background .3s var(--ease),box-shadow .2s var(--ease);animation:sf-tool-arrive .28s var(--out) both}
-.sf-tool.card.st-running,.sf-tool.card.st-pending{background:var(--sf-tint-pending,rgba(var(--live-rgb),.04))}
+.sf-tool.card.st-running,.sf-tool.card.st-pending{background:var(--sf-tint-pending,rgba(var(--live-rgb),var(--sf-run-a)))}
 .sf-tool.card.st-error{background:var(--sf-tint-error,rgba(var(--sf-bad-rgb),.05))}
-[data-theme=light] .sf-tool.card.st-running,[data-theme=light] .sf-tool.card.st-pending{background:var(--sf-tint-pending,rgba(var(--live-rgb),.05))}
+[data-theme=light] .sf-tool.card{--sf-run-a:.05}
 @keyframes sf-tool-arrive{from{opacity:0;transform:translateY(6px)}}
 
 /* the leading bar: live while running (slow shimmer), bad on error; it
@@ -151,6 +153,21 @@
 .sf-tool-body .sf-dsep{height:22px;margin:2px 0;box-shadow:inset 0 1px 0 var(--l1),inset 0 -1px 0 var(--l1);font-family:var(--tv-font,var(--mono)),monospace}
 .sf-tool-body .sf-dsep::after{display:none}
 .sf-tool-body .sf-dsep .fn{margin-left:auto;padding-right:12px;color:var(--t3)}
+
+/* ---------- eval: notebook prompt gutter, shaded input, bare output */
+.sf-tool .sf-col[data-role="omp.tool.eval.cell"]{padding:0;box-shadow:none;gap:8px;min-width:0}
+.sf-tool [data-role="omp.tool.eval.caption"]{padding-left:calc(7 * var(--sf-cw) + 12px);font-size:12px;color:var(--t3)}
+.sf-tool .sf-row[data-role="omp.tool.eval.input"],.sf-tool .sf-row[data-role="omp.tool.eval.result"]{align-items:flex-start;gap:12px;min-width:0}
+.sf-tool .sf-text[data-role="omp.tool.eval.prompt"]{flex:none;width:calc(7 * var(--sf-cw));padding-top:9px;text-align:right;white-space:pre;
+  font:var(--sf-fs)/var(--sf-lh) var(--tv-font,var(--mono));color:var(--accent-ink);user-select:none;-webkit-user-select:none}
+.sf-tool [data-role="omp.tool.eval.input"]>.sf-code{flex:1 1 0;min-width:0;border-radius:6px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-tool [data-role="omp.tool.eval.input"]>.sf-code>.sf-code-body{padding:9px 10px}
+.sf-tool [data-role="omp.tool.eval.result"]>[data-role="omp.tool.eval.prompt"]{padding-top:2px;color:var(--t3)}
+.sf-tool .sf-col[data-role="omp.tool.eval.outputs"]{flex:1 1 0;min-width:0;gap:8px;padding:2px 10px}
+.sf-tool[data-role="omp.tool.eval"]>.sf-tool-body>.sf-image{margin-left:calc(7 * var(--sf-cw) + 22px)}
+.sf-tool [data-role="omp.tool.eval.cell"][data-tone=pending] [data-role="omp.tool.eval.input"]>[data-role="omp.tool.eval.prompt"]{color:var(--live)}
+.sf-tool [data-role="omp.tool.eval.cell"][data-tone=error] [data-role="omp.tool.eval.prompt"]{color:var(--bad)}
+.sf-tool [data-role="omp.tool.eval.cell"][data-tone=error] [data-role="omp.tool.eval.input"]>.sf-code{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 35%,transparent)}
 
 /* ---------- checklist */
 .sf-checklist{display:flex;flex-direction:column;min-width:0}

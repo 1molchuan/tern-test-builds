@@ -155,9 +155,6 @@ const READING: f64 = 1.0 / 3.0;
 const THIN: f32 = 2.0;
 /// How long the scrollbar stays after the last scroll before it fades (ms).
 const BAR_HOLD_MS: f64 = 900.0;
-/// How long the back-to-live pill shows its count after the view last
-/// moved before it folds to its arrow (ms).
-const BACK_HOLD_MS: f64 = 2200.0;
 /// How long the copy flash and chip show (ms).
 const COPIED_MS: f64 = 950.0;
 /// How long the grid's size must hold before a shell at its prompt is told
@@ -344,8 +341,6 @@ pub struct Grid {
 	/// Rows between the view and the live end, as the back pill counts
 	/// them (0: at the end, pill hidden).
 	up:        usize,
-	/// Document time the back pill folds to its arrow (0: folded).
-	fold_at:   f64,
 	/// The thumb's (top, length) as shown.
 	bar_geo:   Option<(f32, f32)>,
 	/// Where the thumb was grabbed (px below its top) while dragged.
@@ -1139,11 +1134,6 @@ impl Grid {
 				let lines = if up == 1 { "line" } else { "lines" };
 				ui.set_text(self.back, &format!("{up} {lines} below"));
 			}
-			// Leaving the live end shows the count; output arriving under a
-			// scrolled-back view only updates it.
-			if self.up == 0 {
-				self.unfold_back(ui);
-			}
 			self.up = up;
 		}
 		self.sync_bar(ui, term);
@@ -1657,20 +1647,11 @@ impl Grid {
 		}
 	}
 
-	/// Shows the scrollbar and the back pill's count for a moment (the bar
-	/// fades [`BAR_HOLD_MS`] after the last call, the count folds
-	/// [`BACK_HOLD_MS`] after it).
+	/// Shows the scrollbar for a moment (it fades [`BAR_HOLD_MS`] after the
+	/// last call).
 	fn show_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		self.bar_until = ui.now + BAR_HOLD_MS;
 		ui.add_class(self.bar, "on");
-		self.unfold_back(ui);
-	}
-
-	/// Shows the back pill's count until [`BACK_HOLD_MS`] from now, when
-	/// [`Grid::tick`] folds the pill to its arrow (hovering unfolds it).
-	fn unfold_back<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		self.fold_at = ui.now + BACK_HOLD_MS;
-		ui.remove_class(self.pill, "min");
 	}
 
 	/// The viewport rectangle of `cols` cells from visible (`row`, `col`),
@@ -1801,10 +1782,6 @@ impl Grid {
 			self.bar_until = 0.0;
 			ui.remove_class(self.bar, "on");
 		}
-		if self.fold_at > 0.0 && now >= self.fold_at {
-			self.fold_at = 0.0;
-			ui.add_class(self.pill, "min");
-		}
 		if self.copied > 0.0 && now >= self.copied {
 			self.copied = 0.0;
 			ui.remove_class(self.chip, "on");
@@ -1812,7 +1789,7 @@ impl Grid {
 			ui.clear_children(self.flashes);
 		}
 		// Past its time the bar waits for the grab's release (an event).
-		for due in [self.bar_until, self.fold_at, self.copied] {
+		for due in [self.bar_until, self.copied] {
 			if due > now {
 				ui.wake_at(due);
 			}

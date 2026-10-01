@@ -90,8 +90,7 @@
 .sf-chat-console.sf-main>.sf-work-head .sf-chev{width:var(--sf-cw);color:inherit}
 
 /* ---------- tools: no frame; ● in the gutter carries the status */
-.sf-chat-console .sf-tool.card,.sf-chat-console .sf-tool.card.st-running,.sf-chat-console .sf-tool.card.st-pending,.sf-chat-console .sf-tool.card.st-error,
-[data-theme] .sf-chat-console .sf-tool.card.st-running,[data-theme] .sf-chat-console .sf-tool.card.st-pending{border-radius:0;background:none;box-shadow:none}
+.sf-chat-console .sf-tool.card,.sf-chat-console .sf-tool.card.st-running,.sf-chat-console .sf-tool.card.st-pending,.sf-chat-console .sf-tool.card.st-error{border-radius:0;background:none;box-shadow:none}
 .sf-chat-console .sf-tool-bar,.sf-chat-console .sf-tool-st{display:none}
 .sf-chat-console .sf-tool.card.st-error>.sf-tool-head{animation:none}
 .sf-chat-console .sf-tool-head,.sf-chat-console .sf-tool.inline>.sf-tool-head{position:relative;gap:var(--sf-cw);min-height:var(--sf-lh);margin:0;padding:0;border-radius:0}
@@ -131,8 +130,8 @@
 
 /* body: flush under the head; results as tree rows, anything else behind a 1px guide */
 .sf-chat-console .sf-tool-body,.sf-chat-console .sf-tool.inline>.sf-tool-body{gap:2px;margin:0;padding:0;box-shadow:none;color:var(--t2)}
-.sf-chat-console .sf-tool-body>:not([data-role="omp.tool.file"]):not([data-role="omp.tool.sources"]):not([data-role="omp.tool.source"]):not([data-role="omp.tool.files"]):not(.sf-tool),
-.sf-chat-console .sf-tool.clamped>.sf-tool-body>*{margin-left:calc(.5 * var(--sf-cw));padding-left:calc(2.5 * var(--sf-cw));box-shadow:inset 1px 0 0 var(--l2)}
+.sf-chat-console .sf-tool:not([data-role="omp.tool.eval"])>.sf-tool-body>:not([data-role="omp.tool.file"]):not([data-role="omp.tool.sources"]):not([data-role="omp.tool.source"]):not([data-role="omp.tool.files"]):not(.sf-tool),
+.sf-chat-console .sf-tool.clamped:not([data-role="omp.tool.eval"])>.sf-tool-body>*{margin-left:calc(.5 * var(--sf-cw));padding-left:calc(2.5 * var(--sf-cw));box-shadow:inset 1px 0 0 var(--l2)}
 .sf-chat-console .sf-tool-body>.sf-tool-hr::before{display:none}
 .sf-chat-console .sf-tool-body .sf-md .md{color:var(--t3)}
 .sf-chat-console .sf-tool.clamped>.sf-tool-body{max-height:calc(var(--sf-clamp) + 2px)}
@@ -164,7 +163,7 @@
 .sf-chat-console .sf-tool-body .sf-tool>.sf-tool-head{min-height:var(--sf-lh)}
 .sf-chat-console .sf-tool-body [data-role="omp.tool.stats"],.sf-chat-console .sf-tool-body [data-role="omp.tool.notice"],
 .sf-chat-console .sf-tool-body [data-role="omp.tool.context"]{font:inherit;color:var(--t4)}
-.sf-chat-console [data-role="omp.tool.bash.output"],.sf-chat-console [data-role="omp.tool.eval.cell"],.sf-chat-console [data-role="omp.tool.proc.log"]{box-shadow:inset 1px 0 0 var(--l2)}
+.sf-chat-console [data-role="omp.tool.bash.output"],.sf-chat-console [data-role="omp.tool.proc.log"]{box-shadow:inset 1px 0 0 var(--l2)}
 .sf-chat-console .sf-agent-name,.sf-chat-console .sf-agent-task,.sf-chat-console .sf-ck-ph .t,.sf-chat-console .sf-ck-note{font-family:inherit;font-size:inherit}
 .sf-chat-console .sf-agent-row{min-height:calc(1.5 * var(--sf-lh))}
 .sf-chat-console .sf-ck-ph .t{font-weight:500}
@@ -350,11 +349,12 @@
 .sf-chat-console [data-role="omp.composer.bar"]>[data-role="omp.composer.send"] .kbd{height:auto}
 .sf-chat-console [data-role="omp.composer.bar"]>[data-role="omp.composer.send"]:hover{background:var(--l1)}
 /* folded (omp-composer.css): the prompt box closes and the strip stays, the
-   session's name as its lead segment where `π omp` was, the usage at its
-   right end */
+   session's name as its lead segment where `π omp` was, an unsent draft
+   after it, the usage at its right end */
 .sf-chat-console.sf-unfocused .sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.line"],.sf-editor){min-height:0;margin-bottom:0}
-.sf-chat-console .sf-caption{top:0;right:auto;max-width:50%;margin:0;padding:0 10px;font:500 12px/26px var(--tv-font,var(--mono));letter-spacing:0;
-  color:var(--accent-ink);background:rgba(var(--accent-rgb),.16);box-shadow:inset -1px 0 0 var(--l1)}
+.sf-chat-console .sf-caption{top:0;margin:0;gap:0;font:500 12px/26px var(--tv-font,var(--mono));letter-spacing:0;color:var(--accent-ink)}
+.sf-chat-console .sf-caption-name{padding:0 10px;background:rgba(var(--accent-rgb),.16);box-shadow:inset -1px 0 0 var(--l1)}
+.sf-chat-console .sf-caption-draft{padding:0 10px;font:inherit;font-weight:400;color:var(--t3)}
 .sf-chat-console .sf-row[data-role="omp.composer.bar"]::before{transition:opacity .16s var(--ease)}
 .sf-chat-console.sf-unfocused .sf-row[data-role="omp.composer.bar"]::before{opacity:0}
 
@@ -672,6 +672,8 @@
 .sf-chat-console .sf-md[data-role="omp.ask.question"]{line-height:var(--sf-lh);color:var(--t1)}
 .sf-chat-console .sf-md[data-role="omp.ask.question"]{position:relative}
 .sf-chat-console .sf-md[data-role="omp.ask.question"]::before{content:"?";position:absolute;left:calc(-2.5 * var(--sf-cw));width:calc(2 * var(--sf-cw));text-align:center;color:var(--accent)}
+/* a panel card (the custom answer prompt) has no gutter for it: its head already names the prompt */
+.sf-chat-console .sf-card[data-role^="omp.overlay."] .sf-md[data-role="omp.ask.question"]::before{content:none}
 .sf-chat-console .sf-list[data-role="omp.ask.options"] .sf-list-slot{gap:0}
 .sf-chat-console .sf-list[data-role="omp.ask.options"] .sf-item{min-height:0;column-gap:var(--sf-cw);row-gap:0;padding:3px 16px 3px calc(7 * var(--sf-cw));border-radius:0}
 .sf-chat-console .sf-list[data-role="omp.ask.options"] .sf-item::before,.sf-chat-console .sf-list[data-role="omp.ask.options"] .sf-item.sel::before,
@@ -945,8 +947,6 @@
    `## tips`, keys as text, the tip on the strip's shade */
 .sf-chat-console .sf-card[data-role="omp.welcome"],[data-theme] .sf-chat-console .sf-card[data-role="omp.welcome"]{border-radius:6px;background:var(--cn-box);box-shadow:inset 0 0 0 1px var(--l3)}
 .sf-chat-console [data-role="omp.welcome.greeting"]{font-weight:600;line-height:var(--sf-lh);color:var(--t1)}
-.sf-chat-console [data-role="omp.welcome.model"]{padding:0;border-radius:0;background:none;box-shadow:none;font-weight:400;line-height:var(--sf-lh)}
-.sf-chat-console [data-role="omp.welcome.provider"]{line-height:var(--sf-lh);color:var(--t4)}
 .sf-chat-console [data-role="omp.welcome.version"]{color:var(--t4)}
 .sf-chat-console [data-role="omp.welcome.heading"]{font-weight:600;line-height:var(--sf-lh);color:var(--cn-head)}
 .sf-chat-console [data-role="omp.welcome.heading"]::before{content:"## ";white-space:pre;font-weight:400;color:var(--t4)}

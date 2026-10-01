@@ -41,6 +41,7 @@ use std::{any::Any, cell::RefCell, fmt::Write as _, rc::Rc, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
+use stencil_icons::Icon;
 use stencil_term::{Document, Kind, Node, RevealAt, Surface, SurfaceMode, Surfaces};
 use stencil_termview::{BarEnd, Mark};
 use stencil_ui::{
@@ -51,7 +52,11 @@ use stencil_ui::{
 use crate::{
 	clock::{Rate, Timer},
 	fold,
-	kinds::{self, Children, editing::Op as EditOp, editor::Edited},
+	kinds::{
+		self, Children, chips,
+		editing::{Motion, Op as EditOp},
+		editor::Edited,
+	},
 	palette,
 	props::{Extent, Props},
 	text,
@@ -117,7 +122,8 @@ pub struct Env<'a> {
 	pub chat:           Chat,
 	/// The host pane is the one being typed in (its tab's focus). Unfocused
 	/// (`.sf-unfocused` on the regions), the dock's composer folds to one
-	/// row — the caption and the usage — giving its room to the transcript.
+	/// row — the caption, a preview of any unsent draft, and the usage —
+	/// giving its room to the transcript.
 	pub focused:        bool,
 	/// What the host calls the program (omp's session name, else its
 	/// command): the folded composer's caption ([`fold`]'s sibling deco,
@@ -347,20 +353,32 @@ struct Actions {
 	menu:     Vec<String>,
 }
 
+/// The folded composer's caption as drawn ([`sync_caption`]).
+struct Caption {
+	/// `div.sf-caption`.
+	el:    NodeId,
+	/// The name it shows ([`Env::caption`]).
+	name:  String,
+	/// The draft preview it shows ([`draft`]).
+	draft: String,
+}
+
 /// Everything the view keeps between syncs, shared with its handlers.
 pub struct State {
 	/// The surface's wire id (`sf` of events).
 	pub sf:        String,
 	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
 	pub regions:   [NodeId; 3],
-	/// The caption deco ([`Env::caption`]): its element and the composer
-	/// bar it sits in, while it does.
-	caption:       Option<(NodeId, NodeId)>,
+	/// The folded composer's caption deco, while it is drawn.
+	caption:       Option<Caption>,
 	/// The composer is folded ([`Env::focused`] was false last sync).
 	folded:        bool,
 	/// The composer's text rows' heights when last measured open (px), to
 	/// unfold back to.
 	fold_h:        FxHashMap<NodeId, f32>,
+	/// When the unfold under way lands (document ms): its caps come off at
+	/// the first sync or timer after it.
+	unfold_end:    Option<f64>,
 	/// Drawn nodes by id.
 	pub nodes:     FxHashMap<String, Mounted>,
 	/// Queued output.
@@ -661,6 +679,7 @@ impl View {
 			caption: None,
 			folded: false,
 			fold_h: FxHashMap::default(),
+			unfold_end: None,
 			nodes: FxHashMap::default(),
 			out: Vec::new(),
 			dirty: false,
@@ -905,11 +924,13 @@ impl View {
 	/// Whether native editing ([`crate::kinds::editing`]) applies `op` to
 	/// the focused editor now: hosts keep the keys it applies to from the
 	/// program.
-	pub fn accepts(&self, op: EditOp<'_>) -> bool {
+	pub fn accepts<A: 'static>(&self, ui: &Ui<A>, op: EditOp<'_>) -> bool {
 		let st = self.st.borrow();
-		st.native_edit && st.focus.as_ref().and_then(|id| st.nodes.get(id)).is_some_and(|m| {
-			matches!(m.kind, Kind::Editor | Kind::Input) && kinds::editor::accepts(m, op)
-		})
+		st.native_edit
+			&& !lists_at_caret(ui, &st, op)
+			&& st.focus.as_ref().and_then(|id| st.nodes.get(id)).is_some_and(|m| {
+				matches!(m.kind, Kind::Editor | Kind::Input) && kinds::editor::accepts(ui, m, op)
+			})
 	}
 
 	/// Applies `op` to the focused editor natively: its selection moves, or
@@ -919,6 +940,9 @@ impl View {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
 		if !st.native_edit {
+			return None;
+		}
+		if lists_at_caret(ui, st, op) {
 			return None;
 		}
 		let id = st.focus.clone()?;
@@ -1251,9 +1275,15 @@ fn find_role<'d>(
 	root: &'d Node,
 	role: impl Fn(&str) -> bool,
 ) -> Option<&'d Node> {
+	find(doc, root, |node| Props(node.props()).str("role").is_some_and(&role))
+}
+
+/// The first node under `root` (itself included) satisfying `want`, depth
+/// first.
+fn find<'d>(doc: &'d Document, root: &'d Node, want: impl Fn(&Node) -> bool) -> Option<&'d Node> {
 	let mut stack = vec![root];
 	while let Some(node) = stack.pop() {
-		if Props(node.props()).str("role").is_some_and(&role) {
+		if want(node) {
 			return Some(node);
 		}
 		let kids: Vec<&Node> = doc.children(node).collect();
@@ -1267,6 +1297,18 @@ fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
 	let doc = cx.doc();
 	let node = find_role(doc, doc.get("dock")?, |r| r.starts_with("omp.editor"))?;
 	Some(cx.st.nodes.get(node.id())?.el)
+}
+
+/// Whether `op` is a plain ↑/↓ while a list is open at the caret (omp's
+/// autocomplete): the program's keys, which walk the list.
+fn lists_at_caret<A: 'static>(ui: &Ui<A>, st: &State, op: EditOp<'_>) -> bool {
+	let EditOp::Command(cmd) = op else {
+		return false;
+	};
+	Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend)
+		&& st.nodes.values().any(|m| {
+			m.kind == Kind::Overlay && ui.contains(m.el) && ui.has_class(m.el, "at-caret")
+		})
 }
 
 /// How long the composer takes to fold or unfold (ms); the sheets'
@@ -1305,6 +1347,7 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 		.collect();
 	let still = cx.env.reduce_motion;
 	if folded {
+		cx.st.unfold_end = None;
 		if flipped && !still {
 			// From where each row is: measured, then the cap set before the
 			// transition's target, so the style pass sees a length to leave.
@@ -1334,14 +1377,17 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 			}
 		}
 		if !still {
+			cx.st.unfold_end = Some(cx.env.now + FOLD_MS);
+			// Lands with nothing else syncing: the timer lifts the caps.
 			let rc = Rc::clone(cx.rc);
 			cx.ui.after(FOLD_MS + 40.0, move |app: &mut A| {
-				let Ok(st) = rc.try_borrow() else {
+				let Ok(mut st) = rc.try_borrow_mut() else {
 					return;
 				};
-				if st.folded {
+				if st.folded || st.unfold_end.is_none() {
 					return;
 				}
+				st.unfold_end = None;
 				let ui = app.ui();
 				for &row in &rows {
 					if ui.contains(row) {
@@ -1350,61 +1396,132 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 				}
 			});
 		}
+	} else if cx.st.unfold_end.is_some_and(|end| cx.env.now >= end) {
+		// Landed: whatever the rows are now, they grow with their text again
+		// (a cap left on would clip the lines typed after it).
+		cx.st.unfold_end = None;
+		for &row in &rows {
+			cx.ui.set_style_prop(row, "max-height", "");
+		}
 	}
 }
 
-/// Keeps the caption ([`Env::caption`]) as a `div.sf-deco.sf-caption` in
-/// the dock's composer bar (omp's `omp.composer.bar` row; `place` leaves
-/// `.sf-deco` children alone, `order` in CSS puts it first), or nowhere
-/// when there is no bar or no caption. True when the DOM changed.
+/// Longest draft preview the caption carries (chars); CSS ellipsizes it to
+/// the bar long before.
+const DRAFT_CHARS: usize = 160;
+
+/// What composer `col` holds unsent, as the folded caption previews it: its
+/// editor's text on one line (whitespace runs as one space, at most
+/// [`DRAFT_CHARS`]), else how many attachments wait. Empty: nothing.
+fn draft(doc: &Document, col: &Node) -> String {
+	let mut out = String::new();
+	if let Some(editor) = find(doc, col, |n| n.kind() == Kind::Editor) {
+		for word in editor.text().split_whitespace() {
+			if out.len() >= DRAFT_CHARS {
+				break;
+			}
+			if !out.is_empty() {
+				out.push(' ');
+			}
+			out.push_str(word);
+		}
+		if let Some((cut, _)) = out.char_indices().nth(DRAFT_CHARS) {
+			out.truncate(cut);
+		}
+	}
+	if out.is_empty()
+		&& let Some(chips) = find_role(doc, col, |r| r == "omp.composer.chips")
+		&& !Props(chips.props()).flag("hidden")
+	{
+		match doc.children(chips).count() {
+			0 => {},
+			1 => out.push_str("1 attachment"),
+			n => {
+				let _ = write!(out, "{n} attachments");
+			},
+		}
+	}
+	out
+}
+
+/// Keeps the folded composer's caption as a `div.sf-deco.sf-caption` in the
+/// dock's composer bar (omp's `omp.composer.bar` row; `place` leaves
+/// `.sf-deco` children alone, `order` in CSS puts it first): the name
+/// ([`Env::caption`]) and, while the composer holds one, a preview of the
+/// unsent draft ([`draft`]), so a folded pane still shows what waits in it.
+/// Nowhere when there is no bar, or neither name nor draft. True when the
+/// DOM changed.
 fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
-	let composer = (!cx.env.caption.is_empty())
-		.then(|| doc.get("dock"))
-		.flatten()
-		.and_then(|dock| find_role(doc, dock, |r| r.starts_with("omp.editor")))
+	let name = cx.env.caption;
+	let col = doc
+		.get("dock")
+		.and_then(|dock| find_role(doc, dock, |r| r.starts_with("omp.editor")));
+	let draft = col.map(|col| draft(doc, col)).unwrap_or_default();
+	let host = col
+		.filter(|_| !name.is_empty() || !draft.is_empty())
 		.and_then(|col| find_role(doc, col, |r| r == "omp.composer.bar"))
 		.and_then(|n| cx.st.nodes.get(n.id()))
 		.map(|m| m.el);
-	let live = cx
-		.st
-		.caption
-		.filter(|&(el, host)| cx.ui.contains(el) && cx.ui.parent(el) == Some(host));
+	let old = cx.st.caption.take().filter(|c| cx.ui.contains(c.el));
+	let Some(host) = host else {
+		let Some(old) = old else {
+			return false;
+		};
+		cx.ui.remove(old.el);
+		return true;
+	};
 	let mut changed = false;
-	match (live, composer) {
-		(Some((el, host)), Some(want)) if host == want => {
-			if cx.ui.text_content(el) != cx.env.caption {
-				cx.ui.set_text(el, cx.env.caption);
-				changed = true;
-			}
-		},
-		(_, Some(host)) => {
-			let el = live.map_or_else(
-				|| {
-					let el = cx.ui.create(Tag::Div);
-					cx.ui.add_class(el, "sf-deco");
-					cx.ui.add_class(el, "sf-caption");
-					el
-				},
-				|(el, _)| el,
-			);
-			cx.ui.set_text(el, cx.env.caption);
-			cx.ui.set_attr(el, "title", cx.env.caption.to_owned());
-			let first = cx.ui.children(host).first().copied();
-			cx.ui.insert_before(host, el, first);
-			cx.st.caption = Some((el, host));
-			changed = true;
-		},
-		(_, None) => {
-			if let Some((el, _)) = cx.st.caption.take() {
-				if cx.ui.contains(el) {
-					cx.ui.remove(el);
-				}
-				changed = true;
-			}
-		},
+	let mut cap = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-caption");
+		Caption { el, name: String::new(), draft: String::new() }
+	});
+	if cx.ui.parent(cap.el) != Some(host) {
+		let first = cx.ui.children(host).first().copied();
+		cx.ui.insert_before(host, cap.el, first);
+		changed = true;
 	}
+	if cap.name != name || cap.draft != draft {
+		draw_caption(cx.ui, cap.el, name, &draft);
+		name.clone_into(&mut cap.name);
+		cap.draft = draft;
+		changed = true;
+	}
+	cx.st.caption = Some(cap);
 	changed
+}
+
+/// Fills caption `el`: `span.sf-caption-name`, then `span.sf-caption-draft`
+/// (a pen and the preview) when `draft` isn't empty, `.sf-drafted` on `el`
+/// meanwhile.
+fn draw_caption<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, draft: &str) {
+	ui.clear_children(el);
+	ui.toggle_class(el, "sf-drafted", !draft.is_empty());
+	if !name.is_empty() {
+		let n = ui.create(Tag::Span);
+		ui.add_class(n, "sf-caption-name");
+		ui.append_text(n, name);
+		ui.append(el, n);
+	}
+	let title = if draft.is_empty() {
+		name.to_owned()
+	} else {
+		let d = ui.create(Tag::Span);
+		ui.add_class(d, "sf-caption-draft");
+		chips::append_icon(ui, d, Icon::Pen);
+		let t = ui.create(Tag::Span);
+		ui.append_text(t, draft);
+		ui.append(d, t);
+		ui.append(el, d);
+		if name.is_empty() {
+			format!("Draft: {draft}")
+		} else {
+			format!("{name}\nDraft: {draft}")
+		}
+	};
+	ui.set_attr(el, "title", title);
 }
 
 /// Draws region `id` (`main`, `dock` or `layer`) into its element.
