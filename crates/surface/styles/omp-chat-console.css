@@ -260,6 +260,9 @@
 [data-theme=light] .sf-chat-console .sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.line"],.sf-editor){background:rgba(255,255,255,.5)}
 .sf-chat-console .sf-col[data-role="omp.editor.bash"]>:is([data-role="omp.composer.line"],.sf-editor){box-shadow:inset 0 0 0 1px var(--l3),inset 2px 0 0 var(--sf-p-bashMode,var(--warn))}
 .sf-chat-console .sf-col[data-role="omp.editor.python"]>:is([data-role="omp.composer.line"],.sf-editor){box-shadow:inset 0 0 0 1px var(--l3),inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb)))}
+/* the context hairline runs along the box's top edge on its measure, clear of its corners, not across the pane */
+.sf-chat-console .sf-col[data-role^="omp.editor"]>.sf-meter[data-role="omp.composer.context"]{right:auto;
+  left:calc(max(0px,(100% - 1040px) / 2) + var(--cn-gut) - 6px);width:calc(min(100%,1040px) - var(--cn-gut))}
 /* viewing a subagent: a mono line over the box, on its measure, the agent in
    warning ink as omp's terminal names it and `esc main` as bare keys */
 .sf-chat-console .sf-col[data-role^="omp.editor"]>[data-role="omp.composer.focus"]{height:24px;margin-top:0;margin-bottom:4px;padding:0 12px;box-shadow:none;
