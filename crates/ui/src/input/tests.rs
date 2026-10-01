@@ -800,6 +800,15 @@ fn keys_go_to_the_focused_field_and_are_left_to_the_host_unless_prevented() {
 		});
 	assert!(send(&mut app, key(Key::Enter, false), None));
 	assert_eq!(app.log, ["body", "body"]);
+
+	send(&mut app, InputEvent::Preedit { text: "zh".into(), cursor: None }, None);
+	assert!(
+		!send(&mut app, key(Key::Enter, false), None),
+		"while composing, Enter goes to the IME, not to handlers that would prevent it"
+	);
+	assert_eq!(app.log, ["body", "body"]);
+	send(&mut app, InputEvent::Preedit { text: String::new(), cursor: None }, None);
+	assert!(send(&mut app, key(Key::Enter, false), None), "handlers get Enter once it ends");
 }
 
 #[test]

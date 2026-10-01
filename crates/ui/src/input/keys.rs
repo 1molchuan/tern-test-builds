@@ -32,8 +32,8 @@ fn activate<A: 'static>(app: &mut A, ui_of: UiOf<A>, button: NodeId) {
 /// Key pressed. Consumed when a handler prevented it or a default action ran;
 /// with a text field or an edit context focused, handlers that do not
 /// prevent leave the key to the host's text input (so typing still reaches
-/// it). While an edit context's IME composition is open, keys without ⌘ or
-/// ⌃ belong to the IME and are not dispatched.
+/// it). While the focused field's or edit context's IME composition is open,
+/// keys without ⌘ or ⌃ belong to the IME and are not dispatched.
 pub(super) fn down<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
@@ -44,7 +44,9 @@ pub(super) fn down<A: 'static>(
 	let doc: &mut Document = ui_of(app);
 	focus::key_pressed(doc, mods.ctrl, mods.alt, mods.meta);
 	let editing = focus::edit_context(doc);
-	if editing.is_some_and(|node| edit::composing(doc, node)) && !mods.meta && !mods.ctrl {
+	let composing = editing.is_some_and(|node| edit::composing(doc, node))
+		|| focus::focused_field(doc).is_some_and(|node| doc.node(node).input.preedit.is_some());
+	if composing && !mods.meta && !mods.ctrl {
 		return false;
 	}
 	let mut event = key_event(doc, EventKind::KeyDown, &key, mods);
@@ -62,10 +64,7 @@ pub(super) fn down<A: 'static>(
 	// An editable multi-line context takes Tab as text (`insertTab:`).
 	let tab_is_text = editing.is_some_and(|node| edit::takes_tab(doc, node));
 	let button = focused_button(doc).filter(|_| plain);
-	// While composing, Enter belongs to the IME (it commits).
-	let textarea = focused.filter(|&n| {
-		plain && doc.node(n).tag() == Some(Tag::Textarea) && doc.node(n).input.preedit.is_none()
-	});
+	let textarea = focused.filter(|&n| plain && doc.node(n).tag() == Some(Tag::Textarea));
 	let default = match key {
 		Key::Tab if plain && !tab_is_text => focus::move_focus(doc, !mods.shift),
 		Key::Enter if textarea.is_some() => {
