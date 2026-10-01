@@ -383,9 +383,10 @@ impl Screen {
 		}
 	}
 
-	/// The visible row of `row`, clamped to the grid.
+	/// Viewport-relative `row`, including a pixel-scrolled view's partial
+	/// last row, clamped to the live buffer's end.
 	fn clamp_row(&self, row: u16) -> usize {
-		usize::from(row).min(self.rows - 1)
+		usize::from(row).min(self.rows + self.offset - 1)
 	}
 
 	/// The absolute point of a visible (row, column), clamped to the grid.
@@ -585,6 +586,19 @@ mod tests {
 	/// Visible row `row` as text.
 	fn text(screen: &Screen, row: u16) -> String {
 		screen.runs(row).into_iter().map(|run| run.text).collect()
+	}
+
+	#[test]
+	fn partial_row_below_the_viewport_remains_drawable_and_selectable() {
+		let mut s = screen(10, 2, "first\r\nsecond\r\nthird\r\nfourth");
+		s.scroll_display(1);
+		let runs = s.runs(2);
+		assert_eq!(runs.iter().map(|r| r.text.as_str()).collect::<String>(), "fourth");
+		s.select((2, 0), (2, 5));
+		assert_eq!(s.selection_text().as_deref(), Some("fourth"));
+		assert!(s.runs(2).iter().all(|r| r.selected));
+		s.scroll_display(-1);
+		assert!(s.runs(2).is_empty(), "no extra row beyond the live buffer");
 	}
 
 	#[test]

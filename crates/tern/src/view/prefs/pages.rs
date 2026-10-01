@@ -256,9 +256,20 @@ impl AutoSaveKind {
 	}
 }
 
-/// Terminal: native program surfaces, command output and completion, the
-/// native prompt and its style, and the profile Tern is built with.
+/// Terminal: scrolling, native program surfaces, command output and
+/// completion, the native prompt and its style, and the built-in profile.
 pub fn terminal(app: &mut Tern) {
+	let sec = section(app, "Scrolling");
+	switch(
+		app,
+		sec,
+		"Smooth scrolling",
+		"Scroll by pixels and ease mouse-wheel steps. Off, scroll by whole rows. Respects Reduce \
+		 Motion; programs that handle the mouse keep their own scrolling.",
+		|s| s.smooth_scroll,
+		|s, v| s.smooth_scroll = v,
+	);
+
 	let sec = section(app, "Programs");
 	switch(
 		app,

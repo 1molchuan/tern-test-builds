@@ -32,7 +32,7 @@ use stencil_kit::{
 	motion::{Frame, OUT, Pin, flip, frames, reveal, timing},
 };
 use stencil_term::ProgressState;
-use stencil_termview::{Grid, GridMenu};
+use stencil_termview::{Grid, GridMenu, Options};
 use stencil_ui::{
 	Component, Event, NodeId, TimerId,
 	anim::{AnimId, Fill, Timing},
@@ -710,6 +710,8 @@ pub fn sync(app: &mut Tern) {
 		.map(|m| m.held.clone())
 		.unwrap_or_default();
 	let font = app.session.settings.font_size;
+	let grid_options =
+		Options { smooth_scroll: app.session.settings.smooth_scroll, ..profile::GRID };
 	let studio = app.session.settings.layout == crate::settings::Layout::Studio;
 	// Whether a tree pane wears its header (Preferences › Panes); a file
 	// block's header is its toolbar, worn in any case.
@@ -767,6 +769,7 @@ pub fn sync(app: &mut Tern) {
 		// closed.
 		let ended = pane.term.is_none();
 		if let Some(grid) = view.body.grid_mut() {
+			grid.set_options(ui, grid_options);
 			grid.set_font(font);
 			let caption = pane.label();
 			let me = super::surface::PaneCx { id: view.id, focused: on, caption: &caption };

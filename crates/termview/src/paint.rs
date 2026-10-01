@@ -42,6 +42,8 @@ pub struct Frame {
 	/// evenly spaced (surface blocks between them, a pixel scroll); empty:
 	/// row `r` at `r` rows down.
 	pub tops:        Vec<f32>,
+	/// Clip cells to this viewport height (none for standalone previews).
+	pub clip_h:      Option<f32>,
 	/// The cell; nothing paints before it is measured.
 	pub metrics:     Option<Metrics>,
 	/// Resolves 256-colour entries.
@@ -118,6 +120,10 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	base.letter_spacing = 0.0;
 	let smoothing = font_smoothing(cx.style);
 	let (ox, oy) = (cx.content.x, cx.content.y);
+	if let Some(h) = frame.clip_h {
+		cx.scene
+			.push_clip(gfx::Rect::new(cx.content.x, cx.content.y, cx.content.w, h), gfx::Radii::ZERO);
+	}
 	let scale = cx.scale;
 	let snap = |v: f32| (v * scale).round() / scale;
 	let para = ParagraphStyle { white_space: WhiteSpace::Pre, ..ParagraphStyle::default() };
@@ -269,6 +275,9 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			let y = snap(baseline + metrics.underline_offset);
 			underline(cx, look.underline, left, y, width, t, color);
 		}
+	}
+	if frame.clip_h.is_some() {
+		cx.scene.pop_clip();
 	}
 }
 

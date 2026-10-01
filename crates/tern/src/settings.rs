@@ -632,6 +632,9 @@ pub struct Settings {
 	pub theme_light:       Option<String>,
 	/// Finishing a selection copies it.
 	pub copy_on_select:    bool,
+	/// Pixel scrolling with eased mouse-wheel steps; reduced motion keeps
+	/// immediate, whole-row scrolling.
+	pub smooth_scroll:     bool,
 	/// Which click opens a link.
 	pub link_click:        LinkClick,
 	/// Where web links open.
@@ -888,6 +891,7 @@ impl Default for Settings {
 			theme_dark:        None,
 			theme_light:       None,
 			copy_on_select:    false,
+			smooth_scroll:     true,
 			link_click:        LinkClick::default(),
 			link_target:       LinkTarget::default(),
 			contrast:          Contrast::default(),

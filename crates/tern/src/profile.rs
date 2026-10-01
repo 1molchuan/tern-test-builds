@@ -201,6 +201,7 @@ pub const GRID: Options = Options {
 	line_height:    1.2,
 	bold_is_bright: true,
 	option_as_alt:  Some(OptionAsAlt::Left),
+	smooth_scroll:  false,
 };
 
 /// Scrollback kept per pane (a 500 MB budget is in bytes; this is

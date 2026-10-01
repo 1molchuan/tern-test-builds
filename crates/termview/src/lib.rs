@@ -26,9 +26,11 @@
 //! it), a tap clicks in a mouse-tracking program, a long press opens the
 //! menu.
 //!
-//! Scrolling is native: pixel-precise trackpad deltas (and their momentum)
-//! add up to lines (a wheel with ⌥ held scrolls five times as far), the
-//! ends rubber-band under a trackpad, and an overlay scrollbar ([`bar`])
+//! [`Options::smooth_scroll`] enables pixel scrolling: trackpads and touch
+//! follow their deltas directly, while discrete wheel steps ease over
+//! successive frames. Off, or under Reduce Motion, deltas add up to whole
+//! rows. A wheel with ⌥ held scrolls five times as far; the ends rubber-band
+//! under a trackpad, and an overlay scrollbar ([`bar`])
 //! appears while scrolling or when the pointer nears the right edge, then
 //! fades; its thumb drags and a press in its track pages. Landmarks a host
 //! puts in a surface block ([`Grid::set_marks`]: a chat's prompts) stay on
@@ -72,8 +74,8 @@
 //! [`Grid::layer`], a screen-mode surface in [`Grid::cover`]). Every
 //! pixel ↔ row conversion (selection, mouse reports, URLs, find hits, the
 //! cursor, the scrollbar, the wheel) goes through the segmented layout;
-//! with blocks the pane scrolls by the pixel through them and by whole rows
-//! through cells. Content changing height above the viewport never moves
+//! blocks always scroll by pixels, cells too when smooth scrolling is on.
+//! Content changing height above the viewport never moves
 //! what it shows (a node under its top keeps its place), and at the end the
 //! view stays tail-locked above the dock. A focused surface editor's caret
 //! takes the IME field ([`Grid::set_caret`]); keys go to the program as
@@ -104,6 +106,7 @@ mod paint;
 pub mod predict;
 mod prompt;
 mod segments;
+mod smooth;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -266,6 +269,9 @@ pub struct Options {
 	/// by the keyboard layout at each Option press
 	/// ([`OptionAsAlt::for_layout`]).
 	pub option_as_alt:  Option<OptionAsAlt>,
+	/// Scrolls by pixels and eases discrete wheel steps, unless motion is
+	/// reduced. Precise trackpad and touch input follows the pointer.
+	pub smooth_scroll:  bool,
 }
 
 impl Default for Options {
@@ -275,6 +281,7 @@ impl Default for Options {
 			line_height:    1.42,
 			bold_is_bright: false,
 			option_as_alt:  None,
+			smooth_scroll:  false,
 		}
 	}
 }
@@ -422,6 +429,10 @@ pub struct Grid {
 	held:          Option<MouseButton>,
 	/// Wheel travel not yet turned into whole lines.
 	wheel:         f32,
+	/// Discrete wheel travel easing toward its destination.
+	motion:        smooth::Scroll,
+	/// This frame uses pixel positions, including partial grid rows.
+	pixels:        bool,
 	/// Some shown run has blinking text (SGR 5).
 	blinking:      bool,
 	/// Elements painting the same cells ([`Grid::mirror`]).
@@ -687,6 +698,9 @@ impl Grid {
 	/// Applies `options`; a padding change refits on the next
 	/// [`Grid::fit`], a colour change redraws every row.
 	pub fn set_options<A: 'static>(&mut self, ui: &mut Ui<A>, options: Options) {
+		if self.options == options && self.metrics.is_some() {
+			return;
+		}
 		let (x, y) = options.padding;
 		ui.set_style_prop(self.root, "--tv-px", &format!("{x}px"));
 		ui.set_style_prop(self.root, "--tv-py", &format!("{y}px"));
@@ -979,6 +993,8 @@ impl Grid {
 		self.pointer = None;
 		self.held = None;
 		self.wheel = 0.0;
+		self.motion.clear();
+		self.glide = None;
 		self.scrolled = None;
 		self.up = 0;
 		self.bar_geo = None;
@@ -1086,14 +1102,19 @@ impl Grid {
 		self.predict.cull(screen, ui.now);
 		let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
 		let mut frame = self.frame.borrow_mut();
-		let n = usize::from(screen.rows());
-		let mut changed = frame.rows.len() != n;
+		// A fractional first row exposes part of one more row at the bottom.
+		let extra = self.pixels
+			&& offset > 0
+			&& self.layout.top(i64::from(screen.rows()) - offset) < self.scroll + self.view_h;
+		let n = usize::from(screen.rows()) + usize::from(extra);
+		let mut changed = frame.rows.len() != n || frame.clip_h != Some(px(self.view_h));
+		frame.clip_h = Some(px(self.view_h));
 		frame.rows.resize_with(n, Row::default);
 		let mut tops = Vec::with_capacity(n);
 		let mut bars = Vec::new();
 		let mut styled = Vec::new();
 		for (i, row) in frame.rows.iter_mut().enumerate() {
-			#[expect(clippy::cast_possible_truncation, reason = "i < screen.rows(), a u16")]
+			#[expect(clippy::cast_possible_truncation, reason = "i <= screen.rows(), a u16")]
 			let v = i as u16;
 			let range = i64::from(v) - offset;
 			let top = px(self.layout.y(range) - self.scroll);
@@ -1109,9 +1130,11 @@ impl Grid {
 			changed |= if shown { row.set(runs()) } else { row.clear() };
 			let gap = px(self.layout.top(range) - self.scroll);
 			if range < self.layout.end
-				&& gap >= -0.5
-				&& gap + m.h <= px(self.view_h) + 0.5
-				&& let Some(bar) = screen.prompt_bar(v)
+				&& if self.pixels {
+					gap + m.h > 0.0 && gap < px(self.view_h)
+				} else {
+					gap >= -0.5 && gap + m.h <= px(self.view_h) + 0.5
+				} && let Some(bar) = screen.prompt_bar(v)
 			{
 				match &bar.bar.look {
 					BarLook::Styled(look) => {
@@ -1145,6 +1168,8 @@ impl Grid {
 		let at = guessed.or_else(|| screen.cursor()).filter(|&(r, _)| {
 			let top = frame.tops.get(usize::from(r)).copied().unwrap_or(f32::MAX);
 			self.shows(i64::from(r) - offset, top, m.h)
+				&& top >= 0.0
+				&& top + m.h <= px(self.view_h) + 0.5
 		});
 		let (ch, cols) = at
 			.and_then(|(r, c)| {
@@ -1156,6 +1181,7 @@ impl Grid {
 			.and_then(|(r, _)| frame.tops.get(usize::from(r)).copied())
 			.unwrap_or(0.0);
 		drop(frame);
+		self.bars.clip(ui, px(self.view_h));
 		self
 			.bars
 			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
@@ -1224,14 +1250,16 @@ impl Grid {
 		}
 	}
 
-	/// Whether range row `range`, drawn `top` px down, shows as cells: not a
-	/// surface anchor (its block shows instead), inside the content and
-	/// wholly inside the viewport above the dock.
+	/// Whether range row `range`, drawn `top` px down, shows as cells:
+	/// inside the viewport and not replaced by a surface block.
 	fn shows(&self, range: i64, top: f32, row_h: f32) -> bool {
 		self.layout.block(range).is_none()
 			&& range < self.layout.end
-			&& top + row_h <= px(self.view_h) + 0.5
-			&& top + row_h > 0.0
+			&& if self.pixels {
+				top < px(self.view_h)
+			} else {
+				top + row_h <= px(self.view_h) + 0.5
+			} && top + row_h > 0.0
 	}
 
 	/// Measures the surface blocks and the dock, lays the content out and
@@ -1241,6 +1269,11 @@ impl Grid {
 	/// `overflow-anchor`).
 	fn lay_out<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, m: Metrics) {
 		let screen = term.screen();
+		let was_pixels = self.pixels;
+		self.pixels = self.options.smooth_scroll && !ui.reduced_motion && !screen.alt_screen();
+		if screen.alt_screen() {
+			self.motion.clear();
+		}
 		let rows = i64::from(screen.rows());
 		let history = screen.history_len();
 		let offset = screen.display_offset();
@@ -1353,7 +1386,7 @@ impl Grid {
 		};
 		self.view_h = (floor - f64::from(dock)).max(row_h);
 		let back = i64::try_from(offset).unwrap_or(0);
-		if !self.layout.segmented() {
+		if !self.layout.segmented() && !self.pixels {
 			self.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };
 			self.scroll = self.layout.y(-back);
 			self.anchor = None;
@@ -1368,6 +1401,7 @@ impl Grid {
 			self.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };
 			self.anchor = None;
 			self.glide = None;
+			self.motion.clear();
 		}
 		let top = self.pos.lead - back;
 		if !self.pos.follow
@@ -1383,6 +1417,11 @@ impl Grid {
 			self.tail()
 		} else {
 			(self.layout.y(top) + self.pos.px).clamp(0.0, self.layout.max_scroll(self.view_h))
+		};
+		let s = if was_pixels && !self.pixels {
+			self.layout.snap(s).0
+		} else {
+			s
 		};
 		self.settle(term, s);
 		self.layout_blocks(ui);
@@ -1477,6 +1516,7 @@ impl Grid {
 	/// ending any glide: tail-locked when it reaches the end.
 	fn scroll_to<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, s: f64) {
 		self.glide = None;
+		self.motion.clear();
 		self.place(ui, term, s);
 	}
 
@@ -1496,7 +1536,8 @@ impl Grid {
 	/// end), a surface block counting by the pixel.
 	pub fn scroll_by<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, lines: i32) {
 		self.glide = None;
-		if self.layout.segmented() {
+		self.motion.clear();
+		if self.layout.segmented() || self.pixels {
 			let s = f64::from(lines).mul_add(-self.layout.row_h, self.scroll);
 			let (s, _) = self.layout.snap(s);
 			self.scroll_to(ui, term, s);
@@ -1509,13 +1550,16 @@ impl Grid {
 	/// Back to the live end, tail-locked.
 	pub fn scroll_to_end<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
 		self.glide = None;
+		self.motion.clear();
 		self.follow();
 		term.scroll(i32::MIN);
 		self.draw(ui, term);
 	}
 
 	/// Tail-locks the view from the next layout on.
-	const fn follow(&mut self) {
+	fn follow(&mut self) {
+		self.motion.clear();
+		self.glide = None;
 		self.pos.follow = true;
 		self.anchor = None;
 	}
@@ -1529,6 +1573,7 @@ impl Grid {
 		align: Align,
 	) {
 		self.glide = None;
+		self.motion.clear();
 		let (top, h) = match target {
 			Target::Row(row) => (self.layout.y(row), self.layout.row_h),
 			Target::Block { key, top, h } => {
@@ -1548,7 +1593,7 @@ impl Grid {
 			Align::Nearest => top + h - view,
 			Align::Third => top - (view / 3.0).floor(),
 		};
-		if self.layout.segmented() {
+		if self.layout.segmented() || self.pixels {
 			let (to, _) = self.layout.snap(to);
 			self.scroll_to(ui, term, to);
 			return;
@@ -1586,6 +1631,7 @@ impl Grid {
 		key: SurfaceId,
 		index: usize,
 	) {
+		self.motion.clear();
 		let Some(to) = self.mark_scroll(key, index) else {
 			return;
 		};
@@ -1860,7 +1906,10 @@ impl Grid {
 				self.draw(ui, term);
 			}
 			self.step_glide(ui, term);
+			self.step_wheel(ui, term);
 			let _ = term.focus(window && self.focused(ui));
+		} else {
+			self.motion.clear();
 		}
 		let composing = ui.node(self.input).input.preedit.is_some();
 		ui.toggle_class(self.input, "ime", composing);
@@ -1882,7 +1931,35 @@ impl Grid {
 			}
 		}
 		self.blink(ui, true);
-		self.predict.pending() || self.glide.is_some()
+		self.predict.pending() || self.glide.is_some() || self.motion.active()
+	}
+
+	/// Applies one frame of discrete wheel travel relative to the anchored
+	/// view, so output arriving during the animation does not move its goal.
+	fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+		if !self.motion.active() {
+			return;
+		}
+		if term.screen().alt_screen() {
+			self.motion.clear();
+			return;
+		}
+		let animate = self.options.smooth_scroll && !ui.reduced_motion;
+		let delta = self.motion.step(ui.now, animate);
+		if delta == 0.0 {
+			return;
+		}
+		let end = self.tail();
+		let target = (self.scroll + delta).clamp(0.0, end);
+		if target == 0.0 || target == end {
+			self.motion.clear();
+		}
+		let s = if animate {
+			target
+		} else {
+			self.layout.snap(target).0
+		};
+		self.place(ui, term, s);
 	}
 
 	/// Sets the link to a far-away program for predictive local echo
@@ -1966,13 +2043,14 @@ impl Grid {
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped at 0")]
 		let px = (dx.max(0.0) as u32, dy.max(0.0) as u32);
 		let col = clamp(dx, m.w, screen.cols());
-		if !self.layout.segmented() {
+		if !self.layout.segmented() && !self.pixels {
 			return Some(((clamp(dy, m.h, screen.rows()), col), px));
 		}
 		// Through the layout: a point on a block selects up to its anchor
 		// row's start or end, one in the gap above a row (a prompt bar) from
 		// the row's start.
-		let (row, into) = self.layout.at(f64::from(dy) + self.scroll);
+		let y = f64::from(dy).clamp(0.0, (self.view_h - 0.001).max(0.0));
+		let (row, into) = self.layout.at(y + self.scroll);
 		let col = match self.layout.block(row) {
 			_ if into < 0.0 => 0,
 			Some(b) if into < b.h * 0.5 => 0,
@@ -1980,7 +2058,8 @@ impl Grid {
 			None => col,
 		};
 		let visible = row + i64::try_from(screen.display_offset()).unwrap_or(0);
-		let last = i64::from(screen.rows().saturating_sub(1));
+		let last = i64::from(screen.rows().saturating_sub(1))
+			+ i64::from(self.pixels && screen.display_offset() > 0);
 		let visible = u16::try_from(visible.clamp(0, last)).unwrap_or(0);
 		Some(((visible, col), px))
 	}
@@ -2209,6 +2288,8 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
 			return;
 		};
+		grid.motion.clear();
+		grid.glide = None;
 		// Surface content keeps the press (its actions, text selection);
 		// keys still go to the program.
 		if grid.on_surface(ui, ev.target) {
@@ -2556,6 +2637,7 @@ fn bar_down<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	}
 	grid.glide = None;
+	grid.motion.clear();
 	let Some((top, len)) = grid.bar_geo else {
 		return;
 	};
@@ -2582,7 +2664,7 @@ fn bar_move<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let track = ui.rect(grid.bar);
 	let max = grid.layout.max_scroll(grid.view_h);
 	let back = scrollbar::back_at(track.h, len, ev.y - track.y - grab, max);
-	if grid.layout.segmented() {
+	if grid.layout.segmented() || grid.pixels {
 		let (s, _) = grid.layout.snap(max - back);
 		if (s - grid.scroll).abs() >= 0.5 {
 			grid.scroll_to(ui, term, s);
@@ -2634,8 +2716,8 @@ fn overscroll<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, id: u64, delta: f32)
 }
 
 /// Wheel: reported to a program tracking the mouse, else scrolls the
-/// scrollback by whole lines, or sends arrow keys to a full-screen program
-/// (alternate screen).
+/// scrollback by pixels or whole lines, or sends arrow keys to a full-screen
+/// program (alternate screen).
 fn wheel<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	// The grid scrolls only vertically: mostly sideways travel stays with the
 	// DOM, where a surface block's wide code fence or table scrolls itself.
@@ -2715,8 +2797,9 @@ fn scroll_by<A: TermHost>(
 	grid.draw(ui, term);
 }
 
-/// The scrollback's share of [`scroll_by`]: precise deltas add up to whole
-/// lines, [`FAST_WHEEL`] times as many for a wheel with ⌥ held; pushing
+/// The scrollback's share of [`scroll_by`]: pixel scrolling with eased wheel
+/// steps when enabled, otherwise whole rows; ⌥ multiplies wheel travel by
+/// [`FAST_WHEEL`]. Pushing
 /// past either end under a trackpad or finger rubber-bands the cells
 /// (unless motion is reduced). Returns false for programs that take the
 /// wheel themselves (mouse tracking, the alternate screen).
@@ -2731,6 +2814,8 @@ fn wheel_scrollback<A: TermHost>(
 ) -> bool {
 	let screen = term.screen();
 	if (screen.mouse_reporting() && !ev.mods.shift) || screen.alt_screen() {
+		grid.motion.clear();
+		grid.glide = None;
 		return false;
 	}
 	let Some(m) = grid.metrics else {
@@ -2744,8 +2829,17 @@ fn wheel_scrollback<A: TermHost>(
 	} else {
 		dy
 	};
-	let past = if grid.layout.segmented() {
-		(dy < 0.0 && grid.scroll <= 0.0) || (dy > 0.0 && grid.scroll >= max)
+	let smooth = grid.options.smooth_scroll && !ui.reduced_motion;
+	if precise && dy != 0.0 {
+		grid.motion.clear();
+	}
+	let position = if smooth {
+		grid.motion.target(grid.scroll, max)
+	} else {
+		grid.scroll
+	};
+	let past = if grid.layout.segmented() || smooth {
+		(dy < 0.0 && position <= 0.0) || (dy > 0.0 && position >= max)
 	} else {
 		(dy < 0.0 && offset >= history) || (dy > 0.0 && offset == 0)
 	};
@@ -2760,6 +2854,20 @@ fn wheel_scrollback<A: TermHost>(
 		}
 		return true;
 	}
+	grid.glide = None;
+	if smooth {
+		grid.wheel = 0.0;
+		if precise {
+			grid.scroll_to(ui, term, grid.scroll + f64::from(travel));
+		} else if travel != 0.0 {
+			grid
+				.motion
+				.push(f64::from(travel), ui.now, grid.scroll, max);
+			grid.show_bar(ui);
+		}
+		return true;
+	}
+	grid.motion.clear();
 	if grid.layout.segmented() {
 		// Surface blocks scroll by the pixel, grid rows whole: the snap's
 		// remainder carries to the next event.

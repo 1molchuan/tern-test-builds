@@ -104,9 +104,11 @@
 .sf-row[data-role="omp.composer.exit"]:active{transform:scale(.97)}
 [data-role="omp.composer.exit"] .kbd{height:15px;min-width:22px;font-size:10px}
 
-/* the text line: mode chip · editor */
-[data-role="omp.composer.line"]{align-items:flex-start;gap:10px}
-.sf-col[data-role^="omp.editor"] .sf-editor{flex:1;padding:0;border-radius:0;background:none;box-shadow:none}
+/* the text line: mode chip · editor; preserve its wrapped height in the composer column */
+[data-role="omp.composer.line"]{flex:none;align-items:flex-start;gap:10px}
+.sf-col[data-role^="omp.editor"] .sf-editor{padding:0;border-radius:0;background:none;box-shadow:none}
+/* Flex across a row only; directly in the column, keep the wrapped text's intrinsic height. */
+[data-role="omp.composer.line"]>.sf-editor{flex:1}
 .sf-col[data-role^="omp.editor"] .sf-editor.focused{box-shadow:none}
 .sf-col[data-role^="omp.editor"] .sf-ed-ph{color:var(--t4)}
 /* vim: NORMAL in accent, VISUAL in warning, INSERT hidden; block caret outside insert */

@@ -682,8 +682,10 @@ impl Screen {
 		(row < self.rows).then_some((row as u16, self.cursor.col as u16))
 	}
 
-	/// Visible row `row` (honouring the scroll offset) as attribute runs.
-	/// Trailing default blanks outside the selection are omitted.
+	/// Viewport-relative `row` (honouring the scroll offset) as attribute
+	/// runs, including rows just below the viewport while scrolled back
+	/// for pixel scrolling. Trailing default blanks outside the selection
+	/// are omitted.
 	#[must_use]
 	pub fn runs(&self, row: u16) -> Vec<Run> {
 		let row = usize::from(row);

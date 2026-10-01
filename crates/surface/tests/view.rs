@@ -709,6 +709,69 @@ fn typing_in_the_dock_leaves_the_transcript_alone() {
 }
 
 #[test]
+fn the_composer_grows_to_contain_wrapped_drafts() {
+	for in_row in [false, true] {
+		let mut pane = Pane::new();
+		pane.still = true;
+		let dock = pane.app.ui.children(pane.app.ui.body())[1];
+		pane
+			.app
+			.ui
+			.set_style(dock, "position:absolute;left:0;right:0;bottom:0");
+		let editor = json!({"id": "ed", "k": "editor", "p": {"maxLines": 8}});
+		let line = if in_row {
+			json!({"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [editor]})
+		} else {
+			editor
+		};
+		pane.frame(json!([
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+					line,
+					{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+						{"id": "model", "k": "text", "p": {"text": "Opus"}},
+					]},
+				]},
+			]}],
+			["focus", "ed"],
+		]));
+		// Typing, narrowing the pane and deleting back to one line must all
+		// keep the complete text above the toolbar, not behind its clip.
+		for width in [1280.0, 350.0, 1280.0] {
+			pane.app.ui.set_viewport(width, 600.0, 1.0);
+			for text in ["draft".to_owned(), "abcdefghij".repeat(15), "first\nsecond".to_owned()] {
+				pane.frame(json!([["set", "ed", {"text": text, "cursor": text.len()}]]));
+				pane.sync(None);
+				let ed = pane.el("ed").expect("editor drawn");
+				let bar = pane.el("bar").expect("toolbar drawn");
+				let line = pane
+					.el(if in_row { "line" } else { "ed" })
+					.expect("text row drawn");
+				let ui = &mut pane.app.ui;
+				let scroll = ui.children(ed)[0];
+				let flow = ui.children(scroll)[0];
+				let text_box = ui.rect(flow);
+				let field = ui.rect(ed);
+				let row = ui.rect(line);
+				let toolbar = ui.rect(bar);
+				assert!(
+					text_box.y + text_box.h <= field.y + field.h + 0.5,
+					"draft clipped at {width}px (row={in_row}): {text_box:?} in {field:?}"
+				);
+				assert!(
+					text_box.y + text_box.h <= row.y + row.h + 0.5,
+					"draft clipped by row at {width}px (row={in_row}): {text_box:?} in {row:?}"
+				);
+				assert!(
+					text_box.y + text_box.h <= toolbar.y + 0.5,
+					"draft overlaps toolbar at {width}px (row={in_row}): {text_box:?}, {toolbar:?}"
+				);
+			}
+		}
+	}
+}
+
+#[test]
 fn a_caret_after_a_trailing_newline_draws_on_the_new_line() {
 	// ⇧⏎ at the end of a draft: the program's text ends in "\n".
 	let mut pane = Pane::new();

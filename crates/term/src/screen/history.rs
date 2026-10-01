@@ -92,11 +92,9 @@ impl Screen {
 			.is_some_and(|line| line.wrapped)
 	}
 
-	/// The line shown at visible row `row`.
+	/// The viewport-relative line, including the rows below it while
+	/// scrolled back (a pixel-scrolled view draws a partial extra row).
 	pub(super) fn visible_line(&self, row: usize) -> Option<&Line> {
-		if row >= self.rows {
-			return None;
-		}
 		if row < self.offset {
 			self.history.get(self.history.len() - self.offset + row)
 		} else {

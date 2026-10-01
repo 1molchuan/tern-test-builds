@@ -462,9 +462,11 @@ pub fn plan(m: &Measure, avail: f32) -> Plan {
 #[derive(Default)]
 pub struct Bars {
 	/// `.tv-pbars`.
-	host:  NodeId,
+	host:   NodeId,
 	/// Bar elements, shown or kept for reuse.
-	slots: Vec<Slot>,
+	slots:  Vec<Slot>,
+	/// Last viewport height applied to the clipping host.
+	height: Option<f32>,
 }
 
 /// One bar element.
@@ -494,7 +496,16 @@ struct Slot {
 impl Bars {
 	/// Bars in `host` (`.tv-pbars`).
 	pub const fn new(host: NodeId) -> Self {
-		Self { host, slots: Vec::new() }
+		Self { host, slots: Vec::new(), height: None }
+	}
+
+	/// Clips scrolling bars to the viewport above the dock.
+	pub fn clip<A: 'static>(&mut self, ui: &mut Ui<A>, height: f32) {
+		if self.height == Some(height) {
+			return;
+		}
+		self.height = Some(height);
+		ui.set_style_prop(self.host, "height", &format!("{height}px"));
 	}
 
 	/// Shows `shown` (each native bar's top in px and the bar) in gaps
