@@ -139,7 +139,7 @@ const fn apple_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 
 /// The pane whose grid has keyboard focus, when it is the focused pane and
 /// no IME composition is open (its keys are the input method's).
-fn focused_grid(app: &Tern) -> Option<u64> {
+pub(super) fn focused_grid(app: &Tern) -> Option<u64> {
 	app.ui
 		.focused()
 		.is_some_and(|n| app.ui.has_class(n, "tv-input") && app.ui.node(n).input.preedit.is_none())

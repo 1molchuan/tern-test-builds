@@ -12,8 +12,8 @@
 //! first frame never waits for a shell's output or its scrollback.
 
 use stencil_platform::{
-	Accelerator, Action, Backdrop, Chrome, Event, Host, Material, Menu, Role, Size, Submenu,
-	WindowOptions,
+	Accelerator, Action, Backdrop, Chrome, EditCommand, Event, Host, Material, Menu, Role, Size,
+	Submenu, WindowOptions,
 };
 use stencil_ui::{InputEvent, Ui};
 use stencil_window::{
@@ -171,6 +171,38 @@ fn with_keys(item: Action, command: Command) -> Action {
 	}
 }
 
+/// Pastes the clipboard's `text` where `to` says. A pane still gets an
+/// empty paste when the clipboard holds no text, an image alone, so its
+/// program can read the clipboard itself (omp attaches the image); a
+/// composer selection is left alone then.
+fn paste(app: &mut Tern, to: super::Paste, text: Option<String>) {
+	let text = text.filter(|t| !t.is_empty());
+	match (to, text) {
+		(super::Paste::Pane, Some(text)) => {
+			if !super::composer::insert(app, &text)
+				&& let Some(pane) = app.session.focus_id()
+			{
+				super::ask::paste(app, pane, &text);
+			}
+		},
+		(super::Paste::Pane, None) => {
+			if let Some(pane) = app.session.focus_id() {
+				super::ask::paste(app, pane, "");
+			}
+		},
+		(super::Paste::Text, Some(text)) => {
+			Ui::handle_input(app, |app| &mut app.ui, InputEvent::Paste(text));
+		},
+		(super::Paste::Text, None) => {
+			let Some(pane) = super::composer::focused_grid(app) else {
+				return;
+			};
+			super::ask::paste(app, pane, "");
+		},
+	}
+	app.render();
+}
+
 impl Doc for Tern {
 	fn menus(&mut self) -> Option<&mut Menus> {
 		Some(&mut self.bar)
@@ -238,7 +270,16 @@ impl Doc for Tern {
 		self.poll();
 	}
 
-	fn host_event(&mut self, _host: &mut Host, event: &Event) -> bool {
+	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
+		// ⌘V (Edit › Paste) into a grid with no text on the clipboard: the
+		// window's own paste would drop it, but the program still gets one.
+		if let Event::Command(EditCommand::Paste) = event
+			&& super::composer::focused_grid(self).is_some()
+			&& host.clipboard_text().is_none_or(|t| t.is_empty())
+		{
+			paste(self, super::Paste::Text, None);
+			return true;
+		}
 		if let Event::WindowFocus(focused) = event {
 			self.session.set_window_focused(*focused);
 			if *focused {
@@ -304,22 +345,8 @@ impl Doc for Tern {
 		if std::mem::take(&mut self.tree.ops.paste_pending) {
 			super::files::ops::paste_clipboard(self, host.clipboard());
 		}
-		if let Some(to) = self.paste.take()
-			&& let Some(text) = host.clipboard_text()
-		{
-			match to {
-				super::Paste::Pane => {
-					if !super::composer::insert(self, &text)
-						&& let Some(pane) = self.session.focus_id()
-					{
-						super::ask::paste(self, pane, &text);
-					}
-				},
-				super::Paste::Text => {
-					Ui::handle_input(self, |app| &mut app.ui, InputEvent::Paste(text));
-				},
-			}
-			self.render();
+		if let Some(to) = self.paste.take() {
+			paste(self, to, host.clipboard_text());
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		super::daemon::ask(self);
@@ -395,5 +422,51 @@ impl Doc for Tern {
 			title,
 			&error.to_string(),
 		);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{
+		sync::Arc,
+		thread,
+		time::{Duration, Instant},
+	};
+
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// Polls `app` until the focused pane's terminal passes `done`.
+	fn until(app: &mut Tern, what: &str, done: impl Fn(&stencil_term::Terminal) -> bool) {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			let _ = app.session.poll();
+			if app.session.focused().and_then(|p| p.term.as_ref()).is_some_and(&done) {
+				return;
+			}
+			assert!(Instant::now() < deadline, "never: {what}");
+			thread::sleep(Duration::from_millis(20));
+		}
+	}
+
+	#[test]
+	fn a_clipboard_without_text_still_pastes_into_the_pane() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(Arc::new(|| {}));
+		until(&mut app, "the shell started", |_| true);
+		let script = "stty raw -echo; printf '\\033[?2004h'; exec cat -v\r";
+		let pane = app.session.focus_id().expect("the first tab's pane");
+		let term = app.session.pane_mut(pane).and_then(|p| p.term.as_mut());
+		term.expect("the shell's terminal").write(script.as_bytes());
+		until(&mut app, "bracketed paste on", |t| t.screen().bracketed_paste());
+		// An image-only clipboard (no text) is an empty bracketed paste the
+		// program can answer by reading the image itself.
+		paste(&mut app, super::super::Paste::Pane, None);
+		until(&mut app, "an empty bracketed paste", |t| {
+			t.screen().scrollback_text().contains("^[[200~^[[201~")
+		});
+		paste(&mut app, super::super::Paste::Pane, Some(String::from("hi")));
+		until(&mut app, "the text pasted", |t| t.screen().scrollback_text().contains("^[[200~hi^[[201~"));
 	}
 }
