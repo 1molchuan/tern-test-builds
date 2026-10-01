@@ -32,7 +32,13 @@
 #            installed Terns update from; Tern-VERSION-TARGET.dmg: the disk
 #            image people install from (Tern.app beside an Applications link
 #            to drag it onto)
-#   Linux    Tern-VERSION-TARGET.tar.gz: tern/tern, tarred
+#   Linux    Tern-VERSION-TARGET.tar.gz: tern/tern, tarred. Browser blocks
+#            need a web engine the binary loads at run time when installed
+#            (optional; it starts without): WPE WebKit 2.0 with
+#            WPEBackend-fdo (Debian/Ubuntu libwpewebkit-2.0-1
+#            libwpebackend-fdo-1.0-1, Arch/Fedora wpewebkit
+#            wpebackend-fdo), else WebKitGTK 4.1 (libwebkit2gtk-4.1-0,
+#            webkit2gtk-4.1, Nix webkitgtk_4_1)
 #   Windows  Tern-VERSION-TARGET.zip: tern/tern.exe (GUI subsystem: no
 #            console window), tern/tern.com (stencil-tern-console, the
 #            console launcher a typed `tern` runs), and tern/conpty.dll and

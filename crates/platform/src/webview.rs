@@ -7,8 +7,10 @@
 //! destroys it through the other `Host::*webview*` calls, and what the page
 //! does comes back as [`Event::WebView`](crate::Event::WebView). macOS embeds
 //! a `WKWebView` above the `CAMetalLayer`, Windows a `WebView2` controller in a
-//! child window, the web an `<iframe>` over the canvas (cross-origin frames
-//! report no title, history or focus beyond the frame's own `focus`).
+//! child window, Linux a WPE WebKit page (else WebKitGTK 4.1's, rendered
+//! offscreen; either loaded at run time when installed) on subsurfaces of the
+//! window, the web an `<iframe>` over the canvas (cross-origin frames report
+//! no title, history or focus beyond the frame's own `focus`).
 //!
 //! A web view sits above everything the app draws, so the app hides it while
 //! its own overlays cover the area. Its [`WebViewLook`] mirrors the CSS of

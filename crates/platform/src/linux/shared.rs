@@ -34,6 +34,8 @@ use wayland_client::{
 use wayland_protocols::{
 	ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
 	wp::{
+		alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
+		linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 		cursor_shape::v1::client::{
 			wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 			wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
@@ -70,6 +72,7 @@ use super::{
 	dispatch::State,
 	keyboard::Keyboard,
 	now,
+	web::glib::Glib,
 	window::{self, Win},
 };
 use crate::{App, Event, Point, WindowOptions, app_identity, conventions::Held};
@@ -115,6 +118,10 @@ pub struct Globals {
 	pub icons:             Option<XdgToplevelIconManagerV1>,
 	/// Background blur (`ext_background_effect_manager_v1`, staging).
 	pub background_effect: Option<ExtBackgroundEffectManagerV1>,
+	/// GPU buffers (web pages' frames shown as the engine drew them).
+	pub dmabuf:            Option<ZwpLinuxDmabufV1>,
+	/// Surface opacity (translucent web pages, staging).
+	pub alpha_modifier:    Option<WpAlphaModifierV1>,
 }
 
 /// The app's icon as an `xdg_toplevel_icon_v1`, made once and set on
@@ -185,6 +192,8 @@ pub struct Touch {
 	pub pos:     Point,
 	/// The first finger down.
 	pub primary: bool,
+	/// The web view and strip it landed on (positions are the strip's).
+	pub web:     Option<(crate::WebViewId, usize)>,
 }
 
 /// What the input method sent since its last `done`.
@@ -351,6 +360,9 @@ pub struct Shared {
 	next_window:    Cell<u64>,
 	/// The app asked to quit.
 	pub quitting:   Cell<bool>,
+	/// The web engine's GLib main context, driven by the loop once a web
+	/// view loaded an engine.
+	pub glib:       Cell<Option<&'static Glib>>,
 }
 
 impl Shared {
@@ -379,6 +391,8 @@ impl Shared {
 			bell:              list.bind(&qh, 1..=1, ()).ok(),
 			icons:             list.bind(&qh, 1..=1, ()).ok(),
 			background_effect: list.bind(&qh, 1..=1, ()).ok(),
+			dmabuf:            list.bind(&qh, 3..=3, ()).ok(),
+			alpha_modifier:    list.bind(&qh, 1..=1, ()).ok(),
 		};
 		let waker =
 			Waker::new().map_err(|err| format!("cannot create the event loop's waker: {err}"))?;
@@ -398,6 +412,7 @@ impl Shared {
 			icon: OnceCell::new(),
 			next_window: Cell::new(1),
 			quitting: Cell::new(false),
+			glib: Cell::new(None),
 		};
 		for global in list.contents().clone_list() {
 			if global.interface == "wl_output" {
@@ -628,6 +643,7 @@ impl Shared {
 
 	/// Runs the loop until the last window closed or the app quit.
 	fn run_loop(&self, queue: &mut EventQueue<State>, state: &mut State) -> ! {
+		let mut fds = Vec::new();
 		loop {
 			if let Err(err) = queue.dispatch_pending(state) {
 				fail(&format!("Wayland dispatch failed: {err}"));
@@ -646,7 +662,8 @@ impl Shared {
 			let Some(guard) = queue.prepare_read() else {
 				continue;
 			};
-			let mut fds = [
+			fds.clear();
+			fds.extend_from_slice(&[
 				libc::pollfd {
 					fd:      guard.connection_fd().as_raw_fd(),
 					events:  libc::POLLIN,
@@ -657,9 +674,17 @@ impl Shared {
 					events:  libc::POLLIN,
 					revents: 0,
 				},
-			];
-			// SAFETY: `fds` holds two initialized entries.
-			let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, self.timeout()) };
+			]);
+			let mut timeout = self.timeout();
+			let glib = self.glib.get();
+			if let Some(glib) = glib {
+				let wait = glib.prepare(&mut fds);
+				if wait >= 0 && (timeout < 0 || wait < timeout) {
+					timeout = wait;
+				}
+			}
+			// SAFETY: `fds` holds `fds.len()` initialized entries.
+			let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
 			if ready > 0 && fds[0].revents != 0 {
 				match guard.read() {
 					Err(WaylandError::Io(err)) if err.kind() != io::ErrorKind::WouldBlock => {
@@ -675,6 +700,9 @@ impl Shared {
 				for message in self.waker.take() {
 					self.deliver(message);
 				}
+			}
+			if let Some(glib) = glib {
+				glib.dispatch(&fds[2..]);
 			}
 		}
 		for win in self.all_windows() {

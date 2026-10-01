@@ -1,0 +1,277 @@
+//! EGL on the host's own Wayland connection, for WPE WebKit's GPU path:
+//! WPEBackend-fdo needs the display to offer the web process GPU buffers
+//! (`linux-dmabuf`), and a GPU frame the compositor cannot import, or a
+//! still of one, is read back through a GLES context of its own
+//! (surfaceless, made current only for the read, the previous context
+//! restored).
+
+use std::{
+	cell::OnceCell,
+	ffi::{CStr, c_char, c_void},
+};
+
+use super::{
+	dl::{Library, api},
+	engine::Dmabuf,
+};
+use crate::WebViewSnapshot;
+
+/// `EGLint`.
+type Int = i32;
+
+api! {
+	/// The EGL functions used.
+	struct Egl {
+		fn eglGetProcAddress(*const c_char) -> *mut c_void;
+		fn eglInitialize(*mut c_void, *mut Int, *mut Int) -> u32;
+		fn eglQueryString(*mut c_void, Int) -> *const c_char;
+		fn eglBindAPI(u32) -> u32;
+		fn eglCreateContext(*mut c_void, *mut c_void, *mut c_void, *const Int) -> *mut c_void;
+		fn eglMakeCurrent(*mut c_void, *mut c_void, *mut c_void, *mut c_void) -> u32;
+		fn eglGetCurrentContext() -> *mut c_void;
+		fn eglGetCurrentDisplay() -> *mut c_void;
+		fn eglGetCurrentSurface(Int) -> *mut c_void;
+	}
+}
+
+api! {
+	/// The GLES functions used.
+	struct Gl {
+		fn glGenTextures(i32, *mut u32);
+		fn glDeleteTextures(i32, *const u32);
+		fn glBindTexture(u32, u32);
+		fn glGenFramebuffers(i32, *mut u32);
+		fn glDeleteFramebuffers(i32, *const u32);
+		fn glBindFramebuffer(u32, u32);
+		fn glFramebufferTexture2D(u32, u32, u32, u32, i32);
+		fn glCheckFramebufferStatus(u32) -> u32;
+		fn glReadPixels(i32, i32, i32, i32, u32, u32, *mut c_void);
+		fn glPixelStorei(u32, i32);
+	}
+}
+
+/// `eglGetPlatformDisplayEXT`.
+type GetPlatformDisplay = unsafe extern "C" fn(u32, *mut c_void, *const isize) -> *mut c_void;
+/// `eglCreateImageKHR`.
+type CreateImage = unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void, *const Int) -> *mut c_void;
+/// `eglDestroyImageKHR`.
+type DestroyImage = unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32;
+/// `glEGLImageTargetTexture2DOES`.
+type ImageTarget = unsafe extern "C" fn(u32, *mut c_void);
+
+/// `EGL_PLATFORM_WAYLAND_KHR`.
+const PLATFORM_WAYLAND: u32 = 0x31D8;
+/// `EGL_EXTENSIONS`.
+const EXTENSIONS: Int = 0x3055;
+/// `EGL_OPENGL_ES_API`.
+const OPENGL_ES_API: u32 = 0x30A0;
+/// `EGL_CONTEXT_CLIENT_VERSION`.
+const CONTEXT_CLIENT_VERSION: Int = 0x3098;
+/// `EGL_NONE`.
+const NONE: Int = 0x3038;
+/// `EGL_DRAW` / `EGL_READ`.
+const DRAW: Int = 0x3059;
+/// `EGL_READ`.
+const READ: Int = 0x305A;
+/// `EGL_LINUX_DMA_BUF_EXT`.
+const LINUX_DMA_BUF: u32 = 0x3270;
+/// `EGL_WIDTH`, `EGL_HEIGHT`, `EGL_LINUX_DRM_FOURCC_EXT`.
+const WIDTH: Int = 0x3057;
+/// `EGL_HEIGHT`.
+const HEIGHT: Int = 0x3056;
+/// `EGL_LINUX_DRM_FOURCC_EXT`.
+const FOURCC: Int = 0x3271;
+/// Per plane: `EGL_DMA_BUF_PLANEn_FD_EXT`, `_OFFSET_EXT`, `_PITCH_EXT`,
+/// `_MODIFIER_LO_EXT`, `_MODIFIER_HI_EXT`.
+const PLANES: [[Int; 5]; 4] = [
+	[0x3272, 0x3273, 0x3274, 0x3443, 0x3444],
+	[0x3275, 0x3276, 0x3277, 0x3445, 0x3446],
+	[0x3278, 0x3279, 0x327A, 0x3447, 0x3448],
+	[0x3440, 0x3441, 0x3442, 0x3449, 0x344A],
+];
+/// `DRM_FORMAT_MOD_INVALID`: no explicit modifier.
+const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
+/// GL enums.
+const TEXTURE_2D: u32 = 0x0DE1;
+/// `GL_FRAMEBUFFER`.
+const FRAMEBUFFER: u32 = 0x8D40;
+/// `GL_COLOR_ATTACHMENT0`.
+const COLOR_ATTACHMENT0: u32 = 0x8CE0;
+/// `GL_FRAMEBUFFER_COMPLETE`.
+const FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+/// `GL_RGBA`.
+const RGBA: u32 = 0x1908;
+/// `GL_UNSIGNED_BYTE`.
+const UNSIGNED_BYTE: u32 = 0x1401;
+/// `GL_PACK_ALIGNMENT`.
+const PACK_ALIGNMENT: u32 = 0x0D05;
+
+/// EGL on the host's connection.
+struct State {
+	/// EGL.
+	egl:     Egl,
+	/// The display.
+	display: *mut c_void,
+	/// Reading back: the context, GLES and the image functions (made on
+	/// first use; `None` when they fail).
+	reader:  OnceCell<Option<Reader>>,
+}
+
+/// What reading a GPU buffer back needs.
+struct Reader {
+	/// GLES.
+	gl:      Gl,
+	/// The context.
+	context: *mut c_void,
+	/// `eglCreateImageKHR`.
+	create:  CreateImage,
+	/// `eglDestroyImageKHR`.
+	destroy: DestroyImage,
+	/// `glEGLImageTargetTexture2DOES`.
+	target:  ImageTarget,
+}
+
+thread_local! {
+	/// EGL, once opened on the host's connection (main thread).
+	static STATE: OnceCell<Option<State>> = const { OnceCell::new() };
+}
+
+/// An EGL display on `wl_display` that imports GPU buffers with modifiers
+/// (what WPEBackend-fdo needs to offer them), or `None`.
+pub fn display(wl_display: *mut c_void) -> Option<*mut c_void> {
+	STATE.with(|cell| cell.get_or_init(|| open(wl_display)).as_ref().map(|s| s.display))
+}
+
+/// Opens EGL on `wl_display`.
+fn open(wl_display: *mut c_void) -> Option<State> {
+	let lib = Library::open(&[c"libEGL.so.1", c"libEGL.so"])?;
+	let egl = Egl::load(lib).ok()?;
+	let proc = |name: &CStr| {
+		// SAFETY: a NUL-terminated name.
+		let f = unsafe { (egl.eglGetProcAddress)(name.as_ptr()) };
+		(!f.is_null()).then_some(f)
+	};
+	let get_display = proc(c"eglGetPlatformDisplayEXT")?;
+	// SAFETY: the function `eglGetProcAddress` returned for this name.
+	let get_display: GetPlatformDisplay = unsafe { std::mem::transmute(get_display) };
+	// SAFETY: a live `wl_display`; no attributes.
+	let display = unsafe { get_display(PLATFORM_WAYLAND, wl_display, std::ptr::null()) };
+	if display.is_null() {
+		return None;
+	}
+	// SAFETY: a display EGL returned.
+	if unsafe { (egl.eglInitialize)(display, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
+		return None;
+	}
+	// SAFETY: an initialized display; the string is NUL-terminated.
+	let extensions = unsafe { CStr::from_ptr((egl.eglQueryString)(display, EXTENSIONS)) }
+		.to_string_lossy()
+		.into_owned();
+	let has = |name: &str| extensions.split(' ').any(|e| e == name);
+	if !has("EGL_EXT_image_dma_buf_import") || !has("EGL_EXT_image_dma_buf_import_modifiers") {
+		return None;
+	}
+	Some(State { egl, display, reader: OnceCell::new() })
+}
+
+/// Makes the read-back context.
+fn reader(state: &State) -> Option<Reader> {
+	let egl = &state.egl;
+	let proc = |name: &CStr| {
+		// SAFETY: a NUL-terminated name.
+		let f = unsafe { (egl.eglGetProcAddress)(name.as_ptr()) };
+		(!f.is_null()).then_some(f)
+	};
+	// SAFETY: functions `eglGetProcAddress` returned for these names.
+	let (create, destroy, target) = unsafe {
+		(
+			std::mem::transmute::<*mut c_void, CreateImage>(proc(c"eglCreateImageKHR")?),
+			std::mem::transmute::<*mut c_void, DestroyImage>(proc(c"eglDestroyImageKHR")?),
+			std::mem::transmute::<*mut c_void, ImageTarget>(proc(c"glEGLImageTargetTexture2DOES")?),
+		)
+	};
+	let gl = Gl::load(Library::open(&[c"libGLESv2.so.2", c"libGLESv2.so"])?).ok()?;
+	let attributes = [CONTEXT_CLIENT_VERSION, 2, NONE];
+	// SAFETY: an initialized display; no config (`EGL_KHR_no_config_context`,
+	// surfaceless), no sharing.
+	let context = unsafe {
+		(egl.eglBindAPI)(OPENGL_ES_API);
+		(egl.eglCreateContext)(state.display, std::ptr::null_mut(), std::ptr::null_mut(), attributes.as_ptr())
+	};
+	(!context.is_null()).then_some(Reader { gl, context, create, destroy, target })
+}
+
+/// `frame`'s pixels as premultiplied RGBA, read back on the GPU; `None`
+/// without EGL or when the driver cannot import it.
+pub fn read_back(frame: &Dmabuf) -> Option<WebViewSnapshot> {
+	STATE.with(|cell| {
+		let state = cell.get()?.as_ref()?;
+		let reader = state.reader.get_or_init(|| reader(state)).as_ref()?;
+		read(state, reader, frame)
+	})
+}
+
+/// Reads `frame` back with `reader`, restoring the current context after.
+fn read(state: &State, reader: &Reader, frame: &Dmabuf) -> Option<WebViewSnapshot> {
+	let egl = &state.egl;
+	let gl = &reader.gl;
+	let mut attributes = vec![WIDTH, frame.width as Int, HEIGHT, frame.height as Int, FOURCC, frame.format as Int];
+	for (plane, names) in frame.planes.iter().zip(PLANES) {
+		attributes.extend_from_slice(&[names[0], plane.fd, names[1], plane.offset as Int, names[2], plane.stride as Int]);
+		if plane.modifier != MOD_INVALID {
+			attributes.extend_from_slice(&[
+				names[3],
+				plane.modifier as u32 as Int,
+				names[4],
+				(plane.modifier >> 32) as u32 as Int,
+			]);
+		}
+	}
+	attributes.push(NONE);
+	let (width, height) = (frame.width as usize, frame.height as usize);
+	let mut rgba = vec![0_u8; width.checked_mul(height)?.checked_mul(4)?];
+	// SAFETY: EGL and GLES calls on this thread; the previous current
+	// context is saved and restored; every object made here is deleted
+	// before returning; `rgba` holds `width * height` RGBA pixels.
+	unsafe {
+		let previous = (
+			(egl.eglGetCurrentDisplay)(),
+			(egl.eglGetCurrentSurface)(DRAW),
+			(egl.eglGetCurrentSurface)(READ),
+			(egl.eglGetCurrentContext)(),
+		);
+		if (egl.eglMakeCurrent)(state.display, std::ptr::null_mut(), std::ptr::null_mut(), reader.context) == 0 {
+			return None;
+		}
+		let image = (reader.create)(state.display, std::ptr::null_mut(), LINUX_DMA_BUF, std::ptr::null_mut(), attributes.as_ptr());
+		let mut ok = !image.is_null();
+		if ok {
+			let (mut texture, mut framebuffer) = (0, 0);
+			(gl.glGenTextures)(1, &mut texture);
+			(gl.glBindTexture)(TEXTURE_2D, texture);
+			(reader.target)(TEXTURE_2D, image);
+			(gl.glGenFramebuffers)(1, &mut framebuffer);
+			(gl.glBindFramebuffer)(FRAMEBUFFER, framebuffer);
+			(gl.glFramebufferTexture2D)(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, texture, 0);
+			ok = (gl.glCheckFramebufferStatus)(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE;
+			if ok {
+				(gl.glPixelStorei)(PACK_ALIGNMENT, 1);
+				(gl.glReadPixels)(0, 0, width as i32, height as i32, RGBA, UNSIGNED_BYTE, rgba.as_mut_ptr().cast());
+			}
+			(gl.glBindFramebuffer)(FRAMEBUFFER, 0);
+			(gl.glDeleteFramebuffers)(1, &framebuffer);
+			(gl.glDeleteTextures)(1, &texture);
+			(reader.destroy)(state.display, image);
+		}
+		if previous.3.is_null() {
+			(egl.eglMakeCurrent)(state.display, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+		} else {
+			(egl.eglMakeCurrent)(previous.0, previous.1, previous.2, previous.3);
+		}
+		if !ok {
+			return None;
+		}
+	}
+	// Formats without alpha (`XRGB`, `XBGR`) read back opaque already.
+	Some(WebViewSnapshot { width: frame.width, height: frame.height, rgba })
+}

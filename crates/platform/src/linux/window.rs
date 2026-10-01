@@ -30,6 +30,7 @@ use super::{
 	host::Host,
 	now,
 	shared::{Axes, Shared, Touch},
+	web::WebViews,
 };
 use crate::{
 	App, Backdrop, Chrome, Cursor, EditCommand, Event, FrameTime, KeepAwake, Key, Menu, MouseButton,
@@ -207,6 +208,8 @@ pub struct Win {
 	app_name:     String,
 	/// Keeps the screen awake.
 	inhibitor:    RefCell<Option<ZwpIdleInhibitorV1>>,
+	/// Its web views.
+	pub webviews: WebViews,
 }
 
 /// Opens a window with `options` driven by `app`: its `attached` runs
@@ -304,6 +307,7 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 		menu: RefCell::new(Vec::new()),
 		app_name: options.title.clone(),
 		inhibitor: RefCell::new(None),
+		webviews: WebViews::default(),
 	});
 	shared.windows.borrow_mut().push(Rc::clone(&win));
 	let host = Host::new(Rc::clone(&win));
@@ -414,6 +418,7 @@ impl Win {
 		}
 		drop(self.client.borrow_mut().take());
 		self.queued.borrow_mut().clear();
+		self.webviews.close_all();
 		if let Some(inhibitor) = self.inhibitor.borrow_mut().take() {
 			inhibitor.destroy();
 		}
@@ -684,6 +689,7 @@ impl Win {
 			return;
 		}
 		self.delivered.set(Some((size, scale)));
+		self.webviews.rescale(self);
 		self.run_frame();
 	}
 
@@ -709,6 +715,15 @@ impl Win {
 	/// When the loop must run this window next (`None`: when an event
 	/// arrives).
 	pub fn due(&self) -> Option<f64> {
+		let own = self.own_due();
+		match (own, self.webviews.due()) {
+			(Some(a), Some(b)) => Some(a.min(b)),
+			(a, b) => a.or(b),
+		}
+	}
+
+	/// When the window's own frames and timers must run next.
+	fn own_due(&self) -> Option<f64> {
 		if !self.configured.get() || self.states.get().suspended {
 			return self.deadline.get();
 		}
@@ -738,6 +753,7 @@ impl Win {
 		if self.frame_wanted.get() && self.callbacks.get() == 0 {
 			self.run_frame();
 		}
+		self.webviews.service(self, now);
 	}
 
 	/// A frame callback arrived: the compositor is ready for the next frame.
@@ -936,6 +952,7 @@ impl Win {
 			}
 			self.end_composition();
 		}
+		self.webviews.window_focus(focused);
 		self.dispatch(Event::WindowFocus(focused));
 	}
 
@@ -968,6 +985,9 @@ impl Win {
 			seat.repeat.set(None);
 		}
 		let mods = held.modifiers(Keymap::Pc);
+		if self.webviews.focused().is_some() && self.key_to_page(code, down, key, held) {
+			return;
+		}
 		let consumed = self.dispatch(Event::Key {
 			key,
 			code: super::keyboard::virtual_key(code),
@@ -987,8 +1007,28 @@ impl Win {
 			return;
 		}
 		let accelerated = find_accelerator(&self.menu.borrow(), key, mods, Keymap::Pc).cloned();
-		if let Some(command) = accelerated {
+		let page = self.webviews.focused().is_some();
+		// A focused page edits its own text: the Edit menu's roles reach it
+		// as their keys, like the first responder on macOS.
+		let edits_page = page
+			&& matches!(
+				accelerated,
+				Some(Command::Role(
+					Role::Undo | Role::Redo | Role::Cut | Role::Copy | Role::Paste | Role::SelectAll
+				))
+			);
+		if let Some(command) = accelerated
+			&& !edits_page
+		{
 			self.run_command(command);
+			return;
+		}
+		if page {
+			if key == Key::Other(vk::F11) && held == Held::default() {
+				self.toggle_fullscreen();
+			} else {
+				self.chord_to_page(code, held);
+			}
 			return;
 		}
 		let text_input = if self.caret.get().is_some() {
@@ -1020,6 +1060,36 @@ impl Win {
 		if text_input == TextInput::On && !held.ctrl && !held.alt && !held.meta {
 			self.type_key(code);
 		}
+	}
+
+	/// Hands a key to the focused page; `false` when the app takes it
+	/// first: chords with Ctrl, Alt or Super and function keys go through
+	/// the app's key handling and menu accelerators, reaching the page only
+	/// when neither uses them.
+	fn key_to_page(&self, code: u32, down: bool, key: Key, held: Held) -> bool {
+		let seat = &self.shared.seat;
+		let (sym, text) = {
+			let xkb = seat.xkb.borrow();
+			let Some(xkb) = xkb.as_ref() else {
+				return false;
+			};
+			let text = xkb.characters(code, key);
+			(xkb.sym(code), (!text.is_empty() && !text.chars().any(char::is_control)).then_some(text))
+		};
+		let function = (xkbcommon_dl::keysyms::F1..=xkbcommon_dl::keysyms::F35).contains(&sym);
+		if down && (held.ctrl || held.alt || held.meta || function) {
+			return false;
+		}
+		self.webviews.key(code, sym, down, text, held)
+	}
+
+	/// A chord the app left unused reaches the focused page.
+	fn chord_to_page(&self, code: u32, held: Held) {
+		let sym = match self.shared.seat.xkb.borrow().as_ref() {
+			Some(xkb) => xkb.sym(code),
+			None => return,
+		};
+		self.webviews.key(code, sym, true, None, held);
 	}
 
 	/// Types evdev key `code` into the focused field through compose
@@ -1229,6 +1299,7 @@ impl Win {
 			if self.on_frame.get().is_some() {
 				return;
 			}
+			self.webviews.blur();
 			seat.buttons.set(seat.buttons.get() | bit);
 			let press = Press::next(self.last_press.get(), now(), pos, button, MULTI_CLICK);
 			self.last_press.set(Some(press));
@@ -1247,6 +1318,23 @@ impl Win {
 			}
 			seat.buttons.set(seat.buttons.get() & !bit);
 			self.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
+		}
+	}
+
+	/// The end of a pointer frame over a page: the page takes the scroll it
+	/// carried (wheel notches as the app would scroll them) when it takes
+	/// the wheel, else the app.
+	pub fn web_pointer_frame(&self, axes: Axes) {
+		let (dx, dy) = if axes.wheel {
+			let notches = |steps: i32, value: f64| {
+				if steps == 0 { value / 10.0 } else { f64::from(steps) / 120.0 }
+			};
+			(notches(axes.steps.0, axes.dx) * NOTCH, notches(axes.steps.1, axes.dy) * NOTCH)
+		} else {
+			(axes.dx, axes.dy)
+		};
+		if !self.webviews.scroll(self, dx, dy) {
+			self.pointer_frame(axes);
 		}
 	}
 
@@ -1347,7 +1435,7 @@ impl Win {
 		seat
 			.touches
 			.borrow_mut()
-			.push(Touch { id, window: self.id, pos, primary });
+			.push(Touch { id, window: self.id, pos, primary, web: None });
 		let clicks = if primary {
 			let tap =
 				Press::next(self.last_tap.get(), now(), pos, MouseButton::Left, MULTI_CLICK.for_taps());

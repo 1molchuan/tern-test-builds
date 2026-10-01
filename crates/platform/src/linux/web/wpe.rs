@@ -1,0 +1,722 @@
+//! WPE WebKit through libwpe and WPEBackend-fdo's exportable view backend:
+//! the web process draws into buffers the backend's nested compositor hands
+//! over (GPU buffers when the host's connection has EGL with `linux-dmabuf`
+//! import and the compositor `zwp_linux_dmabuf_v1`, else shared memory,
+//! which the web process then fills with software GL); input goes in
+//! through libwpe's events. Each profile is a `WebKitNetworkSession` with
+//! its data and cache under the app's directories.
+
+use std::{
+	cell::{Cell, RefCell},
+	collections::HashMap,
+	ffi::{c_char, c_int, c_void},
+	rc::Rc,
+};
+
+use wayland_client::protocol::wl_shm;
+
+use super::{
+	dl::{Library, api},
+	egl,
+	engine::{Buttons, Caps, Dmabuf, Frame, Input, Plane, Shm, Sink, TouchPhase, profile_dirs},
+	glib::{self, Destroy, Glib},
+	webkit::{self, Report, View},
+};
+use crate::{MouseButton, conventions::Held, linux::now};
+
+api! {
+	/// libwpe (reached through WebKit, which links it).
+	struct Wpe {
+		fn wpe_loader_init(*const c_char) -> bool;
+		fn wpe_view_backend_dispatch_set_size(*mut c_void, u32, u32);
+		fn wpe_view_backend_dispatch_set_device_scale_factor(*mut c_void, f32);
+		fn wpe_view_backend_add_activity_state(*mut c_void, u32);
+		fn wpe_view_backend_remove_activity_state(*mut c_void, u32);
+		fn wpe_view_backend_dispatch_keyboard_event(*mut c_void, *mut KeyboardEvent);
+		fn wpe_view_backend_dispatch_pointer_event(*mut c_void, *mut PointerEvent);
+		fn wpe_view_backend_dispatch_axis_event(*mut c_void, *mut AxisEvent);
+		fn wpe_view_backend_dispatch_touch_event(*mut c_void, *mut TouchEvent);
+	}
+}
+
+api! {
+	/// WPEBackend-fdo and the libwayland-server it links.
+	struct Fdo {
+		fn wpe_fdo_initialize_shm() -> bool;
+		fn wpe_fdo_initialize_for_egl_display(*mut c_void) -> bool;
+		fn wpe_view_backend_exportable_fdo_create(*const Client, *mut c_void, u32, u32) -> *mut c_void;
+		fn wpe_view_backend_exportable_fdo_destroy(*mut c_void);
+		fn wpe_view_backend_exportable_fdo_get_view_backend(*mut c_void) -> *mut c_void;
+		fn wpe_view_backend_exportable_fdo_dispatch_frame_complete(*mut c_void);
+		fn wpe_view_backend_exportable_fdo_dispatch_release_buffer(*mut c_void, *mut c_void);
+		fn wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer(*mut c_void, *mut c_void);
+		fn wpe_fdo_shm_exported_buffer_get_shm_buffer(*mut c_void) -> *mut c_void;
+		fn wl_shm_buffer_begin_access(*mut c_void);
+		fn wl_shm_buffer_end_access(*mut c_void);
+		fn wl_shm_buffer_get_data(*mut c_void) -> *mut c_void;
+		fn wl_shm_buffer_get_stride(*mut c_void) -> i32;
+		fn wl_shm_buffer_get_format(*mut c_void) -> u32;
+		fn wl_shm_buffer_get_width(*mut c_void) -> i32;
+		fn wl_shm_buffer_get_height(*mut c_void) -> i32;
+		fn wl_resource_add_destroy_listener(*mut c_void, *mut Listener);
+		fn wl_list_remove(*mut WlList);
+	}
+}
+
+api! {
+	/// The WPE-only WebKit functions.
+	struct WebKitWpe {
+		fn webkit_web_view_backend_new(*mut c_void, Option<Destroy>, *mut c_void) -> *mut c_void;
+		fn webkit_web_view_get_type() -> usize;
+		fn webkit_network_session_new(*const c_char, *const c_char) -> *mut c_void;
+	}
+}
+
+/// `g_object_new`.
+type ObjectNew = unsafe extern "C" fn(usize, *const c_char, ...) -> *mut c_void;
+
+/// `wpe_view_backend_exportable_fdo_client`.
+#[repr(C)]
+struct Client {
+	/// A buffer that is neither shared memory nor `linux-dmabuf` (`wl_drm`).
+	export_buffer_resource: unsafe extern "C" fn(*mut c_void, *mut c_void),
+	/// A `linux-dmabuf` buffer.
+	export_dmabuf_resource: unsafe extern "C" fn(*mut c_void, *const DmabufResource),
+	/// A shared-memory buffer.
+	export_shm_buffer:      unsafe extern "C" fn(*mut c_void, *mut c_void),
+	/// Reserved.
+	reserved:               [Option<unsafe extern "C" fn()>; 2],
+}
+
+/// `wpe_view_backend_exportable_fdo_dmabuf_resource`.
+#[repr(C)]
+struct DmabufResource {
+	/// The nested compositor's `wl_buffer` resource.
+	buffer_resource: *mut c_void,
+	/// Width in px.
+	width:           u32,
+	/// Height in px.
+	height:          u32,
+	/// DRM fourcc.
+	format:          u32,
+	/// Planes used.
+	n_planes:        u8,
+	/// Their descriptors.
+	fds:             [c_int; 4],
+	/// Their strides.
+	strides:         [u32; 4],
+	/// Their offsets.
+	offsets:         [u32; 4],
+	/// Their modifiers.
+	modifiers:       [u64; 4],
+}
+
+/// `struct wl_list`.
+#[repr(C)]
+struct WlList {
+	/// Previous.
+	prev: *mut Self,
+	/// Next.
+	next: *mut Self,
+}
+
+/// `struct wl_listener` with what its notification needs after it.
+#[repr(C)]
+struct Listener {
+	/// Its link in the resource's destroy signal.
+	link:   WlList,
+	/// `wl_notify_func_t`.
+	notify: unsafe extern "C" fn(*mut Self, *mut c_void),
+	/// The page.
+	page:   *const State,
+	/// The buffer's key.
+	key:    usize,
+}
+
+/// `wpe_input_keyboard_event`.
+#[repr(C)]
+struct KeyboardEvent {
+	/// Milliseconds.
+	time:              u32,
+	/// The keysym.
+	key_code:          u32,
+	/// The XKB keycode.
+	hardware_key_code: u32,
+	/// Pressed.
+	pressed:           bool,
+	/// `wpe_input_modifier` bits.
+	modifiers:         u32,
+}
+
+/// `wpe_input_pointer_event`.
+#[repr(C)]
+struct PointerEvent {
+	/// Motion 1, button 2.
+	kind:      c_int,
+	/// Milliseconds.
+	time:      u32,
+	/// Device px.
+	x:         c_int,
+	/// Device px.
+	y:         c_int,
+	/// 1 left, 2 right, 3 middle.
+	button:    u32,
+	/// Pressed 1.
+	state:     u32,
+	/// `wpe_input_modifier` bits.
+	modifiers: u32,
+}
+
+/// `wpe_input_axis_2d_event`.
+#[repr(C)]
+struct AxisEvent {
+	/// Smooth motion with the 2D mask.
+	kind:      c_int,
+	/// Milliseconds.
+	time:      u32,
+	/// Device px.
+	x:         c_int,
+	/// Device px.
+	y:         c_int,
+	/// Unused for 2D events.
+	axis:      u32,
+	/// Unused for 2D events.
+	value:     i32,
+	/// `wpe_input_modifier` bits.
+	modifiers: u32,
+	/// Horizontal delta.
+	x_axis:    f64,
+	/// Vertical delta.
+	y_axis:    f64,
+}
+
+/// `wpe_input_touch_event_raw`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TouchPoint {
+	/// Down 1, motion 2, up 3.
+	kind: c_int,
+	/// Milliseconds.
+	time: u32,
+	/// Its id.
+	id:   c_int,
+	/// Device px.
+	x:    i32,
+	/// Device px.
+	y:    i32,
+}
+
+/// `wpe_input_touch_event`.
+#[repr(C)]
+struct TouchEvent {
+	/// Every point down.
+	points:    *const TouchPoint,
+	/// How many.
+	count:     u64,
+	/// What the point that changed did.
+	kind:      c_int,
+	/// The point that changed.
+	id:        i32,
+	/// Milliseconds.
+	time:      u32,
+	/// `wpe_input_modifier` bits.
+	modifiers: u32,
+}
+
+/// `wpe_view_activity_state` bits.
+const VISIBLE: u32 = 1;
+/// Focused.
+const FOCUSED: u32 = 2;
+/// In a window.
+const IN_WINDOW: u32 = 4;
+/// `wpe_input_pointer_event_type_motion`.
+const POINTER_MOTION: c_int = 1;
+/// `wpe_input_pointer_event_type_button`.
+const POINTER_BUTTON: c_int = 2;
+/// `wpe_input_axis_event_type_motion_smooth | wpe_input_axis_event_type_mask_2d`.
+const AXIS_SMOOTH_2D: c_int = 2 | (1 << 16);
+/// `WL_SHM_FORMAT_XRGB8888`.
+const SHM_XRGB: u32 = 1;
+
+/// The fdo client's callbacks.
+static CLIENT: Client = Client {
+	export_buffer_resource,
+	export_dmabuf_resource,
+	export_shm_buffer,
+	reserved: [None, None],
+};
+
+/// WPE WebKit, loaded.
+pub struct Engine {
+	/// GLib.
+	glib:     Glib,
+	/// The shared WebKit API.
+	webkit:   webkit::Api,
+	/// The WPE-only WebKit functions.
+	wpe_kit:  WebKitWpe,
+	/// `g_object_new`.
+	new:      ObjectNew,
+	/// libwpe.
+	wpe:      Wpe,
+	/// WPEBackend-fdo.
+	fdo:      Fdo,
+	/// Network sessions by profile.
+	sessions: RefCell<HashMap<String, usize>>,
+}
+
+impl Engine {
+	/// Loads WPE WebKit 2.0, libwpe and WPEBackend-fdo, and sets the backend
+	/// up for GPU buffers (`caps` permitting) or shared memory.
+	pub fn load(caps: Caps) -> Result<Self, String> {
+		let lib = Library::open(&[c"libWPEWebKit-2.0.so.1"]).ok_or("libWPEWebKit-2.0.so.1 not found")?;
+		let fdo_lib = Library::open(&[c"libWPEBackend-fdo-1.0.so.1"])
+			.ok_or("libWPEBackend-fdo-1.0.so.1 not found")?;
+		let wpe = Wpe::load(lib)?;
+		let fdo = Fdo::load(fdo_lib)?;
+		let webkit = webkit::Api::load(lib)?;
+		let wpe_kit = WebKitWpe::load(lib)?;
+		let new = lib.symbol(c"g_object_new").ok_or("missing g_object_new")?;
+		// SAFETY: `g_object_new`'s address.
+		let new: ObjectNew = unsafe { std::mem::transmute(new) };
+		// SAFETY: plain initialization calls, once per process.
+		unsafe {
+			if !(wpe.wpe_loader_init)(c"libWPEBackend-fdo-1.0.so.1".as_ptr()) {
+				return Err(String::from("libwpe cannot load WPEBackend-fdo"));
+			}
+			let gpu = caps.dmabuf
+				&& egl::display(caps.display).is_some_and(|display| (fdo.wpe_fdo_initialize_for_egl_display)(display));
+			if !gpu && !(fdo.wpe_fdo_initialize_shm)() {
+				return Err(String::from("WPEBackend-fdo cannot start"));
+			}
+		}
+		let glib = Glib::load(lib)?;
+		Ok(Self { glib, webkit, wpe_kit, new, wpe, fdo, sessions: RefCell::default() })
+	}
+
+	/// GLib.
+	pub const fn glib(&'static self) -> &'static Glib {
+		&self.glib
+	}
+
+	/// `profile`'s network session (made once).
+	fn session(&self, profile: Option<&str>) -> *mut c_void {
+		let name = profile.unwrap_or_default().to_owned();
+		if let Some(&session) = self.sessions.borrow().get(&name) {
+			return session as *mut c_void;
+		}
+		let (data, cache) = profile_dirs(profile);
+		let path = |dir: Option<std::path::PathBuf>| dir.map(|d| glib::c_string(&d.to_string_lossy()));
+		let (data, cache) = (path(data), path(cache));
+		let ptr = |s: &Option<std::ffi::CString>| s.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
+		// SAFETY: NUL-terminated directories (or null: WebKit's defaults).
+		let session = unsafe { (self.wpe_kit.webkit_network_session_new)(ptr(&data), ptr(&cache)) };
+		self.sessions.borrow_mut().insert(name, session as usize);
+		session
+	}
+
+	/// A page in `profile`'s session.
+	pub fn page(&'static self, profile: Option<&str>, report: Report, sink: Sink) -> Result<Page, String> {
+		let state = Rc::new(State {
+			fdo: &self.fdo,
+			sink,
+			exportable: Cell::new(std::ptr::null_mut()),
+			listeners: RefCell::new(Vec::new()),
+		});
+		let data = Rc::into_raw(Rc::clone(&state)).cast_mut().cast::<c_void>();
+		// SAFETY: `CLIENT` is static; `data` (a reference on `state`) lives
+		// until the backend's destroy notification drops it.
+		let exportable = unsafe { (self.fdo.wpe_view_backend_exportable_fdo_create)(&CLIENT, data, 1, 1) };
+		if exportable.is_null() {
+			// SAFETY: the reference made above, unused.
+			drop(unsafe { Rc::from_raw(data.cast::<State>()) });
+			return Err(String::from("WPEBackend-fdo cannot make a view backend"));
+		}
+		state.exportable.set(exportable);
+		// SAFETY: a live exportable.
+		let backend = unsafe { (self.fdo.wpe_view_backend_exportable_fdo_get_view_backend)(exportable) };
+		// SAFETY: WebKit takes the backend and calls `backend_destroyed`
+		// with `data` once done with it.
+		let view_backend =
+			unsafe { (self.wpe_kit.webkit_web_view_backend_new)(backend, Some(backend_destroyed), data) };
+		let session = self.session(profile);
+		// SAFETY: the web view type with its construct properties, the list
+		// NUL-terminated; the backend is handed over.
+		let raw = unsafe {
+			(self.new)(
+				(self.wpe_kit.webkit_web_view_get_type)(),
+				c"backend".as_ptr(),
+				view_backend,
+				c"network-session".as_ptr(),
+				session,
+				std::ptr::null::<c_char>(),
+			)
+		};
+		if raw.is_null() {
+			return Err(String::from("WPE WebKit cannot make a web view"));
+		}
+		// SAFETY: a new view of this engine, whose reference is handed over.
+		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report) };
+		// SAFETY: a live backend.
+		unsafe { (self.wpe.wpe_view_backend_add_activity_state)(backend, VISIBLE | IN_WINDOW) };
+		Ok(Page {
+			engine: self,
+			view,
+			state,
+			backend,
+			buttons: Cell::new(0),
+			button: Cell::new((0, 0)),
+			touches: RefCell::new(Vec::new()),
+		})
+	}
+}
+
+/// What the backend's callbacks reach: the frame sink and the exportable.
+struct State {
+	/// WPEBackend-fdo.
+	fdo:        &'static Fdo,
+	/// Where frames go.
+	sink:       Sink,
+	/// The exportable backend.
+	exportable: Cell<*mut c_void>,
+	/// Destroy listeners on the GPU buffers seen.
+	listeners:  RefCell<Vec<*mut Listener>>,
+}
+
+impl Drop for State {
+	fn drop(&mut self) {
+		for listener in self.listeners.take() {
+			// SAFETY: a listener still linked into its resource's signal (it
+			// unlinks itself from this list when notified).
+			unsafe {
+				(self.fdo.wl_list_remove)(&raw mut (*listener).link);
+				drop(Box::from_raw(listener));
+			}
+		}
+	}
+}
+
+/// One WPE page.
+pub struct Page {
+	/// The engine.
+	engine:  &'static Engine,
+	/// The view (dropped first: it releases the backend).
+	view:    View,
+	/// The backend's callbacks' state.
+	state:   Rc<State>,
+	/// The libwpe view backend.
+	backend: *mut c_void,
+	/// Buttons held (as [`Buttons`]).
+	buttons: Cell<Buttons>,
+	/// The last button event's button and state (motion events repeat it).
+	button:  Cell<(u32, u32)>,
+	/// Touch points down.
+	touches: RefCell<Vec<TouchPoint>>,
+}
+
+impl Page {
+	/// The shared view.
+	pub const fn view(&self) -> &View {
+		&self.view
+	}
+
+	/// Lays out at `width` × `height` CSS px at `scale` device px per CSS px.
+	pub fn resize(&self, width: u32, height: u32, scale: f64) {
+		let wpe = &self.engine.wpe;
+		// SAFETY: a live backend.
+		unsafe {
+			(wpe.wpe_view_backend_dispatch_set_device_scale_factor)(self.backend, scale as f32);
+			(wpe.wpe_view_backend_dispatch_set_size)(self.backend, width.max(1), height.max(1));
+		}
+	}
+
+	/// Shows or hides the page.
+	pub fn set_visible(&self, visible: bool) {
+		let wpe = &self.engine.wpe;
+		// SAFETY: a live backend.
+		unsafe {
+			if visible {
+				(wpe.wpe_view_backend_add_activity_state)(self.backend, VISIBLE);
+			} else {
+				(wpe.wpe_view_backend_remove_activity_state)(self.backend, VISIBLE);
+			}
+		}
+	}
+
+	/// Focuses or blurs the page.
+	pub fn set_focused(&self, focused: bool) {
+		let wpe = &self.engine.wpe;
+		// SAFETY: a live backend.
+		unsafe {
+			if focused {
+				(wpe.wpe_view_backend_add_activity_state)(self.backend, FOCUSED);
+			} else {
+				(wpe.wpe_view_backend_remove_activity_state)(self.backend, FOCUSED);
+			}
+		}
+	}
+
+	/// Feeds `input` to the page.
+	pub fn input(&self, input: &Input) {
+		let wpe = &self.engine.wpe;
+		let time = (now() * 1000.0) as u64 as u32;
+		match *input {
+			Input::Motion { x, y, buttons, held } => {
+				self.buttons.set(buttons);
+				let (button, state) = self.button.get();
+				let mut event = PointerEvent {
+					kind: POINTER_MOTION,
+					time,
+					x: x.round() as c_int,
+					y: y.round() as c_int,
+					button,
+					state,
+					modifiers: modifiers(held, buttons),
+				};
+				// SAFETY: a live backend and a filled event.
+				unsafe { (wpe.wpe_view_backend_dispatch_pointer_event)(self.backend, &mut event) };
+			},
+			Input::Button { x, y, button, pressed, buttons, held, .. } => {
+				self.buttons.set(buttons);
+				let button = match button {
+					MouseButton::Left => 1,
+					MouseButton::Right => 2,
+					MouseButton::Middle => 3,
+				};
+				self.button.set((button, u32::from(pressed)));
+				let mut event = PointerEvent {
+					kind: POINTER_BUTTON,
+					time,
+					x: x.round() as c_int,
+					y: y.round() as c_int,
+					button,
+					state: u32::from(pressed),
+					modifiers: modifiers(held, buttons),
+				};
+				// SAFETY: as above.
+				unsafe { (wpe.wpe_view_backend_dispatch_pointer_event)(self.backend, &mut event) };
+			},
+			Input::Leave => {
+				let mut event = PointerEvent {
+					kind: POINTER_MOTION,
+					time,
+					x: -1,
+					y: -1,
+					button: 0,
+					state: 0,
+					modifiers: 0,
+				};
+				// SAFETY: as above.
+				unsafe { (wpe.wpe_view_backend_dispatch_pointer_event)(self.backend, &mut event) };
+			},
+			Input::Scroll { x, y, dx, dy, held, .. } => {
+				// WebKit's wheel deltas point the other way (content moving).
+				let mut event = AxisEvent {
+					kind: AXIS_SMOOTH_2D,
+					time,
+					x: x.round() as c_int,
+					y: y.round() as c_int,
+					axis: 0,
+					value: 0,
+					modifiers: modifiers(held, self.buttons.get()),
+					x_axis: -dx,
+					y_axis: -dy,
+				};
+				// SAFETY: as above; a 2D event read through its base.
+				unsafe { (wpe.wpe_view_backend_dispatch_axis_event)(self.backend, (&raw mut event).cast()) };
+			},
+			Input::Key { code, sym, pressed, held, .. } => {
+				let mut event = KeyboardEvent {
+					time,
+					key_code: sym,
+					hardware_key_code: code + 8,
+					pressed,
+					modifiers: modifiers(held, 0),
+				};
+				// SAFETY: as above.
+				unsafe { (wpe.wpe_view_backend_dispatch_keyboard_event)(self.backend, &mut event) };
+			},
+			Input::Touch { id, phase, x, y } => {
+				let kind = match phase {
+					TouchPhase::Down => 1,
+					TouchPhase::Motion => 2,
+					TouchPhase::Up => 3,
+				};
+				let point = TouchPoint { kind, time, id, x: x.round() as i32, y: y.round() as i32 };
+				let mut touches = self.touches.borrow_mut();
+				match touches.iter_mut().find(|t| t.id == id) {
+					Some(t) => *t = point,
+					None => touches.push(point),
+				}
+				let mut event = TouchEvent {
+					points: touches.as_ptr(),
+					count: touches.len() as u64,
+					kind,
+					id,
+					time,
+					modifiers: 0,
+				};
+				// SAFETY: as above; `touches` outlives the call.
+				unsafe { (wpe.wpe_view_backend_dispatch_touch_event)(self.backend, &mut event) };
+				if phase == TouchPhase::Up {
+					touches.retain(|t| t.id != id);
+				}
+			},
+		}
+	}
+
+	/// The last frame is on screen.
+	pub fn frame_done(&self) {
+		// SAFETY: a live exportable.
+		unsafe {
+			(self.engine.fdo.wpe_view_backend_exportable_fdo_dispatch_frame_complete)(
+				self.state.exportable.get(),
+			);
+		}
+	}
+
+	/// Hands GPU buffer `key` back.
+	pub fn release(&self, key: usize) {
+		// SAFETY: a live exportable; `key` is a buffer resource it exported
+		// (an unknown one is ignored).
+		unsafe {
+			(self.engine.fdo.wpe_view_backend_exportable_fdo_dispatch_release_buffer)(
+				self.state.exportable.get(),
+				key as *mut c_void,
+			);
+		}
+	}
+}
+
+/// libwpe's modifier bits for `held` and `buttons`.
+const fn modifiers(held: Held, buttons: Buttons) -> u32 {
+	let mut bits = 0;
+	if held.ctrl {
+		bits |= 1;
+	}
+	if held.shift {
+		bits |= 2;
+	}
+	if held.alt {
+		bits |= 4;
+	}
+	if held.meta {
+		bits |= 8;
+	}
+	if buttons & 1 != 0 {
+		bits |= 1 << 20;
+	}
+	if buttons & 2 != 0 {
+		bits |= 1 << 21;
+	}
+	if buttons & 4 != 0 {
+		bits |= 1 << 22;
+	}
+	bits
+}
+
+/// WebKit is done with the view backend: destroys the exportable and drops
+/// the callbacks' reference.
+unsafe extern "C" fn backend_destroyed(data: *mut c_void) {
+	// SAFETY: `data` is the reference `Engine::page` handed over.
+	let state = unsafe { Rc::from_raw(data.cast::<State>()) };
+	// SAFETY: the live exportable, destroyed once.
+	unsafe { (state.fdo.wpe_view_backend_exportable_fdo_destroy)(state.exportable.get()) };
+}
+
+/// A `wl_drm` buffer: not shown (Mesa offers GPU buffers as `linux-dmabuf`);
+/// released and the page let on.
+unsafe extern "C" fn export_buffer_resource(data: *mut c_void, resource: *mut c_void) {
+	// SAFETY: `data` is the callbacks' state, alive while the exportable is.
+	let state = unsafe { &*data.cast::<State>() };
+	// SAFETY: the live exportable and the resource it exported.
+	unsafe {
+		(state.fdo.wpe_view_backend_exportable_fdo_dispatch_release_buffer)(state.exportable.get(), resource);
+		(state.fdo.wpe_view_backend_exportable_fdo_dispatch_frame_complete)(state.exportable.get());
+	}
+}
+
+/// A GPU frame: shown as is; its key is the nested buffer resource, whose
+/// destruction is watched so the presenter drops its own buffer.
+unsafe extern "C" fn export_dmabuf_resource(data: *mut c_void, resource: *const DmabufResource) {
+	// SAFETY: as above; `resource` is valid during the call.
+	let (state, resource) = unsafe { (&*data.cast::<State>(), &*resource) };
+	let key = resource.buffer_resource as usize;
+	let watched = state.listeners.borrow().iter().any(|&l| {
+		// SAFETY: listeners in the list are alive.
+		unsafe { (*l).key == key }
+	});
+	if !watched {
+		let listener = Box::into_raw(Box::new(Listener {
+			link:   WlList { prev: std::ptr::null_mut(), next: std::ptr::null_mut() },
+			notify: buffer_destroyed,
+			page:   std::ptr::from_ref(state),
+			key,
+		}));
+		// SAFETY: a live resource; the listener stays allocated until it
+		// is notified or the state unlinks it.
+		unsafe { (state.fdo.wl_resource_add_destroy_listener)(resource.buffer_resource, listener) };
+		state.listeners.borrow_mut().push(listener);
+	}
+	let planes = (0..usize::from(resource.n_planes.min(4)))
+		.map(|i| Plane {
+			fd:       resource.fds[i],
+			offset:   resource.offsets[i],
+			stride:   resource.strides[i],
+			modifier: resource.modifiers[i],
+		})
+		.collect();
+	(state.sink.frame)(Frame::Dmabuf(Dmabuf {
+		key,
+		width: resource.width,
+		height: resource.height,
+		format: resource.format,
+		planes,
+	}));
+}
+
+/// A GPU buffer's resource is going.
+unsafe extern "C" fn buffer_destroyed(listener: *mut Listener, _: *mut c_void) {
+	// SAFETY: a listener `export_dmabuf_resource` made; libwayland unlinks
+	// nothing itself, so it is unlinked here, then freed.
+	unsafe {
+		let state = &*(*listener).page;
+		let key = (*listener).key;
+		(state.fdo.wl_list_remove)(&raw mut (*listener).link);
+		state.listeners.borrow_mut().retain(|&l| l != listener);
+		drop(Box::from_raw(listener));
+		(state.sink.gone)(key);
+	}
+}
+
+/// A shared-memory frame: copied, then handed back at once.
+unsafe extern "C" fn export_shm_buffer(data: *mut c_void, exported: *mut c_void) {
+	// SAFETY: as above.
+	let state = unsafe { &*data.cast::<State>() };
+	let fdo = state.fdo;
+	// SAFETY: the exported buffer is valid until released below; its
+	// memory is read between begin and end of access.
+	unsafe {
+		let buffer = (fdo.wpe_fdo_shm_exported_buffer_get_shm_buffer)(exported);
+		if !buffer.is_null() {
+			(fdo.wl_shm_buffer_begin_access)(buffer);
+			let width = (fdo.wl_shm_buffer_get_width)(buffer).max(0) as u32;
+			let height = (fdo.wl_shm_buffer_get_height)(buffer).max(0) as u32;
+			let stride = (fdo.wl_shm_buffer_get_stride)(buffer).max(0) as u32;
+			let pixels = (fdo.wl_shm_buffer_get_data)(buffer).cast::<u8>();
+			if !pixels.is_null() && width > 0 && height > 0 && stride >= width * 4 {
+				let format = if (fdo.wl_shm_buffer_get_format)(buffer) == SHM_XRGB {
+					wl_shm::Format::Xrgb8888
+				} else {
+					wl_shm::Format::Argb8888
+				};
+				let data = std::slice::from_raw_parts(pixels, stride as usize * height as usize);
+				(state.sink.frame)(Frame::Shm(Shm { width, height, stride, format, data }));
+			}
+			(fdo.wl_shm_buffer_end_access)(buffer);
+		}
+		(fdo.wpe_view_backend_exportable_fdo_dispatch_release_shm_exported_buffer)(
+			state.exportable.get(),
+			exported,
+		);
+	}
+}

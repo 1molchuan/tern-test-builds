@@ -9,7 +9,7 @@ use wayland_client::{
 	Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
 	globals::GlobalListContents,
 	protocol::{
-		wl_buffer::WlBuffer,
+		wl_buffer::{self, WlBuffer},
 		wl_callback::{self, WlCallback},
 		wl_compositor::WlCompositor,
 		wl_keyboard::{self, WlKeyboard},
@@ -32,9 +32,17 @@ use wayland_protocols::{
 		ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
 	},
 	wp::{
+		alpha_modifier::v1::client::{
+			wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
+			wp_alpha_modifier_v1::WpAlphaModifierV1,
+		},
 		cursor_shape::v1::client::{
 			wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
 			wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+		},
+		linux_dmabuf::zv1::client::{
+			zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+			zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 		},
 		fractional_scale::v1::client::{
 			wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
@@ -80,7 +88,8 @@ use wayland_protocols::{
 use super::{
 	frame::StripOf,
 	keyboard::Keyboard,
-	shared::{Axes, Shared},
+	shared::{Axes, Shared, Touch},
+	web::{self, BufferData, WebFrame, WebSurface, engine::TouchPhase},
 	window::Win,
 };
 use crate::{Point, ScrollPhase};
@@ -135,6 +144,97 @@ delegate_noop!(State: ZwpPointerGesturesV1);
 delegate_noop!(State: XdgSystemBellV1);
 delegate_noop!(State: ignore XdgToplevelIconManagerV1);
 delegate_noop!(State: XdgToplevelIconV1);
+delegate_noop!(State: ignore ZwpLinuxDmabufV1);
+delegate_noop!(State: WpAlphaModifierV1);
+delegate_noop!(State: WpAlphaModifierSurfaceV1);
+
+impl Dispatch<WlSurface, WebSurface> for State {
+	fn event(
+		_: &mut Self,
+		_: &WlSurface,
+		_: wl_surface::Event,
+		_: &WebSurface,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+	}
+}
+
+impl Dispatch<WlBuffer, BufferData> for State {
+	fn event(
+		state: &mut Self,
+		_: &WlBuffer,
+		event: wl_buffer::Event,
+		data: &BufferData,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if matches!(event, wl_buffer::Event::Release)
+			&& let Some(buffer) = data.get()
+			&& let Some(win) = state.window(buffer.window)
+		{
+			win.webviews.released(buffer.view, buffer.slot);
+		}
+	}
+}
+
+impl Dispatch<ZwpLinuxBufferParamsV1, BufferData> for State {
+	fn event(
+		state: &mut Self,
+		params: &ZwpLinuxBufferParamsV1,
+		event: zwp_linux_buffer_params_v1::Event,
+		data: &BufferData,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let Some(&made) = data.get() else {
+			return;
+		};
+		let web::Slot::Dmabuf(key) = made.slot else {
+			return;
+		};
+		let buffer = match event {
+			zwp_linux_buffer_params_v1::Event::Created { buffer } => {
+				if let Some(data) = buffer.data::<BufferData>() {
+					let _ = data.set(made);
+				}
+				Some(buffer)
+			},
+			zwp_linux_buffer_params_v1::Event::Failed => None,
+			_ => return,
+		};
+		params.destroy();
+		match state.window(made.window) {
+			Some(win) => win.webviews.imported(&state.shared, made.view, key, buffer),
+			None => {
+				if let Some(buffer) = buffer {
+					buffer.destroy();
+				}
+			},
+		}
+	}
+
+	wayland_client::event_created_child!(State, ZwpLinuxBufferParamsV1, [
+		zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (WlBuffer, BufferData::new()),
+	]);
+}
+
+impl Dispatch<WlCallback, WebFrame> for State {
+	fn event(
+		state: &mut Self,
+		_: &WlCallback,
+		event: wl_callback::Event,
+		frame: &WebFrame,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let wl_callback::Event::Done { .. } = event
+			&& let Some(win) = state.window(frame.window)
+		{
+			win.webviews.frame_done(frame.view);
+		}
+	}
+}
 
 impl Dispatch<WlRegistry, GlobalListContents> for State {
 	fn event(
@@ -469,6 +569,16 @@ impl Dispatch<WlPointer, ()> for State {
 		let seat = &state.shared.seat;
 		match event {
 			wl_pointer::Event::Enter { serial, surface, surface_x, surface_y } => {
+				if let Some(at) = web::surface_of(&surface) {
+					let Some(win) = state.window(at.window) else {
+						return;
+					};
+					seat.enter_serial.set(serial);
+					seat.pointer_focus.set(Some(win.id));
+					let local = Point { x: surface_x, y: surface_y };
+					win.webviews.pointer_enter(&win, at.view, at.strip, local);
+					return;
+				}
 				let (win, strip) = match surface.data::<StripOf>() {
 					Some(of) => (state.window(of.window), Some(of.strip)),
 					None => (state.window_of(&surface), None),
@@ -485,18 +595,31 @@ impl Dispatch<WlPointer, ()> for State {
 				seat.buttons.set(0);
 				if let Some(win) = state.pointer_window() {
 					seat.pointer_focus.set(None);
-					win.pointer_leave();
+					if win.webviews.pointing() {
+						win.webviews.pointer_leave(&win);
+					} else {
+						win.pointer_leave();
+					}
 				}
 			},
 			wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
 				if let Some(win) = state.pointer_window() {
-					win.pointer_motion(Point { x: surface_x, y: surface_y });
+					let pos = Point { x: surface_x, y: surface_y };
+					if win.webviews.pointing() {
+						win.webviews.pointer_motion(&win, pos);
+					} else {
+						win.pointer_motion(pos);
+					}
 				}
 			},
 			wl_pointer::Event::Button { serial, button, state: pressed, .. } => {
 				if let Some(win) = state.pointer_window() {
 					let pressed = pressed == WEnum::Value(wl_pointer::ButtonState::Pressed);
-					win.pointer_button(serial, button, pressed);
+					if win.webviews.pointing() {
+						win.webviews.pointer_button(&win, serial, button, pressed);
+					} else {
+						win.pointer_button(serial, button, pressed);
+					}
 				}
 			},
 			wl_pointer::Event::Axis { axis: WEnum::Value(axis), value, .. } => {
@@ -538,7 +661,11 @@ impl Dispatch<WlPointer, ()> for State {
 				if axes.any
 					&& let Some(win) = state.pointer_window()
 				{
-					win.pointer_frame(axes);
+					if win.webviews.pointing() {
+						win.web_pointer_frame(axes);
+					} else {
+						win.pointer_frame(axes);
+					}
 				}
 			},
 			_ => {},
@@ -618,6 +745,17 @@ impl Dispatch<WlTouch, ()> for State {
 		let seat = &state.shared.seat;
 		match event {
 			wl_touch::Event::Down { serial, surface, id, x, y, .. } => {
+				if let Some(at) = web::surface_of(&surface) {
+					let Some(win) = state.window(at.window) else {
+						return;
+					};
+					seat.serial.set(serial);
+					let pos = Point { x, y };
+					let web = Some((at.view, at.strip));
+					seat.touches.borrow_mut().push(Touch { id, window: win.id, pos, primary: false, web });
+					win.webviews.touch(&win, at.view, at.strip, id, TouchPhase::Down, pos);
+					return;
+				}
 				if let Some(win) = state.window_of(&surface) {
 					win.touch_down(serial, id, Point { x, y });
 				}
@@ -632,7 +770,12 @@ impl Dispatch<WlTouch, ()> for State {
 					*touch
 				};
 				if let Some(win) = state.window(touch.window) {
-					win.touch_motion(touch);
+					match touch.web {
+						Some((view, strip)) => {
+							win.webviews.touch(&win, view, strip, id, TouchPhase::Motion, touch.pos);
+						},
+						None => win.touch_motion(touch),
+					}
 				}
 			},
 			wl_touch::Event::Up { id, .. } => {
@@ -644,14 +787,24 @@ impl Dispatch<WlTouch, ()> for State {
 					touches.remove(at)
 				};
 				if let Some(win) = state.window(touch.window) {
-					win.touch_up(touch);
+					match touch.web {
+						Some((view, strip)) => {
+							win.webviews.touch(&win, view, strip, id, TouchPhase::Up, touch.pos);
+						},
+						None => win.touch_up(touch),
+					}
 				}
 			},
 			wl_touch::Event::Cancel => {
 				let touches = std::mem::take(&mut *seat.touches.borrow_mut());
 				for touch in touches {
 					if let Some(win) = state.window(touch.window) {
-						win.touch_cancel(touch.id);
+						match touch.web {
+							Some((view, strip)) => {
+								win.webviews.touch(&win, view, strip, touch.id, TouchPhase::Up, touch.pos);
+							},
+							None => win.touch_cancel(touch.id),
+						}
 					}
 				}
 			},

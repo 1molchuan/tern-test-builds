@@ -1,0 +1,314 @@
+//! The two engines behind one interface: WPE WebKit ([`super::wpe`]) when
+//! it is installed, else WebKitGTK 4.1 ([`super::gtk`]). Each loads once
+//! per process, on the first web view; [`Engine`] creates [`Page`]s, which
+//! hand their frames to the presenter ([`Frame`]) and take input in device
+//! pixels of their frames ([`Input`]). Navigation, page reports and (later)
+//! page driving are the shared [`View`](super::webkit::View)'s.
+//!
+//! `STENCIL_WEBKIT=wpe` or `=gtk` picks one engine (no fallback), for
+//! comparing them and for systems where one misbehaves.
+
+use std::{ffi::c_void, os::fd::RawFd, path::PathBuf, sync::OnceLock};
+
+use wayland_client::protocol::wl_shm;
+
+use super::{glib::Glib, gtk, webkit::Report, wpe};
+use crate::{MouseButton, WebNav, conventions::Held};
+
+/// A page's frame, handed to the presenter while the engine's callback
+/// runs.
+pub enum Frame<'a> {
+	/// Pixels in memory (copied before the call returns).
+	Shm(Shm<'a>),
+	/// A GPU buffer the presenter shows as is until it calls
+	/// [`Page::release`] with its key.
+	Dmabuf(Dmabuf),
+}
+
+/// Pixels in memory: rows of premultiplied ARGB (`wl_shm` byte order).
+pub struct Shm<'a> {
+	/// Width in device px.
+	pub width:  u32,
+	/// Height in device px.
+	pub height: u32,
+	/// Bytes per row.
+	pub stride: u32,
+	/// `Argb8888` or `Xrgb8888` (opaque).
+	pub format: wl_shm::Format,
+	/// `stride * height` bytes.
+	pub data:   &'a [u8],
+}
+
+/// A GPU buffer (`linux-dmabuf`): its planes stay valid until released.
+pub struct Dmabuf {
+	/// Identifies the buffer while it lives (the engine reuses it).
+	pub key:    usize,
+	/// Width in device px.
+	pub width:  u32,
+	/// Height in device px.
+	pub height: u32,
+	/// DRM fourcc.
+	pub format: u32,
+	/// Its planes.
+	pub planes: Vec<Plane>,
+}
+
+/// One plane of a [`Dmabuf`].
+#[derive(Clone, Copy, Debug)]
+pub struct Plane {
+	/// Its descriptor (the engine's; duplicated by whoever keeps it).
+	pub fd:       RawFd,
+	/// Offset in bytes.
+	pub offset:   u32,
+	/// Bytes per row.
+	pub stride:   u32,
+	/// DRM format modifier.
+	pub modifier: u64,
+}
+
+/// Where a page's frames go; also told when a GPU buffer it was showing is
+/// gone (by [`Frame::Dmabuf`]'s key).
+pub struct Sink {
+	/// A frame to show.
+	pub frame: Box<dyn Fn(Frame<'_>)>,
+	/// The engine destroyed the GPU buffer with this key.
+	pub gone:  Box<dyn Fn(usize)>,
+}
+
+/// Mouse buttons held, as bits: left 1, right 2, middle 4.
+pub type Buttons = u8;
+
+/// Input for a page, positions in device px of its frames.
+#[derive(Clone, Debug)]
+pub enum Input {
+	/// The pointer moved (or entered) to `(x, y)`.
+	Motion {
+		/// Position.
+		x:       f64,
+		/// Position.
+		y:       f64,
+		/// Buttons held.
+		buttons: Buttons,
+		/// Modifiers held.
+		held:    Held,
+	},
+	/// A button went down or up at `(x, y)`.
+	Button {
+		/// Position.
+		x:       f64,
+		/// Position.
+		y:       f64,
+		/// Which.
+		button:  MouseButton,
+		/// Down (`true`) or up.
+		pressed: bool,
+		/// Buttons held after this change.
+		buttons: Buttons,
+		/// Click count of a press (1, 2, 3, …).
+		clicks:  u32,
+		/// Modifiers held.
+		held:    Held,
+	},
+	/// The pointer left the page.
+	Leave,
+	/// Scrolling at `(x, y)` by `(dx, dy)` device px (positive: towards the
+	/// bottom right, as the wheel moves the pointer's view down).
+	Scroll {
+		/// Position.
+		x:       f64,
+		/// Position.
+		y:       f64,
+		/// Horizontal travel.
+		dx:      f64,
+		/// Vertical travel.
+		dy:      f64,
+		/// Modifiers held.
+		held:    Held,
+	},
+	/// A key went down (`repeat`: auto-repeated) or up.
+	Key {
+		/// Evdev code.
+		code:    u32,
+		/// The keysym it produces under the current modifiers and layout.
+		sym:     u32,
+		/// Down (`true`) or up.
+		pressed: bool,
+		/// The text it types, if any.
+		text:    Option<String>,
+		/// Modifiers held.
+		held:    Held,
+	},
+	/// A finger touched down, moved or lifted.
+	Touch {
+		/// The compositor's id.
+		id:    i32,
+		/// What happened.
+		phase: TouchPhase,
+		/// Position.
+		x:     f64,
+		/// Position.
+		y:     f64,
+	},
+}
+
+/// What a finger did ([`Input::Touch`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchPhase {
+	/// Touched down.
+	Down,
+	/// Moved.
+	Motion,
+	/// Lifted (or the compositor cancelled it).
+	Up,
+}
+
+/// What the host offers the engines.
+#[derive(Clone, Copy, Debug)]
+pub struct Caps {
+	/// The connection's `wl_display` (for an EGL display on it).
+	pub display: *mut c_void,
+	/// The compositor imports GPU buffers (`zwp_linux_dmabuf_v1`).
+	pub dmabuf:  bool,
+}
+
+/// The process's web engine.
+pub enum Engine {
+	/// WPE WebKit.
+	Wpe(wpe::Engine),
+	/// WebKitGTK 4.1.
+	Gtk(gtk::Engine),
+}
+
+/// The process's engine, loaded on the first web view, or why none loads.
+static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
+
+// SAFETY: the engines (their function tables, GLib's acquired context) are
+// only ever used on the main thread, which runs the host; the `static` only
+// gives them the process's lifetime, as the libraries have.
+#[expect(clippy::non_send_fields_in_send_ty, reason = "used on the main thread only, as above")]
+unsafe impl Send for Engine {}
+// SAFETY: as above.
+unsafe impl Sync for Engine {}
+
+impl Engine {
+	/// The process's engine, loaded on first use (main thread), or why none
+	/// loads.
+	pub fn get(caps: Caps) -> Result<&'static Self, String> {
+		ENGINE.get_or_init(|| Self::load(caps)).as_ref().map_err(Clone::clone)
+	}
+
+	/// Loads the engine `STENCIL_WEBKIT` names, else WPE WebKit, else
+	/// WebKitGTK.
+	fn load(caps: Caps) -> Result<Self, String> {
+		let choice = std::env::var("STENCIL_WEBKIT").unwrap_or_default();
+		let wpe = || wpe::Engine::load(caps).map(Self::Wpe);
+		let gtk = || gtk::Engine::load().map(Self::Gtk);
+		let engine = match choice.as_str() {
+			"wpe" => wpe().map_err(|e| format!("WPE WebKit is unavailable ({e})")),
+			"gtk" => gtk().map_err(|e| format!("WebKitGTK is unavailable ({e})")),
+			_ => wpe().or_else(|wpe| {
+				gtk().map_err(|gtk| {
+					format!(
+						"Web pages need WPE WebKit or WebKitGTK 4.1: install wpewebkit with \
+						 wpebackend-fdo (Debian, Ubuntu: libwpewebkit-2.0-1 \
+						 libwpebackend-fdo-1.0-1), or webkit2gtk-4.1 (Debian, Ubuntu: \
+						 libwebkit2gtk-4.1-0; Nix: webkitgtk_4_1) [WPE: {wpe}; GTK: {gtk}]"
+					)
+				})
+			}),
+		}?;
+		Ok(engine)
+	}
+
+	/// GLib, which the host's loop drives.
+	pub const fn glib(&'static self) -> &'static Glib {
+		match self {
+			Self::Wpe(engine) => engine.glib(),
+			Self::Gtk(engine) => engine.glib(),
+		}
+	}
+
+	/// A page keeping its data in `profile`'s store (`None`: the default
+	/// one), reporting through `report` and handing frames to `sink`.
+	pub fn page(&'static self, profile: Option<&str>, report: Report, sink: Sink) -> Result<Page, String> {
+		match self {
+			Self::Wpe(engine) => engine.page(profile, report, sink).map(Page::Wpe),
+			Self::Gtk(engine) => engine.page(profile, report, sink).map(Page::Gtk),
+		}
+	}
+}
+
+/// The data and cache directories of `profile`'s store: under the app's
+/// state and cache directories, `WebKit/<profile>` (`default` for `None`).
+pub fn profile_dirs(profile: Option<&str>) -> (Option<PathBuf>, Option<PathBuf>) {
+	let env = crate::user::Env::current();
+	let app = &crate::app_identity().id;
+	let name: String = profile
+		.unwrap_or("default")
+		.chars()
+		.map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+		.collect();
+	let at = |dir: Option<PathBuf>| dir.map(|d| d.join("WebKit").join(&name));
+	(at(env.state_dir(app)), at(env.cache_dir(app)))
+}
+
+/// One page of either engine.
+pub enum Page {
+	/// WPE WebKit's.
+	Wpe(wpe::Page),
+	/// WebKitGTK's.
+	Gtk(gtk::Page),
+}
+
+/// Forwards a call to the engine's page.
+macro_rules! each {
+	($self:ident, $page:ident => $call:expr) => {
+		match $self {
+			Self::Wpe($page) => $call,
+			Self::Gtk($page) => $call,
+		}
+	};
+}
+
+impl Page {
+	/// Loads `url`.
+	pub fn load(&self, url: &str) {
+		each!(self, page => page.view().load(url));
+	}
+
+	/// Moves through history, reloads or stops.
+	pub fn go(&self, nav: WebNav) {
+		each!(self, page => page.view().go(nav));
+	}
+
+	/// Lays the page out at `width` × `height` CSS px, drawn at `scale`
+	/// device px per CSS px.
+	pub fn resize(&self, width: u32, height: u32, scale: f64) {
+		each!(self, page => page.resize(width, height, scale));
+	}
+
+	/// Shows (`true`: it renders) or hides the page.
+	pub fn set_visible(&self, visible: bool) {
+		each!(self, page => page.set_visible(visible));
+	}
+
+	/// Gives the page keyboard focus (`true`) or takes it away.
+	pub fn set_focused(&self, focused: bool) {
+		each!(self, page => page.set_focused(focused));
+	}
+
+	/// Feeds `input` to the page.
+	pub fn input(&self, input: &Input) {
+		each!(self, page => page.input(input));
+	}
+
+	/// The last frame is on screen: the page may draw the next.
+	pub fn frame_done(&self) {
+		each!(self, page => page.frame_done());
+	}
+
+	/// The presenter is done with GPU buffer `key`.
+	pub fn release(&self, key: usize) {
+		each!(self, page => page.release(key));
+	}
+}

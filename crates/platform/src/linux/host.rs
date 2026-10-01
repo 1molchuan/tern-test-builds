@@ -15,8 +15,8 @@ use super::{
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
 	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
-	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewEvent,
-	WebViewId, WindowOptions,
+	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
+	WindowOptions,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -511,17 +511,21 @@ impl Host {
 		Window { win: window::open(&self.win.shared, &options, Box::new(app)) }
 	}
 
-	/// [`WebViewEvent::Failed`] follows after the callback: Wayland has no
-	/// embeddable browser engine (WebKitGTK needs a GTK window of its own).
-	pub fn create_webview(&mut self, _url: &str, _rect: Rect, _profile: Option<&str>) -> WebViewId {
-		let id = WebViewId::next();
-		let event = WebViewEvent::Failed(String::from("web views are not supported on Linux"));
-		self.win.post(Event::WebView { id, event });
-		id
+	/// Embeds a web view loading `url` (nothing while empty) at `rect`
+	/// (points), above the app's content and the views made before, its
+	/// cookies and storage kept under the app's state directory in the
+	/// store named `profile` (`WebKit/<profile>`, `default` without one).
+	/// The page is WPE WebKit's, else WebKitGTK 4.1's (see the `web`
+	/// module), loaded on the first web view; when neither is installed (or
+	/// the compositor lacks subsurfaces or `wp_viewporter`)
+	/// [`WebViewEvent::Failed`](crate::WebViewEvent::Failed) follows, naming
+	/// the packages to install.
+	pub fn create_webview(&mut self, url: &str, rect: Rect, profile: Option<&str>) -> WebViewId {
+		self.win.webviews.create(&self.win, url, rect, profile)
 	}
 
-	/// Answers at once that there is no page: see
-	/// [`create_webview`](Self::create_webview).
+	/// Answers at once that there is no page to drive: Linux pages take no
+	/// page commands yet.
 	pub fn webview_call(
 		&mut self,
 		_id: WebViewId,
@@ -531,51 +535,83 @@ impl Host {
 		crate::webcall::unsupported()
 	}
 
-	/// No-op: see [`create_webview`](Self::create_webview).
-	pub const fn set_webview_visible(&mut self, _id: WebViewId, _visible: bool) {}
-
-	/// No-op: see [`create_webview`](Self::create_webview).
-	pub const fn webview_navigate(&mut self, _id: WebViewId, _url: &str) {}
-
-	/// No-op: see [`create_webview`](Self::create_webview).
-	pub const fn webview_go(&mut self, _id: WebViewId, _nav: WebNav) {}
-
-	/// No-op: see [`create_webview`](Self::create_webview).
-	pub const fn focus_webview(&mut self, _id: WebViewId, _focus: bool) {}
-
-	/// No-op: see [`create_webview`](Self::create_webview).
-	pub const fn destroy_webview(&mut self, _id: WebViewId) {}
-
-	/// No-op: see [`create_webview`](Self::create_webview).
-	pub const fn place_webview(
-		&mut self,
-		_id: WebViewId,
-		_rect: Rect,
-		_look: Option<&crate::WebViewLook>,
-	) {
+	/// Shows or hides web view `id` with the window's next commit; hiding
+	/// the focused one hands the keyboard back (a
+	/// [`WebViewEvent::Focus`](crate::WebViewEvent::Focus) of `false`).
+	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
+		self.win.webviews.set_visible(&self.win, id, visible);
 	}
 
-	/// No-op: see [`create_webview`](Self::create_webview).
-	pub const fn order_webviews(&mut self, _order: &[WebViewId]) {}
+	/// Loads `url` in web view `id`.
+	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
+		self.win.webviews.navigate(id, url);
+	}
 
-	/// No still ever comes: see [`create_webview`](Self::create_webview).
-	pub const fn webview_snapshot(&mut self, _id: WebViewId) {}
+	/// Moves web view `id` through its history, reloads or stops it.
+	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
+		self.win.webviews.go(id, nav);
+	}
 
-	/// `false`: there are no web views to move with the frame.
+	/// Gives web view `id` the keyboard (`focus`) or hands it back to the
+	/// app; [`WebViewEvent::Focus`](crate::WebViewEvent::Focus) follows.
+	/// While a page has the keyboard
+	/// its keys go to it, except chords with Ctrl, Alt or Super and function
+	/// keys, which reach it only when the app and its menu leave them
+	/// unused (the Edit menu's roles always reach it).
+	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
+		self.win.webviews.focus(&self.win, id, focus);
+	}
+
+	/// Removes web view `id`.
+	pub fn destroy_webview(&mut self, id: WebViewId) {
+		self.win.webviews.destroy(id);
+	}
+
+	/// Moves web view `id` to `rect` (points) and, with `look`, shapes it:
+	/// the part within the clip, less rounded corners and holes, shows in
+	/// whole points (aliased corners); opacity needs the compositor's
+	/// `wp_alpha_modifier_v1`, else a translucent page hides
+	/// ([`webview_alpha`](Self::webview_alpha)); a transformed page hides
+	/// ([`webview_transforms`](Self::webview_transforms)); a non-interactive
+	/// page passes clicks and moves to the app (and the wheel too unless
+	/// `look.wheel`). `look.zoom` draws the page at that scale (its layout
+	/// stays at `look.size`). `look.scrollbars` is not applied. Goes out
+	/// with the window's next commit.
+	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
+		self.win.webviews.place(&self.win, id, rect, look);
+	}
+
+	/// Stacks web views in `order`, back to front, above the ones it leaves
+	/// out (with the window's next commit).
+	pub fn order_webviews(&mut self, order: &[WebViewId]) {
+		self.win.webviews.order(order);
+	}
+
+	/// Takes a still of web view `id`'s last frame
+	/// ([`WebViewEvent::Snapshot`](crate::WebViewEvent::Snapshot) after the
+	/// callback); nothing before its
+	/// first frame.
+	pub fn webview_snapshot(&mut self, id: WebViewId) {
+		self.win.webviews.snapshot(id);
+	}
+
+	/// Whether web views move in the same displayed frame as what the app
+	/// presents: yes, their subsurfaces' changes wait for the window's next
+	/// commit.
 	pub const fn webviews_in_step(&self) -> bool {
+		true
+	}
+
+	/// Whether a web view can show transformed: no (a subsurface is an
+	/// axis-aligned rectangle).
+	pub const fn webview_transforms(&self) -> bool {
 		false
 	}
 
-	/// `true`: there are no web views, so no transformed page needs a still
-	/// standing in for it.
-	pub const fn webview_transforms(&self) -> bool {
-		true
-	}
-
-	/// `true`: there are no web views, so no translucent page needs a still
-	/// standing in for it.
-	pub const fn webview_alpha(&self) -> bool {
-		true
+	/// Whether a web view can show translucent: where the compositor has
+	/// `wp_alpha_modifier_v1`.
+	pub fn webview_alpha(&self) -> bool {
+		self.win.shared.globals.alpha_modifier.is_some()
 	}
 
 	/// `None`: input carries the document clock (the compositor's

@@ -128,8 +128,10 @@
 //!
 //! Web views (`Host::create_webview`) embed the system's browser engine over
 //! the app's surface at a rectangle the app keeps in step with its layout: a
-//! `WKWebView` on macOS, `WebView2` on Windows, an `<iframe>` on the web; what
-//! they do arrives as [`Event::WebView`] ([`WebViewEvent`]). Apps do not
+//! `WKWebView` on macOS, `WebView2` on Windows, WPE WebKit (else WebKitGTK
+//! 4.1, both optional and loaded at run time) on subsurfaces on Linux, an
+//! `<iframe>` on the web; what they do arrives as [`Event::WebView`]
+//! ([`WebViewEvent`]). Apps do not
 //! call them directly: `stencil-window` keeps them in step with the
 //! document's web view slots (`stencil_ui::Document::embed_web`). Their
 //! pages can be driven ([`WebCall`]: scripts, images, trusted input,

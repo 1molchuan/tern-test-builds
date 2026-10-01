@@ -163,7 +163,7 @@ impl Keyboard {
 	}
 
 	/// The key symbol evdev key `code` produces in the current state.
-	fn sym(&self, code: u32) -> xkb_keysym_t {
+	pub fn sym(&self, code: u32) -> xkb_keysym_t {
 		// SAFETY: `state` is live; any code is accepted.
 		unsafe { (self.lib.xkb_state_key_get_one_sym)(self.state.as_ptr(), code + EVDEV_OFFSET) }
 	}
