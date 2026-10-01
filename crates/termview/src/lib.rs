@@ -8,6 +8,10 @@
 //! runs change. Over it sit a cursor in the program's shape (block, beam,
 //! underline) that blinks while focused and turns hollow when not, and a
 //! visually hidden `<textarea>` at the cursor that owns keyboard focus.
+//! Kitty graphics placements paint with the cells (`images.rs`: under the
+//! text for a negative z-index, over it otherwise; Unicode placeholder cells
+//! blank, their image showing through), animations stepped by
+//! [`Grid::tick`].
 //!
 //! Input: key presses are encoded for the program (xterm or the kitty
 //! keyboard protocol, whichever it asked for), typed and IME-committed text
@@ -100,6 +104,7 @@
 
 mod boxdraw;
 pub mod contrast;
+mod images;
 mod keys;
 mod look;
 pub mod mini;
@@ -110,6 +115,8 @@ mod segments;
 mod smooth;
 
 use std::{cell::RefCell, rc::Rc};
+
+use web_time::{Duration, Instant};
 
 use stencil_kit::{
 	scroll::{self, AUTO_MS, SETTLE_MS},
@@ -523,6 +530,10 @@ pub struct Grid {
 	reading:       Option<usize>,
 	/// A glide to a mark under way.
 	glide:         Option<Glide>,
+	/// The shown kitty graphics frames on the GPU.
+	uploads:       images::Uploads,
+	/// Document time the next animated image frame is due (0: none).
+	anim_due:      f64,
 }
 
 /// A landmark inside a surface block that the scrollbar's track shows as a
@@ -1180,6 +1191,18 @@ impl Grid {
 			frame.tops = tops;
 			changed = true;
 		}
+		drop(frame);
+		let cell = term.screen().cell_size();
+		let layers = term.screen_mut().layers();
+		let mut frame = self.frame.borrow_mut();
+		let pictures = self
+			.uploads
+			.pictures(ui, &layers, cell, m, &frame.tops);
+		if frame.pictures != pictures {
+			frame.pictures = pictures;
+			changed = true;
+		}
+		let screen = term.screen();
 		if changed {
 			self.repaint(ui);
 		}
@@ -1931,6 +1954,7 @@ impl Grid {
 			if self.fit(ui, term) || judged {
 				self.draw(ui, term);
 			}
+			self.animate(ui, term);
 			self.step_glide(ui, term);
 			self.step_wheel(ui, term);
 			let _ = term.focus(window && self.focused(ui));
@@ -1958,6 +1982,28 @@ impl Grid {
 		}
 		self.blink(ui, true);
 		self.predict.pending() || self.glide.is_some() || self.motion.active()
+	}
+
+	/// Moves the shown kitty graphics animations to the current frame,
+	/// redrawing when one changed, and wakes the document when the next is
+	/// due.
+	fn animate<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+		if self.anim_due > ui.now {
+			ui.wake_at(self.anim_due);
+			return;
+		}
+		let now = Instant::now();
+		let next = term.screen_mut().graphics_animate(now);
+		let was = self.anim_due;
+		self.anim_due = next.map_or(0.0, |at| {
+			ui.now + at.saturating_duration_since(now).max(Duration::from_millis(1)).as_secs_f64() * 1e3
+		});
+		if self.anim_due > 0.0 {
+			ui.wake_at(self.anim_due);
+		}
+		if was > 0.0 || next.is_some() {
+			self.draw(ui, term);
+		}
 	}
 
 	/// Applies one frame of discrete wheel travel relative to the anchored

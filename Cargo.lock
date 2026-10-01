@@ -6516,12 +6516,14 @@ dependencies = [
 name = "stencil-termview"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "serde_json",
  "stencil-icons",
  "stencil-kit",
  "stencil-platform",
  "stencil-term",
  "stencil-ui",
+ "web-time",
  "xutf",
 ]
 

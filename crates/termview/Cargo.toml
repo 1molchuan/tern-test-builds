@@ -7,12 +7,14 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
 serde_json.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true
 stencil-term.workspace = true
 stencil-ui.workspace = true
+web-time.workspace = true
 xutf.workspace = true
 
 [lints]

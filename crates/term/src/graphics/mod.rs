@@ -24,7 +24,7 @@ use web_time::Instant;
 
 pub use self::{
 	command::ParseError,
-	placeholder::{PlaceholderSpan, placeholders_in_row},
+	placeholder::{PLACEHOLDER_CHAR, PlaceholderSpan, diacritic_number, placeholders_in_row},
 };
 use self::{
 	command::{Action, Command, DeleteKind, Transmission},
@@ -2142,6 +2142,8 @@ impl Graphics {
 					col,
 					cols: placement.effective_num_cols,
 					rows: placement.effective_num_rows,
+					num_cols: placement.num_cols,
+					num_rows: placement.num_rows,
 					cell_x_offset: placement.cell_x_offset,
 					cell_y_offset: placement.cell_y_offset,
 					src_x: placement.src_x,
@@ -2528,6 +2530,12 @@ pub struct PlacementView {
 	pub cols:                  u32,
 	/// How many cells tall the placement is.
 	pub rows:                  u32,
+	/// The width in cells the client asked for, zero when the image's own
+	/// size decides.
+	pub num_cols:              u32,
+	/// The height in cells the client asked for, zero when the image's own
+	/// size decides.
+	pub num_rows:              u32,
 	/// The pixel offset inside the first cell, horizontally.
 	pub cell_x_offset:         u32,
 	/// The pixel offset inside the first cell, vertically.
@@ -2553,6 +2561,41 @@ pub struct PlacementView {
 }
 
 impl PlacementView {
+	/// The rectangle the source rectangle is drawn into, as
+	/// `[left, top, right, bottom]` pixels of `cell`-sized cells from the
+	/// viewport's top-left corner: kitty's layer geometry. A size the client
+	/// asked for in cells stretches the image to it (one side alone keeps
+	/// the aspect ratio); otherwise it is drawn one image pixel per cell
+	/// pixel.
+	#[must_use]
+	pub fn dest_rect(&self, cell: CellSize) -> [f32; 4] {
+		let (cw, ch) = (cell.width as f32, cell.height as f32);
+		let left = self.col as f32 * cw + self.cell_x_offset as f32;
+		let top = self.row as f32 * ch + self.cell_y_offset as f32;
+		let aspect = if self.src_width > 0.0 && self.src_height > 0.0 {
+			self.src_width / self.src_height
+		} else {
+			1.0
+		};
+		let (right, bottom) = if self.num_rows > 0 {
+			let bottom = (self.row + self.num_rows as i32) as f32 * ch;
+			let right = if self.num_cols > 0 {
+				(self.col + self.num_cols as i32) as f32 * cw
+			} else {
+				left + (bottom - top) * aspect
+			};
+			(right, bottom)
+		} else {
+			let right = if self.num_cols > 0 {
+				(self.col + self.num_cols as i32) as f32 * cw
+			} else {
+				left + self.src_width
+			};
+			(right, top + (right - left) / aspect)
+		};
+		[left, top, right, bottom]
+	}
+
 	/// The source rectangle as fractions of the image, top-left origin, the
 	/// form a GPU wants.
 	#[must_use]
@@ -3001,6 +3044,36 @@ mod tests {
 			(normalized.0 - 0.2).abs() < 1e-6 && (normalized.3 - 0.3).abs() < 1e-6,
 			"{normalized:?}"
 		);
+	}
+
+	#[test]
+	fn dest_rect_stretches_only_to_the_cells_asked_for() {
+		let mut game = Graphics::new();
+		// A 40x20 image on 10x20 cells, placed at row 1, column 2 with a
+		// 3x4 pixel offset inside the cell.
+		send(&mut game, &ctx(), "a=t,f=24,i=1,s=40,v=20", &rgb(40, 20));
+		let at = ctx_at(1, 2);
+		send(&mut game, &at, "a=p,i=1,p=1,X=3,Y=4", &[]);
+		send(&mut game, &at, "a=p,i=1,p=2,X=3,Y=4,c=6", &[]);
+		send(&mut game, &at, "a=p,i=1,p=3,X=3,Y=4,r=2", &[]);
+		send(&mut game, &at, "a=p,i=1,p=4,X=3,Y=4,c=3,r=1", &[]);
+		let cell = CellSize::new(10, 20);
+		let mut rect = |p: u32| {
+			game
+				.visible_placements()
+				.into_iter()
+				.find(|v| v.placement_id == p)
+				.expect("the placement")
+				.dest_rect(cell)
+		};
+		// No size: one image pixel per cell pixel.
+		assert_eq!(rect(1), [23.0, 24.0, 63.0, 44.0]);
+		// Columns alone: up to the last column, the height kept in ratio.
+		assert_eq!(rect(2), [23.0, 24.0, 80.0, 52.5]);
+		// Rows alone: down to the last row, the width kept in ratio.
+		assert_eq!(rect(3), [23.0, 24.0, 95.0, 60.0]);
+		// Both: stretched to the cells whatever the ratio.
+		assert_eq!(rect(4), [23.0, 24.0, 50.0, 40.0]);
 	}
 
 	#[test]

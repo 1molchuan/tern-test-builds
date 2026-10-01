@@ -12,7 +12,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use stencil_term::{Attrs, Palette, Run, Underline};
+use stencil_term::{Attrs, PLACEHOLDER_CHAR, Palette, Run, Underline, diacritic_number};
 use stencil_ui::{
 	PaintCx, Painter,
 	color::{Rgb8, Rgba},
@@ -24,6 +24,7 @@ use stencil_ui::{
 use crate::{
 	Metrics, boxdraw,
 	contrast::{Corrector, selection_tint},
+	images::Picture,
 	look::{Back, Inks, Look, char_cols, look},
 };
 
@@ -56,6 +57,8 @@ pub struct Frame {
 	pub corrector:   Corrector,
 	/// The emphasized search hit on screen: (row, column, columns).
 	pub hit:         Option<(u16, u16, u16)>,
+	/// Kitty graphics placements, in stacking order.
+	pub pictures:    Vec<Picture>,
 }
 
 /// One visible row.
@@ -84,6 +87,11 @@ impl Row {
 	pub fn set(&mut self, mut runs: Vec<Run>) -> bool {
 		if runs.iter().any(|run| run.text.chars().any(separator)) {
 			runs = runs.into_iter().flat_map(split_joins).collect();
+		}
+		for run in &mut runs {
+			if run.text.contains(PLACEHOLDER_CHAR) {
+				run.text = blank_placeholders(&run.text);
+			}
 		}
 		if self.runs.as_ref() == Some(&runs) {
 			return false;
@@ -127,8 +135,10 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	let scale = cx.scale;
 	let snap = |v: f32| (v * scale).round() / scale;
 	let para = ParagraphStyle { white_space: WhiteSpace::Pre, ..ParagraphStyle::default() };
-	let Frame { rows, tops: frame_tops, palette, bold_bright, blink_off, corrector, hit, .. } =
-		frame;
+	let Frame {
+		rows, tops: frame_tops, palette, bold_bright, blink_off, corrector, hit, pictures, ..
+	} = frame;
+	draw_pictures(cx, pictures.iter().filter(|p| p.below), (ox, oy));
 	let hit = *hit;
 	let grid_bg = inks.tone(crate::look::Tone::Bg).to_rgba8().rgb();
 	if let Some(min) = inks.contrast {
@@ -309,9 +319,52 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			underline(cx, look.underline, left, y, width, t, color);
 		}
 	}
+	draw_pictures(cx, pictures.iter().filter(|p| !p.below), (ox, oy));
 	if frame.clip_h.is_some() {
 		cx.scene.pop_clip();
 	}
+}
+
+/// Draws `pictures` with the cells' origin at `(ox, oy)`.
+fn draw_pictures<'a>(
+	cx: &mut PaintCx<'_>,
+	pictures: impl Iterator<Item = &'a Picture>,
+	(ox, oy): (f32, f32),
+) {
+	for picture in pictures {
+		let Some(image) = cx.image(picture.key) else {
+			continue;
+		};
+		let clip = picture.clip;
+		let rect = picture.rect;
+		cx.scene
+			.push_clip(gfx::Rect::new(ox + clip.x, oy + clip.y, clip.w, clip.h), gfx::Radii::ZERO);
+		cx.scene.image(
+			gfx::Rect::new(ox + rect.x, oy + rect.y, rect.w, rect.h),
+			gfx::Radii::ZERO,
+			image,
+			1.0,
+			gfx::Sampling::Linear,
+		);
+		cx.scene.pop_clip();
+	}
+}
+
+/// column and image diacritics) a blank: its cell shows a piece of an
+/// image ([`crate::images`]), never a glyph.
+fn blank_placeholders(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	let mut in_placeholder = false;
+	for c in text.chars() {
+		if c == PLACEHOLDER_CHAR {
+			in_placeholder = true;
+			out.push(' ');
+		} else if !(in_placeholder && diacritic_number(c) != 0) {
+			in_placeholder = false;
+			out.push(c);
+		}
+	}
+	out
 }
 
 /// Whether `c` is a powerline separator (U+E0B0–U+E0D7: the solid and thin

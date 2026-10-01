@@ -56,8 +56,8 @@ pub use self::{
 	},
 	events::Event,
 	graphics::{
-		CellSize, Ctx, Graphics, ImageView, Outcome, ParseError, PlaceholderSpan, PlacementView,
-		Scroll, placeholders_in_row,
+		CellSize, Ctx, Graphics, ImageView, Outcome, PLACEHOLDER_CHAR, ParseError, PlaceholderSpan,
+		PlacementView, Scroll, diacritic_number, placeholders_in_row,
 	},
 	keys::{Key, KeyAction, KeyEvent, Keypad, Media, ModifierKey, encode_key, encode_paste},
 	lens::{Invocation, LENS_CAP, LENS_TICK, Lens, Lenses, OutputLine},
