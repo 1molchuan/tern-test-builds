@@ -800,18 +800,31 @@ fn scope_name(scope: &Scope) -> String {
 	}
 }
 
-/// Usage of Kraken's own arguments and world command.
-const USAGE: &str = "kraken [DIR] [--repo DIR]: open the repository containing DIR (default: the \
-                     current directory; headless: a built-in fixture repository)\n\nworld \
-                     command: view <name>, name one of welcome, welcome-busy, graph, \
-                     graph-loading, graph-search, graph-deep, range, wip, stash, ai, ai-message, \
-                     diff, file, file-find, edit, edit-conflict, history, split, pick, find, \
-                     hunk, wrap, whitespace, ai-staging, \
-                     ai-staged, prefs, prefs-<page>, palette, palette-commands, palette-query, \
-                     palette-branches, palette-tabs, palette-editor, tabs, image, image-svg, \
-                     terminal, dialog-<form>; sidebar rail|expanded|fold <kind>|unfold \
-                     <kind>|filter [text], kind one of branches, remotes, tags, stashes, \
-                     worktrees, submodules; web [\"<address>\"]";
+/// What `kraken help` says about Kraken's arguments and world commands.
+const HELP: stencil_window::Help = stencil_window::Help {
+	about:       "a git client",
+	commands:    &[(
+		"kraken [DIR]",
+		"open the repository containing DIR (default: the current directory; headless: a built-in \
+		 fixture repository; also --repo DIR)",
+	)],
+	environment: &[],
+	world:       &[
+		(
+			"view <name>",
+			"show a view: welcome, welcome-busy, graph, graph-loading, graph-search, graph-deep, \
+			 range, wip, stash, ai, ai-message, diff, file, file-find, edit, edit-conflict, history, \
+			 split, pick, find, hunk, wrap, whitespace, ai-staging, ai-staged, prefs, prefs-<page>, \
+			 palette, palette-commands, palette-query, palette-branches, palette-tabs, \
+			 palette-editor, tabs, image, image-svg, terminal or dialog-<form>",
+		),
+		(
+			"sidebar rail|expanded|fold <kind>|unfold <kind>|filter [text]",
+			"the sidebar; kind: branches, remotes, tags, stashes, worktrees or submodules",
+		),
+		("web [\"<address>\"]", "the web panel"),
+	],
+};
 
 /// Opens the repository of `--repo DIR` or the first positional (else,
 /// windowed, the current directory; headless, [`fixture::repo`]).
@@ -825,7 +838,7 @@ const USAGE: &str = "kraken [DIR] [--repo DIR]: open the repository containing D
 	name = "kraken",
 	world = World,
 	window = super::window::options,
-	usage = USAGE,
+	help = HELP,
 	value_flags = ["--repo"],
 	default_shots = ["welcome", "graph", "wip", "diff", "prefs", "palette"],
 	appearances = [false, true],
