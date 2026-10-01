@@ -146,22 +146,28 @@ impl Pipe {
 	/// the pipe.
 	pub(super) fn connect_own(path: &Path) -> io::Result<Self> {
 		let pipe = Self::open(path, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)?;
-		let mut server = 0;
-		{
-			let guard = pipe.shared.handle.read();
-			let handle = guard.as_ref().ok_or_else(closed)?;
-			// SAFETY: a live pipe handle and an out-parameter.
-			if unsafe { GetNamedPipeServerProcessId(handle.as_raw_handle(), &raw mut server) } == 0 {
-				return Err(io::Error::last_os_error());
-			}
-		}
-		if !User::of_process(server)?.same(&User::current()?) {
+		if !User::of_process(pipe.server_pid()?)?.same(&User::current()?) {
 			return Err(io::Error::new(
 				io::ErrorKind::PermissionDenied,
 				format!("{}: served by another user's process", path.display()),
 			));
 		}
 		Ok(pipe)
+	}
+
+	/// The process serving the pipe (on the client side, the daemon).
+	///
+	/// # Errors
+	/// When the connection is closed or the system call fails.
+	pub(super) fn server_pid(&self) -> io::Result<u32> {
+		let guard = self.shared.handle.read();
+		let handle = guard.as_ref().ok_or_else(closed)?;
+		let mut server = 0;
+		// SAFETY: a live pipe handle and an out-parameter.
+		if unsafe { GetNamedPipeServerProcessId(handle.as_raw_handle(), &raw mut server) } == 0 {
+			return Err(io::Error::last_os_error());
+		}
+		Ok(server)
 	}
 
 	/// Opens the client end of `path` with the extra `flags`.

@@ -4,6 +4,9 @@
 .toast.err{box-shadow:0 0 0 1px rgba(229,72,77,.35),0 18px 40px -14px rgba(0,0,0,.3)}
 [data-theme=dark] .toast.err{box-shadow:0 0 0 1px rgba(255,97,102,.4),0 18px 40px -14px rgba(0,0,0,.6)}
 .toast .mono{max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* toast_click: the whole toast is the target */
+.toast.click{cursor:pointer}
+.toast.click:hover{box-shadow:0 0 0 1px var(--l3),0 18px 40px -14px rgba(0,0,0,.3)}
 /* toast_action: one action button (Undo ⌘Z) */
 .toast .toast-act{display:inline-flex;align-items:center;gap:6px;height:26px;margin-left:4px;padding:0 10px;border:0;border-radius:8px;background:var(--l1);color:var(--accent);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
 .toast .toast-act:hover{background:var(--l2)}

@@ -12,12 +12,12 @@
 //! move pane to tab), the glass HUD's opacity and blur sliders ([`glass`]),
 //! the host popover and the Add remote host dialog ([`hosts`]), the shell's
 //! Tab completions under the cursor ([`complete`]), a program's image shown
-//! large ([`lightbox`]), and the FPS meter ([`fps`]). Tabs lie along the top or down the
-//! side ([`vtabs`], ⇧⌘S), each with its Deck icon ([`deck`]); panes are dragged
-//! onto each other or onto tabs ([`panedrag`]); the status line shows in
-//! every layout on request ([`tabbar::sync_line`]); tab peek and Mission Control
-//! float over the panel ([`peek`]). Settings… (⌘,) docks the preferences
-//! as a sheet at the stage's right edge, the panes live beside it
+//! large ([`lightbox`]), and the FPS meter ([`fps`]). Tabs lie along the top or
+//! down the side ([`vtabs`], ⇧⌘S), each with its Deck icon ([`deck`]); panes
+//! are dragged onto each other or onto tabs ([`panedrag`]); the status line
+//! shows in every layout on request ([`tabbar::sync_line`]); tab peek and
+//! Mission Control float over the panel ([`peek`]). Settings… (⌘,) docks the
+//! preferences as a sheet at the stage's right edge, the panes live beside it
 //! ([`prefs`], the kit's scaffold). Over everything, a desktop window's
 //! closed-beta gate ([`gate`]): signed out, waiting for the browser,
 //! waitlisted or failed, until a Stencil account with Tern access signs in.
@@ -156,109 +156,112 @@ pub struct Regions {
 /// The app: its document, the session and every mounted view.
 pub struct Tern {
 	/// The document.
-	pub ui:           Ui<Self>,
+	pub ui:             Ui<Self>,
 	/// App state.
-	pub session:      Session,
+	pub session:        Session,
 	/// The applied theme.
-	pub theme:        Theme,
+	pub theme:          Theme,
 	/// The system appearance is dark (for [`ThemePref::System`]).
-	pub dark:         bool,
+	pub dark:           bool,
 	/// Mount points.
-	pub regions:      Regions,
+	pub regions:        Regions,
 	/// Tab bar and status line refs.
-	pub tabbar:       tabbar::Tabbar,
+	pub tabbar:         tabbar::Tabbar,
 	/// The layout the window's traffic lights were last placed for.
-	pub lights:       Option<Layout>,
+	pub lights:         Option<Layout>,
 	/// What the window was last told to show behind its content.
-	pub backdrop:     Option<Backdrop>,
+	pub backdrop:       Option<Backdrop>,
 	/// The panes.
-	pub stage:        stage::Stage,
+	pub stage:          stage::Stage,
 	/// The ⌘K palette.
-	pub palette:      palette::Palette,
+	pub palette:        palette::Palette,
 	/// The find bar.
-	pub find:         find::Find,
+	pub find:           find::Find,
 	/// The open context menu or rename field.
-	pub menus:        menus::Menus,
+	pub menus:          menus::Menus,
 	/// ⌘Q or the window asked to quit.
-	pub quit:         bool,
+	pub quit:           bool,
 	/// The running world command's real-time state.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub script:       world::Script,
+	pub script:         world::Script,
 	/// A clipboard paste waiting for the host
 	/// ([`Doc::sync`](stencil_window::Doc::sync)).
-	pub paste:        Option<Paste>,
+	pub paste:          Option<Paste>,
 	/// Shell calls to the system (open files and links).
-	pub system:       stencil_window::System,
+	pub system:         stencil_window::System,
 	/// Quick pickers (interface style, go to directory, insert path, move
 	/// pane).
-	pub picker:       picker::Picker,
+	pub picker:         picker::Picker,
 	/// The native shell completion popover.
-	pub complete:     complete::Complete,
+	pub complete:       complete::Complete,
 	/// The vertical tab list.
-	pub vtabs:        vtabs::Vtabs,
+	pub vtabs:          vtabs::Vtabs,
 	/// A pane being dragged to a new place.
-	pub pane_drag:    panedrag::PaneDrag,
+	pub pane_drag:      panedrag::PaneDrag,
 	/// The theme picker.
-	pub theme_picker: theme_picker::ThemePicker,
+	pub theme_picker:   theme_picker::ThemePicker,
 	/// The glass HUD.
-	pub glass:        glass::Hud,
+	pub glass:          glass::Hud,
 	/// The FPS meter.
-	pub fps:          fps::Meter,
+	pub fps:            fps::Meter,
 	/// The colours the window is tinted with (compared, not the catalogue
 	/// index: omp's themes reload while Tern runs).
-	pub tint:         Option<crate::themes::Variant>,
+	pub tint:           Option<crate::themes::Variant>,
 	/// The needs-attention inbox: its badges and popover.
-	pub inbox:        inbox::Inbox,
+	pub inbox:          inbox::Inbox,
 	/// Tab peek and Mission Control.
-	pub peek:         peek::Peek,
+	pub peek:           peek::Peek,
 	/// The window's wake until the first frame is up (then the session's
 	/// shells start; see [`window`]).
-	pub launch:       window::Launch,
+	pub launch:         window::Launch,
 	/// The session buttons.
-	pub sessions:     sessions::Sessions,
+	pub sessions:       sessions::Sessions,
 	/// The host buttons, popover and Add remote host dialog.
-	pub hosts:        hosts::Hosts,
+	pub hosts:          hosts::Hosts,
 	/// The preferences page.
-	pub prefs:        prefs::Prefs,
+	pub prefs:          prefs::Prefs,
 	/// The Files pane (the file tree).
-	pub tree:         files::TreeView,
+	pub tree:           files::TreeView,
 	/// The native menu bar ([`window::menu_bar`]).
-	pub bar:          stencil_window::Menus,
+	pub bar:            stencil_window::Menus,
 	/// The window controls drawn without server-side decorations.
-	pub csd:          csd::Csd,
+	pub csd:            csd::Csd,
 	/// Linux: this window's tab and the other tabs' windows
 	/// ([`tabwindows`]).
 	#[cfg(target_os = "linux")]
-	pub tab_window:   tabwindows::TabWindow,
+	pub tab_window:     tabwindows::TabWindow,
 	/// Pinching the font size.
-	pub zoom:         zoom::Zoom,
+	pub zoom:           zoom::Zoom,
 	/// Pictures in picture: drags, flights, decks, stash tabs.
-	pub pip:          pip::Pips,
+	pub pip:            pip::Pips,
 	/// Open files: their documents and the file service.
-	pub files:        file::Files,
+	pub files:          file::Files,
 	/// The force-click peek over a file block.
-	pub quicklook:    quicklook::QuickLook,
+	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
-	pub lightbox:     lightbox::Lightbox,
+	pub lightbox:       lightbox::Lightbox,
 	/// Scripts driving browser blocks' pages ([`automation`]).
-	pub automation:   automation::Automation,
+	pub automation:     automation::Automation,
 	/// `tern open --wait` commands of the programs this window runs.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub opens:        open::Opens,
+	pub opens:          open::Opens,
 	/// ⌘-click on file paths in terminal output.
-	pub links:        termlinks::TermLinks,
+	pub links:          termlinks::TermLinks,
 	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub daemon_ask:   Option<stencil_window::DialogId>,
+	pub daemon_ask:     Option<stencil_window::DialogId>,
+	/// The outdated daemon's restart was offered ([`daemon::offer`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub daemon_offered: bool,
 	/// The open question whether to move to Applications
 	/// ([`relocate::ask`]).
 	#[cfg(target_os = "macos")]
-	pub relocate:     Option<relocate::Asked>,
+	pub relocate:       Option<relocate::Asked>,
 	/// The closed-beta gate and the Stencil account behind it.
-	pub gate:         gate::Gate,
+	pub gate:           gate::Gate,
 	/// Auto update: the updater, where it stands, the Restart pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub update:       update::View,
+	pub update:         update::View,
 }
 
 impl Tern {
@@ -326,6 +329,8 @@ impl Tern {
 			links: termlinks::TermLinks::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_ask: None,
+			#[cfg(not(target_arch = "wasm32"))]
+			daemon_offered: false,
 			#[cfg(target_os = "macos")]
 			relocate: None,
 			gate: gate::Gate::default(),
@@ -384,8 +389,22 @@ impl Tern {
 		gate::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::sync(self);
+		#[cfg(not(target_arch = "wasm32"))]
+		daemon::offer(self);
 		for toast in std::mem::take(&mut self.session.toasts) {
-			stencil_kit::toast_level(&mut self.ui, toast.level, &toast.text, &toast.sub);
+			match toast.pane {
+				Some(id) => stencil_kit::toast_click(
+					&mut self.ui,
+					toast.level,
+					&toast.text,
+					&toast.sub,
+					move |app: &mut Self| {
+						app.session.focus(id);
+						app.render();
+					},
+				),
+				None => stencil_kit::toast_level(&mut self.ui, toast.level, &toast.text, &toast.sub),
+			}
 		}
 		if let Some(text) = self.session.clipboard.take() {
 			self.ui.input.copied = Some(text);

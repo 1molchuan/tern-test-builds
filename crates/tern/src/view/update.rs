@@ -244,6 +244,11 @@ pub const fn applies(app: &Tern) -> bool {
 	app.update.updater.is_some() || app.update.status.is_some()
 }
 
+/// Whether another window installed a newer build than this one runs.
+pub const fn behind(app: &Tern) -> bool {
+	matches!(app.update.status, Some(Status::Installed(_)))
+}
+
 /// The release a restart would bring, when there is one.
 pub fn pending(app: &Tern) -> Option<&Release> {
 	app.update.status.as_ref().and_then(Status::pending)
@@ -253,7 +258,7 @@ pub fn pending(app: &Tern) -> Option<&Release> {
 /// baked commit.
 pub fn this_build() -> String {
 	let version = env!("CARGO_PKG_VERSION");
-	update::commit().map_or_else(
+	crate::commit().map_or_else(
 		|| format!("{version} · Development build"),
 		|commit| format!("{version} ({})", update::short(commit)),
 	)

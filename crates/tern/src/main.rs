@@ -46,6 +46,8 @@ use std::process::ExitCode;
 /// everything else is the app's command line.
 fn main() -> ExitCode {
 	let command = std::env::args().nth(1);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	stencil_tern::update::take_restart_marker();
 	#[cfg(windows)]
 	{
 		let launched = std::env::var_os(LAUNCHER_ENV).is_some();
@@ -116,7 +118,6 @@ fn is_command_line(command: &str) -> bool {
 			| "unregister"
 			| "bundle"
 			| "help"
-			| "-h"
-			| "--help"
+			| "-h" | "--help"
 	) || stencil_tern::daemon::cli::handles(command)
 }

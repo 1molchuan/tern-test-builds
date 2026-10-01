@@ -53,9 +53,10 @@ const HANDSHAKE: Duration = Duration::from_secs(2);
 /// How long a freshly started daemon gets to open its socket.
 #[cfg(not(target_arch = "wasm32"))]
 const STARTUP: Duration = Duration::from_secs(2);
-/// How long a stale daemon gets to stop after SIGTERM, and again after
-/// SIGKILL ([`Client::replace`]).
-#[cfg(unix)]
+/// How long a daemon being replaced gets to stop: after SIGTERM, and again
+/// after SIGKILL, or after `TerminateProcess` ([`Client::replace`]), or
+/// after [`Request::Stop`] ([`Client::restart_local`]).
+#[cfg(not(target_arch = "wasm32"))]
 const STOP: Duration = Duration::from_secs(2);
 /// How long the daemon gets to answer a question ([`Client::inspect`],
 /// [`Client::process`], [`Client::capture`]).
@@ -72,6 +73,9 @@ pub struct Welcome {
 	pub identity: Identity,
 	/// This connection's id at the daemon ([`Client::conn_id`]).
 	pub conn:     u64,
+	/// The commit the daemon's build was made from (`None`: a development
+	/// build).
+	pub build:    Option<String>,
 }
 
 /// This machine's daemon refused this build's protocol: another build's
@@ -81,8 +85,8 @@ pub struct Welcome {
 pub struct Stale {
 	/// The protocol it speaks.
 	pub protocol: u32,
-	/// Its process, from the socket's peer credentials; `None` where the
-	/// platform does not say (Windows).
+	/// Its process: the socket's peer credentials, the pipe's server on
+	/// Windows; `None` where the platform does not say.
 	pub pid:      Option<u32>,
 	/// Its refusal, as sent.
 	pub reason:   String,
@@ -585,19 +589,53 @@ impl Client {
 
 	/// Stops the stale daemon `stale` names and starts `exe`'s daemon on
 	/// `socket` in its place, then attaches as a window. The old daemon's
-	/// programs end; its sessions come back as fresh shells if the new one
-	/// can read what it saved.
+	/// programs end; the new one restores what it saved: agent panes resume
+	/// their omp sessions, the rest come back as shells under their
+	/// scrollback. On Unix the old daemon saves once more as SIGTERM stops
+	/// it; on Windows `TerminateProcess` leaves its last periodic save.
 	///
 	/// # Errors
-	/// When `stale` has no pid, it still accepts connections after SIGTERM
-	/// and SIGKILL (each given [`STOP`]), the new daemon cannot start, or it
-	/// never answers. Windows cannot replace a daemon.
+	/// When `stale` has no pid, it still accepts connections after being
+	/// stopped (SIGTERM, then SIGKILL, or `TerminateProcess`, each given
+	/// [`STOP`]), the new daemon cannot start, or it never answers.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn replace(exe: &Path, socket: &Path, stale: &Stale) -> Result<(Self, Welcome), String> {
 		let pid = stale
 			.pid
 			.ok_or("the old session daemon's process is unknown")?;
 		stop(pid, socket)?;
+		Self::succeed(exe, socket)
+	}
+
+	/// Restarts this machine's daemon, the one this client is attached to,
+	/// as this build's: asks it to stop ([`Request::Stop`]: its programs end
+	/// and it saves its state), waits for its socket to close, then starts
+	/// this executable's daemon, which restores what it saved, and attaches
+	/// to it as a window. For a daemon of another build that speaks this
+	/// protocol ([`Welcome::build`]).
+	///
+	/// # Errors
+	/// When the executable or the socket's directory is unknown, the old
+	/// daemon still accepts connections after [`STOP`], the new daemon
+	/// cannot start, or it never answers.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn restart_local(&self) -> Result<(Self, Welcome), String> {
+		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
+		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+		self.shared.send(&Request::Stop);
+		if !closed_within(&path, STOP) {
+			return Err(String::from("the session daemon did not stop"));
+		}
+		Self::succeed(&exe, &path)
+	}
+
+	/// Starts `exe`'s daemon on `socket`, whose old daemon is gone, and
+	/// attaches to it.
+	///
+	/// # Errors
+	/// When the daemon cannot start or never answers.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn succeed(exe: &Path, socket: &Path) -> Result<(Self, Welcome), String> {
 		start_daemon(exe, socket).map_err(|e| format!("could not start the daemon: {e}"))?;
 		Self::await_daemon(socket)
 	}
@@ -655,10 +693,7 @@ impl Client {
 	pub fn connect_as(socket: &Path, kind: ClientKind) -> io::Result<(Self, Welcome)> {
 		let mut stream = transport::connect(socket)?;
 		// Asked now: macOS no longer says once a refusing daemon hangs up.
-		#[cfg(unix)]
 		let peer = transport::peer_pid(&stream).ok();
-		#[cfg(not(unix))]
-		let peer = None;
 		stream.set_read_timeout(Some(HANDSHAKE))?;
 		wire::write_frame(
 			&mut stream,
@@ -666,9 +701,9 @@ impl Client {
 		)?;
 		let malformed = |_| io::Error::new(io::ErrorKind::InvalidData, "malformed daemon message");
 		let first = Reply::decode(&wire::read_frame(&mut stream)?).map_err(malformed)?;
-		let (ids, layout, panes, identity, conn) = match first {
-			Reply::Welcome { ids, layout, panes, identity, conn } => {
-				(ids, layout, panes, identity, conn)
+		let (ids, layout, panes, identity, conn, build) = match first {
+			Reply::Welcome { ids, layout, panes, identity, conn, build } => {
+				(ids, layout, panes, identity, conn, build)
 			},
 			Reply::Refused(reason) => {
 				let Some(protocol) = wire::refused_protocol(&reason) else {
@@ -706,7 +741,7 @@ impl Client {
 					reader.wake();
 				}
 			})?;
-		Ok((Self { shared }, Welcome { ids, layout, identity, conn }))
+		Ok((Self { shared }, Welcome { ids, layout, identity, conn, build }))
 	}
 
 	/// This connection's id at the daemon: the `conn` of its entry in
@@ -1175,6 +1210,19 @@ impl Drop for FsSession {
 	}
 }
 
+/// Whether `socket` stopped accepting connections within `wait`.
+#[cfg(not(target_arch = "wasm32"))]
+fn closed_within(socket: &Path, wait: Duration) -> bool {
+	let deadline = Instant::now() + wait;
+	while Instant::now() < deadline {
+		if transport::connect(socket).is_err() {
+			return true;
+		}
+		thread::sleep(Duration::from_millis(10));
+	}
+	false
+}
+
 /// Stops the daemon `pid` serving `socket`: SIGTERM, then SIGKILL, each
 /// given [`STOP`] for the socket to stop accepting connections. The socket,
 /// not the pid, tells: a killed daemon whose parent lives on stays a zombie.
@@ -1193,25 +1241,45 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 				return Err(format!("could not stop the old session daemon (pid {pid}): {error}"));
 			}
 		}
-		let deadline = Instant::now() + STOP;
-		while Instant::now() < deadline {
-			if transport::connect(socket).is_err() {
-				return Ok(());
-			}
-			thread::sleep(Duration::from_millis(10));
+		if closed_within(socket, STOP) {
+			return Ok(());
 		}
 	}
 	Err(format!("the old session daemon (pid {pid}) did not stop"))
 }
 
-/// Windows cannot stop another build's daemon yet (the pipe does not name
-/// its server here).
+/// Stops the daemon `pid` serving `socket` with `TerminateProcess` (an
+/// older build knows no gentler way), giving the pipe [`STOP`] to go. Its
+/// panes' consoles close with it, ending their programs.
 ///
 /// # Errors
-/// Always.
+/// When the pipe still accepts connections after [`STOP`] (the process
+/// could not be opened or terminated, or did not exit).
 #[cfg(windows)]
-fn stop(_pid: u32, _socket: &Path) -> Result<(), String> {
-	Err("replacing the session daemon is not supported on Windows".into())
+fn stop(pid: u32, socket: &Path) -> Result<(), String> {
+	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+
+	use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+
+	// SAFETY: opens a terminate-only handle; checked below.
+	let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+	// A failure (the daemon may be exiting already) shows in whether the
+	// pipe goes.
+	let failed = if process.is_null() {
+		Some(io::Error::last_os_error())
+	} else {
+		// SAFETY: a fresh handle nothing else owns.
+		let process = unsafe { OwnedHandle::from_raw_handle(process) };
+		// SAFETY: a live process handle with terminate access.
+		(unsafe { TerminateProcess(process.as_raw_handle(), 1) } == 0).then(io::Error::last_os_error)
+	};
+	if closed_within(socket, STOP) {
+		return Ok(());
+	}
+	Err(match failed {
+		Some(error) => format!("could not stop the old session daemon (pid {pid}): {error}"),
+		None => format!("the old session daemon (pid {pid}) did not stop"),
+	})
 }
 
 /// Starts `tern daemon` on `socket` detached from this process (its own

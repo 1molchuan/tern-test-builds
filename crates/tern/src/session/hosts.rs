@@ -625,6 +625,7 @@ impl Session {
 				level: stencil_kit::ToastLevel::Error,
 				text:  format!("Could not trust {name}"),
 				sub:   error.to_string(),
+				pane:  None,
 			});
 			self.touch();
 			return;
@@ -690,6 +691,7 @@ impl Session {
 				level: stencil_kit::ToastLevel::Error,
 				text:  format!("Could not forget {}", host.name),
 				sub:   error.to_string(),
+				pane:  None,
 			});
 		}
 		self.drop_host_state(id);
@@ -755,6 +757,7 @@ impl Session {
 							level: stencil_kit::ToastLevel::Error,
 							text:  String::from("Could not remember the host"),
 							sub:   error.to_string(),
+							pane:  None,
 						});
 					}
 				},
@@ -791,6 +794,7 @@ fn host_failed(session: &mut Session, id: HostId, error: String) {
 		level: stencil_kit::ToastLevel::Error,
 		text:  format!("Could not connect to {name}"),
 		sub:   error,
+		pane:  None,
 	});
 }
 

@@ -20,10 +20,10 @@ use stencil_term::{
 use super::identity::{Hop, Identity, Method};
 use crate::browse::Entry;
 
-/// The protocol version a window and the daemon must share (8:
-/// [`Request::Clear`], which an older daemon drops as malformed, so a window
-/// replaces it).
-pub const VERSION: u32 = 8;
+/// The protocol version a window and the daemon must share (9: the
+/// daemon's build in [`Reply::Welcome`] and [`Request::Stop`], which an
+/// older window or daemon reads as malformed).
+pub const VERSION: u32 = 9;
 
 /// The prefix of every [`version_refusal`].
 const REFUSAL: &str = "the session daemon speaks protocol ";
@@ -257,6 +257,10 @@ pub enum Request {
 	/// This window runs browser ops (tag 42, right after its hello): only
 	/// windows that said so get [`Reply::BrowserCall`]s.
 	Browsers,
+	/// Stop the daemon as a stop signal would (tag 44): every program ends
+	/// and the state stays for the next daemon to restore. Only a local
+	/// window may: a window restarting an older build's daemon.
+	Stop,
 }
 
 /// What connects to the daemon.
@@ -705,6 +709,10 @@ pub enum Reply {
 		/// The connection's id at the daemon: the `conn` its [`ClientInfo`]
 		/// and client [`Event`]s carry.
 		conn:     u64,
+		/// The commit the daemon's build was made from (`None`: a
+		/// development build), so a window of another build can offer to
+		/// restart it.
+		build:    Option<String>,
 	},
 	/// The daemon will not serve this window (another protocol version).
 	Refused(String),
@@ -1252,6 +1260,7 @@ impl Request {
 				e.str(json);
 			},
 			Self::Browsers => e.u8(42),
+			Self::Stop => e.u8(44),
 			Self::Clear { pane } => {
 				e.u8(43);
 				e.u64(*pane);
@@ -1391,6 +1400,7 @@ impl Request {
 			41 => Self::BrowserAnswer { call: d.u64()?, json: d.string()? },
 			42 => Self::Browsers,
 			43 => Self::Clear { pane: d.u64()? },
+			44 => Self::Stop,
 			_ => return Err(Malformed),
 		};
 		d.end()?;
@@ -1403,13 +1413,14 @@ impl Reply {
 	pub fn encode(&self) -> Vec<u8> {
 		let mut e = Enc::default();
 		match self {
-			Self::Welcome { ids, layout, panes, identity, conn } => {
+			Self::Welcome { ids, layout, panes, identity, conn, build } => {
 				e.u8(0);
 				e.u64(*ids);
 				e.opt(layout.as_deref(), |e, s| e.str(s));
 				e.u32(*panes);
 				e.identity(identity);
 				e.u64(*conn);
+				e.opt(build.as_deref(), |e, s| e.str(s));
 			},
 			Self::Refused(reason) => {
 				e.u8(1);
@@ -1595,6 +1606,11 @@ impl Reply {
 				panes:    d.u32()?,
 				identity: d.identity()?,
 				conn:     d.u64()?,
+				build:    if d.u8()? == 0 {
+					None
+				} else {
+					Some(d.string()?)
+				},
 			},
 			1 => Self::Refused(d.string()?),
 			2 => Self::Snapshot {
@@ -2163,6 +2179,7 @@ mod tests {
 			Request::Layout(String::from("{\"spaces\":[]}")),
 			Request::Theme(Vec::new()),
 			Request::Focus,
+			Request::Stop,
 			Request::ListDir {
 				id:        3,
 				path:      String::from("~/src"),
@@ -2260,6 +2277,7 @@ mod tests {
 				panes:    3,
 				identity: chain.clone(),
 				conn:     u64::MAX,
+				build:    Some(String::from("abcdef0123")),
 			},
 			Reply::Welcome {
 				ids:      1,
@@ -2267,6 +2285,7 @@ mod tests {
 				panes:    0,
 				identity: Identity::local(),
 				conn:     1,
+				build:    None,
 			},
 			Reply::Refused(String::from("version 2")),
 			Reply::Snapshot {
@@ -2498,7 +2517,7 @@ mod tests {
 		// A script (omp) writes its hello and ops without this crate: pin the
 		// exact bytes of both, and that the relay frames are not pane-scoped.
 		let mut hello = vec![0];
-		hello.extend_from_slice(&8u32.to_le_bytes());
+		hello.extend_from_slice(&9u32.to_le_bytes());
 		hello.extend_from_slice(&[0, 1]);
 		assert_eq!(
 			Request::Hello { version: VERSION, identity: None, kind: ClientKind::Cli }.encode(),

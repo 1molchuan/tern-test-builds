@@ -33,6 +33,10 @@
 //! windows still running the old build offer to restart
 //! ([`Status::Installed`]). `check.lock` lets one window check at a time;
 //! `state.lock` guards the state file and installs.
+//!
+//! The Tern [`relaunch`] starts knows it ([`restarted`]): its user chose to
+//! update, so its window replaces a session daemon of an older protocol
+//! without asking again (`view::daemon`).
 
 use std::{
 	fmt::Write as _,
@@ -42,6 +46,7 @@ use std::{
 	process::{Command, Stdio},
 	sync::{
 		LazyLock,
+		atomic::{AtomicBool, Ordering},
 		mpsc::{self, Receiver, RecvTimeoutError, Sender},
 	},
 	time::{Duration, Instant, UNIX_EPOCH},
@@ -57,6 +62,13 @@ use crate::account::{self, Access};
 /// Environment variable naming another build service origin (a local one
 /// in development).
 pub const BUILD_URL_ENV: &str = "TERN_BUILD_URL";
+
+/// Set on the Tern [`relaunch`] starts, for [`take_restart_marker`].
+const RESTARTED_ENV: &str = "TERN_RESTARTED_TO_UPDATE";
+
+/// Restart to Update started this process and nothing took that yet
+/// ([`restarted`]).
+static RESTARTED: AtomicBool = AtomicBool::new(false);
 
 /// The build service when [`BUILD_URL_ENV`] is unset.
 pub const DEFAULT_BUILD_URL: &str = "https://build.stencil.so";
@@ -87,11 +99,6 @@ const API_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How often a download reports its progress at most.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
-
-/// The commit this build was made from; `None` for a development build.
-pub fn commit() -> Option<&'static str> {
-	option_env!("TERN_BUILD_COMMIT").filter(|c| !c.is_empty())
-}
 
 /// This build's target on the build service (`{platform}-{arch}`).
 pub const fn target() -> &'static str {
@@ -266,8 +273,11 @@ const PACKAGED_EXE: &str = if cfg!(windows) { "tern.exe" } else { "tern" };
 /// (`tools/build/package-tern.sh`): the console launcher and the ConPTY
 /// panes run on (`conpty.dll`, loaded by the session daemon, starts an
 /// `OpenConsole.exe` per pane). An install replaces them like the rest.
-const SIDECARS: &[&str] =
-	if cfg!(windows) { &["tern.com", "conpty.dll", "OpenConsole.exe"] } else { &[] };
+const SIDECARS: &[&str] = if cfg!(windows) {
+	&["tern.com", "conpty.dll", "OpenConsole.exe"]
+} else {
+	&[]
+};
 
 impl Install {
 	/// Where the running executable is installed; the reason when it
@@ -464,7 +474,7 @@ fn staged_bundle(root: &Path) -> Result<PathBuf, String> {
 /// The process's installation, found once (on Linux the executable's path
 /// changes once an install renamed it aside: [`locate`] runs at launch).
 static INSTALLATION: LazyLock<Result<Install, String>> = LazyLock::new(|| {
-	if commit().is_none() {
+	if crate::commit().is_none() {
 		return Err(String::from("This is a development build: it doesn't update itself."));
 	}
 	let exe = std::env::current_exe().map_err(|e| format!("Tern can't find itself: {e}"))?;
@@ -739,7 +749,7 @@ impl Store {
 /// Whether `shared` names an install on disk that this process doesn't run.
 fn restart_pending(shared: &Shared, install: &Install) -> Option<Release> {
 	let installed = shared.installed.as_ref()?;
-	(Some(installed.release.commit.as_str()) != commit()
+	(Some(installed.release.commit.as_str()) != crate::commit()
 		&& Stamp::of(&install.exe) == Some(installed.stamp))
 	.then(|| installed.release.clone())
 }
@@ -952,7 +962,7 @@ fn fetch(
 	let offer = latest(base, &token)?;
 	let mut shared = store.load();
 	let wanted = offer.filter(|o| {
-		Some(o.release.commit.as_str()) != commit()
+		Some(o.release.commit.as_str()) != crate::commit()
 			&& shared
 				.installed
 				.as_ref()
@@ -1107,6 +1117,7 @@ pub fn relaunch() -> Result<(), String> {
 	let install = INSTALLATION.as_ref().map_err(Clone::clone)?;
 	let mut command = Command::new(&install.exe);
 	command
+		.env(RESTARTED_ENV, "1")
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.stderr(Stdio::null());
@@ -1119,6 +1130,24 @@ pub fn relaunch() -> Result<(), String> {
 		.spawn()
 		.map(drop)
 		.map_err(|e| format!("Couldn't start Tern again: {e}"))
+}
+
+/// Remembers whether Restart to Update started this process and takes
+/// [`RESTARTED_ENV`] out of its environment, so the daemon, windows and
+/// shells it starts don't inherit it. `main` calls it first, before any
+/// other thread runs.
+pub fn take_restart_marker() {
+	if std::env::var_os(RESTARTED_ENV).is_some() {
+		RESTARTED.store(true, Ordering::Relaxed);
+		// SAFETY: `main` calls this before any other thread runs.
+		unsafe { std::env::remove_var(RESTARTED_ENV) };
+	}
+}
+
+/// Whether Restart to Update started this process: true once, for the
+/// first question it answers.
+pub fn restarted() -> bool {
+	RESTARTED.swap(false, Ordering::Relaxed)
 }
 
 /// Finds the installation early (the path changes once an install renames

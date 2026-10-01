@@ -25,6 +25,7 @@ use std::{
 	time::Duration,
 };
 
+use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
 use stencil_surface::Chat;
 use stencil_term::{ClipboardTarget, Event, PermissionAnswer, ProgressState, Terminal};
@@ -146,6 +147,9 @@ pub struct Pane {
 	pub bells:        u32,
 	/// Progress the program reported (OSC 9;4): state and percent.
 	pub progress:     Option<(ProgressState, u8)>,
+	/// The running command reported progress at least once, so its
+	/// progress, not its lifetime, says whether it works ([`Pane::busy`]).
+	pub reports:      bool,
 	/// What an agent block runs through the login shell; `None` for a
 	/// shell block.
 	pub command:      Option<String>,
@@ -178,6 +182,7 @@ impl Pane {
 			alert: None,
 			bells: 0,
 			progress: None,
+			reports: false,
 			ended: None,
 			palette: crate::themes::Heard::new(),
 			body: Body::Program,
@@ -194,6 +199,13 @@ impl Pane {
 	fn file_block(id: u64, block: FileBlock) -> Self {
 		let cwd = block.file.dir();
 		Self { body: Body::File(Box::new(block)), ..Self::new(id, cwd, None) }
+	}
+
+	/// Whether it works: while the running command reports progress (omp
+	/// clears it between turns), whether it reports some; else whether a
+	/// command runs at all.
+	pub const fn busy(&self) -> bool {
+		self.progress.is_some() || (self.running.is_some() && !self.reports)
 	}
 
 	/// A browser block's page.
@@ -360,6 +372,8 @@ pub struct Tab {
 	pub space:  u64,
 	/// The name the user gave it.
 	pub name:   Option<String>,
+	/// The colour the user labelled it with (the tab menu's swatches).
+	pub color:  Option<TabColor>,
 	/// The split tree.
 	pub root:   Node,
 	/// The focused pane.
@@ -388,6 +402,64 @@ impl Tab {
 	}
 }
 
+/// A tab's colour label, picked from the tab menu: a dot beside its title
+/// and a tint on its fill wherever the tab shows (`styles/tabs.css`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[allow(missing_docs, reason = "each variant is the colour it names")]
+pub enum TabColor {
+	Red,
+	Orange,
+	Yellow,
+	Green,
+	Teal,
+	Blue,
+	Purple,
+	Pink,
+}
+
+impl TabColor {
+	/// Every colour, in swatch order.
+	pub const ALL: [Self; 8] = [
+		Self::Red,
+		Self::Orange,
+		Self::Yellow,
+		Self::Green,
+		Self::Teal,
+		Self::Blue,
+		Self::Purple,
+		Self::Pink,
+	];
+
+	/// Its key: the stylesheets' `data-tc` value, as the structure saves it.
+	pub const fn key(self) -> &'static str {
+		match self {
+			Self::Red => "red",
+			Self::Orange => "orange",
+			Self::Yellow => "yellow",
+			Self::Green => "green",
+			Self::Teal => "teal",
+			Self::Blue => "blue",
+			Self::Purple => "purple",
+			Self::Pink => "pink",
+		}
+	}
+
+	/// What the swatch is called.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Red => "Red",
+			Self::Orange => "Orange",
+			Self::Yellow => "Yellow",
+			Self::Green => "Green",
+			Self::Teal => "Teal",
+			Self::Blue => "Blue",
+			Self::Purple => "Purple",
+			Self::Pink => "Pink",
+		}
+	}
+}
+
 /// A toast the view shows next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toast {
@@ -397,6 +469,8 @@ pub struct Toast {
 	pub text:  String,
 	/// Detail (mono).
 	pub sub:   String,
+	/// The pane it is about: clicking the toast focuses it.
+	pub pane:  Option<u64>,
 }
 
 /// Shell completion traffic for the window's popover
@@ -476,6 +550,10 @@ pub struct Session {
 	/// [`Self::keep_stale_daemon`]); this machine's panes wait for the answer.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub stale_daemon:   Option<crate::daemon::client::Stale>,
+	/// The build of this machine's attached daemon, as its welcome said
+	/// (`None`: a development build; [`Self::daemon_outdated`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	daemon_build:       Option<String>,
 	/// This machine's daemon is not asked for until
 	/// [`Self::resume_daemon`] ([`Self::defer_daemon`]); this machine's
 	/// panes wait for it.
@@ -558,6 +636,8 @@ impl Session {
 			daemon_starting: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			stale_daemon: None,
+			#[cfg(not(target_arch = "wasm32"))]
+			daemon_build: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_deferred: false,
 			attached: attach::Attached::default(),
@@ -734,11 +814,11 @@ impl Session {
 			.find_map(|&id| self.pane(id).and_then(|p| p.alert))
 	}
 
-	/// Whether a command runs in any of tab `tab`'s panes.
+	/// Whether any of tab `tab`'s panes is [busy](Pane::busy).
 	pub fn tab_busy(&self, tab: &Tab) -> bool {
 		tab.blocks()
 			.iter()
-			.any(|&id| self.pane(id).is_some_and(|p| p.running.is_some()))
+			.any(|&id| self.pane(id).is_some_and(Pane::busy))
 	}
 
 	/// Where a new pane starts: the focused pane's directory, else home
@@ -906,6 +986,7 @@ impl Session {
 					level: ToastLevel::Error,
 					text:  String::from("Could not start the shell"),
 					sub:   text,
+					pane:  Some(id),
 				});
 			},
 		}
@@ -937,6 +1018,7 @@ impl Session {
 			id,
 			space,
 			name: None,
+			color: None,
 			root: Node::Leaf(pane),
 			focus: pane,
 			zoomed: false,
@@ -1059,6 +1141,7 @@ impl Session {
 					id,
 					space,
 					name: None,
+					color: None,
 					root: Node::Leaf(pane),
 					focus: pane,
 					zoomed: false,
@@ -1472,6 +1555,14 @@ impl Session {
 		self.touch();
 	}
 
+	/// Labels the active tab with `color` (`None`: back to none).
+	pub fn color_tab(&mut self, color: Option<TabColor>) {
+		if let Some(tab) = self.tab_mut() {
+			tab.color = color;
+		}
+		self.touch();
+	}
+
 	/// Names the active tab after its panes (Tidy tab title): the focused
 	/// pane's [`program::tidy`] label, then another pane's when it differs
 	/// (`nvim notes.md · btop`). Returns the name and the title it replaced;
@@ -1703,6 +1794,7 @@ impl Session {
 			id,
 			space,
 			name: None,
+			color: None,
 			root: Node::Leaf(pane),
 			focus: pane,
 			zoomed: false,
@@ -1980,6 +2072,7 @@ impl Session {
 				level: ToastLevel::Error,
 				text:  String::from("Could not save settings"),
 				sub:   error.to_string(),
+				pane:  None,
 			});
 		}
 	}
@@ -2050,6 +2143,7 @@ impl Session {
 						self.completions.push(Completing::Moved(pane.id));
 						pane.running = Some(Running { line: cmdline, started: Instant::now() });
 						pane.surfaced = false;
+						pane.reports = false;
 					},
 					Event::SurfaceChanged(_)
 						if !pane.surfaced && term.screen().surfaces().listening() =>
@@ -2066,6 +2160,9 @@ impl Session {
 					},
 					Event::CommandFinished { exit_status } => {
 						self.completions.push(Completing::Moved(pane.id));
+						// A program that died mid-work leaves its progress up.
+						pane.reports = false;
+						pane.progress = None;
 						let Some(run) = pane.running.take() else {
 							continue;
 						};
@@ -2078,7 +2175,7 @@ impl Session {
 						if took >= LONG_COMMAND && !seen {
 							let detail = crate::inbox::done_detail(&run.line, exit_status, Some(took));
 							alerts.push((pane.id, Alert::Done(exit_status), Some(detail)));
-							toasts.push(finished_toast(&run.line, exit_status, took));
+							toasts.push(finished_toast(pane.id, &run.line, exit_status, took));
 						}
 						pane.last = Some(Finished { line: run.line, status: exit_status, took });
 					},
@@ -2096,10 +2193,11 @@ impl Session {
 							};
 							alerts.push((pane.id, Alert::Waiting, Some(detail)));
 						}
-						toasts.push(Toast { level: ToastLevel::Info, text, sub });
+						toasts.push(Toast { level: ToastLevel::Info, text, sub, pane: Some(pane.id) });
 					},
 					Event::Progress { state, percent } => {
 						pane.progress = (state != ProgressState::Unset).then_some((state, percent));
+						pane.reports = true;
 					},
 					Event::ClipboardWrite { target: ClipboardTarget::Clipboard, data } => {
 						clipboard = data
@@ -2161,6 +2259,7 @@ impl Session {
 					level: ToastLevel::Error,
 					text:  format!("Shell exited with {status}"),
 					sub:   place,
+					pane:  Some(id),
 				});
 			}
 		}
@@ -2258,8 +2357,8 @@ const fn splitmix(state: &mut u64) -> u64 {
 	z ^ (z >> 31)
 }
 
-/// The toast for a long command that finished out of sight.
-fn finished_toast(line: &str, status: i32, took: Duration) -> Toast {
+/// The toast for a long command that finished out of sight in pane `id`.
+fn finished_toast(id: u64, line: &str, status: i32, took: Duration) -> Toast {
 	let name = if line.is_empty() {
 		String::from("Command")
 	} else {
@@ -2270,7 +2369,7 @@ fn finished_toast(line: &str, status: i32, took: Duration) -> Toast {
 	} else {
 		(ToastLevel::Error, format!("{name} failed"))
 	};
-	Toast { level, text, sub: format!("exit {status} · {}", duration(took)) }
+	Toast { level, text, sub: format!("exit {status} · {}", duration(took)), pane: Some(id) }
 }
 
 /// A short duration: `850ms`, `12.3s`, `4m 05s`, `1h 02m`.

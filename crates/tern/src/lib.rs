@@ -52,3 +52,11 @@ pub mod update;
 pub mod view;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+
+/// The commit this build was made from (`TERN_BUILD_COMMIT`, baked in by
+/// `tools/build/package-tern.sh`); `None` for a development build. The
+/// updater asks for other commits' builds, and the session daemon tells
+/// windows its own ([`daemon::wire::Reply::Welcome`]).
+pub fn commit() -> Option<&'static str> {
+	option_env!("TERN_BUILD_COMMIT").filter(|c| !c.is_empty())
+}

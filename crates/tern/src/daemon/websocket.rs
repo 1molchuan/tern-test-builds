@@ -137,10 +137,10 @@ impl Conn {
 			.and_then(|payload| Reply::decode(&payload).ok());
 		let phase = std::mem::replace(&mut *self.phase.borrow_mut(), Phase::Over);
 		match (phase, reply) {
-			(Phase::Hello, Some(Reply::Welcome { ids, layout, panes, identity, conn })) => {
+			(Phase::Hello, Some(Reply::Welcome { ids, layout, panes, identity, conn, build })) => {
 				let shared = Arc::new(Shared::new(Box::new(Socket(self.socket.clone()))));
 				shared.welcomed(conn);
-				let welcome = Welcome { ids, layout, identity, conn };
+				let welcome = Welcome { ids, layout, identity, conn, build };
 				self.screens(panes, shared, welcome);
 			},
 			(Phase::Hello, Some(Reply::Refused(reason))) => self.refuse(reason),

@@ -8,7 +8,8 @@
 //! panes write output, every [`SAVE_EVERY`]; the [`Store`]'s thread caps,
 //! encodes and writes it, so the loop never waits on the disk. A daemon that
 //! exits cleanly (no window and nothing running) deletes the file; one
-//! told to stop (on Unix SIGTERM, SIGHUP or SIGINT) writes it one last time
+//! told to stop (on Unix SIGTERM, SIGHUP or SIGINT, or a window's
+//! [`Request::Stop`](super::wire::Request::Stop)) writes it one last time
 //! and keeps it.
 //!
 //! A daemon that finds the file as it starts (holding the lock, so no other
@@ -31,6 +32,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::{
+	borrow::Cow,
 	io::{self, Write as _},
 	path::{Path, PathBuf},
 	sync::mpsc::{self, Receiver, Sender},
@@ -57,11 +59,70 @@ const STATE_CAP: usize = 64 << 20;
 const FILE: &str = "daemon.state";
 /// The OSC 1337 user variable omp sets to its session file's absolute path.
 pub(super) const OMP_SESSION_VAR: &str = "omp_session_file";
-/// What a relaunched agent command gets appended: the session file is the
-/// shell's first positional parameter, never spliced into the command.
-const RESUME: &str = " --resume \"$1\"";
-/// The `$0` a relaunched agent command's shell runs as.
+/// What a POSIX shell's relaunched agent command gets appended: the session
+/// file is the shell's first positional parameter, never spliced into the
+/// command.
+const POSIX_RESUME: &str = " --resume \"$1\"";
+/// The `$0` a POSIX shell's relaunched agent command runs as.
 const RELAUNCHED: &str = "tern";
+/// What a PowerShell relaunched agent command gets appended, before the
+/// session file's escaped text and a closing `'`: PowerShell joins all after
+/// `-c` into one command, so the file goes in as a single-quoted literal.
+const POWERSHELL_RESUME: &str = " --resume '";
+
+/// The shell a pane's `-c COMMAND` runs in ([`crate::profile::SHELL`]),
+/// which decides how a relaunch passes it the session file.
+#[derive(Clone, Copy)]
+enum Flavour {
+	/// A POSIX shell (`zsh`): the file is its first positional parameter.
+	Posix,
+	/// PowerShell: the file is a single-quoted literal in the command.
+	PowerShell,
+}
+
+impl Flavour {
+	/// The flavour of this host's panes' shell.
+	const HOST: Self = if cfg!(windows) {
+		Self::PowerShell
+	} else {
+		Self::Posix
+	};
+}
+
+/// Whether PowerShell reads `c` as a single quote: `'` and the typographic
+/// `‘`, `’`, `‚`, `‛`.
+fn powershell_quote(c: char) -> bool {
+	matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}')
+}
+
+/// `command` as a PowerShell relaunch left it: the command it ran again and
+/// the session file it resumed, when it ends in [`POWERSHELL_RESUME`] and a
+/// well-formed single-quoted literal (the file, unescaped).
+fn powershell_resumed(command: &str) -> Option<(&str, String)> {
+	command
+		.rmatch_indices(POWERSHELL_RESUME)
+		.find_map(|(at, resume)| Some((&command[..at], unquote(&command[at + resume.len()..])?)))
+}
+
+/// The text of the PowerShell single-quoted literal whose opening quote
+/// `literal` follows, when its closing quote ends `literal`: two quotes in
+/// a row are the second one, a lone quote closes it.
+fn unquote(literal: &str) -> Option<String> {
+	let mut text = String::with_capacity(literal.len());
+	let mut chars = literal.chars();
+	loop {
+		let c = chars.next()?;
+		if !powershell_quote(c) {
+			text.push(c);
+			continue;
+		}
+		match chars.next() {
+			None => return Some(text),
+			Some(quote) if powershell_quote(quote) => text.push(quote),
+			Some(_) => return None,
+		}
+	}
+}
 
 /// `value` when it can be an omp session file: an absolute path ending in
 /// `.jsonl`, without control characters.
@@ -74,30 +135,56 @@ pub(super) fn session_file(value: &str) -> Option<&str> {
 }
 
 /// The arguments that run a saved agent pane's command again, resuming the
-/// omp session file it reported (`file`): `args` a login shell's
-/// `[FLAGS…, "-c", COMMAND]` (or such a relaunch, whose own file stands in
-/// when none was reported since) become
-/// `[FLAGS…, "-c", COMMAND --resume "$1", "tern", FILE]`. `None` (restore
-/// a login shell) when `args` run no command, the file is not an existing
-/// [`session_file`], or on Windows.
+/// omp session file it reported (`file`), in this host's shell
+/// ([`relaunch_in`]).
 pub(super) fn relaunch(args: &[String], file: Option<&str>) -> Option<Vec<String>> {
-	if !cfg!(unix) {
-		return None;
-	}
+	relaunch_in(Flavour::HOST, args, file)
+}
+
+/// The arguments that run a saved agent pane's command again in a `shell`
+/// shell, resuming the omp session file it reported (`file`): `args` a
+/// login shell's `[FLAGS…, "-c", COMMAND]` (or such a relaunch, whose own
+/// file stands in when none was reported since) become
+/// `[FLAGS…, "-c", COMMAND --resume "$1", "tern", FILE]` in a POSIX shell,
+/// `[FLAGS…, "-c", "COMMAND --resume 'FILE'"]` in PowerShell (each quote in
+/// FILE doubled). `None` (restore a login shell) when `args` run no command
+/// or more than it, or the file is not an existing [`session_file`].
+fn relaunch_in(shell: Flavour, args: &[String], file: Option<&str>) -> Option<Vec<String>> {
 	let at = args.iter().position(|a| a == "-c")?;
-	let (command, resumed) = match &args[at + 1..] {
-		[command] => (command.as_str(), None),
-		[command, name, resumed] if name == RELAUNCHED => {
-			(command.strip_suffix(RESUME)?, Some(resumed.as_str()))
+	let (command, resumed) = match (shell, &args[at + 1..]) {
+		(Flavour::Posix, [command]) => (command.as_str(), None),
+		(Flavour::Posix, [command, name, resumed]) if name == RELAUNCHED => {
+			(command.strip_suffix(POSIX_RESUME)?, Some(Cow::Borrowed(resumed.as_str())))
+		},
+		(Flavour::PowerShell, [command]) => match powershell_resumed(command) {
+			Some((command, resumed)) => (command, Some(Cow::Owned(resumed))),
+			None => (command.as_str(), None),
 		},
 		_ => return None,
 	};
-	let file = session_file(file.or(resumed)?)?;
+	let file = session_file(file.or(resumed.as_deref())?)?;
 	if command.trim().is_empty() || !Path::new(file).is_file() {
 		return None;
 	}
 	let mut relaunched = args[..=at].to_vec();
-	relaunched.extend([format!("{command}{RESUME}"), RELAUNCHED.to_owned(), file.to_owned()]);
+	match shell {
+		Flavour::Posix => relaunched.extend([
+			format!("{command}{POSIX_RESUME}"),
+			RELAUNCHED.to_owned(),
+			file.to_owned(),
+		]),
+		Flavour::PowerShell => {
+			let mut line = format!("{command}{POWERSHELL_RESUME}");
+			for c in file.chars() {
+				if powershell_quote(c) {
+					line.push(c);
+				}
+				line.push(c);
+			}
+			line.push('\'');
+			relaunched.push(line);
+		},
+	}
 	Some(relaunched)
 }
 
@@ -488,6 +575,46 @@ mod tests {
 		assert_eq!(relaunch(&agent, None), None);
 		assert_eq!(relaunch(&own(&["-l"]), Some(other)), None, "a shell runs no command");
 		assert_eq!(relaunch(&own(&["-l", "-c", "omp", "x"]), Some(other)), None);
+	}
+
+	#[test]
+	fn a_powershell_relaunch_resumes_an_existing_session_file_as_one_quoted_literal() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let file = dir.path().join("it's ‘a’ $HOME `x` --resume 'y'.jsonl");
+		std::fs::write(&file, b"{}\n").expect("writes");
+		let file = file.to_str().expect("UTF-8");
+		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		let relaunch = |args: &[String], file| relaunch_in(Flavour::PowerShell, args, file);
+		let agent = own(&["-NoLogo", "-c", "omp"]);
+		let args = relaunch(&agent, Some(file)).expect("relaunches");
+		let quoted = file
+			.replace('\'', "''")
+			.replace('‘', "‘‘")
+			.replace('’', "’’");
+		assert_eq!(args, own(&["-NoLogo", "-c", &format!("omp --resume '{quoted}'")]));
+		// Relaunched again, it resumes the file omp reported since, else its own.
+		let other = dir.path().join("next.jsonl");
+		std::fs::write(&other, b"{}\n").expect("writes");
+		let other = other.to_str().expect("UTF-8");
+		assert_eq!(relaunch(&args, Some(other)), relaunch(&agent, Some(other)));
+		assert_eq!(relaunch(&args, None), Some(args.clone()));
+		// A `--resume` of the command's own, or one not ending in a whole
+		// quoted literal, stays part of the command.
+		for command in ["omp --resume 'a.jsonl' --model x", "omp --resume 'a'b.jsonl'"] {
+			let expected = own(&["-NoLogo", "-c", &format!("{command} --resume '{other}'")]);
+			let args = own(&["-NoLogo", "-c", command]);
+			assert_eq!(relaunch(&args, Some(other)), Some(expected), "{command:?}");
+		}
+		// Else the pane restores as a login shell.
+		let missing = dir.path().join("gone.jsonl");
+		let missing = missing.to_str().expect("UTF-8");
+		assert_eq!(relaunch(&agent, Some(missing)), None);
+		let gone = own(&["-NoLogo", "-c", &format!("omp --resume '{missing}'")]);
+		assert_eq!(relaunch(&gone, None), None);
+		assert_eq!(relaunch(&agent, None), None);
+		assert_eq!(relaunch(&own(&["-NoLogo"]), Some(other)), None, "a shell runs no command");
+		assert_eq!(relaunch(&own(&["-NoLogo", "-c", " "]), Some(other)), None);
+		assert_eq!(relaunch(&own(&["-NoLogo", "-c", "omp", "x"]), Some(other)), None);
 	}
 
 	#[test]

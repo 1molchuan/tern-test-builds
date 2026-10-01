@@ -81,6 +81,27 @@ pub fn toast_action<A: HasUi>(
 	});
 }
 
+/// Shows a clickable toast (e.g. "the command finished" leading to its
+/// pane): [`toast_level`]'s toast plus `.click`; clicking anywhere on it
+/// removes it and runs `on_click`.
+pub fn toast_click<A: HasUi>(
+	ui: &mut Ui<A>,
+	level: ToastLevel,
+	text: &str,
+	sub: &str,
+	on_click: impl Fn(&mut A) + 'static,
+) {
+	let root = show(ui, level, text, sub, None);
+	ui.add_class(root, "click");
+	ui.on(root, EventKind::Click, move |app: &mut A, _| {
+		let ui = app.ui();
+		if ui.contains(root) {
+			ui.remove(root);
+		}
+		on_click(app);
+	});
+}
+
 /// Builds and shows a toast (see [`toast_level`]), staying `stay` ms when
 /// given; returns its root.
 fn show<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub: &str, stay: Option<f64>) -> NodeId {

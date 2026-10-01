@@ -265,6 +265,17 @@ pub(in crate::daemon) fn peer_pid(stream: &impl AsRawFd) -> io::Result<u32> {
 	}
 }
 
+/// The process serving the pipe `stream` is connected to: the daemon (to
+/// stop it when it is another build's,
+/// [`super::client::Client::replace`]).
+///
+/// # Errors
+/// When the connection is closed or the system call fails.
+#[cfg(windows)]
+pub(in crate::daemon) fn peer_pid(stream: &Stream) -> io::Result<u32> {
+	stream.server_pid()
+}
+
 /// The credentials of the process at the other end of `stream`.
 ///
 /// # Errors

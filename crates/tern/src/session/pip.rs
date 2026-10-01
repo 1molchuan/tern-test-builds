@@ -184,6 +184,7 @@ impl Session {
 				level: stencil_kit::ToastLevel::Info,
 				text:  format!("{n} pictures in picture over {name}"),
 				sub:   String::from("They collapse into decks; ⌃⌥⌘P hides them all"),
+				pane:  Some(owner),
 			});
 		}
 	}
@@ -362,6 +363,7 @@ impl Session {
 					level: stencil_kit::ToastLevel::Info,
 					text:  format!("Kept {name} as a block"),
 					sub:   String::from("It was a picture in picture over the closed block"),
+					pane:  Some(front),
 				});
 				true
 			},
@@ -437,6 +439,7 @@ impl Session {
 				format!("Kept {n} blocks as pictures in picture")
 			},
 			sub:   String::from("Another window left them in no tab"),
+			pane:  None,
 		});
 	}
 

@@ -824,20 +824,15 @@ impl Notifications {
 		self.show(pending)
 	}
 
-	/// `OSC 9;4;<state>[;<percent>]`: the `ConEmu` progress report.
+	/// `OSC 9;4;<state>[;<percent>]`: the `ConEmu` progress report. Only
+	/// states 1 and 4 read the percent; the others ignore what follows, so
+	/// omp's `9;4;0;` clears.
 	fn progress_update(&mut self, fields: &[u8]) -> Option<NotifyAction> {
-		let mut numbers = Vec::new();
-		for field in fields.split(|&c| c == b';') {
-			numbers.push(
-				std::str::from_utf8(field)
-					.ok()?
-					.trim()
-					.parse::<i64>()
-					.ok()?,
-			);
-		}
-		let state = *numbers.first()?;
-		let percent = numbers.get(1).copied();
+		let number = |field: &[u8]| std::str::from_utf8(field).ok()?.trim().parse::<i64>().ok();
+		let mut fields = fields.split(|&c| c == b';');
+		let state = number(fields.next()?)?;
+		// `Some(None)`: a malformed percent.
+		let percent = fields.next().map(number);
 		let clamp = |percent: i64| u8::try_from(percent.clamp(0, 100)).unwrap_or(100);
 		match state {
 			0 => {
@@ -845,8 +840,9 @@ impl Notifications {
 				self.progress_percent = 0;
 			},
 			1 => {
+				let percent = percent.unwrap_or(Some(-1))?;
 				self.progress = ProgressState::Set;
-				self.progress_percent = clamp(percent.unwrap_or(-1));
+				self.progress_percent = clamp(percent);
 			},
 			2 => {
 				self.progress = ProgressState::Error;
@@ -858,6 +854,7 @@ impl Notifications {
 			},
 			// A paused report without a percentage keeps the last one.
 			4 => {
+				let percent = percent.map_or(Some(None), |p| p.map(Some))?;
 				self.progress = ProgressState::Paused;
 				if let Some(percent) = percent.filter(|percent| *percent > -1) {
 					self.progress_percent = clamp(percent);
@@ -1077,11 +1074,18 @@ mod tests {
 			state:   ProgressState::Unset,
 			percent: 0,
 		}]);
+		// omp clears with an empty percent.
+		n.osc9(b"9;4;3");
+		assert_eq!(n.osc9(b"9;4;0;"), vec![NotifyAction::Progress {
+			state:   ProgressState::Unset,
+			percent: 0,
+		}]);
 		// Unknown states, malformed reports and empty reports are ignored (but
 		// `9;4` alone is a notification titled "4").
 		assert!(n.osc9(b"9;4;9").is_empty());
 		assert!(n.osc9(b"9;4;x").is_empty());
 		assert!(n.osc9(b"9;4;1;x").is_empty());
+		assert!(n.osc9(b"9;4;").is_empty());
 		assert_eq!(shown(n.osc9(b"9;4")).title, "4");
 	}
 

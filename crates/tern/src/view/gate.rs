@@ -136,7 +136,11 @@ pub fn sync(app: &mut Tern) {
 	if app.gate.shown.as_ref() == Some(&key) {
 		return;
 	}
-	let was = app.gate.shown.as_ref().is_some_and(|(p, ..)| *p != Phase::Off);
+	let was = app
+		.gate
+		.shown
+		.as_ref()
+		.is_some_and(|(p, ..)| *p != Phase::Off);
 	app.gate.shown = Some(key);
 	let (root, html) = (app.gate.root, app.ui.root());
 	if app.gate.phase == Phase::Off {
@@ -229,7 +233,8 @@ fn build(app: &mut Tern) -> NodeId {
 				ui,
 				"Tern is in closed beta",
 				String::from(
-					"Sign in with a Stencil account that has beta access. Tern opens your browser to sign in.",
+					"Sign in with a Stencil account that has beta access. Tern opens your browser to \
+					 sign in.",
 				),
 			);
 			let r = ui!(ui, card =>
@@ -254,7 +259,10 @@ fn build(app: &mut Tern) -> NodeId {
 			body(
 				ui,
 				"Finish signing in in your browser",
-				format!("Tern opened {issuer} in your browser. Approve Tern there, then come back to this window."),
+				format!(
+					"Tern opened {issuer} in your browser. Approve Tern there, then come back to this \
+					 window."
+				),
 			);
 			ui!(ui, card =>
 				<div class="tn-gate-wait" role="status">
@@ -292,7 +300,8 @@ fn build(app: &mut Tern) -> NodeId {
 			}
 			ui.append_text(
 				lead,
-				" We're letting people in as the beta grows: join the waitlist, then check again once you're in.",
+				" We're letting people in as the beta grows: join the waitlist, then check again once \
+				 you're in.",
 			);
 			let r = ui!(ui, card =>
 				<div class="tn-gate-acts">
@@ -533,7 +542,12 @@ pub fn access(app: &Tern) -> Option<account::Access> {
 /// Applies what the account worker found.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub fn poll(app: &mut Tern) {
-	let events = app.gate.worker.as_ref().map(Worker::poll).unwrap_or_default();
+	let events = app
+		.gate
+		.worker
+		.as_ref()
+		.map(Worker::poll)
+		.unwrap_or_default();
 	if events.is_empty() {
 		return;
 	}
@@ -648,7 +662,8 @@ impl Script {
 				.ok_or_else(|| String::from("account failed takes a message")),
 			Some("signed-in") => Ok(Self::SignedIn(rest)),
 			_ => Err(String::from(
-				"account takes signed-out, waiting, waitlisted [\"<username>\"], failed \"<message>\" or signed-in [\"<username>\"]",
+				"account takes signed-out, waiting, waitlisted [\"<username>\"], failed \"<message>\" \
+				 or signed-in [\"<username>\"]",
 			)),
 		}
 	}
@@ -662,7 +677,11 @@ impl Script {
 		stop_waiting(app);
 		let gate = &mut app.gate;
 		gate.applies = true;
-		let handle = |name: &Option<String>| name.as_ref().map(|n| format!("@{}", n.trim_start_matches('@')));
+		let handle = |name: &Option<String>| {
+			name
+				.as_ref()
+				.map(|n| format!("@{}", n.trim_start_matches('@')))
+		};
 		match self {
 			Self::SignedOut => {
 				gate.signed_in = false;

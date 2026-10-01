@@ -338,6 +338,9 @@ struct Daemon {
 	relaid:     bool,
 	/// When the state was last saved.
 	saved_at:   Option<Instant>,
+	/// A local window asked it to stop ([`Request::Stop`]): the loop ends
+	/// as on a stop signal.
+	stopping:   bool,
 	/// The note channel, for Files tree engines' wakes (and on Windows
 	/// panes' reader and exit threads).
 	notes:      Arc<Notes>,
@@ -359,9 +362,9 @@ enum End {
 	Idle,
 	/// Polling failed.
 	Failed,
-	/// `tern daemon` was told to stop by this signal.
-	#[cfg(unix)]
-	Stopped(i32),
+	/// Told to stop: `tern daemon` by this signal (Unix), or by a local
+	/// window's [`Request::Stop`] (`None`).
+	Stopped(Option<i32>),
 }
 
 /// Serves on `socket` until idle; returns at once when another daemon holds
@@ -374,8 +377,9 @@ pub fn serve(socket: &Path) -> io::Result<()> {
 }
 
 /// Serves on `socket` as the `tern daemon` process: [`serve`], and on Unix
-/// SIGTERM, SIGHUP and SIGINT write the state one last time (kept for the
-/// next daemon) and end it early; the signal that did is returned.
+/// SIGTERM, SIGHUP and SIGINT, like a window's [`Request::Stop`], write the
+/// state one last time (kept for the next daemon) and end it early; the
+/// signal that did is returned.
 ///
 /// # Errors
 /// When the socket, its lock or the signal handlers cannot be set up.
@@ -407,19 +411,16 @@ fn serve_with(socket: &Path, signals: bool) -> io::Result<Option<i32>> {
 		daemon.restore(saved);
 	}
 	let end = daemon.run(wakeup);
-	#[cfg(unix)]
 	let signal = if let End::Stopped(signal) = end {
 		// The programs die with the daemon: what they showed last is saved
 		// for the next one to restore.
 		if let Some(saved) = daemon.state() {
 			daemon.store.save(saved);
 		}
-		Some(signal)
+		signal
 	} else {
 		None
 	};
-	#[cfg(windows)]
-	let signal = None;
 	daemon.store.close(end == End::Idle);
 	drop(claim);
 	Ok(signal)
@@ -496,6 +497,7 @@ impl Daemon {
 			dirty: false,
 			relaid: false,
 			saved_at: None,
+			stopping: false,
 			notes: Arc::new(notes),
 			files,
 			notes_told: false,
@@ -537,7 +539,10 @@ impl Daemon {
 			}
 			#[cfg(unix)]
 			if let Some(signal) = stop::caught() {
-				return End::Stopped(signal);
+				return End::Stopped(Some(signal));
+			}
+			if self.stopping {
+				return End::Stopped(None);
 			}
 			self.reap();
 			self.answer_waits();
@@ -950,6 +955,12 @@ impl Daemon {
 				}
 			},
 			Request::Focus => self.focused = Some(from),
+			Request::Stop => {
+				self.stopping |= self
+					.clients
+					.get(&from)
+					.is_some_and(|c| c.kind == ClientKind::Window);
+			},
 			Request::ListDir { id, path, depth, dirs_only } => {
 				self.list(from, id, &path, depth, dirs_only)
 			},
@@ -1232,6 +1243,7 @@ impl Daemon {
 			panes: count,
 			identity: client.identity.clone(),
 			conn: id,
+			build: crate::commit().map(str::to_owned),
 		}];
 		if screens {
 			for (&pane, p) in &self.panes {

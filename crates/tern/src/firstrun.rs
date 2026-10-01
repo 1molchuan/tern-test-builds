@@ -274,8 +274,8 @@ pub fn integrate() {
 	let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) else {
 		return;
 	};
-	let packaged = crate::update::commit().is_some()
-		&& exe.parent().is_some_and(|dir| dir.join("assets").is_dir());
+	let packaged =
+		crate::commit().is_some() && exe.parent().is_some_and(|dir| dir.join("assets").is_dir());
 	if !packaged {
 		return;
 	}

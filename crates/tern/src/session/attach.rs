@@ -42,7 +42,7 @@ use stencil_window::Wake;
 #[cfg(not(target_arch = "wasm32"))]
 use super::hosts::Restore;
 use super::{
-	DEFAULT_SPACE, Node, Pane, PathBuf, Session, Space, Tab, Toast,
+	DEFAULT_SPACE, Node, Pane, PathBuf, Session, Space, Tab, TabColor, Toast,
 	hosts::{self, HostId, HostState, LOCAL, Show, Shown, host_of, native, tagged},
 	profile,
 };
@@ -144,6 +144,9 @@ pub(crate) struct SavedTab {
 	pub(crate) space:  u64,
 	/// The name the user gave it.
 	pub(crate) name:   Option<String>,
+	/// Its colour label.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) color:  Option<TabColor>,
 	/// The split tree.
 	pub(crate) root:   Node,
 	/// The focused pane.
@@ -294,6 +297,46 @@ impl Session {
 		self.start_waiting();
 	}
 
+	/// Whether this machine's attached daemon is another build than this
+	/// packaged window's (a development window never says): it serves the
+	/// window, but runs that build's code until [`Session::restart_daemon`].
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn daemon_outdated(&self) -> bool {
+		crate::commit().is_some_and(|own| self.daemon_build.as_deref() != Some(own))
+			&& self.host(LOCAL).is_some_and(|h| h.client.is_some())
+	}
+
+	/// Restarts this machine's attached daemon as this build's
+	/// ([`Client::restart_local`]) and takes what it restored in place: its
+	/// programs end, agent panes resume their omp sessions, the rest come
+	/// back as shells under their scrollback. Other windows reconnect by
+	/// themselves.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn restart_daemon(&mut self) {
+		let Some(client) = self.host(LOCAL).and_then(|h| h.client.clone()) else {
+			return;
+		};
+		match client.restart_local() {
+			Ok((client, welcome)) => {
+				self.drop_terminals(LOCAL, "The session daemon restarted");
+				self.join_host(LOCAL, client, welcome, true);
+				self.toasts.push(Toast {
+					level: ToastLevel::Success,
+					text:  String::from("Restarted the session daemon"),
+					sub:   String::from("omp sessions resumed · other panes restarted as shells"),
+					pane:  None,
+				});
+			},
+			Err(error) => self.toasts.push(Toast {
+				level: ToastLevel::Error,
+				text:  String::from("Couldn't restart the session daemon"),
+				sub:   error,
+				pane:  None,
+			}),
+		}
+		self.touch();
+	}
+
 	/// Keeps the older daemon [`Session::stale_daemon`] names: this window's
 	/// programs run in the window.
 	#[cfg(not(target_arch = "wasm32"))]
@@ -309,8 +352,9 @@ impl Session {
 	fn no_daemon(&mut self, error: &str) {
 		self.toasts.push(Toast {
 			level: ToastLevel::Info,
-			text:  String::from("Sessions end with this window"),
-			sub:   format!("The session daemon is unavailable: {error}"),
+			text:  String::from("Ephemeral:"),
+			sub:   error.to_owned(),
+			pane:  None,
 		});
 	}
 
@@ -339,6 +383,10 @@ impl Session {
 		// Scripts on this machine drive pages through windows that can.
 		if host == LOCAL && super::web::DRIVES_PAGES {
 			client.offer_browsers();
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if host == LOCAL {
+			self.daemon_build = welcome.build;
 		}
 		let reattach = rejoin || self.host(host).is_some_and(|h| h.client.is_some());
 		let Some(h) = self.host_mut(host) else {
@@ -487,6 +535,7 @@ impl Session {
 						id: native(t.id),
 						space: native(t.space),
 						name: t.name.clone(),
+						color: t.color,
 						root,
 						focus: native(t.focus),
 						zoomed: t.zoomed,
@@ -639,6 +688,7 @@ impl Session {
 				id: tag(t.id),
 				space: tag(t.space),
 				name: t.name,
+				color: t.color,
 				root,
 				focus: tag(t.focus),
 				zoomed: t.zoomed,
@@ -754,6 +804,7 @@ impl Session {
 						level: ToastLevel::Error,
 						text:  String::from("Could not start the shell"),
 						sub:   error,
+						pane:  Some(tag(pane)),
 					});
 				},
 				Update::Resync { pane } => {
@@ -799,17 +850,7 @@ impl Session {
 		} else {
 			format!("Lost the connection to {name}")
 		};
-		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
-			if pane
-				.term
-				.as_ref()
-				.is_some_and(stencil_term::Terminal::is_remote)
-			{
-				pane.term = None;
-				pane.running = None;
-				pane.error = Some(error.clone());
-			}
-		}
+		self.drop_terminals(host, &error);
 		let (text, sub) = if local {
 			(
 				String::from("Lost the session daemon"),
@@ -828,8 +869,25 @@ impl Session {
 		};
 		self
 			.toasts
-			.push(Toast { level: ToastLevel::Error, text, sub });
+			.push(Toast { level: ToastLevel::Error, text, sub, pane: None });
 		self.touch();
+	}
+
+	/// Ends the terminals host `host`'s daemon fed, which is gone: `error`
+	/// shows in their panes until a daemon sends their screens again
+	/// ([`Session::adopt`] takes them for panes without one).
+	fn drop_terminals(&mut self, host: HostId, error: &str) {
+		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
+			if pane
+				.term
+				.as_ref()
+				.is_some_and(stencil_term::Terminal::is_remote)
+			{
+				pane.term = None;
+				pane.running = None;
+				pane.error = Some(error.to_owned());
+			}
+		}
 	}
 
 	/// Re-attaches to this machine's daemon once the redial reached one:
@@ -848,6 +906,7 @@ impl Session {
 			level: ToastLevel::Success,
 			text:  String::from("Reconnected"),
 			sub:   String::from("The session daemon is back"),
+			pane:  None,
 		});
 		self.touch();
 		true
@@ -933,11 +992,12 @@ impl Session {
 	fn note_changed_tabs(&mut self, host: HostId, s: &Structure) {
 		let mine = self.structure(host);
 		for tab in &s.tabs {
-			let same = mine
-				.tabs
-				.iter()
-				.find(|t| t.id == tab.id)
-				.is_some_and(|t| t.name == tab.name && t.root == tab.root && t.zoomed == tab.zoomed);
+			let same = mine.tabs.iter().find(|t| t.id == tab.id).is_some_and(|t| {
+				t.name == tab.name
+					&& t.color == tab.color
+					&& t.root == tab.root
+					&& t.zoomed == tab.zoomed
+			});
 			if !same {
 				*self
 					.attached
@@ -1091,5 +1151,19 @@ mod tests {
 			!json
 				.contains(&format!(r#""id":{},"cwd":"/tmp","command":null,"browser""#, native(shell)))
 		);
+	}
+
+	#[test]
+	fn tab_colors_round_trip_and_older_tabs_read_uncolored() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		s.color_tab(Some(TabColor::Teal));
+		s.new_tab();
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let colors: Vec<Option<TabColor>> = back.tabs.iter().map(|t| t.color).collect();
+		assert_eq!(colors, [Some(TabColor::Teal), None]);
+		let old = r#"{"id":1,"space":1,"name":null,"root":{"Leaf":1},"focus":1,"zoomed":false}"#;
+		let tab: SavedTab = serde_json::from_str(old).expect("an older tab parses");
+		assert_eq!(tab.color, None);
 	}
 }

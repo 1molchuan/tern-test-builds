@@ -23,8 +23,9 @@
 //! arguments, size, directory, screen and (capped) scrollback, and the omp
 //! session file its agent reported, in a state file ([`wire::State`]),
 //! written off its loop after each structure change and every few seconds
-//! of output, once more when SIGTERM, SIGHUP or SIGINT stops it (Unix), and
-//! deleted when it exits cleanly. A daemon that starts and finds one left
+//! of output, once more when SIGTERM, SIGHUP or SIGINT (Unix) or a window's
+//! [`Request::Stop`](wire::Request::Stop) stops it, and deleted when it
+//! exits cleanly. A daemon that starts and finds one left
 //! by a daemon that crashed or was stopped restarts each pane in its
 //! directory, under its saved screen and scrollback (without the prompt a
 //! shell sat at): an agent pane whose session file is still there runs its
@@ -239,8 +240,9 @@ pub fn private_socket(dir: &std::path::Path) -> PathBuf {
 }
 
 /// `tern daemon [--socket PATH]`: serves until no window is attached and no
-/// program runs, or (on Unix) until SIGTERM, SIGHUP or SIGINT, which exit
-/// with 128 plus the signal after the state is written.
+/// program runs, until a window asks it to stop, or (on Unix) until
+/// SIGTERM, SIGHUP or SIGINT, which exit with 128 plus the signal after the
+/// state is written.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn main() -> ExitCode {
 	let mut args = std::env::args().skip(2);

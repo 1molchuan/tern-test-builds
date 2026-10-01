@@ -754,9 +754,9 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 	let mut snapshots = 0;
 	let (welcome, panes) = loop {
 		match session.replies.recv().await.ok_or_else(closed)? {
-			Reply::Welcome { ids, layout, panes, identity, conn } => {
+			Reply::Welcome { ids, layout, panes, identity, conn, build } => {
 				shared.upgrade().ok_or_else(closed)?.welcomed(conn);
-				break (Welcome { ids, layout, identity, conn }, panes);
+				break (Welcome { ids, layout, identity, conn, build }, panes);
 			},
 			Reply::Refused(reason) => return Err(ConnectError::Protocol(reason)),
 			other => {

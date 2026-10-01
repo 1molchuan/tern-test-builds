@@ -70,8 +70,11 @@ pub const BLOB_CACHE_BYTES: u64 = 1 << 30;
 /// folder, `blobs/`), so a window restarted over its daemon, or a pane
 /// restored after a crash, shows them again; `None` without a cache folder.
 pub fn blob_cache() -> Option<PathBuf> {
-	static DIR: LazyLock<Option<PathBuf>> =
-		LazyLock::new(|| Env::current().cache_dir("Tern").map(|dir| dir.join("blobs")));
+	static DIR: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+		Env::current()
+			.cache_dir("Tern")
+			.map(|dir| dir.join("blobs"))
+	});
 	DIR.clone()
 }
 
