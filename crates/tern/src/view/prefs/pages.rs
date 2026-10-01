@@ -426,8 +426,8 @@ fn rendering(app: &mut Tern) {
 		sec,
 		"VSync",
 		"Frames wait for the display's refresh. Off shows them at once and may tear.",
-		|s| s.vsync,
-		|s, v| s.vsync = v,
+		|s| s.sync_to_display,
+		|s, v| s.sync_to_display = v,
 	);
 	segmented(
 		app,
