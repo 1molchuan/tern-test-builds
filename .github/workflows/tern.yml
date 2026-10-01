@@ -72,7 +72,7 @@ jobs:
                - { target: linux-arm64, os: blacksmith-8vcpu-ubuntu-2204-arm }
                # Built in an alpine container of the runner's arch.
                - { target: linux-musl-x86_64, os: blacksmith-8vcpu-ubuntu-2404 }
-               - { target: linux-musl-arm64, os: blacksmith-8vcpu-ubuntu-2404-arm }
+               # - { target: linux-musl-arm64, os: blacksmith-8vcpu-ubuntu-2404-arm }
       runs-on: ${{ matrix.os }}
       steps:
          - uses: useblacksmith/checkout@v1
