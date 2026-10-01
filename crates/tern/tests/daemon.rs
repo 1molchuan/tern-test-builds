@@ -321,6 +321,24 @@ fn a_daemon_killed_hard_comes_back_with_the_structure_screen_and_scrollback() {
 }
 
 #[test]
+fn a_daemon_whose_socket_is_removed_exits_though_programs_run() {
+	let mut d = daemon("orphan");
+	let (client, welcome) = connect(&d.socket);
+	let mut term = client.spawn(
+		pane(welcome.ids + 1, "/bin/sh", &["-c", "echo running; exec cat"]),
+		Config::default(),
+	);
+	wait_for(&mut term, "the program", |t| t.contains("running"));
+	// As when a test's temporary directory is cleaned up under it.
+	std::fs::remove_file(&d.socket).expect("rm");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while d.child.try_wait().expect("the daemon").is_none() {
+		assert!(Instant::now() < deadline, "the unreachable daemon kept running");
+		thread::sleep(Duration::from_millis(50));
+	}
+}
+
+#[test]
 fn a_window_rides_out_a_daemon_crash_and_reattaches_to_its_restored_panes() {
 	let mut d = daemon("rejoin");
 	let (client, welcome) = connect(&d.socket);

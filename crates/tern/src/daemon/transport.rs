@@ -63,12 +63,16 @@ pub(in crate::daemon) fn connect(socket: &Path) -> io::Result<Stream> {
 }
 
 /// The daemon's hold on its socket: dropping it gives the socket up (on
-/// Unix the socket file goes, then the lock; on Windows the listener stops
-/// and closes its waiting instance).
+/// Unix the socket file goes, unless it is no longer this daemon's, then
+/// the lock; on Windows the listener stops and closes its waiting
+/// instance).
 pub(in crate::daemon) struct Claim {
 	/// The socket file.
 	#[cfg(unix)]
 	socket: PathBuf,
+	/// The socket file's device and inode, as bound.
+	#[cfg(unix)]
+	file:   (u64, u64),
 	/// The lock file, locked.
 	#[cfg(unix)]
 	_lock:  File,
@@ -77,10 +81,29 @@ pub(in crate::daemon) struct Claim {
 	_stop:  pipe::Stop,
 }
 
+impl Claim {
+	/// Whether windows can still reach this daemon: on Unix, false once its
+	/// socket file was removed (its temporary directory cleaned up, say) or
+	/// replaced, so a daemon nothing can reach any more ends instead of
+	/// running its programs forever.
+	pub(in crate::daemon) fn held(&self) -> bool {
+		#[cfg(unix)]
+		{
+			std::fs::symlink_metadata(&self.socket).is_ok_and(|m| (m.dev(), m.ino()) == self.file)
+		}
+		#[cfg(windows)]
+		{
+			true
+		}
+	}
+}
+
 #[cfg(unix)]
 impl Drop for Claim {
 	fn drop(&mut self) {
-		let _ = std::fs::remove_file(&self.socket);
+		if self.held() {
+			let _ = std::fs::remove_file(&self.socket);
+		}
 	}
 }
 
@@ -141,9 +164,17 @@ pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listen
 	}
 	// Holding the lock, any socket file left is a dead daemon's.
 	let _ = std::fs::remove_file(socket);
-	let claim = Claim { socket: socket.to_path_buf(), _lock: lock };
 	let listener = UnixListener::bind(socket)?;
-	std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+	let bound = std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))
+		.and_then(|()| std::fs::symlink_metadata(socket));
+	let file = match bound {
+		Ok(meta) => (meta.dev(), meta.ino()),
+		Err(error) => {
+			let _ = std::fs::remove_file(socket);
+			return Err(error);
+		},
+	};
+	let claim = Claim { socket: socket.to_path_buf(), file, _lock: lock };
 	// SAFETY: geteuid has no preconditions.
 	let me = unsafe { libc::geteuid() };
 	Ok(Some((claim, Listener { socket: listener, me })))
@@ -339,5 +370,19 @@ mod tests {
 		drop(claim);
 		assert!(!socket.exists(), "the socket goes with the claim");
 		assert!(bind(&socket).expect("binds again").is_some());
+	}
+
+	#[test]
+	fn a_claim_whose_socket_was_replaced_is_lost_and_leaves_the_new_one() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let socket = tmp.path().join("d/daemon.sock");
+		let (claim, _listener) = bind(&socket).expect("binds").expect("free");
+		assert!(claim.held());
+		std::fs::remove_file(&socket).expect("rm");
+		assert!(!claim.held(), "a removed socket is lost");
+		let _other = UnixListener::bind(&socket).expect("another binds");
+		assert!(!claim.held(), "a replaced socket is lost");
+		drop(claim);
+		assert!(socket.exists(), "the new socket is not removed");
 	}
 }

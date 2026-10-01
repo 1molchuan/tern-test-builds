@@ -49,7 +49,7 @@ use super::{
 	process,
 	relay::Relay,
 	state::{self, Store},
-	transport::{self, Listener},
+	transport::{self, Claim, Listener},
 	wire::{
 		self, ClientInfo, ClientKind, Depth, Event, Events, Inspect, PaneInfo, PaneState,
 		ProcessInfo, Reply, Request, Spawn, State, Until,
@@ -80,6 +80,8 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 
 /// How long the daemon lingers with no window and nothing running.
 const IDLE_EXIT: Duration = Duration::from_secs(10);
+/// How often the daemon checks that its socket is still its own.
+const CLAIM_CHECK: Duration = Duration::from_secs(1);
 /// The id block each window gets (see [`Reply::Welcome`]).
 const ID_BLOCK: u64 = 1 << 32;
 /// Most bytes read from one pseudoterminal per turn of the loop.
@@ -364,6 +366,10 @@ enum End {
 	Idle,
 	/// Polling failed.
 	Failed,
+	/// Its socket was removed or taken over: no window can reach it any
+	/// more, so what it runs ends with it and its state is left as last
+	/// saved.
+	Orphaned,
 	/// Told to stop: `tern daemon` by this signal (Unix), or by a local
 	/// window's [`Request::Stop`] (`None`).
 	Stopped(Option<i32>),
@@ -412,7 +418,7 @@ fn serve_with(socket: &Path, signals: bool) -> io::Result<Option<i32>> {
 	if let Some(saved) = daemon.store.load() {
 		daemon.restore(saved);
 	}
-	let end = daemon.run(wakeup);
+	let end = daemon.run(wakeup, &claim);
 	let signal = if let End::Stopped(signal) = end {
 		// The programs die with the daemon: what they showed last is saved
 		// for the next one to restore.
@@ -522,9 +528,10 @@ impl Daemon {
 
 	/// The loop: waits for the pseudoterminals and the notes, applies
 	/// requests, tees output, notices exits, saves the state, until it
-	/// idles out, polling fails or a stop signal arrives.
-	fn run(&mut self, mut wakeup: Wakeup) -> End {
+	/// idles out, polling fails, a stop signal arrives or `claim` is lost.
+	fn run(&mut self, mut wakeup: Wakeup, claim: &Claim) -> End {
 		let mut idle_since = Some(Instant::now());
+		let mut checked = Instant::now();
 		loop {
 			// Closed pseudoterminals whose program has not been reaped yet
 			// are checked again shortly, as is a structure waiting to be
@@ -545,6 +552,12 @@ impl Daemon {
 			}
 			if self.stopping {
 				return End::Stopped(None);
+			}
+			if checked.elapsed() >= CLAIM_CHECK {
+				if !claim.held() {
+					return End::Orphaned;
+				}
+				checked = Instant::now();
 			}
 			self.reap();
 			self.answer_waits();
