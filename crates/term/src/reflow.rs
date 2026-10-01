@@ -83,7 +83,10 @@ pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usi
 		if col == 0
 			&& row < lines.len()
 			&& (row == 0 || !lines[row - 1].wrapped)
-			&& lines[row].cells.first().is_none_or(|cell| cell.is_blank())
+			&& lines[row]
+				.cells()
+				.first()
+				.is_none_or(|cell| cell.is_blank())
 		{
 			content_end = content_end.max(row + 1);
 		}
@@ -118,25 +121,25 @@ pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usi
 		rewrap.put_bar(source.bar.take());
 		// Where this row's text starts: tracked points of rows that place
 		// nothing (blank lines) anchor here.
-		let anchor = (rewrap.out.len(), rewrap.row.cells.len());
+		let anchor = (rewrap.out.len(), rewrap.row.cells().len());
 		let mut src = 0;
 		while src < x_limit {
-			if rewrap.row.cells.len() == cols {
+			if rewrap.row.cells().len() == cols {
 				rewrap.next_row(true);
 			}
-			let width = unit_width(&source.cells, src);
+			let width = unit_width(source.cells(), src);
 			if width == 0 {
 				// A cell of a block that is not copied whole: either a
 				// non-origin cell of a block whose origin comes with it, or
 				// any cell of a multi-row block (dropped, see `unit_width`).
 				// The cell carries no text of its own, but it must not leave a
 				// half-copied block behind.
-				source.cells[src] = Cell::default();
+				source.set(src, Cell::default());
 				rewrap.assign(row, src, 1, x_limit);
 				src += 1;
 				continue;
 			}
-			if width > cols || width > source.cells.len() - src {
+			if width > cols || width > source.cells().len() - src {
 				// A character wider than the grid — or a block whose cells do
 				// not all exist in this row, which a fitted row never holds —
 				// has nowhere to go: kitty drops it, leaving the columns blank.
@@ -144,12 +147,12 @@ pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usi
 				src += width;
 				continue;
 			}
-			if rewrap.row.cells.len() + width > cols {
+			if rewrap.row.cells().len() + width > cols {
 				// A wide character whose spacer does not fit moves down whole.
 				rewrap.next_row(true);
 			}
 			rewrap.assign(row, src, width, x_limit);
-			for &cell in &source.cells[src..src + width] {
+			for &cell in &source.cells()[src..src + width] {
 				rewrap.row.push_cell(cell, &source);
 			}
 			src += width;
@@ -172,7 +175,7 @@ pub(crate) fn content_rows<'a>(
 	for (row, line) in lines.enumerate().rev() {
 		if line.surface.is_some()
 			|| line.bar.is_some()
-			|| line.cells.iter().any(|cell| !cell.is_blank())
+			|| line.cells().iter().any(|cell| !cell.is_blank())
 		{
 			return row + 1;
 		}
@@ -189,7 +192,7 @@ pub(crate) fn content_rows<'a>(
 /// own cell: dropping it would leave a wide character without its second
 /// column (kitty keeps the pair together while copying).
 fn limit(line: &Line) -> usize {
-	let cells = &line.cells;
+	let cells = line.cells();
 	let mut len = cells.len();
 	while len > 0 {
 		let cell = cells[len - 1];
@@ -306,7 +309,7 @@ impl<'a> Rewrap<'a> {
 	/// Takes the row being filled, padded to the full width, and leaves an
 	/// empty one to continue in.
 	fn take_row(&mut self, continued: bool) -> Line {
-		self.row.cells.resize(self.cols, Cell::default());
+		self.row.cells_mut().resize(self.cols, Cell::default());
 		let mut line =
 			std::mem::replace(&mut self.row, Line::from_cells(Vec::with_capacity(self.cols)));
 		line.wrapped = continued;
@@ -344,7 +347,7 @@ impl<'a> Rewrap<'a> {
 	/// relative to this run of cells too, so — as in kitty — the last run of
 	/// the row wins, which leaves such a point just past the row's text.
 	fn assign(&mut self, row: usize, src: usize, width: usize, x_limit: usize) {
-		let (dest_row, dest_col, cols) = (self.out.len(), self.row.cells.len(), self.cols);
+		let (dest_row, dest_col, cols) = (self.out.len(), self.row.cells().len(), self.cols);
 		let track: &[(usize, usize)] = &*self.track;
 		for (i, &(y, x)) in track.iter().enumerate() {
 			if y == row && src <= x && (x < src + width || x >= x_limit) {
@@ -394,7 +397,7 @@ mod tests {
 	fn row(text: &str, cols: usize, wrapped: bool) -> Line {
 		let mut line = Line::from_cells(cells(text));
 		line.wrapped = wrapped;
-		line.cells.resize(cols, Cell::default());
+		line.cells_mut().resize(cols, Cell::default());
 		line
 	}
 
@@ -412,7 +415,7 @@ mod tests {
 	/// A row's text with the trailing blanks removed.
 	fn row_text(line: &Line) -> String {
 		let mut out = String::new();
-		for col in 0..line.cells.len() {
+		for col in 0..line.cells().len() {
 			line.push_text(col, &mut out);
 		}
 		let end = out.trim_end_matches(' ').len();
@@ -430,7 +433,7 @@ mod tests {
 	fn text(lines: &[Line]) -> String {
 		let mut out = String::new();
 		for line in lines {
-			for col in 0..line.cells.len() {
+			for col in 0..line.cells().len() {
 				line.push_text(col, &mut out);
 			}
 		}
@@ -451,7 +454,7 @@ mod tests {
 		assert_eq!(rows(&narrow), layout(PARA, 6).iter().map(row_text).collect::<Vec<_>>());
 		assert!(narrow[..narrow.len() - 1].iter().all(|line| line.wrapped));
 		assert!(!narrow[narrow.len() - 1].wrapped);
-		assert!(narrow.iter().all(|line| line.cells.len() == 6));
+		assert!(narrow.iter().all(|line| line.cells().len() == 6));
 
 		let back = reflow(narrow, 10, &mut []);
 		assert_eq!(rows(&back), layout(PARA, 10).iter().map(row_text).collect::<Vec<_>>());
@@ -508,9 +511,9 @@ mod tests {
 		let out = reflow(lines, 3, &mut []);
 		assert_eq!(rows(&out), ["aa", "世b"]);
 		assert!(out[0].wrapped && !out[1].wrapped);
-		assert_eq!(out[1].cells[0].width(), Width::Wide);
-		assert_eq!(out[1].cells[1].width(), Width::Spacer);
-		assert!(out[0].cells[2].is_blank());
+		assert_eq!(out[1].cells()[0].width(), Width::Wide);
+		assert_eq!(out[1].cells()[1].width(), Width::Spacer);
+		assert!(out[0].cells()[2].is_blank());
 	}
 
 	#[test]
@@ -526,7 +529,7 @@ mod tests {
 		let out = reflow(vec![row("a世b", 4, false)], 1, &mut []);
 		assert_eq!(rows(&out), ["a", "b"]);
 		assert!(out[0].wrapped);
-		assert_eq!(out[1].cells[0].ch(), 'b');
+		assert_eq!(out[1].cells()[0].ch(), 'b');
 	}
 
 	#[test]
@@ -599,27 +602,27 @@ mod tests {
 		let lines = vec![row("a", 4, false), blank(), row("b", 4, false), blank(), blank()];
 		let out = reflow(lines, 4, &mut []);
 		assert_eq!(rows(&out), ["a", "", "b"]);
-		assert!(out.iter().all(|line| line.cells.len() == 4));
+		assert!(out.iter().all(|line| line.cells().len() == 4));
 		assert!(out.iter().all(|line| !line.wrapped));
 	}
 
 	#[test]
 	fn characters_attributes_and_links_survive() {
 		let mut lines = vec![row("abcd", 4, false)];
-		let mut pen = lines[0].cells[1].pen();
+		let mut pen = lines[0].cells()[1].pen();
 		pen.attrs.insert(Attrs::BOLD);
 		pen.fg = Color::Indexed(3);
-		lines[0].cells[1].set_pen(&pen);
-		lines[0].cells[2].set_link(7);
+		lines[0].cells_mut()[1].set_pen(&pen);
+		lines[0].cells_mut()[2].set_link(7);
 		lines[0].set_extra(3, Some("e\u{301}"));
 		let out = reflow(lines, 2, &mut []);
 		assert_eq!(row_text(&out[1]), "cde\u{301}");
-		assert_eq!(out[0].cells[1].ch(), 'b');
-		assert!(out[0].cells[1].pen().attrs.contains(Attrs::BOLD));
-		assert_eq!(out[0].cells[1].pen().fg, Color::Indexed(3));
-		assert_eq!(out[1].cells[0].ch(), 'c');
-		assert_eq!(out[1].cells[0].link(), 7);
-		assert_eq!(out[1].cells[1].ch(), 'd');
+		assert_eq!(out[0].cells()[1].ch(), 'b');
+		assert!(out[0].cells()[1].pen().attrs.contains(Attrs::BOLD));
+		assert_eq!(out[0].cells()[1].pen().fg, Color::Indexed(3));
+		assert_eq!(out[1].cells()[0].ch(), 'c');
+		assert_eq!(out[1].cells()[0].link(), 7);
+		assert_eq!(out[1].cells()[1].ch(), 'd');
 		assert_eq!(out[1].extra(1), Some("e\u{301}"));
 	}
 
@@ -633,7 +636,7 @@ mod tests {
 		assert_eq!(content_rows([Line::blank(3, Color::Indexed(1))].iter()), 0);
 		// A printed space is content.
 		let mut printed = Line::blank(3, Color::Default);
-		printed.cells[2].set_ch(' ');
+		printed.cells_mut()[2].set_ch(' ');
 		assert_eq!(content_rows([printed].iter()), 1);
 	}
 
@@ -642,11 +645,11 @@ mod tests {
 		// A space printed on the last row of a logical line is text, and the
 		// blanks after it are padding.
 		let mut line = row("ab", 4, false);
-		line.cells[2] = Cell::default();
-		line.cells[2].set_ch(' ');
+		line.set(2, Cell::default());
+		line.cells_mut()[2].set_ch(' ');
 		let out = reflow(vec![line], 4, &mut []);
-		assert_eq!(out[0].cells[2].ch(), ' ');
-		assert!(out[0].cells[3].is_blank());
+		assert_eq!(out[0].cells()[2].ch(), ' ');
+		assert!(out[0].cells()[3].is_blank());
 	}
 
 	#[test]
@@ -655,7 +658,7 @@ mod tests {
 		// must not come back as text when the row is widened again.
 		let narrow = reflow(vec![row("aa世b", 5, false)], 3, &mut []);
 		assert_eq!(rows(&narrow), ["aa", "世b"]);
-		assert!(narrow[0].cells[2].is_blank());
+		assert!(narrow[0].cells()[2].is_blank());
 		let wide = reflow(narrow, 5, &mut []);
 		assert_eq!(rows(&wide), ["aa世b"]);
 		assert_eq!(wide.len(), 1);
@@ -665,7 +668,7 @@ mod tests {
 	fn a_zero_width_grid_still_produces_rows() {
 		let out = reflow(vec![row("ab", 2, false)], 0, &mut []);
 		assert_eq!(out.len(), 2);
-		assert!(out.iter().all(|line| line.cells.len() == 1));
+		assert!(out.iter().all(|line| line.cells().len() == 1));
 		assert!(out[0].wrapped && !out[1].wrapped);
 	}
 
@@ -678,13 +681,13 @@ mod tests {
 		let first = chars.next().unwrap_or('\0');
 		let rest = chars.as_str();
 		for y in 0..usize::from(scale).min(lines.len()) {
-			for x in at..(at + wide).min(lines[y].cells.len()) {
+			for x in at..(at + wide).min(lines[y].cells().len()) {
 				let mut cell = Cell::default();
 				cell.set_multicell(Some(block.offset((x - at) as u8, y as u8)));
-				lines[y].cells[x] = cell;
+				lines[y].set(x, cell);
 			}
 		}
-		lines[0].cells[at].set_ch(first);
+		lines[0].cells_mut()[at].set_ch(first);
 		lines[0].set_extra(at, (!rest.is_empty()).then_some(rest));
 	}
 
@@ -696,10 +699,14 @@ mod tests {
 		let out = reflow(vec![line], 3, &mut []);
 		assert_eq!(rows(&out), ["ab", "XY"]);
 		assert!(out[0].wrapped && !out[1].wrapped);
-		assert_eq!(out[1].cells[0].ch(), 'X');
-		assert!(out[1].cells[0].multicell().is_some_and(Multicell::is_origin));
-		assert_eq!(out[1].cells[1].ch(), '\0');
-		assert_eq!(out[1].cells[1].multicell().map(Multicell::x), Some(1));
+		assert_eq!(out[1].cells()[0].ch(), 'X');
+		assert!(
+			out[1].cells()[0]
+				.multicell()
+				.is_some_and(Multicell::is_origin)
+		);
+		assert_eq!(out[1].cells()[1].ch(), '\0');
+		assert_eq!(out[1].cells()[1].multicell().map(Multicell::x), Some(1));
 		// A block wider than the new grid is dropped, leaving blanks. The row
 		// it would have started stays, as for any text too wide to place.
 		let mut line = row("a", 5, false);
@@ -708,7 +715,7 @@ mod tests {
 		assert_eq!(rows(&out), ["a", ""]);
 		assert!(
 			out.iter()
-				.all(|line| line.cells.iter().all(|cell| cell.multicell().is_none()))
+				.all(|line| line.cells().iter().all(|cell| cell.multicell().is_none()))
 		);
 	}
 
@@ -718,8 +725,8 @@ mod tests {
 		place_block(std::slice::from_mut(&mut line), "XY", 2, 1, 0);
 		let out = reflow(vec![line], 5, &mut []);
 		assert_eq!(rows(&out), ["XY"]);
-		assert_eq!(out[0].cells[0].ch(), 'X');
-		assert!(out[0].cells[1].multicell().is_some());
+		assert_eq!(out[0].cells()[0].ch(), 'X');
+		assert!(out[0].cells()[1].multicell().is_some());
 	}
 
 	#[test]
@@ -734,7 +741,7 @@ mod tests {
 		assert_eq!(out.len(), 2);
 		assert!(
 			out.iter()
-				.all(|line| line.cells.iter().all(|cell| cell.multicell().is_none()))
+				.all(|line| line.cells().iter().all(|cell| cell.multicell().is_none()))
 		);
 	}
 }

@@ -475,7 +475,7 @@ impl Screen {
 		let mut n = self.rows;
 		while n > 0
 			&& self.grid[n - 1].bar.is_none()
-			&& self.grid[n - 1].cells.iter().all(|cell| cell.is_blank())
+			&& self.grid[n - 1].cells().iter().all(|cell| cell.is_blank())
 		{
 			n -= 1;
 		}
@@ -555,7 +555,7 @@ impl Screen {
 		self.cursor_position(1, 1);
 		self.clear_multicells_intersecting(0..self.rows, 0..self.cols, false);
 		for line in &mut self.grid {
-			line.cells.fill(Cell::text('E', Style::DEFAULT, 0));
+			line.cells_mut().fill(Cell::text('E', Style::DEFAULT, 0));
 			line.wrapped = false;
 			line.prompt = Prompt::None;
 			line.bar = None;
@@ -595,7 +595,7 @@ impl Screen {
 				continue;
 			}
 			let to = to.min(self.cols - 1);
-			for cell in &mut self.grid[row].cells[from..=to] {
+			for cell in &mut self.grid[row].cells_mut()[from..=to] {
 				let mut pen = cell.pen();
 				apply_sgr_groups(&mut pen, sgr.iter().copied());
 				cell.set_pen(&pen);
@@ -636,7 +636,7 @@ mod tests {
 	fn text(screen: &Screen, row: u16) -> String {
 		let line = &screen.grid[usize::from(row)];
 		let end = line
-			.cells
+			.cells()
 			.iter()
 			.rposition(|cell| cell.ch() != '\0' || cell.has_extra() || cell.width() == Width::Spacer)
 			.map_or(0, |last| last + 1);
@@ -740,13 +740,13 @@ mod tests {
 		let init = format!("abcde{bold}\x1b[4D");
 		let mut s = screen(5, 5, &format!("{init}\x1b[2@"));
 		assert_eq!(text(&s, 0), "a  bc");
-		assert!(s.grid[0].cells[1].pen().attrs.contains(Attrs::BOLD));
+		assert!(s.grid[0].cells()[1].pen().attrs.contains(Attrs::BOLD));
 		s.feed(b"\x1b[D\x1b[20@");
 		assert_eq!(text(&s, 0), "");
 		s.feed(b"x\xe3\x82\xb3\xe3\x82\xb3");
 		s.feed(b"\x1b[5D\x1b[@");
 		assert_eq!(text(&s, 0), " x\u{30b3}");
-		assert_eq!(s.grid[0].cells[2].width(), Width::Wide);
+		assert_eq!(s.grid[0].cells()[2].width(), Width::Wide);
 		let s = screen(5, 5, &format!("{init}\x1b[2P"));
 		assert_eq!(text(&s, 0), "ade");
 		let mut s = screen(5, 5, "");
@@ -758,15 +758,15 @@ mod tests {
 		assert_eq!(text(&s, 0), "a");
 		let s = screen(5, 5, &format!("{init}\x1b[K"));
 		assert_eq!(text(&s, 0), "a");
-		assert!(s.grid[0].cells[1].pen().attrs.contains(Attrs::BOLD));
-		assert!(!s.grid[0].cells[0].pen().attrs.contains(Attrs::BOLD));
+		assert!(s.grid[0].cells()[1].pen().attrs.contains(Attrs::BOLD));
+		assert!(!s.grid[0].cells()[0].pen().attrs.contains(Attrs::BOLD));
 		let s = screen(5, 5, &format!("{init}\x1b[1K"));
 		assert_eq!(text(&s, 0), "  cde");
 		let s = screen(5, 5, &format!("{init}\x1b[2K"));
 		assert_eq!(text(&s, 0), "");
 		let s = screen(5, 5, &format!("{init}\x1b[?2K"));
 		assert_eq!(text(&s, 0), "");
-		let attrs = s.grid[0].cells[1].pen().attrs;
+		let attrs = s.grid[0].cells()[1].pen().attrs;
 		assert!(!attrs.contains(Attrs::BOLD), "selective EL keeps the colors");
 	}
 
@@ -782,11 +782,11 @@ mod tests {
 		assert_eq!(wrapped(&s), [false, true, true, true, false]);
 		let s = screen(5, 5, &format!("{start}{fill}\x1b[2J"));
 		assert_eq!(rows(&s), ["", "", "", "", ""]);
-		assert!(s.grid[0].cells[1].pen().attrs.contains(Attrs::BOLD));
+		assert!(s.grid[0].cells()[1].pen().attrs.contains(Attrs::BOLD));
 		assert_eq!(wrapped(&s), [false; 5]);
 		let s = screen(5, 5, &format!("{start}{fill}\x1b[?2J"));
 		assert_eq!(rows(&s), ["", "", "", "", ""]);
-		assert!(!s.grid[0].cells[1].pen().attrs.contains(Attrs::BOLD));
+		assert!(!s.grid[0].cells()[1].pen().attrs.contains(Attrs::BOLD));
 		// ED 22 copies the screen into the scrollback before erasing.
 		let mut s = screen(5, 5, "one\r\ntwo\r\nthree\x1b[22J");
 		assert_eq!(rows(&s), ["", "", "", "", ""]);
@@ -825,7 +825,7 @@ mod tests {
 	#[test]
 	fn erase_uses_the_cursor_colors() {
 		let s = screen(4, 1, "\x1b[44;1m\x1b[2K");
-		let pen = s.grid[0].cells[0].pen();
+		let pen = s.grid[0].cells()[0].pen();
 		assert_eq!((pen.bg, pen.attrs.contains(Attrs::BOLD)), (Color::Indexed(4), true));
 	}
 
@@ -971,7 +971,7 @@ mod tests {
 		let mut s = screen(10, 4, "\x1b[2;3H\x1b[1;4;5m\x1b[?7l\x1b[?5h\x1b(0\x1b7");
 		s.feed(b"\x1b[H\x1b[0m\x1b[?7h\x1b[?5l\x1b(B\x1b8X");
 		assert_eq!(text(&s, 1), "  X");
-		let pen = s.grid[1].cells[2].pen();
+		let pen = s.grid[1].cells()[2].pen();
 		assert!(pen.attrs.contains(Attrs::BOLD) && pen.underline == Underline::Straight);
 		assert!(!s.modes.autowrap, "auto-wrap is part of the savepoint");
 		assert!(s.modes.reverse_video);
@@ -1081,19 +1081,21 @@ mod tests {
 		// Rectangle mode.
 		let mut s = screen(6, 4, "abcdef\r\nghijkl\r\nmnopqr\r\nstuvwx");
 		s.feed(b"\x1b[2*x\x1b[2;2;3;4;1$r");
-		let bold = |row: usize, col: usize| s.grid[row].cells[col].pen().attrs.contains(Attrs::BOLD);
+		let bold =
+			|row: usize, col: usize| s.grid[row].cells()[col].pen().attrs.contains(Attrs::BOLD);
 		assert!(bold(1, 1) && bold(1, 3) && bold(2, 1) && bold(2, 3));
 		assert!(!bold(1, 0) && !bold(1, 4) && !bold(0, 1) && !bold(3, 1));
 		// Stream mode (the default) walks the corners.
 		let mut s = screen(6, 4, "abcdef\r\nghijkl\r\nmnopqr\r\nstuvwx");
 		s.feed(b"\x1b[2;2;3;4;1$r");
-		let bold = |row: usize, col: usize| s.grid[row].cells[col].pen().attrs.contains(Attrs::BOLD);
+		let bold =
+			|row: usize, col: usize| s.grid[row].cells()[col].pen().attrs.contains(Attrs::BOLD);
 		assert!(bold(1, 1) && bold(1, 5) && bold(2, 0) && bold(2, 3));
 		assert!(!bold(1, 0) && !bold(2, 4) && !bold(0, 1) && !bold(3, 1));
 		// Without SGR parameters the whole region is reset.
 		let s = screen(3, 2, "\x1b[1mabc\r\ndef\x1b[1;1;2;3$r");
-		assert_eq!(s.grid[0].cells[0].pen(), Pen::default());
-		assert_eq!(s.grid[1].cells[2].pen(), Pen::default());
+		assert_eq!(s.grid[0].cells()[0].pen(), Pen::default());
+		assert_eq!(s.grid[1].cells()[2].pen(), Pen::default());
 		// DECSACE 2 selects a rectangle; anything else the stream.
 		let s = screen(3, 2, "\x1b[1*x");
 		assert!(!s.modes.decsace);
@@ -1133,19 +1135,19 @@ mod tests {
 	#[test]
 	fn sgr_via_csi() {
 		let mut s = screen(4, 1, "\x1b[1;5;37;42ma");
-		let pen = s.grid[0].cells[0].pen();
+		let pen = s.grid[0].cells()[0].pen();
 		assert_eq!(pen.fg, Color::Indexed(7));
 		assert_eq!(pen.bg, Color::Indexed(2));
 		assert!(pen.attrs.contains(Attrs::BOLD) && pen.attrs.contains(Attrs::BLINK));
 		// 221/222 reset bold and dim independently.
 		s.feed(b"\x1b[2m\x1b[222mb");
-		assert!(!s.grid[0].cells[1].pen().attrs.contains(Attrs::DIM));
-		assert!(s.grid[0].cells[1].pen().attrs.contains(Attrs::BOLD));
+		assert!(!s.grid[0].cells()[1].pen().attrs.contains(Attrs::DIM));
+		assert!(s.grid[0].cells()[1].pen().attrs.contains(Attrs::BOLD));
 		s.feed(b"\x1b[221mc");
-		assert!(!s.grid[0].cells[2].pen().attrs.contains(Attrs::BOLD));
+		assert!(!s.grid[0].cells()[2].pen().attrs.contains(Attrs::BOLD));
 		// Colons group sub-parameters, semicolons do not.
 		let s = screen(8, 1, "\x1b[38:2::1:2:3m\x1b[48;5;17mx");
-		let pen = s.grid[0].cells[0].pen();
+		let pen = s.grid[0].cells()[0].pen();
 		assert_eq!((pen.fg, pen.bg), (Color::Rgb(Rgb8::new(1, 2, 3)), Color::Indexed(17)));
 	}
 

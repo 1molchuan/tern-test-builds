@@ -189,7 +189,10 @@ impl Screen {
 			} else {
 				self.grid.get(visible - offset).unwrap_or(&empty)
 			};
-			let has_marker = line.cells.iter().any(|cell| cell.ch() == PLACEHOLDER_CHAR);
+			let has_marker = line
+				.cells()
+				.iter()
+				.any(|cell| cell.ch() == PLACEHOLDER_CHAR);
 			if !has_marker && !self.graphics_rows[visible] {
 				continue;
 			}

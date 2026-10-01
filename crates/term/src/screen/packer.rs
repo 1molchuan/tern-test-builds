@@ -5,10 +5,12 @@
 //! straight from their cells ([`pack::encode_lines`]) and compress them with
 //! LZ4 ([`Codec::Lz4`]); the page holds a [`Packed`] that
 //! waits for the bytes only when someone needs them (reading, changing or
-//! saving the page). The queue is bounded at [`BACKLOG`] pages a packer, so
-//! output arriving faster than the packers keep up waits for them instead of
-//! piling up unpacked lines. Without threads (wasm32), or without a packer
-//! thread, pages pack in place.
+//! saving the page). The queue is bounded at [`BACKLOG`] pages a packer: a
+//! page sealed while it is full packs in place, on the thread feeding the
+//! screen, so output arriving faster than the packers keep up shares their
+//! work instead of piling up unpacked lines or sleeping until a packer wakes
+//! (Kanal's waits yield the thread, which macOS deprioritizes). Without
+//! threads (wasm32), or without a packer thread, pages pack in place.
 //!
 //! The packer hands the packed lines' cell buffers back ([`Packed::poll`])
 //! untouched: the screen blanks them as rows scroll in, instead of
@@ -21,20 +23,21 @@ use std::cell::OnceCell;
 use std::{
 	sync::{Arc, LazyLock},
 	thread,
-	time::Duration,
 };
 
 use kanal::Receiver;
-#[cfg(not(target_arch = "wasm32"))]
-use kanal::SendErrorTimeout;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::{Condvar, Mutex};
 
 use super::pack::{self, Codec, Corrupt, Writer};
 use crate::cell::{Cell, Line};
 
-/// The packer's answer: the packed bytes and the lines' cell buffers.
-type Done = (Box<[u8]>, Vec<Vec<Cell>>);
+/// The packer's answer: the packed bytes and the lines' cell buffers
+/// ([`Line::into_buffer`]).
+type Done = (Box<[u8]>, Vec<Buffer>);
+
+/// A cell buffer and how many of its cells may not be blank.
+pub(super) type Buffer = (Vec<Cell>, usize);
 
 /// Packer threads at most (half the cores, up to this many): one packs and
 /// recycles a page more slowly than a screen fills one with plain text.
@@ -54,22 +57,35 @@ pub(super) struct Packed {
 	codec:   Codec,
 	/// The packer thread's answer while `bytes` is unset.
 	pending: Option<Receiver<Done>>,
+	/// The cell buffers of lines packed in place, until [`Packed::poll`]
+	/// hands them back.
+	spares:  Vec<Buffer>,
 }
 
 impl Packed {
 	/// Bytes compressed with `codec` already (a restored page).
 	pub(super) fn new(bytes: Box<[u8]>, codec: Codec) -> Self {
-		Self { bytes: OnceCell::from(bytes), codec, pending: None }
+		Self { bytes: OnceCell::from(bytes), codec, pending: None, spares: Vec::new() }
 	}
 
 	/// `lines`, packed on the packer thread when there is one.
 	pub(super) fn lines(lines: Vec<Line>) -> Self {
 		match send(lines) {
-			Ok(answer) => Self { bytes: OnceCell::new(), codec: Codec::Lz4, pending: Some(answer) },
+			Ok(answer) => Self {
+				bytes:   OnceCell::new(),
+				codec:   Codec::Lz4,
+				pending: Some(answer),
+				spares:  Vec::new(),
+			},
 			Err(lines) => {
 				let mut w = Writer::default();
 				pack::encode_lines(&mut w, &lines);
-				Self::new(Codec::Lz4.compress(&w.0), Codec::Lz4)
+				let mut packed = Self::new(Codec::Lz4.compress(&w.0), Codec::Lz4);
+				packed.spares = lines
+					.into_iter()
+					.map(Line::into_buffer)
+					.collect();
+				packed
 			},
 		}
 	}
@@ -111,10 +127,10 @@ impl Packed {
 
 	/// `None` while packing; otherwise takes the recycled buffers (possibly
 	/// empty) and caches the bytes. Panics on unresolved worker disconnection.
-	pub(super) fn poll(&mut self) -> Option<Vec<Vec<Cell>>> {
+	pub(super) fn poll(&mut self) -> Option<Vec<Buffer>> {
 		if self.bytes.get().is_some() {
 			self.pending = None;
-			return Some(Vec::new());
+			return Some(std::mem::take(&mut self.spares));
 		}
 		let answer = self
 			.pending
@@ -208,7 +224,10 @@ static PACKER: LazyLock<Option<Pool>> = LazyLock::new(|| {
 					raw.0.clear();
 					pack::encode_lines(&mut raw, &lines);
 					let bytes = Codec::Lz4.compress(&raw.0);
-					let spares = lines.into_iter().map(|line| line.cells).collect();
+					let spares = lines
+						.into_iter()
+						.map(Line::into_buffer)
+						.collect();
 					// The page may be gone already; then nobody waits.
 					let _ = answer.send((bytes, spares));
 					drop(answer);
@@ -239,8 +258,8 @@ pub(super) fn settle() {
 	}
 }
 
-/// Queues `lines` for the packer thread (started on first use); gives them
-/// back when there is none.
+/// Queues `lines` for the packer threads (started on first use); gives them
+/// back when there is none or the queue is full.
 #[cfg(not(target_arch = "wasm32"))]
 fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
 	let Some(packer) = PACKER.as_ref() else {
@@ -249,15 +268,8 @@ fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
 	let (answer, receiver) = kanal::bounded(1);
 	let completion = packer.progress.begin();
 	let mut job = Some(Job { lines, answer, completion });
-	loop {
-		match packer
-			.sender
-			.send_option_timeout(&mut job, Duration::from_secs(1))
-		{
-			Ok(()) => return Ok(receiver),
-			Err(SendErrorTimeout::Timeout) => {},
-			Err(_) => break,
-		}
+	if let Ok(true) = packer.sender.try_send_option(&mut job) {
+		return Ok(receiver);
 	}
 	let Job { lines, answer, completion } = job.take().expect("an unsent job");
 	drop(answer);
@@ -313,8 +325,12 @@ mod tests {
 	#[test]
 	fn live_results_distinguish_pending_cached_and_disconnected() {
 		let (answer, receiver) = kanal::bounded(1);
-		let mut packed =
-			Packed { bytes: OnceCell::new(), codec: Codec::Lz4, pending: Some(receiver) };
+		let mut packed = Packed {
+			bytes:   OnceCell::new(),
+			codec:   Codec::Lz4,
+			pending: Some(receiver),
+			spares:  Vec::new(),
+		};
 		assert!(packed.poll().is_none());
 		let lines = vec![Line::blank(2, Color::Indexed(4))];
 		let mut raw = Writer::default();
@@ -331,8 +347,12 @@ mod tests {
 
 		for read_bytes in [true, false] {
 			let (answer, receiver) = kanal::bounded(1);
-			let mut packed =
-				Packed { bytes: OnceCell::new(), codec: Codec::Lz4, pending: Some(receiver) };
+			let mut packed = Packed {
+				bytes:   OnceCell::new(),
+				codec:   Codec::Lz4,
+				pending: Some(receiver),
+				spares:  Vec::new(),
+			};
 			drop(answer);
 			let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 				if read_bytes {

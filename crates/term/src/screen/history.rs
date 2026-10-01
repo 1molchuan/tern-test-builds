@@ -244,7 +244,7 @@ impl Screen {
 		if self.config.scrollback_pager_history_size == 0 {
 			return;
 		}
-		let mut text = String::with_capacity(line.cells.len() + 16);
+		let mut text = String::with_capacity(line.cells().len() + 16);
 		self.line_as_ansi(line, &mut text);
 		let mut body = Vec::with_capacity(text.len() + 3);
 		body.extend_from_slice(b"\x1b[m");
@@ -310,7 +310,7 @@ impl Screen {
 			Prompt::Output => out.push_str("\x1b]133;C\x1b\\"),
 			Prompt::None => {},
 		}
-		let cells = &line.cells;
+		let cells = line.cells();
 		let mut limit = cells.len();
 		while limit > 0 {
 			let cell = cells[limit - 1];
@@ -637,7 +637,7 @@ impl Screen {
 						break;
 					}
 					if !found_content {
-						found_content = line.cells.iter().any(|cell| !cell.is_blank());
+						found_content = line.cells().iter().any(|cell| !cell.is_blank());
 					}
 					num_lines += 1;
 					y2 += 1;
@@ -689,7 +689,7 @@ impl Screen {
 /// Whether any cell of `line` carries a mark, `group` 0 accepting any.
 fn line_has_mark(line: &Line, group: u8) -> bool {
 	line
-		.cells
+		.cells()
 		.iter()
 		.any(|cell| cell.mark() != 0 && (group == 0 || cell.mark() == group))
 }

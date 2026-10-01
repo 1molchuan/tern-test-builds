@@ -3,6 +3,7 @@
 
 use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuHandle, MenuItem};
+use stencil_surface::Misspelling;
 use stencil_termview::{GridMenu, TermHost};
 use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
@@ -11,6 +12,8 @@ use crate::{session::TabColor, settings::LinkTarget};
 
 /// Gap between a popover and the viewport edge (px).
 const EDGE: f32 = 8.0;
+/// Most spelling guesses the pane menu offers (as text fields do).
+const MAX_GUESSES: usize = 5;
 
 /// The open menu or rename field.
 #[derive(Clone, Copy, Debug, Default)]
@@ -96,8 +99,9 @@ fn item(command: Command) -> MenuItem<Tern> {
 		.on_click(move |app: &mut Tern| command.run(app))
 }
 
-/// The pane menu: the link under the press, copy and paste, splits, zoom,
-/// find, clear, restart, close. It acts on pane `id`, which the press
+/// The pane menu: spelling guesses for a misspelled word under the press
+/// (in a program's composer), the link under it, copy and paste, splits,
+/// zoom, find, clear, restart, close. It acts on pane `id`, which the press
 /// focused.
 pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	let GridMenu { x, y, selected, link, hyperlink } = menu;
@@ -117,9 +121,10 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	let multi = app.session.tab().is_some_and(|t| t.root.leaves().len() > 1);
 	let zoomed = app.session.tab().is_some_and(|t| t.zoomed);
 	let target = app.session.settings.link_target;
-	let mut items = link
-		.map(|url| link_items(id, url, hyperlink, target))
-		.unwrap_or_default();
+	let mut items = spelling_items(app, id, x, y);
+	if let Some(url) = link {
+		items.extend(link_items(id, url, hyperlink, target));
+	}
 	if selected {
 		items.push(item(Command::Copy));
 	}
@@ -150,6 +155,49 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	items.push(MenuItem::separator());
 	items.push(item(Command::ClosePane));
 	open_at(app, x, y, items);
+}
+
+/// The pane menu's guesses for the word misspelled under (`x`, `y`) in
+/// pane `id`'s composer, then a separator; none off a misspelled word or
+/// without guesses. A guess replaces the word through the program.
+fn spelling_items(app: &Tern, id: u64, x: f32, y: f32) -> Vec<MenuItem<Tern>> {
+	let typo = app
+		.session
+		.pane(id)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|term| app.stage.surfaces(id)?.live(term))
+		.and_then(|view| view.misspelling_at(&app.ui, [x, y]));
+	let Some(typo) = typo.filter(|t| !t.guesses.is_empty()) else {
+		return Vec::new();
+	};
+	let mut items: Vec<MenuItem<Tern>> = typo
+		.guesses
+		.iter()
+		.take(MAX_GUESSES)
+		.map(|guess| {
+			let (typo, guess) = (typo.clone(), guess.clone());
+			MenuItem::new(guess.clone()).on_click(move |app: &mut Tern| correct(app, id, &typo, &guess))
+		})
+		.collect();
+	items.push(MenuItem::separator());
+	items
+}
+
+/// Replaces `typo` in pane `id`'s composer with `guess`: the program gets
+/// the `edit` event at once, in order with keys typed around it.
+fn correct(app: &mut Tern, id: u64, typo: &Misspelling, guess: &str) {
+	let Tern { session, stage, .. } = app;
+	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
+		return;
+	};
+	let event = stage
+		.surfaces(id)
+		.and_then(|views| views.live(term))
+		.and_then(|view| view.replace(typo, guess));
+	if let Some(event) = event {
+		term.respond(|s| s.surface_event(&event));
+		app.render();
+	}
 }
 
 /// The pane menu's items for `url`, the link under the press in pane `id`,

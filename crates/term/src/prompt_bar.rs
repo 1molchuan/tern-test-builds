@@ -54,14 +54,14 @@
 //!   terminal's own look. `k` is the segment's kind (powerlevel10k's element
 //!   name: `dir`, `vcs`, `status`, `command_execution_time`, `background_jobs`,
 //!   `context`, `time`, `virtualenv`, `node_version`, …; the terminal picks the
-//!   icon from it), `tone` its semantic color ([`Tone`]), `t` its text as
-//!   spans whose `s` names semantic styles, space-separated: `path` (a
-//!   directory part the terminal may shorten), `anchor` (the part it keeps),
-//!   `lock` (not writable; drawn as an icon, text ignored), `branch`, `tag`,
-//!   `commit`, `ahead`, `behind`, `stash`, `action`, `conflicted`, `staged`,
-//!   `modified`, `untracked` (git counts: the terminal adds the glyphs), `num`,
-//!   `muted`, `strong`, `error`. `left` segments sit at the left edge, `right`
-//!   ones at the right edge, both in reading order.
+//!   icon from it), `tone` its semantic color ([`Tone`]), `t` its text as spans
+//!   whose `s` names semantic styles, space-separated: `path` (a directory part
+//!   the terminal may shorten), `anchor` (the part it keeps), `lock` (not
+//!   writable; drawn as an icon, text ignored), `branch`, `tag`, `commit`,
+//!   `ahead`, `behind`, `stash`, `action`, `conflicted`, `staged`, `modified`,
+//!   `untracked` (git counts: the terminal adds the glyphs), `num`, `muted`,
+//!   `strong`, `error`. `left` segments sit at the left edge, `right` ones at
+//!   the right edge, both in reading order.
 //! - **Styled** (`styled`): the prompt theme's own rendition (the user's
 //!   powerlevel10k configuration, or a preset such as Starship's), resolved by
 //!   the shell: `prefix` (the frame's `╭─`), `left` (one entry per segment,

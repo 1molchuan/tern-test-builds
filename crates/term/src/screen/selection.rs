@@ -107,14 +107,14 @@ const fn is_strippable(cell: &Cell) -> bool {
 }
 
 fn line_is_empty(line: &crate::cell::Line) -> bool {
-	line.cells.iter().all(|cell| cell.is_blank())
+	line.cells().iter().all(|cell| cell.is_blank())
 }
 
 /// cells after the last one with text are padding and never part of a
 /// selection. The second column of a wide character belongs to it even though
 /// it holds no character of its own.
 fn xlimit(line: &crate::cell::Line) -> usize {
-	let cells = &line.cells;
+	let cells = line.cells();
 	let mut len = cells.len();
 	while len > 0 {
 		let cell = &cells[len - 1];
@@ -138,7 +138,9 @@ fn whole_characters(cells: &[Cell], from: usize, to: usize) -> (usize, usize) {
 	{
 		from -= 1;
 	}
-	if cells.get(to).is_some_and(|cell| cell.width() == Width::Wide)
+	if cells
+		.get(to)
+		.is_some_and(|cell| cell.width() == Width::Wide)
 		&& cells
 			.get(to + 1)
 			.is_some_and(|cell| cell.width() == Width::Spacer)
@@ -149,8 +151,8 @@ fn whole_characters(cells: &[Cell], from: usize, to: usize) -> (usize, usize) {
 }
 
 fn limit_without_trailing_whitespace(line: &crate::cell::Line, mut limit: usize) -> usize {
-	limit = limit.min(line.cells.len());
-	while limit > 0 && is_strippable(&line.cells[limit - 1]) {
+	limit = limit.min(line.cells().len());
+	while limit > 0 && is_strippable(&line.cells()[limit - 1]) {
 		limit -= 1;
 	}
 	limit
@@ -284,7 +286,7 @@ impl Screen {
 			let Some(line) = self.line_at_abs(abs) else {
 				continue;
 			};
-			let len = line.cells.len();
+			let len = line.cells().len();
 			let Some((from, to)) = selection.span(abs, len.max(1)) else {
 				continue;
 			};
@@ -301,7 +303,7 @@ impl Screen {
 			}
 			// and widened to whole characters.
 			let width = xlimit(line);
-			let (from, to) = whole_characters(&line.cells, from, to);
+			let (from, to) = whole_characters(line.cells(), from, to);
 			let x_start = from.min(width);
 			let mut x_limit = (to + 1).min(width);
 			// A space at the wrap boundary belongs to the text that continues
@@ -342,7 +344,7 @@ impl Screen {
 		let Some(line) = self.line_at_abs(abs) else {
 			return false;
 		};
-		let Some((from, to)) = selection.span(abs, line.cells.len().max(1)) else {
+		let Some((from, to)) = selection.span(abs, line.cells().len().max(1)) else {
 			return false;
 		};
 		if line
@@ -351,9 +353,9 @@ impl Screen {
 		{
 			return true;
 		}
-		let (from, to) = whole_characters(&line.cells, from, to);
+		let (from, to) = whole_characters(line.cells(), from, to);
 		let to = to.min(xlimit(line).saturating_sub(1));
-		(from..=to).any(|col| line.cells.get(col).is_some_and(|cell| !cell.is_blank()))
+		(from..=to).any(|col| line.cells().get(col).is_some_and(|cell| !cell.is_blank()))
 	}
 
 	/// erased.
@@ -419,12 +421,12 @@ impl Screen {
 		let Some(line) = self.line_at_abs(line) else {
 			return (0, 0);
 		};
-		let mut x_limit = line.cells.len();
-		while x_limit > 0 && cell_is_blank(&line.cells[x_limit - 1]) {
+		let mut x_limit = line.cells().len();
+		while x_limit > 0 && cell_is_blank(&line.cells()[x_limit - 1]) {
 			x_limit -= 1;
 		}
 		let mut x_start = 0;
-		while x_start < x_limit && cell_is_blank(&line.cells[x_start]) {
+		while x_start < x_limit && cell_is_blank(&line.cells()[x_start]) {
 			x_start += 1;
 		}
 		(x_start, x_limit.saturating_sub(1))
@@ -482,7 +484,7 @@ impl Screen {
 		let Some(line) = self.line_at_abs(line) else {
 			return false;
 		};
-		let Some(cell) = Self::owner_cell(&line.cells, col) else {
+		let Some(cell) = Self::owner_cell(line.cells(), col) else {
 			return false;
 		};
 		let ch = cell.ch();
@@ -494,8 +496,8 @@ impl Screen {
 		}
 		// Pass ':' from '://' so that common URLs are one word.
 		ch == ':'
-			&& Self::cell_char(&line.cells, col + 1) == Some('/')
-			&& Self::cell_char(&line.cells, col + 2) == Some('/')
+			&& Self::cell_char(line.cells(), col + 1) == Some('/')
+			&& Self::cell_char(line.cells(), col + 2) == Some('/')
 	}
 
 	/// Whether `ch` is one of `select_by_word_characters`, or of
@@ -531,7 +533,7 @@ impl Screen {
 			// own.
 			if self
 				.line_at_abs(p.line)?
-				.cells
+				.cells()
 				.get(col)
 				.is_some_and(|c| c.width() == Width::Spacer)
 				&& col > 0
@@ -544,18 +546,18 @@ impl Screen {
 		let prev = self.line_at_abs(line)?;
 		prev
 			.wrapped
-			.then(|| Point { line, col: prev.cells.len().saturating_sub(1) })
+			.then(|| Point { line, col: prev.cells().len().saturating_sub(1) })
 	}
 
 	/// The cell after `p` in reading order, crossing only wrapped breaks.
 	fn next_point(&self, p: Point) -> Option<Point> {
 		let line = self.line_at_abs(p.line)?;
 		let step = if line
-			.cells
+			.cells()
 			.get(p.col)
 			.is_some_and(|c| c.width() == Width::Wide)
 			&& line
-				.cells
+				.cells()
 				.get(p.col + 1)
 				.is_some_and(|c| c.width() == Width::Spacer)
 		{
@@ -563,7 +565,7 @@ impl Screen {
 		} else {
 			1
 		};
-		if p.col + step < line.cells.len() {
+		if p.col + step < line.cells().len() {
 			return Some(Point { col: p.col + step, ..p });
 		}
 		(line.wrapped && self.line_at_abs(p.line + 1).is_some())

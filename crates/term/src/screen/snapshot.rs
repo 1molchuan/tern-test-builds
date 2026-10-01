@@ -567,7 +567,7 @@ mod tests {
 			copy
 				.grid
 				.iter()
-				.flat_map(|l| &l.cells)
+				.flat_map(|l| l.cells())
 				.any(|c| copy.hyperlink(c.link()) == Some("https://stencil.so"))
 		);
 	}

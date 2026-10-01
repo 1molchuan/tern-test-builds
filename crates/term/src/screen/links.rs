@@ -230,7 +230,7 @@ impl Screen {
 			// pointing at unrelated hyperlinks of the new pool; kitty leaves
 			// them dangling, we clear them.
 			self.history.for_each_mut(|line| {
-				for cell in &mut line.cells {
+				for cell in line.cells_mut() {
 					cell.set_link(0);
 				}
 			});
@@ -255,7 +255,7 @@ fn remap_line(
 	entries: &mut Vec<Entry>,
 	keys: &mut HashMap<Vec<u8>, u32>,
 ) {
-	for cell in &mut line.cells {
+	for cell in line.cells_mut() {
 		let old = cell.link();
 		if old == 0 {
 			continue;
@@ -298,7 +298,7 @@ mod tests {
 	/// The hyperlink ids of one grid row.
 	fn ids(screen: &Screen, row: usize) -> Vec<u32> {
 		screen.grid[row]
-			.cells
+			.cells()
 			.iter()
 			.map(|cell| cell.link())
 			.collect()

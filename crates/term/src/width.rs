@@ -159,9 +159,11 @@ impl Segmenter {
 				self.cluster = Some(xutf::Cluster::new(c));
 				true
 			},
-			Some(cluster) => cluster.push(c) || {
-				*cluster = xutf::Cluster::new(c);
-				false
+			Some(cluster) => {
+				cluster.push(c) || {
+					*cluster = xutf::Cluster::new(c);
+					false
+				}
 			},
 		};
 		let continues = if is_regional_indicator(c) {

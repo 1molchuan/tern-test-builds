@@ -538,7 +538,9 @@ impl Parser {
 					let text = &bytes[at..at + text_prefix(&bytes[at..])];
 					let valid = match std::str::from_utf8(text) {
 						Ok(valid) => valid,
-						Err(error) => std::str::from_utf8(&text[..error.valid_up_to()]).unwrap_or_default(),
+						Err(error) => {
+							std::str::from_utf8(&text[..error.valid_up_to()]).unwrap_or_default()
+						},
 					};
 					if !valid.is_empty() {
 						self.print.push_str(valid);
@@ -920,8 +922,7 @@ fn text_prefix(bytes: &[u8]) -> usize {
 		let x = u64::from_le_bytes(chunk.try_into().unwrap_or_default());
 		// Bytes below 0x20, and DEL as the zero byte of `x ^ 0x7f…`.
 		let del = x ^ (ONES * 0x7f);
-		let flagged =
-			((x.wrapping_sub(ONES * 0x20) & !x) | (del.wrapping_sub(ONES) & !del)) & HIGH;
+		let flagged = ((x.wrapping_sub(ONES * 0x20) & !x) | (del.wrapping_sub(ONES) & !del)) & HIGH;
 		if flagged != 0 {
 			return at + (flagged.trailing_zeros() / 8) as usize;
 		}

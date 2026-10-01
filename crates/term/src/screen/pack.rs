@@ -152,9 +152,9 @@ impl Writer {
 		if let Some(bar) = &line.bar {
 			self.str(bar.bar.json());
 		}
-		self.size(line.cells.len());
+		self.size(line.cells().len());
 		let mut style = Style::DEFAULT;
-		let mut rest = line.cells.as_slice();
+		let mut rest = line.cells();
 		while let Some(&first) = rest.first() {
 			let ascii = ascii_segment(rest);
 			let (segment, tail) = rest.split_at(ascii.unwrap_or_else(|| segment_len(rest)));
@@ -183,7 +183,11 @@ impl Writer {
 			}
 			self.size(segment.len());
 			if plain {
-				let len = if ascii.is_some() { segment.len() } else { utf8_len(segment) };
+				let len = if ascii.is_some() {
+					segment.len()
+				} else {
+					utf8_len(segment)
+				};
 				self.size(len);
 				push_utf8(segment, len, &mut self.0);
 				continue;
@@ -341,7 +345,7 @@ impl<'a> Reader<'a> {
 		let count = self.size()?;
 		let mut line = Line::from_cells(Vec::with_capacity(count.min(self.buf.len())));
 		let mut style = Style::DEFAULT;
-		while line.cells.len() < count {
+		while line.cells().len() < count {
 			let seg = self.u8()?;
 			if seg & SEG_PEN != 0 {
 				style = Style::new(&self.pen()?);
@@ -349,20 +353,20 @@ impl<'a> Reader<'a> {
 			let link = if seg & SEG_LINK != 0 { self.u32()? } else { 0 };
 			let mark = if seg & SEG_MARK != 0 { self.u8()? } else { 0 };
 			let len = self.size()?;
-			if len == 0 || line.cells.len() + len > count {
+			if len == 0 || line.cells().len() + len > count {
 				return Err(Corrupt);
 			}
 			let mut base = Cell::text('\0', style, link);
 			base.set_mark(mark);
 			if seg & SEG_PLAIN != 0 {
 				let text = self.str()?;
-				let before = line.cells.len();
-				line.cells.extend(text.chars().map(|ch| {
+				let before = line.cells().len();
+				line.cells_mut().extend(text.chars().map(|ch| {
 					let mut cell = base;
 					cell.set_ch(ch);
 					cell
 				}));
-				if line.cells.len() - before != len {
+				if line.cells().len() - before != len {
 					return Err(Corrupt);
 				}
 				continue;
@@ -378,13 +382,17 @@ impl<'a> Reader<'a> {
 				let mut cell = base;
 				cell.set_ch(char::from_u32(self.u32()?).ok_or(Corrupt)?);
 				cell.set_width(width);
-				let extra = if tag & 0b100 != 0 { Some(self.str()?) } else { None };
+				let extra = if tag & 0b100 != 0 {
+					Some(self.str()?)
+				} else {
+					None
+				};
 				if tag & 0b1000 != 0 {
 					cell.set_multicell(Multicell::from_bits(self.u32()?));
 				}
-				line.cells.push(cell);
+				line.cells_mut().push(cell);
 				if extra.is_some() {
-					line.set_extra(line.cells.len() - 1, extra);
+					line.set_extra(line.cells().len() - 1, extra);
 				}
 			}
 		}

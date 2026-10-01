@@ -119,7 +119,7 @@ struct CellValues {
 /// client draw a whole row of an image by emitting one row diacritic.
 #[must_use]
 pub fn placeholders_in_row(line: &Line) -> Vec<PlaceholderSpan> {
-	let cells = &line.cells;
+	let cells = line.cells();
 	let mut spans = Vec::new();
 	let mut run_length = 0u32;
 	let mut previous = CellValues::default();

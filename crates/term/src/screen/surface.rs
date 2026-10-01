@@ -133,7 +133,7 @@ impl Screen {
 		let content = self
 			.grid
 			.iter()
-			.rposition(|line| line.surface.is_some() || line.cells.iter().any(|c| !c.is_blank()))
+			.rposition(|line| line.surface.is_some() || line.cells().iter().any(|c| !c.is_blank()))
 			.map_or(0, |row| row + 1);
 		let used = content.max(self.cursor.row + 1).min(self.rows);
 		u16::try_from(used).unwrap_or(u16::MAX)
@@ -671,7 +671,7 @@ impl Screen {
 			|| self.cursor.wrap_pending
 			|| self.grid[row].surface.is_some()
 			|| self.grid[row].bar.is_some()
-			|| self.grid[row].cells.iter().any(|c| !c.is_blank());
+			|| self.grid[row].cells().iter().any(|c| !c.is_blank());
 		if occupied {
 			self.control(b'\r');
 			self.index();

@@ -135,8 +135,12 @@ impl Screen {
 		if y >= self.rows || x >= self.cols {
 			return None;
 		}
-		let cells = &self.visible_line(y)?.cells;
-		if x > 0 && cells.get(x).is_some_and(|cell| cell.width() == Width::Spacer) {
+		let cells = &self.visible_line(y)?.cells();
+		if x > 0
+			&& cells
+				.get(x)
+				.is_some_and(|cell| cell.width() == Width::Spacer)
+		{
 			x -= 1;
 		}
 		let link = cells.get(x).map_or(0, |cell| cell.link());
@@ -168,7 +172,7 @@ impl Screen {
 	/// One viewport row of the scan (see [`Row`]).
 	fn row(&self, y: usize) -> Option<Row<'_>> {
 		let line = self.visible_line(y)?;
-		Some(Row { cells: &line.cells, cols: self.cols, wrapped: line.wrapped })
+		Some(Row { cells: line.cells(), cols: self.cols, wrapped: line.wrapped })
 	}
 
 	/// Whether `ch` may not appear in a URL (`url_excluded_characters`).

@@ -247,7 +247,7 @@ mod tests {
 	fn line_text(s: &Screen, row: i64) -> String {
 		let line = s.line_at_range(row).expect("a row");
 		let text: String = line
-			.cells
+			.cells()
 			.iter()
 			.filter(|c| c.ch() != '\0')
 			.map(|c| c.ch())

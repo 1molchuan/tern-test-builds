@@ -105,7 +105,7 @@ impl Screen {
 			}
 			// A row anchoring a surface holds no text.
 			if line.surface.is_none() {
-				current.extend((0..line.cells.len()).map(|col| (line, col)));
+				current.extend((0..line.cells().len()).map(|col| (line, col)));
 			}
 			open = line.wrapped;
 			if !open {
@@ -117,7 +117,10 @@ impl Screen {
 		}
 		for line in &mut lines {
 			if let Captured::Cells(cells) = line {
-				while cells.last().is_some_and(|&(line, col)| plain_blank(line, col)) {
+				while cells
+					.last()
+					.is_some_and(|&(line, col)| plain_blank(line, col))
+				{
 					cells.pop();
 				}
 			}
@@ -151,10 +154,10 @@ impl Screen {
 				},
 			};
 			while let Some(&(line, col)) = rest.first() {
-				let style = line.cells[col].style();
+				let style = line.cells()[col].style();
 				let len = rest
 					.iter()
-					.take_while(|(line, col)| line.cells[*col].style() == style)
+					.take_while(|(line, col)| line.cells()[*col].style() == style)
 					.count();
 				let pen = style.pen();
 				text.clear();
@@ -233,12 +236,14 @@ enum Captured<'a> {
 /// Whether cell `col` of `line` shows nothing: a blank or a space in the
 /// default background, neither underlined nor inverse.
 fn plain_blank(line: &Line, col: usize) -> bool {
-	let cell: Cell = line.cells[col];
+	let cell: Cell = line.cells()[col];
 	if !matches!(cell.ch(), '\0' | ' ') || cell.has_extra() || cell.multicell().is_some() {
 		return false;
 	}
 	let pen = cell.pen();
-	pen.bg == Color::Default && pen.underline == Underline::None && !pen.attrs.contains(Attrs::INVERSE)
+	pen.bg == Color::Default
+		&& pen.underline == Underline::None
+		&& !pen.attrs.contains(Attrs::INVERSE)
 }
 
 /// `lines` as plain text, trailing whitespace trimmed.
@@ -282,7 +287,7 @@ fn capture_ansi(lines: &[Captured<'_>]) -> String {
 		};
 		let mut style = Style::DEFAULT;
 		for &(row, col) in line {
-			let cell = row.cells[col];
+			let cell = row.cells()[col];
 			if cell.style() != style {
 				style = cell.style();
 				write_sgr(&style.pen(), &mut out);

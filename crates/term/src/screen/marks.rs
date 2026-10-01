@@ -88,20 +88,18 @@ impl Screen {
 		let Some(marker) = marker else {
 			self
 				.history
-				.for_each_mut(|line| clear_marks(&mut line.cells));
+				.for_each_mut(|line| clear_marks(line.cells_mut()));
 			for line in &mut self.grid {
-				clear_marks(&mut line.cells);
+				clear_marks(line.cells_mut());
 			}
 			if let Some(main) = &mut self.main_stash {
 				for line in main.iter_mut() {
-					clear_marks(&mut line.cells);
+					clear_marks(line.cells_mut());
 				}
 			}
 			return;
 		};
-		self
-			.history
-			.for_each_mut(|line| mark_cells(line, &marker));
+		self.history.for_each_mut(|line| mark_cells(line, &marker));
 		for line in &mut self.grid {
 			mark_cells(line, &marker);
 		}
@@ -194,7 +192,7 @@ impl Screen {
 			let Some(line) = self.visible_line(row) else {
 				continue;
 			};
-			for (col, cell) in line.cells.iter().enumerate() {
+			for (col, cell) in line.cells().iter().enumerate() {
 				if cell.mark() != 0 {
 					out.push((row as u16, col as u16, cell.mark()));
 				}
@@ -213,9 +211,9 @@ fn clear_marks(cells: &mut [Cell]) {
 
 /// Marks the cells of one row that `marker` matches.
 fn mark_cells(line: &mut Line, marker: &Marker) {
-	clear_marks(&mut line.cells);
+	clear_marks(line.cells_mut());
 	let (text, columns) = line_text(line);
-	let cells = &mut line.cells;
+	let cells = line.cells_mut();
 	if text.is_empty() {
 		return;
 	}
@@ -244,7 +242,7 @@ fn mark_cells(line: &mut Line, marker: &Marker) {
 /// cells trailing the row's text are dropped, as kitty does when it hands a
 /// line to a marker.
 fn line_text(line: &Line) -> (String, Vec<(usize, usize, usize, usize)>) {
-	let cells = &line.cells;
+	let cells = line.cells();
 	let mut text = String::new();
 	let mut columns = Vec::new();
 	let mut len = cells.len();

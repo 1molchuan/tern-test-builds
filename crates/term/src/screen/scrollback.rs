@@ -23,10 +23,10 @@ use std::{
 
 use super::{
 	pack::{self, Codec, Corrupt, Reader, Writer},
-	packer::Packed,
+	packer::{Buffer, Packed},
 };
 use crate::{
-	cell::{Cell, Line},
+	cell::Line,
 	surface::SurfaceId,
 };
 
@@ -133,7 +133,7 @@ pub(crate) struct Scrollback {
 	hot:     VecDeque<Line>,
 	/// Blank cell buffers of packed lines, for rows scrolling in
 	/// ([`Scrollback::spare`]).
-	spares:  Vec<Vec<Cell>>,
+	spares:  Vec<Buffer>,
 	/// The number of `pages[0]` counting every page ever dropped from the
 	/// front: pages are named by these numbers below, which stay valid as
 	/// the front moves. A name past the end (a page popped from the back) is
@@ -179,12 +179,10 @@ impl Scrollback {
 
 	/// A blank row of `cols` default cells in a packed line's buffer, when
 	/// the packer has returned one that wide.
-	pub(crate) fn spare(&mut self, cols: usize) -> Option<Vec<Cell>> {
-		while let Some(mut cells) = self.spares.pop() {
-			if cells.capacity() == cols {
-				cells.clear();
-				cells.resize(cols, Cell::BLANK);
-				return Some(cells);
+	pub(crate) fn spare(&mut self, cols: usize) -> Option<Line> {
+		while let Some((cells, dirty)) = self.spares.pop() {
+			if cells.len() == cols {
+				return Some(Line::from_buffer(cells, dirty));
 			}
 		}
 		None
@@ -241,7 +239,8 @@ impl Scrollback {
 			}
 			let (pages, spares) = (&mut self.pages, &mut self.spares);
 			self.pending.retain(|&name| {
-				let Some(packed) = page_mut(pages, self.base, name).and_then(|p| p.packed.as_mut()) else {
+				let Some(packed) = page_mut(pages, self.base, name).and_then(|p| p.packed.as_mut())
+				else {
 					return false;
 				};
 				let Some(returned) = packed.poll() else {
@@ -408,7 +407,7 @@ mod tests {
 	/// A one-cell line reading `n`'s last digit.
 	fn line(n: usize) -> Line {
 		let mut l = Line::blank(1, Color::Default);
-		l.cells[0].set_ch(char::from(b'0' + u8::try_from(n % 10).unwrap_or(0)));
+		l.cells_mut()[0].set_ch(char::from(b'0' + u8::try_from(n % 10).unwrap_or(0)));
 		l.wrapped = n.is_multiple_of(3);
 		l
 	}
@@ -431,8 +430,8 @@ mod tests {
 		// Reuse a removed tail page's number, modify a cold row, and cross
 		// two more seals before saving while packing may still be pending.
 		let blue = Pen { bg: Color::Indexed(4), ..Pen::default() };
-		sb.get_mut(7).expect("cold row").cells[0].set_pen(&blue);
-		model[7].cells[0].set_pen(&blue);
+		sb.get_mut(7).expect("cold row").cells_mut()[0].set_pen(&blue);
+		model[7].cells_mut()[0].set_pen(&blue);
 		for n in 0..(HOT + 2 * PAGE) {
 			sb.push_back(line(n));
 			model.push_back(line(n));

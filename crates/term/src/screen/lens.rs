@@ -105,7 +105,7 @@ impl Capture {
 		let used = grid
 			.iter()
 			.rposition(|row| {
-				row.cells
+				row.cells()
 					.iter()
 					.any(|c| !c.is_blank() && !c.ch().is_whitespace())
 			})
@@ -122,15 +122,15 @@ impl Capture {
 	/// unless the row wraps.
 	fn push_row(&mut self, row: &Line) {
 		let used = if row.wrapped {
-			row.cells.len()
+			row.cells().len()
 		} else {
-			row.cells
+			row.cells()
 				.iter()
 				.rposition(|c| !c.is_blank())
 				.map_or(0, |i| i + 1)
 		};
 		let line = &mut self.line;
-		for (col, cell) in row.cells[..used].iter().enumerate() {
+		for (col, cell) in row.cells()[..used].iter().enumerate() {
 			let start = line.text.len();
 			row.push_text(col, &mut line.text);
 			let end = line.text.len();

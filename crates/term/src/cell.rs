@@ -472,7 +472,8 @@ impl std::fmt::Debug for Cell {
 
 impl Cell {
 	/// The default blank: nothing printed, default colors.
-	pub(crate) const BLANK: Self = Self { bits: 0, style: Style::DEFAULT, link: 0, extra: 0, block: 0 };
+	pub(crate) const BLANK: Self =
+		Self { bits: 0, style: Style::DEFAULT, link: 0, extra: 0, block: 0 };
 
 	/// An erased cell with background `bg` (xterm's background color erase).
 	pub(crate) const fn blank(bg: Color) -> Self {
@@ -636,7 +637,8 @@ pub(crate) fn fill_ascii(cells: &mut [Cell], bytes: &[u8], style: Style, link: u
 	// registers: the character only changes the low byte of `bits`.
 	let words: &mut [[u64; 3]] = bytemuck::cast_slice_mut(cells);
 	let template: [u64; 3] = bytemuck::cast(Cell::text('\0', style, link));
-	let occupied: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK, block: u32::MAX, ..Cell::BLANK });
+	let occupied: [u64; 3] =
+		bytemuck::cast(Cell { bits: WIDTH_MASK, block: u32::MAX, ..Cell::BLANK });
 	let byte_one: [u64; 3] = bytemuck::cast(Cell { bits: 1, ..Cell::BLANK });
 	for (written, (cell, &byte)) in words.iter_mut().zip(bytes).enumerate() {
 		if (cell[0] & occupied[0]) | (cell[2] & occupied[2]) != 0 {
@@ -693,8 +695,12 @@ pub(crate) fn ascii_segment(cells: &[Cell]) -> Option<usize> {
 	let first = words.first()?;
 	// The first word without the character's seven ASCII bits.
 	let low: [u64; 3] = bytemuck::cast(Cell { bits: 0x7f, ..Cell::BLANK });
-	let complex: [u64; 3] =
-		bytemuck::cast(Cell { bits: CHAR_MASK & !0x7f | WIDTH_MASK, extra: u16::MAX, block: u32::MAX, ..Cell::BLANK });
+	let complex: [u64; 3] = bytemuck::cast(Cell {
+		bits: CHAR_MASK & !0x7f | WIDTH_MASK,
+		extra: u16::MAX,
+		block: u32::MAX,
+		..Cell::BLANK
+	});
 	if (first[0] & complex[0]) | (first[2] & complex[2]) != 0 {
 		return None;
 	}
@@ -709,7 +715,9 @@ pub(crate) fn ascii_segment(cells: &[Cell]) -> Option<usize> {
 
 /// The UTF-8 length of the characters of `cells`.
 pub(crate) fn utf8_len(cells: &[Cell]) -> usize {
-	let widest = cells.iter().fold(0, |widest, cell| widest | (cell.bits & CHAR_MASK));
+	let widest = cells
+		.iter()
+		.fold(0, |widest, cell| widest | (cell.bits & CHAR_MASK));
 	if widest < 0x80 {
 		return cells.len();
 	}
@@ -743,10 +751,20 @@ pub enum Prompt {
 }
 
 /// One grid row.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Line {
-	/// The row's cells (as many as the grid had columns when last touched).
-	pub cells:   Vec<Cell>,
+	/// The row's cells (as many as the grid had columns when last touched),
+	/// the first [`Line::len`] of them; any after those are left over from a
+	/// [`Line::truncate`] and kept only so the buffer is cheap to reuse.
+	cells:       Vec<Cell>,
+	/// How many of `cells` the row has; `usize::MAX` for all of them.
+	len:         usize,
+	/// Every cell from this index on is [`Cell::BLANK`]: a bound the writes
+	/// that know what they write keep ([`Line::set`],
+	/// [`Line::write_ascii`]), and that any other mutable access gives up
+	/// ([`Line::cells_mut`]), so [`Line::content_len`] need not read a row's
+	/// blank end.
+	blank_from:  usize,
 	/// Continuation text of the row's clusters, indexed by [`Cell`]s (1-based).
 	/// Overwritten cells leave their entry behind; [`Line::set_extra`]
 	/// compacts once those outnumber the row's cells.
@@ -772,34 +790,113 @@ impl PartialEq for Line {
 			&& self.prompt == other.prompt
 			&& self.surface == other.surface
 			&& self.bar == other.bar
-			&& self.cells.len() == other.cells.len()
-			&& self
-				.cells
-				.iter()
-				.zip(&other.cells)
-				.all(|(a, b)| {
-					Cell { extra: 0, ..*a } == Cell { extra: 0, ..*b }
-						&& self.extra_of(*a) == other.extra_of(*b)
-				})
+			&& self.cells().len() == other.cells().len()
+			&& self.cells().iter().zip(other.cells()).all(|(a, b)| {
+				Cell { extra: 0, ..*a } == Cell { extra: 0, ..*b }
+					&& self.extra_of(*a) == other.extra_of(*b)
+			})
 	}
 }
 
 impl Eq for Line {}
 
+impl Default for Line {
+	fn default() -> Self {
+		Self {
+			cells:      Vec::new(),
+			len:        usize::MAX,
+			blank_from: 0,
+			extras:     Vec::new(),
+			wrapped:    false,
+			prompt:     Prompt::None,
+			surface:    None,
+			bar:        None,
+		}
+	}
+}
+
 impl Line {
 	/// A blank row of `cols` cells with background `bg`.
 	pub(crate) fn blank(cols: usize, bg: Color) -> Self {
-		Self { cells: vec![Cell::blank(bg); cols], ..Self::default() }
+		let cell = Cell::blank(bg);
+		let blank_from = if cell == Cell::BLANK { 0 } else { cols };
+		Self { cells: vec![cell; cols], blank_from, ..Self::default() }
 	}
 
 	/// A row of `cells` (holding no continuation text).
 	pub(crate) fn from_cells(cells: Vec<Cell>) -> Self {
+		Self { blank_from: cells.len(), cells, ..Self::default() }
+	}
+
+	/// A row of `cells` whose first `dirty` may not be [`Cell::BLANK`]
+	/// (a buffer [`Line::into_buffer`] gave up), blanked.
+	pub(crate) fn from_buffer(mut cells: Vec<Cell>, dirty: usize) -> Self {
+		let dirty = dirty.min(cells.len());
+		cells[..dirty].fill(Cell::BLANK);
 		Self { cells, ..Self::default() }
+	}
+
+	/// The row's cell buffer, every one of its cells (whatever the row's
+	/// length), and how many of them may not be [`Cell::BLANK`].
+	pub(crate) fn into_buffer(self) -> (Vec<Cell>, usize) {
+		let dirty = self.blank_from.min(self.cells.len());
+		(self.cells, dirty)
+	}
+
+	/// The row's cells.
+	pub(crate) fn cells(&self) -> &[Cell] {
+		&self.cells[..self.len.min(self.cells.len())]
+	}
+
+	/// The row's cells for changing in any way; the row forgets where its
+	/// blank end starts.
+	pub(crate) fn cells_mut(&mut self) -> &mut Vec<Cell> {
+		self.own_len();
+		self.blank_from = usize::MAX;
+		&mut self.cells
+	}
+
+	/// Drops the cells past the row's length, for changes to it.
+	fn own_len(&mut self) {
+		if self.len != usize::MAX {
+			self.cells.truncate(self.len);
+			self.len = usize::MAX;
+		}
+	}
+
+	/// Writes `cell` at `col`.
+	pub(crate) fn set(&mut self, col: usize, cell: Cell) {
+		self.cells[col] = cell;
+		self.written(col, cell);
+	}
+
+	/// Notes `cell` was written at `col`.
+	fn written(&mut self, col: usize, cell: Cell) {
+		if cell != Cell::BLANK && self.blank_from != usize::MAX {
+			self.blank_from = self.blank_from.max(col + 1);
+		}
+	}
+
+	/// [`overwrite_ascii`] at `col`.
+	pub(crate) fn write_ascii(&mut self, col: usize, bytes: &[u8], style: Style, link: u32) {
+		overwrite_ascii(&mut self.cells[col..], bytes, style, link);
+		if self.blank_from != usize::MAX {
+			self.blank_from = self.blank_from.max(col + bytes.len());
+		}
+	}
+
+	/// [`fill_ascii`] at `col`.
+	pub(crate) fn fill_ascii(&mut self, col: usize, bytes: &[u8], style: Style, link: u32) -> usize {
+		let written = fill_ascii(&mut self.cells[col..], bytes, style, link);
+		if self.blank_from != usize::MAX {
+			self.blank_from = self.blank_from.max(col + written);
+		}
+		written
 	}
 
 	/// The continuation text of the cluster in cell `col`.
 	pub(crate) fn extra(&self, col: usize) -> Option<&str> {
-		self.extra_of(*self.cells.get(col)?)
+		self.extra_of(*self.cells().get(col)?)
 	}
 
 	/// The continuation text of `cell`, a cell of this row.
@@ -816,11 +913,13 @@ impl Line {
 			return;
 		};
 		self.cells[col].extra = 0;
-		if self.extras.len() >= self.cells.len().max(8) || self.extras.len() >= usize::from(u16::MAX) {
+		if self.extras.len() >= self.cells().len().max(8) || self.extras.len() >= usize::from(u16::MAX)
+		{
 			self.compact_extras();
 		}
 		self.extras.push(text.into());
 		self.cells[col].extra = self.extras.len() as u16;
+		self.written(col, self.cells[col]);
 	}
 
 	/// Drops the extras no cell refers to any more, renumbering the rest.
@@ -846,7 +945,9 @@ impl Line {
 
 	/// Appends `cell` of `from`, taking its continuation text along.
 	pub(crate) fn push_cell(&mut self, cell: Cell, from: &Self) {
+		self.own_len();
 		self.cells.push(Cell { extra: 0, ..cell });
+		self.written(self.cells.len() - 1, cell);
 		if cell.extra != 0 {
 			let col = self.cells.len() - 1;
 			let extra = from.extra_of(cell).map(Box::<str>::from);
@@ -877,12 +978,12 @@ impl Line {
 	/// in place, rewriting only the cells up to the last one that is not
 	/// blank already: a row scrolling off a screen with no scrollback.
 	pub(crate) fn reset(&mut self) {
-		let used = self
-			.cells
+		let used = self.cells[..self.blank_from.min(self.cells.len())]
 			.iter()
 			.rposition(|cell| *cell != Cell::BLANK)
 			.map_or(0, |i| i + 1);
 		self.cells[..used].fill(Cell::BLANK);
+		self.blank_from = 0;
 		self.extras.clear();
 		self.wrapped = false;
 		self.prompt = Prompt::None;
@@ -894,12 +995,14 @@ impl Line {
 	/// mark), a spacer counting as content: what the scrollback keeps of a
 	/// row, never half a wide character.
 	pub(crate) fn content_len(&self) -> usize {
-		let words: &[[u64; 3]] = bytemuck::cast_slice(&self.cells);
+		let words: &[[u64; 3]] =
+			bytemuck::cast_slice(&self.cells()[..self.blank_from.min(self.cells().len())]);
 		let mark: [u64; 3] = bytemuck::cast(Cell { bits: MARK_MASK, ..Cell::BLANK });
 		let ignored: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK | MARK_MASK, ..Cell::BLANK });
 		let spacer: [u64; 3] = bytemuck::cast(Cell { bits: 2 << WIDTH_SHIFT, ..Cell::BLANK });
 		let width: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK, ..Cell::BLANK });
-		let content = |w: &[u64; 3]| (w[0] & !ignored[0]) | w[1] | w[2] != 0 || w[0] & width[0] == spacer[0];
+		let content =
+			|w: &[u64; 3]| (w[0] & !ignored[0]) | w[1] | w[2] != 0 || w[0] & width[0] == spacer[0];
 		// Rows end in long runs of blanks: skip them four cells at a time,
 		// any set bit but a mark's sending the block to the exact test.
 		let mut end = words.len();
@@ -922,8 +1025,9 @@ impl Line {
 	/// Truncates to `len` cells (dropping extras nothing refers to any more
 	/// when the row loses all of them).
 	pub(crate) fn truncate(&mut self, len: usize) {
-		self.cells.truncate(len);
-		if !self.extras.is_empty() && self.cells.iter().all(|cell| cell.extra == 0) {
+		// The cells past it stay in the buffer, `blank_from` bounding them too.
+		self.len = len.min(self.cells().len());
+		if !self.extras.is_empty() && self.cells().iter().all(|cell| cell.extra == 0) {
 			self.extras.clear();
 		}
 	}
@@ -931,6 +1035,7 @@ impl Line {
 	/// Pads or truncates to exactly `cols` cells, neither splitting a wide
 	/// character nor leaving a fragment of an OSC 66 block behind.
 	pub(crate) fn fit(&mut self, cols: usize) {
+		self.own_len();
 		self.cells.resize(cols, Cell::BLANK);
 		if let Some(last) = self.cells.last_mut()
 			&& last.width() == Width::Wide
@@ -990,11 +1095,11 @@ mod tests {
 				underline:       Underline::Dashed,
 			},
 			Pen {
-				fg: Color::Indexed(0),
-				bg: Color::Rgb(Rgb8([0, 0, 0])),
+				fg:              Color::Indexed(0),
+				bg:              Color::Rgb(Rgb8([0, 0, 0])),
 				underline_color: Color::Default,
-				attrs: Attrs::HIDDEN,
-				underline: Underline::Curly,
+				attrs:           Attrs::HIDDEN,
+				underline:       Underline::Curly,
 			},
 		];
 		for pen in pens {
@@ -1019,7 +1124,10 @@ mod tests {
 		assert_eq!(cell.multicell(), block);
 		assert_eq!(cell.pen().bg, Color::Indexed(3));
 		cell.clear_text();
-		assert_eq!((cell.ch(), cell.width(), cell.mark(), cell.multicell()), ('\0', Width::Narrow, 3, None));
+		assert_eq!(
+			(cell.ch(), cell.width(), cell.mark(), cell.multicell()),
+			('\0', Width::Narrow, 3, None)
+		);
 		assert_eq!(std::mem::size_of::<Cell>(), 24);
 	}
 
