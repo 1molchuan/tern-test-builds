@@ -5,9 +5,8 @@
 //! "Thought for 1s" disclosures in a row. Sections chain when they are
 //! siblings in one assistant message (a `col` with an `omp.assistant…`
 //! role), or one ends a message and the next opens the message right after
-//! it. Anything else between them ends the chain, only sections of one role
-//! chain (`omp.thinking` with `omp.thinking`, ghosts with ghosts), and a live
-//! thought joins once it finishes.
+//! it. Anything else between them ends the chain, and a live thought
+//! (`omp.thinking.live`) joins once it finishes.
 //!
 //! The program keeps one section per thought; the view draws the chain:
 //! - the lead (`sf-thought-lead`) keeps its disclosure, its head reading the
@@ -166,9 +165,7 @@ fn draw_sum<A: 'static>(ui: &mut Ui<A>, st: &State, lead: &str, chain: &mut Chai
 /// The chains among `main`'s blocks (two sections or more), by lead id.
 fn chains(doc: &Document, main: &Node) -> Vec<(String, Chain)> {
 	let mut out = Vec::new();
-	// The chain growing: its role, and its sections with their messages
-	// and `took`.
-	let mut role = "";
+	// The chain growing: its sections with their messages and `took`.
 	let mut cur: Vec<(&str, &str, Option<f64>)> = Vec::new();
 	for id in main.children() {
 		let Some(block) = doc.get(id).filter(|b| message(b)) else {
@@ -179,19 +176,10 @@ fn chains(doc: &Document, main: &Node) -> Vec<(String, Chain)> {
 		for kid in doc.children(block) {
 			empty = false;
 			let p = Props(kid.props());
-			let thought = (kid.kind() == Kind::Section)
-				.then(|| p.str("role"))
-				.flatten()
-				.filter(|r| matches!(*r, "omp.thinking" | "omp.thinking.ghost"));
-			match thought {
-				Some(r) => {
-					if r != role {
-						close(doc, &mut out, &mut cur);
-						role = r;
-					}
-					cur.push((kid.id(), block.id(), p.num("took")));
-				},
-				None => close(doc, &mut out, &mut cur),
+			if kid.kind() == Kind::Section && p.str("role") == Some("omp.thinking") {
+				cur.push((kid.id(), block.id(), p.num("took")));
+			} else {
+				close(doc, &mut out, &mut cur);
 			}
 		}
 		if empty {

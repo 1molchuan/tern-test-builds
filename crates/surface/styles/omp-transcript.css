@@ -58,7 +58,7 @@
 .sf-card[data-role="omp.user.synthetic"]{background:transparent;box-shadow:inset 0 0 0 1px var(--l1)}
 
 /* ---------- thinking: a quiet inline disclosure (§1.4) */
-.sf-section:is([data-role="omp.thinking"],[data-role="omp.thinking.live"],[data-role="omp.thinking.ghost"]){align-items:flex-start;margin-bottom:0}
+.sf-section:is([data-role="omp.thinking"],[data-role="omp.thinking.live"]){align-items:flex-start;margin-bottom:0}
 .sf-section[data-role^="omp.thinking"]>.sf-section-head{flex-direction:row-reverse;justify-content:flex-end;gap:2px;min-height:22px;margin:0 -4px;padding:0 4px;
   font-size:12px;color:var(--t3)}
 .sf-section[data-role^="omp.thinking"]>.sf-section-head:hover{background:none;color:var(--t2)}
@@ -72,8 +72,6 @@
 /* live: starburst in the level color, ticking timer, rate; the thought streams in whole */
 [data-role="omp.thinking.spin"]{color:var(--sf-p-thinkingMedium,var(--accent))}
 .sf-section[data-role="omp.thinking.live"]>.sf-section-head :is(.sf-elapsed,.sf-rate){font-variant-numeric:tabular-nums;color:var(--t4)}
-/* hidden (Ctrl+T): a faint ghost keeps the history honest */
-.sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{color:var(--t4);min-height:16px;font-size:11.5px}
 .sf-section[data-role^="omp.thinking"]+*{margin-top:0}
 /* a chain of thoughts reads as one (crate::thoughts): the lead's head shows the summed time,
    the rest drop their heads and fold with it; a message holding only followers hides while folded

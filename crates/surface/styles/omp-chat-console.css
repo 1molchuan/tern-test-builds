@@ -72,7 +72,6 @@
   .sf-chat-console .sf-section[data-role^="omp.thinking"],.sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-body{transition:none}
   .sf-chat-console .sf-section[data-role^="omp.thinking"].collapsed>.sf-section-body{animation:none}
 }
-.sf-chat-console .sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{font-size:inherit;min-height:var(--sf-lh)}
 .sf-chat-console .sf-section[data-role="omp.thinking.live"]>.sf-section-head::before{color:var(--sf-p-thinkingMedium,var(--accent))}
 .sf-chat-console [data-role="omp.thinking.spin"]{display:none}
 /* the idle recap: ※ in the gutter, the line in the thought's color */
