@@ -8,7 +8,8 @@
 //!   `<state dir>/<app name>/secrets` whenever the system's store fails (no
 //!   Secret Service or `secret-tool` on Linux, a locked keychain the user would
 //!   not unlock, a secret too large for Credential Manager), so a secret is
-//!   never lost to a missing keyring;
+//!   never lost to a missing keyring, and a deletion the failing system missed
+//!   never brings its stale copy back once the system answers again;
 //! - a window of a development build the system cannot recognize across
 //!   rebuilds (ad-hoc signed or unsigned on macOS, see
 //!   [`stencil_platform::secrets::stable_identity`]): the same files under
@@ -68,7 +69,9 @@ enum Store {
 	Platform,
 	/// The system's store, and these files while it fails: a secret in a
 	/// file is newer than the system's (a successful system write deletes
-	/// the file), so reads try the file first.
+	/// the file), so reads try the file first; a deletion the system missed
+	/// leaves a marker file that hides the system's stale copy until the
+	/// system deletes it too.
 	#[cfg(not(target_arch = "wasm32"))]
 	Fallback(Files),
 	/// These files alone (development builds).
@@ -120,12 +123,7 @@ impl Secrets {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::get(Self::service(), account),
 			#[cfg(not(target_arch = "wasm32"))]
-			Store::Fallback(files) => match files.get(account)? {
-				Some(secret) => Ok(Some(secret)),
-				None => Ok(files
-					.recover(stencil_platform::secrets::get(Self::service(), account))
-					.flatten()),
-			},
+			Store::Fallback(files) => files.get_over(&Platform, account),
 			#[cfg(not(target_arch = "wasm32"))]
 			Store::Files(files) => files.get(account),
 			Store::Memory(map) => Ok(map.lock().get(account).cloned()),
@@ -141,14 +139,7 @@ impl Secrets {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::set(Self::service(), account, secret),
 			#[cfg(not(target_arch = "wasm32"))]
-			Store::Fallback(files) => {
-				match files.recover(stencil_platform::secrets::set(Self::service(), account, secret)) {
-					// The system holds it now: a file left from a failure
-					// would shadow it.
-					Some(()) => files.delete(account).map(drop),
-					None => files.set(account, secret),
-				}
-			},
+			Store::Fallback(files) => files.set_over(&Platform, account, secret),
 			#[cfg(not(target_arch = "wasm32"))]
 			Store::Files(files) => files.set(account, secret),
 			Store::Memory(map) => {
@@ -166,13 +157,7 @@ impl Secrets {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::delete(Self::service(), account),
 			#[cfg(not(target_arch = "wasm32"))]
-			Store::Fallback(files) => {
-				let filed = files.delete(account)?;
-				let kept = files
-					.recover(stencil_platform::secrets::delete(Self::service(), account))
-					.unwrap_or(false);
-				Ok(filed || kept)
-			},
+			Store::Fallback(files) => files.delete_over(&Platform, account),
 			#[cfg(not(target_arch = "wasm32"))]
 			Store::Files(files) => files.delete(account),
 			Store::Memory(map) => Ok(map.lock().remove(account).is_some()),
@@ -243,9 +228,40 @@ fn mask(plain: &[u8]) -> Vec<u8> {
 	cipher
 }
 
+/// The system store a [`Store::Fallback`] backs with files.
+#[cfg(not(target_arch = "wasm32"))]
+trait System {
+	/// The secret stored for `account`, `None` when there is none.
+	fn get(&self, account: &str) -> Result<Option<Vec<u8>>, HostError>;
+	/// Stores `secret` for `account`, replacing any.
+	fn set(&self, account: &str, secret: &[u8]) -> Result<(), HostError>;
+	/// Deletes the secret for `account`; whether there was one.
+	fn delete(&self, account: &str) -> Result<bool, HostError>;
+}
+
+/// The platform's store, service = the app id.
+#[cfg(not(target_arch = "wasm32"))]
+struct Platform;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl System for Platform {
+	fn get(&self, account: &str) -> Result<Option<Vec<u8>>, HostError> {
+		stencil_platform::secrets::get(Secrets::service(), account)
+	}
+
+	fn set(&self, account: &str, secret: &[u8]) -> Result<(), HostError> {
+		stencil_platform::secrets::set(Secrets::service(), account, secret)
+	}
+
+	fn delete(&self, account: &str) -> Result<bool, HostError> {
+		stencil_platform::secrets::delete(Secrets::service(), account)
+	}
+}
+
 /// A directory with one owner-only file per account, named by the
 /// account's bytes in lowercase hex (any account name is one safe path
-/// component).
+/// component); as a [`Store::Fallback`]'s, also an empty
+/// `<name>.deleted` marker per deletion the system missed.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug)]
 struct Files(Arc<Path>);
@@ -262,13 +278,21 @@ impl Files {
 		}
 	}
 
-	/// Replaces `account`'s file with `secret`: written owner-only to a
-	/// temporary file, then renamed over, so readers never see half a
-	/// secret.
+	/// Replaces `account`'s file with `secret`.
 	fn set(&self, account: &str, secret: &[u8]) -> Result<(), HostError> {
+		self.write(&file_name(account), secret)
+	}
+
+	/// Deletes `account`'s file; whether there was one.
+	fn delete(&self, account: &str) -> Result<bool, HostError> {
+		self.remove(&file_name(account))
+	}
+
+	/// Replaces file `name` with `bytes`: written owner-only to a temporary
+	/// file, then renamed over, so readers never see half a secret.
+	fn write(&self, name: &str, bytes: &[u8]) -> Result<(), HostError> {
 		let dir = &self.0;
-		let name = file_name(account);
-		let path = dir.join(&name);
+		let path = dir.join(name);
 		let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
 		let mut builder = fs::DirBuilder::new();
 		builder.recursive(true);
@@ -281,7 +305,7 @@ impl Files {
 			options.mode(0o600);
 		}
 		builder.create(dir).map_err(|e| file_failure(dir, &e))?;
-		io::Write::write_all(&mut options.open(&tmp).map_err(|e| file_failure(&tmp, &e))?, secret)
+		io::Write::write_all(&mut options.open(&tmp).map_err(|e| file_failure(&tmp, &e))?, bytes)
 			.and_then(|()| fs::rename(&tmp, &path))
 			.map_err(|e| {
 				let _ = fs::remove_file(&tmp);
@@ -289,14 +313,68 @@ impl Files {
 			})
 	}
 
-	/// Deletes `account`'s file; whether there was one.
-	fn delete(&self, account: &str) -> Result<bool, HostError> {
-		let path = self.0.join(file_name(account));
+	/// Deletes file `name`; whether there was one.
+	fn remove(&self, name: &str) -> Result<bool, HostError> {
+		let path = self.0.join(name);
 		match fs::remove_file(&path) {
 			Ok(()) => Ok(true),
 			Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
 			Err(e) => Err(file_failure(&path, &e)),
 		}
+	}
+
+	/// Whether a deletion of `account` the system missed is pending.
+	fn is_deleted(&self, account: &str) -> bool {
+		self.0.join(deleted_name(account)).exists()
+	}
+
+	/// Marks `account` deleted (the system still holds a copy) or clears
+	/// the mark.
+	fn mark_deleted(&self, account: &str, deleted: bool) -> Result<(), HostError> {
+		let name = deleted_name(account);
+		if deleted {
+			self.write(&name, &[])
+		} else {
+			self.remove(&name).map(drop)
+		}
+	}
+
+	/// [`Store::Fallback`]'s read: `account`'s file (newer than the
+	/// system's copy), else nothing when a deletion the system missed is
+	/// pending (finished now if the system answers), else the system's.
+	fn get_over(&self, system: &impl System, account: &str) -> Result<Option<Vec<u8>>, HostError> {
+		if let Some(secret) = self.get(account)? {
+			return Ok(Some(secret));
+		}
+		if self.is_deleted(account) {
+			if self.recover(system.delete(account)).is_some() {
+				self.mark_deleted(account, false)?;
+			}
+			return Ok(None);
+		}
+		Ok(self.recover(system.get(account)).flatten())
+	}
+
+	/// [`Store::Fallback`]'s write: into the system, dropping the file and
+	/// deletion mark that would shadow it, else into the file.
+	fn set_over(&self, system: &impl System, account: &str, secret: &[u8]) -> Result<(), HostError> {
+		match self.recover(system.set(account, secret)) {
+			Some(()) => {
+				self.delete(account)?;
+			},
+			None => self.set(account, secret)?,
+		}
+		self.mark_deleted(account, false)
+	}
+
+	/// [`Store::Fallback`]'s deletion: the file, and the system's copy, or
+	/// a mark hiding that copy while the system fails; whether there was a
+	/// secret (one the failing system holds is not known).
+	fn delete_over(&self, system: &impl System, account: &str) -> Result<bool, HostError> {
+		let filed = self.delete(account)?;
+		let kept = self.recover(system.delete(account));
+		self.mark_deleted(account, kept.is_none())?;
+		Ok(filed || kept.unwrap_or(false))
 	}
 
 	/// The accounts with a file, sorted.
@@ -339,6 +417,13 @@ fn file_name(account: &str) -> String {
 		let _ = write!(name, "{byte:02x}");
 	}
 	name
+}
+
+/// The name of the mark of a deletion of `account` a [`Store::Fallback`]'s
+/// system missed.
+#[cfg(not(target_arch = "wasm32"))]
+fn deleted_name(account: &str) -> String {
+	format!("{}.deleted", file_name(account))
 }
 
 /// The account a [`Files`] directory's file `name` holds, `None` for other
@@ -404,4 +489,105 @@ pub fn headless() -> Secrets {
 	let store = Secrets::memory();
 	SESSION.set(Some(store.clone()));
 	store
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+	use std::sync::atomic::{AtomicBool, Ordering};
+
+	use super::*;
+
+	/// A system store that fails while `down`.
+	#[derive(Default)]
+	struct Flaky {
+		/// Accounts and their secrets.
+		secrets: Mutex<BTreeMap<String, Vec<u8>>>,
+		/// Every call fails.
+		down:    AtomicBool,
+	}
+
+	impl Flaky {
+		/// Fails while `down`.
+		fn up(&self) -> Result<(), HostError> {
+			if self.down.load(Ordering::Relaxed) {
+				Err(HostError::Failed("no Secret Service".to_owned()))
+			} else {
+				Ok(())
+			}
+		}
+	}
+
+	impl System for Flaky {
+		fn get(&self, account: &str) -> Result<Option<Vec<u8>>, HostError> {
+			self.up()?;
+			Ok(self.secrets.lock().get(account).cloned())
+		}
+
+		fn set(&self, account: &str, secret: &[u8]) -> Result<(), HostError> {
+			self.up()?;
+			self
+				.secrets
+				.lock()
+				.insert(account.to_owned(), secret.to_owned());
+			Ok(())
+		}
+
+		fn delete(&self, account: &str) -> Result<bool, HostError> {
+			self.up()?;
+			Ok(self.secrets.lock().remove(account).is_some())
+		}
+	}
+
+	/// Fallback files in a fresh directory (kept alive by the guard).
+	fn files() -> (tempfile::TempDir, Files) {
+		let dir = tempfile::tempdir().expect("temp dir");
+		let files = Files(dir.path().join("secrets").into());
+		(dir, files)
+	}
+
+	#[test]
+	fn fallback_secrets_written_while_the_system_fails_win_until_it_takes_them() {
+		let (_dir, files) = files();
+		let system = Flaky::default();
+		files.set_over(&system, "session", b"old").expect("set");
+		system.down.store(true, Ordering::Relaxed);
+		files
+			.set_over(&system, "session", b"new")
+			.expect("set to the file");
+		system.down.store(false, Ordering::Relaxed);
+		assert_eq!(
+			files.get_over(&system, "session"),
+			Ok(Some(b"new".to_vec())),
+			"the file is newer"
+		);
+
+		files.set_over(&system, "session", b"newer").expect("set");
+		assert_eq!(files.get("session"), Ok(None), "the system holds it: no file shadows it");
+		assert_eq!(files.get_over(&system, "session"), Ok(Some(b"newer".to_vec())));
+	}
+
+	#[test]
+	fn fallback_secrets_deleted_while_the_system_fails_stay_deleted() {
+		let (_dir, files) = files();
+		let system = Flaky::default();
+		files.set_over(&system, "session", b"old").expect("set");
+		system.down.store(true, Ordering::Relaxed);
+		files.delete_over(&system, "session").expect("delete");
+		assert_eq!(files.get_over(&system, "session"), Ok(None));
+
+		system.down.store(false, Ordering::Relaxed);
+		assert_eq!(files.get_over(&system, "session"), Ok(None), "the stale copy stays hidden");
+		assert_eq!(system.secrets.lock().get("session"), None, "and is deleted once it answers");
+		assert!(!files.is_deleted("session"));
+		assert_eq!(files.accounts(), Vec::<String>::new(), "marks are not accounts");
+
+		system.down.store(true, Ordering::Relaxed);
+		files.delete_over(&system, "session").expect("delete");
+		files
+			.set_over(&system, "session", b"again")
+			.expect("set to the file");
+		assert!(!files.is_deleted("session"), "a write clears the mark");
+		system.down.store(false, Ordering::Relaxed);
+		assert_eq!(files.get_over(&system, "session"), Ok(Some(b"again".to_vec())));
+	}
 }
