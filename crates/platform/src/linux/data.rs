@@ -519,9 +519,13 @@ impl Data {
 		};
 		let pos = seat.pointer_pos.get();
 		let mods = seat.held.get().modifiers(Keymap::Pc);
-		for (bit, button) in
-			[(1, MouseButton::Left), (2, MouseButton::Right), (4, MouseButton::Middle)]
-		{
+		for (bit, button) in [
+			(1, MouseButton::Left),
+			(2, MouseButton::Right),
+			(4, MouseButton::Middle),
+			(8, MouseButton::Back),
+			(16, MouseButton::Forward),
+		] {
 			if flight.buttons & bit != 0 {
 				win.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
 			}

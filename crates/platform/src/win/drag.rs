@@ -239,9 +239,9 @@ impl Drag {
 
 	/// Prepares the drag of `data` (with `image` at `scale` px per point) for
 	/// held window `buttons` (bit per [`MouseButton`](crate::MouseButton):
-	/// left 1, right 2, middle 4), replacing one requested earlier in the
-	/// callback. Returns whether none was pending (the caller defers the
-	/// start).
+	/// left 1, right 2, middle 4, back 8, forward 16), replacing one
+	/// requested earlier in the callback. Returns whether none was pending
+	/// (the caller defers the start).
 	pub fn request(
 		&self,
 		data: &DragData,

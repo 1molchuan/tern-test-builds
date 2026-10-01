@@ -47,9 +47,15 @@ const NOTCH: f64 = 53.0;
 /// Width of the resize band inside the edges of a window without a
 /// client-side frame (frameless, tiled), in points.
 const RESIZE_BAND: f64 = 6.0;
-/// Evdev codes of the mouse buttons (`BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE`).
-const BUTTONS: [(u32, MouseButton, u8); 3] =
-	[(0x110, MouseButton::Left, 1), (0x111, MouseButton::Right, 2), (0x112, MouseButton::Middle, 4)];
+/// Evdev codes of the mouse buttons (`BTN_LEFT`, `BTN_RIGHT`, `BTN_MIDDLE`,
+/// `BTN_SIDE`, `BTN_EXTRA`) and their held bits (DOM `buttons`).
+const BUTTONS: [(u32, MouseButton, u8); 5] = [
+	(0x110, MouseButton::Left, 1),
+	(0x111, MouseButton::Right, 2),
+	(0x112, MouseButton::Middle, 4),
+	(0x113, MouseButton::Back, 8),
+	(0x114, MouseButton::Forward, 16),
+];
 /// Pointer ids of touch points start above the mouse's (1).
 const TOUCH_IDS: u32 = 2;
 /// How long a frame callback may stay outstanding before it counts as lost

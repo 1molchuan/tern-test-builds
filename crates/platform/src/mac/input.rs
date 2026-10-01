@@ -7,7 +7,8 @@ use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventPhase, NSEventSubtype,
 use objc2_foundation::{NSString, NSUInteger};
 
 use crate::{
-	EditCommand, Event, Key, Modifiers, Pointer, PointerKind, ScrollPhase, SwipeDirection,
+	EditCommand, Event, Key, Modifiers, MouseButton, Pointer, PointerKind, ScrollPhase,
+	SwipeDirection,
 	input::{LINE_PIXELS, vk},
 };
 
@@ -27,6 +28,17 @@ pub const fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
 		alt:       flags.contains(NSEventModifierFlags::Option),
 		cmd:       flags.contains(NSEventModifierFlags::Command),
 		right_alt: flags.contains(NSEventModifierFlags::Option) && flags.0 & DEVICE_RIGHT_ALT != 0,
+	}
+}
+
+/// The button of an `otherMouse…` event: AppKit numbers the middle button 2
+/// and the back and forward side buttons 3 and 4; `None` past those.
+pub fn other_button(event: &NSEvent) -> Option<MouseButton> {
+	match event.buttonNumber() {
+		2 => Some(MouseButton::Middle),
+		3 => Some(MouseButton::Back),
+		4 => Some(MouseButton::Forward),
+		_ => None,
 	}
 }
 

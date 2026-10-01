@@ -72,7 +72,8 @@ use windows_sys::{
 				WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
 				WM_POINTERUPDATE, WM_POWERBROADCAST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
 				WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
-				WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP,
+				WM_TIMER, WM_WTSSESSION_CHANGE, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW,
+				WS_EX_NOREDIRECTIONBITMAP,
 				WS_OVERLAPPEDWINDOW, WS_POPUP, WindowFromPoint,
 			},
 		},
@@ -781,6 +782,17 @@ impl Shared {
 			WM_RBUTTONUP => self.pointer_button(MouseButton::Right, false, lparam),
 			WM_MBUTTONDOWN => self.pointer_button(MouseButton::Middle, true, lparam),
 			WM_MBUTTONUP => self.pointer_button(MouseButton::Middle, false, lparam),
+			// The side buttons (high word of `wParam`: `XBUTTON1` back,
+			// `XBUTTON2` forward) want TRUE back.
+			WM_XBUTTONDOWN | WM_XBUTTONUP => {
+				let button = match (wparam >> 16) & 0xffff {
+					1 => MouseButton::Back,
+					2 => MouseButton::Forward,
+					_ => return None,
+				};
+				self.pointer_button(button, msg == WM_XBUTTONDOWN, lparam);
+				return Some(1);
+			},
 			WM_CAPTURECHANGED if lparam as HWND != self.hwnd() => self.buttons.set(0),
 			WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
 				return self.contact_message(msg, input::pointer_id(wparam));
@@ -1271,9 +1283,13 @@ impl Shared {
 		}
 		let pos = self.point((cursor.x, cursor.y));
 		let mods = input::held().modifiers(Keymap::Pc);
-		for (bit, button) in
-			[(1, MouseButton::Left), (2, MouseButton::Right), (4, MouseButton::Middle)]
-		{
+		for (bit, button) in [
+			(1, MouseButton::Left),
+			(2, MouseButton::Right),
+			(4, MouseButton::Middle),
+			(8, MouseButton::Back),
+			(16, MouseButton::Forward),
+		] {
 			if buttons & bit != 0 {
 				self.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
 			}
@@ -1525,6 +1541,8 @@ impl Shared {
 			MouseButton::Left => 1,
 			MouseButton::Right => 2,
 			MouseButton::Middle => 4,
+			MouseButton::Back => 8,
+			MouseButton::Forward => 16,
 		};
 		if down {
 			if self.buttons.get() == 0 {

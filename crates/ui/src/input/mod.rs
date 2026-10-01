@@ -228,6 +228,10 @@ pub enum PointerButton {
 	Secondary,
 	/// Middle / auxiliary.
 	Auxiliary,
+	/// Back side button (DOM button 3).
+	Back,
+	/// Forward side button (DOM button 4).
+	Forward,
 }
 
 /// Modifier keys.

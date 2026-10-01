@@ -99,6 +99,10 @@ pub enum MouseButton {
 	Right,
 	/// Middle button / wheel click.
 	Middle,
+	/// Back side button (X1, `BTN_SIDE`, AppKit button 3).
+	Back,
+	/// Forward side button (X2, `BTN_EXTRA`, AppKit button 4).
+	Forward,
 }
 
 /// Keyboard modifier state attached to input events.

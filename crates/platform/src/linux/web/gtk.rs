@@ -959,6 +959,8 @@ impl Page {
 					MouseButton::Left => (1, 1),
 					MouseButton::Right => (3, 2),
 					MouseButton::Middle => (2, 4),
+					MouseButton::Back => (8, 8),
+					MouseButton::Forward => (9, 16),
 				};
 				let kind = if pressed { kind::PRESS } else { kind::RELEASE };
 				let time = if pressed {

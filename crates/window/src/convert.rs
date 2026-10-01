@@ -153,6 +153,8 @@ const fn pointer_button(b: platform::MouseButton) -> PointerButton {
 		platform::MouseButton::Left => PointerButton::Primary,
 		platform::MouseButton::Right => PointerButton::Secondary,
 		platform::MouseButton::Middle => PointerButton::Auxiliary,
+		platform::MouseButton::Back => PointerButton::Back,
+		platform::MouseButton::Forward => PointerButton::Forward,
 	}
 }
 

@@ -1022,6 +1022,29 @@ impl View {
 	pub fn aside<A: 'static>(&self, ui: &Ui<A>) -> bool {
 		let st = self.st.borrow();
 		let layer = st.regions[2];
+	/// The mouse's Back button: runs the click action of omp's `esc main`
+	/// row (role `omp.composer.exit`, drawn while viewing a subagent) on the
+	/// next sync, as a click on it does; false when none is drawn.
+	pub fn back<A: 'static>(&mut self, ui: &Ui<A>) -> bool {
+		let mut st = self.st.borrow_mut();
+		let exit = st.nodes.iter().find(|(_, m)| {
+			ui.contains(m.el)
+				&& ui
+					.attr(m.el, "data-role")
+					.and_then(|v| v.text())
+					.is_some_and(|r| r == "omp.composer.exit")
+		});
+		let Some((id, act)) = exit.and_then(|(id, _)| {
+			let act = st.actions.get(id)?.click.clone()?;
+			Some((id.clone(), act))
+		}) else {
+			return false;
+		};
+		st.acts.push(Act { id, name: act, mods: Modifiers::default() });
+		st.dirty = true;
+		true
+	}
+
 		st.nodes.values().any(|m| {
 			m.kind == Kind::Prefs && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer)
 		})

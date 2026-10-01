@@ -600,7 +600,7 @@ const fn pick(button: MouseButton, [left, right, other]: [NSEventType; 3]) -> NS
 	match button {
 		MouseButton::Left => left,
 		MouseButton::Right => right,
-		MouseButton::Middle => other,
+		MouseButton::Middle | MouseButton::Back | MouseButton::Forward => other,
 	}
 }
 

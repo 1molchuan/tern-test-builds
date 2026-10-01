@@ -614,6 +614,8 @@ impl Page {
 					time,
 					x: x.round() as c_int,
 					y: y.round() as c_int,
+					MouseButton::Back => 8,
+					MouseButton::Forward => 9,
 					button,
 					state: u32::from(pressed),
 					modifiers: modifiers(held, buttons),

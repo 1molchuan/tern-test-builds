@@ -650,6 +650,21 @@ impl TermHost for Tern {
 	}
 
 	/// Copy on select, when the setting asks for it.
+	/// omp's subagent view goes back to the main session, as its `esc main`
+	/// pill does.
+	fn grid_back(&mut self, id: u64) {
+		let Self { ui, session, stage, .. } = self;
+		let Some(term) = session.pane(id).and_then(|p| p.term.as_ref()) else {
+			return;
+		};
+		let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) else {
+			return;
+		};
+		if view.back(ui) {
+			self.render();
+		}
+	}
+
 	fn grid_selected(&mut self, id: u64) {
 		if self.session.settings.copy_on_select {
 			keys::copy(self, id);

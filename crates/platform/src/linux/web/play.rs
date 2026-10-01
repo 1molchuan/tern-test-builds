@@ -65,6 +65,8 @@ const fn bit(button: MouseButton) -> Buttons {
 		MouseButton::Left => 1,
 		MouseButton::Right => 2,
 		MouseButton::Middle => 4,
+		MouseButton::Back => 8,
+		MouseButton::Forward => 16,
 	}
 }
 

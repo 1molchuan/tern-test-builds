@@ -416,15 +416,15 @@ define_class!(
 
 		#[unsafe(method(otherMouseDown:))]
 		fn other_mouse_down(&self, event: &NSEvent) {
-			if event.buttonNumber() == 2 {
-				self.pointer_button(event, MouseButton::Middle, true);
+			if let Some(button) = input::other_button(event) {
+				self.pointer_button(event, button, true);
 			}
 		}
 
 		#[unsafe(method(otherMouseUp:))]
 		fn other_mouse_up(&self, event: &NSEvent) {
-			if event.buttonNumber() == 2 {
-				self.pointer_button(event, MouseButton::Middle, false);
+			if let Some(button) = input::other_button(event) {
+				self.pointer_button(event, button, false);
 			}
 		}
 

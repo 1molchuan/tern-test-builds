@@ -196,9 +196,14 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// with several grids make it the active one here.
 	fn grid_pressed(&mut self, _id: u64) {}
 
+	/// The mouse's Back side button on grid `id` where its program does not
+	/// take it (no mouse reporting, or a press on surface content): hosts
+	/// go back (Tern: omp's subagent view to the main session).
+	fn grid_back(&mut self, _id: u64) {}
+
 	/// Keys the app keeps while a grid has focus, beyond the ⌘ (on PCs the
-	/// Windows/Super key's) chords that always stay with it (Kraken's ⌃\`
-	/// drawer toggle).
+	/// Windows/Super key's) chords that stay with it unless the program
+	/// speaks the kitty keyboard protocol (Kraken's ⌃\` drawer toggle).
 	fn grid_keeps(&self, _press: &KeyPress) -> bool {
 		false
 	}
@@ -2346,6 +2351,8 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 		PointerButton::Primary => MouseButton::Left,
 		PointerButton::Secondary => MouseButton::Right,
 		PointerButton::Auxiliary => MouseButton::Middle,
+		PointerButton::Back => MouseButton::Button8,
+		PointerButton::Forward => MouseButton::Button9,
 	}
 }
 
@@ -2359,14 +2366,17 @@ enum Pressed {
 	Menu { selected: bool, link: Option<CellUrl> },
 	/// Open this URL.
 	Url(CellUrl),
+	/// The Back side button no program took: the host goes back.
+	Back,
 }
 
 /// Press on the grid: focuses it; reports the press to a program tracking
 /// the mouse (unless shift is held), opens a URL on ⌘-click, else the
 /// primary button selects (double-click: word, triple: line, shift:
-/// extend) and the secondary opens the context menu. On surface content
-/// the secondary opens the context menu too (a node with its own `menu`
-/// actions stopped the press before it got here).
+/// extend), the secondary opens the context menu and the Back side button
+/// goes back ([`TermHost::grid_back`]). On surface content the secondary
+/// opens the context menu and Back goes back too (a node with its own
+/// `menu` actions stopped the press before it got here).
 fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	app.grid_pressed(id);
 	let plain = app.plain_links();
@@ -2388,15 +2398,19 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 				term.screen_mut().clear_selection();
 				grid.draw(ui, term);
 			}
-			if !secondary(ev) {
+			if ev.button == PointerButton::Back {
+				ev.prevent();
+				Pressed::Back
+			} else if !secondary(ev) {
 				grid.surface_press = ev.button == PointerButton::Primary;
 				return;
-			}
-			// Keeps the document selection a ⌃-click would clear.
-			ev.prevent();
-			Pressed::Menu {
-				selected: !stencil_ui::input::selection_text(ui).is_empty(),
-				link:     link_at(ui, ev.target).map(|url| CellUrl { url, hyperlink: false }),
+			} else {
+				// Keeps the document selection a ⌃-click would clear.
+				ev.prevent();
+				Pressed::Menu {
+					selected: !stencil_ui::input::selection_text(ui).is_empty(),
+					link:     link_at(ui, ev.target).map(|url| CellUrl { url, hyperlink: false }),
+				}
 			}
 		} else if ev.pointer.kind == PointerType::Touch && ev.button == PointerButton::Primary {
 			// Not prevented: a long press opens the menu, a pan past the
@@ -2429,6 +2443,7 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			app.grid_menu(id, GridMenu { x, y, selected, link: link.map(|l| l.url), hyperlink });
 		},
 		Pressed::Url(link) => open_link(app, id, &link, ev.mods),
+		Pressed::Back => app.grid_back(id),
 	}
 }
 
@@ -2498,8 +2513,10 @@ fn grid_press<A: 'static>(
 		let selected = screen.selection_text().is_some_and(|t| !t.is_empty());
 		return Pressed::Menu { selected, link: screen.url_at(at.0, at.1) };
 	}
-	if ev.button != PointerButton::Primary {
-		return Pressed::Done;
+	match ev.button {
+		PointerButton::Primary => {},
+		PointerButton::Back => return Pressed::Back,
+		_ => return Pressed::Done,
 	}
 	let screen = term.screen_mut();
 	match ev.clicks {

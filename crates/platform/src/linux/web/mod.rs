@@ -56,8 +56,13 @@ use crate::{
 /// GTK's default double-click time and distance.
 const MULTI_CLICK: MultiClick = MultiClick { interval: 0.4, slop: 5.0 };
 /// Evdev codes of the mouse buttons and their [`Buttons`] bits.
-const BUTTONS: [(u32, MouseButton, Buttons); 3] =
-	[(0x110, MouseButton::Left, 1), (0x111, MouseButton::Right, 2), (0x112, MouseButton::Middle, 4)];
+const BUTTONS: [(u32, MouseButton, Buttons); 5] = [
+	(0x110, MouseButton::Left, 1),
+	(0x111, MouseButton::Right, 2),
+	(0x112, MouseButton::Middle, 4),
+	(0x113, MouseButton::Back, 8),
+	(0x114, MouseButton::Forward, 16),
+];
 
 /// Events the pages reported, waiting for the loop.
 type Queue = Rc<RefCell<Vec<(WebViewId, WebViewEvent)>>>;

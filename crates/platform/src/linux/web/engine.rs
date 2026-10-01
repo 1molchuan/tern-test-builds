@@ -86,7 +86,8 @@ pub struct Sink {
 	pub gone:  Box<dyn Fn(usize)>,
 }
 
-/// Mouse buttons held, as bits: left 1, right 2, middle 4.
+/// Mouse buttons held, as bits: left 1, right 2, middle 4, back 8, forward
+/// 16.
 pub type Buttons = u8;
 
 /// Input for a page, positions in device px of its frames.

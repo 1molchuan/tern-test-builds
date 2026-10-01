@@ -1699,6 +1699,23 @@ fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 }
 
 #[test]
+fn back_runs_the_subagent_views_exit_action_only_while_it_is_drawn() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "x", "k": "row", "p": {"role": "omp.composer.exit", "actions": {"click": "focus:Main"}}},
+	]}]]));
+	pane.sync(None);
+	assert!(pane.view.back(&pane.app.ui));
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [Output::Event(
+		json!({"ev": "action", "id": "x", "act": "focus:Main", "sf": "s1"})
+	)]);
+	pane.frame(json!([["del", "x"]]));
+	pane.sync(None);
+	assert!(!pane.view.back(&pane.app.ui), "the main session has nothing to go back from");
+}
+
+#[test]
 fn a_picker_update_does_not_regrow_its_bars() {
 	let mut pane = Pane::new();
 	let item = |ctx: f64| json!([{"id": "a", "label": "Agent", "facts": {"ctx": ctx}}]);

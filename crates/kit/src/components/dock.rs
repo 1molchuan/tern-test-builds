@@ -454,6 +454,7 @@ impl DockHandle {
 					h.state.borrow_mut().press =
 						Some(Press { id, from, y0: ev.y, pitch, lifted: false, dy: 0.0, to: from });
 				},
+				PointerButton::Back | PointerButton::Forward => {},
 			}
 		});
 		let h = self.clone();

@@ -112,13 +112,15 @@ fn mouse_down(shared: &Shared, event: &web_sys::Event) {
 	}
 }
 
-/// Mouse button of a DOM `button` value (the macOS host ignores buttons
-/// past the middle one).
+/// Mouse button of a DOM `button` value (the native hosts know no buttons
+/// past forward).
 const fn mouse_button(button: i16) -> Option<MouseButton> {
 	match button {
 		0 => Some(MouseButton::Left),
 		1 => Some(MouseButton::Middle),
 		2 => Some(MouseButton::Right),
+		3 => Some(MouseButton::Back),
+		4 => Some(MouseButton::Forward),
 		_ => None,
 	}
 }
@@ -128,6 +130,8 @@ const fn buttons_bit(button: i16) -> u16 {
 	match button {
 		1 => 4,
 		2 => 2,
+		3 => 8,
+		4 => 16,
 		_ => 1,
 	}
 }
@@ -178,6 +182,10 @@ fn pointer_up(shared: &Shared, event: &web_sys::Event) {
 	}
 	let pointer = input::pointer(event);
 	if pointer.kind == PointerKind::Mouse {
+		// The side buttons are the app's, not the browser's history.
+		if matches!(event.button(), 3 | 4) {
+			event.prevent_default();
+		}
 		release(shared, event);
 	} else if lifted {
 		shared.dispatch(Event::PointerUp {

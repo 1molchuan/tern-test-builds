@@ -263,7 +263,7 @@ impl Outgoing {
 			NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged => Some(MouseButton::Left),
 			NSEventType::RightMouseDown | NSEventType::RightMouseDragged => Some(MouseButton::Right),
 			NSEventType::OtherMouseDown | NSEventType::OtherMouseDragged => {
-				(event.buttonNumber() == 2).then_some(MouseButton::Middle)
+				input::other_button(&event)
 			},
 			_ => return None,
 		};
