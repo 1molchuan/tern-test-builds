@@ -855,12 +855,15 @@ pub struct InputState {
 	drag:               Option<Drag>,
 	/// Last pointer position in the window.
 	pointer:            Option<[f32; 2]>,
-	/// Bumped by every layout pass and scroll offset change: content may have
-	/// moved under a still pointer ([`InputState::moved`]).
-	geometry:           u64,
-	/// [`InputState::geometry`] when hover was last hit-tested for a still
-	/// pointer.
-	hover_geometry:     u64,
+	/// Nodes whose box or subtree moved or restyled (`false`), or whose
+	/// content scrolled or children changed (`true`), since hover was last
+	/// hit-tested ([`InputState::moved`], [`InputState::moved_inside`]).
+	moved:              Vec<(NodeId, bool)>,
+	/// More nodes moved than `moved` keeps: anything under the pointer may
+	/// have.
+	moved_all:          bool,
+	/// Scratch of [`crate::paint::shows_moves`].
+	moved_seen:         rustc_hash::FxHashSet<NodeId>,
 	/// The last user focus change was a click (Blink `LastFocusType() ==
 	/// kMouse`).
 	last_focus_mouse:   bool,
@@ -1226,26 +1229,72 @@ pub(crate) fn run_due<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 /// Hit testing used by [`handle`]: viewport point → topmost node.
 type HitTest<'a> = &'a dyn Fn(&Document, f32, f32) -> Option<NodeId>;
 
+/// Moved nodes [`InputState::moved`] keeps; beyond, the next hover update
+/// hit-tests wherever the pointer is.
+const MAX_MOVED: usize = 1024;
+
 impl InputState {
-	/// Content may have moved under the pointer (a layout pass ran or a
-	/// scroll offset changed): the next [`Ui::update_hover`] hit-tests again.
-	pub(crate) const fn moved(&mut self) {
-		self.geometry = self.geometry.wrapping_add(1);
+	/// `node`'s box or subtree moved or changed (layout moved it or it
+	/// restyled): the next [`Ui::update_hover`] hit-tests again if the
+	/// pointer is where the subtree may paint.
+	pub(crate) fn moved(&mut self, node: NodeId) {
+		self.note((node, false));
+	}
+
+	/// What `node` holds moved (its content scrolled or its children
+	/// changed): the next [`Ui::update_hover`] hit-tests again if the pointer
+	/// is where its descendants may paint (inside it when it clips).
+	pub(crate) fn moved_inside(&mut self, node: NodeId) {
+		self.note((node, true));
+	}
+
+	/// Notes `change` for the next [`Ui::update_hover`].
+	fn note(&mut self, change: (NodeId, bool)) {
+		if self.moved_all || self.moved.last() == Some(&change) {
+			return;
+		}
+		if self.moved.len() < MAX_MOVED {
+			self.moved.push(change);
+		} else {
+			self.moved.clear();
+			self.moved_all = true;
+		}
+	}
+
+	/// Hover is up to date with every move so far.
+	fn hover_settled(&mut self) {
+		self.moved.clear();
+		self.moved_all = false;
 	}
 }
 
-/// [`Ui::update_hover`] with an injectable hit test. Only layout and
-/// scrolling and computed-style changes invalidate the pointer target;
-/// a repaint alone (such as a caret blink) skips the hit test.
+/// [`Ui::update_hover`] with an injectable hit test. Only what moved,
+/// scrolled, restyled or changed children where the pointer is invalidates
+/// its target (and the hovered element leaving the document); a repaint
+/// alone (such as a caret blink) skips the hit test, and so does a blurred
+/// window until it is key again.
 fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) -> bool {
 	let doc: &mut Document = ui_of(app);
 	let Some(pos) = doc.input.pointer else {
+		// Entering again hit-tests afresh.
+		doc.input.hover_settled();
 		return false;
 	};
-	if doc.input.press.is_some() || doc.input.hover_geometry == doc.input.geometry {
+	let input = &doc.input;
+	if input.press.is_some() || input.window_blurred || (input.moved.is_empty() && !input.moved_all)
+	{
 		return false;
 	}
-	doc.input.hover_geometry = doc.input.geometry;
+	let mut seen = std::mem::take(&mut doc.input.moved_seen);
+	let input = &doc.input;
+	let stale = input.moved_all
+		|| input.hovered.is_some_and(|h| !doc.is_attached(h))
+		|| crate::paint::shows_moves(doc, &input.moved, pos, &mut seen);
+	doc.input.moved_seen = seen;
+	doc.input.hover_settled();
+	if !stale {
+		return false;
+	}
 	let hit = pointer::target(doc, hit_test(doc, pos[0], pos[1]));
 	let before = doc.input.hovered;
 	pointer::hover(app, ui_of, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
@@ -1291,8 +1340,7 @@ fn handle<A: 'static>(
 		InputEvent::PointerMove { x, y, pointer, mods } => {
 			let target = hit(app, x, y);
 			// The hit is fresh: hover is up to date with the flushed layout.
-			let input = &mut ui_of(app).input;
-			input.hover_geometry = input.geometry;
+			ui_of(app).input.hover_settled();
 			let p = pointer::PointerInput {
 				pos: [x, y],
 				button: PointerButton::Primary,
@@ -1424,12 +1472,13 @@ impl<A: 'static> Ui<A> {
 	/// stationary pointer (Blink's hover update after the frame lifecycle):
 	/// flips `:hover` and fires `PointerLeave` / `PointerEnter` for the change,
 	/// without a `PointerMove`. Call once per frame after [`Document::update`]
-	/// (layout current). Skipped while the pointer is outside the window or a
-	/// button is down (capture), and when no layout pass ran and no scroll
-	/// offset changed since the last hit test (paint-only changes, like
-	/// animated opacity, move nothing). Returns whether the hovered element
-	/// changed (style is flushed
-	/// again then; the caller should request another frame).
+	/// (layout current). Skipped while the pointer is outside the window, a
+	/// button is down (capture) or the window is not key, and when nothing
+	/// moved, scrolled, restyled or changed children where the pointer is
+	/// since the last hit test (outside the overflow clip of the nearest
+	/// clipping ancestor of every such change) while the hovered element stays
+	/// in the document. Returns whether the hovered element changed (style is
+	/// flushed again then; the caller should request another frame).
 	pub fn update_hover(app: &mut A, ui_of: fn(&mut A) -> &mut Self) -> bool {
 		update_hover(app, ui_of, &crate::paint::hit_test)
 	}

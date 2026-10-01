@@ -320,7 +320,7 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	assert!(!update_hover(&mut app, ui_of, &at_b), "nothing moved: no re-hit-test");
 	app.ui.mark_paint(a);
 	assert!(!update_hover(&mut app, ui_of, &at_b), "a repaint alone moves nothing");
-	app.ui.input.moved();
+	app.ui.input.moved(b);
 	assert!(update_hover(&mut app, ui_of, &at_b));
 	assert_eq!(app.log, ["leave a", "enter b"], "boundary events only, no move");
 	assert!(state(&app, b, ElementState::HOVER) && !state(&app, a, ElementState::HOVER));
@@ -328,7 +328,7 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 
 	app.log.clear();
 	send(&mut app, down(1), Some(b));
-	app.ui.input.moved();
+	app.ui.input.moved(b);
 	assert!(
 		!update_hover(&mut app, ui_of, &|_: &Document, _: f32, _: f32| Some(a)),
 		"not while pressed"
@@ -336,9 +336,70 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	send(&mut app, up(), Some(b));
 	send(&mut app, InputEvent::PointerLeave, None);
 	app.log.clear();
-	app.ui.input.moved();
+	app.ui.input.moved(b);
 	assert!(!update_hover(&mut app, ui_of, &at_b), "not outside the window");
 	assert!(app.log.is_empty());
+}
+
+/// Hover hit-tests again only where something moved: rows streaming into a
+/// clipping pane away from the pointer leave it be, rows in the pane under
+/// it do not, and scrolling counts inside the scroller only. A blurred
+/// window waits until it is key again.
+#[test]
+fn hover_hit_tests_only_where_content_moved() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"t.css",
+		"body{margin:0}
+		.pane{position:absolute;top:0;width:100px;height:100px;overflow:hidden}
+		.far{left:200px;overflow:auto}
+		.row{height:30px}",
+		0,
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let pane = |app: &mut App, class: &str| {
+		let p = el(app, body, Tag::Div);
+		app.ui.add_class(p, "pane");
+		app.ui.add_class(p, class);
+		p
+	};
+	let row = |app: &mut App, parent: NodeId| {
+		let r = el(app, parent, Tag::Div);
+		app.ui.add_class(r, "row");
+		r
+	};
+	let near = pane(&mut app, "near");
+	let far = pane(&mut app, "far");
+	let a = row(&mut app, near);
+	for _ in 0..5 {
+		row(&mut app, far);
+	}
+	send(&mut app, move_to(), Some(a));
+	let hits = std::cell::Cell::new(0);
+	let counting = |_: &Document, _: f32, _: f32| {
+		hits.set(hits.get() + 1);
+		Some(a)
+	};
+	let frame = |app: &mut App, now: f64| {
+		app.ui.update(now);
+		update_hover(app, ui_of, &counting);
+		hits.get()
+	};
+
+	row(&mut app, far);
+	assert_eq!(frame(&mut app, 16.0), 0, "a row joining the far pane");
+	app.ui.set_scroll(far, 0.0, 40.0);
+	assert_eq!(frame(&mut app, 32.0), 0, "the far pane scrolling");
+	row(&mut app, near);
+	assert_eq!(frame(&mut app, 48.0), 1, "a row joining the pane under the pointer");
+	assert_eq!(frame(&mut app, 64.0), 1, "nothing moved since");
+
+	send(&mut app, InputEvent::WindowFocus(false), None);
+	row(&mut app, near);
+	assert_eq!(frame(&mut app, 80.0), 1, "blurred");
+	send(&mut app, InputEvent::WindowFocus(true), None);
+	assert_eq!(frame(&mut app, 96.0), 2, "key again");
 }
 
 /// A drag carrying one file entering at the injected hit.

@@ -375,10 +375,16 @@ pub(super) fn scroller(doc: &Document, node: NodeId) -> Option<Scroller> {
 /// `last_scroll`, a fade entry and a queued Scroll event. Returns the first
 /// box that moved and the delta no box took (zero on an axis a box
 /// contained).
+///
+/// With `wheel`, a purely vertical delta reaching a box that can only scroll
+/// horizontally scrolls it sideways (as browsers do for wheels), so a mouse
+/// wheel can reach the end of a wide table; what it does not take chains on
+/// vertically unless the box's `overscroll-behavior` contains either axis.
 pub(super) fn apply(
 	doc: &mut Document,
 	path: &[NodeId],
 	mut delta: [f32; 2],
+	wheel: bool,
 	find: &dyn Fn(&Document, NodeId) -> Option<Scroller>,
 ) -> (Option<NodeId>, [f32; 2]) {
 	let mut first = None;
@@ -391,15 +397,24 @@ pub(super) fn apply(
 		};
 		let old = doc.node(node).scroll;
 		let mut new = old;
-		for axis in 0..2 {
-			let d = delta[axis];
-			if scroller.user[axis] {
-				new[axis] = (old[axis] + d).clamp(0.0, scroller.max[axis]);
-				let rest = d - (new[axis] - old[axis]);
-				delta[axis] = if rest * d > 0.0 { rest } else { 0.0 };
-			}
-			if scroller.contain[axis] {
-				delta[axis] = 0.0;
+		let can = |axis: usize| scroller.user[axis] && scroller.max[axis] > 0.0;
+		if wheel && delta[0] == 0.0 && can(0) && !can(1) {
+			let d = delta[1];
+			new[0] = (old[0] + d).clamp(0.0, scroller.max[0]);
+			let rest = d - (new[0] - old[0]);
+			let contained = scroller.contain[0] || scroller.contain[1];
+			delta[1] = if rest * d > 0.0 && !contained { rest } else { 0.0 };
+		} else {
+			for axis in 0..2 {
+				let d = delta[axis];
+				if scroller.user[axis] {
+					new[axis] = (old[axis] + d).clamp(0.0, scroller.max[axis]);
+					let rest = d - (new[axis] - old[axis]);
+					delta[axis] = if rest * d > 0.0 { rest } else { 0.0 };
+				}
+				if scroller.contain[axis] {
+					delta[axis] = 0.0;
+				}
 			}
 		}
 		if new != old {
@@ -461,7 +476,7 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 			snap::forget(doc, node);
 		}
 	}
-	let (first, rest) = apply(doc, &path, wheel.delta, &scroller);
+	let (first, rest) = apply(doc, &path, wheel.delta, true, &scroller);
 	if !mouse && latched.is_none() {
 		doc.input.latch = first;
 	}
@@ -493,7 +508,7 @@ pub(super) fn pan(
 	let old = doc.node(node).scroll;
 	let alone =
 		|doc: &Document, n: NodeId| scroller(doc, n).map(|s| Scroller { contain: [true; 2], ..s });
-	apply(doc, &[node], delta, &alone);
+	apply(doc, &[node], delta, false, &alone);
 	let new = doc.node(node).scroll;
 	snap::set_wait(doc, &[node], snap_wait(phase, momentum), momentum != ScrollPhase::None);
 	// Rounding leaves crumbs when the whole delta was taken.
