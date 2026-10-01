@@ -13,7 +13,11 @@ use std::process::Command;
 /// the background (`git`, `tar`, `tailscale`) whose output is piped or
 /// discarded. It replaces the command's creation flags, so it suits
 /// commands that set none of their own.
-pub const fn windowless(command: &mut Command) -> &mut Command {
+#[cfg_attr(
+	not(windows),
+	expect(clippy::missing_const_for_fn, reason = "the Windows body sets creation flags")
+)]
+pub fn windowless(command: &mut Command) -> &mut Command {
 	#[cfg(windows)]
 	{
 		use std::os::windows::process::CommandExt as _;
