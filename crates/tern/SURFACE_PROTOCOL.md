@@ -260,6 +260,11 @@ Each kind lists its props and what Tern renders. Everything a card-looking thing
 | `kbd` | `keys: ["ctrl","o"]` | Keycaps rendered with platform glyphs (⌃O). |
 | `icon` | `name` | A named icon from Tern's set. Glyph Protocol codepoints map to names through a shared table (§13). |
 
+Raster images share decoded uploads by blob id within each surface view. Virtualized images leave uploads in
+an idle cache bounded to 64 MiB and 256 entries; mounted images stay live, evicted source blobs lose their idle
+uploads, and removing the view releases all of them. Resize, font and theme changes still refit content, but
+unchanged terminal geometry and hidden-line labels do not rewrite styles or rebuild their controls.
+
 ### 8.3 Motion (Tern-clocked; §9)
 
 | Kind | Props | Tern renders |

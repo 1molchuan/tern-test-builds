@@ -208,7 +208,8 @@ pub struct NodePaint {
 	style:          Option<Rc<ComputedStyle>>,
 	/// What painting reads of `style` ([`look::Look::of_node`]).
 	look:           look::Look,
-	/// Paragraph bounds and inline ancestors, retained per content generation.
+	/// Paragraph bounds and inline ancestors, retained across unchanged
+	/// content and scroll-only repaints.
 	inline:         RefCell<text::InlineCache>,
 }
 

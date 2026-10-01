@@ -1141,6 +1141,50 @@ mod tests {
 		assert_eq!(app.ui.node(pane).input.overscroll, [0.0; 2], "sprung back");
 	}
 
+	/// A partially visible rich paragraph uses a glyph-only line slice:
+	/// scroll, reflow, inherited font changes and distant inline shadows
+	/// must all produce the same pixels as painting every line.
+	#[test]
+	fn long_rich_paragraph_culling_tracks_scroll_and_ink_changes() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [_, prose] = scroll_page(&mut doc);
+		let mut marks = Vec::new();
+		for i in 0..160 {
+			let mark = doc.create(Tag::Span);
+			doc.add_class(mark, "mark");
+			doc.append(prose, mark);
+			let inner = doc.create(Tag::Span);
+			doc.append(mark, inner);
+			doc.append_text(inner, &format!("Rich phrase {i} with several wrapping words. "));
+			marks.push(mark);
+		}
+		doc.update(0.0);
+		paint(&mut doc, &gpu, &mut renderer, "rich paragraph at rest");
+		for (i, offset) in [0.5, 399.75, 2200.25, 500.0, 0.0].into_iter().enumerate() {
+			doc.set_scroll(prose, 0.0, offset);
+			doc.update(i as f64 + 1.0);
+			paint(&mut doc, &gpu, &mut renderer, "rich paragraph scrolled");
+		}
+		doc.set_style_prop(prose, "width", "190px");
+		doc.set_style_prop(prose, "font-size", "22px");
+		for &mark in marks.iter().step_by(17) {
+			doc.set_style_prop(mark, "font-size", "48px");
+			doc.set_style_prop(mark, "line-height", "2px");
+			doc.set_style_prop(mark, "box-shadow", "0 -180px 0 0 #0c0");
+		}
+		doc.update(10.0);
+		for (i, offset) in [600.25, 4200.5, 1200.0].into_iter().enumerate() {
+			doc.set_scroll(prose, 0.0, offset);
+			doc.update(11.0 + i as f64);
+			paint(&mut doc, &gpu, &mut renderer, "rich paragraph reflowed with spilling ink");
+		}
+	}
+
 	/// Clips holding probes whose ink spills into them from outside:
 	/// shadows, outlines, inline decorations and glyphs overflowing their
 	/// line box; in the viewport, in an opacity layer and in a rotated one.

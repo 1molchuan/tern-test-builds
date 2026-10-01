@@ -5,7 +5,7 @@
 //! fragments and glyph runs wholly outside the clip bounds are culled (see
 //! [`emit`]).
 
-use std::cell::Ref;
+use std::{cell::Ref, ops::Range};
 
 use stencil_color::Rgba;
 
@@ -21,34 +21,53 @@ use crate::{
 	gfx, input, layout, style, text,
 };
 
-/// Paragraph geometry and inline ancestors retained until the IFC's content
-/// generation changes. Scroll offsets and the current clip are not cached.
+/// Paragraph geometry and inline ancestors retained while the IFC's content
+/// or the document's non-scroll structure is unchanged. Scroll offsets and
+/// the current clip are not cached.
 #[derive(Clone, Debug, Default)]
 pub(super) struct InlineCache {
 	generation: Option<u64>,
+	/// Stable document structure at preparation; scroll and timed repaints
+	/// can change the content generation without changing paragraph geometry.
+	structure:  Option<u64>,
 	paragraphs: Vec<ParagraphInfo>,
 }
 
 /// Conservative vertical ink bounds and decoration order of one paragraph.
 #[derive(Clone, Debug, Default)]
 struct ParagraphInfo {
-	nodes:  Vec<NodeId>,
-	top:    f32,
-	bottom: f32,
-	grow:   f32,
+	nodes:       Vec<NodeId>,
+	top:         f32,
+	bottom:      f32,
+	grow:        f32,
+	/// Largest glyph reach and line height, excluding inline decorations.
+	glyph_reach: f32,
+	line_height: f32,
+	/// Line tops are finite and nondecreasing; heights finite and nonnegative.
+	ordered:     bool,
 }
 
 impl ParagraphInfo {
 	fn update(&mut self, doc: &Document, root: NodeId, inline: &layout::InlineLayout) {
 		inline_elements(doc, root, inline, &mut self.nodes);
 		let (mut top, mut bottom, mut grow) = (f32::INFINITY, f32::NEG_INFINITY, 0.0_f32);
+		let (mut previous, mut height) = (f32::NEG_INFINITY, 0.0_f32);
+		self.ordered = true;
 		for line in &inline.paragraph.lines {
+			self.ordered &= line.y.is_finite()
+				&& line.y >= previous
+				&& line.height.is_finite()
+				&& line.height >= 0.0;
+			previous = line.y;
+			height = height.max(line.height);
 			top = top.min(line.y);
 			bottom = bottom.max(line.y + line.height);
 			for run in &line.runs {
 				grow = grow.max(reach(run.size));
 			}
 		}
+		self.glyph_reach = grow;
+		self.line_height = height;
 		let percent_base = doc.node(root).layout.width;
 		for &el in &self.nodes {
 			let en = doc.node(el);
@@ -66,6 +85,31 @@ impl ParagraphInfo {
 		self.grow = grow;
 	}
 
+	/// Conservative glyph-only line range. Selection rectangles and inline
+	/// decorations are painted separately: their ink need not follow glyphs.
+	/// A common height/reach makes both searches monotonic even when adjacent
+	/// line boxes have different heights or overlap.
+	fn lines(
+		&self,
+		para: &text::Paragraph,
+		dy: f32,
+		view: Option<gfx::Rect>,
+	) -> Range<usize> {
+		let Some(view) = view.filter(|_| self.ordered && dy.is_finite()) else {
+			return 0..para.lines.len();
+		};
+		// Extra reach keeps this coarse search outside the exact per-run
+		// bounds, including their slightly different floating-point sums.
+		let grow = self.glyph_reach + REACH;
+		let start = para
+			.lines
+			.partition_point(|line| dy + line.y + self.line_height + grow < view.y);
+		let end = para
+			.lines
+			.partition_point(|line| !(view.bottom() < dy + line.y - grow));
+		start.min(end)..end
+	}
+
 	/// Whether the paragraph at vertical origin `y` may paint inside `view`.
 	fn shows(&self, y: f32, view: gfx::Rect) -> bool {
 		self.top <= self.bottom
@@ -74,12 +118,15 @@ impl ParagraphInfo {
 }
 
 /// Shares the same preparation between the box preflight and paragraph paint,
-/// and across builds whose content generation is unchanged. Rebuilding retains
-/// the vectors' capacity, just like the emitter's other scratch buffers.
+/// and across builds whose content or non-scroll structure is unchanged.
+/// Rebuilding retains the vectors' capacity, like the emitter's other scratch.
 fn prepared(doc: &Document, root: NodeId) -> Ref<'_, [ParagraphInfo]> {
 	let n = doc.node(root);
+	let structure = (!doc.styles.dirty && !doc.layout.dirty).then(|| doc.structure_generation());
 	let cached = n.paint.inline.borrow();
-	if cached.generation == Some(n.paint.generation) {
+	if cached.generation == Some(n.paint.generation)
+		|| structure.is_some() && cached.structure == structure
+	{
 		return Ref::map(cached, |c| c.paragraphs.as_slice());
 	}
 	drop(cached);
@@ -94,6 +141,7 @@ fn prepared(doc: &Document, root: NodeId) -> Ref<'_, [ParagraphInfo]> {
 		info.update(doc, root, inline);
 	}
 	cached.generation = Some(n.paint.generation);
+	cached.structure = structure;
 	drop(cached);
 	Ref::map(n.paint.inline.borrow(), |c| c.paragraphs.as_slice())
 }
@@ -228,7 +276,7 @@ fn paragraph(
 	decorate_inline(e, root, inline, &info.nodes, bx, by, view);
 	selections(e, root, inline, dx, dy);
 	let scale = e.scale;
-	for line in &para.lines {
+	for line in &para.lines[info.lines(para, dy, view)] {
 		let exact = dy + line.baseline;
 		for run in &line.runs {
 			let si = run.span as usize;
