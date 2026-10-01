@@ -83,6 +83,7 @@ impl Screen {
 	/// when a marker is set; content printed afterwards is not marked until
 	/// draws it).
 	pub fn set_marker(&mut self, marker: Option<Marker>) {
+		self.touch();
 		let marker = marker.map(Marker::clamped);
 		self.marker.clone_from(&marker);
 		let Some(marker) = marker else {

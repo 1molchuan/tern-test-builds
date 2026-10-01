@@ -138,7 +138,7 @@ pub use self::{
 use self::{
 	keys::{Press, press, send_key, term_mods},
 	look::cell_text,
-	paint::{Frame, Row, painter},
+	paint::{Frame, Row, Source, painter},
 	segments::{Layout, Pos, Span},
 };
 
@@ -505,12 +505,18 @@ pub struct Grid {
 	/// The element's height as last fitted (px): the dock rides its bottom
 	/// edge, so the content above it moves with every px, not whole rows.
 	box_h:         f32,
+	/// What [`Grid::fit`] last fitted from and to: until the document or
+	/// the screen's size changes, fitting again finds nothing to do.
+	fitted:        Option<Fitted>,
 	/// How far the blocks may run on under the dock, fading out (px,
 	/// [`Grid::set_underlap`]).
 	underlap:      Option<f32>,
 	/// The part of that in effect as last laid out (px): none without a
 	/// dock.
 	under:         f32,
+	/// The dock height, the underlap in effect and the bar end the dock's
+	/// styles were last set for ([`Grid::dock_styles`]).
+	docked:        Option<(f32, f32, BarEnd)>,
 	/// Where the scrollbar's track ends while a dock shows
 	/// ([`Grid::set_bar_end`]).
 	bar_end:       BarEnd,
@@ -542,6 +548,33 @@ pub struct Grid {
 	uploads:       images::Uploads,
 	/// Document time the next animated image frame is due (0: none).
 	anim_due:      f64,
+}
+
+/// A state [`Grid::fit`] found nothing to do in: the document as of its
+/// [`stencil_ui::Document::generation`] (every style, layout and element
+/// change takes a new one) and the screen at its size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fitted {
+	/// The document's generation.
+	generation: u64,
+	/// The screen's columns.
+	cols:       u16,
+	/// The screen's rows.
+	rows:       u16,
+	/// The screen's cell.
+	cell:       CellSize,
+}
+
+impl Fitted {
+	/// The state of `ui` and `screen` now.
+	fn of<A: 'static>(ui: &Ui<A>, screen: &stencil_term::Screen) -> Self {
+		Self {
+			generation: ui.generation(),
+			cols:       screen.cols(),
+			rows:       screen.rows(),
+			cell:       screen.cell_size(),
+		}
+	}
 }
 
 /// A landmark inside a surface block that the scrollbar's track shows as a
@@ -1065,6 +1098,13 @@ impl Grid {
 	/// full-screen app) is told every size as it comes.
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
 		let font = self.font;
+		if self.metrics.is_some_and(|m| m.font == font)
+			&& !term.size_untold()
+			&& self.fitted == Some(Fitted::of(ui, term.screen()))
+		{
+			return false;
+		}
+		self.fitted = None;
 		ui.flush();
 		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
@@ -1112,6 +1152,7 @@ impl Grid {
 		let cell = CellSize::new(m.w.round() as u32, m.h.round() as u32);
 		let changed = (cols, rows) != (screen.cols(), screen.rows()) || screen.cell_size() != cell;
 		if !changed && !term.size_untold() {
+			self.fitted = Some(Fitted::of(ui, screen));
 			return moved;
 		}
 		if changed {
@@ -1147,7 +1188,15 @@ impl Grid {
 			&& offset > 0
 			&& self.layout.top(i64::from(screen.rows()) - offset) < self.scroll + self.view_h;
 		let n = usize::from(screen.rows()) + usize::from(extra);
+		let version = screen.version();
+		// Rows read from an unchanged screen at the range rows they show
+		// are kept (moved along as the view scrolls), not read again; echo
+		// guesses drawn over the live screen are no part of its state.
+		let stamped = offset != 0 || !self.predict.pending();
 		let mut changed = frame.rows.len() != n || frame.clip_h != Some(px(self.view_h));
+		if stamped {
+			changed |= frame.align(version, offset);
+		}
 		frame.clip_h = Some(px(self.view_h));
 		frame.rows.resize_with(n, Row::default);
 		let mut tops = Vec::with_capacity(n);
@@ -1172,7 +1221,13 @@ impl Grid {
 					_ => runs,
 				}
 			};
-			changed |= if shown { row.set(runs()) } else { row.clear() };
+			changed |= if !shown {
+				row.clear()
+			} else if stamped {
+				row.set_from(Source { version, range }, runs)
+			} else {
+				row.set(runs())
+			};
 			let gap = px(self.layout.top(range) - self.scroll);
 			if range < self.layout.end
 				&& if self.pixels {
@@ -1393,26 +1448,11 @@ impl Grid {
 		} else {
 			0.0
 		};
-		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under);
-		ui.set_style_prop(self.blocks_el, "bottom", &bottom);
-		if (under - self.under).abs() >= 0.5 {
-			self.under = under;
-			let mask = if under > 0.0 {
-				format!("linear-gradient(180deg,#000 calc(100% - {under}px),transparent)")
-			} else {
-				String::new()
-			};
-			ui.set_style_prop(self.blocks_el, "mask-image", &mask);
+		let docked = Some((dock, under, self.bar_end));
+		if self.docked != docked {
+			self.docked = docked;
+			self.dock_styles(ui, dock, under);
 		}
-		// The scrollbar's track ends above the dock unless the dock floats
-		// clear of the bar's edge; the empty value falls back to the sheet's.
-		let bar = if dock > 0.0 && self.bar_end == BarEnd::Dock {
-			format!("calc({dock}px + var(--tv-py, 0px) + 2px)")
-		} else {
-			String::new()
-		};
-		ui.set_style_prop(self.bar, "bottom", &bar);
-		ui.set_style_prop(self.pill, "--tv-dock-h", &format!("{dock}px"));
 		let first = owner.map_or_else(|| -i64::try_from(history).unwrap_or(i64::MAX), |(row, _)| row);
 		self.pin = if cleared {
 			Some(0)
@@ -1487,6 +1527,32 @@ impl Grid {
 		};
 	}
 
+	/// Ends the blocks (fading out over the `under` px they run on under
+	/// the dock), the scrollbar's track and the back pill above a dock
+	/// `dock` px tall.
+	fn dock_styles<A: 'static>(&mut self, ui: &mut Ui<A>, dock: f32, under: f32) {
+		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under);
+		ui.set_style_prop(self.blocks_el, "bottom", &bottom);
+		if (under - self.under).abs() >= 0.5 {
+			self.under = under;
+			let mask = if under > 0.0 {
+				format!("linear-gradient(180deg,#000 calc(100% - {under}px),transparent)")
+			} else {
+				String::new()
+			};
+			ui.set_style_prop(self.blocks_el, "mask-image", &mask);
+		}
+		// The scrollbar's track ends above the dock unless the dock floats
+		// clear of the bar's edge; the empty value falls back to the sheet's.
+		let bar = if dock > 0.0 && self.bar_end == BarEnd::Dock {
+			format!("calc({dock}px + var(--tv-py, 0px) + 2px)")
+		} else {
+			String::new()
+		};
+		ui.set_style_prop(self.bar, "bottom", &bar);
+		ui.set_style_prop(self.pill, "--tv-dock-h", &format!("{dock}px"));
+	}
+
 	/// The tail-locked scroll position: the content's end at the viewport's
 	/// bottom, or higher when that would hide a cleared screen's top row or
 	/// the live prompt's bar, but not the cursor.
@@ -1554,11 +1620,15 @@ impl Grid {
 		let edge = ui.rect(self.rows_el).y;
 		let mut node = block.el;
 		for _ in 0..ANCHOR_DEPTH {
-			let children = ui.children(node).to_vec();
-			let next = children.into_iter().find(|&c| {
-				let r = ui.rect(c);
-				r.h > 0.0 && r.y + r.h > edge
-			});
+			let mut next = None;
+			for i in 0..ui.children(node).len() {
+				let child = ui.children(node)[i];
+				let r = ui.rect(child);
+				if r.h > 0.0 && r.y + r.h > edge {
+					next = Some(child);
+					break;
+				}
+			}
 			match next {
 				Some(child) => node = child,
 				None => break,

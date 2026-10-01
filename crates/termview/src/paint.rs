@@ -66,14 +66,28 @@ pub struct Frame {
 pub struct Row {
 	/// The runs it shows (`None`: never drawn).
 	pub runs: Option<Vec<Run>>,
+	/// Where [`Row::set_from`] read the runs (`None`: set otherwise).
+	source:   Option<Source>,
 	/// The runs shaped at the current metrics (one paragraph per run).
 	shaped:   Option<Vec<Paragraph>>,
+}
+
+/// Where a grid row's runs are read from: a screen state
+/// ([`stencil_term::Screen::version`]) and the range row shown (the
+/// viewport row less the display offset). Equal sources read equal runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Source {
+	/// The screen's [`stencil_term::Screen::version`].
+	pub version: u64,
+	/// The range row.
+	pub range:   i64,
 }
 
 impl Row {
 	/// Shows nothing (a surface anchor or a row outside the content); false
 	/// when it already showed nothing.
 	pub fn clear(&mut self) -> bool {
+		self.source = None;
 		if self.runs.as_ref().is_some_and(Vec::is_empty) {
 			return false;
 		}
@@ -82,9 +96,21 @@ impl Row {
 		true
 	}
 
+	/// [`Row::set`] with the runs `read` returns, called only when `source`
+	/// is not where the runs shown were read: false when they are unchanged.
+	pub fn set_from(&mut self, source: Source, read: impl FnOnce() -> Vec<Run>) -> bool {
+		if self.source == Some(source) {
+			return false;
+		}
+		let changed = self.set(read());
+		self.source = Some(source);
+		changed
+	}
+
 	/// Shows `runs`, dropping the shaping; false when they are unchanged.
 	/// Powerline separators get runs of their own ([`joins`]).
 	pub fn set(&mut self, mut runs: Vec<Run>) -> bool {
+		self.source = None;
 		if runs.iter().any(|run| run.text.chars().any(separator)) {
 			runs = runs.into_iter().flat_map(split_joins).collect();
 		}
@@ -108,6 +134,36 @@ impl Frame {
 		for row in &mut self.rows {
 			*row = Row::default();
 		}
+	}
+
+	/// Moves the rows read from screen state `version` to where display
+	/// offset `offset` shows their range rows (row `r` shows range row
+	/// `r - offset`), so a view scrolled over an unchanged screen keeps
+	/// their runs and shaping; true when rows moved.
+	pub fn align(&mut self, version: u64, offset: i64) -> bool {
+		let Some((at, range)) = self.rows.iter().enumerate().find_map(|(at, row)| {
+			row
+				.source
+				.filter(|s| s.version == version)
+				.map(|s| (at, s.range))
+		}) else {
+			return false;
+		};
+		let n = self.rows.len();
+		let (Ok(at), Ok(n)) = (i64::try_from(at), i64::try_from(n)) else {
+			return false;
+		};
+		let shift = range + offset - at;
+		if shift == 0 || shift.abs() >= n {
+			return false;
+		}
+		let by = usize::try_from(shift.unsigned_abs()).unwrap_or(0);
+		if shift > 0 {
+			self.rows.rotate_right(by);
+		} else {
+			self.rows.rotate_left(by);
+		}
+		true
 	}
 }
 
@@ -471,6 +527,53 @@ mod tests {
 	use stencil_term::Pen;
 
 	use super::*;
+
+	/// A one-run row reading `text`.
+	fn runs(text: &str) -> Vec<Run> {
+		vec![Run {
+			text:      text.to_owned(),
+			pen:       Pen::default(),
+			link:      0,
+			mark:      0,
+			selected:  false,
+			col:       0,
+			cols:      1,
+			multicell: None,
+		}]
+	}
+
+	#[test]
+	fn rows_read_from_an_unchanged_screen_follow_the_scroll() {
+		let mut frame = Frame::default();
+		frame.rows.resize_with(4, Row::default);
+		// Display offset 2: row r shows range row r - 2.
+		for (r, row) in (-2..).zip(&mut frame.rows) {
+			row.set_from(Source { version: 7, range: r }, || runs(&r.to_string()));
+		}
+		// Another screen state moves nothing.
+		assert!(!frame.align(8, 1));
+		// One row towards the live end: row r shows range row r - 1, the
+		// rows kept move up and the last one is read again.
+		assert!(frame.align(7, 1));
+		let text: Vec<&str> = frame
+			.rows
+			.iter()
+			.map(|row| row.runs.as_deref().map_or("", |r| r[0].text.as_str()))
+			.collect();
+		assert_eq!(text, ["-1", "0", "1", "-2"]);
+		for (r, row) in (-1..).zip(&mut frame.rows) {
+			let kept = r < 2;
+			let read = row.set_from(Source { version: 7, range: r }, || {
+				assert!(!kept, "range row {r} is read again");
+				runs(&r.to_string())
+			});
+			assert_eq!(read, !kept);
+		}
+		// Back where it was: the rows move down again.
+		assert!(frame.align(7, 2));
+		assert_eq!(frame.rows[0].runs.as_deref().map(|r| r[0].text.as_str()), Some("2"));
+		assert_eq!(frame.rows[1].runs.as_deref().map(|r| r[0].text.as_str()), Some("-1"));
+	}
 
 	#[test]
 	fn a_separator_sharing_a_pen_with_text_gets_a_run_of_its_own() {

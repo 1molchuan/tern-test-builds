@@ -181,6 +181,7 @@ impl Screen {
 	///
 	/// Ids are renumbered: read them from the cells again after calling this.
 	pub fn garbage_collect_hyperlinks(&mut self) {
+		self.touch();
 		self.compact_hyperlinks(true, false);
 	}
 

@@ -32,7 +32,11 @@ mod snapshot;
 mod surface;
 mod url;
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::{
+	collections::VecDeque,
+	path::PathBuf,
+	sync::atomic::{AtomicU64, Ordering},
+};
 
 use stencil_color::Rgb8;
 
@@ -65,6 +69,10 @@ use crate::{
 	surface::{SurfaceId, Surfaces},
 	transfer::Transfers,
 };
+
+/// The next [`Screen::version`], shared by every screen so that no two
+/// states of any screens get the same one.
+static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 /// A run of cells in one row sharing colors, attributes and selection state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -519,6 +527,8 @@ pub struct Screen {
 	/// clear blocks they cut (`clear_multicells_intersecting`, on every
 	/// scroll) skip looking for them.
 	blocks:              bool,
+	/// See [`Screen::version`].
+	version:             u64,
 }
 
 impl std::fmt::Debug for Screen {
@@ -614,7 +624,27 @@ impl Screen {
 			surfaces_restoring: false,
 			lens: None,
 			blocks: false,
+			version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
 		}
+	}
+
+	/// Identifies what [`Screen::runs`] reads at each line: the cells of the
+	/// grid, the alternate screen and the scrollback, the selection, the
+	/// marker's marks and the hyperlinks. Every change to them (output
+	/// parsed, a resize, a restored history, selecting, marking, closing
+	/// surfaces) takes a new value no screen had before, so equal values —
+	/// across screens too — mean a line reads the same runs. Scrolling the
+	/// viewport keeps it: a viewport row's line moves with
+	/// [`Screen::display_offset`].
+	#[must_use]
+	pub const fn version(&self) -> u64 {
+		self.version
+	}
+
+	/// Takes a new [`Screen::version`]: what the lines read may have
+	/// changed.
+	fn touch(&mut self) {
+		self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
 	}
 
 	/// Takes the events raised since the last call, oldest first.
@@ -630,6 +660,7 @@ impl Screen {
 
 	/// Parses program output into the screen.
 	pub fn feed(&mut self, bytes: &[u8]) {
+		self.touch();
 		let mut parser = std::mem::take(&mut self.parser);
 		parser.advance(self, bytes);
 		self.parser = parser;
@@ -778,6 +809,7 @@ impl Screen {
 		if (cols, rows) == (self.cols, self.rows) {
 			return;
 		}
+		self.touch();
 		let old_cols = self.cols;
 		let main_active = !self.alt_screen();
 		// kitty measures the lines below the cursor before the resize for
@@ -1706,6 +1738,28 @@ mod tests {
 		let mut s = Screen::with_config(4, 3, config);
 		s.feed(b"0\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8");
 		s
+	}
+
+	#[test]
+	fn the_version_follows_what_rows_read_not_the_scroll() {
+		let mut s = numbered();
+		assert_ne!(s.version(), numbered().version(), "no two screens share one");
+		let fed = s.version();
+		s.scroll_display(2);
+		assert_eq!(s.version(), fed, "scrolling moves rows over the same lines");
+		s.select((0, 0), (1, 1));
+		let selected = s.version();
+		assert_ne!(selected, fed);
+		s.select((0, 0), (1, 1));
+		assert_eq!(s.version(), selected, "the same selection again");
+		s.clear_selection();
+		let cleared = s.version();
+		assert_ne!(cleared, selected);
+		s.resize(5, 3);
+		let resized = s.version();
+		assert_ne!(resized, cleared);
+		s.feed(b"9");
+		assert_ne!(s.version(), resized);
 	}
 
 	#[test]

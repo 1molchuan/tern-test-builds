@@ -164,14 +164,23 @@ impl Screen {
 	/// [`extend_selection`](Self::extend_selection) keeps.
 	pub fn select(&mut self, from: (u16, u16), to: (u16, u16)) {
 		let (anchor, to) = (self.point(from), self.point(to));
-		self.selection = Some(Selection::new(anchor, to, SelectionMode::Char, false));
+		self.set_selection(Some(Selection::new(anchor, to, SelectionMode::Char, false)));
+	}
+
+	/// Makes `selection` the selection, taking a new [`Screen::version`]
+	/// when it differs.
+	pub(super) fn set_selection(&mut self, selection: Option<Selection>) {
+		if self.selection != selection {
+			self.selection = selection;
+			self.touch();
+		}
 	}
 
 	/// Selects a rectangle of cells between `a` and `b` (either order): the
 	/// columns of the two points are literal on every line between their
 	pub fn select_rectangle(&mut self, a: (u16, u16), b: (u16, u16)) {
 		let (anchor, to) = (self.point(a), self.point(b));
-		self.selection = Some(Selection::new(anchor, to, SelectionMode::Char, true));
+		self.set_selection(Some(Selection::new(anchor, to, SelectionMode::Char, true)));
 	}
 
 	/// Whether the selection is a rectangle (see
@@ -203,7 +212,7 @@ impl Screen {
 				Selection { start: a.min(b), end: a.max(b), anchor, mode, rectangle }
 			},
 		};
-		self.selection = Some(extended);
+		self.set_selection(Some(extended));
 	}
 
 	/// Selects the word at the visible (row, column), following wrapped rows;
@@ -216,7 +225,7 @@ impl Screen {
 			},
 			None => Selection::new(at, at, SelectionMode::Word, false),
 		};
-		self.selection = Some(selection);
+		self.set_selection(Some(selection));
 	}
 
 	/// Selects the whole logical line (wrapped rows included) at visible
@@ -224,13 +233,18 @@ impl Screen {
 	pub fn select_line(&mut self, row: u16) {
 		let line = self.abs_row(self.clamp_row(row));
 		let (start, end) = self.line_extent(line, line);
-		self.selection =
-			Some(Selection { start, end, anchor: start, mode: SelectionMode::Line, rectangle: false });
+		self.set_selection(Some(Selection {
+			start,
+			end,
+			anchor: start,
+			mode: SelectionMode::Line,
+			rectangle: false,
+		}));
 	}
 
 	/// Drops the selection.
-	pub const fn clear_selection(&mut self) {
-		self.selection = None;
+	pub fn clear_selection(&mut self) {
+		self.set_selection(None);
 	}
 
 	/// The selected text: wrapped rows join without a newline, other rows end
@@ -368,7 +382,7 @@ impl Screen {
 			let (first, last) = s.extent();
 			first <= abs && abs <= last
 		}) {
-			self.selection = None;
+			self.set_selection(None);
 		}
 	}
 
@@ -381,7 +395,7 @@ impl Screen {
 		};
 		let oldest = self.pushed - self.history.len() as u64;
 		if selection.end.line < oldest {
-			self.selection = None;
+			self.set_selection(None);
 		}
 	}
 

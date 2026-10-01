@@ -323,7 +323,7 @@ impl Views {
 			.and_then(|live| self.mounted.iter().find(|m| m.key == live));
 		// A settings sheet in the live inline surface's layer docks at the
 		// pane's right edge: the grid (and the program) narrow beside it.
-		let aside = !covered && focused.is_some_and(|m| m.view.aside(ui));
+		let aside = !covered && focused.is_some_and(|m| m.view.aside());
 		self.refit |= grid.set_aside(ui, aside.then_some(cx.aside));
 		let caret = focused.and_then(|m| m.view.caret(ui));
 		grid.set_caret(ui, caret);
@@ -398,9 +398,8 @@ impl Views {
 		let screen = term.screen();
 		let cell = screen.cell_size();
 		let told = (screen.cols(), (cell.width, cell.height), cx.visible);
-		let live = screen.surfaces().live().map(|s| s.id().to_owned());
-		if let Some(sf) = live
-			&& self.told != Some(told)
+		if self.told != Some(told)
+			&& let Some(sf) = screen.surfaces().live().map(|s| s.id().to_owned())
 		{
 			let was = self.told;
 			self.told = Some(told);

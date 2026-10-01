@@ -1503,7 +1503,12 @@ pub fn tick(app: &mut Tern) -> bool {
 		grid.set_echo(echo);
 		let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
 		frames |= grid.tick(ui, term, window);
-		if let Some(pane) = session.pane_mut(view.id) {
+		// A pane that never had a surface, or whose last one is dropped, has
+		// nothing to sync.
+		if let Some(pane) = session.pane_mut(view.id)
+			&& !(view.surfaces.is_empty()
+				&& pane.term.as_ref().is_none_or(|t| t.screen().surfaces().iter().len() == 0))
+		{
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id:      view.id,

@@ -192,6 +192,7 @@ impl Screen {
 	/// shows the transcript, and nothing answers the program any more until
 	/// something asks or opens a surface.
 	pub fn close_live_surfaces(&mut self) {
+		self.touch();
 		self.surfaces.gone = true;
 		self.surfaces.app = None;
 		self.surfaces.edits = false;
@@ -972,6 +973,7 @@ impl Screen {
 	/// scrollback holding their anchor rows arrives
 	/// ([`Screen::restore_history`]), which binds them there.
 	pub fn seed_surfaces(&mut self, next: u32, bytes: &[u8]) {
+		self.touch();
 		self.restore_surfaces(next, bytes, false);
 	}
 

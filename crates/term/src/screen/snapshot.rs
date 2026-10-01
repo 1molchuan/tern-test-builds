@@ -243,6 +243,7 @@ impl Screen {
 	/// # Errors
 	/// When the bytes are not a scrollback snapshot (nothing changes).
 	pub fn restore_history(&mut self, bytes: &[u8]) -> Result<(), Corrupt> {
+		self.touch();
 		let mut r = Reader::new(bytes);
 		let magic = r.take(4)?;
 		if magic != HISTORY_MAGIC && magic != HISTORY_MAGIC_V2 && magic != HISTORY_MAGIC_V1 {

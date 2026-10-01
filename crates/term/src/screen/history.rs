@@ -464,8 +464,13 @@ impl Screen {
 			line: self.abs_of_range(offset.start + offset.num_lines as i64 - 1),
 			col:  self.cols,
 		};
-		self.selection =
-			Some(Selection { start, end, anchor: start, mode: SelectionMode::Line, rectangle: false });
+		self.set_selection(Some(Selection {
+			start,
+			end,
+			anchor: start,
+			mode: SelectionMode::Line,
+			rectangle: false,
+		}));
 		true
 	}
 
