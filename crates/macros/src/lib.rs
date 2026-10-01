@@ -52,7 +52,8 @@ mod ui;
 /// (`use my_app::main;`).
 ///
 /// Keys: `name` (binary name), `world` (its `stencil_window::scenario::World`
-/// commands), `window` (`fn() -> WindowOptions`) are required; `usage`,
+/// commands), `window` (`fn() -> WindowOptions`) are required; `help` (a
+/// `stencil_window::Help`: what `<app> help` says about the app),
 /// `value_flags`, `default_shots`, `appearances`, `timeout` (seconds),
 /// `goldens` (directory under the crate), `argv`, `companions` and `state`
 /// (functions) override the `App` defaults. `id = "so.stencil.kraken"`

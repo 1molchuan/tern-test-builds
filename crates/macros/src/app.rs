@@ -17,8 +17,8 @@ struct Args {
 	world:         Option<Path>,
 	/// `window = options` (a `fn() -> WindowOptions`).
 	window:        Option<Path>,
-	/// `usage = "…"`.
-	usage:         Option<Expr>,
+	/// `help = HELP` (a `stencil_window::Help`).
+	help:          Option<Expr>,
 	/// `value_flags = ["--repo"]`.
 	value_flags:   Option<Expr>,
 	/// `default_shots = ["graph", …]`.
@@ -137,7 +137,7 @@ impl Args {
 				"name" => args.name = Some(string(value)?),
 				"world" => args.world = Some(path(value)?),
 				"window" => args.window = Some(path(value)?),
-				"usage" => args.usage = Some(value),
+				"help" => args.help = Some(value),
 				"value_flags" => args.value_flags = Some(value),
 				"default_shots" => args.default_shots = Some(value),
 				"appearances" => args.appearances = Some(value),
@@ -163,7 +163,7 @@ impl Args {
 				_ => {
 					return Err(syn::Error::new(
 						nv.path.span(),
-						"unknown key; expected name, id, display_name, icon, world, window, usage, \
+						"unknown key; expected name, id, display_name, icon, world, window, help, \
 						 value_flags, default_shots, appearances, timeout, goldens, argv, companions, \
 						 state, associations or single_instance",
 					));
@@ -207,7 +207,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let world = args.world.ok_or_else(|| missing("world"))?;
 	let window = args.window.ok_or_else(|| missing("window"))?;
 	let rt = quote!(::stencil_window);
-	let usage = args.usage.map(|v| quote!(const USAGE: &'static str = #v;));
+	let help = args.help.map(|v| quote!(const HELP: #rt::Help = #v;));
 	let value_flags = args
 		.value_flags
 		.map(|v| quote!(const VALUE_FLAGS: &'static [&'static str] = &#v;));
@@ -308,7 +308,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			#display_name
 			#icon
 			#associations
-			#usage
+			#help
 			#value_flags
 			#default_shots
 			#appearances
