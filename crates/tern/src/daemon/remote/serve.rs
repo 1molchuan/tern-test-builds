@@ -278,10 +278,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			},
 			None => None,
 		};
-		let local = endpoint
-			.local_addr()
-			.map(|a| a.to_string())
-			.unwrap_or_default();
+		let bound = endpoint.local_addr().ok();
+		let local = bound.map(|a| a.to_string()).unwrap_or_default();
+		let port = bound.map_or(DEFAULT_PORT, |a| a.port());
 		let id = host.secret_key().public();
 		let name = |url: &Option<iroh::RelayUrl>| url.as_ref().map(ToString::to_string);
 		let iroh = overlay
@@ -314,6 +313,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		eprintln!(
 			"tern remote serve: listening on {local}, host key {}, endpoint id {id} ({via})",
 			host.fingerprint()
+		);
+		eprintln!(
+			"tern remote serve: clients need UDP {port} reachable here (e.g. over a tailnet); SSH and TCP tunnels don't carry it"
 		);
 		let direct = tokio::spawn(accept_loop(Arc::clone(&server), endpoint.clone()));
 		if let Some(overlay) = &overlay {

@@ -769,12 +769,12 @@ fn mount_dialog(app: &mut Tern) {
 						<span class="tn-hd-ic" aria-hidden="true"><i:server/></span>
 						<div>
 							<div class="tn-hd-t">"Add remote host"</div>
-							<div class="tn-hd-s">"A machine running " <code>"tern remote serve"</code> ". Its sessions join this window."</div>
+							<div class="tn-hd-s">"Run " <code>"tern remote serve"</code> " on that machine. It listens on UDP 8376, which must be reachable from here (a tailnet works; SSH and TCP tunnels don't carry it)."</div>
 						</div>
 					</div>
 					<label class="tn-hd-f">
 						<span class="tn-hd-l">"Host"</span>
-						<input ref=host class="tn-hd-in" spellcheck="false" autocomplete="off" placeholder="devbox or devbox.tail1234.ts.net:8376" aria-label="Host address"/>
+						<input ref=host class="tn-hd-in" spellcheck="false" autocomplete="off" placeholder="hostname, IP or tailnet name, optionally :port" aria-label="Host address"/>
 					</label>
 					<label class="tn-hd-f">
 						<span class="tn-hd-l">"Act as"</span>
