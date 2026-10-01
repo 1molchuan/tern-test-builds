@@ -104,7 +104,13 @@ pub fn toast_click<A: HasUi>(
 
 /// Builds and shows a toast (see [`toast_level`]), staying `stay` ms when
 /// given; returns its root.
-fn show<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub: &str, stay: Option<f64>) -> NodeId {
+fn show<A: HasUi>(
+	ui: &mut Ui<A>,
+	level: ToastLevel,
+	text: &str,
+	sub: &str,
+	stay: Option<f64>,
+) -> NodeId {
 	let body = ui.body();
 	let old: Vec<NodeId> = ui
 		.children(body)

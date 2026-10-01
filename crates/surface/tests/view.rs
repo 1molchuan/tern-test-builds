@@ -625,7 +625,7 @@ fn a_resized_clamped_tool_counts_the_hidden_lines_of_a_fresh_mount() {
 	// Several tools, so the fitters' map order cannot happen to put every
 	// output before its tool: each tool must measure the rewrapped output.
 	let long = "word ".repeat(40);
-	let output = vec![long.trim_end(); 6].join("\n");
+	let output = [long.trim_end(); 6].join("\n");
 	let doc = || {
 		let tools: Vec<Value> = (0..8)
 			.map(|i| {

@@ -421,7 +421,10 @@ impl<S> RowPool<S> {
 		let (window, visible) = (self.window.clone(), self.visible.clone());
 		let stride = f64::from(self.stride);
 		for d in 1..=count {
-			for row in [visible.start.checked_sub(d), Some(visible.end + d - 1)].into_iter().flatten() {
+			for row in [visible.start.checked_sub(d), Some(visible.end + d - 1)]
+				.into_iter()
+				.flatten()
+			{
 				if !window.contains(&row) {
 					continue;
 				}
@@ -532,8 +535,7 @@ impl<S> RowPool<S> {
 			}
 			let fill = all || slot.stale || slot.row != row;
 			if fill
-				&& defer
-				&& !self.visible.contains(&row)
+				&& defer && !self.visible.contains(&row)
 				&& pin != Some(row)
 				&& (slot.hidden || slot.row < self.rows)
 			{

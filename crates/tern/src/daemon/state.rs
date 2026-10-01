@@ -91,7 +91,7 @@ impl Flavour {
 
 /// Whether PowerShell reads `c` as a single quote: `'` and the typographic
 /// `‘`, `’`, `‚`, `‛`.
-fn powershell_quote(c: char) -> bool {
+const fn powershell_quote(c: char) -> bool {
 	matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}')
 }
 

@@ -153,7 +153,7 @@ fn key_for(event: &NSEvent) -> Key {
 }
 
 /// The first character of `chars` when it is a printable key's: control
-/// characters and the NSFunctionKey private-use block (U+F700–U+F8FF:
+/// characters and the `NSFunctionKey` private-use block (U+F700–U+F8FF:
 /// arrows, F-keys, …) are not.
 fn printable(chars: Option<Retained<NSString>>) -> Option<char> {
 	chars

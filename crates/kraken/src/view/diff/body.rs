@@ -387,26 +387,26 @@ pub fn sync(app: &mut Kraken) {
 		return;
 	};
 	let key = BodyKey {
-		show: show.key(),
+		show:  show.key(),
 		split: app.session.settings.diff_split && matches!(show, Show::Diff(_)),
-		font: app
+		font:  app
 			.session
 			.settings
 			.editor_font_size
 			.clamp(EDITOR_FONT_MIN, EDITOR_FONT_MAX),
-		dark: app.theme == stencil_kit::Theme::Dark,
-		pick: open.mode == OpenMode::Diff
+		dark:  app.theme == stencil_kit::Theme::Dark,
+		pick:  open.mode == OpenMode::Diff
 			&& matches!(open.request.scope, Scope::Staged | Scope::Unstaged)
 			&& open.doc.as_ref().is_none_or(|d| d.patchable),
-		edit: open.edit,
+		edit:  open.edit,
 		query: open
 			.search
 			.as_ref()
 			.map(|s| s.query.clone())
 			.unwrap_or_default(),
-		wrap: (app.session.settings.diff_wrap && matches!(show, Show::Diff(_)))
+		wrap:  (app.session.settings.diff_wrap && matches!(show, Show::Diff(_)))
 			.then(|| wrap_width(app.ui.client_size(app.diff.n.scroll))),
-		one: (app.session.settings.diff_hunk_view && matches!(show, Show::Diff(_)))
+		one:   (app.session.settings.diff_hunk_view && matches!(show, Show::Diff(_)))
 			.then_some(open.hunk),
 	};
 	let content_changed = app
@@ -1231,7 +1231,12 @@ fn split_row(ui: &mut Ui<Kraken>, b: &Body, slot: &mut Slot, row: usize, query: 
 /// A streaming diff's new-side line (the provisional file view): line
 /// number, marker gutter, the line.
 fn file_row(ui: &mut Ui<Kraken>, b: &Body, slot: &mut Slot, line: usize) {
-	let Some(text) = b.stream.as_ref().and_then(|lines| lines.get(line)).map(str::to_owned) else {
+	let Some(text) = b
+		.stream
+		.as_ref()
+		.and_then(|lines| lines.get(line))
+		.map(str::to_owned)
+	else {
 		return;
 	};
 	let node = slot.node;

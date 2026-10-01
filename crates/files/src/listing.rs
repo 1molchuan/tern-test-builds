@@ -174,7 +174,7 @@ impl Listing {
 	}
 
 	/// Heap bytes held.
-	pub fn bytes(&self) -> usize {
+	pub const fn bytes(&self) -> usize {
 		self.names.capacity() + self.entries.capacity() * size_of::<Rec>()
 	}
 
@@ -303,7 +303,7 @@ fn cmp_recs(names: &[u8], a: &Rec, b: &Rec) -> Ordering {
 
 /// Names never listed: git's own folder, Finder's litter and the headless
 /// trash sandbox ([`crate::ops::Trash::Sandbox`]).
-pub fn never_shown(name: &[u8]) -> bool {
+pub const fn never_shown(name: &[u8]) -> bool {
 	matches!(name, b".git" | b".DS_Store" | b".tern-trash")
 }
 
@@ -453,7 +453,7 @@ mod tests {
 		assert_eq!(new.find(b"e", true), Some(0));
 		assert_eq!(new.find(b"e", false), None);
 		let (names, parts) = new.parts();
-		let back = Listing::from_parts(names.to_vec(), parts.collect::<Vec<_>>()).unwrap();
+		let back = Listing::from_parts(names.to_vec(), parts).unwrap();
 		assert_eq!(back, new);
 		// Many removals among kept names, across folders and natural order.
 		let names: Vec<(String, Kind)> = (0..300)

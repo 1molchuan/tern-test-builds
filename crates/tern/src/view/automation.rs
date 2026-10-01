@@ -7,7 +7,7 @@
 //! `{"ok": …}` or [`browser_error`].
 //!
 //! Tern-level ops work on the session and the view: `open` floats a browser
-//! block over `owner` (a PiP's owner when `owner` floats) without taking
+//! block over `owner` (a `PiP`'s owner when `owner` floats) without taking
 //! focus, in its own website data store (`profile`, default `agent`) at a
 //! page layout size of its own, and answers once the page takes calls;
 //! `close`, `blocks`, `state`, `goto`, `nav`, `viewport`, `dialogs` (the

@@ -498,7 +498,7 @@ impl Script {
 	}
 
 	/// A fresh id from this connection's block.
-	fn id(&mut self) -> u64 {
+	const fn id(&mut self) -> u64 {
 		let id = self.next;
 		self.next += 1;
 		id
@@ -1043,16 +1043,13 @@ impl Script {
 					.and_then(|_| structure.panes.iter().find(|p| p.id == w.block))
 					.and_then(|p| p.file.as_ref())
 					.filter(|f| w.shows(Path::new(&f.path)));
-				match file {
-					Some(file) => {
-						w.saw(file.dirty);
-						true
-					},
-					None => {
-						discarded |= w.discarded();
-						false
-					},
-				}
+				if let Some(file) = file {
+    						w.saw(file.dirty);
+    						true
+    					} else {
+    						discarded |= w.discarded();
+    						false
+    					}
 			});
 			if watches.is_empty() {
 				return Ok(discarded);
@@ -1167,16 +1164,13 @@ fn lookup(s: &Structure, blocks: &[Named], spec: &str, near: Option<u64>) -> Res
 		};
 		let best = found.iter().map(|&id| rank(id)).min().unwrap_or(2);
 		let found: Vec<u64> = found.into_iter().filter(|&id| rank(id) == best).collect();
-		return match found.as_slice() {
-			[id] => Ok(*id),
-			_ => {
-				let ids: Vec<String> = found.iter().map(u64::to_string).collect();
-				Err(Miss::Ambiguous(format!(
-					"`{spec}` names blocks {}; name one by id or as session/block",
-					ids.join(", ")
-				)))
-			},
-		};
+		return if let [id] = found.as_slice() { Ok(*id) } else {
+  				let ids: Vec<String> = found.iter().map(u64::to_string).collect();
+  				Err(Miss::Ambiguous(format!(
+  					"`{spec}` names blocks {}; name one by id or as session/block",
+  					ids.join(", ")
+  				)))
+  			};
 	}
 	Err(Miss::Nothing(format!("no block is called `{spec}`")))
 }
@@ -1217,27 +1211,27 @@ fn not_in_tab(pane: u64) -> io::Error {
 
 // A tab's pictures in picture, as `Session`'s `Tab` has them.
 impl SavedTab {
-	/// PiP `pane`.
+	/// `PiP` `pane`.
 	fn pip(&self, pane: u64) -> Option<&Pip> {
 		self.pips.iter().find(|p| p.pane == pane)
 	}
 
-	/// PiP `pane`, mutably.
+	/// `PiP` `pane`, mutably.
 	fn pip_mut(&mut self, pane: u64) -> Option<&mut Pip> {
 		self.pips.iter_mut().find(|p| p.pane == pane)
 	}
 
-	/// Whether pane `pane` is one of its blocks (a leaf or a PiP).
+	/// Whether pane `pane` is one of its blocks (a leaf or a `PiP`).
 	fn holds(&self, pane: u64) -> bool {
 		self.root.contains(pane) || self.pip(pane).is_some()
 	}
 
-	/// The leaf zoom fills: the focused one, or a focused PiP's owner.
+	/// The leaf zoom fills: the focused one, or a focused `PiP`'s owner.
 	fn zoom_target(&self) -> u64 {
 		self.pip(self.focus).map_or(self.focus, |p| p.owner)
 	}
 
-	/// Every block in reading order, each leaf's PiPs right after it.
+	/// Every block in reading order, each leaf's `PiPs` right after it.
 	fn blocks(&self) -> Vec<u64> {
 		self
 			.root
@@ -1253,7 +1247,7 @@ impl SavedTab {
 // ids. A PiP's pane is in one tab's `pips` and no tree; its owner is a leaf
 // of that tab's tree.
 impl Structure {
-	/// The index of the tab holding pane `pane` (a leaf or a PiP).
+	/// The index of the tab holding pane `pane` (a leaf or a `PiP`).
 	fn tab_of(&self, pane: u64) -> Option<usize> {
 		self.tabs.iter().position(|t| t.holds(pane))
 	}
@@ -1360,8 +1354,8 @@ impl Structure {
 	}
 
 	/// Closes pane `pane`: the previous pane in reading order takes its
-	/// focus (a closed PiP gives it to its owner); its PiPs follow the pane
-	/// taking its area over. The last pane closes its tab, unless a PiP
+	/// focus (a closed `PiP` gives it to its owner); its `PiPs` follow the pane
+	/// taking its area over. The last pane closes its tab, unless a `PiP`
 	/// floats over it: that lands as the tab's pane. False when it is in no
 	/// tab.
 	fn close(&mut self, pane: u64) -> bool {
@@ -1393,9 +1387,9 @@ impl Structure {
 		true
 	}
 
-	/// Leaf `gone` leaves tab `at`'s tree: its PiPs follow the leaf taking
-	/// its area over; the tab's last leaf lands its front PiP as the tab's
-	/// pane instead. True when a PiP landed (the tab stays).
+	/// Leaf `gone` leaves tab `at`'s tree: its `PiPs` follow the leaf taking
+	/// its area over; the tab's last leaf lands its front `PiP` as the tab's
+	/// pane instead. True when a `PiP` landed (the tab stays).
 	fn hand_over_pips(&mut self, at: usize, gone: u64) -> bool {
 		let tab = &mut self.tabs[at];
 		let heir = tab.root.heir(gone);
@@ -1410,7 +1404,7 @@ impl Structure {
 		}
 	}
 
-	/// Closes tab `at`; returns its panes (leaves and PiPs).
+	/// Closes tab `at`; returns its panes (leaves and `PiPs`).
 	fn close_tab(&mut self, at: usize) -> Vec<u64> {
 		let ended = self.drop_tab(at).blocks();
 		self.panes.retain(|p| !ended.contains(&p.id));
@@ -1454,8 +1448,8 @@ impl Structure {
 	}
 
 	/// Takes pane `pane` out of its tab without ending it: its split
-	/// collapses, or its tab goes when it was the only pane (a PiP just
-	/// leaves its owner). Returns the PiPs it owned, which travel with it.
+	/// collapses, or its tab goes when it was the only pane (a `PiP` just
+	/// leaves its owner). Returns the `PiPs` it owned, which travel with it.
 	fn detach(&mut self, pane: u64) -> Vec<Pip> {
 		let Some(at) = self.tab_of(pane) else {
 			return Vec::new();
@@ -1487,8 +1481,8 @@ impl Structure {
 	}
 
 	/// Moves pane `pane` to the `dir` side of leaf `target`, in its tab or
-	/// another (a tab left empty closes), as split `split`; its PiPs travel
-	/// with it, and a PiP docks there.
+	/// another (a tab left empty closes), as split `split`; its `PiPs` travel
+	/// with it, and a `PiP` docks there.
 	fn move_beside(&mut self, pane: u64, target: u64, dir: Dir, split: u64) -> Result<(), String> {
 		if pane == target {
 			return Err(String::from("a block cannot move beside itself"));
@@ -1520,7 +1514,7 @@ impl Structure {
 	}
 
 	/// Moves pane `pane` into its session's tab `number` (from 1), beside
-	/// that tab's focused leaf (a focused PiP's owner) on its right, as
+	/// that tab's focused leaf (a focused `PiP`'s owner) on its right, as
 	/// split `split`.
 	fn move_to_tab(&mut self, pane: u64, number: usize, split: u64) -> Result<(), String> {
 		let at = self
@@ -1539,7 +1533,7 @@ impl Structure {
 	}
 
 	/// Moves pane `pane` out into tab `tab` of its own in its session, with
-	/// its PiPs.
+	/// its `PiPs`.
 	fn move_to_new_tab(&mut self, pane: u64, tab: u64) -> Result<(), String> {
 		let at = self
 			.tab_of(pane)
@@ -1563,14 +1557,14 @@ impl Structure {
 		Ok(())
 	}
 
-	/// Floats pane `pane` as a PiP over leaf `over` in `corner`, stacked
+	/// Floats pane `pane` as a `PiP` over leaf `over` in `corner`, stacked
 	/// front by recency `raised`. A leaf of `over`'s tab pops out of the
 	/// tree (by default over the leaf taking its area over, in its corner
-	/// nearest the pane's old centre; the pane's PiPs follow that owner),
-	/// and the owner takes focus. A PiP there moves to `over` (default its
+	/// nearest the pane's old centre; the pane's `PiPs` follow that owner),
+	/// and the owner takes focus. A `PiP` there moves to `over` (default its
 	/// owner) and `corner` (default its own), back in view. A pane of
-	/// another tab moves over `over` as a PiP (bottom right by default), its
-	/// PiPs following `over`, which takes focus.
+	/// another tab moves over `over` as a `PiP` (bottom right by default), its
+	/// `PiPs` following `over`, which takes focus.
 	fn float(
 		&mut self,
 		pane: u64,
@@ -1646,7 +1640,7 @@ impl Structure {
 		Ok(())
 	}
 
-	/// The glance size a new PiP of pane `pane` starts at, by its kind.
+	/// The glance size a new `PiP` of pane `pane` starts at, by its kind.
 	fn pip_size(&self, pane: u64) -> (f32, f32) {
 		match self.panes.iter().find(|p| p.id == pane) {
 			Some(p) if p.browser.is_some() => BROWSER_SIZE,
@@ -1655,7 +1649,7 @@ impl Structure {
 		}
 	}
 
-	/// Docks PiP `pip` back into its tab's tree, focused: with no `dir`,
+	/// Docks `PiP` `pip` back into its tab's tree, focused: with no `dir`,
 	/// exactly where it floated from while those siblings are still
 	/// together, else beside its owner on the side its corner faces; with
 	/// `dir`, beside its owner on that side, taking half its area; as split
@@ -1674,7 +1668,7 @@ impl Structure {
 	}
 
 	/// The leaf a block beside pane `pane` splits: `pane`, or the leaf a
-	/// PiP floats over.
+	/// `PiP` floats over.
 	fn leaf_of(&self, pane: u64) -> u64 {
 		self
 			.tab_of(pane)
@@ -1723,8 +1717,8 @@ impl Structure {
 	}
 
 	/// Focuses pane `pane` in its tab and shows that tab and its session,
-	/// asking every window to follow. Zoom holds while its pane (or a PiP
-	/// over it) has focus; a stashed PiP comes back. False when it is in no
+	/// asking every window to follow. Zoom holds while its pane (or a `PiP`
+	/// over it) has focus; a stashed `PiP` comes back. False when it is in no
 	/// tab.
 	fn focus(&mut self, pane: u64) -> bool {
 		let Some(at) = self.tab_of(pane) else {

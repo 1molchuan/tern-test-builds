@@ -365,7 +365,12 @@ fn web(app: &mut Kraken, url: &str) -> Result<Settle<Kraken>, CommandError> {
 	let url = if url.is_empty() {
 		app.session
 			.repo()
-			.and_then(|r| r.snap.remotes.iter().find_map(|x| super::web::remote_page(&x.url)))
+			.and_then(|r| {
+				r.snap
+					.remotes
+					.iter()
+					.find_map(|x| super::web::remote_page(&x.url))
+			})
 			.ok_or_else(|| CommandError::Failed(String::from("web: no remote has a web page")))?
 	} else {
 		url.to_owned()

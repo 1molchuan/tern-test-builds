@@ -6,8 +6,8 @@
 //!   [.folded] > [div.sf-ck-ph(role=button when done) > svg.sf-ring + span.t +
 //!   span.n] + div.sf-ck-items > div.sf-ck-item.st-<status>[.fresh]
 //!   > [span.sf-ck-g, span.sf-ck-t, div.sf-ck-note]`. A lone untitled phase
-//!   drops its phase row. Completed phases fold to their row; a click on
-//!   the row unfolds it (local state by phase id).
+//!   > drops its phase row. Completed phases fold to their row; a click on
+//!   > the row unfolds it (local state by phase id).
 //! - `hud`: `button.sf-ck-pill > svg.sf-ring + span.t (the active item) +
 //!   span.n` over a glass `div.sf-ck-pop` holding the `full` list; a click
 //!   opens or closes the popover and tells the program (`activate`, item
@@ -193,10 +193,7 @@ fn draw_checklist<A: HasUi>(
 		return;
 	};
 	let p = Props(&props);
-	let mode = match p.str("mode") {
-		Some(m @ ("hud" | "reminder")) => m,
-		_ => "full",
-	};
+	let mode = p.str("mode").unwrap_or("full");
 	for m in ["full", "hud", "reminder"] {
 		ui.toggle_class(root, m, m == mode);
 	}
@@ -501,7 +498,7 @@ fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass)
 				st.toggle(ui, &key);
 			}
 		});
-		let key = id.clone();
+		let key = id;
 		cx.on(row, EventKind::KeyDown, move |st: &mut State, ui, ev| {
 			if matches!(ev.key, Some(Key::Enter | Key::Space)) {
 				ev.prevent();

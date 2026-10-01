@@ -181,7 +181,7 @@ fn printable(text: &str) -> Option<char> {
 	(chars.next().is_none() && !ch.is_control() && !is_private_use(ch)).then_some(ch)
 }
 
-/// Whether `ch` is one of the private-use characters UIKit (like AppKit)
+/// Whether `ch` is one of the private-use characters `UIKit` (like AppKit)
 /// reports for function and navigation keys.
 const fn is_private_use(ch: char) -> bool {
 	matches!(ch, '\u{f700}'..='\u{f8ff}')

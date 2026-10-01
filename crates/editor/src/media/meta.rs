@@ -43,7 +43,11 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(&'static str, String)> {
 			rows.push(("Colour", format!("{}-bit {}", info.depth, info.color.label())));
 			rows.push(("File size", human_size(bytes)));
 			if let Some(dpi) = info.density {
-				let scale = if density > 1.0 { format!(" · {density}×") } else { String::new() };
+				let scale = if density > 1.0 {
+					format!(" · {density}×")
+				} else {
+					String::new()
+				};
 				rows.push(("Density", format!("{} dpi{scale}", dpi.round())));
 			} else if density > 1.0 {
 				rows.push(("Density", format!("{density}× (from the name)")));
@@ -56,11 +60,17 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(&'static str, String)> {
 				};
 				rows.push((
 					"Animation",
-					format!("{} frames · {:.1} s · {plays}", info.frames, f64::from(info.duration_ms) / 1000.0),
+					format!(
+						"{} frames · {:.1} s · {plays}",
+						info.frames,
+						f64::from(info.duration_ms) / 1000.0
+					),
 				));
 			}
 			match &info.icc {
-				Some(name) if !name.is_empty() => rows.push(("Colour profile", format!("{name} (not applied)"))),
+				Some(name) if !name.is_empty() => {
+					rows.push(("Colour profile", format!("{name} (not applied)")));
+				},
 				Some(_) => rows.push(("Colour profile", String::from("Embedded (not applied)"))),
 				None => {},
 			}
@@ -82,11 +92,20 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(&'static str, String)> {
 
 /// A length without a pointless fraction (`512`, `12.5`).
 fn fmt_len(v: f32) -> String {
-	if (v - v.round()).abs() < 0.01 { format!("{}", v.round()) } else { format!("{v:.1}") }
+	if (v - v.round()).abs() < 0.01 {
+		format!("{}", v.round())
+	} else {
+		format!("{v:.1}")
+	}
 }
 
 /// Mounts the popover titled `name` with `rows` into `parent`.
-pub fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId, name: &str, rows: &[(&'static str, String)]) -> NodeId {
+pub fn mount<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	name: &str,
+	rows: &[(&'static str, String)],
+) -> NodeId {
 	let r = ui!(ui, parent =>
 		<div class="ed-info" role="dialog" aria-label="Image info">
 			<div class="ed-info-t">{name.to_owned()}</div>

@@ -39,8 +39,8 @@ use webview2_com::{
 		COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
 		COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, COREWEBVIEW2_WEB_ERROR_STATUS,
 		COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-		CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_2, ICoreWebView2Controller,
-		ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
+		CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_2,
+		ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
 	},
 	NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
 	SourceChangedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
@@ -377,7 +377,9 @@ impl WebViews {
 /// media page for video and audio.
 fn load(web: &ICoreWebView2, id: WebViewId, file: &RefCell<Option<Scope>>, url: &str) {
 	let scope = Scope::of(id, url);
-	let target = scope.as_ref().map_or_else(|| HSTRING::from(url), Scope::start);
+	let target = scope
+		.as_ref()
+		.map_or_else(|| HSTRING::from(url), Scope::start);
 	*file.borrow_mut() = scope;
 	// SAFETY: a live web view on its own thread.
 	let _ = unsafe { web.Navigate(&target) };

@@ -55,7 +55,8 @@ pub struct Overlay {
 }
 
 /// The custom properties of the colours.
-const VARS: [&str; 6] = ["--mde-caret", "--mde-sel", "--mde-sel-blur", "--ed-git-add", "--ed-git-mod", "--ed-git-del"];
+const VARS: [&str; 6] =
+	["--mde-caret", "--mde-sel", "--mde-sel-blur", "--ed-git-add", "--ed-git-mod", "--ed-git-del"];
 
 /// A custom property's text as a colour.
 fn parse(raw: &str) -> Option<Rgba> {
@@ -72,15 +73,28 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 		for (k, name) in VARS.iter().enumerate() {
 			let now = cx.style.var(name);
 			if o.colors[k].0.as_deref() != now {
-				let c = now.and_then(parse).unwrap_or(Rgba::new(0.23, 0.42, 1.0, if k == 0 { 1.0 } else { 0.2 }));
+				let c = now.and_then(parse).unwrap_or(Rgba::new(
+					0.23,
+					0.42,
+					1.0,
+					if k == 0 { 1.0 } else { 0.2 },
+				));
 				o.colors[k] = (now.map(Box::from), c);
 			}
 		}
 		let (x0, y0) = (cx.content.x, cx.content.y);
 		for (r, kind) in &o.marks {
 			let (ink, rect, radii) = match kind {
-				Kind::Added => (o.colors[3].1, gfx::Rect::new(x0 + r.x, y0 + r.y, MARK_W, r.h), gfx::Radii::all(MARK_W * 0.5)),
-				Kind::Modified => (o.colors[4].1, gfx::Rect::new(x0 + r.x, y0 + r.y, MARK_W, r.h), gfx::Radii::all(MARK_W * 0.5)),
+				Kind::Added => (
+					o.colors[3].1,
+					gfx::Rect::new(x0 + r.x, y0 + r.y, MARK_W, r.h),
+					gfx::Radii::all(MARK_W * 0.5),
+				),
+				Kind::Modified => (
+					o.colors[4].1,
+					gfx::Rect::new(x0 + r.x, y0 + r.y, MARK_W, r.h),
+					gfx::Radii::all(MARK_W * 0.5),
+				),
 				Kind::Deleted => (
 					o.colors[5].1,
 					gfx::Rect::new(x0 + r.x, y0 + r.y - WEDGE_H * 0.5, MARK_W + 2.0, WEDGE_H),
@@ -89,9 +103,17 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 			};
 			cx.scene.fill(rect, radii, &gfx::Paint::Solid(ink));
 		}
-		let sel = if o.hollow { o.colors[2].1 } else { o.colors[1].1 };
+		let sel = if o.hollow {
+			o.colors[2].1
+		} else {
+			o.colors[1].1
+		};
 		for r in &o.sel {
-			cx.scene.fill(gfx::Rect::new(x0 + r.x, y0 + r.y, r.w, r.h), gfx::Radii::all(SEL_RADIUS), &gfx::Paint::Solid(sel));
+			cx.scene.fill(
+				gfx::Rect::new(x0 + r.x, y0 + r.y, r.w, r.h),
+				gfx::Radii::all(SEL_RADIUS),
+				&gfx::Paint::Solid(sel),
+			);
 		}
 		if let Some(c) = o.caret
 			&& !o.blink_off
@@ -101,10 +123,20 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 			if o.hollow {
 				// Unfocused: a 1 px outline.
 				let one = 1.0 / cx.scale.max(1.0);
-				cx.scene.fill(gfx::Rect::new(rect.x, rect.y, one, rect.h), gfx::Radii::ZERO, &ink);
-				cx.scene.fill(gfx::Rect::new(rect.x + rect.w - one, rect.y, one, rect.h), gfx::Radii::ZERO, &ink);
-				cx.scene.fill(gfx::Rect::new(rect.x, rect.y, rect.w, one), gfx::Radii::ZERO, &ink);
-				cx.scene.fill(gfx::Rect::new(rect.x, rect.y + rect.h - one, rect.w, one), gfx::Radii::ZERO, &ink);
+				cx.scene
+					.fill(gfx::Rect::new(rect.x, rect.y, one, rect.h), gfx::Radii::ZERO, &ink);
+				cx.scene.fill(
+					gfx::Rect::new(rect.x + rect.w - one, rect.y, one, rect.h),
+					gfx::Radii::ZERO,
+					&ink,
+				);
+				cx.scene
+					.fill(gfx::Rect::new(rect.x, rect.y, rect.w, one), gfx::Radii::ZERO, &ink);
+				cx.scene.fill(
+					gfx::Rect::new(rect.x, rect.y + rect.h - one, rect.w, one),
+					gfx::Radii::ZERO,
+					&ink,
+				);
 			} else {
 				cx.scene.fill(rect, gfx::Radii::all(1.0), &ink);
 			}
@@ -127,14 +159,17 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 		r.y -= col.y;
 	}
 	let caret = if ed.picked.is_empty() && (ed.editable || !ed.sel.is_empty()) {
-		ed.preedit_caret(ui).or_else(|| ed.caret_rect(ui, ed.sel.head))
+		ed.preedit_caret(ui)
+			.or_else(|| ed.caret_rect(ui, ed.sel.head))
 	} else {
 		None
 	};
 	if let Some(c) = caret {
 		ui.set_edit_caret(ed.root, gfx::Rect::new(c.x, c.y, CARET_W, c.h));
 	}
-	let caret = caret.filter(|_| ed.editable && ed.sel.is_empty()).map(|c| gfx::Rect::new(c.x - col.x, c.y - col.y, 0.0, c.h));
+	let caret = caret
+		.filter(|_| ed.editable && ed.sel.is_empty())
+		.map(|c| gfx::Rect::new(c.x - col.x, c.y - col.y, 0.0, c.h));
 	let mut o = ed.overlay.borrow_mut();
 	o.sel = sel;
 	o.caret = caret;
@@ -147,7 +182,11 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 /// whose lines a hunk touches gets a bar (added, or modified when any of
 /// its lines changed or lost lines), and one with lines deleted just above
 /// it (in the gap before it, or at its first line) a wedge.
-pub fn update_marks<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, text: &stencil_textbuf::Rope) {
+pub fn update_marks<A: 'static>(
+	ed: &mut MarkdownEditor,
+	ui: &mut Ui<A>,
+	text: &stencil_textbuf::Rope,
+) {
 	let mut marks = std::mem::take(&mut ed.overlay.borrow_mut().marks);
 	let had = !marks.is_empty();
 	marks.clear();
@@ -242,14 +281,20 @@ pub fn show_preedit<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	ui.append_text(span, &text);
 	let after = {
 		let kids = ui.children(parent);
-		kids.iter().position(|&n| n == node).and_then(|k| kids.get(k + 1).copied())
+		kids
+			.iter()
+			.position(|&n| n == node)
+			.and_then(|k| kids.get(k + 1).copied())
 	};
 	ui.insert_before(parent, span, after);
 	if !tail.is_empty() {
 		let rest = ui.create_text(tail);
 		let after = {
 			let kids = ui.children(parent);
-			kids.iter().position(|&n| n == span).and_then(|k| kids.get(k + 1).copied())
+			kids
+				.iter()
+				.position(|&n| n == span)
+				.and_then(|k| kids.get(k + 1).copied())
 		};
 		ui.insert_before(parent, rest, after);
 	}

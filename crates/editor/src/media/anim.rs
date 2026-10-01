@@ -17,7 +17,9 @@
 use std::{collections::VecDeque, sync::Arc};
 
 use stencil_color::PremulRgba8;
-use stencil_image::{Bitmap, Format, Frame, Frames, PremulBitmap, Tile, decode_frames, halve, halve_premul, tile};
+use stencil_image::{
+	Bitmap, Format, Frame, Frames, PremulBitmap, Tile, decode_frames, halve, halve_premul, tile,
+};
 use stencil_ui::{
 	Ui,
 	gfx::{ImageData, ImageFormat},
@@ -50,7 +52,11 @@ pub struct Prepared {
 
 /// `bitmap` premultiplied at mip `level`, in tiles.
 fn prepare(bitmap: &Bitmap, level: usize) -> Prepared {
-	let mut out: PremulBitmap = if level == 0 { bitmap.clone().premultiply() } else { halve_premul(bitmap) };
+	let mut out: PremulBitmap = if level == 0 {
+		bitmap.clone().premultiply()
+	} else {
+		halve_premul(bitmap)
+	};
 	for _ in 1..level {
 		out = halve(&out);
 	}
@@ -204,47 +210,54 @@ struct Shown {
 /// An animation's playback (see the module docs).
 pub struct Player {
 	/// The file.
-	bytes:   Arc<[u8]>,
+	bytes:       Arc<[u8]>,
 	/// Its format.
-	format:  Format,
+	format:      Format,
 	/// Frames in a loop (from the headers).
 	pub count:   u32,
 	/// How many times it plays (0: forever).
-	plays:   u32,
+	plays:       u32,
 	/// The image size.
-	size:    [u32; 2],
+	size:        [u32; 2],
 	/// Decoded frames by sequence number.
-	ring:    VecDeque<Slot>,
+	ring:        VecDeque<Slot>,
 	/// The frame to show (its sequence number).
-	cur:     u64,
+	cur:         u64,
 	/// What is shown.
-	shown:   Option<Shown>,
+	shown:       Option<Shown>,
 	/// The decode-ahead task.
-	task:    Option<Handle<Ahead>>,
+	task:        Option<Handle<Ahead>>,
 	/// The decoder between tasks: `Some(None)` means restart the loop.
-	idle:    Option<(Option<Frames<Arc<[u8]>>>, u32)>,
+	idle:        Option<(Option<Frames<Arc<[u8]>>>, u32)>,
 	/// The next sequence number the decoder produces.
-	next:    u64,
+	next:        u64,
 	/// A re-preparation in flight: the frame's sequence number and the task.
-	prep:    Option<(u64, Handle<(u64, Prepared)>)>,
+	prep:        Option<(u64, Handle<(u64, Prepared)>)>,
 	/// Playing (else paused).
 	pub playing: bool,
 	/// Loops forever regardless of the file's play count.
 	pub repeat:  bool,
 	/// When the shown frame's delay ends (ms), while playing.
-	due:     Option<f64>,
+	due:         Option<f64>,
 	/// Loops completed.
-	loops:   u32,
+	loops:       u32,
 	/// Why it stopped (a decode error).
 	pub error:   Option<String>,
 	/// The next decode starts over and skips to this index (a step back).
-	skip:    Option<u32>,
+	skip:        Option<u32>,
 }
 
 impl Player {
 	/// A player of `bytes` (`count` frames, playing `plays` times); starts
 	/// paused on the first frame when `paused` (reduced motion).
-	pub fn new(bytes: Arc<[u8]>, format: Format, size: [u32; 2], count: u32, plays: u32, paused: bool) -> Self {
+	pub fn new(
+		bytes: Arc<[u8]>,
+		format: Format,
+		size: [u32; 2],
+		count: u32,
+		plays: u32,
+		paused: bool,
+	) -> Self {
 		Self {
 			bytes,
 			format,
@@ -284,7 +297,11 @@ impl Player {
 
 	/// The shown frame's exact pixels.
 	pub fn bitmap(&self) -> Option<&Arc<Bitmap>> {
-		self.shown.as_ref().and_then(|s| self.slot(s.seq)).map(|s| &s.frame)
+		self
+			.shown
+			.as_ref()
+			.and_then(|s| self.slot(s.seq))
+			.map(|s| &s.frame)
 	}
 
 	/// Whether a frame is on screen.
@@ -321,7 +338,11 @@ impl Player {
 		// Past the ring: decode again from the first frame up to the one
 		// before (the last one, before the first).
 		let index = self.index();
-		let target = if index == 0 { self.count - 1 } else { index - 1 };
+		let target = if index == 0 {
+			self.count - 1
+		} else {
+			index - 1
+		};
 		// The shown textures stay until the wanted frame arrives; the ring
 		// restarts numbering there.
 		self.ring.clear();
@@ -340,7 +361,14 @@ impl Player {
 	/// Brings playback and textures up to `now`: advances frames that are
 	/// due, keeps the ring filled, uploads the shown frame at `level`.
 	/// Writes the textures into `draws` when they changed (returns true).
-	pub fn update<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64, level: usize, wake: &Waker, draws: &mut Vec<Draw>) -> bool {
+	pub fn update<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		now: f64,
+		level: usize,
+		wake: &Waker,
+		draws: &mut Vec<Draw>,
+	) -> bool {
 		self.drain();
 		if self.playing
 			&& let Some(due) = self.due
@@ -360,14 +388,22 @@ impl Player {
 					}
 					self.cur += 1;
 					let delay = f64::from(self.slot(self.cur).map_or(100, |s| s.delay));
-					self.due = Some(if now - due > LATE_MS { now + delay } else { due + delay });
+					self.due = Some(if now - due > LATE_MS {
+						now + delay
+					} else {
+						due + delay
+					});
 				},
 				// Not decoded yet: holds the frame (the next tick shows it).
 				None => {},
 			}
 		}
 		// Old frames leave the ring.
-		while self.ring.front().is_some_and(|s| s.seq + (BEHIND as u64) < self.cur) {
+		while self
+			.ring
+			.front()
+			.is_some_and(|s| s.seq + (BEHIND as u64) < self.cur)
+		{
 			self.ring.pop_front();
 		}
 		let changed = self.show(ui, level, wake, draws);
@@ -428,7 +464,13 @@ impl Player {
 
 	/// Shows frame `cur` if it is decoded and not shown yet (or shown at
 	/// another level).
-	fn show<A: 'static>(&mut self, ui: &mut Ui<A>, level: usize, wake: &Waker, draws: &mut Vec<Draw>) -> bool {
+	fn show<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		level: usize,
+		wake: &Waker,
+		draws: &mut Vec<Draw>,
+	) -> bool {
 		let cur = self.cur;
 		let Some(slot) = self.ring.iter_mut().find(|s| s.seq == cur) else {
 			return false;
@@ -453,7 +495,12 @@ impl Player {
 		let fy = self.size[1] as f32 / prepared.size[1] as f32;
 		let mut keys = Vec::with_capacity(prepared.tiles.len());
 		for t in prepared.tiles {
-			let rect = [t.x as f32 * fx, t.y as f32 * fy, t.bitmap.width as f32 * fx, t.bitmap.height as f32 * fy];
+			let rect = [
+				t.x as f32 * fx,
+				t.y as f32 * fy,
+				t.bitmap.width as f32 * fx,
+				t.bitmap.height as f32 * fy,
+			];
 			let key = ui.add_image(ImageData {
 				width:  t.bitmap.width,
 				height: t.bitmap.height,

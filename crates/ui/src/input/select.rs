@@ -564,7 +564,7 @@ fn walk(doc: &Document, from: NodeId, to: NodeId, mut visit: impl FnMut(NodeId))
 /// The document selection's endpoints with their ancestor chains
 /// precomputed, so paint can ask the selected range of each text span, and
 /// skip whole subtrees outside it, without rebuilding chains per span.
-pub(crate) struct Bounds {
+pub struct Bounds {
 	/// Selection start in tree order.
 	start:       TextPos,
 	/// Selection end in tree order.

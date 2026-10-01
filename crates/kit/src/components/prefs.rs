@@ -219,7 +219,7 @@ impl<A: PrefsApp> Prefs<A> {
 
 	/// Switches the open page without side effects (an app correcting a page
 	/// that can't show, before [`sync`]); no-op while closed.
-	pub fn redirect(&mut self, page: A::Page) {
+	pub const fn redirect(&mut self, page: A::Page) {
 		if self.page.is_some() {
 			self.page = Some(page);
 		}

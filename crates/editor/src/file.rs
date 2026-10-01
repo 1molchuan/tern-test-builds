@@ -158,151 +158,151 @@ pub struct Position {
 
 /// Everything the app knows about a block's file that the view shows
 /// ([`FileView::status`]).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
 	/// The file's path (the location field shows its directory dim and its
 	/// name strong).
-	pub path:      String,
+	pub path:        String,
 	/// The file's directory as the app writes paths (`~/src/`), for the
 	/// location field.
-	pub dir:       String,
+	pub dir:         String,
 	/// The load.
-	pub load:      Load,
+	pub load:        Load,
 	/// The disk bar.
-	pub bar:       Bar,
+	pub bar:         Bar,
 	/// The path did not exist: the first save creates it.
-	pub new_file:  bool,
+	pub new_file:    bool,
 	/// Why the file can't be edited (`None`: it can).
-	pub read_only: Option<String>,
+	pub read_only:   Option<String>,
 	/// Unsaved text restored after a quit.
-	pub restored:  bool,
+	pub restored:    bool,
 	/// Reloaded from disk just now (the quiet chip; the app clears it).
-	pub updated:   bool,
+	pub updated:     bool,
 	/// The text was decoded with this fallback encoding's name.
-	pub fallback:  Option<String>,
+	pub fallback:    Option<String>,
 	/// Why some features are off for a large file.
-	pub large:     Option<String>,
+	pub large:       Option<String>,
 	/// There are files to go back to.
-	pub back:      bool,
+	pub back:        bool,
 	/// There are files to go forward to.
-	pub forward:   bool,
+	pub forward:     bool,
 	/// The file's size (bytes; metadata cards).
-	pub size:      Option<u64>,
+	pub size:        Option<u64>,
 	/// When it was last modified (the app's own wording; metadata cards).
-	pub modified:  Option<String>,
+	pub modified:    Option<String>,
 	/// It is the tab's preview block (italic name).
-	pub preview:   bool,
+	pub preview:     bool,
 	/// The buffer differs from the file on disk (the location's dot).
-	pub dirty:     bool,
+	pub dirty:       bool,
 	/// A save has run longer than a moment (the dirty dot turns into a
 	/// ring).
-	pub saving:    bool,
+	pub saving:      bool,
 	/// The last save failed.
 	pub save_failed: Option<SaveFailed>,
 	/// A note: `path` is its title, it has no directory, and its `⋯` menu
 	/// offers Save As… and Copy as Markdown.
-	pub note:      bool,
+	pub note:        bool,
 }
 
 /// A file block's view (see the module docs).
 pub struct FileView {
 	/// Block id (the host's key).
-	id:       u64,
+	id:             u64,
 	/// `.ed`.
-	root:     NodeId,
+	root:           NodeId,
 	/// `.ed-bar`.
-	bar:      NodeId,
+	bar:            NodeId,
 	/// Back button.
-	back:     NodeId,
+	back:           NodeId,
 	/// Forward button.
-	forward:  NodeId,
+	forward:        NodeId,
 	/// `.ed-loc`: the location as text.
-	loc:      NodeId,
+	loc:            NodeId,
 	/// `.ed-loc-dir`: the directory, shortened to its room between folders
 	/// ([`fit::shorten`]).
-	loc_dir:  NodeId,
+	loc_dir:        NodeId,
 	/// `.ed-loc-name`.
-	loc_name: NodeId,
+	loc_name:       NodeId,
 	/// `.ed-dirty`: the unsaved dot (a ring while saving).
-	loc_dot:  NodeId,
+	loc_dot:        NodeId,
 	/// `input.ed-loc-in`: the location being edited.
-	loc_in:   NodeId,
+	loc_in:         NodeId,
 	/// `.ed-chips`.
-	chips:    NodeId,
+	chips:          NodeId,
 	/// `.ed-chip.git`: the git baseline and change count.
-	git_chip: NodeId,
+	git_chip:       NodeId,
 	/// The git bases, for the text views (and views mounted later).
-	git:      Option<crate::code::git::Bases>,
+	git:            Option<crate::code::git::Bases>,
 	/// What the git chip shows: baseline and change count.
-	git_shown: Option<(crate::code::git::Baseline, usize)>,
+	git_shown:      Option<(crate::code::git::Baseline, usize)>,
 	/// `.ed-tools`: the shown view's own controls (image zoom).
-	tools:    NodeId,
+	tools:          NodeId,
 	/// `.ed-modes`: the mode control's slot.
-	modes:    NodeId,
+	modes:          NodeId,
 	/// The mode control, when the kind has several shown modes.
-	seg:      Option<SegmentedHandle>,
+	seg:            Option<SegmentedHandle>,
 	/// `.ed-mode-t`: the mode control folded into one toggle button (a
 	/// narrow block).
-	mode_t:   NodeId,
+	mode_t:         NodeId,
 	/// `.ed-facts`: the host's facts (`Ln 12, Col 4`, `1920 × 1080`).
-	facts:    NodeId,
+	facts:          NodeId,
 	/// How the toolbar fits its room.
-	fitting:  Fitting,
+	fitting:        Fitting,
 	/// The toolbar spec last applied.
-	chrome:   Option<Chrome>,
+	chrome:         Option<Chrome>,
 	/// `.ed-bars`.
-	bars:     NodeId,
+	bars:           NodeId,
 	/// `.ed-body`.
-	body:     NodeId,
+	body:           NodeId,
 	/// `.ed-card`: loading skeleton, failure and metadata cards.
-	card:     NodeId,
+	card:           NodeId,
 	/// `.ed-prog`.
-	prog:     NodeId,
+	prog:           NodeId,
 	/// What the file is.
-	kind:     Kind,
+	kind:           Kind,
 	/// How it is shown.
-	mode:     Mode,
+	mode:           Mode,
 	/// The status last shown.
-	shown:    Option<Status>,
+	shown:          Option<Status>,
 	/// When the load started (for the skeleton's delay); `None` once
 	/// shown or done.
-	opening:  Option<f64>,
+	opening:        Option<f64>,
 	/// When the "Updated from disk" chip appeared, and the chip.
-	updated:  Option<(f64, NodeId)>,
+	updated:        Option<(f64, NodeId)>,
 	/// Markdown opens rendered (the mode control lists that first).
-	rendered: bool,
+	rendered:       bool,
 	/// The image view (images; SVG in Image mode, and its live preview
 	/// beside the source in Source mode), mounted on first need.
-	image:    Option<ImageView>,
+	image:          Option<ImageView>,
 	/// The platform reader/player of PDFs, video and audio (External
 	/// mode), mounted on first need.
-	external: Option<ExternalView>,
+	external:       Option<ExternalView>,
 	/// The code view (text, Markdown and SVG source), mounted on first
 	/// need.
-	code:     Option<CodeView>,
+	code:           Option<CodeView>,
 	/// The rendered Markdown editor.
-	markdown: Option<crate::markdown::MarkdownEditor>,
+	markdown:       Option<crate::markdown::MarkdownEditor>,
 	/// The hex view (binaries, "View as hex"), mounted on first need.
-	hex:      Option<HexView>,
+	hex:            Option<HexView>,
 	/// Compare with the disk version, while open.
-	compare:  Option<CompareView>,
+	compare:        Option<CompareView>,
 	/// The window's waker, for the views' background work.
-	waker:    Waker,
+	waker:          Waker,
 	/// The host's text settings (applied to text views as they mount).
-	prefs:    Option<Prefs>,
+	prefs:          Option<Prefs>,
 	/// The bytes the image view shows.
-	image_bytes: Option<Arc<[u8]>>,
+	image_bytes:    Option<Arc<[u8]>>,
 	/// The bytes the hex view shows.
-	hex_bytes: Option<Arc<[u8]>>,
+	hex_bytes:      Option<Arc<[u8]>>,
 	/// The source the hex view pages.
-	hex_source: Option<Arc<dyn crate::hex::ByteSource>>,
+	hex_source:     Option<Arc<dyn crate::hex::ByteSource>>,
 	/// The document version the hex view shows (text viewed as hex).
-	hex_seen: Option<u64>,
+	hex_seen:       Option<u64>,
 	/// The document version the SVG drawing shows, and since when a newer
 	/// one waits (Source mode redraws once edits rest).
-	svg_seen: Option<u64>,
+	svg_seen:       Option<u64>,
 	/// When the SVG source last changed without a redraw.
-	svg_since: Option<f64>,
+	svg_since:      Option<f64>,
 	/// A mode switch's anchor and selection for the view shown next:
 	/// source offset, its y below the viewport's top, the selection.
 	pending_anchor: Option<(usize, f32, Option<stencil_textbuf::Selection>)>,
@@ -387,7 +387,7 @@ impl FileView {
 			mode_t: r.mode_t,
 			facts: r.facts,
 			fitting: Fitting {
-				parts: fit::Parts {
+				parts:  fit::Parts {
 					bar:    r.bar,
 					back:   r.back,
 					loc:    r.loc,
@@ -398,10 +398,10 @@ impl FileView {
 					more:   r.more,
 				},
 				widths: None,
-				seen: None,
-				step: fit::Step::Whole,
-				facts: 0,
-				dir: String::new(),
+				seen:   None,
+				step:   fit::Step::Whole,
+				facts:  0,
+				dir:    String::new(),
 			},
 			chrome: None,
 			bars: r.bars,
@@ -457,7 +457,9 @@ impl FileView {
 			// Its controls join the bar.
 			self.fitting.widths = None;
 		}
-		self.image.get_or_insert_with(|| ImageView::mount(ui, body, tools, id))
+		self
+			.image
+			.get_or_insert_with(|| ImageView::mount(ui, body, tools, id))
 	}
 
 	/// The external view, when mounted.
@@ -475,18 +477,28 @@ impl FileView {
 	/// itself on this machine, or the host's copy of a remote one; `None`:
 	/// none to hand over, and the External card says `reason`). Cheap when
 	/// nothing changed.
-	pub fn show_external<A: EditorHost>(&mut self, ui: &mut Ui<A>, local: Option<&Path>, reason: &str) {
+	pub fn show_external<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		local: Option<&Path>,
+		reason: &str,
+	) {
 		self.sync_views(ui);
 		if self.mode != Mode::External {
 			return;
 		}
 		let name = self.shown.as_ref().map_or_else(String::new, |s| {
-			Path::new(&s.path).file_name().map_or_else(|| s.path.clone(), |n| n.to_string_lossy().into_owned())
+			Path::new(&s.path)
+				.file_name()
+				.map_or_else(|| s.path.clone(), |n| n.to_string_lossy().into_owned())
 		});
 		let fresh = self.external.is_none();
 		let external = self.ensure_external(ui);
 		let url = local.and_then(crate::media::file_url);
-		let same = !fresh && url.as_deref().is_some_and(|u| ui.web_slot(external.page()).is_some_and(|s| s.url == u))
+		let same = !fresh
+			&& url
+				.as_deref()
+				.is_some_and(|u| ui.web_slot(external.page()).is_some_and(|s| s.url == u))
 			|| url.is_none() && external.unavailable() == Some(reason);
 		if !same {
 			external.show(ui, local, &name, reason);
@@ -520,7 +532,9 @@ impl FileView {
 	/// Mounts the external view into the body unless it is there.
 	pub fn ensure_external<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ExternalView {
 		let (body, id) = (self.body, self.id);
-		self.external.get_or_insert_with(|| ExternalView::mount(ui, body, id))
+		self
+			.external
+			.get_or_insert_with(|| ExternalView::mount(ui, body, id))
 	}
 
 	/// Code view `slot`: 0 is the block's own (when mounted); inline code
@@ -540,7 +554,9 @@ impl FileView {
 	/// Mounts the block's code view into the body unless it is there.
 	pub fn ensure_code<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut CodeView {
 		let (body, id) = (self.body, self.id);
-		self.code.get_or_insert_with(|| CodeView::mount(ui, body, id, 0, CodeLayout::Block))
+		self
+			.code
+			.get_or_insert_with(|| CodeView::mount(ui, body, id, 0, CodeLayout::Block))
 	}
 
 	/// Sets the stored versions of the file its host read from the
@@ -548,7 +564,12 @@ impl FileView {
 	/// changes): the code view shows the changes inline and rendered
 	/// Markdown marks changed blocks in its margin, against the baseline
 	/// [`crate::code::git::pick_first`] picks, named by the toolbar's chip.
-	pub fn set_git_bases<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>, bases: Option<crate::code::git::Bases>) {
+	pub fn set_git_bases<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: Option<&Document>,
+		bases: Option<crate::code::git::Bases>,
+	) {
 		self.git = bases;
 		let Some(doc) = doc else {
 			return;
@@ -563,10 +584,21 @@ impl FileView {
 
 	/// Moves to the next git change (`back`: the previous one), wrapping;
 	/// false without changes.
-	pub fn step_change<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, back: bool) -> bool {
+	pub fn step_change<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		back: bool,
+	) -> bool {
 		match self.mode {
-			Mode::Text | Mode::Source => self.code.as_mut().is_some_and(|c| c.step_change(ui, doc, back)),
-			Mode::Rendered => self.markdown.as_mut().is_some_and(|md| md.step_change(ui, doc, back)),
+			Mode::Text | Mode::Source => self
+				.code
+				.as_mut()
+				.is_some_and(|c| c.step_change(ui, doc, back)),
+			Mode::Rendered => self
+				.markdown
+				.as_mut()
+				.is_some_and(|md| md.step_change(ui, doc, back)),
 			_ => false,
 		}
 	}
@@ -576,7 +608,10 @@ impl FileView {
 	pub fn git_settled(&self, doc: &Document) -> bool {
 		match self.mode {
 			Mode::Text | Mode::Source => self.code.as_ref().is_none_or(|c| c.changes().settled(doc)),
-			Mode::Rendered => self.markdown.as_ref().is_none_or(|m| m.changes().settled(doc)),
+			Mode::Rendered => self
+				.markdown
+				.as_ref()
+				.is_none_or(|m| m.changes().settled(doc)),
 			_ => true,
 		}
 	}
@@ -585,8 +620,10 @@ impl FileView {
 	/// image decoded and on screen (or failed), the SVG drawing redrawn
 	/// after edits, the hex view's pages read and its find counted.
 	pub fn media_settled(&self) -> bool {
-		let image = self.mode == Mode::Image || (self.kind == Kind::Vector && self.mode == Mode::Source);
-		let image = !image || (self.svg_since.is_none() && self.image.as_ref().is_none_or(ImageView::settled));
+		let image =
+			self.mode == Mode::Image || (self.kind == Kind::Vector && self.mode == Mode::Source);
+		let image =
+			!image || (self.svg_since.is_none() && self.image.as_ref().is_none_or(ImageView::settled));
 		let hex = self.mode != Mode::Hex || self.hex.as_ref().is_none_or(HexView::settled);
 		image && hex
 	}
@@ -602,10 +639,15 @@ impl FileView {
 	fn sync_git_chip<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		let changes = match self.mode {
 			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::changes),
-			Mode::Rendered => self.markdown.as_ref().map(crate::markdown::MarkdownEditor::changes),
+			Mode::Rendered => self
+				.markdown
+				.as_ref()
+				.map(crate::markdown::MarkdownEditor::changes),
 			_ => None,
 		};
-		let now = changes.and_then(|c| Some((c.baseline()?, c.hunks().len()))).filter(|(_, n)| *n > 0);
+		let now = changes
+			.and_then(|c| Some((c.baseline()?, c.hunks().len())))
+			.filter(|(_, n)| *n > 0);
 		if now == self.git_shown {
 			return;
 		}
@@ -621,7 +663,11 @@ impl FileView {
 			crate::code::git::Baseline::Head => ("staged", "HEAD"),
 		};
 		let plural = if n == 1 { "change" } else { "changes" };
-		ui.set_attr(self.git_chip, "title", format!("{n} {what} {plural} against {against} · next change  ⌥F5"));
+		ui.set_attr(
+			self.git_chip,
+			"title",
+			format!("{n} {what} {plural} against {against} · next change  ⌥F5"),
+		);
 		ui!(ui, self.git_chip => <span class="ed-chip-n">{n.to_string()}</span>);
 		ui!(ui, self.git_chip => <span>{baseline.label()}</span>);
 	}
@@ -741,7 +787,9 @@ impl FileView {
 	/// file variant for images: `1920 × 1080` · `PNG · 8-bit RGBA` ·
 	/// `2.4 MB` · `150%` · `812, 330  #3B6CFFFF`); `None` in other modes.
 	pub fn image_facts(&self) -> Option<crate::ImageFacts> {
-		(self.mode == Mode::Image).then(|| self.image.as_ref().map(ImageView::facts)).flatten()
+		(self.mode == Mode::Image)
+			.then(|| self.image.as_ref().map(ImageView::facts))
+			.flatten()
 	}
 
 	/// The image's size at 100% in CSS px (images and SVG drawings), so a
@@ -756,7 +804,12 @@ impl FileView {
 
 	/// Applies the host's text settings to the text views (now, and to
 	/// views mounted later).
-	pub fn set_prefs<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>, prefs: Prefs) {
+	pub fn set_prefs<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: Option<&Document>,
+		prefs: Prefs,
+	) {
 		if self.prefs == Some(prefs) {
 			return;
 		}
@@ -782,7 +835,9 @@ impl FileView {
 			Mode::Rendered => {
 				let (body, id, waker) = (self.body, self.id, self.waker.clone());
 				let fresh = self.markdown.is_none();
-				let md = self.markdown.get_or_insert_with(|| crate::markdown::MarkdownEditor::mount(ui, body, id, waker));
+				let md = self
+					.markdown
+					.get_or_insert_with(|| crate::markdown::MarkdownEditor::mount(ui, body, id, waker));
 				if fresh && self.git.is_some() {
 					md.set_git_bases(ui, doc, self.git.clone());
 				}
@@ -868,9 +923,15 @@ impl FileView {
 		match self.mode {
 			Mode::Image if !same(&self.image_bytes) => {
 				self.image_bytes = Some(Arc::clone(bytes));
-				let name = self.shown.as_ref().map(|s| s.path.clone()).unwrap_or_default();
+				let name = self
+					.shown
+					.as_ref()
+					.map(|s| s.path.clone())
+					.unwrap_or_default();
 				let waker = self.waker.clone();
-				self.ensure_image(ui).load(ui, Arc::clone(bytes), &name, &waker);
+				self
+					.ensure_image(ui)
+					.load(ui, Arc::clone(bytes), &name, &waker);
 			},
 			Mode::Hex if !same(&self.hex_bytes) => {
 				self.hex_bytes = Some(Arc::clone(bytes));
@@ -890,10 +951,19 @@ impl FileView {
 	/// Shows a file paged from `source` in the hex view (a binary or a text
 	/// past the text limit on this machine); cheap when it is the source
 	/// already shown.
-	pub fn show_pages<A: EditorHost>(&mut self, ui: &mut Ui<A>, source: &Arc<dyn crate::hex::ByteSource>) {
+	pub fn show_pages<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		source: &Arc<dyn crate::hex::ByteSource>,
+	) {
 		self.apply_chrome(ui);
 		self.sync_views(ui);
-		if self.mode != Mode::Hex || self.hex_source.as_ref().is_some_and(|s| Arc::ptr_eq(s, source)) {
+		if self.mode != Mode::Hex
+			|| self
+				.hex_source
+				.as_ref()
+				.is_some_and(|s| Arc::ptr_eq(s, source))
+		{
 			return;
 		}
 		self.hex_source = Some(Arc::clone(source));
@@ -934,7 +1004,11 @@ impl FileView {
 			ui.toggle_class(hex.root(), "ed-off", self.mode != Mode::Hex);
 		}
 		if let Some(external) = &self.external {
-			ui.toggle_class(external.root(), "ed-off", self.mode != Mode::External || external.unavailable().is_some());
+			ui.toggle_class(
+				external.root(),
+				"ed-off",
+				self.mode != Mode::External || external.unavailable().is_some(),
+			);
 		}
 		ui.toggle_class(self.root, "split", svg_split);
 	}
@@ -953,7 +1027,10 @@ impl FileView {
 			let line = (line as usize).min(doc.text.len_lines().saturating_sub(1));
 			let text = doc.text.line(line);
 			let text = text.trim_end_matches(['\n', '\r']);
-			let at = text.char_indices().nth(col as usize).map_or(text.len(), |(i, _)| i);
+			let at = text
+				.char_indices()
+				.nth(col as usize)
+				.map_or(text.len(), |(i, _)| i);
 			md.goto(ui, doc, doc.text.line_to_byte(line) + at);
 			return;
 		}
@@ -982,7 +1059,12 @@ impl FileView {
 	/// (and the view can show it), else at the next [`FileView::show`]; a
 	/// code view that has not laid out yet places it at its first tick
 	/// after layout. Offsets past the text are clamped.
-	pub fn restore<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>, position: Position) {
+	pub fn restore<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: Option<&Document>,
+		position: Position,
+	) {
 		if !matches!(self.mode, Mode::Rendered | Mode::Text | Mode::Source) {
 			return;
 		}
@@ -1008,7 +1090,9 @@ impl FileView {
 				&& stencil_markdown::parse(&line, &stencil_markdown::Options::default())
 					.blocks
 					.first()
-					.is_some_and(|b| matches!(b, stencil_markdown::Block::Heading { id, .. } if id == slug))
+					.is_some_and(
+						|b| matches!(b, stencil_markdown::Block::Heading { id, .. } if id == slug),
+					)
 		});
 		if let (Some(line), Some(code)) = (line, self.code.as_mut()) {
 			code.goto(ui, doc, line + 1, None);
@@ -1054,8 +1138,11 @@ impl FileView {
 	/// Whether keyboard focus is anywhere in this block: its views, bars
 	/// and fields, or its toolbar (which may live in the host's header).
 	pub fn contains_focus<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		ui.focused()
-			.is_some_and(|f| [self.root, self.bar].into_iter().any(|root| f == root || ui.ancestors(f).any(|a| a == root)))
+		ui.focused().is_some_and(|f| {
+			[self.root, self.bar]
+				.into_iter()
+				.any(|root| f == root || ui.ancestors(f).any(|a| a == root))
+		})
 	}
 
 	/// Whether keyboard focus is where typing goes in this block: the shown
@@ -1078,7 +1165,10 @@ impl FileView {
 			return true;
 		}
 		let shown = match self.mode {
-			Mode::Rendered => self.markdown.as_ref().map(crate::markdown::MarkdownEditor::root),
+			Mode::Rendered => self
+				.markdown
+				.as_ref()
+				.map(crate::markdown::MarkdownEditor::root),
 			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::root),
 			Mode::Image => self.image.as_ref().map(ImageView::root),
 			Mode::Hex => self.hex.as_ref().map(HexView::root),
@@ -1116,7 +1206,12 @@ impl FileView {
 
 	/// An asset the document referenced arrived (`Err`: why it could not
 	/// be read): rendered Markdown shows it in place.
-	pub fn asset<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &str, bytes: Result<Arc<[u8]>, String>) {
+	pub fn asset<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		path: &str,
+		bytes: Result<Arc<[u8]>, String>,
+	) {
 		if let Some(md) = self.markdown.as_mut() {
 			md.asset(ui, path, bytes);
 		}
@@ -1213,7 +1308,11 @@ impl FileView {
 	/// Gives the location field keyboard focus with its text selected (the
 	/// app's ⌘L).
 	pub fn focus_location<A: 'static>(&self, ui: &mut Ui<A>) {
-		let path = self.shown.as_ref().map(|s| s.path.clone()).unwrap_or_default();
+		let path = self
+			.shown
+			.as_ref()
+			.map(|s| s.path.clone())
+			.unwrap_or_default();
 		ui.add_class(self.bar, "loc-edit");
 		ui.set_input_value(self.loc_in, &path);
 		ui.focus(self.loc_in);
@@ -1283,13 +1382,32 @@ impl FileView {
 			if on {
 				ui.remove_attr(self.loc_dot, "aria-hidden");
 				ui.set_attr(self.loc_dot, "role", "img");
-				ui.set_attr(self.loc_dot, "aria-label", if status.saving { "Saving" } else { "Edited" });
-				ui.set_attr(self.loc_dot, "title", if status.saving { "Saving…" } else { "Unsaved changes  ⌘S" });
+				ui.set_attr(
+					self.loc_dot,
+					"aria-label",
+					if status.saving { "Saving" } else { "Edited" },
+				);
+				ui.set_attr(
+					self.loc_dot,
+					"title",
+					if status.saving {
+						"Saving…"
+					} else {
+						"Unsaved changes  ⌘S"
+					},
+				);
 			} else {
 				ui.set_attr(self.loc_dot, "aria-hidden", "true");
 			}
 		}
-		let chips = |s: &Status| (s.new_file, s.restored, s.updated, (s.read_only.is_some(), s.fallback.clone(), s.large.is_some()));
+		let chips = |s: &Status| {
+			(
+				s.new_file,
+				s.restored,
+				s.updated,
+				(s.read_only.is_some(), s.fallback.clone(), s.large.is_some()),
+			)
+		};
 		if first
 			|| old.path != status.path
 			|| old.dir != status.dir
@@ -1305,7 +1423,11 @@ impl FileView {
 		ui.toggle_class(self.forward, "on", status.forward);
 		ui.set_attr(self.back, "disabled", !status.back);
 		ui.set_attr(self.forward, "disabled", !status.forward);
-		if first || old.load != status.load || old.size != status.size || old.modified != status.modified {
+		if first
+			|| old.load != status.load
+			|| old.size != status.size
+			|| old.modified != status.modified
+		{
 			self.sync_load(ui, status, now);
 		}
 		if first || old.bar != status.bar || old.save_failed != status.save_failed {
@@ -1342,7 +1464,11 @@ impl FileView {
 			if let Some(code) = self.code.as_mut().filter(|_| text) {
 				more |= code.tick(ui, doc, now, window);
 			}
-			if let Some(md) = self.markdown.as_mut().filter(|_| self.mode == Mode::Rendered) {
+			if let Some(md) = self
+				.markdown
+				.as_mut()
+				.filter(|_| self.mode == Mode::Rendered)
+			{
 				more |= md.tick(ui, doc, now);
 			}
 			self.sync_git_chip(ui);
@@ -1354,7 +1480,11 @@ impl FileView {
 				}
 			}
 		}
-		if let Some(image) = self.image.as_mut().filter(|i| !ui.has_class(i.root(), "ed-off")) {
+		if let Some(image) = self
+			.image
+			.as_mut()
+			.filter(|i| !ui.has_class(i.root(), "ed-off"))
+		{
 			more |= image.tick(ui, now);
 		}
 		if let Some(hex) = self.hex.as_mut().filter(|_| self.mode == Mode::Hex) {
@@ -1415,13 +1545,13 @@ impl FileView {
 			return;
 		}
 		let id = self.id;
-		let mut seg = Segmented::<A>::default()
-			.value(spec.mode.name())
-			.on_change(move |app: &mut A, value: &str| {
+		let mut seg = Segmented::<A>::default().value(spec.mode.name()).on_change(
+			move |app: &mut A, value: &str| {
 				if let Some(mode) = Mode::parse(value) {
 					app.mode(id, mode);
 				}
-			});
+			},
+		);
 		for &mode in spec.modes {
 			seg = seg.option(mode.name(), mode_label(mode));
 		}
@@ -1505,8 +1635,9 @@ impl FileView {
 					let _ = b;
 				}
 			},
-			Load::Ready if matches!(self.kind, Kind::External | Kind::Unsupported)
-				&& self.mode == Mode::Card =>
+			Load::Ready
+				if matches!(self.kind, Kind::External | Kind::Unsupported)
+					&& self.mode == Mode::Card =>
 			{
 				self.opening = None;
 				self.metadata_card(ui, status, None);
@@ -1537,9 +1668,10 @@ impl FileView {
 		let name = Path::new(&status.path)
 			.file_name()
 			.map_or_else(|| status.path.clone(), |n| n.to_string_lossy().into_owned());
-		let kind = Path::new(&status.path)
-			.extension()
-			.map_or_else(|| String::from("File"), |e| format!("{} file", e.to_string_lossy().to_uppercase()));
+		let kind = Path::new(&status.path).extension().map_or_else(
+			|| String::from("File"),
+			|e| format!("{} file", e.to_string_lossy().to_uppercase()),
+		);
 		let size = status.size.map(human_size).unwrap_or_default();
 		let modified = status.modified.clone().unwrap_or_default();
 		let note = match reason {
@@ -1668,7 +1800,9 @@ impl FileView {
 			ui.set_attr(chip, "title", "Not valid UTF-8: reopen with another encoding");
 		}
 		if let Some(reason) = &status.large {
-			let chip = ui!(ui, self.chips => <span class="ed-chip">"Large file — some features off"</span>).root;
+			let chip =
+				ui!(ui, self.chips => <span class="ed-chip">"Large file — some features off"</span>)
+					.root;
 			ui.set_attr(chip, "title", reason.clone());
 		}
 		if status.restored {
@@ -1676,36 +1810,49 @@ impl FileView {
 				<span class="ed-chip accent" title="Unsaved changes kept from your last session · Discard in ⋯">"Restored unsaved changes"</span>
 			);
 		}
-		status
-			.updated
-			.then(|| ui!(ui, self.chips => <span class="ed-chip updated">"Updated from disk"</span>).root)
+		status.updated.then(|| {
+			ui!(ui, self.chips => <span class="ed-chip updated">"Updated from disk"</span>).root
+		})
 	}
 }
 
 /// Applies `prefs` to `code` (Markdown source gets the prose line height
 /// and wraps with prose).
-fn apply_prefs<A: 'static>(ui: &mut Ui<A>, code: &mut CodeView, doc: &Document, prefs: Prefs, kind: Kind) {
+fn apply_prefs<A: 'static>(
+	ui: &mut Ui<A>,
+	code: &mut CodeView,
+	doc: &Document,
+	prefs: Prefs,
+	kind: Kind,
+) {
 	code.set_font(ui, prefs.font);
 	code.set_line_numbers(ui, prefs.line_numbers);
-	code.set_line_height(ui, if kind == Kind::Markdown { PROSE_LINE_HEIGHT } else { 1.0 });
+	code.set_line_height(
+		ui,
+		if kind == Kind::Markdown {
+			PROSE_LINE_HEIGHT
+		} else {
+			1.0
+		},
+	);
 	code.set_wrap(ui, doc, prefs.wrap);
 }
 
 /// How the toolbar fits its room ([`FileView::fit_bar`]).
 struct Fitting {
 	/// The parts it measures.
-	parts:    fit::Parts,
+	parts:  fit::Parts,
 	/// Their natural widths; `None` once the content changed (measured
 	/// again at the next tick).
-	widths:   Option<fit::Widths>,
+	widths: Option<fit::Widths>,
 	/// The room and the facts' length last fitted.
-	seen:     Option<(f32, usize)>,
+	seen:   Option<(f32, usize)>,
 	/// The step applied.
-	step:     fit::Step,
+	step:   fit::Step,
 	/// The facts' length (mono cells).
-	facts:    usize,
+	facts:  usize,
 	/// The directory as shown.
-	dir:      String,
+	dir:    String,
 }
 
 /// What a file block's toolbar shows for a kind in a mode: the one place
@@ -1780,37 +1927,33 @@ const fn mode_label(mode: Mode) -> &'static str {
 /// A failure card's title and its buttons (label, action, quiet).
 fn failure_text(failure: &Failure) -> (String, Vec<(&'static str, FileAction, bool)>) {
 	match failure.kind {
-		FailureKind::NotFound => (
-			String::from("File not found"),
-			vec![("Close", FileAction::Close, true)],
-		),
-		FailureKind::Denied => (
-			String::from("Permission denied"),
-			vec![("Try again", FileAction::Retry, false), ("Reveal", FileAction::Reveal, true)],
-		),
-		FailureKind::IsDirectory => (String::from("This is a folder"), vec![("Close", FileAction::Close, true)]),
-		FailureKind::TooLarge(size) => (
-			format!("Too large to preview ({})", human_size(size)),
-			vec![
+		FailureKind::NotFound => {
+			(String::from("File not found"), vec![("Close", FileAction::Close, true)])
+		},
+		FailureKind::Denied => (String::from("Permission denied"), vec![
+			("Try again", FileAction::Retry, false),
+			("Reveal", FileAction::Reveal, true),
+		]),
+		FailureKind::IsDirectory => {
+			(String::from("This is a folder"), vec![("Close", FileAction::Close, true)])
+		},
+		FailureKind::TooLarge(size) => {
+			(format!("Too large to preview ({})", human_size(size)), vec![
 				("Open in default app", FileAction::OpenOutside, false),
 				("View as hex", FileAction::ViewAsHex, true),
-			],
-		),
-		FailureKind::Unsupported => (
-			String::from("Unsupported image format"),
-			vec![
-				("Open in default app", FileAction::OpenOutside, false),
-				("View as hex", FileAction::ViewAsHex, true),
-			],
-		),
-		FailureKind::Disconnected => (
-			String::from("Host disconnected"),
-			vec![("Try again", FileAction::Retry, false)],
-		),
-		FailureKind::Other => (
-			String::from("Couldn't open the file"),
-			vec![("Try again", FileAction::Retry, false), ("Open in default app", FileAction::OpenOutside, true)],
-		),
+			])
+		},
+		FailureKind::Unsupported => (String::from("Unsupported image format"), vec![
+			("Open in default app", FileAction::OpenOutside, false),
+			("View as hex", FileAction::ViewAsHex, true),
+		]),
+		FailureKind::Disconnected => {
+			(String::from("Host disconnected"), vec![("Try again", FileAction::Retry, false)])
+		},
+		FailureKind::Other => (String::from("Couldn't open the file"), vec![
+			("Try again", FileAction::Retry, false),
+			("Open in default app", FileAction::OpenOutside, true),
+		]),
 	}
 }
 
@@ -1919,7 +2062,7 @@ pub fn split_position(text: &str) -> (&str, Option<u32>, Option<u32>) {
 		(Some(path), Some(line), Some(col)) if line.parse::<u32>().is_ok() => {
 			(path, line.parse().ok(), Some(col))
 		},
-		(Some(_), Some(_), Some(line)) | (None, Some(_), Some(line)) => {
+		(Some(_) | None, Some(_), Some(line)) => {
 			let cut = text.len() - last.len() - 1;
 			(&text[..cut], Some(line), None)
 		},
@@ -1942,7 +2085,10 @@ impl FileView {
 		let mut rows = Vec::new();
 		if let Some(spec) = self.chrome.filter(|c| !c.modes.is_empty()) {
 			for &mode in spec.modes {
-				rows.push(MenuEntry::new(mode_label(mode), "", FileAction::Show(mode)).radio(mode == spec.mode));
+				rows.push(
+					MenuEntry::new(mode_label(mode), "", FileAction::Show(mode))
+						.radio(mode == spec.mode),
+				);
 			}
 			rows.push(MenuEntry::separator());
 		}
@@ -1957,11 +2103,17 @@ impl FileView {
 			rows.push(MenuEntry::new("Save As…", "Alt+Shift+CmdOrCtrl+S", FileAction::SaveAs));
 			// Only when there is something to revert: unsaved edits, or a
 			// file that changed or went on disk.
-			let diverged = self.shown.as_ref().is_some_and(|s| s.dirty || s.bar != Bar::None);
+			let diverged = self
+				.shown
+				.as_ref()
+				.is_some_and(|s| s.dirty || s.bar != Bar::None);
 			rows.push(MenuEntry::new("Revert to Saved", "", FileAction::Revert).enabled(diverged));
 			rows.push(MenuEntry::separator());
 			let stored = doc.map(|d| d.meta.stored);
-			rows.push(MenuEntry::submenu("Reopen with Encoding", encoding_entries(stored.map(|m| m.encoding))));
+			rows.push(MenuEntry::submenu(
+				"Reopen with Encoding",
+				encoding_entries(stored.map(|m| m.encoding)),
+			));
 			rows.push(MenuEntry::submenu("Line Endings", line_ending_entries(stored.map(|m| m.eol))));
 			let wraps = self.code.as_ref().is_some_and(CodeView::wraps);
 			rows.push(MenuEntry::new("Wrap Lines", "Alt+Z", FileAction::ToggleWrap).checked(wraps));
@@ -1990,7 +2142,11 @@ pub fn offset_at(text: &stencil_textbuf::Rope, line: u32, col: u32) -> usize {
 	let line = (line as usize).min(text.len_lines().saturating_sub(1));
 	let start = text.line_to_byte(line);
 	let chars = text.line(line);
-	start + chars.char_indices().nth(col as usize).map_or(chars.len(), |(i, _)| i)
+	start
+		+ chars
+			.char_indices()
+			.nth(col as usize)
+			.map_or(chars.len(), |(i, _)| i)
 }
 
 /// The 0-based line and column (characters) of byte offset `at` in
@@ -2056,7 +2212,13 @@ pub fn convert_eol<A: EditorHost>(app: &mut A, id: u64, eol: stencil_textbuf::en
 		if len == 0 {
 			continue;
 		}
-		let is = if len == 2 { "\r\n" } else if text.byte(end) == b'\r' { "\r" } else { "\n" };
+		let is = if len == 2 {
+			"\r\n"
+		} else if text.byte(end) == b'\r' {
+			"\r"
+		} else {
+			"\n"
+		};
 		if is != want {
 			changes.replace(end..end + len, want);
 		}
@@ -2095,7 +2257,10 @@ mod tests {
 		// Markdown file its own, and hex steps the control aside.
 		assert!(chrome(Kind::Image, Mode::Image, true).modes.is_empty());
 		assert!(chrome(Kind::Image, Mode::Image, true).tools);
-		assert_eq!(chrome(Kind::Markdown, Mode::Rendered, true).modes, &[Mode::Rendered, Mode::Source]);
+		assert_eq!(chrome(Kind::Markdown, Mode::Rendered, true).modes, &[
+			Mode::Rendered,
+			Mode::Source
+		]);
 		assert!(!chrome(Kind::Markdown, Mode::Rendered, true).tools);
 		assert_eq!(chrome(Kind::Vector, Mode::Source, true).modes, &[Mode::Image, Mode::Source]);
 		assert!(!chrome(Kind::Vector, Mode::Source, true).tools);

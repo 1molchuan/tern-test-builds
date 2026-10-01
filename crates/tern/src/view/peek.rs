@@ -775,7 +775,7 @@ fn sync_grid(app: &mut Tern) {
 			let r = ui!(ui, mc =>
 				<section class="tp-group" aria-label={format!("Session {name}")}>
 					<h3 class="tp-gh">
-						<span class="tp-gn">{name.clone()}</span>
+						<span class="tp-gn">{name}</span>
 						<span ref=cur class="tp-gc">"current"</span>
 						<span class="tp-gk">{format!("{count} {}", if count == 1 { "tab" } else { "tabs" })}</span>
 					</h3>

@@ -403,7 +403,7 @@ impl Shared {
 				}
 			},
 			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
-				self.snapshot(pane, (cols, rows), exited, keep_open, screen)
+				self.snapshot(pane, (cols, rows), exited, keep_open, screen);
 			},
 			Reply::History { pane, bytes, .. } => self.push(Update::History { pane, bytes }),
 			Reply::Exited { pane, status } => {

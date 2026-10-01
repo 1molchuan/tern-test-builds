@@ -17,7 +17,7 @@
 //! - `tern web serve [--listen ADDR:PORT] [--token FILE] [--assets DIR]
 //!   [--allow-origin ORIGIN]… [--access FILE]` serves the web client and the
 //!   daemon to browsers: its wire protocol and the scripting commands as JSON,
-//!   over WebSockets (`stencil_tern::daemon::web`).
+//!   over `WebSockets` (`stencil_tern::daemon::web`).
 //! - `tern whoami [--json]` prints the identity chain of the pane it runs in.
 //! - `tern ls|inspect|new|split|run|move|rename|focus|close|kill|wait|
 //!   keep-open|send|capture|process|events …` script the sessions through the

@@ -64,8 +64,8 @@ use std::rc::Rc;
 
 use slotmap::SlotMap;
 
-pub use self::inline::Fragments;
 use self::inline::AnonBox;
+pub use self::inline::Fragments;
 use crate::{ComputedStyle, Document, NodeId, text};
 
 slotmap::new_key_type! {

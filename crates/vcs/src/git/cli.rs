@@ -45,7 +45,8 @@ pub struct CliBytes {
 	pub truncated: bool,
 }
 
-/// Build the hardened argv prefix: `--no-optional-locks` (every call is a read).
+/// Build the hardened argv prefix: `--no-optional-locks` (every call is a
+/// read).
 ///
 /// That already keeps a read from rewriting the index, so the repository's
 /// fsmonitor and untracked cache stay in effect: a whole-worktree `git status`

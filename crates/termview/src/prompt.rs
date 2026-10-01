@@ -18,9 +18,8 @@ use std::{cell::RefCell, fmt::Write as _, rc::Rc, sync::Arc};
 use serde_json::Value;
 use stencil_icons::Icon;
 use stencil_term::{
-	Attrs, Color, Pen, Run, Screen, Underline,
+	Attrs, Color, Pen, PromptBar, Run, Screen, Underline,
 	prompt_bar::{BarLook, RowBar, Segment, Span, StyledBar, StyledRun, StyledText, Tone},
-	PromptBar,
 };
 use stencil_ui::{Component, NodeId, Tag, Ui};
 use unicode_width::UnicodeWidthChar;
@@ -44,7 +43,8 @@ fn char_cols(c: char) -> usize {
 
 /// Columns `text` covers.
 fn text_cols(text: &StyledText) -> usize {
-	text.0
+	text
+		.0
 		.iter()
 		.flat_map(|run| run.text.chars())
 		.map(char_cols)
@@ -70,7 +70,11 @@ pub fn styled_runs(bar: &StyledBar, cols: u16) -> Vec<Run> {
 		right = right_side(&bar.right, first);
 	}
 	let start = end.saturating_sub(width(&right));
-	let stop = if width(&right) == 0 { usize::from(cols) } else { start };
+	let stop = if width(&right) == 0 {
+		usize::from(cols)
+	} else {
+		start
+	};
 	let mut row = Cells { limit: stop, col: 0, runs: Vec::new() };
 	row.put(&bar.prefix);
 	for text in &bar.left {
@@ -182,7 +186,8 @@ impl Cells {
 			1 => last.text.push('…'),
 			_ => {
 				last.cols -= w;
-				let run = Run { text: "… ".to_owned(), col: last.col + last.cols, cols: 2, ..last.clone() };
+				let run =
+					Run { text: "… ".to_owned(), col: last.col + last.cols, cols: 2, ..last.clone() };
 				if last.text.is_empty() {
 					*last = run;
 				} else {
@@ -257,7 +262,11 @@ const fn pen(style: &StyledRun) -> Pen {
 		bg: style.bg,
 		underline_color: Color::Default,
 		attrs,
-		underline: if style.underline { Underline::Straight } else { Underline::None },
+		underline: if style.underline {
+			Underline::Straight
+		} else {
+			Underline::None
+		},
 	}
 }
 
@@ -338,7 +347,9 @@ fn components(spans: &[Span]) -> Vec<(usize, std::ops::Range<usize>)> {
 		let mut start = 0;
 		let text = &span.text;
 		while start < text.len() {
-			let end = text[start..].find('/').map_or(text.len(), |at| start + at + 1);
+			let end = text[start..]
+				.find('/')
+				.map_or(text.len(), |at| start + at + 1);
 			if span.is("path") && !first && &text[start..end] != "/" {
 				out.push((i, start..end));
 			}
@@ -420,7 +431,11 @@ pub fn plan(m: &Measure, avail: f32) -> Plan {
 			.zip(keep)
 			.filter(|(_, k)| **k)
 			.fold((0.0f32, 0.0), |(n, w), ((rw, _), _)| (n + 1.0, w + rw));
-		let right = if n > 0.0 { w + m.gap * (n - 1.0) + m.space } else { 0.0 };
+		let right = if n > 0.0 {
+			w + m.gap * (n - 1.0) + m.space
+		} else {
+			0.0
+		};
 		m.left[cut] + right <= avail + 0.5
 	};
 	let shed = |keep: &mut Vec<bool>, below: u8, cut: usize| {
@@ -455,25 +470,25 @@ pub struct Bars {
 /// One bar element.
 struct Slot {
 	/// `.tv-pb`.
-	el:     NodeId,
+	el:    NodeId,
 	/// The bar it shows.
-	bar:    RowBar,
+	bar:   RowBar,
 	/// Shown this draw.
-	used:   bool,
+	used:  bool,
 	/// Its top as placed (px), `None` while hidden.
-	top:    Option<f32>,
+	top:   Option<f32>,
 	/// The row width it was fitted to (px).
-	width:  f32,
+	width: f32,
 	/// The cell width it was measured at; `None` before measuring.
-	cell:   Option<f32>,
+	cell:  Option<f32>,
 	/// Its measurements.
-	fit:    Option<Measure>,
+	fit:   Option<Measure>,
 	/// The directory's spans and their elements.
-	dir:    Vec<(Span, NodeId)>,
+	dir:   Vec<(Span, NodeId)>,
 	/// The right-hand chips.
-	right:  Vec<NodeId>,
+	right: Vec<NodeId>,
 	/// The plan applied.
-	plan:   Option<Plan>,
+	plan:  Option<Plan>,
 }
 
 impl Bars {
@@ -497,10 +512,10 @@ impl Bars {
 		}
 		let mut at: Vec<Option<usize>> = Vec::with_capacity(shown.len());
 		for (_, bar) in shown {
-			let found = self
-				.slots
-				.iter()
-				.position(|s| !s.used && ((Arc::ptr_eq(&s.bar.bar, &bar.bar) && s.bar.live == bar.live) || s.bar == *bar));
+			let found = self.slots.iter().position(|s| {
+				!s.used
+					&& ((Arc::ptr_eq(&s.bar.bar, &bar.bar) && s.bar.live == bar.live) || s.bar == *bar)
+			});
 			if let Some(i) = found {
 				self.slots[i].used = true;
 			}
@@ -625,7 +640,8 @@ impl Slot {
 		self.cell = Some(cell);
 		let full = ui.box_size(l)[0];
 		let spans: Vec<Span> = self.dir.iter().map(|(s, _)| s.clone()).collect();
-		let chars = |cut: usize| -> usize { shorten(&spans, cut).iter().map(|t| t.chars().count()).sum() };
+		let chars =
+			|cut: usize| -> usize { shorten(&spans, cut).iter().map(|t| t.chars().count()).sum() };
 		let whole = chars(0);
 		#[expect(clippy::cast_precision_loss, reason = "a directory's length")]
 		let left = (0..=components(&spans).len())
@@ -694,10 +710,10 @@ const SAMPLE_ROWS: u16 = 2;
 /// the prompt at the element's width, then drawn: the bar in the gap above
 /// the input line, the input line, the cursor. The sample is one JSON
 /// object: a bar payload ([`stencil_term::prompt_bar`]) plus `input`, the
-/// input line zsh prints with the bar, and `rinput`, that line's right prompt (empty for none),
-/// both with their SGR sequences. zsh puts the right prompt `indent` columns
-/// short of the edge (the styled bar's indent, else zsh's default 1) and
-/// leaves it out when the line is too narrow for it.
+/// input line zsh prints with the bar, and `rinput`, that line's right prompt
+/// (empty for none), both with their SGR sequences. zsh puts the right prompt
+/// `indent` columns short of the edge (the styled bar's indent, else zsh's
+/// default 1) and leaves it out when the line is too narrow for it.
 pub struct PromptSample {
 	/// The painted rows.
 	rows_el:     NodeId,
@@ -740,7 +756,13 @@ impl Sample {
 		let json = json.trim();
 		let bar = PromptBar::from_json(json)?;
 		let value: Value = serde_json::from_str(json).ok()?;
-		let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+		let text = |key: &str| {
+			value
+				.get(key)
+				.and_then(Value::as_str)
+				.unwrap_or_default()
+				.to_owned()
+		};
 		let indent = match &bar.look {
 			BarLook::Styled(styled) => styled.indent,
 			BarLook::Native { .. } => 1,
@@ -842,7 +864,9 @@ impl PromptSample {
 			clippy::cast_sign_loss,
 			reason = "clamped to u16 before the cast"
 		)]
-		let cols = (ui.box_size(self.rows_el)[0] / m.w).floor().clamp(0.0, f32::from(u16::MAX)) as u16;
+		let cols = (ui.box_size(self.rows_el)[0] / m.w)
+			.floor()
+			.clamp(0.0, f32::from(u16::MAX)) as u16;
 		if cols == 0 {
 			return false;
 		}
@@ -870,7 +894,10 @@ impl PromptSample {
 		frame.rows[0].set(screen.runs(0));
 		frame.rows[1].set(bar);
 		drop(frame);
-		ui.set_style(self.rows_el, format!("top:0;height:{}px", f32::from(SAMPLE_ROWS) * m.h).as_str());
+		ui.set_style(
+			self.rows_el,
+			format!("top:0;height:{}px", f32::from(SAMPLE_ROWS) * m.h).as_str(),
+		);
 		ui.mark_paint(self.rows_el);
 		self.bars.sync(ui, &shown, width, m.w);
 		match screen.cursor() {
@@ -976,15 +1003,23 @@ mod tests {
 		);
 		let runs = styled_runs(&bar, 20);
 		assert_eq!(text(&runs, 20), "╭─ ~/w ───────── x─╮");
-		let dir = runs.iter().find(|r| r.text.contains('~')).expect("the left segment");
+		let dir = runs
+			.iter()
+			.find(|r| r.text.contains('~'))
+			.expect("the left segment");
 		assert_eq!(dir.pen.bg, Color::Indexed(236));
-		let x = runs.iter().find(|r| r.text.contains('x')).expect("the right segment");
+		let x = runs
+			.iter()
+			.find(|r| r.text.contains('x'))
+			.expect("the right segment");
 		assert_eq!((x.col, x.pen.fg), (16, Color::Indexed(1)));
 	}
 
 	#[test]
 	fn styled_drops_whole_right_segments_from_the_first_then_cuts_the_left_before_the_suffix() {
-		let bar = styled(r#"{"styled":{"left":["abcdef"],"gap":"-","right":["[one]","[two]"],"suffix":"|"}}"#);
+		let bar = styled(
+			r#"{"styled":{"left":["abcdef"],"gap":"-","right":["[one]","[two]"],"suffix":"|"}}"#,
+		);
 		assert_eq!(text(&styled_runs(&bar, 18), 18), "abcdef-[one][two]|");
 		assert_eq!(text(&styled_runs(&bar, 16), 16), "abcdef----[two]|");
 		assert_eq!(text(&styled_runs(&bar, 9), 9), "abcdef--|");
@@ -1030,7 +1065,11 @@ mod tests {
 				other => panic!("no styled bar: {other:?}"),
 			};
 			let cols = usize::from(cols);
-			(text(&styled_runs(&bar, screen.cols()), cols), text(&screen.runs(0), cols), screen.cursor())
+			(
+				text(&styled_runs(&bar, screen.cols()), cols),
+				text(&screen.runs(0), cols),
+				screen.cursor(),
+			)
 		};
 		let (bar, input, cursor) = row(12);
 		assert_eq!(bar, "╭─x      ─╮ ");
@@ -1042,11 +1081,15 @@ mod tests {
 	#[test]
 	fn the_first_shown_right_segment_opens_with_the_dropped_ones_separator() {
 		let bar = styled(
-			"{\"styled\":{\"left\":[\"ab\"],\"right\":[\" \\u001b[31m\\ue0b2\\u001b[41;37m one \",\"\\u001b[41;90m\\ue0b3\\u001b[37m two \"]}}",
+			"{\"styled\":{\"left\":[\"ab\"],\"right\":[\" \\u001b[31m\\ue0b2\\u001b[41;37m one \
+			 \",\"\\u001b[41;90m\\ue0b3\\u001b[37m two \"]}}",
 		);
 		let runs = styled_runs(&bar, 10);
 		assert_eq!(text(&runs, 10), "ab  \u{e0b2} two ");
-		let opening = runs.iter().find(|r| r.text == "\u{e0b2}").expect("the opening separator");
+		let opening = runs
+			.iter()
+			.find(|r| r.text == "\u{e0b2}")
+			.expect("the opening separator");
 		assert_eq!((opening.pen.fg, opening.pen.bg), (Color::Indexed(1), Color::Default));
 	}
 
@@ -1054,7 +1097,10 @@ mod tests {
 	fn wide_characters_take_two_columns_in_runs_of_their_own() {
 		let bar = styled(r#"{"styled":{"left":["a漢b"]}}"#);
 		let runs = styled_runs(&bar, 10);
-		let cells: Vec<(&str, u16, u16)> = runs.iter().map(|r| (r.text.as_str(), r.col, r.cols)).collect();
+		let cells: Vec<(&str, u16, u16)> = runs
+			.iter()
+			.map(|r| (r.text.as_str(), r.col, r.cols))
+			.collect();
 		assert_eq!(cells, [("a", 0, 1), ("漢", 1, 2), ("b", 3, 1)]);
 	}
 
@@ -1070,7 +1116,12 @@ mod tests {
 
 	#[test]
 	fn an_anchor_inside_the_path_stays_and_splits_the_ellipsis() {
-		let spans = [span("/src/a/", "path"), span("repo", "anchor"), span("/b/c/", "path"), span("x", "anchor")];
+		let spans = [
+			span("/src/a/", "path"),
+			span("repo", "anchor"),
+			span("/b/c/", "path"),
+			span("x", "anchor"),
+		];
 		assert_eq!(shorten(&spans, 4).concat(), "/…/repo/…/x");
 	}
 

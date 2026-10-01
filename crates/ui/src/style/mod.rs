@@ -474,11 +474,13 @@ impl Styles {
 	/// doubled since the last sweep.
 	fn cache_selection(&mut self, key: SelectionKey, vars: &Rc<Vars>, style: Rc<ComputedStyle>) {
 		if self.selection_cache.len() >= self.selection_prune {
-			self.selection_cache
+			self
+				.selection_cache
 				.retain(|_, (vars, _)| vars.strong_count() > 0);
 			self.selection_prune = (2 * self.selection_cache.len()).max(SELECTION_PRUNE_MIN);
 		}
-		self.selection_cache
+		self
+			.selection_cache
 			.insert(key, (Rc::downgrade(vars), style));
 	}
 

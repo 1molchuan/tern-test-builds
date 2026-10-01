@@ -745,7 +745,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			};
 			if let Some(buffer) = &d.text {
 				let mut buffer = buffer.borrow_mut();
-				if offset == 0 && buffer.text.len() > 0 {
+				if offset == 0 && !buffer.text.is_empty() {
 					buffer.reset(text);
 				} else {
 					buffer.append(text);
@@ -1402,14 +1402,11 @@ fn bind_blocks(app: &mut Tern) {
 		if bound.is_some_and(|s| s.epoch == epoch) {
 			continue;
 		}
-		let doc = match files.docs.iter().find(|d| d.file == file) {
-			Some(d) => d.id,
-			None => {
-				let doc = files.client.open(&file, true);
-				files.docs.push(Doc::new(doc, file.clone(), kind));
-				doc
-			},
-		};
+		let doc = if let Some(d) = files.docs.iter().find(|d| d.file == file) { d.id } else {
+  				let doc = files.client.open(&file, true);
+  				files.docs.push(Doc::new(doc, file.clone(), kind));
+  				doc
+  			};
 		if let Some(view) = stage.file_mut(id) {
 			view.reset(ui);
 			if let Some(d) = files.docs.iter().find(|d| d.id == doc) {
@@ -1540,7 +1537,7 @@ fn close_note(app: &mut Tern, id: u64) {
 
 /// Whether a closed note can still come back (its Undo toast is up):
 /// ⌘Z then reopens it, whatever has focus.
-pub fn note_undo_pending(app: &Tern) -> bool {
+pub const fn note_undo_pending(app: &Tern) -> bool {
 	!app.files.closing.is_empty()
 }
 

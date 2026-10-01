@@ -16,14 +16,14 @@ pub mod work;
 
 pub use code::{Anchor, CodeView, Exit, Facts, Layout, apply_edit};
 pub use document::{Document, FileMeta};
-pub use hex::{ByteSource, DiskBytes, HexView};
 pub use file::{
 	Bar, Failure, FailureKind, FileView, Load, Position, Prefs, SaveFailed, Status, human_size,
 };
+pub use hex::{ByteSource, DiskBytes, HexView};
 pub use host::{
-	CodeMut, ContextCommand, DocMut, EditorHost, EditorMut, FileAction, HexMut, ImageMut, MenuContext,
-	MenuEntry, OpenTarget, context_command, encoding_entries, line_ending_entries,
-	SaveRequest, Waker,
+	CodeMut, ContextCommand, DocMut, EditorHost, EditorMut, FileAction, HexMut, ImageMut,
+	MenuContext, MenuEntry, OpenTarget, SaveRequest, Waker, context_command, encoding_entries,
+	line_ending_entries,
 };
 pub use kind::{Kind, Mode, SNIFF_LEN};
 pub use media::{ImageFacts, ImageView, Zoom};

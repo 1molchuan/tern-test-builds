@@ -314,7 +314,7 @@ pub struct SaveRequest {
 
 /// What was under the pointer when a context menu was asked for
 /// ([`EditorHost::menu`]).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuContext {
 	/// Text in a code view or rendered Markdown.
 	Text {
@@ -369,7 +369,7 @@ pub struct MenuEntry {
 	/// It can be chosen now (a disabled row shows greyed).
 	pub enabled: bool,
 	/// A submenu's rows (`action` is then `None`).
-	pub sub:     Vec<MenuEntry>,
+	pub sub:     Vec<Self>,
 }
 
 impl MenuEntry {
@@ -388,7 +388,15 @@ impl MenuEntry {
 
 	/// A submenu of `rows`.
 	pub fn submenu(label: impl Into<String>, rows: Vec<Self>) -> Self {
-		Self { label: label.into(), keys: "", action: None, checked: false, radio: false, enabled: true, sub: rows }
+		Self {
+			label:   label.into(),
+			keys:    "",
+			action:  None,
+			checked: false,
+			radio:   false,
+			enabled: true,
+			sub:     rows,
+		}
 	}
 
 	/// A separator.
@@ -405,7 +413,7 @@ impl MenuEntry {
 	}
 
 	/// Whether it is a separator.
-	pub fn is_separator(&self) -> bool {
+	pub const fn is_separator(&self) -> bool {
 		self.action.is_none() && self.sub.is_empty()
 	}
 
@@ -433,7 +441,9 @@ impl MenuEntry {
 }
 
 /// The encodings a reopen offers, the current one (`current`) checked.
-pub fn encoding_entries(current: Option<&'static stencil_textbuf::encoding::Encoding>) -> Vec<MenuEntry> {
+pub fn encoding_entries(
+	current: Option<&'static stencil_textbuf::encoding::Encoding>,
+) -> Vec<MenuEntry> {
 	crate::file::ENCODINGS
 		.iter()
 		.map(|&(label, name)| {
@@ -448,7 +458,9 @@ pub fn line_ending_entries(current: Option<stencil_textbuf::encoding::Eol>) -> V
 	use stencil_textbuf::encoding::Eol;
 	[(Eol::Lf, "LF (macOS, Linux)"), (Eol::CrLf, "CRLF (Windows)")]
 		.into_iter()
-		.map(|(eol, label)| MenuEntry::new(label, "", FileAction::LineEndings(eol)).checked(current == Some(eol)))
+		.map(|(eol, label)| {
+			MenuEntry::new(label, "", FileAction::LineEndings(eol)).checked(current == Some(eol))
+		})
 		.collect()
 }
 

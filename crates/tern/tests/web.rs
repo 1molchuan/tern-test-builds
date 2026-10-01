@@ -1,5 +1,5 @@
 //! `tern web serve` end to end, against a real `tern daemon` on a temporary
-//! socket: the token gates both WebSockets, `/api` scripts the sessions a
+//! socket: the token gates both `WebSockets`, `/api` scripts the sessions a
 //! stand-in window follows live and pushes events, and a client speaking
 //! the wire protocol over `/wire` is a window of the same daemon.
 #![cfg(all(unix, not(target_os = "ios")))]
@@ -500,7 +500,7 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 	std::fs::write(tmp.path().join("seen.txt"), "").expect("write");
 	let root = tmp.path().canonicalize().expect("real path");
 	let opts = stencil_files::proto::Opts::default();
-	let open = stencil_files::proto::Request::Open { root: root.clone(), opts };
+	let open = stencil_files::proto::Request::Open { root: root, opts };
 	browser.send_wire(&Request::Fs { id: 3, request: open });
 	let list = stencil_files::proto::Request::List { dir: Vec::new(), prio: Default::default() };
 	browser.send_wire(&Request::Fs { id: 3, request: list });

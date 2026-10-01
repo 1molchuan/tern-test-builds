@@ -149,10 +149,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				continue;
 			};
 			// Edges on device pixels: neighbouring fills meet without a seam.
-			let (x0, x1) = (
-				snap(ox + f32::from(run.col) * m.w),
-				snap(ox + f32::from(run.col + run.cols) * m.w),
-			);
+			let (x0, x1) =
+				(snap(ox + f32::from(run.col) * m.w), snap(ox + f32::from(run.col + run.cols) * m.w));
 			let (y0, y1) = (snap(top), snap(top + m.h));
 			let rect = gfx::Rect::new(x0, y0, x1 - x0, y1 - y0);
 			let radii = match back {
@@ -374,13 +372,13 @@ mod tests {
 	#[test]
 	fn a_separator_sharing_a_pen_with_text_gets_a_run_of_its_own() {
 		let run = Run {
-			text: "\u{e0b0} ~/w \u{e0b1}\u{e0b1}x".to_owned(),
-			pen: Pen::default(),
-			link: 0,
-			mark: 0,
-			selected: false,
-			col: 3,
-			cols: 9,
+			text:      "\u{e0b0} ~/w \u{e0b1}\u{e0b1}x".to_owned(),
+			pen:       Pen::default(),
+			link:      0,
+			mark:      0,
+			selected:  false,
+			col:       3,
+			cols:      9,
 			multicell: None,
 		};
 		let mut row = Row::default();

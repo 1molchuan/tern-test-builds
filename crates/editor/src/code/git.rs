@@ -205,7 +205,11 @@ fn line_hunks(old: &[u64], new: &[u64]) -> Vec<Hunk> {
 	let mut out: Vec<Hunk> = Vec::new();
 	if !middle(o, n, prefix, prefix, MAX_EDIT, &mut out) {
 		// Past the bound the differing middle reads as one modified hunk.
-		out.push(Hunk { kind: Kind::Modified, new: prefix..prefix + n.len(), old: prefix..prefix + o.len() });
+		out.push(Hunk {
+			kind: Kind::Modified,
+			new:  prefix..prefix + n.len(),
+			old:  prefix..prefix + o.len(),
+		});
 	}
 	fix_end(&mut out, new.len());
 	out
@@ -225,17 +229,36 @@ fn common_prefix(old: &[u64], new: &[u64]) -> usize {
 
 /// The length of the common suffix of `old` and `new`.
 fn common_suffix(old: &[u64], new: &[u64]) -> usize {
-	old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count()
+	old.iter()
+		.rev()
+		.zip(new.iter().rev())
+		.take_while(|(a, b)| a == b)
+		.count()
 }
 
 /// Appends the hunks between `old` (base lines from `old_at`) and `new`
 /// (text lines from `new_at`) to `out`, diffed with Myers on the hashes.
 /// False past `max_edit` insertions plus deletions (`out` unchanged).
-fn middle(old: &[u64], new: &[u64], old_at: usize, new_at: usize, max_edit: usize, out: &mut Vec<Hunk>) -> bool {
+fn middle(
+	old: &[u64],
+	new: &[u64],
+	old_at: usize,
+	new_at: usize,
+	max_edit: usize,
+	out: &mut Vec<Hunk>,
+) -> bool {
 	match (old.is_empty(), new.is_empty()) {
 		(true, true) => {},
-		(true, false) => out.push(Hunk { kind: Kind::Added, new: new_at..new_at + new.len(), old: old_at..old_at }),
-		(false, true) => out.push(Hunk { kind: Kind::Deleted, new: new_at..new_at, old: old_at..old_at + old.len() }),
+		(true, false) => out.push(Hunk {
+			kind: Kind::Added,
+			new:  new_at..new_at + new.len(),
+			old:  old_at..old_at,
+		}),
+		(false, true) => out.push(Hunk {
+			kind: Kind::Deleted,
+			new:  new_at..new_at,
+			old:  old_at..old_at + old.len(),
+		}),
 		(false, false) => match stencil_diff::myers_diff_bounded(old, new, max_edit) {
 			Some(runs) => runs_to_hunks(&runs, old_at, new_at, out),
 			None => return false,
@@ -258,7 +281,11 @@ fn fix_end(out: &mut Vec<Hunk>, end: usize) {
 				prev.kind = Kind::Modified;
 				prev.old.end = deleted.end;
 			},
-			_ => out.push(Hunk { kind: Kind::Modified, new: end - 1..end, old: deleted.start.saturating_sub(1)..deleted.end }),
+			_ => out.push(Hunk {
+				kind: Kind::Modified,
+				new:  end - 1..end,
+				old:  deleted.start.saturating_sub(1)..deleted.end,
+			}),
 		}
 	}
 }
@@ -281,7 +308,9 @@ fn runs_to_hunks(runs: &[stencil_diff::Run], old_at: usize, new_at: usize, out: 
 			o += count;
 		} else if run.added {
 			match out.last_mut() {
-				Some(last) if last.kind == Kind::Deleted && last.new.start == n && last.old.end == o => {
+				Some(last)
+					if last.kind == Kind::Deleted && last.new.start == n && last.old.end == o =>
+				{
 					last.kind = Kind::Modified;
 					last.new = n..n + count;
 				},
@@ -397,7 +426,13 @@ fn through(h: &Hunk, dirty: &[Dirty]) -> Hunk {
 /// The hunks from `kept` (the last diff's, of the text `base` and `text`
 /// had then) re-diffed where `dirty` edited it since, into `out` (see the
 /// module docs). False when a window is too large to redo here.
-fn redo_hunks(kept: &[Hunk], dirty: &[Dirty], base: &[u64], text: &[u64], out: &mut Vec<Hunk>) -> bool {
+fn redo_hunks(
+	kept: &[Hunk],
+	dirty: &[Dirty],
+	base: &[u64],
+	text: &[u64],
+	out: &mut Vec<Hunk>,
+) -> bool {
 	/// The kept hunks a re-diff of `was` redoes: the ones it touches, the
 	/// next each side when [`NEAR`], and more until [`ANCHOR`] unchanged
 	/// lines separate them from the rest.
@@ -410,8 +445,12 @@ fn redo_hunks(kept: &[Hunk], dirty: &[Dirty], base: &[u64], text: &[u64], out: &
 		let mut a = kept.partition_point(|h| h.new.end < was.start);
 		let mut b = kept.partition_point(|h| h.new.start <= was.end);
 		// The lines the edit and the hunks it touches span.
-		let top = kept[a..b].first().map_or(was.start, |h| h.new.start.min(was.start));
-		let bottom = kept[a..b].last().map_or(was.end, |h| h.new.end.max(was.end));
+		let top = kept[a..b]
+			.first()
+			.map_or(was.start, |h| h.new.start.min(was.start));
+		let bottom = kept[a..b]
+			.last()
+			.map_or(was.end, |h| h.new.end.max(was.end));
 		if a > 0 && top - kept[a - 1].new.end < NEAR {
 			a -= 1;
 		}
@@ -447,11 +486,17 @@ fn redo_hunks(kept: &[Hunk], dirty: &[Dirty], base: &[u64], text: &[u64], out: &
 			j += 1;
 		}
 		// Between the unchanged lines around its hunks.
-		let (old_lo, new_lo) = hunks.start.checked_sub(1).map_or((0, 0), |k| (kept[k].old.end, kept[k].new.end));
-		let (old_hi, new_hi) = kept.get(hunks.end).map_or((base.len(), was_len), |h| (h.old.start, h.new.start));
+		let (old_lo, new_lo) = hunks
+			.start
+			.checked_sub(1)
+			.map_or((0, 0), |k| (kept[k].old.end, kept[k].new.end));
+		let (old_hi, new_hi) = kept
+			.get(hunks.end)
+			.map_or((base.len(), was_len), |h| (h.old.start, h.new.start));
 		let after = dirty[j - 1].offset();
 		let (new_lo, new_hi) = (new_lo.wrapping_add_signed(shift), new_hi.wrapping_add_signed(after));
-		let fits = old_lo <= old_hi && old_hi <= base.len() && new_lo <= new_hi && new_hi <= text.len();
+		let fits =
+			old_lo <= old_hi && old_hi <= base.len() && new_lo <= new_hi && new_hi <= text.len();
 		debug_assert!(fits, "a re-diff window past its texts");
 		if !fits {
 			return false;
@@ -492,7 +537,9 @@ fn redo_hunks(kept: &[Hunk], dirty: &[Dirty], base: &[u64], text: &[u64], out: &
 /// Whether `h` gets word marks: modified, and not past
 /// [`limits::GIT_WORD_LINES`].
 fn marked(h: &Hunk) -> bool {
-	h.kind == Kind::Modified && h.old.len() <= limits::GIT_WORD_LINES && h.new.len() <= limits::GIT_WORD_LINES
+	h.kind == Kind::Modified
+		&& h.old.len() <= limits::GIT_WORD_LINES
+		&& h.new.len() <= limits::GIT_WORD_LINES
 }
 
 /// Sets `w`'s marks of line pair `i` of `h` (none past
@@ -531,7 +578,15 @@ fn words(hunks: &[Hunk], base: &Rope, text: &Rope) -> Vec<Words> {
 /// did: its marks (and their buffers) carry over for each pair whose text
 /// line is not dirty and was that pair's before; only the others are
 /// diffed.
-fn carry_words(hunks: &[Hunk], kept: &[Hunk], words: &mut [Words], dirty: &[Dirty], base: &Rope, text: &Rope, out: &mut Vec<Words>) {
+fn carry_words(
+	hunks: &[Hunk],
+	kept: &[Hunk],
+	words: &mut [Words],
+	dirty: &[Dirty],
+	base: &Rope,
+	text: &Rope,
+	out: &mut Vec<Words>,
+) {
 	// The line of the last diffed text that current line `line` was
 	// (`None`: dirty).
 	let was_line = |line: usize| {
@@ -552,9 +607,14 @@ fn carry_words(hunks: &[Hunk], kept: &[Hunk], words: &mut [Words], dirty: &[Dirt
 		while kept.get(k).is_some_and(|c| c.old.start < h.old.start) {
 			k += 1;
 		}
-		let before = (k..kept.len()).take_while(|&c| kept[c].old.start == h.old.start).find(|&c| {
-			marked(&kept[c]) && words.get(c).is_some_and(|w| w.old.len() == kept[c].old.len() && w.new.len() == kept[c].new.len())
-		});
+		let before = (k..kept.len())
+			.take_while(|&c| kept[c].old.start == h.old.start)
+			.find(|&c| {
+				marked(&kept[c])
+					&& words.get(c).is_some_and(|w| {
+						w.old.len() == kept[c].old.len() && w.new.len() == kept[c].new.len()
+					})
+			});
 		let Some(c) = before else {
 			out.push(hunk_words(h, base, text));
 			continue;
@@ -627,14 +687,30 @@ impl Diff {
 			},
 			None => Arc::new(hashes(&self.text)),
 		};
-		let index = self.kept.1.take().unwrap_or_else(|| Arc::new(hashes(&self.index)));
-		let head = self.kept.2.take().unwrap_or_else(|| Arc::new(hashes(&self.head)));
+		let index = self
+			.kept
+			.1
+			.take()
+			.unwrap_or_else(|| Arc::new(hashes(&self.index)));
+		let head = self
+			.kept
+			.2
+			.take()
+			.unwrap_or_else(|| Arc::new(hashes(&self.head)));
 		let (baseline, hunks) = choose(&index, &head, &text);
-		let base = if baseline == Some(Baseline::Head) { &self.head } else { &self.index };
+		let base = if baseline == Some(Baseline::Head) {
+			&self.head
+		} else {
+			&self.index
+		};
 		let capped = hunks.len() > limits::GIT_INLINE_HUNKS
 			|| text.len() > limits::GIT_INLINE_LINES
 			|| base.len_lines() > limits::GIT_INLINE_LINES;
-		let words = if capped { Vec::new() } else { words(&hunks, base, &self.text) };
+		let words = if capped {
+			Vec::new()
+		} else {
+			words(&hunks, base, &self.text)
+		};
 		Outcome { generation: self.generation, baseline, hunks, words, capped, text, index, head }
 	}
 }
@@ -659,7 +735,13 @@ pub fn find(hunks: &[Hunk], line: usize) -> Option<usize> {
 	let i = hunks.partition_point(|h| h.new.end.max(h.new.start + 1) <= line);
 	hunks
 		.get(i)
-		.filter(|h| if h.kind == Kind::Deleted { h.new.start == line } else { h.new.contains(&line) })
+		.filter(|h| {
+			if h.kind == Kind::Deleted {
+				h.new.start == line
+			} else {
+				h.new.contains(&line)
+			}
+		})
 		.map(|_| i)
 }
 
@@ -678,15 +760,28 @@ pub fn above(hunks: &[Hunk], line: usize) -> Option<usize> {
 pub fn step(hunks: &[Hunk], line: usize, last: usize, back: bool) -> Option<usize> {
 	let start = |h: &Hunk| h.new.start.min(last);
 	if back {
-		hunks.iter().rev().map(start).find(|&s| s < line).or_else(|| hunks.last().map(start))
+		hunks
+			.iter()
+			.rev()
+			.map(start)
+			.find(|&s| s < line)
+			.or_else(|| hunks.last().map(start))
 	} else {
-		hunks.iter().map(start).find(|&s| s > line).or_else(|| hunks.first().map(start))
+		hunks
+			.iter()
+			.map(start)
+			.find(|&s| s > line)
+			.or_else(|| hunks.first().map(start))
 	}
 }
 
 /// The byte where line `line` of `rope` starts (its end past the last line).
 fn line_byte(rope: &Rope, line: usize) -> usize {
-	if line >= rope.len_lines() { rope.len() } else { rope.line_to_byte(line) }
+	if line >= rope.len_lines() {
+		rope.len()
+	} else {
+		rope.line_to_byte(line)
+	}
 }
 
 /// What [`Changes::pull`] did.
@@ -704,37 +799,37 @@ pub struct Pull {
 #[derive(Default)]
 pub struct Changes {
 	/// The stored versions (`None`: no repository, no work).
-	bases:      Option<Bases>,
+	bases:       Option<Bases>,
 	/// Bumped by every [`Changes::set_bases`].
-	generation: u64,
+	generation:  u64,
 	/// The baseline of the hunks shown.
-	baseline:   Option<Baseline>,
+	baseline:    Option<Baseline>,
 	/// The hunks shown.
-	hunks:      Vec<Hunk>,
+	hunks:       Vec<Hunk>,
 	/// Their word marks (one per hunk, or none).
-	words:      Vec<Words>,
+	words:       Vec<Words>,
 	/// The hunks are too many to show inline.
-	capped:     bool,
+	capped:      bool,
 	/// The document version followed.
-	seen:       Option<u64>,
+	seen:        Option<u64>,
 	/// The text's line hashes as of the last diff's snapshot (`None`: the
 	/// next diff hashes it whole).
-	text:       Option<Arc<Vec<u64>>>,
+	text:        Option<Arc<Vec<u64>>>,
 	/// The lines edited since that snapshot.
-	dirty:      Vec<Dirty>,
+	dirty:       Vec<Dirty>,
 	/// The last diff's hunks, in lines of its snapshot (what a re-diff
 	/// redoes around the dirty lines).
-	kept:       Vec<Hunk>,
+	kept:        Vec<Hunk>,
 	/// Scratch for re-diffs: the hunks and word marks built.
-	spare:      (Vec<Hunk>, Vec<Words>),
+	spare:       (Vec<Hunk>, Vec<Words>),
 	/// The index's and `HEAD`'s line hashes.
 	base_hashes: (Option<Arc<Vec<u64>>>, Option<Arc<Vec<u64>>>),
 	/// The diff running.
-	task:       Option<Handle<Outcome>>,
+	task:        Option<Handle<Outcome>>,
 	/// The document version the running or last diff snapshotted.
-	diffed:     Option<u64>,
+	diffed:      Option<u64>,
 	/// When the next diff may start (0: as soon as asked).
-	due:        f64,
+	due:         f64,
 }
 
 impl Changes {
@@ -763,11 +858,19 @@ impl Changes {
 	/// index). Word marks are made here, on the calling thread.
 	pub fn set_diff(&mut self, doc: &Document, base: Rope, hunks: Vec<Hunk>) {
 		self.set_bases(Some(Bases { index: Some(base), head: None, stage: false }));
-		let base = self.bases.as_ref().and_then(|b| b.index.as_ref()).expect("set just now");
+		let base = self
+			.bases
+			.as_ref()
+			.and_then(|b| b.index.as_ref())
+			.expect("set just now");
 		self.capped = hunks.len() > limits::GIT_INLINE_HUNKS
 			|| doc.text.len_lines() > limits::GIT_INLINE_LINES
 			|| base.len_lines() > limits::GIT_INLINE_LINES;
-		self.words = if self.capped { Vec::new() } else { words(&hunks, base, &doc.text) };
+		self.words = if self.capped {
+			Vec::new()
+		} else {
+			words(&hunks, base, &doc.text)
+		};
 		self.baseline = (!hunks.is_empty()).then_some(Baseline::Index);
 		self.hunks = hunks;
 		self.seen = Some(doc.version);
@@ -890,7 +993,9 @@ impl Changes {
 			if let Some(o) = got.filter(|o| o.generation == self.generation) {
 				// Edits made while it ran move its hunks like the old ones.
 				self.hunks.clear();
-				self.hunks.extend(o.hunks.iter().map(|h| through(h, &self.dirty)));
+				self
+					.hunks
+					.extend(o.hunks.iter().map(|h| through(h, &self.dirty)));
 				self.kept = o.hunks;
 				self.words = o.words;
 				self.baseline = o.baseline;
@@ -900,10 +1005,7 @@ impl Changes {
 				out.landed = true;
 			}
 		}
-		if self.task.is_none()
-			&& self.diffed != Some(doc.version)
-			&& doc.meta.tier().highlight()
-		{
+		if self.task.is_none() && self.diffed != Some(doc.version) && doc.meta.tier().highlight() {
 			if self.due == 0.0 && self.diffed.is_some() {
 				self.due = now + DEBOUNCE_MS;
 			}
@@ -915,7 +1017,10 @@ impl Changes {
 					return out;
 				}
 				let Some(bases) = &self.bases else { return out };
-				let text = self.text.take().map(|t| (t, std::mem::take(&mut self.dirty)));
+				let text = self
+					.text
+					.take()
+					.map(|t| (t, std::mem::take(&mut self.dirty)));
 				let task = Diff {
 					generation: self.generation,
 					index:      bases.index.clone().unwrap_or_default(),
@@ -936,7 +1041,9 @@ impl Changes {
 	/// here (a whole diff on a worker then; once the hashes are patched to
 	/// `doc` it hashes nothing again).
 	fn redo(&mut self, doc: &Document) -> bool {
-		let (Some(bases), Some(text), (Some(index), Some(head))) = (&self.bases, &mut self.text, &self.base_hashes) else {
+		let (Some(bases), Some(text), (Some(index), Some(head))) =
+			(&self.bases, &mut self.text, &self.base_hashes)
+		else {
 			return false;
 		};
 		if self.capped || self.baseline == Some(Baseline::Head) {
@@ -948,13 +1055,23 @@ impl Changes {
 		// the hunks stay (only marks change).
 		let retyped = self.dirty.iter().all(|d| d.was.len() == d.now.len())
 			&& self.dirty.iter().map(|d| d.was.len()).sum::<usize>() <= RETYPED
-			&& self.dirty.iter().flat_map(|d| d.was.clone()).all(|l| hashes.get(l).is_some_and(|h| !index.contains(h)));
+			&& self
+				.dirty
+				.iter()
+				.flat_map(|d| d.was.clone())
+				.all(|l| hashes.get(l).is_some_and(|h| !index.contains(h)));
 		if !patch(hashes, &self.dirty, &doc.text) {
 			self.forget_text();
 			return false;
 		}
 		let (hunks, words) = &mut self.spare;
-		let redone = if retyped && self.dirty.iter().flat_map(|d| d.now.clone()).all(|l| !index.contains(&hashes[l])) {
+		let redone = if retyped
+			&& self
+				.dirty
+				.iter()
+				.flat_map(|d| d.now.clone())
+				.all(|l| !index.contains(&hashes[l]))
+		{
 			hunks.clear();
 			hunks.extend_from_slice(&self.kept);
 			true
@@ -994,7 +1111,9 @@ impl Changes {
 	pub fn settled(&self, doc: &Document) -> bool {
 		self.bases.is_none()
 			|| !doc.meta.tier().highlight()
-			|| (self.task.is_none() && self.diffed == Some(doc.version) && self.seen == Some(doc.version))
+			|| (self.task.is_none()
+				&& self.diffed == Some(doc.version)
+				&& self.seen == Some(doc.version))
 	}
 
 	/// The edit reverting `hunk` to the base's lines in `text`.
@@ -1003,7 +1122,7 @@ impl Changes {
 		let mut range = line_byte(text, hunk.new.start)..line_byte(text, hunk.new.end);
 		// Lines added past a base whose last line has no break: the break
 		// that started them goes too.
-		let unterminated = base.len() > 0 && base.line_to_byte(base.len_lines() - 1) < base.len();
+		let unterminated = !base.is_empty() && base.line_to_byte(base.len_lines() - 1) < base.len();
 		if hunk.old.is_empty()
 			&& hunk.old.start == base.len_lines()
 			&& unterminated
@@ -1049,7 +1168,8 @@ fn full_line(rope: &Rope, line: usize) -> std::borrow::Cow<'_, str> {
 pub fn stage_patch(index: &Rope, text: &Rope, hunk: &Hunk) -> String {
 	let before = hunk.old.start.saturating_sub(CONTEXT)..hunk.old.start;
 	let after = hunk.old.end..(hunk.old.end + CONTEXT).min(index.len_lines());
-	let mut lines: Vec<PatchLine<'_>> = Vec::with_capacity(before.len() + hunk.old.len() + hunk.new.len() + after.len() + 1);
+	let mut lines: Vec<PatchLine<'_>> =
+		Vec::with_capacity(before.len() + hunk.old.len() + hunk.new.len() + after.len() + 1);
 	lines.extend(before.clone().map(|l| (b' ', full_line(index, l))));
 	// The index's last line (no break) with text lines added after it: git
 	// removes it and adds it back with the break the text gave it.
@@ -1072,7 +1192,13 @@ pub fn stage_patch(index: &Rope, text: &Rope, hunk: &Hunk) -> String {
 	let count = |skip: u8| lines.iter().filter(|(k, _)| *k != skip).count();
 	let (old, new) = (count(b'+'), count(b'-'));
 	// git numbers from 1; an empty side names the line before it.
-	let start = |n: usize| if n == 0 { before.start } else { before.start + 1 };
+	let start = |n: usize| {
+		if n == 0 {
+			before.start
+		} else {
+			before.start + 1
+		}
+	};
 	let mut out = format!("@@ -{},{old} +{},{new} @@\n", start(old), start(new));
 	for (kind, s) in &lines {
 		out.push(char::from(*kind));
@@ -1136,7 +1262,8 @@ mod tests {
 		let committed = rope("one\ntwo\n");
 		let staged = rope("one\n2\n");
 		// Unstaged changes win: against the index.
-		let bases = Bases { index: Some(staged.clone()), head: Some(committed.clone()), stage: false };
+		let bases =
+			Bases { index: Some(staged.clone()), head: Some(committed.clone()), stage: false };
 		let (baseline, h) = compare(&bases, &rope("one\n2\nthree\n"));
 		assert_eq!(baseline, Some(Baseline::Index));
 		assert_eq!(h, [Hunk { kind: Kind::Added, new: 2..3, old: 2..2 }]);
@@ -1145,12 +1272,16 @@ mod tests {
 		assert_eq!(baseline, Some(Baseline::Head));
 		assert_eq!(h, [Hunk { kind: Kind::Modified, new: 1..2, old: 1..2 }]);
 		// Clean, or untracked: nothing.
-		let clean = Bases { index: Some(committed.clone()), head: Some(committed.clone()), stage: false };
+		let clean =
+			Bases { index: Some(committed.clone()), head: Some(committed.clone()), stage: false };
 		assert_eq!(compare(&clean, &committed), (None, Vec::new()));
 		assert_eq!(compare(&Bases::default(), &committed), (None, Vec::new()));
 		// Staged as a new file: every line added against HEAD.
 		let new = Bases { index: Some(committed.clone()), head: None, stage: false };
-		assert_eq!(compare(&new, &committed), (Some(Baseline::Head), vec![Hunk { kind: Kind::Added, new: 0..2, old: 0..0 }]));
+		assert_eq!(
+			compare(&new, &committed),
+			(Some(Baseline::Head), vec![Hunk { kind: Kind::Added, new: 0..2, old: 0..0 }])
+		);
 		assert_eq!(pick_first(true, true), Some(Baseline::Index));
 		assert_eq!(pick_first(false, false), None);
 	}
@@ -1181,7 +1312,11 @@ mod tests {
 		assert_eq!(dirty, [Dirty { was: 10..12, now: 10..11 }, Dirty { was: 20..21, now: 19..22 }]);
 		// Two lines inserted above both move them.
 		mark(&mut dirty, Splice { at: 0, removed: 1, inserted: 3 });
-		assert_eq!(dirty, [Dirty { was: 0..1, now: 0..3 }, Dirty { was: 10..12, now: 12..13 }, Dirty { was: 20..21, now: 21..24 }]);
+		assert_eq!(dirty, [
+			Dirty { was: 0..1, now: 0..3 },
+			Dirty { was: 10..12, now: 12..13 },
+			Dirty { was: 20..21, now: 21..24 }
+		]);
 		// An edit from inside the second through the third joins them.
 		mark(&mut dirty, Splice { at: 12, removed: 10, inserted: 1 });
 		assert_eq!(dirty, [Dirty { was: 0..1, now: 0..3 }, Dirty { was: 10..21, now: 12..15 }]);
@@ -1214,22 +1349,31 @@ mod tests {
 		let index = rope("1\n2\n3\n4\nb\n5\n6\n7\n8\n");
 		let text = rope("1\n2\n3\n4\nB\r\n5\n6\n7\n8\nend");
 		let h = hunks(&index, &text);
-		assert_eq!(stage_patch(&index, &text, &h[0]), "@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-b\n+B\r\n 5\n 6\n 7\n");
+		assert_eq!(
+			stage_patch(&index, &text, &h[0]),
+			"@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-b\n+B\r\n 5\n 6\n 7\n"
+		);
 		// Added past the index's last line: the text's last line has no
 		// break.
-		assert_eq!(stage_patch(&index, &text, &h[1]), "@@ -7,3 +7,4 @@\n 6\n 7\n 8\n+end\n\\ No newline at end of file\n");
+		assert_eq!(
+			stage_patch(&index, &text, &h[1]),
+			"@@ -7,3 +7,4 @@\n 6\n 7\n 8\n+end\n\\ No newline at end of file\n"
+		);
 		// Lines added after an index line without a break: that line comes
 		// back with the text's break.
 		let (index, text) = (rope("a\nb"), rope("a\nb\nc\n"));
 		let h = hunks(&index, &text);
-		assert_eq!(stage_patch(&index, &text, &h[0]), "@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n");
+		assert_eq!(
+			stage_patch(&index, &text, &h[0]),
+			"@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n"
+		);
 		// Into an empty index.
 		let (index, text) = (rope(""), rope("x\n"));
 		let h = hunks(&index, &text);
 		assert_eq!(stage_patch(&index, &text, &h[0]), "@@ -0,0 +1,1 @@\n+x\n");
 		// Staging needs the index as the baseline and a host that stages.
 		let mut changes = Changes::default();
-		changes.bases = Some(Bases { index: Some(index.clone()), head: None, stage: false });
+		changes.bases = Some(Bases { index: Some(index), head: None, stage: false });
 		changes.baseline = Some(Baseline::Index);
 		assert_eq!(changes.stage_patch(&text, &h[0]), None);
 	}
@@ -1267,21 +1411,22 @@ mod tests {
 		let mut changes = Changes::default();
 		changes.set_bases(Some(bases));
 		let mut now = 0.0;
-		let mut edit = |doc: &mut Document, changes: &mut Changes, range: Range<usize>, insert: &str| {
-			let tx = Transaction {
-				changes: ChangeSet::replace(doc.text.len(), range, insert),
-				before:  Selections::caret(0),
-				after:   Selections::caret(0),
-				kind:    EditKind::Insert,
-				at_ms:   now,
+		let mut edit =
+			|doc: &mut Document, changes: &mut Changes, range: Range<usize>, insert: &str| {
+				let tx = Transaction {
+					changes: ChangeSet::replace(doc.text.len(), range, insert),
+					before:  Selections::caret(0),
+					after:   Selections::caret(0),
+					kind:    EditKind::Insert,
+					at_ms:   now,
+				};
+				doc.apply(&tx);
+				now = changes.pull(doc, now).wake_at.unwrap_or(now);
+				while !changes.settled(doc) {
+					changes.pull(doc, now);
+					std::thread::yield_now();
+				}
 			};
-			doc.apply(&tx);
-			now = changes.pull(doc, now).wake_at.unwrap_or(now);
-			while !changes.settled(doc) {
-				changes.pull(doc, now);
-				std::thread::yield_now();
-			}
-		};
 		while !changes.settled(&doc) {
 			changes.pull(&doc, 0.0);
 			std::thread::yield_now();
@@ -1313,7 +1458,10 @@ mod tests {
 		// (thousands of unchanged lines between hunks).
 		let configs = [(400, 37, 53), (1500, 211, 173), (12_000, 4999, 5501)];
 		let seeds = [0x9e37_79b9_7f4a_7c15_u64, 0x2545_f491_4f6c_dd1d];
-		for (seed, (lines, modify, drop)) in seeds.into_iter().flat_map(|s| configs.map(|c| (s ^ c.0 as u64, c))) {
+		for (seed, (lines, modify, drop)) in seeds
+			.into_iter()
+			.flat_map(|s| configs.map(|c| (s ^ c.0 as u64, c)))
+		{
 			let mut state = seed;
 			let mut rng = move |n: usize| {
 				state ^= state << 13;
@@ -1340,7 +1488,13 @@ mod tests {
 			let base = rope(&base);
 			let bases = Bases { index: Some(base.clone()), head: Some(base.clone()), stage: false };
 			let waker: Waker = Arc::new(|| {});
-			let meta = FileMeta::new("t.rs", crate::Kind::Code, text.len() as u64, encoding::Meta::default(), false);
+			let meta = FileMeta::new(
+				"t.rs",
+				crate::Kind::Code,
+				text.len() as u64,
+				encoding::Meta::default(),
+				false,
+			);
 			let mut doc = Document::new(rope(&text), meta, &waker);
 			let mut changes = Changes::default();
 			changes.set_bases(Some(bases.clone()));
@@ -1354,7 +1508,11 @@ mod tests {
 				let t = &doc.text;
 				let len = t.len_lines();
 				// Half the edits land on or next to a hunk.
-				let l = match changes.hunks().get(rng(changes.hunks().len())).filter(|_| rng(2) == 0) {
+				let l = match changes
+					.hunks()
+					.get(rng(changes.hunks().len()))
+					.filter(|_| rng(2) == 0)
+				{
 					Some(h) => (h.new.start + rng(3)).saturating_sub(1).min(len - 1),
 					None => rng(len),
 				};
@@ -1408,7 +1566,11 @@ mod tests {
 				}
 				if !changes.capped() {
 					for (i, h) in changes.hunks().iter().enumerate() {
-						assert_eq!(changes.words(i), Some(&hunk_words(h, &base, &doc.text)), "edit {k}, hunk {h:?}");
+						assert_eq!(
+							changes.words(i),
+							Some(&hunk_words(h, &base, &doc.text)),
+							"edit {k}, hunk {h:?}"
+						);
 					}
 				}
 			}

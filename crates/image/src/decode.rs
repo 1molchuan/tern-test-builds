@@ -106,7 +106,12 @@ fn jpeg(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Error> {
 
 /// [`jpeg`] in up to `threads` bands when the image has at least
 /// `band_pixels`.
-fn jpeg_in(bytes: &[u8], limits: Limits, band_pixels: usize, threads: usize) -> Result<(Bitmap, Orientation), Error> {
+fn jpeg_in(
+	bytes: &[u8],
+	limits: Limits,
+	band_pixels: usize,
+	threads: usize,
+) -> Result<(Bitmap, Orientation), Error> {
 	// The limits (checked below) bound the size, not the decoder's defaults.
 	// YCbCr converts to RGBA in the decoder, which picks its converter as
 	// it reads the headers.
@@ -132,7 +137,11 @@ fn jpeg_in(bytes: &[u8], limits: Limits, band_pixels: usize, threads: usize) -> 
 	}
 	let (w, h) = (width as usize, height as usize);
 	let mut pixels = vec![Rgba8::TRANSPARENT; w * h];
-	let strips = if w * h >= band_pixels { jpeg::strips(bytes, threads) } else { None };
+	let strips = if w * h >= band_pixels {
+		jpeg::strips(bytes, threads)
+	} else {
+		None
+	};
 	match strips {
 		Some(strips) => {
 			let mut jobs = Vec::with_capacity(strips.len());
@@ -145,17 +154,25 @@ fn jpeg_in(bytes: &[u8], limits: Limits, band_pixels: usize, threads: usize) -> 
 			let band = |(strip, rows, out): (&[u8], usize, &mut [Rgba8])| {
 				let mut decoder = JpegDecoder::new_with_options(ZCursor::new(strip), options);
 				decoder.decode_headers().map_err(malformed)?;
-				if decoder.dimensions() != Some((w, rows)) || decoder.input_colorspace() != Some(space) {
+				if decoder.dimensions() != Some((w, rows)) || decoder.input_colorspace() != Some(space)
+				{
 					return Err(malformed("JPEG restart band does not match the image"));
 				}
 				jpeg_into(decoder, options, space, out)
 			};
 			let head = jobs.remove(0);
 			std::thread::scope(|scope| {
-				let spawned: Vec<_> = jobs.into_iter().map(|job| scope.spawn(|| band(job))).collect();
+				let spawned: Vec<_> = jobs
+					.into_iter()
+					.map(|job| scope.spawn(|| band(job)))
+					.collect();
 				let mut result = band(head);
 				for handle in spawned {
-					result = result.and(handle.join().unwrap_or_else(|_| Err(malformed("JPEG band panicked"))));
+					result = result.and(
+						handle
+							.join()
+							.unwrap_or_else(|_| Err(malformed("JPEG band panicked"))),
+					);
 				}
 				result
 			})?;
@@ -176,7 +193,9 @@ fn jpeg_into(
 	// YCbCr comes out as RGBA from the decoder's SIMD color conversion,
 	// straight into place; the rest are converted here.
 	if space == ColorSpace::YCbCr {
-		return decoder.decode_into(bytemuck::cast_slice_mut(out)).map_err(malformed);
+		return decoder
+			.decode_into(bytemuck::cast_slice_mut(out))
+			.map_err(malformed);
 	}
 	decoder.set_options(options.jpeg_set_out_colorspace(space));
 	let samples = decoder.decode().map_err(malformed)?;
@@ -337,8 +356,20 @@ mod tests {
 			let one = jpeg_in(&jpeg, Limits::NONE, usize::MAX, 1).unwrap().0;
 			let banded = jpeg_in(&jpeg, Limits::NONE, 0, 4).unwrap().0;
 			assert_eq!((banded.width, banded.height), (one.width, one.height));
-			let diff = |a: &Rgba8, b: &Rgba8| a.0.iter().zip(&b.0).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
-			let worst = one.pixels.iter().zip(&banded.pixels).map(|(a, b)| diff(a, b)).max().unwrap_or(0);
+			let diff = |a: &Rgba8, b: &Rgba8| {
+				a.0.iter()
+					.zip(&b.0)
+					.map(|(x, y)| x.abs_diff(*y))
+					.max()
+					.unwrap_or(0)
+			};
+			let worst = one
+				.pixels
+				.iter()
+				.zip(&banded.pixels)
+				.map(|(a, b)| diff(a, b))
+				.max()
+				.unwrap_or(0);
 			if enc.sampling.1 == 1 {
 				assert_eq!(worst, 0, "{enc:?}: bands are exact without vertical chroma upsampling");
 			} else {

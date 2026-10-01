@@ -56,14 +56,26 @@ pub enum Motion {
 }
 
 /// Moves every selection by `motion`; `extend` keeps the anchors.
-pub fn motion(text: &Rope, map: &mut DisplayMap, sels: &Selections, motion: Motion, extend: bool) -> Selections {
+pub fn motion(
+	text: &Rope,
+	map: &mut DisplayMap,
+	sels: &Selections,
+	motion: Motion,
+	extend: bool,
+) -> Selections {
 	let mut out = sels.clone();
 	out.transform(|sel| move_one(text, map, sel, motion, extend));
 	out
 }
 
 /// One selection moved by `motion`.
-fn move_one(text: &Rope, map: &mut DisplayMap, sel: Selection, motion: Motion, extend: bool) -> Selection {
+fn move_one(
+	text: &Rope,
+	map: &mut DisplayMap,
+	sel: Selection,
+	motion: Motion,
+	extend: bool,
+) -> Selection {
 	let head = sel.head;
 	let collapse = !extend && !sel.is_empty();
 	let (to, goal) = match motion {
@@ -102,7 +114,13 @@ fn move_one(text: &Rope, map: &mut DisplayMap, sel: Selection, motion: Motion, e
 /// The position `rows` visual rows from `from` at the goal column (the
 /// column of `from` when there is none yet); past either end: the
 /// document's start or end.
-pub fn vertical(text: &Rope, map: &mut DisplayMap, from: usize, goal: Option<u32>, rows: i64) -> (usize, Option<u32>) {
+pub fn vertical(
+	text: &Rope,
+	map: &mut DisplayMap,
+	from: usize,
+	goal: Option<u32>,
+	rows: i64,
+) -> (usize, Option<u32>) {
 	let (_, row, col) = map.point(text, from);
 	let goal = goal.unwrap_or(col);
 	let mut target = row as i64 + rows;
@@ -169,7 +187,8 @@ pub fn word_of(text: &Rope, sel: Selection) -> Selection {
 /// A literal query for `needle` (whole word, case-sensitive when the
 /// needle came from expanding a caret to a word).
 fn query(needle: &str, word: bool) -> Option<Matcher> {
-	Matcher::new(&Query { pattern: needle.to_owned(), case: word, word, regex: false, within: None }).ok()
+	Matcher::new(&Query { pattern: needle.to_owned(), case: word, word, regex: false, within: None })
+		.ok()
 }
 
 /// ⌘D: selects the word under the primary caret, or adds the next
@@ -226,8 +245,17 @@ pub fn skip_next(text: &Rope, sels: &Selections, word: bool) -> (Selections, boo
 
 /// The next match at or after `from` (wrapping past the end, as
 /// `find_next` does) that no selection holds yet.
-fn next_free(text: &Rope, matcher: &Matcher, sels: &Selections, from: usize) -> Option<Range<usize>> {
-	let taken = |r: &Range<usize>| sels.iter().any(|s| s.start() == r.start && s.end() == r.end);
+fn next_free(
+	text: &Rope,
+	matcher: &Matcher,
+	sels: &Selections,
+	from: usize,
+) -> Option<Range<usize>> {
+	let taken = |r: &Range<usize>| {
+		sels
+			.iter()
+			.any(|s| s.start() == r.start && s.end() == r.end)
+	};
 	let mut at = from;
 	let mut wrapped = false;
 	// Each taken match is passed once: at most one step per selection.
@@ -264,19 +292,29 @@ pub fn select_all(text: &Rope, sels: &Selections) -> Selections {
 	let Some(matcher) = query(&needle, word) else {
 		return sels.clone();
 	};
-	let out: Vec<Selection> =
-		matcher.matches(text, 0..text.len()).take(limits::FIND_CAP).map(|r| Selection::new(r.start, r.end)).collect();
+	let out: Vec<Selection> = matcher
+		.matches(text, 0..text.len())
+		.take(limits::FIND_CAP)
+		.map(|r| Selection::new(r.start, r.end))
+		.collect();
 	if out.is_empty() {
 		return sels.clone();
 	}
-	let primary = out.iter().position(|s| s.start() == target.start()).unwrap_or(0);
+	let primary = out
+		.iter()
+		.position(|s| s.start() == target.start())
+		.unwrap_or(0);
 	Selections::new(out, primary)
 }
 
 /// ⌃⇧↑ (`down` false) / ⌃⇧↓: a caret on the row above the topmost caret
 /// (below the bottommost), at its goal column.
 pub fn add_caret(text: &Rope, map: &mut DisplayMap, sels: &Selections, down: bool) -> Selections {
-	let edge = if down { sels.iter().max_by_key(|s| s.head) } else { sels.iter().min_by_key(|s| s.head) };
+	let edge = if down {
+		sels.iter().max_by_key(|s| s.head)
+	} else {
+		sels.iter().min_by_key(|s| s.head)
+	};
 	let Some(edge) = edge.copied() else {
 		return sels.clone();
 	};
@@ -325,7 +363,12 @@ pub fn collapse(sels: &Selections) -> Option<Selections> {
 /// The byte range of the bracket pair around `at` (the bracket before or
 /// after the caret and its match), skipping brackets in strings and
 /// comments (`quoted`) and scanning at most `limit` bytes.
-pub fn bracket_pair(text: &Rope, at: usize, quoted: &dyn Fn(usize) -> bool, limit: usize) -> Option<(usize, usize)> {
+pub fn bracket_pair(
+	text: &Rope,
+	at: usize,
+	quoted: &dyn Fn(usize) -> bool,
+	limit: usize,
+) -> Option<(usize, usize)> {
 	let is_open = |c: char| matches!(c, '(' | '[' | '{');
 	let is_close = |c: char| matches!(c, ')' | ']' | '}');
 	let partner = |c: char| match c {
@@ -337,7 +380,10 @@ pub fn bracket_pair(text: &Rope, at: usize, quoted: &dyn Fn(usize) -> bool, limi
 		_ => '{',
 	};
 	// Prefer the bracket after the caret, then the one before.
-	let candidates = [text.chars_at(at).next().map(|c| (at, c)), text.chars_before(at).next().map(|c| (at - c.len_utf8(), c))];
+	let candidates = [
+		text.chars_at(at).next().map(|c| (at, c)),
+		text.chars_before(at).next().map(|c| (at - c.len_utf8(), c)),
+	];
 	for (pos, c) in candidates.into_iter().flatten() {
 		if !(is_open(c) || is_close(c)) || quoted(pos) {
 			continue;
@@ -419,13 +465,25 @@ mod tests {
 		let text = rope("    let x\n");
 		let mut m = map(&text);
 		let sel = Selections::single(Selection::new(5, 8));
-		assert_eq!(motion(&text, &mut m, &sel, Motion::Left, false).primary().head, 5);
-		assert_eq!(motion(&text, &mut m, &sel, Motion::Right, false).primary().head, 8);
-		let home = motion(&text, &mut m, &Selections::single(Selection::caret(8)), Motion::RowStart, false);
+		assert_eq!(
+			motion(&text, &mut m, &sel, Motion::Left, false)
+				.primary()
+				.head,
+			5
+		);
+		assert_eq!(
+			motion(&text, &mut m, &sel, Motion::Right, false)
+				.primary()
+				.head,
+			8
+		);
+		let home =
+			motion(&text, &mut m, &Selections::single(Selection::caret(8)), Motion::RowStart, false);
 		assert_eq!(home.primary().head, 4);
 		let home = motion(&text, &mut m, &home, Motion::RowStart, false);
 		assert_eq!(home.primary().head, 0);
-		let ext = motion(&text, &mut m, &Selections::single(Selection::caret(4)), Motion::RowEnd, true);
+		let ext =
+			motion(&text, &mut m, &Selections::single(Selection::caret(4)), Motion::RowEnd, true);
 		assert_eq!((ext.primary().anchor, ext.primary().head), (4, 9));
 	}
 

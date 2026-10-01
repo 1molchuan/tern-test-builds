@@ -1,7 +1,7 @@
 //! The editor's input: text intents from the edit context (typing, IME
-//! composition, editing commands, paste), the Markdown chords ([`super::keys`]),
-//! the pointer (caret, word and block selection, atoms, links, the
-//! margin), drops of files, and the clipboard with its HTML flavour.
+//! composition, editing commands, paste), the Markdown chords
+//! ([`super::keys`]), the pointer (caret, word and block selection, atoms,
+//! links, the margin), drops of files, and the clipboard with its HTML flavour.
 //!
 //! Every handler re-borrows the editor and its document through
 //! [`EditorHost::editor`] and gives the borrow back before telling the host
@@ -12,7 +12,9 @@ use std::ops::Range;
 use stencil_kit::markdown::TaskToggle;
 use stencil_markdown::Marks;
 use stencil_textbuf::{Selection, Transaction};
-use stencil_ui::{BeforeInput, DropOp, EditCommand, Event, EventKind, Key, NodeId, PointerButton, Ui};
+use stencil_ui::{
+	BeforeInput, DropOp, EditCommand, Event, EventKind, Key, NodeId, PointerButton, Ui,
+};
 
 use super::{
 	MarkdownEditor, Preedit,
@@ -79,10 +81,12 @@ pub fn report<A: EditorHost>(app: &mut A, id: u64, did: Did) {
 		Did::PickImage => {
 			if !app.pick_image(id) {
 				// No picker: an image with its path to type.
-				let did = with(app, id, |ed, ui, doc| ed.edit(ui, doc, |ctx, sel| {
-					let q = sel.head..sel.head;
-					block::insert_block(ctx, sel, q, &block::Insert::Image(String::new()))
-				}));
+				let did = with(app, id, |ed, ui, doc| {
+					ed.edit(ui, doc, |ctx, sel| {
+						let q = sel.head..sel.head;
+						block::insert_block(ctx, sel, q, &block::Insert::Image(String::new()))
+					})
+				});
 				report(app, id, did.unwrap_or(Did::Nothing));
 			}
 		},
@@ -121,7 +125,11 @@ pub fn wire<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, id: u64) {
 		});
 	});
 	ui.on(root, EventKind::DragOver, move |_app: &mut A, ev| {
-		if ev.data.as_ref().is_some_and(|d| !d.files.is_empty() || d.text.is_some() || !d.urls.is_empty()) {
+		if ev
+			.data
+			.as_ref()
+			.is_some_and(|d| !d.files.is_empty() || d.text.is_some() || !d.urls.is_empty())
+		{
 			ev.set_drop_operation(Some(DropOp::Copy));
 			ev.prevent();
 		}
@@ -132,19 +140,42 @@ pub fn wire<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, id: u64) {
 impl MarkdownEditor {
 	/// The context of the chunks holding `range` (and, `wide`, one chunk
 	/// on each side: block ops reach the neighbouring block) for an op.
-	pub(super) fn ctx<R>(&mut self, range: Range<usize>, wide: bool, f: impl FnOnce(&Ctx) -> R) -> R {
+	pub(super) fn ctx<R>(
+		&mut self,
+		range: Range<usize>,
+		wide: bool,
+		f: impl FnOnce(&Ctx) -> R,
+	) -> R {
 		if self.chunks.list.is_empty() {
 			let map = stencil_markdown::SourceMap::default();
-			let ctx = Ctx { src: "", map: &map, base: 0, len: 0, style: &self.chunks.style, defs: &self.chunks.defs };
+			let ctx = Ctx {
+				src:   "",
+				map:   &map,
+				base:  0,
+				len:   0,
+				style: &self.chunks.style,
+				defs:  &self.chunks.defs,
+			};
 			return f(&ctx);
 		}
 		let a = self.chunks.index_of(range.start);
 		let b = self.chunks.index_of(range.end);
-		let r = if wide { a.saturating_sub(1)..(b + 2).min(self.chunks.list.len()) } else { a..b + 1 };
+		let r = if wide {
+			a.saturating_sub(1)..(b + 2).min(self.chunks.list.len())
+		} else {
+			a..b + 1
+		};
 		let span = self.chunks.span(r.clone());
 		let (base, map) = self.chunks.region(r);
 		let src = &self.chunks.src[span];
-		let ctx = Ctx { src, map: &map, base, len: self.chunks.src.len(), style: &self.chunks.style, defs: &self.chunks.defs };
+		let ctx = Ctx {
+			src,
+			map: &map,
+			base,
+			len: self.chunks.src.len(),
+			style: &self.chunks.style,
+			defs: &self.chunks.defs,
+		};
 		f(&ctx)
 	}
 
@@ -169,7 +200,12 @@ impl MarkdownEditor {
 
 	/// Applies `tx` (built from this view's selection) to the document and
 	/// shows it; the caret goes where the op put it.
-	pub(super) fn commit<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, mut tx: Transaction) -> Did {
+	pub(super) fn commit<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+		mut tx: Transaction,
+	) -> Did {
 		if tx.changes.is_empty() {
 			self.set_selection(ui, tx.after.primary());
 			return Did::Moved;
@@ -190,8 +226,18 @@ impl MarkdownEditor {
 	}
 
 	/// Moves the selection's head to `to` (`extend`: keeping the anchor).
-	fn move_to<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, to: usize, extend: bool) -> Did {
-		let sel = if extend { Selection::new(self.sel.anchor, to) } else { Selection::caret(to) };
+	fn move_to<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		to: usize,
+		extend: bool,
+	) -> Did {
+		let sel = if extend {
+			Selection::new(self.sel.anchor, to)
+		} else {
+			Selection::caret(to)
+		};
 		self.set_selection(ui, sel);
 		self.reveal(ui, doc, to, false);
 		Did::Moved
@@ -201,7 +247,12 @@ impl MarkdownEditor {
 	/// `~`, escapes it in a table cell, opens the slash menu for `/`, and
 	/// keeps marks pending when Markdown could not give the typed text the
 	/// marks it should have (a space at a bold run's end).
-	pub(super) fn type_text<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, text: &str) -> Did {
+	pub(super) fn type_text<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+		text: &str,
+	) -> Did {
 		if !self.editable || doc.read_only() {
 			return Did::Refused;
 		}
@@ -227,13 +278,16 @@ impl MarkdownEditor {
 			}
 		}
 		let in_table = self.ctx(sel.range(), false, |ctx| {
-			ctx.local(sel.head).and_then(|l| table::cell_at(ctx, l)).is_some()
+			ctx.local(sel.head)
+				.and_then(|l| table::cell_at(ctx, l))
+				.is_some()
 		});
 		let pending = self.pending;
 		if !pending.is_empty() {
 			self.chunks.settle_style();
 		}
-		let (intended, _) = self.ctx(sel.range(), false, |ctx| ops::marks_at(ctx, Selection::caret(sel.start())));
+		let (intended, _) =
+			self.ctx(sel.range(), false, |ctx| ops::marks_at(ctx, Selection::caret(sel.start())));
 		let intended = apply_pending(intended, pending);
 		let did = if in_table {
 			self.edit(ui, doc, |ctx, sel| table::typed(ctx, sel, text, pending))
@@ -242,7 +296,8 @@ impl MarkdownEditor {
 		};
 		if let Did::Edited(_) = &did {
 			let caret = self.sel.head;
-			let (actual, _) = self.ctx(caret..caret, false, |ctx| ops::marks_at(ctx, Selection::caret(caret)));
+			let (actual, _) =
+				self.ctx(caret..caret, false, |ctx| ops::marks_at(ctx, Selection::caret(caret)));
 			let (on, off) = (diff(intended, actual), diff(actual, intended));
 			self.pending = Pending { on, off };
 			if text == "/" {
@@ -257,7 +312,8 @@ impl MarkdownEditor {
 	/// A collapsed ⌘B/⌘I/⇧⌘X: the next typed text toggles `mark`.
 	fn toggle_pending(&mut self, mark: Marks) {
 		let head = self.sel.head;
-		let (marks, _) = self.ctx(head..head, false, |ctx| ops::marks_at(ctx, Selection::caret(head)));
+		let (marks, _) =
+			self.ctx(head..head, false, |ctx| ops::marks_at(ctx, Selection::caret(head)));
 		let has = apply_pending(marks, self.pending).contains(mark);
 		self.pending = self.pending.toggle(mark, has);
 	}
@@ -280,19 +336,33 @@ impl MarkdownEditor {
 	fn line_edge<A: EditorHost>(&mut self, ui: &mut Ui<A>, end: bool) -> Option<usize> {
 		let rect = self.caret_rect(ui, self.sel.head)?;
 		let col = ui.rect(self.col);
-		let x = if end { col.x + col.w - 1.0 } else { col.x + 1.0 };
+		let x = if end {
+			col.x + col.w - 1.0
+		} else {
+			col.x + 1.0
+		};
 		self.offset_at(ui, x, rect.y + rect.h / 2.0)
 	}
 
 	/// ↑/↓: the stop on the line above or below at the goal x; into an
 	/// inline code block when the line is one.
-	fn vertical<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, down: bool, extend: bool) -> Did {
+	fn vertical<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+		down: bool,
+		extend: bool,
+	) -> Did {
 		let Some(rect) = self.caret_rect(ui, self.sel.head) else {
 			return Did::Nothing;
 		};
 		let x = *self.goal.get_or_insert(rect.x);
 		let step = rect.h.max(8.0);
-		let mut y = if down { rect.y + rect.h + step * 0.5 } else { rect.y - step * 0.5 };
+		let mut y = if down {
+			rect.y + rect.h + step * 0.5
+		} else {
+			rect.y - step * 0.5
+		};
 		let view = ui.rect(self.root);
 		// Keep the target on screen (the page scrolls with the caret).
 		if y < view.y || y > view.y + view.h {
@@ -311,7 +381,11 @@ impl MarkdownEditor {
 				}
 			}) {
 			let body = self.codes[k].body.clone();
-			let at = if down { body.start } else { doc.text.line_to_byte(doc.text.byte_to_line(body.end)) };
+			let at = if down {
+				body.start
+			} else {
+				doc.text.line_to_byte(doc.text.byte_to_line(body.end))
+			};
 			let code = &mut self.codes[k].view;
 			code.focus(ui);
 			code.set_caret(ui, doc, at);
@@ -345,23 +419,36 @@ impl MarkdownEditor {
 			if start >= head {
 				return self.backspace(ui, doc, Unit::Char);
 			}
-			return self.edit(ui, doc, |ctx, sel| ops::delete(ctx, Selection::new(start, head)).map(|mut t| {
-				t.before = stencil_textbuf::Selections::single(sel);
-				t
-			}));
+			return self.edit(ui, doc, |ctx, sel| {
+				ops::delete(ctx, Selection::new(start, head)).map(|mut t| {
+					t.before = stencil_textbuf::Selections::single(sel);
+					t
+				})
+			});
 		}
 		let head = self.sel.head;
-		let in_table = self.sel.is_empty() && self.ctx(head..head, false, |ctx| {
-			ctx.local(head).and_then(|l| table::cell_at(ctx, l)).is_some()
-		});
+		let in_table = self.sel.is_empty()
+			&& self.ctx(head..head, false, |ctx| {
+				ctx.local(head)
+					.and_then(|l| table::cell_at(ctx, l))
+					.is_some()
+			});
 		if in_table {
 			let head = self.sel.head;
-			let from = self.ctx(head..head, false, |ctx| ctx.local(head).and_then(|l| nav::left(ctx, l, unit)).map(|l| l + ctx.base));
+			let from = self.ctx(head..head, false, |ctx| {
+				ctx.local(head)
+					.and_then(|l| nav::left(ctx, l, unit))
+					.map(|l| l + ctx.base)
+			});
 			if let Some(from) = from
-				&& self.ctx(from..from, false, |ctx| ctx.local(from).and_then(|l| table::cell_at(ctx, l)))
-					== self.ctx(head..head, false, |ctx| ctx.local(head).and_then(|l| table::cell_at(ctx, l)))
-			{
-				return self.edit(ui, doc, |ctx, _| table::typed(ctx, Selection::new(from, head), "", Pending::default()));
+				&& self
+					.ctx(from..from, false, |ctx| ctx.local(from).and_then(|l| table::cell_at(ctx, l)))
+					== self.ctx(head..head, false, |ctx| {
+						ctx.local(head).and_then(|l| table::cell_at(ctx, l))
+					}) {
+				return self.edit(ui, doc, |ctx, _| {
+					table::typed(ctx, Selection::new(from, head), "", Pending::default())
+				});
 			}
 			return Did::Nothing;
 		}
@@ -389,7 +476,10 @@ impl MarkdownEditor {
 				.iter()
 				.filter_map(|r| {
 					let l = ctx.local(r.start)?;
-					let leaf = ctx.leaf_at(l).or_else(|| ctx.leaves().find(|&x| ctx.block(x).span.start as usize >= l))?;
+					let leaf = ctx.leaf_at(l).or_else(|| {
+						ctx.leaves()
+							.find(|&x| ctx.block(x).span.start as usize >= l)
+					})?;
 					Some(block::unit_of(ctx, leaf))
 				})
 				.collect();
@@ -409,7 +499,11 @@ impl MarkdownEditor {
 			self.ctx(sel.range(), false, |ctx| ops::copy(ctx, sel))
 		} else {
 			let eol = self.chunks.style.eol;
-			let parts: Vec<&str> = self.picked.iter().map(|r| &self.chunks.src[r.clone()]).collect();
+			let parts: Vec<&str> = self
+				.picked
+				.iter()
+				.map(|r| &self.chunks.src[r.clone()])
+				.collect();
 			parts.join(&format!("{eol}{eol}"))
 		};
 		let html = super::html::render(&text);
@@ -422,7 +516,9 @@ impl MarkdownEditor {
 		let picked = !self.picked.is_empty();
 		let did = self.edit(ui, doc, |ctx, sel| {
 			let l = ctx.local(at)?;
-			let leaf = ctx.leaf_at(l).or_else(|| block::empty_item_at(ctx, l).map(|i| i + 1))?;
+			let leaf = ctx
+				.leaf_at(l)
+				.or_else(|| block::empty_item_at(ctx, l).map(|i| i + 1))?;
 			let unit = block::unit_of(ctx, leaf.min(ctx.map.blocks.len() as u32 - 1));
 			block::move_by(ctx, sel, unit, down)
 		});
@@ -453,7 +549,9 @@ impl MarkdownEditor {
 		}
 		let head = self.sel.head;
 		let step = self.ctx(head..head, false, |ctx| {
-			ctx.local(head).and_then(|l| table::cell_at(ctx, l)).map(|_| table::step(ctx, Selection::caret(head), false, true))
+			ctx.local(head)
+				.and_then(|l| table::cell_at(ctx, l))
+				.map(|_| table::step(ctx, Selection::caret(head), false, true))
 		});
 		match step {
 			Some(Some(table::Move::To(l))) => {
@@ -476,7 +574,9 @@ impl MarkdownEditor {
 	fn tab<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, back: bool) -> Did {
 		let head = self.sel.head;
 		let step = self.ctx(head..head, false, |ctx| {
-			ctx.local(head).and_then(|l| table::cell_at(ctx, l)).map(|_| table::step(ctx, Selection::caret(head), back, false))
+			ctx.local(head)
+				.and_then(|l| table::cell_at(ctx, l))
+				.map(|_| table::step(ctx, Selection::caret(head), back, false))
 		});
 		match step {
 			Some(Some(table::Move::To(l))) => {
@@ -502,7 +602,9 @@ impl MarkdownEditor {
 		}
 		self.ctx(sel.range(), false, |ctx| {
 			let (a, b) = (ctx.local(sel.start())?, ctx.local(sel.end())?);
-			nav::atom_between(ctx, a, b).filter(|r| r.start == a && r.end == b).map(|r| r.start + ctx.base..r.end + ctx.base)
+			nav::atom_between(ctx, a, b)
+				.filter(|r| r.start == a && r.end == b)
+				.map(|r| r.start + ctx.base..r.end + ctx.base)
 		})
 	}
 
@@ -532,13 +634,16 @@ impl MarkdownEditor {
 
 	/// ⇧↑/⇧↓ in block selection: extends it by the unit above or below.
 	fn extend_picked<A: EditorHost>(&mut self, ui: &mut Ui<A>, down: bool) -> Did {
-		let (Some(first), Some(last)) = (self.picked.first().cloned(), self.picked.last().cloned()) else {
+		let (Some(first), Some(last)) = (self.picked.first().cloned(), self.picked.last().cloned())
+		else {
 			return Did::Nothing;
 		};
 		let next = if down {
 			self.stop_after(last.end).and_then(|a| self.unit_range(a))
 		} else {
-			self.stop_before(first.start).and_then(|a| self.unit_range(a))
+			self
+				.stop_before(first.start)
+				.and_then(|a| self.unit_range(a))
 		};
 		if let Some(r) = next
 			&& !self.picked.contains(&r)
@@ -574,13 +679,13 @@ impl MarkdownEditor {
 }
 
 /// `marks` with `pending` applied.
-fn apply_pending(marks: Marks, p: Pending) -> Marks {
+const fn apply_pending(marks: Marks, p: Pending) -> Marks {
 	let bits = (marks.bits() | p.on.bits()) & !p.off.bits();
 	ops::inline::marks_from(bits & !Marks::LINK.bits())
 }
 
 /// The marks in `a` and not in `b`.
-fn diff(a: Marks, b: Marks) -> Marks {
+const fn diff(a: Marks, b: Marks) -> Marks {
 	ops::inline::marks_from(a.bits() & !b.bits() & !Marks::LINK.bits())
 }
 
@@ -621,7 +726,12 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// An editing command.
-fn command<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, doc: &mut Document, cmd: EditCommand) -> Did {
+fn command<A: EditorHost>(
+	ed: &mut MarkdownEditor,
+	ui: &mut Ui<A>,
+	doc: &mut Document,
+	cmd: EditCommand,
+) -> Did {
 	let sel = ed.sel;
 	if !matches!(cmd, EditCommand::MoveUp { .. } | EditCommand::MoveDown { .. }) {
 		ed.goal = None;
@@ -635,7 +745,11 @@ fn command<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, doc: &mut Doc
 				ed.picked.clear();
 				return ed.move_to(ui, doc, at, false);
 			}
-			let to = if right { ed.stop_after(head) } else { ed.stop_before(head) };
+			let to = if right {
+				ed.stop_after(head)
+			} else {
+				ed.stop_before(head)
+			};
 			let Some(to) = to else {
 				return Did::Nothing;
 			};
@@ -646,7 +760,11 @@ fn command<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, doc: &mut Doc
 					nav::atom_between(ctx, a, b).map(|r| r.start + ctx.base..r.end + ctx.base)
 				});
 				if let Some(atom) = atom {
-					let sel = if right { Selection::new(atom.start, atom.end) } else { Selection::new(atom.end, atom.start) };
+					let sel = if right {
+						Selection::new(atom.start, atom.end)
+					} else {
+						Selection::new(atom.end, atom.start)
+					};
 					ed.set_selection(ui, sel);
 					return Did::Moved;
 				}
@@ -657,14 +775,19 @@ fn command<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, doc: &mut Doc
 			let right = matches!(cmd, EditCommand::MoveWordRight { .. });
 			let to = ed.ctx(head..head, true, |ctx| {
 				let l = ctx.local(head)?;
-				let to = if right { nav::right(ctx, l, Unit::Word) } else { nav::left(ctx, l, Unit::Word) }?;
+				let to = if right {
+					nav::right(ctx, l, Unit::Word)
+				} else {
+					nav::left(ctx, l, Unit::Word)
+				}?;
 				Some(to + ctx.base)
 			});
 			to.map_or(Did::Nothing, |to| ed.move_to(ui, doc, to, extend))
 		},
 		EditCommand::MoveLineStart { extend } | EditCommand::MoveLineEnd { extend } => {
 			let end = matches!(cmd, EditCommand::MoveLineEnd { .. });
-			ed.line_edge(ui, end).map_or(Did::Nothing, |to| ed.move_to(ui, doc, to, extend))
+			ed.line_edge(ui, end)
+				.map_or(Did::Nothing, |to| ed.move_to(ui, doc, to, extend))
 		},
 		EditCommand::MoveUp { extend } | EditCommand::MoveDown { extend } => {
 			let down = matches!(cmd, EditCommand::MoveDown { .. });
@@ -688,7 +811,11 @@ fn command<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, doc: &mut Doc
 			if !ed.picked.is_empty() {
 				return ed.delete_picked(ui, doc);
 			}
-			let unit = if matches!(cmd, EditCommand::DeleteWordForward) { Unit::Word } else { Unit::Char };
+			let unit = if matches!(cmd, EditCommand::DeleteWordForward) {
+				Unit::Word
+			} else {
+				Unit::Char
+			};
 			ed.edit(ui, doc, |ctx, sel| block::delete_forward(ctx, sel, unit))
 		},
 		EditCommand::InsertNewline => ed.enter(ui, doc),
@@ -713,7 +840,7 @@ fn command<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, doc: &mut Doc
 			match did {
 				Did::Edited(tx) => {
 					// The clipboard gets the text; the host the edit.
-					ui.input.copied = Some(text.clone());
+					ui.input.copied = Some(text);
 					let _ = html;
 					Did::Edited(tx)
 				},
@@ -737,12 +864,11 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let key = press.key.clone();
 	// The slash menu steers with the arrows while it is open.
 	let slash = with(app, id, |ed, ui, doc| {
-		if ed.menus.slash.is_none() {
-			return None;
-		}
+		ed.menus.slash.as_ref()?;
 		match key {
 			Key::Up | Key::Down => {
-				ed.menus.slash_step(ui, if key == Key::Down { 1 } else { -1 });
+				ed.menus
+					.slash_step(ui, if key == Key::Down { 1 } else { -1 });
 				Some(Did::Nothing)
 			},
 			Key::Escape => {
@@ -777,7 +903,10 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 				let r = ed.picked.first().cloned()?;
 				let did = ed.edit(ui, doc, |ctx, sel| {
 					let l = ctx.local(r.start)?;
-					let leaf = ctx.leaf_at(l).or_else(|| ctx.leaves().find(|&x| ctx.block(x).span.start as usize >= l))?;
+					let leaf = ctx.leaf_at(l).or_else(|| {
+						ctx.leaves()
+							.find(|&x| ctx.block(x).span.start as usize >= l)
+					})?;
 					block::duplicate(ctx, sel, block::unit_of(ctx, leaf))
 				});
 				let head = ed.sel.head;
@@ -836,8 +965,13 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let (x, y, clicks, mods, target) = (ev.x, ev.y, ev.clicks, ev.mods, ev.target);
 	let did = with(app, id, |ed, ui, doc| {
 		// Inline code views, task boxes, menus and handles take their own.
-		if ed.codes.iter().any(|c| c.attached && super::view::is_inside(ui, target, c.view.root()))
-			|| ui.closest(target, ".cb,.mde-handle,.mde-pop,.mde-chip,button,input,textarea").is_some()
+		if ed
+			.codes
+			.iter()
+			.any(|c| c.attached && super::view::is_inside(ui, target, c.view.root()))
+			|| ui
+				.closest(target, ".cb,.mde-handle,.mde-pop,.mde-chip,button,input,textarea")
+				.is_some()
 		{
 			return None;
 		}
@@ -874,19 +1008,22 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let sel = match clicks {
 			2 => {
 				let (a, b) = ed.ctx(at..at, false, |ctx| {
-					ctx.local(at).and_then(|l| nav::word(ctx, l)).map_or((at, at), |(a, b)| (a + ctx.base, b + ctx.base))
+					ctx.local(at)
+						.and_then(|l| nav::word(ctx, l))
+						.map_or((at, at), |(a, b)| (a + ctx.base, b + ctx.base))
 				});
 				ed.drag = Some(Drag::Words(a, b));
 				Selection::new(a, b)
 			},
 			n if n >= 3 => {
-				let (a, b) = ed.ctx(at..at, false, |ctx| {
-					let l = ctx.local(at)?;
-					let leaf = ctx.leaf_at(l)?;
-					let (a, b) = nav::block_extent(ctx, leaf);
-					Some((a + ctx.base, b + ctx.base))
-				})
-				.unwrap_or((at, at));
+				let (a, b) = ed
+					.ctx(at..at, false, |ctx| {
+						let l = ctx.local(at)?;
+						let leaf = ctx.leaf_at(l)?;
+						let (a, b) = nav::block_extent(ctx, leaf);
+						Some((a + ctx.base, b + ctx.base))
+					})
+					.unwrap_or((at, at));
 				ed.drag = Some(Drag::Blocks(a, b));
 				Selection::new(a, b)
 			},
@@ -929,13 +1066,23 @@ fn pointermove<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			Drag::Chars(anchor) => ed.set_selection(ui, Selection::new(anchor, at)),
 			Drag::Words(a, b) => {
 				let (wa, wb) = ed.ctx(at..at, false, |ctx| {
-					ctx.local(at).and_then(|l| nav::word(ctx, l)).map_or((at, at), |(p, q)| (p + ctx.base, q + ctx.base))
+					ctx.local(at)
+						.and_then(|l| nav::word(ctx, l))
+						.map_or((at, at), |(p, q)| (p + ctx.base, q + ctx.base))
 				});
-				let sel = if at < a { Selection::new(b, wa) } else { Selection::new(a, wb.max(b)) };
+				let sel = if at < a {
+					Selection::new(b, wa)
+				} else {
+					Selection::new(a, wb.max(b))
+				};
 				ed.set_selection(ui, sel);
 			},
 			Drag::Blocks(a, b) => {
-				let sel = if at < a { Selection::new(b, at) } else { Selection::new(a, at.max(b)) };
+				let sel = if at < a {
+					Selection::new(b, at)
+				} else {
+					Selection::new(a, at.max(b))
+				};
 				ed.set_selection(ui, sel);
 			},
 			Drag::Units(from) => {
@@ -977,7 +1124,11 @@ fn pointerup<A: EditorHost>(app: &mut A, id: u64, _ev: &mut Event) {
 /// or a path relative to the document.
 pub fn link_target<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<OpenTarget> {
 	let a = ui.closest(node, "a,.ilink")?;
-	let href = ui.attr(a, "href").or_else(|| ui.attr(a, "data-go"))?.text()?.into_owned();
+	let href = ui
+		.attr(a, "href")
+		.or_else(|| ui.attr(a, "data-go"))?
+		.text()?
+		.into_owned();
 	Some(target_of(&href))
 }
 
@@ -987,7 +1138,12 @@ pub fn target_of(href: &str) -> OpenTarget {
 		return OpenTarget::Anchor(slug.to_owned());
 	}
 	let scheme = href.split_once(':').map(|(s, _)| s);
-	if scheme.is_some_and(|s| s.len() > 1 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))) {
+	if scheme.is_some_and(|s| {
+		s.len() > 1
+			&& s
+				.chars()
+				.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+	}) {
 		return OpenTarget::Url(href.to_owned());
 	}
 	let (path, line, col) = crate::file::split_position(href.split('#').next().unwrap_or(href));
@@ -1030,20 +1186,28 @@ fn dropped<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let (x, y) = (ev.x, ev.y);
 	let mut lines = Vec::new();
 	for path in &data.files {
-		let link = app.link_path(id, path).unwrap_or_else(|| path.to_string_lossy().into_owned());
-		let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-		let image = path
-			.extension()
-			.and_then(|e| e.to_str())
-			.is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"));
+		let link = app
+			.link_path(id, path)
+			.unwrap_or_else(|| path.to_string_lossy().into_owned());
+		let name = path
+			.file_stem()
+			.map(|s| s.to_string_lossy().into_owned())
+			.unwrap_or_default();
+		let image = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+			matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg")
+		});
 		let dest = ops::destination_of(&link);
-		lines.push(if image { format!("![{name}]({dest})") } else { format!("[{name}]({dest})") });
+		lines.push(if image {
+			format!("![{name}]({dest})")
+		} else {
+			format!("[{name}]({dest})")
+		});
 	}
 	for url in &data.urls {
 		lines.push(format!("<{url}>"));
 	}
 	if lines.is_empty()
-		&& let Some(text) = data.text.clone()
+		&& let Some(text) = data.text
 	{
 		lines.push(text);
 	}
@@ -1065,7 +1229,12 @@ fn dropped<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// Inserts an image link to `path` as a block at the caret.
-pub fn insert_image<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, doc: &mut Document, path: &str) -> Option<Transaction> {
+pub fn insert_image<A: EditorHost>(
+	ed: &mut MarkdownEditor,
+	ui: &mut Ui<A>,
+	doc: &mut Document,
+	path: &str,
+) -> Option<Transaction> {
 	let did = ed.edit(ui, doc, |ctx, sel| {
 		let q = sel.head..sel.head;
 		block::insert_block(ctx, sel, q, &block::Insert::Image(path.to_owned()))
@@ -1114,12 +1283,19 @@ impl MarkdownEditor {
 		let at = self.caret_rect(ui, head);
 		let _ = doc;
 		if let Some(rect) = at {
-			self.menus.open_card(ui, self.id, rect, url.unwrap_or_default(), true);
+			self
+				.menus
+				.open_card(ui, self.id, rect, url.unwrap_or_default(), true);
 		}
 	}
 
 	/// Opens atom `atom`'s source popover (math, diagrams, HTML, images).
-	pub(super) fn open_atom<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, atom: Range<usize>) {
+	pub(super) fn open_atom<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		atom: Range<usize>,
+	) {
 		let body = self.ctx(atom.clone(), false, |ctx| {
 			let l = ctx.local(atom.start)?..ctx.local(atom.end)?;
 			let b = ops::atom_body(ctx, l);
@@ -1133,9 +1309,13 @@ impl MarkdownEditor {
 			let i = ctx.map.runs.partition_point(|r| (r.src.end as usize) <= l);
 			ctx.map.runs.get(i).map(|r| r.kind)
 		});
-		let rect = self.caret_rect(ui, atom.start).unwrap_or_else(|| ui.rect(self.col));
+		let rect = self
+			.caret_rect(ui, atom.start)
+			.unwrap_or_else(|| ui.rect(self.col));
 		let _ = doc;
 		let source = self.chunks.src[body.clone()].to_owned();
-		self.menus.open_source(ui, self.id, rect, atom, body, source, kind);
+		self
+			.menus
+			.open_source(ui, self.id, rect, atom, body, source, kind);
 	}
 }

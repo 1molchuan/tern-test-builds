@@ -56,7 +56,14 @@ pub struct Style {
 
 impl Default for Style {
 	fn default() -> Self {
-		Self { em: "*", strong: "**", bullet: "-", hard_break: "\\", eol: "\n", stars: false }
+		Self {
+			em:         "*",
+			strong:     "**",
+			bullet:     "-",
+			hard_break: "\\",
+			eol:        "\n",
+			stars:      false,
+		}
 	}
 }
 
@@ -236,7 +243,8 @@ impl<'a> Ctx<'a> {
 
 	/// Whether local offset `at` lies inside some top-level block's span.
 	pub fn inside(&self, at: usize) -> bool {
-		self.map
+		self
+			.map
 			.blocks
 			.iter()
 			.filter(|b| b.parent == BlockSpan::ROOT)
@@ -245,7 +253,10 @@ impl<'a> Ctx<'a> {
 
 	/// Whether leaf `leaf` holds inline content the model edits.
 	pub fn is_inline(&self, leaf: u32) -> bool {
-		matches!(self.block(leaf).kind, BlockKind::Heading { .. } | BlockKind::Paragraph | BlockKind::Table { .. })
+		matches!(
+			self.block(leaf).kind,
+			BlockKind::Heading { .. } | BlockKind::Paragraph | BlockKind::Table { .. }
+		)
 	}
 
 	/// The local offset of leaf `leaf`'s first caret stop.
@@ -264,7 +275,13 @@ impl<'a> Ctx<'a> {
 			.iter()
 			.rev()
 			.find(|r| r.kind != RunKind::Marker)
-			.map_or(ix(b.span.end), |r| if r.kind == RunKind::Break { ix(r.src.start) } else { ix(r.src.end) })
+			.map_or(ix(b.span.end), |r| {
+				if r.kind == RunKind::Break {
+					ix(r.src.start)
+				} else {
+					ix(r.src.end)
+				}
+			})
 	}
 
 	/// The leaves in document order.
@@ -339,14 +356,28 @@ impl<'a> Ctx<'a> {
 	/// pieces, with the local offsets of `carets` after it.
 	pub fn rewrite(&self, model: &Inline, carets: &[(usize, usize)]) -> (LocalEdit, Vec<usize>) {
 		let mut out = String::with_capacity(model.end - model.start + 16);
-		let at = inline::write(&model.pieces, &model.links, self.src, self.map, self.style, carets, &mut out);
+		let at = inline::write(
+			&model.pieces,
+			&model.links,
+			self.src,
+			self.map,
+			self.style,
+			carets,
+			&mut out,
+		);
 		let edit = trimmed(self.src, model.start..model.end, &out);
 		(edit, at.into_iter().map(|a| model.start + a).collect())
 	}
 
 	/// A transaction of local `edits` (ascending, disjoint) moving the
 	/// selection from `before` to local `after`.
-	pub fn tx(&self, edits: Vec<LocalEdit>, before: Selection, after: Selection, kind: EditKind) -> Transaction {
+	pub fn tx(
+		&self,
+		edits: Vec<LocalEdit>,
+		before: Selection,
+		after: Selection,
+		kind: EditKind,
+	) -> Transaction {
 		let mut b = ChangeSet::builder(self.len);
 		for (range, text) in edits {
 			if range.is_empty() && text.is_empty() {
@@ -442,9 +473,17 @@ pub fn is_gap(ctx: &Ctx, at: usize) -> bool {
 	}
 	// A region's first line continues the previous region, whose trailing
 	// blank lines hold any gap before it.
-	let prev_blank = if at == 0 { ctx.base == 0 } else { blank_line(src, line_start(src, at - 1)) };
+	let prev_blank = if at == 0 {
+		ctx.base == 0
+	} else {
+		blank_line(src, line_start(src, at - 1))
+	};
 	let next = next_line(src, at);
-	let next_blank = if next >= src.len() { ctx.base + src.len() == ctx.len } else { blank_line(src, next) };
+	let next_blank = if next >= src.len() {
+		ctx.base + src.len() == ctx.len
+	} else {
+		blank_line(src, next)
+	};
 	prev_blank && next_blank
 }
 
@@ -555,8 +594,13 @@ fn at_link_end(ctx: &Ctx, at: usize) -> bool {
 fn at_run_end(ctx: &Ctx, at: usize) -> bool {
 	let map = ctx.map;
 	let i = map.runs.partition_point(|r| ix(r.src.end) < at);
-	map.runs.get(i).is_some_and(|r| matches!(r.kind, RunKind::Text(_)) && ix(r.src.end) == at)
-		&& map.runs.get(i + 1).is_some_and(|r| r.kind == RunKind::Marker && ix(r.src.start) == at)
+	map.runs
+		.get(i)
+		.is_some_and(|r| matches!(r.kind, RunKind::Text(_)) && ix(r.src.end) == at)
+		&& map
+			.runs
+			.get(i + 1)
+			.is_some_and(|r| r.kind == RunKind::Marker && ix(r.src.start) == at)
 }
 
 /// Whether local offset `at` is strictly inside, or at the end of, a text
@@ -589,7 +633,11 @@ pub fn replace(
 	let (a, b) = (ctx.local(range.start)?, ctx.local(range.end)?);
 	let l1 = ctx.leaf_at(a);
 	let table = l1.is_some_and(|l| matches!(ctx.block(l).kind, BlockKind::Table { .. }));
-	let text = if table { std::borrow::Cow::Owned(cell_text(text)) } else { std::borrow::Cow::Borrowed(text) };
+	let text = if table {
+		std::borrow::Cow::Owned(cell_text(text))
+	} else {
+		std::borrow::Cow::Borrowed(text)
+	};
 	// A caret in a gap, or plain typing inside a text run: bytes in. Typed
 	// whitespace at a run's end goes through the model, which keeps it
 	// outside the construct ending there.
@@ -608,11 +656,16 @@ pub fn replace(
 		};
 		let start = line_start(ctx.src, ix(ctx.block(next).span.start));
 		let first = ctx.first_stop(next);
-		let (mut rest, _) = replace(ctx, ctx.base + first..ctx.base + b, "", Pending::default(), false)?;
+		let (mut rest, _) =
+			replace(ctx, ctx.base + first..ctx.base + b, "", Pending::default(), false)?;
 		rest.insert(0, (a..start, text.to_string()));
 		return Some((rest, a + text.len()));
 	};
-	let end = if b == a { l1 } else { ctx.leaf_at(b).or_else(|| last_leaf_before(ctx, b))? };
+	let end = if b == a {
+		l1
+	} else {
+		ctx.leaf_at(b).or_else(|| last_leaf_before(ctx, b))?
+	};
 	// A range running into empty blocks after its last block takes them.
 	let trail = ix(ctx.block(end).span.end);
 	let trail = (b > trail && !ctx.inside(b)).then(|| (trail..b, String::new()));
@@ -679,7 +732,12 @@ fn drawn(m: &Inline, out: &mut Vec<(char, u8)>) {
 			Kind::Break => "\n",
 			Kind::Glue => "",
 		};
-		let bits = p.marks.bits() | if p.link == NONE { 0 } else { Marks::LINK.bits() };
+		let bits = p.marks.bits()
+			| if p.link == NONE {
+				0
+			} else {
+				Marks::LINK.bits()
+			};
 		out.extend(text.chars().map(|c| (c, bits)));
 	}
 }
@@ -688,14 +746,23 @@ fn drawn(m: &Inline, out: &mut Vec<(char, u8)>) {
 /// the ends), and, with `marks`, the same marks on every non-space one.
 fn same_drawing(a: &[(char, u8)], b: &[(char, u8)], marks: bool) -> bool {
 	let trim = |s: &[(char, u8)]| -> (usize, usize) {
-		let lo = s.iter().position(|c| !c.0.is_whitespace()).unwrap_or(s.len());
-		let hi = s.iter().rposition(|c| !c.0.is_whitespace()).map_or(lo, |k| k + 1);
+		let lo = s
+			.iter()
+			.position(|c| !c.0.is_whitespace())
+			.unwrap_or(s.len());
+		let hi = s
+			.iter()
+			.rposition(|c| !c.0.is_whitespace())
+			.map_or(lo, |k| k + 1);
 		(lo, hi)
 	};
 	let ((a0, a1), (b0, b1)) = (trim(a), trim(b));
 	let (a, b) = (&a[a0..a1], &b[b0..b1]);
 	a.len() == b.len()
-		&& a.iter().zip(b).all(|(x, y)| x.0 == y.0 && (!marks || x.0.is_whitespace() || x.1 == y.1))
+		&& a
+			.iter()
+			.zip(b)
+			.all(|(x, y)| x.0 == y.0 && (!marks || x.0.is_whitespace() || x.1 == y.1))
 }
 
 /// Whether leaf `leaf` with `edit` applied still draws what model `m`
@@ -734,22 +801,46 @@ fn escape_near(m: &mut Inline, at: usize) {
 /// The last leaf ending at or before local offset `at` (a range ending in
 /// a gap).
 fn last_leaf_before(ctx: &Ctx, at: usize) -> Option<u32> {
-	ctx.leaves().filter(|&l| ix(ctx.block(l).span.end) <= at).last()
+	ctx.leaves()
+		.filter(|&l| ix(ctx.block(l).span.end) <= at)
+		.last()
 }
 
 /// Inserts `text` as a piece at index `at` of `m` with the inherited marks
 /// (see [`replace`]); returns the model position after it.
-fn splice<'a>(ctx: &Ctx, m: &mut Inline<'a>, at: usize, text: &str, pending: Pending, typed: bool) -> (usize, usize) {
+fn splice(
+	ctx: &Ctx,
+	m: &mut Inline<'_>,
+	at: usize,
+	text: &str,
+	pending: Pending,
+	typed: bool,
+) -> (usize, usize) {
 	if text.is_empty() {
-		return if at > 0 { (at - 1, m.pieces[at - 1].len()) } else { (0, 0) };
+		return if at > 0 {
+			(at - 1, m.pieces[at - 1].len())
+		} else {
+			(0, 0)
+		};
 	}
 	// Neighbours in the same table cell.
 	let bound = |p: &&Piece| p.kind == Kind::Glue && p.text.contains('|');
-	let left = m.pieces[..at].iter().rev().take_while(|p| !bound(p)).find(|p| p.kind.visible());
-	let right = m.pieces[at..].iter().take_while(|p| !bound(p)).find(|p| p.kind.visible());
+	let left = m.pieces[..at]
+		.iter()
+		.rev()
+		.take_while(|p| !bound(p))
+		.find(|p| p.kind.visible());
+	let right = m.pieces[at..]
+		.iter()
+		.take_while(|p| !bound(p))
+		.find(|p| p.kind.visible());
 	let (mut marks, mut link, pairs) = match (left, right) {
 		(Some(l), r) => {
-			let link = if r.is_some_and(|r| r.link == l.link) { l.link } else { NONE };
+			let link = if r.is_some_and(|r| r.link == l.link) {
+				l.link
+			} else {
+				NONE
+			};
 			(l.marks, link, l.pairs)
 		},
 		(None, Some(r)) => (r.marks, NONE, r.pairs),
@@ -807,7 +898,8 @@ fn join(
 			if p.kind == Kind::Glue && line_start {
 				line_start = false;
 				if !prefix.is_empty() {
-					m1.pieces.push(Piece::new(prefix.clone(), Kind::Glue, p.marks, NONE));
+					m1.pieces
+						.push(Piece::new(prefix.clone(), Kind::Glue, p.marks, NONE));
 				}
 				continue;
 			}
@@ -820,7 +912,8 @@ fn join(
 		let at = cut;
 		let caret = splice(ctx, &mut m1, at, text, pending, typed);
 		let mut out = String::new();
-		let carets = inline::write(&m1.pieces, &m1.links, ctx.src, ctx.map, ctx.style, &[caret], &mut out);
+		let carets =
+			inline::write(&m1.pieces, &m1.links, ctx.src, ctx.map, ctx.style, &[caret], &mut out);
 		// Keep the first block's suffix (an ATX heading's closing `#`s; a
 		// setext underline goes, its line having joined the first).
 		let suffix = ctx.text(m1.end..ix(ctx.block(l1).span.end));
@@ -837,8 +930,16 @@ fn join(
 	let mut edits = Vec::new();
 	let (e1, keep1) = tail(ctx, l1, a);
 	let (e2, keep2) = head(ctx, l2, b);
-	let first_end = if keep1 { next_line(ctx.src, ix(ctx.block(l1).span.end)) } else { line_start(ctx.src, ix(ctx.block(l1).span.start)) };
-	let second_start = if keep2 { line_start(ctx.src, ix(ctx.block(l2).span.start)) } else { next_line(ctx.src, ix(ctx.block(l2).span.end)) };
+	let first_end = if keep1 {
+		next_line(ctx.src, ix(ctx.block(l1).span.end))
+	} else {
+		line_start(ctx.src, ix(ctx.block(l1).span.start))
+	};
+	let second_start = if keep2 {
+		line_start(ctx.src, ix(ctx.block(l2).span.start))
+	} else {
+		next_line(ctx.src, ix(ctx.block(l2).span.end))
+	};
 	let between = &ctx.src[first_end.min(second_start)..second_start];
 	let sep = if keep1 && keep2 && between.lines().any(|l| l.trim().is_empty()) {
 		format!("{}{}", ctx.blank_prefix(l2), ctx.style.eol)
@@ -856,7 +957,11 @@ fn join(
 	if let Some(e) = e2 {
 		edits.push(e.0);
 	}
-	let caret = if text.is_empty() { caret } else { first_end.min(second_start) + sep.len() + text.len() };
+	let caret = if text.is_empty() {
+		caret
+	} else {
+		first_end.min(second_start) + sep.len() + text.len()
+	};
 	(edits, caret)
 }
 
@@ -881,7 +986,11 @@ fn tail(ctx: &Ctx, l: u32, a: usize) -> (Option<(LocalEdit, usize)>, bool) {
 			let mut m = ctx.model(l);
 			let cut = m.cut(m.position(a));
 			m.pieces.truncate(cut);
-			let at = if cut > 0 { (cut - 1, m.pieces[cut - 1].len()) } else { (0, 0) };
+			let at = if cut > 0 {
+				(cut - 1, m.pieces[cut - 1].len())
+			} else {
+				(0, 0)
+			};
 			let (edit, carets) = ctx.rewrite(&m, &[at]);
 			(Some((edit, carets[0])), true)
 		},
@@ -983,7 +1092,11 @@ pub fn toggle(ctx: &Ctx, sel: Selection, mark: Marks) -> Option<Transaction> {
 			}
 		}
 		let start = (r.start, 0);
-		let end = if r.end > r.start { (r.end - 1, m.pieces[r.end - 1].len()) } else { start };
+		let end = if r.end > r.start {
+			(r.end - 1, m.pieces[r.end - 1].len())
+		} else {
+			start
+		};
 		let (mut edit, mut carets) = ctx.rewrite(&m, &[start, end]);
 		if !keeps_drawing(ctx, leaves[k], &edit, &m, true) {
 			// `_` inside a word cannot mark it: try `*` throughout. Markdown
@@ -1011,7 +1124,11 @@ pub fn toggle(ctx: &Ctx, sel: Selection, mark: Marks) -> Option<Transaction> {
 		.map(|(r, t)| t.len() as isize - r.len() as isize)
 		.sum();
 	let end = (end as isize + delta) as usize;
-	let after = if sel.is_backward() { Selection::new(end, start) } else { Selection::new(start, end) };
+	let after = if sel.is_backward() {
+		Selection::new(end, start)
+	} else {
+		Selection::new(start, end)
+	};
 	Some(ctx.tx(edits, sel, after, EditKind::Replace))
 }
 
@@ -1069,7 +1186,10 @@ pub fn marks_at(ctx: &Ctx, sel: Selection) -> (Marks, bool) {
 	let mut bits = 0x0f_u8;
 	let mut link = true;
 	let mut any = false;
-	for p in m.pieces[r].iter().filter(|p| matches!(p.kind, Kind::Text | Kind::Unit | Kind::Atom)) {
+	for p in m.pieces[r]
+		.iter()
+		.filter(|p| matches!(p.kind, Kind::Text | Kind::Unit | Kind::Atom))
+	{
 		bits &= p.marks.bits();
 		link &= p.link != NONE;
 		any = true;
@@ -1091,7 +1211,11 @@ pub fn link_at(ctx: &Ctx, at: usize) -> Option<(Range<usize>, Range<usize>, Stri
 		if ix(open.end) <= at && at <= ix(close.start) {
 			let close_text = ctx.text(ix(close.start)..ix(close.end));
 			let url = close_url(close_text).unwrap_or_default();
-			return Some((ix(open.start)..ix(open.end), ix(close.start)..ix(close.end), url.to_owned()));
+			return Some((
+				ix(open.start)..ix(open.end),
+				ix(close.start)..ix(close.end),
+				url.to_owned(),
+			));
 		}
 	}
 	None
@@ -1134,11 +1258,21 @@ pub fn link(ctx: &Ctx, sel: Selection, url: &str) -> Option<Transaction> {
 				Some(t) => format!("]({} {t})", destination_of(url)),
 				None => format!("]({})", destination_of(url)),
 			};
-			return Some(ctx.tx(vec![(close, new)], sel, Selection::new(sel.anchor - ctx.base, sel.head - ctx.base), EditKind::Replace));
+			return Some(ctx.tx(
+				vec![(close, new)],
+				sel,
+				Selection::new(sel.anchor - ctx.base, sel.head - ctx.base),
+				EditKind::Replace,
+			));
 		}
 		// A reference or autolink: rewrite as an inline link.
 		let new = format!("]({})", destination_of(url));
-		return Some(ctx.tx(vec![(close, new)], sel, Selection::new(sel.anchor - ctx.base, sel.head - ctx.base), EditKind::Replace));
+		return Some(ctx.tx(
+			vec![(close, new)],
+			sel,
+			Selection::new(sel.anchor - ctx.base, sel.head - ctx.base),
+			EditKind::Replace,
+		));
 	}
 	let (a, b) = (ctx.local(sel.start())?, ctx.local(sel.end())?);
 	if a == b {
@@ -1159,9 +1293,17 @@ pub fn link(ctx: &Ctx, sel: Selection, url: &str) -> Option<Transaction> {
 	for p in &mut m.pieces[r.clone()] {
 		p.link = id;
 	}
-	let end = if r.end > r.start { (r.end - 1, m.pieces[r.end - 1].len()) } else { (r.start, 0) };
+	let end = if r.end > r.start {
+		(r.end - 1, m.pieces[r.end - 1].len())
+	} else {
+		(r.start, 0)
+	};
 	let (edit, carets) = ctx.rewrite(&m, &[(r.start, 0), end]);
-	let after = if sel.is_backward() { Selection::new(carets[1], carets[0]) } else { Selection::new(carets[0], carets[1]) };
+	let after = if sel.is_backward() {
+		Selection::new(carets[1], carets[0])
+	} else {
+		Selection::new(carets[0], carets[1])
+	};
 	Some(ctx.tx(vec![edit], sel, after, EditKind::Replace))
 }
 
@@ -1188,11 +1330,20 @@ pub fn unlink(ctx: &Ctx, sel: Selection) -> Option<Transaction> {
 /// Replaces the source of the atom run at local `run` range (inline math
 /// between its delimiters, a math/mermaid/HTML block's body) with `body`:
 /// the source popover's live edit.
-pub fn set_atom_source(ctx: &Ctx, sel: Selection, inner: Range<usize>, body: &str) -> Option<Transaction> {
+pub fn set_atom_source(
+	ctx: &Ctx,
+	sel: Selection,
+	inner: Range<usize>,
+	body: &str,
+) -> Option<Transaction> {
 	let inner = ctx.local(inner.start)?..ctx.local(inner.end)?;
 	let edit = trimmed(ctx.src, inner, body);
 	let caret = sel.head.saturating_sub(ctx.base).min(ctx.src.len());
-	let after = Selection::caret(if caret >= edit.0.end { caret + edit.1.len() - edit.0.len() } else { caret });
+	let after = Selection::caret(if caret >= edit.0.end {
+		caret + edit.1.len() - edit.0.len()
+	} else {
+		caret
+	});
 	Some(ctx.tx(vec![edit], sel, after, EditKind::Replace))
 }
 
@@ -1209,7 +1360,11 @@ pub fn atom_body(ctx: &Ctx, src_range: Range<usize>) -> Range<usize> {
 			if ctx.src.as_bytes().get(a) == Some(&b'\n') {
 				a += 1;
 			} else if ctx.src.as_bytes().get(a) == Some(&b'\r') {
-				a += if ctx.src.as_bytes().get(a + 1) == Some(&b'\n') { 2 } else { 1 };
+				a += if ctx.src.as_bytes().get(a + 1) == Some(&b'\n') {
+					2
+				} else {
+					1
+				};
 			}
 			if b > a && matches!(ctx.src.as_bytes()[b - 1], b'\n') {
 				b -= 1;
@@ -1223,7 +1378,11 @@ pub fn atom_body(ctx: &Ctx, src_range: Range<usize>) -> Range<usize> {
 	if s.starts_with("```") || s.starts_with("~~~") {
 		let a = next_line(ctx.src, start).min(end);
 		let b = line_start(ctx.src, end);
-		let b = if b > a { b - ctx.style.eol.len().min(b - a) } else { a };
+		let b = if b > a {
+			b - ctx.style.eol.len().min(b - a)
+		} else {
+			a
+		};
 		return a..b.max(a);
 	}
 	src_range
@@ -1264,7 +1423,11 @@ pub fn copy(ctx: &Ctx, sel: Selection) -> String {
 			while ctx.block(top).parent != BlockSpan::ROOT {
 				let p = ctx.block(top).parent;
 				let ps = &ctx.block(p).span;
-				if ix(ps.start) >= line_start(ctx.src, a.min(ix(span.start))) && ix(ps.end) <= b.max(ix(ps.start)) + 0 && a <= ctx.first_stop(p + 1) && b >= ix(ps.end) {
+				if ix(ps.start) >= line_start(ctx.src, a.min(ix(span.start)))
+					&& ix(ps.end) <= b.max(ix(ps.start))
+					&& a <= ctx.first_stop(p + 1)
+					&& b >= ix(ps.end)
+				{
 					top = p;
 				} else {
 					break;
@@ -1272,8 +1435,16 @@ pub fn copy(ctx: &Ctx, sel: Selection) -> String {
 			}
 			let ts = ctx.block(top).span.clone();
 			let indent = ix(ts.start) - line_start(ctx.src, ix(ts.start));
-			for (n, line) in ctx.text(ix(ts.start)..ix(ts.end)).split_inclusive('\n').enumerate() {
-				let line = if n == 0 { line } else { strip_cols(line, indent) };
+			for (n, line) in ctx
+				.text(ix(ts.start)..ix(ts.end))
+				.split_inclusive('\n')
+				.enumerate()
+			{
+				let line = if n == 0 {
+					line
+				} else {
+					strip_cols(line, indent)
+				};
 				out.push_str(line);
 			}
 			// Skip the leaves inside what was copied.

@@ -235,7 +235,7 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 	let mut out = Vec::new();
 	let mut cur: Vec<(String, Work)> = Vec::new();
 	for (i, id) in kids.iter().enumerate() {
-		match doc.get(&**id).and_then(|n| work(doc, n)) {
+		match doc.get(id).and_then(|n| work(doc, n)) {
 			Some(w) => cur.push(((**id).to_owned(), w)),
 			None => close(&mut out, &mut cur, true),
 		}

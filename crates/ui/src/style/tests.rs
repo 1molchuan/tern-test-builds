@@ -560,7 +560,11 @@ fn selection_styles_follow_vars_without_retaining_old_ones() {
 	let body = doc.body();
 	let selection = |doc: &Document, node: NodeId| {
 		let style = doc.node(node).style.selection.as_ref();
-		rgba(style.expect("::selection style").color(Property::BackgroundColor))
+		rgba(
+			style
+				.expect("::selection style")
+				.color(Property::BackgroundColor),
+		)
 	};
 	let row = el(&mut doc, body, Tag::Div, "");
 	// Every toggle and every new item declaring `--n` brings new custom

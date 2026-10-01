@@ -38,9 +38,9 @@ use super::{
 	},
 };
 use crate::{
-	drawables::MetalLayer,
 	App, EditCommand, Event, FrameTime, Key, Modifiers, PointerKind, Rect, Size,
 	conventions::{self, Binding, Held, Keymap, TextInput},
+	drawables::MetalLayer,
 	input::vk,
 	menu::{self, Entry},
 };

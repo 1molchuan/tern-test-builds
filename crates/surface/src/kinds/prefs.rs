@@ -294,7 +294,7 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.unwrap_or(Value::Null);
 	let shape = structure(&page, &query, sections);
 	if pf.shape.as_deref() != Some(shape.as_str()) {
-		let place = (page.clone(), query.clone());
+		let place = (page, query.clone());
 		let arrive = pf.place.as_ref() != Some(&place);
 		pf.editing = editing;
 		ui.toggle_class(doc, "arrive", false);
@@ -818,7 +818,7 @@ struct Opt<'a> {
 }
 
 /// The `options` of control `c`.
-fn options<'a>(c: Props<'a>) -> Vec<Opt<'a>> {
+fn options(c: Props<'_>) -> Vec<Opt<'_>> {
 	c.arr("options")
 		.iter()
 		.filter_map(|o| {

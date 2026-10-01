@@ -1125,7 +1125,7 @@ mod tests {
 	fn authorized_keys_writable_by_others_do_not_count() {
 		use std::os::unix::fs::PermissionsExt as _;
 		let chmod = |p: &Path, mode: u32| {
-			std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).expect("chmod")
+			std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).expect("chmod");
 		};
 		let dir = tempfile::tempdir().expect("tmp");
 		let home = dir.path().join("home");

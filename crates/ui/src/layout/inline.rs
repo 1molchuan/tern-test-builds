@@ -647,12 +647,7 @@ impl Iterator for Fragments<'_> {
 			if line + 1 == place.lines.end && e.end_spacer {
 				x1 -= e.margin[1];
 			}
-			return Some((
-				ox + x0,
-				oy + y0 - e.top,
-				(x1 - x0).max(0.0),
-				y1 - y0 + e.top + e.bottom,
-			));
+			return Some((ox + x0, oy + y0 - e.top, (x1 - x0).max(0.0), y1 - y0 + e.top + e.bottom));
 		}
 		None
 	}

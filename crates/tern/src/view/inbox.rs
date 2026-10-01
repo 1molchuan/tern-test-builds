@@ -776,6 +776,6 @@ mod tests {
 		assert_eq!(ago(Duration::from_secs(12)), "now");
 		assert_eq!(ago(Duration::from_secs(240)), "4m");
 		assert_eq!(ago(Duration::from_secs(7_300)), "2h");
-		assert_eq!(ago(Duration::from_secs(3 * 86_400)), "3d");
+		assert_eq!(ago(Duration::from_hours(72)), "3d");
 	}
 }

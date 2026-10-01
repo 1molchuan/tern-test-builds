@@ -17,7 +17,7 @@ const VIEW: u64 = 0;
 #[derive(Default)]
 pub struct WebPanel {
 	/// The browser view (mounted with the shell).
-	view: Option<BrowserView>,
+	view:     Option<BrowserView>,
 	/// The panel shows.
 	pub open: bool,
 }
@@ -96,12 +96,16 @@ pub fn remote_page(url: &str) -> Option<String> {
 	let (scheme, host, path) = match url.split_once("://") {
 		Some((scheme @ ("https" | "http"), rest)) => {
 			let (authority, path) = rest.split_once('/')?;
-			let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+			let host = authority
+				.rsplit_once('@')
+				.map_or(authority, |(_, host)| host);
 			(scheme, host, path)
 		},
 		Some(("ssh" | "git" | "git+ssh" | "ssh+git", rest)) => {
 			let (authority, path) = rest.split_once('/')?;
-			let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+			let host = authority
+				.rsplit_once('@')
+				.map_or(authority, |(_, host)| host);
 			// The SSH port is no web server's.
 			("https", host.split(':').next()?, path)
 		},
@@ -113,7 +117,13 @@ pub fn remote_page(url: &str) -> Option<String> {
 			if !remote {
 				return None;
 			}
-			("https", authority.rsplit_once('@').map_or(authority, |(_, host)| host), path)
+			(
+				"https",
+				authority
+					.rsplit_once('@')
+					.map_or(authority, |(_, host)| host),
+				path,
+			)
 		},
 	};
 	let path = path.trim_matches('/');

@@ -75,7 +75,7 @@ pub struct StatusDelta {
 
 impl StatusDelta {
 	/// Whether nothing changed.
-	pub fn is_empty(&self) -> bool {
+	pub const fn is_empty(&self) -> bool {
 		self.changed.is_empty() && self.dirs.is_empty() && self.aggregates.is_empty()
 	}
 }
@@ -273,7 +273,7 @@ mod tests {
 			("keep", Status::Untracked, true),
 		]);
 		let delta = old.diff(&new);
-		let mut patched = old.clone();
+		let mut patched = old;
 		patched.apply(&delta);
 		assert_eq!(patched, new);
 		assert!(new.diff(&new).is_empty());

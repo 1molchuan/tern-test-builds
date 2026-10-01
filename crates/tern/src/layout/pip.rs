@@ -5,14 +5,14 @@
 //! The pure rules live here so the window's
 //! [`Session`](crate::session::Session) and the daemon's script edits apply
 //! them identically: which leaf takes a closed pane's area over
-//! ([`Node::heir`]), how a closed owner's PiPs rebind or land
+//! ([`Node::heir`]), how a closed owner's `PiPs` rebind or land
 //! ([`on_leaf_removed`]), the stacking order of a corner ([`stack`]), and how a
 //! pane lifts out of the tree and back into exactly the split it left
 //! ([`Node::lift`], [`Node::restore`]).
 
 use super::{Axis, Dir, Node, Rect, Split};
 
-/// A corner of a PiP's frame.
+/// A corner of a `PiP`'s frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Corner {
 	/// Top left.
@@ -101,7 +101,7 @@ impl Corner {
 	}
 }
 
-/// A side of a PiP's frame a PiP stashes against.
+/// A side of a `PiP`'s frame a `PiP` stashes against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Side {
 	/// The left edge.
@@ -147,16 +147,16 @@ pub struct Pip {
 	/// Where it sat before it floated.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub home:       Option<Home>,
-	/// A browser PiP's page layout size (CSS px): the size it had as a
+	/// A browser `PiP`'s page layout size (CSS px): the size it had as a
 	/// split block, kept while it floats (the page is scaled, never
 	/// reflowed) and restored when it docks.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub natural:    Option<(f32, f32)>,
 }
 
-/// Smallest PiP (outer CSS px).
+/// Smallest `PiP` (outer CSS px).
 pub const MIN_SIZE: (f32, f32) = (240.0, 150.0);
-/// How much a focused PiP grows over its glance size by default.
+/// How much a focused `PiP` grows over its glance size by default.
 pub const FOCUS_GROWTH: f32 = 1.5;
 
 impl Pip {
@@ -182,19 +182,19 @@ impl Pip {
 	}
 }
 
-/// What [`on_leaf_removed`] did to a tab's PiPs.
+/// What [`on_leaf_removed`] did to a tab's `PiPs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removed {
 	/// The gone leaf owned none.
 	Nothing,
 	/// They follow the heir.
 	Rebound,
-	/// The gone leaf was the tab's last: this PiP (the front one) lands as
+	/// The gone leaf was the tab's last: this `PiP` (the front one) lands as
 	/// the tab's pane and the others follow it.
 	Land(u64),
 }
 
-/// Leaf `gone` leaves its tab: its PiPs rebind to `heir`, or with none
+/// Leaf `gone` leaves its tab: its `PiPs` rebind to `heir`, or with none
 /// (it was the last leaf) the front one lands and the others bind to it.
 pub fn on_leaf_removed(pips: &mut Vec<Pip>, gone: u64, heir: Option<u64>) -> Removed {
 	if !pips.iter().any(|p| p.owner == gone) {
@@ -217,14 +217,14 @@ pub fn on_leaf_removed(pips: &mut Vec<Pip>, gone: u64, heir: Option<u64>) -> Rem
 	Removed::Land(front)
 }
 
-/// Binds every PiP of `from` to `to`.
+/// Binds every `PiP` of `from` to `to`.
 pub fn rebind(pips: &mut [Pip], from: u64, to: u64) {
 	for pip in pips.iter_mut().filter(|p| p.owner == from) {
 		pip.owner = to;
 	}
 }
 
-/// The PiPs in `owner`'s `corner` (stashed ones aside), the corner slot
+/// The `PiPs` in `owner`'s `corner` (stashed ones aside), the corner slot
 /// first: most recently raised first.
 pub fn stack(pips: &[Pip], owner: u64, corner: Corner) -> Vec<u64> {
 	let mut on: Vec<&Pip> = pips
@@ -235,7 +235,7 @@ pub fn stack(pips: &[Pip], owner: u64, corner: Corner) -> Vec<u64> {
 	on.into_iter().map(|p| p.pane).collect()
 }
 
-/// Owner `owner`'s PiPs in cycling order: corner by corner in reading
+/// Owner `owner`'s `PiPs` in cycling order: corner by corner in reading
 /// order, each corner's slot first, then the stashed ones.
 pub fn owned(pips: &[Pip], owner: u64) -> Vec<u64> {
 	Corner::ALL
@@ -250,7 +250,7 @@ pub fn owned(pips: &[Pip], owner: u64) -> Vec<u64> {
 		.collect()
 }
 
-/// Docks PiP `pip` (one of `pips`) back into `root`: with no `dir`, exactly
+/// Docks `PiP` `pip` (one of `pips`) back into `root`: with no `dir`, exactly
 /// where it floated from when those siblings are still together, else
 /// beside `target` (default its owner) on the side its corner faces (or on
 /// `dir`), as split `split` taking `share` of the target's area (clamped to

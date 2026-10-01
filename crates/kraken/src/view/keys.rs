@@ -90,7 +90,8 @@ fn keydown(app: &mut Kraken, ev: &mut Event) {
 	};
 	let m = ev.mods;
 	let cmd = m.meta || m.ctrl;
-	let typing = app.ui.closest(ev.target, "input,textarea").is_some() || super::editor::typing(app, ev.target);
+	let typing = app.ui.closest(ev.target, "input,textarea").is_some()
+		|| super::editor::typing(app, ev.target);
 	if key == Key::Escape && refdrag::cancel(app) {
 		ev.prevent();
 		return;

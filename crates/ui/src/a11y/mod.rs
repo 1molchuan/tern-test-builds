@@ -38,13 +38,13 @@
 //!   generic leaves with nothing to say. `visibility: hidden` elements are
 //!   skipped but their visible descendants stay.
 //! - Bounds are the border boxes through transforms and scroll offsets, in
-//!   viewport CSS px (the host's view points) composed with the `transform`s
-//!   of their ancestors: an exposed element clipping its content (a scroll
-//!   container) whose place is a translation and axis-aligned scale carries
-//!   its position and scroll offset as its `transform`, and its own bounds
-//!   and those below it are in its unscrolled content space. Scroll
-//!   containers report their scroll position and range and clip their
-//!   children (AccessKit drops children scrolled far out of view).
+//!   viewport CSS px (the host's view points) composed with the `transform`s of
+//!   their ancestors: an exposed element clipping its content (a scroll
+//!   container) whose place is a translation and axis-aligned scale carries its
+//!   position and scroll offset as its `transform`, and its own bounds and
+//!   those below it are in its unscrolled content space. Scroll containers
+//!   report their scroll position and range and clip their children (AccessKit
+//!   drops children scrolled far out of view).
 //!
 //! Text fields expose their value (masked for `type="password"`), their
 //! caret and selection as a `text_selection`, and one `TextRun` child per

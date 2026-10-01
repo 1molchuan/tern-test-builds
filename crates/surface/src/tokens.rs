@@ -139,7 +139,9 @@ pub fn fill_color(style: &str) -> Option<String> {
 	if let Some(token) = program_token(style) {
 		return Some(program_var(token, "currentColor"));
 	}
-	let token = style.split_ascii_whitespace().find(|t| COLORED.contains(t))?;
+	let token = style
+		.split_ascii_whitespace()
+		.find(|t| COLORED.contains(t))?;
 	Some(format!("var(--sf-c-{token})"))
 }
 

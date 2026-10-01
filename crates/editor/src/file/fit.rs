@@ -125,13 +125,20 @@ impl Widths {
 		};
 		// Whole keeps the directory's last folder; the later steps may
 		// shorten it to nothing.
-		let need = |step: Step| self.base(step, facts) + if step == Step::Whole { self.tail } else { 0.0 };
+		let need =
+			|step: Step| self.base(step, facts) + if step == Step::Whole { self.tail } else { 0.0 };
 		let step = Step::ALL
 			.into_iter()
 			.find(|&step| need(step) <= room + 0.5)
 			.unwrap_or(Step::Compact);
-		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "whole cells, clamped")]
-		let fits = ((room - self.base(step, facts) + 0.01) / LOC_CELL).floor().max(0.0) as usize;
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "whole cells, clamped"
+		)]
+		let fits = ((room - self.base(step, facts) + 0.01) / LOC_CELL)
+			.floor()
+			.max(0.0) as usize;
 		Fit { step, dir: shorten(dir, fits) }
 	}
 }
@@ -234,9 +241,17 @@ fn read<A: 'static>(ui: &Ui<A>, p: &Parts, dir: &str) -> Option<Widths> {
 		if !has(part) {
 			return 0.0;
 		}
-		next.iter().copied().find(|&n| has(n)).map_or(w(part), |n| x(n) - x(part))
+		next
+			.iter()
+			.copied()
+			.find(|&n| has(n))
+			.map_or(w(part), |n| x(n) - x(part))
 	};
-	let nav = if has(p.back) { x(p.loc) - x(p.back) } else { 0.0 };
+	let nav = if has(p.back) {
+		x(p.loc) - x(p.back)
+	} else {
+		0.0
+	};
 	let facts = span(p.facts, &[p.modes, p.toggle, p.more]);
 	let modes = span(p.modes, &[p.toggle, p.more]);
 	let compact = span(p.toggle, &[p.more]);
@@ -259,7 +274,15 @@ mod tests {
 
 	/// A bar with 200 px that never give way, 90 px facts of 12 cells,
 	/// 56 px of history buttons, a 140 px mode control and a 30 px toggle.
-	const W: Widths = Widths { rest: 200.0, tail: 0.0, facts: 90.0, cells: 12, nav: 56.0, modes: 140.0, compact: 30.0 };
+	const W: Widths = Widths {
+		rest:    200.0,
+		tail:    0.0,
+		facts:   90.0,
+		cells:   12,
+		nav:     56.0,
+		modes:   140.0,
+		compact: 30.0,
+	};
 	/// `/work/src/tern/files/`: 21 cells; `…/files/` is 8.
 	const DIR: &str = "/work/src/tern/files/";
 
@@ -298,8 +321,14 @@ mod tests {
 		let w = Widths { tail: tail(DIR), ..W };
 		// Past the facts' step, what is left of the room goes to the
 		// directory, cut between folders.
-		assert_eq!(w.fit(396.0 + px(14), 12, DIR), Fit { step: Step::NoFacts, dir: "/work/…/files/".into() });
-		assert_eq!(w.fit(396.0 + px(12), 12, DIR), Fit { step: Step::NoFacts, dir: "/…/files/".into() });
+		assert_eq!(w.fit(396.0 + px(14), 12, DIR), Fit {
+			step: Step::NoFacts,
+			dir:  "/work/…/files/".into(),
+		});
+		assert_eq!(w.fit(396.0 + px(12), 12, DIR), Fit {
+			step: Step::NoFacts,
+			dir:  "/…/files/".into(),
+		});
 	}
 
 	#[test]

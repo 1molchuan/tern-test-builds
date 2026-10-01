@@ -173,7 +173,9 @@ pub fn file_marks(
 	#[expect(clippy::cast_precision_loss, reason = "line counts as rail positions")]
 	let total = m.total as f32;
 	m.view = (view.0 * total, view.1 * total);
-	m.hunk = cur.and_then(|i| hunks.get(i)).map(|&(first, n, _)| (first, first + n));
+	m.hunk = cur
+		.and_then(|i| hunks.get(i))
+		.map(|&(first, n, _)| (first, first + n));
 	m.hits.clear();
 	m.cur = None;
 	drop(m);

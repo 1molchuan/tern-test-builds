@@ -373,7 +373,7 @@ impl File {
 					.map(|w| w.parse())
 					.collect::<Result<_, _>>()
 					.map_err(|_| String::from("file select takes byte offsets"))?;
-				if n.is_empty() || n.len() % 2 != 0 {
+				if n.is_empty() || !n.len().is_multiple_of(2) {
 					return Err(String::from("file select takes <a> <b> pairs"));
 				}
 				Self::Select(n.chunks(2).map(|p| (p[0], p[1])).collect())

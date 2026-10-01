@@ -93,7 +93,7 @@ impl App {
 	/// Loads `bytes` named `name`.
 	fn load(&mut self, bytes: Vec<u8>, name: &str) {
 		let waker = self.waker();
-		let App { ui, view, .. } = self;
+		let Self { ui, view, .. } = self;
 		view
 			.as_mut()
 			.and_then(FileView::image_mut)
@@ -104,7 +104,7 @@ impl App {
 	/// One frame at `now`: layout, then the view's tick.
 	fn frame(&mut self, now: f64) -> bool {
 		self.ui.update(now);
-		let App { ui, view, .. } = self;
+		let Self { ui, view, .. } = self;
 		let more = view
 			.as_mut()
 			.and_then(FileView::image_mut)
@@ -291,7 +291,7 @@ fn a_gif_plays_within_the_ring_and_steps_frames() {
 	now = app.until(now, "the next frame", |a| {
 		a.image().facts().frame.map(|f| f.0) == Some(first % 30 + 1)
 	});
-	for _ in 0..(first % 30 + 1) {
+	for _ in 0..=(first % 30) {
 		app.key(Key::Left, NONE);
 		let want = app
 			.image()

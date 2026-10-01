@@ -111,7 +111,10 @@ impl Scrollback {
 		let cold = self.cold();
 		if index < cold {
 			let at = index + self.skip;
-			return self.pages.get_mut(at / PAGE).map(|p| &mut p.lines_mut()[at % PAGE]);
+			return self
+				.pages
+				.get_mut(at / PAGE)
+				.map(|p| &mut p.lines_mut()[at % PAGE]);
 		}
 		self.hot.get_mut(index - cold)
 	}
@@ -261,7 +264,7 @@ mod tests {
 			ch: char::from(b'0' + u8::try_from(n % 10).unwrap_or(0)),
 			..Cell::blank(Color::Default)
 		};
-		l.wrapped = n % 3 == 0;
+		l.wrapped = n.is_multiple_of(3);
 		l
 	}
 
@@ -289,14 +292,14 @@ mod tests {
 		let mut w = Writer::default();
 		sb.save(&mut w);
 		let restored = Scrollback::restore(&mut Reader::new(&w.0)).expect("restores");
-		assert_eq!(restored.clone().take_all(), Vec::from(model.clone()));
+		assert_eq!(restored.take_all(), Vec::from(model.clone()));
 		assert_eq!(sb.take_all(), Vec::from(model));
 	}
 
 	#[test]
 	fn prepending_keeps_the_older_lines_first() {
 		let mut older = Scrollback::new();
-		for n in 0..(PAGE * 2 + 1) {
+		for n in 0..=(PAGE * 2) {
 			older.push_back(line(n));
 		}
 		let mut newer = Scrollback::from_lines(vec![line(7), line(8)]);

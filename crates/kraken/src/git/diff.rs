@@ -12,8 +12,8 @@ use std::{borrow::Cow, fs, process::Command};
 use crate::git::{
 	Encoding, GitError, Repo, asset, formatting,
 	model::{
-		DiffDoc, DiffRequest, DiffRow, FileBases, FileDoc, Hunk, Line, Rev, RowKind, Scope, Whitespace,
-		short,
+		DiffDoc, DiffRequest, DiffRow, FileBases, FileDoc, Hunk, Line, Rev, RowKind, Scope,
+		Whitespace, short,
 	},
 };
 
@@ -713,7 +713,9 @@ pub fn bases(repo: &Repo, req: &DiffRequest) -> Result<FileBases, GitError> {
 	};
 	// A side the path is missing from shows every line as added.
 	let old_side = |tree: Option<String>| {
-		let text = tree.and_then(|tree| blob(format!("{tree}:{old}"))).unwrap_or_default();
+		let text = tree
+			.and_then(|tree| blob(format!("{tree}:{old}")))
+			.unwrap_or_default();
 		FileBases { index: Some(text.snapshot()), head: Some(text) }
 	};
 	Ok(match &req.scope {
@@ -1101,7 +1103,10 @@ pub(crate) mod tests {
 		assert_eq!(unstaged.index.unwrap(), "a\nstaged\n");
 		assert_eq!(unstaged.head.unwrap(), "a\n\tb\n");
 		let staged = whole(&repo, &req(Scope::Staged)).unwrap();
-		assert_eq!((staged.text, staged.bases.index.unwrap()), (Rope::from("a\nstaged\n"), Rope::from("a\n\tb\n")));
+		assert_eq!(
+			(staged.text, staged.bases.index.unwrap()),
+			(Rope::from("a\nstaged\n"), Rope::from("a\n\tb\n"))
+		);
 		// A root commit's files were all added.
 		let root = whole(&repo, &req(Scope::Commit(id))).unwrap().bases;
 		assert_eq!((root.index.unwrap(), root.head.unwrap()), (Rope::new(), Rope::new()));

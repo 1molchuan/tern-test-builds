@@ -20,8 +20,8 @@
 //! the mouse (then presses, drags and the wheel are reported to it; shift
 //! forces a local selection); ⌘-click (Ctrl-click on PCs) opens a URL, a
 //! plain click too when the host asks for it ([`TermHost::plain_links`]),
-//! and the context menu learns the URL under the press ([`GridMenu::link`]); the
-//! wheel scrolls the scrollback or sends arrows to full-screen programs. A
+//! and the context menu learns the URL under the press ([`GridMenu::link`]);
+//! the wheel scrolls the scrollback or sends arrows to full-screen programs. A
 //! finger never selects: its pan scrolls like the wheel (the content follows
 //! it), a tap clicks in a mouse-tracking program, a long press opens the
 //! menu.
@@ -333,161 +333,161 @@ struct Caret {
 #[derive(Default)]
 pub struct Grid {
 	/// The host's id for this grid.
-	id:        u64,
+	id:            u64,
 	/// Drawing and key options.
-	options:   Options,
+	options:       Options,
 	/// `.tv`: pointer and wheel target, measured for the grid size.
-	root:      NodeId,
+	root:          NodeId,
 	/// `.tv-rows`: the painted cells.
-	rows_el:   NodeId,
+	rows_el:       NodeId,
 	/// The cursor.
-	cursor:    NodeId,
+	cursor:        NodeId,
 	/// The hidden `<textarea>` holding keyboard focus.
-	input:     NodeId,
+	input:         NodeId,
 	/// The cell-width probe.
-	probe:     NodeId,
+	probe:         NodeId,
 	/// "N lines below" in the back-to-live pill.
-	back:      NodeId,
+	back:          NodeId,
 	/// `.tv-back`, the back-to-live pill (it floats above the dock).
-	pill:      NodeId,
+	pill:          NodeId,
 	/// `.tv-grid`: the cells' box, moved by the rubber band.
-	body:      NodeId,
+	body:          NodeId,
 	/// What the cells' painter draws.
-	frame:     Rc<RefCell<Frame>>,
+	frame:         Rc<RefCell<Frame>>,
 	/// Requested font size (px).
-	font:      u16,
+	font:          u16,
 	/// The measured cell.
-	metrics:   Option<Metrics>,
+	metrics:       Option<Metrics>,
 	/// What the cursor element shows.
-	caret:     Option<Caret>,
+	caret:         Option<Caret>,
 	/// The program wants a blinking cursor.
-	blinks:    bool,
+	blinks:        bool,
 	/// Document time the blink phase starts from (last input or cursor
 	/// move).
-	epoch:     f64,
+	epoch:         f64,
 	/// The window has key focus (last [`Grid::tick`]).
-	window:    bool,
+	window:        bool,
 	/// Where a selection drag started while the primary button is down.
-	press:     Option<(u16, u16)>,
+	press:         Option<(u16, u16)>,
 	/// A primary press on surface content is down (its release may finish
 	/// a document text selection).
 	surface_press: bool,
 	/// The URL a plain press landed on ([`TermHost::plain_links`]): its
 	/// release opens it unless the press dragged a selection.
-	link:      Option<String>,
+	link:          Option<String>,
 	/// The pointer rests on a URL a click would open (`.tv.url`: the hand).
-	on_url:    bool,
+	on_url:        bool,
 	/// The finger on the grid, while one is down.
-	touch:     Option<Touch>,
+	touch:         Option<Touch>,
 	/// What the drag extends by (double-click: words, triple: lines).
-	mode:      SelectionMode,
+	mode:          SelectionMode,
 	/// The pointer during a selection drag (viewport px), for auto-scroll.
-	pointer:   Option<(f32, f32)>,
+	pointer:       Option<(f32, f32)>,
 	/// An auto-scroll tick is scheduled.
-	auto:      bool,
+	auto:          bool,
 	/// `.tv-bar`, the overlay scrollbar's track.
-	bar:       NodeId,
+	bar:           NodeId,
 	/// `.tv-thumb`.
-	thumb:     NodeId,
+	thumb:         NodeId,
 	/// Document time the scrollbar fades at (0: hidden).
-	bar_until: f64,
+	bar_until:     f64,
 	/// Rows between the view and the live end, as the back pill counts
 	/// them (0: at the end, pill hidden).
-	up:        usize,
+	up:            usize,
 	/// The thumb's (top, length) as shown.
-	bar_geo:   Option<(f32, f32)>,
+	bar_geo:       Option<(f32, f32)>,
 	/// Where the thumb was grabbed (px below its top) while dragged.
-	grab:      Option<f32>,
+	grab:          Option<f32>,
 	/// The (offset, scrollback length) last drawn, to tell scrolling from
 	/// output.
-	scrolled:  Option<(usize, usize)>,
+	scrolled:      Option<(usize, usize)>,
 	/// Rubber-band travel past an end (px, positive: pulled down).
-	over:      f32,
+	over:          f32,
 	/// The spring-back after the overscroll.
-	settle:    Option<TimerId>,
+	settle:        Option<TimerId>,
 	/// `.tv-flashes`, the copy flash rectangles' host.
-	flashes:   NodeId,
+	flashes:       NodeId,
 	/// `.tv-copied`, the chip a copy raises.
-	chip:      NodeId,
+	chip:          NodeId,
 	/// Document time the copy feedback ends (0: none).
-	copied:    f64,
+	copied:        f64,
 	/// Document time the grid last changed size.
-	sized:     f64,
+	sized:         f64,
 	/// The copy animation's phase (alternates so each copy restarts it).
-	copy_odd:  bool,
+	copy_odd:      bool,
 	/// The button reported to the program as held (mouse tracking).
-	held:      Option<MouseButton>,
+	held:          Option<MouseButton>,
 	/// Wheel travel not yet turned into whole lines.
-	wheel:     f32,
+	wheel:         f32,
 	/// Some shown run has blinking text (SGR 5).
-	blinking:  bool,
+	blinking:      bool,
 	/// Elements painting the same cells ([`Grid::mirror`]).
-	mirrors:   Vec<NodeId>,
+	mirrors:       Vec<NodeId>,
 	/// The emphasised search hit: (range row, column, columns).
-	hit:       Option<(i64, u16, u16)>,
+	hit:           Option<(i64, u16, u16)>,
 	/// `.tv-blocks`: the surface blocks' hosts, under the cursor.
-	blocks_el: NodeId,
+	blocks_el:     NodeId,
 	/// `.tv-dock`: the live surface's dock, pinned to the pane's bottom.
-	dock:      NodeId,
+	dock:          NodeId,
 	/// `.tv-layer`: surface overlays over the whole pane.
-	layer:     NodeId,
+	layer:         NodeId,
 	/// `.tv-cover`: a screen-mode surface over the whole pane.
-	cover:     NodeId,
+	cover:         NodeId,
 	/// Surface blocks by surface.
-	blocks:    Vec<Block>,
+	blocks:        Vec<Block>,
 	/// The anchor rows as last laid out: (range row, surface).
-	anchors:   Vec<(i64, SurfaceId)>,
+	anchors:       Vec<(i64, SurfaceId)>,
 	/// The content as last laid out.
-	layout:    Layout,
+	layout:        Layout,
 	/// The range row the tail never scrolls past the top of (its gap
 	/// included) as last laid out: a cleared screen's first row, else the
 	/// row under the live prompt bar.
-	pin:       Option<i64>,
+	pin:           Option<i64>,
 	/// The cursor's range row as last laid out: the tail keeps it in view
 	/// before the pinned row.
-	cursor_at: i64,
+	cursor_at:     i64,
 	/// The scroll position kept across draws.
-	pos:       Pos,
+	pos:           Pos,
 	/// Content y of the viewport's top as last drawn (px).
-	scroll:    f64,
+	scroll:        f64,
 	/// Height of the viewport the content ends in (above the dock, px).
-	view_h:    f64,
+	view_h:        f64,
 	/// The element's height as last fitted (px): the dock rides its bottom
 	/// edge, so the content above it moves with every px, not whole rows.
-	box_h:     f32,
+	box_h:         f32,
 	/// How far the blocks may run on under the dock, fading out (px,
 	/// [`Grid::set_underlap`]).
-	underlap:  Option<f32>,
+	underlap:      Option<f32>,
 	/// The part of that in effect as last laid out (px): none without a
 	/// dock.
-	under:     f32,
+	under:         f32,
 	/// Where the scrollbar's track ends while a dock shows
 	/// ([`Grid::set_bar_end`]).
-	bar_end:   BarEnd,
+	bar_end:       BarEnd,
 	/// Scroll anchoring inside the top block: its surface, a node under the
 	/// viewport's top and that node's y from the block's top when drawn.
-	anchor:    Option<(SurfaceId, NodeId, f32)>,
+	anchor:        Option<(SurfaceId, NodeId, f32)>,
 	/// The focused surface editor's caret (viewport px): the IME field
 	/// follows it instead of the terminal cursor.
-	caret_at:  Option<gfx::Rect>,
+	caret_at:      Option<gfx::Rect>,
 	/// The focused surface editor sits in the dock (the program's
 	/// composer): a plain Return in it sends, so it re-locks the tail.
-	composer:  bool,
+	composer:      bool,
 	/// Predictive local echo for a far-away program ([`predict`]).
-	predict:   predict::Predictor,
+	predict:       predict::Predictor,
 	/// Width reserved at the right edge for a sheet in the layer (px,
 	/// [`Grid::set_aside`]).
-	aside:     f32,
+	aside:         f32,
 	/// The native prompt bars over their rows.
-	bars:      prompt::Bars,
+	bars:          prompt::Bars,
 	/// `.tv-mark`s on the track, one per mark shown, in content order.
-	ticks:     Vec<NodeId>,
+	ticks:         Vec<NodeId>,
 	/// What each tick shows.
-	tick_at:   Vec<Tick>,
+	tick_at:       Vec<Tick>,
 	/// The tick of the mark being read, lit.
-	reading:   Option<usize>,
+	reading:       Option<usize>,
 	/// A glide to a mark under way.
-	glide:     Option<Glide>,
+	glide:         Option<Glide>,
 }
 
 /// A landmark inside a surface block that the scrollbar's track shows as a
@@ -1102,7 +1102,9 @@ impl Grid {
 				&& let Some(bar) = screen.prompt_bar(v)
 			{
 				match &bar.bar.look {
-					BarLook::Styled(look) => styled.push((gap, prompt::styled_runs(look, screen.cols()))),
+					BarLook::Styled(look) => {
+						styled.push((gap, prompt::styled_runs(look, screen.cols())));
+					},
 					BarLook::Native { .. } => bars.push((gap, bar)),
 				}
 			}
@@ -1142,7 +1144,9 @@ impl Grid {
 			.and_then(|(r, _)| frame.tops.get(usize::from(r)).copied())
 			.unwrap_or(0.0);
 		drop(frame);
-		self.bars.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
+		self
+			.bars
+			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
 		let caret = Caret { at, ch, cols: cols.max(1), shape: screen.cursor_shape(), y: y.to_bits() };
 		if self.caret.as_ref() != Some(&caret) {
 			self.epoch = ui.now;
@@ -1317,12 +1321,14 @@ impl Grid {
 		};
 		// Scrolled out of the viewport, the cursor is at most on the last
 		// row in use.
-		self.cursor_at = screen
-			.cursor_cell()
-			.map_or_else(|| end.min(used) - 1, |(row, _)| {
-				i64::from(row) - i64::try_from(offset).unwrap_or(0)
-			});
-		let gaps: Vec<Span> = prompts.iter().map(|&(row, _)| Span { row, h: row_h }).collect();
+		self.cursor_at = screen.cursor_cell().map_or_else(
+			|| end.min(used) - 1,
+			|(row, _)| i64::from(row) - i64::try_from(offset).unwrap_or(0),
+		);
+		let gaps: Vec<Span> = prompts
+			.iter()
+			.map(|&(row, _)| Span { row, h: row_h })
+			.collect();
 		self.layout = Layout::new(row_h, first, end, &spans, &gaps);
 		// The dock sits on the pane's bottom edge, not on its last whole row:
 		// ending at the rows instead would leave a gap above the dock that
@@ -1379,7 +1385,9 @@ impl Grid {
 	/// bottom, or higher when that would hide a cleared screen's top row or
 	/// the live prompt's bar, but not the cursor.
 	fn tail(&self) -> f64 {
-		self.layout.tail(self.view_h, self.pin, Some(self.cursor_at))
+		self
+			.layout
+			.tail(self.view_h, self.pin, Some(self.cursor_at))
 	}
 
 	/// Makes content y `s` the viewport's top: moves `term`'s display offset
@@ -1420,7 +1428,7 @@ impl Grid {
 			}
 			block.shown = shown;
 			let els = std::iter::once(block.el).chain(block.copies.iter().map(|&(_, el)| el));
-			for el in els.collect::<Vec<_>>() {
+			for el in els {
 				ui.toggle_class(el, "gone", shown.is_none());
 				if let Some((top, _)) = shown {
 					ui.set_style(el, format!("top:{top}px").as_str());
@@ -1495,7 +1503,7 @@ impl Grid {
 	}
 
 	/// Tail-locks the view from the next layout on.
-	fn follow(&mut self) {
+	const fn follow(&mut self) {
 		self.pos.follow = true;
 		self.anchor = None;
 	}
@@ -1600,7 +1608,9 @@ impl Grid {
 		}
 		#[expect(clippy::cast_possible_truncation, reason = "a progress in 0..1")]
 		let eased = f64::from(stencil_kit::motion::OUT.evaluate(t as f32));
-		let (s, _) = self.layout.snap((to - glide.from).mul_add(eased, glide.from));
+		let (s, _) = self
+			.layout
+			.snap((to - glide.from).mul_add(eased, glide.from));
 		self.place(ui, term, s);
 		self.show_bar(ui);
 	}
@@ -1983,7 +1993,7 @@ const fn px(v: f64) -> f32 {
 	clippy::cast_sign_loss,
 	reason = "clamped non-negative, rounded up"
 )]
-fn whole_rows(v: f64) -> usize {
+const fn whole_rows(v: f64) -> usize {
 	v.max(0.0).ceil() as usize
 }
 
@@ -2308,7 +2318,7 @@ fn grid_press<A: 'static>(
 		},
 		// Shift extends the selection from its anchor, by what made it.
 		_ if ev.mods.shift && screen.selection_text().is_some() => {
-			screen.extend_selection(at, grid.mode)
+			screen.extend_selection(at, grid.mode);
 		},
 		_ => {
 			screen.clear_selection();
@@ -2477,11 +2487,11 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 				let _ = term.mouse(&MouseEvent {
 					action,
 					button: Some(MouseButton::Left),
-					mods:   term_mods(ev.mods),
-					col:    at.1,
-					row:    at.0,
-					x:      px.0,
-					y:      px.1,
+					mods: term_mods(ev.mods),
+					col: at.1,
+					row: at.0,
+					x: px.0,
+					y: px.1,
 				});
 			}
 		}

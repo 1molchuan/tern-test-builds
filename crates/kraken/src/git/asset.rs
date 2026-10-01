@@ -403,7 +403,9 @@ pub fn probe(kind: ImageKind, bytes: &[u8]) -> Option<Picture> {
 			(info.width, info.height)
 		},
 		ImageKind::Svg => {
-			let [width, height] = stencil_image::svg::Svg::parse(bytes).ok()?.pixel_size(1.0)?;
+			let [width, height] = stencil_image::svg::Svg::parse(bytes)
+				.ok()?
+				.pixel_size(1.0)?;
 			(width, height)
 		},
 	};

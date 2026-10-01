@@ -951,7 +951,11 @@ impl Drop for Terminal {
 #[cfg(not(target_arch = "wasm32"))]
 fn write_loop(mut writer: Box<dyn Write + Send>, queued: &mpsc::Receiver<Vec<u8>>) {
 	while let Ok(bytes) = queued.recv() {
-		if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
+		if writer
+			.write_all(&bytes)
+			.and_then(|()| writer.flush())
+			.is_err()
+		{
 			return;
 		}
 	}

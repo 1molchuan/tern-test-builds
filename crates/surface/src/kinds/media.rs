@@ -640,7 +640,7 @@ fn build_svg<A: 'static>(ui: &mut Ui<A>, svg: &SvgEl) -> NodeId {
 				ui.add_class(el, class);
 			}
 		} else {
-			ui.set_attr(el, *name, value.clone());
+			ui.set_attr(el, name, value.clone());
 		}
 	}
 	for child in &svg.children {
@@ -750,7 +750,7 @@ mod tests {
 
 	#[test]
 	fn svg_sanitizer_drops_unsafe_content_and_prefixes_ids() {
-		let src = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32" onload="x()"><script>x()</script><linearGradient id="g"><stop offset="0"/></linearGradient><path d="M0 0h1" fill="url(#g)" stroke="url(http://evil/x)" style="fill:red" onclick="x()"/><foreignObject/></svg>"##;
+		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32" onload="x()"><script>x()</script><linearGradient id="g"><stop offset="0"/></linearGradient><path d="M0 0h1" fill="url(#g)" stroke="url(http://evil/x)" style="fill:red" onclick="x()"/><foreignObject/></svg>"#;
 		let svg = sanitize_svg(src, "n1").expect("sanitizes");
 		assert_eq!(svg.size, (64.0, 32.0));
 		assert_eq!(svg.root.attrs, [("viewBox", "0 0 64 32".to_owned())]);

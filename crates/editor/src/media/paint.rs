@@ -98,7 +98,11 @@ fn paint(scene: &Scene, cx: &mut PaintCx<'_>) {
 	if scene.alpha {
 		checkerboard(cx, image, shown);
 	}
-	let sampling = if scene.nearest { Sampling::Nearest } else { Sampling::Linear };
+	let sampling = if scene.nearest {
+		Sampling::Nearest
+	} else {
+		Sampling::Linear
+	};
 	for draw in &scene.draws {
 		let Some(id) = cx.image(draw.key) else {
 			continue;
@@ -125,7 +129,8 @@ fn paint(scene: &Scene, cx: &mut PaintCx<'_>) {
 /// The checkerboard behind the image: 8 px squares of `--l1` and `--l2`
 /// anchored at the image's corner, drawn from one cached texture.
 fn checkerboard(cx: &mut PaintCx<'_>, image: Rect, shown: Rect) {
-	let (a, b) = (token(cx, "--l1").to_rgba8().premultiply(), token(cx, "--l2").to_rgba8().premultiply());
+	let (a, b) =
+		(token(cx, "--l1").to_rgba8().premultiply(), token(cx, "--l2").to_rgba8().premultiply());
 	let scale = cx.scale.max(0.1);
 	let side = (CHECK_TILE * scale).round() as u32;
 	let square = (CHECK * scale).round().max(1.0) as u32;
@@ -135,7 +140,9 @@ fn checkerboard(cx: &mut PaintCx<'_>, image: Rect, shown: Rect) {
 	hash.write(&b.0);
 	hash.write_u32(square);
 	let key = hash.finish();
-	let Some(id) = cx.raster_image(key, [side, side], &|pixmap| fill_check(pixmap.data_mut(), side, square, a, b)) else {
+	let Some(id) = cx
+		.raster_image(key, [side, side], &|pixmap| fill_check(pixmap.data_mut(), side, square, a, b))
+	else {
 		return;
 	};
 	let step = side as f32 / scale;
@@ -144,7 +151,13 @@ fn checkerboard(cx: &mut PaintCx<'_>, image: Rect, shown: Rect) {
 	while ty < shown.bottom() {
 		let mut tx = first(image.x, shown.x);
 		while tx < shown.right() {
-			cx.scene.image(Rect { x: tx, y: ty, w: step, h: step }, Radii::ZERO, id, 1.0, Sampling::Nearest);
+			cx.scene.image(
+				Rect { x: tx, y: ty, w: step, h: step },
+				Radii::ZERO,
+				id,
+				1.0,
+				Sampling::Nearest,
+			);
 			tx += step;
 		}
 		ty += step;
@@ -156,7 +169,7 @@ fn checkerboard(cx: &mut PaintCx<'_>, image: Rect, shown: Rect) {
 fn fill_check(data: &mut [u8], side: u32, square: u32, a: PremulRgba8, b: PremulRgba8) {
 	for (row, line) in data.chunks_exact_mut(side as usize * 4).enumerate() {
 		let odd_row = (row as u32 / square) & 1;
-		for (col, px) in line.chunks_exact_mut(4).enumerate() {
+		for (col, px) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
 			let odd = ((col as u32 / square) & 1) ^ odd_row;
 			px.copy_from_slice(if odd == 0 { &a.0 } else { &b.0 });
 		}
@@ -178,7 +191,8 @@ fn grid(cx: &mut PaintCx<'_>, scene: &Scene, pose: Pose, at: [f32; 2], shown: Re
 		if gx >= shown.right() || i * scene.cell >= scene.size[0] {
 			break;
 		}
-		cx.scene.fill(Rect { x: gx, y: shown.y, w: line, h: shown.h }, Radii::ZERO, &paint);
+		cx.scene
+			.fill(Rect { x: gx, y: shown.y, w: line, h: shown.h }, Radii::ZERO, &paint);
 		i += 1.0;
 	}
 	let mut j = first(at[1], shown.y);
@@ -187,7 +201,8 @@ fn grid(cx: &mut PaintCx<'_>, scene: &Scene, pose: Pose, at: [f32; 2], shown: Re
 		if gy >= shown.bottom() || j * scene.cell >= scene.size[1] {
 			break;
 		}
-		cx.scene.fill(Rect { x: shown.x, y: gy, w: shown.w, h: line }, Radii::ZERO, &paint);
+		cx.scene
+			.fill(Rect { x: shown.x, y: gy, w: shown.w, h: line }, Radii::ZERO, &paint);
 		j += 1.0;
 	}
 }

@@ -70,15 +70,15 @@ fn entries() -> Vec<Entry> {
 /// The open slash menu.
 pub struct Slash {
 	/// Where the menu's text starts (the `/`, or the caret for `+`).
-	pub at:     usize,
+	pub at: usize,
 	/// The popover.
-	pop:        NodeId,
+	pop:    NodeId,
 	/// The entries matching the query, best first.
-	shown:      Vec<usize>,
+	shown:  Vec<usize>,
 	/// The highlighted row.
-	index:      usize,
+	index:  usize,
 	/// The rows.
-	rows:       Vec<NodeId>,
+	rows:   Vec<NodeId>,
 }
 
 /// An atom's source popover.
@@ -195,7 +195,11 @@ impl Menus {
 			OpenTarget::Url(u) | OpenTarget::Anchor(u) => u.clone(),
 			OpenTarget::Path { path, .. } => path.clone(),
 		};
-		let url = if matches!(target, OpenTarget::Anchor(_)) { format!("#{url}") } else { url };
+		let url = if matches!(target, OpenTarget::Anchor(_)) {
+			format!("#{url}")
+		} else {
+			url
+		};
 		self.show_card(ui, rect, url, Some(at), false);
 		let id = self.id;
 		self.wire_card(ui, id);
@@ -259,24 +263,21 @@ impl Menus {
 			},
 			None => {},
 		}
-		match link {
-			Some((t, at)) => {
-				if self.hovering.as_ref().is_none_or(|h| h.0 != t) {
-					let a = ui.closest(target, "a,.ilink").unwrap_or(target);
-					let rect = ui.rect(a);
-					self.hovering = Some((t, ui.now, rect, at));
-				}
-			},
-			None => {
-				self.hovering = None;
-				if let Some(card) = &self.card
-					&& !card.editing
-					&& !super::view::is_inside(ui, target, card.pop)
-				{
-					self.close_card(ui);
-				}
-			},
-		}
+		if let Some((t, at)) = link {
+  				if self.hovering.as_ref().is_none_or(|h| h.0 != t) {
+  					let a = ui.closest(target, "a,.ilink").unwrap_or(target);
+  					let rect = ui.rect(a);
+  					self.hovering = Some((t, ui.now, rect, at));
+  				}
+  			} else {
+  				self.hovering = None;
+  				if let Some(card) = &self.card
+  					&& !card.editing
+  					&& !super::view::is_inside(ui, target, card.pop)
+  				{
+  					self.close_card(ui);
+  				}
+  			}
 	}
 
 	/// Closes the topmost transient (Esc); true when one was open.
@@ -339,7 +340,14 @@ impl Menus {
 
 	/// Shows the link card for `url` under `rect` (viewport px); `sel`: the
 	/// link (a caret inside it) or the selection to link.
-	fn show_card<A: 'static>(&mut self, ui: &mut Ui<A>, rect: gfx::Rect, url: String, at: Option<usize>, editing: bool) {
+	fn show_card<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		rect: gfx::Rect,
+		url: String,
+		at: Option<usize>,
+		editing: bool,
+	) {
 		self.close_card(ui);
 		let col = ui.rect(self.col);
 		let pop = ui.create(Tag::Div);
@@ -367,7 +375,11 @@ impl Menus {
 			ui.set_attr(line, "title", url.clone());
 			ui.append_text(line, if url.is_empty() { "No link" } else { &url });
 			ui.append(pop, line);
-			for (label, title, class) in [("Edit", "Edit  ⇧⌘K", "edit"), ("Open", "Open  ⌘-click", "open"), ("Copy", "Copy link", "copy")] {
+			for (label, title, class) in [
+				("Edit", "Edit  ⇧⌘K", "edit"),
+				("Open", "Open  ⌘-click", "open"),
+				("Copy", "Copy link", "copy"),
+			] {
 				let b = ui.create(Tag::Button);
 				ui.add_class(b, "btn");
 				ui.add_class(b, "sm");
@@ -383,7 +395,14 @@ impl Menus {
 	}
 
 	/// Opens the link card for editing (⇧⌘K).
-	pub fn open_card<A: EditorHost>(&mut self, ui: &mut Ui<A>, id: u64, rect: gfx::Rect, url: String, editing: bool) {
+	pub fn open_card<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		id: u64,
+		rect: gfx::Rect,
+		url: String,
+		editing: bool,
+	) {
 		self.show_card(ui, rect, url, None, editing);
 		self.wire_card(ui, id);
 	}
@@ -397,7 +416,7 @@ impl Menus {
 			ui.on(card.input, EventKind::KeyDown, move |app: &mut A, ev| card_key(app, id, ev));
 			return;
 		}
-		for &b in ui.children(card.pop).to_vec().iter() {
+		for &b in &ui.children(card.pop).to_vec() {
 			if ui.node(b).tag() != Some(Tag::Button) {
 				continue;
 			}
@@ -422,7 +441,14 @@ impl Menus {
 		let (label, math) = match kind {
 			Some(RunKind::Atom(AtomKind::Math)) => {
 				let display = source.contains('\n');
-				("Math", Some(if display { stencil_math::Style::Display } else { stencil_math::Style::Inline }))
+				(
+					"Math",
+					Some(if display {
+						stencil_math::Style::Display
+					} else {
+						stencil_math::Style::Inline
+					}),
+				)
 			},
 			Some(RunKind::Atom(AtomKind::Mermaid)) => ("Diagram", None),
 			Some(RunKind::Atom(AtomKind::Image)) => ("Image", None),
@@ -450,7 +476,9 @@ impl Menus {
 		let Some(s) = &self.source else {
 			return;
 		};
-		let error = s.math.and_then(|style| stencil_math::render(text, style).err());
+		let error = s
+			.math
+			.and_then(|style| stencil_math::render(text, style).err());
 		ui.clear_children(s.error);
 		if let Some(e) = error {
 			ui.append_text(s.error, &e.to_string());
@@ -485,7 +513,8 @@ fn source_input<A: EditorHost>(app: &mut A, id: u64) {
 /// Keys in the source popover: Esc and ⌘⏎ close it and give the text its
 /// focus back (the host acts on neither).
 fn source_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let close = matches!(ev.key, Some(Key::Escape)) || (matches!(ev.key, Some(Key::Enter)) && ev.mods.meta);
+	let close =
+		matches!(ev.key, Some(Key::Escape)) || (matches!(ev.key, Some(Key::Enter)) && ev.mods.meta);
 	if !close {
 		return;
 	}
@@ -535,7 +564,9 @@ fn card_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 
 /// The card's buttons: Edit, Open, Copy.
 fn card_button<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let class = ["edit", "open", "copy"].into_iter().find(|c| app.ui().has_class(ev.current, c));
+	let class = ["edit", "open", "copy"]
+		.into_iter()
+		.find(|c| app.ui().has_class(ev.current, c));
 	let Some(class) = class else {
 		return;
 	};
@@ -546,7 +577,7 @@ fn card_button<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		if class == "edit" {
 			let rect = ui.rect(card.pop);
 			let rect = gfx::Rect::new(rect.x, rect.y - 30.0, rect.w, 24.0);
-			ed.menus.show_card(ui, rect, url.clone(), at, true);
+			ed.menus.show_card(ui, rect, url, at, true);
 			ed.menus.wire_card(ui, id);
 			return None;
 		}
@@ -557,7 +588,10 @@ fn card_button<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	};
 	match class {
-		"open" => app.open(id, &super::input::target_of(&url), stencil_ui::Modifiers { meta: true, ..Default::default() }),
+		"open" => app.open(id, &super::input::target_of(&url), stencil_ui::Modifiers {
+			meta: true,
+			..Default::default()
+		}),
 		_ => {
 			if !app.clipboard(id, &url, "") {
 				app.ui().input.copied = Some(url);
@@ -600,7 +634,9 @@ fn grip_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			if ed.is_item(range.start) != item || (item && !ed.same_list(range.start, unit.start)) {
 				continue;
 			}
-			for (edge, at) in [(rect.y, ed.line_of(range.start)), (rect.y + rect.h, ed.after_unit(range.end))] {
+			for (edge, at) in
+				[(rect.y, ed.line_of(range.start)), (rect.y + rect.h, ed.after_unit(range.end))]
+			{
 				let d = (edge - y).abs();
 				if best.is_none_or(|b| d < b.0) {
 					best = Some((d, edge, at));
@@ -630,11 +666,14 @@ fn grip_up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let press = ed.menus.press.take()?;
 		if press.dragging {
 			let to = press.to?;
-			let unit = press.unit.clone();
+			let unit = press.unit;
 			ed.sel = Selection::caret(ed.snap(unit.start));
 			let did = ed.edit(ui, doc, |ctx, sel| {
 				let l = ctx.local(unit.start)?;
-				let leaf = ctx.leaf_at(l).or_else(|| ctx.leaves().find(|&k| ctx.block(k).span.start as usize >= l))?;
+				let leaf = ctx.leaf_at(l).or_else(|| {
+					ctx.leaves()
+						.find(|&k| ctx.block(k).span.start as usize >= l)
+				})?;
 				let u = block::unit_of(ctx, leaf);
 				block::move_to(ctx, sel, u, ctx.local(to)?)
 			});
@@ -682,12 +721,28 @@ fn block_menu<A: EditorHost>(app: &mut A, id: u64, unit: Range<usize>, x: f32, y
 	};
 	let mut menu = Menu::<A>::default();
 	if turnable {
-		menu = menu.item(MenuItem::new("Turn into…").sub("›").on_click(move |app: &mut A| turn_menu(app, id, start, x, y)));
+		menu = menu.item(
+			MenuItem::new("Turn into…")
+				.sub("›")
+				.on_click(move |app: &mut A| turn_menu(app, id, start, x, y)),
+		);
 	}
 	menu = menu
-		.item(MenuItem::new("Duplicate").sub("⌘D").on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Duplicate)))
-		.item(MenuItem::new("Move up").sub("⌥↑").on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Move(false))))
-		.item(MenuItem::new("Move down").sub("⌥↓").on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Move(true))));
+		.item(
+			MenuItem::new("Duplicate")
+				.sub("⌘D")
+				.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Duplicate)),
+		)
+		.item(
+			MenuItem::new("Move up")
+				.sub("⌥↑")
+				.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Move(false))),
+		)
+		.item(
+			MenuItem::new("Move down")
+				.sub("⌥↓")
+				.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Move(true))),
+		);
 	if let Some(slug) = slug {
 		menu = menu.item(MenuItem::new("Copy link to heading").on_click(move |app: &mut A| {
 			let link = format!("#{slug}");
@@ -697,9 +752,11 @@ fn block_menu<A: EditorHost>(app: &mut A, id: u64, unit: Range<usize>, x: f32, y
 			stencil_kit::toast(app.ui(), "Copied link to heading", "");
 		}));
 	}
-	menu = menu
-		.item(MenuItem::separator())
-		.item(MenuItem::new("Delete").sub("⌫").on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Delete)));
+	menu = menu.item(MenuItem::separator()).item(
+		MenuItem::new("Delete")
+			.sub("⌫")
+			.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Delete)),
+	);
 	menu.open(app.ui(), x, y);
 }
 
@@ -719,9 +776,15 @@ fn turn_menu<A: EditorHost>(app: &mut A, id: u64, start: usize, x: f32, y: f32) 
 	];
 	let mut menu = Menu::<A>::default();
 	for (label, turn) in kinds {
-		menu = menu.item(MenuItem::new(label).on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Turn(turn))));
+		menu = menu.item(
+			MenuItem::new(label)
+				.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Turn(turn))),
+		);
 	}
-	menu = menu.item(MenuItem::new("Math block").on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Turn(Turn::Math))));
+	menu = menu.item(
+		MenuItem::new("Math block")
+			.on_click(move |app: &mut A| unit_op(app, id, start, UnitOp::Turn(Turn::Math))),
+	);
 	menu.open(app.ui(), x, y);
 }
 
@@ -744,13 +807,18 @@ fn unit_op<A: EditorHost>(app: &mut A, id: u64, start: usize, op: UnitOp) {
 		ed.sel = Selection::caret(ed.snap(start));
 		ed.edit(ui, doc, |ctx, sel| {
 			let l = ctx.local(start)?;
-			let leaf = ctx.leaf_at(l).or_else(|| ctx.leaves().find(|&k| ctx.block(k).span.start as usize >= l))?;
+			let leaf = ctx.leaf_at(l).or_else(|| {
+				ctx.leaves()
+					.find(|&k| ctx.block(k).span.start as usize >= l)
+			})?;
 			let unit = block::unit_of(ctx, leaf);
 			match op {
 				UnitOp::Duplicate => block::duplicate(ctx, sel, unit),
 				UnitOp::Move(down) => block::move_by(ctx, sel, unit, down),
 				UnitOp::Delete => block::delete_blocks(ctx, sel, &[unit]),
-				UnitOp::Turn(turn) => block::turn(ctx, Selection::caret(ctx.base + ctx.first_stop(leaf)), turn),
+				UnitOp::Turn(turn) => {
+					block::turn(ctx, Selection::caret(ctx.base + ctx.first_stop(leaf)), turn)
+				},
 			}
 		})
 	});
@@ -758,8 +826,19 @@ fn unit_op<A: EditorHost>(app: &mut A, id: u64, start: usize, op: UnitOp) {
 }
 
 /// Mounts or updates the language chip of an inline code block.
-pub fn lang_chip<A: EditorHost>(ui: &mut Ui<A>, host: NodeId, id: u64, slot: u32, lang: &str, editable: bool) {
-	let existing = ui.children(host).iter().copied().find(|&n| ui.has_class(n, "mde-chip"));
+pub fn lang_chip<A: EditorHost>(
+	ui: &mut Ui<A>,
+	host: NodeId,
+	id: u64,
+	slot: u32,
+	lang: &str,
+	editable: bool,
+) {
+	let existing = ui
+		.children(host)
+		.iter()
+		.copied()
+		.find(|&n| ui.has_class(n, "mde-chip"));
 	let chip = existing.unwrap_or_else(|| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "mde-chip");
@@ -775,18 +854,46 @@ pub fn lang_chip<A: EditorHost>(ui: &mut Ui<A>, host: NodeId, id: u64, slot: u32
 	});
 	ui.clear_children(chip);
 	ui.append_text(chip, if lang.is_empty() { "Plain text" } else { lang });
-	ui.set_attr(chip, "aria-label", format!("Language: {}", if lang.is_empty() { "plain text" } else { lang }));
-	if !editable {
-		ui.set_attr(chip, "disabled", true);
-	} else {
-		ui.remove_attr(chip, "disabled");
-	}
+	ui.set_attr(
+		chip,
+		"aria-label",
+		format!("Language: {}", if lang.is_empty() { "plain text" } else { lang }),
+	);
+	if editable {
+ 		ui.remove_attr(chip, "disabled");
+ 	} else {
+ 		ui.set_attr(chip, "disabled", true);
+ 	}
 }
 
 /// Languages the chip offers (the info string written).
 const LANGS: &[&str] = &[
-	"", "bash", "c", "cpp", "csharp", "css", "diff", "go", "html", "java", "javascript", "json", "kotlin", "lua", "markdown",
-	"php", "python", "ruby", "rust", "sql", "swift", "toml", "tsx", "typescript", "xml", "yaml",
+	"",
+	"bash",
+	"c",
+	"cpp",
+	"csharp",
+	"css",
+	"diff",
+	"go",
+	"html",
+	"java",
+	"javascript",
+	"json",
+	"kotlin",
+	"lua",
+	"markdown",
+	"php",
+	"python",
+	"ruby",
+	"rust",
+	"sql",
+	"swift",
+	"toml",
+	"tsx",
+	"typescript",
+	"xml",
+	"yaml",
 ];
 
 /// The language menu of inline code view `slot`.
@@ -925,10 +1032,12 @@ impl MarkdownEditor {
 		let query = s.at..self.sel.head;
 		if what == Insert::Image(String::new()) {
 			// The query goes; the host's picker (or a path to type) follows.
-			let did = self.edit(ui, doc, |ctx, sel| ops::delete(ctx, Selection::new(query.start, query.end)).map(|mut t| {
-				t.before = stencil_textbuf::Selections::single(sel);
-				t
-			}));
+			let did = self.edit(ui, doc, |ctx, sel| {
+				ops::delete(ctx, Selection::new(query.start, query.end)).map(|mut t| {
+					t.before = stencil_textbuf::Selections::single(sel);
+					t
+				})
+			});
 			return match did {
 				Did::Edited(tx) => {
 					let _ = tx;
@@ -961,7 +1070,10 @@ impl MarkdownEditor {
 	pub(super) fn is_item(&mut self, at: usize) -> bool {
 		self.ctx(at..at, false, |ctx| {
 			ctx.local(at).is_some_and(|l| {
-				ctx.map.blocks.iter().any(|b| b.span.start as usize == l && matches!(b.kind, stencil_markdown::BlockKind::ListItem { .. }))
+				ctx.map.blocks.iter().any(|b| {
+					b.span.start as usize == l
+						&& matches!(b.kind, stencil_markdown::BlockKind::ListItem { .. })
+				})
 			})
 		})
 	}
@@ -973,10 +1085,10 @@ impl MarkdownEditor {
 		self.ctx(lo..hi, false, |ctx| {
 			let item = |at: usize| {
 				let l = ctx.local(at)?;
-				ctx.map
-					.blocks
-					.iter()
-					.position(|x| x.span.start as usize == l && matches!(x.kind, stencil_markdown::BlockKind::ListItem { .. }))
+				ctx.map.blocks.iter().position(|x| {
+					x.span.start as usize == l
+						&& matches!(x.kind, stencil_markdown::BlockKind::ListItem { .. })
+				})
 			};
 			match (item(a), item(b)) {
 				(Some(x), Some(y)) => ctx.map.blocks[x].parent == ctx.map.blocks[y].parent,
@@ -987,7 +1099,9 @@ impl MarkdownEditor {
 
 	/// The start of the line holding document offset `at`.
 	pub(super) fn line_of(&self, at: usize) -> usize {
-		self.chunks.src[..at].rfind(['\n', '\r']).map_or(0, |k| k + 1)
+		self.chunks.src[..at]
+			.rfind(['\n', '\r'])
+			.map_or(0, |k| k + 1)
 	}
 
 	/// The start of the line after the unit ending at `end` (where a block
@@ -1014,15 +1128,28 @@ impl MarkdownEditor {
 	/// Whether the unit at `at` is a text block "Turn into" applies to.
 	fn is_turnable(&mut self, at: usize) -> bool {
 		self.ctx(at..at, false, |ctx| {
-			ctx.local(at).and_then(|l| ctx.leaf_at(l).or_else(|| ctx.leaves().find(|&k| ctx.block(k).span.start as usize >= l))).is_some_and(|leaf| {
-				matches!(ctx.block(leaf).kind, stencil_markdown::BlockKind::Paragraph | stencil_markdown::BlockKind::Heading { .. })
-			})
+			ctx.local(at)
+				.and_then(|l| {
+					ctx.leaf_at(l).or_else(|| {
+						ctx.leaves()
+							.find(|&k| ctx.block(k).span.start as usize >= l)
+					})
+				})
+				.is_some_and(|leaf| {
+					matches!(
+						ctx.block(leaf).kind,
+						stencil_markdown::BlockKind::Paragraph
+							| stencil_markdown::BlockKind::Heading { .. }
+					)
+				})
 		})
 	}
 
 	/// The slug of the heading starting at `at`, if it is one.
 	fn heading_slug(&mut self, at: usize) -> Option<String> {
-		let line_end = self.chunks.src[at..].find('\n').map_or(self.chunks.src.len(), |k| at + k);
+		let line_end = self.chunks.src[at..]
+			.find('\n')
+			.map_or(self.chunks.src.len(), |k| at + k);
 		let line = &self.chunks.src[at..line_end];
 		let doc = stencil_markdown::parse(line, &stencil_markdown::Options::default());
 		match doc.blocks.first()? {

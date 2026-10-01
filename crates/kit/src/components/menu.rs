@@ -41,11 +41,11 @@ impl<A: 'static> MenuItem<A> {
 	/// A labelled item.
 	pub fn new(label: impl Into<String>) -> Self {
 		Self {
-			lead:      None,
-			label:     label.into(),
-			sub:       None,
-			on_click:  None,
-			kind:      Kind::Item,
+			lead:     None,
+			label:    label.into(),
+			sub:      None,
+			on_click: None,
+			kind:     Kind::Item,
 		}
 	}
 

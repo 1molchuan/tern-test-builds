@@ -54,10 +54,10 @@ pub fn has_trash(path: &Path) -> bool {
 
 /// Renames `from` to `to` without replacing anything at `to`.
 ///
-/// `renamex_np` with `RENAME_EXCL` on Apple platforms, the `renameat2` system call with
-/// `RENAME_NOREPLACE` on Linux (called directly: musl and glibc before 2.28
-/// have no wrapper; checked first on file systems without the flag), and
-/// `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows.
+/// `renamex_np` with `RENAME_EXCL` on Apple platforms, the `renameat2` system
+/// call with `RENAME_NOREPLACE` on Linux (called directly: musl and glibc
+/// before 2.28 have no wrapper; checked first on file systems without the
+/// flag), and `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows.
 ///
 /// # Errors
 /// [`io::ErrorKind::AlreadyExists`] when `to` exists,

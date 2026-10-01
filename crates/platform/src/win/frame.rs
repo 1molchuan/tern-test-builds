@@ -90,7 +90,8 @@ pub unsafe fn calc_size(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
 	let (zoomed, dpi) = unsafe { (IsZoomed(hwnd) != 0, GetDpiForWindow(hwnd)) };
 	if zoomed {
 		client.top += resize_border(dpi, SM_CYSIZEFRAME);
-		let gap = autohide_edges(monitor_rect(hwnd, false)).map(|bar| if bar { AUTOHIDE_GAP } else { 0 });
+		let gap =
+			autohide_edges(monitor_rect(hwnd, false)).map(|bar| if bar { AUTOHIDE_GAP } else { 0 });
 		client.left += gap[0];
 		client.top += gap[1];
 		client.right -= gap[2];

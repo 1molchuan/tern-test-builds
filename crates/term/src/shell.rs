@@ -777,8 +777,15 @@ mod tests {
 		fs::write(home.join(".zshenv"), "alias from_zshenv='echo ZSHENV_ALIAS_RAN'\n")
 			.expect("write .zshenv");
 		fs::write(home.join(".zshrc"), "").expect("write .zshrc");
-		let output =
-			run_shell("/bin/zsh", &["-l"], &home, &home, &integration, "from_zshenv\nexit\n", "enabled");
+		let output = run_shell(
+			"/bin/zsh",
+			&["-l"],
+			&home,
+			&home,
+			&integration,
+			"from_zshenv\nexit\n",
+			"enabled",
+		);
 		assert!(output.contains("ZSHENV_ALIAS_RAN"), "~/.zshenv was not read:\n{output:?}");
 		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&integration);

@@ -493,12 +493,11 @@ fn flat_keyframe_stretches_wake_at_their_next_change_instead_of_ticking() {
 	let mut doc = Document::new();
 	let errors = doc.add_sheet(
 		"test.css",
-		"@keyframes blink{0%,50%{opacity:1}75%,100%{opacity:0}}\
-		 @keyframes fade{from{opacity:0}to{opacity:1}}\
-		 @keyframes tick{from{opacity:1}to{opacity:0}}\
-		 .blink{animation:blink 1s linear infinite}\
-		 .fade{animation:fade 1s linear infinite}\
-		 .steps{animation:tick 1s steps(2) infinite}",
+		"@keyframes blink{0%,50%{opacity:1}75%,100%{opacity:0}}@keyframes \
+		 fade{from{opacity:0}to{opacity:1}}@keyframes \
+		 tick{from{opacity:1}to{opacity:0}}.blink{animation:blink 1s linear \
+		 infinite}.fade{animation:fade 1s linear infinite}.steps{animation:tick 1s steps(2) \
+		 infinite}",
 		0,
 	);
 	assert!(errors.is_empty(), "{errors:?}");

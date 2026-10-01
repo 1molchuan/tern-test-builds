@@ -3,8 +3,8 @@
 //!
 //! - [`git::GitRepo`]: filesystem-only discovery, ref/revision resolution
 //!   ([`GitRepo::resolve_ref`]), git-format patch rendering
-//!   ([`GitRepo::diff_text`]), `git apply` ([`GitRepo::apply_patch`]), a
-//!   file's stored contents at `HEAD` or in the index ([`GitRepo::stored`]), the
+//!   ([`GitRepo::diff_text`]), `git apply` ([`GitRepo::apply_patch`]), a file's
+//!   stored contents at `HEAD` or in the index ([`GitRepo::stored`]), the
 //!   working tree's state ([`GitRepo::status`]: every changed path;
 //!   [`GitRepo::summary`]: branch, upstream distance, change counts) and git's
 //!   ignore rules ([`GitRepo::excludes`]). Reftable repositories read refs

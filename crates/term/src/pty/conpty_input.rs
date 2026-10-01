@@ -1,6 +1,6 @@
-//! Terminal → program TSP messages through a ConPTY's input.
+//! Terminal → program TSP messages through a `ConPTY`'s input.
 //!
-//! ConPTY runs everything written to its input through a VT input parser
+//! `ConPTY` runs everything written to its input through a VT input parser
 //! before the program reads it. That parser discards SOS, PM and APC strings
 //! (microsoft/terminal `src/terminal/parser/stateMachine.cpp`,
 //! `StateMachine::_EventSosPmApcString` ignores every character of one) but
@@ -17,7 +17,7 @@ use std::io::{self, Write};
 
 /// What introduces a TSP message on the pty: `ESC _ tsp;`.
 const APC: &[u8] = b"\x1b_tsp;";
-/// What introduces it through a ConPTY: `ESC ] 877 ; tsp;`.
+/// What introduces it through a `ConPTY`: `ESC ] 877 ; tsp;`.
 const OSC: &[u8] = b"\x1b]877;tsp;";
 
 /// Where the rewriter is in the input stream.
@@ -35,7 +35,7 @@ enum State {
 	PayloadEsc,
 }
 
-/// A ConPTY's input writer that reframes TSP messages as OSC 877 (see the
+/// A `ConPTY`'s input writer that reframes TSP messages as OSC 877 (see the
 /// module docs) and passes every other byte through unchanged, in order.
 ///
 /// State carries across writes, so a message may arrive in pieces. A partial
@@ -52,7 +52,7 @@ pub(super) struct TspOverOsc<W> {
 }
 
 impl<W: Write> TspOverOsc<W> {
-	/// Wraps a ConPTY's input writer.
+	/// Wraps a `ConPTY`'s input writer.
 	pub(super) const fn new(inner: W) -> Self {
 		Self { inner, state: State::Ground(0), out: Vec::new() }
 	}
@@ -91,7 +91,9 @@ impl<W: Write> TspOverOsc<W> {
 				if (0x80..=0x9f).contains(&byte) {
 					let hex = |nibble: u8| b"0123456789abcdef"[usize::from(nibble)];
 					self.out.extend_from_slice(b"\\u00");
-					self.out.extend_from_slice(&[hex(byte >> 4), hex(byte & 0xf)]);
+					self
+						.out
+						.extend_from_slice(&[hex(byte >> 4), hex(byte & 0xf)]);
 				} else {
 					self.out.push(0xc2);
 					self.feed(byte);
@@ -158,7 +160,8 @@ mod tests {
 
 	#[test]
 	fn a_message_split_anywhere_is_reframed_the_same() {
-		let input = "x\x1b_tsp;q;{\"ok\":true,\"s\":\"é\u{85}\"}\x1b\\\x1b_tsp;e;{}\x1b\\y".as_bytes();
+		let input =
+			"x\x1b_tsp;q;{\"ok\":true,\"s\":\"é\u{85}\"}\x1b\\\x1b_tsp;e;{}\x1b\\y".as_bytes();
 		let whole = through(&[input]);
 		assert_eq!(
 			whole,

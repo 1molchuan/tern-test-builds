@@ -19,7 +19,7 @@
 //! | `i` | the metadata popover |
 //! | Space | play/pause an animation; held, the image pans with the pointer |
 //! | ← / → | previous/next frame of a paused animation; else pan |
-//! | ↑ / ↓, PageUp / PageDown, Home / End | pan |
+//! | ↑ / ↓, `PageUp` / `PageDown`, Home / End | pan |
 //! | ⌘C | copy the image; ⇧⌘C the colour under the pointer |
 //! | Esc | close the popover |
 //!
@@ -332,7 +332,7 @@ impl ImageView {
 		);
 		ui.on(r.stage, EventKind::Magnify, move |app: &mut A, ev: &mut Event| magnify(app, id, ev));
 		ui.on(r.stage, EventKind::SmartMagnify, move |app: &mut A, ev: &mut Event| {
-			toggle_at(app, id, ev)
+			toggle_at(app, id, ev);
 		});
 		let t = ui!(ui, tools =>
 			<span class="ed-img-tools">
@@ -488,7 +488,7 @@ impl ImageView {
 	}
 
 	/// Why the image cannot be shown (for the file view's error card).
-	pub fn failure(&self) -> Option<&Failure> {
+	pub const fn failure(&self) -> Option<&Failure> {
 		self.failure.as_ref()
 	}
 
@@ -622,19 +622,16 @@ impl ImageView {
 		let at = at?;
 		let cam = self.camera.as_ref()?;
 		let (x, y) = cam.pixel_at(at)?;
-		match &mut self.content {
-			Content::Vector(v) => {
-				let p = cam.to_image(at);
-				if let Some(wake) = &self.wake {
-					v.probe(p, cam.pose().k * dpr, wake);
-				}
-				v.read.map(|(_, c)| (x, y, c))
-			},
-			_ => {
-				let b = self.bitmap()?;
-				(x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)))
-			},
-		}
+		if let Content::Vector(v) = &mut self.content {
+  				let p = cam.to_image(at);
+  				if let Some(wake) = &self.wake {
+  					v.probe(p, cam.pose().k * dpr, wake);
+  				}
+  				v.read.map(|(_, c)| (x, y, c))
+  			} else {
+  				let b = self.bitmap()?;
+  				(x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)))
+  			}
 	}
 
 	/// Advances the view to `now` (ms): lands worker results, moves the
@@ -940,13 +937,10 @@ impl ImageView {
 		match parsed {
 			Some(Ok(svg)) => {
 				let size = svg.size();
-				match &mut self.content {
-					Content::Vector(v) => v.replace(svg),
-					_ => {
-						self.release(ui);
-						self.content = Content::Vector(Box::new(Vector::new(svg)));
-					},
-				}
+				if let Content::Vector(v) = &mut self.content { v.replace(svg) } else {
+    						self.release(ui);
+    						self.content = Content::Vector(Box::new(Vector::new(svg)));
+    					}
 				match &mut self.camera {
 					Some(cam) => cam.set_image(size, 1.0),
 					None => self.camera = Some(Camera::new(size, 1.0)),

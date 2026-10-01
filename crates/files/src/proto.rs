@@ -628,7 +628,7 @@ impl Enc<'_> {
 struct Dec<'a>(&'a [u8]);
 
 impl Dec<'_> {
-	fn take(&mut self, n: usize) -> Result<&[u8], Malformed> {
+	const fn take(&mut self, n: usize) -> Result<&[u8], Malformed> {
 		if self.0.len() < n {
 			return Err(Malformed);
 		}
@@ -751,7 +751,7 @@ impl Dec<'_> {
 		})
 	}
 
-	fn end(&self) -> Result<(), Malformed> {
+	const fn end(&self) -> Result<(), Malformed> {
 		if self.0.is_empty() {
 			Ok(())
 		} else {

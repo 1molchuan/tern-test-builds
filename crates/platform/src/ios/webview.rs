@@ -35,8 +35,8 @@ use super::{
 use crate::{
 	Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook,
 	layers::{
-		even_corners, holes_mask, intersect, layer_transform, pixels, raster_scale, rounded, set_mask,
-		set_raster,
+		even_corners, holes_mask, intersect, layer_transform, pixels, raster_scale, rounded,
+		set_mask, set_raster,
 	},
 };
 
@@ -254,7 +254,8 @@ impl Watcher {
 
 	/// Reports a failed navigation (not one another replaced).
 	fn failed(&self, web: &AnyObject, error: &NSError) {
-		let plugin = error.code() == PLUGIN_HANDLES && error.domain().to_string() == "WebKitErrorDomain";
+		let plugin =
+			error.code() == PLUGIN_HANDLES && error.domain().to_string() == "WebKitErrorDomain";
 		if plugin {
 			// A local video or audio file went to WebKit's player, which
 			// sizes itself once: our page's player fits the view instead.
@@ -266,10 +267,13 @@ impl Watcher {
 			unsafe {
 				let url: Option<Retained<NSURL>> = msg_send![web, URL];
 				if let Some(url) = url.filter(|u| u.isFileURL())
-					&& let Some(page) = url.absoluteString().and_then(|s| crate::webview::media_page(&s.to_string()))
+					&& let Some(page) = url
+						.absoluteString()
+						.and_then(|s| crate::webview::media_page(&s.to_string()))
 				{
 					let page = NSString::from_str(&page);
-					let _: Option<Retained<AnyObject>> = msg_send![web, loadHTMLString: &*page, baseURL: &*url];
+					let _: Option<Retained<AnyObject>> =
+						msg_send![web, loadHTMLString: &*page, baseURL: &*url];
 				}
 			}
 		}

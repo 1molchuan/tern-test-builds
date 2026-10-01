@@ -255,14 +255,11 @@ impl Notes {
 	fn new(journals: Option<&Path>) -> Self {
 		/// Tells temporary directories of one process apart.
 		static NEXT: AtomicU64 = AtomicU64::new(0);
-		match journals {
-			Some(journals) => Self { dir: notes_dir(journals), temporary: false },
-			None => {
-				let n = NEXT.fetch_add(1, Ordering::Relaxed);
-				let name = format!("tern-notes-{}-{n}", std::process::id());
-				Self { dir: std::env::temp_dir().join(name), temporary: true }
-			},
-		}
+		if let Some(journals) = journals { Self { dir: notes_dir(journals), temporary: false } } else {
+  				let n = NEXT.fetch_add(1, Ordering::Relaxed);
+  				let name = format!("tern-notes-{}-{n}", std::process::id());
+  				Self { dir: std::env::temp_dir().join(name), temporary: true }
+  			}
 	}
 
 	/// The file of note `id`.

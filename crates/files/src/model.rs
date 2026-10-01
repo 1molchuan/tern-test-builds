@@ -581,7 +581,7 @@ impl Tree {
 	}
 
 	/// Heap bytes held, per part: `(nodes, names, kids)`.
-	pub fn bytes(&self) -> (usize, usize, usize) {
+	pub const fn bytes(&self) -> (usize, usize, usize) {
 		(
 			self.nodes.capacity() * size_of::<Node>(),
 			self.names.capacity(),
@@ -590,12 +590,12 @@ impl Tree {
 	}
 
 	/// How many live nodes it holds (the root included).
-	pub fn len(&self) -> usize {
+	pub const fn len(&self) -> usize {
 		self.nodes.len() - self.free.len()
 	}
 
 	/// Whether only the root is known.
-	pub fn is_empty(&self) -> bool {
+	pub const fn is_empty(&self) -> bool {
 		self.len() <= 1
 	}
 
@@ -837,12 +837,12 @@ impl Flat {
 	}
 
 	/// How many rows show.
-	pub fn len(&self) -> usize {
+	pub const fn len(&self) -> usize {
 		self.rows.len()
 	}
 
 	/// Whether no rows show.
-	pub fn is_empty(&self) -> bool {
+	pub const fn is_empty(&self) -> bool {
 		self.rows.is_empty()
 	}
 
@@ -899,7 +899,7 @@ impl Flat {
 			push_kids(tree, view, row.tail, row.depth + 1, &mut rows);
 		}
 		let n = rows.len();
-		self.rows.splice(i + 1..i + 1, rows.drain(..));
+		self.rows.splice((i + 1)..=i, rows.drain(..));
 		self.scratch = rows;
 		self.changed(i + 1, 0, n);
 		n

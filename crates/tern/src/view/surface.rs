@@ -504,7 +504,7 @@ impl Views {
 	}
 
 	/// Whether any surface is mounted.
-	pub fn is_empty(&self) -> bool {
+	pub const fn is_empty(&self) -> bool {
 		self.mounted.is_empty()
 	}
 

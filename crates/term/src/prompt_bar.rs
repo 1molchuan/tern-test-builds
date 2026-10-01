@@ -464,7 +464,10 @@ impl PromptBar {
 	pub fn from_json(json: &str) -> Option<Self> {
 		let value: Value = serde_json::from_str(json).ok()?;
 		let object = value.as_object()?;
-		let ephemeral = object.get("ephemeral").and_then(Value::as_bool).unwrap_or(false);
+		let ephemeral = object
+			.get("ephemeral")
+			.and_then(Value::as_bool)
+			.unwrap_or(false);
 		let look = object.get("styled").and_then(Value::as_object).map_or_else(
 			|| BarLook::native(object),
 			|styled| BarLook::Styled(StyledBar::from_object(styled)),
@@ -591,8 +594,8 @@ mod tests {
 	#[test]
 	fn a_styled_bar_parses_sgr_colours_and_an_empty_gap_means_blanks() {
 		let Some(Message::Update(bar)) = Message::parse(
-			"u;{\"ephemeral\":true,\"styled\":{\"prefix\":\"\\u001b[38;5;240m╭─\",\"left\":[\"\\u001b[48;\
-			 5;236m\\u001b[1m dir \\u001b[0mx\"],\"gap\":\"\",\"indent\":1}}"
+			"u;{\"ephemeral\":true,\"styled\":{\"prefix\":\"\\u001b[38;5;240m╭─\",\"left\":[\"\\\
+			 u001b[48;5;236m\\u001b[1m dir \\u001b[0mx\"],\"gap\":\"\",\"indent\":1}}"
 				.as_bytes(),
 		) else {
 			panic!("not an update");

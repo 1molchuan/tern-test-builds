@@ -571,14 +571,14 @@ fn file_url(path: &Path) -> String {
 /// terminal's prompt, opened by a browser block.
 pub fn attach_pane_body(ui: &mut Ui<Tern>, body: NodeId, pane: u64) {
 	ui.on(body, EventKind::DragEnter, move |app: &mut Tern, ev: &mut Event| {
-		pane_over(app, pane, body, ev)
+		pane_over(app, pane, body, ev);
 	});
 	ui.on(body, EventKind::DragOver, move |app: &mut Tern, ev: &mut Event| {
-		pane_over(app, pane, body, ev)
+		pane_over(app, pane, body, ev);
 	});
 	ui.on(body, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| pane_leave(app, pane));
 	ui.on(body, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
-		pane_drop(app, pane, body, ev)
+		pane_drop(app, pane, body, ev);
 	});
 }
 

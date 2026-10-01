@@ -2,14 +2,14 @@
 //! glass at the view's top-right that drops to the bottom-right when it
 //! would cover the current match. It never reflows the view.
 //!
-//! - Query field, match count (`3 of 1,204`, `100,000+` past the cap),
-//!   toggles Aa (case), `ab` (whole word), `.*` (regex), `⌶` (in selection);
-//!   ⌥⌘F expands the replace row (Replace, Replace all ⌥⌘⏎, `$1` in regex
+//! - Query field, match count (`3 of 1,204`, `100,000+` past the cap), toggles
+//!   Aa (case), `ab` (whole word), `.*` (regex), `⌶` (in selection); ⌥⌘F
+//!   expands the replace row (Replace, Replace all ⌥⌘⏎, `$1` in regex
 //!   replacements, one undo step for all).
 //! - ⏎/⇧⏎ or ⌘G/⇧⌘G step; typing searches incrementally from the caret.
 //! - Esc closes and keeps the marks for [`FADE_MS`], fading.
-//! - ⌃G reuses the bar as a one-field "go to" (a line in code, an offset
-//!   in hex).
+//! - ⌃G reuses the bar as a one-field "go to" (a line in code, an offset in
+//!   hex).
 //!
 //! The bar owns the options and the results ([`Hits`]: the matches in the
 //! viewport, the current match, the streamed count and the scrollbar
@@ -120,7 +120,7 @@ fn thousands(n: usize) -> String {
 	let digits = n.to_string();
 	let mut out = String::with_capacity(digits.len() + digits.len() / 3);
 	for (i, c) in digits.chars().enumerate() {
-		if i > 0 && (digits.len() - i) % 3 == 0 {
+		if i > 0 && (digits.len() - i).is_multiple_of(3) {
 			out.push(',');
 		}
 		out.push(c);
@@ -172,37 +172,37 @@ impl Task for Count {
 /// The find bar (see the module docs).
 pub struct FindBar {
 	/// The bar.
-	root:     NodeId,
+	root:      NodeId,
 	/// The query field.
-	query:    NodeId,
+	query:     NodeId,
 	/// The count label.
-	count:    NodeId,
+	count:     NodeId,
 	/// Toggles: case, word, regex, within.
-	toggles:  [NodeId; 4],
+	toggles:   [NodeId; 4],
 	/// The replace field.
-	replace:  NodeId,
+	replace:   NodeId,
 	/// Open.
-	open:     bool,
+	open:      bool,
 	/// Mode.
-	mode:     Mode,
+	mode:      Mode,
 	/// The replace row is shown.
 	replacing: bool,
 	/// Options.
-	pub opts: Options,
+	pub opts:  Options,
 	/// The selection "in selection" searches.
-	within:   Option<Range<usize>>,
+	within:    Option<Range<usize>>,
 	/// The matcher of the current query.
-	matcher:  Option<Matcher>,
+	matcher:   Option<Matcher>,
 	/// The results.
-	pub hits: Hits,
+	pub hits:  Hits,
 	/// The count running.
-	counting: Option<Handle<(Vec<usize>, bool)>>,
+	counting:  Option<Handle<(Vec<usize>, bool)>>,
 	/// The marks fade out until this time (ms; 0: not fading).
-	fade:     f64,
+	fade:      f64,
 	/// The count label shown.
-	shown:    String,
+	shown:     String,
 	/// The text changed since the count started.
-	stale:    bool,
+	stale:     bool,
 }
 
 impl FindBar {
@@ -244,22 +244,22 @@ impl FindBar {
 			</div>
 		);
 		Self {
-			root: r.root,
-			query: r.query,
-			count: r.count,
-			toggles: [r.case, r.word, r.regex, r.within],
-			replace: r.replace,
-			open: false,
-			mode: Mode::Find,
+			root:      r.root,
+			query:     r.query,
+			count:     r.count,
+			toggles:   [r.case, r.word, r.regex, r.within],
+			replace:   r.replace,
+			open:      false,
+			mode:      Mode::Find,
 			replacing: false,
-			opts: Options::default(),
-			within: None,
-			matcher: None,
-			hits: Hits::default(),
-			counting: None,
-			fade: 0.0,
-			shown: String::new(),
-			stale: false,
+			opts:      Options::default(),
+			within:    None,
+			matcher:   None,
+			hits:      Hits::default(),
+			counting:  None,
+			fade:      0.0,
+			shown:     String::new(),
+			stale:     false,
 		}
 	}
 
@@ -275,7 +275,11 @@ impl FindBar {
 
 	/// Matches in the viewport (while open or fading).
 	pub fn visible(&self) -> &[Range<usize>] {
-		if self.open || self.fade > 0.0 { &self.hits.visible } else { &[] }
+		if self.open || self.fade > 0.0 {
+			&self.hits.visible
+		} else {
+			&[]
+		}
 	}
 
 	/// The current match.
@@ -300,7 +304,13 @@ impl FindBar {
 
 	/// Opens in `mode` (with the replace row), focusing the query with its
 	/// text selected; `seed`: text to search for (the selection).
-	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, mode: Mode, replacing: bool, seed: Option<&str>) {
+	pub fn show<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		mode: Mode,
+		replacing: bool,
+		seed: Option<&str>,
+	) {
 		let was = self.mode;
 		self.open = true;
 		self.mode = mode;
@@ -395,7 +405,7 @@ impl FindBar {
 	}
 
 	/// The document changed: the count restarts on the next search.
-	pub fn edited(&mut self) {
+	pub const fn edited(&mut self) {
 		if self.open {
 			self.stale = true;
 		}
@@ -424,7 +434,11 @@ impl FindBar {
 	/// Match starts for scrollbar ticks, sampled evenly to at most `n`
 	/// (none while closed).
 	pub fn tick_starts(&self, n: usize) -> impl Iterator<Item = usize> + '_ {
-		let starts: &[usize] = if self.open || self.fade > 0.0 { &self.hits.starts } else { &[] };
+		let starts: &[usize] = if self.open || self.fade > 0.0 {
+			&self.hits.starts
+		} else {
+			&[]
+		};
 		let step = starts.len().div_ceil(n.max(1)).max(1);
 		starts.iter().step_by(step).copied()
 	}
@@ -545,7 +559,13 @@ fn replace<A: EditorHost>(app: &mut A, id: u64, target: Target, all: bool) {
 
 /// Keys in the query and replace fields: ⏎/⇧⏎ step (in go-to: jump),
 /// ⌥⌘⏎ replaces all, ⌘G/⇧⌘G step, Esc closes.
-fn field_key<A: EditorHost>(app: &mut A, id: u64, target: Target, ev: &mut Event, in_replace: bool) {
+fn field_key<A: EditorHost>(
+	app: &mut A,
+	id: u64,
+	target: Target,
+	ev: &mut Event,
+	in_replace: bool,
+) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
@@ -562,8 +582,12 @@ fn field_key<A: EditorHost>(app: &mut A, id: u64, target: Target, ev: &mut Event
 		Key::Enter => {
 			ev.prevent();
 			let goto = match target {
-				Target::Code(slot) => app.code(id, slot).is_some_and(|c| c.view.find.mode() == Mode::Goto),
-				Target::Hex => app.hex(id).is_some_and(|h| h.view.find_mut().mode() == Mode::Goto),
+				Target::Code(slot) => app
+					.code(id, slot)
+					.is_some_and(|c| c.view.find.mode() == Mode::Goto),
+				Target::Hex => app
+					.hex(id)
+					.is_some_and(|h| h.view.find_mut().mode() == Mode::Goto),
 			};
 			if goto {
 				submit_goto(app, id, target);
@@ -598,7 +622,7 @@ fn submit_goto<A: EditorHost>(app: &mut A, id: u64, target: Target) {
 		Target::Code(slot) => {
 			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
 				let input = view.find.query(ui).to_owned();
-				let (line, _, _) = view.caret_point(&doc);
+				let (line, ..) = view.caret_point(&doc);
 				if let Some((line, col)) = parse_goto(&input, line + 1) {
 					view.close_find(ui, &doc);
 					view.goto(ui, &doc, line, col);
@@ -653,9 +677,16 @@ pub fn parse_offset(input: &str) -> Option<u64> {
 
 impl CodeView {
 	/// Opens the find bar (⌘F, ⌥⌘F with replace) or go-to (⌃G).
-	pub fn open_find<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, mode: Mode, replacing: bool) {
+	pub fn open_find<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		mode: Mode,
+		replacing: bool,
+	) {
 		let p = self.selections().primary();
-		let seed = (mode == Mode::Find && !p.is_empty() && p.range().len() < 256).then(|| doc.text.text(p.range()).into_owned());
+		let seed = (mode == Mode::Find && !p.is_empty() && p.range().len() < 256)
+			.then(|| doc.text.text(p.range()).into_owned());
 		self.find.within = (self.find.opts.within && !p.is_empty()).then(|| p.range());
 		self.find.show(ui, mode, replacing, seed.as_deref());
 		if mode == Mode::Find {
@@ -665,11 +696,22 @@ impl CodeView {
 
 	/// Opens the find bar searching for `query` with `case` and `regex`
 	/// set (scripts; the user types into the bar instead).
-	pub fn search<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, query: &str, case: bool, regex: bool) {
+	pub fn search<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		query: &str,
+		case: bool,
+		regex: bool,
+	) {
 		self.find.show(ui, Mode::Find, false, None);
 		ui.set_input_value(self.find.query, query);
 		for (i, want) in [(0, case), (2, regex)] {
-			let on = if i == 0 { self.find.opts.case } else { self.find.opts.regex };
+			let on = if i == 0 {
+				self.find.opts.case
+			} else {
+				self.find.opts.regex
+			};
 			if on != want {
 				self.find.flip(ui, i);
 			}
@@ -708,10 +750,22 @@ impl CodeView {
 		self.find.stale = false;
 		let pattern = self.find.query(ui).to_owned();
 		let o = self.find.opts;
-		let within = if o.within { self.find.within.clone() } else { None };
+		let within = if o.within {
+			self.find.within.clone()
+		} else {
+			None
+		};
 		let query = Query { pattern, case: o.case, word: o.word, regex: o.regex, within };
-		self.find.matcher = if query.pattern.is_empty() { None } else { Matcher::new(&query).ok() };
-		ui.toggle_class(self.find.query, "bad", !query.pattern.is_empty() && self.find.matcher.is_none());
+		self.find.matcher = if query.pattern.is_empty() {
+			None
+		} else {
+			Matcher::new(&query).ok()
+		};
+		ui.toggle_class(
+			self.find.query,
+			"bad",
+			!query.pattern.is_empty() && self.find.matcher.is_none(),
+		);
 		let Some(matcher) = &self.find.matcher else {
 			self.layout(ui, doc);
 			return;
@@ -742,7 +796,11 @@ impl CodeView {
 			return;
 		};
 		let p = self.selections().primary();
-		let from = if back { p.start() } else { p.end().max(p.start() + usize::from(p.is_empty())) };
+		let from = if back {
+			p.start()
+		} else {
+			p.end().max(p.start() + usize::from(p.is_empty()))
+		};
 		if let Some(r) = matcher.find_next(&doc.text, from.min(doc.text.len()), back) {
 			self.find.hits.current = Some(r.clone());
 			self.set_selections(ui, doc, Selections::single(Selection::new(r.start, r.end)));
@@ -752,7 +810,12 @@ impl CodeView {
 
 	/// Replaces the current match (then steps) or every match (one undo
 	/// step); returns the transaction for the host.
-	pub fn find_replace<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &mut crate::Document, all: bool) -> Option<Transaction> {
+	pub fn find_replace<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut crate::Document,
+		all: bool,
+	) -> Option<Transaction> {
 		if self.find.stale {
 			self.find_changed(ui, doc);
 		}

@@ -159,7 +159,9 @@ impl KeyMessage {
 	/// control character, and for dead keys (they type nothing by
 	/// themselves).
 	pub fn unshifted(self) -> Option<char> {
-		self.typed(&[0; 256]).and_then(|text| single_printable(&text))
+		self
+			.typed(&[0; 256])
+			.and_then(|text| single_printable(&text))
 	}
 
 	/// `NSEvent.characters`: the typed text (Ctrl alone does not turn
@@ -197,7 +199,9 @@ impl KeyMessage {
 	/// modifiers and function keys. Ctrl and the Windows key swap roles
 	/// like the modifiers do.
 	pub fn code(self) -> Option<u16> {
-		keycodes::from_scan(self.scan()).map(keycodes::pc_roles).or_else(|| self.virtual_key())
+		keycodes::from_scan(self.scan())
+			.map(keycodes::pc_roles)
+			.or_else(|| self.virtual_key())
 	}
 
 	/// The `kVK_*` code of a modifier or function key by virtual key.

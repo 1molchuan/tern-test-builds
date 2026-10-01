@@ -171,7 +171,10 @@ const KEYS: [Row; 122] = [
 /// The `kVK_*` code of the row whose `column` is `code` (0 matches nothing).
 fn find(column: fn(&Row) -> u16, code: u32) -> Option<u16> {
 	let code = u16::try_from(code).ok().filter(|&code| code != 0)?;
-	KEYS.iter().find(|row| column(row) == code).map(|row| row.mac)
+	KEYS
+		.iter()
+		.find(|row| column(row) == code)
+		.map(|row| row.mac)
 }
 
 /// The `kVK_*` code of the key at USB HID usage `usage`.
@@ -235,7 +238,10 @@ mod tests {
 	#[test]
 	fn every_us_ansi_key_has_a_row_on_every_host() {
 		for (base, _, code) in vk::ANSI {
-			let row = KEYS.iter().find(|row| row.mac == code).expect("ANSI key listed");
+			let row = KEYS
+				.iter()
+				.find(|row| row.mac == code)
+				.expect("ANSI key listed");
 			assert!(row.hid != 0 && row.evdev != 0 && row.scan != 0, "{base:?} lacks a host code");
 			assert!(!row.dom.is_empty(), "{base:?} lacks a DOM code");
 		}

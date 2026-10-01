@@ -28,7 +28,10 @@ use stencil_ui::{
 	css::{Property, Value},
 	gfx,
 	style::{font_smoothing, text_style},
-	text::{self, GlyphMask, GlyphRun, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextStyle, WhiteSpace},
+	text::{
+		self, GlyphMask, GlyphRun, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextStyle,
+		WhiteSpace,
+	},
 };
 
 use super::cells::{Clusters, advance, control_picture, is_blank};
@@ -203,7 +206,11 @@ pub const fn gutter_cols(lines: usize) -> u32 {
 		n /= 10;
 		digits += 1;
 	}
-	let digits = if digits < GUTTER_MIN_DIGITS { GUTTER_MIN_DIGITS } else { digits };
+	let digits = if digits < GUTTER_MIN_DIGITS {
+		GUTTER_MIN_DIGITS
+	} else {
+		digits
+	};
 	GUTTER_LEAD + digits + GUTTER_PAD
 }
 
@@ -342,49 +349,49 @@ pub struct Caret {
 #[derive(Default)]
 pub struct Frame {
 	/// The cell; nothing paints before it is measured.
-	pub metrics:  Option<Metrics>,
+	pub metrics:       Option<Metrics>,
 	/// Rows in visual order, starting at visual row `first`.
-	pub rows:     Vec<Row>,
+	pub rows:          Vec<Row>,
 	/// Visual row of `rows[0]`.
-	pub first:    u64,
+	pub first:         u64,
 	/// y of visual row `first` from the content box's top (px; negative
 	/// when it is above the viewport).
-	pub top:      f64,
+	pub top:           f64,
 	/// Horizontal scroll (px, on device pixels).
-	pub scroll_x: f32,
+	pub scroll_x:      f32,
 	/// Tab stops every this many cells.
-	pub tab:      u32,
+	pub tab:           u32,
 	/// Gutter width in cells (0: no gutter; see [`gutter_cols`]): the
 	/// numbers end [`GUTTER_PAD`] cells before the text.
-	pub gutter:   u32,
+	pub gutter:        u32,
 	/// Added to every line number (0: document line `n` shows `n + 1`; an
 	/// inline view numbering its lines from a host's first number).
 	pub number_offset: isize,
 	/// Document lines showing a caret (numbers in the current ink).
-	pub current:  SmallVec<[usize; 4]>,
+	pub current:       SmallVec<[usize; 4]>,
 	/// Visual rows filled as the current line (focused, nothing selected).
-	pub lines:    SmallVec<[u64; 4]>,
+	pub lines:         SmallVec<[u64; 4]>,
 	/// Carets; the first is the primary.
-	pub carets:   Vec<Caret>,
+	pub carets:        Vec<Caret>,
 	/// The carets are in their blink's hidden phase.
-	pub blink_off: bool,
+	pub blink_off:     bool,
 	/// The view has keyboard focus in a focused window (else carets are
 	/// hollow and no line is current).
-	pub focused:  bool,
+	pub focused:       bool,
 	/// Bracket boxes: (visual row, display column, columns).
-	pub brackets: SmallVec<[(u64, u32, u32); 2]>,
+	pub brackets:      SmallVec<[(u64, u32, u32); 2]>,
 	/// Cells per indent level (indent guides).
-	pub unit:     u32,
+	pub unit:          u32,
 	/// The goto flash: document line and start time (ms).
-	pub flash:    Option<(usize, f64)>,
+	pub flash:         Option<(usize, f64)>,
 	/// The copy flash's end time (ms).
-	pub copied:   f64,
+	pub copied:        f64,
 	/// The find marks fade out until this time (ms; 0: not fading).
-	pub marks_fade: f64,
+	pub marks_fade:    f64,
 	/// Bumped when every row must re-place its glyphs (font, theme).
-	pub epoch:    u64,
+	pub epoch:         u64,
 	/// Paint-side caches.
-	cache:        Cache,
+	cache:             Cache,
 }
 
 impl Frame {
@@ -493,7 +500,11 @@ impl Inks {
 			let clear = Rgba::new(0.0, 0.0, 0.0, 0.0);
 			let parsed = now.and_then(parse_color);
 			if i < ink::COUNT {
-				self.ink[i] = parsed.unwrap_or(if i == 0 { Rgba::new(0.5, 0.5, 0.5, 1.0) } else { self.ink[0] });
+				self.ink[i] = parsed.unwrap_or(if i == 0 {
+					Rgba::new(0.5, 0.5, 0.5, 1.0)
+				} else {
+					self.ink[0]
+				});
 			} else {
 				self.fill[i - ink::COUNT] = parsed.unwrap_or(clear);
 			}
@@ -583,7 +594,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	let snap = |v: f32| (v * scale).round() / scale;
 	let content = cx.content;
 	let text_x = frame.gutter as f32 * m.w;
-	let clip = gfx::Rect::new(content.x + text_x, content.y, (content.w - text_x).max(0.0), content.h);
+	let clip =
+		gfx::Rect::new(content.x + text_x, content.y, (content.w - text_x).max(0.0), content.h);
 	// The row origin in device px: its integer part moves glyphs, its
 	// fraction selects their sub-pixel bins (part of the placement key).
 	let origin_dev = (content.x + text_x - frame.scroll_x) * scale;
@@ -597,8 +609,25 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		1.0
 	};
 	let number_offset = frame.number_offset;
-	let Frame { rows, first, top, tab, gutter, current, lines, carets, blink_off, focused, brackets, unit, flash, copied, epoch, cache, .. } =
-		frame;
+	let Frame {
+		rows,
+		first,
+		top,
+		tab,
+		gutter,
+		current,
+		lines,
+		carets,
+		blink_off,
+		focused,
+		brackets,
+		unit,
+		flash,
+		copied,
+		epoch,
+		cache,
+		..
+	} = frame;
 	let (first, top, tab) = (*first, *top, *tab);
 	let inks = &cache.inks;
 	let row_top = |row: u64| -> Option<f32> {
@@ -618,18 +647,28 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			_ => continue,
 		};
 		if let Some(y) = row_top(first + i as u64) {
-			cx.scene.fill(gfx::Rect::new(clip.x, y, clip.w, m.h), gfx::Radii::ZERO, &solid(slot));
+			cx.scene
+				.fill(gfx::Rect::new(clip.x, y, clip.w, m.h), gfx::Radii::ZERO, &solid(slot));
 		}
 	}
 	if *focused {
 		for &row in lines.iter() {
 			if let Some(y) = row_top(row) {
-				cx.scene.fill(gfx::Rect::new(clip.x, y, clip.w, m.h), gfx::Radii::ZERO, &solid(fill::LINE));
+				cx.scene.fill(
+					gfx::Rect::new(clip.x, y, clip.w, m.h),
+					gfx::Radii::ZERO,
+					&solid(fill::LINE),
+				);
 			}
 		}
 	}
-	let flash_a = flash.map(|(line, start)| (line, 1.0 - ((now - start) / FLASH_MS).clamp(0.0, 1.0)));
-	let copied_a = if *copied > now { ((*copied - now) / COPIED_MS).clamp(0.0, 1.0) } else { 0.0 };
+	let flash_a =
+		flash.map(|(line, start)| (line, 1.0 - ((now - start) / FLASH_MS).clamp(0.0, 1.0)));
+	let copied_a = if *copied > now {
+		((*copied - now) / COPIED_MS).clamp(0.0, 1.0)
+	} else {
+		0.0
+	};
 	for (i, row) in rows.iter().enumerate() {
 		let Some(y) = row_top(first + i as u64) else {
 			continue;
@@ -649,27 +688,48 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		for level in 1..=row.guides {
 			let x = snap(x_of(u32::from(level - 1) * *unit));
 			if x > clip.x {
-				cx.scene.fill(gfx::Rect::new(x, y, 1.0 / scale.max(1.0), m.h), gfx::Radii::ZERO, &solid(fill::GUIDE));
+				cx.scene.fill(
+					gfx::Rect::new(x, y, 1.0 / scale.max(1.0), m.h),
+					gfx::Radii::ZERO,
+					&solid(fill::GUIDE),
+				);
 			}
 		}
-		let word = if row.ghost.is_some() { fill::WORD_DEL } else { fill::WORD_MOD };
+		let word = if row.ghost.is_some() {
+			fill::WORD_DEL
+		} else {
+			fill::WORD_MOD
+		};
 		for &(a, b) in &row.words {
 			let rect = gfx::Rect::new(snap(x_of(a)), y, snap(x_of(b)) - snap(x_of(a)), m.h);
-			cx.scene.fill(rect, gfx::Radii::all(MARK_RADIUS), &solid(word));
+			cx.scene
+				.fill(rect, gfx::Radii::all(MARK_RADIUS), &solid(word));
 		}
 		for &(a, b, current) in &row.marks {
 			let rect = gfx::Rect::new(snap(x_of(a)), y, snap(x_of(b)) - snap(x_of(a)), m.h);
 			let slot = if current { fill::HIT } else { fill::MARK };
 			let c = inks.fill[slot];
-			cx.scene.fill(rect, gfx::Radii::all(MARK_RADIUS), &gfx::Paint::Solid(c.with_alpha(c.a() * marks_a)));
+			cx.scene.fill(
+				rect,
+				gfx::Radii::all(MARK_RADIUS),
+				&gfx::Paint::Solid(c.with_alpha(c.a() * marks_a)),
+			);
 		}
 		for &(a, b, eol) in &row.sel {
-			let right = if eol { snap(x_of(b) + m.w * 0.5) } else { snap(x_of(b)) };
+			let right = if eol {
+				snap(x_of(b) + m.w * 0.5)
+			} else {
+				snap(x_of(b))
+			};
 			let rect = gfx::Rect::new(snap(x_of(a)), y, right - snap(x_of(a)), m.h);
 			cx.scene.fill(rect, gfx::Radii::ZERO, &solid(fill::SEL));
 			if copied_a > 0.0 {
 				let c = inks.fill[fill::COPIED];
-				cx.scene.fill(rect, gfx::Radii::ZERO, &gfx::Paint::Solid(c.with_alpha(c.a() * copied_a as f32)));
+				cx.scene.fill(
+					rect,
+					gfx::Radii::ZERO,
+					&gfx::Paint::Solid(c.with_alpha(c.a() * copied_a as f32)),
+				);
 			}
 		}
 	}
@@ -678,14 +738,24 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			let rect = gfx::Rect::new(snap(x_of(col)), y, snap(cols as f32 * m.w), m.h);
 			let t = 1.0 / scale.max(1.0);
 			let paint = solid(fill::BRACKET);
-			cx.scene.fill(gfx::Rect::new(rect.x, rect.y, rect.w, t), gfx::Radii::ZERO, &paint);
-			cx.scene.fill(gfx::Rect::new(rect.x, rect.y + rect.h - t, rect.w, t), gfx::Radii::ZERO, &paint);
-			cx.scene.fill(gfx::Rect::new(rect.x, rect.y, t, rect.h), gfx::Radii::ZERO, &paint);
-			cx.scene.fill(gfx::Rect::new(rect.x + rect.w - t, rect.y, t, rect.h), gfx::Radii::ZERO, &paint);
+			cx.scene
+				.fill(gfx::Rect::new(rect.x, rect.y, rect.w, t), gfx::Radii::ZERO, &paint);
+			cx.scene.fill(
+				gfx::Rect::new(rect.x, rect.y + rect.h - t, rect.w, t),
+				gfx::Radii::ZERO,
+				&paint,
+			);
+			cx.scene
+				.fill(gfx::Rect::new(rect.x, rect.y, t, rect.h), gfx::Radii::ZERO, &paint);
+			cx.scene.fill(
+				gfx::Rect::new(rect.x + rect.w - t, rect.y, t, rect.h),
+				gfx::Radii::ZERO,
+				&paint,
+			);
 		}
 	}
 	// Glyphs, bucketed by ink.
-	let Some((style, _, _)) = &cache.style else {
+	let Some((style, ..)) = &cache.style else {
 		cx.scene.pop_clip();
 		return;
 	};
@@ -699,7 +769,18 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			continue;
 		};
 		if row.dirty || row.placed != Some(key) {
-			place(row, m, tab, scale, origin_dev - origin_floor, style, &mut cache.clusters, &cache.inks.masks, &cache.para, cx.fonts);
+			place(
+				row,
+				m,
+				tab,
+				scale,
+				origin_dev - origin_floor,
+				style,
+				&mut cache.clusters,
+				&cache.inks.masks,
+				&cache.para,
+				cx.fonts,
+			);
 			row.placed = Some(key);
 			row.dirty = false;
 		}
@@ -717,11 +798,17 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			for (at, cluster) in Clusters::from(&row.text, 0) {
 				let w = advance(cluster, col, tab);
 				let dcol = col - row.col0 + row.x0;
-				if at >= row.trailing as usize && row.sel.iter().any(|&(a, b, _)| dcol >= a && dcol < b) {
+				if at >= row.trailing as usize && row.sel.iter().any(|&(a, b, _)| dcol >= a && dcol < b)
+				{
 					let mark = if cluster == "\t" { "→" } else { "·" };
 					let idx = cache.clusters.get(cx.fonts, style, mark);
 					for run in &cache.clusters.arena[idx] {
-						let run_glyphs = cache.para.run_glyphs(cx.fonts, run, cache.inks.masks[ink::DIM as usize], scale);
+						let run_glyphs = cache.para.run_glyphs(
+							cx.fonts,
+							run,
+							cache.inks.masks[ink::DIM as usize],
+							scale,
+						);
 						for g in &run.glyphs {
 							let dx = (dcol as f32).mul_add(m.w, g.x) * scale;
 							let (k, pen) = run_glyphs.key(g, (origin_dev - origin_floor) + dx);
@@ -754,11 +841,21 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			for (at, cluster) in Clusters::from(&row.text, 0) {
 				let w = advance(cluster, col, tab);
 				let dcol = col - row.col0 + row.x0;
-				let in_pre = row.preedit.is_some_and(|(a, b)| at as u32 >= a && (at as u32) < b);
+				let in_pre = row
+					.preedit
+					.is_some_and(|(a, b)| at as u32 >= a && (at as u32) < b);
 				let bad = row.lossy && cluster == "\u{fffd}";
 				if in_pre || bad {
-					let color = if bad { inks.ink[ink::BAD as usize] } else { inks.ink[ink::FG as usize] };
-					cx.scene.fill(gfx::Rect::new(x_of(dcol), uy, w as f32 * m.w, t), gfx::Radii::ZERO, &gfx::Paint::Solid(color));
+					let color = if bad {
+						inks.ink[ink::BAD as usize]
+					} else {
+						inks.ink[ink::FG as usize]
+					};
+					cx.scene.fill(
+						gfx::Rect::new(x_of(dcol), uy, w as f32 * m.w, t),
+						gfx::Radii::ZERO,
+						&gfx::Paint::Solid(color),
+					);
 				}
 				col += w;
 			}
@@ -773,15 +870,26 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		let x = snap(x_of(c.col) - BEAM * 0.5);
 		if *focused {
 			if !*blink_off {
-				cx.scene.fill(gfx::Rect::new(x, y, BEAM, m.h), gfx::Radii::all(1.0), &gfx::Paint::Solid(caret));
+				cx.scene.fill(
+					gfx::Rect::new(x, y, BEAM, m.h),
+					gfx::Radii::all(1.0),
+					&gfx::Paint::Solid(caret),
+				);
 			}
 		} else {
 			let ring = gfx::Paint::Solid(caret.with_alpha(caret.a() * 0.7));
 			let t = 1.0 / scale.max(1.0);
-			cx.scene.fill(gfx::Rect::new(x - t, y, BEAM + 2.0 * t, t), gfx::Radii::ZERO, &ring);
-			cx.scene.fill(gfx::Rect::new(x - t, y + m.h - t, BEAM + 2.0 * t, t), gfx::Radii::ZERO, &ring);
-			cx.scene.fill(gfx::Rect::new(x - t, y, t, m.h), gfx::Radii::ZERO, &ring);
-			cx.scene.fill(gfx::Rect::new(x + BEAM, y, t, m.h), gfx::Radii::ZERO, &ring);
+			cx.scene
+				.fill(gfx::Rect::new(x - t, y, BEAM + 2.0 * t, t), gfx::Radii::ZERO, &ring);
+			cx.scene.fill(
+				gfx::Rect::new(x - t, y + m.h - t, BEAM + 2.0 * t, t),
+				gfx::Radii::ZERO,
+				&ring,
+			);
+			cx.scene
+				.fill(gfx::Rect::new(x - t, y, t, m.h), gfx::Radii::ZERO, &ring);
+			cx.scene
+				.fill(gfx::Rect::new(x + BEAM, y, t, m.h), gfx::Radii::ZERO, &ring);
 		}
 	}
 	cx.scene.pop_clip();
@@ -801,7 +909,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			match row.git {
 				GIT_PHANTOM => {
 					let c = gfx::Paint::Solid(cache.inks.fill[fill::GIT_DEL]);
-					cx.scene.fill(gfx::Rect::new(x, y, GIT_LANE, m.h), gfx::Radii::ZERO, &c);
+					cx.scene
+						.fill(gfx::Rect::new(x, y, GIT_LANE, m.h), gfx::Radii::ZERO, &c);
 				},
 				GIT_DEL => {
 					// A wedge pointing into the text, on the row's top edge.
@@ -809,12 +918,18 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 					let (w, h) = (GIT_LANE + 2.0, 6.0);
 					let r = [h * 0.5; 2];
 					let radii = gfx::Radii { tl: [0.0; 2], tr: r, br: r, bl: [0.0; 2] };
-					cx.scene.fill(gfx::Rect::new(x, y - h * 0.5, w, h), radii, &c);
+					cx.scene
+						.fill(gfx::Rect::new(x, y - h * 0.5, w, h), radii, &c);
 				},
 				kind => {
-					let slot = if kind == GIT_ADD { fill::GIT_ADD } else { fill::GIT_MOD };
+					let slot = if kind == GIT_ADD {
+						fill::GIT_ADD
+					} else {
+						fill::GIT_MOD
+					};
 					let c = gfx::Paint::Solid(cache.inks.fill[slot]);
-					cx.scene.fill(gfx::Rect::new(x, y, GIT_LANE, m.h), gfx::Radii::ZERO, &c);
+					cx.scene
+						.fill(gfx::Rect::new(x, y, GIT_LANE, m.h), gfx::Radii::ZERO, &c);
 				},
 			}
 		}
@@ -832,7 +947,11 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			let Some(y) = row_top(first + i as u64) else {
 				continue;
 			};
-			let slot = if current.contains(&row.line) { ink::NUM_CUR } else { ink::NUM };
+			let slot = if current.contains(&row.line) {
+				ink::NUM_CUR
+			} else {
+				ink::NUM
+			};
 			let base = snap(y + baseline);
 			let mut n = (row.line as isize + 1 + number_offset).max(0) as usize;
 			let mut k = 0u32;
@@ -845,11 +964,18 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				let idx = cache.clusters.get(cx.fonts, style, digit);
 				let cell_x = digits_end - k as f32 * m.w;
 				for run in &cache.clusters.arena[idx] {
-					let run_glyphs = cache.para.run_glyphs(cx.fonts, run, cache.inks.masks[slot as usize], scale);
+					let run_glyphs =
+						cache
+							.para
+							.run_glyphs(cx.fonts, run, cache.inks.masks[slot as usize], scale);
 					for g in &run.glyphs {
 						let dev = (cell_x + g.x) * scale;
 						let (key, pen) = run_glyphs.key(g, dev);
-						cache.buckets[slot as usize].push(gfx::GlyphInstance { key: gfx::GlyphKey(key.0), x: pen / scale, y: snap(base + g.y) });
+						cache.buckets[slot as usize].push(gfx::GlyphInstance {
+							key: gfx::GlyphKey(key.0),
+							x:   pen / scale,
+							y:   snap(base + g.y),
+						});
 					}
 				}
 			}
@@ -857,7 +983,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		for slot in [ink::NUM, ink::NUM_CUR] {
 			let bucket = &cache.buckets[slot as usize];
 			if !bucket.is_empty() {
-				cx.scene.glyphs(bucket, &gfx::Paint::Solid(cache.inks.ink[slot as usize]));
+				cx.scene
+					.glyphs(bucket, &gfx::Paint::Solid(cache.inks.ink[slot as usize]));
 			}
 		}
 	}

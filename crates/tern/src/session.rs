@@ -380,7 +380,7 @@ pub struct Tab {
 	pub root:   Node,
 	/// The focused pane.
 	pub focus:  u64,
-	/// The focused pane (or a focused PiP's owner) fills the tab.
+	/// The focused pane (or a focused `PiP`'s owner) fills the tab.
 	pub zoomed: bool,
 	/// Blocks floating over the tree, each bound to a leaf
 	/// ([`crate::layout::Pip`], `session::pip`).
@@ -388,7 +388,7 @@ pub struct Tab {
 }
 
 impl Tab {
-	/// The blocks drawn: the tree's panes ([`Tab::laid`]) and the PiPs over
+	/// The blocks drawn: the tree's panes ([`Tab::laid`]) and the `PiPs` over
 	/// them that are not stashed.
 	pub fn visible(&self) -> Vec<u64> {
 		let laid = self.laid();
@@ -1061,9 +1061,9 @@ impl Session {
 	}
 
 	/// Closes pane `id` (its program ends): the previous pane in reading
-	/// order takes focus (a closed PiP gives it to its owner); its PiPs
+	/// order takes focus (a closed `PiP` gives it to its owner); its `PiPs`
 	/// follow the pane taking its area over. The last pane closes its tab,
-	/// unless a PiP floats over it: then that lands as the tab's pane.
+	/// unless a `PiP` floats over it: then that lands as the tab's pane.
 	pub fn close_pane(&mut self, id: u64) {
 		let Some(at) = self.tab_of(id) else {
 			return;
@@ -1132,29 +1132,26 @@ impl Session {
 		let id = self.id();
 		// Beside a PiP means beside the leaf it floats over.
 		let focus = focus.map(|f| self.pip(f).map_or(f, |p| p.owner));
-		match focus {
-			Some(focus) => {
-				if let Some(tab) = self.tab_mut() {
-					tab.root.split(focus, pane, id, axis);
-					tab.focus = pane;
-					tab.zoomed = false;
-				}
-			},
-			None => {
-				let space = self.space;
-				self.tabs.push(Tab {
-					id,
-					space,
-					name: None,
-					color: None,
-					root: Node::Leaf(pane),
-					focus: pane,
-					zoomed: false,
-					pips: Vec::new(),
-				});
-				self.active = self.tabs.len() - 1;
-			},
-		}
+		if let Some(focus) = focus {
+  				if let Some(tab) = self.tab_mut() {
+  					tab.root.split(focus, pane, id, axis);
+  					tab.focus = pane;
+  					tab.zoomed = false;
+  				}
+  			} else {
+  				let space = self.space;
+  				self.tabs.push(Tab {
+  					id,
+  					space,
+  					name: None,
+  					color: None,
+  					root: Node::Leaf(pane),
+  					focus: pane,
+  					zoomed: false,
+  					pips: Vec::new(),
+  				});
+  				self.active = self.tabs.len() - 1;
+  			}
 		self.touch();
 	}
 
@@ -1297,8 +1294,8 @@ impl Session {
 		}
 	}
 
-	/// Moves focus to the pane in direction `dir` (PiPs float, so they are
-	/// passed over; from a focused PiP: its owner's neighbour, else its
+	/// Moves focus to the pane in direction `dir` (`PiPs` float, so they are
+	/// passed over; from a focused `PiP`: its owner's neighbour, else its
 	/// owner); false when there is none.
 	pub fn focus_dir(&mut self, dir: Dir) -> bool {
 		let next = self.tab().and_then(|t| match t.pip(t.focus) {
@@ -1308,7 +1305,7 @@ impl Session {
 		next.inspect(|&id| self.focus(id)).is_some()
 	}
 
-	/// Moves focus `step` blocks along in reading order, each owner's PiPs
+	/// Moves focus `step` blocks along in reading order, each owner's `PiPs`
 	/// right after it, wrapping.
 	pub fn focus_cycle(&mut self, step: isize) {
 		let next = self.tab().and_then(|t| {
@@ -1323,7 +1320,7 @@ impl Session {
 	}
 
 	/// Moves the focused pane's nearest divider in direction `dir` (a
-	/// focused PiP's size is the view's to change: it knows the frame).
+	/// focused `PiP`'s size is the view's to change: it knows the frame).
 	pub fn resize(&mut self, dir: Dir) {
 		if let Some(tab) = self.tab_mut() {
 			let focus = tab.focus;
@@ -1348,7 +1345,7 @@ impl Session {
 		self.touch();
 	}
 
-	/// Zooms the focused pane to fill its tab, or back (a focused PiP
+	/// Zooms the focused pane to fill its tab, or back (a focused `PiP`
 	/// expands in its window instead: view state).
 	pub fn toggle_zoom(&mut self) {
 		if let Some(tab) = self.tab_mut()
@@ -1621,8 +1618,8 @@ impl Session {
 	// ------------------------------------------------------- moving panes
 
 	/// Takes pane `pane` out of its tab without ending it: its split
-	/// collapses, or its tab goes when it was the only pane (a PiP just
-	/// leaves its owner). Returns the PiPs it owned, which travel with it.
+	/// collapses, or its tab goes when it was the only pane (a `PiP` just
+	/// leaves its owner). Returns the `PiPs` it owned, which travel with it.
 	fn detach(&mut self, pane: u64) -> Vec<crate::layout::Pip> {
 		let Some(at) = self.tab_of(pane) else {
 			return Vec::new();
@@ -1659,9 +1656,9 @@ impl Session {
 
 	/// Moves pane `pane` to `place` beside or onto pane `target`, in its own
 	/// tab or another (a tab left empty closes); the moved pane takes focus,
-	/// its PiPs travel with it. `Place::Float` floats it over `target`
-	/// instead (see [`Self::float`]); a PiP moved beside a pane docks there.
-	/// False, nothing changed, for a drop onto itself or onto a PiP, unknown
+	/// its `PiPs` travel with it. `Place::Float` floats it over `target`
+	/// instead (see [`Self::float`]); a `PiP` moved beside a pane docks there.
+	/// False, nothing changed, for a drop onto itself or onto a `PiP`, unknown
 	/// panes or a pane on another host (its program cannot move machines).
 	pub fn move_pane(&mut self, pane: u64, target: u64, place: Place) -> bool {
 		let (Some(from), Some(to)) = (self.tab_of(pane), self.tab_of(target)) else {
@@ -1729,7 +1726,7 @@ impl Session {
 		true
 	}
 
-	/// Floats pane `pane` (a leaf or a PiP, of any tab on its host) over
+	/// Floats pane `pane` (a leaf or a `PiP`, of any tab on its host) over
 	/// leaf `target` in `corner`; focus goes to `target`.
 	fn float_onto(&mut self, pane: u64, target: u64, corner: crate::layout::Corner) -> bool {
 		let (Some(from), Some(to)) = (self.tab_of(pane), self.tab_of(target)) else {
@@ -1789,7 +1786,7 @@ impl Session {
 	}
 
 	/// Moves pane `pane` out into a tab of its own in the current session
-	/// (with its PiPs). False when it already is its tab's only pane.
+	/// (with its `PiPs`). False when it already is its tab's only pane.
 	pub fn move_pane_to_new_tab(&mut self, pane: u64) -> bool {
 		let alone = self
 			.tab_of(pane)
@@ -2379,7 +2376,7 @@ const NOUNS: &[&str] = &[
 	"thicket", "upland", "valley", "willow", "yarrow",
 ];
 
-/// The next value of a SplitMix64 sequence in `state`.
+/// The next value of a `SplitMix64` sequence in `state`.
 const fn splitmix(state: &mut u64) -> u64 {
 	*state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
 	let mut z = *state;

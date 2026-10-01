@@ -70,7 +70,13 @@ pub enum Unit {
 
 /// The document text `edits` produce from `ctx`'s source (tests and
 /// validation).
-fn tx(ctx: &Ctx, edits: Vec<LocalEdit>, sel: Selection, caret: usize, kind: EditKind) -> Transaction {
+fn tx(
+	ctx: &Ctx,
+	edits: Vec<LocalEdit>,
+	sel: Selection,
+	caret: usize,
+	kind: EditKind,
+) -> Transaction {
 	ctx.tx(edits, sel, Selection::caret(caret), kind)
 }
 
@@ -156,7 +162,7 @@ pub fn split(ctx: &Ctx, sel: Selection) -> Option<Transaction> {
 			String::new()
 		};
 		let mut new = String::new();
-		let left_caret = (!left_empty).then(|| (m.pieces.len(), 0));
+		let left_caret = (!left_empty).then_some((m.pieces.len(), 0));
 		let _ = left_caret;
 		super::inline::write(&m.pieces, &m.links, ctx.src, ctx.map, ctx.style, &[], &mut new);
 		let head_len = new.len();
@@ -199,7 +205,10 @@ pub fn split(ctx: &Ctx, sel: Selection) -> Option<Transaction> {
 			edits.extend(del);
 		}
 		let (edit, gap) = gap_after(ctx, ix(span.end));
-		let delta: isize = edits.iter().map(|(r, t): &LocalEdit| t.len() as isize - r.len() as isize).sum();
+		let delta: isize = edits
+			.iter()
+			.map(|(r, t): &LocalEdit| t.len() as isize - r.len() as isize)
+			.sum();
 		edits.push(edit);
 		let caret = (gap as isize + delta) as usize;
 		return Some(tx(ctx, edits, sel, caret, EditKind::Insert));
@@ -223,20 +232,34 @@ pub fn split(ctx: &Ctx, sel: Selection) -> Option<Transaction> {
 		new.insert_str(new.find(eol).unwrap_or(new.len()), &format!("{eol}{underline}"));
 	}
 	let range = m.start..ix(span.end);
-	let caret = m.start + caret_rel + if suffix.contains(['\n', '\r']) { eol.len() + suffix.trim_start_matches(['\n', '\r']).len() } else { 0 };
+	let caret = m.start
+		+ caret_rel
+		+ if suffix.contains(['\n', '\r']) {
+			eol.len() + suffix.trim_start_matches(['\n', '\r']).len()
+		} else {
+			0
+		};
 	let edit = trimmed(ctx.src, range, &new);
 	Some(tx(ctx, vec![edit], sel, caret, EditKind::Insert))
 }
 
 /// Pieces moved to a new line: their line prefixes become `cont`.
-fn reprefix<'a>(pieces: Vec<super::inline::Piece<'a>>, cont: &str) -> Vec<super::inline::Piece<'a>> {
+fn reprefix<'a>(
+	pieces: Vec<super::inline::Piece<'a>>,
+	cont: &str,
+) -> Vec<super::inline::Piece<'a>> {
 	let mut out = Vec::with_capacity(pieces.len());
 	let mut line_start = false;
 	for p in pieces {
 		if line_start {
 			line_start = false;
 			if !cont.is_empty() {
-				out.push(super::inline::Piece::new(cont.to_owned(), Kind::Glue, p.marks, super::inline::NONE));
+				out.push(super::inline::Piece::new(
+					cont.to_owned(),
+					Kind::Glue,
+					p.marks,
+					super::inline::NONE,
+				));
 			}
 			// The line's old prefix goes; its content stays.
 			if p.kind == Kind::Glue {
@@ -247,7 +270,10 @@ fn reprefix<'a>(pieces: Vec<super::inline::Piece<'a>>, cont: &str) -> Vec<super:
 		out.push(p);
 	}
 	// Leading whitespace of the new line would indent it.
-	while out.first().is_some_and(|p| p.kind == Kind::Glue || matches!(p.kind, Kind::Soft)) {
+	while out
+		.first()
+		.is_some_and(|p| p.kind == Kind::Glue || matches!(p.kind, Kind::Soft))
+	{
 		out.remove(0);
 	}
 	out
@@ -274,11 +300,16 @@ fn next_marker(ctx: &Ctx, list: u32, item: u32, marker: &str) -> (String, Vec<Lo
 	let numbers: Vec<Option<u64>> = items
 		.iter()
 		.map(|&i| match &ctx.block(i).kind {
-			BlockKind::ListItem { marker, .. } => number(ctx.text(ix(marker.start)..ix(marker.end))).map(|x| x.0),
+			BlockKind::ListItem { marker, .. } => {
+				number(ctx.text(ix(marker.start)..ix(marker.end))).map(|x| x.0)
+			},
 			_ => None,
 		})
 		.collect();
-	let sequential = numbers.len() > 1 && numbers.windows(2).all(|w| matches!(w, [Some(a), Some(b)] if *b == a + 1));
+	let sequential = numbers.len() > 1
+		&& numbers
+			.windows(2)
+			.all(|w| matches!(w, [Some(a), Some(b)] if *b == a + 1));
 	if !sequential {
 		return (marker.to_owned(), Vec::new());
 	}
@@ -372,7 +403,10 @@ pub fn backspace(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transaction> {
 		let (range, caret) = if a == 0 {
 			(0..next_line(ctx.src, 0), 0)
 		} else {
-			let prev = ctx.leaves().filter(|&l| ix(ctx.block(l).span.end) < a).last();
+			let prev = ctx
+				.leaves()
+				.filter(|&l| ix(ctx.block(l).span.end) < a)
+				.last();
 			let caret = prev.map_or(a - 1, |l| ctx.last_stop(l));
 			let prev_end = line_start(ctx.src, a - 1);
 			(line_end(ctx.src, prev_end)..a, caret)
@@ -439,14 +473,24 @@ fn unquote(ctx: &Ctx, sel: Selection, quote: u32, leaf: u32) -> Option<Transacti
 	}
 	let mut at = line_start(ctx.src, ix(span.start));
 	let mut caret = ix(span.start);
-	let mut removed = edits.iter().map(|(r, _): &LocalEdit| r.len()).sum::<usize>();
+	let mut removed = edits
+		.iter()
+		.map(|(r, _): &LocalEdit| r.len())
+		.sum::<usize>();
 	caret -= removed.min(caret);
 	let first_line = at;
 	while at <= ix(span.end) && at < ctx.src.len() {
 		let line = &ctx.src[at..line_end(ctx.src, at)];
-		let lead = line.bytes().take_while(|b| matches!(b, b' ' | b'>')).count();
+		let lead = line
+			.bytes()
+			.take_while(|b| matches!(b, b' ' | b'>'))
+			.count();
 		if let Some(gt) = line[..lead].rfind('>') {
-			let n = if line.as_bytes().get(gt + 1) == Some(&b' ') { 2 } else { 1 };
+			let n = if line.as_bytes().get(gt + 1) == Some(&b' ') {
+				2
+			} else {
+				1
+			};
 			if at == first_line {
 				caret -= n.min(caret);
 			}
@@ -558,11 +602,18 @@ pub fn indent(ctx: &Ctx, sel: Selection, out: bool) -> Option<Transaction> {
 		} else {
 			// An empty item under a text line would read as a setext
 			// underline (`a` / `  -`): it nests once it has text.
-			let empty = ctx.map.blocks.get(ix(item) + 1).is_none_or(|n| n.parent != item);
+			let empty = ctx
+				.map
+				.blocks
+				.get(ix(item) + 1)
+				.is_none_or(|n| n.parent != item);
 			if empty {
 				return None;
 			}
-			let prev = siblings(ctx, item).into_iter().take_while(|&s| s != item).last()?;
+			let prev = siblings(ctx, item)
+				.into_iter()
+				.take_while(|&s| s != item)
+				.last()?;
 			let pcol = content_col(ctx, prev)?;
 			let delta = pcol.saturating_sub(icol);
 			if delta == 0 {
@@ -596,8 +647,12 @@ pub fn indent(ctx: &Ctx, sel: Selection, out: bool) -> Option<Transaction> {
 			.sum()
 	};
 	let map = |p: usize| (p as isize + changes_before(p)).max(0) as usize;
-	let after = Selection::new(map(a).max(0), map(b));
-	let after = if sel.is_backward() { Selection::new(after.head, after.anchor) } else { after };
+	let after = Selection::new(map(a), map(b));
+	let after = if sel.is_backward() {
+		Selection::new(after.head, after.anchor)
+	} else {
+		after
+	};
 	Some(ctx.tx(edits, sel, after, EditKind::Replace))
 }
 
@@ -703,7 +758,9 @@ pub fn turn(ctx: &Ctx, sel: Selection, turn: Turn) -> Option<Transaction> {
 		let mut edits = vec![(ix(marker.start)..ix(marker.end), new_marker)];
 		match (turn, task) {
 			(Turn::Todo, None) => edits.push((ix(span.start)..ix(span.start), "[ ] ".to_owned())),
-			(Turn::Bullet | Turn::Numbered, Some(t)) => edits.push((ix(t.start)..ix(span.start), String::new())),
+			(Turn::Bullet | Turn::Numbered, Some(t)) => {
+				edits.push((ix(t.start)..ix(span.start), String::new()));
+			},
 			_ => {},
 		}
 		let edits = minimal(ctx, edits);
@@ -711,21 +768,18 @@ pub fn turn(ctx: &Ctx, sel: Selection, turn: Turn) -> Option<Transaction> {
 		return Some(tx(ctx, edits, sel, caret, EditKind::Replace));
 	}
 	// The block leaves its own list item or quote.
-	let (from, keep) = match ctx.item_of(leaf) {
-		Some(item) => (line_start(ctx.src, ix(ctx.block(item).span.start)), ctx.cont_prefix(item)),
-		None => {
-			let parent = ctx.block(leaf).parent;
-			if parent != BlockSpan::ROOT
-				&& matches!(ctx.block(parent).kind, BlockKind::Quote | BlockKind::Callout)
-				&& turn != Turn::Quote
-			{
-				let q = ctx.block(parent).span.start;
-				(line_start(ctx.src, ix(q)), ctx.cont_prefix(parent))
-			} else {
-				(line_start(ctx.src, ix(span.start)), ctx.cont_prefix(leaf))
-			}
-		},
-	};
+	let (from, keep) = if let Some(item) = ctx.item_of(leaf) { (line_start(ctx.src, ix(ctx.block(item).span.start)), ctx.cont_prefix(item)) } else {
+ 			let parent = ctx.block(leaf).parent;
+ 			if parent != BlockSpan::ROOT
+ 				&& matches!(ctx.block(parent).kind, BlockKind::Quote | BlockKind::Callout)
+ 				&& turn != Turn::Quote
+ 			{
+ 				let q = ctx.block(parent).span.start;
+ 				(line_start(ctx.src, ix(q)), ctx.cont_prefix(parent))
+ 			} else {
+ 				(line_start(ctx.src, ix(span.start)), ctx.cont_prefix(leaf))
+ 			}
+ 		};
 	let first_line = line_start(ctx.src, ix(span.start));
 	let replace_from = from.max(first_line);
 	let mut new = String::new();
@@ -779,7 +833,11 @@ pub fn turn(ctx: &Ctx, sel: Selection, turn: Turn) -> Option<Transaction> {
 	// lines next to it would continue it.
 	let end_line = line_end(ctx.src, ix(span.end));
 	let prev_blank = replace_from == 0 || blank_line(ctx.src, line_start(ctx.src, replace_from - 1));
-	let pre = if prev_blank { String::new() } else { format!("{}{eol}", keep.trim_end()) };
+	let pre = if prev_blank {
+		String::new()
+	} else {
+		format!("{}{eol}", keep.trim_end())
+	};
 	let next = next_line(ctx.src, end_line);
 	if next < ctx.src.len() && !blank_line(ctx.src, next) {
 		let _ = write!(new, "{eol}{}", keep.trim_end());
@@ -865,7 +923,12 @@ fn new_block(ctx: &Ctx, what: &Insert) -> (String, usize) {
 /// possibly empty for the `+` handle) goes, and the block becomes `what`
 /// when nothing else is left in it, else `what` is inserted after it as a
 /// new block. A divider leaves the caret in an empty block after it.
-pub fn insert_block(ctx: &Ctx, sel: Selection, query: std::ops::Range<usize>, what: &Insert) -> Option<Transaction> {
+pub fn insert_block(
+	ctx: &Ctx,
+	sel: Selection,
+	query: std::ops::Range<usize>,
+	what: &Insert,
+) -> Option<Transaction> {
 	let q = ctx.local(query.start)?..ctx.local(query.end)?;
 	let at = q.start;
 	let eol = ctx.style.eol;
@@ -875,7 +938,9 @@ pub fn insert_block(ctx: &Ctx, sel: Selection, query: std::ops::Range<usize>, wh
 		caret_rel = text.len();
 		text.push_str(eol);
 	}
-	let (range, empty_after) = if is_gap(ctx, at) || (q.is_empty() && is_gap(ctx, line_start(ctx.src, at))) {
+	let (range, empty_after) = if is_gap(ctx, at)
+		|| (q.is_empty() && is_gap(ctx, line_start(ctx.src, at)))
+	{
 		let g = line_start(ctx.src, at);
 		(g..line_end(ctx.src, g), true)
 	} else {
@@ -894,7 +959,7 @@ pub fn insert_block(ctx: &Ctx, sel: Selection, query: std::ops::Range<usize>, wh
 			let unit = unit_of(ctx, leaf);
 			let top = ctx.top(unit);
 			let end = ix(ctx.block(top).span.end);
-			let mut query = query.clone();
+			let mut query = query;
 			if q.end >= ctx.last_stop(leaf) && q.start > 0 && ctx.src.as_bytes()[q.start - 1] == b' ' {
 				query.start -= 1;
 			}
@@ -909,7 +974,10 @@ pub fn insert_block(ctx: &Ctx, sel: Selection, query: std::ops::Range<usize>, wh
 				ins.push_str(&gap.1[gap_at - end..]);
 			}
 			let caret_local = end + lead.len() + caret_rel;
-			let delta: isize = edits.iter().map(|(r, t)| t.len() as isize - r.len() as isize).sum();
+			let delta: isize = edits
+				.iter()
+				.map(|(r, t)| t.len() as isize - r.len() as isize)
+				.sum();
 			edits.pop();
 			edits.push((end..end, ins));
 			let edits = minimal(ctx, edits);
@@ -932,7 +1000,12 @@ pub fn toggle_task(ctx: &Ctx, sel: Selection, item: u32) -> Option<Transaction> 
 	let new = if now == b' ' { "x" } else { " " };
 	let head = sel.head.saturating_sub(ctx.base).min(ctx.src.len());
 	let anchor = sel.anchor.saturating_sub(ctx.base).min(ctx.src.len());
-	Some(ctx.tx(vec![(mid..mid + 1, new.to_owned())], sel, Selection::new(anchor, head), EditKind::Replace))
+	Some(ctx.tx(
+		vec![(mid..mid + 1, new.to_owned())],
+		sel,
+		Selection::new(anchor, head),
+		EditKind::Replace,
+	))
 }
 
 /// Sets code block `code`'s info string (the language chip).
@@ -940,14 +1013,22 @@ pub fn set_info(ctx: &Ctx, sel: Selection, code: u32, info: &str) -> Option<Tran
 	let BlockKind::Code { info: range, open, .. } = &ctx.block(code).kind else {
 		return None;
 	};
-	if open.is_empty() || !ctx.text(ix(open.start)..ix(open.end)).starts_with(['`', '~']) {
+	if open.is_empty()
+		|| !ctx
+			.text(ix(open.start)..ix(open.end))
+			.starts_with(['`', '~'])
+	{
 		return None;
 	}
 	let range = ix(range.start)..ix(range.end);
 	let old_len = range.len();
 	let map = |p: usize| {
 		let l = p.saturating_sub(ctx.base);
-		if l >= range.end { l + info.len() - old_len } else { l }
+		if l >= range.end {
+			l + info.len() - old_len
+		} else {
+			l
+		}
 	};
 	let after = Selection::new(map(sel.anchor), map(sel.head));
 	Some(ctx.tx(vec![(range, info.to_owned())], sel, after, EditKind::Replace))
@@ -960,7 +1041,11 @@ pub fn set_info(ctx: &Ctx, sel: Selection, code: u32, info: &str) -> Option<Tran
 pub fn move_by(ctx: &Ctx, sel: Selection, unit: u32, down: bool) -> Option<Transaction> {
 	let sibs = siblings(ctx, unit);
 	let k = sibs.iter().position(|&s| s == unit)?;
-	let other = if down { *sibs.get(k + 1)? } else { *sibs.get(k.checked_sub(1)?)? };
+	let other = if down {
+		*sibs.get(k + 1)?
+	} else {
+		*sibs.get(k.checked_sub(1)?)?
+	};
 	let (first, second) = if down { (unit, other) } else { (other, unit) };
 	swap(ctx, sel, first, second, unit)
 }
@@ -1036,13 +1121,21 @@ pub fn move_to(ctx: &Ctx, sel: Selection, unit: u32, to: usize) -> Option<Transa
 		cut_end = ctx.src.len();
 	}
 	let sep = if item {
-		if loose { format!("{}{eol}", ctx.blank_prefix(unit)) } else { String::new() }
+		if loose {
+			format!("{}{eol}", ctx.blank_prefix(unit))
+		} else {
+			String::new()
+		}
 	} else {
 		eol.to_owned()
 	};
 	let (ins, caret_at) = if to >= ctx.src.len() {
 		let ends = ctx.src.ends_with(['\n', '\r']);
-		let lead = if ends { format!("{sep}") } else { format!("{eol}{sep}") };
+		let lead = if ends {
+			sep
+		} else {
+			format!("{eol}{sep}")
+		};
 		let trail = if ends { eol } else { "" };
 		(format!("{lead}{body}{trail}"), lead.len())
 	} else {
@@ -1064,7 +1157,11 @@ pub fn duplicate(ctx: &Ctx, sel: Selection, unit: u32) -> Option<Transaction> {
 	let (ls, le) = (line_start(ctx.src, ix(span.start)), ix(span.end));
 	let eol = ctx.style.eol;
 	let item = matches!(ctx.block(unit).kind, BlockKind::ListItem { .. });
-	let sep = if item { String::new() } else { format!("{eol}{}", ctx.blank_prefix(unit)) };
+	let sep = if item {
+		String::new()
+	} else {
+		format!("{eol}{}", ctx.blank_prefix(unit))
+	};
 	let body = ctx.text(ls..le);
 	let ins = format!("{eol}{sep}{body}");
 	let head = ctx.local(sel.head)?;
@@ -1114,9 +1211,11 @@ pub fn delete_blocks(ctx: &Ctx, sel: Selection, units: &[u32]) -> Option<Transac
 /// Whether the run at local `at` is a block atom's (math, mermaid, HTML
 /// block, rule): one caret stop, edited through its popover.
 pub fn is_block_atom(ctx: &Ctx, leaf: u32) -> bool {
-	matches!(ctx.block(leaf).kind, BlockKind::Math | BlockKind::Mermaid | BlockKind::Html | BlockKind::Rule)
-		|| ctx.map.runs[ix(ctx.block(leaf).runs.start)..ix(ctx.block(leaf).runs.end)]
-			.iter()
-			.all(|r| matches!(r.kind, RunKind::Marker | RunKind::Atom(_)))
-			&& !ctx.is_inline(leaf)
+	matches!(
+		ctx.block(leaf).kind,
+		BlockKind::Math | BlockKind::Mermaid | BlockKind::Html | BlockKind::Rule
+	) || ctx.map.runs[ix(ctx.block(leaf).runs.start)..ix(ctx.block(leaf).runs.end)]
+		.iter()
+		.all(|r| matches!(r.kind, RunKind::Marker | RunKind::Atom(_)))
+		&& !ctx.is_inline(leaf)
 }

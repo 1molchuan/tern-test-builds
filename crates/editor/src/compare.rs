@@ -50,14 +50,22 @@ pub fn hunks(disk: &Rope, mine: &Rope) -> Vec<Hunk> {
 	let b: Vec<&str> = b.iter().map(AsRef::as_ref).collect();
 	let (ia, ib) = stencil_diff::intern(&a, &b);
 	let Some(runs) = stencil_diff::myers_diff_bounded(&ia, &ib, MAX_EDIT) else {
-		return if a == b { Vec::new() } else { vec![Hunk { disk: 0..a.len(), mine: 0..b.len() }] };
+		return if a == b {
+			Vec::new()
+		} else {
+			vec![Hunk { disk: 0..a.len(), mine: 0..b.len() }]
+		};
 	};
 	let mut out: Vec<Hunk> = Vec::new();
 	let (mut i, mut j) = (0usize, 0usize);
 	for run in runs {
 		let n = run.count as usize;
 		if run.removed || run.added {
-			let (disk, mine) = if run.removed { (i..i + n, j..j) } else { (i..i, j..j + n) };
+			let (disk, mine) = if run.removed {
+				(i..i + n, j..j)
+			} else {
+				(i..i, j..j + n)
+			};
 			// A removal followed by an addition is one replacement.
 			match out.last_mut() {
 				Some(last) if last.disk.end == disk.start && last.mine.end == mine.start => {
@@ -271,7 +279,13 @@ fn side<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &Rope, lines: Range<us
 
 /// The bytes of `lines` in `text`, their line breaks included.
 fn byte_range(text: &Rope, lines: Range<usize>) -> Range<usize> {
-	let at = |line: usize| if line >= text.len_lines() { text.len() } else { text.line_to_byte(line) };
+	let at = |line: usize| {
+		if line >= text.len_lines() {
+			text.len()
+		} else {
+			text.line_to_byte(line)
+		}
+	};
 	at(lines.start)..at(lines.end)
 }
 
@@ -343,10 +357,10 @@ mod tests {
 	fn hunks_pair_removals_with_additions_and_skip_equal_lines() {
 		let disk = rope("a\nb\nc\nd\ne\n");
 		let mine = rope("a\nB\nc\nd\ne\nf\n");
-		assert_eq!(hunks(&disk, &mine), vec![
-			Hunk { disk: 1..2, mine: 1..2 },
-			Hunk { disk: 5..5, mine: 5..6 },
-		]);
+		assert_eq!(hunks(&disk, &mine), vec![Hunk { disk: 1..2, mine: 1..2 }, Hunk {
+			disk: 5..5,
+			mine: 5..6,
+		},]);
 		assert!(hunks(&disk, &disk.snapshot()).is_empty());
 	}
 

@@ -49,9 +49,13 @@ fn mark(text: &str, sel: Selection) -> String {
 		out.insert(sel.head, '‸');
 	} else {
 		let (a, b) = (sel.start(), sel.end());
-		let (first, second) = if sel.is_backward() { ('»', '«') } else { ('«', '»') };
-		out.insert_str(b, &second.to_string());
-		out.insert_str(a, &first.to_string());
+		let (first, second) = if sel.is_backward() {
+			('»', '«')
+		} else {
+			('«', '»')
+		};
+		out.insert(b, second);
+		out.insert(a, first);
 	}
 	out
 }
@@ -95,10 +99,13 @@ fn whitespace_at_a_constructs_edge_goes_outside_it() {
 
 #[test]
 fn pending_marks_wrap_typed_text() {
-	let on = |m| move |ctx: &Ctx, sel| super::insert(ctx, sel, "x", Pending { on: m, off: Marks::NONE });
+	let on =
+		|m| move |ctx: &Ctx, sel| super::insert(ctx, sel, "x", Pending { on: m, off: Marks::NONE });
 	assert_eq!(run("a ‸b", on(Marks::STRONG)), "a **x‸**b");
 	assert_eq!(run("a ‸b", on(Marks::EM)), "a *x‸*b");
-	let off = |ctx: &Ctx, sel| super::insert(ctx, sel, "x", Pending { on: Marks::NONE, off: Marks::STRONG });
+	let off = |ctx: &Ctx, sel| {
+		super::insert(ctx, sel, "x", Pending { on: Marks::NONE, off: Marks::STRONG })
+	};
 	assert_eq!(run("**ab‸cd**", off), "**ab**x‸**cd**");
 }
 
@@ -153,10 +160,16 @@ fn toggling_marks_wraps_and_unwraps_exactly() {
 
 #[test]
 fn links_wrap_and_unwrap() {
-	assert_eq!(run("«ab» c", |ctx, sel| super::link(ctx, sel, "https://x.y")), "«[ab»](https://x.y) c");
+	assert_eq!(
+		run("«ab» c", |ctx, sel| super::link(ctx, sel, "https://x.y")),
+		"«[ab»](https://x.y) c"
+	);
 	assert_eq!(run("[a‸b](old) c", |ctx, sel| super::link(ctx, sel, "new")), "[a‸b](new) c");
-	assert_eq!(run("x [a‸b](u \"t\")", |ctx, sel| super::link(ctx, sel, "v w")), "x [a‸b](<v w> \"t\")");
-	assert_eq!(run("x [a‸b](u) y", |ctx, sel| super::unlink(ctx, sel)), "x a‸b y");
+	assert_eq!(
+		run("x [a‸b](u \"t\")", |ctx, sel| super::link(ctx, sel, "v w")),
+		"x [a‸b](<v w> \"t\")"
+	);
+	assert_eq!(run("x [a‸b](u) y", super::unlink), "x a‸b y");
 }
 
 #[test]
@@ -218,7 +231,10 @@ fn backspace_at_a_block_start_follows_notion() {
 	let (src, sel) = marked(text);
 	let m = map(&src);
 	let style = Style::default();
-	assert!(block::backspace(&Ctx::whole(&src, &m, &style), sel, Unit::Char).is_none(), "the editor selects the code block");
+	assert!(
+		block::backspace(&Ctx::whole(&src, &m, &style), sel, Unit::Char).is_none(),
+		"the editor selects the code block"
+	);
 }
 
 #[test]
@@ -230,8 +246,8 @@ fn delete_forward_joins_the_next_block() {
 
 #[test]
 fn hard_breaks_follow_the_document() {
-	assert_eq!(run("a‸b", |ctx, sel| block::hard_break(ctx, sel)), "a\\\n‸b");
-	assert_eq!(run("> a‸b", |ctx, sel| block::hard_break(ctx, sel)), "> a\\\n> ‸b");
+	assert_eq!(run("a‸b", block::hard_break), "a\\\n‸b");
+	assert_eq!(run("> a‸b", block::hard_break), "> a\\\n> ‸b");
 }
 
 #[test]
@@ -247,7 +263,10 @@ fn tab_nests_and_shift_tab_lifts_list_items() {
 	let (src, sel) = marked("- ‸a");
 	let m = map(&src);
 	let style = Style::default();
-	assert!(block::indent(&Ctx::whole(&src, &m, &style), sel, false).is_none(), "a first item has nothing to nest under");
+	assert!(
+		block::indent(&Ctx::whole(&src, &m, &style), sel, false).is_none(),
+		"a first item has nothing to nest under"
+	);
 }
 
 #[test]
@@ -305,8 +324,19 @@ fn task_boxes_toggle_one_byte() {
 #[test]
 fn tables_keep_cell_bytes_and_alignment() {
 	let src = "| a  | b |\n|----|---|\n| x‸  | y |";
-	assert_eq!(run(src, |ctx, sel| table::typed(ctx, sel, "z", Pending::default())), "| a  | b |\n|----|---|\n| xz‸ | y |");
-	assert_eq!(run("| a | b |\n|---|---|\n| x‸ | y |", |ctx, sel| table::typed(ctx, sel, "|", Pending::default())), "| a | b |\n|---|---|\n| x\\|‸ | y |");
+	assert_eq!(
+		run(src, |ctx, sel| table::typed(ctx, sel, "z", Pending::default())),
+		"| a  | b |\n|----|---|\n| xz‸ | y |"
+	);
+	assert_eq!(
+		run("| a | b |\n|---|---|\n| x‸ | y |", |ctx, sel| table::typed(
+			ctx,
+			sel,
+			"|",
+			Pending::default()
+		)),
+		"| a | b |\n|---|---|\n| x\\|‸ | y |"
+	);
 	assert_eq!(
 		run("| a | b |\n|---|---|\n| x‸ | y |", |ctx, sel| table::insert_row(ctx, sel, 0, 2, true)),
 		"| a | b |\n|---|---|\n| x | y |\n| ‸  |   |"
@@ -320,7 +350,13 @@ fn tables_keep_cell_bytes_and_alignment() {
 		"| ‸a |\n|---|\n| x |"
 	);
 	assert_eq!(
-		run("| a | b |\n|---|---|\n| x‸ | y |", |ctx, sel| table::set_align(ctx, sel, 0, 1, Some(stencil_markdown::Align::Center))),
+		run("| a | b |\n|---|---|\n| x‸ | y |", |ctx, sel| table::set_align(
+			ctx,
+			sel,
+			0,
+			1,
+			Some(stencil_markdown::Align::Center)
+		)),
 		"| a | b |\n|---|:---:|\n| x‸ | y |"
 	);
 	// Tab goes to the next cell's end; past the last cell, a new row.
@@ -376,14 +412,26 @@ fn navigation_skips_hidden_syntax() {
 /// The oracle fixtures' sources.
 fn fixtures() -> Vec<(String, String)> {
 	let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../markdown/tests/fixtures");
-	let dir = if dir.exists() { dir } else { PathBuf::from("/work/stencil/crates/markdown/tests/fixtures") };
+	let dir = if dir.exists() {
+		dir
+	} else {
+		PathBuf::from("/work/stencil/crates/markdown/tests/fixtures")
+	};
 	let mut out = Vec::new();
 	for entry in fs::read_dir(&dir).expect("fixtures") {
 		let path = entry.expect("entry").path();
 		if path.extension().is_some_and(|e| e == "json") {
-			let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
+			let json: serde_json::Value =
+				serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
 			if let Some(src) = json.get("src").and_then(|s| s.as_str()) {
-				out.push((path.file_name().expect("name").to_string_lossy().into_owned(), src.to_owned()));
+				out.push((
+					path
+						.file_name()
+						.expect("name")
+						.to_string_lossy()
+						.into_owned(),
+					src.to_owned(),
+				));
 			}
 		}
 	}
@@ -421,7 +469,12 @@ fn styled(src: &str, map: &SourceMap, leaf: u32) -> Vec<(char, u8)> {
 			Kind::Break => "\n",
 			Kind::Glue => "",
 		};
-		let bits = p.marks.bits() | if p.link == super::inline::NONE { 0 } else { Marks::LINK.bits() };
+		let bits = p.marks.bits()
+			| if p.link == super::inline::NONE {
+				0
+			} else {
+				Marks::LINK.bits()
+			};
 		out.extend(text.chars().map(|c| (c, bits)));
 	}
 	out
@@ -468,7 +521,12 @@ fn random_inline_edits_keep_other_bytes_and_the_intended_structure() {
 		let ctx = Ctx::whole(&src, &m, &style);
 		let leaves: Vec<u32> = ctx
 			.leaves()
-			.filter(|&l| matches!(ctx.block(l).kind, stencil_markdown::BlockKind::Paragraph | stencil_markdown::BlockKind::Heading { .. }))
+			.filter(|&l| {
+				matches!(
+					ctx.block(l).kind,
+					stencil_markdown::BlockKind::Paragraph | stencil_markdown::BlockKind::Heading { .. }
+				)
+			})
 			.filter(|&l| ctx.first_stop(l) < ctx.last_stop(l))
 			.collect();
 		if leaves.is_empty() {
@@ -477,7 +535,12 @@ fn random_inline_edits_keep_other_bytes_and_the_intended_structure() {
 		for _ in 0..40 {
 			let leaf = leaves[rng.below(leaves.len())];
 			let vis = super::nav::Visible::of(&ctx, leaf);
-			let chars: Vec<usize> = vis.text.char_indices().map(|(i, _)| i).chain([vis.text.len()]).collect();
+			let chars: Vec<usize> = vis
+				.text
+				.char_indices()
+				.map(|(i, _)| i)
+				.chain([vis.text.len()])
+				.collect();
 			let v1 = chars[rng.below(chars.len())];
 			let v2 = chars[rng.below(chars.len())];
 			let (v1, v2) = (v1.min(v2), v1.max(v2));
@@ -516,7 +579,7 @@ fn random_inline_edits_keep_other_bytes_and_the_intended_structure() {
 										&& (x.0.is_whitespace()
 											|| y.1 & Marks::CODE.bits() != 0
 											|| if (c1..c2).contains(&k) {
-												(x.1 & mark.bits() != 0) == !all
+												(x.1 & mark.bits() != 0) != all
 											} else {
 												(x.1 & !mark.bits()) == (y.1 & !mark.bits()) || x.1 == y.1
 											})
@@ -550,16 +613,19 @@ fn random_inline_edits_keep_other_bytes_and_the_intended_structure() {
 				.map_or_else(Vec::new, |l| styled(&out, &m2, l));
 			// A toggle's code text keeps its characters, not its marks; a
 			// block deleted whole leaves nothing to compare.
-			let emptied = op == 1 && before[..c1].iter().chain(&before[c2..]).all(|c| c.0.is_whitespace());
-			if !emptied && !want(&after) && !before.iter().any(|c| c.1 & Marks::CODE.bits() != 0) {
-				panic!(
-					"{name}: op {op} on {:?} gave {:?}\nbefore {:?}\nafter  {:?}",
-					&src[allowed.clone()],
-					&out[allowed.start..(allowed.end as isize + out.len() as isize - src.len() as isize) as usize],
-					before.iter().map(|c| c.0).collect::<String>(),
-					after.iter().map(|c| c.0).collect::<String>()
-				);
-			}
+			let emptied = op == 1
+				&& before[..c1]
+					.iter()
+					.chain(&before[c2..])
+					.all(|c| c.0.is_whitespace());
+			assert!(!(!emptied && !want(&after) && !before.iter().any(|c| c.1 & Marks::CODE.bits() != 0)), 
+   					"{name}: op {op} on {:?} gave {:?}\nbefore {:?}\nafter  {:?}",
+   					&src[allowed.clone()],
+   					&out[allowed.start
+   						..(allowed.end as isize + out.len() as isize - src.len() as isize) as usize],
+   					before.iter().map(|c| c.0).collect::<String>(),
+   					after.iter().map(|c| c.0).collect::<String>()
+   				);
 			checked += 1;
 		}
 	}
@@ -575,7 +641,10 @@ fn writing_an_unedited_leaf_reproduces_it() {
 		for leaf in ctx.leaves().filter(|&l| ctx.is_inline(l)) {
 			let model = ctx.model(leaf);
 			let ((range, text), _) = ctx.rewrite(&model, &[]);
-			assert!(range.is_empty() && text.is_empty(), "{name}: leaf {leaf} rewrote {range:?} to {text:?}");
+			assert!(
+				range.is_empty() && text.is_empty(),
+				"{name}: leaf {leaf} rewrote {range:?} to {text:?}"
+			);
 		}
 	}
 }

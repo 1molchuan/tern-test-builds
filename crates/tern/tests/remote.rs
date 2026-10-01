@@ -860,33 +860,30 @@ mod system {
 			});
 		}
 		let path = ssh.join("authorized_keys");
-		match std::fs::read(&path) {
-			Ok(before) => {
-				let mut text = before.clone();
-				if !text.is_empty() && !text.ends_with(b"\n") {
-					text.push(b'\n');
-				}
-				text.extend_from_slice(line.as_bytes());
-				std::fs::write(&path, text).expect("add the key");
-				undo.push(move || {
-					let _ = std::fs::write(&path, before);
-				});
-			},
-			Err(_) => {
-				use std::io::Write as _;
-				std::fs::OpenOptions::new()
-					.write(true)
-					.create_new(true)
-					.mode(0o600)
-					.open(&path)
-					.and_then(|mut f| f.write_all(line.as_bytes()))
-					.expect("authorized_keys");
-				chown(&path, Some(account.uid), Some(account.gid)).expect("chown authorized_keys");
-				undo.push(move || {
-					let _ = std::fs::remove_file(&path);
-				});
-			},
-		}
+		if let Ok(before) = std::fs::read(&path) {
+  				let mut text = before.clone();
+  				if !text.is_empty() && !text.ends_with(b"\n") {
+  					text.push(b'\n');
+  				}
+  				text.extend_from_slice(line.as_bytes());
+  				std::fs::write(&path, text).expect("add the key");
+  				undo.push(move || {
+  					let _ = std::fs::write(&path, before);
+  				});
+  			} else {
+  				use std::io::Write as _;
+  				std::fs::OpenOptions::new()
+  					.write(true)
+  					.create_new(true)
+  					.mode(0o600)
+  					.open(&path)
+  					.and_then(|mut f| f.write_all(line.as_bytes()))
+  					.expect("authorized_keys");
+  				chown(&path, Some(account.uid), Some(account.gid)).expect("chown authorized_keys");
+  				undo.push(move || {
+  					let _ = std::fs::remove_file(&path);
+  				});
+  			}
 	}
 
 	/// Puts `from` at `to` unless something is there; `undo` removes it.

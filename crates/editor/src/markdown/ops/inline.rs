@@ -9,21 +9,21 @@
 //! the leaf again:
 //!
 //! - A construct is a maximal run of pieces sharing a mark (a link: the same
-//!   link). Emptied constructs therefore lose their delimiters, adjacent
-//!   ones merge, and a construct partly unmarked splits in two, each part
-//!   reusing the original delimiter bytes (`__` stays `__`).
+//!   link). Emptied constructs therefore lose their delimiters, adjacent ones
+//!   merge, and a construct partly unmarked splits in two, each part reusing
+//!   the original delimiter bytes (`__` stays `__`).
 //! - Emphasis and strike never start or end on whitespace (CommonMark's
 //!   flanking rules would turn their delimiters into literal text): the
 //!   serializer moves whitespace, line breaks and container prefixes at a
 //!   construct's edges outside it.
-//! - Constructs nest: one that crosses another's end is split there. Code
-//!   is innermost and holds no other marks; its backtick fence grows when
-//!   its content holds a backtick run as long as the fence.
-//! - Unchanged pieces write their original bytes, and original constructs
-//!   their original delimiters in their original nesting order, so writing
-//!   an unedited leaf reproduces it byte for byte; an edit changes bytes
-//!   only around what it touched (the caller trims the common prefix and
-//!   suffix before building the change).
+//! - Constructs nest: one that crosses another's end is split there. Code is
+//!   innermost and holds no other marks; its backtick fence grows when its
+//!   content holds a backtick run as long as the fence.
+//! - Unchanged pieces write their original bytes, and original constructs their
+//!   original delimiters in their original nesting order, so writing an
+//!   unedited leaf reproduces it byte for byte; an edit changes bytes only
+//!   around what it touched (the caller trims the common prefix and suffix
+//!   before building the change).
 //!
 //! Non-delimiter markers inside a leaf (container prefixes on continuation
 //! lines, trimmed spaces, `\r`) are [`Kind::Glue`] pieces: written verbatim,
@@ -182,7 +182,9 @@ impl<'a> Inline<'a> {
 		let block = &map.blocks[leaf as usize];
 		let runs = block.runs.start as usize..block.runs.end as usize;
 		// Pairs whose delimiters sit in this leaf, by run.
-		let first_pair = map.pairs.partition_point(|p| (p.open as usize) < runs.start);
+		let first_pair = map
+			.pairs
+			.partition_point(|p| (p.open as usize) < runs.start);
 		let pairs = &map.pairs[first_pair..];
 		let mut role = vec![NONE; runs.len()];
 		for (k, pair) in pairs.iter().enumerate() {
@@ -203,7 +205,12 @@ impl<'a> Inline<'a> {
 		// underline); trimmed trailing spaces are content-side glue, so
 		// text typed after them joins the content.
 		let mut hi = runs.end;
-		while hi > lo && plain(hi - 1) && !at(src, &map.runs[hi - 1].src).bytes().all(|b| b == b' ' || b == b'\t') {
+		while hi > lo
+			&& plain(hi - 1)
+			&& !at(src, &map.runs[hi - 1].src)
+				.bytes()
+				.all(|b| b == b' ' || b == b'\t')
+		{
 			hi -= 1;
 		}
 		let start = if lo < runs.end {
@@ -211,7 +218,11 @@ impl<'a> Inline<'a> {
 		} else {
 			block.span.end as usize
 		};
-		let end = if hi > lo { map.runs[hi - 1].src.end as usize } else { start };
+		let end = if hi > lo {
+			map.runs[hi - 1].src.end as usize
+		} else {
+			start
+		};
 		let mut out = Self { start, end, pieces: Vec::with_capacity(hi - lo), links: Vec::new() };
 		// The open constructs while sweeping: (pair, mark, link id).
 		let mut open: Vec<(u32, Marks, u32)> = Vec::new();
@@ -286,7 +297,10 @@ impl<'a> Inline<'a> {
 				return (i, p.len());
 			}
 		}
-		self.pieces.last().map_or((0, 0), |p| (self.pieces.len() - 1, p.len()))
+		self
+			.pieces
+			.last()
+			.map_or((0, 0), |p| (self.pieces.len() - 1, p.len()))
 	}
 
 	/// Splits the piece at `(piece, byte)` so a piece boundary falls there;
@@ -455,7 +469,11 @@ fn carriers(pieces: &[Piece], mark: Marks) -> Vec<bool> {
 fn extents(pieces: &[Piece], map: &SourceMap) -> Vec<Ext> {
 	let mut out = Vec::new();
 	let rank_of = |pair: u32, fallback: u32| {
-		if pair == NONE { u32::MAX / 2 + fallback } else { map.pairs[pair as usize].open }
+		if pair == NONE {
+			u32::MAX / 2 + fallback
+		} else {
+			map.pairs[pair as usize].open
+		}
 	};
 	for mark in FLANKED.into_iter().chain([Marks::CODE]) {
 		let carry = carriers(pieces, mark);
@@ -549,7 +567,11 @@ fn nest(exts: &mut Vec<Ext>, pieces: &[Piece]) {
 		};
 		let mut rest = exts[k];
 		exts[k].end = at;
-		rest.start = if at.1 >= pieces[at.0].len() { (at.0 + 1, 0) } else { at };
+		rest.start = if at.1 >= pieces[at.0].len() {
+			(at.0 + 1, 0)
+		} else {
+			at
+		};
 		if FLANKED.contains(&rest.mark) {
 			// The remainder must not start on whitespace either.
 			let end = rest.end.0 + 1;
@@ -577,7 +599,10 @@ fn byte_before(pieces: &[Piece], (i, b): P) -> Option<u8> {
 	if b > 0 {
 		return pieces[i].text.as_bytes().get(b - 1).copied();
 	}
-	pieces[..i].iter().rev().find_map(|p| p.text.as_bytes().last().copied())
+	pieces[..i]
+		.iter()
+		.rev()
+		.find_map(|p| p.text.as_bytes().last().copied())
 }
 
 /// The byte after position `p`.
@@ -587,7 +612,10 @@ fn byte_after(pieces: &[Piece], (i, b): P) -> Option<u8> {
 	{
 		return Some(c);
 	}
-	pieces.get(i + 1..)?.iter().find_map(|p| p.text.as_bytes().first().copied())
+	pieces
+		.get(i + 1..)?
+		.iter()
+		.find_map(|p| p.text.as_bytes().first().copied())
 }
 
 /// The longest run of backticks in `pieces` `s..=e`.
@@ -630,7 +658,8 @@ fn delimiters<'s>(
 			}
 		}
 		let fence = "`".repeat(ticks + 1);
-		let pad = byte_after(pieces, ext.start) == Some(b'`') || byte_before(pieces, ext.end) == Some(b'`');
+		let pad =
+			byte_after(pieces, ext.start) == Some(b'`') || byte_before(pieces, ext.end) == Some(b'`');
 		return if pad {
 			(Cow::Owned(format!("{fence} ")), Cow::Owned(format!(" {fence}")))
 		} else {
@@ -639,7 +668,8 @@ fn delimiters<'s>(
 	}
 	if ext.pair != NONE {
 		let p = map.pairs[ext.pair as usize];
-		let (open, close) = (at(src, &map.runs[p.open as usize].src), at(src, &map.runs[p.close as usize].src));
+		let (open, close) =
+			(at(src, &map.runs[p.open as usize].src), at(src, &map.runs[p.close as usize].src));
 		if style.stars && open.starts_with('_') {
 			let star = |d: &str| Cow::Borrowed(if d.len() >= 2 { "**" } else { "*" });
 			return (star(open), star(close));
@@ -667,7 +697,11 @@ fn delimiters<'s>(
 /// Where a position is written: the end of a piece is the start of the
 /// next.
 fn place(pieces: &[Piece], (i, b): P) -> P {
-	if b >= pieces.get(i).map_or(0, Piece::len) && i + 1 < pieces.len() { (i + 1, 0) } else { (i, b) }
+	if b >= pieces.get(i).map_or(0, Piece::len) && i + 1 < pieces.len() {
+		(i + 1, 0)
+	} else {
+		(i, b)
+	}
 }
 
 /// New emphasis whose delimiter would touch another construct's delimiter
@@ -696,8 +730,10 @@ fn separate(exts: &[Ext], texts: &mut [(Cow<str>, Cow<str>)], pieces: &[Piece]) 
 		if alt == b'_' {
 			// Each end needs a non-word character outside it, or another
 			// delimiter in between.
-			let open_ok = touching(at[0]) || !byte_before(pieces, e.start).is_some_and(|b| b.is_ascii_alphanumeric());
-			let close_ok = touching(at[1]) || !byte_after(pieces, e.end).is_some_and(|b| b.is_ascii_alphanumeric());
+			let open_ok = touching(at[0])
+				|| !byte_before(pieces, e.start).is_some_and(|b| b.is_ascii_alphanumeric());
+			let close_ok = touching(at[1])
+				|| !byte_after(pieces, e.end).is_some_and(|b| b.is_ascii_alphanumeric());
 			if !open_ok || !close_ok {
 				continue;
 			}
@@ -747,8 +783,10 @@ pub fn write(
 		}
 	};
 	let exts = extents(pieces, map);
-	let mut texts: Vec<(Cow<str>, Cow<str>)> =
-		exts.iter().map(|e| delimiters(e, pieces, links, src, map, style)).collect();
+	let mut texts: Vec<(Cow<str>, Cow<str>)> = exts
+		.iter()
+		.map(|e| delimiters(e, pieces, links, src, map, style))
+		.collect();
 	separate(&exts, &mut texts, pieces);
 	let mut events: Vec<Event> = Vec::with_capacity(exts.len() * 2);
 	for (k, (e, (open, close))) in exts.iter().zip(texts).enumerate() {
@@ -756,7 +794,12 @@ pub fn write(
 		events.push(Event { at: e.start, open: true, order: k, text: open });
 		events.push(Event { at: e.end, open: false, order: usize::MAX - k, text: close });
 	}
-	events.sort_by(|a, b| a.at.cmp(&b.at).then(a.open.cmp(&b.open)).then(a.order.cmp(&b.order)));
+	events.sort_by(|a, b| {
+		a.at
+			.cmp(&b.at)
+			.then(a.open.cmp(&b.open))
+			.then(a.order.cmp(&b.order))
+	});
 	let mut ev = events.iter().peekable();
 	for (i, p) in pieces.iter().enumerate() {
 		let mut b = 0;
@@ -772,7 +815,10 @@ pub fn write(
 			if b >= p.len() {
 				break;
 			}
-			let next = ev.peek().filter(|e| e.at.0 == i).map_or(p.len(), |e| e.at.1.min(p.len()));
+			let next = ev
+				.peek()
+				.filter(|e| e.at.0 == i)
+				.map_or(p.len(), |e| e.at.1.min(p.len()));
 			for (k, c) in carets.iter().enumerate() {
 				if found[k] == usize::MAX && c.0 == i && c.1 > b && c.1 < next {
 					found[k] = out.len() + c.1 - b - base;

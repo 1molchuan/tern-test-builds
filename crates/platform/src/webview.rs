@@ -206,15 +206,18 @@ pub fn media_page(file: &str) -> Option<String> {
 	let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
 	let tag = match ext.as_str() {
 		"mp4" | "m4v" | "mov" | "webm" => "video",
-		"mp3" | "m4a" | "aac" | "wav" | "aif" | "aiff" | "flac" | "oga" | "ogg" | "opus" | "caf" => "audio",
+		"mp3" | "m4a" | "aac" | "wav" | "aif" | "aiff" | "flac" | "oga" | "ogg" | "opus" | "caf" => {
+			"audio"
+		},
 		_ => return None,
 	};
 	let src = file.replace('&', "&amp;").replace('"', "&quot;");
 	Some(format!(
-		"<!doctype html><meta charset=utf-8><style>html{{color-scheme:light dark;height:100%;\
-		 background:{bg}}}body{{margin:0;height:100%;overflow:hidden}}video,audio{{position:fixed;\
-		 inset:0;margin:auto;max-width:100%;max-height:100%}}audio{{width:min(560px,calc(100% - \
-		 48px))}}</style><{tag} src=\"{src}\" controls playsinline preload=auto></{tag}>",
+		"<!doctype html><meta charset=utf-8><style>html{{color-scheme:light \
+		 dark;height:100%;background:{bg}}}body{{margin:0;height:100%;overflow:hidden}}video,\
+		 audio{{position:fixed;inset:0;margin:auto;max-width:100%;max-height:100%}}audio{{width:\
+		 min(560px,calc(100% - 48px))}}</style><{tag} src=\"{src}\" controls playsinline \
+		 preload=auto></{tag}>",
 		bg = if tag == "video" { "#000" } else { "Canvas" },
 	))
 }

@@ -7,22 +7,22 @@
 //!
 //! Semantics (plan §4.4.2):
 //!
-//! - Typing replaces every selection; brackets and quotes auto-close when
-//!   the caret is not inside a string or comment token and the next
-//!   character is a blank, a closer or the line's end (quotes also not
-//!   after a word character), wrap a non-empty selection, and are typed
-//!   over when the next character is the closer.
-//! - ⌫/⌦ delete a grapheme (⌫ inside an empty pair deletes both), ⌥ a
-//!   word, ⌘⌫ to the line start (at column 0: the line break before).
-//! - ⏎ keeps the indentation, adds a level after `{ ( [ :` and splits
-//!   `{|}` into three lines; it inserts the file's line ending.
-//! - Tab inserts an indent unit at a caret (to the next multiple for
-//!   spaces), indents the lines of a selection; ⇧Tab outdents.
+//! - Typing replaces every selection; brackets and quotes auto-close when the
+//!   caret is not inside a string or comment token and the next character is a
+//!   blank, a closer or the line's end (quotes also not after a word
+//!   character), wrap a non-empty selection, and are typed over when the next
+//!   character is the closer.
+//! - ⌫/⌦ delete a grapheme (⌫ inside an empty pair deletes both), ⌥ a word, ⌘⌫
+//!   to the line start (at column 0: the line break before).
+//! - ⏎ keeps the indentation, adds a level after `{ ( [ :` and splits `{|}`
+//!   into three lines; it inserts the file's line ending.
+//! - Tab inserts an indent unit at a caret (to the next multiple for spaces),
+//!   indents the lines of a selection; ⇧Tab outdents.
 //! - ⌥↑/↓ move the selected lines; ⌥⇧↑/↓ duplicate them.
-//! - ⌘/ toggles the grammar's line comment (block comment when the grammar
-//!   has only that).
-//! - Pasting N lines into N carets puts one line at each; pasted line
-//!   endings become the file's.
+//! - ⌘/ toggles the grammar's line comment (block comment when the grammar has
+//!   only that).
+//! - Pasting N lines into N carets puts one line at each; pasted line endings
+//!   become the file's.
 
 use std::{ops::Range, sync::Arc};
 
@@ -68,23 +68,41 @@ impl Ctx<'_> {
 	/// A transaction of `changes` from the current selections to `after`.
 	fn tx(&self, changes: ChangeSet, after: Selections, kind: EditKind) -> Outcome {
 		if changes.is_empty() {
-			return if after.same_ranges(self.sels) { Outcome::None } else { Outcome::Move(after) };
+			return if after.same_ranges(self.sels) {
+				Outcome::None
+			} else {
+				Outcome::Move(after)
+			};
 		}
-		Outcome::Edit(Transaction { changes, before: self.sels.clone(), after, kind, at_ms: self.now })
+		Outcome::Edit(Transaction {
+			changes,
+			before: self.sels.clone(),
+			after,
+			kind,
+			at_ms: self.now,
+		})
 	}
 
 	/// The char at byte `at` (`None` at the end or a line break).
 	fn char_at(&self, at: usize) -> Option<char> {
-		self.text.chars_at(at).next().filter(|&c| c != '\n' && c != '\r')
+		self
+			.text
+			.chars_at(at)
+			.next()
+			.filter(|&c| c != '\n' && c != '\r')
 	}
 
 	/// The char before byte `at`.
 	fn char_before(&self, at: usize) -> Option<char> {
-		self.text.chars_before(at).next().filter(|&c| c != '\n' && c != '\r')
+		self
+			.text
+			.chars_before(at)
+			.next()
+			.filter(|&c| c != '\n' && c != '\r')
 	}
 
 	/// The primary index.
-	fn primary(&self) -> usize {
+	const fn primary(&self) -> usize {
 		self.sels.primary_index()
 	}
 }
@@ -118,7 +136,10 @@ pub fn insert(cx: &Ctx<'_>, s: &str) -> Outcome {
 	// Typing over a closer: every caret sits before it.
 	if let Some(c) = typed
 		&& is_closer(c)
-		&& cx.sels.iter().all(|sel| sel.is_empty() && cx.char_at(sel.head) == Some(c))
+		&& cx
+			.sels
+			.iter()
+			.all(|sel| sel.is_empty() && cx.char_at(sel.head) == Some(c))
 	{
 		let mut after = cx.sels.clone();
 		after.transform(|sel| Selection::caret(sel.head + c.len_utf8()));
@@ -137,7 +158,10 @@ pub fn insert(cx: &Ctx<'_>, s: &str) -> Outcome {
 				let (o, c) = (open.len_utf8(), close.len_utf8());
 				b.insert(r.start, open.encode_utf8(&mut [0; 4]).to_owned());
 				b.insert(r.end, close.encode_utf8(&mut [0; 4]).to_owned());
-				carets.push(Selection::new(at(r.start) + o, at(r.end) + o).with_range(at(r.start) + o, at(r.end) + o));
+				carets.push(
+					Selection::new(at(r.start) + o, at(r.end) + o)
+						.with_range(at(r.start) + o, at(r.end) + o),
+				);
 				shift += (o + c) as isize;
 			},
 			Some((open, close)) if pairs_here(cx, r.start, open) => {
@@ -164,7 +188,9 @@ fn pairs_here(cx: &Ctx<'_>, at: usize, open: char) -> bool {
 	if (cx.quoted)(at) && at > 0 && (cx.quoted)(at - 1) {
 		return false;
 	}
-	let next_ok = cx.char_at(at).is_none_or(|c| c.is_whitespace() || matches!(c, ')' | ']' | '}' | ',' | ';' | ':'));
+	let next_ok = cx
+		.char_at(at)
+		.is_none_or(|c| c.is_whitespace() || matches!(c, ')' | ']' | '}' | ',' | ';' | ':'));
 	let quote = matches!(open, '"' | '\'' | '`');
 	next_ok && !(quote && cx.char_before(at).is_some_and(|c| is_word(c) || c == open))
 }
@@ -192,7 +218,12 @@ pub enum Reach {
 /// Deletes backward (`forward` false) or forward from every caret by
 /// `reach`; selections delete themselves. `step(at, forward, reach)` gives
 /// the boundary a caret reaches.
-pub fn delete(cx: &Ctx<'_>, forward: bool, reach: Reach, step: &dyn Fn(usize, bool, Reach) -> usize) -> Outcome {
+pub fn delete(
+	cx: &Ctx<'_>,
+	forward: bool,
+	reach: Reach,
+	step: &dyn Fn(usize, bool, Reach) -> usize,
+) -> Outcome {
 	let mut b = ChangeSet::builder(cx.text.len());
 	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
 	let mut shift = 0isize;
@@ -201,7 +232,11 @@ pub fn delete(cx: &Ctx<'_>, forward: bool, reach: Reach, step: &dyn Fn(usize, bo
 		let mut r = sel.range();
 		if sel.is_empty() {
 			let to = step(sel.head, forward, reach);
-			r = if forward { sel.head..to.max(sel.head) } else { to.min(sel.head)..sel.head };
+			r = if forward {
+				sel.head..to.max(sel.head)
+			} else {
+				to.min(sel.head)..sel.head
+			};
 			// ⌫ inside an empty auto-closed pair takes the closer too.
 			if !forward
 				&& reach == Reach::Grapheme
@@ -244,9 +279,12 @@ pub fn newline(cx: &Ctx<'_>) -> Outcome {
 	for sel in cx.sels {
 		let r = sel.range();
 		let ind = indentation(cx.text, r.start);
-		let indent = cx.text.text(ind.clone());
+		let indent = cx.text.text(ind);
 		// The char before the caret, skipping blanks.
-		let before = cx.text.chars_before(r.start).find(|&c| c != ' ' && c != '\t');
+		let before = cx
+			.text
+			.chars_before(r.start)
+			.find(|&c| c != ' ' && c != '\t');
 		let before = before.filter(|&c| c != '\n' && c != '\r');
 		let opens = before.is_some_and(|c| matches!(c, '{' | '(' | '[' | ':'));
 		let after = cx.char_at(r.end);
@@ -323,11 +361,14 @@ pub fn indent(cx: &Ctx<'_>, outdent: bool) -> Outcome {
 			let range = cx.text.line_range(line);
 			if outdent {
 				let lead = leading(cx.text, line);
-				let s = cx.text.text(lead.clone());
+				let s = cx.text.text(lead);
 				let n = if s.starts_with('\t') {
 					1
 				} else {
-					s.bytes().take_while(|&b| b == b' ').count().min(cx.unit.len().max(1))
+					s.bytes()
+						.take_while(|&b| b == b' ')
+						.count()
+						.min(cx.unit.len().max(1))
 				};
 				if n > 0 {
 					b.delete(start..start + n);
@@ -343,7 +384,11 @@ pub fn indent(cx: &Ctx<'_>, outdent: bool) -> Outcome {
 	let mut after = cx.sels.clone();
 	after.transform(|sel| {
 		let bias_a = Bias::After;
-		Selection { anchor: changes.map(sel.anchor, bias_a), head: changes.map(sel.head, Bias::After), goal: None }
+		Selection {
+			anchor: changes.map(sel.anchor, bias_a),
+			head:   changes.map(sel.head, Bias::After),
+			goal:   None,
+		}
 	});
 	cx.tx(changes, after, EditKind::Replace)
 }
@@ -376,7 +421,10 @@ pub fn move_lines(cx: &Ctx<'_>, down: bool) -> Outcome {
 	let text = cx.text;
 	let last = text.len_lines() - 1;
 	let blocks = blocks(cx);
-	if blocks.iter().any(|b| if down { b.end > last } else { b.start == 0 }) {
+	if blocks
+		.iter()
+		.any(|b| if down { b.end > last } else { b.start == 0 })
+	{
 		return Outcome::None;
 	}
 	let mut b = ChangeSet::builder(text.len());
@@ -384,15 +432,31 @@ pub fn move_lines(cx: &Ctx<'_>, down: bool) -> Outcome {
 	for lines in &blocks {
 		// The block and its neighbour as whole lines (the last line has no
 		// terminator: join with the file's line ending).
-		let (a, z) = if down { (lines.start, lines.end) } else { (lines.start - 1, lines.end - 1) };
+		let (a, z) = if down {
+			(lines.start, lines.end)
+		} else {
+			(lines.start - 1, lines.end - 1)
+		};
 		let block_text = whole_lines(text, lines.start, lines.end - 1);
-		let other = if down { whole_lines(text, z, z) } else { whole_lines(text, a, a) };
+		let other = if down {
+			whole_lines(text, z, z)
+		} else {
+			whole_lines(text, a, a)
+		};
 		let span = text.line_to_byte(a)..text.line_range(if down { z } else { lines.end - 1 }).end;
-		let moved = if down { join(cx, &other, &block_text) } else { join(cx, &block_text, &other) };
-		b.replace(span.clone(), moved);
+		let moved = if down {
+			join(cx, &other, &block_text)
+		} else {
+			join(cx, &block_text, &other)
+		};
+		b.replace(span, moved);
 		let block_start = text.line_to_byte(lines.start);
 		let block_end = text.line_range(lines.end - 1).end;
-		let d = if down { other.len() as isize + cx.eol.len() as isize } else { -(other.len() as isize + cx.eol.len() as isize) };
+		let d = if down {
+			other.len() as isize + cx.eol.len() as isize
+		} else {
+			-(other.len() as isize + cx.eol.len() as isize)
+		};
 		deltas.push((block_start..block_end + text.line_end_len(lines.end - 1), d));
 	}
 	let changes = b.finish();
@@ -411,7 +475,9 @@ pub fn move_lines(cx: &Ctx<'_>, down: bool) -> Outcome {
 
 /// Lines `a..=z` without the last terminator.
 fn whole_lines(text: &Rope, a: usize, z: usize) -> String {
-	text.text(text.line_to_byte(a)..text.line_range(z).end).into_owned()
+	text
+		.text(text.line_to_byte(a)..text.line_range(z).end)
+		.into_owned()
 }
 
 /// `first`, the file's line ending, `second`.
@@ -513,7 +579,10 @@ pub fn toggle_comment(cx: &Ctx<'_>) -> Outcome {
 			};
 			let s = text.text(r.clone());
 			let inner = s.trim();
-			if inner.starts_with(open) && inner.ends_with(close) && inner.len() >= open.len() + close.len() {
+			if inner.starts_with(open)
+				&& inner.ends_with(close)
+				&& inner.len() >= open.len() + close.len()
+			{
 				let lead = s.len() - s.trim_start().len();
 				let start = r.start + lead;
 				let end = r.start + lead + inner.len();
@@ -554,7 +623,11 @@ pub fn paste(cx: &Ctx<'_>, s: &str) -> Outcome {
 	let s = normalize_eol(s, cx.eol);
 	let n = cx.sels.len();
 	let body = s.strip_suffix(cx.eol).unwrap_or(&s);
-	let lines: SmallVec<[&str; 8]> = if n > 1 { body.split(cx.eol).collect() } else { SmallVec::new() };
+	let lines: SmallVec<[&str; 8]> = if n > 1 {
+		body.split(cx.eol).collect()
+	} else {
+		SmallVec::new()
+	};
 	let distribute = n > 1 && lines.len() == n;
 	let mut b = ChangeSet::builder(cx.text.len());
 	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
@@ -621,7 +694,11 @@ pub fn cut(cx: &Ctx<'_>) -> Outcome {
 		let r = text.line_range(line);
 		let end = r.end + text.line_end_len(line);
 		// The last line takes the break before it instead.
-		let start = if text.line_end_len(line) == 0 && line > 0 { text.line_range(line - 1).end } else { r.start };
+		let start = if text.line_end_len(line) == 0 && line > 0 {
+			text.line_range(line - 1).end
+		} else {
+			r.start
+		};
 		b.delete(start..end);
 	}
 	let changes = b.finish();
@@ -761,7 +838,17 @@ mod tests {
 	fn run_with(marked: &str, line_cmt: Option<&str>, op: impl Fn(&Ctx<'_>) -> Outcome) -> String {
 		let (mut text, sels) = parse(marked);
 		let quoted = |_: usize| false;
-		let cx = Ctx { text: &text, sels: &sels, unit: "    ", tab: 4, eol: "\n", line_cmt, block: None, quoted: &quoted, now: 0.0 };
+		let cx = Ctx {
+			text: &text,
+			sels: &sels,
+			unit: "    ",
+			tab: 4,
+			eol: "\n",
+			line_cmt,
+			block: None,
+			quoted: &quoted,
+			now: 0.0,
+		};
 		match op(&cx) {
 			Outcome::Edit(tx) => {
 				tx.changes.apply(&mut text);
@@ -790,7 +877,17 @@ mod tests {
 	fn no_pairs_inside_strings_or_comments() {
 		let (text, sels) = parse("\"ab|\"");
 		let quoted = |at: usize| (1..4).contains(&at);
-		let cx = Ctx { text: &text, sels: &sels, unit: "    ", tab: 4, eol: "\n", line_cmt: None, block: None, quoted: &quoted, now: 0.0 };
+		let cx = Ctx {
+			text:     &text,
+			sels:     &sels,
+			unit:     "    ",
+			tab:      4,
+			eol:      "\n",
+			line_cmt: None,
+			block:    None,
+			quoted:   &quoted,
+			now:      0.0,
+		};
 		let Outcome::Edit(tx) = insert(&cx, "(") else {
 			panic!("an edit");
 		};
@@ -804,7 +901,10 @@ mod tests {
 			if fwd {
 				text.chars_at(at).next().map_or(at, |c| at + c.len_utf8())
 			} else {
-				text.chars_before(at).next().map_or(at, |c| at - c.len_utf8())
+				text
+					.chars_before(at)
+					.next()
+					.map_or(at, |c| at - c.len_utf8())
 			}
 		}
 	}
@@ -868,5 +968,4 @@ mod tests {
 		assert_eq!(run("a\nb|\nc", cut), "a\n|c");
 		assert_eq!(run("a\nb|", cut), "a|");
 	}
-
 }

@@ -4,12 +4,12 @@
 //! - [`head`]: the header (path, stats, Diff / File / History, staged /
 //!   unstaged, split / unified, hunk navigation, find, stage, editor, close),
 //!   the find bar and the floating bar for picked lines.
-//! - [`body`]: the virtualized rows (unified, split, or the provisional
-//!   file view of a diff still streaming in; the whole file is the editor's
-//!   code view, [`crate::view::editor`]) with background syntax
-//!   highlighting ([`stencil_kit::highlight::Job`]), intraline marks, find
-//!   hits, line picking and the load / binary / error states; [`model`] maps
-//!   visual rows to diff rows.
+//! - [`body`]: the virtualized rows (unified, split, or the provisional file
+//!   view of a diff still streaming in; the whole file is the editor's code
+//!   view, [`crate::view::editor`]) with background syntax highlighting
+//!   ([`stencil_kit::highlight::Job`]), intraline marks, find hits, line
+//!   picking and the load / binary / error states; [`model`] maps visual rows
+//!   to diff rows.
 //! - [`media`]: old / new previews of images and the binary, too-large and
 //!   missing-LFS cards.
 //! - [`minimap`]: the change rail beside the rows.

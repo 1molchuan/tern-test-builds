@@ -119,7 +119,10 @@ impl Page {
 
 	/// The page's site: its host without `www.`, or "New page" while blank.
 	pub fn site(&self) -> String {
-		let rest = self.url.split_once("://").map_or(self.url.as_str(), |(_, rest)| rest);
+		let rest = self
+			.url
+			.split_once("://")
+			.map_or(self.url.as_str(), |(_, rest)| rest);
 		let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
 		let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
 		let host = host.strip_prefix("www.").unwrap_or(host);
@@ -188,9 +191,9 @@ pub fn address(input: &str) -> Option<String> {
 	if name == "localhost" || name.parse::<std::net::IpAddr>().is_ok() {
 		return Some(format!("http://{text}"));
 	}
-	let labels_ok = name.split('.').all(|label| {
-		!label.is_empty() && label.chars().all(|c| c.is_alphanumeric() || c == '-')
-	});
+	let labels_ok = name
+		.split('.')
+		.all(|label| !label.is_empty() && label.chars().all(|c| c.is_alphanumeric() || c == '-'));
 	(name.contains('.') && labels_ok).then(|| format!("https://{text}"))
 }
 
@@ -559,7 +562,8 @@ fn set_text<A: 'static>(ui: &mut Ui<A>, node: NodeId, text: &str) {
 
 /// View `id`'s page element and the page it shows.
 fn page_of<A: BrowserHost>(app: &mut A, id: u64) -> Option<(NodeId, Page)> {
-	app.browser(id).map(|b| (b.view.page_el, b.view.page.clone()))
+	app.browser(id)
+		.map(|b| (b.view.page_el, b.view.page.clone()))
 }
 
 /// A history button (`nav`), or reload (`None`: stop while loading).
@@ -589,8 +593,9 @@ fn open_outside<A: BrowserHost>(app: &mut A, id: u64) {
 /// address; the same address reloads), Esc puts the page's address back.
 /// Either way the page takes keyboard focus again.
 fn field_key<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let Some((field, node, url)) =
-		app.browser(id).map(|b| (b.view.field, b.view.page_el, b.view.page.url.clone()))
+	let Some((field, node, url)) = app
+		.browser(id)
+		.map(|b| (b.view.field, b.view.page_el, b.view.page.url.clone()))
 	else {
 		return;
 	};

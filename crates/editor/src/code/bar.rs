@@ -8,7 +8,12 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_kit::scrollbar;
-use stencil_ui::{PaintCx, Painter, color::Rgba, css::{Property, Value}, gfx};
+use stencil_ui::{
+	PaintCx, Painter,
+	color::Rgba,
+	css::{Property, Value},
+	gfx,
+};
 
 /// Most ticks drawn (one per track pixel at most).
 pub const TICKS: usize = 2_048;
@@ -36,7 +41,11 @@ pub struct BarFrame {
 
 /// The colour of custom property `name`, re-parsed only when its text
 /// changed since `cached`.
-fn color(style: &stencil_ui::ComputedStyle, name: &str, cached: &mut (Option<Box<str>>, Rgba)) -> Rgba {
+fn color(
+	style: &stencil_ui::ComputedStyle,
+	name: &str,
+	cached: &mut (Option<Box<str>>, Rgba),
+) -> Rgba {
 	let now = style.var(name);
 	if cached.0.as_deref() != now || cached.0.is_none() {
 		cached.0 = Some(now.unwrap_or_default().into());
@@ -102,14 +111,16 @@ pub fn painter(frame: Rc<RefCell<BarFrame>>) -> Painter {
 			for &row in &f.ticks {
 				let y = (track.y + (row as f64 / f.rows as f64 * f64::from(track.h)) as f32).round();
 				if y != last {
-					cx.scene.fill(gfx::Rect::new(track.x, y, track.w, 2.0), gfx::Radii::all(1.0), &tick);
+					cx.scene
+						.fill(gfx::Rect::new(track.x, y, track.w, 2.0), gfx::Radii::all(1.0), &tick);
 					last = y;
 				}
 			}
 		}
 		if let Some((top, len)) = scrollbar::thumb(track.h, f.view, f.total, f.offset) {
 			let rect = gfx::Rect::new(track.x, track.y + top, track.w, len);
-			cx.scene.fill(rect, gfx::Radii::all(track.w * 0.5), &gfx::Paint::Solid(thumb));
+			cx.scene
+				.fill(rect, gfx::Radii::all(track.w * 0.5), &gfx::Paint::Solid(thumb));
 		}
 	})
 }

@@ -12,7 +12,9 @@ use stencil_ui::{HasUi, Ui};
 use web_time::Instant;
 
 use super::{MarkdownEditor, input::Did};
-use crate::{Document, EditorHost, EditorMut, FileAction, FileMeta, Kind, Mode, SaveRequest, Waker};
+use crate::{
+	Document, EditorHost, EditorMut, FileAction, FileMeta, Kind, Mode, SaveRequest, Waker,
+};
 
 /// A host with one editor over one document.
 struct App {
@@ -57,12 +59,21 @@ fn corpus(bytes: usize) -> String {
 	while s.len() < bytes {
 		let _ = match i % 9 {
 			0 => writeln!(s, "## Section {i}\n"),
-			1 => writeln!(s, "Paragraph {i} with **bold**, *emphasis*, `code`, a [link](https://example.com/{i}) and more words to wrap across the column width.\n"),
-			2 => writeln!(s, "- item {i} one\n- item two with ~~strike~~\n  - nested item\n- [ ] a task\n"),
+			1 => writeln!(
+				s,
+				"Paragraph {i} with **bold**, *emphasis*, `code`, a [link](https://example.com/{i}) \
+				 and more words to wrap across the column width.\n"
+			),
+			2 => writeln!(
+				s,
+				"- item {i} one\n- item two with ~~strike~~\n  - nested item\n- [ ] a task\n"
+			),
 			3 => writeln!(s, "1. first\n2. second\n3. third\n"),
 			4 => writeln!(s, "> A quote {i} that goes on\n> for two lines.\n"),
 			5 => writeln!(s, "| Name | Value |\n| --- | ---: |\n| a{i} | 1 |\n| b | 2 |\n"),
-			6 => writeln!(s, "Inline math $x^{{{}}}$ and an entity &amp; an escape \\* here.\n", i % 7),
+			6 => {
+				writeln!(s, "Inline math $x^{{{}}}$ and an entity &amp; an escape \\* here.\n", i % 7)
+			},
 			7 => writeln!(s, "```rust\nfn f{i}() -> u32 {{\n    {i}\n}}\n```\n"),
 			_ => writeln!(s, "---\n"),
 		};
@@ -74,7 +85,8 @@ fn corpus(bytes: usize) -> String {
 /// An app showing `text` in a 1280×800 viewport.
 fn app(text: &str) -> App {
 	let waker: Waker = Arc::new(|| {});
-	let meta = FileMeta::new("doc.md", Kind::Markdown, text.len() as u64, encoding::Meta::default(), false);
+	let meta =
+		FileMeta::new("doc.md", Kind::Markdown, text.len() as u64, encoding::Meta::default(), false);
 	let doc = Document::new(Rope::from(text), meta, &waker);
 	let mut app = App { ui: Ui::new(), ed: None, doc };
 	stencil_kit::install(&mut app.ui);
@@ -157,7 +169,8 @@ fn a_megabyte_opens_virtualized_and_types_within_budget() {
 
 #[test]
 fn carets_map_between_source_and_screen() {
-	let text = "# Title\n\nSome **bold** and *em* text with a [link](u) and `code`.\n\n- one\n- two\n";
+	let text =
+		"# Title\n\nSome **bold** and *em* text with a [link](u) and `code`.\n\n- one\n- two\n";
 	let mut app = app(text);
 	frame(&mut app, 0.0);
 	let ed = app.ed.as_mut().expect("mounted");
@@ -177,7 +190,9 @@ fn carets_map_between_source_and_screen() {
 		let Some(rect) = ed.caret_rect(&mut app.ui, s) else {
 			continue;
 		};
-		let back = ed.offset_at(&mut app.ui, rect.x + 0.25, rect.y + rect.h / 2.0).expect("a position");
+		let back = ed
+			.offset_at(&mut app.ui, rect.x + 0.25, rect.y + rect.h / 2.0)
+			.expect("a position");
 		let rect_back = ed.caret_rect(&mut app.ui, back).expect("a rect");
 		assert!(
 			(rect_back.x - rect.x).abs() < 0.5 && (rect_back.y - rect.y).abs() < 0.5,
@@ -276,18 +291,31 @@ fn spaces_typed_at_a_heading_end_stay() {
 
 #[test]
 fn a_click_past_a_line_end_lands_at_that_line_end() {
-	let text = "# Title\n\nFirst paragraph.\n\n1. Numbered\n2. Lists\n   1. nested and numbered\n\n> Quoted line.\n\n```rust\nfn main() {}\n```\n\nLast.\n";
+	let text = "# Title\n\nFirst paragraph.\n\n1. Numbered\n2. Lists\n   1. nested and \
+	            numbered\n\n> Quoted line.\n\n```rust\nfn main() {}\n```\n\nLast.\n";
 	let mut app = app(text);
 	frame(&mut app, 0.0);
 	let ed = app.ed.as_mut().expect("mounted");
 	let col = app.ui.rect(ed.col);
-	for line in ["# Title", "First paragraph.", "Numbered", "Lists", "nested and numbered", "Quoted line.", "Last."] {
+	for line in [
+		"# Title",
+		"First paragraph.",
+		"Numbered",
+		"Lists",
+		"nested and numbered",
+		"Quoted line.",
+		"Last.",
+	] {
 		let end = text.find(line).expect("the line") + line.len();
 		let rect = ed.caret_rect(&mut app.ui, end).expect("a caret rect");
 		let y = rect.y + rect.h / 2.0;
 		// Past the text, in the column's padding, and beside the column.
 		for x in [rect.x + 40.0, col.x + col.w - 8.0, col.x + col.w + 100.0] {
-			assert_eq!(ed.offset_at(&mut app.ui, x, y), Some(end), "a click at x {x} right of {line:?}");
+			assert_eq!(
+				ed.offset_at(&mut app.ui, x, y),
+				Some(end),
+				"a click at x {x} right of {line:?}"
+			);
 		}
 	}
 }
@@ -299,8 +327,16 @@ fn front_matter_shows_as_properties_not_prose() {
 	frame(&mut app, 0.0);
 	let ed = app.ed.as_mut().expect("mounted");
 	let map = ed.chunks.map(0);
-	let kinds: Vec<_> = map.blocks.iter().map(|b| std::mem::discriminant(&b.kind)).collect();
-	assert!(matches!(map.blocks[0].kind, stencil_markdown::BlockKind::Code { .. }), "{:?}", map.blocks);
+	let kinds: Vec<_> = map
+		.blocks
+		.iter()
+		.map(|b| std::mem::discriminant(&b.kind))
+		.collect();
+	assert!(
+		matches!(map.blocks[0].kind, stencil_markdown::BlockKind::Code { .. }),
+		"{:?}",
+		map.blocks
+	);
 	assert_eq!(kinds.len(), 1, "the front matter is one block of its own chunk");
 	assert_eq!(ed.codes.len(), 1, "shown in a code view");
 	let host = ed.codes[0].host.expect("attached");
@@ -311,11 +347,21 @@ fn front_matter_shows_as_properties_not_prose() {
 	let at = text.find("# Field").expect("heading");
 	let i = ed.chunks.index_of(at);
 	let map = ed.chunks.map(i);
-	assert!(map.blocks.iter().any(|b| matches!(b.kind, stencil_markdown::BlockKind::Heading { level: 1, .. })));
+	assert!(
+		map.blocks
+			.iter()
+			.any(|b| matches!(b.kind, stencil_markdown::BlockKind::Heading { level: 1, .. }))
+	);
 	// Typing at a freshly opened document's caret never breaks its syntax.
 	let did = ed.type_text(&mut app.ui, &mut app.doc, "x");
 	assert!(matches!(did, Did::Edited(_)));
-	assert!(app.doc.text.text(0..app.doc.text.len()).starts_with("---\n"), "the front matter's fence stays");
+	assert!(
+		app.doc
+			.text
+			.text(0..app.doc.text.len())
+			.starts_with("---\n"),
+		"the front matter's fence stays"
+	);
 }
 
 #[test]
@@ -325,7 +371,9 @@ fn goto_lands_on_a_visible_stop_anywhere() {
 	let para = text.find("Paragraph 1801 ").expect("a paragraph");
 	let blank = para - 1;
 	assert_eq!(&text[blank - 1..=blank], "\n\n", "a blank line before the paragraph");
-	for (at, first_frame) in [(blank, false), (para + 4, false), (blank, true), (text.len() - 1, false)] {
+	for (at, first_frame) in
+		[(blank, false), (para + 4, false), (blank, true), (text.len() - 1, false)]
+	{
 		let mut app = app(&text);
 		if !first_frame {
 			frame(&mut app, 0.0);
@@ -333,9 +381,14 @@ fn goto_lands_on_a_visible_stop_anywhere() {
 		let ed = app.ed.as_mut().expect("mounted");
 		ed.goto(&mut app.ui, &app.doc, at);
 		let head = ed.sel.head;
-		let rect = ed.caret_rect(&mut app.ui, head).unwrap_or_else(|| panic!("goto {at}: the caret at {head} is drawn"));
+		let rect = ed
+			.caret_rect(&mut app.ui, head)
+			.unwrap_or_else(|| panic!("goto {at}: the caret at {head} is drawn"));
 		let view = app.ui.rect(ed.root());
-		assert!(rect.y >= view.y && rect.y + rect.h <= view.y + view.h, "goto {at}: caret {rect:?} on screen {view:?}");
+		assert!(
+			rect.y >= view.y && rect.y + rect.h <= view.y + view.h,
+			"goto {at}: caret {rect:?} on screen {view:?}"
+		);
 		assert!(head.abs_diff(at) < 40, "goto {at}: the caret stays near ({head})");
 		frame(&mut app, 16.0);
 		let ed = app.ed.as_mut().expect("mounted");

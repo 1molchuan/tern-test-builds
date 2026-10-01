@@ -66,7 +66,7 @@ use crate::{
 /// What panes learn before a window says ([`Request::Surfaces`]):
 /// `settings`' native surfaces, command lenses and native completion, in
 /// the dark.
-fn surfaces_of(settings: &Settings) -> SurfaceEnv {
+const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 	SurfaceEnv {
 		enabled:       settings.native_surfaces,
 		dark:          true,
@@ -962,7 +962,7 @@ impl Daemon {
 					.is_some_and(|c| c.kind == ClientKind::Window);
 			},
 			Request::ListDir { id, path, depth, dirs_only } => {
-				self.list(from, id, &path, depth, dirs_only)
+				self.list(from, id, &path, depth, dirs_only);
 			},
 			Request::CancelList { id } => {
 				if let Some(stop) = self.listings.remove(&(from, id)) {
@@ -1519,7 +1519,7 @@ fn answer(pane: u64, term: &mut Terminal) -> Vec<Event> {
 			Term::ClipboardRead(request) => term.respond(|s| s.clipboard_read_denied(&request)),
 			Term::ClipboardPermission(request) => {
 				term.respond(|s| {
-					s.resolve_clipboard_permission(&request, stencil_term::PermissionAnswer::Deny)
+					s.resolve_clipboard_permission(&request, stencil_term::PermissionAnswer::Deny);
 				});
 			},
 			Term::TransferRequest(request) => term.respond(|s| s.permit_transfer(&request.id, false)),

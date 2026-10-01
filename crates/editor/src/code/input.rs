@@ -21,13 +21,17 @@ use super::{
 	edit::{self, Outcome, Reach},
 	select::{self, Motion},
 };
-use crate::{
-	CodeMut, EditorHost, FileAction, MenuContext, OpenTarget, find,
-	keys::Chord,
-};
+use crate::{CodeMut, EditorHost, FileAction, MenuContext, OpenTarget, find, keys::Chord};
 
 /// Attaches the view's handlers.
-pub(super) fn wire<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, text: NodeId, bar: NodeId, id: u64, slot: u32) {
+pub(super) fn wire<A: EditorHost>(
+	ui: &mut Ui<A>,
+	root: NodeId,
+	text: NodeId,
+	bar: NodeId,
+	id: u64,
+	slot: u32,
+) {
 	ui.on(root, EventKind::BeforeInput, move |app: &mut A, ev| before_input(app, id, slot, ev));
 	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, slot, ev));
 	ui.on(text, EventKind::PointerDown, move |app: &mut A, ev| pointerdown(app, id, slot, ev));
@@ -85,7 +89,12 @@ fn run<A: EditorHost>(app: &mut A, id: u64, slot: u32, op: impl FnOnce(&edit::Ct
 
 impl CodeView {
 	/// Runs `op` and applies its outcome (see [`run`]).
-	fn edit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &mut crate::Document, op: impl FnOnce(&edit::Ctx<'_>) -> Outcome) -> Did {
+	fn edit<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut crate::Document,
+		op: impl FnOnce(&edit::Ctx<'_>) -> Outcome,
+	) -> Did {
 		if doc.read_only() {
 			return Did::Refused;
 		}
@@ -108,7 +117,13 @@ impl CodeView {
 	}
 
 	/// Moves the carets by `motion` (⇧: `extend`).
-	fn motion<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, motion: Motion, extend: bool) {
+	fn motion<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		motion: Motion,
+		extend: bool,
+	) {
 		let sels = select::motion(&doc.text, &mut self.map, &self.sels, motion, extend);
 		self.set_selections(ui, doc, sels);
 	}
@@ -133,14 +148,25 @@ impl CodeView {
 		let x = (f64::from(start) * f64::from(m.w) - self.scroll_x) as f32;
 		Some((
 			target,
-			stencil_ui::gfx::Rect::new(origin.x + gutter + x, origin.y + y, end.saturating_sub(start).max(1) as f32 * m.w, m.h),
+			stencil_ui::gfx::Rect::new(
+				origin.x + gutter + x,
+				origin.y + y,
+				end.saturating_sub(start).max(1) as f32 * m.w,
+				m.h,
+			),
 		))
 	}
 
 	/// The document byte under viewport point (`x`, `y`) and its visual
 	/// row and display column (fractional); `None` before the cell is
 	/// measured.
-	fn hit_at<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, x: f32, y: f32) -> Option<(usize, u64, f64)> {
+	fn hit_at<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		x: f32,
+		y: f32,
+	) -> Option<(usize, u64, f64)> {
 		let m = self.metrics?;
 		let origin = ui.rect(self.text_el);
 		let gutter = self.gutter_cols(doc) as f32 * m.w;
@@ -154,12 +180,22 @@ impl CodeView {
 	fn row_at<A: 'static>(&self, ui: &mut Ui<A>, y: f32) -> Option<u64> {
 		let m = self.metrics?;
 		let dy = f64::from(y - ui.rect(self.text_el).y) + self.offset() - f64::from(self.over);
-		Some((dy / f64::from(m.h)).floor().clamp(0.0, (self.map.rows().max(1) - 1) as f64) as u64)
+		Some(
+			(dy / f64::from(m.h))
+				.floor()
+				.clamp(0.0, (self.map.rows().max(1) - 1) as f64) as u64,
+		)
 	}
 
 	/// Scrolls by `dx`/`dy` px (the host's ⇞/⇟ and scroll chords, scenario
 	/// wheels); the scrollbar shows.
-	pub fn scroll_by<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, dx: f64, dy: f64) {
+	pub fn scroll_by<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		dx: f64,
+		dy: f64,
+	) {
 		self.scroll_px(ui, doc, dx, dy);
 	}
 
@@ -178,7 +214,13 @@ impl CodeView {
 
 	/// Scrolls by `dy`/`dx` px; returns whether the vertical travel hit an
 	/// end (for the rubber band).
-	fn scroll_px<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, dx: f64, dy: f64) -> bool {
+	fn scroll_px<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		dx: f64,
+		dy: f64,
+	) -> bool {
 		let before = self.offset();
 		let target = before + dy;
 		self.set_offset(target);
@@ -204,7 +246,14 @@ impl CodeView {
 	}
 
 	/// Selects from the drag's origin to `at` by the drag's mode.
-	fn drag_to<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, at: usize, row: u64, col: f64) {
+	fn drag_to<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		at: usize,
+		row: u64,
+		col: f64,
+	) {
 		let Some(drag) = self.drag.clone() else {
 			return;
 		};
@@ -244,7 +293,7 @@ impl CodeView {
 			},
 		};
 		let sels = if drag.adding {
-			let mut all = drag.keep.clone();
+			let mut all = drag.keep;
 			all.push(sel);
 			all
 		} else {
@@ -257,7 +306,10 @@ impl CodeView {
 	/// selections are still the ones it left (whole-word matching lasts
 	/// while the run does).
 	fn word_run(&self) -> bool {
-		self.word_find.as_ref().is_some_and(|(sels, word)| *word && sels.same_ranges(&self.sels))
+		self
+			.word_find
+			.as_ref()
+			.is_some_and(|(sels, word)| *word && sels.same_ranges(&self.sels))
 	}
 
 	/// How far viewport y `y` is outside the text (negative: above).
@@ -320,11 +372,22 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) 
 				};
 				let first = {
 					let frame = view.frame.borrow();
-					frame.rows.iter().find(|r| r.line != usize::MAX).map_or(0, |r| r.line)
+					frame
+						.rows
+						.iter()
+						.find(|r| r.line != usize::MAX)
+						.map_or(0, |r| r.line)
 				};
 				let base = doc.text.line_to_byte(first);
 				let len = doc.text.len();
-				view.set_selections(ui, &doc, Selections::single(Selection::new((base + anchor).min(len), (base + focus).min(len))));
+				view.set_selections(
+					ui,
+					&doc,
+					Selections::single(Selection::new(
+						(base + anchor).min(len),
+						(base + focus).min(len),
+					)),
+				);
 				Did::Moved
 			};
 			report(app, id, did);
@@ -347,7 +410,7 @@ fn clear_preedit<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
 
 /// The text system's editing commands (also the context menu's Cut, Copy
 /// and Select all).
-pub(crate) fn command<A: EditorHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand) {
+pub fn command<A: EditorHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand) {
 	let word = |app: &mut A, forward: bool, reach: Reach| {
 		run(app, id, slot, |cx| {
 			let text = cx.text;
@@ -425,12 +488,20 @@ fn step(text: &stencil_textbuf::Rope, at: usize, forward: bool, reach: Reach) ->
 			let line = text.byte_to_line(at);
 			let start = text.line_to_byte(line);
 			// At a line's start: the break before it.
-			if at == start && line > 0 { text.line_range(line - 1).end } else { start }
+			if at == start && line > 0 {
+				text.line_range(line - 1).end
+			} else {
+				start
+			}
 		},
 		(Reach::LineEnd, _) => {
 			let line = text.byte_to_line(at);
 			let end = text.line_range(line).end;
-			if at == end { end + text.line_end_len(line) } else { end }
+			if at == end {
+				end + text.line_end_len(line)
+			} else {
+				end
+			}
 		},
 	}
 }
@@ -455,7 +526,11 @@ fn vertical_or_exit<A: EditorHost>(app: &mut A, id: u64, slot: u32, down: bool, 
 		};
 		let (_, row, _) = view.map.point(&doc.text, view.sels.primary().head);
 		let first_row = view.map.row_of(view.map.lines().start);
-		let edge = if down { row + 1 >= first_row + view.map.rows() } else { row == first_row };
+		let edge = if down {
+			row + 1 >= first_row + view.map.rows()
+		} else {
+			row == first_row
+		};
 		if view.layout == Layout::Inline && edge && !extend && view.sels.len() == 1 {
 			true
 		} else {
@@ -503,7 +578,9 @@ pub(super) fn revert<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
 		if doc.read_only() {
 			Did::Refused
 		} else {
-			view.revert_hunk(ui, &mut doc).map_or(Did::Nothing, Did::Edited)
+			view
+				.revert_hunk(ui, &mut doc)
+				.map_or(Did::Nothing, Did::Edited)
 		}
 	};
 	report(app, id, did);
@@ -520,12 +597,18 @@ pub(super) fn revert_key<A: EditorHost>(app: &mut A, id: u64, slot: u32, key: (u
 		if doc.read_only() {
 			None
 		} else {
-			Some(view.hunk_by_key(key).and_then(|i| view.revert_change(&doc, i)))
+			Some(
+				view
+					.hunk_by_key(key)
+					.and_then(|i| view.revert_change(&doc, i)),
+			)
 		}
 	};
 	match changes {
 		None => app.refused(id),
-		Some(Some(changes)) => crate::apply_edit(app, id, changes, stencil_textbuf::EditKind::Replace),
+		Some(Some(changes)) => {
+			crate::apply_edit(app, id, changes, stencil_textbuf::EditKind::Replace);
+		},
 		Some(None) => {},
 	}
 }
@@ -538,7 +621,9 @@ pub(super) fn stage_key<A: EditorHost>(app: &mut A, id: u64, slot: u32, key: (us
 			return;
 		};
 		view.close_hover(ui);
-		view.hunk_by_key(key).and_then(|i| view.stage_change(&doc, i))
+		view
+			.hunk_by_key(key)
+			.and_then(|i| view.stage_change(&doc, i))
 	};
 	if let Some(hunk) = staged {
 		app.stage(id, hunk);
@@ -608,7 +693,11 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		}
 		return;
 	}
-	if c == Chord::Leave && app.code(id, slot).is_none_or(|v| v.view.layout != Layout::Inline) {
+	if c == Chord::Leave
+		&& app
+			.code(id, slot)
+			.is_none_or(|v| v.view.layout != Layout::Inline)
+	{
 		return;
 	}
 	ev.prevent();
@@ -712,7 +801,8 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			return;
 		};
 		ev.prevent();
-		let secondary = ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl && ev.button == PointerButton::Primary);
+		let secondary = ev.button == PointerButton::Secondary
+			|| (cfg!(target_os = "macos") && ev.mods.ctrl && ev.button == PointerButton::Primary);
 		let then = if secondary {
 			if !view.sels.iter().any(|s| s.range().contains(&at)) {
 				view.set_caret(ui, &doc, at);
@@ -723,12 +813,16 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 				read_only: doc.read_only(),
 				block:     false,
 			})
-		} else if ev.mods.meta && let Some((_, target)) = link_at(&doc.text, at) {
+		} else if ev.mods.meta
+			&& let Some((_, target)) = link_at(&doc.text, at)
+		{
 			Then::Open(target)
 		} else if ev.button == PointerButton::Primary {
 			let origin = ui.rect(view.text_el);
 			let cols = view.gutter_cols(&doc);
-			let in_gutter = view.metrics.is_some_and(|m| ev.x - origin.x < cols as f32 * m.w);
+			let in_gutter = view
+				.metrics
+				.is_some_and(|m| ev.x - origin.x < cols as f32 * m.w);
 			// The git lane, widened to a comfortable target.
 			let on_lane = view.metrics.is_some_and(|m| {
 				let lane = super::paint::git_lane_x(cols, m.w);
@@ -738,7 +832,10 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			// A press on a git marker: inline, it shows or hides the change's
 			// old lines; in the gutter lane alone (or for added lines), it
 			// opens the peek.
-			if in_gutter && on_lane && let Some(i) = view.hunk_on_row(row) {
+			if in_gutter
+				&& on_lane
+				&& let Some(i) = view.hunk_on_row(row)
+			{
 				if view.folds_old(i) {
 					view.toggle_old_lines(ui, &doc, i);
 				} else {
@@ -762,7 +859,9 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 						let (a, b) = line_span(text, text.byte_to_line(at));
 						(DragMode::Line, Selection::new(a, b))
 					},
-					_ if ev.mods.shift => (DragMode::Char, Selection::new(view.sels.primary().anchor, at)),
+					_ if ev.mods.shift => {
+						(DragMode::Char, Selection::new(view.sels.primary().anchor, at))
+					},
 					_ => (DragMode::Char, Selection::caret(at)),
 				}
 			};
@@ -775,7 +874,14 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			} else {
 				Selections::single(sel)
 			};
-			view.drag = Some(Drag { mode, origin: sel, keep, adding: adding && matches!(mode, DragMode::Char), at: (ev.x, ev.y), timer: None });
+			view.drag = Some(Drag {
+				mode,
+				origin: sel,
+				keep,
+				adding: adding && matches!(mode, DragMode::Char),
+				at: (ev.x, ev.y),
+				timer: None,
+			});
 			view.set_selections(ui, &doc, sels);
 			Then::Moved
 		} else {
@@ -823,7 +929,10 @@ fn force_click<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 /// whitespace-delimited token around it, trimmed of quotes and brackets;
 /// `scheme://…` is a URL, a token with a slash or an extension is a path
 /// (`path:line:col` accepted).
-pub fn link_at(text: &stencil_textbuf::Rope, at: usize) -> Option<(std::ops::Range<usize>, OpenTarget)> {
+pub fn link_at(
+	text: &stencil_textbuf::Rope,
+	at: usize,
+) -> Option<(std::ops::Range<usize>, OpenTarget)> {
 	let line = text.byte_to_line(at);
 	let range = text.line_range(line);
 	if range.len() > 4096 {
@@ -832,16 +941,29 @@ pub fn link_at(text: &stencil_textbuf::Rope, at: usize) -> Option<(std::ops::Ran
 	let s = text.text(range.clone());
 	let local = at - range.start;
 	let start = s[..local].rfind(char::is_whitespace).map_or(0, |i| i + 1);
-	let end = s[local..].find(char::is_whitespace).map_or(s.len(), |i| local + i);
+	let end = s[local..]
+		.find(char::is_whitespace)
+		.map_or(s.len(), |i| local + i);
 	let word = &s[start..end];
-	let token = word.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';'));
+	let token = word.trim_matches(|c: char| {
+		matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';')
+	});
 	if token.is_empty() {
 		return None;
 	}
-	let from = range.start + start + (word.len() - word.trim_start_matches(|c: char| matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';')).len());
+	let from = range.start
+		+ start
+		+ (word.len()
+			- word
+				.trim_start_matches(|c: char| {
+					matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';')
+				})
+				.len());
 	if let Some(i) = token.find("://")
 		&& i > 0
-		&& token[..i].chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
+		&& token[..i]
+			.chars()
+			.all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
 	{
 		let url = token.trim_end_matches(['.', ':']);
 		return Some((from..from + url.len(), OpenTarget::Url(url.to_owned())));
@@ -850,8 +972,16 @@ pub fn link_at(text: &stencil_textbuf::Rope, at: usize) -> Option<(std::ops::Ran
 	let mut parts = token.splitn(3, ':');
 	let path = parts.next()?;
 	let line = parts.next().and_then(|n| n.parse().ok());
-	let col = parts.next().and_then(|n| n.trim_end_matches(':').parse().ok());
-	let looks = path.contains('/') || path.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty() && ext.len() <= 8 && ext.chars().all(char::is_alphanumeric));
+	let col = parts
+		.next()
+		.and_then(|n| n.trim_end_matches(':').parse().ok());
+	let looks = path.contains('/')
+		|| path.rsplit_once('.').is_some_and(|(stem, ext)| {
+			!stem.is_empty()
+				&& !ext.is_empty()
+				&& ext.len() <= 8
+				&& ext.chars().all(char::is_alphanumeric)
+		});
 	looks.then(|| (from..from + token.len(), OpenTarget::Path { path: path.to_owned(), line, col }))
 }
 
@@ -943,8 +1073,16 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		// Inline views scroll only sideways; vertical travel, and sideways
 		// travel they have no room for (their edge, or lines that fit), goes
 		// to the document around them (its scroll, a navigation swipe).
-		let dx = if ev.delta[0] == 0.0 && ev.mods.shift { ev.delta[1] } else { ev.delta[0] };
-		let room = if dx < 0.0 { view.scroll_x > 0.0 } else { view.scroll_x < view.max_x(&doc) };
+		let dx = if ev.delta[0] == 0.0 && ev.mods.shift {
+			ev.delta[1]
+		} else {
+			ev.delta[0]
+		};
+		let room = if dx < 0.0 {
+			view.scroll_x > 0.0
+		} else {
+			view.scroll_x < view.max_x(&doc)
+		};
 		if dx == 0.0 || !room {
 			return;
 		}
@@ -1090,9 +1228,22 @@ mod tests {
 		let text = rope("see https://stencil.so/docs, or src/lib.rs:12:4 and (x.py)\nplain words\n");
 		// The range is the target's own text (a peek anchors on it): the
 		// comma and the brackets around it stay out.
-		assert_eq!(link_at(&text, 8), Some((4..27, OpenTarget::Url("https://stencil.so/docs".into()))));
-		assert_eq!(link_at(&text, 34), Some((32..47, OpenTarget::Path { path: "src/lib.rs".into(), line: Some(12), col: Some(4) })));
-		assert_eq!(link_at(&text, 55), Some((53..57, OpenTarget::Path { path: "x.py".into(), line: None, col: None })));
+		assert_eq!(
+			link_at(&text, 8),
+			Some((4..27, OpenTarget::Url("https://stencil.so/docs".into())))
+		);
+		assert_eq!(
+			link_at(&text, 34),
+			Some((32..47, OpenTarget::Path {
+				path: "src/lib.rs".into(),
+				line: Some(12),
+				col:  Some(4),
+			}))
+		);
+		assert_eq!(
+			link_at(&text, 55),
+			Some((53..57, OpenTarget::Path { path: "x.py".into(), line: None, col: None }))
+		);
 		assert_eq!(link_at(&text, 62), None);
 	}
 }

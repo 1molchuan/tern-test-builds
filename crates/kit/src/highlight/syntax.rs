@@ -45,8 +45,11 @@ impl Eq for Lang {}
 /// precompiled by `build.rs`; each grammar's contexts decompress on its
 /// first use.
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
-	syntect::dumps::from_uncompressed_data(include_bytes!(concat!(env!("OUT_DIR"), "/syntaxes.packdump")))
-		.expect("the grammar dump build.rs wrote")
+	syntect::dumps::from_uncompressed_data(include_bytes!(concat!(
+		env!("OUT_DIR"),
+		"/syntaxes.packdump"
+	)))
+	.expect("the grammar dump build.rs wrote")
 });
 
 /// The grammars.
@@ -706,8 +709,8 @@ mod tests {
 	/// `ui!` markup inverted string state for the rest of the file.
 	#[test]
 	fn rust_macro_markup_does_not_leak_string_state() {
-		let code = "fn f() {\n\tui!(ui, parent => <span class=\"who\">{by}</span>);\n\tlet x = \
-		            1;\n}\n";
+		let code =
+			"fn f() {\n\tui!(ui, parent => <span class=\"who\">{by}</span>);\n\tlet x = 1;\n}\n";
 		assert_eq!(token_at("rust", code, 1, "who"), Some(Token::String));
 		assert_eq!(token_at("rust", code, 2, "let"), Some(Token::Keyword));
 		assert_eq!(token_at("rust", code, 2, "1"), Some(Token::Number));

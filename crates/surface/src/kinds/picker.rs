@@ -678,7 +678,7 @@ fn thousands(n: u64) -> String {
 	let s = n.to_string();
 	let mut out = String::with_capacity(s.len() + s.len() / 3);
 	for (i, c) in s.chars().enumerate() {
-		if i > 0 && (s.len() - i) % 3 == 0 {
+		if i > 0 && (s.len() - i).is_multiple_of(3) {
 			out.push(',');
 		}
 		out.push(c);
@@ -826,7 +826,7 @@ fn draw_heads<A: 'static>(ui: &mut Ui<A>, parent: NodeId, columns: &[Column]) {
 /// Rebuilds pooled row `e` for `entry`.
 fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>) {
 	ui.clear_children(e);
-	let parity = cx.generation % 2 == 0;
+	let parity = cx.generation.is_multiple_of(2);
 	ui.toggle_class(e, "arr-a", cx.stagger.is_some() && parity);
 	ui.toggle_class(e, "arr-b", cx.stagger.is_some() && !parity);
 	if let Some(i) = cx.stagger {
@@ -1087,7 +1087,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	});
 	let id = pid.clone();
 	cx.on(root, EventKind::Click, move |st: &mut State, ui, e: &mut Event| {
-		click(st, ui, e, &id, root, dim)
+		click(st, ui, e, &id, root, dim);
 	});
 	let id = pid;
 	cx.on(spacer, EventKind::DblClick, move |st: &mut State, ui, e: &mut Event| {
@@ -1196,7 +1196,7 @@ fn click<A: 'static>(
 			st.event(json!({ "ev": ev, "id": id, "item": v }));
 		},
 		"scope" | "tab" | "strip" => {
-			st.event(json!({ "ev": "action", "id": id, "act": kind, "value": v }))
+			st.event(json!({ "ev": "action", "id": id, "act": kind, "value": v }));
 		},
 		"act" => st.event(json!({ "ev": "action", "id": id, "act": v })),
 		"menu" => {
@@ -1230,14 +1230,11 @@ fn changed(drawn: &mut FxHashMap<&'static str, Value>, key: &'static str, v: &Va
 /// Builds or patches a picker.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let root = m.el;
-	let dom = match m.get::<PickerState>().and_then(|ps| ps.dom) {
-		Some(dom) => dom,
-		None => {
-			let dom = build(cx, node, root);
-			m.state::<PickerState>().dom = Some(dom);
-			dom
-		},
-	};
+	let dom = if let Some(dom) = m.get::<PickerState>().and_then(|ps| ps.dom) { dom } else {
+ 			let dom = build(cx, node, root);
+ 			m.state::<PickerState>().dom = Some(dom);
+ 			dom
+ 		};
 	m.slot = Some(dom.pv_slot);
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 	cx.ui
@@ -1488,24 +1485,21 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.selected = selected;
 		ps.reveal = true;
 	}
-	match ps.selected_index() {
-		Some(i) => {
-			let (y, h) = (ps.tops[i], ps.entry_h(i));
-			ui.remove_class(dom.selbar, "sf-hidden");
-			ui.set_style_prop(dom.selbar, "transform", &format!("translateY({y}px)"));
-			ui.set_style_prop(dom.selbar, "height", &format!("{h}px"));
-			set_attr_opt(
-				ui,
-				dom.spacer,
-				"aria-activedescendant",
-				ps.selected.as_deref().map(|s| format!("pk-{s}")).as_deref(),
-			);
-		},
-		None => {
-			ui.add_class(dom.selbar, "sf-hidden");
-			ui.remove_attr(dom.spacer, "aria-activedescendant");
-		},
-	}
+	if let Some(i) = ps.selected_index() {
+ 			let (y, h) = (ps.tops[i], ps.entry_h(i));
+ 			ui.remove_class(dom.selbar, "sf-hidden");
+ 			ui.set_style_prop(dom.selbar, "transform", &format!("translateY({y}px)"));
+ 			ui.set_style_prop(dom.selbar, "height", &format!("{h}px"));
+ 			set_attr_opt(
+ 				ui,
+ 				dom.spacer,
+ 				"aria-activedescendant",
+ 				ps.selected.as_deref().map(|s| format!("pk-{s}")).as_deref(),
+ 			);
+ 		} else {
+ 			ui.add_class(dom.selbar, "sf-hidden");
+ 			ui.remove_attr(dom.spacer, "aria-activedescendant");
+ 		}
 
 	// Confirm strip over the selected row.
 	if changed(&mut ps.drawn, "confirm", &json!([get("confirm"), get("selected"), ps.generation])) {

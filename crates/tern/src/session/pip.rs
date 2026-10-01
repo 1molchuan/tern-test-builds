@@ -1,7 +1,7 @@
 //! Pictures in picture in the session: blocks floating over their tab,
 //! bound to a leaf of its split tree ([`Pip`], `layout::pip`).
 //!
-//! A PiP's pane is in exactly one tab's [`Tab::pips`] and in no tab's tree;
+//! A `PiP`'s pane is in exactly one tab's [`Tab::pips`] and in no tab's tree;
 //! its owner is always a leaf of that tab's tree. Every operation here keeps
 //! that (`Session::touch` checks it in debug builds). What a window does
 //! with the pointer (drag, fling, focus growth, decks) is view state; only
@@ -10,13 +10,13 @@
 use super::{Body, Pane, Session, Tab, Toast, hosts};
 use crate::layout::{self, Corner, Dir, MIN_SIZE, Node, Pip, Removed, Side};
 
-/// A browser PiP's default outer size (a 16:9 page under the head strip).
+/// A browser `PiP`'s default outer size (a 16:9 page under the head strip).
 pub const BROWSER_SIZE: (f32, f32) = (420.0, 260.0);
-/// A terminal PiP's default outer size.
+/// A terminal `PiP`'s default outer size.
 pub const TERMINAL_SIZE: (f32, f32) = (480.0, 280.0);
-/// A file PiP's default outer size.
+/// A file `PiP`'s default outer size.
 pub const FILE_SIZE: (f32, f32) = (420.0, 300.0);
-/// How many PiPs one owner takes before a gentle warning.
+/// How many `PiPs` one owner takes before a gentle warning.
 const MANY: usize = 8;
 
 impl Tab {
@@ -30,34 +30,34 @@ impl Tab {
 		}
 	}
 
-	/// The pane zoom fills: the focused pane, or a focused PiP's owner (a
-	/// PiP focused over the zoomed pane keeps the zoom).
+	/// The pane zoom fills: the focused pane, or a focused `PiP`'s owner (a
+	/// `PiP` focused over the zoomed pane keeps the zoom).
 	pub fn zoom_target(&self) -> u64 {
 		self.pip(self.focus).map_or(self.focus, |p| p.owner)
 	}
 
-	/// PiP `pane`.
+	/// `PiP` `pane`.
 	pub fn pip(&self, pane: u64) -> Option<&Pip> {
 		self.pips.iter().find(|p| p.pane == pane)
 	}
 
-	/// PiP `pane`, mutably.
+	/// `PiP` `pane`, mutably.
 	pub fn pip_mut(&mut self, pane: u64) -> Option<&mut Pip> {
 		self.pips.iter_mut().find(|p| p.pane == pane)
 	}
 
-	/// Whether pane `pane` is one of its blocks (a leaf or a PiP).
+	/// Whether pane `pane` is one of its blocks (a leaf or a `PiP`).
 	pub fn holds(&self, pane: u64) -> bool {
 		self.root.contains(pane) || self.pip(pane).is_some()
 	}
 
-	/// Owner `owner`'s PiPs in cycling order: corner by corner in reading
+	/// Owner `owner`'s `PiPs` in cycling order: corner by corner in reading
 	/// order, each corner's slot first.
 	pub fn pips_of(&self, owner: u64) -> Vec<u64> {
 		layout::owned(&self.pips, owner)
 	}
 
-	/// Every block in reading order, each owner's PiPs right after it.
+	/// Every block in reading order, each owner's `PiPs` right after it.
 	pub fn blocks(&self) -> Vec<u64> {
 		self
 			.root
@@ -68,7 +68,7 @@ impl Tab {
 	}
 }
 
-/// The outer size a PiP of `pane` starts at.
+/// The outer size a `PiP` of `pane` starts at.
 pub const fn default_size(pane: &Pane) -> (f32, f32) {
 	match pane.body {
 		Body::Program => TERMINAL_SIZE,
@@ -78,7 +78,7 @@ pub const fn default_size(pane: &Pane) -> (f32, f32) {
 }
 
 impl Session {
-	/// The PiP of pane `pane`, in whichever tab.
+	/// The `PiP` of pane `pane`, in whichever tab.
 	pub fn pip(&self, pane: u64) -> Option<&Pip> {
 		self.tabs.iter().find_map(|t| t.pip(pane))
 	}
@@ -101,10 +101,10 @@ impl Session {
 		})
 	}
 
-	/// Pops leaf `pane` out of its tree as a PiP over `owner` (default: the
+	/// Pops leaf `pane` out of its tree as a `PiP` over `owner` (default: the
 	/// leaf taking its area over) in `corner` (default: the owner's corner
-	/// nearest the pane's old centre). Its own PiPs follow the owner; focus
-	/// goes to the owner. False, untouched, for the root leaf, a PiP, or an
+	/// nearest the pane's old centre). Its own `PiPs` follow the owner; focus
+	/// goes to the owner. False, untouched, for the root leaf, a `PiP`, or an
 	/// owner that is not another leaf of its tab on its host.
 	pub fn float(&mut self, pane: u64, owner: Option<u64>, corner: Option<Corner>) -> bool {
 		if !self.can_float(pane) {
@@ -171,7 +171,7 @@ impl Session {
 		Some(id)
 	}
 
-	/// A soft note once an owner carries many PiPs (decks keep them usable).
+	/// A soft note once an owner carries many `PiPs` (decks keep them usable).
 	fn warn_many(&mut self, at: usize, owner: u64) {
 		let n = self.tabs[at]
 			.pips
@@ -189,7 +189,7 @@ impl Session {
 		}
 	}
 
-	/// Lands PiP `pip` over leaf `owner` (of its tab, on its host) in
+	/// Lands `PiP` `pip` over leaf `owner` (of its tab, on its host) in
 	/// `corner`, shown and nearest that corner. False when either is wrong.
 	pub fn place_pip(&mut self, pip: u64, owner: u64, corner: Corner) -> bool {
 		let Some(at) = self.tab_of(pip) else {
@@ -210,7 +210,7 @@ impl Session {
 		true
 	}
 
-	/// Notes browser PiP `pip`'s page layout size (CSS px, the size it had
+	/// Notes browser `PiP` `pip`'s page layout size (CSS px, the size it had
 	/// as a split block): it is scaled to its card, never reflowed, so it
 	/// is kept exactly (a floor would reflow a narrow split's page on pop).
 	pub fn set_pip_natural(&mut self, pip: u64, (w, h): (f32, f32)) {
@@ -223,7 +223,7 @@ impl Session {
 		}
 	}
 
-	/// Brings PiP `pip` to its corner's slot (a deck card picked).
+	/// Brings `PiP` `pip` to its corner's slot (a deck card picked).
 	pub fn raise_pip(&mut self, pip: u64) {
 		let raised = self.raise_stamp(pip);
 		if let Some(p) = self.tabs.iter_mut().find_map(|t| t.pip_mut(pip)) {
@@ -232,7 +232,7 @@ impl Session {
 		}
 	}
 
-	/// Docks PiP `pip` back into its tab's tree: with no `dir`, exactly where
+	/// Docks `PiP` `pip` back into its tab's tree: with no `dir`, exactly where
 	/// it floated from when those siblings are still together, else beside
 	/// its owner on the side its corner faces; with `dir`, beside `target`
 	/// (default its owner) on that side. `share` is the part of the target's
@@ -259,7 +259,7 @@ impl Session {
 		true
 	}
 
-	/// Slides PiP `pip` off its frame's `side` edge (`None`: back into its
+	/// Slides `PiP` `pip` off its frame's `side` edge (`None`: back into its
 	/// corner's slot).
 	pub fn stash_pip(&mut self, pip: u64, side: Option<Side>) {
 		let raised = self.raise_stamp(pip);
@@ -283,14 +283,14 @@ impl Session {
 		self.touch();
 	}
 
-	/// Whether every PiP of the active tab is stashed (and it has some).
+	/// Whether every `PiP` of the active tab is stashed (and it has some).
 	pub fn pips_hidden(&self) -> bool {
 		self
 			.tab()
 			.is_some_and(|t| !t.pips.is_empty() && t.pips.iter().all(|p| p.stashed.is_some()))
 	}
 
-	/// Hides every PiP of the active tab against the side its corner is on,
+	/// Hides every `PiP` of the active tab against the side its corner is on,
 	/// or (`hide` false) brings them all back.
 	pub fn stash_all(&mut self, hide: bool) {
 		let Some(tab) = self.tab_mut() else {
@@ -305,7 +305,7 @@ impl Session {
 		self.touch();
 	}
 
-	/// Sets PiP `pip`'s glance (or `focused`) size, no smaller than
+	/// Sets `PiP` `pip`'s glance (or `focused`) size, no smaller than
 	/// [`MIN_SIZE`] (the frame's clamp is each window's).
 	pub fn resize_pip(&mut self, pip: u64, (w, h): (f32, f32), focused: bool) {
 		let size = (w.max(MIN_SIZE.0).round(), h.max(MIN_SIZE.1).round());
@@ -324,9 +324,9 @@ impl Session {
 		self.touch();
 	}
 
-	/// Moves the focused PiP to its corner next in direction `dir`, or (at
+	/// Moves the focused `PiP` to its corner next in direction `dir`, or (at
 	/// that edge, left or right) stashes it there. False without a focused
-	/// PiP or anywhere to go.
+	/// `PiP` or anywhere to go.
 	pub fn move_focused_pip(&mut self, dir: Dir) -> bool {
 		let Some(p) = self.tab().and_then(|t| t.pip(t.focus)).cloned() else {
 			return false;
@@ -346,8 +346,8 @@ impl Session {
 	}
 
 	/// Leaf `gone` leaves tab `at`'s tree for good or for another tab: its
-	/// PiPs follow the leaf taking its area over; the tab's last leaf lands
-	/// its front PiP as the tab's pane instead. True when a PiP landed (the
+	/// `PiPs` follow the leaf taking its area over; the tab's last leaf lands
+	/// its front `PiP` as the tab's pane instead. True when a `PiP` landed (the
 	/// tab stays).
 	pub(super) fn hand_over_pips(&mut self, at: usize, gone: u64) -> bool {
 		let tab = &mut self.tabs[at];
@@ -370,10 +370,10 @@ impl Session {
 		}
 	}
 
-	/// Makes host `host`'s adopted structure whole: drops PiPs of unknown
-	/// panes or panes already in a tree, rebinds PiPs whose owner is no leaf
+	/// Makes host `host`'s adopted structure whole: drops `PiPs` of unknown
+	/// panes or panes already in a tree, rebinds `PiPs` whose owner is no leaf
 	/// to their tab's first leaf, and re-homes panes in no tab (an older
-	/// window republished without PiPs) as PiPs of tab `prefer` (else the
+	/// window republished without `PiPs`) as `PiPs` of tab `prefer` (else the
 	/// host's first tab), bottom right, with a toast. Nothing is lost.
 	pub(super) fn rescue_orphans(&mut self, host: hosts::HostId, prefer: Option<u64>) {
 		let known: std::collections::HashSet<u64> = self.panes.iter().map(|p| p.id).collect();
@@ -443,7 +443,7 @@ impl Session {
 		});
 	}
 
-	/// Checks the PiP invariants: every owner a leaf, no PiP in a tree, each
+	/// Checks the `PiP` invariants: every owner a leaf, no `PiP` in a tree, each
 	/// pane in one tab at most, focus on one of the tab's blocks.
 	#[cfg(debug_assertions)]
 	pub(super) fn check_pips(&self) {

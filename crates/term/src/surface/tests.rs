@@ -528,11 +528,7 @@ fn restored_screens_reload_blobs_from_the_blob_cache() {
 	use base64::Engine as _;
 	let dir = std::env::temp_dir().join(format!("tern-blob-cache-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&dir);
-	let config = Config {
-		surfaces: true,
-		blob_cache: Some(dir.clone()),
-		..Config::default()
-	};
+	let config = Config { surfaces: true, blob_cache: Some(dir.clone()), ..Config::default() };
 	let png = b"\x89PNG\r\n\x1a\n not really";
 	let svg = br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>"#;
 	let (png_id, svg_id) = (super::sha256_hex(png), super::sha256_hex(svg));
@@ -547,12 +543,15 @@ fn restored_screens_reload_blobs_from_the_blob_cache() {
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	s.feed(&upload(&png_id, "image/png", png));
 	s.feed(&upload(&svg_id, "image/svg+xml", svg));
-	s.feed(&msg("f", &json!({"sf": "s1", "s": 1, "ops": [
-		["add", "main", "s1", null, {"id": "main", "k": "col"}],
-		image("png", &png_id),
-		image("svg", &svg_id),
-		image("corrupt", &corrupt_id),
-	]})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col"}],
+			image("png", &png_id),
+			image("svg", &svg_id),
+			image("corrupt", &corrupt_id),
+		]}),
+	));
 	// The writes run in the background.
 	for _ in 0..200 {
 		if dir.join(&png_id).exists() && dir.join(&svg_id).exists() {

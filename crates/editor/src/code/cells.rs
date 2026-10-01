@@ -2,13 +2,13 @@
 //! covers a whole number of cells, so x ↔ byte conversions are arithmetic,
 //! never shaping.
 //!
-//! - A cluster covers its `unicode-width` (CJK and emoji: 2, combining
-//!   marks join their base, zero-width format characters: 0), capped at 2.
-//! - A tab advances to the next multiple of the tab width, measured from
-//!   the line's start (its logical column), so a tab keeps its width on a
-//!   wrapped continuation row.
-//! - Control characters (C0 and DEL) cover one cell and draw as their
-//!   Unicode control pictures (`␀`…`␡`); C1 controls draw as `�`.
+//! - A cluster covers its `unicode-width` (CJK and emoji: 2, combining marks
+//!   join their base, zero-width format characters: 0), capped at 2.
+//! - A tab advances to the next multiple of the tab width, measured from the
+//!   line's start (its logical column), so a tab keeps its width on a wrapped
+//!   continuation row.
+//! - Control characters (C0 and DEL) cover one cell and draw as their Unicode
+//!   control pictures (`␀`…`␡`); C1 controls draw as `�`.
 //!
 //! Lines longer than [`limits::COLUMN_INDEX_BYTES`] keep a [`ColumnIndex`]:
 //! (byte, column) checkpoints every [`limits::COLUMN_STEP`] columns, so
@@ -127,7 +127,11 @@ pub fn byte_from(line: &str, from: (usize, u32), x: f64, tab: u32) -> (usize, u3
 		let next = col + w;
 		if x < f64::from(next) {
 			let mid = f64::from(col) + f64::from(w) / 2.0;
-			return if x < mid || w == 0 { (at, col) } else { (at + cluster.len(), next) };
+			return if x < mid || w == 0 {
+				(at, col)
+			} else {
+				(at + cluster.len(), next)
+			};
 		}
 		col = next;
 	}
@@ -269,7 +273,10 @@ mod tests {
 		let index = ColumnIndex::build(&line, tab);
 		assert_eq!(index.cols(), line_cols(&line, tab));
 		for byte in [0, 1, 7, 4_095, 20_000, 55_551, line.len()] {
-			let byte = (0..=byte).rev().find(|&b| line.is_char_boundary(b)).unwrap_or(0);
+			let byte = (0..=byte)
+				.rev()
+				.find(|&b| line.is_char_boundary(b))
+				.unwrap_or(0);
 			let from = index.before_byte(byte);
 			assert!(from.0 <= byte);
 			assert_eq!(col_from(&line, from, byte, tab), col_from(&line, (0, 0), byte, tab));

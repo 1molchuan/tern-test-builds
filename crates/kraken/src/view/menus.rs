@@ -467,14 +467,10 @@ pub fn file(app: &mut Kraken, path: &str, scope: FileScope, x: f32, y: f32) {
 		}
 	}));
 	if scope != FileScope::Committed && super::editor::can_edit(app, &p) {
-		items.push(
-			MenuItem::new("Edit file")
-				.lead(Icon::Pen)
-				.on_click({
-					let p = p.clone();
-					move |app: &mut Kraken| super::editor::start(app, &p)
-				}),
-		);
+		items.push(MenuItem::new("Edit file").lead(Icon::Pen).on_click({
+			let p = p.clone();
+			move |app: &mut Kraken| super::editor::start(app, &p)
+		}));
 	}
 	let editor = app.session.settings.external_editor.trim().to_owned();
 	if !editor.is_empty() {

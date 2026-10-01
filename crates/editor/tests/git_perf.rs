@@ -5,7 +5,8 @@
 //! around it re-diffed in a window and spliced in, word marks for the
 //! changed modified hunks), from the debounced start to the hunks landing.
 //! A benchmark, not a check:
-//! `cargo test --release -p stencil-editor --test git_perf -- --ignored --nocapture`.
+//! `cargo test --release -p stencil-editor --test git_perf -- --ignored
+//! --nocapture`.
 
 use std::sync::Arc;
 
@@ -90,7 +91,8 @@ fn diff_latency_on_ten_thousand_lines() {
 
 	// Warm: a keystroke in the middle, re-diffed incrementally.
 	let waker: Waker = Arc::new(|| {});
-	let meta = FileMeta::new("bench.rs", Kind::Code, rope.len() as u64, encoding::Meta::default(), false);
+	let meta =
+		FileMeta::new("bench.rs", Kind::Code, rope.len() as u64, encoding::Meta::default(), false);
 	let mut doc = Document::new(rope, meta, &waker);
 	let mut changes = Changes::default();
 	changes.set_bases(Some(bases));
@@ -124,5 +126,7 @@ fn diff_latency_on_ten_thousand_lines() {
 	let (c50, c95) = percentiles(&mut cold);
 	let (w50, w95) = percentiles(&mut warm);
 	println!("git diff, {LINES} lines, {} hunks: cold p50 {c50:.3} ms p95 {c95:.3} ms", hunks.len());
-	println!("git diff, {LINES} lines: keystroke re-diff (end to end) p50 {w50:.3} ms p95 {w95:.3} ms");
+	println!(
+		"git diff, {LINES} lines: keystroke re-diff (end to end) p50 {w50:.3} ms p95 {w95:.3} ms"
+	);
 }

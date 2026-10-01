@@ -263,7 +263,7 @@ pub fn sync(app: &mut Tern) {
 
 /// Where the host popover opens: the host button, else the peer stack
 /// (this machine's host button is hidden).
-fn anchor(app: &Tern) -> NodeId {
+const fn anchor(app: &Tern) -> NodeId {
 	let h = &app.hosts;
 	if matches!(h.shown, Some(Shown(Some(_)))) {
 		h.bar

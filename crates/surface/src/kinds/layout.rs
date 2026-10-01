@@ -122,7 +122,7 @@ fn flex<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 	swap_class(ui, el, "gap-", p.str("gap").unwrap_or("none"));
 	match p.str("align") {
 		Some(a @ ("start" | "center" | "end" | "baseline" | "stretch")) => {
-			swap_class(ui, el, "al-", a)
+			swap_class(ui, el, "al-", a);
 		},
 		_ => swap_class(ui, el, "al-", ""),
 	}

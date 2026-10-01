@@ -612,13 +612,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let (Some(body), Some(more)) = (s.body, s.more) else {
 		return;
 	};
-	let lines = match (s.collapsed, s.preview) {
-		(true, Preview::Lines(n) | Preview::Tail(n)) => n,
-		_ => {
-			cx.ui.remove_class(el_, "clamped");
-			return;
-		},
-	};
+	let lines = if let (true, Preview::Lines(n) | Preview::Tail(n)) = (s.collapsed, s.preview) { n } else {
+ 			cx.ui.remove_class(el_, "clamped");
+ 			return;
+ 		};
 	let tail = matches!(s.preview, Preview::Tail(_));
 	#[expect(clippy::cast_precision_loss, reason = "a small line count")]
 	let clamp = lines as f32 * line;

@@ -95,9 +95,8 @@ const MARKDOWN: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"];
 /// Raster formats stencil-image decodes.
 const IMAGE: &[&str] = &["png", "apng", "jpg", "jpeg", "jpe", "jfif", "gif", "webp"];
 /// Formats the platform web view reads or plays.
-const EXTERNAL: &[&str] = &[
-	"pdf", "mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus",
-];
+const EXTERNAL: &[&str] =
+	&["pdf", "mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus"];
 /// Known binary formats no view here reads.
 const UNSUPPORTED: &[&str] = &[
 	"heic", "heif", "avif", "tif", "tiff", "bmp", "ico", "icns", "psd", "raw", "cr2", "nef", "dng",

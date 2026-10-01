@@ -178,12 +178,12 @@ impl Policy {
 	}
 
 	/// Whether Tailscale identities are accepted at all.
-	pub(super) fn tailscale(&self) -> bool {
+	pub(super) const fn tailscale(&self) -> bool {
 		self.tailscale
 	}
 
 	/// Whether logins need PAM.
-	pub(super) fn pam(&self) -> Pam {
+	pub(super) const fn pam(&self) -> Pam {
 		self.pam
 	}
 

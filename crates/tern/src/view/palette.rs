@@ -922,7 +922,7 @@ fn set_targets(app: &Tern, targets: Vec<(FileRef, Option<u32>, Option<u32>)>) {
 /// Whether `ev` holds the Ctrl key alone of Ctrl, ⌘/Win and Alt: the list
 /// fields' ⌃N/⌃P, read physically ([`stencil_termview::Keyboard::physical`])
 /// since PC hosts report Ctrl as `meta`.
-pub(super) fn ctrl_key(ev: &Event) -> bool {
+pub(super) const fn ctrl_key(ev: &Event) -> bool {
 	let mods = stencil_termview::Keyboard::HOST.physical(ev.mods);
 	mods.ctrl && !mods.meta && !mods.alt
 }

@@ -204,7 +204,7 @@ pub fn has_focus(app: &Tern) -> bool {
 }
 
 /// Whether the pane shows.
-pub fn is_open(app: &Tern) -> bool {
+pub const fn is_open(app: &Tern) -> bool {
 	app.session.settings.file_tree.open
 }
 
@@ -354,25 +354,22 @@ pub fn focus_rows(app: &mut Tern) {
 			.or_else(|| here(app).and_then(|n| flat.find(tree, n)))
 			.or((!flat.is_empty()).then_some(0))
 	};
-	match cursor {
-		Some(i) => {
-			if let Some(root) = app.session.files.root_mut() {
-				let (_, _, sel) = root.shown_mut();
-				if sel.cursor() != Some(i) {
-					sel.select_only(i);
-				}
-			}
-			sync(app);
-			scroll_to(app, i, false);
-			if let Some(node) = app.tree.pool.as_ref().and_then(|p| p.node(i)) {
-				app.ui.focus(node);
-			}
-		},
-		None => {
-			let body = app.tree.body;
-			app.ui.focus(body);
-		},
-	}
+	if let Some(i) = cursor {
+ 			if let Some(root) = app.session.files.root_mut() {
+ 				let (_, _, sel) = root.shown_mut();
+ 				if sel.cursor() != Some(i) {
+ 					sel.select_only(i);
+ 				}
+ 			}
+ 			sync(app);
+ 			scroll_to(app, i, false);
+ 			if let Some(node) = app.tree.pool.as_ref().and_then(|p| p.node(i)) {
+ 				app.ui.focus(node);
+ 			}
+ 		} else {
+ 			let body = app.tree.body;
+ 			app.ui.focus(body);
+ 		}
 	sync(app);
 }
 
@@ -1038,7 +1035,7 @@ pub fn open_dir(app: &mut Tern, dir: &FileRef) {
 		Some(rel) if !rel.is_empty() => filetree::reveal(&mut app.session, rel, true),
 		Some(_) => {},
 		None => {
-			filetree::pin(&mut app.session, Some(RootKey { host: dir.host, path: dir.path.clone() }))
+			filetree::pin(&mut app.session, Some(RootKey { host: dir.host, path: dir.path.clone() }));
 		},
 	}
 	app.render();

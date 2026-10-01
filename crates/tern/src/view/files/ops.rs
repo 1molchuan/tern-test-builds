@@ -622,7 +622,7 @@ fn join_paths(paths: &[PathBuf]) -> String {
 }
 
 /// ⌘V: asks for the pasteboard; [`paste_clipboard`] pastes it.
-pub fn paste(app: &mut Tern) {
+pub const fn paste(app: &mut Tern) {
 	app.tree.ops.paste_pending = true;
 }
 

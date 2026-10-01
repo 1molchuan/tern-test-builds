@@ -151,7 +151,7 @@ pub struct WebHole {
 
 /// One element's web view: what the document wants it to show and what it
 /// reported last.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebSlot {
 	/// The element whose box the page fills.
 	pub node:     NodeId,
@@ -229,27 +229,24 @@ impl Document {
 	/// Element `node`'s web view slot, made (without an address) when it has
 	/// none.
 	fn web_slot_or_new(&mut self, node: NodeId) -> &mut WebSlot {
-		let at = match self.web.iter().position(|s| s.node == node) {
-			Some(at) => at,
-			None => {
-				self.web.push(WebSlot {
-					node,
-					url: String::new(),
-					title: String::new(),
-					hidden: false,
-					frozen: false,
-					stand_in: false,
-					still: None,
-					focused: false,
-					profile: None,
-					load: false,
-					navs: Vec::new(),
-					focus: None,
-					snapshot: false,
-				});
-				self.web.len() - 1
-			},
-		};
+		let at = if let Some(at) = self.web.iter().position(|s| s.node == node) { at } else {
+  				self.web.push(WebSlot {
+  					node,
+  					url: String::new(),
+  					title: String::new(),
+  					hidden: false,
+  					frozen: false,
+  					stand_in: false,
+  					still: None,
+  					focused: false,
+  					profile: None,
+  					load: false,
+  					navs: Vec::new(),
+  					focus: None,
+  					snapshot: false,
+  				});
+  				self.web.len() - 1
+  			};
 		&mut self.web[at]
 	}
 

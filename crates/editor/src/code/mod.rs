@@ -40,7 +40,7 @@
 //! that of the window's viewport, so a long one in a scrolling page places
 //! what can show.
 //!
-//! **Motion and PiP.** While an ancestor has `.pip-moving` the view defers
+//! **Motion and `PiP`.** While an ancestor has `.pip-moving` the view defers
 //! wrap re-measurement and pauses highlighting (results queue); under
 //! `.pip-glance` it hides the gutter. A wrap width change applies only once
 //! the box size has held for [`SETTLE_MS`], so size morphs never reflow per
@@ -56,8 +56,6 @@ pub(crate) mod paint;
 pub mod select;
 mod wrap;
 
-pub(crate) use self::input::command;
-
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use smallvec::SmallVec;
@@ -68,15 +66,16 @@ use stencil_textbuf::{
 };
 use stencil_ui::{EditContext, NodeId, TimerId, Ui, gfx, ui};
 
-pub use self::{
-	display::{DisplayMap, Slot},
-	paint::{COPIED_MS, FLASH_MS, Metrics},
-};
+pub(crate) use self::input::command;
 use self::{
 	bar::BarFrame,
 	cells::{Clusters, advance},
 	paint::{Caret, Frame, Row, token_ink},
 	wrap::RowStart,
+};
+pub use self::{
+	display::{DisplayMap, Slot},
+	paint::{COPIED_MS, FLASH_MS, Metrics},
 };
 use crate::{
 	document::{Change, Document, Since, Splice},
@@ -165,7 +164,8 @@ pub enum Exit {
 	Escape,
 }
 
-/// Where a code view's highlighting comes from ([`CodeView::highlight_source`]).
+/// Where a code view's highlighting comes from
+/// ([`CodeView::highlight_source`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HighlightSource {
 	/// The document's highlighter.
@@ -291,151 +291,161 @@ impl Lines for RangeLines {
 
 	fn line(&self, i: usize, out: &mut String) {
 		out.clear();
-		out.extend(self.text.chunks_in(self.text.line_range(self.lines.start + i)));
+		out.extend(
+			self
+				.text
+				.chunks_in(self.text.line_range(self.lines.start + i)),
+		);
 	}
 }
 
 /// One mounted code view (see the module docs).
 pub struct CodeView {
 	/// The host's block id.
-	id:          u64,
+	id:              u64,
 	/// Which code view of the block (0: its own).
-	slot:        u32,
+	slot:            u32,
 	/// Where it lives.
-	layout:      Layout,
+	layout:          Layout,
 	/// The root (the `EditContext` node).
-	root:        NodeId,
+	root:            NodeId,
 	/// The painted text element.
-	text_el:     NodeId,
+	text_el:         NodeId,
 	/// The cell probe.
-	probe:       NodeId,
+	probe:           NodeId,
 	/// The scrollbar track.
-	bar_el:      NodeId,
+	bar_el:          NodeId,
 	/// What the painter draws.
-	frame:       Rc<RefCell<Frame>>,
+	frame:           Rc<RefCell<Frame>>,
 	/// What the scrollbar painter draws.
-	bar:         Rc<RefCell<BarFrame>>,
+	bar:             Rc<RefCell<BarFrame>>,
 	/// Rows out of the frame, kept for reuse.
-	pool:        Vec<Row>,
+	pool:            Vec<Row>,
 	/// Rows being reassembled (reused between layouts).
-	spare:       Vec<Row>,
+	spare:           Vec<Row>,
 	/// Old-row index per new row during a layout.
-	sources:     Vec<u32>,
+	sources:         Vec<u32>,
 	/// Which old rows a layout reused.
-	used:        Vec<bool>,
+	used:            Vec<bool>,
 	/// Row starts of the line being filled.
-	starts:      Vec<RowStart>,
+	starts:          Vec<RowStart>,
 	/// The inline height last set (px).
-	height:      f32,
+	height:          f32,
 	/// The document version shown.
-	seen:        Option<u64>,
+	seen:            Option<u64>,
 	/// The selections.
-	sels:        Selections,
+	sels:            Selections,
 	/// The display map.
-	map:         DisplayMap,
+	map:             DisplayMap,
 	/// The scroll anchor.
-	anchor:      Anchor,
+	anchor:          Anchor,
 	/// Horizontal scroll (px).
-	scroll_x:    f64,
+	scroll_x:        f64,
 	/// The cell at the current font.
-	metrics:     Option<Metrics>,
+	metrics:         Option<Metrics>,
 	/// Font size (px).
-	font:        u16,
+	font:            u16,
 	/// Row height as a multiple of the font size.
-	line_height: f32,
+	line_height:     f32,
 	/// The box size lines are laid out for.
-	size:        [f32; 2],
+	size:            [f32; 2],
 	/// A new box size and when it was first seen (wrap waits for it to
 	/// hold).
-	pending:     Option<([f32; 2], f64)>,
+	pending:         Option<([f32; 2], f64)>,
 	/// Soft wrap is on.
-	wrap:        bool,
+	wrap:            bool,
 	/// Line numbers are on.
-	numbers:     bool,
-	/// The block is a PiP glance (no gutter).
-	glance:      bool,
-	/// A PiP morph is running (deferred work).
-	moving:      bool,
+	numbers:         bool,
+	/// The block is a `PiP` glance (no gutter).
+	glance:          bool,
+	/// A `PiP` morph is running (deferred work).
+	moving:          bool,
 	/// Focused in a focused window.
-	focused:     bool,
+	focused:         bool,
 	/// The window has key focus.
-	window:      bool,
+	window:          bool,
 	/// When the blink phase started (ms).
-	epoch:       f64,
+	epoch:           f64,
 	/// A mouse selection in progress.
-	drag:        Option<Drag>,
+	drag:            Option<Drag>,
 	/// The selections the last ⌘D / ⌥⌘D left, and whether its run started
 	/// by expanding a caret to a word (whole-word matching).
-	word_find:   Option<(Selections, bool)>,
+	word_find:       Option<(Selections, bool)>,
 	/// The find bar.
 	pub(crate) find: FindBar,
 	/// Rubber-band overscroll (px).
-	over:        f32,
+	over:            f32,
 	/// The spring-back timer.
-	settle:      Option<TimerId>,
+	settle:          Option<TimerId>,
 	/// Wheel travel not yet scrolled (px, for notches).
-	wheel:       f64,
+	wheel:           f64,
 	/// When the scrollbar fades.
-	bar_until:   f64,
+	bar_until:       f64,
 	/// The thumb grab offset while dragging it.
-	grab:        Option<f32>,
+	grab:            Option<f32>,
 	/// IME composition at the primary caret: text and selected range.
-	preedit:     Option<(String, Option<(usize, usize)>)>,
+	preedit:         Option<(String, Option<(usize, usize)>)>,
 	/// Background measurement.
-	measuring:   Option<Handle<(usize, SmallVec<[u32; 64]>)>>,
+	measuring:       Option<Handle<(usize, SmallVec<[u32; 64]>)>>,
 	/// The version measured for.
-	measured_at: u64,
+	measured_at:     u64,
 	/// Background long-line rows.
-	long_rows:   Vec<Handle<(usize, Vec<RowStart>)>>,
+	long_rows:       Vec<Handle<(usize, Vec<RowStart>)>>,
 	/// When the accessibility window is due (0: not due).
-	a11y_due:    f64,
+	a11y_due:        f64,
 	/// An inline view's own highlighter.
-	tracker:     Option<Tracker>,
+	tracker:         Option<Tracker>,
 	/// An inline view's grammar.
-	grammar:     Option<Grammar>,
+	grammar:         Option<Grammar>,
 	/// The rows need rebuilding from the document.
-	stale:       bool,
+	stale:           bool,
 	/// Waker for background work.
-	waker:       Option<Waker>,
+	waker:           Option<Waker>,
 	/// The IME caret rectangle last reported.
-	caret_rect:  Option<gfx::Rect>,
+	caret_rect:      Option<gfx::Rect>,
 	/// Pinch scale gathered toward the next font size step.
-	pinch:       f64,
+	pinch:           f64,
 	/// The row a pinch was anchored at (line, row within it, y in the
 	/// view) until the new size is measured.
-	zoom_anchor: Option<(usize, u32, f32)>,
+	zoom_anchor:     Option<(usize, u32, f32)>,
 	/// A caret reveal asked before the cell was measured (a goto with the
 	/// open): the primary caret is revealed at the first layout (true:
 	/// centred).
-	reveal_due:  Option<bool>,
+	reveal_due:      Option<bool>,
 	/// The git changes against the host's bases.
-	git:         git::Changes,
+	git:             git::Changes,
 	/// Show the git changes inline (tints, word marks, deleted lines as
 	/// phantom rows); off: the gutter lane alone.
-	git_inline:  bool,
+	git_inline:      bool,
 	/// Base lines show for every hunk by default, not only deletions'
 	/// ([`CodeView::set_old_lines_open`]).
-	old_open:    bool,
+	old_open:        bool,
 	/// Hunks whose base lines show against the default (a deletion's show,
 	/// a modification's don't), by their first base line.
-	flipped:     Vec<usize>,
+	flipped:         Vec<usize>,
 	/// The line number of the first line shown (`None`: document line `n`
 	/// shows `n + 1`).
-	first_number: Option<usize>,
+	first_number:    Option<usize>,
 	/// Visual rows the frame holds (an inline view's fill around the
 	/// window's viewport).
-	filled:      Range<u64>,
+	filled:          Range<u64>,
 	/// The open hunk peek: its hunk and element.
-	peek:        Option<(git::Hunk, NodeId)>,
+	peek:            Option<(git::Hunk, NodeId)>,
 	/// The hover bar of the hunk under the pointer: the hunk's (first text
 	/// line, first base line) and the element.
-	hover:       Option<((usize, usize), NodeId)>,
+	hover:           Option<((usize, usize), NodeId)>,
 }
 
 impl CodeView {
 	/// Mounts code view `slot` of block `id` into `parent`, which it fills
 	/// ([`Layout::Block`]) or flows in ([`Layout::Inline`]).
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, slot: u32, layout: Layout) -> Self {
+	pub fn mount<A: EditorHost>(
+		ui: &mut Ui<A>,
+		parent: NodeId,
+		id: u64,
+		slot: u32,
+		layout: Layout,
+	) -> Self {
 		let probe = "0".repeat(PROBE);
 		let r = ui!(ui, parent =>
 			<div class="ed-code" class:inline={layout == Layout::Inline} role="textbox" aria-multiline="true" spellcheck="false"
@@ -521,7 +531,12 @@ impl CodeView {
 	/// Sets the stored versions git markers compare against (the index and
 	/// `HEAD`, from the host's repository; [`git::pick_first`] picks one);
 	/// `None` removes the markers.
-	pub fn set_git_bases<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, bases: Option<git::Bases>) {
+	pub fn set_git_bases<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		bases: Option<git::Bases>,
+	) {
 		self.git.set_bases(bases);
 		if !self.git.active() {
 			self.close_peek(ui);
@@ -533,7 +548,13 @@ impl CodeView {
 
 	/// Shows `hunks` of the text against `base`: a diff the host already
 	/// has (a review's hunk), taken as it is ([`git::Changes::set_diff`]).
-	pub fn set_git_diff<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, base: Rope, hunks: Vec<git::Hunk>) {
+	pub fn set_git_diff<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		base: Rope,
+		hunks: Vec<git::Hunk>,
+	) {
 		self.git.set_diff(doc, base, hunks);
 		self.close_peek(ui);
 		self.close_hover(ui);
@@ -593,7 +614,8 @@ impl CodeView {
 	fn sync_phantoms(&mut self, refill: bool) {
 		let before = self.map.phantoms_above(self.anchor.line);
 		let rows: Vec<(usize, u32)> = if self.inline_shown() {
-			self.git
+			self
+				.git
 				.hunks()
 				.iter()
 				.filter(|h| self.expanded(h))
@@ -606,7 +628,11 @@ impl CodeView {
 		if changed {
 			let after = self.map.phantoms_above(self.anchor.line);
 			let a = &mut self.anchor;
-			a.sub = if a.sub >= before { a.sub - before + after } else { a.sub.min(after) };
+			a.sub = if a.sub >= before {
+				a.sub - before + after
+			} else {
+				a.sub.min(after)
+			};
 		}
 		if changed || refill {
 			for row in &mut self.frame.borrow_mut().rows {
@@ -626,7 +652,13 @@ impl CodeView {
 
 	/// Shows or hides hunk `i`'s base lines inline.
 	pub fn toggle_old_lines<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, i: usize) {
-		let Some(key) = self.git.hunks().get(i).filter(|h| !h.old.is_empty()).map(|h| h.old.start) else {
+		let Some(key) = self
+			.git
+			.hunks()
+			.get(i)
+			.filter(|h| !h.old.is_empty())
+			.map(|h| h.old.start)
+		else {
 			return;
 		};
 		match self.flipped.iter().position(|&k| k == key) {
@@ -665,7 +697,11 @@ impl CodeView {
 	/// The index of the hunk with key `key` ((first text line, first base
 	/// line), as the hover bar names it).
 	pub(crate) fn hunk_by_key(&self, key: (usize, usize)) -> Option<usize> {
-		self.git.hunks().iter().position(|h| (h.new.start, h.old.start) == key)
+		self
+			.git
+			.hunks()
+			.iter()
+			.position(|h| (h.new.start, h.old.start) == key)
 	}
 
 	/// The hunk shown on visual row `row` (a phantom row's hunk, or the
@@ -680,7 +716,9 @@ impl CodeView {
 	/// Shows the hover bar of hunk `i` (`None`: hides it): Revert, Stage
 	/// when the host stages, and the deleted lines' toggle inline.
 	pub fn hover_hunk<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, i: Option<usize>) {
-		let key = i.and_then(|i| self.git.hunks().get(i)).map(|h| (h.new.start, h.old.start));
+		let key = i
+			.and_then(|i| self.git.hunks().get(i))
+			.map(|h| (h.new.start, h.old.start));
 		if key == self.hover.as_ref().map(|h| h.0) {
 			return;
 		}
@@ -696,7 +734,11 @@ impl CodeView {
 		);
 		if self.inline_shown() && !h.old.is_empty() {
 			let shown = self.expanded(&h);
-			let title = if shown { "Hide the lines before this change" } else { "Show the lines before this change" };
+			let title = if shown {
+				"Hide the lines before this change"
+			} else {
+				"Show the lines before this change"
+			};
 			let b = ui!(ui, r.root =>
 				<button class="ed-hb quiet"
 					on:click={move |app: &mut A, _| input::toggle_key(app, id, slot, key)}>{if shown { "Hide old" } else { "Show old" }}</button>
@@ -753,7 +795,11 @@ impl CodeView {
 		let h = &self.git.hunks()[i];
 		let last = doc.text.len_lines() - 1;
 		let line = h.new.start.min(last);
-		let top = if self.expanded(h) && self.inline_shown() { self.map.top_of(line) } else { self.map.row_of(line) };
+		let top = if self.expanded(h) && self.inline_shown() {
+			self.map.top_of(line)
+		} else {
+			self.map.row_of(line)
+		};
 		let end_line = h.new.end.max(h.new.start + 1).min(last + 1) - 1;
 		let end = self.map.row_of(end_line) + u64::from(self.map.line_rows(end_line));
 		let row_h = f64::from(m.h);
@@ -777,7 +823,8 @@ impl CodeView {
 	/// lines under it, with "Revert change".
 	pub fn open_peek<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, line: usize) {
 		self.close_peek(ui);
-		let (Some(base), Some(hunk)) = (self.git.base(), git::at(self.git.hunks(), line).cloned()) else {
+		let (Some(base), Some(hunk)) = (self.git.base(), git::at(self.git.hunks(), line).cloned())
+		else {
 			return;
 		};
 		let (id, slot) = (self.id, self.slot);
@@ -832,22 +879,37 @@ impl CodeView {
 		let (node, deleted, new) = (*node, hunk.kind == git::Kind::Deleted, hunk.new.clone());
 		let line = new.end.max(new.start + 1).min(doc.text.len_lines()) - 1;
 		let below = if deleted { new.start } else { line };
-		let at = doc.text.line_range(below.min(doc.text.len_lines() - 1)).start;
+		let at = doc
+			.text
+			.line_range(below.min(doc.text.len_lines() - 1))
+			.start;
 		let root = ui.rect(self.root);
-		let y = self.row_viewport(ui, doc, at).map_or(-10_000.0, |(top, bottom)| {
-			let edge = if deleted { top } else { bottom };
-			edge - root.y
-		});
+		let y = self
+			.row_viewport(ui, doc, at)
+			.map_or(-10_000.0, |(top, bottom)| {
+				let edge = if deleted { top } else { bottom };
+				edge - root.y
+			});
 		ui.set_style_prop(node, "top", &format!("{y}px"));
 	}
 
 	/// Reverts the peeked hunk to the base's lines (one undoable edit);
 	/// returns the transaction for the host.
-	pub fn revert_hunk<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &mut Document) -> Option<Transaction> {
+	pub fn revert_hunk<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+	) -> Option<Transaction> {
 		let (hunk, _) = self.peek.clone()?;
 		let changes = self.git.revert(&doc.text, &hunk)?;
 		let after = self.sels.mapped(&changes);
-		let tx = Transaction { changes, before: self.sels.clone(), after, kind: EditKind::Replace, at_ms: ui.now };
+		let tx = Transaction {
+			changes,
+			before: self.sels.clone(),
+			after,
+			kind: EditKind::Replace,
+			at_ms: ui.now,
+		};
 		self.close_peek(ui);
 		self.apply(ui, doc, &tx);
 		Some(tx)
@@ -963,7 +1025,9 @@ impl CodeView {
 
 	/// What the painter adds to `line + 1` for a line's number.
 	fn number_offset(&self) -> isize {
-		self.first_number.map_or(0, |n| n as isize - 1 - self.map.lines().start as isize)
+		self
+			.first_number
+			.map_or(0, |n| n as isize - 1 - self.map.lines().start as isize)
 	}
 
 	/// Wraps `key: value` lines with their continuation rows under the
@@ -1028,8 +1092,13 @@ impl CodeView {
 		}
 		self.map.reset(lines.clone());
 		self.sync_phantoms(true);
-		let (start, end) = (doc.text.line_to_byte(lines.start), doc.text.line_range(lines.end - 1).end);
-		self.sels.transform(|s| Selection { anchor: s.anchor.clamp(start, end), head: s.head.clamp(start, end), goal: s.goal });
+		let (start, end) =
+			(doc.text.line_to_byte(lines.start), doc.text.line_range(lines.end - 1).end);
+		self.sels.transform(|s| Selection {
+			anchor: s.anchor.clamp(start, end),
+			head:   s.head.clamp(start, end),
+			goal:   s.goal,
+		});
 		self.restart_tracker(doc);
 		self.stale = true;
 		self.layout(ui, doc);
@@ -1065,7 +1134,9 @@ impl CodeView {
 		match self.layout {
 			Layout::Block => (HighlightSource::Document, 0),
 			Layout::Inline if self.grammar.is_some() => (HighlightSource::Own, self.map.lines().start),
-			Layout::Inline if self.map.lines() == (0..doc.text.len_lines()) => (HighlightSource::Document, 0),
+			Layout::Inline if self.map.lines() == (0..doc.text.len_lines()) => {
+				(HighlightSource::Document, 0)
+			},
 			Layout::Inline => (HighlightSource::None, 0),
 		}
 	}
@@ -1074,7 +1145,10 @@ impl CodeView {
 	fn spans<'a>(&'a self, doc: &'a Document, line: usize) -> Option<(&'a [Run], Exact)> {
 		match self.highlight_source(doc) {
 			(HighlightSource::Document, _) => doc.highlighter().and_then(|t| t.spans(line)),
-			(HighlightSource::Own, base) => self.tracker.as_ref().and_then(|t| t.spans(line.checked_sub(base)?)),
+			(HighlightSource::Own, base) => self
+				.tracker
+				.as_ref()
+				.and_then(|t| t.spans(line.checked_sub(base)?)),
 			(HighlightSource::None, _) => None,
 		}
 	}
@@ -1102,7 +1176,11 @@ impl CodeView {
 	pub fn total(&self) -> f64 {
 		let rows = (self.map.rows() as f64) * self.row_h();
 		let view = f64::from(self.size[1]);
-		if rows > view { rows + (view * 0.5).floor() } else { rows }
+		if rows > view {
+			rows + (view * 0.5).floor()
+		} else {
+			rows
+		}
 	}
 
 	/// The largest scroll offset.
@@ -1201,7 +1279,8 @@ impl CodeView {
 		let Some(tracker) = self.tracker.as_mut() else {
 			return;
 		};
-		let snapshot: Arc<dyn Lines> = Arc::new(RangeLines { text: doc.text.snapshot(), lines: lines.clone() });
+		let snapshot: Arc<dyn Lines> =
+			Arc::new(RangeLines { text: doc.text.snapshot(), lines: lines.clone() });
 		for s in splices {
 			if s.at < lines.start || s.at >= lines.end {
 				continue;
@@ -1220,7 +1299,11 @@ impl CodeView {
 
 	/// Starts over on `doc`: the map, rows and clamped carets.
 	fn reset(&mut self, doc: &Document) {
-		let lines = if self.layout == Layout::Block { 0..doc.text.len_lines() } else { self.map.lines() };
+		let lines = if self.layout == Layout::Block {
+			0..doc.text.len_lines()
+		} else {
+			self.map.lines()
+		};
 		self.map.reset(lines);
 		self.sels.clamp(doc.text.len());
 		self.anchor.line = self.anchor.line.min(doc.text.len_lines() - 1);
@@ -1262,7 +1345,13 @@ impl CodeView {
 	/// blinks the caret, fades the scrollbar and refreshes the accessibility
 	/// text. `window`: the window has key focus. True while frames are
 	/// needed.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, now: f64, window: bool) -> bool {
+	pub fn tick<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+		now: f64,
+		window: bool,
+	) -> bool {
 		if self.waker.is_none() {
 			self.waker = Some(Arc::clone(doc.waker()));
 			self.restart_tracker(doc);
@@ -1352,7 +1441,10 @@ impl CodeView {
 		if self.moving {
 			return false;
 		}
-		let Some((changed, base)) = self.tracker_mut(doc).and_then(|(t, base)| Some((t.sync()?, base))) else {
+		let Some((changed, base)) = self
+			.tracker_mut(doc)
+			.and_then(|(t, base)| Some((t.sync()?, base)))
+		else {
 			return false;
 		};
 		let changed = changed.start + base..changed.end + base;
@@ -1402,7 +1494,10 @@ impl CodeView {
 		}
 		let lines = self.map.lines();
 		let from = self.anchor.line.max(lines.start);
-		let next = self.map.next_unmeasured(from, lines.end).or_else(|| self.map.next_unmeasured(lines.start, from));
+		let next = self
+			.map
+			.next_unmeasured(from, lines.end)
+			.or_else(|| self.map.next_unmeasured(lines.start, from));
 		let Some(next) = next else {
 			self.measuring = None;
 			return;
@@ -1411,7 +1506,14 @@ impl CodeView {
 			return;
 		};
 		let end = if next >= from { lines.end } else { from };
-		let task = Measure { text: doc.text.snapshot(), lines: next..end, next, width: self.map.width(), tab: self.map.tab(), hang: self.map.hang() };
+		let task = Measure {
+			text: doc.text.snapshot(),
+			lines: next..end,
+			next,
+			width: self.map.width(),
+			tab: self.map.tab(),
+			hang: self.map.hang(),
+		};
 		self.measuring = Some(work::spawn(task, waker));
 		self.measured_at = doc.version;
 	}
@@ -1430,7 +1532,9 @@ impl CodeView {
 				for (i, n) in counts.iter().enumerate() {
 					let line = first + i;
 					// Long lines keep their worker-measured row starts.
-					if map.needs_measure(line) && doc.text.line_range(line).len() <= limits::WRAP_SYNC_BYTES {
+					if map.needs_measure(line)
+						&& doc.text.line_range(line).len() <= limits::WRAP_SYNC_BYTES
+					{
 						changed |= map.set_count(line, *n) != 0;
 					}
 				}
@@ -1585,9 +1689,20 @@ impl CodeView {
 		self.guides(doc);
 		let span = {
 			let frame = self.frame.borrow();
-			let first = frame.rows.iter().find(|r| r.line != usize::MAX).map(|r| r.line);
-			let last = frame.rows.iter().rev().find(|r| r.line != usize::MAX).map(|r| r.line);
-			first.zip(last).map(|(a, b)| doc.text.line_to_byte(a)..doc.text.line_range(b).end)
+			let first = frame
+				.rows
+				.iter()
+				.find(|r| r.line != usize::MAX)
+				.map(|r| r.line);
+			let last = frame
+				.rows
+				.iter()
+				.rev()
+				.find(|r| r.line != usize::MAX)
+				.map(|r| r.line);
+			first
+				.zip(last)
+				.map(|(a, b)| doc.text.line_to_byte(a)..doc.text.line_range(b).end)
 		};
 		if let Some(span) = span {
 			self.scan_find(&doc.text, span);
@@ -1647,13 +1762,20 @@ impl CodeView {
 
 	/// Starts measuring a long wrapped line's rows on a worker.
 	fn long_line_rows(&mut self, doc: &Document, line: usize) {
-		if !self.map.needs_measure(line) || doc.text.line_range(line).len() <= limits::WRAP_SYNC_BYTES {
+		if !self.map.needs_measure(line) || doc.text.line_range(line).len() <= limits::WRAP_SYNC_BYTES
+		{
 			return;
 		}
 		let Some(waker) = self.waker.clone() else {
 			return;
 		};
-		let task = LongRows { text: doc.text.snapshot(), line, width: self.map.width(), tab: self.map.tab(), hang: self.map.hang() };
+		let task = LongRows {
+			text: doc.text.snapshot(),
+			line,
+			width: self.map.width(),
+			tab: self.map.tab(),
+			hang: self.map.hang(),
+		};
 		self.long_rows.push(work::spawn(task, waker));
 	}
 
@@ -1702,7 +1824,7 @@ impl CodeView {
 			let src = self.sources[i];
 			let slot = self.map.slot(row);
 			let mut r = if src == u32::MAX {
-				self.pool.pop().unwrap_or_else(Row::new)
+				self.pool.pop().unwrap_or_default()
 			} else {
 				std::mem::take(&mut old[src as usize])
 			};
@@ -1729,7 +1851,8 @@ impl CodeView {
 		row.byte0 = 0;
 		row.col0 = 0;
 		row.x0 = 0;
-		let old = git::above(self.git.hunks(), line).map(|i| self.git.hunks()[i].old.start + k as usize);
+		let old =
+			git::above(self.git.hunks(), line).map(|i| self.git.hunks()[i].old.start + k as usize);
 		if let (Some(base), Some(old)) = (self.git.base(), old)
 			&& old < base.len_lines()
 		{
@@ -1745,7 +1868,14 @@ impl CodeView {
 	}
 
 	/// Fills `row` with visual row `sub` of `line`.
-	fn fill_row(&mut self, doc: &Document, row: &mut Row, line: usize, sub: u32, metrics: Option<Metrics>) {
+	fn fill_row(
+		&mut self,
+		doc: &Document,
+		row: &mut Row,
+		line: usize,
+		sub: u32,
+		metrics: Option<Metrics>,
+	) {
 		row.clear();
 		row.line = line;
 		row.sub = sub;
@@ -1753,37 +1883,42 @@ impl CodeView {
 		let range = text.line_range(line);
 		let len = range.len();
 		// The row's byte range and first column.
-		let start = if self.map.wraps() && len <= limits::WRAP_SYNC_BYTES && self.map.line_rows(line) > 1 {
-			// Copy the line, find the row in it, keep the row.
-			row.text.extend(text.chunks_in(range.clone()));
-			self.starts.clear();
-			let starts = &mut self.starts;
-			wrap::rows(&row.text, self.map.width(), self.map.tab(), self.map.hang(), |r| starts.push(r));
-			let i = (sub as usize).min(self.starts.len() - 1);
-			let start = self.starts[i];
-			let end = self.starts.get(i + 1).map_or(len, |r| r.byte as usize);
-			row.text.truncate(end);
-			row.text.replace_range(..start.byte as usize, "");
-			start
-		} else if self.map.wraps() && self.map.line_rows(line) > 1 {
-			let (s, n) = self.map.row(text, line, sub);
-			row.text.extend(text.chunks_in(range.start + s.byte as usize..range.start + n));
-			s
-		} else if len > limits::COLUMN_INDEX_BYTES {
-			// A window of a long line around the horizontal scroll.
-			let w = f64::from(metrics.map_or(7.0, |m| m.w));
-			let from_col = (self.scroll_x / w).floor() - 256.0;
-			let to_col = from_col + f64::from(self.size[0]) / w + 512.0;
-			let a = self.map.hit(text, self.map.row_of(line), from_col.max(0.0)) - range.start;
-			let b = self.map.hit(text, self.map.row_of(line), to_col) - range.start;
-			let col = self.map.col(text, line, a);
-			row.text.extend(text.chunks_in(range.start + a..range.start + b));
-			row.window = true;
-			RowStart { byte: a as u32, col, indent: col }
-		} else {
-			row.text.extend(text.chunks_in(range.clone()));
-			RowStart { byte: 0, col: 0, indent: 0 }
-		};
+		let start =
+			if self.map.wraps() && len <= limits::WRAP_SYNC_BYTES && self.map.line_rows(line) > 1 {
+				// Copy the line, find the row in it, keep the row.
+				row.text.extend(text.chunks_in(range.clone()));
+				self.starts.clear();
+				let starts = &mut self.starts;
+				wrap::rows(&row.text, self.map.width(), self.map.tab(), self.map.hang(), |r| {
+					starts.push(r);
+				});
+				let i = (sub as usize).min(self.starts.len() - 1);
+				let start = self.starts[i];
+				let end = self.starts.get(i + 1).map_or(len, |r| r.byte as usize);
+				row.text.truncate(end);
+				row.text.replace_range(..start.byte as usize, "");
+				start
+			} else if self.map.wraps() && self.map.line_rows(line) > 1 {
+				let (s, n) = self.map.row(text, line, sub);
+				row.text
+					.extend(text.chunks_in(range.start + s.byte as usize..range.start + n));
+				s
+			} else if len > limits::COLUMN_INDEX_BYTES {
+				// A window of a long line around the horizontal scroll.
+				let w = f64::from(metrics.map_or(7.0, |m| m.w));
+				let from_col = (self.scroll_x / w).floor() - 256.0;
+				let to_col = from_col + f64::from(self.size[0]) / w + 512.0;
+				let a = self.map.hit(text, self.map.row_of(line), from_col.max(0.0)) - range.start;
+				let b = self.map.hit(text, self.map.row_of(line), to_col) - range.start;
+				let col = self.map.col(text, line, a);
+				row.text
+					.extend(text.chunks_in(range.start + a..range.start + b));
+				row.window = true;
+				RowStart { byte: a as u32, col, indent: col }
+			} else {
+				row.text.extend(text.chunks_in(range.clone()));
+				RowStart { byte: 0, col: 0, indent: 0 }
+			};
 		row.byte0 = start.byte as usize;
 		row.col0 = start.col;
 		row.x0 = start.indent;
@@ -1809,7 +1944,10 @@ impl CodeView {
 		if let Some((pre, _)) = &self.preedit {
 			let head = self.sels.primary().head;
 			let line_start = range.start;
-			if text.byte_to_line(head) == line && head >= line_start + row.byte0 && head <= line_start + row.byte0 + row.text.len() {
+			if text.byte_to_line(head) == line
+				&& head >= line_start + row.byte0
+				&& head <= line_start + row.byte0 + row.text.len()
+			{
 				let at = head - line_start - row.byte0;
 				row.text.insert_str(at, pre);
 				for span in &mut row.spans {
@@ -1868,8 +2006,13 @@ impl CodeView {
 				Some((l, v)) if l == row.line => v,
 				_ => {
 					let v = level(row.line).unwrap_or_else(|| {
-						let above = (row.line.saturating_sub(64)..row.line).rev().find_map(&level).unwrap_or(0);
-						let below = (row.line + 1..(row.line + 64).min(last)).find_map(&level).unwrap_or(0);
+						let above = (row.line.saturating_sub(64)..row.line)
+							.rev()
+							.find_map(&level)
+							.unwrap_or(0);
+						let below = (row.line + 1..(row.line + 64).min(last))
+							.find_map(&level)
+							.unwrap_or(0);
 						above.min(below)
 					});
 					cache = Some((row.line, v));
@@ -1884,7 +2027,9 @@ impl CodeView {
 	/// `row`, when the row holds it.
 	fn col_in_row(row: &Row, line_start: usize, byte: usize, tab: u32) -> Option<u32> {
 		let local = byte.checked_sub(line_start + row.byte0)?;
-		let pre = row.preedit.map_or(0, |(a, b)| if local as u32 > a { b - a } else { 0 }) as usize;
+		let pre = row
+			.preedit
+			.map_or(0, |(a, b)| if local as u32 > a { b - a } else { 0 }) as usize;
 		let end = row.text.len() - row.preedit.map_or(0, |(a, b)| (b - a) as usize);
 		if local > end {
 			return None;
@@ -1945,14 +2090,20 @@ impl CodeView {
 			if let Some(k) = row.ghost {
 				row.git = paint::GIT_PHANTOM;
 				row.tint = paint::TINT_DEL;
-				let marks = git::above(hunks, row.line).and_then(|h| self.git.words(h)).and_then(|w| w.old.get(k as usize));
+				let marks = git::above(hunks, row.line)
+					.and_then(|h| self.git.words(h))
+					.and_then(|w| w.old.get(k as usize));
 				word_cols(row, 0, marks);
 				continue;
 			}
 			let at = git::find(hunks, row.line);
 			let h = at.map(|i| &hunks[i]);
 			row.git = match h.map(|h| h.kind) {
-				Some(git::Kind::Deleted) if row.sub == 0 && !(inline && h.is_some_and(|h| self.expanded(h))) => paint::GIT_DEL,
+				Some(git::Kind::Deleted)
+					if row.sub == 0 && !(inline && h.is_some_and(|h| self.expanded(h))) =>
+				{
+					paint::GIT_DEL
+				},
 				Some(git::Kind::Deleted) | None => 0,
 				Some(git::Kind::Added) => paint::GIT_ADD,
 				Some(git::Kind::Modified) => paint::GIT_MOD,
@@ -1964,9 +2115,10 @@ impl CodeView {
 			};
 			let line_start = text.line_to_byte(row.line);
 			let marks = match (at, h) {
-				(Some(i), Some(h)) if inline && h.kind == git::Kind::Modified => {
-					self.git.words(i).and_then(|w| w.new.get(row.line - h.new.start))
-				},
+				(Some(i), Some(h)) if inline && h.kind == git::Kind::Modified => self
+					.git
+					.words(i)
+					.and_then(|w| w.new.get(row.line - h.new.start)),
 				_ => None,
 			};
 			word_cols(row, line_start, marks);
@@ -1979,7 +2131,8 @@ impl CodeView {
 			for (k, sel) in self.sels.iter().enumerate() {
 				let r = sel.range();
 				if !sel.is_empty() && r.start <= row_end && r.end > row_start {
-					let a = Self::col_in_row(row, line_start, r.start.max(row_start), tab).unwrap_or(row.x0);
+					let a =
+						Self::col_in_row(row, line_start, r.start.max(row_start), tab).unwrap_or(row.x0);
 					let b = Self::col_in_row(row, line_start, r.end.min(row_end), tab).unwrap_or(a);
 					let eol = at_end && r.end > line_end;
 					if a < b || eol {
@@ -1994,7 +2147,11 @@ impl CodeView {
 					&& head >= row_start
 					&& (head < row_end || (head == row_end && at_end));
 				if on_row && let Some(col) = Self::col_in_row(row, line_start, head, tab) {
-					let col = if k == primary { col + self.preedit_caret(row) } else { col };
+					let col = if k == primary {
+						col + self.preedit_caret(row)
+					} else {
+						col
+					};
 					let caret = Caret { row: vis_row, col };
 					if k == primary {
 						carets.insert(0, caret);
@@ -2017,7 +2174,8 @@ impl CodeView {
 				if m.end < row_start || m.start > row_end {
 					continue;
 				}
-				let a = Self::col_in_row(row, line_start, m.start.max(row_start), tab).unwrap_or(row.x0);
+				let a =
+					Self::col_in_row(row, line_start, m.start.max(row_start), tab).unwrap_or(row.x0);
 				let b = Self::col_in_row(row, line_start, m.end.min(row_end), tab).unwrap_or(a);
 				if a < b {
 					row.marks.push((a, b, current_hit.as_ref() == Some(m)));
@@ -2027,7 +2185,9 @@ impl CodeView {
 		// The bracket pair around a lone caret.
 		if self.sels.len() == 1 && !any_selected && doc.meta.tier().brackets() {
 			let quoted = |at: usize| self.quoted(doc, at);
-			if let Some((a, b)) = select::bracket_pair(text, self.sels.primary().head, &quoted, BRACKET_SCAN) {
+			if let Some((a, b)) =
+				select::bracket_pair(text, self.sels.primary().head, &quoted, BRACKET_SCAN)
+			{
 				for at in [a, b] {
 					let line = text.byte_to_line(at);
 					for (i, row) in rows.iter().enumerate() {
@@ -2065,9 +2225,9 @@ impl CodeView {
 		let line = doc.text.byte_to_line(at);
 		let local = (at - doc.text.line_to_byte(line)) as u32;
 		self.spans(doc, line).is_some_and(|(spans, _)| {
-			spans
-				.iter()
-				.any(|(t, r)| matches!(t, Token::String | Token::Comment) && r.start <= local && local < r.end)
+			spans.iter().any(|(t, r)| {
+				matches!(t, Token::String | Token::Comment) && r.start <= local && local < r.end
+			})
 		})
 	}
 
@@ -2090,9 +2250,12 @@ impl CodeView {
 	fn sync_ticks<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
 		let text = &doc.text;
 		let map = &self.map;
-		self.bar
-			.borrow_mut()
-			.set_ticks(self.find.tick_starts(bar::TICKS).map(|b| map.row_of(text.byte_to_line(b.min(text.len())))));
+		self.bar.borrow_mut().set_ticks(
+			self
+				.find
+				.tick_starts(bar::TICKS)
+				.map(|b| map.row_of(text.byte_to_line(b.min(text.len())))),
+		);
 		if self.bar.borrow_mut().ticks_changed() {
 			ui.mark_paint(self.bar_el);
 		}
@@ -2105,7 +2268,12 @@ impl CodeView {
 
 	/// The top and bottom (viewport px) of the row holding byte `at`, when
 	/// on screen.
-	pub(crate) fn row_viewport<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize) -> Option<(f32, f32)> {
+	pub(crate) fn row_viewport<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		at: usize,
+	) -> Option<(f32, f32)> {
 		let m = self.metrics?;
 		let (_, row, _) = self.map.point(&doc.text, at);
 		let y = (row as f64).mul_add(f64::from(m.h), -self.offset());
@@ -2165,8 +2333,17 @@ impl CodeView {
 		let text = &doc.text;
 		let frame = self.frame.borrow();
 		let (Some(first), Some(last)) = (
-			frame.rows.iter().find(|r| r.line != usize::MAX).map(|r| r.line),
-			frame.rows.iter().rev().find(|r| r.line != usize::MAX).map(|r| r.line),
+			frame
+				.rows
+				.iter()
+				.find(|r| r.line != usize::MAX)
+				.map(|r| r.line),
+			frame
+				.rows
+				.iter()
+				.rev()
+				.find(|r| r.line != usize::MAX)
+				.map(|r| r.line),
 		) else {
 			return;
 		};
@@ -2175,7 +2352,10 @@ impl CodeView {
 		let mut window = String::new();
 		window.extend(text.chunks_in(start..end));
 		if window.chars().count() > limits::A11Y_CHARS {
-			let cut = window.char_indices().nth(limits::A11Y_CHARS).map_or(window.len(), |(i, _)| i);
+			let cut = window
+				.char_indices()
+				.nth(limits::A11Y_CHARS)
+				.map_or(window.len(), |(i, _)| i);
 			window.truncate(cut);
 			end = start + cut;
 		}
@@ -2299,17 +2479,24 @@ impl CodeView {
 
 	/// Goes to 1-based `line` and `col` (display column; `None`: the first
 	/// non-blank), centres it and flashes it for [`FLASH_MS`].
-	pub fn goto<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, line: usize, col: Option<u32>) {
+	pub fn goto<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		line: usize,
+		col: Option<u32>,
+	) {
 		let line = line.clamp(1, doc.text.len_lines()) - 1;
 		let row = self.map.row_of(line);
-		let at = match col {
-			Some(c) => self.map.hit(&doc.text, row, f64::from(c.saturating_sub(1))),
-			None => {
-				let range = doc.text.line_range(line);
-				let blanks = doc.text.chars_at(range.start).take_while(|c| *c == ' ' || *c == '\t').count();
-				range.start + blanks.min(range.len())
-			},
-		};
+		let at = if let Some(c) = col { self.map.hit(&doc.text, row, f64::from(c.saturating_sub(1))) } else {
+  				let range = doc.text.line_range(line);
+  				let blanks = doc
+  					.text
+  					.chars_at(range.start)
+  					.take_while(|c| *c == ' ' || *c == '\t')
+  					.count();
+  				range.start + blanks.min(range.len())
+  			};
 		self.sels = Selections::caret(at);
 		self.epoch = ui.now;
 		// A fade, not motion: it plays under reduced motion too.
@@ -2320,7 +2507,11 @@ impl CodeView {
 
 	/// Restores a saved anchor (a reopened block).
 	pub fn set_anchor<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, anchor: Anchor) {
-		self.anchor = Anchor { line: anchor.line.min(doc.text.len_lines() - 1), sub: anchor.sub, px: anchor.px.max(0.0) };
+		self.anchor = Anchor {
+			line: anchor.line.min(doc.text.len_lines() - 1),
+			sub:  anchor.sub,
+			px:   anchor.px.max(0.0),
+		};
 		self.layout(ui, doc);
 	}
 
@@ -2342,7 +2533,11 @@ impl CodeView {
 	pub fn facts(&mut self, doc: &Document) -> Facts {
 		let p = self.sels.primary();
 		let (line, _, col) = self.map.point(&doc.text, p.head);
-		let selected = self.sels.iter().map(|s| doc.text.byte_to_char(s.end()) - doc.text.byte_to_char(s.start())).sum();
+		let selected = self
+			.sels
+			.iter()
+			.map(|s| doc.text.byte_to_char(s.end()) - doc.text.byte_to_char(s.start()))
+			.sum();
 		Facts {
 			line: line + 1,
 			col: col + 1,
@@ -2392,7 +2587,12 @@ impl CodeView {
 	/// Inserts `s` at every selection (⌘P path insert, host actions);
 	/// returns the transaction for [`EditorHost::edited`], `None` when
 	/// read-only.
-	pub fn insert_text<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &mut Document, s: &str) -> Option<Transaction> {
+	pub fn insert_text<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+		s: &str,
+	) -> Option<Transaction> {
 		if doc.read_only() {
 			return None;
 		}
@@ -2409,7 +2609,12 @@ impl CodeView {
 	}
 
 	/// The editing context over `doc` and the selections.
-	pub(crate) fn ctx<'a>(&'a self, doc: &'a Document, quoted: &'a dyn Fn(usize) -> bool, now: f64) -> edit::Ctx<'a> {
+	pub(crate) fn ctx<'a>(
+		&'a self,
+		doc: &'a Document,
+		quoted: &'a dyn Fn(usize) -> bool,
+		now: f64,
+	) -> edit::Ctx<'a> {
 		let comments = comments(&doc.meta.grammar());
 		edit::Ctx {
 			text: &doc.text,
@@ -2474,7 +2679,9 @@ pub fn apply_edit<A: EditorHost>(app: &mut A, id: u64, changes: ChangeSet, kind:
 			return;
 		};
 		let now = ui.now;
-		let before = view.code_mut(0).map_or_else(|| Selections::caret(0), |v| v.sels.clone());
+		let before = view
+			.code_mut(0)
+			.map_or_else(|| Selections::caret(0), |v| v.sels.clone());
 		let after = before.mapped(&changes);
 		let tx = Transaction { changes, before, after, kind, at_ms: now };
 		match view.code_mut(0) {

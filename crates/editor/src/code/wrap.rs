@@ -59,8 +59,13 @@ impl Chunk {
 	/// chunk's own growth).
 	fn splice(&mut self, at: usize, removed: usize, inserted: usize) {
 		let old = self.counts.len();
-		let removed_rows: u64 = self.counts[at..at + removed].iter().map(|&c| u64::from(c)).sum();
-		self.counts.splice(at..at + removed, std::iter::repeat_n(1, inserted));
+		let removed_rows: u64 = self.counts[at..at + removed]
+			.iter()
+			.map(|&c| u64::from(c))
+			.sum();
+		self
+			.counts
+			.splice(at..at + removed, std::iter::repeat_n(1, inserted));
 		let new = self.counts.len();
 		self.measured.resize(new.max(old).div_ceil(64), 0);
 		if inserted > removed {
@@ -81,7 +86,7 @@ impl Chunk {
 		}
 		self.measured.truncate(new.div_ceil(64));
 		if let Some(last) = self.measured.last_mut()
-			&& new % 64 != 0
+			&& !new.is_multiple_of(64)
 		{
 			*last &= (1u64 << (new % 64)) - 1;
 		}
@@ -97,7 +102,7 @@ impl Chunk {
 		self.counts.truncate(at);
 		self.measured.truncate(at.div_ceil(64));
 		if let Some(last) = self.measured.last_mut()
-			&& at % 64 != 0
+			&& !at.is_multiple_of(64)
 		{
 			*last &= (1u64 << (at % 64)) - 1;
 		}
@@ -205,7 +210,11 @@ impl WrapMap {
 			return self.rows;
 		}
 		let (c, i) = self.locate(line);
-		self.prefix(c) + self.chunks[c].counts[..i].iter().map(|&n| u64::from(n)).sum::<u64>()
+		self.prefix(c)
+			+ self.chunks[c].counts[..i]
+				.iter()
+				.map(|&n| u64::from(n))
+				.sum::<u64>()
 	}
 
 	/// The line holding visual row `row` and the row's index within it;
@@ -298,7 +307,10 @@ impl WrapMap {
 	/// Chunk index and index within it of line `line` (clamped).
 	fn locate(&self, line: usize) -> (usize, usize) {
 		let line = line.min(self.lines.saturating_sub(1));
-		let c = self.starts.partition_point(|&s| s <= line).saturating_sub(1);
+		let c = self
+			.starts
+			.partition_point(|&s| s <= line)
+			.saturating_sub(1);
 		(c, line - self.starts[c])
 	}
 
@@ -318,7 +330,7 @@ impl WrapMap {
 		let mut i = c + 1;
 		while i < self.tree.len() {
 			self.tree[i] = self.tree[i].wrapping_add_signed(delta);
-			i += i & i.wrapping_neg();
+			i += i.isolate_lowest_one();
 		}
 	}
 
@@ -339,7 +351,11 @@ impl WrapMap {
 				at += 1;
 			}
 		} else if self.chunks[c].counts.len() < CHUNK / 4 && self.chunks.len() > 1 {
-			let (a, b) = if c + 1 < self.chunks.len() { (c, c + 1) } else { (c - 1, c) };
+			let (a, b) = if c + 1 < self.chunks.len() {
+				(c, c + 1)
+			} else {
+				(c - 1, c)
+			};
 			let tail = self.chunks.remove(b);
 			self.chunks[a].merge(tail);
 			if self.chunks[a].counts.len() > 2 * CHUNK {
@@ -367,7 +383,7 @@ impl WrapMap {
 			self.tree[c + 1] = chunk.total;
 		}
 		for i in 1..self.tree.len() {
-			let parent = i + (i & i.wrapping_neg());
+			let parent = i + i.isolate_lowest_one();
 			if parent < self.tree.len() {
 				self.tree[parent] += self.tree[i];
 			}
@@ -411,7 +427,8 @@ pub struct RowStart {
 /// line's continuation rows hang under its value (YAML properties).
 pub fn rows(line: &str, width: u32, tab: u32, hang: bool, mut row: impl FnMut(RowStart)) -> u32 {
 	row(RowStart { byte: 0, col: 0, indent: 0 });
-	if width == 0 || line.len() as u64 <= u64::from(width) && !line.contains('\t') && line.is_ascii() {
+	if width == 0 || line.len() as u64 <= u64::from(width) && !line.contains('\t') && line.is_ascii()
+	{
 		return 1;
 	}
 	// Continuation indent: the line's indentation plus two cells, at most
@@ -490,7 +507,12 @@ mod tests {
 		for (line, &n) in model.iter().enumerate() {
 			assert_eq!(map.row_of(line), row, "row_of {line}");
 			for sub in 0..n {
-				assert_eq!(map.line_of(row + u64::from(sub)), (line, sub), "line_of {}", row + u64::from(sub));
+				assert_eq!(
+					map.line_of(row + u64::from(sub)),
+					(line, sub),
+					"line_of {}",
+					row + u64::from(sub)
+				);
 			}
 			row += u64::from(n);
 		}

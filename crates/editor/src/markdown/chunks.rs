@@ -140,9 +140,16 @@ pub fn parsed_text(src: &str, base: usize) -> Cow<'_, str> {
 /// The chunk ranges of `src` from `from` on (a chunk start): the front
 /// matter is one chunk of its own.
 fn chunk_ranges(src: &str, from: usize) -> impl Iterator<Item = Range<usize>> + '_ {
-	let head = if from == 0 { front_matter(src).map(|(_, end)| end) } else { None };
+	let head = if from == 0 {
+		front_matter(src).map(|(_, end)| end)
+	} else {
+		None
+	};
 	let start = head.unwrap_or(from);
-	head.map(|end| 0..end).into_iter().chain(chunk_iter(&src[start..]).map(move |r| r.start + start..r.end + start))
+	head
+		.map(|end| 0..end)
+		.into_iter()
+		.chain(chunk_iter(&src[start..]).map(move |r| r.start + start..r.end + start))
 }
 
 /// Lines in `text` (at least one).
@@ -208,7 +215,11 @@ impl Chunks {
 
 	/// The estimated height of `c`.
 	fn estimate(&self, c: &Chunk) -> f32 {
-		let per_line = if self.learned.1 > 0.0 { (self.learned.0 / self.learned.1) as f32 } else { LINE_PX };
+		let per_line = if self.learned.1 > 0.0 {
+			(self.learned.0 / self.learned.1) as f32
+		} else {
+			LINE_PX
+		};
 		c.lines as f32 * per_line + CHUNK_PX
 	}
 
@@ -228,7 +239,10 @@ impl Chunks {
 			return (None, false);
 		};
 		let (lo, hi) = (first.range.start, last.range.end);
-		let delta: isize = edits.iter().map(|e| e.text.len() as isize - e.range.len() as isize).sum();
+		let delta: isize = edits
+			.iter()
+			.map(|e| e.text.len() as isize - e.range.len() as isize)
+			.sum();
 		let hi_new = (hi as isize + delta) as usize;
 		// Does any old text in the range define references?
 		let old_defines = !self.list.is_empty()
@@ -237,7 +251,9 @@ impl Chunks {
 				.any(|c| may_define(&self.src[c.range()]));
 		changes.apply_to_string(&mut self.src);
 		let replaced = self.rechunk(lo, hi, hi_new, delta);
-		let new_defines = self.list[replaced.new.clone()].iter().any(|c| may_define(&self.src[c.range()]));
+		let new_defines = self.list[replaced.new.clone()]
+			.iter()
+			.any(|c| may_define(&self.src[c.range()]));
 		let defs_changed = (old_defines || new_defines) && self.refresh_defs();
 		(Some(replaced), defs_changed)
 	}
@@ -298,14 +314,19 @@ impl Chunks {
 		let old = first..resume;
 		// Keep measured heights where a chunk's replacement starts at the
 		// same place (typing inside it): no layout jump before remeasuring.
-		let kept: Vec<(usize, f32, bool)> = self.list[old.clone()].iter().map(|c| (c.start, c.height, c.measured)).collect();
+		let kept: Vec<(usize, f32, bool)> = self.list[old.clone()]
+			.iter()
+			.map(|c| (c.start, c.height, c.measured))
+			.collect();
 		// A chunk before the edit that kept its range stays as it is (its
 		// parse, DOM and identity): typing re-chunks only its own chunk.
 		let mut olds: Vec<Option<Chunk>> = self.list.drain(old.clone()).map(Some).collect();
 		let mut new_chunks = Vec::with_capacity(fresh.len());
 		for r in fresh {
 			if r.end <= lo
-				&& let Some(slot) = olds.iter_mut().find(|c| c.as_ref().is_some_and(|c| c.range() == r))
+				&& let Some(slot) = olds
+					.iter_mut()
+					.find(|c| c.as_ref().is_some_and(|c| c.range() == r))
 			{
 				new_chunks.push(slot.take().expect("found"));
 				continue;
@@ -339,7 +360,10 @@ impl Chunks {
 
 	/// The chunk holding document offset `at` (the last chunk past the end).
 	pub fn index_of(&self, at: usize) -> usize {
-		self.list.partition_point(|c| c.start <= at).saturating_sub(1)
+		self
+			.list
+			.partition_point(|c| c.start <= at)
+			.saturating_sub(1)
 	}
 
 	/// Chunk `i`'s parse (parsed on first need).
@@ -348,7 +372,11 @@ impl Chunks {
 			return Rc::clone(map);
 		}
 		let range = self.list[i].range();
-		let (_, map) = parse_mapped(&parsed_text(&self.src[range.clone()], range.start), &Options::default(), &self.defs);
+		let (_, map) = parse_mapped(
+			&parsed_text(&self.src[range.clone()], range.start),
+			&Options::default(),
+			&self.defs,
+		);
 		let map = Rc::new(map);
 		self.scan_style(&map, i);
 		self.list[i].map = Some(Rc::clone(&map));
@@ -385,7 +413,11 @@ impl Chunks {
 	/// The document offset range of chunks `r`.
 	pub fn span(&self, r: Range<usize>) -> Range<usize> {
 		let start = self.list.get(r.start).map_or(self.src.len(), |c| c.start);
-		let end = r.end.checked_sub(1).and_then(|k| self.list.get(k)).map_or(start, |c| c.start + c.len);
+		let end = r
+			.end
+			.checked_sub(1)
+			.and_then(|k| self.list.get(k))
+			.map_or(start, |c| c.start + c.len);
 		start..end
 	}
 
@@ -396,7 +428,11 @@ impl Chunks {
 			return (self.list[r.start].start, map);
 		}
 		let span = self.span(r);
-		let (_, map) = parse_mapped(&parsed_text(&self.src[span.clone()], span.start), &Options::default(), &self.defs);
+		let (_, map) = parse_mapped(
+			&parsed_text(&self.src[span.clone()], span.start),
+			&Options::default(),
+			&self.defs,
+		);
 		(span.start, Rc::new(map))
 	}
 
@@ -450,7 +486,11 @@ impl Chunks {
 		if self.list.is_empty() {
 			return (0, 0.0);
 		}
-		let k = self.prefix.partition_point(|&p| p <= y).saturating_sub(1).min(self.list.len() - 1);
+		let k = self
+			.prefix
+			.partition_point(|&p| p <= y)
+			.saturating_sub(1)
+			.min(self.list.len() - 1);
 		(k, y - self.prefix[k])
 	}
 }
@@ -480,7 +520,23 @@ mod tests {
 
 	#[test]
 	fn incremental_rechunking_equals_a_fresh_chunking() {
-		let pieces = ["# Title\n", "\n", "para\n", "- item\n", "  more\n", "```\n", "code\n", "$$\n", "x\n", "> quote\n", "| a | b |\n", "|---|---|\n", "[r]: http://x\n", "text [r]\n", "---\n"];
+		let pieces = [
+			"# Title\n",
+			"\n",
+			"para\n",
+			"- item\n",
+			"  more\n",
+			"```\n",
+			"code\n",
+			"$$\n",
+			"x\n",
+			"> quote\n",
+			"| a | b |\n",
+			"|---|---|\n",
+			"[r]: http://x\n",
+			"text [r]\n",
+			"---\n",
+		];
 		let mut rng = Rng(0x2545_f491_4f6c_dd1d);
 		let mut src = String::new();
 		for _ in 0..200 {
@@ -489,9 +545,15 @@ mod tests {
 		let mut chunks = Chunks::new(src.clone(), "\n");
 		for _ in 0..400 {
 			let at = rng.below(src.len() + 1);
-			let at = (0..=at).rev().find(|&k| src.is_char_boundary(k)).unwrap_or(0);
+			let at = (0..=at)
+				.rev()
+				.find(|&k| src.is_char_boundary(k))
+				.unwrap_or(0);
 			let del = rng.below(12).min(src.len() - at);
-			let del = (0..=del).rev().find(|&k| src.is_char_boundary(at + k)).unwrap_or(0);
+			let del = (0..=del)
+				.rev()
+				.find(|&k| src.is_char_boundary(at + k))
+				.unwrap_or(0);
 			let text = pieces[rng.below(pieces.len())];
 			let changes = ChangeSet::replace(src.len(), at..at + del, text);
 			changes.apply_to_string(&mut src);
@@ -504,8 +566,10 @@ mod tests {
 
 	#[test]
 	fn heights_stay_put_for_chunks_an_edit_does_not_touch() {
-		let src: String = (0..300).map(|i| format!("Paragraph {i} with some words.\n\n")).collect();
-		let mut chunks = Chunks::new(src.clone(), "\n");
+		let src: String = (0..300)
+			.map(|i| format!("Paragraph {i} with some words.\n\n"))
+			.collect();
+		let mut chunks = Chunks::new(src, "\n");
 		for i in 0..chunks.list.len() {
 			chunks.measure(i, 40.0 + (i % 7) as f32);
 		}
@@ -516,10 +580,16 @@ mod tests {
 		let changes = ChangeSet::insert(chunks.src.len(), at, "xyz");
 		let (replaced, _) = chunks.apply(&changes);
 		let replaced = replaced.expect("an edit");
-		assert!(replaced.new.len() <= 2 && replaced.new.start >= 99, "only the edited chunk (and its neighbour) re-chunk");
+		assert!(
+			replaced.new.len() <= 2 && replaced.new.start >= 99,
+			"only the edited chunk (and its neighbour) re-chunk"
+		);
 		for (k, c) in chunks.list.iter().enumerate() {
 			if !replaced.new.contains(&k) {
-				assert!(before.iter().any(|b| b.0 == c.key && b.1 == c.height), "chunk {k} kept its height and identity");
+				assert!(
+					before.iter().any(|b| b.0 == c.key && b.1 == c.height),
+					"chunk {k} kept its height and identity"
+				);
 			}
 		}
 		// The edited chunk kept its measured height: nothing below moves.

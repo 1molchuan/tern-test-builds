@@ -125,7 +125,9 @@ pub fn parse(block: &[u8]) -> Exif {
 		.and_then(|at| {
 			let count = usize::from(tiff.u16(at as usize)?);
 			let next = (at as usize).checked_add(2 + count * 12)?;
-			tiff.u32(next).filter(|&ifd1| ifd1 != 0 && Some(ifd1) != ifd0_at)
+			tiff
+				.u32(next)
+				.filter(|&ifd1| ifd1 != 0 && Some(ifd1) != ifd0_at)
 		})
 		.and_then(|ifd1| {
 			let ifd1 = tiff.entries(ifd1);
@@ -496,7 +498,7 @@ pub mod tests {
 		let mut raw = block.clone();
 		raw[6 + 28 + 9] = 1;
 		assert_eq!(parse(&raw).thumbnail, None, "uncompressed thumbnails are not JPEGs");
-		let mut long = block.clone();
+		let mut long = block;
 		long[6 + 52 + 8..6 + 52 + 12].copy_from_slice(&u32::MAX.to_be_bytes());
 		assert_eq!(parse(&long).thumbnail, None, "a length past the end");
 		assert_eq!(parse(&photo(true)).thumbnail, None, "no IFD1");

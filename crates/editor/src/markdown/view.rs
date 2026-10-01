@@ -66,13 +66,18 @@ pub struct FreshCode {
 }
 
 /// The builder's hooks for block `id`'s editor.
-pub fn hooks<A: EditorHost>(id: u64, shared: &Rc<std::cell::RefCell<Shared>>, editable: bool) -> Hooks<A> {
+pub fn hooks<A: EditorHost>(
+	id: u64,
+	shared: &Rc<std::cell::RefCell<Shared>>,
+	editable: bool,
+) -> Hooks<A> {
 	let images = Rc::clone(shared);
 	let codes = Rc::clone(shared);
 	Hooks {
 		on_image: Some(Rc::new(move |_ui: &mut Ui<A>, src: &str| images.borrow_mut().picture(src))),
 		on_task: editable.then(|| {
-			Rc::new(move |app: &mut A, t: TaskToggle| super::input::task(app, id, t)) as stencil_kit::markdown::OnTask<A>
+			Rc::new(move |app: &mut A, t: TaskToggle| super::input::task(app, id, t))
+				as stencil_kit::markdown::OnTask<A>
 		}),
 		on_code: Some(Rc::new(move |ui: &mut Ui<A>, block: &CodeBlock<'_>, parent: NodeId| {
 			let b = block.block?;
@@ -124,7 +129,10 @@ pub fn find_heading(chunks: &mut Chunks, slug: &str) -> Option<usize> {
 		let (doc, map) = parse_mapped(&text, &Options::default(), &chunks.defs);
 		let mut ids = Vec::new();
 		collect_headings(&doc.blocks, &mut ids);
-		let spans = map.blocks.iter().filter(|b| matches!(b.kind, BlockKind::Heading { .. }));
+		let spans = map
+			.blocks
+			.iter()
+			.filter(|b| matches!(b.kind, BlockKind::Heading { .. }));
 		for (id, span) in ids.into_iter().zip(spans) {
 			if id == slug {
 				return Some(range.start + span.span.start as usize);
@@ -154,7 +162,13 @@ impl MarkdownEditor {
 	/// Invalidates what an update replaced (their DOM goes; the window
 	/// rebuilds them), keeping the DOM of a chunk whose only change was
 	/// inside a code block (its inline view shows it).
-	pub(super) fn replaced<A: EditorHost>(&mut self, ui: &mut Ui<A>, replaced: Option<Replaced>, defs: bool, code_only: bool) {
+	pub(super) fn replaced<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		replaced: Option<Replaced>,
+		defs: bool,
+		code_only: bool,
+	) {
 		let Some(r) = replaced else {
 			return;
 		};
@@ -178,7 +192,13 @@ impl MarkdownEditor {
 		}
 		if defs {
 			// Chunks whose references resolve differently rebuild.
-			let stale: Vec<u64> = self.chunks.list.iter().filter(|c| c.stale).map(|c| c.key).collect();
+			let stale: Vec<u64> = self
+				.chunks
+				.list
+				.iter()
+				.filter(|c| c.stale)
+				.map(|c| c.key)
+				.collect();
 			for key in stale {
 				if let Some(dom) = self.doms.remove(&key) {
 					self.drop_dom(ui, dom);
@@ -235,7 +255,14 @@ impl MarkdownEditor {
 				let slot = self.next_slot;
 				self.next_slot += 1;
 				let view = CodeView::mount(ui, f.host, self.id, slot, Layout::Inline);
-				self.codes.push(InlineCode { slot, view, body: f.body.clone(), lang: String::new(), attached: false, host: None });
+				self.codes.push(InlineCode {
+					slot,
+					view,
+					body: f.body.clone(),
+					lang: String::new(),
+					attached: false,
+					host: None,
+				});
 				self.codes.len() - 1
 			};
 			let code = &mut self.codes[k];
@@ -319,12 +346,21 @@ impl MarkdownEditor {
 				// After the last top-level block ending before it.
 				let after = blocks
 					.iter()
-					.filter(|(_, b)| map.blocks[*b as usize].parent == BlockSpan::ROOT && (map.blocks[*b as usize].span.end as usize) < g)
+					.filter(|(_, b)| {
+						map.blocks[*b as usize].parent == BlockSpan::ROOT
+							&& (map.blocks[*b as usize].span.end as usize) < g
+					})
 					.map(|(el, _)| *el)
-					.last();
+					.next_back();
 				let next = after
 					.and_then(|a| next_sibling(ui, section, a))
-					.or_else(|| if after.is_none() { ui.children(section).first().copied() } else { None });
+					.or_else(|| {
+						if after.is_none() {
+							ui.children(section).first().copied()
+						} else {
+							None
+						}
+					});
 				ui.insert_before(section, el, next);
 				gaps.push((g, el));
 			}
@@ -381,11 +417,20 @@ impl MarkdownEditor {
 	}
 
 	/// Toggles the block-selection class on picked units of a fresh build.
-	fn mark_picked<A: 'static>(&self, ui: &mut Ui<A>, blocks: &[(NodeId, u32)], map: &SourceMap, base: usize) {
+	fn mark_picked<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		blocks: &[(NodeId, u32)],
+		map: &SourceMap,
+		base: usize,
+	) {
 		for &(el, b) in blocks {
 			let span = &map.blocks[b as usize].span;
 			let r = base + span.start as usize..base + span.end as usize;
-			let on = self.picked.iter().any(|p| p.start <= r.start && r.end <= p.end);
+			let on = self
+				.picked
+				.iter()
+				.any(|p| p.start <= r.start && r.end <= p.end);
 			ui.toggle_class(el, "mde-picked", on);
 		}
 	}
@@ -449,7 +494,9 @@ impl MarkdownEditor {
 			let (a, _) = self.chunks.at_y(top - OVERSCAN_PX);
 			let (b, _) = self.chunks.at_y(top + height + OVERSCAN_PX);
 			// Around the anchored chunk even when the estimates are off.
-			let anchored = self.anchor.and_then(|(k, _)| self.chunks.list.iter().position(|c| c.key == k));
+			let anchored = self
+				.anchor
+				.and_then(|(k, _)| self.chunks.list.iter().position(|c| c.key == k));
 			let a = anchored.map_or(a, |k| a.min(k));
 			let b = anchored.map_or(b, |k| b.max(k));
 			a..(b + 1).min(n)
@@ -457,8 +504,16 @@ impl MarkdownEditor {
 			0..n
 		};
 		// Unmount what left the window.
-		let keep: rustc_hash::FxHashSet<u64> = self.chunks.list[want.clone()].iter().map(|c| c.key).collect();
-		let gone: Vec<u64> = self.doms.keys().copied().filter(|k| !keep.contains(k)).collect();
+		let keep: rustc_hash::FxHashSet<u64> = self.chunks.list[want.clone()]
+			.iter()
+			.map(|c| c.key)
+			.collect();
+		let gone: Vec<u64> = self
+			.doms
+			.keys()
+			.copied()
+			.filter(|k| !keep.contains(k))
+			.collect();
 		for key in gone {
 			if let Some(dom) = self.doms.remove(&key) {
 				self.drop_dom(ui, dom);
@@ -497,7 +552,11 @@ impl MarkdownEditor {
 		for i in want.clone() {
 			let key = self.chunks.list[i].key;
 			let top_i = ui.offset_in(self.doms[&key].section, self.col)[1];
-			let next = if i + 1 < want.end { self.doms[&self.chunks.list[i + 1].key].section } else { self.bottom };
+			let next = if i + 1 < want.end {
+				self.doms[&self.chunks.list[i + 1].key].section
+			} else {
+				self.bottom
+			};
 			let bottom_i = ui.offset_in(next, self.col)[1];
 			changed |= self.chunks.measure(i, (bottom_i - top_i).max(0.0));
 		}
@@ -510,7 +569,8 @@ impl MarkdownEditor {
 			&& let Some(dom) = self.doms.get(&key)
 		{
 			let pad = ui.offset_in(self.col, self.root)[1];
-			let want_scroll = (f64::from(ui.offset_in(dom.section, self.col)[1] + pad) + px).max(0.0) as f32;
+			let want_scroll =
+				(f64::from(ui.offset_in(dom.section, self.col)[1] + pad) + px).max(0.0) as f32;
 			let now = ui.node(self.root).scroll;
 			if (now[1] - want_scroll).abs() > 0.5 {
 				ui.set_scroll(self.root, now[0], want_scroll);
@@ -571,20 +631,36 @@ impl MarkdownEditor {
 		}
 		let src = &self.chunks.src[c.range()];
 		let map = &dom.map;
-		let ctx = Ctx { src, map, base: c.start, len: self.chunks.src.len(), style: &self.chunks.style, defs: &self.chunks.defs };
+		let ctx = Ctx {
+			src,
+			map,
+			base: c.start,
+			len: self.chunks.src.len(),
+			style: &self.chunks.style,
+			defs: &self.chunks.defs,
+		};
 		let Some(leaf) = ctx.leaf_at(local) else {
 			// An empty list item: its element.
 			let item = ops::block::empty_item_at(&ctx, local)?;
-			return dom.blocks.iter().find(|b| b.1 == item).map(|b| Placed::Element(b.0, false));
+			return dom
+				.blocks
+				.iter()
+				.find(|b| b.1 == item)
+				.map(|b| Placed::Element(b.0, false));
 		};
 		if let Some(p) = empty_cell(ui, &ctx, dom, leaf, local) {
 			return Some(p);
 		}
-		let has_stop = map.runs[map.blocks[leaf as usize].runs.start as usize..map.blocks[leaf as usize].runs.end as usize]
+		let has_stop = map.runs[map.blocks[leaf as usize].runs.start as usize
+			..map.blocks[leaf as usize].runs.end as usize]
 			.iter()
 			.any(stencil_markdown::Run::is_stop);
 		if !has_stop {
-			return dom.blocks.iter().find(|b| b.1 == leaf).map(|b| Placed::Element(b.0, false));
+			return dom
+				.blocks
+				.iter()
+				.find(|b| b.1 == leaf)
+				.map(|b| Placed::Element(b.0, false));
 		}
 		let pos = map.locate(src, u32::try_from(local).ok()?)?;
 		let k = dom.runs.partition_point(|r| r.1 < pos.run);
@@ -622,12 +698,19 @@ impl MarkdownEditor {
 	}
 
 	/// The selection's rects (viewport px) in mounted chunks.
-	pub(super) fn selection_rects<A: 'static>(&self, ui: &mut Ui<A>, range: Range<usize>, out: &mut Vec<gfx::Rect>) {
+	pub(super) fn selection_rects<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		range: Range<usize>,
+		out: &mut Vec<gfx::Rect>,
+	) {
 		if range.is_empty() {
 			return;
 		}
 		ui.flush();
-		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())..self.mounted.end.min(self.chunks.list.len())] {
+		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())
+			..self.mounted.end.min(self.chunks.list.len())]
+		{
 			let (s, e) = (c.start, c.start + c.len);
 			if e <= range.start || s >= range.end {
 				continue;
@@ -677,7 +760,9 @@ impl MarkdownEditor {
 							to = at2 + visible_offset(r2, b.min(e2) - s2);
 							j += 1;
 						}
-						for rect in ui.text_rects(TextPos::new(node, from as usize), TextPos::new(node, to as usize)) {
+						for rect in ui
+							.text_rects(TextPos::new(node, from as usize), TextPos::new(node, to as usize))
+						{
 							out.push(rect);
 						}
 						k = j;
@@ -713,12 +798,23 @@ impl MarkdownEditor {
 			if r.w <= 0.0 || r.h <= 0.0 {
 				return;
 			}
-			let d = if y < r.y { r.y - y } else if y > r.y + r.h { y - r.y - r.h } else { 0.0 };
-			if best.as_ref().is_none_or(|b| d < b.0 || (d == b.0 && r.h < b.1)) {
+			let d = if y < r.y {
+				r.y - y
+			} else if y > r.y + r.h {
+				y - r.y - r.h
+			} else {
+				0.0
+			};
+			if best
+				.as_ref()
+				.is_none_or(|b| d < b.0 || (d == b.0 && r.h < b.1))
+			{
 				best = Some((d, r.h, line));
 			}
 		};
-		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())..self.mounted.end.min(self.chunks.list.len())] {
+		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())
+			..self.mounted.end.min(self.chunks.list.len())]
+		{
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
@@ -745,28 +841,51 @@ impl MarkdownEditor {
 
 	/// The document offset of DOM text position `tp`.
 	pub(super) fn source_of<A: 'static>(&self, ui: &Ui<A>, tp: TextPos) -> Option<usize> {
-		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())..self.mounted.end.min(self.chunks.list.len())] {
+		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())
+			..self.mounted.end.min(self.chunks.list.len())]
+		{
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
 			if !is_inside(ui, tp.node, dom.section) {
 				continue;
 			}
-			if let Some(&(g, _)) = dom.gaps.iter().find(|g| g.1 == tp.node || is_inside(ui, tp.node, g.1)) {
+			if let Some(&(g, _)) = dom
+				.gaps
+				.iter()
+				.find(|g| g.1 == tp.node || is_inside(ui, tp.node, g.1))
+			{
 				return Some(c.start + g);
 			}
 			let src = &self.chunks.src[c.range()];
 			let map = &dom.map;
 			let at = u32::try_from(tp.offset).ok()?;
-			if let Some(&(_, run, at0)) = dom.runs.iter().filter(|r| r.0 == tp.node && r.2 <= at).max_by_key(|r| r.2) {
+			if let Some(&(_, run, at0)) = dom
+				.runs
+				.iter()
+				.filter(|r| r.0 == tp.node && r.2 <= at)
+				.max_by_key(|r| r.2)
+			{
 				let pos = map.walk(src, run, at - at0);
 				return Some(c.start + map.offset(pos) as usize);
 			}
 			// A node the sink does not know (a list marker, a label): the
 			// block around it.
-			let (_, b) = dom.blocks.iter().rev().find(|(el, _)| is_inside(ui, tp.node, *el))?;
-			let ctx = Ctx { src, map, base: c.start, len: self.chunks.src.len(), style: &self.chunks.style, defs: &self.chunks.defs };
-			let leaf = (*b..u32::try_from(map.blocks.len()).ok()?).find(|&l| map.blocks[l as usize].kind.is_leaf())?;
+			let (_, b) = dom
+				.blocks
+				.iter()
+				.rev()
+				.find(|(el, _)| is_inside(ui, tp.node, *el))?;
+			let ctx = Ctx {
+				src,
+				map,
+				base: c.start,
+				len: self.chunks.src.len(),
+				style: &self.chunks.style,
+				defs: &self.chunks.defs,
+			};
+			let leaf = (*b..u32::try_from(map.blocks.len()).ok()?)
+				.find(|&l| map.blocks[l as usize].kind.is_leaf())?;
 			return Some(c.start + ctx.first_stop(leaf));
 		}
 		None
@@ -775,7 +894,9 @@ impl MarkdownEditor {
 	/// The atom run drawn by element `el` (or an ancestor up to a chunk):
 	/// its document range.
 	pub(super) fn atom_of<A: 'static>(&self, ui: &Ui<A>, el: NodeId) -> Option<Range<usize>> {
-		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())..self.mounted.end.min(self.chunks.list.len())] {
+		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())
+			..self.mounted.end.min(self.chunks.list.len())]
+		{
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
@@ -794,15 +915,21 @@ impl MarkdownEditor {
 
 	/// The handle units on screen: (element, document range, unit block
 	/// is a list item), top-level blocks and list items of mounted chunks.
-	pub(super) fn units<A: 'static>(&self, ui: &mut Ui<A>) -> Vec<(NodeId, Range<usize>, gfx::Rect)> {
+	pub(super) fn units<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+	) -> Vec<(NodeId, Range<usize>, gfx::Rect)> {
 		let mut out = Vec::new();
-		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())..self.mounted.end.min(self.chunks.list.len())] {
+		for c in &self.chunks.list[self.mounted.start.min(self.chunks.list.len())
+			..self.mounted.end.min(self.chunks.list.len())]
+		{
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
 			for &(el, b) in &dom.blocks {
 				let span = &dom.map.blocks[b as usize];
-				let unit = span.parent == BlockSpan::ROOT || matches!(span.kind, BlockKind::ListItem { .. });
+				let unit =
+					span.parent == BlockSpan::ROOT || matches!(span.kind, BlockKind::ListItem { .. });
 				if !unit || matches!(span.kind, BlockKind::List { .. }) {
 					continue;
 				}
@@ -834,7 +961,13 @@ impl MarkdownEditor {
 
 	/// Scrolls so document offset `at` sits `y` px below the viewport's
 	/// top (mounting its chunk first).
-	pub(super) fn place<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize, y: f32) {
+	pub(super) fn place<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		at: usize,
+		y: f32,
+	) {
 		self.bring(ui, doc, at);
 		let top = ui.rect(self.root).y;
 		let Some(rect) = self.caret_rect(ui, at).or_else(|| self.block_rect(ui, at)) else {
@@ -855,12 +988,10 @@ impl MarkdownEditor {
 		let local = at - c.start;
 		let (el, _) = dom
 			.blocks
-			.iter()
-			.filter(|(_, b)| {
+			.iter().rfind(|(_, b)| {
 				let s = &dom.map.blocks[*b as usize].span;
 				s.start as usize <= local && local <= s.end as usize
-			})
-			.last()?;
+			})?;
 		Some(ui.rect(*el))
 	}
 
@@ -884,7 +1015,13 @@ impl MarkdownEditor {
 	}
 
 	/// Brings `at` into view (`center`: in the middle).
-	pub(super) fn reveal<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize, center: bool) {
+	pub(super) fn reveal<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		at: usize,
+		center: bool,
+	) {
 		self.bring(ui, doc, at);
 		let Some(rect) = self.caret_rect(ui, at).or_else(|| self.block_rect(ui, at)) else {
 			return;
@@ -928,9 +1065,19 @@ impl MarkdownEditor {
 		let i = self.chunks.index_of(at);
 		let (map, base, range) = self.ctx_of(i);
 		let src = &self.chunks.src[range];
-		let ctx = Ctx { src, map: &map, base, len: self.chunks.src.len(), style: &self.chunks.style, defs: &self.chunks.defs };
+		let ctx = Ctx {
+			src,
+			map: &map,
+			base,
+			len: self.chunks.src.len(),
+			style: &self.chunks.style,
+			defs: &self.chunks.defs,
+		};
 		let local = at - base;
-		let leaf = ctx.leaf_at(local).or_else(|| ctx.leaves().find(|&l| map.blocks[l as usize].span.start as usize >= local))?;
+		let leaf = ctx.leaf_at(local).or_else(|| {
+			ctx.leaves()
+				.find(|&l| map.blocks[l as usize].span.start as usize >= local)
+		})?;
 		let unit = ops::block::unit_of(&ctx, leaf);
 		let s = &map.blocks[unit as usize].span;
 		Some(base + s.start as usize..base + s.end as usize)
@@ -948,7 +1095,13 @@ enum Placed {
 
 /// The empty table cell holding local `at` in table `leaf`, as its cell
 /// element.
-fn empty_cell<A: 'static>(ui: &Ui<A>, ctx: &Ctx, dom: &Dom, leaf: u32, at: usize) -> Option<Placed> {
+fn empty_cell<A: 'static>(
+	ui: &Ui<A>,
+	ctx: &Ctx,
+	dom: &Dom,
+	leaf: u32,
+	at: usize,
+) -> Option<Placed> {
 	if !matches!(ctx.block(leaf).kind, BlockKind::Table { .. }) {
 		return None;
 	}

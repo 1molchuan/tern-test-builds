@@ -202,7 +202,7 @@ impl Root {
 
 	/// The rows shown now (the filter's while filtering) with their tree and
 	/// selection.
-	pub fn shown(&self) -> (&Tree, &Flat, &Selection) {
+	pub const fn shown(&self) -> (&Tree, &Flat, &Selection) {
 		match &self.filter {
 			Some(f) if f.answered => (&f.tree, &f.flat, &f.sel),
 			_ => (&self.tree, &self.flat, &self.sel),
@@ -210,7 +210,7 @@ impl Root {
 	}
 
 	/// [`Self::shown`], mutably.
-	pub fn shown_mut(&mut self) -> (&mut Tree, &mut Flat, &mut Selection) {
+	pub const fn shown_mut(&mut self) -> (&mut Tree, &mut Flat, &mut Selection) {
 		match &mut self.filter {
 			Some(f) if f.answered => (&mut f.tree, &mut f.flat, &mut f.sel),
 			_ => (&mut self.tree, &mut self.flat, &mut self.sel),
@@ -430,7 +430,7 @@ impl Files {
 	}
 
 	/// The listing options the engines use.
-	fn opts(session_settings: &crate::settings::FileTreeSettings) -> Opts {
+	const fn opts(session_settings: &crate::settings::FileTreeSettings) -> Opts {
 		Opts {
 			hidden:         session_settings.hidden,
 			search_ignored: session_settings.search_ignored,
@@ -439,7 +439,7 @@ impl Files {
 }
 
 /// The row view settings.
-pub fn view_of(settings: &crate::settings::FileTreeSettings) -> View {
+pub const fn view_of(settings: &crate::settings::FileTreeSettings) -> View {
 	View { hidden: settings.hidden, ignored: settings.ignored, compact: settings.compact }
 }
 
@@ -580,21 +580,18 @@ pub fn show_root(session: &mut Session, key: RootKey) {
 		remember(files, &old, 0);
 	}
 	let at = files.roots.iter().position(|r| r.key == key);
-	let mut root = match at {
-		Some(i) => files.roots.remove(i),
-		None => {
-			let mut root = Root::new(key.clone());
-			if let Some(saved) = files.store.get(&identity, &key.path) {
-				root.restore = saved.open.iter().map(|p| p.as_bytes().to_vec()).collect();
-				root.restore_top = saved
-					.top
-					.as_ref()
-					.map(|(p, off)| (p.as_bytes().to_vec(), *off));
-				root.restore_sel = saved.sel.iter().map(|p| p.as_bytes().to_vec()).collect();
-			}
-			root
-		},
-	};
+	let mut root = if let Some(i) = at { files.roots.remove(i) } else {
+ 			let mut root = Root::new(key.clone());
+ 			if let Some(saved) = files.store.get(&identity, &key.path) {
+ 				root.restore = saved.open.iter().map(|p| p.as_bytes().to_vec()).collect();
+ 				root.restore_top = saved
+ 					.top
+ 					.as_ref()
+ 					.map(|(p, off)| (p.as_bytes().to_vec(), *off));
+ 				root.restore_sel = saved.sel.iter().map(|p| p.as_bytes().to_vec()).collect();
+ 			}
+ 			root
+ 		};
 	root.opened = false;
 	root.opened_at = Instant::now();
 	root.asked.clear();
@@ -674,17 +671,14 @@ pub fn pin(session: &mut Session, key: Option<RootKey>) {
 	let Some(tab) = session.tab().map(|t| t.id) else {
 		return;
 	};
-	match key {
-		Some(key) => {
-			session.files.pins.insert(tab, key.clone());
-			show_root(session, key);
-		},
-		None => {
-			session.files.pins.remove(&tab);
-			session.files.following = None;
-			follow(session);
-		},
-	}
+	if let Some(key) = key {
+ 			session.files.pins.insert(tab, key.clone());
+ 			show_root(session, key);
+ 		} else {
+ 			session.files.pins.remove(&tab);
+ 			session.files.following = None;
+ 			follow(session);
+ 		}
 	session.files.generation += 1;
 }
 
@@ -870,7 +864,7 @@ fn apply(
 ) {
 	if let Event::Resolved { dir, root } = event {
 		session.files.resolving.remove(&host);
-		session.files.projects.insert((host, dir.clone()), root);
+		session.files.projects.insert((host, dir), root);
 		// The latest wanted directory may differ: follow again.
 		follow(session);
 		return;
@@ -1455,7 +1449,7 @@ fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<E
 fn follow_record(host: HostId, record: &UndoRecord, effects: &mut Vec<Effect>) {
 	match record {
 		UndoRecord::Renamed { from, to } => {
-			effects.push(Effect::Moved(host, from.clone(), to.clone()))
+			effects.push(Effect::Moved(host, from.clone(), to.clone()));
 		},
 		UndoRecord::Moved { pairs } => {
 			for (from, to) in pairs {

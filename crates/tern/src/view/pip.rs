@@ -2,7 +2,7 @@
 //! block and snapped to one of its corners (the model is `layout::pip` and
 //! `session::pip`).
 //!
-//! **No remount.** A PiP is its block's own `.tn-pane`, kept in `.tn-stage`
+//! **No remount.** A `PiP` is its block's own `.tn-pane`, kept in `.tn-stage`
 //! and restyled by classes: `.pip` with `.pip-glance` (passive: the whole
 //! card is a handle, its content ignores the pointer), `.pip-focus` (the
 //! focused block: keys and pointer go to its content, the head strip is the
@@ -10,24 +10,24 @@
 //! `.pip-moving` while it travels. Grids keep their scrollback, pages their
 //! history, file views their caret.
 //!
-//! **Placement.** Each PiP sits in its owner's *frame* (the owner's content
+//! **Placement.** Each `PiP` sits in its owner's *frame* (the owner's content
 //! box, or the whole stage when the owner is too small), in a column along
 //! the frame's vertical edge per corner, newest in the corner slot; a
 //! column that doesn't fit collapses into a deck (front card, up to three
 //! peeks, a `+N` chip; a click fans it). Positions are written as
 //! `calc(<owner edge>% + <px>)`, so window resizes, the settings sheet and
-//! divider drags move PiPs through CSS alone.
+//! divider drags move `PiPs` through CSS alone.
 //!
 //! **Motion.** A drag moves the card 1:1 on `transform` alone (one style
 //! write per pointer event, no layout, no render); releasing projects the
-//! velocity (UIScrollView's deceleration) to the nearest corner, a side
+//! velocity (`UIScrollView`'s deceleration) to the nearest corner, a side
 //! stash, a dock or another block, commits that once to the session, and
 //! lands on an interruptible spring (response .42 s, ζ .82) sampled into
 //! keyframes the engine plays. Neighbours make room on the tab strip's
 //! spring. Size changes (focus growth, expand, pop out, dock) reveal the
 //! box at its larger size, so a terminal reflows once.
 //!
-//! **Tilt.** A glance PiP turns a few degrees to face its owner's centre
+//! **Tilt.** A glance `PiP` turns a few degrees to face its owner's centre
 //! like a wraparound side monitor (perspective `rotateY`/`rotateX` about its
 //! outer edges: those stay put and the inner ones recede), read off its
 //! position in the frame, so the
@@ -87,7 +87,7 @@ const DWELL_SPEED: f64 = 200.0;
 const THROW_SPEED: f64 = 800.0;
 /// Depth of a dock band along an edge (px).
 const BAND: f32 = 40.0;
-/// The largest share of the frame a focused PiP takes on each axis.
+/// The largest share of the frame a focused `PiP` takes on each axis.
 const MAX_SHARE: f32 = 0.7;
 /// The largest share a glancing one takes: focusing it still grows it by
 /// [`FOCUS_GROWTH`] within [`MAX_SHARE`].
@@ -125,16 +125,16 @@ const STACK: SpringParams = SpringParams { k: 529.0, c: 46.0 };
 const HZ: f64 = 120.0;
 /// Wheel travel per scrolled line over a glance terminal (px).
 const WHEEL_LINE: f32 = 18.0;
-/// A browser PiP's page size when it was born floating (CSS px).
+/// A browser `PiP`'s page size when it was born floating (CSS px).
 const NATURAL: (f32, f32) = (1280.0, 800.0);
 /// The kit browser toolbar's height (`.kit-web-bar`, kit `browser.css`),
-/// shown above the page while a PiP is focused.
+/// shown above the page while a `PiP` is focused.
 const KIT_BAR: f32 = 34.0;
-/// The hairline (px) a browser PiP's page keeps from the card's sides and
+/// The hairline (px) a browser `PiP`'s page keeps from the card's sides and
 /// bottom, so the card's rim frames the page (`.kit-web-page` margin).
 const EDGE: f32 = 1.0;
 
-/// The landing spring: response .42 s, ζ .82 (iOS PiP).
+/// The landing spring: response .42 s, ζ .82 (iOS `PiP`).
 fn landing() -> SpringParams {
 	SpringParams::from_response(0.42, 0.82)
 }
@@ -144,7 +144,7 @@ fn lean_spring() -> SpringParams {
 	SpringParams::from_response(0.3, 0.72)
 }
 
-/// How a PiP is used in this window.
+/// How a `PiP` is used in this window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
 	/// Passive: the card is a handle.
@@ -167,7 +167,7 @@ impl Mode {
 	}
 }
 
-/// Where a PiP of a column shows.
+/// Where a `PiP` of a column shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Deck {
 	/// Whole, in its column (or a deck's front card).
@@ -178,7 +178,7 @@ enum Deck {
 	Hidden,
 }
 
-/// A PiP's frame: its owner's content box (stage px), or the stage.
+/// A `PiP`'s frame: its owner's content box (stage px), or the stage.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Framing {
 	/// The box (stage px).
@@ -198,10 +198,10 @@ struct Framing {
 	r:     f32,
 }
 
-/// Where one PiP is laid out.
+/// Where one `PiP` is laid out.
 #[derive(Clone, Debug, PartialEq)]
 struct Placed {
-	/// The PiP's pane.
+	/// The `PiP`'s pane.
 	pane:   u64,
 	/// Its owner.
 	owner:  u64,
@@ -221,10 +221,10 @@ struct Placed {
 	z:      i32,
 }
 
-/// A stashed (or crowded-out) PiP's edge tab.
+/// A stashed (or crowded-out) `PiP`'s edge tab.
 #[derive(Clone, Debug, PartialEq)]
 struct Stashed {
-	/// The PiP.
+	/// The `PiP`.
 	pane:  u64,
 	/// The edge.
 	side:  Side,
@@ -237,7 +237,7 @@ struct Stashed {
 /// A card travelling on a spring (or an eased curve), interruptible.
 #[derive(Clone, Copy, Debug)]
 struct Flight {
-	/// The PiP.
+	/// The `PiP`.
 	pane:   u64,
 	/// The animation.
 	anim:   AnimId,
@@ -258,7 +258,7 @@ struct Flight {
 /// A card lifted by the pointer.
 #[derive(Clone, Debug)]
 struct Drag {
-	/// The PiP.
+	/// The `PiP`.
 	pane:      u64,
 	/// Its `.tn-pane`.
 	root:      NodeId,
@@ -294,7 +294,7 @@ struct Drag {
 /// in -1..1 (the pointer's place over the card from its centre).
 #[derive(Clone, Copy, Debug)]
 struct Lean {
-	/// The PiP.
+	/// The `PiP`.
 	pane: u64,
 	/// Where it leans to (0, 0 once the pointer left or pressed).
 	to:   (f32, f32),
@@ -311,7 +311,7 @@ struct Lean {
 /// A size change being shown: the box held at `hold` until it lands.
 #[derive(Clone, Copy, Debug)]
 struct Morph {
-	/// The PiP.
+	/// The `PiP`.
 	pane:  u64,
 	/// Where the box stays laid out meanwhile (stage px; `None`: its new
 	/// place).
@@ -326,7 +326,7 @@ struct Morph {
 /// its last box until its motion ends.
 #[derive(Clone, Copy, Debug)]
 struct Exit {
-	/// The PiP.
+	/// The `PiP`.
 	pane: u64,
 	/// Its motion.
 	anim: AnimId,
@@ -335,7 +335,7 @@ struct Exit {
 /// A resize from a grip or a pinch.
 #[derive(Clone, Copy, Debug)]
 struct Sizing {
-	/// The PiP.
+	/// The `PiP`.
 	pane:  u64,
 	/// Size at the start.
 	from:  (f32, f32),
@@ -361,7 +361,7 @@ enum Target {
 /// What a fling landed on, for the next sync's flight.
 #[derive(Clone, Copy, Debug)]
 struct Landing {
-	/// The PiP.
+	/// The `PiP`.
 	pane: u64,
 	/// Where it showed at release (stage px).
 	from: gfx::Rect,
@@ -369,7 +369,7 @@ struct Landing {
 	v:    (f64, f64),
 }
 
-/// The PiP view state of this window (never published).
+/// The `PiP` view state of this window (never published).
 #[derive(Default)]
 pub struct Pips {
 	/// `.tn-pip-guides`.
@@ -380,7 +380,7 @@ pub struct Pips {
 	hot_corner: Option<Corner>,
 	/// `.tn-pip-tabs`, the stash tabs' host.
 	tabs:       NodeId,
-	/// Pooled stash tabs and the PiP each shows.
+	/// Pooled stash tabs and the `PiP` each shows.
 	tab_pool:   Vec<(NodeId, Option<u64>)>,
 	/// Pooled deck chips.
 	chip_pool:  Vec<NodeId>,
@@ -396,7 +396,7 @@ pub struct Pips {
 	stage:      [f32; 2],
 	/// The stage size the last applied layout was written against.
 	stage_seen: [f32; 2],
-	/// What each PiP's style says (the key it was written from).
+	/// What each `PiP`'s style says (the key it was written from).
 	styles:     Vec<(u64, String, String)>,
 	/// Reused buffer.
 	scratch:    String,
@@ -406,25 +406,25 @@ pub struct Pips {
 	drag:       Option<Drag>,
 	/// A fling's landing, for the next sync.
 	landing:    Option<Landing>,
-	/// A PiP coming back from its stash tab.
+	/// A `PiP` coming back from its stash tab.
 	unstash:    Option<u64>,
 	/// Size changes on show.
 	morphs:     Vec<Morph>,
 	/// Cards leaving.
 	exits:      Vec<Exit>,
-	/// The focused PiP fills its frame.
+	/// The focused `PiP` fills its frame.
 	expanded:   Option<u64>,
 	/// The fanned deck: owner, corner, and the pointer left it at (ms).
 	fan:        Option<(u64, Corner, Option<f64>)>,
-	/// PiPs out of room this window (shown as tabs, never saved).
+	/// `PiPs` out of room this window (shown as tabs, never saved).
 	crowded:    Vec<u64>,
-	/// The PiP under the pointer.
+	/// The `PiP` under the pointer.
 	hover:      Option<u64>,
 	/// The pane wearing the owner ring (`.pip-owner`).
 	ring:       Option<u64>,
-	/// ⌥ held over this glance PiP: see-through.
+	/// ⌥ held over this glance `PiP`: see-through.
 	see:        Option<u64>,
-	/// Typing under this glance PiP: it fades aside, until (ms).
+	/// Typing under this glance `PiP`: it fades aside, until (ms).
 	dodge:      Option<(u64, f64)>,
 	/// A grip or pinch resize.
 	sizing:     Option<Sizing>,
@@ -434,7 +434,7 @@ pub struct Pips {
 	typing:     bool,
 	/// Landings committed (one session change and publish per gesture).
 	commits:    u64,
-	/// Nothing laid out yet (boot): PiPs show without arriving.
+	/// Nothing laid out yet (boot): `PiPs` show without arriving.
 	booted:     bool,
 	/// Wheel travel not yet a whole line (glance terminal scrolling).
 	wheel:      f32,
@@ -443,7 +443,7 @@ pub struct Pips {
 }
 
 impl Pips {
-	/// Whether PiP pane `id` shows this sync (placed, leaving or morphing).
+	/// Whether `PiP` pane `id` shows this sync (placed, leaving or morphing).
 	pub fn shows(&self, id: u64) -> bool {
 		self
 			.next
@@ -457,12 +457,12 @@ impl Pips {
 		self.commits
 	}
 
-	/// Whether PiP `id` fills its frame in this window.
+	/// Whether `PiP` `id` fills its frame in this window.
 	pub fn expanded_is(&self, id: u64) -> bool {
 		self.expanded == Some(id)
 	}
 
-	/// Whether pane `id` is laid out as a PiP now.
+	/// Whether pane `id` is laid out as a `PiP` now.
 	pub fn floats(&self, id: u64) -> bool {
 		self.next.iter().chain(&self.laid).any(|p| p.pane == id)
 			|| self.exits.iter().any(|e| e.pane == id)
@@ -505,7 +505,7 @@ fn var_px(ui: &Ui<Tern>, node: NodeId, name: &str) -> Option<f32> {
 	text.strip_suffix("px").unwrap_or(&text).trim().parse().ok()
 }
 
-/// The stage's PiP lengths.
+/// The stage's `PiP` lengths.
 fn looks(app: &Tern) -> Looks {
 	let stage = app.stage.root();
 	Looks {
@@ -521,7 +521,7 @@ fn looks(app: &Tern) -> Looks {
 }
 
 /// Owner rectangle `o`'s frame on a stage of `size` px (below its header
-/// when `head`), or the stage when that leaves no room for a PiP.
+/// when `head`), or the stage when that leaves no room for a `PiP`.
 fn framing(o: Rect, size: [f32; 2], l: Looks, head: bool) -> Framing {
 	let [sw, sh] = size;
 	let top = if head { l.head } else { 0.0 };
@@ -548,7 +548,7 @@ fn framing(o: Rect, size: [f32; 2], l: Looks, head: bool) -> Framing {
 	}
 }
 
-/// Whether the frame leaves room for a PiP at all.
+/// Whether the frame leaves room for a `PiP` at all.
 fn roomy(f: &Framing, l: Looks) -> bool {
 	f.px.w >= MIN_SIZE.0 + 2.0 * l.inset && f.px.h >= MIN_SIZE.1 + 2.0 * l.inset
 }
@@ -587,7 +587,7 @@ impl Aspect {
 	}
 }
 
-/// `size` clamped to a PiP's minimum and to its share of frame `f` in
+/// `size` clamped to a `PiP`'s minimum and to its share of frame `f` in
 /// `mode`, keeping an intrinsic aspect when given. Its height then rounds
 /// up, so the content is bound by the card's whole-px width.
 ///
@@ -651,7 +651,7 @@ fn rest_tilt(p: &Placed) -> (f32, f32) {
 	}
 }
 
-/// Tilt `t` plus PiP `pane`'s lean toward the pointer (deg). The edge under
+/// Tilt `t` plus `PiP` `pane`'s lean toward the pointer (deg). The edge under
 /// the pointer comes forward, as the glance tilt turns an outer edge: a
 /// pointer right of centre gives `rotateY < 0`, below it `rotateX > 0`.
 fn leaned(app: &Tern, pane: u64, (yaw, pitch): (f32, f32)) -> (f32, f32) {
@@ -762,11 +762,11 @@ pub(super) fn laid_rects(tab: &crate::session::Tab) -> Vec<(u64, Rect)> {
 
 /// Whether owners show a header the frame starts below (Preferences ›
 /// Panes; a file block's toolbar in any case).
-fn heads(app: &Tern, multi: bool) -> bool {
+const fn heads(app: &Tern, multi: bool) -> bool {
 	app.session.settings.pane_headers.shows(multi)
 }
 
-/// PiP `pane`'s content aspect in `mode`, when its content has one: a
+/// `PiP` `pane`'s content aspect in `mode`, when its content has one: a
 /// browser's page (inside the hairline, under the strip and, focused, the
 /// toolbar) or a file's intrinsic size (under the strip).
 fn aspect(app: &Tern, pane: u64, mode: Mode) -> Option<Aspect> {
@@ -778,7 +778,7 @@ fn aspect(app: &Tern, pane: u64, mode: Mode) -> Option<Aspect> {
 	(h > 0.0).then(|| Aspect { ratio: w / h, pad: (0.0, STRIP) })
 }
 
-/// A browser PiP's page layout size (CSS px): kept from its split size (or
+/// A browser `PiP`'s page layout size (CSS px): kept from its split size (or
 /// [`NATURAL`] when born floating); the page is scaled to the card.
 fn natural(app: &Tern, pane: u64) -> Option<(f32, f32)> {
 	app.stage.web(pane)?;
@@ -790,7 +790,7 @@ fn natural(app: &Tern, pane: u64) -> Option<(f32, f32)> {
 	)
 }
 
-/// How PiP `pane` is used in this window.
+/// How `PiP` `pane` is used in this window.
 fn mode_of(app: &Tern, pane: u64) -> Mode {
 	if app.session.focus_id() != Some(pane) {
 		Mode::Glance
@@ -801,8 +801,8 @@ fn mode_of(app: &Tern, pane: u64) -> Mode {
 	}
 }
 
-/// Lays out the active tab's PiPs against the stage's current size: every
-/// shown PiP's box, deck state and z-order, and the stash tabs. Stored for
+/// Lays out the active tab's `PiPs` against the stage's current size: every
+/// shown `PiP`'s box, deck state and z-order, and the stash tabs. Stored for
 /// [`sync`]; the stage asks [`Pips::shows`] meanwhile.
 pub fn plan(app: &mut Tern) {
 	let size = app.ui.box_size(app.stage.root());
@@ -1054,10 +1054,10 @@ pub fn mount(app: &mut Tern) {
 /// while it is a split pane), plus its resize grips.
 pub fn attach(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
 	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		press(app, id, ev, false)
+		press(app, id, ev, false);
 	});
 	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-		drag_move(app, id, ev)
+		drag_move(app, id, ev);
 	});
 	ui.on(root, EventKind::PointerUp, move |app: &mut Tern, ev: &mut Event| release(app, id, ev));
 	ui.on(root, EventKind::PointerCancel, move |app: &mut Tern, _: &mut Event| cancel(app, id));
@@ -1080,19 +1080,19 @@ pub fn attach(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
 		let grip = ui!(ui, root => <div class="tn-pip-grip" aria-label={label}/>).root;
 		ui.add_class(grip, axis);
 		ui.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			grip_press(app, id, axes, ev)
+			grip_press(app, id, axes, ev);
 		});
 		ui.on(grip, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-			grip_move(app, id, ev)
+			grip_move(app, id, ev);
 		});
 		ui.on(grip, EventKind::PointerUp, move |app: &mut Tern, _: &mut Event| grip_release(app, id));
 		ui.on(grip, EventKind::LostPointerCapture, move |app: &mut Tern, _: &mut Event| {
-			grip_release(app, id)
+			grip_release(app, id);
 		});
 	}
 }
 
-/// Tree panes that became PiPs since `before` (the stage's last rects):
+/// Tree panes that became `PiPs` since `before` (the stage's last rects):
 /// they pop out from there.
 pub fn note_popped(app: &mut Tern, before: &[(u64, Rect)]) {
 	let Some(tab) = app.session.tab() else {
@@ -1130,7 +1130,7 @@ pub fn note_popped(app: &mut Tern, before: &[(u64, Rect)]) {
 	}
 }
 
-/// PiPs laid out last that are tree panes of the active tab now (docked):
+/// `PiPs` laid out last that are tree panes of the active tab now (docked):
 /// the stage leaves their entrance to [`sync`], which reveals them from
 /// where they floated.
 pub fn docked(app: &Tern) -> Vec<u64> {
@@ -1147,7 +1147,7 @@ pub fn docked(app: &Tern) -> Vec<u64> {
 
 /// Applies [`plan`]'s layout after the stage laid out its panes: styles and
 /// classes, then the motion from where each card showed to where it rests
-/// (`motion`: the stage's own rearrangement runs this many ms, which PiPs
+/// (`motion`: the stage's own rearrangement runs this many ms, which `PiPs`
 /// follow), the stash tabs and the deck chips.
 pub fn sync(app: &mut Tern, motion: Option<f64>) {
 	let placed = std::mem::take(&mut app.pip.next);
@@ -1183,7 +1183,7 @@ pub fn sync(app: &mut Tern, motion: Option<f64>) {
 				match motion {
 					Some(ms) => ease(app, root, p, from, ms),
 					None if b.corner != p.corner || b.owner != p.owner => {
-						fly(app, root, p, from, [0.0, 0.0], landing())
+						fly(app, root, p, from, [0.0, 0.0], landing());
 					},
 					None => fly(app, root, p, from, [0.0, 0.0], STACK),
 				}
@@ -1216,7 +1216,7 @@ pub fn sync(app: &mut Tern, motion: Option<f64>) {
 	app.ui.toggle_class(app.pip.guides, "on", dragging);
 }
 
-/// The PiPs of `prev` docked since (tree panes of the active tab now).
+/// The `PiPs` of `prev` docked since (tree panes of the active tab now).
 fn docked_now(app: &Tern, prev: &[Placed]) -> Vec<u64> {
 	let Some(tab) = app.session.tab() else {
 		return Vec::new();
@@ -1228,7 +1228,7 @@ fn docked_now(app: &Tern, prev: &[Placed]) -> Vec<u64> {
 		.collect()
 }
 
-/// Writes PiP `p`'s box and z-order when they changed.
+/// Writes `PiP` `p`'s box and z-order when they changed.
 fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
 	let hold = app
 		.pip
@@ -1274,7 +1274,7 @@ fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
 	app.pip.scratch = s;
 }
 
-/// A browser PiP's page variables for its card at `bx`: the page keeps its
+/// A browser `PiP`'s page variables for its card at `bx`: the page keeps its
 /// layout size and is scaled to fit inside the card's hairline (`EDGE` on
 /// its sides and bottom), its bottom corners rounded like the card's
 /// (`--pip-pr`, in the page's own px). The scale is snapped so the page
@@ -1293,7 +1293,7 @@ fn page_vars(app: &Tern, s: &mut String, bx: gfx::Rect, p: &Placed) {
 	let _ = write!(s, ";--pip-nw:{nw:.0}px;--pip-nh:{nh:.0}px;--pip-s:{scale};--pip-pr:{pr:.2}px");
 }
 
-/// Sets PiP `pane`'s resting transform unless it already shows it.
+/// Sets `PiP` `pane`'s resting transform unless it already shows it.
 fn set_transform(app: &mut Tern, root: NodeId, pane: u64, value: &str) {
 	let entry = app.pip.styles.iter_mut().find(|(id, ..)| *id == pane);
 	match entry {
@@ -1306,7 +1306,7 @@ fn set_transform(app: &mut Tern, root: NodeId, pane: u64, value: &str) {
 	}
 }
 
-/// Toggles PiP `p`'s classes and names it for assistive technology.
+/// Toggles `PiP` `p`'s classes and names it for assistive technology.
 fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
 	let ui = &mut app.ui;
 	ui.toggle_class(root, "pip", true);
@@ -1356,7 +1356,7 @@ fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
 }
 
 /// Takes pane `root` (floating no longer, or never) back to a split pane's
-/// look: no PiP classes, no transform, no z-order.
+/// look: no `PiP` classes, no transform, no z-order.
 pub fn unfloat(app: &mut Tern, root: NodeId, id: u64) {
 	app.pip.styles.retain(|(pane, ..)| *pane != id);
 	app.pip.leans.retain(|l| l.pane != id);
@@ -1396,19 +1396,16 @@ fn visual(app: &Tern, b: &Placed) -> gfx::Rect {
 /// Pane `pane`'s flight offset (and velocity) at `now`.
 fn flight_state(f: &Flight, now: f64) -> ([f64; 2], [f64; 2]) {
 	let t = ((now - f.t0) / 1000.0).max(0.0);
-	match f.spring {
-		Some(p) => {
-			let (x, vx) = p.eval(f.x0[0] - f.end[0], f.v0[0], t);
-			let (y, vy) = p.eval(f.x0[1] - f.end[1], f.v0[1], t);
-			([x + f.end[0], y + f.end[1]], [vx, vy])
-		},
-		None => {
-			// `--out` is close to a cubic ease-out.
-			let q = (t * 1000.0 / f.ms).clamp(0.0, 1.0);
-			let left = (1.0 - q).powi(3);
-			([f.x0[0] * left, f.x0[1] * left], [0.0, 0.0])
-		},
-	}
+	if let Some(p) = f.spring {
+ 			let (x, vx) = p.eval(f.x0[0] - f.end[0], f.v0[0], t);
+ 			let (y, vy) = p.eval(f.x0[1] - f.end[1], f.v0[1], t);
+ 			([x + f.end[0], y + f.end[1]], [vx, vy])
+ 		} else {
+ 			// `--out` is close to a cubic ease-out.
+ 			let q = (t * 1000.0 / f.ms).clamp(0.0, 1.0);
+ 			let left = (1.0 - q).powi(3);
+ 			([f.x0[0] * left, f.x0[1] * left], [0.0, 0.0])
+ 		}
 }
 
 /// Pane `pane`'s current flight offset (0 at rest).
@@ -1466,7 +1463,7 @@ fn calm(app: &Tern, p: &Placed) -> bool {
 		&& !app.pip.exits.iter().any(|e| e.pane == p.pane)
 }
 
-/// The pointer at viewport (`x`, `y`) moves over PiP `id` (not held): a calm
+/// The pointer at viewport (`x`, `y`) moves over `PiP` `id` (not held): a calm
 /// glance card leans toward it.
 fn aim(app: &mut Tern, id: u64, x: f32, y: f32) {
 	if app.ui.reduced_motion {
@@ -1503,7 +1500,7 @@ fn aim(app: &mut Tern, id: u64, x: f32, y: f32) {
 	}
 }
 
-/// The pointer left (or pressed) PiP `id`: its lean eases back.
+/// The pointer left (or pressed) `PiP` `id`: its lean eases back.
 fn unaim(app: &mut Tern, id: u64) {
 	if let Some(l) = app.pip.leans.iter_mut().find(|l| l.pane == id) {
 		l.to = (0.0, 0.0);
@@ -1743,38 +1740,35 @@ fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 	if app.ui.reduced_motion {
 		return;
 	}
-	let (anim, ms) = match stashed {
-		Some(side) => {
-			let to = off_edge(b, side);
-			let end = [f64::from(to.x - b.bx.x), f64::from(to.y - b.bx.y)];
-			let x0 = [f64::from(from.x - b.bx.x), f64::from(from.y - b.bx.y)];
-			let spring = landing();
-			let rel = [x0[0] - end[0], x0[1] - end[1]];
-			let (bx, frame) = (b.bx, b.frame);
-			let (keys, ms) = fling::spring_frames_from(spring, rel, v, HZ, |[x, y]| {
-				let (x, y) = (x + end[0], y + end[1]);
-				#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
-				let at = gfx::Rect::new(bx.x + x as f32, bx.y + y as f32, bx.w, bx.h);
-				Frame::new().set(Property::Transform, transform_of((x, y), tilt(at, &frame), None))
-			});
-			(
-				app.ui
-					.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards)),
-				ms,
-			)
-		},
-		None => {
-			let keys = frames([
-				Frame::new().set(Property::Opacity, "1"),
-				Frame::new().set(Property::Opacity, "0"),
-			]);
-			(
-				app.ui
-					.animate(root, keys, timing(FADE_MS, TimingFunction::Linear, Fill::Forwards)),
-				FADE_MS,
-			)
-		},
-	};
+	let (anim, ms) = if let Some(side) = stashed {
+ 			let to = off_edge(b, side);
+ 			let end = [f64::from(to.x - b.bx.x), f64::from(to.y - b.bx.y)];
+ 			let x0 = [f64::from(from.x - b.bx.x), f64::from(from.y - b.bx.y)];
+ 			let spring = landing();
+ 			let rel = [x0[0] - end[0], x0[1] - end[1]];
+ 			let (bx, frame) = (b.bx, b.frame);
+ 			let (keys, ms) = fling::spring_frames_from(spring, rel, v, HZ, |[x, y]| {
+ 				let (x, y) = (x + end[0], y + end[1]);
+ 				#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
+ 				let at = gfx::Rect::new(bx.x + x as f32, bx.y + y as f32, bx.w, bx.h);
+ 				Frame::new().set(Property::Transform, transform_of((x, y), tilt(at, &frame), None))
+ 			});
+ 			(
+ 				app.ui
+ 					.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards)),
+ 				ms,
+ 			)
+ 		} else {
+ 			let keys = frames([
+ 				Frame::new().set(Property::Opacity, "1"),
+ 				Frame::new().set(Property::Opacity, "0"),
+ 			]);
+ 			(
+ 				app.ui
+ 					.animate(root, keys, timing(FADE_MS, TimingFunction::Linear, Fill::Forwards)),
+ 				FADE_MS,
+ 			)
+ 		};
 	let pane = b.pane;
 	app.ui.after(ms, move |app: &mut Tern| {
 		if let Some(at) = app.pip.exits.iter().position(|e| e.pane == pane) {
@@ -1865,7 +1859,7 @@ fn write_held(app: &mut Tern, root: NodeId, p: &Placed, hold: gfx::Rect) {
 }
 
 /// Pop out: the pane keeps its split box and scales down into its corner,
-/// cropped to the PiP's aspect, then lays out once at PiP size.
+/// cropped to the `PiP`'s aspect, then lays out once at `PiP` size.
 fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 	let [sw, sh] = app.pip.stage;
 	let from = gfx::Rect::new(r.x * sw, r.y * sh, r.w * sw, r.h * sh);
@@ -1991,7 +1985,7 @@ fn dock_reveal(app: &mut Tern, b: &Placed) {
 	});
 }
 
-/// Shows (`on`) a still of PiP `pane`'s page in place of its native web
+/// Shows (`on`) a still of `PiP` `pane`'s page in place of its native web
 /// view while a morph scales or crops it; back to the live page after.
 fn freeze(app: &mut Tern, pane: u64, on: bool) {
 	let Tern { ui, stage, .. } = app;
@@ -2004,7 +1998,7 @@ fn freeze(app: &mut Tern, pane: u64, on: bool) {
 	}
 }
 
-/// The wheel over a glance PiP (whose content ignores the pointer) scrolls
+/// The wheel over a glance `PiP` (whose content ignores the pointer) scrolls
 /// its content: a terminal's scrollback (a page keeps its own wheel through
 /// `data-web-wheel`).
 fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
@@ -2175,7 +2169,7 @@ fn fan(app: &mut Tern, owner: u64, corner: Corner) {
 	app.render();
 }
 
-/// Brings stashed PiP `pane` back to its corner.
+/// Brings stashed `PiP` `pane` back to its corner.
 pub fn unstash(app: &mut Tern, pane: u64) {
 	app.pip.unstash = Some(pane);
 	app.session.stash_pip(pane, None);
@@ -2184,7 +2178,7 @@ pub fn unstash(app: &mut Tern, pane: u64) {
 
 // ------------------------------------------------------------ pointer
 
-/// A press on PiP `id` (`head`: on its head strip): a glance card lifts
+/// A press on `PiP` `id` (`head`: on its head strip): a glance card lifts
 /// from anywhere, a focused one only by its strip; the secondary button
 /// opens its menu.
 pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
@@ -2278,7 +2272,7 @@ fn lifted(app: &mut Tern, root: NodeId) {
 	app.ui.toggle_class(app.pip.guides, "on", true);
 }
 
-/// The pointer moves over PiP `id` (captured while dragging).
+/// The pointer moves over `PiP` `id` (captured while dragging).
 fn drag_move(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(d) = app.pip.drag.as_mut().filter(|d| d.pane == id) else {
 		aim(app, id, ev.x, ev.y);
@@ -2456,31 +2450,28 @@ fn dock_band(app: &mut Tern, local: (f32, f32), v: (f64, f64), shift: bool, now:
 	let speed = v.0.hypot(v.1);
 	let (base_w, base_h) = (d.base.w, d.base.h);
 	let band = d.band;
-	let armed_now = match hit {
-		Some((id, dir, px)) => {
-			let since = match band {
-				Some((b, bd, t)) if b == id && bd == dir => t,
-				_ => now,
-			};
-			if let Some(d) = app.pip.drag.as_mut() {
-				d.band = Some((id, dir, since));
-			}
-			let rested = speed < DWELL_SPEED && now - since >= DWELL_MS;
-			(shift || rested).then(|| {
-				let share = match dir {
-					Dir::Left | Dir::Right => (base_w / px.w).clamp(0.25, 0.5),
-					Dir::Up | Dir::Down => (base_h / px.h).clamp(0.25, 0.5),
-				};
-				(id, dir, share)
-			})
-		},
-		None => {
-			if let Some(d) = app.pip.drag.as_mut() {
-				d.band = None;
-			}
-			None
-		},
-	};
+	let armed_now = if let Some((id, dir, px)) = hit {
+ 			let since = match band {
+ 				Some((b, bd, t)) if b == id && bd == dir => t,
+ 				_ => now,
+ 			};
+ 			if let Some(d) = app.pip.drag.as_mut() {
+ 				d.band = Some((id, dir, since));
+ 			}
+ 			let rested = speed < DWELL_SPEED && now - since >= DWELL_MS;
+ 			(shift || rested).then(|| {
+ 				let share = match dir {
+ 					Dir::Left | Dir::Right => (base_w / px.w).clamp(0.25, 0.5),
+ 					Dir::Up | Dir::Down => (base_h / px.h).clamp(0.25, 0.5),
+ 				};
+ 				(id, dir, share)
+ 			})
+ 		} else {
+ 			if let Some(d) = app.pip.drag.as_mut() {
+ 				d.band = None;
+ 			}
+ 			None
+ 		};
 	// Resting without moving still arms: look again once the dwell is up.
 	if hit.is_some() && armed_now.is_none() && band.is_none() {
 		let at = local;
@@ -2536,7 +2527,7 @@ fn set_armed(app: &mut Tern, armed: Option<(u64, Dir, f32)>) {
 	super::panedrag::show_zone(app, zone);
 }
 
-/// The press on PiP `id` ends: a click, or a throw that lands somewhere.
+/// The press on `PiP` `id` ends: a click, or a throw that lands somewhere.
 fn release(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(d) = app.pip.drag.take_if(|d| d.pane == id) else {
 		return;
@@ -2669,11 +2660,11 @@ fn dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 }
 
-/// The pointer enters (`Some`) or leaves a PiP, or [`sync`] rechecks the
-/// one under it: the hovered PiP's owner wears a ring, and the pane that
-/// wore it last drops it. The ring's pane is tracked on its own, so a PiP
+/// The pointer enters (`Some`) or leaves a `PiP`, or [`sync`] rechecks the
+/// one under it: the hovered `PiP`'s owner wears a ring, and the pane that
+/// wore it last drops it. The ring's pane is tracked on its own, so a `PiP`
 /// docked, closed or rebound under the pointer (no leave follows, or it
-/// comes once the PiP is gone) never strands it.
+/// comes once the `PiP` is gone) never strands it.
 fn hover(app: &mut Tern, id: Option<u64>) {
 	app.pip.hover = id.filter(|&i| app.session.is_pip(i));
 	let owner = app
@@ -2722,7 +2713,7 @@ pub fn option(app: &mut Tern, down: bool) {
 	set_see(app, want);
 }
 
-/// Makes PiP `see` see-through (and the previous one solid again).
+/// Makes `PiP` `see` see-through (and the previous one solid again).
 fn set_see(app: &mut Tern, see: Option<u64>) {
 	if app.pip.see == see {
 		return;
@@ -2735,8 +2726,8 @@ fn set_see(app: &mut Tern, see: Option<u64>) {
 	app.pip.see = see;
 }
 
-/// Typing in block `id`: the float layout's PiP strips fade with its pill,
-/// and a glance PiP over the owner's cursor fades aside (28 %,
+/// Typing in block `id`: the float layout's `PiP` strips fade with its pill,
+/// and a glance `PiP` over the owner's cursor fades aside (28 %,
 /// click-through) until typing pauses or the cursor leaves it. It never
 /// moves on its own.
 pub fn typed(app: &mut Tern, id: u64) {
@@ -2803,7 +2794,7 @@ fn set_dodge(app: &mut Tern, dodge: Option<u64>) {
 	app.pip.dodge = dodge.map(|p| (p, app.ui.now + DODGE_MS));
 }
 
-/// Shows or hides the float layout's PiP strips (typing).
+/// Shows or hides the float layout's `PiP` strips (typing).
 fn set_typing(app: &mut Tern, on: bool) {
 	app.pip.typing = on;
 	for p in app.pip.laid.clone() {
@@ -2813,7 +2804,7 @@ fn set_typing(app: &mut Tern, on: bool) {
 	}
 }
 
-/// A pinch over PiP `id`: its size scales around its anchored corner (the
+/// A pinch over `PiP` `id`: its size scales around its anchored corner (the
 /// font zoom never sees it).
 fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 	if !app.session.is_pip(id) {
@@ -2849,7 +2840,7 @@ fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 	relayout(app);
 }
 
-/// A press on one of PiP `id`'s resize grips.
+/// A press on one of `PiP` `id`'s resize grips.
 fn grip_press(app: &mut Tern, id: u64, axes: (bool, bool), ev: &mut Event) {
 	if !app.session.is_pip(id) || ev.button != PointerButton::Primary {
 		return;
@@ -2914,7 +2905,7 @@ fn finish_sizing(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// Re-lays the PiPs alone (a live resize): styles and grids, no render.
+/// Re-lays the `PiPs` alone (a live resize): styles and grids, no render.
 fn relayout(app: &mut Tern) {
 	plan(app);
 	let placed = app.pip.next.clone();
@@ -2931,7 +2922,7 @@ fn relayout(app: &mut Tern) {
 // ------------------------------------------------------------ keyboard
 
 /// ⌃⌘P: pops the focused split pane out (over the block taking its place,
-/// in the corner nearest it), or docks the focused PiP back (where it came
+/// in the corner nearest it), or docks the focused `PiP` back (where it came
 /// from when that split is still there, else beside its owner). A tab of
 /// one block has nothing to float over: a toast says so.
 pub fn toggle(app: &mut Tern) {
@@ -2954,7 +2945,7 @@ pub fn toggle(app: &mut Tern) {
 	app.render();
 }
 
-/// Docks the focused PiP (`dir`: beside its owner that way; `None`: back
+/// Docks the focused `PiP` (`dir`: beside its owner that way; `None`: back
 /// where it came from, else on the side its corner faces), taking about its
 /// own size of the owner.
 pub fn dock_focused(app: &mut Tern, dir: Option<Dir>) {
@@ -2975,7 +2966,7 @@ pub fn dock_focused(app: &mut Tern, dir: Option<Dir>) {
 	}
 }
 
-/// ⇧⌘↵ on a focused PiP: fills its frame, or back.
+/// ⇧⌘↵ on a focused `PiP`: fills its frame, or back.
 pub fn toggle_expand(app: &mut Tern) {
 	let Some(id) = app.session.focus_id().filter(|&id| app.session.is_pip(id)) else {
 		return;
@@ -2988,7 +2979,7 @@ pub fn toggle_expand(app: &mut Tern) {
 	app.render();
 }
 
-/// ⌃⌘←↑→↓ on a focused PiP: grows or shrinks it by [`KEY_STEP`] away from
+/// ⌃⌘←↑→↓ on a focused `PiP`: grows or shrinks it by [`KEY_STEP`] away from
 /// its anchored corner.
 pub fn key_resize(app: &mut Tern, dir: Dir) {
 	let Some(id) = app.session.focus_id().filter(|&id| app.session.is_pip(id)) else {
@@ -3017,7 +3008,7 @@ pub fn key_resize(app: &mut Tern, dir: Dir) {
 	app.render();
 }
 
-/// Where tab `tab`'s shown PiPs sit on a stage of `stage` px, as fractions
+/// Where tab `tab`'s shown `PiPs` sit on a stage of `stage` px, as fractions
 /// (tab peek's thumbnails): each owner's corner columns, as the stage lays
 /// them out without decks.
 pub fn thumbs(tab: &crate::session::Tab, stage: [f32; 2]) -> Vec<(u64, Rect)> {
@@ -3048,7 +3039,7 @@ pub fn thumbs(tab: &crate::session::Tab, stage: [f32; 2]) -> Vec<(u64, Rect)> {
 	out
 }
 
-/// PiP `id`'s box as fractions of the stage, while it shows (overlays that
+/// `PiP` `id`'s box as fractions of the stage, while it shows (overlays that
 /// sit on a block's corner, like the find bar, follow it).
 pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
 	let p = app
@@ -3065,14 +3056,14 @@ pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
 	})
 }
 
-/// Whether the focused block floats (keys that act on PiPs apply).
+/// Whether the focused block floats (keys that act on `PiPs` apply).
 pub fn focused(app: &Tern) -> bool {
 	app.session
 		.focus_id()
 		.is_some_and(|id| app.session.is_pip(id))
 }
 
-/// ⌃⌥⌘P: hides every PiP of the tab against its side, or brings them back.
+/// ⌃⌥⌘P: hides every `PiP` of the tab against its side, or brings them back.
 pub fn stash_all(app: &mut Tern) {
 	let hide = !app.session.pips_hidden();
 	app.session.stash_all(hide);
@@ -3092,7 +3083,7 @@ pub fn new_browser(app: &mut Tern, url: &str) {
 	}
 }
 
-/// Moves the focused PiP to `corner` of its owner.
+/// Moves the focused `PiP` to `corner` of its owner.
 pub fn to_corner(app: &mut Tern, corner: Corner) {
 	let Some(p) = app
 		.session
@@ -3120,7 +3111,7 @@ fn tidy(app: &mut Tern) {
 }
 
 /// Per frame: folds a fanned deck back once the pointer left it, ends the
-/// typing dodge, and re-lays PiPs when the stage changed size (their sizes
+/// typing dodge, and re-lays `PiPs` when the stage changed size (their sizes
 /// and decks depend on it; positions follow in CSS). True while a dwell or
 /// fold is pending.
 pub fn tick(app: &mut Tern) -> bool {
@@ -3154,7 +3145,7 @@ pub fn tick(app: &mut Tern) -> bool {
 
 // ------------------------------------------------------------ menu
 
-/// PiP `id`'s menu: focus, return to split, dock, corners, owner, the
+/// `PiP` `id`'s menu: focus, return to split, dock, corners, owner, the
 /// block's own items, close.
 pub fn pip_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let Some(p) = app.session.pip(id).cloned() else {
@@ -3252,7 +3243,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 
 // ------------------------------------------------------------ state
 
-/// The `state` JSON of the active tab's PiPs.
+/// The `state` JSON of the active tab's `PiPs`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn state(app: &Tern) -> serde_json::Value {
 	let Some(tab) = app.session.tab() else {
@@ -3291,14 +3282,14 @@ pub fn state(app: &Tern) -> serde_json::Value {
 
 // ------------------------------------------------------------ scripts
 
-/// A `pip` world command (scenarios and automation). PiPs are named by
+/// A `pip` world command (scenarios and automation). `PiPs` are named by
 /// their 1-based place in the active tab's list (`#1` is the oldest);
-/// without one, the focused PiP, else the newest.
+/// without one, the focused `PiP`, else the newest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Script {
 	/// `pip float [<corner>]`: pop the focused split pane out.
 	Float(Option<Corner>),
-	/// `pip new [<corner>] ["<address>"]`: a browser PiP over the focused
+	/// `pip new [<corner>] ["<address>"]`: a browser `PiP` over the focused
 	/// block.
 	New(Option<Corner>, String),
 	/// `pip corner [<n>] <corner>`.
@@ -3323,7 +3314,7 @@ pub enum Script {
 	Expand,
 	/// `pip resize [<n>] <w> <h>`.
 	Resize(Option<usize>, u32, u32),
-	/// `pip fan [<n>]`: fans the deck PiP `n` is in.
+	/// `pip fan [<n>]`: fans the deck `PiP` `n` is in.
 	Fan(Option<usize>),
 	/// `pip see [<n>]`: ⌥ held over it.
 	See(Option<usize>),
@@ -3412,8 +3403,8 @@ impl Script {
 		Ok(parsed)
 	}
 
-	/// The PiP a command names: `#n` in the active tab's list, else the
-	/// focused PiP, else the newest.
+	/// The `PiP` a command names: `#n` in the active tab's list, else the
+	/// focused `PiP`, else the newest.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn pick(app: &Tern, nth: Option<usize>) -> Option<u64> {
 		let tab = app.session.tab()?;
@@ -3573,7 +3564,7 @@ impl Script {
 	}
 }
 
-/// Lifts PiP `id` as a press on its centre would (scripts).
+/// Lifts `PiP` `id` as a press on its centre would (scripts).
 #[cfg(not(target_arch = "wasm32"))]
 fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_window::CommandError> {
 	let fail =

@@ -521,7 +521,7 @@ fn indent(text: &str) -> Option<(usize, usize)> {
 			_ => break,
 		}
 	}
-	(width >= 2).then(|| (width, if tabs || width % 4 == 0 { 4 } else { 2 }))
+	(width >= 2).then_some((width, if tabs || width % 4 == 0 { 4 } else { 2 }))
 }
 
 /// The fold row between two hunks: `⋯ N unchanged lines` (just `⋯` when the

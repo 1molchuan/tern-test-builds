@@ -181,8 +181,10 @@ struct Shared {
 
 /// The process's queue.
 #[cfg(not(target_arch = "wasm32"))]
-static SHARED: std::sync::LazyLock<Shared> =
-	std::sync::LazyLock::new(|| Shared { jobs: Mutex::new(VecDeque::new()), ready: Condvar::new() });
+static SHARED: std::sync::LazyLock<Shared> = std::sync::LazyLock::new(|| Shared {
+	jobs:  Mutex::new(VecDeque::new()),
+	ready: Condvar::new(),
+});
 
 /// The shared queue, starting the workers on first use.
 #[cfg(not(target_arch = "wasm32"))]
@@ -303,7 +305,7 @@ mod tests {
 		fn run(&mut self, budget: &Budget, out: &mut Vec<u64>) -> bool {
 			while self.at < self.to {
 				self.at += 1;
-				if self.at % 1024 == 0 && budget.over() {
+				if self.at.is_multiple_of(1024) && budget.over() {
 					out.push(self.at);
 					return false;
 				}

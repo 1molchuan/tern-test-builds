@@ -20,8 +20,8 @@
 
 use std::{collections::VecDeque, ops::Range, sync::Arc};
 
-use stencil_kit::highlight::{Grammar, Lines, Tracker};
 use smallvec::SmallVec;
+use stencil_kit::highlight::{Grammar, Lines, Tracker};
 use stencil_textbuf::{
 	ChangeSet, History, Rope, Transaction,
 	encoding::{self, Indent},
@@ -107,7 +107,11 @@ pub const fn indent_unit(indent: Indent) -> &'static str {
 	match indent {
 		Indent::Tabs => "\t",
 		Indent::Spaces(n) => {
-			let n = if n as usize > SPACES.len() { SPACES.len() } else { n as usize };
+			let n = if n as usize > SPACES.len() {
+				SPACES.len()
+			} else {
+				n as usize
+			};
 			SPACES.split_at(n).0
 		},
 	}
@@ -206,7 +210,7 @@ impl Document {
 	}
 
 	/// The highlighter, when the text is highlighted.
-	pub fn highlight(&mut self) -> Option<&mut Tracker> {
+	pub const fn highlight(&mut self) -> Option<&mut Tracker> {
 		self.highlight.as_mut()
 	}
 
@@ -256,7 +260,7 @@ impl Document {
 	/// Appends a loaded chunk (progressive loads paint before the end
 	/// arrives); its leaves are shared, not copied.
 	pub fn append(&mut self, chunk: Rope) {
-		if chunk.len() == 0 {
+		if chunk.is_empty() {
 			return;
 		}
 		let at = self.text.len();
@@ -267,11 +271,11 @@ impl Document {
 		if let Some(tracker) = &mut self.highlight {
 			tracker.edit(snapshot(&self.text), old_last, 1, new_last - old_last + 1);
 		}
-		self.push(Change::Append { at, len, splice: Splice {
-			at:       old_last,
-			removed:  1,
-			inserted: new_last - old_last + 1,
-		} });
+		self.push(Change::Append {
+			at,
+			len,
+			splice: Splice { at: old_last, removed: 1, inserted: new_last - old_last + 1 },
+		});
 	}
 
 	/// Replaces the whole text without a mapping (reopened with another

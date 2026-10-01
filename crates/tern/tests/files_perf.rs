@@ -242,7 +242,7 @@ impl Watch {
 		// that row is a folder's own.
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "row indices")]
 		let under = ((scroll / ROW).ceil() as usize).min(rows - 1);
-		let want = (under % PER != 0).then(|| name(under / PER * PER));
+		let want = (!under.is_multiple_of(PER)).then(|| name(under / PER * PER));
 		let stuck = run(session, "tree .ft-stuck").expect("tree");
 		let stuck: Vec<String> = stuck["nodes"]
 			.as_array()

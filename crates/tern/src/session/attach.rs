@@ -100,7 +100,7 @@ struct Presence {
 /// What a daemon keeps for the next window, in its own ids (scripts edit
 /// it too: [`crate::daemon::script`]).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(crate) struct Structure {
+pub struct Structure {
 	/// Sessions in switcher order.
 	pub(crate) spaces: Vec<SavedSpace>,
 	/// The session shown.
@@ -128,7 +128,7 @@ pub(crate) struct Structure {
 
 /// A saved [`Space`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct SavedSpace {
+pub struct SavedSpace {
 	/// Id.
 	pub(crate) id:   u64,
 	/// Name.
@@ -137,7 +137,7 @@ pub(crate) struct SavedSpace {
 
 /// A saved [`Tab`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct SavedTab {
+pub struct SavedTab {
 	/// Id.
 	pub(crate) id:     u64,
 	/// Its session.
@@ -163,7 +163,7 @@ pub(crate) struct SavedTab {
 
 /// A saved [`Pane`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct SavedPane {
+pub struct SavedPane {
 	/// Id.
 	pub(crate) id:       u64,
 	/// Working directory.

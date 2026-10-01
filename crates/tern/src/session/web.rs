@@ -103,7 +103,7 @@ impl Session {
 	}
 
 	/// Opens a browser block on `url` (blank while empty) floating over the
-	/// focused pane (a focused PiP's owner) in the bottom-right corner, in
+	/// focused pane (a focused `PiP`'s owner) in the bottom-right corner, in
 	/// its directory; it takes focus. Its id, or `None` without a tab.
 	pub fn new_browser_pip(&mut self, url: &str) -> Option<u64> {
 		let owner = self.tab()?.zoom_target();
@@ -117,7 +117,7 @@ impl Session {
 	}
 
 	/// Opens a browser block showing `page` floating over block `over` (a
-	/// PiP's owner when `over` floats) in `corner`, laying the page out at
+	/// `PiP`'s owner when `over` floats) in `corner`, laying the page out at
 	/// `natural` CSS px, in the owner's directory; the focus stays where it
 	/// is. Its id, or `None` when `over` is in no tab.
 	pub fn open_browser_pip(

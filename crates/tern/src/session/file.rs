@@ -202,7 +202,7 @@ pub enum Where {
 	Beside,
 	/// A new split below the focused pane.
 	Below,
-	/// A new split on side `dir` of pane `id` (the leaf a PiP floats
+	/// A new split on side `dir` of pane `id` (the leaf a `PiP` floats
 	/// over), in that pane's tab: a file dropped on a pane's edge.
 	Split(u64, Dir),
 	/// A new tab.
@@ -400,21 +400,21 @@ impl FileBlock {
 	/// stays its own).
 	pub fn follow(&mut self, host: HostId, saved: &SavedFile) {
 		let file = FileRef { host, path: PathBuf::from(&saved.path) };
-		if file != self.file {
-			self.show(file, true);
-			self.apply(saved);
-		} else {
-			if saved.goto.is_some() {
-				self.goto = saved.goto;
-			}
-			if let Some(mode) = Mode::parse(&saved.mode).filter(|&m| self.allows(m)) {
-				self.mode = mode;
-			}
-			self.preview = saved.preview;
-			if self.is_note() && saved.title.is_some() {
-				self.title.clone_from(&saved.title);
-			}
-		}
+		if file == self.file {
+  			if saved.goto.is_some() {
+  				self.goto = saved.goto;
+  			}
+  			if let Some(mode) = Mode::parse(&saved.mode).filter(|&m| self.allows(m)) {
+  				self.mode = mode;
+  			}
+  			self.preview = saved.preview;
+  			if self.is_note() && saved.title.is_some() {
+  				self.title.clone_from(&saved.title);
+  			}
+  		} else {
+  			self.show(file, true);
+  			self.apply(saved);
+  		}
 	}
 
 	/// Takes a saved block's mode, view, preview state, note title and
@@ -751,11 +751,10 @@ impl Session {
 				}
 			},
 		};
-		if let Some(block) = self.pane_mut(opened.id).and_then(Pane::file_mut) {
-			if goto.is_some() {
+		if let Some(block) = self.pane_mut(opened.id).and_then(Pane::file_mut)
+			&& goto.is_some() {
 				block.goto = goto;
 			}
-		}
 		self.note_file_focus();
 		self.touch();
 		Some(opened)
@@ -1051,7 +1050,7 @@ impl Session {
 	}
 
 	/// Puts new block `id` on the `dir` side of pane `target` (the leaf a
-	/// PiP floats over), half and half, and focuses it; beside the focused
+	/// `PiP` floats over), half and half, and focuses it; beside the focused
 	/// pane when `target` is gone.
 	fn split_file(&mut self, target: u64, id: u64, dir: Dir) {
 		let target = self.pip(target).map_or(target, |p| p.owner);

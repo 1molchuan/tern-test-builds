@@ -769,8 +769,8 @@ mod tests {
 		assert_eq!(head.header("upgrade"), Some("websocket"));
 		let huge = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(MAX_HEAD));
 		assert!(read_head(&mut huge.as_bytes()).is_err());
-		assert!(read_head(&mut "GET / SPDY/3\r\n\r\n".as_bytes()).is_err());
-		assert!(read_head(&mut "GET / HTTP/1.1\r\nno colon\r\n\r\n".as_bytes()).is_err());
+		assert!(read_head(&mut b"GET / SPDY/3\r\n\r\n".as_slice()).is_err());
+		assert!(read_head(&mut b"GET / HTTP/1.1\r\nno colon\r\n\r\n".as_slice()).is_err());
 	}
 
 	#[test]

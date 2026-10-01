@@ -74,7 +74,7 @@ pub struct Geo {
 }
 
 /// One paint step. Geometry is an index into [`Plan::geos`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
 	/// Opens a layer for stacking context `node` (effects and/or a transform).
 	Push {
@@ -761,13 +761,10 @@ fn clip_shape(
 	geo: Geo,
 	axes: Option<[bool; 2]>,
 ) -> Option<(gfx::Rect, gfx::Radii)> {
-	match axes {
-		Some(axes) => Some(BoxGeom::of(doc, node, geo.origin, geo.snap).overflow_clip(axes)),
-		None => {
-			let n = doc.node(node);
-			geometry::clip_path(&n.style.computed, geo.origin, n.layout.width, n.layout.height)
-		},
-	}
+	if let Some(axes) = axes { Some(BoxGeom::of(doc, node, geo.origin, geo.snap).overflow_clip(axes)) } else {
+ 			let n = doc.node(node);
+ 			geometry::clip_path(&n.style.computed, geo.origin, n.layout.width, n.layout.height)
+ 		}
 }
 
 #[cfg(test)]

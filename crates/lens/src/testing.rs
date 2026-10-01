@@ -81,7 +81,7 @@ fn append(line: &mut OutputLine, runs: &[Run], screen: &Screen) {
 			match line.links.last_mut() {
 				// A run continuing the previous one's link extends it.
 				Some((last, href)) if (last.end, href.as_str()) == (range.start, uri) => {
-					last.end = range.end
+					last.end = range.end;
 				},
 				_ => line.links.push((range, uri.to_owned())),
 			}

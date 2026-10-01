@@ -143,8 +143,12 @@ impl Tier {
 	pub const fn reason(self) -> Option<&'static str> {
 		match self {
 			Self::Full => None,
-			Self::Large => Some("Over 64 MB: highlighting, wrap, git markers and bracket matching are off"),
-			Self::Paged => Some("Over 512 MB: read-only; highlighting, wrap, git markers and bracket matching are off"),
+			Self::Large => {
+				Some("Over 64 MB: highlighting, wrap, git markers and bracket matching are off")
+			},
+			Self::Paged => Some(
+				"Over 512 MB: read-only; highlighting, wrap, git markers and bracket matching are off",
+			),
 			Self::HexPaged => Some("Over 2 GB: shown as hex, a page at a time"),
 		}
 	}

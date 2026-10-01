@@ -171,7 +171,9 @@ pub fn tabs_dir() -> PathBuf {
 /// [`media`]'s root, built on first use.
 static MEDIA: LazyLock<Result<PathBuf, String>> = LazyLock::new(|| {
 	let orbit = REPO.clone()?;
-	let dir = orbit.parent().ok_or("the fixture repository has no parent")?;
+	let dir = orbit
+		.parent()
+		.ok_or("the fixture repository has no parent")?;
 	let root = build_media(dir).map_err(|error| format!("building the image fixture: {error}"))?;
 	// Resolved, as git reports repository roots.
 	Ok(root.canonicalize().unwrap_or(root))
@@ -217,7 +219,8 @@ fn badge(colors: [[u8; 3]; 2], disc: [f32; 2]) -> Vec<u8> {
 		for x in 0..W {
 			let (px, py) = (f32::from(x) + 0.5, f32::from(y) + 0.5);
 			// Signed distance past the rounded rectangle's edge, for coverage.
-			let (dx, dy) = ((px - wf / 2.0).abs() - (wf / 2.0 - R), (py - hf / 2.0).abs() - (hf / 2.0 - R));
+			let (dx, dy) =
+				((px - wf / 2.0).abs() - (wf / 2.0 - R), (py - hf / 2.0).abs() - (hf / 2.0 - R));
 			let outside = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - R;
 			let alpha = (0.5 - outside).clamp(0.0, 1.0);
 			let t = f32::midpoint(px / wf, py / hf);

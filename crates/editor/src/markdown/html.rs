@@ -221,8 +221,16 @@ mod tests {
 	#[test]
 	fn copied_markdown_keeps_its_structure_as_html() {
 		assert_eq!(render("# A *b*"), "<h1>A <em>b</em></h1>");
-		assert_eq!(render("- [x] **done** <tag>"), "<ul><li><input type=\"checkbox\" checked disabled> <strong>done</strong> &lt;tag&gt;</li></ul>");
+		assert_eq!(
+			render("- [x] **done** <tag>"),
+			"<ul><li><input type=\"checkbox\" checked disabled> <strong>done</strong> \
+			 &lt;tag&gt;</li></ul>"
+		);
 		assert_eq!(render("[l](http://x \"t\")"), "<p><a href=\"http://x\" title=\"t\">l</a></p>");
-		assert_eq!(render("| a |\n|--:|\n| 1 |"), "<table><thead><tr><th style=\"text-align:right\">a</th></tr></thead><tbody><tr><td style=\"text-align:right\">1</td></tr></tbody></table>");
+		assert_eq!(
+			render("| a |\n|--:|\n| 1 |"),
+			"<table><thead><tr><th style=\"text-align:right\">a</th></tr></thead><tbody><tr><td \
+			 style=\"text-align:right\">1</td></tr></tbody></table>"
+		);
 	}
 }

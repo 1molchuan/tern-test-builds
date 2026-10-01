@@ -324,7 +324,7 @@ struct Run {
 }
 
 /// What a native edit hands the host ([`crate::View::edit`]).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Edited {
 	/// The `edit` event for the program (its `sf` unset).
 	pub event: Option<Value>,
@@ -559,20 +559,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ed.drawn = Some(next);
 	}
 	if ed.shown != mode {
-		match &mode {
-			Some(label) => {
-				ui.set_text(chip, label);
-				ui.set_attr(chip, "data-mode", label.to_ascii_lowercase());
-				ui.set_attr(chip, "title", format!("Mode: {label}"));
-				// The caret's shape follows the mode (block in normal, beam in
-				// insert).
-				ui.set_attr(el, "data-mode", label.to_ascii_lowercase());
-			},
-			None => {
-				ui.remove_attr(chip, "data-mode");
-				ui.remove_attr(el, "data-mode");
-			},
-		}
+		if let Some(label) = &mode {
+  				ui.set_text(chip, label);
+  				ui.set_attr(chip, "data-mode", label.to_ascii_lowercase());
+  				ui.set_attr(chip, "title", format!("Mode: {label}"));
+  				// The caret's shape follows the mode (block in normal, beam in
+  				// insert).
+  				ui.set_attr(el, "data-mode", label.to_ascii_lowercase());
+  			} else {
+  				ui.remove_attr(chip, "data-mode");
+  				ui.remove_attr(el, "data-mode");
+  			}
 		ui.toggle_class(chip, "on", mode.is_some());
 		ed.shown = mode;
 	}

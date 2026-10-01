@@ -11,7 +11,7 @@
 //! The daemon keeps one authoritative `stencil_term` screen per pane (its
 //! scrollback compressed in memory) and reads every pseudoterminal from a
 //! single poll loop, so idle panes cost no thread. On Windows, where a
-//! ConPTY pipe cannot be polled, each pane's reader thread (and a thread
+//! `ConPTY` pipe cannot be polled, each pane's reader thread (and a thread
 //! waiting for its program to exit) wakes the same loop through its note
 //! channel instead. It also keeps the last
 //! structure a window sent (sessions, tabs, splits, the session and tab

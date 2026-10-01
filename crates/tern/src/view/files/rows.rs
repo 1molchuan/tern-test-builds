@@ -670,7 +670,7 @@ fn group(n: usize) -> String {
 	let s = n.to_string();
 	let mut out = String::with_capacity(s.len() + s.len() / 3);
 	for (i, c) in s.chars().enumerate() {
-		if i > 0 && (s.len() - i) % 3 == 0 {
+		if i > 0 && (s.len() - i).is_multiple_of(3) {
 			out.push(',');
 		}
 		out.push(c);
@@ -721,18 +721,14 @@ pub fn fill(app: &mut Tern, all: bool, layout: bool) {
 	// row shows now: an unchanged entry keeps it (so a refill during the
 	// rest does not cancel it); a row gone from the pool drops it.
 	if let Some(titled) = app.tree.titled {
-		match app
+		if let Some(i) = app
 			.tree
 			.pool
 			.as_ref()
-			.and_then(|p| p.row_at(&app.ui, titled))
-		{
-			Some(i) => super::input::set_title(app, titled, i),
-			None => {
-				app.tree.titled = None;
-				app.ui.remove_attr(titled, "title");
-			},
-		}
+			.and_then(|p| p.row_at(&app.ui, titled)) { super::input::set_title(app, titled, i) } else {
+  				app.tree.titled = None;
+  				app.ui.remove_attr(titled, "title");
+  			}
 	}
 }
 
@@ -926,24 +922,21 @@ fn sticky(
 		stickies.push((node, slot));
 	}
 	for (k, (node, slot)) in stickies.iter_mut().enumerate() {
-		match rows.get(k) {
-			Some(&row) => {
-				ui.remove_class(*node, "parked");
-				ui.set_attr(*node, "data-row", row.to_string());
-				ui.set_attr(*node, "data-k", k.to_string());
-				ui.set_style_prop(*node, "top", &format!("{}px", tops[k]));
-				if let Some(r) = fill.flat.get(row) {
-					fill.paint(ui, *node, slot, r, row);
-				}
-				ui.remove_attr(*node, "role");
-				ui.remove_attr(*node, "tabindex");
-				ui.toggle_class(*node, "last", k + 1 == rows.len());
-			},
-			None => {
-				ui.add_class(*node, "parked");
-				ui.remove_attr(*node, "data-row");
-			},
-		}
+		if let Some(&row) = rows.get(k) {
+  				ui.remove_class(*node, "parked");
+  				ui.set_attr(*node, "data-row", row.to_string());
+  				ui.set_attr(*node, "data-k", k.to_string());
+  				ui.set_style_prop(*node, "top", &format!("{}px", tops[k]));
+  				if let Some(r) = fill.flat.get(row) {
+  					fill.paint(ui, *node, slot, r, row);
+  				}
+  				ui.remove_attr(*node, "role");
+  				ui.remove_attr(*node, "tabindex");
+  				ui.toggle_class(*node, "last", k + 1 == rows.len());
+  			} else {
+  				ui.add_class(*node, "parked");
+  				ui.remove_attr(*node, "data-row");
+  			}
 	}
 }
 

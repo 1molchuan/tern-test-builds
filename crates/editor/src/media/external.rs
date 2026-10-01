@@ -1,9 +1,9 @@
 //! [`ExternalView`]: PDFs, video and audio shown by the platform's own
 //! reader and players (plan §4.6, §5.8): the page area is a web view slot
 //! ([`stencil_ui::Document::embed_web`]) pointed at the file's `file:` URL.
-//! macOS and iOS load it with WebKit's `loadFileURL:allowingReadAccessToURL:`
+//! macOS and iOS load it with `WebKit`'s `loadFileURL:allowingReadAccessToURL:`
 //! scoped to that one file (nothing beside it is readable to the page), and
-//! WebView2 on Windows serves the file from a private origin that answers
+//! `WebView2` on Windows serves the file from a private origin that answers
 //! for that one file only; the engines' built-in PDF viewer and media
 //! controls do the rest.
 //!
@@ -26,7 +26,11 @@ use stencil_ui::{NodeId, Ui, WebEvent, ui};
 use crate::{EditorHost, EditorMut};
 
 /// The block's external view, through the host.
-fn with<A: EditorHost, R>(app: &mut A, id: u64, f: impl FnOnce(&mut Ui<A>, &mut ExternalView) -> R) -> Option<R> {
+fn with<A: EditorHost, R>(
+	app: &mut A,
+	id: u64,
+	f: impl FnOnce(&mut Ui<A>, &mut ExternalView) -> R,
+) -> Option<R> {
 	let EditorMut { ui, view, .. } = app.editor(id)?;
 	let external = view.external_mut()?;
 	Some(f(ui, external))
@@ -59,7 +63,13 @@ impl ExternalView {
 					}}/>
 			</div>
 		);
-		Self { root: r.root, page: r.page, unavailable: None, loaded: false, changed: false }
+		Self {
+			root:        r.root,
+			page:        r.page,
+			unavailable: None,
+			loaded:      false,
+			changed:     false,
+		}
 	}
 
 	/// `.ed-ext`.
@@ -77,23 +87,26 @@ impl ExternalView {
 	/// on this machine, or the hub's per-session copy of a remote one);
 	/// `None` when there is none to show here: the view is unavailable with
 	/// `reason`.
-	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, local: Option<&Path>, name: &str, reason: &str) {
+	pub fn show<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		local: Option<&Path>,
+		name: &str,
+		reason: &str,
+	) {
 		ui.set_attr(self.page, "aria-label", name.to_owned());
-		match local.and_then(file_url) {
-			Some(url) => {
-				let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
-				if !same {
-					self.loaded = false;
-					ui.add_class(self.root, "loading");
-				}
-				self.set_unavailable(None);
-				ui.embed_web(self.page, &url);
-			},
-			None => {
-				ui.unembed_web(self.page);
-				self.set_unavailable(Some(reason.to_owned()));
-			},
-		}
+		if let Some(url) = local.and_then(file_url) {
+  				let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
+  				if !same {
+  					self.loaded = false;
+  					ui.add_class(self.root, "loading");
+  				}
+  				self.set_unavailable(None);
+  				ui.embed_web(self.page, &url);
+  			} else {
+  				ui.unembed_web(self.page);
+  				self.set_unavailable(Some(reason.to_owned()));
+  			}
 	}
 
 	/// What the web view reported.
@@ -198,12 +211,18 @@ mod tests {
 
 	#[test]
 	fn file_urls_encode_what_a_path_may_hold() {
-		assert_eq!(file_url(Path::new("/Users/a/Report.pdf")).as_deref(), Some("file:///Users/a/Report.pdf"));
+		assert_eq!(
+			file_url(Path::new("/Users/a/Report.pdf")).as_deref(),
+			Some("file:///Users/a/Report.pdf")
+		);
 		assert_eq!(
 			file_url(Path::new("/tmp/My Movie #2 (100%)?.mp4")).as_deref(),
 			Some("file:///tmp/My%20Movie%20%232%20(100%25)%3F.mp4")
 		);
-		assert_eq!(file_url(Path::new("/tmp/café.pdf")).as_deref(), Some("file:///tmp/caf%C3%A9.pdf"));
+		assert_eq!(
+			file_url(Path::new("/tmp/café.pdf")).as_deref(),
+			Some("file:///tmp/caf%C3%A9.pdf")
+		);
 		assert_eq!(file_url(Path::new("docs/a.pdf")), None);
 	}
 }

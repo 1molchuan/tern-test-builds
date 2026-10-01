@@ -1748,7 +1748,8 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node) -> Option<Vec<f32>> {
 					.is_none_or(|g| (g.0, g.1) != (block.subtree(), cols))
 			{
 				let rows = content_rows(doc, block, cols);
-				st.guesses.insert(id.to_string(), (block.subtree(), cols, rows));
+				st.guesses
+					.insert(id.to_string(), (block.subtree(), cols, rows));
 			}
 			st.extent(id)
 		})
@@ -1784,7 +1785,11 @@ fn content_rows(doc: &Document, block: &Node, cols: usize) -> f32 {
 		}
 		if let Some(Value::Array(hunks)) = node.prop("hunks") {
 			for hunk in hunks {
-				rows.rows += 1 + hunk.get("lines").and_then(Value::as_array).map_or(0, Vec::len);
+				rows.rows += 1
+					+ hunk
+						.get("lines")
+						.and_then(Value::as_array)
+						.map_or(0, Vec::len);
 			}
 		}
 		stack.extend(doc.children(node));
@@ -2194,10 +2199,7 @@ impl State {
 		if ev.mods.meta {
 			return stencil_termview::link_at(ui, ev.target);
 		}
-		if !self.plain_links
-			|| ev.mods.shift
-			|| !stencil_ui::input::selection_text(ui).is_empty()
-		{
+		if !self.plain_links || ev.mods.shift || !stencil_ui::input::selection_text(ui).is_empty() {
 			return None;
 		}
 		let inline = ui.closest(ev.target, "a[href],.sf-link")?;

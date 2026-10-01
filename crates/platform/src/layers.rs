@@ -52,7 +52,11 @@ pub fn set_mask(
 /// It is redrawn only when the scale crosses a power of two.
 pub fn raster_scale(scale: f64, dpr: f64) -> f64 {
 	let px = scale * dpr;
-	if px.is_finite() { px.max(dpr / 2.0).log2().ceil().exp2().min(dpr) } else { dpr }
+	if px.is_finite() {
+		px.max(dpr / 2.0).log2().ceil().exp2().min(dpr)
+	} else {
+		dpr
+	}
 }
 
 /// Draws the page under `layer` (a web view's own layer) at `raster`
@@ -64,7 +68,7 @@ pub fn raster_scale(scale: f64, dpr: f64) -> f64 {
 /// grid, and a page at a third of its size drops most of its text's
 /// pixels. As one surface the tiles are drawn flat, abutting, then the
 /// surface is scaled once, trilinear. Only `layer`'s own filter changes:
-/// mipmapping `WebKit`'s tiles makes Core Animation cache their IOSurfaces,
+/// mipmapping `WebKit`'s tiles makes Core Animation cache their `IOSurfaces`,
 /// which `WebKit` repaints in place, so a page shown after a dock kept
 /// showing a stale buffer (macOS and iOS, verified live).
 pub fn set_raster(layer: &CALayer, raster: Option<f64>) {
@@ -77,7 +81,13 @@ pub fn set_raster(layer: &CALayer, raster: Option<f64>) {
 		layer.setRasterizationScale(scale);
 	}
 	// SAFETY: immutable Core Animation constants.
-	let filter = unsafe { if raster.is_some() { kCAFilterTrilinear } else { kCAFilterLinear } };
+	let filter = unsafe {
+		if raster.is_some() {
+			kCAFilterTrilinear
+		} else {
+			kCAFilterLinear
+		}
+	};
 	if &*layer.minificationFilter() != filter {
 		layer.setMinificationFilter(filter);
 	}

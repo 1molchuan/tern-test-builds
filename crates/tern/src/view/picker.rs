@@ -54,7 +54,7 @@ pub struct Style {
 
 impl Style {
 	/// The style the settings hold.
-	fn of(app: &Tern) -> Self {
+	const fn of(app: &Tern) -> Self {
 		let s = &app.session.settings;
 		Self { layout: s.layout, material: s.material, density: s.density }
 	}
@@ -481,7 +481,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 	let selected = p
 		.rows
 		.get(p.sel)
-		.map(|&r| app.ui.text_content(r).to_string());
+		.map(|&r| app.ui.text_content(r));
 	Some(serde_json::json!({
 		"mode": kind,
 		"query": app.ui.input_value(p.input),

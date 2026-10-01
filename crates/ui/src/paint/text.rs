@@ -96,9 +96,7 @@ impl ParagraphInfo {
 			let spill = Look::of_node(en).spill as f32;
 			grow = grow.max(edges + spill + reach(style.font_size()));
 			let start = self.rects.len();
-			self
-				.rects
-				.extend(inline.span_rects(el).map(convert::rect4));
+			self.rects.extend(inline.span_rects(el).map(convert::rect4));
 			self
 				.decorations
 				.push(Decoration { node: el, rects: start..self.rects.len(), spill });

@@ -32,9 +32,9 @@ use crate::{Bitmap, Error, Format, Limits, Orientation, exif, malformed, orient}
 
 /// Zigzag order → natural (row-major) order of the 64 coefficients.
 const ZIGZAG: [u8; 64] = [
-	0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21,
-	28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61,
-	54, 47, 55, 62, 63,
+	0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
+	13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
+	52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
 /// Bits resolved by one Huffman table lookup.
@@ -67,22 +67,37 @@ pub struct Reduced {
 ///
 /// Fails like [`decode`](crate::decode): [`Error::TooLarge`] when the
 /// header's size exceeds `limits`, [`Error::Malformed`] for invalid data.
-pub fn decode_reduced(format: Format, bytes: &[u8], limits: Limits, shift: u32) -> Result<Option<Reduced>, Error> {
+pub fn decode_reduced(
+	format: Format,
+	bytes: &[u8],
+	limits: Limits,
+	shift: u32,
+) -> Result<Option<Reduced>, Error> {
 	if format != Format::Jpeg {
 		return Ok(None);
 	}
 	reduced(bytes, limits, shift, true)
 }
 
-/// [`decode_reduced`] of a JPEG; ImageIO first on Apple platforms when
+/// [`decode_reduced`] of a JPEG; `ImageIO` first on Apple platforms when
 /// `hardware` (tests turn it off to reach the software decoder).
-fn reduced(bytes: &[u8], limits: Limits, shift: u32, hardware: bool) -> Result<Option<Reduced>, Error> {
+fn reduced(
+	bytes: &[u8],
+	limits: Limits,
+	shift: u32,
+	hardware: bool,
+) -> Result<Option<Reduced>, Error> {
 	if !(1..=3).contains(&shift) {
 		return Ok(None);
 	}
 	let mut walk = Walk::new(bytes)?;
-	let first = walk.next_scan()?.ok_or_else(|| malformed("JPEG without a scan"))?;
-	let frame = walk.frame.clone().ok_or_else(|| malformed("JPEG without a frame header"))?;
+	let first = walk
+		.next_scan()?
+		.ok_or_else(|| malformed("JPEG without a scan"))?;
+	let frame = walk
+		.frame
+		.clone()
+		.ok_or_else(|| malformed("JPEG without a frame header"))?;
 	if !matches!(frame.marker, 0xc0..=0xc2) || frame.precision != 8 {
 		return Ok(None);
 	}
@@ -116,9 +131,9 @@ fn reduced(bytes: &[u8], limits: Limits, shift: u32, hardware: bool) -> Result<O
 	Ok(Some(Reduced { bitmap: orient(bitmap, orientation), shift }))
 }
 
-/// ImageIO's subsampled decode at `1 / 2^shift` of `frame` (as stored):
-/// ¼ halved for ⅛ (ImageIO decodes ⅛ in software, ¼ in hardware). `None`
-/// when ImageIO cannot, or its size is off the reduced grid by more than a
+/// `ImageIO`'s subsampled decode at `1 / 2^shift` of `frame` (as stored):
+/// ¼ halved for ⅛ (`ImageIO` decodes ⅛ in software, ¼ in hardware). `None`
+/// when `ImageIO` cannot, or its size is off the reduced grid by more than a
 /// pixel (an edge row or column is repeated or dropped to match it).
 #[cfg(target_vendor = "apple")]
 fn imageio(bytes: &[u8], frame: &Frame, shift: u32) -> Option<Bitmap> {
@@ -222,7 +237,10 @@ pub fn strips(bytes: &[u8], count: usize) -> Option<Vec<(Vec<u8>, usize, usize)>
 	let mut walk = Walk::new(bytes).ok()?;
 	let scan = walk.next_scan().ok()??;
 	let frame = walk.frame.clone()?;
-	if !matches!(frame.marker, 0xc0 | 0xc1) || walk.restart == 0 || scan.comps.len() != frame.comps.len() {
+	if !matches!(frame.marker, 0xc0 | 0xc1)
+		|| walk.restart == 0
+		|| scan.comps.len() != frame.comps.len()
+	{
 		return None;
 	}
 	let layout = Layout::of(&frame, &scan);
@@ -232,13 +250,19 @@ pub fn strips(bytes: &[u8], count: usize) -> Option<Vec<(Vec<u8>, usize, usize)>
 		return None;
 	}
 	let bands = bands(&layout, walk.restart, starts.len(), count)?;
-	let row_px = if scan.comps.len() > 1 { frame.vmax * 8 } else { 8 };
+	let row_px = if scan.comps.len() > 1 {
+		frame.vmax * 8
+	} else {
+		8
+	};
 	let mut out = Vec::with_capacity(bands.len());
 	for (i, rows) in bands.iter().enumerate() {
 		let from = segment_start(&starts, scan.data, rows.start * layout.mpr / walk.restart)?;
 		// Up to the restart marker opening the next band.
 		let to = match bands.get(i + 1) {
-			Some(next) => segment_start(&starts, scan.data, next.start * layout.mpr / walk.restart)? - 2,
+			Some(next) => {
+				segment_start(&starts, scan.data, next.start * layout.mpr / walk.restart)? - 2
+			},
 			None => end,
 		};
 		let y = rows.start * row_px;
@@ -380,7 +404,10 @@ impl<'a> Walk<'a> {
 
 	/// The orientation the EXIF block states.
 	fn orientation(&self) -> Orientation {
-		self.exif.and_then(|b| exif::parse(b).orientation).unwrap_or_default()
+		self
+			.exif
+			.and_then(|b| exif::parse(b).orientation)
+			.unwrap_or_default()
 	}
 
 	/// Reads markers up to the next scan (`None` at the end of the image).
@@ -444,10 +471,16 @@ impl<'a> Walk<'a> {
 			let (wide, t) = (pt >> 4 != 0, usize::from(pt & 15));
 			let size = if wide { 128 } else { 64 };
 			let values = rest.get(..size).ok_or_else(|| malformed("short DQT"))?;
-			let table = self.qt.get_mut(t).ok_or_else(|| malformed("bad DQT table"))?;
+			let table = self
+				.qt
+				.get_mut(t)
+				.ok_or_else(|| malformed("bad DQT table"))?;
 			for (k, &nat) in ZIGZAG.iter().enumerate() {
-				table[usize::from(nat)] =
-					if wide { u16::from_be_bytes([values[2 * k], values[2 * k + 1]]) } else { u16::from(values[k]) };
+				table[usize::from(nat)] = if wide {
+					u16::from_be_bytes([values[2 * k], values[2 * k + 1]])
+				} else {
+					u16::from(values[k])
+				};
 			}
 			seg = &rest[size..];
 		}
@@ -457,10 +490,14 @@ impl<'a> Walk<'a> {
 	/// Huffman tables.
 	fn dht(&mut self, mut seg: &[u8]) -> Result<(), Error> {
 		while let Some((&tc, rest)) = seg.split_first() {
-			let counts: &[u8; 16] =
-				rest.get(..16).and_then(|c| c.try_into().ok()).ok_or_else(|| malformed("short DHT"))?;
+			let counts: &[u8; 16] = rest
+				.get(..16)
+				.and_then(|c| c.try_into().ok())
+				.ok_or_else(|| malformed("short DHT"))?;
 			let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
-			let symbols = rest.get(16..16 + total).ok_or_else(|| malformed("short DHT"))?;
+			let symbols = rest
+				.get(16..16 + total)
+				.ok_or_else(|| malformed("short DHT"))?;
 			let table = Some(Box::new(Huff::new(counts, symbols)?));
 			let slot = match tc >> 4 {
 				0 => self.dc.get_mut(usize::from(tc & 15)),
@@ -474,22 +511,36 @@ impl<'a> Walk<'a> {
 
 	/// A scan header, checked against the frame and tables.
 	fn sos(&self, seg: &[u8], header: Range<usize>) -> Result<Scan, Error> {
-		let frame = self.frame.as_ref().ok_or_else(|| malformed("scan before the frame header"))?;
+		let frame = self
+			.frame
+			.as_ref()
+			.ok_or_else(|| malformed("scan before the frame header"))?;
 		let bad = || malformed("bad JPEG scan header");
 		let n = usize::from(*seg.first().ok_or_else(bad)?);
 		if n == 0 || n > 4 || seg.len() < 1 + 2 * n + 3 {
 			return Err(bad());
 		}
 		let mut comps: Vec<(usize, usize, usize)> = Vec::with_capacity(n);
-		for pair in seg[1..1 + 2 * n].as_chunks::<2>().0 {
-			let c = frame.comps.iter().position(|c| c.id == pair[0]).ok_or_else(bad)?;
+		for pair in seg[1..=(2 * n)].as_chunks::<2>().0 {
+			let c = frame
+				.comps
+				.iter()
+				.position(|c| c.id == pair[0])
+				.ok_or_else(bad)?;
 			if comps.iter().any(|&(o, ..)| o == c) {
 				return Err(bad());
 			}
 			comps.push((c, usize::from(pair[1] >> 4 & 3), usize::from(pair[1] & 3)));
 		}
 		let tail = &seg[1 + 2 * n..];
-		Ok(Scan { comps, ss: tail[0], ah: tail[2] >> 4, al: tail[2] & 15, header: header.clone(), data: header.end })
+		Ok(Scan {
+			comps,
+			ss: tail[0],
+			ah: tail[2] >> 4,
+			al: tail[2] & 15,
+			header: header.clone(),
+			data: header.end,
+		})
 	}
 }
 
@@ -499,16 +550,26 @@ fn sof(marker: u8, seg: &[u8]) -> Result<Frame, Error> {
 	let &[precision, h0, h1, w0, w1, n] = seg.get(..6).ok_or_else(bad)? else {
 		return Err(bad());
 	};
-	let (width, height) = (usize::from(u16::from_be_bytes([w0, w1])), usize::from(u16::from_be_bytes([h0, h1])));
+	let (width, height) =
+		(usize::from(u16::from_be_bytes([w0, w1])), usize::from(u16::from_be_bytes([h0, h1])));
 	let n = usize::from(n);
 	let specs = seg.get(6..6 + 3 * n).ok_or_else(bad)?;
 	let comps: Vec<Comp> = specs
 		.as_chunks::<3>()
 		.0
 		.iter()
-		.map(|&[id, hv, tq]| Comp { id, h: usize::from(hv >> 4), v: usize::from(hv & 15), tq: usize::from(tq) })
+		.map(|&[id, hv, tq]| Comp {
+			id,
+			h: usize::from(hv >> 4),
+			v: usize::from(hv & 15),
+			tq: usize::from(tq),
+		})
 		.collect();
-	if comps.is_empty() || comps.iter().any(|c| !(1..=4).contains(&c.h) || !(1..=4).contains(&c.v) || c.tq > 3) {
+	if comps.is_empty()
+		|| comps
+			.iter()
+			.any(|c| !(1..=4).contains(&c.h) || !(1..=4).contains(&c.v) || c.tq > 3)
+	{
 		return Err(bad());
 	}
 	let hmax = comps.iter().map(|c| c.h).max().unwrap_or(1);
@@ -531,10 +592,13 @@ fn sof(marker: u8, seg: &[u8]) -> Result<Frame, Error> {
 fn restarts(bytes: &[u8], from: usize) -> (Vec<usize>, usize) {
 	let mut starts = Vec::new();
 	let mut at = from;
-	while let Some(i) = bytes.get(at..).and_then(|rest| rest.iter().position(|&b| b == 0xff)) {
+	while let Some(i) = bytes
+		.get(at..)
+		.and_then(|rest| rest.iter().position(|&b| b == 0xff))
+	{
 		let ff = at + i;
 		match bytes.get(ff + 1) {
-			Some(0) | Some(0xff) => at = ff + 1,
+			Some(0 | 0xff) => at = ff + 1,
 			Some(0xd0..=0xd7) => {
 				starts.push(ff + 2);
 				at = ff + 2;
@@ -547,12 +611,21 @@ fn restarts(bytes: &[u8], from: usize) -> (Vec<usize>, usize) {
 
 /// Where restart segment `j` starts.
 fn segment_start(starts: &[usize], data: usize, j: usize) -> Option<usize> {
-	if j == 0 { Some(data) } else { starts.get(j - 1).copied() }
+	if j == 0 {
+		Some(data)
+	} else {
+		starts.get(j - 1).copied()
+	}
 }
 
 /// Up to `count` bands of MCU rows that each start with a restart
 /// interval; `None` when fewer than two are possible.
-fn bands(layout: &Layout, restart: usize, segments: usize, count: usize) -> Option<Vec<Range<usize>>> {
+fn bands(
+	layout: &Layout,
+	restart: usize,
+	segments: usize,
+	count: usize,
+) -> Option<Vec<Range<usize>>> {
 	if restart == 0 || layout.rows < 2 {
 		return None;
 	}
@@ -603,8 +676,13 @@ struct Huff {
 impl Huff {
 	/// The table of `counts` codes per length 1–16 for `symbols`.
 	fn new(counts: &[u8; 16], symbols: &[u8]) -> Result<Self, Error> {
-		let mut h =
-			Self { fast: [0; 1 << FAST], fast_ac: [0; 1 << FAST], maxcode: [-1; 17], offset: [0; 17], values: [0; 256] };
+		let mut h = Self {
+			fast:    [0; 1 << FAST],
+			fast_ac: [0; 1 << FAST],
+			maxcode: [-1; 17],
+			offset:  [0; 17],
+			values:  [0; 256],
+		};
 		if symbols.len() > 256 {
 			return Err(malformed("bad Huffman table"));
 		}
@@ -727,7 +805,7 @@ impl<'a> Bits<'a> {
 
 	/// `size` bits as a signed value (at most 16; needs [`Bits::ensure`]).
 	#[inline]
-	fn receive(&mut self, size: u32) -> i32 {
+	const fn receive(&mut self, size: u32) -> i32 {
 		if size == 0 {
 			return 0;
 		}
@@ -770,7 +848,7 @@ impl<'a> Bits<'a> {
 						self.pos += 2;
 						return;
 					},
-					Some(0) | Some(0xff) => self.pos += 1,
+					Some(0 | 0xff) => self.pos += 1,
 					// Another marker: the data is cut short.
 					_ => return,
 				}
@@ -826,11 +904,18 @@ impl Layout {
 			let (w, h) = if frame.comps.len() == 1 {
 				(frame.width, frame.height)
 			} else {
-				((frame.width * comp.h).div_ceil(frame.hmax), (frame.height * comp.v).div_ceil(frame.vmax))
+				(
+					(frame.width * comp.h).div_ceil(frame.hmax),
+					(frame.height * comp.v).div_ceil(frame.vmax),
+				)
 			};
 			Self { units: vec![(c, 1, 1)], mpr: w.div_ceil(8), rows: h.div_ceil(8) }
 		} else {
-			let units = scan.comps.iter().map(|&(c, ..)| (c, frame.comps[c].h, frame.comps[c].v)).collect();
+			let units = scan
+				.comps
+				.iter()
+				.map(|&(c, ..)| (c, frame.comps[c].h, frame.comps[c].v))
+				.collect();
 			Self { units, mpr: frame.mcux, rows: frame.mcuy }
 		}
 	}
@@ -839,35 +924,40 @@ impl Layout {
 /// The per-component work of a sequential scan.
 struct Unit<'a> {
 	/// DC table.
-	dc:    &'a Huff,
+	dc:     &'a Huff,
 	/// AC table.
-	ac:    &'a Huff,
+	ac:     &'a Huff,
 	/// Dequantization, natural order.
-	q:     &'a [u16; 64],
+	q:      &'a [u16; 64],
 	/// IDCT output size.
-	nx:    usize,
+	nx:     usize,
 	/// IDCT output size.
-	ny:    usize,
+	ny:     usize,
 	/// Blocks across and down per MCU.
-	bh:    usize,
+	bh:     usize,
 	/// Blocks down per MCU.
-	bv:    usize,
+	bv:     usize,
 	/// Plane row length.
 	stride: usize,
 	/// Natural index kept at each zigzag position (64: dropped).
-	keep:  [u8; 64],
+	keep:   [u8; 64],
 	/// The last zigzag position kept.
-	last:  usize,
+	last:   usize,
 }
 
 /// Decodes the sequential scans into planes at `1 / 2^shift`, restart
 /// bands in parallel when the file allows. `None` when the sampling cannot
 /// map onto the reduced grid.
-fn sequential(walk: &mut Walk<'_>, frame: &Frame, first: Scan, shift: u32) -> Result<Option<Vec<Plane>>, Error> {
+fn sequential(
+	walk: &mut Walk<'_>,
+	frame: &Frame,
+	first: Scan,
+	shift: u32,
+) -> Result<Option<Vec<Plane>>, Error> {
 	let n = 8 >> shift;
 	let mut planes = Vec::with_capacity(frame.comps.len());
 	for (c, comp) in frame.comps.iter().enumerate() {
-		if frame.hmax % comp.h != 0 || frame.vmax % comp.v != 0 {
+		if !frame.hmax.is_multiple_of(comp.h) || !frame.vmax.is_multiple_of(comp.v) {
 			return Ok(None);
 		}
 		let (sx, sy) = (n * frame.hmax / comp.h, n * frame.vmax / comp.v);
@@ -893,8 +983,12 @@ fn sequential(walk: &mut Walk<'_>, frame: &Frame, first: Scan, shift: u32) -> Re
 			.zip(&s.comps)
 			.map(|(&(c, bh, bv), &(_, td, ta))| {
 				let p = &planes[c];
-				let dc = walk.dc[td].as_deref().ok_or_else(|| malformed("missing DC table"))?;
-				let ac = walk.ac[ta].as_deref().ok_or_else(|| malformed("missing AC table"))?;
+				let dc = walk.dc[td]
+					.as_deref()
+					.ok_or_else(|| malformed("missing DC table"))?;
+				let ac = walk.ac[ta]
+					.as_deref()
+					.ok_or_else(|| malformed("missing AC table"))?;
 				let mut keep = [64u8; 64];
 				let mut last = 0;
 				for (k, &nat) in ZIGZAG.iter().enumerate() {
@@ -903,15 +997,29 @@ fn sequential(walk: &mut Walk<'_>, frame: &Frame, first: Scan, shift: u32) -> Re
 						last = k;
 					}
 				}
-				Ok(Unit { dc, ac, q: &walk.qt[frame.comps[c].tq], nx: p.nx, ny: p.ny, bh, bv, stride: p.stride, keep, last })
+				Ok(Unit {
+					dc,
+					ac,
+					q: &walk.qt[frame.comps[c].tq],
+					nx: p.nx,
+					ny: p.ny,
+					bh,
+					bv,
+					stride: p.stride,
+					keep,
+					last,
+				})
 			})
 			.collect::<Result<_, Error>>()?;
 		// Each unit's plane cut into the bands' rows.
-		let bands = bands(&layout, walk.restart, starts.len(), threads()).unwrap_or_else(|| vec![0..layout.rows]);
+		let bands = bands(&layout, walk.restart, starts.len(), threads())
+			.unwrap_or_else(|| vec![0..layout.rows]);
 		let mut cuts: Vec<Vec<&mut [u8]>> = bands.iter().map(|_| Vec::new()).collect();
 		let mut by_comp: Vec<Option<&mut Plane>> = planes.iter_mut().map(Some).collect();
 		for &(c, _, bv) in &layout.units {
-			let p = by_comp[c].take().ok_or_else(|| malformed("bad JPEG scan header"))?;
+			let p = by_comp[c]
+				.take()
+				.ok_or_else(|| malformed("bad JPEG scan header"))?;
 			let row = bv * p.ny * p.stride;
 			let mut rest = p.pixels.as_mut_slice();
 			for (cut, band) in cuts.iter_mut().zip(&bands) {
@@ -924,17 +1032,23 @@ fn sequential(walk: &mut Walk<'_>, frame: &Frame, first: Scan, shift: u32) -> Re
 		let bytes = walk.bytes;
 		let restart = walk.restart;
 		let run = |(band, mut out): (Range<usize>, Vec<&mut [u8]>)| -> Result<(), Error> {
-			let from = segment_start(&starts, s.data, band.start * layout.mpr / restart.max(1)).unwrap_or(s.data);
+			let from = segment_start(&starts, s.data, band.start * layout.mpr / restart.max(1))
+				.unwrap_or(s.data);
 			decode_band(bytes, from, &layout, &units, restart, band, &mut out)
 		};
 		let mut jobs: Vec<(Range<usize>, Vec<&mut [u8]>)> = bands.into_iter().zip(cuts).collect();
 		let head = jobs.remove(0);
 		let run = &run;
 		std::thread::scope(|scope| {
-			let spawned: Vec<_> = jobs.into_iter().map(|job| scope.spawn(move || run(job))).collect();
+			let spawned: Vec<_> = jobs
+				.into_iter()
+				.map(|job| scope.spawn(move || run(job)))
+				.collect();
 			let mut result = run(head);
 			for handle in spawned {
-				let r = handle.join().unwrap_or_else(|_| Err(malformed("JPEG band panicked")));
+				let r = handle
+					.join()
+					.unwrap_or_else(|_| Err(malformed("JPEG band panicked")));
 				result = result.and(r);
 			}
 			result
@@ -968,7 +1082,7 @@ fn decode_band(
 	let mut done = 0usize;
 	for row in 0..band.len() {
 		for m in 0..layout.mpr {
-			if restart > 0 && done > 0 && done % restart == 0 {
+			if restart > 0 && done > 0 && done.is_multiple_of(restart) {
 				bits.restart();
 				preds = [0; 4];
 			}
@@ -991,7 +1105,12 @@ fn decode_band(
 /// (dequantized, natural order) in `coef`; true when a kept AC term is
 /// non-zero.
 #[inline]
-fn block(bits: &mut Bits<'_>, u: &Unit<'_>, pred: &mut i32, coef: &mut [i32; 64]) -> Result<bool, Error> {
+fn block(
+	bits: &mut Bits<'_>,
+	u: &Unit<'_>,
+	pred: &mut i32,
+	coef: &mut [i32; 64],
+) -> Result<bool, Error> {
 	bits.ensure();
 	let size = u32::from(bits.symbol(u.dc)?);
 	if size > 16 {
@@ -1095,8 +1214,16 @@ fn clamp(v: f32) -> u8 {
 
 /// A progressive file's DC scans into planes at ⅛ (one sample per block),
 /// skipping every AC scan.
-fn progressive_dc(walk: &mut Walk<'_>, frame: &Frame, first: Scan) -> Result<Option<Vec<Plane>>, Error> {
-	if frame.comps.iter().any(|c| frame.hmax % c.h != 0 || frame.vmax % c.v != 0) {
+fn progressive_dc(
+	walk: &mut Walk<'_>,
+	frame: &Frame,
+	first: Scan,
+) -> Result<Option<Vec<Plane>>, Error> {
+	if frame
+		.comps
+		.iter()
+		.any(|c| !frame.hmax.is_multiple_of(c.h) || !frame.vmax.is_multiple_of(c.v))
+	{
 		return Ok(None);
 	}
 	let mut dcs: Vec<Vec<i32>> = (0..frame.comps.len())
@@ -1126,7 +1253,10 @@ fn progressive_dc(walk: &mut Walk<'_>, frame: &Frame, first: Scan) -> Result<Opt
 			let (bw, _) = frame.blocks(c);
 			let q = i32::from(qt[comp.tq][0]);
 			Plane {
-				pixels: dc.iter().map(|&d| clamp((d.wrapping_mul(q) as f32).mul_add(0.125, 128.0))).collect(),
+				pixels: dc
+					.iter()
+					.map(|&d| clamp((d.wrapping_mul(q) as f32).mul_add(0.125, 128.0)))
+					.collect(),
 				stride: bw,
 				nx:     1,
 				ny:     1,
@@ -1154,7 +1284,7 @@ fn dc_scan(walk: &Walk<'_>, frame: &Frame, s: &Scan, dcs: &mut [Vec<i32>]) -> Re
 	let mut done = 0usize;
 	for row in 0..layout.rows {
 		for m in 0..layout.mpr {
-			if walk.restart > 0 && done > 0 && done % walk.restart == 0 {
+			if walk.restart > 0 && done > 0 && done.is_multiple_of(walk.restart) {
 				bits.restart();
 				preds = [0; 4];
 			}
@@ -1166,7 +1296,10 @@ fn dc_scan(walk: &Walk<'_>, frame: &Frame, s: &Scan, dcs: &mut [Vec<i32>]) -> Re
 						let at = (row * bv + v) * bw + m * bh + h;
 						bits.ensure();
 						let dc = if s.ah == 0 {
-							let table = tables.as_ref().map(|t| t[i]).ok_or_else(|| malformed("missing DC table"))?;
+							let table = tables
+								.as_ref()
+								.map(|t| t[i])
+								.ok_or_else(|| malformed("missing DC table"))?;
 							let size = u32::from(bits.symbol(table)?);
 							if size > 16 {
 								return Err(malformed("bad DC coefficient"));
@@ -1218,7 +1351,12 @@ fn convert(planes: &[Plane], rgb: bool, w: usize, y0: usize, out: &mut [Rgba8]) 
 		for (p, wide) in planes.iter().zip(&mut wide) {
 			if p.repx > 1 {
 				wide.clear();
-				wide.extend(p.row(y).iter().flat_map(|&s| std::iter::repeat_n(s, p.repx)).take(w));
+				wide.extend(
+					p.row(y)
+						.iter()
+						.flat_map(|&s| std::iter::repeat_n(s, p.repx))
+						.take(w),
+				);
 			}
 		}
 		let src = |i: usize| -> &[u8] {
@@ -1237,7 +1375,8 @@ fn convert(planes: &[Plane], rgb: bool, w: usize, y0: usize, out: &mut [Rgba8]) 
 				}
 			},
 			_ => {
-				for (px, ((&l, &cb), &cr)) in row.iter_mut().zip(src(0).iter().zip(src(1)).zip(src(2))) {
+				for (px, ((&l, &cb), &cr)) in row.iter_mut().zip(src(0).iter().zip(src(1)).zip(src(2)))
+				{
 					*px = ycc(l, cb, cr);
 				}
 			},
@@ -1288,8 +1427,12 @@ pub mod tests {
 			.map(|i| {
 				let (x, y) = ((i % w) as f32, (i / w) as f32);
 				let t = (x * 0.37).sin() * (y * 0.23).cos() * 18.0;
-				[40.0 + 180.0 * x / w as f32 + t, 220.0 - 160.0 * y / h as f32 + t, 90.0 + 60.0 * ((x + y) * 0.05).sin() - t]
-					.map(|v| v.round().clamp(0.0, 255.0) as u8)
+				[
+					40.0 + 180.0 * x / w as f32 + t,
+					220.0 - 160.0 * y / h as f32 + t,
+					90.0 + 60.0 * ((x + y) * 0.05).sin() - t,
+				]
+				.map(|v| v.round().clamp(0.0, 255.0) as u8)
 			})
 			.collect()
 	}
@@ -1361,7 +1504,11 @@ pub mod tests {
 	/// Magnitude category and bits of `v`.
 	fn category(v: i32) -> (u32, u32) {
 		let size = 32 - v.unsigned_abs().leading_zeros();
-		let bits = if v < 0 { (v - 1) as u32 & ((1 << size) - 1) } else { v as u32 };
+		let bits = if v < 0 {
+			(v - 1) as u32 & ((1 << size) - 1)
+		} else {
+			v as u32
+		};
 		(size, bits)
 	}
 
@@ -1400,16 +1547,29 @@ pub mod tests {
 					}
 					sum / n
 				};
-				let (bw, bh) = if comps.len() == 1 { (w.div_ceil(8), h.div_ceil(8)) } else { (mcux * ch, mcuy * cv) };
+				let (bw, bh) = if comps.len() == 1 {
+					(w.div_ceil(8), h.div_ceil(8))
+				} else {
+					(mcux * ch, mcuy * cv)
+				};
 				let mut out = Vec::with_capacity(bw * bh);
 				for by in 0..bh {
 					for bx in 0..bw {
-						let f: [f32; 64] = std::array::from_fn(|i| sample(bx * 8 + i % 8, by * 8 + i / 8) - 128.0);
+						let f: [f32; 64] =
+							std::array::from_fn(|i| sample(bx * 8 + i % 8, by * 8 + i / 8) - 128.0);
 						let mut block = [0i32; 64];
 						for (k, &nat) in ZIGZAG.iter().enumerate() {
 							let (v, u) = (usize::from(nat / 8), usize::from(nat % 8));
-							let cu = if u == 0 { std::f32::consts::FRAC_1_SQRT_2 } else { 1.0 };
-							let cv = if v == 0 { std::f32::consts::FRAC_1_SQRT_2 } else { 1.0 };
+							let cu = if u == 0 {
+								std::f32::consts::FRAC_1_SQRT_2
+							} else {
+								1.0
+							};
+							let cv = if v == 0 {
+								std::f32::consts::FRAC_1_SQRT_2
+							} else {
+								1.0
+							};
 							let mut s = 0.0;
 							for y in 0..8 {
 								for x in 0..8 {
@@ -1418,7 +1578,8 @@ pub mod tests {
 										* ((2 * y + 1) as f32 * v as f32 * std::f32::consts::PI / 16.0).cos();
 								}
 							}
-							block[k] = (0.25 * cu * cv * s / f32::from(q[usize::from(nat)])).round() as i32;
+							block[k] =
+								(0.25 * cu * cv * s / f32::from(q[usize::from(nat)])).round() as i32;
 						}
 						out.push(block);
 					}
@@ -1447,7 +1608,15 @@ pub mod tests {
 		for (i, &(ch, cv)) in comps.iter().enumerate() {
 			sof.extend_from_slice(&[i as u8 + 1, (ch as u8) << 4 | cv as u8, 0]);
 		}
-		segment(&mut out, if enc.progressive.is_some() { 0xc2 } else { 0xc0 }, &sof);
+		segment(
+			&mut out,
+			if enc.progressive.is_some() {
+				0xc2
+			} else {
+				0xc0
+			},
+			&sof,
+		);
 		for (class, counts, syms) in [(0x00, dc_counts, &dc_syms), (0x10, ac_counts, &ac_syms)] {
 			let mut dht = vec![class];
 			dht.extend_from_slice(&counts);
@@ -1488,7 +1657,13 @@ pub mod tests {
 		};
 		// A scan over `units` (component list) in MCU order when several,
 		// else the component's own block grid.
-		let scan = |out: &mut Vec<u8>, units: &[usize], ss: u8, se: u8, ah: u8, al: u8, f: &mut dyn FnMut(&mut Writer, usize, &[i32; 64], &mut i32)| {
+		let scan = |out: &mut Vec<u8>,
+		            units: &[usize],
+		            ss: u8,
+		            se: u8,
+		            ah: u8,
+		            al: u8,
+		            f: &mut dyn FnMut(&mut Writer, usize, &[i32; 64], &mut i32)| {
 			let mut sos = vec![units.len() as u8];
 			for &c in units {
 				sos.extend_from_slice(&[c as u8 + 1, 0x00]);
@@ -1510,8 +1685,16 @@ pub mod tests {
 			if let [c] = units[..] {
 				let (bw, _, list) = &blocks[c];
 				let (ch, cv) = comps[c];
-				let cw = if comps.len() == 1 { w.div_ceil(8) } else { (w * ch).div_ceil(hmax).div_ceil(8) };
-				let chh = if comps.len() == 1 { h.div_ceil(8) } else { (h * cv).div_ceil(vmax).div_ceil(8) };
+				let cw = if comps.len() == 1 {
+					w.div_ceil(8)
+				} else {
+					(w * ch).div_ceil(hmax).div_ceil(8)
+				};
+				let chh = if comps.len() == 1 {
+					h.div_ceil(8)
+				} else {
+					(h * cv).div_ceil(vmax).div_ceil(8)
+				};
 				for by in 0..chh {
 					for bx in 0..cw {
 						restart(&mut wr, &mut preds);
@@ -1550,7 +1733,9 @@ pub mod tests {
 					*pred = b[0] >> al;
 				});
 				for bit in (0..al).rev() {
-					scan(&mut out, &all, 0, 0, bit + 1, bit, &mut |wr, _, b, _| wr.put((b[0] >> bit) as u32 & 1, 1));
+					scan(&mut out, &all, 0, 0, bit + 1, bit, &mut |wr, _, b, _| {
+						wr.put((b[0] >> bit) as u32 & 1, 1);
+					});
 				}
 				for c in 0..comps.len() {
 					scan(&mut out, &[c], 1, 63, 0, 0, &mut |wr, _, b, _| ac(wr, b));
@@ -1622,13 +1807,24 @@ pub mod tests {
 			for shift in 1..=3 {
 				let r = software(&jpeg, shift);
 				assert_eq!(r.shift, shift);
-				assert_eq!((r.bitmap.width, r.bitmap.height), (w.div_ceil(1 << shift) as u32, h.div_ceil(1 << shift) as u32));
+				assert_eq!(
+					(r.bitmap.width, r.bitmap.height),
+					(w.div_ceil(1 << shift) as u32, h.div_ceil(1 << shift) as u32)
+				);
 				// A misplaced block, a wrong IDCT or swapped channels is off by
 				// tens; subsampled chroma past the 4-point IDCT is replicated
 				// (at ½), which costs a few levels on colored texture.
 				let (mean, max) = distance(&r.bitmap, &full, shift);
-				let bound = if enc.gray || enc.sampling == (1, 1) { 1.5 } else { 4.0 };
-				assert!(mean < bound && max <= 24, "{name} 1/{}: mean {mean:.2}, max {max}", 1 << shift);
+				let bound = if enc.gray || enc.sampling == (1, 1) {
+					1.5
+				} else {
+					4.0
+				};
+				assert!(
+					mean < bound && max <= 24,
+					"{name} 1/{}: mean {mean:.2}, max {max}",
+					1 << shift
+				);
 			}
 		}
 	}
@@ -1651,9 +1847,11 @@ pub mod tests {
 		}
 		// Subsampled: the same picture as the baseline file's ⅛ but for
 		// chroma detail.
-		let prog = software(&encode(w, h, &rgb, Enc { progressive: Some(1), ..Enc::ycc(2, 2) }, &[]), 3);
+		let prog =
+			software(&encode(w, h, &rgb, Enc { progressive: Some(1), ..Enc::ycc(2, 2) }, &[]), 3);
 		let base = software(&encode(w, h, &rgb, Enc::ycc(2, 2), &[]), 3);
-		let (mean, _) = distance(&prog.bitmap, &Bitmap { width: 9, height: 7, pixels: base.bitmap.pixels }, 0);
+		let (mean, _) =
+			distance(&prog.bitmap, &Bitmap { width: 9, height: 7, pixels: base.bitmap.pixels }, 0);
 		assert!(mean < 10.0, "mean {mean:.2}");
 	}
 
@@ -1688,7 +1886,11 @@ pub mod tests {
 		assert!(strips(&jpeg, 1).is_none());
 		let odd = encode(w, h, &rgb, Enc { restart: 3, ..Enc::ycc(2, 2) }, &[]);
 		// 3 ∤ 7: rows start an interval every third row only.
-		let rows: Vec<usize> = strips(&odd, 6).unwrap().iter().map(|&(_, y, _)| y).collect();
+		let rows: Vec<usize> = strips(&odd, 6)
+			.unwrap()
+			.iter()
+			.map(|&(_, y, _)| y)
+			.collect();
 		assert_eq!(rows, [0, 48]);
 	}
 
@@ -1719,8 +1921,15 @@ pub mod tests {
 	fn the_exif_thumbnail_comes_upright_without_letterbox_bars() {
 		// A 64 × 48 thumbnail of a 2:1 picture: black bars over and under
 		// the 64 × 32 red band, as cameras letterbox 3:2 in 4:3.
-		let band: Vec<[u8; 3]> =
-			(0..64 * 48).map(|i| if (8..40).contains(&(i / 64)) { [220, 30, 30] } else { [0; 3] }).collect();
+		let band: Vec<[u8; 3]> = (0..64 * 48)
+			.map(|i| {
+				if (8..40).contains(&(i / 64)) {
+					[220, 30, 30]
+				} else {
+					[0; 3]
+				}
+			})
+			.collect();
 		let thumb = encode(64, 48, &band, Enc::ycc(1, 1), &[]);
 		let (w, h) = (64, 32);
 		let photo = photo(w, h);
@@ -1750,14 +1959,20 @@ pub mod tests {
 		let sof = arith.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
 		arith[sof + 1] = 0xc9;
 		assert_eq!(decode_reduced(Format::Jpeg, &arith, Limits::NONE, 1), Ok(None));
-		assert_eq!(decode_reduced(Format::Jpeg, &jpeg, Limits { side: 15, ..Limits::NONE }, 1), Err(Error::TooLarge));
+		assert_eq!(
+			decode_reduced(Format::Jpeg, &jpeg, Limits { side: 15, ..Limits::NONE }, 1),
+			Err(Error::TooLarge)
+		);
 	}
 
 	#[test]
 	fn broken_files_fail_without_panicking() {
 		let rgb = photo(40, 24);
 		let seeds = [
-			encode(40, 24, &rgb, Enc { restart: 2, ..Enc::ycc(2, 2) }, &[exif_app1(3, &encode(8, 8, &rgb[..64], Enc::ycc(1, 1), &[]))]),
+			encode(40, 24, &rgb, Enc { restart: 2, ..Enc::ycc(2, 2) }, &[exif_app1(
+				3,
+				&encode(8, 8, &rgb[..64], Enc::ycc(1, 1), &[]),
+			)]),
 			encode(40, 24, &rgb, Enc { progressive: Some(1), ..Enc::ycc(2, 1) }, &[]),
 		];
 		let mut state = 0x9e37_79b9_u32;
@@ -1800,8 +2015,13 @@ pub mod tests {
 		};
 		for shift in 1..=3 {
 			let hw = imageio(&jpeg, &frame, shift).expect("ImageIO decodes it");
-			assert_eq!((hw.width, hw.height), (w.div_ceil(1 << shift) as u32, h.div_ceil(1 << shift) as u32));
-			let r = decode_reduced(Format::Jpeg, &jpeg, Limits::NONE, shift).unwrap().unwrap();
+			assert_eq!(
+				(hw.width, hw.height),
+				(w.div_ceil(1 << shift) as u32, h.div_ceil(1 << shift) as u32)
+			);
+			let r = decode_reduced(Format::Jpeg, &jpeg, Limits::NONE, shift)
+				.unwrap()
+				.unwrap();
 			assert_eq!(r.bitmap, hw);
 			let (mean, max) = distance(&r.bitmap, &full, shift);
 			assert!(mean < 4.0 && max <= 32, "1/{}: mean {mean:.2}, max {max}", 1 << shift);

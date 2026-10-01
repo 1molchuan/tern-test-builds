@@ -121,7 +121,11 @@ impl EditorHost for App {
 	}
 
 	fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
-		Some(CodeMut { ui: &mut self.ui, view: self.view.as_mut()?, doc: DocMut::Ref(&mut self.doc) })
+		Some(CodeMut {
+			ui:   &mut self.ui,
+			view: self.view.as_mut()?,
+			doc:  DocMut::Ref(&mut self.doc),
+		})
 	}
 }
 
@@ -286,10 +290,10 @@ fn a_million_lines_open_scroll_and_type_within_budget() {
 	let (scroll_p50, scroll_p95) = (pct(&mut scroll, 0.5), pct(&mut scroll, 0.95));
 	let (key_p50, key_p95) = (pct(&mut keys, 0.5), pct(&mut keys, 0.95));
 	eprintln!(
-		"code view, {LINES} lines / {:.1} MB: rope build {build:.1} ms, open to first paint {open:.1} ms; \
-		 scroll frame p50 {scroll_p50:.2} ms p95 {scroll_p95:.2} ms, view allocations {view_allocs} in 600 frames \
-		 (scroll {} / tick {} / paint {}; the rest of the frame in stencil-ui: {frame_allocs}); \
-		 keystroke p50 {key_p50:.2} ms p95 {key_p95:.2} ms",
+		"code view, {LINES} lines / {:.1} MB: rope build {build:.1} ms, open to first paint \
+		 {open:.1} ms; scroll frame p50 {scroll_p50:.2} ms p95 {scroll_p95:.2} ms, view allocations \
+		 {view_allocs} in 600 frames (scroll {} / tick {} / paint {}; the rest of the frame in \
+		 stencil-ui: {frame_allocs}); keystroke p50 {key_p50:.2} ms p95 {key_p95:.2} ms",
 		size as f64 / 1e6,
 		parts[0],
 		parts[1],

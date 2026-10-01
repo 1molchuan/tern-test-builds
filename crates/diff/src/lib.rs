@@ -45,7 +45,12 @@ struct PathState {
 
 /// Extends `path` along its diagonal while tokens match, recording the
 /// common run. Returns the new-token position (jsdiff `extractCommon`).
-fn extract_common<T: PartialEq>(path: &mut PathState, new: &[T], old: &[T], diagonal: isize) -> isize {
+fn extract_common<T: PartialEq>(
+	path: &mut PathState,
+	new: &[T],
+	old: &[T],
+	diagonal: isize,
+) -> isize {
 	let new_len = new.len() as isize;
 	let old_len = old.len() as isize;
 	let mut old_pos = path.old_pos;

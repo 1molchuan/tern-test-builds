@@ -17,7 +17,7 @@ use crate::{Event, Modifiers, MouseButton, Point, Pointer, PointerKind, ScrollPh
 /// gesture commits to a pinch or a swipe.
 pub const DECIDE: f64 = 10.0;
 
-/// A touch as UIKit reports it.
+/// A touch as `UIKit` reports it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Touch {
 	/// The `UITouch`'s address: stable while the contact lasts.
@@ -125,7 +125,7 @@ impl Fingers {
 		}
 	}
 
-	/// Contacts moved (every touch of one UIKit event: a pinch's two fingers
+	/// Contacts moved (every touch of one `UIKit` event: a pinch's two fingers
 	/// move together).
 	pub fn moved(&mut self, touches: &[Touch]) -> Vec<Event> {
 		for touch in touches {
@@ -295,7 +295,7 @@ fn distance(a: Point, b: Point) -> f64 {
 }
 
 /// The point halfway between `a` and `b`.
-fn midpoint(a: Point, b: Point) -> Point {
+const fn midpoint(a: Point, b: Point) -> Point {
 	Point { x: f64::midpoint(a.x, b.x), y: f64::midpoint(a.y, b.y) }
 }
 

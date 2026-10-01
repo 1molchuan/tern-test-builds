@@ -457,7 +457,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			ui.set_attr(r.root, "aria-label", row.title.clone());
 			let index = row.index;
 			ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-				tab_press(app, index, ev)
+				tab_press(app, index, ev);
 			});
 			panedrag::attach_tab(ui, r.root, index);
 			app.vtabs.rows.push((row.tab, r.root));

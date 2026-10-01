@@ -995,7 +995,7 @@ impl Variant {
 	}
 
 	/// The picker's swatch strip: the six ANSI hues, then the accent.
-	pub fn swatch(&self) -> [Rgb8; 7] {
+	pub const fn swatch(&self) -> [Rgb8; 7] {
 		let a = &self.ansi;
 		[a[1], a[3], a[2], a[6], a[4], a[5], self.chrome.accent]
 	}
@@ -1283,7 +1283,7 @@ mod tests {
 
 	#[test]
 	fn text_reads_on_every_background() {
-		for t in Themes::builtin().iter() {
+		for t in &Themes::builtin() {
 			let (label, v) = (&t.name, t.variant);
 			let bg = v.background;
 			let fg = v.foreground.contrast(bg);
@@ -1303,7 +1303,7 @@ mod tests {
 
 	#[test]
 	fn ansi_colours_read_on_their_background() {
-		for t in Themes::builtin().iter() {
+		for t in &Themes::builtin() {
 			let v = t.variant;
 			for (i, &color) in v.ansi.iter().enumerate() {
 				// Black on dark and white on light are the background's own

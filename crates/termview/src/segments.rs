@@ -176,7 +176,9 @@ impl Layout {
 	pub fn tail(&self, view: f64, pin: Option<i64>, keep: Option<i64>) -> f64 {
 		let max = self.max_scroll(view);
 		let s = pin.map_or(max, |row| max.min(self.top(row)));
-		keep.map_or(s, |row| s.max(self.y(row) + self.row_h - view)).min(max)
+		keep
+			.map_or(s, |row| s.max(self.y(row) + self.row_h - view))
+			.min(max)
 	}
 
 	/// Scroll position `s` with a grid row or a gap at the top moved to its
@@ -232,13 +234,12 @@ mod tests {
 	/// 10 px rows `-5..8`, a 45 px block at row 0, a 10 px one at row 3,
 	/// 10 px gaps above rows -2 and 5 and a 4 px one above row 0's block.
 	fn layout() -> Layout {
-		Layout::new(
-			10.0,
-			-5,
-			8,
-			&[Span { row: 3, h: 10.0 }, Span { row: 0, h: 45.0 }],
-			&[Span { row: 5, h: 10.0 }, Span { row: -2, h: 10.0 }, Span { row: 0, h: 4.0 }, Span { row: 9, h: 10.0 }],
-		)
+		Layout::new(10.0, -5, 8, &[Span { row: 3, h: 10.0 }, Span { row: 0, h: 45.0 }], &[
+			Span { row: 5, h: 10.0 },
+			Span { row: -2, h: 10.0 },
+			Span { row: 0, h: 4.0 },
+			Span { row: 9, h: 10.0 },
+		])
 	}
 
 	#[test]

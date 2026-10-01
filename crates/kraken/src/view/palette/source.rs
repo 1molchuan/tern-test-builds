@@ -656,14 +656,37 @@ fn editor(ctx: &Context<'_>) -> Vec<Item> {
 	items.push(
 		Item::new(g, history, Icon::History, Action::ToggleHistory).keys("toggle file history log"),
 	);
-	let find = if open.mode == OpenMode::File { "Find in file" } else { "Find in diff" };
-	items.push(Item::new(g, find, Icon::Search, Action::FindInDiff).kbd(&["⌘", "F"]).keys("search"));
+	let find = if open.mode == OpenMode::File {
+		"Find in file"
+	} else {
+		"Find in diff"
+	};
+	items.push(
+		Item::new(g, find, Icon::Search, Action::FindInDiff)
+			.kbd(&["⌘", "F"])
+			.keys("search"),
+	);
 	if open.editing {
-		items.push(Item::new(g, "Save file", Icon::Save, Action::SaveFile).kbd(&["⌘", "S"]).keys("write"));
-		items.push(Item::new(g, "Revert file", Icon::Revert, Action::RevertFile).keys("discard edits unsaved"));
-		items.push(Item::new(g, "Done editing", Icon::Check, Action::DoneEditing).kbd(&["esc"]).keys("stop read-only"));
+		items.push(
+			Item::new(g, "Save file", Icon::Save, Action::SaveFile)
+				.kbd(&["⌘", "S"])
+				.keys("write"),
+		);
+		items.push(
+			Item::new(g, "Revert file", Icon::Revert, Action::RevertFile)
+				.keys("discard edits unsaved"),
+		);
+		items.push(
+			Item::new(g, "Done editing", Icon::Check, Action::DoneEditing)
+				.kbd(&["esc"])
+				.keys("stop read-only"),
+		);
 	} else if open.can_edit {
-		items.push(Item::new(g, "Edit file", Icon::Pen, Action::EditFile).kbd(&["E"]).keys("change modify write text"));
+		items.push(
+			Item::new(g, "Edit file", Icon::Pen, Action::EditFile)
+				.kbd(&["E"])
+				.keys("change modify write text"),
+		);
 	}
 	items.push(
 		Item::new(g, "Larger text", Icon::Plus, Action::Zoom(Zoom::In))

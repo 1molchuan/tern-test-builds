@@ -109,16 +109,13 @@ pub fn sync(app: &mut Tern) {
 				.pane(w.block)
 				.and_then(Pane::file)
 				.filter(|b| w.shows(&b.file.path));
-			match shown {
-				Some(block) => {
-					w.saw(block.dirty);
-					true
-				},
-				None => {
-					*discarded |= w.discarded();
-					false
-				},
-			}
+			if let Some(block) = shown {
+   					w.saw(block.dirty);
+   					true
+   				} else {
+   					*discarded |= w.discarded();
+   					false
+   				}
 		});
 		if wait.watches.is_empty() {
 			wait

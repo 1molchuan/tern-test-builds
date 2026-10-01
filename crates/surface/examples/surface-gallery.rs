@@ -65,7 +65,10 @@ fn main() {
 	let (name, css) = stencil_termview::SHEET;
 	assert!(ui.add_sheet(name, css, 10_100).is_empty());
 	stencil_surface::add_sheets(ui);
-	assert!(ui.add_sheet("gallery.css", PAGE_CSS, stencil_surface::END_LINE).is_empty());
+	assert!(
+		ui.add_sheet("gallery.css", PAGE_CSS, stencil_surface::END_LINE)
+			.is_empty()
+	);
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 	ui.set_viewport(WIDTH as f32, 2400.0, SCALE);
 	let body = ui.body();

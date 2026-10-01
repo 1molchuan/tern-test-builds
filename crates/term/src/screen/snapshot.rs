@@ -599,7 +599,8 @@ mod tests {
 	#[test]
 	fn snapshots_from_before_prompt_bars_live_bars_and_clears_still_restore() {
 		let s = busy();
-		let old = [(MAGIC_V2, HISTORY_MAGIC_V1), (MAGIC_V3, HISTORY_MAGIC_V2), (MAGIC_V4, HISTORY_MAGIC)];
+		let old =
+			[(MAGIC_V2, HISTORY_MAGIC_V1), (MAGIC_V3, HISTORY_MAGIC_V2), (MAGIC_V4, HISTORY_MAGIC)];
 		for (magic, history_magic) in old {
 			let mut screen = s.save();
 			// Older snapshots end before the cleared flag.

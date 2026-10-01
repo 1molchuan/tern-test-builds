@@ -21,7 +21,7 @@ use stencil_window::CommandError;
 
 use super::{Tern, keys, theme_picker};
 
-/// A QoL world command.
+/// A `QoL` world command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Qol {
 	/// `theme [dark|light] "<name>"`.

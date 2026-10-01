@@ -104,7 +104,11 @@ pub fn load_index_unverified(repo: &gix::Repository, op: &'static str) -> Result
 	let thread_limit = repo
 		.config_snapshot()
 		.string("index.threads")
-		.and_then(|value| gix::config::tree::Index::THREADS.try_into_index_threads(value).ok());
+		.and_then(|value| {
+			gix::config::tree::Index::THREADS
+				.try_into_index_threads(value)
+				.ok()
+		});
 	let options = gix::index::decode::Options {
 		thread_limit,
 		min_extension_block_in_bytes_for_threading: 0,

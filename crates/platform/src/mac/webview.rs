@@ -55,8 +55,8 @@ use super::{view::StencilView, webcall::Driver, webinput, webstore};
 use crate::{
 	Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook,
 	layers::{
-		even_corners, holes_mask, intersect, layer_transform, pixels, raster_scale, rounded, set_mask,
-		set_raster,
+		even_corners, holes_mask, intersect, layer_transform, pixels, raster_scale, rounded,
+		set_mask, set_raster,
 	},
 };
 
@@ -67,7 +67,7 @@ const OBSERVED: [&str; 5] = ["title", "URL", "estimatedProgress", "canGoBack", "
 const CANCELLED: isize = -999;
 
 /// `WebKitErrorPlugInWillHandleLoad`: a media document (video, audio) was
-/// handed to WebKit's player, which plays it; not a failure.
+/// handed to `WebKit`'s player, which plays it; not a failure.
 const PLUGIN_HANDLES: isize = 204;
 
 /// Where a web view reports to.
@@ -95,9 +95,10 @@ impl Target {
 	}
 
 	/// Reports a failed navigation of a page view, except a media file
-	/// WebKit's player took over, which gets our fitting player page.
+	/// `WebKit`'s player took over, which gets our fitting player page.
 	pub(super) fn page_failed(&self, web: &WKWebView, error: &NSError) {
-		let plugin = error.code() == PLUGIN_HANDLES && error.domain().to_string() == "WebKitErrorDomain";
+		let plugin =
+			error.code() == PLUGIN_HANDLES && error.domain().to_string() == "WebKitErrorDomain";
 		if plugin {
 			// A local video or audio file went to WebKit's player, which
 			// sizes itself once: our page's player fits the view instead.
@@ -106,8 +107,10 @@ impl Target {
 			// SAFETY: plain property reads and an HTML load with a file base
 			// URL; the navigation token is unused.
 			unsafe {
-				if let Some(url) = web.URL().filter(|u| bool::from(u.isFileURL()))
-					&& let Some(page) = url.absoluteString().and_then(|s| crate::webview::media_page(&s.to_string()))
+				if let Some(url) = web.URL().filter(|u| u.isFileURL())
+					&& let Some(page) = url
+						.absoluteString()
+						.and_then(|s| crate::webview::media_page(&s.to_string()))
 				{
 					let _ = web.loadHTMLString_baseURL(&NSString::from_str(&page), Some(&url));
 				}
@@ -595,11 +598,16 @@ impl Entry {
 		self.frame.setFrame(frame(shown));
 		let look = self.look.borrow();
 		let zoomed = (look.zoom - 1.0).abs() > 1e-6;
-		let size = Rect { x: 0.0, y: 0.0, width: look.size.width, height: look.size.height };
+		let size =
+			Rect { x: 0.0, y: 0.0, width: look.size.width, height: look.size.height };
 		let (inner, bounds, transform) = match &look.transform {
 			None => {
 				let inner = Rect { x: rect.x - shown.x, y: rect.y - shown.y, ..rect };
-				let bounds = if zoomed { size } else { Rect { x: 0.0, y: 0.0, ..rect } };
+				let bounds = if zoomed {
+					size
+				} else {
+					Rect { x: 0.0, y: 0.0, ..rect }
+				};
 				(inner, bounds, None)
 			},
 			Some(m) => (size, size, Some(layer_transform(m, shown))),
@@ -806,7 +814,13 @@ impl WebViews {
 
 	/// Embeds a web view loading `url` at `rect` in `view`, in front of the
 	/// others, its data kept in the website data store named `profile`.
-	pub fn create(&mut self, view: &StencilView, url: &str, rect: Rect, profile: Option<&str>) -> WebViewId {
+	pub fn create(
+		&mut self,
+		view: &StencilView,
+		url: &str,
+		rect: Rect,
+		profile: Option<&str>,
+	) -> WebViewId {
 		let id = WebViewId::next();
 		let frame = WebFrame::open(view);
 		let tilt = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
@@ -977,7 +991,12 @@ impl WebViews {
 
 	/// Runs `op` on web view `id`'s page; `None` when the answer follows as
 	/// [`WebViewEvent::Answer`].
-	pub fn call(&self, id: WebViewId, call: u64, op: crate::WebCall) -> Option<Result<crate::WebAnswer, String>> {
+	pub fn call(
+		&self,
+		id: WebViewId,
+		call: u64,
+		op: crate::WebCall,
+	) -> Option<Result<crate::WebAnswer, String>> {
 		match self.entry(id) {
 			Some(entry) => entry.call(call, op),
 			None => Some(Err(String::from("the web view is gone"))),

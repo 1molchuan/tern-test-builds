@@ -130,7 +130,8 @@ fn program_output_reaches_the_screen_and_exit_is_reported() {
 fn a_clear_reaches_mirrors_after_the_output_before_it() {
 	let dir = std::env::temp_dir();
 	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", "seq 1 30; exec cat"], &dir, 20, 5, || {}).unwrap();
+		Terminal::spawn_command("/bin/sh", &["-c", "seq 1 30; exec cat"], &dir, 20, 5, || {})
+			.unwrap();
 	let mut mirror = Screen::new(20, 5);
 	let mut tee = Vec::new();
 	let deadline = Instant::now() + Duration::from_secs(10);
@@ -145,7 +146,10 @@ fn a_clear_reaches_mirrors_after_the_output_before_it() {
 	mirror.feed(&tee);
 	for screen in [term.screen(), &mirror] {
 		assert_eq!(screen.history_len(), 0);
-		let text: String = (0..5).flat_map(|row| screen.runs(row)).map(|run| run.text).collect();
+		let text: String = (0..5)
+			.flat_map(|row| screen.runs(row))
+			.map(|run| run.text)
+			.collect();
 		assert!(!text.contains("30"), "{text}");
 	}
 }
@@ -387,7 +391,9 @@ fn synchronized_updates_hold_the_draw_and_time_out() {
 	assert!(screen_text(&term).contains("hidden"));
 	assert!(!term.pump(), "a synchronized update must hold the draw");
 	let deadline = term.sync_deadline().expect("a held update has a deadline");
-	assert!(deadline > std::time::Instant::now() && deadline <= std::time::Instant::now() + SYNC_TIMEOUT);
+	assert!(
+		deadline > std::time::Instant::now() && deadline <= std::time::Instant::now() + SYNC_TIMEOUT
+	);
 	thread::sleep(SYNC_TIMEOUT + Duration::from_millis(100));
 	assert!(term.pump(), "the synchronized update never timed out");
 	assert!(!term.screen().synchronized());
@@ -517,14 +523,14 @@ fn spawn_native_prompt_zsh(fixture: &Path, style: crate::PromptStyle, cols: u16)
 	];
 	Terminal::spawn_with(
 		SpawnOptions {
-			program:           "/bin/zsh",
-			args:              &["-i"],
-			cwd:               fixture,
+			program: "/bin/zsh",
+			args: &["-i"],
+			cwd: fixture,
 			cols,
-			rows:              24,
-			config:            Config::default(),
+			rows: 24,
+			config: Config::default(),
 			shell_integration: ShellIntegration::NativePrompt(style),
-			env:               &env,
+			env: &env,
 		},
 		|| {},
 	)
@@ -540,7 +546,10 @@ fn bars(term: &Terminal) -> Vec<(u16, crate::prompt_bar::RowBar)> {
 
 /// The first bar on the screen, if any.
 fn find_bar(term: &Terminal) -> Option<std::sync::Arc<crate::PromptBar>> {
-	bars(term).into_iter().next().map(|(_, row_bar)| row_bar.bar)
+	bars(term)
+		.into_iter()
+		.next()
+		.map(|(_, row_bar)| row_bar.bar)
 }
 
 /// The rows showing text that starts with `prefix`, after any blanks.
@@ -555,15 +564,20 @@ fn rows_starting_with(term: &Terminal, prefix: &str) -> Vec<u16> {
 
 /// The row and column of the input line's frame end (`╯`), if any.
 fn frame_end(term: &Terminal) -> Option<(u16, usize)> {
-	screen_text(term).lines().enumerate().find_map(|(row, line)| {
-		Some((u16::try_from(row).ok()?, line.chars().position(|c| c == '╯')?))
-	})
+	screen_text(term)
+		.lines()
+		.enumerate()
+		.find_map(|(row, line)| {
+			Some((u16::try_from(row).ok()?, line.chars().position(|c| c == '╯')?))
+		})
 }
 
 /// The plain text of a styled bar's left side.
 fn styled_left(bar: &crate::PromptBar) -> String {
 	match &bar.look {
-		crate::prompt_bar::BarLook::Styled(styled) => styled.left.iter().map(|entry| entry.plain()).collect(),
+		crate::prompt_bar::BarLook::Styled(styled) => {
+			styled.left.iter().map(|entry| entry.plain()).collect()
+		},
 		other => panic!("not styled: {other:?}"),
 	}
 }
@@ -573,12 +587,16 @@ fn styled_left(bar: &crate::PromptBar) -> String {
 /// the screen and follows the previous text (or the top) with no row left over.
 fn one_live_prompt(term: &Terminal) -> bool {
 	let bars = bars(term);
-	let [(row, row_bar)] = bars.as_slice() else { return false };
+	let [(row, row_bar)] = bars.as_slice() else {
+		return false;
+	};
 	let text = screen_text(term);
 	let lines: Vec<&str> = text.lines().collect();
 	let row = usize::from(*row);
 	row_bar.live
-		&& lines.get(row).is_some_and(|line| line.trim_start().starts_with('❯'))
+		&& lines
+			.get(row)
+			.is_some_and(|line| line.trim_start().starts_with('❯'))
 		&& (row == 0 || !lines[row - 1].trim().is_empty())
 		&& lines[row + 1..].iter().all(|line| line.trim().is_empty())
 }
@@ -588,7 +606,10 @@ fn settle(term: &mut Terminal, check: impl Fn(&Terminal) -> bool) -> Result<(), 
 	if wait_until(term, Duration::from_secs(10), |term| one_live_prompt(term) && check(term)) {
 		Ok(())
 	} else {
-		let rows: Vec<_> = bars(term).iter().map(|(row, row_bar)| (*row, row_bar.live)).collect();
+		let rows: Vec<_> = bars(term)
+			.iter()
+			.map(|(row, row_bar)| (*row, row_bar.live))
+			.collect();
 		Err(format!("bars (row, live) {rows:?}:\n{}", screen_text(term)))
 	}
 }
@@ -604,7 +625,9 @@ fn an_imported_p10k_config_is_drawn_as_a_prompt_bar_with_p10k_torn_down() {
 	settle(&mut term, |_| true).unwrap();
 	let bar = find_bar(&term).unwrap();
 	assert!(bar.ephemeral, "{bar:?}");
-	let crate::prompt_bar::BarLook::Styled(styled) = &bar.look else { panic!("{bar:?}") };
+	let crate::prompt_bar::BarLook::Styled(styled) = &bar.look else {
+		panic!("{bar:?}")
+	};
 	let right: String = styled.right.iter().map(|entry| entry.plain()).collect();
 	assert!(styled_left(&bar).contains(&name), "{bar:?}");
 	assert!(right.contains("T42"), "{right:?}");
@@ -615,9 +638,20 @@ fn an_imported_p10k_config_is_drawn_as_a_prompt_bar_with_p10k_torn_down() {
 	// went with it: the grid holds that line, the output and the new prompt.
 	settle(&mut term, |term| rows_starting_with(term, "HOOKS=") == [2]).unwrap();
 	let text = screen_text(&term);
-	assert!(text.lines().nth(1).unwrap().starts_with("❯ print -r -- HOOKS="), "{text}");
+	assert!(
+		text
+			.lines()
+			.nth(1)
+			.unwrap()
+			.starts_with("❯ print -r -- HOOKS="),
+		"{text}"
+	);
 	assert!(!text.contains(&name), "{text}");
-	let hooks = text.lines().find(|line| line.starts_with("HOOKS=")).unwrap().trim_end();
+	let hooks = text
+		.lines()
+		.find(|line| line.starts_with("HOOKS="))
+		.unwrap()
+		.trim_end();
 	assert!(
 		hooks.contains("_npp_precmd") && !hooks.contains("_p9k_") && hooks.ends_with("=0"),
 		"{hooks}"
@@ -637,8 +671,10 @@ fn one_prompt_stays_on_screen_through_resizes_git_updates_interrupts_and_clears(
 	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Imported, 80);
 	term.resize(100, 24);
 	// The git status arrives after the prompt, as an update of its bar.
-	settle(&mut term, |term| !git || find_bar(term).is_some_and(|bar| styled_left(&bar).contains("trunk")))
-		.unwrap();
+	settle(&mut term, |term| {
+		!git || find_bar(term).is_some_and(|bar| styled_left(&bar).contains("trunk"))
+	})
+	.unwrap();
 	assert_eq!(rows_starting_with(&term, "❯"), [1], "{}", screen_text(&term));
 	// The frame's `╯` stops ZLE_RPROMPT_INDENT (1) short of the last column.
 	assert_eq!(frame_end(&term), Some((1, 98)), "{}", screen_text(&term));
@@ -663,10 +699,21 @@ fn one_prompt_stays_on_screen_through_resizes_git_updates_interrupts_and_clears(
 	assert!(wait_for_text(&mut term, "abc", Duration::from_secs(5)), "{}", screen_text(&term));
 	term.write(b"\x03");
 	settle(&mut term, |term| rows_starting_with(term, "❯") == [1, 2]).unwrap();
-	assert!(screen_text(&term).lines().nth(1).unwrap().starts_with("❯ abc"), "{}", screen_text(&term));
+	assert!(
+		screen_text(&term)
+			.lines()
+			.nth(1)
+			.unwrap()
+			.starts_with("❯ abc"),
+		"{}",
+		screen_text(&term)
+	);
 	// `clear` leaves the next prompt alone at the top.
 	term.write(b"clear\n");
-	settle(&mut term, |term| rows_starting_with(term, "❯") == [0] && !screen_text(term).contains("abc")).unwrap();
+	settle(&mut term, |term| {
+		rows_starting_with(term, "❯") == [0] && !screen_text(term).contains("abc")
+	})
+	.unwrap();
 	let _ = std::fs::remove_dir_all(&fixture);
 }
 

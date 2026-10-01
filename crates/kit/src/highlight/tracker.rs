@@ -31,9 +31,9 @@
 //!   ones) until new ones arrive; [`Tracker::lex_now`] re-lexes the edited line
 //!   synchronously when its start state is cached (the worker publishes start
 //!   states for the viewport's lines). A line wider than the viewport lexes
-//!   only through the columns it shows plus [`NOW_MARGIN`] (syntect costs
-//!   about 0.8 µs a char of dense code), keeps spans for the shown part and
-//!   is [`Exact::Speculative`] until the worker's exact re-lex, which follows
+//!   only through the columns it shows plus [`NOW_MARGIN`] (syntect costs about
+//!   0.8 µs a char of dense code), keeps spans for the shown part and is
+//!   [`Exact::Speculative`] until the worker's exact re-lex, which follows
 //!   every edit.
 //! - **Batches** publish every [`BATCH_TIME`] of work or [`BATCH_LINES`] lines
 //!   and call `wake`; while [`Tracker::pause`]d nothing is published and the
@@ -761,7 +761,11 @@ impl Tracker {
 			Some(cols) if text.len() > cols.saturating_add(NOW_MARGIN) => {
 				let shown = char_end(text, cols);
 				let lexed = shown + char_end(&text[shown..], NOW_MARGIN);
-				if lexed == text.len() { (lexed, lexed) } else { (shown, lexed) }
+				if lexed == text.len() {
+					(lexed, lexed)
+				} else {
+					(shown, lexed)
+				}
 			},
 			_ => (text.len(), text.len()),
 		};
@@ -915,7 +919,10 @@ fn char_end(text: &str, chars: usize) -> usize {
 	if text.len() <= chars {
 		return text.len();
 	}
-	text.char_indices().nth(chars).map_or(text.len(), |(i, _)| i)
+	text
+		.char_indices()
+		.nth(chars)
+		.map_or(text.len(), |(i, _)| i)
 }
 
 /// A line-relative byte range as stored (lines are capped far below 4 GB).

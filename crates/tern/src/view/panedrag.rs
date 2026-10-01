@@ -101,10 +101,10 @@ pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
 			on:pointerdown={move |app: &mut Tern, ev| arm(app, pane, ev)}><i:grip/></button>
 	);
 	ui.on(root, EventKind::DragEnter, move |app: &mut Tern, ev: &mut Event| {
-		over_pane(app, pane, root, ev)
+		over_pane(app, pane, root, ev);
 	});
 	ui.on(root, EventKind::DragOver, move |app: &mut Tern, ev: &mut Event| {
-		over_pane(app, pane, root, ev)
+		over_pane(app, pane, root, ev);
 	});
 	ui.on(root, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| leave(app, pane));
 	ui.on(root, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| drop_on_pane(app, pane, ev));
@@ -128,7 +128,7 @@ pub fn attach_tab(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, index: usize) {
 	ui.on(node, EventKind::DragEnter, over);
 	ui.on(node, EventKind::DragOver, over);
 	ui.on(node, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| {
-		app.ui.remove_class(node, "drop")
+		app.ui.remove_class(node, "drop");
 	});
 	ui.on(node, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
 		app.ui.remove_class(node, "drop");
@@ -366,7 +366,7 @@ fn pane_rect(app: &mut Tern, pane: u64) -> Option<Rect> {
 }
 
 /// The part of pane rectangle `r` a drop at `place` fills (a float: a
-/// PiP of `size` px in that corner, on a stage of `stage` px).
+/// `PiP` of `size` px in that corner, on a stage of `stage` px).
 fn zone(r: Rect, place: Place, stage: [f32; 2], size: (f32, f32)) -> Rect {
 	match place {
 		Place::Float(corner) => {

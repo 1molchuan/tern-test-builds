@@ -215,16 +215,13 @@ fn segment_click(app: &mut Tern, i: usize, k: u16) {
 		}
 		(k < row.span).then_some(at)
 	});
-	match target {
-		Some(node) => {
-			app.tree.segment = Some((i, node, k));
-			super::sync_rows(app, true);
-		},
-		None => {
-			app.tree.segment = None;
-			toggle_row(app, i, false);
-		},
-	}
+	if let Some(node) = target {
+ 			app.tree.segment = Some((i, node, k));
+ 			super::sync_rows(app, true);
+ 		} else {
+ 			app.tree.segment = None;
+ 			toggle_row(app, i, false);
+ 		}
 	focus_rows(app);
 }
 
@@ -376,20 +373,17 @@ pub fn toggle_row(app: &mut Tern, i: usize, deep: bool) {
 			root.deep = (std::collections::HashSet::from([row.tail]), DEEP_LIMIT);
 			open_deep(root, row.tail, view);
 		}
-		match root.tree.load(row.tail) {
-			Load::Loaded => {
-				let n = root.flat.expand(&root.tree, view, i);
-				root.follow_splices();
-				if deep && n >= DEEP_LIMIT {
-					let (text, sub) = filetree::DEEP_STOPPED;
-					stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, text, sub);
-				}
-			},
-			_ => {
-				let tail = row.tail;
-				files.list(tail, Prio::Visible);
-			},
-		}
+		if root.tree.load(row.tail) == Load::Loaded {
+  				let n = root.flat.expand(&root.tree, view, i);
+  				root.follow_splices();
+  				if deep && n >= DEEP_LIMIT {
+  					let (text, sub) = filetree::DEEP_STOPPED;
+  					stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, text, sub);
+  				}
+  			} else {
+  				let tail = row.tail;
+  				files.list(tail, Prio::Visible);
+  			}
 		// Unlisted folders the deep open reached.
 		if deep {
 			let asks: Vec<NodeIx> = app
@@ -821,16 +815,13 @@ fn type_ahead(app: &mut Tern, ch: char, now: f64) {
 	let ta = app.tree.ta;
 	app.ui.set_text(ta, &buffer);
 	app.ui.add_class(ta, "on");
-	match found {
-		Some(i) => {
-			app.ui.remove_class(ta, "miss");
-			select_only(app, i);
-		},
-		None => {
-			app.ui.add_class(ta, "miss");
-			app.system.beep();
-		},
-	}
+	if let Some(i) = found {
+ 			app.ui.remove_class(ta, "miss");
+ 			select_only(app, i);
+ 		} else {
+ 			app.ui.add_class(ta, "miss");
+ 			app.system.beep();
+ 		}
 	// The last key's timer ends the buffer (a later key re-arms it); the
 	// frame clock may lag the timer, so the deadline decides, not `now`.
 	let deadline = app.tree.ta_buf.deadline();

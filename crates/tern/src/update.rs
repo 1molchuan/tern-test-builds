@@ -270,7 +270,7 @@ pub struct Install {
 const PACKAGED_EXE: &str = if cfg!(windows) { "tern.exe" } else { "tern" };
 
 /// What a Windows package holds beside the executable and `assets/`
-/// (`tools/build/package-tern.sh`): the console launcher and the ConPTY
+/// (`tools/build/package-tern.sh`): the console launcher and the `ConPTY`
 /// panes run on (`conpty.dll`, loaded by the session daemon, starts an
 /// `OpenConsole.exe` per pane). An install replaces them like the rest.
 const SIDECARS: &[&str] = if cfg!(windows) {

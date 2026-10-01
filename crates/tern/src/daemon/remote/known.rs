@@ -338,7 +338,7 @@ mod tests {
 	fn pins_others_could_have_written_pin_nothing() {
 		use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 		let chmod = |p: &Path, mode: u32| {
-			std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).expect("chmod")
+			std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).expect("chmod");
 		};
 		let dir = tempfile::tempdir().expect("tmp");
 		let store = dir.path().join("tern");

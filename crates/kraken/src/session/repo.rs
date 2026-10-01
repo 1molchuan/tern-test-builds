@@ -728,7 +728,11 @@ impl RepoSession {
 					},
 					Op::StageHunk { path, .. } => {
 						// The index moved under the edited file: fresh bases.
-						if let Some(open) = self.open.as_ref().filter(|o| o.request.path == *path && o.mode == OpenMode::File) {
+						if let Some(open) = self
+							.open
+							.as_ref()
+							.filter(|o| o.request.path == *path && o.mode == OpenMode::File)
+						{
 							let request = open.request.clone();
 							self.load_open(request, OpenMode::File, true);
 						}
@@ -1461,7 +1465,7 @@ impl RepoSession {
 	}
 
 	/// Stops editing the open file (the whole file stays shown).
-	pub fn stop_editing(&mut self) {
+	pub const fn stop_editing(&mut self) {
 		if let Some(open) = &mut self.open {
 			open.edit = false;
 		}

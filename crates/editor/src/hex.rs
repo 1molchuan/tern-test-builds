@@ -37,7 +37,9 @@ use std::{
 	sync::Arc,
 };
 
-use stencil_ui::{BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{
+	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui, ui,
+};
 
 use crate::{
 	EditorHost, HexMut, MenuContext,
@@ -121,7 +123,13 @@ impl Columns {
 
 /// Writes the row of `chunk` (at most [`ROW`] bytes) starting at byte
 /// `start` into `out` (see the module docs) and its ink spans into `spans`.
-pub fn format_row(chunk: &[u8], start: u64, cols: Columns, out: &mut String, spans: &mut smallvec::SmallVec<[(u8, u32, u32); 16]>) {
+pub fn format_row(
+	chunk: &[u8],
+	start: u64,
+	cols: Columns,
+	out: &mut String,
+	spans: &mut smallvec::SmallVec<[(u8, u32, u32); 16]>,
+) {
 	out.clear();
 	spans.clear();
 	let chunk = &chunk[..chunk.len().min(ROW)];
@@ -239,7 +247,9 @@ impl Pattern {
 		if !self.fold {
 			return memchr::memmem::rfind(&hay[..end], &self.bytes);
 		}
-		(0..end.saturating_sub(n - 1)).rev().find(|&s| hay[s..s + n].eq_ignore_ascii_case(&self.bytes))
+		(0..end.saturating_sub(n - 1))
+			.rev()
+			.find(|&s| hay[s..s + n].eq_ignore_ascii_case(&self.bytes))
 	}
 }
 
@@ -417,7 +427,10 @@ impl Pager {
 	fn want(&mut self, pages: RangeInclusive<u64>, waker: &crate::Waker) {
 		self.queued.retain(|p| pages.contains(p));
 		for page in pages {
-			if !self.pages.contains_key(&page) && !self.inflight.contains(&page) && !self.queued.contains(&page) {
+			if !self.pages.contains_key(&page)
+				&& !self.inflight.contains(&page)
+				&& !self.queued.contains(&page)
+			{
 				self.queued.push(page);
 			}
 		}
@@ -462,7 +475,12 @@ impl Pager {
 			self.start(waker);
 		}
 		while self.pages.len() > limits::HEX_PAGES {
-			let Some(oldest) = self.pages.iter().min_by_key(|(_, (_, used))| *used).map(|(&p, _)| p) else {
+			let Some(oldest) = self
+				.pages
+				.iter()
+				.min_by_key(|(_, (_, used))| *used)
+				.map(|(&p, _)| p)
+			else {
 				break;
 			};
 			self.pages.remove(&oldest);
@@ -590,57 +608,57 @@ impl Task for Count {
 /// One mounted hex view (see the module docs).
 pub struct HexView {
 	/// The host's block id.
-	id:       u64,
+	id:        u64,
 	/// The root (focus node).
-	root:     NodeId,
+	root:      NodeId,
 	/// The painted rows.
-	text_el:  NodeId,
+	text_el:   NodeId,
 	/// The cell probe.
-	probe:    NodeId,
+	probe:     NodeId,
 	/// The scrollbar track.
-	bar_el:   NodeId,
+	bar_el:    NodeId,
 	/// What the painter draws.
-	frame:    Rc<RefCell<Frame>>,
+	frame:     Rc<RefCell<Frame>>,
 	/// What the scrollbar draws.
-	bar:      Rc<RefCell<BarFrame>>,
+	bar:       Rc<RefCell<BarFrame>>,
 	/// The bytes.
-	bytes:    Bytes,
+	bytes:     Bytes,
 	/// A paged find waits for its first match at or after this byte.
-	seek:     Option<usize>,
+	seek:      Option<usize>,
 	/// Row layout.
-	cols:     Columns,
+	cols:      Columns,
 	/// Selection: anchor and head byte offsets (head: the moving end).
-	sel:      (usize, usize),
+	sel:       (usize, usize),
 	/// Scroll offset (px).
-	offset:   f64,
+	offset:    f64,
 	/// Horizontal scroll (px).
-	scroll_x: f64,
+	scroll_x:  f64,
 	/// Cell metrics.
-	metrics:  Option<Metrics>,
+	metrics:   Option<Metrics>,
 	/// Font size (px).
-	font:     u16,
+	font:      u16,
 	/// Box size.
-	size:     [f32; 2],
+	size:      [f32; 2],
 	/// Drag in progress.
-	dragging: bool,
+	dragging:  bool,
 	/// Wheel travel not yet scrolled (notches).
-	wheel:    f64,
+	wheel:     f64,
 	/// When the scrollbar fades.
 	bar_until: f64,
 	/// Thumb grab offset.
-	grab:     Option<f32>,
+	grab:      Option<f32>,
 	/// The find bar.
-	find:     FindBar,
+	find:      FindBar,
 	/// The current find pattern.
-	pattern:  Option<Pattern>,
+	pattern:   Option<Pattern>,
 	/// The count running.
-	counting: Option<Handle<(Vec<usize>, bool)>>,
+	counting:  Option<Handle<(Vec<usize>, bool)>>,
 	/// Wakes the window for the count.
-	waker:    Option<crate::Waker>,
+	waker:     Option<crate::Waker>,
 	/// Focused in a focused window.
-	focused:  bool,
+	focused:   bool,
 	/// Spare rows for reuse.
-	pool:     Vec<Row>,
+	pool:      Vec<Row>,
 }
 
 impl HexView {
@@ -739,12 +757,17 @@ impl HexView {
 
 	/// Shows the bytes of `source`, paged (see the module docs); `waker`
 	/// wakes the window for pages and counts.
-	pub fn set_source<A: 'static>(&mut self, ui: &mut Ui<A>, source: Arc<dyn ByteSource>, waker: crate::Waker) {
+	pub fn set_source<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		source: Arc<dyn ByteSource>,
+		waker: crate::Waker,
+	) {
 		self.replace(ui, Bytes::Paged(Pager::new(source)), waker);
 	}
 
 	/// Whether nothing runs in the background: no count, no page read.
-	pub fn settled(&self) -> bool {
+	pub const fn settled(&self) -> bool {
 		self.counting.is_none()
 			&& match &self.bytes {
 				Bytes::Paged(pager) => pager.reading.is_none() && pager.queued.is_empty(),
@@ -910,7 +933,11 @@ impl HexView {
 		if let (Some(from), Some(p)) = (self.seek, &self.pattern) {
 			let starts = &self.find.hits.starts;
 			let at = starts.partition_point(|&s| s < from);
-			let pick = starts.get(at).or(if self.find.hits.done { starts.first() } else { None });
+			let pick = starts.get(at).or(if self.find.hits.done {
+				starts.first()
+			} else {
+				None
+			});
 			if let Some(&s) = pick {
 				let n = p.bytes.len();
 				self.find.hits.current = Some(s..s + n);
@@ -931,7 +958,8 @@ impl HexView {
 		};
 		let h = f64::from(m.h);
 		self.offset = self.offset.clamp(0.0, self.max_offset());
-		let max_x = (f64::from(self.cols.width() + 1) * f64::from(m.w) - f64::from(self.size[0])).max(0.0);
+		let max_x =
+			(f64::from(self.cols.width() + 1) * f64::from(m.w) - f64::from(self.size[0])).max(0.0);
 		self.scroll_x = self.scroll_x.clamp(0.0, max_x);
 		let top = (self.offset / h).floor() as u64;
 		let view_rows = (f64::from(self.size[1]) / h).ceil() as u64 + 1;
@@ -984,31 +1012,27 @@ impl HexView {
 		let mut old = std::mem::take(&mut frame.rows);
 		let mut chunk = [0u8; ROW];
 		for r in top..last {
-			let row = match old.iter().position(|o| o.line == r as usize) {
-				Some(i) => old.swap_remove(i),
-				None => {
-					let mut row = self.pool.pop().or_else(|| old.pop()).unwrap_or_default();
-					row.clear();
-					row.line = r as usize;
-					let start = r as usize * ROW;
-					let bytes = match &mut self.bytes {
-						Bytes::Whole(bytes) => bytes.get(start..(start + ROW).min(bytes.len())),
-						Bytes::Paged(pager) => pager.row(r, &mut chunk).map(|n| &chunk[..n]),
-					};
-					match bytes {
-						Some(bytes) => format_row(bytes, start as u64, cols, &mut row.text, &mut row.spans),
-						None => {
-							// On its way: the offset alone, formatted again when
-							// the page lands.
-							row.text.clear();
-							row.spans.clear();
-							let _ = write!(row.text, "{:0w$x}", start, w = cols.digits as usize);
-							row.spans.push((ink::NUM, 0, cols.digits));
-						},
-					}
-					row
-				},
-			};
+			let row = if let Some(i) = old.iter().position(|o| o.line == r as usize) { old.swap_remove(i) } else {
+   					let mut row = self.pool.pop().or_else(|| old.pop()).unwrap_or_default();
+   					row.clear();
+   					row.line = r as usize;
+   					let start = r as usize * ROW;
+   					let bytes = match &mut self.bytes {
+   						Bytes::Whole(bytes) => bytes.get(start..(start + ROW).min(bytes.len())),
+   						Bytes::Paged(pager) => pager.row(r, &mut chunk).map(|n| &chunk[..n]),
+   					};
+   					if let Some(bytes) = bytes {
+        							format_row(bytes, start as u64, cols, &mut row.text, &mut row.spans);
+        						} else {
+        							// On its way: the offset alone, formatted again when
+        							// the page lands.
+        							row.text.clear();
+        							row.spans.clear();
+        							let _ = write!(row.text, "{:0w$x}", start, w = cols.digits as usize);
+        							row.spans.push((ink::NUM, 0, cols.digits));
+        						}
+   					row
+   				};
 			frame.rows.push(row);
 		}
 		self.pool.append(&mut old);
@@ -1084,7 +1108,9 @@ impl HexView {
 	/// Jumps to byte `offset`, selecting it.
 	pub fn goto<A: 'static>(&mut self, ui: &mut Ui<A>, offset: u64) {
 		let len = self.len();
-		let at = usize::try_from(offset).unwrap_or(usize::MAX).min(len.saturating_sub(1));
+		let at = usize::try_from(offset)
+			.unwrap_or(usize::MAX)
+			.min(len.saturating_sub(1));
 		self.sel = (at, (at + 1).min(len));
 		self.frame.borrow_mut().flash = Some(((at / ROW), ui.now));
 		self.reveal(ui, at, true);
@@ -1129,7 +1155,11 @@ impl HexView {
 	fn move_by<A: 'static>(&mut self, ui: &mut Ui<A>, delta: i64, extend: bool) {
 		let len = self.len();
 		let head = (self.sel.1 as i64 + delta).clamp(0, len as i64) as usize;
-		self.sel = if extend { (self.sel.0, head) } else { (head, head) };
+		self.sel = if extend {
+			(self.sel.0, head)
+		} else {
+			(head, head)
+		};
 		self.reveal(ui, head.min(len.saturating_sub(1)), false);
 	}
 
@@ -1138,7 +1168,9 @@ impl HexView {
 	fn hit<A: 'static>(&self, ui: &mut Ui<A>, x: f32, y: f32) -> Option<usize> {
 		let m = self.metrics?;
 		let origin = ui.rect(self.text_el);
-		let row = ((f64::from(y - origin.y) + self.offset) / f64::from(m.h)).floor().max(0.0) as usize;
+		let row = ((f64::from(y - origin.y) + self.offset) / f64::from(m.h))
+			.floor()
+			.max(0.0) as usize;
 		let col = (f64::from(x - origin.x) + self.scroll_x) / f64::from(m.w);
 		let (i, after) = self.cols.byte_at(col)?;
 		Some((row * ROW + i as usize + usize::from(after)).min(self.len()))
@@ -1158,7 +1190,8 @@ impl HexView {
 		if let (Some(p), Some(waker)) = (&self.pattern, &self.waker) {
 			match &self.bytes {
 				Bytes::Whole(bytes) => {
-					let task = Count { bytes: Arc::clone(bytes), pattern: p.clone(), at: 0, found: 0 };
+					let task =
+						Count { bytes: Arc::clone(bytes), pattern: p.clone(), at: 0, found: 0 };
 					self.counting = Some(work::spawn(task, Arc::clone(waker)));
 					if let Some(s) = p.find(bytes, self.selection().start) {
 						self.find.hits.current = Some(s..s + p.bytes.len());
@@ -1193,7 +1226,9 @@ impl HexView {
 		};
 		let r = self.selection();
 		let found = match &self.bytes {
-			Bytes::Whole(bytes) if back => p.rfind(bytes, r.start).or_else(|| p.rfind(bytes, bytes.len())),
+			Bytes::Whole(bytes) if back => p
+				.rfind(bytes, r.start)
+				.or_else(|| p.rfind(bytes, bytes.len())),
 			Bytes::Whole(bytes) => p.find(bytes, r.start + 1).or_else(|| p.find(bytes, 0)),
 			// The matches counted so far; forward past them waits for the
 			// count.
@@ -1252,45 +1287,49 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		match input {
 			BeforeInput::Command(cmd) => {
 				match cmd {
-				EditCommand::MoveLeft { extend } | EditCommand::MoveWordLeft { extend } => view.move_by(ui, -1, extend),
-				EditCommand::MoveRight { extend } | EditCommand::MoveWordRight { extend } => view.move_by(ui, 1, extend),
-				EditCommand::MoveUp { extend } => view.move_by(ui, -(ROW as i64), extend),
-				EditCommand::MoveDown { extend } => view.move_by(ui, ROW as i64, extend),
-				EditCommand::MoveLineStart { extend } => {
-					let d = -((view.sel.1 % ROW) as i64);
-					view.move_by(ui, d, extend);
-				},
-				EditCommand::MoveLineEnd { extend } => {
-					let d = (ROW - 1 - view.sel.1 % ROW) as i64;
-					view.move_by(ui, d, extend);
-				},
-				EditCommand::MoveDocStart { extend } => view.move_by(ui, i64::MIN / 2, extend),
-				EditCommand::MoveDocEnd { extend } => view.move_by(ui, i64::MAX / 2, extend),
-				EditCommand::SelectAll => {
-					view.sel = (0, view.len());
-					view.layout(ui);
-				},
-				EditCommand::Copy | EditCommand::Cut => {
-					view.copy(ui);
-				},
-				EditCommand::Cancel => {
-					if view.find.is_open() {
-						view.close_find(ui);
-					} else {
-						view.sel = (view.sel.1, view.sel.1);
+					EditCommand::MoveLeft { extend } | EditCommand::MoveWordLeft { extend } => {
+						view.move_by(ui, -1, extend);
+					},
+					EditCommand::MoveRight { extend } | EditCommand::MoveWordRight { extend } => {
+						view.move_by(ui, 1, extend);
+					},
+					EditCommand::MoveUp { extend } => view.move_by(ui, -(ROW as i64), extend),
+					EditCommand::MoveDown { extend } => view.move_by(ui, ROW as i64, extend),
+					EditCommand::MoveLineStart { extend } => {
+						let d = -((view.sel.1 % ROW) as i64);
+						view.move_by(ui, d, extend);
+					},
+					EditCommand::MoveLineEnd { extend } => {
+						let d = (ROW - 1 - view.sel.1 % ROW) as i64;
+						view.move_by(ui, d, extend);
+					},
+					EditCommand::MoveDocStart { extend } => view.move_by(ui, i64::MIN / 2, extend),
+					EditCommand::MoveDocEnd { extend } => view.move_by(ui, i64::MAX / 2, extend),
+					EditCommand::SelectAll => {
+						view.sel = (0, view.len());
 						view.layout(ui);
-					}
-				},
-				EditCommand::InsertNewline
-				| EditCommand::InsertTab
-				| EditCommand::DeleteBackward
-				| EditCommand::DeleteForward
-				| EditCommand::DeleteWordBackward
-				| EditCommand::DeleteWordForward
-				| EditCommand::DeleteToLineStart
-				| EditCommand::Paste
-				| EditCommand::Undo
-				| EditCommand::Redo => return app.refused(id),
+					},
+					EditCommand::Copy | EditCommand::Cut => {
+						view.copy(ui);
+					},
+					EditCommand::Cancel => {
+						if view.find.is_open() {
+							view.close_find(ui);
+						} else {
+							view.sel = (view.sel.1, view.sel.1);
+							view.layout(ui);
+						}
+					},
+					EditCommand::InsertNewline
+					| EditCommand::InsertTab
+					| EditCommand::DeleteBackward
+					| EditCommand::DeleteForward
+					| EditCommand::DeleteWordBackward
+					| EditCommand::DeleteWordForward
+					| EditCommand::DeleteToLineStart
+					| EditCommand::Paste
+					| EditCommand::Undo
+					| EditCommand::Redo => return app.refused(id),
 				}
 				false
 			},
@@ -1355,7 +1394,11 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		if ev.button == PointerButton::Secondary {
 			Some(!view.selection().is_empty())
 		} else {
-			view.sel = if ev.mods.shift { (view.sel.0, at) } else { (at, at) };
+			view.sel = if ev.mods.shift {
+				(view.sel.0, at)
+			} else {
+				(at, at)
+			};
 			view.dragging = true;
 			view.layout(ui);
 			None
@@ -1438,7 +1481,8 @@ fn bar_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	};
 	let track = ui.rect(view.bar_el);
-	view.offset = stencil_kit::scrollbar::offset_at(track.h, len, ev.y - track.y - grab, view.max_offset());
+	view.offset =
+		stencil_kit::scrollbar::offset_at(track.h, len, ev.y - track.y - grab, view.max_offset());
 	view.show_bar(ui);
 	view.layout(ui);
 }
@@ -1455,7 +1499,10 @@ mod tests {
 		let cols = Columns::for_len(bytes.len() as u64);
 		let (mut s, mut spans) = (String::new(), SmallVec::new());
 		format_row(&bytes[..16], 0, cols, &mut s, &mut spans);
-		assert_eq!(s, "00000000  48 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 00 00 00  |Hello world.....|");
+		assert_eq!(
+			s,
+			"00000000  48 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 00 00 00  |Hello world.....|"
+		);
 		assert_eq!(s.len() as u32, cols.width());
 		format_row(&bytes[16..], 16, cols, &mut s, &mut spans);
 		// A short last row keeps the ASCII gutter aligned.

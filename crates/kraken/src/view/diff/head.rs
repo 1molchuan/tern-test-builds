@@ -28,35 +28,35 @@ pub struct Head {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct HeadKey {
 	/// Path (new side).
-	path:  String,
+	path:     String,
 	/// Rename source.
-	from:  Option<String>,
+	from:     Option<String>,
 	/// Which trees.
-	scope: Scope,
+	scope:    Scope,
 	/// Diff, file or history.
-	mode:  OpenMode,
+	mode:     OpenMode,
 	/// Added / removed lines once the diff loaded.
-	stats: Option<(u32, u32)>,
+	stats:    Option<(u32, u32)>,
 	/// Side by side.
-	split: bool,
+	split:    bool,
 	/// Working-tree files: whether the staged and unstaged sides exist.
-	sides: Option<(bool, bool)>,
+	sides:    Option<(bool, bool)>,
 	/// Current hunk and hunk count.
-	hunks: (usize, usize),
+	hunks:    (usize, usize),
 	/// A stage / unstage is running for this file.
-	busy:  bool,
+	busy:     bool,
 	/// Whitespace handling.
-	ws:    Whitespace,
+	ws:       Whitespace,
 	/// Long lines wrap.
-	wrap:  bool,
+	wrap:     bool,
 	/// One hunk at a time.
-	one:   bool,
+	one:      bool,
 	/// The change is media or binary (`Media`, `Binary`, `LFS`).
-	kind:  Option<&'static str>,
+	kind:     Option<&'static str>,
 	/// The worktree file can be edited here.
 	can_edit: bool,
 	/// Editing it: `(unsaved changes, saving)`.
-	edit:  Option<(bool, bool)>,
+	edit:     Option<(bool, bool)>,
 }
 
 /// What the find bar shows.

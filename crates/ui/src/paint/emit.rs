@@ -785,7 +785,7 @@ fn members(
 }
 
 /// The union of vertical extents `a` and `b` (empty ones have `top > bottom`).
-fn unite(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+const fn unite(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
 	[a[0].min(b[0]), a[1].max(b[1])]
 }
 

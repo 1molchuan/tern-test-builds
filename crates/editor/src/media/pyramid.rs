@@ -32,7 +32,8 @@ use std::{cell::Cell, collections::VecDeque, sync::Arc};
 use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::PremulRgba8;
 use stencil_image::{
-	Bitmap, Format, Info, Limits, PremulBitmap, Tile, decode, decode_reduced, halve, halve_premul, info, thumbnail, tile,
+	Bitmap, Format, Info, Limits, PremulBitmap, Tile, decode, decode_reduced, halve, halve_premul,
+	info, thumbnail, tile,
 };
 use stencil_ui::{
 	ImageKey, Ui,
@@ -113,7 +114,10 @@ pub fn level_sizes(w: u32, h: u32) -> Vec<[u32; 2]> {
 
 /// The cover among levels of `sizes`: the first that fits one tile.
 fn cover_level(sizes: &[[u32; 2]]) -> usize {
-	sizes.iter().position(|s| s[0].max(s[1]) <= IMAGE_TILE).unwrap_or(sizes.len() - 1)
+	sizes
+		.iter()
+		.position(|s| s[0].max(s[1]) <= IMAGE_TILE)
+		.unwrap_or(sizes.len() - 1)
 }
 
 /// `full` reduced `f` times (a power of two) on each axis, premultiplied:
@@ -147,7 +151,12 @@ pub fn reduce(full: &Bitmap, f: u32) -> PremulBitmap {
 			let n = rows * cols;
 			// Premultiplied: Σ c·a / 255 / n, rounded; alpha Σ a / n.
 			let div = |s: u64, d: u64| ((s + d / 2) / d) as u8;
-			pixels.push(PremulRgba8([div(sum[0], 255 * n), div(sum[1], 255 * n), div(sum[2], 255 * n), div(sum[3], n)]));
+			pixels.push(PremulRgba8([
+				div(sum[0], 255 * n),
+				div(sum[1], 255 * n),
+				div(sum[2], 255 * n),
+				div(sum[3], n),
+			]));
 		}
 	}
 	Bitmap { width: ow as u32, height: oh as u32, pixels }
@@ -283,7 +292,10 @@ impl Task for Decode {
 							info.height,
 							IMAGE_PIXELS / 1_000_000
 						);
-						out.push(Decoded::Failed(failure(FailureKind::TooLarge(self.bytes.len() as u64), detail)));
+						out.push(Decoded::Failed(failure(
+							FailureKind::TooLarge(self.bytes.len() as u64),
+							detail,
+						)));
 						return true;
 					}
 					let animated = info.frames > 1;
@@ -309,11 +321,15 @@ impl Task for Decode {
 					let shift = preview_shift(self.size, self.target);
 					let at = Instant::now();
 					// A failed preview leaves the full decode to report why.
-					let Ok(Some(reduced)) = decode_reduced(self.format, &self.bytes, LIMITS, shift) else {
+					let Ok(Some(reduced)) = decode_reduced(self.format, &self.bytes, LIMITS, shift)
+					else {
 						continue;
 					};
 					let n = reduced.shift as usize;
-					let [w, h] = level_sizes(self.size[0], self.size[1]).get(n).copied().unwrap_or_default();
+					let [w, h] = level_sizes(self.size[0], self.size[1])
+						.get(n)
+						.copied()
+						.unwrap_or_default();
 					if n > self.cover || [reduced.bitmap.width, reduced.bitmap.height] != [w, h] {
 						continue;
 					}
@@ -339,7 +355,8 @@ impl Task for Decode {
 							return true;
 						},
 					};
-					let opaque = format == Format::Jpeg || full.pixels.iter().all(|px| px.a() == u8::MAX);
+					let opaque =
+						format == Format::Jpeg || full.pixels.iter().all(|px| px.a() == u8::MAX);
 					let full = Arc::new(full);
 					let ms = since(at);
 					out.push(Decoded::Full { full: Arc::clone(&full), opaque, ms });
@@ -361,7 +378,10 @@ impl Task for Decode {
 					let cover = cover_level(&level_sizes(full.width, full.height));
 					// One integer pass over the pixels: the fitted picture is
 					// on screen long before the halving chain gets there.
-					out.push(Decoded::Level { n: cover, tiles: tile(reduce(full, 1 << cover), IMAGE_TILE) });
+					out.push(Decoded::Level {
+						n:     cover,
+						tiles: tile(reduce(full, 1 << cover), IMAGE_TILE),
+					});
 					self.cover = cover;
 					if full.width.max(full.height) <= MIN_SIDE {
 						out.push(Decoded::Done { ms: since(self.started) });
@@ -384,7 +404,8 @@ impl Task for Decode {
 					let last = self.full.is_some() && self.preview.is_some_and(|p| n + 1 >= p);
 					// The next level first, so this one moves into its tiles
 					// without a copy.
-					let next = (!last && level.width.max(level.height) > MIN_SIDE).then(|| halve(&level));
+					let next =
+						(!last && level.width.max(level.height) > MIN_SIDE).then(|| halve(&level));
 					if n != self.cover {
 						out.push(Decoded::Level { n, tiles: tile(level, IMAGE_TILE) });
 					}
@@ -421,7 +442,12 @@ impl Task for Crop {
 
 	fn run(&mut self, budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		while let Some((col, row)) = self.want.pop() {
-			let rect = stencil_image::PixelRect::new(col * IMAGE_TILE, row * IMAGE_TILE, IMAGE_TILE, IMAGE_TILE);
+			let rect = stencil_image::PixelRect::new(
+				col * IMAGE_TILE,
+				row * IMAGE_TILE,
+				IMAGE_TILE,
+				IMAGE_TILE,
+			);
 			out.push((col, row, self.full.crop(rect).premultiply()));
 			if budget.over() {
 				return self.want.is_empty();
@@ -554,7 +580,7 @@ impl Pyramid {
 	/// Whether the cover is on the GPU (something shows).
 	pub fn visible(&self) -> bool {
 		let c = self.cover();
-		self.resident.keys().any(|&(n, _, _)| n >= c)
+		self.resident.keys().any(|&(n, ..)| n >= c)
 	}
 
 	/// Image px per level-`n` px on each axis.
@@ -566,7 +592,11 @@ impl Pyramid {
 	/// Whether level `n`'s tiles can be had: built, or cut on demand from
 	/// the exact pixels (level 0).
 	fn built(&self, n: usize) -> bool {
-		if n == 0 { self.full.is_some() } else { self.levels[n].is_some() }
+		if n == 0 {
+			self.full.is_some()
+		} else {
+			self.levels[n].is_some()
+		}
 	}
 
 	/// The image-px rectangle of tile `(n, col, row)`.
@@ -606,7 +636,10 @@ impl Pyramid {
 		self.clock += 1;
 		// Tiles cut since the last frame.
 		let mut cut = Vec::new();
-		let done = self.crop.as_ref().is_some_and(|crop| crop.drain(|t| cut.push(t)));
+		let done = self
+			.crop
+			.as_ref()
+			.is_some_and(|crop| crop.drain(|t| cut.push(t)));
 		for (col, row, bitmap) in cut {
 			self.asked.remove(&(col, row));
 			self.queue.push_back(Upload { cell: (0, col, row), bitmap });
@@ -638,7 +671,8 @@ impl Pyramid {
 					self.needed.push((level, col, row));
 				}
 			}
-			let dist = |&(_, c, r): &Cell3| (c as f32 + 0.5 - centre[0]).hypot(r as f32 + 0.5 - centre[1]);
+			let dist =
+				|&(_, c, r): &Cell3| (c as f32 + 0.5 - centre[0]).hypot(r as f32 + 0.5 - centre[1]);
 			self.needed[start..].sort_by(|a, b| dist(a).total_cmp(&dist(b)));
 		}
 		// Request what is missing.
@@ -657,7 +691,9 @@ impl Pyramid {
 				Some(tiles) => {
 					let cols = self.sizes[n][0].div_ceil(IMAGE_TILE);
 					if let Some(t) = tiles.get((row * cols + col) as usize) {
-						self.queue.push_back(Upload { cell, bitmap: t.bitmap.clone() });
+						self
+							.queue
+							.push_back(Upload { cell, bitmap: t.bitmap.clone() });
 					}
 				},
 				None if n == 0 && !self.asked.contains(&(col, row)) => missing_full.push((col, row)),
@@ -671,9 +707,11 @@ impl Pyramid {
 			// last: it pops from the end).
 			self.asked.extend(missing_full.iter().copied());
 			let mut want: Vec<(u32, u32)> = self.asked.iter().copied().collect();
-			let dist = |&(c, r): &(u32, u32)| (c as f32 + 0.5 - centre[0]).hypot(r as f32 + 0.5 - centre[1]);
+			let dist =
+				|&(c, r): &(u32, u32)| (c as f32 + 0.5 - centre[0]).hypot(r as f32 + 0.5 - centre[1]);
 			want.sort_by(|a, b| dist(b).total_cmp(&dist(a)));
-			self.crop = Some(crate::work::spawn(Crop { full: Arc::clone(full), want }, Arc::clone(wake)));
+			self.crop =
+				Some(crate::work::spawn(Crop { full: Arc::clone(full), want }, Arc::clone(wake)));
 		}
 		// The placeholder until the cover is up, then gone.
 		let covered = self.resident.contains_key(&(cover, 0, 0));
@@ -692,10 +730,14 @@ impl Pyramid {
 		}
 		// Uploads, cover first, then in need order.
 		self.queue.retain(|u| self.needed.contains(&u.cell));
-		let rank = |needed: &[Cell3], cell: Cell3| needed.iter().position(|&c| c == cell).unwrap_or(usize::MAX);
+		let rank = |needed: &[Cell3], cell: Cell3| {
+			needed.iter().position(|&c| c == cell).unwrap_or(usize::MAX)
+		};
 		let mut sent = 0;
 		while sent < IMAGE_UPLOAD_BYTES {
-			let Some(next) = (0..self.queue.len()).min_by_key(|&i| rank(&self.needed, self.queue[i].cell)) else {
+			let Some(next) =
+				(0..self.queue.len()).min_by_key(|&i| rank(&self.needed, self.queue[i].cell))
+			else {
 				break;
 			};
 			let Some(up) = self.queue.remove(next) else {
@@ -708,7 +750,10 @@ impl Pyramid {
 				format: ImageFormat::Rgba8Premul,
 				bytes:  bytemuck::allocation::cast_vec(up.bitmap.pixels),
 			});
-			if let Some(old) = self.resident.insert(up.cell, Resident { key, size, used: self.clock }) {
+			if let Some(old) = self
+				.resident
+				.insert(up.cell, Resident { key, size, used: self.clock })
+			{
 				ui.remove_image(old.key);
 				self.bytes -= old.size;
 			}
@@ -725,7 +770,11 @@ impl Pyramid {
 			draws.push(Draw { rect: [0.0, 0.0, w as f32, h as f32], key });
 		}
 		for n in (level..=cover).rev() {
-			let (cols, rows) = if n == cover { (0..1, 0..1) } else { self.over(n, vis) };
+			let (cols, rows) = if n == cover {
+				(0..1, 0..1)
+			} else {
+				self.over(n, vis)
+			};
 			for row in rows {
 				for col in cols.clone() {
 					if let Some(res) = self.resident.get(&(n, col, row)) {
@@ -750,14 +799,20 @@ impl Pyramid {
 		let mut gone = Vec::new();
 		if complete {
 			gone.extend(
-				self.resident.keys().filter(|&&(n, _, _)| n != level && n != cover).copied(),
+				self
+					.resident
+					.keys()
+					.filter(|&&(n, ..)| n != level && n != cover)
+					.copied(),
 			);
 		}
 		if self.bytes > budget {
 			let mut old: Vec<(u64, Cell3, usize)> = self
 				.resident
 				.iter()
-				.filter(|(cell, res)| res.used != clock && !needed.contains(cell) && !gone.contains(cell))
+				.filter(|(cell, res)| {
+					res.used != clock && !needed.contains(cell) && !gone.contains(cell)
+				})
 				.map(|(&cell, res)| (res.used, cell, res.size))
 				.collect();
 			old.sort_unstable_by_key(|&(used, ..)| used);
@@ -784,7 +839,12 @@ impl Pyramid {
 		self.crop = None;
 		self.asked.clear();
 		self.queue.clear();
-		let gone: Vec<Cell3> = self.resident.keys().filter(|&&(n, ..)| n != cover).copied().collect();
+		let gone: Vec<Cell3> = self
+			.resident
+			.keys()
+			.filter(|&&(n, ..)| n != cover)
+			.copied()
+			.collect();
 		for cell in gone {
 			if let Some(res) = self.resident.remove(&cell) {
 				ui.remove_image(res.key);
@@ -820,7 +880,14 @@ mod tests {
 				width:  w,
 				height: h,
 				pixels: (0..w * h)
-					.map(|i| Rgba8::new((i * 37 % 256) as u8, (i * 11 % 256) as u8, (i * 5 % 256) as u8, (i * 23 % 256) as u8))
+					.map(|i| {
+						Rgba8::new(
+							(i * 37 % 256) as u8,
+							(i * 11 % 256) as u8,
+							(i * 5 % 256) as u8,
+							(i * 23 % 256) as u8,
+						)
+					})
 					.collect(),
 			};
 			let fast = reduce(&full, 4);
@@ -834,7 +901,12 @@ mod tests {
 				}
 			}
 			// Never a colour above its alpha.
-			assert!(fast.pixels.iter().all(|p| p.0[..3].iter().all(|&c| c <= p.0[3])));
+			assert!(
+				fast
+					.pixels
+					.iter()
+					.all(|p| p.0[..3].iter().all(|&c| c <= p.0[3]))
+			);
 		}
 	}
 

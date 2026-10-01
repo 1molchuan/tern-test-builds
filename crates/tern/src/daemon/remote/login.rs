@@ -375,7 +375,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			"--identity" => {
 				identity = Some(
 					serde_json::from_str::<Identity>(value).map_err(|e| format!("--identity: {e}"))?,
-				)
+				);
 			},
 			"--pam" => {
 				pam = match value.as_str() {

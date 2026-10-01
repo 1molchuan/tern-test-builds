@@ -8,10 +8,10 @@
 //!   [`Bitmap`] of straight-alpha sRGB [`Rgba8`] pixels, turned upright by the
 //!   file's EXIF orientation ([`Orientation`]) the way browsers show it.
 //! - **Previews** ([`thumbnail`], [`decode_reduced`]): a JPEG's embedded EXIF
-//!   thumbnail, and a JPEG decoded at ½, ¼ or ⅛ size by DCT scaling, far
-//!   faster than the full decode, for showing a fitted picture while the
-//!   full resolution decodes. A JPEG with restart markers decodes (full or
-//!   reduced) on several threads.
+//!   thumbnail, and a JPEG decoded at ½, ¼ or ⅛ size by DCT scaling, far faster
+//!   than the full decode, for showing a fitted picture while the full
+//!   resolution decodes. A JPEG with restart markers decodes (full or reduced)
+//!   on several threads.
 //! - **Animations** ([`decode_frames`]): every frame of a GIF, APNG or animated
 //!   WebP, composited onto the full canvas (disposal and blending applied), so
 //!   each [`Frame`] is ready to display. Stills come through as one frame, so a

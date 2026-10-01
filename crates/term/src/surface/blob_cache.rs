@@ -9,13 +9,7 @@
 //! Files are written off the parsing thread, atomically (temp file, rename),
 //! and verified against their name when read; [`prune`] bounds the folder.
 
-use std::{
-	fs,
-	io::Write as _,
-	path::Path,
-	sync::Arc,
-	time::SystemTime,
-};
+use std::{fs, io::Write as _, path::Path, sync::Arc, time::SystemTime};
 
 use stencil_image::Format;
 
@@ -24,7 +18,10 @@ use super::{MAX_BLOB, sha256_hex};
 /// Whether `id` is a blob id: 64 lowercase hex digits, so it is safe as a
 /// file name. Ids read from documents are program-controlled.
 fn is_id(id: &str) -> bool {
-	id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+	id.len() == 64
+		&& id
+			.bytes()
+			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Keeps blob `id` in `dir` unless it is there already, on a background
@@ -102,7 +99,8 @@ pub fn prune(dir: &Path, max_bytes: u64) -> std::io::Result<()> {
 		let Ok(meta) = entry.metadata() else { continue };
 		let used = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
 		if !is_id(name) {
-			// An hour-old temporary file's writer is gone; a newer one may be mid-write.
+			// An hour-old temporary file's writer is gone; a newer one may be
+			// mid-write.
 			let stale = used.elapsed().is_ok_and(|age| age.as_secs() > 3600);
 			if name.contains(".tmp") && stale {
 				let _ = fs::remove_file(entry.path());

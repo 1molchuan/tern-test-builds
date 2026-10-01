@@ -81,13 +81,19 @@ impl Visible {
 				RunKind::Break => return ix(run.src.start),
 				// After a soft break too, past the line's container prefix.
 				RunKind::SoftBreak if v > start => {
-					return self.segs.get(k + 1).map_or(ix(run.src.end), |&(_, n)| ix(ctx.map.runs[ix(n)].src.start));
+					return self
+						.segs
+						.get(k + 1)
+						.map_or(ix(run.src.end), |&(_, n)| ix(ctx.map.runs[ix(n)].src.start));
 				},
 				_ if v == start => return ix(run.src.start),
 				_ => return ix(run.src.end),
 			}
 		}
-		self.segs.last().map_or(0, |&(_, i)| ix(ctx.map.runs[ix(i)].src.end))
+		self
+			.segs
+			.last()
+			.map_or(0, |&(_, i)| ix(ctx.map.runs[ix(i)].src.end))
 	}
 }
 
@@ -132,8 +138,11 @@ pub fn right(ctx: &Ctx, at: usize, unit: Unit) -> Option<usize> {
 /// The last stop before local `at` (a block's start or a gap): the
 /// previous gap or leaf end, whichever is nearer.
 fn before_block(ctx: &Ctx, at: usize) -> Option<usize> {
-	let gap = gaps(ctx).into_iter().filter(|&g| g < at).last();
-	let leaf = ctx.leaves().filter(|&l| ix(ctx.block(l).span.end) < at).last();
+	let gap = gaps(ctx).into_iter().rfind(|&g| g < at);
+	let leaf = ctx
+		.leaves()
+		.filter(|&l| ix(ctx.block(l).span.end) < at)
+		.last();
 	let leaf_end = leaf.map(|l| ctx.last_stop(l));
 	match (gap, leaf_end) {
 		(Some(g), Some(e)) => Some(g.max(e)),

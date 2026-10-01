@@ -210,10 +210,7 @@ pub fn key(event: &KeyboardEvent, keymap: Keymap) -> Key {
 					ch
 				}
 			});
-			ch.map_or_else(
-				|| Key::Other(virtual_key(&code, keymap).unwrap_or(vk::UNKNOWN)),
-				Key::Char,
-			)
+			ch.map_or_else(|| Key::Other(virtual_key(&code, keymap).unwrap_or(vk::UNKNOWN)), Key::Char)
 		},
 	}
 }

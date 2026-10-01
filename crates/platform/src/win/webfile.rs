@@ -95,8 +95,8 @@ impl Answer {
 			Self::Part { start, bytes, size, mime } => {
 				let end = start + bytes.len() as u64 - 1;
 				let headers = format!(
-					"Content-Type: {mime}\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{size}\r\n\
-					 Accept-Ranges: bytes",
+					"Content-Type: {mime}\r\nContent-Length: {}\r\nContent-Range: bytes \
+					 {start}-{end}/{size}\r\nAccept-Ranges: bytes",
 					bytes.len()
 				);
 				// SAFETY: copies the bytes into a new stream.
@@ -117,7 +117,11 @@ impl Scope {
 	pub fn of(id: WebViewId, url: &str) -> Option<Self> {
 		let path = file_path(url)?;
 		let address = url.split(['?', '#']).next().unwrap_or(url);
-		let name = address.rsplit('/').next().filter(|n| !n.is_empty())?.to_owned();
+		let name = address
+			.rsplit('/')
+			.next()
+			.filter(|n| !n.is_empty())?
+			.to_owned();
 		let origin = format!("https://file-{}.stencil.example/", id.0);
 		let page = crate::webview::media_page(&format!("{origin}{name}"));
 		Some(Self { origin, path, name, url: url.to_owned(), page })
@@ -238,7 +242,10 @@ fn parse_range(header: &str, size: u64) -> Range {
 
 /// The content type of a file named `name`.
 fn mime(name: &str) -> &'static str {
-	let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+	let ext = name
+		.rsplit_once('.')
+		.map(|(_, e)| e.to_ascii_lowercase())
+		.unwrap_or_default();
 	match ext.as_str() {
 		"pdf" => "application/pdf",
 		"mp4" | "m4v" => "video/mp4",
@@ -257,7 +264,10 @@ fn mime(name: &str) -> &'static str {
 /// The local path a `file:` URL names: `file:///C:/a%20b.pdf` →
 /// `C:\a b.pdf`, `file://server/share/x` → `\\server\share\x`.
 fn file_path(url: &str) -> Option<PathBuf> {
-	let rest = url.get(..7).filter(|s| s.eq_ignore_ascii_case("file://")).map(|_| &url[7..])?;
+	let rest = url
+		.get(..7)
+		.filter(|s| s.eq_ignore_ascii_case("file://"))
+		.map(|_| &url[7..])?;
 	let rest = rest.split(['?', '#']).next().unwrap_or(rest);
 	let decoded = percent_decode(rest)?;
 	let path = match decoded.strip_prefix('/') {
@@ -297,8 +307,14 @@ mod tests {
 
 	#[test]
 	fn file_urls_name_drive_and_share_paths() {
-		assert_eq!(file_path("file:///C:/Users/a/My%20Report.pdf"), Some(PathBuf::from(r"C:\Users\a\My Report.pdf")));
-		assert_eq!(file_path("file://server/share/clip.mp4"), Some(PathBuf::from(r"\\server\share\clip.mp4")));
+		assert_eq!(
+			file_path("file:///C:/Users/a/My%20Report.pdf"),
+			Some(PathBuf::from(r"C:\Users\a\My Report.pdf"))
+		);
+		assert_eq!(
+			file_path("file://server/share/clip.mp4"),
+			Some(PathBuf::from(r"\\server\share\clip.mp4"))
+		);
 		assert_eq!(file_path("file://localhost/D:/x.mp3"), Some(PathBuf::from(r"D:\x.mp3")));
 		assert_eq!(file_path("https://example.com/a.pdf"), None);
 	}
@@ -320,10 +336,18 @@ mod tests {
 		let file = dir.join("clip one.mp4");
 		std::fs::write(&file, b"0123456789").expect("write");
 		std::fs::write(dir.join("secret.txt"), b"no").expect("write");
-		let url = format!("file:///{}", file.to_string_lossy().replace('\\', "/").replace(' ', "%20"));
+		let url = format!(
+			"file:///{}",
+			file
+				.to_string_lossy()
+				.replace('\\', "/")
+				.replace(' ', "%20")
+		);
 		let scope = Scope::of(WebViewId(7), &url).expect("a file URL");
 		let origin = "https://file-7.stencil.example/";
-		assert!(matches!(scope.answer(origin, None), Answer::Page(p) if p.contains("clip%20one.mp4")));
+		assert!(
+			matches!(scope.answer(origin, None), Answer::Page(p) if p.contains("clip%20one.mp4"))
+		);
 		assert!(matches!(
 			scope.answer(&format!("{origin}clip%20one.mp4"), Some("bytes=2-4")),
 			Answer::Part { start: 2, ref bytes, size: 10, .. } if bytes == b"234"

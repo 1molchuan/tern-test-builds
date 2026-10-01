@@ -323,9 +323,9 @@ mod tests {
 		input(&mut app, InputEvent::Text(String::from("add staged file")));
 		let meta = Modifiers { meta: true, ..Modifiers::default() };
 		input(&mut app, InputEvent::KeyDown {
-			key: Key::Enter,
-			mods: meta,
-			repeat: false,
+			key:      Key::Enter,
+			mods:     meta,
+			repeat:   false,
 			physical: Default::default(),
 		});
 		settle(&mut app, |app| {

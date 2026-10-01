@@ -37,13 +37,13 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grid {
 	/// Rows in order; `rows[1]` is the delimiter row.
-	pub rows:    Vec<Row>,
+	pub rows:     Vec<Row>,
 	/// Whether rows start with a pipe (the header's style).
-	pub leading: bool,
+	pub leading:  bool,
 	/// Whether rows end with a pipe.
 	pub trailing: bool,
 	/// Whether every row's pipes sit at the same columns.
-	pub aligned: bool,
+	pub aligned:  bool,
 }
 
 /// The cells of `line` (local range): split at pipes outside code spans
@@ -56,7 +56,10 @@ fn row(src: &str, line: Range<usize>) -> (Row, bool, bool) {
 		match bytes[k] {
 			b'\\' => k += 2,
 			b'`' => {
-				let n = bytes[k..line.end].iter().take_while(|&&b| b == b'`').count();
+				let n = bytes[k..line.end]
+					.iter()
+					.take_while(|&&b| b == b'`')
+					.count();
 				let fence = &src[k..k + n];
 				k += n;
 				if let Some(close) = src[k..line.end].find(fence) {
@@ -74,7 +77,8 @@ fn row(src: &str, line: Range<usize>) -> (Row, bool, bool) {
 	let lead_ws = text.len() - text.trim_start().len();
 	let leading = pipes.first() == Some(&(line.start + lead_ws));
 	let trail_ws = text.len() - text.trim_end().len();
-	let trailing = pipes.len() > usize::from(leading) && pipes.last() == Some(&(line.end - trail_ws - 1));
+	let trailing =
+		pipes.len() > usize::from(leading) && pipes.last() == Some(&(line.end - trail_ws - 1));
 	let mut bounds: Vec<usize> = Vec::with_capacity(pipes.len() + 2);
 	if !leading {
 		bounds.push(line.start);
@@ -88,11 +92,20 @@ fn row(src: &str, line: Range<usize>) -> (Row, bool, bool) {
 	let mut cells = Vec::new();
 	for w in bounds.windows(2) {
 		let (a, b) = (w[0], w[1]);
-		let a = if src.as_bytes().get(a) == Some(&b'|') { a + 1 } else { a };
+		let a = if src.as_bytes().get(a) == Some(&b'|') {
+			a + 1
+		} else {
+			a
+		};
 		let t = &src[a..b];
 		let s = a + (t.len() - t.trim_start().len());
 		let e = b - (t.len() - t.trim_end().len());
-		let content = if s <= e { s..e } else { let mid = a + t.len().min(1); mid..mid };
+		let content = if s <= e {
+			s..e
+		} else {
+			let mid = a + t.len().min(1);
+			mid..mid
+		};
 		cells.push(Cell { outer: a..b, content });
 	}
 	(Row { line, cells }, leading, trailing)
@@ -113,7 +126,10 @@ pub fn grid(ctx: &Ctx, table: u32) -> Option<Grid> {
 		out.push(row);
 	}
 	let cols = |r: &Row| -> Vec<usize> {
-		r.cells.iter().map(|c| ctx.src[r.line.start..c.outer.end].chars().count()).collect()
+		r.cells
+			.iter()
+			.map(|c| ctx.src[r.line.start..c.outer.end].chars().count())
+			.collect()
 	};
 	let first = out.first().map(cols);
 	let aligned = out.len() > 1 && out.iter().all(|r| Some(cols(r)) == first);
@@ -122,7 +138,9 @@ pub fn grid(ctx: &Ctx, table: u32) -> Option<Grid> {
 
 /// The table leaf and cell (row, column) holding local `at`.
 pub fn cell_at(ctx: &Ctx, at: usize) -> Option<(u32, usize, usize)> {
-	let table = ctx.leaf_at(at).filter(|&l| matches!(ctx.block(l).kind, BlockKind::Table { .. }))?;
+	let table = ctx
+		.leaf_at(at)
+		.filter(|&l| matches!(ctx.block(l).kind, BlockKind::Table { .. }))?;
 	let g = grid(ctx, table)?;
 	for (r, row) in g.rows.iter().enumerate() {
 		if at < row.line.start || at > row.line.end {
@@ -161,7 +179,8 @@ pub fn step(ctx: &Ctx, sel: Selection, back: bool, down: bool) -> Option<Move> {
 		if c > 0 {
 			Some((r, c - 1))
 		} else {
-			ri.checked_sub(1).map(|p| (body[p], g.rows[body[p]].cells.len().saturating_sub(1)))
+			ri.checked_sub(1)
+				.map(|p| (body[p], g.rows[body[p]].cells.len().saturating_sub(1)))
 		}
 	} else if c + 1 < g.rows[r].cells.len() {
 		Some((r, c + 1))
@@ -203,9 +222,16 @@ fn cell_in_new_row(ctx: &Ctx, g: &Grid, row: usize, col: usize, first: usize) ->
 /// The padded width of each column's text in a new row (0 unaligned).
 fn new_row_widths(ctx: &Ctx, g: &Grid) -> Vec<usize> {
 	let head = &g.rows[0];
-	head.cells
+	head
+		.cells
 		.iter()
-		.map(|c| if g.aligned { ctx.src[c.outer.clone()].chars().count().saturating_sub(2) } else { 0 })
+		.map(|c| {
+			if g.aligned {
+				ctx.src[c.outer.clone()].chars().count().saturating_sub(2)
+			} else {
+				0
+			}
+		})
 		.collect()
 }
 
@@ -232,7 +258,13 @@ fn empty_row(ctx: &Ctx, g: &Grid) -> String {
 
 /// Inserts an empty row above or below body/header row `row`; the caret
 /// goes to its first cell.
-pub fn insert_row(ctx: &Ctx, sel: Selection, table: u32, row: usize, below: bool) -> Option<Transaction> {
+pub fn insert_row(
+	ctx: &Ctx,
+	sel: Selection,
+	table: u32,
+	row: usize,
+	below: bool,
+) -> Option<Transaction> {
 	let g = grid(ctx, table)?;
 	let eol = ctx.style.eol;
 	let text = empty_row(ctx, &g);
@@ -257,12 +289,26 @@ pub fn delete_row(ctx: &Ctx, sel: Selection, table: u32, row: usize) -> Option<T
 	}
 	let line = g.rows[row].line.clone();
 	let prev_end = g.rows[row - 1].line.end;
-	let caret = g.rows[row - 1].cells.first().map_or(prev_end, |c| c.content.end);
-	Some(ctx.tx(vec![(prev_end..line.end, String::new())], sel, Selection::caret(caret), EditKind::Replace))
+	let caret = g.rows[row - 1]
+		.cells
+		.first()
+		.map_or(prev_end, |c| c.content.end);
+	Some(ctx.tx(
+		vec![(prev_end..line.end, String::new())],
+		sel,
+		Selection::caret(caret),
+		EditKind::Replace,
+	))
 }
 
 /// Inserts an empty column left or right of column `col`.
-pub fn insert_col(ctx: &Ctx, sel: Selection, table: u32, col: usize, right: bool) -> Option<Transaction> {
+pub fn insert_col(
+	ctx: &Ctx,
+	sel: Selection,
+	table: u32,
+	col: usize,
+	right: bool,
+) -> Option<Transaction> {
 	let g = grid(ctx, table)?;
 	let mut edits: Vec<LocalEdit> = Vec::new();
 	let mut caret = None;
@@ -317,12 +363,22 @@ pub fn delete_col(ctx: &Ctx, sel: Selection, table: u32, col: usize) -> Option<T
 	}
 	// The caret goes to the header's first remaining cell.
 	let head = &g.rows[0].cells;
-	let caret = if col == 0 { head[1].content.start - (head[0].outer.len() + 1) } else { head[0].content.start };
+	let caret = if col == 0 {
+		head[1].content.start - (head[0].outer.len() + 1)
+	} else {
+		head[0].content.start
+	};
 	Some(ctx.tx(edits, sel, Selection::caret(caret), EditKind::Replace))
 }
 
 /// Sets column `col`'s alignment in the delimiter row, keeping its dashes.
-pub fn set_align(ctx: &Ctx, sel: Selection, table: u32, col: usize, align: Option<Align>) -> Option<Transaction> {
+pub fn set_align(
+	ctx: &Ctx,
+	sel: Selection,
+	table: u32,
+	col: usize,
+	align: Option<Align>,
+) -> Option<Transaction> {
 	let g = grid(ctx, table)?;
 	let cell = g.rows.get(1)?.cells.get(col)?;
 	let text = &ctx.src[cell.content.clone()];
@@ -342,9 +398,20 @@ pub fn set_align(ctx: &Ctx, sel: Selection, table: u32, col: usize, align: Optio
 	}
 	let head = ctx.local(sel.head).unwrap_or(0);
 	let delta = new.len() as isize - text.len() as isize;
-	let map = |p: usize| if p >= cell.content.end { (p as isize + delta) as usize } else { p };
+	let map = |p: usize| {
+		if p >= cell.content.end {
+			(p as isize + delta) as usize
+		} else {
+			p
+		}
+	};
 	let anchor = ctx.local(sel.anchor).unwrap_or(0);
-	Some(ctx.tx(vec![(cell.content.clone(), new)], sel, Selection::new(map(anchor), map(head)), EditKind::Replace))
+	Some(ctx.tx(
+		vec![(cell.content.clone(), new)],
+		sel,
+		Selection::new(map(anchor), map(head)),
+		EditKind::Replace,
+	))
 }
 
 /// Types `text` in a table cell (or, with empty `text`, deletes the
@@ -356,7 +423,11 @@ pub fn typed(ctx: &Ctx, sel: Selection, text: &str, pending: Pending) -> Option<
 	let (table, r, c) = cell_at(ctx, a)?;
 	let g = grid(ctx, table)?;
 	let (mut edits, caret) = replace(ctx, sel.range(), text, pending, !text.is_empty())?;
-	if g.aligned && ctx.local(sel.end()).is_some_and(|b| cell_at(ctx, b).map(|x| (x.1, x.2)) == Some((r, c))) {
+	if g.aligned
+		&& ctx
+			.local(sel.end())
+			.is_some_and(|b| cell_at(ctx, b).map(|x| (x.1, x.2)) == Some((r, c)))
+	{
 		let cell = &g.rows[r].cells[c];
 		let delta: isize = edits
 			.iter()
@@ -371,6 +442,10 @@ pub fn typed(ctx: &Ctx, sel: Selection, text: &str, pending: Pending) -> Option<
 		}
 		edits.sort_by_key(|e| e.0.start);
 	}
-	let kind = if text.is_empty() { EditKind::Delete } else { EditKind::Insert };
+	let kind = if text.is_empty() {
+		EditKind::Delete
+	} else {
+		EditKind::Insert
+	};
 	Some(ctx.tx(edits, sel, Selection::caret(caret), kind))
 }

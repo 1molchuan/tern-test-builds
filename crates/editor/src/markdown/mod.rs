@@ -36,7 +36,7 @@
 //! 1; slot 0 is the block's own code view): the caret moves into them and
 //! back through [`EditorHost::code_exit`].
 //!
-//! Keys: see [`keys`]. PiP: `.pip-glance` hides the handles and ignores
+//! Keys: see [`keys`]. `PiP`: `.pip-glance` hides the handles and ignores
 //! the pointer; `.pip-moving` defers measuring and window updates until
 //! the morph ends (the pane is laid out once at its final size).
 
@@ -151,79 +151,79 @@ struct Preedit {
 /// The editorial Markdown editor of one file block (see the module docs).
 pub struct MarkdownEditor {
 	/// The host's block id.
-	id:       u64,
+	id:            u64,
 	/// `div.mde`.
-	root:     NodeId,
+	root:          NodeId,
 	/// `div.mde-col`.
-	col:      NodeId,
+	col:           NodeId,
 	/// Top spacer.
-	top:      NodeId,
+	top:           NodeId,
 	/// Bottom spacer.
-	bottom:   NodeId,
+	bottom:        NodeId,
 	/// `div.mde-over`.
-	over:     NodeId,
+	over:          NodeId,
 	/// What the overlay painter draws.
-	overlay:  Rc<RefCell<Overlay>>,
+	overlay:       Rc<RefCell<Overlay>>,
 	/// The document as chunks.
-	chunks:   Chunks,
+	chunks:        Chunks,
 	/// The DOM of mounted chunks, by chunk key.
-	doms:     FxHashMap<u64, Dom>,
+	doms:          FxHashMap<u64, Dom>,
 	/// Chunks mounted, in order (indices into `chunks.list`).
-	mounted:  Range<usize>,
+	mounted:       Range<usize>,
 	/// The document version shown (`None`: never shown).
-	version:  Option<u64>,
+	version:       Option<u64>,
 	/// The selection (document offsets).
-	sel:      Selection,
+	sel:           Selection,
 	/// Marks the next typed text takes (collapsed ⌘B/⌘I).
-	pending:  Pending,
+	pending:       Pending,
 	/// The x vertical motion aims for (viewport px).
-	goal:     Option<f32>,
+	goal:          Option<f32>,
 	/// Whether edits are allowed (phase 1c shows the document read-only).
-	editable: bool,
+	editable:      bool,
 	/// When the caret blink phase started.
-	epoch:    f64,
+	epoch:         f64,
 	/// The IME composition.
-	preedit:  Option<Preedit>,
+	preedit:       Option<Preedit>,
 	/// Block selection: selected units' document ranges.
-	picked:   Vec<Range<usize>>,
+	picked:        Vec<Range<usize>>,
 	/// Hooks' shared state.
-	shared:   Rc<RefCell<Shared>>,
+	shared:        Rc<RefCell<Shared>>,
 	/// Inline code views (fence bodies).
-	codes:    Vec<InlineCode>,
+	codes:         Vec<InlineCode>,
 	/// The next inline code slot.
-	next_slot: u32,
+	next_slot:     u32,
 	/// The scroll anchor: (chunk key, px into it) at the viewport's top.
-	anchor:   Option<(u64, f64)>,
+	anchor:        Option<(u64, f64)>,
 	/// The viewport's size, as last laid out.
-	size:     [f32; 2],
+	size:          [f32; 2],
 	/// Menus, popovers, handles.
-	menus:    Menus,
+	menus:         Menus,
 	/// The window's waker (decodes).
-	waker:    Waker,
+	waker:         Waker,
 	/// Needs a window update / overlay refresh on the next tick.
-	dirty:    bool,
+	dirty:         bool,
 	/// The mode toggle's cross-fade started here.
-	fade:     Option<f64>,
+	fade:          Option<f64>,
 	/// Chunks rebuilt so far (tests and perf reports).
-	rebuilt:  u64,
+	rebuilt:       u64,
 	/// Code blocks built but not yet given a view.
-	fresh_codes: Vec<FreshCode>,
+	fresh_codes:   Vec<FreshCode>,
 	/// A pointer drag in progress.
-	drag:     Option<input::Drag>,
+	drag:          Option<input::Drag>,
 	/// The pointer's y while a drag holds it (auto-scroll near edges).
-	autoscroll: Option<f32>,
+	autoscroll:    Option<f32>,
 	/// The composition's inline element while composing.
-	preedit_el: Option<NodeId>,
+	preedit_el:    Option<NodeId>,
 	/// Where the composition started (its chunk rebuilds after it).
 	preedit_chunk: Option<usize>,
 	/// The empty block of an empty document.
-	empty:    Option<NodeId>,
+	empty:         Option<NodeId>,
 	/// The git changes against the host's bases (margin marks).
-	git:      crate::code::git::Changes,
+	git:           crate::code::git::Changes,
 	/// The status summary ([`Self::summary`]).
-	summary:  String,
+	summary:       String,
 	/// What the summary was made for: (selection, blocks picked, version).
-	summary_of: Option<(Selection, usize, Option<u64>)>,
+	summary_of:    Option<(Selection, usize, Option<u64>)>,
 }
 
 impl MarkdownEditor {
@@ -287,7 +287,12 @@ impl MarkdownEditor {
 
 	/// Sets the stored versions the margin's change marks compare against
 	/// (see [`CodeView::set_git_bases`]); `None` removes the marks.
-	pub fn set_git_bases<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, bases: Option<crate::code::git::Bases>) {
+	pub fn set_git_bases<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		bases: Option<crate::code::git::Bases>,
+	) {
 		self.git.set_bases(bases);
 		overlay::update_marks(self, ui, &doc.text);
 	}
@@ -299,9 +304,16 @@ impl MarkdownEditor {
 
 	/// Moves the caret to the next git change's first line (`back`: the
 	/// previous one's), wrapping; false without changes.
-	pub fn step_change<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, back: bool) -> bool {
+	pub fn step_change<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		back: bool,
+	) -> bool {
 		let line = doc.text.byte_to_line(self.sel.head);
-		let Some(target) = crate::code::git::step(self.git.hunks(), line, doc.text.len_lines() - 1, back) else {
+		let Some(target) =
+			crate::code::git::step(self.git.hunks(), line, doc.text.len_lines() - 1, back)
+		else {
 			return false;
 		};
 		self.goto(ui, doc, doc.text.line_to_byte(target));
@@ -361,9 +373,13 @@ impl MarkdownEditor {
 				for (_, change) in changes {
 					match change {
 						Change::Edit(cs, _) => {
-							self.sel = Selection::new(cs.map(self.sel.anchor, Bias::After), cs.map(self.sel.head, Bias::After));
+							self.sel = Selection::new(
+								cs.map(self.sel.anchor, Bias::After),
+								cs.map(self.sel.head, Bias::After),
+							);
 							for code in &mut self.codes {
-								code.body = cs.map(code.body.start, Bias::After)..cs.map(code.body.end, Bias::Before);
+								code.body = cs.map(code.body.start, Bias::After)
+									..cs.map(code.body.end, Bias::Before);
 							}
 							let code_only = self.inside_code(cs);
 							let (replaced, defs) = self.chunks.apply(cs);
@@ -406,7 +422,9 @@ impl MarkdownEditor {
 		}
 		self.park_codes(ui);
 		self.mounted = 0..0;
-		self.chunks.set_text(doc.text.text(0..doc.text.len()).into_owned());
+		self
+			.chunks
+			.set_text(doc.text.text(0..doc.text.len()).into_owned());
 		self.anchor = None;
 	}
 
@@ -415,7 +433,10 @@ impl MarkdownEditor {
 	/// its shape).
 	fn inside_code(&self, cs: &stencil_textbuf::ChangeSet) -> bool {
 		cs.edits().iter().all(|e| {
-			self.codes.iter().any(|c| c.attached && c.body.start <= e.range.start && e.range.end <= c.body.end)
+			self
+				.codes
+				.iter()
+				.any(|c| c.attached && c.body.start <= e.range.start && e.range.end <= c.body.end)
 				&& !e.text.contains("```")
 				&& !e.text.contains("~~~")
 		})
@@ -432,7 +453,12 @@ impl MarkdownEditor {
 
 	/// Scrolls to the heading with slug `slug` (a `#slug` link); false when
 	/// the document has none.
-	pub fn goto_anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, slug: &str) -> bool {
+	pub fn goto_anchor<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		slug: &str,
+	) -> bool {
 		self.show(ui, doc);
 		let Some(at) = view::find_heading(&mut self.chunks, slug) else {
 			return false;
@@ -523,19 +549,31 @@ impl MarkdownEditor {
 			let _ = write!(self.summary, "{kind} · Ln {line}, Col {col}");
 		} else {
 			let r = self.sel.range();
-			let n = src[r.start.min(src.len())..r.end.min(src.len())].chars().count();
+			let n = src[r.start.min(src.len())..r.end.min(src.len())]
+				.chars()
+				.count();
 			let _ = write!(self.summary, "{kind} · {n} selected");
 		}
 	}
 
 	/// The inline code view of `slot` (the host resolves slots ≥ 1 here).
 	pub fn code_mut(&mut self, slot: u32) -> Option<&mut CodeView> {
-		self.codes.iter_mut().find(|c| c.slot == slot).map(|c| &mut c.view)
+		self
+			.codes
+			.iter_mut()
+			.find(|c| c.slot == slot)
+			.map(|c| &mut c.view)
 	}
 
 	/// The caret left inline code view `slot` (↑ on its first row, ↓ on its
 	/// last, ⌘⏎, Esc): the editor takes it back before or after the block.
-	pub fn code_exit<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, slot: u32, exit: Exit) {
+	pub fn code_exit<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		slot: u32,
+		exit: Exit,
+	) {
 		let Some(code) = self.codes.iter().find(|c| c.slot == slot) else {
 			return;
 		};
@@ -557,7 +595,11 @@ impl MarkdownEditor {
 			(Exit::Up | Exit::Down | Exit::Leave, None) => {
 				// Nothing before or after the block: the caret stays at its
 				// edge, in the editor.
-				let at = if exit == Exit::Up { body.start } else { body.end };
+				let at = if exit == Exit::Up {
+					body.start
+				} else {
+					body.end
+				};
 				self.set_selection(ui, Selection::caret(at));
 			},
 		}
@@ -567,13 +609,21 @@ impl MarkdownEditor {
 	/// The host's answer to [`EditorHost::asset`]: the bytes of image
 	/// `path` (as written in the document), or why there are none. Decoding
 	/// runs off the UI thread; the image shows once uploaded ([`Self::tick`]).
-	pub fn asset<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &str, bytes: Result<Arc<[u8]>, String>) {
+	pub fn asset<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		path: &str,
+		bytes: Result<Arc<[u8]>, String>,
+	) {
 		let mut shared = self.shared.borrow_mut();
 		let state = match bytes {
 			Ok(bytes) => {
 				let scale = ui.scale.max(1.0);
 				let name = path.to_owned();
-				Asset::Decoding(work::spawn(DecodeTask { bytes, name, scale, done: false }, Arc::clone(&self.waker)))
+				Asset::Decoding(work::spawn(
+					DecodeTask { bytes, name, scale, done: false },
+					Arc::clone(&self.waker),
+				))
 			},
 			Err(_) => Asset::Missing,
 		};
@@ -588,7 +638,12 @@ impl MarkdownEditor {
 	/// Inserts an image link to `path` (relative to the document) at the
 	/// caret: the host's answer to a pasted or picked image
 	/// ([`EditorHost::paste_image`], [`EditorHost::pick_image`]).
-	pub fn insert_image<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, path: &str) -> Option<Transaction> {
+	pub fn insert_image<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &mut Document,
+		path: &str,
+	) -> Option<Transaction> {
 		input::insert_image(self, ui, doc, path)
 	}
 
@@ -667,7 +722,13 @@ impl MarkdownEditor {
 			return false;
 		};
 		let view = ui.rect(self.root);
-		let over = if y < view.y { y - view.y } else if y > view.y + view.h { y - view.y - view.h } else { 0.0 };
+		let over = if y < view.y {
+			y - view.y
+		} else if y > view.y + view.h {
+			y - view.y - view.h
+		} else {
+			0.0
+		};
 		if over == 0.0 {
 			return false;
 		}
@@ -696,7 +757,11 @@ impl MarkdownEditor {
 	/// Blinks the caret; true while it blinks.
 	fn blink<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> bool {
 		let focused = ui.focused() == Some(self.root);
-		let blinking = focused && self.editable && self.sel.is_empty() && self.picked.is_empty() && !ui.reduced_motion;
+		let blinking = focused
+			&& self.editable
+			&& self.sel.is_empty()
+			&& self.picked.is_empty()
+			&& !ui.reduced_motion;
 		let off = blinking && ((now - self.epoch).max(0.0) / BLINK_MS).floor() as u64 % 2 == 1;
 		let mut o = self.overlay.borrow_mut();
 		let hollow = !focused;
@@ -767,7 +832,8 @@ impl MarkdownEditor {
 	/// move closes.
 	fn set_selection<A: EditorHost>(&mut self, ui: &mut Ui<A>, sel: Selection) {
 		let len = self.chunks.src.len();
-		let sel = Selection { anchor: sel.anchor.min(len), head: sel.head.min(len), goal: sel.goal };
+		let sel =
+			Selection { anchor: sel.anchor.min(len), head: sel.head.min(len), goal: sel.goal };
 		if sel.head != self.sel.head {
 			self.pending = Pending::default();
 		}
@@ -786,7 +852,14 @@ impl MarkdownEditor {
 		let map = self.chunks.map(i);
 		let base = self.chunks.list[i].start;
 		let src = &self.chunks.src[self.chunks.list[i].range()];
-		let ctx = ops::Ctx { src, map: &map, base, len: self.chunks.src.len(), style: &self.chunks.style, defs: &self.chunks.defs };
+		let ctx = ops::Ctx {
+			src,
+			map: &map,
+			base,
+			len: self.chunks.src.len(),
+			style: &self.chunks.style,
+			defs: &self.chunks.defs,
+		};
 		let Some(leaf) = ctx.local(at).and_then(|l| ctx.leaf_at(l)) else {
 			return "Text";
 		};
@@ -802,7 +875,14 @@ impl MarkdownEditor {
 		let map = self.chunks.map(i);
 		let base = self.chunks.list[i].start;
 		let src = &self.chunks.src[self.chunks.list[i].range()];
-		let ctx = ops::Ctx { src, map: &map, base, len: self.chunks.src.len(), style: &self.chunks.style, defs: &self.chunks.defs };
+		let ctx = ops::Ctx {
+			src,
+			map: &map,
+			base,
+			len: self.chunks.src.len(),
+			style: &self.chunks.style,
+			defs: &self.chunks.defs,
+		};
 		let Some(local) = ctx.local(at) else {
 			return at;
 		};
@@ -818,14 +898,24 @@ impl MarkdownEditor {
 		// Between blocks (a blank line, a fence's syntax): the next block's
 		// first stop, else the previous one's last; never a place with no
 		// caret to draw.
-		self.stop_after(at).or_else(|| self.stop_before(at)).unwrap_or(at)
+		self
+			.stop_after(at)
+			.or_else(|| self.stop_before(at))
+			.unwrap_or(at)
 	}
 
 	/// The last caret stop before document offset `at`.
 	fn stop_before(&mut self, at: usize) -> Option<usize> {
 		let (base, map, end) = self.region_around(at);
 		let src = &self.chunks.src[base..end];
-		let ctx = ops::Ctx { src, map: &map, base, len: self.chunks.src.len(), style: &self.chunks.style, defs: &self.chunks.defs };
+		let ctx = ops::Ctx {
+			src,
+			map: &map,
+			base,
+			len: self.chunks.src.len(),
+			style: &self.chunks.style,
+			defs: &self.chunks.defs,
+		};
 		ops::nav::left(&ctx, at - base, ops::block::Unit::Char).map(|l| l + base)
 	}
 
@@ -833,7 +923,14 @@ impl MarkdownEditor {
 	fn stop_after(&mut self, at: usize) -> Option<usize> {
 		let (base, map, end) = self.region_around(at);
 		let src = &self.chunks.src[base..end];
-		let ctx = ops::Ctx { src, map: &map, base, len: self.chunks.src.len(), style: &self.chunks.style, defs: &self.chunks.defs };
+		let ctx = ops::Ctx {
+			src,
+			map: &map,
+			base,
+			len: self.chunks.src.len(),
+			style: &self.chunks.style,
+			defs: &self.chunks.defs,
+		};
 		ops::nav::right(&ctx, at - base, ops::block::Unit::Char).map(|l| l + base)
 	}
 
@@ -884,7 +981,10 @@ fn decode(bytes: &[u8], name: &str, scale: f32) -> Decoded {
 		} else if name.contains("@3x.") {
 			3.0
 		} else {
-			stencil_image::info(bytes).ok().and_then(|i| i.density).unwrap_or(1.0)
+			stencil_image::info(bytes)
+				.ok()
+				.and_then(|i| i.density)
+				.unwrap_or(1.0)
 		};
 		let size = [bitmap.width as f32 / density, bitmap.height as f32 / density];
 		let mut bitmap = bitmap.premultiply();
@@ -896,6 +996,8 @@ fn decode(bytes: &[u8], name: &str, scale: f32) -> Decoded {
 	let svg = stencil_image::svg::Svg::parse(bytes).map_err(|e| e.to_string())?;
 	let size = svg.size();
 	let scale = scale.min(IMAGE_MAX_PX as f32 / size[0].max(1.0));
-	let bitmap = svg.rasterize(scale, None, limits).map_err(|e| e.to_string())?;
+	let bitmap = svg
+		.rasterize(scale, None, limits)
+		.map_err(|e| e.to_string())?;
 	Ok((bitmap, size))
 }

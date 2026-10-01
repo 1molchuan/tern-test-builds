@@ -127,7 +127,11 @@ impl Phantoms {
 	/// Phantom rows above lines before `line`, and above `line` itself.
 	fn upto(&self, line: usize) -> (u64, u32) {
 		let i = self.at.partition_point(|&(l, _)| l < line);
-		let own = self.at.get(i).filter(|&&(l, _)| l == line).map_or(0, |&(_, n)| n);
+		let own = self
+			.at
+			.get(i)
+			.filter(|&&(l, _)| l == line)
+			.map_or(0, |&(_, n)| n);
 		(self.before.get(i).copied().unwrap_or(0), own)
 	}
 }
@@ -145,23 +149,23 @@ pub enum Slot {
 #[derive(Debug)]
 pub struct DisplayMap {
 	/// Row counts per line while wrapping.
-	wrap:    Option<WrapMap>,
+	wrap:     Option<WrapMap>,
 	/// The wrap width in cells (0: no wrap).
-	width:   u32,
+	width:    u32,
 	/// Tab stops every this many cells.
-	tab:     u32,
+	tab:      u32,
 	/// Continuation rows of `key: value` lines hang under the value.
-	hang:    bool,
+	hang:     bool,
 	/// The document lines shown.
-	lines:   Range<usize>,
+	lines:    Range<usize>,
 	/// Column indexes of long lines.
-	columns: Keep<ColumnIndex>,
+	columns:  Keep<ColumnIndex>,
 	/// Row starts of long wrapped lines.
-	starts:  Keep<Vec<RowStart>>,
+	starts:   Keep<Vec<RowStart>>,
 	/// Row starts of the last short line asked for.
-	scratch: Vec<RowStart>,
+	scratch:  Vec<RowStart>,
 	/// The line `scratch` holds.
-	cached:  Option<usize>,
+	cached:   Option<usize>,
 	/// Phantom rows.
 	phantoms: Phantoms,
 }
@@ -279,7 +283,10 @@ impl DisplayMap {
 
 	/// Visual rows of the text alone.
 	fn text_rows(&self) -> u64 {
-		self.wrap.as_ref().map_or(self.lines.len() as u64, WrapMap::rows)
+		self
+			.wrap
+			.as_ref()
+			.map_or(self.lines.len() as u64, WrapMap::rows)
 	}
 
 	/// `line` clamped into the range.
@@ -394,7 +401,8 @@ impl DisplayMap {
 
 	/// Rows document line `line` takes.
 	pub fn line_rows(&self, line: usize) -> u32 {
-		self.wrap
+		self
+			.wrap
 			.as_ref()
 			.map_or(1, |w| w.count(line.saturating_sub(self.lines.start)))
 	}
@@ -440,7 +448,8 @@ impl DisplayMap {
 
 	/// Whether document line `line` needs measuring at the current width.
 	pub fn needs_measure(&self, line: usize) -> bool {
-		self.wrap
+		self
+			.wrap
 			.as_ref()
 			.is_some_and(|w| self.lines.contains(&line) && !w.is_measured(line - self.lines.start))
 	}
@@ -560,14 +569,22 @@ impl DisplayMap {
 		let target = x - f64::from(start.indent) + f64::from(start.col);
 		let from = if range.len() > limits::COLUMN_INDEX_BYTES {
 			let cp = self.checkpoint_col(text, line, target);
-			if (cp.0 as u32) >= start.byte { cp } else { (start.byte as usize, start.col) }
+			if (cp.0 as u32) >= start.byte {
+				cp
+			} else {
+				(start.byte as usize, start.col)
+			}
 		} else {
 			(start.byte as usize, start.col)
 		};
 		// Read from the checkpoint to the row's end (bounded for long lines
 		// by the index step).
 		let end = if range.len() > limits::COLUMN_INDEX_BYTES {
-			next.min(from.0 + (limits::COLUMN_STEP as usize + (target - f64::from(from.1)).max(0.0) as usize) * 4 + 64)
+			next.min(
+				from.0
+					+ (limits::COLUMN_STEP as usize + (target - f64::from(from.1)).max(0.0) as usize)
+						* 4 + 64,
+			)
 		} else {
 			next
 		};
@@ -585,12 +602,16 @@ impl DisplayMap {
 	/// The checkpoint at or before byte `byte` of line `line` (`(0, 0)` for
 	/// short lines).
 	fn checkpoint_byte(&mut self, text: &Rope, line: usize, byte: usize) -> (usize, u32) {
-		self.index(text, line).map_or((0, 0), |ix| ix.before_byte(byte))
+		self
+			.index(text, line)
+			.map_or((0, 0), |ix| ix.before_byte(byte))
 	}
 
 	/// The checkpoint at or before logical column `col` of line `line`.
 	fn checkpoint_col(&mut self, text: &Rope, line: usize, col: f64) -> (usize, u32) {
-		self.index(text, line).map_or((0, 0), |ix| ix.before_col(col))
+		self
+			.index(text, line)
+			.map_or((0, 0), |ix| ix.before_col(col))
 	}
 
 	/// The column index of line `line` when it is long, built on first
@@ -611,7 +632,10 @@ impl DisplayMap {
 /// Row `sub` of `starts` and where the next begins.
 fn row_in(starts: &[RowStart], sub: u32, len: usize) -> (RowStart, usize) {
 	let i = (sub as usize).min(starts.len().saturating_sub(1));
-	let start = starts.get(i).copied().unwrap_or(RowStart { byte: 0, col: 0, indent: 0 });
+	let start = starts
+		.get(i)
+		.copied()
+		.unwrap_or(RowStart { byte: 0, col: 0, indent: 0 });
 	let next = starts.get(i + 1).map_or(len, |r| r.byte as usize);
 	(start, next)
 }
@@ -740,7 +764,10 @@ mod tests {
 		let text = rope(&format!("{line}\n"));
 		let mut map = DisplayMap::new(0..text.len_lines(), 4);
 		for byte in [0, 3, 6, 70_001, 139_999] {
-			let byte = (0..=byte).rev().find(|&b| line.is_char_boundary(b)).unwrap_or(0);
+			let byte = (0..=byte)
+				.rev()
+				.find(|&b| line.is_char_boundary(b))
+				.unwrap_or(0);
 			let (_, _, col) = map.point(&text, byte);
 			assert_eq!(col, cells::col_from(&line, (0, 0), byte, 4));
 			assert_eq!(map.hit(&text, 0, f64::from(col)), byte, "{byte}");

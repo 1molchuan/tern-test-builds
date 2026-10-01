@@ -175,9 +175,9 @@ fn status<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass
 			.get(id)
 			.is_some_and(|n| n.kind() == Kind::Seg && Props(n.props()).str("side") == Some("right"));
 		if right {
-			rights.push(id.to_owned())
+			rights.push(id.to_owned());
 		} else {
-			lefts.push(id.to_owned())
+			lefts.push(id.to_owned());
 		}
 	}
 	let strip = m.state::<Strip>();

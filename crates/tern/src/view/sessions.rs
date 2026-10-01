@@ -20,7 +20,7 @@ pub struct Sessions {
 pub fn mount(app: &mut Tern) {
 	let title = Command::SwitchSession.title();
 	let open = |app: &mut Tern, _: &mut stencil_ui::Event| {
-		palette::open_scope(app, palette::Scope::Sessions)
+		palette::open_scope(app, palette::Scope::Sessions);
 	};
 	let tabs = tabbar::tabs_host(app);
 	let ui = &mut app.ui;

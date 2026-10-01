@@ -610,7 +610,11 @@ fn judge_cell(cell: &CellGuess, actual: &Cells, size: (u16, u16), late: bool) ->
 		// else: the line moved in from the right (or a suggestion changed).
 		return Verdict::NoCredit;
 	}
-	if late { Verdict::Wrong } else { Verdict::Pending }
+	if late {
+		Verdict::Wrong
+	} else {
+		Verdict::Pending
+	}
 }
 
 /// Whether two cells show the same: text and look.

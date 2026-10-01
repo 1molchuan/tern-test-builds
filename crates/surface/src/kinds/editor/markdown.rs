@@ -185,7 +185,7 @@ impl Preview {
 			match &block.kind {
 				BlockKind::Heading { level, marker } => out.heading(text, at, *level, span(marker)),
 				BlockKind::ListItem { marker, task } => {
-					out.item(text, at, span(marker), task.as_ref().map(span))
+					out.item(text, at, span(marker), task.as_ref().map(span));
 				},
 				BlockKind::Quote | BlockKind::Callout => {
 					out.looks.push((at.clone(), Look::QUOTE));
@@ -203,7 +203,7 @@ impl Preview {
 				},
 				BlockKind::Rule => {
 					out.syntax
-						.push(Syntax { bytes: at.clone(), scope: at, drawn: Look::RULE })
+						.push(Syntax { bytes: at.clone(), scope: at, drawn: Look::RULE });
 				},
 				_ => {},
 			}

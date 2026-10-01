@@ -233,7 +233,11 @@ impl TooltipLayer {
 /// Fills the overlay with `text`'s labels and keycaps, one `.tt-row` per
 /// non-blank line when there are several.
 fn fill(doc: &mut Document, node: NodeId, text: &str) {
-	let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+	let lines: Vec<&str> = text
+		.lines()
+		.map(str::trim)
+		.filter(|l| !l.is_empty())
+		.collect();
 	let rows = lines.len() > 1;
 	doc.toggle_class(node, "rows", rows);
 	if !rows {

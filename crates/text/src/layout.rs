@@ -1522,7 +1522,11 @@ impl Paragraph {
 	/// Line `line`'s index and the x of its first stop, when it exists.
 	fn line_start(&self, line: usize) -> Option<(usize, f32)> {
 		let range = self.line_stops.get(line)?;
-		let x = self.stops.get(range.start as usize..range.end as usize)?.first()?.x0;
+		let x = self
+			.stops
+			.get(range.start as usize..range.end as usize)?
+			.first()?
+			.x0;
 		Some((line, x))
 	}
 

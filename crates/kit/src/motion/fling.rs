@@ -1,7 +1,7 @@
 //! Fluid-gesture math for things you throw (WWDC18 *Designing Fluid
 //! Interfaces*): release velocity from a pointer's recent samples
 //! ([`VelocityTracker`], a recency-weighted least-squares line),
-//! where a throw would coast to ([`project`], UIScrollView's normal
+//! where a throw would coast to ([`project`], `UIScrollView`'s normal
 //! deceleration), resistance past an edge ([`rubber_band`]), and the
 //! interruptible spring a thrown thing lands on ([`SpringParams`]: analytic
 //! position and velocity at any time, sampled into keyframes by
@@ -17,7 +17,7 @@ use stencil_ui::anim::KeyframeSpec;
 
 use super::Frame;
 
-/// UIScrollView's normal deceleration rate (per millisecond).
+/// `UIScrollView`'s normal deceleration rate (per millisecond).
 pub const DECELERATION: f64 = 0.998;
 /// How many recent samples the tracker keeps: the whole horizon at 120 Hz.
 const SAMPLES: usize = 16;
@@ -32,7 +32,7 @@ const OLDEST_WEIGHT: f64 = 0.25;
 const PAUSE_MS: f64 = 40.0;
 /// Release speeds are clamped to this (px/s).
 pub const MAX_SPEED: f64 = 8000.0;
-/// UIScrollView's rubber band constant.
+/// `UIScrollView`'s rubber band constant.
 const RUBBER: f64 = 0.55;
 
 /// Where something moving at `v` px/s from `p` px coasts to under
@@ -42,7 +42,7 @@ pub fn project(p: f64, v: f64) -> f64 {
 }
 
 /// How far something dragged `overshoot` px past an edge shows past it,
-/// for a thing `d` px long on that axis: UIScrollView's
+/// for a thing `d` px long on that axis: `UIScrollView`'s
 /// `(1 − 1/(o·0.55/d + 1))·d`, keeping the sign. Monotonic, never beyond `d`.
 pub fn rubber_band(overshoot: f64, d: f64) -> f64 {
 	if d <= 0.0 || overshoot == 0.0 {
@@ -90,7 +90,7 @@ impl VelocityTracker {
 	}
 
 	/// Starts from velocity `v` (px/s): what a grabbed flight was doing.
-	pub fn seed(&mut self, v: (f64, f64)) {
+	pub const fn seed(&mut self, v: (f64, f64)) {
 		self.seed = v;
 	}
 
@@ -169,7 +169,11 @@ fn slope(pts: &[Sample]) -> (f64, f64) {
 		stx += w * dt * (p.x - mx);
 		sty += w * dt * (p.y - my);
 	}
-	if stt <= f64::EPSILON { (0.0, 0.0) } else { (stx / stt, sty / stt) }
+	if stt <= f64::EPSILON {
+		(0.0, 0.0)
+	} else {
+		(stx / stt, sty / stt)
+	}
 }
 
 /// A damped spring's constants: stiffness `k` and damping `c` (unit mass).
@@ -182,7 +186,7 @@ pub struct SpringParams {
 }
 
 impl SpringParams {
-	/// SwiftUI's spring from its `response` (s, the undamped period) and
+	/// `SwiftUI`'s spring from its `response` (s, the undamped period) and
 	/// damping ratio `zeta`: `k = (2π/response)²`, `c = 4π·ζ/response`.
 	pub fn from_response(response: f64, zeta: f64) -> Self {
 		let w = std::f64::consts::TAU / response;
@@ -339,7 +343,10 @@ mod tests {
 			let (y, w) = p.eval(-140.0, 281.0, t);
 			x.abs().max(y.abs()) >= 1.0 || v.abs().max(w.abs()) >= 30.0
 		};
-		let last_moving = (0..240).map(|i| f64::from(i) / 240.0).filter(|&t| moving(t)).last();
+		let last_moving = (0..240)
+			.map(|i| f64::from(i) / 240.0)
+			.filter(|&t| moving(t))
+			.next_back();
 		assert!(last_moving.is_some_and(|t| t <= 0.48), "{last_moving:?}");
 	}
 
@@ -359,7 +366,12 @@ mod tests {
 	/// events and the times they are stamped with.
 	fn cadences() -> [(&'static str, Vec<(f64, f64)>); 6] {
 		let f = 1000.0 / 120.0;
-		let steady = |dt: f64, n: u32| (0..n).map(|i| f64::from(i) * dt).map(|t| (t, t)).collect::<Vec<_>>();
+		let steady = |dt: f64, n: u32| {
+			(0..n)
+				.map(|i| f64::from(i) * dt)
+				.map(|t| (t, t))
+				.collect::<Vec<_>>()
+		};
 		// Real 120 Hz HID with jitter: spacings wander 3–14 ms.
 		let jitter = (0..24).scan(0.0, |t, i| {
 			*t += [8.3, 3.1, 13.6, 8.4, 6.0, 10.9][i % 6];
@@ -367,7 +379,9 @@ mod tests {
 		});
 		// Events every 2.5 ms, each stamped with its frame's start (the
 		// document's clock), so several share a time.
-		let framed = (0..80).map(|i| f64::from(i) * 2.5).map(|t| (t, (t / f).floor() * f));
+		let framed = (0..80)
+			.map(|i| f64::from(i) * 2.5)
+			.map(|t| (t, (t / f).floor() * f));
 		// A steady run, a 39 ms stall, then a burst 1 ms apart.
 		let bursty = (0..14)
 			.map(|i| f64::from(i) * f)
@@ -392,7 +406,9 @@ mod tests {
 					let v = (speed * a.cos(), speed * a.sin());
 					let mut t = VelocityTracker::default();
 					// Whole pixels, like real pointer positions.
-					let at = |ms: f64| ((500.0 + v.0 * ms / 1000.0).round(), (400.0 + v.1 * ms / 1000.0).round());
+					let at = |ms: f64| {
+						((500.0 + v.0 * ms / 1000.0).round(), (400.0 + v.1 * ms / 1000.0).round())
+					};
 					for &(true_ms, stamp) in &events {
 						let (x, y) = at(true_ms);
 						t.add(stamp, x, y);

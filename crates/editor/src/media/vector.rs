@@ -47,7 +47,11 @@ impl Task for Parse {
 	type Out = Result<Arc<Svg>, String>;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
-		out.push(Svg::parse(&self.bytes).map(Arc::new).map_err(|err| err.to_string()));
+		out.push(
+			Svg::parse(&self.bytes)
+				.map(Arc::new)
+				.map_err(|err| err.to_string()),
+		);
 		true
 	}
 }
@@ -70,9 +74,15 @@ impl Task for RasterTask {
 	type Out = Rastered;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Rastered>) -> bool {
-		let whole = self.svg.pixel_size(self.scale).map_or(PixelRect::default(), |[w, h]| PixelRect::new(0, 0, w, h));
+		let whole = self
+			.svg
+			.pixel_size(self.scale)
+			.map_or(PixelRect::default(), |[w, h]| PixelRect::new(0, 0, w, h));
 		let clip = self.clip.map_or(whole, |c| c.intersect(whole));
-		let bitmap = self.svg.rasterize(self.scale, Some(clip), LIMITS).map_err(|err| err.to_string());
+		let bitmap = self
+			.svg
+			.rasterize(self.scale, Some(clip), LIMITS)
+			.map_err(|err| err.to_string());
 		out.push((self.scale, clip, bitmap));
 		true
 	}
@@ -105,13 +115,13 @@ impl Task for PixelTask {
 /// A raster on the GPU.
 struct Raster {
 	/// Its texture.
-	key:  ImageKey,
+	key:   ImageKey,
 	/// Device px per SVG px it was drawn at.
 	scale: f32,
 	/// The region of the whole raster it covers.
-	clip: PixelRect,
+	clip:  PixelRect,
 	/// The drawing's size when it was drawn (SVG px).
-	size: [f32; 2],
+	size:  [f32; 2],
 	/// The whole raster's size at that scale.
 	whole: [u32; 2],
 	/// Drawn from the current source (false after a live edit, until
@@ -124,7 +134,12 @@ impl Raster {
 	fn rect(&self) -> [f32; 4] {
 		let fx = self.size[0] / self.whole[0].max(1) as f32;
 		let fy = self.size[1] / self.whole[1].max(1) as f32;
-		[self.clip.x as f32 * fx, self.clip.y as f32 * fy, self.clip.width as f32 * fx, self.clip.height as f32 * fy]
+		[
+			self.clip.x as f32 * fx,
+			self.clip.y as f32 * fy,
+			self.clip.width as f32 * fx,
+			self.clip.height as f32 * fy,
+		]
 	}
 }
 
@@ -251,28 +266,47 @@ impl Vector {
 		let settled = self.quiet.is_some_and(|at| now - at >= SETTLE_MS) || stale;
 		// The cover: about the fitted size.
 		let longest = size[0].max(size[1]).max(1.0);
-		let want = (camera.fit_k() * dpr).min(COVER_SIDE / longest).max(1.0 / longest);
-		let cover_off = self.cover.as_ref().is_none_or(|c| (c.scale / want - 1.0).abs() > 0.25) || stale;
+		let want = (camera.fit_k() * dpr)
+			.min(COVER_SIDE / longest)
+			.max(1.0 / longest);
+		let cover_off = self
+			.cover
+			.as_ref()
+			.is_none_or(|c| (c.scale / want - 1.0).abs() > 0.25)
+			|| stale;
 		if cover_off && self.cover_job.is_none() && (settled || self.cover.is_none()) {
-			let job = work::spawn(RasterTask { svg: Arc::clone(&self.svg), scale: want, clip: None }, Arc::clone(wake));
+			let job = work::spawn(
+				RasterTask { svg: Arc::clone(&self.svg), scale: want, clip: None },
+				Arc::clone(wake),
+			);
 			self.cover_job = Some((want, job));
 		}
 		// The sharp raster, once the camera rests.
 		let scale = camera.pose().k * dpr;
-		let fits_cover = self.cover.as_ref().is_some_and(|c| c.clip.x == 0 && ((c.scale / scale) - 1.0).abs() < SCALE_EPS);
+		let fits_cover = self
+			.cover
+			.as_ref()
+			.is_some_and(|c| c.clip.x == 0 && ((c.scale / scale) - 1.0).abs() < SCALE_EPS);
 		if let Some([w, h]) = self.svg.pixel_size(scale)
 			&& !fits_cover
 		{
 			let vis = camera.visible();
 			let need = region(vis, scale, [w, h], 0.0);
-			let good = self.sharp.as_ref().is_some_and(|s| (s.scale / scale - 1.0).abs() < SCALE_EPS && contains(s.clip, need))
-				|| self.sharp_job.as_ref().is_some_and(|(s, clip, _)| (s / scale - 1.0).abs() < SCALE_EPS && contains(*clip, need));
+			let good =
+				self.sharp.as_ref().is_some_and(|s| {
+					(s.scale / scale - 1.0).abs() < SCALE_EPS && contains(s.clip, need)
+				}) || self.sharp_job.as_ref().is_some_and(|(s, clip, _)| {
+					(s / scale - 1.0).abs() < SCALE_EPS && contains(*clip, need)
+				});
 			if !good && settled && !need.is_empty() {
 				let mut clip = region(vis, scale, [w, h], MARGIN);
 				if u64::from(clip.width) * u64::from(clip.height) > SVG_RASTER_PIXELS {
 					clip = need;
 				}
-				let job = work::spawn(RasterTask { svg: Arc::clone(&self.svg), scale, clip: Some(clip) }, Arc::clone(wake));
+				let job = work::spawn(
+					RasterTask { svg: Arc::clone(&self.svg), scale, clip: Some(clip) },
+					Arc::clone(wake),
+				);
 				self.sharp_job = Some((scale, clip, job));
 			}
 		} else if fits_cover && let Some(old) = self.sharp.take() {
@@ -291,7 +325,12 @@ impl Vector {
 	}
 
 	/// Uploads a finished raster.
-	fn land<A: 'static>(&mut self, ui: &mut Ui<A>, (scale, clip, bitmap): Rastered, size: [f32; 2]) -> Option<Raster> {
+	fn land<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		(scale, clip, bitmap): Rastered,
+		size: [f32; 2],
+	) -> Option<Raster> {
 		let bitmap = match bitmap {
 			Ok(b) if b.width > 0 && b.height > 0 => b,
 			Ok(_) => return None,
@@ -323,7 +362,10 @@ impl Vector {
 		if self.read.is_some_and(|(p, _)| p == (px, py)) {
 			return;
 		}
-		self.probe = Some(work::spawn(PixelTask { svg: Arc::clone(&self.svg), scale, at: (px, py) }, Arc::clone(wake)));
+		self.probe = Some(work::spawn(
+			PixelTask { svg: Arc::clone(&self.svg), scale, at: (px, py) },
+			Arc::clone(wake),
+		));
 	}
 
 	/// The colour a probe found, once it lands (true when it changed).
@@ -361,7 +403,11 @@ fn region(vis: [f32; 4], scale: f32, whole: [u32; 2], margin: f32) -> PixelRect 
 	let y0 = ((vis[1] - mh) * scale).floor().max(0.0) as u32;
 	let x1 = (((vis[2] + mw) * scale).ceil().max(0.0) as u32).min(whole[0]);
 	let y1 = (((vis[3] + mh) * scale).ceil().max(0.0) as u32).min(whole[1]);
-	if x1 <= x0 || y1 <= y0 { PixelRect::default() } else { PixelRect::new(x0, y0, x1 - x0, y1 - y0) }
+	if x1 <= x0 || y1 <= y0 {
+		PixelRect::default()
+	} else {
+		PixelRect::new(x0, y0, x1 - x0, y1 - y0)
+	}
 }
 
 /// Whether `outer` covers `inner`.
@@ -383,6 +429,9 @@ mod tests {
 		let m = region([10.0, 10.0, 20.0, 30.0], 2.0, [100, 100], 0.25);
 		assert!(contains(m, r) && m != r);
 		// Clamped to the raster.
-		assert_eq!(region([0.0, 0.0, 100.0, 100.0], 1.0, [50, 60], 0.5), PixelRect::new(0, 0, 50, 60));
+		assert_eq!(
+			region([0.0, 0.0, 100.0, 100.0], 1.0, [50, 60], 0.5),
+			PixelRect::new(0, 0, 50, 60)
+		);
 	}
 }

@@ -276,9 +276,8 @@ pub fn ready(app: &Kraken) -> bool {
 /// show no image.
 pub fn state(app: &Kraken) -> serde_json::Value {
 	let side = |v: &Option<Viewer>| {
-		v.as_ref().map(|v| {
-			serde_json::json!({ "zoom": v.view.facts().zoom, "rect": v.view.image_rect() })
-		})
+		v.as_ref()
+			.map(|v| serde_json::json!({ "zoom": v.view.facts().zoom, "rect": v.view.image_rect() }))
 	};
 	serde_json::json!({ "old": side(&app.diff.media.old), "new": side(&app.diff.media.new) })
 }
@@ -300,7 +299,10 @@ pub fn image(app: &mut Kraken, id: u64) -> Option<ImageMut<'_, Kraken>> {
 pub fn zoom(app: &mut Kraken, step: Zoom) -> bool {
 	let Kraken { ui, diff, .. } = app;
 	let media = &mut diff.media;
-	let focused = |v: &Viewer| ui.focused().is_some_and(|f| ui.ancestors(f).any(|a| a == v.frame));
+	let focused = |v: &Viewer| {
+		ui.focused()
+			.is_some_and(|f| ui.ancestors(f).any(|a| a == v.frame))
+	};
 	let viewer = match (&mut media.old, &mut media.new) {
 		(Some(old), _) if focused(old) => old,
 		(_, Some(new)) => new,

@@ -163,7 +163,7 @@ pub fn general(app: &mut Tern) {
 			},
 			|s, v| {
 				s.files.auto_save =
-					AutoSave::AfterDelay(u32::try_from(v).unwrap_or(settings::AUTO_SAVE_MS))
+					AutoSave::AfterDelay(u32::try_from(v).unwrap_or(settings::AUTO_SAVE_MS));
 			},
 			Steps { min: 250, max: 10_000, step: 250, unit: "ms", zero: None },
 		);
@@ -304,7 +304,7 @@ fn thousands(n: usize) -> String {
 	let digits = n.to_string();
 	let mut out = String::new();
 	for (i, c) in digits.chars().enumerate() {
-		if i > 0 && (digits.len() - i) % 3 == 0 {
+		if i > 0 && (digits.len() - i).is_multiple_of(3) {
 			out.push('\u{2009}');
 		}
 		out.push(c);

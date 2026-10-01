@@ -97,13 +97,13 @@ impl View {
 #[derive(Debug)]
 pub(super) struct Member {
 	/// The link.
-	link:  Link,
+	link: Link,
 	/// The generation last published or adopted.
-	seen:  u64,
+	seen: u64,
 	/// The pose after that (`None` until the view's camera first synced).
-	pose:  Option<Pose>,
+	pose: Option<Pose>,
 	/// Its Fit flag.
-	fit:   bool,
+	fit:  bool,
 }
 
 impl Member {

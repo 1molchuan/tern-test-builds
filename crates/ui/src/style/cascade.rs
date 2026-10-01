@@ -203,7 +203,9 @@ fn custom_properties(
 		return Rc::clone(old);
 	}
 	if let Some(parent) = parent
-		&& values.iter().all(|(name, value)| parent.get(*name) == value.as_ref())
+		&& values
+			.iter()
+			.all(|(name, value)| parent.get(*name) == value.as_ref())
 	{
 		return Rc::clone(parent);
 	}
@@ -233,10 +235,12 @@ fn applies(map: &Vars, parent: &Vars, own: &[(&str, Option<Rc<str>>)]) -> bool {
 		.filter(|(name, value)| value.is_none() && parent.contains_key(*name))
 		.count();
 	map.len() + removed == parent.len() + added
-		&& own.iter().all(|(name, value)| map.get(*name) == value.as_ref())
-		&& parent
+		&& own
 			.iter()
-			.all(|(name, value)| own.iter().any(|(n, _)| **n == **name) || map.get(name) == Some(value))
+			.all(|(name, value)| map.get(*name) == value.as_ref())
+		&& parent.iter().all(|(name, value)| {
+			own.iter().any(|(n, _)| **n == **name) || map.get(name) == Some(value)
+		})
 }
 
 /// Turns declared values into computed values.

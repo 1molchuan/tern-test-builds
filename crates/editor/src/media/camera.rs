@@ -23,15 +23,15 @@
 //! (interruptible: a new flight starts from wherever the last one was).
 //! Nothing here allocates.
 
+pub use stencil_kit::scroll::SETTLE_MS;
 use stencil_kit::{
 	motion::fling::{DECELERATION, MAX_SPEED, SpringParams, rubber_band},
 	scroll::{OVER_MAX, RESIST},
 };
 
-pub use stencil_kit::scroll::SETTLE_MS;
-
 /// The zoom steps of ⌘+/⌘− and the zoom menu (1 = 100%).
-pub const STEPS: [f32; 12] = [0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0, 16.0, 32.0];
+pub const STEPS: [f32; 12] =
+	[0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0, 16.0, 32.0];
 /// The largest zoom (3200%).
 pub const MAX_ZOOM: f32 = 32.0;
 /// The smallest zoom when the fitted image is larger (25%).
@@ -63,17 +63,17 @@ pub struct Pose {
 #[derive(Clone, Copy, Debug)]
 struct Flight {
 	/// Where it started.
-	from:     Pose,
+	from: Pose,
 	/// Where it lands.
-	to:       Pose,
+	to:   Pose,
 	/// Progress `0 → 1`.
-	x:        f64,
+	x:    f64,
 	/// Progress per second.
-	v:        f64,
+	v:    f64,
 	/// Last tick (ms).
-	at:       Option<f64>,
+	at:   Option<f64>,
 	/// It lands in Fit mode.
-	fit:      bool,
+	fit:  bool,
 }
 
 /// A pointer drag in progress.
@@ -114,7 +114,7 @@ pub struct Camera {
 impl Camera {
 	/// A camera on a `size` image whose 100% is `unit` CSS px per image px,
 	/// fitting a viewport not measured yet.
-	pub fn new(size: [f32; 2], unit: f32) -> Self {
+	pub const fn new(size: [f32; 2], unit: f32) -> Self {
 		Self {
 			size,
 			unit,
@@ -296,7 +296,7 @@ impl Camera {
 	}
 
 	/// Jumps to `pose` (reduced motion, tests).
-	pub fn jump(&mut self, pose: Pose, fit: bool) {
+	pub const fn jump(&mut self, pose: Pose, fit: bool) {
 		self.stop();
 		self.pose = pose;
 		self.fit = fit;
@@ -308,7 +308,9 @@ impl Camera {
 			self.jump(pose, fit);
 			return;
 		}
-		let v = self.flight.map_or(0.0, |f| if f.x < 1.0 { f.v.max(0.0) } else { 0.0 });
+		let v = self
+			.flight
+			.map_or(0.0, |f| if f.x < 1.0 { f.v.max(0.0) } else { 0.0 });
 		self.stop();
 		self.fit = false;
 		self.flight = Some(Flight { from: self.pose, to: pose, x: 0.0, v: v * 0.5, at: None, fit });
@@ -340,11 +342,19 @@ impl Camera {
 		let zoom = self.target_zoom();
 		let fit = self.fit_k() / self.unit;
 		let min = self.min_k() / self.unit;
-		let candidates = STEPS.iter().copied().chain(std::iter::once(fit)).filter(|&s| s >= min - EPS && s <= MAX_ZOOM);
+		let candidates = STEPS
+			.iter()
+			.copied()
+			.chain(std::iter::once(fit))
+			.filter(|&s| s >= min - EPS && s <= MAX_ZOOM);
 		if up {
-			candidates.filter(|&s| s > zoom * (1.0 + EPS)).fold(None, |best: Option<f32>, s| Some(best.map_or(s, |b| b.min(s))))
+			candidates
+				.filter(|&s| s > zoom * (1.0 + EPS))
+				.fold(None, |best: Option<f32>, s| Some(best.map_or(s, |b| b.min(s))))
 		} else {
-			candidates.filter(|&s| s < zoom * (1.0 - EPS)).fold(None, |best: Option<f32>, s| Some(best.map_or(s, |b| b.max(s))))
+			candidates
+				.filter(|&s| s < zoom * (1.0 - EPS))
+				.fold(None, |best: Option<f32>, s| Some(best.map_or(s, |b| b.max(s))))
 		}
 	}
 
@@ -352,7 +362,11 @@ impl Camera {
 	/// zoom below 100%) to 100% at `anchor`; from 100% or above back to Fit.
 	/// An image already at 100% when fitted toggles with 200%.
 	pub fn toggle(&mut self, anchor: [f32; 2], instant: bool) {
-		let close = if self.fit_k() >= self.unit * (1.0 - EPS) { 2.0 } else { 1.0 };
+		let close = if self.fit_k() >= self.unit * (1.0 - EPS) {
+			2.0
+		} else {
+			1.0
+		};
 		if self.target_zoom() < close * (1.0 - EPS) {
 			self.zoom_to(close, anchor, instant);
 		} else {
@@ -456,7 +470,7 @@ impl Camera {
 	}
 
 	/// The dragging pointer is at `at`: the image follows it, rubber-banding
-	/// past the edges (UIScrollView's curve).
+	/// past the edges (`UIScrollView`'s curve).
 	pub fn drag_to(&mut self, at: [f32; 2]) {
 		let Some(drag) = self.drag else {
 			return;
@@ -465,7 +479,8 @@ impl Camera {
 			let raw = drag.origin[axis] + at[axis] - drag.start[axis];
 			let (lo, hi) = self.bounds(axis, self.pose.k);
 			let inside = raw.clamp(lo, hi);
-			self.pose.origin[axis] = inside + rubber_band(f64::from(raw - inside), f64::from(self.view[axis])) as f32;
+			self.pose.origin[axis] =
+				inside + rubber_band(f64::from(raw - inside), f64::from(self.view[axis])) as f32;
 		}
 		if self.pannable() {
 			self.fit = false;
@@ -496,7 +511,8 @@ impl Camera {
 	/// Pans by `delta` CSS px at once, within bounds (arrow keys).
 	pub fn nudge(&mut self, delta: [f32; 2], instant: bool) {
 		let base = self.flight.map_or(self.pose, |f| f.to);
-		let origin = self.clamp_origin(base.k, [base.origin[0] + delta[0], base.origin[1] + delta[1]]);
+		let origin =
+			self.clamp_origin(base.k, [base.origin[0] + delta[0], base.origin[1] + delta[1]]);
 		if origin == base.origin {
 			return;
 		}
@@ -545,7 +561,9 @@ impl Camera {
 			}
 		}
 		if let Some(mut flight) = self.flight {
-			let dt = flight.at.map_or(0.0, |at| ((now - at) / 1000.0).clamp(0.0, 0.05));
+			let dt = flight
+				.at
+				.map_or(0.0, |at| ((now - at) / 1000.0).clamp(0.0, 0.05));
 			let spring = SpringParams::from_response(FLIGHT_RESPONSE, 1.0);
 			let (x, v) = spring.eval(flight.x - 1.0, flight.v, dt);
 			flight.x = x + 1.0;
@@ -571,7 +589,7 @@ impl Camera {
 	/// The image pixel under viewport point `at`, when it is over the image.
 	pub fn pixel_at(&self, at: [f32; 2]) -> Option<(u32, u32)> {
 		let [x, y] = self.to_image(at);
-		(x >= 0.0 && y >= 0.0 && x < self.size[0] && y < self.size[1]).then(|| (x as u32, y as u32))
+		(x >= 0.0 && y >= 0.0 && x < self.size[0] && y < self.size[1]).then_some((x as u32, y as u32))
 	}
 
 	/// The image's rectangle in the viewport `[x, y, w, h]`.
@@ -612,7 +630,11 @@ pub fn level(scale: f32, levels: usize) -> usize {
 
 /// The grid cells of `cell`-px tiles over a `size` image that rectangle
 /// `rect` (`[x0, y0, x1, y1]`, same units) touches: column and row ranges.
-pub fn tiles_over(size: [u32; 2], cell: u32, rect: [f32; 4]) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
+pub fn tiles_over(
+	size: [u32; 2],
+	cell: u32,
+	rect: [f32; 4],
+) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
 	let cols = size[0].div_ceil(cell);
 	let rows = size[1].div_ceil(cell);
 	if rect[2] <= rect[0] || rect[3] <= rect[1] {
@@ -665,7 +687,10 @@ mod tests {
 		for &z in &STEPS[4..] {
 			c.zoom_to(z, anchor, true);
 			let after = c.to_image(anchor);
-			assert!(close(before[0], after[0]) && close(before[1], after[1]), "{z}: {before:?} → {after:?}");
+			assert!(
+				close(before[0], after[0]) && close(before[1], after[1]),
+				"{z}: {before:?} → {after:?}"
+			);
 		}
 		// Pinch steps too.
 		c.zoom_to(1.0, anchor, true);
