@@ -6,7 +6,7 @@
 //! which virtual placement and which part of the source to draw for every run
 //! of placeholder cells. See [`placeholders_in_row`].
 
-use crate::cell::{Cell, Color};
+use crate::cell::{Color, Line};
 
 /// The codepoint a cell must hold to be a placeholder for an image.
 pub const PLACEHOLDER_CHAR: char = '\u{10EEEE}';
@@ -118,16 +118,18 @@ struct CellValues {
 /// inherits them from the placeholder cell to its left, which is what lets a
 /// client draw a whole row of an image by emitting one row diacritic.
 #[must_use]
-pub fn placeholders_in_row(cells: &[Cell]) -> Vec<PlaceholderSpan> {
+pub fn placeholders_in_row(line: &Line) -> Vec<PlaceholderSpan> {
+	let cells = &line.cells;
 	let mut spans = Vec::new();
 	let mut run_length = 0u32;
 	let mut previous = CellValues::default();
 	for (index, cell) in cells.iter().enumerate() {
 		let mut current = CellValues::default();
-		if cell.ch == PLACEHOLDER_CHAR {
-			current.image_id_low24 = color_to_id(cell.pen.fg);
-			current.placement_id = color_to_id(cell.pen.underline_color);
-			if let Some(extra) = cell.extra.as_deref() {
+		if cell.ch() == PLACEHOLDER_CHAR {
+			let pen = cell.pen();
+			current.image_id_low24 = color_to_id(pen.fg);
+			current.placement_id = color_to_id(pen.underline_color);
+			if let Some(extra) = line.extra(index) {
 				for (position, mark) in extra.chars().take(3).enumerate() {
 					let number = diacritic_number(mark);
 					if number == 0 {
@@ -156,7 +158,7 @@ pub fn placeholders_in_row(cells: &[Cell]) -> Vec<PlaceholderSpan> {
 			if run_length > 0 {
 				spans.push(span(&previous, index as u32 - run_length, run_length));
 			}
-			if cell.ch == PLACEHOLDER_CHAR {
+			if cell.ch() == PLACEHOLDER_CHAR {
 				run_length = 1;
 				current.col = current.col.max(1);
 				current.row = current.row.max(1);
@@ -192,22 +194,20 @@ mod tests {
 	use stencil_color::Rgb8;
 
 	use super::*;
-	use crate::cell::{Pen, Width};
+	use crate::cell::{Cell, Pen, Style};
 
-	fn placeholder(fg: Color, underline: Color, marks: &str) -> Cell {
-		Cell {
-			ch:        PLACEHOLDER_CHAR,
-			extra:     if marks.is_empty() {
-				None
-			} else {
-				Some(marks.into())
-			},
-			pen:       Pen { fg, underline_color: underline, ..Pen::default() },
-			width:     Width::Narrow,
-			link:      0,
-			mark:      0,
-			multicell: None,
+	fn placeholder(fg: Color, underline: Color, marks: &str) -> (Cell, &str) {
+		let pen = Pen { fg, underline_color: underline, ..Pen::default() };
+		(Cell::text(PLACEHOLDER_CHAR, Style::new(&pen), 0), marks)
+	}
+
+	/// A row of `cells`, each with its diacritics.
+	fn row(cells: &[(Cell, &str)]) -> Line {
+		let mut line = Line::from_cells(cells.iter().map(|&(cell, _)| cell).collect());
+		for (col, &(_, marks)) in cells.iter().enumerate() {
+			line.set_extra(col, Some(marks));
 		}
+		line
 	}
 
 	#[test]
@@ -246,7 +246,7 @@ mod tests {
 			placeholder(Color::Indexed(42), Color::Default, "\u{305}\u{305}"),
 			placeholder(Color::Indexed(42), Color::Default, "\u{305}\u{30e}"),
 		];
-		let spans = placeholders_in_row(&cells);
+		let spans = placeholders_in_row(&row(&cells));
 		assert_eq!(spans, vec![
 			PlaceholderSpan {
 				image_id:     42,
@@ -284,7 +284,7 @@ mod tests {
 			placeholder(Color::Indexed(42), Color::Default, ""),
 			placeholder(Color::Indexed(42), Color::Default, ""),
 		];
-		assert_eq!(placeholders_in_row(&cells), vec![PlaceholderSpan {
+		assert_eq!(placeholders_in_row(&row(&cells)), vec![PlaceholderSpan {
 			image_id:     42,
 			placement_id: 0,
 			start_col:    0,
@@ -297,7 +297,7 @@ mod tests {
 			placeholder(Color::Indexed(42), Color::Default, "\u{30d}"),
 			placeholder(Color::Indexed(42), Color::Default, ""),
 		];
-		assert_eq!(placeholders_in_row(&cells), vec![PlaceholderSpan {
+		assert_eq!(placeholders_in_row(&row(&cells)), vec![PlaceholderSpan {
 			image_id:     42,
 			placement_id: 0,
 			start_col:    0,
@@ -310,7 +310,7 @@ mod tests {
 			placeholder(Color::Indexed(42), Color::Default, "\u{305}\u{305}"),
 			placeholder(Color::Indexed(42), Color::Default, "\u{305}\u{30d}"),
 		];
-		assert_eq!(placeholders_in_row(&cells), vec![PlaceholderSpan {
+		assert_eq!(placeholders_in_row(&row(&cells)), vec![PlaceholderSpan {
 			image_id:     42,
 			placement_id: 0,
 			start_col:    0,
@@ -326,7 +326,7 @@ mod tests {
 			placeholder(Color::Indexed(42), Color::Default, "\u{305}\u{305}"),
 			placeholder(Color::Indexed(42), Color::Default, "\u{30d}\u{305}"),
 		];
-		let spans = placeholders_in_row(&cells);
+		let spans = placeholders_in_row(&row(&cells));
 		assert_eq!(spans.len(), 2);
 		assert_eq!((spans[0].start_col, spans[0].src_row), (0, 0));
 		assert_eq!((spans[1].start_col, spans[1].src_row, spans[1].src_col), (1, 1, 0));
@@ -338,7 +338,7 @@ mod tests {
 			placeholder(Color::Indexed(42), Color::Default, "\u{305}\u{305}"),
 			placeholder(Color::Indexed(43), Color::Default, "\u{305}\u{30d}"),
 		];
-		let spans = placeholders_in_row(&cells);
+		let spans = placeholders_in_row(&row(&cells));
 		assert_eq!(spans.len(), 2);
 		assert_eq!(spans[0].image_id, 42);
 		assert_eq!(spans[1].image_id, 43);
@@ -346,13 +346,13 @@ mod tests {
 
 	#[test]
 	fn non_placeholder_cells_break_runs() {
-		let blank = Cell { ch: 'x', ..Cell::default() };
+		let blank = (Cell::text('x', Style::DEFAULT, 0), "");
 		let cells = [
 			placeholder(Color::Indexed(42), Color::Default, "\u{305}\u{305}"),
 			blank,
 			placeholder(Color::Indexed(42), Color::Default, "\u{305}\u{30e}"),
 		];
-		let spans = placeholders_in_row(&cells);
+		let spans = placeholders_in_row(&row(&cells));
 		assert_eq!(spans.len(), 2);
 		assert_eq!((spans[0].start_col, spans[0].len, spans[0].src_col), (0, 1, 0));
 		assert_eq!((spans[1].start_col, spans[1].len, spans[1].src_col), (2, 1, 2));
@@ -362,24 +362,24 @@ mod tests {
 	fn the_third_diacritic_names_the_high_byte() {
 		// 2 << 24 + 42, exactly the encoding the protocol documents.
 		let cells = [placeholder(Color::Indexed(42), Color::Default, "\u{305}\u{305}\u{30e}")];
-		let spans = placeholders_in_row(&cells);
+		let spans = placeholders_in_row(&row(&cells));
 		assert_eq!(spans[0].image_id, 42 + (2 << 24));
 		// An explicit zero byte is allowed too.
 		let cells =
 			[placeholder(Color::Rgb(Rgb8::new(0, 0, 42)), Color::Default, "\u{305}\u{305}\u{305}")];
-		assert_eq!(placeholders_in_row(&cells)[0].image_id, 42);
+		assert_eq!(placeholders_in_row(&row(&cells))[0].image_id, 42);
 	}
 
 	#[test]
 	fn the_underline_color_names_the_placement() {
 		let cells = [placeholder(Color::Indexed(42), Color::Indexed(7), "\u{305}\u{305}")];
-		assert_eq!(placeholders_in_row(&cells)[0].placement_id, 7);
+		assert_eq!(placeholders_in_row(&row(&cells))[0].placement_id, 7);
 		let cells = [placeholder(
 			Color::Rgb(Rgb8::new(1, 2, 3)),
 			Color::Rgb(Rgb8::new(4, 5, 6)),
 			"\u{305}\u{305}",
 		)];
-		let span = placeholders_in_row(&cells)[0];
+		let span = placeholders_in_row(&row(&cells))[0];
 		assert_eq!(span.image_id, (1 << 16) + (2 << 8) + 3);
 		assert_eq!(span.placement_id, (4 << 16) + (5 << 8) + 6);
 	}
@@ -387,17 +387,17 @@ mod tests {
 	#[test]
 	fn placeholders_without_diacritics_still_name_the_first_cell() {
 		let cells = [placeholder(Color::Indexed(1), Color::Default, "")];
-		let span = placeholders_in_row(&cells)[0];
+		let span = placeholders_in_row(&row(&cells))[0];
 		assert_eq!((span.src_row, span.src_col, span.len), (0, 0, 1));
 		// An 8-bit placeholder without the third diacritic names an id below 256.
 		let cells = [placeholder(Color::Indexed(200), Color::Default, "")];
-		assert_eq!(placeholders_in_row(&cells)[0].image_id, 200);
+		assert_eq!(placeholders_in_row(&row(&cells))[0].image_id, 200);
 	}
 
 	#[test]
 	fn a_row_without_placeholders_yields_nothing() {
-		assert!(placeholders_in_row(&[]).is_empty());
-		let cell = Cell { ch: 'a', ..Cell::default() };
-		assert!(placeholders_in_row(&[cell]).is_empty());
+		assert!(placeholders_in_row(&Line::default()).is_empty());
+		let cell = (Cell::text('a', Style::DEFAULT, 0), "");
+		assert!(placeholders_in_row(&row(&[cell])).is_empty());
 	}
 }

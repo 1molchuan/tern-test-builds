@@ -18,6 +18,7 @@ required-features = ["bench"]
 kanal.workspace = true
 base64.workspace = true
 bytemuck.workspace = true
+lz4_flex.workspace = true
 miniz_oxide.workspace = true
 parking_lot.workspace = true
 regex.workspace = true

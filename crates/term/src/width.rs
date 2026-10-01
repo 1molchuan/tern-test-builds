@@ -47,11 +47,35 @@ pub(crate) const MAX_CLUSTER_CHARS: usize = 24;
 /// of which kitty treats as adding nothing to a cell.
 #[must_use]
 pub(crate) fn char_width(c: char) -> u8 {
-	if let Some(width) = range_lookup(&WIDTH_OVERRIDES, c as u32) {
+	let cp = c as u32;
+	let block = (cp >> OVERRIDE_BLOCK_SHIFT) as usize;
+	if OVERRIDE_BLOCKS[block / 64] >> (block % 64) & 1 != 0
+		&& let Some(width) = range_lookup(&WIDTH_OVERRIDES, cp)
+	{
 		return width;
 	}
 	xutf::width_char(c).min(2) as u8
 }
+
+/// Code points per bit of [`OVERRIDE_BLOCKS`], as a shift.
+const OVERRIDE_BLOCK_SHIFT: u32 = 12;
+
+/// One bit per 4096 code points holding any of [`WIDTH_OVERRIDES`], so most
+/// characters skip their binary search.
+const OVERRIDE_BLOCKS: [u64; 5] = {
+	let mut blocks = [0u64; 5];
+	let mut i = 0;
+	while i < WIDTH_OVERRIDES.len() {
+		let (first, last, _) = WIDTH_OVERRIDES[i];
+		let mut block = first >> OVERRIDE_BLOCK_SHIFT;
+		while block <= last >> OVERRIDE_BLOCK_SHIFT {
+			blocks[(block / 64) as usize] |= 1 << (block % 64);
+			block += 1;
+		}
+		i += 1;
+	}
+	blocks
+};
 
 /// Whether `c` is one of the 26 regional indicator symbols (U+1F1E6…U+1F1FF),
 /// which kitty pairs into flag clusters.
@@ -98,30 +122,24 @@ pub(crate) fn is_emoji_presentation_base(c: char) -> bool {
 /// the answer says whether the character continues the previous one's cell.
 /// [`reset`](Self::reset) starts a new cell (a cursor move, an erase, …).
 ///
-/// The buffer holding the cluster is kept between calls, so a character costs
-/// no allocation.
+/// xutf's incremental [`xutf::Cluster`] follows the last UAX #29 cluster of
+/// the characters stepped, so a character costs one table lookup and no
+/// allocation.
 pub(crate) struct Segmenter {
-	text: String,
-	prev: Option<char>,
-	ri:   Ri,
+	cluster: Option<xutf::Cluster>,
+	prev:    Option<char>,
+	ri:      Ri,
 }
 
 impl Segmenter {
 	/// A segmenter at the start of a cell.
-	pub(crate) fn new() -> Self {
-		Self {
-			// A cluster holds at most MAX_CLUSTER_CHARS code points, the widest
-			// of which is four bytes of UTF-8: reserve that so appending to a
-			// cluster never reallocates.
-			text: String::with_capacity(4 * MAX_CLUSTER_CHARS),
-			prev: None,
-			ri:   Ri::Other,
-		}
+	pub(crate) const fn new() -> Self {
+		Self { cluster: None, prev: None, ri: Ri::Other }
 	}
 
 	/// Forget the cluster, ready for the first character of the next cell.
-	pub(crate) fn reset(&mut self) {
-		self.text.clear();
+	pub(crate) const fn reset(&mut self) {
+		self.cluster = None;
 		self.prev = None;
 		self.ri = Ri::Other;
 	}
@@ -132,13 +150,19 @@ impl Segmenter {
 	/// The first character of a cell always continues it: there is no break
 	/// before the character that starts a cell.
 	pub(crate) fn step(&mut self, c: char) -> bool {
-		let start = self.text.len();
-		self.text.push(c);
-		// A later character continues the cluster unless the text's last
-		// cluster starts with it.
-		let base = start == 0 || {
-			let last = xutf::grapheme_indices_str(&self.text).next_back();
-			last.is_some_and(|(at, _)| at < start)
+		// A later character continues the cluster unless xutf starts a new
+		// one with it: the last cluster of what was stepped, which kitty's
+		// attaching a character that starts one anyway can leave behind a
+		// few others.
+		let base = match &mut self.cluster {
+			None => {
+				self.cluster = Some(xutf::Cluster::new(c));
+				true
+			},
+			Some(cluster) => cluster.push(c) || {
+				*cluster = xutf::Cluster::new(c);
+				false
+			},
 		};
 		let continues = if is_regional_indicator(c) {
 			self.regional_indicator(base)
@@ -180,9 +204,9 @@ impl Segmenter {
 	/// Whether `c` would continue the cell being built, without adding it.
 	#[cfg(test)]
 	fn peek(&mut self, c: char) -> bool {
-		let (text, prev, ri) = (self.text.clone(), self.prev, self.ri);
+		let (cluster, prev, ri) = (self.cluster, self.prev, self.ri);
 		let continues = self.step(c);
-		self.text = text;
+		self.cluster = cluster;
 		self.prev = prev;
 		self.ri = ri;
 		continues

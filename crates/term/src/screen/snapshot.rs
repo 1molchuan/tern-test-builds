@@ -36,7 +36,7 @@ use super::{
 };
 use crate::{
 	Config,
-	cell::Line,
+	cell::{Line, Style},
 	keys::KeyFlagStack,
 	mouse::{MouseEncoding, MouseTracking},
 	surface::SurfaceId,
@@ -338,7 +338,7 @@ fn read_lines(r: &mut Reader<'_>, rows: usize, cols: usize) -> Result<VecDeque<L
 fn cursor(w: &mut Writer, c: &Cursor) {
 	w.size(c.row);
 	w.size(c.col);
-	w.pen(&c.pen);
+	w.pen(&c.style.pen());
 	w.bool(c.wrap_pending);
 }
 
@@ -349,7 +349,7 @@ fn read_cursor(r: &mut Reader<'_>, rows: usize, cols: usize) -> Result<Cursor, C
 	if row >= rows || col >= cols {
 		return Err(Corrupt);
 	}
-	Ok(Cursor { row, col, pen: r.pen()?, wrap_pending: r.bool()? })
+	Ok(Cursor { row, col, style: Style::new(&r.pen()?), wrap_pending: r.bool()? })
 }
 
 /// Booleans as bits of one byte (at most eight).
@@ -568,7 +568,7 @@ mod tests {
 				.grid
 				.iter()
 				.flat_map(|l| &l.cells)
-				.any(|c| copy.hyperlink(c.link) == Some("https://stencil.so"))
+				.any(|c| copy.hyperlink(c.link()) == Some("https://stencil.so"))
 		);
 	}
 

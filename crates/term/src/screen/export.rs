@@ -14,7 +14,7 @@ use stencil_color::Rgb8;
 
 use super::{Screen, history::write_sgr};
 use crate::{
-	cell::{Attrs, Cell, Color, Pen, Underline},
+	cell::{Attrs, Cell, Color, Line, Pen, Style, Underline},
 	surface::{SurfaceId, SurfaceMode},
 };
 
@@ -81,7 +81,7 @@ impl Screen {
 		raw: bool,
 	) -> Vec<Captured<'a>> {
 		let mut lines: Vec<Captured<'a>> = Vec::new();
-		let mut current: Vec<&Cell> = Vec::new();
+		let mut current: Vec<(&Line, usize)> = Vec::new();
 		let mut open = false;
 		for row in first..self.rows as i64 {
 			let Some(line) = self.line_at_range(row) else {
@@ -105,7 +105,7 @@ impl Screen {
 			}
 			// A row anchoring a surface holds no text.
 			if line.surface.is_none() {
-				current.extend(line.cells.iter());
+				current.extend((0..line.cells.len()).map(|col| (line, col)));
 			}
 			open = line.wrapped;
 			if !open {
@@ -117,7 +117,7 @@ impl Screen {
 		}
 		for line in &mut lines {
 			if let Captured::Cells(cells) = line {
-				while cells.last().is_some_and(|cell| plain_blank(cell)) {
+				while cells.last().is_some_and(|&(line, col)| plain_blank(line, col)) {
 					cells.pop();
 				}
 			}
@@ -150,12 +150,16 @@ impl Screen {
 					continue;
 				},
 			};
-			while let Some(first) = rest.first() {
-				let pen = first.pen;
-				let len = rest.iter().take_while(|cell| cell.pen == pen).count();
+			while let Some(&(line, col)) = rest.first() {
+				let style = line.cells[col].style();
+				let len = rest
+					.iter()
+					.take_while(|(line, col)| line.cells[*col].style() == style)
+					.count();
+				let pen = style.pen();
 				text.clear();
-				for cell in &rest[..len] {
-					cell.push_text(&mut text);
+				for &(line, col) in &rest[..len] {
+					line.push_text(col, &mut text);
 				}
 				let style = self.html_style(&pen, base.fg, base.bg);
 				if style.is_empty() {
@@ -220,21 +224,21 @@ impl Screen {
 
 /// One line of a capture.
 enum Captured<'a> {
-	/// A logical line's cells.
-	Cells(Vec<&'a Cell>),
+	/// A logical line's cells, each as its row and column.
+	Cells(Vec<(&'a Line, usize)>),
 	/// A lens block's raw output, as the command wrote it.
 	Raw(&'a str),
 }
 
-/// Whether `cell` shows nothing: a blank or a space in the default
-/// background, neither underlined nor inverse.
-fn plain_blank(cell: &Cell) -> bool {
-	matches!(cell.ch, '\0' | ' ')
-		&& cell.extra.is_none()
-		&& cell.multicell.is_none()
-		&& cell.pen.bg == Color::Default
-		&& cell.pen.underline == Underline::None
-		&& !cell.pen.attrs.contains(Attrs::INVERSE)
+/// Whether cell `col` of `line` shows nothing: a blank or a space in the
+/// default background, neither underlined nor inverse.
+fn plain_blank(line: &Line, col: usize) -> bool {
+	let cell: Cell = line.cells[col];
+	if !matches!(cell.ch(), '\0' | ' ') || cell.has_extra() || cell.multicell().is_some() {
+		return false;
+	}
+	let pen = cell.pen();
+	pen.bg == Color::Default && pen.underline == Underline::None && !pen.attrs.contains(Attrs::INVERSE)
 }
 
 /// `lines` as plain text, trailing whitespace trimmed.
@@ -245,8 +249,8 @@ fn capture_text(lines: &[Captured<'_>]) -> String {
 		text.clear();
 		match line {
 			Captured::Cells(cells) => {
-				for cell in cells {
-					cell.push_text(&mut text);
+				for &(line, col) in cells {
+					line.push_text(col, &mut text);
 				}
 			},
 			Captured::Raw(raw) => text.push_str(raw),
@@ -276,15 +280,16 @@ fn capture_ansi(lines: &[Captured<'_>]) -> String {
 				continue;
 			},
 		};
-		let mut pen = Pen::default();
-		for cell in line {
-			if cell.pen != pen {
-				pen = cell.pen;
-				write_sgr(&pen, &mut out);
+		let mut style = Style::DEFAULT;
+		for &(row, col) in line {
+			let cell = row.cells[col];
+			if cell.style() != style {
+				style = cell.style();
+				write_sgr(&style.pen(), &mut out);
 			}
-			cell.push_text(&mut out);
+			row.push_text(col, &mut out);
 		}
-		if pen != Pen::default() {
+		if style != Style::DEFAULT {
 			out.push_str("\x1b[m");
 		}
 		out.push('\n');

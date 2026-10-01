@@ -49,7 +49,7 @@ use self::{
 	history::LastVisitedPrompt, links::HyperlinkPool, osc::PromptSettings, selection::Selection,
 };
 use crate::{
-	cell::{Cell, Color, Line, Multicell, Pen, Prompt, Width},
+	cell::{Cell, Color, Line, Multicell, Pen, Prompt, Style, Width},
 	clipboard::Clipboard,
 	colors::Palette,
 	config::Config,
@@ -338,7 +338,7 @@ struct Cursor {
 	/// Grid column.
 	col:          usize,
 	/// Colors and attributes for printed and erased cells.
-	pen:          Pen,
+	style:        Style,
 	/// The last column was printed; the next character wraps first.
 	wrap_pending: bool,
 }
@@ -714,45 +714,48 @@ impl Screen {
 			.rposition(|(col, cell)| !cell.is_default_blank() || selected(col))
 			.map_or(0, |last| last + 1);
 		let mut runs: Vec<Run> = Vec::new();
+		// The packed pen of the last run, compared instead of its `Pen`.
+		let mut style = Style::DEFAULT;
 		let mut col = 0;
 		while col < end {
-			let cell = &line.cells[col];
+			let cell = line.cells[col];
 			// A block's text is reported once, by its top-left cell.
-			if let Some(block) = cell.multicell
+			if let Some(block) = cell.multicell()
 				&& !block.is_origin()
 			{
 				col += 1;
 				continue;
 			}
 			let selected = selected(col);
-			let mark = cell.mark;
+			let mark = cell.mark();
 			match runs.last_mut() {
 				Some(run)
-					if run.pen == cell.pen
-						&& run.link == cell.link
+					if style == cell.style()
+						&& run.link == cell.link()
 						&& run.mark == mark
 						&& run.selected == selected
 						&& run.multicell.is_none()
-						&& cell.multicell.is_none() =>
+						&& cell.multicell().is_none() =>
 				{
-					cell.push_text(&mut run.text);
+					line.push_text(col, &mut run.text);
 					run.cols += 1;
 				},
 				_ => {
 					let mut text = String::new();
-					cell.push_text(&mut text);
+					line.push_text(col, &mut text);
 					let cols = cell
-						.multicell
+						.multicell()
 						.map_or(1, |block| u16::from(block.cells_wide()));
+					style = cell.style();
 					runs.push(Run {
 						text,
-						pen: cell.pen,
-						link: cell.link,
+						pen: cell.pen(),
+						link: cell.link(),
 						mark,
 						selected,
 						col: col as u16,
 						cols,
-						multicell: cell.multicell,
+						multicell: cell.multicell(),
 					});
 				},
 			}
@@ -968,7 +971,7 @@ impl Screen {
 			if row <= self.cursor.row {
 				// A cell holding a space keeps this row through the reflow
 				if let Some(cell) = self.grid[row].cells.first_mut() {
-					cell.ch = ' ';
+					cell.set_ch(' ');
 				}
 				if row < self.cursor.row {
 					above += 1;
@@ -1027,15 +1030,7 @@ impl Screen {
 	}
 
 	const fn blank(&self) -> Cell {
-		Cell {
-			ch:        '\0',
-			extra:     None,
-			pen:       self.cursor.pen,
-			width:     Width::Narrow,
-			link:      0,
-			mark:      0,
-			multicell: None,
-		}
+		Cell::erased(self.cursor.style)
 	}
 
 	/// A blank row of default cells: rows scrolled in, inserted or moved from
@@ -1045,9 +1040,7 @@ impl Screen {
 
 	/// A row erased in the cursor's colors (erase in display).
 	fn erased_line(&self) -> Line {
-		let mut line = Line::blank(self.cols, self.cursor.pen.bg);
-		line.cells.fill(self.blank());
-		line
+		Line::from_cells(vec![self.blank(); self.cols])
 	}
 
 	/// while a wrap is pending.
@@ -1186,10 +1179,10 @@ impl Screen {
 			let cells = &mut self.grid[self.cursor.row].cells;
 			if cells[x..found]
 				.iter()
-				.all(|cell| cell.ch == '\0' || cell.ch == ' ')
+				.all(|cell| matches!(cell.ch(), '\0' | ' '))
 			{
 				for cell in &mut cells[x..found] {
-					cell.ch = ' ';
+					cell.set_ch(' ');
 				}
 			}
 		}
@@ -1261,13 +1254,13 @@ impl Screen {
 				let cells = self
 					.history
 					.spare(self.cols)
-					.unwrap_or_else(|| vec![Cell::blank(Color::Default); self.cols]);
-				let old = std::mem::replace(&mut self.grid[row], Line { cells, ..Line::default() });
+					.unwrap_or_else(|| vec![Cell::BLANK; self.cols]);
+				let old = std::mem::replace(&mut self.grid[row], Line::from_cells(cells));
 				self.push_history(old);
 			} else {
 				let line = &mut self.grid[row];
 				line.reset();
-				line.cells.resize(self.cols, Cell::blank(Color::Default));
+				line.cells.resize(self.cols, Cell::BLANK);
 			}
 		}
 	}
@@ -1295,6 +1288,9 @@ impl Screen {
 	/// them must go whole; a block strictly inside the region survives, as
 	/// in kitty.
 	fn clear_scrolled_multicells(&mut self, top: usize, bottom: usize, n: usize) {
+		if !self.blocks {
+			return;
+		}
 		self.clear_multicells_intersecting(top..(top + n).min(bottom + 1), 0..self.cols, false);
 		self.clear_multicells_intersecting(bottom + 1 - n..bottom + 1, 0..self.cols, false);
 	}
@@ -1384,27 +1380,23 @@ impl Screen {
 	/// before that cell is overwritten.
 	fn split_wide(&mut self, row: usize, col: usize) {
 		let cells = &mut self.grid[row].cells;
-		let partner = match cells[col].width {
+		let partner = match cells[col].width() {
 			Width::Narrow => return,
 			Width::Wide => col + 1,
 			Width::Spacer => col.wrapping_sub(1),
 		};
 		if let Some(cell) = cells.get_mut(partner) {
-			cell.ch = '\0';
-			cell.extra = None;
-			cell.width = Width::Narrow;
+			cell.clear_char();
 		}
-		cells[col].width = Width::Narrow;
+		cells[col].set_width(Width::Narrow);
 	}
 
 	/// Erases the left half of a wide character that lost its spacer, as
 	/// (the spacer itself is dropped by whatever erase took it).
 	fn erase_wide_half(&mut self, row: usize, col: usize) {
 		let cell = &mut self.grid[row].cells[col];
-		if cell.width == Width::Wide {
-			cell.ch = '\0';
-			cell.extra = None;
-			cell.width = Width::Narrow;
+		if cell.width() == Width::Wide {
+			cell.clear_char();
 		}
 	}
 
@@ -1421,10 +1413,8 @@ impl Screen {
 		self.split_wide(row, to - 1);
 		if text_only {
 			for cell in &mut self.grid[row].cells[from..to] {
-				cell.ch = '\0';
-				cell.extra = None;
-				cell.width = Width::Narrow;
-				cell.link = 0;
+				cell.clear_char();
+				cell.set_link(0);
 			}
 		} else {
 			let blank = self.blank();
@@ -1453,10 +1443,8 @@ impl Screen {
 			self.clear_selection_on_line(row);
 			let line = &mut self.grid[row];
 			for cell in &mut line.cells {
-				cell.ch = '\0';
-				cell.extra = None;
-				cell.width = Width::Narrow;
-				cell.link = 0;
+				cell.clear_char();
+				cell.set_link(0);
 			}
 			line.wrapped = false;
 			line.prompt = Prompt::None;
@@ -1479,7 +1467,7 @@ impl Screen {
 		let cells = &mut self.grid[row].cells;
 		cells[col..].rotate_right(n);
 		cells[col..col + n].fill(blank);
-		if cells.last().is_some_and(|cell| cell.width == Width::Wide) {
+		if cells.last().is_some_and(|cell| cell.width() == Width::Wide) {
 			self.erase_wide_half(row, self.cols - 1);
 		}
 	}

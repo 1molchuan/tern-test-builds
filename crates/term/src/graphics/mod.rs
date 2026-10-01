@@ -32,7 +32,7 @@ use self::{
 	placement::{Placement, Resolved},
 	reply::{Code, Reply, ReplyHeader},
 };
-use crate::cell::Cell;
+use crate::cell::Line;
 
 /// The largest image side in pixels; a larger image is refused.
 pub const MAX_IMAGE_DIMENSION: u32 = 10_000;
@@ -1919,9 +1919,9 @@ impl Graphics {
 	///
 	/// Returns whether the row contains any placeholder cells, which the caller
 	/// can cache to skip scanning rows that never had one.
-	pub fn update_row_placeholders(&mut self, row: i32, cells: &[Cell], cell: CellSize) -> bool {
+	pub fn update_row_placeholders(&mut self, row: i32, line: &Line, cell: CellSize) -> bool {
 		self.remove_cell_images(row, row);
-		let spans = placeholders_in_row(cells);
+		let spans = placeholders_in_row(line);
 		if spans.is_empty() {
 			return false;
 		}
@@ -2581,7 +2581,7 @@ mod tests {
 	use base64::prelude::{BASE64_STANDARD, Engine as _};
 
 	use super::{placeholder::PLACEHOLDER_CHAR, *};
-	use crate::cell::{Pen, Width};
+	use crate::cell::{Cell, Pen, Style};
 
 	/// A screen of ten by five cells of 10x20 pixels with the cursor at home.
 	fn ctx() -> Ctx {
@@ -2648,20 +2648,18 @@ mod tests {
 
 	/// A placeholder cell showing the given column of an image named by an 8-bit
 	/// foreground color, drawn without diacritics.
-	fn placeholder(image_id: u8, marks: &str) -> Cell {
-		Cell {
-			ch:        PLACEHOLDER_CHAR,
-			extra:     if marks.is_empty() {
-				None
-			} else {
-				Some(marks.into())
-			},
-			pen:       Pen { fg: crate::cell::Color::Indexed(image_id), ..Pen::default() },
-			width:     Width::Narrow,
-			link:      0,
-			mark:      0,
-			multicell: None,
+	fn placeholder(image_id: u8, marks: &str) -> (Cell, &str) {
+		let pen = Pen { fg: crate::cell::Color::Indexed(image_id), ..Pen::default() };
+		(Cell::text(PLACEHOLDER_CHAR, Style::new(&pen), 0), marks)
+	}
+
+	/// A row of `cells`, each with its diacritics.
+	fn row(cells: &[(Cell, &str)]) -> Line {
+		let mut line = Line::from_cells(cells.iter().map(|&(cell, _)| cell).collect());
+		for (col, &(_, marks)) in cells.iter().enumerate() {
+			line.set_extra(col, Some(marks));
 		}
+		line
 	}
 
 	/// Encode a PNG with the given raw image data.
@@ -3329,7 +3327,7 @@ mod tests {
 		assert!(game.visible_placements().is_empty(), "virtual placements are invisible");
 		// Two placeholder cells that show the first two columns of the first row.
 		let cells = [placeholder(42, "\u{305}\u{305}"), placeholder(42, "\u{305}\u{30d}")];
-		assert!(game.update_row_placeholders(0, &cells, ctx.cell));
+		assert!(game.update_row_placeholders(0, &row(&cells), ctx.cell));
 		let views = game.visible_placements();
 		assert_eq!(views.len(), 1);
 		assert!(views[0].is_cell_image);
@@ -3338,13 +3336,13 @@ mod tests {
 		assert_eq!(views[0].normalized_src_rect(), (0.0, 0.0, 0.5, 0.5));
 		// A row diacritic on the second line shows the second row of the box.
 		let cells = [placeholder(42, "\u{30d}\u{305}"), placeholder(42, "\u{30d}\u{30d}")];
-		assert!(game.update_row_placeholders(1, &cells, ctx.cell));
+		assert!(game.update_row_placeholders(1, &row(&cells), ctx.cell));
 		let views = game.visible_placements();
 		assert_eq!(views.len(), 2);
 		let second = views.iter().find(|v| v.row == 1).expect("the second row");
 		assert_eq!(second.normalized_src_rect(), (0.0, 0.5, 0.5, 1.0));
 		// Erasing the placeholders takes the cell images away.
-		assert!(!game.update_row_placeholders(0, &[], ctx.cell));
+		assert!(!game.update_row_placeholders(0, &Line::default(), ctx.cell));
 		assert_eq!(game.visible_placements().len(), 1);
 		// The image itself is still stored, only its cell images are gone.
 		assert_eq!(game.image_count(), 1);
@@ -3365,7 +3363,7 @@ mod tests {
 		// The third diacritic carries the most significant byte (2, plus one).
 		let cells =
 			[placeholder(42, "\u{305}\u{305}\u{30e}"), placeholder(42, "\u{305}\u{30d}\u{30e}")];
-		assert!(game.update_row_placeholders(0, &cells, ctx.cell));
+		assert!(game.update_row_placeholders(0, &row(&cells), ctx.cell));
 		assert_eq!(game.visible_placements().len(), 1);
 	}
 
@@ -3373,7 +3371,7 @@ mod tests {
 	fn placeholders_without_a_matching_image_draw_nothing() {
 		let mut game = Graphics::new();
 		let ctx = ctx();
-		assert!(game.update_row_placeholders(0, &[placeholder(9, "\u{305}\u{305}")], ctx.cell));
+		assert!(game.update_row_placeholders(0, &row(&[placeholder(9, "\u{305}\u{305}")]), ctx.cell));
 		assert!(game.visible_placements().is_empty());
 		assert_eq!(game.image_count(), 0);
 	}
@@ -3518,8 +3516,8 @@ mod tests {
 		let ctx = ctx();
 		send(&mut game, &ctx, "a=T,U=1,q=2,i=42,c=4,r=2,s=20,f=24,v=20", &rgb(20, 20));
 		let cells = [placeholder(42, "\u{305}\u{305}"), placeholder(42, "\u{305}\u{30d}")];
-		game.update_row_placeholders(0, &cells, ctx.cell);
-		game.update_row_placeholders(1, &cells, ctx.cell);
+		game.update_row_placeholders(0, &row(&cells), ctx.cell);
+		game.update_row_placeholders(1, &row(&cells), ctx.cell);
 		assert_eq!(game.visible_placements().len(), 2);
 		// Removing one row leaves the other one alone.
 		game.remove_cell_images(0, 0);

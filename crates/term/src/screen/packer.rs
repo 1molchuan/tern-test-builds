@@ -1,18 +1,20 @@
 //! Packing scrollback pages off the thread that feeds the screen.
 //!
 //! Sealing a page ([`super::scrollback`]) hands its lines to a few packer
-//! threads (at most [`PACKERS`]) shared by every screen, which pack and
-//! deflate them ([`pack::pack_lines`]); the page holds a [`Packed`] that
+//! threads (at most [`PACKERS`]) shared by every screen, which pack them
+//! straight from their cells ([`pack::encode_lines`]) and compress them with
+//! LZ4 ([`Codec::Lz4`]); the page holds a [`Packed`] that
 //! waits for the bytes only when someone needs them (reading, changing or
 //! saving the page). The queue is bounded at [`BACKLOG`] pages a packer, so
 //! output arriving faster than the packers keep up waits for them instead of
 //! piling up unpacked lines. Without threads (wasm32), or without a packer
 //! thread, pages pack in place.
 //!
-//! As with a page list where a row retired from the screen is reset by
-//! whoever retires it so a scroll never clears one, the packer hands the
-//! packed lines' cell buffers back blank ([`Packed::poll`]): the screen's
-//! next rows scrolling in reuse them instead of allocating and filling.
+//! The packer hands the packed lines' cell buffers back ([`Packed::poll`])
+//! untouched: the screen blanks them as rows scroll in, instead of
+//! allocating. Blanking there rather than here keeps the buffers' cache
+//! lines with the thread that writes them next; cells are plain data and a
+//! blank is all zeros, so blanking is a memory fill.
 
 use std::cell::OnceCell;
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,12 +30,10 @@ use kanal::SendErrorTimeout;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::{Condvar, Mutex};
 
-use super::pack;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::cell::Color;
+use super::pack::{self, Codec, Corrupt, Writer};
 use crate::cell::{Cell, Line};
 
-/// The packer's answer: the packed bytes and the lines' cells, blank.
+/// The packer's answer: the packed bytes and the lines' cell buffers.
 type Done = (Box<[u8]>, Vec<Vec<Cell>>);
 
 /// Packer threads at most (half the cores, up to this many): one packs and
@@ -43,28 +43,54 @@ const PACKERS: usize = 3;
 
 /// Pages queued a packer thread at most; sealing one more waits.
 #[cfg(not(target_arch = "wasm32"))]
-const BACKLOG: usize = 2;
+const BACKLOG: usize = 4;
 
 /// A page's packed bytes, possibly still being packed.
 #[derive(Debug)]
 pub(super) struct Packed {
-	/// The bytes, once known.
+	/// The compressed bytes, once known.
 	bytes:   OnceCell<Box<[u8]>>,
+	/// How `bytes` are compressed.
+	codec:   Codec,
 	/// The packer thread's answer while `bytes` is unset.
 	pending: Option<Receiver<Done>>,
 }
 
 impl Packed {
-	/// Bytes packed already (a restored page).
-	pub(super) fn new(bytes: Box<[u8]>) -> Self {
-		Self { bytes: OnceCell::from(bytes), pending: None }
+	/// Bytes compressed with `codec` already (a restored page).
+	pub(super) fn new(bytes: Box<[u8]>, codec: Codec) -> Self {
+		Self { bytes: OnceCell::from(bytes), codec, pending: None }
 	}
 
 	/// `lines`, packed on the packer thread when there is one.
 	pub(super) fn lines(lines: Vec<Line>) -> Self {
 		match send(lines) {
-			Ok(answer) => Self { bytes: OnceCell::new(), pending: Some(answer) },
-			Err(lines) => Self::new(pack::pack_lines(&lines)),
+			Ok(answer) => Self { bytes: OnceCell::new(), codec: Codec::Lz4, pending: Some(answer) },
+			Err(lines) => {
+				let mut w = Writer::default();
+				pack::encode_lines(&mut w, &lines);
+				Self::new(Codec::Lz4.compress(&w.0), Codec::Lz4)
+			},
+		}
+	}
+
+	/// The packed lines, uncompressed (waiting for live work).
+	///
+	/// # Errors
+	/// When the bytes do not decompress (a corrupt snapshot page).
+	pub(super) fn raw(&self) -> Result<Vec<u8>, Corrupt> {
+		self.codec.decompress(self.bytes())
+	}
+
+	/// The page as snapshots store it: deflated (waiting for live work).
+	///
+	/// # Panics
+	/// If an unresolved worker disconnects, or a live page fails to
+	/// decompress (memory the packer wrote).
+	pub(super) fn deflated(&self) -> Box<[u8]> {
+		match self.codec {
+			Codec::Deflate => self.bytes().into(),
+			Codec::Lz4 => Codec::Deflate.compress(&self.raw().expect("live pages decompress")),
 		}
 	}
 
@@ -107,7 +133,7 @@ impl Packed {
 
 impl Clone for Packed {
 	fn clone(&self) -> Self {
-		Self::new(self.bytes().into())
+		Self::new(self.bytes().into(), self.codec)
 	}
 }
 
@@ -171,23 +197,18 @@ static PACKER: LazyLock<Option<Pool>> = LazyLock::new(|| {
 		thread::Builder::new()
 			.name(String::from("stencil-term packer"))
 			.spawn(move || {
+				// The packed bytes before compression, reused page to page.
+				let mut raw = Writer::default();
 				work(&queue, |job: Job| {
 					// Declared first so unwinding drops job-owned data before
 					// publishing completion too.
 					let completion = job.completion;
 					let lines = job.lines;
 					let answer = job.answer;
-					let bytes = pack::pack_lines(&lines);
-					// Each row's cells, emptied and refilled to their capacity.
-					let spares = lines
-						.into_iter()
-						.map(|line| {
-							let mut cells = line.cells;
-							cells.clear();
-							cells.resize(cells.capacity(), Cell::blank(Color::Default));
-							cells
-						})
-						.collect();
+					raw.0.clear();
+					pack::encode_lines(&mut raw, &lines);
+					let bytes = Codec::Lz4.compress(&raw.0);
+					let spares = lines.into_iter().map(|line| line.cells).collect();
 					// The page may be gone already; then nobody waits.
 					let _ = answer.send((bytes, spares));
 					drop(answer);
@@ -255,6 +276,7 @@ mod tests {
 	use std::time::Duration;
 
 	use super::*;
+	use crate::cell::Color;
 
 	#[test]
 	fn workers_take_jobs_while_another_job_is_running() {
@@ -291,21 +313,26 @@ mod tests {
 	#[test]
 	fn live_results_distinguish_pending_cached_and_disconnected() {
 		let (answer, receiver) = kanal::bounded(1);
-		let mut packed = Packed { bytes: OnceCell::new(), pending: Some(receiver) };
+		let mut packed =
+			Packed { bytes: OnceCell::new(), codec: Codec::Lz4, pending: Some(receiver) };
 		assert!(packed.poll().is_none());
 		let lines = vec![Line::blank(2, Color::Indexed(4))];
-		let bytes = pack::pack_lines(&lines);
+		let mut raw = Writer::default();
+		pack::encode_lines(&mut raw, &lines);
+		let bytes = Codec::Lz4.compress(&raw.0);
 		answer
 			.send((bytes.clone(), Vec::new()))
 			.expect("receiver alive");
 		drop(answer);
 		assert_eq!(packed.bytes(), &*bytes);
 		assert_eq!(packed.poll(), Some(Vec::new()));
-		assert_eq!(pack::unpack_lines(packed.bytes()).expect("valid"), lines);
+		assert_eq!(pack::decode_lines(&packed.raw().expect("valid")).expect("valid"), lines);
+		assert_eq!(pack::unpack_lines(&packed.deflated()).expect("valid"), lines);
 
 		for read_bytes in [true, false] {
 			let (answer, receiver) = kanal::bounded(1);
-			let mut packed = Packed { bytes: OnceCell::new(), pending: Some(receiver) };
+			let mut packed =
+				Packed { bytes: OnceCell::new(), codec: Codec::Lz4, pending: Some(receiver) };
 			drop(answer);
 			let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 				if read_bytes {

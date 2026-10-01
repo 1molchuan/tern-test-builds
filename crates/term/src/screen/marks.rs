@@ -12,7 +12,7 @@
 use regex::Regex;
 
 use super::Screen;
-use crate::cell::{Cell, Width};
+use crate::cell::{Cell, Line, Width};
 
 pub const MAX_MARK_GROUP: u8 = 3;
 
@@ -101,13 +101,13 @@ impl Screen {
 		};
 		self
 			.history
-			.for_each_mut(|line| mark_cells(&mut line.cells, &marker));
+			.for_each_mut(|line| mark_cells(line, &marker));
 		for line in &mut self.grid {
-			mark_cells(&mut line.cells, &marker);
+			mark_cells(line, &marker);
 		}
 		if let Some(main) = self.main_stash.as_mut() {
 			for line in main.iter_mut() {
-				mark_cells(&mut line.cells, &marker);
+				mark_cells(line, &marker);
 			}
 		}
 	}
@@ -133,7 +133,7 @@ impl Screen {
 			.filter(|_| !alt)
 			.chain(self.grid.iter())
 			.map(|line| {
-				let (text, _) = line_text(&line.cells);
+				let (text, _) = line_text(line);
 				marker
 					.patterns
 					.iter()
@@ -167,7 +167,7 @@ impl Screen {
 		let mut out = Vec::new();
 		for (i, line) in lines.enumerate() {
 			let row = i as i64 - history as i64;
-			let (text, columns) = line_text(&line.cells);
+			let (text, columns) = line_text(line);
 			for (_, regex) in &marker.patterns {
 				for found in regex.find_iter(&text) {
 					let mut cells = columns
@@ -195,8 +195,8 @@ impl Screen {
 				continue;
 			};
 			for (col, cell) in line.cells.iter().enumerate() {
-				if cell.mark != 0 {
-					out.push((row as u16, col as u16, cell.mark));
+				if cell.mark() != 0 {
+					out.push((row as u16, col as u16, cell.mark()));
 				}
 			}
 		}
@@ -207,14 +207,15 @@ impl Screen {
 /// Clears every cell's mark.
 fn clear_marks(cells: &mut [Cell]) {
 	for cell in cells {
-		cell.mark = 0;
+		cell.set_mark(0);
 	}
 }
 
 /// Marks the cells of one row that `marker` matches.
-fn mark_cells(cells: &mut [Cell], marker: &Marker) {
-	clear_marks(cells);
-	let (text, columns) = line_text(cells);
+fn mark_cells(line: &mut Line, marker: &Marker) {
+	clear_marks(&mut line.cells);
+	let (text, columns) = line_text(line);
+	let cells = &mut line.cells;
 	if text.is_empty() {
 		return;
 	}
@@ -227,8 +228,8 @@ fn mark_cells(cells: &mut [Cell], marker: &Marker) {
 				for at in col..(col + width).min(cells.len()) {
 					// The earlier alternative wins a cell, as kitty's single
 					// combined regular expression does.
-					if cells[at].mark == 0 {
-						cells[at].mark = *group;
+					if cells[at].mark() == 0 {
+						cells[at].set_mark(*group);
 					}
 				}
 			}
@@ -242,13 +243,14 @@ fn mark_cells(cells: &mut [Cell], marker: &Marker) {
 /// column of a wide character carries no character of its own, and the erased
 /// cells trailing the row's text are dropped, as kitty does when it hands a
 /// line to a marker.
-fn line_text(cells: &[Cell]) -> (String, Vec<(usize, usize, usize, usize)>) {
+fn line_text(line: &Line) -> (String, Vec<(usize, usize, usize, usize)>) {
+	let cells = &line.cells;
 	let mut text = String::new();
 	let mut columns = Vec::new();
 	let mut len = cells.len();
 	while len > 0 {
 		let cell = &cells[len - 1];
-		if cell.width == Width::Spacer || (cell.ch == '\0' && cell.extra.is_none()) {
+		if cell.width() == Width::Spacer || (cell.ch() == '\0' && !cell.has_extra()) {
 			len -= 1;
 			continue;
 		}
@@ -257,12 +259,12 @@ fn line_text(cells: &[Cell]) -> (String, Vec<(usize, usize, usize, usize)>) {
 	let mut col = 0;
 	while col < len {
 		let cell = &cells[col];
-		if cell.width == Width::Spacer {
+		if cell.width() == Width::Spacer {
 			// The second column of a wide character: no character of its own.
 			col += 1;
 			continue;
 		}
-		if let Some(block) = cell.multicell
+		if let Some(block) = cell.multicell()
 			&& !block.is_origin()
 		{
 			// The rest of an OSC 66 block holds no text of its own; the origin
@@ -270,21 +272,21 @@ fn line_text(cells: &[Cell]) -> (String, Vec<(usize, usize, usize, usize)>) {
 			col += 1;
 			continue;
 		}
-		let width = match cell.multicell {
+		let width = match cell.multicell() {
 			Some(block) => usize::from(block.cells_wide()),
 			None
-				if cell.width == Width::Wide
+				if cell.width() == Width::Wide
 					&& cells
 						.get(col + 1)
-						.is_some_and(|next| next.width == Width::Spacer) =>
+						.is_some_and(|next| next.width() == Width::Spacer) =>
 			{
 				2
 			},
 			None => 1,
 		};
 		let start = text.len();
-		text.push(if cell.ch == '\0' { ' ' } else { cell.ch });
-		if let Some(extra) = &cell.extra {
+		text.push(if cell.ch() == '\0' { ' ' } else { cell.ch() });
+		if let Some(extra) = line.extra(col) {
 			text.push_str(extra);
 		}
 		columns.push((start, text.len(), col, width));

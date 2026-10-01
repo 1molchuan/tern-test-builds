@@ -11,6 +11,15 @@ impl Handler for Screen {
 			self.lens_print(text);
 			return;
 		}
+		self.print_text(text.as_bytes());
+	}
+
+	fn print_ascii(&mut self, text: &[u8]) {
+		if self.lens.is_some() {
+			// Printable ASCII is UTF-8.
+			self.lens_print(&String::from_utf8_lossy(text));
+			return;
+		}
 		self.print_text(text);
 	}
 

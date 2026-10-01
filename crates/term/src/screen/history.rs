@@ -16,7 +16,7 @@ use super::{
 	Screen,
 	selection::{Point, Selection, SelectionMode},
 };
-use crate::cell::{Attrs, Color, Line, Pen, Prompt, Underline, Width};
+use crate::cell::{Attrs, Color, Line, Pen, Prompt, Style, Underline, Width};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CommandOutput {
@@ -157,12 +157,7 @@ impl Screen {
 	/// once packed, the packer hands it back as a blank row
 	/// (`screen/packer.rs`).
 	pub(super) fn push_history(&mut self, mut line: Line) {
-		let keep = line
-			.cells
-			.iter()
-			.rposition(|c| !c.is_default_blank() || c.width == Width::Spacer)
-			.map_or(0, |i| i + 1);
-		line.cells.truncate(keep);
+		line.truncate(line.content_len());
 		let anchor = line.surface;
 		self.bar_line_pushed(self.pushed, &line);
 		self.history.push_back(line);
@@ -318,18 +313,18 @@ impl Screen {
 		let cells = &line.cells;
 		let mut limit = cells.len();
 		while limit > 0 {
-			let cell = &cells[limit - 1];
-			if cell.width == Width::Spacer || (cell.ch == '\0' && cell.extra.is_none()) {
+			let cell = cells[limit - 1];
+			if cell.width() == Width::Spacer || (cell.ch() == '\0' && !cell.has_extra()) {
 				limit -= 1;
 			} else {
 				break;
 			}
 		}
-		let mut pen = Pen::default();
+		let mut style = Style::DEFAULT;
 		let mut link = 0;
-		for cell in &cells[..limit] {
-			if cell.link != link {
-				link = cell.link;
+		for (col, &cell) in cells[..limit].iter().enumerate() {
+			if cell.link() != link {
+				link = cell.link();
 				if link == 0 {
 					out.push_str("\x1b]8;;\x1b\\");
 				} else if let Some(url) = self.hyperlink(link) {
@@ -340,11 +335,11 @@ impl Screen {
 					out.push_str("\x1b\\");
 				}
 			}
-			if cell.pen != pen {
-				pen = cell.pen;
-				write_sgr(&pen, out);
+			if cell.style() != style {
+				style = cell.style();
+				write_sgr(&style.pen(), out);
 			}
-			cell.push_text(out);
+			line.push_text(col, out);
 		}
 		if link != 0 {
 			out.push_str("\x1b]8;;\x1b\\");
@@ -696,7 +691,7 @@ fn line_has_mark(line: &Line, group: u8) -> bool {
 	line
 		.cells
 		.iter()
-		.any(|cell| cell.mark != 0 && (group == 0 || cell.mark == group))
+		.any(|cell| cell.mark() != 0 && (group == 0 || cell.mark() == group))
 }
 
 /// The first byte of the pager history that starts a valid UTF-8 sequence: the

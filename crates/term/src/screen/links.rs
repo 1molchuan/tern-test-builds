@@ -231,7 +231,7 @@ impl Screen {
 			// them dangling, we clear them.
 			self.history.for_each_mut(|line| {
 				for cell in &mut line.cells {
-					cell.link = 0;
+					cell.set_link(0);
 				}
 			});
 		}
@@ -256,16 +256,16 @@ fn remap_line(
 	keys: &mut HashMap<Vec<u8>, u32>,
 ) {
 	for cell in &mut line.cells {
-		let old = cell.link;
+		let old = cell.link();
 		if old == 0 {
 			continue;
 		}
 		if let Some(&new) = map.get(&old) {
-			cell.link = new;
+			cell.set_link(new);
 			continue;
 		}
 		if entries.len() >= MAX_HYPERLINKS {
-			cell.link = 0;
+			cell.set_link(0);
 			map.insert(old, 0);
 			continue;
 		}
@@ -278,7 +278,7 @@ fn remap_line(
 		keys.insert(key.clone(), new);
 		entries.push(Entry { key, url });
 		map.insert(old, new);
-		cell.link = new;
+		cell.set_link(new);
 	}
 }
 
@@ -300,7 +300,7 @@ mod tests {
 		screen.grid[row]
 			.cells
 			.iter()
-			.map(|cell| cell.link)
+			.map(|cell| cell.link())
 			.collect()
 	}
 

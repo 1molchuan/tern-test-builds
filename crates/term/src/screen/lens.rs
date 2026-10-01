@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use super::{Screen, surface::Anchored};
 use crate::{
 	Config,
-	cell::{Line, Pen},
+	cell::{Line, Style},
 	lens::{Invocation, LENS_CAP, LENS_TICK, Lens, OutputLine},
 	parser::{Csi, Handler, Osc, Parser},
 	surface::{Buffer, Document, Surface, SurfaceId, SurfaceMode},
@@ -107,7 +107,7 @@ impl Capture {
 			.rposition(|row| {
 				row.cells
 					.iter()
-					.any(|c| !c.is_blank() && !c.ch.is_whitespace())
+					.any(|c| !c.is_blank() && !c.ch().is_whitespace())
 			})
 			.map_or(0, |row| row + 1);
 		for row in grid.range(..used) {
@@ -121,32 +121,31 @@ impl Capture {
 	/// Appends a scratch row to the line being joined, ending the line
 	/// unless the row wraps.
 	fn push_row(&mut self, row: &Line) {
-		let cells = if row.wrapped {
-			row.cells.as_slice()
+		let used = if row.wrapped {
+			row.cells.len()
 		} else {
-			let used = row
-				.cells
+			row.cells
 				.iter()
 				.rposition(|c| !c.is_blank())
-				.map_or(0, |i| i + 1);
-			&row.cells[..used]
+				.map_or(0, |i| i + 1)
 		};
 		let line = &mut self.line;
-		for cell in cells {
+		for (col, cell) in row.cells[..used].iter().enumerate() {
 			let start = line.text.len();
-			cell.push_text(&mut line.text);
+			row.push_text(col, &mut line.text);
 			let end = line.text.len();
 			if end == start {
 				continue;
 			}
-			if cell.pen != Pen::default() {
+			if cell.style() != Style::DEFAULT {
+				let cell_pen = cell.pen();
 				match line.styles.last_mut() {
-					Some((range, pen)) if range.end == start && *pen == cell.pen => range.end = end,
-					_ => line.styles.push((start..end, cell.pen)),
+					Some((range, pen)) if range.end == start && *pen == cell_pen => range.end = end,
+					_ => line.styles.push((start..end, cell_pen)),
 				}
 			}
-			if cell.link != 0
-				&& let Some(url) = self.scratch.hyperlink(cell.link)
+			if cell.link() != 0
+				&& let Some(url) = self.scratch.hyperlink(cell.link())
 			{
 				match line.links.last_mut() {
 					Some((range, href)) if range.end == start && href == url => range.end = end,
@@ -475,8 +474,9 @@ impl Screen {
 				(self.cursor.row, self.cursor.col, self.cursor.wrap_pending) = a.cursor;
 			},
 			_ => {
-				let prompt = self.grid[at].prompt;
-				self.grid[at] = Line { prompt, ..self.default_line() };
+				let mut line = self.default_line();
+				line.prompt = self.grid[at].prompt;
+				self.grid[at] = line;
 				self.cursor.row = at;
 				self.cursor.col = 0;
 				self.cursor.wrap_pending = false;

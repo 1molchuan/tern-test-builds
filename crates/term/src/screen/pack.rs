@@ -1,5 +1,5 @@
-//! A compact binary form of grid lines and pens, shared by the compressed
-//! scrollback pages ([`super::scrollback`]) and screen snapshots
+//! A compact binary form of grid lines and pens, shared by the scrollback's
+//! cold pages ([`super::scrollback`]) and screen snapshots
 //! ([`super::snapshot`]).
 //!
 //! A line is a flag byte (soft wrap, prompt mark, surface anchor, prompt
@@ -8,15 +8,22 @@
 //! pen, hyperlink and mark. A plain segment (narrow characters without
 //! combining marks or text sizing) stores its characters as one UTF-8
 //! string, so ordinary text costs about a byte a cell against a [`Cell`]'s
-//! few dozen in memory; other cells are stored one by one. Integers are
-//! LEB128 varints.
+//! 24 in memory; other cells are stored one by one. Integers are LEB128
+//! varints.
+//!
+//! Live scrollback pages compress these bytes with LZ4 (fast enough to keep
+//! up with the screen); snapshots store them deflated ([`Codec`]), the
+//! format they always had.
 
 use std::sync::Arc;
 
 use stencil_color::Rgb8;
 
 use crate::{
-	cell::{Attrs, Cell, Color, Line, Multicell, Pen, Prompt, Underline, Width},
+	cell::{
+		Attrs, Cell, Color, Line, Multicell, Pen, Prompt, Style, Underline, Width, ascii_segment,
+		push_utf8, segment_len, utf8_len,
+	},
 	prompt_bar::{PromptBar, RowBar},
 	surface::SurfaceId,
 };
@@ -114,7 +121,7 @@ impl Writer {
 	/// A pen.
 	pub(crate) fn pen(&mut self, pen: &Pen) {
 		self.u8(pen.attrs.bits());
-		self.u8(underline_code(pen.underline));
+		self.u8(pen.underline.code());
 		self.color(pen.fg);
 		self.color(pen.bg);
 		self.color(pen.underline_color);
@@ -146,67 +153,56 @@ impl Writer {
 			self.str(bar.bar.json());
 		}
 		self.size(line.cells.len());
-		let mut pen = Pen::default();
+		let mut style = Style::DEFAULT;
 		let mut rest = line.cells.as_slice();
-		let mut text = String::new();
-		while let Some(first) = rest.first() {
-			let plain = is_plain(first);
-			let len = rest
-				.iter()
-				.position(|c| {
-					c.pen != first.pen
-						|| c.link != first.link
-						|| c.mark != first.mark
-						|| is_plain(c) != plain
-				})
-				.unwrap_or(rest.len());
-			let (segment, tail) = rest.split_at(len);
+		while let Some(&first) = rest.first() {
+			let ascii = ascii_segment(rest);
+			let (segment, tail) = rest.split_at(ascii.unwrap_or_else(|| segment_len(rest)));
 			rest = tail;
+			let plain = first.is_plain();
 			let mut flags = if plain { SEG_PLAIN } else { 0 };
-			if first.pen != pen {
+			if first.style() != style {
 				flags |= SEG_PEN;
 			}
-			if first.link != 0 {
+			if first.link() != 0 {
 				flags |= SEG_LINK;
 			}
-			if first.mark != 0 {
+			if first.mark() != 0 {
 				flags |= SEG_MARK;
 			}
 			self.u8(flags);
-			if first.pen != pen {
-				pen = first.pen;
-				self.pen(&pen);
+			if first.style() != style {
+				style = first.style();
+				self.pen(&style.pen());
 			}
-			if first.link != 0 {
-				self.uint(u64::from(first.link));
+			if first.link() != 0 {
+				self.uint(u64::from(first.link()));
 			}
-			if first.mark != 0 {
-				self.u8(first.mark);
+			if first.mark() != 0 {
+				self.u8(first.mark());
 			}
 			self.size(segment.len());
 			if plain {
-				text.clear();
-				text.extend(segment.iter().map(|c| c.ch));
-				self.str(&text);
+				let len = if ascii.is_some() { segment.len() } else { utf8_len(segment) };
+				self.size(len);
+				push_utf8(segment, len, &mut self.0);
 				continue;
 			}
-			for cell in segment {
-				let width = match cell.width {
+			for &cell in segment {
+				let width = match cell.width() {
 					Width::Narrow => 0,
 					Width::Wide => 1,
 					Width::Spacer => 2,
 				};
-				self.u8(
-					width
-						| (u8::from(cell.extra.is_some()) << 2)
-						| (u8::from(cell.multicell.is_some()) << 3),
-				);
-				self.uint(u64::from(u32::from(cell.ch)));
-				if let Some(extra) = &cell.extra {
+				let extra = line.extra_of(cell);
+				let block = cell.multicell();
+				self.u8(width | (u8::from(extra.is_some()) << 2) | (u8::from(block.is_some()) << 3));
+				self.uint(u64::from(u32::from(cell.ch())));
+				if let Some(extra) = extra {
 					self.str(extra);
 				}
-				if let Some(multicell) = cell.multicell {
-					self.uint(u64::from(multicell.bits()));
+				if let Some(block) = block {
+					self.uint(u64::from(block.bits()));
 				}
 			}
 		}
@@ -310,7 +306,7 @@ impl<'a> Reader<'a> {
 	/// A pen.
 	pub(crate) fn pen(&mut self) -> Result<Pen, Corrupt> {
 		let attrs = Attrs::from_bits(self.u8()?);
-		let underline = underline_from(self.u8()?)?;
+		let underline = Underline::from_code(self.u8()?).ok_or(Corrupt)?;
 		Ok(Pen {
 			fg: self.color()?,
 			bg: self.color()?,
@@ -343,26 +339,30 @@ impl<'a> Reader<'a> {
 			})
 		};
 		let count = self.size()?;
-		let mut cells = Vec::with_capacity(count.min(self.buf.len()));
-		let mut pen = Pen::default();
-		while cells.len() < count {
+		let mut line = Line::from_cells(Vec::with_capacity(count.min(self.buf.len())));
+		let mut style = Style::DEFAULT;
+		while line.cells.len() < count {
 			let seg = self.u8()?;
 			if seg & SEG_PEN != 0 {
-				pen = self.pen()?;
+				style = Style::new(&self.pen()?);
 			}
 			let link = if seg & SEG_LINK != 0 { self.u32()? } else { 0 };
 			let mark = if seg & SEG_MARK != 0 { self.u8()? } else { 0 };
 			let len = self.size()?;
-			if len == 0 || cells.len() + len > count {
+			if len == 0 || line.cells.len() + len > count {
 				return Err(Corrupt);
 			}
-			let base =
-				Cell { ch: '\0', extra: None, pen, width: Width::Narrow, link, mark, multicell: None };
+			let mut base = Cell::text('\0', style, link);
+			base.set_mark(mark);
 			if seg & SEG_PLAIN != 0 {
 				let text = self.str()?;
-				let before = cells.len();
-				cells.extend(text.chars().map(|ch| Cell { ch, ..base.clone() }));
-				if cells.len() - before != len {
+				let before = line.cells.len();
+				line.cells.extend(text.chars().map(|ch| {
+					let mut cell = base;
+					cell.set_ch(ch);
+					cell
+				}));
+				if line.cells.len() - before != len {
 					return Err(Corrupt);
 				}
 				continue;
@@ -375,73 +375,81 @@ impl<'a> Reader<'a> {
 					2 => Width::Spacer,
 					_ => return Err(Corrupt),
 				};
-				let ch = char::from_u32(self.u32()?).ok_or(Corrupt)?;
-				let extra = if tag & 0b100 != 0 {
-					Some(Box::from(self.str()?))
-				} else {
-					None
-				};
-				let multicell = if tag & 0b1000 != 0 {
-					Multicell::from_bits(self.u32()?)
-				} else {
-					None
-				};
-				cells.push(Cell { ch, extra, width, multicell, ..base.clone() });
+				let mut cell = base;
+				cell.set_ch(char::from_u32(self.u32()?).ok_or(Corrupt)?);
+				cell.set_width(width);
+				let extra = if tag & 0b100 != 0 { Some(self.str()?) } else { None };
+				if tag & 0b1000 != 0 {
+					cell.set_multicell(Multicell::from_bits(self.u32()?));
+				}
+				line.cells.push(cell);
+				if extra.is_some() {
+					line.set_extra(line.cells.len() - 1, extra);
+				}
 			}
 		}
-		Ok(Line { cells, wrapped: flags & 1 != 0, prompt, surface, bar })
+		line.wrapped = flags & 1 != 0;
+		line.prompt = prompt;
+		line.surface = surface;
+		line.bar = bar;
+		Ok(line)
 	}
 }
 
-/// Whether a cell stores as plain text: narrow, no combining marks, no text
-/// sizing.
-fn is_plain(cell: &Cell) -> bool {
-	cell.width == Width::Narrow && cell.extra.is_none() && cell.multicell.is_none()
+/// How a page's packed lines are compressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Codec {
+	/// LZ4 block with the raw length in front: live scrollback pages.
+	Lz4,
+	/// zlib deflate: snapshots, and the pages restored from them.
+	Deflate,
 }
 
-/// The byte an underline style packs to.
-const fn underline_code(u: Underline) -> u8 {
-	match u {
-		Underline::None => 0,
-		Underline::Straight => 1,
-		Underline::Double => 2,
-		Underline::Curly => 3,
-		Underline::Dotted => 4,
-		Underline::Dashed => 5,
+impl Codec {
+	/// `raw` compressed.
+	pub(crate) fn compress(self, raw: &[u8]) -> Box<[u8]> {
+		match self {
+			Self::Lz4 => lz4_flex::compress_prepend_size(raw).into_boxed_slice(),
+			Self::Deflate => miniz_oxide::deflate::compress_to_vec(raw, 1).into_boxed_slice(),
+		}
+	}
+
+	/// The raw bytes [`Codec::compress`] compressed.
+	pub(crate) fn decompress(self, packed: &[u8]) -> Result<Vec<u8>, Corrupt> {
+		match self {
+			Self::Lz4 => lz4_flex::decompress_size_prepended(packed).map_err(|_| Corrupt),
+			Self::Deflate => miniz_oxide::inflate::decompress_to_vec(packed).map_err(|_| Corrupt),
+		}
 	}
 }
 
-/// The underline style [`underline_code`] packed.
-const fn underline_from(code: u8) -> Result<Underline, Corrupt> {
-	Ok(match code {
-		0 => Underline::None,
-		1 => Underline::Straight,
-		2 => Underline::Double,
-		3 => Underline::Curly,
-		4 => Underline::Dotted,
-		5 => Underline::Dashed,
-		_ => return Err(Corrupt),
-	})
-}
-
-/// Packs `lines` and deflates them (a scrollback page).
-pub(crate) fn pack_lines<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Box<[u8]> {
-	let mut w = Writer::default();
+/// Packs `lines` into `w` (raw, uncompressed).
+pub(crate) fn encode_lines<'a>(w: &mut Writer, lines: impl IntoIterator<Item = &'a Line>) {
 	for line in lines {
 		w.line(line);
 	}
-	miniz_oxide::deflate::compress_to_vec(&w.0, 1).into_boxed_slice()
 }
 
-/// The lines [`pack_lines`] packed.
-pub(crate) fn unpack_lines(packed: &[u8]) -> Result<Vec<Line>, Corrupt> {
-	let raw = miniz_oxide::inflate::decompress_to_vec(packed).map_err(|_| Corrupt)?;
-	let mut r = Reader::new(&raw);
+/// The lines [`encode_lines`] packed.
+pub(crate) fn decode_lines(raw: &[u8]) -> Result<Vec<Line>, Corrupt> {
+	let mut r = Reader::new(raw);
 	let mut lines = Vec::new();
 	while !r.done() {
 		lines.push(r.line()?);
 	}
 	Ok(lines)
+}
+
+/// Packs `lines` and deflates them (a snapshot page).
+pub(crate) fn pack_lines<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Box<[u8]> {
+	let mut w = Writer::default();
+	encode_lines(&mut w, lines);
+	Codec::Deflate.compress(&w.0)
+}
+
+/// The lines [`pack_lines`] packed.
+pub(crate) fn unpack_lines(packed: &[u8]) -> Result<Vec<Line>, Corrupt> {
+	decode_lines(&Codec::Deflate.decompress(packed)?)
 }
 
 #[cfg(test)]
@@ -460,7 +468,11 @@ mod tests {
 		s.feed(b"\x1b[44m\x1b[K\x1b[m");
 		let lines = s.grid.iter().cloned().collect::<Vec<Line>>();
 		let packed = pack_lines(&lines);
-		assert_eq!(unpack_lines(&packed), Ok(lines));
+		assert_eq!(unpack_lines(&packed), Ok(lines.clone()));
+		let mut w = Writer::default();
+		encode_lines(&mut w, &lines);
+		let live = Codec::Lz4.compress(&w.0);
+		assert_eq!(decode_lines(&Codec::Lz4.decompress(&live).expect("lz4")), Ok(lines));
 	}
 
 	#[test]

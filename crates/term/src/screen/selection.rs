@@ -87,7 +87,7 @@ impl Selection {
 pub(super) fn covers(span: (usize, usize), cells: &[Cell], col: usize) -> bool {
 	let inside = |col: usize| (span.0..=span.1).contains(&col);
 	inside(col)
-		|| match cells[col].width {
+		|| match cells[col].width() {
 			Width::Narrow => false,
 			Width::Wide => inside(col + 1),
 			Width::Spacer => col > 0 && inside(col - 1),
@@ -97,17 +97,17 @@ pub(super) fn covers(span: (usize, usize), cells: &[Cell], col: usize) -> bool {
 /// cell or a printed space. The second cell of a wide character holds the
 /// character's other column and so counts as text.
 fn cell_is_blank(cell: &Cell) -> bool {
-	cell.width != Width::Spacer && (cell.is_blank() || cell.ch == ' ')
+	cell.width() != Width::Spacer && (cell.is_blank() || cell.ch() == ' ')
 }
 
 /// Whether the cell's text is only whitespace, which trailing-whitespace
 /// blank cell and the four ASCII whitespace characters).
 const fn is_strippable(cell: &Cell) -> bool {
-	matches!(cell.ch, '\0' | ' ' | '\t' | '\n' | '\r')
+	matches!(cell.ch(), '\0' | ' ' | '\t' | '\n' | '\r')
 }
 
 fn line_is_empty(line: &crate::cell::Line) -> bool {
-	line.cells.iter().all(Cell::is_blank)
+	line.cells.iter().all(|cell| cell.is_blank())
 }
 
 /// cells after the last one with text are padding and never part of a
@@ -118,7 +118,7 @@ fn xlimit(line: &crate::cell::Line) -> usize {
 	let mut len = cells.len();
 	while len > 0 {
 		let cell = &cells[len - 1];
-		if cell.width == Width::Spacer || cell.ch != '\0' || cell.extra.is_some() {
+		if cell.width() == Width::Spacer || cell.ch() != '\0' || cell.has_extra() {
 			break;
 		}
 		len -= 1;
@@ -134,14 +134,14 @@ fn whole_characters(cells: &[Cell], from: usize, to: usize) -> (usize, usize) {
 	if from > 0
 		&& cells
 			.get(from)
-			.is_some_and(|cell| cell.width == Width::Spacer)
+			.is_some_and(|cell| cell.width() == Width::Spacer)
 	{
 		from -= 1;
 	}
-	if cells.get(to).is_some_and(|cell| cell.width == Width::Wide)
+	if cells.get(to).is_some_and(|cell| cell.width() == Width::Wide)
 		&& cells
 			.get(to + 1)
-			.is_some_and(|cell| cell.width == Width::Spacer)
+			.is_some_and(|cell| cell.width() == Width::Spacer)
 	{
 		to += 1;
 	}
@@ -325,8 +325,8 @@ impl Screen {
 				continue;
 			}
 			let mut text = String::new();
-			for cell in &line.cells[x_start..x_limit] {
-				cell.push_text(&mut text);
+			for col in x_start..x_limit {
+				line.push_text(col, &mut text);
 			}
 			if add_newline {
 				text.push('\n');
@@ -485,8 +485,8 @@ impl Screen {
 		let Some(cell) = Self::owner_cell(&line.cells, col) else {
 			return false;
 		};
-		let ch = cell.ch;
-		if cell.width == Width::Spacer || cell.is_blank() {
+		let ch = cell.ch();
+		if cell.width() == Width::Spacer || cell.is_blank() {
 			return false;
 		}
 		if ch.is_alphanumeric() || self.opt_word_char(ch, forward) {
@@ -511,7 +511,7 @@ impl Screen {
 	/// first cell when `col` is its second column.
 	fn owner_cell(cells: &[Cell], col: usize) -> Option<&Cell> {
 		let cell = cells.get(col)?;
-		if cell.width == Width::Spacer {
+		if cell.width() == Width::Spacer {
 			cells.get(col.checked_sub(1)?)
 		} else {
 			Some(cell)
@@ -520,7 +520,7 @@ impl Screen {
 
 	/// The character at `col`, or `'\0'` beyond the line's cells.
 	pub(super) fn cell_char(cells: &[Cell], col: usize) -> Option<char> {
-		cells.get(col).map(|cell| cell.ch)
+		cells.get(col).map(|cell| cell.ch())
 	}
 
 	/// The cell before `p` in reading order, crossing only wrapped breaks.
@@ -533,7 +533,7 @@ impl Screen {
 				.line_at_abs(p.line)?
 				.cells
 				.get(col)
-				.is_some_and(|c| c.width == Width::Spacer)
+				.is_some_and(|c| c.width() == Width::Spacer)
 				&& col > 0
 			{
 				col -= 1;
@@ -553,11 +553,11 @@ impl Screen {
 		let step = if line
 			.cells
 			.get(p.col)
-			.is_some_and(|c| c.width == Width::Wide)
+			.is_some_and(|c| c.width() == Width::Wide)
 			&& line
 				.cells
 				.get(p.col + 1)
-				.is_some_and(|c| c.width == Width::Spacer)
+				.is_some_and(|c| c.width() == Width::Spacer)
 		{
 			2
 		} else {

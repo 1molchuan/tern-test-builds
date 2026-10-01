@@ -46,7 +46,7 @@ struct Row<'a> {
 impl Row<'_> {
 	/// The character at `col`; an erased cell past the stored ones.
 	fn ch(&self, col: usize) -> char {
-		self.cells.get(col).map_or('\0', |cell| cell.ch)
+		self.cells.get(col).map_or('\0', |cell| cell.ch())
 	}
 
 	/// Whether `col` is the second column of a wide character.
@@ -54,7 +54,7 @@ impl Row<'_> {
 		self
 			.cells
 			.get(col)
-			.is_some_and(|cell| cell.width == Width::Spacer)
+			.is_some_and(|cell| cell.width() == Width::Spacer)
 	}
 
 	/// The column after the character at `col` (a wide character's second
@@ -63,7 +63,7 @@ impl Row<'_> {
 		if self
 			.cells
 			.get(col)
-			.is_some_and(|cell| cell.width == Width::Wide)
+			.is_some_and(|cell| cell.width() == Width::Wide)
 			&& self.is_spacer(col + 1)
 		{
 			col + 2
@@ -136,10 +136,10 @@ impl Screen {
 			return None;
 		}
 		let cells = &self.visible_line(y)?.cells;
-		if x > 0 && cells.get(x).is_some_and(|cell| cell.width == Width::Spacer) {
+		if x > 0 && cells.get(x).is_some_and(|cell| cell.width() == Width::Spacer) {
 			x -= 1;
 		}
-		let link = cells.get(x).map_or(0, |cell| cell.link);
+		let link = cells.get(x).map_or(0, |cell| cell.link());
 		if link != 0
 			&& let Some(url) = self.hyperlink(link)
 		{

@@ -56,11 +56,13 @@ const DEL: char = '\u{7f}';
 /// arrive in input order. Text runs do not span another method.
 pub(crate) trait Handler {
 	/// A run of printable text (no C0 controls, no DEL). Malformed UTF-8
-	/// becomes U+FFFD. One call per contiguous run, so a large `cat` produces
-	/// few calls; a run interrupted by an incomplete UTF-8 sequence at the end
-	/// of a chunk, or by the end of the chunk itself, continues in the next
-	/// call.
+	/// becomes U+FFFD. A large `cat` produces few calls; a run may be split
+	/// across calls (here and in [`Handler::print_ascii`]), at the end of a
+	/// chunk or wherever the parser finds it cheaper.
 	fn print(&mut self, text: &str);
+	/// A run of printable ASCII (0x20..=0x7e) borrowed straight from the input:
+	/// the common case of [`Handler::print`], without copying or decoding.
+	fn print_ascii(&mut self, text: &[u8]);
 	/// A C0 control byte (0x00..=0x1f except ESC; DEL 0x7f is ignored, never
 	/// passed). The handler decides which of them it acts on: the parser
 	/// applies no semantics of its own.
@@ -516,17 +518,33 @@ impl Parser {
 		while at < bytes.len() {
 			if !self.utf8.is_pending() {
 				// Printable ASCII is the bulk of terminal traffic; take it in
-				// one slice, which also means one `print` call per run.
+				// one slice. A run that is all the text there is goes out
+				// borrowed; one that runs into other characters joins them.
 				let start = at;
-				while at < bytes.len() && matches!(bytes[at], 0x20..=0x7e) {
-					at += 1;
-				}
+				at += printable_ascii_prefix(&bytes[at..]);
 				if at > start {
-					// ASCII by construction, so this never fails.
-					if let Ok(text) = std::str::from_utf8(&bytes[start..at]) {
-						self.print.push_str(text);
+					let run = &bytes[start..at];
+					if self.print.is_empty() && bytes.get(at).is_none_or(|&next| next < 0x80) {
+						handler.print_ascii(run);
+					} else {
+						self.print.extend(run.iter().map(|&byte| char::from(byte)));
 					}
 					continue;
+				}
+				// Other text up to the next control: its valid UTF-8 decodes
+				// exactly as byte by byte, so it is taken whole; the decoder
+				// below handles what is invalid or incomplete.
+				if bytes[at] >= 0x80 {
+					let text = &bytes[at..at + text_prefix(&bytes[at..])];
+					let valid = match std::str::from_utf8(text) {
+						Ok(valid) => valid,
+						Err(error) => std::str::from_utf8(&text[..error.valid_up_to()]).unwrap_or_default(),
+					};
+					if !valid.is_empty() {
+						self.print.push_str(valid);
+						at += valid.len();
+						continue;
+					}
 				}
 			}
 			let byte = bytes[at];
@@ -867,6 +885,55 @@ impl Parser {
 	}
 }
 
+/// How many of `bytes` lead with printable ASCII (0x20..=0x7e), eight at a
+/// time.
+pub(crate) fn printable_ascii_prefix(bytes: &[u8]) -> usize {
+	const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
+	const HIGH: u64 = u64::from_ne_bytes([0x80; 8]);
+	let mut chunks = bytes.chunks_exact(8);
+	let mut at = 0;
+	for chunk in &mut chunks {
+		let x = u64::from_le_bytes(chunk.try_into().unwrap_or_default());
+		// A byte below 0x20 borrows into its high bit; one at 0x7f or above
+		// has it set after adding one. The lowest flagged byte is exact.
+		let flagged = ((x.wrapping_sub(ONES * 0x20) & !x) | (x.wrapping_add(ONES) | x)) & HIGH;
+		if flagged != 0 {
+			return at + (flagged.trailing_zeros() / 8) as usize;
+		}
+		at += 8;
+	}
+	at + chunks
+		.remainder()
+		.iter()
+		.take_while(|&&byte| matches!(byte, 0x20..=0x7e))
+		.count()
+}
+
+/// How many of `bytes` come before the first C0 control or DEL, eight at a
+/// time.
+fn text_prefix(bytes: &[u8]) -> usize {
+	const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
+	const HIGH: u64 = u64::from_ne_bytes([0x80; 8]);
+	let mut chunks = bytes.chunks_exact(8);
+	let mut at = 0;
+	for chunk in &mut chunks {
+		let x = u64::from_le_bytes(chunk.try_into().unwrap_or_default());
+		// Bytes below 0x20, and DEL as the zero byte of `x ^ 0x7f…`.
+		let del = x ^ (ONES * 0x7f);
+		let flagged =
+			((x.wrapping_sub(ONES * 0x20) & !x) | (del.wrapping_sub(ONES) & !del)) & HIGH;
+		if flagged != 0 {
+			return at + (flagged.trailing_zeros() / 8) as usize;
+		}
+		at += 8;
+	}
+	at + chunks
+		.remainder()
+		.iter()
+		.take_while(|&&byte| byte >= 0x20 && byte != 0x7f)
+		.count()
+}
+
 /// Whether `byte` is a CSI final byte: 0x40..=0x7e except `[` `\` `]` `^` `_`,
 const fn is_csi_trailer(byte: u8) -> bool {
 	matches!(byte, 0x40..=0x5a | 0x60..=0x7e)
@@ -953,7 +1020,16 @@ mod tests {
 
 	impl Handler for Recorder {
 		fn print(&mut self, text: &str) {
-			self.events.push(Event::Print(text.to_owned()));
+			// Runs may be split anywhere: record them joined.
+			if let Some(Event::Print(run)) = self.events.last_mut() {
+				run.push_str(text);
+			} else {
+				self.events.push(Event::Print(text.to_owned()));
+			}
+		}
+
+		fn print_ascii(&mut self, text: &[u8]) {
+			self.print(&String::from_utf8_lossy(text));
 		}
 
 		fn execute(&mut self, byte: u8) {
@@ -1611,6 +1687,8 @@ mod tests {
 		}
 		impl Handler for ParamsProbe {
 			fn print(&mut self, _text: &str) {}
+
+			fn print_ascii(&mut self, _text: &[u8]) {}
 
 			fn execute(&mut self, _byte: u8) {}
 

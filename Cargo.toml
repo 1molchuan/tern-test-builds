@@ -108,6 +108,9 @@ jiff = { version = "0.2.37", features = ["js"] }
 js-sys = "0.3"
 # Kraken's terminal: POSIX shared memory for kitty graphics (`t=s`).
 libc = "0.2.189"
+# Kraken's terminal: scrollback pages compressed as fast as the screen fills
+# them (unsafe codecs; decoding stays bounds-checked).
+lz4_flex = { version = "0.11.6", default-features = false, features = ["std", "checked-decode"] }
 # stencil-textbuf: SIMD line-break counting and literal search over rope leaves
 # (already in the tree).
 memchr = "2.8.3"
@@ -206,7 +209,7 @@ unicode-linebreak = "0.1.5"
 # Unicode text: grapheme clusters, terminal cell widths, normalization and
 # general categories (`unicode-linebreak` stays for UAX #14, `encoding_rs`
 # for legacy encodings).
-xutf = "1.5.0"
+xutf = "1.6.0"
 # Tern: the theme omp's `config.yml` chooses (already in the tree through syntect).
 yaml-rust = "0.4.5"
 # Blocking HTTP/1.1 client: Reel's local AI endpoint, Kraken's AI provider and

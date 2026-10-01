@@ -249,8 +249,8 @@ mod tests {
 		let text: String = line
 			.cells
 			.iter()
-			.filter(|c| c.ch != '\0')
-			.map(|c| c.ch)
+			.filter(|c| c.ch() != '\0')
+			.map(|c| c.ch())
 			.collect();
 		text.trim_end().to_owned()
 	}

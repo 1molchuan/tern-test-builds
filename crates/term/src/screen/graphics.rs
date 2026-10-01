@@ -9,7 +9,7 @@ use web_time::Instant;
 
 use super::Screen;
 use crate::{
-	cell::Cell,
+	cell::Line,
 	graphics::{CellSize, Ctx, Graphics, ImageView, PlacementView, Scroll},
 };
 
@@ -178,32 +178,29 @@ impl Screen {
 		let cell = self.cell_px;
 		let offset = self.offset;
 		self.graphics_rows.resize(self.rows, false);
+		let empty = Line::default();
 		for visible in 0..self.rows {
 			let line_row = visible as i32 - offset as i32;
-			let cells: &[Cell] = if visible < offset {
+			let line: &Line = if visible < offset {
 				let index = (self.history.len() + visible).checked_sub(offset);
-				match index.and_then(|index| self.history.get(index)) {
-					Some(line) => &line.cells,
-					None => &[],
-				}
+				index
+					.and_then(|index| self.history.get(index))
+					.unwrap_or(&empty)
 			} else {
-				match self.grid.get(visible - offset) {
-					Some(line) => &line.cells,
-					None => &[],
-				}
+				self.grid.get(visible - offset).unwrap_or(&empty)
 			};
-			let has_marker = cells.iter().any(|cell| cell.ch == PLACEHOLDER_CHAR);
+			let has_marker = line.cells.iter().any(|cell| cell.ch() == PLACEHOLDER_CHAR);
 			if !has_marker && !self.graphics_rows[visible] {
 				continue;
 			}
 			let present = if self.main_stash.is_some() {
 				self
 					.graphics_alt
-					.update_row_placeholders(line_row, cells, cell)
+					.update_row_placeholders(line_row, line, cell)
 			} else {
 				self
 					.graphics_main
-					.update_row_placeholders(line_row, cells, cell)
+					.update_row_placeholders(line_row, line, cell)
 			};
 			self.graphics_rows[visible] = present;
 		}

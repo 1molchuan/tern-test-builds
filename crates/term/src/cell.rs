@@ -306,53 +306,279 @@ const fn nonzero(bits: u32) -> NonZeroU32 {
 	}
 }
 
-/// One grid cell.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Cell {
-	/// The character; `'\0'` for a cell nothing was printed into (erased or
-	/// never written), which reads as a space but, like kitty, is not text:
-	/// trailing blanks are trimmed on copy and reflow, printed spaces are
-	/// kept.
-	pub ch:        char,
-	/// Zero-width characters (combining marks, joiners) following `ch`.
-	pub extra:     Option<Box<str>>,
-	/// Colors and attributes.
-	pub pen:       Pen,
-	/// Wide-character role.
-	pub width:     Width,
-	/// OSC 8 hyperlink id (see `Screen::hyperlink`); 0 when none.
-	pub link:      u32,
-	/// `Screen::set_marker`. Not part of [`Self::is_blank`]: kitty masks the
-	/// mark bits out of its cell comparisons.
-	pub mark:      u8,
-	/// The OSC 66 block this cell belongs to (`None` for ordinary text).
-	pub multicell: Option<Multicell>,
+impl Underline {
+	/// The style's three-bit code (cells and snapshots).
+	pub(crate) const fn code(self) -> u8 {
+		match self {
+			Self::None => 0,
+			Self::Straight => 1,
+			Self::Double => 2,
+			Self::Curly => 3,
+			Self::Dotted => 4,
+			Self::Dashed => 5,
+		}
+	}
+
+	/// The style [`Underline::code`] gave; `None` for an unknown code.
+	pub(crate) const fn from_code(code: u8) -> Option<Self> {
+		Some(match code {
+			0 => Self::None,
+			1 => Self::Straight,
+			2 => Self::Double,
+			3 => Self::Curly,
+			4 => Self::Dotted,
+			5 => Self::Dashed,
+			_ => return None,
+		})
+	}
 }
 
-impl Default for Cell {
-	fn default() -> Self {
-		Self::blank(Color::Default)
+/// Color kind in bits 24–25 of a packed color word; the payload is the low
+/// 24 bits (palette index or `0xRRGGBB`).
+const COLOR_INDEXED: u32 = 1 << 24;
+/// See [`COLOR_INDEXED`].
+const COLOR_RGB: u32 = 2 << 24;
+/// The color part of a style word (kind and payload).
+const COLOR_MASK: u32 = (1 << 26) - 1;
+/// Where the spare top bits of a style word start.
+const SPARE_SHIFT: u32 = 26;
+
+/// `color` as a packed word: 0 for the default color.
+const fn color_bits(color: Color) -> u32 {
+	match color {
+		Color::Default => 0,
+		Color::Indexed(index) => COLOR_INDEXED | index as u32,
+		Color::Rgb(Rgb8([r, g, b])) => COLOR_RGB | (r as u32) << 16 | (g as u32) << 8 | b as u32,
+	}
+}
+
+/// The color [`color_bits`] packed (the spare bits are ignored).
+const fn color_from(bits: u32) -> Color {
+	match bits & COLOR_MASK & !0xff_ffff {
+		COLOR_INDEXED => Color::Indexed(bits as u8),
+		COLOR_RGB => Color::Rgb(Rgb8([(bits >> 16) as u8, (bits >> 8) as u8, bits as u8])),
+		_ => Color::Default,
+	}
+}
+
+/// A [`Pen`] packed into three words, the form cells carry: comparing two is
+/// comparing integers, and the default pen is all zeros.
+///
+/// Each word holds a color (`fg`, `bg`, underline color) in its low 26 bits;
+/// the attributes' low six flags live in the top bits of `fg`, the seventh
+/// and the underline style in the top bits of `bg`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct Style {
+	/// Foreground color and attribute flags 0–5.
+	fg: u32,
+	/// Background color, attribute flag 6 and the underline style.
+	bg: u32,
+	/// Underline color.
+	ul: u32,
+}
+
+impl Style {
+	/// The default pen.
+	pub(crate) const DEFAULT: Self = Self { fg: 0, bg: 0, ul: 0 };
+
+	/// `pen`, packed.
+	pub(crate) const fn new(pen: &Pen) -> Self {
+		let attrs = pen.attrs.bits() as u32;
+		Self {
+			fg: color_bits(pen.fg) | (attrs & 0x3f) << SPARE_SHIFT,
+			bg: color_bits(pen.bg)
+				| (attrs >> 6 & 1) << SPARE_SHIFT
+				| (pen.underline.code() as u32) << (SPARE_SHIFT + 1),
+			ul: color_bits(pen.underline_color),
+		}
+	}
+
+	/// The default pen with background `bg` (an erased cell's).
+	pub(crate) const fn with_bg(bg: Color) -> Self {
+		Self { fg: 0, bg: color_bits(bg), ul: 0 }
+	}
+
+	/// The pen this packs.
+	pub(crate) const fn pen(self) -> Pen {
+		let attrs = (self.fg >> SPARE_SHIFT) | (self.bg >> SPARE_SHIFT & 1) << 6;
+		Pen {
+			fg:              color_from(self.fg),
+			bg:              color_from(self.bg),
+			underline_color: color_from(self.ul),
+			attrs:           Attrs::from_bits(attrs as u8),
+			underline:       match Underline::from_code((self.bg >> (SPARE_SHIFT + 1) & 0b111) as u8) {
+				Some(underline) => underline,
+				None => Underline::None,
+			},
+		}
+	}
+}
+
+/// What part of a (possibly wide) character a cell holds, as cell bits.
+const WIDTH_SHIFT: u32 = 21;
+/// The mark group's bits.
+const MARK_SHIFT: u32 = 23;
+/// The character's bits.
+const CHAR_MASK: u32 = (1 << WIDTH_SHIFT) - 1;
+/// The width's bits.
+const WIDTH_MASK: u32 = 0b11 << WIDTH_SHIFT;
+/// The mark's bits.
+const MARK_MASK: u32 = 0b11 << MARK_SHIFT;
+
+/// One grid cell: 24 bytes of plain data, all zeros for a default blank, so
+/// rows are filled, cleared, compared and moved as memory.
+///
+/// The character, its width role and its mark group share one word; the pen
+/// is a packed [`Style`]. A grapheme cluster's continuation characters
+/// (combining marks, joiners, variation selectors) live in the owning
+/// [`Line`], which the cell indexes ([`Line::extra`]): the cell alone does
+/// not know them, so moving a cell to another row goes through
+/// [`Line::push_cell`] or [`Line::set_extra`].
+#[derive(Clone, Copy, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C, align(8))]
+pub struct Cell {
+	/// Character (21 bits), [`Width`] (2) and mark group (2). The character
+	/// is `'\0'` for a cell nothing was printed into (erased or never
+	/// written), which reads as a space but, like kitty, is not text: trailing
+	/// blanks are trimmed on copy and reflow, printed spaces are kept.
+	bits:  u32,
+	/// Colors and attributes.
+	style: Style,
+	/// OSC 8 hyperlink id (see `Screen::hyperlink`); 0 when none. The pool
+	/// holds at most `u16::MAX` links.
+	link:  u16,
+	/// 1-based index of the cluster's continuation text in the owning line's
+	/// extras; 0 when the cell holds a single character.
+	extra: u16,
+	/// The OSC 66 block this cell belongs to ([`Multicell`] bits; 0 for
+	/// ordinary text).
+	block: u32,
+}
+
+impl std::fmt::Debug for Cell {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Cell")
+			.field("ch", &self.ch())
+			.field("width", &self.width())
+			.field("pen", &self.pen())
+			.field("link", &self.link)
+			.field("mark", &self.mark())
+			.field("extra", &self.extra)
+			.field("multicell", &self.multicell())
+			.finish()
 	}
 }
 
 impl Cell {
+	/// The default blank: nothing printed, default colors.
+	pub(crate) const BLANK: Self = Self { bits: 0, style: Style::DEFAULT, link: 0, extra: 0, block: 0 };
+
 	/// An erased cell with background `bg` (xterm's background color erase).
-	pub const fn blank(bg: Color) -> Self {
-		Self {
-			ch:        '\0',
-			extra:     None,
-			pen:       Pen {
-				fg: Color::Default,
-				bg,
-				underline_color: Color::Default,
-				attrs: Attrs::EMPTY,
-				underline: Underline::None,
-			},
-			width:     Width::Narrow,
-			link:      0,
-			mark:      0,
-			multicell: None,
+	pub(crate) const fn blank(bg: Color) -> Self {
+		Self { style: Style::with_bg(bg), ..Self::BLANK }
+	}
+
+	/// An erased cell in `style`.
+	pub(crate) const fn erased(style: Style) -> Self {
+		Self { style, ..Self::BLANK }
+	}
+
+	/// A narrow cell holding `ch` in `style`, linking to `link`.
+	pub(crate) const fn text(ch: char, style: Style, link: u32) -> Self {
+		Self { bits: ch as u32, style, link: link as u16, extra: 0, block: 0 }
+	}
+
+	/// The character (`'\0'` when nothing was printed).
+	pub(crate) const fn ch(self) -> char {
+		match char::from_u32(self.bits & CHAR_MASK) {
+			Some(ch) => ch,
+			None => '\0',
 		}
+	}
+
+	/// Replaces the character, keeping the rest.
+	pub(crate) const fn set_ch(&mut self, ch: char) {
+		self.bits = (self.bits & !CHAR_MASK) | ch as u32;
+	}
+
+	/// The wide-character role.
+	pub(crate) const fn width(self) -> Width {
+		match (self.bits & WIDTH_MASK) >> WIDTH_SHIFT {
+			1 => Width::Wide,
+			2 => Width::Spacer,
+			_ => Width::Narrow,
+		}
+	}
+
+	/// Sets the wide-character role.
+	pub(crate) const fn set_width(&mut self, width: Width) {
+		let code = match width {
+			Width::Narrow => 0,
+			Width::Wide => 1,
+			Width::Spacer => 2,
+		};
+		self.bits = (self.bits & !WIDTH_MASK) | code << WIDTH_SHIFT;
+	}
+
+	/// `Screen::set_marker`. Not part of [`Self::is_blank`]: kitty masks the
+	/// mark bits out of its cell comparisons.
+	pub(crate) const fn mark(self) -> u8 {
+		((self.bits & MARK_MASK) >> MARK_SHIFT) as u8
+	}
+
+	/// Sets the mark group (0–3).
+	pub(crate) const fn set_mark(&mut self, mark: u8) {
+		self.bits = (self.bits & !MARK_MASK) | ((mark as u32 & 0b11) << MARK_SHIFT);
+	}
+
+	/// The packed pen.
+	pub(crate) const fn style(self) -> Style {
+		self.style
+	}
+
+	/// Colors and attributes.
+	pub(crate) const fn pen(self) -> Pen {
+		self.style.pen()
+	}
+
+	/// Sets the colors and attributes.
+	pub(crate) const fn set_pen(&mut self, pen: &Pen) {
+		self.style = Style::new(pen);
+	}
+
+	/// OSC 8 hyperlink id; 0 when none.
+	pub(crate) const fn link(self) -> u32 {
+		self.link as u32
+	}
+
+	/// Sets the hyperlink id (the pool keeps ids below `u16::MAX`).
+	pub(crate) const fn set_link(&mut self, link: u32) {
+		self.link = link as u16;
+	}
+
+	/// The OSC 66 block this cell belongs to.
+	pub(crate) const fn multicell(self) -> Option<Multicell> {
+		Multicell::from_bits(self.block)
+	}
+
+	/// Sets the OSC 66 block.
+	pub(crate) const fn set_multicell(&mut self, block: Option<Multicell>) {
+		self.block = match block {
+			Some(block) => block.bits(),
+			None => 0,
+		};
+	}
+
+	/// Whether the cell's cluster has continuation characters in its line.
+	pub(crate) const fn has_extra(self) -> bool {
+		self.extra != 0
+	}
+
+	/// Forgets the cluster's continuation characters (the line's copy is
+	/// reclaimed later).
+	pub(crate) const fn drop_extra(&mut self) {
+		self.extra = 0;
 	}
 
 	/// Whether nothing was printed into the cell (any background).
@@ -360,35 +586,146 @@ impl Cell {
 	/// The cells of an OSC 66 block are not blank even when they hold no
 	/// character: the block's text lives in its top-left cell and the rest
 	/// belong to it, so trimming them would destroy the block.
-	pub const fn is_blank(&self) -> bool {
-		self.ch == '\0' && self.multicell.is_none()
+	pub(crate) const fn is_blank(self) -> bool {
+		self.bits & CHAR_MASK == 0 && self.block == 0
 	}
 
-	/// Whether the cell is an untouched default blank.
-	pub fn is_default_blank(&self) -> bool {
-		self.ch == '\0'
-			&& self.extra.is_none()
-			&& self.pen == Pen::default()
+	/// Whether the cell is an untouched default blank (whatever its width
+	/// role and mark).
+	pub(crate) fn is_default_blank(self) -> bool {
+		self.bits & CHAR_MASK == 0
+			&& self.extra == 0
+			&& self.style == Style::DEFAULT
 			&& self.link == 0
-			&& self.multicell.is_none()
+			&& self.block == 0
 	}
 
-	/// Appends the cell's text to `out`: a space for a blank, the character
-	/// and its combining marks for text, and nothing for the second cell of a
-	/// wide character or for a cell of an OSC 66 block that is not its
-	/// top-left one (the block's text is emitted once, by its origin).
-	pub fn push_text(&self, out: &mut String) {
-		match self.multicell {
-			Some(multicell) if !multicell.is_origin() => return,
-			_ => {},
+	/// Whether the cell stores as plain text: narrow, a single character,
+	/// not part of a block.
+	pub(crate) const fn is_plain(self) -> bool {
+		self.bits & WIDTH_MASK == 0 && self.extra == 0 && self.block == 0
+	}
+
+	/// Clears the character and block membership, keeping the colors,
+	pub(crate) const fn clear_text(&mut self) {
+		self.clear_char();
+		self.block = 0;
+	}
+
+	/// Clears the character (and its continuation text and wide role),
+	/// keeping everything else, block membership included.
+	pub(crate) const fn clear_char(&mut self) {
+		self.bits &= MARK_MASK;
+		self.extra = 0;
+	}
+
+	/// Whether a character wider than one cell or an OSC 66 block owns the
+	/// cell, so writing a narrow character over it takes kitty's clearing
+	/// rules.
+	pub(crate) const fn is_occupied(self) -> bool {
+		self.bits & WIDTH_MASK != 0 || self.block != 0
+	}
+}
+
+/// Writes the printable ASCII `bytes` into `cells` as narrow characters in
+/// `style` linking to `link`, stopping before the first cell a wide character
+/// or block owns ([`Cell::is_occupied`]); returns how many were written. The
+/// printing fast path: one 24-byte store per character.
+pub(crate) fn fill_ascii(cells: &mut [Cell], bytes: &[u8], style: Style, link: u32) -> usize {
+	// The cells as three words each, so a cell is checked and written in
+	// registers: the character only changes the low byte of `bits`.
+	let words: &mut [[u64; 3]] = bytemuck::cast_slice_mut(cells);
+	let template: [u64; 3] = bytemuck::cast(Cell::text('\0', style, link));
+	let occupied: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK, block: u32::MAX, ..Cell::BLANK });
+	let byte_one: [u64; 3] = bytemuck::cast(Cell { bits: 1, ..Cell::BLANK });
+	for (written, (cell, &byte)) in words.iter_mut().zip(bytes).enumerate() {
+		if (cell[0] & occupied[0]) | (cell[2] & occupied[2]) != 0 {
+			return written;
 		}
-		if self.width == Width::Spacer {
-			return;
-		}
-		out.push(if self.ch == '\0' { ' ' } else { self.ch });
-		if let Some(extra) = &self.extra {
-			out.push_str(extra);
-		}
+		*cell = [template[0] | byte_one[0] * u64::from(byte), template[1], template[2]];
+	}
+	words.len().min(bytes.len())
+}
+
+/// Writes the printable ASCII `bytes` over the first `bytes.len()` of `cells`
+/// as narrow characters in `style` linking to `link`, whatever the cells
+/// held: the caller has applied kitty's clearing rules where they matter.
+/// Two 8-byte stores per character, no loads.
+pub(crate) fn overwrite_ascii(cells: &mut [Cell], bytes: &[u8], style: Style, link: u32) {
+	let words: &mut [[u64; 3]] = bytemuck::cast_slice_mut(&mut cells[..bytes.len()]);
+	let template: [u64; 3] = bytemuck::cast(Cell::text('\0', style, link));
+	let byte_one: [u64; 3] = bytemuck::cast(Cell { bits: 1, ..Cell::BLANK });
+	for (cell, &byte) in words.iter_mut().zip(bytes) {
+		*cell = [template[0] | byte_one[0] * u64::from(byte), template[1], template[2]];
+	}
+}
+
+/// How many of `cells` lead with the first one's pen, hyperlink, mark and
+/// plainness ([`Cell::is_plain`]): one segment of a packed line
+/// (`screen/pack.rs`). Compares whole words.
+pub(crate) fn segment_len(cells: &[Cell]) -> usize {
+	let words: &[[u64; 3]] = bytemuck::cast_slice(cells);
+	let Some(first) = words.first() else {
+		return 0;
+	};
+	// Everything but the character and its width; the link alone of the last
+	// word.
+	let shape: [u64; 3] = bytemuck::cast(Cell { bits: CHAR_MASK | WIDTH_MASK, ..Cell::BLANK });
+	let link: [u64; 3] = bytemuck::cast(Cell { link: u16::MAX, ..Cell::BLANK });
+	let complex: [u64; 3] =
+		bytemuck::cast(Cell { bits: WIDTH_MASK, extra: u16::MAX, block: u32::MAX, ..Cell::BLANK });
+	let plain = |w: &[u64; 3]| (w[0] & complex[0]) | (w[2] & complex[2]) == 0;
+	let key = |w: &[u64; 3]| (w[0] & !shape[0], w[1], w[2] & link[2], plain(w));
+	let first = key(first);
+	words
+		.iter()
+		.position(|w| key(w) != first)
+		.unwrap_or(words.len())
+}
+
+/// The leading segment of `cells` ([`segment_len`]) when it is plain
+/// ASCII (erased cells included), so its text is its cells' low bytes; `None`
+/// for any other segment. One comparison of three words per cell: a
+/// character outside ASCII, a wide role or a block fails the first-word or
+/// last-word match.
+pub(crate) fn ascii_segment(cells: &[Cell]) -> Option<usize> {
+	let words: &[[u64; 3]] = bytemuck::cast_slice(cells);
+	let first = words.first()?;
+	// The first word without the character's seven ASCII bits.
+	let low: [u64; 3] = bytemuck::cast(Cell { bits: 0x7f, ..Cell::BLANK });
+	let complex: [u64; 3] =
+		bytemuck::cast(Cell { bits: CHAR_MASK & !0x7f | WIDTH_MASK, extra: u16::MAX, block: u32::MAX, ..Cell::BLANK });
+	if (first[0] & complex[0]) | (first[2] & complex[2]) != 0 {
+		return None;
+	}
+	let key = first[0] & !low[0];
+	let run = words
+		.iter()
+		.position(|w| w[0] & !low[0] != key || w[1] != first[1] || w[2] != first[2])
+		.unwrap_or(words.len());
+	// The segment must end where the ASCII run does.
+	(run == words.len() || segment_len(&cells[run - 1..]) == 1).then_some(run)
+}
+
+/// The UTF-8 length of the characters of `cells`.
+pub(crate) fn utf8_len(cells: &[Cell]) -> usize {
+	let widest = cells.iter().fold(0, |widest, cell| widest | (cell.bits & CHAR_MASK));
+	if widest < 0x80 {
+		return cells.len();
+	}
+	cells.iter().map(|cell| cell.ch().len_utf8()).sum()
+}
+
+/// Appends the characters of `cells`, `len` bytes of UTF-8 ([`utf8_len`]), to
+/// `out` (ASCII byte by byte).
+pub(crate) fn push_utf8(cells: &[Cell], len: usize, out: &mut Vec<u8>) {
+	if len == cells.len() {
+		out.extend(cells.iter().map(|cell| cell.bits as u8));
+		return;
+	}
+	let mut buf = [0; 4];
+	for cell in cells {
+		out.extend_from_slice(cell.ch().encode_utf8(&mut buf).as_bytes());
 	}
 }
 
@@ -406,10 +743,14 @@ pub enum Prompt {
 }
 
 /// One grid row.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Line {
 	/// The row's cells (as many as the grid had columns when last touched).
 	pub cells:   Vec<Cell>,
+	/// Continuation text of the row's clusters, indexed by [`Cell`]s (1-based).
+	/// Overwritten cells leave their entry behind; [`Line::set_extra`]
+	/// compacts once those outnumber the row's cells.
+	extras:      Vec<Box<str>>,
 	/// Whether the text continues on the next row (autowrap, not a newline).
 	pub wrapped: bool,
 	/// Shell-integration mark.
@@ -423,15 +764,112 @@ pub struct Line {
 	pub bar:     Option<RowBar>,
 }
 
+impl PartialEq for Line {
+	/// Rows are equal when they read the same: extras compare by text, not
+	/// by where the row keeps them.
+	fn eq(&self, other: &Self) -> bool {
+		self.wrapped == other.wrapped
+			&& self.prompt == other.prompt
+			&& self.surface == other.surface
+			&& self.bar == other.bar
+			&& self.cells.len() == other.cells.len()
+			&& self
+				.cells
+				.iter()
+				.zip(&other.cells)
+				.all(|(a, b)| {
+					Cell { extra: 0, ..*a } == Cell { extra: 0, ..*b }
+						&& self.extra_of(*a) == other.extra_of(*b)
+				})
+	}
+}
+
+impl Eq for Line {}
+
 impl Line {
 	/// A blank row of `cols` cells with background `bg`.
-	pub fn blank(cols: usize, bg: Color) -> Self {
-		Self {
-			cells:   vec![Cell::blank(bg); cols],
-			wrapped: false,
-			prompt:  Prompt::None,
-			surface: None,
-			bar:     None,
+	pub(crate) fn blank(cols: usize, bg: Color) -> Self {
+		Self { cells: vec![Cell::blank(bg); cols], ..Self::default() }
+	}
+
+	/// A row of `cells` (holding no continuation text).
+	pub(crate) fn from_cells(cells: Vec<Cell>) -> Self {
+		Self { cells, ..Self::default() }
+	}
+
+	/// The continuation text of the cluster in cell `col`.
+	pub(crate) fn extra(&self, col: usize) -> Option<&str> {
+		self.extra_of(*self.cells.get(col)?)
+	}
+
+	/// The continuation text of `cell`, a cell of this row.
+	pub(crate) fn extra_of(&self, cell: Cell) -> Option<&str> {
+		let index = usize::from(cell.extra).checked_sub(1)?;
+		self.extras.get(index).map(|text| &**text)
+	}
+
+	/// Sets (or with `None` or an empty string, clears) the continuation text
+	/// of the cluster in cell `col`.
+	pub(crate) fn set_extra(&mut self, col: usize, text: Option<&str>) {
+		let Some(text) = text.filter(|text| !text.is_empty()) else {
+			self.cells[col].extra = 0;
+			return;
+		};
+		self.cells[col].extra = 0;
+		if self.extras.len() >= self.cells.len().max(8) || self.extras.len() >= usize::from(u16::MAX) {
+			self.compact_extras();
+		}
+		self.extras.push(text.into());
+		self.cells[col].extra = self.extras.len() as u16;
+	}
+
+	/// Drops the extras no cell refers to any more, renumbering the rest.
+	fn compact_extras(&mut self) {
+		let mut kept: Vec<Box<str>> = Vec::new();
+		let mut moved = vec![0u16; self.extras.len()];
+		for cell in &mut self.cells {
+			let Some(index) = usize::from(cell.extra).checked_sub(1) else {
+				continue;
+			};
+			let Some(text) = self.extras.get_mut(index) else {
+				cell.extra = 0;
+				continue;
+			};
+			if moved[index] == 0 {
+				kept.push(std::mem::take(text));
+				moved[index] = kept.len() as u16;
+			}
+			cell.extra = moved[index];
+		}
+		self.extras = kept;
+	}
+
+	/// Appends `cell` of `from`, taking its continuation text along.
+	pub(crate) fn push_cell(&mut self, cell: Cell, from: &Self) {
+		self.cells.push(Cell { extra: 0, ..cell });
+		if cell.extra != 0 {
+			let col = self.cells.len() - 1;
+			let extra = from.extra_of(cell).map(Box::<str>::from);
+			self.set_extra(col, extra.as_deref());
+		}
+	}
+
+	/// Appends cell `col`'s text to `out`: a space for a blank, the character
+	/// and its combining marks for text, and nothing for the second cell of a
+	/// wide character or for a cell of an OSC 66 block that is not its
+	/// top-left one (the block's text is emitted once, by its origin).
+	pub(crate) fn push_text(&self, col: usize, out: &mut String) {
+		let cell = self.cells[col];
+		if cell.block != 0 && !cell.multicell().is_some_and(Multicell::is_origin) {
+			return;
+		}
+		if cell.width() == Width::Spacer {
+			return;
+		}
+		let ch = cell.ch();
+		out.push(if ch == '\0' { ' ' } else { ch });
+		if let Some(extra) = self.extra_of(cell) {
+			out.push_str(extra);
 		}
 	}
 
@@ -439,28 +877,69 @@ impl Line {
 	/// in place, rewriting only the cells up to the last one that is not
 	/// blank already: a row scrolling off a screen with no scrollback.
 	pub(crate) fn reset(&mut self) {
-		let blank = Cell::blank(Color::Default);
 		let used = self
 			.cells
 			.iter()
-			.rposition(|cell| *cell != blank)
+			.rposition(|cell| *cell != Cell::BLANK)
 			.map_or(0, |i| i + 1);
-		self.cells[..used].fill(blank);
-		*self = Self { cells: std::mem::take(&mut self.cells), ..Self::default() };
+		self.cells[..used].fill(Cell::BLANK);
+		self.extras.clear();
+		self.wrapped = false;
+		self.prompt = Prompt::None;
+		self.surface = None;
+		self.bar = None;
+	}
+
+	/// The cells up to the last one that is not a default blank (whatever its
+	/// mark), a spacer counting as content: what the scrollback keeps of a
+	/// row, never half a wide character.
+	pub(crate) fn content_len(&self) -> usize {
+		let words: &[[u64; 3]] = bytemuck::cast_slice(&self.cells);
+		let mark: [u64; 3] = bytemuck::cast(Cell { bits: MARK_MASK, ..Cell::BLANK });
+		let ignored: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK | MARK_MASK, ..Cell::BLANK });
+		let spacer: [u64; 3] = bytemuck::cast(Cell { bits: 2 << WIDTH_SHIFT, ..Cell::BLANK });
+		let width: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK, ..Cell::BLANK });
+		let content = |w: &[u64; 3]| (w[0] & !ignored[0]) | w[1] | w[2] != 0 || w[0] & width[0] == spacer[0];
+		// Rows end in long runs of blanks: skip them four cells at a time,
+		// any set bit but a mark's sending the block to the exact test.
+		let mut end = words.len();
+		while end >= 4 {
+			let block = &words[end - 4..end];
+			let bits = block
+				.iter()
+				.fold(0, |bits, w| bits | (w[0] & !mark[0]) | w[1] | w[2]);
+			if bits != 0 {
+				break;
+			}
+			end -= 4;
+		}
+		words[..end]
+			.iter()
+			.rposition(content)
+			.map_or(0, |last| last + 1)
+	}
+
+	/// Truncates to `len` cells (dropping extras nothing refers to any more
+	/// when the row loses all of them).
+	pub(crate) fn truncate(&mut self, len: usize) {
+		self.cells.truncate(len);
+		if !self.extras.is_empty() && self.cells.iter().all(|cell| cell.extra == 0) {
+			self.extras.clear();
+		}
 	}
 
 	/// Pads or truncates to exactly `cols` cells, neither splitting a wide
 	/// character nor leaving a fragment of an OSC 66 block behind.
-	pub fn fit(&mut self, cols: usize) {
-		self.cells.resize(cols, Cell::default());
+	pub(crate) fn fit(&mut self, cols: usize) {
+		self.cells.resize(cols, Cell::BLANK);
 		if let Some(last) = self.cells.last_mut()
-			&& last.width == Width::Wide
+			&& last.width() == Width::Wide
 		{
-			*last = Cell::default();
+			*last = Cell::BLANK;
 		}
 		let mut col = 0;
 		while col < self.cells.len() {
-			let Some(multicell) = self.cells[col].multicell else {
+			let Some(multicell) = self.cells[col].multicell() else {
 				col += 1;
 				continue;
 			};
@@ -474,8 +953,8 @@ impl Line {
 			let end = start + usize::from(multicell.cells_wide());
 			if end > self.cells.len() {
 				for cell in &mut self.cells[start..] {
-					if cell.multicell.is_some() {
-						*cell = Cell::default();
+					if cell.block != 0 {
+						*cell = Cell::BLANK;
 					}
 				}
 			}
@@ -491,12 +970,82 @@ mod tests {
 	#[test]
 	fn fit_drops_a_split_wide_character() {
 		let mut line = Line::blank(3, Color::Default);
-		line.cells[1].ch = '中';
-		line.cells[1].width = Width::Wide;
-		line.cells[2].width = Width::Spacer;
+		line.cells[1].set_ch('中');
+		line.cells[1].set_width(Width::Wide);
+		line.cells[2].set_width(Width::Spacer);
 		line.fit(2);
 		assert_eq!(line.cells.len(), 2);
-		assert_eq!(line.cells[1], Cell::default());
+		assert_eq!(line.cells[1], Cell::BLANK);
+	}
+
+	#[test]
+	fn styles_round_trip_every_pen_field() {
+		let pens = [
+			Pen::default(),
+			Pen {
+				fg:              Color::Rgb(Rgb8([1, 2, 3])),
+				bg:              Color::Indexed(200),
+				underline_color: Color::Rgb(Rgb8([255, 254, 253])),
+				attrs:           Attrs::from_bits(0x7f),
+				underline:       Underline::Dashed,
+			},
+			Pen {
+				fg: Color::Indexed(0),
+				bg: Color::Rgb(Rgb8([0, 0, 0])),
+				underline_color: Color::Default,
+				attrs: Attrs::HIDDEN,
+				underline: Underline::Curly,
+			},
+		];
+		for pen in pens {
+			assert_eq!(Style::new(&pen).pen(), pen);
+		}
+		assert_eq!(Style::new(&Pen::default()), Style::DEFAULT);
+		// Distinct pens never pack alike.
+		assert_ne!(Style::new(&pens[1]), Style::new(&pens[2]));
+	}
+
+	#[test]
+	fn cell_fields_are_independent() {
+		let block = Multicell::new(2, 1, 0, 0, 0, 0, false);
+		let mut cell = Cell::text('\u{10ffff}', Style::with_bg(Color::Indexed(3)), 65_534);
+		cell.set_width(Width::Spacer);
+		cell.set_mark(3);
+		cell.set_multicell(block);
+		assert_eq!(cell.ch(), '\u{10ffff}');
+		assert_eq!(cell.width(), Width::Spacer);
+		assert_eq!(cell.mark(), 3);
+		assert_eq!(cell.link(), 65_534);
+		assert_eq!(cell.multicell(), block);
+		assert_eq!(cell.pen().bg, Color::Indexed(3));
+		cell.clear_text();
+		assert_eq!((cell.ch(), cell.width(), cell.mark(), cell.multicell()), ('\0', Width::Narrow, 3, None));
+		assert_eq!(std::mem::size_of::<Cell>(), 24);
+	}
+
+	#[test]
+	fn extras_follow_cells_and_compact() {
+		let mut line = Line::blank(4, Color::Default);
+		line.cells[0].set_ch('e');
+		line.set_extra(0, Some("\u{301}"));
+		// Overwriting a cell many times leaves no more garbage than the row
+		// has cells.
+		for _ in 0..100 {
+			line.set_extra(1, Some("\u{302}"));
+		}
+		assert!(line.extras.len() <= 8);
+		assert_eq!(line.extra(0), Some("\u{301}"));
+		assert_eq!(line.extra(1), Some("\u{302}"));
+		// A cell moved within its row keeps its text; one appended to another
+		// row takes it along.
+		line.cells[3] = line.cells[0];
+		assert_eq!(line.extra(3), Some("\u{301}"));
+		let mut other = Line::from_cells(vec![Cell::BLANK]);
+		other.push_cell(line.cells[3], &line);
+		let mut text = String::new();
+		other.push_text(1, &mut text);
+		assert_eq!(text, "e\u{301}");
+		assert_eq!(other.extra(0), None);
 	}
 
 	#[test]
@@ -533,35 +1082,32 @@ mod tests {
 		let block = Multicell::new(2, 1, 0, 0, 0, 0, true).expect("a block");
 		let mut line = Line::blank(4, Color::Default);
 		for (col, cell) in line.cells.iter_mut().enumerate().take(2) {
-			*cell = Cell {
-				width: Width::Narrow,
-				multicell: Some(block.offset(col as u8, 0)),
-				..Cell::default()
-			};
+			cell.set_multicell(Some(block.offset(col as u8, 0)));
 		}
-		line.cells[0].ch = 'X';
+		line.cells[0].set_ch('X');
 		let mut intact = line.clone();
 		intact.fit(4);
-		assert!(intact.cells[0].multicell.is_some());
-		assert_eq!(intact.cells[0].ch, 'X');
+		assert!(intact.cells[0].multicell().is_some());
+		assert_eq!(intact.cells[0].ch(), 'X');
 		line.fit(1);
 		assert_eq!(line.cells.len(), 1);
-		assert_eq!(line.cells[0], Cell::default());
+		assert_eq!(line.cells[0], Cell::BLANK);
 	}
 
 	#[test]
 	fn block_cells_are_not_blank_and_emit_their_text_once() {
 		let block = Multicell::new(2, 1, 0, 0, 0, 0, true).expect("a block");
-		let mut origin = Cell { multicell: Some(block), ..Cell::default() };
-		origin.ch = 'X';
-		origin.extra = Some("Y".into());
-		let second = Cell { multicell: Some(block.offset(1, 0)), ..Cell::default() };
-		assert!(!origin.is_blank());
-		assert!(!second.is_blank());
-		assert!(!second.is_default_blank());
+		let mut line = Line::blank(2, Color::Default);
+		line.cells[0].set_multicell(Some(block));
+		line.cells[0].set_ch('X');
+		line.set_extra(0, Some("Y"));
+		line.cells[1].set_multicell(Some(block.offset(1, 0)));
+		assert!(!line.cells[0].is_blank());
+		assert!(!line.cells[1].is_blank());
+		assert!(!line.cells[1].is_default_blank());
 		let mut out = String::new();
-		origin.push_text(&mut out);
-		second.push_text(&mut out);
+		line.push_text(0, &mut out);
+		line.push_text(1, &mut out);
 		assert_eq!(out, "XY");
 	}
 }

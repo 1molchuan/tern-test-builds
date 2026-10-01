@@ -305,7 +305,7 @@ impl Screen {
 				format!("1$r{shape} q")
 			},
 			b"m" => {
-				let sgr = pen_as_sgr(&self.cursor.pen);
+				let sgr = pen_as_sgr(&self.cursor.style.pen());
 				if sgr.is_empty() {
 					"1$rm".to_owned()
 				} else {

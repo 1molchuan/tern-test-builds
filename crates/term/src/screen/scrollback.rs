@@ -1,9 +1,9 @@
 //! The scrollback's storage: a hot tail of recent lines kept as they are and
-//! cold pages of older lines kept packed ([`super::pack`]) and deflated, on
+//! cold pages of older lines kept packed ([`super::pack`]) and compressed, on
 //! the packer thread ([`super::packer`]).
 //!
-//! A [`Line`] costs a few dozen bytes a cell in memory; a packed page of
-//! ordinary output costs well under one, so a long scrollback stays small.
+//! A [`Line`] costs 24 bytes a cell in memory; a packed page of ordinary
+//! output costs about one, so a long scrollback stays small.
 //! Reading a cold line (scrolling back, searching, selecting) unpacks its
 //! page once and keeps it unpacked until the next page is sealed; changing
 //! a cold line (marks, hyperlink renumbering) unpacks it for good until it
@@ -11,11 +11,18 @@
 //! lost its oldest ones to the scrollback limit (`skip`). A page also notes
 //! which of its lines anchor surfaces, so lines leave through
 //! [`Scrollback::drop_front`] without being unpacked.
+//!
+//! Sealing a page visits only the pages that need it: those unpacked since
+//! the last seal and those whose packing is still out, so the cost of a seal
+//! does not grow with the length of the scrollback.
 
-use std::{cell::OnceCell, collections::VecDeque};
+use std::{
+	cell::{OnceCell, RefCell},
+	collections::VecDeque,
+};
 
 use super::{
-	pack::{self, Corrupt, Reader, Writer},
+	pack::{self, Codec, Corrupt, Reader, Writer},
 	packer::Packed,
 };
 use crate::{
@@ -66,7 +73,7 @@ impl Page {
 			self
 				.packed
 				.as_ref()
-				.and_then(|p| pack::unpack_lines(p.bytes()).ok())
+				.and_then(|p| pack::decode_lines(&p.raw().ok()?).ok())
 				.filter(|lines| lines.len() == PAGE)
 				.unwrap_or_else(|| vec![Line::default(); PAGE])
 		})
@@ -79,19 +86,23 @@ impl Page {
 		self.lines.get_mut().expect("unpacked just now")
 	}
 
-	/// Packs changed lines and drops unpacked ones.
-	fn seal(&mut self) {
+	/// Packs changed lines and drops unpacked ones; true when the page went
+	/// back to the packers.
+	fn seal(&mut self) -> bool {
 		if let Some(lines) = self.lines.take()
 			&& self.packed.is_none()
 		{
 			*self = Self::new(lines);
+			return true;
 		}
+		false
 	}
 
-	/// The packed bytes, packing changed lines on the way.
+	/// The page as snapshots store it (deflated), packing changed lines on
+	/// the way.
 	fn packed(&self) -> Box<[u8]> {
 		match (&self.packed, self.lines.get()) {
-			(Some(packed), _) => packed.bytes().into(),
+			(Some(packed), _) => packed.deflated(),
 			(None, Some(lines)) => pack::pack_lines(lines),
 			(None, None) => pack::pack_lines(&[]),
 		}
@@ -106,31 +117,73 @@ fn anchors(lines: &[Line]) -> Box<[(u8, SurfaceId)]> {
 		.collect()
 }
 
+/// The page named `name` (see [`Scrollback::base`]), if still kept.
+fn page_mut(pages: &mut VecDeque<Page>, base: u64, name: u64) -> Option<&mut Page> {
+	pages.get_mut(usize::try_from(name.checked_sub(base)?).ok()?)
+}
+
 /// Scrollback lines, oldest first (see the module docs).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Scrollback {
 	/// Cold pages, oldest first.
-	pages:  VecDeque<Page>,
+	pages:   VecDeque<Page>,
 	/// Lines of the first page already dropped.
-	skip:   usize,
+	skip:    usize,
 	/// Recent lines, unpacked.
-	hot:    VecDeque<Line>,
+	hot:     VecDeque<Line>,
 	/// Blank cell buffers of packed lines, for rows scrolling in
 	/// ([`Scrollback::spare`]).
-	spares: Vec<Vec<Cell>>,
+	spares:  Vec<Vec<Cell>>,
+	/// The number of `pages[0]` counting every page ever dropped from the
+	/// front: pages are named by these numbers below, which stay valid as
+	/// the front moves. A name past the end (a page popped from the back) is
+	/// stale and skipped.
+	base:    u64,
+	/// Pages whose packer answer is not collected yet, oldest first.
+	pending: VecDeque<u64>,
+	/// Pages unpacked since the last seal.
+	open:    RefCell<Vec<u64>>,
 }
 
 impl Scrollback {
 	/// An empty scrollback.
 	pub(crate) const fn new() -> Self {
-		Self { pages: VecDeque::new(), skip: 0, hot: VecDeque::new(), spares: Vec::new() }
+		Self {
+			pages:   VecDeque::new(),
+			skip:    0,
+			hot:     VecDeque::new(),
+			spares:  Vec::new(),
+			base:    0,
+			pending: VecDeque::new(),
+			open:    RefCell::new(Vec::new()),
+		}
 	}
 
-	/// A blank row of `cols` default cells from a packed line's buffer, when
+	/// Page `page`'s lines, noting a page this unpacks.
+	fn read(&self, page: usize) -> &[Line] {
+		let p = &self.pages[page];
+		if p.lines.get().is_none() {
+			self.open.borrow_mut().push(self.base + page as u64);
+		}
+		p.lines()
+	}
+
+	/// Page `page`'s lines for changing, noting a page this unpacks.
+	fn write(&mut self, page: usize) -> &mut Vec<Line> {
+		let p = &mut self.pages[page];
+		if p.lines.get().is_none() {
+			self.open.get_mut().push(self.base + page as u64);
+		}
+		p.lines_mut()
+	}
+
+	/// A blank row of `cols` default cells in a packed line's buffer, when
 	/// the packer has returned one that wide.
 	pub(crate) fn spare(&mut self, cols: usize) -> Option<Vec<Cell>> {
-		while let Some(cells) = self.spares.pop() {
-			if cells.len() == cols {
+		while let Some(mut cells) = self.spares.pop() {
+			if cells.capacity() == cols {
+				cells.clear();
+				cells.resize(cols, Cell::BLANK);
 				return Some(cells);
 			}
 		}
@@ -152,7 +205,7 @@ impl Scrollback {
 		let cold = self.cold();
 		if index < cold {
 			let at = index + self.skip;
-			return self.pages.get(at / PAGE).map(|p| &p.lines()[at % PAGE]);
+			return Some(&self.read(at / PAGE)[at % PAGE]);
 		}
 		self.hot.get(index - cold)
 	}
@@ -163,10 +216,7 @@ impl Scrollback {
 		let cold = self.cold();
 		if index < cold {
 			let at = index + self.skip;
-			return self
-				.pages
-				.get_mut(at / PAGE)
-				.map(|p| &mut p.lines_mut()[at % PAGE]);
+			return Some(&mut self.write(at / PAGE)[at % PAGE]);
 		}
 		self.hot.get_mut(index - cold)
 	}
@@ -181,16 +231,28 @@ impl Scrollback {
 		self.hot.push_back(line);
 		if self.hot.len() >= HOT + PAGE {
 			let page: Vec<Line> = self.hot.drain(..PAGE).collect();
-			for p in &mut self.pages {
-				p.seal();
-				if let Some(packed) = &mut p.packed
-					&& let Some(spares) = packed.poll()
-				{
-					self.spares.extend(spares);
+			for name in self.open.get_mut().drain(..) {
+				let Some(p) = page_mut(&mut self.pages, self.base, name) else {
+					continue;
+				};
+				if p.seal() {
+					self.pending.push_back(name);
 				}
 			}
+			let (pages, spares) = (&mut self.pages, &mut self.spares);
+			self.pending.retain(|&name| {
+				let Some(packed) = page_mut(pages, self.base, name).and_then(|p| p.packed.as_mut()) else {
+					return false;
+				};
+				let Some(returned) = packed.poll() else {
+					return true;
+				};
+				spares.extend(returned);
+				false
+			});
 			// The pages in flight return a page's worth each: keep two.
 			self.spares.truncate(2 * PAGE);
+			self.pending.push_back(self.base + self.pages.len() as u64);
 			self.pages.push_back(Page::new(page));
 		}
 	}
@@ -200,7 +262,7 @@ impl Scrollback {
 		if self.pages.is_empty() {
 			return self.hot.pop_front();
 		}
-		let line = self.pages[0].lines()[self.skip].clone();
+		let line = self.read(0)[self.skip].clone();
 		self.advance_front();
 		Some(line)
 	}
@@ -210,6 +272,10 @@ impl Scrollback {
 	pub(crate) fn drop_front(&mut self) -> Option<SurfaceId> {
 		if self.pages.is_empty() {
 			return self.hot.pop_front()?.surface;
+		}
+		if self.pages[0].anchors.is_none() {
+			// The anchors of a restored page are only known unpacked.
+			self.read(0);
 		}
 		let anchor = self.pages[0].anchor(self.skip);
 		self.advance_front();
@@ -221,6 +287,7 @@ impl Scrollback {
 		self.skip += 1;
 		if self.skip == PAGE {
 			self.pages.pop_front();
+			self.base += 1;
 			self.skip = 0;
 		}
 	}
@@ -243,15 +310,21 @@ impl Scrollback {
 
 	/// Forgets every line.
 	pub(crate) fn clear(&mut self) {
+		self.base += self.pages.len() as u64;
 		self.pages.clear();
 		self.skip = 0;
 		self.hot.clear();
+		self.pending.clear();
+		self.open.get_mut().clear();
 	}
 
 	/// Takes every line out, oldest first.
 	pub(crate) fn take_all(&mut self) -> Vec<Line> {
 		let mut out = Vec::with_capacity(self.len());
 		let skip = std::mem::take(&mut self.skip);
+		self.base += self.pages.len() as u64;
+		self.pending.clear();
+		self.open.get_mut().clear();
 		for (i, mut page) in std::mem::take(&mut self.pages).into_iter().enumerate() {
 			let lines = std::mem::take(page.lines_mut());
 			out.extend(lines.into_iter().skip(if i == 0 { skip } else { 0 }));
@@ -273,9 +346,9 @@ impl Scrollback {
 	/// until they are sealed again.
 	pub(crate) fn for_each_mut(&mut self, mut f: impl FnMut(&mut Line)) {
 		let skip = self.skip;
-		for (i, page) in self.pages.iter_mut().enumerate() {
-			let from = if i == 0 { skip } else { 0 };
-			page.lines_mut()[from..].iter_mut().for_each(&mut f);
+		for page in 0..self.pages.len() {
+			let from = if page == 0 { skip } else { 0 };
+			self.write(page)[from..].iter_mut().for_each(&mut f);
 		}
 		self.hot.iter_mut().for_each(f);
 	}
@@ -302,7 +375,7 @@ impl Scrollback {
 		}
 		let mut pages = VecDeque::with_capacity(count.min(4096));
 		for _ in 0..count {
-			let packed = Some(Packed::new(Box::from(r.bytes()?)));
+			let packed = Some(Packed::new(Box::from(r.bytes()?), Codec::Deflate));
 			pages.push_back(Page { packed, lines: OnceCell::new(), anchors: None });
 		}
 		let hot_len = r.size()?;
@@ -330,15 +403,12 @@ impl Scrollback {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::cell::{Cell, Color};
+	use crate::cell::{Color, Pen};
 
 	/// A one-cell line reading `n`'s last digit.
 	fn line(n: usize) -> Line {
 		let mut l = Line::blank(1, Color::Default);
-		l.cells[0] = Cell {
-			ch: char::from(b'0' + u8::try_from(n % 10).unwrap_or(0)),
-			..Cell::blank(Color::Default)
-		};
+		l.cells[0].set_ch(char::from(b'0' + u8::try_from(n % 10).unwrap_or(0)));
 		l.wrapped = n.is_multiple_of(3);
 		l
 	}
@@ -360,8 +430,9 @@ mod tests {
 		}
 		// Reuse a removed tail page's number, modify a cold row, and cross
 		// two more seals before saving while packing may still be pending.
-		sb.get_mut(7).expect("cold row").cells[0].pen.bg = Color::Indexed(4);
-		model[7].cells[0].pen.bg = Color::Indexed(4);
+		let blue = Pen { bg: Color::Indexed(4), ..Pen::default() };
+		sb.get_mut(7).expect("cold row").cells[0].set_pen(&blue);
+		model[7].cells[0].set_pen(&blue);
 		for n in 0..(HOT + 2 * PAGE) {
 			sb.push_back(line(n));
 			model.push_back(line(n));
