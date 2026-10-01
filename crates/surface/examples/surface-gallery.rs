@@ -116,6 +116,7 @@ fn main() {
 				caption: "",
 				native_editing: true,
 				markdown_composer: false,
+				plain_links: false,
 			};
 			// Twice: the second pass fits what the first laid out.
 			view.sync(&mut app.ui, surface, &env);

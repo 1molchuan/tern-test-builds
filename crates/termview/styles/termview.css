@@ -23,6 +23,8 @@
 /* ---------- grid */
 .tv{position:relative;flex:1;min-height:0;min-width:0;overflow:hidden;cursor:text;user-select:none;color:var(--tv-fg);
   font-family:var(--tv-font);font-size:var(--tv-fs,12px);line-height:var(--tv-lh,17px)}
+/* the pointer on a URL a click opens (termview `url_hover`) */
+.tv.url{cursor:pointer}
 /* --tv-aside: the pane's right edge reserved for a sheet in the layer (Grid::set_aside) */
 .tv-grid{position:absolute;left:var(--tv-px);top:var(--tv-py);right:var(--tv-aside,0px);bottom:0}
 .tv-rows{position:absolute;inset:0}

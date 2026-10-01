@@ -103,7 +103,7 @@ use stencil_ui::{HasUi, NodeId, Ui};
 
 use crate::{
 	session::{Polled, Session},
-	settings::{Layout, ThemePref},
+	settings::{Layout, LinkClick, LinkTarget, ThemePref},
 };
 
 /// The app's stylesheets in cascade order, loaded after every kit rule.
@@ -575,10 +575,11 @@ impl TermHost for Tern {
 
 	/// A `file://` link opens the file in a file block (⌥: beside, else the
 	/// default place; a host that is not this machine resolves to the pane's
-	/// host), a folder on this machine in the Files pane. Anything else goes
-	/// through the window's system integration (a failure becomes a toast);
-	/// ⌥⌘-click opens it in a browser block beside pane `id`. Surface links
-	/// (`surface::Ask::Open`) open here too.
+	/// host), a folder on this machine in the Files pane. A web link opens
+	/// where [`crate::settings::Settings::link_target`] says (⌥: the other
+	/// place), anything else through the window's system integration (a
+	/// failure becomes a toast). Surface links (`surface::Ask::Open`) open
+	/// here too.
 	fn open_url(&mut self, id: u64, url: &str, mods: stencil_ui::Modifiers) {
 		if let Some((path, line, col)) = file::file_url(url) {
 			let host = crate::session::hosts::host_of(id);
@@ -596,12 +597,17 @@ impl TermHost for Tern {
 			file::open(self, file::Open { file: file::FileRef { host, path }, line, col, how });
 			return;
 		}
-		if mods.alt {
+		let in_tern = self.session.settings.link_target == LinkTarget::Tern;
+		if browser::is_web(url) && in_tern != mods.alt {
 			self.session.focus(id);
 			browser::open(self, url);
 		} else {
 			self.system.open_url(url);
 		}
+	}
+
+	fn plain_links(&self) -> bool {
+		self.session.settings.link_click == LinkClick::Click
 	}
 
 	fn grid_pressed(&mut self, id: u64) {

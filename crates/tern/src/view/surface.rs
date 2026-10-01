@@ -127,6 +127,8 @@ pub struct Cx {
 	pub aside:             f32,
 	/// Program composers keep a native selection ([`super::composer`]).
 	pub native_editing:    bool,
+	/// A plain click opens links ([`crate::settings::LinkClick::Click`]).
+	pub plain_links:       bool,
 }
 
 impl Cx {
@@ -147,6 +149,7 @@ impl Cx {
 			visible,
 			aside: f32::from(app.session.settings.prefs_width),
 			native_editing: app.session.settings.native_editing,
+			plain_links: app.session.settings.link_click == crate::settings::LinkClick::Click,
 		}
 	}
 }
@@ -294,6 +297,7 @@ impl Views {
 				caption: pane.caption,
 				native_editing: cx.native_editing,
 				markdown_composer: cx.markdown_composer,
+				plain_links: cx.plain_links,
 			};
 			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 				continue;

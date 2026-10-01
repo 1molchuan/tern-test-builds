@@ -8,12 +8,12 @@ use stencil_ui::{NodeId, ui};
 use super::Tern;
 use crate::{
 	profile,
-	settings::{self, AutoSave, BlockKind, DEFAULT_AGENT, Msaa, TabDir},
+	settings::{self, AutoSave, BlockKind, DEFAULT_AGENT, LinkClick, LinkTarget, Msaa, TabDir},
 	view::commands::Command,
 };
 
 /// General: the shell, the agent command, new tabs and splits, selection,
-/// the Files pane, saving and (desktop) updates.
+/// links, the Files pane, saving and (desktop) updates.
 pub fn general(app: &mut Tern) {
 	let sec = section(app, "Shell");
 	text(
@@ -63,6 +63,27 @@ pub fn general(app: &mut Tern) {
 		"Finishing a selection puts it on the clipboard.",
 		|s| s.copy_on_select,
 		|s, v| s.copy_on_select = v,
+	);
+
+	let sec = section(app, "Links");
+	segmented(
+		app,
+		sec,
+		"Open links with",
+		"Links in terminal output and program views. ⌘-click always opens one; with Click, a drag \
+		 still selects and programs that use the mouse, such as vim and tmux, keep plain clicks.",
+		&[(LinkClick::Click, "Click"), (LinkClick::Command, "⌘-click")],
+		|s| s.link_click,
+		|s, v| s.link_click = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Open web links in",
+		"⌥ with the click opens the other one. File links always open in Tern.",
+		&[(LinkTarget::Tern, "Tern"), (LinkTarget::Browser, "Default browser")],
+		|s| s.link_target,
+		|s, v| s.link_target = v,
 	);
 
 	let sec = section(app, "Files");

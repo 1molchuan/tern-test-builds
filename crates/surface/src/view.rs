@@ -142,6 +142,10 @@ pub struct Env<'a> {
 	/// syntax hidden until the caret reaches it, [`crate::kinds::editor`]);
 	/// off, the text as typed.
 	pub markdown_composer: bool,
+	/// Tern's "Open links with" setting: a plain click on a link (a
+	/// markdown `a[href]`, an `href` span) opens it ([`State::link_click`]);
+	/// off, only ⌘-click.
+	pub plain_links:       bool,
 }
 
 impl Env<'_> {
@@ -455,6 +459,8 @@ pub struct State {
 	pub focus:         Option<String>,
 	/// [`Env::native_editing`] at the last sync.
 	pub native_edit:   bool,
+	/// [`Env::plain_links`] at the last sync.
+	plain_links:       bool,
 	/// Node shown as the find hit.
 	hit:               Option<String>,
 	/// Font and cell (1/100 px) the DOM was drawn with.
@@ -746,6 +752,7 @@ impl View {
 			pin: None,
 			focus: None,
 			native_edit: false,
+			plain_links: false,
 			hit: None,
 			look: (0, 0, 0),
 			palette: None,
@@ -760,9 +767,12 @@ impl View {
 		}));
 		for el in [main, dock, layer] {
 			let rc = Rc::clone(&st);
-			// ⌘-click on an `href` span opens it (§7).
+			// A click on a link opens it (§7; [`State::link_click`]).
 			ui.on(el, EventKind::Click, move |app: &mut A, ev| {
-				if let (Some(target), Ok(mut st)) = (link_click(app.ui(), ev), rc.try_borrow_mut()) {
+				let Ok(mut st) = rc.try_borrow_mut() else {
+					return;
+				};
+				if let Some(target) = st.link_click(app.ui(), ev) {
 					st.out.push(Output::Open { target, mods: ev.mods });
 					ev.stop();
 				}
@@ -779,6 +789,7 @@ impl View {
 		let st = &mut *guard;
 		let mut changed = std::mem::take(&mut st.dirty);
 		st.native_edit = env.native_editing;
+		st.plain_links = env.plain_links;
 		if st.sf != surface.id() {
 			surface.id().clone_into(&mut st.sf);
 			// The `o` role names the page (`omp.rewind`): sheets style a
@@ -1994,7 +2005,7 @@ fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let Some(act) = st.actions.get(&click_id).and_then(|a| a.click.clone()) else {
 			return;
 		};
-		if link_click(ui, ev).is_some() {
+		if st.link_click(ui, ev).is_some() {
 			return;
 		}
 		ev.stop();
@@ -2043,15 +2054,35 @@ pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &st
 	st.dirty = true;
 }
 
-/// The link a ⌘-click opens ([`stencil_termview::link_at`]).
-///
-/// `None` for other clicks. The regions open it, so handlers inside (click
-/// actions, list items) leave such clicks alone.
-pub fn link_click<A: 'static>(ui: &Ui<A>, ev: &Event) -> Option<String> {
-	if !ev.mods.meta {
-		return None;
+impl State {
+	/// The link click `ev` opens; `None` for other clicks. The regions open
+	/// it, so handlers inside (click actions, list items) leave such clicks
+	/// alone.
+	///
+	/// ⌘-click opens any link ([`stencil_termview::link_at`]: a node's
+	/// `href` included). Under [`Env::plain_links`] a plain click opens an
+	/// inline one (a markdown `a[href]`, an `href` span) unless ⇧ is held or
+	/// the click ended a text selection; a node's `href` (a tool card's)
+	/// keeps to ⌘, since a plain click there folds or runs its action.
+	pub fn link_click<A: 'static>(&self, ui: &Ui<A>, ev: &Event) -> Option<String> {
+		if ev.mods.meta {
+			return stencil_termview::link_at(ui, ev.target);
+		}
+		if !self.plain_links
+			|| ev.mods.shift
+			|| !stencil_ui::input::selection_text(ui).is_empty()
+		{
+			return None;
+		}
+		let inline = ui.closest(ev.target, "a[href],.sf-link")?;
+		stencil_termview::link_at(ui, inline)
 	}
-	stencil_termview::link_at(ui, ev.target)
+
+	/// Whether a click with `mods` opens a link where one is (a mini
+	/// terminal's URLs): ⌘, or no ⇧ under [`Env::plain_links`].
+	pub const fn link_mods(&self, mods: Modifiers) -> bool {
+		mods.meta || (self.plain_links && !mods.shift)
+	}
 }
 
 /// A menu label for action id `act` (`open-file` → `Open file`).

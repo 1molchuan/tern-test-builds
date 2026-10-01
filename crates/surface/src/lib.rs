@@ -17,7 +17,8 @@
 //! let env = Env { surfaces: screen.surfaces(), dark, reduce_motion, program_colors: false,
 //!     font: 13.0, cell: (7.8, 17.0), now: ui.now, viewport: Some((top, bottom)), visible: true,
 //!     sized_headings: false, split_diffs: false, fold_work: false, chat: Chat::Reader,
-//!     focused: true, caption: "", native_editing: true, markdown_composer: false };
+//!     focused: true, caption: "", native_editing: true, markdown_composer: false,
+//!     plain_links: false };
 //! if view.sync(ui, surface, &env) {
 //!     let height = view.height(ui); // re-measure the block
 //! }

@@ -7,7 +7,7 @@ use stencil_termview::{GridMenu, TermHost};
 use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
 use super::{Tern, browser, commands::Command, file, tabbar};
-use crate::session::TabColor;
+use crate::{session::TabColor, settings::LinkTarget};
 
 /// Gap between a popover and the viewport edge (px).
 const EDGE: f32 = 8.0;
@@ -116,7 +116,10 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	}
 	let multi = app.session.tab().is_some_and(|t| t.root.leaves().len() > 1);
 	let zoomed = app.session.tab().is_some_and(|t| t.zoomed);
-	let mut items = link.map(|url| link_items(id, url)).unwrap_or_default();
+	let target = app.session.settings.link_target;
+	let mut items = link
+		.map(|url| link_items(id, url, target))
+		.unwrap_or_default();
 	if selected {
 		items.push(item(Command::Copy));
 	}
@@ -150,10 +153,11 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 }
 
 /// The pane menu's items for `url`, the link under the press in pane `id`,
-/// then a separator: a web link opens in the default browser or a Tern
-/// browser block, a `file://` link in a file block (as ⌘-click does),
-/// anything else in its default app; the link (a file's path) copies.
-fn link_items(id: u64, url: String) -> Vec<MenuItem<Tern>> {
+/// then a separator: a web link opens in a Tern browser block or the
+/// default browser (`target` first), a `file://` link in a file block (as
+/// a click does), anything else in its default app; the link (a file's
+/// path) copies.
+fn link_items(id: u64, url: String, target: LinkTarget) -> Vec<MenuItem<Tern>> {
 	let mut items = Vec::new();
 	let copy = if let Some((path, ..)) = file::file_url(&url) {
 		items.push(
@@ -162,27 +166,27 @@ fn link_items(id: u64, url: String) -> Vec<MenuItem<Tern>> {
 				.on_click(move |app: &mut Tern| app.open_url(id, &url, Modifiers::default())),
 		);
 		copy_item("Copy path", path.display().to_string())
+	} else if browser::is_web(&url) {
+		let open = url.clone();
+		let outside = MenuItem::new("Open link in browser")
+			.lead(Icon::Open)
+			.on_click(move |app: &mut Tern| app.system.open_url(open.clone()));
+		let open = url.clone();
+		let inside = MenuItem::new("Open link in Tern")
+			.lead(Icon::Globe)
+			.on_click(move |app: &mut Tern| browser::open(app, &open));
+		match target {
+			LinkTarget::Tern => items.extend([inside, outside]),
+			LinkTarget::Browser => items.extend([outside, inside]),
+		}
+		copy_item("Copy link", url)
 	} else {
-		let web = url.starts_with("https://") || url.starts_with("http://");
-		let outside = if web {
-			"Open link in browser"
-		} else {
-			"Open link"
-		};
 		let open = url.clone();
 		items.push(
-			MenuItem::new(outside)
+			MenuItem::new("Open link")
 				.lead(Icon::Open)
 				.on_click(move |app: &mut Tern| app.system.open_url(open.clone())),
 		);
-		if web {
-			let open = url.clone();
-			items.push(
-				MenuItem::new("Open link in Tern")
-					.lead(Icon::Globe)
-					.on_click(move |app: &mut Tern| browser::open(app, &open)),
-			);
-		}
 		copy_item("Copy link", url)
 	};
 	items.push(copy);

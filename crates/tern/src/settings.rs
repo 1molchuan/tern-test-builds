@@ -564,6 +564,30 @@ pub enum TabDir {
 	Home,
 }
 
+/// Which click opens a link (a URL in terminal output, a link on a program
+/// surface). ⌘-click always does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkClick {
+	/// A click on its own: a drag still selects, ⇧-click extends a
+	/// selection, and programs tracking the mouse (vim, tmux) keep plain
+	/// clicks.
+	#[default]
+	Click,
+	/// ⌘-click only (Ctrl-click on PCs).
+	Command,
+}
+
+/// Where a web link opens; ⌥ with the click opens it in the other.
+/// `file://` links always open in Tern (a file block, ⌥: beside).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkTarget {
+	/// A browser block beside the pane.
+	#[default]
+	Tern,
+	/// The default browser.
+	Browser,
+}
+
 /// What a block runs: the login shell, or [`Settings::agent_command`]
 /// through it. [`Settings::new_blocks`] picks the kind new tabs and splits
 /// open; New shell block and New agent block always open their own.
@@ -608,6 +632,10 @@ pub struct Settings {
 	pub theme_light:       Option<String>,
 	/// Finishing a selection copies it.
 	pub copy_on_select:    bool,
+	/// Which click opens a link.
+	pub link_click:        LinkClick,
+	/// Where web links open.
+	pub link_target:       LinkTarget,
 	/// When low-contrast text colours are corrected.
 	pub contrast:          Contrast,
 	/// Window chrome.
@@ -855,6 +883,8 @@ impl Default for Settings {
 			theme_dark:        None,
 			theme_light:       None,
 			copy_on_select:    false,
+			link_click:        LinkClick::default(),
+			link_target:       LinkTarget::default(),
 			contrast:          Contrast::default(),
 			layout:            Layout::default(),
 			font_size:         DEFAULT_FONT,

@@ -18,8 +18,9 @@
 //! key's chords stay with the app. The mouse selects (drag, double-click
 //! word, triple-click line, shift-click extends) unless the program tracks
 //! the mouse (then presses, drags and the wheel are reported to it; shift
-//! forces a local selection); ⌘-click (Ctrl-click on PCs) opens a URL, and
-//! the context menu learns the URL under the press ([`GridMenu::link`]); the
+//! forces a local selection); ⌘-click (Ctrl-click on PCs) opens a URL, a
+//! plain click too when the host asks for it ([`TermHost::plain_links`]),
+//! and the context menu learns the URL under the press ([`GridMenu::link`]); the
 //! wheel scrolls the scrollback or sends arrows to full-screen programs. A
 //! finger never selects: its pan scrolls like the wheel (the content follows
 //! it), a tap clicks in a mouse-tracking program, a long press opens the
@@ -207,11 +208,20 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// call [`Grid::copy`] here.
 	fn grid_selected(&mut self, _id: u64) {}
 
-	/// ⌘-click (⌃-click off macOS) on a URL in grid `id`, with the modifiers
-	/// held (`mods`): opens it in the default app. Hosts route it to the
-	/// platform (e.g. `stencil_window::System::open_url`), or elsewhere for
-	/// extra modifiers (Tern: ⌥ opens it in a browser block).
+	/// ⌘-click (⌃-click off macOS) on a URL in grid `id`, or a plain click
+	/// under [`TermHost::plain_links`], with the modifiers held (`mods`):
+	/// opens it. Hosts route it to the platform (e.g.
+	/// `stencil_window::System::open_url`), or elsewhere by their settings
+	/// and the modifiers (Tern: a browser block, ⌥ the other place).
 	fn open_url(&mut self, id: u64, url: &str, mods: Modifiers);
+
+	/// Whether a plain click on a URL in the cells opens it, beside
+	/// ⌘-click: the release of a press that did not drag, without ⇧ (which
+	/// extends a selection), unless the program tracks the mouse (it gets
+	/// the click). Off, only ⌘-click opens.
+	fn plain_links(&self) -> bool {
+		false
+	}
 }
 
 /// A context-menu request on a grid ([`TermHost::grid_menu`]).
@@ -362,6 +372,11 @@ pub struct Grid {
 	/// A primary press on surface content is down (its release may finish
 	/// a document text selection).
 	surface_press: bool,
+	/// The URL a plain press landed on ([`TermHost::plain_links`]): its
+	/// release opens it unless the press dragged a selection.
+	link:      Option<String>,
+	/// The pointer rests on a URL a click would open (`.tv.url`: the hand).
+	on_url:    bool,
 	/// The finger on the grid, while one is down.
 	touch:     Option<Touch>,
 	/// What the drag extends by (double-click: words, triple: lines).
@@ -2166,6 +2181,7 @@ enum Pressed {
 /// actions stopped the press before it got here).
 fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	app.grid_pressed(id);
+	let plain = app.plain_links();
 	let (x, y) = (ev.x, ev.y);
 	let pressed = {
 		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
@@ -2207,7 +2223,7 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			let Some(term) = term else {
 				return;
 			};
-			grid_press(ui, grid, term, ev)
+			grid_press(ui, grid, term, ev, plain)
 		}
 	};
 	match pressed {
@@ -2231,24 +2247,32 @@ fn secondary(ev: &Event) -> bool {
 			&& ev.mods.ctrl)
 }
 
-/// [`pointerdown`] on a borrowed grid.
+/// [`pointerdown`] on a borrowed grid; `plain`: [`TermHost::plain_links`].
 fn grid_press<A: 'static>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
 	term: &mut Terminal,
 	ev: &Event,
+	plain: bool,
 ) -> Pressed {
+	grid.link = None;
 	let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y) else {
 		return Pressed::Done;
 	};
+	let primary = ev.button == PointerButton::Primary;
 	// The platform's shortcut key: ⌘, or Ctrl on PCs (reported as `meta`).
 	if ev.mods.meta
-		&& ev.button == PointerButton::Primary
+		&& primary
 		&& let Some(url) = term.screen().url_at(at.0, at.1)
 	{
 		return Pressed::Url(url);
 	}
-	if term.screen().mouse_reporting() && !ev.mods.shift {
+	let reporting = term.screen().mouse_reporting();
+	// A plain click opens on release: a drag from the URL still selects.
+	if plain && primary && !ev.mods.shift && !reporting && ev.clicks == 1 {
+		grid.link = term.screen().url_at(at.0, at.1);
+	}
+	if reporting && !ev.mods.shift {
 		let button = mouse_button(ev.button);
 		let event = MouseEvent {
 			action: MouseAction::Press,
@@ -2361,9 +2385,11 @@ fn autoscroll<A: TermHost>(app: &mut A, id: u64) {
 /// held for a selection, selects from the press anchor to the cell under the
 /// pointer.
 fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
+	let plain = app.plain_links();
 	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 		return;
 	};
+	url_hover(ui, grid, term, ev, plain);
 	if let Some(touch) = &mut grid.touch {
 		let dy = touch.y - ev.y;
 		touch.y = ev.y;
@@ -2401,13 +2427,41 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	});
 }
 
+/// Shows the hand over a URL a click would open (`.tv.url`): any URL under
+/// `plain` unless the program tracks the mouse, else one under ⌘. Not while
+/// a selection drag or a finger is down, nor over surface content.
+fn url_hover<A: 'static>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	term: &Terminal,
+	ev: &Event,
+	plain: bool,
+) {
+	let screen = term.screen();
+	let opens = ev.mods.meta || (plain && !ev.mods.shift && !screen.mouse_reporting());
+	let on = opens
+		&& grid.press.is_none()
+		&& grid.touch.is_none()
+		&& !grid.on_surface(ui, ev.target)
+		&& grid
+			.cell_at(ui, term, ev.x, ev.y)
+			.is_some_and(|(at, _)| screen.url_at(at.0, at.1).is_some());
+	if on != grid.on_url {
+		grid.on_url = on;
+		ui.toggle_class(grid.root, "url", on);
+	}
+}
+
 /// Release: ends a selection drag (telling the host when it selected
-/// text), or reports the release of a button the program saw pressed.
+/// text) or opens the URL a plain click pressed
+/// ([`TermHost::plain_links`]), or reports the release of a button the
+/// program saw pressed.
 fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
-	let selected = {
+	let (selected, link) = {
 		let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
 			return;
 		};
+		let link = grid.link.take();
 		let dragged = grid.press.take().is_some();
 		let surface = std::mem::take(&mut grid.surface_press);
 		let tap = grid.touch.take().is_some_and(|t| !t.panned);
@@ -2431,12 +2485,14 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 				});
 			}
 		}
-		let selected = (dragged
+		let drag_selected = dragged
 			&& term
 				.as_deref()
 				.and_then(|t| t.screen().selection_text())
-				.is_some_and(|t| !t.is_empty()))
-			|| (surface && !stencil_ui::input::selection_text(ui).is_empty());
+				.is_some_and(|t| !t.is_empty());
+		let selected =
+			drag_selected || (surface && !stencil_ui::input::selection_text(ui).is_empty());
+		let link = link.filter(|_| !drag_selected && ev.button == PointerButton::Primary);
 		if let (Some(button), Some(term)) = (grid.held.take(), term)
 			&& let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y)
 		{
@@ -2450,10 +2506,13 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 				y:      px.1,
 			});
 		}
-		selected
+		(selected, link)
 	};
 	if selected {
 		app.grid_selected(id);
+	}
+	if let Some(url) = link {
+		app.open_url(id, &url, ev.mods);
 	}
 }
 

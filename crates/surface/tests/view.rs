@@ -39,6 +39,8 @@ struct Pane {
 	caption:  String,
 	/// The composer draws its Markdown.
 	markdown: bool,
+	/// A plain click opens links.
+	plain:    bool,
 }
 
 impl Pane {
@@ -70,6 +72,7 @@ impl Pane {
 			focused: true,
 			caption: String::new(),
 			markdown: false,
+			plain: false,
 		}
 	}
 
@@ -102,6 +105,7 @@ impl Pane {
 			caption: &self.caption,
 			native_editing: true,
 			markdown_composer: self.markdown,
+			plain_links: self.plain,
 		};
 		let changed = self.view.sync(&mut self.app.ui, surface, &env);
 		self.app.ui.update(self.now);

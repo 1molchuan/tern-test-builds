@@ -178,7 +178,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 	}
 	let key = id.to_owned();
 	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
-		if !ev.mods.meta {
+		if !st.link_mods(ev.mods) || !stencil_ui::input::selection_text(ui).is_empty() {
 			return;
 		}
 		let Some(m) = st.nodes.get_mut(&key) else {

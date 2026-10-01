@@ -40,7 +40,7 @@ use crate::{
 	kinds::chips,
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Pass, State, link_click},
+	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// Items past which a list virtualizes even without `virtual:true`.
@@ -413,8 +413,8 @@ fn render_item<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		for (kind, ev) in [(EventKind::Click, "select"), (EventKind::DblClick, "activate")] {
 			let id = node.id().to_owned();
 			cx.on(el, kind, move |st: &mut State, ui, e: &mut Event| {
-				// A ⌘-click on a link in the item opens it instead.
-				if link_click(ui, e).is_none() {
+				// A click on a link in the item opens it instead.
+				if st.link_click(ui, e).is_none() {
 					item_event(st, e, &id, ev);
 				}
 			});
