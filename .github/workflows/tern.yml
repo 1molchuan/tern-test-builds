@@ -10,7 +10,9 @@ name: Tern
 # Tern updates itself to the newest build of another commit from the
 # portable archives (.zip, .tar.gz); people install from the installers: a
 # signed and notarized .dmg on macOS, a per-user setup .exe on Windows
-# (package-tern-setup.sh), the .tar.gz itself on Linux.
+# (package-tern-setup.sh), the .tar.gz itself on Linux. Every job runs on
+# Linux: macOS and Windows builds are cross-compiled, signed, notarized and
+# packaged there.
 on:
    push:
       tags: ["tern-v*"]
@@ -24,9 +26,6 @@ permissions:
 concurrency:
    group: tern-${{ github.ref }}
    cancel-in-progress: false
-
-env:
-   HOMEBREW_NO_AUTO_UPDATE: "1"
 
 defaults:
    run:
@@ -62,17 +61,17 @@ jobs:
          fail-fast: false
          matrix:
             include:
-               - { target: macos-arm64, os: macos-15 }
-               # Cross-built on Apple silicon; `tern bundle` runs under Rosetta.
-               - { target: macos-x86_64, os: macos-15 }
+               # Cross-compiled (package-tern.sh), either arch from either.
+               - { target: macos-arm64, os: ubuntu-24.04-arm }
+               - { target: macos-x86_64, os: ubuntu-24.04-arm }
                # Ubuntu 22.04's glibc 2.35 keeps the binaries running on older distros.
                - { target: linux-x86_64, os: ubuntu-22.04 }
                - { target: linux-arm64, os: ubuntu-22.04-arm }
                # Built in an alpine container of the runner's arch.
                - { target: linux-musl-x86_64, os: ubuntu-24.04 }
                - { target: linux-musl-arm64, os: ubuntu-24.04-arm }
-               - { target: windows-x86_64, os: windows-2025 }
-               - { target: windows-arm64, os: windows-11-arm }
+               - { target: windows-x86_64, os: ubuntu-24.04-arm }
+               - { target: windows-arm64, os: ubuntu-24.04-arm }
       runs-on: ${{ matrix.os }}
       steps:
          - uses: actions/checkout@v4
@@ -82,11 +81,14 @@ jobs:
          - name: Fetch LFS assets
            run: git lfs pull --include "assets/**,crates/**"
 
-         # .cargo/config.toml links aarch64-apple-darwin with
-         # /opt/homebrew/bin/ld64.lld.
-         - name: Install lld
-           if: runner.os == 'macOS'
-           run: brew install lld
+         # LLVM (clang, ld64.lld, lld-link, llvm-rc) for both; the macOS
+         # disk image's tools; OpenSSL for the host build of Tern that
+         # bundles the macOS executable.
+         - name: Install the cross toolchains
+           if: startsWith(matrix.target, 'macos-') || startsWith(matrix.target, 'windows-')
+           run: |
+              sudo apt-get update
+              sudo apt-get install -y clang lld llvm cmake zlib1g-dev libbz2-dev hfsprogs zip unzip libssl-dev pkg-config
 
          # The runner images ship them; install only when an image stops.
          - name: Install OpenSSL headers
@@ -121,31 +123,20 @@ jobs:
                  tern-ci-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
                  tern-ci-${{ matrix.target }}-
 
-         # The Developer ID identity in a keychain of its own (codesign may use
-         # its key without asking), and the App Store Connect API key
-         # notarytool authenticates with; package-tern.sh signs, notarizes
-         # and staples with them.
-         - name: Import the Developer ID identity
-           if: runner.os == 'macOS'
+         # The Developer ID identity (PKCS #12) and the App Store Connect API
+         # key as files; package-tern.sh signs, notarizes and staples with
+         # them through rcodesign.
+         - name: Write the signing keys
+           if: startsWith(matrix.target, 'macos-')
            env:
               MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-              MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
               APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
            run: |
-              keychain=$RUNNER_TEMP/signing.keychain-db
-              password=$(openssl rand -hex 24)
-              security create-keychain -p "$password" "$keychain"
-              security set-keychain-settings -lut 21600 "$keychain"
-              security unlock-keychain -p "$password" "$keychain"
+              umask 077
               printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode >"$RUNNER_TEMP/identity.p12"
-              security import "$RUNNER_TEMP/identity.p12" -k "$keychain" -f pkcs12 \
-                 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-              rm "$RUNNER_TEMP/identity.p12"
-              security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
-              security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
               printf '%s' "$APPLE_API_KEY_P8" >"$RUNNER_TEMP/notary.p8"
               {
-                 echo "MACOS_SIGN_KEYCHAIN=$keychain"
+                 echo "MACOS_SIGN_P12=$RUNNER_TEMP/identity.p12"
                  echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notary.p8"
               } >>"$GITHUB_ENV"
 
@@ -154,9 +145,9 @@ jobs:
          # ConPTY (conpty.dll, OpenConsole.exe) into the package.
          - name: Build and package
            env:
-              MACOS_SIGN_IDENTITY: ${{ runner.os == 'macOS' && 'Developer ID Application' || '' }}
-              APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
-              APPLE_API_ISSUER_ID: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER_ID || '' }}
+              MACOS_SIGN_P12_PASSWORD: ${{ startsWith(matrix.target, 'macos-') && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+              APPLE_API_KEY_ID: ${{ startsWith(matrix.target, 'macos-') && secrets.APPLE_API_KEY_ID || '' }}
+              APPLE_API_ISSUER_ID: ${{ startsWith(matrix.target, 'macos-') && secrets.APPLE_API_ISSUER_ID || '' }}
            run: tools/build/package-tern.sh "${{ matrix.target }}" "${{ needs.version.outputs.version }}" dist
 
          # Saved on main even when the build fails or is cancelled.
@@ -180,20 +171,17 @@ jobs:
          - uses: actions/upload-artifact@v4
            with:
               name: tern-${{ matrix.target }}
-              # Relative: Git Bash's /c/… paths mean nothing to the action on Windows.
               path: dist/Tern-${{ needs.version.outputs.version }}-${{ matrix.target }}.*
               if-no-files-found: error
               compression-level: 0
 
    # The per-user Windows installers, wrapped around the portable packages on
-   # one x86-64 runner (Inno Setup compiles for either architecture).
+   # one x86-64 runner (Inno Setup, under Wine in an amd64 container,
+   # compiles for either architecture).
    windows-installer:
       name: Windows installers
       needs: [version, build]
-      runs-on: windows-2025
-      defaults:
-         run:
-            shell: bash
+      runs-on: ubuntu-24.04
       steps:
          - uses: actions/checkout@v4
 

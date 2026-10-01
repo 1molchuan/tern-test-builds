@@ -1,22 +1,37 @@
 #!/usr/bin/env bash
-# Builds Tern for one build.stencil.so target and packages it.
+# Builds Tern for one build.stencil.so target on a Linux host and packages it.
 #
 #   tools/build/package-tern.sh TARGET VERSION OUT_DIR
 #
-#   tools/build/package-tern.sh linux-musl-arm64 0.1.0 dist
+#   tools/build/package-tern.sh macos-arm64 0.1.0 dist
 #
 # TARGET is one of macos-arm64, macos-x86_64, linux-x86_64, linux-arm64,
-# linux-musl-x86_64, linux-musl-arm64, windows-x86_64, windows-arm64. Run it
-# on a host of that OS and arch (macOS builds either arch; the x86_64 bundle
-# runs under Rosetta). musl targets build on Alpine, linked dynamically so
-# Wayland, xkbcommon and Vulkan can be dlopened: off Alpine the script reruns
-# itself in an alpine container of the host's arch (Docker required), with
-# its Cargo target under target/alpine. It writes into OUT_DIR, printing each
+# linux-musl-x86_64, linux-musl-arm64, windows-x86_64, windows-arm64. The
+# host is Linux of either arch for macOS and Windows targets, which are
+# cross-compiled, and of the target's arch for Linux ones:
+#   macOS    clang and LLVM's ld64.lld link against the macOS SDK (pinned
+#            below); a host build of Tern packages the executable
+#            (`tern bundle --exe`), rcodesign signs and notarizes, and
+#            libdmg-hfsplus's hfsplus and dmg (built from the pinned commit)
+#            with hfsprogs' mkfs.hfsplus write the disk image
+#   Windows  cargo-xwin, which fetches the MSVC CRT and Windows SDK and
+#            compiles with clang-cl, links with lld-link and compiles the
+#            icon resource with llvm-rc
+#   musl     on Alpine, linked dynamically so Wayland, xkbcommon and Vulkan
+#            can be dlopened: off Alpine the script reruns itself in an
+#            alpine container of the host's arch (Docker required), with its
+#            Cargo target under target/alpine
+# Pinned downloads (SDK, cargo-xwin, rcodesign, ConPTY) are SHA-256 checked;
+# the tools are kept under target/cross. The host provides curl, git, zip,
+# unzip, clang, lld and llvm (ld64.lld, lld-link, llvm-ar, llvm-rc on PATH
+# or in llvm-config's bindir), and for macOS targets cmake, zlib and bzip2
+# headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
+# libbz2-dev hfsprogs zip unzip). It writes into OUT_DIR, printing each
 # file's path on a line of its own:
-#   macOS    Tern-VERSION-TARGET.zip: Tern.app (`tern bundle`), signed
-#            (below), zipped with ditto, what installed Terns update from;
-#            Tern-VERSION-TARGET.dmg: the disk image people install from
-#            (Tern.app beside an Applications link to drag it onto)
+#   macOS    Tern-VERSION-TARGET.zip: Tern.app, signed (below), zipped, what
+#            installed Terns update from; Tern-VERSION-TARGET.dmg: the disk
+#            image people install from (Tern.app beside an Applications link
+#            to drag it onto)
 #   Linux    Tern-VERSION-TARGET.tar.gz: tern/tern, tarred
 #   Windows  Tern-VERSION-TARGET.zip: tern/tern.exe (GUI subsystem: no
 #            console window), tern/tern.com (stencil-tern-console, the
@@ -28,25 +43,23 @@
 #
 # Windows' own ConPTY (conhost) re-renders a program's output and drops the
 # APC strings Tern's surface protocol travels in; the ConPTY Windows Terminal
-# ships passes them through. It comes from NuGet (Microsoft.Windows.Console.ConPTY,
-# the version and SHA-256 pinned below, checked before anything is taken
-# out of it): conpty.dll beside tern.exe, which portable-pty loads in
-# preference to the system's, and OpenConsole.exe beside the dll, which the
-# dll starts.
+# ships passes them through. It comes from NuGet (Microsoft.Windows.Console.ConPTY):
+# conpty.dll beside tern.exe, which portable-pty loads in preference to the
+# system's, and OpenConsole.exe beside the dll, which the dll starts.
 #
 # The binary carries the commit it was built from ($TERN_BUILD_COMMIT, else
 # $GITHUB_SHA in CI): Tern updates itself to the newest build.stencil.so
 # build of another commit (crates/tern/src/update.rs). Unset outside CI, the
 # package never updates itself.
 #
-# macOS signing: with $MACOS_SIGN_IDENTITY (a Developer ID Application
-# identity, e.g. "Developer ID Application"; from $MACOS_SIGN_KEYCHAIN when
-# set) the bundle is signed with the hardened runtime and a secure timestamp,
-# and with $APPLE_API_KEY_PATH, $APPLE_API_KEY_ID and $APPLE_API_ISSUER_ID
-# (an App Store Connect API key) notarized and stapled; the disk image is
-# signed, notarized and stapled likewise. Without an identity the bundle is
-# ad-hoc signed: it runs, but Gatekeeper and the keychain know it by its
-# hash alone, so each build is a stranger to the last.
+# macOS signing: with $MACOS_SIGN_P12 (a Developer ID Application identity
+# exported as PKCS #12, its password in $MACOS_SIGN_P12_PASSWORD) the bundle
+# is signed with the hardened runtime and a secure timestamp, and with
+# $APPLE_API_KEY_PATH, $APPLE_API_KEY_ID and $APPLE_API_ISSUER_ID (an App
+# Store Connect API key) notarized and stapled; the disk image is signed,
+# notarized and stapled likewise. Without an identity the bundle is ad-hoc
+# signed: it runs, but Gatekeeper and the keychain know it by its hash
+# alone, so each build is a stranger to the last.
 set -euo pipefail
 
 if (($# != 3)); then
@@ -59,6 +72,10 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$3"
 out=$(cd "$3" && pwd)
 
+if [[ $(uname -s) != Linux ]]; then
+	echo "$0: builds on Linux hosts only" >&2
+	exit 2
+fi
 case $target in
 macos-arm64) triple=aarch64-apple-darwin ;;
 macos-x86_64) triple=x86_64-apple-darwin ;;
@@ -94,106 +111,194 @@ if [[ $target == linux-musl-* ]]; then
 fi
 
 cd "$root"
-rustup target add "$triple" >&2
-packages=(-p stencil-tern)
-[[ $target == windows-* ]] && packages+=(-p stencil-tern-console)
-cargo build "${packages[@]}" --profile ci --locked --target "$triple" >&2
-bin=${CARGO_TARGET_DIR:-target}/$triple/ci/tern
+target_dir=${CARGO_TARGET_DIR:-target}
+tools=$root/target/cross
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+command -v llvm-config >/dev/null && PATH=$PATH:$(llvm-config --bindir)
+host_arch=$(uname -m)
 
-# Signs $1 (the bundle or the disk image) with the Developer ID identity;
-# further arguments go to codesign.
+# Downloads $1 to $2 and checks that its SHA-256 is $3.
+fetch() {
+	local sum
+	curl -fsSL --retry 3 -o "$2" "$1"
+	sum=$(sha256sum "$2" | cut -d ' ' -f 1)
+	if [[ $sum != "$3" ]]; then
+		echo "$0: $1 has SHA-256 $sum, not $3" >&2
+		exit 1
+	fi
+}
+
+# Unpacks the musl build of a pinned tool for the host's arch into $tools/$1
+# (named and versioned) once: $2 the release URL with ARCH for the arch,
+# $3 and $4 the archive's SHA-256 on x86_64 and aarch64 hosts, $5 the
+# leading directories to strip (default 0). Prints the tool's directory.
+tool() {
+	local dir=$tools/$1 sum
+	if [[ ! -d $dir ]]; then
+		case $host_arch in
+		x86_64) sum=$3 ;;
+		aarch64) sum=$4 ;;
+		*)
+			echo "$0: no $1 for $host_arch hosts" >&2
+			exit 1
+			;;
+		esac
+		fetch "${2//ARCH/$host_arch}" "$stage/$1.tar.gz" "$sum"
+		mkdir -p "$dir.part"
+		tar -xzf "$stage/$1.tar.gz" -C "$dir.part" --strip-components="${5:-0}"
+		mv "$dir.part" "$dir"
+	fi
+	echo "$dir"
+}
+
+rustup target add "$triple" >&2
+packages=(-p stencil-tern)
+case $target in
+macos-*)
+	# Xcode 16.4's SDK, what the macOS runners linked against before.
+	sdk_version=15.5
+	fetch "https://github.com/joseluisq/macosx-sdks/releases/download/$sdk_version/MacOSX$sdk_version.sdk.tar.xz" \
+		"$stage/sdk.tar.xz" c15cf0f3f17d714d1aa5a642da8e118db53d79429eb015771ba816aa7c6c1cbd
+	tar -xJf "$stage/sdk.tar.xz" -C "$stage"
+	rm "$stage/sdk.tar.xz"
+	# Clang drives LLVM's ld64.lld: the target names the platform and the
+	# linker version makes clang pass the `-platform_version` ld64.lld
+	# requires. The C compiler (ring) and the linker find the SDK through
+	# SDKROOT. RUSTFLAGS replaces .cargo/config.toml's macOS linker flags.
+	env=${triple//-/_}
+	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "AR_$env=llvm-ar"
+	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)")
+	cross=(env SDKROOT="$stage/MacOSX$sdk_version.sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}")
+	build=(cargo build)
+	;;
+windows-*)
+	packages+=(-p stencil-tern-console)
+	xwin=$(tool cargo-xwin-0.23.1 \
+		https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.1/cargo-xwin-v0.23.1.ARCH-unknown-linux-musl.tar.gz \
+		c492c6dfb7e5ac0eee586b796e0fc950ba13077e7f0bbb046f445d71790d5360 \
+		dc0a0fb28fdd90405f69e7365bce91d2504ea7491eb4d79d5655ffa106358925)
+	# ring compiles for aarch64 Windows with `clang` by name (clang-cl cannot
+	# assemble its .S files), handing it cargo-xwin's clang-cl flags. This
+	# `clang`, first on PATH, turns their MSVC include directories
+	# (`/imsvc DIR`) into GNU ones searched as late (`-idirafter DIR`) and
+	# drops the DWARF ring asks for, which lld-link would keep in the
+	# executable. cargo-xwin links its clang-cl to it too (so it stays where
+	# the link points between runs): run by that name it is clang-cl.
+	mkdir -p "$tools/clang"
+	cat >"$tools/clang/clang" <<-EOF
+		#!/usr/bin/env bash
+		clang=$(command -v clang)
+		[[ \${0##*/} == clang-cl ]] && exec -a clang-cl "\$clang" "\$@"
+		args=()
+		while ((\$#)); do
+		 	case \$1 in
+		 	/imsvc) args+=(-idirafter "\$2") && shift ;;
+		 	*) args+=("\$1") ;;
+		 	esac
+		 	shift
+		done
+		exec "\$clang" "\${args[@]}" -g0
+	EOF
+	chmod +x "$tools/clang/clang"
+	cross=(env PATH="$tools/clang:$xwin:$PATH")
+	build=(cargo xwin build)
+	;;
+*)
+	cross=()
+	build=(cargo build)
+	;;
+esac
+${cross[@]+"${cross[@]}"} "${build[@]}" "${packages[@]}" --profile ci --locked --target "$triple" >&2
+bin=$target_dir/$triple/ci/tern
+
+# Signs with rcodesign, as the Developer ID identity when one is set (else
+# ad hoc); arguments go to `rcodesign sign`.
 sign_macos() {
-	local path=$1 keychain=()
-	shift
-	[[ -n ${MACOS_SIGN_KEYCHAIN:-} ]] && keychain=(--keychain "$MACOS_SIGN_KEYCHAIN")
-	codesign --force --timestamp ${keychain[@]+"${keychain[@]}"} \
-		--sign "$MACOS_SIGN_IDENTITY" "$@" "$path" >&2
-	codesign --verify --strict --verbose=2 "$path" >&2
+	local identity=()
+	if [[ -n ${MACOS_SIGN_P12:-} ]]; then
+		(umask 077 && printf '%s' "${MACOS_SIGN_P12_PASSWORD:-}" >"$stage/p12-password")
+		identity=(--p12-file "$MACOS_SIGN_P12" --p12-password-file "$stage/p12-password")
+	fi
+	"$rcodesign" sign ${identity[@]+"${identity[@]}"} "$@" >&2
 }
 
-# Runs one notarytool command with the App Store Connect API key.
-notary() {
-	xcrun notarytool "$@" --key "$APPLE_API_KEY_PATH" \
-		--key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID"
-}
-
-# Notarizes $1 (a zip of the bundle, or the disk image) when an API key is
-# set, then staples the ticket to $2. Apple's notary requests time out now
-# and then while the submission carries on, so the upload, the wait for its
-# verdict and the stapling are each retried rather than run as one
-# `submit --wait` that fails the build on the first dropped poll.
+# Notarizes and staples $1 (the bundle or the disk image) when an API key is
+# set. Apple's notary requests time out now and then while the submission
+# carries on, so a failed submission is retried.
 notarize() {
-	local upload=$1 staple=$2 answer status='' id='' attempt
+	local attempt
 	if [[ -z ${APPLE_API_KEY_ID:-} ]]; then
-		echo "$0: APPLE_API_KEY_ID unset: $staple is signed but not notarized" >&2
+		echo "$0: APPLE_API_KEY_ID unset: $1 is signed but not notarized" >&2
 		return
 	fi
-	for attempt in 1 2 3; do
-		answer=$(notary submit "$upload" --output-format json) || true
-		id=$(jq -r '.id // empty' <<<"$answer" 2>/dev/null) || id=
-		[[ -n $id ]] && break
-		echo "$0: notarization upload attempt $attempt failed: $answer" >&2
-		sleep 30
-	done
-	if [[ -z $id ]]; then
-		echo "$0: could not submit $upload for notarization" >&2
-		exit 1
-	fi
-	for attempt in 1 2 3 4 5; do
-		answer=$(notary wait "$id" --timeout 30m --output-format json) || true
-		status=$(jq -r '.status // empty' <<<"$answer" 2>/dev/null) || status=
-		[[ -n $status && $status != "In Progress" ]] && break
-		echo "$0: waiting on notarization $id failed (attempt $attempt): $answer" >&2
-		sleep 30
-	done
-	if [[ $status != Accepted ]]; then
-		echo "$0: notarization $id ended ${status:-without an answer}:" >&2
-		notary log "$id" >&2 || true
-		exit 1
+	if [[ ! -f $stage/notary.json ]]; then
+		"$rcodesign" encode-app-store-connect-api-key -o "$stage/notary.json" \
+			"$APPLE_API_ISSUER_ID" "$APPLE_API_KEY_ID" "$APPLE_API_KEY_PATH" >&2
 	fi
 	for attempt in 1 2 3; do
-		xcrun stapler staple "$staple" >&2 && return
-		echo "$0: stapling $staple attempt $attempt failed" >&2
+		"$rcodesign" notary-submit --api-key-file "$stage/notary.json" \
+			--max-wait-seconds 1800 --staple "$1" >&2 && return
+		echo "$0: notarizing $1 attempt $attempt failed" >&2
 		sleep 30
 	done
 	exit 1
 }
 
+# Writes the disk image $2 of the directory $1, volume Tern: an HFS+ volume
+# with room for it, filled, an Applications link added, then compressed.
+disk_image() {
+	local dmg=$tools/libdmg-hfsplus-$libdmg_commit hfs=$stage/image.hfs
+	if [[ ! -d $dmg ]]; then
+		local src=$stage/libdmg-hfsplus
+		git init -q "$src"
+		git -C "$src" fetch -q --depth 1 https://github.com/mozilla/libdmg-hfsplus "$libdmg_commit"
+		git -C "$src" checkout -q FETCH_HEAD
+		cmake -S "$src" -B "$src/out" -DCMAKE_BUILD_TYPE=Release >&2
+		cmake --build "$src/out" --target dmg-bin hfsplus -j "$(nproc)" >&2
+		mkdir -p "$dmg.part"
+		cp "$src/out/dmg/dmg" "$src/out/hfs/hfsplus" "$dmg.part/"
+		mv "$dmg.part" "$dmg"
+	fi
+	dd if=/dev/zero of="$hfs" bs=1M count=$(($(du -sm "$1" | cut -f 1) * 11 / 10 + 8)) status=none
+	mkfs.hfsplus -v Tern "$hfs" >&2
+	"$dmg/hfsplus" "$hfs" addall "$1" >/dev/null
+	"$dmg/hfsplus" "$hfs" symlink /Applications /Applications >/dev/null
+	"$dmg/dmg" build "$hfs" "$2" >/dev/null
+}
+
 case $target in
 macos-*)
-	"$bin" bundle --out "$stage/bundle" --version "$version" >&2
-	app=$(echo "$stage"/bundle/*.app)
+	libdmg_commit=ec239599c1f234a4e01ae3fe51214d0c77e5baa3
+	rcodesign=$(tool rcodesign-0.29.0 \
+		https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-ARCH-unknown-linux-musl.tar.gz \
+		dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 \
+		4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f 1)/rcodesign
+	# The bundle's Info.plist and icon come from this host's own Tern build.
+	cargo build -p stencil-tern --profile ci --locked >&2
+	"$target_dir/ci/tern" bundle --exe "$bin" --icns crates/tern/assets/icon/tern.icns \
+		--out "$stage/bundle" --version "$version" >&2
+	app=$stage/bundle/Tern.app
 	mkdir -p "$app/Contents/Resources/assets"
 	cp -R assets/fonts "$app/Contents/Resources/assets/fonts"
 	archive=$out/$name.zip
 	image=$out/$name.dmg
 	rm -f "$archive" "$image"
-	if [[ -n ${MACOS_SIGN_IDENTITY:-} ]]; then
-		sign_macos "$app" --options runtime
-		ditto -c -k --keepParent "$app" "$archive"
-		notarize "$archive" "$app"
+	if [[ -n ${MACOS_SIGN_P12:-} ]]; then
+		sign_macos --code-signature-flags runtime --for-notarization "$app"
+		notarize "$app"
 	else
-		codesign --force --deep --sign - "$app" >&2
+		sign_macos "$app"
 	fi
 	# The stapled bundle: installed Terns update from this.
-	rm -f "$archive"
-	ditto -c -k --keepParent "$app" "$archive"
+	(cd "$stage/bundle" && zip -qry -X "$archive" Tern.app)
 	# The disk image: the bundle and an Applications link to drag it onto.
 	mkdir "$stage/image"
-	ditto "$app" "$stage/image/$(basename "$app")"
-	ln -s /Applications "$stage/image/Applications"
-	# hdiutil now and then fails "Resource busy" on CI runners.
-	for attempt in 1 2 3; do
-		hdiutil create -volname Tern -srcfolder "$stage/image" -fs HFS+ -format UDZO \
-			-imagekey zlib-level=9 -ov "$image" >&2 && break
-		((attempt < 3)) || exit 1
-		sleep 5
-	done
-	if [[ -n ${MACOS_SIGN_IDENTITY:-} ]]; then
+	cp -a "$app" "$stage/image/"
+	disk_image "$stage/image" "$image"
+	if [[ -n ${MACOS_SIGN_P12:-} ]]; then
 		sign_macos "$image"
-		notarize "$image" "$image"
+		notarize "$image"
 	fi
 	echo "$archive"
 	echo "$image"
@@ -208,25 +313,16 @@ linux-*)
 	;;
 windows-*)
 	conpty_version=1.24.260710001
-	conpty_sha256=175640566a3b59c4b132070ee96c2c77e5ab7edd2e92732a5eb3610bbf63d90e
 	case $target in
 	windows-x86_64) conpty_arch=x64 ;;
 	windows-arm64) conpty_arch=arm64 ;;
 	esac
-	# Windows' bsdtar reads the package (a zip) and, below, writes Tern's.
-	bsdtar=$(cygpath -u "$SYSTEMROOT")/System32/tar.exe
 	nupkg=$stage/conpty.nupkg
-	curl -fsSL -o "$nupkg" \
-		"https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/$conpty_version/microsoft.windows.console.conpty.$conpty_version.nupkg"
-	sum=$(sha256sum "$nupkg" | cut -d ' ' -f 1)
-	if [[ $sum != "$conpty_sha256" ]]; then
-		echo "$0: ConPTY $conpty_version has SHA-256 $sum, not $conpty_sha256" >&2
-		exit 1
-	fi
+	fetch "https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/$conpty_version/microsoft.windows.console.conpty.$conpty_version.nupkg" \
+		"$nupkg" 175640566a3b59c4b132070ee96c2c77e5ab7edd2e92732a5eb3610bbf63d90e
 	dll=runtimes/win-$conpty_arch/native/conpty.dll
 	console=build/native/runtimes/$conpty_arch/OpenConsole.exe
-	mkdir "$stage/conpty"
-	"$bsdtar" -x -f "$(cygpath -w "$nupkg")" -C "$(cygpath -w "$stage/conpty")" "$dll" "$console"
+	unzip -q "$nupkg" "$dll" "$console" -d "$stage/conpty"
 
 	mkdir -p "$stage/tern/assets"
 	cp "$bin.exe" "$stage/tern/tern.exe"
@@ -235,9 +331,7 @@ windows-*)
 	cp -R assets/fonts "$stage/tern/assets/fonts"
 	artifact=$out/$name.zip
 	rm -f "$artifact"
-	# Windows' bsdtar (the one the updater unpacks with) writes a zip with
-	# portable `/` paths, which PowerShell 5's Compress-Archive does not.
-	"$bsdtar" -a -c -f "$(cygpath -w "$artifact")" -C "$(cygpath -w "$stage")" tern
+	(cd "$stage" && zip -qr -X "$artifact" tern)
 	;;
 esac
 echo "$artifact"
