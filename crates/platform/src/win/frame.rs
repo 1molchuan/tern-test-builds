@@ -17,33 +17,44 @@
 //! drawn behind the whole window. It shows through the pixels a composition
 //! swapchain leaves transparent in a window without a redirection surface
 //! (`WS_EX_NOREDIRECTIONBITMAP`); `DWMWA_USE_IMMERSIVE_DARK_MODE` tints it
-//! dark or light. Earlier versions refuse the attribute: the desktop shows
-//! through sharp.
+//! dark or light. Earlier versions lack the attribute, so the backdrop is
+//! the window's accent policy instead (`SetWindowCompositionAttribute`, as
+//! Alacritty and `window-vibrancy` use): Acrylic
+//! (`ACCENT_ENABLE_ACRYLICBLURBEHIND`, Windows 10 1803 and later; a plain
+//! blur before) for a material, a plain blur (`ACCENT_ENABLE_BLURBEHIND`)
+//! for a blur, and none (the desktop sharp) for `Backdrop::Blur(0)`.
 
-use std::{ffi::c_void, mem};
+use std::{ffi::c_void, mem, sync::LazyLock};
 
-use windows_sys::Win32::{
-	Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-	Graphics::{
-		Dwm::{
-			DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
-			DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-			DwmSetWindowAttribute,
+use windows_sys::{
+	Win32::{
+		Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+		Graphics::{
+			Dwm::{
+				DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
+				DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+				DwmSetWindowAttribute,
+			},
+			Gdi::ScreenToClient,
 		},
-		Gdi::ScreenToClient,
+		System::{
+			LibraryLoader::{GetModuleHandleW, GetProcAddress},
+			SystemInformation::OSVERSIONINFOW,
+		},
+		UI::{
+			HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
+			Shell::{
+				ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, ABM_GETSTATE,
+				ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage,
+			},
+			WindowsAndMessaging::{
+				DefWindowProcW, GetClientRect, HTCLIENT, HTMAXBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+				IsZoomed, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
+				SYSTEM_METRICS_INDEX, WM_NCCALCSIZE, WM_NCHITTEST,
+			},
+		},
 	},
-	UI::{
-		HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
-		Shell::{
-			ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, ABM_GETSTATE,
-			ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage,
-		},
-		WindowsAndMessaging::{
-			DefWindowProcW, GetClientRect, HTCLIENT, HTMAXBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-			IsZoomed, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
-			SYSTEM_METRICS_INDEX, WM_NCCALCSIZE, WM_NCHITTEST,
-		},
-	},
+	core::{BOOL, s, w},
 };
 
 use super::{input, window::monitor_rect};
@@ -163,11 +174,164 @@ pub fn hit_test(hwnd: HWND, lparam: LPARAM, maximize: Option<RECT>) -> LRESULT {
 	}
 }
 
+/// The first build with `DWMWA_SYSTEMBACKDROP_TYPE` (Windows 11 22H2).
+const SYSTEM_BACKDROP_BUILD: u32 = 22621;
+
+/// The first build with the Acrylic accent (Windows 10 1803).
+const ACRYLIC_ACCENT_BUILD: u32 = 17134;
+
+/// `WINDOWCOMPOSITIONATTRIB::WCA_ACCENT_POLICY`.
+const WCA_ACCENT_POLICY: u32 = 19;
+
+/// `ACCENT_STATE::ACCENT_DISABLED`: no backdrop.
+const ACCENT_DISABLED: u32 = 0;
+
+/// `ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND`: the desktop blurred.
+const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
+
+/// `ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND`: Acrylic (blur, noise,
+/// luminosity and the gradient color's tint).
+const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+
+/// The Acrylic accent's tint (`0xAABBGGRR`): a neutral gray at alpha 1,
+/// the faintest tint, since Acrylic with alpha 0 renders opaque on some
+/// builds.
+const ACRYLIC_TINT: u32 = 0x0128_2828;
+
+/// `ACCENT_POLICY`, the data of `WCA_ACCENT_POLICY`.
+#[repr(C)]
+struct AccentPolicy {
+	/// An `ACCENT_*` state.
+	state:        u32,
+	/// Accent flags (0: the gradient color tints only Acrylic).
+	flags:        u32,
+	/// The tint, `0xAABBGGRR`.
+	color:        u32,
+	/// Animation id (unused, 0).
+	animation_id: u32,
+}
+
+/// `WINDOWCOMPOSITIONATTRIBDATA`, the argument of
+/// `SetWindowCompositionAttribute`.
+#[repr(C)]
+struct CompositionData {
+	/// The `WCA_*` attribute.
+	attribute: u32,
+	/// The attribute's data.
+	data:      *mut c_void,
+	/// The size of `data` in bytes.
+	size:      usize,
+}
+
+/// `user32!SetWindowCompositionAttribute`, undocumented.
+type SetWindowCompositionAttribute = unsafe extern "system" fn(HWND, *mut CompositionData) -> BOOL;
+
+/// `ntdll!RtlGetVersion`, which unlike `GetVersionExW` reports the real
+/// version regardless of the app's manifest.
+type RtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
+
+/// The system's build number (0 when unknown).
+static BUILD: LazyLock<u32> = LazyLock::new(|| {
+	// SAFETY: ntdll is loaded in every process; a plain export lookup.
+	let found = unsafe {
+		let module = GetModuleHandleW(w!("ntdll.dll"));
+		if module.is_null() {
+			None
+		} else {
+			GetProcAddress(module, s!("RtlGetVersion"))
+		}
+	};
+	let Some(found) = found else { return 0 };
+	// SAFETY: the export has `RtlGetVersion`'s documented signature.
+	let get_version =
+		unsafe { mem::transmute::<unsafe extern "system" fn() -> isize, RtlGetVersion>(found) };
+	let mut info = OSVERSIONINFOW {
+		dwOSVersionInfoSize: mem::size_of::<OSVERSIONINFOW>() as u32,
+		..Default::default()
+	};
+	// SAFETY: `info` is sized; the call fills it in.
+	if unsafe { get_version(&mut info) } == 0 {
+		info.dwBuildNumber
+	} else {
+		0
+	}
+});
+
+/// `user32!SetWindowCompositionAttribute`, where the system has it.
+static SET_COMPOSITION_ATTRIBUTE: LazyLock<Option<SetWindowCompositionAttribute>> =
+	LazyLock::new(|| {
+		// SAFETY: user32 is loaded in every windowed process; a plain export
+		// lookup.
+		let found = unsafe {
+			let module = GetModuleHandleW(w!("user32.dll"));
+			if module.is_null() {
+				None
+			} else {
+				GetProcAddress(module, s!("SetWindowCompositionAttribute"))
+			}
+		}?;
+		// SAFETY: the export has `SetWindowCompositionAttribute`'s signature
+		// (undocumented, stable since Windows 7); user32 stays loaded.
+		Some(unsafe {
+			mem::transmute::<unsafe extern "system" fn() -> isize, SetWindowCompositionAttribute>(
+				found,
+			)
+		})
+	});
+
+/// Has the system draw `backdrop` behind `hwnd`, a window of `material`
+/// without a redirection surface: the DWM system backdrop on Windows 11
+/// 22H2 and later ([`backdrop_type`]), the accent policy before
+/// ([`accent_state`]).
+pub fn set_backdrop(hwnd: HWND, material: Material, backdrop: Backdrop) {
+	let build = *BUILD;
+	if build >= SYSTEM_BACKDROP_BUILD {
+		set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop_type(material, backdrop));
+	} else {
+		set_accent(hwnd, accent_state(build, backdrop));
+	}
+}
+
+/// The accent for `backdrop` on `build` (before Windows 11 22H2): Acrylic
+/// for the material (a plain blur before Windows 10 1803), a plain blur
+/// for any non-zero blur (the accent takes no radius), none for
+/// `Backdrop::Blur(0)`.
+const fn accent_state(build: u32, backdrop: Backdrop) -> u32 {
+	match backdrop {
+		Backdrop::Material if build >= ACRYLIC_ACCENT_BUILD => ACCENT_ENABLE_ACRYLICBLURBEHIND,
+		Backdrop::Material | Backdrop::Blur(1..) => ACCENT_ENABLE_BLURBEHIND,
+		Backdrop::Blur(0) => ACCENT_DISABLED,
+	}
+}
+
+/// Sets the accent policy of `hwnd` to `state` (Acrylic tinted with
+/// [`ACRYLIC_TINT`]); a system without `SetWindowCompositionAttribute`
+/// leaves the window as it was.
+fn set_accent(hwnd: HWND, state: u32) {
+	let Some(set) = *SET_COMPOSITION_ATTRIBUTE else {
+		return;
+	};
+	let color = if state == ACCENT_ENABLE_ACRYLICBLURBEHIND {
+		ACRYLIC_TINT
+	} else {
+		0
+	};
+	let mut policy = AccentPolicy { state, flags: 0, color, animation_id: 0 };
+	let mut data = CompositionData {
+		attribute: WCA_ACCENT_POLICY,
+		data:      (&raw mut policy).cast::<c_void>(),
+		size:      mem::size_of::<AccentPolicy>(),
+	};
+	// SAFETY: `data` points at a sized `ACCENT_POLICY`, read before the call
+	// returns.
+	unsafe { set(hwnd, &mut data) };
+}
+
 /// The system backdrop for `backdrop` in a window of `material`: Mica
 /// (`DWMSBT_MAINWINDOW`) for [`Material::Sidebar`], Acrylic
 /// (`DWMSBT_TRANSIENTWINDOW`) for [`Material::Hud`] and for any blur (DWM
 /// takes no radius), none for `Backdrop::Blur(0)`.
-pub const fn backdrop_type(material: Material, backdrop: Backdrop) -> DWM_SYSTEMBACKDROP_TYPE {
+const fn backdrop_type(material: Material, backdrop: Backdrop) -> DWM_SYSTEMBACKDROP_TYPE {
 	match backdrop {
 		Backdrop::Material => match material {
 			Material::Sidebar => DWMSBT_MAINWINDOW,
@@ -176,12 +340,6 @@ pub const fn backdrop_type(material: Material, backdrop: Backdrop) -> DWM_SYSTEM
 		Backdrop::Blur(0) => DWMSBT_NONE,
 		Backdrop::Blur(_) => DWMSBT_TRANSIENTWINDOW,
 	}
-}
-
-/// Has DWM draw `backdrop` behind `hwnd` (Windows 11 22H2 and later;
-/// ignored before).
-pub fn set_backdrop(hwnd: HWND, backdrop: DWM_SYSTEMBACKDROP_TYPE) {
-	set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop);
 }
 
 /// Asks for rounded corners (Windows 11; ignored before), which Windows 11

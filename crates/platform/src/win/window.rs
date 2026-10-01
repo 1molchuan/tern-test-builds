@@ -507,7 +507,7 @@ impl Shared {
 	fn init_frame(&self) {
 		let hwnd = self.hwnd();
 		if let Some(material) = self.material {
-			frame::set_backdrop(hwnd, frame::backdrop_type(material, Backdrop::Material));
+			frame::set_backdrop(hwnd, material, Backdrop::Material);
 		}
 		if self.client_chrome {
 			frame::round_corners(hwnd);
@@ -557,7 +557,7 @@ impl Shared {
 	/// [`Host::set_backdrop`]).
 	pub fn set_backdrop(&self, backdrop: Backdrop) {
 		if let Some(material) = self.material {
-			frame::set_backdrop(self.hwnd(), frame::backdrop_type(material, backdrop));
+			frame::set_backdrop(self.hwnd(), material, backdrop);
 		}
 	}
 

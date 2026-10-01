@@ -50,26 +50,27 @@
 //!   opening Snap Layouts (`Host::set_maximize_rect`). The GPU presents through
 //!   a `DirectComposition` swapchain; a window with a [`Material`] has no
 //!   redirection surface, so its transparent pixels show a DWM system backdrop
-//!   (Acrylic or Mica, Windows 11 22H2 and later) or else the desktop. Input is
-//!   the mouse and touchpad (wheel steps; pinches as phaseless Ctrl+wheel
-//!   magnify steps) plus pen and touch contacts from `WM_POINTER*` messages
-//!   (pressure, pen tilt); touch pinch and rotate are the document's to
-//!   recognize from the touches. Its accessibility tree is exposed to Narrator
-//!   and other UI Automation clients through AccessKit's Windows adapter. Drag
-//!   and drop goes through OLE: the window is a drop target for files, text and
-//!   URLs from other apps, and `Host::start_drag` runs `DoDragDrop` with a
-//!   shell data object and drag image. Dialogs are modal, owned by the window
-//!   (`IFileOpenDialog`, `IFileSaveDialog`, task dialogs); the shell opens,
-//!   reveals and recycles files; notifications are `WinRT` toasts under an
-//!   `AppUserModelID` derived from the executable's name; the clipboard carries
-//!   text, HTML (`CF_HTML`), images (PNG and DIBs) and files (`CF_HDROP`). The
-//!   taskbar button shows progress and a drawn badge overlay (`ITaskbarList3`)
-//!   and flashes for attention; recent documents feed the Jump List; global
-//!   shortcuts are hot keys (`RegisterHotKey`); sleep, wake, lock and unlock,
-//!   accent-color and display changes come from window messages. There is no
-//!   represented file or edited dot, and files and URLs the system opens the
-//!   app with arrive on the command line (with [`single_instance`], as
-//!   `Event::SecondInstance`), not as `Event::OpenFiles`/`Event::OpenUrl`.
+//!   (Acrylic or Mica on Windows 11 22H2 and later, an Acrylic or blur accent
+//!   before) or else the desktop. Input is the mouse and touchpad (wheel steps;
+//!   pinches as phaseless Ctrl+wheel magnify steps) plus pen and touch contacts
+//!   from `WM_POINTER*` messages (pressure, pen tilt); touch pinch and rotate
+//!   are the document's to recognize from the touches. Its accessibility tree
+//!   is exposed to Narrator and other UI Automation clients through AccessKit's
+//!   Windows adapter. Drag and drop goes through OLE: the window is a drop
+//!   target for files, text and URLs from other apps, and `Host::start_drag`
+//!   runs `DoDragDrop` with a shell data object and drag image. Dialogs are
+//!   modal, owned by the window (`IFileOpenDialog`, `IFileSaveDialog`, task
+//!   dialogs); the shell opens, reveals and recycles files; notifications are
+//!   `WinRT` toasts under an `AppUserModelID` derived from the executable's
+//!   name; the clipboard carries text, HTML (`CF_HTML`), images (PNG and DIBs)
+//!   and files (`CF_HDROP`). The taskbar button shows progress and a drawn
+//!   badge overlay (`ITaskbarList3`) and flashes for attention; recent
+//!   documents feed the Jump List; global shortcuts are hot keys
+//!   (`RegisterHotKey`); sleep, wake, lock and unlock, accent-color and display
+//!   changes come from window messages. There is no represented file or edited
+//!   dot, and files and URLs the system opens the app with arrive on the
+//!   command line (with [`single_instance`], as `Event::SecondInstance`), not
+//!   as `Event::OpenFiles`/`Event::OpenUrl`.
 //! - Linux: [`run`] connects to the Wayland compositor through the system
 //!   libwayland (loaded at run time; [`wayland_display`] hands its `wl_display`
 //!   to the GPU), opens `xdg_toplevel` windows (the first, and more through
@@ -325,7 +326,7 @@ pub struct WindowOptions {
 	/// `background`); `Host::set_material_clip` limits the material to an
 	/// animated rounded rect. Windows: a window without a redirection
 	/// surface over the DWM system backdrop (Windows 11 22H2 and later;
-	/// the desktop, sharp, before). Linux: a translucent surface the
+	/// the Acrylic accent before). Linux: a translucent surface the
 	/// compositor blurs behind where it offers `ext-background-effect-v1`
 	/// (sharp elsewhere). `Host::set_backdrop` trades it for a plain blur.
 	pub material:         Option<Material>,
@@ -380,7 +381,8 @@ pub enum Chrome {
 /// The system material behind a window's content.
 ///
 /// macOS vibrancy (`NSVisualEffectView`, blending behind the window, always
-/// active), Windows' DWM system backdrop. Linux has no material of its own:
+/// active), Windows' DWM system backdrop (the Acrylic accent before Windows
+/// 11 22H2, whatever the material). Linux has no material of its own:
 /// the compositor's blur stands in for either.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Material {
@@ -399,8 +401,8 @@ pub enum Backdrop {
 	Material,
 	/// No material: the desktop behind the window blurred by the window
 	/// server with this radius in points (0: sharp). Only macOS takes the
-	/// radius: Windows blurs any non-zero radius with Acrylic, a Linux
-	/// compositor with its own strength.
+	/// radius: Windows blurs any non-zero radius with Acrylic (a plain blur
+	/// accent before Windows 11 22H2), a Linux compositor with its own strength.
 	Blur(u32),
 }
 

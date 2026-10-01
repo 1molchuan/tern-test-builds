@@ -11,8 +11,8 @@
 //! for its maximize control is the maximize button to Windows (Snap
 //! Layouts). A window with a [`Material`](crate::Material) has no
 //! redirection surface: its swapchain's transparent pixels show a DWM
-//! system backdrop (Acrylic or Mica, Windows 11 22H2 and later) or the
-//! desktop.
+//! system backdrop (Acrylic or Mica, Windows 11 22H2 and later; an Acrylic or
+//! blur accent before) or the desktop.
 //! Input comes from window messages, typing and IME
 //! composition from `WM_CHAR` and IMM32. Menus are native `HMENU`s: the
 //! window's menu bar (with its
