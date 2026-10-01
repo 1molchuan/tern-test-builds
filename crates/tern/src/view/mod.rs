@@ -83,8 +83,6 @@ pub mod sidebar;
 pub mod stage;
 pub mod surface;
 pub mod tabbar;
-#[cfg(target_os = "linux")]
-pub mod tabwindows;
 pub mod termlinks;
 pub mod theme_picker;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -232,10 +230,6 @@ pub struct Tern {
 	pub bar:            stencil_window::Menus,
 	/// The window controls drawn without server-side decorations.
 	pub csd:            csd::Csd,
-	/// Linux: this window's tab and the other tabs' windows
-	/// ([`tabwindows`]).
-	#[cfg(target_os = "linux")]
-	pub tab_window:     tabwindows::TabWindow,
 	/// Pinching the font size.
 	pub zoom:           zoom::Zoom,
 	/// Pictures in picture: drags, flights, decks, stash tabs.
@@ -326,8 +320,6 @@ impl Tern {
 			tree: files::TreeView::default(),
 			bar: stencil_window::Menus::default(),
 			csd: csd::Csd::default(),
-			#[cfg(target_os = "linux")]
-			tab_window: tabwindows::TabWindow::default(),
 			zoom: zoom::Zoom::default(),
 			pip: pip::Pips::default(),
 			files: file::Files::default(),

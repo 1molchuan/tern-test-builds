@@ -64,10 +64,6 @@ html.lay-rail.tabs-h.tn-status #statusline{left:212px}
   display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:500;color:#fff;background:var(--accent);
   box-shadow:0 6px 18px -6px rgba(var(--accent-rgb),.7)}
 
-/* Linux: each tab is its own window (view/tabwindows.rs), titled by the
-   tab; the tab strips go, New tab opens a window */
-html.tab-windows .tb-tabs{display:none}
-
 /* window controls the app draws in place of a system title bar (Linux,
    Windows; view/csd.rs): top right, the top bar keeps clear of them */
 .csd-ctl{display:none}

@@ -11,19 +11,20 @@
 #      wgpu on lavapipe) into OUT_DIR/headless;
 #   3. starts a headless Weston (pixman renderer, --debug for the
 #      screenshooter), launches `tern` on it with a control socket, opens a
-#      second tab (which opens a second window), lifts the first window's
-#      sign-in gate (`account signed-in`) so its glass shows, shoots both
-#      windows through the control channel into OUT_DIR/live and the whole
-#      compositor with weston-screenshooter into OUT_DIR/weston-*.png:
-#      Weston grants no server-side decorations, so the windows carry the
-#      host's client-side frame (shadow outside, rounded corners) over the
-#      desktop pattern their translucent glass shows through. Headless
-#      Weston has no seat and activates no window, so every shadow is
-#      libadwaita's lighter inactive one;
-#   4. clicks the windows' own maximize and minimize controls and
+#      second tab (in the same window's tab strip), lifts the sign-in gate
+#      (`account signed-in`) so its glass shows, shoots the window through
+#      the control channel into OUT_DIR/live and the whole compositor with
+#      weston-screenshooter into OUT_DIR/weston-*.png: Weston grants no
+#      server-side decorations, so the window carries the host's client-side
+#      frame (shadow outside, rounded corners) over the desktop pattern its
+#      translucent glass shows through. Headless Weston has no seat and
+#      activates no window, so the shadow is libadwaita's lighter inactive
+#      one;
+#   4. clicks the window's own maximize and minimize controls and
 #      screenshots the result (OUT_DIR/live/main-maximized.png,
-#      OUT_DIR/weston-maximized.png: square, no shadow);
-#   5. writes the logs (build, weston, tern, the windows' state, and the
+#      OUT_DIR/weston-maximized.png: square, no shadow;
+#      OUT_DIR/weston-minimized.png: the bare desktop);
+#   5. writes the logs (build, weston, tern, the window's state, and the
 #      decoration, frame and blur requests of the protocol log in
 #      wayland.log) to OUT_DIR.
 set -euo pipefail
@@ -91,23 +92,17 @@ for _ in $(seq 300); do
 done
 [[ -S /tmp/tern.sock ]] || { echo "tern did not open its control socket"; cat "$out/tern.log"; exit 1; }
 
-# One control connection for the whole script: `target` sticks to it.
-cat >/tmp/two-windows.txt <<'EOF'
+cat >/tmp/two-tabs.txt <<'EOF'
 ready
 tab new
 wait 2000
-target main
 account signed-in
 wait 500
 ready
 shot main-window
 state
-target tab2
-ready
-shot tab2-window
-state
 EOF
-"$tern" ctl --control /tmp/tern.sock --file /tmp/two-windows.txt | tee "$out/state.jsonl"
+"$tern" ctl --control /tmp/tern.sock --file /tmp/two-tabs.txt | tee "$out/state.jsonl"
 sleep 1
 
 shooter=$(command -v weston-screenshooter || find /usr -name weston-screenshooter -type f -perm -u+x 2>/dev/null | head -n 1)
@@ -120,26 +115,28 @@ screenshot() {
 }
 
 echo "== compositor screenshot"
-screenshot two-windows
+screenshot two-tabs
 
-# Weston grants no server-side decorations, so the windows draw their own
+# Weston grants no server-side decorations, so the window draws its own
 # controls. Its headless backend has no seat, and Wayland moves windows only
 # on a real press's serial, so a drag cannot be injected: the controls are
 # exercised by clicking them through the control channel instead.
 echo "== client-side decorations"
 cat >/tmp/csd.txt <<'EOF'
-target main
 state
 shot main-csd
 click .csd-max
 wait 1500
 shot main-maximized
-target tab2
-click .csd-min
-wait 1000
 EOF
 "$tern" ctl --control /tmp/tern.sock --file /tmp/csd.txt | tee "$out/csd.jsonl"
 screenshot maximized
+cat >/tmp/minimize.txt <<'EOF'
+click .csd-min
+wait 1000
+EOF
+"$tern" ctl --control /tmp/tern.sock --file /tmp/minimize.txt | tee -a "$out/csd.jsonl"
+screenshot minimized
 
 echo "== done: $out"
 ls -R "$out" | head -n 80

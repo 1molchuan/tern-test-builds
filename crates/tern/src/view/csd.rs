@@ -105,8 +105,6 @@ pub fn apply(app: &mut Tern, host: &mut stencil_platform::Host) -> bool {
 		Some(Action::Minimize) => host.minimize(),
 		Some(Action::Maximize) => host.titlebar_double_click(),
 		Some(Action::Close) => {
-			#[cfg(target_os = "linux")]
-			super::tabwindows::close_requested(app);
 			host.close();
 			return true;
 		},

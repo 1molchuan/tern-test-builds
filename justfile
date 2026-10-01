@@ -56,7 +56,7 @@ build-windows *args:
 check-linux:
     cargo check -p stencil-platform -p stencil-gfx -p stencil-window -p stencil-tern --all-targets --target x86_64-unknown-linux-gnu
 
-# Build Tern in a Linux container, shoot goldens headless and two tab windows on a headless Weston into target/linux-verify.
+# Build Tern in a Linux container, shoot goldens headless and a two-tab window on a headless Weston into target/linux-verify.
 [group('build & check')]
 linux-verify *args:
     tools/linux/verify.sh {{ args }}

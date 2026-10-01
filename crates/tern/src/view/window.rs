@@ -10,8 +10,6 @@
 //! session get it and start its panes' programs (spawning a shell per
 //! pane of a restored session would otherwise delay the first frame). The
 //! first frame never waits for a shell's output or its scrollback.
-//!
-//! On Linux every tab is a window of its own ([`super::tabwindows`]).
 
 use stencil_platform::{
 	Accelerator, Action, Backdrop, Chrome, Event, Host, Material, Menu, Role, Size, Submenu,
@@ -218,11 +216,6 @@ impl Doc for Tern {
 		host.set_key_row(Some(key_row()));
 	}
 
-	#[cfg(target_os = "linux")]
-	fn attached(&mut self, host: &mut Host) {
-		super::tabwindows::attached(self, host);
-	}
-
 	fn waker(&mut self, wake: Wake) {
 		self.files.set_wake(wake.clone());
 		#[cfg(not(target_arch = "wasm32"))]
@@ -245,12 +238,6 @@ impl Doc for Tern {
 	}
 
 	fn host_event(&mut self, _host: &mut Host, event: &Event) -> bool {
-		// Closing a Linux tab window closes its tab.
-		#[cfg(target_os = "linux")]
-		if matches!(event, Event::CloseRequested) {
-			super::tabwindows::close_requested(self);
-			return false;
-		}
 		if let Event::WindowFocus(focused) = event {
 			self.session.set_window_focused(*focused);
 			if *focused {
@@ -340,8 +327,6 @@ impl Doc for Tern {
 		if super::csd::apply(self, host) {
 			return;
 		}
-		#[cfg(target_os = "linux")]
-		super::tabwindows::sync(self, host);
 		if self.quit {
 			super::file::quit(self);
 			crate::filetree::save_state(&mut self.session);
