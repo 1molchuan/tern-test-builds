@@ -250,6 +250,9 @@ struct Foot {
 	root:  NodeId,
 	/// The program glyph's host.
 	icon:  NodeId,
+	/// The glyph mounted in `icon`: remounting an unchanged one would
+	/// replace its nodes (and their rasters) on every sync.
+	glyph: Option<Icon>,
 	/// Name.
 	name:  NodeId,
 	/// Facts (id, parent, user, state, age, threads).
@@ -280,6 +283,8 @@ pub struct ProcsView {
 	mode:     SegmentedHandle,
 	/// Pause or resume sampling.
 	pause:    NodeId,
+	/// The glyph mounted in `pause` (Pause or Play).
+	paused:   Option<Icon>,
 	/// The update interval button.
 	speed:    NodeId,
 	/// The column headers, by [`Column::ALL`].
@@ -494,6 +499,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 		count: r.count,
 		mode,
 		pause: r.pause,
+		paused: None,
 		speed: r.speed,
 		heads,
 		list: r.list,
@@ -502,6 +508,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 		foot: Foot {
 			root:  r.foot,
 			icon:  r.icon,
+			glyph: None,
 			name:  r.name,
 			facts: r.facts,
 			cmd:   r.cmd,
@@ -649,13 +656,16 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, procs: 
 /// The bar's controls: the list/tree switch, pause, the interval, the
 /// sort headers.
 fn sync_bar(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, procs: &Procs) {
-	ui.clear_children(view.pause);
 	let (icon, label) = if procs.paused {
 		(Icon::Play, "Resume updates")
 	} else {
 		(Icon::Pause, "Pause updates")
 	};
-	Component::<Tern>::mount(icon, ui, view.pause);
+	if view.paused != Some(icon) {
+		view.paused = Some(icon);
+		ui.clear_children(view.pause);
+		Component::<Tern>::mount(icon, ui, view.pause);
+	}
 	ui.set_attr(view.pause, "title", label);
 	ui.set_attr(view.pause, "aria-label", label);
 	ui.toggle_class(view.pause, "on", procs.paused);
@@ -759,16 +769,19 @@ fn trace(ui: &mut Ui<Tern>, meter: &Meter, shares: impl ExactSizeIterator<Item =
 
 /// The selection's details: one process's name, facts and command line,
 /// or how many are selected with their sums.
-fn sync_foot(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot) {
+fn sync_foot(ui: &mut Ui<Tern>, view: &mut ProcsView, snap: &Snapshot) {
 	let picked = view.picked(snap);
-	let foot = &view.foot;
+	let foot = &mut view.foot;
 	ui.toggle_class(foot.root, "on", !picked.is_empty());
 	let Some(first) = picked.first() else {
 		return;
 	};
-	ui.clear_children(foot.icon);
 	let icon = table::glyph(first).unwrap_or(Icon::Cpu);
-	Component::<Tern>::mount(icon, ui, foot.icon);
+	if foot.glyph != Some(icon) {
+		foot.glyph = Some(icon);
+		ui.clear_children(foot.icon);
+		Component::<Tern>::mount(icon, ui, foot.icon);
+	}
 	let stopped = picked
 		.iter()
 		.all(|p| p.state == stencil_procs::State::Stopped);

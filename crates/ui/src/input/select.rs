@@ -90,6 +90,13 @@ fn paragraph_point(
 	Some([x + scroll[0] - inline.origin[0], y + scroll[1] - inline.origin[1]])
 }
 
+/// How far viewport point `pos` is above or below `inline` (held by
+/// `holder`), 0 within its lines; `None` when the point does not map.
+fn ifc_distance(doc: &Document, holder: NodeId, inline: &InlineLayout, pos: [f32; 2]) -> Option<f32> {
+	let [_, y] = paragraph_point(doc, holder, inline, pos)?;
+	Some((-y).max(y - inline.paragraph.height).max(0.0))
+}
+
 /// The IFC of `holder` vertically nearest to paragraph-space point `pos`.
 fn pick_ifc(doc: &Document, holder: NodeId, pos: [f32; 2]) -> Option<&InlineLayout> {
 	let mut best: Option<(f32, &InlineLayout)> = None;
@@ -97,10 +104,9 @@ fn pick_ifc(doc: &Document, holder: NodeId, pos: [f32; 2]) -> Option<&InlineLayo
 		if !has_text(doc, inline) {
 			continue;
 		}
-		let Some([_, y]) = paragraph_point(doc, holder, inline, pos) else {
+		let Some(distance) = ifc_distance(doc, holder, inline, pos) else {
 			continue;
 		};
-		let distance = (-y).max(y - inline.paragraph.height).max(0.0);
 		if best.is_none_or(|(d, _)| distance < d) {
 			best = Some((distance, inline));
 		}
@@ -165,36 +171,43 @@ fn position_in(
 		})
 }
 
-/// The IFC holder inside `element` vertically nearest to `pos` (pointer over
-/// a block's padding or gaps between paragraphs).
-fn nearest_holder(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<NodeId> {
-	let mut best: Option<(f32, NodeId)> = None;
+/// The IFC with text inside `element` (its own included) nearest to `pos`
+/// (pointer over a block's padding, a gap between paragraphs, or beside the
+/// lines of a block whose own text is only part of it, like a list item's
+/// first line above its nested list): vertically, then horizontally from
+/// its holder's box, the first in tree order at a tie.
+fn nearest_ifc(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<(NodeId, &InlineLayout)> {
+	let mut best: Option<((f32, f32), NodeId, &InlineLayout)> = None;
 	let mut stack: SmallVec<[NodeId; 32]> = SmallVec::new();
 	stack.push(element);
 	while let Some(node) = stack.pop() {
-		let n = doc.node(node);
-		if ifcs(doc, node).any(|inline| has_text(doc, inline)) {
+		let mut held = ifcs(doc, node).filter(|inline| has_text(doc, inline)).peekable();
+		if held.peek().is_some() {
 			let rect = paint::client_rect(doc, node);
-			let distance = (rect.y - pos[1]).max(pos[1] - (rect.y + rect.h)).max(0.0);
-			if best.is_none_or(|(d, _)| distance < d) {
-				best = Some((distance, node));
+			let across = (rect.x - pos[0]).max(pos[0] - (rect.x + rect.w)).max(0.0);
+			for inline in held {
+				let Some(down) = ifc_distance(doc, node, inline, pos) else {
+					continue;
+				};
+				if best.is_none_or(|(d, ..)| (down, across) < d) {
+					best = Some(((down, across), node, inline));
+				}
 			}
 		}
-		stack.extend(n.children.iter().rev().copied());
+		stack.extend(doc.node(node).children.iter().rev().copied());
 	}
-	best.map(|(_, node)| node)
+	best.map(|(_, holder, inline)| (holder, inline))
 }
 
 /// The text position under (or nearest to) viewport point `pos` over
-/// `element`, selectable or not.
+/// `element`, selectable or not: in the IFC `element` lays out or takes
+/// part in when the point is level with its lines, else in the nearest
+/// one inside `element`.
 fn position_near(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<TextPos> {
-	if let Some((holder, inline)) = ifc_of(doc, element, pos) {
-		position_in(doc, holder, inline, pos)
-	} else {
-		let holder = nearest_holder(doc, element, pos)?;
-		let inline = pick_ifc(doc, holder, pos)?;
-		position_in(doc, holder, inline, pos)
-	}
+	let own = ifc_of(doc, element, pos);
+	let level = own.filter(|&(holder, inline)| ifc_distance(doc, holder, inline, pos) == Some(0.0));
+	let (holder, inline) = level.or_else(|| nearest_ifc(doc, element, pos)).or(own)?;
+	position_in(doc, holder, inline, pos)
 }
 
 /// The selectable text position under (or nearest to) viewport point `pos`

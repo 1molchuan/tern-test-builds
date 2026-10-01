@@ -1552,6 +1552,41 @@ fn shift_click_past_a_rerendered_anchor_starts_a_new_selection() {
 	assert_eq!(selection_text(&app.ui), "second");
 }
 
+/// Dragging beside a block's nested blocks (a list item's indent, left of
+/// its nested list) selects up to the nested line level with the pointer,
+/// not back into the block's own first line.
+#[test]
+fn a_drag_beside_nested_blocks_selects_up_to_the_line_level_with_it() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"select.css",
+		"html,body{margin:0;font:16px/20px sans-serif}p{margin:0}.nested{margin-left:40px}",
+		0,
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let item = el(&mut app, body, Tag::Div);
+	app.ui.append_text(item, "head");
+	let nested = el(&mut app, item, Tag::Div);
+	app.ui.add_class(nested, "nested");
+	for line in ["one", "two"] {
+		let p = el(&mut app, nested, Tag::P);
+		app.ui.append_text(p, line);
+	}
+	app.ui.update(0.0);
+	send_real(&mut app, InputEvent::PointerDown {
+		x:       1.0,
+		y:       10.0,
+		button:  PointerButton::Primary,
+		clicks:  1,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	});
+	send_real(&mut app, move_at(5.0, 50.0));
+	assert_eq!(app.ui.input.hovered, Some(item), "the pointer is over the item, not its text");
+	assert_eq!(selection_text(&app.ui), "head\none");
+}
+
 /// A laid-out app with one `.g` element in `<body>`, styled by `css`.
 fn grip_app(css: &str) -> (App, NodeId) {
 	let mut app = app();
