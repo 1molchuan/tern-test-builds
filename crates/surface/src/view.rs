@@ -58,7 +58,7 @@ use crate::{
 	kinds::{
 		self, Children, chips,
 		editing::{Motion, Op as EditOp},
-		editor::Edited,
+		editor::{Edited, Misspelling},
 	},
 	palette,
 	props::{Extent, Props},
@@ -477,6 +477,8 @@ pub struct State {
 	/// [`Env::native_editing`] at the last sync, for a program that applies
 	/// `edit` events.
 	pub native_edit:   bool,
+	/// The program applies `edit` events.
+	edits:             bool,
 	/// [`Env::plain_links`] at the last sync.
 	plain_links:       bool,
 	/// Node shown as the find hit.
@@ -780,6 +782,7 @@ impl View {
 			pin: None,
 			focus: None,
 			native_edit: false,
+			edits: false,
 			plain_links: false,
 			hit: None,
 			look: (0, 0, 0),
@@ -816,7 +819,8 @@ impl View {
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;
 		let mut changed = std::mem::take(&mut st.dirty);
-		st.native_edit = env.native_editing && env.surfaces.edits();
+		st.edits = env.surfaces.edits();
+		st.native_edit = env.native_editing && st.edits;
 		st.plain_links = env.plain_links;
 		if st.sf != surface.id() {
 			surface.id().clone_into(&mut st.sf);
@@ -1055,6 +1059,34 @@ impl View {
 		st.refit.push(id);
 		st.dirty = true;
 		Some(edited)
+	}
+
+	/// The misspelled word drawn under viewport point `at` in an editor, with
+	/// its replacement guesses: a context menu offers them, a pick goes
+	/// through [`View::replace`]. `None` off a `typo` decoration, without a
+	/// spell checker, or when the program does not apply `edit` events.
+	pub fn misspelling_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<Misspelling> {
+		let st = self.st.borrow();
+		eprintln!("DBG edits={} checker={}", st.edits, ui.spell_checker().is_some());
+		if !st.edits {
+			return None;
+		}
+		st.nodes
+			.iter()
+			.filter(|(_, m)| matches!(m.kind, Kind::Editor | Kind::Input) && ui.contains(m.el))
+			.find_map(|(id, m)| kinds::editor::misspelling_at(ui, m, id, at))
+	}
+
+	/// The `edit` event (its `sf` set) replacing `typo` with `with`, for the
+	/// host to send the program; `None` when the editor is gone or its text
+	/// no longer holds the word.
+	pub fn replace(&self, typo: &Misspelling, with: &str) -> Option<Value> {
+		let st = self.st.borrow();
+		let mut event = kinds::editor::replace(st.nodes.get(&typo.node)?, typo, with)?;
+		if let Value::Object(ev) = &mut event {
+			ev.insert("sf".into(), Value::String(st.sf.clone()));
+		}
+		Some(event)
 	}
 
 	/// The focused editor's drawn caret element, if any.

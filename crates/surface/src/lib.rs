@@ -57,7 +57,10 @@ pub mod view;
 use stencil_ui::Ui;
 
 pub use self::{
-	kinds::{editing::Op as EditOp, editor::Edited},
+	kinds::{
+		editing::Op as EditOp,
+		editor::{Edited, Misspelling},
+	},
 	view::{Chat, Env, Hosts, MenuItem, Output, View, Zoomed},
 };
 

@@ -34,6 +34,10 @@
 //! without the focus (and not `readonly`) it asks the program for the keys
 //! with a `focus` event instead.
 //!
+//! A context menu over a `typo` decoration offers the window spell
+//! checker's guesses for it ([`misspelling_at`]); a pick goes to the
+//! program as an `edit` event replacing the word ([`replace`]).
+//!
 //! omp's composer may draw its Markdown as it will read ([`markdown`],
 //! `.markdown` on the field, never `.md`, kit's prose look): each run then
 //! sits in a `span.md-*` inside its selection span, its syntax hidden away
@@ -324,6 +328,20 @@ struct Run {
 	start: usize,
 	/// Its length in bytes.
 	len:   usize,
+}
+
+/// A misspelled word drawn in an editor (a `typo` decoration) and its
+/// replacement guesses, for a context menu ([`crate::View::misspelling_at`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Misspelling {
+	/// The editor node.
+	pub node:    String,
+	/// The word's UTF-16 range in the editor's text.
+	pub range:   Range<usize>,
+	/// The word.
+	pub word:    String,
+	/// Replacements, best first (possibly none).
+	pub guesses: Vec<String>,
 }
 
 /// What a native edit hands the host ([`crate::View::edit`]).
@@ -672,6 +690,52 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 	}
 	ed.reselect(ui, el);
 	Some(out)
+}
+
+/// The `typo` decoration of editor `m` (node `id`) under viewport point `at`,
+/// with the document's spell checker's guesses for it. `None` off a typo or
+/// without a checker. Needs layout.
+pub fn misspelling_at<A: 'static>(
+	ui: &Ui<A>,
+	m: &Mounted,
+	id: &str,
+	at: [f32; 2],
+) -> Option<Misspelling> {
+	let checker = ui.spell_checker()?;
+	let hit = stencil_ui::paint::hit_test(ui, at[0], at[1])?;
+	eprintln!("DBG hit={hit:?} at={at:?}");
+	let typo = ui.closest(hit, ".sf-t-typo")?;
+	eprintln!("DBG typo={typo:?}");
+	if !ui.ancestors(typo).any(|a| a == m.el) {
+		return None;
+	}
+	let ed = m.get::<Ed>()?;
+	let (flow, d) = (ed.text?, ed.drawn.as_ref()?);
+	let runs = runs(ui, flow, d.text.len())?;
+	let off = byte_to_utf16(&d.text, byte_at(&runs, ui.text_position_at(at)?)?);
+	let decor = ed
+		.decor
+		.iter()
+		.find(|x| x.from <= off && off < x.to && x.s.split(' ').any(|t| t == "typo"))?;
+	let bytes = utf16_to_byte(&d.text, decor.from)..utf16_to_byte(&d.text, decor.to);
+	let word = d.text.get(bytes.clone())?.to_owned();
+	Some(Misspelling {
+		node: id.to_owned(),
+		range: decor.from..decor.to,
+		word,
+		guesses: checker.guesses(&d.text, bytes),
+	})
+}
+
+/// The `edit` event replacing `typo` in editor `m` with `with`, the caret
+/// after it; `None` when the editor's text no longer holds the word there.
+pub fn replace(m: &Mounted, typo: &Misspelling, with: &str) -> Option<Value> {
+	let text = &m.get::<Ed>()?.drawn.as_ref()?.text;
+	let bytes = utf16_to_byte(text, typo.range.start)..utf16_to_byte(text, typo.range.end);
+	(text.get(bytes) == Some(typo.word.as_str())).then(|| {
+		let (from, to) = (typo.range.start, typo.range.end);
+		edit_event(&typo.node, text, (from, to), with, from + len16(with))
+	})
 }
 
 /// The `edit` event (§11.2): replace `from..to` of `text` with `with` and put
