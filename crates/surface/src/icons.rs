@@ -27,6 +27,9 @@ const ALIASES: &[(&str, Icon)] = &[
 	("git", Icon::Branch),
 	("pr", Icon::Merge),
 	("tokens", Icon::Hash),
+	// The context meter's boundaries (`context.speculation`, `context.compaction`).
+	("speculation", Icon::Selection),
+	("compaction", Icon::Wand),
 	("context", Icon::Layers),
 	("cost", Icon::Hash),
 	("time", Icon::Clock),

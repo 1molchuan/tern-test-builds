@@ -31,7 +31,8 @@
 //! in ([`ARRIVE_MS`]); a closed tab's last frame fades out in place
 //! ([`LEAVE_MS`]) while its neighbours close the gap. Another session's
 //! tabs swap in sequence: the old fade out, a beat, the new fade in
-//! ([`SWAP_OUT_MS`]). Selecting a tab, a title or a status change snaps.
+//! ([`SWAP_OUT_MS`]). Selecting another tab glides the fill the same way
+//! (`update_tabs`); a title or a status change snaps.
 
 use stencil_kit::{
 	DotState, Kbd, Kbds, StatusDot,
@@ -571,12 +572,19 @@ fn sync_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 }
 
 /// Refills the tab buttons of the same tabs in place. Selecting another
-/// tab snaps the fill there, landing any glide
-/// under way.
+/// tab lands any motion under way and, where the active tab is a floating
+/// fill, glides the fill there ([`glide`]).
 fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
-	if rows.iter().zip(before).any(|(n, o)| n.on != o.on) {
+	let selected = rows.iter().zip(before).any(|(n, o)| n.on != o.on);
+	let layout = app.session.settings.layout;
+	let from = if selected {
 		end_motion(app);
-	}
+		(pill_layout(layout) && !app.ui.reduced_motion)
+			.then(|| active_box(app, before))
+			.flatten()
+	} else {
+		None
+	};
 	for (i, (row, old)) in rows.iter().zip(before).enumerate() {
 		if row != old {
 			let post = i > 0 && rows[i - 1].on;
@@ -585,6 +593,26 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 			app.tabbar.items[i] = item;
 		}
 	}
+	// A hidden strip (laid out at no size) has nothing to glide.
+	if let Some(from) = from
+		&& let Some(to) = active_box(app, rows)
+		&& from.w > 0.0
+		&& to.w > 0.0
+	{
+		let mut motion = Motion::default();
+		let ms = glide(&mut app.ui, app.tabbar.tabs, layout, &mut motion, from, to);
+		motion.timer = Some(app.ui.after(ms, end_motion));
+		app.tabbar.motion = Some(motion);
+	}
+}
+
+/// The active tab's box among `rows` (the tabs the strip shows), as
+/// [`placed`] measures it.
+fn active_box(app: &mut Tern, rows: &[TabRow]) -> Option<Rect> {
+	let on = rows.iter().find(|r| r.on)?.id;
+	placed(app, rows)
+		.into_iter()
+		.find_map(|(id, r)| (id == on).then_some(r))
 }
 
 /// Rebuilds the tab buttons.
@@ -805,35 +833,49 @@ fn animate_tabs(
 		&& pill_layout(layout)
 		&& (old != new || from != to)
 	{
-		// The fill is laid out over both places and cropped to the pill
-		// on its way.
-		let x = from.x.min(to.x);
-		let y = from.y.min(to.y);
-		let over = Rect::new(
-			x,
-			y,
-			(from.x + from.w).max(to.x + to.w) - x,
-			(from.y + from.h).max(to.y + to.h) - y,
-		);
-		let pill = ui!(ui, host => <span class="tb-pill" aria-hidden="true"/>).root;
-		let style =
-			format!("left:{}px;top:{}px;width:{}px;height:{}px", over.x, over.y, over.w, over.h);
-		ui.set_style(pill, style.as_str());
-		ui.add_class(host, "flying");
-		let radius = if layout == Layout::Studio {
-			to.h / 2.0
-		} else {
-			8.0
-		};
-		let pin = (Pin::Start, Pin::Start);
-		let (anim, ms) =
-			reveal_spring(ui, pill, over, (from, to), pin, radius, TAB_SPRING, Fill::Forwards);
-		motion.anims.push(anim);
-		motion.nodes.push(pill);
-		span = span.max(ms);
+		span = span.max(glide(ui, host, layout, &mut motion, from, to));
 	}
 	motion.timer = Some(ui.after(span, end_motion));
 	app.tabbar.motion = Some(motion);
+}
+
+/// Glides the active fill from tab box `from` to `to` (strip content
+/// coordinates) on [`TAB_SPRING`] as a `.tb-pill` in `host` (`.tb-tabs`),
+/// laid out over both places and cropped to the pill on its way, the
+/// tabs' own fill hidden meanwhile (`.flying`); records it in `motion`
+/// and returns how long it takes (ms).
+fn glide(
+	ui: &mut stencil_ui::Ui<Tern>,
+	host: NodeId,
+	layout: Layout,
+	motion: &mut Motion,
+	from: Rect,
+	to: Rect,
+) -> f64 {
+	let x = from.x.min(to.x);
+	let y = from.y.min(to.y);
+	let over = Rect::new(
+		x,
+		y,
+		(from.x + from.w).max(to.x + to.w) - x,
+		(from.y + from.h).max(to.y + to.h) - y,
+	);
+	let pill = ui!(ui, host => <span class="tb-pill" aria-hidden="true"/>).root;
+	let style =
+		format!("left:{}px;top:{}px;width:{}px;height:{}px", over.x, over.y, over.w, over.h);
+	ui.set_style(pill, style.as_str());
+	ui.add_class(host, "flying");
+	let radius = if layout == Layout::Studio {
+		to.h / 2.0
+	} else {
+		8.0
+	};
+	let pin = (Pin::Start, Pin::Start);
+	let (anim, ms) =
+		reveal_spring(ui, pill, over, (from, to), pin, radius, TAB_SPRING, Fill::Forwards);
+	motion.anims.push(anim);
+	motion.nodes.push(pill);
+	ms
 }
 
 /// An opacity fade `from` → `to`.

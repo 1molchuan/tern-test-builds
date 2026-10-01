@@ -22,7 +22,7 @@
 [data-theme=dark] .pk-sheet{box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 36px 100px -20px rgba(0,0,0,.8)}
 /* rim: the edge catches light */
 .pk-sheet::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:30;
-  background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(24,26,44,.05) 140px,rgba(24,26,44,.07));
+  background:linear-gradient(180deg,rgba(255,255,255,.95),var(--l1) 140px,var(--l1));
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
 [data-theme=dark] .pk-sheet::after{background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.06) 120px,rgba(255,255,255,.04))}
 /* A definite height: the list flexes between head and footer and scrolls
@@ -47,6 +47,8 @@
 /* the query is the head's hero: 15px, no box, a hairline divider before it */
 .pk-search{flex:1;min-width:120px;display:flex;align-items:center;height:24px;margin-left:4px;padding-left:14px;
   box-shadow:inset 1px 0 0 var(--l2);font-size:15px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden}
+/* untitled: the search follows the icon with no divider */
+.sf-picker.no-title .pk-search{margin-left:0;padding-left:0;box-shadow:none}
 /* the query splits around omp's caret: spaces at either side stay, and the caret takes no room */
 .pk-search .q{color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .pk-search .ph{color:var(--t4);overflow:hidden;text-overflow:ellipsis}
@@ -56,6 +58,9 @@
 .pk-esc{flex:none;display:inline-flex;align-items:center;height:26px;padding:0 3px;border:0;border-radius:7px;background:none;cursor:pointer}
 .pk-esc:hover{background:var(--l1)}
 .pk-esc .kbd{height:20px;min-width:28px;font-size:10.5px;color:var(--t3)}
+/* a bar action bound to escape stands in for it, until a tight bar folds it here */
+.pk-esc.dup{display:none}
+.sf-picker.fold-esc .pk-esc.folds{display:inline-flex}
 /* narrow: the scope column folds into this button (menu of scopes) */
 .pk-scopebtn{flex:none;display:none;align-items:center;gap:6px;height:28px;padding:0 8px 0 10px;border:0;border-radius:8px;
   background:var(--l1);color:var(--t2);font:500 12.5px var(--sans);cursor:pointer;max-width:160px}
@@ -74,8 +79,7 @@
 
 /* scope column: kit NavRow metrics on a faint sidebar tint */
 .pk-scopes{flex:none;width:220px;display:flex;flex-direction:column;gap:1px;padding:10px 8px;overflow-y:auto;scrollbar-width:none;
-  background:rgba(24,26,44,.02);box-shadow:inset -1px 0 0 var(--l1)}
-[data-theme=dark] .pk-scopes{background:rgba(255,255,255,.015)}
+  background:color-mix(in srgb,var(--t1) 2%,transparent);box-shadow:inset -1px 0 0 var(--l1)}
 .sf-picker.narrow .pk-scopes{display:none}
 .pk-scope.nav-row{height:30px;flex:none;gap:9px;padding:0 8px;border-radius:8px;font-size:13px;cursor:pointer}
 .pk-scope .ico{width:15px;height:15px;flex:none}
@@ -215,8 +219,10 @@
 /* cards: two lines, facts stacked right */
 .sf-picker.lay-cards .pk-row{align-items:center;gap:12px}
 .sf-picker.lay-cards .pk-row.grp{align-items:flex-end}
-.sf-picker.lay-cards .pk-label{font-size:13.5px;font-weight:550;letter-spacing:-.006em}
+.sf-picker.lay-cards .pk-label{font-size:13.5px;font-weight:500;letter-spacing:-.006em}
 .sf-picker.lay-cards .pk-txt{gap:3px}
+/* the second line: its own height in the column, one line cut with an ellipsis */
+.sf-picker.lay-cards .pk-detail{flex:none;white-space:nowrap}
 .sf-picker.lay-cards .pk-row:not(.grp) .pk-facts{flex-direction:column;align-items:flex-end;gap:3px}
 .sf-picker.lay-cards .pk-fact{font-size:11.5px}
 .sf-picker.lay-cards .pk-lead{width:22px;height:22px}
@@ -281,8 +287,7 @@
 
 /* ---------- preview */
 .pk-pv{position:relative;flex:none;width:340px;min-width:0;display:flex;flex-direction:column;overflow-y:auto;scrollbar-width:thin;
-  padding:18px 20px 20px;background:rgba(24,26,44,.02);box-shadow:inset 1px 0 0 var(--l1)}
-[data-theme=dark] .pk-pv{background:rgba(255,255,255,.02)}
+  padding:18px 20px 20px;background:color-mix(in srgb,var(--t1) 2%,transparent);box-shadow:inset 1px 0 0 var(--l1)}
 .sf-picker.lay-timeline .pk-pv{width:55%}
 .sf-picker.pv-below .pk-pv,.sf-picker.pv-below-auto .pk-pv{width:auto;height:36%;flex:none;box-shadow:inset 0 1px 0 var(--l1);padding:12px 20px}
 .sf-picker.pv-hide .pk-pv{display:none}
@@ -327,6 +332,9 @@
 /* ---------- footer: secondary actions · end actions · the primary in the corner */
 .pk-bar{flex:none;display:flex;align-items:center;gap:2px;height:48px;padding:0 10px 0 12px;box-shadow:inset 0 1px 0 var(--l1)}
 .pk-bar-fill{flex:1}
+/* tight bars (picker.rs `Fold`): the escape action moves to the head, then secondary keycaps go */
+.sf-picker.fold-esc .pk-btn.esc{display:none}
+.sf-picker.fold-keys .pk-btn:not(.primary) .kbds{display:none}
 .pk-btn{flex:none;display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 8px;border:0;border-radius:7px;background:none;
   font:500 12.5px var(--sans);color:var(--t2);cursor:pointer;white-space:nowrap;transition:background .15s,color .15s,transform .1s}
 .pk-btn:hover{background:var(--l1);color:var(--t1)}

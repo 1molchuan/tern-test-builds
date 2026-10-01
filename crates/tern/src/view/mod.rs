@@ -62,6 +62,7 @@ pub mod palette;
 pub mod panedrag;
 pub mod peek;
 pub mod picker;
+pub mod picture;
 pub mod pip;
 pub mod place;
 pub mod prefs;
@@ -259,6 +260,8 @@ pub struct Tern {
 	pub relocate:       Option<relocate::Asked>,
 	/// The closed-beta gate and the Stencil account behind it.
 	pub gate:           gate::Gate,
+	/// The signed-in account's profile picture on its avatars.
+	pub picture:        picture::Picture,
 	/// Auto update: the updater, where it stands, the Restart pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub update:         update::View,
@@ -334,6 +337,7 @@ impl Tern {
 			#[cfg(target_os = "macos")]
 			relocate: None,
 			gate: gate::Gate::default(),
+			picture: picture::Picture::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			update: update::View::default(),
 		};
@@ -372,6 +376,7 @@ impl Tern {
 		picker::sync_style(self);
 		vtabs::sync(self);
 		sessions::sync(self);
+		picture::sync(self);
 		hosts::sync(self);
 		tabbar::sync(self);
 		stage::sync(self);
@@ -428,6 +433,8 @@ impl Tern {
 		open::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		gate::poll(self);
+		#[cfg(not(target_arch = "wasm32"))]
+		picture::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::poll(self);
 		match self.session.poll() {
@@ -524,6 +531,8 @@ impl TermHost for Tern {
 	}
 
 	fn grid_menu(&mut self, id: u64, x: f32, y: f32, selected: bool) {
+		let copy = stencil_surface::EditOp::Command(stencil_ui::EditCommand::Copy);
+		let selected = selected || composer::accepts(self, copy);
 		menus::pane_menu(self, id, x, y, selected);
 	}
 
@@ -542,13 +551,19 @@ impl TermHost for Tern {
 
 	/// A `file://` link opens the file in a file block (⌥: beside, else the
 	/// default place; a host that is not this machine resolves to the pane's
-	/// host). Anything else goes through the window's system integration (a
-	/// failure becomes a toast); ⌥⌘-click opens it in a browser block beside
-	/// pane `id`.
+	/// host), a folder on this machine in the Files pane. Anything else goes
+	/// through the window's system integration (a failure becomes a toast);
+	/// ⌥⌘-click opens it in a browser block beside pane `id`. Surface links
+	/// (`surface::Ask::Open`) open here too.
 	fn open_url(&mut self, id: u64, url: &str, mods: stencil_ui::Modifiers) {
 		if let Some((path, line, col)) = file::file_url(url) {
 			let host = crate::session::hosts::host_of(id);
 			self.session.focus(id);
+			#[cfg(not(target_arch = "wasm32"))]
+			if host == crate::session::hosts::LOCAL && path.is_dir() {
+				files::open_dir(self, &file::FileRef { host, path });
+				return;
+			}
 			let how = if mods.alt {
 				file::Where::Beside
 			} else {

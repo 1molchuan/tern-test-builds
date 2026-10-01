@@ -75,7 +75,6 @@ html.lay-studio .tn-size,html.lay-studio .tn-hb{display:none}
 html.lay-studio .tn-hb.tn-split{display:inline-flex;align-items:center;justify-content:center;opacity:1;color:var(--t3)}
 html.lay-studio .tn-hb.tn-split:hover{color:var(--t1);background:var(--l1)}
 html.lay-studio .tn-hb.tn-split .ico{width:14px;height:14px}
-html.lay-studio .tn-pane.headed .tn-prog{top:30px}
 html.lay-studio .tn-find.below-head{margin-top:30px}
 html.lay-studio.tn-themed .tn-head{transition:background-color .4s var(--ease),color .4s var(--ease)}
 
@@ -107,7 +106,6 @@ html.lay-studio.dense-islands[data-theme=dark] .tn-pane::before{box-shadow:0 0 0
 html.lay-studio.dense-islands .tn-pane.headed .tn-head{border-radius:12px 12px 0 0;background:none;box-shadow:none}
 html.lay-studio.dense-islands .tn-body{overflow:hidden;border-radius:12px}
 html.lay-studio.dense-islands .tn-pane.headed .tn-body{border-radius:0 0 12px 12px}
-html.lay-studio.dense-islands .tn-pane.headed .tn-prog{top:34px;left:4px}
 
 /* ---------- vertical: session groups down the left under the lights; the
    titlebar shrinks to the sidebar's width (session button, `+`) */
@@ -117,11 +115,9 @@ html.lay-studio.tabs-v #panel{left:0}
 html.lay-studio.tabs-v #sidebar{padding:42px 6px 8px 10px}
 html.lay-studio.tabs-v .tn-stage{top:0;left:var(--vt-w)}
 html.lay-studio.tabs-v .tn-head{height:38px}
-html.lay-studio.tabs-v .tn-pane.headed .tn-prog{top:38px}
 html.lay-studio.tabs-v .tn-find.below-head{margin-top:38px}
 html.lay-studio.tabs-v.dense-islands .tn-stage{top:4px;left:calc(var(--vt-w) - 4px)}
 html.lay-studio.tabs-v.dense-islands .tn-head{height:32px}
-html.lay-studio.tabs-v.dense-islands .tn-pane.headed .tn-prog{top:36px}
 html.lay-studio.tabs-v.dense-islands .tn-find.below-head{margin-top:32px}
 
 /* the foot: a gear for Preferences, then the filter as a soft pill */
@@ -179,6 +175,7 @@ html.lay-studio .pk-sheet.f-tabs .pk-tab.on,html.lay-studio .pk-sheet.f-scopes .
 html.lay-studio .pk-head{height:52px;gap:9px;padding:0 12px 0 16px}
 html.lay-studio .pk-title .t{font-size:13.5px;letter-spacing:-.006em}
 html.lay-studio .pk-search{height:32px;margin-left:4px;padding:0 14px;border-radius:999px;background:var(--l1);box-shadow:none;font-size:14px}
+html.lay-studio .sf-picker.no-title .pk-search{margin-left:4px;padding:0 14px}
 html.lay-studio .pk-count{margin-left:4px}
 html.lay-studio .tn-cmdk .ck-top{height:52px;padding:0 10px}
 html.lay-studio .tn-cmdk .ck-top>.ico{display:none}

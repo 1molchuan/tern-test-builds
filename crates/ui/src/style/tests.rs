@@ -955,3 +955,55 @@ fn empty_follows_the_text_filling_and_emptying() {
 	doc.remove(child);
 	assert!(!shown(&mut doc), "its element child removed");
 }
+
+#[test]
+fn zoom_compounds_and_rescales_what_children_inherit() {
+	let mut doc = doc_with(
+		".z{zoom:2;font-size:10px;letter-spacing:1px;padding-top:3px}
+		 .in{zoom:150%;padding-top:4px;margin-top:1em;width:calc(100% - 2px)}
+		 .plain{padding-top:4px}",
+	);
+	let body = doc.body();
+	let z = el(&mut doc, body, Tag::Div, "z");
+	let inner = el(&mut doc, z, Tag::Div, "in");
+	let plain = el(&mut doc, z, Tag::Div, "plain");
+	let s = style(&mut doc, z);
+	assert_eq!((s.zoom(), s.font_size(), px(&s, Property::PaddingTop)), (2.0, 20.0, 6.0));
+	let s = style(&mut doc, inner);
+	assert_eq!(s.zoom(), 3.0, "zoom multiplies the parent's");
+	assert_eq!(s.font_size(), 30.0, "the inherited font size follows the new zoom");
+	assert_eq!(px(&s, Property::LetterSpacing), 3.0);
+	assert_eq!(px(&s, Property::PaddingTop), 12.0);
+	assert_eq!(px(&s, Property::MarginTop), 30.0, "em reads the zoomed font size");
+	assert_eq!(s.px(Property::Width, 100.0), 94.0, "percentages stay, px inside calc zoom");
+	let s = style(&mut doc, plain);
+	assert_eq!((s.zoom(), s.font_size(), px(&s, Property::PaddingTop)), (2.0, 20.0, 8.0));
+}
+
+#[test]
+fn changing_a_zoom_restyles_children_that_declare_their_lengths() {
+	let mut doc = doc_with(".c{font-size:10px;line-height:14px}");
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "");
+	let child = el(&mut doc, host, Tag::Div, "c");
+	assert_eq!(style(&mut doc, child).font_size(), 10.0);
+	doc.set_style(host, "zoom:1.5");
+	let s = style(&mut doc, child);
+	assert_eq!((s.font_size(), px(&s, Property::LineHeight)), (15.0, 21.0));
+	doc.set_style(host, "");
+	assert_eq!(style(&mut doc, child).font_size(), 10.0);
+}
+
+#[test]
+fn svg_content_keeps_user_units_under_zoom() {
+	let mut doc = doc_with(".z{zoom:2} svg{stroke-width:3px} .p{stroke-dashoffset:2px}");
+	let body = doc.body();
+	let z = el(&mut doc, body, Tag::Div, "z");
+	let svg = el(&mut doc, z, Tag::Svg, "");
+	let path = el(&mut doc, svg, Tag::Path, "p");
+	assert_eq!(px(&style(&mut doc, svg), Property::StrokeWidth), 6.0);
+	let s = style(&mut doc, path);
+	assert_eq!(s.zoom(), 1.0);
+	assert_eq!(px(&s, Property::StrokeWidth), 3.0, "inherited back to user units");
+	assert_eq!(px(&s, Property::StrokeDashoffset), 2.0);
+}

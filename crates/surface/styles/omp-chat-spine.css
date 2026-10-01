@@ -39,7 +39,7 @@
 /* ---------- user: a gradient disc, "You", the message as plain prose */
 .sf-chat-spine.sf-main>.sf-card[data-role^="omp.user"]{margin-top:0;border-radius:0;background:none;box-shadow:none}
 [data-theme=light] .sf-chat-spine.sf-main>.sf-card[data-role^="omp.user"]{box-shadow:none}
-.sf-chat-spine.sf-main>.sf-card[data-role="omp.user"]::before{background:linear-gradient(135deg,#5b6cff,#a86af4);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+.sf-chat-spine.sf-main>.sf-card[data-role="omp.user"]::before{background:var(--grad);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
 .sf-chat-spine.sf-main>.sf-card[data-role="omp.user.synthetic"]::before{background:var(--sp-node);box-shadow:inset 0 0 0 1px var(--l3)}
 .sf-chat-spine.sf-main>.sf-card[data-role^="omp.user"]>.sf-card-body{gap:6px;padding:4px 0 0}
 .sf-chat-spine.sf-main>.sf-card[data-role^="omp.user"]>.sf-card-body::before{content:"You";font:500 12px/1 var(--sans);letter-spacing:-.003em;color:var(--t3)}
@@ -58,7 +58,7 @@
 /* thinking: a quiet 28px row beside its dot */
 .sf-chat-spine .sf-section[data-role^="omp.thinking"]>.sf-section-head{min-height:28px;font:12.5px/1.3 var(--sans);letter-spacing:-.003em;color:var(--t3)}
 .sf-chat-spine .sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{min-height:28px;font-size:12px;color:var(--t4)}
-.sf-chat-spine .sf-section[data-role^="omp.thinking"]>.sf-section-body{--sf-think-lh:20px;margin:0 0 4px;padding:0;box-shadow:none;font:italic 13px var(--sans);line-height:var(--sf-think-lh);letter-spacing:-.003em}
+.sf-chat-spine .sf-section[data-role^="omp.thinking"]>.sf-section-body{margin:0 0 4px;padding:0;box-shadow:none;font:italic 13px/20px var(--sans);letter-spacing:-.003em}
 /* the idle recap: the thought's face; its history icon covers the dot on the rail, the first line centred on it */
 .sf-chat-spine .sf-row[data-role="omp.recap"]{padding-top:4px;font:italic 13px/20px var(--sans);letter-spacing:-.003em}
 .sf-chat-spine.sf-main>.sf-row[data-role="omp.recap"]>.sf-icon{position:absolute;z-index:2;left:-33px;top:7px;margin:0;background:var(--sp-node)}
@@ -210,7 +210,7 @@
 /* rows above the paper: in the rail's column, the working row a node on the
    rail (its spinner sits where a block's dot would) */
 .sf-chat-spine .sf-row[data-role="omp.working"]{position:relative;height:28px;margin:0 var(--sp-side) 10px;padding:0 0 0 40px;font-size:12.5px;color:var(--t2)}
-.sf-chat-spine [data-role="omp.working"]>.sf-spinner{position:absolute;left:7px;top:7px;width:14px;height:14px}
+.sf-chat-spine [data-role="omp.working"]>.sf-spinner{position:absolute;left:7px;top:7px;justify-content:center;width:14px;height:14px}
 .sf-chat-spine [data-role="omp.working"] :is(.sf-shimmer,[data-role="omp.working.label"]){font-size:12.5px}
 .sf-chat-spine [data-role="omp.working"] .sf-elapsed{font:11.5px/1 var(--tv-font,var(--mono)),monospace;color:var(--t3)}
 .sf-chat-spine .sf-col[data-role="omp.queue"],.sf-chat-spine .sf-row[data-role="omp.hud"],.sf-chat-spine .sf-row[data-role="omp.track"]{margin:0 var(--sp-side) 8px;padding-left:40px}
@@ -236,10 +236,9 @@
 .sf-chat-spine.sf-unfocused .sf-col[data-role^="omp.editor"]{min-height:26px;gap:0}
 .sf-chat-spine .sf-caption{left:8px;font-size:12.5px}
 .sf-chat-spine.sf-unfocused .sf-row[data-role="omp.composer.bar"]{height:26px;min-height:26px}
-/* context: the dock's top hairline fills with usage, edge to edge */
-.sf-chat-spine .sf-meter[data-role="omp.composer.context"]{left:0;right:0;top:-4px}
-.sf-chat-spine [data-role="omp.composer.context"] .sf-mt-track{border-radius:0;background:none}
-.sf-chat-spine [data-role="omp.composer.context"] .sf-mt-fill{border-radius:0 2px 2px 0}
+/* context: the dock's top hairline fills with usage, from the pane's edge
+   to just short of its right one, where the window's size reads on hover */
+.sf-chat-spine .sf-meter[data-role="omp.composer.context"]{left:0;right:16px}
 /* toolbar: segments as quiet 26px buttons, hairline separators */
 .sf-chat-spine .sf-status[data-role="omp.status"]{height:30px;margin:0 -8px;padding:0 220px 0 0;background:none;box-shadow:none;font:12px/1 var(--sans);letter-spacing:-.003em;color:var(--t2)}
 .sf-chat-spine .sf-status[data-role="omp.status"] .sf-st-l,.sf-chat-spine .sf-status[data-role="omp.status"] .sf-st-r{gap:2px}
@@ -491,7 +490,7 @@
 .sf-chat-spine .sf-picker.lay-timeline .pk-row,.sf-chat-spine .sf-picker.lay-timeline .pk-row[data-node=assistant],.sf-chat-spine .sf-picker.lay-timeline .pk-row[data-node=tool]{gap:10px;padding-left:10px}
 .sf-chat-spine .pk-lead.pk-tl{width:22px}
 .sf-chat-spine .pk-lead.pk-tl::before{background:var(--l2)}
-.sf-chat-spine .pk-node.n-user{width:16px;height:16px;background:linear-gradient(135deg,#5b6cff,#a86af4);box-shadow:0 0 0 3px var(--sp-node)}
+.sf-chat-spine .pk-node.n-user{width:16px;height:16px;background:var(--grad);box-shadow:0 0 0 3px var(--sp-node)}
 .sf-chat-spine .pk-node.n-assistant{width:14px;height:14px;background:radial-gradient(circle,var(--t4) 0 2px,var(--sp-node) 2.5px);box-shadow:inset 0 0 0 1px var(--l3)}
 .sf-chat-spine .pk-node.n-tool{width:18px;height:18px;color:var(--t3);background:var(--sp-node);box-shadow:inset 0 0 0 1px var(--l2)}
 .sf-chat-spine .pk-node.n-tool .ico{width:10px;height:10px}
@@ -625,7 +624,8 @@
 .sf-chat-spine .sf-row[data-role^="omp.app.git.toggle.set"] .sf-icon{color:var(--t1)}
 .sf-chat-spine .sf-row[data-role$=".on"][data-role^="omp.app.git.toggle"]{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55)}
 .sf-chat-spine [data-role="omp.app.git.commit-info"]{box-shadow:inset 0 -1px 0 var(--l2)}
-.sf-chat-spine [data-role="omp.app.git.avatar"]{color:#fff;background:linear-gradient(135deg,#5b6cff,#a86af4)}
+/* the initials in the surface colour: the gradient's stops keep contrast with it in either appearance */
+.sf-chat-spine [data-role="omp.app.git.avatar"]{color:var(--panel);background:var(--grad)}
 /* ps: process rows as a table, the log in a hairline frame */
 .sf-chat-spine .sf-section[data-role="omp.app.ps.scope"]>.sf-section-head{font:550 12.5px/1.3 var(--sans);color:var(--t2)}
 .sf-chat-spine .sf-list[data-role="omp.ps.processes"] .sf-item{min-height:30px;border-radius:7px}

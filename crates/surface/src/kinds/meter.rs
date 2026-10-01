@@ -3,8 +3,11 @@
 //!
 //! The level ([`level`]) comes from `thresholds` (`warn`, `bad`) and tints
 //! the fill unless the node sets its own `tone`. `marks` are ticks on the
-//! track (the auto-compaction threshold); `parts` replace the single fill
+//! track (the auto-compaction threshold); a bar mark with an `icon` carries
+//! it on the track, which breaks for it (a mask on the rail and fills, half
+//! `--sf-mt-gap` either side, [`gap_mask`]). `parts` replace the single fill
 //! and take the colour a span of their token draws in ([`tokens::fill_color`]).
+//! `label` reads the value, `total` the whole (a context window's `200K`).
 //! On first show the fill grows from zero (`meter-fill`, .6s); later values
 //! ease (.4s, CSS). Reduced motion draws the value at once. A block grid
 //! with `steps` is one row of that many cells (`data-steps`: the effort
@@ -12,13 +15,15 @@
 //! columns by the size's rows.
 //!
 //! DOM: `div.sf-meter[data-style][data-size][data-level](role=meter) >
-//! [div.sf-mt-track > (div.sf-mt-fill | div.sf-mt-part…), div.sf-mt-mark…]
+//! [div.sf-mt-track[.gapped] > [div.sf-mt-rail], (div.sf-mt-fill |
+//! div.sf-mt-part…), div.sf-mt-mark[.icon]…]
 //! | svg.sf-mt-ring > [circle.track, circle.arc…, line.mark…]
-//! | div.sf-mt-blocks > i…` then `span.sf-mt-lbl`.
+//! | div.sf-mt-blocks > i…` then `span.sf-mt-lbl`, `span.sf-mt-total`.
 
 use std::fmt::Write as _;
 
 use serde_json::Value;
+use stencil_icons::Icon;
 use stencil_term::Node;
 use stencil_ui::{
 	HasUi, NodeId, Tag, Ui,
@@ -27,6 +32,8 @@ use stencil_ui::{
 };
 
 use crate::{
+	icons,
+	kinds::chips,
 	props::Props,
 	text::{self, Span},
 	tokens,
@@ -94,6 +101,8 @@ pub struct Mark {
 	pub tone:  String,
 	/// Tooltip.
 	pub title: String,
+	/// Drawn on a bar's track, which breaks for it.
+	pub icon:  Option<Icon>,
 }
 
 /// What a meter shows (compared before redrawing).
@@ -106,6 +115,7 @@ struct Drawn {
 	parts: Vec<Part>,
 	marks: Vec<Mark>,
 	label: Vec<Span>,
+	total: Vec<Span>,
 }
 
 /// A drawn meter.
@@ -117,6 +127,8 @@ struct Meter {
 	fills: Vec<NodeId>,
 	/// Label holder.
 	label: Option<NodeId>,
+	/// Total holder.
+	total: Option<NodeId>,
 	/// Number of block cells drawn.
 	cells: Vec<NodeId>,
 }
@@ -252,10 +264,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 					at:    p.num("at")?.clamp(0.0, 1.0),
 					tone:  p.tone().unwrap_or_default().to_owned(),
 					title: p.str("title").unwrap_or_default().to_owned(),
+					icon:  p.str("icon").and_then(icons::named),
 				})
 			})
 			.collect(),
 		label: p.text("label"),
+		total: p.text("total"),
 	};
 	let still = cx.env.reduce_motion;
 	let ui = &mut *cx.ui;
@@ -332,6 +346,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.add_class(label, "sf-mt-lbl");
 		ui.append(el, label);
 		st.label = Some(label);
+		let total = ui.create(Tag::Span);
+		ui.add_class(total, "sf-mt-total");
+		ui.append(el, total);
+		st.total = Some(total);
 	}
 	let prev = if rebuild {
 		None
@@ -341,7 +359,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if prev.as_ref() != Some(&next.parts) || rebuild {
 		let grow = first && !still;
 		match next.style {
-			Style::Bar => fill_bar(ui, &st.fills, &next.parts, grow),
+			Style::Bar => {
+				fill_bar(ui, &st.fills, &next.parts, grow);
+				gap_fills(ui, &st.fills, &next.parts, &next.marks);
+			},
 			Style::Ring => fill_ring(ui, &st.fills, &next.parts, grow),
 			Style::Blocks => fill_blocks(ui, &st.cells, &next.parts),
 		}
@@ -351,6 +372,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	{
 		text::render(ui, label, &next.label);
 		ui.toggle_class(label, "sf-hidden", next.label.is_empty());
+	}
+	if let Some(total) = st.total
+		&& st.drawn.as_ref().is_none_or(|d| d.total != next.total)
+	{
+		text::render(ui, total, &next.total);
+		ui.toggle_class(total, "sf-hidden", next.total.is_empty());
 	}
 	st.drawn = Some(next);
 }
@@ -380,6 +407,15 @@ pub(crate) fn build_bar<A: 'static>(
 ) -> Vec<NodeId> {
 	let track = ui.create(Tag::Div);
 	ui.add_class(track, "sf-mt-track");
+	let gaps = icon_gaps(marks);
+	if let Some(mask) = gap_mask(&gaps, 0.0, 1.0) {
+		// The rail draws the track's line so the mask spares the marks.
+		ui.add_class(track, "gapped");
+		let rail = ui.create(Tag::Div);
+		ui.add_class(rail, "sf-mt-rail");
+		ui.set_style_prop(rail, "mask-image", &mask);
+		ui.append(track, rail);
+	}
 	let mut fills = Vec::with_capacity(parts.len());
 	for (i, part) in parts.iter().enumerate() {
 		let f = ui.create(Tag::Div);
@@ -414,10 +450,59 @@ pub(crate) fn build_bar<A: 'static>(
 		if !mark.title.is_empty() {
 			ui.set_attr(t, "title", mark.title.clone());
 		}
+		if let Some(icon) = mark.icon {
+			ui.add_class(t, "icon");
+			chips::append_icon(ui, t, icon);
+		}
 		ui.append(track, t);
 	}
 	ui.append(el, track);
 	fills
+}
+
+/// Where the bar breaks: the positions (0–1) of the marks carrying icons.
+fn icon_gaps(marks: &[Mark]) -> Vec<f64> {
+	marks
+		.iter()
+		.filter(|m| m.icon.is_some())
+		.map(|m| m.at)
+		.collect()
+}
+
+/// Breaks the fills for the icon marks, each in its own coordinates.
+fn gap_fills<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Part], marks: &[Mark]) {
+	let gaps = icon_gaps(marks);
+	if gaps.is_empty() {
+		return;
+	}
+	let mut at = 0.0;
+	for (&f, part) in fills.iter().zip(parts) {
+		let mask = gap_mask(&gaps, at, part.value);
+		ui.set_style_prop(f, "mask-image", mask.as_deref().unwrap_or("none"));
+		at += part.value;
+	}
+}
+
+/// A mask for an element spanning `from..from + span` of the track that
+/// hides `--sf-mt-gap` around each of `gaps` (track positions, 0–1); `None`
+/// without gaps or span.
+pub fn gap_mask(gaps: &[f64], from: f64, span: f64) -> Option<String> {
+	if gaps.is_empty() || span <= 0.0 {
+		return None;
+	}
+	let mut sorted = gaps.to_vec();
+	sorted.sort_by(f64::total_cmp);
+	let mut mask = String::from("linear-gradient(90deg,#000");
+	for g in sorted {
+		let at = (g - from) / span * 100.0;
+		let (lo, hi) = (
+			format!("calc({at:.3}% - var(--sf-mt-gap, 14px) / 2)"),
+			format!("calc({at:.3}% + var(--sf-mt-gap, 14px) / 2)"),
+		);
+		let _ = write!(mask, " {lo},transparent {lo},transparent {hi},#000 {hi}");
+	}
+	mask.push(')');
+	Some(mask)
 }
 
 /// Positions the bar's parts side by side (growing from zero on `grow`).

@@ -16,7 +16,11 @@
 //!   `close`; `Keep` in a confirm strip sends `cancel`; the empty state's
 //!   `Clear search` sends `clear`);
 //! - in a narrow sheet the scopes fold into a head button whose menu answers
-//!   `action {act:"scope", value}` (menu act `scope=<id>`).
+//!   `action {act:"scope", value}` (menu act `scope=<id>`);
+//! - in a bar too narrow for its buttons the escape action folds into the
+//!   head's esc, then secondary keycaps drop ([`Fold`]).
+//!
+//! Without a `title` the head is the icon and the search alone.
 //!
 //! Rows are virtualized: entries (items and group headers) have fixed
 //! heights per layout, a pool of absolutely positioned rows is refilled from
@@ -27,7 +31,8 @@
 //! keeps a slot on every row (`.has-cur`) so facts stay aligned.
 //!
 //! DOM: `div.sf-picker.sz-<size>.lay-<layout>[.pv-side|.pv-below|.pv-none]
-//! [.narrow][.pv-hide][.has-cur] > [div.pk-dim, div.pk-sheet(role=dialog) > [
+//! [.narrow][.pv-hide][.has-cur][.no-title][.fold-esc][.fold-keys] >
+//! [div.pk-dim, div.pk-sheet(role=dialog) > [
 //! div.pk-head > [span.pk-ic, div.pk-title, button.pk-scopebtn,
 //! div.pk-search, span.pk-count, button.pk-esc], div.pk-body >
 //! [div.pk-scopes(role=tablist), div.pk-center >
@@ -389,7 +394,8 @@ struct PickerState {
 	drawn:      FxHashMap<&'static str, Value>,
 	items:      FxHashMap<String, Item>,
 	entries:    Vec<Entry>,
-	/// Top of each entry (px), plus the total height at the end.
+	/// Top of each entry (the region's CSS px, which its zoom multiplies),
+	/// plus the total height at the end.
 	tops:       Vec<f32>,
 	hits:       FxHashMap<String, Vec<(usize, usize)>>,
 	columns:    Vec<Column>,
@@ -416,6 +422,54 @@ struct PickerState {
 	widths:     (bool, bool, bool),
 	/// The side preview was asked for.
 	pv_side:    bool,
+	/// How far the action bar is folded to fit.
+	fold:       Fold,
+	/// Width (px) the bar's buttons took at each fold level they overflowed
+	/// ([`Fold::None`], [`Fold::Esc`]): it unfolds once that much is back.
+	fold_need:  [f32; 2],
+}
+
+/// How far a bar too narrow for its buttons is folded, in order: the
+/// escape action leaves the bar for the head's esc keycap, then secondary
+/// actions drop their keycaps (the primary keeps its own).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Fold {
+	#[default]
+	None,
+	Esc,
+	Keys,
+}
+
+impl Fold {
+	/// Sets the root's `fold-esc`/`fold-keys` classes for this level.
+	fn apply<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) {
+		ui.toggle_class(root, "fold-esc", self >= Self::Esc);
+		ui.toggle_class(root, "fold-keys", self >= Self::Keys);
+	}
+
+	const fn tighter(self) -> Option<Self> {
+		match self {
+			Self::None => Some(Self::Esc),
+			Self::Esc => Some(Self::Keys),
+			Self::Keys => None,
+		}
+	}
+
+	const fn looser(self) -> Option<Self> {
+		match self {
+			Self::None => None,
+			Self::Esc => Some(Self::None),
+			Self::Keys => Some(Self::Esc),
+		}
+	}
+}
+
+/// Width (layout px) the action bar's buttons take: the last one's right
+/// edge plus the bar's end padding. While they fit, the fill stretches and
+/// this is the bar's own width.
+fn bar_need<A: 'static>(ui: &Ui<A>, bar: NodeId) -> f32 {
+	let Some(&last) = ui.children(bar).last() else { return 0.0 };
+	ui.offset_in(last, bar)[0] + ui.box_size(last)[0] + ui.node(bar).layout.padding[1]
 }
 
 impl PickerState {
@@ -465,11 +519,11 @@ impl PickerState {
 	}
 
 	/// Mounts the rows of the window over the scroller's visible part; true
-	/// when the DOM changed.
-	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	/// when the DOM changed. `zoom` is the region's ([`State::zoom`]).
+	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, zoom: f32) -> bool {
 		let Some(dom) = self.dom else { return false };
-		let top = ui.node(dom.scroll).scroll[1];
-		let h = ui.client_size(dom.scroll)[1].max(1.0);
+		let top = ui.node(dom.scroll).scroll[1] / zoom;
+		let h = (ui.client_size(dom.scroll)[1] / zoom).max(1.0);
 		let range = self.window(top, top + h);
 		let mut changed = false;
 		while self.pool.len() < range.len() {
@@ -1021,10 +1075,11 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	let pid = node.id().to_owned();
 	let id = pid.clone();
 	cx.on(scroll, EventKind::Scroll, move |st: &mut State, ui, _e| {
+		let zoom = st.zoom;
 		let Some(ps) = picker_state(st, &id) else {
 			return;
 		};
-		if ps.fill(ui) {
+		if ps.fill(ui, zoom) {
 			st.dirty = true;
 		}
 	});
@@ -1229,22 +1284,36 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 
 	// Head.
-	let title = p.text("title");
-	if changed(&mut ps.drawn, "head", &json!([get("title"), get("subtitle"), get("icon")])) {
+	if changed(
+		&mut ps.drawn,
+		"head",
+		&json!([get("title"), get("subtitle"), get("icon"), get("placeholder"), get("noun")]),
+	) {
 		chips::set_icon(ui, dom.icon, p.str("icon").and_then(icons::named).or(Some(Icon::List)));
 		ui.clear_children(dom.title);
-		let t = el(ui, dom.title, Tag::Span, "t");
-		text::append(ui, t, &title);
+		// Without a title the head is the icon and the search alone; the
+		// placeholder (else the noun) names the sheet.
+		let title = p.text("title");
 		let sub = p.text("subtitle");
 		let plain = text::plain(&title);
-		if sub.is_empty() {
-			ui.set_attr(dom.title, "title", plain.clone());
+		let untitled = plain.is_empty();
+		ui.toggle_class(root, "no-title", untitled);
+		ui.toggle_class(dom.title, "sf-hidden", untitled);
+		if untitled {
+			let name = p.str("placeholder").or(p.str("noun")).unwrap_or_default();
+			ui.set_attr(dom.sheet, "aria-label", name.trim_end_matches('…').to_owned());
 		} else {
-			let s = el(ui, dom.title, Tag::Span, "sub");
-			text::append(ui, s, &sub);
-			ui.set_attr(dom.title, "title", format!("{plain} · {}", text::plain(&sub)));
+			let t = el(ui, dom.title, Tag::Span, "t");
+			text::append(ui, t, &title);
+			if sub.is_empty() {
+				ui.set_attr(dom.title, "title", plain.clone());
+			} else {
+				let s = el(ui, dom.title, Tag::Span, "sub");
+				text::append(ui, s, &sub);
+				ui.set_attr(dom.title, "title", format!("{plain} · {}", text::plain(&sub)));
+			}
+			ui.set_attr(dom.sheet, "aria-label", plain);
 		}
-		ui.set_attr(dom.sheet, "aria-label", plain);
 	}
 	let query = p.str("query");
 	if changed(
@@ -1281,6 +1350,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// Actions (the head's esc and the backdrop use the one bound to escape).
 	if changed(&mut ps.drawn, "actions", get("actions")) {
 		draw_actions(ui, dom, p.arr("actions"));
+		// New buttons: the next fit measures them unfolded.
+		ps.fold = Fold::None;
+		ps.fold.apply(ui, root);
 	}
 
 	// Scopes.
@@ -1498,16 +1570,18 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let listing = state != "loading" && state != "error" && shown > 0;
 	ui.toggle_class(dom.list, "sf-hidden", !listing);
 	ui.toggle_class(dom.colhead, "pk-off", !listing);
-	ps.fill(ui);
+	ps.fill(ui, cx.st.zoom);
 }
 
 /// The action bar (plus the head's esc target). Secondary actions sit on
 /// the left, those flagged `end` on the right, and the primary one last,
 /// in the corner, as in a macOS sheet. The head's esc button shows only
-/// when no bar action is bound to escape.
+/// when no bar action is bound to escape, or once a tight bar folds that
+/// action away ([`Fold`]).
 fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
 	ui.clear_children(dom.bar);
 	let mut close = None;
+	let mut folds = false;
 	let mut spacer = false;
 	let (primary, rest): (Vec<Props<'_>>, Vec<Props<'_>>) = actions
 		.iter()
@@ -1522,16 +1596,20 @@ fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
 			.filter_map(Value::as_str)
 			.map(str::to_owned)
 			.collect();
-		if keys.iter().any(|k| matches!(k.as_str(), "escape" | "esc")) {
-			close = Some(id.to_owned());
-		}
+		let escape = keys.iter().any(|k| matches!(k.as_str(), "escape" | "esc"));
 		let primary = a.flag("primary");
+		if escape {
+			close = Some(id.to_owned());
+			folds = !primary;
+		}
 		if (a.flag("end") || primary) && !spacer {
 			el(ui, dom.bar, Tag::Span, "pk-bar-fill");
 			spacer = true;
 		}
 		let b = el(ui, dom.bar, Tag::Button, "pk-btn");
 		ui.toggle_class(b, "primary", primary);
+		// A tight bar folds this one into the head's esc ([`Fold::Esc`]).
+		ui.toggle_class(b, "esc", escape && !primary);
 		ui.toggle_class(b, "danger", a.flag("danger"));
 		if let Some(on) = a.bool("on") {
 			ui.toggle_class(b, "on", on);
@@ -1554,7 +1632,8 @@ fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
 		}
 	}
 	ui.toggle_class(dom.bar, "sf-hidden", actions.is_empty());
-	ui.toggle_class(dom.esc, "sf-hidden", close.is_some());
+	ui.toggle_class(dom.esc, "dup", close.is_some());
+	ui.toggle_class(dom.esc, "folds", folds);
 	let close = close.unwrap_or_else(|| "close".to_owned());
 	ui.set_attr(dom.esc, "data-v", close.clone());
 	ui.set_attr(dom.esc, "title", "Close  esc");
@@ -1808,8 +1887,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let Some(dom) = ps.dom else { return };
 	let root = m.el;
 	let ui = &mut *cx.ui;
+	let zoom = cx.st.zoom;
 	ui.flush();
-	let w = ui.box_size(dom.sheet)[0];
+	// Widths in the region's CSS px, like the constants.
+	let w = ui.box_size(dom.sheet)[0] / zoom;
 	let ps = m.state::<PickerState>();
 	let widths = (w < SCOPES_MIN, ps.pv_side && w < PREVIEW_SIDE_MIN, w < PREVIEW_MIN);
 	let mut relayout = false;
@@ -1823,8 +1904,25 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	if relayout {
 		ui.flush();
 	}
+	// Fold the action bar while its buttons overflow; unfold once the width
+	// they needed one level looser is back.
+	let bar_w = ui.box_size(dom.bar)[0] / zoom;
+	if bar_w > 0.0 {
+		loop {
+			let need = bar_need(ui, dom.bar) / zoom;
+			let next = if need > bar_w + 0.5 {
+				ps.fold.tighter().inspect(|_| ps.fold_need[ps.fold as usize] = need)
+			} else {
+				ps.fold.looser().filter(|l| bar_w >= ps.fold_need[*l as usize])
+			};
+			let Some(next) = next else { break };
+			ps.fold = next;
+			ps.fold.apply(ui, root);
+			ui.flush();
+		}
+	}
 	// Hide the lowest-priority columns until the label keeps its room.
-	let list_w = ui.box_size(dom.list)[0];
+	let list_w = ui.box_size(dom.list)[0] / zoom;
 	let mut order: Vec<usize> = (0..ps.columns.len()).collect();
 	order.sort_by(|&a, &b| ps.columns[a].priority.total_cmp(&ps.columns[b].priority));
 	let mut used: f32 = ps.columns.iter().map(|c| c.width + 12.0).sum();
@@ -1845,17 +1943,18 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	if ps.reveal {
 		ps.reveal = false;
 		if let Some(i) = ps.selected_index() {
-			let (y, h) = (ps.tops[i], ps.entry_h(i));
+			let (y, h) = (ps.tops[i] * zoom, ps.entry_h(i) * zoom);
 			let [left, current] = ui.node(dom.scroll).scroll;
 			let view_h = ui.client_size(dom.scroll)[1];
 			// Keep the sticky header's height clear above the row.
-			let at = list::reveal_offset(y - GROUP_H, h + GROUP_H, current, view_h, RevealAt::Nearest);
+			let group = GROUP_H * zoom;
+			let at = list::reveal_offset(y - group, h + group, current, view_h, RevealAt::Nearest);
 			if (at - current).abs() > 0.5 {
 				ui.scroll_to(dom.scroll, left, at.max(0.0), ScrollBehavior::Instant);
 			}
 		}
 	}
-	if ps.fill(ui) {
+	if ps.fill(ui, zoom) {
 		cx.st.dirty = true;
 	}
 }

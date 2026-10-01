@@ -11,32 +11,48 @@
 //!
 //! | Keys | |
 //! | --- | --- |
-//! | ⇧ ←/→, ⇧⌥ ←/→ (word), ⇧⌘ ←/→ or ⇧Home/End (line) | extend the selection |
+//! | ⇧ ←/→, ⇧⌥ ←/→ or ⇧⌃ ←/→ (word), ⇧⌘ ←/→ or ⇧Home/End (line) | extend the selection |
 //! | ⇧ ↑/↓ (visual line), ⇧⌘ ↑/↓ (text) | extend the selection |
 //! | ↑/↓ | the drawn line above or below (the program wraps at its own width); on the first or last line, and while a list is open at the caret, the program's |
 //! | ⌘←/⌘→, Home/End | the drawn line's start or end |
 //! | ⌘A | select all |
-//! | ⌘C, ⌘X | copy, cut the selection |
+//! | ⌘C, ⌘X or ⌃X | copy, cut the selection |
 //! | ←/→/↑/↓ … , ⌫, ⌦, typing, pasting | collapse, delete or replace the selection |
 //!
 //! Without a selection only the selecting keys and the drawn-line moves are
-//! Tern's; the rest stay the program's, and so does every key while it
-//! edits in Vim mode or when the composer is empty.
+//! Tern's; the rest stay the program's (⌃←/→ its word moves, ⌃X), and so
+//! does every key while it edits in Vim mode or when the composer is empty.
+//! ⌃A stays the program's line start; `"ctrl+a": "edit.select_all"` in
+//! `keybinds` makes it select all.
 
 use stencil_surface::EditOp;
+use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers};
 
 use super::Tern;
 
-/// The text-field command `key` with `m` is, for the keys the composer
-/// may take: macOS bindings, never with ⌃ (the program's control keys) or
-/// ⌥⌘ (pane focus and moves).
-const fn command(key: &Key, m: Modifiers) -> Option<EditCommand> {
+/// The text-field command `key` with `m` is on `keyboard`, for the keys the
+/// composer may take: macOS bindings, never with ⌥⌘ (pane focus and moves)
+/// or ⌃, the program's control keys, but for the selecting ⇧⌃←/→ beside the
+/// program's ⌃←/→ word moves and cut on ⌃X on Apple keyboards (`ctrl` is
+/// the Windows or Super key on PCs).
+const fn command(keyboard: Keyboard, key: &Key, m: Modifiers) -> Option<EditCommand> {
 	use EditCommand as E;
-	if m.ctrl || (m.meta && m.alt) {
+	let extend = m.shift;
+	if m.meta && m.alt {
 		return None;
 	}
-	let extend = m.shift;
+	if m.ctrl {
+		if keyboard.is_pc() || m.meta || m.alt {
+			return None;
+		}
+		return match key {
+			Key::Left => Some(E::MoveWordLeft { extend }),
+			Key::Right => Some(E::MoveWordRight { extend }),
+			Key::Char('x' | 'X') if !m.shift => Some(E::Cut),
+			_ => None,
+		};
+	}
 	Some(match key {
 		Key::Left if m.meta => E::MoveLineStart { extend },
 		Key::Left if m.alt => E::MoveWordLeft { extend },
@@ -74,7 +90,7 @@ fn focused_grid(app: &Tern) -> Option<u64> {
 
 /// Whether the focused composer takes `key` from the program now.
 pub fn takes(app: &Tern, key: &Key, mods: Modifiers) -> bool {
-	command(key, mods).is_some_and(|c| accepts(app, EditOp::Command(c)))
+	command(Keyboard::HOST, key, mods).is_some_and(|c| accepts(app, EditOp::Command(c)))
 }
 
 /// Whether native editing applies `op` to the focused pane's composer.
@@ -94,7 +110,7 @@ pub fn accepts(app: &Tern, op: EditOp<'_>) -> bool {
 /// Runs `key` in the focused composer; false when it is not the
 /// composer's.
 pub fn key(app: &mut Tern, key: &Key, mods: Modifiers) -> bool {
-	command(key, mods).is_some_and(|c| run(app, c))
+	command(Keyboard::HOST, key, mods).is_some_and(|c| run(app, c))
 }
 
 /// Runs text-editing command `command` in the focused composer (a key or
@@ -145,13 +161,38 @@ mod tests {
 
 	#[test]
 	fn pane_and_program_chords_stay_out() {
+		let apple = |key: Key, m| command(Keyboard::Apple, &key, m);
 		// ⌥⌘ arrows focus and move panes; ⌃ keys are the program's.
-		assert_eq!(command(&Key::Left, mods(true, true, true)), None);
-		assert_eq!(command(&Key::Up, mods(false, true, true)), None);
-		let ctrl = Modifiers { ctrl: true, shift: true, ..Modifiers::default() };
-		assert_eq!(command(&Key::Up, ctrl), None);
-		assert_eq!(command(&Key::Char('a'), Modifiers { ctrl: true, ..Modifiers::default() }), None);
+		assert_eq!(apple(Key::Left, mods(true, true, true)), None);
+		assert_eq!(apple(Key::Up, mods(false, true, true)), None);
+		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+		let ctrl_shift = Modifiers { shift: true, ..ctrl };
+		assert_eq!(apple(Key::Up, ctrl_shift), None);
+		assert_eq!(apple(Key::Char('a'), ctrl), None);
+		assert_eq!(apple(Key::Char('X'), ctrl_shift), None, "⌃⇧X steps to the next prompt");
 		// ⇧⌘A opens an agent block.
-		assert_eq!(command(&Key::Char('A'), mods(true, false, true)), None);
+		assert_eq!(apple(Key::Char('A'), mods(true, false, true)), None);
+	}
+
+	#[test]
+	fn apple_ctrl_selects_by_word_and_cuts() {
+		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+		let ctrl_shift = Modifiers { shift: true, ..ctrl };
+		let on = |keyboard, key: Key, m| command(keyboard, &key, m);
+		assert_eq!(
+			on(Keyboard::Apple, Key::Left, ctrl_shift),
+			Some(EditCommand::MoveWordLeft { extend: true })
+		);
+		assert_eq!(
+			on(Keyboard::Apple, Key::Right, ctrl),
+			Some(EditCommand::MoveWordRight { extend: false })
+		);
+		assert_eq!(on(Keyboard::Apple, Key::Char('x'), ctrl), Some(EditCommand::Cut));
+		assert_eq!(on(Keyboard::Apple, Key::Left, Modifiers { alt: true, ..ctrl }), None);
+		// On a PC `ctrl` is the Windows or Super key.
+		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
+			assert_eq!(on(keyboard, Key::Left, ctrl_shift), None);
+			assert_eq!(on(keyboard, Key::Char('x'), ctrl), None);
+		}
 	}
 }

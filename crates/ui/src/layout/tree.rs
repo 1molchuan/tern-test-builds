@@ -355,6 +355,7 @@ impl Tree<'_> {
 		}
 		let style = self.doc.nodes[n].layout.data.style.clone();
 		let viewport = self.doc.viewport;
+		let zoom = self.doc.nodes[n].style.computed.zoom();
 		compute_leaf_layout(
 			inputs,
 			&style,
@@ -372,7 +373,7 @@ impl Tree<'_> {
 						let width = self.doc.nodes[n]
 							.intrinsic
 							.map_or(DEFAULT_INPUT_WIDTH, |s| s[0]);
-						[width, height]
+						[width * zoom, height]
 					},
 					Kind::Leaf => {
 						let node = &self.doc.nodes[n];
@@ -381,7 +382,7 @@ impl Tree<'_> {
 						} else {
 							[0.0, 0.0]
 						};
-						node.intrinsic.unwrap_or(fallback)
+						node.intrinsic.unwrap_or(fallback).map(|v| v * zoom)
 					},
 					_ => [0.0, 0.0],
 				};
@@ -398,14 +399,15 @@ impl Tree<'_> {
 	/// min/max constraints are resolved together. `None` without a ratio.
 	fn replaced(&self, n: NodeId, inputs: LayoutInput) -> Option<LayoutOutput> {
 		let node = &self.doc.nodes[n];
+		let cs = &*node.style.computed;
 		let natural = node
 			.intrinsic
-			.or_else(|| (node.tag() == Some(Tag::Img)).then_some([300.0, 150.0]))?;
+			.or_else(|| (node.tag() == Some(Tag::Img)).then_some([300.0, 150.0]))?
+			.map(|v| v * cs.zoom());
 		if natural[0] <= 0.0 || natural[1] <= 0.0 {
 			return None;
 		}
 		let ratio = natural[0] / natural[1];
-		let cs = &*node.style.computed;
 		let parent = inputs.parent_size;
 		let basis = parent.width.unwrap_or(0.0);
 		let b = edges(cs, BORDER, basis);

@@ -1,8 +1,8 @@
 # Tool cards: bash running with streamed output, then the finished turn (bash collapsed to its preview, an edit's diff, a read), then Ctrl+O expanding the bash output.
 ready
-surface-play "goldens/fixtures/omp-tools.jsonl" until 28
+surface-play "goldens/fixtures/omp-tools.jsonl" until 24
 shot omp-tools-running
-surface-play "goldens/fixtures/omp-tools.jsonl" from 28 until 49
+surface-play "goldens/fixtures/omp-tools.jsonl" from 24 until 39
 shot omp-tools
-surface-play "goldens/fixtures/omp-tools.jsonl" from 49 until 50
+surface-play "goldens/fixtures/omp-tools.jsonl" from 39 until 40
 shot omp-tools-expanded

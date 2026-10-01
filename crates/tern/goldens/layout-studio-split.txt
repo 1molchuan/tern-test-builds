@@ -1,5 +1,6 @@
 # Studio, split: two headed panes under three tabs with mixed programs, so the Deck icons show.
 layout studio
+pane-headers split
 ready
 running "btop"
 tab new

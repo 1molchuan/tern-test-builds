@@ -3,6 +3,6 @@ size 1315 912
 ready
 palette "Chat style: Spine"
 key Enter
-surface-play "goldens/fixtures/omp-chat.jsonl" until 4
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
 wait 300
 shot omp-chat-spine

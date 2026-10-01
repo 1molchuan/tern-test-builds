@@ -186,6 +186,21 @@ fn hit_and_caret_agree() {
 }
 
 #[test]
+fn caret_after_hard_break_starts_the_next_line() {
+	let mut fonts = fonts();
+	let para = ParagraphStyle { white_space: WhiteSpace::PreWrap, ..ParagraphStyle::default() };
+	// An editor's text ending in a newline, its caret element after it.
+	let paragraph = layout(&mut fonts, &[run("asdas\n", 1), run("x", 2)], None, &para);
+	assert_eq!(paragraph.lines.len(), 2);
+	assert_eq!(paragraph.caret(1, 6), (0.0, paragraph.lines[1].y, paragraph.lines[1].height));
+	// Nothing after the break: its own line, not the first line's start.
+	let alone = layout(&mut fonts, &[run("a\nasdas\n", 1)], None, &para);
+	let (x, y, _) = alone.caret(1, 8);
+	assert_eq!(y, alone.lines[1].y);
+	assert!(x > 0.0, "x {x}");
+}
+
+#[test]
 fn rasterizes_capital_a() {
 	let mut fonts = fonts();
 	let paragraph = layout(&mut fonts, &text("A", &sans(14.0)), None, &ParagraphStyle::default());

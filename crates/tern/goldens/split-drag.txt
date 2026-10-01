@@ -1,4 +1,4 @@
-# Split drag and drop: a pane picked up by its header hovers over another; the accent overlay
+# Split drag and drop: a pane picked up by its grip hovers over another; the accent overlay
 # fills the half it will land in, or the centre to swap. The drop reflows the tree.
 ready
 run "ls -G"

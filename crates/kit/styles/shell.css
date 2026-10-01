@@ -22,10 +22,10 @@
 #crumbs .seg.arrive{animation:segIn .45s var(--out)}
 @keyframes segIn{from{opacity:0;transform:translateX(-4px)}}
 .spacer{flex:1;min-width:12px}
-.seg.mode-seg{position:relative;display:flex;height:30px;padding:2px;border-radius:9px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1);margin-right:10px;flex:none}
-.mode-seg button{position:relative;z-index:1;height:26px;padding:0 12px;border-radius:7px;font-size:13px;font-weight:500;color:var(--t3);transition:color .2s}
+.seg.mode-seg{position:relative;display:grid;grid-template-columns:repeat(var(--n),1fr);height:30px;padding:2px;border-radius:9px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1);margin-right:10px;flex:none}
+.mode-seg button{position:relative;z-index:1;text-align:center;height:26px;padding:0 12px;border-radius:7px;font-size:13px;font-weight:500;color:var(--t3);transition:color .2s}
 .mode-seg button.on{color:var(--t1)}
-.mode-seg .mthumb{position:absolute;top:2px;bottom:2px;left:2px;width:calc(50% - 2px);border-radius:7px;background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--l1);transition:transform .45s var(--out)}
+.mode-seg .mthumb{position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px) / var(--n));border-radius:7px;background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--l1);transition:transform .45s var(--out)}
 [data-theme=dark] .mode-seg .mthumb{background:var(--raise);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 0 0 1px var(--l2)}
 html.review .mode-seg .mthumb{transform:translateX(100%)}
 .search-trigger{height:32px;width:240px;display:flex;align-items:center;gap:8px;padding:0 5px 0 10px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2);color:var(--t3);font-size:13.5px;transition:background .15s,color .15s,box-shadow .15s;flex:none}

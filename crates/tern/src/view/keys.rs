@@ -448,13 +448,11 @@ fn restart_ended(app: &mut Tern) -> bool {
 }
 
 /// Copies pane `id`'s selection; the grid flashes it and raises its
-/// "Copied" chip.
-pub fn copy(app: &mut Tern, id: u64) {
+/// "Copied" chip. False when nothing is selected.
+pub fn copy(app: &mut Tern, id: u64) -> bool {
 	let Tern { ui, session, stage, .. } = app;
 	let term = session.pane(id).and_then(|p| p.term.as_ref());
-	if let Some(grid) = stage.grid_mut(id) {
-		grid.copy(ui, term);
-	}
+	stage.grid_mut(id).is_some_and(|grid| grid.copy(ui, term))
 }
 
 #[cfg(test)]

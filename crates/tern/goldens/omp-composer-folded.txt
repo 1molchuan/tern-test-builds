@@ -3,7 +3,7 @@
 # title, the pane's label) and the usage — under its context hairline, and the transcript takes the
 # room. Focus back and it unfolds. Then the same fold in Spine (the paper closes to one line; the
 # working row would sit above it on the rail) and Console (the prompt box closes, the strip stays,
-# the name after `π omp`), and Reader again held 150 ms into unfolding: the text line gliding open,
+# the name where the omp mark was), and Reader again held 150 ms into unfolding: the text line gliding open,
 # the chips fading in as the name fades out.
 layout tiles
 ready

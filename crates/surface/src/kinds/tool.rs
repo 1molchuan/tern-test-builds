@@ -302,8 +302,10 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			},
 			_ => text::append(ui, t, &target),
 		}
+		// The tool's `href` (on its element: ⌘-click anywhere opens it) is
+		// shown as the target's link.
 		if let Some(href) = p.str("href") {
-			ui.set_attr(t, "title", href.to_owned());
+			ui.set_attr(t, "title", format!("{href}  ⌘-click to open"));
 		}
 	}
 	for meta in p.arr("meta") {
@@ -623,7 +625,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		Some(hidden) => {
 			cx.ui.add_class(el_, "clamped");
 			cx.ui
-				.set_style_prop(el_, "--sf-clamp", &format!("{clamp}px"));
+				.set_style_prop(el_, "--sf-clamp", &format!("{}px", cx.st.css(clamp)));
 			let noun = if tail { "earlier" } else { "more" };
 			let label = if hidden == 1 {
 				format!("1 {noun} line")

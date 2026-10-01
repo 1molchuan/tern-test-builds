@@ -149,13 +149,14 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let height = host.map_or(0.0, |h| cx.ui.client_size(h)[1]);
 	if height > 0.0 && (height - pf.height).abs() > 0.5 {
 		pf.height = height;
-		cx.ui.set_style_prop(el, "height", &format!("{height}px"));
+		cx.ui
+			.set_style_prop(el, "height", &format!("{}px", cx.st.css(height)));
 	}
 	let sheet = region.is_some_and(|r| cx.ui.has_class(r, "sf-layer"));
 	if cx.ui.has_class(root, "sheet") != sheet {
 		cx.ui.toggle_class(root, "sheet", sheet);
 	}
-	let rail = !sheet && cx.ui.client_size(el)[0] < RAIL_BELOW;
+	let rail = !sheet && cx.st.css(cx.ui.client_size(el)[0]) < RAIL_BELOW;
 	if cx.ui.has_class(root, "rail") != rail {
 		cx.ui.toggle_class(root, "rail", rail);
 	}

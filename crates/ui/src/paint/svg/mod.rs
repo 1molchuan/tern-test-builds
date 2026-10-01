@@ -156,7 +156,8 @@ struct Cx<'c, 'a> {
 
 /// The user space of `svg` element `n` whose content box is `content`: user
 /// → scene transform and the viewport size in user units. `None` when a
-/// zero-size `viewBox` disables rendering.
+/// zero-size `viewBox` disables rendering. Without a `viewBox` a user unit is
+/// a CSS px at the `svg`'s zoom (its content is never zoomed itself).
 fn viewport(n: &Node, content: gfx::Rect) -> Option<(Affine2, [f32; 2])> {
 	let base = Affine2::from_translation(Vec2::new(content.x, content.y));
 	match attrs::view_box(n) {
@@ -164,7 +165,10 @@ fn viewport(n: &Node, content: gfx::Rect) -> Option<(Affine2, [f32; 2])> {
 			Some((base * attrs::Aspect::of(n).map(vb, content.w, content.h), [vb[2], vb[3]]))
 		},
 		Some(_) => None,
-		None => Some((base, [content.w, content.h])),
+		None => {
+			let zoom = n.style.computed.zoom();
+			Some((base * Affine2::from_scale(Vec2::splat(zoom)), [content.w / zoom, content.h / zoom]))
+		},
 	}
 }
 

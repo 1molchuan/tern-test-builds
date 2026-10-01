@@ -459,6 +459,20 @@ fn removed_nodes_drop_their_animations() {
 }
 
 #[test]
+fn keyframe_px_follow_the_zoom_but_the_underlying_value_does_not_twice() {
+	let mut h = Harness::new("@keyframes s { from { padding-top: 10px } }");
+	// Computed: zoom 2, padding 8px (4px declared).
+	h.restyle(style(&[(P::Animation, "s 1s linear"), (P::Zoom, "2"), (P::PaddingTop, "8px")]));
+	let padding = |h: &Harness| match h.value(P::PaddingTop) {
+		Some(Value::Length(Length::Px(v))) => v,
+		other => panic!("unexpected padding {other:?}"),
+	};
+	assert_eq!(padding(&h), 20.0);
+	h.at(500.0);
+	assert_eq!(padding(&h), 14.0, "halfway from 20px to the underlying 8px");
+}
+
+#[test]
 fn update_requests_frames_for_transitions_its_own_restyle_starts() {
 	let mut doc = Document::new();
 	let errors =

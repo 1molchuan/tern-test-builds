@@ -148,10 +148,11 @@ impl Layout {
 /// home; nothing is said twice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PaneHeaders {
-	/// Never: the tab names what runs, the veil marks the unfocused pane.
-	Never,
-	/// Once a tab is split: the default.
+	/// Never, the default: the tab names what runs, the veil marks the
+	/// unfocused pane, and a split pane is dragged by its grip.
 	#[default]
+	Never,
+	/// Once a tab is split.
 	Split,
 	/// On every pane, lone ones too.
 	Always,
@@ -316,6 +317,36 @@ impl DiffLayout {
 		match self {
 			Self::Inline => Self::Split,
 			Self::Split => Self::Inline,
+		}
+	}
+}
+
+/// How omp's composer shows what is typed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ComposerText {
+	/// Every character as typed.
+	#[default]
+	Plain,
+	/// Markdown as it will read, as Notion shows it: bold, code, links,
+	/// headings, lists and quotes styled, their syntax hidden until the
+	/// caret reaches it.
+	Markdown,
+}
+
+impl ComposerText {
+	/// Label for the palette and Settings.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Plain => "Plain text",
+			Self::Markdown => "Markdown",
+		}
+	}
+
+	/// The other one (the palette's toggle).
+	pub const fn next(self) -> Self {
+		match self {
+			Self::Plain => Self::Markdown,
+			Self::Markdown => Self::Plain,
 		}
 	}
 }
@@ -541,6 +572,8 @@ pub struct Settings {
 	/// Runs of tool calls and thoughts in chat transcripts on surfaces fold
 	/// under one "Worked · …" head, in every chat style.
 	pub surface_fold:      bool,
+	/// How omp's composer shows its draft: plain text or rendered Markdown.
+	pub composer_text:     ComposerText,
 	/// How chat transcripts on surfaces (omp's) read: Reader, Spine or
 	/// Console.
 	pub surface_chat:      Chat,
@@ -741,6 +774,7 @@ impl Default for Settings {
 			surface_headings:  None,
 			surface_diffs:     DiffLayout::default(),
 			surface_fold:      false,
+			composer_text:     ComposerText::default(),
 			surface_chat:      Chat::default(),
 			shell:             String::new(),
 			native_prompt:     true,

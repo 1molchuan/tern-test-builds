@@ -7,7 +7,7 @@ use super::timing::{Direction, Fill, Timing};
 use crate::{
 	ComputedStyle,
 	css::{self, Property, TimingFunction, Value},
-	style::Vars,
+	style::{self, Vars},
 };
 
 /// One property-specific keyframe.
@@ -255,23 +255,38 @@ pub fn sample_track(frames: &[Frame], p: f64, underlying: &Value) -> Value {
 /// Samples `effects` (in composite order) at `now` into `out`, a
 /// property-sorted overlay; neutral keyframes see `base` overridden by lower
 /// effects.
+///
+/// CSS animations and `animate()` keyframes hold declared px, which the
+/// element's zoom multiplies like the cascade's: they are sampled against the
+/// unzoomed underlying value and the result is zoomed. Transitions run
+/// between computed (already zoomed) values.
 pub fn sample(
 	effects: &[Effect],
 	base: &ComputedStyle,
 	now: f64,
 	out: &mut Vec<(Property, Value)>,
 ) {
+	let zoom = base.zoom();
 	for effect in effects {
 		let Some(p) = effect.progress(now) else {
 			continue;
 		};
+		let declared = zoom != 1.0 && !matches!(effect.kind, Kind::Transition { .. });
 		for track in &effect.tracks {
 			let slot = out.binary_search_by_key(&track.property, |(q, _)| *q);
 			let underlying = match slot {
 				Ok(i) => &out[i].1,
 				Err(_) => base.get(track.property),
 			};
-			let value = sample_track(&track.frames, p, underlying);
+			let value = if declared {
+				let mut underlying = underlying.clone();
+				style::zoom_lengths(&mut underlying, zoom.recip());
+				let mut value = sample_track(&track.frames, p, &underlying);
+				style::zoom_lengths(&mut value, zoom);
+				value
+			} else {
+				sample_track(&track.frames, p, underlying)
+			};
 			match slot {
 				Ok(i) => out[i].1 = value,
 				Err(i) => out.insert(i, (track.property, value)),

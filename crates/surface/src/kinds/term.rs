@@ -84,6 +84,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let t = m.state::<Term>();
 	let Some(mini) = t.mini.as_mut() else { return };
 	mini.set_cell(cx.ui, font, w, h);
+	// The grid is the terminal's, in window px: it undoes the region's zoom.
+	cx.ui
+		.set_style_prop(mini.root(), "zoom", &cx.st.zoom.recip().to_string());
 	if rows {
 		let lines: Vec<&str> = p.arr("lines").iter().filter_map(|v| v.as_str()).collect();
 		let cols = p
@@ -185,7 +188,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 		let r = ui.rect(mini.root());
 		if let Some(url) = mini.link_at(ev.x - r.x, ev.y - r.y) {
 			ev.stop();
-			st.out.push(Output::Open(url));
+			st.out.push(Output::Open { target: url, mods: ev.mods });
 		}
 	});
 	m.state = Some(Box::new(t));
@@ -277,7 +280,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	#[expect(clippy::cast_precision_loss, reason = "line counts far below 2^24")]
 	let (total_h, shown_h, offset_h) = (lines as f32 * h, shown as f32 * h, offset as f32 * h);
 	cx.ui
-		.set_style_prop(clip, "--sf-clip", &format!("{shown_h}px"));
+		.set_style_prop(clip, "--sf-clip", &format!("{}px", cx.st.css(shown_h)));
 	cx.ui
 		.set_style_prop(root, "height", &format!("{total_h}px"));
 	cx.ui

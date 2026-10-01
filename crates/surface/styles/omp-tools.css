@@ -47,6 +47,8 @@
 .sf-tool-target.path .name{color:var(--t1);font-weight:550}
 .sf-tool-target.path .ln{color:var(--t3)}
 .sf-tool-target.pattern .q,.sf-tool-target.query .q{color:var(--accent-ink)}
+.sf-tool[data-href]>.sf-tool-head .sf-tool-target{cursor:pointer}
+.sf-tool[data-href]>.sf-tool-head .sf-tool-target:hover{text-decoration:underline;text-decoration-color:rgba(var(--accent-rgb),.45)}
 .sf-tool-meta{flex:none;font-family:var(--tv-font,var(--mono)),monospace;font-size:12px;font-variant-numeric:tabular-nums;color:var(--t3)}
 .sf-tool-meta .add{color:var(--sf-p-toolDiffAdded,var(--ok))}
 .sf-tool-meta .del{color:var(--sf-p-toolDiffRemoved,var(--bad))}

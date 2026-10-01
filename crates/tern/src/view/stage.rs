@@ -467,7 +467,6 @@ fn mount_pane(app: &mut Tern, id: u64) {
 					on:click={move |app: &mut Tern, _| { super::file::close_pane(app, id); }}><i:x/></button>
 			</header>
 			<div ref=body class="tn-body"/>
-			<div ref=progress class="tn-prog"/>
 		</section>
 	);
 	// The grid (or page, or file) first: the card and the veil stack over
@@ -495,6 +494,9 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	};
 	let card = ui!(ui, r.body => <div class="tn-card-host"/>).root;
 	ui!(ui, r.body => <div class="tn-veil"/>);
+	// In the body, so the bar spans and clips to the content's rounded box
+	// in every layout.
+	let progress = ui!(ui, r.body => <div class="tn-prog"/>).root;
 	super::files::drag::attach_pane_body(ui, r.body, id);
 	super::panedrag::attach_pane(ui, r.root, id);
 	super::pip::attach(ui, r.root, id);
@@ -510,7 +512,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		status: r.status,
 		size: r.size,
 		zoom: r.zoom,
-		progress: r.progress,
+		progress,
 		card,
 		body,
 		surfaces: super::surface::Views::default(),
@@ -760,7 +762,10 @@ pub fn sync(app: &mut Tern) {
 		let float = session_pip.then_some(pip.expanded_is(me));
 		sync_head(ui, view, pane, git, zoomed && on && !session_pip, lone, studio, float);
 		sync_card(ui, view, pane);
-		sync_progress(ui, view, pane.progress);
+		// A program drawing a live surface shows its own progress (omp's
+		// composer takes the live tint): the bar steps aside.
+		let own = pane.term.as_ref().is_some_and(|t| view.surfaces.live(t).is_some());
+		sync_progress(ui, view, pane.progress.filter(|_| !own));
 		if pane.bells > view.bells {
 			view.bells = pane.bells;
 			ui.add_class(view.root, "bell");

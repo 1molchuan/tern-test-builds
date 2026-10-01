@@ -12,12 +12,13 @@
 //! `span.sf-t-<token>…` (omp theme tokens mapped by [`crate::tokens`],
 //! coloured by the program palette's variable when it has one);
 //! `href` spans are `span.sf-link` that open on ⌘-click; `fx:"shimmer"` and
-//! `fx:"pulse"` add `sf-fx-*`. `icon` spans hold a Nerd Font codepoint and
-//! render at icon metrics in the Nerd-patched mono face, with a small gap
-//! when text follows. A Nerd codepoint anywhere else (an editor's buffer,
-//! markdown prose) becomes such an `icon` span too ([`icon_runs`]): drawn
-//! inline, a Nerd glyph is wider than its advance and covers the space after
-//! it.
+//! `fx:"pulse"` add `sf-fx-*`, their loops phased to the document clock so a
+//! redrawn span carries on where the last one was. `icon` spans hold a Nerd
+//! Font codepoint and render at icon metrics in the Nerd-patched mono face,
+//! with a small gap when text follows. A Nerd codepoint anywhere else (an
+//! editor's buffer, markdown prose) becomes such an `icon` span too
+//! ([`icon_runs`]): drawn inline, a Nerd glyph is wider than its advance and
+//! covers the space after it.
 
 use serde_json::Value;
 use stencil_ui::{NodeId, Tag, Ui};
@@ -203,6 +204,11 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 		}
 		if fx {
 			ui.add_class(el, &format!("sf-fx-{}", span.fx));
+			// Redraws recreate the span (an editor rebuilds its runs on every
+			// keystroke): start its loop that far back so it keeps the
+			// document clock's phase instead of restarting.
+			let delay = format!("-{:.0}ms", ui.now);
+			ui.set_style_prop(el, "animation-delay", &delay);
 		}
 		if let Some(href) = &span.href {
 			ui.add_class(el, "sf-link");

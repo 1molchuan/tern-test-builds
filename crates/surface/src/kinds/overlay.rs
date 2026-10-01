@@ -322,17 +322,19 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	ui.toggle_class(card, "lost", lost);
 	let Some(target) = target else { return };
 	let layer = cx.st.regions[2];
-	let (lr, mut ar) = (ui.rect(layer), ui.rect(target));
-	ar.x -= lr.x;
-	ar.y -= lr.y;
+	// Placed in the layer's CSS px (window px over its zoom), where the card's
+	// `left`/`top` and the constants are.
+	let css = |v: f32| cx.st.css(v);
+	let (lr, ar) = (ui.rect(layer), ui.rect(target));
+	let mut ar = gfx::Rect { x: css(ar.x - lr.x), y: css(ar.y - lr.y), w: css(ar.w), h: css(ar.h) };
 	if matches!(o.anchor, Some(Anchor::Caret(_))) {
 		ar.x -= CARET_INSET;
 	}
 	// The card's natural height, even while capped: the body scrolls what
 	// the cap hides.
 	let [w, h] = ui.box_size(card);
-	let natural = h - ui.client_size(body)[1] + ui.scroll_size(body)[1];
-	let at = place(ar, [w, natural], ui.box_size(layer), side);
+	let natural = css(h - ui.client_size(body)[1] + ui.scroll_size(body)[1]);
+	let at = place(ar, [css(w), natural], ui.box_size(layer).map(css), side);
 	let mut style = format!("left:{:.1}px;top:{:.1}px", at.x, at.y);
 	if natural > at.max_h {
 		let _ = write!(style, ";max-height:{:.1}px", at.max_h);

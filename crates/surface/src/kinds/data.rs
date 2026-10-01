@@ -50,8 +50,9 @@ use crate::{
 	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
-/// Horizontal padding of a table cell, both sides together (px; the grid
-/// overhangs the element by half of it on each side, see `data.css`).
+/// Horizontal padding of a table cell, both sides together (CSS px, zoomed
+/// with the region; the grid overhangs the element by half of it on each
+/// side, see `data.css`).
 const CELL_PAD: f32 = 14.0;
 
 /// Builds or patches a `kv`, `table` or `tree` node.
@@ -580,7 +581,9 @@ const PROBE: usize = 32;
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let cell = cx.env.cell.0;
-	let available = cx.ui.box_size(el)[0] + CELL_PAD;
+	let zoom = cx.st.zoom;
+	let pad = CELL_PAD * zoom;
+	let available = cx.ui.box_size(el)[0] + pad;
 	let ui = &mut *cx.ui;
 	let s = m.state::<Table>();
 	let Some(grid) = s.grid else { return };
@@ -603,10 +606,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		.enumerate()
 		.map(|(i, &n)| {
 			let head = s.measures.get(i).map_or(0.0, |&h| ui.box_size(h)[0]);
-			(n as f32 * cw + CELL_PAD).max(head).ceil()
+			(n as f32 * cw + pad).max(head).ceil()
 		})
 		.collect();
-	let floor = ELASTIC_CELLS * cw + CELL_PAD;
+	let floor = ELASTIC_CELLS * cw + pad;
 	let priorities: Vec<f64> = s.cols.iter().map(|c| c.priority).collect();
 	let needs: Vec<f32> = natural
 		.iter()
@@ -634,7 +637,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let tracks = track_widths(&nat, &grow, available, floor);
 	let template: String = tracks
 		.iter()
-		.map(|w| format!("{w:.1}px"))
+		.map(|w| format!("{:.3}px", w / zoom))
 		.collect::<Vec<_>>()
 		.join(" ");
 	if template != s.template {
@@ -651,7 +654,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			clippy::cast_sign_loss,
 			reason = "non-negative, small"
 		)]
-		let room = ((w - CELL_PAD).max(0.0) / cw + 0.01).floor() as usize;
+		let room = ((w - pad).max(0.0) / cw + 0.01).floor() as usize;
 		for row in &mut s.rows {
 			let cell = &mut row.cells[i];
 			let cut = (text::width(&cell.spans) > room).then_some(room);

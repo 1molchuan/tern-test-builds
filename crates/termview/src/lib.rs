@@ -255,6 +255,16 @@ pub struct GridMut<'a, A: 'static> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cell(Metrics);
 
+impl Cell {
+	/// The cell's (width, height) in px as measured, unrounded: what text in
+	/// the grid's face really advances by, unlike the whole-pixel
+	/// [`stencil_term::CellSize`] the pty is told.
+	#[must_use]
+	pub const fn size(self) -> (f32, f32) {
+		(self.0.w, self.0.h)
+	}
+}
+
 /// The mono cell at the current font size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Metrics {
@@ -386,11 +396,12 @@ pub struct Grid {
 	anchors:   Vec<(i64, SurfaceId)>,
 	/// The content as last laid out.
 	layout:    Layout,
-	/// The range row under the live prompt bar as last laid out: the tail
-	/// keeps its bar in view.
-	live:      Option<i64>,
+	/// The range row the tail never scrolls past the top of (its gap
+	/// included) as last laid out: a cleared screen's first row, else the
+	/// row under the live prompt bar.
+	pin:       Option<i64>,
 	/// The cursor's range row as last laid out: the tail keeps it in view
-	/// before the live bar.
+	/// before the pinned row.
 	cursor_at: i64,
 	/// The scroll position kept across draws.
 	pos:       Pos,
@@ -1207,13 +1218,18 @@ impl Grid {
 		};
 		// A block or a bar on the screen ends the content at the rows in use,
 		// so the transcript isn't followed by a screenful of blank rows (which
-		// would push its top out of view).
+		// would push its top out of view). A cleared screen keeps all of them
+		// below its top row, which the tail pins to the view's top: the blank
+		// rows, not that row, go out of view under what blocks and bars add.
+		let used = i64::from(screen.used_rows());
+		let cleared = owner.is_none() && screen.cleared();
 		let end = if let Some((row, _)) = owner {
 			row + 1
-		} else if self.anchors.iter().any(|&(row, _)| row >= 0)
-			|| prompts.last().is_some_and(|&(row, _)| row >= 0)
+		} else if !cleared
+			&& (self.anchors.iter().any(|&(row, _)| row >= 0)
+				|| prompts.last().is_some_and(|&(row, _)| row >= 0))
 		{
-			i64::from(screen.used_rows())
+			used
 		} else {
 			rows
 		};
@@ -1251,12 +1267,18 @@ impl Grid {
 		ui.set_style_prop(self.bar, "bottom", &bar);
 		ui.set_style_prop(self.pill, "--tv-dock-h", &format!("{dock}px"));
 		let first = owner.map_or_else(|| -i64::try_from(history).unwrap_or(i64::MAX), |(row, _)| row);
-		self.live = prompts.iter().find(|(_, b)| b.live).map(|&(row, _)| row);
+		self.pin = if cleared {
+			Some(0)
+		} else {
+			prompts.iter().find(|(_, b)| b.live).map(|&(row, _)| row)
+		};
 		// Scrolled out of the viewport, the cursor is at most on the last
 		// row in use.
 		self.cursor_at = screen
 			.cursor_cell()
-			.map_or(end - 1, |(row, _)| i64::from(row) - i64::try_from(offset).unwrap_or(0));
+			.map_or_else(|| end.min(used) - 1, |(row, _)| {
+				i64::from(row) - i64::try_from(offset).unwrap_or(0)
+			});
 		let gaps: Vec<Span> = prompts.iter().map(|&(row, _)| Span { row, h: row_h }).collect();
 		self.layout = Layout::new(row_h, first, end, &spans, &gaps);
 		// The dock sits on the pane's bottom edge, not on its last whole row:
@@ -1311,10 +1333,10 @@ impl Grid {
 	}
 
 	/// The tail-locked scroll position: the content's end at the viewport's
-	/// bottom, or higher when that would hide the live prompt's bar (after
-	/// `clear`, the prompt on the top row shows its bar) but not the cursor.
+	/// bottom, or higher when that would hide a cleared screen's top row or
+	/// the live prompt's bar, but not the cursor.
 	fn tail(&self) -> f64 {
-		self.layout.tail(self.view_h, self.live, Some(self.cursor_at))
+		self.layout.tail(self.view_h, self.pin, Some(self.cursor_at))
 	}
 
 	/// Makes content y `s` the viewport's top: moves `term`'s display offset

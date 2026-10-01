@@ -7,6 +7,10 @@
 //! [`TooltipLayer`] per document and call [`TooltipLayer::sync`] after each
 //! update. Apps only write `title` (or `aria-label` on icon-only controls).
 //!
+//! A `title` with line breaks becomes rows: the first line is the heading,
+//! the rest dimmer detail (`"Context 11% used\n105K of 1M tokens"`). Each
+//! line keeps its own shortcut suffix.
+//!
 //! A tooltip opens below its anchor, or above when that overflows. The
 //! attribute `data-tip-side="above"|"below"` on the anchor or an ancestor
 //! makes it prefer that side (it still flips when the side overflows and the
@@ -160,7 +164,9 @@ fn place(tip: &Tooltip, side: Side, size: [f32; 2], viewport: [f32; 2]) -> ([f32
 ///
 /// DOM: `<div class="tooltip [above]" role="tooltip" aria-hidden="true">
 /// <span class="tt-lbl">New branch</span><span class="kbds"><span
-/// class="kbd">⌘</span><span class="kbd">B</span></span></div>`, last under
+/// class="kbd">⌘</span><span class="kbd">B</span></span></div>`; a
+/// multi-line title adds `rows` and wraps each line's parts in a
+/// `<div class="tt-row">`. It sits last under
 /// `<body>`, `position:fixed` at the placed corner (`left`/`top`). It arrives
 /// with `popIn` (none with reduced motion) and, while warm, moves to the next
 /// anchor in place; it is `aria-hidden` because the anchor already carries
@@ -224,8 +230,26 @@ impl TooltipLayer {
 	}
 }
 
-/// Fills the overlay with `text`'s labels and keycaps.
+/// Fills the overlay with `text`'s labels and keycaps, one `.tt-row` per
+/// non-blank line when there are several.
 fn fill(doc: &mut Document, node: NodeId, text: &str) {
+	let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+	let rows = lines.len() > 1;
+	doc.toggle_class(node, "rows", rows);
+	if !rows {
+		fill_line(doc, node, text);
+		return;
+	}
+	for line in lines {
+		let row = doc.create(Tag::Div);
+		doc.add_class(row, "tt-row");
+		fill_line(doc, row, line);
+		doc.append(node, row);
+	}
+}
+
+/// Appends one line's labels and keycaps to `node`.
+fn fill_line(doc: &mut Document, node: NodeId, text: &str) {
 	for part in tooltip_parts(text) {
 		let span = doc.create(Tag::Span);
 		match part {

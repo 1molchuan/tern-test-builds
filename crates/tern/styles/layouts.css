@@ -2,7 +2,7 @@
    terminals. Every layout is terminal-first: no panel card, the window is
    the terminal, with #tabbar and #statusline (view/tabbar.rs) placed and
    styled here (studio, which restyles the pane headers, lives in
-   studio.css). Split panes keep their headers (stage.css). The window's
+   studio.css). Pane headers follow Preferences › Panes (stage.css). The window's
    traffic lights follow each bar (tabbar::titlebar_height). */
 
 /* ---------- shared */
@@ -115,5 +115,4 @@ html.lay-tiles .tb-tools{display:flex}
 html.lay-tiles #panel{top:43px;left:3px;right:3px;bottom:3px;background:transparent}
 html.lay-tiles .tn-pane{padding:3px}
 html.lay-tiles .tn-body{overflow:hidden;border-radius:11px;background:var(--panel)}
-html.lay-tiles .tn-prog{top:3px;left:3px}
 html.lay-tiles .tn-div::before{display:none}

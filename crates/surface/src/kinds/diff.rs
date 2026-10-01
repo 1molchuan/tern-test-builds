@@ -717,7 +717,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	#[expect(clippy::cast_precision_loss, reason = "a digit count")]
 	let gutter = code::digits(s.model.max_num()) as f32 * cx.env.cell.0;
-	ui.set_style_prop(root, "--sf-gw", &format!("{gutter}px"));
+	ui.set_style_prop(root, "--sf-gw", &format!("{}px", cx.st.css(gutter)));
 	let mode = match p.str("mode") {
 		Some("unified") => Some(false),
 		Some("split") => Some(true),

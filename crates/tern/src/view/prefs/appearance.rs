@@ -18,7 +18,7 @@ use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
 
 use super::Tern;
 use crate::settings::{
-	Contrast, Density, DiffLayout, Headings, Layout, MAX_BLUR, Material, PaneHeaders,
+	ComposerText, Contrast, Density, DiffLayout, Headings, Layout, MAX_BLUR, Material, PaneHeaders,
 	TabOrientation, ThemePref,
 };
 
@@ -182,6 +182,20 @@ pub fn build(app: &mut Tern) {
 		 once the answer follows, in every chat style.",
 		|s| s.surface_fold,
 		|s, v| s.surface_fold = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Composer",
+		"How omp's composer shows your draft. Markdown styles it as it will read, as Notion does: \
+		 bold, code, links, headings, lists and quotes, their marks hidden until the caret reaches \
+		 them. Plain text shows every character as typed.",
+		&[
+			(ComposerText::Plain, ComposerText::Plain.label()),
+			(ComposerText::Markdown, ComposerText::Markdown.label()),
+		],
+		|s| s.composer_text,
+		|s, v| s.composer_text = v,
 	);
 	segmented(
 		app,

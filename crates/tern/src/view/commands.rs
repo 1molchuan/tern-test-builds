@@ -136,6 +136,8 @@ pub enum Command {
 	SurfaceDiffs,
 	/// Fold runs of tool calls and thoughts in chat transcripts, or show them.
 	SurfaceFold,
+	/// omp's composer: plain text or Markdown.
+	ComposerText,
 	/// Draw chat transcripts in this style.
 	Chat(Chat),
 	/// Draw powerlevel10k prompts natively in shells started from now on, or
@@ -229,7 +231,8 @@ pub enum Command {
 	Preferences,
 	/// Show or hide the frames-per-second meter.
 	Fps,
-	/// Copy (and save) the window rendered offscreen on a white margin.
+	/// Copy (and save) the window rendered offscreen on a backdrop of the
+	/// theme's colours.
 	Screenshot,
 	/// Open a file (the palette's Files scope).
 	OpenFile,
@@ -280,7 +283,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 140] = [
+	pub const ALL: [Self; 141] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -344,6 +347,7 @@ impl Command {
 		Self::SurfaceHeadings(Some(Headings::Sized)),
 		Self::SurfaceDiffs,
 		Self::SurfaceFold,
+		Self::ComposerText,
 		Self::Chat(Chat::Reader),
 		Self::Chat(Chat::Spine),
 		Self::Chat(Chat::Console),
@@ -483,6 +487,7 @@ impl Command {
 			Self::SurfaceHeadings(Some(Headings::Sized)) => "Markdown headings: Sized",
 			Self::SurfaceDiffs => "Edits: inline or split",
 			Self::SurfaceFold => "Fold tool calls",
+			Self::ComposerText => "Composer: plain text or Markdown",
 			Self::Chat(Chat::Reader) => "Chat style: Reader",
 			Self::Chat(Chat::Spine) => "Chat style: Spine",
 			Self::Chat(Chat::Console) => "Chat style: Console",
@@ -629,6 +634,7 @@ impl Command {
 			Self::SurfaceHeadings(Some(Headings::Sized)) => "surface_headings:sized",
 			Self::SurfaceDiffs => "surface_diffs",
 			Self::SurfaceFold => "surface_fold",
+			Self::ComposerText => "composer_text",
 			Self::Chat(Chat::Reader) => "chat:reader",
 			Self::Chat(Chat::Spine) => "chat:spine",
 			Self::Chat(Chat::Console) => "chat:console",
@@ -807,6 +813,7 @@ impl Command {
 			Self::SurfaceHeadings(_) => Icon::Type,
 			Self::SurfaceDiffs => Icon::Diff,
 			Self::SurfaceFold => Icon::Wrench,
+			Self::ComposerText => Icon::Type,
 			Self::Chat(_) => Icon::Message,
 			Self::NativePrompt => Icon::Terminal,
 			Self::PromptStyle => Icon::Ink,
@@ -1016,9 +1023,11 @@ impl Command {
 				menus::rename(app);
 				return;
 			},
+			// The grid's or document's selection, else the composer's.
 			Self::Copy => {
-				if let Some(id) = s.focus_id() {
-					super::keys::copy(app, id);
+				let copied = s.focus_id().is_some_and(|id| super::keys::copy(app, id));
+				if !copied {
+					super::composer::run(app, stencil_ui::EditCommand::Copy);
 				}
 				return;
 			},
@@ -1085,6 +1094,7 @@ impl Command {
 			Self::SurfaceHeadings(headings) => s.set_surface_headings(headings),
 			Self::SurfaceDiffs => s.toggle_surface_diffs(),
 			Self::SurfaceFold => s.toggle_surface_fold(),
+			Self::ComposerText => s.toggle_composer_text(),
 			Self::Chat(chat) => s.set_surface_chat(chat),
 			Self::NativePrompt => s.toggle_native_prompt(),
 			Self::PromptStyle => {

@@ -31,18 +31,25 @@
 //! selection of its own over the drawn text, made with keys the host maps
 //! or by dragging in the text (`.selecting` while one shows, drawn as the
 //! program's selection is). A click places the program's caret.
+//!
+//! omp's composer may draw its Markdown as it will read ([`markdown`],
+//! `.md` on the field): each run then sits in a `span.md-*` inside its
+//! selection span, its syntax hidden away from the caret.
+
+mod markdown;
 
 use std::{ops::Range, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_kit::highlight::{Grammar, Spans, Token};
-use stencil_term::{Kind, Node};
+use stencil_term::{Document, Kind, Node};
 use stencil_textbuf::segment;
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, NodeKind, PointerButton, Tag, TextPos, Ui, gfx,
 	input::selection_range,
 };
 
+use self::markdown::{Look, Preview};
 use super::editing::{self, Motion, Op, Plan, Sel, byte_to_utf16, len16};
 use crate::{
 	kinds::code::{Hl, Lit, poll},
@@ -189,17 +196,17 @@ pub fn pieces(text: &str, cursor: usize, anchor: Option<usize>, decor: &[Decor])
 	out
 }
 
-/// Splits the byte range `range` at the highlighter's token runs `syntax`
-/// (sorted, disjoint byte ranges of the whole text): each part with the
-/// token colouring it, `None` between runs.
-pub fn tokenize(
+/// Splits the byte range `range` at the styled runs `runs` (sorted,
+/// disjoint byte ranges of the whole text: the highlighter's tokens or the
+/// Markdown looks): each part with the style on it, `None` between runs.
+pub fn tokenize<T: Copy>(
 	range: Range<usize>,
-	syntax: &[(Range<usize>, Token)],
-) -> Vec<(Range<usize>, Option<Token>)> {
+	runs: &[(Range<usize>, T)],
+) -> Vec<(Range<usize>, Option<T>)> {
 	let mut out = Vec::new();
 	let mut at = range.start;
-	let first = syntax.partition_point(|(r, _)| r.end <= range.start);
-	for (r, token) in &syntax[first..] {
+	let first = runs.partition_point(|(r, _)| r.end <= range.start);
+	for (r, token) in &runs[first..] {
 		if r.start >= range.end {
 			break;
 		}
@@ -246,6 +253,8 @@ struct Drawn {
 	prompt:      Vec<Span>,
 	/// Highlighted token runs (byte ranges of `text`), when it is code.
 	syntax:      Vec<(Range<usize>, Token)>,
+	/// Markdown looks (byte ranges of `text`), when it draws its Markdown.
+	md:          Vec<(Range<usize>, Look)>,
 }
 
 /// One line of an editor's code text.
@@ -280,6 +289,10 @@ struct Ed {
 	code:    Vec<Line>,
 	/// The running highlight.
 	hl:      Option<Hl>,
+	/// The text's Markdown structure while it draws its Markdown.
+	preview: Option<Preview>,
+	/// The node has the document's focus: its syntax shows at the caret.
+	focused: bool,
 	/// The program's caret (UTF-16, within the text) as last sent.
 	cursor:  usize,
 	/// The program's selection anchor as last sent.
@@ -326,20 +339,38 @@ impl Ed {
 		self.sel.map_or((self.cursor, self.anchor), |s| (s.head, Some(s.anchor)))
 	}
 
+	/// The Markdown looks of `text` around the caret and selection drawn;
+	/// none unless it draws its Markdown.
+	fn md(&self, text: &str) -> Vec<(Range<usize>, Look)> {
+		let Some(preview) = &self.preview else {
+			return Vec::new();
+		};
+		let caret = self.focused.then(|| {
+			let (cursor, anchor) = self.selection();
+			let (a, b) = (utf16_to_byte(text, cursor), utf16_to_byte(text, anchor.unwrap_or(cursor)));
+			a.min(b)..a.max(b)
+		});
+		preview.looks(text.len(), caret)
+	}
+
 	/// Redraws the text after the native selection or the caret changed
 	/// locally.
 	fn reselect<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId) {
 		ui.toggle_class(el, "selecting", self.sel.is_some());
 		let (cursor, anchor) = self.selection();
-		let (Some(flow), Some(caret), Some(d)) = (self.text, self.caret, self.drawn.as_mut()) else {
+		let (Some(flow), Some(caret), Some(d)) = (self.text, self.caret, self.drawn.as_ref()) else {
 			return;
 		};
 		let next = pieces(&d.text, cursor, anchor, &self.decor);
-		if d.pieces != next {
+		let md = self.md(&d.text);
+		let Some(d) = self.drawn.as_mut() else { return };
+		if d.pieces != next || d.md != md {
 			d.pieces = next;
+			d.md = md;
 			draw(ui, flow, caret, d);
 		}
 	}
+
 	/// Takes `text` in `grammar`; starts a highlight when either changed and
 	/// returns its generation for [`poll`].
 	fn highlight(&mut self, text: &str, grammar: Option<Grammar>) -> Option<u64> {
@@ -426,6 +457,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let multi = node.kind() == Kind::Editor;
 	let focused = cx.doc().focus() == Some(node.id());
+	let composer = cx.env.markdown_composer && multi && in_composer(cx.doc(), node);
 	let el = m.el;
 	if pass.first {
 		let id = node.id().to_owned();
@@ -473,10 +505,20 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		.filter(|l| !l.is_empty())
 		.map(|l| Grammar::Name(l.to_owned()));
 	ui.toggle_class(el, "code", grammar.is_some());
+	// A shell-mode draft is code (`lang`), never Markdown.
+	let markdown = composer && grammar.is_none();
+	ui.toggle_class(el, "md", markdown);
 	let mode = p.str("mode").filter(|s| !s.is_empty()).map(str::to_owned);
 	let ed = m.state::<Ed>();
 	let started = ed.highlight(text, grammar);
-	if ed.drawn.as_ref().is_some_and(|d| d.text != text) || mode.is_some() || readonly {
+	let edited = ed.drawn.as_ref().is_some_and(|d| d.text != text);
+	if !markdown {
+		ed.preview = None;
+	} else if edited || ed.preview.is_none() {
+		ed.preview = Some(Preview::parse(text));
+	}
+	ed.focused = focused;
+	if edited || mode.is_some() || readonly {
 		ed.sel = None;
 		ed.goal = None;
 	}
@@ -498,6 +540,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		placeholder: placeholder.to_owned(),
 		prompt:      p.text("prompt"),
 		syntax:      ed.syntax(),
+		md:          ed.md(text),
 	};
 	let lines = if multi {
 		p.count("maxLines").filter(|&n| n > 0)
@@ -544,6 +587,22 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 }
 
+/// Whether `node` is in omp's composer (an `omp.editor*` column), the one
+/// editor that draws its Markdown.
+fn in_composer(doc: &Document, node: &Node) -> bool {
+	let mut at = node.parent().and_then(|id| doc.get(id));
+	while let Some(n) = at {
+		if Props(n.props())
+			.str("role")
+			.is_some_and(|r| r.starts_with("omp.editor"))
+		{
+			return true;
+		}
+		at = n.parent().and_then(|id| doc.get(id));
+	}
+	false
+}
+
 /// Whether native editing applies `op` to editor `m` now, read from the
 /// layout last flushed (↑/↓ apply only while there is a drawn line to
 /// reach). While that layout is stale (the text redrawn since) ↑/↓ read
@@ -587,7 +646,12 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 	ed.goal = goal.filter(|_| upright);
 	let mut out = Edited::default();
 	match plan {
-		Plan::Select(s) => ed.sel = (!s.is_empty()).then_some(s),
+		// As a mouse selection does ([`pointer_up`]), it replaces the
+		// document's, so Copy finds this one.
+		Plan::Select(s) => {
+			ed.sel = (!s.is_empty()).then_some(s);
+			ui.clear_selection();
+		},
 		Plan::Copy(copied) => out.copy = Some(copied),
 		// The caret moves at once; the program's next frame confirms it.
 		Plan::Caret(at) => {
@@ -711,9 +775,8 @@ fn byte_at(runs: &[Run], pos: TextPos) -> Option<usize> {
 }
 
 /// The document position of text byte `byte`: in the run holding it, the
-/// later one at a boundary (the caret splits the text there, and after a
-/// newline the earlier run's end is still on the line above); the last
-/// run's end at the text's end.
+/// later one at a boundary (the caret splits the text there); the last run's
+/// end at the text's end.
 fn pos_of(runs: &[Run], byte: usize) -> Option<TextPos> {
 	runs
 		.iter()
@@ -859,23 +922,36 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 				} else {
 					flow
 				};
-				for (part, token) in tokenize(range.clone(), &d.syntax) {
-					let span = Span {
-						t:    d.text[part].to_owned(),
-						s:    s.clone(),
-						fx:   fx.clone(),
-						href: None,
-					};
-					let into = match token {
-						Some(token) => {
-							let tk = ui.create(Tag::Span);
-							ui.add_class(tk, token.class());
-							ui.append(parent, tk);
-							tk
+				for (stretch, look) in tokenize(range.clone(), &d.md) {
+					let parent = match look {
+						Some(look) => {
+							let md = ui.create(Tag::Span);
+							for class in look.classes() {
+								ui.add_class(md, class);
+							}
+							ui.append(parent, md);
+							md
 						},
 						None => parent,
 					};
-					text::append(ui, into, std::slice::from_ref(&span));
+					for (part, token) in tokenize(stretch, &d.syntax) {
+						let span = Span {
+							t:    d.text[part].to_owned(),
+							s:    s.clone(),
+							fx:   fx.clone(),
+							href: None,
+						};
+						let into = match token {
+							Some(token) => {
+								let tk = ui.create(Tag::Span);
+								ui.add_class(tk, token.class());
+								ui.append(parent, tk);
+								tk
+							},
+							None => parent,
+						};
+						text::append(ui, into, std::slice::from_ref(&span));
+					}
 				}
 			},
 		}
@@ -888,7 +964,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let multi = node.kind() == Kind::Editor;
 	if multi {
-		place_caret(cx.ui, m.state::<Ed>());
+		place_caret(cx.ui, m.state::<Ed>(), cx.st.zoom);
 	}
 	let Some(ed) = m.get::<Ed>() else { return };
 	let (Some(scroll), Some(caret)) = (ed.scroll, ed.caret) else {
@@ -920,8 +996,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// Draws a caret laid out at a soft wrap (after the trailing space of the
 /// line above, where the break put it) at the start of the line below,
 /// where the character after it is and where ↑/↓ read it. Anywhere else it
-/// draws where it is laid out.
-fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed) {
+/// draws where it is laid out. `zoom` is the region's ([`State::zoom`]).
+///
+/// [`State::zoom`]: crate::view::State::zoom
+fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, &ed.drawn) else {
 		return;
 	};
@@ -940,7 +1018,7 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed) {
 		let shift = if nudge == [0.0; 2] {
 			String::new()
 		} else {
-			format!("translate({}px,{}px)", nudge[0], nudge[1])
+			format!("translate({}px,{}px)", nudge[0] / zoom, nudge[1] / zoom)
 		};
 		ui.set_style_prop(caret, "transform", &shift);
 	}
@@ -1050,7 +1128,7 @@ mod tests {
 		// Between runs, and past the last one.
 		assert_eq!(tokenize(6..8, &syntax), vec![(6..8, None)]);
 		assert_eq!(tokenize(12..15, &syntax), vec![(12..15, None)]);
-		assert_eq!(tokenize(0..2, &[]), vec![(0..2, None)]);
+		assert_eq!(tokenize::<Token>(0..2, &[]), vec![(0..2, None)]);
 	}
 
 	#[test]

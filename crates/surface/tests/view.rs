@@ -21,22 +21,24 @@ impl HasUi for App {
 
 /// A pane: the app, its screen and view.
 struct Pane {
-	app:     App,
-	screen:  Screen,
-	view:    View,
-	seq:     u64,
+	app:      App,
+	screen:   Screen,
+	view:     View,
+	seq:      u64,
 	/// The chat style synced with.
-	chat:    Chat,
+	chat:     Chat,
 	/// The grid cell synced with (px).
-	cell:    (f32, f32),
+	cell:     (f32, f32),
 	/// Animation clock in milliseconds.
-	now:     f64,
+	now:      f64,
 	/// The surface's reduced-motion preference.
-	still:   bool,
+	still:    bool,
 	/// The host pane is its tab's focus.
-	focused: bool,
+	focused:  bool,
 	/// The host's caption for the composer.
-	caption: String,
+	caption:  String,
+	/// The composer draws its Markdown.
+	markdown: bool,
 }
 
 impl Pane {
@@ -67,6 +69,7 @@ impl Pane {
 			still: false,
 			focused: true,
 			caption: String::new(),
+			markdown: false,
 		}
 	}
 
@@ -98,6 +101,7 @@ impl Pane {
 			focused: self.focused,
 			caption: &self.caption,
 			native_editing: true,
+			markdown_composer: self.markdown,
 		};
 		let changed = self.view.sync(&mut self.app.ui, surface, &env);
 		self.app.ui.update(self.now);
@@ -130,10 +134,14 @@ impl Pane {
 	}
 
 	fn click(&mut self, el: NodeId) {
+		self.click_with(el, Modifiers::default());
+	}
+
+	/// Clicks near `el`'s left edge holding `mods`.
+	fn click_with(&mut self, el: NodeId, mods: Modifiers) {
 		let r = self.app.ui.rect(el);
 		let (x, y) = (r.x + 4.0, r.y + r.h / 2.0);
 		let pointer = Pointer::default();
-		let mods = Modifiers::default();
 		Ui::handle_input(&mut self.app, App::ui, InputEvent::PointerDown {
 			x,
 			y,
@@ -215,6 +223,31 @@ fn a_card_toggles_locally_and_tells_the_program() {
 	pane.frame(json!([["set", "c2", {"collapsed": true}]]));
 	pane.sync(None);
 	assert!(pane.app.ui.has_class(card, "collapsed"));
+}
+
+#[test]
+fn a_live_thought_shows_whole_in_every_chat_style() {
+	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
+		let mut pane = Pane::new();
+		pane.chat = chat;
+		let text = "An opening paragraph that must remain visible.\n\n".repeat(8);
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "thought", "k": "section", "p": {"role": "omp.thinking.live",
+				"head": "Thinking…", "collapsible": true, "collapsed": false}, "c": [
+				{"id": "reason", "k": "md", "p": {"text": text, "stream": true}},
+			]},
+		]}]]));
+		pane.sync(None);
+		let thought = pane.el("thought").expect("thought drawn");
+		let reason = pane.el("reason").expect("reason drawn");
+		let section = pane.app.ui.rect(thought);
+		let content = pane.app.ui.rect(reason);
+		assert!(content.h > 8.0 * pane.cell.1, "{chat:?}: the thought is long");
+		assert!(
+			content.y >= section.y && content.y + content.h <= section.y + section.h + 0.1,
+			"{chat:?}: the whole streamed thought fits inside its section"
+		);
+	}
 }
 
 #[test]
@@ -580,6 +613,28 @@ fn typing_in_the_dock_leaves_the_transcript_alone() {
 }
 
 #[test]
+fn a_caret_after_a_trailing_newline_draws_on_the_new_line() {
+	// ⇧⏎ at the end of a draft: the program's text ends in "\n".
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "asdas", "cursor": 0}},
+		]}],
+		["focus", "ed"],
+	]));
+	let caret = |pane: &mut Pane| {
+		pane.sync(None);
+		let el = pane.view.caret(&pane.app.ui).expect("caret drawn");
+		pane.app.ui.rect(el)
+	};
+	let first = caret(&mut pane);
+	pane.frame(json!([["set", "ed", {"text": "asdas\n", "cursor": 6}]]));
+	let next = caret(&mut pane);
+	assert!(next.y >= first.y + first.h * 0.5, "{next:?} is not below {first:?}");
+	assert!((next.x - first.x).abs() < 1.0, "{next:?} does not start its line");
+}
+
+#[test]
 fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 	// The program wraps its draft at its own cell width; ↑/↓ must follow
 	// where the text wraps here. At 350px the first line wraps before
@@ -690,6 +745,67 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	pane.frame(json!([["set", "ed", {"mode": "NORMAL"}]]));
 	pane.sync(None);
 	assert!(!pane.view.accepts(&pane.app.ui, up));
+}
+
+#[test]
+fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte() {
+	let mut pane = Pane::new();
+	pane.markdown = true;
+	let text = "# Plan\nsay **hi**";
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": text, "cursor": 7}},
+			]},
+			{"id": "field", "k": "editor", "p": {"text": "**plain**", "cursor": 0}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync(None);
+	// The text of `id`'s elements with class `class`.
+	let classed = |pane: &Pane, id: &str, class: &str| {
+		let ui = &pane.app.ui;
+		let mut out = String::new();
+		let mut stack = vec![pane.el(id).expect("editor drawn")];
+		while let Some(n) = stack.pop() {
+			if ui.has_class(n, class) {
+				out.push_str(&ui.text_content(n));
+			} else {
+				stack.extend(ui.children(n).iter().rev());
+			}
+		}
+		out
+	};
+	// The caret starts the second line: the heading's `# ` and the
+	// emphasis' `**`s hide.
+	assert_eq!(classed(&pane, "ed", "md-hide"), "# ****");
+	assert_eq!(classed(&pane, "ed", "md-b"), "hi");
+	assert_eq!(classed(&pane, "ed", "md-h1"), "# Plan");
+	// The program moves the caret into the emphasis: its syntax shows.
+	pane.frame(json!([["set", "ed", {"cursor": 17}]]));
+	pane.sync(None);
+	assert_eq!(classed(&pane, "ed", "md-hide"), "# ");
+	assert_eq!(classed(&pane, "ed", "md-syn"), "****");
+	// Native editing still maps every byte, hidden ones included.
+	pane.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::SelectAll))
+		.expect("select all applies");
+	let copied = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
+		.expect("copy applies over a selection");
+	assert_eq!(copied.copy.as_deref(), Some(text));
+	// A field outside the composer keeps its text as typed.
+	let field = pane.el("field").expect("field drawn");
+	assert!(!pane.app.ui.has_class(field, "md"));
+	assert_eq!(classed(&pane, "field", "md-hide"), "");
+	// Plain text: every character as typed.
+	pane.markdown = false;
+	pane.sync(None);
+	let ed = pane.el("ed").expect("editor drawn");
+	assert!(!pane.app.ui.has_class(ed, "md"));
+	assert_eq!(classed(&pane, "ed", "md-hide"), "");
+	assert_eq!(pane.app.ui.text_content(ed), text);
 }
 
 #[test]
@@ -1097,4 +1213,37 @@ fn clicks_resolve_actions_against_the_document() {
 		out.contains(&Output::Event(json!({"ev": "action", "id": "y", "act": "rerun", "sf": "s1"}))),
 		"{out:?}"
 	);
+}
+
+#[test]
+fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
+	let link = |url: &str| json!([{"t": "here", "href": url}, {"t": " and more"}]);
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "l", "k": "list", "c": [{"id": "i1", "k": "item", "p": {"label": link("file:///a.rs")}}]},
+		{"id": "y", "k": "text", "p": {"spans": link("https://b.example"), "actions": {"click": "rerun"}}},
+	]}]]));
+	pane.sync(None);
+	let cmd = Modifiers { meta: true, alt: true, ..Modifiers::default() };
+	let (item, y) = (pane.el("i1").expect("item"), pane.el("y").expect("y"));
+	let label = pane
+		.app
+		.ui
+		.children(item)
+		.iter()
+		.copied()
+		.find(|&c| pane.app.ui.has_class(c, "sf-item-label"));
+	pane.click_with(label.expect("label"), cmd);
+	pane.click_with(y, cmd);
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [
+		Output::Open { target: "file:///a.rs".into(), mods: cmd },
+		Output::Open { target: "https://b.example".into(), mods: cmd },
+	]);
+	// Without ⌘ the click runs the action.
+	pane.click(y);
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [Output::Event(
+		json!({"ev": "action", "id": "y", "act": "rerun", "sf": "s1"})
+	)]);
 }

@@ -48,10 +48,9 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
   background:rgba(var(--ink-pen-rgb),.06);box-shadow:inset 0 0 0 2px rgba(var(--ink-pen-rgb),.5);animation:tnBell .65s var(--out) forwards}
 @keyframes tnBell{from{opacity:1}to{opacity:0}}
 
-/* progress (OSC 9;4) */
+/* progress (OSC 9;4): along the body's top edge, clipped by its rounded box where a layout rounds it */
 .tn-prog{position:absolute;left:0;top:0;z-index:7;height:2px;width:0;border-radius:0 2px 2px 0;pointer-events:none;
   background:var(--accent);opacity:0;transition:width .3s var(--ease),opacity .2s var(--ease)}
-.tn-pane.headed .tn-prog{top:28px}
 .tn-prog.on{opacity:1}
 .tn-prog.err{background:var(--bad)}
 .tn-prog.paused{background:var(--warn)}

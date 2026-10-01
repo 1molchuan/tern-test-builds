@@ -588,7 +588,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.toggle_class(el, "virtual", s.virt);
 	#[expect(clippy::cast_precision_loss, reason = "a digit count")]
 	let gutter = digits(s.start + n.saturating_sub(1)) as f32 * cx.env.cell.0;
-	ui.set_style_prop(el, "--sf-gw", &format!("{gutter}px"));
+	ui.set_style_prop(el, "--sf-gw", &format!("{}px", cx.st.css(gutter)));
 	let window = if s.virt {
 		let start = s.window.start.min(n);
 		let end = if s.window.is_empty() {

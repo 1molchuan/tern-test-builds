@@ -19,5 +19,3 @@ html.dense-islands[data-theme=dark] .tn-body{box-shadow:0 0 0 1px var(--l2)}
 html.dense-islands .tn-pane.headed .tn-head{border-radius:12px 12px 0 0;background:var(--panel);box-shadow:0 0 0 1px var(--l1)}
 html.dense-islands .tn-pane.headed .tn-body{border-radius:0 0 12px 12px}
 html.dense-islands .tn-div::before{display:none}
-html.dense-islands .tn-prog{top:4px;left:4px}
-html.dense-islands .tn-pane.headed .tn-prog{top:32px}

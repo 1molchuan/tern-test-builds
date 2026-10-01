@@ -38,6 +38,9 @@ pub(super) struct CascadeInput<'a> {
 	pub viewport: [f32; 2],
 	/// The box is blockified (root, flex/grid item).
 	pub blockify: bool,
+	/// SVG content (inside an outer `svg`): its lengths are user units the
+	/// outer `svg` maps, so it is never zoomed.
+	pub svg_content: bool,
 	/// The element's previous custom properties, reused when unchanged.
 	pub old_vars: Option<&'a Rc<Vars>>,
 }
@@ -221,18 +224,20 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		SmallVec::from_elem(None, declared.unresolved.len());
 	let mut failed: SmallVec<[bool; 4]> = SmallVec::from_elem(false, declared.unresolved.len());
 	let mut fresh = [0_u64; WORDS];
+	// Longhands whose value is the parent's.
+	let mut inherited = [0_u64; WORDS];
 	let mut values: Vec<Value> = Vec::with_capacity(LONGHANDS);
 	for (i, &p) in Property::LONGHANDS.iter().enumerate() {
-		let inherit = || parent.values[i].clone();
-		let reset = || initial.values[i].clone();
-		let unset = || if p.inherited() { inherit() } else { reset() };
-		let wide = |w: CssWide| match w {
-			CssWide::Inherit => inherit(),
-			CssWide::Initial => reset(),
-			CssWide::Unset => unset(),
+		let mut wide = |w: CssWide| {
+			if matches!(w, CssWide::Inherit) || (matches!(w, CssWide::Unset) && p.inherited()) {
+				inherited[i / 64] |= 1 << (i % 64);
+				parent.values[i].clone()
+			} else {
+				initial.values[i].clone()
+			}
 		};
 		let value = match declared.slots[i] {
-			Slot::None => unset(),
+			Slot::None => wide(CssWide::Unset),
 			Slot::Wide(w) => wide(w),
 			Slot::Value(v) => {
 				fresh[i / 64] |= 1 << (i % 64);
@@ -256,15 +261,38 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 						fresh[i / 64] |= 1 << (i % 64);
 						v.clone()
 					},
-					None => unset(),
+					None => wide(CssWide::Unset),
 				}
 			},
 		};
 		values.push(value);
 	}
 	let is_fresh = |p: Property| fresh[p as usize / 64] & (1 << (p as usize % 64)) != 0;
-	let parent_size = parent.font_size();
-	let mut units = Units::new(parent_size, input.viewport);
+	// `zoom` computes to the effective zoom: the declared factor times the
+	// parent's. Lengths the parent computed are at its zoom, so they are
+	// rescaled to this element's; px this element declares are multiplied by
+	// its zoom, `em` follows the zoomed font size.
+	let parent_zoom = parent.zoom();
+	let zoom = if input.svg_content {
+		1.0
+	} else {
+		match values[Property::Zoom as usize] {
+			Value::Number(n) if is_fresh(Property::Zoom) => parent_zoom * n,
+			_ => parent_zoom,
+		}
+	};
+	values[Property::Zoom as usize] = Value::Number(zoom);
+	let rezoom = zoom / parent_zoom;
+	if rezoom != 1.0 {
+		let mut units = Units::rescale(rezoom);
+		for (i, &p) in Property::LONGHANDS.iter().enumerate() {
+			if p != Property::Zoom && inherited[i / 64] & (1 << (i % 64)) != 0 {
+				absolutize(&mut values[i], &mut units);
+			}
+		}
+	}
+	let parent_size = parent.font_size() * rezoom;
+	let mut units = Units::new(parent_size, input.viewport, zoom);
 	if is_fresh(Property::FontSize)
 		&& let Value::Length(l) = &mut values[Property::FontSize as usize]
 	{
@@ -326,7 +354,8 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 
 /// Sets animated values over `style` with their `em` (against `style`'s font
 /// size, as used-value resolution reads it), `vw` and `vh` in px, as the
-/// cascade leaves every computed length; keyframes carry declared values.
+/// cascade leaves every computed length; keyframes carry declared values,
+/// their px already zoomed by the sampler ([`zoom_lengths`]).
 pub(super) fn apply_overlay(
 	style: &mut ComputedStyle,
 	overlay: &[(Property, Value)],
@@ -336,7 +365,7 @@ pub(super) fn apply_overlay(
 	for (property, value) in overlay {
 		values[*property as usize] = value.clone();
 	}
-	let mut units = Units::new(style.em(), viewport);
+	let mut units = Units::new(style.em(), viewport, 1.0);
 	let values = Rc::make_mut(&mut style.values);
 	for (property, _) in overlay {
 		absolutize(&mut values[*property as usize], &mut units);
@@ -348,16 +377,40 @@ pub(super) fn apply_overlay(
 struct Units {
 	/// `em` and the viewport (`percent_base` unused: percentages stay).
 	cx:            LengthContext,
+	/// Factor px lengths are multiplied by (the element's effective zoom).
+	zoom:          f32,
+	/// `em`, `vw` and `vh` convert to px; otherwise only px are zoomed.
+	relative:      bool,
 	/// Some `vw` / `vh` was converted.
 	read_viewport: bool,
 }
 
 impl Units {
-	const fn new(em: f32, [viewport_width, viewport_height]: [f32; 2]) -> Self {
+	const fn new(em: f32, [viewport_width, viewport_height]: [f32; 2], zoom: f32) -> Self {
 		Self {
-			cx:            LengthContext { em, percent_base: 0.0, viewport_width, viewport_height },
+			cx: LengthContext { em, percent_base: 0.0, viewport_width, viewport_height },
+			zoom,
+			relative: true,
 			read_viewport: false,
 		}
+	}
+
+	/// Multiplies px by `zoom`, leaving relative units as they are.
+	const fn rescale(zoom: f32) -> Self {
+		Self {
+			cx: LengthContext { em: 0.0, percent_base: 0.0, viewport_width: 0.0, viewport_height: 0.0 },
+			zoom,
+			relative: false,
+			read_viewport: false,
+		}
+	}
+}
+
+/// Multiplies the px lengths throughout `value` by `zoom` (relative units
+/// stay): the animation sampler zooms declared keyframes with it.
+pub fn zoom_lengths(value: &mut Value, zoom: f32) {
+	if zoom != 1.0 {
+		absolutize(value, &mut Units::rescale(zoom));
 	}
 }
 
@@ -452,6 +505,8 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 /// Absolutizes one length.
 fn length(l: &mut Length, cx: &mut Units) {
 	match l {
+		Length::Px(v) => *v *= cx.zoom,
+		Length::Em(_) | Length::Vw(_) | Length::Vh(_) if !cx.relative => {},
 		Length::Em(e) => *l = Length::Px(*e * cx.cx.em),
 		Length::Vw(v) => {
 			cx.read_viewport = true;
@@ -473,7 +528,7 @@ fn length(l: &mut Length, cx: &mut Units) {
 				other => Length::Calc(Box::new(other)),
 			};
 		},
-		Length::Px(_) | Length::Percent(_) => {},
+		Length::Percent(_) => {},
 	}
 }
 

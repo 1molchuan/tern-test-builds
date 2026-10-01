@@ -221,6 +221,9 @@ properties! {
 		MixBlendMode => "mix-blend-mode", "normal", false, false, Composite;
 		Isolation => "isolation", "auto", false, false, Paint;
 		ClipPath => "clip-path", "none", false, true, Paint;
+		// Computes to the effective zoom (the product down the tree, see
+		// `stencil_ui::style`), so it inherits; never interpolated.
+		Zoom => "zoom", "1", true, false, Layout;
 		FontFamily => "font-family", "sans-serif", true, false, Layout;
 		FontSize => "font-size", "16px", true, true, Layout;
 		FontWeight => "font-weight", "normal", true, true, Layout;
@@ -633,6 +636,22 @@ fn non_negative(input: &mut Parser<'_>) -> PResult<Value> {
 	Ok(Value::Number(n))
 }
 
+/// Parses `zoom`: `normal` or a non-negative number or percentage, with `0`
+/// (like `normal`) meaning no zoom, as browsers treat it.
+fn zoom(input: &mut Parser<'_>) -> PResult<Value> {
+	if input
+		.try_parse(|i| i.expect_ident_matching("normal"))
+		.is_ok()
+	{
+		return Ok(Value::Number(1.0));
+	}
+	match values::number_or_percent(input)? {
+		n if n < 0.0 => invalid("negative zoom"),
+		0.0 => Ok(Value::Number(1.0)),
+		n => Ok(Value::Number(n)),
+	}
+}
+
 /// Parses a `font-weight`.
 fn font_weight(input: &mut Parser<'_>) -> PResult<Value> {
 	let token = input.next()?.clone();
@@ -1019,6 +1038,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::Filter | P::BackdropFilter => values::filters(input).map(Value::Filters),
 		P::MixBlendMode => kw(input, BLEND),
 		P::ClipPath => clip_path(input),
+		P::Zoom => zoom(input),
 		P::FontFamily => values::font_families(input).map(Value::FontFamilies),
 		P::FontSize => font_size(input),
 		P::FontWeight => font_weight(input),

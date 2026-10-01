@@ -5,26 +5,31 @@
 //! honoured at the next paint ([`Document::scene`]): the finished display
 //! list renders into a texture at the viewport's device size, a second
 //! scene lays that texture over an opaque backing (the canvas color: glass
-//! has no desktop to show offscreen) with rounded corners, a shadow and the
-//! padding's background, and the renderer reads it back. The app's callback
-//! gets the pixels in the next
+//! has no desktop to show offscreen) with rounded corners, shadows and a rim,
+//! on the framing's backdrop, and the renderer reads it back. The app's
+//! callback gets the pixels in the next
 //! [`run_callbacks`](crate::callbacks::run_callbacks), so drivers need
 //! nothing new. Native only: the readback blocks on the GPU, which the
 //! browser cannot do.
 
-use crate::{Document, color::Rgba, gfx};
+use crate::{Document, gfx};
 
 /// How a screenshot frames the document.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Framing {
-	/// Fills the padding.
-	pub background: Rgba,
+	/// Layers filling the whole image, painted in order (gradient geometry in
+	/// CSS px from the image's top-left, which is
+	/// `viewport + 2 * padding` wide); empty leaves the margin transparent.
+	pub backdrop: Vec<gfx::Paint>,
 	/// Space around the document (CSS px).
-	pub padding:    f32,
+	pub padding:  f32,
 	/// The document's corner radius (CSS px).
-	pub radius:     f32,
-	/// Cast by the document onto the background.
-	pub shadow:     Option<gfx::Shadow>,
+	pub radius:   f32,
+	/// Cast by the document onto the backdrop, painted in order.
+	pub shadows:  Vec<gfx::Shadow>,
+	/// A rim just inside the document's edge, over it: width (CSS px) and
+	/// paint, like the hairline a window's frame draws.
+	pub rim:      Option<(f32, gfx::Paint)>,
 }
 
 /// A document's screenshot bookkeeping.
@@ -40,7 +45,7 @@ impl Document {
 	/// Asks the next paint for a screenshot framed by `framing` (a later
 	/// request before that paint replaces it);
 	/// [`Ui::screenshot`](crate::Ui::screenshot) also hands it to the app.
-	pub const fn request_screenshot(&mut self, framing: Framing) {
+	pub fn request_screenshot(&mut self, framing: Framing) {
 		self.screenshot.pending = Some(framing);
 	}
 
@@ -75,14 +80,19 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 	let radii = gfx::Radii::all(framing.radius);
 	let mut scene = gfx::Scene::new();
 	let backdrop = gfx::Rect::new(0.0, 0.0, fw, fh);
-	scene.fill(backdrop, gfx::Radii::ZERO, &gfx::Paint::Solid(framing.background));
-	if let Some(shadow) = &framing.shadow {
+	for layer in &framing.backdrop {
+		scene.fill(backdrop, gfx::Radii::ZERO, layer);
+	}
+	for shadow in &framing.shadows {
 		scene.shadow(bounds, radii, shadow);
 	}
 	scene.fill(bounds, radii, &gfx::Paint::Solid(canvas.with_alpha(1.0)));
 	scene.image(bounds, radii, page, 1.0, gfx::Sampling::Linear);
-	let image =
-		renderer.render_to_image(gpu, &scene, &mut glyphs, px(fw), px(fh), scale, framing.background);
+	if let Some((width, paint)) = &framing.rim {
+		scene.ring(bounds, radii, *width, paint);
+	}
+	let clear = crate::color::Rgba::TRANSPARENT;
+	let image = renderer.render_to_image(gpu, &scene, &mut glyphs, px(fw), px(fh), scale, clear);
 	renderer.remove_image(page);
 	doc.screenshot.taken = Some(image);
 }

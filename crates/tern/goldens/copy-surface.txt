@@ -1,11 +1,11 @@
 # Copying text selected inside an omp surface block: its lines flash and the "Copied" chip rises from the selection in the same frame; then, with Copy on select on, finishing a drag alone copies and confirms the same way.
 size 1315 912
 ready
-surface-play "goldens/fixtures/omp-chat.jsonl" until 4
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
 wait 300
-move 240 300
+move 240 150
 down
-move 720 360
+move 720 200
 up
 copy
 wait 120

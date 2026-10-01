@@ -45,7 +45,7 @@ use stencil_icons::Icon;
 use stencil_term::{Document, Kind, Node, RevealAt, Surface, SurfaceMode, Surfaces};
 use stencil_termview::{BarEnd, Mark};
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, PointerButton, ScrollBlock, Tag, Ui, color::Rgb8,
+	Event, EventKind, HasUi, Modifiers, NodeId, PointerButton, ScrollBlock, Tag, Ui, color::Rgb8,
 	css::Property, gfx,
 };
 
@@ -62,6 +62,10 @@ use crate::{
 	text,
 };
 
+/// The terminal font size (px) the surface sheets are drawn for. Each region
+/// is zoomed by `font / DESIGN_FONT` ([`Env::zoom`]), so every length the
+/// sheets set follows the terminal's font size.
+pub const DESIGN_FONT: f32 = 12.0;
 /// Blocks in `main` before it virtualizes (with a viewport).
 const VIRTUAL_MIN: usize = 64;
 /// Height assumed for a `main` block never measured, in lines.
@@ -84,55 +88,68 @@ pub struct Hosts {
 #[derive(Clone, Copy)]
 pub struct Env<'a> {
 	/// The screen's surfaces: blobs and the clock.
-	pub surfaces:       &'a Surfaces,
+	pub surfaces:          &'a Surfaces,
 	/// Dark theme.
-	pub dark:           bool,
+	pub dark:              bool,
 	/// Reduce Motion (Tern's setting or the system's): static spinners and
 	/// no shimmer; timers still tick.
-	pub reduce_motion:  bool,
+	pub reduce_motion:     bool,
 	/// "Use program colors" (on by default): the surface's program palette
 	/// colours its text, tones and tints (§10, [`crate::palette`]).
-	pub program_colors: bool,
+	pub program_colors:    bool,
 	/// The terminal's font size (px).
-	pub font:           f32,
+	pub font:              f32,
 	/// The terminal's cell (w, h) in px.
-	pub cell:           (f32, f32),
+	pub cell:              (f32, f32),
 	/// Document time (ms, `ui.now`).
-	pub now:            f64,
+	pub now:               f64,
 	/// The visible `[top, bottom)` of `main` in its own px, or `None` to
 	/// mount everything.
-	pub viewport:       Option<(f32, f32)>,
+	pub viewport:          Option<(f32, f32)>,
 	/// Whether the pane is shown (motion pauses when not).
-	pub visible:        bool,
+	pub visible:           bool,
 	/// Tern's "Markdown headings" setting: `md` headings scale with their
 	/// level; off (the default), they stay body size and are annotated
 	/// (`.sf-h-annotated` on the regions: a dim `#` marker, bold heading
 	/// colour), as omp's terminal render does.
-	pub sized_headings: bool,
+	pub sized_headings:    bool,
 	/// Tern's "Edits" setting for `diff` nodes whose `mode` is absent or
 	/// `auto`: side by side when the block is wide enough; off (the
 	/// default), inline (unified). A program's explicit `mode` wins.
-	pub split_diffs:    bool,
+	pub split_diffs:       bool,
 	/// Tern's "Fold tool calls" setting: runs of tool calls and thoughts in
 	/// `main` fold under one "Worked · …" head ([`crate::fold`]), in every
 	/// chat style; off (the default), every block shows.
-	pub fold_work:      bool,
+	pub fold_work:         bool,
 	/// Tern's "Chat style": how a transcript reads (the regions' `sf-chat-*`
 	/// class; `omp-chat-*.css` draw each). Command blocks take none.
-	pub chat:           Chat,
+	pub chat:              Chat,
 	/// The host pane is the one being typed in (its tab's focus). Unfocused
 	/// (`.sf-unfocused` on the regions), the dock's composer folds to one
 	/// row — the caption, a preview of any unsent draft, and the usage —
 	/// giving its room to the transcript.
-	pub focused:        bool,
+	pub focused:           bool,
 	/// What the host calls the program (omp's session name, else its
 	/// command): the folded composer's caption ([`fold`]'s sibling deco,
 	/// `.sf-caption`). Empty: none.
-	pub caption:        &'a str,
+	pub caption:           &'a str,
 	/// Tern's "Native composer editing" setting: editors keep a native
 	/// selection ([`crate::kinds::editing`], [`View::edit`]) and a click
 	/// places their caret; off, every key and click is the program's.
-	pub native_editing: bool,
+	pub native_editing:    bool,
+	/// Tern's "Composer" setting: omp's composer draws its Markdown as it
+	/// will read (emphasis, code, links, headings, lists, quotes styled; the
+	/// syntax hidden until the caret reaches it, [`crate::kinds::editor`]);
+	/// off, the text as typed.
+	pub markdown_composer: bool,
+}
+
+impl Env<'_> {
+	/// The regions' CSS `zoom`: the terminal's font size over
+	/// [`DESIGN_FONT`].
+	pub fn zoom(&self) -> f32 {
+		self.font.max(1.0) / DESIGN_FONT
+	}
 }
 
 /// How a chat transcript (omp's `main`, composer and status) is drawn. One
@@ -210,8 +227,15 @@ pub enum Output {
 	Event(Value),
 	/// Put this text on the clipboard (§11.2 `copy`).
 	Copy(String),
-	/// Open this URL or path through the system (§11.2 `open`, ⌘-click).
-	Open(String),
+	/// Open this URL or path (§11.2 `open`, ⌘-click). `mods` are the keys
+	/// the click held, for hosts that open elsewhere by them (Tern: a
+	/// `file://` URL in a file block, ⌥ beside).
+	Open {
+		/// The URL or path.
+		target: String,
+		/// The modifiers held (none for a menu's `open`).
+		mods:   Modifiers,
+	},
 	/// Show a context menu at viewport (`x`, `y`); answer with
 	/// [`View::menu_chosen`].
 	Menu {
@@ -338,8 +362,8 @@ struct Act {
 	id:   String,
 	/// The action (`copy`, `open`, `select`, `activate` or custom).
 	name: String,
-	/// Modifier names held.
-	mods: Vec<&'static str>,
+	/// The modifiers held.
+	mods: Modifiers,
 }
 
 /// A node's `actions` prop (§6).
@@ -371,6 +395,8 @@ pub struct State {
 	pub regions:   [NodeId; 3],
 	/// The folded composer's caption deco, while it is drawn.
 	caption:       Option<Caption>,
+	/// omp's mark leading the composer bar ([`sync_brand`]), while drawn.
+	brand:         Option<NodeId>,
 	/// The composer is folded ([`Env::focused`] was false last sync).
 	folded:        bool,
 	/// The composer's text rows' heights when last measured open (px), to
@@ -440,12 +466,26 @@ pub struct State {
 	split_diffs:   bool,
 	/// [`Env::fold_work`] the DOM was drawn with.
 	fold_work:     bool,
+	/// [`Env::markdown_composer`] the DOM was drawn with.
+	markdown:      bool,
 	/// [`Env::chat`] the DOM was drawn with.
 	chat:          Chat,
 	/// The line height (px) for estimates.
 	pub line:      f32,
+	/// The regions' zoom ([`Env::zoom`]). Measured lengths are window px; a
+	/// length written into a region's styles is divided by it ([`Self::css`]),
+	/// and the sheets' px constants mirrored in code are multiplied by it.
+	pub zoom:      f32,
 	/// The prompts [`View::marks`] last reported.
 	prompts:       Vec<Prompt>,
+}
+
+impl State {
+	/// `px` window px as the CSS px of a region's styles, which its zoom
+	/// multiplies back.
+	pub fn css(&self, px: f32) -> f32 {
+		px / self.zoom
+	}
 }
 
 /// A prompt as [`View::marks`] last reported it.
@@ -677,6 +717,7 @@ impl View {
 			sf: String::new(),
 			regions: [main, dock, layer],
 			caption: None,
+			brand: None,
 			folded: false,
 			fold_h: FxHashMap::default(),
 			unfold_end: None,
@@ -708,25 +749,18 @@ impl View {
 			force: true,
 			split_diffs: false,
 			fold_work: false,
+			markdown: false,
 			chat: Chat::default(),
 			line: 17.0,
+			zoom: 1.0,
 			prompts: Vec::new(),
 		}));
 		for el in [main, dock, layer] {
 			let rc = Rc::clone(&st);
 			// ⌘-click on an `href` span opens it (§7).
 			ui.on(el, EventKind::Click, move |app: &mut A, ev| {
-				if !ev.mods.meta {
-					return;
-				}
-				let ui = app.ui();
-				let href = ui.ancestors(ev.target).find_map(|n| {
-					ui.attr(n, "data-href")
-						.and_then(|v| v.text())
-						.map(|v| v.into_owned())
-				});
-				if let (Some(href), Ok(mut st)) = (href, rc.try_borrow_mut()) {
-					st.out.push(Output::Open(href));
+				if let (Some(target), Ok(mut st)) = (link_click(app.ui(), ev), rc.try_borrow_mut()) {
+					st.out.push(Output::Open { target, mods: ev.mods });
 					ev.stop();
 				}
 			});
@@ -769,10 +803,18 @@ impl View {
 			st.look = look;
 			st.palette = palette;
 			st.line = env.cell.1.max(1.0);
+			st.zoom = env.zoom();
 			let vars =
 				palette.map_or_else(Vec::new, |_| program_vars(ui, st.regions[0], surface, env.dark));
-			let mut style =
-				format!("--sf-fs:{}px;--sf-lh:{}px;--sf-cw:{}px;", env.font, env.cell.1, env.cell.0);
+			// The grid metrics in the regions' own (zoomed) px, so they come
+			// out exact.
+			let mut style = format!(
+				"zoom:{};--sf-fs:{}px;--sf-lh:{}px;--sf-cw:{}px;",
+				st.zoom,
+				st.css(env.font),
+				st.css(env.cell.1),
+				st.css(env.cell.0)
+			);
 			for (name, value) in &vars {
 				let _ = write!(style, "{name}:{value};");
 			}
@@ -792,6 +834,12 @@ impl View {
 		// redraws it and measures it again.
 		if st.fold_work != env.fold_work {
 			st.fold_work = env.fold_work;
+			st.force = true;
+			changed = true;
+		}
+		// The composer draws its text while rendering: a new choice redraws it.
+		if st.markdown != env.markdown_composer {
+			st.markdown = env.markdown_composer;
 			st.force = true;
 			changed = true;
 		}
@@ -852,6 +900,7 @@ impl View {
 		}
 		cx.st.force = false;
 		changed |= sync_caption(&mut cx);
+		changed |= sync_brand(&mut cx);
 		sync_fold(&mut cx);
 		changed |= refocus(&mut cx);
 		reveal(&mut cx);
@@ -905,7 +954,7 @@ impl View {
 		self.st.borrow_mut().acts.push(Act {
 			id:   node.to_owned(),
 			name: act.to_owned(),
-			mods: Vec::new(),
+			mods: Modifiers::default(),
 		});
 	}
 
@@ -1188,7 +1237,9 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 			"open" => {
 				let p = Props(node.props());
 				if let Some(target) = p.str("href").or_else(|| p.str("path")) {
-					cx.st.out.push(Output::Open(target.to_owned()));
+					cx.st
+						.out
+						.push(Output::Open { target: target.to_owned(), mods });
 				}
 			},
 			"zoom" => {
@@ -1239,8 +1290,13 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 					},
 					None => json!({ "ev": "action", "id": id, "act": act }),
 				};
-				if !mods.is_empty() {
-					ev["mods"] = json!(mods);
+				let names: Vec<&str> =
+					[(mods.shift, "shift"), (mods.ctrl, "ctrl"), (mods.alt, "alt"), (mods.meta, "meta")]
+						.into_iter()
+						.filter_map(|(on, name)| on.then_some(name))
+						.collect();
+				if !names.is_empty() {
+					ev["mods"] = json!(names);
 				}
 				cx.st.event(ev);
 			},
@@ -1358,7 +1414,7 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 					cx.st.fold_h.insert(row, h);
 				}
 				cx.ui
-					.set_style_prop(row, "max-height", &format!("{h:.2}px"));
+					.set_style_prop(row, "max-height", &format!("{:.2}px", cx.st.css(h)));
 			}
 			cx.ui.flush();
 		}
@@ -1368,12 +1424,17 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 		}
 	} else if flipped {
 		for &row in &rows {
-			let h = cx.st.fold_h.get(&row).copied().unwrap_or(cx.st.line + 4.0);
+			let h = cx
+				.st
+				.fold_h
+				.get(&row)
+				.copied()
+				.unwrap_or(cx.st.line + 4.0 * cx.st.zoom);
 			if still {
 				cx.ui.set_style_prop(row, "max-height", "");
 			} else {
 				cx.ui
-					.set_style_prop(row, "max-height", &format!("{h:.2}px"));
+					.set_style_prop(row, "max-height", &format!("{:.2}px", cx.st.css(h)));
 			}
 		}
 		if !still {
@@ -1452,17 +1513,12 @@ fn draft(doc: &Document, col: &Node) -> String {
 /// Nowhere when there is no bar, or neither name nor draft. True when the
 /// DOM changed.
 fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let doc = cx.doc();
 	let name = cx.env.caption;
-	let col = doc
-		.get("dock")
-		.and_then(|dock| find_role(doc, dock, |r| r.starts_with("omp.editor")));
-	let draft = col.map(|col| draft(doc, col)).unwrap_or_default();
+	let col = composer_col(cx);
+	let draft = col.map(|col| draft(cx.doc(), col)).unwrap_or_default();
 	let host = col
 		.filter(|_| !name.is_empty() || !draft.is_empty())
-		.and_then(|col| find_role(doc, col, |r| r == "omp.composer.bar"))
-		.and_then(|n| cx.st.nodes.get(n.id()))
-		.map(|m| m.el);
+		.and_then(|col| bar_el(cx, col));
 	let old = cx.st.caption.take().filter(|c| cx.ui.contains(c.el));
 	let Some(host) = host else {
 		let Some(old) = old else {
@@ -1491,6 +1547,50 @@ fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	}
 	cx.st.caption = Some(cap);
 	changed
+}
+
+/// Keeps omp's mark (the omp app icon) as a `div.sf-deco.sf-brand` leading
+/// the dock's composer bar, for chat styles that draw the bar as a status
+/// strip led by it (Console); others hide it. True when the DOM changed.
+fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let host = composer_col(cx).and_then(|col| bar_el(cx, col));
+	let old = cx.st.brand.take().filter(|&el| cx.ui.contains(el));
+	let Some(host) = host else {
+		let Some(old) = old else {
+			return false;
+		};
+		cx.ui.remove(old);
+		return true;
+	};
+	let el = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-brand");
+		cx.ui.set_attr(el, "title", "omp");
+		chips::append_icon(cx.ui, el, Icon::AppOmp);
+		el
+	});
+	let moved = cx.ui.parent(el) != Some(host);
+	if moved {
+		let first = cx.ui.children(host).first().copied();
+		cx.ui.insert_before(host, el, first);
+	}
+	cx.st.brand = Some(el);
+	moved
+}
+
+/// The dock's composer column (`omp.editor*`) node, if omp shows one
+/// ([`composer`] is its drawn element).
+fn composer_col<'a, A: HasUi>(cx: &Cx<'a, A>) -> Option<&'a Node> {
+	let doc = cx.doc();
+	find_role(doc, doc.get("dock")?, |r| r.starts_with("omp.editor"))
+}
+
+/// The drawn element of composer column `col`'s bar (`omp.composer.bar`).
+fn bar_el<A: HasUi>(cx: &Cx<'_, A>, col: &Node) -> Option<NodeId> {
+	find_role(cx.doc(), col, |r| r == "omp.composer.bar")
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el)
 }
 
 /// Fills caption `el`: `span.sf-caption-name`, then `span.sf-caption-draft`
@@ -1628,8 +1728,8 @@ fn sync_window<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	// A spacer replaces the omitted blocks' extents minus its own gap.
 	// Empty spacers stay detached so :first-child still names the first block.
 	for (pad, space) in [(pad_top, above), (pad_bottom, below)] {
-		cx.ui
-			.set_style(pad, format!("height:{}px", (space - gap).max(0.0)).as_str());
+		let height = cx.st.css((space - gap).max(0.0));
+		cx.ui.set_style(pad, format!("height:{height}px").as_str());
 	}
 	place(cx.ui, region, &order);
 	m.kids = window;
@@ -1737,12 +1837,14 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 			reconcile(cx, node, &mut m, slot);
 			if matches!(kind, Kind::Col | Kind::Row) {
 				// A stack showing nothing takes no room, gaps of its parent
-				// included.
-				let void = m.kids.iter().all(|kid| {
-					cx.st.nodes.get(kid).is_none_or(|k| {
-						cx.ui.has_class(k.el, "sf-void") || cx.ui.has_class(k.el, "sf-hidden")
-					})
-				});
+				// included; an empty one that grows is a spacer and stays.
+				let spacer = m.kids.is_empty() && Props(node.props()).num("grow").is_some_and(|g| g > 0.0);
+				let void = !spacer
+					&& m.kids.iter().all(|kid| {
+						cx.st.nodes.get(kid).is_none_or(|k| {
+							cx.ui.has_class(k.el, "sf-void") || cx.ui.has_class(k.el, "sf-hidden")
+						})
+					});
 				cx.ui.toggle_class(m.el, "sf-void", void);
 			}
 		},
@@ -1880,6 +1982,9 @@ fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let Some(act) = st.actions.get(&click_id).and_then(|a| a.click.clone()) else {
 			return;
 		};
+		if link_click(ui, ev).is_some() {
+			return;
+		}
 		ev.stop();
 		run_action(st, ui, &click_id, &act, ev);
 	});
@@ -1921,20 +2026,23 @@ pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &st
 		st.toggle(ui, id);
 		return;
 	}
-	let mut mods = Vec::new();
-	for (on, name) in [
-		(ev.mods.shift, "shift"),
-		(ev.mods.ctrl, "ctrl"),
-		(ev.mods.alt, "alt"),
-		(ev.mods.meta, "meta"),
-	] {
-		if on {
-			mods.push(name);
-		}
-	}
 	st.acts
-		.push(Act { id: id.to_owned(), name: act.to_owned(), mods });
+		.push(Act { id: id.to_owned(), name: act.to_owned(), mods: ev.mods });
 	st.dirty = true;
+}
+
+/// The link a ⌘-click opens: the `data-href` at `ev`'s target or its
+/// nearest ancestor; `None` for other clicks. The regions open it, so
+/// handlers inside (click actions, list items) leave such clicks alone.
+pub fn link_click<A: 'static>(ui: &Ui<A>, ev: &Event) -> Option<String> {
+	if !ev.mods.meta {
+		return None;
+	}
+	ui.inclusive_ancestors(ev.target).find_map(|n| {
+		ui.attr(n, "data-href")
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+	})
 }
 
 /// A menu label for action id `act` (`open-file` → `Open file`).

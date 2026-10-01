@@ -9,8 +9,9 @@
 //! `virtual:true`) the items are not mounted as nodes: rows have a fixed
 //! height and a pool of absolutely positioned rows is refilled from the
 //! scroll offset ([`window`]) with item data cached in the list's state.
-//! Clicks send `select`, double clicks `activate` (§11.2); the program owns
-//! the selection and answers with `selected`, which the list keeps in view.
+//! Clicks send `select`, double clicks `activate` (§11.2), except a ⌘-click
+//! on a link in the item, which opens it; the program owns the selection and
+//! answers with `selected`, which the list keeps in view.
 //!
 //! An `item` renders on its own too (one row outside a list). A `tabs`
 //! strip sends `select` with the tab id.
@@ -39,12 +40,13 @@ use crate::{
 	kinds::chips,
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{Cx, FitWhen, Mounted, Pass, State, link_click},
 };
 
 /// Items past which a list virtualizes even without `virtual:true`.
 pub const VIRTUAL_MIN: usize = 200;
-/// Vertical padding of a row (px) on top of the line height.
+/// Vertical padding of a row (CSS px, zoomed with the region) on top of the
+/// line height.
 const ROW_PAD: f32 = 6.0;
 /// Rows mounted beyond each edge of the visible window.
 const OVERSCAN: usize = 6;
@@ -410,7 +412,12 @@ fn render_item<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if fresh {
 		for (kind, ev) in [(EventKind::Click, "select"), (EventKind::DblClick, "activate")] {
 			let id = node.id().to_owned();
-			cx.on(el, kind, move |st: &mut State, _ui, e: &mut Event| item_event(st, e, &id, ev));
+			cx.on(el, kind, move |st: &mut State, ui, e: &mut Event| {
+				// A ⌘-click on a link in the item opens it instead.
+				if link_click(ui, e).is_none() {
+					item_event(st, e, &id, ev);
+				}
+			});
 		}
 	}
 }
@@ -479,8 +486,10 @@ struct ListState {
 	own:        bool,
 	/// The `max-height` drawn.
 	max:        Option<String>,
-	/// Row height (px).
+	/// Row height (window px).
 	row_h:      f32,
+	/// Row height in the region's CSS px (its zoom makes it [`Self::row_h`]).
+	row_css:    f32,
 	/// `selected`.
 	selected:   Option<String>,
 	/// The element drawn selected (not virtual).
@@ -563,9 +572,9 @@ impl ListState {
 					ui.remove_class(el, "sf-hidden");
 				}
 				#[expect(clippy::cast_precision_loss, reason = "row indices stay far below 2^24")]
-				let y = i as f32 * self.row_h;
+				let y = i as f32 * self.row_css;
 				ui.set_style_prop(el, "top", &format!("{y}px"));
-				ui.set_style_prop(el, "height", &format!("{}px", self.row_h));
+				ui.set_style_prop(el, "height", &format!("{}px", self.row_css));
 				ui.set_attr(el, "data-item", item.id.clone());
 				row.view.draw(ui, &item.data, None, &self.filter);
 				row.key = Some((i, self.generation));
@@ -590,9 +599,9 @@ impl ListState {
 	}
 }
 
-/// The `max-height` for list prop `max` with rows `row_h` px tall: rows
-/// for `{"lines":N}`, a share of the window for a fraction.
-fn max_css(p: Props<'_>, row_h: f32) -> Option<String> {
+/// The `max-height` for list prop `max` with rows `row_css` CSS px tall:
+/// rows for `{"lines":N}`, a share of the window for a fraction.
+fn max_css(p: Props<'_>, row_css: f32) -> Option<String> {
 	match p.get("max")? {
 		Value::Number(n) => n
 			.as_f64()
@@ -602,7 +611,7 @@ fn max_css(p: Props<'_>, row_h: f32) -> Option<String> {
 			.get("lines")
 			.and_then(Value::as_f64)
 			.filter(|l| l.is_finite() && *l > 0.0)
-			.map(|l| format!("{}px", l * f64::from(row_h))),
+			.map(|l| format!("{}px", l * f64::from(row_css))),
 		_ => None,
 	}
 }
@@ -623,12 +632,14 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ls = m.state::<ListState>();
 	let ui = &mut *cx.ui;
 
-	let row_h = env.cell.1.max(1.0) + ROW_PAD;
-	if (row_h - ls.row_h).abs() > f32::EPSILON {
+	let row_css = cx.st.css(env.cell.1.max(1.0)) + ROW_PAD;
+	let row_h = row_css * cx.st.zoom;
+	if (row_css - ls.row_css).abs() > f32::EPSILON || (row_h - ls.row_h).abs() > f32::EPSILON {
+		ls.row_css = row_css;
 		ls.row_h = row_h;
 		ls.generation += 1;
 	}
-	let max = max_css(p, row_h);
+	let max = max_css(p, row_css);
 	if ls.max != max {
 		ui.toggle_class(dom.scroller, "max", max.is_some());
 		ui.set_style_prop(dom.scroller, "max-height", max.as_deref().unwrap_or(""));
@@ -673,7 +684,7 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			ls.generation += 1;
 		}
 		#[expect(clippy::cast_precision_loss, reason = "row counts stay far below 2^24")]
-		let height = ls.rows.len() as f32 * ls.row_h;
+		let height = ls.rows.len() as f32 * ls.row_css;
 		cx.ui
 			.set_style_prop(dom.spacer, "height", &format!("{height}px"));
 	} else {

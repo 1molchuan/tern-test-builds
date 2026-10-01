@@ -170,12 +170,12 @@ impl Layout {
 	}
 
 	/// The tail-locked scroll position for a `view` px viewport: the
-	/// content's end at the viewport's bottom, raised so the gap above row
-	/// `bar` shows too, but never so far that row `keep` (the cursor's)
+	/// content's end at the viewport's bottom, raised so row `pin` starts in
+	/// view with its gap, but never so far that row `keep` (the cursor's)
 	/// leaves the bottom.
-	pub fn tail(&self, view: f64, bar: Option<i64>, keep: Option<i64>) -> f64 {
+	pub fn tail(&self, view: f64, pin: Option<i64>, keep: Option<i64>) -> f64 {
 		let max = self.max_scroll(view);
-		let s = bar.map_or(max, |row| max.min(self.top(row)));
+		let s = pin.map_or(max, |row| max.min(self.top(row)));
 		keep.map_or(s, |row| s.max(self.y(row) + self.row_h - view)).min(max)
 	}
 

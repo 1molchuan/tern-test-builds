@@ -58,9 +58,8 @@
 .sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-head .sf-chev{width:var(--sf-cw);opacity:1;color:var(--t4)}
 .sf-chat-console .sf-section[data-role^="omp.thinking"].collapsed>.sf-section-head .sf-chev{transform:rotate(-90deg)}
 .sf-chat-console .sf-section[data-role^="omp.thinking"]:not(.collapsed)>.sf-section-head .sf-chev{transform:none}
-.sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-body{display:flex;min-height:0;max-height:none;margin:0 0 0 calc(.5 * var(--sf-cw));padding:0 0 0 calc(2.5 * var(--sf-cw));
-  box-shadow:inset 1px 0 0 var(--l2);font-style:normal;overflow:hidden;justify-content:flex-start;mask-image:none;-webkit-mask-image:none;
-  opacity:1;transition:opacity .2s var(--ease)}
+.sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-body{display:flex;min-height:0;margin:0 0 0 calc(.5 * var(--sf-cw));padding:0 0 0 calc(2.5 * var(--sf-cw));
+  box-shadow:inset 1px 0 0 var(--l2);font-style:normal;overflow:hidden;opacity:1;transition:opacity .2s var(--ease)}
 .sf-chat-console .sf-section[data-role^="omp.thinking"]>.sf-section-body>*{flex-shrink:0}
 .sf-chat-console .sf-section[data-role^="omp.thinking"].collapsed{grid-template-rows:min-content 0fr;row-gap:0}
 .sf-chat-console .sf-section[data-role^="omp.thinking"].collapsed>.sf-section-body{opacity:0;visibility:hidden;animation:cn-think-hide .28s}
@@ -271,8 +270,6 @@
 .sf-chat-console .sf-row[data-role="omp.composer.exit"]{height:auto;padding:0;border-radius:0;background:none}
 .sf-chat-console .sf-row[data-role="omp.composer.exit"]:hover{background:none}
 .sf-chat-console [data-role="omp.composer.exit"] .kbd{height:auto;min-width:0;padding:0;border-radius:0;background:none;box-shadow:none;font:inherit;color:var(--t2)}
-/* usage is a fact on the strip, not a hairline over the box */
-.sf-chat-console .sf-meter[data-role="omp.composer.context"]{display:none}
 .sf-chat-console .sf-col[data-role^="omp.editor"] .sf-editor{gap:var(--sf-cw);align-items:baseline}
 .sf-chat-console .sf-col[data-role^="omp.editor"] .sf-editor::before{content:"❯";flex:none;line-height:var(--sf-lh);color:var(--accent);user-select:none;-webkit-user-select:none}
 .sf-chat-console .sf-col[data-role="omp.editor.bash"] .sf-editor::before{color:var(--sf-p-bashMode,var(--warn))}
@@ -320,13 +317,14 @@
 
 /* ---------- composer bar (model · effort · facts · usage · send): the same
    flat strip as the status line, edge to edge under the prompt box, led by
-   the accent `π omp` mode segment */
+   the accent omp mark (`.sf-brand`, the view's deco) */
 .sf-chat-console .sf-row[data-role="omp.composer.bar"]{align-items:stretch;gap:0;height:26px;min-height:26px;
   margin:0 calc(0px - var(--tv-px,0px)) calc(0px - var(--tv-py,0px));border-radius:0;
   background:rgba(0,0,0,.25);box-shadow:inset 0 1px 0 var(--l2);font:12px/1 var(--tv-font,var(--mono));font-variant-numeric:tabular-nums;color:var(--t3)}
 [data-theme=light] .sf-chat-console .sf-row[data-role="omp.composer.bar"]{background:rgba(0,0,0,.03)}
-.sf-chat-console .sf-row[data-role="omp.composer.bar"]::before{content:"π omp";flex:none;padding:0 10px;line-height:26px;white-space:pre;
-  background:rgba(var(--accent-rgb),.16);box-shadow:inset -1px 0 0 var(--l1);font-weight:500;color:var(--accent-ink)}
+.sf-chat-console .sf-row[data-role="omp.composer.bar"]>.sf-brand{display:flex;flex:none;align-items:center;order:-1;padding:0 10px;
+  background:rgba(var(--accent-rgb),.16);box-shadow:inset -1px 0 0 var(--l1);color:var(--accent-ink)}
+.sf-chat-console .sf-brand>svg{width:13px;height:13px}
 .sf-chat-console .sf-row:is([data-role="omp.composer.model"],[data-role="omp.composer.effort"]){height:auto;gap:6px;padding:0 10px;border-radius:0;background:none;
   box-shadow:inset -1px 0 0 var(--l1);font:inherit;color:var(--t3)}
 .sf-chat-console .sf-row:is([data-role="omp.composer.model"],[data-role="omp.composer.effort"]):hover{background:var(--l1);color:var(--t1)}
@@ -349,14 +347,14 @@
 .sf-chat-console [data-role="omp.composer.bar"]>[data-role="omp.composer.send"] .kbd{height:auto}
 .sf-chat-console [data-role="omp.composer.bar"]>[data-role="omp.composer.send"]:hover{background:var(--l1)}
 /* folded (omp-composer.css): the prompt box closes and the strip stays, the
-   session's name as its lead segment where `π omp` was, an unsent draft
+   session's name as its lead segment where the omp mark was, an unsent draft
    after it, the usage at its right end */
 .sf-chat-console.sf-unfocused .sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.line"],.sf-editor){min-height:0;margin-bottom:0}
 .sf-chat-console .sf-caption{top:0;margin:0;gap:0;font:500 12px/26px var(--tv-font,var(--mono));letter-spacing:0;color:var(--accent-ink)}
 .sf-chat-console .sf-caption-name{padding:0 10px;background:rgba(var(--accent-rgb),.16);box-shadow:inset -1px 0 0 var(--l1)}
 .sf-chat-console .sf-caption-draft{padding:0 10px;font:inherit;font-weight:400;color:var(--t3)}
-.sf-chat-console .sf-row[data-role="omp.composer.bar"]::before{transition:opacity .16s var(--ease)}
-.sf-chat-console.sf-unfocused .sf-row[data-role="omp.composer.bar"]::before{opacity:0}
+.sf-chat-console .sf-row[data-role="omp.composer.bar"]>.sf-brand{transition:opacity .16s var(--ease)}
+.sf-chat-console.sf-unfocused .sf-row[data-role="omp.composer.bar"]>.sf-brand{opacity:0}
 
 /* a finished turn's usage line: one dim line */
 .sf-chat-console [data-role="omp.turn.usage"]{gap:var(--sf-cw);font:inherit;color:var(--t4)}

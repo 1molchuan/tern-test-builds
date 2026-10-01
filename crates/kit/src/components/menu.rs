@@ -143,7 +143,8 @@ impl<A: HasUi> Menu<A> {
 	}
 
 	/// Mounts the menu under `<body>` with its top-left corner at viewport
-	/// (`x`, `y`) px. Any click inside stops propagation, runs the clicked
+	/// (`x`, `y`) px. Pressing an item keeps focus and the document
+	/// selection; any click inside stops propagation, runs the clicked
 	/// item's action and closes the menu.
 	pub fn open(self, ui: &mut Ui<A>, x: f32, y: f32) -> MenuHandle {
 		let root = ui.create(Tag::Div);
@@ -164,6 +165,9 @@ impl<A: HasUi> Menu<A> {
 					let row = ui.create(Tag::Button);
 					ui.add_class(row, "mi");
 					ui.set_attr(row, "role", "menuitem");
+					// As in a native menu, choosing an item leaves focus and the
+					// document selection alone, so Copy still finds the text.
+					ui.on(row, EventKind::PointerDown, |_: &mut A, ev| ev.prevent());
 					row
 				},
 				Kind::Row => {

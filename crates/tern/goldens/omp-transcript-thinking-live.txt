@@ -1,4 +1,4 @@
-# Thinking while it streams: one quiet head line (starburst in the thinking colour, "Thinking…", a ticking timer), the thought below in italic thinkingText, clamped to its last 4 lines under a top fade. No card, ring or rule.
+# Thinking while it streams: one quiet head line (starburst in the thinking colour, "Thinking…", a ticking timer), the thought below in italic thinkingText, whole. No card, ring or rule.
 ready
 surface-play "goldens/fixtures/omp-transcript-thinking.jsonl" until 110
 shot omp-transcript-thinking-live

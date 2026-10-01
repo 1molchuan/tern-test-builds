@@ -9,10 +9,13 @@
 //!   with their keycaps: new session there, switch host, disconnect; and who
 //!   else is attached there (presence): each other window, script or remote
 //!   client with its identity chain, its kind and since when.
-//! - **The peer stack** beside the host button: the initials of the other
-//!   windows and remote clients attached to the current session's host (scripts
-//!   come and go too fast to show there), shown only while there are some; a
-//!   press opens the host popover.
+//! - **The peer stack** beside the host button: the signed-in Stencil
+//!   account's picture or initial first ([`gate::signed_in_as`],
+//!   [`super::picture`]), then the initials of
+//!   the other windows and remote clients attached to the current session's
+//!   host (scripts come and go too fast to show there); shown while either
+//!   is there. A press opens the host popover, which leads with the account
+//!   (Go to Stencil, Sign out) while signed in.
 //! - **Add remote host** (⌃⌘N): a dialog taking an address, an iroh endpoint id
 //!   or a peer found on the tailnet
 //!   ([`remote::discover`](crate::daemon::remote::discover)), and the user to
@@ -32,9 +35,10 @@ use std::sync::mpsc::{Receiver, channel};
 
 use stencil_icons::Icon;
 use stencil_kit::{Kbd, Kbds};
-use stencil_ui::{Component, Event, Key, NodeId, ui};
+use stencil_ui::{Component, Event, ImageKey, Key, NodeId, ui};
 
-use super::{Tern, commands::Command, palette, sessions};
+use super::{Tern, commands::Command, gate, palette, picture::Picture, sessions};
+use crate::daemon::identity::Identity;
 use crate::session::hosts::{Host, HostId, HostState};
 
 /// Gap between the popover and the viewport edge (px).
@@ -113,6 +117,31 @@ struct Dialog {
 	device:   Option<NodeId>,
 }
 
+/// What the host popover shows but its state line. [`sync`] runs on every
+/// render; the popover is rebuilt only when this changes, so the hovered and
+/// focused rows survive output in the panes below.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Card {
+	/// The host's name.
+	name:     String,
+	/// Its connection.
+	state:    HostState,
+	/// Its address (empty on this machine).
+	address:  String,
+	/// Its identity chain, once connected.
+	chain:    Option<Identity>,
+	/// It is this machine.
+	local:    bool,
+	/// It is the current session's host.
+	current:  bool,
+	/// The signed-in Stencil account.
+	me:       Option<String>,
+	/// The account picture shown.
+	pictured: Option<ImageKey>,
+	/// The others attached there.
+	here:     Vec<Other>,
+}
+
 /// What the host buttons show: the current remote host's name and state,
 /// nothing on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,10 +160,14 @@ pub struct Hosts {
 	shown:     Option<Shown>,
 	/// The tab bar peer stack.
 	bar_peers: NodeId,
-	/// What the peer stack last showed.
-	stacked:   Option<Vec<Other>>,
+	/// What the peer stack last showed: the signed-in account and its
+	/// picture, the others.
+	stacked:   Option<(Option<String>, Option<ImageKey>, Vec<Other>)>,
 	/// The open popover (its backdrop) and its host.
 	popover:   Option<(NodeId, HostId)>,
+	/// What the open popover shows and its state line's text node (updated
+	/// in place as the round trip changes).
+	card:      Option<(Card, NodeId)>,
 	/// The dialog.
 	dialog:    Dialog,
 	/// What the palette's Hosts scope does.
@@ -309,24 +342,40 @@ fn initial(name: &str) -> String {
 /// Most initials a peer stack shows before `+N`.
 const STACK: usize = 3;
 
-/// Shows the other windows and remote clients on the current session's
-/// host as the peer stacks (hidden when there are none).
+/// Shows the signed-in account, then the other windows and remote clients
+/// on the current session's host, as the peer stack (hidden when there is
+/// neither).
 fn sync_stack(app: &mut Tern) {
+	let me = gate::signed_in_as(app).map(str::to_owned);
+	let pictured = app.picture.shown();
 	let next: Vec<Other> = others(app, app.session.current_host())
 		.into_iter()
 		.filter(|o| o.kind != "script")
 		.collect();
-	if app.hosts.stacked.as_ref() == Some(&next) {
+	if app
+		.hosts
+		.stacked
+		.as_ref()
+		.is_some_and(|(m, p, o)| *m == me && *p == pictured && *o == next)
+	{
 		return;
 	}
 	let names: Vec<&str> = next.iter().map(|o| o.name.as_str()).collect();
-	let title = format!("Also here: {}", names.join(", "));
+	let title = match (&me, names.is_empty()) {
+		(Some(me), true) => format!("Signed in to Stencil as {me}"),
+		(Some(me), false) => format!("Signed in to Stencil as {me} · Also here: {}", names.join(", ")),
+		(None, _) => format!("Also here: {}", names.join(", ")),
+	};
 	let ui = &mut app.ui;
 	let stack = app.hosts.bar_peers;
 	ui.clear_children(stack);
-	ui.set_attr(stack, "hidden", next.is_empty());
+	ui.set_attr(stack, "hidden", me.is_none() && next.is_empty());
 	ui.set_attr(stack, "title", title.clone());
 	ui.set_attr(stack, "aria-label", title);
+	if let Some(me) = &me {
+		let av = ui!(ui, stack => <span class="tn-peer-av me" aria-hidden="true">{initial(me)}</span>).root;
+		app.picture.paint(ui, av);
+	}
 	for other in next.iter().take(STACK) {
 		let av = ui!(ui, stack => <span class="tn-peer-av" aria-hidden="true">{initial(&other.name)}</span>).root;
 		ui.add_class(av, &tint(other.conn));
@@ -335,7 +384,36 @@ fn sync_stack(app: &mut Tern) {
 		let more = format!("+{}", next.len() - STACK);
 		ui!(ui, stack => <span class="tn-peer-more" aria-hidden="true">{more}</span>);
 	}
-	app.hosts.stacked = Some(next);
+	app.hosts.stacked = Some((me, pictured, next));
+}
+
+/// The popover's account section while signed in: who, Go to Stencil (the
+/// account's page at the issuer) and Sign out.
+fn render_account(ui: &mut stencil_ui::Ui<Tern>, picture: &Picture, card: NodeId, me: &str) {
+	let (host, url) = gate::profile();
+	let r = ui!(ui, card =>
+		<div class="tn-hp-me">
+			<div class="tn-hp-acct">
+				<span ref=av class="tn-peer-av me" aria-hidden="true">{initial(me)}</span>
+				<span class="tn-hp-pid">
+					<span class="tn-hp-who">{me.to_owned()}</span>
+					<span class="tn-hp-where">{format!("Stencil account · {host}")}</span>
+				</span>
+			</div>
+			<div ref=acts class="tn-hp-acts"/>
+		</div>
+	);
+	picture.paint(ui, r.av);
+	let go = action(ui, r.acts, Icon::Open, "Go to Stencil", &[], move |app| {
+		close_popover(app);
+		app.system.open_url(url.clone());
+	});
+	ui.set_attr(go, "title", format!("Opens your account on {host}"));
+	let out = action(ui, r.acts, Icon::LogOut, "Sign out", &[], |app| {
+		close_popover(app);
+		gate::sign_out(app);
+	});
+	ui.add_class(out, "danger");
 }
 
 /// The popover's presence section: who else is attached to its host.
@@ -426,6 +504,7 @@ pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
 
 /// Closes the host popover.
 pub fn close_popover(app: &mut Tern) {
+	app.hosts.card = None;
 	if let Some((back, _)) = app.hosts.popover.take()
 		&& app.ui.contains(back)
 	{
@@ -448,7 +527,8 @@ fn popover_key(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
-/// Fills the popover for its host: head, identity chain, actions.
+/// Fills the popover for its host: head, identity chain, actions. Rebuilds
+/// only when its [`Card`] changed; otherwise just refreshes the state line.
 fn render_popover(app: &mut Tern) {
 	let Some((back, id)) = app.hosts.popover else {
 		return;
@@ -459,17 +539,37 @@ fn render_popover(app: &mut Tern) {
 	let Some(host) = app.session.host(id) else {
 		return;
 	};
-	let current = app.session.current_host() == id;
-	let rtt = host_rtt(app, id);
-	let name = host.name.clone();
-	let state = host.state.clone();
-	let address = host.address().to_owned();
-	let chain = host.identity.clone();
-	let local = host.is_local();
-	let here = others(app, id);
+	let next = Card {
+		name:     host.name.clone(),
+		state:    host.state.clone(),
+		address:  host.address().to_owned(),
+		chain:    host.identity.clone(),
+		local:    host.is_local(),
+		current:  app.session.current_host() == id,
+		me:       gate::signed_in_as(app).map(str::to_owned),
+		pictured: app.picture.shown(),
+		here:     others(app, id),
+	};
+	let mut line = next.state.describe();
+	if let Some(ms) = host_rtt(app, id).filter(|_| next.state == HostState::Connected) {
+		line = format!("{line} · {ms} ms");
+	}
+	if !next.address.is_empty() {
+		line = format!("{line} · {}", next.address);
+	}
+	if let Some((shown, text)) = &app.hosts.card
+		&& *shown == next
+	{
+		app.ui.set_text(*text, &line);
+		return;
+	}
+	let Card { name, state, chain, local, current, me, here, .. } = next.clone();
 	let ui = &mut app.ui;
 	ui.clear_children(card);
 	ui.set_attr(card, "aria-label", format!("Host {name}"));
+	if let Some(me) = &me {
+		render_account(ui, &app.picture, card, me);
+	}
 	let head = ui!(ui, card =>
 		<div class="tn-hp-head">
 			<span class="tn-hp-ic" aria-hidden="true"/>
@@ -482,14 +582,8 @@ fn render_popover(app: &mut Tern) {
 	set_dot(ui, head.dot, &state);
 	let ic = ui.children(head.root).first().copied().unwrap_or(head.root);
 	Component::<Tern>::mount(if local { Icon::Laptop } else { Icon::Server }, ui, ic);
-	let mut line = state.describe();
-	if let Some(ms) = rtt.filter(|_| state == HostState::Connected) {
-		line = format!("{line} · {ms} ms");
-	}
-	if !address.is_empty() {
-		line = format!("{line} · {address}");
-	}
-	ui.append_text(head.line, &line);
+	let text = ui.append_text(head.line, &line);
+	app.hosts.card = Some((next, text));
 	ui!(ui, card => <div class="tn-hp-sec">"Signed in as"</div>);
 	match &chain {
 		Some(chain) => {

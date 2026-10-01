@@ -47,8 +47,8 @@ use std::{fmt, path::PathBuf};
 use serde_json::{Value, json};
 use stencil_surface::{Chat, Env, Hosts, Output, View};
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
-use stencil_termview::{Align, Grid, Target};
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_termview::{Align, Grid, Target, TermHost};
+use stencil_ui::{Modifiers, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
@@ -103,28 +103,30 @@ pub struct Views {
 #[derive(Clone, Copy, Debug)]
 pub struct Cx {
 	/// Dark appearance.
-	pub dark:           bool,
+	pub dark:              bool,
 	/// Reduce Motion.
-	pub reduce_motion:  bool,
+	pub reduce_motion:     bool,
 	/// Surfaces take the program's palette.
-	pub program_colors: bool,
+	pub program_colors:    bool,
 	/// Markdown headings scale by level (else annotated).
-	pub sized_headings: bool,
+	pub sized_headings:    bool,
 	/// Diffs without a program `mode` go side by side when wide.
-	pub split_diffs:    bool,
+	pub split_diffs:       bool,
 	/// Runs of tool calls and thoughts fold under one head.
-	pub fold_work:      bool,
+	pub fold_work:         bool,
+	/// omp's composer draws its Markdown.
+	pub markdown_composer: bool,
 	/// How chat transcripts read.
-	pub chat:           Chat,
+	pub chat:              Chat,
 	/// The grid's font size (px).
-	pub font:           f32,
+	pub font:              f32,
 	/// The pane is shown.
-	pub visible:        bool,
+	pub visible:           bool,
 	/// How wide a program's settings sheet docks (px): Tern's own
 	/// settings sheet width ([`crate::settings::Settings::prefs_width`]).
-	pub aside:          f32,
+	pub aside:             f32,
 	/// Program composers keep a native selection ([`super::composer`]).
-	pub native_editing: bool,
+	pub native_editing:    bool,
 }
 
 impl Cx {
@@ -138,6 +140,8 @@ impl Cx {
 			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
 			split_diffs: app.session.settings.surface_diffs == crate::settings::DiffLayout::Split,
 			fold_work: app.session.settings.surface_fold,
+			markdown_composer: app.session.settings.composer_text
+				== crate::settings::ComposerText::Markdown,
 			chat: app.session.settings.surface_chat,
 			font: f32::from(app.session.settings.font_size),
 			visible,
@@ -179,8 +183,16 @@ pub enum Ask {
 	},
 	/// Put this on the clipboard.
 	Copy(String),
-	/// Open this URL or path.
-	Open(String),
+	/// Open this URL or path from pane `pane`, as a ⌘-click on the grid
+	/// would (`TermHost::open_url`).
+	Open {
+		/// The pane.
+		pane:   u64,
+		/// The URL or path.
+		target: String,
+		/// The modifiers the click held.
+		mods:   Modifiers,
+	},
 	/// Show these images large, from the one at `at` ([`super::lightbox`]).
 	Zoom {
 		/// The images, their bytes from the screen's blob store.
@@ -231,8 +243,15 @@ impl Views {
 			.live()
 			.is_some_and(|s| s.mode() == SurfaceMode::Screen);
 		grid.set_covered(ui, covered);
-		let cell = screen.cell_size();
-		let cell = (px(cell.width), px(cell.height));
+		// The measured cell, not the pty's whole-pixel one: `--sf-cw` widths
+		// must hold as many glyphs as they count.
+		let cell = grid.cell().map_or_else(
+			|| {
+				let c = screen.cell_size();
+				(px(c.width), px(c.height))
+			},
+			stencil_termview::Cell::size,
+		);
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surface.mode() == SurfaceMode::Screen;
@@ -274,6 +293,7 @@ impl Views {
 				focused: pane.focused,
 				caption: pane.caption,
 				native_editing: cx.native_editing,
+				markdown_composer: cx.markdown_composer,
 			};
 			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 				continue;
@@ -345,7 +365,7 @@ impl Views {
 					Output::Event(event) => events.push(event),
 					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
 					Output::Copy(text) => asks.push(Ask::Copy(text)),
-					Output::Open(url) => asks.push(Ask::Open(url)),
+					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
 					Output::Zoom { images, at } => {
 						let surfaces = term.screen().surfaces();
 						let shots = images
@@ -595,7 +615,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 	for ask in asks {
 		match ask {
 			Ask::Copy(text) => app.ui.input.copied = Some(text),
-			Ask::Open(url) => app.system.open_url(&url),
+			Ask::Open { pane, target, mods } => app.open_url(pane, &target, mods),
 			Ask::Zoom { shots, at } => lightbox::open(app, shots, at),
 			Ask::Menu { pane, key, node, x, y, items } => {
 				let items = items

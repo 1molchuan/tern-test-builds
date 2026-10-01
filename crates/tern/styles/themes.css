@@ -11,6 +11,7 @@ html.tn-themed{
   --ink2:rgba(var(--tn-ink-rgb),.66);--ink3:rgba(var(--tn-ink-rgb),.44);--ink4:rgba(var(--tn-ink-rgb),.14);
   --chip-bg:rgba(var(--tn-ink-rgb),.055);--well-line:rgba(var(--tn-ink-rgb),.065);
   --pop-bg:rgba(var(--tn-pop-rgb),.84);--topbar-bg:rgba(var(--tn-page-rgb),.72);
+  --sf-neutral-rgb:var(--tn-ink-rgb);
   --tv-sel:rgba(var(--tn-sel-rgb),.22);
   --tv-m2:rgba(var(--accent-rgb),.26)
 }

@@ -14,7 +14,7 @@ pub const TONES: &[&str] =
 /// Semantic span tokens (§7), each styled by `.sf-t-<token>`.
 pub const TOKENS: &[&str] = &[
 	"muted", "dim", "strong", "em", "accent", "success", "warning", "error", "info", "code", "mono",
-	"path", "key", "link", "num", "ins", "del", "mark", "icon", "hide",
+	"path", "key", "link", "num", "ins", "del", "mark", "typo", "icon", "hide",
 ];
 
 /// The semantic tokens that name a colour (`--sf-c-<token>` in

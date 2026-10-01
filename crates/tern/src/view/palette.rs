@@ -458,6 +458,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::SurfaceHeadings(h) if h == s.settings.surface_headings => String::from("Current"),
 			Command::SurfaceDiffs => s.settings.surface_diffs.label().to_owned(),
 			Command::SurfaceFold => String::from(if s.settings.surface_fold { "On" } else { "Off" }),
+			Command::ComposerText => s.settings.composer_text.label().to_owned(),
 			Command::NativePrompt => String::from(if s.settings.native_prompt {
 				"On · new blocks"
 			} else {

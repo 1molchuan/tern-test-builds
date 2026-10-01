@@ -13,6 +13,11 @@
 //!   percentages stay percentages and resolve at used time via
 //!   [`ComputedStyle::px`] (`line-height` percentages become px; unitless
 //!   `line-height` stays a number);
+//! - `zoom` computes to the effective zoom (the declared factors multiplied
+//!   from the root down; `1` for SVG content, whose user units the outer `svg`
+//!   maps): px lengths an element declares are multiplied by it, the lengths it
+//!   inherits are rescaled from its parent's zoom, and `em` reads the zoomed
+//!   font size, so every reader sees final px; layout zooms natural sizes;
 //! - `currentcolor` stays a keyword and resolves through
 //!   [`ComputedStyle::color`] (`color: currentcolor` itself computes to the
 //!   parent's color);
@@ -43,6 +48,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
 use stencil_color::Rgba;
 
+pub(crate) use self::cascade::zoom_lengths;
 use self::{
 	cascade::{CascadeInput, WORDS, cascade},
 	matching::{AncestorDeps, Bloom, Feature, STATES, Subject, element_bounds, matches_any},
@@ -328,6 +334,13 @@ impl ComputedStyle {
 	/// The computed font size in px.
 	pub fn font_size(&self) -> f32 {
 		self.px_opt(Property::FontSize, 16.0).unwrap_or(16.0)
+	}
+
+	/// The effective zoom: the product of every `zoom` from the root down.
+	/// Computed lengths are already multiplied by it; layout multiplies
+	/// natural sizes (images, inline `svg`, text fields) by it.
+	pub fn zoom(&self) -> f32 {
+		self.number(Property::Zoom).unwrap_or(1.0)
 	}
 
 	/// Length context for used-value resolution with `percent_base` for
@@ -939,6 +952,7 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 			initial: &doc.styles.initial,
 			viewport: doc.viewport,
 			blockify,
+			svg_content: n.tag().is_some_and(Tag::is_svg_content),
 			old_vars: styled.then_some(&n.style.base.vars),
 		});
 		let own_vars = parent_style
@@ -1292,6 +1306,8 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 		},
 		Some(Value::Wide(CssWide::Inherit)) => false,
 		None | Some(Value::Wide(CssWide::Unset)) if p.inherited() => false,
+		// A declared zoom multiplies the parent's.
+		_ if p == Property::Zoom => false,
 		Some(Value::Keyword(Keyword::CurrentColor)) if p == Property::Color => false,
 		_ => {
 			declared[p as usize / 64] |= 1 << (p as usize % 64);
@@ -1396,6 +1412,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 		initial:  &doc.styles.initial,
 		viewport: doc.viewport,
 		blockify: false,
+		svg_content: n.tag().is_some_and(Tag::is_svg_content),
 		old_vars: Some(&base.vars),
 	};
 	let vars = cascade::custom_vars(&input);
@@ -1460,6 +1477,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 			initial: &styles.initial,
 			viewport: doc.viewport,
 			blockify,
+			svg_content: false,
 			old_vars: None,
 		})
 	};

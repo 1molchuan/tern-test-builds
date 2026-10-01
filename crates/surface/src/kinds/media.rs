@@ -39,7 +39,7 @@ use crate::{
 /// The longest image side decoded, in px.
 pub const MAX_SIDE: u32 = 4096;
 
-/// Corner radius of a painted image, in px.
+/// Corner radius of a painted image, in CSS px (zoomed with the region).
 const RADIUS: f32 = 6.0;
 
 /// Builds or patches a `math` or `image` node (see the module docs).
@@ -325,7 +325,13 @@ fn frame<A: 'static>(ui: &mut Ui<A>, el: NodeId, key: ImageKey) {
 		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
 			if let Some(image) = cx.image(key) {
 				cx.scene
-					.image(cx.content, gfx::Radii::all(RADIUS), image, 1.0, gfx::Sampling::Linear);
+					.image(
+						cx.content,
+						gfx::Radii::all(RADIUS * cx.style.zoom()),
+						image,
+						1.0,
+						gfx::Sampling::Linear,
+					);
 			}
 		})),
 	);

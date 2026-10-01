@@ -1481,7 +1481,10 @@ impl Paragraph {
 		(final_stop.span, final_stop.end as usize)
 	}
 
-	/// Line index and x of the caret at `offset` in span `span`.
+	/// Line index and x of the caret at `offset` in span `span`. Right after
+	/// a hard break with no stop of the span there, the start of the next
+	/// line (another span's content, such as an inline caret box); the
+	/// break's own position when no line follows.
 	fn locate(&self, span: u32, offset: usize) -> Option<(usize, f32)> {
 		let offset = offset as u32;
 		let mut trailing = None;
@@ -1493,12 +1496,23 @@ impl Paragraph {
 				if stop.start == offset || (stop.start < offset && offset < stop.end) {
 					return Some((line, stop.x0));
 				}
-				if stop.end == offset && !stop.newline {
-					trailing = Some((line, stop.x1));
+				if stop.end == offset {
+					trailing = Some(if stop.newline {
+						self.line_start(line + 1).unwrap_or((line, stop.x0))
+					} else {
+						(line, stop.x1)
+					});
 				}
 			}
 		}
 		trailing
+	}
+
+	/// Line `line`'s index and the x of its first stop, when it exists.
+	fn line_start(&self, line: usize) -> Option<(usize, f32)> {
+		let range = self.line_stops.get(line)?;
+		let x = self.stops.get(range.start as usize..range.end as usize)?.first()?.x0;
+		Some((line, x))
 	}
 
 	/// Caret `(x, y, height)` before byte `offset` of span `span`.

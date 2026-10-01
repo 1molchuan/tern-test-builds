@@ -113,6 +113,8 @@ impl<A: HasUi> Component<A> for Segmented<A> {
 		ui.add_class(thumb, "mthumb");
 		ui.set_attr(thumb, "aria-hidden", "true");
 		ui.append(root, thumb);
+		// Segments share the width equally; the thumb spans one (`--n`).
+		ui.set_style_prop(root, "--n", &self.options.len().to_string());
 		let handle = SegmentedHandle { root, thumb };
 		for (value, label) in self.options {
 			let button = ui.create(Tag::Button);

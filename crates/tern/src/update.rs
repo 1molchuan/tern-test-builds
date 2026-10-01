@@ -1061,7 +1061,7 @@ fn download(offer: &Offer, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(
 }
 
 /// `bytes` as lowercase hex.
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
 	bytes
 		.iter()
 		.fold(String::with_capacity(bytes.len() * 2), |mut out, b| {

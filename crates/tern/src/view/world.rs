@@ -64,9 +64,9 @@
 //!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
 //!   [X Y] [to P] [hold]`).
 //! - `account signed-out|waiting|waitlisted ["<username>"]|failed
-//!   "<message>"|signed-in ["<username>"]`: the closed-beta gate in that state,
-//!   as if the window were gated (headless runs never are; see
-//!   [`super::gate::Script`]).
+//!   "<message>"|signed-in ["<username>"] [picture "<file>"]`: the closed-beta
+//!   gate in that state, as if the window were gated (headless runs never are;
+//!   see [`super::gate::Script`]).
 //! - `update idle|checking|downloading <percent>|ready|installed|failed
 //!   "<message>"|unsupported "<message>"`: the auto update in that status, as
 //!   if the updater reported it (a fixed release, 0.2.0 (abcdef0); ready
@@ -342,7 +342,7 @@ impl scenario::World for World {
 			"pip" => super::pip::Script::parse(&words(a)).map(Self::Pip),
 			"files" => super::filesworld::Files::parse(&words(a)).map(Self::Files),
 			"file" => super::fileworld::File::parse(&words(a), fixture).map(Self::File),
-			"account" => super::gate::Script::parse(&words(a)).map(Self::Account),
+			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
 			#[cfg(not(target_os = "ios"))]
 			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
 			_ => return None,
@@ -638,7 +638,7 @@ const USAGE: &str =
 	 open [\"<address>\"]|address, file \
 	 open|mode|goto|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|menu|choose|wait …, \
 	 account signed-out|waiting|waitlisted [\"<username>\"]|failed \"<message>\"|signed-in \
-	 [\"<username>\"], update idle|checking|downloading <percent>|ready|installed|failed \
+	 [\"<username>\"] [picture \"<file>\"], update idle|checking|downloading <percent>|ready|installed|failed \
 	 \"<message>\"|unsupported \"<message>\"\n\nTERN_AUTH_URL=ORIGIN: sign in to the Stencil \
 	 account the closed beta requires at ORIGIN (default https://auth.stencil.so)\n\
 	 TERN_BUILD_URL=ORIGIN: take updates from the build service at ORIGIN (default \

@@ -1908,6 +1908,12 @@ impl Session {
 		self.save_settings();
 	}
 
+	/// Switches omp's composer between plain text and Markdown and saves it.
+	pub fn toggle_composer_text(&mut self) {
+		self.settings.composer_text = self.settings.composer_text.next();
+		self.save_settings();
+	}
+
 	/// Draws chat transcripts on surfaces in `chat` and saves it.
 	pub fn set_surface_chat(&mut self, chat: Chat) {
 		self.settings.surface_chat = chat;

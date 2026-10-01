@@ -66,18 +66,12 @@
 .sf-section[data-role^="omp.thinking"]>.sf-section-head .sf-chev{transform:none;opacity:.7;transition:transform .26s var(--out),opacity .15s}
 .sf-section[data-role^="omp.thinking"]:not(.collapsed)>.sf-section-head .sf-chev{transform:rotate(90deg)}
 .sf-section[data-role^="omp.thinking"].collapsed>.sf-section-head .sf-chev{transform:none}
-/* --sf-think-lh: the thought's line height, the unit of the live clamp; a chat sheet that sets the thought's font sets both */
-.sf-section[data-role^="omp.thinking"]>.sf-section-body{--sf-think-lh:var(--sf-lh);align-self:stretch;margin:4px 0 0 3px;padding:0 0 0 10px;box-shadow:inset 1px 0 0 var(--l2);
-  color:var(--sf-p-thinkingText,var(--t3));font-style:italic;line-height:var(--sf-think-lh)}
+.sf-section[data-role^="omp.thinking"]>.sf-section-body{align-self:stretch;margin:4px 0 0 3px;padding:0 0 0 10px;box-shadow:inset 1px 0 0 var(--l2);
+  color:var(--sf-p-thinkingText,var(--t3));font-style:italic;line-height:var(--sf-lh)}
 .sf-section[data-role^="omp.thinking"]>.sf-section-body .md{color:inherit}
-/* live: starburst in the level colour, ticking timer, rate; the thought follows its last 4 lines under a top fade.
-   The fade shows only once the body hits its cap: `100% - cap` is 0 there and negative below it, so scaled
-   by 1000 it pushes the band far above the box of any thought that still fits, which stays whole. */
+/* live: starburst in the level colour, ticking timer, rate; the thought streams in whole */
 [data-role="omp.thinking.spin"]{color:var(--sf-p-thinkingMedium,var(--accent))}
 .sf-section[data-role="omp.thinking.live"]>.sf-section-head :is(.sf-elapsed,.sf-rate){font-variant-numeric:tabular-nums;color:var(--t4)}
-.sf-section[data-role="omp.thinking.live"]>.sf-section-body{max-height:calc(4 * var(--sf-think-lh));overflow:hidden;justify-content:flex-end;
-  mask-image:linear-gradient(180deg,transparent calc((100% - 4 * var(--sf-think-lh)) * 1000),#000 calc((100% - 4 * var(--sf-think-lh)) * 1000 + 1.2 * var(--sf-think-lh)));
-  -webkit-mask-image:linear-gradient(180deg,transparent calc((100% - 4 * var(--sf-think-lh)) * 1000),#000 calc((100% - 4 * var(--sf-think-lh)) * 1000 + 1.2 * var(--sf-think-lh)))}
 /* hidden (Ctrl+T): a faint ghost keeps the history honest */
 .sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{color:var(--t4);min-height:16px;font-size:11.5px}
 .sf-section[data-role^="omp.thinking"]+*{margin-top:0}
