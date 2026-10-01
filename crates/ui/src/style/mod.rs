@@ -300,6 +300,8 @@ impl ComputedStyle {
 	/// (SVG-style unitless lengths).
 	pub fn px_opt(&self, p: Property, percent_base: f32) -> Option<f32> {
 		match self.get(p) {
+			// Most computed lengths are px already: no context to build.
+			Value::Length(Length::Px(px)) => Some(*px),
 			Value::Length(l) => Some(l.resolve(&self.length_context(percent_base))),
 			Value::Number(n) => Some(*n),
 			_ => None,
@@ -1259,7 +1261,7 @@ fn finalize(
 		Invalidation::None => {},
 	}
 	if invalidation != Invalidation::None {
-		doc.input.moved();
+		doc.input.moved(node);
 		// The accessibility tree reads a few longhands; geometry (transforms,
 		// boxes) only moves bounds, and relayout records the boxes it moves.
 		if crate::a11y::reads_style(&old, &computed) {

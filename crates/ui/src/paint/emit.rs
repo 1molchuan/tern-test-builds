@@ -68,8 +68,6 @@ pub struct Emitter<'a> {
 	pub texts:     &'a mut FxHashMap<NodeId, gfx::Rect>,
 	/// Reused glyph buffer.
 	pub glyphs:    &'a mut Vec<gfx::GlyphInstance>,
-	/// Reused per-span scratch for inline painting.
-	pub spans:     &'a mut Vec<text::SpanInfo>,
 	/// Raster scales of layer roots at the last build: `(ideal, used)`.
 	raster:        &'a mut FxHashMap<NodeId, super::Raster>,
 	/// Texels per CSS px of the current layer's raster (the device scale at
@@ -137,7 +135,7 @@ impl<'a> Emitter<'a> {
 		frame: u64,
 		timed: &'a mut Vec<NodeId>,
 	) -> Self {
-		let Caches { masks, svgs, ink, texts, raster, glyphs, spans, clips } = caches;
+		let Caches { masks, svgs, ink, texts, raster, glyphs, clips } = caches;
 		#[cfg(test)]
 		let cull = !doc.paint.unculled;
 		#[cfg(not(test))]
@@ -153,7 +151,6 @@ impl<'a> Emitter<'a> {
 			ink,
 			texts,
 			glyphs,
-			spans,
 			raster,
 			scale: doc.scale,
 			offset: [0.0; 2],

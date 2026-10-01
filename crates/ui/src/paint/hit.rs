@@ -2,10 +2,12 @@
 //! order and property trees the painter uses.
 
 use glam::Vec2;
+use rustc_hash::FxHashSet;
 
 use super::{
 	convert,
 	geometry::{self, BoxGeom},
+	look::Look,
 	order::{Item, NO_CLIP, Plan},
 	plan,
 };
@@ -124,6 +126,54 @@ fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
 		return Some(node);
 	}
 	None
+}
+
+/// Whether viewport point `pos` may show any of the changes `moved`: to the
+/// subtree of a node whose box moved or restyled (`(node, false)`), or to
+/// the descendants of one whose content scrolled or children changed
+/// (`(node, true)`). Descendants paint inside the overflow clip of every
+/// ancestor box that clips (the paint order clips each box by its DOM
+/// ancestors' clips), so a change can show only inside the border box of
+/// the nearest such box clipping both axes, or anywhere without one; never
+/// outside the document. That box moving or changing is a change of its
+/// own (of it or an ancestor), which covers where it was and is.
+///
+/// `seen` is scratch: chains that meet a visited node end there, since the
+/// verdict for the rest of that chain is in already (no change shows where
+/// it leads).
+pub(crate) fn shows_moves(
+	doc: &Document,
+	moved: &[(NodeId, bool)],
+	[x, y]: [f32; 2],
+	seen: &mut FxHashSet<NodeId>,
+) -> bool {
+	seen.clear();
+	let root = doc.root();
+	moved.iter().any(|&(node, inside)| {
+		if !doc.contains(node) {
+			// Removed: its parent's children changed when it left.
+			return false;
+		}
+		let mut top = node;
+		let mut at = if inside { Some(node) } else { doc.parent(node) };
+		while let Some(a) = at {
+			if !seen.insert(a) {
+				return false;
+			}
+			let n = doc.node(a);
+			if n.layout.has_box && Look::of_node(n).clip == [true, true] {
+				let m = geometry::to_viewport(doc, a);
+				let local = gfx::Rect::new(-1.0, -1.0, n.layout.width + 2.0, n.layout.height + 2.0);
+				let r = geometry::map_rect(&m, &local);
+				let finite = [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite());
+				return !finite || (x >= r.x && y >= r.y && x <= r.right() && y <= r.bottom());
+			}
+			top = a;
+			at = doc.parent(a);
+		}
+		// No clip above: anywhere in the document, unless detached.
+		top == root
+	})
 }
 
 /// The IFC holder of an inline element or text node.
@@ -306,15 +356,13 @@ mod tests {
 		let cached = doc.paint.order.plan.borrow();
 		let mut fresh = Plan::default();
 		fresh.build(doc);
-		assert_eq!(cached.items, fresh.items);
-		assert_eq!(cached.geos, fresh.geos);
-		assert_eq!(cached.clips, fresh.clips);
-		assert_eq!(cached.spaces, fresh.spaces);
+		assert!(cached.same(&fresh), "the cached paint order differs from a fresh one");
 	}
 
-	/// Paint orders built for `doc`'s cache so far.
-	fn builds(doc: &Document) -> usize {
-		doc.paint.order.plan.borrow().builds
+	/// Paint orders built and patched for `doc`'s cache so far.
+	fn builds(doc: &Document) -> [usize; 2] {
+		let plan = doc.paint.order.plan.borrow();
+		[plan.builds, plan.patches]
 	}
 
 	#[test]
@@ -365,7 +413,7 @@ mod tests {
 		doc.flush();
 		hit(&doc, 30.0, 30.0);
 		up_to_date(&doc);
-		assert_eq!(builds(&doc), built + 1, "other changes rebuild it");
+		assert_eq!(builds(&doc), [built[0], built[1] + 1], "other changes patch it");
 	}
 
 	/// Hits on the text of inline elements deep in a long scrolled paragraph,

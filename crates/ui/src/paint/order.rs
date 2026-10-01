@@ -16,6 +16,14 @@
 //! scrolling, resizing and moving boxes changes where boxes, sticky boxes,
 //! clips and transformed spaces are, not what paints in what order, as long
 //! as no node reads differently to the order ([`Plan::holds`]).
+//!
+//! When the DOM changes or a node reads differently, [`Plan::patch`] walks
+//! again only the subtrees that changed and the boxes and stacking contexts
+//! on the paths to them. Every node keeps its arena entries across walks
+//! ([`Slots`]), and the last order remembers where each box's items, steps
+//! and deferred list entries were ([`Rec`]), so the walk copies those of
+//! every unchanged stacking context and box it meets, redoing the copied
+//! steps for the current layout.
 
 use glam::Mat4;
 use slotmap::SecondaryMap;
@@ -28,6 +36,16 @@ use crate::{Document, Node, NodeId, gfx, layout};
 
 /// "No clip" sentinel for clip chains.
 pub const NO_CLIP: u32 = u32::MAX;
+
+/// "None" sentinel for arena slots ([`Slots`]) and [`Rec::by_node`].
+const NONE: u32 = u32::MAX;
+
+/// Child list changes [`Plan::patch`] takes one by one; more rebuild.
+const MAX_MOVES: usize = 4096;
+
+/// Arena entries no item or step uses that [`Plan::patch`] tolerates beyond
+/// as many as are in use before it rebuilds instead.
+const GARBAGE_SLACK: usize = 1024;
 
 /// One clip in a chain (rounded rect in its space, then the parent's clip).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -227,13 +245,136 @@ impl Sig {
 	}
 }
 
+/// A positioned box or stacking context a walk deferred to its context's
+/// lists, in walk (tree) order: what copying a box's part re-lists.
+#[derive(Clone, Copy, Debug)]
+struct Esc {
+	/// The box or context root.
+	node:    NodeId,
+	/// A context's `z-index` (`0` for a positioned box).
+	z:       i32,
+	/// Whether it is a stacking context.
+	context: bool,
+}
+
+/// The arena entries a node's walk fills ([`NONE`] for those it never
+/// needed). A node keeps them across [`Plan::patch`] walks, which rewrite
+/// them in place, so the copied items and steps of other nodes keep naming
+/// the right geometry and clips; each role has its own entry, so a node that
+/// changes roles leaves the old entry to no one.
+#[derive(Clone, Copy, Debug)]
+struct Slots {
+	/// The geometry of its box ([`Plan::place`]).
+	place:     u32,
+	/// The clip of its children ([`Plan::child_clip`]).
+	clip:      u32,
+	/// Its transform, in [`Plan::transforms`].
+	transform: u32,
+	/// The geometry its translation folds into.
+	folded:    u32,
+	/// The space its transform opens.
+	space:     u32,
+	/// Its geometry at the local origin of `space`.
+	local:     u32,
+	/// Its `clip-path` clip.
+	inset:     u32,
+	/// Its geometry inside `inset`.
+	inner:     u32,
+}
+
+impl Slots {
+	/// No entries yet.
+	const EMPTY: Self = Self {
+		place:     NONE,
+		clip:      NONE,
+		transform: NONE,
+		folded:    NONE,
+		space:     NONE,
+		local:     NONE,
+		inset:     NONE,
+		inner:     NONE,
+	};
+}
+
+/// What the walks recorded of one node: its [`Sig`] and [`Slots`], and
+/// where the last order holds its part, for [`Plan::patch`] to copy it or to
+/// find its children's parts.
+///
+/// Offsets count from where the enclosing part starts, so they survive
+/// copying that part elsewhere: a stacking context's own items, steps and
+/// deferred entries and a positioned box's items from the first item, step
+/// and entry of the enclosing context; any other box's items from its run
+/// parent's (the box item of the in-flow parent box or positioned box whose
+/// run holds it, or the context's first in-flow item); a box's steps (from
+/// its [`Step::Place`]) and deferred entries (its own first, when deferred)
+/// from its walk parent's first (a box's, or the context's).
+#[derive(Clone, Copy, Debug)]
+struct Rec {
+	/// What the order read of it.
+	sig:     Sig,
+	/// Its arena entries.
+	slots:   Slots,
+	/// The geometry its descendants position against (the content side of
+	/// its box); [`NONE`] without a box.
+	by_node: u32,
+	/// Offset of its first item: a context's first, a box's box item.
+	items:   u32,
+	/// Its items: a context's, or a box's box item with its run.
+	len:     u32,
+	/// Offset of its first step.
+	steps:   u32,
+	/// Its steps: a context's own (the walk of its subtree included), or a
+	/// box's from its `Place` through the walk of its subtree.
+	walked:  u32,
+	/// Offset of its first deferred entry ([`Plan::escapes`]).
+	esc:     u32,
+	/// Its deferred entries: a context's own (nested contexts' included), or
+	/// those of a box's walk.
+	escaped: u32,
+	/// A context's offset of its first in-flow item, from its first item.
+	flow:    u32,
+	/// Arena entries its part uses, for garbage accounting.
+	live:    u32,
+}
+
+impl Rec {
+	/// A node not walked before, reading like `sig`.
+	const fn new(sig: Sig) -> Self {
+		Self {
+			sig,
+			slots: Slots::EMPTY,
+			by_node: NONE,
+			items: 0,
+			len: 0,
+			steps: 0,
+			walked: 0,
+			esc: 0,
+			escaped: 0,
+			flow: 0,
+			live: 0,
+		}
+	}
+}
+
+/// A child list change since the order was last brought up to date.
+#[derive(Clone, Copy, Debug)]
+enum Moved {
+	/// An element joined a child list: [`Plan::patch`] walks its subtree
+	/// afresh.
+	Joined(NodeId),
+	/// An element left the child list of this node: [`Plan::patch`] walks
+	/// its children again.
+	Left(NodeId),
+}
+
 /// A deferred member of a stacking context's lists.
 #[derive(Debug)]
 enum Entry {
-	/// A child stacking context, painted by [`Plan::context`].
-	Context { node: NodeId, geo: u32, z: i32 },
-	/// A positioned `z-index: auto` box with its in-flow descendants.
-	Positioned { items: Vec<Item> },
+	/// A child stacking context, painted by [`Plan::context`] (reusing its
+	/// part of the last order when `reuse`).
+	Context { node: NodeId, geo: u32, z: i32, reuse: bool },
+	/// Positioned `z-index: auto` box `node` with its in-flow descendants.
+	Positioned { node: NodeId, items: Vec<Item> },
 }
 
 /// Where in-flow items of the current walk go.
@@ -245,6 +386,38 @@ enum Target {
 	Positioned(usize),
 }
 
+/// Where the walk of a box's children starts: the base their [`Rec`]
+/// offsets count from.
+#[derive(Clone, Copy, Debug)]
+struct Base {
+	/// Index in the walk target of the run parent's box item (`0` for a
+	/// context's in-flow list).
+	at:   u32,
+	/// Index of the walk parent's first step.
+	step: u32,
+	/// Index of the walk parent's first deferred entry.
+	esc:  u32,
+	/// The same three as absolute indices into the last order's items,
+	/// steps and deferred entries, while the children may reuse their parts
+	/// of it.
+	old:  Option<[u32; 3]>,
+}
+
+/// Where the stacking context being walked starts: the base the [`Rec`]
+/// offsets of its positioned boxes and child contexts count from.
+#[derive(Clone, Copy, Debug, Default)]
+struct Ctx {
+	/// Index of its first item.
+	items: u32,
+	/// Index of its first step.
+	steps: u32,
+	/// Index of its first deferred entry.
+	esc:   u32,
+	/// The same three in the last order, while its descendants may reuse
+	/// their parts of it.
+	old:   Option<[u32; 3]>,
+}
+
 /// Lists of one stacking context.
 #[derive(Debug, Default)]
 struct Lists {
@@ -252,6 +425,17 @@ struct Lists {
 	flow: Vec<Item>,
 	zero: Vec<Entry>,
 	pos:  Vec<Entry>,
+}
+
+impl Lists {
+	/// Lists `entry`, a context with `z-index` `z` or a positioned box.
+	fn list(&mut self, z: i32, entry: Entry) {
+		match z {
+			..0 => self.neg.push(entry),
+			0 => self.zero.push(entry),
+			_ => self.pos.push(entry),
+		}
+	}
 }
 
 /// Values by node. The map allocates on its first insert, so an empty
@@ -265,10 +449,15 @@ impl<T> Default for NodeMap<T> {
 	}
 }
 
-impl<T: Copy> NodeMap<T> {
+impl<T> NodeMap<T> {
 	/// The value recorded for `node`.
-	fn get(&self, node: NodeId) -> Option<T> {
-		self.0.as_ref()?.get(node).copied()
+	fn get(&self, node: NodeId) -> Option<&T> {
+		self.0.as_ref()?.get(node)
+	}
+
+	/// The value recorded for `node`, to change.
+	fn get_mut(&mut self, node: NodeId) -> Option<&mut T> {
+		self.0.as_mut()?.get_mut(node)
 	}
 
 	/// Records `value` for `node`.
@@ -292,29 +481,58 @@ impl<T: Copy> NodeMap<T> {
 #[derive(Default)]
 pub struct Plan {
 	/// Paint items in order.
-	pub items:         Vec<Item>,
+	pub items:          Vec<Item>,
 	/// Geometry arena.
-	pub geos:          Vec<Geo>,
+	pub geos:           Vec<Geo>,
 	/// Clip arena.
-	pub clips:         Vec<Clip>,
+	pub clips:          Vec<Clip>,
 	/// Space arena (`0` is the viewport).
-	pub spaces:        Vec<Space>,
+	pub spaces:         Vec<Space>,
 	/// How the arenas were computed and which geometry-dependent decisions
 	/// the order made, in order ([`Plan::replay`]).
-	steps:             Vec<Step>,
+	steps:              Vec<Step>,
 	/// Inputs of [`Step::Transform`].
-	transforms:        Vec<Transform>,
-	/// Geometry descendants position against (content side of each box).
-	by_node:           NodeMap<u32>,
-	/// What the order read of each node it walked ([`Plan::holds`]).
-	walked:            NodeMap<Sig>,
+	transforms:         Vec<Transform>,
+	/// What the walks recorded of each node.
+	recs:               NodeMap<Rec>,
+	/// Every positioned box and stacking context the walk deferred, in walk
+	/// order: each box's and context's are a run of it ([`Rec::esc`]).
+	escapes:            Vec<Esc>,
+	/// The last order's items, steps and deferred entries while a walk
+	/// builds the next (recycled buffers otherwise).
+	old_items:          Vec<Item>,
+	old_steps:          Vec<Step>,
+	old_escapes:        Vec<Esc>,
+	/// Child list changes since the order was last brought up to date.
+	moves:              Vec<Moved>,
+	/// More than [`MAX_MOVES`] came: the next update rebuilds.
+	overflowed:         bool,
+	/// Nodes whose geometry-dependent decision the last [`Plan::replay`] or
+	/// walk found no longer fitting (a walk that found any is void).
+	misfits:            Vec<NodeId>,
+	/// [`Plan::patch`] marks by node: `(epoch, fresh)`, walked afresh when
+	/// `fresh`, otherwise on the path to a change.
+	marks:              NodeMap<(u32, bool)>,
+	/// The current marking ([`Plan::patch`] runs).
+	epoch:              u32,
+	/// The stacking context being walked.
+	ctx:                Ctx,
+	/// Arena entries the last walk used (the rest is garbage).
+	live:               u32,
 	/// Recycled lists.
-	lists:             Vec<Lists>,
+	lists:              Vec<Lists>,
 	/// Recycled item vectors.
-	vecs:              Vec<Vec<Item>>,
+	vecs:               Vec<Vec<Item>>,
 	/// [`Plan::build`] runs, for tests pinning when an order is reused.
 	#[cfg(test)]
-	pub(crate) builds: usize,
+	pub(crate) builds:  usize,
+	/// [`Plan::patch`] runs that kept their walk, for the same tests.
+	#[cfg(test)]
+	pub(crate) patches: usize,
+	/// Boxes the last walk walked and parts it copied, for tests pinning
+	/// how much a patch reuses.
+	#[cfg(test)]
+	pub(crate) visits:  [usize; 2],
 }
 
 /// Whether `node`, whose style looks like `look`, establishes a stacking
@@ -354,73 +572,210 @@ fn wants_scrollbar(n: &Node, look: &Look) -> bool {
 	(sy && l.scroll_height > ch + 0.5) || (sx && l.scroll_width > cw + 0.5)
 }
 
+/// `len` as an arena index or offset.
+fn index(len: usize) -> u32 {
+	u32::try_from(len).expect("paint order arenas fit u32 indices")
+}
+
 impl Plan {
-	/// Rebuilds the paint order for `doc`.
+	/// Rebuilds the paint order for `doc` from scratch.
 	pub fn build(&mut self, doc: &Document) {
 		#[cfg(test)]
 		{
 			self.builds += 1;
 		}
-		self.items.clear();
 		self.geos.clear();
 		self.clips.clear();
 		self.spaces.clear();
-		self.steps.clear();
 		self.transforms.clear();
-		self.by_node.clear();
-		self.walked.clear();
+		self.recs.clear();
+		// The viewport's origin (the root's base) and space.
+		self
+			.geos
+			.push(Geo { origin: [0.0; 2], clip: NO_CLIP, space: 0, snap: [0.0; 2] });
 		self.spaces.push(Space::VIEWPORT);
-		// The viewport's origin, the root's base.
-		let viewport =
-			self.geo(Geo { origin: [0.0; 2], clip: NO_CLIP, space: 0, snap: [0.0; 2] });
-		let root = doc.root();
-		let n = doc.node(root);
-		let look = Look::of_node(n);
-		self.walked.insert(root, Sig::new(doc, root, n, look));
-		if look.none {
-			return;
+		self.walk(doc, false);
+	}
+
+	/// Notes that element `child` joined a child list since the order was
+	/// last brought up to date.
+	pub fn joined(&mut self, child: NodeId) {
+		self.moved(Moved::Joined(child));
+	}
+
+	/// Notes that an element left the child list of `parent` since the order
+	/// was last brought up to date.
+	pub fn left(&mut self, parent: NodeId) {
+		self.moved(Moved::Left(parent));
+	}
+
+	/// Notes child list change `m`.
+	fn moved(&mut self, m: Moved) {
+		if self.moves.len() < MAX_MOVES {
+			self.moves.push(m);
+		} else {
+			self.overflowed = true;
 		}
-		let geo = self.place(doc, root, &look, viewport, NO_CLIP);
-		self.context(doc, root, geo);
+	}
+
+	/// Whether every element kept its element children since the order was
+	/// last brought up to date (text nodes may have come and gone).
+	pub fn same_tree(&self) -> bool {
+		self.moves.is_empty() && !self.overflowed
 	}
 
 	/// Whether `self` and `other` paint alike: the same items over the same
-	/// geometry, clips and spaces.
+	/// geometry, clips and spaces, wherever in the arenas they are (each
+	/// entry of one corresponding to one of the other).
 	#[cfg(test)]
 	pub(crate) fn same(&self, other: &Self) -> bool {
-		self.items == other.items
-			&& self.geos == other.geos
-			&& self.clips == other.clips
-			&& self.spaces == other.spaces
+		/// Correspondences between the arena entries of two plans.
+		struct Iso {
+			geos:   Vec<[u32; 2]>,
+			clips:  Vec<[u32; 2]>,
+			spaces: Vec<[u32; 2]>,
+		}
+
+		impl Iso {
+			/// No correspondences yet between the arenas of `a` and `b`.
+			fn new(a: &Plan, b: &Plan) -> Self {
+				let n = |x: usize, y: usize| vec![[NONE; 2]; x.max(y)];
+				Self {
+					geos:   n(a.geos.len(), b.geos.len()),
+					clips:  n(a.clips.len(), b.clips.len()),
+					spaces: n(a.spaces.len(), b.spaces.len()),
+				}
+			}
+		}
+
+		/// Pairs `a` with `b` in `pairs` (`[0]` by `a`, `[1]` by `b`):
+		/// whether neither was paired with another, and whether they are a
+		/// new pair (to compare).
+		fn link(pairs: &mut [[u32; 2]], a: u32, b: u32) -> (bool, bool) {
+			let (fa, bb) = (pairs[a as usize][0], pairs[b as usize][1]);
+			if fa == NONE && bb == NONE {
+				pairs[a as usize][0] = b;
+				pairs[b as usize][1] = a;
+				return (true, true);
+			}
+			(fa == b && bb == a, false)
+		}
+
+		/// Whether space `a` of `x` corresponds to space `b` of `y`.
+		fn space(iso: &mut Iso, x: &Plan, y: &Plan, a: u32, b: u32) -> bool {
+			match link(&mut iso.spaces, a, b) {
+				(true, true) => x.spaces[a as usize] == y.spaces[b as usize],
+				(ok, _) => ok,
+			}
+		}
+
+		/// Whether clip chain `a` of `x` corresponds to chain `b` of `y`.
+		fn clip(iso: &mut Iso, x: &Plan, y: &Plan, a: u32, b: u32) -> bool {
+			if a == NO_CLIP || b == NO_CLIP {
+				return a == b;
+			}
+			match link(&mut iso.clips, a, b) {
+				(true, true) => {
+					let (ca, cb) = (x.clips[a as usize], y.clips[b as usize]);
+					ca.rect == cb.rect
+						&& ca.radii == cb.radii
+						&& space(iso, x, y, ca.space, cb.space)
+						&& clip(iso, x, y, ca.parent, cb.parent)
+				},
+				(ok, _) => ok,
+			}
+		}
+
+		/// Whether geometry `a` of `x` corresponds to geometry `b` of `y`.
+		fn geo(iso: &mut Iso, x: &Plan, y: &Plan, a: u32, b: u32) -> bool {
+			match link(&mut iso.geos, a, b) {
+				(true, true) => {
+					let (ga, gb) = (x.geos[a as usize], y.geos[b as usize]);
+					ga.origin == gb.origin
+						&& ga.snap == gb.snap
+						&& space(iso, x, y, ga.space, gb.space)
+						&& clip(iso, x, y, ga.clip, gb.clip)
+				},
+				(ok, _) => ok,
+			}
+		}
+
+		let mut iso = Iso::new(self, other);
+		self.items.len() == other.items.len()
+			&& self
+				.items
+				.iter()
+				.zip(&other.items)
+				.all(|(&a, &b)| match (a, b) {
+					(
+						Item::Push { node: na, geo: ga, space: sa },
+						Item::Push { node: nb, geo: gb, space: sb },
+					) => {
+						na == nb
+							&& geo(&mut iso, self, other, ga, gb)
+							&& match (sa, sb) {
+								(Some(sa), Some(sb)) => space(&mut iso, self, other, sa, sb),
+								(sa, sb) => sa.is_none() && sb.is_none(),
+							}
+					},
+					(Item::Pop, Item::Pop) => true,
+					(
+						Item::Box { node: na, geo: ga, run: ra },
+						Item::Box { node: nb, geo: gb, run: rb },
+					) => na == nb && ra == rb && geo(&mut iso, self, other, ga, gb),
+					(
+						Item::Scrollbar { node: na, geo: ga },
+						Item::Scrollbar { node: nb, geo: gb },
+					) => na == nb && geo(&mut iso, self, other, ga, gb),
+					_ => false,
+				})
 	}
 
 	/// Whether the order still holds for `doc` when every node whose own
 	/// state may have changed since it was built is among `changed` and the
-	/// DOM is unchanged: each changed node the order walked still reads the
-	/// same ([`Sig`]). Nodes it did not walk (inside `display: none` or `svg`
-	/// content) cannot change it while the walked ancestor that cut them off
-	/// reads the same.
+	/// DOM is unchanged ([`Plan::same_tree`]): each changed node the order
+	/// walked still reads the same ([`Sig`]). Nodes it did not walk (inside
+	/// `display: none` or `svg` content) cannot change it while the walked
+	/// ancestor that cut them off reads the same.
 	pub fn holds(&self, doc: &Document, changed: impl IntoIterator<Item = NodeId>) -> bool {
 		changed.into_iter().all(|node| {
 			self
-				.walked
+				.recs
 				.get(node)
-				.is_none_or(|sig| sig == Sig::of(doc, node))
+				.is_none_or(|rec| rec.sig == Sig::of(doc, node))
 		})
 	}
 
 	/// Brings the geometry of the order up to date with `doc`'s layout and
 	/// scroll offsets (overscroll included) by redoing the computations of
-	/// the last [`Plan::build`]: the plan a rebuild would make while the
-	/// order [holds](Plan::holds). `false` when a decision the order made
-	/// from geometry no longer does (a transform turned into or out of a
-	/// pure translation or an identity, a scrollbar came or went); the plan
-	/// then needs a rebuild.
+	/// the last walk: the plan a rebuild would make while the order
+	/// [holds](Plan::holds). `false` when a decision the order made from
+	/// geometry no longer does (a transform turned into or out of a pure
+	/// translation or an identity, a scrollbar came or went); the plan then
+	/// needs a [patch](Plan::patch), which walks the nodes that decided again.
 	pub fn replay(&mut self, doc: &Document) -> bool {
+		self.misfits.clear();
 		let steps = std::mem::take(&mut self.steps);
-		let fits = steps.iter().all(|&step| self.run(doc, step));
+		for &step in &steps {
+			if !self.run(doc, step) {
+				let node = self.decider(step);
+				self.misfits.push(node);
+			}
+		}
 		self.steps = steps;
-		fits
+		self.misfits.is_empty()
+	}
+
+	/// The node whose decision fallible `step` checks.
+	fn decider(&self, step: Step) -> NodeId {
+		match step {
+			Step::Transform { transform, .. } => self.transforms[transform as usize].node,
+			Step::Place { node, .. }
+			| Step::Clip { node, .. }
+			| Step::Untransformed { node }
+			| Step::Scrollbar { node, .. } => node,
+			Step::Follow { .. } => unreachable!("following never misfits"),
+		}
 	}
 
 	/// Computes what `step` produces from the document and the results of the
@@ -486,43 +841,97 @@ impl Plan {
 		debug_assert!(fits, "{step:?} fits the order it is recorded for");
 	}
 
-	/// Adds a geometry to the arena and returns its id.
-	fn geo(&mut self, geo: Geo) -> u32 {
-		self.geos.push(geo);
-		(self.geos.len() - 1) as u32
+	/// Appends the `len` steps of the last order from `from`, running them:
+	/// a reused part's geometry for the current layout. A step that no
+	/// longer fits lists its decider in [`Plan::misfits`], voiding the walk.
+	fn copy_steps(&mut self, doc: &Document, from: u32, len: u32) {
+		for at in from..from + len {
+			let step = self.old_steps[at as usize];
+			self.steps.push(step);
+			if !self.run(doc, step) {
+				let node = self.decider(step);
+				self.misfits.push(node);
+			}
+		}
 	}
 
-	/// Adds a clip to the arena and returns its id.
-	fn clip(&mut self, rect: gfx::Rect, radii: gfx::Radii, parent: u32, space: u32) -> u32 {
-		self.clips.push(Clip { rect, radii, parent, space });
-		(self.clips.len() - 1) as u32
+	/// Fills arena entry `slot` of `arena` with `value` (adding the entry
+	/// first when `slot` names none) and returns its index.
+	fn fill<T>(arena: &mut Vec<T>, live: &mut u32, slot: &mut u32, value: T) -> u32 {
+		*live += 1;
+		if *slot == NONE {
+			arena.push(value);
+			*slot = index(arena.len() - 1);
+		} else {
+			arena[*slot as usize] = value;
+		}
+		*slot
+	}
+
+	/// Fills geometry slot `slot` with `geo`.
+	fn geo_in(&mut self, slot: &mut u32, geo: Geo) -> u32 {
+		Self::fill(&mut self.geos, &mut self.live, slot, geo)
 	}
 
 	/// The clip chain for the children of `node` (looking like `look`) at
-	/// geometry `geo`: its own chain plus its overflow clip.
-	fn child_clip(&mut self, doc: &Document, node: NodeId, look: &Look, geo: u32) -> u32 {
+	/// geometry `geo`: its own chain plus its overflow clip, in `slots`.
+	fn child_clip(
+		&mut self,
+		doc: &Document,
+		node: NodeId,
+		look: &Look,
+		geo: u32,
+		slots: &mut Slots,
+	) -> u32 {
 		let g = self.geos[geo as usize];
 		let axes = look.clip;
 		if !axes[0] && !axes[1] {
 			return g.clip;
 		}
-		let clip = self.clip(gfx::Rect::default(), gfx::Radii::ZERO, g.clip, g.space);
+		let empty = Clip {
+			rect:   gfx::Rect::default(),
+			radii:  gfx::Radii::ZERO,
+			parent: g.clip,
+			space:  g.space,
+		};
+		let clip = Self::fill(&mut self.clips, &mut self.live, &mut slots.clip, empty);
 		self.record(doc, Step::Clip { node, clip, geo, axes: Some(axes) });
 		clip
 	}
 
-	/// The geometry of box `node` (looking like `look`), walked from the box
-	/// with geometry `parent` inside clip chain `clip`: its origin from its
-	/// layout parent's geometry (when placed yet; `parent`'s otherwise).
-	fn place(&mut self, doc: &Document, node: NodeId, look: &Look, parent: u32, clip: u32) -> u32 {
-		let placed = layout::layout_parent(doc, node).and_then(|p| Some((p, self.by_node.get(p)?)));
+	/// The geometry descendants of `node` position against, when it has a
+	/// box placed by the walk.
+	fn by_node(&self, node: NodeId) -> Option<u32> {
+		self
+			.recs
+			.get(node)
+			.map(|r| r.by_node)
+			.filter(|&g| g != NONE)
+	}
+
+	/// The geometry of box `node` (looking like `look`) in `slots`, walked
+	/// from the box with geometry `parent` inside clip chain `clip`: its
+	/// origin from its layout parent's geometry (when placed yet; `parent`'s
+	/// otherwise). Layout parents are ancestors, so the walk placed every
+	/// one it reaches before.
+	fn place(
+		&mut self,
+		doc: &Document,
+		node: NodeId,
+		look: &Look,
+		parent: u32,
+		clip: u32,
+		slots: &mut Slots,
+	) -> u32 {
+		let placed = layout::layout_parent(doc, node).and_then(|p| Some((p, self.by_node(p)?)));
 		let (base, scroll) = match placed {
 			Some((p, g)) => (g, (!look.fixed).then_some(p)),
 			None => (parent, None),
 		};
 		let sticky = look.sticky;
 		let space = self.geos[parent as usize].space;
-		let geo = self.geo(Geo { origin: [0.0; 2], clip, space, snap: [0.0; 2] });
+		let unplaced = Geo { origin: [0.0; 2], clip, space, snap: [0.0; 2] };
+		let geo = self.geo_in(&mut slots.place, unplaced);
 		self.record(doc, Step::Place { node, geo, base, parent, scroll, sticky });
 		geo
 	}
@@ -567,8 +976,184 @@ impl Plan {
 		true
 	}
 
-	/// Emits stacking context `node` whose untransformed geometry is `outer`.
-	fn context(&mut self, doc: &Document, node: NodeId, outer: u32) {
+	/// Brings the order up to date with `doc` after the child list changes
+	/// noted since it was last brought up to date ([`Plan::joined`],
+	/// [`Plan::left`]) and changes to the nodes among `changed` (every node
+	/// whose own state may have changed since). Walks again the subtrees of
+	/// joined elements, of nodes that read differently to the order ([`Sig`])
+	/// and of nodes whose geometry-dependent decision [`Plan::replay`] found
+	/// no longer fitting, and the boxes and contexts on the paths to them;
+	/// everything else keeps its items and steps, rerun for the current
+	/// layout; a reused decision that no longer fits walks its node again.
+	/// Rebuilds instead when there were too many changes or the arenas hold
+	/// too much garbage.
+	pub fn patch(&mut self, doc: &Document, changed: impl IntoIterator<Item = NodeId>) {
+		let arenas = self.geos.len() + self.clips.len() + self.spaces.len() + self.transforms.len();
+		if self.overflowed || arenas > 2 * self.live as usize + GARBAGE_SLACK {
+			self.build(doc);
+			return;
+		}
+		self.epoch = self.epoch.wrapping_add(1);
+		let moves = std::mem::take(&mut self.moves);
+		for &m in &moves {
+			match m {
+				Moved::Joined(child) => self.mark(doc, child, true),
+				Moved::Left(parent) => self.mark(doc, parent, false),
+			}
+		}
+		self.moves = moves;
+		self.mark_misfits(doc);
+		for node in changed {
+			if doc.contains(node)
+				&& self
+					.recs
+					.get(node)
+					.is_some_and(|rec| rec.sig != Sig::of(doc, node))
+			{
+				self.mark(doc, node, true);
+			}
+		}
+		self.walk(doc, true);
+		// A copied decision no longer fitting voids the walk: walk it again
+		// from what it made, its decider marked too. Each round marks more,
+		// so this ends; a few rounds suffice in practice.
+		for _ in 0..4 {
+			if self.misfits.is_empty() {
+				#[cfg(test)]
+				{
+					self.patches += 1;
+				}
+				return;
+			}
+			self.mark_misfits(doc);
+			self.walk(doc, true);
+		}
+		if !self.misfits.is_empty() {
+			self.build(doc);
+		}
+	}
+
+	/// Marks the nodes in [`Plan::misfits`] for walking afresh.
+	fn mark_misfits(&mut self, doc: &Document) {
+		let misfits = std::mem::take(&mut self.misfits);
+		for &node in &misfits {
+			self.mark(doc, node, true);
+		}
+		self.misfits = misfits;
+	}
+
+	/// Marks live `node` for the next walk: its subtree to walk afresh when
+	/// `fresh`, otherwise itself to walk again; its ancestors as paths to it.
+	fn mark(&mut self, doc: &Document, node: NodeId, fresh: bool) {
+		if !doc.contains(node) {
+			return;
+		}
+		let epoch = self.epoch;
+		if let Some((at, was)) = self.marks.get(node).copied()
+			&& at == epoch
+		{
+			// Its ancestors are marked already.
+			if fresh && !was {
+				self.marks.insert(node, (epoch, true));
+			}
+			return;
+		}
+		self.marks.insert(node, (epoch, fresh));
+		let mut at = doc.parent(node);
+		while let Some(p) = at {
+			if self.marks.get(p).is_some_and(|&(e, _)| e == epoch) {
+				break;
+			}
+			self.marks.insert(p, (epoch, false));
+			at = doc.parent(p);
+		}
+	}
+
+	/// How the current [`Plan::patch`] marked `node`: `Some(true)` to walk
+	/// afresh, `Some(false)` on a path to a change.
+	fn mark_of(&self, node: NodeId) -> Option<bool> {
+		self
+			.marks
+			.get(node)
+			.filter(|&&(e, _)| e == self.epoch)
+			.map(|&(_, fresh)| fresh)
+	}
+
+	/// Walks `doc` into a new order, reusing the parts of the last one that
+	/// [`Plan::patch`] did not mark when `reuse`. A full build clears the
+	/// arenas first.
+	fn walk(&mut self, doc: &Document, reuse: bool) {
+		std::mem::swap(&mut self.items, &mut self.old_items);
+		std::mem::swap(&mut self.steps, &mut self.old_steps);
+		std::mem::swap(&mut self.escapes, &mut self.old_escapes);
+		self.items.clear();
+		self.steps.clear();
+		self.escapes.clear();
+		self.moves.clear();
+		self.overflowed = false;
+		self.misfits.clear();
+		#[cfg(test)]
+		{
+			self.visits = [0; 2];
+		}
+		// The viewport's geometry and space.
+		self.live = 2;
+		let root = doc.root();
+		let n = doc.node(root);
+		let look = Look::of_node(n);
+		let sig = Sig::new(doc, root, n, look);
+		let prev = self.recs.get(root).copied();
+		let reuse = reuse && prev.is_some() && self.mark_of(root) != Some(true);
+		let mut rec = prev.unwrap_or(Rec::new(sig));
+		rec.sig = sig;
+		if look.none {
+			rec.by_node = NONE;
+			self.recs.insert(root, rec);
+			return;
+		}
+		self.ctx = Ctx { items: 0, steps: 0, esc: 0, old: reuse.then_some([0; 3]) };
+		let geo = self.place(doc, root, &look, 0, NO_CLIP, &mut rec.slots);
+		self.recs.insert(root, rec);
+		self.context(doc, root, geo, reuse);
+	}
+
+	/// Emits stacking context `node` whose untransformed geometry is `outer`,
+	/// copying its part of the last order when `reuse` and it is unmarked.
+	fn context(&mut self, doc: &Document, node: NodeId, outer: u32, reuse: bool) {
+		let mut rec = *self.recs.get(node).expect("the walk recorded the context it placed");
+		let items = index(self.items.len());
+		let steps = index(self.steps.len());
+		let esc = index(self.escapes.len());
+		let old = if reuse {
+			self.ctx.old.map(|[i, s, e]| [i + rec.items, s + rec.steps, e + rec.esc])
+		} else {
+			None
+		};
+		let at = [items - self.ctx.items, steps - self.ctx.steps, esc - self.ctx.esc];
+		if let Some([oi, os, oe]) = old
+			&& self.mark_of(node).is_none()
+		{
+			self
+				.items
+				.extend_from_slice(&self.old_items[oi as usize..(oi + rec.len) as usize]);
+			self
+				.escapes
+				.extend_from_slice(&self.old_escapes[oe as usize..(oe + rec.escaped) as usize]);
+			self.copy_steps(doc, os, rec.walked);
+			self.live += rec.live;
+			[rec.items, rec.steps, rec.esc] = at;
+			self.recs.insert(node, rec);
+			#[cfg(test)]
+			{
+				self.visits[1] += 1;
+			}
+			return;
+		}
+		#[cfg(test)]
+		{
+			self.visits[0] += 1;
+		}
+		let live = self.live;
 		let n = doc.node(node);
 		let look = Look::of_node(n);
 		let style = &*n.style.computed;
@@ -586,24 +1171,25 @@ impl Plan {
 		};
 		if let Some(local) = local {
 			let persp = layout::layout_parent(doc, node).and_then(|parent| {
-				let pg = self.by_node.get(parent)?;
+				let pg = self.by_node(parent)?;
 				let pn = doc.node(parent);
 				geometry::perspective(&pn.style.computed, pn.layout.width, pn.layout.height)
 					.map(|p| (parent, pg, p))
 			});
 			let t = Transform { node, outer, local, persp };
+			let slot = &mut rec.slots.transform;
+			let transform = Self::fill(&mut self.transforms, &mut self.live, slot, t);
 			let m = self.matrix(&t);
 			let outcome = if geometry::as_translation(&m).is_some() {
-				geo = self.geo(self.geos[outer as usize]);
+				let g = self.geos[outer as usize];
+				geo = self.geo_in(&mut rec.slots.folded, g);
 				Outcome::Folded(geo)
 			} else {
-				self.spaces.push(Space::VIEWPORT);
-				let s = (self.spaces.len() - 1) as u32;
+				let slot = &mut rec.slots.space;
+				let s = Self::fill(&mut self.spaces, &mut self.live, slot, Space::VIEWPORT);
 				space = Some(s);
 				Outcome::Space(s)
 			};
-			self.transforms.push(t);
-			let transform = (self.transforms.len() - 1) as u32;
 			self.steps.push(Step::Transform { transform, outcome });
 			self.apply(outcome, outer, m);
 		}
@@ -613,25 +1199,34 @@ impl Plan {
 		}
 		if let Some(space) = space {
 			let clip = self.geos[geo as usize].clip;
-			geo = self.geo(Geo { origin: [0.0, 0.0], clip, space, snap: [0.0, 0.0] });
+			let at_origin = Geo { origin: [0.0; 2], clip, space, snap: [0.0; 2] };
+			geo = self.geo_in(&mut rec.slots.local, at_origin);
 		}
 		let g = self.geos[geo as usize];
 		if look.clip_inset
 			&& let Some((rect, radii)) = clip_shape(doc, node, g, None)
 		{
-			let clip = self.clip(rect, radii, g.clip, g.space);
+			let shape = Clip { rect, radii, parent: g.clip, space: g.space };
+			let clip = Self::fill(&mut self.clips, &mut self.live, &mut rec.slots.inset, shape);
 			self.steps.push(Step::Clip { node, clip, geo, axes: None });
-			let inner = self.geo(Geo { clip, ..g });
+			let inner = self.geo_in(&mut rec.slots.inner, Geo { clip, ..g });
 			self.steps.push(Step::Follow { geo: inner, from: geo });
 			geo = inner;
 		}
-		self.by_node.insert(node, geo);
+		// Descendants reuse their parts while they position against the same
+		// geometry (in the same space and clip).
+		let old = old.filter(|_| rec.by_node == geo);
+		let flow = old.map(|[i, s, e]| [i + rec.flow, s, e]);
+		rec.by_node = geo;
+		self.recs.insert(node, rec);
+		let outside = std::mem::replace(&mut self.ctx, Ctx { items, steps, esc, old });
 		self.items.push(Item::Box { node, geo, run: 0 });
 
 		let mut lists = self.lists.pop().unwrap_or_default();
-		let clip = self.child_clip(doc, node, &look, geo);
+		let clip = self.child_clip(doc, node, &look, geo, &mut rec.slots);
+		let base = Base { at: 0, step: steps, esc, old: flow };
 		for &c in box_children(doc, node) {
-			self.collect(doc, c, geo, clip, &mut lists, Target::Flow);
+			self.collect(doc, c, geo, clip, &mut lists, Target::Flow, base);
 		}
 		lists.neg.sort_by_key(|e| match e {
 			Entry::Context { z, .. } => *z,
@@ -642,6 +1237,7 @@ impl Plan {
 			Entry::Positioned { .. } => 0,
 		});
 		self.emit(doc, &mut lists.neg);
+		rec.flow = index(self.items.len()) - items;
 		self.items.append(&mut lists.flow);
 		self.emit(doc, &mut lists.zero);
 		self.emit(doc, &mut lists.pos);
@@ -652,6 +1248,13 @@ impl Plan {
 		if layered {
 			self.items.push(Item::Pop);
 		}
+		self.ctx = outside;
+		[rec.items, rec.steps, rec.esc] = at;
+		rec.len = index(self.items.len()) - items;
+		rec.walked = index(self.steps.len()) - steps;
+		rec.escaped = index(self.escapes.len()) - esc;
+		rec.live = self.live - live;
+		self.recs.insert(node, rec);
 	}
 
 	/// Whether box `node` (`n`, looking like `look`) shows an overlay
@@ -670,8 +1273,12 @@ impl Plan {
 	fn emit(&mut self, doc: &Document, entries: &mut Vec<Entry>) {
 		for entry in entries.drain(..) {
 			match entry {
-				Entry::Context { node, geo, .. } => self.context(doc, node, geo),
-				Entry::Positioned { mut items } => {
+				Entry::Context { node, geo, reuse, .. } => self.context(doc, node, geo, reuse),
+				Entry::Positioned { node, mut items } => {
+					let at = index(self.items.len()) - self.ctx.items;
+					if let Some(rec) = self.recs.get_mut(node) {
+						rec.items = at;
+					}
 					self.items.append(&mut items);
 					self.vecs.push(items);
 				},
@@ -684,14 +1291,15 @@ impl Plan {
 		match target {
 			Target::Flow => &mut lists.flow,
 			Target::Positioned(i) => match &mut lists.zero[i] {
-				Entry::Positioned { items } => items,
+				Entry::Positioned { items, .. } => items,
 				Entry::Context { .. } => unreachable!("a positioned target names a positioned entry"),
 			},
 		}
 	}
 
 	/// Walks `node` (a descendant of the current stacking context) from the
-	/// box with geometry `parent`, inside that box's child clip `clip`.
+	/// box with geometry `parent`, inside that box's child clip `clip`, its
+	/// [`Rec`] offsets counting from `base`.
 	fn collect(
 		&mut self,
 		doc: &Document,
@@ -700,55 +1308,141 @@ impl Plan {
 		clip: u32,
 		lists: &mut Lists,
 		target: Target,
+		base: Base,
 	) {
 		let n = doc.node(node);
 		if n.is_text() {
 			return;
 		}
 		let look = Look::of_node(n);
-		self.walked.insert(node, Sig::new(doc, node, n, look));
+		let sig = Sig::new(doc, node, n, look);
+		let prev = self.recs.get(node).copied();
+		let mark = self.mark_of(node);
+		// The last order's part of the node is where `base` says (the node
+		// kept its place in the tree and reads the same).
+		let reuse = base.old.is_some() && prev.is_some() && mark != Some(true);
+		let mut rec = prev.unwrap_or(Rec::new(sig));
+		rec.sig = sig;
 		if look.none {
+			rec.by_node = NONE;
+			self.recs.insert(node, rec);
 			return;
 		}
 		if !n.layout.has_box {
+			rec.by_node = NONE;
+			self.recs.insert(node, rec);
+			let base = if reuse { base } else { Base { old: None, ..base } };
 			for &c in doc.children(node) {
-				self.collect(doc, c, parent, clip, lists, target);
+				self.collect(doc, c, parent, clip, lists, target, base);
 			}
 			return;
 		}
-		let geo = self.place(doc, node, &look, parent, clip);
 		if is_stacking_context(doc, node, &look) {
+			let geo = self.place(doc, node, &look, parent, clip, &mut rec.slots);
+			self.recs.insert(node, rec);
 			let z = look.z;
-			let entry = Entry::Context { node, geo, z };
-			match z {
-				..0 => lists.neg.push(entry),
-				0 => lists.zero.push(entry),
-				_ => lists.pos.push(entry),
+			self.escapes.push(Esc { node, z, context: true });
+			lists.list(z, Entry::Context { node, geo, z, reuse });
+			return;
+		}
+		let old = base.old.filter(|_| reuse).and_then(|[bi, bs, be]| {
+			let items = if look.positioned {
+				self.ctx.old?[0]
+			} else {
+				bi
+			};
+			Some([items + rec.items, bs + rec.steps, be + rec.esc])
+		});
+		if let Some([oi, os, oe]) = old
+			&& mark.is_none()
+		{
+			// Unchanged: copy its part (a positioned box's items with its
+			// deferred entry).
+			if !look.positioned {
+				let items = Self::target(lists, target);
+				rec.items = index(items.len()) - base.at;
+				items.extend_from_slice(&self.old_items[oi as usize..(oi + rec.len) as usize]);
+			}
+			rec.steps = index(self.steps.len()) - base.step;
+			rec.esc = index(self.escapes.len()) - base.esc;
+			self.recs.insert(node, rec);
+			self.relist(lists, oe, rec.escaped);
+			self.copy_steps(doc, os, rec.walked);
+			self.live += rec.live;
+			#[cfg(test)]
+			{
+				self.visits[1] += 1;
 			}
 			return;
 		}
-		self.by_node.insert(node, geo);
+		#[cfg(test)]
+		{
+			self.visits[0] += 1;
+		}
+		let live = self.live;
+		let step = index(self.steps.len());
+		let esc = index(self.escapes.len());
+		let geo = self.place(doc, node, &look, parent, clip, &mut rec.slots);
+		rec.by_node = geo;
+		self.recs.insert(node, rec);
 		let target = if look.positioned {
+			self.escapes.push(Esc { node, z: 0, context: false });
 			let mut items = self.vecs.pop().unwrap_or_default();
 			items.clear();
-			lists.zero.push(Entry::Positioned { items });
+			lists.zero.push(Entry::Positioned { node, items });
 			Target::Positioned(lists.zero.len() - 1)
 		} else {
 			target
 		};
-		let at = Self::target(lists, target).len();
+		let at = index(Self::target(lists, target).len());
 		Self::target(lists, target).push(Item::Box { node, geo, run: 0 });
-		let clip = self.child_clip(doc, node, &look, geo);
+		let clip = self.child_clip(doc, node, &look, geo, &mut rec.slots);
+		let children = Base { at, step, esc, old };
 		for &c in box_children(doc, node) {
-			self.collect(doc, c, geo, clip, lists, target);
+			self.collect(doc, c, geo, clip, lists, target, children);
 		}
 		let items = Self::target(lists, target);
 		if self.scrollbar(node, n, &look) {
 			items.push(Item::Scrollbar { node, geo });
 		}
-		let len = items.len();
-		if let Item::Box { run, .. } = &mut items[at] {
-			*run = (len - at - 1) as u32;
+		let len = index(items.len());
+		if let Item::Box { run, .. } = &mut items[at as usize] {
+			*run = len - at - 1;
+		}
+		// A positioned box's offset is its entry's, set when emitted.
+		if !look.positioned {
+			rec.items = at - base.at;
+		}
+		rec.len = len - at;
+		rec.steps = step - base.step;
+		rec.walked = index(self.steps.len()) - step;
+		rec.esc = esc - base.esc;
+		rec.escaped = index(self.escapes.len()) - esc;
+		rec.live = self.live - live;
+		self.recs.insert(node, rec);
+	}
+
+	/// Lists again the `len` deferred entries of the last order from `from`
+	/// (copying each positioned box's items), and keeps them for the next
+	/// patch: the deferred part of a copied box, all unchanged.
+	fn relist(&mut self, lists: &mut Lists, from: u32, len: u32) {
+		let Some([items, ..]) = self.ctx.old else {
+			unreachable!("copied boxes are in a context reusing its part")
+		};
+		for at in from..from + len {
+			let esc = self.old_escapes[at as usize];
+			self.escapes.push(esc);
+			let rec = self.recs.get(esc.node).expect("deferred nodes were walked");
+			let (place, start, len) = (rec.slots.place, items + rec.items, rec.len);
+			if esc.context {
+				let entry = Entry::Context { node: esc.node, geo: place, z: esc.z, reuse: true };
+				lists.list(esc.z, entry);
+			} else {
+				let mut part = self.vecs.pop().unwrap_or_default();
+				part.clear();
+				part.extend_from_slice(&self.old_items[start as usize..(start + len) as usize]);
+				lists.zero.push(Entry::Positioned { node: esc.node, items: part });
+			}
 		}
 	}
 }
@@ -834,6 +1528,191 @@ mod tests {
 				&& at(sheets[2]) < at(sheets[0])
 		);
 		assert!(at(sheets[0]) < at(threads), "sheets stay inside the stage context");
+	}
+
+	/// The document's cached order, brought up to date: asserts it paints
+	/// like a fresh build and returns its build and patch counts and what its
+	/// last walk walked and copied.
+	fn cached(doc: &Document) -> ([usize; 2], [usize; 2]) {
+		let _ = crate::paint::hit_test(doc, 1.0, 1.0);
+		let plan = doc.paint.order.plan.borrow();
+		let mut fresh = Plan::default();
+		fresh.build(doc);
+		assert!(plan.same(&fresh), "the cached paint order differs from a fresh one");
+		([plan.builds, plan.patches], plan.visits)
+	}
+
+	/// A transcript streaming in: appending cards (positioned boxes, some
+	/// stacking contexts) to a long scrolling list walks the paths to the
+	/// change and copies every other card and the rest of the page.
+	#[test]
+	fn appending_to_a_long_list_walks_only_the_path_to_it() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:14px/18px sans-serif}
+			.side{position:absolute;left:0;top:0;width:100px;bottom:0;overflow:hidden}
+			.log{position:absolute;left:100px;right:0;top:0;bottom:0;overflow:auto}
+			.card{position:relative;margin:4px;border-radius:6px;background:#eee}
+			.card.fade{opacity:.5}
+			.tools{position:absolute;right:4px;top:4px;width:10px;height:10px;z-index:1}
+			.line{height:18px}",
+			0,
+		);
+		let body = doc.body();
+		let el = |doc: &mut Document, parent: NodeId, class: &str| {
+			let n = doc.create(Tag::Div);
+			doc.add_class(n, class);
+			doc.append(parent, n);
+			n
+		};
+		let side = el(&mut doc, body, "side");
+		for i in 0..20 {
+			let line = el(&mut doc, side, "line");
+			doc.append_text(line, &format!("item {i}"));
+		}
+		let log = el(&mut doc, body, "log");
+		let card = |doc: &mut Document, i: usize| {
+			let c = el(doc, log, "card");
+			if i % 7 == 0 {
+				doc.add_class(c, "fade");
+			}
+			if i % 5 == 0 {
+				el(doc, c, "tools");
+			}
+			for j in 0..3 {
+				let line = el(doc, c, "line");
+				doc.append_text(line, &format!("card {i} line {j}"));
+			}
+			c
+		};
+		for i in 0..150 {
+			card(&mut doc, i);
+		}
+		doc.update(0.0);
+		let (built, _) = cached(&doc);
+		for i in 150..160 {
+			let c = card(&mut doc, i);
+			doc.update(f64::from(i as u32));
+			let (now, [walked, copied]) = cached(&doc);
+			assert_eq!(now, [built[0], now[1]], "card {i}: no rebuild");
+			assert!(walked <= 8, "card {i}: walked {walked} boxes");
+			assert!(copied >= 150, "card {i}: copied only {copied} parts");
+			// Streaming text into it changes no decision: the order replays.
+			let line = *doc.children(c).last().unwrap();
+			doc.set_text(line, "streamed text");
+			doc.update(f64::from(i as u32) + 0.5);
+			assert_eq!(cached(&doc).0, now, "card {i}: text replays");
+		}
+		// Removing a card and moving another walk only their paths too.
+		let cards: Vec<_> = doc.children(log).to_vec();
+		doc.remove(cards[40]);
+		doc.insert_before(log, cards[100], Some(cards[3]));
+		doc.update(200.0);
+		let (_, [walked, _]) = cached(&doc);
+		assert!(walked <= 8, "walked {walked} boxes");
+	}
+
+	/// Random DOM, class, `z-index` and `position` changes to a tree of
+	/// stacking contexts, positioned boxes, clips, `display: contents` and
+	/// `display: none` keep the cached order equal to a fresh one, patched
+	/// rather than rebuilt.
+	#[test]
+	fn patched_orders_match_fresh_ones() {
+		/// A deterministic xorshift generator.
+		struct Rng(u64);
+
+		impl Rng {
+			fn below(&mut self, n: usize) -> usize {
+				self.0 ^= self.0 << 13;
+				self.0 ^= self.0 >> 7;
+				self.0 ^= self.0 << 17;
+				(self.0 % n as u64) as usize
+			}
+		}
+
+		const CLASSES: [&str; 14] = [
+			"rel", "abs", "op", "turn", "slide", "clip", "scroll", "none", "contents", "flex",
+			"fixed", "sticky", "cp", "tall",
+		];
+		const Z: [&str; 5] = ["auto", "-1", "0", "2", "5"];
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			div{min-height:6px;padding:1px}
+			.rel{position:relative}
+			.abs{position:absolute;left:3px;top:5px;width:40px;height:30px}
+			.op{opacity:.5}
+			.turn{transform:rotate(7deg)}
+			.slide{transform:translate(4px,2.5px)}
+			.clip{overflow:hidden;height:40px}
+			.scroll{overflow:auto;height:50px}
+			.none{display:none}
+			.contents{display:contents}
+			.flex{display:flex}
+			.fixed{position:fixed;right:2px;bottom:2px;width:20px;height:20px}
+			.sticky{position:sticky;top:0}
+			.cp{clip-path:inset(2px round 3px)}
+			.tall{height:120px}",
+			0,
+		);
+		let body = doc.body();
+		let mut nodes = vec![body];
+		let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+		let add = |doc: &mut Document, nodes: &mut Vec<NodeId>, rng: &mut Rng| {
+			let parent = nodes[rng.below(nodes.len())];
+			let n = doc.create(Tag::Div);
+			for _ in 0..rng.below(3) {
+				doc.add_class(n, CLASSES[rng.below(CLASSES.len())]);
+			}
+			let siblings = doc.children(parent);
+			let before = (!siblings.is_empty() && rng.below(2) == 0)
+				.then(|| siblings[rng.below(siblings.len())]);
+			doc.insert_before(parent, n, before);
+			if rng.below(3) == 0 {
+				doc.append_text(n, "text");
+			}
+			nodes.push(n);
+		};
+		for _ in 0..60 {
+			add(&mut doc, &mut nodes, &mut rng);
+		}
+		doc.update(0.0);
+		let (start, _) = cached(&doc);
+		for step in 0..600 {
+			nodes.retain(|&n| doc.contains(n));
+			let pick = |rng: &mut Rng| nodes[1 + rng.below(nodes.len() - 1)];
+			match rng.below(7) {
+				0 | 1 => add(&mut doc, &mut nodes, &mut rng),
+				2 if nodes.len() > 20 => doc.remove(pick(&mut rng)),
+				3 => {
+					let (n, to) = (pick(&mut rng), nodes[rng.below(nodes.len())]);
+					if !doc.inclusive_ancestors(to).any(|a| a == n) {
+						doc.append(to, n);
+					}
+				},
+				4 => {
+					let n = pick(&mut rng);
+					let class = CLASSES[rng.below(CLASSES.len())];
+					let on = !doc.has_class(n, class);
+					doc.toggle_class(n, class, on);
+				},
+				5 => doc.set_style_prop(pick(&mut rng), "z-index", Z[rng.below(Z.len())]),
+				_ => {
+					let scrollers: Vec<_> =
+						nodes.iter().copied().filter(|&n| doc.has_class(n, "scroll")).collect();
+					if let Some(&s) = scrollers.get(rng.below(scrollers.len().max(1))) {
+						doc.set_scroll(s, 0.0, rng.below(80) as f32);
+					}
+				},
+			}
+			doc.update(f64::from(step));
+			cached(&doc);
+		}
+		let (end, _) = cached(&doc);
+		assert!(end[0] - start[0] <= 10, "rebuilt {} times", end[0] - start[0]);
+		assert!(end[1] - start[1] >= 300, "patched only {} times", end[1] - start[1]);
 	}
 
 	#[test]

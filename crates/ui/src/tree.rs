@@ -647,8 +647,6 @@ pub struct Document {
 	generation:            u64,
 	/// See [`Document::structure_generation`].
 	structure:             u64,
-	/// See [`Document::tree_generation`].
-	tree:                  u64,
 }
 
 impl Default for Document {
@@ -694,7 +692,6 @@ impl Document {
 			web: Vec::new(),
 			generation: 0,
 			structure: 0,
-			tree: 0,
 		}
 	}
 
@@ -713,19 +710,20 @@ impl Document {
 		self.structure
 	}
 
-	/// A counter every element joining or leaving a child list bumps: equal
-	/// values mean every element kept its element children (text nodes may
-	/// have come and gone).
-	pub(crate) const fn tree_generation(&self) -> u64 {
-		self.tree
-	}
-
-	/// Bumps [`Document::tree_generation`] when `child`, joining or leaving
-	/// a child list, is an element.
-	fn element_moved(&mut self, child: NodeId) {
-		if !self.nodes[child].is_text() {
-			self.tree = self.tree.wrapping_add(1);
+	/// Notes `child` joining (`joined`) or leaving `parent`'s child list
+	/// when it is an element: for the paint order, which walks the change
+	/// again, and for hover, which hit-tests again where `parent`'s
+	/// descendants paint.
+	fn element_moved(&mut self, parent: NodeId, child: NodeId, joined: bool) {
+		if self.nodes[child].is_text() {
+			return;
 		}
+		if joined {
+			self.paint.joined(child);
+		} else {
+			self.paint.left(parent);
+		}
+		self.input.moved_inside(parent);
 	}
 
 	/// Bumps [`Document::generation`] for a change the accessibility tree
@@ -891,7 +889,7 @@ impl Document {
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
 		self.nodes[child].parent = Some(parent);
-		self.element_moved(child);
+		self.element_moved(parent, child, true);
 		self.a11y.reparented(child);
 		self.mark_style(child);
 		if filled {
@@ -914,7 +912,7 @@ impl Document {
 			return;
 		};
 		self.nodes[parent].children.retain(|&c| c != id);
-		self.element_moved(id);
+		self.element_moved(parent, id, false);
 		self.a11y.reparented(id);
 		self.children_dirty(parent);
 		style::children_changed(self, parent);
@@ -949,7 +947,7 @@ impl Document {
 			} else {
 				emptied |= style::has_content(self, child);
 				self.nodes[child].parent = None;
-				self.element_moved(child);
+				self.element_moved(id, child, false);
 				self.a11y.reparented(child);
 				self.remove(child);
 				removed = true;
@@ -1276,6 +1274,7 @@ impl Document {
 	/// [`Document::moved`]).
 	pub(crate) fn mark_moved(&mut self, id: NodeId) {
 		self.moved(id);
+		self.input.moved(id);
 		self.mark_repaint(id);
 	}
 
@@ -1285,7 +1284,7 @@ impl Document {
 	/// refreshes bounds as for [`Document::moved`].
 	pub(crate) fn mark_scrolled(&mut self, id: NodeId) {
 		self.generation = self.generation.wrapping_add(1);
-		self.input.moved();
+		self.input.moved_inside(id);
 		let nodes = self.nodes.len();
 		self.a11y.record(id, a11y::Change::Geometry, nodes);
 		self.mark_repaint(id);

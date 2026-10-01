@@ -19,11 +19,15 @@ pub struct MaskCache {
 	entries: FxHashMap<(u64, [u32; 2], bool), (gfx::ImageId, u64)>,
 	/// Per-site A8 rasters: slot → (content key, size, image, last use).
 	slots:   FxHashMap<u64, (u64, [u32; 2], gfx::ImageId, u64)>,
+	/// Premultiplied RGBA raster buffer, reused across misses.
+	pixels:  Vec<u8>,
+	/// Upload buffer (an A8 raster's alpha channel), reused across misses.
+	alpha:   Vec<u8>,
 }
 
 impl MaskCache {
 	/// The cached mask for `(key, size)`, or rasterizes it with `draw` into a
-	/// fresh pixmap and uploads its alpha channel.
+	/// cleared pixmap and uploads its alpha channel.
 	pub fn get_or_insert(
 		&mut self,
 		key: u64,
@@ -75,10 +79,12 @@ impl MaskCache {
 			format: gfx::ImageFormat::Rgba8Premul,
 			bytes:  bytemuck::cast_vec(pixels),
 		};
-		let id = renderer.upload_image(gpu, &data);
-		if let Some((old, _)) = self.entries.insert((key, size, true), (id, frame)) {
+		// Freed first, so the upload can write into its texture.
+		if let Some((old, _)) = self.entries.remove(&(key, size, true)) {
 			renderer.remove_image(old);
 		}
+		let id = renderer.upload_image(gpu, &data);
+		self.entries.insert((key, size, true), (id, frame));
 		id
 	}
 
@@ -104,7 +110,7 @@ impl MaskCache {
 			renderer.remove_image(*id);
 			self.slots.remove(&slot);
 		}
-		let id = upload(size, false, gpu, renderer, draw)?;
+		let id = self.upload(size, false, gpu, renderer, draw)?;
 		self.slots.insert(slot, (key, size, id, frame));
 		Some(id)
 	}
@@ -124,8 +130,41 @@ impl MaskCache {
 			*used = frame;
 			return Some(*id);
 		}
-		let id = upload(size, color, gpu, renderer, draw)?;
+		let id = self.upload(size, color, gpu, renderer, draw)?;
 		self.entries.insert((key, size, color), (id, frame));
+		Some(id)
+	}
+
+	/// Rasterizes `draw` into a cleared `size` pixmap and uploads it:
+	/// premultiplied RGBA when `color`, else its alpha channel.
+	fn upload(
+		&mut self,
+		size: [u32; 2],
+		color: bool,
+		gpu: &gfx::Gpu,
+		renderer: &mut gfx::Renderer,
+		draw: &dyn Fn(&mut tiny_skia::PixmapMut<'_>),
+	) -> Option<gfx::ImageId> {
+		let len = size[0] as usize * size[1] as usize * 4;
+		self.pixels.clear();
+		self.pixels.resize(len, 0);
+		draw(&mut tiny_skia::PixmapMut::from_bytes(&mut self.pixels, size[0], size[1])?);
+		let (format, bytes) = if color {
+			(gfx::ImageFormat::Rgba8Premul, std::mem::take(&mut self.pixels))
+		} else {
+			let mut alpha = std::mem::take(&mut self.alpha);
+			alpha.clear();
+			alpha.extend(self.pixels.as_chunks::<4>().0.iter().map(|p| p[3]));
+			(gfx::ImageFormat::A8, alpha)
+		};
+		let data = gfx::ImageData { width: size[0], height: size[1], format, bytes };
+		let id = renderer.upload_image(gpu, &data);
+		// The buffers come back for the next miss.
+		if color {
+			self.pixels = data.bytes;
+		} else {
+			self.alpha = data.bytes;
+		}
 		Some(id)
 	}
 
@@ -159,29 +198,4 @@ impl MaskCache {
 			});
 		}
 	}
-}
-
-/// Rasterizes `draw` into a fresh `size` pixmap and uploads it: premultiplied
-/// RGBA when `color`, else its alpha channel.
-fn upload(
-	size: [u32; 2],
-	color: bool,
-	gpu: &gfx::Gpu,
-	renderer: &mut gfx::Renderer,
-	draw: &dyn Fn(&mut tiny_skia::PixmapMut<'_>),
-) -> Option<gfx::ImageId> {
-	let mut pixmap = tiny_skia::Pixmap::new(size[0], size[1])?;
-	draw(&mut pixmap.as_mut());
-	let data = if color {
-		gfx::ImageData {
-			width:  size[0],
-			height: size[1],
-			format: gfx::ImageFormat::Rgba8Premul,
-			bytes:  pixmap.take(),
-		}
-	} else {
-		let bytes = pixmap.pixels().iter().map(|p| p.alpha()).collect();
-		gfx::ImageData { width: size[0], height: size[1], format: gfx::ImageFormat::A8, bytes }
-	};
-	Some(renderer.upload_image(gpu, &data))
 }

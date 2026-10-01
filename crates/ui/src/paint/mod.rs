@@ -16,8 +16,8 @@
 //!
 //! Work per build follows what changed: the flagged nodes are listed as
 //! they are flagged; what painting reads of each computed style is derived
-//! once per style (`look`); and the paint order is rebuilt only when the DOM
-//! or a flagged node's decisions changed, while resizing, moving and
+//! once per style (`look`); and the paint order is walked again only where
+//! the DOM or a flagged node's decisions changed, while resizing, moving and
 //! scrolling replay its geometry (see `Order`). Every box is still visited
 //! each build, but boxes that paint nothing of their own cost a lookup, and
 //! boxes, inline fragments and glyph runs wholly outside the clips pushed in
@@ -52,7 +52,8 @@ use std::{
 use rustc_hash::FxHashMap;
 use stencil_color::{PremulRgba8, Rgba};
 
-pub(crate) use self::geometry::{map_rect, to_parent, to_parent_content, to_viewport};
+pub(crate) use self::geometry::{has_transform, map_rect, to_parent, to_parent_content, to_viewport};
+pub(crate) use self::hit::shows_moves;
 pub use self::{
 	hit::{client_rect, hit_test, to_local},
 	masks::MaskCache,
@@ -208,8 +209,9 @@ pub struct NodePaint {
 	style:          Option<Rc<ComputedStyle>>,
 	/// What painting reads of `style` ([`look::Look::of_node`]).
 	look:           look::Look,
-	/// Paragraph bounds and inline ancestors, retained across unchanged
-	/// content and scroll-only repaints.
+	/// Paragraph bounds and inline ancestors with each paragraph's resolved
+	/// spans and baked glyph runs, retained across unchanged content and
+	/// scroll-only repaints.
 	inline:         RefCell<text::InlineCache>,
 	/// `(generation, extent)` of the box's subtree culling bounds
 	/// ([`emit::flow_extent`]).
@@ -241,7 +243,6 @@ pub struct Caches {
 	/// Per transformed layer root: its raster at the last build.
 	raster: FxHashMap<NodeId, Raster>,
 	glyphs: Vec<gfx::GlyphInstance>,
-	spans:  Vec<text::SpanInfo>,
 	/// The emitter's clip bookkeeping: pushed clips, enclosing layers and
 	/// the chain scratch.
 	clips:  emit::Clips,
@@ -286,6 +287,16 @@ impl PaintState {
 	pub(crate) fn created(&mut self, id: NodeId) {
 		self.flagged.push(id);
 	}
+
+	/// Notes for the paint order that element `child` joined a child list.
+	pub(crate) fn joined(&mut self, child: NodeId) {
+		self.order.plan.get_mut().joined(child);
+	}
+
+	/// Notes for the paint order that an element left `parent`'s child list.
+	pub(crate) fn left(&mut self, parent: NodeId) {
+		self.order.plan.get_mut().left(parent);
+	}
 }
 
 impl Document {
@@ -304,12 +315,13 @@ impl Document {
 /// The paint order of the document as it is, built once per change to what
 /// it orders and shared by painting, hit testing and web view placement.
 ///
-/// `plan` is what [`order::Plan::build`] makes of the document as it was at
-/// `built`. While the DOM stays as it was ([`Key::tree`]) and every node
-/// changed since reads the same to the order ([`order::Plan::holds`]; only
-/// scroll offsets changed while [`Key::structure`] stays `built`'s),
+/// `plan` is the order of the document as it was at `built`. While the DOM
+/// stays as it was ([`order::Plan::same_tree`]) and every node changed since
+/// reads the same to the order ([`order::Plan::holds`]; only scroll offsets
+/// changed while [`Key::structure`] stays `built`'s),
 /// [`order::Plan::replay`] brings the plan up to date with new layout and
-/// scroll offsets without rebuilding it.
+/// scroll offsets without rebuilding it; otherwise [`order::Plan::patch`]
+/// walks again what changed.
 #[derive(Default)]
 struct Order {
 	/// The last built order.
@@ -328,8 +340,6 @@ struct Key {
 	structure:  u64,
 	/// [`Document::generation`]: scroll offsets bump it too.
 	generation: u64,
-	/// [`Document::tree_generation`]: child list changes bump it.
-	tree:       u64,
 }
 
 /// The key a paint order built now stays valid under. `None` while style or
@@ -339,12 +349,12 @@ fn plan_key(doc: &Document) -> Option<Key> {
 	(!doc.styles.dirty && !doc.layout.dirty).then(|| Key {
 		structure:  doc.structure_generation(),
 		generation: doc.generation(),
-		tree:       doc.tree_generation(),
 	})
 }
 
 /// Brings `plan`, up to date at `built`, up to date with `doc`: kept while
-/// the key holds, replayed while the order holds, otherwise rebuilt.
+/// the key holds, replayed while the order holds, otherwise patched (rebuilt
+/// without a plan up to date at a key).
 /// `changed` lists every node flagged [`Dirty::PAINT`] since the last build
 /// of the display list (at or before `built`). Returns the key the plan is
 /// now up to date at.
@@ -358,7 +368,7 @@ fn update(
 	match (built, key) {
 		(Some(built), Some(key)) if built == key => {},
 		(Some(built), Some(key))
-			if built.tree == key.tree
+			if plan.same_tree()
 				&& (built.structure == key.structure || plan.holds(doc, changed.iter().copied()))
 				&& plan.replay(doc) =>
 		{
@@ -367,6 +377,15 @@ fn update(
 				let mut fresh = order::Plan::default();
 				fresh.build(doc);
 				assert!(plan.same(&fresh), "a replayed paint order differs from a fresh one");
+			}
+		},
+		(Some(_), Some(_)) => {
+			plan.patch(doc, changed.iter().copied());
+			#[cfg(test)]
+			{
+				let mut fresh = order::Plan::default();
+				fresh.build(doc);
+				assert!(plan.same(&fresh), "a patched paint order differs from a fresh one");
 			}
 		},
 		_ => plan.build(doc),
@@ -607,6 +626,12 @@ mod tests {
 	const TRANSFORMS: [&str; 5] =
 		["none", "translateX(10%)", "rotate(5deg)", "scale(1.5)", "translate(3px, 4.5px)"];
 
+	/// `z-index` values the edits set.
+	const Z: [&str; 5] = ["auto", "-2", "0", "1", "3"];
+
+	/// `position` values the edits set.
+	const POSITIONS: [&str; 4] = ["static", "relative", "absolute", "sticky"];
+
 	/// One change to the page.
 	#[derive(Clone, Copy, Debug)]
 	enum Edit {
@@ -618,11 +643,17 @@ mod tests {
 		Remove(usize),
 		Width(usize),
 		Transform(usize, &'static str),
+		Reparent(usize, usize),
+		ZIndex(usize, &'static str),
+		Position(usize, &'static str),
 	}
 
 	impl Edit {
 		fn random(rng: &mut Rng) -> Self {
-			match rng.below(9) {
+			match rng.below(12) {
+				9 => Self::Reparent(rng.below(64), rng.below(64)),
+				10 => Self::ZIndex(rng.below(64), Z[rng.below(Z.len())]),
+				11 => Self::Position(rng.below(64), POSITIONS[rng.below(POSITIONS.len())]),
 				0 | 1 => Self::Resize([(500 + rng.below(700)) as f32, (300 + rng.below(500)) as f32]),
 				2 | 3 => {
 					Self::Toggle(rng.below(64), CLASSES[rng.below(CLASSES.len())], rng.below(2) == 0)
@@ -746,13 +777,32 @@ mod tests {
 						doc.set_style_prop(n, "transform", t);
 					}
 				},
+				Edit::Reparent(i, j) => {
+					if let (Some(n), Some(to)) = (self.pick(doc, i), self.pick(doc, j))
+						&& !doc.inclusive_ancestors(to).any(|a| a == n)
+					{
+						let before = doc.children(to).first().copied();
+						doc.insert_before(to, n, before);
+					}
+				},
+				Edit::ZIndex(i, z) => {
+					if let Some(n) = self.pick(doc, i) {
+						doc.set_style_prop(n, "z-index", z);
+					}
+				},
+				Edit::Position(i, p) => {
+					if let Some(n) = self.pick(doc, i) {
+						doc.set_style_prop(n, "position", p);
+					}
+				},
 			}
 		}
 	}
 
-	/// Paint orders built for `doc`'s cache so far.
-	fn builds(doc: &Document) -> usize {
-		doc.paint.order.plan.borrow().builds
+	/// Paint orders built and patched for `doc`'s cache so far.
+	fn builds(doc: &Document) -> [usize; 2] {
+		let plan = doc.paint.order.plan.borrow();
+		[plan.builds, plan.patches]
 	}
 
 	/// Makes `doc`'s next paint derive its order and every look afresh.
@@ -778,9 +828,10 @@ mod tests {
 	}
 
 	/// Random edits to a page painted (or hit-tested) after each keep its
-	/// paint order and display list equal to ones derived afresh, and replay
-	/// the order after the edits that change no decision of it. Every tenth
-	/// paint derives the fresh one without culling: it renders alike.
+	/// paint order and display list equal to ones derived afresh, replay the
+	/// order after the edits that change no decision of it and patch it
+	/// after the others (DOM changes included) rather than rebuild it. Every
+	/// tenth paint derives the fresh one without culling: it renders alike.
 	#[test]
 	fn incremental_paint_matches_a_fresh_one() {
 		let gpu = gfx::Gpu::new().ok();
@@ -797,7 +848,9 @@ mod tests {
 		let mut fresh_page = Page::new(&mut fresh);
 		let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
 		let mut replays = 0;
+		let mut patches = 0;
 		let mut culled = 0;
+		let first = builds(&doc)[0];
 		for step in 0..400 {
 			let edit = Edit::random(&mut rng);
 			let (structure, built) = (doc.structure_generation(), builds(&doc));
@@ -837,11 +890,16 @@ mod tests {
 					);
 				}
 			}
-			if builds(&doc) == built && doc.structure_generation() != structure {
+			let now = builds(&doc);
+			if now == built && doc.structure_generation() != structure {
 				replays += 1;
 			}
+			patches += usize::from(now[1] > built[1]);
 		}
+		let rebuilds = builds(&doc)[0] - first;
 		assert!(replays >= 40, "only {replays} of 400 edits replayed the order");
+		assert!(patches >= 100, "only {patches} of 400 edits patched the order");
+		assert!(rebuilds <= 5, "{rebuilds} of 400 edits rebuilt the order");
 		assert!(gpu.is_none() || culled >= 10, "culling skipped runs in only {culled} of 40 paints");
 	}
 }

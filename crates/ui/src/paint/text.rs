@@ -4,8 +4,19 @@
 //! spelling marks, carets and IME underlines. Paragraphs, decoration
 //! fragments and glyph runs wholly outside the clip bounds are culled (see
 //! [`emit`]).
+//!
+//! What paints a paragraph is retained across builds while its content,
+//! styles and layout stay ([`ParagraphPaint`]): each span's resolved paint
+//! and each glyph run's atlas keys and device-snapped positions. A build
+//! re-emits those by copy, recomputing only what moved: glyph keys and x
+//! when the paragraph moves horizontally (or the raster scale or
+//! translation changes), glyph y when it moves vertically.
 
-use std::{cell::Ref, cmp::Ordering, ops::Range};
+use std::{
+	cell::{Ref, RefCell},
+	cmp::Ordering,
+	ops::Range,
+};
 
 use smallvec::SmallVec;
 use stencil_color::Rgba;
@@ -13,7 +24,7 @@ use stencil_color::Rgba;
 use super::{
 	background, convert,
 	emit::{self, Emitter},
-	geometry::BoxGeom,
+	geometry::{self, BoxGeom},
 	look::Look,
 };
 use crate::{
@@ -23,8 +34,9 @@ use crate::{
 };
 
 /// Paragraph geometry and inline ancestors retained while the IFC's content
-/// or the document's non-scroll structure is unchanged. Scroll offsets and
-/// the current clip are not cached.
+/// or the document's non-scroll structure is unchanged, with each
+/// paragraph's retained paint. Scroll offsets and the current clip are not
+/// cached.
 #[derive(Clone, Debug, Default)]
 pub(super) struct InlineCache {
 	generation: Option<u64>,
@@ -32,6 +44,10 @@ pub(super) struct InlineCache {
 	/// can change the content generation without changing paragraph geometry.
 	structure:  Option<u64>,
 	paragraphs: Vec<ParagraphInfo>,
+	/// Retained paint of each paragraph, reset whenever `paragraphs` is
+	/// rebuilt: valid exactly as long, since every change to the spans'
+	/// styles (and their ancestors') or to the layout rebuilds it.
+	paint:      RefCell<Vec<ParagraphPaint>>,
 }
 
 /// Conservative vertical ink bounds and decoration order of one paragraph.
@@ -55,9 +71,82 @@ struct ParagraphInfo {
 /// An inline element's contiguous fragment range, in decoration paint order.
 #[derive(Clone, Debug)]
 struct Decoration {
-	node:  NodeId,
-	rects: Range<usize>,
-	spill: f32,
+	node:    NodeId,
+	rects:   Range<usize>,
+	spill:   f32,
+	/// The element's border widths and padding ([`inline_insets`]).
+	widths:  [f32; 4],
+	padding: [f32; 4],
+}
+
+/// What painted a paragraph at the last build, reused while
+/// [`InlineCache::paint`] is (see the [module](self) docs).
+#[derive(Clone, Debug, Default)]
+struct ParagraphPaint {
+	/// Whether the other fields describe the current layout; cleared when
+	/// the paragraph info is rebuilt, and the vectors reset (keeping their
+	/// capacity) at the next paint.
+	ready:      bool,
+	/// Per span, resolved on first paint.
+	spans:      Vec<SpanInfo>,
+	/// Resolved spans whose paint depends on where the paragraph lies
+	/// (`background-clip: text`): resolved again at every paint.
+	positional: Vec<u32>,
+	/// Index in `runs` of each line's first glyph run.
+	line_runs:  Vec<u32>,
+	/// Per glyph run of the paragraph, line by line.
+	runs:       Vec<RunPaint>,
+	/// Glyph instances of the baked runs, each run's contiguous.
+	glyphs:     Vec<gfx::GlyphInstance>,
+}
+
+/// A glyph run's baked instances in [`ParagraphPaint::glyphs`] and what
+/// they were baked for.
+#[derive(Clone, Copy, Debug)]
+struct RunPaint {
+	/// First instance; [`RunPaint::UNBAKED`] until the run first paints.
+	start: u32,
+	/// Bits of the paragraph's left edge, raster scale and raster x offset
+	/// and the coverage mask the keys and x were computed with.
+	x:     Option<([u32; 3], text::GlyphMask)>,
+	/// Bits of the paragraph's top edge, snapping origin y, raster scale and
+	/// raster y offset the y were computed with.
+	y:     Option<[u32; 4]>,
+}
+
+impl RunPaint {
+	/// No instances yet.
+	const UNBAKED: Self = Self { start: u32::MAX, x: None, y: None };
+}
+
+impl ParagraphPaint {
+	/// Makes the retained paint match paragraph `inline`: resets it when it
+	/// does not (or its span and line counts differ), else marks the
+	/// [`Self::positional`] spans for resolving again.
+	fn prepare(&mut self, inline: &layout::InlineLayout) {
+		if self.ready
+			&& self.spans.len() == inline.spans.len()
+			&& self.line_runs.len() == inline.paragraph.lines.len()
+		{
+			for si in self.positional.drain(..) {
+				self.spans[si as usize].ready = false;
+			}
+			return;
+		}
+		self.spans.clear();
+		self.spans.resize(inline.spans.len(), SpanInfo::default());
+		self.positional.clear();
+		self.line_runs.clear();
+		self.runs.clear();
+		self.glyphs.clear();
+		for line in &inline.paragraph.lines {
+			self.line_runs.push(self.runs.len() as u32);
+			self
+				.runs
+				.resize(self.runs.len() + line.runs.len(), RunPaint::UNBAKED);
+		}
+		self.ready = true;
+	}
 }
 
 impl ParagraphInfo {
@@ -91,15 +180,19 @@ impl ParagraphInfo {
 				continue;
 			}
 			// Fragments reach past the content area by the padding and border.
-			let geo = inline_geom(style, gfx::Rect::default(), percent_base, [0.0, 0.0]);
-			let edges = geo.padding[0] + geo.widths[0] + geo.padding[2] + geo.widths[2];
+			let (widths, padding) = inline_insets(style, percent_base);
+			let edges = padding[0] + widths[0] + padding[2] + widths[2];
 			let spill = Look::of_node(en).spill as f32;
 			grow = grow.max(edges + spill + reach(style.font_size()));
 			let start = self.rects.len();
 			self.rects.extend(inline.span_rects(el).map(convert::rect4));
-			self
-				.decorations
-				.push(Decoration { node: el, rects: start..self.rects.len(), spill });
+			self.decorations.push(Decoration {
+				node: el,
+				rects: start..self.rects.len(),
+				spill,
+				widths,
+				padding,
+			});
 		}
 		self.top = top;
 		self.bottom = bottom;
@@ -135,33 +228,39 @@ impl ParagraphInfo {
 
 /// Shares the same preparation between the box preflight and paragraph paint,
 /// and across builds whose content or non-scroll structure is unchanged.
-/// Rebuilding retains the vectors' capacity, like the emitter's other scratch.
-/// Content generations are current only while painting (a build bumps them
-/// first), so other callers (`painting` false) reuse by structure alone.
-fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, [ParagraphInfo]> {
+/// Rebuilding retains the vectors' capacity, like the emitter's other scratch,
+/// and resets the retained paint. Content generations are current only while
+/// painting (a build bumps them first), so other callers (`painting` false)
+/// reuse by structure alone.
+fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache> {
 	let n = doc.node(root);
 	let structure = (!doc.styles.dirty && !doc.layout.dirty).then(|| doc.structure_generation());
 	let cached = n.paint.inline.borrow();
 	if (painting && cached.generation == Some(n.paint.generation))
 		|| (structure.is_some() && cached.structure == structure)
 	{
-		return Ref::map(cached, |c| c.paragraphs.as_slice());
+		return cached;
 	}
 	drop(cached);
 	let mut cached = n.paint.inline.borrow_mut();
 	let count = usize::from(n.layout.inline.is_some()) + n.layout.anonymous.len();
-	cached.paragraphs.resize_with(count, ParagraphInfo::default);
-	for (info, inline) in cached
-		.paragraphs
+	let InlineCache { generation, structure: at, paragraphs, paint } = &mut *cached;
+	paragraphs.resize_with(count, ParagraphInfo::default);
+	for (info, inline) in paragraphs
 		.iter_mut()
 		.zip(n.layout.inline.iter().chain(&n.layout.anonymous))
 	{
 		info.update(doc, root, inline);
 	}
-	cached.generation = Some(n.paint.generation);
-	cached.structure = structure;
+	let paint = paint.get_mut();
+	paint.resize_with(count, ParagraphPaint::default);
+	for p in paint {
+		p.ready = false;
+	}
+	*generation = Some(n.paint.generation);
+	*at = structure;
 	drop(cached);
-	Ref::map(n.paint.inline.borrow(), |c| c.paragraphs.as_slice())
+	n.paint.inline.borrow()
 }
 
 /// Caret blink half-period (ms).
@@ -184,26 +283,29 @@ fn reach(size: f32) -> f32 {
 	REACH.max(2.0 * size)
 }
 
-/// Per-span paint data of the paragraph being painted.
+/// Paint data of one span of a paragraph ([`resolve`]).
 #[derive(Clone, Debug, Default)]
-pub struct SpanInfo {
+struct SpanInfo {
 	/// Whether this slot has been resolved.
-	ready:     bool,
-	/// Element whose style the span's text uses.
-	style_of:  NodeId,
+	ready:      bool,
+	/// Whether `paint` and `mask` depend on where the paragraph lies
+	/// (`background-clip: text` on the span or an ancestor).
+	positional: bool,
 	/// Text paint (color or `background-clip: text` gradient).
-	paint:     Option<gfx::Paint>,
+	paint:      Option<gfx::Paint>,
 	/// Glyph coverage mask (`-webkit-font-smoothing` and paint luminance).
-	mask:      text::GlyphMask,
+	mask:       text::GlyphMask,
 	/// `visibility: hidden`.
-	hidden:    bool,
+	hidden:     bool,
 	/// Underline color, if underlined.
-	underline: Option<Rgba>,
+	underline:  Option<Rgba>,
 	/// Line-through color, if struck.
-	strike:    Option<Rgba>,
+	strike:     Option<Rgba>,
+	/// Metrics of the span's primary font when underlined or struck.
+	metrics:    text::FontMetrics,
 	/// Padding-top + border-top of the innermost padded inline box around
 	/// the span: Chrome snaps that box's top, not the baseline, to whole px.
-	pad:       f32,
+	pad:        f32,
 }
 
 /// Paints the inline content of IFC root `root` whose border box is at
@@ -229,15 +331,17 @@ pub fn paint_inline(
 	};
 	let bx = origin[0] - scroll_x;
 	let by = origin[1] - scroll[1];
-	let prepared = prepared(doc, root, true);
-	for (inline, info) in n
+	let cache = prepared(doc, root, true);
+	let mut paints = cache.paint.borrow_mut();
+	for ((inline, info), baked) in n
 		.layout
 		.inline
 		.iter()
 		.chain(&n.layout.anonymous)
-		.zip(prepared.iter())
+		.zip(&cache.paragraphs)
+		.zip(paints.iter_mut())
 	{
-		paragraph(e, root, inline, info, bx, by, g, view);
+		paragraph(e, root, inline, info, baked, bx, by, g, view);
 	}
 	if is_field && let Some(inline) = &n.layout.inline {
 		spelling_marks(e, root, inline, bx, by);
@@ -255,12 +359,12 @@ pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rec
 	let doc = e.doc;
 	let n = doc.node(root);
 	let by = origin[1] - n.painted_scroll()[1];
-	let prepared = prepared(doc, root, true);
+	let cache = prepared(doc, root, true);
 	n.layout
 		.inline
 		.iter()
 		.chain(&n.layout.anonymous)
-		.zip(prepared.iter())
+		.zip(&cache.paragraphs)
 		.any(|(inline, info)| info.shows(by + inline.origin[1], view))
 }
 
@@ -271,14 +375,14 @@ pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rec
 /// infinite when some bound is not finite.
 pub fn extent(doc: &Document, root: NodeId) -> [f32; 2] {
 	let n = doc.node(root);
-	let prepared = prepared(doc, root, true);
+	let cache = prepared(doc, root, true);
 	let mut out = [f32::INFINITY, f32::NEG_INFINITY];
 	for (inline, info) in n
 		.layout
 		.inline
 		.iter()
 		.chain(&n.layout.anonymous)
-		.zip(prepared.iter())
+		.zip(&cache.paragraphs)
 	{
 		if inline.paragraph.lines.is_empty() || info.top > info.bottom {
 			continue;
@@ -300,7 +404,7 @@ pub fn extent(doc: &Document, root: NodeId) -> [f32; 2] {
 /// bounds miss `p` and looks only at the lines near it.
 pub fn hit_span(doc: &Document, root: NodeId, bx: f32, by: f32, p: [f32; 2]) -> Option<NodeId> {
 	let n = doc.node(root);
-	let prepared = prepared(doc, root, false);
+	let cache = prepared(doc, root, false);
 	let probe = gfx::Rect::new(p[0], p[1], 0.01, 0.01);
 	// Each text span's fragment on the current line.
 	let mut boxes: SmallVec<[(u32, [f32; 4]); 32]> = SmallVec::new();
@@ -310,7 +414,7 @@ pub fn hit_span(doc: &Document, root: NodeId, bx: f32, by: f32, p: [f32; 2]) -> 
 		.inline
 		.iter()
 		.chain(&n.layout.anonymous)
-		.zip(prepared.iter())
+		.zip(&cache.paragraphs)
 	{
 		let para = &inline.paragraph;
 		let dy = by + inline.origin[1];
@@ -356,11 +460,14 @@ pub fn hit_span(doc: &Document, root: NodeId, bx: f32, by: f32, p: [f32; 2]) -> 
 /// Paints one paragraph whose holder border box is at `(bx, by)`, culling
 /// what lies wholly outside `view`: the paragraph unless it shows (or
 /// the document has a selection), decoration fragments and glyph runs.
+/// Spans and glyph runs are resolved and baked into `baked` on first paint
+/// and re-emitted from it while they hold (see the [module](self) docs).
 fn paragraph(
 	e: &mut Emitter<'_>,
 	root: NodeId,
 	inline: &layout::InlineLayout,
 	info: &ParagraphInfo,
+	baked: &mut ParagraphPaint,
 	bx: f32,
 	by: f32,
 	g: &BoxGeom,
@@ -378,16 +485,25 @@ fn paragraph(
 	{
 		return;
 	}
-	e.spans.clear();
-	e.spans.resize(inline.spans.len(), SpanInfo::default());
-	decorate_inline(e, root, info, bx, by, view);
+	baked.prepare(inline);
+	decorate_inline(e, info, bx, by, view);
 	selections(e, root, inline, dx, dy);
-	let scale = e.scale;
-	for line in &para.lines[info.lines(para, dy, view)] {
+	let doc = e.doc;
+	let (scale, [ox, oy], snap) = (e.scale, e.offset, e.snap);
+	// What baked glyph keys and x, and glyph y, depend on.
+	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
+	let y_at = [dy.to_bits(), snap[1].to_bits(), scale.to_bits(), oy.to_bits()];
+	let ParagraphPaint { spans, positional, line_runs, runs, glyphs, .. } = baked;
+	for li in info.lines(para, dy, view) {
+		let line = &para.lines[li];
 		let exact = dy + line.baseline;
-		for run in &line.runs {
+		let first = line_runs[li] as usize;
+		// Whether the last command is a glyph run of this line the next one
+		// may join (nothing painted between them).
+		let mut joined = false;
+		for (ri, run) in line.runs.iter().enumerate() {
 			let si = run.span as usize;
-			if si >= inline.spans.len() || run.glyphs.is_empty() {
+			if si >= spans.len() || run.glyphs.is_empty() {
 				continue;
 			}
 			if let Some(v) = view {
@@ -396,79 +512,98 @@ fn paragraph(
 					continue;
 				}
 			}
-			resolve(e, root, inline, si, bx, by, g);
-			let info = &e.spans[si];
+			if !spans[si].ready {
+				spans[si] = resolve(doc, e.fonts, root, inline, si, [bx, by], g, snap);
+				if spans[si].positional {
+					positional.push(si as u32);
+				}
+			}
+			let info = &spans[si];
 			if info.hidden {
 				continue;
 			}
+			let Some(paint) = &info.paint else {
+				continue;
+			};
 			// Chrome snaps the enclosing inline box's top (baseline minus its
 			// top padding and border) to whole CSS px in the local snapping
 			// space and paints the text that far below it, before the device
 			// scale applies.
-			let base = super::geometry::snap_from(exact - info.pad, e.snap[1]) + info.pad;
-			let Some(paint) = info.paint.clone() else {
-				continue;
-			};
-			let (underline, strike, style_of, mask) =
-				(info.underline, info.strike, info.style_of, info.mask);
-			e.glyphs.clear();
-			let run_glyphs = para.run_glyphs(e.fonts, run, mask, scale);
-			let ox = e.offset[0];
-			for glyph in &run.glyphs {
-				let (key, pen) = run_glyphs.key(glyph, (dx + glyph.x) * scale + ox);
-				e.glyphs.push(gfx::GlyphInstance {
-					key: gfx::GlyphKey(key.0),
-					x:   (pen - ox) / scale,
-					y:   e.snap_y(base + glyph.y),
-				});
+			let base = geometry::snap_from(exact - info.pad, snap[1]) + info.pad;
+			let bake = &mut runs[first + ri];
+			if bake.start == RunPaint::UNBAKED.start {
+				bake.start = glyphs.len() as u32;
+				glyphs.extend(run.glyphs.iter().map(|_| gfx::GlyphInstance {
+					key: gfx::GlyphKey(0),
+					x:   0.0,
+					y:   0.0,
+				}));
 			}
-			e.scene.glyphs(e.glyphs, &paint);
-			if underline.is_some() || strike.is_some() {
-				let metrics = e
-					.fonts
-					.metrics(&style::text_style(&e.doc.node(style_of).style.computed));
+			let out = &mut glyphs[bake.start as usize..][..run.glyphs.len()];
+			if bake.x != Some((x_at, info.mask)) {
+				let run_glyphs = para.run_glyphs(e.fonts, run, info.mask, scale);
+				for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
+					let (key, pen) = run_glyphs.key(glyph, (dx + glyph.x) * scale + ox);
+					out.key = gfx::GlyphKey(key.0);
+					out.x = (pen - ox) / scale;
+				}
+				bake.x = Some((x_at, info.mask));
+			}
+			if bake.y != Some(y_at) {
+				for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
+					out.y = e.snap_y(base + glyph.y);
+				}
+				bake.y = Some(y_at);
+			}
+			if joined {
+				e.scene.extend_glyphs(out, paint);
+			} else {
+				e.scene.glyphs(out, paint);
+			}
+			joined = true;
+			if info.underline.is_some() || info.strike.is_some() {
+				let metrics = &info.metrics;
 				let thickness =
 					emit::snap(metrics.underline_thickness.max(1.0 / scale), scale).max(1.0 / scale);
 				let x = dx + run.x;
-				if let Some(color) = underline {
+				if let Some(color) = info.underline {
 					let y = e.snap_y(base + metrics.underline_offset);
 					let r = gfx::Rect::new(x, y, run.width, thickness);
 					e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 				}
-				if let Some(color) = strike {
+				if let Some(color) = info.strike {
 					let y = e.snap_y(base - metrics.x_height * 0.5 - thickness * 0.5);
 					let r = gfx::Rect::new(x, y, run.width, thickness);
 					e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 				}
+				joined = false;
 			}
 		}
 	}
 }
 
 /// Whether text-field `root` is showing its placeholder.
-fn showing_placeholder(e: &Emitter<'_>, root: NodeId) -> bool {
-	let n = e.doc.node(root);
+fn showing_placeholder(doc: &Document, root: NodeId) -> bool {
+	let n = doc.node(root);
 	n.tag().is_some_and(Tag::is_text_field)
 		&& n.input.value.is_empty()
 		&& n.input.preedit.is_none()
-		&& e.doc.attr(root, "placeholder").is_some()
+		&& doc.attr(root, "placeholder").is_some()
 }
 
 /// Resolves paint data of span `si` (style, decorations propagated from
-/// inline ancestors, inline opacity, `background-clip: text`).
+/// inline ancestors, inline opacity, `background-clip: text`) of paragraph
+/// `inline` whose holder border box is at `holder`, snapped from `snap`.
 fn resolve(
-	e: &mut Emitter<'_>,
+	doc: &Document,
+	fonts: &mut text::FontSystem,
 	root: NodeId,
 	inline: &layout::InlineLayout,
 	si: usize,
-	bx: f32,
-	by: f32,
+	holder: [f32; 2],
 	g: &BoxGeom,
-) {
-	if e.spans[si].ready {
-		return;
-	}
-	let doc = e.doc;
+	snap: [f32; 2],
+) -> SpanInfo {
 	let span = inline.spans[si];
 	let sn = doc.node(span);
 	let style_of = if sn.is_text() {
@@ -478,7 +613,7 @@ fn resolve(
 	};
 	let own = &*doc.node(style_of).style.computed;
 	let mut color = own.color(Property::Color);
-	if span == root && showing_placeholder(e, root) {
+	if span == root && showing_placeholder(doc, root) {
 		color = doc
 			.node(root)
 			.style
@@ -490,15 +625,15 @@ fn resolve(
 	let mut underline = None;
 	let mut strike = None;
 	let mut clip_paint = None;
+	let mut positional = false;
 	let mut pad = None;
-	let snap = e.snap;
 	let percent_base = doc.node(root).layout.width;
 	let mut at = Some(style_of);
 	while let Some(el) = at {
 		let es = &*doc.node(el).style.computed;
 		if pad.is_none() && el != root && !doc.node(el).layout.has_box {
-			let geo = inline_geom(es, gfx::Rect::default(), percent_base, [0.0, 0.0]);
-			let top = geo.padding[0] + geo.widths[0];
+			let top = es.px(Property::PaddingTop, percent_base)
+				+ border_width(es, Property::BorderTopWidth, Property::BorderTopStyle);
 			if top != 0.0 {
 				pad = Some(top);
 			}
@@ -514,12 +649,14 @@ fn resolve(
 			}
 		}
 		if clip_paint.is_none() && background::clips_to_text(es) {
+			positional = true;
 			clip_paint = if el == root {
 				background::text_paint(es, g)
 			} else if !doc.node(el).layout.has_box {
 				inline.span_rects(el).next().and_then(|r| {
-					let border = convert::rect4(r).translate(bx, by);
-					background::text_paint(es, &inline_geom(es, border, percent_base, snap))
+					let border = convert::rect4(r).translate(holder[0], holder[1]);
+					let (widths, padding) = inline_insets(es, percent_base);
+					background::text_paint(es, &inline_geom(es, border, widths, padding, snap))
 				})
 			} else {
 				None
@@ -543,50 +680,64 @@ fn resolve(
 		(c.a() > 0.0).then_some(gfx::Paint::Solid(c))
 	});
 	let dim = |c: Rgba| c.fade(alpha);
-	e.spans[si] = SpanInfo {
+	let metrics = if underline.is_some() || strike.is_some() {
+		fonts.metrics(&style::text_style(own))
+	} else {
+		text::FontMetrics::default()
+	};
+	SpanInfo {
 		ready: true,
-		style_of,
+		positional,
 		paint,
 		mask,
 		hidden: convert::hidden(own),
 		underline: underline.map(dim),
 		strike: strike.map(dim),
+		metrics,
 		pad: pad.unwrap_or(0.0),
-	};
+	}
 }
 
-/// Box geometry of an inline fragment `border` from the element's own
-/// border and padding.
-fn inline_geom(
-	style: &ComputedStyle,
-	border: gfx::Rect,
-	percent_base: f32,
-	at: [f32; 2],
-) -> BoxGeom {
-	let border = super::geometry::snap_rect(border, at);
-	let side = |w: Property, s: Property| {
-		if matches!(style.keyword(s), Some(Keyword::None | Keyword::Hidden) | None) {
-			0.0
-		} else {
-			style.px(w, 0.0)
-		}
-	};
-	BoxGeom {
-		border,
-		radii: convert::radii(style, border.w, border.h),
-		widths: [
-			side(Property::BorderTopWidth, Property::BorderTopStyle),
-			side(Property::BorderRightWidth, Property::BorderRightStyle),
-			side(Property::BorderBottomWidth, Property::BorderBottomStyle),
-			side(Property::BorderLeftWidth, Property::BorderLeftStyle),
+/// The used width of a border side: `width` unless side style `style` is
+/// `none` or `hidden`.
+fn border_width(style: &ComputedStyle, width: Property, side: Property) -> f32 {
+	if matches!(style.keyword(side), Some(Keyword::None | Keyword::Hidden) | None) {
+		0.0
+	} else {
+		style.px(width, 0.0)
+	}
+}
+
+/// Border widths and padding `[t, r, b, l]` of inline element `style`, its
+/// percentages against `percent_base`.
+fn inline_insets(style: &ComputedStyle, percent_base: f32) -> ([f32; 4], [f32; 4]) {
+	(
+		[
+			border_width(style, Property::BorderTopWidth, Property::BorderTopStyle),
+			border_width(style, Property::BorderRightWidth, Property::BorderRightStyle),
+			border_width(style, Property::BorderBottomWidth, Property::BorderBottomStyle),
+			border_width(style, Property::BorderLeftWidth, Property::BorderLeftStyle),
 		],
-		padding: [
+		[
 			style.px(Property::PaddingTop, percent_base),
 			style.px(Property::PaddingRight, percent_base),
 			style.px(Property::PaddingBottom, percent_base),
 			style.px(Property::PaddingLeft, percent_base),
 		],
-	}
+	)
+}
+
+/// Box geometry of an inline fragment `border`, pixel-snapped from `at`,
+/// with the element's border `widths` and `padding` ([`inline_insets`]).
+fn inline_geom(
+	style: &ComputedStyle,
+	border: gfx::Rect,
+	widths: [f32; 4],
+	padding: [f32; 4],
+	at: [f32; 2],
+) -> BoxGeom {
+	let border = geometry::snap_rect(border, at);
+	BoxGeom { border, radii: convert::radii(style, border.w, border.h), widths, padding }
 }
 
 /// Whether an inline element paints any box decoration.
@@ -651,14 +802,12 @@ fn inline_elements(
 /// fragments wholly outside `view`.
 fn decorate_inline(
 	e: &mut Emitter<'_>,
-	root: NodeId,
 	info: &ParagraphInfo,
 	bx: f32,
 	by: f32,
 	view: Option<gfx::Rect>,
 ) {
 	let doc = e.doc;
-	let percent_base = doc.node(root).layout.width;
 	for decoration in &info.decorations {
 		for r in &info.rects[decoration.rects.clone()] {
 			let border = r.translate(bx, by);
@@ -666,7 +815,7 @@ fn decorate_inline(
 				continue;
 			}
 			let style = &*doc.node(decoration.node).style.computed;
-			let geo = inline_geom(style, border, percent_base, e.snap);
+			let geo = inline_geom(style, border, decoration.widths, decoration.padding, e.snap);
 			emit::paint_decorations(e, style, &geo, true);
 		}
 	}
@@ -692,7 +841,7 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 	if n.tag().is_some_and(Tag::is_text_field) {
 		if doc.input.focused != Some(root)
 			|| n.input.anchor == n.input.caret
-			|| showing_placeholder(e, root)
+			|| showing_placeholder(doc, root)
 		{
 			return;
 		}
