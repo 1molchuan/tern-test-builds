@@ -75,13 +75,9 @@ pub(super) fn render_sequence_interaction_overlays(
         block_widths_by_id: ctx.block_widths_by_id,
         actor_nodes_by_id: &actor_nodes_by_id,
         label_box_width: ctx.settings.label_box_width,
-        // stencil patch: mermaid 11.16 `drawLoop` places the title at `starty + boxMargin +
-        // boxTextMargin`, then `drawText` (`valign: middle`) adds `boxTextMargin / 2` and rounds.
-        // The fixed 18 only holds for the default `boxMargin: 10`; the page uses 8.
-        title_offset_y: {
-            let offset = ctx.settings.box_margin + ctx.settings.box_text_margin * 1.5;
-            (offset + 0.5).floor()
-        },
+        // stencil patch: see `SequenceBlockRenderContext::title_y`.
+        box_margin: ctx.settings.box_margin,
+        box_text_margin: ctx.settings.box_text_margin,
         wrap_padding: ctx.settings.wrap_padding,
         measurer: ctx.measurer,
         loop_text_style: &ctx.settings.loop_text_style,

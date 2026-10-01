@@ -1405,15 +1405,14 @@ fn determine_container_main_size(
                             (_, Some(pref), _) => {
                                 let item_pb_main = item.padding.main_axis_sum(constants.dir)
                                     + item.border.main_axis_sum(constants.dir);
-                                let content_main_size =
-                                    pref.max(item_pb_main) + item.margin.main_axis_sum(constants.dir);
+                                // stencil patch: upstream #1164 (taffy main, unreleased after 0.14.0):
+                                // margins apply after the flex-basis floor.
+                                let inner_main_size = pref.max(item_pb_main);
                                 if constants.is_row {
-                                    content_main_size.maybe_clamp(style_min, style_max)
+                                    (inner_main_size + item.margin.main_axis_sum(constants.dir))
+                                        .maybe_clamp(style_min, style_max)
                                 } else {
-                                    // stencil patch: the flex basis is a border-box size; compare it with
-                                    // its margins like the margin-box content size.
-                                    content_main_size
-                                        .max(item.flex_basis + item.margin.main_axis_sum(constants.dir))
+                                    (inner_main_size.max(item.flex_basis) + item.margin.main_axis_sum(constants.dir))
                                         .maybe_clamp(style_min, style_max)
                                 }
                             }
@@ -1438,12 +1437,16 @@ fn determine_container_main_size(
                                 // Known dimensions for child sizing
                                 let child_known_dimensions = {
                                     let mut ckd = item.size.with_main(dir, None);
-                                    // stencil patch: clamp the definite cross size by the cross min/max
-                                    // sizes, as `determine_flex_base_size` does: an item measured wider
-                                    // than its `max-width` wraps fewer lines and under-reports its height.
+                                    // stencil patch: can1357/taffy fix/intrinsic-column-cross-clamp. Clamp
+                                    // the definite cross size by the cross min/max sizes, as
+                                    // `determine_flex_base_size` does: an item measured wider than its
+                                    // max-width wraps onto fewer lines and under-reports its height.
+                                    let transferred_min_size = item.min_size.maybe_apply_aspect_ratio(item.aspect_ratio);
+                                    let transferred_max_size = item.max_size.maybe_apply_aspect_ratio(item.aspect_ratio);
                                     ckd.set_cross(
                                         dir,
-                                        ckd.cross(dir).maybe_clamp(item.min_size.cross(dir), item.max_size.cross(dir)),
+                                        ckd.cross(dir)
+                                            .maybe_clamp(transferred_min_size.cross(dir), transferred_max_size.cross(dir)),
                                     );
                                     if item.align_self == AlignSelf::STRETCH && ckd.cross(dir).is_none() {
                                         ckd.set_cross(
@@ -1476,8 +1479,8 @@ fn determine_container_main_size(
                                     .zip(child_known_dimensions.cross(dir))
                                     .map(|(ratio, cross)| if constants.is_row { cross * ratio } else { cross / ratio });
 
-                                let content_main_size = measured_main_size.maybe_max(transferred_main_size)
-                                    + item.margin.main_axis_sum(constants.dir);
+                                // stencil patch: upstream #1164, as above.
+                                let inner_main_size = measured_main_size.maybe_max(transferred_main_size);
 
                                 // This is somewhat bizarre in that it's asymmetrical depending whether the flex container is a column or a row.
                                 //
@@ -1492,11 +1495,10 @@ fn determine_container_main_size(
                                 // Ultimately, this was not found by reading the spec, but by trial and error fixing tests to align with Webkit/Firefox output.
                                 // (see the `flex_basis_unconstraint_row` and `flex_basis_uncontraint_column` generated tests which demonstrate this)
                                 if constants.is_row {
-                                    content_main_size.maybe_clamp(style_min, style_max)
+                                    (inner_main_size + item.margin.main_axis_sum(constants.dir))
+                                        .maybe_clamp(style_min, style_max)
                                 } else {
-                                    // stencil patch: margins on the border-box flex basis too.
-                                    content_main_size
-                                        .max(item.flex_basis + item.margin.main_axis_sum(constants.dir))
+                                    (inner_main_size.max(item.flex_basis) + item.margin.main_axis_sum(constants.dir))
                                         .maybe_clamp(style_min, style_max)
                                 }
                             }

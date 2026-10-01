@@ -16,8 +16,9 @@ pub(super) struct SequenceBlockRenderContext<'a> {
     pub(super) block_widths_by_id: &'a FxHashMap<String, f64>,
     pub(super) actor_nodes_by_id: &'a FxHashMap<&'a str, &'a LayoutNode>,
     pub(super) label_box_width: f64,
-    // stencil patch: offset of a block's first title line below its frame top.
-    pub(super) title_offset_y: f64,
+    // stencil patch: `title_y` inputs.
+    pub(super) box_margin: f64,
+    pub(super) box_text_margin: f64,
     pub(super) wrap_padding: f64,
     pub(super) measurer: &'a dyn TextMeasurer,
     pub(super) loop_text_style: &'a TextStyle,
@@ -44,6 +45,15 @@ impl<'a> SequenceBlockRenderContext<'a> {
             self.math_renderer,
             self.checkpoints,
         )
+    }
+
+    /// stencil patch (upstream's form since 0.8.0-alpha.7, `sequence_drawn_text_y`): Mermaid
+    /// `drawLoop` puts a block title at `starty + boxMargin + boxTextMargin`, then `drawText`
+    /// (`valign: middle`) adds `boxTextMargin / 2` and applies `Math.round` to the absolute y.
+    /// alpha.6 hard-coded `frame_y1 + 18`, which only holds for the default `boxMargin: 10`.
+    fn title_y(&self, frame_y1: f64) -> f64 {
+        // `Math.round` rounds half-way cases up, unlike `f64::round`.
+        (frame_y1 + self.box_margin + self.box_text_margin * 1.5 + 0.5).floor()
     }
 
     fn label_wrap_width(&self, label_id: &str, fallback: Option<f64>) -> Option<f64> {
@@ -168,7 +178,7 @@ pub(super) fn render_simple_sequence_block(
     );
     let label_box_right = frame_x1 + ctx.label_box_width;
     let text_x = (label_box_right + frame_x2) / 2.0;
-    let text_y = frame_y1 + ctx.title_offset_y;
+    let text_y = ctx.title_y(frame_y1);
     let label =
         display_block_label(block.raw_label, true).unwrap_or_else(|| "\u{200B}".to_string());
     let max_w = ctx.label_wrap_width(block.label_id, Some((frame_x2 - label_box_right).max(0.0)));
@@ -286,7 +296,7 @@ pub(super) fn render_sectioned_sequence_block(
             continue;
         };
         if i == 0 {
-            let y = frame_y1 + ctx.title_offset_y;
+            let y = ctx.title_y(frame_y1);
             let max_w =
                 ctx.label_wrap_width(sec.label_id, Some((frame_x2 - label_box_right).max(0.0)));
             let loop_text_ctx = ctx.loop_text_context();
@@ -391,7 +401,7 @@ pub(super) fn render_critical_sequence_block(
             continue;
         };
         if i == 0 {
-            let y = frame_y1 + ctx.title_offset_y;
+            let y = ctx.title_y(frame_y1);
             let max_w =
                 ctx.label_wrap_width(sec.label_id, Some((frame_x2 - label_box_right).max(0.0)));
             let loop_text_ctx = ctx.loop_text_context();
