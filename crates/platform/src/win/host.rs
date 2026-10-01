@@ -624,7 +624,7 @@ impl Host {
 
 	/// Removes web view `id`.
 	pub fn destroy_webview(&mut self, id: WebViewId) {
-		self.shared.webviews.destroy(id);
+		self.shared.webviews.destroy(&self.shared, id);
 	}
 
 	/// Moves web view `id` to `rect` (view points) and, with `look`, gives
@@ -635,10 +635,7 @@ impl Host {
 	/// ([`webview_transforms`](Self::webview_transforms),
 	/// [`webview_alpha`](Self::webview_alpha)).
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
-		self
-			.shared
-			.webviews
-			.update(id, rect, look, self.shared.scale.get());
+		self.shared.webviews.update(&self.shared, id, rect, look);
 	}
 
 	/// Stacks the web views in `order`, back to front (`SetWindowPos`);

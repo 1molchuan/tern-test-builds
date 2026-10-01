@@ -161,6 +161,23 @@ pub enum Deferred {
 	StartDrag,
 	/// Show a dialog modally and deliver its answer.
 	Dialog(Box<dialog::Request>),
+	/// Show the About box.
+	About,
+}
+
+/// A `WebView2` callback that runs app code is on the stack
+/// ([`Shared::web_callback`]); ends when dropped.
+pub struct WebCallback<'a>(&'a Shared);
+
+impl Drop for WebCallback<'_> {
+	fn drop(&mut self) {
+		let shared = self.0;
+		let depth = shared.web_callbacks.get() - 1;
+		shared.web_callbacks.set(depth);
+		if depth == 0 && (!shared.deferred.borrow().is_empty() || shared.webviews.has_retired()) {
+			shared.post_webview();
+		}
+	}
 }
 
 /// A context menu waiting to be shown.
@@ -225,6 +242,8 @@ pub struct Shared {
 	deferred:          RefCell<Vec<Deferred>>,
 	/// Events, resizes and wakes that arrived re-entrantly.
 	queued:            RefCell<Vec<Queued>>,
+	/// `WebView2` callbacks running app code on this thread's stack.
+	web_callbacks:     Cell<u32>,
 	/// The frame clock.
 	pacer:             OnceCell<Arc<Pacer>>,
 	/// The app asked for another frame.
@@ -447,6 +466,7 @@ impl Shared {
 			attached: Cell::new(false),
 			deferred: RefCell::new(Vec::new()),
 			queued: RefCell::new(Vec::new()),
+			web_callbacks: Cell::new(0),
 			pacer: OnceCell::new(),
 			frame_requested: Cell::new(false),
 			framed: Cell::new(false),
@@ -713,7 +733,7 @@ impl Shared {
 			WM_EXITMENULOOP => self.a11y.window_focus(self.has_focus()),
 			WM_GETOBJECT => return self.a11y.get_object(self.hwnd(), wparam, lparam),
 			WM_ACCESSIBILITY => self.accessibility(),
-			WM_WEBVIEW => self.webviews.deliver_stills(self),
+			WM_WEBVIEW => self.web_pump(),
 			WM_SETCURSOR if (lparam & 0xffff) as u32 == HTCLIENT => {
 				self.apply_cursor();
 				return Some(1);
@@ -1095,11 +1115,41 @@ impl Shared {
 		Some(result)
 	}
 
+	/// Marks a `WebView2` callback that runs app code (the guard ends it).
+	/// `WebView2` supports neither a nested message loop nor modal UI inside
+	/// its callbacks: they would stay on the stack indefinitely, leaving the
+	/// page frozen and the callback's caller with it. So while one is on the
+	/// stack, host actions (dialogs, menus, drags, closing the window) wait
+	/// for [`WM_WEBVIEW`], posted when the outermost callback returns.
+	pub fn web_callback(&self) -> WebCallback<'_> {
+		self.web_callbacks.set(self.web_callbacks.get() + 1);
+		WebCallback(self)
+	}
+
+	/// `WM_WEBVIEW`: delivers the stills decoded meanwhile, performs the host
+	/// actions that waited for `WebView2` callbacks to return and closes the
+	/// web views removed meanwhile.
+	fn web_pump(&self) {
+		self.webviews.deliver_stills(self);
+		if self.web_callbacks.get() > 0 {
+			return;
+		}
+		let client = self.client.borrow_mut().take();
+		if let Some(client) = client {
+			self.restore_client(client);
+		}
+		self.webviews.reap();
+	}
+
 	/// Puts the client back and drains deferred actions and queued work.
 	fn restore_client(&self, client: Client) {
 		self.client.replace(Some(client));
 		loop {
-			let deferred = mem::take(&mut *self.deferred.borrow_mut());
+			let deferred = if self.web_callbacks.get() == 0 {
+				mem::take(&mut *self.deferred.borrow_mut())
+			} else {
+				Vec::new()
+			};
 			let queued = mem::take(&mut *self.queued.borrow_mut());
 			if deferred.is_empty() && queued.is_empty() {
 				break;
@@ -1124,8 +1174,13 @@ impl Shared {
 		self.deferred.borrow_mut().push(action);
 	}
 
-	/// Executes a deferred host action.
+	/// Executes a deferred host action, or leaves it to [`Self::web_pump`]
+	/// while a `WebView2` callback is on the stack.
 	fn perform(&self, action: Deferred) {
+		if self.web_callbacks.get() > 0 {
+			self.defer(action);
+			return;
+		}
 		let hwnd = self.hwnd();
 		match action {
 			Deferred::Drag => {
@@ -1174,6 +1229,7 @@ impl Shared {
 			Deferred::Dialog(request) => {
 				self.dispatch(request.run(hwnd));
 			},
+			Deferred::About => self.about(),
 		}
 	}
 
@@ -1970,7 +2026,7 @@ impl Shared {
 				return;
 			},
 			Role::About => {
-				self.about();
+				self.perform(Deferred::About);
 				return;
 			},
 			// Resolution drops the macOS-only roles for Windows.

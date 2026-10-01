@@ -16,6 +16,15 @@
 //! shortcuts, then its menu accelerators — and only the ones left reach the
 //! page.
 //!
+//! Callbacks: `WebView2` supports no nested message loop or modal UI inside
+//! its event handlers (they would stay on the stack indefinitely), and
+//! `ICoreWebView2Controller::Close` pumps messages itself. The app runs
+//! inside those handlers (an accelerator key, a title, a focus change), so
+//! while one is on the stack the window leaves the host actions that enter
+//! such loops (dialogs, menus, drags, closing the window) to `WM_WEBVIEW`
+//! ([`Shared::web_callback`]), and a removed web view is hidden at once and
+//! closed from the message loop ([`WebViews::reap`]).
+//!
 //! Each controller lives in a container child window of its own
 //! (`StencilWebFrame`), which carries the [`WebViewLook`]: `SetWindowPos`
 //! stacks the containers, `SetWindowRgn` shapes one (rounded corners, the
@@ -62,9 +71,9 @@ use windows_sys::Win32::{
 		Memory::{GlobalLock, GlobalSize, GlobalUnlock},
 	},
 	UI::{
-		Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+		Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
 		WindowsAndMessaging::{
-			CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOP, MSG, PostMessageW,
+			CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOP, IsChild, MSG, PostMessageW,
 			RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
 			SetWindowPos, ShowWindow, WM_KEYDOWN, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
 			WS_CLIPSIBLINGS,
@@ -111,8 +120,11 @@ struct Entry {
 	rect:       Rect,
 	/// Shown.
 	visible:    bool,
-	/// Focus was asked for before the controller existed.
+	/// Focus was asked for and has not landed: the controller does not exist
+	/// yet, or the page is not shown (`MoveFocus` fails on a hidden window).
 	focus:      bool,
+	/// The container has a region (rounded corners or holes).
+	shaped:     bool,
 	/// The controller, once created.
 	controller: Option<ICoreWebView2Controller>,
 	/// Its web view, once created.
@@ -121,24 +133,40 @@ struct Entry {
 	file:       Rc<RefCell<Option<Scope>>>,
 }
 
+/// A removed web view waiting to be closed ([`WebViews::reap`]).
+struct Retired {
+	/// Its controller, if it had one.
+	controller: Option<ICoreWebView2Controller>,
+	/// Its container window, if it still exists.
+	frame:      Option<windows_sys::Win32::Foundation::HWND>,
+}
+
 /// A window's web views.
 pub struct WebViews {
 	/// The environment their controllers come from.
-	env:    RefCell<Env>,
+	env:     RefCell<Env>,
 	/// Every web view, created or still waiting for its controller.
-	views:  RefCell<Vec<Entry>>,
+	views:   RefCell<Vec<Entry>>,
+	/// Removed web views, hidden and not yet closed.
+	retired: RefCell<Vec<Retired>>,
 	/// Stills decoded off the window's thread.
-	stills: Stills,
+	stills:  Stills,
 }
 
 impl WebViews {
 	/// None yet.
 	pub fn new() -> Self {
 		Self {
-			env:    RefCell::new(Env::Idle),
-			views:  RefCell::new(Vec::new()),
-			stills: Stills::default(),
+			env:     RefCell::new(Env::Idle),
+			views:   RefCell::new(Vec::new()),
+			retired: RefCell::new(Vec::new()),
+			stills:  Stills::default(),
 		}
+	}
+
+	/// Whether removed web views wait to be closed.
+	pub fn has_retired(&self) -> bool {
+		!self.retired.borrow().is_empty()
 	}
 
 	/// Adds a web view loading `url` at `rect` to `shared`'s window.
@@ -153,6 +181,7 @@ impl WebViews {
 			rect,
 			visible: true,
 			focus: false,
+			shaped: false,
 			controller: None,
 			web: None,
 			file: Rc::default(),
@@ -180,20 +209,29 @@ impl WebViews {
 		}
 	}
 
-	/// Shows or hides web view `id`.
+	/// Shows or hides web view `id`; hiding it gives the window the focus
+	/// the page held (a window that loses it by being hidden leaves the
+	/// thread without a focus window).
 	pub fn set_visible(&self, shared: &Shared, id: WebViewId, visible: bool) {
-		let focused = {
+		let held = {
+			let views = self.views.borrow();
+			let Some(entry) = views.iter().find(|e| e.id == id) else {
+				return;
+			};
+			!visible && holds_focus(entry.frame)
+		};
+		if held {
+			shared.take_focus_back();
+		}
+		{
 			let mut views = self.views.borrow_mut();
 			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
 				return;
 			};
 			entry.visible = visible;
 			show(entry);
-			!visible && entry.controller.is_some()
-		};
-		if focused {
-			shared.take_focus_back();
 		}
+		self.settle_focus(id);
 	}
 
 	/// Moves web view `id` to `rect` (points) and, with `look`, gives it its
@@ -201,22 +239,31 @@ impl WebViews {
 	/// for both; a transformed or translucent page hides. `look.scrollbars`
 	/// is not applied: hiding them needs a per-document script whose
 	/// `WebView2` registration id arrives asynchronously, and Windows 11's
-	/// `WebView2` already draws overlay scrollbars.
-	pub fn update(&self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>, scale: f64) {
-		let mut views = self.views.borrow_mut();
-		let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
-			return;
+	/// `WebView2` already draws overlay scrollbars. A page the new look hides
+	/// or stops taking input gives the window the focus it held.
+	pub fn update(&self, shared: &Shared, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
+		let released = {
+			let mut views = self.views.borrow_mut();
+			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
+				return;
+			};
+			let held = holds_focus(entry.frame);
+			entry.rect = rect;
+			if let Some(look) = look {
+				entry.look.clone_from(look);
+			}
+			place(entry, shared.scale.get());
+			if look.is_some() {
+				show(entry);
+				// SAFETY: this thread's own child window.
+				unsafe { EnableWindow(entry.frame, i32::from(entry.look.interactive)) };
+			}
+			held && !(shown(entry) && entry.look.interactive)
 		};
-		entry.rect = rect;
-		if let Some(look) = look {
-			entry.look.clone_from(look);
+		if released {
+			shared.take_focus_back();
 		}
-		place(entry, scale);
-		if let Some(look) = look {
-			show(entry);
-			// SAFETY: this thread's own child window.
-			unsafe { EnableWindow(entry.frame, i32::from(look.interactive)) };
-		}
+		self.settle_focus(id);
 	}
 
 	/// Stacks the containers in `order`, back to front, above the ones it
@@ -329,30 +376,53 @@ impl WebViews {
 	}
 
 	/// Gives web view `id` keyboard focus, or hands it back to the window.
+	/// A request the page cannot take yet (no controller, not shown) waits
+	/// ([`Self::settle_focus`]).
 	pub fn focus(&self, shared: &Shared, id: WebViewId, on: bool) {
-		{
+		let held = {
 			let mut views = self.views.borrow_mut();
 			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
 				return;
 			};
-			match (&entry.controller, on) {
-				(Some(controller), true) => {
-					// SAFETY: a live controller on its own thread.
-					let _ = unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
-					return;
-				},
-				(None, _) => {
-					entry.focus = on;
-					return;
-				},
-				(Some(_), false) => {},
-			}
+			entry.focus = on;
+			!on && holds_focus(entry.frame)
+		};
+		if held {
+			shared.take_focus_back();
 		}
-		shared.take_focus_back();
+		if on {
+			self.settle_focus(id);
+		}
 	}
 
-	/// Removes web view `id`.
-	pub fn destroy(&self, id: WebViewId) {
+	/// Moves keyboard focus into web view `id` when the app asked for it and
+	/// its page can take it: `MoveFocus` fails on a hidden page, so a
+	/// request made then waits for the page to show.
+	fn settle_focus(&self, id: WebViewId) {
+		let controller = {
+			let mut views = self.views.borrow_mut();
+			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
+				return;
+			};
+			if !entry.focus || !shown(entry) || !entry.look.interactive {
+				return;
+			}
+			let Some(controller) = entry.controller.clone() else {
+				return;
+			};
+			entry.focus = false;
+			controller
+		};
+		// SAFETY: a live controller on its own thread, called with no borrow
+		// held: its focus event reaches the app from here.
+		let _ = unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+	}
+
+	/// Removes web view `id`: hidden at once (giving the window the focus it
+	/// held, since destroying a window that has it leaves the thread without
+	/// a focus window), closed by [`Self::reap`] once the callbacks on the
+	/// stack have returned.
+	pub fn destroy(&self, shared: &Shared, id: WebViewId) {
 		let entry = {
 			let mut views = self.views.borrow_mut();
 			let Some(at) = views.iter().position(|e| e.id == id) else {
@@ -360,15 +430,45 @@ impl WebViews {
 			};
 			views.swap_remove(at)
 		};
-		close(&entry);
+		if holds_focus(entry.frame) {
+			shared.take_focus_back();
+		}
+		let Some(controller) = entry.controller else {
+			// SAFETY: this thread's own child window, destroyed once.
+			unsafe { DestroyWindow(entry.frame) };
+			return;
+		};
+		// SAFETY: this thread's own child window and live controller.
+		unsafe {
+			ShowWindow(entry.frame, SW_HIDE);
+			let _ = controller.SetIsVisible(false);
+		}
+		self.retire(shared, Retired { controller: Some(controller), frame: Some(entry.frame) });
+	}
+
+	/// Queues `retired` to be closed from the window's message loop.
+	fn retire(&self, shared: &Shared, retired: Retired) {
+		self.retired.borrow_mut().push(retired);
+		shared.post_webview();
+	}
+
+	/// Closes the removed web views (`WM_WEBVIEW`): `Close` is synchronous
+	/// and pumps messages, so never inside a `WebView2` callback (an
+	/// accelerator key that closes its own block) or an app callback.
+	pub fn reap(&self) {
+		let retired = std::mem::take(&mut *self.retired.borrow_mut());
+		for retired in &retired {
+			close(retired.controller.as_ref(), retired.frame);
+		}
 	}
 
 	/// Removes every web view (the window is going).
 	pub fn close_all(&self) {
 		let views = std::mem::take(&mut *self.views.borrow_mut());
 		for entry in &views {
-			close(entry);
+			close(entry.controller.as_ref(), Some(entry.frame));
 		}
+		self.reap();
 	}
 }
 
@@ -385,14 +485,29 @@ fn load(web: &ICoreWebView2, id: WebViewId, file: &RefCell<Option<Scope>>, url: 
 	let _ = unsafe { web.Navigate(&target) };
 }
 
-/// Closes `entry`'s controller, if it has one, and its container.
-fn close(entry: &Entry) {
-	if let Some(controller) = &entry.controller {
+/// Closes a web view's `controller`, if it has one, and destroys its
+/// container `frame`, if it still exists.
+fn close(
+	controller: Option<&ICoreWebView2Controller>,
+	frame: Option<windows_sys::Win32::Foundation::HWND>,
+) {
+	if let Some(controller) = controller {
 		// SAFETY: a live controller on its own thread; closing ends it.
 		let _ = unsafe { controller.Close() };
 	}
-	// SAFETY: this thread's own child window, destroyed once.
-	unsafe { DestroyWindow(entry.frame) };
+	if let Some(frame) = frame {
+		// SAFETY: this thread's own child window, destroyed once.
+		unsafe { DestroyWindow(frame) };
+	}
+}
+
+/// Whether the keyboard focus is in `frame` (its page).
+fn holds_focus(frame: windows_sys::Win32::Foundation::HWND) -> bool {
+	// SAFETY: plain queries of this thread's focus and a child window.
+	unsafe {
+		let focus = GetFocus();
+		!focus.is_null() && (focus == frame || IsChild(frame, focus) != 0)
+	}
 }
 
 /// A hidden container child window of `parent` for one controller.
@@ -434,10 +549,15 @@ fn frame_window(
 	}
 }
 
-/// Shows `entry`'s container while the app shows it and its look is one
-/// an HWND can take (untransformed, opaque).
+/// Whether `entry` shows: the app shows it and its look is one an HWND can
+/// take (untransformed, opaque).
+fn shown(entry: &Entry) -> bool {
+	entry.visible && entry.look.transform.is_none() && entry.look.alpha >= 1.0
+}
+
+/// Shows `entry`'s container while [`shown`].
 fn show(entry: &Entry) {
-	let shown = entry.visible && entry.look.transform.is_none() && entry.look.alpha >= 1.0;
+	let shown = shown(entry);
 	// SAFETY: this thread's own child window.
 	unsafe { ShowWindow(entry.frame, if shown { SW_SHOWNA } else { SW_HIDE }) };
 	if let Some(controller) = &entry.controller {
@@ -449,7 +569,7 @@ fn show(entry: &Entry) {
 /// Places `entry`'s container at the part of its page its clip leaves (the
 /// window's pixels), the page inside it, and shapes the container to the
 /// page's corners minus its holes.
-fn place(entry: &Entry, scale: f64) {
+fn place(entry: &mut Entry, scale: f64) {
 	let px = |v: f64| (v * scale).round() as i32;
 	let r = entry.rect;
 	let look = &entry.look;
@@ -497,9 +617,13 @@ fn place(entry: &Entry, scale: f64) {
 	// them from `SetWindowRgn`) or deleted.
 	unsafe {
 		if !shaped {
-			SetWindowRgn(entry.frame, std::ptr::null_mut(), 1);
+			// Clearing a region redraws the window: only when it has one.
+			if std::mem::take(&mut entry.shaped) {
+				SetWindowRgn(entry.frame, std::ptr::null_mut(), 1);
+			}
 			return;
 		}
+		entry.shaped = true;
 		let radius = look.radius.map(|v| px(v * look.zoom));
 		let region = rounded_region(page, radius);
 		for hole in &look.holes {
@@ -586,6 +710,7 @@ fn decode(png: &[u8]) -> Option<WebViewSnapshot> {
 /// Delivers `event` about web view `id` to the window's app, if it is open.
 fn report(shared: &Weak<Shared>, id: WebViewId, event: WebViewEvent) {
 	if let Some(shared) = shared.upgrade() {
+		let _callback = shared.web_callback();
 		shared.dispatch(Event::WebView { id, event });
 	}
 }
@@ -687,12 +812,19 @@ fn create_controller(shared: &Rc<Shared>, env: &ICoreWebView2Environment, id: We
 
 /// Web view `id`'s controller arrived: subscribes to what it reports, then
 /// applies what the app asked for meanwhile. A web view destroyed meanwhile
-/// closes it right away.
+/// has its controller closed once this callback has returned.
 fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controller) {
 	let Some(shared) = weak.upgrade() else {
+		// The window is gone: its message loop has ended, so this is the
+		// last chance to close it.
 		// SAFETY: a live controller on its own thread.
 		let _ = unsafe { controller.Close() };
 		return;
+	};
+	let orphan = |controller: ICoreWebView2Controller| {
+		shared
+			.webviews
+			.retire(&shared, Retired { controller: Some(controller), frame: None });
 	};
 	// SAFETY: a live controller on its own thread.
 	let Ok(web) = (unsafe { controller.CoreWebView2() }) else {
@@ -702,8 +834,7 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 		let views = shared.webviews.views.borrow();
 		let Some(entry) = views.iter().find(|e| e.id == id) else {
 			drop(views);
-			// SAFETY: as above.
-			let _ = unsafe { controller.Close() };
+			orphan(controller);
 			return;
 		};
 		Rc::clone(&entry.file)
@@ -711,27 +842,22 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 	if subscribe(weak, id, &controller, &web, file).is_err() {
 		report(weak, id, WebViewEvent::Failed(String::from("WebView2 refused its handlers")));
 	}
-	let focus = {
+	{
 		let mut views = shared.webviews.views.borrow_mut();
 		let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
 			drop(views);
-			// SAFETY: as above.
-			let _ = unsafe { controller.Close() };
+			orphan(controller);
 			return;
 		};
-		entry.controller = Some(controller.clone());
+		entry.controller = Some(controller);
 		entry.web = Some(web.clone());
 		place(entry, shared.scale.get());
 		show(entry);
 		if let Some(url) = entry.pending.take() {
 			load(&web, id, &entry.file, &url);
 		}
-		std::mem::take(&mut entry.focus)
-	};
-	if focus {
-		// SAFETY: as above.
-		let _ = unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
 	}
+	shared.webviews.settle_focus(id);
 }
 
 /// Reports `web`'s title, address, loading, failures, history, focus and
@@ -903,6 +1029,9 @@ fn subscribe(
 			time: 0,
 			pt: windows_sys::Win32::Foundation::POINT { x: 0, y: 0 },
 		};
+		// The app handles the key right here, and may close this very web
+		// view or open a dialog: both wait for this handler to return.
+		let _callback = shared.web_callback();
 		if shared.key_down(&msg) {
 			// SAFETY: as above.
 			unsafe { args.SetHandled(true)? };
@@ -944,5 +1073,13 @@ impl Shared {
 	pub fn take_focus_back(&self) {
 		// SAFETY: this thread's own window.
 		unsafe { SetFocus(self.hwnd()) };
+	}
+
+	/// Posts [`WM_WEBVIEW`]: stills to deliver, host actions that waited for
+	/// a `WebView2` callback to return, removed web views to close.
+	pub fn post_webview(&self) {
+		// SAFETY: posting to this thread's own window; after it is gone the
+		// call fails harmlessly.
+		unsafe { PostMessageW(self.hwnd(), WM_WEBVIEW, 0, 0) };
 	}
 }
