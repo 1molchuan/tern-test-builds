@@ -9,7 +9,7 @@
 html.tn-themed .ft{background:rgba(var(--tn-ink-rgb),.025)}
 html.glass .ft{background:rgba(var(--tn-ink-rgb),.025)}
 /* islands: one more card with the gutters of the settings sheet; tiles: one more tile, inset like the panes' cards */
-html.dense-islands .ft{top:0;bottom:0;margin-right:4px;width:calc(var(--ft-w,256px) - 4px)}
+html.dense-islands .ft{top:4px;bottom:4px;margin-right:4px;width:calc(var(--ft-w,256px) - 4px)}
 html.lay-tiles .ft{top:3px;bottom:3px;margin-right:3px;width:calc(var(--ft-w,256px) - 6px)}
 html.dense-islands .ft,html.lay-tiles .ft{border-radius:11px;background:var(--panel);box-shadow:0 0 0 1px var(--l1);overflow:hidden}
 html.dense-islands[data-theme=dark] .ft,html.lay-tiles[data-theme=dark] .ft{box-shadow:0 0 0 1px var(--l2)}
