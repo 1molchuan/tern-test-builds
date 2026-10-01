@@ -1,0 +1,370 @@
+//! Packing scrollback pages off the thread that feeds the screen.
+//!
+//! Sealing a page ([`super::scrollback`]) hands its lines to a few packer
+//! threads (at most [`PACKERS`]) shared by every screen, which pack and
+//! deflate them ([`pack::pack_lines`]); the page holds a [`Packed`] that
+//! waits for the bytes only when someone needs them (reading, changing or
+//! saving the page). The queue is bounded at [`BACKLOG`] pages a packer, so
+//! output arriving faster than the packers keep up waits for them instead of
+//! piling up unpacked lines. Without threads (wasm32), or without a packer
+//! thread, pages pack in place.
+//!
+//! As with a page list where a row retired from the screen is reset by
+//! whoever retires it so a scroll never clears one, the packer hands the
+//! packed lines' cell buffers back blank ([`Packed::poll`]): the screen's
+//! next rows scrolling in reuse them instead of allocating and filling.
+
+use std::cell::OnceCell;
+
+use kanal::Receiver;
+#[cfg(not(target_arch = "wasm32"))]
+use kanal::SendErrorTimeout;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+	sync::{Arc, LazyLock},
+	thread,
+	time::Duration,
+};
+
+#[cfg(not(target_arch = "wasm32"))]
+use parking_lot::{Condvar, Mutex};
+
+use super::pack;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::cell::Color;
+use crate::cell::{Cell, Line};
+
+/// The packer's answer: the packed bytes and the lines' cells, blank.
+type Done = (Box<[u8]>, Vec<Vec<Cell>>);
+
+/// Packer threads at most (half the cores, up to this many): one packs and
+/// recycles a page more slowly than a screen fills one with plain text.
+#[cfg(not(target_arch = "wasm32"))]
+const PACKERS: usize = 3;
+
+/// Pages queued a packer thread at most; sealing one more waits.
+#[cfg(not(target_arch = "wasm32"))]
+const BACKLOG: usize = 2;
+
+/// A page's packed bytes, possibly still being packed.
+#[derive(Debug)]
+pub(super) struct Packed {
+	/// The bytes, once known.
+	bytes:   OnceCell<Box<[u8]>>,
+	/// The packer thread's answer while `bytes` is unset.
+	pending: Option<Receiver<Done>>,
+}
+
+impl Packed {
+	/// Bytes packed already (a restored page).
+	pub(super) fn new(bytes: Box<[u8]>) -> Self {
+		Self { bytes: OnceCell::from(bytes), pending: None }
+	}
+
+	/// `lines`, packed on the packer thread when there is one.
+	pub(super) fn lines(lines: Vec<Line>) -> Self {
+		match send(lines) {
+			Ok(answer) => Self { bytes: OnceCell::new(), pending: Some(answer) },
+			Err(lines) => Self::new(pack::pack_lines(&lines)),
+		}
+	}
+
+	/// The bytes, waiting for live work; a lost worker is never blank history.
+	pub(super) fn bytes(&self) -> &[u8] {
+		self.bytes.get_or_init(|| {
+			self
+				.pending
+				.as_ref()
+				.and_then(|answer| answer.recv().ok())
+				.map(|(bytes, _)| bytes)
+				.expect("scrollback packer disconnected")
+		})
+	}
+
+	/// Takes the packer's answer if it is in, without waiting: the bytes
+	/// stay, the blank cell buffers of the packed lines are returned.
+	pub(super) fn poll(&mut self) -> Option<Vec<Vec<Cell>>> {
+		if self.bytes.get().is_some() {
+			self.pending = None;
+			return Some(Vec::new());
+		}
+		let answer = self
+			.pending
+			.as_ref()
+			.expect("scrollback packer disconnected");
+		let (bytes, spares) = match answer.try_recv() {
+			Ok(Some(done)) => done,
+			Ok(None) => return None,
+			Err(_) => panic!("scrollback packer disconnected"),
+		};
+		self.pending = None;
+		let _ = self.bytes.set(bytes);
+		Some(spares)
+	}
+}
+
+impl Clone for Packed {
+	fn clone(&self) -> Self {
+		Self::new(self.bytes().into())
+	}
+}
+
+/// Shared queue and completion boundary, including pages already evicted.
+#[cfg(not(target_arch = "wasm32"))]
+struct Pool {
+	sender:   kanal::Sender<Job>,
+	progress: Arc<Progress>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Progress {
+	outstanding: Mutex<usize>,
+	settled:     Condvar,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Progress {
+	fn begin(self: &Arc<Self>) -> Completion {
+		*self.outstanding.lock() += 1;
+		Completion(Arc::clone(self))
+	}
+
+	#[cfg(any(test, feature = "bench"))]
+	fn settle(&self) {
+		let mut outstanding = self.outstanding.lock();
+		while *outstanding != 0 {
+			self.settled.wait(&mut outstanding);
+		}
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Completion(Arc<Progress>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Completion {
+	fn drop(&mut self) {
+		let mut outstanding = self.0.outstanding.lock();
+		*outstanding -= 1;
+		if *outstanding == 0 {
+			self.0.settled.notify_all();
+		}
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Job {
+	lines:      Vec<Line>,
+	answer:     kanal::Sender<Done>,
+	completion: Completion,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static PACKER: LazyLock<Option<Pool>> = LazyLock::new(|| {
+	let packers = thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, PACKERS));
+	let (jobs, queue) = kanal::bounded::<Job>(BACKLOG * packers);
+	let spawn = |_| {
+		let queue = queue.clone();
+		thread::Builder::new()
+			.name(String::from("stencil-term packer"))
+			.spawn(move || {
+				work(&queue, |job: Job| {
+					// Declared first so unwinding drops job-owned data before
+					// publishing completion too.
+					let completion = job.completion;
+					let lines = job.lines;
+					let answer = job.answer;
+					let bytes = pack::pack_lines(&lines);
+					// Each row's cells, emptied and refilled to their capacity.
+					let spares = lines
+						.into_iter()
+						.map(|line| {
+							let mut cells = line.cells;
+							cells.clear();
+							cells.resize(cells.capacity(), Cell::blank(Color::Default));
+							cells
+						})
+						.collect();
+					// The page may be gone already; then nobody waits.
+					let _ = answer.send((bytes, spares));
+					drop(answer);
+					drop(completion);
+				});
+			})
+			.is_ok()
+	};
+	// Every packer spawns (no short-circuit); any one is enough.
+	let spawned = (0..packers).map(spawn).filter(|&ok| ok).count();
+	(spawned > 0).then(|| Pool { sender: jobs, progress: Arc::new(Progress::default()) })
+});
+
+/// Takes jobs off the shared queue until it closes.
+#[cfg(not(target_arch = "wasm32"))]
+fn work<T>(queue: &Receiver<T>, mut process: impl FnMut(T)) {
+	while let Ok(job) = queue.recv() {
+		process(job);
+	}
+}
+
+/// Waits for all issued work on the shared pool; benchmarks run in isolation.
+#[cfg(any(test, feature = "bench"))]
+pub(super) fn settle() {
+	#[cfg(not(target_arch = "wasm32"))]
+	if let Some(pool) = PACKER.as_ref() {
+		pool.progress.settle();
+	}
+}
+
+/// Queues `lines` for the packer thread (started on first use); gives them
+/// back when there is none.
+#[cfg(not(target_arch = "wasm32"))]
+fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
+	let Some(packer) = PACKER.as_ref() else {
+		return Err(lines);
+	};
+	let (answer, receiver) = kanal::bounded(1);
+	let completion = packer.progress.begin();
+	let mut job = Some(Job { lines, answer, completion });
+	loop {
+		match packer.sender.send_option_timeout(&mut job, Duration::from_secs(1)) {
+			Ok(()) => return Ok(receiver),
+			Err(SendErrorTimeout::Timeout) => {},
+			Err(_) => break,
+		}
+	}
+	let Job { lines, answer, completion } = job.take().expect("an unsent job");
+	drop(answer);
+	drop(completion);
+	Err(lines)
+}
+
+/// No threads: the page packs in place.
+#[cfg(target_arch = "wasm32")]
+fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
+	Err(lines)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+	use std::time::Duration;
+
+	use super::*;
+
+	#[test]
+	fn workers_take_jobs_while_another_job_is_running() {
+		let (sender, receiver) = kanal::unbounded::<Receiver<()>>();
+		let queue = receiver;
+		let (started, running) = kanal::unbounded();
+		let workers: Vec<_> = (0..2)
+			.map(|_| {
+				let queue = queue.clone();
+				let started = started.clone();
+				thread::spawn(move || {
+					work(&queue, |release| {
+						started.send(()).expect("test waiting");
+						release.recv().expect("released");
+					});
+				})
+			})
+			.collect();
+		let (release_a, job_a) = kanal::unbounded();
+		let (release_b, job_b) = kanal::unbounded();
+		sender.send(job_a).expect("workers");
+		sender.send(job_b).expect("workers");
+		let first = running.recv_timeout(Duration::from_secs(5));
+		let second = running.recv_timeout(Duration::from_secs(5));
+		let _ = release_a.send(());
+		let _ = release_b.send(());
+		drop(sender);
+		for worker in workers {
+			worker.join().expect("worker");
+		}
+		assert!(first.is_ok() && second.is_ok(), "both jobs must start before release");
+	}
+
+	#[test]
+	fn live_results_distinguish_pending_cached_and_disconnected() {
+		let (answer, receiver) = kanal::bounded(1);
+		let mut packed = Packed { bytes: OnceCell::new(), pending: Some(receiver) };
+		assert!(packed.poll().is_none());
+		let lines = vec![Line::blank(2, Color::Indexed(4))];
+		let bytes = pack::pack_lines(&lines);
+		answer
+			.send((bytes.clone(), Vec::new()))
+			.expect("receiver alive");
+		drop(answer);
+		assert_eq!(packed.bytes(), &*bytes);
+		assert_eq!(packed.poll(), Some(Vec::new()));
+		assert_eq!(pack::unpack_lines(packed.bytes()).expect("valid"), lines);
+
+		for read_bytes in [true, false] {
+			let (answer, receiver) = kanal::bounded(1);
+			let mut packed = Packed { bytes: OnceCell::new(), pending: Some(receiver) };
+			drop(answer);
+			let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+				if read_bytes {
+					packed.bytes();
+				} else {
+					packed.poll();
+				}
+			}));
+			let error = failed.expect_err("a dead worker must not produce blank history");
+			let message = error
+				.downcast_ref::<String>()
+				.map(String::as_str)
+				.or_else(|| error.downcast_ref::<&str>().copied())
+				.expect("panic message");
+			assert!(message.contains("scrollback packer disconnected"), "{message}");
+		}
+	}
+
+	#[test]
+	fn completion_waits_for_discarded_results_and_failed_sends() {
+		let progress = Arc::new(Progress::default());
+		let (sender, queue) = kanal::bounded::<Job>(1);
+		let pool = Pool { sender, progress: Arc::clone(&progress) };
+		let (answer, result) = kanal::bounded(1);
+		drop(result);
+		pool
+			.sender
+			.send(Job { lines: Vec::new(), answer, completion: progress.begin() })
+			.unwrap_or_else(|_| panic!("queue open"));
+		let (started, running) = kanal::unbounded();
+		let (release, released) = kanal::unbounded();
+		let worker = thread::spawn(move || {
+			let Job { lines, answer, completion } = queue.recv().expect("queued");
+			started.send(()).expect("test waiting");
+			released.recv().expect("released");
+			let _ = answer.send((pack::pack_lines(&lines), Vec::new()));
+			drop(lines);
+			drop(answer);
+			drop(completion);
+		});
+		running.recv().expect("worker started");
+		let (settled, result) = kanal::unbounded();
+		let waiting = Arc::clone(&progress);
+		let waiter = thread::spawn(move || {
+			waiting.settle();
+			settled.send(()).expect("test waiting");
+		});
+		let early = result.recv_timeout(Duration::from_millis(50));
+		release.send(()).expect("worker waiting");
+		worker.join().expect("worker");
+		let finished = result.recv_timeout(Duration::from_secs(5));
+		waiter.join().expect("waiter");
+		assert!(early.is_err(), "settle returned with a job still running");
+		assert!(finished.is_ok(), "settle did not observe completion");
+
+		let (answer, _receiver) = kanal::bounded(1);
+		let failed =
+			pool
+				.sender
+				.send(Job { lines: Vec::new(), answer, completion: progress.begin() });
+		assert!(failed.is_err());
+		drop(failed);
+		progress.settle();
+		assert_eq!(*progress.outstanding.lock(), 0);
+		settle();
+	}
+}

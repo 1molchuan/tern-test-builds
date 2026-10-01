@@ -435,6 +435,20 @@ impl Line {
 		}
 	}
 
+	/// Makes the row a default-background [`Line::blank`] of the same width
+	/// in place, rewriting only the cells up to the last one that is not
+	/// blank already: a row scrolling off a screen with no scrollback.
+	pub(crate) fn reset(&mut self) {
+		let blank = Cell::blank(Color::Default);
+		let used = self
+			.cells
+			.iter()
+			.rposition(|cell| *cell != blank)
+			.map_or(0, |i| i + 1);
+		self.cells[..used].fill(blank);
+		*self = Self { cells: std::mem::take(&mut self.cells), ..Self::default() };
+	}
+
 	/// Pads or truncates to exactly `cols` cells, neither splitting a wide
 	/// character nor leaving a fragment of an OSC 66 block behind.
 	pub fn fit(&mut self, cols: usize) {

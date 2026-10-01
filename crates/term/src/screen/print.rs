@@ -28,8 +28,11 @@ impl Screen {
 		let mut i = 0;
 		while i < bytes.len() {
 			if is_printable_ascii(bytes[i]) && self.can_batch(&state) {
+				// No further than one row takes: `batch_ascii` stops at the
+				// row's end, so scanning the whole run each row is quadratic.
 				let run = bytes[i..]
 					.iter()
+					.take(self.cols + 1)
 					.take_while(|&&byte| is_printable_ascii(byte))
 					.count();
 				// The first character takes the scalar path: it may wrap, may
@@ -78,6 +81,7 @@ impl Screen {
 		let Some(command) = SizeCommand::parse(meta) else {
 			return;
 		};
+		self.blocks = true;
 		if payload.is_empty() {
 			return;
 		}
@@ -143,46 +147,37 @@ impl Screen {
 			&& self.cursor.col < self.cols
 	}
 
-	/// Writes a run of printable ASCII characters, stopping at the end of the
-	/// row and before a block that needs the scalar path. Returns how many
-	/// were written.
+	/// Writes one ASCII row span, leaving wide partners and blocks to the
+	/// scalar path. Cursor and grapheme bookkeeping advance once per span.
 	fn batch_ascii(&mut self, run: &[u8], state: &mut TextLoop) -> usize {
-		let mut written = 0;
-		let mut last = None;
-		while written < run.len() {
-			if self.cursor.wrap_pending || self.cursor.col >= self.cols {
-				break;
-			}
-			let (row, col) = (self.cursor.row, self.cursor.col);
-			if self.grid[row].cells[col].multicell.is_some() {
-				break;
-			}
-			let cell = self.text_cell(char::from(run[written]));
-			self.grid[row].cells[col] = cell;
-			self.last_char = Some(char::from(run[written]));
-			last = Some((row, col));
-			written += 1;
-			if col + 1 >= self.cols {
-				// The batch stops at the row's end, leaving the cursor one
-				// character wraps or overwrites the last column, depending on
-				// autowrap.
-				self.cursor.col = self.cols - 1;
-				self.cursor.wrap_pending = true;
-				break;
-			}
-			self.cursor.col = col + 1;
+		if run.is_empty() || self.cursor.wrap_pending || self.cursor.col >= self.cols {
+			return 0;
 		}
-		if let Some((row, col)) = last {
-			// Two printable ASCII characters are always separate cells, so the
-			// segmenter only needs to remember the last one.
-			let c = char::from(run[written - 1]);
-			state.seg.reset();
-			state.seg.step(c);
-			state.prev = Some((row, col));
-			state.anchor_ok = true;
-			state.ascii = true;
+		let (row, start) = (self.cursor.row, self.cursor.col);
+		let limit = run.len().min(self.cols - start);
+		let count = self.grid[row].cells[start..start + limit]
+			.iter()
+			.position(|cell| cell.multicell.is_some() || cell.width != Width::Narrow)
+			.unwrap_or(limit);
+		if count == 0 {
+			return 0;
 		}
-		written
+		let template = self.text_cell('\0');
+		for (cell, &byte) in self.grid[row].cells[start..start + count]
+			.iter_mut()
+			.zip(run)
+		{
+			*cell = Cell { ch: char::from(byte), ..template.clone() };
+		}
+		self.advance(count);
+		let last = char::from(run[count - 1]);
+		self.last_char = Some(last);
+		state.seg.reset();
+		state.seg.step(last);
+		state.prev = Some((row, start + count - 1));
+		state.anchor_ok = true;
+		state.ascii = true;
+		count
 	}
 
 	const fn text_cell(&self, c: char) -> Cell {
@@ -680,11 +675,19 @@ impl Screen {
 		cols: std::ops::Range<usize>,
 		spaces: bool,
 	) {
+		// Every scroll lands here; output that never sized text skips it.
+		if !self.blocks {
+			return;
+		}
+		let end = cols.end.min(self.cols);
 		for row in rows.start.min(self.rows)..rows.end.min(self.rows) {
-			for col in cols.start.min(self.cols)..cols.end.min(self.cols) {
-				if self.grid[row].cells[col].multicell.is_some() {
-					self.nuke_block(row, col, spaces);
-				}
+			let mut col = cols.start.min(end);
+			while let Some(at) = self.grid[row].cells[col..end]
+				.iter()
+				.position(|cell| cell.multicell.is_some())
+			{
+				self.nuke_block(row, col + at, spaces);
+				col += at + 1;
 			}
 		}
 	}
@@ -1091,6 +1094,7 @@ const DOS_HIGH: [char; 128] = [
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::CaptureFormat;
 
 	fn screen(cols: u16, rows: u16) -> Screen {
 		Screen::new(cols, rows)
@@ -1297,6 +1301,56 @@ mod tests {
 		goto(&mut s, 0, 1);
 		s.feed(b"a");
 		assert_eq!(line(&s, 0), " aチ");
+		// A wide leading half after the scalar-first character must still
+		// clear its spacer; copying exposes a leftover spacer as a lost blank.
+		let mut batched = screen(5, 1);
+		batched.feed("aニx\rab".as_bytes());
+		let mut scalar = screen(5, 1);
+		scalar.feed("aニx\r".as_bytes());
+		scalar.feed(b"a");
+		scalar.feed(b"b");
+		for s in [&mut batched, &mut scalar] {
+			s.select((0, 0), (0, 3));
+			assert_eq!(s.selection_text().as_deref(), Some("ab x"));
+			assert_eq!(s.grid[0].cells[2].width, Width::Narrow);
+			assert_eq!(s.grid[0].cells[2].ch, '\0');
+			assert_eq!(s.cursor(), Some((0, 2)));
+		}
+		assert_eq!(batched.runs(0), scalar.runs(0));
+	}
+
+	#[test]
+	fn ascii_spans_preserve_clusters_styles_links_and_blocks_across_chunks() {
+		for chunks in [vec!["ab\u{306}"], vec!["ab", "\u{306}"]] {
+			let mut s = screen(5, 2);
+			for chunk in chunks {
+				s.feed(chunk.as_bytes());
+			}
+			assert_eq!(line(&s, 0), "ab\u{306}");
+			assert_eq!(s.grid[0].cells[1].extra.as_deref(), Some("\u{306}"));
+			assert_eq!(s.cursor(), Some((0, 2)));
+		}
+
+		let input = "ab\u{306}\x1b[31m red\x1b[m\x1b]8;;https://stencil.so\x1b\\ link\x1b]8;;\x1b\\ \
+		             ニ\rxy\x1b[2;1H\x1b]66;s=2;Z\x1b\\\x1b[4;1Htail";
+		let mut batched = screen(20, 6);
+		batched.feed(input.as_bytes());
+		let mut scalar = screen(20, 6);
+		for byte in input.as_bytes() {
+			scalar.feed(std::slice::from_ref(byte));
+		}
+		assert_eq!(batched.cursor(), scalar.cursor());
+		assert_eq!(batched.cursor(), Some((3, 4)));
+		for row in 0..batched.rows() {
+			assert_eq!(batched.runs(row), scalar.runs(row), "row {row}");
+		}
+		assert_eq!(
+			batched.capture(CaptureFormat::Ansi, true),
+			scalar.capture(CaptureFormat::Ansi, true)
+		);
+		batched.select((0, 0), (3, 3));
+		scalar.select((0, 0), (3, 3));
+		assert_eq!(batched.selection_text(), scalar.selection_text());
 	}
 
 	#[test]

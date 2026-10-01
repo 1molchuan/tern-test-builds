@@ -6,7 +6,16 @@ edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
+[features]
+# `stencil_term::bench`: the hooks `examples/bench.rs` times.
+bench = []
+
+[[example]]
+name = "bench"
+required-features = ["bench"]
+
 [dependencies]
+kanal.workspace = true
 base64.workspace = true
 bytemuck.workspace = true
 miniz_oxide.workspace = true
@@ -15,7 +24,6 @@ regex.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 stencil-color.workspace = true
-kanal.workspace = true
 stencil-image.workspace = true
 # The user's home and cache directories.
 stencil-platform.workspace = true

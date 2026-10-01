@@ -22,6 +22,7 @@ mod marks;
 mod modes;
 mod osc;
 mod pack;
+mod packer;
 mod print;
 mod reports;
 mod scrollback;
@@ -511,6 +512,12 @@ pub struct Screen {
 	/// The command output being diverted into a lens block (see
 	/// `screen/lens.rs`).
 	lens:                Option<Box<lens::Capture>>,
+	/// Some line (grid, stash or scrollback) may hold an OSC 66 block. Set
+	/// by the text sizing protocol and by restoring a snapshot, the only
+	/// ways blocks arrive, and never cleared; while false, the edits that
+	/// clear blocks they cut (`clear_multicells_intersecting`, on every
+	/// scroll) skip looking for them.
+	blocks:              bool,
 }
 
 impl std::fmt::Debug for Screen {
@@ -605,6 +612,7 @@ impl Screen {
 			surface_acks: Vec::new(),
 			surfaces_restoring: false,
 			lens: None,
+			blocks: false,
 		}
 	}
 
@@ -1241,10 +1249,20 @@ impl Screen {
 		let add_to_history = add_to_history && top == 0 && !self.alt_screen();
 		self.grid[top..=bottom].rotate_left(n);
 		for row in bottom + 1 - n..=bottom {
-			let blank = self.default_line();
-			let old = std::mem::replace(&mut self.grid[row], blank);
 			if add_to_history {
+				// A row leaving for the scrollback gives its place to a
+				// blank one the packer returned (a fast path: rows come
+				// back already blank).
+				let cells = self
+					.history
+					.spare(self.cols)
+					.unwrap_or_else(|| vec![Cell::blank(Color::Default); self.cols]);
+				let old = std::mem::replace(&mut self.grid[row], Line { cells, ..Line::default() });
 				self.push_history(old);
+			} else {
+				let line = &mut self.grid[row];
+				line.reset();
+				line.cells.resize(self.cols, Cell::blank(Color::Default));
 			}
 		}
 	}

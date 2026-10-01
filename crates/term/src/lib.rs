@@ -13,6 +13,8 @@
 // nursery lint would rather see a bare `pub` there.
 #![allow(clippy::redundant_pub_crate, reason = "pub(crate) marks crate-internal API")]
 
+#[cfg(feature = "bench")]
+pub mod bench;
 mod cell;
 mod clipboard;
 mod colors;

@@ -145,6 +145,7 @@ impl Screen {
 			return Err(Corrupt);
 		}
 		let mut s = Self::with_config(c, rw, config);
+		s.blocks = true;
 		s.grid = read_lines(&mut r, rows, cols)?;
 		if r.bool()? {
 			s.main_stash = Some(read_lines(&mut r, rows, cols)?);
@@ -250,6 +251,7 @@ impl Screen {
 		if !r.done() {
 			return Err(Corrupt);
 		}
+		self.blocks = true;
 		// Restored surfaces awaiting their anchor may find it here; any
 		// other anchor names a surface this screen never had.
 		let awaiting = std::mem::take(&mut self.surfaces.awaiting);
@@ -297,8 +299,8 @@ impl Screen {
 			}
 		}
 		while self.history.len() > self.history_cap {
-			if let Some(evicted) = self.history.pop_front() {
-				self.surface_line_evicted(&evicted);
+			if let Some(key) = self.history.drop_front() {
+				self.surface_evicted(key);
 			}
 		}
 		self.bar_index_trim();
@@ -623,6 +625,19 @@ mod tests {
 		let mut copy = Screen::new(80, 24);
 		assert!(copy.restore_history(&bytes).is_err());
 		assert_eq!(copy.history_len(), 0);
+		copy.feed(b"existing\r\nstate");
+		let screen_before = copy.save();
+		let history_before = copy.save_history();
+		let mut history = s.save_history();
+		let truncated = &history[..history.len() - 1];
+		assert!(copy.restore_history(truncated).is_err());
+		assert_eq!(copy.save(), screen_before);
+		assert_eq!(copy.save_history(), history_before);
+		history.push(0);
+		assert!(copy.restore_history(&history).is_err());
+		assert_eq!(copy.save(), screen_before);
+		assert_eq!(copy.save_history(), history_before);
+		assert!(!copy.blocks, "invalid history must not change block handling");
 	}
 
 	#[test]

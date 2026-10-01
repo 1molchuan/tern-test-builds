@@ -232,6 +232,14 @@ tern-install:
 tern-shots *scenarios:
     cargo run -p stencil-tern --locked -- shot {{ scenarios }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("TERN_SHOT_OUT", "target/shots/tern")) }}
 
+# Benchmark Tern's VT core (stencil-term's `examples/bench.rs`) against Ghostty's `ghostty-bench` over
+# the same generated corpora: MB/s per corpus and Tern's ratio (tools/tern/vt-bench.ts; Ghostty
+# checkout in `GHOSTTY_SRC`, default /work/ghostty), e.g. `just tern-vt-bench --corpus ascii --save base`.
+[group('tern')]
+tern-vt-bench *args:
+    cargo build --release --locked -p stencil-term --features bench --example bench
+    bun tools/tern/vt-bench.ts {{ args }}
+
 # Re-vendor omp's built-in themes into crates/tern/themes/omp.json from the pi checkout
 # (`OMP_SRC`, default /work/pi).
 [group('tern')]

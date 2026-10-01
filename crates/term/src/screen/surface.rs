@@ -736,11 +736,8 @@ impl Screen {
 		}
 	}
 
-	/// The scrollback's oldest line was dropped.
-	pub(super) fn surface_line_evicted(&mut self, line: &Line) {
-		let Some(key) = line.surface else {
-			return;
-		};
+	/// The scrollback's oldest line, the anchor of `key`, was dropped.
+	pub(super) fn surface_evicted(&mut self, key: SurfaceId) {
 		if let Some(at) = self.surface_anchors.iter().position(|(_, k)| *k == key) {
 			self.surface_anchors.remove(at);
 		}

@@ -59,6 +59,12 @@ impl Screen {
 		self.history.len()
 	}
 
+	/// Waits on the shared packing pool, including evicted pages, in isolated benchmarks.
+	#[cfg(feature = "bench")]
+	pub(crate) fn settle_history(&self) {
+		super::packer::settle();
+	}
+
 	/// How many lines the viewport is scrolled back into history (0 = live).
 	#[must_use]
 	pub const fn display_offset(&self) -> usize {
@@ -146,7 +152,9 @@ impl Screen {
 	/// leave half a character) and keeping a scrolled-back viewport on the
 	/// same text. The line leaving the buffer goes to the pager history. A
 	/// surface anchor row is kept (with no cells); evicting one drops its
-	/// surface. A prompt bar goes with its row.
+	/// surface. A prompt bar goes with its row. The cells keep their buffer:
+	/// once packed, the packer hands it back as a blank row
+	/// (`screen/packer.rs`).
 	pub(super) fn push_history(&mut self, mut line: Line) {
 		let keep = line
 			.cells
@@ -154,7 +162,6 @@ impl Screen {
 			.rposition(|c| !c.is_default_blank() || c.width == Width::Spacer)
 			.map_or(0, |i| i + 1);
 		line.cells.truncate(keep);
-		line.cells.shrink_to_fit();
 		let anchor = line.surface;
 		self.bar_line_pushed(self.pushed, &line);
 		self.history.push_back(line);
@@ -166,10 +173,17 @@ impl Screen {
 				.push_back((self.pushed.wrapping_sub(1), key));
 		}
 		if self.history.len() > self.history_cap {
-			let evicted = self.history.pop_front();
-			if let Some(evicted) = &evicted {
-				self.pager_push(evicted);
-				self.surface_line_evicted(evicted);
+			// Only the pager history needs the evicted line itself.
+			let anchor = if self.config.scrollback_pager_history_size == 0 {
+				self.history.drop_front()
+			} else {
+				self.history.pop_front().and_then(|evicted| {
+					self.pager_push(&evicted);
+					evicted.surface
+				})
+			};
+			if let Some(key) = anchor {
+				self.surface_evicted(key);
 			}
 			self.bar_index_trim();
 		}
