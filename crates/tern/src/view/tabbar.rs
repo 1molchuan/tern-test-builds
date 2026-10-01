@@ -236,8 +236,8 @@ pub const fn tabs_host(app: &Tern) -> NodeId {
 	app.tabbar.tabs
 }
 
-/// Tab `index`'s shortcut (the keymap's: `⌃⇧1` … `⌃⇧0`, `Ctrl+Shift+1` on
-/// PCs; none past ten).
+/// Tab `index`'s shortcut (the keymap's: `⌘1` … `⌘9`, `Ctrl+Shift+1` …
+/// `Ctrl+Shift+0` on PCs; none past that).
 pub fn hint(index: usize) -> String {
 	keymap::shown_label(&keymap::Action::Tab(index))
 }

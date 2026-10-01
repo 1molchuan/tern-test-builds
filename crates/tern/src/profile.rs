@@ -7,7 +7,6 @@
 //! | `window-padding-x/y = 10` | [`GRID`] padding |
 //! | `adjust-cell-height = 0` | [`GRID`] line height (SF Mono's own ≈ 1.2) |
 //! | `bold-color = bright` | [`GRID`] `bold_is_bright` |
-//! | `macos-option-as-alt = left` | [`GRID`] `option_as_alt` (the right Option key types the layout's characters) |
 //! | `command = /bin/zsh` | [`shell`]: the user's own login shell (zsh for the owner), run as a login shell on macOS |
 //! | `scrollback-limit = 500000000` | [`SCROLLBACK_LINES`] |
 //! | `cursor-style = block`, `cursor-style-blink = true` | the grid's default cursor |
@@ -16,13 +15,17 @@
 //! | `background`, `foreground`, `cursor-color`, `cursor-text`, `palette = 0…15` | the omp theme's ([`crate::themes`]) |
 //! | `window-inherit-working-directory = true` | new tabs and splits start in the focused pane's directory |
 //! | `quit-after-last-window-closed = false`, `confirm-close-surface = false` | closing the last tab leaves the empty state; no close confirmations |
-//! | `keybind = …` | `view::keys` |
+//!
+//! Keys are not baked in: the defaults follow each platform (`view::keymap`).
+//! `macos-option-as-alt` is [`crate::settings::Settings::option_as_alt`],
+//! `keybind`s are `keybinds`, and Linux-style `ctrl+shift` keys over a
+//! Ctrl/⌘ swap (Karabiner) are [`crate::settings::Settings::swap_ctrl_cmd`].
 
 use std::{path::PathBuf, sync::LazyLock};
 
 use stencil_platform::user::Env;
 use stencil_term::{Config, TermProgram, Theme};
-use stencil_termview::{OptionAsAlt, Options};
+use stencil_termview::{Keyboard, Options};
 use stencil_ui::text::{Family, FontSystem, TextStyle};
 
 use crate::themes::Variant;
@@ -200,7 +203,8 @@ pub const GRID: Options = Options {
 	padding:        (10.0, 10.0),
 	line_height:    1.2,
 	bold_is_bright: true,
-	option_as_alt:  Some(OptionAsAlt::Left),
+	option_as_alt:  None,
+	keyboard:       Keyboard::HOST,
 	smooth_scroll:  false,
 };
 

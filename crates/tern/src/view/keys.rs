@@ -1,6 +1,7 @@
 //! Global shortcuts and outside-press dismissal.
 //!
-//! Keys resolve through the keymap (`keymap`): the baked profile's
+//! Keys resolve through the keymap (`keymap`): Tern's chords (macOS ⌘ ones
+//! on Apple keyboards, kitty's Ctrl+Shift ones on PCs) and the editor's
 //! chords, all at once, under the preset of `settings.json`'s `keymap` and
 //! its `keybinds`. [`resolve`] picks the first of a key's actions that
 //! applies where focus is. A key that starts a sequence (tmux's prefix)
@@ -10,15 +11,16 @@
 //! `TermHost::grid_keeps`); everything else goes to the program. A file
 //! view does the same ([`kept_in_file`], through `EditorHost::keeps`) and
 //! runs the editor chords the key resolves to ([`code_chord`],
-//! [`markdown_chord`]). What programs read (⇧↵, ⌃←/→,
-//! Home/End) applies only while a grid has focus, Home/End only outside
-//! full-screen programs so editors keep them. Text fields keep every key
+//! [`markdown_chord`]). What programs read (`text:` bindings,
+//! `scroll_top_at_shell`) applies only while a grid has focus, the latter
+//! only outside full-screen programs so editors keep their keys. Text fields keep every key
 //! without ⌘ or ⌃, so ⌥ chords (⌥1…9) type what Option makes there.
 //!
 //! The tables below are the defaults, as Apple keyboards press them. On
-//! Windows and Linux (`keymap`) a ⌘ chord is Ctrl+Shift and a ⌃ chord
-//! Ctrl (⌘D is Ctrl+Shift+D, ⌃⇧T Ctrl+Shift+T, ⌃← Ctrl+←), so plain Ctrl
-//! chords reach the program; the Windows/Super key has no defaults.
+//! Windows and Linux, and on a Mac with `swap_ctrl_cmd` (`keymap`), a ⌘
+//! chord is Ctrl+Shift and a ⌃ chord Ctrl (⌘D is Ctrl+Shift+D), beside
+//! kitty's Ctrl+Shift chords (Ctrl+Shift+T, Ctrl+Shift+Enter, …), so plain
+//! Ctrl chords reach the program; the Windows/Super key has no defaults.
 //!
 //! While ⌥ alone is held, the tab lists show each of the current session's
 //! first nine tabs' numbers, the digits ⌥1…9 pick them with
@@ -27,35 +29,30 @@
 //!
 //! | keys | action |
 //! |---|---|
-//! | ⌃⇧P, ⌘K, ⇧⌘P | palette |
-//! | ⌃⇧T, ⌘T | new tab (in the focused pane's directory; a shell or an agent, per Preferences › General) |
+//! | ⌘K, ⇧⌘P | palette |
+//! | ⌘T | new tab (in the focused pane's directory; a shell or an agent, per Preferences › General) |
 //! | ⇧⌘T / ⇧⌘A | new shell block / agent block (a split of the focused pane) |
 //! | ⇧⌘B | new browser block (a split of the focused pane, its address field focused); ⌥⌘-click on a link opens it in one |
 //! | ⌘L | a browser block's address field (↵ loads an address or searches, Esc restores) |
 //! | With a process block focused: ↑↓ ⇧↑↓ ←→, letters / ⌘F, ⌫ / ⌘⌫, ⌘C | move, extend, fold; filter; quit / force quit (asks first); copy rows (`view::procs`) |
 //! | ⌃⌘K | switch session (the palette's Sessions scope) |
 //! | ⌃⌘H / ⌃⌘N | switch host (the palette's Hosts scope) / add a remote host |
-//! | ⌃⇧N, ⌃↵ | new window |
-//! | ⌃⇧↵, ⌘D / ⌃⇧O, ⇧⌘D | split right / split down |
-//! | ⌃⇧W, ⌘W / ⌃⇧Q, ⌥⌘W | close pane / close tab |
-//! | ⌃⇧R, ⇧⌘↵ | zoom the focused pane, or restore it |
-//! | ⌃⇧] ⌃⇧[, ⌘] ⌘[ | next / previous pane |
-//! | ⌃⌥⇧←↑→↓, ⌥⌘←↑→↓ | focus the pane in that direction |
+//! | ⌘D / ⇧⌘D | split right / split down |
+//! | ⌘W / ⌥⌘W | close pane / close tab |
+//! | ⇧⌘↵ | zoom the focused pane, or restore it |
+//! | ⌘] ⌘[ | next / previous pane |
+//! | ⌥⌘←↑→↓ | focus the pane in that direction |
 //! | ⌃⌘←↑→↓ / ⌃⌘= | move the nearest divider / even out splits |
-//! | ⌃⇧→ ⌃⇧←, ⇧⌘] ⇧⌘[ | next / previous tab |
-//! | ⌃⇧1…9, ⌘1…9, ⌥1…9 / ⌃⇧0 | the current session's tab by number / tab 10 |
-//! | ⌃⇧. / ⌃⇧, | move the tab right / left |
-//! | ⌃⌥⇧T, ⇧⌘R | rename tab |
-//! | ⌃⇧C, ⌘C / ⌃⇧V, ⌘V / ⌃⇧S | copy / paste / paste the selection |
-//! | ⌃⇧↑ ⌃⇧↓ | scroll a line |
-//! | ⌃⇧⇞ ⌃⇧⇟, ⇧⇞ ⇧⇟ | scroll a page |
-//! | ⌃⇧↖ ⌃⇧↘, ↖ ↘ | scroll to the top / bottom |
-//! | ⌃⇧Z ⌃⇧X, ⌘↑ ⌘↓ | previous / next prompt |
-//! | ⌃⇧H | open the scrollback in an editor |
+//! | ⇧⌘] ⇧⌘[ | next / previous tab |
+//! | ⌘1…9, ⌥1…9 | the current session's tab by number |
+//! | ⇧⌘R | rename tab |
+//! | ⌘C / ⌘V | copy / paste (the grid's and text fields' own keys) |
+//! | ⌘⇞ ⌘⇟, ⇧⇞ ⇧⇟ | scroll a page |
+//! | ⌘↖ ⌘↘ | scroll to the top / bottom |
+//! | ⌘↑ ⌘↓ | previous / next prompt |
 //! | ⌘F, ⌘G / ⇧⌘G | find in scrollback, older / newer match |
 //! | ⇧⌘K | clear screen and scrollback |
-//! | ⌃⇧= ⌃⇧− ⌃⇧⌫, ⌘+ ⌘− ⌘0 | font size up / down / reset |
-//! | ⌃⇧F2 / ⌃⇧F5 | open / reload `settings.json` |
+//! | ⌘+ ⌘− ⌘0 | font size up / down / reset |
 //! | ⌃⌘E / ⇧⌘E | show/hide Files, focus unchanged / toggle Files with focus (hidden: show and focus; shown: focus; focused: hide, focus back to the focused block) |
 //! | With focus in Files: ↑↓ ⇧↑↓ ⌥↑↓ ⌘↑ ←→ ⌥←→ ⌘←→ Home End ⇞⇟ | move, extend, siblings, parent, fold, fold deep, collapse/expand all, first/last, page |
 //! | … ⏎ ⌘↓ / ⌘⏎ / ⌥⌘⏎ / Space | open / open beside / open in a new tab / preview (focus stays) |
@@ -65,8 +62,6 @@
 //! | … ⌘A / ⌘F or / / ⇧⌘. / ⌘W / Esc / letters | select all / filter / hidden files / hide Files / one layer back / type-ahead |
 //! | ⌃⌘L | next layout (rail, float, tiles, studio) |
 //! | ⌃⌘T | change theme (the picker previews live; ↵ keeps, Esc restores) |
-//! | ⇧↵ | sends `ESC CR` |
-//! | ⌃← / ⌃→ | word left / right (`ESC b` / `ESC f`) |
 //! | ↵ | restart an exited pane's shell |
 //! | ⇧⌘I | needs-attention inbox (↑↓ select, ↵ go to the pane, ⌫ dismiss, ⌘⌫ clear all, Esc close) |
 //! | ⌃⌥↓ / ⌃⌥↑ | tab peek / Mission Control, or back (open: ←→↑↓ select, ↵ open, Esc close) |
@@ -75,7 +70,7 @@
 //! | ⇧⌘G | go to directory (a new tab there; ⌘↵ a split), or the newer find match while the find bar is open (in a code or hex view, its previous match) |
 //! | ⌘P | insert a path at the cursor |
 //! | ↑↓ ⌃P ⌃N ⇥ ⇧⇥ / ↵ → / Esc ⌃G / ⌃W | with the shell's Tab completions open (`complete`): move / accept / dismiss / clear the filter; ⌫ on an empty filter dismisses and erases on the line |
-//! | ⌃⌘P, ⌃⌥⇧P | picture in picture: pop the focused split pane out over the block taking its place; on a focused picture in picture, return it to its split |
+//! | ⌃⌘P | picture in picture: pop the focused split pane out over the block taking its place; on a focused picture in picture, return it to its split |
 //! | ⌃⌥⌘P | hide every picture in picture of the tab against its edge, or show them |
 //! | ⌥⇧⌘B | new browser picture in picture over the focused block |
 //! | ⇧⌥⌘←↑→↓ / ⌃⌘←↑→↓ / ⇧⌘↵ on a focused picture in picture | move it to the next corner (at the side: stash it) / grow or shrink it 32px / expand it to its frame, or back |
@@ -88,9 +83,9 @@
 //!
 //! **File blocks.** While a file block has focus, its view owns the editing
 //! keys (the table in `stencil_editor::keys`): copy/paste/cut, find and its
-//! steps, ⌃⇧↑↓ (add a caret above/below in text; scroll a row in images and
-//! hex), page and document scrolling, ⌘↑↓ (document start/end), ⌘D (add the
-//! next occurrence in text; split right stays on ⌃⇧↵ and the header),
+//! steps, ⌃⇧↑↓ (add a caret above/below in text), page and document
+//! scrolling, ⌘↑↓ (document start/end), ⌘D (add the next occurrence in
+//! text; split right stays on the header and the palette),
 //! ⌘+/−/0 in images (zoom; in text the shared font size, as in terminals).
 //! Tern's chords that apply there:
 //!

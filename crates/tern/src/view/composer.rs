@@ -149,7 +149,8 @@ fn focused_grid(app: &Tern) -> Option<u64> {
 
 /// Whether the focused composer takes `key` from the program now.
 pub fn takes(app: &Tern, key: &Key, mods: Modifiers) -> bool {
-	command(Keyboard::HOST, key, mods).is_some_and(|c| accepts(app, EditOp::Command(c)))
+	command(app.session.settings.keyboard(), key, mods)
+		.is_some_and(|c| accepts(app, EditOp::Command(c)))
 }
 
 /// Whether native editing applies `op` to the focused pane's composer.
@@ -169,7 +170,7 @@ pub fn accepts(app: &Tern, op: EditOp<'_>) -> bool {
 /// Runs `key` in the focused composer; false when it is not the
 /// composer's.
 pub fn key(app: &mut Tern, key: &Key, mods: Modifiers) -> bool {
-	command(Keyboard::HOST, key, mods).is_some_and(|c| run(app, c))
+	command(app.session.settings.keyboard(), key, mods).is_some_and(|c| run(app, c))
 }
 
 /// Runs text-editing command `command` in the focused composer (a key or
@@ -228,7 +229,7 @@ mod tests {
 		let ctrl_shift = Modifiers { shift: true, ..ctrl };
 		assert_eq!(apple(Key::Up, ctrl_shift), None);
 		assert_eq!(apple(Key::Char('a'), ctrl), None);
-		assert_eq!(apple(Key::Char('X'), ctrl_shift), None, "⌃⇧X steps to the next prompt");
+		assert_eq!(apple(Key::Char('X'), ctrl_shift), None, "⌃⇧X is the program's");
 		// ⇧⌘A opens an agent block.
 		assert_eq!(apple(Key::Char('A'), mods(true, false, true)), None);
 	}

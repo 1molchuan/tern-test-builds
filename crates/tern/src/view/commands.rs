@@ -5,12 +5,13 @@
 //! through [`Command::run`].
 //!
 //! The shortcut shown is the command's first chord in the keymap
-//! (`keymap`): the user's where `settings.json` binds one, else the baked
-//! profile's binding (`⌃⇧…`) where it has one, else Tern's macOS
-//! chord.
+//! (`keymap`): the user's where `settings.json` binds one, else the
+//! preset's, else Tern's default (a ⌘ chord on Apple keyboards, kitty's
+//! Ctrl+Shift one on PCs).
 
 use stencil_icons::Icon;
 use stencil_surface::Chat;
+use stencil_ui::Shortcut;
 
 use super::{
 	Tern, find, fps, hosts, keymap, menus, palette, picker, prefs, stage, theme_picker, vtabs,
@@ -732,13 +733,28 @@ impl Command {
 		Self::ALL.into_iter().find(|c| c.id() == id)
 	}
 
-	/// The keycaps of the chord shown for it (the keymap's first), empty
-	/// when no key runs it.
+	/// The keycaps of the chord shown for it (the keymap's first, else
+	/// [`Command::native`]), empty when no key runs it.
 	pub fn keys(self) -> Vec<&'static str> {
-		keymap::shown_caps(&keymap::Action::Run(self))
+		let caps = keymap::shown_caps(&keymap::Action::Run(self));
+		match self.native() {
+			Some(chord) if caps.is_empty() => keymap::caps(&[chord]),
+			_ => caps,
+		}
 	}
 
-	/// Tooltip: the label and its shortcut (`Split right  ⌃⇧↵`).
+	/// The chord the grid and text fields take for it themselves on Apple
+	/// keyboards, outside the keymap: ⌘C copies, ⌘V pastes.
+	fn native(self) -> Option<Shortcut> {
+		let spelled = match self {
+			Self::Copy => "cmd+c",
+			Self::Paste => "cmd+v",
+			_ => return None,
+		};
+		(!keymap::keyboard().is_pc()).then(|| spelled.parse().expect("native chords parse"))
+	}
+
+	/// Tooltip: the label and its shortcut (`Split right  ⌘D`).
 	pub fn title(self) -> String {
 		let keys = self.shortcut();
 		if keys.is_empty() {
@@ -748,10 +764,10 @@ impl Command {
 		}
 	}
 
-	/// Menu sub-label: the shortcut as one label (`⌃⇧↵`, `Ctrl+Shift+Enter`
+	/// Menu sub-label: the shortcut as one label (`⌘D`, `Ctrl+Shift+Enter`
 	/// on PCs).
 	pub fn shortcut(self) -> String {
-		keymap::shown_label(&keymap::Action::Run(self))
+		keymap::label(&self.keys())
 	}
 
 	/// Palette icon.

@@ -762,8 +762,13 @@ pub fn sync(app: &mut Tern) {
 		.map(|m| m.held.clone())
 		.unwrap_or_default();
 	let font = app.session.settings.font_size;
-	let grid_options =
-		Options { smooth_scroll: app.session.settings.smooth_scroll, ..profile::GRID };
+	let settings = &app.session.settings;
+	let grid_options = Options {
+		smooth_scroll: settings.smooth_scroll,
+		option_as_alt: settings.option_as_alt.alt(),
+		keyboard: settings.keyboard(),
+		..profile::GRID
+	};
 	let studio = app.session.settings.layout == crate::settings::Layout::Studio;
 	// Whether a tree pane wears its header (Preferences › Panes); a file
 	// block's header is its toolbar, worn in any case.

@@ -1,5 +1,6 @@
-//! Keyboard: the preset the defaults come from (another terminal's keys
-//! over Tern's, and tmux's prefix), then every command and its shortcuts,
+//! Keyboard: on macOS the Option and Ctrl/⌘ keys, then the preset the
+//! defaults come from (another terminal's keys over Tern's, and tmux's
+//! prefix), then every command and its shortcuts,
 //! read off the keymap (`keymap::current`), by topic. Each row names the
 //! action, when it applies and the name `settings.json`'s `keybinds` binds
 //! it by, and shows its keys, the ones menus and tooltips show first; the
@@ -16,7 +17,7 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use stencil_kit::{
 	ToastLevel,
-	prefs::{self as kit, KeyEdit, actions, keys, section, segmented},
+	prefs::{self as kit, KeyEdit, actions, keys, section, segmented, switch},
 	toast_action,
 };
 use stencil_ui::{Key, KeyPress, Modifiers, Shortcut, ui};
@@ -24,7 +25,7 @@ use stencil_ui::{Key, KeyPress, Modifiers, Shortcut, ui};
 use super::Tern;
 use crate::{
 	layout::Dir,
-	settings::{Binding, DEFAULT_PREFIX, KeymapPreset, Settings},
+	settings::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, Settings},
 	view::{
 		commands::Command,
 		keymap::{self, Action, Keymap},
@@ -78,6 +79,9 @@ struct Row {
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
+	if cfg!(target_os = "macos") {
+		modifiers(app);
+	}
 	let sec = section(app, "Preset");
 	let presets: Vec<(KeymapPreset, &str)> =
 		KeymapPreset::ALL.iter().map(|&p| (p, p.label())).collect();
@@ -144,6 +148,33 @@ pub fn build(app: &mut Tern) {
 			keys(app, sec, &row.label, &row.hint, &chords, edit);
 		}
 	}
+}
+
+/// Modifiers (macOS): which Option keys are Alt, and Ctrl and ⌘ swapped
+/// back for a keyboard the system swaps them on.
+fn modifiers(app: &mut Tern) {
+	let sec = section(app, "Modifiers");
+	let options: Vec<(OptionKey, &str)> = OptionKey::ALL.iter().map(|&o| (o, o.label())).collect();
+	segmented(
+		app,
+		sec,
+		"Option as Alt",
+		"Which Option keys send Alt to programs; the others type the layout's characters. Auto: \
+		 both on U.S. layouts, neither on others. · option_as_alt",
+		&options,
+		|s| s.option_as_alt,
+		|s, v| s.option_as_alt = v,
+	);
+	switch(
+		app,
+		sec,
+		"Ctrl and ⌘ swapped",
+		"For a PC keyboard whose Ctrl and ⌘ Karabiner or Modifier Keys swap: Tern swaps them back \
+		 and reads keys as on Linux. Ctrl+C interrupts, Ctrl+Shift+C and Ctrl+Shift+V copy and \
+		 paste, and kitty's Ctrl+Shift shortcuts apply. · swap_ctrl_cmd",
+		|s| s.swap_ctrl_cmd,
+		|s, v| s.swap_ctrl_cmd = v,
+	);
 }
 
 /// A chord the recorder has so far, as keycaps (`⌃B`).
@@ -596,15 +627,15 @@ mod tests {
 			.iter()
 			.filter(|r| r.label.starts_with("Show tab"))
 			.collect();
-		assert_eq!(numbered.len(), 1, "one row for ⌥1…9, ⌘1…9 and ⌃⇧1…0");
+		assert_eq!(numbered.len(), 1, "one row for ⌘1…9 and ⌥1…9");
 		let caps: Vec<_> = numbered[0].chords.iter().map(|c| c.caps.clone()).collect();
-		assert_eq!(caps, [vec!["⌃", "⇧", "1–9"], vec!["⌘", "1–9"], vec!["⌥", "1–9"]]);
-		assert_eq!(numbered[0].chords[1].binds.len(), 18, "⌘ by character and by position");
+		assert_eq!(caps, [vec!["⌘", "1–9"], vec!["⌥", "1–9"]]);
+		assert_eq!(numbered[0].chords[0].binds.len(), 18, "⌘ by character and by position");
 		let tab = rows
 			.iter()
 			.find(|r| r.label == "New tab")
 			.expect("new tab row");
-		assert_eq!(tab.chords[0].caps, ["⌃", "⇧", "T"], "the chord menus show comes first");
+		assert_eq!(tab.chords[0].caps, ["⌘", "T"], "the chord menus show comes first");
 		// Unbound commands get a row to record a shortcut on.
 		assert!(
 			rows

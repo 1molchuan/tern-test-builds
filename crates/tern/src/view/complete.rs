@@ -429,7 +429,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let empty = app.ui.input_value(app.complete.input).is_empty();
-	let Some(act) = act(key, stencil_termview::Keyboard::HOST.physical(ev.mods), empty) else {
+	let mods = app.session.settings.keyboard().physical(ev.mods);
+	let Some(act) = act(key, mods, empty) else {
 		return;
 	};
 	ev.prevent();

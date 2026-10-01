@@ -231,8 +231,8 @@ impl PrefsApp for Tern {
 			.seen
 			.as_ref()
 			.is_some_and(|seen| delay(seen) != delay(&self.session.settings));
-		// A new preset or prefix changes every Keyboard row.
-		let keymap = |s: &Settings| (s.keymap, s.keymap_prefix.clone());
+		// A new preset, prefix or modifier swap changes every Keyboard row.
+		let keymap = |s: &Settings| (s.keymap, s.keymap_prefix.clone(), s.swap_ctrl_cmd);
 		let keys = self
 			.prefs
 			.seen

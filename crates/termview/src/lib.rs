@@ -297,6 +297,9 @@ pub struct Options {
 	/// by the keyboard layout at each Option press
 	/// ([`OptionAsAlt::for_layout`]).
 	pub option_as_alt:  Option<OptionAsAlt>,
+	/// Whose conventions key and pointer modifiers follow: this host's, or
+	/// [`Keyboard::Swapped`] on a Mac whose Ctrl and ⌘ the system swaps.
+	pub keyboard:       Keyboard,
 	/// Scrolls by pixels and eases discrete wheel steps, unless motion is
 	/// reduced. Precise trackpad and touch input follows the pointer.
 	pub smooth_scroll:  bool,
@@ -309,6 +312,7 @@ impl Default for Options {
 			line_height:    1.42,
 			bold_is_bright: false,
 			option_as_alt:  None,
+			keyboard:       Keyboard::HOST,
 			smooth_scroll:  false,
 		}
 	}
@@ -2210,7 +2214,7 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			OptionAsAlt::Off
 		}
 	});
-	let press = press(&key, ev.mods, composing, option);
+	let press = press(grid.options.keyboard, &key, ev.mods, composing, option);
 	let typed = !matches!(press, Press::Copy);
 	match press {
 		Press::App => return,
@@ -2477,7 +2481,7 @@ fn grid_press<A: 'static>(
 		let event = MouseEvent {
 			action: MouseAction::Press,
 			button: Some(button),
-			mods:   term_mods(ev.mods),
+			mods:   term_mods(grid.options.keyboard, ev.mods),
 			col:    at.1,
 			row:    at.0,
 			x:      px.0,
@@ -2619,7 +2623,7 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	let _ = term.mouse(&MouseEvent {
 		action: MouseAction::Motion,
 		button: grid.held,
-		mods:   term_mods(ev.mods),
+		mods:   term_mods(grid.options.keyboard, ev.mods),
 		col:    at.1,
 		row:    at.0,
 		x:      px.0,
@@ -2677,7 +2681,7 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 				let _ = term.mouse(&MouseEvent {
 					action,
 					button: Some(MouseButton::Left),
-					mods: term_mods(ev.mods),
+					mods: term_mods(grid.options.keyboard, ev.mods),
 					col: at.1,
 					row: at.0,
 					x: px.0,
@@ -2699,7 +2703,7 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 			let _ = term.mouse(&MouseEvent {
 				action: MouseAction::Release,
 				button: Some(button),
-				mods:   term_mods(ev.mods),
+				mods:   term_mods(grid.options.keyboard, ev.mods),
 				col:    at.1,
 				row:    at.0,
 				x:      px.0,
@@ -2872,7 +2876,7 @@ fn scroll_by<A: TermHost>(
 				let _ = term.mouse(&MouseEvent {
 					action: MouseAction::Press,
 					button: Some(button),
-					mods:   term_mods(ev.mods),
+					mods:   term_mods(grid.options.keyboard, ev.mods),
 					col:    at.1,
 					row:    at.0,
 					x:      px.0,

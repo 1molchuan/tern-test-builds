@@ -2,7 +2,6 @@
 
 use stencil_icons::Icon;
 use stencil_kit::prefs::{Steps, actions, row, section, segmented, stack, stepper, switch, text};
-use stencil_termview::OptionAsAlt;
 use stencil_ui::{Modifiers, NodeId, ui};
 
 use super::Tern;
@@ -337,7 +336,6 @@ pub fn terminal(app: &mut Tern) {
 		("Fonts after yours", faces),
 		("Line height", format!("{} × the font size", profile::GRID.line_height)),
 		("Padding", format!("{x} × {y} px")),
-		("Option key", String::from(option_key(profile::GRID.option_as_alt))),
 		(
 			"Bold text",
 			String::from(if profile::GRID.bold_is_bright {
@@ -436,17 +434,6 @@ fn security(app: &mut Tern) {
 		|s| s.paste.quote_urls_at_prompt,
 		|s, v| s.paste.quote_urls_at_prompt = v,
 	);
-}
-
-/// The Built in fact for an Option key choice.
-const fn option_key(option: Option<OptionAsAlt>) -> &'static str {
-	match option {
-		None => "Alt on U.S. layouts, else composes",
-		Some(OptionAsAlt::Off) => "Composes characters",
-		Some(OptionAsAlt::Both) => "Alt (either key)",
-		Some(OptionAsAlt::Left) => "Left is Alt, right composes",
-		Some(OptionAsAlt::Right) => "Right is Alt, left composes",
-	}
 }
 
 /// `n` with thin thousands separators (`200 000`).

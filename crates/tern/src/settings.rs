@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use stencil_platform::user::Env;
 use stencil_surface::Chat;
 use stencil_term::{ClipboardPolicy, PromptStyle};
-use stencil_termview::FONT_RANGE;
+use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt};
 use stencil_window::RenderOptions;
 
 /// The settings file name inside [`config_dir`].
@@ -482,6 +482,53 @@ impl<'de> Deserialize<'de> for KeymapPreset {
 	}
 }
 
+/// Which Option keys send Alt (Meta) to programs on macOS
+/// ([`Settings::option_as_alt`]); the others type the layout's
+/// characters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OptionKey {
+	/// By keyboard layout: both on the U.S. layouts,
+	/// neither on others ([`OptionAsAlt::for_layout`]).
+	#[default]
+	Auto,
+	/// Neither.
+	Off,
+	/// Both.
+	Both,
+	/// The left one.
+	Left,
+	/// The right one.
+	Right,
+}
+
+impl OptionKey {
+	/// Every choice, in the order the Keyboard page lists them.
+	pub const ALL: [Self; 5] = [Self::Auto, Self::Off, Self::Both, Self::Left, Self::Right];
+
+	/// Its name on the Keyboard page.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Auto => "Auto",
+			Self::Off => "Off",
+			Self::Both => "Both",
+			Self::Left => "Left",
+			Self::Right => "Right",
+		}
+	}
+
+	/// The grid's choice (`None`: by layout at each press).
+	pub const fn alt(self) -> Option<OptionAsAlt> {
+		match self {
+			Self::Auto => None,
+			Self::Off => Some(OptionAsAlt::Off),
+			Self::Both => Some(OptionAsAlt::Both),
+			Self::Left => Some(OptionAsAlt::Left),
+			Self::Right => Some(OptionAsAlt::Right),
+		}
+	}
+}
+
 /// tmux's default prefix key, [`Settings::keymap_prefix`]'s default.
 pub const DEFAULT_PREFIX: &str = "ctrl+b";
 
@@ -781,7 +828,7 @@ pub struct Settings {
 	pub prompt_style:         PromptStyle,
 	/// Where new tabs start.
 	pub new_tabs:             TabDir,
-	/// What new tabs and splits run (⌘T, ⌘D, ⌃⇧T, ⌃⇧O…): a shell or the
+	/// What new tabs and splits run (⌘T, ⌘D, ⇧⌘D…): a shell or the
 	/// agent command.
 	pub new_blocks:           BlockKind,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
@@ -823,6 +870,13 @@ pub struct Settings {
 	/// The key [`KeymapPreset::Tmux`]'s bindings follow, spelled like a
 	/// `keybinds` key (`ctrl+a`), as tmux's `prefix` option.
 	pub keymap_prefix:        String,
+	/// macOS: Ctrl and ⌘ are swapped system-wide (Karabiner, Modifier
+	/// Keys), so Tern reads them back as on PCs ([`Keyboard::Swapped`]):
+	/// Ctrl chords reach programs, Ctrl+Shift chords are Tern's and
+	/// `keybinds` name the physical keys. Off by default.
+	pub swap_ctrl_cmd:        bool,
+	/// Which Option keys send Alt on macOS.
+	pub option_as_alt:        OptionKey,
 }
 
 /// What a [`Settings::keybinds`] entry binds its keys to.
@@ -1003,11 +1057,19 @@ impl Default for Settings {
 			keybinds:             BTreeMap::new(),
 			keymap:               KeymapPreset::default(),
 			keymap_prefix:        String::from(DEFAULT_PREFIX),
+			swap_ctrl_cmd:        false,
+			option_as_alt:        OptionKey::default(),
 		}
 	}
 }
 
 impl Settings {
+	/// Whose conventions keys are read by: this host's, or
+	/// [`Keyboard::Swapped`] with [`Settings::swap_ctrl_cmd`] on macOS.
+	pub const fn keyboard(&self) -> Keyboard {
+		Keyboard::HOST.swapped(self.swap_ctrl_cmd)
+	}
+
 	/// The heading style in effect: the user's pick, else the chat style's.
 	pub fn headings(&self) -> Headings {
 		self

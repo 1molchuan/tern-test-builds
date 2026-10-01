@@ -7,7 +7,8 @@ use stencil_ui::ui;
 use super::{Regions, Tern};
 use crate::settings::{Layout, PaneHeaders};
 
-/// Mounts the skeleton into `<body>` in page order, then every view.
+/// Mounts the skeleton into `<body>` in page order, then every view, after
+/// the keymap, whose keys they show.
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
@@ -15,12 +16,12 @@ pub fn mount(app: &mut Tern) {
 	let sidebar = ui!(ui, body => <aside id="sidebar" aria-label="Tabs"/>).root;
 	let panel = ui!(ui, body => <main id="panel"/>).root;
 	app.regions = Regions { sidebar, panel };
+	super::keys::install(app);
 	super::sidebar::mount(app);
 	super::stage::mount(app);
 	super::tabbar::mount(app);
 	super::find::mount(app);
 	super::palette::mount(app);
-	super::keys::install(app);
 }
 
 /// Sets the layout class on `<html>` (`lay-<name>`) and when panes wear

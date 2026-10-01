@@ -7,7 +7,8 @@
 //! platform's shortcut key like ⌘, and the Windows/Super key as `ctrl`; a
 //! terminal swaps them back, so Ctrl+C sends `^C` and Ctrl+D, Ctrl+W and
 //! Ctrl+L reach the program, Ctrl+Shift+C / Ctrl+Shift+V copy and paste, and
-//! Super chords stay with the app.
+//! Super chords stay with the app. On macOS a grid may read keys as on PCs
+//! ([`Keyboard::Swapped`]) for a keyboard whose Ctrl and ⌘ the system swaps.
 
 use stencil_term::{Key as TermKey, KeyAction, KeyEvent, Mods, Terminal};
 use stencil_ui::{Key, Modifiers};
@@ -50,6 +51,16 @@ pub enum Keyboard {
 	/// reported (`meta` the shortcut key, as on Apple keyboards), Alt is
 	/// always Alt, and Ctrl+Shift+C / V copy and paste.
 	Web,
+	/// macOS read as on PCs, for Ctrl and ⌘ swapped system-wide (Karabiner,
+	/// Modifier Keys): `meta` is the Ctrl key, `ctrl` ⌘; Option types or is
+	/// Alt as on Apple keyboards ([`OptionAsAlt`]).
+	Swapped,
+}
+
+impl Default for Keyboard {
+	fn default() -> Self {
+		Self::HOST
+	}
 }
 
 impl Keyboard {
@@ -64,10 +75,19 @@ impl Keyboard {
 		Self::Apple
 	};
 
+	/// This one, or [`Keyboard::Swapped`] for Apple's when `swap` asks for
+	/// Ctrl and ⌘ swapped back.
+	pub const fn swapped(self, swap: bool) -> Self {
+		match self {
+			Self::Apple if swap => Self::Swapped,
+			other => other,
+		}
+	}
+
 	/// Whether it reports Ctrl as `meta` and the Windows/Super key as `ctrl`
-	/// (Windows, Linux).
+	/// (Windows, Linux, [`Keyboard::Swapped`]).
 	pub const fn is_pc(self) -> bool {
-		matches!(self, Self::Windows | Self::Linux)
+		matches!(self, Self::Windows | Self::Linux | Self::Swapped)
 	}
 
 	/// `mods` as the physical keys: `ctrl` the Control key, `meta` ⌘ or the
@@ -113,7 +133,7 @@ impl OptionAsAlt {
 	/// Whether the Option key held in `mods` acts as Alt on `keyboard`; when
 	/// both are held the right one decides.
 	const fn is_alt(self, keyboard: Keyboard, mods: Modifiers) -> bool {
-		if !matches!(keyboard, Keyboard::Apple) {
+		if !matches!(keyboard, Keyboard::Apple | Keyboard::Swapped) {
 			return mods.alt;
 		}
 		mods.alt
@@ -126,16 +146,12 @@ impl OptionAsAlt {
 	}
 }
 
-/// Maps a key press to what the grid does with it. `composing`: an IME
-/// composition is in progress (its keys belong to the input method).
-/// `option` picks which Option key sends Alt+character instead of typing;
-/// Option still modifies control chords and editing keys either way.
-pub fn press(key: &Key, mods: Modifiers, composing: bool, option: OptionAsAlt) -> Press {
-	press_on(Keyboard::HOST, key, mods, composing, option)
-}
-
-/// [`press`] with `mods` as `keyboard` reports them.
-fn press_on(
+/// Maps a key press, its `mods` as `keyboard` reports them, to what the grid
+/// does with it. `composing`: an IME composition is in progress (its keys
+/// belong to the input method). `option` picks which Option key sends
+/// Alt+character instead of typing; Option still modifies control chords
+/// and editing keys either way.
+pub fn press(
 	keyboard: Keyboard,
 	key: &Key,
 	mods: Modifiers,
@@ -252,10 +268,11 @@ pub fn send_key(term: &mut Terminal, key: TermKey, mods: Mods) {
 	});
 }
 
-/// The terminal modifiers of a UI event: the Shift, Control and Alt keys
-/// held (⌘ and the Windows/Super key are never encoded).
-pub const fn term_mods(mods: Modifiers) -> Mods {
-	encoded(Keyboard::HOST.physical(mods))
+/// The terminal modifiers of a UI event, its `mods` as `keyboard` reports
+/// them: the Shift, Control and Alt keys held (⌘ and the Windows/Super key
+/// are never encoded).
+pub const fn term_mods(keyboard: Keyboard, mods: Modifiers) -> Mods {
+	encoded(keyboard.physical(mods))
 }
 
 /// The terminal modifiers of physical modifiers `mods`.
@@ -283,15 +300,15 @@ mod tests {
 		Modifiers { shift, ctrl, alt, meta, right_alt: false }
 	}
 
-	/// [`press_on`] an Apple keyboard with both Option keys typing
+	/// [`press`] on an Apple keyboard with both Option keys typing
 	/// characters.
 	fn typing(key: &Key, mods: Modifiers, composing: bool) -> Press {
-		press_on(Keyboard::Apple, key, mods, composing, OptionAsAlt::Off)
+		press(Keyboard::Apple, key, mods, composing, OptionAsAlt::Off)
 	}
 
-	/// [`press_on`] an Apple keyboard.
+	/// [`press`] on an Apple keyboard.
 	fn apple(key: &Key, mods: Modifiers, composing: bool, option: OptionAsAlt) -> Press {
-		press_on(Keyboard::Apple, key, mods, composing, option)
+		press(Keyboard::Apple, key, mods, composing, option)
 	}
 
 	const NONE: Modifiers = mods(false, false, false, false);
@@ -410,12 +427,13 @@ mod tests {
 
 	#[test]
 	fn pc_ctrl_chords_go_to_the_program_and_ctrl_shift_copies() {
-		// PC hosts report Ctrl as `meta` and the Windows/Super key as `ctrl`.
+		// PC hosts report Ctrl as `meta` and the Windows/Super key as `ctrl`,
+		// as macOS does with the two swapped.
 		let ctrl = META;
 		let ctrl_shift = mods(true, false, false, true);
 		let win = CTRL;
-		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
-			let on = |key: Key, mods| press_on(keyboard, &key, mods, false, OptionAsAlt::Off);
+		for keyboard in [Keyboard::Windows, Keyboard::Linux, Keyboard::Swapped] {
+			let on = |key: Key, mods| press(keyboard, &key, mods, false, OptionAsAlt::Off);
 			let control = |c| Press::Send(TermKey::Char(c), Mods::CTRL);
 			assert_eq!(on(Key::Char('c'), ctrl), control('c'), "{keyboard:?}");
 			assert_eq!(on(Key::Char('d'), ctrl), control('d'));
@@ -436,9 +454,18 @@ mod tests {
 	}
 
 	#[test]
+	fn swapped_macs_keep_the_option_keys_typing() {
+		let left_alt = mods(false, false, true, false);
+		let right_alt = Modifiers { right_alt: true, ..left_alt };
+		let on = |m| press(Keyboard::Swapped, &Key::Char('a'), m, false, OptionAsAlt::Left);
+		assert_eq!(on(left_alt), Press::Send(TermKey::Char('a'), Mods::ALT));
+		assert_eq!(on(right_alt), Press::Text);
+	}
+
+	#[test]
 	fn windows_altgr_types_while_linux_ctrl_alt_is_encoded() {
 		let ctrl_alt = mods(false, false, true, true);
-		let on = |keyboard, key: Key| press_on(keyboard, &key, ctrl_alt, false, OptionAsAlt::Off);
+		let on = |keyboard, key: Key| press(keyboard, &key, ctrl_alt, false, OptionAsAlt::Off);
 		// German AltGr+Q types `@`; the key reads as its own `q`.
 		assert_eq!(on(Keyboard::Windows, Key::Char('q')), Press::Text);
 		assert_eq!(on(Keyboard::Windows, Key::Char('@')), Press::Text);
