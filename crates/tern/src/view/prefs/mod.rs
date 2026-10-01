@@ -149,9 +149,9 @@ impl kit::Page for Page {
 				"How programs and the shell's prompt draw, and the profile Tern is built with."
 			},
 			Self::Keyboard => {
-				"Every command and its shortcuts, the ⌃⇧ chord and the macOS one where both \
-				 work. Hover a row: + records a shortcut, × on a chord removes it. Search finds a \
-				 command by name or by its keys."
+				"Every command and its shortcuts, the ⌃⇧ chord and the macOS one where both work. \
+				 Hover a row: + records a shortcut, × on a chord removes it. Search finds a command by \
+				 name or by its keys."
 			},
 			Self::Sessions => {
 				"A session daemon owns every program, so closing a window only disconnects it. It \

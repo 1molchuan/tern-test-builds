@@ -65,4 +65,7 @@ html.review .mode-seg .mthumb{transform:translateX(100%)}
 .pop .mi:hover{background:var(--l1)}
 .pop .mi .sub{margin-left:auto;font:12px var(--mono);color:var(--t3)}
 .pop .mi .ico{color:var(--t3)}
+.pop .mi-row{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;font-size:13.5px;color:var(--t1)}
+.pop .mi-row .sub{display:flex;align-items:center;margin-left:auto}
+.pop .mi-row .ico{color:var(--t3)}
 .pop .sep{height:1px;background:var(--l1);margin:5px 4px}

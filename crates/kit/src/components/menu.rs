@@ -1,4 +1,5 @@
-//! Popover menus (`.pop` with `.mi` items and `.sep` separators).
+//! Popover menus (`.pop` with `.mi` items, `.mi-row` control rows and `.sep`
+//! separators).
 
 use std::rc::Rc;
 
@@ -7,9 +8,11 @@ use stencil_ui::{Child, EventKind, Handle, HasUi, IntoChild, NodeId, Tag, Ui};
 /// Menu callback.
 type Callback<A> = Rc<dyn Fn(&mut A)>;
 
-/// One row of a [`Menu`]: `<button class="mi" role="menuitem">[lead]Label<span
-/// class="sub">…</span></button>` (the lead `aria-hidden`), or a separator
-/// (`<div class="sep" role="separator">`).
+/// One row of a [`Menu`]: an item, a control row or a separator.
+///
+/// An item is `<button class="mi" role="menuitem">[lead]Label<span
+/// class="sub">…</span></button>` (the lead `aria-hidden`); a control row
+/// is [`MenuItem::row`]; a separator is `<div class="sep" role="separator">`.
 pub struct MenuItem<A: 'static> {
 	/// Leading visual (icon or avatar).
 	pub lead:     Option<Child<A>>,
@@ -19,8 +22,19 @@ pub struct MenuItem<A: 'static> {
 	pub sub:      Option<Child<A>>,
 	/// Click action (runs before the menu closes).
 	pub on_click: Option<Callback<A>>,
-	/// Whether this is a separator (all other fields unused).
-	separator:    bool,
+	/// What the row is.
+	kind:         Kind,
+}
+
+/// What a [`MenuItem`] mounts as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+	/// A `.mi` button.
+	Item,
+	/// A `.mi-row` group.
+	Row,
+	/// A `.sep` line.
+	Separator,
 }
 
 impl<A: 'static> MenuItem<A> {
@@ -31,13 +45,21 @@ impl<A: 'static> MenuItem<A> {
 			label:     label.into(),
 			sub:       None,
 			on_click:  None,
-			separator: false,
+			kind:      Kind::Item,
 		}
 	}
 
 	/// A separator.
 	pub fn separator() -> Self {
-		Self { separator: true, ..Self::new("") }
+		Self { kind: Kind::Separator, ..Self::new("") }
+	}
+
+	/// A row of controls: `<div class="mi-row" role="group">[lead]Label<span
+	/// class="sub">controls</span></div>`, labelled `label`. The controls
+	/// (swatches, a segmented choice) handle their own clicks; a click on
+	/// one still closes the menu.
+	pub fn row(label: impl Into<String>, controls: impl IntoChild<A> + 'static) -> Self {
+		Self { kind: Kind::Row, ..Self::new(label) }.sub(controls)
 	}
 
 	/// Sets the leading visual.
@@ -130,16 +152,28 @@ impl<A: HasUi> Menu<A> {
 		ui.set_style_prop(root, "left", &format!("{x}px"));
 		ui.set_style_prop(root, "top", &format!("{y}px"));
 		for item in self.items {
-			if item.separator {
-				let sep = ui.create(Tag::Div);
-				ui.add_class(sep, "sep");
-				ui.set_attr(sep, "role", "separator");
-				ui.append(root, sep);
-				continue;
-			}
-			let row = ui.create(Tag::Button);
-			ui.add_class(row, "mi");
-			ui.set_attr(row, "role", "menuitem");
+			let row = match item.kind {
+				Kind::Separator => {
+					let sep = ui.create(Tag::Div);
+					ui.add_class(sep, "sep");
+					ui.set_attr(sep, "role", "separator");
+					ui.append(root, sep);
+					continue;
+				},
+				Kind::Item => {
+					let row = ui.create(Tag::Button);
+					ui.add_class(row, "mi");
+					ui.set_attr(row, "role", "menuitem");
+					row
+				},
+				Kind::Row => {
+					let row = ui.create(Tag::Div);
+					ui.add_class(row, "mi-row");
+					ui.set_attr(row, "role", "group");
+					ui.set_attr(row, "aria-label", item.label.clone());
+					row
+				},
+			};
 			if let Some(lead) = item.lead {
 				lead.mount_child(ui, row);
 				// The lead is a visual (icon, avatar) beside the label, which

@@ -36,9 +36,10 @@
 //! - `melt [progress]`: close the current session (the melt plays over its last
 //!   frame) and let `progress` (0–1, default 1) of the melt play;
 //!   `freeze-anims` after it holds the frame mid-melt.
-//! - `tabs …`, `filter …`, `status-bar …`, `pane-headers …`, `style …`, `interface-style`,
-//!   `picker …`, `goto …`, `insert-path …`, `running …`, `drag-pane …`,
-//!   `move-pane …`, `tidy`, `previous-tab`: see [`super::navworld`].
+//! - `tabs …`, `filter …`, `status-bar …`, `pane-headers …`, `style …`,
+//!   `interface-style`, `picker …`, `goto …`, `insert-path …`, `running …`,
+//!   `drag-pane …`, `move-pane …`, `tidy`, `previous-tab`: see
+//!   [`super::navworld`].
 //! - `session new|switch|rename|close …`, `sessions ["<query>"]`, `block
 //!   shell|agent`, `agent-command "<command>"`: see [`super::sessworld`].
 //! - `surface-play "<file.jsonl>" [from <frame>] [until <frame>]`: replay a
@@ -86,7 +87,7 @@ use stencil_window::{
 use super::{Tern, find, menus, palette, stage};
 use crate::{
 	layout::{Axis, Dir},
-	session::{Alert, Session, display_path},
+	session::{Alert, Session, TabColor, display_path},
 	settings::{Layout, Settings, ThemePref},
 };
 
@@ -297,9 +298,7 @@ impl scenario::World for World {
 					.into_iter()
 					.find(|l| l.label().eq_ignore_ascii_case(&w))
 					.map(Self::Layout)
-					.ok_or_else(|| {
-						String::from("layout takes rail, float, tiles or studio")
-					})
+					.ok_or_else(|| String::from("layout takes rail, float, tiles or studio"))
 			}),
 			"alert" => super::inbox::Seed::parse(&words(a)).map(Self::Alert),
 			"inbox" => super::inbox::Op::parse(&words(a)).map(Self::Inbox),
@@ -321,9 +320,9 @@ impl scenario::World for World {
 			head @ ("theme" | "themes" | "scroll" | "copy") => {
 				return super::qol::Qol::parse(head, &words(a)).map(|q| q.map(Self::Qol));
 			},
-			head @ ("tabs" | "filter" | "status-bar" | "pane-headers" | "style" | "interface-style" | "picker"
-			| "goto" | "insert-path" | "running" | "drag-pane" | "move-pane" | "tidy"
-			| "previous-tab") => {
+			head @ ("tabs" | "filter" | "status-bar" | "pane-headers" | "style"
+			| "interface-style" | "picker" | "goto" | "insert-path" | "running"
+			| "drag-pane" | "move-pane" | "tidy" | "previous-tab") => {
 				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
 				return super::navworld::Nav::parse(head, Some(text.join(" ")))
 					.map(|n| n.map(Self::Nav));
@@ -471,7 +470,7 @@ impl scenario::World for World {
 }
 
 /// Opens the pane menu over the focused pane or the tab menu under the
-/// switcher.
+/// active tab.
 fn open_menu(app: &mut Tern, pane: bool) {
 	if !pane {
 		let anchor = super::tabbar::anchor(app);
@@ -803,6 +802,7 @@ fn ios_launch(app: &mut Tern) {
 				level: stencil_kit::ToastLevel::Error,
 				text:  String::from("No key for this device"),
 				sub:   error.to_string(),
+				pane:  None,
 			});
 		},
 	}
@@ -831,6 +831,7 @@ impl Tern {
 			.map(|(i, t)| {
 				json!({
 					"title": s.tab_title(t),
+					"color": t.color.map(TabColor::key),
 					"panes": t.root.leaves().len(),
 					"active": i == s.active,
 					"zoomed": t.zoomed,
@@ -854,6 +855,7 @@ impl Tern {
 					"conflicted": g.conflicted,
 				})),
 				"running": p.running.as_ref().map(|r| r.line.clone()),
+				"busy": p.busy(),
 				"last": p.last.as_ref().map(|l| json!({ "line": l.line, "status": l.status })),
 				"exited": p.exited,
 				"error": p.error,

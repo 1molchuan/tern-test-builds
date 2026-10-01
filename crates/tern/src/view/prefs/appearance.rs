@@ -132,15 +132,14 @@ pub fn build(app: &mut Tern) {
 	// directory and branch have one home — the status line while it shows,
 	// else the pane headers.
 	let sec = section(app, "Panes");
-	let heads: Vec<(PaneHeaders, &str)> =
-		PaneHeaders::ALL.iter().map(|&h| (h, h.label())).collect();
+	let heads: Vec<(PaneHeaders, &str)> = PaneHeaders::ALL.iter().map(|&h| (h, h.label())).collect();
 	segmented(
 		app,
 		sec,
 		"Pane headers",
 		"The pane's title with its split, float, zoom and close buttons; never, once a tab is \
-		 split, or on every pane. Without the status line, the header also names the directory \
-		 and branch.",
+		 split, or on every pane. Without the status line, the header also names the directory and \
+		 branch.",
 		&heads,
 		|s| s.pane_headers,
 		|s, v| s.pane_headers = v,

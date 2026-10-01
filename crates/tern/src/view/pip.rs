@@ -2676,7 +2676,11 @@ fn dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
 /// comes once the PiP is gone) never strands it.
 fn hover(app: &mut Tern, id: Option<u64>) {
 	app.pip.hover = id.filter(|&i| app.session.is_pip(i));
-	let owner = app.pip.hover.and_then(|i| app.session.pip(i)).map(|p| p.owner);
+	let owner = app
+		.pip
+		.hover
+		.and_then(|i| app.session.pip(i))
+		.map(|p| p.owner);
 	let old = std::mem::replace(&mut app.pip.ring, owner);
 	if old == owner {
 		return;

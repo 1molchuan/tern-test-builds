@@ -411,7 +411,8 @@ pub fn insert_text(cwd: &Path, targets: &[PathBuf]) -> String {
 	out
 }
 
-/// `targets` as a macOS terminal types dropped files: absolute (relative ones joined onto `cwd`), backslash-escaped, space-separated.
+/// `targets` as a macOS terminal types dropped files: absolute (relative ones
+/// joined onto `cwd`), backslash-escaped, space-separated.
 pub fn attach_text(cwd: &Path, targets: &[PathBuf]) -> String {
 	let mut out = String::new();
 	for target in targets {
@@ -422,8 +423,16 @@ pub fn attach_text(cwd: &Path, targets: &[PathBuf]) -> String {
 			if matches!(
 				c,
 				' ' | '\t'
-					| '\\' | '\'' | '"' | '(' | ')' | '[' | ']' | '{' | '}' | '&' | ';' | '<'
-					| '>' | '|' | '?' | '*' | '!' | '$' | '`'
+					| '\\' | '\''
+					| '"' | '('
+					| ')' | '['
+					| ']' | '{'
+					| '}' | '&'
+					| ';' | '<'
+					| '>' | '|'
+					| '?' | '*'
+					| '!' | '$'
+					| '`'
 			) {
 				out.push('\\');
 			}

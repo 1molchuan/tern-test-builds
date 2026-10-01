@@ -122,27 +122,27 @@ enum How {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Head {
 	/// Program title or label.
-	title:   String,
+	title:  String,
 	/// Working directory, `~`-abbreviated.
-	cwd:     String,
+	cwd:    String,
 	/// Grid size.
-	size:    (u16, u16),
-	/// A command runs.
-	running: bool,
+	size:   (u16, u16),
+	/// It is [busy](crate::session::Pane::busy).
+	busy:   bool,
 	/// The last command's failing status.
-	failed:  Option<i32>,
+	failed: Option<i32>,
 	/// The pane is zoomed.
-	zoomed:  bool,
+	zoomed: bool,
 	/// It floats (a PiP): whether it is expanded.
-	float:   Option<bool>,
+	float:  Option<bool>,
 	/// Its tab has no other pane: the header shows no title.
-	lone:    bool,
+	lone:   bool,
 	/// It is an agent block.
-	agent:   bool,
+	agent:  bool,
 	/// Its directory's git summary (none outside a checkout).
-	git:     Option<Summary>,
+	git:    Option<Summary>,
 	/// A file block's state.
-	file:    Option<FileHead>,
+	file:   Option<FileHead>,
 }
 
 /// What a file block's header shows beyond a shell's.
@@ -1139,7 +1139,7 @@ fn sync_head(
 			web.map_or_else(|| display_path(&pane.cwd), Page::site)
 		},
 		size,
-		running: pane.running.is_some(),
+		busy: pane.busy(),
 		failed: pane
 			.last
 			.as_ref()
@@ -1221,7 +1221,7 @@ fn sync_head(
 	if head.agent {
 		ui!(ui, view.status => <span class="tn-kind" title="Agent block  ⇧⌘A"><i:sparkle/>"Agent"</span>);
 	}
-	if head.running {
+	if head.busy {
 		StatusDot::new(DotState::Live)
 			.title("Running")
 			.mount(ui, view.status);

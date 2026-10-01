@@ -48,11 +48,11 @@ use super::{
 	deck::{self, Deck},
 	palette::mark_hits,
 	panedrag,
-	tabbar::{hint, meta, number, tab_press},
+	tabbar::{self, hint, meta, number, tab_press},
 };
 use crate::{
 	session::{
-		Alert, Session,
+		Alert, Session, TabColor,
 		hosts::{HostId, HostState, host_of},
 	},
 	settings::{Layout, TabOrientation},
@@ -79,6 +79,8 @@ struct Row {
 	tab:   u64,
 	/// Title.
 	title: String,
+	/// Its colour label.
+	color: Option<TabColor>,
 	/// Filter hits in the title.
 	hits:  Vec<usize>,
 	/// The active tab of the current session.
@@ -185,6 +187,15 @@ pub fn mount_filter(app: &mut Tern, side: NodeId) {
 	app.vtabs.input = r.input;
 }
 
+/// Tab `tab`'s row in the vertical list, while it is listed.
+pub fn row(app: &Tern, tab: u64) -> Option<NodeId> {
+	app.vtabs
+		.rows
+		.iter()
+		.find(|&&(id, _)| id == tab)
+		.map(|&(_, node)| node)
+}
+
 /// Whether the vertical list shows.
 pub fn vertical(app: &Tern) -> bool {
 	app.session.settings.tabs == TabOrientation::Vertical
@@ -238,6 +249,7 @@ fn groups(s: &Session, query: &str) -> Vec<Group> {
 						index: i,
 						tab: tab.id,
 						title,
+						color: tab.color,
 						hits,
 						on: current && i == s.active,
 						busy: s.tab_busy(tab),
@@ -425,6 +437,9 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			let before_deck = decks(row.tab);
 			let dk = deck::mount(ui, r.root, &row.deck, before_deck.as_ref());
 			ui.insert_before(r.root, dk, Some(r.label));
+			let dot = ui!(ui, r.root => <span class="tn-tc" aria-hidden="true"/>).root;
+			ui.insert_before(r.root, dot, Some(r.label));
+			tabbar::color(ui, r.root, row.color);
 			ui.clear_children(r.label);
 			mark_hits(ui, r.label, &row.title, &row.hits);
 			let keys = row.nth.map(hint).unwrap_or_default();

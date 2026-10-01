@@ -142,7 +142,8 @@
 
 /* ---------- menus */
 .pop .mi{height:32px;font-size:13px;white-space:nowrap}
-.pop .mi .ico{width:15px;height:15px;flex:none}
+.pop .mi .ico,.pop .mi-row .ico{width:15px;height:15px;flex:none}
+.pop .mi-row{height:32px;padding-right:6px;font-size:13px;white-space:nowrap}
 
 /* ---------- force-click peek (quicklook.rs): a glass card under the path or link, the file's
    own view (read-only, its toolbar hidden) or the page inside */

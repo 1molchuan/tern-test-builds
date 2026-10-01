@@ -54,23 +54,23 @@ pub struct Lightbox {
 /// The overlay while it shows.
 struct Shown {
 	/// `.tn-lb`.
-	root:   NodeId,
+	root:  NodeId,
 	/// `.tn-lb-frame`, the view's parent.
-	frame:  NodeId,
+	frame: NodeId,
 	/// The bar's slot for the view's tools.
-	tools:  NodeId,
+	tools: NodeId,
 	/// `.tn-lb-name`.
-	name:   NodeId,
+	name:  NodeId,
 	/// `.tn-lb-count`.
-	count:  NodeId,
+	count: NodeId,
 	/// The Open button.
-	open:   NodeId,
+	open:  NodeId,
 	/// The image view (`None` once it failed and its card shows).
-	view:   Option<ImageView>,
+	view:  Option<ImageView>,
 	/// The images.
-	shots:  Vec<Shot>,
+	shots: Vec<Shot>,
 	/// The one shown.
-	at:     usize,
+	at:    usize,
 }
 
 /// Whether the lightbox shows.
@@ -218,13 +218,22 @@ pub fn keeps(app: &Tern, key: &Key, mods: Modifiers) -> bool {
 	let plain = !mods.meta && !mods.ctrl && !mods.alt;
 	plain
 		&& matches!(key, Key::Left | Key::Right)
-		&& app.lightbox.open.as_ref().is_some_and(|lb| lb.shots.len() > 1)
+		&& app
+			.lightbox
+			.open
+			.as_ref()
+			.is_some_and(|lb| lb.shots.len() > 1)
 }
 
 /// A press on the dimmed margin (the overlay itself, not the bar, the
 /// image or a button) closes it.
 fn backdrop(app: &mut Tern, ev: &mut Event) {
-	if app.lightbox.open.as_ref().is_some_and(|lb| ev.target == lb.root) {
+	if app
+		.lightbox
+		.open
+		.as_ref()
+		.is_some_and(|lb| ev.target == lb.root)
+	{
 		close(app);
 		ev.stop();
 	}
@@ -291,8 +300,17 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, pixel: bool) {
 		}
 	};
 	items.push(MenuItem::separator());
-	items.push(MenuItem::new("Fit").lead(Icon::Fit).sub("⌘0").on_click(zoom(Zoom::Fit)));
-	items.push(MenuItem::new("Actual Size").lead(Icon::ZoomIn).on_click(zoom(Zoom::Hundred)));
+	items.push(
+		MenuItem::new("Fit")
+			.lead(Icon::Fit)
+			.sub("⌘0")
+			.on_click(zoom(Zoom::Fit)),
+	);
+	items.push(
+		MenuItem::new("Actual Size")
+			.lead(Icon::ZoomIn)
+			.on_click(zoom(Zoom::Hundred)),
+	);
 	let href = app
 		.lightbox
 		.open

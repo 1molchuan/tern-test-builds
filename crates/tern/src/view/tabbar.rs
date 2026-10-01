@@ -2,7 +2,8 @@
 //! [`Layout`]).
 //!
 //! [`tab_rows`] is what a tab shows anywhere (the sidebar's rows too):
-//! its Deck icon (`deck`), title, the focused pane's directory, pane
+//! its Deck icon (`deck`), colour label ([`color`]), title, the focused
+//! pane's directory, pane
 //! count, an unseen alert or a live dot, else the tab's shortcut
 //! ([`meta`]); while ⌥ alone is held, its number instead, the digit ⌥N
 //! picks it by ([`number`], [`show_numbers`]). One `#tabbar` serves every
@@ -51,7 +52,7 @@ use super::{
 	keymap, menus, palette, panedrag,
 };
 use crate::{
-	session::{Alert, Session, display_path, duration},
+	session::{Alert, Session, TabColor, display_path, duration},
 	settings::Layout,
 };
 
@@ -82,13 +83,15 @@ pub struct TabRow {
 	pub index: usize,
 	/// Title.
 	pub title: String,
+	/// Its colour label.
+	pub color: Option<TabColor>,
 	/// The focused pane's directory, and the pane count when split.
 	pub sub:   String,
 	/// Pane count.
 	pub panes: usize,
 	/// Active.
 	pub on:    bool,
-	/// A command runs in one of its panes.
+	/// One of its panes is [busy](crate::session::Pane::busy).
 	pub busy:  bool,
 	/// An unseen alert.
 	pub alert: Option<Alert>,
@@ -107,6 +110,8 @@ pub struct Status {
 	pub git:     Option<crate::gitinfo::Summary>,
 	/// The running command.
 	pub running: Option<String>,
+	/// The pane is [busy](crate::session::Pane::busy).
+	pub busy:    bool,
 	/// The last command: status and duration.
 	pub last:    Option<(i32, String)>,
 	/// Scrollback lines.
@@ -196,6 +201,7 @@ pub fn tab_rows(s: &Session) -> Vec<TabRow> {
 				} else {
 					s.tab_title(t)
 				},
+				color: t.color,
 				sub: if panes > 1 {
 					format!("{cwd} · {panes} panes")
 				} else {
@@ -306,6 +312,16 @@ pub fn meta(
 	}
 }
 
+/// Labels tab node `root` with `color` (`data-tc`, which tints its `.tn-tc`
+/// dot and, where the active tab is a floating fill, the fill), or clears
+/// it.
+pub fn color(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, color: Option<TabColor>) {
+	match color {
+		Some(c) => ui.set_attr(root, "data-tc", c.key()),
+		None => ui.remove_attr(root, "data-tc"),
+	}
+}
+
 /// A press on tab `index`: the middle button closes it; any other
 /// activates it, and the secondary button then opens its menu.
 pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
@@ -319,13 +335,22 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 	app.session.select_tab(index);
 	app.render();
 	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
+		// The document's press handler would close the menu as a press
+		// outside it.
+		ev.stop();
 		menus::tab_menu(app, ev.x, ev.y);
 	}
 }
 
-/// Where popovers about the active tab open: the active tab.
+/// Where popovers about the active tab open: the active tab, in the
+/// vertical list while it shows.
 pub fn anchor(app: &Tern) -> NodeId {
 	let s = &app.session;
+	if super::vtabs::vertical(app)
+		&& let Some(row) = s.tab().and_then(|t| super::vtabs::row(app, t.id))
+	{
+		return row;
+	}
 	s.space_tabs(s.space)
 		.iter()
 		.position(|&i| i == s.active)
@@ -516,6 +541,7 @@ pub fn status(s: &Session) -> Status {
 			.as_ref()
 			.map(|r| r.line.clone())
 			.filter(|l| !l.is_empty()),
+		busy:    p.busy(),
 		last:    p.last.as_ref().map(|l| (l.status, duration(l.took))),
 		lines:   p.term.as_ref().map_or(0, |t| t.screen().history_len()),
 		size:    p
@@ -603,6 +629,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		let r = ui!(ui, host =>
 			<button class="tt" role="tab"
 				on:click={move |app: &mut Tern, _| { app.session.select_tab(index); app.render(); }}>
+				<span class="tn-tc" aria-hidden="true"/>
 				<span class="tx"><span ref=nm class="nm"/><span ref=sub class="sub"/></span>
 				<span ref=mk class="mk"/>
 			</button>
@@ -652,6 +679,7 @@ fn fill(
 	}
 	ui.set_attr(root, "aria-selected", if row.on { "true" } else { "false" });
 	ui.set_attr(root, "aria-label", row.title.clone());
+	color(ui, root, row.color);
 	let programs = row.deck.describe();
 	let title = if keys.is_empty() {
 		format!("{} · {programs}", row.title)
@@ -847,9 +875,11 @@ fn sync_status(app: &mut Tern, s: &Status) {
 	ui.remove_class(run, "bad");
 	ui.remove_class(run, "ok");
 	if let Some(line) = &s.running {
-		StatusDot::new(DotState::Live)
-			.title("Running")
-			.mount(ui, run);
+		if s.busy {
+			StatusDot::new(DotState::Live)
+				.title("Running")
+				.mount(ui, run);
+		}
 		ui.append_text(run, line);
 		ui.set_attr(run, "title", line.clone());
 	} else if let Some((status, took)) = &s.last {

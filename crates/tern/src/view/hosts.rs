@@ -1,8 +1,8 @@
 //! Hosts in the window ([`crate::session::hosts`]):
 //!
-//! - **The host button** beside the session button in the tab bar, shown
-//!   while the current session runs on a remote host:
-//!   its connection dot and name. A press opens the host popover.
+//! - **The host button** beside the session button in the tab bar, shown while
+//!   the current session runs on a remote host: its connection dot and name. A
+//!   press opens the host popover.
 //! - **The host popover**: the connection (live, reconnecting, failed with
 //!   Retry), the identity chain `tern whoami` prints there (who you are, how
 //!   you proved it, from where, acting as which user), and the host's actions

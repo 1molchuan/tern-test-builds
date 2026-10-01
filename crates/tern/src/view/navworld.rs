@@ -3,8 +3,8 @@
 //! - `tabs horizontal|vertical|toggle`: the tab orientation, switched as ⇧⌘S
 //!   switches it (the tabs travel); `filter "<query>"`: type into the vertical
 //!   list's filter.
-//! - `status-bar [on|off]`: Show status line (default: toggle);
-//!   `pane-headers never|split|always`: when panes wear their headers.
+//! - `status-bar [on|off]`: Show status line (default: toggle); `pane-headers
+//!   never|split|always`: when panes wear their headers.
 //! - `style <layout>|glass|clear|solid|islands|compact`: keep that interface
 //!   style option; `interface-style`: open Change interface style; `picker
 //!   up|down [n]|enter|split|esc`: arrow the open picker (a style previews),

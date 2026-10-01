@@ -919,15 +919,18 @@ mod tests {
 	#[test]
 	fn removed_layout_names_and_null_status_bar_load_leniently() {
 		let loaded: Settings =
-			serde_json::from_str(r#"{"layout":"Classic","font_size":15,"status_bar":null}"#).expect("parse");
+			serde_json::from_str(r#"{"layout":"Classic","font_size":15,"status_bar":null}"#)
+				.expect("parse");
 		assert_eq!(loaded.layout, Layout::default());
 		assert_eq!(loaded.font_size, 15);
 		assert!(!loaded.status_bar);
 		for name in ["Edge", "Strip", "bogus"] {
-			let loaded: Settings = serde_json::from_str(&format!(r#"{{"layout":"{name}"}}"#)).expect("parse");
+			let loaded: Settings =
+				serde_json::from_str(&format!(r#"{{"layout":"{name}"}}"#)).expect("parse");
 			assert_eq!(loaded.layout, Layout::Tiles, "{name}");
 		}
-		let loaded: Settings = serde_json::from_str(r#"{"layout":"Studio","status_bar":true}"#).expect("parse");
+		let loaded: Settings =
+			serde_json::from_str(r#"{"layout":"Studio","status_bar":true}"#).expect("parse");
 		assert_eq!(loaded.layout, Layout::Studio);
 		assert!(loaded.status_bar);
 	}

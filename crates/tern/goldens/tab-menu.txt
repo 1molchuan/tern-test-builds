@@ -1,0 +1,19 @@
+# Right-clicking a tab opens its menu (rename, tidy, colour swatches, new, move, close); a swatch
+# labels the tab: a dot before its title, and the active tab's fill takes the colour.
+layout tiles
+ready
+tab new
+ready
+tab new
+ready
+click ".tt" right
+wait 400
+shot tab-menu
+click ".tn-tc-sw[data-tc=teal]"
+wait 200
+tab 2
+context tab
+wait 300
+click ".tn-tc-sw[data-tc=orange]"
+wait 400
+shot tab-colors

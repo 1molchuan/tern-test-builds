@@ -42,7 +42,7 @@ pub struct Card {
 	pub pane:    u64,
 	/// Its program.
 	pub program: Program,
-	/// A command runs in it.
+	/// It is [busy](crate::session::Pane::busy).
 	pub busy:    bool,
 	/// It has an unseen alert.
 	pub alert:   bool,
@@ -51,12 +51,7 @@ pub struct Card {
 impl Card {
 	/// Pane `p`'s card.
 	pub fn of(p: &Pane) -> Self {
-		Self {
-			pane:    p.id,
-			program: Program::of(p),
-			busy:    p.running.is_some(),
-			alert:   p.alert.is_some(),
-		}
+		Self { pane: p.id, program: Program::of(p), busy: p.busy(), alert: p.alert.is_some() }
 	}
 }
 
