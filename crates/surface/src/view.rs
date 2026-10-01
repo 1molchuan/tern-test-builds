@@ -465,11 +465,11 @@ pub struct State {
 	pub folds:         FxHashMap<String, fold::Head>,
 	/// Last `reveal` serial handled.
 	reveal:            u64,
-	/// A screen surface's last `reveal`, kept in view while blocks above
-	/// it settle to their heights (see [`repin`]): the node, where it
 	/// Last `scroll` serial handled; `None` until the first sync, which
 	/// takes a request made before this view existed as handled.
 	scroll:            Option<u64>,
+	/// A screen surface's last `reveal`, kept in view while blocks above
+	/// it settle to their heights (see [`repin`]): the node, where it
 	/// lands, and `main`'s scroll after the last pin (`None`: not yet).
 	pin:               Option<(String, ScrollBlock, Option<[f32; 2]>)>,
 	/// Focused node drawn.
@@ -548,14 +548,12 @@ impl State {
 		self.out.push(Output::Event(value));
 	}
 
-	/// Queues a refit of every drawn node below `id` (previews inside a
-	/// disclosure follow its open state).
-	pub fn refit_below(&mut self, id: &str) {
-		let mut stack: Vec<String> = self
-			.nodes
-			.get(id)
-			.map(|m| m.kids.clone())
-			.unwrap_or_default();
+	/// Queues a refit of every drawn node in `kids` and below: previews
+	/// inside a disclosure follow its open state, and output a tail clamp
+	/// moved repicks its painted window. Takes the parent's kids, since a
+	/// parent being rendered or fitted is out of `nodes`.
+	pub fn refit_below(&mut self, kids: &[String]) {
+		let mut stack = kids.to_vec();
 		while let Some(kid) = stack.pop() {
 			if let Some(m) = self.nodes.get(&kid) {
 				stack.extend(m.kids.iter().cloned());
@@ -598,10 +596,11 @@ impl State {
 		let Some(toggle) = flipped else {
 			return;
 		};
+		let kids = m.kids.clone();
 		self
 			.collapsed
 			.insert(toggle.key.clone().unwrap_or_else(|| id.to_owned()), toggle.collapsed);
-		self.refit_below(id);
+		self.refit_below(&kids);
 		let mut ev = json!({ "ev": "toggle", "id": id, "collapsed": toggle.collapsed });
 		if let Some(key) = toggle.key {
 			ev["key"] = Value::String(key);
@@ -777,9 +776,9 @@ impl View {
 			spacing: (0.0, 0.0),
 			folds: FxHashMap::default(),
 			reveal: 0,
+			scroll: None,
 			pin: None,
 			focus: None,
-			scroll: None,
 			native_edit: false,
 			plain_links: false,
 			hit: None,
@@ -948,9 +947,9 @@ impl View {
 		changed |= refocus(&mut cx);
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx, viewport_moved);
+		scroll(&mut cx);
 		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(&mut cx);
-		scroll(&mut cx);
 		changed
 	}
 
@@ -2290,8 +2289,6 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 		.push(Output::Reveal { id: r.id.clone(), at: r.at });
 }
 
-/// Scrolls a screen surface's `main` to its pinned `reveal` node, after
-/// the fits, on every sync: blocks above it keep settling to their
 /// Handles a new `scroll` request, after the fits so heights are current:
 /// moves the nearest scroll container at or above the node (an `ansi`
 /// block that scrolls itself, a list, a picker pane, a screen surface's
@@ -2345,6 +2342,8 @@ fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 	cx.ui.scroll_to(scroller, left, to, ScrollBehavior::Instant);
 }
 
+/// Scrolls a screen surface's `main` to its pinned `reveal` node, after
+/// the fits, on every sync: blocks above it keep settling to their
 /// heights (fits, highlighting, images) after the first scroll. A scroll
 /// the view didn't make (the wheel) unpins it.
 fn repin<A: HasUi>(cx: &mut Cx<'_, A>) {
@@ -2376,6 +2375,26 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 			due.push(id.clone());
 		}
 	}
+	let ran = !due.is_empty();
+	// Fits may queue more (a tail clamp moving the output in its body):
+	// those run in this pass, so nothing paints for a layout already gone.
+	// Rounds are capped against fits that keep queueing; the rest waits for
+	// the next sync.
+	for round in 0..FIT_ROUNDS {
+		run_fits(cx, due);
+		if round + 1 == FIT_ROUNDS || cx.st.refit.is_empty() {
+			break;
+		}
+		due = std::mem::take(&mut cx.st.refit);
+	}
+	ran
+}
+
+/// Fit rounds one [`fit_pass`] runs at most.
+const FIT_ROUNDS: usize = 3;
+
+/// Runs the fits of `due` once each, deepest first.
+fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 	let mut seen = FxHashSet::default();
 	due.retain(|id| seen.insert(id.clone()));
 	// Deepest first (stable, so siblings keep their queue order): a card
@@ -2395,7 +2414,6 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 		})
 		.collect();
 	due.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
-	let ran = !due.is_empty();
 	for level in due.chunk_by(|a, b| a.0 == b.0) {
 		// The level's texts share one layout: each shows its full value,
 		// then all cut to the widths that layout gave them. Texts sharing a
@@ -2421,7 +2439,6 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 			with_mounted(cx, id, kinds::fit);
 		}
 	}
-	ran
 }
 
 /// Runs `f` on node `id` and its mounted state, when both exist.

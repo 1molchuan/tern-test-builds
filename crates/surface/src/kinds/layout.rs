@@ -275,7 +275,7 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 	m.kids = kids;
 	if flipped {
 		// Previews below follow the open state (the program set `collapsed`).
-		cx.st.refit_below(node.id());
+		cx.st.refit_below(&m.kids);
 	}
 	m.slot = body;
 	m.fit = card.then_some(FitWhen { resize: true, scroll: false, always: false });

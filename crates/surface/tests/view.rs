@@ -54,6 +54,9 @@ impl Pane {
 		let mut app = App { ui: Ui::new() };
 		let ui = &mut app.ui;
 		stencil_kit::install(ui);
+		// As the hosts do: the grid's sheet lays out the mini terminals.
+		let (name, css) = stencil_termview::SHEET;
+		assert!(ui.add_sheet(name, css, 10_100).is_empty());
 		stencil_surface::add_sheets(ui);
 		ui.set_viewport(800.0, 600.0, 1.0);
 		let body = ui.body();
@@ -65,10 +68,10 @@ impl Pane {
 		let hosts = Hosts { main: host(ui), dock: host(ui), layer: host(ui) };
 		let view = View::mount(ui, hosts);
 		let mut screen = Screen::with_config(100, 30, Config { surfaces: true, ..Config::default() });
+		screen.feed(&apc("q", &json!({"q": "hello", "v": [1], "app": "omp", "features": features})));
 		screen.feed(&apc("o", &json!({"id": "s1", "mode": "inline"})));
 		Self {
 			app,
-		screen.feed(&apc("q", &json!({"q": "hello", "v": [1], "app": "omp", "features": features})));
 			screen,
 			view,
 			seq: 0,
@@ -628,6 +631,60 @@ fn a_clamped_tool_counts_the_same_hidden_lines_live_and_reattached() {
 }
 
 #[test]
+fn a_tail_clamped_tool_paints_the_output_lines_it_shows() {
+	// A burst of output clamps a running tool to its tail in the same pass
+	// that grows the output: the output, fitted first, must paint the lines
+	// the clamp leaves in view, not the ones it showed before the clamp.
+	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
+		let mut pane = Pane::new();
+		pane.chat = chat;
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "t", "k": "tool", "p": {"name": "bash", "title": "Bash", "status": "running",
+				"collapsible": true, "collapsed": true, "preview": {"tail": 6}}, "c": [
+				{"id": "t.output", "k": "ansi", "p": {"text": "start", "follow": true}},
+			]},
+		]}]]));
+		let follow = |pane: &mut Pane| {
+			let height = pane.view.height(&mut pane.app.ui);
+			Some(((height - 450.0).max(0.0), height.max(450.0)))
+		};
+		let end = follow(&mut pane);
+		pane.sync(end);
+		let lines: Vec<String> = (1..=120).map(|i| format!("line {i}")).collect();
+		let burst = format!("\n{}", lines.join("\n"));
+		pane.frame(json!([
+			["text", "t.output", "append", burst],
+			["set", "t", {"took": 7100}],
+		]));
+		pane.sync(end);
+		let end = follow(&mut pane);
+		pane.sync(end);
+		let tool = pane.el("t").expect("tool drawn");
+		let ui = &mut pane.app.ui;
+		let body = ui
+			.children(tool)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-tool-body"))
+			.expect("body");
+		let root = ui.query_all(".tv-mini").expect("selector")[0];
+		let rows = ui.query_all(".tv-mini-rows").expect("selector")[0];
+		ui.flush();
+		let (b, r, p) = (ui.rect(body), ui.rect(root), ui.rect(rows));
+		assert!(ui.has_class(tool, "clamped"), "{chat:?}: tool clamped");
+		// The output's px the body shows, from the output's top.
+		let (lo, hi) = (b.y.max(r.y) - r.y, (b.y + b.h).min(r.y + r.h) - r.y);
+		assert!(hi - lo > 50.0, "{chat:?}: body shows {lo:.0}..{hi:.0} px of the output");
+		assert!(
+			p.y - r.y <= lo && p.y + p.h - r.y >= hi,
+			"{chat:?}: body shows {lo:.0}..{hi:.0} px of the output, painted {:.0}..{:.0}",
+			p.y - r.y,
+			p.y + p.h - r.y,
+		);
+	}
+}
+
+#[test]
 fn a_resized_clamped_tool_counts_the_hidden_lines_of_a_fresh_mount() {
 	// Several tools, so the fitters' map order cannot happen to put every
 	// output before its tool: each tool must measure the rewrapped output.
@@ -933,6 +990,58 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 }
 
 #[test]
+fn a_program_that_does_not_apply_edits_keeps_every_key() {
+	// Its `hello` lists no `edit` (omp before native editing): a native
+	// selection would turn the next key into an event it drops, so the
+	// keys stay the program's and it moves its own caret.
+	let mut pane = Pane::for_program(&[]);
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "hello world", "cursor": 11}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync(None);
+	let all = EditOp::Command(EditCommand::SelectAll);
+	assert!(!pane.view.accepts(&pane.app.ui, all));
+	assert!(pane.view.edit(&mut pane.app.ui, all).is_none());
+}
+
+#[test]
+fn clicks_ask_for_the_keys_between_the_composer_and_a_settings_sheet() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "draft", "cursor": 5}},
+			{"id": "ro", "k": "editor", "p": {"text": "shown", "readonly": true}},
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "pf", "k": "prefs", "p": {
+				"title": "Settings", "page": "a", "pages": [{"id": "a", "label": "A"}], "sections": [],
+			}},
+		]}],
+	]));
+	pane.sync(None);
+	let focus = |id: &str| Output::Event(json!({"ev": "focus", "sf": "s1", "id": id}));
+	let sheet = |pane: &Pane| {
+		let pf = pane.el("pf").expect("prefs drawn");
+		pane.app.ui.children(pf)[0]
+	};
+	// The sheet has the keys (no field focused): a click in the composer
+	// asks for them, one in a read-only field never does, nor one in the
+	// sheet itself.
+	pane.click(pane.el("ed").expect("editor drawn"));
+	pane.click(pane.el("ro").expect("read-only editor drawn"));
+	pane.click(sheet(&pane));
+	assert_eq!(pane.view.take(), [focus("ed")]);
+	// The composer has them: a click in the sheet asks for them back.
+	pane.frame(json!([["focus", "ed"]]));
+	pane.sync(None);
+	pane.click(sheet(&pane));
+	assert_eq!(pane.view.take(), [focus("pf")]);
+}
+
+#[test]
 fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte() {
 	let mut pane = Pane::new();
 	pane.markdown = true;
@@ -989,58 +1098,6 @@ fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte()
 	pane.markdown = false;
 	pane.sync(None);
 	let ed = pane.el("ed").expect("editor drawn");
-#[test]
-fn a_program_that_does_not_apply_edits_keeps_every_key() {
-	// Its `hello` lists no `edit` (omp before native editing): a native
-	// selection would turn the next key into an event it drops, so the
-	// keys stay the program's and it moves its own caret.
-	let mut pane = Pane::for_program(&[]);
-	pane.frame(json!([
-		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
-			{"id": "ed", "k": "editor", "p": {"text": "hello world", "cursor": 11}},
-		]}],
-		["focus", "ed"],
-	]));
-	pane.sync(None);
-	let all = EditOp::Command(EditCommand::SelectAll);
-	assert!(!pane.view.accepts(&pane.app.ui, all));
-	assert!(pane.view.edit(&mut pane.app.ui, all).is_none());
-}
-
-#[test]
-fn clicks_ask_for_the_keys_between_the_composer_and_a_settings_sheet() {
-	let mut pane = Pane::new();
-	pane.frame(json!([
-		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
-			{"id": "ed", "k": "editor", "p": {"text": "draft", "cursor": 5}},
-			{"id": "ro", "k": "editor", "p": {"text": "shown", "readonly": true}},
-		]}],
-		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
-			{"id": "pf", "k": "prefs", "p": {
-				"title": "Settings", "page": "a", "pages": [{"id": "a", "label": "A"}], "sections": [],
-			}},
-		]}],
-	]));
-	pane.sync(None);
-	let focus = |id: &str| Output::Event(json!({"ev": "focus", "sf": "s1", "id": id}));
-	let sheet = |pane: &Pane| {
-		let pf = pane.el("pf").expect("prefs drawn");
-		pane.app.ui.children(pf)[0]
-	};
-	// The sheet has the keys (no field focused): a click in the composer
-	// asks for them, one in a read-only field never does, nor one in the
-	// sheet itself.
-	pane.click(pane.el("ed").expect("editor drawn"));
-	pane.click(pane.el("ro").expect("read-only editor drawn"));
-	pane.click(sheet(&pane));
-	assert_eq!(pane.view.take(), [focus("ed")]);
-	// The composer has them: a click in the sheet asks for them back.
-	pane.frame(json!([["focus", "ed"]]));
-	pane.sync(None);
-	pane.click(sheet(&pane));
-	assert_eq!(pane.view.take(), [focus("pf")]);
-}
-
 	assert!(!pane.app.ui.has_class(ed, "md"));
 	assert_eq!(classed(&pane, "ed", "md-hide"), "");
 	assert_eq!(pane.app.ui.text_content(ed), text);

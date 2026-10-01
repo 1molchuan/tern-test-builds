@@ -83,6 +83,8 @@ struct Tool {
 	preview:     Preview,
 	/// The `collapsed` prop last seen.
 	prop:        Option<bool>,
+	/// How far (px) the tail clamp lifts the body's content (0 unclamped).
+	lift:        f32,
 }
 
 /// Statuses the head knows.
@@ -605,48 +607,65 @@ pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<layout::Tog
 
 /// Collapsed with a preview: clamps the body when it is taller, with the
 /// affordance line.
+///
+/// Children fit before their parent, so when the clamp lifts the body's
+/// content somewhere new they fit again: output paints only the lines where
+/// it sits ([`super::term`]).
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+	let lift = clamp(cx, m);
+	let s = m.state::<Tool>();
+	if s.lift == lift {
+		return;
+	}
+	s.lift = lift;
+	cx.st.refit_below(&m.kids);
+}
+
+/// Applies the clamp [`fit`] decides; returns how far it lifts the body's
+/// content.
+fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) -> f32 {
 	let el_ = m.el;
 	let line = cx.st.line;
 	let s = m.state::<Tool>();
 	let (Some(body), Some(more)) = (s.body, s.more) else {
-		return;
+		return 0.0;
 	};
-	let lines = if let (true, Preview::Lines(n) | Preview::Tail(n)) = (s.collapsed, s.preview) { n } else {
- 			cx.ui.remove_class(el_, "clamped");
- 			return;
- 		};
+	let (true, Preview::Lines(lines) | Preview::Tail(lines)) = (s.collapsed, s.preview) else {
+		cx.ui.remove_class(el_, "clamped");
+		return 0.0;
+	};
 	let tail = matches!(s.preview, Preview::Tail(_));
 	#[expect(clippy::cast_precision_loss, reason = "a small line count")]
 	let clamp = lines as f32 * line;
 	let natural = layout::content_height(cx.ui, body);
-	match layout::clamp_state(natural, clamp, line) {
-		Some(hidden) => {
-			cx.ui.add_class(el_, "clamped");
-			cx.ui
-				.set_style_prop(el_, "--sf-clamp", &format!("{}px", cx.st.css(clamp)));
-			if s.more_at == Some((hidden, tail)) {
-				return;
-			}
-			s.more_at = Some((hidden, tail));
-			let noun = if tail { "earlier" } else { "more" };
-			let label = if hidden == 1 {
-				format!("1 {noun} line")
-			} else {
-				format!("{hidden} {noun} lines")
-			};
-			cx.ui.clear_children(more);
-			let l = el(cx.ui, more, Tag::Span, "n");
-			cx.ui.append_text(l, &label);
-			let sep = el(cx.ui, more, Tag::Span, "dot");
-			cx.ui.append_text(sep, "\u{b7}");
-			cx.ui.append_text(more, "Show all");
-			let cap = el(cx.ui, more, Tag::Span, "kbd");
-			cx.ui.append_text(cap, "\u{2303}O");
-			cx.ui.set_attr(more, "title", format!("Show all  {label}"));
-		},
-		None => cx.ui.remove_class(el_, "clamped"),
+	let Some(hidden) = layout::clamp_state(natural, clamp, line) else {
+		cx.ui.remove_class(el_, "clamped");
+		return 0.0;
+	};
+	cx.ui.add_class(el_, "clamped");
+	cx.ui
+		.set_style_prop(el_, "--sf-clamp", &format!("{}px", cx.st.css(clamp)));
+	let lift = if tail { natural - clamp } else { 0.0 };
+	if s.more_at == Some((hidden, tail)) {
+		return lift;
 	}
+	s.more_at = Some((hidden, tail));
+	let noun = if tail { "earlier" } else { "more" };
+	let label = if hidden == 1 {
+		format!("1 {noun} line")
+	} else {
+		format!("{hidden} {noun} lines")
+	};
+	cx.ui.clear_children(more);
+	let l = el(cx.ui, more, Tag::Span, "n");
+	cx.ui.append_text(l, &label);
+	let sep = el(cx.ui, more, Tag::Span, "dot");
+	cx.ui.append_text(sep, "\u{b7}");
+	cx.ui.append_text(more, "Show all");
+	let cap = el(cx.ui, more, Tag::Span, "kbd");
+	cx.ui.append_text(cap, "\u{2303}O");
+	cx.ui.set_attr(more, "title", format!("Show all  {label}"));
+	lift
 }
 
 #[cfg(test)]
