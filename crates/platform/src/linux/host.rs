@@ -547,7 +547,9 @@ impl Host {
 
 	/// Shows or hides web view `id` with the window's next commit; hiding
 	/// the focused one hands the keyboard back (a
-	/// [`WebViewEvent::Focus`](crate::WebViewEvent::Focus) of `false`).
+	/// [`WebViewEvent::Focus`](crate::WebViewEvent::Focus) of `false`). A
+	/// hidden page stops rendering, unless it is driven
+	/// ([`webview_call`](Self::webview_call)): that one runs on unseen.
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
 		self.win.webviews.set_visible(&self.win, id, visible);
 	}

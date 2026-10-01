@@ -2,8 +2,9 @@
 //! it is installed, else WebKitGTK 4.1 ([`super::gtk`]). Each loads once
 //! per process, on the first web view; [`Engine`] creates [`Page`]s, which
 //! hand their frames to the presenter ([`Frame`]) and take input in device
-//! pixels of their frames ([`Input`]). Navigation, page reports and (later)
-//! page driving are the shared [`View`](super::webkit::View)'s.
+//! pixels of their frames ([`Input`]). Navigation and page reports are the
+//! shared [`View`](super::webkit::View)'s; page driving (`super::drive`)
+//! asks the engine here for what differs between them.
 //!
 //! `STENCIL_WEBKIT=wpe` or `=gtk` picks one engine (no fallback), for
 //! comparing them and for systems where one misbehaves.

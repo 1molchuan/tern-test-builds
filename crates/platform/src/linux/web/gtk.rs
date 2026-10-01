@@ -962,9 +962,8 @@ impl Page {
 				}
 			},
 			Input::Scroll { x, y, dx, dy, held } => {
-				// WebKitGTK scrolls a smooth unit by the view's size (device
-				// px) to the power 2/3, as GTK's own scrolling does.
-				let (w, h) = self.size.get();
+				// WebKitGTK takes a smooth scroll's delta in the same device
+				// px a `wl_pointer` axis carries, as WPE WebKit does.
 				let Some(event) = self.event(kind::SCROLL, self.view.raw(), true) else {
 					return;
 				};
@@ -976,8 +975,8 @@ impl Page {
 					(scroll.x_root, scroll.y_root) = (x, y);
 					scroll.state = state(held, 0);
 					scroll.direction = SCROLL_SMOOTH;
-					scroll.delta_x = dx / w.powf(2.0 / 3.0);
-					scroll.delta_y = dy / h.powf(2.0 / 3.0);
+					scroll.delta_x = dx;
+					scroll.delta_y = dy;
 				}
 				self.send(event);
 			},

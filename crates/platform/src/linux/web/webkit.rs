@@ -5,7 +5,8 @@
 //! getting its frames and feeding it input differ ([`super::wpe`],
 //! [`super::gtk`]).
 //!
-//! Page driving builds on this too: `webkit_web_view_evaluate_javascript`
+//! Page driving (`super::drive`) builds on this too:
+//! `webkit_web_view_call_async_javascript_function`
 //! (page or named script world), the user content manager's scripts and
 //! `script-message-received` handlers have the same names in both
 //! libraries, so they join [`Api`] and [`View`] once for both engines.
@@ -37,6 +38,7 @@ api! {
 		fn webkit_uri_request_get_uri(*mut c_void) -> *const c_char;
 		fn webkit_policy_decision_ignore(*mut c_void);
 		fn webkit_network_error_quark() -> u32;
+		fn webkit_policy_error_quark() -> u32;
 		fn webkit_web_view_call_async_javascript_function(*mut c_void, *const c_char, isize, *mut c_void, *const c_char, *const c_char, *mut c_void, AsyncReady, *mut c_void);
 		fn webkit_web_view_call_async_javascript_function_finish(*mut c_void, *mut c_void, *mut *mut GError) -> *mut c_void;
 		fn jsc_value_is_string(*mut c_void) -> c_int;
@@ -83,6 +85,7 @@ api! {
 		fn webkit_policy_decision_use(*mut c_void);
 		fn webkit_policy_decision_download(*mut c_void);
 		fn webkit_authentication_request_is_retry(*mut c_void) -> c_int;
+		fn webkit_authentication_request_get_scheme(*mut c_void) -> c_uint;
 		fn webkit_authentication_request_authenticate(*mut c_void, *mut c_void);
 		fn webkit_credential_new(*const c_char, *const c_char, c_uint) -> *mut c_void;
 		fn webkit_credential_free(*mut c_void);

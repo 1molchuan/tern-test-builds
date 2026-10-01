@@ -77,6 +77,10 @@ const LOAD_COMMITTED: c_uint = 2;
 const LOAD_FINISHED: c_uint = 3;
 /// `WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION`.
 const FOR_SESSION: c_uint = 1;
+/// `WEBKIT_NETWORK_ERROR_CANCELLED`.
+const CANCELLED: c_int = 302;
+/// `WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE`.
+const INTERRUPTED_BY_POLICY: c_int = 102;
 
 /// The script wrapping a world's handlers (`__HOST__`: its private handler)
 /// and, in the isolated world, taking calls for its frame (`__CALLS__`).
@@ -292,6 +296,10 @@ struct Drive {
 	scripts:     Vec<*mut c_void>,
 	/// The main frame's load since it started failed.
 	load_failed: bool,
+	/// The address of a failed load whose error page the engine loads next.
+	error_page:  Option<String>,
+	/// The load under way is the engine's error page (not reported).
+	error_shown: bool,
 }
 
 /// What the driver's signal handlers and callbacks reach.
@@ -516,15 +524,15 @@ impl Inner {
 		// SAFETY: a live view; the arguments dictionary is built, sunk,
 		// read during the call and released; WebKit calls `callback` once.
 		unsafe {
-			let arguments = args.map_or(std::ptr::null_mut(), |args| {
-				let dict = (g.g_variant_dict_new)(std::ptr::null_mut());
-				let key = glib::c_string(ARGS);
-				let text = glib::c_string(args);
-				(g.g_variant_dict_insert_value)(dict, key.as_ptr(), (g.g_variant_new_string)(text.as_ptr()));
-				let variant = (g.g_variant_ref_sink)((g.g_variant_dict_end)(dict));
-				(g.g_variant_dict_unref)(dict);
-				variant
-			});
+			// A null `arguments` makes WPE WebKit skip the body entirely (the
+			// wrapper scripts then install nothing), so the dictionary is
+			// always built (`ARGS` holds the argument list, or none).
+			let dict = (g.g_variant_dict_new)(std::ptr::null_mut());
+			let key = glib::c_string(ARGS);
+			let text = glib::c_string(args.unwrap_or("[]"));
+			(g.g_variant_dict_insert_value)(dict, key.as_ptr(), (g.g_variant_new_string)(text.as_ptr()));
+			let arguments = (g.g_variant_ref_sink)((g.g_variant_dict_end)(dict));
+			(g.g_variant_dict_unref)(dict);
 			(api.webkit_web_view_call_async_javascript_function)(
 				self.view,
 				body.as_ptr(),
@@ -536,9 +544,7 @@ impl Inner {
 				callback,
 				data,
 			);
-			if !arguments.is_null() {
-				(g.g_variant_unref)(arguments);
-			}
+			(g.g_variant_unref)(arguments);
 		}
 	}
 
@@ -713,7 +719,8 @@ impl Inner {
 		};
 		let path_json = path.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
 		let routed = format!(
-			"[[{path_json}],{{\"id\":{call},\"body\":{},\"args\":{},\"world\":\"{world_name}\"}}]",
+			// The id as text: call ids pass 2^53, past JavaScript's exact integers.
+			"[[{path_json}],{{\"id\":\"{call}\",\"body\":{},\"args\":{},\"world\":\"{world_name}\"}}]",
 			json_string(&body),
 			json_string(args),
 		);
@@ -850,6 +857,9 @@ impl Inner {
 				self.after_round_trip(call);
 				None
 			},
+			WebEdit::Undo | WebEdit::Redo if matches!(self.engine, Engine::Wpe(_)) => Some(Err(
+				String::from("edit: WPE WebKit keeps no undo history (WebKitGTK does)"),
+			)),
 			WebEdit::SelectAll | WebEdit::Undo | WebEdit::Redo => {
 				self.command(command);
 				self.after_round_trip(call);
@@ -1387,9 +1397,17 @@ unsafe extern "C" fn on_authenticate(_view: *mut c_void, request: *mut c_void, d
 	let api = inner.api;
 	let credentials = inner.drive.borrow().credentials.clone();
 	// SAFETY: as above.
-	let retry = unsafe { (api.webkit_authentication_request_is_retry)(request) != 0 };
+	let (retry, scheme) = unsafe {
+		(
+			(api.webkit_authentication_request_is_retry)(request) != 0,
+			(api.webkit_authentication_request_get_scheme)(request),
+		)
+	};
+	// HTTP Basic, Digest, NTLM and Negotiate take a user name and password;
+	// server trust and client certificates do not.
+	let http = matches!(scheme, 2 | 3 | 5 | 6);
 	match credentials {
-		Some((user, password)) if !retry => {
+		Some((user, password)) if http && !retry => {
 			let (user, password) = (glib::c_string(&user), glib::c_string(&password));
 			// SAFETY: a fresh credential, copied by the request, then freed.
 			unsafe {
@@ -1423,9 +1441,23 @@ unsafe extern "C" fn on_tls_error(
 	};
 	let host = glib::c_string(&host);
 	inner.engine.allow_certificate(view, certificate, &host);
+	// This load ends without its document (no `load` event to report)…
+	inner.drive.borrow_mut().load_failed = true;
+	// …and is made again once WebKit is done failing it.
+	let api = inner.api;
 	let uri = glib::c_string(&uri);
-	// SAFETY: a live view; WebKit copies the address.
-	unsafe { (inner.api.webkit_web_view_load_uri)(view, uri.as_ptr()) };
+	// SAFETY: the view outlives the driver, whose handlers are this one's;
+	// a reference keeps it for the timer.
+	unsafe { (inner.glib.api.g_object_ref)(view) };
+	let glib = inner.glib;
+	glib.after(0, move || {
+		// SAFETY: the view the reference above keeps alive; WebKit copies
+		// the address.
+		unsafe {
+			(api.webkit_web_view_load_uri)(view, uri.as_ptr());
+			glib.unref(view);
+		}
+	});
 	1
 }
 
@@ -1548,7 +1580,13 @@ unsafe extern "C" fn on_load_changed(view: *mut c_void, event: c_uint, data: *mu
 	// SAFETY: a live view.
 	let url = unsafe { glib::text((inner.api.webkit_web_view_get_uri)(view)) }.unwrap_or_default();
 	match event {
-		LOAD_STARTED => inner.drive.borrow_mut().load_failed = false,
+		LOAD_STARTED => {
+			let mut drive = inner.drive.borrow_mut();
+			drive.load_failed = false;
+			drive.error_shown = drive.error_page.take().is_some_and(|failed| failed == url);
+		},
+		LOAD_COMMITTED if inner.drive.borrow().error_shown => {},
+		LOAD_FINISHED if std::mem::take(&mut inner.drive.borrow_mut().error_shown) => {},
 		LOAD_COMMITTED => {
 			let calls = {
 				let mut drive = inner.drive.borrow_mut();
@@ -1567,16 +1605,30 @@ unsafe extern "C" fn on_load_changed(view: *mut c_void, event: c_uint, data: *mu
 	}
 }
 
-/// `load-failed`: the finished load that follows is no `load` event.
+/// `load-failed`: the finished load that follows is no `load` event, and
+/// the error page the engine then loads (unless the load was canceled or
+/// turned into a download or dropped by a policy) is no page of the site's.
 unsafe extern "C" fn on_load_failed(
 	_view: *mut c_void,
 	_event: c_uint,
-	_uri: *const c_char,
-	_error: *mut GError,
+	uri: *const c_char,
+	error: *mut GError,
 	data: *mut c_void,
 ) -> c_int {
-	// SAFETY: GObject passes the driver connected.
-	unsafe { inner(data) }.drive.borrow_mut().load_failed = true;
+	// SAFETY: GObject passes the driver connected, the failing address and
+	// the (borrowed) error.
+	let (inner, uri, quiet) = unsafe {
+		let inner = inner(data);
+		let api = inner.api;
+		let quiet = !error.is_null()
+			&& (((*error).domain == (api.webkit_network_error_quark)() && (*error).code == CANCELLED)
+				|| ((*error).domain == (api.webkit_policy_error_quark)()
+					&& (*error).code == INTERRUPTED_BY_POLICY));
+		(inner, glib::text(uri), quiet)
+	};
+	let mut drive = inner.drive.borrow_mut();
+	drive.load_failed = true;
+	drive.error_page = if quiet { None } else { uri };
 	0
 }
 

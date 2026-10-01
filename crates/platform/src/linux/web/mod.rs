@@ -14,6 +14,11 @@
 //! the input method's composed text only as typed keys (no preedit), and
 //! keep the app's cursor (neither engine reports the page's cursor here).
 //!
+//! A page's first [`WebCall`] makes it driven ([`drive`]): scripts in the
+//! page and an isolated world, captures ([`capture`]), trusted input
+//! ([`play`]) and the page's dialogs, downloads and policies, reported as
+//! [`WebPageEvent`](crate::WebPageEvent)s.
+//!
 //! Everything a page reports is queued and delivered by the window's next
 //! turn of the loop, never from inside the engine or an app callback.
 
@@ -260,7 +265,10 @@ impl WebViews {
 			present.place(&win.shared, rect, Some(&look), visible);
 		}
 		win.commit_soon();
-		web.with_page(|page| page.set_visible(visible));
+		// A driven page runs on hidden (its scripts wait for its animation
+		// frames); only its surfaces go.
+		let running = visible || web.driver.borrow().is_some();
+		web.with_page(|page| page.set_visible(running));
 		if !visible && self.focused.get() == Some(id) {
 			self.blur();
 		}
@@ -296,6 +304,9 @@ impl WebViews {
 				return Some(Err(String::from("the page did not load")));
 			};
 			web.driver.replace(Some(driver));
+			if !web.visible.get() {
+				web.with_page(|page| page.set_visible(true));
+			}
 		}
 		let driver = web.driver.borrow();
 		driver.as_ref().and_then(|driver| driver.call(call, op))

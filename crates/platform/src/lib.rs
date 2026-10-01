@@ -135,8 +135,8 @@
 //! call them directly: `stencil-window` keeps them in step with the
 //! document's web view slots (`stencil_ui::Document::embed_web`). Their
 //! pages can be driven ([`WebCall`]: scripts, images, trusted input,
-//! cookies, dialogs, downloads, …) on macOS; other hosts answer that they
-//! cannot.
+//! cookies, dialogs, downloads, …) on macOS and Linux; other hosts answer
+//! that they cannot.
 //!
 //! Everything happens on the main thread; the app receives a [`Host`] handle
 //! in every callback. The exceptions need no [`Host`] and run on any

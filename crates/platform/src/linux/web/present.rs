@@ -51,6 +51,8 @@ const SHM_SLOTS: usize = 3;
 /// How long a frame callback may stay outstanding before the page draws on
 /// (a surface the compositor does not repaint gets none).
 const CALLBACK_TIMEOUT: f64 = 0.5;
+/// How often a hidden page that still runs may draw (seconds).
+const HIDDEN_PACE: f64 = 1.0 / 60.0;
 
 /// The user data of a web view's surfaces: the window and view they show,
 /// and which strip.
@@ -214,9 +216,9 @@ pub struct Presenter {
 	callback:    Option<f64>,
 	/// GPU buffers go through shared memory (the compositor refused one).
 	read_back:   bool,
-	/// Frames are read instead of shown until one of this size (device px)
-	/// comes ([`grab`](Self::grab)).
-	grab:        Option<(u32, u32)>,
+	/// Frames are read instead of shown until one of this aspect (width
+	/// over height) comes ([`grab`](Self::grab)).
+	grab:        Option<f64>,
 }
 
 impl Presenter {
@@ -419,10 +421,31 @@ impl Presenter {
 			if i == 0 && fresh && showing {
 				surface.frame(&shared.qh, WebFrame { window: self.window, view: self.view });
 				self.callback = Some(now());
+			} else if i == 0 && fresh {
+				// A hidden page that still runs (a driven one) draws on at
+				// [`HIDDEN_PACE`]: no frame callback comes for it.
+				self.callback = Some(now() - CALLBACK_TIMEOUT + HIDDEN_PACE);
 			}
 			surface.commit();
 		}
 		self.mapped = showing && buffer.is_some();
+		// The compositor holds only attached buffers: a hidden page's frame
+		// (a driven page runs on hidden) is free once the next comes, an
+		// attached one until the compositor lets it go.
+		let held = self.mapped;
+		match self.shown {
+			Shown::Shm(index) => {
+				if let Some(slot) = self.shm[index].as_mut() {
+					slot.busy = held;
+				}
+			},
+			Shown::Dmabuf(key) => {
+				if let Some(host) = self.dmabufs.get_mut(&key) {
+					host.idle = !held;
+				}
+			},
+			Shown::None => {},
+		}
 	}
 
 	/// The buffer of the frame shown.
@@ -435,18 +458,20 @@ impl Presenter {
 	}
 
 	/// Reads the page's next frames instead of showing them (the one shown
-	/// stays) until one of `size` (device px) comes, which goes out as
-	/// [`Effects::grabbed`]; `None` shows frames again.
-	pub const fn grab(&mut self, size: Option<(u32, u32)>) {
-		self.grab = size;
+	/// stays) until one of `aspect` (width over height, to the pixel)
+	/// comes, which goes out as [`Effects::grabbed`]; `None` shows frames
+	/// again.
+	pub const fn grab(&mut self, aspect: Option<f64>) {
+		self.grab = aspect;
 	}
 
 	/// A frame read while grabbing: handed back at once, and taken when it
-	/// has the size waited for.
-	fn grabbed(&mut self, frame: &Frame<'_>, wanted: (u32, u32)) -> Effects {
+	/// has the aspect waited for.
+	fn grabbed(&mut self, frame: &Frame<'_>, aspect: f64) -> Effects {
 		let mut effects = Effects { frame_done: true, ..Effects::default() };
+		let fits = |width: u32, height: u32| (f64::from(width) - aspect * f64::from(height)).abs() <= 2.0;
 		let still = match frame {
-			Frame::Shm(shm) => (wanted == (shm.width, shm.height)).then(|| {
+			Frame::Shm(shm) => fits(shm.width, shm.height).then(|| {
 				let mut rgba = Vec::with_capacity(shm.width as usize * shm.height as usize * 4);
 				let opaque = shm.format == wl_shm::Format::Xrgb8888;
 				for row in shm.data.chunks(shm.stride as usize).take(shm.height as usize) {
@@ -460,7 +485,7 @@ impl Presenter {
 				if !self.dmabufs.contains_key(&dmabuf.key) || self.shown != Shown::Dmabuf(dmabuf.key) {
 					effects.release.push(dmabuf.key);
 				}
-				(wanted == (dmabuf.width, dmabuf.height))
+				fits(dmabuf.width, dmabuf.height)
 					.then(|| egl::read_back(dmabuf))
 					.flatten()
 			},
@@ -474,8 +499,8 @@ impl Presenter {
 
 	/// Shows a new frame of the page.
 	pub fn frame(&mut self, shared: &Shared, frame: Frame<'_>) -> Effects {
-		if let Some(wanted) = self.grab {
-			return self.grabbed(&frame, wanted);
+		if let Some(aspect) = self.grab {
+			return self.grabbed(&frame, aspect);
 		}
 		let mut effects = Effects::default();
 		match frame {

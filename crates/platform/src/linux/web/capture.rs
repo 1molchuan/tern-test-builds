@@ -4,13 +4,13 @@
 //!
 //! WebKitGTK snapshots the viewport or the whole document itself
 //! (`webkit_web_view_get_snapshot`). WPE WebKit has no snapshot: the
-//! viewport is the frame on screen once the page drew (two animation
-//! frames), and the whole document is a frame rendered with the page laid
-//! out at the document's height for the moment (the frames meanwhile are
-//! read, not shown, so the view keeps its last frame; layout that depends on
-//! the viewport's height sees the taller one). Either way the still is in
-//! the page's device px; a worker crops and scales it to the size asked for
-//! and encodes it ([`stencil_image`]).
+//! viewport is the page's last frame once it drew (two animation frames; a
+//! driven page draws on while hidden), and the whole document is a frame
+//! rendered with the page laid out at the document's height for the moment
+//! (the frames meanwhile are read, not shown, so the view keeps its last
+//! frame; layout that depends on the viewport's height sees the taller
+//! one). Either way the still is in the page's device px; a worker crops
+//! and scales it to the size asked for and encodes it ([`stencil_image`]).
 //!
 //! The PDF is WebKitGTK's print-to-file output (paginated by the default
 //! page setup). WPE WebKit cannot print: its PDF is the whole document's
@@ -156,70 +156,82 @@ pub fn pdf(inner: &Rc<Inner>, call: u64) -> Option<Result<WebAnswer, String>> {
 /// A still of the viewport, or of the whole document (`full`), handed to
 /// `then`.
 fn still(inner: &Rc<Inner>, full: bool, then: impl FnOnce(Result<Still, String>) + 'static) {
-	let Some(web) = inner.web.upgrade() else {
+	let this = Rc::downgrade(inner);
+	// The page draws what was just done to it, then is measured.
+	inner.run_patiently(SETTLE, WebWorld::Isolated, 500, move || {
+		let Some(inner) = this.upgrade() else {
+			return;
+		};
+		let geometry = format!("return [innerWidth, innerHeight, {EXTENT}].join();");
+		inner.run(&geometry, None, WebWorld::Isolated, move |geometry| {
+			let parts: Option<Vec<f64>> = geometry
+				.ok()
+				.flatten()
+				.and_then(|t| t.split(',').map(|p| p.parse().ok()).collect());
+			let Some(&[iw, ih, dw, dh]) = parts.as_deref() else {
+				then(Err(String::from("capture: the page's size is unknown")));
+				return;
+			};
+			still_of(&this, full, (iw.max(1.0), ih.max(1.0)), (dw.max(iw), dh.max(ih)), then);
+		});
+	});
+}
+
+/// [`still`] of a page whose viewport is `view` CSS px and document `doc`.
+/// Its scale is the image's own over the CSS px it covers (the engines may
+/// round the device scale).
+fn still_of(
+	inner: &std::rc::Weak<Inner>,
+	full: bool,
+	view: (f64, f64),
+	doc: (f64, f64),
+	then: impl FnOnce(Result<Still, String>) + 'static,
+) {
+	let Some(web) = inner.upgrade().and_then(|inner| inner.web.upgrade()) else {
 		then(Err(String::from("capture: the page is gone")));
 		return;
 	};
-	let scale = web.layout.get().2;
-	let scale = if scale > 0.0 { scale } else { 1.0 };
+	let (width, height) = if full { doc } else { view };
 	let wpe = web.page.borrow().as_ref().is_some_and(super::engine::Page::is_wpe);
 	if !wpe {
 		web.with_page(|page| {
-			page.snapshot(full, move |image| then(image.map(|image| Still { image, scale })));
+			page.snapshot(full, move |image| {
+				then(image.map(|image| Still { scale: f64::from(image.width) / width, image }));
+			});
 		});
 		return;
 	}
 	if !full {
-		let this = Rc::downgrade(inner);
-		inner.run_patiently(SETTLE, WebWorld::Isolated, 500, move || {
-			let Some(web) = this.upgrade().and_then(|inner| inner.web.upgrade()) else {
-				return;
-			};
-			let shown = web.visible.get().then(|| web.present.borrow().snapshot()).flatten();
-			if let Some(image) = shown {
-				then(Ok(Still { image, scale }));
-			} else {
-				let (width, height, _) = web.layout.get();
-				let size = (
-					(f64::from(width) * scale).round() as u32,
-					(f64::from(height) * scale).round() as u32,
-				);
-				grab(&this, size, None, then);
-			}
-		});
+		// The page's last frame (a driven page draws on while hidden),
+		// unless its shape is not the viewport's yet.
+		let last = web
+			.present
+			.borrow()
+			.snapshot()
+			.filter(|image| (f64::from(image.width) - width / height * f64::from(image.height)).abs() <= 2.0);
+		match last {
+			Some(image) => then(Ok(Still { scale: f64::from(image.width) / width, image })),
+			None => grab(inner, (width, height), None, then),
+		}
 		return;
 	}
-	let this = Rc::downgrade(inner);
-	let extent = format!("return {EXTENT};");
-	inner.run(&extent, None, WebWorld::Isolated, move |extent| {
-		let parts: Option<Vec<f64>> = extent
-			.ok()
-			.flatten()
-			.and_then(|t| t.split(',').map(|p| p.parse().ok()).collect());
-		let Some(&[width, height]) = parts.as_deref() else {
-			then(Err(String::from("capture: the page's size is unknown")));
-			return;
-		};
-		let (layout_w, _, _) = web.layout.get();
-		let width = width.max(f64::from(layout_w));
-		if width * scale > MAX_FRAME || height * scale > MAX_FRAME {
-			then(Err(format!(
-				"capture: WPE WebKit renders at most {MAX_FRAME} px a side; the document is {width}×{height} \
-				 CSS px at {scale} px each"
-			)));
-			return;
-		}
-		let size = ((width * scale).round() as u32, (height * scale).round() as u32);
-		grab(&this, size, Some((width.round() as u32, height.round() as u32)), then);
-	});
+	let scale = web.layout.get().2.max(1.0);
+	if width * scale > MAX_FRAME || height * scale > MAX_FRAME {
+		then(Err(format!(
+			"capture: WPE WebKit renders at most {MAX_FRAME} px a side; the document is {width}×{height} \
+			 CSS px at {scale} px each"
+		)));
+		return;
+	}
+	grab(inner, (width, height), Some((width.round() as u32, height.round() as u32)), then);
 }
 
-/// Waits for (and reads) the next frame of `size` device px, the page laid
-/// out at `layout` CSS px meanwhile when given (and shown, if hidden), then
+/// Waits for (and reads) the next frame showing `area` CSS px (by its
+/// shape), the page laid out at `layout` CSS px meanwhile when given, then
 /// lays it out as before.
 fn grab(
 	inner: &std::rc::Weak<Inner>,
-	size: (u32, u32),
+	area: (f64, f64),
 	layout: Option<(u32, u32)>,
 	then: impl FnOnce(Result<Still, String>) + 'static,
 ) {
@@ -231,7 +243,6 @@ fn grab(
 		return;
 	};
 	let (width, height, scale) = web.layout.get();
-	let hidden = !web.visible.get();
 	let restore = {
 		let web = Rc::downgrade(&web);
 		move || {
@@ -240,14 +251,9 @@ fn grab(
 			};
 			web.present.borrow_mut().grab(None);
 			web.grabbing.take();
-			web.with_page(|page| {
-				if layout.is_some() {
-					page.resize(width, height, scale);
-				}
-				if hidden {
-					page.set_visible(false);
-				}
-			});
+			if layout.is_some() {
+				web.with_page(|page| page.resize(width, height, scale));
+			}
 		}
 	};
 	let then = Rc::new(std::cell::Cell::new(Some(Box::new(then) as Box<dyn FnOnce(Result<Still, String>)>)));
@@ -268,19 +274,14 @@ fn grab(
 		glib.after(0, move || {
 			restore();
 			if let Some(then) = then.take() {
-				then(Ok(Still { image, scale }));
+				then(Ok(Still { scale: f64::from(image.width) / area.0, image }));
 			}
 		});
 	})));
-	web.present.borrow_mut().grab(Some(size));
-	web.with_page(|page| {
-		if hidden {
-			page.set_visible(true);
-		}
-		if let Some((w, h)) = layout {
-			page.resize(w, h, scale);
-		}
-	});
+	web.present.borrow_mut().grab(Some(area.0 / area.1));
+	if let Some((w, h)) = layout {
+		web.with_page(|page| page.resize(w, h, scale));
+	}
 }
 
 /// The CSS px `area` of `still` at `width` × `height` px: box-filtered

@@ -34,7 +34,10 @@
 //! the settings portal (`gdbus`). Web views (see `web`) are pages of WPE
 //! WebKit, else WebKitGTK 4.1, loaded at run time when installed, drawn on
 //! subsurfaces of the window; the engine's GLib main context runs inside
-//! this loop. What Wayland and the desktop have no equivalent for (Dock and
+//! this loop, and both engines' pages are driven
+//! ([`Host::webview_call`](crate::Host::webview_call): scripts, captures,
+//! PDFs, trusted input, cookies, dialogs, downloads, policies) like the
+//! macOS host's. What Wayland and the desktop have no equivalent for (Dock and
 //! tray menus, badges, progress, global shortcuts, idle time, the cursor's
 //! screen position, sharing, accessibility through AT-SPI) is a documented
 //! no-op or [`HostError::Unsupported`](crate::HostError::Unsupported).
