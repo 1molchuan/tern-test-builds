@@ -5,7 +5,7 @@
 //! fragments and glyph runs wholly outside the clip bounds are culled (see
 //! [`emit`]).
 
-use std::{cell::Ref, ops::Range};
+use std::{cell::Ref, cmp::Ordering, ops::Range};
 
 use stencil_color::Rgba;
 
@@ -104,9 +104,9 @@ impl ParagraphInfo {
 		let start = para
 			.lines
 			.partition_point(|line| dy + line.y + self.line_height + grow < view.y);
-		let end = para
-			.lines
-			.partition_point(|line| !(view.bottom() < dy + line.y - grow));
+		let end = para.lines.partition_point(|line| {
+			view.bottom().partial_cmp(&(dy + line.y - grow)) != Some(Ordering::Less)
+		});
 		start.min(end)..end
 	}
 

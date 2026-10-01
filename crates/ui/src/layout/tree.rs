@@ -13,9 +13,9 @@ use taffy::{
 	AvailableSpace, BlockContext, Cache, CacheTree, CollapsibleMarginSet, Display, Layout,
 	LayoutBlockContainer, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput,
 	LayoutPartialTree, Line, Overflow, Point, Rect, RequestedAxis, ResolveOrZero, RunMode, Size,
-	SizingMode, Style,
-	TraversePartialTree, compute_block_layout, compute_cached_layout, compute_flexbox_layout,
-	compute_grid_layout, compute_hidden_layout, compute_leaf_layout, compute_root_layout,
+	SizingMode, Style, TraversePartialTree, compute_block_layout, compute_cached_layout,
+	compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
+	compute_root_layout,
 };
 
 use super::{
@@ -681,6 +681,7 @@ impl Tree<'_> {
 		if kind == Kind::Input {
 			self.emit_input(n);
 		}
+		self.doc.clamp_scroll_offset(n);
 		self.doc.flush_times.emitted += 1;
 		if let Some(trace) = &mut self.doc.work_trace {
 			trace.emitted.push(n);
@@ -947,8 +948,8 @@ impl Tree<'_> {
 	}
 
 	/// Sets a textarea's scrollable extent to its text plus padding (content
-	/// overflowing the box scrolls, like `overflow: auto`) and clamps its
-	/// scroll offset into the new extent.
+	/// overflowing the box scrolls, like `overflow: auto`); [`Self::emit_box`]
+	/// clamps its scroll offset into it.
 	fn emit_textarea(&mut self, n: NodeId) {
 		let nl = &mut self.doc.nodes[n].layout;
 		let Some(field) = &nl.data.input else {
@@ -959,12 +960,6 @@ impl Tree<'_> {
 			[nl.width - nl.border[1] - nl.border[3], nl.height - nl.border[0] - nl.border[2]];
 		nl.scroll_width = quantize((nl.padding[3] + text[0] + nl.padding[1]).max(client[0]));
 		nl.scroll_height = quantize((nl.padding[0] + text[1] + nl.padding[2]).max(client[1]));
-		let max = self.doc.max_scroll(n);
-		let scroll = self.doc.nodes[n].scroll;
-		let clamped = [scroll[0].min(max[0]), scroll[1].min(max[1])];
-		if clamped != scroll {
-			self.doc.set_scroll(n, clamped[0], clamped[1]);
-		}
 	}
 
 	/// Marks DOM children of `n` (through `display: contents`) that generate no

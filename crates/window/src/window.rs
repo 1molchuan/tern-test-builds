@@ -374,7 +374,9 @@ impl<D: Doc> DocWindow<D> {
 					None => Some(Err(String::from("the element shows no page"))),
 				};
 				if let Some(result) = answered {
-					self.doc.web_report(node, WebReport::Answer { call, result });
+					self
+						.doc
+						.web_report(node, WebReport::Answer { call, result });
 				}
 			}
 		}
@@ -453,10 +455,17 @@ impl<D: Doc> DocWindow<D> {
 					bytes:  still.rgba,
 				});
 				let delivered =
-					Ui::web_event(&mut self.doc, D::ui, node, stencil_ui::WebEvent::Snapshot { key, size });
+					Ui::web_event(&mut self.doc, D::ui, node, stencil_ui::WebEvent::Snapshot {
+						key,
+						size,
+					});
 				// The slot owns it from here; without one nothing does.
 				let ui = self.doc.ui();
-				if ui.web_slot(node).and_then(|s| s.still).is_none_or(|(kept, _)| kept != key) {
+				if ui
+					.web_slot(node)
+					.and_then(|s| s.still)
+					.is_none_or(|(kept, _)| kept != key)
+				{
 					ui.remove_image(key);
 				}
 				return delivered;

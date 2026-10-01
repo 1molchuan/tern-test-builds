@@ -861,8 +861,7 @@ fn glide(
 		(from.y + from.h).max(to.y + to.h) - y,
 	);
 	let pill = ui!(ui, host => <span class="tb-pill" aria-hidden="true"/>).root;
-	let style =
-		format!("left:{}px;top:{}px;width:{}px;height:{}px", over.x, over.y, over.w, over.h);
+	let style = format!("left:{}px;top:{}px;width:{}px;height:{}px", over.x, over.y, over.w, over.h);
 	ui.set_style(pill, style.as_str());
 	ui.add_class(host, "flying");
 	let radius = if layout == Layout::Studio {

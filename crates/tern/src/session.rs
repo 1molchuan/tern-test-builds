@@ -2102,7 +2102,8 @@ impl Session {
 	/// held-back hosts are left out: [`Self::poll`] does not pump them.
 	pub fn sync_deadline(&self) -> Option<std::time::Instant> {
 		let held = self.held_hosts();
-		self.panes
+		self
+			.panes
 			.iter()
 			.filter(|p| !held.contains(&hosts::host_of(p.id)))
 			.filter_map(|p| p.term.as_ref()?.sync_deadline())

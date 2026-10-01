@@ -765,7 +765,10 @@ pub fn sync(app: &mut Tern) {
 		sync_card(ui, view, pane);
 		// A program drawing a live surface shows its own progress (omp's
 		// composer takes the live tint): the bar steps aside.
-		let own = pane.term.as_ref().is_some_and(|t| view.surfaces.live(t).is_some());
+		let own = pane
+			.term
+			.as_ref()
+			.is_some_and(|t| view.surfaces.live(t).is_some());
 		sync_progress(ui, view, pane.progress.filter(|_| !own));
 		if pane.bells > view.bells {
 			view.bells = pane.bells;

@@ -2,9 +2,9 @@
 //! reference harness (`tools/ref/scenario.ts`).
 //!
 //! One command per line, `#` starts a comment, double-quoted strings may
-//! contain spaces and `\"` / `\\` / `\n` (newline) / `\t` (tab) escapes. The grammar, argument rules and
-//! error messages mirror the harness so a script fails the same way on both
-//! sides.
+//! contain spaces and `\"` / `\\` / `\n` (newline) / `\t` (tab) escapes. The
+//! grammar, argument rules and error messages mirror the harness so a script
+//! fails the same way on both sides.
 //!
 //! [`Op`]s are the harness's own commands (viewport, time, input, shots);
 //! every app runs them the same way. [`World`] commands are the app's hooks
@@ -75,10 +75,10 @@
 //!   URLs enters the window at `TARGET` (`X Y`, or the centre of the first
 //!   element matching a one-token selector), moves over it and drops; the
 //!   operation word limits the source to that operation (default: any). The
-//!   drop operation the document chose is the result; a target that rejects
-//!   the drag gets no `Drop` (the drag leaves) and the command fails. `hold`
-//!   keeps the drag hovering there instead of dropping, so a shot shows the
-//!   target's drag-over highlight; the next `drop` moves it on.
+//!   drop operation the document chose is the result; a target that rejects the
+//!   drag gets no `Drop` (the drag leaves) and the command fails. `hold` keeps
+//!   the drag hovering there instead of dropping, so a shot shows the target's
+//!   drag-over highlight; the next `drop` moves it on.
 //! - `drag-end [copy|move|link|none]`: the system ends the target document's
 //!   drag out of the window
 //!   ([`Document::start_drag`](stencil_ui::Document::start_drag)) with that

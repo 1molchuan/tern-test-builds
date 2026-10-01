@@ -84,10 +84,10 @@
 //! - [`Secrets`] ([`secrets()`]) is the app's secure storage (Electron's
 //!   `safeStorage` and keychain secrets), for handlers and workers: the
 //!   system's store under the app id in a window (owner-only files under the
-//!   app's state directory instead in an ad-hoc signed or unsigned macOS
-//!   build, which the keychain would re-ask about after every rebuild), a
-//!   fresh in-memory store per boot headless (`ctl system` lists the account
-//!   names of both, never values).
+//!   app's state directory instead in an ad-hoc signed or unsigned macOS build,
+//!   which the keychain would re-ask about after every rebuild), a fresh
+//!   in-memory store per boot headless (`ctl system` lists the account names of
+//!   both, never values).
 //! - Spell checking (Chromium's spellcheck in Electron text fields): windows
 //!   install the platform checker ([`stencil_platform::spelling`]) and check
 //!   the fields [`stencil_ui`] queues on a worker thread (debounced, latest
@@ -188,10 +188,10 @@ mod bundle;
 pub mod cli;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod control;
-#[cfg(not(target_arch = "wasm32"))]
-mod help;
 mod convert;
 pub mod dump;
+#[cfg(not(target_arch = "wasm32"))]
+mod help;
 #[cfg(not(target_arch = "wasm32"))]
 mod live;
 mod menus;
@@ -215,9 +215,9 @@ use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use app::{App, CommandError, Companion, Mode, Settle};
+pub use convert::{cursor, edit_command, key, modifiers, scroll_phase, translate};
 #[cfg(not(target_arch = "wasm32"))]
 pub use help::Help;
-pub use convert::{cursor, edit_command, key, modifiers, scroll_phase, translate};
 pub use menus::{Menus, icon_image};
 #[cfg(not(target_arch = "wasm32"))]
 pub use pane::Pane;

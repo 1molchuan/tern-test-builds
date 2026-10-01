@@ -145,8 +145,9 @@ pub fn focus_field(app: &mut Tern) {
 /// Whether `url` is a web address (`http:` or `https:`), what a browser
 /// block shows.
 pub fn is_web(url: &str) -> bool {
-	url.split_once(':')
-		.is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+	url.split_once(':').is_some_and(|(scheme, _)| {
+		scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+	})
 }
 
 /// Whether the focused pane is a browser block.

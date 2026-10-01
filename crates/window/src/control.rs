@@ -549,7 +549,9 @@ impl Control {
 			"webcall" => match rest.find('{') {
 				Some(at) if !rest[..at].trim().is_empty() => serde_json::from_str::<Value>(&rest[at..])
 					.map_err(|e| format!("webcall: bad JSON: {e}"))
-					.and_then(|call| crate::webcall::parse_call(&call).map_err(|e| format!("webcall: {e}")))
+					.and_then(|call| {
+						crate::webcall::parse_call(&call).map_err(|e| format!("webcall: {e}"))
+					})
 					.map(|call| Self::WebCall { selector: rest[..at].trim().to_owned(), call }),
 				_ => Err("webcall: expected SELECTOR JSON".to_owned()),
 			},
@@ -885,7 +887,10 @@ mod tests {
 				call:     crate::webcall::WebCall::Agent(Some("x".to_owned())),
 			}))
 		);
-		assert!(matches!(Control::parse(r#"webcall {"op":"pdf"}"#), Some(Err(_))), "a selector is needed");
+		assert!(
+			matches!(Control::parse(r#"webcall {"op":"pdf"}"#), Some(Err(_))),
+			"a selector is needed"
+		);
 		assert!(matches!(Control::parse(r#"webcall .p {"op":"fly"}"#), Some(Err(_))));
 		assert_eq!(Control::parse("a11y click .x"), None);
 	}

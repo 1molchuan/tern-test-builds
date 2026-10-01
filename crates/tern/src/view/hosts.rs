@@ -9,13 +9,12 @@
 //!   with their keycaps: new session there, switch host, disconnect; and who
 //!   else is attached there (presence): each other window, script or remote
 //!   client with its identity chain, its kind and since when.
-//! - **The peer stack** beside the host button: the signed-in Stencil
-//!   account's picture or initial first ([`gate::signed_in_as`],
-//!   [`super::picture`]), then the initials of
-//!   the other windows and remote clients attached to the current session's
-//!   host (scripts come and go too fast to show there); shown while either
-//!   is there. A press opens the host popover, which leads with the account
-//!   (Go to Stencil, Sign out) while signed in.
+//! - **The peer stack** beside the host button: the signed-in Stencil account's
+//!   picture or initial first ([`gate::signed_in_as`], [`super::picture`]),
+//!   then the initials of the other windows and remote clients attached to the
+//!   current session's host (scripts come and go too fast to show there); shown
+//!   while either is there. A press opens the host popover, which leads with
+//!   the account (Go to Stencil, Sign out) while signed in.
 //! - **Add remote host** (⌃⌘N): a dialog taking an address, an iroh endpoint id
 //!   or a peer found on the tailnet
 //!   ([`remote::discover`](crate::daemon::remote::discover)), and the user to
@@ -38,8 +37,10 @@ use stencil_kit::{Kbd, Kbds};
 use stencil_ui::{Component, Event, ImageKey, Key, NodeId, ui};
 
 use super::{Tern, commands::Command, gate, palette, picture::Picture, sessions};
-use crate::daemon::identity::Identity;
-use crate::session::hosts::{Host, HostId, HostState};
+use crate::{
+	daemon::identity::Identity,
+	session::hosts::{Host, HostId, HostState},
+};
 
 /// Gap between the popover and the viewport edge (px).
 const EDGE: f32 = 8.0;
@@ -363,7 +364,9 @@ fn sync_stack(app: &mut Tern) {
 	let names: Vec<&str> = next.iter().map(|o| o.name.as_str()).collect();
 	let title = match (&me, names.is_empty()) {
 		(Some(me), true) => format!("Signed in to Stencil as {me}"),
-		(Some(me), false) => format!("Signed in to Stencil as {me} · Also here: {}", names.join(", ")),
+		(Some(me), false) => {
+			format!("Signed in to Stencil as {me} · Also here: {}", names.join(", "))
+		},
 		(None, _) => format!("Also here: {}", names.join(", ")),
 	};
 	let ui = &mut app.ui;
@@ -373,7 +376,9 @@ fn sync_stack(app: &mut Tern) {
 	ui.set_attr(stack, "title", title.clone());
 	ui.set_attr(stack, "aria-label", title);
 	if let Some(me) = &me {
-		let av = ui!(ui, stack => <span class="tn-peer-av tn-me" aria-hidden="true">{initial(me)}</span>).root;
+		let av =
+			ui!(ui, stack => <span class="tn-peer-av tn-me" aria-hidden="true">{initial(me)}</span>)
+				.root;
 		app.picture.paint(ui, av);
 	}
 	for other in next.iter().take(STACK) {

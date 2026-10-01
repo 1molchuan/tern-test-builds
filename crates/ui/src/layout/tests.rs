@@ -275,6 +275,26 @@ fn textarea_wraps_its_value_and_scrolls_the_overflow() {
 }
 
 #[test]
+fn scroll_offsets_clamp_when_the_overflow_goes() {
+	let mut d = doc(
+		".s{width:100px;height:50px;overflow-y:auto;overflow-x:hidden}.wide{width:300px;height:\
+		 200px}",
+	);
+	let body = d.body();
+	let scroller = el(&mut d, body, Tag::Div, "s");
+	let content = el(&mut d, scroller, Tag::Div, "wide");
+	d.flush();
+	d.set_scroll(scroller, 40.0, 100.0);
+	// The content narrows to fit: no horizontal overflow remains to scroll.
+	d.set_style_prop(content, "width", "80px");
+	d.flush();
+	assert_eq!(d.node(scroller).scroll, [0.0, 100.0], "only the vanished overflow resets");
+	d.set_style_prop(content, "height", "70px");
+	d.flush();
+	assert_eq!(d.node(scroller).scroll, [0.0, 20.0], "a shorter content clamps to its new end");
+}
+
+#[test]
 fn auto_margins_center_with_max_width() {
 	let mut d = doc(".doc{max-width:400px;margin:0 auto;height:10px}");
 	let body = d.body();
@@ -1156,7 +1176,12 @@ fn a_slot_moved_inside_its_plane_lays_out_the_slot_alone() {
 	});
 	let row = nodes[1 + 5 * 3];
 	assert!(!laid_out.contains(&nodes[0]), "the plane was laid out: {laid_out:?}");
-	assert!(laid_out.iter().all(|&n| d.inclusive_ancestors(n).any(|a| a == row)), "{laid_out:?}");
+	assert!(
+		laid_out
+			.iter()
+			.all(|&n| d.inclusive_ancestors(n).any(|a| a == row)),
+		"{laid_out:?}"
+	);
 	assert_eq!(d.node(row).layout.y, 1200.0);
 	// Out of the plane, or its padding past its box: the plane lays it out
 	// (`relayout` checks the geometry against a fresh layout).

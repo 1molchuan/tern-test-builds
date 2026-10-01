@@ -271,11 +271,21 @@ impl Document {
 	/// browser does after content shrinks, and on `scrollTop` writes). Brings
 	/// layout up to date first. Queues a Scroll event when the offset changed.
 	pub fn clamp_scroll(&mut self, node: NodeId) {
+		if self.node(node).scroll == [0.0, 0.0] {
+			return;
+		}
+		self.flush();
+		self.clamp_scroll_offset(node);
+	}
+
+	/// [`Document::clamp_scroll`] against the layout as it stands: layout
+	/// calls it on every box it writes, so an offset never outlives the
+	/// overflow it scrolled (a box that narrows keeps no stale offset).
+	pub(crate) fn clamp_scroll_offset(&mut self, node: NodeId) {
 		let current = self.node(node).scroll;
 		if current == [0.0, 0.0] {
 			return;
 		}
-		self.flush();
 		let max = max_scroll(self, node);
 		let next = [current[0].clamp(0.0, max[0]), current[1].clamp(0.0, max[1])];
 		if next != current {

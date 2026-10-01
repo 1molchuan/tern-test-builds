@@ -589,12 +589,8 @@ impl Flow {
 			respond_page(stream, "502 Bad Gateway", "Couldn't sign in to Tern", &message);
 			return SignIn::Failed(message);
 		};
-		let stored = Stored {
-			refresh_token: Some(refresh_token),
-			account,
-			checked: now(),
-			claims: CLAIMS,
-		};
+		let stored =
+			Stored { refresh_token: Some(refresh_token), account, checked: now(), claims: CLAIMS };
 		let saved = {
 			let _lock = session_lock();
 			stored.save(secrets).err()

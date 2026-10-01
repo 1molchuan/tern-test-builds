@@ -196,9 +196,10 @@ fn fetch(url: &str) -> Result<Vec<PremulBitmap>, String> {
 	use sha2::{Digest, Sha256};
 	use stencil_platform::user::Env;
 
-	let cached = Env::current()
-		.cache_dir("Tern")
-		.map(|dir| dir.join("avatars").join(crate::update::hex(&Sha256::digest(url))));
+	let cached = Env::current().cache_dir("Tern").map(|dir| {
+		dir.join("avatars")
+			.join(crate::update::hex(&Sha256::digest(url)))
+	});
 	if let Some(levels) = cached
 		.as_deref()
 		.and_then(|path| read(path).ok())
@@ -294,7 +295,11 @@ mod tests {
 		let (w, h) = (600, 400);
 		let pixels: Vec<Rgba8> = (0..w * h)
 			.map(|i| {
-				if (100..500).contains(&(i % w)) { Rgba8([0, 0, 255, 255]) } else { Rgba8([255, 0, 0, 255]) }
+				if (100..500).contains(&(i % w)) {
+					Rgba8([0, 0, 255, 255])
+				} else {
+					Rgba8([255, 0, 0, 255])
+				}
 			})
 			.collect();
 		let mut png = Vec::new();

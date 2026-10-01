@@ -18,12 +18,12 @@
 //! (`view::hosts`, [`signed_in_as`]; its picture: [`picture`]) sign out
 //! ([`sign_out`]), which shows the gate again.
 
-use std::{fmt, path::PathBuf};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::sync::{
 	Arc,
 	atomic::{AtomicBool, Ordering},
 };
+use std::{fmt, path::PathBuf};
 
 use serde_json::{Value, json};
 use stencil_icons::Icon;
@@ -537,9 +537,7 @@ pub fn launch(app: &mut Tern) {
 			}
 		},
 		Err(e) => {
-			gate.phase = Phase::Failed(format!(
-				"Tern couldn't read your sign-in from the system's secret store: {e}"
-			));
+			gate.phase = Phase::Failed(format!("Tern couldn't read your saved sign-in: {e}"));
 		},
 	}
 	gate.secrets = Some(secrets);

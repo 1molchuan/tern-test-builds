@@ -1330,6 +1330,29 @@ fn a_cmd_click_on_a_markdown_link_opens_it() {
 }
 
 #[test]
+fn plain_links_open_inline_links_on_click_but_not_node_links_or_shift_clicks() {
+	let mut pane = Pane::new();
+	pane.plain = true;
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "m", "k": "md", "p": {"text": "see [Google](https://google.com) now"}},
+		{"id": "t", "k": "text", "p": {"text": "card", "href": "https://card.example"}},
+	]}]]));
+	pane.sync(None);
+	let a = pane.app.ui.query_all("a[href]").expect("selector")[0];
+	let shift = Modifiers { shift: true, ..Modifiers::default() };
+	pane.click_with(a, shift);
+	pane.click(pane.el("t").expect("t"));
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [], "⇧-click and a node's href keep to ⌘");
+	pane.click(a);
+	pane.sync(None);
+	assert_eq!(pane.view.take(), [Output::Open {
+		target: "https://google.com".into(),
+		mods:   Modifiers::default(),
+	}]);
+}
+
+#[test]
 fn a_cmd_click_on_a_link_opens_it_over_its_item_or_click_action() {
 	let link = |url: &str| json!([{"t": "here", "href": url}, {"t": " and more"}]);
 	let mut pane = Pane::new();

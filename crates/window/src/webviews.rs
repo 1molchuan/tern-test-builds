@@ -434,7 +434,9 @@ impl WebViews {
 
 	/// Notes that view `id` answered call `call`.
 	pub fn answered(&mut self, id: WebViewId, call: u64) {
-		self.awaited.retain(|&(of, _, awaited)| (of, awaited) != (id, call));
+		self
+			.awaited
+			.retain(|&(of, _, awaited)| (of, awaited) != (id, call));
 	}
 
 	/// Takes the calls whose view went unanswered since the last call: the
