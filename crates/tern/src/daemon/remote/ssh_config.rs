@@ -6,18 +6,17 @@
 //!
 //! The subset `ssh_config(5)` defines for those two, nothing else:
 //! - `Host` blocks: whitespace-separated patterns with `*` and `?`, case
-//!   insensitive, `!` negating (a matching negation excludes the block
-//!   whatever else matches). Lines before the first `Host` apply to every
-//!   host.
+//!   insensitive, `!` negating (a matching negation excludes the block whatever
+//!   else matches). Lines before the first `Host` apply to every host.
 //! - `Match all` applies everywhere; any other `Match` (its criteria can run
 //!   commands or depend on the final user and address) is taken as not
 //!   matching, so its block is skipped rather than guessed at.
-//! - The first value obtained wins (`IdentityAgent`); `IdentityFile`s add
-//!   up, in order.
+//! - The first value obtained wins (`IdentityAgent`); `IdentityFile`s add up,
+//!   in order.
 //! - Values may be quoted. Paths expand a leading `~` and the tokens `%d`
 //!   (home), `%u` (local user), `%h` (host), `%r` (remote user) and `%%`.
-//! - `IdentityAgent none` turns the agent off; `SSH_AUTH_SOCK` or `$NAME`
-//!   reads that environment variable.
+//! - `IdentityAgent none` turns the agent off; `SSH_AUTH_SOCK` or `$NAME` reads
+//!   that environment variable.
 //! - `Include` (up to 16 deep) reads more files; relative paths are under
 //!   `~/.ssh` (or `/etc/ssh` for the system file), and `*`/`?` glob the file
 //!   name, in sorted order.
@@ -175,7 +174,10 @@ fn identity_agent(value: &str, ctx: &Context<'_>) -> IdentityAgent {
 	} else if value == "SSH_AUTH_SOCK" {
 		IdentityAgent::Env(value.to_owned())
 	} else if let Some(name) = value.strip_prefix('$') {
-		let name = name.strip_prefix('{').and_then(|n| n.strip_suffix('}')).unwrap_or(name);
+		let name = name
+			.strip_prefix('{')
+			.and_then(|n| n.strip_suffix('}'))
+			.unwrap_or(name);
 		IdentityAgent::Env(name.to_owned())
 	} else {
 		IdentityAgent::Path(PathBuf::from(expand(value, ctx)))
@@ -254,7 +256,11 @@ fn words(text: &str) -> Vec<String> {
 		let mut quote = None;
 		while let Some(c) = chars.next() {
 			match (c, quote) {
-				('\\', _) if chars.peek().is_some_and(|&n| matches!(n, '"' | '\'' | '\\' | ' ')) => {
+				('\\', _)
+					if chars
+						.peek()
+						.is_some_and(|&n| matches!(n, '"' | '\'' | '\\' | ' ')) =>
+				{
 					word.extend(chars.next());
 				},
 				('"' | '\'', None) => quote = Some(c),
@@ -282,8 +288,9 @@ mod tests {
 
 	#[test]
 	fn first_agent_wins_and_identity_files_add_up_in_order() {
-		let text = "Host devbox\n  IdentityAgent ~/one.sock\n  IdentityFile ~/.ssh/devbox\n\
-		            Host *\n  IdentityAgent /two.sock\n  IdentityFile=\"/keys/%r@%h key\"\n";
+		let text =
+			"Host devbox\n  IdentityAgent ~/one.sock\n  IdentityFile ~/.ssh/devbox\nHost *\n  \
+			 IdentityAgent /two.sock\n  IdentityFile=\"/keys/%r@%h key\"\n";
 		let got = config(text, "devbox");
 		assert_eq!(got.agent, Some(IdentityAgent::Path(PathBuf::from("/home/me/one.sock"))));
 		assert_eq!(got.identity_files, [
@@ -302,17 +309,27 @@ mod tests {
 		assert_eq!(config(text, "dev1").identity_files.len(), 1);
 		assert!(config(text, "bastion.corp").identity_files.is_empty());
 		assert!(config(text, "dev10").identity_files.is_empty());
-		assert!(config("Host !devbox\n  IdentityFile /k\n", "other").identity_files.is_empty());
+		assert!(
+			config("Host !devbox\n  IdentityFile /k\n", "other")
+				.identity_files
+				.is_empty()
+		);
 	}
 
 	#[test]
 	fn identity_agent_none_and_environment_values() {
-		assert_eq!(config("IdentityAgent none\nIdentityAgent /x\n", "h").agent, Some(IdentityAgent::Off));
+		assert_eq!(
+			config("IdentityAgent none\nIdentityAgent /x\n", "h").agent,
+			Some(IdentityAgent::Off)
+		);
 		assert_eq!(
 			config("Host *\n IdentityAgent SSH_AUTH_SOCK\n", "h").agent,
 			Some(IdentityAgent::Env(String::from("SSH_AUTH_SOCK")))
 		);
-		assert_eq!(config("IdentityAgent ${MY_SOCK}\n", "h").agent, Some(IdentityAgent::Env(String::from("MY_SOCK"))));
+		assert_eq!(
+			config("IdentityAgent ${MY_SOCK}\n", "h").agent,
+			Some(IdentityAgent::Env(String::from("MY_SOCK")))
+		);
 	}
 
 	#[test]
@@ -326,11 +343,23 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		std::fs::create_dir(dir.path().join("conf.d")).expect("mkdir");
 		std::fs::write(dir.path().join("conf.d/b"), "IdentityFile /b\n").expect("write");
-		std::fs::write(dir.path().join("conf.d/a"), "Host other\nIdentityFile /a-other\nHost *\nIdentityFile /a\n")
-			.expect("write");
-		let ctx = Context { host: "h", home: dir.path(), local_user: "me", remote_user: "me" };
+		std::fs::write(
+			dir.path().join("conf.d/a"),
+			"Host other\nIdentityFile /a-other\nHost *\nIdentityFile /a\n",
+		)
+		.expect("write");
+		let ctx = Context {
+			host:        "h",
+			home:        dir.path(),
+			local_user:  "me",
+			remote_user: "me",
+		};
 		let mut out = HostConfig::default();
 		apply("Include conf.d/*\nIdentityFile /after\n", dir.path(), &ctx, &mut out, 0);
-		assert_eq!(out.identity_files, [PathBuf::from("/a"), PathBuf::from("/b"), PathBuf::from("/after")]);
+		assert_eq!(out.identity_files, [
+			PathBuf::from("/a"),
+			PathBuf::from("/b"),
+			PathBuf::from("/after")
+		]);
 	}
 }

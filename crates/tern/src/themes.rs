@@ -19,7 +19,8 @@
 //! (`pageBg`, `cardBg`) but no terminal palette, so [`derive`] grows a
 //! [`Variant`] from them: the export page is the terminal background, the
 //! semantic tokens become the chrome (accent, `--ok`/`--bad`/`--warn`,
-//! `--t3`/`--t4` from `muted`/`dim`) and the ANSI colors (red, green and
+//! `--t3`/`--t4` from `muted`/`dim`, `--live` from its orange) and the ANSI
+//! colors (red, green and
 //! yellow from `error`, `success` and `warning`; blue, magenta and cyan the
 //! theme's colors nearest those hues), every text color relit until it
 //! reads on the background.
@@ -116,6 +117,10 @@ pub struct Chrome {
 	pub wash:       [Rgb8; 2],
 	/// `--ok`, `--bad`, `--warn`: omp's `success`, `error` and `warning`.
 	pub status:     [Rgb8; 3],
+	/// `--live`: running work (live tab dots, a turn's composer ring, tool
+	/// spinners), apart from the accent, which marks what needs the user
+	/// ([`live`]).
+	pub live:       Rgb8,
 }
 
 /// A theme of the catalog.
@@ -743,6 +748,47 @@ const HUES: [f64; 6] = [27.0, 145.0, 92.0, 262.0, 330.0, 205.0];
 /// still stand for it.
 const HUE_REACH: f64 = 40.0;
 
+/// Orange's Oklch hue, between [`HUES`]' red and yellow.
+const ORANGE: f64 = 55.0;
+
+/// How far (degrees) a theme color may sit from [`ORANGE`] and still be its
+/// orange: narrow enough that its red and yellow are not.
+const ORANGE_REACH: f64 = 15.0;
+
+/// The `--live` color: the first of `candidates` (the theme's [`orange`],
+/// then its other hues) whose hue keeps clear of every `taken` color by its
+/// angle (the accent, `--bad`, and `--ok` by more: any green reads as
+/// done), so a running tab never reads as one that needs the user, finished
+/// or failed; the first candidate when none does.
+fn live(candidates: &[Rgb8], taken: &[(Rgb8, f64)]) -> Rgb8 {
+	let clear = |c: Rgb8| {
+		let Oklch([_, chroma, hue]) = c.to_oklch();
+		chroma >= 0.05
+			&& taken.iter().all(|&(t, gap)| {
+				let Oklch([_, tc, th]) = t.to_oklch();
+				tc < 0.05 || hue_gap(hue, th) >= gap
+			})
+	};
+	candidates
+		.iter()
+		.copied()
+		.find(|&c| clear(c))
+		.unwrap_or(candidates[0])
+}
+
+/// The theme's orange, the hue ANSI lacks: the palette color nearest it
+/// (catppuccin's peach, nord's aurora orange), else the theme's own `red`
+/// and `yellow` blended.
+fn orange(pool: &[Rgb8], red: Rgb8, yellow: Rgb8) -> Rgb8 {
+	pool
+		.iter()
+		.copied()
+		.map(|c| (hue_gap(c.to_oklch().0[2], ORANGE), c))
+		.filter(|&(gap, _)| gap <= ORANGE_REACH)
+		.min_by(|a, b| a.0.total_cmp(&b.0))
+		.map_or_else(|| mix(red, yellow, 0.5), |(_, c)| c)
+}
+
 /// `L C H` as sRGB bytes.
 fn lch(l: f64, c: f64, h: f64) -> Rgb8 {
 	Rgb8::from_oklch(Oklch([l, c, h]))
@@ -847,6 +893,16 @@ fn derive(json: &Json) -> (bool, Variant) {
 		grad: [readable(second, 3.0), accent],
 		wash: [accent, second],
 		status,
+		live: live(
+			&[
+				readable(orange(&json.palette(), ansi[1], ansi[3]), 3.0),
+				readable(second, 3.0),
+				ansi[5],
+				ansi[4],
+				ansi[6],
+			],
+			&[(accent, 15.0), (status[1], 15.0), (status[0], 40.0)],
+		),
 	};
 	let variant = Variant {
 		background,
@@ -950,6 +1006,8 @@ impl Variant {
 		let [t2, t3, t4] = c.tones;
 		let [ok, bad, warn] = c.status;
 		let mut out = vec![
+			("--live", c.live.to_string()),
+			("--live-rgb", channels(c.live)),
 			("--tn-page-rgb", channels(c.page)),
 			("--tn-panel-rgb", channels(self.background)),
 			("--tn-ink-rgb", channels(c.ink)),
@@ -1295,6 +1353,33 @@ mod tests {
 			let t3 = v.chrome.tones[1].contrast(bg);
 			assert!(t3 >= 2.8, "{label}: meta text {t3:.2}");
 		}
+	}
+
+	#[test]
+	fn running_work_takes_the_themes_orange_apart_from_the_accent() {
+		let live = |colors: &str| {
+			let theme = json(&format!(
+				r##"{{"colors":{{"error":"#ff5f5f","success":"#5fd75f","warning":"#d7af5f",
+				"thinkingHigh":"#d75fd7","text":"",{colors}}},
+				"export":{{"pageBg":"#101014"}}}}"##
+			));
+			derive(&theme).1.chrome.live
+		};
+		// The palette's own orange, not the red or yellow beside it.
+		assert_eq!(live(r##""accent":"#00d7ff","mdHeading":"#fe8019""##), Rgb8::from_u32(0xfe_80_19));
+		// None: the theme's red and yellow blended.
+		let blend = live(r##""accent":"#00d7ff""##);
+		assert!((40.0..70.0).contains(&blend.to_oklch().0[2]), "{blend}");
+		// An orange accent gives way to the theme's second hue...
+		assert_eq!(
+			live(r##""accent":"#fe8019","borderAccent":"#5f87ff""##),
+			Rgb8::from_u32(0x5f_87_ff)
+		);
+		// ...or, when that is done's green, its magenta.
+		assert_eq!(
+			live(r##""accent":"#fe8019","borderAccent":"#8ec07c""##),
+			Rgb8::from_u32(0xd7_5f_d7)
+		);
 	}
 
 	#[test]

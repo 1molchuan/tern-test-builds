@@ -981,13 +981,7 @@ pub fn label(caps: &[&str]) -> String {
 	let pc = keyboard().is_pc();
 	let chords: Vec<String> = caps
 		.split(|&cap| cap == Kbds::THEN)
-		.map(|chord| {
-			if pc {
-				chord.join("+")
-			} else {
-				chord.concat()
-			}
-		})
+		.map(|chord| if pc { chord.join("+") } else { chord.concat() })
 		.collect();
 	chords.join(" ")
 }
@@ -1416,10 +1410,7 @@ mod tests {
 			]))
 		);
 		// Recording takes the keys over and says from what.
-		assert_eq!(
-			bind(&mut settings, &keys("shift+cmd+d"), &new_tab),
-			std::slice::from_ref(&down)
-		);
+		assert_eq!(bind(&mut settings, &keys("shift+cmd+d"), &new_tab), std::slice::from_ref(&down));
 		assert_eq!(settings.keybinds.get("shift+cmd+d"), Some(&one("new_tab")));
 		let map = Keymap::new(&settings).0;
 		assert_eq!(map.keys(&split).count(), 0);

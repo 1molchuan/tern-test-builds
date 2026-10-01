@@ -1180,7 +1180,9 @@ pub fn relaunch(why: Relaunch) -> Result<(), String> {
 		use std::os::unix::process::CommandExt as _;
 		command.process_group(0);
 	}
-	command.spawn().map_err(|e| format!("Couldn't start Tern again: {e}"))?;
+	command
+		.spawn()
+		.map_err(|e| format!("Couldn't start Tern again: {e}"))?;
 	RELAUNCHED.store(true, Ordering::Relaxed);
 	Ok(())
 }

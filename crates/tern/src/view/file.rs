@@ -2448,7 +2448,10 @@ pub fn file_url(url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 pub fn link_path(app: &Tern, id: u64, url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 	let (written, line, col) = crate::pathlink::linked(url)?;
 	let home = crate::session::home_dir();
-	let cwd = app.session.pane(id).map_or_else(|| home.clone(), |p| p.cwd.clone());
+	let cwd = app
+		.session
+		.pane(id)
+		.map_or_else(|| home.clone(), |p| p.cwd.clone());
 	let mut path = PathBuf::new();
 	crate::pathlink::resolve(&mut path, &written, &cwd, &home);
 	Some((path, line, col))

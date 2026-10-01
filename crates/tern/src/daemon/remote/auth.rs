@@ -148,7 +148,10 @@ pub(super) fn credentials(
 	let mut out = Vec::new();
 	if matches!(source, KeySource::Auto | KeySource::Agent) {
 		let socket = agent.ok_or_else(|| {
-			io::Error::new(io::ErrorKind::NotFound, "no ssh-agent (SSH_AUTH_SOCK unset or IdentityAgent none)")
+			io::Error::new(
+				io::ErrorKind::NotFound,
+				"no ssh-agent (SSH_AUTH_SOCK unset or IdentityAgent none)",
+			)
 		});
 		match socket.and_then(|s| Agent::connect(s)?.identities().map(|keys| (s, keys))) {
 			Ok((socket, keys)) => out.extend(keys.into_iter().filter_map(|(blob, comment)| {

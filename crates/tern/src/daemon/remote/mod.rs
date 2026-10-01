@@ -64,11 +64,10 @@
 //!   trusted and pinned under its name too.
 //! - **The client** proves who it is one of two ways ([`auth`]):
 //!   - an SSH key, from `ssh-agent` or a key file (honoring the host's
-//!     `IdentityAgent` and `IdentityFile` in `~/.ssh/config`,
-//!     [`ssh_config`]), signing a challenge that
-//!     includes the TLS exporter of this very connection (SSHSIG, namespace
-//!     `tern-auth@stencil.so`); the key must be listed in the target user's
-//!     `authorized_keys`;
+//!     `IdentityAgent` and `IdentityFile` in `~/.ssh/config`, [`ssh_config`]),
+//!     signing a challenge that includes the TLS exporter of this very
+//!     connection (SSHSIG, namespace `tern-auth@stencil.so`); the key must be
+//!     listed in the target user's `authorized_keys`;
 //!   - Tailscale, when the policy turns it on (`tailscale = true`): a peer
 //!     whose connection arrived directly on this host's Tailscale interface is
 //!     identified by Tailscale's `LocalAPI` `whois` ([`tailscale`]), e.g.

@@ -72,7 +72,10 @@ fn main() -> ExitCode {
 	// (stderr, and only on a terminal: tools driving it ignore or pipe it).
 	#[cfg(not(target_arch = "wasm32"))]
 	if command.as_deref() == Some("serve") && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
-		eprintln!("tern serve is the headless dev session; to accept remote connections run: tern remote serve");
+		eprintln!(
+			"tern serve is the headless dev session; to accept remote connections run: tern remote \
+			 serve"
+		);
 	}
 	match command.as_deref() {
 		#[cfg(not(target_arch = "wasm32"))]

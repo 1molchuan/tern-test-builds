@@ -59,7 +59,8 @@ pub const DEFAULT_BLUR: u8 = 56;
 /// Largest [`Settings::blur`] (pt).
 pub const MAX_BLUR: u8 = 100;
 
-/// Whether the platform's backdrop blur has one fixed radius (Windows' DWM acrylic), so Blur is on/off.
+/// Whether the platform's backdrop blur has one fixed radius (Windows' DWM
+/// acrylic), so Blur is on/off.
 pub const FIXED_BLUR: bool = cfg!(windows);
 
 /// The settings sheet's default width (px).

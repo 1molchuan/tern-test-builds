@@ -27,7 +27,8 @@ const TICKS: usize = 11;
 pub enum Knob {
 	/// [`Settings::opacity`], 0–100 %.
 	Opacity,
-	/// [`Settings::blur`], 0–[`MAX_BLUR`] pt; off/on ([`DEFAULT_BLUR`]) where [`FIXED_BLUR`].
+	/// [`Settings::blur`], 0–[`MAX_BLUR`] pt; off/on ([`DEFAULT_BLUR`]) where
+	/// [`FIXED_BLUR`].
 	Blur,
 }
 
@@ -286,7 +287,11 @@ fn keydown(app: &mut Tern, ev: &mut Event, knob: Knob) {
 	if ev.mods.meta || ev.mods.ctrl {
 		return;
 	}
-	let step = if ev.mods.alt && !knob.binary() { 1 } else { knob.step() };
+	let step = if ev.mods.alt && !knob.binary() {
+		1
+	} else {
+		knob.step()
+	};
 	let now = i16::from(knob.get(&app.session.settings));
 	let max = i16::from(knob.max());
 	let to = match key {

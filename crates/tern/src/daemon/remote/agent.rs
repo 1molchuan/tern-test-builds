@@ -35,7 +35,11 @@ const WINDOWS_AGENT: &str = r"\\.\pipe\openssh-ssh-agent";
 /// `IdentityAgent` (none when that is `none`), else `$SSH_AUTH_SOCK`, else
 /// on Windows the OpenSSH agent service's pipe.
 pub(super) fn socket(config: &HostConfig) -> Option<PathBuf> {
-	let env = |name: &str| std::env::var_os(name).filter(|s| !s.is_empty()).map(PathBuf::from);
+	let env = |name: &str| {
+		std::env::var_os(name)
+			.filter(|s| !s.is_empty())
+			.map(PathBuf::from)
+	};
 	let set = match &config.agent {
 		Some(IdentityAgent::Off) => return None,
 		Some(IdentityAgent::Path(path)) => return Some(path.clone()),

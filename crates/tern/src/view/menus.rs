@@ -138,13 +138,11 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 		}
 		if let Some(diagram) = block.diagram {
 			let source = diagram.clone();
-			items.push(
-				MenuItem::new("Copy Image")
-					.lead(Icon::Image)
-					.on_click(move |app: &mut Tern| {
-						stencil_editor::media::copy_diagram(app, id, &source);
-					}),
-			);
+			items.push(MenuItem::new("Copy Image").lead(Icon::Image).on_click(
+				move |app: &mut Tern| {
+					stencil_editor::media::copy_diagram(app, id, &source);
+				},
+			));
 			items.push(copy_item("Copy Mermaid Source", diagram));
 		}
 	}

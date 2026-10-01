@@ -315,7 +315,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			host.fingerprint()
 		);
 		eprintln!(
-			"tern remote serve: clients need UDP {port} reachable here (e.g. over a tailnet); SSH and TCP tunnels don't carry it"
+			"tern remote serve: clients need UDP {port} reachable here (e.g. over a tailnet); SSH \
+			 and TCP tunnels don't carry it"
 		);
 		let direct = tokio::spawn(accept_loop(Arc::clone(&server), endpoint.clone()));
 		if let Some(overlay) = &overlay {

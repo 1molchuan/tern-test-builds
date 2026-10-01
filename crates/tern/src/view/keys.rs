@@ -13,8 +13,9 @@
 //! runs the editor chords the key resolves to ([`code_chord`],
 //! [`markdown_chord`]). What programs read (`text:` bindings,
 //! `scroll_top_at_shell`) applies only while a grid has focus, the latter
-//! only outside full-screen programs so editors keep their keys. Text fields keep every key
-//! without ⌘ or ⌃, so ⌥ chords (⌥1…9) type what Option makes there.
+//! only outside full-screen programs so editors keep their keys. Text fields
+//! keep every key without ⌘ or ⌃, so ⌥ chords (⌥1…9) type what Option makes
+//! there.
 //!
 //! The tables below are the defaults, as Apple keyboards press them. On
 //! Windows and Linux, and on a Mac with `swap_ctrl_cmd` (`keymap`), a ⌘
