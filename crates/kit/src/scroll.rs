@@ -4,7 +4,10 @@
 //!
 //! Trackpad deltas past an end move the content by [`RESIST`] of the
 //! fingers' travel, up to [`OVER_MAX`] px ([`rubber`]); [`SETTLE_MS`] after
-//! the last event the view springs back (its `settle` transition).
+//! the last event the view springs back (its `settle` transition). Views
+//! rubber-band only when [`bounces`] says the document allows it.
+
+use stencil_ui::Document;
 
 /// Interval of the selection auto-scroll while a drag is held past an edge
 /// (ms).
@@ -23,6 +26,13 @@ pub const RESIST: f32 = 0.38;
 #[must_use]
 pub fn rubber(over: f32, delta: f32) -> f32 {
 	delta.mul_add(-RESIST, over).clamp(-OVER_MAX, OVER_MAX)
+}
+
+/// Whether views of `doc` rubber-band past their ends: the document allows
+/// it ([`Document::rubber_band`]) and motion is not reduced.
+#[must_use]
+pub const fn bounces(doc: &Document) -> bool {
+	doc.rubber_band && !doc.reduced_motion
 }
 
 #[cfg(test)]

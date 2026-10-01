@@ -89,26 +89,28 @@ struct Drag {
 #[derive(Clone, Debug)]
 pub struct Camera {
 	/// Image size (image px).
-	size:   [f32; 2],
+	size:    [f32; 2],
 	/// `k` at 100%.
-	unit:   f32,
+	unit:    f32,
 	/// Viewport size (CSS px).
-	view:   [f32; 2],
+	view:    [f32; 2],
 	/// The shown pose (possibly past its bounds).
-	pose:   Pose,
+	pose:    Pose,
 	/// Fit mode: the pose follows the viewport's size.
-	fit:    bool,
+	fit:     bool,
 	/// A flight in progress.
-	flight: Option<Flight>,
+	flight:  Option<Flight>,
 	/// A pointer drag in progress.
-	drag:   Option<Drag>,
+	drag:    Option<Drag>,
 	/// A fling in progress: velocity (CSS px/s) and its last tick (ms).
-	fling:  Option<([f32; 2], Option<f64>)>,
+	fling:   Option<([f32; 2], Option<f64>)>,
 	/// When the last wheel pan or pinch step happened (ms): the camera
 	/// settles [`SETTLE_MS`] later.
-	wheel:  Option<f64>,
+	wheel:   Option<f64>,
 	/// A pinch is in progress: its unclamped `k`.
-	pinch:  Option<f32>,
+	pinch:   Option<f32>,
+	/// Pans rubber-band past the edges (else they stop there).
+	elastic: bool,
 }
 
 impl Camera {
@@ -126,7 +128,13 @@ impl Camera {
 			fling: None,
 			wheel: None,
 			pinch: None,
+			elastic: true,
 		}
+	}
+
+	/// Sets whether pans rubber-band past the image's edges (on at first).
+	pub const fn set_elastic(&mut self, on: bool) {
+		self.elastic = on;
 	}
 
 	/// The image changed size (a live SVG edit) or density: keeps Fit, or
@@ -433,7 +441,9 @@ impl Camera {
 			let (lo, hi) = self.bounds(axis, self.pose.k);
 			let cur = self.pose.origin[axis];
 			let over = cur - cur.clamp(lo, hi);
-			let next = if over == 0.0 {
+			let next = if !self.elastic {
+				(cur + d).clamp(lo, hi)
+			} else if over == 0.0 {
 				let moved = cur + d;
 				let inside = moved.clamp(lo, hi);
 				inside + (moved - inside) * RESIST
@@ -479,8 +489,12 @@ impl Camera {
 			let raw = drag.origin[axis] + at[axis] - drag.start[axis];
 			let (lo, hi) = self.bounds(axis, self.pose.k);
 			let inside = raw.clamp(lo, hi);
-			self.pose.origin[axis] =
-				inside + rubber_band(f64::from(raw - inside), f64::from(self.view[axis])) as f32;
+			let band = if self.elastic {
+				rubber_band(f64::from(raw - inside), f64::from(self.view[axis])) as f32
+			} else {
+				0.0
+			};
+			self.pose.origin[axis] = inside + band;
 		}
 		if self.pannable() {
 			self.fit = false;
@@ -546,7 +560,12 @@ impl Camera {
 					// Past an edge the image bounces: the overshoot damps
 					// hard and the spring takes over.
 					let edge = next.clamp(lo, hi);
-					self.pose.origin[axis] = edge + (next - edge).clamp(-OVER_MAX, OVER_MAX) * 0.5;
+					let bounce = if self.elastic {
+						(next - edge).clamp(-OVER_MAX, OVER_MAX) * 0.5
+					} else {
+						0.0
+					};
+					self.pose.origin[axis] = edge + bounce;
 					v[axis] = 0.0;
 				} else {
 					self.pose.origin[axis] = next;

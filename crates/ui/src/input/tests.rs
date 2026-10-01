@@ -2283,6 +2283,35 @@ fn overscroll_stretches_with_resistance_and_springs_back() {
 }
 
 #[test]
+fn rubber_band_off_stops_pans_and_flings_at_the_ends() {
+	let (mut app, s, items) = scroller_app("");
+	app.ui.rubber_band = false;
+	send(&mut app, touch_down(1, 50.0, 20.0), Some(items[0]));
+	send(&mut app, touch_move(1, 50.0, 80.0), Some(items[0]));
+	assert_eq!((scroll_top(&app, s), app.ui.node(s).input.overscroll), (0.0, [0.0; 2]));
+	send(&mut app, touch_move(1, 50.0, 0.0), Some(items[0]));
+	assert_eq!(scroll_top(&app, s), 80.0, "travel back scrolls at once");
+	send(&mut app, touch_up(1, 50.0, 0.0), Some(items[0]));
+
+	app.ui.scroll_to(s, 0.0, 800.0, ScrollBehavior::Instant);
+	let mut t = 1_000.0;
+	app.ui.update(t);
+	send(&mut app, touch_down(1, 50.0, 200.0), Some(items[0]));
+	for y in [184.0, 168.0, 152.0, 136.0] {
+		t += 8.0;
+		app.ui.update(t);
+		send(&mut app, touch_move(1, 50.0, y), Some(items[0]));
+	}
+	send(&mut app, touch_up(1, 50.0, 136.0), Some(items[0]));
+	while app.ui.update(t + 16.0) {
+		t += 16.0;
+		assert_eq!(app.ui.node(s).input.overscroll, [0.0; 2], "no overshoot");
+		assert!(t < 20_000.0, "never settles");
+	}
+	assert_eq!(scroll_top(&app, s), 900.0);
+}
+
+#[test]
 fn a_long_press_opens_the_context_menu_instead_of_clicking() {
 	let mut app = app();
 	let body = app.ui.body();

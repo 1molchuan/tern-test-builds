@@ -1109,7 +1109,7 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		dy = notches * NOTCH_ROWS * view.row_h();
 	}
 	let hit_end = view.scroll_px(ui, &doc, dx, dy);
-	if hit_end && ev.precise && !ui.reduced_motion {
+	if hit_end && ev.precise && scroll::bounces(ui) {
 		overscroll(ui, view, id, slot, dy as f32);
 	}
 }

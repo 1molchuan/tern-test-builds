@@ -605,6 +605,10 @@ pub struct Document {
 	pub scale:             f32,
 	/// `prefers-reduced-motion: reduce`.
 	pub reduced_motion:    bool,
+	/// Whether scrolling rubber-bands past a scroll container's ends (touch
+	/// pans here; trackpad views like terminal grids and code views consult
+	/// it too). On by default.
+	pub rubber_band:       bool,
 	/// Document timeline time in ms (set by [`Document::set_time`] and
 	/// [`Document::update`]).
 	pub now:               f64,
@@ -671,6 +675,7 @@ impl Document {
 			viewport: [800.0, 600.0],
 			scale: 1.0,
 			reduced_motion: false,
+			rubber_band: true,
 			now: 0.0,
 			wake: None,
 			fonts: text::FontSystem::new(),
