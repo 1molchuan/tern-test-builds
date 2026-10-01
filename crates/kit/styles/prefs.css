@@ -170,14 +170,16 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-reset:hover{background:var(--l1);color:var(--t1)}
 .pf-lbl mark{padding:0 1px;border-radius:3px;color:inherit;background:rgba(var(--accent-rgb),.2)}
 
-/* popup choice: the current value as a button, the options in a kit .pop under it */
+/* popup choice: the current value as a button, the options in a kit .pop under it. Long options wrap: the menu is
+   capped at 420px and at the room its host measures left of the button (--pf-room); `.pop.pf-menu .mi` outranks the
+   apps' fixed `.pop .mi` heights so wrapped rows grow */
 .pf-pop{position:relative}
 .pf-pick{max-width:260px}
 .pf-pick .v{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .pf-pick .v.mono{font-size:12px}
 .pf-pick .ico{color:var(--t3)}
-.pf-menu{position:absolute;top:calc(100% + 4px);right:0;left:auto;max-height:340px;overflow-y:auto;scrollbar-width:thin}
-.pf-menu .mi{height:auto;min-height:34px;padding:6px 10px 6px 6px;text-align:left}
+.pf-menu{position:absolute;top:calc(100% + 4px);right:0;left:auto;max-width:min(420px,var(--pf-room,420px));max-height:340px;overflow-y:auto;scrollbar-width:thin}
+.pop.pf-menu .mi{height:auto;min-height:34px;padding:6px 10px 6px 6px;text-align:left}
 .pf-menu .mi.sel{background:rgba(var(--accent-rgb),.12)}
 .pf-check{width:16px;flex:none;display:grid;place-items:center;color:var(--accent-ink)}
 .pf-check .ico{width:13px;height:13px;color:inherit}

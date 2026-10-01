@@ -116,6 +116,8 @@ struct Pf {
 	bound:    bool,
 	/// The page height set (px).
 	height:   f32,
+	/// The open choice menu and the room (CSS px) set on it ([`fit_menu`]).
+	menu:     Option<(NodeId, f32)>,
 }
 
 /// Builds or patches a prefs page.
@@ -163,6 +165,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	if cx.ui.has_class(root, "rail") != rail {
 		cx.ui.toggle_class(root, "rail", rail);
 	}
+	fit_menu(cx, pf);
 	let focus = pf.focus.clone();
 	if focus.as_ref().map(|f| &f.0) != pf.revealed.as_ref() {
 		pf.revealed = focus.as_ref().map(|f| f.0.clone());
@@ -175,6 +178,28 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			cx.ui.scroll_into_view(focus_el, block);
 		}
 	}
+}
+
+/// Tells the open choice menu its room (`--pf-room`): from its row's label
+/// edge to its button's right edge, which it hangs from. A long option then
+/// wraps inside the row instead of spilling past the page's left edge.
+fn fit_menu<A: HasUi>(cx: &mut Cx<'_, A>, pf: &mut Pf) {
+	let ui = &mut *cx.ui;
+	let open = editing_row(&pf.editing)
+		.and_then(|id| pf.rows.get(id))
+		.and_then(|&(row, _)| Some((find_class(ui, row, "pf-menu")?, find_class(ui, row, "pf-lbl")?)));
+	let Some((menu, lbl)) = open else {
+		pf.menu = None;
+		return;
+	};
+	let Some(pop) = ui.parent(menu) else { return };
+	let (pop, lbl) = (ui.rect(pop), ui.rect(lbl));
+	let room = cx.st.css(pop.x + pop.w - lbl.x).floor();
+	if pf.menu.is_some_and(|(m, r)| m == menu && (r - room).abs() < 0.5) {
+		return;
+	}
+	pf.menu = Some((menu, room));
+	ui.set_style_prop(menu, "--pf-room", &format!("{room}px"));
 }
 
 // ------------------------------------------------------------------ build
