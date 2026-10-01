@@ -18,9 +18,17 @@
 //! does) when the launcher's entry is missing or runs another executable,
 //! and links `~/.local/bin/tern` to itself when nothing is there or only a
 //! link to a path that is gone.
+//!
+//! Windows: the installer registers Tern's file types (`tern register`),
+//! but updates replace the files in place without it, so a packaged Tern
+//! [`integrate`]s at each launch, off the UI thread: registering again
+//! changes nothing that is current and takes back what an older build
+//! wrote and this one no longer does.
 
+#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+use std::path::Path;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::{
 	fs, io,
@@ -290,6 +298,28 @@ pub fn integrate() {
 	}
 }
 
+/// Brings a packaged Tern's (a baked commit) registration up to date on a
+/// worker thread; failures are logged.
+#[cfg(windows)]
+pub fn integrate() {
+	if crate::commit().is_none() {
+		return;
+	}
+	let spawned = std::thread::Builder::new()
+		.name(String::from("tern-integrate"))
+		.spawn(|| {
+			let app = stencil_platform::app_identity();
+			if let Err(error) =
+				stencil_platform::register_associations(app, stencil_window::associations())
+			{
+				eprintln!("tern: cannot register with the shell: {error}");
+			}
+		});
+	if let Err(error) = spawned {
+		eprintln!("tern: cannot integrate with the shell: {error}");
+	}
+}
+
 /// Registers the desktop entry, icons and scheme handlers when the
 /// launcher's entry (`<app id>.desktop`) is missing or runs another
 /// executable than `exe`.
@@ -340,7 +370,7 @@ fn link(exe: &Path) {
 }
 
 /// What to do with the command-line link to the executable.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Link {
 	/// Nothing is there: link it.
@@ -352,7 +382,7 @@ enum Link {
 }
 
 /// What to do at `link`, where the command-line link goes.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn link_action(link: &Path) -> Link {
 	match link.symlink_metadata() {
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Link::Create,

@@ -36,7 +36,7 @@ pub mod daemon;
 pub mod device;
 pub mod files;
 pub mod filetree;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod firstrun;
 pub mod gitinfo;
 pub mod inbox;

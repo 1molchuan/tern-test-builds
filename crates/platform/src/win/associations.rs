@@ -11,11 +11,13 @@
 //! executable's, `shell\open\command` `"<exe>" --open-file "%1"`), listed
 //! under `.<ext>\OpenWithProgids` and the executable's
 //! `Applications\<exe name>` (`SupportedTypes`, `FriendlyAppName` and the
-//! same open command), plus `.<ext>`'s `Content Type` from the first media
-//! type when the extension has none. The shell is then told associations
-//! changed (`SHChangeNotify(SHCNE_ASSOCCHANGED)`). The
-//! [`FileRole`](crate::FileRole) makes no difference: Windows opens both
-//! with the `open` verb.
+//! same open command). `.<ext>`'s `Content Type` is never written: a
+//! per-user value outranks the system's in `HKEY_CLASSES_ROOT`, and `WebView2`
+//! and other system components serve and sniff files by it (an app's media
+//! type for `.css` or `.html` would break pages they render). When anything
+//! changed the shell is told associations changed
+//! (`SHChangeNotify(SHCNE_ASSOCCHANGED)`). The [`FileRole`](crate::FileRole)
+//! makes no difference: Windows opens both with the `open` verb.
 //!
 //! Every value is recorded before it is first written, under
 //! `HKCU\Software\<app id>\Associations`: the value it replaced
@@ -24,7 +26,9 @@
 //! `<key path>\<value name>` (value names never contain backslashes).
 //! [`unregister`] puts back the previous values the app still owns (the
 //! current value is still the written one; values someone changed since
-//! stay), deletes the keys it created once empty, and drops the record.
+//! stay), deletes the keys it created once empty, and drops the record;
+//! [`register`] first does the same for whatever an earlier registration
+//! recorded that it no longer writes (an older build's values).
 //!
 //! Browsers and the shell resolve a scheme through the user's hash-protected
 //! default-app choice (`UrlAssociations\<scheme>\UserChoice`) before
@@ -41,10 +45,10 @@ use std::{
 };
 
 use windows_sys::Win32::{
-	Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, WIN32_ERROR},
+	Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, WIN32_ERROR},
 	System::Registry::{
 		HKEY, HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_NONE, REG_SZ, RRF_NOEXPAND, RRF_RT_ANY,
-		RegCloseKey, RegDeleteKeyValueW, RegDeleteKeyW, RegGetValueW, RegOpenKeyExW,
+		RegCloseKey, RegDeleteKeyValueW, RegDeleteKeyW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
 		RegQueryInfoKeyW, RegSetKeyValueW,
 	},
 	UI::Shell::{
@@ -133,13 +137,11 @@ impl Raw {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
 	/// Key path under `HKEY_CURRENT_USER`.
-	path:           String,
+	path:  String,
 	/// Value name (empty for the key's default value).
-	name:           String,
+	name:  String,
 	/// The data.
-	value:          Raw,
-	/// Only written where the value is absent (`Content Type`).
-	only_if_absent: bool,
+	value: Raw,
 }
 
 impl Entry {
@@ -179,19 +181,86 @@ impl Plan {
 
 	/// Adds value `name` of `path` (and the key); a value already planned
 	/// keeps its first data.
-	fn value(&mut self, path: &str, name: &str, value: Raw, only_if_absent: bool) {
+	fn value(&mut self, path: &str, name: &str, value: Raw) {
 		self.key(path);
 		let known = self.entries.iter().any(|entry| {
 			entry.path.eq_ignore_ascii_case(path) && entry.name.eq_ignore_ascii_case(name)
 		});
 		if !known {
-			self.entries.push(Entry {
-				path: path.to_owned(),
-				name: name.to_owned(),
-				value,
-				only_if_absent,
-			});
+			self
+				.entries
+				.push(Entry { path: path.to_owned(), name: name.to_owned(), value });
 		}
+	}
+
+	/// Whether the plan sets the value named `record_name` in the record.
+	fn writes(&self, record_name: &str) -> bool {
+		self
+			.entries
+			.iter()
+			.any(|entry| entry.record_name().eq_ignore_ascii_case(record_name))
+	}
+
+	/// Whether the plan holds key `path`.
+	fn holds(&self, path: &str) -> bool {
+		self.keys.iter().any(|key| key.eq_ignore_ascii_case(path))
+	}
+}
+
+/// The registration record of an app: `Software\<app id>\Associations` and
+/// its subkeys (see the module docs).
+struct Record {
+	root:     String,
+	previous: String,
+	absent:   String,
+	written:  String,
+	created:  String,
+}
+
+impl Record {
+	fn of(app: &AppIdentity) -> Self {
+		let root = format!(r"Software\{}\Associations", app.id);
+		let [previous, absent, written, created] =
+			[PREVIOUS, ABSENT, WRITTEN, CREATED].map(|sub| format!(r"{root}\{sub}"));
+		Self { root, previous, absent, written, created }
+	}
+
+	/// Puts back the value recorded as `name` (`<key path>\<value name>`)
+	/// while it still holds what was written, and forgets it; whether the
+	/// value changed.
+	fn revert(&self, name: &str) -> Result<bool, HostError> {
+		let ours = read(&self.written, name)?;
+		let target = name.rsplit_once('\\');
+		let changed = match (target, ours) {
+			(Some((path, value)), Some(ours))
+				if read(path, value)?.is_some_and(|current| current.same(&ours)) =>
+			{
+				match read(&self.previous, name)? {
+					Some(before) => write(path, value, &before)?,
+					None => delete_value(path, value)?,
+				}
+				true
+			},
+			_ => false,
+		};
+		for sub in [&self.previous, &self.absent, &self.written] {
+			delete_value(sub, name)?;
+		}
+		Ok(changed)
+	}
+
+	/// Deletes the created key recorded as `name` (`<key path>\`) once it
+	/// is empty, and forgets it.
+	fn drop_created(&self, name: &str) -> Result<(), HostError> {
+		delete_key_if_empty(name.trim_end_matches('\\'))?;
+		delete_value(&self.created, name)
+	}
+
+	/// The created keys' record names, children before their parents.
+	fn created_keys(&self) -> Result<Vec<String>, HostError> {
+		let mut names = value_names(&self.created)?;
+		names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+		Ok(names)
 	}
 }
 
@@ -201,72 +270,64 @@ pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 	for scheme in &associations.schemes {
 		refuse_user_choice(&scheme.scheme)?;
 	}
-	let record = record_path(app);
+	let record = Record::of(app);
+	let mut changed = false;
+	for name in value_names(&record.written)? {
+		if !plan.writes(&name) {
+			changed |= record.revert(&name)?;
+		}
+	}
+	for name in record.created_keys()? {
+		if !plan.holds(name.trim_end_matches('\\')) {
+			record.drop_created(&name)?;
+		}
+	}
 	for key in &plan.keys {
 		let name = format!(r"{key}\");
-		if !key_exists(key)? && read(&format!(r"{record}\{CREATED}"), &name)?.is_none() {
-			write(&format!(r"{record}\{CREATED}"), &name, &Raw::none())?;
+		if !key_exists(key)? && read(&record.created, &name)?.is_none() {
+			write(&record.created, &name, &Raw::none())?;
 		}
 	}
 	for entry in &plan.entries {
 		let current = read(&entry.path, &entry.name)?;
 		let name = entry.record_name();
-		let recorded = read(&format!(r"{record}\{WRITTEN}"), &name)?.is_some();
-		if entry.only_if_absent && current.is_some() && !recorded {
-			continue;
-		}
-		if !recorded {
+		let recorded = read(&record.written, &name)?;
+		if recorded.is_none() {
 			match &current {
-				Some(previous) => write(&format!(r"{record}\{PREVIOUS}"), &name, previous)?,
-				None => write(&format!(r"{record}\{ABSENT}"), &name, &Raw::none())?,
+				Some(previous) => write(&record.previous, &name, previous)?,
+				None => write(&record.absent, &name, &Raw::none())?,
 			}
 		}
-		write(&format!(r"{record}\{WRITTEN}"), &name, &entry.value)?;
+		if !recorded.is_some_and(|recorded| recorded.same(&entry.value)) {
+			write(&record.written, &name, &entry.value)?;
+		}
 		if !current.is_some_and(|current| current.same(&entry.value)) {
 			write(&entry.path, &entry.name, &entry.value)?;
+			changed = true;
 		}
 	}
-	notify_changed();
+	if changed {
+		notify_changed();
+	}
 	Ok(())
 }
 
-/// See [`crate::associations::unregister`].
-pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
-	let plan = plan(app, associations, &executable()?)?;
-	let record = record_path(app);
-	let [previous, absent, written, created] =
-		[PREVIOUS, ABSENT, WRITTEN, CREATED].map(|sub| format!(r"{record}\{sub}"));
-	for entry in plan.entries.iter().rev() {
-		let name = entry.record_name();
-		let Some(ours) = read(&written, &name)? else {
-			continue;
-		};
-		let current = read(&entry.path, &entry.name)?;
-		if current.is_some_and(|current| current.same(&ours)) {
-			match read(&previous, &name)? {
-				Some(before) => write(&entry.path, &entry.name, &before)?,
-				None => delete_value(&entry.path, &entry.name)?,
-			}
-		}
-		for sub in [&previous, &absent, &written] {
-			delete_value(sub, &name)?;
-		}
+/// See [`crate::associations::unregister`]: undoes everything the record
+/// holds, whichever build registered it.
+pub fn unregister(app: &AppIdentity, _associations: &Associations) -> Result<(), HostError> {
+	check_app_id(&app.id)?;
+	let record = Record::of(app);
+	for name in value_names(&record.written)? {
+		record.revert(&name)?;
 	}
-	for key in plan.keys.iter().rev() {
-		let name = format!(r"{key}\");
-		if read(&created, &name)?.is_some() {
-			delete_key_if_empty(key)?;
-			delete_value(&created, &name)?;
-		}
+	for name in record.created_keys()? {
+		record.drop_created(&name)?;
 	}
-	for key in [previous, absent, written, created, record.clone()] {
-		delete_key_if_empty(&key)?;
+	let Record { root, previous, absent, written, created } = &record;
+	for key in [previous, absent, written, created, root] {
+		delete_key_if_empty(key)?;
 	}
-	delete_key_if_empty(
-		record
-			.rsplit_once('\\')
-			.map_or(&*record, |(parent, _)| parent),
-	)?;
+	delete_key_if_empty(root.rsplit_once('\\').map_or(&**root, |(parent, _)| parent))?;
 	notify_changed();
 	Ok(())
 }
@@ -293,14 +354,13 @@ fn plan(app: &AppIdentity, associations: &Associations, exe: &Path) -> Result<Pl
 	for scheme in &associations.schemes {
 		check_scheme(&scheme.scheme)?;
 		let root = format!(r"{CLASSES}\{}", scheme.scheme);
-		plan.value(&root, "", Raw::sz(&format!("URL:{}", scheme.name)), false);
-		plan.value(&root, "URL Protocol", Raw::sz(""), false);
-		plan.value(&format!(r"{root}\DefaultIcon"), "", Raw::sz(&exe_icon), false);
+		plan.value(&root, "", Raw::sz(&format!("URL:{}", scheme.name)));
+		plan.value(&root, "URL Protocol", Raw::sz(""));
+		plan.value(&format!(r"{root}\DefaultIcon"), "", Raw::sz(&exe_icon));
 		plan.value(
 			&format!(r"{root}\shell\open\command"),
 			"",
 			Raw::sz(&command(exe, OPEN_URL_FLAG)?),
-			false,
 		);
 	}
 	if associations.file_types.is_empty() {
@@ -312,29 +372,24 @@ fn plan(app: &AppIdentity, associations: &Associations, exe: &Path) -> Result<Pl
 		.and_then(|name| name.to_str())
 		.ok_or_else(|| HostError::Failed(format!("no executable name in {}", exe.display())))?;
 	let application = format!(r"{CLASSES}\Applications\{exe_name}");
-	plan.value(&application, "FriendlyAppName", Raw::sz(&app.name), false);
-	plan.value(&format!(r"{application}\shell\open\command"), "", Raw::sz(&open_file), false);
+	plan.value(&application, "FriendlyAppName", Raw::sz(&app.name));
+	plan.value(&format!(r"{application}\shell\open\command"), "", Raw::sz(&open_file));
 	for file_type in &associations.file_types {
 		let type_icon = file_type.icon.as_deref().map(icon).transpose()?;
 		for extension in &file_type.extensions {
 			let extension = extension_of(extension)?;
 			let prog_id = prog_id(app, &extension);
 			let class = format!(r"{CLASSES}\{prog_id}");
-			plan.value(&class, "", Raw::sz(&file_type.name), false);
-			plan.value(&class, "FriendlyTypeName", Raw::sz(&file_type.name), false);
+			plan.value(&class, "", Raw::sz(&file_type.name));
+			plan.value(&class, "FriendlyTypeName", Raw::sz(&file_type.name));
 			let icon = type_icon.as_deref().unwrap_or(&exe_icon);
-			plan.value(&format!(r"{class}\DefaultIcon"), "", Raw::sz(icon), false);
-			plan.value(&format!(r"{class}\shell\open\command"), "", Raw::sz(&open_file), false);
-			let dotted = format!(r"{CLASSES}\.{extension}");
-			plan.value(&format!(r"{dotted}\OpenWithProgids"), &prog_id, Raw::none(), false);
-			if let Some(mime) = file_type.mime_types.first() {
-				plan.value(&dotted, "Content Type", Raw::sz(mime), true);
-			}
+			plan.value(&format!(r"{class}\DefaultIcon"), "", Raw::sz(icon));
+			plan.value(&format!(r"{class}\shell\open\command"), "", Raw::sz(&open_file));
+			plan.value(&format!(r"{CLASSES}\.{extension}\OpenWithProgids"), &prog_id, Raw::none());
 			plan.value(
 				&format!(r"{application}\SupportedTypes"),
 				&format!(".{extension}"),
 				Raw::sz(""),
-				false,
 			);
 		}
 	}
@@ -412,11 +467,6 @@ fn refuse_user_choice(scheme: &str) -> Result<(), HostError> {
 		"Windows has a default-app choice for {scheme} ({prog_id}); change it in Settings → Apps → \
 		 Default apps"
 	)))
-}
-
-/// The record of `app`'s registration: `Software\<app id>\Associations`.
-fn record_path(app: &AppIdentity) -> String {
-	format!(r"Software\{}\Associations", app.id)
 }
 
 /// This executable, as a path the shell can launch.
@@ -591,19 +641,87 @@ fn write(path: &str, name: &str, value: &Raw) -> Result<(), HostError> {
 	let (wide_path, wide_name) = (wide(path), wide(name));
 	let size = u32::try_from(value.bytes.len())
 		.map_err(|_| HostError::Failed(format!(r"HKCU\{path}: value too large")))?;
-	// SAFETY: both strings are NUL-terminated; the data is `size` bytes of
-	// `value`.
+	// No data is a null pointer: an empty `Vec`'s dangling one is refused
+	// (`ERROR_NOACCESS`) by implementations that reject low addresses.
+	let data = if value.bytes.is_empty() {
+		ptr::null()
+	} else {
+		value.bytes.as_ptr().cast()
+	};
+	// SAFETY: both strings are NUL-terminated; `data` is null or the `size`
+	// bytes of `value`.
 	let result = unsafe {
 		RegSetKeyValueW(
 			HKEY_CURRENT_USER,
 			wide_path.as_ptr(),
 			wide_name.as_ptr(),
 			value.kind,
-			value.bytes.as_ptr().cast(),
+			data,
 			size,
 		)
 	};
 	status(result, path)
+}
+
+/// The value names of `HKCU\<path>` (none when the key is absent).
+fn value_names(path: &str) -> Result<Vec<String>, HostError> {
+	let wide_path = wide(path);
+	let mut key: HKEY = ptr::null_mut();
+	// SAFETY: `wide_path` is NUL-terminated; `key` receives an open handle on
+	// success, closed below.
+	let result =
+		unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wide_path.as_ptr(), 0, KEY_READ, &mut key) };
+	if result == ERROR_FILE_NOT_FOUND {
+		return Ok(Vec::new());
+	}
+	status(result, path)?;
+	let mut longest = 0;
+	// SAFETY: `key` is open; every other out-parameter is optional (null).
+	let mut result = unsafe {
+		RegQueryInfoKeyW(
+			key,
+			ptr::null_mut(),
+			ptr::null_mut(),
+			ptr::null(),
+			ptr::null_mut(),
+			ptr::null_mut(),
+			ptr::null_mut(),
+			ptr::null_mut(),
+			&mut longest,
+			ptr::null_mut(),
+			ptr::null_mut(),
+			ptr::null_mut(),
+		)
+	};
+	let mut buffer = vec![0_u16; longest as usize + 1];
+	let mut names = Vec::new();
+	while result == 0 {
+		let mut length = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+		let index = u32::try_from(names.len()).unwrap_or(u32::MAX);
+		// SAFETY: `key` is open; `buffer` holds `length` UTF-16 units, which
+		// bounds the name written; the other out-parameters are optional.
+		result = unsafe {
+			RegEnumValueW(
+				key,
+				index,
+				buffer.as_mut_ptr(),
+				&mut length,
+				ptr::null(),
+				ptr::null_mut(),
+				ptr::null_mut(),
+				ptr::null_mut(),
+			)
+		};
+		if result == 0 {
+			names.push(String::from_utf16_lossy(&buffer[..length as usize]));
+		}
+	}
+	// SAFETY: `key` was opened above.
+	unsafe { RegCloseKey(key) };
+	if result != ERROR_NO_MORE_ITEMS {
+		status(result, path)?;
+	}
+	Ok(names)
 }
 
 /// Deletes value `name` of `HKCU\<path>` (no-op when absent).
@@ -795,29 +913,33 @@ mod tests {
 				.entries
 				.iter()
 				.find(|entry| entry.path == path && entry.name == name)
-				.map(|entry| (entry.value.clone(), entry.only_if_absent))
+				.map(|entry| entry.value.clone())
 		};
-		assert_eq!(value(r"Software\Classes\kraken", ""), Some((Raw::sz("URL:Kraken link"), false)));
-		assert_eq!(value(r"Software\Classes\kraken", "URL Protocol"), Some((Raw::sz(""), false)));
+		assert_eq!(value(r"Software\Classes\kraken", ""), Some(Raw::sz("URL:Kraken link")));
+		assert_eq!(value(r"Software\Classes\kraken", "URL Protocol"), Some(Raw::sz("")));
 		assert_eq!(
 			value(r"Software\Classes\kraken\shell\open\command", ""),
-			Some((Raw::sz(r#""C:\K\kraken.exe" --open-url "%1""#), false))
+			Some(Raw::sz(r#""C:\K\kraken.exe" --open-url "%1""#))
 		);
 		assert_eq!(
 			value(r"Software\Classes\.md\OpenWithProgids", "so.stencil.kraken.md"),
-			Some((Raw::none(), false))
+			Some(Raw::none())
 		);
-		assert_eq!(
-			value(r"Software\Classes\.md", "Content Type"),
-			Some((Raw::sz("text/markdown"), true))
+		// The system's media type stays authoritative: nothing else is set on
+		// the extension's own key.
+		assert!(
+			plan
+				.entries
+				.iter()
+				.all(|entry| entry.path != r"Software\Classes\.md")
 		);
 		assert_eq!(
 			value(r"Software\Classes\so.stencil.kraken.md\DefaultIcon", ""),
-			Some((Raw::sz(r#""C:\K\kraken.exe",0"#), false))
+			Some(Raw::sz(r#""C:\K\kraken.exe",0"#))
 		);
 		assert_eq!(
 			value(r"Software\Classes\Applications\kraken.exe\SupportedTypes", ".md"),
-			Some((Raw::sz(""), false))
+			Some(Raw::sz(""))
 		);
 		// The upper-case duplicate extension adds nothing.
 		assert_eq!(

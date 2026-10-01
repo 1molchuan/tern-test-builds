@@ -878,8 +878,9 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if !headless {
 		session.attach_daemon();
 	}
-	// A packaged Linux Tern runs wherever its tarball was extracted.
-	#[cfg(target_os = "linux")]
+	// A packaged Linux Tern runs wherever its tarball was extracted; a
+	// packaged Windows Tern's updates skip the installer's registration.
+	#[cfg(any(target_os = "linux", windows))]
 	if !headless {
 		crate::firstrun::integrate();
 	}
