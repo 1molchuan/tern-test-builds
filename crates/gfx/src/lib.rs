@@ -159,8 +159,17 @@ impl Gpu {
 			},
 			..descriptor
 		};
+		// wgpu-core opens two backend command buffers per render pass, and a
+		// label costs a native string (an `NSString` on Metal) for each of
+		// them and every pass encoder, every frame. Release builds drop them;
+		// debug builds keep them for GPU captures.
+		let flags = if cfg!(debug_assertions) {
+			descriptor.flags
+		} else {
+			descriptor.flags | wgpu::InstanceFlags::DISCARD_HAL_LABELS
+		};
 		let instance =
-			wgpu::Instance::new(wgpu::InstanceDescriptor { backends: BACKENDS, ..descriptor });
+			wgpu::Instance::new(wgpu::InstanceDescriptor { backends: BACKENDS, flags, ..descriptor });
 		let adapter = instance
 			.request_adapter(&wgpu::RequestAdapterOptions { power_preference, ..Default::default() })
 			.await?;

@@ -14,6 +14,7 @@ use stencil_color::{PremulRgba, Rgba};
 
 use crate::{
 	Gpu,
+	atlas::PageSet,
 	damage::{Feed, composite_params, hash_of, mix},
 	gpu_types::{Comp, FParams, Globals, NONE, Prim, fmode, kind},
 	raster::{axis_aligned, transform_scale},
@@ -66,6 +67,21 @@ fn append_draw(draws: &mut Vec<Draw>, pipe: Pipe, tex: Tex, range: Range<u32>) {
 		return;
 	}
 	draws.push(Draw { pipe, tex, range });
+}
+
+/// A planned glyph run's instances, kept for reuse by the next frame's
+/// identical run (`Renderer::glyph_run`).
+#[derive(Clone, Debug)]
+pub struct GlyphRun {
+	/// Its instances in `Renderer::prims` (`prev_prims` once the next frame
+	/// starts).
+	prims:  Range<u32>,
+	/// Bounds of the emitted glyphs.
+	bounds: Option<Rect>,
+	/// Atlas pages its glyphs live on.
+	pages:  PageSet,
+	/// Atlas epoch its slots were read under.
+	epoch:  u64,
 }
 
 /// A backdrop filter result to recompute, waiting in its surface's batch.
@@ -585,7 +601,11 @@ impl Renderer {
 	) -> Tex {
 		self.frame += 1;
 		self.timings.backdrops = 0;
+		// Last frame's instances and glyph runs stay readable for reuse.
+		std::mem::swap(&mut self.prims, &mut self.prev_prims);
 		self.prims.clear();
+		std::mem::swap(&mut self.runs, &mut self.prev_runs);
+		self.runs.clear();
 		self.comps.clear();
 		self.data.clear();
 		self.globals.clear();
@@ -828,7 +848,9 @@ impl Renderer {
 					}
 				},
 				Cmd::Shadow { rect, radii, shadow } => self.shadow(scale, surf, *rect, *radii, shadow),
-				Cmd::Glyphs { range, paint } => self.glyph_run(cx, surf, range.clone(), paint),
+				Cmd::Glyphs { range, paint } => {
+					self.glyph_run(cx, surf, range.clone(), paint, self.hashes.cmd[at]);
+				},
 				Cmd::Image { rect, radii, image, opacity, sampling } => {
 					self.image(scale, surf, *rect, *radii, image.0, *opacity, *sampling);
 				},
@@ -1049,12 +1071,17 @@ impl Renderer {
 		self.push_prim(surf, p, Tex::Dummy);
 	}
 
+	/// Plans a glyph run whose command hashes to `hash`. A run planned last
+	/// frame with the same content, scale and visible rect (under the same
+	/// atlas epoch) copies last frame's instances instead of looking every
+	/// glyph up again; only the clip and paint indices are this frame's.
 	fn glyph_run(
 		&mut self,
 		cx: &mut Cx<'_, '_>,
 		surf: &mut Surf,
 		range: Range<usize>,
 		paint: &Paint,
+		hash: u64,
 	) {
 		let scale = surf.scale;
 		let (paint_idx, color) = self.push_paint(paint, [0.0, 0.0]);
@@ -1064,6 +1091,28 @@ impl Renderer {
 		let vis = surf.visible();
 		let clip = surf.clip_idx();
 		let start = self.prims.len() as u32;
+		let key = mix(hash, hash_of(&(vis, scale)));
+		let epoch = self.atlas.epoch();
+		if let Some(run) = self.prev_runs.get(&key).filter(|r| r.epoch == epoch) {
+			let run = run.clone();
+			self
+				.prims
+				.extend_from_slice(&self.prev_prims[run.prims.start as usize..run.prims.end as usize]);
+			for p in &mut self.prims[start as usize..] {
+				p.clip = clip;
+				p.paint = paint_idx;
+			}
+			self.atlas.touch(run.pages, self.frame);
+			let end = self.prims.len() as u32;
+			if let Some(bounds) = run.bounds {
+				surf.touch(bounds);
+				surf.add_draw(Pipe::Prim, Tex::Dummy, start..end);
+			}
+			self.runs.insert(key, GlyphRun { prims: start..end, ..run });
+			return;
+		}
+		let unplaced = self.atlas.unplaced();
+		let mut pages = Some(0);
 		let mut bounds: Option<Rect> = None;
 		for g in &cx.scene.glyphs[range] {
 			let Some(slot) = self
@@ -1072,6 +1121,7 @@ impl Renderer {
 			else {
 				continue;
 			};
+			pages = pages.zip(slot.page_set()).map(|(a, b)| a | b);
 			let quad = Rect::new(
 				g.x + slot.left as f32 / scale,
 				g.y - slot.top as f32 / scale,
@@ -1098,9 +1148,20 @@ impl Renderer {
 		}
 		// Every glyph uses the same pipeline, texture and clip. Publish the
 		// run once, retaining only the bounds of glyphs actually emitted.
+		let end = self.prims.len() as u32;
 		if let Some(bounds) = bounds {
 			surf.touch(bounds);
-			surf.add_draw(Pipe::Prim, Tex::Dummy, start..self.prims.len() as u32);
+			surf.add_draw(Pipe::Prim, Tex::Dummy, start..end);
+		}
+		// A glyph without room is retried next frame, not frozen out; slots
+		// the atlas reads moved under a new epoch.
+		if let Some(pages) = pages
+			&& self.atlas.unplaced() == unplaced
+			&& self.atlas.epoch() == epoch
+		{
+			self
+				.runs
+				.insert(key, GlyphRun { prims: start..end, bounds, pages, epoch });
 		}
 	}
 
@@ -1368,9 +1429,11 @@ impl Renderer {
 					&& contains(e.rect, need)
 			});
 		let hit_entry = if hit { self.cache.get_mut(&key) } else { None };
-		let (out, rect, [uw, uh], child_items) = if let Some(e) = hit_entry {
+		// Where the layer's drawn items are read from: its cache entry, or
+		// the planning scratch of its depth.
+		let (out, rect, [uw, uh], items_at) = if let Some(e) = hit_entry {
 			e.used = frame;
-			let found = (Tex::Cache(key), e.rect, e.ext, e.items.clone());
+			let found = (Tex::Cache(key), e.rect, e.ext, None);
 			*cursor = self.hashes.end[at];
 			found
 		} else {
@@ -1425,7 +1488,6 @@ impl Renderer {
 			self.flush_backdrops(cx.gpu, &mut surf);
 			self.emit(surf);
 			self.chain.pop();
-			let child_items = self.items[depth].clone();
 			if let Some(saved) = saved {
 				let mine = std::mem::replace(&mut self.ops, saved);
 				parent.segs.push(Seg::Ops(mine));
@@ -1472,9 +1534,9 @@ impl Renderer {
 				.get_mut(&key)
 				.filter(|e| e.created == frame && cacheable)
 			{
-				e.items.clone_from(&child_items);
+				e.items.clone_from(&self.items[depth]);
 			}
-			(out, rect, ext, child_items)
+			(out, rect, ext, Some(depth))
 		};
 		let origin = origin_of(rect);
 		let src = Rect::new(origin[0], origin[1], rect[2] as f32 / scale, rect[3] as f32 / scale);
@@ -1521,10 +1583,22 @@ impl Renderer {
 		));
 		let spread = margin + factor / scale;
 		let clip = parent.clip_hash();
-		let Some(items) = self.items.get_mut(parent.depth) else {
+		if parent.depth >= self.items.len() {
 			return;
+		}
+		let (items, child_items) = match items_at {
+			// The layer's chain depth is past its parent's.
+			Some(depth) if depth > parent.depth && depth < self.items.len() => {
+				let (head, tail) = self.items.split_at_mut(depth);
+				(&mut head[parent.depth], &tail[0])
+			},
+			Some(_) => return,
+			None => match self.cache.get(&key) {
+				Some(e) => (&mut self.items[parent.depth], &e.items),
+				None => return,
+			},
 		};
-		for (b, h) in &child_items {
+		for (b, h) in child_items {
 			let local = b.outset(spread).intersect(&src);
 			if local.is_empty() {
 				continue;

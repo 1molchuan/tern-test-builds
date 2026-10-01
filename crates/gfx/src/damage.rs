@@ -376,10 +376,10 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd) -> u64 {
 		},
 		Cmd::Glyphs { range, paint } => {
 			h.write_u8(7);
+			// Two words per glyph: text runs dominate a frame's hashing.
 			for g in &scene.glyphs[range.clone()] {
 				h.write_u64(g.key.0);
-				g.x.feed(&mut h);
-				g.y.feed(&mut h);
+				h.write_u64(u64::from(g.x.to_bits()) | u64::from(g.y.to_bits()) << 32);
 			}
 			paint.feed(&mut h);
 		},

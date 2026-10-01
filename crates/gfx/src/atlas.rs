@@ -157,9 +157,31 @@ impl Sheet {
 /// [`GlyphSource`].
 #[derive(Debug)]
 pub struct Atlas {
-	mono:   Sheet,
-	color:  Sheet,
-	glyphs: FxHashMap<u64, Option<GlyphSlot>>,
+	mono:     Sheet,
+	color:    Sheet,
+	glyphs:   FxHashMap<u64, Option<GlyphSlot>>,
+	/// Bumped whenever placed glyphs move or vanish (page eviction, clear):
+	/// slots read under one epoch stay valid while it lasts.
+	epoch:    u64,
+	/// Glyphs that found no room (every page in use this frame) so far.
+	unplaced: u64,
+}
+
+/// Pages per atlas a [`PageSet`] can name.
+const SET_PAGES: u32 = 32;
+
+/// A set of atlas pages (A8 pages in the low half, RGBA in the high half),
+/// for marking the pages of glyph slots read in an earlier frame as used.
+pub type PageSet = u64;
+
+impl GlyphSlot {
+	/// This slot's page as a [`PageSet`], `None` beyond what one can name.
+	pub const fn page_set(&self) -> Option<PageSet> {
+		if self.page >= SET_PAGES {
+			return None;
+		}
+		Some(1 << (self.page + if self.color { SET_PAGES } else { 0 }))
+	}
 }
 
 impl Atlas {
@@ -168,24 +190,55 @@ impl Atlas {
 		let edge = geo.page.clamp(16, device.limits().max_texture_dimension_2d);
 		let layers = |n: u32| n.clamp(1, device.limits().max_texture_array_layers);
 		Self {
-			mono:   Sheet::new(device, wgpu::TextureFormat::R8Unorm, edge, layers(geo.mono_pages), 1),
-			color:  Sheet::new(
+			mono:     Sheet::new(device, wgpu::TextureFormat::R8Unorm, edge, layers(geo.mono_pages), 1),
+			color:    Sheet::new(
 				device,
 				wgpu::TextureFormat::Rgba8Unorm,
 				edge,
 				layers(geo.color_pages),
 				4,
 			),
-			glyphs: FxHashMap::default(),
+			glyphs:   FxHashMap::default(),
+			epoch:    0,
+			unplaced: 0,
 		}
 	}
 
 	/// Forgets every glyph (a new key space, e.g. a new font system).
 	pub fn clear(&mut self) {
 		self.glyphs.clear();
+		self.epoch += 1;
 		for sheet in [&mut self.mono, &mut self.color] {
 			for page in &mut sheet.pages {
 				*page = Page::default();
+			}
+		}
+	}
+
+	/// The current epoch: slots read under an earlier one may be stale.
+	pub const fn epoch(&self) -> u64 {
+		self.epoch
+	}
+
+	/// How many lookups so far found no room for their glyph.
+	pub const fn unplaced(&self) -> u64 {
+		self.unplaced
+	}
+
+	/// Marks `pages` used in `frame` (not evictable until the next frame),
+	/// as [`Self::get`] does for the pages of the slots it returns.
+	pub fn touch(&mut self, pages: PageSet, frame: u64) {
+		let mut rest = pages;
+		while rest != 0 {
+			let bit = rest.trailing_zeros();
+			rest &= rest - 1;
+			let (sheet, page) = if bit >= SET_PAGES {
+				(&mut self.color, bit - SET_PAGES)
+			} else {
+				(&mut self.mono, bit)
+			};
+			if let Some(p) = sheet.pages.get_mut(page as usize) {
+				p.last_used = frame;
 			}
 		}
 	}
@@ -239,7 +292,10 @@ impl Atlas {
 			self.glyphs.insert(key.0, None);
 			return None;
 		}
-		let (page, x, y, evicted) = sheet.alloc(w, h, frame)?;
+		let Some((page, x, y, evicted)) = sheet.alloc(w, h, frame) else {
+			self.unplaced += 1;
+			return None;
+		};
 		queue.write_texture(
 			wgpu::TexelCopyTextureInfo {
 				texture:   &sheet.texture,
@@ -263,6 +319,7 @@ impl Atlas {
 			self
 				.glyphs
 				.retain(|_, s| s.is_none_or(|s| s.color != color || s.page != p));
+			self.epoch += 1;
 		}
 		let slot = GlyphSlot { page, x, y, w, h, left: img.left, top: img.top, color };
 		self.glyphs.insert(key.0, Some(slot));

@@ -3,8 +3,8 @@
 use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	AtlasGeometry, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Layer, Paint, Rect,
-	Renderer, Scene,
+	AtlasGeometry, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image, Layer, Paint,
+	Rect, Renderer, Scene,
 };
 
 struct Glyphs;
@@ -81,26 +81,70 @@ fn cached_and_redrawn_glyphs_survive_font_and_atlas_churn() {
 		}
 		let image = renderer.render_to_image(&gpu, &scene, &mut Glyphs, width, 56, 1.0, Rgba::WHITE);
 		for (row, face, dx) in [(0, 0, 0), (1, font, shift)] {
-			for glyph in 0..6 {
-				let key = key(face, glyph);
-				let (w, h, left, top, _) = metrics(key);
-				let x0 = (8 + glyph * 16 + dx) as i32 + left;
-				let y0 = 16 + row * 24 - top;
-				for y in -1..=h as i32 {
-					for x in -1..=w as i32 {
-						let inside = x >= 0 && y >= 0 && x < w as i32 && y < h as i32;
-						let shade = if inside && ink(key, x as u32, y as u32) {
-							0
-						} else {
-							255
-						};
-						assert_eq!(
-							image.pixel((x0 + x) as u32, (y0 + y) as u32),
-							Rgba8([shade, shade, shade, 255]),
-							"frame {frame}, row {row}, font {face}, glyph {glyph}, texel ({x}, {y})"
-						);
-					}
-				}
+			assert_row(&image, frame, row, face, dx);
+		}
+	}
+}
+
+/// A run identical to last frame's reuses last frame's atlas slots only
+/// while they still hold its glyphs (a run planned before it may evict the
+/// page they were on), and keeps them from eviction by runs planned after.
+#[test]
+fn reused_glyph_runs_follow_their_evicted_glyphs() {
+	let gpu = Gpu::new().expect("Metal device");
+	// Two small pages per sheet: each frame's new font fills them, so the
+	// page the unchanged run used last frame keeps being evicted under it.
+	let geometry = AtlasGeometry { page: 24, mono_pages: 2, color_pages: 2 };
+	let row = |scene: &mut Scene, row: u32, face: u32| {
+		let glyphs: Vec<_> = (0..6)
+			.map(|glyph| GlyphInstance {
+				key: key(face, glyph),
+				x:   (8 + glyph * 16) as f32,
+				y:   (16 + row * 24) as f32,
+			})
+			.collect();
+		scene.glyphs(&glyphs, &Paint::Solid(Rgba::BLACK));
+	};
+	for churn_first in [true, false] {
+		let mut renderer = Renderer::with_atlas_geometry(&gpu, geometry);
+		for frame in 0..48_u32 {
+			let mut scene = Scene::new();
+			if churn_first {
+				row(&mut scene, 1, frame + 1);
+			}
+			row(&mut scene, 0, 0);
+			if !churn_first {
+				row(&mut scene, 1, frame + 1);
+			}
+			let image =
+				renderer.render_to_image(&gpu, &scene, &mut Glyphs, 112, 56, 1.0, Rgba::WHITE);
+			assert_row(&image, frame, 0, 0, 0);
+			assert_row(&image, frame, 1, frame + 1, 0);
+		}
+	}
+}
+
+/// Asserts row `row` shows font `face`'s six glyphs, shifted `dx` px, on
+/// white.
+fn assert_row(image: &Image, frame: u32, row: u32, face: u32, dx: u32) {
+	for glyph in 0..6 {
+		let key = key(face, glyph);
+		let (w, h, left, top, _) = metrics(key);
+		let x0 = (8 + glyph * 16 + dx) as i32 + left;
+		let y0 = (16 + row * 24) as i32 - top;
+		for y in -1..=h as i32 {
+			for x in -1..=w as i32 {
+				let inside = x >= 0 && y >= 0 && x < w as i32 && y < h as i32;
+				let shade = if inside && ink(key, x as u32, y as u32) {
+					0
+				} else {
+					255
+				};
+				assert_eq!(
+					image.pixel((x0 + x) as u32, (y0 + y) as u32),
+					Rgba8([shade, shade, shade, 255]),
+					"frame {frame}, row {row}, font {face}, glyph {glyph}, texel ({x}, {y})"
+				);
 			}
 		}
 	}

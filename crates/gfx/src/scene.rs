@@ -625,6 +625,22 @@ impl Scene {
 			.push(Cmd::Glyphs { range: start..self.glyphs.len(), paint: paint.clone() });
 	}
 
+	/// [`Self::glyphs`], joined to the last command when that is a glyph run
+	/// painted with `paint`: one draw paints both, in the same order. The
+	/// caller decides which runs to join (adjacent runs of one text line,
+	/// say), since a joined run is damaged and culled as one.
+	pub fn extend_glyphs(&mut self, glyphs: &[GlyphInstance], paint: &Paint) {
+		if let Some(Cmd::Glyphs { range, paint: last }) = self.cmds.last_mut()
+			&& range.end == self.glyphs.len()
+			&& last == paint
+		{
+			self.glyphs.extend_from_slice(glyphs);
+			range.end = self.glyphs.len();
+			return;
+		}
+		self.glyphs(glyphs, paint);
+	}
+
 	/// An uploaded image stretched over `rect`, clipped to `radii`, its
 	/// texels read with `sampling`.
 	pub fn image(
