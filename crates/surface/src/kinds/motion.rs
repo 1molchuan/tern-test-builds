@@ -1,10 +1,11 @@
 //! Motion kinds (spec §8.3, §9), clocked by the terminal: `spinner`,
 //! `shimmer`, `elapsed`, `progress` and `rate`.
 //!
-//! Spinners and shimmer are CSS keyframes on the document clock (they
-//! stop under `.sf-still`, `.sf-paused` and `prefers-reduced-motion`,
-//! holding a still frame); `elapsed` and `rate` change text, so their
-//! clocks live in the view state and [`crate::View::tick`] redraws them.
+//! Spinners and shimmer are CSS keyframes on the document clock (the Spindle
+//! mark a painter on it); they stop under `.sf-still`, `.sf-paused` and
+//! `prefers-reduced-motion`, holding a still frame. `elapsed` and `rate`
+//! change text, so their clocks live in the view state and
+//! [`crate::View::tick`] redraws them.
 //!
 //! DOM:
 //! - `span.sf-spinner[data-tone](role=img) > indicator + span.lbl`, the
@@ -12,16 +13,22 @@
 //!   `starburst` (a frame strip stepped through a one-line window), `orbit` (a
 //!   dot circling a ring). The starburst of omp's working row (`omp.working`)
 //!   is the Stencil mark's Spindle loop instead
-//!   (`company/brand/thinking.html`): `svg.sf-mark > [defs >
-//!   mask#sf-mark-l0…l2, line.pen, g.l0…l2(mask) > g.s0…s2 > (path.tint +
-//!   path.ink), circle.nib]`.
+//!   (`company/brand/thinking.html`): `span.sf-spindle`, painted from frames
+//!   rasterized once each.
 //! - `span.sf-shimmer[.kitt]`: one `span.sf-sh` per character (inside
 //!   token-styled spans), each delayed by its index.
 //! - `span.sf-elapsed`, `span.sf-rate`: the formatted number.
 //! - `div.sf-progress(role=progressbar) > div.track > div.fill + span.lbl`.
 
+use std::{
+	cell::Cell,
+	hash::{Hash, Hasher},
+	rc::Rc,
+};
+
+use rustc_hash::FxHasher;
 use stencil_term::{Document, Kind, Node};
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::{HasUi, NodeId, PaintCx, Painter, Tag, Ui, css::Property, gfx};
 
 use crate::{
 	clock::{self, Format, Rate, Timer},
@@ -35,9 +42,35 @@ use crate::{
 const BRAILLE: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /// Starburst frames (omp's thinking indicator).
 const STARBURST: &[&str] = &["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
-/// Center heights of the mark's three layers, top first, in the
-/// `42 6 116 176` view box; each layer is a 100×50 (2:1 isometric) diamond.
+/// The Spindle mark's view box (x, y, width, height), fit into the content
+/// box and centered. The pen (x 100, y 30–172) is the axle, the nib sits on
+/// top (26), and a turning layer stays inside it.
+const SPINDLE_VIEW: [f32; 4] = [42.0, 6.0, 116.0, 176.0];
+/// Center heights of the mark's three layers, top first; each layer is a
+/// 100×50 (2:1 isometric) diamond.
 const LAYER_CY: [f32; 3] = [70.0, 100.0, 130.0];
+/// The Spindle loop, ms: every loop each layer turns a quarter about the pen
+/// in the plane of its diamond, over the first 80% of its own loop.
+const SPINDLE_MS: f64 = 1200.0;
+/// How far each layer's loop lags the top one's, ms: each turn starts
+/// .12 s after the one above, so the last turn ends as the first starts
+/// again and the stack never rests.
+const LAYER_LAG_MS: [f64; 3] = [0.0, 120.0, 240.0];
+/// Frames per loop, each rasterized once and then replayed: one per 120 Hz
+/// display frame.
+const SPINDLE_FRAMES: u32 = 144;
+/// A layer's turn, degrees, at each tenth of its turn (a sine ease-in-out).
+const TURN_DEG: [f32; 11] = [0.0, 2.2, 8.59, 18.55, 31.09, 45.0, 58.91, 71.45, 81.41, 87.8, 90.0];
+/// At angular speed k (sin, 1 mid-turn) a layer shows mix(currentColor,
+/// brand, k) at .4 + .6k: its ink (currentColor) at (.4 + .6k)(1 − k) per
+/// tenth of the turn…
+const INK_OPACITY: [f32; 11] =
+	[0.4, 0.405, 0.31, 0.169, 0.048, 0.0, 0.048, 0.169, 0.31, 0.405, 0.4];
+/// …over its brand tint, whose opacity makes up the rest.
+const TINT_OPACITY: [f32; 11] =
+	[0.0, 0.304, 0.641, 0.862, 0.969, 1.0, 0.969, 0.862, 0.641, 0.304, 0.0];
+/// The layers' brand tints, top first.
+const LAYER_TINT: [[u8; 3]; 3] = [[0x38, 0xbd, 0xf8], [0x81, 0x8c, 0xf8], [0xc0, 0x84, 0xfc]];
 
 /// A drawn spinner or shimmer: what is shown, to skip identical redraws.
 #[derive(Default, PartialEq)]
@@ -200,85 +233,189 @@ fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
 	ui.append(el, window);
 }
 
-/// Appends the Spindle mark to `el` in its small optics: the pen and nib in
-/// `currentColor`, the layers dim. `surface.css` turns each layer's `g.s<i>`
-/// a quarter about the pen, top first, cross-fading its `ink` into the brand
-/// `tint` beneath it while it turns.
-///
-/// Each layer's `mask#sf-mark-l<i>` stays unturned, so the 26-unit pen gap
-/// holds still while the layer turns through it; the mask also knocks out
-/// every layer above, 8 units clear, through copies carrying that layer's
-/// `s<j>` class so they turn with it.
+/// Appends the Spindle mark to `el`: a `span.sf-spindle` drawn by
+/// [`paint_spindle`], its loop starting now (as a CSS animation starts when
+/// its element is first styled).
 fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
-	let svg = ui.create(Tag::Svg);
-	ui.add_class(svg, "sf-mark");
-	ui.set_attr(svg, "viewBox", "42 6 116 176");
-	ui.set_attr(svg, "aria-hidden", "true");
-	let diamond = |cy: f32| format!("M150 {cy}L100 {}L50 {cy}L100 {}Z", cy + 25.0, cy - 25.0);
-	let defs = ui.create(Tag::Defs);
-	for i in 0..LAYER_CY.len() {
-		let mask = ui.create(Tag::Mask);
-		ui.set_attr(mask, "id", format!("sf-mark-l{i}"));
-		ui.set_attr(mask, "maskUnits", "userSpaceOnUse");
-		// A turning layer reaches 100 ± 50√2 across: past the view box.
-		for (attr, v) in [("x", 0.0), ("y", 0.0), ("width", 200.0), ("height", 200.0)] {
-			ui.set_attr(mask, attr, v);
-		}
-		let keep = ui.create(Tag::Rect);
-		for (attr, v) in [("x", 0.0), ("y", 0.0), ("width", 200.0), ("height", 200.0)] {
-			ui.set_attr(keep, attr, v);
-		}
-		ui.set_attr(keep, "fill", "#fff");
-		ui.append(mask, keep);
-		let gap = ui.create(Tag::Line);
-		for (attr, v) in
-			[("x1", 100.0), ("y1", 0.0), ("x2", 100.0), ("y2", 200.0), ("stroke-width", 26.0)]
-		{
-			ui.set_attr(gap, attr, v);
-		}
-		ui.set_attr(gap, "stroke", "#000");
-		ui.append(mask, gap);
-		for (j, &cy) in LAYER_CY[..i].iter().enumerate() {
-			let knock = ui.create(Tag::Path);
-			ui.add_class(knock, &format!("s{j}"));
-			ui.set_attr(knock, "d", diamond(cy));
-			ui.set_attr(knock, "fill", "#000");
-			ui.set_attr(knock, "stroke", "#000");
-			ui.set_attr(knock, "stroke-width", 16.0);
-			ui.set_attr(knock, "stroke-linejoin", "round");
-			ui.append(mask, knock);
-		}
-		ui.append(defs, mask);
+	let mark = ui.create(Tag::Span);
+	ui.add_class(mark, "sf-spindle");
+	ui.set_attr(mark, "aria-hidden", "true");
+	let start = Cell::new(Some(ui.now));
+	let painter: Painter = Rc::new(move |cx: &mut PaintCx<'_>| paint_spindle(&start, cx));
+	ui.set_painter(mark, Some(painter));
+	ui.append(el, mark);
+}
+
+/// Paints the Spindle mark into `cx.content` (its view box fit and centered)
+/// in `currentColor`: the loop's frame since `start`, or its resting frame
+/// under `--sf-spindle: still`, after which the loop restarts at the next
+/// running paint.
+///
+/// Each of the loop's [`SPINDLE_FRAMES`] frames is rasterized once per
+/// color, size and quarter-pixel phase into the paint raster cache; a running
+/// mark then only replays them as one image per paint.
+fn paint_spindle(start: &Cell<Option<f64>>, cx: &mut PaintCx<'_>) {
+	let r = cx.content;
+	let s = cx.scale;
+	if r.w <= 0.0 || r.h <= 0.0 || s <= 0.0 {
+		return;
 	}
-	ui.append(svg, defs);
-	let pen = ui.create(Tag::Line);
-	ui.add_class(pen, "pen");
-	for (attr, v) in [("x1", 100.0), ("y1", 30.0), ("x2", 100.0), ("y2", 172.0)] {
-		ui.set_attr(pen, attr, v);
-	}
-	ui.append(svg, pen);
-	for (i, &cy) in LAYER_CY.iter().enumerate() {
-		let layer = ui.create(Tag::G);
-		ui.add_class(layer, &format!("l{i}"));
-		ui.set_attr(layer, "mask", format!("url(#sf-mark-l{i})"));
-		let spin = ui.create(Tag::G);
-		ui.add_class(spin, &format!("s{i}"));
-		for class in ["tint", "ink"] {
-			let path = ui.create(Tag::Path);
-			ui.add_class(path, class);
-			ui.set_attr(path, "d", diamond(cy));
-			ui.append(spin, path);
+	let frame = if cx.style.var("--sf-spindle").is_some_and(|v| v.trim() == "still") {
+		start.set(None);
+		0
+	} else {
+		let t0 = start.get().unwrap_or(cx.now);
+		start.set(Some(t0));
+		cx.request_frame();
+		let t = (cx.now - t0).rem_euclid(SPINDLE_MS);
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "0..=SPINDLE_FRAMES"
+		)]
+		let f = (t * f64::from(SPINDLE_FRAMES) / SPINDLE_MS).round() as u32;
+		f % SPINDLE_FRAMES
+	};
+	let [_, _, vw, vh] = SPINDLE_VIEW;
+	// Device px per user unit.
+	let k = (r.w / vw).min(r.h / vh) * s;
+	// The view box's top-left in device px: a whole pixel and a quarter-pixel
+	// phase, so a mark that stays put keeps hitting the same rasters.
+	let snap = |v: f32| {
+		let whole = v.floor();
+		let q = ((v - whole) * 4.0).round() / 4.0;
+		if q >= 1.0 {
+			(whole + 1.0, 0.0)
+		} else {
+			(whole, q)
 		}
-		ui.append(layer, spin);
-		ui.append(svg, layer);
+	};
+	let (x0, fx) = snap(r.x.mul_add(s, (r.w * s - vw * k) * 0.5));
+	let (y0, fy) = snap(r.y.mul_add(s, (r.h * s - vh * k) * 0.5));
+	// A pixel of margin around the view box for antialiasing.
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "small positive sizes")]
+	let size = [vw.mul_add(k, fx).ceil() as u32 + 2, vh.mul_add(k, fy).ceil() as u32 + 2];
+	let color = cx.style.color(Property::Color).0;
+	let mut h = FxHasher::default();
+	("sf-spindle", frame, color.map(f32::to_bits), k.to_bits(), fx.to_bits(), fy.to_bits())
+		.hash(&mut h);
+	let t = f64::from(frame) * SPINDLE_MS / f64::from(SPINDLE_FRAMES);
+	let origin = [fx + 1.0, fy + 1.0];
+	let draw = |pix: &mut tiny_skia::PixmapMut<'_>| draw_spindle(pix, t, color, k, origin);
+	let Some(image) = cx.raster_image(h.finish(), size, &draw) else {
+		return;
+	};
+	#[expect(clippy::cast_precision_loss, reason = "small pixel sizes")]
+	let rect = gfx::Rect::new((x0 - 1.0) / s, (y0 - 1.0) / s, size[0] as f32 / s, size[1] as f32 / s);
+	cx.scene
+		.image(rect, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
+}
+
+/// Layer `i`'s turn (radians), ink and tint opacity `t` ms into the loop:
+/// keyframes per tenth of its turn, linear between them, at rest for the last
+/// 20% of its loop.
+fn layer_at(t: f64, i: usize) -> (f32, f32, f32) {
+	let tenth = (t - LAYER_LAG_MS[i]).rem_euclid(SPINDLE_MS) / SPINDLE_MS * 12.5;
+	if tenth >= 10.0 {
+		return (TURN_DEG[10].to_radians(), INK_OPACITY[10], TINT_OPACITY[10]);
 	}
-	let nib = ui.create(Tag::Circle);
-	ui.add_class(nib, "nib");
-	for (attr, v) in [("cx", 100.0), ("cy", 26.0), ("r", 14.0)] {
-		ui.set_attr(nib, attr, v);
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..10")]
+	let at = tenth as usize;
+	#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
+	let f = tenth.fract() as f32;
+	let lerp = |v: &[f32; 11]| (v[at + 1] - v[at]).mul_add(f, v[at]);
+	(lerp(&TURN_DEG).to_radians(), lerp(&INK_OPACITY), lerp(&TINT_OPACITY))
+}
+
+/// The corners of the diamond centered at height `cy` turned by `a` radians
+/// in its plane (unsquashed to a square, rotated, squashed back), user space.
+fn diamond(cy: f32, a: f32) -> [(f32, f32); 4] {
+	let (sin, cos) = a.sin_cos();
+	[(50.0, 0.0), (0.0, 25.0), (-50.0, 0.0), (0.0, -25.0)].map(|(x, y): (f32, f32)| {
+		let y = 2.0 * y;
+		(x.mul_add(cos, -y * sin) + 100.0, 0.5f32.mul_add(x.mul_add(sin, y * cos), cy))
+	})
+}
+
+/// Rasterizes the mark `t` ms into the loop with `ink` (straight RGBA) as
+/// `currentColor`, `k` device px per user unit and the view box's top-left
+/// at raster px `origin`.
+///
+/// Back to front: the pen; each layer's tint and then its ink, both under
+/// the layer's unturned mask, so the 26-unit pen gap holds still while the
+/// layer turns through it, which also knocks out every layer above, 8 units
+/// clear, turned with it; the nib.
+fn draw_spindle(pix: &mut tiny_skia::PixmapMut<'_>, t: f64, ink: [f32; 4], k: f32, origin: [f32; 2]) {
+	let px = |(x, y): (f32, f32)| {
+		((x - SPINDLE_VIEW[0]).mul_add(k, origin[0]), (y - SPINDLE_VIEW[1]).mul_add(k, origin[1]))
+	};
+	let solid = |[r, g, b]: [f32; 3], a: f32| {
+		let mut paint = tiny_skia::Paint::default();
+		if let Some(c) = tiny_skia::Color::from_rgba(r, g, b, a.clamp(0.0, 1.0)) {
+			paint.set_color(c);
+		}
+		paint
+	};
+	let polygon = |pts: [(f32, f32); 4]| {
+		let [(x, y), rest @ ..] = pts.map(px);
+		let mut b = tiny_skia::PathBuilder::new();
+		b.move_to(x, y);
+		for (x, y) in rest {
+			b.line_to(x, y);
+		}
+		b.close();
+		b.finish()
+	};
+	let id = tiny_skia::Transform::identity();
+	let rgb = [ink[0], ink[1], ink[2]];
+	let mut pen = tiny_skia::PathBuilder::new();
+	let ((x, top), (_, bottom)) = (px((100.0, 30.0)), px((100.0, 172.0)));
+	pen.move_to(x, top);
+	pen.line_to(x, bottom);
+	if let Some(pen) = pen.finish() {
+		let stroke = tiny_skia::Stroke {
+			width: 12.0 * k,
+			line_cap: tiny_skia::LineCap::Round,
+			..tiny_skia::Stroke::default()
+		};
+		pix.stroke_path(&pen, &solid(rgb, ink[3]), &stroke, id, None);
 	}
-	ui.append(svg, nib);
-	ui.append(el, svg);
+	let layers: [_; 3] = std::array::from_fn(|i| {
+		let (a, ink, tint) = layer_at(t, i);
+		(polygon(diamond(LAYER_CY[i], a)), ink, tint)
+	});
+	let black = solid([0.0; 3], 1.0);
+	let knock = tiny_skia::Stroke {
+		width: 16.0 * k,
+		line_join: tiny_skia::LineJoin::Round,
+		..tiny_skia::Stroke::default()
+	};
+	let ((gap_l, gap_t), (gap_r, gap_b)) = (px((87.0, 0.0)), px((113.0, 200.0)));
+	let gap = tiny_skia::Rect::from_ltrb(gap_l, gap_t, gap_r, gap_b).map(tiny_skia::PathBuilder::from_rect);
+	for (i, (shape, ink_op, tint_op)) in layers.iter().enumerate() {
+		let Some(shape) = shape else {
+			continue;
+		};
+		let Some(mut lum) = tiny_skia::Pixmap::new(pix.width(), pix.height()) else {
+			return;
+		};
+		lum.fill(tiny_skia::Color::WHITE);
+		if let Some(gap) = &gap {
+			lum.fill_path(gap, &black, tiny_skia::FillRule::Winding, id, None);
+		}
+		for above in layers[..i].iter().filter_map(|(p, ..)| p.as_ref()) {
+			lum.fill_path(above, &black, tiny_skia::FillRule::Winding, id, None);
+			lum.stroke_path(above, &black, &knock, id, None);
+		}
+		let mask = tiny_skia::Mask::from_pixmap(lum.as_ref(), tiny_skia::MaskType::Luminance);
+		let tint = LAYER_TINT[i].map(|c| f32::from(c) / 255.0);
+		pix.fill_path(shape, &solid(tint, *tint_op), tiny_skia::FillRule::Winding, id, Some(&mask));
+		pix.fill_path(shape, &solid(rgb, ink[3] * ink_op), tiny_skia::FillRule::Winding, id, Some(&mask));
+	}
+	let (nx, ny) = px((100.0, 26.0));
+	if let Some(nib) = tiny_skia::PathBuilder::from_circle(nx, ny, 14.0 * k) {
+		pix.fill_path(&nib, &solid(rgb, ink[3]), tiny_skia::FillRule::Winding, id, None);
+	}
 }
 
 /// Draws a shimmer label: per-character spans inside each token span, the
