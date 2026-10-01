@@ -273,11 +273,14 @@ pub enum Command {
 	/// Install the downloaded build and start it (offered while one is
 	/// pending).
 	RestartToUpdate,
+	/// Restart this machine's session daemon as this build's (offered while
+	/// it runs another build: `super::daemon`).
+	RestartSessionDaemon,
 }
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 139] = [
+	pub const ALL: [Self; 140] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -417,6 +420,7 @@ impl Command {
 		Self::SignOut,
 		Self::CheckForUpdates,
 		Self::RestartToUpdate,
+		Self::RestartSessionDaemon,
 	];
 
 	/// Palette label.
@@ -561,6 +565,7 @@ impl Command {
 			Self::SignOut => "Sign out of Stencil",
 			Self::CheckForUpdates => "Check for updates",
 			Self::RestartToUpdate => "Restart to update",
+			Self::RestartSessionDaemon => "Restart session daemon",
 		}
 	}
 
@@ -706,6 +711,7 @@ impl Command {
 			Self::SignOut => "sign_out",
 			Self::CheckForUpdates => "check_for_updates",
 			Self::RestartToUpdate => "restart_to_update",
+			Self::RestartSessionDaemon => "restart_session_daemon",
 		}
 	}
 
@@ -849,6 +855,7 @@ impl Command {
 			Self::SignOut => Icon::LogOut,
 			Self::CheckForUpdates => Icon::Fetch,
 			Self::RestartToUpdate => Icon::Download,
+			Self::RestartSessionDaemon => Icon::Server,
 		}
 	}
 
@@ -881,6 +888,10 @@ impl Command {
 			// The web client and iOS don't update themselves.
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::CheckForUpdates | Self::RestartToUpdate => false,
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::RestartSessionDaemon => super::daemon::outdated(app),
+			#[cfg(target_arch = "wasm32")]
+			Self::RestartSessionDaemon => false,
 			_ => true,
 		}
 	}
@@ -1256,6 +1267,12 @@ impl Command {
 			Self::SignOut => {
 				palette::close(app);
 				super::gate::sign_out(app);
+				return;
+			},
+			Self::RestartSessionDaemon => {
+				palette::close(app);
+				#[cfg(not(target_arch = "wasm32"))]
+				super::daemon::restart(app);
 				return;
 			},
 			Self::CheckForUpdates | Self::RestartToUpdate => {

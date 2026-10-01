@@ -455,7 +455,8 @@ mod tests {
 			Shortcut::recorded(&KeyPress { key, mods, physical }).map(|s| s.to_string())
 		};
 		let cs = mods(true, false, true, false);
-		// Turkish Q ⌃⇧2 types `'`: the binding names the digit, as the defaults do.
+		// Turkish Q ⌃⇧2 types `'`: the binding names the digit, as the defaults
+		// do.
 		assert_eq!(record(Key::Char('\''), cs, 0x13, Some('2')).as_deref(), Some("ctrl+shift+2"));
 		assert_eq!(record(Key::Char('T'), cs, 0x11, Some('t')).as_deref(), Some("ctrl+shift+t"));
 		assert_eq!(record(Key::Left, cs, 0x7b, None).as_deref(), Some("ctrl+shift+left"));

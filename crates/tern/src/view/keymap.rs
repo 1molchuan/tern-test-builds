@@ -23,7 +23,10 @@
 //! plain Ctrl chords stay the program's: `cmd+d` splits on Ctrl+Shift+D
 //! while Ctrl+D is EOF, `cmd+f` finds on Ctrl+Shift+F. Where two defaults
 //! land on one chord the first listed that applies runs (Ctrl+Shift+T opens
-//! a tab, not a shell block). The editor's own chords keep ⌘ as Ctrl
+//! a tab), so what would land behind another default takes a PC chord of
+//! its own, after Windows Terminal, VS Code or kitty where they have one:
+//! Ctrl+, opens the preferences, Alt+Shift+arrows move a divider, F3 and
+//! Shift+F3 step through find matches. The editor's own chords keep ⌘ as Ctrl
 //! (Ctrl+F finds in a code view). In `keybinds` there `ctrl` is the Ctrl
 //! key and `cmd`/`super` the Windows or Super key, as menu accelerators
 //! name them: the example's `cmd+d` is Win+D.
@@ -259,38 +262,46 @@ fn escape(bytes: &[u8]) -> String {
 /// actions on shared keys unless listed here (`cmd+d` adds the next
 /// occurrence where text is edited, before splitting). Written for Apple
 /// keyboards; on PCs the ⌘ layer shares Ctrl+Shift with kitty's chords
-/// (`default_keys`), which come first there, so Ctrl+Shift+← is the
-/// previous tab before a divider move.
+/// (`default_keys`). Where a ⌘ or ⌃ chord would land there behind another
+/// default, it is `apple:` only and a `pc:` row gives the action its PC
+/// chord, after Windows Terminal, VS Code or kitty where they have one
+/// (`pc:ctrl+,` opens the preferences, Alt+Shift+arrows move a divider).
 pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+p", "palette"),
-	("cmd+k", "palette"),
+	("apple:cmd+k", "palette"),
 	("shift+cmd+p", "palette"),
 	("ctrl+shift+t", "new_tab"),
 	("cmd+t", "new_tab"),
 	("ctrl+shift+n", "new_window"),
-	("ctrl+enter", "new_window"),
-	("ctrl+cmd+k", "switch_session"),
+	("apple:ctrl+enter", "new_window"),
+	("apple:ctrl+cmd+k", "switch_session"),
+	("pc:ctrl+shift+space", "switch_session"),
 	("ctrl+shift+h", "open_scrollback"),
-	("ctrl+cmd+h", "switch_host"),
-	("ctrl+cmd+n", "add_remote_host"),
-	("shift+cmd+t", "new_shell_block"),
+	("apple:ctrl+cmd+h", "switch_host"),
+	("pc:ctrl+shift+j", "switch_host"),
+	("apple:ctrl+cmd+n", "add_remote_host"),
+	("pc:ctrl+shift+y", "add_remote_host"),
+	("apple:shift+cmd+t", "new_shell_block"),
+	("pc:ctrl+shift+`", "new_shell_block"),
 	("shift+cmd+a", "new_agent_block"),
 	("shift+cmd+b", "new_browser_block"),
 	("alt+shift+cmd+b", "new_browser_pip"),
+	("pc:ctrl+f2", "editor.select_all_occurrences"),
 	("cmd+l", "focus_address"),
 	("ctrl+shift+enter", "split_right"),
 	("cmd+d", "editor.add_next_occurrence"),
 	("cmd+d", "markdown.duplicate_block"),
 	("cmd+d", "split_right"),
 	("ctrl+shift+o", "split_down"),
-	("shift+cmd+d", "split_down"),
+	("apple:shift+cmd+d", "split_down"),
 	("ctrl+shift+w", "close_pane"),
 	("cmd+w", "close_pane"),
 	("ctrl+shift+q", "close_tab"),
 	("alt+cmd+w", "close_tab"),
 	("ctrl+shift+r", "zoom"),
-	("shift+cmd+enter", "zoom"),
-	("ctrl+cmd+=", "equalize"),
+	("apple:shift+cmd+enter", "zoom"),
+	("apple:ctrl+cmd+=", "equalize"),
+	("pc:alt+shift+=", "equalize"),
 	("ctrl+shift+]", "next_pane"),
 	("cmd+]", "next_pane"),
 	("ctrl+shift+[", "previous_pane"),
@@ -307,19 +318,32 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+left", "previous_tab"),
 	("ctrl+shift+up", "scroll_line_up"),
 	("ctrl+shift+down", "scroll_line_down"),
-	("ctrl+cmd+left", "resize_split:left"),
-	("ctrl+cmd+right", "resize_split:right"),
-	("ctrl+cmd+up", "resize_split:up"),
-	("ctrl+cmd+down", "resize_split:down"),
-	("alt+shift+cmd+left", "move_pane:left"),
-	("alt+shift+cmd+right", "move_pane:right"),
-	("alt+shift+cmd+up", "move_pane:up"),
-	("alt+shift+cmd+down", "move_pane:down"),
-	("ctrl+cmd+p", "pip"),
+	("apple:ctrl+cmd+left", "resize_split:left"),
+	("apple:ctrl+cmd+right", "resize_split:right"),
+	("apple:ctrl+cmd+up", "resize_split:up"),
+	("apple:ctrl+cmd+down", "resize_split:down"),
+	// Code views keep the editor's line duplication on ⌥⇧↑↓.
+	("pc:alt+shift+up", "editor.duplicate_lines_up"),
+	("pc:alt+shift+down", "editor.duplicate_lines_down"),
+	("pc:alt+shift+left", "resize_split:left"),
+	("pc:alt+shift+right", "resize_split:right"),
+	("pc:alt+shift+up", "resize_split:up"),
+	("pc:alt+shift+down", "resize_split:down"),
+	("apple:alt+shift+cmd+left", "move_pane:left"),
+	("apple:alt+shift+cmd+right", "move_pane:right"),
+	("apple:alt+shift+cmd+up", "move_pane:up"),
+	("apple:alt+shift+cmd+down", "move_pane:down"),
+	// Focus's keys on the ones Fn turns the arrows into.
+	("pc:ctrl+alt+shift+home", "move_pane:left"),
+	("pc:ctrl+alt+shift+end", "move_pane:right"),
+	("pc:ctrl+alt+shift+page_up", "move_pane:up"),
+	("pc:ctrl+alt+shift+page_down", "move_pane:down"),
+	("apple:ctrl+cmd+p", "pip"),
 	("ctrl+alt+shift+p", "pip"),
-	("ctrl+alt+cmd+p", "pip_stash_all"),
-	("shift+cmd+]", "next_tab"),
-	("shift+cmd+[", "previous_tab"),
+	("apple:ctrl+alt+cmd+p", "pip_stash_all"),
+	("pc:ctrl+shift+;", "pip_stash_all"),
+	("apple:shift+cmd+]", "next_tab"),
+	("apple:shift+cmd+[", "previous_tab"),
 	("ctrl+shift+1", "goto_tab:1"),
 	("cmd+1", "goto_tab:1"),
 	("alt+1", "goto_tab:1"),
@@ -372,7 +396,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+.", "move_tab_right"),
 	("ctrl+shift+,", "move_tab_left"),
 	("ctrl+alt+shift+t", "rename_tab"),
-	("shift+cmd+r", "rename_tab"),
+	("apple:shift+cmd+r", "rename_tab"),
 	("ctrl+shift+tab", "show_previous_tab"),
 	("ctrl+alt+down", "peek"),
 	("ctrl+alt+up", "mission_control"),
@@ -380,8 +404,12 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+v", "paste"),
 	("ctrl+shift+s", "paste_selection"),
 	("cmd+f", "find"),
+	("pc:f3", "find_older"),
+	("pc:f3", "editor.find_next"),
+	("pc:shift+f3", "find_newer"),
+	("pc:shift+f3", "editor.find_previous"),
 	("cmd+g", "find_older"),
-	("shift+cmd+g", "find_newer"),
+	("apple:shift+cmd+g", "find_newer"),
 	("shift+cmd+g", "editor.find_previous"),
 	("shift+cmd+g", "goto_directory"),
 	("ctrl+shift+page_up", "scroll_page_up"),
@@ -391,11 +419,12 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+end", "scroll_bottom"),
 	("end", "scroll_bottom_at_shell"),
 	("ctrl+shift+z", "previous_prompt"),
-	("cmd+up", "previous_prompt"),
+	("apple:cmd+up", "previous_prompt"),
 	("ctrl+shift+x", "next_prompt"),
-	("cmd+down", "next_prompt"),
+	("apple:cmd+down", "next_prompt"),
 	("shift+cmd+k", "clear"),
-	("cmd+p", "insert_path"),
+	("apple:cmd+p", "insert_path"),
+	("pc:ctrl+shift+/", "insert_path"),
 	// ⌃⇧ font keys by position: where ⇧0 types `=` (Turkish Q), ⌃⇧0 stays
 	// tab 10.
 	("ctrl+shift+equal", "increase_font_size"),
@@ -404,23 +433,30 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+minus", "decrease_font_size"),
 	("cmd+-", "decrease_font_size"),
 	("ctrl+shift+backspace", "reset_font_size"),
-	("cmd+0", "reset_font_size"),
-	("ctrl+cmd+t", "theme"),
+	("apple:cmd+0", "reset_font_size"),
+	("apple:ctrl+cmd+t", "theme"),
+	("pc:ctrl+shift+m", "theme"),
 	("ctrl+cmd+l", "next_layout"),
 	("ctrl+cmd+e", "files"),
-	("shift+cmd+e", "focus_files"),
+	("apple:shift+cmd+e", "focus_files"),
+	("pc:ctrl+digit_0", "focus_files"),
 	("shift+cmd+i", "inbox"),
-	("cmd+,", "preferences"),
+	("apple:cmd+,", "preferences"),
+	("pc:ctrl+,", "preferences"),
 	("ctrl+shift+f2", "open_config"),
 	("ctrl+shift+f5", "reload_config"),
-	("cmd+q", "quit"),
-	("cmd+o", "open_file"),
+	("apple:cmd+q", "quit"),
+	("pc:alt+f4", "quit"),
+	("apple:cmd+o", "open_file"),
+	("pc:ctrl+f12", "open_file"),
 	("alt+cmd+n", "new_note"),
 	("cmd+z", "reopen_note"),
 	("cmd+s", "save"),
-	("shift+cmd+s", "toggle_tab_orientation"),
+	("apple:shift+cmd+s", "toggle_tab_orientation"),
+	("pc:ctrl+shift+\\", "toggle_tab_orientation"),
 	("alt+shift+cmd+s", "save_as"),
-	("cmd+e", "toggle_source"),
+	("apple:cmd+e", "toggle_source"),
+	("pc:ctrl+shift+v", "toggle_source"),
 	("ctrl+g", "go_to_line"),
 	("alt+z", "toggle_wrap"),
 	("alt+f5", "next_change"),
@@ -455,11 +491,12 @@ impl Keymap {
 	/// [`Keymap::new`] for the modifiers `keyboard` reports.
 	fn on(keyboard: Keyboard, keybinds: &BTreeMap<String, Binding>) -> (Self, Vec<String>) {
 		let mut map = Self::default();
-		let parse = |keys: &str| keys.parse::<Shortcut>().expect("default shortcuts parse");
 		for &(keys, name) in DEFAULTS {
-			let action = name.parse().expect("default actions parse");
-			map.push(default_keys(keyboard, parse(keys)), action);
+			if let Some(shortcut) = default_keys(keyboard, keys) {
+				map.push(shortcut, name.parse().expect("default actions parse"));
+			}
 		}
+		let parse = |keys: &str| keys.parse::<Shortcut>().expect("default shortcuts parse");
 		let editor = stencil_editor::keys::DEFAULTS
 			.iter()
 			.map(|&(k, c)| (k, Action::Code(c)));
@@ -537,17 +574,30 @@ impl Keymap {
 	}
 }
 
-/// A [`DEFAULTS`] chord on `keyboard`. On PCs, whose hosts report Ctrl as
-/// `meta`, the ⌘ layer moves onto Ctrl+Shift (keeping its ⌥) and ⌃ onto
-/// Ctrl, so plain Ctrl chords stay the program's and the Windows key has no
-/// defaults.
-fn default_keys(keyboard: Keyboard, shortcut: Shortcut) -> Shortcut {
-	if !keyboard.is_pc() {
-		return shortcut;
+/// A [`DEFAULTS`] row's chord on `keyboard`; `None` where the row is the
+/// other keyboard's. `pc:` rows bind on PCs alone and name the physical
+/// keys as `keybinds` does there ([`keybind_keys`]: `ctrl` is the Ctrl
+/// key); `apple:` rows bind on Apple keyboards alone. The rest bind on
+/// both: on PCs, whose hosts report Ctrl as `meta`, their ⌘ layer moves
+/// onto Ctrl+Shift (keeping its ⌥) and ⌃ onto Ctrl, so plain Ctrl chords
+/// stay the program's and the Windows key has no defaults.
+fn default_keys(keyboard: Keyboard, keys: &str) -> Option<Shortcut> {
+	const PARSE: &str = "default shortcuts parse";
+	let pc = keyboard.is_pc();
+	if let Some(keys) = keys.strip_prefix("pc:") {
+		return pc.then(|| keybind_keys(keyboard, keys).expect(PARSE));
+	}
+	let apple = keys.strip_prefix("apple:");
+	if pc && apple.is_some() {
+		return None;
+	}
+	let shortcut = apple.unwrap_or(keys).parse::<Shortcut>().expect(PARSE);
+	if !pc {
+		return Some(shortcut);
 	}
 	let Modifiers { shift, ctrl, alt, meta, right_alt } = shortcut.mods;
 	let mods = Modifiers { shift: shift || meta, ctrl: false, alt, meta: ctrl || meta, right_alt };
-	Shortcut { mods, ..shortcut }
+	Some(Shortcut { mods, ..shortcut })
 }
 
 /// The chord a `keybinds` entry's keys name on `keyboard`. On PCs `ctrl` is
@@ -583,7 +633,11 @@ fn caps_on(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
 	}
 	let key = caps.pop().unwrap_or("?");
 	let m = shortcut.mods;
-	let win = if keyboard == Keyboard::Linux { "Super" } else { "Win" };
+	let win = if keyboard == Keyboard::Linux {
+		"Super"
+	} else {
+		"Win"
+	};
 	let mut out: Vec<&'static str> =
 		[(m.meta, "Ctrl"), (m.ctrl, win), (m.alt, "Alt"), (m.shift, "Shift")]
 			.into_iter()
@@ -679,7 +733,8 @@ pub fn reset(keybinds: &mut BTreeMap<String, Binding>, action: &Action) {
 	let current = Keymap::new(keybinds).0;
 	let mut touched: Vec<&Shortcut> = Vec::new();
 	for (shortcut, _) in current.binds().iter().chain(defaults.binds()) {
-		let differs = current.get(shortcut).contains(action) != defaults.get(shortcut).contains(action);
+		let differs =
+			current.get(shortcut).contains(action) != defaults.get(shortcut).contains(action);
 		if differs && !touched.contains(&shortcut) {
 			touched.push(shortcut);
 		}
@@ -907,10 +962,10 @@ mod tests {
 
 	#[test]
 	fn pc_keybinds_name_the_physical_keys() {
-		let (map, errors) = Keymap::on(Keyboard::Windows, &user(&[
-			("ctrl+d", one("split_right")),
-			("super+t", one("new_tab")),
-		]));
+		let (map, errors) = Keymap::on(
+			Keyboard::Windows,
+			&user(&[("ctrl+d", one("split_right")), ("super+t", one("new_tab"))]),
+		);
 		assert!(errors.is_empty(), "{errors:?}");
 		assert_eq!(pc(&map, Key::Char('d'), false, true, false, false), run(Command::SplitRight));
 		assert_eq!(pc(&map, Key::Char('t'), false, false, false, true), run(Command::NewTab));
@@ -954,12 +1009,15 @@ mod tests {
 
 	#[test]
 	fn a_user_binding_replaces_every_default_of_its_keys_and_shows_first() {
-		let (map, errors) = Keymap::on(Keyboard::Apple, &user(&[
-			("ctrl+a", one("edit.select_all")),
-			("cmd+d", one("split_right")),
-			("ctrl+shift+t", one("unbind")),
-			("cmd+t", Binding::Many(Vec::new())),
-		]));
+		let (map, errors) = Keymap::on(
+			Keyboard::Apple,
+			&user(&[
+				("ctrl+a", one("edit.select_all")),
+				("cmd+d", one("split_right")),
+				("ctrl+shift+t", one("unbind")),
+				("cmd+t", Binding::Many(Vec::new())),
+			]),
+		);
 		assert!(errors.is_empty(), "{errors:?}");
 		assert_eq!(map.get(&keys("ctrl+a")), [Action::Edit(EditCommand::SelectAll)]);
 		assert_eq!(map.get(&keys("cmd+d")), [Action::Run(Command::SplitRight)]);
@@ -973,10 +1031,13 @@ mod tests {
 
 	#[test]
 	fn bad_entries_are_reported_and_the_rest_still_bind() {
-		let (map, errors) = Keymap::on(Keyboard::Apple, &user(&[
-			("hyper+a", one("new_tab")),
-			("ctrl+b", Binding::Many(vec!["nope".to_owned(), "new_tab".to_owned()])),
-		]));
+		let (map, errors) = Keymap::on(
+			Keyboard::Apple,
+			&user(&[
+				("hyper+a", one("new_tab")),
+				("ctrl+b", Binding::Many(vec!["nope".to_owned(), "new_tab".to_owned()])),
+			]),
+		);
 		assert_eq!(errors, [
 			"`ctrl+b`: unknown action `nope`",
 			"`hyper+a`: unknown modifier `hyper`"
@@ -999,7 +1060,10 @@ mod tests {
 			]))
 		);
 		// Recording takes the keys over and says from what.
-		assert_eq!(bind(&mut binds, &keys("ctrl+shift+enter"), &new_tab), std::slice::from_ref(&split));
+		assert_eq!(
+			bind(&mut binds, &keys("ctrl+shift+enter"), &new_tab),
+			std::slice::from_ref(&split)
+		);
 		assert_eq!(binds.get("ctrl+shift+enter"), Some(&one("new_tab")));
 		let map = Keymap::new(&binds).0;
 		assert_eq!(map.keys(&split).count(), 0);
@@ -1012,6 +1076,142 @@ mod tests {
 		reset(&mut binds, &split);
 		reset(&mut binds, &new_tab);
 		assert!(binds.is_empty(), "{binds:?}");
+	}
+
+	/// Where focus is, as far as which defaults apply goes.
+	#[derive(Clone, Copy, PartialEq, Eq)]
+	enum Place {
+		Terminal,
+		Code,
+		Markdown,
+		Browser,
+	}
+
+	/// Where `action` applies, coarsely as `keys::applies` has it, and
+	/// whether only for a moment there (a find step while the find bar is
+	/// open, reopening a note while its Undo toast is up), so that it never
+	/// keeps a later action on its keys from running.
+	fn applies(action: &Action) -> (&'static [Place], bool) {
+		const ALL: &[Place] = &[Place::Terminal, Place::Code, Place::Markdown, Place::Browser];
+		const TEXT: &[Place] = &[Place::Code, Place::Markdown];
+		let places: &[Place] = match action {
+			Action::Code(_) | Action::Run(Command::ToggleWrap) => &[Place::Code],
+			Action::Markdown(_) | Action::Run(Command::ToggleSource) => &[Place::Markdown],
+			Action::FindStep(_) => return (&[Place::Terminal], true),
+			Action::Run(Command::ReopenNote) => return (ALL, true),
+			Action::Run(Command::FocusAddress) => &[Place::Code, Place::Markdown, Place::Browser],
+			Action::Run(Command::InsertPath) => &[Place::Terminal, Place::Code, Place::Markdown],
+			Action::Run(
+				Command::Save
+				| Command::SaveAs
+				| Command::Revert
+				| Command::GoToLine
+				| Command::NextChange
+				| Command::PrevChange,
+			) => TEXT,
+			Action::Send(_)
+			| Action::Edge(_)
+			| Action::Run(
+				Command::Copy
+				| Command::Paste
+				| Command::PasteSelection
+				| Command::Find
+				| Command::LineUp
+				| Command::LineDown
+				| Command::PageUp
+				| Command::PageDown
+				| Command::ScrollTop
+				| Command::ScrollBottom
+				| Command::PromptUp
+				| Command::PromptDown
+				| Command::OpenScrollback
+				| Command::Clear
+				| Command::Restart,
+			) => &[Place::Terminal],
+			_ => ALL,
+		};
+		(places, false)
+	}
+
+	/// Whether keys bound to `actions` run `action` somewhere: where it
+	/// applies and no action before it does for good.
+	fn runs(actions: &[Action], action: &Action) -> bool {
+		let Some(i) = actions.iter().position(|a| a == action) else {
+			return false;
+		};
+		applies(action).0.iter().any(|place| {
+			actions[..i].iter().all(|a| {
+				let (places, moment) = applies(a);
+				moment || !places.contains(place)
+			})
+		})
+	}
+
+	#[test]
+	fn every_action_a_mac_key_runs_shows_a_pc_chord_that_runs_it() {
+		let (apple, _) = Keymap::on(Keyboard::Apple, &BTreeMap::new());
+		let (map, errors) = Keymap::on(Keyboard::Windows, &BTreeMap::new());
+		assert!(errors.is_empty(), "{errors:?}");
+		let on_mac = |action: &Action| apple.binds().iter().any(|(_, a)| runs(a, action));
+		for (_, actions) in apple.binds() {
+			for action in actions.iter().filter(|a| on_mac(a)) {
+				let shown = map.keys(action).next();
+				assert!(
+					shown.is_some_and(|keys| runs(map.get(keys), action)),
+					"{action} shows {:?} on PCs, which runs something else",
+					shown.map(|keys| label(&caps_on(Keyboard::Windows, keys)))
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn pc_chords_of_their_own_follow_windows_terminal_vs_code_and_kitty() {
+		let (map, _) = Keymap::on(Keyboard::Windows, &BTreeMap::new());
+		let get = |keys: &str| {
+			map.get(&keybind_keys(Keyboard::Windows, keys).expect(keys))
+				.to_vec()
+		};
+		let ctrl = |key| pc(&map, key, false, true, false, false);
+		let ctrl_shift = |key| pc(&map, key, true, true, false, false);
+		let f = |name: &str| keys(name).key;
+		assert_eq!(ctrl(Key::Char(',')), run(Command::Preferences));
+		assert_eq!(ctrl_shift(Key::Char('K')), run(Command::Clear));
+		assert_eq!(pc(&map, f("f4"), false, false, true, false), run(Command::Quit));
+		assert_eq!(pc(&map, Key::Left, true, false, true, false), Some(Action::Resize(Dir::Left)));
+		assert_eq!(pc(&map, Key::Char('+'), true, false, true, false), run(Command::Equalize));
+		assert_eq!(ctrl(Key::Char('0')), run(Command::FocusFiles));
+		assert_eq!(ctrl_shift(Key::Char('~')), run(Command::NewShellBlock));
+		assert_eq!(ctrl(f("f12")), run(Command::OpenFile));
+		assert_eq!(ctrl_shift(Key::Space), run(Command::SwitchSession));
+		assert_eq!(ctrl_shift(Key::Char('J')), run(Command::SwitchHost));
+		assert_eq!(ctrl_shift(Key::Char('Y')), run(Command::AddRemoteHost));
+		assert_eq!(ctrl_shift(Key::Char('M')), run(Command::Theme));
+		assert_eq!(ctrl_shift(Key::Char(':')), run(Command::PipStashAll));
+		assert_eq!(ctrl_shift(Key::Char('?')), run(Command::InsertPath));
+		assert_eq!(ctrl_shift(Key::Char('|')), run(Command::ToggleTabOrientation));
+		assert_eq!(pc(&map, Key::Home, true, true, true, false), run(Command::MovePane(Dir::Left)));
+		// F3 and Shift+F3 step through matches, the find bar's or the editor's.
+		assert_eq!(get("f3"), [Action::FindStep(true), Action::Code(CodeChord::FindStep(false))]);
+		assert_eq!(get("shift+f3"), [
+			Action::FindStep(false),
+			Action::Code(CodeChord::FindStep(true))
+		]);
+		// VS Code's Markdown preview key shows the source; terminals paste.
+		assert_eq!(get("ctrl+shift+v"), [
+			Action::Run(Command::Paste),
+			Action::Run(Command::ToggleSource)
+		]);
+		// Code views keep VS Code's line duplication and occurrence keys.
+		assert_eq!(get("alt+shift+up"), [
+			Action::Code(CodeChord::DuplicateLines(false)),
+			Action::Resize(Dir::Up)
+		]);
+		assert_eq!(get("ctrl+f2"), [Action::Code(CodeChord::SelectAllMatches)]);
+		// Ctrl+Enter leaves an inline block in a code view, else is the
+		// program's.
+		assert_eq!(get("ctrl+enter"), [Action::Code(CodeChord::Leave)]);
+		assert_eq!(ctrl(Key::Enter), None);
 	}
 
 	#[test]

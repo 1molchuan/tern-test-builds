@@ -99,7 +99,8 @@ pub fn build(app: &mut Tern) {
 		for row in mine {
 			let chords: Vec<&[&str]> = row.chords.iter().map(|c| c.caps.as_slice()).collect();
 			let reset: fn(&mut Tern, &Rc<Row>) = reset;
-			let edit = KeyEdit { key: Rc::clone(row), remove, add, reset: row.changed.then_some(reset) };
+			let edit =
+				KeyEdit { key: Rc::clone(row), remove, add, reset: row.changed.then_some(reset) };
 			keys(app, sec, &row.label, &row.hint, &chords, edit);
 		}
 	}
@@ -284,7 +285,12 @@ fn reset(app: &mut Tern, row: &Rc<Row>) {
 		Target::Tabs => {
 			let (now, defaults) = (keymap::current(), Keymap::defaults());
 			let mut tabs: Vec<&Action> = Vec::new();
-			for action in now.binds().iter().chain(defaults.binds()).flat_map(|(_, a)| a) {
+			for action in now
+				.binds()
+				.iter()
+				.chain(defaults.binds())
+				.flat_map(|(_, a)| a)
+			{
 				if matches!(action, Action::Tab(_)) && !tabs.contains(&action) {
 					tabs.push(action);
 				}
@@ -485,7 +491,11 @@ mod tests {
 			.expect("new tab row");
 		assert_eq!(tab.chords[0].caps, ["⌃", "⇧", "T"], "the chord menus show comes first");
 		// Unbound commands get a row to record a shortcut on.
-		assert!(rows.iter().any(|r| r.label == Command::SignOut.label() && r.chords.is_empty()));
+		assert!(
+			rows
+				.iter()
+				.any(|r| r.label == Command::SignOut.label() && r.chords.is_empty())
+		);
 		assert!(rows.iter().all(|r| !r.changed && r.topic < TOPICS.len()));
 	}
 
@@ -499,7 +509,13 @@ mod tests {
 			physical: Physical { code: Some(0x12), unshifted: Some('&') },
 		};
 		let keys = digit_row(&azerty).expect("a digit key");
-		assert_eq!(keys[0], "digit_1".parse::<stencil_ui::Shortcut>().expect("parses").key);
+		assert_eq!(
+			keys[0],
+			"digit_1"
+				.parse::<stencil_ui::Shortcut>()
+				.expect("parses")
+				.key
+		);
 		let typed = digit_row(&KeyPress::new(Key::Char('4'), cmd)).expect("a digit");
 		assert_eq!(typed[8], Key::Char('9'));
 		assert!(digit_row(&KeyPress::new(Key::Char('a'), cmd)).is_none());

@@ -3,9 +3,10 @@
 
 use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuHandle, MenuItem};
-use stencil_ui::{Event, Key, NodeId, ui};
+use stencil_ui::{Event, Key, NodeId, Tag, Ui, ui};
 
 use super::{Tern, commands::Command, tabbar};
+use crate::session::TabColor;
 
 /// Gap between a popover and the viewport edge (px).
 const EDGE: f32 = 8.0;
@@ -145,45 +146,50 @@ pub fn pane_menu(app: &mut Tern, id: u64, x: f32, y: f32, selected: bool) {
 	open_at(app, x, y, items);
 }
 
-/// The tab menu: the current session's tabs (⌘1…9), then new, rename and
-/// close.
+/// The tab menu, about the active tab (a secondary press on a tab selects
+/// it first): rename, tidy title, colour label, then new, move and close.
 pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	let s = &app.session;
-	let mut items: Vec<MenuItem<Tern>> = s
-		.space_tabs(s.space)
-		.into_iter()
-		.enumerate()
-		.map(|(nth, i)| {
-			let icon = if i == s.active {
-				Icon::Check
-			} else {
-				s.pane(s.tabs[i].focus)
-					.and_then(crate::session::Pane::file)
-					.map_or(Icon::Terminal, |b| b.glyph().icon())
-			};
-			let item =
-				MenuItem::new(s.tab_title(&s.tabs[i]))
-					.lead(icon)
-					.on_click(move |app: &mut Tern| {
-						app.session.select_tab(i);
-						app.render();
-					});
-			let keys = super::tabbar::hint(nth);
-			if keys.is_empty() { item } else { item.sub(keys) }
-		})
-		.collect();
-	if !items.is_empty() {
-		items.push(MenuItem::separator());
-	}
-	items.push(item(Command::NewTab));
-	if s.tab().is_some() {
-		items.push(item(Command::Rename));
-		items.push(item(Command::TidyTabTitle));
+	let Some(color) = s.tab().map(|t| t.color) else {
+		open_at(app, x, y, vec![item(Command::NewTab)]);
+		return;
+	};
+	let others = s.space_tabs(s.space).len() > 1;
+	let swatches = swatches(&mut app.ui, color);
+	let mut items = vec![
+		item(Command::Rename),
+		item(Command::TidyTabTitle),
+		MenuItem::row("Color", swatches).lead(Icon::Palette),
+		MenuItem::separator(),
+		item(Command::NewTab),
+	];
+	if others {
 		items.push(item(Command::MoveTabLeft));
 		items.push(item(Command::MoveTabRight));
-		items.push(item(Command::CloseTab));
 	}
+	items.push(MenuItem::separator());
+	items.push(item(Command::CloseTab));
 	open_at(app, x, y, items);
+}
+
+/// The tab menu's colour swatches (`.tn-tc-sws`, detached): none, then
+/// every [`TabColor`], `current` checked. A click labels the active tab.
+fn swatches(ui: &mut Ui<Tern>, current: Option<TabColor>) -> NodeId {
+	let host = ui.create(Tag::Span);
+	ui.add_class(host, "tn-tc-sws");
+	for color in std::iter::once(None).chain(TabColor::ALL.map(Some)) {
+		let (key, label) = color.map_or(("none", "No color"), |c| (c.key(), c.label()));
+		let on = color == current;
+		ui!(ui, host =>
+			<button class="tn-tc-sw" class:on={on} data-tc={key} role="menuitemradio"
+				aria-checked={on.to_string()} aria-label={label} title={label}
+				on:click={move |app: &mut Tern, _| {
+					app.session.color_tab(color);
+					app.render();
+				}}/>
+		);
+	}
+	host
 }
 
 /// Opens the rename field under the tab switcher (or the active tab),

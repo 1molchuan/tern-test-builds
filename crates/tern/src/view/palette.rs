@@ -408,15 +408,15 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			};
 			out.push(Item {
 				action: Action::Pane(id),
-				group: "Panes",
+				group:  "Panes",
 				// The row mounts the pane's tile over it.
-				icon: Icon::Terminal,
-				label: pane.label(),
-				sub: match &tab.name {
+				icon:   Icon::Terminal,
+				label:  pane.label(),
+				sub:    match &tab.name {
 					Some(name) => format!("{name} · {place}"),
 					None => place,
 				},
-				keys: if id == tab.focus {
+				keys:   if id == tab.focus {
 					super::keymap::shown_caps(&super::keymap::Action::Tab(nth))
 				} else {
 					Vec::new()

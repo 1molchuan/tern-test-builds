@@ -1042,7 +1042,11 @@ fn recorded<A: PrefsApp, K>(
 	}
 	match add(app, key, &press) {
 		Ok(()) => {
-			let recorder = app.ui().attr(node, "aria-label").and_then(|v| v.text()).map(String::from);
+			let recorder = app
+				.ui()
+				.attr(node, "aria-label")
+				.and_then(|v| v.text())
+				.map(String::from);
 			edited(app, &recorder.unwrap_or_default());
 		},
 		Err(why) => {
