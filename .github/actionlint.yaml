@@ -1,0 +1,4 @@
+# Runner labels outside GitHub's own: Blacksmith (blacksmith.sh) runs the jobs.
+self-hosted-runner:
+   labels:
+      - blacksmith-*

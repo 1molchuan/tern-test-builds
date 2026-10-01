@@ -33,12 +33,12 @@ defaults:
 
 jobs:
    version:
-      runs-on: ubuntu-24.04
+      runs-on: blacksmith-2vcpu-ubuntu-2404
       outputs:
          version: ${{ steps.version.outputs.version }}
          publish: ${{ steps.version.outputs.publish }}
       steps:
-         - uses: actions/checkout@v4
+         - uses: useblacksmith/checkout@v1
          # A release tag names the version and publishes; any other ref
          # builds the workspace version for testing.
          - id: version
@@ -61,20 +61,21 @@ jobs:
          fail-fast: false
          matrix:
             include:
-               # Cross-compiled (package-tern.sh), either arch from either.
-               - { target: macos-arm64, os: ubuntu-24.04-arm }
-               - { target: macos-x86_64, os: ubuntu-24.04-arm }
+               # Cross-compiled (package-tern.sh), either arch from either:
+               # on x64, whose Blacksmith runners outpace its ARM ones.
+               - { target: macos-arm64, os: blacksmith-8vcpu-ubuntu-2404 }
+               - { target: macos-x86_64, os: blacksmith-8vcpu-ubuntu-2404 }
+               - { target: windows-x86_64, os: blacksmith-8vcpu-ubuntu-2404 }
+               - { target: windows-arm64, os: blacksmith-8vcpu-ubuntu-2404 }
                # Ubuntu 22.04's glibc 2.35 keeps the binaries running on older distros.
-               - { target: linux-x86_64, os: ubuntu-22.04 }
-               - { target: linux-arm64, os: ubuntu-22.04-arm }
+               - { target: linux-x86_64, os: blacksmith-8vcpu-ubuntu-2204 }
+               - { target: linux-arm64, os: blacksmith-8vcpu-ubuntu-2204-arm }
                # Built in an alpine container of the runner's arch.
-               - { target: linux-musl-x86_64, os: ubuntu-24.04 }
-               - { target: linux-musl-arm64, os: ubuntu-24.04-arm }
-               - { target: windows-x86_64, os: ubuntu-24.04-arm }
-               - { target: windows-arm64, os: ubuntu-24.04-arm }
+               - { target: linux-musl-x86_64, os: blacksmith-8vcpu-ubuntu-2404 }
+               - { target: linux-musl-arm64, os: blacksmith-8vcpu-ubuntu-2404-arm }
       runs-on: ${{ matrix.os }}
       steps:
-         - uses: actions/checkout@v4
+         - uses: useblacksmith/checkout@v1
 
          # Only the build's LFS files: fonts (assets/) and the crates' icons.
          # `lfs: true` would also fetch research/'s ~10k objects.
@@ -181,9 +182,9 @@ jobs:
    windows-installer:
       name: Windows installers
       needs: [version, build]
-      runs-on: ubuntu-24.04
+      runs-on: blacksmith-2vcpu-ubuntu-2404
       steps:
-         - uses: actions/checkout@v4
+         - uses: useblacksmith/checkout@v1
 
          # The installer's icon.
          - name: Fetch LFS assets
@@ -213,13 +214,13 @@ jobs:
       name: Publish to build.stencil.so
       if: needs.version.outputs.publish == 'true'
       needs: [version, build, windows-installer]
-      runs-on: ubuntu-24.04
+      runs-on: blacksmith-2vcpu-ubuntu-2404
       permissions:
          contents: read
          # The OIDC token build.stencil.so authenticates publishes with.
          id-token: write
       steps:
-         - uses: actions/checkout@v4
+         - uses: useblacksmith/checkout@v1
 
          - uses: actions/download-artifact@v4
            with:
