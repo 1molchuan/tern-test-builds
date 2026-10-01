@@ -15,6 +15,8 @@
 
 #[cfg(any(windows, test))]
 mod conpty_input;
+#[cfg(any(windows, test))]
+mod conpty_output;
 #[cfg(all(test, unix))]
 mod tests;
 #[cfg(windows)]
@@ -402,6 +404,10 @@ impl Terminal {
 			.master
 			.try_clone_reader()
 			.map_err(|e| TermError::Io(e.to_string()))?;
+		// Programs drawing in the legacy console's default colours write its
+		// black background as SGR 40: the default background instead.
+		#[cfg(windows)]
+		let reader: Box<dyn Read + Send> = Box::new(conpty_output::BlackAsDefault::new(reader));
 		let writer = pair
 			.master
 			.take_writer()
