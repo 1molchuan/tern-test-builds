@@ -1045,39 +1045,30 @@ mod tests {
 	}
 
 	#[test]
-	fn a_paste_event_answers_the_following_read() {
+	fn a_paste_event_answers_the_following_read_itself() {
+		// The embedder refuses every read (Tern does): the pasted data must
+		// still reach the program.
 		let mut screen = Screen::new(10, 2);
 		let packets = screen.paste_event(
 			ClipboardTarget::Clipboard,
-			&["text/plain".to_owned(), "image/png".to_owned()],
+			vec![("text/plain".to_owned(), b"hi".to_vec())],
 			"pw123",
 		);
 		let text = String::from_utf8(packets.concat()).unwrap();
 		assert!(text.contains("status=OK") && text.contains("status=DONE"), "{text:?}");
-		// The paste announced the MIME list; the program reads one of them
-		// with the one-time password, which grants it without a prompt.
-		osc(&mut screen, "\x1b]5522;type=read;Lg==\x07");
-		let listed = screen.take_events();
-		let [Event::ClipboardRead(list)] = listed.as_slice() else {
-			panic!("expected a read request, got {listed:?}");
-		};
-		assert!(list.is_mime_list_request(), "a . read never prompts");
-		let mime_list = list.clone();
-		screen
-			.clipboard_read_mime_list(&mime_list, &["text/plain".to_owned(), "image/png".to_owned()]);
-		let list_reply = String::from_utf8(screen.take_replies()).unwrap();
-		assert!(list_reply.contains("mime=Lg=="), "{list_reply:?}");
-		// A read of a real type with the paste's password needs no prompt
-		// either.
-		osc(
-			&mut screen,
-			"\x1b]5522;type=read:name=UGFzdGUgZXZlbnQ=:pw=cHcxMjM=;dGV4dC9wbGFpbg==\x07",
+		// The program reads the announced type with the one-time password: the
+		// screen answers with the pasted bytes, asking the embedder nothing.
+		let read = "\x1b]5522;type=read:name=UGFzdGUgZXZlbnQ=:pw=cHcxMjM=;dGV4dC9wbGFpbg==\x1b\\";
+		let replies = String::from_utf8(osc(&mut screen, read)).unwrap();
+		assert_eq!(screen.take_events(), vec![]);
+		assert_eq!(
+			replies,
+			"\x1b]5522;type=read:status=OK\x1b\\\x1b]5522;type=read:status=DATA:\
+			 mime=dGV4dC9wbGFpbg==;aGk=\x1b\\\x1b]5522;type=read:status=DONE\x1b\\"
 		);
-		let granted = screen.take_events();
-		let [Event::ClipboardRead(request)] = granted.as_slice() else {
-			panic!("expected a read request, got {granted:?}");
-		};
-		assert_eq!(request.mimes, ["text/plain"]);
+		// Spent: the same password now goes through the policy, which asks.
+		osc(&mut screen, read);
+		assert!(matches!(screen.take_events().as_slice(), [Event::ClipboardPermission(_)]));
 	}
 
 	#[test]

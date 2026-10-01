@@ -146,6 +146,10 @@ pub trait Link: Send {
 	/// Resizes the program's pseudoterminal to `cols`×`rows` cells covering
 	/// `width`×`height` pixels.
 	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16);
+	/// Pastes `text` into the program ([`Terminal::paste`] there): the far
+	/// end's screen answers a paste event's follow-up read, so it must hold
+	/// the data.
+	fn paste(&mut self, text: &str);
 	/// The program's exit code once it has exited.
 	fn exit_status(&mut self) -> Option<i32>;
 	/// Clears the screen and scrollback at the far end ([`Terminal::clear`]
@@ -528,28 +532,27 @@ impl Terminal {
 		self.send(bytes);
 	}
 
-	/// Pastes `text` into the program from the clipboard, bracketed when the
-	/// program enabled mode 2004 and announced as a paste event when it
-	/// enabled mode 5522 (see [`Terminal::paste_with`]).
-	pub fn paste(&mut self, text: &str) {
-		self.paste_with(text, crate::ClipboardTarget::Clipboard);
-	}
-
-	/// Pastes `text` from `target`, like [`Terminal::paste`] for the clipboard.
+	/// Pastes `text` into the program from the clipboard.
 	///
 	/// With mode 5522 ("paste events") on, the text is *not* sent: the program
-	/// is told which MIME types are available and can read the data itself with
-	/// an OSC 5522 request, authorised by a fresh one-time password. Without
-	/// the mode, the text goes to the program directly — bracketed with
-	/// `ESC [ 200 ~` … `ESC [ 201 ~` when it enabled mode 2004.
-	pub fn paste_with(&mut self, text: &str, target: crate::ClipboardTarget) {
+	/// is told the paste holds `text/plain` and reads it with an OSC 5522
+	/// request carrying a fresh one-time password, which the screen answers
+	/// itself. Without the mode, the text goes to the program directly —
+	/// bracketed with `ESC [ 200 ~` … `ESC [ 201 ~` when it enabled mode 2004.
+	/// A remote terminal hands the paste to the far end ([`Link::paste`]).
+	pub fn paste(&mut self, text: &str) {
+		if let Backend::Remote(link) = &mut self.backend {
+			self.screen.scroll_display(i32::MIN);
+			link.paste(text);
+			return;
+		}
 		if self.screen.paste_events() {
-			// The terminal only hands the program text, so `text/plain` is the
-			// one type it can offer. Anything richer belongs to the embedder's
-			// clipboard integration.
-			let mime_types = ["text/plain".to_owned()];
+			let data = vec![("text/plain".to_owned(), text.as_bytes().to_vec())];
 			let password = one_time_password();
-			for packet in self.screen.paste_event(target, &mime_types, &password) {
+			for packet in self
+				.screen
+				.paste_event(crate::ClipboardTarget::Clipboard, data, &password)
+			{
 				self.send(&packet);
 			}
 			return;

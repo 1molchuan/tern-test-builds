@@ -166,20 +166,21 @@ impl Screen {
 	/// program enabled `CSI ? 5522 h` (see [`Screen::paste_events`]) instead
 	/// of sending the text.
 	///
-	/// `mime_types` are the MIME types the paste can offer, most preferred
-	/// first, and `one_time_password` must be random: it is registered as a
-	/// one-time read grant, so the program's follow-up `OSC 5522` read
-	/// carrying it is fulfilled without a permission prompt. Returns the
-	/// complete escape codes to write to the pty, in order.
+	/// `data` is what the paste offers, MIME type → bytes, most preferred
+	/// first, and `one_time_password` must be random: the screen holds `data`
+	/// and answers the program's follow-up `OSC 5522` read carrying the
+	/// password itself, without a permission prompt or an
+	/// [`Event::ClipboardRead`]. Returns the complete escape codes to write to
+	/// the pty, in order.
 	pub fn paste_event(
 		&mut self,
 		target: ClipboardTarget,
-		mime_types: &[String],
+		data: Vec<(String, Vec<u8>)>,
 		one_time_password: &str,
 	) -> Vec<Vec<u8>> {
 		self
 			.clipboard
-			.paste_event(target, mime_types, one_time_password)
+			.paste_event(target, data, one_time_password)
 			.into_iter()
 			.map(|payload| super::osc::frame_reply(false, &payload))
 			.collect()

@@ -1342,6 +1342,12 @@ impl Link for PaneLink {
 		}
 	}
 
+	fn paste(&mut self, text: &str) {
+		self
+			.shared
+			.send(&Request::Paste { pane: self.pane, text: text.to_owned() });
+	}
+
 	fn exit_status(&mut self) -> Option<i32> {
 		self.shared.exits.lock().get(&self.pane).copied()
 	}

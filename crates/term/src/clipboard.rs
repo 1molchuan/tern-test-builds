@@ -6,7 +6,7 @@
 //! [`ClipboardAction`]s for the embedder. Replies are OSC payloads: the
 //! embedder frames them as `ESC ] <payload> ST` and writes them to the child.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
@@ -396,7 +396,7 @@ pub struct ReadRequest {
 	/// The `pw` metadata value; used for the permission prompt only.
 	pub password: String,
 	/// A one-time password to include in every reply packet (`pw=`); set for
-	/// the unsolicited paste event, which grants reads using it.
+	/// the unsolicited paste event, whose data a read using it receives.
 	pub otp:      String,
 }
 
@@ -556,12 +556,11 @@ pub(crate) enum ClipboardAction {
 	Reply(Vec<u8>),
 }
 
-/// A granted password: what it allows, and whether it is spent by one use.
+/// A remembered password: what the user always allows or bans for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Grant {
 	read:      bool,
 	write:     bool,
-	one_time:  bool,
 	read_ban:  bool,
 	write_ban: bool,
 }
@@ -711,7 +710,23 @@ pub(crate) struct Clipboard {
 	next_token:   u64,
 	/// Password grants, keyed by the password the program supplied.
 	grants:       HashMap<String, Grant>,
+	/// Paste events the program has not read yet, oldest first.
+	pastes:       VecDeque<Paste>,
 }
+
+/// A paste event's data, held for the program's read with its one-time
+/// password: the terminal answers it, whatever the read policy says, since
+/// the user handed the program this data.
+#[derive(Debug)]
+struct Paste {
+	password: String,
+	target:   ClipboardTarget,
+	/// MIME type → bytes, most preferred first.
+	data:     Vec<(String, Vec<u8>)>,
+}
+
+/// How many unread paste events are held; a newer one drops the oldest.
+const HELD_PASTES: usize = 4;
 
 impl Clipboard {
 	/// A clipboard with `policy`; both selections are assumed to exist until
@@ -725,6 +740,7 @@ impl Clipboard {
 			asks: HashMap::new(),
 			next_token: 1,
 			grants: HashMap::new(),
+			pastes: VecDeque::new(),
 		}
 	}
 
@@ -744,12 +760,14 @@ impl Clipboard {
 		self.available[target.index()]
 	}
 
-	/// Drops in-flight protocol state (a terminal reset): pending writes, reads
-	/// and permission prompts. Password grants survive, as they do in kitty.
+	/// Drops in-flight protocol state (a terminal reset): pending writes, reads,
+	/// permission prompts and unread pastes. Password grants survive, as they
+	/// do in kitty.
 	pub(crate) fn reset(&mut self) {
 		self.write = None;
 		self.osc52_writes.clear();
 		self.asks.clear();
+		self.pastes.clear();
 	}
 
 	/// OSC 52: `payload` is the complete escape code payload (`52;…`). `more`
@@ -843,7 +861,26 @@ impl Clipboard {
 			password: meta.get("pw").to_owned(),
 			otp:      String::new(),
 		};
+		if let Some(paste) = self.take_paste(&request) {
+			return paste_reply(&request, &paste.data);
+		}
 		self.read_request_actions(request)
+	}
+
+	/// The unread paste `request` reads with its one-time password, which
+	/// (like kitty's grants) only counts with a human readable name.
+	fn take_paste(&mut self, request: &ReadRequest) -> Option<Paste> {
+		if request.password.is_empty()
+			|| request.app_name.is_empty()
+			|| request.is_mime_list_request()
+		{
+			return None;
+		}
+		let at = self
+			.pastes
+			.iter()
+			.position(|p| p.password == request.password && p.target == request.target)?;
+		self.pastes.remove(at)
 	}
 
 	/// `type=write`: starts a fresh write, replacing any in-flight one.
@@ -923,7 +960,7 @@ impl Clipboard {
 		if app_name.is_empty() || password.is_empty() {
 			return vec![self.deny_write(ClipboardStatus::Eperm)];
 		}
-		if self.take_grant(&password, GrantKind::Write) {
+		if self.granted(&password, GrantKind::Write) {
 			if let Some(state) = self.write.as_mut() {
 				state.permission_pending = false;
 			}
@@ -973,7 +1010,7 @@ impl Clipboard {
 			},
 			ReadMode::Ask if !request.is_mime_list_request() => {
 				if !request.password.is_empty() && !request.app_name.is_empty() {
-					if self.take_grant(&request.password, GrantKind::Read) {
+					if self.granted(&request.password, GrantKind::Read) {
 						return self.fulfill_read(request, true);
 					}
 					if self.banned(&request.password, GrantKind::Read) {
@@ -1071,13 +1108,13 @@ impl Clipboard {
 	}
 
 	/// The unsolicited paste event: while mode 5522 is set the terminal tells
-	/// the program which MIME types the selection holds. `one_time_password`
-	/// must be freshly random; the program can use it to read the data without
-	/// another prompt (any read using it is allowed once).
+	/// the program which MIME types the paste holds and keeps `data` for it.
+	/// `one_time_password` must be freshly random; the first read using it
+	/// receives `data` without a prompt.
 	pub(crate) fn paste_event(
 		&mut self,
 		target: ClipboardTarget,
-		mime_types: &[String],
+		data: Vec<(String, Vec<u8>)>,
 		one_time_password: &str,
 	) -> Vec<Vec<u8>> {
 		let request = ReadRequest {
@@ -1092,14 +1129,16 @@ impl Clipboard {
 		if !self.available(target) {
 			return vec![request.error_reply(ClipboardStatus::Enosys)];
 		}
-		self.grants.insert(one_time_password.to_owned(), Grant {
-			read: true,
-			one_time: true,
-			..Grant::default()
-		});
+		let mime_types: Vec<String> = data.iter().map(|(mime, _)| mime.clone()).collect();
+		if self.pastes.len() == HELD_PASTES {
+			self.pastes.pop_front();
+		}
+		self
+			.pastes
+			.push_back(Paste { password: one_time_password.to_owned(), target, data });
 		vec![
 			request.status_reply(ClipboardStatus::Ok),
-			request.mime_list_reply(mime_types),
+			request.mime_list_reply(&mime_types),
 			request.done_reply(),
 		]
 	}
@@ -1111,20 +1150,15 @@ impl Clipboard {
 		token
 	}
 
-	/// Consumes a grant for `password`: a one-time grant is used up, a
-	/// remembered one is not.
-	fn take_grant(&mut self, password: &str, kind: GrantKind) -> bool {
-		let Some(grant) = self.grants.get(password).copied() else {
+	/// Whether the user always allows this kind of request for `password`.
+	fn granted(&self, password: &str, kind: GrantKind) -> bool {
+		let Some(grant) = self.grants.get(password) else {
 			return false;
 		};
-		let allowed = match kind {
+		match kind {
 			GrantKind::Read => grant.read,
 			GrantKind::Write => grant.write,
-		};
-		if allowed && grant.one_time {
-			self.grants.remove(password);
 		}
-		allowed
 	}
 
 	/// Whether `password` was banned for this kind of request.
@@ -1137,6 +1171,19 @@ impl Clipboard {
 			GrantKind::Write => grant.write_ban,
 		}
 	}
+}
+
+/// The answer to a read of a held paste: `OK`, the data of each requested
+/// type the paste holds (others are skipped, as in kitty), `DONE`.
+fn paste_reply(request: &ReadRequest, data: &[(String, Vec<u8>)]) -> Vec<ClipboardAction> {
+	let mut replies = vec![request.status_reply(ClipboardStatus::Ok)];
+	for mime in &request.mimes {
+		if let Some((_, bytes)) = data.iter().find(|(m, _)| m == mime) {
+			replies.extend(request.data_replies(mime, bytes));
+		}
+	}
+	replies.push(request.done_reply());
+	replies.into_iter().map(ClipboardAction::Reply).collect()
 }
 
 /// Which side of a password grant is being used.
@@ -1606,19 +1653,23 @@ mod tests {
 	#[test]
 	fn paste_event_reports_the_mime_types_with_a_one_time_password() {
 		let mut c = clipboard();
-		let mimes = vec!["text/plain".to_owned(), "image/png".to_owned()];
-		let packets = c.paste_event(ClipboardTarget::Clipboard, &mimes, "secret");
+		let data =
+			vec![("text/plain".to_owned(), b"hi".to_vec()), ("image/png".to_owned(), Vec::new())];
+		let packets = c.paste_event(ClipboardTarget::Clipboard, data, "secret");
 		assert_eq!(packets.len(), 3);
 		assert_eq!(packets[0], b"5522;type=read:status=OK:pw=c2VjcmV0");
 		assert_eq!(packets[2], b"5522;type=read:status=DONE:pw=c2VjcmV0");
 		let mut want = b"5522;type=read:status=DATA:mime=Lg==:pw=c2VjcmV0;".to_vec();
 		want.extend_from_slice(&encode_b64(b"text/plain image/png\n").into_bytes());
 		assert_eq!(packets[1], want);
-		// The password allows exactly one read without a prompt; like kitty,
-		// it is only honoured when a human readable name comes with it.
+		// The password reads the paste exactly once, without a prompt; like
+		// kitty, it is only honoured when a human readable name comes with it.
 		let read = b"5522;type=read:pw=c2VjcmV0:name=UGFzdGUgZXZlbnQ=;dGV4dC9wbGFpbg==";
-		let actions = c.osc5522(read);
-		assert!(matches!(actions.as_slice(), [ClipboardAction::Read(_)]), "{actions:?}");
+		assert_eq!(c.osc5522(read), vec![
+			ClipboardAction::Reply(b"5522;type=read:status=OK".to_vec()),
+			ClipboardAction::Reply(b"5522;type=read:status=DATA:mime=dGV4dC9wbGFpbg==;aGk=".to_vec()),
+			ClipboardAction::Reply(b"5522;type=read:status=DONE".to_vec()),
+		]);
 		// Spent: the next read asks, and while that prompt is open further
 		// reads are refused (kitty allows one prompt at a time).
 		let actions = c.osc5522(read);
