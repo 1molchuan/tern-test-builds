@@ -6,6 +6,11 @@ rustflags = [
 	"-C", "link-arg=--ld-path=/opt/homebrew/bin/ld64.lld",
 ]
 
+# Link the MSVC C runtime statically: a dynamic one needs VCRUNTIME140.dll,
+# which a clean Windows install (and Tern's installer) does not provide.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
 [unstable]
 # Store each crate's metadata only in its .rmeta instead of duplicating it into
 # every rlib. The accepted spelling is toolchain-coupled: cargo took
