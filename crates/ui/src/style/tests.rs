@@ -381,6 +381,77 @@ fn before_generates_and_removes_node() {
 }
 
 #[test]
+fn generated_children_updates_preserve_wide_sibling_walks() {
+	let mut doc = doc_with(
+		".on li::before{content:'x'} li:nth-child(even){margin-left:2px}
+		 li+li{padding-left:3px}",
+	);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Ol, "");
+	let items: Vec<_> = (0..24).map(|_| el(&mut doc, list, Tag::Li, "")).collect();
+	restyle(&mut doc);
+	for on in [true, false] {
+		if on {
+			doc.add_class(list, "on");
+		} else {
+			doc.remove_class(list, "on");
+		}
+		restyle(&mut doc);
+		for (i, &item) in items.iter().enumerate() {
+			assert_eq!(generated(&doc, item, PseudoElement::Before).is_some(), on);
+			let marker = generated(&doc, item, PseudoElement::Marker).expect("list marker");
+			assert_eq!(first_text(&doc, marker), Some(format!("{}. ", i + 1)));
+			let computed = &doc.node(item).style.computed;
+			assert_eq!(px(computed, Property::MarginLeft), if i % 2 == 1 { 2.0 } else { 0.0 });
+			assert_eq!(px(computed, Property::PaddingLeft), if i > 0 { 3.0 } else { 0.0 });
+		}
+	}
+}
+
+#[test]
+fn animation_overlay_removal_restores_explicit_inheritance() {
+	let mut doc = doc_with(
+		".host{font-size:10px;width:10px;padding-left:var(--pad);
+		 animation:grow 100ms linear,fade 200ms linear}
+		 .child{width:inherit}
+		 @keyframes grow{from{width:2em}to{width:4em}}
+		 @keyframes fade{from{opacity:0}to{opacity:1}}",
+	);
+	let body = doc.body();
+	doc.set_style(body, "--pad:1px");
+	let host = el(&mut doc, body, Tag::Div, "host");
+	let child = el(&mut doc, host, Tag::Div, "child");
+	restyle(&mut doc);
+	doc.now = 50.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	assert_eq!(px(&doc.node(host).style.computed, Property::Width), 30.0);
+	assert_eq!(px(&doc.node(child).style.computed, Property::Width), 30.0);
+	assert_eq!(doc.node(host).style.computed.number(Property::Opacity), Some(0.25));
+
+	// A base/custom-property change during animation must still compare
+	// all longhands, not just those in the animation overlay.
+	doc.set_style(body, "--pad:7px");
+	restyle(&mut doc);
+	assert_eq!(px(&doc.node(host).style.computed, Property::PaddingLeft), 7.0);
+	assert_eq!(doc.node(child).style.computed.var("--pad"), Some("7px"));
+	assert_eq!(px(&doc.node(child).style.computed, Property::Width), 30.0);
+
+	// Width leaves the overlay while opacity continues. Its restoration
+	// must reach explicit inheritors even though opacity never inherits.
+	doc.now = 150.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	assert_eq!(px(&doc.node(host).style.computed, Property::Width), 10.0);
+	assert_eq!(px(&doc.node(child).style.computed, Property::Width), 10.0);
+	assert_eq!(doc.node(host).style.computed.number(Property::Opacity), Some(0.75));
+	doc.now = 250.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	assert_eq!(doc.node(host).style.computed.number(Property::Opacity), Some(1.0));
+}
+
+#[test]
 fn ordered_list_markers_number_items() {
 	let mut doc = doc_with("li::marker{color:rgb(5,5,5)}");
 	let body = doc.body();

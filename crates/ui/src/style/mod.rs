@@ -110,7 +110,7 @@ impl Default for NodeStyle {
 	}
 }
 
-/// What the last selector match of an element saw.
+/// Cached inputs of an element's style walk.
 #[derive(Clone, Debug, Default)]
 struct NodeCache {
 	/// The element has been styled at least once.
@@ -134,6 +134,9 @@ struct NodeCache {
 	/// Hash of the previous element sibling and its sibling-tested features
 	/// when its siblings last changed (`+` invalidation; 0 for none).
 	prev:       u64,
+	/// Properties in the last animation overlay. With an unchanged base,
+	/// only these and the current overlay can change computed values.
+	overlay:    Longhands,
 }
 
 /// The selector-relevant features of an element at its last match.
@@ -1037,13 +1040,12 @@ fn visit_children(
 	walk: &mut Walk,
 ) {
 	walk.bloom.push(&doc.nodes[node]);
-	let children: SmallVec<[NodeId; 16]> = doc.nodes[node].children.iter().copied().collect();
 	let mut ordinal = 0;
 	let mut prev = None;
-	for child in children {
-		if !doc.nodes.contains_key(child) {
-			continue;
-		}
+	// Visiting a child can change its generated children, but never this
+	// sibling list: the host's generated children were synchronized above.
+	for index in 0..doc.nodes[node].children.len() {
+		let child = doc.nodes[node].children[index];
 		let child_pass = Pass {
 			full: plan.full,
 			rematch: plan.full || plan.rematch,
@@ -1144,8 +1146,8 @@ fn visit_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool,
 	}
 	let change = finalize(doc, node, base_changed, animated, !styled, vars);
 	doc.nodes[node].style.cache.styled = true;
-	let children: SmallVec<[NodeId; 2]> = doc.nodes[node].children.iter().copied().collect();
-	for child in children {
+	for index in 0..doc.nodes[node].children.len() {
+		let child = doc.nodes[node].children[index];
 		let child_pass = Pass {
 			full:           pass.full,
 			rematch:        false,
@@ -1189,6 +1191,12 @@ fn finalize(
 	}
 	let n = &doc.nodes[node];
 	let base = Rc::clone(&n.style.base);
+	let mut overlay: Longhands = [0; WORDS];
+	for (property, _) in n.anim.overlay() {
+		let i = *property as usize;
+		overlay[i / 64] |= 1 << (i % 64);
+	}
+	let candidates: Longhands = std::array::from_fn(|i| overlay[i] | n.style.cache.overlay[i]);
 	// Only overlay properties can differ from the base: skip the copy when
 	// none does.
 	let overlaid = n
@@ -1204,13 +1212,20 @@ fn finalize(
 		base
 	};
 	let old = Rc::clone(&doc.nodes[node].style.computed);
+	doc.nodes[node].style.cache.overlay = overlay;
 	if !first && Rc::ptr_eq(&old, &computed) {
 		return Change::default();
 	}
 	let (invalidation, inherit, prune) = if first {
 		(Invalidation::Layout, true, None)
 	} else {
-		diff(&old, &computed, &doc.styles.explicit_inherit, vars)
+		diff(
+			&old,
+			&computed,
+			&doc.styles.explicit_inherit,
+			vars,
+			(!base_changed).then_some(&candidates),
+		)
 	};
 	match invalidation {
 		// SVG content has no CSS box: layout-affecting values only repaint.
@@ -1244,20 +1259,23 @@ fn finalize(
 /// may keep its style ([`keeps_style`]). A child keeping its style under
 /// changed custom properties takes the new ones ([`revar`]). A `display`
 /// change (blockification) spares the children that declare only displays
-/// blockification keeps.
+/// blockification keeps. When only the animation overlay changed,
+/// `candidates` includes its previous and current properties: values outside
+/// that union still come from the unchanged base.
 fn diff(
 	old: &ComputedStyle,
 	new: &ComputedStyle,
 	explicit_inherit: &[bool],
 	vars: VarMask,
+	candidates: Option<&Longhands>,
 ) -> (Invalidation, bool, Option<Longhands>) {
 	let mut invalidation = Invalidation::None;
 	let mut inherit = false;
 	let mut changed: Longhands = [0; WORDS];
 	let same_values = Rc::ptr_eq(&old.values, &new.values);
 	for (i, (a, b)) in old.values.iter().zip(new.values.iter()).enumerate() {
-		if !same_values && a != b {
-			let p = Property::LONGHANDS[i];
+		let p = Property::LONGHANDS[i];
+		if !same_values && candidates.is_none_or(|set| has_longhand(set, p)) && a != b {
 			invalidation = invalidation.max(p.invalidation());
 			inherit |= p.inherited() || explicit_inherit[i] || p == Property::Display;
 			changed[i / 64] |= 1 << (i % 64);

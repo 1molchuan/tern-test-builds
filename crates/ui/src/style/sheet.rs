@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
-use smallvec::SmallVec;
 
 use super::{
 	Styles,
@@ -312,9 +311,8 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Ma
 		}
 	};
 	let index = &styles.index;
-	let id_atom = Atom::new("id");
 	if !index.ids.is_empty()
-		&& let Some(id) = n.attr(id_atom).and_then(AttrValue::text)
+		&& let Some(id) = n.attr(Atom::new("id")).and_then(AttrValue::text)
 		&& let Some(entries) = index.ids.get(&*id)
 	{
 		consider(entries);
@@ -327,14 +325,10 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Ma
 	if let Some(entries) = index.tags.get(&tag) {
 		consider(entries);
 	}
-	let attr_names: SmallVec<[Atom; 4]> = n
-		.attrs
-		.iter()
-		.filter(|(_, v)| *v != AttrValue::Bool(false))
-		.map(|(name, _)| *name)
-		.collect();
-	for name in attr_names {
-		if let Some(entries) = index.attrs.get(&name) {
+	for (name, value) in &n.attrs {
+		if *value != AttrValue::Bool(false)
+			&& let Some(entries) = index.attrs.get(name)
+		{
 			consider(entries);
 		}
 	}
