@@ -53,6 +53,14 @@ use crate::daemon::{
 	wire::{ClientInfo, Event, Events},
 };
 
+/// The smallest content size (points) the structure keeps for the window to
+/// open at, and the window's own minimum (`view::window::options`). A
+/// minimized window measures 0×0, and Windows applies a size set in code
+/// whatever the minimum says, so a size below it that reached the saved
+/// structure would open a window with nothing to see on every launch after,
+/// as long as the daemon keeps the structure.
+pub const MIN_WINDOW: (u32, u32) = (720, 440);
+
 /// The first wait before redialling this machine's lost daemon.
 #[cfg(not(target_arch = "wasm32"))]
 const REDIAL_FIRST: Duration = Duration::from_millis(250);
@@ -1067,25 +1075,39 @@ impl Session {
 	}
 
 	/// Keeps the window's content size (points) for the structure: the next
-	/// launch opens at it. True when it changed.
+	/// launch opens at it. True when it changed. A size below
+	/// [`MIN_WINDOW`] (a minimized window measures 0×0) is no window's, and
+	/// is not kept.
 	pub fn set_window_size(&mut self, width: f64, height: f64) -> bool {
-		// Whole points; the window never exceeds `u32`.
-		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-		let size = Some((width.max(0.0).round() as u32, height.max(0.0).round() as u32));
-		if self.attached.open_at.is_some() || self.attached.size == size {
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "whole points; the window never exceeds `u32`"
+		)]
+		let size = (width.max(0.0).round() as u32, height.max(0.0).round() as u32);
+		if !fits(size) || self.attached.open_at.is_some() || self.attached.size == Some(size) {
 			return false;
 		}
-		self.attached.size = size;
+		self.attached.size = Some(size);
 		true
 	}
 
 	/// The content size (points) the saved structure opens the window at,
 	/// once: the view applies it before the window settles on its own.
+	/// `None` when the structure kept none, or a size below [`MIN_WINDOW`]
+	/// (an older build saved one for a window that was minimized): the window
+	/// opens at its default size and keeps its own from then on.
 	pub fn take_open_size(&mut self) -> Option<(f64, f64)> {
-		let (w, h) = self.attached.open_at.take()?;
+		let (w, h) = self.attached.open_at.take().filter(|&size| fits(size))?;
 		self.attached.size = Some((w, h));
 		Some((f64::from(w), f64::from(h)))
 	}
+}
+
+/// Whether `size` (points) can be a window's content size: at least
+/// [`MIN_WINDOW`] either way.
+const fn fits((width, height): (u32, u32)) -> bool {
+	width >= MIN_WINDOW.0 && height >= MIN_WINDOW.1
 }
 
 /// Seeds pane `pane`'s caption and directory from the screen it took from
@@ -1168,6 +1190,32 @@ mod tests {
 			!json
 				.contains(&format!(r#""id":{},"cwd":"/tmp","command":null,"browser""#, native(shell)))
 		);
+	}
+
+	#[test]
+	fn a_window_size_below_the_minimum_is_neither_kept_nor_opened_at() {
+		let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		// A minimized window measures 0×0; it must not reach the structure
+		// the daemon keeps for every later launch.
+		let mut s = new();
+		assert!(!s.set_window_size(0.0, 0.0));
+		assert!(!s.set_window_size(1280.0, 100.0));
+		assert_eq!(s.structure(LOCAL).window, None);
+		assert!(s.set_window_size(1280.0, 800.0));
+		assert_eq!(s.structure(LOCAL).window, Some((1280, 800)));
+
+		// A structure an older build saved with such a size: the window opens
+		// at its default size and keeps its own from then on.
+		let mut s = new();
+		s.attached.open_at = Some((0, 0));
+		assert_eq!(s.take_open_size(), None);
+		assert!(s.set_window_size(1100.0, 700.0));
+		assert_eq!(s.structure(LOCAL).window, Some((1100, 700)));
+
+		let mut s = new();
+		s.attached.open_at = Some((900, 600));
+		assert_eq!(s.take_open_size(), Some((900.0, 600.0)));
+		assert_eq!(s.structure(LOCAL).window, Some((900, 600)));
 	}
 
 	#[test]

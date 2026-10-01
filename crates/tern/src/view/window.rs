@@ -21,7 +21,7 @@ use stencil_window::{
 };
 
 use super::{Tern, commands::Command, fps, peek, stage, tabbar};
-use crate::settings;
+use crate::{session::attach::MIN_WINDOW, settings};
 
 /// The menu bar's Settings… item.
 const SETTINGS_ITEM: &str = "settings";
@@ -52,7 +52,7 @@ pub fn options() -> WindowOptions {
 	WindowOptions {
 		title: String::from("Tern"),
 		size: Size { width: 1280.0, height: 800.0 },
-		min_size: Size { width: 720.0, height: 440.0 },
+		min_size: Size { width: f64::from(MIN_WINDOW.0), height: f64::from(MIN_WINDOW.1) },
 		background: stencil_color::Rgba::TRANSPARENT,
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
