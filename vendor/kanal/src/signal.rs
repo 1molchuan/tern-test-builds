@@ -1,7 +1,4 @@
-use crate::{
-    backoff::{self, get_parallelism},
-    pointer::KanalPtr,
-};
+use crate::{backoff, pointer::KanalPtr};
 use core::{
     cell::UnsafeCell,
     sync::atomic::{fence, AtomicU8, Ordering},
@@ -123,26 +120,90 @@ impl<T> Signal<T> {
     /// Waits for the signal event in sync mode,
     #[inline(always)]
     pub(crate) fn wait(&self) -> bool {
+        self.block(None)
+    }
+
+    /// Waits for the signal event in sync mode until `until`. Returns false
+    /// when the signal was terminated or is still pending at the deadline;
+    /// a pending signal then stays registered for this thread, so the caller
+    /// must either cancel it or finish with [`Signal::wait`].
+    pub(crate) fn wait_timeout(&self, until: Instant) -> bool {
+        self.block(Some(until))
+    }
+
+    /// Blocks the sync waiter until the signal finishes or, when given,
+    /// `until` passes.
+    #[inline(always)]
+    fn block(&self, until: Option<Instant>) -> bool {
         let v = self.state.load(Ordering::Relaxed);
         if v < LOCKED {
             fence(Ordering::Acquire);
             return v == UNLOCKED;
         }
-        // stencil patch: spin briefly, then park. Upstream yields the thread
-        // 256 times first, and on macOS `sched_yield` depresses the caller's
-        // priority instead of handing over the core: an idle receiver burns a
-        // core of CPU and wakes late. Parking costs one unpark on the sender.
+        // stencil patch: spin briefly, then park, in `wait` and in
+        // `wait_timeout` alike. Upstream yields the thread first (256 times,
+        // and 32 times followed by yielding until the deadline), and on macOS
+        // `sched_yield` depresses the caller's priority instead of handing
+        // over the core while on Linux and Windows it returns at once: an
+        // idle receiver burns a core of CPU and wakes late. Parking costs one
+        // unpark on the sender.
+        //
+        // A timed wait that expired and then failed to cancel has registered
+        // this thread already (`LOCKED_STARVATION`): the waker may be read by
+        // the completing side, so only the park loop is left for the
+        // `wait` that follows it.
+        if v == LOCKED {
+            if let Some(done) = self.spin() {
+                return done;
+            }
+            if until.is_some_and(|until| Instant::now() >= until) {
+                return self.state.load(Ordering::Acquire) == UNLOCKED;
+            }
+            if let Some(done) = self.register_waiter() {
+                return done;
+            }
+        }
+        loop {
+            let v = self.state.load(Ordering::Acquire);
+            if v < LOCKED {
+                return v == UNLOCKED;
+            }
+            match until {
+                None => std::thread::park(),
+                Some(until) => {
+                    let now = Instant::now();
+                    if now >= until {
+                        return self.state.load(Ordering::Acquire) == UNLOCKED;
+                    }
+                    std::thread::park_timeout(until - now);
+                }
+            }
+        }
+    }
+
+    /// Busy-waits for about a microsecond. Returns the result of the signal
+    /// if it finished meanwhile.
+    #[inline(always)]
+    fn spin(&self) -> Option<bool> {
         for spins in 0..SPIN_ROUNDS {
             backoff::spin_wait(1 << spins);
             let v = self.state.load(Ordering::Relaxed);
             if v < LOCKED {
                 fence(Ordering::Acquire);
-                return v == UNLOCKED;
+                return Some(v == UNLOCKED);
             }
         }
+        None
+    }
+
+    /// Stores the current thread as the one to unpark and moves the signal
+    /// from `LOCKED` to `LOCKED_STARVATION`. Returns the result of the signal
+    /// if it finished before the move.
+    #[inline(always)]
+    fn register_waiter(&self) -> Option<bool> {
         match &self.waker {
             KanalWaker::Sync(waker) => {
-                // waker is not shared as the state is not `LOCKED_STARVATION`
+                // waker is not shared as the state is `LOCKED`
                 unsafe {
                     *waker.get() = Some(std::thread::current());
                 }
@@ -152,44 +213,13 @@ impl<T> Signal<T> {
                     Ordering::Release,
                     Ordering::Acquire,
                 ) {
-                    Ok(_) => loop {
-                        std::thread::park();
-                        let v = self.state.load(Ordering::Acquire);
-                        if v < LOCKED {
-                            return v == UNLOCKED;
-                        }
-                    },
-                    Err(v) => v == UNLOCKED,
+                    Ok(_) => None,
+                    Err(v) => Some(v == UNLOCKED),
                 }
             }
             #[cfg(feature = "async")]
             KanalWaker::None | KanalWaker::Async(_) => unreachable!(),
         }
-    }
-
-    /// Waits for the signal event in sync mode with a timeout
-    pub(crate) fn wait_timeout(&self, until: Instant) -> bool {
-        if get_parallelism() > 1 {
-            for _ in 0..32 {
-                let v = self.state.load(Ordering::Relaxed);
-                if v < LOCKED {
-                    fence(Ordering::Acquire);
-                    return v == UNLOCKED;
-                }
-                // randomize next entry with yield_now
-                backoff::yield_now();
-            }
-        }
-        //return self.v.load(Ordering::Acquire);
-        while Instant::now() < until {
-            let v = self.state.load(Ordering::Relaxed);
-            if v < LOCKED {
-                fence(Ordering::Acquire);
-                return v == UNLOCKED;
-            }
-            backoff::yield_now_std();
-        }
-        self.state.load(Ordering::Acquire) == UNLOCKED
     }
 
     /// Set pointer to data for receiving or sending

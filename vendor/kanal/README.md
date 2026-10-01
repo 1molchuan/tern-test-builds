@@ -8,10 +8,16 @@ returns it to the caller's `Option`. The upstream blocked-success path otherwise
 drops the transferred value twice. `src/tests.rs` checks transfer, timeout and
 receiver-disconnection ownership without sleeps.
 
-A blocked sync waiter (`Signal::wait`) spins for about a microsecond and then
-parks, instead of yielding the thread 256 times first: on macOS `sched_yield`
-depresses the caller's priority rather than handing over the core, so idle
-receivers burned CPU and woke late.
+A blocked sync waiter (`Signal::wait`, and `Signal::wait_timeout` behind
+`recv_timeout`, `send_timeout` and `send_option_timeout`) spins for about a
+microsecond and then parks, with `park_timeout` up to the deadline for timed
+waits, instead of yielding the thread (256 times, or until the deadline for
+timed waits): on macOS `sched_yield` depresses the caller's priority rather
+than handing over the core, and on Linux and Windows it returns at once, so
+idle receivers burned a core of CPU and woke late. A timed wait that expires
+and fails to cancel its signal finishes in `wait`, which parks without
+re-registering the thread. `src/tests.rs` also checks that idle timed waits
+use almost no CPU time and that sends racing a deadline are delivered once.
 
 Run `CANGO_DISABLE=1 cango test --manifest-path vendor/kanal/Cargo.toml --tests`
 from the repository root. Remove the patches when the dependency ships them.
