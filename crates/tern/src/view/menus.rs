@@ -204,15 +204,19 @@ fn correct(app: &mut Tern, id: u64, typo: &Misspelling, guess: &str) {
 /// The pane menu's items for `url`, the link under the press in pane `id`,
 /// then a separator: a web link opens in a Tern browser block or the
 /// default browser (`target` first), a `file://` link in a file block (as
-/// a click does), anything else in its default app; the link (a file's
+/// a click does; so is a link that is a path), anything else in its default
+/// app; the link (a file's
 /// path) copies. A `hyperlink` (OSC 8) opens through [`ask::hyperlink`].
 fn link_items(id: u64, url: String, hyperlink: bool, target: LinkTarget) -> Vec<MenuItem<Tern>> {
 	let mut items = Vec::new();
-	let copy = if let Some((path, ..)) = file::file_url(&url) {
+	let path = file::file_url(&url)
+		.map(|(path, ..)| path.display().to_string())
+		.or_else(|| crate::pathlink::linked(&url).map(|(path, ..)| path));
+	let copy = if let Some(path) = path {
 		items.push(open_item("Open file", Icon::File, &url, hyperlink, move |app, url| {
 			app.open_url(id, &url, Modifiers::default());
 		}));
-		copy_item("Copy path", path.display().to_string())
+		copy_item("Copy path", path)
 	} else if browser::is_web(&url) {
 		let outside = open_item("Open link in browser", Icon::Open, &url, hyperlink, |app, url| {
 			app.system.open_url(url);

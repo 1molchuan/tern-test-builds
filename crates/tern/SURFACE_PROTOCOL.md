@@ -226,7 +226,7 @@ Ops address nodes by id alone, so updating a node in scrollback costs the same a
 - **Span effects `fx`**: `shimmer` (§9), `pulse`, `none`.
 - **`wrap`**: `word` (default), `char`, `none`. **`truncate`**: `end` (default when `wrap:none` or `lines` is set), `start`, `middle`. When a span has `s:"path"`, `middle` drops whole directory components first (`…/term/src/cell.rs`). **`lines`**: clamp to N visual lines, with an ellipsis.
 - **`measure`**: `prose` caps the line length for readable paragraphs; the default fills the width.
-- `href` spans are links: ⌘-click opens them, as with OSC 8. A `file://` link opens through Tern's system integration.
+- `href` spans are links: ⌘-click opens them, as with OSC 8. A `file://` link opens through Tern's system integration. An `href` without a URL scheme is a path (`./README.md`, `docs/a.md:12`, `../b.md#L3`, `~/x`, `C:\x`), `%XX`-decoded; a relative one resolves against the pane's working directory. It opens in a file block like a `file://` link; one that does not exist is a toast naming the resolved path.
 
 ## 8. Node vocabulary
 

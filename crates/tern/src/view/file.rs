@@ -2414,36 +2414,27 @@ pub fn file_url(url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 		.split_once('#')
 		.map_or((rest, None), |(r, f)| (r, Some(f)));
 	let path = &rest[rest.find('/')?..];
-	let path = percent_decode(path)?;
-	let (line, col) = fragment.map_or((None, None), |f| {
-		let f = f.trim_start_matches(['L', 'l']);
-		let (l, c) = f
-			.split_once(['C', 'c', ':'])
-			.map_or((f, None), |(l, c)| (l, Some(c)));
-		(l.parse().ok(), c.and_then(|c| c.parse().ok()))
-	});
+	let path = stencil_editor::file::percent_decode(path)?;
+	let path = if cfg!(windows) {
+		stencil_editor::file::drive_path(&path)
+	} else {
+		&path
+	};
+	let (line, col) = fragment.map_or((None, None), stencil_editor::file::fragment_position);
 	Some((PathBuf::from(path), line, col))
 }
 
-/// `%XX`-decoded `s`; `None` when that is not UTF-8.
-fn percent_decode(s: &str) -> Option<String> {
-	let bytes = s.as_bytes();
-	let mut out = Vec::with_capacity(bytes.len());
-	let mut i = 0;
-	while i < bytes.len() {
-		let hex = |b: u8| char::from(b).to_digit(16);
-		if bytes[i] == b'%'
-			&& let (Some(h), Some(l)) =
-				(bytes.get(i + 1).and_then(|&b| hex(b)), bytes.get(i + 2).and_then(|&b| hex(b)))
-		{
-			out.push(u8::try_from(h * 16 + l).unwrap_or(b'?'));
-			i += 3;
-		} else {
-			out.push(bytes[i]);
-			i += 1;
-		}
-	}
-	String::from_utf8(out).ok()
+/// The path, line and column the link `url` clicked in pane `id` names when
+/// it is a path rather than a URL (see [`crate::pathlink::linked`]): `~` is
+/// home, a relative path is under the pane's directory (the home folder
+/// before the shell reports one).
+pub fn link_path(app: &Tern, id: u64, url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
+	let (written, line, col) = crate::pathlink::linked(url)?;
+	let home = crate::session::home_dir();
+	let cwd = app.session.pane(id).map_or_else(|| home.clone(), |p| p.cwd.clone());
+	let mut path = PathBuf::new();
+	crate::pathlink::resolve(&mut path, &written, &cwd, &home);
+	Some((path, line, col))
 }
 
 /// `file`'s path as the session identifies it: absolute (relative paths

@@ -1137,17 +1137,11 @@ pub fn target_of(href: &str) -> OpenTarget {
 	if let Some(slug) = href.strip_prefix('#') {
 		return OpenTarget::Anchor(slug.to_owned());
 	}
-	let scheme = href.split_once(':').map(|(s, _)| s);
-	if scheme.is_some_and(|s| {
-		s.len() > 1
-			&& s
-				.chars()
-				.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-	}) {
+	if crate::file::has_scheme(href) {
 		return OpenTarget::Url(href.to_owned());
 	}
-	let (path, line, col) = crate::file::split_position(href.split('#').next().unwrap_or(href));
-	OpenTarget::Path { path: path.to_owned(), line, col }
+	let (path, line, col) = crate::file::path_link(href);
+	OpenTarget::Path { path, line, col }
 }
 
 /// A task box asked to change: its one-byte edit.

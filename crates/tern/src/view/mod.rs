@@ -581,16 +581,33 @@ impl TermHost for Tern {
 		pip::typed(self, id);
 	}
 
-	/// A `file://` link opens the file in a file block (⌥: beside, else the
-	/// default place; a host that is not this machine resolves to the pane's
-	/// host), a folder on this machine in the Files pane. A web link opens
+	/// A `file://` link, or a target that is a path (`./README.md`,
+	/// `docs/a.md:12`, `~/x`: relative to the pane's directory), opens the
+	/// file in a file block (⌥: beside, else the default place; a host that
+	/// is not this machine resolves to the pane's host), a folder on this
+	/// machine in the Files pane; a path that is not there on this machine
+	/// is a toast naming it. A web link opens
 	/// where [`crate::settings::Settings::link_target`] says (⌥: the other
 	/// place), anything else through the window's system integration (a
 	/// failure becomes a toast). Surface links (`surface::Ask::Open`) open
 	/// here too.
 	fn open_url(&mut self, id: u64, url: &str, mods: stencil_ui::Modifiers) {
-		if let Some((path, line, col)) = file::file_url(url) {
+		let (target, written) = match file::file_url(url) {
+			Some(target) => (Some(target), false),
+			None => (file::link_path(self, id, url), true),
+		};
+		if let Some((path, line, col)) = target {
 			let host = crate::session::hosts::host_of(id);
+			if written && crate::session::hosts::on_this_machine(host) && !path.exists() {
+				self.session.toasts.push(crate::session::Toast {
+					level: stencil_kit::ToastLevel::Error,
+					text:  String::from("File not found"),
+					sub:   path.display().to_string(),
+					pane:  Some(id),
+				});
+				self.render();
+				return;
+			}
 			self.session.focus(id);
 			#[cfg(not(target_arch = "wasm32"))]
 			if host == crate::session::hosts::LOCAL && path.is_dir() {

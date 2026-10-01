@@ -2070,6 +2070,80 @@ pub fn split_position(text: &str) -> (&str, Option<u32>, Option<u32>) {
 	}
 }
 
+/// Whether `target` starts with a URL scheme (RFC 3986: a letter, then
+/// letters, digits, `+`, `-` or `.`, then `:`). A single letter is a
+/// Windows drive (`C:\x`, `C:/x`), so a path.
+pub fn has_scheme(target: &str) -> bool {
+	target.split_once(':').is_some_and(|(scheme, _)| {
+		scheme.len() > 1
+			&& scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+			&& scheme
+				.chars()
+				.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+	})
+}
+
+/// The path, line and column a link `href` without a scheme names: the path
+/// is `%XX`-decoded, its `:line[:col]` suffix or else the `#L12`, `#L12C4`
+/// or `#12` fragment gives the position.
+pub fn path_link(href: &str) -> (String, Option<u32>, Option<u32>) {
+	let (path, fragment) = href.split_once('#').map_or((href, None), |(p, f)| (p, Some(f)));
+	let path = percent_decode(path).unwrap_or_else(|| path.to_owned());
+	let (path, line, col) = split_position(&path);
+	if line.is_some() {
+		return (path.to_owned(), line, col);
+	}
+	let (line, col) = fragment.map_or((None, None), fragment_position);
+	(path.to_owned(), line, col)
+}
+
+/// The line and column a URL fragment names (`L12`, `L12C4`, `12`, `L12:4`);
+/// none for any other fragment.
+pub fn fragment_position(fragment: &str) -> (Option<u32>, Option<u32>) {
+	let f = fragment.trim_start_matches(['L', 'l']);
+	let (line, col) = f
+		.split_once(['C', 'c', ':'])
+		.map_or((f, None), |(l, c)| (l, Some(c)));
+	(line.parse().ok(), col.and_then(|c| c.parse().ok()))
+}
+
+/// `s` with its `%XX` escapes decoded; `None` when that is not UTF-8.
+pub fn percent_decode(s: &str) -> Option<String> {
+	let bytes = s.as_bytes();
+	let mut out = Vec::with_capacity(bytes.len());
+	let mut i = 0;
+	while i < bytes.len() {
+		let hex = |b: u8| char::from(b).to_digit(16);
+		if bytes[i] == b'%'
+			&& let (Some(h), Some(l)) =
+				(bytes.get(i + 1).and_then(|&b| hex(b)), bytes.get(i + 2).and_then(|&b| hex(b)))
+		{
+			out.push(u8::try_from(h * 16 + l).unwrap_or(b'?'));
+			i += 3;
+		} else {
+			out.push(bytes[i]);
+			i += 1;
+		}
+	}
+	String::from_utf8(out).ok()
+}
+
+/// A `file://` URL's path as a local path: on Windows `/C:/x` names the
+/// drive's `C:/x`.
+pub fn drive_path(path: &str) -> &str {
+	let bytes = path.as_bytes();
+	if bytes.len() >= 3
+		&& bytes[0] == b'/'
+		&& bytes[1].is_ascii_alphabetic()
+		&& bytes[2] == b':'
+		&& bytes.get(3).is_none_or(|&b| b == b'/')
+	{
+		&path[1..]
+	} else {
+		path
+	}
+}
+
 /// The `⋯` button: the host shows [`FileView::more_entries`] as a native
 /// menu under it (the platform places, clamps and dismisses it).
 fn more_menu<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
@@ -2277,6 +2351,44 @@ mod tests {
 		assert_eq!(split_position(":120:8"), ("", Some(120), Some(8)));
 		// A Windows drive or a URL-ish colon stays in the path.
 		assert_eq!(split_position("C:/x"), ("C:/x", None, None));
+	}
+
+	#[test]
+	fn links_without_a_scheme_are_paths() {
+		assert!(has_scheme("https://stencil.so"));
+		assert!(has_scheme("mailto:a@b.c"));
+		assert!(has_scheme("file:///a"));
+		assert!(!has_scheme("C:/x"));
+		assert!(!has_scheme("C:\\x\\y.md"));
+		assert!(!has_scheme("./a.md"));
+		assert!(!has_scheme("docs/x.md:12"));
+		assert!(!has_scheme("~/x"));
+		assert!(!has_scheme("a.md#L3"));
+	}
+
+	#[test]
+	fn path_links_carry_positions_and_escapes() {
+		let link = |s| path_link(s);
+		assert_eq!(link("./a.md"), ("./a.md".into(), None, None));
+		assert_eq!(link("../b.md#L3"), ("../b.md".into(), Some(3), None));
+		assert_eq!(link("b.md#L3C4"), ("b.md".into(), Some(3), Some(4)));
+		assert_eq!(link("docs/x.md:12"), ("docs/x.md".into(), Some(12), None));
+		assert_eq!(link("docs/x.md:12:5"), ("docs/x.md".into(), Some(12), Some(5)));
+		assert_eq!(link("my%20docs/a%2Bb.md"), ("my docs/a+b.md".into(), None, None));
+		assert_eq!(link("C:/x/y.md:7"), ("C:/x/y.md".into(), Some(7), None));
+		assert_eq!(link("C:\\x\\y.md"), ("C:\\x\\y.md".into(), None, None));
+		// A heading slug is not a position.
+		assert_eq!(link("a.md#install"), ("a.md".into(), None, None));
+		// The suffix wins over the fragment.
+		assert_eq!(link("a.md:2#L9"), ("a.md".into(), Some(2), None));
+	}
+
+	#[test]
+	fn file_url_drive_paths_lose_the_leading_slash() {
+		assert_eq!(drive_path("/C:/Users/me"), "C:/Users/me");
+		assert_eq!(drive_path("/c:"), "c:");
+		assert_eq!(drive_path("/usr/bin"), "/usr/bin");
+		assert_eq!(drive_path("/C:foo"), "/C:foo");
 	}
 
 	#[test]

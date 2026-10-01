@@ -234,6 +234,20 @@ pub fn resolve(into: &mut PathBuf, path: &str, cwd: &Path, home: &Path) {
 	}
 }
 
+/// The path (as written, `%XX`-decoded) and position a link target names
+/// when it is a path rather than a URL: an OSC 8 or Markdown link such as
+/// `./README.md`, `../b.md#L3`, `docs/x.md:12`, `~/notes.md` or
+/// `C:\x\y.md`. `None` for a target with a URL scheme (`https:`, `file:`,
+/// `mailto:`), an in-document `#anchor` or nothing; resolve the path with
+/// [`resolve`].
+pub fn linked(target: &str) -> Option<(String, Option<u32>, Option<u32>)> {
+	if target.is_empty() || target.starts_with('#') || stencil_editor::file::has_scheme(target) {
+		return None;
+	}
+	let (path, line, col) = stencil_editor::file::path_link(target);
+	(!path.is_empty()).then_some((path, line, col))
+}
+
 /// What a path names on disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -441,5 +455,29 @@ mod tests {
 		assert_eq!(out, Path::new("/etc/hosts"));
 		resolve(&mut out, "../../../x", cwd, home);
 		assert_eq!(out, Path::new("/x"));
+	}
+
+	#[test]
+	fn link_targets_without_a_scheme_are_paths() {
+		let (cwd, home) = (Path::new("/w/proj"), Path::new("/home/me"));
+		let at = |target: &str| {
+			let (path, line, col) = linked(target)?;
+			let mut out = PathBuf::new();
+			resolve(&mut out, &path, cwd, home);
+			Some((out, line, col))
+		};
+		assert_eq!(at("./a.md"), Some(("/w/proj/a.md".into(), None, None)));
+		assert_eq!(at("../b.md#L3"), Some(("/w/b.md".into(), Some(3), None)));
+		assert_eq!(at("docs/x.md:12"), Some(("/w/proj/docs/x.md".into(), Some(12), None)));
+		assert_eq!(at("my%20docs/x.md"), Some(("/w/proj/my docs/x.md".into(), None, None)));
+		assert_eq!(at("~/x"), Some(("/home/me/x".into(), None, None)));
+		assert_eq!(at("/etc/hosts"), Some(("/etc/hosts".into(), None, None)));
+		// A drive letter is a path (`C:/x` is not a URL scheme).
+		assert_eq!(linked("C:/x/y.md"), Some(("C:/x/y.md".into(), None, None)));
+		assert_eq!(linked("C:\\x\\y.md"), Some(("C:\\x\\y.md".into(), None, None)));
+		// URLs and in-document anchors are not.
+		for url in ["https://stencil.so/a", "mailto:a@b.c", "file:///a.md", "#heading", ""] {
+			assert_eq!(linked(url), None, "{url}");
+		}
 	}
 }
