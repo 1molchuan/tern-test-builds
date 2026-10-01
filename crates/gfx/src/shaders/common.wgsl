@@ -92,7 +92,7 @@ fn rrect_sd(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f) -> f32 {
 
 // Coverage of the shaded point (a pixel, or a sample under MSAA) at signed
 // distance `d` (device px) inside (< 0) or outside an edge: a ramp
-// 1 / g.edge device px wide centred on the edge, a step with
+// 1 / g.edge device px wide centered on the edge, a step with
 // anti-aliasing off.
 fn edge_cov(d: f32) -> f32 {
 	return clamp(0.5 - d * g.edge, 0.0, 1.0);

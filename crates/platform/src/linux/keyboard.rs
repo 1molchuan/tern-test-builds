@@ -29,7 +29,7 @@ pub enum Typed {
 	Text(String),
 	/// A dead key or compose sequence is in progress: its keys so far.
 	Composing(String),
-	/// A sequence was cancelled, or the key types nothing.
+	/// A sequence was canceled, or the key types nothing.
 	Nothing,
 }
 

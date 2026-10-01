@@ -2172,7 +2172,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		MenuContext::Image { pixel } => {
 			let mut m = Menu::new().item(edit("Copy Image", "CmdOrCtrl+C", C::CopyImage));
 			if pixel.is_some() {
-				m = m.item(edit("Copy Colour", "Shift+CmdOrCtrl+C", C::CopyColor));
+				m = m.item(edit("Copy Color", "Shift+CmdOrCtrl+C", C::CopyColor));
 			}
 			m.item(cmd(Command::SaveAs))
 		},

@@ -785,7 +785,7 @@ pub(super) fn write_sgr(pen: &Pen, out: &mut String) {
 	out.push('m');
 }
 
-/// The colour parameters of one SGR colour.
+/// The color parameters of one SGR color.
 fn write_color(color: Color, foreground: bool, out: &mut String) {
 	if color == Color::Default {
 		return;
@@ -798,7 +798,7 @@ fn write_color(color: Color, foreground: bool, out: &mut String) {
 	write_color_body(color, out);
 }
 
-/// The `;5;n` or `;2;r;g;b` tail of a colour.
+/// The `;5;n` or `;2;r;g;b` tail of a color.
 fn write_color_body(color: Color, out: &mut String) {
 	use std::fmt::Write as _;
 	match color {

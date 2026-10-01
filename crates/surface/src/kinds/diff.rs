@@ -265,7 +265,7 @@ pub fn emphasis(old: &str, new: &str) -> Option<[Vec<Range<usize>>; 2]> {
 	if ranges.iter().all(Vec::is_empty) {
 		return None;
 	}
-	// Mostly rewritten on both sides: whole-line colour says it better.
+	// Mostly rewritten on both sides: whole-line color says it better.
 	let rewritten = (0..2).all(|side| {
 		let marked: usize = ranges[side].iter().map(ExactSizeIterator::len).sum();
 		marked * 10 > texts[side].trim().len() * 7

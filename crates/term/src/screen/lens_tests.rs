@@ -1,4 +1,4 @@
-//! Command lens behaviour on the screen: diverting, native views, abort and
+//! Command lens behavior on the screen: diverting, native views, abort and
 //! unwrap replay, lifetime, snapshots and text.
 
 use std::sync::{

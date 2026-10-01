@@ -1,7 +1,7 @@
 //! The `ⓘ` metadata popover: what the file is, read from its headers.
 //!
 //! A glass card (`.ed-info`) anchored under the toolbar's right edge,
-//! `role=dialog`, listing dimensions, format, bit depth and colour type,
+//! `role=dialog`, listing dimensions, format, bit depth and color type,
 //! file size, density, frames and duration, the ICC profile's name (not
 //! applied), the EXIF orientation (applied) and the camera fields. Mono
 //! values are selectable. `i`, the button, Esc or a press on the image
@@ -40,7 +40,7 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(&'static str, String)> {
 			}
 			rows.push(("Dimensions", dims));
 			rows.push(("Format", info.format.label().to_owned()));
-			rows.push(("Colour", format!("{}-bit {}", info.depth, info.color.label())));
+			rows.push(("Color", format!("{}-bit {}", info.depth, info.color.label())));
 			rows.push(("File size", human_size(bytes)));
 			if let Some(dpi) = info.density {
 				let scale = if density > 1.0 {
@@ -69,9 +69,9 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(&'static str, String)> {
 			}
 			match &info.icc {
 				Some(name) if !name.is_empty() => {
-					rows.push(("Colour profile", format!("{name} (not applied)")));
+					rows.push(("Color profile", format!("{name} (not applied)")));
 				},
-				Some(_) => rows.push(("Colour profile", String::from("Embedded (not applied)"))),
+				Some(_) => rows.push(("Color profile", String::from("Embedded (not applied)"))),
 				None => {},
 			}
 			if info.orientation != Orientation::Normal {
@@ -148,10 +148,10 @@ mod tests {
 		let rows = rows(&Subject::Raster { info: &info, density: 2.0 }, 2_400_000);
 		let get = |l: &str| rows.iter().find(|(k, _)| *k == l).map(|(_, v)| v.as_str());
 		assert_eq!(get("Dimensions"), Some("1920 × 1080 px · 960 × 540 pt"));
-		assert_eq!(get("Colour"), Some("8-bit RGBA"));
+		assert_eq!(get("Color"), Some("8-bit RGBA"));
 		assert_eq!(get("Density"), Some("144 dpi · 2×"));
 		assert_eq!(get("Animation"), Some("48 frames · 2.4 s · loops forever"));
-		assert_eq!(get("Colour profile"), Some("Display P3 (not applied)"));
+		assert_eq!(get("Color profile"), Some("Display P3 (not applied)"));
 		assert_eq!(get("Orientation"), None);
 		assert_eq!(get("Camera"), Some("Canon EOS R5"));
 	}

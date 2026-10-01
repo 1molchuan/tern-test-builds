@@ -105,7 +105,7 @@ struct BodyKey {
 	split: bool,
 	/// Editor font size (px).
 	font:  u16,
-	/// Dark theme (minimap colours).
+	/// Dark theme (minimap colors).
 	dark:  bool,
 	/// Rows can be picked (working-tree diff).
 	pick:  bool,

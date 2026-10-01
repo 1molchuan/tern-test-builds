@@ -523,7 +523,7 @@ const CARD_GROUPS: &[CardGroup] = &[
 ];
 
 /// Floating card (`html.side-float`): the list sidebar lifted into its own
-/// card beside the panel, with grey selection, leading carets and the empty
+/// card beside the panel, with gray selection, leading carets and the empty
 /// kinds folded into one row.
 fn floating_card(ui: &mut Ui<App>) {
 	let root = ui.root();

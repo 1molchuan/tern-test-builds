@@ -1,6 +1,6 @@
 /* omp tools: the `tool` kind (one frame, a data head, a flattened body),
    `checklist` (todo card, HUD, reminder) and `agent`
-   (subagent rows). Colours are omp's tokens first (--sf-p-*, --sf-tint-*),
+   (subagent rows). Colors are omp's tokens first (--sf-p-*, --sf-tint-*),
    Tern's after; hairlines are always Tern's --l1..--l4. */
 
 /* ---------- tool: frame */

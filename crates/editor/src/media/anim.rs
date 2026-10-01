@@ -11,7 +11,7 @@
 //! the ring decodes again from the first frame up to the wanted one.
 //!
 //! Frames are numbered by a sequence that keeps counting across loops, so
-//! "next" and "previous" are plain neighbours in the ring; the frame's place
+//! "next" and "previous" are plain neighbors in the ring; the frame's place
 //! in its loop (the counter `12 / 48`) is its `index`.
 
 use std::{collections::VecDeque, sync::Arc};

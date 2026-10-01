@@ -4,7 +4,7 @@
 //! the pointer (holding its capture), the ref under it lights up, and the
 //! drop opens [`super::menus::drop_ref`] (merge, rebase, fast-forward).
 //! Releasing anywhere else, Esc, the window losing focus, the host
-//! cancelling the press and the ghost losing the pointer cancel: the ghost
+//! canceling the press and the ghost losing the pointer cancel: the ghost
 //! fades out (at once with reduced motion).
 //!
 //! Only the press is handled on the source element. Moves and the release
@@ -22,7 +22,7 @@ use super::{Kraken, menus::RefTarget};
 
 /// Pointer travel (px) before a press becomes a drag.
 const THRESHOLD: f32 = 5.0;
-/// How long a cancelled drag's ghost fades out (ms, `.drag-ghost.out`).
+/// How long a canceled drag's ghost fades out (ms, `.drag-ghost.out`).
 const FADE_MS: f64 = 140.0;
 
 /// A press or drag in progress.
@@ -40,7 +40,7 @@ pub struct RefDrag {
 
 /// Installs the document-level drag listeners.
 ///
-/// Moves and the release on `<body>` (wherever they land), a cancelled
+/// Moves and the release on `<body>` (wherever they land), a canceled
 /// press and a lost capture at the root, and any press clearing the
 /// previous drag's swallowed click.
 pub fn install(app: &mut Kraken) {
@@ -94,7 +94,7 @@ pub fn swallow_click(app: &mut Kraken) -> bool {
 /// Cancels the press or drag in progress; returns whether a ghost was
 /// showing.
 ///
-/// Esc, the window losing focus, a cancelled press and the ghost losing the
+/// Esc, the window losing focus, a canceled press and the ghost losing the
 /// pointer land here: the highlight goes, the ghost fades out and the
 /// release that follows clicks nothing.
 pub fn cancel(app: &mut Kraken) -> bool {
@@ -195,7 +195,7 @@ fn unhighlight(app: &mut Kraken, over: Option<NodeId>) {
 	}
 }
 
-/// Removes a cancelled drag's ghost after its fade (at once with reduced
+/// Removes a canceled drag's ghost after its fade (at once with reduced
 /// motion).
 fn fade_out(app: &mut Kraken, ghost: NodeId) {
 	if app.ui.reduced_motion {
@@ -239,7 +239,7 @@ mod tests {
 		settings::Settings,
 	};
 
-	/// A headless app over `root` (reduced motion: cancelled ghosts go at
+	/// A headless app over `root` (reduced motion: canceled ghosts go at
 	/// once) with its history loaded.
 	fn app(root: &Path) -> Kraken {
 		let waker = Waker::default();

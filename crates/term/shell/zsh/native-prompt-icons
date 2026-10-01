@@ -1,7 +1,7 @@
-# powerlevel10k's icon table and colour names, for the native prompt (see
-# native-prompt): the icons each POWERLEVEL9K_MODE draws and the colour names
+# powerlevel10k's icon table and color names, for the native prompt (see
+# native-prompt): the icons each POWERLEVEL9K_MODE draws and the color names
 # p10k's segments use as defaults, so that the prompt draws without p10k
-# installed. Taken from powerlevel10k (internal/icons.zsh and the colour table
+# installed. Taken from powerlevel10k (internal/icons.zsh and the color table
 # of internal/p10k.zsh, commit 8ed1f58e082e1cce85e1d69235d1a906cf3c643e) with
 # the names changed to the native prompt's; the tables are unchanged.
 #

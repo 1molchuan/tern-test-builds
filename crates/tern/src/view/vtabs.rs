@@ -60,7 +60,7 @@ use crate::{
 
 /// FLIP travel duration (ms).
 const TRAVEL_MS: f64 = 460.0;
-/// Stagger between travelling tabs (ms).
+/// Stagger between traveling tabs (ms).
 const STAGGER_MS: f64 = 16.0;
 /// How long rows and heads take to slide to their new places when the list
 /// changes (ms).
@@ -79,7 +79,7 @@ struct Row {
 	tab:   u64,
 	/// Title.
 	title: String,
-	/// Its colour label.
+	/// Its color label.
 	color: Option<TabColor>,
 	/// Filter hits in the title.
 	hits:  Vec<usize>,
@@ -569,7 +569,7 @@ fn tab_nodes(app: &Tern) -> Vec<(u64, NodeId)> {
 	}
 }
 
-/// Switches the orientation, the tabs travelling from their old places to
+/// Switches the orientation, the tabs traveling from their old places to
 /// their new ones.
 pub fn toggle(app: &mut Tern) {
 	let mut from: Vec<(u64, Rect)> = Vec::new();

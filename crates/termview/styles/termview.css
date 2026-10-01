@@ -1,7 +1,7 @@
 /* Terminal grids (stencil-termview): the cells are one painted element
-   (.tv-rows) that reads its colours from these properties at paint time.
-   The 16 ANSI colours are a theme-aware palette tuned for each background
-   (--ansi0…15); 256-colour and truecolour runs are exact. Search marks use
+   (.tv-rows) that reads its colors from these properties at paint time.
+   The 16 ANSI colors are a theme-aware palette tuned for each background
+   (--ansi0…15); 256-color and truecolor runs are exact. Search marks use
    --tv-m1…3. Hosts restyle the surface through --tv-bg / --tv-fg / --tv-cur /
    --tv-sel and pick the face with --tv-font (the next fit measures the cell
    again when the font size or the face changes). */

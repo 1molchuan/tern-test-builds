@@ -32,7 +32,7 @@ use crate::{
 
 /// How long after the page regains focus with a file chooser open, and
 /// neither a `change` nor a `cancel` event came, the chooser counts as
-/// cancelled, in ms (browsers without the `cancel` event).
+/// canceled, in ms (browsers without the `cancel` event).
 const CANCEL_GRACE_MS: i32 = 1000;
 /// How long a download's object URL stays valid after its click, in ms
 /// (browsers fetch it after the click returns).
@@ -173,11 +173,11 @@ impl Host {
 	///
 	/// Browsers open the chooser only during a user gesture (a press or
 	/// key-down being handled); without one (`navigator.userActivation`),
-	/// and for [`Pick::Directories`], the answer is empty. A cancelled
+	/// and for [`Pick::Directories`], the answer is empty. A canceled
 	/// chooser answers empty through the input's `cancel` event; browsers
-	/// without it are assumed to have cancelled when the page regains focus
+	/// without it are assumed to have canceled when the page regains focus
 	/// and no file arrives within a second (a slow `change` after that is
-	/// lost). A new request answers a still-open one as cancelled.
+	/// lost). A new request answers a still-open one as canceled.
 	pub fn open_dialog(&mut self, dialog: &OpenDialog) -> DialogId {
 		open(&self.shared, dialog)
 	}
@@ -193,7 +193,7 @@ impl Host {
 	/// Saves `contents` under a name the user picks: through the File
 	/// System Access save picker where the browser has it (`dialog.name`
 	/// suggested, the first filter's first extension appended when it has
-	/// none, filters as file types; `Ok(false)` when cancelled), else as a
+	/// none, filters as file types; `Ok(false)` when canceled), else as a
 	/// download named that way (`Ok(true)` once started: browsers do not
 	/// report whether the user kept it). A picker refused outside a user
 	/// gesture falls back to the download.
@@ -238,7 +238,7 @@ fn answer(shared: &Shared, id: DialogId, result: DialogResult) {
 	shared.dispatch(Event::Dialog { id, result });
 }
 
-/// An empty [`DialogResult::Open`] (cancelled).
+/// An empty [`DialogResult::Open`] (canceled).
 const fn nothing_opened() -> DialogResult {
 	DialogResult::Open { files: Vec::new(), blobs: Vec::new() }
 }
@@ -289,7 +289,7 @@ fn open(shared: &Shared, dialog: &OpenDialog) -> DialogId {
 	let window: &web_sys::EventTarget = &shared.window;
 	let listeners: [(&web_sys::EventTarget, &'static str, Handler); 3] = [
 		(target, "change", picked),
-		(target, "cancel", chooser_cancelled),
+		(target, "cancel", chooser_canceled),
 		(window, "focus", page_focused),
 	];
 	let listeners = listeners
@@ -346,7 +346,7 @@ impl Picker {
 	}
 }
 
-/// Answers the open chooser, if any, as cancelled and removes it.
+/// Answers the open chooser, if any, as canceled and removes it.
 fn cancel_picker(shared: &Shared) {
 	let picker = shared.dialogs.picker.take();
 	if let Some(picker) = picker {
@@ -397,11 +397,11 @@ fn picked(shared: &Shared, _event: &web_sys::Event) {
 }
 
 /// The chooser was dismissed (`cancel` event).
-fn chooser_cancelled(shared: &Shared, _event: &web_sys::Event) {
+fn chooser_canceled(shared: &Shared, _event: &web_sys::Event) {
 	cancel_picker(shared);
 }
 
-/// The page regained focus with the chooser open: it counts as cancelled
+/// The page regained focus with the chooser open: it counts as canceled
 /// unless its files arrive within [`CANCEL_GRACE_MS`].
 fn page_focused(shared: &Shared, _event: &web_sys::Event) {
 	let mut picker = shared.dialogs.picker.borrow_mut();
@@ -612,7 +612,7 @@ fn show_next(shared: &Shared) {
 			.and_then(|active| active.dyn_into::<HtmlElement>().ok())
 	};
 	let Some(mut alert) = build_alert(&shared.document, id, &message, had_focus, previous) else {
-		// Without a page to draw into, the box closes as if cancelled.
+		// Without a page to draw into, the box closes as if canceled.
 		let buttons = message.buttons.len().max(1);
 		let button = message
 			.cancel

@@ -148,7 +148,7 @@ impl VelocityTracker {
 
 /// The slopes (x, y per ms) of the weighted least-squares lines through
 /// `pts` (times ≤ 0 ms, distinct, oldest first): weight 1 at the newest
-/// falling linearly to [`OLDEST_WEIGHT`] at the horizon. Centred on the
+/// falling linearly to [`OLDEST_WEIGHT`] at the horizon. Centered on the
 /// weighted mean time, so it stays well conditioned; monotonic motion
 /// always gives a slope of its own sign.
 fn slope(pts: &[Sample]) -> (f64, f64) {
@@ -420,7 +420,7 @@ mod tests {
 					let got = t.velocity(stamp + 1.0);
 					let err = (got.0 - v.0).hypot(got.1 - v.1);
 					assert!(err <= 0.1 * speed + 40.0, "{name} {deg}° {speed}: {got:?} for {v:?}");
-					// Where it coasts to, from the card's centre in a
+					// Where it coasts to, from the card's center in a
 					// 600×400 frame: the same quadrant as the true throw
 					// whenever that is more than the error's reach from a
 					// midline.

@@ -164,7 +164,7 @@ const fn to_ns(op: DropOp, mask: NSDragOperation) -> NSDragOperation {
 }
 
 /// The operation a target performed on a finished drag; `None` for
-/// `NSDragOperationNone` (cancelled or rejected) and operations never
+/// `NSDragOperationNone` (canceled or rejected) and operations never
 /// allowed (delete, private).
 pub fn performed(op: NSDragOperation) -> Option<DropOp> {
 	if op.contains(NSDragOperation::Copy) {
@@ -345,7 +345,7 @@ fn default_image(data: &DragData) -> (Retained<NSImage>, NSPoint) {
 	(placeholder, center)
 }
 
-/// A translucent grey rounded square, `DEFAULT_SIDE` points at 2×.
+/// A translucent gray rounded square, `DEFAULT_SIDE` points at 2×.
 fn placeholder() -> Image {
 	const SIDE: u32 = 64;
 	const RADIUS: f64 = 12.0;

@@ -416,7 +416,7 @@ pub struct CodeView {
 	zoom_anchor:     Option<(usize, u32, f32)>,
 	/// A caret reveal asked before the cell was measured (a goto with the
 	/// open): the primary caret is revealed at the first layout (true:
-	/// centred).
+	/// centered).
 	reveal_due:      Option<bool>,
 	/// The git changes against the host's bases.
 	git:             git::Changes,
@@ -680,7 +680,7 @@ impl CodeView {
 	}
 
 	/// Moves the caret to the next change after it (`back`: the one before),
-	/// wrapping around, centred with the goto flash; false without changes.
+	/// wrapping around, centered with the goto flash; false without changes.
 	pub fn step_change<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, back: bool) -> bool {
 		let line = doc.text.byte_to_line(self.sels.primary().head);
 		let Some(target) = git::step(self.git.hunks(), line, doc.text.len_lines() - 1, back) else {
@@ -786,7 +786,7 @@ impl CodeView {
 		self.hover_hunk(ui, doc, i);
 	}
 
-	/// Keeps the hover bar on its hunk as the view scrolls: centred on the
+	/// Keeps the hover bar on its hunk as the view scrolls: centered on the
 	/// hunk's first row, held at the top edge while the rest of the hunk
 	/// is still in view.
 	fn place_hover<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
@@ -1982,7 +1982,7 @@ impl CodeView {
 	}
 
 	/// Indent guides for the rows (blank lines take the smaller indentation
-	/// of their neighbours).
+	/// of their neighbors).
 	fn guides(&mut self, doc: &Document) {
 		// An inline view (a Markdown code block) is a snippet in a card: no
 		// guides (an indented code block would show its indent as one).
@@ -2494,7 +2494,7 @@ impl CodeView {
 	}
 
 	/// Goes to 1-based `line` and `col` (display column; `None`: the first
-	/// non-blank), centres it and flashes it for [`FLASH_MS`].
+	/// non-blank), centers it and flashes it for [`FLASH_MS`].
 	pub fn goto<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,

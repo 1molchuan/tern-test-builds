@@ -707,7 +707,7 @@ fn place(pieces: &[Piece], (i, b): P) -> P {
 /// New emphasis whose delimiter would touch another construct's delimiter
 /// of the same character (`*semi*` then `**` over `; x` writes `*semi***;`,
 /// one run that cannot open) switches to the other character (`__`) where
-/// that is valid: `_` needs a non-word neighbour at each end.
+/// that is valid: `_` needs a non-word neighbor at each end.
 fn separate(exts: &[Ext], texts: &mut [(Cow<str>, Cow<str>)], pieces: &[Piece]) {
 	for k in 0..exts.len() {
 		let e = &exts[k];

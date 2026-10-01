@@ -7,7 +7,7 @@
 //! No statistical guessing.
 //!
 //! Text keeps its line endings exactly: the rope holds `\r\n` and lone `\r`
-//! as found, so saving never normalises. [`Meta`] records what was found
+//! as found, so saving never normalizes. [`Meta`] records what was found
 //! (encoding, BOM, dominant ending, final newline) and [`encode`] writes the
 //! same encoding and BOM back, so `encode(decode(x)) == x` byte for byte
 //! whenever the decode was not lossy.
@@ -296,7 +296,7 @@ impl Decoder {
 		}
 	}
 
-	/// A decoder for `encoding` (its own BOM is still recognised and
+	/// A decoder for `encoding` (its own BOM is still recognized and
 	/// skipped; invalid input becomes U+FFFD and marks the text lossy).
 	#[must_use]
 	pub fn with_encoding(encoding: &'static Encoding) -> Self {

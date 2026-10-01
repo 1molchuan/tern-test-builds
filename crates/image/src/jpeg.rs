@@ -208,7 +208,7 @@ pub fn thumbnail(format: Format, bytes: &[u8]) -> Option<Bitmap> {
 	Some(crop_to_aspect(small, w, h))
 }
 
-/// The centre of `bitmap` with the aspect ratio of `w × h`, when it differs
+/// The center of `bitmap` with the aspect ratio of `w × h`, when it differs
 /// by more than a pixel.
 fn crop_to_aspect(bitmap: Bitmap, w: u32, h: u32) -> Bitmap {
 	let (bw, bh) = (u64::from(bitmap.width), u64::from(bitmap.height));

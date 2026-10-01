@@ -1,7 +1,7 @@
 /* Kraken's shell on the kit's inverted-L: topbar and sidebar on the page,
    the panel card holding the graph column (graph, diff surface, terminal
    drawer) and the inspector sheet, or a full page (welcome, preferences).
-   Lane colours live here so every view can tint with them. */
+   Lane colors live here so every view can tint with them. */
 
 :root{--lane-0:#3d6fff;--lane-1:#a86af4;--lane-2:#2fae74;--lane-3:#e8552d;--lane-4:#16a3c4;--lane-5:#d98a0b;--lane-6:#e0457b;--lane-7:#5b8c2a;--lane-8:#7c5cff;--lane-9:#b0703a;--lane-rgb:61,111,255}
 [data-theme=dark]{--lane-0:#5b8dff;--lane-1:#b98cff;--lane-2:#3ecf8e;--lane-3:#ff7a4d;--lane-4:#35c7e6;--lane-5:#f5b13d;--lane-6:#ff6b9e;--lane-7:#8fcf4f;--lane-8:#9d86ff;--lane-9:#d99a62}

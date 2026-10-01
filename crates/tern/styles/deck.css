@@ -32,7 +32,7 @@
 .tn-dk-c.d1{filter:brightness(.88)}
 .tn-dk-c.d2{filter:brightness(.76)}
 
-/* ---------- catalogue: light finish */
+/* ---------- catalog: light finish */
 .tn-dk-c.a-shell{--a:#43464e;--b:#2c2e33;--g:#f4f4f5}
 .tn-dk-c.a-vim{--a:#3fbf63;--b:#1f8f41;--g:#fff}
 .tn-dk-c.a-helix{--a:#9a7cf6;--b:#6a4bdc;--g:#fff}
@@ -67,7 +67,7 @@
 .tn-dk-c.a-media{--a:#e5609d;--b:#bd3874;--g:#fff}
 .tn-dk-c.a-bin{--a:#3c4048;--b:#272a30;--g:#8ee6b5}
 
-/* ---------- catalogue: dark finish (deeper tones, same identity) */
+/* ---------- catalog: dark finish (deeper tones, same identity) */
 [data-theme=dark] .tn-dk-c.a-shell{--a:#2e3036;--b:#1c1d21;--g:#e4e4e7}
 [data-theme=dark] .tn-dk-c.a-vim{--a:#2f9e4f;--b:#17702f}
 [data-theme=dark] .tn-dk-c.a-helix{--a:#8467e8;--b:#5436c4}
@@ -102,7 +102,7 @@
 [data-theme=dark] .tn-dk-c.a-bin{--a:#2b2e35;--b:#1a1c21;--g:#7fd9a6}
 
 /* ---------- state: a busy program breathes a live ring; an unseen alert
-   rings the tile in the attention colour */
+   rings the tile in the attention color */
 .tn-dk-c.d0.busy::after{content:"";position:absolute;left:-1.5px;top:-1.5px;right:-1.5px;bottom:-1.5px;border-radius:32%;pointer-events:none;
   box-shadow:0 0 0 1px rgba(var(--live-rgb),.55);animation:tnDkLive 2.2s var(--ease) infinite}
 @keyframes tnDkLive{0%{opacity:0}50%{opacity:1}100%{opacity:0}}

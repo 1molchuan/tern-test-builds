@@ -1249,7 +1249,7 @@ mod tests {
 		let block = pane.file().expect("file block");
 		assert!(block.is_note());
 		assert_eq!((block.kind, block.mode), (Kind::Markdown, Mode::Rendered));
-		assert_eq!(pane.cwd, cwd, "a note works where its neighbour does");
+		assert_eq!(pane.cwd, cwd, "a note works where its neighbor does");
 		assert_eq!(pane.label(), UNTITLED_NOTE);
 		// Opening a file keeps the note and splits instead.
 		let file = open(&mut s, "/tmp/a.rs", Where::Default);

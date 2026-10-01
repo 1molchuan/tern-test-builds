@@ -42,7 +42,7 @@ export interface Command {
 }
 
 const MODS = ['ctrl', 'meta', 'alt', 'shift'] as const;
-const PHASES = ['none', 'began', 'changed', 'ended', 'cancelled', 'maybegin'] as const;
+const PHASES = ['none', 'began', 'changed', 'ended', 'canceled', 'maybegin'] as const;
 const A11Y_ACTIONS = [
    'click',
    'focus',
@@ -267,7 +267,7 @@ export function commands(z: Zod): Command[] {
          def({
             name,
             tier: 'write',
-            description: `${name === 'click' ? 'Click' : 'Double-click (second click has click count 2)'} at a viewport point or the centre of the first element matching a selector, optionally with the secondary button and held modifiers.`,
+            description: `${name === 'click' ? 'Click' : 'Double-click (second click has click count 2)'} at a viewport point or the center of the first element matching a selector, optionally with the secondary button and held modifiers.`,
             params: params({
                x: optX,
                y: optY,
@@ -282,7 +282,7 @@ export function commands(z: Zod): Command[] {
          name: 'hover',
          tier: 'write',
          description:
-            "Move the pointer to an element's centre. Its tooltip shows once the pointer rests 500 ms: hover, then gui_wait 700.",
+            "Move the pointer to an element's center. Its tooltip shows once the pointer rests 500 ms: hover, then gui_wait 700.",
          params: params({ selector }),
          line: p => `hover ${quote(p.selector)}`,
       }),
@@ -516,7 +516,7 @@ export function commands(z: Zod): Command[] {
       def({
          name: 'drag-end',
          tier: 'write',
-         description: 'The system ends the target document\'s drag out of the window with the given operation (default none: cancelled). Fails when no drag is in progress.',
+         description: 'The system ends the target document\'s drag out of the window with the given operation (default none: canceled). Fails when no drag is in progress.',
          params: params({ op: z.enum(['copy', 'move', 'link', 'none']).optional() }),
          line: p => `drag-end ${p.op ?? 'none'}`,
       }),
@@ -626,7 +626,7 @@ export function commands(z: Zod): Command[] {
       def({
          name: 'share-finish',
          tier: 'write',
-         description: 'The shown share UI closes, having shared through `service` (default: cancelled). Headless only; fails when none is shown.',
+         description: 'The shown share UI closes, having shared through `service` (default: canceled). Headless only; fails when none is shown.',
          params: params({ service: z.string().optional() }),
          line: p => `share-finish ${p.service === undefined ? 'cancel' : quote(p.service)}`,
       }),

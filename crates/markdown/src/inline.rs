@@ -185,7 +185,7 @@ const fn is_email_domain(b: u8) -> bool {
 	b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
 }
 
-/// Emphasis flavour of a matched delimiter pair.
+/// Emphasis flavor of a matched delimiter pair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Emph {
 	/// `*` / `_`.

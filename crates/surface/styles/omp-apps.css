@@ -35,7 +35,7 @@
 [data-role="omp.app.title"]{font:550 15px/1.3 var(--sans);color:var(--t1);letter-spacing:-.005em}
 [data-role="omp.app.fresh"]{font-size:11.5px;color:var(--t4);font-variant-numeric:tabular-nums}
 [data-role="omp.app.status"]{flex:none;font-size:12px;padding:0 4px}
-/* calm empty state: centred title plus the one hint that fixes it */
+/* calm empty state: centered title plus the one hint that fixes it */
 [data-role="omp.app.empty"]{flex:1 1 0;justify-content:center;align-items:center;gap:6px;padding:48px 24px;text-align:center}
 [data-role="omp.app.empty-title"]{font:550 14px/1.3 var(--sans);color:var(--t1)}
 /* a destructive confirmation replacing the action bar */

@@ -640,7 +640,7 @@ fn apply_item(label: String, icon: Icon, action: RowAction) -> MenuItem<Kraken> 
 		})
 }
 
-/// A labelled item with a leading icon.
+/// A labeled item with a leading icon.
 fn item(label: &str, icon: Icon, f: impl Fn(&mut Kraken) + 'static) -> MenuItem<Kraken> {
 	MenuItem::new(label).lead(icon).on_click(f)
 }

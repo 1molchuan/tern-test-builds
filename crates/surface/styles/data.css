@@ -2,7 +2,7 @@
    kv, table, tree. Surface text is the terminal mono face at --sf-fs/--sf-lh;
    headers and affordances use the sans face at 11–12px. */
 
-/* ---------- ansi / rows: a mini terminal over the surface (transparent; ANSI colours are termview's --ansiN) */
+/* ---------- ansi / rows: a mini terminal over the surface (transparent; ANSI colors are termview's --ansiN) */
 .sf-ansi,.sf-rows{position:relative;min-width:0;user-select:text;-webkit-user-select:text}
 .sf-ansi.scroll{overflow-x:hidden;overflow-y:auto;scrollbar-width:thin}
 .sf-rows{overflow:hidden}
@@ -50,7 +50,7 @@
 .sf-tbl-h{height:24px;line-height:24px;font:500 11.5px/24px var(--sans);letter-spacing:-.003em;color:var(--t3);box-shadow:inset 0 -1px 0 var(--l2);user-select:none;-webkit-user-select:none}
 .sf-tbl-c{padding-top:3px;padding-bottom:3px;box-shadow:inset 0 -1px 0 var(--l1)}
 .sf-tbl-row:last-child>.sf-tbl-c{box-shadow:none}
-/* meter cells: a thin bar across the cell, centred on the row's text (the meter sheet sits later: these win by specificity) */
+/* meter cells: a thin bar across the cell, centered on the row's text (the meter sheet sits later: these win by specificity) */
 .sf-tbl-c.meter{display:flex;align-items:center;min-height:var(--sf-lh,17px);text-overflow:clip}
 .sf-tbl-c.meter>.sf-meter{flex:1 1 auto;min-width:0;gap:0}
 .sf-tbl-c.meter .sf-mt-track{min-width:0}

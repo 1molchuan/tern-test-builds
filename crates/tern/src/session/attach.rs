@@ -141,7 +141,7 @@ pub struct SavedTab {
 	pub(crate) space:  u64,
 	/// The name the user gave it.
 	pub(crate) name:   Option<String>,
-	/// Its colour label.
+	/// Its color label.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) color:  Option<TabColor>,
 	/// The split tree.

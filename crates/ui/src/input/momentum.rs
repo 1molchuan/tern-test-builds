@@ -101,7 +101,7 @@ fn stop_fling(doc: &mut Document, motion: &mut Motion) {
 	}
 	motion.fling = [0.0; 2];
 	if motion.began && doc.contains(motion.node) {
-		scroll::pan(doc, motion.node, [0.0; 2], ScrollPhase::None, ScrollPhase::Cancelled);
+		scroll::pan(doc, motion.node, [0.0; 2], ScrollPhase::None, ScrollPhase::Canceled);
 	}
 }
 
@@ -179,21 +179,21 @@ pub(super) fn drag(
 	set_overscroll(doc, node, [resist(stretch[0], dim[0]), resist(stretch[1], dim[1])]);
 }
 
-/// The pan of `node` ended (`cancelled`: taken away): momentum at
+/// The pan of `node` ended (`canceled`: taken away): momentum at
 /// `velocity` (CSS px per ms, scroll-delta convention) on the axes that are
 /// not stretched and fast enough, and the spring back of the others.
-pub(super) fn release(doc: &mut Document, node: NodeId, velocity: [f32; 2], cancelled: bool) {
+pub(super) fn release(doc: &mut Document, node: NodeId, velocity: [f32; 2], canceled: bool) {
 	if !doc.contains(node) {
 		return;
 	}
-	let phase = if cancelled {
-		ScrollPhase::Cancelled
+	let phase = if canceled {
+		ScrollPhase::Canceled
 	} else {
 		ScrollPhase::Ended
 	};
 	scroll::pan(doc, node, [0.0; 2], phase, ScrollPhase::None);
 	let over = doc.node(node).input.overscroll;
-	let fast = !cancelled && velocity[0].hypot(velocity[1]) >= FLING_MIN;
+	let fast = !canceled && velocity[0].hypot(velocity[1]) >= FLING_MIN;
 	let fling = [0, 1].map(|axis| {
 		if fast && over[axis] == 0.0 {
 			velocity[axis]

@@ -41,7 +41,7 @@ impl HasUi for App {
 	}
 }
 
-/// The page around the pane: a panel-coloured pane with the three hosts.
+/// The page around the pane: a panel-colored pane with the three hosts.
 const PAGE_CSS: &str = "
 body{margin:0;background:var(--page);display:flex;align-items:flex-start}
 .gal{flex:1;min-width:0}
@@ -456,7 +456,7 @@ fn transcript(blob: &str) -> Value {
 			n(
 				"tabs",
 				"tabs",
-				&json!({"items": [{"id": "all", "label": "All"}, {"id": "fav", "label": "Favourites"}, {"id": "recent", "label": "Recent"}], "active": "all"}),
+				&json!({"items": [{"id": "all", "label": "All"}, {"id": "fav", "label": "Favorites"}, {"id": "recent", "label": "Recent"}], "active": "all"}),
 				&[],
 			),
 			n("ls", "list", &json!({"selected": "m2", "filter": "op"}), &[

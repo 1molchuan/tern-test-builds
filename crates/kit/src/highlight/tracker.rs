@@ -112,7 +112,7 @@ impl Resolved {
 const CHECKPOINT: usize = 32;
 /// Most lines of spans the UI keeps around the viewport.
 const WINDOW: usize = 8192;
-/// The window recentres when the viewport comes this close to its edge.
+/// The window recenters when the viewport comes this close to its edge.
 const MARGIN: usize = 1024;
 /// Most lines one published batch holds before `wake`.
 const BATCH_LINES: usize = 400;
@@ -447,9 +447,9 @@ impl Inner {
 struct Shared {
 	/// Bookkeeping and published output.
 	inner:     Mutex<Inner>,
-	/// Signalled when the worker has something to do.
+	/// Signaled when the worker has something to do.
 	ready:     Condvar,
-	/// Signalled when the worker published, moved the frontier or finished
+	/// Signaled when the worker published, moved the frontier or finished
 	/// a task ([`settle`] waits on it).
 	progress:  Condvar,
 	/// Bumped whenever the worker's current task goes stale.
@@ -1950,7 +1950,7 @@ mod tests {
 	}
 
 	#[test]
-	fn typing_colours_the_line_at_once() {
+	fn typing_colors_the_line_at_once() {
 		let mut lines = rust(200);
 		let mut t = tracker(lines.clone());
 		settle(&mut t, 0..60);

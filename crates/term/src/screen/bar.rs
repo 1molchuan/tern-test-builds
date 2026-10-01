@@ -19,7 +19,7 @@ use crate::{
 };
 
 impl Screen {
-	/// The prompt bar drawn above visible row `row` (honouring the scroll
+	/// The prompt bar drawn above visible row `row` (honoring the scroll
 	/// offset, like [`Screen::runs`]); `None` for a row without one and
 	/// while the alternate screen is shown.
 	#[must_use]

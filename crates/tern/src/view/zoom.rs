@@ -32,7 +32,7 @@ fn magnify(app: &mut Tern, ev: &mut Event) {
 			Some((font, scale)) => (font, scale * ev.scale),
 			None => return,
 		},
-		ScrollPhase::Ended | ScrollPhase::Cancelled => {
+		ScrollPhase::Ended | ScrollPhase::Canceled => {
 			app.zoom.pinch = None;
 			return;
 		},

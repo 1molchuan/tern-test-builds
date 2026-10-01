@@ -213,7 +213,7 @@ impl Dct {
 		Self { basis }
 	}
 
-	/// `samples` (row-major, centred on 0) transformed and divided by
+	/// `samples` (row-major, centered on 0) transformed and divided by
 	/// `table` (natural order), in zigzag order.
 	fn quantized(&self, samples: &[f32; 64], table: &[u8; 64]) -> [i32; 64] {
 		let mut rows = [0.0f32; 64];

@@ -75,7 +75,7 @@ impl Screen {
 		self.clipboard.set_policy(policy);
 	}
 
-	/// Whether OSC 8 hyperlinks are honoured from now on (`allow_hyperlinks`,
+	/// Whether OSC 8 hyperlinks are honored from now on (`allow_hyperlinks`,
 	/// a config reload); cells already linked keep their links.
 	pub const fn set_allow_hyperlinks(&mut self, allow: bool) {
 		self.config.allow_hyperlinks = allow;

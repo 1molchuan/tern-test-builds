@@ -298,7 +298,7 @@ const MAX_PRESSURE: f32 = 1024.0;
 pub struct Contact {
 	/// The pointer with its pressure and tilt.
 	pub pointer: Pointer,
-	/// `POINTER_FLAG_*` state (in range, in contact, cancelled, …).
+	/// `POINTER_FLAG_*` state (in range, in contact, canceled, …).
 	pub flags:   POINTER_FLAGS,
 	/// Position in screen px.
 	pub screen:  POINT,

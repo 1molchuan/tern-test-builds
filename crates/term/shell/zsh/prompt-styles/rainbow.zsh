@@ -199,7 +199,7 @@
 	typeset -g POWERLEVEL9K_TRANSIENT_PROMPT=off
 }
 
-# The wizard's git formatter, dark text on the segment's state colour.
+# The wizard's git formatter, dark text on the segment's state color.
 _npp_style_git() {
 	emulate -L zsh
 	if [[ -n $P9K_CONTENT ]]; then

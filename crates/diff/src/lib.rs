@@ -125,7 +125,7 @@ pub fn myers_diff_bounded<T: PartialEq>(old: &[T], new: &[T], max_edit: usize) -
 	let new_len = new.len() as isize;
 	let max_edit_len = old_len + new_len;
 	let limit = max_edit_len.min(isize::try_from(max_edit).unwrap_or(isize::MAX));
-	// Diagonals stay within ±`limit`, and each step reads its neighbours.
+	// Diagonals stay within ±`limit`, and each step reads its neighbors.
 	let offset = limit + 1;
 	let mut best: Vec<Option<PathState>> = Vec::new();
 	best.resize_with((2 * limit + 3) as usize, || None);
@@ -561,7 +561,7 @@ fn word_parts(text: &str) -> Vec<&str> {
 
 /// jsdiff `WordDiff.tokenize`: stitches whitespace runs onto adjacent word
 /// or punctuation parts, duplicating interior whitespace into both
-/// neighbours.
+/// neighbors.
 fn word_tokens(text: &str) -> Vec<String> {
 	let parts = word_parts(text);
 	let mut tokens: Vec<String> = Vec::with_capacity(parts.len());

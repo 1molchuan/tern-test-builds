@@ -87,7 +87,7 @@ const FOOT_H: f32 = 56.0;
 /// Footer height of the empty-repository card (px).
 const EMPTY_H: f32 = 280.0;
 
-/// Lane colours in the light theme (`--lane-N` in `shell.css`).
+/// Lane colors in the light theme (`--lane-N` in `shell.css`).
 const LANES_LIGHT: [Rgb8; 10] = [
 	Rgb8::from_u32(0x3d_6fff),
 	Rgb8::from_u32(0xa8_6af4),
@@ -100,7 +100,7 @@ const LANES_LIGHT: [Rgb8; 10] = [
 	Rgb8::from_u32(0x7c_5cff),
 	Rgb8::from_u32(0xb0_703a),
 ];
-/// Lane colours in the dark theme.
+/// Lane colors in the dark theme.
 const LANES_DARK: [Rgb8; 10] = [
 	Rgb8::from_u32(0x5b_8dff),
 	Rgb8::from_u32(0xb9_8cff),
@@ -118,7 +118,7 @@ const ACCENT_LIGHT: Rgb8 = Rgb8::from_u32(0x3d_6fff);
 /// `--accent` in the dark theme.
 const ACCENT_DARK: Rgb8 = Rgb8::from_u32(0x4f_86ff);
 
-/// Lane colour `i` (cycling the palette) for the light or dark theme, as
+/// Lane color `i` (cycling the palette) for the light or dark theme, as
 /// the lane painter and the `--lane-N` custom properties use it.
 pub fn lane_color(i: u8, dark: bool) -> Rgba {
 	let palette = if dark { &LANES_DARK } else { &LANES_LIGHT };
@@ -153,7 +153,7 @@ pub struct Graph {
 	/// (every poll while files are edited): those rows refill, commit rows
 	/// keep their nodes, so a click in progress on one is not lost.
 	labels:   u64,
-	/// The lane painters draw dark-theme colours.
+	/// The lane painters draw dark-theme colors.
 	dark:     Rc<Cell<bool>>,
 	/// Applied column widths and visibility.
 	cols:     Option<Cols>,
@@ -235,7 +235,7 @@ struct Wip {
 	conflicts: usize,
 	/// The lane of the commit it sits on.
 	lane:      u16,
-	/// That lane's colour.
+	/// That lane's color.
 	color:     u8,
 	/// The commit row it connects to, when loaded.
 	target:    Option<usize>,
@@ -243,7 +243,7 @@ struct Wip {
 
 impl Wip {
 	/// Whether `other` sits where this row does (same worktree, lane,
-	/// colour and target): the connectors crossing commit rows are the same.
+	/// color and target): the connectors crossing commit rows are the same.
 	fn placed_like(&self, other: &Self) -> bool {
 		self.linked == other.linked
 			&& self.lane == other.lane
@@ -506,7 +506,7 @@ fn window(top: f32, height: f32, total: usize) -> Range<usize> {
 }
 
 /// Where to scroll to bring the row at `y` into a view `height` px tall
-/// scrolled to `top`: `None` when fully visible; far rows centre and jump
+/// scrolled to `top`: `None` when fully visible; far rows center and jump
 /// (`false`), near ones slide just into view (`true`).
 fn reveal_target(y: f32, top: f32, height: f32) -> Option<(f32, bool)> {
 	if y >= top && y + ROW_H <= top + height {
@@ -1652,7 +1652,7 @@ struct RowPaint {
 struct Node {
 	/// Its lane.
 	lane:  u16,
-	/// Its colour index.
+	/// Its color index.
 	color: u8,
 	/// How it draws.
 	kind:  NodeKind,
@@ -1676,7 +1676,7 @@ enum NodeKind {
 }
 
 impl NodeKind {
-	/// How far lines stop short of the node centre.
+	/// How far lines stop short of the node center.
 	const fn clearance(self) -> f32 {
 		match self {
 			Self::Dot => 0.0,
@@ -1692,7 +1692,7 @@ impl NodeKind {
 struct Dashed {
 	/// Its lane.
 	lane:  u16,
-	/// Its colour index.
+	/// Its color index.
 	color: u8,
 	/// Start height.
 	from:  Y,
@@ -1700,7 +1700,7 @@ struct Dashed {
 	to:    Y,
 }
 
-/// The x of `lane`'s centre within the lanes cell.
+/// The x of `lane`'s center within the lanes cell.
 fn lane_x(lane: u16) -> f32 {
 	LANE_PAD + LANE_W * f32::from(lane) + LANE_W / 2.0
 }
@@ -1715,7 +1715,7 @@ fn set_painter(app: &mut Kraken, cell: NodeId, paint: RowPaint) {
 }
 
 /// The y of height `y` in a row band starting at `top` (edges overlap the
-/// neighbours by half a pixel so bands join without seams).
+/// neighbors by half a pixel so bands join without seams).
 fn band_y(y: Y, top: f32) -> f32 {
 	match y {
 		Y::Top => top - 0.5,
@@ -1795,7 +1795,7 @@ fn disc(scene: &mut gfx::Scene, c: [f32; 2], r: f32, color: Rgba) {
 	);
 }
 
-/// A circle outline (`dash` for dashed) of radius `r` (stroke centred on
+/// A circle outline (`dash` for dashed) of radius `r` (stroke centered on
 /// it).
 fn circle(
 	scene: &mut gfx::Scene,
@@ -1947,7 +1947,7 @@ mod tests {
 	}
 
 	#[test]
-	fn reveal_slides_near_rows_and_centres_far_ones() {
+	fn reveal_slides_near_rows_and_centers_far_ones() {
 		// Just below the view: slides so the row sits a row above the edge.
 		let (to, smooth) = reveal_target(560.0, 0.0, 560.0).unwrap();
 		assert!(smooth);
@@ -1956,7 +1956,7 @@ mod tests {
 		let (to, smooth) = reveal_target(1000.0, 1010.0, 560.0).unwrap();
 		assert!(smooth);
 		assert!((to - (1000.0 - ROW_H)).abs() < 0.01);
-		// Far away: centred, instantly.
+		// Far away: centered, instantly.
 		let (to, smooth) = reveal_target(28_000.0, 0.0, 560.0).unwrap();
 		assert!(!smooth);
 		assert!((to - (28_000.0 + ROW_H / 2.0 - 280.0)).abs() < 0.01);

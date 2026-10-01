@@ -2,7 +2,7 @@
 //! desktops), else `kdialog` (KDE). Each runs on a thread as its own window
 //! (Wayland has no way to parent another process's window); the answer
 //! arrives as [`Event::Dialog`]. Without either tool, dialogs answer as
-//! cancelled.
+//! canceled.
 
 use std::{
 	path::PathBuf,
@@ -132,7 +132,7 @@ impl Tool {
 		))
 	}
 
-	/// The chosen files or folders (none when cancelled).
+	/// The chosen files or folders (none when canceled).
 	fn open(self, dialog: &OpenDialog) -> Vec<PathBuf> {
 		let directories = dialog.pick == Pick::Directories;
 		let start = dialog
@@ -197,7 +197,7 @@ impl Tool {
 	}
 
 	/// The chosen save path, with the first filter's extension appended to
-	/// a name typed without one (`None` when cancelled).
+	/// a name typed without one (`None` when canceled).
 	fn save(self, dialog: &SaveDialog) -> Option<PathBuf> {
 		let dir = dialog
 			.directory

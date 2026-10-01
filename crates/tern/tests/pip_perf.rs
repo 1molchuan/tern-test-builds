@@ -65,8 +65,8 @@ fn distinct(s: &Json) -> f64 {
 		.fold(0.0, f64::max)
 }
 
-/// The card's centre in the viewport.
-fn centre(session: &mut Session<Tern>) -> (f64, f64) {
+/// The card's center in the viewport.
+fn center(session: &mut Session<Tern>) -> (f64, f64) {
 	let dump = run(session, "dump .tn-pane.pip").expect("dump");
 	let r = &dump["elements"][0]["rect"];
 	let at = |i: usize| {
@@ -77,7 +77,7 @@ fn centre(session: &mut Session<Tern>) -> (f64, f64) {
 	(at(0) + at(2) / 2.0, at(1) + at(3) / 2.0)
 }
 
-/// Drags the card from its centre by (`dx`, `dy`) and back to (`bx`, `by`)
+/// Drags the card from its center by (`dx`, `dy`) and back to (`bx`, `by`)
 /// from it, [`MOVES`] frames each way, and releases it there. Returns the
 /// press frame's, every move frame's and the release's `perf since`.
 fn drag(
@@ -85,7 +85,7 @@ fn drag(
 	(dx, dy): (f64, f64),
 	(bx, by): (f64, f64),
 ) -> (Json, Vec<Json>, Json) {
-	let (x, y) = centre(session);
+	let (x, y) = center(session);
 	run(session, &format!("move {x} {y}"));
 	run(session, "wait 200");
 	let press = frames(session, &format!("down {x} {y}"), 8.0);
@@ -134,7 +134,7 @@ fn dragging_a_pip_stays_within_the_frame_budget() {
 	run(&mut session, "pip corner br");
 	run(&mut session, "wait 900");
 
-	// Slowly up and left across the frame's centre (the target corner
+	// Slowly up and left across the frame's center (the target corner
 	// turns to the top left) and back, released in the bottom right.
 	let (press, mut moves, release) = drag(&mut session, (-560.0, -330.0), (-40.0, -20.0));
 	let corner = run(&mut session, "state").expect("state")["pips"][0]["corner"].clone();

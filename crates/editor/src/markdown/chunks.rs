@@ -582,7 +582,7 @@ mod tests {
 		let replaced = replaced.expect("an edit");
 		assert!(
 			replaced.new.len() <= 2 && replaced.new.start >= 99,
-			"only the edited chunk (and its neighbour) re-chunk"
+			"only the edited chunk (and its neighbor) re-chunk"
 		);
 		for (k, c) in chunks.list.iter().enumerate() {
 			if !replaced.new.contains(&k) {

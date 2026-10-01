@@ -3,7 +3,7 @@
 //! forms [`crate::pathlink`] reads.
 //!
 //! While the link modifier is held over a pane's cells, the path under the
-//! pointer is underlined in the accent colour and the pointer turns to a
+//! pointer is underlined in the accent color and the pointer turns to a
 //! hand, once the path is known to exist; the underline follows modifier
 //! presses and releases without the pointer moving (the document's key
 //! listeners report them), and goes when the pointer leaves the pane.

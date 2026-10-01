@@ -117,7 +117,7 @@ const LOAD_FINISHED: c_uint = 3;
 /// `WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION`.
 const NEW_WINDOW_ACTION: c_uint = 1;
 /// `WEBKIT_NETWORK_ERROR_CANCELLED`.
-const CANCELLED: c_int = 302;
+const CANCELED: c_int = 302;
 
 /// Where a view's page reports go.
 pub type Report = Box<dyn Fn(WebViewEvent)>;
@@ -286,7 +286,7 @@ unsafe extern "C" fn on_load_changed(view: *mut c_void, event: c_uint, data: *mu
 	}
 }
 
-/// `load-failed`: the engine's message, unless the load was cancelled (a
+/// `load-failed`: the engine's message, unless the load was canceled (a
 /// new navigation, stop). The engine still shows its error page.
 unsafe extern "C" fn on_load_failed(
 	_view: *mut c_void,
@@ -301,9 +301,9 @@ unsafe extern "C" fn on_load_failed(
 		if error.is_null() {
 			return 0;
 		}
-		let cancelled = (*error).domain == (hooks.api.webkit_network_error_quark)()
-			&& (*error).code == CANCELLED;
-		if !cancelled {
+		let canceled = (*error).domain == (hooks.api.webkit_network_error_quark)()
+			&& (*error).code == CANCELED;
+		if !canceled {
 			let message = glib::text((*error).message).unwrap_or_default();
 			(hooks.report)(WebViewEvent::Failed(message));
 		}

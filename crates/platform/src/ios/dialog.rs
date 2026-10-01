@@ -83,7 +83,7 @@ define_class!(
 		}
 
 		#[unsafe(method(documentPickerWasCancelled:))]
-		fn was_cancelled(&self, _picker: &AnyObject) {
+		fn was_canceled(&self, _picker: &AnyObject) {
 			let result = match &self.ivars().purpose {
 				Purpose::Open => DialogResult::Open { files: Vec::new(), blobs: Vec::new() },
 				Purpose::Export(temp) => {

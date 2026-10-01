@@ -113,7 +113,7 @@ pub const fn scroll_phase(phase: NSEventPhase) -> ScrollPhase {
 	} else if phase.contains(NSEventPhase::Ended) {
 		ScrollPhase::Ended
 	} else if phase.contains(NSEventPhase::Cancelled) {
-		ScrollPhase::Cancelled
+		ScrollPhase::Canceled
 	} else if phase.contains(NSEventPhase::MayBegin) {
 		ScrollPhase::MayBegin
 	} else {

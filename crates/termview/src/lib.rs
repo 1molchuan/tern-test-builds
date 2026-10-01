@@ -3,8 +3,8 @@
 //!
 //! The cells are one painted element: backgrounds, glyphs pinned to the
 //! column grid, underlines and strikes are drawn straight into the scene
-//! (the 16 ANSI colours from the theme-aware palette in [`SHEET`],
-//! 256-colour and truecolour exact), and rows are reshaped only when their
+//! (the 16 ANSI colors from the theme-aware palette in [`SHEET`],
+//! 256-color and truecolor exact), and rows are reshaped only when their
 //! runs change. Over it sit a cursor in the program's shape (block, beam,
 //! underline) that blinks while focused and turns hollow when not, and a
 //! visually hidden `<textarea>` at the cursor that owns keyboard focus.
@@ -283,7 +283,7 @@ pub struct Options {
 	pub padding:        (f32, f32),
 	/// Row height as a multiple of the font size.
 	pub line_height:    f32,
-	/// Bold text in ANSI colours 0–7 uses the bright colours 8–15.
+	/// Bold text in ANSI colors 0–7 uses the bright colors 8–15.
 	pub bold_is_bright: bool,
 	/// Which Option keys send Alt+character instead of typing; `None` picks
 	/// by the keyboard layout at each Option press
@@ -457,7 +457,7 @@ pub struct Grid {
 	blinking:      bool,
 	/// Elements painting the same cells ([`Grid::mirror`]).
 	mirrors:       Vec<NodeId>,
-	/// The emphasised search hit: (range row, column, columns).
+	/// The emphasized search hit: (range row, column, columns).
 	hit:           Option<(i64, u16, u16)>,
 	/// `.tv-blocks`: the surface blocks' hosts, under the cursor.
 	blocks_el:     NodeId,
@@ -716,7 +716,7 @@ impl Grid {
 	}
 
 	/// Applies `options`; a padding change refits on the next
-	/// [`Grid::fit`], a colour change redraws every row.
+	/// [`Grid::fit`], a color change redraws every row.
 	pub fn set_options<A: 'static>(&mut self, ui: &mut Ui<A>, options: Options) {
 		if self.options == options && self.metrics.is_some() {
 			return;
@@ -1747,7 +1747,7 @@ impl Grid {
 		}
 	}
 
-	/// Emphasises the search hit at (range row, column, columns) — the
+	/// Emphasizes the search hit at (range row, column, columns) — the
 	/// find's current match, in [`stencil_term::Screen::marker_hits`]'s
 	/// terms — or none; it follows the view as it scrolls.
 	pub fn set_hit<A: 'static>(
@@ -1760,7 +1760,7 @@ impl Grid {
 		self.draw(ui, term);
 	}
 
-	/// The viewport rectangle of the emphasised search hit while it is on
+	/// The viewport rectangle of the emphasized search hit while it is on
 	/// screen.
 	pub fn hit_rect<A: 'static>(&self, ui: &mut Ui<A>) -> Option<gfx::Rect> {
 		let (row, col, cols) = self.frame.borrow().hit?;

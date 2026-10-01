@@ -47,7 +47,7 @@ unsafe extern "C" {}
 const OBSERVED: [&str; 5] = ["title", "URL", "estimatedProgress", "canGoBack", "canGoForward"];
 
 /// `NSURLErrorCancelled`: a navigation another one replaced, not a failure.
-const CANCELLED: isize = -999;
+const CANCELED: isize = -999;
 
 /// `WebKitErrorPlugInWillHandleLoad`: a media document (video, audio) was
 /// handed to WebKit's player, which plays it; not a failure.
@@ -277,7 +277,7 @@ impl Watcher {
 				}
 			}
 		}
-		if error.code() != CANCELLED && !plugin {
+		if error.code() != CANCELED && !plugin {
 			let message = error.localizedDescription().to_string();
 			self.ivars().target.report(WebViewEvent::Failed(message));
 		}

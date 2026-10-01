@@ -310,7 +310,7 @@ impl Host {
 	/// (its modal loop keeps the window painting and delivering events).
 	/// Answers with [`Event::Dialog`](crate::Event::Dialog)
 	/// ([`DialogResult::Open`](crate::DialogResult::Open), no blobs; empty
-	/// when cancelled or the dialog failed). [`Pick::Both`](crate::Pick::Both)
+	/// when canceled or the dialog failed). [`Pick::Both`](crate::Pick::Both)
 	/// picks files; [`OpenDialog::message`] is not shown; hidden files are
 	/// listed with their protected system neighbors
 	/// (`FOS_FORCESHOWHIDDEN`).
@@ -343,7 +343,7 @@ impl Host {
 	///
 	/// Task dialogs need Common Controls 6, which the host activates from a
 	/// temporary manifest on first use. Where that fails the box falls back
-	/// to `MessageBoxW` with system-labelled buttons: OK for one button,
+	/// to `MessageBoxW` with system-labeled buttons: OK for one button,
 	/// OK/Cancel for two whose second cancels, Yes/No for two, Yes/No/Cancel
 	/// for three (more are unreachable), and no checkbox (it reports its
 	/// initial state).

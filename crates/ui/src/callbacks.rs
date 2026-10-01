@@ -72,7 +72,7 @@ impl<A: 'static> Ui<A> {
 	}
 
 	/// Runs `f` when the WAAPI animation `anim` finishes. Dropped if the
-	/// animation is cancelled instead.
+	/// animation is canceled instead.
 	pub fn on_finish(&mut self, anim: AnimId, f: impl FnOnce(&mut A) + 'static) {
 		self
 			.callbacks

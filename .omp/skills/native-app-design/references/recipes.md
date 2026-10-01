@@ -1,6 +1,6 @@
 # Recipes — copy-ready CSS in the house style
 
-All snippets are lifted from shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/kraken/styles`). Tokens only; add a `[data-theme=dark]` twin for any literal colour.
+All snippets are lifted from shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/kraken/styles`). Tokens only; add a `[data-theme=dark]` twin for any literal color.
 
 Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes · Dock
 
@@ -81,7 +81,7 @@ Empty side of a split pair: diagonal hatch `repeating-linear-gradient(135deg,var
 ```
 
 ## Toast
-Kit `stencil_kit::toast(ui, text, sub)`: bottom-centre, 40px, radius 12, glass, check icon `--ok`, mono sub-line, fades after 2.2s. Errors: same shell, `--bad` warn icon, 1px `rgba(229,72,77,.35)` ring, stay ~5s.
+Kit `stencil_kit::toast(ui, text, sub)`: bottom-center, 40px, radius 12, glass, check icon `--ok`, mono sub-line, fades after 2.2s. Errors: same shell, `--bad` warn icon, 1px `rgba(229,72,77,.35)` ring, stay ~5s.
 
 ## Skeleton shimmer
 ```css
@@ -143,7 +143,7 @@ let nav = Component::mount(nav, ui, sidebar);         // #sidebar becomes .nv-ho
 .nv.rail .nv-body{position:absolute;width:calc(var(--nv-w) - 24px);opacity:0;visibility:hidden}  /* fixed width: no reflow */
 html.nv-rail{--side:56px}  html.nv-rail #sidebar.nv-host{width:56px}
 ```
-Morph rules: measure the shared parts, switch classes, measure again, spring `transform` from old to new centre (pips glued to the button centre with `left:50%`), hand labels over to pips back to back (never both), move buttons across with the width but vertically on an eased curve, animate size only on tiny childless layers (the toggles' fills) and on `#sidebar` width / `#panel` left with one spring, and never on the list.
+Morph rules: measure the shared parts, switch classes, measure again, spring `transform` from old to new center (pips glued to the button center with `left:50%`), hand labels over to pips back to back (never both), move buttons across with the width but vertically on an eased curve, animate size only on tiny childless layers (the toggles' fills) and on `#sidebar` width / `#panel` left with one spring, and never on the list.
 
 ### Docked tree (`Tree`, `TreePane`, `kit/styles/tree.css`)
 ```rust
@@ -181,7 +181,7 @@ html.side-float{--side:252px}  html.side-float.side-collapsed{--side:0px}
 html.side-float #sidebar{left:8px;bottom:8px;width:236px;padding:8px 8px 12px;gap:6px;border-radius:var(--r-panel);background:var(--panel);
   box-shadow:0 1px 2px rgba(0,0,0,.04),0 30px 80px -40px rgba(24,30,70,.28),inset 0 0 0 1px var(--l1)}
 [data-theme=dark].side-float #sidebar{box-shadow:inset 0 0 0 1px var(--l2),0 40px 120px -40px rgba(0,0,0,.9)}
-html.side-float #sidebar .nav-row.on{background:var(--l2);box-shadow:none}             /* grey selection */
+html.side-float #sidebar .nav-row.on{background:var(--l2);box-shadow:none}             /* gray selection */
 html.side-float .nav-head .chev{order:-1;margin-left:-2px;opacity:1;color:var(--t4)}     /* carets first, always */
 ```
 Empty kinds fold into one row (any sidebar): `<button class="nav-fold" title="Remotes, stashes, …"><i:chev/><span class="lbl">Remotes, stashes, worktrees…</span><span class="n">0</span></button>` — 26px, 12px `--t4`, caret turned −90°, mono count right.

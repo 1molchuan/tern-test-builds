@@ -378,7 +378,7 @@ pub struct Tab {
 	pub space:  u64,
 	/// The name the user gave it.
 	pub name:   Option<String>,
-	/// The colour the user labelled it with (the tab menu's swatches).
+	/// The color the user labeled it with (the tab menu's swatches).
 	pub color:  Option<TabColor>,
 	/// The split tree.
 	pub root:   Node,
@@ -408,11 +408,11 @@ impl Tab {
 	}
 }
 
-/// A tab's colour label, picked from the tab menu: a dot beside its title
+/// A tab's color label, picked from the tab menu: a dot beside its title
 /// and a tint on its fill wherever the tab shows (`styles/tabs.css`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[allow(missing_docs, reason = "each variant is the colour it names")]
+#[allow(missing_docs, reason = "each variant is the color it names")]
 pub enum TabColor {
 	Red,
 	Orange,
@@ -425,7 +425,7 @@ pub enum TabColor {
 }
 
 impl TabColor {
-	/// Every colour, in swatch order.
+	/// Every color, in swatch order.
 	pub const ALL: [Self; 8] = [
 		Self::Red,
 		Self::Orange,
@@ -529,7 +529,7 @@ pub struct Session {
 	browser_calls:      Vec<web::BrowserCall>,
 	/// The window has key focus.
 	pub window_focused: bool,
-	/// The colours programs see ([`Session::set_colors`]).
+	/// The colors programs see ([`Session::set_colors`]).
 	colors:             stencil_term::Theme,
 	/// Bumped on every change views render.
 	pub version:        u64,
@@ -1301,7 +1301,7 @@ impl Session {
 	}
 
 	/// Moves focus to the pane in direction `dir` (`PiPs` float, so they are
-	/// passed over; from a focused `PiP`: its owner's neighbour, else its
+	/// passed over; from a focused `PiP`: its owner's neighbor, else its
 	/// owner); false when there is none.
 	pub fn focus_dir(&mut self, dir: Dir) -> bool {
 		let next = self.tab().and_then(|t| match t.pip(t.focus) {
@@ -1642,7 +1642,7 @@ impl Session {
 			.into_iter()
 			.partition(|p| p.owner == pane);
 		tab.pips = kept;
-		// Focus on the pane or on a PiP travelling with it leaves the tab.
+		// Focus on the pane or on a PiP traveling with it leaves the tab.
 		let focus_leaves = tab.focus == pane || carried.iter().any(|p| p.pane == tab.focus);
 		if tab.root == Node::Leaf(pane) {
 			self.tabs.remove(at);
@@ -1819,7 +1819,7 @@ impl Session {
 		true
 	}
 
-	/// Moves the focused pane past its neighbour in direction `dir` (⌃⌥
+	/// Moves the focused pane past its neighbor in direction `dir` (⌃⌥
 	/// arrows), or with none there to that edge of the tab. False when it
 	/// cannot go further.
 	pub fn move_focused(&mut self, dir: Dir) -> bool {
@@ -1901,7 +1901,7 @@ impl Session {
 		self.set_surface_view(dark, reduce_motion);
 	}
 
-	/// Turns program colours on surfaces on or off and saves it.
+	/// Turns program colors on surfaces on or off and saves it.
 	pub fn toggle_program_colors(&mut self) {
 		self.settings.program_colors = !self.settings.program_colors;
 		self.save_settings();
@@ -1953,7 +1953,7 @@ impl Session {
 
 	/// Switches every program (and those started later) to `colors`, the
 	/// applied theme variant's ([`profile::theme`]); programs that asked
-	/// get a colour-scheme report when it flips between light and dark.
+	/// get a color-scheme report when it flips between light and dark.
 	pub fn set_colors(&mut self, colors: stencil_term::Theme) {
 		if self.colors == colors {
 			return;
@@ -1987,7 +1987,7 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// The catalogue index of the theme for appearance `dark`: Tern's own
+	/// The catalog index of the theme for appearance `dark`: Tern's own
 	/// choice, else omp's ([`crate::themes::Themes::chosen`]).
 	pub fn theme(&self, dark: bool) -> usize {
 		let pinned = if dark {
@@ -2790,7 +2790,7 @@ mod tests {
 	}
 
 	#[test]
-	fn closing_the_current_space_moves_to_its_neighbour_and_ends_its_panes() {
+	fn closing_the_current_space_moves_to_its_neighbor_and_ends_its_panes() {
 		let mut s = session();
 		let default = s.space;
 		let a = s.new_space(Some(String::from("a")));

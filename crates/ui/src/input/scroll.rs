@@ -416,8 +416,8 @@ pub(super) fn apply(
 const fn snap_wait(phase: ScrollPhase, momentum: ScrollPhase) -> Option<f64> {
 	match (phase, momentum) {
 		(ScrollPhase::None, ScrollPhase::None) => Some(snap::WHEEL_IDLE_MS),
-		(_, ScrollPhase::Ended | ScrollPhase::Cancelled)
-		| (ScrollPhase::Cancelled, ScrollPhase::None) => Some(0.0),
+		(_, ScrollPhase::Ended | ScrollPhase::Canceled)
+		| (ScrollPhase::Canceled, ScrollPhase::None) => Some(0.0),
 		(ScrollPhase::Ended, ScrollPhase::None) => Some(snap::MOMENTUM_WAIT_MS),
 		(_, ScrollPhase::Began | ScrollPhase::Changed)
 		| (ScrollPhase::Began | ScrollPhase::Changed, ScrollPhase::None) => None,
@@ -542,7 +542,7 @@ fn wheel_target(doc: &mut Document, hit: NodeId, wheel: &Wheel) -> NodeId {
 		(ScrollPhase::Began, _) => *doc.input.wheel_target.insert(hit),
 		_ => {
 			let latched = doc.input.wheel_target.filter(|&n| doc.contains(n));
-			if matches!(wheel.momentum, ScrollPhase::Ended | ScrollPhase::Cancelled) {
+			if matches!(wheel.momentum, ScrollPhase::Ended | ScrollPhase::Canceled) {
 				doc.input.wheel_target = None;
 			}
 			latched.unwrap_or(hit)

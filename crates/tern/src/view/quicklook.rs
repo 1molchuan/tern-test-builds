@@ -4,7 +4,7 @@
 //!
 //! A path peeks at its file, resolved as ⌘-click resolves it (against the
 //! block's folder, on the block's host): text in a read-only code view with
-//! the named line centred and flashed, Markdown rendered, images fitted,
+//! the named line centered and flashed, Markdown rendered, images fitted,
 //! PDF and media in the platform's reader on this machine, anything else
 //! as its card. A file the window has open shows as the window has it
 //! (unsaved text included); any other is read through its host's file hub,
@@ -88,7 +88,7 @@ struct Pop {
 	kind:   Kind,
 	/// The file loaded or failed.
 	loaded: bool,
-	/// The line (and column) to centre, once the view has a size (0-based).
+	/// The line (and column) to center, once the view has a size (0-based).
 	goto:   Option<(u32, u32)>,
 }
 
@@ -401,7 +401,7 @@ fn show_text(
 			pop.goto = Some((line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1)));
 		}
 	}
-	// The view centres a line once it knows its height.
+	// The view centers a line once it knows its height.
 	let now = app.ui.now;
 	app.ui.wake_at(now);
 	let note = cut

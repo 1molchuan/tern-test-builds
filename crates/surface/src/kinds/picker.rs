@@ -1,6 +1,6 @@
 //! Pickers: the data-first `picker` kind.
 //!
-//! The program sends the catalogue (`items`), what to show in order
+//! The program sends the catalog (`items`), what to show in order
 //! (`order`, with group headers), the selection, scopes, tabs, fact columns
 //! and actions; this module draws the glass sheet the design calls for. The
 //! node sits directly under `layer` and *is* the sheet (modal, over a dim
@@ -1404,13 +1404,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		regrow = true;
 	}
 
-	// Catalogue.
+	// Catalog.
 	let reset = changed(&mut ps.drawn, "items", get("items"));
 	if reset {
 		ps.items = p.arr("items").iter().filter_map(Item::read).collect();
 		regrow = true;
 	}
-	// Patches apply on top of the catalogue: again after it was replaced.
+	// Patches apply on top of the catalog: again after it was replaced.
 	if changed(&mut ps.drawn, "itemsPatch", &json!([get("itemsAdd"), get("itemsDel")])) || reset {
 		for v in p.arr("itemsAdd") {
 			if let Some((id, item)) = Item::read(v) {

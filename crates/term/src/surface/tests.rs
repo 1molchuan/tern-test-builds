@@ -1,5 +1,5 @@
 //! Conformance fixtures (`tests/fixtures/tsp/*.json`, expectations generated
-//! by omp's reference applier), property tests and screen-level behaviour of
+//! by omp's reference applier), property tests and screen-level behavior of
 //! TSP surfaces.
 
 use std::path::Path;
@@ -641,7 +641,7 @@ fn restored_screens_reload_blobs_from_the_blob_cache() {
 }
 
 #[test]
-fn program_palette_colours_its_surface_and_survives_close_and_snapshot() {
+fn program_palette_colors_its_surface_and_survives_close_and_snapshot() {
 	let mut s = screen(20, 4, 100, crate::SURFACE_BUDGET);
 	let palette = json!({
 		"sf": "s1",
@@ -674,7 +674,7 @@ fn program_palette_colours_its_surface_and_survives_close_and_snapshot() {
 	assert!(got.version > first);
 	assert!(got.light.is_empty() && got.dark_name.is_none());
 	assert_eq!(got.dark.len(), 1);
-	// A closed surface keeps its colours in scrollback, and so does a copy.
+	// A closed surface keeps its colors in scrollback, and so does a copy.
 	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
 	let saved = s.save();
 	let copy = Screen::restore(&saved, Config::default()).expect("restores");

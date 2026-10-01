@@ -431,7 +431,7 @@ const fn status_word(status: &str) -> &'static str {
 	match status.as_bytes() {
 		b"running" => "running",
 		b"error" => "failed",
-		b"cancelled" => "cancelled",
+		b"cancelled" => "canceled",
 		b"pending" => "pending",
 		_ => "done",
 	}

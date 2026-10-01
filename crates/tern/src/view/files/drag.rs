@@ -28,12 +28,12 @@
 //! absolute paths, backslash-escaped as macOS terminals type dropped files,
 //! so the program can attach them. While the drag is over the pane,
 //! `panedrag`'s overlay (`.tn-drop`) shows where it lands: the half a
-//! split takes (*Open right*), or the pane's centre (*Insert path*, *Open
+//! split takes (*Open right*), or the pane's center (*Insert path*, *Open
 //! here*). A drag from another host is refused, the pane showing
 //! `.no-drop` and a `span.tn-nodrop` hint. Drags without files (a pane's
 //! `tern-pane:`) pass by unanswered for `panedrag`.
 //!
-//! **Onto an editor block**, the same, except that the centre opens the
+//! **Onto an editor block**, the same, except that the center opens the
 //! files (*Open here*): the first in that block (a dirty one splits
 //! instead), each next one split off the one before. A document that takes
 //! drops itself (the Markdown editor links them) answers first and keeps
@@ -223,7 +223,7 @@ fn pointermove(app: &mut Tern, ev: &mut Event) {
 	app.ui.start_drag(data, None, allowed);
 }
 
-/// The drag out ended (dropped, refused or cancelled).
+/// The drag out ended (dropped, refused or canceled).
 fn end(app: &mut Tern) {
 	let d = &mut app.tree.drag;
 	d.press = None;

@@ -2,7 +2,7 @@
 //!
 //! [`Parser::advance`] is handed the raw bytes read from the pseudoterminal
 //! and calls a [`Handler`] for every printable run, control byte and escape
-//! sequence it recognises. The framing (states, terminators, size limits,
+//! sequence it recognizes. The framing (states, terminators, size limits,
 //! handling of malformed input and of incomplete sequences at buffer
 //! own one `Parser` and feed it everything read from the pty.
 //!
@@ -40,7 +40,7 @@ pub(crate) const MAX_ESCAPE_CODE_LENGTH: usize = 262_144;
 
 /// Maximum number of intermediate bytes retained for one ESC or CSI sequence.
 /// kitty accepts exactly one; longer runs are kept up to this length and
-/// handed to the handler, which will not recognise them.
+/// handed to the handler, which will not recognize them.
 const MAX_INTERMEDIATES: usize = 4;
 
 /// The character substituted for malformed UTF-8.
@@ -996,7 +996,7 @@ mod tests {
 		}
 	}
 
-	/// Merges neighbouring text runs, so logs can be compared across different
+	/// Merges neighboring text runs, so logs can be compared across different
 	/// splits of the same input.
 	fn merged(events: &[Event]) -> Vec<Event> {
 		let mut out: Vec<Event> = Vec::with_capacity(events.len());
@@ -1241,7 +1241,7 @@ mod tests {
 		assert_eq!(parse_one(b"\x1b[1;;2m"), vec![Event::csi(&[&[1], &[0], &[2]], b'm')]);
 		// A trailing empty value is no group at all.
 		assert_eq!(parse_one(b"\x1b[1;m"), vec![Event::csi(&[&[1]], b'm')]);
-		// Sub-parameters, including the empty colour space.
+		// Sub-parameters, including the empty color space.
 		assert_eq!(parse_one(b"\x1b[38:2::1:2:3m"), vec![Event::csi(&[&[38, 2, 0, 1, 2, 3]], b'm')]);
 		assert_eq!(parse_one(b"\x1b[38:2:1:2:3;48:5:9m"), vec![Event::csi(
 			&[&[38, 2, 1, 2, 3], &[48, 5, 9]],

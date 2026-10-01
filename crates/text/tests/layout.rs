@@ -295,7 +295,7 @@ fn smoothing_masks_rasterize_separately() {
 /// The portable backend hints like FreeType's light target: the flat tops and
 /// bottoms of `H`, `E` and `T` (cap height, baseline) land on whole device
 /// rows, so a glyph's first and last rows carry as much ink as their
-/// neighbours instead of fading out.
+/// neighbors instead of fading out.
 #[cfg(not(coretext))]
 #[test]
 fn light_hinting_lands_flat_edges_on_whole_rows() {

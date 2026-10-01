@@ -1,6 +1,6 @@
 //! Pointer handling: the hovered chain with enter/leave events, `:active`,
 //! implicit (and explicit) capture, click and double-click synthesis, press
-//! default actions (focus, caret placement, selection), cancelled presses
+//! default actions (focus, caret placement, selection), canceled presses
 //! and the cursor. Touch contacts neither hover nor move the cursor, and a
 //! touch press places a field's caret but starts no selection drag (see
 //! [`super::touch`] for what a finger does beyond that).

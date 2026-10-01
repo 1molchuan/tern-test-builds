@@ -1,5 +1,5 @@
 /* Themes (src/themes.rs): the root element carries the applied variant's
-   tokens (kit colours outright, the grid's --tv and --ansi colours, and
+   tokens (kit colors outright, the grid's --tv and --ansi colors, and
    the --tn channels) and html.tn-themed turns the channels into glass-aware kit
    surfaces and lines. The terminal sits on the theme's background as is: no
    accent glow behind it. The retint cross-fade and the theme picker live
@@ -43,7 +43,7 @@ html.tn-retint .cmdk{transition:background-color .4s var(--ease),color .4s var(-
   color:var(--t3);background:var(--l1)}
 .tn-thm-list{max-height:min(430px,56vh);padding:6px 6px 8px}
 .tn-thm-row{height:36px;gap:10px;padding:0 10px 0 6px;font-size:13.5px}
-/* fuzzy hits change colour only, never weight, so the name keeps its width */
+/* fuzzy hits change color only, never weight, so the name keeps its width */
 .tn-thm-row .ck-label mark{font-weight:inherit;color:var(--accent-ink)}
 /* a theme made for the other appearance: listed after, dimmed, still pickable */
 .tn-thm-row.other .tn-sw,.tn-thm-row.other .ck-label{opacity:.5}

@@ -366,7 +366,7 @@ pub struct MenuEntry {
 	/// One of a group of exclusive choices (`checked` is the chosen one):
 	/// a radio row.
 	pub radio:   bool,
-	/// It can be chosen now (a disabled row shows greyed).
+	/// It can be chosen now (a disabled row shows grayed).
 	pub enabled: bool,
 	/// A submenu's rows (`action` is then `None`).
 	pub sub:     Vec<Self>,
@@ -432,7 +432,7 @@ impl MenuEntry {
 		self
 	}
 
-	/// Greyed out unless `on`.
+	/// Grayed out unless `on`.
 	#[must_use]
 	pub const fn enabled(mut self, on: bool) -> Self {
 		self.enabled = on;
@@ -479,7 +479,7 @@ pub enum ContextCommand {
 	FindSelection,
 	/// Copy the image.
 	CopyImage,
-	/// Copy the colour under the pointer.
+	/// Copy the color under the pointer.
 	CopyColor,
 }
 

@@ -198,7 +198,7 @@ pub const fn scrollbars_script(shown: bool) -> &'static str {
 /// The page playing the video or audio file at `file` (its URL), or `None`
 /// when it names another kind of file. `WebKit` shows a media file loaded
 /// directly through a player sized once, at the view's first layout; this
-/// page's player fits the view as it resizes, centred, never cropped. The
+/// page's player fits the view as it resizes, centered, never cropped. The
 /// Apple hosts load it with the `file:` URL as its base URL, which scopes
 /// read access to that one file; `WebView2` serves it from the file's
 /// private origin, beside the file alone.

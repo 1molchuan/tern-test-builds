@@ -138,19 +138,19 @@ pub struct MessageBox {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DialogResult {
 	/// An [`OpenDialog`] closed: chosen paths (native) or contents (the web,
-	/// which reveals no paths); both empty when cancelled.
+	/// which reveals no paths); both empty when canceled.
 	Open {
 		/// Chosen paths.
 		files: Vec<PathBuf>,
 		/// Chosen files' contents (the web).
 		blobs: Vec<Blob>,
 	},
-	/// A [`SaveDialog`] closed: the chosen path, `None` when cancelled (always
+	/// A [`SaveDialog`] closed: the chosen path, `None` when canceled (always
 	/// `None` on the web, which cannot name paths: use
 	/// [`Host::save_file`](crate::Host::save_file)).
 	Save(Option<PathBuf>),
 	/// [`Host::save_file`](crate::Host::save_file) finished: `Ok(true)`
-	/// written, `Ok(false)` cancelled, `Err` with the system's message.
+	/// written, `Ok(false)` canceled, `Err` with the system's message.
 	Written(Result<bool, String>),
 	/// A [`MessageBox`] closed.
 	Message {

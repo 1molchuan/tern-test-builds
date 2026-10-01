@@ -2044,7 +2044,7 @@ _npp_system_disk_collect() {
 	[[ $pct == <0-100> ]] && print -r -- "_npp_system_disk_pct=${(qq)pct}"
 }
 
-# How full the disk is, coloured by the warning and critical levels.
+# How full the disk is, colored by the warning and critical levels.
 _npp_seg_disk_usage() {
 	[[ -n $_npp_system_disk_pct ]] || return
 	local pct=$_npp_system_disk_pct
@@ -2261,7 +2261,7 @@ _npp_seg_wifi() {
 		"$P9K_WIFI_LAST_TX_RATE" num " Mbps" muted
 }
 
-# The battery's thresholds, stages and level colours per state.
+# The battery's thresholds, stages and level colors per state.
 _npp_init_battery() {
 	typeset -gi _npp_system_bat_low=${POWERLEVEL9K_BATTERY_LOW_THRESHOLD:-10}
 	local -i hide=${POWERLEVEL9K_BATTERY_HIDE_ABOVE_THRESHOLD:-999}
@@ -2408,7 +2408,7 @@ _npp_system_bat_sysfs() {
 	_npp_system_bat_remain=$remain
 }
 
-# The battery level and time left, coloured and iconed by state and level.
+# The battery level and time left, colored and iconed by state and level.
 _npp_seg_battery() {
 	local state=$_npp_system_bat_state
 	[[ -n $state ]] || return

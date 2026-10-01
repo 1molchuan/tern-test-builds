@@ -692,7 +692,7 @@ impl Screen {
 		(row < self.rows).then_some((row as u16, self.cursor.col as u16))
 	}
 
-	/// Viewport-relative `row` (honouring the scroll offset) as attribute
+	/// Viewport-relative `row` (honoring the scroll offset) as attribute
 	/// runs, including rows just below the viewport while scrolled back
 	/// for pixel scrolling. Trailing default blanks outside the selection
 	/// are omitted.
@@ -1157,7 +1157,7 @@ impl Screen {
 	}
 
 	/// HT under autowrap: a tab at or past the right margin is discarded and
-	/// the line continues on the next row (xterm's behaviour), matching
+	/// the line continues on the next row (xterm's behavior), matching
 	fn control_tab(&mut self) {
 		if self.cursor_x() >= self.cols {
 			if self.modes.autowrap {

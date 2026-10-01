@@ -312,7 +312,7 @@ struct Daemon {
 	layout:     Option<String>,
 	/// The next window's id block.
 	next_block: u64,
-	/// The colours programs get.
+	/// The colors programs get.
 	theme:      Theme,
 	/// The window whose sizes apply.
 	focused:    Option<u64>,

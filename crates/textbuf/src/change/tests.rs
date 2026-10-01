@@ -73,7 +73,7 @@ fn map_follows_the_text_around_each_position() {
 				.any(|e| e.range.start <= pos && pos <= e.range.end);
 			if !touched {
 				assert_eq!(before, after);
-				// Untouched text keeps its neighbourhood.
+				// Untouched text keeps its neighborhood.
 				let next = s[pos..].chars().next();
 				assert_eq!(out[before..].chars().next(), next);
 			}

@@ -41,7 +41,7 @@ use stencil_ui::{
 };
 
 use super::{DotState, StatusDot};
-use crate::motion::{Frame, MorphRun, RailMorph, centre, px, ramp, translate};
+use crate::motion::{Frame, MorphRun, RailMorph, center, px, ramp, translate};
 
 /// A user callback with a key (`on_toggle`, `on_kind`, `on_filter`,
 /// `on_action`).
@@ -64,7 +64,7 @@ pub struct NavToggle {
 }
 
 impl NavToggle {
-	/// A toggle `key` labelled `label` with icon `icon`.
+	/// A toggle `key` labeled `label` with icon `icon`.
 	pub fn new(key: &str, label: &str, icon: Icon) -> Self {
 		Self { key: key.to_owned(), label: label.to_owned(), icon, keys: String::new() }
 	}
@@ -94,7 +94,7 @@ pub struct NavKind {
 }
 
 impl NavKind {
-	/// A kind `key` labelled `label` with tab icon `icon`.
+	/// A kind `key` labeled `label` with tab icon `icon`.
 	pub fn new(key: &str, label: &str, icon: Icon) -> Self {
 		Self { key: key.to_owned(), label: label.to_owned(), icon, keys: String::new(), action: None }
 	}
@@ -1057,12 +1057,12 @@ impl NavigatorHandle {
 			m.left(ui, node, a.follow[i], b.follow[i]);
 		}
 		// Toggles: the icon flies from its place beside the label to the
-		// rail button's centre; the label and pen ride along beside it while
+		// rail button's center; the label and pen ride along beside it while
 		// fading, the rail pip rides at its rail offset; the fill reshapes
 		// around the icon (in the resting button's coordinates).
 		for (i, t) in toggles.iter().enumerate() {
 			let (ts, tr, tb) = (strip.toggle[i], rail.toggle[i], b.toggle[i]);
-			let (is, ir, ib) = (centre(ts.icon), centre(tr.icon), centre(tb.icon));
+			let (is, ir, ib) = (center(ts.icon), center(tr.icon), center(tb.icon));
 			m.run(ui, t.icon, |x| Frame::new().set(P::Transform, p.travel(is, ir, ib, x)));
 			// Riders keep their offset from the icon in the layout they are
 			// seen in (the label on the strip, the pip on the rail).
@@ -1116,7 +1116,7 @@ impl NavigatorHandle {
 			});
 		}
 		for (i, k) in kinds.iter().enumerate() {
-			let (cs, cr, cb) = (centre(strip.kind[i]), centre(rail.kind[i]), centre(b.kind[i]));
+			let (cs, cr, cb) = (center(strip.kind[i]), center(rail.kind[i]), center(b.kind[i]));
 			m.run(ui, k.button, |x| {
 				let f = Frame::new().set(P::Transform, p.travel(cs, cr, cb, x));
 				if i == active {
@@ -1170,7 +1170,7 @@ impl NavigatorHandle {
 		// The foot's rail icon takes over from the foot's leading icon (its
 		// pip only shows away from the foot's text).
 		let from = strip.lead.map_or((0.0, 0.0), |l| {
-			let (cl, cr) = (centre(l), centre(b.rfoot));
+			let (cl, cr) = (center(l), center(b.rfoot));
 			(cl.0 - cr.0, cl.1 - cr.1)
 		});
 		m.handover(ui, self.rfoot, from);

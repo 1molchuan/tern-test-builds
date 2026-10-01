@@ -168,7 +168,7 @@ pub enum TouchPhase {
 	Down,
 	/// Moved.
 	Motion,
-	/// Lifted (or the compositor cancelled it).
+	/// Lifted (or the compositor canceled it).
 	Up,
 }
 

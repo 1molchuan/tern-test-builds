@@ -80,7 +80,7 @@ pub enum BeforeInput {
 	/// the selection; it also ends any composition.
 	Insert(String),
 	/// The IME's marked text, shown at the caret in place of the selection
-	/// until committed (`Insert`) or cancelled (empty `text`); `cursor` is
+	/// until committed (`Insert`) or canceled (empty `text`); `cursor` is
 	/// the IME's selected byte range inside `text`.
 	Preedit {
 		/// Marked text (empty: the composition ended without text).

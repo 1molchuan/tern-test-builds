@@ -1,7 +1,7 @@
 //! Navigation swipes ([`EventKind::Swipe`]), synthesized from trackpad
 //! scrolls like Safari's back/forward swipe.
 //!
-//! A phased (precise) scroll gesture is watched until the fingers travelled
+//! A phased (precise) scroll gesture is watched until the fingers traveled
 //! [`SWIPE_DECIDE`]. If that travel is mostly horizontal, no `Wheel` handler
 //! prevented the gesture and no scroll container took (or contained, via
 //! `overscroll-behavior`) its horizontal delta, the element under the
@@ -12,7 +12,7 @@
 //! from the gesture's start in the swipe's direction), and the fingers
 //! lifting ends it `Ended` — navigate — when the progress reached
 //! [`SWIPE_COMMIT`] without a flick back, or the last step flicked on by at
-//! least [`SWIPE_FLICK`]; otherwise `Cancelled` (spring back). The momentum
+//! least [`SWIPE_FLICK`]; otherwise `Canceled` (spring back). The momentum
 //! that follows a claimed gesture is swallowed. An unclaimed gesture stays a
 //! scroll to its end.
 //!
@@ -164,7 +164,7 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 				target,
 				wheel.pos,
 				direction,
-				ScrollPhase::Cancelled,
+				ScrollPhase::Canceled,
 				progress(direction, travel),
 			);
 			doc.input.swipe = Track::Watching { travel: [0.0; 2], taken: false };
@@ -176,7 +176,7 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 	}
 	match doc.input.swipe {
 		Track::Coasting if wheel.phase == ScrollPhase::None => {
-			if matches!(wheel.momentum, ScrollPhase::Ended | ScrollPhase::Cancelled) {
+			if matches!(wheel.momentum, ScrollPhase::Ended | ScrollPhase::Canceled) {
 				doc.input.swipe = Track::Idle;
 			}
 			true
@@ -197,10 +197,10 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 					if commits(now, along) {
 						ScrollPhase::Ended
 					} else {
-						ScrollPhase::Cancelled
+						ScrollPhase::Canceled
 					}
 				},
-				ScrollPhase::Cancelled => ScrollPhase::Cancelled,
+				ScrollPhase::Canceled => ScrollPhase::Canceled,
 				_ => ScrollPhase::Changed,
 			};
 			doc.input.swipe = if phase == ScrollPhase::Changed {
@@ -222,7 +222,7 @@ pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> b
 			false
 		},
 		Track::Watching { .. } | Track::Idle => {
-			if matches!(wheel.phase, ScrollPhase::Ended | ScrollPhase::Cancelled) {
+			if matches!(wheel.phase, ScrollPhase::Ended | ScrollPhase::Canceled) {
 				doc.input.swipe = Track::Idle;
 			}
 			false
@@ -238,7 +238,7 @@ pub(super) const fn refuse(doc: &mut Document) {
 }
 
 /// After the default scroll of a gesture step that left `rest` of its delta
-/// untaken: once the gesture travelled [`SWIPE_DECIDE`], offers a mostly
+/// untaken: once the gesture traveled [`SWIPE_DECIDE`], offers a mostly
 /// horizontal one whose horizontal delta nothing took as a `Swipe` `Began`
 /// at `target`, claimed when prevented. Returns whether a handler ran.
 pub(super) fn offer<A: 'static>(
@@ -321,7 +321,7 @@ pub(super) fn fingers<A: 'static>(
 				return false;
 			};
 			let progress = (travel / SWIPE_DISTANCE).clamp(0.0, 1.0);
-			dispatch(app, ui_of, &mut event(target, pos, direction, ScrollPhase::Cancelled, progress))
+			dispatch(app, ui_of, &mut event(target, pos, direction, ScrollPhase::Canceled, progress))
 		},
 		(ScrollPhase::Changed, Fingers::Watching { travel }) => {
 			let travel = [travel[0] + delta[0], travel[1] + delta[1]];
@@ -358,7 +358,7 @@ pub(super) fn fingers<A: 'static>(
 			dispatch(app, ui_of, &mut event(target, pos, direction, ScrollPhase::Changed, progress))
 		},
 		(
-			ScrollPhase::Ended | ScrollPhase::Cancelled,
+			ScrollPhase::Ended | ScrollPhase::Canceled,
 			Fingers::Claimed { target, direction, travel, last },
 		) => {
 			doc.input.fingers = Fingers::Ended;
@@ -366,11 +366,11 @@ pub(super) fn fingers<A: 'static>(
 			let end = if phase == ScrollPhase::Ended && commits(progress, last) {
 				ScrollPhase::Ended
 			} else {
-				ScrollPhase::Cancelled
+				ScrollPhase::Canceled
 			};
 			dispatch(app, ui_of, &mut event(target, pos, direction, end, progress))
 		},
-		(ScrollPhase::Ended | ScrollPhase::Cancelled, _) => {
+		(ScrollPhase::Ended | ScrollPhase::Canceled, _) => {
 			doc.input.fingers = Fingers::Idle;
 			false
 		},

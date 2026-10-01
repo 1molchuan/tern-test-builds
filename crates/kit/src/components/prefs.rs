@@ -101,7 +101,7 @@ pub trait PrefsApp: HasUi + Sized + 'static {
 	fn closed(&mut self) {}
 }
 
-/// A labelled group of pages in the nav.
+/// A labeled group of pages in the nav.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group<P> {
 	/// The group's heading.

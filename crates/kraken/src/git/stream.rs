@@ -349,7 +349,7 @@ pub fn read_blob(
 		.spawn()?;
 	let stdout = child.stdout.take().expect("piped stdout");
 	let read = read_chunks(stream, side, stdout, max_bytes, cancel);
-	// Stopped early (binary, too large, cancelled): the rest is unwanted.
+	// Stopped early (binary, too large, canceled): the rest is unwanted.
 	let _ = child.kill();
 	// A failed `cat-file` (no such blob) printed nothing: the side is empty.
 	child.wait()?;
@@ -412,7 +412,7 @@ fn read_source(
 ///
 /// Reports come about every 16 ms and once more when both sides are in (so
 /// every line arrives exactly once, and the last update is [`Progress::done`]),
-/// then the aligned diff is returned. `cancelled` is polled between chunks;
+/// then the aligned diff is returned. `canceled` is polled between chunks;
 /// once it returns `true` the stream stops and the result is `None`.
 ///
 /// A commit or range diff of two text sides with exact whitespace is
@@ -423,7 +423,7 @@ fn read_source(
 pub fn diff(
 	repo: &Repo,
 	req: &DiffRequest,
-	cancelled: &(dyn Fn() -> bool + Sync),
+	canceled: &(dyn Fn() -> bool + Sync),
 	emit: &mut dyn FnMut(Update),
 ) -> Result<Option<DiffDoc>, GitError> {
 	let (old_source, new_source) = asset::sources(repo, req)?;
@@ -437,7 +437,7 @@ pub fn diff(
 		let mut next = Instant::now() + TICK;
 		while !(old.is_finished() && new.is_finished()) {
 			std::thread::sleep(POLL);
-			if cancelled() {
+			if canceled() {
 				cancel.store(true, Ordering::Relaxed);
 				break;
 			}
@@ -457,7 +457,7 @@ pub fn diff(
 	stream.finish_side(Side::New);
 	let progress = stream.progress();
 	emit_update(&stream, &mut sent, &mut last, encoding, emit);
-	if cancelled() {
+	if canceled() {
 		return Ok(None);
 	}
 	let in_process = matches!(req.scope, Scope::Commit(_) | Scope::Range { .. })
@@ -500,7 +500,7 @@ fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
 		.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
-/// The aligned diff of a commit or range from both sides' bytes, labelled
+/// The aligned diff of a commit or range from both sides' bytes, labeled
 /// as [`diff::diff`] labels it; `None` past [`MAX_EDIT`] changed lines.
 fn align(
 	repo: &Repo,

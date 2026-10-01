@@ -29,7 +29,7 @@ pub struct Mini {
 	hits:     Vec<usize>,
 	/// The current hit's visual row.
 	cur:      Option<usize>,
-	/// Dark theme colours.
+	/// Dark theme colors.
 	dark:     bool,
 	/// A press is scrubbing.
 	drag:     bool,
@@ -50,7 +50,7 @@ pub fn install(app: &mut Kraken) {
 		.set_painter(node, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(cx, &mini))));
 }
 
-/// A colour from 8-bit channels and alpha.
+/// A color from 8-bit channels and alpha.
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> gfx::Paint {
 	gfx::Paint::Solid(Rgba::from(Rgb8::new(r, g, b)).with_alpha(a))
 }
@@ -234,7 +234,7 @@ pub fn release(app: &mut Kraken, _: &mut Event) {
 	app.diff.body.mini.borrow_mut().drag = false;
 }
 
-/// Centres the rows on the rail position at viewport `y` and makes the
+/// Centers the rows on the rail position at viewport `y` and makes the
 /// hunk there current.
 fn scrub(app: &mut Kraken, y: f32, behavior: ScrollBehavior) {
 	let rail = app.ui.rect(app.diff.n.mini);

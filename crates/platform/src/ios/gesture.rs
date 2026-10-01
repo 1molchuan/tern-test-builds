@@ -59,7 +59,7 @@ enum Mode {
 	Pinch { span: f64 },
 	/// A two-finger swipe: the fingers' last centroid.
 	Swipe { centroid: Point },
-	/// A gesture ended or was cancelled; waiting for every finger to lift.
+	/// A gesture ended or was canceled; waiting for every finger to lift.
 	Done,
 }
 
@@ -106,7 +106,7 @@ impl Fingers {
 			},
 			(Mode::Pinch { .. }, _) => {
 				self.mode = Mode::Done;
-				vec![self.magnify(0.0, ScrollPhase::Cancelled)]
+				vec![self.magnify(0.0, ScrollPhase::Canceled)]
 			},
 			(Mode::Swipe { centroid }, _) => {
 				self.mode = Mode::Done;
@@ -114,7 +114,7 @@ impl Fingers {
 					pos:   centroid,
 					dx:    0.0,
 					dy:    0.0,
-					phase: ScrollPhase::Cancelled,
+					phase: ScrollPhase::Canceled,
 				}]
 			},
 			(Mode::Undecided { .. }, _) => {
@@ -238,13 +238,13 @@ impl Fingers {
 	pub fn cancel(&mut self, key: usize) -> Vec<Event> {
 		let events = match self.mode {
 			Mode::Pointer(id) => vec![Event::PointerCancel { id }],
-			Mode::Pinch { .. } => vec![self.magnify(0.0, ScrollPhase::Cancelled)],
+			Mode::Pinch { .. } => vec![self.magnify(0.0, ScrollPhase::Canceled)],
 			Mode::Swipe { centroid } => {
 				vec![Event::FingerSwipe {
 					pos:   centroid,
 					dx:    0.0,
 					dy:    0.0,
-					phase: ScrollPhase::Cancelled,
+					phase: ScrollPhase::Canceled,
 				}]
 			},
 			_ => Vec::new(),
@@ -397,7 +397,7 @@ mod tests {
 		f.down(touch(1, 0.0, 0.0));
 		f.down(touch(2, 50.0, 0.0));
 		f.moved(&[touch(2, 100.0, 0.0)]);
-		assert_eq!(phases(&f.down(touch(3, 10.0, 10.0))), ["magnify Cancelled"]);
+		assert_eq!(phases(&f.down(touch(3, 10.0, 10.0))), ["magnify Canceled"]);
 		assert!(f.up(&touch(1, 0.0, 0.0)).is_empty());
 
 		let mut f = Fingers::default();

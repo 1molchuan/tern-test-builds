@@ -566,7 +566,7 @@ impl Dnd {
 				}
 			},
 			// Remote file data (`t=k`) is only useful to an embedder that
-			// materialises it into a temporary directory; see the module docs.
+			// materializes it into a temporary directory; see the module docs.
 			b'k' => Vec::new(),
 			b'q' => vec![DndAction::Reply(emit("t=q", h.client_id, &[], false, false))],
 			_ => Vec::new(),

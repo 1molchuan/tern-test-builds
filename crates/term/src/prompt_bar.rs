@@ -2,7 +2,7 @@
 //! git state, last status, …) that the shell sends as data and the terminal
 //! draws, instead of the shell painting it into cells.
 //!
-//! A prompt theme such as powerlevel10k draws a full-width line of coloured
+//! A prompt theme such as powerlevel10k draws a full-width line of colored
 //! segments above the input line. Painted into the grid, that line is fragile:
 //! it wraps and duplicates when the window resizes, flickers when async state
 //! (git) arrives and redraws, and depends on the font having the theme's
@@ -54,7 +54,7 @@
 //!   terminal's own look. `k` is the segment's kind (powerlevel10k's element
 //!   name: `dir`, `vcs`, `status`, `command_execution_time`, `background_jobs`,
 //!   `context`, `time`, `virtualenv`, `node_version`, …; the terminal picks the
-//!   icon from it), `tone` its semantic colour ([`Tone`]), `t` its text as
+//!   icon from it), `tone` its semantic color ([`Tone`]), `t` its text as
 //!   spans whose `s` names semantic styles, space-separated: `path` (a
 //!   directory part the terminal may shorten), `anchor` (the part it keeps),
 //!   `lock` (not writable; drawn as an icon, text ignored), `branch`, `tag`,
@@ -70,7 +70,7 @@
 //!   segment, with separators), `suffix` (`─╮`) and `indent` (how many columns
 //!   the right side stops short of the edge, zsh's `ZLE_RPROMPT_INDENT`, so the
 //!   frame lines up with the input line's right prompt; default 0). Each text
-//!   carries SGR colour sequences, as zsh expands `%F{76}`. The terminal lays
+//!   carries SGR color sequences, as zsh expands `%F{76}`. The terminal lays
 //!   them out on one row, dropping whole `right` entries from the start when
 //!   the row is too narrow.
 //!
@@ -94,7 +94,7 @@ pub(crate) const PREFIX: &[u8] = b"npp;";
 ///
 /// [`Self::Imported`] takes over only a zsh running powerlevel10k and draws
 /// the user's own configuration. Every other style is a built-in preset,
-/// modelled on a widely used prompt theme, that replaces whatever prompt the
+/// modeled on a widely used prompt theme, that replaces whatever prompt the
 /// shell has and needs nothing installed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PromptStyle {
@@ -224,7 +224,7 @@ pub enum BarLook {
 pub struct Segment {
 	/// powerlevel10k's element name (`dir`, `vcs`, `status`, …).
 	pub kind:  String,
-	/// Its semantic colour; `None` is the segment kind's default.
+	/// Its semantic color; `None` is the segment kind's default.
 	pub tone:  Option<Tone>,
 	/// Its text.
 	pub spans: Vec<Span>,
@@ -247,7 +247,7 @@ impl Span {
 	}
 }
 
-/// A segment's semantic colour.
+/// A segment's semantic color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tone {
 	/// Plain.
@@ -317,7 +317,7 @@ pub struct StyledBar {
 	pub indent: u16,
 }
 
-/// Text with colours and attributes, parsed from SGR sequences.
+/// Text with colors and attributes, parsed from SGR sequences.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StyledText(pub Vec<StyledRun>);
 
@@ -592,7 +592,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_styled_bar_parses_sgr_colours_and_an_empty_gap_means_blanks() {
+	fn a_styled_bar_parses_sgr_colors_and_an_empty_gap_means_blanks() {
 		let Some(Message::Update(bar)) = Message::parse(
 			"u;{\"ephemeral\":true,\"styled\":{\"prefix\":\"\\u001b[38;5;240m╭─\",\"left\":[\"\\\
 			 u001b[48;5;236m\\u001b[1m dir \\u001b[0mx\"],\"gap\":\"\",\"indent\":1}}"

@@ -137,7 +137,7 @@ const fn buttons_bit(button: i16) -> u16 {
 /// mouse primary-button or pen press can be armed for the app's drag
 /// ([`Host::start_drag`](crate::Host::start_drag); touches can't: the
 /// browser's touch drags need its own long press). The default action
-/// (focus, selection, compatibility mouse events) is cancelled unless the
+/// (focus, selection, compatibility mouse events) is canceled unless the
 /// press is armed: browsers start drags only from presses that keep it.
 fn pointer_down(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
@@ -365,7 +365,7 @@ fn gesture_end(shared: &Shared, event: &web_sys::Event) {
 /// [`Event::Rotate`] begins on the first change that rotates, then changes
 /// and ends with it. Gestures starting while a pen or finger is down (iOS
 /// reports touch-screen pinches too) are left to the pointer events the
-/// document recognizes them from. Safari's page zoom is cancelled either
+/// document recognizes them from. Safari's page zoom is canceled either
 /// way.
 fn gesture(shared: &Shared, event: &web_sys::Event, phase: ScrollPhase) {
 	event.prevent_default();

@@ -397,7 +397,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn tailnet_addresses_are_recognised() {
+	fn tailnet_addresses_are_recognized() {
 		for ip in ["100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::1", "::ffff:100.100.1.1"] {
 			assert!(is_tailnet(ip.parse().expect("ip")), "{ip}");
 		}

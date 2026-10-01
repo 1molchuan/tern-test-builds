@@ -11,7 +11,7 @@
 //! bar names the image and carries the view's zoom menu, Open (when the
 //! program named the image's file or page) and Close. Esc, Close or a
 //! press on the dimmed margin closes it. Right-click: Copy image, Copy
-//! colour, Fit, Actual size, Open. The overlay is always dark (its own
+//! color, Fit, Actual size, Open. The overlay is always dark (its own
 //! `data-theme`), as photo viewers are.
 //!
 //! DOM: `.tn-lb[role=dialog]` > `.tn-lb-bar` (`.tn-lb-name`, `.tn-lb-count`,
@@ -276,7 +276,7 @@ pub fn tick(app: &mut Tern) -> bool {
 }
 
 /// The image's context menu at viewport (`x`, `y`); `pixel`: the pointer
-/// is over the image (Copy colour applies).
+/// is over the image (Copy color applies).
 pub fn menu(app: &mut Tern, x: f32, y: f32, pixel: bool) {
 	let mut items = vec![
 		MenuItem::new("Copy Image")
@@ -286,7 +286,7 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, pixel: bool) {
 	];
 	if pixel {
 		items.push(
-			MenuItem::new("Copy Colour")
+			MenuItem::new("Copy Color")
 				.lead(Icon::Image)
 				.sub("⇧⌘C")
 				.on_click(|app: &mut Tern| copy_color(app, BLOCK)),

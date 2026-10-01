@@ -67,7 +67,7 @@ pub fn grid_alpha(zoom: f32) -> f32 {
 	((zoom - GRID.0) / (GRID.1 - GRID.0)).clamp(0.0, 1.0)
 }
 
-/// A custom property's colour (`rgba(…)` tokens), transparent when unset.
+/// A custom property's color (`rgba(…)` tokens), transparent when unset.
 fn token(cx: &PaintCx<'_>, name: &str) -> Rgba {
 	cx.style.var(name).and_then(parse_rgb).unwrap_or_default()
 }

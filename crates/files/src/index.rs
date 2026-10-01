@@ -256,7 +256,7 @@ pub enum BuildEnd {
 	/// The cap was reached; the index holds the first `cap` paths found.
 	Capped,
 	/// The cancel flag was raised; the index is partial.
-	Cancelled,
+	Canceled,
 }
 
 /// A finished build.
@@ -353,7 +353,7 @@ pub fn build(
 				Err(_) => break,
 			}
 			if cancel.load(Relaxed) {
-				end = BuildEnd::Cancelled;
+				end = BuildEnd::Canceled;
 			} else if last.elapsed() >= PROGRESS_EVERY {
 				progress(&index);
 				shown = index.len();
@@ -366,7 +366,7 @@ pub fn build(
 	index.bytes.shrink_to_fit();
 	index.starts.shrink_to_fit();
 	if cancel.load(Relaxed) {
-		end = BuildEnd::Cancelled;
+		end = BuildEnd::Canceled;
 	} else if index.len() > shown {
 		progress(&index);
 	}
@@ -790,7 +790,7 @@ enum PartState {
 	/// Scanned every candidate.
 	Done,
 	/// Stopped by the cancel flag.
-	Cancelled,
+	Canceled,
 }
 
 /// Slots to scan.
@@ -934,7 +934,7 @@ impl Filter {
 	}
 
 	/// Settles a scan: ranks the best hits, or empties everything when it was
-	/// cancelled.
+	/// canceled.
 	fn finish(&mut self, index: &PathIndex, ok: bool) -> bool {
 		if !ok {
 			self.reset();
@@ -958,7 +958,7 @@ impl Filter {
 	}
 
 	/// Scores `cands`, appending matches to `hits` and `top`. False when
-	/// cancelled.
+	/// canceled.
 	fn scan(&mut self, index: &PathIndex, cands: Cands, cancel: &AtomicBool) -> bool {
 		let n = cands.len();
 		if n == 0 {
@@ -994,7 +994,7 @@ impl Filter {
 		}
 		let mut ok = true;
 		for part in &mut self.parts[..parts] {
-			ok &= part.state != PartState::Cancelled;
+			ok &= part.state != PartState::Canceled;
 			self.hits.extend_from_slice(&part.hits);
 			self.top.extend_from_slice(&part.top);
 		}
@@ -1027,7 +1027,7 @@ fn scan_part(
 			break;
 		}
 		if cancel.load(Relaxed) {
-			part.state = PartState::Cancelled;
+			part.state = PartState::Canceled;
 			return;
 		}
 		let mut visit = |i: usize| {
@@ -1469,7 +1469,7 @@ mod tests {
 	];
 
 	#[test]
-	fn build_honours_hidden_ignore_git_and_symlinks() {
+	fn build_honors_hidden_ignore_git_and_symlinks() {
 		let dir = fixture();
 		// Symlinks are indexed (folders when they point at one), never descended.
 		let links: &[(&str, bool)] = if cfg!(unix) {
@@ -1504,7 +1504,7 @@ mod tests {
 
 		let built = build(dir.path(), WalkOpts::default(), None, &AtomicBool::new(true), &mut |_| {})
 			.expect("build");
-		assert_eq!(built.end, BuildEnd::Cancelled);
+		assert_eq!(built.end, BuildEnd::Canceled);
 		assert!(
 			build(
 				&dir.path().join("nope"),
@@ -1635,7 +1635,7 @@ mod tests {
 	}
 
 	#[test]
-	fn cancelled_runs_leave_nothing_and_restart_fresh() {
+	fn canceled_runs_leave_nothing_and_restart_fresh() {
 		let paths = synthetic(40_000, 3);
 		let mut idx = PathIndex::new();
 		for p in &paths {

@@ -47,7 +47,7 @@ use crate::{Event, HostError, ShareData, app_identity};
 /// [`WM_SHARE`] `wParam`: show the sheet for the share in `lParam`.
 const SHOW: WPARAM = 0;
 /// [`WM_SHARE`] `wParam`: the share in `lParam` ended (a target was chosen,
-/// the sheet was cancelled, or the window came back without a target).
+/// the sheet was canceled, or the window came back without a target).
 const FINISH: WPARAM = 1;
 
 /// Outcome reported when Windows names no target app.

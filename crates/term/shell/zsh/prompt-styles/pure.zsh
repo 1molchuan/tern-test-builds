@@ -1,5 +1,5 @@
 # Prompt style "pure": sindresorhus/pure as powerlevel10k's configuration
-# wizard draws it (config/p10k-pure.zsh, "Original" colours, no time). The
+# wizard draws it (config/p10k-pure.zsh, "Original" colors, no time). The
 # native prompt (../native-prompt) sources this file in place of the user's
 # p10k configuration: it sets POWERLEVEL9K_* parameters and `_npp_look`.
 #
@@ -38,7 +38,7 @@
 	emulate -L zsh -o extended_glob
 	typeset -g _npp_look=styled
 
-	local grey=242 red=1 yellow=3 blue=4 magenta=5 cyan=6 white=7
+	local gray=242 red=1 yellow=3 blue=4 magenta=5 cyan=6 white=7
 
 	typeset -g POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(
 		context dir vcs command_execution_time virtualenv
@@ -62,15 +62,15 @@
 	typeset -g POWERLEVEL9K_PROMPT_CHAR_{OK,ERROR}_VIVIS_CONTENT_EXPANSION='❮'
 	typeset -g POWERLEVEL9K_PROMPT_CHAR_OVERWRITE_STATE=false
 
-	typeset -g POWERLEVEL9K_VIRTUALENV_FOREGROUND=$grey
+	typeset -g POWERLEVEL9K_VIRTUALENV_FOREGROUND=$gray
 	typeset -g POWERLEVEL9K_VIRTUALENV_SHOW_PYTHON_VERSION=false
 	typeset -g POWERLEVEL9K_VIRTUALENV_{LEFT,RIGHT}_DELIMITER=
 
 	typeset -g POWERLEVEL9K_DIR_FOREGROUND=$blue
 
 	# user@host only over SSH or as root.
-	typeset -g POWERLEVEL9K_CONTEXT_ROOT_TEMPLATE="%F{$white}%n%f%F{$grey}@%m%f"
-	typeset -g POWERLEVEL9K_CONTEXT_TEMPLATE="%F{$grey}%n@%m%f"
+	typeset -g POWERLEVEL9K_CONTEXT_ROOT_TEMPLATE="%F{$white}%n%f%F{$gray}@%m%f"
+	typeset -g POWERLEVEL9K_CONTEXT_TEMPLATE="%F{$gray}%n@%m%f"
 	typeset -g POWERLEVEL9K_CONTEXT_{DEFAULT,SUDO}_CONTENT_EXPANSION=
 
 	typeset -g POWERLEVEL9K_COMMAND_EXECUTION_TIME_THRESHOLD=5
@@ -78,8 +78,8 @@
 	typeset -g POWERLEVEL9K_COMMAND_EXECUTION_TIME_FORMAT='d h m s'
 	typeset -g POWERLEVEL9K_COMMAND_EXECUTION_TIME_FOREGROUND=$yellow
 
-	# Branch and `*` in grey, `⇣⇡` in cyan.
-	typeset -g POWERLEVEL9K_VCS_FOREGROUND=$grey
+	# Branch and `*` in gray, `⇣⇡` in cyan.
+	typeset -g POWERLEVEL9K_VCS_FOREGROUND=$gray
 	typeset -g POWERLEVEL9K_VCS_LOADING_TEXT=
 	typeset -g POWERLEVEL9K_VCS_MAX_SYNC_LATENCY_SECONDS=0
 	typeset -g POWERLEVEL9K_VCS_{INCOMING,OUTGOING}_CHANGESFORMAT_FOREGROUND=$cyan
@@ -93,7 +93,7 @@
 	typeset -g POWERLEVEL9K_VCS_{COMMITS_AHEAD,COMMITS_BEHIND}_MAX_NUM=1
 	typeset -g POWERLEVEL9K_VCS_CONTENT_EXPANSION='${${${P9K_CONTENT/⇣* :⇡/⇣⇡}// }//:/ }'
 
-	typeset -g POWERLEVEL9K_TIME_FOREGROUND=$grey
+	typeset -g POWERLEVEL9K_TIME_FOREGROUND=$gray
 	typeset -g POWERLEVEL9K_TIME_FORMAT='%D{%H:%M:%S}'
 	typeset -g POWERLEVEL9K_TIME_UPDATE_ON_COMMAND=false
 

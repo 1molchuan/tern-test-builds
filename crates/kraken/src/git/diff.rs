@@ -2,7 +2,7 @@
 //! revision for the file view.
 //!
 //! Diffs come from `git diff` with every output-affecting user setting pinned
-//! (no colour, external drivers or textconv, `a/`/`b/` prefixes, three lines
+//! (no color, external drivers or textconv, `a/`/`b/` prefixes, three lines
 //! of context), so the same bytes also feed line staging in
 //! [`crate::git::lines`]. Untracked files diff against `/dev/null` through
 //! `git diff --no-index`.

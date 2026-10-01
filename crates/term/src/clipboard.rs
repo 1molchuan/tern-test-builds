@@ -1663,7 +1663,7 @@ mod tests {
 		want.extend_from_slice(&encode_b64(b"text/plain image/png\n").into_bytes());
 		assert_eq!(packets[1], want);
 		// The password reads the paste exactly once, without a prompt; like
-		// kitty, it is only honoured when a human readable name comes with it.
+		// kitty, it is only honored when a human readable name comes with it.
 		let read = b"5522;type=read:pw=c2VjcmV0:name=UGFzdGUgZXZlbnQ=;dGV4dC9wbGFpbg==";
 		assert_eq!(c.osc5522(read), vec![
 			ClipboardAction::Reply(b"5522;type=read:status=OK".to_vec()),

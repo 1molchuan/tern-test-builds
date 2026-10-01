@@ -1,6 +1,6 @@
 //! `effort`: the thinking-effort glyph of omp's composer chip. A ring fills
 //! clockwise one rung per level (`off` empty … `xhigh` five sixths), in the
-//! level's `thinking<Level>` colour; at `max` it closes and catches fire, a
+//! level's `thinking<Level>` color; at `max` it closes and catches fire, a
 //! crown of flames rising off the ring with an ember inside, both flickering.
 //! Any other level (`auto` before it resolves) is a dashed empty ring.
 //!
@@ -26,7 +26,7 @@ use crate::{
 };
 
 /// The effort ladder, emptiest first: a level's index is how many sixths of
-/// the ring it fills, beside the palette token that colours it.
+/// the ring it fills, beside the palette token that colors it.
 const LADDER: [(&str, &str); 7] = [
 	("off", "thinkingOff"),
 	("minimal", "thinkingMinimal"),
@@ -39,7 +39,7 @@ const LADDER: [(&str, &str); 7] = [
 /// Ring radius in the 16-unit view box.
 const R: f64 = 5.25;
 /// The flames over the ring's upper half; their base runs along the ring's
-/// centre line, under its stroke.
+/// center line, under its stroke.
 const CROWN: &str = "M2.8 7.27C1.4 5.4 2 3 3.3 1.3C4.1 .3 4.4-.9 4.1-2.4C6.2-1.2 7.3.4 7.3 \
                      1.8C8.2 1.1 8.8.1 8.9-1C10.8.3 11.7 1.9 11.6 3.2C12.2 2.9 12.7 2.4 13.1 \
                      1.8C14.2 3.4 14.3 5.4 13.2 7.27A5.25 5.25 0 0 0 2.8 7.27Z";
@@ -58,7 +58,7 @@ struct Glyph {
 	level: Option<String>,
 }
 
-/// The rung (0–6) and colour token of `level`, `None` off the ladder.
+/// The rung (0–6) and color token of `level`, `None` off the ladder.
 fn rung(level: &str) -> Option<(usize, &'static str)> {
 	LADDER
 		.iter()

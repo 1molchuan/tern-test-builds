@@ -128,7 +128,7 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
 /* the editor block's file; filter: dim non-matching ancestors */
 .ft-row.cur .lbl{color:var(--t1);font-weight:550}
 .ft-row.dim .lbl{color:var(--t3)}
-/* selection: accent while the tree has focus, grey otherwise (macOS source lists). A selection change restyles the
+/* selection: accent while the tree has focus, gray otherwise (macOS source lists). A selection change restyles the
    row, its label (inherits the row's color) and its icon, nothing else: every other part of the row sets its own
    color, and no other rule tests .on (the engine restyles only what a changed class can reach). */
 .ft .ft-row.on{background-color:var(--l2);box-shadow:none;color:var(--t1)}

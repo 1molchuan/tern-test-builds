@@ -15,7 +15,7 @@
 //! div.sf-pad]`.
 //!
 //! Highlighting runs on kit's background [`Job`] over the whole text (so
-//! multi-line constructs colour right) and lands per line: every line keeps
+//! multi-line constructs color right) and lands per line: every line keeps
 //! its highlighted spans, so rows mounted later, rows re-shown after
 //! scrolling, and unchanged lines of a streaming text paint at once without
 //! waiting for the next job.
@@ -27,7 +27,7 @@
 //!
 //! The line painter and the highlight poller ([`paint_line`], [`Hl`],
 //! [`Lit`], [`poll`]) are shared with the `diff` kind; the highlight poller
-//! also colours `editor` code.
+//! also colors `editor` code.
 
 use std::{
 	cell::RefCell,

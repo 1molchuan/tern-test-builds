@@ -31,7 +31,7 @@ use rustc_hash::FxHashSet;
 use stencil_icons::Icon;
 use stencil_kit::{
 	DotState, NavGroup, NavGroupHandle, StatusDot,
-	motion::{Frame, MorphRun, RailMorph, centre, ramp},
+	motion::{Frame, MorphRun, RailMorph, center, ramp},
 };
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, css::Property as P,
@@ -1590,7 +1590,7 @@ fn capitalize(s: &str) -> String {
 
 // ------------------------------------------------------------------ shape
 
-/// Switches the shape's classes at once (no motion), cancelling a morph.
+/// Switches the shape's classes at once (no motion), canceling a morph.
 fn apply(app: &mut Kraken, collapsed: bool) {
 	app.sidebar.collapsed = collapsed;
 	let mut run = std::mem::take(&mut app.sidebar.morph);
@@ -1693,7 +1693,7 @@ fn morph(app: &mut Kraken, collapsed: bool) {
 			continue;
 		}
 		// The rail is the same in both shapes: the icon rests there.
-		let (from, rest) = (digest.side[i], centre(b.rail[i]));
+		let (from, rest) = (digest.side[i], center(b.rail[i]));
 		m.run(ui, button, |x| {
 			Frame::new()
 				.set(P::Opacity, format!("{:.3}", ramp(p.r(x), 0.0, 0.35)))
@@ -1702,7 +1702,7 @@ fn morph(app: &mut Kraken, collapsed: bool) {
 		m.pip(ui, pip);
 	}
 	let from = digest.lead.map_or((0.0, 0.0), |l| {
-		let (cl, cr) = (centre(l), centre(b.rfoot));
+		let (cl, cr) = (center(l), center(b.rfoot));
 		(cl.0 - cr.0, cl.1 - cr.1)
 	});
 	m.handover(ui, rfoot, from);

@@ -12,7 +12,7 @@
 //! re-ticks any that ticked before a later one published, so followers
 //! never lag a frame behind.
 //!
-//! What is shared is the view in image-relative terms: the visible centre
+//! What is shared is the view in image-relative terms: the visible center
 //! as a fraction of the image and the scale per image side (the geometric
 //! mean of width and height), so images of equal size line up pixel for
 //! pixel and a resized image (an `@2x` asset, a re-export) shows the same
@@ -53,8 +53,8 @@ struct Shared {
 struct View {
 	/// Fit: every view fits its own image.
 	fit:    bool,
-	/// The visible centre as a fraction of the image (`0..1` inside it).
-	centre: [f32; 2],
+	/// The visible center as a fraction of the image (`0..1` inside it).
+	center: [f32; 2],
 	/// CSS px per image side ([`side`]).
 	scale:  f32,
 	/// The publisher's pose, image size and viewport: a camera with the same
@@ -74,8 +74,8 @@ impl View {
 	fn of(cam: &Camera) -> Self {
 		let Pose { k, origin } = cam.pose();
 		let (size, view) = (cam.size(), cam.view());
-		let centre = [0, 1].map(|i| (view[i] / 2.0 - origin[i]) / k / size[i].max(1.0));
-		Self { fit: cam.is_fit(), centre, scale: k * side(size), exact: (cam.pose(), size, view) }
+		let center = [0, 1].map(|i| (view[i] / 2.0 - origin[i]) / k / size[i].max(1.0));
+		Self { fit: cam.is_fit(), center, scale: k * side(size), exact: (cam.pose(), size, view) }
 	}
 
 	/// The pose showing this view in `cam` (Fit: `cam`'s own fit).
@@ -88,7 +88,7 @@ impl View {
 			return self.exact.0;
 		}
 		let k = self.scale / side(size);
-		let origin = [0, 1].map(|i| view[i] / 2.0 - self.centre[i] * size[i] * k);
+		let origin = [0, 1].map(|i| view[i] / 2.0 - self.center[i] * size[i] * k);
 		Pose { k, origin }
 	}
 }

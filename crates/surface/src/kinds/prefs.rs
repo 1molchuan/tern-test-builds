@@ -1575,19 +1575,19 @@ mod tests {
 	}
 
 	#[test]
-	fn steppers_walk_labelled_values_numerically_and_stop_at_the_ends() {
+	fn steppers_walk_labeled_values_numerically_and_stop_at_the_ends() {
 		let steps = [1000.0, 2000.0, 10_000.0];
 		assert_eq!(step_value(2000.0, 1.0, &steps, None, None, 1.0), Some(10_000.0));
 		assert_eq!(step_value(2000.0, -1.0, &steps, None, None, 1.0), Some(1000.0));
 		assert_eq!(step_value(10_000.0, 1.0, &steps, None, None, 1.0), None);
-		// A value between labels moves to the neighbouring label.
+		// A value between labels moves to the neighboring label.
 		assert_eq!(step_value(1500.0, 1.0, &steps, None, None, 1.0), Some(2000.0));
 		assert_eq!(step_value(5.0, 1.0, &[], Some(0.0), Some(5.0), 1.0), None);
 		assert_eq!(step_value(4.5, 1.0, &[], Some(0.0), Some(5.0), 1.0), Some(5.0));
 	}
 
 	#[test]
-	fn labelled_steps_sort_numerically_not_as_text() {
+	fn labeled_steps_sort_numerically_not_as_text() {
 		let map = json!({ "labels": { "200": "a", "1000": "b", "30": "c", "x": "d" } });
 		assert_eq!(steps(Props(map.as_object().unwrap())), vec![30.0, 200.0, 1000.0]);
 	}

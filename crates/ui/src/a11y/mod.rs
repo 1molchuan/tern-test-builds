@@ -316,7 +316,7 @@ struct Names {
 	/// `aria-label`.
 	aria_label:           Atom,
 	/// `aria-labelledby`.
-	aria_labelledby:      Atom,
+	aria_labelledby:       Atom,
 	/// `aria-level`.
 	aria_level:           Atom,
 	/// `aria-live`.
@@ -393,7 +393,7 @@ impl Names {
 			aria_hidden:          Atom::new("aria-hidden"),
 			aria_keyshortcuts:    Atom::new("aria-keyshortcuts"),
 			aria_label:           Atom::new("aria-label"),
-			aria_labelledby:      Atom::new("aria-labelledby"),
+			aria_labelledby:       Atom::new("aria-labelledby"),
 			aria_level:           Atom::new("aria-level"),
 			aria_live:            Atom::new("aria-live"),
 			aria_modal:           Atom::new("aria-modal"),

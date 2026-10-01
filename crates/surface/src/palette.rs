@@ -1,14 +1,14 @@
 //! The program palette (spec §10) as CSS custom properties.
 //!
 //! With "Use program colors" on (the default), the program's resolved theme
-//! (the `t` message, one variant per appearance) colours its surface. The
+//! (the `t` message, one variant per appearance) colors its surface. The
 //! view sets the properties [`resolve`] returns on its region roots, so a
 //! palette, variant or on/off change is a variable swap: nothing re-renders.
 //!
 //! - `--sf-p-<token>`: every text token (`ThemeColor`: `toolTitle`,
-//!   `statusLineModel`, `syntax*`, `md*`, …) as a hex colour. Spans with an omp
+//!   `statusLineModel`, `syntax*`, `md*`, …) as a hex color. Spans with an omp
 //!   token read it with the Tern mapping as fallback ([`crate::text`]);
-//!   `.sf-pal` rules colour code highlighting and markdown from the `syntax*`
+//!   `.sf-pal` rules color code highlighting and markdown from the `syntax*`
 //!   and `md*` ones.
 //! - `--sf-c-<semantic>` and the tone triples (`--sf-ok-rgb`, …): the semantic
 //!   span tokens and card tones resolved through the palette ([`SEMANTIC`],
@@ -17,7 +17,7 @@
 //!   `ThemeBg` fills as translucent tints blended over Tern's surface, so glass
 //!   and hairlines survive.
 //!
-//! Every text colour is contrast-corrected
+//! Every text color is contrast-corrected
 //! ([`stencil_termview::contrast::correct`]) against each background it can
 //! land on: the surface itself and the surface under each tint.
 
@@ -75,7 +75,7 @@ pub const TINTS: &[(&str, &str)] = &[
 ];
 
 /// Whether palette token `token` is a fill (`ThemeBg` and the export
-/// backgrounds): never a text colour.
+/// backgrounds): never a text color.
 pub fn is_fill(token: &str) -> bool {
 	token.ends_with("Bg")
 }
@@ -196,7 +196,7 @@ mod tests {
 	const DARK_BG: Rgb8 = Rgb8([11, 11, 12]);
 
 	#[test]
-	fn readable_colours_pass_through_and_map_to_semantic_tokens_and_tones() {
+	fn readable_colors_pass_through_and_map_to_semantic_tokens_and_tones() {
 		let vars = resolve(
 			&palette(&[("accent", "#7aa2f7"), ("toolDiffAdded", "#9ece6a"), ("success", "#73daca")]),
 			DARK_BG,
@@ -229,8 +229,8 @@ mod tests {
 	}
 
 	#[test]
-	fn faint_colours_are_corrected_quiet_ones_to_a_lower_bar() {
-		// Dark-theme greys on a light surface.
+	fn faint_colors_are_corrected_quiet_ones_to_a_lower_bar() {
+		// Dark-theme grays on a light surface.
 		let light = Rgb8([252, 252, 251]);
 		let vars = resolve(
 			&palette(&[("toolTitle", "#e8e8e8"), ("muted", "#e8e8e8"), ("broken", "red;x")]),
@@ -246,7 +246,7 @@ mod tests {
 		assert!(read("--sf-p-toolTitle") >= MIN_TEXT);
 		let muted = read("--sf-p-muted");
 		assert!((MIN_QUIET..MIN_TEXT).contains(&muted), "muted stays quiet: {muted}");
-		assert_eq!(get(&vars, "--sf-p-broken"), None, "only colour literals pass");
+		assert_eq!(get(&vars, "--sf-p-broken"), None, "only color literals pass");
 	}
 
 	#[test]

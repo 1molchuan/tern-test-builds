@@ -1796,7 +1796,7 @@ impl Graphics {
 
 	// }}}
 
-	// Screen behaviour {{{
+	// Screen behavior {{{
 
 	/// Move the placements along with the text. Cell images move with the
 	/// moves every non-virtual placement.

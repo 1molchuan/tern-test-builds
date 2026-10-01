@@ -1,7 +1,7 @@
 //! Measures `highlight::Tracker` against its budgets: `lex_now` on a
 //! 192-char Rust line in a 100-column view (and, for reference, with every
 //! column shown), full-file throughput and checkpoint memory on a
-//! generated 1M-line Rust file, and speculative colours after a jump to the
+//! generated 1M-line Rust file, and speculative colors after a jump to the
 //! end of a fresh file.
 //!
 //! `cargo run -p stencil-kit --release --example tracker_bench`
@@ -180,7 +180,7 @@ fn main() {
 	let mut t = tracker(lines);
 	until(&mut t, rows.clone(), |t| rows.clone().all(|l| t.spans(l).is_some()));
 	println!(
-		"jump to end of a fresh {n}-line file: speculative colours in {:.1} ms (budget 50 ms)",
+		"jump to end of a fresh {n}-line file: speculative colors in {:.1} ms (budget 50 ms)",
 		t0.elapsed().as_secs_f64() * 1e3
 	);
 }

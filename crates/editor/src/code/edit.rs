@@ -247,7 +247,7 @@ pub fn delete(
 				r.end += next.len_utf8();
 			}
 		}
-		// Deletions of neighbouring carets may overlap: clip.
+		// Deletions of neighboring carets may overlap: clip.
 		r.start = r.start.max(last_end);
 		r.end = r.end.max(r.start);
 		last_end = r.end;
@@ -416,7 +416,7 @@ fn display_col(s: &str, tab: u32) -> u32 {
 }
 
 /// ⌥↑ (`down` false) / ⌥↓: moves each block of touched lines past its
-/// neighbour.
+/// neighbor.
 pub fn move_lines(cx: &Ctx<'_>, down: bool) -> Outcome {
 	let text = cx.text;
 	let last = text.len_lines() - 1;
@@ -430,7 +430,7 @@ pub fn move_lines(cx: &Ctx<'_>, down: bool) -> Outcome {
 	let mut b = ChangeSet::builder(text.len());
 	let mut deltas: SmallVec<[(Range<usize>, isize); 4]> = SmallVec::new();
 	for lines in &blocks {
-		// The block and its neighbour as whole lines (the last line has no
+		// The block and its neighbor as whole lines (the last line has no
 		// terminator: join with the file's line ending).
 		let (a, z) = if down {
 			(lines.start, lines.end)
@@ -910,7 +910,7 @@ mod tests {
 	}
 
 	#[test]
-	fn backspace_takes_empty_pairs_and_merges_neighbouring_carets() {
+	fn backspace_takes_empty_pairs_and_merges_neighboring_carets() {
 		let (text, _) = parse("f(|)");
 		assert_eq!(run("f(|)", |cx| delete(cx, false, Reach::Grapheme, &grapheme(&text))), "f|");
 		let (text, _) = parse("ab|c|");

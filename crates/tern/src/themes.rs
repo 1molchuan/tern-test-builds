@@ -19,9 +19,9 @@
 //! (`pageBg`, `cardBg`) but no terminal palette, so [`derive`] grows a
 //! [`Variant`] from them: the export page is the terminal background, the
 //! semantic tokens become the chrome (accent, `--ok`/`--bad`/`--warn`,
-//! `--t3`/`--t4` from `muted`/`dim`) and the ANSI colours (red, green and
+//! `--t3`/`--t4` from `muted`/`dim`) and the ANSI colors (red, green and
 //! yellow from `error`, `success` and `warning`; blue, magenta and cyan the
-//! theme's colours nearest those hues), every text colour relit until it
+//! theme's colors nearest those hues), every text color relit until it
 //! reads on the background.
 //!
 //! A theme may name the terminal it was made for in its `terminal` section
@@ -30,7 +30,7 @@
 //!
 //! The view applies a variant as custom properties on the root element
 //! ([`Variant::tokens`]); `styles/themes.css` turns the `--tn-*` channels
-//! into the kit tokens (glass-aware). Programs see the same colours
+//! into the kit tokens (glass-aware). Programs see the same colors
 //! through `crate::profile::theme` (OSC 4/10/11/12 answers).
 
 use std::{
@@ -67,12 +67,12 @@ const CONFIGS: [&str; 2] = ["config.yml", "config.yaml"];
 /// How often the worker looks at omp's files.
 const WATCH: Duration = Duration::from_millis(400);
 
-/// One theme, every colour resolved.
+/// One theme, every color resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Variant {
 	/// Terminal background, also the panel behind it.
 	pub background:  Rgb8,
-	/// Default text colour.
+	/// Default text color.
 	pub foreground:  Rgb8,
 	/// Cursor block.
 	pub cursor:      Rgb8,
@@ -80,7 +80,7 @@ pub struct Variant {
 	pub cursor_text: Rgb8,
 	/// Selection tint (drawn translucent over the cells).
 	pub selection:   Rgb8,
-	/// ANSI colours 0–15.
+	/// ANSI colors 0–15.
 	pub ansi:        [Rgb8; 16],
 	/// The window around the terminal.
 	pub chrome:      Chrome,
@@ -107,7 +107,7 @@ pub struct Chrome {
 	pub tones:      [Rgb8; 3],
 	/// `--accent`: selection, focus, primary.
 	pub accent:     Rgb8,
-	/// `--accent-ink`: accent-coloured text.
+	/// `--accent-ink`: accent-colored text.
 	pub accent_ink: Rgb8,
 	/// `--a1`, `--a2`: the brand gradient's two stops.
 	pub grad:       [Rgb8; 2],
@@ -118,14 +118,14 @@ pub struct Chrome {
 	pub status:     [Rgb8; 3],
 }
 
-/// A theme of the catalogue.
+/// A theme of the catalog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Theme {
 	/// omp's name for it (`titanium`, `dark-nord`, a custom file's stem).
 	pub name:    String,
 	/// A dark theme (its background is).
 	pub dark:    bool,
-	/// Its colours.
+	/// Its colors.
 	pub variant: Variant,
 	/// The file of a user theme; `None` for a built-in one or one only an
 	/// omp palette described ([`Themes::hear`]).
@@ -268,7 +268,7 @@ pub struct Themes {
 	stamp:      Stamp,
 	/// Raised by the worker when omp's files changed; `None` until it runs.
 	changed:    Option<Arc<AtomicBool>>,
-	/// Counts changes to the catalogue or omp's choice while Tern runs.
+	/// Counts changes to the catalog or omp's choice while Tern runs.
 	generation: u64,
 }
 
@@ -311,7 +311,7 @@ impl Themes {
 		}
 	}
 
-	/// Counts changes to the catalogue (its indices may have moved) or
+	/// Counts changes to the catalog (its indices may have moved) or
 	/// omp's choice since launch ([`Self::poll`], [`Self::hear`]).
 	pub const fn generation(&self) -> u64 {
 		self.generation
@@ -348,7 +348,7 @@ impl Themes {
 			.name(String::from("tern-omp-themes"))
 			.spawn(move || {
 				let mut moving = false;
-				// Until the catalogue goes.
+				// Until the catalog goes.
 				while Arc::strong_count(&flag) > 1 {
 					std::thread::sleep(WATCH);
 					let now = stamp(&dir);
@@ -367,7 +367,7 @@ impl Themes {
 	}
 
 	/// Reads omp's files again when the worker saw them change; true when
-	/// the catalogue or omp's choice changed.
+	/// the catalog or omp's choice changed.
 	pub fn poll(&mut self) -> bool {
 		if !self
 			.changed
@@ -382,7 +382,7 @@ impl Themes {
 		self.reload(&dir)
 	}
 
-	/// Reads the catalogue from `dir` again, keeping the themes only a
+	/// Reads the catalog from `dir` again, keeping the themes only a
 	/// palette described, and takes `config.yml`'s choice when it differs
 	/// from the last one read (an unparsable file chooses nothing new).
 	fn reload(&mut self, dir: &Path) -> bool {
@@ -415,9 +415,9 @@ impl Themes {
 	/// A pane's program sent `palette` (omp's `t`, naming the themes it
 	/// shows); `heard` is the last one that pane sent. Its names become
 	/// omp's choice for their appearances (one it names nothing for goes
-	/// back to `config.yml`'s), and a name the catalogue lacks joins it,
-	/// grown from the palette's colours. True when omp's choice
-	/// or the catalogue changed. The built-ins alone (headless sessions)
+	/// back to `config.yml`'s), and a name the catalog lacks joins it,
+	/// grown from the palette's colors. True when omp's choice
+	/// or the catalog changed. The built-ins alone (headless sessions)
 	/// keep omp's defaults.
 	pub fn hear(&mut self, heard: &mut Heard, palette: &ProgramPalette) -> bool {
 		let names = [&palette.dark_name, &palette.light_name];
@@ -622,7 +622,7 @@ fn choice(yaml: &str, themes: &[Theme]) -> Option<Choice> {
 /// An omp theme file (`packages/tui/src/theme/schema.ts`).
 #[derive(Deserialize)]
 struct Json {
-	/// Named colours the tokens may refer to.
+	/// Named colors the tokens may refer to.
 	#[serde(default)]
 	vars:     BTreeMap<String, Value>,
 	/// Text and fill tokens.
@@ -645,18 +645,18 @@ struct Json {
 struct Terminal {
 	/// Terminal background, also the panel behind it.
 	background: Option<Value>,
-	/// Default text colour.
+	/// Default text color.
 	foreground: Option<Value>,
 	/// The window around the terminal: sidebar, tab bar and title bar.
 	chrome:     Option<Value>,
 	/// Lifted rows, buttons and popovers.
 	widget:     Option<Value>,
-	/// ANSI colours 0–15.
+	/// ANSI colors 0–15.
 	ansi:       Option<[Value; 16]>,
 }
 
 impl Json {
-	/// Token `token`, resolved: `#hex`, a 256-colour index, or a var name
+	/// Token `token`, resolved: `#hex`, a 256-color index, or a var name
 	/// (optionally `$`-prefixed) followed through `vars`, then through the
 	/// other tokens. `None` for `""` (the terminal default) and anything
 	/// unresolvable.
@@ -701,8 +701,8 @@ impl Json {
 		}
 	}
 
-	/// Every chromatic colour the theme's text tokens and vars name, the
-	/// pool the hue-matched ANSI colours come from.
+	/// Every chromatic color the theme's text tokens and vars name, the
+	/// pool the hue-matched ANSI colors come from.
 	fn palette(&self) -> Vec<Rgb8> {
 		self
 			.colors
@@ -716,8 +716,8 @@ impl Json {
 	}
 }
 
-/// omp's 256-colour table (`paletteToRgb`): the 16 xterm defaults, the
-/// 6×6×6 cube and the grey ramp.
+/// omp's 256-color table (`paletteToRgb`): the 16 xterm defaults, the
+/// 6×6×6 cube and the gray ramp.
 fn ansi256(index: u8) -> Rgb8 {
 	/// Indices 0–15.
 	const BASE: [u32; 16] = [
@@ -739,7 +739,7 @@ fn ansi256(index: u8) -> Rgb8 {
 /// The ANSI hues (Oklch) of red, green, yellow, blue, magenta and cyan.
 const HUES: [f64; 6] = [27.0, 145.0, 92.0, 262.0, 330.0, 205.0];
 
-/// How far (degrees) a theme colour's hue may sit from an ANSI hue and
+/// How far (degrees) a theme color's hue may sit from an ANSI hue and
 /// still stand for it.
 const HUE_REACH: f64 = 40.0;
 
@@ -812,7 +812,7 @@ fn derive(json: &Json) -> (bool, Variant) {
 	let mut ansi = json.ansi().unwrap_or_else(|| {
 		grow_ansi(json, background, foreground, [status[1], status[0], status[2]], dim)
 	});
-	// Every colour programs write text in reads; black on dark and white on
+	// Every color programs write text in reads; black on dark and white on
 	// light are the background's own family, left for fills.
 	for (i, c) in ansi.iter_mut().enumerate() {
 		let floor = match (dark, i) {
@@ -864,8 +864,8 @@ fn derive(json: &Json) -> (bool, Variant) {
 /// contrast floors.
 ///
 /// Red, green and yellow are the theme's `semantic` error, success and
-/// warning colours when their hue fits, then its nearest colour; blue,
-/// magenta and cyan its nearest colours; every hue falls back to one grown
+/// warning colors when their hue fits, then its nearest color; blue,
+/// magenta and cyan its nearest colors; every hue falls back to one grown
 /// at the reds' lightness and chroma. The brights are the normals relit,
 /// black, white and bright black the text's family (`dim` for bright black).
 fn grow_ansi(
@@ -936,7 +936,7 @@ const ANSI_TOKENS: [&str; 16] = [
 	"--ansi8", "--ansi9", "--ansi10", "--ansi11", "--ansi12", "--ansi13", "--ansi14", "--ansi15",
 ];
 
-/// A colour as the `r,g,b` channel list CSS `rgba(var(--x), a)` takes.
+/// A color as the `r,g,b` channel list CSS `rgba(var(--x), a)` takes.
 fn channels(Rgb8([r, g, b]): Rgb8) -> String {
 	format!("{r},{g},{b}")
 }
@@ -1083,7 +1083,7 @@ mod tests {
 			std::thread::sleep(Duration::from_millis(20));
 		}
 		assert_eq!(chosen(&themes, true), "amethyst");
-		// A new theme file joins the catalogue the same way.
+		// A new theme file joins the catalog the same way.
 		std::fs::create_dir(dir.path().join("themes")).expect("themes dir");
 		let theme = r##"{"colors":{"accent":"#ff8800"},"export":{"pageBg":"#101010"}}"##;
 		std::fs::write(dir.path().join("themes/mine.json"), theme).expect("write");
@@ -1114,7 +1114,7 @@ mod tests {
 		assert!(!headless, "headless sessions keep omp's defaults");
 		assert!(themes.hear(&mut heard, &palette));
 		assert!(themes.heard());
-		// A name the catalogue lacks joins it, grown from the palette.
+		// A name the catalog lacks joins it, grown from the palette.
 		let elsewhere = themes.get(themes.chosen(true, None)).expect("a theme");
 		assert_eq!((elsewhere.name.as_str(), elsewhere.dark), ("elsewhere", true));
 		assert_eq!(elsewhere.variant.background, Rgb8::from_u32(0x0a_0a_0a));
@@ -1181,7 +1181,7 @@ mod tests {
 	}
 
 	#[test]
-	fn the_theme_decides_its_colours() {
+	fn the_theme_decides_its_colors() {
 		let theme = json(
 			r##"{"colors":{"accent":"#ff5fd7","borderAccent":"#00d7ff","error":"#ff5f5f",
 			"success":"#5fd75f","warning":"#d7af5f","muted":"#808080","dim":"#585858","text":"",
@@ -1193,7 +1193,7 @@ mod tests {
 		assert_eq!(v.background, Rgb8::from_u32(0x10_10_14));
 		assert_eq!(v.chrome.accent, Rgb8::from_u32(0xff_5f_d7));
 		assert_eq!(v.chrome.status, [0x5f_d7_5f, 0xff_5f_5f, 0xd7_af_5f].map(Rgb8::from_u32));
-		// Semantic reds, greens and yellows; the hue-nearest theme colours
+		// Semantic reds, greens and yellows; the hue-nearest theme colors
 		// for blue, magenta and cyan.
 		assert_eq!(v.ansi[1], Rgb8::from_u32(0xff_5f_5f));
 		assert_eq!(v.ansi[4], Rgb8::from_u32(0x5f_87_ff));
@@ -1203,7 +1203,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_terminal_section_beats_the_grown_colours() {
+	fn a_terminal_section_beats_the_grown_colors() {
 		let theme = json(
 			r##"{"vars":{"bg":"#0d1117","ink":"#c9d1d9"},"colors":{"accent":"#58a6ff","text":""},
 			"export":{"pageBg":"#010409"},
@@ -1225,7 +1225,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_ported_scheme_keeps_its_own_colours() {
+	fn a_ported_scheme_keeps_its_own_colors() {
 		let themes = Themes::builtin();
 		let github = themes
 			.get(themes.position("dark-github").expect("github"))
@@ -1263,7 +1263,7 @@ mod tests {
 	}
 
 	#[test]
-	fn user_themes_join_the_catalogue_without_shadowing_built_ins() {
+	fn user_themes_join_the_catalog_without_shadowing_built_ins() {
 		let dir = tempfile::tempdir().expect("tempdir");
 		std::fs::create_dir(dir.path().join("themes")).expect("themes dir");
 		let theme =
@@ -1302,7 +1302,7 @@ mod tests {
 	}
 
 	#[test]
-	fn ansi_colours_read_on_their_background() {
+	fn ansi_colors_read_on_their_background() {
 		for t in &Themes::builtin() {
 			let v = t.variant;
 			for (i, &color) in v.ansi.iter().enumerate() {

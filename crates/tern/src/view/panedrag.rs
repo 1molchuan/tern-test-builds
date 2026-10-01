@@ -3,7 +3,7 @@
 //! **Handles.** The grid itself owns the mouse (selection, and mouse
 //! reporting for full-screen programs), so an ⌥-drag would fight both;
 //! instead each pane of a split tab shows a small grip (`.tn-grip`, top
-//! centre) on hover, which is the handle. A press on
+//! center) on hover, which is the handle. A press on
 //! a handle arms the drag; past [`THRESHOLD`] px of travel the pane leaves
 //! as a system drag (`Document::start_drag`, HTML5 semantics) carrying
 //! `tern-pane:<id>` text.
@@ -11,7 +11,7 @@
 //! **Targets.** While the drag is over another pane of the tab, a
 //! translucent accent overlay (`.tn-drop`) fills where it will land: the
 //! half nearest the pointer (left, right, top, bottom: a split on that
-//! side) or the centre (swap). Dropping moves the pane in the split tree
+//! side) or the center (swap). Dropping moves the pane in the split tree
 //! ([`Session::move_pane`](crate::session::Session::move_pane)) and the
 //! panes fly to their new slots (`stage`'s motion). Tabs in the tab bar
 //! and the vertical tab list accept
@@ -20,7 +20,7 @@
 //! Files dragged over a pane show where they land on the same overlay
 //! ([`show_on_pane`], from `files::drag`).
 //!
-//! **Keyboard.** ⌃⌥←↑→↓ moves the focused pane past its neighbour that way
+//! **Keyboard.** ⌃⌥←↑→↓ moves the focused pane past its neighbor that way
 //! (or to that edge of the tab), and the palette's Move pane to tab… is
 //! the drop onto a tab (see `keys`).
 
@@ -33,7 +33,7 @@ use crate::layout::{Dir, Place, Rect};
 const THRESHOLD: f32 = 4.0;
 /// What a dragged pane's text payload starts with.
 pub const PAYLOAD: &str = "tern-pane:";
-/// Share of a pane's width and height around its centre that swaps.
+/// Share of a pane's width and height around its center that swaps.
 const SWAP_ZONE: f32 = 0.34;
 /// Share of a pane's width and height at each corner that floats the
 /// dragged pane there as a picture in picture.
@@ -189,7 +189,7 @@ fn payload(ev: &Event) -> Option<u64> {
 }
 
 /// Where a pointer at (`fx`, `fy`), in fractions of a pane, lands: a
-/// corner square floats it there, the centre swaps, else the nearest edge.
+/// corner square floats it there, the center swaps, else the nearest edge.
 pub fn place_at(fx: f32, fy: f32) -> Place {
 	let (left, right) = (fx < CORNER_ZONE, fx > 1.0 - CORNER_ZONE);
 	let (top, bottom) = (fy < CORNER_ZONE, fy > 1.0 - CORNER_ZONE);
@@ -307,7 +307,7 @@ fn place_overlay(ui: &mut stencil_ui::Ui<Tern>, overlay: NodeId, z: Rect) {
 	ui.set_style(overlay, style.as_str());
 }
 
-/// Shows the overlay over `zone` (fractions of the stage) labelled as
+/// Shows the overlay over `zone` (fractions of the stage) labeled as
 /// given, or hides it: a picture in picture's armed dock previews the part
 /// the docked block will take.
 pub fn show_zone(app: &mut Tern, zone: Option<(Rect, &str)>) {
@@ -326,7 +326,7 @@ pub fn show_zone(app: &mut Tern, zone: Option<(Rect, &str)>) {
 
 /// Shows the overlay over the part of pane `pane` dropped files at `place`
 /// land in (an edge: the half a split there takes; `Swap`: the pane
-/// itself, as a centred card) labelled as given, or hides it.
+/// itself, as a centered card) labeled as given, or hides it.
 pub fn show_on_pane(app: &mut Tern, target: Option<(u64, Place, &str)>) {
 	let stage = app.ui.box_size(app.stage.root());
 	let area = target.and_then(|(pane, place, label)| {
@@ -407,7 +407,7 @@ fn clear(app: &mut Tern) {
 	app.ui.remove_class(html, "tn-dragging");
 }
 
-/// The system ended our drag (dropped, rejected or cancelled).
+/// The system ended our drag (dropped, rejected or canceled).
 fn end(app: &mut Tern) {
 	if app.pane_drag.dragging.is_some() {
 		clear(app);
@@ -428,7 +428,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn the_pointer_picks_the_nearest_edge_or_the_centre() {
+	fn the_pointer_picks_the_nearest_edge_or_the_center() {
 		assert_eq!(place_at(0.5, 0.5), Place::Swap);
 		assert_eq!(place_at(0.1, 0.5), Place::Edge(Dir::Left));
 		assert_eq!(place_at(0.9, 0.4), Place::Edge(Dir::Right));

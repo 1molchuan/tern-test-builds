@@ -1,5 +1,5 @@
 //! Screenshot (palette): the window framed on a backdrop of the theme's
-//! colours, copied and saved.
+//! colors, copied and saved.
 //!
 //! The window renders offscreen ([`stencil_ui::screenshot`]) with rounded
 //! corners, a layered drop shadow and a hairline edge, over a gradient of
@@ -26,8 +26,8 @@ const TURN: f64 = 50.0;
 /// The window's corner radius (CSS px), macOS-like.
 const RADIUS: f32 = 12.0;
 
-/// One backdrop colour, in a wash hue: Oklch lightness, the most chroma
-/// (less for a greyish hue) and opacity.
+/// One backdrop color, in a wash hue: Oklch lightness, the most chroma
+/// (less for a grayish hue) and opacity.
 #[derive(Clone, Copy)]
 struct Tone {
 	l:     f64,
@@ -139,8 +139,8 @@ fn spread([a, b]: [Oklch; 2]) -> [Oklch; 2] {
 	[a, Oklch([l, c, (ha + TURN).rem_euclid(360.0)])]
 }
 
-/// `tone` in `hue`'s hue, its chroma cut for a greyish hue so a monochrome
-/// theme keeps a grey backdrop.
+/// `tone` in `hue`'s hue, its chroma cut for a grayish hue so a monochrome
+/// theme keeps a gray backdrop.
 fn shade(hue: Oklch, tone: Tone) -> Rgba {
 	let Oklch([_, chroma, h]) = hue;
 	let c = tone.c * (chroma / 0.08).min(1.0);

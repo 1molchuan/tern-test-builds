@@ -133,7 +133,7 @@ impl Request {
 	}
 }
 
-/// Runs an `IFileOpenDialog`: the chosen paths, empty when cancelled.
+/// Runs an `IFileOpenDialog`: the chosen paths, empty when canceled.
 /// [`Pick::Both`] picks files (the dialog cannot mix files and folders).
 fn open(owner: HWND, dialog: &OpenDialog) -> windows::core::Result<Vec<PathBuf>> {
 	// SAFETY: COM is initialized on the window's thread (OLE, `drag::init`).
@@ -173,7 +173,7 @@ fn open(owner: HWND, dialog: &OpenDialog) -> windows::core::Result<Vec<PathBuf>>
 }
 
 /// Runs an `IFileSaveDialog` (which confirms overwriting): the chosen path,
-/// `None` when cancelled.
+/// `None` when canceled.
 fn save(owner: HWND, dialog: &SaveDialog) -> windows::core::Result<Option<PathBuf>> {
 	// SAFETY: COM is initialized on the window's thread (OLE, `drag::init`).
 	let picker: IFileSaveDialog =
@@ -288,7 +288,7 @@ fn configure(
 	Ok(())
 }
 
-/// Shows `picker` modally over `owner`: `false` when the user cancelled.
+/// Shows `picker` modally over `owner`: `false` when the user canceled.
 fn show(picker: &IFileDialog, owner: HWND) -> windows::core::Result<bool> {
 	// SAFETY: `owner` is the window's handle, on its thread.
 	match unsafe { picker.Show(Some(WinHwnd(owner))) } {

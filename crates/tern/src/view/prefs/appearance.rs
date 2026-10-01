@@ -1,9 +1,9 @@
 //! Appearance: the theme gallery, appearance, text, interface style, panes
 //! (headers and the status line: what a pane says about itself, the same
-//! in every layout), program colours and the chat style.
+//! in every layout), program colors and the chat style.
 //!
 //! The gallery shows every omp theme (the current appearance's first) as a
-//! tile: its background, text and swatch colours. Hovering or arrowing onto
+//! tile: its background, text and swatch colors. Hovering or arrowing onto
 //! a tile previews it on the whole window (as the theme picker does,
 //! [`super::super::theme_picker::shown`]); leaving the gallery restores the
 //! current theme; a click or ⏎ keeps it as the current appearance's theme.
@@ -173,7 +173,7 @@ pub fn build(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Use program colours",
+		"Use program colors",
 		"Native surfaces take the palette the program sends (omp's theme) instead of Tern's.",
 		|s| s.program_colors,
 		|s, v| s.program_colors = v,
@@ -183,7 +183,7 @@ pub fn build(app: &mut Tern) {
 		app,
 		sec,
 		"Chat style",
-		"How omp's conversation reads: Reader in a centred column, Spine as a timeline of steps, \
+		"How omp's conversation reads: Reader in a centered column, Spine as a timeline of steps, \
 		 Console in omp's own terminal look.",
 		&chats,
 		|s| s.surface_chat,
@@ -399,7 +399,7 @@ pub fn preview(app: &mut Tern, index: Option<usize>) {
 	app.render();
 }
 
-/// The gallery's tiles with their catalogue indices.
+/// The gallery's tiles with their catalog indices.
 fn tiles(app: &Tern) -> Vec<(NodeId, usize)> {
 	let Some(grid) = find(&app.ui, app.prefs.kit.doc(), "tn-pg") else {
 		return Vec::new();
@@ -411,7 +411,7 @@ fn tiles(app: &Tern) -> Vec<(NodeId, usize)> {
 		.collect()
 }
 
-/// Tile `tile`'s catalogue index.
+/// Tile `tile`'s catalog index.
 fn index_of(app: &Tern, tile: NodeId) -> Option<usize> {
 	app.ui.attr(tile, "data-i")?.text()?.parse().ok()
 }

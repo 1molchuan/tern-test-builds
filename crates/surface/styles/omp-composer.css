@@ -29,7 +29,7 @@
 @keyframes omp-droplet{0%{opacity:0;transform:translateY(12px) scale(.9,.72);border-radius:28px}
   55%{opacity:1;transform:translateY(-2px) scale(1.012,1.04)}78%{transform:translateY(0) scale(.996,.99)}100%{transform:none;border-radius:16px}}
 
-/* mode cues: a 2px stripe in the mode's colour at the bar's leading edge */
+/* mode cues: a 2px stripe in the mode's color at the bar's leading edge */
 .sf-col[data-role="omp.editor.bash"]{box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
 .sf-col[data-role="omp.editor.python"]{box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
 [data-theme=dark] .sf-col[data-role="omp.editor.bash"]{box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
@@ -259,9 +259,9 @@
 [data-role="omp.hud.pill"]>.sf-icon{width:14px;height:14px;color:var(--t3)}
 [data-role="omp.hud.pill"] .sf-spinner{color:var(--live,var(--accent))}
 
-/* ---------- ctrl+p role track: position-coloured labels joined by thin
-   chevrons; the active role a chip filled with its own colour, its label in
-   the surface colour (the span's colour is only known as currentColor, so
+/* ---------- ctrl+p role track: position-colored labels joined by thin
+   chevrons; the active role a chip filled with its own color, its label in
+   the surface color (the span's color is only known as currentColor, so
    the fill is an inset shadow and the glyphs a text-clipped background) */
 .sf-row[data-role="omp.track"]{margin:0 12px 6px;gap:0}
 [data-role="omp.track.item"]+[data-role="omp.track.item"]::before{content:"›";margin:0 .6em;color:var(--t4)}
@@ -307,7 +307,7 @@
 .hatch.sf-mt-part,.sf-mt-blocks i.hatch{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.45) 0 1.5px,transparent 1.5px 4px)}
 .sf-mt-mark{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--t2);box-shadow:0 0 0 1px var(--panel)}
 .sf-mt-mark[data-tone]{background:rgb(var(--tc))}
-/* a mark with an icon: the icon centred on the track, which breaks for it (`--sf-mt-gap`) */
+/* a mark with an icon: the icon centered on the track, which breaks for it (`--sf-mt-gap`) */
 .sf-mt-track.gapped{background:none}
 .sf-mt-rail{position:absolute;top:0;right:0;bottom:0;left:0;border-radius:inherit;background:var(--l2)}
 .sf-mt-mark.icon{width:1px;margin-left:0;background:none;box-shadow:none;color:var(--t2)}

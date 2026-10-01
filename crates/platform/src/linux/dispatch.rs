@@ -872,7 +872,7 @@ impl Dispatch<ZwpPointerGesturePinchV1, ()> for State {
 				let phase = if cancelled == 0 {
 					ScrollPhase::Ended
 				} else {
-					ScrollPhase::Cancelled
+					ScrollPhase::Canceled
 				};
 				win.pinch(phase, 1.0, 0.0);
 			},
@@ -911,7 +911,7 @@ impl Dispatch<ZwpPointerGestureSwipeV1, ()> for State {
 					let phase = if cancelled == 0 {
 						ScrollPhase::Ended
 					} else {
-						ScrollPhase::Cancelled
+						ScrollPhase::Canceled
 					};
 					win.swipe(phase, 0.0, 0.0);
 				}

@@ -314,7 +314,7 @@ impl Document {
 	/// Tells the highlighter which lines `changes` (already applied to the
 	/// text, against `before`) replaced — edit by edit, so carets far apart
 	/// never invalidate the lines between — lexes short edited lines at
-	/// once (the typed token is coloured in the same frame), and logs them.
+	/// once (the typed token is colored in the same frame), and logs them.
 	fn record(&mut self, before: &Rope, changes: &ChangeSet) {
 		let splices = splices(before, changes);
 		if let Some(tracker) = &mut self.highlight {

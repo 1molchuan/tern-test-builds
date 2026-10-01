@@ -208,8 +208,8 @@ pub const GRID: Options = Options {
 /// its order of magnitude in lines of a wide window).
 pub const SCROLLBACK_LINES: usize = 200_000;
 
-/// The terminal colours programs see (OSC 4/10/11/12 queries, colour-scheme
-/// reports) for a theme variant: its 16 ANSI colours over the xterm cube,
+/// The terminal colors programs see (OSC 4/10/11/12 queries, color-scheme
+/// reports) for a theme variant: its 16 ANSI colors over the xterm cube,
 /// its foreground, background and cursor.
 pub fn theme(variant: &Variant) -> Theme {
 	let mut theme = Theme::default();
@@ -237,9 +237,9 @@ pub fn blob_cache() -> Option<PathBuf> {
 	DIR.clone()
 }
 
-/// A pane's screen settings with the colours `theme`: programs learn they
+/// A pane's screen settings with the colors `theme`: programs learn they
 /// run in Tern (`TERM_PROGRAM`, the surface `hello`), surfaces are
-/// modelled (the "Native program surfaces" setting turns the answer off at
+/// modeled (the "Native program surfaces" setting turns the answer off at
 /// runtime through [`stencil_term::SurfaceEnv`]) and their images kept in
 /// [`blob_cache`].
 pub fn config(theme: Theme) -> Config {
@@ -272,7 +272,7 @@ mod tests {
 		let seen = theme(&variant);
 		assert_eq!((seen.background, seen.foreground), (variant.background, variant.foreground));
 		assert_eq!(seen.palette[..16], variant.ansi);
-		// Beyond the 16 base colours the xterm cube is untouched.
+		// Beyond the 16 base colors the xterm cube is untouched.
 		assert_eq!(seen.palette[200], Theme::default().palette[200]);
 	}
 

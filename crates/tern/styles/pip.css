@@ -1,7 +1,7 @@
 /* Pictures in picture (view/pip.rs): a block floating over its owner as an
    opaque card: hairline ring and rim from the glass tokens, a long soft
    shadow (a glow in dark), a 24px head strip, a slight perspective turn to
-   face the owner's centre, outer edges nearer (the transform is written by
+   face the owner's center, outer edges nearer (the transform is written by
    pip.rs). Glance cards are passive (the card is the handle); focused ones are ordinary
    blocks moved by their strip. Per-layout lengths: --pip-inset (from the
    frame edge), --pip-r (radius), --pip-head-top (an owner header the frame

@@ -35,7 +35,7 @@
 //! Touch pressure reaching stage 2 during a press fires
 //! [`EventKind::ForceClick`]. Touch contacts get the defaults of a touch
 //! screen: no hover or tooltip, a tap clicks, a drag past [`TOUCH_SLOP`]
-//! pans the nearest scroll container (cancelling the press) with
+//! pans the nearest scroll container (canceling the press) with
 //! rubber-band overscroll, momentum and spring back after the finger lifts
 //! ([`FLING_DECAY`], [`RUBBER_BAND`], [`SPRING_RATE`]), a press held
 //! [`LONG_PRESS_MS`] opens the context menu (a secondary press, no click),
@@ -160,7 +160,7 @@ pub enum EventKind {
 	/// trackpad scroll gesture that no scroll container could take (and no
 	/// `Wheel` handler prevented) offers a `Began`; a handler that prevents it
 	/// claims the gesture, which then reports `Changed` with the progress
-	/// `0..=1` toward navigating and ends `Ended` (navigate) or `Cancelled`
+	/// `0..=1` toward navigating and ends `Ended` (navigate) or `Canceled`
 	/// (spring back) when the fingers lift. Unclaimed, the gesture stays a
 	/// scroll. Three fingers moving together on the trackpad
 	/// ([`InputEvent::FingerSwipe`]) are offered the same way, vertically
@@ -451,8 +451,8 @@ pub enum ScrollPhase {
 	Changed,
 	/// Fingers lifted.
 	Ended,
-	/// Gesture cancelled.
-	Cancelled,
+	/// Gesture canceled.
+	Canceled,
 }
 
 /// Editing commands delivered by the platform's key bindings (macOS
@@ -528,7 +528,7 @@ pub enum InputEvent {
 	/// y)` (the pointer): `dx`/`dy` is this step's travel in trackpad points
 	/// (positive: the fingers moved right / down), `phase` its course
 	/// (`Began` with no travel, `Changed`s, then `Ended` when a finger lifts
-	/// or `Cancelled`). The document turns it into a [`EventKind::Swipe`]
+	/// or `Canceled`). The document turns it into a [`EventKind::Swipe`]
 	/// that follows the fingers (see [`SWIPE_DISTANCE`]).
 	FingerSwipe { x: f32, y: f32, dx: f32, dy: f32, phase: ScrollPhase },
 	/// Force Touch pressure while the primary button is down: `stage` 0
@@ -574,12 +574,12 @@ pub enum InputEvent {
 	},
 	/// The drag moved or its modifiers changed; answer as for `DragEnter`.
 	DragOver { x: f32, y: f32, allowed: DragOps, mods: Modifiers },
-	/// The drag left the window or was cancelled.
+	/// The drag left the window or was canceled.
 	DragLeave,
 	/// The drag was dropped with the accepted operation `op`.
 	Drop { x: f32, y: f32, data: DragData, op: DropOp },
 	/// The drag out of the window ([`Document::start_drag`]) ended with the
-	/// operation the target performed (`None`: cancelled or rejected).
+	/// operation the target performed (`None`: canceled or rejected).
 	DragEnd(Option<DropOp>),
 }
 
@@ -709,7 +709,7 @@ impl Event {
 
 	/// The drop operation: the answer so far (`DragOver`), the accepted
 	/// operation (`Drop`) or what the target did (`DragEnd`; `None` when the
-	/// drag was cancelled or rejected).
+	/// drag was canceled or rejected).
 	pub const fn drop_operation(&self) -> Option<DropOp> {
 		self.drop_op
 	}

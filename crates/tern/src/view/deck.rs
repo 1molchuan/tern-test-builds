@@ -4,12 +4,12 @@
 //! pane rows (one tile each, [`Deck::pane`]) and the peek thumbnails all
 //! mount decks through [`mount`].
 //!
-//! **Catalogue.** [`glyph`] and [`finish`] give every [`Program`] its icon
+//! **Catalog.** [`glyph`] and [`finish`] give every [`Program`] its icon
 //! (`crates/icons/svg`, `app-*` for the tools with a mark of their own) and
 //! its tile: a two-tone cel-shaded fill with a lit top edge and an inked
 //! outline, in a light and a dark finish (`styles/deck.css`, `.a-*`).
 //!
-//! **Composition.** One pane: a single centred tile. Two or more: the
+//! **Composition.** One pane: a single centered tile. Two or more: the
 //! focused pane's tile in front and up to two more behind it, stepping
 //! away and shrinking ([`MAX_CARDS`] show). The stack follows the tab's
 //! top split: side-by-side panes peek out to the right (`.row`), stacked
@@ -19,7 +19,7 @@
 //! same tab: a card for a new pane (a split) slides in from the split's
 //! side, a closed pane's card slides out, and cards whose depth changed
 //! glide to their new place. A busy program's card breathes a live ring;
-//! an unseen alert rings it in the attention colour. Reduced motion shows
+//! an unseen alert rings it in the attention color. Reduced motion shows
 //! every state without the movement (`kit/styles/motion.css`).
 
 use stencil_icons::Icon;
@@ -83,7 +83,7 @@ impl Deck {
 		Self { cards, axis, pips: tab.pips.len() }
 	}
 
-	/// Pane `p` alone: one centred tile (the palette's pane rows).
+	/// Pane `p` alone: one centered tile (the palette's pane rows).
 	pub fn pane(p: &Pane) -> Self {
 		Self { cards: vec![Card::of(p)], axis: None, pips: 0 }
 	}
@@ -135,7 +135,7 @@ pub const fn glyph(program: Program) -> Icon {
 	}
 }
 
-/// Program `program`'s tile finish: the `.a-*` class `deck.css` colours in
+/// Program `program`'s tile finish: the `.a-*` class `deck.css` colors in
 /// both themes.
 pub const fn finish(program: Program) -> &'static str {
 	match program {
@@ -168,7 +168,7 @@ pub const fn finish(program: Program) -> &'static str {
 	}
 }
 
-/// A file block's tile finish: code in its language's colours, the rest
+/// A file block's tile finish: code in its language's colors, the rest
 /// by what the file is (paper for text).
 const fn file_finish(glyph: FileGlyph) -> &'static str {
 	match glyph {

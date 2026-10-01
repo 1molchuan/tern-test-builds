@@ -3,11 +3,11 @@
 //! then underlines and strikes — with no element per row or run.
 //!
 //! Shaping is cached per row and dropped when the row's runs or the cell
-//! metrics change; the theme's colours are read from the element's custom
+//! metrics change; the theme's colors are read from the element's custom
 //! properties on each paint so theme switches need no redraw from the grid.
-//! With `--tv-contrast` set, text colours too faint for their cell's
+//! With `--tv-contrast` set, text colors too faint for their cell's
 //! background are corrected ([`crate::contrast`], cached per pair); with
-//! `--tv-sel-a`/`--tv-sel-b` the selection takes the wash's colour at its
+//! `--tv-sel-a`/`--tv-sel-b` the selection takes the wash's color at its
 //! height in the window.
 
 use std::{cell::RefCell, rc::Rc};
@@ -46,15 +46,15 @@ pub struct Frame {
 	pub clip_h:      Option<f32>,
 	/// The cell; nothing paints before it is measured.
 	pub metrics:     Option<Metrics>,
-	/// Resolves 256-colour entries.
+	/// Resolves 256-color entries.
 	pub palette:     Palette,
-	/// Bold ANSI 0–7 text uses the bright colours.
+	/// Bold ANSI 0–7 text uses the bright colors.
 	pub bold_bright: bool,
 	/// Blinking (SGR 5) text is in its hidden phase.
 	pub blink_off:   bool,
 	/// Contrast corrections for the current theme.
 	pub corrector:   Corrector,
-	/// The emphasised search hit on screen: (row, column, columns).
+	/// The emphasized search hit on screen: (row, column, columns).
 	pub hit:         Option<(u16, u16, u16)>,
 }
 
@@ -95,7 +95,7 @@ impl Row {
 }
 
 impl Frame {
-	/// Forgets every row's runs and shaping (new metrics or colours).
+	/// Forgets every row's runs and shaping (new metrics or colors).
 	pub fn invalidate(&mut self) {
 		for row in &mut self.rows {
 			*row = Row::default();
@@ -154,7 +154,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			let Some(back) = look.back else {
 				continue;
 			};
-			// Edges on device pixels: neighbouring fills meet without a seam.
+			// Edges on device pixels: neighboring fills meet without a seam.
 			let (x0, x1) =
 				(snap(ox + f32::from(run.col) * m.w), snap(ox + f32::from(run.col + run.cols) * m.w));
 			let (y0, y1) = (snap(top), snap(top + m.h));
@@ -288,7 +288,7 @@ fn separator(c: char) -> bool {
 }
 
 /// Whether `text` is only powerline separators and blanks: shapes drawn in
-/// the colour of the neighbouring segment's background, which contrast
+/// the color of the neighboring segment's background, which contrast
 /// correction would pull away from it.
 fn joins(text: &str) -> bool {
 	text.chars().any(separator) && text.chars().all(|c| c == ' ' || separator(c))

@@ -231,7 +231,7 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 			.as_deref(),
 		Some("shot@2x.png, 300 by 200")
 	);
-	// The pointer over image pixel (37, 21) reads its exact straight colour.
+	// The pointer over image pixel (37, 21) reads its exact straight color.
 	let origin = app.stage_at();
 	let pose = app.image().camera.as_ref().expect("camera").pose();
 	let at =
@@ -245,7 +245,7 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	assert_eq!(app.image().facts().pointer, Some((37, 21, Rgba8::new(37, 21, 7, 200))));
 	assert_eq!(app.image().facts().readout().as_deref(), Some("37, 21  #251507C8"));
 	assert!(app.picks > 0);
-	// ⌘+ steps to 150% about the centre; ⌘0 fits again; ⌘C copies.
+	// ⌘+ steps to 150% about the center; ⌘0 fits again; ⌘C copies.
 	app.focus();
 	app.key(Key::Char('='), META);
 	let now =

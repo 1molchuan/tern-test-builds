@@ -1441,7 +1441,7 @@ impl Shared {
 	/// down, move or lift is [`Event::PointerDown`] (left button, taps
 	/// counted like clicks), a pressed [`Event::PointerMove`] and
 	/// [`Event::PointerUp`]; a pen in range but not touching hovers with
-	/// unpressed moves; a cancelled contact is [`Event::PointerCancel`].
+	/// unpressed moves; a canceled contact is [`Event::PointerCancel`].
 	/// Handled messages return 0 so Windows synthesizes no mouse messages
 	/// from them; the mouse and touchpad get default processing (they keep
 	/// the `WM_MOUSE*` path).
@@ -1492,7 +1492,7 @@ impl Shared {
 	}
 
 	/// The system took contact `id` away (`WM_POINTERCAPTURECHANGED`, a
-	/// cancelled pointer): [`Event::PointerCancel`] if it was down here.
+	/// canceled pointer): [`Event::PointerCancel`] if it was down here.
 	fn contact_lost(&self, id: u32) {
 		let mut contacts = self.contacts.borrow_mut();
 		let Some(index) = contacts.iter().position(|&held| held == id) else {

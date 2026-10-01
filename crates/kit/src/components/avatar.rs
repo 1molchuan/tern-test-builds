@@ -1,5 +1,5 @@
 //! Initials avatars: presence (`.pav`), account (`.me`), workspace (`.ws-av`)
-//! and meta (`.av`), and the colouring every mark shares ([`initials`],
+//! and meta (`.av`), and the coloring every mark shares ([`initials`],
 //! [`avatar_background`]): people, repositories, dock marks.
 
 use stencil_ui::{Component, NodeId, Tag, Ui};
@@ -103,7 +103,7 @@ fn hue(key: &str) -> u32 {
 /// The mark gradient for `key` (a person's email, a repository's name).
 ///
 /// Two close hues, like the page's `.pav` people; the same key always gets
-/// the same colours, so a repository looks alike in the dock, the topbar and
+/// the same colors, so a repository looks alike in the dock, the topbar and
 /// the welcome list.
 pub fn avatar_background(key: &str) -> String {
 	let h = hue(key);

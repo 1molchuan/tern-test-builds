@@ -10,7 +10,7 @@ use crate::Rect;
 /// Quantization steps per octave while a layer's scale is in motion.
 const STEPS_PER_OCTAVE: f32 = 8.0;
 /// A moving scale keeps its previous raster while within this many octaves
-/// of it (a bit over half a step, so neighbouring steps do not flicker).
+/// of it (a bit over half a step, so neighboring steps do not flicker).
 const HYSTERESIS: f32 = 0.09;
 /// Lowest raster scale relative to the device scale.
 const MIN_FACTOR: f32 = 1.0 / 16.0;

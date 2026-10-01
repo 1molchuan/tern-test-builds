@@ -271,7 +271,7 @@ fn man(lines: &[OutputLine], status: Option<i32>, _: &Ctx) -> Option<Node> {
 	Some(build::col(c))
 }
 
-/// `LS(1)   General Commands Manual   LS(1)`: the page and the centre title.
+/// `LS(1)   General Commands Manual   LS(1)`: the page and the center title.
 fn man_header(line: &str) -> Option<(String, String)> {
 	match cells(line).as_slice() {
 		[left, center, right] if left == right && left.ends_with(')') => {
@@ -1127,7 +1127,7 @@ fn log_line(line: &OutputLine) -> LogLine<'_> {
 	LogLine::Entry { time: &t[..end], host, unit, msg, tone }
 }
 
-/// The priority journalctl's colours show: red error, yellow warning, else
+/// The priority journalctl's colors show: red error, yellow warning, else
 /// none.
 fn priority(line: &OutputLine) -> &'static str {
 	let mut tone = "";
@@ -1141,7 +1141,7 @@ fn priority(line: &OutputLine) -> &'static str {
 	tone
 }
 
-/// Whether a colour reads as red (error) or yellow (warning).
+/// Whether a color reads as red (error) or yellow (warning).
 const fn color_tone(c: Color) -> &'static str {
 	match c {
 		Color::Indexed(1 | 9 | 52 | 88 | 124 | 160 | 196) => "error",

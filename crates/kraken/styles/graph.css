@@ -7,7 +7,7 @@
   --kg-refs:180px;--kg-lanes:60px;--kg-msg:420px;--kg-min:980px;--tg:217,138,11}
 [data-theme=dark] .kg{--tg:245,177,61}
 
-/* lane colours as rgb triples, for tints */
+/* lane colors as rgb triples, for tints */
 .kg .l0{--lr:61,111,255}.kg .l1{--lr:168,106,244}.kg .l2{--lr:47,174,116}.kg .l3{--lr:232,85,45}.kg .l4{--lr:22,163,196}
 .kg .l5{--lr:217,138,11}.kg .l6{--lr:224,69,123}.kg .l7{--lr:91,140,42}.kg .l8{--lr:124,92,255}.kg .l9{--lr:176,112,58}
 [data-theme=dark] .kg .l0{--lr:91,141,255}[data-theme=dark] .kg .l1{--lr:185,140,255}[data-theme=dark] .kg .l2{--lr:62,207,142}
@@ -83,7 +83,7 @@
 .kg-row.local .kg-sha{color:var(--t2)}
 .kg-row.sel .kg-sha,.kg-row.sel .kg-date{color:var(--t2)}
 
-/* lane avatar: a 20px disc ringed in its lane colour */
+/* lane avatar: a 20px disc ringed in its lane color */
 .kg-av.av-img{position:absolute;top:4px;width:20px;height:20px;font-size:8px;z-index:1;
   box-shadow:0 0 0 1.5px var(--panel),0 0 0 3px rgb(var(--lr))}
 .kg-row.sel .kg-av.av-img{box-shadow:0 0 0 1.5px var(--panel),0 0 0 3px rgb(var(--lr))}

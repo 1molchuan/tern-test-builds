@@ -4,7 +4,7 @@
 //!
 //! Leaves hold up to [`LEAF_CAP`] bytes inline, sized so a leaf's `Arc`
 //! allocation is exactly 2 KiB (an exact allocator size class; see "Memory").
-//! A leaf never ends inside a UTF-8 sequence and no two neighbouring leaves
+//! A leaf never ends inside a UTF-8 sequence and no two neighboring leaves
 //! split a `\r\n` pair, so every leaf's line metrics are exact on their own.
 //! Branches hold up to 16 children of one height, with each child's
 //! [`Summary`] stored beside it so descents scan one contiguous array. All
@@ -178,7 +178,7 @@ struct Pos {
 }
 
 impl Pos {
-	/// Steps over a node summarised by `s`.
+	/// Steps over a node summarized by `s`.
 	const fn skip(&mut self, s: &Summary) {
 		self.bytes += s.bytes;
 		self.chars += s.chars;
@@ -187,10 +187,10 @@ impl Pos {
 	}
 }
 
-/// A leaf: inline UTF-8, the first `len` bytes initialised.
+/// A leaf: inline UTF-8, the first `len` bytes initialized.
 #[derive(Clone)]
 struct Leaf {
-	/// Initialised bytes.
+	/// Initialized bytes.
 	len: u16,
 	/// Storage; `buf[..len]` is valid UTF-8.
 	buf: [MaybeUninit<u8>; LEAF_CAP],
@@ -206,9 +206,9 @@ impl Leaf {
 			.expect("a fresh Arc is unique")
 			.as_mut_ptr();
 		// SAFETY: `slot` is the unique, aligned, writable allocation of a
-		// `Leaf`. We initialise `len` and the first `s.len()` bytes of `buf`;
-		// `buf` is `MaybeUninit` so its uninitialised tail is a valid value,
-		// which makes the whole `Leaf` initialised for `assume_init`.
+		// `Leaf`. We initialize `len` and the first `s.len()` bytes of `buf`;
+		// `buf` is `MaybeUninit` so its uninitialized tail is a valid value,
+		// which makes the whole `Leaf` initialized for `assume_init`.
 		unsafe {
 			(&raw mut (*slot).len).write(s.len() as u16);
 			(&raw mut (*slot).buf)
@@ -220,7 +220,7 @@ impl Leaf {
 
 	/// The leaf's bytes.
 	const fn bytes(&self) -> &[u8] {
-		// SAFETY: the first `len` bytes of `buf` are initialised (every writer
+		// SAFETY: the first `len` bytes of `buf` are initialized (every writer
 		// keeps this invariant), and `len <= LEAF_CAP`.
 		unsafe { std::slice::from_raw_parts(self.buf.as_ptr().cast::<u8>(), self.len as usize) }
 	}
@@ -269,7 +269,7 @@ enum Kids {
 struct Branch {
 	/// Levels above the leaves (1 = children are leaves).
 	height: u8,
-	/// `sums[i]` summarises child `i`.
+	/// `sums[i]` summarizes child `i`.
 	sums:   SmallVec<[Summary; FANOUT]>,
 	/// The children.
 	kids:   Kids,

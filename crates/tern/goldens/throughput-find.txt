@@ -1,6 +1,0 @@
-ready
-run "for i in {0..399}; do printf 'row %03d fix check\\n' $i; done"
-find "fix"
-key enter
-key enter
-shot throughput-find

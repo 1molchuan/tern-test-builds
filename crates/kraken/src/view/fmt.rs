@@ -1,5 +1,5 @@
 //! Display formatting shared by the views: relative and absolute dates,
-//! path splitting and counts (initials and mark colours are kit's
+//! path splitting and counts (initials and mark colors are kit's
 //! [`stencil_kit::initials`] / [`stencil_kit::avatar_background`]).
 
 use jiff::{Timestamp, tz::TimeZone};

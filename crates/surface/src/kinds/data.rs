@@ -249,9 +249,9 @@ struct CellMeter {
 	parts: Vec<Part>,
 	/// `warn`/`bad` under `thresholds` ([`meter::level`]).
 	level: Option<&'static str>,
-	/// A known tone colouring the fill.
+	/// A known tone coloring the fill.
 	tone:  Option<String>,
-	/// Tooltip: `title`, else the labelled parts ([`meter::tip`]).
+	/// Tooltip: `title`, else the labeled parts ([`meter::tip`]).
 	title: String,
 }
 
@@ -945,7 +945,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_long_grow_column_gives_way_before_its_neighbours_cut() {
+	fn a_long_grow_column_gives_way_before_its_neighbors_cut() {
 		// `ps`: PID beside a long command keeps its width; the command cuts.
 		assert_eq!(track_widths(&[40.0, 400.0], &[0.0, 1.0], 200.0, 100.0), [40.0, 160.0]);
 		// Past the command's floor, the rest shrinks proportionally.

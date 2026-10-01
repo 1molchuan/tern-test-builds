@@ -14,7 +14,7 @@
 //! which follows the pointer) every pane glides from its old place to its
 //! new one on `--out` (no overshoot): a split or a
 //! close in [`SPLIT_MS`] (the new pane slides in from the split's edge
-//! while its neighbour gives way), a move, swap or drop in [`MOVE_MS`],
+//! while its neighbor gives way), a move, swap or drop in [`MOVE_MS`],
 //! zoom in [`ZOOM_MS`] (the siblings pushed off the edges, clipped, never
 //! scaled). A pane that grows or only moves is laid out at its new place at
 //! once and uncovered on `transform` and `clip-path`
@@ -22,7 +22,7 @@
 //! that shrinks animates its box itself, so its grid reflows frame by
 //! frame as it gives way, as under a divider drag; a new pane rides in
 //! pinned to its moving edge; a closed pane's last frame slides out toward
-//! the edge its neighbour takes over. The dividers travel with the panes
+//! the edge its neighbor takes over. The dividers travel with the panes
 //! after them. Reduced motion rearranges at once.
 
 use stencil_editor::FileView;
@@ -839,7 +839,7 @@ fn plan(
 			&& a.y + a.h <= b.y + b.h + EDGE_EPS
 	};
 	// The edge of `r` a new pane grows out of (`r` split into `n` and a
-	// neighbour), or a closed pane `n` collapses into: `start` picks the
+	// neighbor), or a closed pane `n` collapses into: `start` picks the
 	// left/top edge. `None` when `n` isn't a side of `r`.
 	let edge = |n: Rect, r: Rect| -> Option<(Rect, (Pin, Pin))> {
 		if near(n.h, r.h) && n.w < r.w - EDGE_EPS {
@@ -908,7 +908,7 @@ fn plan(
 		if alive.contains(&id) || paths.iter().any(|(p, _)| *p == id) {
 			continue;
 		}
-		// The neighbour that takes the space over grows away from the
+		// The neighbor that takes the space over grows away from the
 		// edge the closed pane leaves by.
 		let exit = new
 			.iter()
@@ -923,7 +923,7 @@ fn plan(
 }
 
 /// Starts a rearrangement taking `ms`: every pane on its [`Path`], the
-/// closed panes' `ghosts` sliding out and the dividers travelling with the
+/// closed panes' `ghosts` sliding out and the dividers traveling with the
 /// panes after them; [`end_motion`] when it ends.
 fn start_motion(
 	app: &mut Tern,

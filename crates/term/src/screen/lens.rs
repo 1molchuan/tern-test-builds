@@ -329,7 +329,7 @@ impl Screen {
 
 	/// An OSC string while diverting: hyperlinks (8) and sized text (66)
 	/// are output, everything else (titles, cwd, notifications, marks,
-	/// clipboard, colours) goes to the screen.
+	/// clipboard, colors) goes to the screen.
 	pub(super) fn lens_osc(&mut self, osc: &Osc<'_>) -> bool {
 		let code = osc.data.split(|&b| b == b';').next().unwrap_or_default();
 		if !matches!(code, b"8" | b"66") {

@@ -956,11 +956,11 @@ mod tests {
 	#[test]
 	fn compose_reads_llm_git_markdown_json_and_falls_back() {
 		let markdown =
-			"# feat(graph): added lane colours\n\n- Painted each lane.\n- Kept trunk pinned.\n";
+			"# feat(graph): added lane colors\n\n- Painted each lane.\n- Kept trunk pinned.\n";
 		assert_eq!(
 			parse_conventional(markdown),
 			Some((
-				String::from("feat(graph): added lane colours"),
+				String::from("feat(graph): added lane colors"),
 				String::from("- Painted each lane.\n- Kept trunk pinned.")
 			))
 		);

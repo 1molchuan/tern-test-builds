@@ -22,7 +22,7 @@
 //!   first finger's press (or the end of its pan), then `Magnify` and `Rotate`
 //!   about the two fingers' centroid — `Began` at the element under it, which
 //!   keeps the gesture, `Changed` as they move, `Ended` when either lifts
-//!   (`Cancelled` when the host cancels one). The second finger gets no pointer
+//!   (`Canceled` when the host cancels one). The second finger gets no pointer
 //!   events of its own; further fingers, and the one left after a pinch, are
 //!   ignored until every finger lifted.
 
@@ -413,8 +413,8 @@ pub(super) fn up<A: 'static>(
 	}
 }
 
-/// The host took finger (or pen) `id` away: its press is cancelled, its pan
-/// springs back without momentum, its pinch is cancelled.
+/// The host took finger (or pen) `id` away: its press is canceled, its pan
+/// springs back without momentum, its pinch is canceled.
 pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 	let doc: &mut Document = ui_of(app);
 	if !doc.input.touch.contacts.iter().any(|c| c.id == id) {
@@ -432,7 +432,7 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 			true
 		},
 		Mode::Pinch { target, .. } => {
-			let ran = end_pinch(app, ui_of, target, ScrollPhase::Cancelled);
+			let ran = end_pinch(app, ui_of, target, ScrollPhase::Canceled);
 			let doc: &mut Document = ui_of(app);
 			doc.input.touch.mode = Mode::Done;
 			lift(doc, id);

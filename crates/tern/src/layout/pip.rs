@@ -295,7 +295,7 @@ pub fn dock(
 impl Node {
 	/// Lifts pane `pane` out of the tree to float over leaf `owner`
 	/// (default: the leaf taking its area over): that owner, where the pane
-	/// sat, and the owner's corner nearest the pane's old centre. `None`,
+	/// sat, and the owner's corner nearest the pane's old center. `None`,
 	/// untouched, for the root leaf, an unknown pane, or an owner that is no
 	/// other leaf.
 	pub fn pop(&mut self, pane: u64, owner: Option<u64>) -> Option<(u64, Home, Corner)> {
@@ -303,16 +303,16 @@ impl Node {
 			Some(o) => Some(o).filter(|&o| o != pane && self.contains(o))?,
 			None => self.heir(pane)?,
 		};
-		let centre = |root: &Self, id: u64| {
+		let center = |root: &Self, id: u64| {
 			let (panes, _) = root.layout(Rect::FULL);
 			panes
 				.into_iter()
 				.find(|(p, _)| *p == id)
 				.map(|(_, r)| (r.x + r.w / 2.0, r.y + r.h / 2.0))
 		};
-		let from = centre(self, pane);
+		let from = center(self, pane);
 		let home = self.lift(pane)?;
-		let corner = match (from, centre(self, owner)) {
+		let corner = match (from, center(self, owner)) {
 			(Some((px, py)), Some((ox, oy))) => Corner::of(px >= ox, py >= oy),
 			_ => Corner::BottomRight,
 		};
@@ -320,7 +320,7 @@ impl Node {
 	}
 
 	/// The leaf that takes pane `pane`'s area over when it leaves: of its
-	/// sibling's leaves, the neighbour on that side overlapping it most.
+	/// sibling's leaves, the neighbor on that side overlapping it most.
 	/// `None` for the root leaf or an unknown pane.
 	pub fn heir(&self, pane: u64) -> Option<u64> {
 		let dir = self.sibling_side(pane)?;
@@ -446,9 +446,9 @@ mod tests {
 	}
 
 	#[test]
-	fn the_heir_is_the_sibling_side_neighbour_that_overlaps_most() {
+	fn the_heir_is_the_sibling_side_neighbor_that_overlaps_most() {
 		let mut root = tree();
-		// Pane 1's sibling is the 2 / 3 column: its right neighbour with the
+		// Pane 1's sibling is the 2 / 3 column: its right neighbor with the
 		// most overlap. Equal halves tie: the first in reading order.
 		assert_eq!(root.heir(1), Some(2));
 		root.set_ratio(11, 0.3);
@@ -523,7 +523,7 @@ mod tests {
 	}
 
 	#[test]
-	fn corners_step_to_their_neighbours_and_stop_at_the_edges() {
+	fn corners_step_to_their_neighbors_and_stop_at_the_edges() {
 		assert_eq!(Corner::BottomRight.toward(Dir::Left), Some(Corner::BottomLeft));
 		assert_eq!(Corner::BottomRight.toward(Dir::Up), Some(Corner::TopRight));
 		assert_eq!(Corner::BottomRight.toward(Dir::Right), None);

@@ -250,7 +250,7 @@ mod tests {
 		assert!((Rgb8::WHITE.contrast(Rgb8::BLACK) - 21.0).abs() < 1e-9);
 		assert!((Rgb8::BLACK.contrast(Rgb8::WHITE) - 21.0).abs() < 1e-9);
 		assert!((Rgb8::from_u32(0x777777).contrast(Rgb8::from_u32(0x777777)) - 1.0).abs() < 1e-9);
-		// #767676 is the lightest grey that passes AA (4.5) on white.
+		// #767676 is the lightest gray that passes AA (4.5) on white.
 		assert!(Rgb8::from_u32(0x767676).contrast(Rgb8::WHITE) >= 4.5);
 		assert!(Rgb8::from_u32(0x777777).contrast(Rgb8::WHITE) < 4.5);
 		let red = Rgb8::from_u32(0xff0000);

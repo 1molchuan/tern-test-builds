@@ -1,5 +1,5 @@
-//! How a screen run is drawn: the theme's colour slots ([`Tone`], [`Back`])
-//! a run's pen resolves to, and [`Inks`], the theme's colours read from the
+//! How a screen run is drawn: the theme's color slots ([`Tone`], [`Back`])
+//! a run's pen resolves to, and [`Inks`], the theme's colors read from the
 //! grid element's `termview.css` custom properties at paint time.
 
 use stencil_term::{Attrs, Color, Palette, Run, Underline};
@@ -9,22 +9,22 @@ use stencil_ui::{
 	css::{Property, Value},
 };
 
-/// A colour slot of the theme or an explicit colour.
+/// A color slot of the theme or an explicit color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
 	/// The theme's default foreground.
 	Fg,
 	/// The theme's default background.
 	Bg,
-	/// ANSI colour 0–15 (theme palette).
+	/// ANSI color 0–15 (theme palette).
 	Ansi(u8),
-	/// An exact colour (palette 16–255, truecolour).
+	/// An exact color (palette 16–255, truecolor).
 	Rgb(Rgb8),
 }
 
 impl Tone {
 	/// The tone of `color` on the foreground (`fg`) or background side;
-	/// `palette` resolves 256-colour entries.
+	/// `palette` resolves 256-color entries.
 	const fn of(color: Color, fg: bool, palette: &Palette) -> Self {
 		match color {
 			Color::Default if fg => Self::Fg,
@@ -39,7 +39,7 @@ impl Tone {
 /// What fills a run's cells behind its text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Back {
-	/// A colour slot.
+	/// A color slot.
 	Tone(Tone),
 	/// The selection.
 	Selected,
@@ -50,7 +50,7 @@ pub enum Back {
 /// How a run is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
-	/// Text colour.
+	/// Text color.
 	pub fg:        Tone,
 	/// Cell fill; `None` shows the grid's background.
 	pub back:      Option<Back>,
@@ -58,14 +58,14 @@ pub struct Look {
 	pub attrs:     Attrs,
 	/// Underline style.
 	pub underline: Underline,
-	/// Underline colour; `None` follows the text.
+	/// Underline color; `None` follows the text.
 	pub ul_color:  Option<Tone>,
 }
 
 /// The look of `run`: inverse swaps foreground and background (defaults
 /// included), the selection and then search marks replace the background,
-/// underlines keep their style and colour.
-/// `bold_bright`: bold text in ANSI colours 0–7 takes their bright twins
+/// underlines keep their style and color.
+/// `bold_bright`: bold text in ANSI colors 0–7 takes their bright twins
 /// 8–15.
 pub fn look(run: &Run, palette: &Palette, bold_bright: bool) -> Look {
 	let pen = &run.pen;
@@ -95,7 +95,7 @@ pub fn look(run: &Run, palette: &Palette, bold_bright: bool) -> Look {
 	Look { fg, back, attrs: pen.attrs, underline: pen.underline, ul_color }
 }
 
-/// The theme's colours, from the grid element's custom properties
+/// The theme's colors, from the grid element's custom properties
 /// (`--tv-fg`, `--tv-bg`, `--tv-sel`, `--tv-m1…3`, `--ansi0…15`), and the
 /// host's optional contrast minimum (`--tv-contrast`) and selection
 /// gradient (`--tv-sel-a`, `--tv-sel-b`).
@@ -109,12 +109,12 @@ pub struct Inks {
 	pub hit:      Rgba,
 	/// The WCAG ratio text is corrected to, when set above 1.
 	pub contrast: Option<f64>,
-	/// The selection's top and bottom colours, when both are set.
+	/// The selection's top and bottom colors, when both are set.
 	pub sel_grad: Option<(Rgb8, Rgb8)>,
 }
 
 impl Inks {
-	/// Reads the colours `style` inherits; unset or unparsable ones fall
+	/// Reads the colors `style` inherits; unset or unparsable ones fall
 	/// back to the foreground (text) or transparent (fills).
 	pub fn of(style: &ComputedStyle) -> Self {
 		let clear = Rgba::new(0.0, 0.0, 0.0, 0.0);
@@ -136,7 +136,7 @@ impl Inks {
 		}
 	}
 
-	/// The colour of `tone`.
+	/// The color of `tone`.
 	pub fn tone(&self, tone: Tone) -> Rgba {
 		match tone {
 			Tone::Fg => self.fg,
@@ -156,7 +156,7 @@ impl Inks {
 	}
 }
 
-/// Custom property `name` of `style` parsed as a colour.
+/// Custom property `name` of `style` parsed as a color.
 fn var_color(style: &ComputedStyle, name: &str) -> Option<Rgba> {
 	match stencil_ui::css::parse_value(Property::Color, style.var(name)?.trim()).ok()? {
 		Value::Color(c) => Some(c),
@@ -223,7 +223,7 @@ mod tests {
 	}
 
 	#[test]
-	fn base_colours_use_the_theme_palette_and_others_are_exact() {
+	fn base_colors_use_the_theme_palette_and_others_are_exact() {
 		let l = look_of("\x1b[31;104m");
 		assert_eq!((l.fg, l.back), (Tone::Ansi(1), Some(Back::Tone(Tone::Ansi(12)))));
 		let l = look_of("\x1b[38;5;196;48;2;1;2;3m");
@@ -232,7 +232,7 @@ mod tests {
 	}
 
 	#[test]
-	fn inverse_swaps_colours_including_defaults() {
+	fn inverse_swaps_colors_including_defaults() {
 		let l = look_of("\x1b[7m");
 		assert_eq!((l.fg, l.back), (Tone::Bg, Some(Back::Tone(Tone::Fg))));
 		let l = look_of("\x1b[38;2;255;0;0;44;7m");
@@ -243,7 +243,7 @@ mod tests {
 	}
 
 	#[test]
-	fn selection_replaces_the_background_and_keeps_the_text_colour() {
+	fn selection_replaces_the_background_and_keeps_the_text_color() {
 		let l = look(&run("\x1b[33;48;2;9;9;9m", true), &Palette::default(), false);
 		assert_eq!((l.fg, l.back), (Tone::Ansi(3), Some(Back::Selected)));
 	}
@@ -262,18 +262,18 @@ mod tests {
 	}
 
 	#[test]
-	fn bold_base_colours_brighten_only_when_asked() {
+	fn bold_base_colors_brighten_only_when_asked() {
 		let fg = |sgr: &str, bright: bool| look(&run(sgr, false), &Palette::default(), bright).fg;
 		assert_eq!(fg("\x1b[1;31m", true), Tone::Ansi(9));
 		assert_eq!(fg("\x1b[1;31m", false), Tone::Ansi(1));
-		// Already bright, not bold, or the default colour: unchanged.
+		// Already bright, not bold, or the default color: unchanged.
 		assert_eq!(fg("\x1b[1;91m", true), Tone::Ansi(9));
 		assert_eq!(fg("\x1b[31m", true), Tone::Ansi(1));
 		assert_eq!(fg("\x1b[1m", true), Tone::Fg);
 	}
 
 	#[test]
-	fn underline_colour_is_kept_only_when_set() {
+	fn underline_color_is_kept_only_when_set() {
 		let l = look_of("\x1b[4:2;58;5;9m");
 		assert_eq!((l.underline, l.ul_color), (Underline::Double, Some(Tone::Ansi(9))));
 		assert_eq!(look_of("\x1b[4m").ul_color, None);

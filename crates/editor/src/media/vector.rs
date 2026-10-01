@@ -88,7 +88,7 @@ impl Task for RasterTask {
 	}
 }
 
-/// Reads the colour of one rendered pixel on a worker.
+/// Reads the color of one rendered pixel on a worker.
 struct PixelTask {
 	/// The drawing.
 	svg:   Arc<Svg>,
@@ -159,7 +159,7 @@ pub struct Vector {
 	quiet:     Option<f64>,
 	/// The pixel readout in flight, and the last answer.
 	probe:     Option<Handle<((u32, u32), Rgba8)>>,
-	/// The last pixel read: raster px and colour.
+	/// The last pixel read: raster px and color.
 	pub read:  Option<((u32, u32), Rgba8)>,
 	/// The last raster error.
 	pub error: Option<String>,
@@ -350,7 +350,7 @@ impl Vector {
 		Some(Raster { key, scale, clip, size, whole, fresh: true })
 	}
 
-	/// Asks for the colour under SVG point `at` at the shown scale (answered
+	/// Asks for the color under SVG point `at` at the shown scale (answered
 	/// by [`Self::probed`]).
 	pub fn probe(&mut self, at: [f32; 2], scale: f32, wake: &Waker) {
 		let Some([w, h]) = self.svg.pixel_size(scale) else {
@@ -368,7 +368,7 @@ impl Vector {
 		));
 	}
 
-	/// The colour a probe found, once it lands (true when it changed).
+	/// The color a probe found, once it lands (true when it changed).
 	pub fn probed(&mut self) -> bool {
 		let Some(probe) = &self.probe else {
 			return false;

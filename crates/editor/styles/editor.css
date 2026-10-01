@@ -1,5 +1,5 @@
 /* Code and hex views (stencil-editor code.rs, hex.rs): one painted element
-   (.ed-text) draws rows, gutter, selections and carets, reading its colours
+   (.ed-text) draws rows, gutter, selections and carets, reading its colors
    from these properties at paint time; the overlay scrollbar (.ed-sbar) is
    painted too, CSS only fades and widens its track. The text uses the
    terminal's face and surface (--tv-font, --tv-bg/--tv-fg) so terminals and

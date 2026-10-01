@@ -1581,7 +1581,7 @@ unsafe extern "C" fn on_load_failed(
 }
 
 /// `download-started` (of the profile's session or context): this page's
-/// downloads are saved while downloads are, else cancelled.
+/// downloads are saved while downloads are, else canceled.
 unsafe extern "C" fn on_download(_source: *mut c_void, download: *mut c_void, data: *mut c_void) {
 	// SAFETY: GObject passes the driver connected and the live download.
 	let inner = unsafe { inner(data) };

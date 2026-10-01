@@ -679,7 +679,7 @@ enum Kind {
 	Text,
 	/// Widget or container: the label (else the value) is `aria-label`.
 	Named,
-	/// Generic container that becomes a `group` when labelled.
+	/// Generic container that becomes a `group` when labeled.
 	Pane,
 	/// Never named: the window (whose label names the canvas) and the
 	/// generic containers assistive technologies skip.
@@ -1171,7 +1171,7 @@ mod tests {
 	}
 
 	#[test]
-	fn generic_containers_are_never_named_and_panes_group_when_labelled() {
+	fn generic_containers_are_never_named_and_panes_group_when_labeled() {
 		let mut window = Node::new(Role::Window);
 		window.set_label("App");
 		assert_eq!(semantics(&window, None, ""), Semantics::default());

@@ -520,7 +520,7 @@ const recipes: Record<string, Recipe> = {
    },
 
    // A branched session: three turns, /rewind past "Run it", a different follow-up, then /tree
-   // with the leaf labelled "explained" and the fork's answer selected.
+   // with the leaf labeled "explained" and the fork's answer selected.
    'omp-picker-tree': {
       cwd: '/tmp/omp-pickers-tree/omp-demo',
       workspace: '/tmp/omp-pickers-tree',

@@ -241,7 +241,7 @@ impl KnownHosts {
 	/// # Errors
 	/// When the directory is unsafe ([`check_dir`]), or the file cannot be
 	/// written. An existing file that cannot be trusted is replaced (its
-	/// pins were never honoured).
+	/// pins were never honored).
 	fn rewrite(&self, authority: &str, fingerprint: Option<&str>) -> io::Result<bool> {
 		let dir = self
 			.path

@@ -260,7 +260,7 @@ impl Screen {
 	}
 
 	/// The shell-integration mark (`OSC 133`) of the row `row` shows,
-	/// honouring the scroll offset like [`Screen::runs`].
+	/// honoring the scroll offset like [`Screen::runs`].
 	#[must_use]
 	pub fn prompt_mark(&self, row: u16) -> Prompt {
 		self
@@ -719,7 +719,7 @@ mod tests {
 	}
 
 	#[test]
-	fn titles_are_sanitised_and_reported_once() {
+	fn titles_are_sanitized_and_reported_once() {
 		let mut screen = Screen::new(10, 2);
 		osc(&mut screen, "\x1b]2;a\x00\x01 \t\n\x0c\rb\x07");
 		assert_eq!(screen.title(), "a b");

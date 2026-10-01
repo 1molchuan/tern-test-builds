@@ -5,7 +5,7 @@ use stencil_ui::{Component, Handle, IntoChild, NodeId, Ui};
 /// What a status dot shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DotState {
-	/// Plain grey dot (`.sdot`).
+	/// Plain gray dot (`.sdot`).
 	#[default]
 	Idle,
 	/// Pinging live dot (`.sdot.live`).

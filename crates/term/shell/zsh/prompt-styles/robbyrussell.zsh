@@ -11,10 +11,10 @@
 #   termview git:(main) ✗       (the bar)
 #   ➜                           (the input line: green, red after a failure)
 #
-# Colours as in the theme: `➜` bold green/red, directory (last component) bold
+# Colors as in the theme: `➜` bold green/red, directory (last component) bold
 # cyan, `git:(` `)` bold blue, branch bold red, `✗` bold yellow when dirty.
 #
-# Derived from powerlevel10k's config/p10k-robbyrussell.zsh, itself modelled on
+# Derived from powerlevel10k's config/p10k-robbyrussell.zsh, itself modeled on
 # oh-my-zsh's themes/robbyrussell.zsh-theme:
 #
 # Copyright (c) 2009-2014 Robby Russell and contributors (see https://github.com/robbyrussell/oh-my-zsh/contributors)
@@ -77,7 +77,7 @@
 }
 
 # The theme's git_prompt_info; with no argument (while git status loads) in
-# the segment's colour.
+# the segment's color.
 _npp_style_git() {
 	emulate -L zsh
 	if [[ -n $P9K_CONTENT ]]; then

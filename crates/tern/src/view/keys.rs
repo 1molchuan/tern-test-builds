@@ -79,7 +79,7 @@
 //! | ⌥⇧⌘B | new browser picture in picture over the focused block |
 //! | ⇧⌥⌘←↑→↓ / ⌃⌘←↑→↓ / ⇧⌘↵ on a focused picture in picture | move it to the next corner (at the side: stash it) / grow or shrink it 32px / expand it to its frame, or back |
 //! | ⌥ held over a picture in picture | see-through and click-through while held |
-//! | ⇧⌥⌘←↑→↓ | move the focused pane past its neighbour that way (or to that edge of the tab); the palette's Move pane to tab… moves it into another tab. With the mouse: drag a pane's grip |
+//! | ⇧⌥⌘←↑→↓ | move the focused pane past its neighbor that way (or to that edge of the tab); the palette's Move pane to tab… moves it into another tab. With the mouse: drag a pane's grip |
 //! | ⌘, | settings (the preferences page; on macOS the menu bar's Settings… item takes it first). Open: ⌘F searches, Esc clears the search or closes, ⌘W closes |
 //! | ⌘O | open a file (the palette's Files scope: fuzzy over the focused pane's directory) |
 //! | ⌥⌘N | new note: an empty Markdown block beside the focused one, rendered, kept with the session (no file to name; closing it offers Undo) |

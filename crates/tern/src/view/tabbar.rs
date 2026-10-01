@@ -2,7 +2,7 @@
 //! [`Layout`]).
 //!
 //! [`tab_rows`] is what a tab shows anywhere (the sidebar's rows too):
-//! its Deck icon (`deck`), colour label ([`color`]), title, the focused
+//! its Deck icon (`deck`), color label ([`color`]), title, the focused
 //! pane's directory, pane
 //! count, an unseen alert or a live dot, else the tab's shortcut
 //! ([`meta`]); while ⌥ alone is held, its number instead, the digit ⌥N
@@ -29,7 +29,7 @@
 //! [`TAB_SPRING`], critically damped (~280 ms, no
 //! overshoot). A new tab's contents drift in from the right as they fade
 //! in ([`ARRIVE_MS`]); a closed tab's last frame fades out in place
-//! ([`LEAVE_MS`]) while its neighbours close the gap. Another session's
+//! ([`LEAVE_MS`]) while its neighbors close the gap. Another session's
 //! tabs swap in sequence: the old fade out, a beat, the new fade in
 //! ([`SWAP_OUT_MS`]). Selecting another tab glides the fill the same way
 //! (`update_tabs`); a title or a status change snaps.
@@ -84,7 +84,7 @@ pub struct TabRow {
 	pub index: usize,
 	/// Title.
 	pub title: String,
-	/// Its colour label.
+	/// Its color label.
 	pub color: Option<TabColor>,
 	/// The focused pane's directory, and the pane count when split.
 	pub sub:   String,
@@ -359,7 +359,7 @@ pub fn anchor(app: &Tern) -> NodeId {
 		.unwrap_or(app.tabbar.tabs)
 }
 
-/// The traffic lights' centre line, as the height the platform centres them
+/// The traffic lights' center line, as the height the platform centers them
 /// in: each layout's top bar (the rail: above its first tab).
 pub const fn titlebar_height(layout: Layout) -> f64 {
 	match layout {
@@ -489,7 +489,7 @@ fn sync_image(app: &mut Tern, facts: &stencil_editor::ImageFacts) {
 	match (facts.readout(), facts.frame) {
 		(Some(readout), _) => {
 			ui.append_text(run, &readout);
-			ui.set_attr(run, "title", "Pixel under the pointer  ⇧⌘C copies its colour");
+			ui.set_attr(run, "title", "Pixel under the pointer  ⇧⌘C copies its color");
 		},
 		(None, Some((at, of))) => {
 			ui.append_text(run, &format!("Frame {at} / {of}"));

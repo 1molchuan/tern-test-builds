@@ -135,7 +135,7 @@ pub fn section(head: Vec<Span>, c: Vec<Node>) -> Node {
 	node("section", props([("head", Value::Array(head))]), c)
 }
 
-/// A divider, labelled when `label` isn't empty.
+/// A divider, labeled when `label` isn't empty.
 pub fn rule(label: Vec<Span>) -> Node {
 	let label = if label.is_empty() {
 		Value::Null
@@ -165,7 +165,7 @@ pub enum Align {
 	/// Left (in left-to-right text).
 	#[default]
 	Start,
-	/// Centred.
+	/// Centered.
 	Center,
 	/// Right: numbers.
 	End,
@@ -411,7 +411,7 @@ pub fn md(text: impl Into<String>) -> Node {
 	node("md", props([("text", Value::String(text.into()))]), Vec::new())
 }
 
-/// A meter at `value` (0–1, clamped) labelled `label`.
+/// A meter at `value` (0–1, clamped) labeled `label`.
 pub fn meter(value: f64, label: Vec<Span>) -> Node {
 	node(
 		"meter",
@@ -428,7 +428,7 @@ pub fn progress(value: Option<f64>, label: Vec<Span>) -> Node {
 	node("progress", p, Vec::new())
 }
 
-/// A chart of `kind` over labelled values.
+/// A chart of `kind` over labeled values.
 fn chart(kind: &str, series: Vec<(String, f64)>) -> Node {
 	let series = series
 		.into_iter()

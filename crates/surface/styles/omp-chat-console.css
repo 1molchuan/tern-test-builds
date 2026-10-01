@@ -6,18 +6,18 @@
    One mono face on the pane's cell grid (--sf-fs / --sf-lh / --sf-cw), a
    3-cell glyph gutter left of the column (❯ you, ● a tool tinted by status,
    ✻ a thought), dotted leaders running to right-aligned facts, tree rules
-   under results, colour as the only hierarchy, all on a 1040px measure. The
+   under results, color as the only hierarchy, all on a 1040px measure. The
    composer is one prompt line in a hairline box on that measure; the status
    line (or omp's composer bar) is a flat segmented strip across the pane.
 
    The same language runs through every other omp surface: pickers, panels,
    the prefs page, autocomplete, apps and the welcome card are hairline
-   boxes on the pane's colour (no glass), in the one face at the grid's size
+   boxes on the pane's color (no glass), in the one face at the grid's size
    (--cn-fs narrows a strip to 12px); the selection is the user line's ❯ and
    accent strip, headings are `## title`, keys are plain text, toggles are
    [x] / (•), tabs and footers are the status line's segmented strip. */
 
-/* ---------- tokens: the quote colour omp's palette has no name for, the md
+/* ---------- tokens: the quote color omp's palette has no name for, the md
    heading, and the recipes the surfaces share (pane fill, box fill, strip
    fill, selection strip, dotted leader) */
 .sf-chat-console{--cn-quote:#e0c48a;--cn-gut:calc(3 * var(--sf-cw,7.2px));--cn-gap:calc(.75 * var(--sf-lh,17px));
@@ -73,7 +73,7 @@
 .sf-chat-console .sf-section[data-role="omp.thinking.ghost"]>.sf-section-head{font-size:inherit;min-height:var(--sf-lh)}
 .sf-chat-console .sf-section[data-role="omp.thinking.live"]>.sf-section-head::before{color:var(--sf-p-thinkingMedium,var(--accent))}
 .sf-chat-console [data-role="omp.thinking.spin"]{display:none}
-/* the idle recap: ※ in the gutter, the line in the thought's colour */
+/* the idle recap: ※ in the gutter, the line in the thought's color */
 .sf-chat-console .sf-row[data-role="omp.recap"]{position:relative;font-size:inherit;line-height:var(--sf-lh)}
 .sf-chat-console .sf-row[data-role="omp.recap"]>.sf-icon{display:none}
 .sf-chat-console .sf-row[data-role="omp.recap"]::before{content:"※";position:absolute;left:calc(0px - var(--cn-gut));top:0;width:calc(2 * var(--sf-cw));
@@ -157,7 +157,7 @@
 .sf-chat-console .sf-tool.clamped.tail>.sf-tool-more::before{content:"┌─"}
 .sf-chat-console .sf-tool-more:hover{background:none;color:var(--t2)}
 .sf-chat-console .sf-tool-more .kbd{height:auto;min-width:0;padding:0;background:none;box-shadow:none;font:inherit;color:var(--t3)}
-/* nested tools and agent rows keep the tree's quiet greys */
+/* nested tools and agent rows keep the tree's quiet grays */
 .sf-chat-console .sf-tool-body .sf-tool-ic{left:calc(0px - 2 * var(--sf-cw))}
 .sf-chat-console .sf-tool-body .sf-tool>.sf-tool-head{min-height:var(--sf-lh)}
 .sf-chat-console .sf-tool-body [data-role="omp.tool.stats"],.sf-chat-console .sf-tool-body [data-role="omp.tool.notice"],
@@ -168,7 +168,7 @@
 .sf-chat-console .sf-ck-ph .t{font-weight:500}
 .sf-chat-console .sf-tool-body .sf-section>.sf-section-head{font:inherit;color:var(--t3)}
 
-/* ---------- prose: mono, colour is the only hierarchy */
+/* ---------- prose: mono, color is the only hierarchy */
 .sf-chat-console .sf-md .md code{padding:0;border-radius:0;background:none;box-shadow:none;font:inherit;color:var(--sf-p-mdCode,var(--t1))}
 .sf-chat-console .sf-md .md :is(h1,h2,h3,h4) code{color:inherit}
 .sf-chat-console.sf-main .sf-md .md :is(h1,h2,h3,h4),.sf-chat-console.sf-main .sf-md .md>:is(h1,h2,h3,h4):first-child{margin:calc(.5 * var(--sf-lh)) 0 calc(.25 * var(--sf-lh))}
@@ -380,7 +380,7 @@
 /* ---------- full-screen covers (apps, the prefs page, screen pickers) span the pane, off the transcript's measure */
 .tv-cover>.sf-chat-console.sf-main:not([data-surface="omp.rewind"]){max-width:none;margin:0;padding-left:0}
 
-/* ---------- frames: a hairline box on the pane's colour; no glass, rim light or drop */
+/* ---------- frames: a hairline box on the pane's color; no glass, rim light or drop */
 .sf-chat-console .pk-dim{-webkit-backdrop-filter:none;backdrop-filter:none}
 .sf-chat-console .sf-picker .pk-sheet,.sf-chat-console .sf-overlay .sf-ov-card{border-radius:6px;background:var(--cn-pane);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
 .sf-chat-console .pk-sheet::after,.sf-chat-console .sf-ov-card::after{background:var(--l3)}
@@ -395,7 +395,7 @@
 .sf-chat-console .sf-row[data-role="omp.errorBanner"]{gap:var(--sf-cw);border-radius:0;background:linear-gradient(90deg,rgba(var(--sf-bad-rgb),.08),transparent 70%);
   box-shadow:inset 0 1px 0 rgba(var(--sf-bad-rgb),.18),inset 0 -1px 0 rgba(var(--sf-bad-rgb),.18)}
 
-/* ---------- shared marks: keys as plain text, tags as coloured text, hits in the accent */
+/* ---------- shared marks: keys as plain text, tags as colored text, hits in the accent */
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .kbd{
   height:auto;min-width:0;padding:0;border-radius:0;background:none;box-shadow:none;font-weight:400;color:var(--t2)}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) :is(.sf-t-key,.sf-t-code){
@@ -465,7 +465,7 @@
 .sf-chat-console .sf-ov-card .sf-list .sf-item{padding-left:calc(3 * var(--sf-cw))}
 /* a panel's lists run into the card's gutter, so ❯ sits where the head's text starts */
 .sf-chat-console .sf-overlay[data-role^="omp.overlay."] .sf-ov-body .sf-list:not([data-role="omp.plan.options"]):not([data-role="omp.plan.toc"]){margin:0 -16px 0 calc(-3 * var(--sf-cw))}
-/* meters: a row of cells, filled in the meter's colour */
+/* meters: a row of cells, filled in the meter's color */
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-mt-track{
   height:8px;border-radius:0;background:repeating-linear-gradient(90deg,var(--l2) 0 3px,transparent 3px 4px)}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) :is(.sf-mt-fill,.sf-mt-part){border-radius:0}
@@ -523,7 +523,7 @@
 .sf-chat-console .pk-tab .n{color:var(--t4)}
 .sf-chat-console .pk-tabs .pk-tab.on .n{color:inherit;opacity:.7}
 
-/* column heads and group rows: `## group count`, a pane-coloured sticky copy */
+/* column heads and group rows: `## group count`, a pane-colored sticky copy */
 .sf-chat-console .pk-colhead{padding:0 12px 5px calc(8px + 3 * var(--sf-cw))}
 .sf-chat-console .pk-fact.pk-fh{font-weight:400;color:var(--t4)}
 .sf-chat-console .pk-row.grp{padding-bottom:5px}
@@ -547,7 +547,7 @@
 .sf-chat-console .pk-lead .ico{width:13px;height:13px}
 .sf-chat-console .pk-row.sel .pk-lead{color:var(--t2)}
 .sf-chat-console .pk-lead .pk-dot.corner{box-shadow:0 0 0 2px var(--cn-pane)}
-/* tags: coloured text; role chips in brackets */
+/* tags: colored text; role chips in brackets */
 .sf-chat-console .pk-tags{gap:var(--sf-cw)}
 .sf-chat-console .pk-badge,.sf-chat-console .pk-badge[data-tone]{height:auto;padding:0;border-radius:0;background:none;font-weight:400;color:rgb(var(--tc))}
 .sf-chat-console .pk-badge:not([data-tone]),.sf-chat-console .pk-badge:is([data-tone=neutral],[data-tone=muted]){color:var(--t3)}
@@ -557,7 +557,7 @@
 .sf-chat-console .pk-chip::before{content:"[";color:var(--t4)}
 .sf-chat-console .pk-chip::after{content:"]";color:var(--t4)}
 .sf-chat-console .pk-cdot{width:5px;height:5px;margin-right:calc(.5 * var(--sf-cw));border-radius:1px}
-/* the current item: ✓ in the ok colour */
+/* the current item: ✓ in the ok color */
 .sf-chat-console .pk-cur{color:var(--sf-p-success,var(--ok))}
 .sf-chat-console .pk-cur .ico{display:none}
 .sf-chat-console .pk-row.cur .pk-cur::before{content:"✓"}
@@ -697,7 +697,7 @@
 .sf-chat-console .sf-list[data-role="omp.ask.options"] .sf-item-value::before{content:"← ";white-space:pre;color:var(--t4)}
 .sf-chat-console .sf-tabs[data-role="omp.ask.questions"]{align-self:flex-start}
 
-/* usage: provider boxes, labelled cell meters, the reset time under the meter */
+/* usage: provider boxes, labeled cell meters, the reset time under the meter */
 .sf-chat-console [data-role="omp.usage.provider.head"]{gap:var(--sf-cw);font-weight:600;color:var(--t1)}
 .sf-chat-console .sf-row[data-role="omp.usage.window"]{column-gap:var(--sf-cw)}
 .sf-chat-console [data-role="omp.usage.label"]{width:calc(13 * var(--sf-cw));color:var(--t2)}

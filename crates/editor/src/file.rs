@@ -1518,7 +1518,7 @@ impl FileView {
 
 	/// Applies the toolbar spec of the current kind and mode ([`chrome`]):
 	/// the root's `data-kind`/`data-mode`, the view tools' visibility and
-	/// the mode control (rebuilt when its options differ, never relabelled;
+	/// the mode control (rebuilt when its options differ, never relabeled;
 	/// else only its selection moves). A no-op while the spec is the one
 	/// applied.
 	fn apply_chrome<A: EditorHost>(&mut self, ui: &mut Ui<A>) {

@@ -202,7 +202,7 @@ impl Host {
 	/// event's `allowed` set rejects. No-op outside those events.
 	///
 	/// The answer becomes the browser event's `dropEffect` (`none` rejects;
-	/// the event is cancelled either way, so a file dropped on the canvas
+	/// the event is canceled either way, so a file dropped on the canvas
 	/// never replaces the page). Browsers repeat `dragover` while the pointer
 	/// rests; those repeats reuse the last answer without an event, as does
 	/// one that arrives while the app is mid-callback (queued; delivered
@@ -249,7 +249,7 @@ impl Host {
 	/// is unused. The first URL is shared as the link, further ones are
 	/// appended to the text.
 	/// [`Event::ShareFinished`](crate::Event::ShareFinished) follows: `Some("
-	/// share")` once shared, `None` when cancelled.
+	/// share")` once shared, `None` when canceled.
 	///
 	/// # Errors
 	///

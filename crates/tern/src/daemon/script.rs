@@ -1562,7 +1562,7 @@ impl Structure {
 	/// Floats pane `pane` as a `PiP` over leaf `over` in `corner`, stacked
 	/// front by recency `raised`. A leaf of `over`'s tab pops out of the
 	/// tree (by default over the leaf taking its area over, in its corner
-	/// nearest the pane's old centre; the pane's `PiPs` follow that owner),
+	/// nearest the pane's old center; the pane's `PiPs` follow that owner),
 	/// and the owner takes focus. A `PiP` there moves to `over` (default its
 	/// owner) and `corner` (default its own), back in view. A pane of
 	/// another tab moves over `over` as a `PiP` (bottom right by default), its
@@ -1851,7 +1851,7 @@ mod tests {
 		assert!(s.focus(6));
 		assert_eq!((s.space, s.active, s.reveal), (5, Some(12), Some(6)));
 		assert_eq!(s.shown_tab_of(1).map(|at| s.tabs[at].id), Some(10), "work remembers its tab");
-		let json = serde_json::to_string(&s).expect("serialises");
+		let json = serde_json::to_string(&s).expect("serializes");
 		let back: Structure = serde_json::from_str(&json).expect("parses");
 		assert_eq!(back.reveal, Some(6));
 	}
@@ -1883,7 +1883,7 @@ mod tests {
 		assert!(matches!(lookup(&s, &blocks, "htop", None), Err(Miss::Nothing(_))));
 	}
 
-	/// The structure with tab 10 as 2 | (3 / 7), ratios off centre.
+	/// The structure with tab 10 as 2 | (3 / 7), ratios off center.
 	fn three() -> Structure {
 		let mut s = structure();
 		assert!(s.split(3, pane(7), 21, Axis::Column));
@@ -1991,7 +1991,7 @@ mod tests {
 			.expect("floats");
 		assert_eq!(s.tabs[0].blocks(), [3, 7, 2], "top left before bottom right");
 		let json = serde_json::to_value(Floating::from(s.tabs[0].pip(2).expect("floats")))
-			.expect("serialises");
+			.expect("serializes");
 		assert_eq!(json, serde_json::json!({ "owner": 3, "corner": "br", "stashed": null }));
 		let blocks = [named(2, "logs", &["tail"]), named(3, "", &["zsh"]), named(7, "", &["zsh"])];
 		assert_eq!(lookup(&s, &blocks, "work/logs", None), Ok(2));

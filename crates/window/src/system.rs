@@ -150,7 +150,7 @@ pub enum SystemEvent {
 	/// The share UI of [`System::share`] (or of a
 	/// [`MenuItem::Share`](stencil_platform::MenuItem::Share) row) closed:
 	/// the service that shared (`com.apple.share.Mail.compose`, …; Windows
-	/// and the web report `share`), `None` when cancelled or failed.
+	/// and the web report `share`), `None` when canceled or failed.
 	ShareFinished(Option<String>),
 	/// [`System::register_associations`] (`registered`) or
 	/// [`System::unregister_associations`] succeeded.

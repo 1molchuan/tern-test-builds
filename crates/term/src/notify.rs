@@ -34,7 +34,7 @@ impl Urgency {
 	}
 }
 
-/// When the terminal should honour a notification (OSC 99's `o` key): the
+/// When the terminal should honor a notification (OSC 99's `o` key): the
 /// embedder applies this, it needs to know whether the window has focus and is
 /// visible.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -174,7 +174,7 @@ pub struct Notification {
 	pub sound:           String,
 	/// The urgency, `normal` when the program sent none.
 	pub urgency:         Urgency,
-	/// When to honour the request.
+	/// When to honor the request.
 	pub occasion:        Occasion,
 	/// How long to show it for, in milliseconds: `-1` leaves it to the
 	/// platform, `0` means never expire.
@@ -624,7 +624,7 @@ impl Pending {
 
 	/// Turns the assembled notification into one the embedder can show, or
 	/// `None` when it has no text at all (which the protocol says to ignore).
-	fn finalise(mut self, icons: &mut IconCache) -> Option<Notification> {
+	fn finalize(mut self, icons: &mut IconCache) -> Option<Notification> {
 		if let Some(buffer) = self.buffer.take() {
 			let (data, truncated) = buffer.finish();
 			self.commit(&data, truncated);
@@ -805,7 +805,7 @@ impl Notifications {
 
 	/// Finishes an assembled notification: `Show` when it has any text.
 	fn show(&mut self, pending: Pending) -> Vec<NotifyAction> {
-		let Some(notification) = pending.finalise(&mut self.icons) else {
+		let Some(notification) = pending.finalize(&mut self.icons) else {
 			return Vec::new();
 		};
 		self.track(&notification.id);

@@ -2,7 +2,7 @@
 //! heatmap and app dashboards.
 //!
 //! DOM:
-//! - `div.sf-chart[data-kind][data-size](role=figure)`, the fill colour in
+//! - `div.sf-chart[data-kind][data-size](role=figure)`, the fill color in
 //!   `--chart-c` (the `token` prop through the program palette).
 //! - heatmap: `div.hm > [div.mls > span.ml (month labels, placed by `--at` =
 //!   column index), div.grid > [div.rls > span.rl (row labels), div.wk (one per

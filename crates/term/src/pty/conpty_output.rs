@@ -1,8 +1,8 @@
 //! Program → terminal output through a `ConPTY`: the legacy console's black
 //! background arrives as the default background.
 //!
-//! A console's colours start out as its legacy attributes, whose default
-//! background is colour index 0, black. Programs that read them and write
+//! A console's colors start out as its legacy attributes, whose default
+//! background is color index 0, black. Programs that read them and write
 //! VT turn that default into an explicit `SGR 40`, and a `ConPTY` hands it on
 //! as such, both one passing the program's VT through verbatim (Windows
 //! Terminal's) and one re-rendering the screen (conhost since
@@ -11,14 +11,14 @@
 //! `PSReadLine` 2.0.0 draws the command line in `Console.ForegroundColor`
 //! and `Console.BackgroundColor` (`ESC [37m ESC [40m`, `ForceRender` in
 //! `Render.cs`) and blanks the cells Backspace and Delete emptied with spaces
-//! in those colours (`ReallyRender`), so everything it drew, the erased
+//! in those colors (`ReallyRender`), so everything it drew, the erased
 //! cells included, carried an opaque black over a translucent window
 //! (`PSReadLine` 2.0.3 writes `SGR 39;49` instead,
-//! `PowerShell/PSReadLine#1626`). Colours set through the console API already
+//! `PowerShell/PSReadLine#1626`). Colors set through the console API already
 //! take the legacy default background as the default one
 //! (microsoft/terminal#6698); this reader does the same for an `SGR 40`
 //! written as VT, turning it into `SGR 49`. Every other byte passes
-//! unchanged and in order: other SGR parameters (an extended colour's
+//! unchanged and in order: other SGR parameters (an extended color's
 //! arguments included, read as the screen reads them: `screen/sgr.rs`), SGR
 //! forms with a private marker or intermediates, and other sequences.
 
@@ -124,7 +124,7 @@ const fn final_len(len: usize, esc: usize) -> usize {
 	if len - esc > MAX_HELD { len } else { esc }
 }
 
-/// Where [`black_to_default`] is among an extended colour's arguments.
+/// Where [`black_to_default`] is among an extended color's arguments.
 #[derive(Clone, Copy)]
 enum Args {
 	/// Outside one.
@@ -137,7 +137,7 @@ enum Args {
 
 /// Turns each SGR parameter 40 among `params` (the bytes between `ESC [`
 /// and `m`) into 49, skipping the arguments of `;`-separated extended
-/// colours (`38`, `48` and `58` followed by `5;n` or `2;r;g;b`) as
+/// colors (`38`, `48` and `58` followed by `5;n` or `2;r;g;b`) as
 /// `screen/sgr.rs` consumes them. Parameters with a private marker or
 /// intermediates are not SGR and stay as they are.
 fn black_to_default(params: &mut [u8]) {
@@ -225,8 +225,8 @@ mod tests {
 
 	#[test]
 	fn psreadline_blanks_erased_cells_in_the_default_background() {
-		// PSReadLine 2.0.0 after typing `ab` and Backspace: its colours,
-		// `a` in the command colour, then a space in its colours over `b`.
+		// PSReadLine 2.0.0 after typing `ab` and Backspace: its colors,
+		// `a` in the command color, then a space in its colors over `b`.
 		let out = through(&[
 			b"PS C:\\> \x1b[37m\x1b[40m\x1b[93mab\x1b[37m\x1b[40m",
 			b"\x08\x08\x1b[93ma\x1b[37m\x1b[40m \x08",

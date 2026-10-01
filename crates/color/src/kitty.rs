@@ -451,9 +451,9 @@ mod tests {
 
 	#[test]
 	fn is_dark_uses_kitty_luma() {
-		let grey = |value| Rgb8([value; 3]);
-		assert!(is_dark(grey(0x7f)));
-		assert!(!is_dark(grey(0x80)));
+		let gray = |value| Rgb8([value; 3]);
+		assert!(is_dark(gray(0x7f)));
+		assert!(!is_dark(gray(0x80)));
 		assert!(is_dark(Rgb8::new(0x00, 0x80, 0xff)));
 		assert!(!is_dark(Rgb8::new(0xff, 0x80, 0x00)));
 	}

@@ -5,7 +5,7 @@ struct COut {
 	@location(0) local: vec2f,
 	@location(1) @interpolate(flat) idx: u32,
 	// `local` again for edge coverage (per sample under MSAA; textures are
-	// read at the pixel centre `local`).
+	// read at the pixel center `local`).
 	@location(2) @interpolate(perspective, SAMPLING) edge: vec2f,
 	// Device px from the target's top-left (where clips are evaluated) times
 	// w, then w: the quotient is interpolated linearly in screen space without

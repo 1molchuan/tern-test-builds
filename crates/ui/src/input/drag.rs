@@ -212,7 +212,7 @@ impl Document {
 	/// the host starts the drag after the handler returns and reports the
 	/// outcome as `DragEnd` to the pressed element (the root without a
 	/// press), with the performed operation ([`Event::drop_operation`];
-	/// `None` when cancelled or rejected).
+	/// `None` when canceled or rejected).
 	///
 	/// On the web a drag can only start from the primary `PointerDown`: the
 	/// browser arms it at the press and starts it once the pointer moves
@@ -305,7 +305,7 @@ pub(super) fn over<A: 'static>(
 	ran
 }
 
-/// The drag left the window (or was cancelled): `DragLeave` at the target.
+/// The drag left the window (or was canceled): `DragLeave` at the target.
 pub(super) fn leave<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 	let doc: &mut Document = ui_of(app);
 	let Some(d) = doc.input.dropping.take() else {

@@ -23,10 +23,10 @@ use crate::{
 pub enum CaptureFormat {
 	/// The characters only.
 	Text,
-	/// A `<pre>` with a `<span>` per run of styled cells, its colours inline
+	/// A `<pre>` with a `<span>` per run of styled cells, its colors inline
 	/// as the screen's palette resolves them.
 	Html,
-	/// The characters with SGR sequences for their colours and attributes.
+	/// The characters with SGR sequences for their colors and attributes.
 	Ansi,
 }
 
@@ -131,7 +131,7 @@ impl Screen {
 		lines
 	}
 
-	/// `lines` as a `<pre>` in the screen's default colours, a `<span>`
+	/// `lines` as a `<pre>` in the screen's default colors, a `<span>`
 	/// styling each run of cells that differs from them.
 	fn capture_html(&self, lines: &[Captured<'_>]) -> String {
 		let base = self.resolve(&Pen::default(), false);
@@ -172,7 +172,7 @@ impl Screen {
 		out
 	}
 
-	/// The inline CSS that draws `pen` over the default colours `fg` and
+	/// The inline CSS that draws `pen` over the default colors `fg` and
 	/// `bg`; empty when it looks like them.
 	fn html_style(&self, pen: &Pen, fg: Rgb8, bg: Rgb8) -> String {
 		let colors = self.resolve(pen, false);
@@ -292,7 +292,7 @@ fn capture_ansi(lines: &[Captured<'_>]) -> String {
 	out
 }
 
-/// `color` as a CSS hex colour.
+/// `color` as a CSS hex color.
 fn hex(Rgb8([red, green, blue]): Rgb8) -> String {
 	format!("#{red:02x}{green:02x}{blue:02x}")
 }
@@ -361,7 +361,7 @@ mod tests {
 	}
 
 	#[test]
-	fn html_styles_attributes_and_swaps_inverse_colours() {
+	fn html_styles_attributes_and_swaps_inverse_colors() {
 		let screen = fed(40, 2, b"\x1b[1;3;4mB\x1b[m \x1b[7mI\x1b[m \x1b[31mR\x1b[m plain");
 		let base = screen.resolve(&Pen::default(), false);
 		let red = screen

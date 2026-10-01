@@ -28,7 +28,7 @@ const EDGE: f32 = 8.0;
 const CURSOR: f32 = 18.0;
 /// Anchors taller than this place the tooltip by the pointer instead.
 const TALL: f32 = 48.0;
-/// Anchors wider than this centre the tooltip on the pointer instead.
+/// Anchors wider than this center the tooltip on the pointer instead.
 const WIDE: f32 = 160.0;
 /// Longest key token after the two-space separator (longer = plain text).
 const KEYS_MAX: usize = 12;
@@ -133,7 +133,7 @@ impl Side {
 
 /// Where a `size` tooltip for `tip` goes in a `viewport`: on its preferred
 /// `side` of the anchor (below also clears the cursor), or on the other
-/// when that side overflows and the other fits; centred on a small anchor or
+/// when that side overflows and the other fits; centered on a small anchor or
 /// else on the pointer; clamped inside the window. Returns the top-left
 /// corner and whether it sits above.
 fn place(tip: &Tooltip, side: Side, size: [f32; 2], viewport: [f32; 2]) -> ([f32; 2], bool) {
@@ -320,7 +320,7 @@ mod tests {
 		let button = gfx::Rect { x: 100.0, y: 14.0, w: 28.0, h: 28.0 };
 		let ([x, y], above) = place(&tip(button, [114.0, 28.0]), Side::Below, [80.0, 24.0], viewport);
 		assert!(!above);
-		assert_eq!(x, 74.0, "centred on the anchor");
+		assert_eq!(x, 74.0, "centered on the anchor");
 		assert!(y >= 28.0 + CURSOR, "clear of the cursor");
 
 		let low = gfx::Rect { x: 760.0, y: 570.0, w: 28.0, h: 24.0 };

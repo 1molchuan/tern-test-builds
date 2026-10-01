@@ -1,4 +1,4 @@
-# A file dropped on a terminal's centre types its quoted path at the prompt. Over the centre, the
+# A file dropped on a terminal's center types its quoted path at the prompt. Over the center, the
 # accent card says so.
 ready
 drop ".tn-pane.on .tn-body" file crates/tern/goldens/fixtures/files/notes.md hold

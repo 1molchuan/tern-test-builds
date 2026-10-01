@@ -8,7 +8,7 @@
 //! the pointer rests), [`Event::DragLeave`] and [`Event::Drop`]. What the drag
 //! carries comes from `DataTransfer.items`/`types` (browsers reveal the data
 //! only on drop), the allowed operations from `effectAllowed`. Every
-//! `dragenter`/`dragover` over the canvas is cancelled and its `dropEffect`
+//! `dragenter`/`dragover` over the canvas is canceled and its `dropEffect`
 //! set to the app's answer (`none` rejects), so the browser's own handling
 //! (opening a dropped file in place of the page) never applies over the
 //! canvas; the rest of the page keeps its behavior. On `drop` the text and
@@ -49,9 +49,9 @@ use crate::{
 const MARKER: &str = "application/x-stencil-drag";
 /// Side of the drag image used when the app gives none, in CSS px.
 const DEFAULT_IMAGE: f64 = 24.0;
-/// Fill of the default drag image (grey at 35%).
+/// Fill of the default drag image (gray at 35%).
 const DEFAULT_FILL: Rgba8 = Rgba8::from_u32(0x8080_8059);
-/// Outline of the default drag image (grey at 80%).
+/// Outline of the default drag image (gray at 80%).
 const DEFAULT_STROKE: Rgba8 = Rgba8::from_u32(0x8080_80cc);
 
 thread_local! {
@@ -160,7 +160,7 @@ pub fn start(shared: &Shared, data: &DragData, image: Option<(&Image, Point)>, a
 	let _ = shared.canvas.release_pointer_capture(pointer);
 }
 
-/// The press armed for a drag ended without one (released, cancelled, or a
+/// The press armed for a drag ended without one (released, canceled, or a
 /// new press came first): [`Event::DragEnded`] with `None`, and keyboard focus
 /// back where the press's default action took it from. No-op when nothing
 /// is armed.
@@ -326,14 +326,14 @@ fn sample(
 }
 
 /// Replies to the browser with the app's answer: the event is always
-/// cancelled over the canvas (so the browser never handles the drop itself)
+/// canceled over the canvas (so the browser never handles the drop itself)
 /// and `dropEffect` says what a drop would do, `none` rejecting it.
 fn answer(shared: &Shared, event: &DragEvent, transfer: &DataTransfer) {
 	event.prevent_default();
 	transfer.set_drop_effect(shared.drag.answer.get().map_or("none", effect));
 }
 
-/// The drag leaves the canvas (or is cancelled over it, or dropped while
+/// The drag leaves the canvas (or is canceled over it, or dropped while
 /// rejected): [`Event::DragLeave`], once per drag, ignoring moves between
 /// the canvas and anything inside it.
 pub fn drag_leave(shared: &Shared, event: &web_sys::Event) {
@@ -522,7 +522,7 @@ const fn effect(op: DropOp) -> &'static str {
 	}
 }
 
-/// The operation a `dropEffect` value reports (`none`: cancelled or
+/// The operation a `dropEffect` value reports (`none`: canceled or
 /// rejected).
 fn drop_op(drop_effect: &str) -> Option<DropOp> {
 	match drop_effect {

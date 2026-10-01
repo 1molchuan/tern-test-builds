@@ -99,7 +99,7 @@ pub enum Request {
 	/// The sessions, tabs and splits as the window now has them (opaque to
 	/// the daemon, JSON).
 	Layout(String),
-	/// Programs should get these colours ([`encode_theme`]).
+	/// Programs should get these colors ([`encode_theme`]).
 	Theme(Vec<u8>),
 	/// The window gained focus: sizes follow it from now on.
 	Focus,
@@ -305,7 +305,7 @@ impl Events {
 	pub const CWD_CHANGED: Self = Self(1 << 8);
 	/// [`Event::LayoutChanged`].
 	pub const LAYOUT_CHANGED: Self = Self(1 << 6);
-	/// Every kind with its name, as [`Event`] serialises it.
+	/// Every kind with its name, as [`Event`] serializes it.
 	const NAMED: [(&str, Self); 10] = [
 		("client_connected", Self::CLIENT_CONNECTED),
 		("client_left", Self::CLIENT_LEFT),
@@ -524,7 +524,7 @@ pub struct Proc {
 	pub cwd:  Option<String>,
 }
 
-/// Serialises published structure JSON as JSON rather than as a string.
+/// Serializes published structure JSON as JSON rather than as a string.
 #[allow(clippy::ref_option, reason = "serde's `serialize_with` passes the field by reference")]
 fn raw_json<S: Serializer>(json: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
 	json
@@ -679,7 +679,7 @@ pub struct Spawn {
 	pub cols:      u16,
 	/// Initial rows.
 	pub rows:      u16,
-	/// The colours it starts with ([`encode_theme`]).
+	/// The colors it starts with ([`encode_theme`]).
 	pub theme:     Vec<u8>,
 	/// The pane stays after its program exits ([`Request::SetKeepOpen`]).
 	pub keep_open: bool,
@@ -885,7 +885,7 @@ pub struct State {
 	pub next_block: u64,
 	/// The structure the last window sent (JSON).
 	pub layout:     String,
-	/// The colours programs had ([`encode_theme`]).
+	/// The colors programs had ([`encode_theme`]).
 	pub theme:      Vec<u8>,
 	/// What the last window said about surfaces, lenses and completion
 	/// ([`Request::Surfaces`]): the restored panes' environment. `None` in
@@ -1714,9 +1714,9 @@ impl Reply {
 	}
 }
 
-/// The colours programs see (answers to colour queries, colour-scheme
-/// reports) as bytes: the 256-colour palette, foreground, background, then
-/// the optional cursor, cursor text and selection colours.
+/// The colors programs see (answers to color queries, color-scheme
+/// reports) as bytes: the 256-color palette, foreground, background, then
+/// the optional cursor, cursor text and selection colors.
 pub fn encode_theme(theme: &Theme) -> Vec<u8> {
 	let mut e = Enc::default();
 	let rgb = |e: &mut Enc, c: Rgb8| e.0.extend_from_slice(&c.0);
@@ -1733,7 +1733,7 @@ pub fn encode_theme(theme: &Theme) -> Vec<u8> {
 	e.0
 }
 
-/// The colours [`encode_theme`] wrote, over the default theme's other
+/// The colors [`encode_theme`] wrote, over the default theme's other
 /// settings; `None` when the bytes are not a theme.
 pub fn decode_theme(bytes: &[u8]) -> Option<Theme> {
 	let mut d = Dec { buf: bytes, at: 0 };
@@ -2630,10 +2630,10 @@ mod tests {
 			panes:   Vec::new(),
 			clients: Vec::new(),
 		};
-		let json = serde_json::to_value(&inspect).expect("serialises");
+		let json = serde_json::to_value(&inspect).expect("serializes");
 		assert_eq!(json["layout"]["spaces"][0], 1);
 		let event =
-			serde_json::to_value(Event::PaneExited { pane: 4, status: 2 }).expect("serialises");
+			serde_json::to_value(Event::PaneExited { pane: 4, status: 2 }).expect("serializes");
 		assert_eq!(event, serde_json::json!({"event": "pane_exited", "pane": 4, "status": 2}));
 	}
 

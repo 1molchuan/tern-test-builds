@@ -36,7 +36,7 @@
 .sf-item.sel mark.sf-mark{background:rgba(var(--accent-rgb),.2)}
 [data-theme=dark] .sf-item.sel mark.sf-mark{background:rgba(var(--accent-rgb),.28)}
 /* in overlays the selection is the palette's (kit ⌘K, pickers): a neutral
-   fill and the brand-gradient edge, so colour stays with the content */
+   fill and the brand-gradient edge, so color stays with the content */
 .sf-ov-card .sf-list .sf-item{position:relative}
 .sf-ov-card .sf-list .sf-item:hover{background-color:color-mix(in srgb,var(--l1) 60%,transparent)}
 .sf-ov-card .sf-item.sel,.sf-ov-card .sf-list .sf-item.sel:hover{background-color:var(--l2);box-shadow:none}

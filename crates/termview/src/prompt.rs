@@ -3,7 +3,7 @@
 //! above the prompt's input line.
 //!
 //! The styled look (a prompt theme's own rendition) is laid out in cells
-//! ([`styled_runs`]) and painted into the gap with the rows, so its colours,
+//! ([`styled_runs`]) and painted into the gap with the rows, so its colors,
 //! bold text and powerline glyphs come out exactly as the same line printed
 //! by the shell would. The native look is a row of chips in the gap
 //! ([`Bars`]): one element per visible bar, kept while its bar stays the
@@ -160,7 +160,7 @@ impl Cells {
 		}
 	}
 
-	/// Marks a cut with `…` in the last character's colours: in the column
+	/// Marks a cut with `…` in the last character's colors: in the column
 	/// a wide character left free, else in place of the last character (a
 	/// wide one becomes `… `).
 	fn ellipsis(&mut self) {
@@ -1007,7 +1007,7 @@ mod tests {
 	}
 
 	#[test]
-	fn styled_fills_the_gap_between_the_sides_and_keeps_colours() {
+	fn styled_fills_the_gap_between_the_sides_and_keeps_colors() {
 		let bar = styled(
 			r#"{"styled":{"prefix":"\u001b[38;5;240m╭─","left":["\u001b[48;5;236m ~/w \u001b[0m"],"gap":"\u001b[38;5;240m─","right":["\u001b[31m x"],"suffix":"─╮"}}"#,
 		);

@@ -1000,7 +1000,7 @@ impl Client {
 		self.shared.send(&Request::Layout(json));
 	}
 
-	/// Gives every program these colours ([`wire::encode_theme`]).
+	/// Gives every program these colors ([`wire::encode_theme`]).
 	pub fn theme(&self, theme: Vec<u8>) {
 		self.shared.send(&Request::Theme(theme));
 	}
@@ -1232,7 +1232,7 @@ fn closed_within(socket: &Path, wait: Duration) -> bool {
 /// not the pid, tells: a killed daemon whose parent lives on stays a zombie.
 ///
 /// # Errors
-/// When `pid` is out of range, signalling it fails, or the socket still
+/// When `pid` is out of range, signaling it fails, or the socket still
 /// accepts connections after both signals.
 #[cfg(unix)]
 fn stop(pid: u32, socket: &Path) -> Result<(), String> {

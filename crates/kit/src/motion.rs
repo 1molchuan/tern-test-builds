@@ -305,8 +305,8 @@ pub fn translate(x: f64, y: f64) -> String {
 	format!("translate({},{})", px(x), px(y))
 }
 
-/// A rect's centre.
-pub fn centre(r: Rect) -> (f64, f64) {
+/// A rect's center.
+pub fn center(r: Rect) -> (f64, f64) {
 	(f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0))
 }
 
@@ -527,8 +527,8 @@ impl RailPath {
 		(side.0 + (rail.0 - side.0) * self.r(x), side.1 + (rail.1 - side.1) * self.vr(x))
 	}
 
-	/// The `translate` that puts a part resting with its centre at `rest`
-	/// on [`Self::at`] between centres `side` and `rail`.
+	/// The `translate` that puts a part resting with its center at `rest`
+	/// on [`Self::at`] between centers `side` and `rail`.
 	pub fn travel(self, side: (f64, f64), rail: (f64, f64), rest: (f64, f64), x: f64) -> String {
 		let p = self.at(side, rail, x);
 		translate(p.0 - rest.0, p.1 - rest.1)

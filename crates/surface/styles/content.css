@@ -15,7 +15,7 @@
 .sf-md .md h4,.sf-md .md h4.h5{font-size:1em}
 .sf-md .md h4.h6{font-size:1em;font-weight:500;color:var(--t2)}
 /* Tern's "Heading style". Annotated (the default,
-   .sf-h-annotated on the regions): body size, 600, omp's mdHeading colour,
+   .sf-h-annotated on the regions): body size, 600, omp's mdHeading color,
    led by a quiet `#`…`######` marker in --t4, 14px above and 6px below.
    Sized: 20/17/15px Geist titles. */
 .sf-h-annotated .sf-md .md :is(h1,h2,h3,h4){margin:14px 0 6px;font-size:1em;font-weight:600;color:var(--sf-p-mdHeading,var(--t1))}

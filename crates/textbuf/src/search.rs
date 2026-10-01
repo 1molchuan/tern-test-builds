@@ -94,7 +94,7 @@ pub struct Found {
 	/// Stopped at the cap (there may be more).
 	pub capped:    bool,
 	/// Stopped by the cancel flag.
-	pub cancelled: bool,
+	pub canceled:  bool,
 }
 
 /// The engine behind a matcher.
@@ -225,7 +225,7 @@ impl Matcher {
 			},
 			_ => State::Chunks { cursor: text.cursor(from), buf: Vec::new() },
 		};
-		Matches { m: self, text, from, bound, cancel, cancelled: false, state }
+		Matches { m: self, text, from, bound, cancel, canceled: false, state }
 	}
 
 	/// Streams every match (in order) to `on_batch` in batches of
@@ -253,7 +253,7 @@ impl Matcher {
 			on_batch(&batch);
 		}
 		found.capped = found.count == cap && it.next().is_some();
-		found.cancelled = it.cancelled;
+		found.canceled = it.canceled;
 		found
 	}
 
@@ -331,7 +331,7 @@ impl Matcher {
 	}
 
 	/// One change replacing every match with `template` (one undo group);
-	/// `None` when cancelled. Literal replacements share one `Arc<str>`.
+	/// `None` when canceled. Literal replacements share one `Arc<str>`.
 	#[must_use]
 	pub fn replace_all(
 		&self,
@@ -353,7 +353,7 @@ impl Matcher {
 				b.replace(m, shared.clone());
 			}
 		}
-		(!it.cancelled).then(|| b.finish())
+		(!it.canceled).then(|| b.finish())
 	}
 }
 
@@ -419,7 +419,7 @@ pub struct Matches<'a> {
 	/// Stop flag.
 	cancel:    Option<&'a AtomicBool>,
 	/// Stopped by `cancel`.
-	cancelled: bool,
+	canceled:  bool,
 	/// Scan state.
 	state:     State<'a>,
 }
@@ -428,9 +428,9 @@ impl Matches<'_> {
 	/// Whether `cancel` is set (recording it).
 	fn poll(&mut self) -> bool {
 		if self.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-			self.cancelled = true;
+			self.canceled = true;
 		}
-		self.cancelled
+		self.canceled
 	}
 
 	/// The next raw match (before the word filter).

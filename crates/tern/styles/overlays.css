@@ -17,7 +17,7 @@
 .tn-pl-item[aria-selected=true] .ck-ic{color:var(--t1);box-shadow:inset 0 0 0 1px var(--l3)}
 .tn-pl-item .ck-label{font-size:13.5px}
 .tn-pl-item .ck-sub{font-size:11.5px}
-/* a pane with an unseen alert: a dot after its title, in the attention colour */
+/* a pane with an unseen alert: a dot after its title, in the attention color */
 .tn-pl-dot{display:inline-block;width:7px;height:7px;margin:0 0 1px 7px;border-radius:50%;background:var(--ink-pen);
   box-shadow:0 0 0 2px rgba(var(--ink-pen-rgb),.18);vertical-align:middle}
 .tn-pl-item.danger .ck-ic{color:var(--bad)}

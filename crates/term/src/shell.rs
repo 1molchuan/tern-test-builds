@@ -21,7 +21,7 @@ const ZSH_INTEGRATION: &str = include_str!("../shell/zsh/kitty-integration");
 /// The zsh native prompt bars for powerlevel10k, sourced by the integration
 /// when the flags ask for them.
 const ZSH_NATIVE_PROMPT: &str = include_str!("../shell/zsh/native-prompt");
-/// powerlevel10k's icon table and colour names, which the native prompt reads.
+/// powerlevel10k's icon table and color names, which the native prompt reads.
 const ZSH_NATIVE_PROMPT_ICONS: &str = include_str!("../shell/zsh/native-prompt-icons");
 /// The native prompt's segments.
 const ZSH_NATIVE_PROMPT_SEGMENTS: &str = include_str!("../shell/zsh/native-prompt-segments");
@@ -113,7 +113,7 @@ pub(crate) fn install(dir: &Path) -> io::Result<()> {
 ///
 /// The flags in `KITTY_SHELL_INTEGRATION` are the caller's to choose: when the
 /// variable is absent it is set to `enabled`. `invalid` means the caller meant
-/// the default. The scripts honour `no-prompt-mark`, `no-cwd`, `no-title` and
+/// the default. The scripts honor `no-prompt-mark`, `no-cwd`, `no-title` and
 /// `no-cursor`; zsh also `native-prompt=native|p10k`.
 pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	let Some(shell) = shell_name(program) else {
@@ -521,9 +521,9 @@ mod tests {
 	}
 
 	#[test]
-	fn inject_recognises_the_shells_and_nothing_else() {
-		let dir = scratch("recognise");
-		let home = home("recognise-home", ".zshrc");
+	fn inject_recognizes_the_shells_and_nothing_else() {
+		let dir = scratch("recognize");
+		let home = home("recognize-home", ".zshrc");
 		let mut env = base_env(&home);
 		let mut args = Vec::new();
 		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
@@ -670,7 +670,7 @@ mod tests {
 	}
 
 	#[test]
-	fn inject_honours_the_feature_flags() {
+	fn inject_honors_the_feature_flags() {
 		let dir = scratch("flags");
 		let home = home("flags-home", ".bashrc");
 		let mut env = base_env(&home);
@@ -850,7 +850,7 @@ mod tests {
 	}
 
 	#[test]
-	fn the_scripts_honour_the_feature_flags() {
+	fn the_scripts_honor_the_feature_flags() {
 		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
 			if !Path::new(shell).exists() {
 				eprintln!("skipping {shell}: not installed");

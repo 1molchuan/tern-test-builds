@@ -8,7 +8,7 @@
 //! step changes follows them — the diff surface when one is open, else the
 //! inspector — and a glass chevron at the leading edge fades in with the
 //! progress. `Ended` slides the surface out, travels and lets the new state
-//! arrive from the other side; `Cancelled` springs back. With reduced motion
+//! arrive from the other side; `Canceled` springs back. With reduced motion
 //! nothing follows: only the chevron shows and the step is instant. A
 //! discrete swipe (a lone `Ended`) travels directly.
 
@@ -122,7 +122,7 @@ fn swipe(app: &mut Kraken, ev: &mut Event) {
 				ev.prevent();
 			}
 		},
-		ScrollPhase::Cancelled => {
+		ScrollPhase::Canceled => {
 			if app.travel.swipe.is_some() {
 				ev.prevent();
 				cancel(app);

@@ -1,5 +1,5 @@
 //! Embedder-chosen terminal settings: the kitty.conf options that shape
-//! terminal behaviour (not rendering).
+//! terminal behavior (not rendering).
 
 use std::{fmt, path::PathBuf, sync::Arc};
 
@@ -49,7 +49,7 @@ pub struct Config {
 	/// Whether lines from the scrollback fill the window when it is
 	/// enlarged (`scrollback_fill_enlarged_window`).
 	pub scrollback_fill_enlarged_window: bool,
-	/// Whether OSC 8 hyperlink escape sequences are honoured
+	/// Whether OSC 8 hyperlink escape sequences are honored
 	/// (`allow_hyperlinks`; kitty's third value, `ask`, is an embedder
 	/// policy, so only its "no" matters here).
 	pub allow_hyperlinks: bool,
@@ -65,7 +65,7 @@ pub struct Config {
 	/// `allow_hyperlinks`). The screen fills in the rest itself; see
 	/// [`crate::QueryInfo`].
 	pub query: QueryInfo,
-	/// Whether TSP surfaces are modelled and the `hello` query answered
+	/// Whether TSP surfaces are modeled and the `hello` query answered
 	/// (Tern's "Native program surfaces" setting); when off every TSP
 	/// message is ignored. Seeds [`crate::SurfaceEnv::enabled`].
 	pub surfaces: bool,

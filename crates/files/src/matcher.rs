@@ -1,7 +1,7 @@
 //! Fuzzy, path-aware matching of a filter query against relative paths.
 //!
 //! A query is split at spaces into terms; a path matches when every term's
-//! chars appear in order in it (terms in any order, fzf's behaviour),
+//! chars appear in order in it (terms in any order, fzf's behavior),
 //! compared case-insensitively (an ASCII fast path, Unicode simple case
 //! folding otherwise). The best alignment of each term is found by a
 //! Smith-Waterman style pass over the window a greedy scan leaves open:
@@ -42,7 +42,7 @@ const NONE: i32 = i32::MIN / 4;
 /// A path unit that is not a char (an invalid UTF-8 byte): matches nothing.
 const INVALID: u32 = u32::MAX;
 
-/// How a char relates to its neighbours for the position bonuses.
+/// How a char relates to its neighbors for the position bonuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 enum Class {

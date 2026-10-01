@@ -2,7 +2,7 @@
 //!
 //! One caret is the common case, so [`Selections`] stores inline up to one
 //! and allocates only for multi-cursor. Every constructor and mutation
-//! normalises: sorted by start, overlapping ranges merged, and a caret
+//! normalizes: sorted by start, overlapping ranges merged, and a caret
 //! touching a range (or another caret) merged into it. Two non-empty ranges
 //! that only touch stay separate (⌘D on adjacent matches). The primary
 //! selection (the one the view follows and IME composes at) survives
@@ -123,7 +123,7 @@ impl Selections {
 	}
 
 	/// Selections from `sels` (at least one) with `sels[primary]` primary,
-	/// normalised.
+	/// normalized.
 	///
 	/// # Panics
 	///
@@ -187,7 +187,7 @@ impl Selections {
 		self.primary = 0;
 	}
 
-	/// Replaces every selection by `f(sel)` and normalises.
+	/// Replaces every selection by `f(sel)` and normalizes.
 	pub fn transform(&mut self, mut f: impl FnMut(Selection) -> Selection) {
 		for s in &mut self.ranges {
 			*s = f(*s);
@@ -298,7 +298,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn normalising_sorts_merges_and_keeps_the_primary() {
+	fn normalizing_sorts_merges_and_keeps_the_primary() {
 		let sels = Selections::new(
 			[Selection::caret(9), Selection::new(6, 2), Selection::caret(4), Selection::new(9, 12)],
 			2,

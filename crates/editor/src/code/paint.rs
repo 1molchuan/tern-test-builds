@@ -13,7 +13,7 @@
 //! row. Every scratch buffer lives in the frame and is cleared, not
 //! reallocated: steady-state painting allocates nothing.
 //!
-//! Colours come from custom properties at paint time (`--ed-*`, `--tk-*`,
+//! Colors come from custom properties at paint time (`--ed-*`, `--tk-*`,
 //! `--tv-m1`/`--tv-m2`), re-parsed only when their text changes, so themes
 //! and stylesheet hot-patches restyle the view with no rebuild.
 
@@ -470,21 +470,21 @@ impl ClusterCache {
 	}
 }
 
-/// Colours read from custom properties, re-parsed when their text changes.
+/// Colors read from custom properties, re-parsed when their text changes.
 #[derive(Default)]
 struct Inks {
-	/// Raw property texts the colours were parsed from.
+	/// Raw property texts the colors were parsed from.
 	raw:   Vec<Option<Box<str>>>,
-	/// Text colours by ink slot.
+	/// Text colors by ink slot.
 	ink:   [Rgba; ink::COUNT],
 	/// Glyph masks by ink slot.
 	masks: [GlyphMask; ink::COUNT],
-	/// Fill colours by fill slot.
+	/// Fill colors by fill slot.
 	fill:  [Rgba; fill::COUNT],
 }
 
 impl Inks {
-	/// Brings the colours up to date with `style`; true when any changed.
+	/// Brings the colors up to date with `style`; true when any changed.
 	fn update(&mut self, style: &ComputedStyle) -> bool {
 		let names = INK_VARS.iter().chain(FILL_VARS.iter());
 		if self.raw.len() != INK_VARS.len() + FILL_VARS.len() {
@@ -526,7 +526,7 @@ impl Inks {
 	}
 }
 
-/// A custom property's text parsed as a colour.
+/// A custom property's text parsed as a color.
 fn parse_color(raw: &str) -> Option<Rgba> {
 	match stencil_ui::css::parse_value(Property::Color, raw.trim()).ok()? {
 		Value::Color(c) => Some(c),
@@ -539,7 +539,7 @@ fn parse_color(raw: &str) -> Option<Rgba> {
 struct Cache {
 	/// Laid-out clusters.
 	clusters: ClusterCache,
-	/// Colours.
+	/// Colors.
 	inks:     Inks,
 	/// The base text style and the `font-family` value it was built from.
 	style:    Option<(TextStyle, Value, f32)>,

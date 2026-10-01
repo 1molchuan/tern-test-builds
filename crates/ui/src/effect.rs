@@ -129,7 +129,7 @@ pub(crate) fn release(doc: &mut Document, renderer: &mut gfx::Renderer) {
 }
 
 /// Appends the playing effect to the freshly built scene, or ends it when
-/// its time is up; then honours a pending request by capturing that scene.
+/// its time is up; then honors a pending request by capturing that scene.
 pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
 	if let Some(playing) = doc.effect.playing {
 		let t = progress(&playing, doc.now);

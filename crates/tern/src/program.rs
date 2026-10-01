@@ -1,4 +1,4 @@
-//! What runs in a pane, as an application of a catalogue, and a short name
+//! What runs in a pane, as an application of a catalog, and a short name
 //! for it.
 //!
 //! [`Program::of`] reads the name a surface-protocol program's `hello` gave
@@ -25,7 +25,7 @@ const TIDY_MAX: usize = 32;
 const SHELLS: &[&str] =
 	&["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "nu", "pwsh", "xonsh", "elvish"];
 
-/// The program a pane runs: a catalogued application or its family.
+/// The program a pane runs: a cataloged application or its family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Program {
 	/// The shell at its prompt.

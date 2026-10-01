@@ -34,7 +34,7 @@
 //!     `swipeWithEvent:` instead.
 //!   - `swipe up|down [X Y] [to P] [hold]`: three fingers moving together on
 //!     the trackpad (`FingerSwipe` `Began`, `Changed` steps, `Ended`) over `(X,
-//!     Y)` or the current pointer, travelling `P` (default 1) of `stencil_ui`'s
+//!     Y)` or the current pointer, traveling `P` (default 1) of `stencil_ui`'s
 //!     `SWIPE_DISTANCE`, so the document's swipe reaches progress `P`; `hold`
 //!     keeps the fingers down (no `Ended`) for a shot of the held gesture.
 //!   - `force-click X Y | force-click SELECTOR`: move there, press, Force Touch
@@ -72,7 +72,7 @@
 //!   value) take a value, the others none.
 //! - `drop TARGET [file PATH]... [text "T"] [url U]... [copy|move|link]
 //!   [hold]`: a system drag from another app carrying those files, text and
-//!   URLs enters the window at `TARGET` (`X Y`, or the centre of the first
+//!   URLs enters the window at `TARGET` (`X Y`, or the center of the first
 //!   element matching a one-token selector), moves over it and drops; the
 //!   operation word limits the source to that operation (default: any). The
 //!   drop operation the document chose is the result; a target that rejects the
@@ -82,7 +82,7 @@
 //! - `drag-end [copy|move|link|none]`: the system ends the target document's
 //!   drag out of the window
 //!   ([`Document::start_drag`](stencil_ui::Document::start_drag)) with that
-//!   operation (default `none`: cancelled); fails when none is in progress.
+//!   operation (default `none`: canceled); fails when none is in progress.
 //! - System integration of the target document ([`System`](crate::System),
 //!   [`Doc::system_event`](crate::Doc::system_event)):
 //!   - `dialog [ID] open PATH...`, `dialog [ID] save PATH`, `dialog [ID]
@@ -164,7 +164,7 @@ pub enum TouchAction {
 pub enum ClickTarget {
 	/// A viewport point.
 	At(Point),
-	/// The centre of the first element matching a CSS selector.
+	/// The center of the first element matching a CSS selector.
 	Selector(String),
 }
 
@@ -182,9 +182,9 @@ pub struct ClickOpts {
 pub struct WheelOpts {
 	/// Held modifiers (`ctrl` + wheel is Chrome's pinch-zoom).
 	pub mods:     Modifiers,
-	/// Finger phase (`phase began|changed|ended|cancelled|maybegin`).
+	/// Finger phase (`phase began|changed|ended|canceled|maybegin`).
 	pub phase:    ScrollPhase,
-	/// Momentum phase (`momentum began|changed|ended|cancelled`).
+	/// Momentum phase (`momentum began|changed|ended|canceled`).
 	pub momentum: ScrollPhase,
 	/// A classic mouse wheel (`lines`): not pixel-precise.
 	pub lines:    bool,
@@ -240,7 +240,7 @@ pub enum DialogAnswer {
 	Open(Vec<PathBuf>),
 	/// `save PATH`: a save dialog chooses this file.
 	Save(PathBuf),
-	/// `cancel`: the dialog is cancelled (a message box's cancel button).
+	/// `cancel`: the dialog is canceled (a message box's cancel button).
 	Cancel,
 	/// `button N [checked|unchecked]`: a message box's button `N` (from 0),
 	/// with its checkbox set (`None`: left as it was).
@@ -289,7 +289,7 @@ pub enum Op {
 		/// Button and modifiers.
 		opts:   ClickOpts,
 	},
-	/// `hover <selector>`: pointer to an element's centre. Its tooltip shows
+	/// `hover <selector>`: pointer to an element's center. Its tooltip shows
 	/// once the pointer rests there 500 ms (`hover .x` then `wait 700` shots
 	/// it settled; `move` arms one too, presses, keys and wheels dismiss it).
 	Hover(String),
@@ -329,7 +329,7 @@ pub enum Op {
 	/// `swipe left|right [X Y] [discrete]`, `swipe up|down [X Y] discrete`:
 	/// a navigation swipe whose fingers move `direction`, at `(X, Y)` or the
 	/// current pointer. Interactive (default): a two-finger trackpad scroll
-	/// gesture travelling [`SWIPE_TRAVEL`] of the viewport width, which the
+	/// gesture traveling [`SWIPE_TRAVEL`] of the viewport width, which the
 	/// document may turn into a swipe; `discrete`: one `swipeWithEvent:`.
 	Swipe {
 		/// The way the fingers move.
@@ -456,7 +456,7 @@ pub enum Op {
 	/// `power suspend|resume|lock|unlock`: a power or session change.
 	Power(PowerEvent),
 	/// `share-finish [SERVICE|cancel]`: the shown share UI closes, shared
-	/// through the service (`None`: cancelled).
+	/// through the service (`None`: canceled).
 	ShareFinish(Option<String>),
 	/// `spelling [WORD[=GUESS,…]…]` / `spelling off`: spell checks against a
 	/// deterministic dictionary in which exactly the listed words are
@@ -1440,7 +1440,7 @@ const fn phase_name(p: ScrollPhase) -> &'static str {
 		ScrollPhase::Began => "began",
 		ScrollPhase::Changed => "changed",
 		ScrollPhase::Ended => "ended",
-		ScrollPhase::Cancelled => "cancelled",
+		ScrollPhase::Canceled => "canceled",
 		ScrollPhase::MayBegin => "maybegin",
 	}
 }
@@ -1462,7 +1462,7 @@ fn wheel_opts(args: &[Token]) -> Result<WheelOpts, String> {
 					"began" => ScrollPhase::Began,
 					"changed" => ScrollPhase::Changed,
 					"ended" => ScrollPhase::Ended,
-					"cancelled" => ScrollPhase::Cancelled,
+					"canceled" => ScrollPhase::Canceled,
 					"maybegin" => ScrollPhase::MayBegin,
 					v => return Err(format!("wheel: bad {which} {v:?}")),
 				};

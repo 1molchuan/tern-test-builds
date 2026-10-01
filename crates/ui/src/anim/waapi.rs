@@ -11,7 +11,7 @@ use crate::{Document, NodeId, css::TimingFunction, style::Vars};
 impl Document {
 	/// Starts a WAAPI-style animation on `node` at the current time (the first
 	/// frame already shows it). Keyframes without an offset are spaced evenly
-	/// between their neighbours; a keyframe's easing applies to the segment
+	/// between their neighbors; a keyframe's easing applies to the segment
 	/// that follows it; properties missing from the first or last keyframe
 	/// animate from/to the underlying value. Property text is parsed with the
 	/// node's custom properties, and shorthands expand. Composites above CSS
@@ -73,7 +73,7 @@ impl Document {
 		});
 	}
 
-	/// The play state, or `None` once the animation is gone (cancelled,
+	/// The play state, or `None` once the animation is gone (canceled,
 	/// finished without fill, replaced by a later filling animation on the same
 	/// properties, or its node was removed).
 	pub fn anim_state(&self, id: AnimId) -> Option<AnimPlayState> {
@@ -188,7 +188,7 @@ fn tracks(keyframes: Vec<KeyframeSpec>, vars: &Vars) -> Vec<Track> {
 
 /// Computed keyframe offsets (Web Animations 1 §"Calculating computed keyframe
 /// offsets"): the first defaults to 0, the last to 1, and runs of missing
-/// offsets are spaced evenly between their neighbours.
+/// offsets are spaced evenly between their neighbors.
 fn offsets(keyframes: &[KeyframeSpec]) -> Vec<f64> {
 	let mut out: Vec<Option<f64>> = keyframes.iter().map(|k| k.offset.map(f64::from)).collect();
 	let n = out.len();

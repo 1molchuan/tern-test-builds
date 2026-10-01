@@ -56,7 +56,7 @@ html.side-collapsed #sidebar{transform:translateX(-104%);opacity:0;pointer-event
 .nav-fold .ico{width:12px;height:12px;flex:none;margin-left:-2px;transform:rotate(-90deg)}
 .nav-fold .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .nav-fold .n{flex:none;font:11px var(--mono);font-variant-numeric:tabular-nums}
-/* floating card (html.side-float): #sidebar becomes its own card beside the panel; grey selection, carets always shown */
+/* floating card (html.side-float): #sidebar becomes its own card beside the panel; gray selection, carets always shown */
 html.side-float{--side:252px}
 html.side-float.side-collapsed{--side:0px}
 html.side-float #sidebar{left:8px;bottom:8px;width:236px;padding:8px 8px 12px;gap:6px;border-radius:var(--r-panel);background:var(--panel);

@@ -560,7 +560,7 @@ mod tests {
 
 		assert_eq!(pending.pop(), Some((2, Job::Refresh)));
 		assert_eq!(pending.pop(), Some((4, Job::Detail { id: String::from("x"), tree: false })));
-		// Refresh 5 no longer neighbours 7 once diff 6 sits between them.
+		// Refresh 5 no longer neighbors 7 once diff 6 sits between them.
 		assert_eq!(pending.pop(), Some((5, Job::Refresh)));
 		assert_eq!(pending.pop(), Some((6, diff("b"))));
 		assert_eq!(pending.pop(), Some((7, Job::Refresh)));

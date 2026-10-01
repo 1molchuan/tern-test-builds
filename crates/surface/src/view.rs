@@ -103,7 +103,7 @@ pub struct Env<'a> {
 	/// no shimmer; timers still tick.
 	pub reduce_motion:     bool,
 	/// "Use program colors" (on by default): the surface's program palette
-	/// colours its text, tones and tints (§10, [`crate::palette`]).
+	/// colors its text, tones and tints (§10, [`crate::palette`]).
 	pub program_colors:    bool,
 	/// The terminal's font size (px).
 	pub font:              f32,
@@ -119,7 +119,7 @@ pub struct Env<'a> {
 	/// Tern's "Markdown headings" setting: `md` headings scale with their
 	/// level; off (the default), they stay body size and are annotated
 	/// (`.sf-h-annotated` on the regions: a dim `#` marker, bold heading
-	/// colour), as omp's terminal render does.
+	/// color), as omp's terminal render does.
 	pub sized_headings:    bool,
 	/// Tern's "Edits" setting for `diff` nodes whose `mode` is absent or
 	/// `auto`: side by side when the block is wide enough; off (the
@@ -173,7 +173,7 @@ impl Env<'_> {
 	Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub enum Chat {
-	/// A conversation to read: Geist prose on a centred measure, tool calls
+	/// A conversation to read: Geist prose on a centered measure, tool calls
 	/// as quiet rows with source cards, a rounded two-row composer and a
 	/// footer of facts (`omp-chat-reader.css`).
 	#[default]
@@ -828,7 +828,7 @@ impl View {
 				}
 			}
 		}
-		// A new font or cell redraws every node; colours are CSS variables.
+		// A new font or cell redraws every node; colors are CSS variables.
 		#[expect(
 			clippy::cast_possible_truncation,
 			clippy::cast_sign_loss,
@@ -892,7 +892,7 @@ impl View {
 			changed = true;
 		}
 		// A command block is terminal output, not a transcript: no chat skin,
-		// whose measure would centre and narrow it; it spans the pane.
+		// whose measure would center and narrow it; it spans the pane.
 		let block = surface.mode() == SurfaceMode::Block;
 		for &el in &st.regions {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
@@ -1230,7 +1230,7 @@ fn prompt_label(doc: &Document, node: &Node) -> String {
 
 /// The program palette of `surface` as custom properties for the `dark`
 /// variant, contrast-corrected against the surface background the regions
-/// show (`--tv-bg` on `region`) and the theme's ANSI colours.
+/// show (`--tv-bg` on `region`) and the theme's ANSI colors.
 fn program_vars<A: 'static>(
 	ui: &mut Ui<A>,
 	region: NodeId,

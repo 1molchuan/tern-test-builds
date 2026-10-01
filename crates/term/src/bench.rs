@@ -62,7 +62,7 @@ impl ParseOnly {
 	}
 }
 
-/// Discards events, through `black_box` so none is optimised away.
+/// Discards events, through `black_box` so none is optimized away.
 struct Sink;
 
 impl Handler for Sink {

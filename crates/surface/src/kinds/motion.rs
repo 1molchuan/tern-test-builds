@@ -35,7 +35,7 @@ use crate::{
 const BRAILLE: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /// Starburst frames (omp's thinking indicator).
 const STARBURST: &[&str] = &["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
-/// Centre heights of the mark's three layers, top first, in the
+/// Center heights of the mark's three layers, top first, in the
 /// `42 6 116 176` view box; each layer is a 100×50 (2:1 isometric) diamond.
 const LAYER_CY: [f32; 3] = [70.0, 100.0, 130.0];
 
@@ -109,7 +109,7 @@ fn spinner<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 		indicator(ui, el, style);
 		let label = ui.create(Tag::Span);
 		ui.add_class(label, "lbl");
-		// Hidden until spans arrive, so an unlabelled spinner adds no gap.
+		// Hidden until spans arrive, so an unlabeled spinner adds no gap.
 		ui.add_class(label, "sf-hidden");
 		ui.append(el, label);
 		d.label = Some(label);

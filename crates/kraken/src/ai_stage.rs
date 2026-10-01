@@ -527,7 +527,7 @@ fn run(
 		}
 	});
 	if cancel.load(Ordering::Relaxed) {
-		return Err(String::from("AI staging was cancelled"));
+		return Err(String::from("AI staging was canceled"));
 	}
 	let results = results
 		.into_iter()
@@ -549,7 +549,7 @@ fn run(
 		Some(parse_level(&reply, "none").unwrap_or(0.0))
 	};
 	if cancel.load(Ordering::Relaxed) {
-		return Err(String::from("AI staging was cancelled"));
+		return Err(String::from("AI staging was canceled"));
 	}
 	let plan = decide(&units, paths.len(), &scores, none);
 	if plan.op.is_some() {

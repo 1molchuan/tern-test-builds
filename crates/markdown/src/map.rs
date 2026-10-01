@@ -193,7 +193,7 @@ pub enum AtomKind {
 	Image,
 	/// Raw HTML (inline or a block).
 	Html,
-	/// A hex colour swatch.
+	/// A hex color swatch.
 	Swatch,
 	/// A mermaid diagram.
 	Mermaid,

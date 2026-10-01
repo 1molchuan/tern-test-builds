@@ -243,7 +243,7 @@ impl Host {
 	/// the chosen items into the app's temporary directory; folders are
 	/// opened in place). Answers with
 	/// [`DialogResult::Open`](crate::DialogResult::Open) (empty when
-	/// cancelled); filters and hidden files do not apply.
+	/// canceled); filters and hidden files do not apply.
 	pub fn open_dialog(&mut self, dialog: &OpenDialog) -> DialogId {
 		dialog::open(&self.view, &self.controller, dialog)
 	}
@@ -420,7 +420,7 @@ impl Host {
 	/// Embeds a web view (`WKWebView`) loading `url` (nothing while empty)
 	/// at `rect` (view points) over the app's view; its changes arrive as
 	/// [`Event::WebView`](crate::Event::WebView). iOS keeps every page in the
-	/// app's default website data store (`profile` is not honoured).
+	/// app's default website data store (`profile` is not honored).
 	pub fn create_webview(&mut self, url: &str, rect: Rect, _profile: Option<&str>) -> WebViewId {
 		self.webviews.create(&self.view, url, rect)
 	}

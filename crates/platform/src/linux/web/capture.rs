@@ -307,9 +307,9 @@ fn resample(still: &Still, area: Rect, width: u32, height: u32) -> Vec<[f32; 4]>
 						})
 						.collect()
 				} else {
-					let centre = f64::midpoint(lo, hi) - 0.5;
-					let base = centre.floor();
-					let t = (centre - base) as f32;
+					let center = f64::midpoint(lo, hi) - 0.5;
+					let base = center.floor();
+					let t = (center - base) as f32;
 					[(base, 1.0 - t), (base + 1.0, t)]
 						.into_iter()
 						.filter_map(|(s, w)| {

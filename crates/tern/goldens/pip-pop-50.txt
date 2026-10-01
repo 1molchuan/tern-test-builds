@@ -1,5 +1,5 @@
 # Pop out (⌃⌘P) held half-way: the pane keeps its split box and scales down into the corner nearest
-# it, cropped to a PiP's shape, while its neighbour takes the space over.
+# it, cropped to a PiP's shape, while its neighbor takes the space over.
 ready
 run "git log --oneline -30 --color=always"
 split right

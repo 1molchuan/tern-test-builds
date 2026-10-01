@@ -6,7 +6,7 @@
 //! track (the auto-compaction threshold); a bar mark with an `icon` carries
 //! it on the track, which breaks for it (a mask on the rail and fills, half
 //! `--sf-mt-gap` either side, [`gap_mask`]). `parts` replace the single fill
-//! and take the colour a span of their token draws in ([`tokens::fill_color`]).
+//! and take the color a span of their token draws in ([`tokens::fill_color`]).
 //! `label` reads the value, `total` the whole (a context window's `200K`).
 //! On first show the fill grows from zero (`meter-fill`, .6s); later values
 //! ease (.4s, CSS). Reduced motion draws the value at once. A block grid
@@ -84,7 +84,7 @@ impl Style {
 pub struct Part {
 	/// Share of the whole, 0–1.
 	pub value: f64,
-	/// omp theme token for its colour.
+	/// omp theme token for its color.
 	pub token: String,
 	/// Tooltip label.
 	pub label: String,
@@ -173,8 +173,8 @@ pub fn parts(value: Option<f64>, raw: &[Value]) -> Vec<Part> {
 		.collect()
 }
 
-/// The tooltip a meter without a `title` shows: its labelled parts and
-/// their shares (`used 42% · cache 8%`), empty when none is labelled.
+/// The tooltip a meter without a `title` shows: its labeled parts and
+/// their shares (`used 42% · cache 8%`), empty when none is labeled.
 pub fn tip(parts: &[Part]) -> String {
 	let mut tip = String::new();
 	for part in parts.iter().filter(|p| !p.label.is_empty()) {
@@ -379,7 +379,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	st.drawn = Some(next);
 }
 
-/// The colour of part `part` as a CSS value, when it names a token.
+/// The color of part `part` as a CSS value, when it names a token.
 fn part_color(part: &Part) -> Option<String> {
 	(!part.token.is_empty() && !part.is_gap())
 		.then(|| tokens::fill_color(&part.token))
@@ -591,7 +591,7 @@ fn fill_ring<A: 'static>(ui: &mut Ui<A>, arcs: &[NodeId], parts: &[Part], grow: 
 	}
 }
 
-/// Colours the block grid's cells part by part; the rest stay empty.
+/// Colors the block grid's cells part by part; the rest stay empty.
 fn fill_blocks<A: 'static>(ui: &mut Ui<A>, cells: &[NodeId], parts: &[Part]) {
 	let counts = block_counts(parts, cells.len());
 	let mut it = cells.iter();

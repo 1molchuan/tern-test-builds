@@ -184,7 +184,7 @@ pub const fn scroll_phase(p: platform::ScrollPhase) -> ScrollPhase {
 		platform::ScrollPhase::Began | platform::ScrollPhase::MayBegin => ScrollPhase::Began,
 		platform::ScrollPhase::Changed => ScrollPhase::Changed,
 		platform::ScrollPhase::Ended => ScrollPhase::Ended,
-		platform::ScrollPhase::Cancelled => ScrollPhase::Cancelled,
+		platform::ScrollPhase::Canceled => ScrollPhase::Canceled,
 	}
 }
 

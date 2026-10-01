@@ -2,7 +2,7 @@
 //! background ([`Ui::screenshot`](crate::Ui::screenshot)).
 //!
 //! Like a screen transition's capture ([`crate::effect`]), the request is
-//! honoured at the next paint ([`Document::scene`]): the finished display
+//! honored at the next paint ([`Document::scene`]): the finished display
 //! list renders into a texture at the viewport's device size, a second
 //! scene lays that texture over an opaque backing (the canvas color: glass
 //! has no desktop to show offscreen) with rounded corners, shadows and a rim,
@@ -62,7 +62,7 @@ impl Document {
 	}
 }
 
-/// Honours a pending request with the freshly built scene.
+/// Honors a pending request with the freshly built scene.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
 	let Some(framing) = doc.screenshot.pending.take() else {

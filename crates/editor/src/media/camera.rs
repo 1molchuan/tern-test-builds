@@ -10,14 +10,14 @@
 //! `k / unit`.
 //!
 //! Bounds: on an axis where the scaled image is narrower than the view it is
-//! centred; where wider, it may pan until its edge meets the view's. Every
+//! centered; where wider, it may pan until its edge meets the view's. Every
 //! gesture may leave the pose past its bounds (a pinch beyond the zoom
 //! range, a pan past an edge, a fling that overshoots); the camera then
 //! **settles**: a spring flight to the nearest pose within bounds, started
 //! when the gesture ends (or [`SETTLE_MS`] after the last wheel event, since
 //! wheel events carry no phase).
 //!
-//! Flights interpolate the *visible centre* in image space linearly and `k`
+//! Flights interpolate the *visible center* in image space linearly and `k`
 //! logarithmically, so a zoom looks like a steady dolly rather than a
 //! lurch, driven by one critically damped spring on the progress `0 → 1`
 //! (interruptible: a new flight starts from wherever the last one was).
@@ -130,7 +130,7 @@ impl Camera {
 	}
 
 	/// The image changed size (a live SVG edit) or density: keeps Fit, or
-	/// the zoom and the visible centre.
+	/// the zoom and the visible center.
 	pub fn set_image(&mut self, size: [f32; 2], unit: f32) {
 		if self.size == size && self.unit == unit {
 			return;
@@ -148,7 +148,7 @@ impl Camera {
 	}
 
 	/// The viewport's size changed: Fit refits; otherwise the image point at
-	/// the viewport's centre stays there.
+	/// the viewport's center stays there.
 	pub fn set_view(&mut self, view: [f32; 2]) {
 		if self.view == view {
 			return;
@@ -250,7 +250,7 @@ impl Camera {
 		MAX_ZOOM * self.unit
 	}
 
-	/// The allowed origins on `axis` at scale `k`: one centred value when
+	/// The allowed origins on `axis` at scale `k`: one centered value when
 	/// the image is narrower than the view, else the range where it covers
 	/// the view.
 	fn bounds(&self, axis: usize, k: f32) -> (f32, f32) {
@@ -271,7 +271,7 @@ impl Camera {
 		})
 	}
 
-	/// Fit's pose: centred at [`Self::fit_k`].
+	/// Fit's pose: centered at [`Self::fit_k`].
 	pub fn fit_pose(&self) -> Pose {
 		let k = self.fit_k();
 		Pose { k, origin: self.clamp_origin(k, [0.0, 0.0]) }
@@ -336,7 +336,7 @@ impl Camera {
 	}
 
 	/// The next zoom step above (`up`) or below the zoom the camera is
-	/// headed for; Fit counts as a step between its neighbours. `None` at
+	/// headed for; Fit counts as a step between its neighbors. `None` at
 	/// the end of the range.
 	pub fn step(&self, up: bool) -> Option<f32> {
 		let zoom = self.target_zoom();
@@ -377,7 +377,7 @@ impl Camera {
 	/// A pinch step: scales by `factor` about `anchor`, following the
 	/// fingers exactly within the zoom range and with resistance past it,
 	/// without clamping the origin (the fingers may drag the image off
-	/// centre; it settles when the pinch ends).
+	/// center; it settles when the pinch ends).
 	pub fn pinch(&mut self, factor: f32, anchor: [f32; 2]) {
 		if !factor.is_finite() || factor <= 0.0 {
 			return;
@@ -519,7 +519,7 @@ impl Camera {
 		self.fly(Pose { k: base.k, origin }, false, instant);
 	}
 
-	/// The viewport's centre.
+	/// The viewport's center.
 	pub fn center(&self) -> [f32; 2] {
 		[self.view[0] / 2.0, self.view[1] / 2.0]
 	}
@@ -607,11 +607,11 @@ impl Camera {
 	}
 }
 
-/// The pose `t` of the way from `a` to `b`: the visible centre (image
+/// The pose `t` of the way from `a` to `b`: the visible center (image
 /// space) linearly, the scale logarithmically.
 fn interpolate(a: Pose, b: Pose, view: [f32; 2], t: f32) -> Pose {
-	let centre = |p: Pose| [0, 1].map(|i| (view[i] / 2.0 - p.origin[i]) / p.k);
-	let (ca, cb) = (centre(a), centre(b));
+	let center = |p: Pose| [0, 1].map(|i| (view[i] / 2.0 - p.origin[i]) / p.k);
+	let (ca, cb) = (center(a), center(b));
 	let k = (a.k.ln() + (b.k.ln() - a.k.ln()) * t).exp();
 	let c = [0, 1].map(|i| ca[i] + (cb[i] - ca[i]) * t);
 	Pose { k, origin: [0, 1].map(|i| view[i] / 2.0 - c[i] * k) }
@@ -668,7 +668,7 @@ mod tests {
 		let [x, y, w, h] = c.rect();
 		assert!(w <= 1000.0 && h <= 800.0 && close(w / h, 2.0));
 		assert!(close(x + w / 2.0, 500.0) && close(y + h / 2.0, 400.0));
-		// A small image stays at 100%, centred.
+		// A small image stays at 100%, centered.
 		let c = cam([100.0, 50.0], 1.0, [1000.0, 800.0]);
 		assert_eq!(c.zoom(), 1.0);
 		assert_eq!(c.rect(), [450.0, 375.0, 100.0, 50.0]);

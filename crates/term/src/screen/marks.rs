@@ -1,4 +1,3 @@
-//! User marks (`docs/marks.rst`): colouring the cells a pattern matches, so an
 //! embedder can highlight search hits in the grid.
 //!
 //! A mark is a group number 1…3 carried by a cell (kitty stores it in two bits

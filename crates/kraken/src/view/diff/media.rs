@@ -9,7 +9,7 @@
 //! stepping the zoom of either side moves both, so the same region of the
 //! old and new image stays side by side. Each side's header carries its
 //! zoom menu and `ⓘ` metadata; the line under it reads the file's facts and,
-//! while the pointer is over the image, the pixel under it with its colour.
+//! while the pointer is over the image, the pixel under it with its color.
 //! Keys work on the focused side (see `stencil_editor::media`); ⌘+ / ⌘− /
 //! ⌘0 anywhere on the surface zoom the compare instead of the diff text.
 
@@ -318,7 +318,7 @@ pub fn zoom(app: &mut Kraken, step: Zoom) -> bool {
 }
 
 /// The context menu of image view `id` at viewport (`x`, `y`); `pixel`:
-/// the pointer is over the image (Copy colour applies).
+/// the pointer is over the image (Copy color applies).
 pub fn menu(app: &mut Kraken, id: u64, x: f32, y: f32, pixel: bool) {
 	let mut items = vec![
 		MenuItem::new("Copy image")
@@ -328,7 +328,7 @@ pub fn menu(app: &mut Kraken, id: u64, x: f32, y: f32, pixel: bool) {
 	];
 	if pixel {
 		items.push(
-			MenuItem::new("Copy colour")
+			MenuItem::new("Copy color")
 				.lead(Icon::Image)
 				.sub("⇧⌘C")
 				.on_click(move |app: &mut Kraken| editor_media::copy_color(app, id)),

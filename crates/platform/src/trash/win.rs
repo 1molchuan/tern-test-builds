@@ -108,7 +108,7 @@ pub fn trash_owned(owner: Option<HWND>, paths: &[PathBuf]) -> Vec<io::Result<Tra
 					Err(error) => io::Error::other(format!("{}: {}", from.display(), error.message())),
 					Ok(()) => io::Error::new(
 						io::ErrorKind::Interrupted,
-						format!("{}: cancelled", from.display()),
+						format!("{}: canceled", from.display()),
 					),
 				}),
 			});

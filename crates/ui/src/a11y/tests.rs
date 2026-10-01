@@ -163,8 +163,8 @@ fn incremental_updates_match_a_complete_build() {
 	let title = app.ui.append_text(heading, "Title");
 	let caption = el(&mut app, main, Tag::Span, &[("id", "cap")]);
 	let caption_text = app.ui.append_text(caption, "Caption");
-	let labelled = el(&mut app, main, Tag::Button, &[("aria-labelledby", "cap")]);
-	app.ui.append_text(labelled, "content");
+	let labeled = el(&mut app, main, Tag::Button, &[("aria-labelledby", "cap")]);
+	app.ui.append_text(labeled, "content");
 	let scroller = el(&mut app, main, Tag::Div, &[]);
 	app.ui.add_class(scroller, "scroll");
 	for row in 0..8 {
@@ -227,7 +227,7 @@ fn incremental_updates_match_a_complete_build() {
 
 	assert_eq!(platform.sync(&mut app, "unchanged"), 0, "no change, no update");
 
-	app.ui.set_attr(labelled, "aria-pressed", "true");
+	app.ui.set_attr(labeled, "aria-pressed", "true");
 	let count = platform.sync(&mut app, "attribute");
 	assert!(count <= 2, "an attribute change sends its element: {count} of {total}");
 
@@ -238,15 +238,15 @@ fn incremental_updates_match_a_complete_build() {
 	app.ui.set_text(caption_text, "Renamed caption");
 	platform.sync(&mut app, "labelledby target text");
 	let button = app.ui.accessibility_tree(Some("Test"));
-	assert_eq!(node(&button, labelled).label(), Some("Renamed caption"));
+	assert_eq!(node(&button, labeled).label(), Some("Renamed caption"));
 
 	app.ui.set_attr(caption, "id", "other");
 	platform.sync(&mut app, "labelledby target id");
-	app.ui.set_attr(labelled, "aria-labelledby", "other");
+	app.ui.set_attr(labeled, "aria-labelledby", "other");
 	platform.sync(&mut app, "labelledby list");
 	app.ui.detach(caption);
 	platform.sync(&mut app, "labelledby target detached");
-	app.ui.insert_before(main, caption, Some(labelled));
+	app.ui.insert_before(main, caption, Some(labeled));
 	platform.sync(&mut app, "labelledby target attached");
 
 	app.ui.set_text(label_text, "Full name");
@@ -297,11 +297,11 @@ fn incremental_updates_match_a_complete_build() {
 
 	app.ui.focus(field);
 	platform.sync(&mut app, "focus");
-	app.ui.focus(labelled);
+	app.ui.focus(labeled);
 	platform.sync(&mut app, "focus moved");
-	app.ui.set_style(labelled, "display:none");
+	app.ui.set_style(labeled, "display:none");
 	platform.sync(&mut app, "focused hidden");
-	app.ui.set_style(labelled, "");
+	app.ui.set_style(labeled, "");
 	platform.sync(&mut app, "focused shown");
 
 	app.ui.set_attr(fake, "role", "list");

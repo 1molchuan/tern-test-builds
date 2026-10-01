@@ -377,7 +377,7 @@ fn unescape_literal(s: &str) -> Vec<u8> {
 /// that `XTGETTCAP` reports for the `kitty-query-*` names.
 ///
 /// The screen fills in what its own state decides, through
-/// [`QueryInfo::with_screen`] (version, default colours, clipboard policy,
+/// [`QueryInfo::with_screen`] (version, default colors, clipboard policy,
 /// `allow_hyperlinks`); the embedder fills in what only the renderer knows,
 /// through [`crate::Config`]'s `query` field (`font_family`, the other font
 /// names, `font_size`, the DPI, `background_opacity`). A field left `None` is
@@ -410,7 +410,9 @@ pub struct QueryInfo {
 	pub dpi_x:              Option<f64>,
 	/// `kitty-query-dpi_y`: the vertical resolution of the screen.
 	pub dpi_y:              Option<f64>,
+	/// `kitty-query-foreground`: the default foreground color.
 	pub foreground:         Option<Rgb8>,
+	/// `kitty-query-background`: the default background color.
 	pub background:         Option<Rgb8>,
 	/// `kitty-query-background_opacity`: how opaque the background is, in
 	/// `0..=1`.
@@ -450,7 +452,7 @@ impl QueryInfo {
 	/// Fills in the facts the terminal's own state decides, for the screen to
 	/// call just before answering a query.
 	///
-	/// The version is the one XTVERSION reports, the colours are the palette's
+	/// The version is the one XTVERSION reports, the colors are the palette's
 	/// current defaults (so a program that changed them is reported back), the
 	/// clipboard policy is the one in force, and the hyperlink answer follows
 	/// the embedder's setting unless it set one itself.
@@ -540,7 +542,7 @@ fn answer(name: &str, info: &QueryInfo) -> Answer {
 	if name == "TN" || name == "name" {
 		return Answer::Value(term_name().as_bytes().to_vec());
 	}
-	// ncurses defines RGB as "this terminal can show direct colour". kitty's
+	// ncurses defines RGB as "this terminal can show direct color". kitty's
 	// entry leaves it out, and so answers it as unknown; answering it is more
 	// useful than copying that.
 	if name == "RGB" {
@@ -581,6 +583,7 @@ fn answer(name: &str, info: &QueryInfo) -> Answer {
 /// The value of one of the `query_terminal` kitten's queries, named without its
 /// `kitty-query-` prefix, or `None` for a name that is not one of them.
 ///
+/// The values are spelled the way kitty spells them: a color as `#rrggbb`,
 /// a size, a resolution and an opacity as `%g` prints them, and the clipboards
 /// as the words of the `clipboard_control` option.
 fn query_value(name: &str, info: &QueryInfo) -> Option<String> {

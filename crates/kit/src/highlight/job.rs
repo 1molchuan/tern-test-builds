@@ -100,12 +100,12 @@ struct State {
 	/// Both streams.
 	streams:   [Stream; STREAMS],
 	/// The handle dropped: the thread exits.
-	cancelled: bool,
+	canceled: bool,
 	/// Batches published since the view last synced.
 	fresh:     bool,
 	/// The thread holds a taken batch it has not published yet.
 	busy:      bool,
-	/// The thread is gone (no grammar, cancelled, or never started): queued
+	/// The thread is gone (no grammar, canceled, or never started): queued
 	/// input stays unhighlighted.
 	exited:    bool,
 }
@@ -121,9 +121,9 @@ impl State {
 struct Shared {
 	/// Queues and results.
 	state: Mutex<State>,
-	/// Signalled when input arrives or the job is cancelled.
+	/// Signaled when input arrives or the job is canceled.
 	ready: Condvar,
-	/// Signalled when the job stops being [`State::pending`].
+	/// Signaled when the job stops being [`State::pending`].
 	idle:  Condvar,
 }
 
@@ -153,7 +153,7 @@ pub(super) fn wait_all() -> bool {
 	let mut held = false;
 	for job in &jobs {
 		job.wait_idle();
-		held |= !job.state.lock().cancelled;
+		held |= !job.state.lock().canceled;
 	}
 	held
 }
@@ -185,7 +185,7 @@ impl Job {
 		let shared = Arc::new(Shared {
 			state: Mutex::new(State {
 				streams:   Default::default(),
-				cancelled: false,
+				canceled: false,
 				fresh:     false,
 				busy:      false,
 				exited:    false,
@@ -259,12 +259,12 @@ impl Job {
 
 impl Drop for Job {
 	fn drop(&mut self) {
-		self.shared.state.lock().cancelled = true;
+		self.shared.state.lock().canceled = true;
 		self.shared.ready.notify_one();
 	}
 }
 
-/// The thread: highlights queued batches until the job is cancelled (or
+/// The thread: highlights queued batches until the job is canceled (or
 /// its handle is gone).
 fn run(weak: &Weak<Shared>, grammar: &Grammar, wake: &dyn Fn()) {
 	let _exit = Exit(weak.clone());
@@ -281,7 +281,7 @@ fn run(weak: &Weak<Shared>, grammar: &Grammar, wake: &dyn Fn()) {
 		let (stream, start, parts) = {
 			let mut state = shared.state.lock();
 			loop {
-				if state.cancelled {
+				if state.canceled {
 					return;
 				}
 				// Alternate between the streams that have input.
@@ -317,7 +317,7 @@ fn run(weak: &Weak<Shared>, grammar: &Grammar, wake: &dyn Fn()) {
 		}
 		let mut state = shared.state.lock();
 		state.busy = false;
-		if state.cancelled {
+		if state.canceled {
 			return;
 		}
 		let published = !spans.is_empty();

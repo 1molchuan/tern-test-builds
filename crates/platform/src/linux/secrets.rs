@@ -1,6 +1,6 @@
 //! Secure storage in the Secret Service (GNOME Keyring, KWallet) through
 //! libsecret's `secret-tool`: items with the attributes `service` and
-//! `account`, labelled with the service.
+//! `account`, labeled with the service.
 //!
 //! Secrets are stored hex-encoded behind [`MARKER`] (the tool reads and
 //! writes text); an item without the marker, stored by something else, is

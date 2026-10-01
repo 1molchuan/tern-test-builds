@@ -42,7 +42,7 @@ use crate::{
 
 /// Swipe progress that moves one level.
 pub const LEVEL_PROGRESS: f32 = 0.5;
-/// Fraction of a level a released gesture must have travelled to commit
+/// Fraction of a level a released gesture must have traveled to commit
 /// it.
 pub const COMMIT_LEVEL: f32 = 0.35;
 /// Spring stiffness of a released gesture settling.
@@ -152,9 +152,9 @@ pub fn position(from: Level, way: Way, progress: f32) -> f32 {
 }
 
 /// Where a gesture from `from` going `way` settles when the fingers lift at
-/// `progress`: every level it travelled at least [`COMMIT_LEVEL`] of is
+/// `progress`: every level it traveled at least [`COMMIT_LEVEL`] of is
 /// taken. `committed` is the engine's verdict (past half the swipe or
-/// flicked on): a commit takes at least one level; a gesture it cancelled
+/// flicked on): a commit takes at least one level; a gesture it canceled
 /// past half the swipe was flicked back and returns to `from`.
 pub fn settle(from: Level, way: Way, progress: f32, committed: bool) -> Level {
 	if !committed && progress >= stencil_ui::input::SWIPE_COMMIT {
@@ -429,7 +429,7 @@ fn swipe(app: &mut Tern, ev: &mut Event) {
 				apply(app);
 			}
 		},
-		ScrollPhase::Ended | ScrollPhase::Cancelled => {
+		ScrollPhase::Ended | ScrollPhase::Canceled => {
 			let committed = ev.phase == ScrollPhase::Ended;
 			let to = match app.peek.gesture.take() {
 				Some((from, way)) => settle(from, way, ev.progress, committed),
@@ -1193,7 +1193,7 @@ mod tests {
 	}
 
 	#[test]
-	fn releases_take_every_level_travelled_past_the_threshold() {
+	fn releases_take_every_level_traveled_past_the_threshold() {
 		// Under the threshold: back where it started.
 		assert_eq!(settle(Level::Closed, Way::Deeper, 0.15, false), Level::Closed);
 		// Past a third of a level: that level.
@@ -1203,7 +1203,7 @@ mod tests {
 		// Far enough for two.
 		assert_eq!(settle(Level::Closed, Way::Deeper, 0.7, true), Level::Mission);
 		assert_eq!(settle(Level::Closed, Way::Deeper, 0.6, true), Level::Peek);
-		// Cancelled past half the swipe: flicked back.
+		// Canceled past half the swipe: flicked back.
 		assert_eq!(settle(Level::Closed, Way::Deeper, 0.8, false), Level::Closed);
 		// Back up.
 		assert_eq!(settle(Level::Mission, Way::Back, 0.3, true), Level::Peek);

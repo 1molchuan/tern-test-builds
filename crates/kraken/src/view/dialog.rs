@@ -733,7 +733,7 @@ fn switch_provider(app: &mut Kraken, provider: Provider) {
 	build(app);
 }
 
-/// A labelled single-line field.
+/// A labeled single-line field.
 fn input(
 	app: &mut Kraken,
 	parent: NodeId,
@@ -757,7 +757,7 @@ fn input(
 	r.input
 }
 
-/// A labelled multi-line field.
+/// A labeled multi-line field.
 fn textarea(
 	app: &mut Kraken,
 	parent: NodeId,
@@ -779,7 +779,7 @@ fn textarea(
 	r.input
 }
 
-/// A labelled path picker (list kept open under the field).
+/// A labeled path picker (list kept open under the field).
 fn picker(app: &mut Kraken, parent: NodeId, f: F, label: &str, value: &str, kind: Kind) {
 	let ui = &mut app.ui;
 	let field =

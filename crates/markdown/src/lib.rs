@@ -91,7 +91,7 @@ pub enum Block<'a> {
 	},
 	/// GitHub-style `> [!KIND]` callout.
 	Callout {
-		/// Callout flavour.
+		/// Callout flavor.
 		kind:   CalloutKind,
 		/// Body blocks (after the `[!KIND]` marker line).
 		blocks: Vec<Self>,
@@ -206,7 +206,7 @@ pub enum Align {
 	Right,
 }
 
-/// Callout flavour (`> [!NOTE]` etc.).
+/// Callout flavor (`> [!NOTE]` etc.).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CalloutKind {
 	/// `[!NOTE]`.

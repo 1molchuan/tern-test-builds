@@ -407,7 +407,7 @@ impl Terminal {
 			.master
 			.try_clone_reader()
 			.map_err(|e| TermError::Io(e.to_string()))?;
-		// Programs drawing in the legacy console's default colours write its
+		// Programs drawing in the legacy console's default colors write its
 		// black background as SGR 40: the default background instead.
 		#[cfg(windows)]
 		let reader: Box<dyn Read + Send> = Box::new(conpty_output::BlackAsDefault::new(reader));
@@ -876,7 +876,7 @@ impl Terminal {
 		if unsafe { libc::tcgetattr(fd, attrs.as_mut_ptr()) } != 0 {
 			return false;
 		}
-		// SAFETY: `tcgetattr` returned 0, so it initialised `attrs`.
+		// SAFETY: `tcgetattr` returned 0, so it initialized `attrs`.
 		let attrs = unsafe { attrs.assume_init() };
 		if attrs.c_lflag & libc::ISIG == 0 {
 			return false;

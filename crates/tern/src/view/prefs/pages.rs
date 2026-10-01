@@ -341,9 +341,9 @@ pub fn terminal(app: &mut Tern) {
 		(
 			"Bold text",
 			String::from(if profile::GRID.bold_is_bright {
-				"Bright colours"
+				"Bright colors"
 			} else {
-				"Same colours"
+				"Same colors"
 			}),
 		),
 		("TERM_PROGRAM", String::from("tern")),

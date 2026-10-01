@@ -1,5 +1,5 @@
-# Right-clicking a tab opens its menu (rename, tidy, colour swatches, new, move, close); a swatch
-# labels the tab: a dot before its title, and the active tab's fill takes the colour.
+# Right-clicking a tab opens its menu (rename, tidy, color swatches, new, move, close); a swatch
+# labels the tab: a dot before its title, and the active tab's fill takes the color.
 layout tiles
 ready
 tab new

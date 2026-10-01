@@ -181,7 +181,7 @@
 	typeset -g POWERLEVEL9K_TRANSIENT_PROMPT=off
 }
 
-# The wizard's git formatter: $1 is 1 for fresh state, 0 while it loads (grey).
+# The wizard's git formatter: $1 is 1 for fresh state, 0 while it loads (gray).
 _npp_style_git() {
 	emulate -L zsh
 	if [[ -n $P9K_CONTENT ]]; then

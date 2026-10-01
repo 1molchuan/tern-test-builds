@@ -10,7 +10,7 @@
 //!
 //! Span DOM: a span with no style is a bare text node; a styled one is
 //! `span.sf-t-<token>…` (omp theme tokens mapped by [`crate::tokens`],
-//! coloured by the program palette's variable when it has one);
+//! colored by the program palette's variable when it has one);
 //! `href` spans are `span.sf-link` that open on ⌘-click; `fx:"shimmer"` and
 //! `fx:"pulse"` add `sf-fx-*`, their loops phased to the document clock so a
 //! redrawn span carries on where the last one was. `icon` spans hold a Nerd

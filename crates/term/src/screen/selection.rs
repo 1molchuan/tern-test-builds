@@ -50,7 +50,7 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-	/// A selection from `anchor` to `to`, normalised, in `mode`.
+	/// A selection from `anchor` to `to`, normalized, in `mode`.
 	fn new(anchor: Point, to: Point, mode: SelectionMode, rectangle: bool) -> Self {
 		Self { start: anchor.min(to), end: anchor.max(to), anchor, mode, rectangle }
 	}

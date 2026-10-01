@@ -210,7 +210,7 @@ impl kit::Page for Page {
 				"An OpenAI-compatible chat-completions endpoint for explaining commits and writing \
 				 messages. KRAKEN_AI_* environment variables take precedence."
 			},
-			Self::Experimental => "Switches for behaviour that is still settling.",
+			Self::Experimental => "Switches for behavior that is still settling.",
 			Self::Encoding => "How blob bytes decode to text in diffs and the file view.",
 			Self::Gitflow => {
 				"Branch names and prefixes git-flow uses, and initializing it in this repository."

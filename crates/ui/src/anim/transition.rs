@@ -1,5 +1,5 @@
 //! CSS Transitions 1 §3 (with Blink's reversing shortening): starting,
-//! retargeting and cancelling transitions on a style change.
+//! retargeting and canceling transitions on a style change.
 
 use super::{
 	NodeAnim,

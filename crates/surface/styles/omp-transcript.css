@@ -69,7 +69,7 @@
 .sf-section[data-role^="omp.thinking"]>.sf-section-body{align-self:stretch;margin:4px 0 0 3px;padding:0 0 0 10px;box-shadow:inset 1px 0 0 var(--l2);
   color:var(--sf-p-thinkingText,var(--t3));font-style:italic;line-height:var(--sf-lh)}
 .sf-section[data-role^="omp.thinking"]>.sf-section-body .md{color:inherit}
-/* live: starburst in the level colour, ticking timer, rate; the thought streams in whole */
+/* live: starburst in the level color, ticking timer, rate; the thought streams in whole */
 [data-role="omp.thinking.spin"]{color:var(--sf-p-thinkingMedium,var(--accent))}
 .sf-section[data-role="omp.thinking.live"]>.sf-section-head :is(.sf-elapsed,.sf-rate){font-variant-numeric:tabular-nums;color:var(--t4)}
 /* hidden (Ctrl+T): a faint ghost keeps the history honest */
@@ -112,7 +112,7 @@
 .sf-section[data-role^="omp.notice."]>.sf-section-body{margin-left:6px;padding-left:16px;color:var(--t3);font-size:12px}
 [data-role="omp.marker.served-model"] .sf-icon{color:rgb(var(--sf-warn-rgb))}
 
-/* ---------- compaction / handoff / branch: a centred divider chip */
+/* ---------- compaction / handoff / branch: a centered divider chip */
 .sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head{justify-content:center;gap:10px;margin:0;padding:0;background:none}
 .sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head::before,
 .sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head::after{content:"";flex:1;height:1px;background:var(--l2)}

@@ -27,7 +27,7 @@
 #
 # The segments follow p10k's `_p9k_prompt_segment`: each one is a state, a
 # background, a foreground, an icon and content, resolved against the user's
-# POWERLEVEL9K_* parameters exactly like p10k does (per-state colours, icons
+# POWERLEVEL9K_* parameters exactly like p10k does (per-state colors, icons
 # from p10k's icon table in native-prompt-icons, *_VISUAL_IDENTIFIER_EXPANSION,
 # *_CONTENT_EXPANSION, *_PREFIX/SUFFIX, *_SHOW_ON_COMMAND). The `styled` look
 # sends the assembled segments with p10k's separators and frame; the `native`
@@ -42,7 +42,7 @@
 #   _npp_segment STATE BG FG ICON CONTENT [TONE [TEXT STYLE]...]
 #
 #   STATE    upper-case state suffix (`NOT_WRITABLE`), or empty
-#   BG, FG   p10k's default colours for the segment
+#   BG, FG   p10k's default colors for the segment
 #   ICON     an icon name from p10k's table (`LOCK_ICON`), a literal icon
 #            prefixed with $'\1', or empty
 #   CONTENT  the content as a prompt string (`%` in data escaped as `%%`)
@@ -221,7 +221,7 @@ if [[ $_npp_style != imported ]] || ! _npp_cached_fallback; then
 fi
 
 # ---------------------------------------------------------------------------
-# Parameters, colours and icons (p10k's _p9k_param, _p9k_color, _p9k_get_icon)
+# Parameters, colors and icons (p10k's _p9k_param, _p9k_color, _p9k_get_icon)
 # ---------------------------------------------------------------------------
 
 # _npp_param SEG STATE NAME DEFAULT: POWERLEVEL9K_<SEG>_<STATE>_<NAME>, then
@@ -241,7 +241,7 @@ _npp_param() {
 	REPLY=$4
 }
 
-# A colour as p10k writes it into %F{…}/%K{…}.
+# A color as p10k writes it into %F{…}/%K{…}.
 _npp_tcolor() {
 	if [[ $1 == <-> ]]; then
 		REPLY=${(l.3..0.)1}
@@ -296,7 +296,7 @@ _npp_str() {
 # ---------------------------------------------------------------------------
 
 # Everything about a segment that depends only on the configuration, cached
-# per kind, state, side and default colours: fields of _npp_sc values.
+# per kind, state, side and default colors: fields of _npp_sc values.
 #   1 bg  2 fg  3 style  4 icon  5 sep  6 subsep  7 start  8 end  9 lsp  10 rsp
 #   11 fg for the next separator  12 icon expansion  13 content expansion
 #   14 icon before content  15 prefix  16 suffix  17 icon style  18 middle ws

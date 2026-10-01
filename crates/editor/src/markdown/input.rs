@@ -1,7 +1,7 @@
 //! The editor's input: text intents from the edit context (typing, IME
 //! composition, editing commands, paste), the Markdown chords
 //! ([`super::keys`]), the pointer (caret, word and block selection, atoms,
-//! links, the margin), drops of files, and the clipboard with its HTML flavour.
+//! links, the margin), drops of files, and the clipboard with its HTML flavor.
 //!
 //! Every handler re-borrows the editor and its document through
 //! [`EditorHost::editor`] and gives the borrow back before telling the host
@@ -139,7 +139,7 @@ pub fn wire<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, id: u64) {
 
 impl MarkdownEditor {
 	/// The context of the chunks holding `range` (and, `wide`, one chunk
-	/// on each side: block ops reach the neighbouring block) for an op.
+	/// on each side: block ops reach the neighboring block) for an op.
 	pub(super) fn ctx<R>(
 		&mut self,
 		range: Range<usize>,
@@ -1255,7 +1255,7 @@ impl MarkdownEditor {
 	}
 
 	/// An IME composition: its text shows inline at the caret (in the
-	/// text node there, split around it) until committed or cancelled.
+	/// text node there, split around it) until committed or canceled.
 	fn preedit<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, text: String) {
 		if text.is_empty() {
 			self.preedit = None;

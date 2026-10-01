@@ -578,7 +578,7 @@ fn renderer_with(gpu: &Gpu, antialias: bool, msaa: u32) -> Renderer {
 	renderer
 }
 
-/// A red disc of radius 20 centred in a 60 px square on white.
+/// A red disc of radius 20 centered in a 60 px square on white.
 fn disc() -> Scene {
 	let mut scene = Scene::new();
 	scene.fill(Rect::new(10.3, 10.3, 40.0, 40.0), Radii::all(20.0), &Paint::Solid(RED));

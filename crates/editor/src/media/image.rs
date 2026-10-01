@@ -13,14 +13,14 @@
 //!
 //! | Keys | Action |
 //! |---|---|
-//! | ⌘+ / ⌘= / `=` , ⌘− / `-` | zoom one step (25 · 33 · 50 · 67 · 100 · 150 · 200 · 300 · 400 · 800 · 1600 · 3200%) about the centre |
+//! | ⌘+ / ⌘= / `=` , ⌘− / `-` | zoom one step (25 · 33 · 50 · 67 · 100 · 150 · 200 · 300 · 400 · 800 · 1600 · 3200%) about the center |
 //! | ⌘0 / `0` | fit |
-//! | `f` | fit ↔ 100% at the centre (as smart magnify and double-click at the pointer) |
+//! | `f` | fit ↔ 100% at the center (as smart magnify and double-click at the pointer) |
 //! | `i` | the metadata popover |
 //! | Space | play/pause an animation; held, the image pans with the pointer |
 //! | ← / → | previous/next frame of a paused animation; else pan |
 //! | ↑ / ↓, `PageUp` / `PageDown`, Home / End | pan |
-//! | ⌘C | copy the image; ⇧⌘C the colour under the pointer |
+//! | ⌘C | copy the image; ⇧⌘C the color under the pointer |
 //! | Esc | close the popover |
 //!
 //! Pointer: pinch zooms about the fingers (past the range with resistance,
@@ -88,13 +88,13 @@ pub struct ImageFacts {
 	pub format:  &'static str,
 	/// Bits per sample (0 for SVG).
 	pub depth:   u8,
-	/// The colour type (`RGBA`, …; empty for SVG).
+	/// The color type (`RGBA`, …; empty for SVG).
 	pub color:   &'static str,
 	/// The file's size.
 	pub bytes:   u64,
 	/// The zoom, in percent.
 	pub zoom:    f32,
-	/// The pixel under the pointer and its colour.
+	/// The pixel under the pointer and its color.
 	pub pointer: Option<(u32, u32, Rgba8)>,
 	/// The shown frame (1-based) and the frame count, for animations.
 	pub frame:   Option<(u32, u32)>,
@@ -583,7 +583,7 @@ impl ImageView {
 		}
 	}
 
-	/// Zooms to `zoom` about `anchor` (stage px; the centre when `None`).
+	/// Zooms to `zoom` about `anchor` (stage px; the center when `None`).
 	pub fn zoom<A: 'static>(&mut self, ui: &mut Ui<A>, zoom: Zoom, anchor: Option<[f32; 2]>) {
 		let instant = ui.reduced_motion;
 		let dpr = ui.scale;
@@ -600,7 +600,7 @@ impl ImageView {
 		ui.mark_paint(self.stage);
 	}
 
-	/// Zooms one step in or out about the centre (⌘+, ⌘−).
+	/// Zooms one step in or out about the center (⌘+, ⌘−).
 	pub fn step_zoom<A: 'static>(&mut self, ui: &mut Ui<A>, up: bool) {
 		let Some(next) = self.camera.as_ref().and_then(|c| c.step(up)) else {
 			return;
@@ -617,7 +617,7 @@ impl ImageView {
 		}
 	}
 
-	/// The pixel under stage point `at`, with its colour when known now.
+	/// The pixel under stage point `at`, with its color when known now.
 	fn read(&mut self, at: Option<[f32; 2]>, dpr: f32) -> Option<(u32, u32, Rgba8)> {
 		let at = at?;
 		let cam = self.camera.as_ref()?;
@@ -1048,7 +1048,7 @@ impl ImageView {
 		to_local(ui, self.stage, x, y)
 	}
 
-	/// The hovered colour as `#RRGGBBAA`, when the pointer is over a pixel.
+	/// The hovered color as `#RRGGBBAA`, when the pointer is over a pixel.
 	pub fn hovered_hex(&self) -> Option<String> {
 		self.readout.map(|(_, _, c)| hex(c))
 	}
@@ -1097,14 +1097,14 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 	toast(app.ui(), "Copied image", &format!("{} × {}", bitmap.width, bitmap.height));
 }
 
-/// Copies the colour under the pointer as `#RRGGBBAA` (⇧⌘C, Copy colour).
+/// Copies the color under the pointer as `#RRGGBBAA` (⇧⌘C, Copy color).
 pub fn copy_color<A: EditorHost>(app: &mut A, id: u64) {
 	let Some(Some(hex)) = with(app, id, |_, v| v.hovered_hex()) else {
 		return;
 	};
 	let ui = app.ui();
 	ui.input.copied = Some(hex.clone());
-	toast(ui, "Copied colour", &hex);
+	toast(ui, "Copied color", &hex);
 }
 
 /// The image's keys (see the module docs).
@@ -1387,7 +1387,7 @@ fn magnify<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			return;
 		};
 		match phase {
-			ScrollPhase::Ended | ScrollPhase::Cancelled => cam.pinch_end(at, instant),
+			ScrollPhase::Ended | ScrollPhase::Canceled => cam.pinch_end(at, instant),
 			ScrollPhase::None => {
 				cam.pinch(scale, at);
 				cam.pinch_end(at, true);

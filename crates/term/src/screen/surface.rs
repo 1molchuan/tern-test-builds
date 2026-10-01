@@ -61,7 +61,7 @@ impl Screen {
 	}
 
 	/// Sets what the `hello` reply tells programs, and whether surfaces are
-	/// modelled at all (when not, every TSP message is ignored). Sends
+	/// modeled at all (when not, every TSP message is ignored). Sends
 	/// nothing: the host reports `theme`/`motion` changes itself.
 	pub const fn set_surface_env(&mut self, env: SurfaceEnv) {
 		self.surfaces.env = env;

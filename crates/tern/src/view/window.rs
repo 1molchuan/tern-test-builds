@@ -1,6 +1,6 @@
 //! Tern as a `stencil-window` [`Doc`]: its window options and hooks.
 //!
-//! The traffic lights sit in the tab bar, re-centred for each layout's bar
+//! The traffic lights sit in the tab bar, re-centered for each layout's bar
 //! ([`tabbar::titlebar_height`]); the theme follows the system
 //! appearance (unless pinned); terminal output wakes the window, which
 //! parses it on the UI thread ([`Tern::poll`]).

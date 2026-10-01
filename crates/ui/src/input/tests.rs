@@ -565,7 +565,7 @@ fn tooltip_shows_once_the_pointer_rests_on_the_nearest_title() {
 }
 
 #[test]
-fn tooltip_stays_warm_across_neighbours() {
+fn tooltip_stays_warm_across_neighbors() {
 	let (mut app, a, b, gap) = tooltip_app();
 	send(&mut app, move_to(), Some(a));
 	assert_eq!(tip_at(&mut app, 500.0).map(|t| t.0), Some(a));
@@ -630,15 +630,15 @@ fn icon_only_controls_use_their_aria_label() {
 	let body = app.ui.body();
 	let icon = el(&mut app, body, Tag::Button);
 	let glyph = el(&mut app, icon, Tag::Span);
-	let labelled = el(&mut app, body, Tag::Button);
+	let labeled = el(&mut app, body, Tag::Button);
 	let region = el(&mut app, body, Tag::Div);
 	app.ui.set_attr(icon, "aria-label", "Fetch");
-	app.ui.set_attr(labelled, "aria-label", "Push");
-	app.ui.append_text(labelled, "Push");
+	app.ui.set_attr(labeled, "aria-label", "Push");
+	app.ui.append_text(labeled, "Push");
 	app.ui.set_attr(region, "aria-label", "Graph");
 	send(&mut app, move_to(), Some(glyph));
 	assert_eq!(tip_at(&mut app, 500.0), Some((icon, "Fetch".to_owned())));
-	send(&mut app, move_to(), Some(labelled));
+	send(&mut app, move_to(), Some(labeled));
 	assert_eq!(tip_at(&mut app, 1500.0), None, "visible text already names it");
 	send(&mut app, move_to(), Some(region));
 	assert_eq!(tip_at(&mut app, 2500.0), None, "not a control");
@@ -1861,7 +1861,7 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 	{
 		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
 	}
-	assert_eq!(app.log.last().map(String::as_str), Some("swipe Right Cancelled 0.19"));
+	assert_eq!(app.log.last().map(String::as_str), Some("swipe Right Canceled 0.19"));
 
 	// Far, then a flick back: springs back too.
 	let (mut app, _, item) = swipe_app(true);
@@ -1874,7 +1874,7 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 		"swipe Left Began 0.00",
 		"swipe Left Changed 0.73",
 		"swipe Left Changed 0.65",
-		"swipe Left Cancelled 0.65"
+		"swipe Left Canceled 0.65"
 	]);
 
 	// A new gesture before the end cancels the claimed one.
@@ -1882,12 +1882,12 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 	for (dx, phase) in [(-6.0, Began), (-30.0, Changed), (-6.0, Began)] {
 		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
 	}
-	assert_eq!(app.log[2..], ["swipe Right Began 0.00", "swipe Right Cancelled 0.14", "wheel"]);
+	assert_eq!(app.log[2..], ["swipe Right Began 0.00", "swipe Right Canceled 0.14", "wheel"]);
 }
 
 #[test]
 fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repeat() {
-	use ScrollPhase::{Began, Cancelled, Changed, Ended};
+	use ScrollPhase::{Began, Canceled, Changed, Ended};
 	let fingers = |dx, dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx, dy, phase };
 	let (mut app, s, item) = swipe_app(true);
 	for (dy, phase) in [(0.0, Began), (4.0, Changed), (60.0, Changed), (80.0, Changed), (0.0, Ended)]
@@ -1914,12 +1914,12 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 	for (dy, phase) in [(0.0, Began), (-20.0, Changed), (-5.0, Changed), (0.0, Ended)] {
 		send(&mut app, fingers(0.0, dy, phase), Some(item));
 	}
-	assert_eq!(app.log.last().map(String::as_str), Some("swipe Up Cancelled 0.10"));
+	assert_eq!(app.log.last().map(String::as_str), Some("swipe Up Canceled 0.10"));
 	let (mut app, _, item) = swipe_app(true);
-	for (dy, phase) in [(0.0, Began), (200.0, Changed), (0.0, Cancelled)] {
+	for (dy, phase) in [(0.0, Began), (200.0, Changed), (0.0, Canceled)] {
 		send(&mut app, fingers(0.0, dy, phase), Some(item));
 	}
-	assert_eq!(app.log.last().map(String::as_str), Some("swipe Down Cancelled 0.78"));
+	assert_eq!(app.log.last().map(String::as_str), Some("swipe Down Canceled 0.78"));
 
 	// Unclaimed: offered once, then ignored.
 	let (mut app, _, item) = swipe_app(false);
@@ -2103,7 +2103,7 @@ fn a_pan_whose_scroller_the_cancel_rerendered_pans_nothing() {
 }
 
 #[test]
-fn a_touch_drag_pans_the_scroller_after_cancelling_the_press() {
+fn a_touch_drag_pans_the_scroller_after_canceling_the_press() {
 	let (mut app, s, items) = scroller_app("");
 	log_presses(&mut app, items[0]);
 	send(&mut app, touch_down(1, 50.0, 80.0), Some(items[0]));

@@ -752,7 +752,7 @@ impl Session {
 		let changed = !attempts.is_empty();
 		for Attempt { host, result } in attempts {
 			if self.host(host).is_none() {
-				// Cancelled while connecting.
+				// Canceled while connecting.
 				if let Ok((client, _)) = result {
 					client.detach();
 				}

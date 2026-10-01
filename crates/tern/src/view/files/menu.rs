@@ -21,7 +21,7 @@ enum Target {
 	Many(bool),
 }
 
-/// Action `id` labelled `label` with keycaps `keys` (Electron syntax, or
+/// Action `id` labeled `label` with keycaps `keys` (Electron syntax, or
 /// empty), enabled when `on`.
 fn act(id: &str, label: &str, keys: &str, on: bool) -> Action {
 	let a = Action::new(id, label).enabled(on);

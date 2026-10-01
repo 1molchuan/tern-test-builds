@@ -618,7 +618,7 @@ pub fn shown(app: &Kraken) -> bool {
 }
 
 /// Moves the caret to the next (`delta > 0`) or previous change and
-/// centres it; false at either end (the caller rolls into the adjacent
+/// centers it; false at either end (the caller rolls into the adjacent
 /// file).
 pub fn step_change(app: &mut Kraken, delta: isize) -> bool {
 	let moved = {

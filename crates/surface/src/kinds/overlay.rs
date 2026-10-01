@@ -46,7 +46,7 @@ const CARET_INSET: f32 = 10.0;
 /// Where an overlay goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Anchor {
-	/// Centred in the layer.
+	/// Centered in the layer.
 	Center,
 	/// Near the top.
 	Top,
@@ -64,7 +64,7 @@ enum Anchor {
 }
 
 impl Anchor {
-	/// Parses the wire `anchor`; anything unknown centres.
+	/// Parses the wire `anchor`; anything unknown centers.
 	fn parse(value: Option<&Value>) -> Self {
 		match value {
 			Some(Value::String(s)) if s == "top" => Self::Top,

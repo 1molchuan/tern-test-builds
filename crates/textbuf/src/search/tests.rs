@@ -91,7 +91,7 @@ fn all(rope: &Rope, q: &Query) -> Vec<Range<usize>> {
 	})
 	.unwrap();
 	assert_eq!(found.count, out.len());
-	assert!(!found.capped && !found.cancelled);
+	assert!(!found.capped && !found.canceled);
 	out
 }
 
@@ -254,9 +254,9 @@ fn a_set_cancel_flag_stops_the_scan() {
 	for regex in [false, true] {
 		let q = Query { pattern: "y".into(), case: true, regex, ..Query::default() };
 		let found = find_all(&rope, &q, MAX_MATCHES, &cancel, |_| {}).unwrap();
-		assert!(found.cancelled);
+		assert!(found.canceled);
 	}
 	let q = Query { pattern: "x".into(), case: true, ..Query::default() };
 	let found = find_all(&rope, &q, 2500, &AtomicBool::new(false), |_| {}).unwrap();
-	assert_eq!(found, Found { count: 2500, capped: true, cancelled: false });
+	assert_eq!(found, Found { count: 2500, capped: true, canceled: false });
 }

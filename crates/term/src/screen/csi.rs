@@ -653,7 +653,7 @@ mod tests {
 			.collect()
 	}
 
-	/// Visible row `row` (honouring the scroll offset) as the renderer sees
+	/// Visible row `row` (honoring the scroll offset) as the renderer sees
 	/// it, for rows that came out of the scrollback.
 	fn visible_text(screen: &Screen, row: u16) -> String {
 		screen.runs(row).into_iter().map(|run| run.text).collect()

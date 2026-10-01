@@ -86,7 +86,7 @@ pub struct DockItem {
 	/// Stable id (callbacks and reconciliation key).
 	id:         String,
 	/// Document name (the accessible name, and the default initials and
-	/// colours).
+	/// colors).
 	name:       String,
 	/// What the tooltip and accessible name add after the name (`main · 3
 	/// changes`).
@@ -272,7 +272,7 @@ struct Press {
 	from:   usize,
 	/// Pointer y at the press.
 	y0:     f32,
-	/// Distance between neighbouring marks.
+	/// Distance between neighboring marks.
 	pitch:  f32,
 	/// Past the threshold: the mark follows the pointer.
 	lifted: bool,
@@ -537,7 +537,7 @@ impl DockHandle {
 		Some((at, s.marks[at].item.id.clone(), button))
 	}
 
-	/// The distance between neighbouring marks' slots.
+	/// The distance between neighboring marks' slots.
 	fn pitch<A: 'static>(&self, ui: &mut Ui<A>) -> f32 {
 		let (first, second) = {
 			let s = self.state.borrow();

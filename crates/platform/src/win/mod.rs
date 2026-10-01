@@ -60,7 +60,7 @@
 //! events of their own kind and id with pressure (`0..=1024` scaled to
 //! `0..=1`), pen tilt and the primary flag. A contact is the left button;
 //! taps count like clicks (the double-click time, a fingertip-wide slop); a
-//! pen in range hovers with unpressed moves; a cancelled contact or lost
+//! pen in range hovers with unpressed moves; a canceled contact or lost
 //! pointer capture is [`Event::PointerCancel`](crate::Event::PointerCancel).
 //! The system's touch and pen feedback (contact visualization, tap and
 //! press-and-hold indicators, press-and-hold right-click) is off for the

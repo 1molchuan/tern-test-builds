@@ -8,7 +8,7 @@
 //! lasts at most [`SLICE_MS`], after which its results are published, the
 //! window is woken and the task goes to the back of the queue — so batches
 //! stream in steadily, a new task never waits behind a long one, and a
-//! cancelled task stops within one slice. wasm32 has no threads: the same
+//! canceled task stops within one slice. wasm32 has no threads: the same
 //! queue runs cooperatively on the UI thread, one [`SLICE_MS`] slice per
 //! `ui.after(0)` callback ([`drive`]), so the page stays responsive.
 //!
@@ -65,14 +65,14 @@ impl Budget {
 		Self { until: Instant::now() + slice, cancel }
 	}
 
-	/// Whether the slice is over (time is up, or the task was cancelled).
+	/// Whether the slice is over (time is up, or the task was canceled).
 	/// Cheap enough to call per line.
 	pub fn over(&self) -> bool {
 		self.cancel.load(Ordering::Relaxed) || Instant::now() >= self.until
 	}
 
-	/// Whether the task was cancelled.
-	pub fn cancelled(&self) -> bool {
+	/// Whether the task was canceled.
+	pub fn canceled(&self) -> bool {
 		self.cancel.load(Ordering::Relaxed)
 	}
 }
@@ -109,7 +109,7 @@ impl<O> Drop for Handle<O> {
 
 /// A queued task with its channel, type-erased.
 trait Job: Send {
-	/// Runs one slice; true when the job is over (finished or cancelled).
+	/// Runs one slice; true when the job is over (finished or canceled).
 	fn slice(&mut self) -> bool;
 }
 
@@ -148,7 +148,7 @@ impl<T: Task> Job for Queued<T> {
 		if published || finished {
 			(self.wake)();
 		}
-		finished || budget.cancelled()
+		finished || budget.canceled()
 	}
 }
 
@@ -342,7 +342,7 @@ mod tests {
 		let cancel = Arc::clone(&handle.cancel);
 		drop(handle);
 		assert!(cancel.load(Ordering::Relaxed));
-		// A second task still runs: the cancelled one left the queue.
+		// A second task still runs: the canceled one left the queue.
 		let next = spawn(Count { at: 0, to: 10 }, nowake());
 		let start = Instant::now();
 		while !next.drain(|_| {}) {

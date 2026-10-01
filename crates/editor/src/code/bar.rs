@@ -35,11 +35,11 @@ pub struct BarFrame {
 	ticks:   Vec<u64>,
 	/// Ticks changed since the last check.
 	changed: bool,
-	/// Thumb and tick colours with the property texts they came from.
+	/// Thumb and tick colors with the property texts they came from.
 	colors:  [(Option<Box<str>>, Rgba); 2],
 }
 
-/// The colour of custom property `name`, re-parsed only when its text
+/// The color of custom property `name`, re-parsed only when its text
 /// changed since `cached`.
 fn color(
 	style: &stencil_ui::ComputedStyle,

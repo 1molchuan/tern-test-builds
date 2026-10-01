@@ -1202,7 +1202,7 @@ mod tests {
 	}
 
 	#[test]
-	fn mac_chords_work_beside_the_profile_without_shadowing_their_neighbours() {
+	fn mac_chords_work_beside_the_profile_without_shadowing_their_neighbors() {
 		let cmd = |key| first(key, false, false, false, true);
 		let shift_cmd = |key| first(key, true, false, false, true);
 		assert_eq!(cmd(Key::Char('3')), Some(Action::Tab(2)));

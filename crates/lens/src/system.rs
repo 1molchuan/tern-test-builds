@@ -30,7 +30,7 @@ const DAYS: [&str; 7] = ["d0", "d1", "d2", "d3", "d4", "d5", "d6"];
 const MASK: &str = "••••";
 /// Words that make an environment variable name look like it holds a secret.
 const SECRETS: [&str; 5] = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "KEY"];
-/// Meter part colours (omp theme tokens): memory in use, caches, wired,
+/// Meter part colors (omp theme tokens): memory in use, caches, wired,
 /// inactive.
 const PART_USED: &str = "statusLineModel";
 const PART_CACHE: &str = "statusLineContext";

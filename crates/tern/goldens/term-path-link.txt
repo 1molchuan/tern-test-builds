@@ -1,4 +1,4 @@
-# ⌘ over a path in terminal output: the path with its line and column is underlined in the accent colour
+# ⌘ over a path in terminal output: the path with its line and column is underlined in the accent color
 # and the pointer is a hand (a path that does not exist gets nothing); ⌘-click opens the file in a
 # block beside, caret at 120:4. Paths resolve against the pane's directory (OSC 7): the fixtures'.
 ready

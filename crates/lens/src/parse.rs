@@ -209,7 +209,7 @@ fn children(value: &Value, depth: usize, budget: &mut usize) -> Vec<TreeNode> {
 	}
 }
 
-/// Tree nodes of `total` labelled values, spending `budget`.
+/// Tree nodes of `total` labeled values, spending `budget`.
 fn entries<'a>(
 	items: impl Iterator<Item = (Span, &'a Value)>,
 	total: usize,

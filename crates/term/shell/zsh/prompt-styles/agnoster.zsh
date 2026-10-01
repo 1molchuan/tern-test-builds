@@ -26,7 +26,7 @@
 # shows `➦ hash` rather than `◈ tag`. The root indicator (`⚡`) and the
 # aws/terraform blocks are left out.
 #
-# Modelled on oh-my-zsh's themes/agnoster.zsh-theme:
+# Modeled on oh-my-zsh's themes/agnoster.zsh-theme:
 #
 # Copyright (c) 2009-2022 Robby Russell and contributors (https://github.com/ohmyzsh/ohmyzsh/contributors)
 #

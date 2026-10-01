@@ -187,7 +187,7 @@ fn link_items(id: u64, url: String, hyperlink: bool, target: LinkTarget) -> Vec<
 	items
 }
 
-/// A menu item labelled `label` opening `url` with `open`; a `hyperlink`
+/// A menu item labeled `label` opening `url` with `open`; a `hyperlink`
 /// (OSC 8) goes through [`ask::hyperlink`].
 fn open_item(
 	label: &str,
@@ -209,7 +209,7 @@ fn open_item(
 		})
 }
 
-/// A menu item labelled `label` putting `text` on the clipboard.
+/// A menu item labeled `label` putting `text` on the clipboard.
 fn copy_item(label: &str, text: String) -> MenuItem<Tern> {
 	MenuItem::new(label)
 		.lead(Icon::Copy)
@@ -217,7 +217,7 @@ fn copy_item(label: &str, text: String) -> MenuItem<Tern> {
 }
 
 /// The tab menu, about the active tab (a secondary press on a tab selects
-/// it first): rename, tidy title, colour label, then new, move and close.
+/// it first): rename, tidy title, color label, then new, move and close.
 pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	let s = &app.session;
 	let Some(color) = s.tab().map(|t| t.color) else {
@@ -242,7 +242,7 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	open_at(app, x, y, items);
 }
 
-/// The tab menu's colour swatches (`.tn-tc-sws`, detached): none, then
+/// The tab menu's color swatches (`.tn-tc-sws`, detached): none, then
 /// every [`TabColor`], `current` checked. A click labels the active tab.
 fn swatches(ui: &mut Ui<Tern>, current: Option<TabColor>) -> NodeId {
 	let host = ui.create(Tag::Span);

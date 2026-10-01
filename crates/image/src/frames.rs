@@ -656,8 +656,8 @@ mod tests {
 			encoder.write_frame(&f).unwrap();
 		}
 		let frame = all(Format::Gif, &out).remove(0);
-		let grey = Rgba8([9, 9, 9, 255]);
-		assert_eq!(frame.bitmap.pixels, [CLEAR, CLEAR, CLEAR, grey]);
+		let gray = Rgba8([9, 9, 9, 255]);
+		assert_eq!(frame.bitmap.pixels, [CLEAR, CLEAR, CLEAR, gray]);
 		assert_eq!((frame.x, frame.y, frame.width, frame.height), (1, 1, 1, 1));
 		assert_eq!(frame.delay_ms, 0, "a one-frame GIF is a still");
 	}

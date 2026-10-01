@@ -255,7 +255,7 @@ pub struct Slot {
 	row:        usize,
 	/// Accessible name.
 	aria:       String,
-	/// Its [`Motion`] playing, cancelled when the slot takes another row.
+	/// Its [`Motion`] playing, canceled when the slot takes another row.
 	motion:     Option<AnimId>,
 }
 

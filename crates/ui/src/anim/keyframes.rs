@@ -43,7 +43,7 @@ pub fn no_animations(style: &ComputedStyle) -> bool {
 /// Synchronizes the element's CSS animations with `new`'s `animation-*`
 /// lists: animations are matched by name (and occurrence among equal names);
 /// matched ones keep running with updated timing and play state, new names
-/// start at `now`, and dropped names are cancelled.
+/// start at `now`, and dropped names are canceled.
 pub fn update<'k>(
 	anim: &mut NodeAnim,
 	counter: &mut u64,

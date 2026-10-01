@@ -31,7 +31,7 @@ html.nv-rail #sidebar.nv-host{width:56px}
 .nv.rail .nv-tg.on .bg{opacity:1;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
 .nv.rail .nv-tg:focus-visible .bg{opacity:1;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
 
-/* rail pips, glued to their button's centre so they ride the morph */
+/* rail pips, glued to their button's center so they ride the morph */
 .nv-tg .n,.nv-kind .n,.nv-rfoot .n{position:absolute;top:1px;left:50%;margin-left:5px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;display:none;font:600 9.5px/15px var(--mono);text-align:center;color:#fff;background:var(--accent);box-shadow:0 0 0 2px var(--page);opacity:0;pointer-events:none;font-variant-numeric:tabular-nums}
 .nv-tg .n.has,.nv-kind .n.has,.nv-rfoot .n.has{display:block}
 .nv-tg .n{background:var(--ink-pen)}

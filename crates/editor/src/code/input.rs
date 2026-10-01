@@ -1145,7 +1145,7 @@ fn magnify<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		view.pinch *= f64::from(ev.scale);
 		let want = (f64::from(view.font) * view.pinch).round() as i64;
 		let want = want.clamp(i64::from(super::FONT_RANGE.0), i64::from(super::FONT_RANGE.1)) as u16;
-		if matches!(ev.phase, stencil_ui::ScrollPhase::Ended | stencil_ui::ScrollPhase::Cancelled) {
+		if matches!(ev.phase, stencil_ui::ScrollPhase::Ended | stencil_ui::ScrollPhase::Canceled) {
 			view.pinch = 1.0;
 		}
 		if want == view.font {

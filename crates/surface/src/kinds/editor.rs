@@ -4,7 +4,7 @@
 //! with decorations, the selection, a native caret, inline ghost text, the
 //! placeholder, a prompt and a vim mode chip. Keys go to the program as pty
 //! input and come back as new `text`/`cursor` props. With `lang` the text is
-//! code: kit's highlighter colours it on a background [`Hl`] job (lines keep
+//! code: kit's highlighter colors it on a background [`Hl`] job (lines keep
 //! their last spans while an edit re-highlights, so typing never flashes
 //! plain) and the field takes the mono face.
 //!
@@ -19,7 +19,7 @@
 //! span.sf-caret, span.sf-ed-ghost | span.sf-ed-ph, runs…]` +
 //! `span.sf-ed-mode[data-mode]`. A run is bare text or a token span
 //! ([`crate::text::append`]), inside a `span.tk-*` where the highlighter
-//! coloured it; selected runs sit in `span.sf-ed-sel`. The caret
+//! colored it; selected runs sit in `span.sf-ed-sel`. The caret
 //! is one retained element ([`Mounted::caret`]): it blinks while the node has
 //! the document's focus (steady under reduced motion) and dims otherwise.
 //! `editor` soft-wraps (`pre-wrap`) and with `maxLines` scrolls inside
@@ -265,7 +265,7 @@ struct Line {
 	/// Its text.
 	text:  String,
 	/// Its highlighted spans (line byte ranges): the last that landed, so
-	/// an edited line keeps its colours until the new ones arrive.
+	/// an edited line keeps its colors until the new ones arrive.
 	spans: Option<Spans>,
 }
 

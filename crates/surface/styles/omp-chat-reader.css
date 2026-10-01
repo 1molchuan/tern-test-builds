@@ -2,7 +2,7 @@
    conversation to read. Every rule is scoped to .sf-chat-reader, the class
    the view puts on the regions, and restyles the DOM the omp-*.css role
    sheets draw. Design reference: research/explorations/omp-chat/2-reader.html.
-   Prose in Geist on a 720px measure centred in the pane, blocks 20px apart;
+   Prose in Geist on a 720px measure centered in the pane, blocks 20px apart;
    the user's turn a right-hand bubble; tools, thoughts and reads as quiet
    rows (no rings) with source cards and file pills; code as a headed card;
    the composer a 736px glass card with its toolbar under the text and the
@@ -209,7 +209,7 @@
 .sf-chat-reader.sf-unfocused .sf-status[data-role="omp.composer.extras"]{height:24px}
 .sf-chat-reader [data-role="omp.composer.stop"],.sf-chat-reader [data-role="omp.composer.send"] .kbd{transition:height .32s var(--ease),background-color .15s var(--ease),color .15s var(--ease)}
 
-/* status line: a centred mono footer, no pill chrome */
+/* status line: a centered mono footer, no pill chrome */
 .sf-chat-reader .sf-status[data-role="omp.status"]{height:20px;margin:0 16px 8px;padding:0;background:none;box-shadow:none;font:11.5px/1 var(--tv-font,var(--mono));color:var(--t4)}
 .sf-chat-reader .sf-status[data-role="omp.status"] .sf-st-row{justify-content:center}
 /* segments space themselves with padding, not gaps: the strip's fit measures segment boxes */
@@ -442,7 +442,7 @@
 .sf-chat-reader .sf-prefs .pf-row.focus{border-radius:14px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l4)}
 .sf-chat-reader .sf-prefs .pf-sec.focus>.pf-sec-t{color:var(--t1)}
 .sf-chat-reader .sf-prefs .pf-reset{border-radius:999px}
-/* controls: pills with a hairline ring; the accent stays on switches (program colours) */
+/* controls: pills with a hairline ring; the accent stays on switches (program colors) */
 .sf-chat-reader .sf-prefs .btn{border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
 .sf-chat-reader .sf-prefs .btn:hover{background:var(--l1);box-shadow:inset 0 0 0 1px var(--l3)}
 .sf-chat-reader .sf-prefs .btn.quiet{box-shadow:none}

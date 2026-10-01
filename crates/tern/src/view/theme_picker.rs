@@ -1,5 +1,5 @@
 //! The theme picker (Change theme, ⌃⌘T): every omp theme with a swatch
-//! strip of its colours, filtered by a fuzzy query, the current
+//! strip of its colors, filtered by a fuzzy query, the current
 //! appearance's first. The selected row previews live across the whole
 //! window; ↵ (or a click) keeps it as the theme of the current appearance,
 //! Esc (or a press outside) restores the theme it opened on.
@@ -15,7 +15,7 @@ use stencil_ui::{Event, EventKind, Key, NodeId, ScrollBlock, TimerId, ui};
 use super::{Tern, palette};
 use crate::themes::Variant;
 
-/// How long `html.tn-retint` keeps the chrome's colour transitions on (ms),
+/// How long `html.tn-retint` keeps the chrome's color transitions on (ms),
 /// a little longer than the `.4s` they run.
 const RETINT_MS: f64 = 480.0;
 
@@ -40,7 +40,7 @@ pub struct ThemePicker {
 	open:       bool,
 	/// Selected row.
 	sel:        usize,
-	/// Rows in list order with their catalogue index.
+	/// Rows in list order with their catalog index.
 	rows:       Vec<(NodeId, usize)>,
 	/// The theme shown while open (the selected row's).
 	preview:    Option<usize>,
@@ -50,7 +50,7 @@ pub struct ThemePicker {
 	drawn:      Option<bool>,
 	/// Whether automatic contrast correction is on (as last set).
 	contrast:   Option<bool>,
-	/// The catalogue generation caught up with ([`catalogue`]).
+	/// The catalog generation caught up with ([`catalog`]).
 	generation: u64,
 }
 
@@ -88,7 +88,7 @@ pub fn mount(app: &mut Tern) {
 	};
 }
 
-/// The catalogue index of the theme the window shows: the preview while
+/// The catalog index of the theme the window shows: the preview while
 /// the picker is open, else the preferences gallery's, else the setting.
 pub fn shown(app: &Tern) -> usize {
 	app.theme_picker
@@ -97,7 +97,7 @@ pub fn shown(app: &Tern) -> usize {
 		.unwrap_or_else(|| saved(app))
 }
 
-/// The catalogue index of the current appearance's theme.
+/// The catalog index of the current appearance's theme.
 fn saved(app: &Tern) -> usize {
 	app.session.theme(app.dark_slot())
 }
@@ -174,10 +174,10 @@ pub fn state(app: &Tern) -> Option<String> {
 
 /// Catches up with omp's themes changing while Tern runs
 /// ([`crate::themes::Themes::generation`]). The picker's rows and preview
-/// name catalogue indices, which may have moved: an open picker redraws,
+/// name catalog indices, which may have moved: an open picker redraws,
 /// previewing the saved theme again; the preferences gallery drops its
 /// preview and rebuilds.
-pub fn catalogue(app: &mut Tern) {
+pub fn catalog(app: &mut Tern) {
 	let now = app.session.themes.generation();
 	if std::mem::replace(&mut app.theme_picker.generation, now) == now {
 		return;
@@ -194,7 +194,7 @@ pub fn catalogue(app: &mut Tern) {
 			.unwrap_or(0);
 		select(app);
 	}
-	super::prefs::catalogue_changed(app);
+	super::prefs::catalog_changed(app);
 }
 
 /// Applies `variant` to the window: its tokens on the root element and,

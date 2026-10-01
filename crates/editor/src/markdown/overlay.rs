@@ -7,7 +7,7 @@
 //! beside each added or modified block, a wedge above a block where lines
 //! were deleted ([`update_marks`]).
 //!
-//! Colours come from custom properties (`--mde-caret`, `--mde-sel`,
+//! Colors come from custom properties (`--mde-caret`, `--mde-sel`,
 //! `--mde-sel-blur`, `--ed-git-add`, `--ed-git-mod`, `--ed-git-del`), so
 //! themes restyle it with no rebuild.
 
@@ -49,16 +49,16 @@ pub struct Overlay {
 	/// Git change marks: a block's rect and what changed in it
 	/// ([`Kind::Deleted`]: lines deleted above it).
 	pub marks:     Vec<(gfx::Rect, Kind)>,
-	/// Colours: caret, selection, unfocused selection, added, modified,
+	/// Colors: caret, selection, unfocused selection, added, modified,
 	/// deleted, and the raw texts they were parsed from.
 	colors:        [(Option<Box<str>>, Rgba); 6],
 }
 
-/// The custom properties of the colours.
+/// The custom properties of the colors.
 const VARS: [&str; 6] =
 	["--mde-caret", "--mde-sel", "--mde-sel-blur", "--ed-git-add", "--ed-git-mod", "--ed-git-del"];
 
-/// A custom property's text as a colour.
+/// A custom property's text as a color.
 fn parse(raw: &str) -> Option<Rgba> {
 	match css::parse_value(Property::Color, raw.trim()).ok()? {
 		Value::Color(c) => Some(c),

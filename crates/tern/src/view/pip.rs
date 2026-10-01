@@ -23,11 +23,11 @@
 //! velocity (`UIScrollView`'s deceleration) to the nearest corner, a side
 //! stash, a dock or another block, commits that once to the session, and
 //! lands on an interruptible spring (response .42 s, ζ .82) sampled into
-//! keyframes the engine plays. Neighbours make room on the tab strip's
+//! keyframes the engine plays. Neighbors make room on the tab strip's
 //! spring. Size changes (focus growth, expand, pop out, dock) reveal the
 //! box at its larger size, so a terminal reflows once.
 //!
-//! **Tilt.** A glance `PiP` turns a few degrees to face its owner's centre
+//! **Tilt.** A glance `PiP` turns a few degrees to face its owner's center
 //! like a wraparound side monitor (perspective `rotateY`/`rotateX` about its
 //! outer edges: those stay put and the inner ones recede), read off its
 //! position in the frame, so the
@@ -119,7 +119,7 @@ const LEAN: f32 = 6.0;
 const PERSPECTIVE: f32 = 1800.0;
 /// The head strip's height (px), `--pip-head-h`.
 const STRIP: f32 = 24.0;
-/// The tab strip's spring (critically damped): neighbours making room.
+/// The tab strip's spring (critically damped): neighbors making room.
 const STACK: SpringParams = SpringParams { k: 529.0, c: 46.0 };
 /// The display rate keyframes are sampled at.
 const HZ: f64 = 120.0;
@@ -234,7 +234,7 @@ struct Stashed {
 	frame: Framing,
 }
 
-/// A card travelling on a spring (or an eased curve), interruptible.
+/// A card traveling on a spring (or an eased curve), interruptible.
 #[derive(Clone, Copy, Debug)]
 struct Flight {
 	/// The `PiP`.
@@ -291,7 +291,7 @@ struct Drag {
 }
 
 /// A glance card leaning toward the pointer over it, one spring per axis
-/// in -1..1 (the pointer's place over the card from its centre).
+/// in -1..1 (the pointer's place over the card from its center).
 #[derive(Clone, Copy, Debug)]
 struct Lean {
 	/// The `PiP`.
@@ -627,7 +627,7 @@ fn corner_box(f: &Framing, corner: Corner, (w, h): (f32, f32), off: f32, inset: 
 }
 
 /// The glance tilt of box `b` in frame `f`: (`rotateY`, `rotateX`) degrees,
-/// facing the frame's centre, from the card's place in it.
+/// facing the frame's center, from the card's place in it.
 fn tilt(b: gfx::Rect, f: &Framing) -> (f32, f32) {
 	let side = |c: f32, f0: f32, fw: f32, w: f32| {
 		let half = ((fw - w) / 2.0).max(1.0);
@@ -635,7 +635,7 @@ fn tilt(b: gfx::Rect, f: &Framing) -> (f32, f32) {
 	};
 	let sx = side(b.x + b.w / 2.0, f.px.x, f.px.w, b.w);
 	let sy = side(b.y + b.h / 2.0, f.px.y, f.px.h, b.h);
-	// It faces the owner's centre like a wraparound side monitor: the outer
+	// It faces the owner's center like a wraparound side monitor: the outer
 	// edges come toward the viewer and the inner ones recede. A right-side
 	// card turns its right edge forward (rotateY < 0 in the engine, y
 	// down), a bottom card its bottom edge (rotateX > 0).
@@ -653,7 +653,7 @@ fn rest_tilt(p: &Placed) -> (f32, f32) {
 
 /// Tilt `t` plus `PiP` `pane`'s lean toward the pointer (deg). The edge under
 /// the pointer comes forward, as the glance tilt turns an outer edge: a
-/// pointer right of centre gives `rotateY < 0`, below it `rotateX > 0`.
+/// pointer right of center gives `rotateY < 0`, below it `rotateX > 0`.
 fn leaned(app: &Tern, pane: u64, (yaw, pitch): (f32, f32)) -> (f32, f32) {
 	app.pip
 		.leans
@@ -699,7 +699,7 @@ fn write_transform(
 		// Turned about its outer edges, which stay where the flat card has
 		// them (its inset from the frame kept, nothing spilling past the
 		// owner), while the inner edges recede. Percentages are of the card's
-		// own box, from its transform origin: the centre, or the edge a deck
+		// own box, from its transform origin: the center, or the edge a deck
 		// peek scales from (the inner one).
 		let reach = if peek.is_some() { 100.0 } else { 50.0 };
 		let side = |a: f32| if a.abs() < 0.01 { 0.0 } else { a.signum() };
@@ -2398,8 +2398,8 @@ fn frame_under(app: &Tern, pane: u64, local: (f32, f32)) -> Option<(u64, Framing
 }
 
 /// The corner of frame `f` a card at `at` thrown at `v` (px/s) goes to:
-/// the quadrant of `f` its centre coasts into ([`fling::project`]). The
-/// corner boxes are symmetric about the frame's centre, so this is also
+/// the quadrant of `f` its center coasts into ([`fling::project`]). The
+/// corner boxes are symmetric about the frame's center, so this is also
 /// the nearest one, without depending on the card's size.
 fn thrown_corner(f: &Framing, at: gfx::Rect, v: (f64, f64)) -> Corner {
 	let px = fling::project(f64::from(at.x + at.w / 2.0), v.0);
@@ -2609,7 +2609,7 @@ fn commit(app: &mut Tern, id: u64, target: Target, at: gfx::Rect, v: (f64, f64))
 	app.render();
 }
 
-/// The press ended without a release (cancelled, capture lost): the card
+/// The press ended without a release ( canceled, capture lost): the card
 /// springs back to its place.
 fn cancel(app: &mut Tern, id: u64) {
 	let Some(d) = app.pip.drag.take_if(|d| d.pane == id) else {
@@ -2831,7 +2831,7 @@ fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 				s.now = (s.now.0 * ev.scale, s.now.1 * ev.scale);
 			}
 		},
-		ScrollPhase::Ended | ScrollPhase::Cancelled => {
+		ScrollPhase::Ended | ScrollPhase::Canceled => {
 			finish_sizing(app, id);
 			return;
 		},
@@ -3564,7 +3564,7 @@ impl Script {
 	}
 }
 
-/// Lifts `PiP` `id` as a press on its centre would (scripts).
+/// Lifts `PiP` `id` as a press on its center would (scripts).
 #[cfg(not(target_arch = "wasm32"))]
 fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_window::CommandError> {
 	let fail =

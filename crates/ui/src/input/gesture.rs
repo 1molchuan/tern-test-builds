@@ -5,7 +5,7 @@
 //!
 //! Magnify and rotate go to the element under their anchor and bubble. A
 //! phased gesture latches onto the element its `Began` hit and stays there
-//! through `Changed` until `Ended` / `Cancelled`, wherever the anchor moves
+//! through `Changed` until `Ended` / `Canceled`, wherever the anchor moves
 //! (like a trackpad scroll's latch); phaseless steps (Ctrl+wheel pinches on
 //! hosts that report them as magnification) hit test each time. The two
 //! latch independently, since a trackpad reports both at once.
@@ -37,7 +37,7 @@ pub(super) const fn event(
 
 /// The element a step of the phased gesture in `latch` goes to: `Began`
 /// latches onto `hit`, later phases stay with the latch (the element under
-/// the anchor once it went away), `Ended` / `Cancelled` release it; a
+/// the anchor once it went away), `Ended` / `Canceled` release it; a
 /// phaseless step goes to `hit`.
 fn latched(
 	doc: &Document,
@@ -50,7 +50,7 @@ fn latched(
 		ScrollPhase::None => hit,
 		ScrollPhase::Began => *latch.insert(hit),
 		ScrollPhase::Changed => latch.filter(|&n| doc.contains(n)).unwrap_or(hit),
-		ScrollPhase::Ended | ScrollPhase::Cancelled => {
+		ScrollPhase::Ended | ScrollPhase::Canceled => {
 			latch.take().filter(|&n| doc.contains(n)).unwrap_or(hit)
 		},
 	}

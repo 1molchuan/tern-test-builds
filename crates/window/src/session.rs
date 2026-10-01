@@ -540,7 +540,7 @@ impl<A: App> Session<A> {
 			Op::Click { target, clicks, opts } => {
 				let at = match target {
 					ClickTarget::At(at) => *at,
-					ClickTarget::Selector(selector) => dump::centre_of(self.target().doc(), selector)?,
+					ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
 				};
 				let mods = crate::modifiers(opts.mods);
 				self.move_to(at, 1, mods);
@@ -558,7 +558,7 @@ impl<A: App> Session<A> {
 				self.frame();
 			},
 			Op::Hover(selector) => {
-				let at = dump::centre_of(self.target().doc(), selector)?;
+				let at = dump::center_of(self.target().doc(), selector)?;
 				self.move_to(at, 1, Modifiers::default());
 			},
 			Op::Wheel { dx, dy, opts } => {
@@ -607,7 +607,7 @@ impl<A: App> Session<A> {
 			Op::ForceClick(target) => {
 				let at = match target {
 					ClickTarget::At(at) => *at,
-					ClickTarget::Selector(selector) => dump::centre_of(self.target().doc(), selector)?,
+					ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
 				};
 				let pos = self.move_to_point(at);
 				self.play(synth::force_click(pos));
@@ -822,7 +822,7 @@ impl<A: App> Session<A> {
 	) -> Result<Value, String> {
 		let at = match target {
 			ClickTarget::At(at) => *at,
-			ClickTarget::Selector(selector) => dump::centre_of(self.target().doc(), selector)?,
+			ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
 		};
 		let pos = platform::Point { x: f64::from(at[0]), y: f64::from(at[1]) };
 		for event in synth::drag_in(pos, data, only) {

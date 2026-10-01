@@ -492,7 +492,7 @@ define_class!(
 		}
 
 		#[unsafe(method(touchesCancelledWithEvent:))]
-		fn touches_cancelled_with_event(&self, event: &NSEvent) {
+		fn touches_canceled_with_event(&self, event: &NSEvent) {
 			self.track_fingers(event, true);
 		}
 
@@ -1186,7 +1186,7 @@ impl StencilView {
 		target.reply()
 	}
 
-	/// The drag over the view left, was cancelled or rejected: forgets it
+	/// The drag over the view left, was canceled or rejected: forgets it
 	/// and tells the app once.
 	fn drag_left(&self) {
 		if self.ivars().drop_target.leave() {
@@ -1295,7 +1295,7 @@ impl StencilView {
 		}
 	}
 
-	/// Queues `menu` as a context menu at `at` (view points), cancelling the
+	/// Queues `menu` as a context menu at `at` (view points), canceling the
 	/// one being tracked; it shows once the current callback returns.
 	pub(crate) fn popup_menu(&self, menu: &Menu, at: Point) {
 		let iv = self.ivars();
@@ -1719,9 +1719,9 @@ impl StencilView {
 
 	/// Follows three fingers on the trackpad (resting thumbs ignored) as
 	/// [`Event::FingerSwipe`] steps: the centroid's travel in trackpad
-	/// points. Fewer fingers end the gesture; more, or `cancelled` (the
+	/// points. Fewer fingers end the gesture; more, or `canceled` (the
 	/// system took the touches), cancel it.
-	fn track_fingers(&self, event: &NSEvent, cancelled: bool) {
+	fn track_fingers(&self, event: &NSEvent, canceled: bool) {
 		/// Fingers the gesture follows.
 		const FINGERS: usize = 3;
 		let iv = self.ivars();
@@ -1733,7 +1733,7 @@ impl StencilView {
 			.collect();
 		let pos = self.event_pos(event);
 		let tracked = iv.fingers.get();
-		if touches.len() == FINGERS && !cancelled {
+		if touches.len() == FINGERS && !canceled {
 			#[expect(clippy::cast_precision_loss, reason = "three fingers")]
 			let n = FINGERS as f64;
 			let centroid = touches.iter().fold(NSPoint::new(0.0, 0.0), |sum, t| {
@@ -1756,8 +1756,8 @@ impl StencilView {
 			self.dispatch_ns(event, finger_swipe);
 		} else if tracked.is_some() {
 			iv.fingers.set(None);
-			let phase = if cancelled || touches.len() > FINGERS {
-				crate::ScrollPhase::Cancelled
+			let phase = if canceled || touches.len() > FINGERS {
+				crate::ScrollPhase::Canceled
 			} else {
 				crate::ScrollPhase::Ended
 			};

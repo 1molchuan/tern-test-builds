@@ -250,7 +250,7 @@ fn restyled<'k>(
 /// Called when `root` is disconnected from its parent (DOM removal, or the
 /// first half of a move such as `append` of an attached node). As in Blink,
 /// the subtree loses its computed style: CSS transitions and animations are
-/// cancelled at once (WAAPI animations survive), the next style change of
+/// canceled at once (WAAPI animations survive), the next style change of
 /// every node in it starts without a before-change style, and CSS animations
 /// start afresh once the subtree is back in the document.
 pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {

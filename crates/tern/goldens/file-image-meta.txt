@@ -1,4 +1,4 @@
-# The image facts: format, depth, colour type, size and zoom in the block's status.
+# The image facts: format, depth, color type, size and zoom in the block's status.
 ready
 file open photo.jpg split
 file zoom 100

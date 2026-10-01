@@ -114,7 +114,7 @@ fn border_perimeter(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, w: vec4f) -> ve
 
 // Coverage of the dashed (style 1) or dotted (style 2) pattern at p on a
 // border side of width `w`, `ring` being the plain ring coverage: a whole
-// number of periods per side, a dash or dot centred on each corner.
+// number of periods per side, a dash or dot centered on each corner.
 fn border_pattern(p: vec2f, pr: Prim, ring: f32) -> f32 {
 	let at = border_perimeter(p, pr.rect, pr.r0, pr.r1, pr.p0);
 	let side = u32(at.x);
@@ -387,7 +387,7 @@ fn shade_stroke(pr: Prim, p: vec2f) -> f32 {
 	return edge_cov(best * g.scale);
 }
 
-// The centre of the pixel holding the surface point `p` (logical px): where
+// The center of the pixel holding the surface point `p` (logical px): where
 // textures are read, so MSAA's per-sample shading keeps glyphs and images
 // as sharp as a pixel-rate pass draws them.
 fn pixel_center(p: vec2f) -> vec2f {

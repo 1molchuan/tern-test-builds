@@ -93,8 +93,8 @@ impl Rect {
 		}
 	}
 
-	/// The centre.
-	fn centre(self) -> (f32, f32) {
+	/// The center.
+	fn center(self) -> (f32, f32) {
 		(self.x + self.w / 2.0, self.y + self.h / 2.0)
 	}
 }
@@ -322,7 +322,7 @@ impl Node {
 
 	/// The pane next to `from` in direction `dir`: of the panes whose edge
 	/// touches `from`'s edge on that side, the one overlapping it most
-	/// (on ties the nearest centre, then the first in reading order).
+	/// (on ties the nearest center, then the first in reading order).
 	pub fn neighbor(&self, from: u64, dir: Dir) -> Option<u64> {
 		let (panes, _) = self.layout(Rect::FULL);
 		let r = panes.iter().find(|(id, _)| *id == from)?.1;
@@ -336,9 +336,9 @@ impl Node {
 			Axis::Row => (r.y + r.h).min(o.y + o.h) - r.y.max(o.y),
 			Axis::Column => (r.x + r.w).min(o.x + o.w) - r.x.max(o.x),
 		};
-		let (cx, cy) = r.centre();
+		let (cx, cy) = r.center();
 		let distance = |o: Rect| {
-			let (ox, oy) = o.centre();
+			let (ox, oy) = o.center();
 			(ox - cx).hypot(oy - cy)
 		};
 		// Reversed: `max_by` keeps the last of equal elements.
@@ -498,7 +498,7 @@ mod tests {
 	}
 
 	#[test]
-	fn neighbours_follow_the_geometry() {
+	fn neighbors_follow_the_geometry() {
 		let root = tree();
 		assert_eq!(root.neighbor(1, Dir::Right), Some(2));
 		assert_eq!(root.neighbor(3, Dir::Left), Some(1));
@@ -509,7 +509,7 @@ mod tests {
 	}
 
 	#[test]
-	fn neighbour_prefers_the_largest_overlap() {
+	fn neighbor_prefers_the_largest_overlap() {
 		let mut root = tree();
 		root.set_ratio(11, 0.8);
 		// Pane 2 covers 80% of pane 1's right edge.

@@ -711,7 +711,7 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 }
 
 /// Places the Insert path card under the focused pane's cursor (kept on
-/// screen); without a visible cursor it stays centred.
+/// screen); without a visible cursor it stays centered.
 fn place_at_cursor(app: &mut Tern) {
 	let cursor = app
 		.ui
@@ -782,7 +782,7 @@ const fn style_detail(option: StyleOption) -> &'static str {
 		StyleOption::Layout(Layout::Studio) => "tab pills in the titlebar, a header on every pane",
 		StyleOption::Material(Material::Glass) => "translucent, the desktop shows through",
 		StyleOption::Material(Material::Clear) => "the desktop blurred, without the system tint",
-		StyleOption::Material(Material::Solid) => "opaque system colours",
+		StyleOption::Material(Material::Solid) => "opaque system colors",
 		StyleOption::Density(Density::Islands) => "padded pane cards with a gutter",
 		StyleOption::Density(Density::Compact) => "flush panes, hairline dividers",
 	}

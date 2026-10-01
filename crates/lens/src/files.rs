@@ -210,7 +210,7 @@ impl Kind {
 	}
 }
 
-/// The kind the `ls`/`tree` colour at byte `at` suggests: blue directories,
+/// The kind the `ls`/`tree` color at byte `at` suggests: blue directories,
 /// cyan (GNU) or plain magenta (BSD) links, bold green (GNU) or plain red
 /// (BSD) executables.
 fn pen_kind(line: &OutputLine, at: usize) -> Option<Kind> {
@@ -633,7 +633,7 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 			None => None,
 		};
 		// `-F` indicators already name the kind; else what exists locally beats
-		// the colour.
+		// the color.
 		if let Some(cwd) = ctx.cwd.as_deref()
 			&& !has(a, "Fp", &["classify", "indicator-style", "file-type"])
 		{
@@ -674,9 +674,9 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 	})
 }
 
-/// Short-listing kinds from the file system under `dir`: listing colours
+/// Short-listing kinds from the file system under `dir`: listing colors
 /// follow the user's `LSCOLORS`/`LS_COLORS` (bold cyan directories read as
-/// links), so a directory or link that exists there wins over the colour.
+/// links), so a directory or link that exists there wins over the color.
 fn stat_kinds(entries: &mut [Entry], dir: &Path) {
 	for e in entries.iter_mut().filter(|e| e.meta.is_none()) {
 		let Ok(meta) = std::fs::symlink_metadata(dir.join(&e.name)) else {
@@ -1739,7 +1739,7 @@ mod tests {
 			.collect()
 	}
 
-	/// The tree node labelled `label` among `nodes`.
+	/// The tree node labeled `label` among `nodes`.
 	fn child<'a>(nodes: &'a Value, label: &str) -> &'a Value {
 		nodes
 			.as_array()

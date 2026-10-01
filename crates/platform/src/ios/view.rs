@@ -73,7 +73,7 @@ enum Phase {
 	/// `touchesEnded:withEvent:`.
 	Ended,
 	/// `touchesCancelled:withEvent:`.
-	Cancelled,
+	Canceled,
 }
 
 /// Instance variables of [`StencilView`].
@@ -196,8 +196,8 @@ define_class!(
 		}
 
 		#[unsafe(method(touchesCancelled:withEvent:))]
-		fn touches_cancelled(&self, touches: &NSSet<UITouch>, _event: Option<&AnyObject>) {
-			self.touches(touches, Phase::Cancelled);
+		fn touches_canceled(&self, touches: &NSSet<UITouch>, _event: Option<&AnyObject>) {
+			self.touches(touches, Phase::Canceled);
 		}
 
 		#[unsafe(method(pressesBegan:withEvent:))]
@@ -222,7 +222,7 @@ define_class!(
 		}
 
 		#[unsafe(method(pressesCancelled:withEvent:))]
-		fn presses_cancelled(&self, presses: &NSSet<UIPress>, event: Option<&AnyObject>) {
+		fn presses_canceled(&self, presses: &NSSet<UIPress>, event: Option<&AnyObject>) {
 			let unhandled = self.presses(presses, false);
 			if !unhandled.is_empty() {
 				let rest = NSSet::from_retained_slice(&unhandled);
@@ -1129,7 +1129,7 @@ impl StencilView {
 				Phase::Began => list.iter().flat_map(|t| fingers.down(*t)).collect(),
 				Phase::Moved => fingers.moved(&list),
 				Phase::Ended => list.iter().flat_map(|t| fingers.up(t)).collect::<Vec<_>>(),
-				Phase::Cancelled => list.iter().flat_map(|t| fingers.cancel(t.key)).collect(),
+				Phase::Canceled => list.iter().flat_map(|t| fingers.cancel(t.key)).collect(),
 			}
 		};
 		self.ivars().touching.set(true);

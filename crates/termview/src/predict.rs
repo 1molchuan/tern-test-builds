@@ -752,7 +752,7 @@ impl Cells {
 		}
 	}
 
-	/// The slots merged back into runs: neighbouring narrow cells with the
+	/// The slots merged back into runs: neighboring narrow cells with the
 	/// same look join, wide and kept runs come back whole, trailing default
 	/// blanks go.
 	fn into_runs(self) -> Vec<Run> {
@@ -1087,7 +1087,7 @@ mod tests {
 	}
 
 	#[test]
-	fn overlays_keep_wide_text_whole_and_merge_neighbours() {
+	fn overlays_keep_wide_text_whole_and_merge_neighbors() {
 		let mut screen = Screen::new(20, 2);
 		screen.feed("$ 日本 ".as_bytes());
 		let mut p = far(100.0);
@@ -1102,7 +1102,7 @@ mod tests {
 		);
 		assert!(
 			runs.iter().any(|r| r.text == "ab" && r.cols == 2),
-			"neighbouring guesses merge: {runs:?}"
+			"neighboring guesses merge: {runs:?}"
 		);
 	}
 }

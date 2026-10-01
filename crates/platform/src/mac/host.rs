@@ -318,7 +318,7 @@ impl Host {
 	/// `dialog.showOpenDialog`); the answer arrives as
 	/// [`Event::Dialog`](crate::Event::Dialog) with
 	/// [`DialogResult::Open`](crate::DialogResult::Open) (empty when
-	/// cancelled). Never blocks: the dialog shows after the current callback
+	/// canceled). Never blocks: the dialog shows after the current callback
 	/// returns.
 	///
 	/// macOS: an `NSOpenPanel` sheet on this window. Filters merge into its
@@ -563,7 +563,7 @@ impl Host {
 	/// macOS: an `NSDraggingSession` from the current mouse-down or
 	/// mouse-dragged event, with one item per file (file URL), per URL and
 	/// for the text; blobs are ignored and empty data does nothing. The
-	/// default image is the files' Finder icon, else a grey rounded square,
+	/// default image is the files' Finder icon, else a gray rounded square,
 	/// held at its center. The drag loop swallows the button release: the
 	/// host delivers it as [`Event::PointerUp`](crate::Event::PointerUp) at
 	/// the drop point (view points, possibly outside the view) right before

@@ -38,7 +38,7 @@ enum Kind {
 }
 
 impl<A: 'static> MenuItem<A> {
-	/// A labelled item.
+	/// A labeled item.
 	pub fn new(label: impl Into<String>) -> Self {
 		Self {
 			lead:     None,
@@ -55,7 +55,7 @@ impl<A: 'static> MenuItem<A> {
 	}
 
 	/// A row of controls: `<div class="mi-row" role="group">[lead]Label<span
-	/// class="sub">controls</span></div>`, labelled `label`. The controls
+	/// class="sub">controls</span></div>`, labeled `label`. The controls
 	/// (swatches, a segmented choice) handle their own clicks; a click on
 	/// one still closes the menu.
 	pub fn row(label: impl Into<String>, controls: impl IntoChild<A> + 'static) -> Self {

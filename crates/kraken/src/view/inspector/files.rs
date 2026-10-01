@@ -648,7 +648,7 @@ pub fn mount_mode(app: &mut Kraken, parent: NodeId, compact: bool) {
 	);
 }
 
-/// Mounts the coloured `3 modified · 1 added` counts (and line totals when
+/// Mounts the colored `3 modified · 1 added` counts (and line totals when
 /// known) into `parent`.
 pub fn mount_counts(app: &mut Kraken, parent: NodeId, entries: &[Entry]) {
 	let ui = &mut app.ui;

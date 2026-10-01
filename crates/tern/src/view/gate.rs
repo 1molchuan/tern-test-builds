@@ -621,8 +621,8 @@ pub fn poll(app: &mut Tern) {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn finished(app: &mut Tern, outcome: SignIn) {
 	let phase = match outcome {
-		// Cancelling already went back.
-		SignIn::Cancelled => return,
+		// Canceling already went back.
+		SignIn::Canceled => return,
 		SignIn::SignedIn { account, saved } => {
 			app.gate.signed_in = true;
 			app.gate.handle = account.handle();

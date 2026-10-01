@@ -97,7 +97,7 @@ impl Writer {
 		self.bytes(v.as_bytes());
 	}
 
-	/// A colour: a kind byte and its value.
+	/// A color: a kind byte and its value.
 	fn color(&mut self, c: Color) {
 		match c {
 			Color::Default => self.u8(0),
@@ -294,7 +294,7 @@ impl<'a> Reader<'a> {
 		std::str::from_utf8(self.bytes()?).map_err(|_| Corrupt)
 	}
 
-	/// A colour.
+	/// A color.
 	fn color(&mut self) -> Result<Color, Corrupt> {
 		Ok(match self.u8()? {
 			0 => Color::Default,

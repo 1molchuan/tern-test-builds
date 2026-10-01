@@ -130,7 +130,7 @@ impl Encoding {
 	}
 }
 
-/// Settings every git call honours.
+/// Settings every git call honors.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitConfig {
 	/// The git executable (Preferences › Experimental).

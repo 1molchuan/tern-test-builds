@@ -49,7 +49,7 @@ impl Token {
 		}
 	}
 
-	/// Its `--tk-*` colour variable (defined per theme by `highlight.css`),
+	/// Its `--tk-*` color variable (defined per theme by `highlight.css`),
 	/// for painters that read it through computed style.
 	pub const fn var(self) -> &'static str {
 		match self {

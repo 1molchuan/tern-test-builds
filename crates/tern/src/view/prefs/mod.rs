@@ -12,7 +12,7 @@
 //! where new tabs start, copy on select, the Files pane, auto-save,
 //! updates), Appearance (the theme
 //! gallery with live preview, appearance, font size, contrast correction,
-//! interface style, program colours;
+//! interface style, program colors;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt and
 //! its style picker with rendered samples ([`prompt`]), the built-in profile),
 //! Keyboard (every command's shortcuts, to unbind, record or reset;
@@ -180,7 +180,7 @@ type Shape = (Vec<(u8, String)>, bool, bool);
 pub struct Prefs {
 	/// The kit page.
 	kit:     kit::Prefs<Tern>,
-	/// The theme the gallery previews (catalogue index).
+	/// The theme the gallery previews (catalog index).
 	preview: Option<usize>,
 	/// The settings as the page last saw them (text fields aside): a
 	/// change from elsewhere rebuilds the page.
@@ -459,10 +459,10 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// omp's themes changed ([`super::theme_picker::catalogue`]): the
-/// gallery's tiles and preview name catalogue indices, so the preview goes
+/// omp's themes changed ([`super::theme_picker::catalog`]): the
+/// gallery's tiles and preview name catalog indices, so the preview goes
 /// and the page rebuilds (the Appearance page also says what omp chooses).
-pub fn catalogue_changed(app: &mut Tern) {
+pub fn catalog_changed(app: &mut Tern) {
 	app.prefs.preview = None;
 	kit::refresh(app);
 }

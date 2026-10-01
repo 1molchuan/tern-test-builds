@@ -65,7 +65,7 @@ fn shape_for(shapes: &mut Vec<Shape>, color: Option<Rgba8>, paint: Paint) -> &mu
 }
 
 /// Appends a rectangle wound like the font's outer contours (after the y
-/// flip), so rules touching glyphs unite with them instead of cancelling.
+/// flip), so rules touching glyphs unite with them instead of canceling.
 fn rect_path(d: &mut String, rect: &Rect) {
 	let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
 	command(d, 'M', &[rect.x, rect.y]);

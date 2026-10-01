@@ -17,7 +17,7 @@
 //!
 //! Offsets in selections and transactions are document offsets; the region
 //! must cover the blocks an op reads (the editor passes the chunks around
-//! the selection; ops that reach a neighbouring block need it in the
+//! the selection; ops that reach a neighboring block need it in the
 //! region, see each op).
 
 pub mod block;
@@ -823,7 +823,7 @@ fn splice(
 			(0, 0)
 		};
 	}
-	// Neighbours in the same table cell.
+	// Neighbors in the same table cell.
 	let bound = |p: &&Piece| p.kind == Kind::Glue && p.text.contains('|');
 	let left = m.pieces[..at]
 		.iter()

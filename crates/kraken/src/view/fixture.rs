@@ -194,7 +194,7 @@ pub fn media() -> Result<PathBuf, String> {
 /// It commits a 480 × 320 PNG badge (`assets/badge.png`: a rounded card
 /// with transparent corners, a blue gradient and a disc) and an SVG mark
 /// (`icons/mark.svg`), then leaves both changed in the working tree: the
-/// badge recoloured with its disc moved, the mark's shape redrawn.
+/// badge recolored with its disc moved, the mark's shape redrawn.
 fn build_media(dir: &Path) -> Result<PathBuf, String> {
 	let mut b = Build::init(dir.join("brand-kit"))?;
 	b.write("README.md", "# Brand kit\n\nBadges and marks.\n")?;
@@ -208,7 +208,7 @@ fn build_media(dir: &Path) -> Result<PathBuf, String> {
 
 /// [`media`]'s PNG badge: a 480 × 320 card with 56 px rounded (transparent,
 /// antialiased) corners, a diagonal gradient from `from` to `to` and a
-/// white disc of radius 72 centred at `disc`.
+/// white disc of radius 72 centered at `disc`.
 fn badge(colors: [[u8; 3]; 2], disc: [f32; 2]) -> Vec<u8> {
 	const W: u16 = 480;
 	const H: u16 = 320;

@@ -273,7 +273,7 @@ extern_class!(
 );
 
 extern_protocol!(
-	/// `UITextInputTraits`: keyboard behaviour of a text-input responder.
+	/// `UITextInputTraits`: keyboard behavior of a text-input responder.
 	pub unsafe trait UITextInputTraits: NSObjectProtocol {}
 );
 

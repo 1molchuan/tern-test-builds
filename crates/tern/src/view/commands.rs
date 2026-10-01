@@ -197,7 +197,7 @@ pub enum Command {
 	FilesCollapseAll,
 	/// Show or hide dotfiles in Files.
 	FilesToggleHidden,
-	/// Move the focused pane past its neighbour that way.
+	/// Move the focused pane past its neighbor that way.
 	MovePane(Dir),
 	/// Move the focused pane into another tab.
 	MovePaneToTab,
@@ -230,7 +230,7 @@ pub enum Command {
 	/// Show or hide the frames-per-second meter.
 	Fps,
 	/// Copy (and save) the window rendered offscreen on a backdrop of the
-	/// theme's colours.
+	/// theme's colors.
 	Screenshot,
 	/// Open a file (the palette's Files scope).
 	OpenFile,

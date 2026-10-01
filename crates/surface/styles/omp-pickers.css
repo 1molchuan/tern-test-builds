@@ -1,10 +1,10 @@
 /* Pickers: the data-first `picker` kind, kinds/picker.rs.
    The node is the sheet, drawn on the kit ⌘K palette's anatomy so omp's
    overlays and Tern's own read as one family: a glass panel over a dim,
-   blurred backdrop in the layer (`lg` top-centred up to 1120×760, `md` a
+   blurred backdrop in the layer (`lg` top-centered up to 1120×760, `md` a
    palette-sized sheet), or the whole surface (`screen`). The head *is* the
    search (no field box, no focus ring), group labels are quiet text, the
-   selection is one neutral bar with the brand-gradient edge, colour is left
+   selection is one neutral bar with the brand-gradient edge, color is left
    to the data (tones, thinking dots, provider marks), and the primary action
    sits in the footer's corner. Geist for people, mono for machine strings;
    rows are virtualized. */
@@ -193,7 +193,7 @@
 .pk-l1 .pk-detail{display:flex;flex-wrap:wrap;align-items:center;height:18px;margin-left:4px}
 .pk-l1 .pk-detail::before{content:"";flex:none;width:0;height:18px}
 .pk-l1 .pk-detail>.t{flex:1 1 0;min-width:40px;overflow:hidden;text-overflow:ellipsis}
-/* badges and role chips: small, ringless tags; tones and thinking dots carry the colour */
+/* badges and role chips: small, ringless tags; tones and thinking dots carry the color */
 .pk-badge{flex:none;display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;font:500 11px/1 var(--sans);
   color:var(--t2);background:var(--l1)}
 .pk-badge[data-tone]{color:rgb(var(--tc));background:rgba(var(--tc),.12)}

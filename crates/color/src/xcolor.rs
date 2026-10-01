@@ -161,7 +161,7 @@ fn hsv(hue: f32, saturation: f32, value: f32) -> Mix {
 	Mix::from_srgb(Srgb::from(Hsv([f64::from(hue), s, v])))
 }
 
-/// xcolor's `wave` model: a visible wavelength in nanometres (380..=780).
+/// xcolor's `wave` model: a visible wavelength in nanometers (380..=780).
 fn wave(nm: f32) -> Option<Mix> {
 	if !(380.0..=780.0).contains(&nm) {
 		return None;

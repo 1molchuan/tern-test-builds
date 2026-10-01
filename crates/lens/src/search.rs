@@ -108,7 +108,7 @@ struct Mode {
 	/// The file of unprefixed lines: the single file searched.
 	single:   Option<String>,
 	/// The searched pattern, to find matches in output that carries no match
-	/// colour.
+	/// color.
 	pattern:  Option<Regex>,
 }
 

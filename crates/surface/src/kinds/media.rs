@@ -1,7 +1,7 @@
 //! Media kinds (spec §8.2): `math` and `image`.
 //!
 //! - `math`: TeX in `text`, typeset by kit's markdown path (`stencil-math` SVG
-//!   in `currentColor`): `display:true` as a centred display block, else
+//!   in `currentColor`): `display:true` as a centered display block, else
 //!   inline. A formula that does not typeset shows its source, titled with the
 //!   error. DOM: `div.sf-math[.display] > div.md > …`.
 //! - `image`: the blob `blob` (sha256 id of a `b` verb) decoded natively (PNG,

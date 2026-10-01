@@ -103,7 +103,7 @@ impl Session {
 
 	/// Pops leaf `pane` out of its tree as a `PiP` over `owner` (default: the
 	/// leaf taking its area over) in `corner` (default: the owner's corner
-	/// nearest the pane's old centre). Its own `PiPs` follow the owner; focus
+	/// nearest the pane's old center). Its own `PiPs` follow the owner; focus
 	/// goes to the owner. False, untouched, for the root leaf, a `PiP`, or an
 	/// owner that is not another leaf of its tab on its host.
 	pub fn float(&mut self, pane: u64, owner: Option<u64>, corner: Option<Corner>) -> bool {

@@ -34,7 +34,7 @@ fn write(record: &mut libc::utmpx, kind: libc::c_short) -> bool {
 	record.ut_type = kind;
 	record.ut_tv.tv_sec = now.as_secs().try_into().unwrap_or_default();
 	record.ut_tv.tv_usec = now.subsec_micros().try_into().unwrap_or_default();
-	// SAFETY: a fully initialised record; the utmpx calls are paired.
+	// SAFETY: a fully initialized record; the utmpx calls are paired.
 	unsafe {
 		libc::setutxent();
 		let ok = !libc::pututxline(record).is_null();

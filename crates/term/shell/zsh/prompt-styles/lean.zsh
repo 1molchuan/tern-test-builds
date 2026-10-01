@@ -1,5 +1,5 @@
 # Prompt style "lean": powerlevel10k's wizard style "lean" (config/p10k-lean.zsh)
-# with the answers nerdfont-v3, 256 colours, current time (24h), two lines,
+# with the answers nerdfont-v3, 256 colors, current time (24h), two lines,
 # disconnected, no frame, sparse, many icons, concise, no transient prompt. The
 # native prompt (../native-prompt) sources this file in place of the user's
 # p10k configuration: it sets POWERLEVEL9K_* parameters and `_npp_look`.
@@ -7,7 +7,7 @@
 #     ~/work/stencil/crates/termview   main ⇡2 !2 ?1        22.11.0  10:42:31
 #   ❯
 #
-# A failed command shows only in the prompt character's colour (the status
+# A failed command shows only in the prompt character's color (the status
 # segment shows signals and pipelines), a duration from 3s.
 #
 # The right side keeps the wizard's elements that need nothing but the shell's
@@ -176,7 +176,7 @@
 	typeset -g POWERLEVEL9K_TRANSIENT_PROMPT=off
 }
 
-# The wizard's git formatter: $1 is 1 for fresh state, 0 while it loads (grey).
+# The wizard's git formatter: $1 is 1 for fresh state, 0 while it loads (gray).
 _npp_style_git() {
 	emulate -L zsh
 	if [[ -n $P9K_CONTENT ]]; then

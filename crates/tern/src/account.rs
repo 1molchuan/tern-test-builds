@@ -14,7 +14,7 @@
 //! without the `tern` grant comes back as `error=access_denied`: the
 //! browser is sent on to the waitlist. Anything else on the listener
 //! (a favicon) gets a 404 and the wait goes on, for [`SIGN_IN_TIMEOUT`] or
-//! until cancelled.
+//! until canceled.
 //!
 //! The session ([`Stored`]): one JSON blob under [`SECRET_ACCOUNT`] with
 //! the refresh token, the account's claims and when it last checked out.
@@ -513,7 +513,7 @@ impl Flow {
 		let deadline = Instant::now() + SIGN_IN_TIMEOUT;
 		loop {
 			if self.cancel.load(Ordering::Relaxed) {
-				return SignIn::Cancelled;
+				return SignIn::Canceled;
 			}
 			if Instant::now() >= deadline {
 				return SignIn::TimedOut;
@@ -792,8 +792,8 @@ pub enum SignIn {
 	Waitlisted,
 	/// Something failed: the message.
 	Failed(String),
-	/// Cancelled from the gate.
-	Cancelled,
+	/// Canceled from the gate.
+	Canceled,
 	/// The browser never came back.
 	TimedOut,
 }

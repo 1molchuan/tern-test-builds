@@ -374,7 +374,7 @@ impl Data {
 		}
 	}
 
-	/// The drag left its window (or was cancelled over it).
+	/// The drag left its window (or was canceled over it).
 	fn leave(&self, shared: &Shared) {
 		let Some(drag) = self.incoming.borrow_mut().take() else {
 			return;
@@ -430,7 +430,7 @@ impl Data {
 	// ------------------------------------------------------------ drags
 
 	/// Records a drag out of `win` to start once the press or pressed move
-	/// being handled returns; ends it at once (as cancelled) when nothing
+	/// being handled returns; ends it at once (as canceled) when nothing
 	/// is pressed, no operation is allowed or there is no data device.
 	pub fn request_drag(
 		&self,

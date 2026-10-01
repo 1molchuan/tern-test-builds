@@ -1,6 +1,6 @@
 /* The editorial Markdown editor (`.mde`): Markdown rendered as a document
    you edit in place. The kit's Markdown typography (`markdown.css`, `.md`
-   look) in a centred reading column on the block's surface; the caret and
+   look) in a centered reading column on the block's surface; the caret and
    selection are painted by `.mde-over`; handles, the slash menu, source
    popovers and the link card float on the kit's glass (`.pop`). */
 
@@ -92,7 +92,7 @@
 .mde-chip:hover{color:var(--t1);background:var(--l2)}
 .mde-chip[disabled]{pointer-events:none}
 /* Front matter: the document's properties as quiet YAML above its first
-   block — a hairline card on the page, labelled, the values in --t2. */
+   block — a hairline card on the page, labeled, the values in --t2. */
 .mde-code.mde-meta{margin:0 0 1.5em;padding:10px 16px 12px;background:transparent;box-shadow:inset 0 0 0 1px var(--l2)}
 .mde-meta::before{content:"Properties";display:block;margin-bottom:6px;font:500 11.5px/16px var(--sans);letter-spacing:-.003em;color:var(--t3)}
 .mde-meta .ed-code{--ed-fg:var(--t2)}

@@ -401,15 +401,15 @@ fn visible(doc: &mut Document, node: NodeId) -> bool {
 	r.w > 0.0 && r.h > 0.0
 }
 
-/// The centre of the first visible element matching `selector` (else the
+/// The center of the first visible element matching `selector` (else the
 /// first match).
 ///
-/// When the centre does not hit the element, it is first centered in its
+/// When the center does not hit the element, it is first centered in its
 /// scroll containers, as Playwright scrolls a click or hover target into view.
 ///
 /// # Errors
 /// The selector does not parse or matches nothing.
-pub fn centre_of(doc: &mut Document, selector: &str) -> Result<[f32; 2], String> {
+pub fn center_of(doc: &mut Document, selector: &str) -> Result<[f32; 2], String> {
 	let nodes = query(doc, selector)?;
 	let node = nodes
 		.iter()

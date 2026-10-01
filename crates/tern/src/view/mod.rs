@@ -206,7 +206,7 @@ pub struct Tern {
 	pub glass:          glass::Hud,
 	/// The FPS meter.
 	pub fps:            fps::Meter,
-	/// The colours the window is tinted with (compared, not the catalogue
+	/// The colors the window is tinted with (compared, not the catalog
 	/// index: omp's themes reload while Tern runs).
 	pub tint:           Option<crate::themes::Variant>,
 	/// The needs-attention inbox: its badges and popover.
@@ -505,9 +505,9 @@ impl Tern {
 	/// Sets `data-theme` to the shown theme's own appearance (the picker's
 	/// preview, else the preferences gallery's, else the choice for the
 	/// wanted appearance), and re-tints the window and the programs when
-	/// the shown colours changed.
+	/// the shown colors changed.
 	fn apply_theme(&mut self) {
-		theme_picker::catalogue(self);
+		theme_picker::catalog(self);
 		let shown = theme_picker::shown(self);
 		let Some(chosen) = self.session.themes.get(shown) else {
 			return;

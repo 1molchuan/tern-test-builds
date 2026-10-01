@@ -27,9 +27,9 @@ pub enum Event {
 	/// OSC 0/1/2 changed the window or icon title (the other one is carried
 	/// along so the embedder can set both at once, as kitty does).
 	TitleChanged {
-		/// The sanitised window title (OSC 0/2).
+		/// The sanitized window title (OSC 0/2).
 		title: String,
-		/// The sanitised icon title (OSC 0/1).
+		/// The sanitized icon title (OSC 0/1).
 		icon:  String,
 	},
 	/// OSC 7 reported the shell's working directory; `None` clears it (the

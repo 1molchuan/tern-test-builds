@@ -436,7 +436,7 @@ fn renders_dashed_and_dotted_outlines() {
 	let red = Rgba8([255, 0, 0, 255]);
 	let blue = Rgba8([0, 0, 255, 255]);
 	// Dashed: 2px ring over x 18..82, y 18..42; the 62px top centerline fits
-	// five 12.4px periods, a dash centred on each corner.
+	// five 12.4px periods, a dash centered on each corner.
 	assert_eq!(px(18, 18), red);
 	assert_eq!(px(19, 18), red);
 	assert_eq!(px(25, 18), white);

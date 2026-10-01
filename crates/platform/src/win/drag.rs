@@ -92,7 +92,7 @@ const EFFECTS: [(DropOp, DROPEFFECT); 3] = [
 /// Enters the single-threaded apartment OLE drag and drop needs, on the
 /// window's thread before the window exists. Fails harmlessly when the
 /// thread is already a multithreaded apartment: drops are then refused and
-/// drags end at once, cancelled.
+/// drags end at once, canceled.
 pub fn init() {
 	// SAFETY: initializes OLE for this thread, which runs the message loop
 	// for the life of the process (never uninitialized).
@@ -293,7 +293,7 @@ impl Outgoing {
 	/// Esc is pressed (cancel). Returns the operation the target performed:
 	/// the effect `DoDragDrop` returns, or for the shell's optimized moves
 	/// (which return no effect) the logical effect the target stored on the
-	/// data object; `None` when cancelled, rejected or OLE failed.
+	/// data object; `None` when canceled, rejected or OLE failed.
 	pub fn run(self) -> Option<DropOp> {
 		let data = self.data?;
 		let buttons = [(1, MK_LBUTTON), (2, MK_RBUTTON), (4, MK_MBUTTON)]

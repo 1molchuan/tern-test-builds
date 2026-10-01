@@ -16,7 +16,7 @@
 //! - `running "<command line>"`: the focused pane reports that command as
 //!   running (as its shell would, OSC 133;C), for decks of programs a headless
 //!   run cannot start.
-//! - `drag-pane <n> [<m> left|right|up|down|centre]`: pick up pane `n` of the
+//! - `drag-pane <n> [<m> left|right|up|down|center]`: pick up pane `n` of the
 //!   active tab (reading order, 1-based) as a drag of its handle does, and
 //!   hover it over pane `m`'s zone (the drop overlay); the harness's `drop X Y
 //!   text "tern-pane:<id>" move` drops it.
@@ -109,9 +109,9 @@ const fn dir_word(d: Dir) -> &'static str {
 	}
 }
 
-/// `left|right|up|down|centre|tl|tr|bl|br` (a corner floats the pane there).
+/// `left|right|up|down|center|tl|tr|bl|br` (a corner floats the pane there).
 fn place(word: &str) -> Option<Place> {
-	if word == "centre" || word == "center" {
+	if word == "center" {
 		return Some(Place::Swap);
 	}
 	dir(word)
@@ -207,9 +207,9 @@ impl Nav {
 					.map_err(|_| String::from("drag-pane takes a pane number")),
 				[n, m, zone] => match (n.parse(), m.parse(), place(zone)) {
 					(Ok(n), Ok(m), Some(p)) => Ok(Self::DragPane(n, Some((m, p)))),
-					_ => Err(String::from("drag-pane takes <n> [<m> left|right|up|down|centre]")),
+					_ => Err(String::from("drag-pane takes <n> [<m> left|right|up|down|center]")),
 				},
-				_ => Err(String::from("drag-pane takes <n> [<m> left|right|up|down|centre]")),
+				_ => Err(String::from("drag-pane takes <n> [<m> left|right|up|down|center]")),
 			},
 			"move-pane" => match words.as_slice() {
 				["tab", n] => n
@@ -362,7 +362,7 @@ impl fmt::Display for Nav {
 			Self::Browse(picker::Browse::Insert, q) => write!(f, "insert-path {q:?}"),
 			Self::Running(line) => write!(f, "running {line:?}"),
 			Self::DragPane(n, None) => write!(f, "drag-pane {n}"),
-			Self::DragPane(n, Some((m, Place::Swap))) => write!(f, "drag-pane {n} {m} centre"),
+			Self::DragPane(n, Some((m, Place::Swap))) => write!(f, "drag-pane {n} {m} center"),
 			Self::DragPane(n, Some((m, Place::Edge(d)))) => {
 				write!(f, "drag-pane {n} {m} {}", dir_word(*d))
 			},

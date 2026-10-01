@@ -64,7 +64,7 @@ const BUSY_WAIT: Duration = Duration::from_secs(2);
 struct Event(OwnedHandle);
 
 impl Event {
-	/// A new event, not signalled.
+	/// A new event, not signaled.
 	fn new() -> io::Result<Self> {
 		// SAFETY: default security and no name; the result is checked.
 		let handle = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
@@ -86,7 +86,7 @@ impl Event {
 		unsafe { SetEvent(self.raw()) };
 	}
 
-	/// Whether it is signalled.
+	/// Whether it is signaled.
 	fn is_set(&self) -> bool {
 		// SAFETY: a live event handle, polled without waiting.
 		unsafe { WaitForSingleObject(self.raw(), 0) == WAIT_OBJECT_0 }
@@ -98,7 +98,7 @@ struct Shared {
 	/// The pipe; `None` once shut down. Operations hold a read lock
 	/// throughout, so the handle closes only after the last one ended.
 	handle:        RwLock<Option<OwnedHandle>>,
-	/// Signalled by [`Pipe::shutdown`]: pending and later operations end.
+	/// Signaled by [`Pipe::shutdown`]: pending and later operations end.
 	closed:        Event,
 	/// How long a read may wait (`None`: forever).
 	read_timeout:  Mutex<Option<Duration>>,
@@ -460,7 +460,7 @@ fn started(ok: BOOL) -> io::Result<()> {
 }
 
 /// Waits for the started operation `overlapped` on `handle` (which signals
-/// `event`) to end; cancels it when `stop` is signalled or `timeout`
+/// `event`) to end; cancels it when `stop` is signaled or `timeout`
 /// passes first, still waiting for it to end so `overlapped` outlives it.
 /// The bytes it moved. The system writes `overlapped` while the operation
 /// runs, so it is only ever reached through this pointer meanwhile.
@@ -480,7 +480,7 @@ fn finish(
 	}
 	let mut moved = 0;
 	// SAFETY: waits (`bWait`) until the operation ended, completed or
-	// cancelled.
+	// canceled.
 	if unsafe { GetOverlappedResult(handle, overlapped, &raw mut moved, 1) } != 0 {
 		return Ok(moved);
 	}

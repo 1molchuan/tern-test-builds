@@ -734,7 +734,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		("insert-path [\"<path/query>\"]", "open Insert path"),
 		("running \"<command line>\"", "the focused pane reports that command as running"),
 		(
-			"drag-pane <n> [<m> left|right|up|down|centre]",
+			"drag-pane <n> [<m> left|right|up|down|center]",
 			"pick up pane n and hover it over pane m's drop zone",
 		),
 		("move-pane left|right|up|down|tab <n>|new-tab", "move the focused pane"),

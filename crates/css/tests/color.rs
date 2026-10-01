@@ -47,7 +47,7 @@ fn oklch_units_and_none() {
 	// to the plain numbers.
 	check("oklch(77% 28.75% 0.5833turn)", [0.2673, 0.7838, 0.8649, 1.0]);
 	check("oklch(0.72 0.14 0.48869rad / 50%)", [0.9389, 0.4994, 0.4478, 0.5]);
-	// A missing chroma renders as zero: an achromatic grey.
+	// A missing chroma renders as zero: an achromatic gray.
 	check("oklch(0.6 none 40)", [0.5021, 0.5021, 0.5021, 1.0]);
 	// A missing alpha renders as zero.
 	assert!(color("oklch(0.6 0.1 40 / none)").a().abs() < f32::EPSILON);

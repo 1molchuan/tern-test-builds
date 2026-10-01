@@ -23,7 +23,7 @@
 //! so nothing is ever a hole) and the tiles of the level the zoom needs
 //! that the viewport covers (the finest level built between them while the
 //! needed one is not). Uploads are paced at [`IMAGE_UPLOAD_BYTES`] a
-//! frame, nearest the viewport's centre first. Once the needed level is
+//! frame, nearest the viewport's center first. Once the needed level is
 //! complete, other levels leave; beyond the view's share of
 //! [`IMAGE_GPU_BUDGET`] the least recently needed tiles leave too.
 
@@ -655,10 +655,10 @@ impl Pyramid {
 		// The needed level, or the finest built one above it meanwhile.
 		let level = (want..cover).find(|&n| self.built(n)).unwrap_or(cover);
 		let vis = camera.visible();
-		// What this frame needs, nearest the centre first.
+		// What this frame needs, nearest the center first.
 		self.needed.clear();
 		self.needed.push((cover, 0, 0));
-		let centre = {
+		let center = {
 			let c = camera.to_image(camera.center());
 			let f = self.factor(level);
 			[c[0] / f[0] / IMAGE_TILE as f32, c[1] / f[1] / IMAGE_TILE as f32]
@@ -672,7 +672,7 @@ impl Pyramid {
 				}
 			}
 			let dist =
-				|&(_, c, r): &Cell3| (c as f32 + 0.5 - centre[0]).hypot(r as f32 + 0.5 - centre[1]);
+				|&(_, c, r): &Cell3| (c as f32 + 0.5 - center[0]).hypot(r as f32 + 0.5 - center[1]);
 			self.needed[start..].sort_by(|a, b| dist(a).total_cmp(&dist(b)));
 		}
 		// Request what is missing.
@@ -708,7 +708,7 @@ impl Pyramid {
 			self.asked.extend(missing_full.iter().copied());
 			let mut want: Vec<(u32, u32)> = self.asked.iter().copied().collect();
 			let dist =
-				|&(c, r): &(u32, u32)| (c as f32 + 0.5 - centre[0]).hypot(r as f32 + 0.5 - centre[1]);
+				|&(c, r): &(u32, u32)| (c as f32 + 0.5 - center[0]).hypot(r as f32 + 0.5 - center[1]);
 			want.sort_by(|a, b| dist(b).total_cmp(&dist(a)));
 			self.crop =
 				Some(crate::work::spawn(Crop { full: Arc::clone(full), want }, Arc::clone(wake)));
@@ -900,7 +900,7 @@ mod tests {
 					}
 				}
 			}
-			// Never a colour above its alpha.
+			// Never a color above its alpha.
 			assert!(
 				fast
 					.pixels

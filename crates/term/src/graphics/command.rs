@@ -236,7 +236,7 @@ const MAX_DIGITS: usize = 10;
 /// Parse the body of a graphics command: everything after the `G` of the APC,
 /// i.e. `<control data>[;<base64 payload>]`.
 ///
-/// callers that need kitty's behaviour must ignore the command (and send no
+/// callers that need kitty's behavior must ignore the command (and send no
 /// reply) when this fails.
 pub fn parse(body: &[u8]) -> Result<Command, ParseError> {
 	let mut cmd = Command::default();

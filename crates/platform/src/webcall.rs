@@ -129,7 +129,7 @@ pub enum WebCall {
 	/// Reports JavaScript dialogs ([`WebPageEvent::Dialog`]), each kept open
 	/// until [`WebCall::Dialog`] answers it; `false` gives the engine's
 	/// answers again (an alert is dismissed, a confirm refused, a prompt
-	/// cancelled). Answers [`WebAnswer::Done`].
+	/// canceled). Answers [`WebAnswer::Done`].
 	Dialogs(bool),
 	/// Answers the open dialog: accepted (a prompt with `text`, else its
 	/// default) or dismissed. Answers [`WebAnswer::Done`]; an error when no

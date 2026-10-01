@@ -48,7 +48,7 @@ html.lay-rail.tabs-h.tn-status #statusline{left:212px}
 .tn-pane.lifted .tn-body{opacity:.5;transition:opacity .2s var(--ease)}
 
 /* where the pane (or dropped files, files/drag.rs) will land: a half (a
-   split on that side) or the centre (swap; files: typed at the prompt), a
+   split on that side) or the center (swap; files: typed at the prompt), a
    translucent accent card over the target; it glides between zones
    (~140 ms, no overshoot), and the drop itself flies
    the panes to their slots (stage.rs, MOVE_MS) */
@@ -86,10 +86,10 @@ html.csd.lay-rail .csd-ctl{top:12px;left:10px;right:auto}
 .tn-nums .kbd.tn-num{display:inline-flex;flex:none;height:17px;min-width:17px;padding:0 4px;font-size:10px}
 .tn-nums .tn-num+.mk,.tn-nums .tn-num+.meta,.tn-nums .tn-num+.dot{display:none}
 
-/* tab colour labels (session.rs TabColor, picked in the tab menu,
+/* tab color labels (session.rs TabColor, picked in the tab menu,
    menus.rs): data-tc on a tab (tabbar.rs color) or a swatch sets --tc; a
-   labelled tab shows a dot before its title, and where the active tab is a
-   floating fill (float, tiles, studio) the fill takes the colour. Rail's
+   labeled tab shows a dot before its title, and where the active tab is a
+   floating fill (float, tiles, studio) the fill takes the color. Rail's
    active tab is joined to the terminal, so it keeps its fill. */
 [data-tc=red]{--tc:255,59,48}
 [data-tc=orange]{--tc:255,149,0}
@@ -113,7 +113,7 @@ html.lay-float .tt.on[data-tc],html.lay-tiles .tt.on[data-tc],html.lay-studio .t
   background:rgba(var(--tc),.18);box-shadow:inset 0 0 0 1px rgba(var(--tc),.28)}
 html.lay-studio.tn-themed .tt.on[data-tc]{background-image:none}
 
-/* the tab menu's swatches: none (a slashed ring), then the colours; the
+/* the tab menu's swatches: none (a slashed ring), then the colors; the
    current one ringed over a gap */
 .tn-tc-sws{display:flex;align-items:center;gap:3px}
 .tn-tc-sw{position:relative;width:20px;height:20px;border-radius:999px;display:grid;place-items:center;transition:transform .12s var(--ease)}

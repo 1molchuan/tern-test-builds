@@ -77,7 +77,7 @@ const POWERSHELL_RESUME: &str = " --resume '";
 /// The shell a pane's `-c COMMAND` runs in ([`crate::profile::shell`]),
 /// which decides how a relaunch passes it the session file.
 #[derive(Clone, Copy)]
-enum Flavour {
+enum Flavor {
 	/// A POSIX shell (`zsh`, `bash`, `sh`): the file is its first positional
 	/// parameter.
 	Posix,
@@ -87,8 +87,8 @@ enum Flavour {
 	PowerShell,
 }
 
-impl Flavour {
-	/// The flavour of `program` (a pane's program; empty: this host's
+impl Flavor {
+	/// The flavor of `program` (a pane's program; empty: this host's
 	/// [`crate::profile::shell`]), by its file name; `None` for a shell Tern
 	/// can't pass the file to (nu, xonsh, …).
 	fn of(program: &str) -> Option<Self> {
@@ -167,9 +167,9 @@ pub(super) fn session_file(value: &str) -> Option<&str> {
 
 /// The arguments that run a saved agent pane's command again, resuming the
 /// omp session file it reported (`file`), in its shell `program`
-/// ([`relaunch_in`]); `None` in a shell of no known [`Flavour`].
+/// ([`relaunch_in`]); `None` in a shell of no known [`Flavor`].
 pub(super) fn relaunch(program: &str, args: &[String], file: Option<&str>) -> Option<Vec<String>> {
-	relaunch_in(Flavour::of(program)?, args, file)
+	relaunch_in(Flavor::of(program)?, args, file)
 }
 
 /// The arguments that run a saved agent pane's command again in a `shell`
@@ -181,14 +181,14 @@ pub(super) fn relaunch(program: &str, args: &[String], file: Option<&str>) -> Op
 /// `[FLAGS…, "-c", "COMMAND --resume 'FILE'"]` in PowerShell (each quote in
 /// FILE doubled). `None` (restore a login shell) when `args` run no command
 /// or more than it, or the file is not an existing [`session_file`].
-fn relaunch_in(shell: Flavour, args: &[String], file: Option<&str>) -> Option<Vec<String>> {
+fn relaunch_in(shell: Flavor, args: &[String], file: Option<&str>) -> Option<Vec<String>> {
 	let at = args.iter().position(|a| a == "-c")?;
 	let (command, resumed) = match (shell, &args[at + 1..]) {
-		(Flavour::Posix | Flavour::Fish, [command]) => (command.as_str(), None),
-		(Flavour::Posix | Flavour::Fish, [command, name, resumed]) if name == RELAUNCHED => {
+		(Flavor::Posix | Flavor::Fish, [command]) => (command.as_str(), None),
+		(Flavor::Posix | Flavor::Fish, [command, name, resumed]) if name == RELAUNCHED => {
 			(command.strip_suffix(shell.resume())?, Some(Cow::Borrowed(resumed.as_str())))
 		},
-		(Flavour::PowerShell, [command]) => match powershell_resumed(command) {
+		(Flavor::PowerShell, [command]) => match powershell_resumed(command) {
 			Some((command, resumed)) => (command, Some(Cow::Owned(resumed))),
 			None => (command.as_str(), None),
 		},
@@ -200,12 +200,12 @@ fn relaunch_in(shell: Flavour, args: &[String], file: Option<&str>) -> Option<Ve
 	}
 	let mut relaunched = args[..=at].to_vec();
 	match shell {
-		Flavour::Posix | Flavour::Fish => relaunched.extend([
+		Flavor::Posix | Flavor::Fish => relaunched.extend([
 			format!("{command}{}", shell.resume()),
 			RELAUNCHED.to_owned(),
 			file.to_owned(),
 		]),
-		Flavour::PowerShell => {
+		Flavor::PowerShell => {
 			let mut line = format!("{command}{POWERSHELL_RESUME}");
 			for c in file.chars() {
 				if powershell_quote(c) {
@@ -639,7 +639,7 @@ mod tests {
 		std::fs::write(&file, b"{}\n").expect("writes");
 		let file = file.to_str().expect("UTF-8");
 		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-		let relaunch = |args: &[String], file| relaunch_in(Flavour::PowerShell, args, file);
+		let relaunch = |args: &[String], file| relaunch_in(Flavor::PowerShell, args, file);
 		let agent = own(&["-NoLogo", "-c", "omp"]);
 		let args = relaunch(&agent, Some(file)).expect("relaunches");
 		let quoted = file

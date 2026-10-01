@@ -8,7 +8,7 @@
 //! new position.
 //!
 //! The alternate screen is *not* rewrapped: the integrator keeps
-//! behaviour there is cosmetic — new rows at the bottom take the most common
+//! behavior there is cosmetic — new rows at the bottom take the most common
 //! background color of the old content, and widening extends the last cell's
 //! background to the edge.
 //!

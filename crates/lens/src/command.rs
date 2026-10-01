@@ -189,7 +189,7 @@ impl Command<'_> {
 /// Command-line words from the program on (env assignments and wrappers
 /// skipped) up to the first control operator (`|`, `&&`, `;`, …).
 ///
-/// Tern's `program.rs` uses it. Tolerant: quotes are honoured, leading status
+/// Tern's `program.rs` uses it. Tolerant: quotes are honored, leading status
 /// glyphs (`✳`, spinner dots) are stripped, and it never declines.
 #[must_use]
 pub fn words(line: &str) -> Vec<String> {
@@ -590,7 +590,7 @@ impl Lexer {
 	}
 
 	/// A `$(…)` substitution copied as written, nested parentheses and
-	/// quotes inside it honoured.
+	/// quotes inside it honored.
 	fn subst(&mut self, out: &mut String) -> Option<()> {
 		out.push_str("$(");
 		self.at += 2;

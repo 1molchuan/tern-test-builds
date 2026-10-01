@@ -810,11 +810,11 @@ impl Driver {
 	}
 
 	/// A navigation became `download`: saved while downloads are, else
-	/// cancelled.
+	/// canceled.
 	fn adopt(&self, download: &WKDownload) {
 		let mut drive = self.ivars().drive.borrow_mut();
 		if drive.downloads.is_none() {
-			// SAFETY: cancelling a live download without resume data.
+			// SAFETY: canceling a live download without resume data.
 			unsafe { download.cancel(None) };
 			return;
 		}

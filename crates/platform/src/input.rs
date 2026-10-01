@@ -206,8 +206,8 @@ pub enum ScrollPhase {
 	Changed,
 	/// The gesture (or momentum) ended normally.
 	Ended,
-	/// The gesture (or momentum) was cancelled.
-	Cancelled,
+	/// The gesture (or momentum) was canceled.
+	Canceled,
 	/// Fingers touched the trackpad; a gesture may begin.
 	MayBegin,
 }
@@ -224,7 +224,7 @@ pub enum Key {
 	Escape,
 	/// Tab.
 	Tab,
-	/// Delete-backward (the key labelled "delete").
+	/// Delete-backward (the key labeled "delete").
 	Backspace,
 	/// Forward delete.
 	Delete,
@@ -381,7 +381,7 @@ pub enum Event {
 	/// The system took pen or touch contact `id` away (DOM `pointercancel`:
 	/// an OS gesture, palm rejection, capture lost); no `PointerUp` follows.
 	PointerCancel {
-		/// The cancelled [`Pointer::id`].
+		/// The canceled [`Pointer::id`].
 		id: u32,
 	},
 	/// The pointer left the view.
@@ -444,7 +444,7 @@ pub enum Event {
 	/// Three fingers moving together on the trackpad (macOS: tracked from
 	/// its `NSTouch`es), for gestures that follow the fingers: `Began` with
 	/// no travel when the third finger lands, `Changed` steps, then `Ended`
-	/// when one lifts or `Cancelled` when a fourth lands or the system takes
+	/// when one lifts or `Canceled` when a fourth lands or the system takes
 	/// the touches.
 	FingerSwipe {
 		/// Pointer position.
@@ -567,7 +567,7 @@ pub enum Event {
 		/// Modifier state.
 		mods:    Modifiers,
 	},
-	/// The drag left the view or was cancelled over it.
+	/// The drag left the view or was canceled over it.
 	DragLeave,
 	/// The drag was dropped on the view with the operation last accepted.
 	Drop {
@@ -580,7 +580,7 @@ pub enum Event {
 	},
 	/// A drag started with [`Host::start_drag`](crate::Host::start_drag)
 	/// ended: the operation the target performed, `None` when it was
-	/// cancelled or rejected.
+	/// canceled or rejected.
 	DragEnded(Option<DropOp>),
 	/// A dialog opened by this window closed with its answer.
 	Dialog {
@@ -625,7 +625,7 @@ pub enum Event {
 	/// A share started by [`Host::share`](crate::Host::share) or a
 	/// [`MenuItem::Share`](crate::MenuItem::Share) row ended: the service
 	/// that shared (`com.apple.share.Mail.compose`, `Messages`, …; the web
-	/// and Windows report `share`), `None` when cancelled or failed.
+	/// and Windows report `share`), `None` when canceled or failed.
 	ShareFinished(Option<String>),
 	/// A web view of this window
 	/// ([`Host::create_webview`](crate::Host::create_webview)) reported

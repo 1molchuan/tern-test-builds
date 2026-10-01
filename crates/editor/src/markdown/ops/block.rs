@@ -1035,7 +1035,7 @@ pub fn set_info(ctx: &Ctx, sel: Selection, code: u32, info: &str) -> Option<Tran
 }
 
 /// Moves `unit` (a top-level block or a list item) before or after its
-/// neighbouring sibling (⌥↑ / ⌥↓). The moved bytes are the block's lines
+/// neighboring sibling (⌥↑ / ⌥↓). The moved bytes are the block's lines
 /// verbatim; separators stay where they were, and a numbered list keeps
 /// its numbers in place.
 pub fn move_by(ctx: &Ctx, sel: Selection, unit: u32, down: bool) -> Option<Transaction> {
@@ -1090,7 +1090,7 @@ fn swap(ctx: &Ctx, sel: Selection, first: u32, second: u32, moved: u32) -> Optio
 /// Moves `unit` so it lands before sibling-level position `to` (the local
 /// line start of the block it goes before, or the region's end): a block
 /// handle drop. Top-level blocks move among top-level positions, list
-/// items among their list's items. Seams are normalised at the two cut
+/// items among their list's items. Seams are normalized at the two cut
 /// points only: one blank line between top-level blocks.
 pub fn move_to(ctx: &Ctx, sel: Selection, unit: u32, to: usize) -> Option<Transaction> {
 	let span = ctx.block(unit).span.clone();

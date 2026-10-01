@@ -24,7 +24,7 @@ pub(super) const NAMESPACE: &str = "tern-auth@stencil.so";
 /// `authorized_keys` options that restrict nothing Tern offers (it forwards
 /// no ports, agents or X11 and runs no `~/.ssh/rc`). An entry with any
 /// other option (`command=`, `from=`, `restrict`, `no-pty`,
-/// `cert-authority`, …) is ignored: Tern cannot honour it. The checks from
+/// `cert-authority`, …) is ignored: Tern cannot honor it. The checks from
 /// here on are the server's, which iOS never runs.
 #[cfg(all(unix, not(target_os = "ios")))]
 const HARMLESS_OPTIONS: [&str; 10] = [
@@ -191,7 +191,7 @@ fn key_file(path: &Path) -> io::Result<Credential> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reject {
 	/// The key is not in the user's `authorized_keys` (or only with options
-	/// Tern cannot honour).
+	/// Tern cannot honor).
 	NotAuthorized,
 	/// The signature is by another key than the one offered.
 	WrongKey,
@@ -214,26 +214,26 @@ impl std::fmt::Display for Reject {
 }
 
 /// The keys in `authorized_keys` at `path` that may log in (entries with
-/// options Tern cannot honour left out); none when it is missing.
+/// options Tern cannot honor left out); none when it is missing.
 #[cfg(all(unix, not(target_os = "ios")))]
 pub(super) fn authorized_keys(path: &Path) -> Vec<PublicKey> {
 	std::fs::read_to_string(path).map_or_else(|_| Vec::new(), |text| parse_authorized_keys(&text))
 }
 
 /// The keys in `authorized_keys` text that may log in (entries with options
-/// Tern cannot honour left out).
+/// Tern cannot honor left out).
 #[cfg(all(unix, not(target_os = "ios")))]
 pub(super) fn parse_authorized_keys(text: &str) -> Vec<PublicKey> {
 	ssh_key::AuthorizedKeys::new(text)
 		.filter_map(Result::ok)
-		.filter(honourable)
+		.filter(honorable)
 		.map(|e| e.public_key().clone())
 		.collect()
 }
 
-/// Whether every option on `entry` is one Tern honours by construction.
+/// Whether every option on `entry` is one Tern honors by construction.
 #[cfg(all(unix, not(target_os = "ios")))]
-fn honourable(entry: &Entry) -> bool {
+fn honorable(entry: &Entry) -> bool {
 	entry.config_opts().iter().all(|opt| {
 		let name = opt.split('=').next().unwrap_or(opt).to_ascii_lowercase();
 		HARMLESS_OPTIONS.contains(&name.as_str())
@@ -362,7 +362,7 @@ mod tests {
 		};
 		assert!(ok(&keys[0]) && ok(&keys[1]));
 		for (i, k) in keys.iter().enumerate().skip(2) {
-			assert!(!ok(k), "entry {i} has an option Tern cannot honour");
+			assert!(!ok(k), "entry {i} has an option Tern cannot honor");
 		}
 		assert_eq!(parse_authorized_keys(&text).len(), 2);
 		assert!(authorized_keys(&dir.path().join("missing")).is_empty());

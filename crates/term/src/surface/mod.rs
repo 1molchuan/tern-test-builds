@@ -130,9 +130,9 @@ impl Surface {
 		}
 	}
 
-	/// The program palette (`t`) that colours this surface, if one arrived.
+	/// The program palette (`t`) that colors this surface, if one arrived.
 	/// It stays with the surface after close, so its scrollback keeps its
-	/// colours.
+	/// colors.
 	#[must_use]
 	pub const fn palette(&self) -> Option<&ProgramPalette> {
 		self.palette.as_ref()
@@ -294,21 +294,21 @@ pub(crate) const MAX_BLOBS: usize = 256 << 20;
 
 /// A surface's program palette (`t` verb, spec §10).
 ///
-/// The program's whole resolved theme as colour strings (`#rrggbb`) keyed by
+/// The program's whole resolved theme as color strings (`#rrggbb`) keyed by
 /// its token names, one map per appearance. Each `t` replaces it wholesale.
-/// The renderer decides what to honour and how (tints, contrast correction).
+/// The renderer decides what to honor and how (tints, contrast correction).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProgramPalette {
-	/// Colours for dark appearances.
+	/// Colors for dark appearances.
 	pub dark:       BTreeMap<String, String>,
-	/// Colours for light appearances.
+	/// Colors for light appearances.
 	pub light:      BTreeMap<String, String>,
 	/// The program's name for its dark theme (`name.dark`).
 	pub dark_name:  Option<String>,
 	/// The program's name for its light theme (`name.light`).
 	pub light_name: Option<String>,
 	/// Increases with every `t` message on the screen, whichever surface it
-	/// colours, so a renderer compares it instead of the maps.
+	/// colors, so a renderer compares it instead of the maps.
 	pub version:    u64,
 }
 

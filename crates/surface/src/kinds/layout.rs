@@ -16,7 +16,7 @@
 //!   card's status, collapse and preview.
 //! - `section`: `div.sf-section > div.sf-section-head(chevron, head) +
 //!   div.sf-section-body`.
-//! - `rule`: a hairline with an optional centred label; `spacer`: vertical
+//! - `rule`: a hairline with an optional centered label; `spacer`: vertical
 //!   space.
 //!
 //! Collapse is view state the user owns locally (`toggle`, §11.2): a click on
@@ -392,7 +392,7 @@ fn status_chip<A: 'static>(ui: &mut Ui<A>, chip: NodeId, status: Option<&str>) {
 		"running" => (None, "Running"),
 		"done" => (Some(Icon::Check), "Done"),
 		"error" => (Some(Icon::X), "Failed"),
-		_ => (Some(Icon::Stop), "Cancelled"),
+		_ => (Some(Icon::Stop), "Canceled"),
 	};
 	if let Some(icon) = icon {
 		let svg = Component::<A>::mount(icon, ui, chip).root;

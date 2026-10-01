@@ -222,7 +222,7 @@ pub enum Material {
 	/// the default.
 	#[default]
 	Clear,
-	/// Solid system colours: opaque kit surfaces paint over the material.
+	/// Solid system colors: opaque kit surfaces paint over the material.
 	Solid,
 }
 
@@ -267,7 +267,7 @@ impl Density {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Headings {
 	/// Body size, told apart as omp's terminal render does: bold in the
-	/// heading colour, a dim `###` marker on deeper levels.
+	/// heading color, a dim `###` marker on deeper levels.
 	Annotated,
 	/// Scaled by level.
 	Sized,
@@ -351,7 +351,7 @@ impl ComposerText {
 	}
 }
 
-/// Automatic contrast correction: programs' text colours that read too
+/// Automatic contrast correction: programs' text colors that read too
 /// faintly on their background are relit until they pass WCAG AA.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Contrast {
@@ -360,7 +360,7 @@ pub enum Contrast {
 	Light,
 	/// On every theme.
 	Always,
-	/// Never: colours as the program sent them.
+	/// Never: colors as the program sent them.
 	Off,
 }
 
@@ -703,7 +703,7 @@ pub struct Settings {
 	pub notification_filters: Vec<String>,
 	/// What happens to pasted text.
 	pub paste:                PasteSettings,
-	/// When low-contrast text colours are corrected.
+	/// When low-contrast text colors are corrected.
 	pub contrast:             Contrast,
 	/// Window chrome.
 	pub layout:               Layout,
@@ -752,7 +752,7 @@ pub struct Settings {
 	/// every key is the program's.
 	pub native_editing:       bool,
 	/// Surfaces use the palette the program sends with its surface (omp's
-	/// theme: text tokens, tones and card tints); off, Tern's theme colours
+	/// theme: text tokens, tones and card tints); off, Tern's theme colors
 	/// them.
 	pub program_colors:       bool,
 	/// Markdown headings on surfaces: annotated at body size, or sized;

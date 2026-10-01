@@ -1,5 +1,5 @@
 //! The window-wide status bar (`footer#statusbar`, `styles/statusbar.css`):
-//! a quiet 26px strip on the page colour that takes the panel's bottom
+//! a quiet 26px strip on the page color that takes the panel's bottom
 //! gutter and carries many small live facts as `.sb-it` segments.
 
 use stencil_ui::{Component, Handle, NodeId, Tag, Ui};

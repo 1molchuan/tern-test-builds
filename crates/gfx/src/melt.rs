@@ -3,7 +3,7 @@
 //! (`shaders/filter.wgsl`) so the GPU and these tests agree.
 //!
 //! Doom gives every 2 px column a start delay from a bounded random walk:
-//! neighbours start close together, far columns drift apart, and the edge
+//! neighbors start close together, far columns drift apart, and the edge
 //! reads as ragged teeth rather than noise. Here a strip's delay is smooth
 //! value noise over the strip index (knots every [`KNOT`] strips) plus a
 //! little per-strip jitter, which keeps that look while every pixel can
@@ -93,7 +93,7 @@ mod tests {
 	}
 
 	#[test]
-	fn neighbouring_strips_start_close_together() {
+	fn neighboring_strips_start_close_together() {
 		// Smooth noise moves at most a knot's worth per strip, jitter adds
 		// at most its weight: teeth, not static.
 		let bound = STAGGER * ((1.0 - JITTER) * 1.5 / KNOT as f32 + JITTER);

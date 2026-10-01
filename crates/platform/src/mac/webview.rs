@@ -64,7 +64,7 @@ use crate::{
 const OBSERVED: [&str; 5] = ["title", "URL", "estimatedProgress", "canGoBack", "canGoForward"];
 
 /// `NSURLErrorCancelled`: a navigation another one replaced, not a failure.
-const CANCELLED: isize = -999;
+const CANCELED: isize = -999;
 
 /// `WebKitErrorPlugInWillHandleLoad`: a media document (video, audio) was
 /// handed to `WebKit`'s player, which plays it; not a failure.
@@ -89,7 +89,7 @@ impl Target {
 
 	/// Reports a failed navigation (not one another replaced).
 	fn failed(&self, error: &NSError) {
-		if error.code() != CANCELLED {
+		if error.code() != CANCELED {
 			self.report(WebViewEvent::Failed(error.localizedDescription().to_string()));
 		}
 	}

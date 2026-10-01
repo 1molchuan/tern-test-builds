@@ -496,7 +496,7 @@ fn run_files(port: HANDLE, set: &Mutex<FileSet<Rdcw>>, stop: &AtomicBool) {
 		}
 		let mut set = set.lock();
 		if set.os.closing.remove(&completion.key).is_some() {
-			// A cancelled read finished: its buffers may go now.
+			// A canceled read finished: its buffers may go now.
 			continue;
 		}
 		let Some(watch) = set.os.watches.get_mut(&completion.key) else {
@@ -555,7 +555,7 @@ pub struct Rdcw {
 	port:    HANDLE,
 	/// Live folder watches by key.
 	watches: HashMap<usize, Watch>,
-	/// Stopped watches whose cancelled read has not completed.
+	/// Stopped watches whose canceled read has not completed.
 	closing: HashMap<usize, Watch>,
 	/// The next key.
 	next:    usize,

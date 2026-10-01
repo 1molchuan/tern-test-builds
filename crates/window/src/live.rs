@@ -646,7 +646,7 @@ impl<D: crate::Doc> DocWindow<D> {
 			Op::Click { target, clicks, opts } => {
 				let at = match target {
 					ClickTarget::At(at) => *at,
-					ClickTarget::Selector(selector) => match dump::centre_of(self.doc.ui(), selector) {
+					ClickTarget::Selector(selector) => match dump::center_of(self.doc.ui(), selector) {
 						Ok(at) => at,
 						Err(message) => return done(Err(message)),
 					},
@@ -664,7 +664,7 @@ impl<D: crate::Doc> DocWindow<D> {
 				let focused = dump::focused_json(self.doc.ui());
 				done(Ok(Some(json!({ "at": at, "focused": focused }))))
 			},
-			Op::Hover(selector) => match dump::centre_of(self.doc.ui(), selector) {
+			Op::Hover(selector) => match dump::center_of(self.doc.ui(), selector) {
 				Ok(at) => {
 					self.move_to(host, at, 1, platform::Modifiers::default());
 					done(Ok(Some(json!({ "at": at }))))
@@ -715,7 +715,7 @@ impl<D: crate::Doc> DocWindow<D> {
 			Op::ForceClick(target) => {
 				let at = match target {
 					ClickTarget::At(at) => *at,
-					ClickTarget::Selector(selector) => match dump::centre_of(self.doc.ui(), selector) {
+					ClickTarget::Selector(selector) => match dump::center_of(self.doc.ui(), selector) {
 						Ok(at) => at,
 						Err(message) => return done(Err(message)),
 					},
@@ -818,7 +818,7 @@ impl<D: crate::Doc> DocWindow<D> {
 			Op::Drop { target, data, op, hold } => {
 				let at = match target {
 					ClickTarget::At(at) => *at,
-					ClickTarget::Selector(selector) => match dump::centre_of(self.doc.ui(), selector) {
+					ClickTarget::Selector(selector) => match dump::center_of(self.doc.ui(), selector) {
 						Ok(at) => at,
 						Err(message) => return done(Err(message)),
 					},
