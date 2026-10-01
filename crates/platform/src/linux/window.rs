@@ -230,16 +230,19 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 		toplevel.set_min_size(points(options.size.width), points(options.size.height));
 		toplevel.set_max_size(points(options.size.width), points(options.size.height));
 	}
-	let mode = match options.chrome {
-		Chrome::Integrated => Some(zxdg_toplevel_decoration_v1::Mode::ServerSide),
-		Chrome::Client => Some(zxdg_toplevel_decoration_v1::Mode::ClientSide),
-		Chrome::None => None,
-	};
-	let decoration = mode
-		.zip(globals.decorations.as_ref())
-		.map(|(mode, manager)| {
+	// Integrated chrome asks for server-side decorations. Client chrome
+	// takes the compositor's preference: tiling compositors (niri, sway,
+	// Hyprland) want server-side ones and fill their borders behind windows
+	// that decline them.
+	let decoration = globals
+		.decorations
+		.as_ref()
+		.filter(|_| options.chrome != Chrome::None)
+		.map(|manager| {
 			let decoration = manager.get_toplevel_decoration(&toplevel, qh, id);
-			decoration.set_mode(mode);
+			if options.chrome == Chrome::Integrated {
+				decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+			}
 			decoration
 		});
 	let frame = (options.chrome != Chrome::None)

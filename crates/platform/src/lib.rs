@@ -77,9 +77,10 @@
 //!   a `Window` handle) and runs until the last closes. Frames follow the
 //!   compositor's frame callbacks; scales its fractional scale (with the
 //!   viewporter) or integer buffer scale. Windows ask for server-side
-//!   decorations when their chrome is integrated and for client-side ones when
-//!   it is `Chrome::Client` (`Host::decorations` reports what the compositor
-//!   chose). Client-decorated windows other than frameless ones get a GTK-like
+//!   decorations when their chrome is integrated and take the compositor's
+//!   preference when it is `Chrome::Client`, client-side without
+//!   `xdg-decoration` (`Host::decorations` reports what the compositor chose).
+//!   Client-decorated windows other than frameless ones get a GTK-like
 //!   frame while they float: libadwaita's shadow outside the window on
 //!   subsurfaces, resize handles in a band outside the edges, and rounded
 //!   corners (`Host::window_radius`) the app clips its content to; maximized,
@@ -360,8 +361,9 @@ pub enum Chrome {
 	/// The app's topbar is the title bar on every platform: macOS as
 	/// [`Chrome::Integrated`]; Linux and Windows show no system title bar,
 	/// and the app draws its own minimize, maximize and close controls
-	/// while `Host::decorations` is [`Decorations::Client`] (a Linux
-	/// compositor may insist on server-side decorations).
+	/// while `Host::decorations` is [`Decorations::Client`] (Linux takes
+	/// the compositor's preferred decorations: server-side on KDE and tiling
+	/// compositors, client-side on GNOME).
 	Client,
 	/// No traffic lights (Electron `frame: false`): still a titled,
 	/// rounded-corner, shadowed window that can become key, whose whole

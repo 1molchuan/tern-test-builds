@@ -1,9 +1,9 @@
 //! Window controls the app draws itself (`html.csd`).
 //!
 //! Minimize, maximize and close sit at the trailing end of the top bar,
-//! where the window has no system title bar: every Linux compositor that
-//! honours Tern's request for client-side decorations, and Windows, whose
-//! caption the host removes. The top bar already moves the window
+//! where the window has no system title bar: Linux compositors that prefer
+//! client-side decorations or lack `xdg-decoration` (GNOME), and Windows,
+//! whose caption the host removes. The top bar already moves the window
 //! (`app-region: drag`: drag, double-click maximizes, right-click opens the
 //! window menu on Linux), and the host resizes from the window's edges.
 //!

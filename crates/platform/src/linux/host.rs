@@ -168,11 +168,11 @@ impl Host {
 	/// Who draws the window's decorations (`zxdg_decoration_manager_v1`):
 	/// [`Decorations::Server`] once the compositor chose server-side ones,
 	/// which [`Chrome::Integrated`](crate::Chrome::Integrated) asks for and
-	/// a compositor may insist on even for
-	/// [`Chrome::Client`](crate::Chrome::Client); else
-	/// [`Decorations::Client`]: `Chrome::Client` windows where the
-	/// compositor honours the request, every window of compositors without
-	/// the protocol (GNOME, Weston), and frameless
+	/// [`Chrome::Client`](crate::Chrome::Client) leaves to the compositor's
+	/// preference; else [`Decorations::Client`]: `Chrome::Client` windows
+	/// where the compositor prefers client-side ones, every window of
+	/// compositors without the protocol (GNOME, Weston, niri without
+	/// `prefer-no-csd`), and frameless
 	/// [`Chrome::None`](crate::Chrome::None) windows. Client-side windows
 	/// other than frameless ones get a GTK-like frame from the host (see
 	/// [`window_radius`](Self::window_radius)); the app draws the title bar
