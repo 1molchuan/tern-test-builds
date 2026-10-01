@@ -519,7 +519,10 @@ impl Host {
 	/// module), loaded on the first web view; when neither is installed (or
 	/// the compositor lacks subsurfaces or `wp_viewporter`)
 	/// [`WebViewEvent::Failed`](crate::WebViewEvent::Failed) follows, naming
-	/// the packages to install.
+	/// the packages to install. The page runs in the engine's web process:
+	/// when that dies (a crash, its memory limit) the view reports
+	/// [`WebViewEvent::Failed`](crate::WebViewEvent::Failed) and shows
+	/// nothing more until reloaded or navigated.
 	pub fn create_webview(&mut self, url: &str, rect: Rect, profile: Option<&str>) -> WebViewId {
 		self.win.webviews.create(&self.win, url, rect, profile)
 	}

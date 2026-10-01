@@ -30,6 +30,7 @@ api! {
 		fn webkit_web_view_get_title(*mut c_void) -> *const c_char;
 		fn webkit_web_view_get_uri(*mut c_void) -> *const c_char;
 		fn webkit_web_view_get_estimated_load_progress(*mut c_void) -> f64;
+		fn webkit_web_view_is_loading(*mut c_void) -> c_int;
 		fn webkit_web_view_can_go_back(*mut c_void) -> c_int;
 		fn webkit_web_view_can_go_forward(*mut c_void) -> c_int;
 		fn webkit_web_view_get_back_forward_list(*mut c_void) -> *mut c_void;
@@ -121,6 +122,10 @@ const LOAD_FINISHED: c_uint = 3;
 const NEW_WINDOW_ACTION: c_uint = 1;
 /// `WEBKIT_NETWORK_ERROR_CANCELLED`.
 const CANCELED: c_int = 302;
+/// `WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT`.
+const EXCEEDED_MEMORY_LIMIT: c_uint = 1;
+/// `WEBKIT_WEB_PROCESS_TERMINATED_BY_API`.
+const TERMINATED_BY_API: c_uint = 2;
 
 /// Where a view's page reports go.
 pub type Report = Box<dyn Fn(WebViewEvent)>;
@@ -136,8 +141,8 @@ struct Hooks {
 }
 
 /// One `WebKitWebView` (a reference the wrapper owns) and the handlers
-/// reporting its title, address, loading, failures, history and new-window
-/// requests (which open nothing here).
+/// reporting its title, address, loading, failures, history, new-window
+/// requests (which open nothing here) and the death of its web process.
 pub struct View {
 	/// The engine's functions.
 	api:   &'static Api,
@@ -182,6 +187,9 @@ impl View {
 			let policy: glib::Callback =
 				std::mem::transmute(on_decide_policy as unsafe extern "C" fn(_, _, _, _) -> _);
 			glib.connect(raw, c"decide-policy", policy, data, None);
+			let terminated: glib::Callback =
+				std::mem::transmute(on_terminated as unsafe extern "C" fn(_, _, _));
+			glib.connect(raw, c"web-process-terminated", terminated, data, None);
 		}
 		// SAFETY: a live view owns its list.
 		let list = unsafe { (api.webkit_web_view_get_back_forward_list)(raw) };
@@ -249,7 +257,10 @@ impl Hooks {
 	}
 }
 
-/// `notify::title`, `notify::uri`, `notify::estimated-load-progress`.
+/// `notify::title`, `notify::uri`, `notify::estimated-load-progress`. A
+/// progress below 1 outside a load is no load starting but the reset that
+/// follows a web process's death (after its `web-process-terminated`),
+/// which would clear the failure that reported.
 unsafe extern "C" fn on_notify(view: *mut c_void, pspec: *mut c_void, data: *mut c_void) {
 	/// `GParamSpec`'s head: its type instance, then its name.
 	#[repr(C)]
@@ -274,7 +285,11 @@ unsafe extern "C" fn on_notify(view: *mut c_void, pspec: *mut c_void, data: *mut
 				_ => return,
 			},
 			"estimated-load-progress" => {
-				WebViewEvent::Progress((api.webkit_web_view_get_estimated_load_progress)(view))
+				let progress = (api.webkit_web_view_get_estimated_load_progress)(view);
+				if progress < 1.0 && (api.webkit_web_view_is_loading)(view) == 0 {
+					return;
+				}
+				WebViewEvent::Progress(progress)
 			},
 			_ => return,
 		};
@@ -318,6 +333,22 @@ unsafe extern "C" fn on_load_failed(
 		}
 	}
 	0
+}
+
+/// `web-process-terminated`: the page's web process crashed (a renderer
+/// failing to start on the GPU, say) or went over its memory limit. Only
+/// that process is gone: the view shows nothing more until a reload or
+/// another load starts a new one, which WebKit leaves to the app (it does
+/// not reload on its own), so the death is reported as a failure.
+unsafe extern "C" fn on_terminated(_view: *mut c_void, reason: c_uint, data: *mut c_void) {
+	let message = match reason {
+		TERMINATED_BY_API => return,
+		EXCEEDED_MEMORY_LIMIT => "The page's web process went over its memory limit",
+		_ => "The page's web process crashed",
+	};
+	// SAFETY: GObject passes the data connected with the handler.
+	let hooks = unsafe { &*data.cast::<Hooks>() };
+	(hooks.report)(WebViewEvent::Failed(String::from(message)));
 }
 
 /// `decide-policy`: a new-window request is reported and ignored.
