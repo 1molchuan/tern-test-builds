@@ -470,7 +470,7 @@ fn zsh_shell_integration_is_sourced_when_spawned() {
 /// prompt calls, and `swift_version` as one of its own segments (one the native
 /// prompt can't draw). `.p10k.zsh` shows `dir` and `vcs` over `prompt_char` on
 /// the left and `status`, `time` and the elements in `extra` on the right,
-/// a `─╯` frame end at the right of the input line, and the transient prompt
+/// a `╰─` … `─╯` frame around the input line, and the transient prompt
 /// on. `.zshrc` first prints whether p10k's instant
 /// prompt was turned off before it ran. The directory is a git repository on
 /// branch `trunk` when git is installed.
@@ -495,6 +495,7 @@ fn p10k_fixture(name: &str, extra: &str) -> PathBuf {
 		"typeset -g POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(dir vcs newline prompt_char)".to_owned(),
 		format!("typeset -g POWERLEVEL9K_RIGHT_PROMPT_ELEMENTS=(status time {extra})"),
 		"typeset -g POWERLEVEL9K_TIME_FORMAT=T42".to_owned(),
+		"typeset -g POWERLEVEL9K_MULTILINE_LAST_PROMPT_PREFIX='%240F╰─'".to_owned(),
 		"typeset -g POWERLEVEL9K_MULTILINE_LAST_PROMPT_SUFFIX='%240F─╯'".to_owned(),
 		"typeset -g POWERLEVEL9K_TRANSIENT_PROMPT=always".to_owned(),
 		"typeset -g POWERLEVEL9K_CONFIG_FILE=${${(%):-%x}:a}".to_owned(),
@@ -562,16 +563,6 @@ fn rows_starting_with(term: &Terminal, prefix: &str) -> Vec<u16> {
 		.collect()
 }
 
-/// The row and column of the input line's frame end (`╯`), if any.
-fn frame_end(term: &Terminal) -> Option<(u16, usize)> {
-	screen_text(term)
-		.lines()
-		.enumerate()
-		.find_map(|(row, line)| {
-			Some((u16::try_from(row).ok()?, line.chars().position(|c| c == '╯')?))
-		})
-}
-
 /// The plain text of a styled bar's left side.
 fn styled_left(bar: &crate::PromptBar) -> String {
 	match &bar.look {
@@ -632,6 +623,14 @@ fn an_imported_p10k_config_is_drawn_as_a_prompt_bar_with_p10k_torn_down() {
 	assert!(styled_left(&bar).contains(&name), "{bar:?}");
 	assert!(right.contains("T42"), "{right:?}");
 	assert_eq!(styled.indent, 1);
+	// The input line's frame travels with the bar for the terminal to draw;
+	// zsh skips its start's columns and prints no right prompt.
+	assert_eq!((styled.start.plain().as_str(), styled.end.plain().as_str()), ("╰─", "─╯"));
+	let text = screen_text(&term);
+	assert!(!text.contains(['╰', '╯']), "{text}");
+	assert_eq!(rows_starting_with(&term, "❯"), [1], "{text}");
+	// The frame start's two columns stay blank before the segments.
+	assert!(text.lines().nth(1).unwrap().starts_with("  "), "{text}");
 	assert!(wait_for_text(&mut term, "INSTANT-PROMPT-OFF=1", Duration::from_secs(5)));
 	term.write(b"print -r -- HOOKS=${(j:,:)precmd_functions}=$__p9k_enabled\n");
 	// The accepted prompt collapsed to p10k's transient `❯ cmd` and its bar
@@ -676,8 +675,6 @@ fn one_prompt_stays_on_screen_through_resizes_git_updates_interrupts_and_clears(
 	})
 	.unwrap();
 	assert_eq!(rows_starting_with(&term, "❯"), [1], "{}", screen_text(&term));
-	// The frame's `╯` stops ZLE_RPROMPT_INDENT (1) short of the last column.
-	assert_eq!(frame_end(&term), Some((1, 98)), "{}", screen_text(&term));
 	let cursor = term.screen().cursor();
 	// A storm of resizes whose redraws are read only afterwards, some back to
 	// back: each is written for a width the screen no longer has.
@@ -685,12 +682,10 @@ fn one_prompt_stays_on_screen_through_resizes_git_updates_interrupts_and_clears(
 		term.resize(cols, 24);
 		thread::sleep(Duration::from_millis([0, 10, 40, 100][step % 4]));
 	}
-	// Once zsh has redrawn for the last size, the frame and the cursor are
+	// Once zsh has redrawn for the last size, the prompt and the cursor are
 	// where they were before.
 	settle(&mut term, |term| {
-		rows_starting_with(term, "❯") == [1]
-			&& frame_end(term) == Some((1, 98))
-			&& term.screen().cursor() == cursor
+		rows_starting_with(term, "❯") == [1] && term.screen().cursor() == cursor
 	})
 	.unwrap();
 	// Ctrl+C collapses the prompt to its transient line like Enter does.

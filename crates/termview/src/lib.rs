@@ -1141,11 +1141,16 @@ impl Grid {
 			let top = px(self.layout.y(range) - self.scroll);
 			tops.push(top);
 			let shown = self.shows(range, top, m.h);
+			let bar = screen.prompt_bar(v);
 			let runs = || {
-				if offset == 0 {
+				let runs = if offset == 0 {
 					self.predict.overlay(v, screen.runs(v))
 				} else {
 					screen.runs(v)
+				};
+				match bar.as_ref().map(|bar| &bar.bar.look) {
+					Some(BarLook::Styled(look)) => prompt::with_frame(look, runs, screen.cols()),
+					_ => runs,
 				}
 			};
 			changed |= if shown { row.set(runs()) } else { row.clear() };
@@ -1155,7 +1160,7 @@ impl Grid {
 					gap + m.h > 0.0 && gap < px(self.view_h)
 				} else {
 					gap >= -0.5 && gap + m.h <= px(self.view_h) + 0.5
-				} && let Some(bar) = screen.prompt_bar(v)
+				} && let Some(bar) = bar
 			{
 				match &bar.bar.look {
 					BarLook::Styled(look) => {

@@ -67,12 +67,15 @@
 //!   the shell: `prefix` (the frame's `╭─`), `left` (one entry per segment,
 //!   each with the separator that precedes it), `gap` (the filler repeated
 //!   between the sides, e.g. `─`; absent for spaces), `right` (one entry per
-//!   segment, with separators), `suffix` (`─╮`) and `indent` (how many columns
-//!   the right side stops short of the edge, zsh's `ZLE_RPROMPT_INDENT`, so the
-//!   frame lines up with the input line's right prompt; default 0). Each text
-//!   carries SGR color sequences, as zsh expands `%F{76}`. The terminal lays
-//!   them out on one row, dropping whole `right` entries from the start when
-//!   the row is too narrow.
+//!   segment, with separators), `suffix` (`─╮`), `start` (the frame's `╰─`,
+//!   which the terminal draws at the start of the input line below, over the
+//!   columns the shell skips for it with a cursor move), `end` (the frame's
+//!   `─╯`, which the terminal draws at the right of the input line while that
+//!   line leaves room for it, as zsh draws a right prompt) and `indent` (how
+//!   many columns the right side and `end` stop short of the edge, zsh's
+//!   `ZLE_RPROMPT_INDENT`; default 0). Each text carries SGR color sequences,
+//!   as zsh expands `%F{76}`. The terminal lays them out on one row, dropping
+//!   whole `right` entries from the start when the row is too narrow.
 //!
 //! `ephemeral` (default false) removes the bar when its live time ends
 //! (powerlevel10k's transient prompt); the shell decides it when it sends the
@@ -313,7 +316,13 @@ pub struct StyledBar {
 	pub right:  Vec<StyledText>,
 	/// After the right segments (the frame's `─╮`).
 	pub suffix: StyledText,
-	/// Columns the right side stops short of the row's end.
+	/// The frame's start on the input line below (`╰─`), drawn by the
+	/// terminal over the columns the shell leaves blank for it.
+	pub start:  StyledText,
+	/// The frame's end on the input line below (`─╯`), drawn by the terminal
+	/// in place of the shell's right prompt.
+	pub end:    StyledText,
+	/// Columns the right side and [`Self::end`] stop short of the row's end.
 	pub indent: u16,
 }
 
@@ -525,6 +534,8 @@ impl StyledBar {
 			gap:    (!gap.is_empty()).then_some(gap),
 			right:  list("right"),
 			suffix: text("suffix"),
+			start:  text("start"),
+			end:    text("end"),
 			indent: styled
 				.get("indent")
 				.and_then(Value::as_u64)

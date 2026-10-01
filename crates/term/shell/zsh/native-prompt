@@ -707,19 +707,30 @@ _npp_assemble() {
 			out+=$REPLY
 		done
 		_npp_js ${(%)suffix}
-		# The input line's RPROMPT stops this many columns short of the edge.
+		body+=${(j:,:)out}'],"suffix":'$REPLY
+		# The terminal draws the input line's frame: its start over the
+		# columns the line skips, its end where zsh would put a right prompt,
+		# this many columns short of the edge.
 		local -i indent=${ZLE_RPROMPT_INDENT:-1}
 		(( indent >= 0 )) || indent=0
-		body+=${(j:,:)out}'],"suffix":'$REPLY',"indent":'$indent'}'
+		_npp_js ${(%)_npp_frame_last}
+		body+=',"start":'$REPLY
+		_npp_js ${(%)_npp_frame_last_suffix}
+		body+=',"end":'$REPLY',"indent":'$indent'}'
+		_npp_width $_npp_frame_last
+		if (( REPLY )); then
+			_npp_line2="%{"$'\e['$REPLY'C'"%${REPLY}G%}"
+		else
+			_npp_line2=
+		fi
 		_npp_assemble_side $l2
-		_npp_line2=$_npp_frame_last${(j::)reply}
+		_npp_line2+=${(j::)reply}
 		if (( $#reply )); then
 			_npp_line2+=$REPLY
 		else
 			_npp_line2+=%b%k%f$_npp_empty_left%b%k%f
 		fi
 		_npp_line2+=$_npp_end_sep
-		_npp_rprompt=$_npp_frame_last_suffix
 	fi
 	_npp_body=$body
 	_npp_set_bar
@@ -761,7 +772,6 @@ _npp_line2_native() {
 	else
 		_npp_line2="%F{2}$ch%f "
 	fi
-	_npp_rprompt=
 }
 
 # Renders every segment from the current facts.
@@ -1066,7 +1076,7 @@ _npp_precmd_impl() {
 	_npp_soc_buf=
 	_npp_soc_cmds=()
 	PS1=$_npp_ps1
-	RPROMPT=$_npp_rps1
+	RPROMPT=
 	[[ $precmd_functions[-1] == _npp_precmd ]] || precmd_functions=(${precmd_functions:#_npp_precmd} _npp_precmd)
 	_npp_fetch_cwd
 	typeset -gi _npp_jobs=${(%):-%j}
@@ -1387,8 +1397,7 @@ _npp_wrap_p10k() {
 }
 
 # Prints one bar for the style when this file runs as a script (see the top
-# of this file): the payload, plus the input line as zsh prints it (`input`)
-# and its right side (`rinput`).
+# of this file): the payload, plus the input line as zsh prints it (`input`).
 _npp_standalone() {
 	emulate -L zsh -o extended_glob
 	[[ -n $NPP_SAMPLE ]] && _npp_sample_world
@@ -1417,9 +1426,7 @@ _npp_standalone() {
 	fi
 	_npp_render
 	_npp_js ${(%)_npp_line2}
-	local input=$REPLY
-	_npp_js ${(%)_npp_rprompt}
-	print -r -- ${_npp_json%\}}',"input":'$input',"rinput":'$REPLY'}'
+	print -r -- ${_npp_json%\}}',"input":'$REPLY'}'
 }
 
 # The sample's world: a home with ~/work/stencil (a git and Cargo project)
@@ -1474,11 +1481,8 @@ _npp_sample_facts() {
 }
 
 # Everything that changes as the prompt runs.
-# RPROMPT is written with autowrap off: a redraw for a width the terminal no
-# longer has (a resize racing zsh) clips at the last column instead of
-# wrapping onto a row zsh doesn't know about and never clears.
-'builtin' 'typeset' -g _npp_ps1='${_npp_nl}%{${_npp_bar}%}${_npp_line2}' _npp_rps1=$'%{\e[?7l%}${_npp_rprompt}%{\e[?7h%}'
-'builtin' 'typeset' -g _npp_nl= _npp_bar= _npp_line2= _npp_rprompt= _npp_json= _npp_body=
+'builtin' 'typeset' -g _npp_ps1='${_npp_nl}%{${_npp_bar}%}${_npp_line2}'
+'builtin' 'typeset' -g _npp_nl= _npp_bar= _npp_line2= _npp_json= _npp_body=
 'builtin' 'typeset' -g _npp_cwd= _npp_cwd_a= _npp_time= _npp_load= _npp_mode=VIINS _npp_soc_buf=
 'builtin' 'typeset' -g _npp_vcs_state=none _npp_vcs_next= _npp_vcs_git_dir= _npp_vcs_backend= _npp_last_prompt_pwd=
 'builtin' 'typeset' -gi _npp_status=0 _npp_prompt_idx=0 _npp_vcs_pending=0 _npp_dir_rec=0 _npp_jobs=0

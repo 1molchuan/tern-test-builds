@@ -365,7 +365,7 @@ Keys still reach the program as pty input: kitty keyboard protocol, bracketed pa
 | `activate` | program | `{"ev":"activate","id","item"}` (double-click / ⏎-equivalent) |
 | `<custom>` | program | `{"ev":"action","id","act","mods"}` |
 
-Hover, scrolling, text selection, tooltips and the context menu are Tern-local. The context menu offers the node's `menu` actions plus Copy.
+Hover, scrolling, text selection, tooltips and the context menu are Tern-local. The context menu offers the node's `menu` actions plus Copy. Over an editor's `typo` decoration, when the program applies `edit` events, the pane menu leads with the platform spell checker's guesses; a pick sends an `edit` replacing the word.
 
 ### 11.3 Terminal → program events
 

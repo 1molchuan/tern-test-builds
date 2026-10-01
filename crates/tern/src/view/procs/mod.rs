@@ -548,7 +548,7 @@ pub fn focused(app: &Tern) -> bool {
 }
 
 /// The update interval chosen.
-fn interval(app: &Tern) -> Duration {
+const fn interval(app: &Tern) -> Duration {
 	Duration::from_millis(INTERVALS[app.procs.interval])
 }
 

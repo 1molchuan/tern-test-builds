@@ -5,15 +5,16 @@
 //! The styled look (a prompt theme's own rendition) is laid out in cells
 //! ([`styled_runs`]) and painted into the gap with the rows, so its colors,
 //! bold text and powerline glyphs come out exactly as the same line printed
-//! by the shell would. The native look is a row of chips in the gap
-//! ([`Bars`]): one element per visible bar, kept while its bar stays the
-//! same, which fits the row by shortening the directory and dropping
+//! by the shell would; the frame's corners on the input line below are
+//! overlaid on that row's cells ([`with_frame`]). The native look is a row of
+//! chips in the gap ([`Bars`]): one element per visible bar, kept while its bar
+//! stays the same, which fits the row by shortening the directory and dropping
 //! right-hand segments ([`plan`]); a past bar is drawn compact.
 //!
 //! A [`PromptSample`] draws a prompt the same way outside a terminal (a
 //! prompt style picker's preview).
 
-use std::{cell::RefCell, fmt::Write as _, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use serde_json::Value;
 use stencil_icons::Icon;
@@ -92,6 +93,81 @@ pub fn styled_runs(bar: &StyledBar, cols: u16) -> Vec<Run> {
 	}
 	row.put(&bar.suffix);
 	row.runs
+}
+
+/// Input line `runs` (of a `cols` wide row) with styled bar `bar`'s frame
+/// drawn on it: its start ([`StyledBar::start`]) from the left edge, over
+/// the columns the shell left blank for it, and its end
+/// ([`StyledBar::end`]) against the right edge less the bar's indent, where
+/// zsh would draw it as the line's right prompt. Each is drawn only over
+/// blank cells; the end, like zsh's right prompt, gives way to the line's
+/// text: it needs the cells it covers, the two before (zsh keeps a column
+/// between the cursor after the text and its right prompt) and those up to
+/// the edge blank.
+pub fn with_frame(bar: &StyledBar, mut runs: Vec<Run>, cols: u16) -> Vec<Run> {
+	let width = text_cols(&bar.start);
+	if width > 0 && width <= usize::from(cols) && blank(&runs, 0..width) {
+		overlay(&mut runs, &bar.start, 0, width);
+	}
+	let width = text_cols(&bar.end);
+	let stop = usize::from(cols.saturating_sub(bar.indent));
+	if let Some(start) = stop.checked_sub(width).filter(|&s| width > 0 && s >= 2)
+		&& blank(&runs, start - 2..usize::from(cols))
+	{
+		overlay(&mut runs, &bar.end, start, stop);
+	}
+	runs
+}
+
+/// Whether `runs` show nothing in columns `range`: only spaces, one per
+/// column, on no background.
+fn blank(runs: &[Run], range: std::ops::Range<usize>) -> bool {
+	runs.iter().all(|run| {
+		let col = usize::from(run.col);
+		if col + usize::from(run.cols) <= range.start || col >= range.end {
+			return true;
+		}
+		run.multicell.is_none()
+			&& run.text.chars().count() == usize::from(run.cols)
+			&& run.pen.bg == Color::Default
+			&& !run.pen.attrs.contains(Attrs::INVERSE)
+			&& run
+				.text
+				.chars()
+				.enumerate()
+				.all(|(i, c)| c == ' ' || !range.contains(&(col + i)))
+	})
+}
+
+/// Draws `text` into columns `start..stop` of `runs`, which are [`blank`]
+/// there, keeping the runs in column order.
+fn overlay(runs: &mut Vec<Run>, text: &StyledText, start: usize, stop: usize) {
+	let mut kept = Vec::with_capacity(runs.len() + 2);
+	for run in runs.drain(..) {
+		let col = usize::from(run.col);
+		let end = col + usize::from(run.cols);
+		if end <= start || col >= stop {
+			kept.push(run);
+			continue;
+		}
+		// A blank run across the range: keep its parts outside it.
+		if col < start {
+			let n = start - col;
+			let text = run.text.chars().take(n).collect();
+			kept.push(Run { text, cols: u16::try_from(n).unwrap_or(u16::MAX), ..run.clone() });
+		}
+		if end > stop {
+			let n = end - stop;
+			let text = run.text.chars().skip(stop - col).collect();
+			let col = u16::try_from(stop).unwrap_or(u16::MAX);
+			kept.push(Run { text, col, cols: u16::try_from(n).unwrap_or(u16::MAX), ..run });
+		}
+	}
+	let mut row = Cells { limit: stop, col: start, runs: Vec::new() };
+	row.put(text);
+	kept.extend(row.runs);
+	kept.sort_by_key(|run| run.col);
+	*runs = kept;
 }
 
 /// The right-hand entries from `first` on. The first entry's separator opens
@@ -720,10 +796,7 @@ const SAMPLE_ROWS: u16 = 2;
 /// the prompt at the element's width, then drawn: the bar in the gap above
 /// the input line, the input line, the cursor. The sample is one JSON
 /// object: a bar payload ([`stencil_term::prompt_bar`]) plus `input`, the
-/// input line zsh prints with the bar, and `rinput`, that line's right prompt
-/// (empty for none), both with their SGR sequences. zsh puts the right prompt
-/// `indent` columns short of the edge (the styled bar's indent, else zsh's
-/// default 1) and leaves it out when the line is too narrow for it.
+/// input line zsh prints with the bar, with its SGR sequences.
 pub struct PromptSample {
 	/// The painted rows.
 	rows_el:     NodeId,
@@ -751,47 +824,28 @@ pub struct PromptSample {
 struct Sample {
 	/// The whole object, which the bar message carries (the extra keys are
 	/// ignored there).
-	json:   String,
+	json:  String,
 	/// The input line.
-	input:  String,
-	/// Its right prompt.
-	rinput: String,
-	/// Columns the right prompt stops short of the edge.
-	indent: u16,
+	input: String,
 }
 
 impl Sample {
 	/// Parses `json`; `None` unless it holds a bar.
 	fn parse(json: &str) -> Option<Self> {
 		let json = json.trim();
-		let bar = PromptBar::from_json(json)?;
+		PromptBar::from_json(json)?;
 		let value: Value = serde_json::from_str(json).ok()?;
-		let text = |key: &str| {
-			value
-				.get(key)
-				.and_then(Value::as_str)
-				.unwrap_or_default()
-				.to_owned()
-		};
-		let indent = match &bar.look {
-			BarLook::Styled(styled) => styled.indent,
-			BarLook::Native { .. } => 1,
-		};
-		Some(Self { json: json.to_owned(), input: text("input"), rinput: text("rinput"), indent })
+		let input = value
+			.get("input")
+			.and_then(Value::as_str)
+			.unwrap_or_default()
+			.to_owned();
+		Some(Self { json: json.to_owned(), input })
 	}
 
-	/// What zsh prints for the prompt on a `cols` wide screen.
-	fn bytes(&self, cols: u16) -> Vec<u8> {
-		let mut out = format!("\x1b_npp;b;{}\x1b\\{}", self.json, self.input);
-		let taken = text_cols(&StyledText::parse(&self.input));
-		let width = text_cols(&StyledText::parse(&self.rinput));
-		let cols = usize::from(cols);
-		let indent = usize::from(self.indent);
-		if width > 0 && taken + 1 + width + indent <= cols {
-			let col = cols - indent - width + 1;
-			let _ = write!(out, "\x1b7\x1b[{col}G{}\x1b[0m\x1b8", self.rinput);
-		}
-		out.into_bytes()
+	/// What zsh prints for the prompt.
+	fn bytes(&self) -> Vec<u8> {
+		format!("\x1b_npp;b;{}\x1b\\{}", self.json, self.input).into_bytes()
 	}
 }
 
@@ -885,15 +939,19 @@ impl PromptSample {
 		}
 		self.cols = cols;
 		let mut screen = Screen::new(cols, 1);
-		screen.feed(&self.sample.bytes(cols));
+		screen.feed(&self.sample.bytes());
 		let width = f32::from(cols) * m.w;
 		let mut shown = Vec::new();
 		let mut frame = self.frame.borrow_mut();
 		frame.rows.resize_with(2, Row::default);
 		frame.tops = vec![m.h, 0.0];
+		let mut input = screen.runs(0);
 		let bar = match screen.prompt_bar(0) {
 			Some(bar) => match &bar.bar.look {
-				BarLook::Styled(styled) => styled_runs(styled, cols),
+				BarLook::Styled(styled) => {
+					input = with_frame(styled, input, cols);
+					styled_runs(styled, cols)
+				},
 				BarLook::Native { .. } => {
 					shown.push((0.0, bar));
 					Vec::new()
@@ -901,7 +959,7 @@ impl PromptSample {
 			},
 			None => Vec::new(),
 		};
-		frame.rows[0].set(screen.runs(0));
+		frame.rows[0].set(input);
 		frame.rows[1].set(bar);
 		drop(frame);
 		ui.set_style(
@@ -1062,22 +1120,23 @@ mod tests {
 	}
 
 	#[test]
-	fn a_samples_right_prompt_ends_where_the_bars_indent_does_and_goes_when_narrow() {
+	fn the_input_lines_frame_fills_the_skipped_start_and_its_end_gives_way_to_text() {
 		let sample = Sample::parse(
-			r#"{"styled":{"prefix":"╭─","left":["x"],"suffix":"─╮","indent":1},"input":"╰─❯ ","rinput":"\u001b[2m─╯"}"#,
+			r#"{"styled":{"prefix":"╭─","left":["x"],"suffix":"─╮","start":"\u001b[2m╰─","end":"\u001b[2m─╯","indent":1},"input":"\u001b[2C❯ "}"#,
 		)
 		.expect("a sample");
 		let row = |cols: u16| {
 			let mut screen = Screen::new(cols, 1);
-			screen.feed(&sample.bytes(cols));
+			screen.feed(&sample.bytes());
 			let bar = match screen.prompt_bar(0).map(|b| b.bar.look.clone()) {
 				Some(BarLook::Styled(bar)) => bar,
 				other => panic!("no styled bar: {other:?}"),
 			};
 			let cols = usize::from(cols);
+			assert_eq!(text(&screen.runs(0), cols).trim(), "❯", "the grid holds no frame");
 			(
 				text(&styled_runs(&bar, screen.cols()), cols),
-				text(&screen.runs(0), cols),
+				text(&with_frame(&bar, screen.runs(0), screen.cols()), cols),
 				screen.cursor(),
 			)
 		};
@@ -1085,7 +1144,21 @@ mod tests {
 		assert_eq!(bar, "╭─x      ─╮ ");
 		assert_eq!(input, "╰─❯      ─╯ ");
 		assert_eq!(cursor, Some((0, 4)));
+		// A column stays free between the cursor and the end.
 		assert_eq!(row(7).1, "╰─❯    ");
+		assert_eq!(row(8).1, "╰─❯  ─╯ ");
+		// Typed text reaching it, or a wrapped line, hides it.
+		let typed = |input: &str, cols: u16| {
+			let mut screen = Screen::new(cols, 1);
+			screen.feed(input.as_bytes());
+			let bar = styled(r#"{"styled":{"start":"╰─","end":"─╯","indent":1}}"#);
+			text(&with_frame(&bar, screen.runs(0), cols), usize::from(cols))
+		};
+		assert_eq!(typed("\x1b[2C❯ ab      ", 12), "╰─❯ ab   ─╯ ");
+		assert_eq!(typed("\x1b[2C❯ abcd", 12), "╰─❯ abcd    ");
+		assert_eq!(typed("\x1b[44m  ❯ ab      ", 12), "  ❯ ab      ");
+		// Columns the shell wrote into are never drawn over.
+		assert_eq!(typed("ab❯", 12), "ab❯      ─╯ ");
 	}
 
 	#[test]

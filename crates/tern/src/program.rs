@@ -215,7 +215,8 @@ impl Program {
 			n if SHELLS.contains(&n.trim_start_matches('-')) => Self::Shell,
 			"nvim" | "vim" | "vi" | "gvim" | "neovim" => Self::Vim,
 			"hx" | "helix" => Self::Helix,
-			"nano" | "emacs" | "micro" | "kak" | "kakoune" | "ed" | "pico" => Self::Editor,
+			"nano" | "emacs" | "micro" | "kak" | "kakoune" | "ed" | "pico" | "zed" | "code"
+			| "cursor" | "subl" | "windsurf" => Self::Editor,
 			"btop" | "bpytop" => Self::Btop,
 			"htop" => Self::Htop,
 			"top" | "atop" => Self::Top,
