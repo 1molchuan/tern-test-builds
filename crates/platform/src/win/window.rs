@@ -40,7 +40,7 @@ use windows_sys::{
 				Ime::ISC_SHOWUICOMPOSITIONWINDOW,
 				KeyboardAndMouse::{
 					GetDoubleClickTime, GetFocus, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT,
-					TRACKMOUSEEVENT, TrackMouseEvent, VK_F11, VK_PROCESSKEY,
+					TRACKMOUSEEVENT, TrackMouseEvent, VK_F11, VK_MENU, VK_PROCESSKEY,
 				},
 				Pointer::POINTER_FLAG_CANCELED,
 			},
@@ -82,6 +82,7 @@ use windows_sys::{
 
 use super::{
 	a11y::Accessibility,
+	alt_code::AltCode,
 	app_events,
 	clock::{self, Pacer},
 	dialog,
@@ -260,6 +261,8 @@ pub struct Shared {
 	marked:            Cell<bool>,
 	/// High surrogate of a `WM_CHAR` pair awaiting its low half.
 	high_surrogate:    Cell<Option<u16>>,
+	/// The Alt code being typed on the numeric keypad.
+	alt_code:          Cell<AltCode>,
 	/// Inside the system's size/move loop.
 	pub live_resizing: Cell<bool>,
 	/// Windowed placement while in full screen.
@@ -357,7 +360,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		if got <= 0 {
 			break;
 		}
-		if shared.key_down(&msg) {
+		if shared.alt_code(&msg) || shared.key_down(&msg) {
 			continue;
 		}
 		// SAFETY: `msg` was filled by `GetMessageW`.
@@ -461,6 +464,7 @@ impl Shared {
 			caret: Cell::new(None),
 			marked: Cell::new(false),
 			high_surrogate: Cell::new(None),
+			alt_code: Cell::default(),
 			live_resizing: Cell::new(false),
 			fullscreen: RefCell::new(None),
 			dark: Cell::new(false),
@@ -765,19 +769,7 @@ impl Shared {
 			WM_POINTERLEAVE => return self.contact_left(input::pointer_id(wparam)),
 			WM_MOUSEWHEEL | WM_MOUSEHWHEEL => self.wheel(msg == WM_MOUSEHWHEEL, wparam, lparam),
 			WM_KEYUP | WM_SYSKEYUP => {
-				let key = KeyMessage::new(wparam, lparam);
-				let held = input::held();
-				let logical = key.key(held);
-				let event = Event::Key {
-					key:       logical,
-					code:      key.code(),
-					unshifted: key.unshifted(),
-					chars:     key.characters(logical, held),
-					mods:      held.modifiers(Keymap::Pc),
-					repeat:    false,
-					down:      false,
-				};
-				if !self.dispatch(event) {
+				if !self.key_up(KeyMessage::new(wparam, lparam)) {
 					return None;
 				}
 			},
@@ -1281,7 +1273,8 @@ impl Shared {
 		consumed
 	}
 
-	/// Key-down, before `TranslateMessage`: [`Event::Key`] first, then
+	/// Key-down, before `TranslateMessage` (Alt codes aside, see
+	/// [`alt_code`](Self::alt_code)): [`Event::Key`] first, then
 	/// (unconsumed) the installed menu's accelerators, the Edit-menu and
 	/// clipboard equivalents, the text field's key bindings while text input
 	/// is on, and F11 full screen.
@@ -1345,6 +1338,74 @@ impl Shared {
 			return true;
 		}
 		false
+	}
+
+	/// Key-up: [`Event::Key`]; returns whether it was consumed.
+	fn key_up(&self, key: KeyMessage) -> bool {
+		let held = input::held();
+		let logical = key.key(held);
+		self.dispatch(Event::Key {
+			key:       logical,
+			code:      key.code(),
+			unshifted: key.unshifted(),
+			chars:     key.characters(logical, held),
+			mods:      held.modifiers(Keymap::Pc),
+			repeat:    false,
+			down:      false,
+		})
+	}
+
+	/// Alt codes, before `TranslateMessage`: while Alt alone is held,
+	/// numeric-keypad digits (Num Lock on or off) compose a code instead of
+	/// reaching the app (so they are neither Alt shortcuts nor Alt-prefixed
+	/// terminal input), and releasing Alt types its character into the
+	/// focused field. Any other key-down drops the code. Composing here
+	/// rather than through `TranslateMessage` keeps the digits from the app
+	/// while still knowing which `WM_CHAR` they produce (its 1–31 are bare
+	/// control characters, not CP437's ☺…▼); since none of these messages
+	/// reaches `TranslateMessage`, Windows composes no `WM_CHAR` of its own,
+	/// and since Alt's release skips default processing it opens no menu.
+	/// Returns `true` when the message is used up.
+	pub(super) fn alt_code(&self, msg: &MSG) -> bool {
+		let down = matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN);
+		if msg.hwnd != self.hwnd()
+			|| !self.attached.get()
+			|| !(down || matches!(msg.message, WM_KEYUP | WM_SYSKEYUP))
+		{
+			return false;
+		}
+		let key = KeyMessage::new(msg.wParam, msg.lParam);
+		let mut code = self.alt_code.get();
+		let alt_alone = conventions::Held { alt: true, ..conventions::Held::default() };
+		let used = match (down, key.numpad_digit()) {
+			(true, Some(digit)) if input::held() == alt_alone => {
+				if !key.repeat() {
+					code.digit(digit);
+				}
+				true
+			},
+			(true, _) => {
+				// Alt's own auto-repeat keeps the code.
+				if key.vk != VK_MENU {
+					code.cancel();
+				}
+				false
+			},
+			(false, Some(_)) => code.composing(),
+			(false, None) if key.vk == VK_MENU && code.composing() => {
+				let typed = code.finish().and_then(input::alt_code_char);
+				self.key_up(key);
+				if let Some(ch) = typed.filter(|ch| !ch.is_control())
+					&& self.caret.get().is_some()
+				{
+					self.dispatch(Event::Text(ch.into()));
+				}
+				true
+			},
+			(false, None) => false,
+		};
+		self.alt_code.set(code);
+		used
 	}
 
 	/// `WM_CHAR`: typed text for the focused field (surrogate pairs joined,

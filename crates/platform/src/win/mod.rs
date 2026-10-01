@@ -14,7 +14,9 @@
 //! system backdrop (Acrylic or Mica, Windows 11 22H2 and later; an Acrylic or
 //! blur accent before) or the desktop.
 //! Input comes from window messages, typing and IME
-//! composition from `WM_CHAR` and IMM32. Menus are native `HMENU`s: the
+//! composition from `WM_CHAR` and IMM32; Alt codes (Alt held while typing a
+//! code on the numeric keypad) are composed by the host itself, their
+//! digits withheld from the app. Menus are native `HMENU`s: the
 //! window's menu bar (with its
 //! accelerators matched against unconsumed key-downs), context menus from
 //! `TrackPopupMenuEx`, and the menu of a notification-area (tray) icon
@@ -76,6 +78,7 @@
 //! horizontal wheel scrolls, which the document may turn into swipes.
 
 mod a11y;
+mod alt_code;
 mod app_events;
 pub mod associations;
 mod clipboard;

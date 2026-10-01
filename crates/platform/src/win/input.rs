@@ -1,13 +1,15 @@
 //! Win32 → Stencil input translation: physical modifiers, logical keys and
 //! their `NSEvent.characters` equivalents, the `kVK_*` codes of other keys,
-//! the clipboard key equivalents, wheel deltas, and the pen and touch
-//! contacts of `WM_POINTER*` messages. Key bindings and the modifier
-//! conventions live in [`conventions`](crate::conventions).
+//! the clipboard key equivalents, Alt codes' keypad digits and characters,
+//! wheel deltas, and the pen and touch contacts of `WM_POINTER*` messages.
+//! Key bindings and the modifier conventions live in
+//! [`conventions`](crate::conventions).
 
-use std::ffi::c_void;
+use std::{ffi::c_void, mem};
 
 use windows_sys::Win32::{
 	Foundation::{HWND, POINT},
+	Globalization::{CP_ACP, CP_OEMCP, CPINFO, GetCPInfo, MB_USEGLYPHCHARS, MultiByteToWideChar},
 	UI::{
 		Controls::{
 			FEEDBACK_GESTURE_PRESSANDTAP, FEEDBACK_PEN_BARRELVISUALIZATION, FEEDBACK_PEN_DOUBLETAP,
@@ -19,10 +21,11 @@ use windows_sys::Win32::{
 		Input::{
 			KeyboardAndMouse::{
 				GetKeyState, GetKeyboardLayout, GetKeyboardState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW,
-				ToUnicodeEx, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN,
-				VK_END, VK_ESCAPE, VK_F1, VK_F20, VK_F24, VK_HELP, VK_HOME, VK_INSERT, VK_LCONTROL,
-				VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL,
-				VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+				ToUnicodeEx, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_CAPITAL, VK_CLEAR, VK_CONTROL,
+				VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F20, VK_F24, VK_HELP, VK_HOME,
+				VK_INSERT, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT,
+				VK_NUMPAD0, VK_NUMPAD9, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU,
+				VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 			},
 			Pointer::{
 				GetPointerPenInfo, GetPointerTouchInfo, GetPointerType, POINTER_FLAG_INCONTACT,
@@ -38,6 +41,7 @@ use windows_sys::Win32::{
 	},
 };
 
+use super::alt_code;
 use crate::{
 	EditCommand, Key, Pointer, PointerKind,
 	conventions::{self, Held},
@@ -234,6 +238,56 @@ impl KeyMessage {
 			_ => return None,
 		})
 	}
+
+	/// The digit of a numeric-keypad key, Num Lock on (`VK_NUMPAD0`…) or off
+	/// (the keypad's Insert, End, Down, … are not extended, unlike the
+	/// dedicated navigation keys).
+	pub fn numpad_digit(self) -> Option<u8> {
+		if (VK_NUMPAD0..=VK_NUMPAD9).contains(&self.vk) {
+			return Some((self.vk - VK_NUMPAD0) as u8);
+		}
+		if self.extended() {
+			return None;
+		}
+		Some(match self.vk {
+			VK_INSERT => 0,
+			VK_END => 1,
+			VK_DOWN => 2,
+			VK_NEXT => 3,
+			VK_LEFT => 4,
+			VK_CLEAR => 5,
+			VK_RIGHT => 6,
+			VK_HOME => 7,
+			VK_UP => 8,
+			VK_PRIOR => 9,
+			_ => return None,
+		})
+	}
+}
+
+/// The character an Alt code types: its byte in the system's OEM code page
+/// (control codes as their glyphs, CP437's ☺…▼ and ⌂) or ANSI code page.
+/// Like Windows, a multibyte system code page (DBCS, UTF-8) falls back to
+/// CP437 or Windows-1252, which encode every byte alone.
+pub fn alt_code_char(code: alt_code::Code) -> Option<char> {
+	let (page, fallback, flags) = match code.page {
+		alt_code::CodePage::Oem => (CP_OEMCP, 437, MB_USEGLYPHCHARS),
+		alt_code::CodePage::Ansi => (CP_ACP, 1252, 0),
+	};
+	// SAFETY: `CPINFO` is plain data; all-zero is valid.
+	let mut info: CPINFO = unsafe { mem::zeroed() };
+	// SAFETY: `info` is writable.
+	let single_byte = unsafe { GetCPInfo(page, &mut info) } != 0 && info.MaxCharSize == 1;
+	let page = if single_byte { page } else { fallback };
+	let mut wide = [0u16; 2];
+	// SAFETY: one input byte; `wide` has the length passed.
+	let written = unsafe {
+		MultiByteToWideChar(page, flags, &code.byte, 1, wide.as_mut_ptr(), wide.len() as i32)
+	};
+	let written = usize::try_from(written).ok()?;
+	char::decode_utf16(wide[..written.min(wide.len())].iter().copied())
+		.next()?
+		.ok()
 }
 
 /// The single printable character of `text`.

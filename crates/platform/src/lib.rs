@@ -212,6 +212,11 @@ mod webdrive;
 mod webview;
 #[cfg(windows)]
 mod win;
+// The Windows host's Alt-code composition, tested everywhere.
+#[cfg(all(test, not(windows)))]
+#[allow(dead_code, reason = "only its tests run off Windows")]
+#[path = "win/alt_code.rs"]
+mod win_alt_code;
 
 pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
 /// The accessibility tree vocabulary of [`Host::update_accessibility`] and
