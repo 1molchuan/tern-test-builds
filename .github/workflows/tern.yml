@@ -77,6 +77,12 @@ jobs:
       steps:
          - uses: useblacksmith/checkout@v1
 
+         # Blacksmith's Ubuntu 22.04 ARM image ships without git-lfs.
+         - name: Install git-lfs
+           run: |
+              git lfs version >/dev/null 2>&1 ||
+                 { sudo apt-get update && sudo apt-get install -y git-lfs; }
+
          # Only the build's LFS files: fonts (assets/) and the crates' icons.
          # `lfs: true` would also fetch research/'s ~10k objects.
          - name: Fetch LFS assets
