@@ -1,0 +1,6 @@
+ready
+surface-play "goldens/fixtures/zz-debug-sse-pgup.jsonl" until s:2#1
+wait 300
+surface-play "goldens/fixtures/zz-debug-sse-pgup.jsonl" from s:2#1
+wait 300
+shot zz-debug-sse-pgup

@@ -1,0 +1,3 @@
+ready
+surface-play "goldens/fixtures/zz-debug-sse.jsonl"
+shot zz-debug-sse

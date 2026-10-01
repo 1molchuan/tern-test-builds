@@ -8,7 +8,7 @@
 
 /* ---------- screen: a full-screen app fills the cover edge to edge */
 .tv-cover>.sf-main{box-sizing:border-box}
-.sf-main>[data-role="omp.app.git"],.sf-main>[data-role="omp.app.git-narrow"],.sf-main>[data-role="omp.app.ps"]{flex:1 1 0;min-height:0}
+.sf-main>[data-role="omp.app.git"],.sf-main>[data-role="omp.app.git-narrow"],.sf-main>[data-role="omp.app.ps"],.sf-main>[data-role="omp.app.predict"]{flex:1 1 0;min-height:0}
 
 /* ---------- shared app controls */
 /* the kit mode segmented control (shell.css .mode-seg): a well with a raised thumb */
@@ -127,6 +127,17 @@
 [data-role="omp.ps.info"]{flex:1 1 0;min-height:0;gap:14px;padding:4px 4px 0}
 .sf-ansi[data-role="omp.ps.logs"]{flex:1 1 0;min-height:0;border-radius:10px;box-shadow:inset 0 0 0 1px var(--l1)}
 .sf-col[data-role="omp.app.ps"]>.sf-row[data-role="omp.actions"]{flex:none;padding-top:10px;box-shadow:inset 0 1px 0 var(--l1)}
+
+/* ---------- debug screen (surface role omp.debug): the counters over the raw provider
+   stream, which fills the page and scrolls itself; the buttons sit in the dock under it */
+.sf-main[data-surface="omp.debug"]{gap:12px;padding:6px 10px 0}
+.sf-main[data-surface="omp.debug"]>.sf-row[data-role="omp.app.head"]{flex:none}
+.sf-ansi[data-role="omp.debug.stream"]{flex:1 1 0;min-height:0;padding:6px 10px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--l1)}
+.sf-col[data-role="omp.debug.bar"]{padding:10px 10px 12px;box-shadow:inset 0 1px 0 var(--l1)}
+
+/* ---------- predict compare: the comparison table over the action bar */
+.sf-col[data-role="omp.app.predict"]{min-height:0;gap:14px;padding:6px 10px 12px}
+.sf-col[data-role="omp.app.predict"]>.sf-row[data-role="omp.actions"]{flex:none;margin-top:auto;padding-top:10px;box-shadow:inset 0 1px 0 var(--l1)}
 
 /* ---------- cleanse board (§10): repair lanes as agent rows under a lane meter */
 .sf-row[data-role="omp.cleanse.head"]{gap:12px}
