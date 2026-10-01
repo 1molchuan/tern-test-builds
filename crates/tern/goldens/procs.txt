@@ -1,0 +1,10 @@
+# Process block: a terminal split with a process block (palette: New process
+# block) once its first samples land: the meters, the table sorted by CPU,
+# and the selected process's details at the foot. The processes are the
+# machine's, live.
+ready
+procs open
+wait 2500
+procs select "tern"
+wait 450
+shot procs

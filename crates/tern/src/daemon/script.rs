@@ -45,7 +45,7 @@ use crate::{
 		DEFAULT_SPACE,
 		attach::{SavedPane, SavedSpace, SavedTab, Structure},
 		file::SavedFile,
-		pip::{BROWSER_SIZE, FILE_SIZE, TERMINAL_SIZE},
+		pip::{BROWSER_SIZE, FILE_SIZE, PROCS_SIZE, TERMINAL_SIZE},
 	},
 };
 
@@ -123,6 +123,9 @@ pub struct Block {
 	/// A file block's path.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub file:      Option<String>,
+	/// A process block.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub procs:     bool,
 	/// Columns.
 	pub cols:      u16,
 	/// Rows.
@@ -133,8 +136,8 @@ pub struct Block {
 	pub keep_open: bool,
 	/// Its tab's focused block.
 	pub focused:   bool,
-	/// The daemon has its terminal (false: a browser block, or one whose
-	/// program is gone).
+	/// The daemon has its terminal (false: a browser, file or process
+	/// block, or one whose program is gone).
 	pub live:      bool,
 	/// Where it floats, when it is a picture in picture.
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -183,6 +186,9 @@ impl Block {
 				return String::from(crate::session::file::UNTITLED_NOTE);
 			}
 			return basename(path);
+		}
+		if self.procs {
+			return String::from(crate::session::procs::TITLE);
 		}
 		basename(&self.program)
 	}
@@ -387,6 +393,7 @@ impl Script {
 			command: saved.and_then(|p| p.command.clone()),
 			browser: saved.and_then(|p| p.browser.clone()),
 			file: saved.and_then(|p| p.file.as_ref()).map(|f| f.path.clone()),
+			procs: saved.is_some_and(|p| p.procs.is_some()),
 			cols: info.map_or(0, |p| p.cols),
 			rows: info.map_or(0, |p| p.rows),
 			exited: info.and_then(|p| p.exited),
@@ -485,6 +492,9 @@ impl Script {
 				if block.browser.is_some() {
 					names.push(String::from("browser"));
 				}
+				if block.procs {
+					names.push(String::from("processes"));
+				}
 				if processes
 					&& block.live
 					&& block.exited.is_none()
@@ -534,6 +544,7 @@ impl Script {
 			browser: None,
 			profile: None,
 			file: None,
+			procs: None,
 			restored: false,
 		}
 	}
@@ -968,6 +979,7 @@ impl Script {
 				browser: None,
 				profile: None,
 				file: Some(saved),
+				procs: None,
 				restored: false,
 			};
 			let split = self.id();
@@ -1647,6 +1659,7 @@ impl Structure {
 		match self.panes.iter().find(|p| p.id == pane) {
 			Some(p) if p.browser.is_some() => BROWSER_SIZE,
 			Some(p) if p.file.is_some() => FILE_SIZE,
+			Some(p) if p.procs.is_some() => PROCS_SIZE,
 			_ => TERMINAL_SIZE,
 		}
 	}
@@ -1762,6 +1775,7 @@ mod tests {
 			browser: None,
 			profile: None,
 			file: None,
+			procs: None,
 			restored: false,
 		}
 	}

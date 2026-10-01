@@ -221,6 +221,8 @@ enum BodyView {
 	Web(BrowserView),
 	/// A file block's file.
 	File(Box<FileView>),
+	/// A process block's table.
+	Procs(Box<super::procs::ProcsView>),
 }
 
 impl BodyView {
@@ -268,6 +270,22 @@ impl BodyView {
 	fn file_mut(&mut self) -> Option<&mut FileView> {
 		match self {
 			Self::File(file) => Some(file),
+			_ => None,
+		}
+	}
+
+	/// The process view.
+	fn procs(&self) -> Option<&super::procs::ProcsView> {
+		match self {
+			Self::Procs(procs) => Some(procs),
+			_ => None,
+		}
+	}
+
+	/// The process view, mutably.
+	fn procs_mut(&mut self) -> Option<&mut super::procs::ProcsView> {
+		match self {
+			Self::Procs(procs) => Some(procs),
 			_ => None,
 		}
 	}
@@ -384,6 +402,34 @@ impl Stage {
 			.filter_map(|v| Some((v.id, v.body.file()?)))
 	}
 
+	/// Process block `id`'s view.
+	pub fn procs(&self, id: u64) -> Option<&super::procs::ProcsView> {
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.procs())
+	}
+
+	/// Process block `id`'s view.
+	pub fn procs_mut(&mut self, id: u64) -> Option<&mut super::procs::ProcsView> {
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.procs_mut())
+	}
+
+	/// Every process block's view.
+	pub fn procs_views(&mut self) -> impl Iterator<Item = &mut super::procs::ProcsView> {
+		self.panes.iter_mut().filter_map(|v| v.body.procs_mut())
+	}
+
+	/// Every process block's view.
+	pub fn procs_views_ref(&self) -> impl Iterator<Item = &super::procs::ProcsView> {
+		self.panes.iter().filter_map(|v| v.body.procs())
+	}
+
 	/// Pane `id`'s surface views.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
 		self.panes.iter().find(|v| v.id == id).map(|v| &v.surfaces)
@@ -440,10 +486,11 @@ fn sync_face(app: &mut Tern) {
 }
 
 /// Mounts pane `id`'s view: a terminal grid, a browser block's toolbar
-/// and page area, or a file block's file view.
+/// and page area, a file block's file view or a process block's table.
 fn mount_pane(app: &mut Tern, id: u64) {
 	let root = app.stage.root;
 	let page = app.session.pane(id).and_then(|p| p.page().cloned());
+	let procs = app.session.pane(id).and_then(|p| p.procs().copied());
 	let file = app
 		.session
 		.pane(id)
@@ -502,6 +549,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		// block buttons.
 		ui.insert_before(r.bar, view.toolbar(), Some(r.size));
 		BodyView::File(Box::new(view))
+	} else if let Some(block) = procs {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_icons::Icon::Activity, ui, r.glyph);
+		ui.add_class(r.root, "procs");
+		BodyView::Procs(Box::new(super::procs::mount(ui, r.body, id, block)))
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
@@ -799,6 +851,7 @@ pub fn sync(app: &mut Tern) {
 	}
 	super::surface::answer(app, asks);
 	super::file::sync(app);
+	super::procs::sync(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
 		super::pip::unfloat(app, root, id);
@@ -1161,8 +1214,8 @@ fn sync_head(
 	});
 	let head = Head {
 		title: if studio { pane.caption() } else { pane.label() },
-		// A note has no directory to name.
-		cwd: if pane.file().is_some_and(crate::session::FileBlock::is_note) {
+		// A note has no directory to name, nor has the process table.
+		cwd: if pane.file().is_some_and(crate::session::FileBlock::is_note) || pane.procs().is_some() {
 			String::new()
 		} else {
 			web.map_or_else(|| display_path(&pane.cwd), Page::site)
@@ -1178,7 +1231,7 @@ fn sync_head(
 		float,
 		lone,
 		agent: pane.command.is_some(),
-		git: git.filter(|_| web.is_none() && file.is_none()),
+		git: git.filter(|_| web.is_none() && file.is_none() && pane.procs().is_none()),
 		file,
 	};
 	if view.head.as_ref() == Some(&head) {
@@ -1200,6 +1253,7 @@ fn sync_head(
 		Some(f) if f.dirty => format!("File block, {}, edited", head.title),
 		Some(_) => format!("File block, {}", head.title),
 		None if web.is_some() => String::from("Browser block"),
+		None if pane.procs().is_some() => String::from("Process block"),
 		None if head.agent => String::from("Agent block"),
 		None => String::from("Shell block"),
 	};
@@ -1375,8 +1429,15 @@ pub fn focus_grid(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
+	// A field outside the panes (the find bar, a sheet), or in the focused
+	// block, keeps the keys; one left in another block (a process block's
+	// filter) gives them up when focus moves to this block.
+	let mine = app.stage.pane_root(id);
 	let typing_elsewhere = app.ui.focused().is_some_and(|f| {
-		app.ui.closest(f, "input,textarea").is_some() && !app.ui.has_class(f, "tv-input")
+		let pane = app.ui.closest(f, ".tn-pane");
+		app.ui.closest(f, "input,textarea").is_some()
+			&& !app.ui.has_class(f, "tv-input")
+			&& (pane.is_none() || pane == mine)
 	});
 	if typing_elsewhere {
 		return;
@@ -1386,6 +1447,14 @@ pub fn focus_grid(app: &mut Tern) {
 		// A file block: its shown view takes the keys unless focus is
 		// already inside the block (its location field, find bar, a
 		// popover).
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
+	if let Some(view) = stage.procs(id) {
+		// A process block: its table takes the keys unless its filter
+		// (or anything else in it) holds them.
 		if !view.holds_focus(ui) {
 			view.focus(ui);
 		}
@@ -1443,6 +1512,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	}
 	super::surface::answer(app, asks);
 	frames |= super::file::tick(app, &visible, window);
+	super::procs::fit(app);
 	// The find bar keeps out of the current match's way as the view moves.
 	find::follow(app);
 	frames

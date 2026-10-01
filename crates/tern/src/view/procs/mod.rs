@@ -1,0 +1,1601 @@
+//! Process blocks: a pane listing the processes of the machine the window
+//! runs on, as Activity Monitor or Task Manager does, among the terminals.
+//!
+//! One sampler per window ([`Procs`], `stencil_procs::Monitor` on its own
+//! thread) runs while a process block shows in the current tab, and every
+//! block draws its latest snapshot: the machine's meters (CPU and GPU with
+//! their last minute, memory, load), a list or tree of the
+//! processes sorted by any column (the block's [`ProcsBlock`], which the
+//! session keeps and every window shares), and the selected processes'
+//! details with Quit and Force Quit. The table is a [`RowPool`]: only the
+//! rows in view are mounted, refilled when a sample lands. Typing in the
+//! table filters it: a glass pill pops up over its bottom-right corner
+//! with what was typed and goes once the filter is cleared.
+//!
+//! Ending a process asks first (a native message box, [`super::ask`]):
+//! Quit sends SIGTERM (`TerminateProcess` on Windows), Force Quit SIGKILL.
+//!
+//! | keys (the table focused) | action |
+//! |---|---|
+//! | ↑↓ Home End ⇞⇟, ⇧ with them | move, extend the selection |
+//! | ← → | fold, unfold (tree); ← on a child goes to its parent |
+//! | ⌫ / ⌘⌫ | quit / force quit the selected processes (asks first) |
+//! | any letter, ⌘F, `/` | the filter pill (a letter starts it); in it ↓ ↵ back to the table, Esc (or erasing the last letter) clears and closes it |
+//! | ⌘C | copy the selected rows (id, name, command line) |
+//! | Esc | clear the selection |
+//!
+//! Click selects (⌘ toggles, ⇧ extends), the chevron or a double click
+//! folds, a header sorts (again: the other way), the secondary button opens
+//! the row menu (quit, stop and continue, copy, reveal the executable, filter
+//! to the name).
+
+mod table;
+mod units;
+
+use std::{
+	collections::{HashSet, VecDeque},
+	fmt::{self, Write as _},
+	sync::Arc,
+	time::Duration,
+};
+
+use stencil_icons::Icon;
+use stencil_kit::{Kbds, MenuItem, RowPool, Segmented, SegmentedHandle, ToastLevel};
+use stencil_procs::{Proc, Signal, Snapshot};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, Ui, ui};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::{CommandError, Settle};
+
+use self::table::{Cells, Fill, Row};
+use super::{Tern, menus};
+use crate::session::{
+	Pane,
+	procs::{Column, ProcsBlock},
+};
+
+/// Rows kept mounted beyond each edge of the table.
+const OVERSCAN: usize = 4;
+/// Samples the meters' traces keep.
+const HISTORY: usize = 60;
+/// A trace's size in px (its `viewBox`).
+const TRACE: (f32, f32) = (64.0, 18.0);
+/// The update intervals offered (ms); [`Procs::default`] takes 2 s.
+const INTERVALS: [u64; 4] = [500, 1000, 2000, 5000];
+/// Rows ⇞⇟ move by when the table has no height yet.
+const PAGE_ROWS: usize = 10;
+/// Below this width (px) a block drops its user, threads and disk columns
+/// and its summary (`narrow`).
+const NARROW: f32 = 680.0;
+/// Below this width (px) it also drops the id and GPU columns and keeps
+/// only the CPU meter (`tiny`): a picture in picture.
+const TINY: f32 = 480.0;
+
+/// The window's sampler and what it last sampled, shared by its process
+/// blocks.
+pub struct Procs {
+	/// The sampler thread (where processes can be read).
+	live:     live::Live,
+	/// The snapshot the blocks show.
+	snapshot: Option<Arc<Snapshot>>,
+	/// The machine's last [`HISTORY`] CPU, GPU and memory shares (0–1).
+	history:  VecDeque<[f32; 3]>,
+	/// The update interval ([`INTERVALS`] index).
+	interval: usize,
+	/// Sampling paused by hand.
+	paused:   bool,
+}
+
+impl Default for Procs {
+	fn default() -> Self {
+		Self {
+			live:     live::Live::default(),
+			snapshot: None,
+			history:  VecDeque::with_capacity(HISTORY),
+			interval: 2,
+			paused:   false,
+		}
+	}
+}
+
+impl Procs {
+	/// Hands the sampler the window's wake (`Doc::waker`).
+	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
+		self.live.set_wake(wake);
+	}
+
+	/// Takes the sampler's newest snapshot when it is newer than the one
+	/// shown; whether it was.
+	fn take(&mut self) -> bool {
+		let Some(snap) = self.live.latest() else {
+			return false;
+		};
+		if self.snapshot.as_ref().is_some_and(|s| s.seq >= snap.seq) {
+			return false;
+		}
+		let t = &snap.totals;
+		let memory = if t.memory_total == 0 {
+			0.0
+		} else {
+			#[expect(clippy::cast_precision_loss, reason = "a meter's share")]
+			let share = t.memory_used as f32 / t.memory_total as f32;
+			share
+		};
+		if self.history.len() == HISTORY {
+			self.history.pop_front();
+		}
+		self
+			.history
+			.push_back([t.cpu / 100.0, t.gpu.unwrap_or(0.0) / 100.0, memory]);
+		self.snapshot = Some(snap);
+		true
+	}
+}
+
+/// Where the sampler runs: desktop builds read processes, the web client
+/// and iOS cannot (their blocks say so).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod live {
+	use std::{io, sync::Arc, time::Duration};
+
+	use stencil_procs::{Monitor, Signal, Snapshot, Wake};
+
+	/// The sampler thread, while a block shows.
+	#[derive(Default)]
+	pub struct Live {
+		/// The window's wake.
+		wake:    Option<Wake>,
+		/// The sampler.
+		monitor: Option<Monitor>,
+		/// What it was last told: sampling, every so often.
+		told:    Option<(bool, Duration)>,
+	}
+
+	impl Live {
+		/// Keeps the window's wake for the sampler.
+		pub fn set_wake(&mut self, wake: Wake) {
+			self.wake = Some(wake);
+		}
+
+		/// Samples every `interval` while `on`; starts the sampler the first
+		/// time (once the window's wake exists).
+		pub fn run(&mut self, on: bool, interval: Duration) {
+			if self.monitor.is_none() {
+				if !on {
+					return;
+				}
+				let Some(wake) = self.wake.clone() else {
+					return;
+				};
+				self.monitor = Some(Monitor::start(interval, wake));
+				self.told = Some((true, interval));
+				return;
+			}
+			if self.told == Some((on, interval)) {
+				return;
+			}
+			if let Some(monitor) = &self.monitor {
+				monitor.set_interval(interval);
+				monitor.set_paused(!on);
+			}
+			self.told = Some((on, interval));
+		}
+
+		/// The newest snapshot.
+		pub fn latest(&self) -> Option<Arc<Snapshot>> {
+			self.monitor.as_ref()?.latest()
+		}
+
+		/// Samples at once (after a process was signaled).
+		pub fn refresh(&self) {
+			if let Some(monitor) = &self.monitor {
+				monitor.refresh();
+			}
+		}
+	}
+
+	/// Sends `signal` to `pid` ([`stencil_procs::signal`]).
+	pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
+		stencil_procs::signal(pid, signal)
+	}
+}
+
+/// Where the sampler runs: desktop builds read processes, the web client
+/// and iOS cannot (their blocks say so).
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+mod live {
+	use std::{io, sync::Arc, time::Duration};
+
+	use stencil_procs::{Signal, Snapshot, Wake};
+
+	/// No sampler here.
+	#[derive(Default)]
+	pub struct Live;
+
+	impl Live {
+		/// Nothing samples here.
+		pub fn set_wake(&mut self, _wake: Wake) {}
+
+		/// Nothing samples here.
+		pub fn run(&mut self, _on: bool, _interval: Duration) {}
+
+		/// Never a snapshot.
+		pub fn latest(&self) -> Option<Arc<Snapshot>> {
+			None
+		}
+
+		/// Nothing samples here.
+		pub fn refresh(&self) {}
+	}
+
+	/// This platform signals nothing.
+	pub fn signal(_pid: u32, _signal: Signal) -> io::Result<()> {
+		Err(io::ErrorKind::Unsupported.into())
+	}
+}
+
+/// A meter in the block's bar.
+struct Meter {
+	/// `.pr-m`.
+	root:  NodeId,
+	/// Its value.
+	value: NodeId,
+	/// Its trace's area and line paths (CPU, GPU), or its bar's fill
+	/// (memory).
+	paint: [NodeId; 2],
+}
+
+/// The selection's details under the table.
+struct Foot {
+	/// `.pr-foot`.
+	root:  NodeId,
+	/// The program glyph's host.
+	icon:  NodeId,
+	/// Name.
+	name:  NodeId,
+	/// Facts (id, parent, user, state, age, threads).
+	facts: NodeId,
+	/// The command line.
+	cmd:   NodeId,
+	/// Stop or Continue.
+	pause: NodeId,
+}
+
+/// One process block's mounted view.
+pub struct ProcsView {
+	/// The block.
+	id:       u64,
+	/// `.tn-procs`.
+	root:     NodeId,
+	/// CPU, memory, GPU.
+	meters:   [Meter; 3],
+	/// Load and the process count.
+	summary:  NodeId,
+	/// The filter's floating pill (`.on` while it filters or has focus).
+	find:     NodeId,
+	/// The filter field.
+	filter:   NodeId,
+	/// How many rows the filter keeps.
+	count:    NodeId,
+	/// List or tree.
+	mode:     SegmentedHandle,
+	/// Pause or resume sampling.
+	pause:    NodeId,
+	/// The update interval button.
+	speed:    NodeId,
+	/// The column headers, by [`Column::ALL`].
+	heads:    [NodeId; 8],
+	/// The scrolling table (focusable: it takes the keys).
+	list:     NodeId,
+	/// Loading, empty and unavailable messages over the table.
+	note:     NodeId,
+	/// The rows.
+	pool:     RowPool<Cells>,
+	/// The selection's details.
+	foot:     Foot,
+	/// The rows shown.
+	rows:     Vec<Row>,
+	/// The filter's text, lowercase.
+	query:    String,
+	/// The selected processes.
+	selected: HashSet<u32>,
+	/// The keyboard cursor's process.
+	cursor:   Option<u32>,
+	/// Where ⇧ extends from.
+	anchor:   Option<u32>,
+	/// Folded parents (tree).
+	shut:     HashSet<u32>,
+	/// Bumped by every change of the view's own (filter, folds,
+	/// selection): the rows are arranged again.
+	edits:    u64,
+	/// What the rows were last arranged from: snapshot, block, `edits`.
+	shown:    Option<(u64, ProcsBlock, u64)>,
+	/// The snapshot the meters last showed.
+	metered:  u64,
+	/// The headers' last arrangement.
+	headed:   Option<ProcsBlock>,
+	/// The width the columns were last fitted to (px).
+	width:    f32,
+}
+
+impl ProcsView {
+	/// Whether keyboard focus is inside the block.
+	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
+		ui.focused()
+			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
+	}
+
+	/// Gives the table keyboard focus.
+	pub fn focus(&self, ui: &mut Ui<Tern>) {
+		ui.focus(self.list);
+	}
+
+	/// The processes selected, in table order.
+	fn picked<'a>(&self, snap: &'a Snapshot) -> Vec<&'a Proc> {
+		self.rows
+			.iter()
+			.map(|r| &snap.procs[r.at])
+			.filter(|p| self.selected.contains(&p.pid))
+			.collect()
+	}
+
+	/// The row showing `pid`.
+	fn row_of(&self, snap: &Snapshot, pid: u32) -> Option<usize> {
+		self.rows.iter().position(|r| snap.procs[r.at].pid == pid)
+	}
+
+	/// Selects only `pid` (cursor and anchor).
+	fn select_only(&mut self, pid: u32) {
+		self.selected.clear();
+		self.selected.insert(pid);
+		self.cursor = Some(pid);
+		self.anchor = Some(pid);
+		self.edits += 1;
+	}
+
+	/// Adds or removes `pid` (⌘-click); it becomes cursor and anchor.
+	fn toggle(&mut self, pid: u32) {
+		if !self.selected.remove(&pid) {
+			self.selected.insert(pid);
+		}
+		self.cursor = Some(pid);
+		self.anchor = Some(pid);
+		self.edits += 1;
+	}
+
+	/// Selects the rows from the anchor to `pid` (⇧-click, ⇧↑↓).
+	fn extend(&mut self, snap: &Snapshot, pid: u32) {
+		let anchor = *self.anchor.get_or_insert(pid);
+		let (Some(a), Some(b)) = (self.row_of(snap, anchor), self.row_of(snap, pid)) else {
+			self.select_only(pid);
+			return;
+		};
+		let (lo, hi) = (a.min(b), a.max(b));
+		self.selected = self.rows[lo..=hi]
+			.iter()
+			.map(|r| snap.procs[r.at].pid)
+			.collect();
+		self.cursor = Some(pid);
+		self.edits += 1;
+	}
+}
+
+/// Mounts process block `id`'s view into its pane body.
+pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> ProcsView {
+	let meter = |ui: &mut Ui<Tern>, parent: NodeId, label: &str, class: &str, trace: bool| {
+		let r = ui!(ui, parent =>
+			<div class="pr-m">
+				<span class="pr-ml">{label.to_owned()}</span>
+				<span ref=value class="pr-mv"/>
+			</div>
+		);
+		ui.add_class(r.root, class);
+		let paint = if trace {
+			let (w, h) = TRACE;
+			let t = ui!(ui, r.root =>
+				<svg class="pr-trace" viewBox={format!("0 0 {w} {h}")} aria-hidden="true">
+					<path ref=area class="pr-area" fill="currentColor" fill-opacity="0.14" stroke="none"/>
+					<path ref=line class="pr-line" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+				</svg>
+			);
+			[t.area, t.line]
+		} else {
+			let b = ui!(ui, r.root => <span class="pr-bar" aria-hidden="true"><i ref=fill/></span>);
+			[b.fill, b.root]
+		};
+		Meter { root: r.root, value: r.value, paint }
+	};
+	let r = ui!(ui, body =>
+		<div class="tn-procs" role="region" aria-label="Processes"
+			on:pointerdown={move |app: &mut Tern, _| pressed(app, id)}>
+			<div ref=bar class="pr-bar-row">
+				<div ref=meters class="pr-meters"/>
+				<span ref=summary class="pr-sum"/>
+				<span class="pr-sp"/>
+				<span ref=modes class="pr-modes"/>
+				<button ref=speed class="btn sm quiet pr-speed" aria-label="Update interval"
+					on:click={move |app: &mut Tern, ev| speed_menu(app, ev)}/>
+				<button ref=pause class="icon-btn pr-pause"
+					on:click={move |app: &mut Tern, _| toggle_paused(app)}/>
+			</div>
+			<div ref=head class="pr-head" role="row"/>
+			<div class="pr-table">
+				<div ref=list class="pr-list" role="grid" aria-label="Processes" tabindex="0"
+					on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}
+					on:pointerdown={move |app: &mut Tern, ev| press(app, id, ev)}
+					on:dblclick={move |app: &mut Tern, ev| double_click(app, id, ev)}
+					on:scroll={move |app: &mut Tern, _| scrolled(app, id)}/>
+				<div ref=note class="pr-note"/>
+				<label ref=find class="pr-find">
+					<i:search/>
+					<input ref=filter type="search" placeholder="Filter" aria-label="Filter processes"
+						spellcheck="false" autocomplete="off"
+						on:input={move |app: &mut Tern, ev| filtered(app, id, ev)}
+						on:keydown={move |app: &mut Tern, ev| filter_key(app, id, ev)}/>
+					<span ref=count class="pr-count"/>
+					<button class="icon-btn pr-find-x" title="Clear filter  esc" aria-label="Clear filter"
+						on:click={move |app: &mut Tern, _| clear_filter(app, id)}><i:x/></button>
+				</label>
+			</div>
+			<div ref=foot class="pr-foot">
+				<span ref=icon class="pr-fic" aria-hidden="true"/>
+				<div class="pr-fmain">
+					<div class="pr-ft"><span ref=name class="pr-fn"/><span ref=facts class="pr-ff"/></div>
+					<div ref=cmd class="pr-fcmd"/>
+				</div>
+				<button ref=stop class="btn sm quiet"
+					on:click={move |app: &mut Tern, _| pause_selected(app, id)}/>
+				<button class="btn sm quiet" title="Quit  ⌫"
+					on:click={move |app: &mut Tern, _| ask_quit(app, id, false)}>"Quit…"<Kbds keys={&["⌫"]}/></button>
+				<button class="btn sm quiet pr-danger" title="Force Quit  ⌘⌫"
+					on:click={move |app: &mut Tern, _| ask_quit(app, id, true)}>"Force Quit…"<Kbds keys={&["⌘", "⌫"]}/></button>
+			</div>
+		</div>
+	);
+	let meters = [
+		meter(ui, r.meters, "CPU", "cpu", true),
+		meter(ui, r.meters, "Memory", "mem", false),
+		meter(ui, r.meters, "GPU", "gpu", true),
+	];
+	let mode = Segmented::default()
+		.option("list", "List")
+		.option("tree", "Tree")
+		.value(if block.tree { "tree" } else { "list" })
+		.on_change(move |app: &mut Tern, value| {
+			app.session.set_procs_tree(id, value == "tree");
+			app.render();
+		})
+		.mount(ui, r.modes);
+	// An empty filter left behind goes (after focus has moved on).
+	ui.on(r.filter, EventKind::FocusOut, move |app: &mut Tern, _| {
+		app.ui.after(0.0, move |app: &mut Tern| show_find(app, id));
+	});
+	ui.add_class(mode.root, "mode-seg");
+	ui.set_attr(mode.root, "aria-label", "Show as");
+	let heads = Column::ALL.map(|column| {
+		let h = ui!(ui, r.head =>
+			<button class="pr-h" role="columnheader"
+				on:click={move |app: &mut Tern, _| { app.session.sort_procs(id, column); app.render(); }}>
+				<span class="lbl">{column.label()}</span>
+				<i:chev/>
+			</button>
+		);
+		ui.add_class(h.root, column.code());
+		h.root
+	});
+	let pool = RowPool::new(ui, r.list, stencil_kit::TREE_ROW, OVERSCAN);
+	ProcsView {
+		id,
+		root: r.root,
+		meters,
+		summary: r.summary,
+		find: r.find,
+		filter: r.filter,
+		count: r.count,
+		mode,
+		pause: r.pause,
+		speed: r.speed,
+		heads,
+		list: r.list,
+		note: r.note,
+		pool,
+		foot: Foot {
+			root:  r.foot,
+			icon:  r.icon,
+			name:  r.name,
+			facts: r.facts,
+			cmd:   r.cmd,
+			pause: r.stop,
+		},
+		rows: Vec::new(),
+		query: String::new(),
+		selected: HashSet::new(),
+		cursor: None,
+		anchor: None,
+		shut: HashSet::new(),
+		edits: 0,
+		shown: None,
+		metered: 0,
+		headed: None,
+		width: 0.0,
+	}
+}
+
+/// Drops columns that don't fit each process block's width (`narrow`,
+/// `tiny`) as panes resize; every frame, cheap while widths stay.
+pub fn fit(app: &mut Tern) {
+	let Tern { ui, stage, .. } = app;
+	for view in stage.procs_views() {
+		let width = ui.box_size(view.root)[0];
+		if width <= 0.0 || (width - view.width).abs() < 1.0 {
+			continue;
+		}
+		view.width = width;
+		ui.toggle_class(view.root, "narrow", width < NARROW);
+		ui.toggle_class(view.root, "tiny", width < TINY);
+	}
+}
+
+/// Opens a process block beside the focused pane; its table takes the
+/// keys.
+pub fn open(app: &mut Tern) {
+	app.session.new_procs();
+	app.render();
+}
+
+/// Whether the focused pane is a process block.
+pub fn focused(app: &Tern) -> bool {
+	app.session.focused().is_some_and(|p| p.procs().is_some())
+}
+
+/// The update interval chosen.
+fn interval(app: &Tern) -> Duration {
+	Duration::from_millis(INTERVALS[app.procs.interval])
+}
+
+/// Runs the sampler while a process block shows in the current tab and
+/// sampling isn't paused, takes what it sampled, and brings every process
+/// block's view up to date.
+pub fn sync(app: &mut Tern) {
+	let shown = app.session.tab().is_some_and(|t| {
+		t.visible()
+			.iter()
+			.any(|&id| app.session.pane(id).is_some_and(|p| p.procs().is_some()))
+	});
+	let every = interval(app);
+	let on = shown && !app.procs.paused;
+	app.procs.live.run(on, every);
+	app.procs.take();
+	let Tern { ui, session, stage, procs, .. } = app;
+	for view in stage.procs_views() {
+		let block = session
+			.pane(view.id)
+			.and_then(Pane::procs)
+			.copied()
+			.unwrap_or_default();
+		sync_view(ui, view, block, procs);
+	}
+}
+
+/// Applies a sample that landed since the last sync (the sampler's wake).
+pub fn poll(app: &mut Tern) {
+	let newer = match (app.procs.live.latest(), &app.procs.snapshot) {
+		(Some(latest), Some(shown)) => latest.seq > shown.seq,
+		(Some(_), None) => true,
+		(None, _) => false,
+	};
+	if newer {
+		sync(app);
+	}
+}
+
+/// Brings `view` up to date with `block` and the window's samples.
+fn sync_view(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, procs: &Procs) {
+	sync_bar(ui, view, block, procs);
+	let Some(snap) = procs.snapshot.as_deref() else {
+		let text = if stencil_procs::SUPPORTED {
+			"Reading processes…"
+		} else {
+			"This window can't see the processes of the machine it shows."
+		};
+		ui.set_text(view.note, text);
+		ui.toggle_class(view.root, "noted", true);
+		return;
+	};
+	if view.metered != snap.seq {
+		view.metered = snap.seq;
+		sync_meters(ui, view, snap, procs);
+	}
+	let key = (snap.seq, block, view.edits);
+	if view.shown == Some(key) {
+		return;
+	}
+	view.shown = Some(key);
+	view.rows = table::arrange(&snap.procs, block, &view.query, &view.shut);
+	// Processes gone since leave the selection.
+	let alive: HashSet<u32> = view.rows.iter().map(|r| snap.procs[r.at].pid).collect();
+	view.selected.retain(|pid| alive.contains(pid));
+	view.cursor = view.cursor.filter(|pid| alive.contains(pid));
+	if !view.query.is_empty() {
+		let found = view.rows.iter().filter(|r| !r.context).count();
+		ui.set_text(view.count, &found.to_string());
+	}
+	let empty = view.rows.is_empty();
+	ui.toggle_class(view.root, "noted", empty);
+	if empty {
+		ui.set_text(view.note, "No process matches the filter.");
+	}
+	let memory = view
+		.rows
+		.iter()
+		.map(|r| snap.procs[r.at].memory)
+		.max()
+		.unwrap_or(0);
+	let ProcsView { pool, rows, selected, cursor, shut, .. } = view;
+	pool.set_len(ui, rows.len());
+	let mut fill = Fill {
+		procs: &snap.procs,
+		rows,
+		selected,
+		cursor: *cursor,
+		shut,
+		memory,
+		own: std::process::id(),
+	};
+	pool.sync(ui, &mut fill, true);
+	sync_foot(ui, view, snap);
+}
+
+/// The bar's controls: the list/tree switch, pause, the interval, the
+/// sort headers.
+fn sync_bar(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, procs: &Procs) {
+	ui.clear_children(view.pause);
+	let (icon, label) = if procs.paused {
+		(Icon::Play, "Resume updates")
+	} else {
+		(Icon::Pause, "Pause updates")
+	};
+	Component::<Tern>::mount(icon, ui, view.pause);
+	ui.set_attr(view.pause, "title", label);
+	ui.set_attr(view.pause, "aria-label", label);
+	ui.toggle_class(view.pause, "on", procs.paused);
+	ui.set_text(view.speed, &every_label(INTERVALS[procs.interval]));
+	ui.set_attr(view.speed, "title", "Update interval");
+	if view.headed == Some(block) {
+		return;
+	}
+	view.headed = Some(block);
+	view.mode.set_value(ui, if block.tree { "tree" } else { "list" });
+	ui.toggle_class(view.root, "flat", !block.tree);
+	for (column, head) in Column::ALL.into_iter().zip(view.heads) {
+		let on = column == block.sort;
+		ui.toggle_class(head, "on", on);
+		ui.toggle_class(head, "up", on && !block.descending);
+		let sort = match (on, block.descending) {
+			(false, _) => "none",
+			(true, true) => "descending",
+			(true, false) => "ascending",
+		};
+		ui.set_attr(head, "aria-sort", sort);
+		ui.set_attr(head, "title", format!("Sort by {}", column.label().trim_start_matches("% ")));
+	}
+}
+
+/// `ms` as the interval button says it (`0.5 s`, `2 s`).
+fn every_label(ms: u64) -> String {
+	if ms.is_multiple_of(1000) {
+		format!("{} s", ms / 1000)
+	} else {
+		#[expect(clippy::cast_precision_loss, reason = "a few seconds")]
+		let s = ms as f64 / 1000.0;
+		format!("{s} s")
+	}
+}
+
+/// The meters: CPU and GPU with their traces, memory with its bar, the
+/// load and the process count.
+fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, procs: &Procs) {
+	let t = &snap.totals;
+	let [cpu, mem, gpu] = &view.meters;
+	ui.set_text(cpu.value, &format!("{:.0}%", t.cpu));
+	ui.set_attr(cpu.root, "title", format!("CPU: {:.1}% of {} cores", t.cpu, t.cores.len()));
+	trace(ui, cpu, procs.history.iter().map(|h| h[0]));
+	let used = format!("{} of {}", units::size(t.memory_used), units::size(t.memory_total));
+	ui.set_text(mem.value, &used);
+	let share = procs.history.back().map_or(0.0, |h| h[2]);
+	ui.set_style_prop(mem.paint[0], "width", &format!("{:.1}%", share * 100.0));
+	ui.toggle_class(mem.root, "high", share > 0.9);
+	let swap = if t.swap_total > 0 {
+		format!(" · swap {} of {}", units::size(t.swap_used), units::size(t.swap_total))
+	} else {
+		String::new()
+	};
+	ui.set_attr(mem.root, "title", format!("Memory: {used}{swap}"));
+	match t.gpu {
+		Some(g) => {
+			ui.toggle_class(gpu.root, "none", false);
+			ui.set_text(gpu.value, &format!("{g:.0}%"));
+			ui.set_attr(gpu.root, "title", format!("GPU: {g:.1}%"));
+			trace(ui, gpu, procs.history.iter().map(|h| h[1]));
+		},
+		None => ui.toggle_class(gpu.root, "none", true),
+	}
+	let mut sum = format!("{} processes", snap.procs.len());
+	if let Some([one, five, fifteen]) = t.load {
+		let _ = write!(sum, " · load {one:.2} {five:.2} {fifteen:.2}");
+	}
+	ui.set_text(view.summary, &sum);
+	if t.uptime >= 60 {
+		ui.set_attr(view.summary, "title", format!("Up {}", units::ago(0, t.uptime)));
+	}
+}
+
+/// Draws `meter`'s trace of `shares` (0–1, oldest first) right-aligned in
+/// its box, a line over a faint area.
+fn trace(ui: &mut Ui<Tern>, meter: &Meter, shares: impl ExactSizeIterator<Item = f32>) {
+	let (w, h) = TRACE;
+	#[expect(clippy::cast_precision_loss, reason = "at most HISTORY points")]
+	let step = w / (HISTORY - 1) as f32;
+	#[expect(clippy::cast_precision_loss, reason = "at most HISTORY points")]
+	let start = w - step * (shares.len().max(1) - 1) as f32;
+	let mut line = String::new();
+	let mut last = start;
+	for (i, s) in shares.enumerate() {
+		#[expect(clippy::cast_precision_loss, reason = "at most HISTORY points")]
+		let x = step.mul_add(i as f32, start);
+		let y = (h - 1.0) - s.clamp(0.0, 1.0) * (h - 2.0);
+		let _ = write!(line, "{}{x:.1} {y:.1}", if i == 0 { "M" } else { " L" });
+		last = x;
+	}
+	if line.is_empty() {
+		return;
+	}
+	let area = format!("{line} L{last:.1} {h} L{start:.1} {h} Z");
+	ui.set_attr(meter.paint[0], "d", area);
+	ui.set_attr(meter.paint[1], "d", line);
+}
+
+/// The selection's details: one process's name, facts and command line,
+/// or how many are selected with their sums.
+fn sync_foot(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot) {
+	let picked = view.picked(snap);
+	let foot = &view.foot;
+	ui.toggle_class(foot.root, "on", !picked.is_empty());
+	let Some(first) = picked.first() else {
+		return;
+	};
+	ui.clear_children(foot.icon);
+	let icon = table::glyph(&first.name).unwrap_or(Icon::Cpu);
+	Component::<Tern>::mount(icon, ui, foot.icon);
+	let stopped = picked.iter().all(|p| p.state == stencil_procs::State::Stopped);
+	ui.set_text(foot.pause, if stopped { "Continue" } else { "Stop" });
+	ui.set_attr(
+		foot.pause,
+		"title",
+		if stopped {
+			"Continue the stopped processes (SIGCONT)"
+		} else {
+			"Pause the processes (SIGSTOP)"
+		},
+	);
+	ui.toggle_class(foot.pause, "none", cfg!(windows));
+	if let [p] = picked.as_slice() {
+		ui.set_text(foot.name, &p.name);
+		ui.set_text(foot.facts, &facts(p, snap));
+		let cmd = if p.cmd.is_empty() {
+			p.exe
+				.as_ref()
+				.map(|e| e.display().to_string())
+				.unwrap_or_default()
+		} else {
+			p.cmd.join(" ")
+		};
+		ui.set_text(foot.cmd, &cmd);
+		ui.set_attr(foot.cmd, "title", cmd);
+		return;
+	}
+	let cpu: f32 = picked.iter().map(|p| p.cpu).sum();
+	let memory: u64 = picked.iter().map(|p| p.memory).sum();
+	ui.set_text(foot.name, &format!("{} processes", picked.len()));
+	ui.set_text(foot.facts, &format!("{} % CPU · {}", units::share(cpu), units::size(memory)));
+	let names: Vec<&str> = picked.iter().take(12).map(|p| p.name.as_str()).collect();
+	ui.set_text(foot.cmd, &names.join(", "));
+	ui.set_attr(foot.cmd, "title", names.join(", "));
+}
+
+/// One process's facts: id, parent, user, state, age, threads, GPU memory
+/// and disk traffic.
+fn facts(p: &Proc, snap: &Snapshot) -> String {
+	let mut out = vec![format!("PID {}", p.pid)];
+	if let Some(parent) = p.parent {
+		let name = snap
+			.procs
+			.iter()
+			.find(|q| q.pid == parent)
+			.map(|q| format!(" ({})", q.name))
+			.unwrap_or_default();
+		out.push(format!("parent {parent}{name}"));
+	}
+	if let Some(user) = &p.user {
+		out.push(user.clone());
+	}
+	out.push(String::from(match p.state {
+		stencil_procs::State::Running => "running",
+		stencil_procs::State::Sleeping => "sleeping",
+		stencil_procs::State::Idle => "idle",
+		stencil_procs::State::Stopped => "stopped",
+		stencil_procs::State::Zombie => "zombie",
+		stencil_procs::State::Other => "other",
+	}));
+	let now = web_time::SystemTime::now()
+		.duration_since(web_time::UNIX_EPOCH)
+		.map_or(0, |d| d.as_secs());
+	if p.started > 0 {
+		let ago = units::ago(p.started, now);
+		out.push(if ago == "just now" {
+			String::from("started just now")
+		} else {
+			format!("started {ago} ago")
+		});
+	}
+	if let Some(n) = p.threads {
+		out.push(format!("{n} threads"));
+	}
+	if let Some(bytes) = p.gpu_memory.filter(|&b| b > 0) {
+		out.push(format!("{} GPU memory", units::size(bytes)));
+	}
+	if p.disk_read + p.disk_write > 0 {
+		out.push(format!(
+			"disk read {}/s, write {}/s",
+			units::size(p.disk_read),
+			units::size(p.disk_write)
+		));
+	}
+	out.join(" · ")
+}
+
+/// A press anywhere in block `id`: it takes focus.
+fn pressed(app: &mut Tern, id: u64) {
+	if app.session.focus_id() != Some(id) {
+		app.session.focus(id);
+		app.render();
+	}
+}
+
+/// The view of block `id` with the snapshot it shows.
+fn view_of(app: &mut Tern, id: u64) -> Option<(&mut ProcsView, Arc<Snapshot>)> {
+	let snap = app.procs.snapshot.clone()?;
+	Some((app.stage.procs_mut(id)?, snap))
+}
+
+/// Re-syncs block `id`'s view after a change of its own.
+fn resync(app: &mut Tern, id: u64) {
+	let block = app
+		.session
+		.pane(id)
+		.and_then(Pane::procs)
+		.copied()
+		.unwrap_or_default();
+	let Tern { ui, stage, procs, .. } = app;
+	if let Some(view) = stage.procs_mut(id) {
+		sync_view(ui, view, block, procs);
+	}
+}
+
+/// Scrolls block `id`'s table so its cursor row shows.
+fn reveal_cursor(app: &mut Tern, id: u64) {
+	let Some(snap) = app.procs.snapshot.clone() else {
+		return;
+	};
+	let Tern { ui, stage, .. } = app;
+	let Some(view) = stage.procs_mut(id) else {
+		return;
+	};
+	let Some(row) = view.cursor.and_then(|pid| view.row_of(&snap, pid)) else {
+		return;
+	};
+	view.pool.scroll_to(ui, row, false);
+	scrolled(app, id);
+}
+
+/// The process of the row under `ev` in block `id`'s table, and that row.
+fn row_under(app: &mut Tern, id: u64, ev: &Event) -> Option<(u32, Row)> {
+	let snap = app.procs.snapshot.clone()?;
+	let Tern { ui, stage, .. } = app;
+	let view = stage.procs_mut(id)?;
+	let row = *view.rows.get(view.pool.row_at(ui, ev.target)?)?;
+	Some((snap.procs[row.at].pid, row))
+}
+
+/// The table scrolled: rows coming into view fill.
+fn scrolled(app: &mut Tern, id: u64) {
+	let Some(snap) = app.procs.snapshot.clone() else {
+		return;
+	};
+	let Tern { ui, stage, .. } = app;
+	let Some(view) = stage.procs_mut(id) else {
+		return;
+	};
+	let memory = view
+		.rows
+		.iter()
+		.map(|r| snap.procs[r.at].memory)
+		.max()
+		.unwrap_or(0);
+	let ProcsView { pool, rows, selected, cursor, shut, .. } = view;
+	let mut fill = Fill {
+		procs: &snap.procs,
+		rows,
+		selected,
+		cursor: *cursor,
+		shut,
+		memory,
+		own: std::process::id(),
+	};
+	pool.sync(ui, &mut fill, false);
+}
+
+/// A press in block `id`'s table: select (⌘ toggles, ⇧ extends), the
+/// chevron folds; the secondary button opens the row menu.
+fn press(app: &mut Tern, id: u64, ev: &mut Event) {
+	let Some((pid, _)) = row_under(app, id, ev) else {
+		return;
+	};
+	let secondary =
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+	if secondary {
+		ev.prevent();
+		ev.stop();
+		let Some(view) = app.stage.procs_mut(id) else {
+			return;
+		};
+		if !view.selected.contains(&pid) {
+			view.select_only(pid);
+		}
+		let list = view.list;
+		resync(app, id);
+		app.ui.focus(list);
+		row_menu(app, id, ev.x, ev.y);
+		return;
+	}
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	if app.ui.closest(ev.target, ".tw").is_some() {
+		ev.prevent();
+		fold(app, id, pid, None);
+		return;
+	}
+	let Some((view, snap)) = view_of(app, id) else {
+		return;
+	};
+	if ev.mods.meta || (ev.mods.ctrl && !cfg!(target_os = "macos")) {
+		view.toggle(pid);
+	} else if ev.mods.shift {
+		view.extend(&snap, pid);
+	} else {
+		view.select_only(pid);
+	}
+	resync(app, id);
+}
+
+/// A double click on a row folds or unfolds its children (tree).
+fn double_click(app: &mut Tern, id: u64, ev: &Event) {
+	if let Some((pid, row)) = row_under(app, id, ev)
+		&& row.kids
+	{
+		fold(app, id, pid, None);
+	}
+}
+
+/// Folds (`Some(true)`), unfolds (`Some(false)`) or toggles `pid`'s
+/// children in block `id`'s tree.
+fn fold(app: &mut Tern, id: u64, pid: u32, shut: Option<bool>) {
+	let Some(view) = app.stage.procs_mut(id) else {
+		return;
+	};
+	let now = view.shut.contains(&pid);
+	let want = shut.unwrap_or(!now);
+	if want == now {
+		return;
+	}
+	if want {
+		view.shut.insert(pid);
+	} else {
+		view.shut.remove(&pid);
+	}
+	view.edits += 1;
+	resync(app, id);
+}
+
+/// Keys in block `id`'s table (the table in the module docs).
+fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
+	let Some(key) = ev.key.clone() else {
+		return;
+	};
+	let m = ev.mods;
+	let Some(list) = app.stage.procs(id).map(|v| v.list) else {
+		return;
+	};
+	let page = {
+		let h = app.ui.client_size(list)[1];
+		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "rows in view")]
+		let rows = (h / stencil_kit::TREE_ROW) as usize;
+		if rows > 1 { rows - 1 } else { PAGE_ROWS }
+	};
+	let Some((view, snap)) = view_of(app, id) else {
+		return;
+	};
+	let len = view.rows.len();
+	let at = view.cursor.and_then(|pid| view.row_of(&snap, pid));
+	let target = |to: usize| to.min(len.saturating_sub(1));
+	let goto = match key {
+		Key::Up if !m.meta => Some(at.map_or(0, |a| a.saturating_sub(1))),
+		Key::Down if !m.meta => Some(at.map_or(0, |a| target(a + 1))),
+		Key::Home => Some(0),
+		Key::End => Some(target(usize::MAX)),
+		Key::PageUp => Some(at.map_or(0, |a| a.saturating_sub(page))),
+		Key::PageDown => Some(at.map_or(0, |a| target(a + page))),
+		_ => None,
+	};
+	if let Some(to) = goto.filter(|_| len > 0) {
+		let pid = snap.procs[view.rows[to].at].pid;
+		if m.shift {
+			view.extend(&snap, pid);
+		} else {
+			view.select_only(pid);
+		}
+		ev.prevent();
+		ev.stop();
+		resync(app, id);
+		reveal_cursor(app, id);
+		return;
+	}
+	let current = at.map(|a| view.rows[a]);
+	match key {
+		Key::Left | Key::Right if !m.meta && !m.alt => {
+			let Some(r) = current else { return };
+			let pid = snap.procs[r.at].pid;
+			let shut = view.shut.contains(&pid);
+			ev.prevent();
+			ev.stop();
+			if key == Key::Right {
+				if r.kids && shut {
+					fold(app, id, pid, Some(false));
+				}
+				return;
+			}
+			if r.kids && !shut {
+				fold(app, id, pid, Some(true));
+				return;
+			}
+			// A child goes to its parent row.
+			let parent = snap.procs[r.at].parent;
+			if let Some(parent) = parent.filter(|&p| view.row_of(&snap, p).is_some()) {
+				view.select_only(parent);
+				resync(app, id);
+				reveal_cursor(app, id);
+			}
+		},
+		Key::Backspace | Key::Delete if !view.selected.is_empty() => {
+			ev.prevent();
+			ev.stop();
+			ask_quit(app, id, m.meta);
+		},
+		Key::Escape if !view.selected.is_empty() => {
+			ev.prevent();
+			ev.stop();
+			view.selected.clear();
+			view.anchor = None;
+			view.edits += 1;
+			resync(app, id);
+		},
+		Key::Char('/') if !m.meta && !m.ctrl => {
+			ev.prevent();
+			ev.stop();
+			focus_filter(app);
+		},
+		Key::Char(ch) if !m.meta && !m.ctrl && !m.alt && !ch.is_control() && ch != ' ' => {
+			ev.prevent();
+			ev.stop();
+			// Typing filters: the pill pops up with the letter, keys go on there.
+			let filter = view.filter;
+			let text = if m.shift { ch.to_uppercase().collect() } else { ch.to_string() };
+			app.ui.set_input_value(filter, &text);
+			app.ui.focus(filter);
+			set_query(app, id, &text);
+		},
+		_ => {},
+	}
+}
+
+/// Shows block `id`'s filter pill while it filters or has focus.
+fn show_find(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.procs(id) else {
+		return;
+	};
+	let on = !view.query.is_empty() || app.ui.focused() == Some(view.filter);
+	let find = view.find;
+	app.ui.toggle_class(find, "on", on);
+}
+
+/// Clears block `id`'s filter; the pill goes and the table takes the keys.
+fn clear_filter(app: &mut Tern, id: u64) {
+	let Some((filter, list)) = app.stage.procs(id).map(|v| (v.filter, v.list)) else {
+		return;
+	};
+	app.ui.set_input_value(filter, "");
+	app.ui.focus(list);
+	set_query(app, id, "");
+	show_find(app, id);
+}
+
+/// Sets block `id`'s filter to `text`.
+fn set_query(app: &mut Tern, id: u64, text: &str) {
+	let Some(view) = app.stage.procs_mut(id) else {
+		return;
+	};
+	let query = text.trim().to_lowercase();
+	if view.query != query {
+		view.query = query;
+		view.edits += 1;
+		resync(app, id);
+		if let Some(view) = app.stage.procs_mut(id) {
+			app.ui.set_scroll(view.list, 0.0, 0.0);
+		}
+		scrolled(app, id);
+	}
+	show_find(app, id);
+}
+
+/// The filter's text changed.
+fn filtered(app: &mut Tern, id: u64, ev: &Event) {
+	let text = app.ui.input_value(ev.target).to_owned();
+	set_query(app, id, &text);
+}
+
+/// Keys in the filter: ↓ and ↵ go to the table (its first row when none is
+/// selected); Esc clears, then goes back to the table.
+fn filter_key(app: &mut Tern, id: u64, ev: &mut Event) {
+	let Some(key) = ev.key.clone() else {
+		return;
+	};
+	let Some(view) = app.stage.procs_mut(id) else {
+		return;
+	};
+	let (filter, list) = (view.filter, view.list);
+	match key {
+		Key::Down | Key::Enter => {
+			ev.prevent();
+			ev.stop();
+			if let Some((view, snap)) = view_of(app, id)
+				&& view.selected.is_empty()
+				&& let Some(first) = view.rows.first()
+			{
+				let pid = snap.procs[first.at].pid;
+				view.select_only(pid);
+				resync(app, id);
+			}
+			app.ui.focus(list);
+		},
+		Key::Escape => {
+			ev.prevent();
+			ev.stop();
+			clear_filter(app, id);
+		},
+		// Erasing the last letter closes the pill, as typing opened it.
+		Key::Backspace if app.ui.input_value(filter).chars().count() <= 1 => {
+			ev.prevent();
+			ev.stop();
+			clear_filter(app, id);
+		},
+		_ => {},
+	}
+}
+
+/// Gives the focused process block's filter keyboard focus (⌘F); whether
+/// one was focused.
+pub fn focus_filter(app: &mut Tern) -> bool {
+	let Some(view) = app.session.focus_id().and_then(|id| app.stage.procs(id)) else {
+		return false;
+	};
+	let (id, filter) = (view.id, view.filter);
+	app.ui.focus(filter);
+	show_find(app, id);
+	true
+}
+
+/// Copies process block `id`'s selected rows (id, name, command line, one
+/// per line); false when it has none selected or its filter holds focus.
+pub fn copy(app: &mut Tern, id: u64) -> bool {
+	let Some(filter) = app.stage.procs(id).map(|v| v.filter) else {
+		return false;
+	};
+	if app.ui.focused() == Some(filter) {
+		return false;
+	}
+	let Some((view, snap)) = view_of(app, id) else {
+		return false;
+	};
+	let lines: Vec<String> = view
+		.picked(&snap)
+		.iter()
+		.map(|p| format!("{}\t{}\t{}", p.pid, p.name, p.cmd.join(" ")))
+		.collect();
+	if lines.is_empty() {
+		return false;
+	}
+	let count = lines.len();
+	app.ui.input.copied = Some(lines.join("\n"));
+	let what = if count == 1 {
+		String::from("Copied 1 process")
+	} else {
+		format!("Copied {count} processes")
+	};
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &what, "");
+	true
+}
+
+/// The selected processes of block `id` as signal targets: id and name.
+fn targets(app: &mut Tern, id: u64) -> Vec<(u32, String)> {
+	view_of(app, id).map_or_else(Vec::new, |(view, snap)| {
+		view
+			.picked(&snap)
+			.iter()
+			.map(|p| (p.pid, p.name.clone()))
+			.collect()
+	})
+}
+
+/// Asks whether to quit (`force`: force quit) block `id`'s selected
+/// processes ([`super::ask::quit`]).
+fn ask_quit(app: &mut Tern, id: u64, force: bool) {
+	let targets = targets(app, id);
+	if !targets.is_empty() {
+		super::ask::quit(app, targets, force);
+	}
+}
+
+/// Stops the selected processes of block `id`, or continues them when all
+/// are stopped.
+fn pause_selected(app: &mut Tern, id: u64) {
+	let Some((view, snap)) = view_of(app, id) else {
+		return;
+	};
+	let picked = view.picked(&snap);
+	let stopped = picked.iter().all(|p| p.state == stencil_procs::State::Stopped);
+	let targets: Vec<(u32, String)> = picked.iter().map(|p| (p.pid, p.name.clone())).collect();
+	signal(app, &targets, if stopped { Signal::Continue } else { Signal::Stop });
+}
+
+/// Sends `sig` to each of `targets` (id, name) and says how it went: one
+/// toast for what succeeded, one for each failure kind. The sampler
+/// samples again at once.
+pub fn signal(app: &mut Tern, targets: &[(u32, String)], sig: Signal) {
+	let mut done = Vec::new();
+	let mut failed = Vec::new();
+	for (pid, name) in targets {
+		match live::signal(*pid, sig) {
+			Ok(()) => done.push(name.as_str()),
+			Err(err) => failed.push((name.as_str(), *pid, err)),
+		}
+	}
+	let verb = match sig {
+		Signal::Terminate => "Quit",
+		Signal::Kill => "Force quit",
+		Signal::Stop => "Stopped",
+		Signal::Continue => "Continued",
+		Signal::Interrupt => "Interrupted",
+		Signal::Hangup => "Hung up",
+	};
+	match done.as_slice() {
+		[] => {},
+		[one] => stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &format!("{verb} “{one}”"), ""),
+		many => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Success,
+			&format!("{verb} {} processes", many.len()),
+			&many.join(", "),
+		),
+	}
+	for (name, pid, err) in failed {
+		let why = match err.kind() {
+			std::io::ErrorKind::NotFound => String::from("It already exited."),
+			std::io::ErrorKind::PermissionDenied => {
+				String::from("It belongs to another user; ending it needs administrator rights.")
+			},
+			std::io::ErrorKind::Unsupported => String::from("This system can't send that signal."),
+			_ => err.to_string(),
+		};
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&format!("Couldn't signal “{name}” ({pid})"),
+			&why,
+		);
+	}
+	app.procs.live.refresh();
+}
+
+/// The row menu over block `id`'s selection at (`x`, `y`).
+fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let Some((view, snap)) = view_of(app, id) else {
+		return;
+	};
+	let picked = view.picked(&snap);
+	let Some(first) = picked.first() else {
+		return;
+	};
+	let one = picked.len() == 1;
+	let stopped = picked.iter().all(|p| p.state == stencil_procs::State::Stopped);
+	let name = first.name.clone();
+	let exe = first.exe.clone().filter(|_| one);
+	let pid = first.pid;
+	let cmd = first.cmd.join(" ");
+	let mut items = vec![
+		MenuItem::new(if one { "Quit…" } else { "Quit Processes…" })
+			.lead(Icon::X)
+			.sub("⌫")
+			.on_click(move |app: &mut Tern| ask_quit(app, id, false)),
+		MenuItem::new(if one { "Force Quit…" } else { "Force Quit Processes…" })
+			.lead(Icon::Bolt)
+			.sub("⌘⌫")
+			.on_click(move |app: &mut Tern| ask_quit(app, id, true)),
+	];
+	if !cfg!(windows) {
+		items.push(
+			MenuItem::new(if stopped { "Continue" } else { "Stop" })
+				.lead(if stopped { Icon::Play } else { Icon::Pause })
+				.on_click(move |app: &mut Tern| pause_selected(app, id)),
+		);
+	}
+	items.push(MenuItem::separator());
+	items.push(
+		MenuItem::new(if one { "Copy" } else { "Copy Rows" })
+			.lead(Icon::Copy)
+			.sub("⌘C")
+			.on_click(move |app: &mut Tern| {
+				copy(app, id);
+			}),
+	);
+	if one {
+		items.push(MenuItem::new("Copy PID").lead(Icon::Hash).on_click(move |app: &mut Tern| {
+			app.ui.input.copied = Some(pid.to_string());
+		}));
+		if !cmd.is_empty() {
+			items.push(
+				MenuItem::new("Copy Command Line")
+					.lead(Icon::Terminal)
+					.on_click(move |app: &mut Tern| app.ui.input.copied = Some(cmd.clone())),
+			);
+		}
+	}
+	if let Some(exe) = exe {
+		let label = if cfg!(target_os = "macos") {
+			"Reveal in Finder"
+		} else {
+			"Show in Folder"
+		};
+		items.push(
+			MenuItem::new(label)
+				.lead(Icon::FolderGo)
+				.on_click(move |app: &mut Tern| app.system.reveal_path(exe.clone())),
+		);
+	}
+	items.push(MenuItem::separator());
+	let filter_to = format!("Filter to “{name}”");
+	items.push(MenuItem::new(filter_to).lead(Icon::Funnel).on_click(move |app: &mut Tern| {
+		if let Some(view) = app.stage.procs_mut(id) {
+			let filter = view.filter;
+			app.ui.set_input_value(filter, &name);
+		}
+		set_query(app, id, &name);
+	}));
+	menus::open_at(app, x, y, items);
+}
+
+/// The update interval menu under the button `ev` pressed.
+fn speed_menu(app: &mut Tern, ev: &Event) {
+	let r = app.ui.rect(ev.current);
+	let items = INTERVALS
+		.iter()
+		.enumerate()
+		.map(|(i, &ms)| {
+			let mut item = MenuItem::new(format!("Every {}", every_label(ms))).on_click(move |app: &mut Tern| {
+				app.procs.interval = i;
+				sync(app);
+			});
+			if i == app.procs.interval {
+				item = item.lead(Icon::Check);
+			}
+			item
+		})
+		.collect();
+	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+}
+
+/// Pauses or resumes sampling.
+fn toggle_paused(app: &mut Tern) {
+	app.procs.paused = !app.procs.paused;
+	if !app.procs.paused {
+		app.procs.live.refresh();
+	}
+	sync(app);
+}
+
+/// A `procs` world command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Script {
+	/// `procs open`: a process block beside the focused pane, once its
+	/// first sample shows.
+	Open,
+	/// `procs sort <column>`: sort the focused block (again: the other way).
+	Sort(Column),
+	/// `procs tree on|off`.
+	Tree(bool),
+	/// `procs filter "<text>"`.
+	Filter(String),
+	/// `procs select "<name>"`: select the first row of that name.
+	Select(String),
+	/// `procs menu`: the row menu over the selection.
+	Menu,
+	/// `procs quit [force]`: ask to quit the selection.
+	Quit(bool),
+}
+
+impl Script {
+	/// Parses the words after `procs`.
+	pub fn parse(words: &[&str]) -> Result<Self, String> {
+		let rest = || words[1..].join(" ").trim_matches('"').to_owned();
+		match words.first().copied() {
+			Some("open") => Ok(Self::Open),
+			Some("sort") => words
+				.get(1)
+				.and_then(|w| Column::from_code(w))
+				.map(Self::Sort)
+				.ok_or_else(|| String::from("procs sort takes name, pid, user, cpu, memory, gpu, threads or disk")),
+			Some("tree") => match words.get(1).copied() {
+				Some("on") => Ok(Self::Tree(true)),
+				Some("off") => Ok(Self::Tree(false)),
+				_ => Err(String::from("procs tree takes on or off")),
+			},
+			Some("filter") => Ok(Self::Filter(rest())),
+			Some("select") => Ok(Self::Select(rest())),
+			Some("menu") => Ok(Self::Menu),
+			Some("quit") => Ok(Self::Quit(words.get(1) == Some(&"force"))),
+			_ => Err(String::from("procs takes open, sort, tree, filter, select, menu or quit")),
+		}
+	}
+
+	/// Runs it on the focused process block (`open`: a new one).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		const SETTLED_MS: f64 = 450.0;
+		if *self == Self::Open {
+			open(app);
+			return Ok(Settle::Until { done: sampled, then: SETTLED_MS });
+		}
+		let id = app
+			.session
+			.focus_id()
+			.filter(|_| focused(app))
+			.ok_or_else(|| CommandError::Failed(String::from("no process block has focus")))?;
+		match self {
+			Self::Open => {},
+			Self::Sort(column) => app.session.sort_procs(id, *column),
+			Self::Tree(on) => app.session.set_procs_tree(id, *on),
+			Self::Filter(text) => {
+				if let Some(view) = app.stage.procs_mut(id) {
+					let filter = view.filter;
+					app.ui.set_input_value(filter, text);
+				}
+				set_query(app, id, text);
+			},
+			Self::Select(name) => {
+				let (view, snap) = view_of(app, id)
+					.ok_or_else(|| CommandError::Failed(String::from("no sample yet")))?;
+				let pid = view
+					.rows
+					.iter()
+					.map(|r| &snap.procs[r.at])
+					.find(|p| p.name == *name)
+					.map(|p| p.pid)
+					.ok_or_else(|| CommandError::Failed(format!("no row is called {name:?}")))?;
+				view.select_only(pid);
+				resync(app, id);
+				reveal_cursor(app, id);
+			},
+			Self::Menu => {
+				app.render();
+				let list = app.stage.procs(id).map(|v| v.list);
+				let r = list.map(|l| app.ui.rect(l)).unwrap_or_default();
+				row_menu(app, id, r.x + r.w * 0.4, r.y + 40.0);
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Quit(force) => ask_quit(app, id, *force),
+		}
+		app.render();
+		Ok(Settle::After(SETTLED_MS))
+	}
+}
+
+/// Whether the focused process block shows a sample.
+#[cfg(not(target_arch = "wasm32"))]
+fn sampled(app: &Tern) -> bool {
+	app.session
+		.focus_id()
+		.and_then(|id| app.stage.procs(id))
+		.is_some_and(|v| v.shown.is_some())
+}
+
+/// Canonical DSL spelling; parses back to the same command.
+impl fmt::Display for Script {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Open => write!(f, "procs open"),
+			Self::Sort(column) => write!(f, "procs sort {}", column.code()),
+			Self::Tree(on) => write!(f, "procs tree {}", if *on { "on" } else { "off" }),
+			Self::Filter(text) => write!(f, "procs filter {text:?}"),
+			Self::Select(name) => write!(f, "procs select {name:?}"),
+			Self::Menu => write!(f, "procs menu"),
+			Self::Quit(false) => write!(f, "procs quit"),
+			Self::Quit(true) => write!(f, "procs quit force"),
+		}
+	}
+}
+
+/// Every process block's view for `state.process_blocks[]`: arrangement,
+/// filter, rows shown and the selection.
+pub fn state(app: &Tern) -> serde_json::Value {
+	let blocks: Vec<serde_json::Value> = app
+		.stage
+		.procs_views_ref()
+		.map(|v| {
+			let block = app
+				.session
+				.pane(v.id)
+				.and_then(Pane::procs)
+				.copied()
+				.unwrap_or_default();
+			let mut selected: Vec<u32> = v.selected.iter().copied().collect();
+			selected.sort_unstable();
+			serde_json::json!({
+				"id": v.id,
+				"sort": block.sort.code(),
+				"descending": block.descending,
+				"tree": block.tree,
+				"filter": v.query,
+				"rows": v.rows.len(),
+				"selected": selected,
+				"sampled": v.shown.is_some(),
+			})
+		})
+		.collect();
+	serde_json::json!({
+		"blocks": blocks,
+		"paused": app.procs.paused,
+		"interval_ms": INTERVALS[app.procs.interval],
+		"seq": app.procs.snapshot.as_ref().map(|s| s.seq),
+	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::Script;
+
+	#[test]
+	fn world_commands_print_back_as_they_parse() {
+		for text in [
+			"procs open",
+			"procs sort memory",
+			"procs tree on",
+			"procs filter \"node\"",
+			"procs select \"zsh\"",
+			"procs menu",
+			"procs quit force",
+		] {
+			let words: Vec<&str> = text.split(' ').skip(1).collect();
+			let script = Script::parse(&words).expect(text);
+			assert_eq!(script.to_string(), text);
+		}
+	}
+}

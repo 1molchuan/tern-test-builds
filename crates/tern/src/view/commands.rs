@@ -44,6 +44,9 @@ pub enum Command {
 	/// Open a blank browser block beside the focused one, its address field
 	/// focused.
 	NewBrowserBlock,
+	/// Open a process block (the machine's processes, Activity Monitor
+	/// style) beside the focused one.
+	NewProcessBlock,
 	/// Open the focused pane's selected address (else a blank page) in a
 	/// browser block beside it.
 	OpenUrlInSplit,
@@ -283,7 +286,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 141] = [
+	pub const ALL: [Self; 142] = [
 		Self::NewTab,
 		Self::SwitchSession,
 		Self::NewSession,
@@ -299,6 +302,7 @@ impl Command {
 		Self::OpenUrlInSplit,
 		Self::NewBrowserPip,
 		Self::OpenUrlInPip,
+		Self::NewProcessBlock,
 		Self::FocusAddress,
 		Self::SplitRight,
 		Self::SplitDown,
@@ -438,6 +442,7 @@ impl Command {
 			Self::NewShellBlock => "New shell block",
 			Self::NewAgentBlock => "New agent block",
 			Self::NewBrowserBlock => "New browser block…",
+			Self::NewProcessBlock => "New process block",
 			Self::OpenUrlInSplit => "Open URL in split",
 			Self::FocusAddress => "Focus address field",
 			Self::SplitRight => "Split right",
@@ -585,6 +590,7 @@ impl Command {
 			Self::NewShellBlock => "new_shell_block",
 			Self::NewAgentBlock => "new_agent_block",
 			Self::NewBrowserBlock => "new_browser_block",
+			Self::NewProcessBlock => "new_process_block",
 			Self::OpenUrlInSplit => "open_url_in_split",
 			Self::FocusAddress => "focus_address",
 			Self::SplitRight => "split_right",
@@ -759,6 +765,7 @@ impl Command {
 			Self::NewShellBlock => Icon::Terminal,
 			Self::NewAgentBlock => Icon::Sparkle,
 			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
+			Self::NewProcessBlock => Icon::Activity,
 			Self::OpenUrlInSplit | Self::OpenUrlInPip => Icon::Link,
 			Self::Pip | Self::PipOver | Self::NewBrowserPip | Self::PipCorner(Corner::BottomRight) => {
 				Icon::Pip
@@ -899,6 +906,8 @@ impl Command {
 			Self::RestartSessionDaemon => super::daemon::outdated(app),
 			#[cfg(target_arch = "wasm32")]
 			Self::RestartSessionDaemon => false,
+			// Only where this machine's processes can be read.
+			Self::NewProcessBlock => stencil_procs::SUPPORTED,
 			_ => true,
 		}
 	}
@@ -951,6 +960,10 @@ impl Command {
 			Self::NewAgentBlock => s.new_block(BlockKind::Agent),
 			Self::NewBrowserBlock => {
 				super::browser::open(app, "");
+				return;
+			},
+			Self::NewProcessBlock => {
+				super::procs::open(app);
 				return;
 			},
 			Self::OpenUrlInSplit => {
@@ -1044,7 +1057,9 @@ impl Command {
 			},
 			Self::Find => {
 				palette::close(app);
-				find::open(app);
+				if !super::procs::focus_filter(app) {
+					find::open(app);
+				}
 				return;
 			},
 			Self::LineUp => scroll(app, Scroll::Lines(1)),

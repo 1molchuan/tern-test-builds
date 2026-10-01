@@ -835,11 +835,7 @@ fn owner_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 			let Some(m) = fuzzy(query, &label) else {
 				continue;
 			};
-			let icon = match &p.body {
-				crate::session::Body::Browser(_) => Icon::Globe,
-				crate::session::Body::File(b) => b.glyph().icon(),
-				crate::session::Body::Program => Icon::Terminal,
-			};
+			let icon = p.body.icon();
 			out.push(Row {
 				pick: Pick::Block(id),
 				group: if Some(i) == own {

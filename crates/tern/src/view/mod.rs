@@ -67,6 +67,7 @@ pub mod picture;
 pub mod pip;
 pub mod place;
 pub mod prefs;
+pub mod procs;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod qol;
 pub mod quicklook;
@@ -124,6 +125,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("style.css", include_str!("../../styles/style.css")),
 	("prefs.css", include_str!("../../styles/prefs.css")),
 	("files.css", include_str!("../../styles/files.css")),
+	("procs.css", include_str!("../../styles/procs.css")),
 	("studio.css", include_str!("../../styles/studio.css")),
 	("pip.css", include_str!("../../styles/pip.css")),
 	("complete.css", include_str!("../../styles/complete.css")),
@@ -237,6 +239,8 @@ pub struct Tern {
 	pub pip:            pip::Pips,
 	/// Open files: their documents and the file service.
 	pub files:          file::Files,
+	/// The process blocks' sampler and samples.
+	pub procs:          procs::Procs,
 	/// The force-click peek over a file block.
 	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
@@ -326,6 +330,7 @@ impl Tern {
 			zoom: zoom::Zoom::default(),
 			pip: pip::Pips::default(),
 			files: file::Files::default(),
+			procs: procs::Procs::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
 			automation: automation::Automation::default(),
@@ -430,6 +435,7 @@ impl Tern {
 		files::poll(self);
 		palette::poll(self);
 		file::poll(self);
+		procs::poll(self);
 		termlinks::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		hosts::poll(self);

@@ -1,0 +1,10 @@
+# Process block zoomed to the whole tab, as a tree sorted by memory: every
+# column, parents with their children nested under them. The processes are
+# the machine's, live.
+ready
+procs open
+zoom
+procs tree on
+procs sort memory
+wait 2500
+shot procs-tree

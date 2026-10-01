@@ -279,6 +279,7 @@ const fn is_tern(action: &Action) -> bool {
 fn applies(app: &Tern, action: &Action) -> bool {
 	let browser = super::browser::focused(app);
 	let file = super::file::focused(app).and_then(|id| app.session.pane(id)?.file().map(|b| b.mode));
+	let procs = super::procs::focused(app);
 	let grid = app
 		.ui
 		.focused()
@@ -309,11 +310,11 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => {
 			file != Some(Mode::Image)
 		},
+		// A process block copies its selected rows and finds with its filter.
+		Action::Run(Command::Copy | Command::Find) => !browser && file.is_none(),
 		Action::Run(
-			Command::Copy
-			| Command::Paste
+			Command::Paste
 			| Command::PasteSelection
-			| Command::Find
 			| Command::LineUp
 			| Command::LineDown
 			| Command::PageUp
@@ -325,7 +326,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			| Command::OpenScrollback
 			| Command::Clear
 			| Command::Restart,
-		) => !browser && file.is_none(),
+		) => !browser && file.is_none() && !procs,
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
 		Action::Send(_) => grid,
 		Action::Edge(_) => {
@@ -600,6 +601,9 @@ fn restart_ended(app: &mut Tern) -> bool {
 /// Copies pane `id`'s selection; the grid flashes it and raises its
 /// "Copied" chip. False when nothing is selected.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
+	if super::procs::copy(app, id) {
+		return true;
+	}
 	let Tern { ui, session, stage, .. } = app;
 	let term = session.pane(id).and_then(|p| p.term.as_ref());
 	stage.grid_mut(id).is_some_and(|grid| grid.copy(ui, term))

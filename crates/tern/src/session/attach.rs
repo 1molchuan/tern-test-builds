@@ -179,6 +179,10 @@ pub struct SavedPane {
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) file:     Option<super::file::SavedFile>,
+	/// A process block's arrangement (`None`: not a process block; older
+	/// structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) procs:    Option<super::ProcsBlock>,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -558,6 +562,7 @@ impl Session {
 					browser:  p.page().map(|w| w.url.clone()),
 					profile:  p.page().and_then(|w| w.profile.clone()),
 					file:     p.file().map(super::file::FileBlock::saved),
+					procs:    p.procs().copied(),
 					restored: false,
 				})
 				.collect(),
@@ -612,8 +617,9 @@ impl Session {
 		self.panes = others;
 		for saved in s.panes {
 			let id = tag(saved.id);
-			let mut pane = match (old.iter().position(|p| p.id == id), saved.browser, saved.file) {
-				(Some(at), browser, file) => {
+			let found = old.iter().position(|p| p.id == id);
+			let mut pane = match (found, saved.browser, saved.file, saved.procs) {
+				(Some(at), browser, file, procs) => {
 					let mut pane = old.swap_remove(at);
 					// Another window's browser block went elsewhere: this one
 					// follows.
@@ -626,15 +632,20 @@ impl Session {
 					if let (Some(block), Some(file)) = (pane.file_mut(), file) {
 						block.follow(host, &file);
 					}
+					// Another window sorted it differently.
+					if let (Some(block), Some(procs)) = (pane.procs_mut(), procs) {
+						*block = procs;
+					}
 					pane
 				},
-				(None, Some(url), _) => {
+				(None, Some(url), ..) => {
 					Pane::browser(id, saved.cwd, Page { profile: saved.profile, ..Page::new(url) })
 				},
-				(None, None, Some(file)) => {
+				(None, None, Some(file), _) => {
 					Pane::file_block(id, super::file::FileBlock::restore(host, &file))
 				},
-				(None, None, None) => Pane::new(id, saved.cwd, saved.command),
+				(None, None, None, Some(procs)) => Pane::procs_block(id, saved.cwd, procs),
+				(None, None, None, None) => Pane::new(id, saved.cwd, saved.command),
 			};
 			if saved.restored {
 				// Restored after the daemon crashed: a login shell runs

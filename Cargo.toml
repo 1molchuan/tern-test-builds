@@ -34,6 +34,7 @@ stencil-macros = { path = "crates/macros" }
 stencil-markdown = { path = "crates/markdown" }
 stencil-math = { path = "crates/math" }
 stencil-platform = { path = "crates/platform" }
+stencil-procs = { path = "crates/procs" }
 stencil-surface = { path = "crates/surface" }
 stencil-term = { path = "crates/term" }
 stencil-termview = { path = "crates/termview" }
@@ -133,6 +134,9 @@ objc2-image-io = { version = "0.3.2", default-features = false, features = [
 	"CGImageSource",
 	"objc2-core-graphics",
 ] }
+# stencil-procs (macOS): per-process GPU time and device utilization from the
+# IOAccelerator registry entries.
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "libc"] }
 objc2-quartz-core = "0.3.2"
 # stencil-platform (macOS): keychain items, random bytes and the executable's
 # own code signature.
@@ -190,6 +194,9 @@ syntect = { version = "5.3", default-features = false, features = [
 	"regex-onig",
 ] }
 skrifa = "0.47.0"
+# stencil-procs: processes, CPU and memory totals and per-process disk I/O; no
+# components, disks, networks or user lists.
+sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 # Tern remoting: SSH keys (authorized_keys, SSHSIG challenges, key files).
 ssh-key = { version = "0.6.7", features = ["std", "ed25519", "ecdsa", "rsa", "getrandom"] }
 slotmap = "1.1.1"

@@ -60,6 +60,9 @@
 //! - `file open|mode|goto|select|zoom|find|save|disk|delete-on-disk|
 //!   fixture|scratch|menu|choose|wait …`: file blocks (see
 //!   [`super::fileworld`]); `state.file_blocks[]` describes them.
+//! - `procs open|sort <column>|tree on|off|filter "<text>"|select
+//!   "<name>"|menu|quit [force]`: process blocks (see
+//!   [`super::procs::Script`]); `state.process_blocks` describes them.
 //! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
 //!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
 //!   [X Y] [to P] [hold]`).
@@ -176,6 +179,8 @@ pub enum World {
 	Files(super::filesworld::Files),
 	/// File blocks: `file …`.
 	File(super::fileworld::File),
+	/// Process blocks: `procs …`.
+	Procs(super::procs::Script),
 	/// The closed-beta gate: `account …`.
 	Account(super::gate::Script),
 	/// Auto update: `update …`.
@@ -348,6 +353,7 @@ impl scenario::World for World {
 			"pip" => super::pip::Script::parse(&words(a)).map(Self::Pip),
 			"files" => super::filesworld::Files::parse(&words(a)).map(Self::Files),
 			"file" => super::fileworld::File::parse(&words(a), fixture).map(Self::File),
+			"procs" => super::procs::Script::parse(&words(a)).map(Self::Procs),
 			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
 			#[cfg(not(target_os = "ios"))]
 			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
@@ -469,6 +475,10 @@ impl scenario::World for World {
 			Self::Pip(script) => return script.run(app),
 			Self::Files(command) => return command.run(app),
 			Self::File(command) => return command.run(app),
+			Self::Procs(script) => {
+				app.render();
+				return script.run(app);
+			},
 			Self::Account(script) => return script.run(app),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => return script.run(app),
@@ -543,6 +553,7 @@ impl fmt::Display for World {
 			Self::Remote(command) => write!(f, "{command}"),
 			Self::Files(command) => write!(f, "{command}"),
 			Self::File(command) => write!(f, "{command}"),
+			Self::Procs(script) => write!(f, "{script}"),
 			Self::Prefs(script) => write!(f, "{script}"),
 			Self::SurfacePlay(play) => write!(f, "{play}"),
 			Self::Feed(path) => write!(f, "feed {:?}", path.display().to_string()),
@@ -1084,6 +1095,7 @@ impl Tern {
 		state["lightbox"] = super::lightbox::state(self);
 		state["term_link"] = super::termlinks::state(self);
 		state["gate"] = super::gate::state(self);
+		state["process_blocks"] = super::procs::state(self);
 		state["font_family"] = json!(self.session.settings.font_family);
 		state["face"] = json!(face.used());
 		#[cfg(not(target_os = "ios"))]

@@ -1,8 +1,9 @@
-//! What programs in panes ask for and pastes that need a yes, confirmed in
-//! native message boxes: a clipboard write under
-//! [`Settings::clipboard_write`] Ask, an OSC 8 hyperlink under
-//! [`Settings::hyperlinks`] Ask, and a paste [`crate::paste`] holds back.
-//! Answers come back through [`dialog`].
+//! Requests that need a yes, confirmed in native message boxes.
+//!
+//! A clipboard write under [`Settings::clipboard_write`] Ask, an OSC 8
+//! hyperlink under [`Settings::hyperlinks`] Ask, a paste [`crate::paste`]
+//! holds back, and quitting processes from a process block
+//! ([`super::procs`]). Answers come back through [`dialog`].
 //!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
@@ -48,6 +49,14 @@ enum Ask {
 		pane:    u64,
 		/// What each button but Cancel pastes.
 		choices: Vec<String>,
+	},
+	/// Ending processes (id, name): button 0 quits them (button 1 force
+	/// quits them where the box offers both).
+	Quit {
+		/// The processes.
+		targets: Vec<(u32, String)>,
+		/// Button 0 force quits (the box asked about forcing).
+		force:   bool,
 	},
 }
 
@@ -150,6 +159,48 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str) {
 	app.asks.open.push((id, Ask::Paste { pane, choices }));
 }
 
+/// Asks whether to quit `targets` (id, name), or with `force` to force
+/// quit them: Quit (SIGTERM), Force Quit (SIGKILL) or Cancel; a force
+/// question offers only Force Quit and Cancel.
+pub fn quit(app: &mut Tern, targets: Vec<(u32, String)>, force: bool) {
+	let own = std::process::id();
+	let message = match targets.as_slice() {
+		[(pid, name)] => format!(
+			"{} “{name}” ({pid})?",
+			if force { "Force quit" } else { "Quit" }
+		),
+		many => format!(
+			"{} {} processes?",
+			if force { "Force quit" } else { "Quit" },
+			many.len()
+		),
+	};
+	let detail = if targets.iter().any(|(pid, _)| *pid == own) {
+		"This is Tern itself: this window closes."
+	} else if force {
+		"They end at once, without saving anything."
+	} else {
+		"They are asked to quit and may save first. Force Quit ends them at once, without saving."
+	};
+	let buttons = if force {
+		vec![String::from("Force Quit"), String::from("Cancel")]
+	} else {
+		vec![String::from("Quit"), String::from("Force Quit"), String::from("Cancel")]
+	};
+	let cancel = buttons.len() - 1;
+	let id = app.system.message_box(MessageBox {
+		kind: MessageKind::Warning,
+		title: Some(String::from(if force { "Force quit?" } else { "Quit?" })),
+		message,
+		detail: Some(detail.to_owned()),
+		buttons,
+		default: 0,
+		cancel: Some(cancel),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::Quit { targets, force }));
+}
+
 /// A message box answered; whether it was one of these.
 pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	let Some(at) = app.asks.open.iter().position(|(d, _)| *d == id) else {
@@ -165,6 +216,14 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		Ask::Link { url, .. } if button == 1 => app.ui.input.copied = Some(url),
 		Ask::Paste { pane, mut choices } if button < choices.len() => {
 			app.session.paste_into(pane, &choices.swap_remove(button));
+		},
+		Ask::Quit { targets, force } => {
+			let signal = match (force, button) {
+				(false, 0) => stencil_procs::Signal::Terminate,
+				(false, 1) | (true, 0) => stencil_procs::Signal::Kill,
+				_ => return true,
+			};
+			super::procs::signal(app, &targets, signal);
 		},
 		_ => return true,
 	}

@@ -1,5 +1,7 @@
 //! Tern's state: tabs of split panes, each pane a program on a
-//! pseudoterminal or a web page (a browser block, [`Page`]).
+//! pseudoterminal, a web page (a browser block, [`Page`]), a file (a file
+//! block, [`FileBlock`]) or the machine's processes (a process block,
+//! [`ProcsBlock`]).
 //!
 //! The session owns every [`Pane`] (its [`Terminal`], what shell integration
 //! reported — working directory, running and last command — and unseen
@@ -96,7 +98,8 @@ pub enum Alert {
 	Waiting,
 }
 
-/// What a block shows: its own program, a web page or a file.
+/// What a block shows: its own program, a web page, a file or the
+/// machine's processes.
 pub enum Body {
 	/// A program on a pseudoterminal (a shell or agent block).
 	Program,
@@ -104,6 +107,8 @@ pub enum Body {
 	Browser(Page),
 	/// A file block ([`file`]); such a pane runs no program.
 	File(Box<FileBlock>),
+	/// A process block ([`procs`]); such a pane runs no program.
+	Procs(ProcsBlock),
 }
 
 impl Body {
@@ -111,10 +116,21 @@ impl Body {
 	pub const fn is_program(&self) -> bool {
 		matches!(self, Self::Program)
 	}
+
+	/// The glyph lists of blocks show for it: a terminal, a globe, the
+	/// file's type, the activity trace.
+	pub fn icon(&self) -> stencil_icons::Icon {
+		match self {
+			Self::Program => stencil_icons::Icon::Terminal,
+			Self::Browser(_) => stencil_icons::Icon::Globe,
+			Self::File(block) => block.glyph().icon(),
+			Self::Procs(_) => stencil_icons::Icon::Activity,
+		}
+	}
 }
 
-/// One block: a program on a pseudoterminal, a web page (a browser block)
-/// or a file (a file block): its [`Body`].
+/// One block: a program on a pseudoterminal, a web page (a browser block),
+/// a file (a file block) or the processes (a process block): its [`Body`].
 pub struct Pane {
 	/// Stable id (the view's grid key).
 	pub id:           u64,
@@ -253,6 +269,7 @@ impl Pane {
 		match &self.body {
 			Body::Browser(web) => return Some(web.title.trim()).filter(|t| !t.is_empty()),
 			Body::File(file) => return Some(file.name()),
+			Body::Procs(_) => return Some(procs::TITLE),
 			Body::Program => {},
 		}
 		let title = self.title.trim();
@@ -2396,9 +2413,11 @@ pub(crate) mod attach;
 pub mod file;
 pub mod hosts;
 pub mod pip;
+pub mod procs;
 mod web;
 
 pub use file::FileBlock;
+pub use procs::ProcsBlock;
 pub use web::{BrowserCall, Caller, DRIVES_PAGES};
 
 /// What the first space is called.

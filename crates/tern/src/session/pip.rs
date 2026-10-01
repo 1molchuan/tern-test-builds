@@ -16,6 +16,8 @@ pub const BROWSER_SIZE: (f32, f32) = (420.0, 260.0);
 pub const TERMINAL_SIZE: (f32, f32) = (480.0, 280.0);
 /// A file `PiP`'s default outer size.
 pub const FILE_SIZE: (f32, f32) = (420.0, 300.0);
+/// A process `PiP`'s default outer size (the table's busiest rows).
+pub const PROCS_SIZE: (f32, f32) = (460.0, 300.0);
 /// How many `PiPs` one owner takes before a gentle warning.
 const MANY: usize = 8;
 
@@ -74,6 +76,7 @@ pub const fn default_size(pane: &Pane) -> (f32, f32) {
 		Body::Program => TERMINAL_SIZE,
 		Body::Browser(_) => BROWSER_SIZE,
 		Body::File(_) => FILE_SIZE,
+		Body::Procs(_) => PROCS_SIZE,
 	}
 }
 

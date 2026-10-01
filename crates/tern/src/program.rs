@@ -92,6 +92,9 @@ impl Program {
 		if let Some(block) = pane.file() {
 			return Self::File(block.glyph());
 		}
+		if pane.procs().is_some() {
+			return Self::Monitor;
+		}
 		let app = pane
 			.term
 			.as_ref()
@@ -133,8 +136,9 @@ impl Program {
 		program_name(line).map_or(Self::Other, |name| Self::named(&name.to_lowercase()))
 	}
 
-	/// The program called `name` (lowercase, no directories).
-	fn named(name: &str) -> Self {
+	/// The program called `name` (lowercase, no directories); process
+	/// blocks name their rows' programs with it.
+	pub fn named(name: &str) -> Self {
 		match name {
 			n if SHELLS.contains(&n.trim_start_matches('-')) => Self::Shell,
 			"nvim" | "vim" | "vi" | "gvim" | "neovim" => Self::Vim,

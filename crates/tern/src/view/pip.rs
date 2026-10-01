@@ -2065,11 +2065,7 @@ fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 			app.pip.tab_pool[i].1 = Some(t.pane);
 			let pane = app.session.pane(t.pane);
 			let name = pane.map(|p| p.label()).unwrap_or_default();
-			let glyph = match pane.map(|p| &p.body) {
-				Some(crate::session::Body::Browser(_)) => Icon::Globe,
-				Some(crate::session::Body::File(b)) => b.glyph().icon(),
-				_ => Icon::Terminal,
-			};
+			let glyph = pane.map_or(Icon::Terminal, |p| p.body.icon());
 			let alert = pane.is_some_and(|p| p.alert.is_some());
 			let ui = &mut app.ui;
 			ui.clear_children(node);

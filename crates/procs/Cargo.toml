@@ -1,0 +1,31 @@
+[package]
+name = "stencil-procs"
+description = "UI-free process sampling engine: a live process table (CPU, memory, GPU, disk I/O, threads, users), machine totals, a background sampler thread and process signals."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+# Browsers and iOS have no process table to sample: only the data types build
+# there.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+parking_lot.workspace = true
+sysinfo.workspace = true
+
+[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
+libc.workspace = true
+
+# Per-process GPU time and device utilization (IOAccelerator registry entries).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation.workspace = true
+objc2-io-kit.workspace = true
+
+# GPU engine utilization and process memory (PDH counters), thread counts
+# (Toolhelp snapshots) and process termination.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[lints]
+workspace = true
