@@ -5,6 +5,11 @@
 //! which the web process then fills with software GL); input goes in
 //! through libwpe's events. Each profile is a `WebKitNetworkSession` with
 //! its data and cache under the app's directories.
+//!
+//! WPE WebKit always composites and reads none of WebKitGTK's switches, so
+//! `WEBKIT_DISABLE_COMPOSITING_MODE` and `WEBKIT_DISABLE_DMABUF_RENDERER`
+//! (set to anything but `0`) are honored here: they keep the web process
+//! off GPU buffers, as they keep WebKitGTK's pages off the GPU.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -301,7 +306,8 @@ pub struct Engine {
 
 impl Engine {
 	/// Loads WPE WebKit 2.0, libwpe and WPEBackend-fdo, and sets the backend
-	/// up for GPU buffers (`caps` permitting) or shared memory.
+	/// up for GPU buffers (`caps` and [`gpu_disabled`] permitting) or shared
+	/// memory.
 	pub fn load(caps: Caps) -> Result<Self, String> {
 		let lib =
 			Library::open(&[c"libWPEWebKit-2.0.so.1"]).ok_or("libWPEWebKit-2.0.so.1 not found")?;
@@ -320,6 +326,7 @@ impl Engine {
 				return Err(String::from("libwpe cannot load WPEBackend-fdo"));
 			}
 			let gpu = caps.dmabuf
+				&& !gpu_disabled()
 				&& egl::display(caps.display)
 					.is_some_and(|display| (fdo.wpe_fdo_initialize_for_egl_display)(display));
 			if !gpu && !(fdo.wpe_fdo_initialize_shm)() {
@@ -607,6 +614,8 @@ impl Page {
 					MouseButton::Left => 1,
 					MouseButton::Right => 2,
 					MouseButton::Middle => 3,
+					MouseButton::Back => 8,
+					MouseButton::Forward => 9,
 				};
 				self.button.set((button, u32::from(pressed)));
 				let mut event = PointerEvent {
@@ -614,8 +623,6 @@ impl Page {
 					time,
 					x: x.round() as c_int,
 					y: y.round() as c_int,
-					MouseButton::Back => 8,
-					MouseButton::Forward => 9,
 					button,
 					state: u32::from(pressed),
 					modifiers: modifiers(held, buttons),
@@ -719,6 +726,15 @@ impl Page {
 			);
 		}
 	}
+}
+
+/// Whether WebKit's GPU switches (`WEBKIT_DISABLE_COMPOSITING_MODE`,
+/// `WEBKIT_DISABLE_DMABUF_RENDERER`) are on: set to anything but `0`, as
+/// WebKitGTK reads them.
+fn gpu_disabled() -> bool {
+	["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"]
+		.into_iter()
+		.any(|name| std::env::var_os(name).is_some_and(|value| value != "0"))
 }
 
 /// libwpe's modifier bits for `held` and `buttons`.
