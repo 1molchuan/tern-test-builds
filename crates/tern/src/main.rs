@@ -77,7 +77,15 @@ fn main() -> ExitCode {
 		Some("whoami") => stencil_tern::daemon::whoami(),
 		#[cfg(not(target_arch = "wasm32"))]
 		Some(command) if stencil_tern::daemon::cli::handles(command) => stencil_tern::daemon::cli::main(),
-		_ => stencil_tern::view::world::main(),
+		_ => {
+			// A restart's duplicate (the window that quit started Tern more
+			// than once) leaves the window to the first.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			if stencil_tern::update::superseded() {
+				return ExitCode::SUCCESS;
+			}
+			stencil_tern::view::world::main()
+		},
 	}
 }
 

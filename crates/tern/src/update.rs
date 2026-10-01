@@ -37,6 +37,12 @@
 //! The Tern [`relaunch`] starts knows it ([`restarted`]): its user chose to
 //! update, so its window replaces a session daemon of an older protocol
 //! without asking again (`view::daemon`).
+//!
+//! A restart opens one window per window that quit, and the Tern it starts
+//! is what opens it: the session daemon keeps panes and structure, never
+//! windows. A window starts Tern once ([`relaunch`]); should an older build
+//! have started it twice, the second to boot finds the first's claim and
+//! exits ([`superseded`]).
 
 use std::{
 	fmt::Write as _,
@@ -45,10 +51,10 @@ use std::{
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 	sync::{
-		LazyLock,
+		LazyLock, OnceLock,
 		atomic::{AtomicBool, Ordering},
 	},
-	time::{Duration, Instant, UNIX_EPOCH},
+	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use kanal::{ReceiveErrorTimeout, Receiver, Sender};
@@ -66,9 +72,24 @@ pub const BUILD_URL_ENV: &str = "TERN_BUILD_URL";
 /// Set on the Tern [`relaunch`] starts, for [`take_restart_marker`].
 const RESTARTED_ENV: &str = "TERN_RESTARTED_TO_UPDATE";
 
+/// Set on the Tern [`relaunch`] starts: the process id of the window that
+/// quit to start it, for [`superseded`].
+const RESTART_FROM_ENV: &str = "TERN_RESTARTED_FROM";
+
 /// Restart to Update started this process and nothing took that yet
 /// ([`restarted`]).
 static RESTARTED: AtomicBool = AtomicBool::new(false);
+
+/// The window that restarted into this process: its process id, or none
+/// for a Tern an older build started (which names no one).
+static RESTARTED_FROM: OnceLock<Option<u32>> = OnceLock::new();
+
+/// This process has started Tern again ([`relaunch`]).
+static RELAUNCHED: AtomicBool = AtomicBool::new(false);
+
+/// How long a restart's claim holds ([`claim_restart`]): the duplicates a
+/// window starts do so within moments of each other.
+const CLAIM_FOR: Duration = Duration::from_secs(10);
 
 /// The build service when [`BUILD_URL_ENV`] is unset.
 pub const DEFAULT_BUILD_URL: &str = "https://build.stencil.so";
@@ -1126,10 +1147,18 @@ pub enum Relaunch {
 /// packaged Tern starts from where it is installed (the path an update
 /// takes), a development build from its own executable.
 ///
+/// A process starts Tern again once, however often it is asked: a window
+/// that quits is replaced by one window. The new Tern is the only one that
+/// opens it (the session daemon opens none), and it opens it only if no
+/// other Tern this window started got there first ([`superseded`]).
+///
 /// # Errors
 /// An update relaunch of a Tern that doesn't update itself, or the process
 /// could not start.
 pub fn relaunch(why: Relaunch) -> Result<(), String> {
+	if RELAUNCHED.load(Ordering::Relaxed) {
+		return Ok(());
+	}
 	let exe = match (&*INSTALLATION, why) {
 		(Ok(install), _) => install.exe.clone(),
 		(Err(reason), Relaunch::Update) => return Err(reason.clone()),
@@ -1142,6 +1171,7 @@ pub fn relaunch(why: Relaunch) -> Result<(), String> {
 		command.env(RESTARTED_ENV, "1");
 	}
 	command
+		.env(RESTART_FROM_ENV, std::process::id().to_string())
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.stderr(Stdio::null());
@@ -1150,21 +1180,93 @@ pub fn relaunch(why: Relaunch) -> Result<(), String> {
 		use std::os::unix::process::CommandExt as _;
 		command.process_group(0);
 	}
-	command
-		.spawn()
-		.map(drop)
-		.map_err(|e| format!("Couldn't start Tern again: {e}"))
+	command.spawn().map_err(|e| format!("Couldn't start Tern again: {e}"))?;
+	RELAUNCHED.store(true, Ordering::Relaxed);
+	Ok(())
 }
 
-/// Remembers whether Restart to Update started this process and takes
-/// [`RESTARTED_ENV`] out of its environment, so the daemon, windows and
-/// shells it starts don't inherit it. `main` calls it first, before any
-/// other thread runs.
+/// Remembers whether, and from which window, a restart started this
+/// process.
+///
+/// Takes [`RESTARTED_ENV`] and [`RESTART_FROM_ENV`] out of its environment,
+/// so the daemon, windows and shells it starts don't inherit them. `main`
+/// calls it first, before any other thread runs.
 pub fn take_restart_marker() {
-	if std::env::var_os(RESTARTED_ENV).is_some() {
+	let from = std::env::var(RESTART_FROM_ENV)
+		.ok()
+		.and_then(|pid| pid.parse::<u32>().ok());
+	let restarted = std::env::var_os(RESTARTED_ENV).is_some();
+	if restarted {
 		RESTARTED.store(true, Ordering::Relaxed);
-		// SAFETY: `main` calls this before any other thread runs.
-		unsafe { std::env::remove_var(RESTARTED_ENV) };
+	}
+	if restarted || from.is_some() {
+		let _ = RESTARTED_FROM.set(from);
+	}
+	// SAFETY: `main` calls this before any other thread runs.
+	unsafe {
+		std::env::remove_var(RESTARTED_ENV);
+		std::env::remove_var(RESTART_FROM_ENV);
+	}
+}
+
+/// Whether another Tern already took over for the window this process
+/// restarted from, so this one must not open a window.
+///
+/// A window that starts Tern more than once (a build that let its quit run
+/// twice) would otherwise be replaced by as many windows; of those, the
+/// first to get here opens the window.
+///
+/// False for a Tern nobody restarted. A claim that can't be made counts as
+/// won: a missing window is worse than a doubled one.
+pub fn superseded() -> bool {
+	let Some(from) = RESTARTED_FROM.get() else {
+		return false;
+	};
+	let Ok(store) = Store::open() else {
+		return false;
+	};
+	// A Tern an older build started names no window: all of those share one
+	// claim.
+	let key = from.map_or_else(|| String::from("legacy"), |pid| pid.to_string());
+	!claim_restart(&store.dir, &key, SystemTime::now()).unwrap_or(true)
+}
+
+/// Claims the restart `key` names in `dir` at `now`: true for the first
+/// claimer, false for the rest while the claim holds ([`CLAIM_FOR`]). Claims
+/// made long ago are swept.
+fn claim_restart(dir: &Path, key: &str, now: SystemTime) -> io::Result<bool> {
+	const PREFIX: &str = "restart-";
+	let age = |path: &Path| {
+		fs::metadata(path)
+			.and_then(|m| m.modified())
+			.ok()
+			.and_then(|at| now.duration_since(at).ok())
+			.unwrap_or_default()
+	};
+	for entry in fs::read_dir(dir)?.flatten() {
+		let path = entry.path();
+		if entry.file_name().to_string_lossy().starts_with(PREFIX) && age(&path) >= CLAIM_FOR * 6 {
+			let _ = fs::remove_file(path);
+		}
+	}
+	let claim = dir.join(format!("{PREFIX}{key}"));
+	let create = || File::options().write(true).create_new(true).open(&claim);
+	match create() {
+		Ok(_) => Ok(true),
+		Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+			if age(&claim) < CLAIM_FOR {
+				return Ok(false);
+			}
+			// A claim from an earlier restart: this one replaces it, unless a
+			// duplicate of this restart got there first.
+			fs::remove_file(&claim)?;
+			match create() {
+				Ok(_) => Ok(true),
+				Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+				Err(e) => Err(e),
+			}
+		},
+		Err(e) => Err(e),
 	}
 }
 
@@ -1442,5 +1544,29 @@ mod tests {
 		// Something else was installed over it since.
 		fs::write(&exe, "build c, longer").expect("write");
 		assert_eq!(restart_pending(&shared, &install), None);
+	}
+
+	#[test]
+	fn one_process_opens_the_window_of_a_restart_however_many_were_started() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let start = SystemTime::now();
+		assert!(claim_restart(tmp.path(), "41", start).expect("first"));
+		// A second Tern the same window started.
+		assert!(!claim_restart(tmp.path(), "41", start).expect("duplicate"));
+		// Another window restarting in the same moments keeps its own.
+		assert!(claim_restart(tmp.path(), "42", start).expect("other window"));
+		// A later restart under the same key (a recycled process id) is new.
+		let later = start + CLAIM_FOR * 2;
+		assert!(claim_restart(tmp.path(), "41", later).expect("later"));
+		// The files carry the real clock; this run's is `later`.
+		File::options()
+			.write(true)
+			.open(tmp.path().join("restart-41"))
+			.and_then(|claim| claim.set_modified(later))
+			.expect("age the claim");
+		assert!(!claim_restart(tmp.path(), "41", later).expect("later duplicate"));
+		// Old claims don't pile up.
+		assert!(claim_restart(tmp.path(), "43", start + CLAIM_FOR * 20).expect("much later"));
+		assert!(!tmp.path().join("restart-42").exists());
 	}
 }
