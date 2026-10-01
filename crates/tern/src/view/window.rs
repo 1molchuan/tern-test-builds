@@ -327,7 +327,9 @@ impl Doc for Tern {
 		if super::csd::apply(self, host) {
 			return;
 		}
-		if self.quit {
+		// Once: the host may still deliver events (each syncing again) while
+		// its window goes away, and a second pass would relaunch twice.
+		if std::mem::take(&mut self.quit) {
 			super::file::quit(self);
 			crate::filetree::save_state(&mut self.session);
 			if !self.session.files.headless {

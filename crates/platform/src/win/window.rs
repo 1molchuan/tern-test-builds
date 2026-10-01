@@ -1169,9 +1169,12 @@ impl Shared {
 			Deferred::Minimize => unsafe {
 				ShowWindow(hwnd, SW_MINIMIZE);
 			},
-			// SAFETY: destroys this thread's window; `WM_DESTROY` ends the loop.
-			Deferred::Quit => unsafe {
-				DestroyWindow(hwnd);
+			// Detached first: `DestroyWindow` sends activation and focus
+			// messages synchronously, which must not reach an app that quit.
+			Deferred::Quit => {
+				self.attached.set(false);
+				// SAFETY: destroys this thread's window; `WM_DESTROY` ends the loop.
+				unsafe { DestroyWindow(hwnd) };
 			},
 			Deferred::Popup => self.show_popups(),
 			Deferred::StartDrag => self.run_drag(),
