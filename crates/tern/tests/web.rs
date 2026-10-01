@@ -500,7 +500,7 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 	std::fs::write(tmp.path().join("seen.txt"), "").expect("write");
 	let root = tmp.path().canonicalize().expect("real path");
 	let opts = stencil_files::proto::Opts::default();
-	let open = stencil_files::proto::Request::Open { root: root, opts };
+	let open = stencil_files::proto::Request::Open { root, opts };
 	browser.send_wire(&Request::Fs { id: 3, request: open });
 	let list = stencil_files::proto::Request::List { dir: Vec::new(), prio: Default::default() };
 	browser.send_wire(&Request::Fs { id: 3, request: list });
