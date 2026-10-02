@@ -180,14 +180,9 @@ impl Omp {
 				.env_clear()
 				.envs(env.iter().map(|(key, value)| (key, value)));
 		}
-		#[cfg(windows)]
-		{
-			use std::os::windows::process::CommandExt;
-			/// `CREATE_NO_WINDOW`: no console window flashes up.
-			const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-			command.creation_flags(CREATE_NO_WINDOW);
-		}
-		let mut child = command.spawn().map_err(OmpError::Start)?;
+		let mut child = crate::windowless(&mut command)
+			.spawn()
+			.map_err(OmpError::Start)?;
 		let (Some(stdin), Some(stdout), Some(stderr)) =
 			(child.stdin.take(), child.stdout.take(), child.stderr.take())
 		else {

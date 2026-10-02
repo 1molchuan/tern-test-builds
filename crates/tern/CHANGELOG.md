@@ -28,6 +28,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Fixed Tern on Windows lagging and taking keys and clicks late while anything animated or output streamed: with VSync on (the default since 0.2.7) a frame no longer waits for the display on the window's thread, and input waiting in the queue now goes ahead of the next frame and of background wakes
 - Fixed changing a setting holding up the window while settings.json was written (slowest on Windows, where a virus scanner checks every new file): the file is now written in the background, and a write that fails still shows as a toast
+- Fixed Tern on Windows flashing a console window for every git command it ran in the background, a burst of them when the palette or the session switcher opened in a git checkout and whenever a git block refreshed
 - Fixed the window looking on disk for the focused pane's git checkout at every redraw: the answer is reused for two seconds, and looked up again as soon as a command finishes or Tern clones or creates a repository
 - Fixed a Files pane on a git checkout that holds Tern's own folders (a dotfiles repository in the home folder) running `git status` about once a second as Tern wrote its log and saved its sessions
 - Fixed closing Settings with Esc from its search field leaving the keys on the hidden field, so the terminal ignored typing until clicked
