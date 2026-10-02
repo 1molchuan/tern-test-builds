@@ -1445,8 +1445,12 @@ fn jiff_like(secs: i64) -> String {
 	format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}")
 }
 
-/// Links every attached host's hub (and this machine's in-process hub when
-/// it has no daemon).
+/// Links every attached host's hub (and this machine's in-process hub once
+/// it settled without a daemon: [`Session::files_in_process`]; a link is
+/// never moved to another hub, so linking it before a daemon attaches would
+/// hide the daemon's notes and buffers for the window's lifetime).
+///
+/// [`Session::files_in_process`]: crate::session::Session::files_in_process
 fn link_hosts(app: &mut Tern) {
 	let Tern { session, files, .. } = app;
 	let links = session.file_links();
@@ -1457,7 +1461,10 @@ fn link_hosts(app: &mut Tern) {
 		}
 	}
 	#[cfg(not(target_arch = "wasm32"))]
-	if !files.linked.contains(&crate::session::hosts::LOCAL) && !files.local {
+	if !files.linked.contains(&crate::session::hosts::LOCAL)
+		&& !files.local
+		&& session.files_in_process()
+	{
 		files.local = true;
 		if let Some(hub) = local_hub(session.is_ephemeral()) {
 			files.client.in_process(crate::session::hosts::LOCAL, &hub);
@@ -1507,7 +1514,8 @@ fn local_hub(ephemeral: bool) -> Option<Arc<crate::files::hub::Hub>> {
 }
 
 /// Binds each file block to its file's document (opening documents as
-/// needed) and closes documents no block shows.
+/// needed) and closes documents no block shows. A block whose host has no
+/// hub linked yet waits for it.
 fn bind_blocks(app: &mut Tern) {
 	let Tern { session, files, stage, ui, .. } = app;
 	let blocks: Vec<(u64, u64, FileRef, Kind)> = session
@@ -1520,7 +1528,7 @@ fn bind_blocks(app: &mut Tern) {
 		.retain(|s| blocks.iter().any(|(id, ..)| *id == s.id));
 	for (id, epoch, file, kind) in blocks {
 		let bound = files.blocks.iter().find(|s| s.id == id).copied();
-		if bound.is_some_and(|s| s.epoch == epoch) {
+		if bound.is_some_and(|s| s.epoch == epoch) || !files.linked.contains(&file.host) {
 			continue;
 		}
 		let doc = if let Some(d) = files.docs.iter().find(|d| d.file == file) {
@@ -3117,5 +3125,68 @@ impl EditorHost for Tern {
 			&format!("{name} is read-only"),
 			"Save As… to keep changes  ⌥⇧⌘S",
 		);
+	}
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use std::{
+		thread,
+		time::{Duration, Instant},
+	};
+
+	use super::*;
+	use crate::{
+		daemon::client::Client,
+		session::{Session, hosts::LOCAL},
+		settings::Settings,
+	};
+
+	/// A window whose daemon attaches after its first frames (one boot
+	/// started, a stale one replaced) shows the daemon's notes, not empty
+	/// ones of its own in-process hub.
+	#[test]
+	fn a_daemon_attaching_after_the_first_frames_serves_its_notes() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		// The daemon's notes: `<socket>.state` → `<socket>.buffers` → `<socket>.notes`.
+		let mut journals = socket.clone().into_os_string();
+		journals.push(".buffers");
+		let notes = crate::files::hub::notes_dir(Path::new(&journals));
+		std::fs::create_dir_all(&notes).expect("notes dir");
+		let id = "0123456789abcdef0123456789abcdef";
+		std::fs::write(notes.join(format!("{id}.md")), "kept by the daemon\n").expect("note");
+		let served = socket.clone();
+		thread::spawn(move || crate::daemon::serve(&served));
+
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let deadline = Instant::now() + Duration::from_secs(5);
+		let (client, welcome) = loop {
+			match Client::connect_to(&socket) {
+				Ok(attached) => break attached,
+				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+			}
+			thread::sleep(Duration::from_millis(5));
+		};
+		app.session.attach(client, welcome);
+		app.session.set_wake(Arc::new(|| {}));
+		let block = open(&mut app, Open::new(FileRef::note(LOCAL, id), Where::Default))
+			.expect("the note's block");
+
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let text = loop {
+			poll(&mut app);
+			app.render();
+			let doc = app.files.doc_of_block(block);
+			if let Some(text) = doc.filter(|d| d.load == Load::Ready).and_then(|d| d.text.clone()) {
+				break text.borrow().text.to_string();
+			}
+			assert!(Instant::now() < deadline, "the note never loaded");
+			thread::sleep(Duration::from_millis(10));
+		};
+		assert_eq!(text, "kept by the daemon\n");
 	}
 }

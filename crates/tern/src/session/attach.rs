@@ -312,6 +312,19 @@ impl Session {
 		self.wake.is_some() && !self.daemon_deferred && self.stale_daemon.is_none()
 	}
 
+	/// Whether this machine's files belong to the window's in-process hub:
+	/// [`Session::local_settled`] without a daemon attached or being
+	/// redialled. Until then this machine's file blocks wait for a hub, so
+	/// a daemon attaching after the first frame (one boot started, a stale
+	/// one replaced, a lost one redialled) serves its own notes and unsaved
+	/// buffers instead of an empty in-process hub.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn files_in_process(&self) -> bool {
+		self.local_settled()
+			&& self.attached.redial.is_none()
+			&& self.host(LOCAL).is_none_or(|h| h.client.is_none())
+	}
+
 	/// Holds [`Session::attach_daemon`] back until [`Session::resume_daemon`]
 	/// (boot, while Tern offers to move itself to Applications: a daemon
 	/// started now would run from the copy that is going away and keep its
