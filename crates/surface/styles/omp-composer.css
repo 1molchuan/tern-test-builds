@@ -232,7 +232,7 @@
    exactly while the composer's Stop is up, so the row's own stop button
    (`omp.working.stop`, the same `interrupt`) stays hidden */
 .sf-row[data-role="omp.working"]{height:26px;margin:0 12px 6px;padding:0 6px 0 16px;gap:8px;font:400 13px/1 var(--sans);color:var(--t2);animation:omp-rise .28s var(--out) both}
-[data-role="omp.working"] .sf-spinner{color:var(--accent)}
+[data-role="omp.working"] .sf-spinner{color:currentColor}
 [data-role="omp.working"] .sf-shimmer,[data-role="omp.working.label"]{font:400 13px/1 var(--sans);letter-spacing:-.003em}
 [data-role="omp.working.sep"]{color:var(--t4)}
 [data-role="omp.working"] .sf-elapsed{font:12px/1 var(--mono);color:var(--t3)}
