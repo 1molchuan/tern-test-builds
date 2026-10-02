@@ -126,7 +126,7 @@ use stencil_term::{
 };
 use stencil_ui::{
 	Event, EventKind, HasUi, KeyPress, Modifiers, NodeId, PointerButton, PointerType, TimerId, Ui,
-	css::{Property, Value},
+	css::{Keyword, Property, Value},
 	gfx, ui,
 };
 use web_time::{Duration, Instant};
@@ -1611,7 +1611,9 @@ impl Grid {
 
 	/// The scroll anchor inside the block at the viewport's top: the
 	/// deepest first node reaching below the viewport's top edge, and its
-	/// y from the block's top.
+	/// y from the block's top. Nodes with `overflow-anchor: none` are passed
+	/// over, as in CSS: a virtualized view's spacers move with what it
+	/// mounts, not with the content.
 	fn find_anchor<A: 'static>(&self, ui: &mut Ui<A>) -> Option<(SurfaceId, NodeId, f32)> {
 		let (top_row, _) = self.layout.at(self.scroll);
 		let key = self.anchors.iter().find(|&&(row, _)| row == top_row)?.1;
@@ -1624,7 +1626,9 @@ impl Grid {
 			for i in 0..ui.children(node).len() {
 				let child = ui.children(node)[i];
 				let r = ui.rect(child);
-				if r.h > 0.0 && r.y + r.h > edge {
+				let excluded = ui.node(child).style.computed.keyword(Property::OverflowAnchor)
+					== Some(Keyword::None);
+				if r.h > 0.0 && r.y + r.h > edge && !excluded {
 					next = Some(child);
 					break;
 				}
@@ -1800,13 +1804,16 @@ impl Grid {
 
 	/// Places a tick on the track for every mark of the blocks laid out
 	/// (`track` px tall over `total` px of content) and lights the one
-	/// being read: the last starting above [`READING`] of the viewport.
-	/// Only ticks that changed are touched.
+	/// being read: the last starting above [`READING`] of the viewport, or
+	/// during a glide the mark it heads for, so the tick pressed lights at
+	/// once instead of each one the glide passes. Only ticks that changed
+	/// are touched.
 	fn sync_ticks<A: 'static>(&mut self, ui: &mut Ui<A>, track: f32, total: f64) {
 		let lead = self.view_h.mul_add(READING, self.scroll);
-		let Self { anchors, blocks, layout, ticks, tick_at, bar, .. } = self;
+		let Self { anchors, blocks, layout, ticks, tick_at, bar, glide, .. } = self;
 		let mut n = 0;
 		let mut reading = None;
+		let mut target = None;
 		for &(row, key) in anchors.iter() {
 			let Some(block) = blocks.iter().find(|b| b.key == key) else {
 				continue;
@@ -1816,6 +1823,9 @@ impl Grid {
 				let content = base + f64::from(mark.top);
 				if content <= lead {
 					reading = Some(n);
+				}
+				if glide.is_some_and(|g| g.key == key && g.index == index) {
+					target = Some(n);
 				}
 				let y = (px(content / total) * track).clamp(1.0, (track - 1.0).max(1.0));
 				if n == ticks.len() {
@@ -1844,6 +1854,7 @@ impl Grid {
 		}
 		tick_at.truncate(n);
 		ui.toggle_class(*bar, "marked", n > 0);
+		let reading = target.or(reading);
 		if reading != self.reading {
 			for (i, &el) in self.ticks.iter().enumerate() {
 				ui.toggle_class(el, "on", Some(i) == reading);

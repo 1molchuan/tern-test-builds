@@ -89,6 +89,9 @@ const VIRTUAL_MIN: usize = 64;
 const VIRTUAL_LINES: f32 = 400.0;
 /// Least height assumed for a `main` block never measured, in lines.
 const ESTIMATE_LINES: f32 = 3.0;
+/// Times one sync picks `main`'s window again after measuring it; what is
+/// still moving after that waits for the next frame.
+const WINDOW_ROUNDS: usize = 4;
 /// Fewest columns a content estimate wraps text at.
 const ESTIMATE_COLS: usize = 20;
 /// Most characters of a prompt's text a scroll mark's label keeps.
@@ -1198,6 +1201,18 @@ impl View {
 		changed |= refocus(&mut cx);
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx, viewport_moved);
+		// The window was picked by estimates; measured, its blocks can end
+		// short of the viewport, which would paint the spacer below them
+		// until the next sync. Picked again until it holds.
+		for _ in 0..WINDOW_ROUNDS {
+			if !cx.st.window.moved {
+				break;
+			}
+			eprintln!("DBG reround");
+			let main = cx.st.regions[0];
+			changed |= sync_region(&mut cx, "main", main, false);
+			changed |= fit_pass(&mut cx, false);
+		}
 		scroll(&mut cx);
 		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(cx.ui, cx.st);
@@ -1206,11 +1221,16 @@ impl View {
 	}
 
 	/// Advances terminal-clocked text (timers, rates). Returns when it next
-	/// needs a call (document ms), `None` when nothing moves.
+	/// needs a call (document ms), `None` when nothing moves; now while
+	/// `main`'s window is still settling, so the next sync runs on the next
+	/// frame rather than on the next input.
 	pub fn tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
 		let st = self.st.borrow();
 		let mut next: Option<f64> = None;
 		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
+		if st.window.moved {
+			due(now);
+		}
 		for (el, timer) in st.timers.values() {
 			let text = timer.text(now);
 			if ui.text_content(*el) != text {
@@ -2285,6 +2305,11 @@ fn sync_window<A: HasUi>(
 	}
 	if first > last {
 		first = last;
+	}
+	{
+		let a: f32 = extents[..first].iter().sum::<f32>() + cx.st.spacing.1;
+		let b: f32 = a + extents[first..last].iter().sum::<f32>();
+		eprintln!("DBG window vp=({top:.0},{bottom:.0}) mounted=({a:.0},{b:.0}) first={first} last={last}");
 	}
 	for (i, h) in extents.iter().enumerate() {
 		if i < first {
