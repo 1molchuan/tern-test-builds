@@ -20,7 +20,7 @@
 .gp-prof .who .s{font-size:11.5px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gp-prof .del{opacity:0;transition:opacity .15s}
 .gp-prof .del .ico{width:13px;height:13px}
-.gp-prof:hover .del{opacity:1}
+.gp-prof:hover .del,.gp-prof:focus-visible .del{opacity:1}
 .gp-add{padding:10px 12px}
 .gp-add-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .gp-fld{display:flex;flex-direction:column;gap:5px;font-size:11.5px;font-weight:500;color:var(--t3)}

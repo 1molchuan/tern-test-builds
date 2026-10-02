@@ -1588,7 +1588,7 @@ fn wheel_interrupts_a_smooth_scroll() {
 /// alike; only sideways travel scrolls the box.
 #[test]
 fn a_vertical_wheel_scrolls_the_page_past_a_wide_box() {
-	let (mut app, s, items) = scroller_app(".x{overflow-x:auto}.wide{width:300px;height:100px}");
+	let (mut app, s, items) = scroller_app(".x{overflow-x:auto}.wide{width:5000px;height:100px}");
 	let table = items[0];
 	app.ui.add_class(table, "x");
 	let wide = el(&mut app, table, Tag::Div);

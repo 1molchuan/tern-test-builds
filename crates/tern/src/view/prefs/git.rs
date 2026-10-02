@@ -20,9 +20,12 @@ use stencil_git::{
 	settings::{GitSettings, MIN_INITIAL_COMMITS, Profile},
 };
 use stencil_icons::Icon;
-use stencil_kit::prefs::{
-	self as kit, Steps, actions, row, save, save_soon, section, segmented, stack, stepper, switch,
-	text,
+use stencil_kit::{
+	focus::{self, Axis},
+	prefs::{
+		self as kit, Steps, actions, row, save, save_soon, section, segmented, stack, stepper,
+		switch, text,
+	},
 };
 use stencil_ui::{Event, EventKind, Key as KeyName, NodeId, ui};
 
@@ -279,6 +282,7 @@ fn profiles(app: &mut Tern) {
 	let group = ui!(ui, sec => <div class="gp-profiles" role="radiogroup"/>).root;
 	ui!(ui, group =>
 		<button class="gp-prof" class:on={picked.is_none()} role="radio"
+			aria-checked={picked.is_none().to_string()}
 			on:click={|app: &mut Tern, _| {
 				app.session.settings.git.profile = None;
 				save(app);
@@ -290,12 +294,21 @@ fn profiles(app: &mut Tern) {
 	);
 	for profile in list {
 		let on = picked.as_deref() == Some(profile.name.as_str());
-		let (name, del) = (profile.name.clone(), profile.name.clone());
+		let (name, del, key) = (profile.name.clone(), profile.name.clone(), profile.name.clone());
 		let r = ui!(ui, group =>
-			<button class="gp-prof" class:on={on} role="radio"
+			<button class="gp-prof" class:on={on} role="radio" aria-checked={on.to_string()}
+				aria-keyshortcuts="Delete Backspace"
 				on:click={move |app: &mut Tern, _| {
 					app.session.settings.git.profile = Some(name.clone());
 					save(app);
+				}}
+				on:keydown={move |app: &mut Tern, ev: &mut Event| {
+					let plain = !(ev.mods.meta || ev.mods.ctrl || ev.mods.alt || ev.mods.shift);
+					if plain && matches!(ev.key, Some(KeyName::Delete | KeyName::Backspace)) {
+						ev.prevent();
+						ev.stop();
+						delete_profile(app, &key);
+					}
 				}}>
 				<span class="radio"/>
 				<span ref=av class="gp-prof-ic av">{stencil_kit::initials(&profile.identity.name)}</span>
@@ -303,15 +316,10 @@ fn profiles(app: &mut Tern) {
 					<span class="t">{profile.name.clone()}</span>
 					<span class="s mono">{format!("{} <{}>", profile.identity.name, profile.identity.email)}</span>
 				</span>
-				<span class="icon-btn del" title="Delete profile"
+				<span class="icon-btn del" title="Delete profile  ⌫" aria-hidden="true"
 					on:click={move |app: &mut Tern, ev: &mut Event| {
 						ev.stop();
-						let s = &mut app.session.settings.git;
-						s.profiles.retain(|p| p.name != del);
-						if s.profile.as_deref() == Some(del.as_str()) {
-							s.profile = None;
-						}
-						save(app);
+						delete_profile(app, &del);
 					}}><i:trash/></span>
 			</button>
 		);
@@ -321,6 +329,8 @@ fn profiles(app: &mut Tern) {
 			&stencil_kit::avatar_background(&profile.identity.email),
 		);
 	}
+	// One Tab stop: ↑↓ choose another identity.
+	focus::roving(ui, group, Axis::Column);
 
 	let sec = section(app, "Add a profile");
 	let ui = &mut app.ui;
@@ -363,6 +373,17 @@ fn profiles(app: &mut Tern) {
 			}
 		});
 	}
+}
+
+/// Deletes profile `name` (the git configuration's identity is used when it
+/// was the chosen one).
+fn delete_profile(app: &mut Tern, name: &str) {
+	let s = &mut app.session.settings.git;
+	s.profiles.retain(|p| p.name != name);
+	if s.profile.as_deref() == Some(name) {
+		s.profile = None;
+	}
+	save(app);
 }
 
 /// Why a new profile cannot be added, or `None`.
@@ -755,7 +776,7 @@ fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
 		ui!(ui, sec =>
 			<div class="pf-status warn"><i:warn/><span>"Git LFS isn't set up. Install it, then run"</span>
 				<code class="mono">"git lfs install"</code>
-				<button class="icon-btn" title="Copy" on:click={|app: &mut Tern, _| menus::copy(app, "git lfs install")}><i:copy/></button>
+				<button class="icon-btn" title="Copy" aria-label="Copy git lfs install" on:click={|app: &mut Tern, _| menus::copy(app, "git lfs install")}><i:copy/></button>
 			</div>
 		);
 	}
@@ -767,7 +788,7 @@ fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
 		let p = pattern.clone();
 		ui!(ui, list =>
 			<div class="pf-item"><i:database/><span class="mono">{pattern.clone()}</span>
-				<button class="icon-btn" title="Stop tracking"
+				<button class="icon-btn" title="Stop tracking" aria-label={format!("Stop tracking {pattern}")}
 					on:click={move |app: &mut Tern, _| run(app, Op::LfsUntrack(p.clone()))}><i:x/></button>
 			</div>
 		);
