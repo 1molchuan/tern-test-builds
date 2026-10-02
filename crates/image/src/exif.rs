@@ -201,22 +201,22 @@ fn decimal(value: f64) -> String {
 /// One IFD entry: its tag, field type, value count and the offset of its
 /// 4-byte value-or-offset field.
 #[derive(Clone, Copy, Debug)]
-struct Entry {
-	tag:   u16,
-	kind:  u16,
-	count: u32,
-	at:    usize,
+pub struct Entry {
+	pub(crate) tag:   u16,
+	pub(crate) kind:  u16,
+	pub(crate) count: u32,
+	pub(crate) at:    usize,
 }
 
-/// The TIFF bytes and their byte order.
-struct Tiff<'a> {
-	data:   &'a [u8],
-	little: bool,
+/// The TIFF bytes and their byte order (also the TIFF decoder's reader).
+pub struct Tiff<'a> {
+	data:              &'a [u8],
+	pub(crate) little: bool,
 }
 
 impl<'a> Tiff<'a> {
 	/// The TIFF structure of `data`, when its header is valid.
-	fn new(data: &'a [u8]) -> Option<Self> {
+	pub(crate) fn new(data: &'a [u8]) -> Option<Self> {
 		let little = match data.get(..4)? {
 			b"II*\0" => true,
 			b"MM\0*" => false,
@@ -229,7 +229,7 @@ impl<'a> Tiff<'a> {
 		self.data.get(at..at.checked_add(N)?)?.try_into().ok()
 	}
 
-	fn u16(&self, at: usize) -> Option<u16> {
+	pub(crate) fn u16(&self, at: usize) -> Option<u16> {
 		let b = self.bytes::<2>(at)?;
 		Some(if self.little {
 			u16::from_le_bytes(b)
@@ -238,7 +238,7 @@ impl<'a> Tiff<'a> {
 		})
 	}
 
-	fn u32(&self, at: usize) -> Option<u32> {
+	pub(crate) fn u32(&self, at: usize) -> Option<u32> {
 		let b = self.bytes::<4>(at)?;
 		Some(if self.little {
 			u32::from_le_bytes(b)
@@ -248,7 +248,7 @@ impl<'a> Tiff<'a> {
 	}
 
 	/// The entries of the IFD at `offset`, as many as the data holds.
-	fn entries(&self, offset: u32) -> Vec<Entry> {
+	pub(crate) fn entries(&self, offset: u32) -> Vec<Entry> {
 		let at = offset as usize;
 		let Some(count) = self.u16(at) else {
 			return Vec::new();
@@ -269,7 +269,7 @@ impl<'a> Tiff<'a> {
 
 	/// Where the value bytes of `entry` sit: inline when they fit in 4 bytes,
 	/// else at the offset stored there. `None` when they overrun the data.
-	fn value(&self, entry: &Entry) -> Option<std::ops::Range<usize>> {
+	pub(crate) fn value(&self, entry: &Entry) -> Option<std::ops::Range<usize>> {
 		let size: usize = match entry.kind {
 			1 | 2 | 6 | 7 => 1,
 			3 | 8 => 2,
@@ -288,7 +288,7 @@ impl<'a> Tiff<'a> {
 	}
 
 	/// The first value of an unsigned `SHORT` or `LONG` entry.
-	fn uint(&self, entry: &Entry) -> Option<u32> {
+	pub(crate) fn uint(&self, entry: &Entry) -> Option<u32> {
 		if entry.count == 0 {
 			return None;
 		}
@@ -301,7 +301,7 @@ impl<'a> Tiff<'a> {
 
 	/// The first value of a `RATIONAL` or `SRATIONAL` entry; `None` for a
 	/// zero denominator.
-	fn rational(&self, entry: &Entry) -> Option<f64> {
+	pub(crate) fn rational(&self, entry: &Entry) -> Option<f64> {
 		if entry.count == 0 {
 			return None;
 		}

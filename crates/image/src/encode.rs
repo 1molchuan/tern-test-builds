@@ -23,14 +23,21 @@ pub fn encode_png(width: u32, height: u32, pixels: &[Rgba8], out: impl Write) ->
 }
 
 /// Writes `width × height` straight-alpha `pixels` (rows top to bottom) to
-/// `out` as an uncompressed Windows bitmap: 24-bit BGR with a
-/// `BITMAPINFOHEADER` when every pixel is opaque, else 32-bit BGRA with a
-/// `BITMAPV4HEADER` whose bit fields name the alpha channel. Rows are stored
-/// bottom-up, each padded to four bytes, at 72 dpi.
+/// `out` as an uncompressed Windows bitmap.
+///
+/// The file is 24-bit BGR with a `BITMAPINFOHEADER` when every pixel is
+/// opaque, else 32-bit BGRA with a `BITMAPV4HEADER` whose bit fields name the
+/// alpha channel. Rows are stored bottom-up, each padded to four bytes, at
+/// 72 dpi.
 ///
 /// Fails when `out` fails, `pixels` has the wrong length, a side is 0 or
 /// the file would pass 4 GiB.
-pub fn encode_bmp(width: u32, height: u32, pixels: &[Rgba8], mut out: impl Write) -> io::Result<()> {
+pub fn encode_bmp(
+	width: u32,
+	height: u32,
+	pixels: &[Rgba8],
+	mut out: impl Write,
+) -> io::Result<()> {
 	/// 72 dpi in px per meter.
 	const PPM: i32 = 2835;
 	let _span = tracing::debug_span!("encode_bmp", width, height).entered();

@@ -4,7 +4,10 @@
 //!
 //! - **Stills** ([`decode`]): PNG (every color type and depth), JPEG (JFIF
 //!   YCbCr, grayscale, RGB and Adobe CMYK/YCCK), GIF (the first frame composed
-//!   on its logical screen) and WebP (lossy or lossless). Each produces a
+//!   on its logical screen), WebP (lossy or lossless), BMP (palettes, 16- to
+//!   32-bit masks, RLE), ICO (its largest image, PNG or DIB with its mask) and
+//!   TIFF (the first image: strips or tiles, uncompressed, `PackBits`, LZW or
+//!   Deflate; gray, palette, RGB or CMYK, with alpha). Each produces a
 //!   [`Bitmap`] of straight-alpha sRGB [`Rgba8`] pixels, turned upright by the
 //!   file's EXIF orientation ([`Orientation`]) the way browsers show it.
 //! - **Previews** ([`thumbnail`], [`decode_reduced`]): a JPEG's embedded EXIF
@@ -26,9 +29,9 @@
 //! - **Upload preparation** ([`Bitmap::premultiply`], [`mips`], [`halve`],
 //!   [`tile`]): premultiplied alpha, a box-filtered mip pyramid and tiles no
 //!   larger than a GPU texture.
-//! - **Encoding** ([`encode_png`], [`encode_jpeg`], [`encode_bmp`]): RGBA8
-//!   PNG, baseline JPEG (4:2:0, the standard's tables) and uncompressed BMP
-//!   (24-bit, or 32-bit with alpha) for images an app writes out.
+//! - **Encoding** ([`encode_png`], [`encode_jpeg`], [`encode_bmp`]): RGBA8 PNG,
+//!   baseline JPEG (4:2:0, the standard's tables) and uncompressed BMP (24-bit,
+//!   or 32-bit with alpha) for images an app writes out.
 //!
 //! Every decoder checks the header's size against caller-chosen [`Limits`]
 //! before allocating any pixels, so untrusted input (clipboard contents,
@@ -50,16 +53,19 @@
 
 #[cfg(target_vendor = "apple")]
 mod apple;
+mod bmp;
 mod decode;
 mod encode;
 mod exif;
 mod frames;
 mod icc;
+mod ico;
 mod info;
 mod jpeg;
 mod mips;
 mod orient;
 pub mod svg;
+mod tiff;
 mod tile;
 
 pub use decode::decode;
@@ -184,6 +190,12 @@ pub enum Format {
 	Gif,
 	/// WebP: lossy or lossless, still or animated.
 	Webp,
+	/// BMP (Windows bitmap).
+	Bmp,
+	/// ICO (Windows icon): its largest image.
+	Ico,
+	/// TIFF: its first image.
+	Tiff,
 }
 
 impl Format {
@@ -197,18 +209,28 @@ impl Format {
 			Some(Self::Gif)
 		} else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
 			Some(Self::Webp)
+		} else if bmp::sniff(bytes) {
+			Some(Self::Bmp)
+		} else if ico::sniff(bytes) {
+			Some(Self::Ico)
+		} else if tiff::sniff(bytes) {
+			Some(Self::Tiff)
 		} else {
 			None
 		}
 	}
 
-	/// The format's display name (`PNG`, `JPEG`, `GIF`, `WebP`).
+	/// The format's display name (`PNG`, `JPEG`, `GIF`, `WebP`, `BMP`, `ICO`,
+	/// `TIFF`).
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::Png => "PNG",
 			Self::Jpeg => "JPEG",
 			Self::Gif => "GIF",
 			Self::Webp => "WebP",
+			Self::Bmp => "BMP",
+			Self::Ico => "ICO",
+			Self::Tiff => "TIFF",
 		}
 	}
 }

@@ -12,9 +12,10 @@ use zune_jpeg::{
 
 use crate::{Bitmap, Error, Format, Limits, Orientation, exif, jpeg, malformed, orient};
 
-/// Decodes `bytes` as `format` into straight RGBA8, upright: the EXIF
-/// orientation of a JPEG (`APP1`), PNG (`eXIf`) or WebP (`EXIF`) is applied,
-/// as browsers do, so the size matches [`info`](crate::info).
+/// Decodes `bytes` as `format` into straight RGBA8, upright.
+///
+/// The EXIF orientation of a JPEG (`APP1`), PNG (`eXIf`) or WebP (`EXIF`) is
+/// applied, as browsers do, so the size matches [`info`](crate::info).
 ///
 /// Fails with [`Error::TooLarge`] when the header's size exceeds `limits`
 /// (before any pixel is decoded), and with [`Error::Malformed`] for invalid
@@ -33,6 +34,9 @@ pub fn decode(format: Format, bytes: &[u8], limits: Limits) -> Result<Bitmap, Er
 		Format::Jpeg => jpeg(bytes, limits),
 		Format::Gif => gif(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
 		Format::Webp => webp(bytes, limits),
+		Format::Bmp => crate::bmp::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Ico => crate::ico::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Tiff => crate::tiff::decode(bytes, limits),
 	}?;
 	let len = u64::from(bitmap.width) * u64::from(bitmap.height);
 	if bitmap.pixels.len() as u64 != len {
@@ -54,7 +58,7 @@ fn orientation(block: Option<&[u8]>) -> Orientation {
 
 /// The header's `width × height` as `u32`s, when non-empty and within
 /// `limits`.
-fn admit(width: usize, height: usize, limits: Limits) -> Result<(u32, u32), Error> {
+pub fn admit(width: usize, height: usize, limits: Limits) -> Result<(u32, u32), Error> {
 	if width == 0 || height == 0 {
 		return Err(malformed("the image has no pixels"));
 	}

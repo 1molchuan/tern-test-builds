@@ -10,7 +10,9 @@
 
 use stencil_color::Rgba8;
 
-use crate::{Bitmap, ColorType, Error, Format, Info, Limits, decode::admit, info::still, malformed};
+use crate::{
+	Bitmap, ColorType, Error, Format, Info, Limits, decode::admit, info::still, malformed,
+};
 
 /// Uncompressed.
 const RGB: u32 = 0;
@@ -32,27 +34,27 @@ const MAX_PALETTE: usize = 256;
 
 /// A DIB's header, read up to its pixels.
 #[derive(Debug)]
-pub(crate) struct Dib {
+pub struct Dib {
 	/// Width in px.
-	pub width:       u32,
+	pub width:    u32,
 	/// Height in px (an icon's without its AND mask).
-	pub height:      u32,
+	pub height:   u32,
 	/// Rows run top to bottom (the header's height is negative).
-	top_down:        bool,
+	top_down:     bool,
 	/// Bits per pixel.
-	pub bpp:         u16,
+	pub bpp:      u16,
 	/// The compression (`BI_*`).
-	compression:     u32,
+	compression:  u32,
 	/// Red, green, blue and alpha masks of 16- and 32-bit pixels (alpha 0:
 	/// none).
-	masks:           [u32; 4],
+	masks:        [u32; 4],
 	/// The palette of 1- to 8-bit pixels.
-	palette:         Vec<Rgba8>,
+	palette:      Vec<Rgba8>,
 	/// Where the header, masks and palette end: the pixels when nothing
 	/// says otherwise.
-	end:             usize,
+	end:          usize,
 	/// Horizontal density in pixels per meter (0: unstated).
-	pixels_per_m:    i32,
+	pixels_per_m: i32,
 }
 
 impl Dib {
@@ -63,12 +65,12 @@ impl Dib {
 	}
 
 	/// Whether the pixels carry alpha by their format (stated masks).
-	fn masked_alpha(&self) -> bool {
+	const fn masked_alpha(&self) -> bool {
 		matches!(self.compression, BITFIELDS | ALPHA_BITFIELDS) && self.masks[3] != 0
 	}
 
 	/// How the header describes its color, for [`Info`].
-	fn color(&self) -> (u8, ColorType) {
+	const fn color(&self) -> (u8, ColorType) {
 		match self.bpp {
 			1 | 2 | 4 | 8 => (self.bpp as u8, ColorType::Indexed),
 			16 if self.masked_alpha() => (5, ColorType::Rgba),
@@ -93,7 +95,7 @@ fn i32_at(b: &[u8], at: usize) -> Option<i32> {
 
 /// Whether `bytes` start like a BMP file: the `BM` magic and a known DIB
 /// header size.
-pub(crate) fn sniff(bytes: &[u8]) -> bool {
+pub fn sniff(bytes: &[u8]) -> bool {
 	bytes.len() >= 26
 		&& bytes.starts_with(b"BM")
 		&& matches!(u32_at(bytes, 14), Some(12 | 16 | 40 | 52 | 56 | 64 | 108 | 124))
@@ -101,7 +103,7 @@ pub(crate) fn sniff(bytes: &[u8]) -> bool {
 
 /// Reads the DIB header at the start of `bytes`; `icon`: an ICO entry,
 /// whose stated height covers its AND mask too.
-pub(crate) fn dib(bytes: &[u8], icon: bool) -> Result<Dib, Error> {
+pub fn dib(bytes: &[u8], icon: bool) -> Result<Dib, Error> {
 	let short = || malformed("truncated BMP header");
 	let size = u32_at(bytes, 0).ok_or_else(short)? as usize;
 	let (width, height, top_down, bpp, compression, colors, pixels_per_m);
@@ -121,9 +123,21 @@ pub(crate) fn dib(bytes: &[u8], icon: bool) -> Result<Dib, Error> {
 		(height, top_down) = (h.unsigned_abs(), h < 0);
 		bpp = u16_at(bytes, 14).ok_or_else(short)?;
 		// OS/2 2.x's 16-byte header stops before the compression.
-		compression = if size >= 20 { u32_at(bytes, 16).ok_or_else(short)? } else { RGB };
-		colors = if size >= 36 { u32_at(bytes, 32).unwrap_or(0) } else { 0 };
-		pixels_per_m = if size >= 28 { i32_at(bytes, 24).unwrap_or(0) } else { 0 };
+		compression = if size >= 20 {
+			u32_at(bytes, 16).ok_or_else(short)?
+		} else {
+			RGB
+		};
+		colors = if size >= 36 {
+			u32_at(bytes, 32).unwrap_or(0)
+		} else {
+			0
+		};
+		pixels_per_m = if size >= 28 {
+			i32_at(bytes, 24).unwrap_or(0)
+		} else {
+			0
+		};
 	} else {
 		return Err(malformed("unknown BMP header"));
 	}
@@ -173,7 +187,9 @@ fn file(bytes: &[u8]) -> Result<(Dib, &[u8]), Error> {
 	if !bytes.starts_with(b"BM") {
 		return Err(malformed("not a BMP image"));
 	}
-	let dib_bytes = bytes.get(14..).ok_or_else(|| malformed("truncated BMP header"))?;
+	let dib_bytes = bytes
+		.get(14..)
+		.ok_or_else(|| malformed("truncated BMP header"))?;
 	let header = dib(dib_bytes, false)?;
 	// The file header's pixel offset, unless it points into the headers or
 	// past the end.
@@ -185,7 +201,7 @@ fn file(bytes: &[u8]) -> Result<(Dib, &[u8]), Error> {
 }
 
 /// A BMP's metadata.
-pub(crate) fn info(bytes: &[u8]) -> Result<Info, Error> {
+pub fn info(bytes: &[u8]) -> Result<Info, Error> {
 	let (header, data) = file(bytes)?;
 	match header.compression {
 		PNG => return Ok(Info { format: Format::Bmp, ..crate::info::read(Format::Png, data)? }),
@@ -201,7 +217,7 @@ pub(crate) fn info(bytes: &[u8]) -> Result<Info, Error> {
 }
 
 /// Decodes a BMP file.
-pub(crate) fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
+pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	let (header, data) = file(bytes)?;
 	match header.compression {
 		PNG => crate::decode(Format::Png, data, limits),
@@ -211,7 +227,7 @@ pub(crate) fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 }
 
 /// Decodes an icon's DIB (header, pixels, then the AND mask).
-pub(crate) fn decode_icon(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
+pub fn decode_icon(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	let header = dib(bytes, true)?;
 	let data = bytes.get(header.end..).unwrap_or_default();
 	let mut bitmap = pixels(&header, data, limits, true)?;
@@ -223,7 +239,10 @@ pub(crate) fn decode_icon(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error>
 		px.0[3] = 255;
 	}
 	let (w, h) = (bitmap.width as usize, bitmap.height as usize);
-	let xor = header.stride().and_then(|s| s.checked_mul(h)).unwrap_or(usize::MAX);
+	let xor = header
+		.stride()
+		.and_then(|s| s.checked_mul(h))
+		.unwrap_or(usize::MAX);
 	let stride = w.div_ceil(32) * 4;
 	if let Some(mask) = data.get(xor..) {
 		for y in 0..h {
@@ -252,7 +271,7 @@ struct Channel {
 }
 
 impl Channel {
-	fn new(mask: u32) -> Self {
+	const fn new(mask: u32) -> Self {
 		if mask == 0 {
 			return Self { mask, shift: 0, max: 0 };
 		}
@@ -287,14 +306,16 @@ fn pixels(dib: &Dib, data: &[u8], limits: Limits, icon: bool) -> Result<Bitmap, 
 	}
 	let stride = dib.stride().ok_or(Error::TooLarge)?;
 	let rows = |y: usize| {
-		let at = if dib.top_down { y } else { h - 1 - y } * stride;
-		data.get(at..).map_or(&[][..], |r| &r[..r.len().min(stride)])
+		let at = (if dib.top_down { y } else { h - 1 - y }) * stride;
+		data
+			.get(at..)
+			.map_or(&[][..], |r| &r[..r.len().min(stride)])
 	};
 	let channels = dib.masks.map(Channel::new);
 	// A 32-bit BI_RGB BMP uses its fourth byte only when some pixel sets it.
 	let rgb_alpha = bpp == 32
 		&& dib.compression == RGB
-		&& (icon || (0..h).any(|y| rows(y).chunks_exact(4).any(|p| p[3] != 0)));
+		&& (icon || (0..h).any(|y| rows(y).as_chunks::<4>().0.iter().any(|p| p[3] != 0)));
 	let opaque = Rgba8::new(0, 0, 0, 255);
 	let mut out = vec![Rgba8::TRANSPARENT; w * h];
 	for (y, dst) in out.chunks_exact_mut(w).enumerate() {
@@ -307,7 +328,10 @@ fn pixels(dib: &Dib, data: &[u8], limits: Limits, icon: bool) -> Result<Bitmap, 
 						break;
 					};
 					let index = (byte >> (8 - bpp - bit % 8)) & ((1u16 << bpp) - 1) as u8;
-					dib.palette.get(usize::from(index)).copied().unwrap_or(opaque)
+					dib.palette
+						.get(usize::from(index))
+						.copied()
+						.unwrap_or(opaque)
 				},
 				24 => {
 					let Some(p) = row.get(x * 3..x * 3 + 3) else {
@@ -359,7 +383,15 @@ fn rle(dib: &Dib, data: &[u8], w: usize, h: usize, four: bool) -> Bitmap {
 			out[row * w + x] = color(index);
 		}
 	};
-	let nibble = |byte: u8, k: usize| if !four { byte } else if k % 2 == 0 { byte >> 4 } else { byte & 0x0f };
+	let nibble = |byte: u8, k: usize| {
+		if !four {
+			byte
+		} else if k.is_multiple_of(2) {
+			byte >> 4
+		} else {
+			byte & 0x0f
+		}
+	};
 	while i + 1 < data.len() && y < h {
 		let (n, b) = (usize::from(data[i]), data[i + 1]);
 		i += 2;
@@ -453,7 +485,13 @@ mod tests {
 		for opaque in [true, false] {
 			let px: Vec<_> = px
 				.iter()
-				.map(|&p| if opaque { Rgba8::new(p.0[0], p.0[1], p.0[2], 255) } else { p })
+				.map(|&p| {
+					if opaque {
+						Rgba8::new(p.0[0], p.0[1], p.0[2], 255)
+					} else {
+						p
+					}
+				})
 				.collect();
 			let mut file = Vec::new();
 			encode_bmp(2, 2, &px, &mut file).unwrap();

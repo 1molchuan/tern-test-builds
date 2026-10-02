@@ -26,7 +26,7 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 
 /// Whether `bytes` start like an icon file: type 1 with a directory of at
 /// least one entry that fits.
-pub(crate) fn sniff(bytes: &[u8]) -> bool {
+pub fn sniff(bytes: &[u8]) -> bool {
 	let count = u16_at(bytes, 4).map_or(0, usize::from);
 	bytes.starts_with(&[0, 0, 1, 0]) && count > 0 && bytes.len() >= 6 + 16 * count
 }
@@ -52,12 +52,8 @@ fn pick(bytes: &[u8]) -> Result<Entry<'_>, Error> {
 		let Some(data) = bytes.get(start..end).filter(|d| !d.is_empty()) else {
 			continue;
 		};
-		let entry = Entry {
-			width: side(e[0]),
-			height: side(e[1]),
-			bpp: u16_at(e, 6).unwrap_or(0),
-			data,
-		};
+		let entry =
+			Entry { width: side(e[0]), height: side(e[1]), bpp: u16_at(e, 6).unwrap_or(0), data };
 		let better = best.as_ref().is_none_or(|b| {
 			let area = |e: &Entry<'_>| u64::from(e.width) * u64::from(e.height);
 			(area(&entry), entry.bpp) > (area(b), b.bpp)
@@ -75,7 +71,7 @@ fn is_png(data: &[u8]) -> bool {
 }
 
 /// An icon's metadata: its shown entry's.
-pub(crate) fn info(bytes: &[u8]) -> Result<Info, Error> {
+pub fn info(bytes: &[u8]) -> Result<Info, Error> {
 	let entry = pick(bytes)?;
 	if is_png(entry.data) {
 		return Ok(Info { format: Format::Ico, ..crate::info::read(Format::Png, entry.data)? });
@@ -89,7 +85,7 @@ pub(crate) fn info(bytes: &[u8]) -> Result<Info, Error> {
 }
 
 /// Decodes an icon's shown entry.
-pub(crate) fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
+pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	let entry = pick(bytes)?;
 	tracing::trace!(width = entry.width, height = entry.height, bpp = entry.bpp, "icon entry");
 	if is_png(entry.data) {
@@ -151,7 +147,7 @@ mod tests {
 		// 24-bit rows pad to 8 bytes.
 		let bottom: Vec<u8> = [red, blue].concat().into_iter().chain([0, 0]).collect();
 		let top: Vec<u8> = [blue, red].concat().into_iter().chain([0, 0]).collect();
-		let big = dib(24, &[&bottom, &top], [0b0100_0000, 0]);
+		let big = dib(24, &[&bottom[..], &top[..]], [0b0100_0000, 0]);
 		let mut small_png = Vec::new();
 		encode_png(1, 1, &[Rgba8::new(9, 9, 9, 255)], &mut small_png).unwrap();
 		let file = ico(&[(1, 1, 32, small_png), (2, 2, 24, big)]);
@@ -168,7 +164,7 @@ mod tests {
 	fn alpha_wins_over_the_mask_and_pngs_embed() {
 		let px = |a: u8| [10, 20, 30, a];
 		let rows = [px(255), px(0)].concat();
-		let file = ico(&[(2, 2, 32, dib(32, &[&rows, &rows], [0xff, 0xff]))]);
+		let file = ico(&[(2, 2, 32, dib(32, &[&rows[..], &rows[..]], [0xff, 0xff]))]);
 		let bitmap = decode(Format::Ico, &file, Limits::NONE).unwrap();
 		let (on, off) = (Rgba8::new(30, 20, 10, 255), Rgba8::new(30, 20, 10, 0));
 		assert_eq!(bitmap.pixels, [on, off, on, off], "alpha, not the all-set mask");
@@ -183,7 +179,8 @@ mod tests {
 
 	#[test]
 	fn broken_directories_fail_without_panicking() {
-		let file = ico(&[(2, 2, 24, dib(24, &[&[0; 8], &[0; 8]], [0, 0]))]);
+		let blank = [0u8; 8];
+		let file = ico(&[(2, 2, 24, dib(24, &[&blank[..], &blank[..]], [0, 0]))]);
 		for cut in 0..file.len() {
 			let _ = decode(Format::Ico, &file[..cut], Limits::NONE);
 		}

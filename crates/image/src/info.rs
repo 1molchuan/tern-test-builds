@@ -83,11 +83,11 @@ impl ColorType {
 
 /// Reads `bytes`' metadata from its headers without decoding pixels.
 ///
-/// Fails with [`Error::Malformed`] for data that is not a PNG, JPEG, GIF or
-/// WebP, or whose headers are broken.
+/// Fails with [`Error::Malformed`] for data that is not a PNG, JPEG, GIF,
+/// WebP, BMP, ICO or TIFF, or whose headers are broken.
 pub fn info(bytes: &[u8]) -> Result<Info, Error> {
-	let format =
-		Format::sniff(bytes).ok_or_else(|| malformed("not a PNG, JPEG, GIF or WebP image"))?;
+	let format = Format::sniff(bytes)
+		.ok_or_else(|| malformed("not a PNG, JPEG, GIF, WebP, BMP, ICO or TIFF image"))?;
 	read(format, bytes)
 }
 
@@ -98,6 +98,9 @@ pub fn read(format: Format, bytes: &[u8]) -> Result<Info, Error> {
 		Format::Jpeg => jpeg(bytes),
 		Format::Gif => gif(bytes),
 		Format::Webp => webp(bytes).map(|(info, _)| info),
+		Format::Bmp => crate::bmp::info(bytes),
+		Format::Ico => crate::ico::info(bytes),
+		Format::Tiff => crate::tiff::info(bytes),
 	}?;
 	if info.width == 0 || info.height == 0 {
 		return Err(malformed("the image has no pixels"));
@@ -111,7 +114,7 @@ pub fn read(format: Format, bytes: &[u8]) -> Result<Info, Error> {
 
 /// An [`Info`] for a `width × height` still of `format` with nothing else
 /// known yet.
-const fn still(format: Format, width: u32, height: u32, depth: u8, color: ColorType) -> Info {
+pub const fn still(format: Format, width: u32, height: u32, depth: u8, color: ColorType) -> Info {
 	Info {
 		format,
 		width,

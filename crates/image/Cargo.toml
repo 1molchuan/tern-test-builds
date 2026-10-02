@@ -1,6 +1,6 @@
 [package]
 name = "stencil-image"
-description = "Image codecs shared by every crate: PNG, JPEG, GIF and WebP stills and animations decoded to RGBA8 under size limits, header metadata (EXIF, ICC, density), JPEG previews (EXIF thumbnails and DCT-scaled decodes), SVG rasterization, mip pyramids and tiling, and RGBA8 PNG and baseline JPEG encoding."
+description = "Image codecs shared by every crate: PNG, JPEG, GIF and WebP stills and animations, and BMP, ICO and TIFF stills, decoded to RGBA8 under size limits, header metadata (EXIF, ICC, density), JPEG previews (EXIF thumbnails and DCT-scaled decodes), SVG rasterization, mip pyramids and tiling, and RGBA8 PNG and baseline JPEG encoding."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -10,6 +10,7 @@ authors.workspace = true
 bytemuck.workspace = true
 gif.workspace = true
 image-webp.workspace = true
+miniz_oxide.workspace = true
 png.workspace = true
 resvg.workspace = true
 stencil-color.workspace = true
