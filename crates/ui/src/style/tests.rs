@@ -923,6 +923,25 @@ fn a_universal_subject_re_matches_the_whole_subtree() {
 }
 
 #[test]
+fn an_is_subject_whose_alternatives_are_keyed_re_matches_only_what_they_accept() {
+	let mut doc = doc_with(".a>:is(.h,[data-b])::before{content:\"x\"}");
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "");
+	let h = el(&mut doc, p, Tag::Div, "h");
+	let b = el(&mut doc, p, Tag::Div, "");
+	doc.set_attr(b, "data-b", "");
+	el(&mut doc, h, Tag::Div, "h");
+	fillers(&mut doc, p, 3);
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "a"));
+	assert_eq!(restyled, [p, h, b], "only the children an alternative accepts");
+	assert!(generated(&doc, h, PseudoElement::Before).is_some());
+	assert!(generated(&doc, b, PseudoElement::Before).is_some());
+	doc.remove_class(p, "a");
+	restyle(&mut doc);
+	assert!(generated(&doc, h, PseudoElement::Before).is_none());
+}
+
+#[test]
 fn ancestors_around_sibling_steps_re_match_below() {
 	let mut doc = doc_with(".a .b + .c{margin-left:1px} .s + .t .d{margin-top:2px}");
 	let body = doc.body();
@@ -1045,6 +1064,47 @@ fn an_inherited_change_skips_children_that_set_the_value_themselves() {
 	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "big"));
 	assert!(restyled.contains(&own) && restyled.contains(&em), "{restyled:?}");
 	assert_eq!(px(&style(&mut doc, em), Property::FontSize), 40.0);
+}
+
+#[test]
+fn an_independent_inherited_change_reaches_children_without_a_cascade() {
+	let mut doc = doc_with(
+		".p.glance{pointer-events:none;cursor:grab} .btn{cursor:pointer} \
+		 .inh{pointer-events:inherit}
+		 .hid{visibility:hidden} .p.ink{width:10px;color:rgb(1,2,3);cursor:move} .all{all:unset}",
+	);
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "p");
+	let plain = el(&mut doc, p, Tag::Div, "");
+	let deep = el(&mut doc, plain, Tag::Span, "");
+	let btn = el(&mut doc, p, Tag::Div, "btn");
+	let btn_kid = el(&mut doc, btn, Tag::Span, "");
+	let inh = el(&mut doc, p, Tag::Div, "inh");
+	let hid = el(&mut doc, p, Tag::Div, "hid");
+	let hid_kid = el(&mut doc, hid, Tag::Span, "");
+	let all = el(&mut doc, p, Tag::Div, "all");
+	let kw = |doc: &mut Document, n: NodeId, prop: Property| style(doc, n).keyword(prop);
+
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "glance"));
+	assert_eq!(restyled, [p, btn, inh, all], "the rest take the values over");
+	for n in [plain, deep, btn, btn_kid, inh, all] {
+		assert_eq!(kw(&mut doc, n, Property::PointerEvents), Some(Keyword::None), "{n:?}");
+	}
+	assert_eq!(kw(&mut doc, deep, Property::Cursor), Some(Keyword::Grab));
+	assert_eq!(kw(&mut doc, btn_kid, Property::Cursor), Some(Keyword::Pointer), "its own wins");
+	assert_eq!(kw(&mut doc, hid_kid, Property::Visibility), Some(Keyword::Hidden));
+
+	doc.remove_class(p, "glance");
+	assert_eq!(kw(&mut doc, deep, Property::PointerEvents), Some(Keyword::Auto));
+	assert_eq!(kw(&mut doc, deep, Property::Cursor), Some(Keyword::Auto));
+	assert_eq!(kw(&mut doc, btn_kid, Property::PointerEvents), Some(Keyword::Auto));
+
+	// A dependent inherited value (`color`: `currentcolor` reads it) changed
+	// too: the children cascade.
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "ink"));
+	assert!(restyled.contains(&deep), "{restyled:?}");
+	assert_eq!(kw(&mut doc, deep, Property::Cursor), Some(Keyword::Move));
+	assert_eq!(rgba(style(&mut doc, deep).color(Property::Color))[..3], [1, 2, 3]);
 }
 
 #[test]

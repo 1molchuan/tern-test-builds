@@ -269,6 +269,20 @@ impl ComputedStyle {
 		Rc::make_mut(&mut self.values)[p as usize] = value;
 	}
 
+	/// This style with the inherited longhands in `changed` taken from
+	/// `parent`'s: what an element declaring none of them computes after
+	/// its parent's changed ([`adopts`]); `None` when it has them already.
+	fn adopting(&self, parent: &Self, changed: &Longhands) -> Option<Self> {
+		let mut out: Option<Self> = None;
+		for_each_longhand(changed, |p| {
+			if p.inherited() && self.get(p) != parent.get(p) {
+				out.get_or_insert_with(|| self.clone())
+					.set(p, parent.get(p).clone());
+			}
+		});
+		out
+	}
+
 	/// Iterates `(property, value)` over every longhand.
 	pub fn iter(&self) -> impl Iterator<Item = (Property, &Value)> {
 		Property::LONGHANDS.iter().copied().zip(self.values.iter())
@@ -590,6 +604,25 @@ const fn has_longhand(set: &Longhands, p: Property) -> bool {
 	set[i / 64] & (1 << (i % 64)) != 0
 }
 
+/// Calls `f` with every longhand in `set`.
+fn for_each_longhand(set: &Longhands, mut f: impl FnMut(Property)) {
+	for (word, &bits) in set.iter().enumerate() {
+		let mut rest = bits;
+		while rest != 0 {
+			f(Property::LONGHANDS[word * 64 + rest.trailing_zeros() as usize]);
+			rest &= rest - 1;
+		}
+	}
+}
+
+/// Inherited longhands whose computed value, undeclared, is the parent's,
+/// and that no other value's computation reads: a parent's change of these
+/// alone reaches children declaring none of them as a copy ([`adopts`]).
+/// They are the ones toggled at runtime on whole subtrees (a disabled
+/// panel, a passive card, a grab cursor).
+const INDEPENDENT: [Property; 3] =
+	[Property::Cursor, Property::PointerEvents, Property::Visibility];
+
 /// What a restyle of one node changed.
 #[derive(Clone, Copy, Default)]
 struct Change {
@@ -856,10 +889,8 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 		&& !walk.subjects.is_empty()
 		&& n.pseudo.is_none()
 		&& matches_any(doc, node, &walk.subjects);
-	// A change of the parent's inherited values leaves alone a child whose
-	// own declarations do not read the changed ones.
-	let keep = pass.recascade
-		&& styled
+	// Only the parent's computed values changed: no selector match to redo.
+	let clean = styled
 		&& n.pseudo.is_none()
 		&& !(pass.rematch
 			|| resibling
@@ -867,11 +898,24 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 			|| subject
 			|| animated
 			|| cascade_dirty
-			|| flags.contains(Dirty::STYLE))
+			|| flags.contains(Dirty::STYLE));
+	// A change of the parent's inherited values leaves alone a child whose
+	// own declarations do not read the changed ones.
+	let keep = pass.recascade
+		&& clean
 		&& pass
 			.prune
 			.is_some_and(|changed| keeps_style(doc, node, &changed));
-	let recascade = pass.recascade && !keep;
+	// A child declaring none of the changed ones, all independent, takes
+	// them over as they are ([`adopts`]).
+	let adopt = pass.recascade
+		&& clean
+		&& !keep
+		&& pass.vars.is_empty()
+		&& pass
+			.prune
+			.is_some_and(|changed| adopts(doc, node, &changed));
+	let recascade = pass.recascade && !keep && !adopt;
 	// A kept style still takes the parent's changed custom properties.
 	let revar = keep && !pass.vars.is_empty();
 	if !(pass.rematch
@@ -879,6 +923,7 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 		|| resibling_below
 		|| subject
 		|| recascade
+		|| adopt
 		|| revar
 		|| style_dirty
 		|| animated
@@ -964,6 +1009,15 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 			if let Some(trace) = &mut doc.work_trace {
 				trace.restyled.push(node);
 			}
+		}
+	}
+	if adopt && let (Some(changed), Some(parent)) = (pass.prune, parent) {
+		let old = Rc::clone(&doc.nodes[node].style.base);
+		if let Some(new) = old.adopting(&doc.nodes[parent].style.computed, &changed) {
+			base_changed = true;
+			let new = Rc::new(new);
+			anim::style_changed(doc, node, Some(&old), &new);
+			doc.nodes[node].style.base = new;
 		}
 	}
 	if need_cascade {
@@ -1317,6 +1371,54 @@ fn diff(
 		invalidation = invalidation.max(Invalidation::Paint);
 	}
 	(invalidation, inherit, prunable.then_some(changed))
+}
+
+/// Whether styled element `node`, its selector matches current, takes its
+/// parent's change in the `changed` longhands over as is
+/// ([`ComputedStyle::adopting`]) instead of running the cascade: every
+/// changed inherited longhand is [`INDEPENDENT`], `display` (which
+/// blockifies children) did not change, and the element's own declarations
+/// (element rules, inline style, presentational hints) set none of the
+/// changed longhands, not even through a shorthand, `all`, `inherit` or a
+/// `var()`: a changed longhand it does not declare only reaches it by
+/// inheritance.
+fn adopts(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
+	let mut independent = true;
+	for_each_longhand(changed, |p| {
+		independent &= p != Property::Display && (!p.inherited() || INDEPENDENT.contains(&p));
+	});
+	if !independent {
+		return false;
+	}
+	let n = &doc.nodes[node];
+	let hints = presentational_hints(n);
+	let declarations = n
+		.style
+		.cache
+		.matched
+		.iter()
+		.filter(|m| m.pseudo.is_none())
+		.flat_map(|m| m.rule.declarations.iter())
+		.chain(&n.inline_style)
+		.chain(&hints);
+	for d in declarations {
+		let p = d.property;
+		match &d.value {
+			DeclValue::Custom { .. } => {},
+			_ if p == Property::All => return false,
+			_ => {
+				let longhands = if p.is_shorthand() {
+					p.longhands()
+				} else {
+					std::slice::from_ref(&p)
+				};
+				if longhands.iter().any(|&l| has_longhand(changed, l)) {
+					return false;
+				}
+			},
+		}
+	}
+	true
 }
 
 /// Whether styled element `node`, its selector matches current, computes the

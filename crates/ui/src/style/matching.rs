@@ -338,14 +338,11 @@ impl AncestorDeps {
 	}
 
 	/// The interned subject for selector suffix `parts` (right of an
-	/// ancestor compound), `None` when its subject compound is universal.
+	/// ancestor compound), `None` when its subject compound is universal
+	/// ([`CompiledCompound::keyed`]).
 	fn intern(&mut self, parts: &[(Combinator, CompiledCompound)]) -> Option<Subject> {
 		let (_, compound) = parts.last()?;
-		if compound.tag.is_none()
-			&& compound.id.is_none()
-			&& compound.classes.is_empty()
-			&& compound.attrs.is_empty()
-		{
+		if !compound.keyed() {
 			return None;
 		}
 		// Only `>` links to the ancestor compound are checked (against the
@@ -671,6 +668,23 @@ impl CompiledCompound {
 				.collect(),
 			pseudo: compound.pseudo.iter().map(CompiledPseudo::new).collect(),
 		}
+	}
+
+	/// Whether the compound only matches elements carrying a tag, id, class
+	/// or attribute it names: itself, or every alternative of one of its
+	/// `:is()` lists (`.on>:is(.head,.body)`). A compound that is not keyed
+	/// (`*`, `:not(.x)`, `:hover`) may match any element, so a change it
+	/// depends on re-matches a whole subtree rather than testing it.
+	fn keyed(&self) -> bool {
+		self.never
+			|| self.tag.is_some()
+			|| self.id.is_some()
+			|| !self.classes.is_empty()
+			|| !self.attrs.is_empty()
+			|| self.pseudo.iter().any(|p| match p {
+				CompiledPseudo::Is(list) => list.iter().all(Self::keyed),
+				_ => false,
+			})
 	}
 
 	/// Adds every attribute name this compound (or a nested compound) tests to
