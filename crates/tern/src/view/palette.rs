@@ -5,11 +5,11 @@
 //! attention (↵ goes there); a command row shows its shortcut.
 //!
 //! ↑/↓ (⌃P/⌃N) move, ↵ runs, Esc or a press outside closes, Tab and ⇧Tab
-//! cycle the scopes ([`Scope`]). The Sessions scope (⌃⌘K, the session
-//! button) is the session switcher: sessions with their tab counts, plus a
-//! row creating one named after the query, so ↵ switches or creates. Its
-//! footer teaches the switcher's chord (the keymap's, `⌃⌘K` by default) for
-//! those who came by the button.
+//! (or →/← while the query is empty) cycle the scopes ([`Scope`]). The
+//! Sessions scope (⌃⌘K, the session button) is the session switcher:
+//! sessions with their tab counts, plus a row creating one named after the
+//! query, so ↵ switches or creates. Its footer teaches the switcher's chord
+//! (the keymap's, `⌃⌘K` by default) for those who came by the button.
 //!
 //! The Commands scope (⇧⌘P, VS Code's Show All Commands) lists only what
 //! runs something: commands, the focused SQLite or notebook block's actions
@@ -57,7 +57,8 @@ use crate::session::display_path;
 /// Most rows the Files scope lists.
 const FILE_ROWS: usize = 80;
 
-/// What the palette lists; Tab and ⇧Tab cycle through the ones shown.
+/// What the palette lists; Tab and ⇧Tab (→/← on an empty query) cycle
+/// through the ones shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scope {
 	/// Panes, sessions and commands (and the git rows in a repository).
@@ -1273,8 +1274,9 @@ pub(super) fn ctrl_key(ev: &Event) -> bool {
 	mods.ctrl && !mods.meta && !mods.alt
 }
 
-/// The field's keys: ↑/↓ (⌃P/⌃N) move, ↵ runs, Esc closes, ⌫ on an empty
-/// query goes back from the Commands scope ([`Palette::back`]).
+/// The field's keys: ↑/↓ (⌃P/⌃N) move, ⇥/⇧⇥ and →/← (empty query; in a
+/// typed one they move the caret) switch scope, ↵ runs, Esc closes, ⌫ on an
+/// empty query goes back from the Commands scope ([`Palette::back`]).
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	if matches!(ev.key, Some(Key::Backspace))
 		&& let Some(back) = app.palette.back
@@ -1285,6 +1287,12 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		ev.stop();
 		return;
 	}
+	let empty = app.ui.input_value(app.palette.input).is_empty();
+	let plain = !ev.mods.meta && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
+	let turn = |app: &mut Tern, d: isize| {
+		let scope = app.palette.scope.cycle(d, in_repo(app));
+		set_scope(app, scope);
+	};
 	let n = app.palette.rows.len();
 	let step = |app: &mut Tern, d: isize| {
 		if n > 0 {
@@ -1312,11 +1320,9 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 			choose_how(app, sel, how);
 		},
 		Some(Key::Escape) => close(app),
-		Some(Key::Tab) => {
-			let step = if ev.mods.shift { -1 } else { 1 };
-			let scope = app.palette.scope.cycle(step, in_repo(app));
-			set_scope(app, scope);
-		},
+		Some(Key::Tab) => turn(app, if ev.mods.shift { -1 } else { 1 }),
+		Some(Key::Left) if empty && plain => turn(app, -1),
+		Some(Key::Right) if empty && plain => turn(app, 1),
 		_ => return,
 	}
 	ev.prevent();
