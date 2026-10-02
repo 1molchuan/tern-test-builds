@@ -8,14 +8,14 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
-## Unreleased
+## 0.3.0
 
 ### Added
 
 - Added board blocks (New board block, ⌥⌘K): a project's TODO.md, an Obsidian Kanban board or any Markdown checklist as a kanban board or a todo list beside your terminals. `##` headings are lanes and `- [ ]` items cards, with #tags, due dates (📅 2026-10-05), subtask progress and notes; drag cards between lanes or move them with ⌥ and the arrows, Space marks one done (into the Done lane when there is one), ⏎ edits, N adds, ⌘I opens its details, / filters, V switches board and list. Every change is written to the file at once and edits from other programs (an agent ticking boxes) show up as they happen; Open board… and Open as board open any Markdown file this way
 - Added screen blocks (New screen block): the display of the machine a session runs on, live in a block, this machine's or a remote host's, through Tern's own links (the session daemon there shares it; macOS, Windows, and Linux on X11 or Wayland). Pick the display, fit it to the block or show it at actual size, and with Control on the pointer, wheel, keys and typed text go to it (Tern's own shortcuts stay Tern's); ⌘C and ⌘V copy and paste there, the clipboard following both ways. On macOS, missing Screen Recording or Accessibility permission shows a card that opens the right System Settings pane; on Wayland the host confirms sharing in its desktop's dialog
 - Added undo to omp's composer: ⌃Z (Ctrl+Z on Windows and Linux) undoes the last change to the draft, even one cleared by mistake, instead of suspending omp (with an omp that supports it, and Native composer editing on)
-- Added full keyboard control of Settings, the way omp's settings work inside Tern: ↑↓ move a focus ring from setting to setting and keep it in view, ←→ switch pages, ⏎ or Space flips a switch, steps a choice or opens a menu, typing searches, and Esc goes back one step (out of a field, clears the search, then closes). Tab stays in the sheet instead of falling into the terminal, the page tabs, theme gallery and prompt styles are each one Tab stop with arrows inside, and ←→ on the sheet's edge resizes it
+- Added full keyboard control of Settings, the way omp's settings work inside Tern: ↑↓ move a focus ring from setting to setting and keep it in view, ←→ switch pages, ⏎ or Space flips a switch, steps a choice or opens a menu, typing searches, and Esc goes back one step (out of a field, clears the search, then closes). Tab stays in the sheet instead of falling into the terminal, the page tabs, theme gallery and prompt styles are each one Tab stop with arrows inside, and ←→ on the sheet's edge resizes it. In Settings › Git, the identity profiles are one Tab stop too: ↑↓ pick one and Delete removes it
 - Added Focus tab list (palette) to reach the tab bar or the vertical tab list from the keyboard: arrows move between tabs, ⏎ switches to one, Esc goes back to the terminal
 - Added ← and → to switch the palette's scopes while nothing is typed, as Tab and ⇧Tab do; once you type, they move the caret again
 - Added deleting branches in bulk: right-click a branch folder in the Files pane's Refs tab to delete every branch in it, only those whose upstream is gone, or to copy its prefix. Branches checked out in a worktree are left alone and named in the confirmation, and one Undo brings the whole batch back
@@ -33,9 +33,11 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Fixed Tern crashing on a click in the margin of an empty Markdown file, or on Esc in one
 - Fixed Tern on Windows lagging and taking keys and clicks late while anything animated or output streamed: with VSync on (the default since 0.2.7) a frame no longer waits for the display on the window's thread, and input waiting in the queue now goes ahead of the next frame and of background wakes
 - Fixed keyboard shortcuts doing nothing on Russian and other non-Latin keyboard layouts: a shortcut written with a letter (⌘T, ⌘K, Ctrl+Shift+V) now also matches the key in that letter's place on a US keyboard, and Ctrl with a letter in the terminal sends its control code (Ctrl+С interrupts), as it does on a Latin layout
 - Fixed New Window (⌘N, Ctrl+Shift+N) and reopening a window hanging for seconds and then failing with "failed to fill whole buffer" while the session daemon still ran an older Tern: Tern now says so at once and offers to restart the daemon
+- Fixed a window's notes reopening empty and unsaved changes in file blocks staying hidden when the session daemon attached after the window opened (a daemon still starting at login, replacing an outdated one, or reconnecting after a loss)
 - Fixed changing a setting holding up the window while settings.json was written (slowest on Windows, where a virus scanner checks every new file): the file is now written in the background, and a write that fails still shows as a toast
 - Fixed Tern on Windows flashing a console window for every git command it ran in the background, a burst of them when the palette or the session switcher opened in a git checkout and whenever a git block refreshed
 - Fixed Tern slowing down on slow disks (Windows under a virus scanner, network drives) by looking for the focused pane's git checkout at every redraw: it now remembers the answer, and looks again when a command finishes or Tern clones or creates a repository
