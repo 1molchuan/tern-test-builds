@@ -3,9 +3,10 @@
 //! (`view::prefs`).
 //!
 //! Stored as pretty JSON in `settings.json` under [`config_dir`], written
-//! atomically (temporary file + rename); a browser tab keeps the same JSON in
-//! the page's local storage. A missing, unreadable or unparsable file yields
-//! the defaults; headless sessions never read or write it.
+//! atomically (temporary file + rename) off the window's thread (`writer`);
+//! a browser tab keeps the same JSON in the page's local storage. A missing,
+//! unreadable or unparsable file yields the defaults; headless sessions
+//! never read or write it.
 
 use std::{
 	collections::BTreeMap,
@@ -18,7 +19,7 @@ use stencil_platform::user::Env;
 use stencil_surface::Chat;
 use stencil_term::{ClipboardPolicy, PromptStyle};
 use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt};
-use stencil_window::RenderOptions;
+use stencil_window::{RenderOptions, Wake};
 
 /// The settings file name inside [`config_dir`].
 const FILE: &str = "settings.json";
@@ -1223,9 +1224,11 @@ impl Settings {
 		}
 	}
 
-	/// The saved settings, or the defaults.
+	/// The saved settings, or the defaults; waits for this process's queued
+	/// saves first.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn load() -> Self {
+		flush();
 		config_dir().map_or_else(Self::default, |dir| Self::load_from(&dir))
 	}
 
@@ -1279,17 +1282,29 @@ impl Settings {
 		settings
 	}
 
-	/// Writes the settings to [`config_dir`].
+	/// Queues the settings to be written to [`config_dir`] off this thread
+	/// (a newer save replaces one still waiting).
+	///
+	/// # Errors
+	/// No configuration directory, or the settings do not serialize. A failed
+	/// write comes later from [`save_failure`], waking `wake`.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn save(&self) -> io::Result<()> {
+	pub fn save(&self, wake: Option<Wake>) -> io::Result<()> {
 		let dir = config_dir()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no configuration directory"))?;
-		self.save_to(&dir)
+		let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+		writer::queue(writer::Save { dir, json, wake });
+		Ok(())
 	}
 
-	/// Writes the settings to the page's local storage.
+	/// Writes the settings to the page's local storage (`wake` is unused: the
+	/// write is done on return).
+	///
+	/// # Errors
+	/// No local storage, or the browser refused the write.
 	#[cfg(target_arch = "wasm32")]
-	pub fn save(&self) -> io::Result<()> {
+	pub fn save(&self, wake: Option<Wake>) -> io::Result<()> {
+		let _ = wake;
 		let storage = local_storage()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no local storage"))?;
 		let text = serde_json::to_string(self).map_err(io::Error::other)?;
@@ -1297,20 +1312,35 @@ impl Settings {
 			.set_item(FILE, &text)
 			.map_err(|_| io::Error::other("the browser refused to store the settings"))
 	}
+}
 
-	/// Writes the settings to `dir/settings.json` atomically.
-	pub fn save_to(&self, dir: &Path) -> io::Result<()> {
-		let _span = tracing::debug_span!("settings_save", path = %dir.display()).entered();
-		std::fs::create_dir_all(dir)?;
-		let text = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-		let tmp = dir.join(format!("{FILE}.tmp"));
-		std::fs::write(&tmp, text)?;
-		std::fs::rename(&tmp, dir.join(FILE))
-	}
+/// Writes `json` to `dir/settings.json` atomically.
+#[cfg(not(target_arch = "wasm32"))]
+fn write(dir: &Path, json: &[u8]) -> io::Result<()> {
+	let _span = tracing::debug_span!("settings_save", path = %dir.display()).entered();
+	std::fs::create_dir_all(dir)?;
+	let tmp = dir.join(format!("{FILE}.tmp"));
+	std::fs::write(&tmp, json)?;
+	std::fs::rename(&tmp, dir.join(FILE))
+}
+
+/// Why the last queued save failed to write, once (a window shows it).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_failure() -> Option<String> {
+	writer::take_failure()
+}
+
+/// Waits until this process's queued saves are on disk: before reading
+/// the file back, and as the app quits.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn flush() {
+	writer::flush();
 }
 
 pub mod notebook;
 pub mod sqlite;
+#[cfg(not(target_arch = "wasm32"))]
+mod writer;
 
 /// The page's local storage, when the browser allows it.
 #[cfg(target_arch = "wasm32")]
@@ -1353,7 +1383,7 @@ mod tests {
 			reduce_motion: ReduceMotion::On,
 			..Settings::default()
 		};
-		settings.save_to(&dir).expect("save");
+		write(&dir, &serde_json::to_vec_pretty(&settings).expect("json")).expect("save");
 		assert_eq!(Settings::load_from(&dir), settings);
 		let saved = std::fs::read_to_string(dir.join(FILE)).expect("read");
 		assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");

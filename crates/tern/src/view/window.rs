@@ -209,12 +209,14 @@ fn with_keys(item: Action, command: Command) -> Action {
 	}
 }
 
-/// Window `app`'s side of quitting: closed notes go, open files and the
-/// Files pane's state are kept; `last` (the app quits after it) also
-/// installs a downloaded build and relaunches when asked.
+/// Window `app`'s side of quitting: closed notes go, open files, the Files
+/// pane's state and queued settings saves are kept; `last` (the app quits
+/// after it) also installs a downloaded build and relaunches when asked.
 fn quit(app: &mut Tern, last: bool) {
 	super::file::quit(app);
 	crate::filetree::save_state(&mut app.session);
+	#[cfg(not(target_arch = "wasm32"))]
+	crate::settings::flush();
 	if !app.session.files.headless {
 		app.session.files.store.flush_due(true);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

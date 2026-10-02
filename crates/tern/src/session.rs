@@ -2354,8 +2354,9 @@ impl Session {
 		self.ephemeral
 	}
 
-	/// Saves the settings (never for ephemeral sessions); a failure becomes
-	/// an error toast.
+	/// Saves the settings (never for ephemeral sessions; written off this
+	/// thread); a failure becomes an error toast, at once or from
+	/// [`Self::poll`] once the write fails.
 	pub fn save_settings(&mut self) {
 		self.touch();
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -2363,14 +2364,9 @@ impl Session {
 		if self.ephemeral {
 			return;
 		}
-		if let Err(error) = self.settings.save() {
+		if let Err(error) = self.settings.save(self.wake.clone()) {
 			tracing::error!(error = %error, "cannot save session settings");
-			self.toasts.push(Toast {
-				level: ToastLevel::Error,
-				text:  String::from("Could not save settings"),
-				sub:   error.to_string(),
-				pane:  None,
-			});
+			self.toasts.push(unsaved_toast(error.to_string()));
 		}
 	}
 
@@ -2607,6 +2603,11 @@ impl Session {
 		if clipboard.is_some() {
 			self.clipboard = clipboard;
 		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(error) = crate::settings::save_failure() {
+			toasts.push(unsaved_toast(error));
+			changed = true;
+		}
 		self.toasts.extend(toasts);
 		self.watch_git();
 		#[cfg(not(target_arch = "wasm32"))]
@@ -2740,6 +2741,16 @@ const fn splitmix(state: &mut u64) -> u64 {
 	z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
 	z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
 	z ^ (z >> 31)
+}
+
+/// The toast for settings that could not be saved, saying why.
+fn unsaved_toast(error: String) -> Toast {
+	Toast {
+		level: ToastLevel::Error,
+		text:  String::from("Could not save settings"),
+		sub:   error,
+		pane:  None,
+	}
 }
 
 /// The toast for a long command that finished out of sight in pane `id`.
