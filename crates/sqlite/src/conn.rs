@@ -481,11 +481,13 @@ fn stand_in(db: &rusqlite::Connection, name: &str) -> rusqlite::Result<()> {
 
 /// Registers DB4S's stand-in collation for `name` on `db` (DB4S
 /// `requestCollation` after "Yes") and notes it.
-fn register_stand_in(db: &rusqlite::Connection, entry: &mut Needed, name: &str) -> rusqlite::Result<()> {
+fn register_stand_in(
+	db: &rusqlite::Connection,
+	entry: &mut Needed,
+	name: &str,
+) -> rusqlite::Result<()> {
 	db.create_collation(name, fallback_compare)?;
-	entry
-		.pending
-		.retain(|c| !c.eq_ignore_ascii_case(name));
+	entry.pending.retain(|c| !c.eq_ignore_ascii_case(name));
 	entry.created.push(name.to_owned());
 	tracing::debug!("collation stand-in registered");
 	entry.log.push(
@@ -766,11 +768,10 @@ impl Conn {
 		options.clone_into(&mut self.options);
 		match self.setup(options) {
 			Ok(report) => {
-				match &self.path {
-					Some(path) => {
-						tracing::info!(path = %path.display(), read_only, "database opened");
-					},
-					None => tracing::info!("in-memory database opened"),
+				if let Some(path) = &self.path {
+					tracing::info!(path = %path.display(), read_only, "database opened");
+				} else {
+					tracing::info!("in-memory database opened");
 				}
 				Ok(report)
 			},
@@ -825,9 +826,10 @@ impl Conn {
 					format!("-- Database didn't close correctly, probably still busy: {error}"),
 				);
 			}
-			match &self.path {
-				Some(path) => tracing::info!(path = %path.display(), "database closed"),
-				None => tracing::info!("in-memory database closed"),
+			if let Some(path) = &self.path {
+				tracing::info!(path = %path.display(), "database closed");
+			} else {
+				tracing::info!("in-memory database closed");
 			}
 		}
 		self.path = None;
@@ -958,10 +960,9 @@ impl Conn {
 				"Write or revert your changes before saving the database under a new name.",
 			)));
 		}
-		self.log.push(
-			Source::App,
-			format!("-- Saving the database as {}", path.display()),
-		);
+		self
+			.log
+			.push(Source::App, format!("-- Saving the database as {}", path.display()));
 		let mut target = rusqlite::Connection::open_with_flags(
 			path,
 			OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -1640,7 +1641,9 @@ impl Conn {
 	) -> Result<Option<Value>> {
 		let gone = || Error::Message(String::from("The record to duplicate is gone."));
 		let Some(t) = self.schema.table(table).cloned() else {
-			return self.duplicate_view_record(table, rowid, pseudo_pk, encoding).map(|()| None);
+			return self
+				.duplicate_view_record(table, rowid, pseudo_pk, encoding)
+				.map(|()| None);
 		};
 		let old = Self::rowid_condition(&t.rowid_columns(), rowid, encoding);
 		let exists = format!("SELECT 1 FROM {} WHERE {old}", table.qualified());
@@ -2242,14 +2245,17 @@ mod tests {
 				.unwrap()
 				.is_some_and(|row| row == vec![text("é"), text("café")])
 		);
-		let mut query = crate::query::Query::new(t.clone(), vec![String::from("k"), String::from("v")]);
+		let mut query =
+			crate::query::Query::new(t.clone(), vec![String::from("k"), String::from("v")]);
 		query.rowid = vec![String::from("k")];
 		query.apply_settings(&crate::project::BrowseSettings::default(), None, latin);
 		query.set_filter("v", "=café", None);
 		assert_eq!(conn.count(&query.select_sql(false)).unwrap(), 1);
 		query.set_global_filter(&[String::from("é")], None);
 		assert_eq!(conn.count(&query.select_sql(false)).unwrap(), 1);
-		conn.delete_records(&t, &[duplicate_key], &[], latin).unwrap();
+		conn
+			.delete_records(&t, &[duplicate_key], &[], latin)
+			.unwrap();
 		assert_eq!(values(&conn, "SELECT count(*) FROM t"), vec![vec![Value::Integer(0)]]);
 	}
 
@@ -2258,19 +2264,20 @@ mod tests {
 		let dir = tempfile::tempdir().unwrap();
 		let path = dir.path().join("saved.db");
 		let mut conn = memory("CREATE TABLE t(v); INSERT INTO t VALUES (1), (2);");
-		conn.execute("INSERT INTO t VALUES (3)", Source::App).unwrap();
+		conn
+			.execute("INSERT INTO t VALUES (3)", Source::App)
+			.unwrap();
 		assert!(conn.save_as(&path, &mut |_| true).is_err());
 		conn.release_all().unwrap();
 		let mut canceled = Conn::new();
-		canceled.open(Target::Memory, &OpenOptions::default()).unwrap();
+		canceled
+			.open(Target::Memory, &OpenOptions::default())
+			.unwrap();
 		canceled
 			.execute_clean("CREATE TABLE gone(x)", Source::App)
 			.unwrap();
 		let other = dir.path().join("canceled.db");
-		assert!(matches!(
-			canceled.save_as(&other, &mut |_| false),
-			Err(crate::Error::Interrupted)
-		));
+		assert!(matches!(canceled.save_as(&other, &mut |_| false), Err(crate::Error::Interrupted)));
 		assert!(canceled.is_memory());
 		let mut last = None;
 		conn
@@ -2476,6 +2483,17 @@ mod tests {
 		let mut conn = Conn::new();
 		let options = OpenOptions { regex: false, ..OpenOptions::default() };
 		conn.open(Target::file(&path), &options).unwrap();
+		eprintln!(
+			"DEBUG fields={:?} key_entry={}",
+			conn.schema().table(&ObjectId::main("t")).map(|t| t
+				.fields
+				.iter()
+				.map(|f| f.collation().map(str::to_owned))
+				.collect::<Vec<_>>()),
+			super::NEEDED
+				.lock()
+				.contains_key(&super::handle_key(conn.raw().unwrap()))
+		);
 		assert_eq!(conn.pending_collations(), vec![String::from("mystery")]);
 		assert!(conn.auto_collations().is_empty());
 		let sorted = "SELECT a FROM t ORDER BY a";
@@ -2496,11 +2514,7 @@ mod tests {
 		conn.set_collation_policy(Collations::Fallback).unwrap();
 		assert!(conn.pending_collations().is_empty());
 		assert!(conn.query_value(ad_hoc).is_ok());
-		assert!(
-			conn
-				.query_value("SELECT 'a' = 'b' COLLATE third")
-				.is_ok()
-		);
+		assert!(conn.query_value("SELECT 'a' = 'b' COLLATE third").is_ok());
 		assert!(conn.query_value("SELECT 'a' REGEXP 'a'").is_err());
 		assert_eq!(super::needed_collation("no such collation sequence: x y"), Some("x y"));
 		assert_eq!(super::needed_collation("no such table: x"), None);

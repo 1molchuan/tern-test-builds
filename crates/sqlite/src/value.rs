@@ -115,15 +115,17 @@ impl Value {
 	}
 }
 
-/// `text` as a table encoding stores it: the encoding's bytes (characters
+/// `text` as a table encoding stores it.
+///
+/// The encoding's bytes (characters
 /// it lacks as `&#N;`, `encoding_rs`'s substitute), or the UTF-8 bytes,
 /// borrowed, when there is no encoding, it is UTF-8 or the bytes come out
 /// the same. Writes and filters encode through it, reads decode through
 /// [`Value::from_text_bytes`].
-pub fn encode_text(
-	text: &str,
+pub fn encode_text<'a>(
+	text: &'a str,
 	encoding: Option<&'static encoding_rs::Encoding>,
-) -> std::borrow::Cow<'_, [u8]> {
+) -> std::borrow::Cow<'a, [u8]> {
 	use std::borrow::Cow;
 	match encoding {
 		Some(encoding) if encoding != encoding_rs::UTF_8 => match encoding.encode(text).0 {
@@ -199,7 +201,7 @@ mod tests {
 	#[test]
 	fn legacy_text_binds_its_encoding_bytes_and_reads_back() {
 		let latin = Some(encoding_rs::WINDOWS_1252);
-		assert_eq!(&*encode_text("é", latin), [0xE9]);
+		assert_eq!(&*encode_text("é", latin), [0xe9]);
 		assert_eq!(&*encode_text("é", None), "é".as_bytes());
 		assert_eq!(&*encode_text("é", Some(encoding_rs::UTF_8)), "é".as_bytes());
 		assert!(matches!(encode_text("plain", latin), std::borrow::Cow::Borrowed(_)));

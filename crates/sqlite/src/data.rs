@@ -221,18 +221,6 @@ impl ImageFormat {
 			Self::Tiff => "tiff",
 		}
 	}
-
-	/// The decoder that can show it (`None`: recognized, but only its
-	/// size is known; no preview).
-	pub const fn raster(self) -> Option<stencil_image::Format> {
-		match self {
-			Self::Png => Some(stencil_image::Format::Png),
-			Self::Jpeg => Some(stencil_image::Format::Jpeg),
-			Self::Gif => Some(stencil_image::Format::Gif),
-			Self::Webp => Some(stencil_image::Format::Webp),
-			Self::Bmp | Self::Ico | Self::Tiff => None,
-		}
-	}
 }
 
 /// A recognized raster image.
@@ -313,100 +301,17 @@ pub fn kind(bytes: &[u8]) -> Kind {
 
 /// The raster image `bytes` hold, when their header reads as one.
 pub fn image(bytes: &[u8]) -> Option<Image> {
-	if stencil_image::Format::sniff(bytes).is_some() {
-		let info = stencil_image::info(bytes).ok()?;
-		let format = match info.format {
-			stencil_image::Format::Png => ImageFormat::Png,
-			stencil_image::Format::Jpeg => ImageFormat::Jpeg,
-			stencil_image::Format::Gif => ImageFormat::Gif,
-			stencil_image::Format::Webp => ImageFormat::Webp,
-		};
-		return Some(Image { format, width: info.width, height: info.height });
-	}
-	bmp(bytes).or_else(|| ico(bytes)).or_else(|| tiff(bytes))
-}
-
-fn u16_le(bytes: &[u8], at: usize) -> Option<u16> {
-	Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn u32_le(bytes: &[u8], at: usize) -> Option<u32> {
-	Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-}
-
-/// A Windows bitmap's size from its DIB header.
-fn bmp(bytes: &[u8]) -> Option<Image> {
-	if !bytes.starts_with(b"BM") {
-		return None;
-	}
-	let (width, height) = if u32_le(bytes, 14)? == 12 {
-		(u32::from(u16_le(bytes, 18)?), u32::from(u16_le(bytes, 20)?))
-	} else {
-		let w = i32::from_le_bytes(bytes.get(18..22)?.try_into().ok()?);
-		let h = i32::from_le_bytes(bytes.get(22..26)?.try_into().ok()?);
-		(u32::try_from(w).ok()?, h.unsigned_abs())
+	let info = stencil_image::info(bytes).ok()?;
+	let format = match info.format {
+		stencil_image::Format::Png => ImageFormat::Png,
+		stencil_image::Format::Jpeg => ImageFormat::Jpeg,
+		stencil_image::Format::Gif => ImageFormat::Gif,
+		stencil_image::Format::Webp => ImageFormat::Webp,
+		stencil_image::Format::Bmp => ImageFormat::Bmp,
+		stencil_image::Format::Ico => ImageFormat::Ico,
+		stencil_image::Format::Tiff => ImageFormat::Tiff,
 	};
-	(width > 0 && height > 0).then_some(Image { format: ImageFormat::Bmp, width, height })
-}
-
-/// A Windows icon's first image size.
-fn ico(bytes: &[u8]) -> Option<Image> {
-	if !bytes.starts_with(&[0, 0, 1, 0]) {
-		return None;
-	}
-	let count = usize::from(u16_le(bytes, 4)?);
-	if count == 0 || bytes.len() < 6 + 16 * count {
-		return None;
-	}
-	let side = |b: u8| if b == 0 { 256 } else { u32::from(b) };
-	Some(Image { format: ImageFormat::Ico, width: side(bytes[6]), height: side(bytes[7]) })
-}
-
-/// A TIFF's size from its first image directory.
-fn tiff(bytes: &[u8]) -> Option<Image> {
-	let little = if bytes.starts_with(b"II*\0") {
-		true
-	} else if bytes.starts_with(b"MM\0*") {
-		false
-	} else {
-		return None;
-	};
-	let u16_at = |at: usize| -> Option<u16> {
-		let b: [u8; 2] = bytes.get(at..at + 2)?.try_into().ok()?;
-		Some(if little {
-			u16::from_le_bytes(b)
-		} else {
-			u16::from_be_bytes(b)
-		})
-	};
-	let u32_at = |at: usize| -> Option<u32> {
-		let b: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
-		Some(if little {
-			u32::from_le_bytes(b)
-		} else {
-			u32::from_be_bytes(b)
-		})
-	};
-	let ifd = usize::try_from(u32_at(4)?).ok()?;
-	let entries = usize::from(u16_at(ifd)?);
-	let (mut width, mut height) = (0, 0);
-	for i in 0..entries {
-		let entry = ifd + 2 + i * 12;
-		let tag = u16_at(entry)?;
-		let value = match u16_at(entry + 2)? {
-			// SHORT
-			3 => u32::from(u16_at(entry + 8)?),
-			// LONG
-			4 => u32_at(entry + 8)?,
-			_ => continue,
-		};
-		match tag {
-			256 => width = value,
-			257 => height = value,
-			_ => {},
-		}
-	}
-	(width > 0 && height > 0).then_some(Image { format: ImageFormat::Tiff, width, height })
+	Some(Image { format, width: info.width, height: info.height })
 }
 
 /// The intrinsic size of the SVG (or gzip-compressed SVGZ) `bytes` hold.

@@ -153,24 +153,24 @@ pub struct Query {
 	/// does).
 	pub encoding: Option<&'static encoding_rs::Encoding>,
 	/// The table or view.
-	pub table:   ObjectId,
+	pub table:    ObjectId,
 	/// Whether it is a view (its rowid is only real with a pseudo primary
 	/// key).
-	pub is_view: bool,
+	pub is_view:  bool,
 	/// Its columns, in table order.
-	pub columns: Vec<String>,
+	pub columns:  Vec<String>,
 	/// The columns identifying a row: `[_rowid_]`, a `WITHOUT ROWID`
 	/// table's primary key, or a view's pseudo primary key.
-	pub rowid:   Vec<String>,
+	pub rowid:    Vec<String>,
 	/// Display-format expressions by column name (only non-default ones).
-	pub formats: BTreeMap<String, String>,
+	pub formats:  BTreeMap<String, String>,
 	/// Per-column filter conditions (SQL, from [`filter::to_sql_condition`])
 	/// by column name.
-	pub filters: BTreeMap<String, String>,
+	pub filters:  BTreeMap<String, String>,
 	/// Global filter conditions: each must hold for at least one column.
-	pub global:  Vec<String>,
+	pub global:   Vec<String>,
 	/// The sort.
-	pub order:   Vec<OrderBy>,
+	pub order:    Vec<OrderBy>,
 }
 
 impl Query {

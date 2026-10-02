@@ -15,10 +15,10 @@
 //!   the way SQLite's documentation prescribes.
 //! - [`run`] executes scripts statement by statement (Execute SQL); [`query`]
 //!   and [`filter`] build the browsed table's filtered, sorted `SELECT`;
-//!   [`regex`](crate::regex) is the PCRE-style dialect `REGEXP`, filters
-//!   and Find and Replace share;
-//!   [`rows`] caches its pages; [`data`] tells text, JSON, XML, images and
-//!   binary apart; [`format`] holds display and conditional formats.
+//!   [`regex`](crate::regex) is the PCRE-style dialect `REGEXP`, filters and
+//!   Find and Replace share; [`rows`] caches its pages; [`data`] tells text,
+//!   JSON, XML, images and binary apart; [`format`] holds display and
+//!   conditional formats.
 //! - [`csv`], [`import`] and [`export`] move data in and out (CSV, JSON, SQL
 //!   dumps); [`project`] is the state DB4S keeps in `.sqbpro` files.
 //!

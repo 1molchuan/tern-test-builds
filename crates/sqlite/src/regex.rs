@@ -11,7 +11,7 @@
 
 use std::ops::Range;
 
-use onig::{MatchParam, Region, RegexOptions, SearchOptions, Syntax};
+use onig::{MatchParam, RegexOptions, Region, SearchOptions, Syntax};
 
 use crate::{Error, Result};
 
@@ -221,9 +221,11 @@ mod tests {
 		let whole = Regex::with_flags("b+", Flags { anchored: true, ..Flags::default() }).unwrap();
 		assert!(!whole.is_match("abbc"));
 		assert!(whole.is_match("bbb"));
-		let alternation = Regex::with_flags("a|b", Flags { anchored: true, ..Flags::default() }).unwrap();
+		let alternation =
+			Regex::with_flags("a|b", Flags { anchored: true, ..Flags::default() }).unwrap();
 		assert!(!alternation.is_match("ab"));
-		let caseless = Regex::with_flags("ABC", Flags { ignore_case: true, ..Flags::default() }).unwrap();
+		let caseless =
+			Regex::with_flags("ABC", Flags { ignore_case: true, ..Flags::default() }).unwrap();
 		assert!(caseless.is_match("xabcx"));
 		assert!(!Regex::new("ABC").unwrap().is_match("abc"));
 	}

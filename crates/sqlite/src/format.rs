@@ -68,8 +68,8 @@ macro_rules! preset {
 
 /// DB4S's display formats in menu order (`ColumnDisplayFormatDialog`).
 ///
-/// They sit between [`DEFAULT`] (first, group 0) and [`CUSTOM`] (last, with JSON).
-/// The expressions are DB4S's, byte for byte, so formats saved by DB4S
+/// They sit between [`DEFAULT`] (first, group 0) and [`CUSTOM`] (last, with
+/// JSON). The expressions are DB4S's, byte for byte, so formats saved by DB4S
 /// are recognized ([`recognize`]).
 pub const PRESETS: [Preset; 21] = [
 	preset!("decimal", "Decimal number", 1, |c| format!("printf('%d', {c})")),

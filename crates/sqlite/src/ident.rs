@@ -109,8 +109,9 @@ pub fn literal(value: &crate::Value) -> String {
 	}
 }
 
-/// A string literal holding `text` as a table encoding stores it: plain
-/// [`string`] when the bytes are UTF-8's, else `CAST(X'…' AS TEXT)` so
+/// A string literal holding `text` as a table encoding stores it.
+///
+/// Plain [`string`] when the bytes are UTF-8's, else `CAST(X'…' AS TEXT)` so
 /// the encoding's bytes reach SQLite as `TEXT` (DB4S encodes filter
 /// operands with the table codec, `CondFormat::filterToSqlCondition`).
 pub fn string_in(text: &str, encoding: Option<&'static encoding_rs::Encoding>) -> String {
@@ -122,7 +123,10 @@ pub fn string_in(text: &str, encoding: Option<&'static encoding_rs::Encoding>) -
 
 /// [`literal`] with text in a table encoding ([`string_in`]), for SQL
 /// that names records by a value read through that encoding.
-pub fn literal_in(value: &crate::Value, encoding: Option<&'static encoding_rs::Encoding>) -> String {
+pub fn literal_in(
+	value: &crate::Value,
+	encoding: Option<&'static encoding_rs::Encoding>,
+) -> String {
 	match value {
 		crate::Value::Text(s) => string_in(s, encoding),
 		other => literal(other),

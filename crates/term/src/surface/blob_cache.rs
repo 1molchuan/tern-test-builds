@@ -158,6 +158,9 @@ fn sniff_mime(bytes: &[u8]) -> &'static str {
 		Some(Format::Jpeg) => "image/jpeg",
 		Some(Format::Gif) => "image/gif",
 		Some(Format::Webp) => "image/webp",
+		Some(Format::Bmp) => "image/bmp",
+		Some(Format::Ico) => "image/x-icon",
+		Some(Format::Tiff) => "image/tiff",
 		None => {
 			let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
 			let head = head.trim_start_matches('\u{feff}').trim_start();
