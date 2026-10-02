@@ -30,16 +30,22 @@
 //! Font matching diagnostics use the existing caches, never glyph-level
 //! events. Raster timing belongs to the renderer's glyph batch.
 //!
-//! Bidirectional reordering is not implemented: every run is shaped
-//! left-to-right.
+//! Bidirectional text follows UAX #9 ([`Direction`] gives the paragraph's
+//! base direction): right-to-left runs shape right to left, lines reorder
+//! visually, and hit testing, carets and selections map between logical
+//! offsets and visual positions ([`Paragraph::visual_step`] moves a caret
+//! visually). A left-to-right paragraph without right-to-left characters
+//! takes the plain left-to-right path.
 
 mod backend;
+mod bidi;
 mod breaks;
 mod fonts;
 mod layout;
 mod raster;
 mod shape;
 
+pub use bidi::Direction;
 pub use fonts::{Error, Family, FontMetrics, FontSystem, LineHeight, TextStyle, TextTransform};
 pub use layout::{
 	Align, BoxAlign, GlyphRun, InlineItem, Line, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph,

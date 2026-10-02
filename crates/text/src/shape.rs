@@ -16,6 +16,9 @@ pub const TABULAR_NUMS: u8 = 1;
 /// Shaping flag: disable optional ligatures (non-zero letter-spacing, like
 /// Blink).
 pub const NO_LIGATURES: u8 = 2;
+/// Shaping flag: shape right to left (an odd bidi level's run); glyphs come
+/// out in visual order, their clusters descending.
+pub const RIGHT_TO_LEFT: u8 = 4;
 
 /// Entries kept before the shaping cache is flushed.
 const MAX_ENTRIES: usize = 16_384;
@@ -139,9 +142,14 @@ impl FontSystem {
 			.shaper(&font_ref)
 			.instance(Some(&instance.shaper))
 			.build();
+		let direction = if flags & RIGHT_TO_LEFT != 0 {
+			Direction::RightToLeft
+		} else {
+			Direction::LeftToRight
+		};
 		let mut buffer = self.shaping.buffer.take().unwrap_or_default();
 		buffer.push_str(text);
-		buffer.set_direction(Direction::LeftToRight);
+		buffer.set_direction(direction);
 		buffer.guess_segment_properties();
 		let script = Some(buffer.script()).filter(|&s| s != script::UNKNOWN);
 		let mut features: SmallVec<[Feature; 6]> = SmallVec::new();
@@ -160,7 +168,7 @@ impl FontSystem {
 			.plans
 			.entry((font, script, flags))
 			.or_insert_with(|| {
-				ShapePlan::new(&shaper, Direction::LeftToRight, script, None, &features)
+				ShapePlan::new(&shaper, direction, script, None, &features)
 			});
 		// Blink shapes at a 16.16 fixed-point scale (GPOS values scale with it)
 		// with advances from Skia/CoreText; harfrust's builtin advances would

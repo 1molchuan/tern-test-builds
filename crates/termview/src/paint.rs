@@ -190,7 +190,12 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	}
 	let scale = cx.scale;
 	let snap = |v: f32| (v * scale).round() / scale;
-	let para = ParagraphStyle { white_space: WhiteSpace::Pre, ..ParagraphStyle::default() };
+	// Cells hold text in logical order: no bidi reordering on the grid.
+	let para = ParagraphStyle {
+		white_space: WhiteSpace::Pre,
+		direction: text::Direction::LtrOverride,
+		..ParagraphStyle::default()
+	};
 	let Frame {
 		rows,
 		tops: frame_tops,

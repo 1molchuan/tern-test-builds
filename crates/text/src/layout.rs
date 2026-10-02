@@ -1,14 +1,25 @@
 //! Inline formatting: white-space processing, per-character font matching,
 //! shaping, UAX #14 line breaking, Blink line boxes, alignment, ellipsis,
-//! `text-wrap: balance`, intrinsic sizes, hit testing, carets and selections.
+//! `text-wrap: balance`, intrinsic sizes, UAX #9 bidirectional reordering,
+//! hit testing, carets and selections.
+//!
+//! Lines break in logical order. A paragraph with bidi content
+//! ([`crate::bidi::base_level`]) gives each cluster its embedding level,
+//! shapes right-to-left runs right to left, places each line's clusters in
+//! visual order (rules L1 and L2) and keeps its caret stops in visual order,
+//! each knowing its direction; every other paragraph keeps the plain
+//! left-to-right path.
 
 use std::ops::Range;
 
+use unicode_bidi::{BidiInfo, Level};
+
 use crate::{
+	bidi::{self, Direction, Reset},
 	breaks::{self, Break},
 	fonts::{FaceId, FontMetrics, FontSystem, LineHeight, TextStyle},
 	raster::{GlyphKey, GlyphMask},
-	shape::{NO_LIGATURES, ShapedGlyph, TABULAR_NUMS},
+	shape::{NO_LIGATURES, RIGHT_TO_LEFT, ShapedGlyph, TABULAR_NUMS},
 };
 
 /// Tolerance for "fits in the available width" comparisons, in CSS px.
@@ -42,7 +53,7 @@ pub enum Wrap {
 	Balance,
 }
 
-/// CSS `text-align` (left-to-right only).
+/// CSS `text-align`, physical (callers map `start` / `end` by direction).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Align {
 	/// Start of the line.
@@ -85,6 +96,8 @@ pub struct ParagraphStyle {
 	pub align:          Align,
 	/// `tab-size` in multiples of the space advance.
 	pub tab_size:       f32,
+	/// Base direction (CSS `direction`, HTML `dir`).
+	pub direction:      Direction,
 }
 
 impl Default for ParagraphStyle {
@@ -97,6 +110,7 @@ impl Default for ParagraphStyle {
 			line_clamp:     None,
 			align:          Align::Left,
 			tab_size:       8.0,
+			direction:      Direction::Ltr,
 		}
 	}
 }
@@ -159,6 +173,10 @@ pub struct Paragraph {
 	line_stops:      Vec<Range<u32>>,
 	/// Caret geometry when there is no line: (x, height).
 	empty_caret:     (f32, f32),
+	/// Bidi layout: stops in visual order with their own direction.
+	bidi:            bool,
+	/// Right-to-left base direction.
+	rtl:             bool,
 }
 
 /// One line box.
@@ -266,6 +284,30 @@ struct Stop {
 	bottom:  f32,
 	/// Forced line break.
 	newline: bool,
+	/// Right-to-left text: the caret before it is at `x1`.
+	rtl:     bool,
+}
+
+impl Stop {
+	/// X of the caret before this stop's text.
+	const fn leading(&self) -> f32 {
+		if self.rtl { self.x1 } else { self.x0 }
+	}
+
+	/// X of the caret after this stop's text.
+	const fn trailing(&self) -> f32 {
+		if self.rtl { self.x0 } else { self.x1 }
+	}
+
+	/// Source offset of the caret at the left edge.
+	const fn left_offset(&self) -> u32 {
+		if self.rtl { self.end } else { self.start }
+	}
+
+	/// Source offset of the caret at the right edge.
+	const fn right_offset(&self) -> u32 {
+		if self.rtl { self.start } else { self.end }
+	}
 }
 
 /// What a grapheme cluster is for breaking and positioning.
@@ -308,6 +350,10 @@ struct Cluster {
 	kind:   Kind,
 	/// Break opportunity after this cluster.
 	brk:    Break,
+	/// Bidi embedding level (0 without bidi content).
+	level:  u8,
+	/// White space or isolate formatting for bidi rule L1.
+	white:  bool,
 }
 
 /// A positioned glyph relative to its cluster's pen position.
@@ -371,6 +417,8 @@ struct Prepared {
 	white_space: WhiteSpace,
 	/// First text item (paragraph strut and ellipsis style).
 	first_text:  Option<usize>,
+	/// Paragraph embedding level when the text has bidi content.
+	level:       Option<u8>,
 }
 
 /// Lays out `items` into lines no wider than `max_width` (unbounded when
@@ -517,6 +565,8 @@ impl Prepared {
 					run:    u32::MAX,
 					kind:   Kind::Box,
 					brk:    Break::None,
+					level:  0,
+					white:  false,
 				}),
 				&InlineItem::Edge { width, start, .. } => clusters.push(Cluster {
 					item: index as u32,
@@ -532,6 +582,8 @@ impl Prepared {
 						Kind::EdgeEnd
 					},
 					brk: Break::None,
+					level: 0,
+					white: false,
 				}),
 				InlineItem::Text { text: source, .. } => {
 					for (offset, grapheme) in xutf::grapheme_indices_str(&text[range.clone()]) {
@@ -557,6 +609,8 @@ impl Prepared {
 								_ => Kind::Text,
 							},
 							brk:    Break::None,
+							level:  0,
+							white:  false,
 						});
 					}
 				},
@@ -583,6 +637,10 @@ impl Prepared {
 			}
 		});
 
+		let level = bidi::base_level(&text, para.direction);
+		if let Some(base) = level {
+			assign_levels(&mut clusters, &text, base);
+		}
 		let mut prepared = Self {
 			clusters,
 			glyphs: Vec::new(),
@@ -590,6 +648,7 @@ impl Prepared {
 			items: infos,
 			white_space: para.white_space,
 			first_text,
+			level: level.map(|base| base.number()),
 		};
 		prepared.shape_items(fonts, items, &text, &item_clusters);
 		prepared
@@ -626,13 +685,20 @@ impl Prepared {
 					continue;
 				}
 				let font = cluster_fonts[k - range.start];
+				let level = self.clusters[k].level;
 				let mut end = k + 1;
 				while end < range.end
 					&& !matches!(self.clusters[end].kind, Kind::Newline | Kind::Tab)
 					&& cluster_fonts[end - range.start] == font
+					&& self.clusters[end].level == level
 				{
 					end += 1;
 				}
+				let flags = if level % 2 == 1 {
+					flags | RIGHT_TO_LEFT
+				} else {
+					flags
+				};
 				let (above, below) = if style.line_height == LineHeight::Normal {
 					let metrics = fonts.font_metrics(font, style.size);
 					strut(&metrics, LineHeight::Normal, style.size)
@@ -652,7 +718,11 @@ impl Prepared {
 					&text[base as usize..run_end as usize],
 					&mut shaped,
 				);
-				self.distribute(&shaped, k..end, base, run_end);
+				if flags & RIGHT_TO_LEFT == 0 {
+					self.distribute(&shaped, k..end, base, run_end);
+				} else {
+					self.distribute_rtl(&shaped, k..end, base, run_end);
+				}
 				for cluster in &mut self.clusters[k..end] {
 					cluster.run = run;
 					cluster.width += style.letter_spacing;
@@ -707,6 +777,70 @@ impl Prepared {
 				cluster.width += share;
 			}
 			group = next;
+		}
+	}
+
+	/// [`Self::distribute`] for a right-to-left run, whose glyphs come in
+	/// visual order with descending clusters: a group's logical end is the
+	/// cluster of the group to its left. Clusters lie right to left in logical
+	/// order, so glyph x is made relative to its cluster's left edge once all
+	/// widths are known.
+	fn distribute_rtl(
+		&mut self,
+		shaped: &[ShapedGlyph],
+		range: Range<usize>,
+		base: u32,
+		run_end: u32,
+	) {
+		let mut group = 0;
+		let mut owner = range.end - 1;
+		let mut upper = run_end;
+		// Pen from the run's left edge.
+		let mut pen = 0.0f32;
+		while group < shaped.len() {
+			let cluster = shaped[group].cluster;
+			let mut next = group;
+			let mut total = 0.0;
+			while next < shaped.len() && shaped[next].cluster == cluster {
+				total += shaped[next].advance;
+				next += 1;
+			}
+			let at = base + cluster;
+			while owner > range.start && self.clusters[owner].start > at {
+				owner -= 1;
+			}
+			let mut covered = owner + 1;
+			while covered < range.end && self.clusters[covered].start < upper {
+				covered += 1;
+			}
+			let target = &mut self.clusters[owner];
+			if target.glyphs.0 == target.glyphs.1 {
+				target.glyphs.0 = self.glyphs.len() as u32;
+			}
+			for glyph in &shaped[group..next] {
+				self.glyphs.push(Glyph {
+					id: glyph.glyph,
+					x:  pen + glyph.x_offset,
+					y:  glyph.y_offset,
+				});
+				pen += glyph.advance;
+			}
+			target.glyphs.1 = self.glyphs.len() as u32;
+			let share = total / (covered - owner) as f32;
+			for cluster in &mut self.clusters[owner..covered] {
+				cluster.width += share;
+			}
+			upper = at;
+			group = next;
+		}
+		let mut left = 0.0f32;
+		for index in range.rev() {
+			let cluster = &self.clusters[index];
+			let (first, last) = (cluster.glyphs.0 as usize, cluster.glyphs.1 as usize);
+			for glyph in &mut self.glyphs[first..last] {
+				glyph.x -= left;
+			}
+			left += cluster.width;
 		}
 	}
 
@@ -1183,7 +1317,13 @@ impl Prepared {
 		let first_strut = self
 			.first_text
 			.map(|index| (self.items[index].above, self.items[index].below));
-		let mut paragraph = Paragraph { min_content, max_content, ..Paragraph::default() };
+		let mut paragraph = Paragraph {
+			min_content,
+			max_content,
+			bidi: self.level.is_some(),
+			rtl: self.level.is_some_and(|level| level % 2 == 1),
+			..Paragraph::default()
+		};
 		let mut xs: Vec<f32> = Vec::new();
 		let mut y = 0.0f32;
 		for (number, range) in lines.iter().enumerate() {
@@ -1272,6 +1412,24 @@ impl Prepared {
 			};
 
 			let stops_start = paragraph.stops.len() as u32;
+			if let Some(level) = self.level {
+				self.line_bidi(
+					level,
+					range.start..drawn_end,
+					&xs,
+					ellipsis.map(|found| found.run),
+					newline.then_some(content_end),
+					&mut line,
+					&mut paragraph.stops,
+				);
+				paragraph
+					.line_stops
+					.push(stops_start..paragraph.stops.len() as u32);
+				y += line.height;
+				paragraph.width = paragraph.width.max(line.width);
+				paragraph.lines.push(line);
+				continue;
+			}
 			for (index, cluster) in self.clusters[range.start..drawn_end].iter().enumerate() {
 				let info = &self.items[cluster.item as usize];
 				let (top, bottom) = if cluster.kind == Kind::Box {
@@ -1289,6 +1447,7 @@ impl Prepared {
 					top,
 					bottom,
 					newline: false,
+					rtl: false,
 				});
 			}
 			if newline {
@@ -1304,6 +1463,7 @@ impl Prepared {
 					top:     baseline - info.ascent,
 					bottom:  baseline + info.descent,
 					newline: true,
+					rtl:     false,
 				});
 			}
 			paragraph
@@ -1387,6 +1547,184 @@ impl Prepared {
 		}
 		paragraph.empty_caret = (offset_for(0.0), first_strut.map_or(0.0, |(a, b)| a + b));
 		paragraph
+	}
+
+	/// Places line `clusters` (logical pen positions `xs` from their start,
+	/// `line.width` of content) of a bidi paragraph at level `para` in visual
+	/// order (rules L1 and L2): their caret stops in visual order, the line
+	/// break `newline` on the line's logical-end side, boxes, glyph runs and
+	/// `ellipsis` at the logical end. A right-to-left paragraph's hanging
+	/// spaces hang off the left edge.
+	fn line_bidi(
+		&self,
+		para: u8,
+		clusters: Range<usize>,
+		xs: &[f32],
+		ellipsis: Option<GlyphRun>,
+		newline: Option<usize>,
+		line: &mut Line,
+		stops: &mut Vec<Stop>,
+	) {
+		let rtl = para % 2 == 1;
+		let clusters = &self.clusters[clusters];
+		let count = clusters.len();
+		let mut levels: Vec<u8> = clusters.iter().map(|c| c.level).collect();
+		bidi::reset(
+			&mut levels,
+			|index| match clusters[index].kind {
+				Kind::Tab | Kind::Newline => Reset::Separator,
+				Kind::Space | Kind::EdgeStart | Kind::EdgeEnd => Reset::White,
+				_ if clusters[index].white => Reset::White,
+				_ => Reset::Keep,
+			},
+			para,
+		);
+		let mut order = Vec::with_capacity(count);
+		bidi::visual_order(&levels, &mut order);
+		let advance = |index: usize| xs[index + 1] - xs[index];
+		// Logical width (hanging spaces and all) against the content width (or
+		// content plus ellipsis): the difference sits left of 0 when the
+		// logical end is on the left.
+		let total = xs[count];
+		let first = if rtl { line.width - total } else { 0.0 };
+		let mut lefts = vec![0.0f32; count];
+		let mut pen = first;
+		for &index in &order {
+			let index = index as usize;
+			lefts[index] = pen;
+			pen += advance(index);
+		}
+
+		let newline_stop = newline.map(|index| {
+			let cluster = &self.clusters[index];
+			let info = &self.items[cluster.item as usize];
+			let at = if rtl { first } else { pen };
+			Stop {
+				span: info.span,
+				start: cluster.orig.0,
+				end: cluster.orig.1,
+				x0: at,
+				x1: at,
+				top: line.baseline - info.ascent,
+				bottom: line.baseline + info.descent,
+				newline: true,
+				rtl,
+			}
+		});
+		if rtl {
+			stops.extend(newline_stop);
+		}
+		for &index in &order {
+			let index = index as usize;
+			let cluster = &clusters[index];
+			let info = &self.items[cluster.item as usize];
+			let (top, bottom) = if cluster.kind == Kind::Box {
+				let top = box_top(info, line);
+				(top, top + info.above + info.below)
+			} else {
+				(line.baseline - info.ascent, line.baseline + info.descent)
+			};
+			stops.push(Stop {
+				span: info.span,
+				start: cluster.orig.0,
+				end: cluster.orig.1,
+				x0: lefts[index],
+				x1: lefts[index] + advance(index),
+				top,
+				bottom,
+				newline: false,
+				rtl: levels[index] % 2 == 1,
+			});
+		}
+		if !rtl {
+			stops.extend(newline_stop);
+		}
+
+		let mut visual = 0;
+		while visual < count {
+			let index = order[visual] as usize;
+			let cluster = &clusters[index];
+			let info = &self.items[cluster.item as usize];
+			if cluster.kind == Kind::Box {
+				let y = box_top(info, line);
+				line.boxes.push(PlacedBox { span: info.span, x: lefts[index], y });
+			}
+			if cluster.run == u32::MAX {
+				visual += 1;
+				continue;
+			}
+			let mut run = GlyphRun {
+				span: info.span,
+				font: self.runs[cluster.run as usize].font,
+				size: info.size,
+				x: lefts[index],
+				text_range: cluster.orig.0 as usize..cluster.orig.1 as usize,
+				..GlyphRun::default()
+			};
+			while visual < count && clusters[order[visual] as usize].run == cluster.run {
+				let index = order[visual] as usize;
+				let current = &clusters[index];
+				let at = lefts[index];
+				let (from, to) = (current.glyphs.0 as usize, current.glyphs.1 as usize);
+				run.glyphs
+					.extend(self.glyphs[from..to].iter().map(|glyph| PlacedGlyph {
+						glyph:   glyph.id,
+						x:       at + glyph.x,
+						y:       glyph.y,
+						cluster: current.orig.0,
+					}));
+				run.text_range.start = run.text_range.start.min(current.orig.0 as usize);
+				run.text_range.end = run.text_range.end.max(current.orig.1 as usize);
+				run.width = at + advance(index) - run.x;
+				visual += 1;
+			}
+			line.runs.push(run);
+		}
+		if let Some(mut run) = ellipsis {
+			let x = if rtl { first - run.width } else { pen };
+			let shift = x - run.x;
+			run.x = x;
+			for glyph in &mut run.glyphs {
+				glyph.x += shift;
+			}
+			line.runs.push(run);
+		}
+	}
+}
+
+/// Top edge of a box of item `info` on `line`.
+fn box_top(info: &ItemInfo, line: &Line) -> f32 {
+	match info.align {
+		BoxAlign::Baseline => line.baseline - info.above,
+		BoxAlign::Top => line.y,
+		BoxAlign::Bottom => line.y + line.height - info.above - info.below,
+	}
+}
+
+/// Gives every cluster its embedding level in a paragraph of level `base`
+/// over the processed `text`, and marks white space for rule L1. Edges take
+/// the level of the content they are glued to.
+fn assign_levels(clusters: &mut [Cluster], text: &str, base: Level) {
+	let _span = tracing::trace_span!("bidi_levels", bytes = text.len()).entered();
+	let info = BidiInfo::new(text, Some(base));
+	for cluster in clusters.iter_mut() {
+		let at = cluster.start as usize;
+		if cluster.end > cluster.start && at < info.levels.len() {
+			cluster.level = info.levels[at].number();
+			cluster.white = bidi::is_white(info.original_classes[at]);
+		} else {
+			cluster.level = base.number();
+		}
+	}
+	for index in 1..clusters.len() {
+		if clusters[index].kind == Kind::EdgeEnd {
+			clusters[index].level = clusters[index - 1].level;
+		}
+	}
+	for index in (0..clusters.len().saturating_sub(1)).rev() {
+		if clusters[index].kind == Kind::EdgeStart {
+			clusters[index].level = clusters[index + 1].level;
+		}
 	}
 }
 
@@ -1483,6 +1821,9 @@ impl Paragraph {
 		let Some(final_stop) = stops.last() else {
 			return (0, 0);
 		};
+		if self.bidi {
+			return hit_bidi(stops, x);
+		}
 		for stop in stops {
 			if stop.newline || x < f32::midpoint(stop.x0, stop.x1) {
 				return (stop.span, stop.start as usize);
@@ -1499,6 +1840,9 @@ impl Paragraph {
 	/// whole span of them) sits after the content before it in source order,
 	/// else at the first line's start; `None` only without stops.
 	fn locate(&self, span: u32, offset: usize) -> Option<(usize, f32)> {
+		if self.bidi {
+			return self.locate_bidi(span, offset);
+		}
 		let at = (span, offset as u32);
 		let mut trailing = None;
 		let mut before: Option<((u32, u32), (usize, f32))> = None;
@@ -1507,7 +1851,7 @@ impl Paragraph {
 				let end = (stop.span, stop.end);
 				let after = || {
 					if stop.newline {
-						self.line_start(line + 1).unwrap_or((line, stop.x0))
+						self.line_head(line + 1).unwrap_or((line, stop.x0))
 					} else {
 						(line, stop.x1)
 					}
@@ -1528,18 +1872,208 @@ impl Paragraph {
 		}
 		trailing
 			.or_else(|| before.map(|(_, caret)| caret))
-			.or_else(|| self.line_start(0))
+			.or_else(|| self.line_head(0))
 	}
 
-	/// Line `line`'s index and the x of its first stop, when it exists.
-	fn line_start(&self, line: usize) -> Option<(usize, f32)> {
+	/// [`Self::locate`] with stops in visual order, each with its direction:
+	/// the caret goes to the leading edge of the text after the offset, else
+	/// to the trailing edge of the text before it on its line, else to the
+	/// line break.
+	fn locate_bidi(&self, span: u32, offset: usize) -> Option<(usize, f32)> {
+		let at = (span, offset as u32);
+		let (mut trailing, mut newline) = (None, None);
+		let mut before: Option<((u32, u32), (usize, f32))> = None;
+		for (line, range) in self.line_stops.iter().enumerate() {
+			for stop in &self.stops[range.start as usize..range.end as usize] {
+				let end = (stop.span, stop.end);
+				let after = || {
+					if stop.newline {
+						self.line_head(line + 1).unwrap_or((line, stop.x0))
+					} else {
+						(line, stop.trailing())
+					}
+				};
+				if end <= at && before.is_none_or(|(last, _)| end > last) {
+					before = Some((end, after()));
+				}
+				if stop.span != span {
+					continue;
+				}
+				if stop.newline {
+					if stop.start == at.1 {
+						newline = Some((line, stop.x0));
+					}
+				} else if stop.start == at.1 || (stop.start < at.1 && at.1 < stop.end) {
+					return Some((line, stop.leading()));
+				}
+				if stop.end == at.1 {
+					trailing = Some(after());
+				}
+			}
+		}
+		trailing
+			.or(newline)
+			.or_else(|| before.map(|(_, caret)| caret))
+			.or_else(|| self.line_head(0))
+	}
+
+	/// Line `line`'s index and the x of the caret at its logical start (its
+	/// first stop's left edge without bidi), when it exists.
+	fn line_head(&self, line: usize) -> Option<(usize, f32)> {
 		let range = self.line_stops.get(line)?;
-		let x = self
-			.stops
-			.get(range.start as usize..range.end as usize)?
-			.first()?
-			.x0;
+		let stops = self.stops.get(range.start as usize..range.end as usize)?;
+		let x = if self.bidi {
+			stops.iter().min_by_key(|s| (s.span, s.start))?.leading()
+		} else {
+			stops.first()?.x0
+		};
 		Some((line, x))
+	}
+
+	/// Whether this paragraph laid out bidirectionally (right-to-left base
+	/// direction or right-to-left content): its carets then move visually
+	/// with [`Self::visual_step`].
+	pub const fn is_bidi(&self) -> bool {
+		self.bidi
+	}
+
+	/// Whether the base direction is right to left.
+	pub const fn is_rtl(&self) -> bool {
+		self.rtl
+	}
+
+	/// Span and source offset of the carets at the logical start and end of
+	/// line `line` (the end before its line break): what hit testing the
+	/// line's left and right ends gives without bidi. `None` past the last
+	/// line or on a line without stops.
+	pub fn line_bounds(&self, line: usize) -> Option<((u32, usize), (u32, usize))> {
+		let range = self.line_stops.get(line)?;
+		let stops = &self.stops[range.start as usize..range.end as usize];
+		let first = stops.iter().min_by_key(|s| (s.span, s.start))?;
+		let end = match stops.iter().find(|s| s.newline) {
+			Some(newline) => (newline.span, newline.start),
+			None => stops
+				.iter()
+				.map(|s| (s.span, s.end))
+				.max()
+				.unwrap_or((first.span, first.end)),
+		};
+		Some(((first.span, first.start as usize), (end.0, end.1 as usize)))
+	}
+
+	/// The caret position visually next to the caret at `offset` of span
+	/// `span`: to its right (`right`) or left on its line; past the line's
+	/// visual end, the nearest one on the next line in logical order going
+	/// forward in the base direction, the previous line going backward.
+	/// `None` at the paragraph's ends (or without stops).
+	pub fn visual_step(&self, span: u32, offset: usize, right: bool) -> Option<(u32, usize)> {
+		let (line, x) = self.locate(span, offset)?;
+		let here = (span, offset as u32);
+		let mut carets = Vec::new();
+		self.carets(line, &mut carets);
+		let distance = |caret: &(f32, u32, u32)| (caret.0 - x).abs();
+		let index = carets
+			.iter()
+			.enumerate()
+			.filter(|(_, caret)| (caret.1, caret.2) == here)
+			.min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))
+			.or_else(|| {
+				carets
+					.iter()
+					.enumerate()
+					.min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))
+			})
+			.map(|(index, _)| index)?;
+		// Positions at the caret's own x (the other side of a direction
+		// boundary) are passed over: every step moves the caret.
+		let from = carets[index].0;
+		let moved = |caret: &&(f32, u32, u32)| (caret.0 - from).abs() > EPSILON;
+		let next = if right {
+			carets[index + 1..].iter().find(moved)
+		} else {
+			carets[..index].iter().rev().find(moved)
+		};
+		if let Some(caret) = next {
+			return Some((caret.1, caret.2 as usize));
+		}
+		let forward = right != self.rtl;
+		let target = if forward {
+			Some(line + 1).filter(|&next| next < self.lines.len())
+		} else {
+			line.checked_sub(1)
+		}?;
+		carets.clear();
+		self.carets(target, &mut carets);
+		// The target line's caret nearest this line in logical order: its
+		// start going forward, its end going backward; else the visual side
+		// the base direction puts it on.
+		let (start, end) = self.line_bounds(target)?;
+		let (span, at) = if forward { start } else { end };
+		let want = (span, at as u32);
+		let other = |caret: &&(f32, u32, u32)| (caret.1, caret.2) != here;
+		let found = carets
+			.iter()
+			.find(|caret| (caret.1, caret.2) == want && want != here)
+			.or_else(|| {
+				if forward == self.rtl {
+					carets.iter().rev().find(other)
+				} else {
+					carets.iter().find(other)
+				}
+			});
+		found.map(|caret| (caret.1, caret.2 as usize))
+	}
+
+	/// The distinct caret positions `(x, span, offset)` of line `line` in
+	/// visual order: each stop edge whose offset [`Self::locate`] shows
+	/// there (the leading edge of the text after an offset wins over the
+	/// trailing edge of the text before it, which wins over the line break).
+	fn carets(&self, line: usize, out: &mut Vec<(f32, u32, u32)>) {
+		let Some(range) = self.line_stops.get(line) else {
+			return;
+		};
+		let stops = &self.stops[range.start as usize..range.end as usize];
+		// An offset ending this line may start the next one.
+		let next = self
+			.line_stops
+			.get(line + 1)
+			.map_or(&[][..], |r| &self.stops[r.start as usize..r.end as usize]);
+		let starts = |span: u32, at: u32| {
+			stops
+				.iter()
+				.chain(next)
+				.any(|s| !s.newline && s.span == span && s.start == at)
+		};
+		let ends = |span: u32, at: u32| {
+			stops
+				.iter()
+				.any(|s| !s.newline && s.span == span && s.end == at)
+		};
+		let mut push = |x: f32, span: u32, at: u32| {
+			if out
+				.last()
+				.is_none_or(|last: &(f32, u32, u32)| (last.1, last.2) != (span, at))
+			{
+				out.push((x, span, at));
+			}
+		};
+		for stop in stops {
+			if stop.newline {
+				if !ends(stop.span, stop.start) {
+					push(stop.x0, stop.span, stop.start);
+				}
+				continue;
+			}
+			// The left edge leads left-to-right text and trails right-to-left
+			// text; the right edge the other way round.
+			let (left, right) = (stop.left_offset(), stop.right_offset());
+			if !stop.rtl || !starts(stop.span, left) {
+				push(stop.x0, stop.span, left);
+			}
+			if stop.rtl || !starts(stop.span, right) {
+				push(stop.x1, stop.span, right);
+			}
+		}
 	}
 
 	/// Caret `(x, y, height)` before byte `offset` of span `span`.
@@ -1564,6 +2098,9 @@ impl Paragraph {
 		from: (u32, usize),
 		to: (u32, usize),
 	) -> Vec<(f32, f32, f32, f32)> {
+		if self.bidi {
+			return self.selection_rects_bidi(from, to);
+		}
 		let (Some(a), Some(b)) = (self.locate(from.0, from.1), self.locate(to.0, to.1)) else {
 			return Vec::new();
 		};
@@ -1587,4 +2124,62 @@ impl Paragraph {
 		}
 		rects
 	}
+
+	/// [`Self::selection_rects`] of a bidi paragraph: the selected text may be
+	/// visually discontinuous, so each line gets one rectangle per visually
+	/// contiguous piece of the stops inside the range.
+	fn selection_rects_bidi(
+		&self,
+		from: (u32, usize),
+		to: (u32, usize),
+	) -> Vec<(f32, f32, f32, f32)> {
+		let (from, to) = ((from.0, from.1 as u32), (to.0, to.1 as u32));
+		let (low, high) = if from <= to { (from, to) } else { (to, from) };
+		let mut rects: Vec<(f32, f32, f32, f32)> = Vec::new();
+		if low == high {
+			return rects;
+		}
+		for (line, range) in self.lines.iter().zip(&self.line_stops) {
+			let first = rects.len();
+			for stop in &self.stops[range.start as usize..range.end as usize] {
+				if stop.newline
+					|| stop.x1 <= stop.x0
+					|| (stop.span, stop.start) < low
+					|| (stop.span, stop.end) > high
+				{
+					continue;
+				}
+				if rects.len() > first
+					&& let Some(last) = rects.last_mut()
+					&& (last.0 + last.2 - stop.x0).abs() < EPSILON
+				{
+					last.2 = stop.x1 - last.0;
+					continue;
+				}
+				rects.push((stop.x0, line.y, stop.x1 - stop.x0, line.height));
+			}
+		}
+		rects
+	}
+}
+
+/// [`Paragraph::hit`] on a bidi line's `stops` (visual order) at `x`: the
+/// caret at the nearer edge of the text under `x` (the logical start of
+/// left-to-right text's left half, the logical end of right-to-left text's),
+/// the line break only on a line without text.
+fn hit_bidi(stops: &[Stop], x: f32) -> (u32, usize) {
+	let mut text = stops.iter().filter(|stop| !stop.newline).peekable();
+	let Some(&first) = text.peek() else {
+		return stops
+			.first()
+			.map_or((0, 0), |stop| (stop.span, stop.start as usize));
+	};
+	let mut last = first;
+	for stop in text {
+		if x < f32::midpoint(stop.x0, stop.x1) {
+			return (stop.span, stop.left_offset() as usize);
+		}
+		last = stop;
+	}
+	(last.span, last.right_offset() as usize)
 }

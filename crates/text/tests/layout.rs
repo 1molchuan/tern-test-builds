@@ -4,8 +4,8 @@ use std::path::Path;
 
 use stencil_color::Rgb8;
 use stencil_text::{
-	Family, FontSmoothing, FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle,
-	TextStyle, TextTransform, WhiteSpace, Wrap, layout,
+	Direction, Family, FontSmoothing, FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph,
+	ParagraphStyle, TextStyle, TextTransform, WhiteSpace, Wrap, layout,
 };
 
 const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
@@ -792,4 +792,133 @@ fn opentype_svg_glyphs_rasterize_in_color() {
 	assert_eq!((slanted.left, slanted.top, slanted.height), (5, 40, 40), "{slanted:?}");
 	assert!((35..=36).contains(&slanted.width), "{slanted:?}");
 	assert!(!raster(&mut fonts, "D", false).color);
+}
+
+/// Preserved-space paragraph style in `direction`.
+fn pre(direction: Direction) -> ParagraphStyle {
+	ParagraphStyle { white_space: WhiteSpace::Pre, direction, ..ParagraphStyle::default() }
+}
+
+/// Glyph clusters of `paragraph`'s first line in visual order.
+fn visual_clusters(paragraph: &Paragraph) -> Vec<u32> {
+	paragraph.lines[0]
+		.runs
+		.iter()
+		.flat_map(|run| run.glyphs.iter().map(|glyph| glyph.cluster))
+		.collect()
+}
+
+#[test]
+fn plain_text_stays_off_the_bidi_path() {
+	let mut fonts = fonts();
+	let plain =
+		layout(&mut fonts, &text("Canvas 日本語", &sans(14.0)), None, &pre(Direction::Ltr));
+	assert!(!plain.is_bidi() && !plain.is_rtl());
+	let auto = layout(&mut fonts, &text("Canvas", &sans(14.0)), None, &pre(Direction::Auto));
+	assert!(!auto.is_bidi());
+}
+
+#[test]
+fn rtl_paragraph_reads_right_to_left() {
+	let mut fonts = fonts();
+	// Hebrew alef, bet, gimel: two bytes each.
+	let paragraph = layout(&mut fonts, &text("אבג", &sans(14.0)), None, &pre(Direction::Rtl));
+	assert!(paragraph.is_bidi() && paragraph.is_rtl());
+	assert_eq!(visual_clusters(&paragraph), [4, 2, 0]);
+	let width = paragraph.lines[0].width;
+	let x = |offset| paragraph.caret(7, offset).0;
+	assert!((x(0) - width).abs() < 1e-3, "start {} of {width}", x(0));
+	assert!(x(0) > x(2) && x(2) > x(4) && x(4) > x(6), "{:?}", [x(0), x(2), x(4), x(6)]);
+	assert!(x(6).abs() < 1e-3, "end {}", x(6));
+	let y = paragraph.lines[0].height * 0.5;
+	assert_eq!(paragraph.hit(width - 0.5, y), (7, 0));
+	assert_eq!(paragraph.hit(0.5, y), (7, 6));
+	assert_eq!(paragraph.hit(x(2) + 0.5, y), (7, 2));
+	assert_eq!(paragraph.hit(x(2) - 0.5, y), (7, 2));
+	// Left moves forward through the text, right backward; the ends stop.
+	assert_eq!(paragraph.visual_step(7, 0, false), Some((7, 2)));
+	assert_eq!(paragraph.visual_step(7, 2, true), Some((7, 0)));
+	assert_eq!(paragraph.visual_step(7, 6, false), None);
+	assert_eq!(paragraph.visual_step(7, 0, true), None);
+	assert_eq!(paragraph.line_bounds(0), Some(((7, 0), (7, 6))));
+}
+
+#[test]
+fn mixed_text_reorders_only_the_right_to_left_run() {
+	let mut fonts = fonts();
+	// "abc " 0..4, Hebrew 4..10 (alef 4, bet 6, gimel 8), " def" 10..14.
+	let paragraph =
+		layout(&mut fonts, &text("abc אבג def", &sans(14.0)), None, &pre(Direction::Ltr));
+	assert!(paragraph.is_bidi() && !paragraph.is_rtl());
+	assert_eq!(visual_clusters(&paragraph), [0, 1, 2, 3, 8, 6, 4, 10, 11, 12, 13]);
+	let x = |offset| paragraph.caret(7, offset).0;
+	assert!(x(0) < x(3) && x(3) < x(8) && x(8) < x(6) && x(6) < x(4), "{:?}", [
+		x(0),
+		x(3),
+		x(8),
+		x(6),
+		x(4)
+	]);
+	// Before alef and before the space after the Hebrew: both at its right
+	// edge.
+	assert!((x(4) - x(10)).abs() < 1e-3);
+	assert!(x(10) < x(14));
+	// Every right step moves right, passing the boundary's other offset.
+	let steps: Vec<_> = [3, 8, 6, 4, 11]
+		.iter()
+		.map(|&from| paragraph.visual_step(7, from, true).map(|(_, at)| at))
+		.collect();
+	assert_eq!(steps, [Some(8), Some(6), Some(4), Some(11), Some(12)]);
+	assert_eq!(paragraph.visual_step(7, 11, false), Some((7, 10)));
+	assert_eq!(paragraph.visual_step(7, 10, false), Some((7, 6)));
+	// "abc א" is visually split; the Hebrew word alone is one piece.
+	assert_eq!(paragraph.selection_rects((7, 0), (7, 6)).len(), 2);
+	let hebrew = paragraph.selection_rects((7, 10), (7, 4));
+	assert_eq!(hebrew.len(), 1, "{hebrew:?}");
+	assert!((hebrew[0].0 + hebrew[0].2 - x(4)).abs() < 1e-3);
+	assert!((hebrew[0].0 - x(3)).abs() > 1.0, "starts after the space");
+}
+
+#[test]
+fn auto_direction_lays_arabic_out_right_to_left_around_latin() {
+	let mut fonts = fonts();
+	// Arabic seen, lam, alef, meem (8 bytes; lam-alef may ligate), a space,
+	// then "abc" 9..12.
+	let paragraph =
+		layout(&mut fonts, &text("سلام abc", &sans(14.0)), None, &pre(Direction::Auto));
+	assert!(paragraph.is_bidi() && paragraph.is_rtl());
+	let x = |offset| paragraph.caret(7, offset).0;
+	let width = paragraph.lines[0].width;
+	assert!(x(9).abs() < 1e-3, "Latin starts at the left: {}", x(9));
+	assert!(x(9) < x(12) && x(12) < x(8), "{:?}", [x(9), x(12), x(8)]);
+	assert!(x(8) < x(6) && x(6) < x(4) && x(4) < x(2) && x(2) < x(0), "{:?}", [
+		x(8),
+		x(6),
+		x(4),
+		x(2),
+		x(0)
+	]);
+	assert!((x(0) - width).abs() < 1e-3);
+	let y = paragraph.lines[0].height * 0.5;
+	assert_eq!(paragraph.hit(x(10) + 0.1, y), (7, 10), "inside the Latin run");
+}
+
+#[test]
+fn rtl_lines_break_and_locate_logically() {
+	let mut fonts = fonts();
+	let para = ParagraphStyle { white_space: WhiteSpace::PreWrap, ..pre(Direction::Rtl) };
+	// Hebrew 0..6, line break 6, "ab" 7..9.
+	let paragraph = layout(&mut fonts, &text("אבג\nab", &sans(14.0)), None, &para);
+	assert_eq!(paragraph.lines.len(), 2);
+	assert_eq!(paragraph.line_bounds(0), Some(((7, 0), (7, 6))));
+	assert_eq!(paragraph.line_bounds(1), Some(((7, 7), (7, 9))));
+	// The end of the Hebrew line is its left edge; the next line's start is
+	// before "a".
+	let (end, y, _) = paragraph.caret(7, 6);
+	assert!(end.abs() < 1e-3 && y == 0.0, "{end} {y}");
+	let (start, y, _) = paragraph.caret(7, 7);
+	assert_eq!(y, paragraph.lines[1].y);
+	assert!(start < paragraph.caret(7, 9).0);
+	// Going forward (left) off the first line lands on the second.
+	assert_eq!(paragraph.visual_step(7, 6, false), Some((7, 7)));
 }

@@ -22,6 +22,7 @@ stencil-image = { workspace = true, optional = true }
 thiserror.workspace = true
 tiny-skia = { workspace = true, optional = true }
 tracing.workspace = true
+unicode-bidi.workspace = true
 unicode-linebreak.workspace = true
 xutf.workspace = true
 
