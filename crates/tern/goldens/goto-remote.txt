@@ -1,4 +1,4 @@
-# Go to directory (⇧⌘G) and Insert path (⌘P) in a pane on a remote host: the browser lists and
+# Go to directory (⇧⌘G) and Insert path (⌥⌘P) in a pane on a remote host: the browser lists and
 # walks that host's files through its daemon (`ListDir`), and names the host in the field and
 # the path line. The host is an in-process daemon (see remote-hosts).
 ready

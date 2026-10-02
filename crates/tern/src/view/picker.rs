@@ -4,7 +4,7 @@
 //!   or solid) and the density (islands or compact). Arrowing previews the
 //!   highlighted option across the whole window, ↵ (or a click) keeps it, Esc
 //!   or a press outside restores what was there.
-//! - **Go to directory** (⇧⌘G) and **Insert path** (⌘P): one file browser
+//! - **Go to directory** (⇧⌘G) and **Insert path** (⌥⌘P): one file browser
 //!   ([`crate::browse`]) with two entry points. It starts in the focused pane's
 //!   directory. With no query it lists the directory's children; typing
 //!   fuzzy-matches across the tree under it (walked in the background, bounded,

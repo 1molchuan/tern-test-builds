@@ -458,7 +458,11 @@ fn escape(bytes: &[u8]) -> String {
 pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+shift+p", "palette"),
 	("apple:cmd+k", "palette"),
-	("shift+cmd+p", "palette"),
+	// VS Code's pair: ⇧⌘P lists the commands, ⌘P opens a file (below). PCs
+	// keep Ctrl+Shift+P for the palette (Ctrl+P is the shell's); kitty's
+	// help key lists the commands there.
+	("apple:shift+cmd+p", "show_commands"),
+	("pc:ctrl+shift+f1", "show_commands"),
 	("pc:ctrl+shift+t", "new_tab"),
 	("cmd+t", "new_tab"),
 	("cmd+n", "new_window"),
@@ -618,7 +622,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+shift+x", "next_prompt"),
 	("apple:cmd+down", "next_prompt"),
 	("shift+cmd+k", "clear"),
-	("apple:cmd+p", "insert_path"),
+	("apple:alt+cmd+p", "insert_path"),
 	("pc:ctrl+shift+/", "insert_path"),
 	// Ctrl+Shift font keys by position: where ⇧0 types `=` (Turkish Q),
 	// Ctrl+Shift+0 stays tab 10.
@@ -643,6 +647,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("apple:cmd+q", "quit"),
 	("pc:alt+f4", "quit"),
 	("apple:cmd+o", "open_file"),
+	("apple:cmd+p", "open_file"),
 	("apple:shift+cmd+o", "open_database_read_only"),
 	// DB4S's Ctrl+Shift+O splits down on PCs (Windows Terminal's).
 	("pc:ctrl+alt+shift+o", "open_database_read_only"),
@@ -1522,8 +1527,9 @@ mod tests {
 		assert_eq!(first(Key::Char('l'), false, true, false, true), run(Command::NextLayout));
 		assert_eq!(shift_cmd(Key::Char('G')), Some(Action::FindStep(false)));
 		assert_eq!(cmd(Key::Char('g')), Some(Action::FindStep(true)));
-		assert_eq!(cmd(Key::Char('p')), run(Command::InsertPath));
-		assert_eq!(shift_cmd(Key::Char('P')), Some(Action::Palette));
+		assert_eq!(cmd(Key::Char('p')), run(Command::OpenFile));
+		assert_eq!(shift_cmd(Key::Char('P')), run(Command::ShowCommands));
+		assert_eq!(first(Key::Char('p'), false, false, true, true), run(Command::InsertPath));
 		assert_eq!(first(Key::Left, false, true, false, true), Some(Action::Resize(Dir::Left)));
 		assert_eq!(first(Key::Left, true, false, true, true), run(Command::MovePane(Dir::Left)));
 		assert_eq!(first(Key::Left, false, false, true, true), Some(Action::Focus(Dir::Left)));

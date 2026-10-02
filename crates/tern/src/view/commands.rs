@@ -271,6 +271,9 @@ pub enum Command {
 	/// Copy (and save) the window rendered offscreen on a backdrop of the
 	/// theme's colors.
 	Screenshot,
+	/// List the commands alone (the palette's Commands scope, VS Code's
+	/// Show All Commands).
+	ShowCommands,
 	/// Open a file (the palette's Files scope).
 	OpenFile,
 	/// Open a new note (Markdown kept with the session) beside the
@@ -325,7 +328,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 157] = [
+	pub const ALL: [Self; 158] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -461,6 +464,7 @@ impl Command {
 		Self::InterfaceStyle,
 		Self::Screenshot,
 		Self::Fps,
+		Self::ShowCommands,
 		Self::OpenFile,
 		Self::NewNote,
 		Self::SessionNote,
@@ -623,6 +627,7 @@ impl Command {
 			Self::DisconnectHost => "Disconnect from host…",
 			Self::Fps => "Debug: Show FPS",
 			Self::Screenshot => "Screenshot",
+			Self::ShowCommands => "Show all commands",
 			Self::OpenFile => "Open file…",
 			Self::NewNote => "New note",
 			Self::SessionNote => "Session note",
@@ -786,6 +791,7 @@ impl Command {
 			Self::Preferences => "preferences",
 			Self::Fps => "fps",
 			Self::Screenshot => "screenshot",
+			Self::ShowCommands => "show_commands",
 			Self::OpenFile => "open_file",
 			Self::NewNote => "new_note",
 			Self::SessionNote => "session_note",
@@ -963,6 +969,7 @@ impl Command {
 			Self::DisconnectHost => Icon::X,
 			Self::Fps => Icon::Gauge,
 			Self::Screenshot => Icon::Image,
+			Self::ShowCommands => Icon::Slash,
 			Self::OpenFile => Icon::File,
 			Self::NewNote | Self::SessionNote | Self::PaneNote => Icon::Pen,
 			Self::ReopenNote => Icon::Rewind,
@@ -1492,6 +1499,10 @@ impl Command {
 			},
 			Self::Screenshot => {
 				screenshot(app);
+				return;
+			},
+			Self::ShowCommands => {
+				palette::open_commands(app);
 				return;
 			},
 			Self::OpenFile => {

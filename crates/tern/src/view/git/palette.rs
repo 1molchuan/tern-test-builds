@@ -469,6 +469,7 @@ pub fn search(ctx: &Context<'_>, scope: Scope, query: &str) -> Vec<Section> {
 		Scope::All => {
 			&[Group::Editor, Group::Commands, Group::Branches, Group::Commits, Group::Files]
 		},
+		Scope::Commands => &[Group::Editor, Group::Commands],
 		Scope::Branches => &[Group::Branches],
 		Scope::Commits => &[Group::Commits],
 		_ => &[],

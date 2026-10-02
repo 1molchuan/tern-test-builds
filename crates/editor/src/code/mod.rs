@@ -2814,7 +2814,7 @@ impl CodeView {
 		self.a11y_due = ui.now + A11Y_MS;
 	}
 
-	/// Inserts `s` at every selection (⌘P path insert, host actions);
+	/// Inserts `s` at every selection (Tern's Insert path, host actions);
 	/// returns the transaction for [`EditorHost::edited`], `None` when
 	/// read-only.
 	pub fn insert_text<A: 'static>(

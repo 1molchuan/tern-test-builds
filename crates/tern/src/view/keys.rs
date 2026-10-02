@@ -30,7 +30,8 @@
 //!
 //! | keys | action |
 //! |---|---|
-//! | ⌘K, ⇧⌘P | palette |
+//! | ⌘K | palette |
+//! | ⇧⌘P | the palette's commands alone (its Commands scope; `>` in the palette lists them too, ⌫ on the empty query goes to Files) |
 //! | ⌘T | new tab (in the focused pane's directory; a shell or an agent, per Preferences › General) |
 //! | ⇧⌘T / ⇧⌘A | new shell block / agent block (a split of the focused pane) |
 //! | ⇧⌘B | new browser block (a split of the focused pane, its address field focused); ⌥⌘-click on a link opens it in one |
@@ -71,7 +72,7 @@
 //! | ⇧⌘S | horizontal ↔ vertical tabs |
 //! | ⌃⇧⇥ | show the previous tab (the last one shown; again: back) |
 //! | ⇧⌘G | go to directory (a new tab there; ⌘↵ a split), or the newer find match while the find bar is open (in a code or hex view, its previous match) |
-//! | ⌘P | insert a path at the cursor |
+//! | ⌥⌘P | insert a path at the cursor |
 //! | ↑↓ ⌃P ⌃N ⇥ ⇧⇥ / ↵ → / Esc ⌃G / ⌃W | with the shell's Tab completions open (`complete`): move / accept / dismiss / clear the filter; ⌫ on an empty filter dismisses and erases on the line |
 //! | ⌃⌘P | picture in picture: pop the focused split pane out over the block taking its place; on a focused picture in picture, return it to its split |
 //! | ⌃⌥⌘P | hide every picture in picture of the tab against its edge, or show them |
@@ -80,7 +81,7 @@
 //! | ⌥ held over a picture in picture | see-through and click-through while held |
 //! | ⇧⌥⌘←↑→↓ | move the focused pane past its neighbor that way (or to that edge of the tab); the palette's Move pane to tab… moves it into another tab. With the mouse: drag a pane's grip |
 //! | ⌘, | settings (the preferences page; on macOS the menu bar's Settings… item takes it first). Open: ⌘F searches, Esc clears the search or closes, ⌘W closes |
-//! | ⌘O | open a file (the palette's Files scope: fuzzy over the focused pane's directory) |
+//! | ⌘P, ⌘O | open a file (the palette's Files scope: fuzzy over the focused pane's directory) |
 //! | ⌥⌘N | new note: an empty Markdown block beside the focused one, rendered, kept with the session (no file to name; closing it offers Undo) |
 //! | ⌘Z | while a closed note's Undo toast is up: bring the note back (else ⌘Z is the focused view's own) |
 //! | ⌥⌘G | new git block (on the focused pane's checkout, beside it) |
@@ -131,7 +132,7 @@
 //! | ⌥Z | wrap lines on or off (per kind, saved) |
 //! | ⌥F5 / ⇧⌥F5 | next / previous git change (Rendered Markdown; code views take them themselves) |
 //! | ⌘L | the location field (a path, or `:line[:col]`) |
-//! | ⌘P | insert a path at the caret |
+//! | ⌥⌘P | insert a path at the caret |
 //! | ⌘W | close the block (asks first with unsaved changes) |
 //! | Esc | close the open menu, rename field, preferences, find bar or glass HUD |
 //! | ⌘Q | quit |

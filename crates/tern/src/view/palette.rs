@@ -11,6 +11,13 @@
 //! footer teaches the switcher's chord (the keymap's, `⌃⌘K` by default) for
 //! those who came by the button.
 //!
+//! The Commands scope (⇧⌘P, VS Code's Show All Commands) lists only what
+//! runs something: commands, the focused SQLite or notebook block's actions
+//! and, in a git repository, the open diff's and git commands. A query
+//! starting with `>` in any other scope switches to it, the rest staying
+//! the query; ⌫ on its empty query goes back to the scope `>` left, or to
+//! Files after ⇧⌘P, as deleting VS Code's `>` turns its box into Go to File.
+//!
 //! A query that reads as a web address (`example.com`, `localhost:3000`,
 //! `https://…`) lists two rows first: open it in a browser block of its own
 //! tab, or in a browser block split beside the focused pane.
@@ -21,7 +28,7 @@
 //!
 //! A query that names a file (`/…`, `~/…`, `./…`, or a path relative to the
 //! focused pane's directory that exists there) lists "Open …" and "Open …
-//! in a split" first. The Files scope (⌘O) fuzzy-finds files under the
+//! in a split" first. The Files scope (⌘P, ⌘O) fuzzy-finds files under the
 //! focused pane's directory (a bounded, gitignore-aware background walk on
 //! the pane's host, [`crate::browse`]), recently opened files on top;
 //! `path:line[:col]` opens at that line. ↵ opens it in the default place,
@@ -56,6 +63,9 @@ pub enum Scope {
 	/// Panes, sessions and commands (and the git rows in a repository).
 	#[default]
 	All,
+	/// Commands alone: Tern's, the focused block's and the focused
+	/// repository's.
+	Commands,
 	/// Sessions, with a row creating one named after the query.
 	Sessions,
 	/// Hosts, with a row adding one.
@@ -74,6 +84,7 @@ impl Scope {
 	/// Every scope, in cycling order.
 	pub const ALL: &[Self] = &[
 		Self::All,
+		Self::Commands,
 		Self::Files,
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Self::Branches,
@@ -87,6 +98,7 @@ impl Scope {
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::All => "All",
+			Self::Commands => "Commands",
 			Self::Sessions => "Sessions",
 			Self::Hosts => "Hosts",
 			Self::Files => "Files",
@@ -101,9 +113,10 @@ impl Scope {
 	const fn placeholder(self) -> &'static str {
 		match self {
 			Self::All => "Run a command or go to a pane…",
+			Self::Commands => "Run a command…",
 			Self::Sessions => "Find or create a session…",
 			Self::Hosts => "Find a host…",
-			Self::Files => "Open a file…  (path:line)",
+			Self::Files => "Open a file…  (path:line, > for commands)",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Branches => "Switch to a branch…",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -221,6 +234,9 @@ pub struct Palette {
 	shown:          (u64, u64),
 	/// What it lists.
 	scope:          Scope,
+	/// Where ⌫ on an empty query goes from the Commands scope: the scope
+	/// `>` left, or Files after ⇧⌘P (`None`: reached otherwise).
+	back:           Option<Scope>,
 	/// The scope tabs, parallel to [`Scope::ALL`].
 	scopes:         Vec<NodeId>,
 	/// The Files scope's walk: its root, and the listing while it runs.
@@ -250,7 +266,7 @@ pub fn mount(app: &mut Tern) {
 					<i:search/>
 					<input ref=input autocomplete="off" spellcheck="false" placeholder={Scope::All.placeholder()}
 						aria-label="Search"
-						on:input={|app: &mut Tern, _| relist(app)}
+						on:input={|app: &mut Tern, _| typed(app)}
 						on:keydown={keydown}/>
 					<Kbd key="esc"/>
 				</div>
@@ -291,12 +307,20 @@ pub fn open_scope(app: &mut Tern, scope: Scope) {
 	set_scope(app, scope);
 }
 
+/// Opens the palette in the Commands scope (⇧⌘P); ⌫ on its empty query
+/// lists Files, VS Code's ⇧⌘P box turning into its ⌘P one.
+pub fn open_commands(app: &mut Tern) {
+	open_scope(app, Scope::Commands);
+	app.palette.back = Some(Scope::Files);
+}
+
 /// Lists `scope` (the query stays).
 pub fn set_scope(app: &mut Tern, scope: Scope) {
 	if scope == Scope::Files && app.palette.scope != Scope::Files {
 		start_walk(app);
 	}
 	app.palette.scope = scope;
+	app.palette.back = None;
 	let input = app.palette.input;
 	app.ui.set_attr(input, "placeholder", scope.placeholder());
 	let repo = in_repo(app);
@@ -380,6 +404,23 @@ pub const fn is_open(app: &Tern) -> bool {
 pub fn set_query(app: &mut Tern, query: &str) {
 	let input = app.palette.input;
 	app.ui.set_input_value(input, query);
+	typed(app);
+}
+
+/// Re-lists for the query typed. A leading `>` is VS Code's commands
+/// prefix: dropped, and outside the Commands scope it switches there,
+/// remembering the scope it left for ⌫.
+fn typed(app: &mut Tern) {
+	let input = app.palette.input;
+	if let Some(rest) = app.ui.input_value(input).strip_prefix('>').map(str::to_owned) {
+		app.ui.set_input_value(input, &rest);
+		let from = app.palette.scope;
+		if from != Scope::Commands {
+			set_scope(app, Scope::Commands);
+			app.palette.back = Some(from);
+			return;
+		}
+	}
 	relist(app);
 }
 
@@ -496,14 +537,16 @@ fn host_items(app: &Tern) -> Vec<Item> {
 }
 
 /// Every candidate of the scope: the current session's panes, sessions,
-/// git rows and commands (All), sessions (Sessions), hosts (Hosts) or a
-/// repository's branches or commits (Branches, Commits).
+/// git rows and commands (All), what runs something (Commands), sessions
+/// (Sessions), hosts (Hosts) or a repository's branches or commits
+/// (Branches, Commits).
 fn items(app: &Tern, query: &str) -> Vec<Item> {
 	let s = &app.session;
 	match app.palette.scope {
 		Scope::Sessions => return space_items(app, query, true),
 		Scope::Hosts => return host_items(app),
 		Scope::Files => return file_items(app, query),
+		Scope::Commands => return command_items(app, query),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Scope::Branches | Scope::Commits => return git_items(app, query),
 		Scope::All => {},
@@ -560,6 +603,21 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		}
 	}
 	out.extend(space_items(app, query, false));
+	out.extend(command_items(app, query));
+	out
+}
+
+/// The rows that run something (All and Commands): the focused
+/// repository's git rows (in All also a few branches, commits and changed
+/// files), the focused SQLite or notebook block's actions and every
+/// available command.
+#[cfg_attr(
+	any(target_arch = "wasm32", target_os = "ios"),
+	expect(unused_variables, reason = "only the git rows read the query")
+)]
+fn command_items(app: &Tern, query: &str) -> Vec<Item> {
+	let s = &app.session;
+	let mut out = Vec::new();
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	out.extend(git_items(app, query));
 	// The focused SQLite block's actions (the block's and its area's).
@@ -1215,8 +1273,18 @@ pub(super) fn ctrl_key(ev: &Event) -> bool {
 	mods.ctrl && !mods.meta && !mods.alt
 }
 
-/// The field's keys: ↑/↓ (⌃P/⌃N) move, ↵ runs, Esc closes.
+/// The field's keys: ↑/↓ (⌃P/⌃N) move, ↵ runs, Esc closes, ⌫ on an empty
+/// query goes back from the Commands scope ([`Palette::back`]).
 fn keydown(app: &mut Tern, ev: &mut Event) {
+	if matches!(ev.key, Some(Key::Backspace))
+		&& let Some(back) = app.palette.back
+		&& app.ui.input_value(app.palette.input).is_empty()
+	{
+		set_scope(app, back);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	let n = app.palette.rows.len();
 	let step = |app: &mut Tern, d: isize| {
 		if n > 0 {
