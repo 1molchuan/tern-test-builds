@@ -261,6 +261,14 @@ impl Session {
 		stencil_window::perf::launch_mark("daemon");
 	}
 
+	/// Whether this machine's side of the window has settled: past the first
+	/// frame ([`Session::set_wake`]), with no move to Applications or stale
+	/// daemon question pending, so the structure blocks open into stays.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub const fn local_settled(&self) -> bool {
+		self.wake.is_some() && !self.daemon_deferred && self.stale_daemon.is_none()
+	}
+
 	/// Holds [`Session::attach_daemon`] back until [`Session::resume_daemon`]
 	/// (boot, while Tern offers to move itself to Applications: a daemon
 	/// started now would run from the copy that is going away and keep its
