@@ -17,8 +17,13 @@
 //!   relative to the pane's directory when it is inside it. In a pane on a
 //!   remote host both browse that host's files through its daemon
 //!   ([`browse::Source`]) and name the host in the field and the path line.
-//! - **Move pane to tab…**: the session's other tabs and a new tab; ↵ moves the
-//!   focused pane there (the keyboard twin of dropping a pane on a tab).
+//! - **Move pane to tab…**: the session's other tabs, a new tab, then the
+//!   other sessions' tabs on the focused pane's host (`Session › tab`); ↵
+//!   moves the focused pane there (the keyboard twin of dropping a pane on a
+//!   tab).
+//! - **Move pane to session…**: the other sessions on the focused pane's
+//!   host; ↵ moves the pane into a new tab there (the keyboard twin of
+//!   dropping a pane on a session).
 //! - **Picture in picture over…**: every split block of every tab on the
 //!   focused block's host; ↵ floats the focused block over it (bottom right).
 //!
@@ -113,6 +118,8 @@ enum Mode {
 	},
 	/// Move pane `0` to a tab.
 	MoveTo(u64),
+	/// Move pane `0` to a session.
+	MoveToSession(u64),
 	/// Float pane `0` over a block.
 	PipOver(u64),
 }
@@ -132,6 +139,8 @@ enum Pick {
 	Tab(usize),
 	/// A new tab.
 	NewTab,
+	/// A new tab in space `0`.
+	Space(u64),
 	/// Block `0` (a split pane of some tab).
 	Block(u64),
 }
@@ -346,6 +355,16 @@ pub fn open_move(app: &mut Tern) {
 	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "move"), (&["esc"], "cancel")]);
 }
 
+/// Opens Move pane to session for the focused pane.
+pub fn open_move_to_session(app: &mut Tern) {
+	let Some(pane) = app.session.focus_id() else {
+		return;
+	};
+	let mode = Mode::MoveToSession(pane);
+	open(app, mode, Icon::Layers, "Move pane to session", "Move the pane to a new tab in…");
+	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "move"), (&["esc"], "cancel")]);
+}
+
 /// Opens Picture in picture over… for the focused block.
 pub fn open_pip_over(app: &mut Tern) {
 	let Some(pane) = app.session.focus_id() else {
@@ -487,6 +506,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 		Mode::Browse { kind: Browse::Goto, dir, .. } => ("goto", Some(display_path(dir))),
 		Mode::Browse { kind: Browse::Insert, dir, .. } => ("insert", Some(display_path(dir))),
 		Mode::MoveTo(_) => ("move", None),
+		Mode::MoveToSession(_) => ("move-session", None),
 		Mode::PipOver(_) => ("pip-over", None),
 	};
 	let selected = p.rows.get(p.sel).map(|&r| app.ui.text_content(r));
@@ -819,6 +839,7 @@ fn rows(app: &Tern, query: &str) -> Vec<Row> {
 		Some(Mode::Style(before)) => style_rows(*before, query),
 		Some(Mode::Browse { kind, dir, .. }) => browse_rows(p, *kind, dir, query),
 		Some(Mode::MoveTo(pane)) => move_rows(app, *pane, query),
+		Some(Mode::MoveToSession(pane)) => session_rows(app, *pane, query),
 		Some(Mode::PipOver(pane)) => owner_rows(app, *pane, query),
 	}
 }
@@ -867,35 +888,37 @@ fn owner_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 	out
 }
 
-/// The rows of Move pane to tab: the current session's other tabs, then a
-/// new tab.
+/// The rows of Move pane to tab: the current session's other tabs, a new
+/// tab, then the other sessions' tabs on the pane's host, each labeled
+/// `Session › tab` (a pane cannot move to another host).
 fn move_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 	let s = &app.session;
+	let row = |i: usize, group: &'static str, dim: String| {
+		let tab = &s.tabs[i];
+		let label = s.tab_title(tab);
+		let hits = fuzzy(query, &format!("{dim}{label}"))?.hits;
+		let deck = deck::Deck::of(s, tab);
+		let sub = s
+			.pane(tab.focus)
+			.map(|p| display_path(&p.cwd))
+			.unwrap_or_default();
+		Some(Row {
+			pick: Pick::Tab(i),
+			group,
+			icon: Icon::Terminal,
+			dim,
+			label,
+			hits,
+			sub,
+			check: false,
+			deck: Some(deck),
+		})
+	};
 	let mut out: Vec<Row> = s
 		.space_tabs(s.space)
 		.into_iter()
 		.filter(|&i| !s.tabs[i].root.contains(pane))
-		.filter_map(|i| {
-			let tab = &s.tabs[i];
-			let label = s.tab_title(tab);
-			let hits = fuzzy(query, &label)?.hits;
-			let deck = deck::Deck::of(s, tab);
-			let sub = s
-				.pane(tab.focus)
-				.map(|p| display_path(&p.cwd))
-				.unwrap_or_default();
-			Some(Row {
-				pick: Pick::Tab(i),
-				group: "Tabs",
-				icon: Icon::Terminal,
-				dim: String::new(),
-				label,
-				hits,
-				sub,
-				check: false,
-				deck: Some(deck),
-			})
-		})
+		.filter_map(|i| row(i, "Tabs", String::new()))
 		.collect();
 	let alone = s.tab().is_some_and(|t| t.root.leaves().len() < 2);
 	if !alone && let Some(m) = fuzzy(query, "New tab") {
@@ -911,7 +934,49 @@ fn move_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 			deck:  None,
 		});
 	}
+	for space in other_spaces(app, pane) {
+		let dim = format!("{} › ", space.name);
+		out.extend(
+			s.space_tabs(space.id)
+				.into_iter()
+				.filter_map(|i| row(i, "Other sessions", dim.clone())),
+		);
+	}
 	out
+}
+
+/// The rows of Move pane to session: the other sessions on the pane's
+/// host.
+fn session_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
+	let s = &app.session;
+	other_spaces(app, pane)
+		.into_iter()
+		.filter_map(|space| {
+			let hits = fuzzy(query, &space.name)?.hits;
+			let tabs = s.space_tabs(space.id).len();
+			Some(Row {
+				pick: Pick::Space(space.id),
+				group: "Sessions",
+				icon: Icon::Layers,
+				dim: String::new(),
+				label: space.name.clone(),
+				hits,
+				sub: format!("{tabs} tab{}", if tabs == 1 { "" } else { "s" }),
+				check: false,
+				deck: None,
+			})
+		})
+		.collect()
+}
+
+/// The sessions besides the current one on pane `pane`'s host, in
+/// switcher order.
+fn other_spaces(app: &Tern, pane: u64) -> Vec<&crate::session::Space> {
+	let s = &app.session;
+	s.host_spaces(crate::session::hosts::host_of(pane))
+		.into_iter()
+		.filter(|space| space.id != s.space)
+		.collect()
 }
 
 /// Rebuilds the list.
@@ -1062,6 +1127,11 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 			app.session.move_pane_to_new_tab(pane);
 			app.render();
 			super::stage::focus_grid(app);
+		},
+		(Mode::MoveToSession(pane), Pick::Space(space)) => {
+			close(app);
+			app.session.move_pane_to_space(pane, space);
+			app.render();
 		},
 		(Mode::PipOver(pane), Pick::Block(owner)) => {
 			close(app);

@@ -15,19 +15,26 @@
 //! ([`Session::move_pane`](crate::session::Session::move_pane)) and the
 //! panes fly to their new slots (`stage`'s motion). Tabs in the tab bar
 //! and the vertical tab list accept
-//! it too ([`attach_tab`]): the pane moves into that tab. A pane dropped on
-//! itself or its own tab changes nothing; Esc or dropping elsewhere cancels.
+//! it too ([`attach_tab`]): the pane moves into that tab, in any session.
+//! The session button and the vertical list's session heads take it into a
+//! new tab of that session ([`attach_space`]). A pane dropped on itself or
+//! its own tab changes nothing; one dropped on another host's session or
+//! tab stays put and a toast says why; Esc or dropping elsewhere cancels.
 //! Files dragged over a pane show where they land on the same overlay
 //! ([`show_on_pane`], from `files::drag`).
 //!
 //! **Keyboard.** ⌃⌥←↑→↓ moves the focused pane past its neighbor that way
-//! (or to that edge of the tab), and the palette's Move pane to tab… is
-//! the drop onto a tab (see `keys`).
+//! (or to that edge of the tab), and the palette's Move pane to tab… and
+//! Move pane to session… are the drops onto a tab and a session (see
+//! `keys`).
 
 use stencil_ui::{DragData, DragOps, DropOp, Event, EventKind, NodeId, PointerButton, ui};
 
 use super::Tern;
-use crate::layout::{Dir, Place, Rect};
+use crate::{
+	layout::{Dir, Place, Rect},
+	session::hosts::host_of,
+};
 
 /// Pointer travel (px) before a press on a handle becomes a drag.
 const THRESHOLD: f32 = 4.0;
@@ -116,14 +123,12 @@ pub fn attach_tab(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, index: usize) {
 		let Some(pane) = accepts(app, ev) else {
 			return;
 		};
-		let own = app
-			.session
-			.tabs
-			.get(index)
-			.is_some_and(|t| t.root.contains(pane));
+		let tab = app.session.tabs.get(index);
+		let own = tab.is_some_and(|t| t.root.contains(pane));
 		ev.set_drop_operation((!own).then_some(DropOp::Move));
 		ev.stop();
-		app.ui.toggle_class(node, "drop", !own);
+		let fits = tab.is_some_and(|t| host_of(t.space) == host_of(pane));
+		app.ui.toggle_class(node, "drop", !own && fits);
 	};
 	ui.on(node, EventKind::DragEnter, over);
 	ui.on(node, EventKind::DragOver, over);
@@ -137,9 +142,48 @@ pub fn attach_tab(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, index: usize) {
 		};
 		ev.stop();
 		clear(app);
-		if app.session.move_pane_to_tab(pane, index) {
-			app.render();
-		}
+		// A refusal (another host) toasts.
+		app.session.move_pane_to_tab(pane, index);
+		app.render();
+	});
+}
+
+/// Makes element `node` take dropped panes into a new tab of space `space`
+/// (`None`: the current one, for the tab bar's session button).
+pub fn attach_space(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, space: Option<u64>) {
+	let over = move |app: &mut Tern, ev: &mut Event| {
+		let Some(pane) = accepts(app, ev) else {
+			return;
+		};
+		let s = &app.session;
+		let space = space.unwrap_or(s.space);
+		// A tab's only pane is already a tab of its own session.
+		let own = s
+			.tabs
+			.iter()
+			.find(|t| t.holds(pane))
+			.is_none_or(|t| t.space == space && t.root.leaves() == [pane]);
+		ev.set_drop_operation((!own).then_some(DropOp::Move));
+		ev.stop();
+		let fits = !own && host_of(pane) == host_of(space);
+		app.ui.toggle_class(node, "drop", fits);
+	};
+	ui.on(node, EventKind::DragEnter, over);
+	ui.on(node, EventKind::DragOver, over);
+	ui.on(node, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| {
+		app.ui.remove_class(node, "drop");
+	});
+	ui.on(node, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
+		app.ui.remove_class(node, "drop");
+		let Some(pane) = payload(ev) else {
+			return;
+		};
+		ev.stop();
+		clear(app);
+		let space = space.unwrap_or(app.session.space);
+		// A refusal (another host) toasts.
+		app.session.move_pane_to_space(pane, space);
+		app.render();
 	});
 }
 

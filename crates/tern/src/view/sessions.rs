@@ -1,9 +1,10 @@
 //! The session button: the current session's name first in the tab bar. A
-//! press opens the palette's Sessions scope, the session switcher (⌃⌘K).
+//! press opens the palette's Sessions scope, the session switcher (⌃⌘K); a
+//! pane dropped on it breaks out into a new tab of the session.
 
 use stencil_ui::{NodeId, ui};
 
-use super::{Tern, commands::Command, palette, tabbar};
+use super::{Tern, commands::Command, palette, panedrag, tabbar};
 
 /// The mounted session button.
 #[derive(Clone, Debug, Default)]
@@ -35,6 +36,7 @@ pub fn mount(app: &mut Tern) {
 	if let Some(parent) = ui.parent(tabs) {
 		ui.insert_before(parent, bar.root, Some(tabs));
 	}
+	panedrag::attach_space(ui, bar.root, None);
 	app.sessions = Sessions { bar: bar.root, label: bar.label, shown: None };
 }
 

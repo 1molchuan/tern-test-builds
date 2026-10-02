@@ -1888,32 +1888,62 @@ impl Session {
 		true
 	}
 
-	/// Moves pane `pane` into tab `index`, beside that tab's focused pane
-	/// on its right. False when it is already there.
+	/// Moves pane `pane` into tab `index` (of any session), beside that
+	/// tab's focused pane on its right. False when it is already there, or
+	/// the tab is on another host (which toasts why).
 	pub fn move_pane_to_tab(&mut self, pane: u64, index: usize) -> bool {
-		let Some(target) = self
+		let Some((target, space)) = self
 			.tabs
 			.get(index)
 			.filter(|t| !t.holds(pane))
-			.map(Tab::zoom_target)
+			.map(|t| (t.zoom_target(), t.space))
 		else {
 			return false;
 		};
-		self.move_pane(pane, target, Place::Edge(Dir::Right))
+		self.tab_of(pane).is_some()
+			&& !self.off_host(pane, space)
+			&& self.move_pane(pane, target, Place::Edge(Dir::Right))
 	}
 
-	/// Moves pane `pane` out into a tab of its own in the current session
-	/// (with its `PiPs`). False when it already is its tab's only pane.
+	/// Moves pane `pane` out into a tab of its own in its session (with its
+	/// `PiPs`). False when it already is its tab's only pane.
 	pub fn move_pane_to_new_tab(&mut self, pane: u64) -> bool {
-		let alone = self
-			.tab_of(pane)
-			.is_none_or(|at| self.tabs[at].root == Node::Leaf(pane));
-		if alone {
-			return false;
-		}
 		let Some(space) = self.tab_of(pane).map(|at| self.tabs[at].space) else {
 			return false;
 		};
+		self.move_pane_to_space(pane, space)
+	}
+
+	/// Moves pane `pane` (with its `PiPs`) into a new last tab of space
+	/// `space` and focuses it there; a pane alone in its tab takes the tab
+	/// along (its name and color). False, nothing changed, for unknown panes
+	/// or spaces, a tab's only pane into its own space, or a space on another
+	/// host (which toasts why: its program cannot move machines).
+	pub fn move_pane_to_space(&mut self, pane: u64, space: u64) -> bool {
+		let Some(at) = self.tab_of(pane) else {
+			return false;
+		};
+		if self.space_of(space).is_none() || self.off_host(pane, space) {
+			return false;
+		}
+		let from = self.tabs[at].space;
+		if self.tabs[at].root == Node::Leaf(pane) {
+			if from == space {
+				return false;
+			}
+			let mut tab = self.tabs.remove(at);
+			if self.active > at {
+				self.active -= 1;
+			}
+			tab.space = space;
+			self.tabs.push(tab);
+			self.focus(pane);
+			// Switching back to a space shows one of its own tabs.
+			let tabs = &self.tabs;
+			self.recent
+				.retain(|&sp, &mut id| tabs.iter().any(|t| t.id == id && t.space == sp));
+			return true;
+		}
 		let pips = self.detach(pane);
 		let id = self.id_on(hosts::host_of(pane));
 		self.tabs.push(Tab {
@@ -1927,6 +1957,25 @@ impl Session {
 			pips,
 		});
 		self.focus(pane);
+		true
+	}
+
+	/// Whether pane `pane` runs on another host than space `space`; then it
+	/// toasts that the pane cannot go there (its program cannot move
+	/// machines).
+	fn off_host(&mut self, pane: u64, space: u64) -> bool {
+		let (from, to) = (hosts::host_of(pane), hosts::host_of(space));
+		if from == to {
+			return false;
+		}
+		let name = |host| self.host(host).map_or_else(|| String::from("?"), |h| h.name.clone());
+		let sub = format!("{} → {}", name(from), name(to));
+		self.toasts.push(Toast {
+			level: ToastLevel::Info,
+			text: String::from("Panes can't move to another host"),
+			sub,
+			pane: None,
+		});
 		true
 	}
 
@@ -2825,6 +2874,54 @@ mod tests {
 		assert_eq!(s.focus_id(), Some(first));
 		assert_eq!(s.panes.len(), 3);
 		assert!(!s.move_pane(first, first, Place::Swap));
+	}
+
+	#[test]
+	fn panes_move_into_other_sessions_on_their_host_only() {
+		let mut s = session();
+		let home = s.space;
+		s.split(Axis::Row);
+		let moved = s.focus_id().expect("a pane");
+		let other = s.new_space(Some(String::from("other")));
+		let theirs = s.focus_id().expect("a pane");
+		s.switch_space(home);
+		// A split pane breaks out into a new last tab of the other session.
+		assert!(s.move_pane_to_space(moved, other));
+		assert_eq!(s.space, other);
+		assert_eq!(s.focus_id(), Some(moved));
+		assert_eq!(s.space_tabs(other).len(), 2);
+		assert_eq!(s.space_tabs(home).len(), 1);
+		// A tab's only pane takes its tab (name and all) back home.
+		let index = s.active;
+		s.tabs[index].name = Some(String::from("named"));
+		assert!(s.move_pane_to_space(moved, home));
+		assert_eq!(s.space, home);
+		assert_eq!(s.tab().and_then(|t| t.name.as_deref()), Some("named"));
+		assert_eq!(s.space_tabs(other).len(), 1);
+		assert!(!s.move_pane_to_space(moved, home), "already its tab in that session");
+		// Switching back shows the other session's own tab, not the one gone.
+		s.switch_space(other);
+		assert_eq!(s.focus_id(), Some(theirs));
+		// Another host's session and tabs refuse it, with a toast.
+		let remote = hosts::tagged(1, 50);
+		s.spaces.push(Space { id: remote, name: String::from("far"), locked: false });
+		s.tabs.push(Tab {
+			id:     hosts::tagged(1, 51),
+			space:  remote,
+			name:   None,
+			color:  None,
+			root:   Node::Leaf(hosts::tagged(1, 52)),
+			focus:  hosts::tagged(1, 52),
+			zoomed: false,
+			pips:   Vec::new(),
+		});
+		let before = s.tabs.len();
+		s.toasts.clear();
+		assert!(!s.move_pane_to_space(theirs, remote));
+		assert!(!s.move_pane_to_tab(theirs, before - 1));
+		assert_eq!(s.tabs.len(), before);
+		assert_eq!(s.focus_id(), Some(theirs));
+		assert_eq!(s.toasts.len(), 2);
 	}
 
 	#[test]

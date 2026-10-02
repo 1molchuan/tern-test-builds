@@ -199,6 +199,9 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 		items.push(zoom);
 	}
 	items.push(item(Command::MovePaneToTab));
+	if Command::MovePaneToSession.available(app) {
+		items.push(item(Command::MovePaneToSession));
+	}
 	items.push(MenuItem::separator());
 	items.push(item(Command::Find));
 	items.push(item(Command::OpenScrollback));

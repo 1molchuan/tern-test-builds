@@ -127,4 +127,4 @@ html.lay-studio.tn-themed .tt.on[data-tc]{background-image:none}
 .tn-tc-sw:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
 
 /* tabs take dropped panes */
-.tt.drop,.nav-row.drop{background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.7)}
+.tt.drop,.nav-row.drop,.tn-session-tab.drop,.tn-vt .nav-head.drop{background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.7)}

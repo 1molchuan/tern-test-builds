@@ -755,7 +755,10 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"drag-pane <n> [<m> left|right|up|down|center]",
 			"pick up pane n and hover it over pane m's drop zone",
 		),
-		("move-pane left|right|up|down|tab <n>|new-tab", "move the focused pane"),
+		(
+			"move-pane left|right|up|down|tab <n> [\"<session>\"]|new-tab|session \"<session>\"",
+			"move the focused pane",
+		),
 		("tidy", "Tidy tab title"),
 		("previous-tab", "Show previous tab"),
 		("session new|switch|rename|close [\"<name>\"]", "create, switch to, rename or close a session"),

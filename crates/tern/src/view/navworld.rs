@@ -20,8 +20,10 @@
 //!   active tab (reading order, 1-based) as a drag of its handle does, and
 //!   hover it over pane `m`'s zone (the drop overlay); the harness's `drop X Y
 //!   text "tern-pane:<id>" move` drops it.
-//! - `move-pane left|right|up|down`: ⇧⌥⌘ arrows; `move-pane tab <n>` /
-//!   `move-pane new-tab`: Move pane to tab.
+//! - `move-pane left|right|up|down`: ⇧⌥⌘ arrows; `move-pane tab <n>
+//!   ["<session>"]` (the current session's, or that session's `n`th tab) /
+//!   `move-pane new-tab`: Move pane to tab; `move-pane session "<session>"`:
+//!   Move pane to session (a new tab there).
 //! - `tidy`: Tidy tab title; `previous-tab`: Show previous tab.
 
 use std::{fmt, time::Instant};
@@ -65,10 +67,12 @@ pub enum Nav {
 	DragPane(usize, Option<(usize, Place)>),
 	/// `move-pane left|right|up|down`.
 	MovePane(Dir),
-	/// `move-pane tab <n>`.
-	MovePaneToTab(usize),
+	/// `move-pane tab <n> ["<session>"]`.
+	MovePaneToTab(usize, Option<String>),
 	/// `move-pane new-tab`.
 	MovePaneToNewTab,
+	/// `move-pane session "<session>"`.
+	MovePaneToSession(String),
 	/// `tidy`.
 	Tidy,
 	/// `previous-tab`.
@@ -117,6 +121,15 @@ fn place(word: &str) -> Option<Place> {
 	dir(word)
 		.map(Place::Edge)
 		.or_else(|| crate::layout::Corner::parse(word).map(Place::Float))
+}
+
+/// The id of the session named `name` (any case).
+fn space_named(s: &crate::session::Session, name: &str) -> Result<u64, CommandError> {
+	s.spaces
+		.iter()
+		.find(|x| x.name.eq_ignore_ascii_case(name))
+		.map(|x| x.id)
+		.ok_or_else(|| CommandError::Failed(format!("no session named “{name}”")))
 }
 
 /// A style option by its word.
@@ -212,15 +225,20 @@ impl Nav {
 				_ => Err(String::from("drag-pane takes <n> [<m> left|right|up|down|center]")),
 			},
 			"move-pane" => match words.as_slice() {
-				["tab", n] => n
+				["tab", n, session @ ..] => n
 					.parse()
-					.map(Self::MovePaneToTab)
+					.map(|n| Self::MovePaneToTab(n, (!session.is_empty()).then(|| session.join(" "))))
 					.map_err(|_| String::from("move-pane tab takes a tab number")),
 				["new-tab"] => Ok(Self::MovePaneToNewTab),
-				[w] => dir(w)
-					.map(Self::MovePane)
-					.ok_or_else(|| String::from("move-pane takes a direction, tab <n> or new-tab")),
-				_ => Err(String::from("move-pane takes a direction, tab <n> or new-tab")),
+				["session", session @ ..] if !session.is_empty() => {
+					Ok(Self::MovePaneToSession(session.join(" ")))
+				},
+				[w] => dir(w).map(Self::MovePane).ok_or_else(|| {
+					String::from("move-pane takes a direction, tab <n>, new-tab or session <name>")
+				}),
+				_ => Err(String::from(
+					"move-pane takes a direction, tab <n>, new-tab or session <name>",
+				)),
 			},
 			"tidy" => Ok(Self::Tidy),
 			"previous-tab" => Ok(Self::PreviousTab),
@@ -307,16 +325,32 @@ impl Nav {
 			Self::MovePane(d) => {
 				app.session.move_focused(*d);
 			},
-			Self::MovePaneToTab(n) => {
+			Self::MovePaneToTab(n, session) => {
 				let s = &mut app.session;
+				let space = match session {
+					Some(name) => space_named(s, name)?,
+					None => s.space,
+				};
 				let index = s
-					.space_tabs(s.space)
+					.space_tabs(space)
 					.get(n.wrapping_sub(1))
 					.copied()
 					.ok_or_else(|| fail("no such tab"))?;
 				let pane = s.focus_id().ok_or_else(|| fail("no pane has focus"))?;
 				if !s.move_pane_to_tab(pane, index) {
-					return Err(fail("the pane is already in that tab"));
+					app.render();
+					return Err(fail("the pane is already in that tab, or it is on another host"));
+				}
+			},
+			Self::MovePaneToSession(name) => {
+				let s = &mut app.session;
+				let space = space_named(s, name)?;
+				let pane = s.focus_id().ok_or_else(|| fail("no pane has focus"))?;
+				if !s.move_pane_to_space(pane, space) {
+					app.render();
+					return Err(fail(
+						"the pane is its tab's only pane in that session, or it is on another host",
+					));
 				}
 			},
 			Self::MovePaneToNewTab => {
@@ -370,8 +404,10 @@ impl fmt::Display for Nav {
 				write!(f, "drag-pane {n} {m} {}", c.code())
 			},
 			Self::MovePane(d) => write!(f, "move-pane {}", dir_word(*d)),
-			Self::MovePaneToTab(n) => write!(f, "move-pane tab {n}"),
+			Self::MovePaneToTab(n, None) => write!(f, "move-pane tab {n}"),
+			Self::MovePaneToTab(n, Some(session)) => write!(f, "move-pane tab {n} {session:?}"),
 			Self::MovePaneToNewTab => write!(f, "move-pane new-tab"),
+			Self::MovePaneToSession(session) => write!(f, "move-pane session {session:?}"),
 			Self::Tidy => write!(f, "tidy"),
 			Self::PreviousTab => write!(f, "previous-tab"),
 		}

@@ -210,6 +210,8 @@ pub enum Command {
 	MovePane(Dir),
 	/// Move the focused pane into another tab.
 	MovePaneToTab,
+	/// Move the focused pane into a new tab of another session.
+	MovePaneToSession,
 	/// Pop the focused split pane out as a picture in picture, or return
 	/// the focused picture in picture to a split.
 	Pip,
@@ -393,6 +395,7 @@ impl Command {
 		Self::MovePane(Dir::Up),
 		Self::MovePane(Dir::Down),
 		Self::MovePaneToTab,
+		Self::MovePaneToSession,
 		Self::Pip,
 		Self::PipOver,
 		Self::PipStashAll,
@@ -543,6 +546,7 @@ impl Command {
 			Self::MovePane(Dir::Up) => "Move pane up",
 			Self::MovePane(Dir::Down) => "Move pane down",
 			Self::MovePaneToTab => "Move pane to tab…",
+			Self::MovePaneToSession => "Move pane to session…",
 			Self::Pip => "Picture in picture",
 			Self::PipDock(Dir::Left) => "Dock picture in picture left",
 			Self::PipDock(Dir::Right) => "Dock picture in picture right",
@@ -691,6 +695,7 @@ impl Command {
 			Self::MovePane(Dir::Up) => "move_pane:up",
 			Self::MovePane(Dir::Down) => "move_pane:down",
 			Self::MovePaneToTab => "move_pane_to_tab",
+			Self::MovePaneToSession => "move_pane_to_session",
 			Self::Pip => "pip",
 			Self::PipDock(Dir::Left) => "pip_dock:left",
 			Self::PipDock(Dir::Right) => "pip_dock:right",
@@ -871,6 +876,7 @@ impl Command {
 			Self::MovePane(Dir::Up) => Icon::ChevUp,
 			Self::MovePane(Dir::Down) => Icon::Chev,
 			Self::MovePaneToTab => Icon::Split,
+			Self::MovePaneToSession => Icon::Layers,
 			Self::SwitchHost => Icon::Server,
 			Self::AddRemoteHost | Self::NewSessionOnHost => Icon::Plus,
 			Self::DisconnectHost => Icon::X,
@@ -915,6 +921,12 @@ impl Command {
 			// These act on a focused picture in picture.
 			Self::PipDock(_) | Self::PipCorner(_) => super::pip::focused(app),
 			Self::PipStashAll => app.session.tab().is_some_and(|t| !t.pips.is_empty()),
+			// Another session on the focused pane's host to take it.
+			Self::MovePaneToSession => app.session.focus_id().is_some_and(|id| {
+				app.session
+					.host_spaces(crate::session::hosts::host_of(id))
+					.len() > 1
+			}),
 			// A gated window with someone signed in.
 			Self::SignOut => super::gate::signed_in(app),
 			// A window that updates itself; Restart while a build is pending.
@@ -1261,6 +1273,10 @@ impl Command {
 			},
 			Self::MovePaneToTab => {
 				picker::open_move(app);
+				return;
+			},
+			Self::MovePaneToSession => {
+				picker::open_move_to_session(app);
 				return;
 			},
 			Self::SwitchHost => {

@@ -424,6 +424,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 				}
 			})
 			.mount(ui, list);
+		panedrag::attach_space(ui, handle.head, Some(space));
 		app.vtabs.heads.push((space, handle.head));
 		handle.set_count(ui, group.total);
 		let folded = shown.query.is_empty() && shown.collapsed.contains(&space);

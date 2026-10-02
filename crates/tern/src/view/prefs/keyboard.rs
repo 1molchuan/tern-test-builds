@@ -594,6 +594,7 @@ const fn topic(command: Command) -> usize {
 		| Command::PrevPane
 		| Command::MovePane(_)
 		| Command::MovePaneToTab
+		| Command::MovePaneToSession
 		| Command::Restart => 1,
 		Command::Copy
 		| Command::Paste
