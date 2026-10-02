@@ -32,6 +32,7 @@ use std::{
 	ops::Range,
 	path::{Path, PathBuf},
 	rc::Rc,
+	time::Duration,
 };
 
 use rustc_hash::FxHashSet;
@@ -998,7 +999,7 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot, items: usize) {
 						<span class="sk-bar sk-end" style={InlineStyle::new().with(P::Width, px(widths[2]))}/>
 					</div>
 				);
-				ui.style(r.root).set(P::AnimationDelay, std::time::Duration::from_millis(i as u64 * 70));
+				ui.style(r.root).set(P::AnimationDelay, Duration::from_millis(i as u64 * 70));
 			}
 		},
 		Foot::Empty { dirty } => {

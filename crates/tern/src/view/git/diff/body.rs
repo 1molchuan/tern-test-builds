@@ -16,7 +16,7 @@
 //! staging (Shift extends, ⌘ toggles, dragging picks a range); a
 //! right-click on picked rows opens the rows menu.
 
-use std::{rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use stencil_git::{
 	model::{DiffDoc, FileDoc, Line, Rev, RowKind, Scope, short},
@@ -772,7 +772,7 @@ fn state(app: &mut Tern, id: u64, show: &Show) {
 				let r =
 					ui!(ui, sk => <div class="kd-sk-r"><span class="g"/><span ref=bar class="b"/></div>);
 				ui.style(r.bar).set(P::Width, Length::Percent(*w));
-				ui.style(r.root).set(P::AnimationDelay, std::time::Duration::from_millis(i as u64 * 40));
+				ui.style(r.root).set(P::AnimationDelay, Duration::from_millis(i as u64 * 40));
 			}
 		},
 		Show::Error(message) => {

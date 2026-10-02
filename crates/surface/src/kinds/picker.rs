@@ -41,7 +41,7 @@
 //! div.pk-confirm, div.pk-row…]], div.pk-state], div.pk-pv >
 //! [div.pk-pv-empty, div.pk-pv-slot]]], div.pk-strip, div.pk-bar]]`.
 
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
@@ -850,7 +850,7 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 	ui.toggle_class(e, "arr-a", cx.stagger.is_some() && parity);
 	ui.toggle_class(e, "arr-b", cx.stagger.is_some() && !parity);
 	if let Some(i) = cx.stagger {
-		ui.style(e).set(P::AnimationDelay, std::time::Duration::from_millis(i as u64 * 24));
+		ui.style(e).set(P::AnimationDelay, Duration::from_millis(i as u64 * 24));
 	}
 	let item = match entry {
 		Entry::Group { label, count } => {

@@ -26,7 +26,7 @@
 
 use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
-use stencil_ui::{Component, EventKind, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{Component, EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
 
 use crate::{
 	icons,
@@ -454,7 +454,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			cx.ui.add_class(el, "clamped");
 			cx.ui
 				.style(el)
-				.var("--sf-clamp", stencil_ui::css::Length::Px(cx.st.css(clamp)));
+				.var("--sf-clamp", Length::Px(cx.st.css(clamp)));
 			if s.more_at == Some(hidden) {
 				return;
 			}

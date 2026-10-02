@@ -50,7 +50,10 @@ use rustc_hash::FxHashMap;
 use serde_json::{Map, Value, json};
 use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
-use stencil_ui::{Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui};
+use stencil_ui::{
+	Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
+	css::{Length, Property},
+};
 
 use super::{
 	chips::{append_icon, keycap},
@@ -156,7 +159,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		pf.height = height;
 		cx.ui
 			.style(el)
-			.set(stencil_ui::css::Property::Height, cx.st.css(height));
+			.set(Property::Height, cx.st.css(height));
 	}
 	let sheet = region.is_some_and(|r| cx.ui.has_class(r, "sf-layer"));
 	if cx.ui.has_class(root, "sheet") != sheet {
@@ -205,7 +208,7 @@ fn fit_menu<A: HasUi>(cx: &mut Cx<'_, A>, pf: &mut Pf) {
 		return;
 	}
 	pf.menu = Some((menu, room));
-	ui.style(menu).var("--pf-room", stencil_ui::css::Length::Px(room));
+	ui.style(menu).var("--pf-room", Length::Px(room));
 }
 
 // ------------------------------------------------------------------ build

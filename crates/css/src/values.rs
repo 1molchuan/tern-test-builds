@@ -6,7 +6,7 @@
 //! in `0..=1`. `none` for list-valued properties (`box-shadow`, `transform`,
 //! `filter`) is the empty list.
 
-use std::fmt;
+use std::{fmt, time::Duration};
 
 use cssparser::{ParseError as CssError, Parser, Token};
 use stencil_color::{
@@ -847,8 +847,8 @@ impl From<Rgba> for Value {
 	}
 }
 /// One time (`animation-delay`, `transition-duration`).
-impl From<std::time::Duration> for Value {
-	fn from(v: std::time::Duration) -> Self {
+impl From<Duration> for Value {
+	fn from(v: Duration) -> Self {
 		Self::Times(vec![v.as_secs_f32()])
 	}
 }

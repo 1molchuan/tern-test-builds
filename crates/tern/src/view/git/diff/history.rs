@@ -1,7 +1,7 @@
 //! History mode's commit list: the commits touching the file, newest
 //! first, virtualized like the rows; picking one shows its change.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use stencil_git::{
 	model::{Commit, short},
@@ -112,7 +112,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 				let r = ui!(ui, n.hspace => <div class="kd-hr sk"><span class="av"/><span class="l"><span ref=a/><span/></span></div>);
 				ui.style(r.a).set(P::Width, Length::Percent(f32::from(50 + (i * 17) % 40)));
 				ui.style(r.root)
-					.set(P::AnimationDelay, std::time::Duration::from_millis(u64::from(i) * 60));
+					.set(P::AnimationDelay, Duration::from_millis(u64::from(i) * 60));
 			}
 		}
 	}

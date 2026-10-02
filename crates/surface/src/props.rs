@@ -5,6 +5,7 @@
 //! unknown and malformed fields are ignored by the protocol (§2.1).
 
 use serde_json::{Map, Value};
+use stencil_ui::css::Length;
 
 use crate::text::Span;
 
@@ -133,7 +134,7 @@ impl Extent {
 			Self::Fraction(f) => {
 				#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
 				let pct = (f * 100.0) as f32;
-				stencil_ui::css::Length::Percent(pct).to_string()
+				Length::Percent(pct).to_string()
 			},
 		}
 	}
