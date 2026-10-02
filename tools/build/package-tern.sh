@@ -17,6 +17,11 @@
 #   Windows  cargo-xwin, which fetches the MSVC CRT and Windows SDK and
 #            compiles with clang-cl, links with lld-link and compiles the
 #            icon resource with llvm-rc
+#   glibc    on AlmaLinux 8, so the binary needs no glibc newer than its
+#            2.28 (RHEL, Oracle and Rocky Linux 8, Debian 10 and later): off
+#            AlmaLinux the script reruns itself in an almalinux:8 container
+#            of the host's arch (Docker required), with its Cargo target
+#            under target/almalinux
 #   musl     on Alpine, linked dynamically so Wayland, xkbcommon and Vulkan
 #            can be dlopened: off Alpine the script reruns itself in an
 #            alpine container of the host's arch (Docker required), with its
@@ -102,23 +107,37 @@ esac
 name=Tern-$version-$target
 export TERN_BUILD_COMMIT=${TERN_BUILD_COMMIT:-${GITHUB_SHA:-}}
 export TERN_VERSION=$version
-if [[ $target == linux-musl-* ]]; then
+
+# Reruns this script in a container of image $1 (the host's arch), after
+# the shell command $3 installs the build tools, with its Cargo target
+# directory under target/$2, and prints the package's path. Cargo's home
+# (registry, git checkouts) sits beside the target directory so one cache
+# of target/$2 keeps both.
+in_container() {
+	docker run --rm -v "$root:/src" -v "$out:/out" -w /src -e CARGO_TARGET_DIR="/src/target/$2" \
+		-e CARGO_HOME="/src/target/$2/cargo" -e TERN_BUILD_COMMIT \
+		"$1" sh -euc "$3"'
+			curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none
+			. "$CARGO_HOME/env"
+			rustup toolchain install
+			tools/build/package-tern.sh "$@" >/dev/null' sh "$target" "$version" /out >&2
+	echo "$out/$name.tar.gz"
+	exit
+}
+
+case $target in
+linux-musl-*)
 	if [[ ! -e /etc/alpine-release ]]; then
-		# Cargo's home (registry, git checkouts) sits beside the target
-		# directory so one cache of target/alpine keeps both.
-		docker run --rm -v "$root:/src" -v "$out:/out" -w /src -e CARGO_TARGET_DIR=/src/target/alpine \
-			-e CARGO_HOME=/src/target/alpine/cargo -e TERN_BUILD_COMMIT \
-			alpine:3.22 sh -euc '
-				apk add --no-cache bash build-base curl git linux-headers openssl-dev pkgconf >/dev/null
-				curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none
-				. "$CARGO_HOME/env"
-				rustup toolchain install
-				tools/build/package-tern.sh "$@" >/dev/null' sh "$target" "$version" /out >&2
-		echo "$out/$name.tar.gz"
-		exit
+		in_container alpine:3.22 alpine 'apk add --no-cache bash build-base curl git linux-headers >/dev/null'
 	fi
 	export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=-crt-static"
-fi
+	;;
+linux-*)
+	if [[ ! -e /etc/almalinux-release ]]; then
+		in_container almalinux:8 almalinux 'dnf install -qy gcc git tar gzip >/dev/null'
+	fi
+	;;
+esac
 
 cd "$root"
 target_dir=${CARGO_TARGET_DIR:-target}

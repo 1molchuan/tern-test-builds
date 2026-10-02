@@ -67,7 +67,8 @@ jobs:
                - { target: macos-x86_64, os: blacksmith-8vcpu-ubuntu-2404 }
                - { target: windows-x86_64, os: blacksmith-8vcpu-ubuntu-2404 }
                - { target: windows-arm64, os: blacksmith-8vcpu-ubuntu-2404 }
-               # Ubuntu 22.04's glibc 2.35 keeps the binaries running on older distros.
+               # Built in an almalinux:8 container of the runner's arch: its
+               # glibc 2.28 keeps the binaries running on older distros.
                - { target: linux-x86_64, os: blacksmith-8vcpu-ubuntu-2204 }
                - { target: linux-arm64, os: blacksmith-8vcpu-ubuntu-2204-arm }
                # Built in an alpine container of the runner's arch.
@@ -89,32 +90,25 @@ jobs:
            run: git lfs pull --include "assets/**,crates/**"
 
          # LLVM (clang, ld64.lld, lld-link, llvm-rc) for both; the macOS
-         # disk image's tools; OpenSSL for the host build of Tern that
-         # bundles the macOS executable.
+         # disk image's tools.
          - name: Install the cross toolchains
            if: startsWith(matrix.target, 'macos-') || startsWith(matrix.target, 'windows-')
            run: |
               sudo apt-get update
-              sudo apt-get install -y clang lld llvm cmake zlib1g-dev libbz2-dev hfsprogs zip unzip libssl-dev pkg-config
-
-         # The runner images ship them; install only when an image stops.
-         - name: Install OpenSSL headers
-           if: startsWith(matrix.target, 'linux-') && !startsWith(matrix.target, 'linux-musl-')
-           run: |
-              dpkg -s libssl-dev pkg-config >/dev/null 2>&1 ||
-                 { sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config; }
+              sudo apt-get install -y clang lld llvm cmake zlib1g-dev libbz2-dev hfsprogs zip unzip
 
          # The pinned nightly, components and targets of rust-toolchain.toml
-         # (musl legs install it inside their container).
+         # (Linux legs install it inside their container).
          - name: Install Rust
-           if: ${{ !startsWith(matrix.target, 'linux-musl-') }}
+           if: ${{ !startsWith(matrix.target, 'linux-') }}
            run: rustup toolchain install
 
          # Restores the newest target directory and Cargo registry a main run
          # saved, workspace crates included: .cargo/config.toml's checksum
          # freshness reuses them across checkouts, so a build recompiles only
-         # the crates changed since. musl legs keep theirs, Cargo home
-         # included, in target/alpine (package-tern.sh). GitHub scopes caches
+         # the crates changed since. Linux legs keep theirs, Cargo home
+         # included, in their container's target/alpine (musl) or
+         # target/almalinux (glibc) (package-tern.sh). GitHub scopes caches
          # to their ref and lets every ref read the default branch's, so only
          # main runs save one; a tag's would serve that tag alone.
          - name: Restore the build cache
@@ -158,12 +152,12 @@ jobs:
            run: tools/build/package-tern.sh "${{ matrix.target }}" "${{ needs.version.outputs.version }}" dist
 
          # Saved on main even when the build fails or is cancelled.
-         - name: Own the musl build cache
-           if: always() && github.ref == 'refs/heads/main' && startsWith(matrix.target, 'linux-musl-') && hashFiles('target/alpine/cargo/env') != ''
-           run: sudo chown -R "$(id -u):$(id -g)" target/alpine
+         - name: Own the container build cache
+           if: always() && github.ref == 'refs/heads/main' && startsWith(matrix.target, 'linux-') && hashFiles('target/alpine/cargo/env', 'target/almalinux/cargo/env') != ''
+           run: sudo chown -R "$(id -u):$(id -g)" target/${{ startsWith(matrix.target, 'linux-musl-') && 'alpine' || 'almalinux' }}
 
          - name: Save the build cache
-           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json', 'target/alpine/.rustc_info.json') != ''
+           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json', 'target/alpine/.rustc_info.json', 'target/almalinux/.rustc_info.json') != ''
            uses: actions/cache/save@v4
            with:
               path: |

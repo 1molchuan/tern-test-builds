@@ -311,13 +311,13 @@ pub fn claims(id_token: &str) -> Result<Account, String> {
 	})
 }
 
-/// The HTTP agent for Stencil (the issuer, the updater): native TLS with
-/// the platform's trust store, connecting within 10 s, non-2xx statuses as
+/// The HTTP agent for Stencil (the issuer, the updater): rustls with the
+/// platform's trust store, connecting within 10 s, non-2xx statuses as
 /// responses, redirects not followed. `total` bounds each request, headers
 /// and body (`None`: only the body, within an hour: a download).
 pub(crate) fn http_agent(total: Option<Duration>) -> ureq::Agent {
 	let tls = TlsConfig::builder()
-		.provider(TlsProvider::NativeTls)
+		.provider(TlsProvider::Rustls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
 	ureq::Agent::config_builder()

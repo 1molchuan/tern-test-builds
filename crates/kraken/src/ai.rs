@@ -195,12 +195,12 @@ pub enum AiError {
 	NoSummary,
 }
 
-/// The HTTP agent for Kraken's outbound requests: native TLS with the
+/// The HTTP agent for Kraken's outbound requests: rustls with the
 /// platform's trust store, `timeout` for the whole request (connecting
 /// within at most 10 s), non-2xx statuses returned as responses.
 pub(crate) fn http_agent(timeout: Duration) -> ureq::Agent {
 	let tls = TlsConfig::builder()
-		.provider(TlsProvider::NativeTls)
+		.provider(TlsProvider::Rustls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
 	ureq::Agent::config_builder()
