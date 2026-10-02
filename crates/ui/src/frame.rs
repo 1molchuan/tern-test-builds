@@ -202,6 +202,15 @@ impl Document {
 		self.flush();
 		paint::client_rect(self, node)
 	}
+
+	/// The node's effective `zoom`, the product of every declared `zoom`
+	/// from the root down (`Element.currentCSSZoom`). Rects and box sizes are
+	/// window px; a px length written into the node's style is multiplied by
+	/// this, so writers divide window px by it.
+	pub fn current_zoom(&mut self, node: NodeId) -> f32 {
+		self.flush();
+		self.nodes[node].style.computed.zoom()
+	}
 }
 
 /// Rasterizes glyphs for the renderer from a document's [`text::FontSystem`].
