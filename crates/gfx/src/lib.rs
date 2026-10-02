@@ -37,7 +37,7 @@ pub use timing::FrameTimings;
 /// The only wgpu backend compiled for the target.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 const BACKENDS: wgpu::Backends = wgpu::Backends::METAL;
-/// The only wgpu backend compiled for the target.
+/// Direct3D 12, then [`fallbacks`].
 #[cfg(windows)]
 const BACKENDS: wgpu::Backends = wgpu::Backends::DX12;
 /// The only wgpu backend compiled for the target.
@@ -47,14 +47,70 @@ const BACKENDS: wgpu::Backends = wgpu::Backends::BROWSER_WEBGPU;
 #[cfg(target_os = "linux")]
 const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::GL);
 
+/// Backends [`Gpu::open`] tries in turn, each on an instance of its own,
+/// while [`BACKENDS`] has no hardware adapter the renderer runs on.
+///
+/// Windows: Vulkan, then OpenGL (WGL), where Direct3D 12 has only WARP (its
+/// CPU rasterizer) or nothing: VMs whose display driver lacks Direct3D 12
+/// (the `VMware SVGA 3D` adapter offers Direct3D 11 and OpenGL 4.3), GPUs
+/// whose driver predates it. wgpu has no Direct3D 11 backend. Their
+/// instances open only then, so other machines never load a Vulkan or OpenGL
+/// driver. Off an interactive desktop (a service, an SSH session) none:
+/// there is no window to draw, and display drivers' OpenGL can crash the
+/// process there (Parallels' does), so WARP renders offscreen.
+#[cfg(windows)]
+fn fallbacks() -> &'static [wgpu::Backends] {
+	if interactive() {
+		&[wgpu::Backends::VULKAN, wgpu::Backends::GL]
+	} else {
+		&[]
+	}
+}
+
+/// Backends [`Gpu::open`] tries after [`BACKENDS`]: none.
+#[cfg(not(windows))]
+const fn fallbacks() -> &'static [wgpu::Backends] {
+	&[]
+}
+
+/// Whether the process's window station is the interactive one (visible),
+/// which services and SSH sessions do not get.
+#[cfg(windows)]
+fn interactive() -> bool {
+	use windows_sys::Win32::{
+		System::StationsAndDesktops::{
+			GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
+		},
+		UI::WindowsAndMessaging::WSF_VISIBLE,
+	};
+	// SAFETY: no arguments; the handle is the process's own (never closed).
+	let station = unsafe { GetProcessWindowStation() };
+	if station.is_null() {
+		return false;
+	}
+	let mut flags = USEROBJECTFLAGS { fInherit: 0, fReserved: 0, dwFlags: 0 };
+	// SAFETY: `flags` is writable for the size passed; the needed length is
+	// not asked for.
+	let read = unsafe {
+		GetUserObjectInformationW(
+			station,
+			UOI_FLAGS,
+			(&raw mut flags).cast(),
+			size_of::<USEROBJECTFLAGS>() as u32,
+			std::ptr::null_mut(),
+		)
+	};
+	read != 0 && flags.dwFlags & WSF_VISIBLE as u32 != 0
+}
+
 /// Errors from device, surface and frame setup.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
 	/// `STENCIL_GPU` names no known adapter preference.
 	#[error("STENCIL_GPU={0:?}: expected `high-performance` or `low-power`")]
 	Preference(String),
-	/// No GPU adapter (Metal on macOS, DX12 on Windows, Vulkan or GL on
-	/// Linux, WebGPU in the browser) was found.
+	/// No GPU adapter (Metal on macOS, DX12, Vulkan or GL on Windows, Vulkan
+	/// or GL on Linux, WebGPU in the browser) was found.
 	#[error("no GPU adapter: {0}")]
 	Adapter(#[from] wgpu::RequestAdapterError),
 	/// The adapter refused the device request.
@@ -74,8 +130,8 @@ pub enum Error {
 /// The wgpu instance, adapter, device and queue shared by every renderer.
 #[derive(Debug)]
 pub struct Gpu {
-	/// wgpu instance (Metal on macOS, DX12 on Windows, Vulkan or GL on
-	/// Linux, the browser's WebGPU on wasm32).
+	/// wgpu instance (Metal on macOS, DX12, Vulkan or GL on Windows, Vulkan
+	/// or GL on Linux, the browser's WebGPU on wasm32).
 	pub instance: wgpu::Instance,
 	/// The GPU adapter.
 	pub adapter:  wgpu::Adapter,
@@ -94,8 +150,8 @@ pub struct GpuInfo {
 	/// The adapter's name ("Apple M3 Max", "llvmpipe (LLVM 17.0.6, 256
 	/// bits)").
 	pub name:     String,
-	/// The graphics API it is driven through ("Metal", "Vulkan", "OpenGL
-	/// ES", "Direct3D 12", "WebGPU").
+	/// The graphics API it is driven through ("Metal", "Vulkan", "OpenGL",
+	/// "OpenGL ES", "Direct3D 12", "WebGPU").
 	pub backend:  &'static str,
 	/// The driver's name and version, empty when the backend does not say.
 	pub driver:   String,
@@ -113,6 +169,8 @@ impl GpuInfo {
 			wgpu::Backend::Vulkan => "Vulkan",
 			wgpu::Backend::Metal => "Metal",
 			wgpu::Backend::Dx12 => "Direct3D 12",
+			// WGL contexts are desktop OpenGL; EGL's are OpenGL ES.
+			wgpu::Backend::Gl if cfg!(windows) => "OpenGL",
 			wgpu::Backend::Gl => "OpenGL ES",
 			wgpu::Backend::BrowserWebGpu => "WebGPU",
 		};
@@ -141,15 +199,23 @@ impl std::fmt::Display for GpuInfo {
 	}
 }
 
+/// Whether `adapter` rasterizes on the CPU ([`is_software`]).
+fn software(adapter: &wgpu::Adapter) -> bool {
+	let info = adapter.get_info();
+	is_software(info.device_type, &info.name)
+}
+
 /// Whether an adapter rasterizes on the CPU.
 ///
 /// That is wgpu's [`wgpu::DeviceType::Cpu`] (lavapipe on Vulkan, llvmpipe on
 /// GL, WARP on Direct3D 12), or the name of Mesa's or Google's software
-/// rasterizers for drivers that report another type.
+/// rasterizers for drivers that report another type, or of WARP under
+/// OpenGL and Vulkan layered on Direct3D 12 (Mesa's d3d12 and Dozen drivers).
 #[must_use]
 pub fn is_software(device_type: wgpu::DeviceType, name: &str) -> bool {
 	/// Software rasterizers, lowercase.
-	const NAMES: [&str; 4] = ["llvmpipe", "lavapipe", "softpipe", "swiftshader"];
+	const NAMES: [&str; 5] =
+		["llvmpipe", "lavapipe", "softpipe", "swiftshader", "microsoft basic render driver"];
 	if device_type == wgpu::DeviceType::Cpu {
 		return true;
 	}
@@ -166,6 +232,9 @@ impl Gpu {
 	/// unset or `high-performance` picks the discrete one. Single-GPU
 	/// machines get their only adapter either way. The browser has no
 	/// environment, so the web always asks for high performance.
+	///
+	/// A software adapter (WARP on Windows) is the last resort: Windows tries
+	/// Vulkan and then OpenGL first ([`fallbacks`]).
 	#[cfg_attr(
 		target_arch = "wasm32",
 		expect(
@@ -240,12 +309,39 @@ impl Gpu {
 		} else {
 			descriptor.flags | wgpu::InstanceFlags::DISCARD_HAL_LABELS
 		};
+		let options = wgpu::RequestAdapterOptions { power_preference, ..Default::default() };
 		let instance =
 			wgpu::Instance::new(wgpu::InstanceDescriptor { backends: BACKENDS, flags, ..descriptor });
-		let adapter = instance
-			.request_adapter(&wgpu::RequestAdapterOptions { power_preference, ..Default::default() })
-			.await?;
-		let info = GpuInfo::of(&adapter.get_info());
+		let mut found = instance
+			.request_adapter(&options)
+			.await
+			.map(|adapter| (instance, adapter));
+		// A fallback replaces a software adapter with a hardware one, and no
+		// adapter with any; one the renderer cannot run on never does.
+		for &backends in fallbacks() {
+			if found.as_ref().is_ok_and(|(_, adapter)| !software(adapter)) {
+				break;
+			}
+			let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+				backends,
+				flags,
+				..wgpu::InstanceDescriptor::new_without_display_handle()
+			});
+			match instance.request_adapter(&options).await {
+				Ok(adapter) if !renderer::runs_on(&adapter) => tracing::debug!(
+					adapter = %adapter.get_info().name,
+					"fallback adapter lacks vertex storage buffers"
+				),
+				Ok(adapter) if found.is_err() || !software(&adapter) => {
+					found = Ok((instance, adapter));
+				},
+				Ok(_) => {},
+				Err(err) => tracing::debug!(?backends, %err, "no fallback adapter"),
+			}
+		}
+		let (instance, adapter) = found?;
+		let raw = adapter.get_info();
+		let info = GpuInfo::of(&raw);
 		tracing::info!(
 			adapter = %info.name,
 			backend = info.backend,
@@ -265,11 +361,19 @@ impl Gpu {
 				 CPU (on Linux, install Mesa's Vulkan driver for the GPU)"
 			);
 		}
+		// A fallback renders on the GPU, but its windows are opaque and lose
+		// their materials ([`Self::direct_composition`]).
+		#[cfg(windows)]
+		if !info.software && raw.backend != wgpu::Backend::Dx12 {
+			tracing::warn!(
+				"no Direct3D 12 driver for the GPU; rendering with {info}, without translucent windows"
+			);
+		}
 		// The GL fallback is slower than Vulkan on the same GPU and easy to
 		// land on by accident (no `libvulkan.so.1` on the loader's path, as
 		// on NixOS).
 		#[cfg(target_os = "linux")]
-		if !info.software && adapter.get_info().backend == wgpu::Backend::Gl {
+		if !info.software && raw.backend == wgpu::Backend::Gl {
 			tracing::warn!(
 				"no Vulkan device (is libvulkan.so.1 and a Vulkan driver installed?); rendering with \
 				 {info}"
@@ -295,6 +399,18 @@ impl Gpu {
 			}
 		});
 		Ok(Self { instance, adapter, device, queue, info })
+	}
+
+	/// Whether window surfaces are swapchains on a `DirectComposition` visual
+	/// (Direct3D 12): only those draw in a window without a redirection
+	/// surface (`WS_EX_NOREDIRECTIONBITMAP`, which a window with a material
+	/// has) and composite with alpha. The Vulkan and OpenGL fallbacks
+	/// ([`fallbacks`]) present through the window's redirection surface,
+	/// opaque.
+	#[cfg(windows)]
+	#[must_use]
+	pub fn direct_composition(&self) -> bool {
+		self.adapter.get_info().backend == wgpu::Backend::Dx12
 	}
 
 	/// [`Self::open`], blocking the calling thread until the device is ready.
@@ -329,6 +445,9 @@ mod tests {
 		assert!(is_software(Other, "softpipe"));
 		assert!(is_software(Other, "SwiftShader Device (Subzero)"));
 		assert!(is_software(Other, "Lavapipe"));
+		// WARP under OpenGL and Vulkan layered on Direct3D 12.
+		assert!(is_software(Other, "D3D12 (Microsoft Basic Render Driver)"));
+		assert!(is_software(Other, "Microsoft Direct3D12 (Microsoft Basic Render Driver)"));
 		// Hardware stays hardware.
 		assert!(!is_software(IntegratedGpu, "Apple M3 Max"));
 		assert!(!is_software(DiscreteGpu, "NVIDIA GeForce RTX 4090"));

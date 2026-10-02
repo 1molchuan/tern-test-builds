@@ -1,7 +1,8 @@
 //! Window presentation target: a `CAMetalLayer` on macOS and iOS, a Win32
 //! window (a DXGI flip-model swapchain on a `DirectComposition` visual over
-//! its client area, below its child windows) on Windows, a Wayland surface on
-//! Linux, an HTML canvas on wasm32.
+//! its client area, below its child windows; the window itself on the
+//! Vulkan and OpenGL fallbacks) on Windows, a Wayland surface on Linux, an
+//! HTML canvas on wasm32.
 
 #[cfg(windows)]
 use std::num::NonZeroIsize;
@@ -87,6 +88,9 @@ impl Surface {
 	/// it translucent. Pixels it leaves transparent show the window's
 	/// redirection surface, or, for a window without one
 	/// (`WS_EX_NOREDIRECTIONBITMAP`), its DWM backdrop and the desktop.
+	/// On the Vulkan and OpenGL fallbacks the swapchain presents to the window
+	/// itself, opaque, and needs its redirection surface
+	/// ([`Gpu::direct_composition`]).
 	///
 	/// # Safety
 	///

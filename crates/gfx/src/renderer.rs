@@ -419,6 +419,18 @@ const fn uniform_entry(
 	}
 }
 
+/// Whether the renderer's pipelines run on `adapter`: the main bind group's
+/// three storage buffers ([`storage_entry`]) are read in the vertex and
+/// fragment stages, which GL offers from 4.3 (ES 3.1), and not on every
+/// driver in the vertex stage.
+pub fn runs_on(adapter: &wgpu::Adapter) -> bool {
+	adapter
+		.get_downlevel_capabilities()
+		.flags
+		.contains(wgpu::DownlevelFlags::VERTEX_STORAGE)
+		&& adapter.limits().max_storage_buffers_per_shader_stage >= 3
+}
+
 const fn storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 	wgpu::BindGroupLayoutEntry {
 		binding,

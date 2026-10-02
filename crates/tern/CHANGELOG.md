@@ -8,6 +8,12 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
+## Unreleased
+
+### Fixed
+
+- Fixed Tern on Windows drawing every frame on the CPU, slow and busy, on machines whose display driver has no Direct3D 12 (VMware and other VMs, older GPUs): it now renders on the GPU through the driver's Vulkan or OpenGL 4.3, without the window's translucency and material there. Settings › Advanced › Rendering names the graphics API in use
+
 ## 0.3.0
 
 ### Added

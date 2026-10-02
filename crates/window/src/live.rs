@@ -56,6 +56,7 @@ use std::{
 use serde_json::{Value, json};
 use stencil_platform::{
 	self as platform, EditCommand, Event, Host, MouseButton, Point, Pointer, Proxy, Size, WebAnswer,
+	WindowOptions,
 };
 use stencil_ui::{NodeId, Ui, gfx::Gpu};
 
@@ -333,10 +334,11 @@ fn run_world<A: App>(app: &mut A, line: &str) -> Option<Result<Settle<A>, String
 }
 
 impl<A: App> DocWindow<A> {
-	/// The app's main window ([`App::window`]), with its world commands and
-	/// `state` on the control channel.
-	pub fn app(gpu: Rc<Gpu>, app: A) -> Self {
-		let mut window = Self::new(gpu, app, &A::window());
+	/// The app's main window, opened with `options` ([`App::window`]'s, as
+	/// [`run`] adapts them), with its world commands and `state` on the
+	/// control channel.
+	pub fn app(gpu: Rc<Gpu>, app: A, options: &WindowOptions) -> Self {
+		let mut window = Self::new(gpu, app, options);
 		window.live.world = Some(run_world::<A>);
 		window.live.state = Some(A::state);
 		window.live.timeout = A::TIMEOUT.as_secs_f64();
@@ -1114,7 +1116,11 @@ pub fn open_gpu() -> std::io::Result<GpuOpening> {
 
 /// Starts the app's main window, with the control endpoint when given,
 /// delivering the launch's open requests `opens` once it attached; never
-/// returns. The window waits for `gpu` only when it attaches.
+/// returns. The window waits for `gpu` only when it attaches, except on
+/// Windows: a window with a material has no redirection surface, which only
+/// Direct3D 12's swapchains draw in ([`Gpu::direct_composition`]), so the
+/// device opens first and a window on the Vulkan or OpenGL fallback goes
+/// without its material.
 pub fn run<A: App>(
 	app: A,
 	gpu: GpuOpening,
@@ -1125,42 +1131,66 @@ pub fn run<A: App>(
 		listener.announce(A::NAME);
 		install(listener, A::NAME, out);
 	}
-	stencil_platform::run(A::window(), Launch::<A> {
-		pending: Some((app, gpu, opens)),
+	let options = A::window();
+	#[cfg(windows)]
+	let (gpu, options) = {
+		let gpu = opened::<A>(gpu);
+		let material = options.material.filter(|_| gpu.direct_composition());
+		(gpu, WindowOptions { material, ..options })
+	};
+	stencil_platform::run(options.clone(), Launch::<A> {
+		pending: Some((app, gpu, options, opens)),
 		window:  None,
 	})
 }
 
+/// The main window's GPU device until the window attaches: still opening on
+/// its worker thread, joined on attach so the platform launches meanwhile.
+#[cfg(not(windows))]
+type Device = GpuOpening;
+/// The main window's GPU device until the window attaches: open already,
+/// since its backend decides the window's style ([`run`]).
+#[cfg(windows)]
+type Device = Gpu;
+
+/// The device `opening` opened, waiting for it; alerts and exits the process
+/// when there is none.
+fn opened<A: App>(opening: GpuOpening) -> Gpu {
+	let gpu = match opening.join() {
+		Ok(Ok(gpu)) => gpu,
+		Ok(Err(err)) => {
+			tracing::error!(app = A::NAME, error = %err, "no GPU");
+			stencil_platform::console::alert(A::DISPLAY_NAME, &format!("no GPU: {err}"));
+			std::process::exit(1);
+		},
+		Err(panic) => std::panic::resume_unwind(panic),
+	};
+	crate::perf::launch_mark("gpu_joined");
+	gpu
+}
+
 /// The main window before and after it attaches: until then the booted
-/// app, the GPU device still opening and the launch's open requests; from
-/// then on the [`DocWindow`] every callback goes to (the platform drops
-/// events and resizes before attaching).
+/// app, its GPU device, the window's options and the launch's open
+/// requests; from then on the [`DocWindow`] every callback goes to (the
+/// platform drops events and resizes before attaching).
 struct Launch<A: App> {
 	/// What the window is built from once it attaches.
-	pending: Option<(A, GpuOpening, Vec<crate::SystemEvent>)>,
+	pending: Option<(A, Device, WindowOptions, Vec<crate::SystemEvent>)>,
 	/// The window, once attached.
 	window:  Option<DocWindow<A>>,
 }
 
 impl<A: App> stencil_platform::App for Launch<A> {
 	fn attached(&mut self, host: &mut Host) {
-		let Some((app, gpu, opens)) = self.pending.take() else {
+		let Some((app, gpu, options, opens)) = self.pending.take() else {
 			return;
 		};
-		let gpu = match gpu.join() {
-			Ok(Ok(gpu)) => gpu,
-			Ok(Err(err)) => {
-				tracing::error!(app = A::NAME, error = %err, "no GPU");
-				stencil_platform::console::alert(A::DISPLAY_NAME, &format!("no GPU: {err}"));
-				std::process::exit(1);
-			},
-			Err(panic) => std::panic::resume_unwind(panic),
-		};
-		crate::perf::launch_mark("gpu_joined");
+		#[cfg(not(windows))]
+		let gpu = opened::<A>(gpu);
 		tracing::info!(app = A::NAME, "window opening");
 		self
 			.window
-			.insert(DocWindow::app(Rc::new(gpu), app).opening(opens))
+			.insert(DocWindow::app(Rc::new(gpu), app, &options).opening(opens))
 			.attached(host);
 	}
 

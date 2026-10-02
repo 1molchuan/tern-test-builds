@@ -392,8 +392,8 @@ web-time = "1.1.0"
 # version.
 webview2-com = "0.39.1"
 # Metal on macOS, DX12 on Windows, the browser's WebGPU on wasm32; stencil-gfx
-# adds Vulkan and GL for Linux only (target-specific features, so other targets
-# compile neither); no extra shader frontends.
+# adds Vulkan and GL for Linux and Windows only (target-specific features, so
+# other targets compile neither); no extra shader frontends.
 wgpu = { version = "30.0.1", default-features = false, features = ["dx12", "metal", "parking_lot", "std", "webgpu", "wgsl"] }
 # The Win32 host's OLE drag and drop (COM objects via `#[implement]`, whose
 # expansion names `windows_core`), file dialogs, spell checking (`ISpellChecker`),
@@ -435,8 +435,9 @@ windows-core = { version = "0.62.2", default-features = false }
 # The Win32 host (stencil-platform on Windows); Tern's session daemon on
 # Windows (named pipes, their DACL and the server's user, the pane's process
 # tree), stencil-term's ConPTY panes (exit and foreground process), the
-# console a command-line `tern.exe` borrows (stencil-platform) and
-# stencil-tern-console, the `tern.com` launcher (a job object).
+# console a command-line `tern.exe` borrows (stencil-platform),
+# stencil-tern-console, the `tern.com` launcher (a job object), and
+# stencil-gfx's interactive-desktop check (window stations).
 windows-sys = { version = "0.61.2", features = [
 	"Win32_Foundation",
 	"Win32_Globalization",
@@ -463,6 +464,7 @@ windows-sys = { version = "0.61.2", features = [
 	"Win32_System_Power",
 	"Win32_System_Registry",
 	"Win32_System_RemoteDesktop",
+	"Win32_System_StationsAndDesktops",
 	"Win32_System_SystemInformation",
 	"Win32_System_SystemServices",
 	"Win32_System_Threading",

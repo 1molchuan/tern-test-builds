@@ -1,7 +1,9 @@
-//! Every pipeline's shaders translate to GLSL ES 3.2, as wgpu's GL backend
-//! (Linux without a Vulkan driver) compiles them: GLSL pairs each texture
-//! with one sampler and has no `noperspective`, so WGSL valid on Metal,
-//! DX12 and Vulkan can still fail pipeline creation there.
+//! Every pipeline's shaders translate to GLSL as wgpu's GL backend compiles
+//! them: GLSL ES 3.2 (EGL, Linux without a Vulkan driver) and desktop GLSL
+//! 4.30 (WGL, Windows without a Direct3D 12 or Vulkan driver; GL 4.3 is the
+//! first with the storage buffers the renderer reads). GLSL pairs each
+//! texture with one sampler and ES has no `noperspective`, so WGSL valid on
+//! Metal, DX12 and Vulkan can still fail pipeline creation there.
 
 use naga::{
 	back::glsl,
@@ -13,18 +15,20 @@ use naga::{
 const COMMON: &str = include_str!("../src/shaders/common.wgsl");
 
 #[test]
-fn every_entry_point_translates_to_glsl_es() {
+fn every_entry_point_translates_to_glsl() {
 	let modules = [
 		("prim", format!("{COMMON}\n{}", include_str!("../src/shaders/prim.wgsl"))),
 		("composite", format!("{COMMON}\n{}", include_str!("../src/shaders/composite.wgsl"))),
 		("filter", include_str!("../src/shaders/filter.wgsl").to_owned()),
 	];
-	let options = glsl::Options {
-		version: glsl::Version::Embedded { version: 320, is_webgl: false },
-		..Default::default()
-	};
+	let versions =
+		[glsl::Version::Embedded { version: 320, is_webgl: false }, glsl::Version::Desktop(430)];
 	let mut failures = Vec::new();
-	for (name, src) in modules {
+	for ((name, src), version) in modules
+		.iter()
+		.flat_map(|module| versions.map(|version| (module, version)))
+	{
+		let options = glsl::Options { version, ..Default::default() };
 		// Both interpolations the renderer substitutes: single-sample and MSAA.
 		for sampling in ["center", "sample"] {
 			let src = src.replace("SAMPLING", sampling);
@@ -50,7 +54,7 @@ fn every_entry_point_translates_to_glsl_es() {
 				)
 				.and_then(|mut writer| writer.write().map(drop));
 				if let Err(e) = written {
-					failures.push(format!("{name} ({sampling}) {}: {e}", ep.name));
+					failures.push(format!("{name} ({sampling}, {version:?}) {}: {e}", ep.name));
 				}
 			}
 		}
