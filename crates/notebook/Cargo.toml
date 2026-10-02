@@ -1,0 +1,31 @@
+[package]
+name = "stencil-notebook"
+description = "UI-free Jupyter-style notebook engine behind Tern's notebook block: the nbformat 4 model and its exact serialization, output accumulation (streams, carriage returns, display updates), ANSI and HTML parsing for rich outputs, exports, Python interpreter discovery and a stdlib-only Python kernel driven over pipes (no IPython or ipykernel)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+base64.workspace = true
+kanal.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+# Exact float parsing: metadata floats are written back in Python's shortest
+# repr, which only matches when the parsed value is the nearest double.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2.workspace = true
+# Markdown cells rendered to HTML in the HTML export.
+stencil-markdown.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+# Interrupting the kernel's process group.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
