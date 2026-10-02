@@ -44,7 +44,7 @@
 /* a screen surface fills the pane cover: main takes the height and scrolls itself, its dock sits under it */
 .tv-cover>.sf-main{flex:1 1 0;min-height:0;overflow-y:auto}
 .tv-cover>.sf-dock{flex:none}
-.sf-pad{flex:none}
+.sf-pad{flex:none;overflow-anchor:none}
 .sf-hidden{display:none!important}
 /* a col/row with nothing to show (view.rs): no box, so no gap around it */
 .sf-void{display:none!important}

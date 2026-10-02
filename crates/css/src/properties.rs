@@ -275,6 +275,7 @@ properties! {
 		ScrollPaddingLeft => "scroll-padding-left", "auto", false, false, None;
 		TouchAction => "touch-action", "auto", false, false, None;
 		ScrollBehavior => "scroll-behavior", "auto", false, false, None;
+		OverflowAnchor => "overflow-anchor", "auto", false, false, None;
 		ScrollSnapType => "scroll-snap-type", "none", false, false, None;
 		ScrollSnapAlign => "scroll-snap-align", "none", false, false, None;
 		ScrollSnapStop => "scroll-snap-stop", "normal", false, false, None;
@@ -1073,6 +1074,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::ScrollSnapType => scroll_snap_type(input),
 		P::ScrollSnapAlign => scroll_snap_align(input),
 		P::ScrollSnapStop => kw(input, &[K::Normal, K::Always]),
+		P::OverflowAnchor => kw(input, &[K::Auto, K::None]),
 		P::FontVariantNumeric => kw_set(input, K::Normal, NUMERIC),
 		P::WebkitFontSmoothing => {
 			kw(input, &[K::Auto, K::None, K::Antialiased, K::SubpixelAntialiased])
