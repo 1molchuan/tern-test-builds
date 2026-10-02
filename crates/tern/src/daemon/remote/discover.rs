@@ -57,7 +57,8 @@ impl fmt::Display for PeerSource {
 /// The hosts the user added, then tailnet peers running Tern. Blocks for
 /// up to about a second (the probes run in parallel).
 pub fn discover() -> Vec<Peer> {
-	merge(hosts(), tailscale::peers().unwrap_or_default(), probe_all)
+	let configured = hosts().into_iter().map(|h| h.spec).collect();
+	merge(configured, tailscale::peers().unwrap_or_default(), probe_all)
 }
 
 /// The `configured` hosts, then those of the tailnet's `nodes` that run

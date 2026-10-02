@@ -307,7 +307,7 @@ fn others(app: &Tern, host: HostId) -> Vec<Other> {
 				.identity
 				.hops
 				.first()
-				.map(|h| h.principal.clone())
+				.map(|h| peer_name(&h.principal))
 				.unwrap_or_default(),
 			kind:    match c.kind {
 				ClientKind::Window => "window",
@@ -319,6 +319,35 @@ fn others(app: &Tern, host: HostId) -> Vec<Other> {
 			editing: editor == Some(c.conn),
 		})
 		.collect()
+}
+
+/// What a peer is called after the principal of its first hop
+/// (`SHA256:… me@laptop`): the key's comment when it has one, else the
+/// fingerprint shortened (`SHA256:AbCd…wXyZ`).
+fn peer_name(principal: &str) -> String {
+	let principal = principal.trim();
+	match principal.split_once(char::is_whitespace) {
+		Some((_, comment)) => comment.trim().to_owned(),
+		None => short_prints(principal),
+	}
+}
+
+/// `text` with every `SHA256:` fingerprint in it shortened to its first and
+/// last four characters (`SHA256:AbCd…wXyZ`): full prints stay in tooltips.
+fn short_prints(text: &str) -> String {
+	const TAG: &str = "SHA256:";
+	text
+		.split(' ')
+		.map(|word| match word.strip_prefix(TAG) {
+			Some(print) if print.chars().count() > 12 => {
+				let head: String = print.chars().take(4).collect();
+				let tail: String = print.chars().skip(print.chars().count() - 4).collect();
+				format!("{TAG}{head}…{tail}")
+			},
+			_ => word.to_owned(),
+		})
+		.collect::<Vec<_>>()
+		.join(" ")
 }
 
 /// `secs` ago, coarsely (`just now`, `5 min`, `2 h`, `3 d`).
@@ -364,9 +393,12 @@ fn sync_stack(app: &mut Tern) {
 	let title = match (&me, names.is_empty()) {
 		(Some(me), true) => format!("Signed in to Stencil as {me}"),
 		(Some(me), false) => {
-			format!("Signed in to Stencil as {me} · Also here: {}", names.join(", "))
+			format!(
+				"Signed in to Stencil as {me} · Also attached to this host: {}",
+				names.join(", ")
+			)
 		},
-		(None, _) => format!("Also here: {}", names.join(", ")),
+		(None, _) => format!("Also attached to this host: {}", names.join(", ")),
 	};
 	let ui = &mut app.ui;
 	let stack = app.hosts.bar_peers;
@@ -425,7 +457,7 @@ fn render_others(ui: &mut stencil_ui::Ui<Tern>, card: NodeId, others: Vec<Other>
 	if others.is_empty() {
 		return;
 	}
-	ui!(ui, card => <div class="tn-hp-sec">"Also here"</div>);
+	ui!(ui, card => <div class="tn-hp-sec" title="Other windows, scripts and remote clients attached to this host, each named by the SSH key it signed in with">"Also attached here"</div>);
 	let list = ui!(ui, card => <ul class="tn-hp-peers" aria-label="Also attached"/>).root;
 	for other in others {
 		let when = if other.editing {
@@ -438,7 +470,7 @@ fn render_others(ui: &mut stencil_ui::Ui<Tern>, card: NodeId, others: Vec<Other>
 				<span ref=av class="tn-peer-av" aria-hidden="true">{initial(&other.name)}</span>
 				<span class="tn-hp-pid">
 					<span class="tn-hp-who">{other.name.clone()}</span>
-					<span class="tn-hp-where">{other.chain}</span>
+					<span class="tn-hp-where">{short_prints(&other.chain)}</span>
 				</span>
 				<span class="tn-hp-how">{other.kind.to_owned()}</span>
 				<span class="tn-hp-since">{when}</span>
@@ -1161,4 +1193,23 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"popover": app.hosts.popover.and_then(|(_, id)| app.session.host(id)).map(|h| h.name.clone()),
 		"dialog": dialog,
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn peers_go_by_key_comment_else_a_short_fingerprint() {
+		let print = "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg";
+		assert_eq!(peer_name(&format!("{print} me@laptop")), "me@laptop");
+		assert_eq!(peer_name(&format!("{print}  ")), "SHA256:AbCd…defg");
+		assert_eq!(peer_name(print), "SHA256:AbCd…defg");
+		assert_eq!(peer_name("me@github"), "me@github", "a tailscale login stays");
+		assert_eq!(
+			short_prints(&format!("{print} me@laptop → can@box")),
+			"SHA256:AbCd…defg me@laptop → can@box"
+		);
+		assert_eq!(short_prints("SHA256:short"), "SHA256:short");
+	}
 }

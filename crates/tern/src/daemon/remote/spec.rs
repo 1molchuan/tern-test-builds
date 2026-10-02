@@ -417,7 +417,7 @@ mod tests {
 	fn the_hosts_file_keeps_order_skips_junk_dedups_and_keeps_names() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let path = dir.path().join("hosts");
-		std::fs::write(&path, "# mine\nb\n\nnot/a host\na@c:9\tWork  box \n").expect("write");
+		std::fs::write(&path, "# mine\nb\n\nserver:ssh Bad port\na@c:9\tWork  box \n").expect("write");
 		let saved = |spec, name: Option<&str>| SavedHost { spec, name: name.map(str::to_owned) };
 		assert_eq!(
 			read_hosts(&path),

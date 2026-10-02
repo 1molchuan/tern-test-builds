@@ -163,7 +163,10 @@
 
 mod spec;
 
-pub use spec::{DEFAULT_PORT, HostSpec, ParseError, add_host, hosts, remove_host};
+pub use spec::{
+	DEFAULT_PORT, HostSpec, ParseError, SavedHost, add_host, hosts, remove_host, rename_host,
+	saved_name,
+};
 
 // The client side (QUIC, keys from ssh-agent or files, pinned host keys,
 // discovery) runs wherever there are sockets: Unix and Windows.
@@ -236,8 +239,11 @@ pub fn main() -> ExitCode {
 		"login" => login::main(rest),
 		"trust" => trust_main(rest),
 		"hosts" => {
-			for spec in hosts() {
-				println!("{spec}");
+			for SavedHost { spec, name } in hosts() {
+				match name {
+					Some(name) => println!("{spec}\t{name}"),
+					None => println!("{spec}"),
+				}
 			}
 			ExitCode::SUCCESS
 		},

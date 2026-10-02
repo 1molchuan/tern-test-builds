@@ -16,14 +16,30 @@ const EDGE: f32 = 8.0;
 const MAX_GUESSES: usize = 5;
 
 /// The open menu or rename field.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Menus {
 	/// The open menu.
-	open:    Option<MenuHandle>,
+	open:   Option<MenuHandle>,
 	/// The rename popover and its input.
-	rename:  Option<(NodeId, NodeId)>,
-	/// The rename field names the current session, not the tab.
-	session: bool,
+	rename: Option<(NodeId, NodeId)>,
+	/// What the rename field names.
+	target: Renaming,
+}
+
+/// What the rename field names.
+#[derive(Clone, Debug, Default)]
+enum Renaming {
+	/// The active tab.
+	#[default]
+	Tab,
+	/// The current session.
+	Session,
+	/// A remote host in the window.
+	#[cfg(not(target_arch = "wasm32"))]
+	Host(crate::session::hosts::HostId),
+	/// A host in the hosts file, not in the window.
+	#[cfg(not(target_arch = "wasm32"))]
+	Saved(crate::daemon::remote::HostSpec),
 }
 
 impl Menus {
@@ -366,7 +382,36 @@ pub fn rename_session(app: &mut Tern) {
 	let current = app.session.current_space().name.clone();
 	let anchor = super::sessions::anchor(app);
 	open_rename(app, "Rename session", &current, "empty keeps the name", anchor);
-	app.menus.session = true;
+	app.menus.target = Renaming::Session;
+}
+
+/// Opens the rename field under `anchor` for remote host `id`, holding
+/// `current`: the name Tern shows for it. Cosmetic: no reconnect, the
+/// pinned key stays.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn rename_host(
+	app: &mut Tern,
+	anchor: NodeId,
+	id: crate::session::hosts::HostId,
+	current: &str,
+) {
+	close(app);
+	open_rename(app, "Rename host", current, "empty shows the host name", anchor);
+	app.menus.target = Renaming::Host(id);
+}
+
+/// Opens the rename field under `anchor` for saved host `spec` (in the
+/// hosts file, not in the window), holding `current`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn rename_saved_host(
+	app: &mut Tern,
+	anchor: NodeId,
+	spec: crate::daemon::remote::HostSpec,
+	current: &str,
+) {
+	close(app);
+	open_rename(app, "Rename host", current, "empty shows the host name", anchor);
+	app.menus.target = Renaming::Saved(spec);
 }
 
 /// The rename field titled `title` holding `current`, under `anchor`.
@@ -385,7 +430,7 @@ fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: 
 	place(app, r.root, anchor.x, anchor.y + anchor.h + 6.0);
 	app.ui.focus(r.input);
 	app.menus.rename = Some((r.root, r.input));
-	app.menus.session = false;
+	app.menus.target = Renaming::Tab;
 }
 
 /// The rename field's keys: Enter saves, Esc cancels.
@@ -396,11 +441,25 @@ fn rename_key(app: &mut Tern, ev: &mut Event) {
 	match ev.key {
 		Some(Key::Enter) => {
 			let name = app.ui.input_value(input).to_owned();
-			if app.menus.session {
-				let space = app.session.space;
-				app.session.rename_space(space, name);
-			} else {
-				app.session.rename_tab(Some(&name));
+			match std::mem::take(&mut app.menus.target) {
+				Renaming::Tab => app.session.rename_tab(Some(&name)),
+				Renaming::Session => {
+					let space = app.session.space;
+					app.session.rename_space(space, name);
+				},
+				#[cfg(not(target_arch = "wasm32"))]
+				Renaming::Host(id) => app.session.rename_host(id, &name),
+				#[cfg(not(target_arch = "wasm32"))]
+				Renaming::Saved(spec) => {
+					if let Err(error) = crate::daemon::remote::rename_host(&spec, Some(&name)) {
+						stencil_kit::toast_level(
+							&mut app.ui,
+							stencil_kit::ToastLevel::Error,
+							"Could not save the host's name",
+							&error.to_string(),
+						);
+					}
+				},
 			}
 		},
 		Some(Key::Escape) => {},

@@ -1,6 +1,6 @@
 //! Hosts: this Mac and the remote hosts whose sessions join the window
-//! (connection, who acts there, trust / retry / disconnect), saved hosts
-//! not connected now, and the host keys Tern pinned (trust on first use,
+//! (connection, who acts there, rename / trust / retry / disconnect), saved
+//! hosts not connected now (rename / connect), and the host keys Tern pinned (trust on first use,
 //! `daemon::remote::KnownHosts`), each forgettable.
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -129,14 +129,23 @@ fn remote_actions(ui: &mut Ui<Tern>, acts: NodeId, id: HostId, name: &str, state
 		},
 		_ => {},
 	}
+	let current = name.to_owned();
+	ui!(ui, acts =>
+		<button class="icon-btn" aria-label={format!("Rename {name}")} title={RENAME_TITLE}
+			on:click={move |app: &mut Tern, ev| crate::view::menus::rename_host(app, ev.current, id, &current)}><i:pen/></button>
+	);
 	ui!(ui, acts =>
 		<button class="icon-btn" aria-label={label} title={icon_title}
 			on:click={move |app: &mut Tern, _| { app.session.disconnect_host(id); app.render(); }}><i:x/></button>
 	);
 }
 
+/// The rename buttons' tooltip.
+#[cfg(not(target_arch = "wasm32"))]
+const RENAME_TITLE: &str = "Rename: only what Tern shows; no reconnect, the key stays trusted";
+
 /// Hosts saved for relaunch but not in the window now (reconnecting at
-/// launch is off, or they were never reached), each with Connect.
+/// launch is off, or they were never reached), each with Rename and Connect.
 #[cfg(not(target_arch = "wasm32"))]
 fn saved(app: &mut Tern, list: NodeId) {
 	if app.session.is_ephemeral() {
@@ -148,8 +157,9 @@ fn saved(app: &mut Tern, list: NodeId) {
 		.iter()
 		.map(|h| h.address().to_owned())
 		.collect();
-	for spec in crate::daemon::remote::hosts() {
+	for crate::daemon::remote::SavedHost { spec, name } in crate::daemon::remote::hosts() {
 		let address = spec.to_string();
+		let name = name.unwrap_or_else(|| spec.name());
 		if shown.contains(&address) {
 			continue;
 		}
@@ -158,11 +168,18 @@ fn saved(app: &mut Tern, list: NodeId) {
 			<div class="tn-ph off">
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-ph-who">
-					<div class="t"><span class="nm">{spec.name()}</span><span class="mono dim">{address.clone()}</span></div>
+					<div class="t"><span class="nm">{name.clone()}</span><span class="mono dim">{address.clone()}</span></div>
 					<div class="s">"Saved, not connected"</div>
 				</div>
 				<div ref=acts class="tn-ph-acts"/>
 			</div>
+		);
+		let current = name.clone();
+		let label = format!("Rename {name}");
+		let target = spec;
+		ui!(ui, r.acts =>
+			<button class="icon-btn" aria-label={label} title={RENAME_TITLE}
+				on:click={move |app: &mut Tern, ev| crate::view::menus::rename_saved_host(app, ev.current, target.clone(), &current)}><i:pen/></button>
 		);
 		ui!(ui, r.acts =>
 			<button class="btn sm" on:click={move |app: &mut Tern, _| {

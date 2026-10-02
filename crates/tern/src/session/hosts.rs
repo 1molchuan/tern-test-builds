@@ -173,7 +173,8 @@ impl HostState {
 pub struct Host {
 	/// Its slot.
 	pub id:               HostId,
-	/// What the views call it (the host name).
+	/// What the views call it: the display name the user gave it, else the
+	/// host name.
 	pub name:             String,
 	/// Where it is.
 	pub kind:             HostKind,
@@ -202,6 +203,10 @@ pub struct Host {
 	/// How to reach it (remote hosts).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) spec:      Option<HostSpec>,
+	/// Whether [`Self::name`] is a display name the user gave it (kept over
+	/// the name its identity suggests).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) named:     bool,
 }
 
 /// What to show once a host attaches.
@@ -235,6 +240,8 @@ impl Host {
 			client: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			spec: None,
+			#[cfg(not(target_arch = "wasm32"))]
+			named: false,
 		}
 	}
 
@@ -538,7 +545,8 @@ impl Session {
 			self.switch_host(id);
 			return Ok(id);
 		}
-		let id = self.register_host(spec, Some(Show::Saved))?;
+		let name = remote::saved_name(&spec);
+		let id = self.register_host(spec, name, Some(Show::Saved))?;
 		self.connect_host(id);
 		Ok(id)
 	}
@@ -550,7 +558,7 @@ impl Session {
 	/// # Errors
 	/// When the address does not parse, or every host slot is taken.
 	pub fn stage_host(&mut self, address: &str) -> Result<HostId, String> {
-		self.register_host(parse(address)?, Some(Show::Saved))
+		self.register_host(parse(address)?, None, Some(Show::Saved))
 	}
 
 	/// Adds a host at `address` over an already connected `client` (a
@@ -565,16 +573,18 @@ impl Session {
 		client: Client,
 		welcome: Welcome,
 	) -> Result<HostId, String> {
-		let id = self.register_host(parse(address)?, Some(Show::Saved))?;
+		let id = self.register_host(parse(address)?, None, Some(Show::Saved))?;
 		self.attach_host(id, client, welcome);
 		self.name_by_identity(id);
 		Ok(id)
 	}
 
-	/// Calls host `id`, when reached by endpoint id, what its verified hop
-	/// says it is (`user@host`) rather than by the id.
+	/// Calls host `id`, when reached by endpoint id and not named by the
+	/// user, what its verified hop says it is (`user@host`) rather than by
+	/// the id.
 	fn name_by_identity(&mut self, id: HostId) {
 		if let Some(h) = self.host_mut(id)
+			&& !h.named
 			&& h.spec.as_ref().is_some_and(|s| s.endpoint_id().is_some())
 			&& let Some(hop) = h.identity.as_ref().and_then(|i| i.hops.last())
 			&& !hop.host.is_empty()
@@ -583,15 +593,50 @@ impl Session {
 		}
 	}
 
-	/// Adds remote host `spec` in the first free slot, not connected yet;
-	/// `show`: what to show once it attaches.
-	fn register_host(&mut self, spec: HostSpec, show: Option<Show>) -> Result<HostId, String> {
+	/// Gives remote host `id` the display name `name` (blank: back to its
+	/// host name) and remembers it in the hosts file. Cosmetic: the
+	/// connection and the pinned key stay as they are.
+	pub fn rename_host(&mut self, id: HostId, name: &str) {
+		let ephemeral = self.ephemeral;
+		let Some(host) = self.host_mut(id) else {
+			return;
+		};
+		let Some(spec) = host.spec.clone() else {
+			return;
+		};
+		let name = name.trim();
+		host.named = !name.is_empty();
+		host.name = if host.named { name.to_owned() } else { spec.name() };
+		if !host.named {
+			self.name_by_identity(id);
+		}
+		if !ephemeral && let Err(error) = remote::rename_host(&spec, Some(name)) {
+			self.toasts.push(Toast {
+				level: stencil_kit::ToastLevel::Error,
+				text:  String::from("Could not save the host's name"),
+				sub:   error.to_string(),
+				pane:  None,
+			});
+		}
+		self.touch();
+	}
+
+	/// Adds remote host `spec` in the first free slot, not connected yet,
+	/// called `name` when the user named it; `show`: what to show once it
+	/// attaches.
+	fn register_host(
+		&mut self,
+		spec: HostSpec,
+		name: Option<String>,
+		show: Option<Show>,
+	) -> Result<HostId, String> {
 		let id = (1..=HostId::MAX)
 			.find(|slot| self.host(*slot).is_none())
 			.ok_or_else(|| String::from("too many hosts"))?;
 		self.hosts.push(Host {
 			id,
-			name: spec.name(),
+			named: name.is_some(),
+			name: name.unwrap_or_else(|| spec.name()),
 			kind: HostKind::Remote(spec.to_string()),
 			state: HostState::Connecting,
 			identity: None,
@@ -723,7 +768,7 @@ impl Session {
 		if self.ephemeral {
 			return;
 		}
-		for (i, spec) in remote::hosts().into_iter().enumerate() {
+		for (i, remote::SavedHost { spec, name }) in remote::hosts().into_iter().enumerate() {
 			let address = spec.to_string();
 			if self.hosts.iter().any(|h| h.address() == address) {
 				continue;
@@ -736,7 +781,7 @@ impl Session {
 			// iOS keeps no local structure naming the session shown: the
 			// first host shows its own saved one.
 			let show = show.or((cfg!(target_os = "ios") && i == 0).then_some(Show::Saved));
-			let Ok(id) = self.register_host(spec, show) else {
+			let Ok(id) = self.register_host(spec, name, show) else {
 				return;
 			};
 			self.connect_host(id);
