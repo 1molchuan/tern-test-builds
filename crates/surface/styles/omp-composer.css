@@ -53,10 +53,11 @@
 /* context: a 1px line along the bar's top edge, the whole window wide, that
    fills with usage (the share past the speculation point in its part's
    accent, all of it in error past omp's `bad` threshold). omp's boundary
-   icons sit on the line, which breaks for them. Hovering the 22px box
-   thickens the line, closes the breaks, lifts the icons over ticks and
-   shows the share at the fill's end and the window at the line's end. */
-.sf-meter[data-role="omp.composer.context"]{position:absolute;left:18px;right:18px;top:-12px;z-index:3;display:block;height:22px;gap:0;--sf-mt-gap:14px}
+   icons stand just above the line, clear of it: the line lies on the bar's
+   own ring, which can't break for them, so it runs unbroken. Hovering the
+   22px box thickens the line, lifts the icons over ticks and shows the
+   share at the fill's end and the window at the line's end. */
+.sf-meter[data-role="omp.composer.context"]{position:absolute;left:18px;right:18px;top:-12px;z-index:3;display:block;height:22px;gap:0;--sf-mt-gap:0px}
 [data-role="omp.composer.context"] .sf-mt-track{position:absolute;left:0;right:0;top:11.5px;min-width:0;height:1px;border-radius:1px;background:none;transition:height .18s var(--ease),top .18s var(--ease)}
 [data-role="omp.composer.context"] .sf-mt-rail{background:color-mix(in srgb,var(--t1) 9%,transparent)}
 [data-role="omp.composer.context"] :is(.sf-mt-fill,.sf-mt-part){border-radius:1px;background-color:color-mix(in srgb,var(--t1) 42%,transparent)}
@@ -64,17 +65,17 @@
 .sf-meter[data-role="omp.composer.context"] .sf-mt-mark{top:-2px;bottom:-2px;width:1px;margin-left:0;border-radius:0;background:transparent;box-shadow:none;color:var(--t3);transition:background-color .18s var(--ease)}
 .sf-meter[data-role="omp.composer.context"] .sf-mt-mark[data-tone]{color:rgb(var(--tc));background:transparent}
 [data-role="omp.composer.context"] .sf-mt-mark>svg{opacity:.75;transition:transform .22s var(--out),opacity .18s var(--ease)}
+.sf-meter[data-role="omp.composer.context"] .sf-mt-mark.icon>svg{top:auto;bottom:calc(50% + 2px);left:-4.5px;width:10px;height:10px;margin-top:0}
 [data-role="omp.composer.context"] :is(.sf-mt-lbl,.sf-mt-total){position:absolute;top:-1px;font:500 9.5px/11px var(--mono);opacity:0;transition:opacity .18s var(--ease)}
 [data-role="omp.composer.context"] .sf-mt-lbl{left:calc(var(--sf-meter) * 100%);width:32px;margin-left:-16px;text-align:center;color:var(--t1)}
 [data-role="omp.composer.context"][data-level=bad] .sf-mt-lbl{color:var(--bad)}
 [data-role="omp.composer.context"] .sf-mt-total{right:0;color:var(--t3)}
 [data-role="omp.composer.context"]:hover .sf-mt-track{top:11px;height:2px}
 [data-role="omp.composer.context"]:hover .sf-mt-rail{background:color-mix(in srgb,var(--t1) 13%,transparent)}
-[data-role="omp.composer.context"]:hover :is(.sf-mt-rail,.sf-mt-fill,.sf-mt-part){mask-image:none!important}
 [data-role="omp.composer.context"]:hover :is(.sf-mt-fill,.sf-mt-part){border-radius:2px}
 [data-role="omp.composer.context"]:hover .sf-mt-mark{top:-3px;bottom:-3px;background:color-mix(in srgb,var(--t1) 40%,transparent)}
 [data-role="omp.composer.context"]:hover .sf-mt-mark[data-tone]{background:rgb(var(--tc))}
-[data-role="omp.composer.context"]:hover .sf-mt-mark>svg{transform:translateY(-10px);opacity:1}
+[data-role="omp.composer.context"]:hover .sf-mt-mark>svg{transform:translateY(-3px);opacity:1}
 [data-role="omp.composer.context"]:hover :is(.sf-mt-lbl,.sf-mt-total){opacity:1}
 
 [data-role="omp.composer.mode"]{flex:none;gap:4px;height:20px;margin-top:calc((var(--sf-lh) - 20px) / 2);padding:0 8px;border-radius:999px;
