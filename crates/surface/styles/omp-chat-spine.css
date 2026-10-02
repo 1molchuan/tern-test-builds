@@ -127,6 +127,10 @@
 .sf-chat-spine .sf-tool-head .sf-tool-note{font:12px/1 var(--sans);color:var(--t3)}
 /* the body hangs off the node, flush with the verb */
 .sf-chat-spine.sf-main>.sf-tool>.sf-tool-body{margin:0;padding:4px 0 0;gap:8px;box-shadow:none}
+/* eval: cells hang left by the gutter mark, so the mark sits in the rail gutter and the input well stays
+   flush with the verb (and so with every other tool's body) */
+.sf-chat-spine.sf-main>.sf-tool[data-role="omp.tool.eval"]>.sf-tool-body{margin-left:-22px;padding-left:22px}
+.sf-chat-spine.sf-main>.sf-tool[data-role="omp.tool.eval"] .sf-col[data-role="omp.tool.eval.cell"]{margin-left:-22px}
 .sf-chat-spine.sf-main>.sf-tool>.sf-tool-more{margin:2px 0 0 -6px;font:12px/1 var(--sans);color:var(--t3)}
 .sf-chat-spine.sf-main>.sf-tool.clamped.tail>.sf-tool-more{margin:2px 0 0 -6px}
 .sf-chat-spine .sf-tool-more .kbd{margin-left:2px}
