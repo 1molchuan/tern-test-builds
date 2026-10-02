@@ -14,10 +14,12 @@
 //! states). Selecting the main working tree's row shows the Files pane's
 //! Changes tab ([`super::changes::show`]); a linked worktree's opens a git
 //! block on it. Each commit row paints its own band of lanes from
-//! [`stencil_git::graph::Row`]: smooth curves with vertical tangents
-//! between lanes, dots, hollow merge rings, avatars at the start of an
-//! author's run, an accent halo on `HEAD` and a dashed ring on unpushed
-//! commits.
+//! [`stencil_git::graph::Row`] the way GitKraken draws them: a line between
+//! lanes runs horizontally at the node's height and turns into the other
+//! lane's vertical with a rounded corner; dots, hollow merge rings, avatars
+//! at the start of an author's run, an accent halo on `HEAD` and a dashed
+//! ring on unpushed commits; behind the node a faint band of its lane color
+//! runs to the column's edge, closed there by a solid lane bar.
 
 use std::{
 	cell::Cell,
@@ -53,10 +55,20 @@ const LANE_PAD: f32 = 8.0;
 const AUTO_LANES_MAX: f32 = 320.0;
 /// Lane line width (px).
 const LINE_W: f32 = 2.0;
+/// Corner radius where a line turns between lanes (px).
+const ELBOW_R: f32 = 6.0;
 /// Commit dot radius (px).
-const DOT_R: f32 = 4.0;
+const DOT_R: f32 = 5.0;
 /// Lane avatar radius (px; the `.kg-av` disc is twice this).
 const AVATAR_R: f32 = 8.0;
+/// Width of the lane-colored ring around a lane avatar (px; `.kg-av`'s
+/// box shadow).
+const AVATAR_RING: f32 = 2.0;
+/// Inset of a commit row's lane band from the row's top and bottom (px).
+const BAND_INSET: f32 = 3.0;
+/// Width of the lane bar closing a commit row's band at the column's edge
+/// (px).
+const BAR_W: f32 = 2.0;
 /// Working-tree node radius (px).
 const WIP_R: f32 = 4.5;
 /// Dash pattern of working-tree connectors (a period dividing [`ROW_H`]
@@ -303,8 +315,10 @@ struct Resize {
 	col: Col,
 	/// Pointer x at press.
 	x0:  f32,
-	/// Width at press.
+	/// Width at press (px at the graph's zoom).
 	w0:  f32,
+	/// The graph's zoom at press.
+	z:   f32,
 }
 
 /// What the footer under the rows shows.
@@ -919,7 +933,7 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot, items: usize) {
 			for i in 0..SKELETON_ROWS {
 				let refs = if i % 4 == 0 { (i * 37 % 50) + 44 } else { 0 };
 				let widths = [refs, (i * 53 % 160) + 160, (i * 29 % 40) + 70];
-				let dot = LANE_PAD + LANE_W / 2.0 - 4.0;
+				let dot = LANE_PAD + LANE_W / 2.0 - DOT_R;
 				let r = ui!(ui, node =>
 					<div class="kg-sk">
 						<span class="sk-refs"><span class="sk-bar" style={format!("width:{}px", widths[0])}/></span>
@@ -980,15 +994,16 @@ fn reveal(app: &mut Tern, id: u64) {
 	};
 	let wips = g.model.as_ref().map_or(0, |m| m.wips.len());
 	let scroller = g.scroller;
-	let height = app.ui.rect(scroller).h;
+	let z = app.ui.current_zoom(scroller);
+	let height = app.ui.rect(scroller).h / z;
 	let [left, top] = app.ui.node(scroller).scroll;
-	if let Some((to, smooth)) = reveal_target(px(wips + row) * ROW_H, top, height) {
+	if let Some((to, smooth)) = reveal_target(px(wips + row) * ROW_H, top / z, height) {
 		let behavior = if smooth {
 			ScrollBehavior::Smooth
 		} else {
 			ScrollBehavior::Instant
 		};
-		app.ui.scroll_to(scroller, left, to, behavior);
+		app.ui.scroll_to(scroller, left, to * z, behavior);
 	}
 }
 
@@ -1001,15 +1016,16 @@ fn on_scroll(app: &mut Tern, id: u64) {
 	let (scroller, track, root) = (g.scroller, g.track, g.root);
 	let wips = g.model.as_ref().map_or(0, |m| m.wips.len());
 	let [left, top] = app.ui.node(scroller).scroll;
+	let z = app.ui.current_zoom(scroller);
 	app.ui
-		.set_style_prop(track, "transform", &format!("translateX({}px)", -left));
+		.set_style_prop(track, "transform", &format!("translateX({}px)", -left / z));
 	app.ui.toggle_class(root, "scrolled", top > 1.0);
 	refresh(app, id);
 	let Some(repo) = super::repo(app, id) else {
 		return;
 	};
 	let total = wips + repo.snap.commits.len();
-	let end = window(top, app.ui.viewport[1], total).end;
+	let end = window(top / z, app.ui.viewport[1] / z, total).end;
 	let near = end + PAGE_AHEAD >= total;
 	if near
 		&& app.session.settings.git.lazy_load_commits
@@ -1038,6 +1054,12 @@ fn refresh(app: &mut Tern, id: u64) {
 		return;
 	};
 	let height = app.ui.viewport[1];
+	let Some(scroller) = graph(&app.stage, id).map(|g| g.scroller) else {
+		return;
+	};
+	// Rows are `ROW_H` px at the graph's zoom; offsets and the viewport are
+	// window px.
+	let z = app.ui.current_zoom(scroller);
 	let Some(g) = graph_mut(&mut app.stage, id) else {
 		return;
 	};
@@ -1045,9 +1067,9 @@ fn refresh(app: &mut Tern, id: u64) {
 	let total = wips.len() + snap.commits.len();
 	g.viewport = height;
 	let (epoch, labels) = (g.epoch, g.labels);
-	let top = app.ui.node(g.scroller).scroll[1];
-	let range = window(top, height, total);
-	let want = window(0.0, height, usize::MAX).len() + 2;
+	let top = app.ui.node(g.scroller).scroll[1] / z;
+	let range = window(top, height / z, total);
+	let want = window(0.0, height / z, usize::MAX).len() + 2;
 	let mut pool = g.slots.len();
 	while pool < want {
 		let Some(slot) = mount_slot(app, id, pool) else {
@@ -1692,11 +1714,13 @@ fn grip_down(app: &mut Tern, id: u64, ev: &mut Event, col: Col) {
 	let Some(cell) = app.ui.closest(ev.current, ".kg-h") else {
 		return;
 	};
-	let w0 = app.ui.rect(cell).w.round();
+	// Widths are px at the graph's zoom; the pointer moves in window px.
+	let z = app.ui.current_zoom(cell);
+	let w0 = (app.ui.rect(cell).w / z).round();
 	let Some(g) = graph_mut(&mut app.stage, id) else {
 		return;
 	};
-	g.resize = Some(Resize { col, x0: ev.x, w0 });
+	g.resize = Some(Resize { col, x0: ev.x, w0, z });
 	app.ui.set_pointer_capture(ev.current);
 	app.ui.add_class(ev.current, "dragging");
 	app.ui.add_class(g.root, "resizing");
@@ -1709,7 +1733,7 @@ fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(r) = graph(&app.stage, id).and_then(|g| g.resize) else {
 		return;
 	};
-	let w = (r.w0 + ev.x - r.x0).round();
+	let w = (r.w0 + (ev.x - r.x0) / r.z).round();
 	let s = &mut app.session.settings.git;
 	match r.col {
 		Col::Refs => s.ref_column_width = w.max(REFS_MIN),
@@ -1801,6 +1825,15 @@ impl NodeKind {
 			Self::Wip => WIP_R,
 		}
 	}
+
+	/// The node's outer radius as drawn (an avatar's includes its ring).
+	const fn rim(self) -> f32 {
+		match self {
+			Self::Dot | Self::Merge => DOT_R,
+			Self::Avatar => AVATAR_R + AVATAR_RING,
+			Self::Wip => WIP_R,
+		}
+	}
 }
 
 /// A dashed working-tree connector within one row.
@@ -1833,36 +1866,40 @@ fn set_painter(app: &mut Tern, id: u64, cell: NodeId, paint: RowPaint) {
 	);
 }
 
-/// The y of height `y` in a row band starting at `top` (edges overlap the
-/// neighbors by half a pixel so bands join without seams).
-fn band_y(y: Y, top: f32) -> f32 {
+/// The y of height `y` in a row band starting at `top`, at zoom `z` (edges
+/// overlap the neighbors by half a pixel so bands join without seams).
+fn band_y(y: Y, top: f32, z: f32) -> f32 {
 	match y {
 		Y::Top => top - 0.5,
-		Y::Mid => top + ROW_H / 2.0,
-		Y::Bottom => top + ROW_H + 0.5,
+		Y::Mid => top + ROW_H * z / 2.0,
+		Y::Bottom => top + ROW_H * z + 0.5,
 	}
 }
 
-/// Points from `a` to `b`: a straight line on one lane, else a cubic curve
-/// leaving and entering vertically.
-fn curve(a: [f32; 2], b: [f32; 2]) -> Vec<[f32; 2]> {
-	if (a[0] - b[0]).abs() < 0.01 {
-		return vec![a, b];
+/// Points from `node`, a point at the node's height, to `lane`, a point on
+/// another lane's vertical: a straight line when they share a lane or a
+/// height, else GitKraken's elbow — horizontal from `node`, then a quarter
+/// circle of radius up to `r` into `lane`'s vertical.
+fn elbow(node: [f32; 2], lane: [f32; 2], r: f32) -> Vec<[f32; 2]> {
+	let (dx, dy) = (lane[0] - node[0], lane[1] - node[1]);
+	if dx.abs() < 0.01 || dy.abs() < 0.01 {
+		return vec![node, lane];
 	}
-	let steps: u8 = 18;
-	let my = f32::midpoint(a[1], b[1]);
-	let (p1, p2) = ([a[0], my], [b[0], my]);
-	(0..=steps)
-		.map(|i| {
-			let t = f32::from(i) / f32::from(steps);
-			let u = 1.0 - t;
-			let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-			[
-				w0 * a[0] + w1 * p1[0] + w2 * p2[0] + w3 * b[0],
-				w0 * a[1] + w1 * p1[1] + w2 * p2[1] + w3 * b[1],
-			]
-		})
-		.collect()
+	let r = r.min(dx.abs()).min(dy.abs());
+	let (sx, sy) = (dx.signum(), dy.signum());
+	// The corner's center: `r` short of the lane, `r` past the node's height.
+	let c = [lane[0] - sx * r, node[1] + sy * r];
+	let steps: u8 = 12;
+	let mut points = Vec::with_capacity(usize::from(steps) + 3);
+	points.push(node);
+	points.extend((0..=steps).map(|i| {
+		let a = std::f32::consts::FRAC_PI_2 * f32::from(i) / f32::from(steps);
+		[c[0] + sx * r * a.sin(), c[1] - sy * r * a.cos()]
+	}));
+	points.push(lane);
+	// A corner as wide as the gap starts at `node` (or ends at `lane`).
+	points.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3);
+	points
 }
 
 /// Shortens `points` at either end where they lie inside the disc of
@@ -1934,44 +1971,65 @@ fn circle(
 	scene.stroke(&points, width, &gfx::Paint::Solid(color), dash, true);
 }
 
-/// Paints one row band of lanes.
+/// Paints one row band of lanes. The geometry constants are px at the
+/// graph's zoom (`--tn-zoom`), the scene is in window px: every length is
+/// scaled by the cell's zoom.
 fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 	let rect = cx.content;
+	let z = cx.style.zoom();
 	let (x0, top) = (rect.x, rect.y);
-	let at = |lane: u16, y: Y| [x0 + lane_x(lane), band_y(y, top)];
+	let at = |lane: u16, y: Y| [x0 + lane_x(lane) * z, band_y(y, top, z)];
 	let accent = Rgba::from(if dark { ACCENT_DARK } else { ACCENT_LIGHT });
 	let scene = &mut *cx.scene;
 	scene.push_clip(gfx::Rect::new(rect.x, rect.y - 1.0, rect.w, rect.h + 2.0), gfx::Radii::ZERO);
 	let node = paint.node;
 	let center = node.map(|n| at(n.lane, Y::Mid));
-	let clearance = node.map_or(0.0, |n| n.kind.clearance());
+	let clearance = node.map_or(0.0, |n| n.kind.clearance() * z);
+	// A commit's band: a faint strip of its lane color from the node to the
+	// column's edge, closed there by a solid bar.
+	if let (Some(n), Some(c)) = (node, center)
+		&& n.kind != NodeKind::Wip
+	{
+		let color = lane_color(n.color, dark);
+		let (y, h) = (top + BAND_INSET * z, (ROW_H - 2.0 * BAND_INSET) * z);
+		let right = rect.x + rect.w;
+		let band = gfx::Paint::Solid(color.fade(if dark { 0.08 } else { 0.07 }));
+		scene.fill(gfx::Rect::new(c[0], y, (right - c[0]).max(0.0), h), gfx::Radii::ZERO, &band);
+		let bar = gfx::Rect::new(right - BAR_W * z, y, BAR_W * z, h);
+		scene.fill(bar, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
+	}
 	// Accent halo behind the checked-out commit.
 	if let (Some(n), Some(c)) = (node, center)
 		&& n.head
 	{
-		let r = if n.kind == NodeKind::Avatar {
-			AVATAR_R + 4.5
-		} else {
-			DOT_R + 4.5
-		};
+		let r = (n.kind.rim() + 2.5) * z;
 		disc(scene, c, r, accent.fade(if dark { 0.26 } else { 0.16 }));
 	}
 	// Faint connector from the chips to the node.
 	if let (true, Some(n), Some(c)) = (paint.refs, node, center) {
-		let end = c[0] - n.kind.clearance().max(DOT_R) - 3.0;
-		if end > x0 + 2.0 {
+		let end = c[0] - (n.kind.rim() + 2.0) * z;
+		if end > x0 + 2.0 * z {
 			let color = lane_color(n.color, dark).fade(if dark { 0.34 } else { 0.28 });
-			scene.stroke(&[[x0, c[1]], [end, c[1]]], 1.0, &gfx::Paint::Solid(color), None, false);
+			scene.stroke(&[[x0, c[1]], [end, c[1]]], z, &gfx::Paint::Solid(color), None, false);
 		}
 	}
-	// Lanes.
-	for seg in &paint.segments {
-		let mut points = curve(at(seg.from, seg.from_y), at(seg.to, seg.to_y));
+	// Lanes: those running down one lane first, so lines turning between
+	// lanes at the node's height cross over them.
+	let straight = paint.segments.iter().filter(|s| s.from == s.to);
+	let turning = paint.segments.iter().filter(|s| s.from != s.to);
+	for seg in straight.chain(turning) {
+		let (a, b) = (at(seg.from, seg.from_y), at(seg.to, seg.to_y));
+		let mut points = if seg.to_y == Y::Mid {
+			elbow(b, a, ELBOW_R * z)
+		} else {
+			elbow(a, b, ELBOW_R * z)
+		};
 		if let Some(c) = center {
 			trim(&mut points, c, clearance);
 		}
 		if points.len() >= 2 {
-			scene.stroke(&points, LINE_W, &gfx::Paint::Solid(lane_color(seg.color, dark)), None, true);
+			let paint = gfx::Paint::Solid(lane_color(seg.color, dark));
+			scene.stroke(&points, LINE_W * z, &paint, None, true);
 		}
 	}
 	// Working-tree connectors.
@@ -1979,47 +2037,43 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 		let (a, b) = (at(d.lane, d.from), at(d.lane, d.to));
 		let mut points = vec![a, b];
 		if let Some(c) = center.filter(|c| (c[0] - a[0]).abs() < 0.01) {
-			trim(&mut points, c, clearance.max(WIP_R) + 1.0);
+			trim(&mut points, c, clearance.max(WIP_R * z) + z);
 		}
 		if points.len() >= 2 {
-			let period = DASH[0] + DASH[1];
+			let pattern = DASH.map(|d| d * z);
+			let period = pattern[0] + pattern[1];
 			let dash =
-				gfx::Dash { pattern: DASH.to_vec(), offset: (points[0][1] - top).rem_euclid(period) };
+				gfx::Dash { pattern: pattern.to_vec(), offset: (points[0][1] - top).rem_euclid(period) };
 			let color = lane_color(d.color, dark).fade(0.8);
-			scene.stroke(&points, 1.5, &gfx::Paint::Solid(color), Some(dash), false);
+			scene.stroke(&points, 1.5 * z, &gfx::Paint::Solid(color), Some(dash), false);
 		}
 	}
 	// The node.
 	if let (Some(n), Some(c)) = (node, center) {
 		let color = lane_color(n.color, dark);
 		match n.kind {
-			NodeKind::Dot => disc(scene, c, DOT_R, color),
+			NodeKind::Dot => disc(scene, c, DOT_R * z, color),
 			NodeKind::Merge => {
-				let r = DOT_R;
+				let r = DOT_R * z;
 				scene.ring(
 					gfx::Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r),
 					gfx::Radii::all(r),
-					2.0,
+					2.0 * z,
 					&gfx::Paint::Solid(color),
 				);
 			},
 			NodeKind::Avatar => {},
 			NodeKind::Wip => {
-				let dash = gfx::Dash { pattern: vec![2.4, 1.9], offset: 0.0 };
-				circle(scene, c, WIP_R - 0.75, 1.5, color, Some(dash));
+				let dash = gfx::Dash { pattern: vec![2.4 * z, 1.9 * z], offset: 0.0 };
+				circle(scene, c, (WIP_R - 0.75) * z, 1.5 * z, color, Some(dash));
 			},
 		}
 		if n.head && n.kind != NodeKind::Avatar {
-			circle(scene, c, DOT_R + 4.5, 1.0, accent.fade(0.55), None);
+			circle(scene, c, (n.kind.rim() + 2.5) * z, z, accent.fade(0.55), None);
 		}
 		if n.local {
-			let r = if n.kind == NodeKind::Avatar {
-				AVATAR_R + 3.0
-			} else {
-				DOT_R + 3.0
-			};
-			let dash = gfx::Dash { pattern: vec![2.0, 2.0], offset: 0.0 };
-			circle(scene, c, r, 1.2, color.fade(0.85), Some(dash));
+			let dash = gfx::Dash { pattern: vec![2.0 * z, 2.0 * z], offset: 0.0 };
+			circle(scene, c, (n.kind.rim() + 2.0) * z, 1.2 * z, color.fade(0.85), Some(dash));
 		}
 	}
 	scene.pop_clip();
@@ -2125,22 +2179,38 @@ mod tests {
 	}
 
 	#[test]
-	fn curves_leave_and_enter_vertically() {
-		let points = curve([0.0, 0.0], [40.0, 28.0]);
+	fn elbows_run_level_from_the_node_and_turn_into_the_lane() {
+		// Down and right: level out of the node, a 6 px corner, down the lane.
+		let points = elbow([0.0, 0.0], [40.0, 12.0], 6.0);
 		assert_eq!(points.first(), Some(&[0.0, 0.0]));
-		assert_eq!(points.last(), Some(&[40.0, 28.0]));
-		// Tangents are vertical at both ends.
-		let (a, b) = (points[0], points[1]);
-		assert!((b[0] - a[0]).abs() < (b[1] - a[1]).abs());
-		let (y, z) = (points[points.len() - 2], points[points.len() - 1]);
-		assert!((z[0] - y[0]).abs() < (z[1] - y[1]).abs());
-		// Monotonic in both axes.
+		assert_eq!(points.last(), Some(&[40.0, 12.0]));
+		assert!((points[1][0] - 34.0).abs() < 1e-3 && points[1][1].abs() < 1e-3, "{points:?}");
+		let turn = points[points.len() - 2];
+		assert!((turn[0] - 40.0).abs() < 1e-3 && (turn[1] - 6.0).abs() < 1e-3, "{points:?}");
+		// The corner is a quarter circle around (34, 6), and the line never
+		// doubles back.
+		for p in &points[1..points.len() - 1] {
+			assert!(((p[0] - 34.0).hypot(p[1] - 6.0) - 6.0).abs() < 1e-3, "{p:?}");
+		}
 		assert!(
 			points
 				.windows(2)
 				.all(|w| w[1][0] >= w[0][0] && w[1][1] >= w[0][1])
 		);
-		assert_eq!(curve([10.0, 0.0], [10.0, 14.0]), vec![[10.0, 0.0], [10.0, 14.0]]);
+		// Right and up (a lane from the right ending in the node).
+		let points = elbow([0.0, 0.0], [18.0, -12.0], 6.0);
+		assert!((points[1][0] - 12.0).abs() < 1e-3, "{points:?}");
+		assert!(
+			points
+				.windows(2)
+				.all(|w| w[1][0] >= w[0][0] && w[1][1] <= w[0][1])
+		);
+		// The corner shrinks to the room there is, with no repeated points.
+		let tight = elbow([0.0, 0.0], [4.0, 12.0], 6.0);
+		assert_eq!(tight.first(), Some(&[0.0, 0.0]));
+		assert!(tight.windows(2).all(|w| w[0] != w[1]), "{tight:?}");
+		// One lane: a straight line.
+		assert_eq!(elbow([10.0, 0.0], [10.0, 14.0], 6.0), vec![[10.0, 0.0], [10.0, 14.0]]);
 	}
 
 	#[test]
@@ -2152,10 +2222,10 @@ mod tests {
 		let mut out = vec![[0.0, 0.0], [0.0, 14.0]];
 		trim(&mut out, [0.0, 0.0], 4.0);
 		assert!((out[0][1] - 4.0).abs() < 0.01, "{out:?}");
-		let mut curved = curve([40.0, -14.0], [0.0, 0.0]);
-		trim(&mut curved, [0.0, 0.0], 10.0);
-		let end = *curved.last().unwrap();
-		assert!((end[0].hypot(end[1]) - 10.0).abs() < 0.5, "{end:?}");
+		let mut turned = elbow([0.0, 0.0], [40.0, -14.0], 6.0);
+		trim(&mut turned, [0.0, 0.0], 10.0);
+		let start = turned[0];
+		assert!((start[0] - 10.0).abs() < 0.01 && start[1].abs() < 0.01, "{start:?}");
 		// Lines away from the node are untouched; a line inside vanishes.
 		let mut away = vec![[20.0, -14.0], [20.0, 14.0]];
 		trim(&mut away, [0.0, 0.0], 4.0);

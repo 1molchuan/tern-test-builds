@@ -46,12 +46,12 @@ use crate::session::Completing;
 /// Most rows listed at once; the rest are a filter away.
 const LIMIT: usize = 200;
 
-/// From the popover's left edge to its words' first column (px): the
-/// list's padding, the row's, the icon and the gap after it
-/// (`styles/complete.css`).
+/// From the popover's left edge to its words' first column (the sheet's
+/// px, times the zoom in window px): the list's padding, the row's, the
+/// icon and the gap after it (`styles/complete.css`).
 const WORD_INSET: f32 = 36.0;
 
-/// Between the cursor's cell and the popover (px).
+/// Between the cursor's cell and the popover (the sheet's px).
 const GAP: f32 = 4.0;
 
 /// The popover keeps this far from the window's edges (px).
@@ -199,7 +199,9 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 /// Places the popover under the cursor's cell (over it when there is more
 /// room above), its words lined up with the word being completed, and
 /// keeps its width while the filter narrows it. Without a visible cursor it
-/// floats near the top of the window.
+/// floats near the top of the window. It follows the font size
+/// (`super::zoom`): its sheet's px are window px over the zoom, so the
+/// window px measured here are written divided by it.
 fn place(app: &mut Tern) {
 	let Some(o) = &app.complete.open else {
 		return;
@@ -207,6 +209,8 @@ fn place(app: &mut Tern) {
 	let (pane, back) = (o.pane, o.request.prefix.chars().count());
 	let Tern { ui, stage, session, complete, .. } = app;
 	let root = complete.root;
+	let z = ui.current_zoom(root);
+	let (inset, gap) = (WORD_INSET * z, GAP * z);
 	let cell = session
 		.pane(pane)
 		.and_then(|p| p.term.as_ref())
@@ -215,30 +219,39 @@ fn place(app: &mut Tern) {
 		let start = col.saturating_sub(u16::try_from(back).unwrap_or(u16::MAX));
 		stage.grid(pane)?.cell_rect(ui, row, start, 1)
 	});
-	let size = ui.rect(root);
+	// Its layout box: the rect is mid open animation (scaled down).
+	let [w, h] = ui.box_size(root);
 	let [vw, vh] = ui.viewport;
 	let style = if let Some(r) = anchor {
-		let left = (r.x - WORD_INSET).min(vw - size.w - EDGE).max(EDGE);
-		let top = r.y + r.h + GAP;
-		let (below, above) = (vh - EDGE - top, r.y - GAP - EDGE);
-		let up = size.h > below && above > below;
+		let left = (r.x - inset).min(vw - w - EDGE).max(EDGE);
+		let top = r.y + r.h + gap;
+		let (below, above) = (vh - EDGE - top, r.y - gap - EDGE);
+		let up = h > below && above > below;
 		ui.toggle_class(root, "up", up);
 		if up {
 			format!(
-				"left:{left}px;bottom:{}px;min-width:{}px;max-height:{above}px",
-				vh - r.y + GAP,
-				size.w
+				"left:{}px;bottom:{}px;min-width:{}px;max-height:{}px",
+				left / z,
+				(vh - r.y + gap) / z,
+				w / z,
+				above / z
 			)
 		} else {
-			format!("left:{left}px;top:{top}px;min-width:{}px;max-height:{below}px", size.w)
+			format!(
+				"left:{}px;top:{}px;min-width:{}px;max-height:{}px",
+				left / z,
+				top / z,
+				w / z,
+				below / z
+			)
 		}
 	} else {
 		ui.remove_class(root, "up");
 		format!(
 			"left:{}px;top:{}px;min-width:{}px",
-			((vw - size.w) / 2.0).max(EDGE),
-			vh * 0.2,
-			size.w
+			((vw - w) / 2.0).max(EDGE) / z,
+			vh * 0.2 / z,
+			w / z
 		)
 	};
 	ui.set_style(root, style.as_str());

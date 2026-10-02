@@ -112,17 +112,20 @@ html.lay-studio.tabs-v .tb-add{margin-left:auto}
 html.lay-studio.tabs-v #panel{left:0}
 html.lay-studio.tabs-v #sidebar{padding:42px 6px 8px 10px}
 html.lay-studio.tabs-v .tn-stage{top:0;left:var(--vt-room)}
-html.lay-studio.tabs-v .tn-head{height:38px}
-html.lay-studio.tabs-v .tn-find.below-head{margin-top:38px}
+/* the head lines up with the titlebar row beside it (#tabbar over the column, which keeps its size): 38 window px
+   (its px over the zoom, view/zoom.rs) until its zoomed content (26px: the 24px buttons and a hair) outgrows it;
+   the find bar under it and pip.css's --pip-head-* alike */
+html.lay-studio.tabs-v .tn-head{height:max(26px,calc(38px / var(--tn-zoom,1)))}
+html.lay-studio.tabs-v .tn-find.below-head{margin-top:max(26px,calc(38px / var(--tn-zoom,1)))}
 html.lay-studio.tabs-v.dense-islands .tn-stage{top:4px;left:calc(var(--vt-room) - 4px)}
-html.lay-studio.tabs-v.dense-islands .tn-head{height:32px}
-html.lay-studio.tabs-v.dense-islands .tn-find.below-head{margin-top:32px}
+html.lay-studio.tabs-v.dense-islands .tn-head{height:max(26px,calc(32px / var(--tn-zoom,1)))}
+html.lay-studio.tabs-v.dense-islands .tn-find.below-head{margin-top:max(26px,calc(32px / var(--tn-zoom,1)))}
 /* auto-hidden (tabs.css): the column takes its head along, so the panes
    sit under studio's 38px titlebar row (#tn-band) headed as in horizontal */
-html.lay-studio.tabs-v.tabs-auto .tn-stage{top:38px;--pip-head-top:30px}
+html.lay-studio.tabs-v.tabs-auto .tn-stage{top:38px;--pip-head-top:30px;--pip-head-min:0px}
 html.lay-studio.tabs-v.tabs-auto .tn-head,html.lay-studio.tabs-v.tabs-auto .ft-head{height:30px}
 html.lay-studio.tabs-v.tabs-auto .tn-find.below-head{margin-top:30px}
-html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-stage{top:34px;--pip-head-top:30px}
+html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-stage{top:34px;--pip-head-top:30px;--pip-head-min:0px}
 html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-head{height:30px}
 html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-find.below-head{margin-top:30px}
 

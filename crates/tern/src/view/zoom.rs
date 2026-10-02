@@ -1,4 +1,20 @@
-//! Pinch to size the terminal font.
+//! The font size beyond the grid, and pinching it.
+//!
+//! What reads like terminal content follows the font size: the panes'
+//! content (file, git, process and browser blocks' views and bars, pane
+//! headers, cards) and what pops up over it (menus, find, completions,
+//! quick look), as surfaces do (`stencil_surface::View`). The sheets give
+//! those roots `zoom:var(--tn-zoom)`, the font size over [`DEFAULT_FONT`]
+//! ([`sync`]), so a sheet's px read as drawn at the default size. The
+//! window's frame (tab bar, tab column, status line), the settings sheet
+//! and SQLite blocks (sized by their own settings) keep their size.
+//!
+//! Under a zoom, measured lengths (rects, box sizes, scroll offsets) are
+//! window px, while a px length written into a zoomed element's style is
+//! multiplied by its zoom: writers divide window px by it
+//! (`Ui::current_zoom`, or [`factor`] where a root is known to carry
+//! `--tn-zoom`), and a sheet's px constant mirrored in code is multiplied
+//! by it.
 //!
 //! Two fingers on a touch screen (a trackpad pinch too) scale the grid's font
 //! from its size when the pinch began, in whole pixels within `FONT_RANGE`,
@@ -7,12 +23,25 @@
 use stencil_ui::{Event, EventKind, ScrollPhase};
 
 use super::Tern;
+use crate::settings::DEFAULT_FONT;
 
 /// A pinch in progress: the font it started from and the scale so far.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Zoom {
 	/// `(font px at the start, cumulative scale)` while fingers pinch.
 	pinch: Option<(u16, f32)>,
+}
+
+/// `--tn-zoom`: the font size over [`DEFAULT_FONT`].
+pub fn factor(app: &Tern) -> f32 {
+	f32::from(app.session.settings.font_size) / f32::from(DEFAULT_FONT)
+}
+
+/// Sets `--tn-zoom` on `<html>` (unchanged values restyle nothing).
+pub fn sync(app: &mut Tern) {
+	let zoom = factor(app);
+	let html = app.ui.root();
+	app.ui.set_style_prop(html, "--tn-zoom", &zoom.to_string());
 }
 
 /// Listens for pinches anywhere in the window.

@@ -120,7 +120,8 @@ pub const TILT_X: f32 = 3.5;
 const LEAN: f32 = 6.0;
 /// The tilt's perspective depth (px).
 const PERSPECTIVE: f32 = 1800.0;
-/// The head strip's height (px), `--pip-head-h`.
+/// The head strip's height (the sheet's px: times the font size's zoom in
+/// window px, `super::zoom`).
 const STRIP: f32 = 24.0;
 /// The tab strip's spring (critically damped): neighbors making room.
 const STACK: SpringParams = SpringParams { k: 529.0, c: 46.0 };
@@ -130,8 +131,9 @@ const HZ: f64 = 120.0;
 const WHEEL_LINE: f32 = 18.0;
 /// A browser `PiP`'s page size when it was born floating (CSS px).
 const NATURAL: (f32, f32) = (1280.0, 800.0);
-/// The kit browser toolbar's height (`.kit-web-bar`, kit `browser.css`),
-/// shown above the page while a `PiP` is focused.
+/// The kit browser toolbar's height (`.kit-web-bar`, kit `browser.css`; the
+/// sheet's px, zoomed as [`STRIP`]), shown above the page while a `PiP` is
+/// focused.
 const KIT_BAR: f32 = 34.0;
 /// The hairline (px) a browser `PiP`'s page keeps from the card's sides and
 /// bottom, so the card's rim frames the page (`.kit-web-page` margin).
@@ -478,7 +480,8 @@ impl Pips {
 struct Looks {
 	/// `--pip-inset`.
 	inset: f32,
-	/// `--pip-head-top`.
+	/// `--pip-head-top` at the font size's zoom, at least `--pip-head-min`
+	/// (window px).
 	head:  f32,
 	/// `--pip-tilt-y`, `--pip-tilt-x`: the glance tilt at the frame's side
 	/// and top/bottom (deg).
@@ -509,9 +512,11 @@ fn var_px(ui: &Ui<Tern>, node: NodeId, name: &str) -> Option<f32> {
 /// The stage's `PiP` lengths.
 fn looks(app: &Tern) -> Looks {
 	let stage = app.stage.root();
+	// The owners' headers follow the font size (stage.css).
+	let head = var_px(&app.ui, stage, "--pip-head-top").unwrap_or(0.0) * super::zoom::factor(app);
 	Looks {
 		inset: var_px(&app.ui, stage, "--pip-inset").unwrap_or(12.0),
-		head:  var_px(&app.ui, stage, "--pip-head-top").unwrap_or(0.0),
+		head:  head.max(var_px(&app.ui, stage, "--pip-head-min").unwrap_or(0.0)),
 		r:     var_px(&app.ui, stage, "--pip-r").unwrap_or(12.0),
 		tilt:  (
 			var_deg(&app.ui, stage, "--pip-tilt-y").unwrap_or(TILT_Y),
@@ -771,12 +776,13 @@ const fn heads(app: &Tern, multi: bool) -> bool {
 /// browser's page (inside the hairline, under the strip and, focused, the
 /// toolbar) or a file's intrinsic size (under the strip).
 fn aspect(app: &Tern, pane: u64, mode: Mode) -> Option<Aspect> {
+	let z = super::zoom::factor(app);
 	if let Some((w, h)) = natural(app, pane) {
 		let bar = if mode == Mode::Glance { 0.0 } else { KIT_BAR };
-		return Some(Aspect { ratio: w / h, pad: (2.0 * EDGE, STRIP + bar + EDGE) });
+		return Some(Aspect { ratio: w / h, pad: (2.0 * EDGE, (STRIP + bar).mul_add(z, EDGE)) });
 	}
 	let (w, h) = app.stage.file(pane)?.intrinsic()?;
-	(h > 0.0).then(|| Aspect { ratio: w / h, pad: (0.0, STRIP) })
+	(h > 0.0).then(|| Aspect { ratio: w / h, pad: (0.0, STRIP * z) })
 }
 
 /// A browser `PiP`'s page layout size (CSS px): kept from its split size (or
@@ -1292,7 +1298,8 @@ fn page_vars(app: &Tern, s: &mut String, bx: gfx::Rect, p: &Placed) {
 		return;
 	};
 	let bar = if p.mode == Mode::Glance { 0.0 } else { KIT_BAR };
-	let fit = ((bx.w - 2.0 * EDGE) / nw).min((bx.h - STRIP - bar - EDGE) / nh);
+	let top = (STRIP + bar) * super::zoom::factor(app);
+	let fit = ((bx.w - 2.0 * EDGE) / nw).min((bx.h - top - EDGE) / nh);
 	let px = nw * app.ui.scale.max(1.0);
 	let scale = ((fit * px + 1e-3).floor() / px).max(0.05);
 	let pr = (p.frame.r - EDGE).max(0.0) / scale;

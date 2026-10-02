@@ -472,6 +472,7 @@ impl Tern {
 		self.ui.set_reduced_motion(reduce);
 		self.apply_theme();
 		shell::sync(self);
+		zoom::sync(self);
 		picker::sync_style(self);
 		vtabs::sync(self);
 		sidebar::sync(self);

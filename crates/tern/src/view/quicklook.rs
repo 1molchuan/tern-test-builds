@@ -244,11 +244,14 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 
 /// Puts the card under the text at `at` (above it when there is no room
 /// below), its left edge at the text's, on screen; a page gets more
-/// height.
+/// height. The card itself is not zoomed (its text takes the font size),
+/// so its box is window px: the size grows with the font size, as its
+/// text and chrome do.
 fn place(app: &mut Tern, pop: NodeId, at: Rect, page: bool) {
 	let [vw, vh] = app.ui.viewport;
-	let w = WIDTH.min(vw - 2.0 * EDGE);
-	let h = (if page { HEIGHT + 60.0 } else { HEIGHT }).min(vh - 2.0 * EDGE);
+	let zoom = super::zoom::factor(app);
+	let w = (WIDTH * zoom).min(vw - 2.0 * EDGE);
+	let h = ((if page { HEIGHT + 60.0 } else { HEIGHT }) * zoom).min(vh - 2.0 * EDGE);
 	let left = at.x.min(vw - w - EDGE).max(EDGE);
 	let below = at.y + at.h + GAP;
 	let above = at.y - GAP - h;

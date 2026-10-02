@@ -80,8 +80,9 @@
 .kg-row.hit .kg-subj{color:var(--t1)}
 .kg-c{position:relative;display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap}
 .kg-c.kg-refs{padding:0 6px 0 8px}
-.kg-c.kg-lanes{overflow:visible}
-.kg-c.kg-msg{padding:0 12px 0 4px}
+/* lanes and avatars stop at the column's edge; halos may spill into the neighbor rows */
+.kg-c.kg-lanes{overflow-x:clip;overflow-y:visible}
+.kg-c.kg-msg{padding:0 12px 0 8px}
 .kg-subj{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;color:var(--t1)}
 .kg-sum{flex:1 1 0;min-width:0;padding-left:8px;overflow:hidden;text-overflow:ellipsis;color:var(--t3)}
 .kg-row.wip .kg-c.kg-msg{gap:8px}
@@ -94,11 +95,9 @@
 .kg-row.local .kg-sha{color:var(--t2)}
 .kg-row.sel .kg-sha,.kg-row.sel .kg-date{color:var(--t2)}
 
-/* lane avatar: a 16px disc ringed in its lane color (graph.rs AVATAR_R), centered on the 24px row */
-.kg-av.av-img{position:absolute;top:4px;width:16px;height:16px;font-size:6.5px;z-index:1;
-  box-shadow:0 0 0 1.5px var(--panel),0 0 0 3px rgb(var(--lr))}
-.kg-row.sel .kg-av.av-img{box-shadow:0 0 0 1.5px var(--panel),0 0 0 3px rgb(var(--lr))}
-.kg-av.av-img.head{box-shadow:0 0 0 1.5px var(--panel),0 0 0 3px var(--accent)}
+/* lane avatar: a 16px disc in a 2px ring of its lane color (graph.rs AVATAR_R, AVATAR_RING), centered on the 24px row */
+.kg-av.av-img{position:absolute;top:4px;width:16px;height:16px;font-size:6.5px;z-index:1;box-shadow:0 0 0 2px rgb(var(--lr))}
+.kg-av.av-img.head{box-shadow:0 0 0 2px var(--accent)}
 
 /* ---------- ref chips */
 .kg-chips{display:flex;align-items:center;gap:4px;min-width:0;max-width:100%;flex:0 1 auto}
@@ -171,8 +170,8 @@
 .kg-sk .sk-refs{width:var(--kg-refs);flex:none;padding-left:14px}
 .kg-sk .sk-lane{position:relative;width:var(--kg-lanes);flex:none;height:24px}
 .kg-sk .sk-lane::before{content:"";position:absolute;left:16px;top:0;bottom:0;width:2px;background:var(--l2)}
-.kg-sk .sk-dot{position:absolute;top:8px;width:8px;height:8px;border-radius:50%;background:var(--l3)}
-.kg-sk .sk-msg{flex:0 1 var(--kg-msg);min-width:160px;padding-left:4px}
+.kg-sk .sk-dot{position:absolute;top:7px;width:10px;height:10px;border-radius:50%;background:var(--l3)}
+.kg-sk .sk-msg{flex:0 1 var(--kg-msg);min-width:160px;padding-left:8px}
 .kg-sk .sk-bar{display:block;height:9px;border-radius:5px;background:var(--l2)}
 .kg-sk .sk-end{flex:none;margin-right:24px}
 
@@ -184,6 +183,8 @@
 
 /* ---------- dragging refs */
 .drag-ghost{position:fixed;z-index:120;pointer-events:none;cursor:default;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;font:500 11.5px/1 var(--sans);color:var(--accent-ink);background:var(--pop-bg);-webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%);box-shadow:0 0 0 1px rgba(var(--accent-rgb),.35),0 14px 30px -12px rgba(0,0,0,.35),inset 0 1px 0 var(--glass-hi);animation:popIn .18s var(--out)}
+/* follows the font size (view/zoom.rs); refdrag.rs places it in its zoomed px */
+.drag-ghost{zoom:var(--tn-zoom,1)}
 .drag-ghost .ico{width:13px;height:13px}
 .drag-ghost.out{animation:ghostOut .14s var(--ease) forwards}
 @keyframes ghostOut{to{opacity:0;transform:scale(.96)}}

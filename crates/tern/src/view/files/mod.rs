@@ -58,7 +58,7 @@ use stencil_files::{
 use stencil_kit::{RowPool, ToastLevel, TypeAhead};
 use stencil_ui::{Event, NodeId, PointerButton, ui};
 
-use super::{Tern, file, place};
+use super::{Tern, file, place, zoom};
 use crate::{
 	filetree::{self, Effect, FilesTab, RootKey},
 	session::{file::FileRef, hosts},
@@ -165,6 +165,11 @@ pub struct TreeView {
 	ta:           NodeId,
 	/// The state card.
 	state:        NodeId,
+	/// The zoom the rows were last filled at (0 before the first fill).
+	zoom:         f32,
+	/// The body's scroll offset at the last fill, in the sheet's px: a new
+	/// zoom keeps it (layouts at the new zoom may clamp the offset first).
+	top:          f32,
 	/// The rows.
 	pub pool:     Option<RowPool<rows::Slot>>,
 	/// How the rows moved, for the next fill to play.
@@ -579,6 +584,7 @@ pub fn sync(app: &mut Tern) {
 		app.tree.shown = None;
 	}
 	app.tree.view_key = Some(wanted);
+	let rezoomed = rezoom(app);
 	auto_reveal(app);
 	remember_scroll(app);
 	sync_head(app);
@@ -593,7 +599,7 @@ pub fn sync(app: &mut Tern) {
 		}
 		bring_into_view(app, i, true);
 	}
-	sync_rows(app, false);
+	sync_rows(app, rezoomed);
 	sync_card(app);
 	// Expansion, scroll and selection go to `files.json` (the store writes
 	// 2 s after the last change, off the UI thread).
@@ -604,7 +610,7 @@ pub fn sync(app: &mut Tern) {
 		&& !app.session.files.headless
 	{
 		let body = app.tree.body;
-		let scroll = app.ui.node(body).scroll[1];
+		let scroll = app.ui.node(body).scroll[1] / zoom::factor(app);
 		if let Some(root) = app.session.files.root_mut() {
 			root.scroll = scroll;
 		}
@@ -615,6 +621,25 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
+/// A new font size (or the first show): the pool and the pinned stack read
+/// the scroller over the zoom styled last, so this styles and lays out the
+/// new one first and keeps the top row where it was. Returns whether the
+/// rows must all refill.
+fn rezoom(app: &mut Tern) -> bool {
+	let z = zoom::factor(app);
+	let was = app.tree.zoom;
+	if was == z {
+		return false;
+	}
+	let (body, top) = (app.tree.body, app.tree.top);
+	app.tree.zoom = z;
+	app.ui.flush();
+	if was > 0.0 {
+		app.ui.set_scroll(body, 0.0, top * z);
+	}
+	true
+}
+
 /// Keeps the scroll offset per root: saved when another root shows, put
 /// back when it returns.
 fn remember_scroll(app: &mut Tern) {
@@ -623,7 +648,8 @@ fn remember_scroll(app: &mut Tern) {
 		return;
 	}
 	let body = app.tree.body;
-	let scroll = app.ui.node(body).scroll[1];
+	let z = zoom::factor(app);
+	let scroll = app.ui.node(body).scroll[1] / z;
 	if let Some(old) = &app.tree.last_root
 		&& let Some(r) = app.session.files.roots.iter_mut().find(|r| &r.key == old)
 	{
@@ -631,7 +657,7 @@ fn remember_scroll(app: &mut Tern) {
 	}
 	app.tree.last_root = key;
 	let to = app.session.files.root().map_or(0.0, |r| r.scroll);
-	app.ui.set_scroll(body, 0.0, to);
+	app.ui.set_scroll(body, 0.0, to * z);
 	app.tree.shown = None;
 	app.tree.head = None;
 	// Its node indexes the old root's tree.
@@ -650,8 +676,9 @@ fn sync_width(app: &mut Tern, open: bool) {
 	let want = (if open && !over { width } else { 0 }, over);
 	app.ui
 		.set_style_prop(app.tree.root, "--ft-w", &format!("{width}px"));
-	app.ui
-		.toggle_class(app.tree.root, "narrow", width < NARROW_HEAD);
+	// The head's tools grow with the font, the width doesn't.
+	let narrow = f32::from(width) < f32::from(NARROW_HEAD) * zoom::factor(app);
+	app.ui.toggle_class(app.tree.root, "narrow", narrow);
 	if app.tree.width == Some(want) && app.tree.open == open {
 		return;
 	}
@@ -1065,14 +1092,15 @@ fn clear_stack(app: &mut Tern, i: usize) {
 	let body = app.tree.body;
 	let row_h = stencil_kit::TREE_ROW;
 	let top = i as f32 * row_h;
+	let z = zoom::factor(app);
 	for _ in 0..=rows::STICKY {
-		let scroll = app.ui.node(body).scroll[1];
+		let scroll = app.ui.node(body).scroll[1] / z;
 		let (stack, tops) = rows::stack(flat, scroll, row_h);
 		let bottom = tops.last().map_or(0.0, |t| t + row_h);
 		if stack.contains(&i) || top >= scroll + bottom - 0.5 {
 			return;
 		}
-		app.ui.set_scroll(body, 0.0, (top - bottom).max(0.0));
+		app.ui.set_scroll(body, 0.0, (top - bottom).max(0.0) * z);
 	}
 }
 
@@ -1302,7 +1330,7 @@ pub fn poll(app: &mut Tern) {
 			},
 			Effect::Scroll(i) => app.session.files.pending_scroll = Some(i),
 			Effect::Restored => {
-				let to = app.session.files.root().map_or(0.0, |r| r.scroll);
+				let to = app.session.files.root().map_or(0.0, |r| r.scroll) * zoom::factor(app);
 				let body = app.tree.body;
 				app.ui.set_scroll(body, 0.0, to);
 			},

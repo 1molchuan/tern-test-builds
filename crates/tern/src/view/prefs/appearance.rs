@@ -51,7 +51,7 @@ pub fn build(app: &mut Tern) {
 		sec,
 		"Font size",
 		&format!(
-			"The terminal grid ({} and {} too).",
+			"Terminals and everything in and over panes ({} and {} too).",
 			keymap::command_label(Command::FontUp, "cmd+="),
 			keymap::command_label(Command::FontDown, "cmd+-")
 		),

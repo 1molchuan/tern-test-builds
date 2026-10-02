@@ -60,8 +60,8 @@
 .tn-pl-avatar{background:none;box-shadow:none}
 .tn-pl-avatar .av-img{width:22px;height:22px;font-size:9px;box-shadow:0 0 0 1px var(--l2)}
 
-/* ---------- find bar */
-.tn-find{position:absolute;z-index:40;display:flex;align-items:center;gap:4px;height:38px;padding:0 4px 0 11px;border-radius:12px;
+/* ---------- find bar: follows the font size (view/zoom.rs; find.rs writes its nudge over the zoom) */
+.tn-find{position:absolute;z-index:40;display:flex;align-items:center;gap:4px;height:38px;padding:0 4px 0 11px;border-radius:12px;zoom:var(--tn-zoom,1);
   background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),0 16px 40px -18px rgba(0,0,0,.35),inset 0 1px 0 var(--glass-hi);animation:tnFind .28s var(--out)}
 .tn-find[hidden]{display:none}
@@ -134,12 +134,16 @@
 .tn-rename-s{display:flex;gap:10px;padding:0 2px;font:11px var(--mono);color:var(--t4)}
 
 /* ---------- image lightbox (lightbox.rs): the image over a dark scrim, a quiet bar on
-   top, round side buttons for the images beside it; under menus (95) and toasts */
+   top, round side buttons for the images beside it; under menus (95) and toasts. The bar,
+   the side buttons and the error follow the font size (view/zoom.rs); the frame the image
+   fits in keeps its window px */
 .tn-lb{position:fixed;inset:0;z-index:92;display:flex;flex-direction:column;outline:none;
   background:rgba(6,6,8,.95);-webkit-backdrop-filter:blur(14px) saturate(120%);backdrop-filter:blur(14px) saturate(120%);
   animation:tnLbIn .2s var(--out)}
 @keyframes tnLbIn{from{opacity:0}}
-.tn-lb-bar{flex:none;display:flex;align-items:center;gap:10px;height:48px;padding:0 10px 0 20px}
+/* the lead clears the traffic lights: window px, over the zoom */
+.tn-lb-bar{flex:none;display:flex;align-items:center;gap:10px;height:48px;zoom:var(--tn-zoom,1);
+  padding:0 10px 0 calc(max(84px,var(--tl-inset,0px)) / var(--tn-zoom,1))}
 .tn-lb-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:550 13px/1 var(--sans);letter-spacing:-.006em;color:var(--t1)}
 .tn-lb-count{flex:none;font:12px/1 var(--mono);font-variant-numeric:tabular-nums;color:var(--t3)}
 .tn-lb-tools{flex:none;margin-left:auto;display:flex;align-items:center}
@@ -148,12 +152,16 @@
 .tn-lb-open .ico{width:13px;height:13px}
 .tn-lb-close{flex:none;width:30px;height:30px;border-radius:8px}
 .tn-lb-close .ico{width:15px;height:15px}
-.tn-lb-frame{position:relative;flex:1;min-height:0;display:flex;margin:0 72px 32px;animation:tnLbZoom .24s var(--out)}
+/* its margins keep the side buttons clear at any font size; the image view fits what is left */
+.tn-lb-frame{position:relative;flex:1;min-height:0;display:flex;animation:tnLbZoom .24s var(--out);
+  margin:0 calc(72px * var(--tn-zoom,1)) calc(32px * var(--tn-zoom,1))}
 @keyframes tnLbZoom{from{opacity:0;transform:scale(.96)}}
 .tn-lb .ed-img{flex:1}
+/* the image view's own chrome over the image (a GIF's controls, the info card), as in a file block (stage.css) */
+.tn-lb :is(.ed-anim,.ed-info){zoom:var(--tn-zoom,1)}
 /* the stage holds focus for its keys the whole time: no ring around the frame */
 .tn-lb .ed-img-stage:focus-visible{box-shadow:none}
-.tn-lb-nav{position:absolute;top:50%;display:none;width:40px;height:40px;margin-top:-4px;border-radius:50%;
+.tn-lb-nav{position:absolute;top:50%;display:none;width:40px;height:40px;margin-top:-4px;border-radius:50%;zoom:var(--tn-zoom,1);
   background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);color:var(--t1)}
 .tn-lb.gallery .tn-lb-nav{display:grid;place-items:center}
 .tn-lb-nav:hover{background:rgba(255,255,255,.16)}
@@ -161,12 +169,15 @@
 .tn-lb-nav.prev{left:16px}
 .tn-lb-nav.prev .ico{transform:scaleX(-1)}
 .tn-lb-nav.next{right:16px}
-.tn-lb-err{margin:auto;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:420px;text-align:center}
+.tn-lb-err{margin:auto;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:420px;text-align:center;zoom:var(--tn-zoom,1)}
 .tn-lb-err-t{font:550 14px var(--sans);color:var(--t1)}
 .tn-lb-err-s{font:12px var(--mono);color:var(--t3);overflow-wrap:anywhere}
 @media (prefers-reduced-motion:reduce){.tn-lb,.tn-lb-frame{animation:none}}
 
 /* ---------- menus */
+/* popovers under <body> (menus, the rename field, quick look) follow the font size (view/zoom.rs); a submenu
+   nested in its menu inherits the zoom */
+body>.pop{zoom:var(--tn-zoom,1)}
 .pop .mi{height:32px;font-size:13px;white-space:nowrap}
 .pop .mi .ico,.pop .mi-row .ico{width:15px;height:15px;flex:none}
 .pop .mi-row{height:32px;padding-right:6px;font-size:13px;white-space:nowrap}
@@ -174,6 +185,10 @@
 /* ---------- force-click peek (quicklook.rs): a glass card under the path or link, the file's
    own view (read-only, its toolbar hidden) or the page inside */
 .pop.tn-ql{display:flex;flex-direction:column;min-width:0;padding:0;overflow:hidden;border-radius:14px;animation:tnQlIn .26s var(--out)}
+/* its text takes the font size itself (quicklook.rs show_text), so the card is not zoomed as a whole: its head and
+   note are, the file view's chrome inside is (stage.css), and quicklook.rs place scales its box */
+body>.pop.tn-ql{zoom:1}
+.tn-ql-head,.tn-ql-note{zoom:var(--tn-zoom,1)}
 .pop.tn-ql.above{transform-origin:0 100%;animation-name:tnQlUp}
 @keyframes tnQlIn{from{opacity:0;transform:scale(.97) translateY(-4px)}}
 @keyframes tnQlUp{from{opacity:0;transform:scale(.97) translateY(4px)}}

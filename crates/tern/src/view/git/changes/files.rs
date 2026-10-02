@@ -505,9 +505,11 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 			return;
 		};
 		let r = app.ui.rect(host);
+		// Rows are `ROW` px at the sheet's zoom (`--tn-zoom`); rects are window px.
+		let row = ROW * app.ui.current_zoom(host);
 		let top = (view.y - r.y).max(0.0);
 		let bottom = (view.y + view.h - r.y).max(0.0);
-		let (first, last) = ((top / ROW) as usize, (bottom / ROW).ceil() as usize);
+		let (first, last) = ((top / row) as usize, (bottom / row).ceil() as usize);
 		let end = (last + OVERSCAN)
 			.div_ceil(CHUNK)
 			.saturating_mul(CHUNK)

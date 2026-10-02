@@ -138,11 +138,14 @@ pub fn fill(app: &mut Tern, id: u64) {
 	let rect = app.ui.rect(n.hscr);
 	let top = app.ui.node(n.hscr).scroll[1];
 	let size = app.ui.client_size(n.hscr);
+	// Rows are `ROW_H` px at the list's zoom (`--tn-zoom`); offsets are
+	// window px.
+	let row_h = ROW_H * app.ui.current_zoom(n.hscr);
 	let len = commits.len();
-	let first = ((top / ROW_H).floor() as usize)
+	let first = ((top / row_h).floor() as usize)
 		.saturating_sub(OVERSCAN)
 		.min(len);
-	let last = (((top + rect.h.max(200.0)) / ROW_H).ceil() as usize + OVERSCAN).min(len);
+	let last = (((top + rect.h.max(200.0)) / row_h).ceil() as usize + OVERSCAN).min(len);
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};

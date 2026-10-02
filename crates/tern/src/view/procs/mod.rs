@@ -64,11 +64,12 @@ const TRACE: (f32, f32) = (64.0, 18.0);
 const INTERVALS: [u64; 4] = [500, 1000, 2000, 5000];
 /// Rows ⇞⇟ move by when the table has no height yet.
 const PAGE_ROWS: usize = 10;
-/// Below this width (px) a block drops its user, threads and disk columns
-/// and its summary (`narrow`).
+/// Below this width (the sheet's px, as the columns' widths: window px over
+/// the block's zoom) a block drops its user, threads and disk columns and
+/// its summary (`narrow`).
 const NARROW: f32 = 680.0;
-/// Below this width (px) it also drops the id and GPU columns and keeps
-/// only the CPU meter (`tiny`): a picture in picture.
+/// Below this width (the sheet's px) it also drops the id and GPU columns
+/// and keeps only the CPU meter (`tiny`): a picture in picture.
 const TINY: f32 = 480.0;
 
 /// The window's sampler and what it last sampled, shared by its process
@@ -530,11 +531,14 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 }
 
 /// Drops columns that don't fit each process block's width (`narrow`,
-/// `tiny`) as panes resize; every frame, cheap while widths stay.
+/// `tiny`) as panes resize or the font size changes; every frame, cheap
+/// while widths stay.
 pub fn fit(app: &mut Tern) {
+	let z = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
 	for view in stage.procs_views() {
-		let width = ui.box_size(view.root)[0];
+		// In the sheet's px (`.tn-procs` carries the font size's zoom).
+		let width = ui.box_size(view.root)[0] / z;
 		if width <= 0.0 || (width - view.width).abs() < 1.0 {
 			continue;
 		}
@@ -1038,7 +1042,8 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	let page = {
-		let h = app.ui.client_size(list)[1];
+		// Window px over the rows' (zoomed) stride.
+		let h = app.ui.client_size(list)[1] / super::zoom::factor(app);
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "rows in view")]
 		let rows = (h / stencil_kit::TREE_ROW) as usize;
 		if rows > 1 { rows - 1 } else { PAGE_ROWS }

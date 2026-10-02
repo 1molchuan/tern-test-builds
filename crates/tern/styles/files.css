@@ -6,6 +6,8 @@
 .ft{position:absolute;z-index:31;top:0;bottom:0;right:100%;width:var(--ft-w,256px);display:none;flex-direction:column;min-height:0;
   background:var(--panel);box-shadow:inset -1px 0 0 var(--l2);color:var(--t2)}
 .ft.on{display:flex}
+/* the content follows the font size (view/zoom.rs); the pane's width (--ft-w, the stage's margin) and its grip stay window px */
+.ft-head,.ft-tabs,.ft-filter,.ft-main,.ft-foot{zoom:var(--tn-zoom,1)}
 html.tn-themed .ft{background:rgba(var(--tn-ink-rgb),.025)}
 html.glass .ft{background:rgba(var(--tn-ink-rgb),.025)}
 /* islands: one more card with the gutters of the settings sheet; tiles: one more tile, inset like the panes' cards */
@@ -205,7 +207,8 @@ html.ft-over .ft-grip{display:none}
 
 /* studio: the pane gets a studio head aligned with the pane heads */
 html.lay-studio .ft-head{height:30px;padding-left:10px}
-html.lay-studio.tabs-v .ft-head{height:38px}
+/* vertical tabs: level with the titlebar row (38 window px) until the zoomed head's content outgrows it, as .tn-head (studio.css) */
+html.lay-studio.tabs-v .ft-head{height:max(26px,calc(38px / var(--tn-zoom,1)))}
 
 /* the Files toggles (tab bar tools; rail gets its own beside New tab) */
 .tn-files-t[aria-pressed=true]{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
@@ -227,5 +230,5 @@ html.lay-studio .tb-files[aria-pressed=true]{color:var(--accent-ink);background:
 /* pane drops (drag.rs): where dropped files land shows on panedrag's .tn-drop (tabs.css); a local file over a remote pane shows why not */
 .tn-nodrop{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:20;display:none;padding:6px 12px;border-radius:999px;
   font-size:12px;color:var(--t1);white-space:nowrap;pointer-events:none;background:var(--pop-bg);backdrop-filter:blur(24px) saturate(180%);
-  box-shadow:0 0 0 1px var(--l2),0 12px 30px -12px rgba(0,0,0,.3)}
+  box-shadow:0 0 0 1px var(--l2),0 12px 30px -12px rgba(0,0,0,.3);zoom:var(--tn-zoom,1)}
 .tn-pane.no-drop .tn-nodrop{display:block}

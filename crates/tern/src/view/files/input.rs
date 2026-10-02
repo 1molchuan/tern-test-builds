@@ -54,8 +54,8 @@ pub fn attach(app: &mut Tern) {
 			ev.prevent();
 			select_only(app, i);
 			let body = app.tree.body;
-			app.ui
-				.set_scroll(body, 0.0, (i.saturating_sub(k)) as f32 * stencil_kit::TREE_ROW);
+			let to = (i.saturating_sub(k)) as f32 * stencil_kit::TREE_ROW * super::zoom::factor(app);
+			app.ui.set_scroll(body, 0.0, to);
 			focus_rows(app);
 		});
 	app.ui.on(root, EventKind::KeyDown, keydown);
@@ -500,8 +500,8 @@ fn escape_filter(app: &mut Tern) {
 	if let Some(rel) = target {
 		filetree::reveal(&mut app.session, rel, true);
 	} else if let Some(scroll) = app.session.files.root().map(|r| r.scroll) {
-		let body = app.tree.body;
-		app.ui.set_scroll(body, 0.0, scroll);
+		let (body, to) = (app.tree.body, scroll * super::zoom::factor(app));
+		app.ui.set_scroll(body, 0.0, to);
 	}
 	app.tree.filter_on = true;
 	super::sync(app);

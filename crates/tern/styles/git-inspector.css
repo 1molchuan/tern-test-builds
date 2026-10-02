@@ -10,6 +10,8 @@ html.glass .gb-inspector{background:rgba(24,26,44,.03)}
 html.glass[data-theme=dark] .gb-inspector{background:rgba(255,255,255,.025)}
 .gb.insp-open .gb-inspector{display:flex;animation:gbInspIn .32s var(--out)}
 @keyframes gbInspIn{from{opacity:0;transform:translateX(14px)}}
+/* the sheet's content follows the font size (view/zoom.rs); the aside keeps the dragged width in window px */
+.gb-inspector>.ki{zoom:var(--tn-zoom,1)}
 .gb-grip{display:none}
 .gb.insp-open .gb-grip{display:block;position:relative;flex:none;width:0;margin:0;cursor:col-resize}
 .gb.insp-open .gb-grip::before{content:"";position:absolute;top:0;bottom:0;left:-3px;width:7px;cursor:col-resize}

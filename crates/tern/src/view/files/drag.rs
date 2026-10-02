@@ -66,9 +66,10 @@ use crate::{
 const THRESHOLD: f32 = 4.0;
 /// How long a drag rests on a closed folder before it opens (ms).
 const SPRING_MS: f64 = 600.0;
-/// The band (px) at the body's top and bottom edges that scrolls.
+/// The band (the sheet's px: a row) at the body's top and bottom edges that
+/// scrolls.
 const EDGE: f32 = 24.0;
-/// The fastest edge scroll (px per tick).
+/// The fastest edge scroll (the sheet's px per tick).
 const SCROLL_MAX: f32 = 14.0;
 /// Edge scroll tick (ms).
 const TICK_MS: f64 = 16.0;
@@ -401,8 +402,9 @@ fn spring(app: &mut Tern, node: Option<NodeIx>) {
 /// Sets the edge scroll speed for a pointer at `y`, starting the tick.
 fn edge_scroll(app: &mut Tern, y: f32) {
 	let r = app.ui.rect(app.tree.body);
-	let (top, bottom) = (y - r.y, r.y + r.h - y);
-	let speed = if top < EDGE {
+	let z = super::zoom::factor(app);
+	let (top, bottom) = ((y - r.y) / z, (r.y + r.h - y) / z);
+	let speed = z * if top < EDGE {
 		-SCROLL_MAX * ((EDGE - top) / EDGE).min(1.0)
 	} else if bottom < EDGE {
 		SCROLL_MAX * ((EDGE - bottom) / EDGE).min(1.0)

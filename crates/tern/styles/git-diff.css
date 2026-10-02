@@ -1,7 +1,14 @@
 /* A git block's diff surface (.gb-surface, over the graph): header, find
    bar, virtualized rows (unified, split, whole file), history list,
    minimap rail and the picked-lines bar. Row metrics come from Rust as
-   --kd-fs (font size), --kd-rh (row height) and --kd-gw (gutter width). */
+   --kd-fs (font size), --kd-rh (row height) and --kd-gw (gutter width).
+   The chrome around the rows follows the font size by zoom (view/zoom.rs);
+   the rows and the whole file view are sized by it already, so they are not
+   zoomed: their px paddings, markers and hunk buttons multiply by
+   --tn-zoom instead. */
+
+.gb-surface .kd-head,.gb-surface .kd-cols,.gb-surface .kd-find,.gb-surface .kd-hist,.gb-surface .kd-foot,
+.gb-surface .kd-state>.kd-card,.gb-surface .kd-skel,.gb-surface .kd-mlab,.gb-surface .kd-mcard,.gb-surface .kd-mmeta{zoom:var(--tn-zoom,1)}
 
 .gb-surface .kd{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:var(--panel)}
 .gb-surface .kd-w{display:contents}
@@ -104,9 +111,9 @@
 
 /* ---------- rows */
 .gb-surface .kd-r{position:absolute;left:0;right:0;height:var(--kd-rh,20px);display:flex;white-space:pre;overflow:hidden}
-.gb-surface .kd-g{display:block;width:var(--kd-gw,44px);flex:none;padding-right:10px;text-align:right;color:var(--t4);font-size:.92em;user-select:none;font-variant-numeric:tabular-nums}
-.gb-surface .kd-pm{display:block;width:20px;flex:none;text-align:center;color:var(--t4);user-select:none}
-.gb-surface .kd-c{display:block;flex:1;min-width:0;overflow:hidden;padding-right:14px}
+.gb-surface .kd-g{display:block;width:var(--kd-gw,44px);flex:none;padding-right:calc(10px * var(--tn-zoom,1));text-align:right;color:var(--t4);font-size:.92em;user-select:none;font-variant-numeric:tabular-nums}
+.gb-surface .kd-pm{display:block;width:calc(20px * var(--tn-zoom,1));flex:none;text-align:center;color:var(--t4);user-select:none}
+.gb-surface .kd-c{display:block;flex:1;min-width:0;overflow:hidden;padding-right:calc(14px * var(--tn-zoom,1))}
 .gb-surface .kd-t{display:inline-block;white-space:pre}
 .gb-surface .kd-r.u .kd-g.n,.gb-surface .kd-r .kd-g.n{margin-left:0}
 
@@ -132,19 +139,19 @@
 .gb-surface .kd-h.none{background:repeating-linear-gradient(135deg,var(--l2) 0px,var(--l2) 1px,transparent 1px,transparent 7px)}
 
 /* hunk headers */
-.gb-surface .kd-r.hk{align-items:center;gap:10px;padding:0 10px 0 12px;font-size:.92em;color:var(--t3);background:rgba(var(--accent-rgb),.045);box-shadow:inset 0 1px 0 var(--l1),inset 0 -1px 0 var(--l1)}
+.gb-surface .kd-r.hk{align-items:center;gap:calc(10px * var(--tn-zoom,1));padding:0 calc(10px * var(--tn-zoom,1)) 0 calc(12px * var(--tn-zoom,1));font-size:.92em;color:var(--t3);background:rgba(var(--accent-rgb),.045);box-shadow:inset 0 1px 0 var(--l1),inset 0 -1px 0 var(--l1)}
 .gb-surface .kd-r.hk .kd-hh,.gb-surface .kd-r.hk .kd-hx{display:block;flex:none}
 .gb-surface .kd-r.hk .spacer{display:block}
 .gb-surface .kd-r.hk .kd-hh{color:rgba(var(--accent-rgb),.85)}
 .gb-surface .kd-r.hk .kd-hx{flex:0 1 auto;color:var(--t2);overflow:hidden;text-overflow:ellipsis;min-width:0}
 .gb-surface .kd-r.hk.cur{background:rgba(var(--accent-rgb),.09);box-shadow:inset 3px 0 0 var(--accent),inset 0 1px 0 var(--l1),inset 0 -1px 0 var(--l1)}
-.gb-surface .kd-hacts{display:flex;align-items:center;gap:6px;flex:none}
-.gb-surface .kd-hb{height:calc(var(--kd-rh,20px) - 4px);padding:0 8px;border-radius:5px;font:500 11px/1 var(--sans);color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.18);transition:background .15s,box-shadow .15s}
+.gb-surface .kd-hacts{display:flex;align-items:center;gap:calc(6px * var(--tn-zoom,1));flex:none}
+.gb-surface .kd-hb{height:calc(var(--kd-rh,20px) - 4px * var(--tn-zoom,1));padding:0 calc(8px * var(--tn-zoom,1));border-radius:calc(5px * var(--tn-zoom,1));font:500 11px/1 var(--sans);font-size:calc(11px * var(--tn-zoom,1));color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.18);transition:background .15s,box-shadow .15s}
 .gb-surface .kd-hb:hover{background:rgba(var(--accent-rgb),.16);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.35)}
 .gb-surface .kd-hb.un{color:var(--t2);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2)}
 
 /* whole file */
-.gb-surface .kd-fm{display:block;width:3px;flex:none;margin-right:12px}
+.gb-surface .kd-fm{display:block;width:3px;flex:none;margin-right:calc(12px * var(--tn-zoom,1))}
 .gb-surface .kd-r.fl.chg .kd-fm{background:var(--ok)}
 .gb-surface .kd-r.fl.chg .kd-g{color:var(--ok)}
 .gb-surface .kd-r.fl.chg{background:rgba(47,174,116,.045)}

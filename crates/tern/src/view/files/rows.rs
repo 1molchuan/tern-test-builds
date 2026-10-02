@@ -760,6 +760,7 @@ fn run(app: &mut Tern, step: Step) -> bool {
 	let focused = super::has_focus(app);
 	let nav = app.tree.root;
 	app.ui.toggle_class(nav, "focus", focused);
+	let zoom = super::zoom::factor(app);
 	let Tern { ui, session, tree: view, .. } = app;
 	let Some(root) = session.files.root() else {
 		if let Some(pool) = view.pool.as_mut() {
@@ -862,7 +863,8 @@ fn run(app: &mut Tern, step: Step) -> bool {
 				pool.set_len(ui, flat.len());
 			}
 			pool.sync_visible(ui, &mut fill, all);
-			let scroll = ui.node(view.body).scroll[1];
+			let scroll = ui.node(view.body).scroll[1] / zoom;
+			view.top = scroll;
 			sticky(ui, view.body, view.sticky, &mut view.stickies, &mut fill, scroll);
 			pool.deferred()
 		},
@@ -946,7 +948,8 @@ fn sticky(
 	}
 }
 
-/// The pinned stack at scroll offset `scroll` (px, rows `row_h` tall).
+/// The pinned stack at scroll offset `scroll` (the sheet's px, rows `row_h`
+/// tall; [`super::zoom`]).
 ///
 /// The rows of the folders enclosing the first row fully visible below the
 /// stack, outermost first, and each one's top (px from the body's top; a folder

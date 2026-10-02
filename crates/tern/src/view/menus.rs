@@ -80,8 +80,12 @@ fn place(app: &mut Tern, root: NodeId, x: f32, y: f32) {
 	} else {
 		y
 	};
-	app.ui.set_style_prop(root, "left", &format!("{left}px"));
-	app.ui.set_style_prop(root, "top", &format!("{top}px"));
+	// Window px, in the popover's zoomed px (`--tn-zoom`).
+	let z = app.ui.current_zoom(root);
+	app.ui
+		.set_style_prop(root, "left", &format!("{}px", left / z));
+	app.ui
+		.set_style_prop(root, "top", &format!("{}px", top / z));
 }
 
 /// Closes the open menu or rename field; returns whether one was open.

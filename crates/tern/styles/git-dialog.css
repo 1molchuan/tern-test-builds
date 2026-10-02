@@ -11,6 +11,8 @@
 .dlg-card:focus,.dlg-card:focus-visible{outline:none;box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.45),0 0 120px -40px rgba(var(--accent-rgb),.35)}
 [data-theme=dark] .dlg-card{-webkit-backdrop-filter:none;backdrop-filter:none}
 [data-theme=dark] .dlg-card,[data-theme=dark] .dlg-card:focus,[data-theme=dark] .dlg-card:focus-visible{box-shadow:0 0 0 1px var(--l3),inset 0 1px 0 var(--glass-hi),0 24px 60px -20px rgba(0,0,0,.65)}
+/* the card follows the font size (view/zoom.rs); the backdrop and its vh offsets stay window-sized */
+.dlg-card{zoom:var(--tn-zoom,1)}
 .dlg-card.wide{width:min(510px,calc(100vw - 48px));top:10vh}
 .dlg-card.danger{box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.45),0 0 120px -40px rgba(229,72,77,.35)}
 [data-theme=dark] .dlg-card.danger,[data-theme=dark] .dlg-card.danger:focus,[data-theme=dark] .dlg-card.danger:focus-visible{box-shadow:0 0 0 1px rgba(255,97,102,.34),inset 0 1px 0 var(--glass-hi),0 24px 60px -20px rgba(0,0,0,.65)}

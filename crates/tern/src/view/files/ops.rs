@@ -322,13 +322,15 @@ fn show_field(
 	place(app);
 }
 
-/// Keeps the field over its row as the body scrolls.
+/// Keeps the field over its row as the body scrolls (the field's px are the
+/// sheet's: the scroll offset goes over the zoom).
 fn place(app: &mut Tern) {
 	let Some(f) = app.tree.ops.field.as_ref() else {
 		return;
 	};
 	let (input, msg) = (f.input, f.msg);
-	let top = f.row as f32 * TREE_ROW - app.ui.node(app.tree.body).scroll[1];
+	let scroll = app.ui.node(app.tree.body).scroll[1] / super::zoom::factor(app);
+	let top = f.row as f32 * TREE_ROW - scroll;
 	app.ui.set_style_prop(input, "top", &format!("{top}px"));
 	app.ui
 		.set_style_prop(msg, "top", &format!("{}px", top + TREE_ROW));

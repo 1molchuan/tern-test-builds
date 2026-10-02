@@ -95,18 +95,24 @@ pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool 
 /// Positions `pop` under `row` (above it when there is no room below),
 /// starting at `x`, kept on screen.
 fn place(app: &mut Tern, pop: NodeId, row: NodeId, x: f32) {
-	let (anchor, card) = (app.ui.rect(row), app.ui.rect(pop));
+	// Measured by its box: its bounding rect is still scaled down by the
+	// opening animation.
+	let anchor = app.ui.rect(row);
+	app.ui.rect(pop);
+	let [w, h] = app.ui.box_size(pop);
 	let [vw, vh] = app.ui.viewport;
-	let left = (x - 24.0).min(vw - card.w - EDGE).max(EDGE);
+	let left = (x - 24.0).min(vw - w - EDGE).max(EDGE);
 	let below = anchor.y + anchor.h + GAP;
-	let top = if below + card.h > vh - EDGE {
-		(anchor.y - GAP - card.h).max(EDGE)
+	let top = if below + h > vh - EDGE {
+		(anchor.y - GAP - h).max(EDGE)
 	} else {
 		below
 	};
 	app.ui.toggle_class(pop, "above", top < anchor.y);
-	app.ui.set_style_prop(pop, "left", &format!("{left}px"));
-	app.ui.set_style_prop(pop, "top", &format!("{top}px"));
+	// Window px, in the card's zoomed px (`--tn-zoom`).
+	let z = app.ui.current_zoom(pop);
+	app.ui.set_style_prop(pop, "left", &format!("{}px", left / z));
+	app.ui.set_style_prop(pop, "top", &format!("{}px", top / z));
 }
 
 /// A ref label's icon and tint class.

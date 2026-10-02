@@ -12,6 +12,12 @@
 .gb-center{position:relative;flex:1;min-width:0;display:flex;flex-direction:column}
 .gb-graph{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .gb-surface{position:absolute;inset:0;z-index:20;display:none;background:var(--tv-bg)}
+/* The block follows the font size (view/zoom.rs) through its parts, not
+   .gb itself: the diff's rows and the whole file view are sized by the
+   font size already (diff/body.rs --kd-fs, editor.rs), so the surface zooms
+   its chrome (git-diff.css), the inspector its sheet (git-inspector.css,
+   its dragged width --insp stays window px). */
+.gb-tools,.gb-graph,.gb-state,.gb-swipe{zoom:var(--tn-zoom,1)}
 .gb.surface-open .gb-surface{display:flex;flex-direction:column}
 
 /* loading, not a repository */

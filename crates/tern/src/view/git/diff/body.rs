@@ -169,6 +169,10 @@ pub struct Body {
 	rh:       f32,
 	/// Glyph advance (px).
 	cw:       f32,
+	/// The text size over the default (`--tn-zoom`, which the rows' paddings,
+	/// markers and hunk buttons multiply in the sheet): the constants
+	/// mirroring them scale by it.
+	pad:      f32,
 	/// Sideways offset of the text (px).
 	kx:       f32,
 	/// Longest line (bytes).
@@ -498,7 +502,7 @@ fn grow(app: &mut Tern, id: u64, show: &Show) {
 		.fold(b.wide, usize::max);
 	b.layout = model::file(new.len());
 	b.stream = Some(new);
-	let gw = (b.layout_digits() as f32).mul_add(b.cw, 14.0).round();
+	let gw = (b.layout_digits() as f32).mul_add(b.cw, 14.0 * b.pad).round();
 	let height = b.layout.len() as f32 * b.rh;
 	ui.set_style_prop(n.root, "--kd-gw", &format!("{gw}px"));
 	ui.set_style_prop(n.space, "height", &format!("{height}px"));
@@ -581,6 +585,7 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 	let font = f32::from(key.font);
 	b.rh = (font * 5.0 / 3.0).round();
 	b.cw = font * ADVANCE;
+	b.pad = font / f32::from(crate::settings::DEFAULT_FONT);
 	if content_changed {
 		b.kx = 0.0;
 	}
@@ -626,7 +631,7 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 	shape(b, show, &key);
 	let rows = b.layout.len();
 	let digits = b.layout_digits();
-	let gw = (digits as f32).mul_add(b.cw, 14.0).round();
+	let gw = (digits as f32).mul_add(b.cw, 14.0 * b.pad).round();
 	ui.set_style_prop(n.root, "--kd-fs", &format!("{font}px"));
 	ui.set_style_prop(n.root, "--kd-rh", &format!("{}px", b.rh));
 	ui.set_style_prop(n.root, "--kd-gw", &format!("{gw}px"));
@@ -678,17 +683,17 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 	};
 	b.kx = 0.0;
 	#[expect(clippy::cast_precision_loss, reason = "line-number digits and px widths are small")]
-	let (gw, width) = ((b.layout_digits() as f32).mul_add(b.cw, 14.0), width as f32);
+	let (gw, width) = ((b.layout_digits() as f32).mul_add(b.cw, 14.0 * b.pad), width as f32);
 	let (text, gutters) = match show {
-		_ if key.split => (width / 2.0, gw + 18.0),
-		_ => (width, gw.mul_add(2.0, 18.0)),
+		_ if key.split => (width / 2.0, 18.0f32.mul_add(b.pad, gw)),
+		_ => (width, gw.mul_add(2.0, 18.0 * b.pad)),
 	};
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
 		reason = "clamped to at least 8"
 	)]
-	let cols = ((text - gutters - 24.0) / b.cw.max(1.0)).floor().max(8.0) as usize;
+	let cols = (24.0f32.mul_add(-b.pad, text - gutters) / b.cw.max(1.0)).floor().max(8.0) as usize;
 	let Show::Diff(doc) = show else {
 		return;
 	};
@@ -1480,7 +1485,7 @@ pub fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	let width = ui.rect(cell).w;
-	let max = ((b.wide as f32).mul_add(b.cw, 24.0) - width).max(0.0);
+	let max = ((b.wide as f32).mul_add(b.cw, 24.0 * b.pad) - width).max(0.0);
 	let kx = (b.kx + dx).clamp(0.0, max);
 	if (kx - b.kx).abs() < 0.5 {
 		if !sideways {

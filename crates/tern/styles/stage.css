@@ -4,7 +4,12 @@
    the brand bar), a veil over unfocused panes, the
    bell flash, the OSC 9;4 progress bar, the exit/error card and the empty
    state. The header names the pane's directory and branch unless the status
-   line shows (html.tn-status), which is then their one home. */
+   line shows (html.tn-status), which is then their one home.
+
+   The pane's chrome follows the font size (view/zoom.rs): the header, the
+   card, the progress bar and the empty state carry
+   `zoom:var(--tn-zoom)`; the body never does (its grid, surfaces and
+   editors size themselves from the font). */
 
 /* right: the settings sheet's width while it shows (prefs.css); the Files pane's width is an inline margin-left
    (view/files/mod.rs), so it adds to each layout's left and changing it restyles the stage alone */
@@ -15,7 +20,7 @@
 .tn-pane.off{display:none}
 .tn-pane.leaving{pointer-events:none}
 .tn-head{position:relative;display:none;flex:none;height:30px;align-items:center;gap:8px;padding:0 5px 0 12px;
-  font-size:12.5px;color:var(--t3);cursor:default;box-shadow:inset 0 -1px 0 var(--l1)}
+  font-size:12.5px;color:var(--t3);cursor:default;box-shadow:inset 0 -1px 0 var(--l1);zoom:var(--tn-zoom,1)}
 .tn-pane.headed .tn-head{display:flex}
 .tn-pane.multi .tn-head{cursor:grab}
 .tn-stage .tn-pane.headed.multi:is(.on,.was) .tn-head::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:var(--grad);opacity:.85}
@@ -65,7 +70,7 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 @keyframes tnBell{from{opacity:1}to{opacity:0}}
 
 /* progress (OSC 9;4): along the body's top edge, clipped by its rounded box where a layout rounds it */
-.tn-prog{position:absolute;left:0;top:0;z-index:7;height:2px;width:0;border-radius:0 2px 2px 0;pointer-events:none;
+.tn-prog{position:absolute;left:0;top:0;z-index:7;height:2px;width:0;border-radius:0 2px 2px 0;pointer-events:none;zoom:var(--tn-zoom,1);
   background:var(--accent);opacity:0;transition:width .3s var(--ease),opacity .2s var(--ease)}
 .tn-prog.on{opacity:1}
 .tn-prog.err{background:var(--bad)}
@@ -74,7 +79,7 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 @keyframes tnInd{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
 
 /* ---------- exit / error card */
-.tn-card-host{position:absolute;inset:0;z-index:8;display:none;align-items:center;justify-content:center;pointer-events:none;padding:16px}
+.tn-card-host{position:absolute;inset:0;z-index:8;display:none;align-items:center;justify-content:center;pointer-events:none;padding:16px;zoom:var(--tn-zoom,1)}
 .tn-pane.ended .tn-card-host{display:flex}
 .tn-pane.ended .tv{opacity:.3;transition:opacity .3s var(--ease)}
 .tn-card{pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:5px;padding:20px 24px 18px;min-width:280px;max-width:min(460px,100%);
@@ -105,6 +110,23 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 @keyframes tnSave{to{transform:rotate(360deg)}}
 .tn-pane.file .tn-body{background:var(--tv-bg)}
 
+/* ---------- browser blocks: the kit toolbar and its loading bar under it
+   follow the font size; the page area (where the window's web view sits)
+   takes the rest */
+.tn-pane .kit-web-bar,.tn-pane .kit-web-prog{zoom:var(--tn-zoom,1)}
+
+/* the file's chrome follows the font size (view/zoom.rs) as the text does; the code and hex text take the size
+   itself (stencil_editor::Prefs.font), so their view (.ed-code) is never under a zoom: the toolbar, the disk bars,
+   the cards, the load hairline, Compare, the code view's floating parts (find, the hunk bar, the diagnostic note,
+   the hunk peek's bar), the image's overlays and rendered Markdown (its inline code views follow its zoom) are
+   zoomed one by one, here and in quick look (overlays.css) */
+:is(.tn-pane.file,.tn-ql) :is(.ed-bar,.ed-bars,.ed-card,.ed-prog,.ed-compare,.ed-findhost,.ed-hunk,.ed-diag,.ed-peek-bar,
+  .ed-anim,.ed-info,.ed-img-err,.mde){zoom:var(--tn-zoom,1)}
+:is(.tn-pane.file,.tn-ql) .mde :is(.ed-findhost,.ed-hunk,.ed-diag,.ed-peek-bar){zoom:1}
+/* a zoomed find bar is wider: the host spans the view so the bar never runs past its left edge (the field gives) */
+:is(.tn-pane.file,.tn-ql) .ed-findhost{left:0}
+:is(.tn-pane.file,.tn-ql) .ed-find{min-width:min(340px,calc(100% - 28px));max-width:calc(100% - 28px)}
+
 /* ---------- dividers */
 .tn-div{position:absolute;z-index:20}
 .tn-div.row{width:7px;margin-left:-3px;cursor:col-resize}
@@ -115,7 +137,7 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .tn-div:hover::before,.tn-div.dragging::before{background:rgba(var(--accent-rgb),.55)}
 
 /* ---------- empty state */
-.tn-empty{position:absolute;inset:0;z-index:2;display:none;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.tn-empty{position:absolute;inset:0;z-index:2;display:none;flex-direction:column;align-items:center;justify-content:center;gap:6px;zoom:var(--tn-zoom,1)}
 .tn-stage.empty .tn-empty{display:flex;animation:tnRise .4s var(--out)}
 .tn-ring{width:52px;height:52px;margin-bottom:12px;border-radius:50%;position:relative;display:grid;place-items:center;color:var(--t2);
   background:radial-gradient(circle,var(--l1),transparent 72%);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}

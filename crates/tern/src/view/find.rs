@@ -185,9 +185,10 @@ pub fn sync(app: &mut Tern) {
 }
 
 /// Writes the bar's position: its corner of the pane, moved down by the
-/// nudge.
+/// nudge (window px, written over the bar's zoom: `super::zoom`).
 fn place(app: &mut Tern) {
 	let Find { root, nudge, place: (right, top), .. } = app.find;
+	let nudge = nudge / super::zoom::factor(app);
 	app.ui.set_style(
 		root,
 		format!(

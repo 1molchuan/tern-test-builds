@@ -45,8 +45,9 @@ pub struct MessageBox {
 	height: Option<f32>,
 	/// Expanded to the full body.
 	open:   bool,
-	/// Grip drag: pointer y and box height at press.
-	drag:   Option<(f32, f32)>,
+	/// Grip drag: pointer y, box height (px at the sheet's zoom) and the
+	/// zoom at press.
+	drag:   Option<(f32, f32, f32)>,
 }
 
 impl MessageBox {
@@ -303,11 +304,14 @@ fn mount_body(app: &mut Tern, id: u64, parent: NodeId, body: &str) {
 			let Some(body) = msg(app, id).and_then(|m| m.body) else {
 				return;
 			};
-			let h = app.ui.rect(body).h;
+			// Heights are px at the sheet's zoom (`--tn-zoom`), the pointer
+			// moves in window px.
+			let z = app.ui.current_zoom(body);
+			let h = app.ui.rect(body).h / z;
 			app.ui.set_pointer_capture(ev.current);
 			app.ui.add_class(ev.current, "dragging");
 			if let Some(m) = msg(app, id) {
-				m.drag = Some((ev.y, h));
+				m.drag = Some((ev.y, h, z));
 				m.open = false;
 			}
 			ev.prevent();
@@ -317,10 +321,10 @@ fn mount_body(app: &mut Tern, id: u64, parent: NodeId, body: &str) {
 			let Some(m) = msg(app, id) else {
 				return;
 			};
-			let Some((y0, h0)) = m.drag else {
+			let Some((y0, h0, z)) = m.drag else {
 				return;
 			};
-			m.height = Some((h0 + ev.y - y0).clamp(MSG_MIN, MSG_MAX).round());
+			m.height = Some((h0 + (ev.y - y0) / z).clamp(MSG_MIN, MSG_MAX).round());
 			sync_message(app, id);
 		});
 	app.ui
