@@ -804,6 +804,61 @@ fn the_shell_prompt_clears_what_the_program_left_behind() {
 	)]);
 }
 
+/// The text of every row of `s`, trailing blanks trimmed.
+fn rows_of(s: &Screen) -> Vec<String> {
+	(0..s.rows())
+		.map(|row| {
+			let text: String = s.runs(row).into_iter().map(|run| run.text).collect();
+			text.trim_end().to_owned()
+		})
+		.collect()
+}
+
+#[test]
+fn the_prompt_after_a_program_that_drew_nothing_starts_where_the_program_did() {
+	// Under Windows a `ConPTY` between the program and the terminal keeps its
+	// own screen and never sees the cursor move for the surface's anchor;
+	// the shell's prompt and its echo come from that screen, so the prompt
+	// has to start on the row the program found the cursor on.
+	let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
+	s.feed(b"$ omp\r\n");
+	assert_eq!(s.cursor_cell(), Some((1, 0)));
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	assert_eq!(s.anchors().len(), 1);
+	assert_eq!(s.cursor_cell(), Some((2, 0)), "the cursor moves below the anchor");
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	s.feed(b"\x1b]133;A\x07$ ");
+	assert!(s.surfaces().is_empty());
+	assert!(s.anchors().is_empty());
+	assert_eq!(s.cursor_cell(), Some((1, 2)));
+	assert_eq!(rows_of(&s), ["$ omp", "$", "", "", "", ""]);
+}
+
+#[test]
+fn the_anchor_scrolled_in_at_the_bottom_scrolls_back_out_with_the_prompt() {
+	let mut s = screen(10, 4, 100, crate::SURFACE_BUDGET);
+	s.feed(b"a\r\nb\r\nc\r\n$ omp\r\n");
+	assert_eq!(s.history_len(), 1);
+	assert_eq!(s.cursor_cell(), Some((3, 0)));
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	assert_eq!(s.history_len(), 2, "anchoring on the last row scrolls");
+	s.feed(b"\x1b]133;A\x07$ ");
+	assert_eq!(s.history_len(), 1);
+	assert_eq!(s.cursor_cell(), Some((3, 2)));
+	assert_eq!(rows_of(&s), ["b", "c", "$ omp", "$"]);
+}
+
+#[test]
+fn a_program_that_wrote_below_its_surface_keeps_its_cursor_for_the_prompt() {
+	let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
+	s.feed(b"$ omp\r\n");
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(b"bye");
+	s.feed(b"\x1b]133;A\x07$ ");
+	assert_eq!(rows_of(&s), ["$ omp", "", "bye$", "", "", ""]);
+	assert_eq!(s.cursor_cell(), Some((2, 5)));
+}
+
 #[test]
 fn anchors_and_selections_survive_resizes_that_grow_the_scrollback() {
 	// Nothing ever scrolled off: narrowing rewraps the rows into a

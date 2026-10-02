@@ -220,6 +220,7 @@ impl Screen {
 		self.surfaces.gone = true;
 		self.surfaces.app = None;
 		self.surfaces.features = ProgramFeatures::default();
+		self.release_inline_anchor();
 		let all: Vec<SurfaceId> = self
 			.surfaces
 			.list
@@ -426,7 +427,8 @@ impl Screen {
 			self.crash_close(buffer, mode);
 		}
 		if restored.is_none() && mode == SurfaceMode::Inline {
-			self.anchor_inline(key);
+			let anchored = self.anchor_inline(key);
+			self.inline_undo = Some((key, anchored));
 		}
 		let mut surface = Surface::new(key, id, mode, buffer);
 		surface.closed = mode == SurfaceMode::Block;
@@ -644,6 +646,9 @@ impl Screen {
 			self.lens = None;
 		}
 		self.surface_anchors.retain(|(_, k)| *k != key);
+		if self.inline_undo.as_ref().is_some_and(|(k, _)| *k == key) {
+			self.inline_undo = None;
+		}
 		for line in self
 			.grid
 			.iter_mut()
@@ -706,6 +711,59 @@ impl Screen {
 			after: self.pushed - start - before,
 			pushed: self.pushed,
 			size: (self.cols, self.rows),
+		}
+	}
+
+	/// Whether the grid still holds `anchored` as [`Screen::anchor_inline`]
+	/// left it, its anchor row at `at`: nothing scrolled into the scrollback
+	/// since and the size is the same.
+	pub(super) fn anchor_intact(&self, at: usize, anchored: &Anchored) -> bool {
+		anchored.pushed == self.pushed
+			&& anchored.size == (self.cols, self.rows)
+			&& anchored
+				.row
+				.checked_sub(usize::try_from(anchored.after).unwrap_or(usize::MAX))
+				== Some(at)
+	}
+
+	/// Undoes [`Screen::anchor_inline`]: the rows it scrolled come back, the
+	/// anchor row is the line it replaced and the cursor is where it was.
+	/// Only for an anchor that [`Screen::anchor_intact`] vouches for.
+	pub(super) fn restore_anchor(&mut self, anchored: Anchored) {
+		for _ in 0..anchored.after {
+			self.pull_down_from_history();
+		}
+		if let Some(wrapped) = anchored.above_wrapped {
+			self.grid[anchored.row - 1].wrapped = wrapped;
+		}
+		self.grid[anchored.row] = anchored.replaced;
+		for _ in 0..anchored.before {
+			self.pull_down_from_history();
+		}
+		(self.cursor.row, self.cursor.col, self.cursor.wrap_pending) = anchored.cursor;
+	}
+
+	/// The shell takes the pane back with the cursor still where anchoring
+	/// the program's inline surface left it, at the start of the row below:
+	/// the program drew nothing in the grid, so the cursor goes back to
+	/// where the program found it.
+	///
+	/// A terminal that knows no surfaces never moves the cursor for one.
+	/// Under Windows the program's output passes through a `ConPTY`, which
+	/// keeps a screen of its own and draws the shell's prompt and its echo
+	/// from that: with the cursor a row apart the prompt lands on one row
+	/// and what is typed after it on another.
+	fn release_inline_anchor(&mut self) {
+		let Some((key, anchored)) = self.inline_undo.take() else {
+			return;
+		};
+		let Some(at) = self.grid.iter().position(|line| line.surface == Some(key)) else {
+			return;
+		};
+		let cursor = (self.cursor.row, self.cursor.col, self.cursor.wrap_pending);
+		if cursor == (at + 1, 0, false) && self.anchor_intact(at, &anchored) {
+			self.clear_selection_on_line(at);
+			self.restore_anchor(anchored);
 		}
 	}
 

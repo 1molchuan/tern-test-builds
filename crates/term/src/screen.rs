@@ -525,6 +525,9 @@ pub struct Screen {
 	surface_input:       Vec<u8>,
 	/// Frames rendered but not yet acknowledged: (surface, highest seq).
 	surface_acks:        Vec<(SurfaceId, u64)>,
+	/// What anchoring the newest inline surface changed, so the shell taking
+	/// the pane back can undo it (see `screen/surface.rs`).
+	inline_undo:         Option<(SurfaceId, surface::Anchored)>,
 	/// Whether a snapshot's surfaces are being replayed.
 	surfaces_restoring:  bool,
 	/// The command output being diverted into a lens block (see
@@ -630,6 +633,7 @@ impl Screen {
 			bar_index: std::collections::VecDeque::new(),
 			surface_input: Vec::new(),
 			surface_acks: Vec::new(),
+			inline_undo: None,
 			surfaces_restoring: false,
 			lens: None,
 			blocks: false,

@@ -379,14 +379,13 @@ impl Screen {
 					// before the prompt's row is marked (an unwrapped one
 					// moves the cursor).
 					self.lens_finish(0);
-				}
-				self.grid[self.cursor.row].prompt = kind;
-				if kind == Prompt::Start {
 					// The previous command's output ended here.
 					self.finish_command(0);
-					// The shell prints a prompt, so a surface's program is gone.
+					// The shell prints a prompt, so a surface's program is
+					// gone; giving its anchor back can move the cursor too.
 					self.discard_surfaces();
 				}
+				self.grid[self.cursor.row].prompt = kind;
 			},
 			b'C' => {
 				// The prompt is over before the command's output arrives.

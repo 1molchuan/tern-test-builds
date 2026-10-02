@@ -458,26 +458,7 @@ impl Screen {
 		};
 		self.clear_selection_on_line(at);
 		match undo {
-			Some(a)
-				if a.pushed == self.pushed
-					&& a.size == (self.cols, self.rows)
-					&& a
-						.row
-						.checked_sub(usize::try_from(a.after).unwrap_or(usize::MAX))
-						== Some(at) =>
-			{
-				for _ in 0..a.after {
-					self.pull_down_from_history();
-				}
-				if let Some(wrapped) = a.above_wrapped {
-					self.grid[a.row - 1].wrapped = wrapped;
-				}
-				self.grid[a.row] = a.replaced;
-				for _ in 0..a.before {
-					self.pull_down_from_history();
-				}
-				(self.cursor.row, self.cursor.col, self.cursor.wrap_pending) = a.cursor;
-			},
+			Some(a) if self.anchor_intact(at, &a) => self.restore_anchor(a),
 			_ => {
 				let mut line = self.default_line();
 				line.prompt = self.grid[at].prompt;
