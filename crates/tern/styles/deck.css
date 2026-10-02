@@ -12,64 +12,73 @@
   border-radius:27%;color:var(--g);
   background:linear-gradient(180deg,var(--a) 0%,var(--a) 47%,var(--b) 53%,var(--b) 100%);
   box-shadow:0 0 0 1px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.42),0 1px 1.5px rgba(0,0,0,.12);
-  transition:transform .32s var(--out)}
-.tn-dk-c .ico{width:64%;height:64%;stroke-width:1.9}
-[data-theme=dark] .tn-dk-c{box-shadow:0 0 0 1px rgba(255,255,255,.16),inset 0 1px 0 rgba(255,255,255,.28),0 1px 2px rgba(0,0,0,.5)}
+  transition:transform .32s var(--out);
+  .ico{width:64%;height:64%;stroke-width:1.9}
+  [data-theme=dark] &{box-shadow:0 0 0 1px rgba(255,255,255,.16),inset 0 1px 0 rgba(255,255,255,.28),0 1px 2px rgba(0,0,0,.5)}
+}
 
 /* composition: side-by-side splits peek out to the right, stacked ones
    above; back tiles recede and dim */
-.tn-dk.row.n2 .tn-dk-c{left:3%}
-.tn-dk.row.n3 .tn-dk-c{left:0}
-.tn-dk.col.n2 .tn-dk-c{top:21%}
-.tn-dk.col.n3 .tn-dk-c{top:26%}
-.tn-dk.row .tn-dk-c{transform-origin:100% 50%}
-.tn-dk.col .tn-dk-c{transform-origin:50% 0}
-.tn-dk.row .tn-dk-c.d1{transform:translate(22%,0) scale(.86)}
-.tn-dk.row .tn-dk-c.d2{transform:translate(40%,0) scale(.72)}
-.tn-dk.col .tn-dk-c.d1{transform:translate(0,-22%) scale(.86)}
-.tn-dk.col .tn-dk-c.d2{transform:translate(0,-40%) scale(.72)}
-.tn-dk-c.d1 .ico,.tn-dk-c.d2 .ico{opacity:.55}
-.tn-dk-c.d1{filter:brightness(.88)}
-.tn-dk-c.d2{filter:brightness(.76)}
+.tn-dk-c{
+  .tn-dk.row.n2 &{left:3%}
+  .tn-dk.row.n3 &{left:0}
+  .tn-dk.col.n2 &{top:21%}
+  .tn-dk.col.n3 &{top:26%}
+  .tn-dk.row &{transform-origin:100% 50%}
+  .tn-dk.col &{transform-origin:50% 0}
+  .tn-dk.row &{
+    &.d1{transform:translate(22%,0) scale(.86)}
+    &.d2{transform:translate(40%,0) scale(.72)}
+  }
+  .tn-dk.col &{
+    &.d1{transform:translate(0,-22%) scale(.86)}
+    &.d2{transform:translate(0,-40%) scale(.72)}
+  }
+  &.d1 .ico,&.d2 .ico{opacity:.55}
+  &.d1{filter:brightness(.88)}
+  &.d2{filter:brightness(.76)}
+}
 
 /* ---------- catalog: light finish */
-.tn-dk-c.a-shell{--a:light-dark(#43464e,#2e3036);--b:light-dark(#2c2e33,#1c1d21);--g:light-dark(#f4f4f5,#e4e4e7)}
-.tn-dk-c.a-vim{--a:light-dark(#3fbf63,#2f9e4f);--b:light-dark(#1f8f41,#17702f);--g:#fff}
-.tn-dk-c.a-helix{--a:light-dark(#9a7cf6,#8467e8);--b:light-dark(#6a4bdc,#5436c4);--g:#fff}
-.tn-dk-c.a-editor{--a:light-dark(#6f86b8,#5a70a2);--b:light-dark(#4b6195,#3b4d7a);--g:#fff}
-.tn-dk-c.a-btop{--a:light-dark(#5d9bff,#4a86f0);--b:light-dark(#2f6ae8,#2452c6);--g:#fff}
-.tn-dk-c.a-htop{--a:light-dark(#2fc2b4,#1fa89c);--b:light-dark(#12918a,#0c7670);--g:#fff}
-.tn-dk-c.a-top{--a:light-dark(#ff6a5c,#e8574a);--b:light-dark(#dc3b33,#b52c26);--g:#fff}
-.tn-dk-c.a-monitor{--a:light-dark(#3fb4e0,#2c9ccb);--b:light-dark(#1c86b8,#156c97);--g:#fff}
-.tn-dk-c.a-git{--a:light-dark(#f77a45,#e5683a);--b:light-dark(#d6501f,#b33f16);--g:#fff}
-.tn-dk-c.a-lazygit{--a:light-dark(#ffc53d,#f0b429);--b:light-dark(#e39a0b,#c27f06);--g:#3a2600}
-.tn-dk-c.a-claude{--a:light-dark(#e4865f,#d47650);--b:light-dark(#c45a35,#a74826);--g:#fff7f2}
-.tn-dk-c.a-codex{--a:light-dark(#fafafa,#3a3a40);--b:light-dark(#e4e4e7,#26262b);--g:light-dark(#18181b,#fafafa)}
-.tn-dk-c.a-omp{--a:light-dark(#44cfff,#33b8ee);--b:light-dark(#3b6cff,#2f58e0);--g:#fff}
-.tn-dk-c.a-agent{--a:light-dark(#b38af7,#9d74e8);--b:light-dark(#8a57e6,#7043cc);--g:#fff}
-.tn-dk-c.a-cargo{--a:light-dark(#d88a52,#c27744);--b:light-dark(#a65a26,#8a4719);--g:#fff}
-.tn-dk-c.a-node{--a:light-dark(#79c95a,#63b247);--b:light-dark(#468f2c,#387520);--g:#fff}
-.tn-dk-c.a-python{--a:light-dark(#4a87d0,#3b74ba);--b:light-dark(#2e5f9e,#234b80);--g:#ffd84d}
-.tn-dk-c.a-bun{--a:light-dark(#fbf0df,#d9c6a3);--b:light-dark(#e8d3b0,#b39a72);--g:#3b2a1a}
-.tn-dk-c.a-deno{--a:light-dark(#3d3d42,#2c2c31);--b:light-dark(#1f1f23,#151518);--g:#fff}
-.tn-dk-c.a-ruby{--a:light-dark(#e2463f,#c63a34);--b:light-dark(#b0201c,#8e1914);--g:#fff}
-.tn-dk-c.a-java{--a:light-dark(#f0913a,#d67e2e);--b:light-dark(#c4621a,#9c4c12);--g:#fff}
-.tn-dk-c.a-docker{--a:light-dark(#3aa6f4,#2a92de);--b:light-dark(#1373c6,#0e5ca3);--g:#fff}
-.tn-dk-c.a-go{--a:light-dark(#3fd0e0,#2bb6c6);--b:light-dark(#0e9fb3,#0a8294);--g:#fff}
-.tn-dk-c.a-make{--a:light-dark(#9aa3ad,#7c858f);--b:light-dark(#6b747e,#555d66);--g:#fff}
-.tn-dk-c.a-build{--a:light-dark(#ffb23e,#eb9e2a);--b:light-dark(#e0840c,#b96a06);--g:#fff}
-.tn-dk-c.a-ssh{--a:light-dark(#5b6b8f,#4a5878);--b:light-dark(#39456a,#2b3452);--g:#e9eefc}
-.tn-dk-c.a-pager{--a:light-dark(#e6dcc5,#b9ae94);--b:light-dark(#cbbd9c,#8f8469);--g:light-dark(#4a3f2a,#2a2418)}
-.tn-dk-c.a-database{--a:light-dark(#6f7ce6,#5d69d4);--b:light-dark(#4450b9,#353fa1);--g:#fff}
-.tn-dk-c.a-other{--a:light-dark(#8b8f97,#6e727a);--b:light-dark(#696d75,#4f535a);--g:#fff}
-/* file blocks (Program::File): paper for text and code, then by type */
-.tn-dk-c.a-file{--a:light-dark(#fbfbf9,#d9d9d4);--b:light-dark(#e7e7e2,#b3b3ad);--g:light-dark(#3d4047,#26282d)}
-.tn-dk-c.a-note{--a:light-dark(#ffe07a,#e8c555);--b:light-dark(#f5c542,#c29a1f);--g:light-dark(#5a4200,#3d2d00)}
-.tn-dk-c.a-md{--a:light-dark(#5f7896,#4c6482);--b:light-dark(#435a76,#33475f);--g:#fff}
-.tn-dk-c.a-image{--a:light-dark(#35c38a,#26a877);--b:light-dark(#17975f,#0f7a4c);--g:#fff}
-.tn-dk-c.a-pdf{--a:light-dark(#ef5b52,#d9463e);--b:light-dark(#c9322b,#a8241e);--g:#fff}
-.tn-dk-c.a-media{--a:light-dark(#e5609d,#cf4d89);--b:light-dark(#bd3874,#9e2a5e);--g:#fff}
-.tn-dk-c.a-bin{--a:light-dark(#3c4048,#2b2e35);--b:light-dark(#272a30,#1a1c21);--g:light-dark(#8ee6b5,#7fd9a6)}
+.tn-dk-c{
+  &.a-shell{--a:light-dark(#43464e,#2e3036);--b:light-dark(#2c2e33,#1c1d21);--g:light-dark(#f4f4f5,#e4e4e7)}
+  &.a-vim{--a:light-dark(#3fbf63,#2f9e4f);--b:light-dark(#1f8f41,#17702f);--g:#fff}
+  &.a-helix{--a:light-dark(#9a7cf6,#8467e8);--b:light-dark(#6a4bdc,#5436c4);--g:#fff}
+  &.a-editor{--a:light-dark(#6f86b8,#5a70a2);--b:light-dark(#4b6195,#3b4d7a);--g:#fff}
+  &.a-btop{--a:light-dark(#5d9bff,#4a86f0);--b:light-dark(#2f6ae8,#2452c6);--g:#fff}
+  &.a-htop{--a:light-dark(#2fc2b4,#1fa89c);--b:light-dark(#12918a,#0c7670);--g:#fff}
+  &.a-top{--a:light-dark(#ff6a5c,#e8574a);--b:light-dark(#dc3b33,#b52c26);--g:#fff}
+  &.a-monitor{--a:light-dark(#3fb4e0,#2c9ccb);--b:light-dark(#1c86b8,#156c97);--g:#fff}
+  &.a-git{--a:light-dark(#f77a45,#e5683a);--b:light-dark(#d6501f,#b33f16);--g:#fff}
+  &.a-lazygit{--a:light-dark(#ffc53d,#f0b429);--b:light-dark(#e39a0b,#c27f06);--g:#3a2600}
+  &.a-claude{--a:light-dark(#e4865f,#d47650);--b:light-dark(#c45a35,#a74826);--g:#fff7f2}
+  &.a-codex{--a:light-dark(#fafafa,#3a3a40);--b:light-dark(#e4e4e7,#26262b);--g:light-dark(#18181b,#fafafa)}
+  &.a-omp{--a:light-dark(#44cfff,#33b8ee);--b:light-dark(#3b6cff,#2f58e0);--g:#fff}
+  &.a-agent{--a:light-dark(#b38af7,#9d74e8);--b:light-dark(#8a57e6,#7043cc);--g:#fff}
+  &.a-cargo{--a:light-dark(#d88a52,#c27744);--b:light-dark(#a65a26,#8a4719);--g:#fff}
+  &.a-node{--a:light-dark(#79c95a,#63b247);--b:light-dark(#468f2c,#387520);--g:#fff}
+  &.a-python{--a:light-dark(#4a87d0,#3b74ba);--b:light-dark(#2e5f9e,#234b80);--g:#ffd84d}
+  &.a-bun{--a:light-dark(#fbf0df,#d9c6a3);--b:light-dark(#e8d3b0,#b39a72);--g:#3b2a1a}
+  &.a-deno{--a:light-dark(#3d3d42,#2c2c31);--b:light-dark(#1f1f23,#151518);--g:#fff}
+  &.a-ruby{--a:light-dark(#e2463f,#c63a34);--b:light-dark(#b0201c,#8e1914);--g:#fff}
+  &.a-java{--a:light-dark(#f0913a,#d67e2e);--b:light-dark(#c4621a,#9c4c12);--g:#fff}
+  &.a-docker{--a:light-dark(#3aa6f4,#2a92de);--b:light-dark(#1373c6,#0e5ca3);--g:#fff}
+  &.a-go{--a:light-dark(#3fd0e0,#2bb6c6);--b:light-dark(#0e9fb3,#0a8294);--g:#fff}
+  &.a-make{--a:light-dark(#9aa3ad,#7c858f);--b:light-dark(#6b747e,#555d66);--g:#fff}
+  &.a-build{--a:light-dark(#ffb23e,#eb9e2a);--b:light-dark(#e0840c,#b96a06);--g:#fff}
+  &.a-ssh{--a:light-dark(#5b6b8f,#4a5878);--b:light-dark(#39456a,#2b3452);--g:#e9eefc}
+  &.a-pager{--a:light-dark(#e6dcc5,#b9ae94);--b:light-dark(#cbbd9c,#8f8469);--g:light-dark(#4a3f2a,#2a2418)}
+  &.a-database{--a:light-dark(#6f7ce6,#5d69d4);--b:light-dark(#4450b9,#353fa1);--g:#fff}
+  &.a-other{--a:light-dark(#8b8f97,#6e727a);--b:light-dark(#696d75,#4f535a);--g:#fff}
+  /* file blocks (Program::File): paper for text and code, then by type */
+  &.a-file{--a:light-dark(#fbfbf9,#d9d9d4);--b:light-dark(#e7e7e2,#b3b3ad);--g:light-dark(#3d4047,#26282d)}
+  &.a-note{--a:light-dark(#ffe07a,#e8c555);--b:light-dark(#f5c542,#c29a1f);--g:light-dark(#5a4200,#3d2d00)}
+  &.a-md{--a:light-dark(#5f7896,#4c6482);--b:light-dark(#435a76,#33475f);--g:#fff}
+  &.a-image{--a:light-dark(#35c38a,#26a877);--b:light-dark(#17975f,#0f7a4c);--g:#fff}
+  &.a-pdf{--a:light-dark(#ef5b52,#d9463e);--b:light-dark(#c9322b,#a8241e);--g:#fff}
+  &.a-media{--a:light-dark(#e5609d,#cf4d89);--b:light-dark(#bd3874,#9e2a5e);--g:#fff}
+  &.a-bin{--a:light-dark(#3c4048,#2b2e35);--b:light-dark(#272a30,#1a1c21);--g:light-dark(#8ee6b5,#7fd9a6)}
+}
 
 /* ---------- catalog: dark finish (deeper tones, same identity) */
 
@@ -83,19 +92,29 @@
 /* ---------- motion: a split's tile slides in from its side, a closed
    pane's slides out, moved tiles glide from their old depth */
 /* a split's card slides in with the pane (nothing overshoots) */
-.tn-dk.row .tn-dk-c.in{animation:dkInRow .3s var(--out) both}
-.tn-dk.col .tn-dk-c.in{animation:dkInCol .3s var(--out) both}
+.tn-dk{
+  &.row .tn-dk-c.in{animation:dkInRow .3s var(--out) both}
+  &.col .tn-dk-c.in{animation:dkInCol .3s var(--out) both}
+}
 @keyframes dkInRow{from{opacity:0;transform:translate(70%,0) scale(.5)}}
 @keyframes dkInCol{from{opacity:0;transform:translate(0,-70%) scale(.5)}}
-.tn-dk.row .tn-dk-c.out{animation:dkOutRow .3s var(--ease) forwards}
-.tn-dk.col .tn-dk-c.out{animation:dkOutCol .3s var(--ease) forwards}
+.tn-dk{
+  &.row .tn-dk-c.out{animation:dkOutRow .3s var(--ease) forwards}
+  &.col .tn-dk-c.out{animation:dkOutCol .3s var(--ease) forwards}
+}
 @keyframes dkOutRow{to{opacity:0;transform:translate(70%,0) scale(.5)}}
 @keyframes dkOutCol{to{opacity:0;transform:translate(0,-70%) scale(.5)}}
 .tn-dk-c.from-d0{animation:dkFrom0 .34s var(--out)}
-.tn-dk.row .tn-dk-c.from-d1{animation:dkFromRow1 .34s var(--out)}
-.tn-dk.row .tn-dk-c.from-d2{animation:dkFromRow2 .34s var(--out)}
-.tn-dk.col .tn-dk-c.from-d1{animation:dkFromCol1 .34s var(--out)}
-.tn-dk.col .tn-dk-c.from-d2{animation:dkFromCol2 .34s var(--out)}
+.tn-dk{
+  &.row .tn-dk-c{
+    &.from-d1{animation:dkFromRow1 .34s var(--out)}
+    &.from-d2{animation:dkFromRow2 .34s var(--out)}
+  }
+  &.col .tn-dk-c{
+    &.from-d1{animation:dkFromCol1 .34s var(--out)}
+    &.from-d2{animation:dkFromCol2 .34s var(--out)}
+  }
+}
 @keyframes dkFrom0{from{transform:none}}
 @keyframes dkFromRow1{from{transform:translate(22%,0) scale(.86)}}
 @keyframes dkFromRow2{from{transform:translate(40%,0) scale(.72)}}

@@ -18,119 +18,145 @@
 html.lay-float{--tn-bar:max(28px,calc(44px * var(--tn-zoom,1)))}
 html.lay-tiles{--tn-bar:max(28px,calc(46px * var(--tn-zoom,1)))}
 html.lay-studio{--tn-bar:max(28px,calc(38px * var(--tn-zoom,1)))}
-#tabbar{position:fixed;z-index:30;display:flex;align-items:center;gap:2px;-webkit-app-region:drag}
-#tabbar button{-webkit-app-region:no-drag}
+#tabbar{position:fixed;z-index:30;display:flex;align-items:center;gap:2px;-webkit-app-region:drag;
+  button{-webkit-app-region:no-drag}
+}
 
 .tb-in{flex:1;align-self:stretch;min-width:0;display:flex;align-items:center;gap:2px}
 .tb-tabs{display:flex;align-items:center;gap:2px;min-width:0}
 .tb-sp{flex:1;min-width:8px}
 .tb-tools{display:none;align-items:center;gap:2px}
-#tabbar .icon-btn{width:28px;height:28px;border-radius:8px;color:var(--t3)}
-#tabbar .icon-btn:hover{color:var(--t1);background:var(--l1)}
-#tabbar .icon-btn .ico{width:15px;height:15px}
+#tabbar .icon-btn{width:28px;height:28px;border-radius:8px;color:var(--t3);
+  &:hover{color:var(--t1);background:var(--l1)}
+  .ico{width:15px;height:15px}
+}
 .tb-add .lbl,.tb-add .kbds{display:none}
 /* Phone widths (the iOS client): the open tab keeps the room. The host and
    session names shorten, and the block tools stay in the palette. */
 @media (max-width:600px){
-  html #tabbar .tb-tools,html #tabbar .tb-in>.tb-sp{display:none}
-  html #tabbar .tb-tabs{flex:1 1 0;overflow:hidden}
-  html #tabbar .tn-host-tab .nm,html #tabbar .tn-session-tab .nm{max-width:64px}
+  html #tabbar{
+    .tb-tools,.tb-in>.tb-sp{display:none}
+    .tb-tabs{flex:1 1 0;overflow:hidden}
+    .tn-host-tab .nm,.tn-session-tab .nm{max-width:64px}
+  }
 }
 
 /* a tab: its name and an alert or live dot; icon, second line and
    shortcut only where a layout has room */
 .tt{position:relative;display:flex;align-items:center;gap:7px;height:26px;min-width:0;padding:0 11px;border-radius:8px;
-  font-size:12.5px;color:var(--t3);white-space:nowrap;transition:background .15s var(--ease),color .15s var(--ease)}
-.tt:hover{color:var(--t1);background:var(--l1)}
-.tt.on{color:var(--t1);background:var(--l1)}
-.tt>.tn-dk{display:none;--dk:16px}
-.tt .tx{display:flex;flex-direction:column;min-width:0}
-.tt .nm{max-width:220px;overflow:hidden;text-overflow:ellipsis}
-.tt .sub{display:none}
-.tt .mk{display:inline-flex;align-items:center;flex:none;margin-left:-7px}
-.tt .mk .tn-alert,.tt .mk .sdot{margin:0 0 0 7px}
-.tt .hint{display:none}
+  font-size:12.5px;color:var(--t3);white-space:nowrap;transition:background .15s var(--ease),color .15s var(--ease);
+  &:hover{color:var(--t1);background:var(--l1)}
+  &.on{color:var(--t1);background:var(--l1)}
+  >.tn-dk{display:none;--dk:16px}
+  .tx{display:flex;flex-direction:column;min-width:0}
+  .nm{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+  .sub{display:none}
+  .mk{display:inline-flex;align-items:center;flex:none;margin-left:-7px;
+    .tn-alert,.sdot{margin:0 0 0 7px}
+  }
+  .hint{display:none}
+}
 
 /* motion (tabbar.rs): the active fill gliding to another tab is a
    .tb-pill laid over both tabs and cropped to the pill on its way, the
    tabs' own fill hidden meanwhile; a closed tab's button fades out at its
    last place */
 .tb-tabs{position:relative;z-index:0}
-.tb-pill{position:absolute;z-index:-1;display:none;pointer-events:none;border-radius:8px;background:var(--l1)}
-html.lay-float .tb-pill,html.lay-tiles .tb-pill,html.lay-studio .tb-pill{display:block}
+.tb-pill{position:absolute;z-index:-1;display:none;pointer-events:none;border-radius:8px;background:var(--l1);
+  html.lay-float &,html.lay-tiles &,html.lay-studio &{display:block}
+}
 html[class] .tb-tabs.flying .tt.on{background:transparent;box-shadow:none}
 .tt.leaving{pointer-events:none}
 /* dragging a tab (tabdrag.rs): the held tab follows the pointer as a card
    over its neighbors (inline transform), which slide out of its way
    without lighting up as it passes */
-#tabbar .tb-tabs.dragging .tt{pointer-events:none;transition:transform .32s var(--out)}
-#tabbar .tb-tabs.dragging .tt.lifted{z-index:2;transition:none;color:var(--t1);background:var(--pop-bg);
-  box-shadow:0 0 0 1px var(--l2),0 4px 14px -4px rgba(0,0,0,.28)}
-#tabbar .tb-tabs.dragging .tt.lifted::before,#tabbar .tb-tabs.dragging .tt.lifted::after{display:none}
+#tabbar .tb-tabs.dragging .tt{pointer-events:none;transition:transform .32s var(--out);
+  &.lifted{z-index:2;transition:none;color:var(--t1);background:var(--pop-bg);
+    box-shadow:0 0 0 1px var(--l2),0 4px 14px -4px rgba(0,0,0,.28);
+    &::before,&::after{display:none}
+  }
+}
 
 /* ---------- status line: under the panes while the status bar shows */
-html.tn-status .tn-stage{bottom:calc(26px * var(--tn-zoom,1))}
-html.tn-status #statusline{position:fixed;z-index:30;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;gap:14px;padding:0 16px;
-  font:11.5px var(--mono);color:var(--t4);white-space:nowrap;font-variant-numeric:tabular-nums}
+html.tn-status{
+  .tn-stage{bottom:calc(26px * var(--tn-zoom,1))}
+  #statusline{position:fixed;z-index:30;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;gap:14px;padding:0 16px;
+    font:11.5px var(--mono);color:var(--t4);white-space:nowrap;font-variant-numeric:tabular-nums}
+}
 .sl-cwd{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t3)}
-.sl-run{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t3)}
-.sl-run.ok{color:var(--ok)}
-.sl-run.bad{color:var(--bad)}
+.sl-run{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t3);
+  &.ok{color:var(--ok)}
+  &.bad{color:var(--bad)}
+}
 .sl-n{flex:none}
 
 /* ---------- rail: two-line tabs down the left edge on the glass, the
    traffic lights above them (--tn-rail-top: their room in window px,
    tabs.css keeps window controls' there); the active tab runs into the
    terminal */
-html.lay-rail{--tn-rail-top:calc(52px * var(--tn-zoom,1))}
-html.lay-rail #tabbar{top:0;left:0;bottom:0;width:212px;flex-direction:column;align-items:stretch;gap:0;
-  padding:calc(var(--tn-rail-top) / var(--tn-zoom,1)) 0 10px 10px}
-html.lay-rail .tb-in{flex-direction:column;align-items:stretch;gap:0;min-height:0}
-html.lay-rail .tb-tabs{flex-direction:column;align-items:stretch;gap:2px;min-height:0;margin:-10px 0;padding:10px 0;overflow-y:auto;scrollbar-width:none}
-html.lay-rail .tt{flex:none;height:46px;padding:0 12px;gap:10px;border-radius:10px 0 0 10px;color:var(--t2)}
-html.lay-rail .tt>.tn-dk{display:inline-block;--dk:20px}
-html.lay-rail .tt .tx{flex:1;gap:1px}
-html.lay-rail .tt .nm{max-width:none;font-size:13px;font-weight:500}
-html.lay-rail .tt .sub{display:block;overflow:hidden;text-overflow:ellipsis;font:11px var(--mono);color:var(--t3)}
-html.lay-rail .tt .hint{display:inline;margin-left:7px;font:11px var(--mono);color:var(--t4)}
-html.lay-rail .tt.on{color:var(--t1);background:var(--panel)}
-html.lay-rail .tt.on::before,html.lay-rail .tt.on::after{content:"";position:absolute;right:0;width:10px;height:10px;pointer-events:none}
-html.lay-rail .tt.on::before{top:-10px;background:radial-gradient(circle at 0 0,transparent 9.5px,var(--panel) 10px)}
-html.lay-rail .tt.on::after{bottom:-10px;background:radial-gradient(circle at 0 100%,transparent 9.5px,var(--panel) 10px)}
-html.lay-rail .tb-sp{display:none}
-html.lay-rail #tabbar .tb-add{flex:none;width:auto;height:30px;display:flex;align-items:center;gap:9px;margin:6px 10px 0 0;padding:0 12px;font-size:12.5px}
-html.lay-rail #tabbar .tb-add .ico{width:14px;height:14px}
-html.lay-rail .tb-add .lbl{display:inline;flex:1;text-align:left}
-html.lay-rail .tb-add .kbds{display:inline-flex}
-html.lay-rail .tb-add .kbd{height:17px;min-width:17px;padding:0 4px;font-size:10px}
-html.lay-rail #panel{left:calc(212px * var(--tn-zoom,1))}
+html.lay-rail{--tn-rail-top:calc(52px * var(--tn-zoom,1));
+  #tabbar{top:0;left:0;bottom:0;width:212px;flex-direction:column;align-items:stretch;gap:0;
+    padding:calc(var(--tn-rail-top) / var(--tn-zoom,1)) 0 10px 10px}
+  .tb-in{flex-direction:column;align-items:stretch;gap:0;min-height:0}
+  .tb-tabs{flex-direction:column;align-items:stretch;gap:2px;min-height:0;margin:-10px 0;padding:10px 0;overflow-y:auto;scrollbar-width:none}
+  .tt{flex:none;height:46px;padding:0 12px;gap:10px;border-radius:10px 0 0 10px;color:var(--t2);
+    >.tn-dk{display:inline-block;--dk:20px}
+    .tx{flex:1;gap:1px}
+    .nm{max-width:none;font-size:13px;font-weight:500}
+    .sub{display:block;overflow:hidden;text-overflow:ellipsis;font:11px var(--mono);color:var(--t3)}
+    .hint{display:inline;margin-left:7px;font:11px var(--mono);color:var(--t4)}
+    &.on{color:var(--t1);background:var(--panel);
+      &::before,&::after{content:"";position:absolute;right:0;width:10px;height:10px;pointer-events:none}
+      &::before{top:-10px;background:radial-gradient(circle at 0 0,transparent 9.5px,var(--panel) 10px)}
+      &::after{bottom:-10px;background:radial-gradient(circle at 0 100%,transparent 9.5px,var(--panel) 10px)}
+    }
+  }
+  .tb-sp{display:none}
+  #tabbar .tb-add{flex:none;width:auto;height:30px;display:flex;align-items:center;gap:9px;margin:6px 10px 0 0;padding:0 12px;font-size:12.5px;
+    .ico{width:14px;height:14px}
+  }
+  .tb-add{
+    .lbl{display:inline;flex:1;text-align:left}
+    .kbds{display:inline-flex}
+    .kbd{height:17px;min-width:17px;padding:0 4px;font-size:10px}
+  }
+  #panel{left:calc(212px * var(--tn-zoom,1))}
+}
 
 /* ---------- float: the terminal fills the window; a glass pill holds the
    tabs and fades while you type */
-html.lay-float #tabbar{top:0;left:0;right:0;height:calc(var(--tn-bar) / var(--tn-zoom,1));justify-content:center}
-html.lay-float .tb-in{flex:none;align-self:center;height:32px;padding:0 4px;border-radius:11px;
-  background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
-  box-shadow:0 0 0 1px var(--l2),0 14px 40px -14px rgba(0,0,0,.5),inset 0 1px 0 var(--glass-hi);
-  transition:opacity .3s var(--ease),transform .3s var(--out)}
-html.lay-float .tb-in.tn-typing{opacity:0;transform:translateY(-6px);pointer-events:none}
-html.lay-float .tb-in.tn-typing:focus-within{opacity:1;transform:none;pointer-events:auto}
-html.lay-float .tt{height:24px;padding:0 10px}
-html.lay-float .tt.on{background:var(--l2)}
-html.lay-float .tb-pill{background:var(--l2)}
-html.lay-float .tb-sp{display:none}
-html.lay-float .tb-tools{display:flex;margin-left:4px;padding-left:4px;box-shadow:inset 1px 0 0 var(--l2)}
-html.lay-float #tabbar .icon-btn{width:24px;height:24px;border-radius:7px}
-html.lay-float #tabbar .icon-btn .ico{width:14px;height:14px}
-html.lay-float .tn-stage{top:var(--tn-bar)}
+html.lay-float{
+  #tabbar{top:0;left:0;right:0;height:calc(var(--tn-bar) / var(--tn-zoom,1));justify-content:center}
+  .tb-in{flex:none;align-self:center;height:32px;padding:0 4px;border-radius:11px;
+    background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+    box-shadow:0 0 0 1px var(--l2),0 14px 40px -14px rgba(0,0,0,.5),inset 0 1px 0 var(--glass-hi);
+    transition:opacity .3s var(--ease),transform .3s var(--out);
+    &.tn-typing{opacity:0;transform:translateY(-6px);pointer-events:none;
+      &:focus-within{opacity:1;transform:none;pointer-events:auto}
+    }
+  }
+  .tt{height:24px;padding:0 10px;
+    &.on{background:var(--l2)}
+  }
+  .tb-pill{background:var(--l2)}
+  .tb-sp{display:none}
+  .tb-tools{display:flex;margin-left:4px;padding-left:4px;box-shadow:inset 1px 0 0 var(--l2)}
+  #tabbar .icon-btn{width:24px;height:24px;border-radius:7px;
+    .ico{width:14px;height:14px}
+  }
+  .tn-stage{top:var(--tn-bar)}
+}
 
 /* ---------- tiles: every pane its own card on the glass, 6px apart;
    tabs as text in a 46px bar with the pane tools; the tabs clear the
    traffic lights (--tl-inset, window px) */
-html.lay-tiles #tabbar{top:0;left:0;right:0;height:calc(var(--tn-bar) / var(--tn-zoom,1));
-  padding:0 12px 0 max(12px,calc(var(--tl-inset,0px) / var(--tn-zoom,1)))}
-html.lay-tiles .tb-add{margin-left:2px}
-html.lay-tiles .tb-tools{display:flex}
-html.lay-tiles #panel{top:calc(var(--tn-bar) - 3px);left:3px;right:3px;bottom:3px;background:transparent}
-html.lay-tiles .tn-pane{padding:3px}
-html.lay-tiles .tn-body{overflow:hidden;border-radius:11px;background:var(--panel)}
-html.lay-tiles .tn-div::before{display:none}
+html.lay-tiles{
+  #tabbar{top:0;left:0;right:0;height:calc(var(--tn-bar) / var(--tn-zoom,1));
+    padding:0 12px 0 max(12px,calc(var(--tl-inset,0px) / var(--tn-zoom,1)))}
+  .tb-add{margin-left:2px}
+  .tb-tools{display:flex}
+  #panel{top:calc(var(--tn-bar) - 3px);left:3px;right:3px;bottom:3px;background:transparent}
+  .tn-pane{padding:3px}
+  .tn-body{overflow:hidden;border-radius:11px;background:var(--panel)}
+  .tn-div::before{display:none}
+}

@@ -28,68 +28,91 @@
 .tn-vt-q{flex:1;min-width:0;height:100%;display:flex;align-items:center;gap:8px}
 
 /* ---------- the window: one surface under the titlebar */
-html.lay-studio #panel{top:0}
-html.lay-studio .tn-stage{top:var(--tn-bar)}
+html.lay-studio{
+  #panel{top:0}
+  .tn-stage{top:var(--tn-bar)}
+}
 
 /* ---------- titlebar: clear of the traffic lights (--tl-inset, window px) */
-html.lay-studio #tabbar{top:0;left:0;right:0;height:calc(var(--tn-bar) / var(--tn-zoom,1));
-  padding:0 6px 0 calc(max(78px,var(--tl-inset,0px)) / var(--tn-zoom,1))}
-html.lay-studio .tb-in{gap:0}
-html.lay-studio .tb-tabs{flex:1;align-self:stretch;gap:0;padding:0 6px;overflow-x:auto;scrollbar-width:none}
-html.lay-studio .tb-sp,html.lay-studio .tb-tools{display:none}
-html.lay-studio .tb-add{margin-left:4px}
+html.lay-studio{
+  #tabbar{top:0;left:0;right:0;height:calc(var(--tn-bar) / var(--tn-zoom,1));
+    padding:0 6px 0 calc(max(78px,var(--tl-inset,0px)) / var(--tn-zoom,1))}
+  .tb-in{gap:0}
+  .tb-tabs{flex:1;align-self:stretch;gap:0;padding:0 6px;overflow-x:auto;scrollbar-width:none}
+  .tb-sp,.tb-tools{display:none}
+  .tb-add{margin-left:4px}
+}
 
-html.lay-studio .tn-session-tab{flex:none;width:28px;height:28px;margin-right:2px;padding:0;justify-content:center;border-radius:8px;color:var(--t3)}
-html.lay-studio .tn-session-tab .nm,html.lay-studio .tn-session-tab::after{display:none}
-html.lay-studio .tn-session-tab .ico{width:15px;height:15px;color:inherit}
-html.lay-studio .tn-session-tab:hover{color:var(--t1)}
+html.lay-studio .tn-session-tab{flex:none;width:28px;height:28px;margin-right:2px;padding:0;justify-content:center;border-radius:8px;color:var(--t3);
+  .nm,&::after{display:none}
+  .ico{width:15px;height:15px;color:inherit}
+  &:hover{color:var(--t1)}
+}
 
-html.lay-studio .tt{flex:1 1 0;min-width:84px;max-width:400px;height:28px;padding:0 12px 0 8px;gap:9px;border-radius:999px;color:var(--t2)}
-html.lay-studio .tt>.tn-dk{display:inline-block;--dk:18px}
-html.lay-studio .tt .tx{flex:0 1 auto}
-html.lay-studio .tt .nm{max-width:none}
-html.lay-studio .tt::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:1px;background:var(--l2);pointer-events:none}
-html.lay-studio .tt:first-child::before,html.lay-studio .tt.on::before,html.lay-studio .tt.post::before,
-html.lay-studio .tt:hover::before{display:none}
-html.lay-studio .tt:hover{color:var(--t1);background:var(--l1)}
-/* hover fades in fast and out faster */
-html.lay-studio .tt{transition:background-color .05s var(--ease),color .05s var(--ease)}
-html.lay-studio .tt:hover{transition-duration:.085s}
-html.lay-studio .tt.on,html.lay-studio .tb-pill{color:var(--t1);background:var(--l2);box-shadow:inset 0 0 0 1px var(--l1),inset 0 1px 0 var(--glass-hi)}
-html.lay-studio .tb-pill{border-radius:999px}
-html.lay-studio.tn-themed .tt.on,html.lay-studio.tn-themed .tb-pill{
-  background-image:linear-gradient(rgb(from var(--tv-sel-a) r g b/16%),rgb(from var(--tv-sel-a) r g b/16%))}
-html.lay-studio .tt:active{transform:scale(.98)}
-html.lay-studio .tt.leaving::before{display:none}
-html.lay-studio .tb-tabs.flying .tt.on{background:transparent;box-shadow:none}
-html.lay-studio .tb-tabs.over{mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
-html.lay-studio #tabbar .tn-ib-badge{display:none}
+html.lay-studio{
+  .tt{flex:1 1 0;min-width:84px;max-width:400px;height:28px;padding:0 12px 0 8px;gap:9px;border-radius:999px;color:var(--t2);
+    >.tn-dk{display:inline-block;--dk:18px}
+    .tx{flex:0 1 auto}
+    .nm{max-width:none}
+    &::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:1px;background:var(--l2);pointer-events:none}
+    &:first-child::before,&.on::before,&.post::before,&:hover::before{display:none}
+    &:hover{color:var(--t1);background:var(--l1)}
+  }
+  /* hover fades in fast and out faster */
+  .tt{transition:background-color .05s var(--ease),color .05s var(--ease);
+    &:hover{transition-duration:.085s}
+  }
+  .tt.on,.tb-pill{color:var(--t1);background:var(--l2);box-shadow:inset 0 0 0 1px var(--l1),inset 0 1px 0 var(--glass-hi)}
+  .tb-pill{border-radius:999px}
+  &.tn-themed .tt.on,&.tn-themed .tb-pill{
+    background-image:linear-gradient(rgb(from var(--tv-sel-a) r g b/16%),rgb(from var(--tv-sel-a) r g b/16%))}
+  .tt{
+    &:active{transform:scale(.98)}
+    &.leaving::before{display:none}
+  }
+  .tb-tabs{
+    &.flying .tt.on{background:transparent;box-shadow:none}
+    &.over{mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
+  }
+  #tabbar .tn-ib-badge{display:none}
+}
 
 /* ---------- pane header (on .headed panes, stage.css): glyph, title, the
    place (directory unless the caption says it, git part: place.css), split
    buttons */
-html.lay-studio .tn-head{height:30px;gap:7px;padding:0 5px 0 10px;box-shadow:none;cursor:grab}
-html.lay-studio .tn-stage .tn-pane.headed.multi:is(.on,.was) .tn-head::before{display:none}
-html.lay-studio .tn-glyph{display:inline-flex;flex:none;color:var(--t3)}
-html.lay-studio .tn-glyph .ico{width:15px;height:15px}
-html.lay-studio .tn-title{font-weight:550;letter-spacing:-.006em}
-html.lay-studio .tn-size,html.lay-studio .tn-hb{display:none}
-html.lay-studio .tn-hb.tn-split{display:inline-flex;align-items:center;justify-content:center;opacity:1;color:var(--t3)}
-html.lay-studio .tn-hb.tn-split:hover{color:var(--t1);background:var(--l1)}
-html.lay-studio .tn-hb.tn-split .ico{width:14px;height:14px}
-html.lay-studio .tn-find.below-head{margin-top:30px}
-html.lay-studio.tn-themed .tn-head{transition:background-color .4s var(--ease),color .4s var(--ease)}
+html.lay-studio{
+  .tn-head{height:30px;gap:7px;padding:0 5px 0 10px;box-shadow:none;cursor:grab}
+  .tn-stage .tn-pane.headed.multi:is(.on,.was) .tn-head::before{display:none}
+  .tn-glyph{display:inline-flex;flex:none;color:var(--t3);
+    .ico{width:15px;height:15px}
+  }
+  .tn-title{font-weight:550;letter-spacing:-.006em}
+  .tn-size,.tn-hb{display:none}
+  .tn-hb.tn-split{display:inline-flex;align-items:center;justify-content:center;opacity:1;color:var(--t3);
+    &:hover{color:var(--t1);background:var(--l1)}
+    .ico{width:14px;height:14px}
+  }
+  .tn-find.below-head{margin-top:30px}
+  &.tn-themed .tn-head{transition:background-color .4s var(--ease),color .4s var(--ease)}
+}
 
 /* ---------- file blocks: the toolbar's location in the soft --l1 pill,
    the mode control and chips as the active tab's tinted pills */
-html.lay-studio .tn-pane.file .ed-bar{gap:6px}
-html.lay-studio .tn-pane.file .ed-loc{background:var(--l1);border-radius:999px;padding:0 10px}
-html.lay-studio .tn-pane.file .ed-loc-in{border-radius:999px}
-html.lay-studio .tn-pane.file .ed-modes .seg{border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
-html.lay-studio .tn-pane.file .ed-modes .seg .mthumb{border-radius:999px;background:rgb(from var(--accent) r g b/14%);box-shadow:none}
-html.lay-studio.tn-themed .tn-pane.file .ed-modes .seg .mthumb{background:rgb(from var(--tv-sel-a) r g b/20%)}
-html.lay-studio .tn-pane.file .ed-modes .seg button{border-radius:999px}
-html.lay-studio .tn-pane.file .ed-mode-t .icon-btn{border-radius:999px;box-shadow:inset 0 0 0 1px var(--l2)}
+html.lay-studio{
+  .tn-pane.file{
+    .ed-bar{gap:6px}
+    .ed-loc{background:var(--l1);border-radius:999px;padding:0 10px}
+    .ed-loc-in{border-radius:999px}
+    .ed-modes .seg{border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2);
+      .mthumb{border-radius:999px;background:rgb(from var(--accent) r g b/14%);box-shadow:none}
+    }
+  }
+  &.tn-themed .tn-pane.file .ed-modes .seg .mthumb{background:rgb(from var(--tv-sel-a) r g b/20%)}
+  .tn-pane.file{
+    .ed-modes .seg button{border-radius:999px}
+    .ed-mode-t .icon-btn{border-radius:999px;box-shadow:inset 0 0 0 1px var(--l2)}
+  }
+}
 
 /* ---------- compact: flush panes, the header a hairline above the grid */
 html.lay-studio.dense-compact .tn-head{box-shadow:inset 0 -1px 0 var(--l1)}
@@ -97,111 +120,122 @@ html.lay-studio.dense-compact .tn-head{box-shadow:inset 0 -1px 0 var(--l1)}
 /* ---------- islands: every pane a rounded card on the tint, 8px apart;
    the card is one shape behind the header and the grid (::before), so
    they read as one surface with one hairline */
-html.lay-studio.dense-islands .tn-stage{top:calc(var(--tn-bar) - 4px);left:4px;right:calc(var(--tn-sheet) + 4px);bottom:4px}
-html.lay-studio.dense-islands.tn-status .tn-stage{bottom:calc(26px * var(--tn-zoom,1) + 4px)}
-html.lay-studio.dense-islands .tn-pane{padding:4px}
-html.lay-studio.dense-islands .tn-pane::before{content:"";position:absolute;inset:4px;border-radius:12px;pointer-events:none;background:var(--panel);
-  box-shadow:0 0 0 1px var(--l1),0 16px 36px -24px rgba(0,0,0,.45)}
-html.lay-studio.dense-islands[data-theme=dark] .tn-pane::before{box-shadow:0 0 0 1px var(--l2)}
-html.lay-studio.dense-islands .tn-pane.headed .tn-head{border-radius:12px 12px 0 0;background:none;box-shadow:none}
-html.lay-studio.dense-islands .tn-body{overflow:hidden;border-radius:12px}
-html.lay-studio.dense-islands .tn-pane.headed .tn-body{border-radius:0 0 12px 12px}
+html.lay-studio.dense-islands{
+  .tn-stage{top:calc(var(--tn-bar) - 4px);left:4px;right:calc(var(--tn-sheet) + 4px);bottom:4px}
+  &.tn-status .tn-stage{bottom:calc(26px * var(--tn-zoom,1) + 4px)}
+  .tn-pane{padding:4px;
+    &::before{content:"";position:absolute;inset:4px;border-radius:12px;pointer-events:none;background:var(--panel);
+      box-shadow:0 0 0 1px var(--l1),0 16px 36px -24px rgba(0,0,0,.45)}
+  }
+  &[data-theme=dark] .tn-pane::before{box-shadow:0 0 0 1px var(--l2)}
+  .tn-pane.headed .tn-head{border-radius:12px 12px 0 0;background:none;box-shadow:none}
+  .tn-body{overflow:hidden;border-radius:12px}
+  .tn-pane.headed .tn-body{border-radius:0 0 12px 12px}
+}
 
 /* ---------- vertical: session groups down the left under the lights; the
    titlebar shrinks to the sidebar's width (session button, `+`) */
-html.lay-studio.tabs-v #tabbar{right:auto;width:var(--vt-w);padding-right:10px}
-html.lay-studio.tabs-v .tb-add{margin-left:auto}
-html.lay-studio.tabs-v #panel{left:0}
-html.lay-studio.tabs-v #sidebar{padding:calc(var(--tn-bar) / var(--tn-zoom,1) + 4px) 6px 8px 10px}
-html.lay-studio.tabs-v .tn-stage{top:0;left:calc(var(--vt-room) * var(--tn-zoom,1))}
-/* the head is level with the titlebar row beside it (#tabbar over the column): --tn-bar, over the head's zoom
-   (view/zoom.rs); the find bar under it and pip.css's --pip-head-* alike. Islands' head is the card's own 32px */
-html.lay-studio.tabs-v .tn-head{height:calc(var(--tn-bar) / var(--tn-zoom,1))}
-html.lay-studio.tabs-v .tn-find.below-head{margin-top:calc(var(--tn-bar) / var(--tn-zoom,1))}
-html.lay-studio.tabs-v.dense-islands .tn-stage{top:4px;left:calc(var(--vt-room) * var(--tn-zoom,1) - 4px)}
-html.lay-studio.tabs-v.dense-islands .tn-head{height:32px}
-html.lay-studio.tabs-v.dense-islands .tn-find.below-head{margin-top:32px}
-/* auto-hidden (tabs.css): the column takes its head along, so the panes
-   sit under studio's titlebar row (#tn-band) headed as in horizontal */
-html.lay-studio.tabs-v.tabs-auto .tn-stage{top:var(--tn-bar);--pip-head-top:30px;--pip-head-min:0px}
-html.lay-studio.tabs-v.tabs-auto .tn-head,html.lay-studio.tabs-v.tabs-auto .ft-head{height:30px}
-html.lay-studio.tabs-v.tabs-auto .tn-find.below-head{margin-top:30px}
-html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-stage{top:calc(var(--tn-bar) - 4px);--pip-head-top:30px;--pip-head-min:0px}
-html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-head{height:30px}
-html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-find.below-head{margin-top:30px}
+html.lay-studio.tabs-v{
+  #tabbar{right:auto;width:var(--vt-w);padding-right:10px}
+  .tb-add{margin-left:auto}
+  #panel{left:0}
+  #sidebar{padding:calc(var(--tn-bar) / var(--tn-zoom,1) + 4px) 6px 8px 10px}
+  .tn-stage{top:0;left:calc(var(--vt-room) * var(--tn-zoom,1))}
+  /* the head is level with the titlebar row beside it (#tabbar over the column): --tn-bar, over the head's zoom
+     (view/zoom.rs); the find bar under it and pip.css's --pip-head-* alike. Islands' head is the card's own 32px */
+  .tn-head{height:calc(var(--tn-bar) / var(--tn-zoom,1))}
+  .tn-find.below-head{margin-top:calc(var(--tn-bar) / var(--tn-zoom,1))}
+  &.dense-islands{
+    .tn-stage{top:4px;left:calc(var(--vt-room) * var(--tn-zoom,1) - 4px)}
+    .tn-head{height:32px}
+    .tn-find.below-head{margin-top:32px}
+  }
+  /* auto-hidden (tabs.css): the column takes its head along, so the panes
+     sit under studio's titlebar row (#tn-band) headed as in horizontal */
+  &.tabs-auto{
+    .tn-stage{top:var(--tn-bar);--pip-head-top:30px;--pip-head-min:0px}
+    .tn-head,.ft-head{height:30px}
+    .tn-find.below-head{margin-top:30px}
+    &.dense-islands{
+      .tn-stage{top:calc(var(--tn-bar) - 4px);--pip-head-top:30px;--pip-head-min:0px}
+      .tn-head{height:30px}
+      .tn-find.below-head{margin-top:30px}
+    }
+  }
+}
 
 /* the foot: a gear for Preferences, then the filter as a soft pill */
-html.lay-studio .tn-vt-find{height:28px;margin:6px 0 0;padding:0;gap:6px;background:none}
-html.lay-studio .tn-vt-gear{display:inline-flex;flex:none;width:28px;height:28px;align-items:center;justify-content:center;border-radius:8px;color:var(--t3)}
-html.lay-studio .tn-vt-gear:hover{color:var(--t1);background:var(--l1)}
-html.lay-studio .tn-vt-find .tn-vt-gear .ico{width:15px;height:15px}
-html.lay-studio .tn-vt-q{padding:0 10px;border-radius:999px;background:var(--l1)}
+html.lay-studio{
+  .tn-vt-find{height:28px;margin:6px 0 0;padding:0;gap:6px;background:none}
+  .tn-vt-gear{display:inline-flex;flex:none;width:28px;height:28px;align-items:center;justify-content:center;border-radius:8px;color:var(--t3);
+    &:hover{color:var(--t1);background:var(--l1)}
+  }
+  .tn-vt-find .tn-vt-gear .ico{width:15px;height:15px}
+  .tn-vt-q{padding:0 10px;border-radius:999px;background:var(--l1)}
+}
 
 /* ---------- overlays: the theme's glass, pills, tinted selection */
-html.lay-studio .tn-cmdk,html.lay-studio .pk-sheet,html.lay-studio .sf-ov-card,
-html.lay-studio .tn-ib,html.lay-studio .tn-hp,html.lay-studio .tn-hd,html.lay-studio .pop{background:var(--pop-bg)}
-html.lay-studio .tn-cmdk,html.lay-studio .pk-sheet,html.lay-studio .tn-hd{border-radius:16px}
-html.lay-studio .pop{border-radius:14px}
-html.lay-studio .sf-ov-card,html.lay-studio .sf-overlay[data-role="omp.autocomplete"] .sf-ov-card{border-radius:14px}
+html.lay-studio{
+  .tn-cmdk,.pk-sheet,.sf-ov-card,.tn-ib,.tn-hp,.tn-hd,.pop{background:var(--pop-bg)}
+  .tn-cmdk,.pk-sheet,.tn-hd{border-radius:16px}
+  .pop{border-radius:14px}
+  .sf-ov-card,.sf-overlay[data-role="omp.autocomplete"] .sf-ov-card{border-radius:14px}
+}
 
 /* the selection: the active tab's pill, tinted with the theme */
-html.lay-studio .pk-selbar,
-html.lay-studio .tn-cmdk .ck-item[aria-selected=true],
-html.lay-studio .sf-ov-card .sf-item.sel,html.lay-studio .sf-ov-card .sf-list .sf-item.sel:hover,
-html.lay-studio .pk-scope.nav-row.on,html.lay-studio .pk-tabs .pk-tab.on,html.lay-studio .pk-tabs.seg .pk-tab.on,
-html.lay-studio .tn-pl-scope[aria-selected=true],html.lay-studio .pk-btn.primary,html.lay-studio .pk-btn.primary:hover,
-html.lay-studio .sf-row[data-role="omp.btn"][data-tone=accent],
-html.lay-studio .sf-list[data-role="omp.plan.options"] .sf-item:first-child,
-html.lay-studio .tn-ib-row[aria-selected=true],html.lay-studio .pop .mi.sel,
-html.lay-studio .tn-hd-foot .btn:not(.quiet),html.lay-studio .tn-hd-foot .btn:not(.quiet):hover,
-html.lay-studio .tp-card.sel .tp-label{
-  color:var(--t1);background-color:var(--l2);
-  background-image:linear-gradient(rgb(from var(--tv-sel-a) r g b/16%),rgb(from var(--tv-sel-a) r g b/16%));
-  box-shadow:inset 0 0 0 1px var(--l1),inset 0 1px 0 var(--glass-hi)}
-html.lay-studio .pk-selbar::before,html.lay-studio .tn-cmdk .ck-item[aria-selected=true]::before,
-html.lay-studio .sf-ov-card .sf-list .sf-item.sel::after,html.lay-studio .tn-ib-row[aria-selected=true]::before{display:none}
-html.lay-studio .pk-selbar,html.lay-studio .pk-row:not(.grp),html.lay-studio .pk-confirm,html.lay-studio .tn-cmdk .ck-item,
-html.lay-studio .sf-ov-card .sf-list .sf-item,html.lay-studio .pk-scope.nav-row,
-html.lay-studio .tn-ib-row,html.lay-studio .pop .mi,html.lay-studio .tn-hp-act,html.lay-studio .tn-hd-peer{border-radius:10px}
-/* peek: the selected tab's label is the pill, its thumbnail ringed quietly */
-html.lay-studio .tp-label{padding:0 8px;border-radius:999px}
-html.lay-studio .tp-card.sel .tp-thumb,html.lay-studio .tp-card.sel:hover .tp-thumb{
-  box-shadow:0 0 0 1px var(--l3),0 0 0 4px rgb(from var(--tv-sel-a) r g b/18%),0 10px 26px -14px rgba(0,0,0,.4)}
-/* inputs: soft pills */
-html.lay-studio .tn-rename-in,html.lay-studio .tn-hd-in{height:32px;padding:0 14px;border-radius:999px;background:var(--l1);box-shadow:none}
-html.lay-studio .tn-rename-in:focus,html.lay-studio .tn-hd-in:focus{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/16%)}
-/* hover fades in fast and out faster, as on the tabs */
-html.lay-studio .pk-row,html.lay-studio .sf-ov-card .sf-list .sf-item,html.lay-studio .tn-cmdk .ck-item{transition:background-color .05s var(--ease)}
-html.lay-studio .pk-row:not(.grp):hover,html.lay-studio .sf-ov-card .sf-list .sf-item:hover,
-html.lay-studio .tn-cmdk .ck-item:not([aria-selected=true]):hover{background-color:var(--l1);transition-duration:.085s}
-html.lay-studio .pk-row.sel:not(.grp):hover{background-color:transparent}
-/* keyboard focus in another part of a sheet keeps its ring over the pill */
-html.lay-studio .pk-sheet.f-tabs .pk-tab.on,html.lay-studio .pk-sheet.f-scopes .pk-scope.nav-row.on{
-  box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/16%)}
+html.lay-studio{
+  .pk-selbar,.tn-cmdk .ck-item[aria-selected=true],.sf-ov-card .sf-item.sel,.sf-ov-card .sf-list .sf-item.sel:hover,.pk-scope.nav-row.on,.pk-tabs .pk-tab.on,.pk-tabs.seg .pk-tab.on,.tn-pl-scope[aria-selected=true],.pk-btn.primary,.pk-btn.primary:hover,.sf-row[data-role="omp.btn"][data-tone=accent],.sf-list[data-role="omp.plan.options"] .sf-item:first-child,.tn-ib-row[aria-selected=true],.pop .mi.sel,.tn-hd-foot .btn:not(.quiet),.tn-hd-foot .btn:not(.quiet):hover,.tp-card.sel .tp-label{
+    color:var(--t1);background-color:var(--l2);
+    background-image:linear-gradient(rgb(from var(--tv-sel-a) r g b/16%),rgb(from var(--tv-sel-a) r g b/16%));
+    box-shadow:inset 0 0 0 1px var(--l1),inset 0 1px 0 var(--glass-hi)}
+  .pk-selbar::before,.tn-cmdk .ck-item[aria-selected=true]::before,.sf-ov-card .sf-list .sf-item.sel::after,.tn-ib-row[aria-selected=true]::before{display:none}
+  .pk-selbar,.pk-row:not(.grp),.pk-confirm,.tn-cmdk .ck-item,.sf-ov-card .sf-list .sf-item,.pk-scope.nav-row,.tn-ib-row,.pop .mi,.tn-hp-act,.tn-hd-peer{border-radius:10px}
+  /* peek: the selected tab's label is the pill, its thumbnail ringed quietly */
+  .tp-label{padding:0 8px;border-radius:999px}
+  .tp-card.sel .tp-thumb,.tp-card.sel:hover .tp-thumb{
+    box-shadow:0 0 0 1px var(--l3),0 0 0 4px rgb(from var(--tv-sel-a) r g b/18%),0 10px 26px -14px rgba(0,0,0,.4)}
+  /* inputs: soft pills */
+  .tn-rename-in,.tn-hd-in{height:32px;padding:0 14px;border-radius:999px;background:var(--l1);box-shadow:none}
+  .tn-rename-in:focus,.tn-hd-in:focus{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/16%)}
+  /* hover fades in fast and out faster, as on the tabs */
+  .pk-row,.sf-ov-card .sf-list .sf-item,.tn-cmdk .ck-item{transition:background-color .05s var(--ease)}
+  .pk-row:not(.grp):hover,.sf-ov-card .sf-list .sf-item:hover,.tn-cmdk .ck-item:not([aria-selected=true]):hover{background-color:var(--l1);transition-duration:.085s}
+  .pk-row.sel:not(.grp):hover{background-color:transparent}
+  /* keyboard focus in another part of a sheet keeps its ring over the pill */
+  .pk-sheet.f-tabs .pk-tab.on,.pk-sheet.f-scopes .pk-scope.nav-row.on{
+    box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/16%)}
+}
 
 /* heads: the pane header's glyph and title, then the search as a soft pill */
-html.lay-studio .pk-head{height:52px;gap:9px;padding:0 12px 0 16px}
-html.lay-studio .pk-title .t{font-size:13.5px;letter-spacing:-.006em}
-html.lay-studio .pk-search{height:32px;margin-left:4px;padding:0 14px;border-radius:999px;background:var(--l1);box-shadow:none;font-size:14px}
-html.lay-studio .sf-picker.no-title .pk-search{margin-left:4px;padding:0 14px}
-html.lay-studio .pk-count{margin-left:4px}
-html.lay-studio .tn-cmdk .ck-top{height:52px;padding:0 10px}
-html.lay-studio .tn-cmdk .ck-top>.ico{display:none}
-html.lay-studio .tn-cmdk .ck-top input{height:32px;padding:0 14px;border-radius:999px;background:var(--l1);font-size:14px}
-html.lay-studio .tn-cmdk .ck-ic{width:20px;background:none;box-shadow:none;color:var(--t3)}
-html.lay-studio .tn-pl-item[aria-selected=true] .ck-ic{box-shadow:none;color:var(--t1)}
-html.lay-studio .tn-cmdk .ck-item[aria-selected=true] .ck-sub{color:var(--t3)}
+html.lay-studio{
+  .pk-head{height:52px;gap:9px;padding:0 12px 0 16px}
+  .pk-title .t{font-size:13.5px;letter-spacing:-.006em}
+  .pk-search{height:32px;margin-left:4px;padding:0 14px;border-radius:999px;background:var(--l1);box-shadow:none;font-size:14px}
+  .sf-picker.no-title .pk-search{margin-left:4px;padding:0 14px}
+  .pk-count{margin-left:4px}
+  .tn-cmdk{
+    .ck-top{height:52px;padding:0 10px;
+      >.ico{display:none}
+      input{height:32px;padding:0 14px;border-radius:999px;background:var(--l1);font-size:14px}
+    }
+    .ck-ic{width:20px;background:none;box-shadow:none;color:var(--t3)}
+  }
+  .tn-pl-item[aria-selected=true] .ck-ic{box-shadow:none;color:var(--t1)}
+  .tn-cmdk .ck-item[aria-selected=true] .ck-sub{color:var(--t3)}
+}
 
 /* controls and tags: pills */
-html.lay-studio .pk-tab,html.lay-studio .pk-btn,html.lay-studio .pk-schip,html.lay-studio .pk-scopebtn,
-html.lay-studio .pk-badge,html.lay-studio .pk-chip,html.lay-studio .pk-pv-slot .sf-badge,
-html.lay-studio .tn-hd-foot .btn,html.lay-studio .tn-ib-clear,
-html.lay-studio .sf-row[data-role="omp.btn"]{border-radius:999px}
-html.lay-studio .pk-tabs.seg .pk-tabs-in{padding:0;background:none}
-html.lay-studio .pk-tab{height:28px;padding:0 12px}
-html.lay-studio .pk-btn{height:28px;padding:0 10px}
-html.lay-studio .pk-btn.primary{height:30px;padding:0 6px 0 14px}
-html.lay-studio .pk-badge,html.lay-studio .pk-chip{padding:0 7px}
-/* the hero action is the same tinted pill as every primary here, not the brand gradient */
-html.lay-studio .sf-row[data-role="omp.btn"][data-tone=accent]:hover{filter:none;background-color:var(--l3)}
-html.lay-studio .sf-row[data-role="omp.btn"][data-tone=accent] .sf-kbd .kbd{color:var(--t2);background:var(--l1)}
+html.lay-studio{
+  .pk-tab,.pk-btn,.pk-schip,.pk-scopebtn,.pk-badge,.pk-chip,.pk-pv-slot .sf-badge,.tn-hd-foot .btn,.tn-ib-clear,.sf-row[data-role="omp.btn"]{border-radius:999px}
+  .pk-tabs.seg .pk-tabs-in{padding:0;background:none}
+  .pk-tab{height:28px;padding:0 12px}
+  .pk-btn{height:28px;padding:0 10px;
+    &.primary{height:30px;padding:0 6px 0 14px}
+  }
+  .pk-badge,.pk-chip{padding:0 7px}
+  /* the hero action is the same tinted pill as every primary here, not the brand gradient */
+  .sf-row[data-role="omp.btn"][data-tone=accent]{
+    &:hover{filter:none;background-color:var(--l3)}
+    .sf-kbd .kbd{color:var(--t2);background:var(--l1)}
+  }
+}

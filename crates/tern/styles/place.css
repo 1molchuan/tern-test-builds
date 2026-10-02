@@ -5,38 +5,48 @@
    (tabbar.rs). */
 
 /* ---------- the directory: dim parents, strong leaf */
-.tn-cwd .dim{color:var(--t4)}
-.tn-cwd .leaf{color:var(--t3)}
+.tn-cwd{
+  .dim{color:var(--t4)}
+  .leaf{color:var(--t3)}
+}
 .tn-pane.on .tn-cwd .leaf{color:var(--t2)}
 
 /* ---------- the git part */
 .tn-git{display:inline-flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;
-  font:11.5px/1 var(--mono);font-variant-numeric:tabular-nums;letter-spacing:0;color:var(--t3)}
-.tn-git .ico{flex:none;width:12px;height:12px;color:var(--t4)}
-.tn-git .br{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t2)}
-.tn-git .br.det{color:var(--t3)}
-.tn-git .n{flex:none}
-.tn-git .n.mod{color:var(--warn)}
-.tn-git .n.stg{color:var(--ok)}
-.tn-git .n.new{color:var(--t3)}
-.tn-git .n.bad{color:var(--bad)}
-.tn-git .ab{flex:none;color:var(--t3)}
-/* after a shown directory: a quiet chevron joins them (`~/work/stencil › main`) */
-.tn-git.sep::before{content:"›";flex:none;margin-right:1px;color:var(--t4)}
+  font:11.5px/1 var(--mono);font-variant-numeric:tabular-nums;letter-spacing:0;color:var(--t3);
+  .ico{flex:none;width:12px;height:12px;color:var(--t4)}
+  .br{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t2);
+    &.det{color:var(--t3)}
+  }
+  .n{flex:none;
+    &.mod{color:var(--warn)}
+    &.stg{color:var(--ok)}
+    &.new{color:var(--t3)}
+    &.bad{color:var(--bad)}
+  }
+  .ab{flex:none;color:var(--t3)}
+  /* after a shown directory: a quiet chevron joins them (`~/work/stencil › main`) */
+  &.sep::before{content:"›";flex:none;margin-right:1px;color:var(--t4)}
+}
 
 /* ---------- pane header of a tab's only pane: the tab pill names it, the
    header leads with the place (title kept in the header's tooltip) — unless
    the place lives in the status line, when the title is all it has to say */
-.tn-pane.lone .tn-head .tn-title{display:none}
-html.tn-status .tn-pane.lone .tn-head .tn-title{display:block}
+.tn-pane.lone .tn-head .tn-title{display:none;
+  html.tn-status &{display:block}
+}
 .tn-stage .tn-pane.lone.on .tn-cwd .leaf{color:var(--t1)}
 
 /* ---------- pane header: the branch lifts with the focused pane */
 .tn-head .tn-git{flex-shrink:2}
-.tn-pane.on .tn-head .tn-git .ico{color:var(--t3)}
-.tn-pane.on .tn-head .tn-git .br{color:var(--t1)}
+.tn-pane.on .tn-head .tn-git{
+  .ico{color:var(--t3)}
+  .br{color:var(--t1)}
+}
 
 /* ---------- status lines */
 .sl-git{flex:0 1 auto}
-.sb-git .br{color:var(--t2)}
-.sb-git:hover .br{color:var(--t1)}
+.sb-git{
+  .br{color:var(--t2)}
+  &:hover .br{color:var(--t1)}
+}

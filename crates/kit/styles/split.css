@@ -1,16 +1,21 @@
 /* split view (sv-): two panes, a 1px hairline grip with a 7px hit strip (accent while hovered, held or focused), kit-only */
-.sv{display:flex;flex:1 1 auto;width:100%;height:100%;min-width:0;min-height:0}
-.sv.col{flex-direction:column}
-.sv-pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
-.sv-pane.a{flex:0 0 50%}
-.sv-pane.b{flex:1 1 0}
-.sv.solo>.sv-pane.a{flex-grow:1}
+.sv{display:flex;flex:1 1 auto;width:100%;height:100%;min-width:0;min-height:0;
+  &.col{flex-direction:column}
+}
+.sv-pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;
+  &.a{flex:0 0 50%}
+  &.b{flex:1 1 0}
+  .sv.solo>&.a{flex-grow:1}
+}
 .sv-pane[hidden],.sv-grip[hidden]{display:none}
-.sv-grip{position:relative;z-index:3;flex:none;width:1px;background:var(--l2);cursor:col-resize;transition:background .15s}
-.sv.col>.sv-grip{width:auto;height:1px;cursor:row-resize}
-.sv-grip::before{content:"";position:absolute;top:0;bottom:0;left:-3px;right:-3px}
-.sv.col>.sv-grip::before{top:-3px;bottom:-3px;left:0;right:0}
-.sv-grip:hover,.sv-grip.dragging,.sv-grip:focus-visible{background:rgb(from var(--accent) r g b/45%);box-shadow:none}
-.sv.resizing{cursor:col-resize}
-.sv.col.resizing{cursor:row-resize}
-.sv.resizing>.sv-pane{pointer-events:none}
+.sv-grip{position:relative;z-index:3;flex:none;width:1px;background:var(--l2);cursor:col-resize;transition:background .15s;
+  .sv.col>&{width:auto;height:1px;cursor:row-resize}
+  &::before{content:"";position:absolute;top:0;bottom:0;left:-3px;right:-3px}
+  .sv.col>&::before{top:-3px;bottom:-3px;left:0;right:0}
+  &:hover,&.dragging,&:focus-visible{background:rgb(from var(--accent) r g b/45%);box-shadow:none}
+}
+.sv{
+  &.resizing{cursor:col-resize}
+  &.col.resizing{cursor:row-resize}
+  &.resizing>.sv-pane{pointer-events:none}
+}

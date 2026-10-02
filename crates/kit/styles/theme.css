@@ -32,8 +32,7 @@
   --xp-bg:light-dark(rgba(252,252,251,.9),rgba(18,18,21,.86));
   --tile-a:light-dark(rgba(255,255,255,.86),rgba(30,30,34,.78)); --tile-b:light-dark(rgba(250,251,254,.72),rgba(20,20,23,.72));
   --code-bg:light-dark(#f8f8f6,#0c0c0d); --tbl-head:light-dark(#fafaf9,#111113);
-  --W:680px; --H:500px; --tw:200px; --th:168px; --CW:1156px; --CH:860px;
-}
+  --W:680px; --H:500px; --tw:200px; --th:168px; --CW:1156px; --CH:860px;}
 [data-theme=dark]{
   color-scheme:dark;
   /* flat: floating surfaces are opaque and edged by hairlines; depth is lightness, not blur or glow */
@@ -41,16 +40,16 @@
   --sheet-in:inset 0 1px 0 rgba(255,255,255,.05);
   --sheet-drop:0 1px 2px rgba(0,0,0,.5),0 16px 40px -18px rgba(0,0,0,.7);
   /* depth in the dark comes from lighter surfaces and hairlines: no colored glow behind the canvas */
-  --cv-glow:none;
-}
+  --cv-glow:none;}
 /* glass: windows opened over vibrancy (`WindowOptions::material`) add
    html.glass so the page tints the blurred desktop; each app sets how much
    of it its --panel lets through */
-html.glass{--page:light-dark(rgba(239,239,236,.62),rgba(12,12,14,.38));--topbar-bg:transparent;background:var(--page)}
-html.glass body{background:transparent}
-/* the topbar sits on the same material as the sidebar: no second frosting */
-html.glass #topbar{-webkit-backdrop-filter:none;backdrop-filter:none}
-html.glass #ambient{opacity:.6}
+html.glass{--page:light-dark(rgba(239,239,236,.62),rgba(12,12,14,.38));--topbar-bg:transparent;background:var(--page);
+  body{background:transparent}
+  /* the topbar sits on the same material as the sidebar: no second frosting */
+  #topbar{-webkit-backdrop-filter:none;backdrop-filter:none}
+  #ambient{opacity:.6}
+}
 @media (max-width:1360px){:root{--side:224px}}
 html.side-collapsed{--side:0px}
 

@@ -9,45 +9,54 @@
 
 /* bar: display picker · fit/actual · control · spacer · status */
 .sc-bar{flex:none;display:flex;align-items:center;gap:8px;height:40px;padding:0 10px 0 6px;font-size:12.5px;box-shadow:inset 0 -1px 0 var(--l1);overflow:hidden;zoom:var(--tn-zoom,1)}
-.sc-pick{flex:0 1 auto;min-width:0;gap:6px;padding:0 8px;color:var(--t1)}
-.sc-pick .lbl{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.sc-pick .ico{width:14px;height:14px;flex:none;color:var(--t3)}
-.sc-pick .ico:last-child{width:10px;height:10px}
-.sc-modes{flex:none;display:flex}
-.sc-modes .seg.mode-seg{height:26px;margin-right:0}
-.sc-modes .mode-seg button{height:22px;padding:0 9px;font-size:12px}
+.sc-pick{flex:0 1 auto;min-width:0;gap:6px;padding:0 8px;color:var(--t1);
+  .lbl{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .ico{width:14px;height:14px;flex:none;color:var(--t3);
+    &:last-child{width:10px;height:10px}
+  }
+}
+.sc-modes{flex:none;display:flex;
+  .seg.mode-seg{height:26px;margin-right:0}
+  .mode-seg button{height:22px;padding:0 9px;font-size:12px}
+}
 .sc-ctl{flex:none;gap:6px;padding:0 9px}
-.sc-ctl-i{display:inline-flex}
-.sc-ctl-i .ico{width:14px;height:14px}
+.sc-ctl-i{display:inline-flex;
+  .ico{width:14px;height:14px}
+}
 .tn-screen.ctl .sc-ctl{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 .sc-sp{flex:1 1 0;min-width:0}
 .sc-status{flex:0 1 auto;min-width:0;font:11.5px var(--mono);color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .tn-pane.pip .sc-status,.tn-pane.pip .sc-ctl .lbl{display:none}
 
 /* the canvas: letterboxed, or 1:1 in a scroller */
-.sc-stage{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--l1)}
-.tn-screen.actual .sc-stage{overflow:auto;scrollbar-width:thin}
-.sc-canvas{position:absolute;left:0;top:0;outline:none;cursor:default}
-.tn-screen.actual .sc-canvas{position:relative}
-/* the host's pointer draws under the local one, which hides */
-.tn-screen.ctl .sc-canvas.over{cursor:none}
+.sc-stage{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--l1);
+  .tn-screen.actual &{overflow:auto;scrollbar-width:thin}
+}
+.sc-canvas{position:absolute;left:0;top:0;outline:none;cursor:default;
+  .tn-screen.actual &{position:relative}
+  /* the host's pointer draws under the local one, which hides */
+  .tn-screen.ctl &.over{cursor:none}
+}
 
 /* the hidden input that takes the keys (and shows an input method's text) */
 .sc-input{position:absolute;left:12px;top:52px;z-index:3;width:2px;height:18px;margin:0;padding:0;border:0;outline:none;overflow:hidden;
-  font:13px var(--sans);color:transparent;caret-color:transparent;background:transparent;box-shadow:none;opacity:0;pointer-events:none}
-.sc-input:focus,.sc-input:focus-visible{outline:none;box-shadow:none}
-.sc-input.ime{opacity:1;width:240px;padding:0 4px;color:var(--t1);background:var(--pop-bg);border-radius:4px;
-  box-shadow:0 0 0 1px rgb(from var(--accent) r g b/50%),0 8px 24px -10px rgba(0,0,0,.35)}
+  font:13px var(--sans);color:transparent;caret-color:transparent;background:transparent;box-shadow:none;opacity:0;pointer-events:none;
+  &:focus,&:focus-visible{outline:none;box-shadow:none}
+  &.ime{opacity:1;width:240px;padding:0 4px;color:var(--t1);background:var(--pop-bg);border-radius:4px;
+    box-shadow:0 0 0 1px rgb(from var(--accent) r g b/50%),0 8px 24px -10px rgba(0,0,0,.35)}
+}
 
 /* connecting, out of reach, failed: a card over the canvas */
-.sc-note{display:none}
-.tn-screen.noted .sc-note{position:absolute;left:0;right:0;top:calc(40px * var(--tn-zoom,1));bottom:0;z-index:4;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--tv-bg)}
+.sc-note{display:none;
+  .tn-screen.noted &{position:absolute;left:0;right:0;top:calc(40px * var(--tn-zoom,1));bottom:0;z-index:4;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--tv-bg)}
+}
 .sc-card{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:420px;min-width:0;text-align:center;zoom:var(--tn-zoom,1);animation:scIn .35s var(--out)}
 .sc-ring{display:flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;margin-bottom:4px;border-radius:50%;
-  color:var(--accent-ink);background:rgb(from var(--accent) r g b/8%);box-shadow:0 0 0 6px rgb(from var(--accent) r g b/4%)}
-.sc-ring .ico{width:20px;height:20px}
-.sc-ring.wait{animation:scPulse 1.6s var(--ease) infinite}
-.sc-ring.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--bad) 5%,transparent)}
+  color:var(--accent-ink);background:rgb(from var(--accent) r g b/8%);box-shadow:0 0 0 6px rgb(from var(--accent) r g b/4%);
+  .ico{width:20px;height:20px}
+  &.wait{animation:scPulse 1.6s var(--ease) infinite}
+  &.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--bad) 5%,transparent)}
+}
 .sc-card-t{font:550 15px/1.3 var(--sans);letter-spacing:-.014em;color:var(--t1);overflow-wrap:anywhere}
 .sc-card-s{font-size:12.5px;line-height:1.45;color:var(--t3);overflow-wrap:anywhere}
 .sc-card-err{max-width:100%;margin:4px 0 0;padding:8px 10px;border-radius:8px;font:11.5px/1.5 var(--mono);color:var(--bad);text-align:left;white-space:pre-wrap;
@@ -57,12 +66,14 @@
 @keyframes scPulse{50%{box-shadow:0 0 0 10px rgb(from var(--accent) r g b/2%)}}
 
 /* view only while the host refuses input: a glass pill over the frame */
-.sc-banner{display:none}
-.sc-banner.on{position:absolute;left:12px;right:12px;top:calc(48px * var(--tn-zoom,1));z-index:3;display:flex;justify-content:center;pointer-events:none}
+.sc-banner{display:none;
+  &.on{position:absolute;left:12px;right:12px;top:calc(48px * var(--tn-zoom,1));z-index:3;display:flex;justify-content:center;pointer-events:none}
+}
 .sc-pill{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;height:32px;padding:0 4px 0 12px;border-radius:999px;pointer-events:auto;
   font-size:12.5px;color:var(--t2);background:var(--pop-bg);backdrop-filter:blur(24px) saturate(180%);
-  box-shadow:0 0 0 1px var(--l2),0 12px 32px -10px rgba(0,0,0,.35),inset 0 1px 0 var(--glass-hi);zoom:var(--tn-zoom,1);animation:scIn .3s var(--out)}
-.sc-pill>.ico{width:14px;height:14px;flex:none;color:var(--warn)}
+  box-shadow:0 0 0 1px var(--l2),0 12px 32px -10px rgba(0,0,0,.35),inset 0 1px 0 var(--glass-hi);zoom:var(--tn-zoom,1);animation:scIn .3s var(--out);
+  >.ico{width:14px;height:14px;flex:none;color:var(--warn)}
+}
 .sc-pill-t{flex:none;font-weight:550;color:var(--t1)}
 .sc-pill-s{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--t3)}
 .sc-pill .btn{flex:none;height:24px;border-radius:999px}

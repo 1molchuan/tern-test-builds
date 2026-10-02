@@ -10,87 +10,109 @@
    --tn-bar, layouts.css). The strip follows the font size with the
    header it is (stage.css); pip.rs scales its STRIP and the browser bar alike. */
 
-.tn-stage{--pip-inset:12px;--pip-r:12px;--pip-head-top:30px}
-html.lay-studio.tabs-v .tn-stage{--pip-head-top:38px;--pip-head-min:28px}
-html.lay-studio.tabs-v.dense-islands .tn-stage{--pip-head-top:32px;--pip-head-min:0px}
-html.lay-tiles .tn-stage{--pip-inset:10px;--pip-r:11px}
-html.dense-islands .tn-stage{--pip-inset:10px}
+.tn-stage{--pip-inset:12px;--pip-r:12px;--pip-head-top:30px;
+  html.lay-studio.tabs-v &{--pip-head-top:38px;--pip-head-min:28px}
+  html.lay-studio.tabs-v.dense-islands &{--pip-head-top:32px;--pip-head-min:0px}
+  html.lay-tiles &{--pip-inset:10px;--pip-r:11px}
+  html.dense-islands &{--pip-inset:10px}
+}
 
 /* ---------- the card */
 .tn-stage .tn-pane.pip{border-radius:var(--pip-r);background:var(--tv-bg);overflow:hidden;cursor:grab;
   box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.35);
-  transition:box-shadow .12s var(--ease),opacity .15s var(--ease),scale .18s var(--out)}
-html.glass .tn-stage .tn-pane.pip{background:linear-gradient(var(--tv-bg),var(--tv-bg)),var(--pop-bg)}
-[data-theme=dark] .tn-stage .tn-pane.pip{box-shadow:0 0 0 1px var(--l2),0 0 0 1px rgba(0,0,0,.6),0 0 42px -10px rgba(255,255,255,.07),0 18px 50px -12px rgba(0,0,0,.55)}
-/* the rim: inside the card, so crops and morphs keep it */
-.tn-stage .tn-pane.pip::after{content:"";position:absolute;inset:0;z-index:11;border-radius:inherit;pointer-events:none;
-  box-shadow:inset 0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi)}
-.tn-stage .tn-pane.pip.pip-focus{cursor:default}
-.tn-stage .tn-pane.pip.pip-lift{will-change:transform}
-.tn-stage .tn-pane.pip.pip-dragging{cursor:grabbing;box-shadow:0 0 0 1px var(--l2),0 28px 70px -14px rgba(0,0,0,.45)}
-[data-theme=dark] .tn-stage .tn-pane.pip.pip-dragging{box-shadow:0 0 0 1px var(--l2),0 0 52px -8px rgba(255,255,255,.09),0 28px 70px -14px rgba(0,0,0,.6)}
-.tn-stage .tn-pane.pip.pip-armed{scale:.92;opacity:.85}
-.tn-stage .tn-pane.pip.pip-see{opacity:.22;pointer-events:none}
-.tn-stage .tn-pane.pip.pip-dodge{opacity:.28;pointer-events:none;transition:opacity .25s var(--ease)}
-.tn-stage .tn-pane.pip.pip-hidden{display:none}
-.tn-stage .tn-pane.pip.pip-peek{transform-origin:50% 100%;transition:transform .32s var(--out);pointer-events:auto}
-.tn-stage .tn-pane.pip.pip-peek.pip-b{transform-origin:50% 0}
-.tn-stage .tn-pane.pip.pip-expanded{box-shadow:0 0 0 1px var(--l2),0 10px 30px -10px rgba(0,0,0,.3)}
-.tn-stage .tn-pane.pip .tn-veil,.tn-stage .tn-pane.pip .tn-grip{display:none}
-html.lay-tiles .tn-stage .tn-pane.pip{padding:0}
+  transition:box-shadow .12s var(--ease),opacity .15s var(--ease),scale .18s var(--out);
+  html.glass &{background:linear-gradient(var(--tv-bg),var(--tv-bg)),var(--pop-bg)}
+  [data-theme=dark] &{box-shadow:0 0 0 1px var(--l2),0 0 0 1px rgba(0,0,0,.6),0 0 42px -10px rgba(255,255,255,.07),0 18px 50px -12px rgba(0,0,0,.55)}
+  /* the rim: inside the card, so crops and morphs keep it */
+  &::after{content:"";position:absolute;inset:0;z-index:11;border-radius:inherit;pointer-events:none;
+    box-shadow:inset 0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi)}
+  &.pip-focus{cursor:default}
+  &.pip-lift{will-change:transform}
+  &.pip-dragging{cursor:grabbing;box-shadow:0 0 0 1px var(--l2),0 28px 70px -14px rgba(0,0,0,.45);
+    [data-theme=dark] &{box-shadow:0 0 0 1px var(--l2),0 0 52px -8px rgba(255,255,255,.09),0 28px 70px -14px rgba(0,0,0,.6)}
+  }
+  &.pip-armed{scale:.92;opacity:.85}
+  &.pip-see{opacity:.22;pointer-events:none}
+  &.pip-dodge{opacity:.28;pointer-events:none;transition:opacity .25s var(--ease)}
+  &.pip-hidden{display:none}
+  &.pip-peek{transform-origin:50% 100%;transition:transform .32s var(--out);pointer-events:auto;
+    &.pip-b{transform-origin:50% 0}
+  }
+  &.pip-expanded{box-shadow:0 0 0 1px var(--l2),0 10px 30px -10px rgba(0,0,0,.3)}
+  .tn-veil,.tn-grip{display:none}
+  html.lay-tiles &{padding:0}
+}
 html.lay-tiles .tn-stage .tn-pane.pip .tn-body,html.dense-islands .tn-stage .tn-pane.pip .tn-body{border-radius:0;box-shadow:none;background:transparent}
 html.dense-islands .tn-stage .tn-pane.pip::before{display:none}
 
 /* glance: the content ignores the pointer (presses land on the card) */
-.tn-stage .tn-pane.pip-glance .tn-body{pointer-events:none}
-.tn-stage .tn-pane.pip-glance .kit-web-bar{display:none}
-.tn-stage .tn-pane.pip .kit-web-page{border-radius:0 0 var(--pip-r) var(--pip-r)}
-.tn-stage .tn-pane.pip-expanded .kit-web-page{border-radius:0 0 var(--pip-r) var(--pip-r)}
+.tn-stage .tn-pane{
+  &.pip-glance{
+    .tn-body{pointer-events:none}
+    .kit-web-bar{display:none}
+  }
+  &.pip .kit-web-page{border-radius:0 0 var(--pip-r) var(--pip-r)}
+  &.pip-expanded .kit-web-page{border-radius:0 0 var(--pip-r) var(--pip-r)}
+}
 
 /* ---------- the head strip (the pane's own .tn-head, restyled) */
 .tn-stage .tn-pane.pip .tn-head,html.lay-studio .tn-stage .tn-pane.pip .tn-head{
   display:flex;flex:none;height:24px;gap:6px;padding:0 3px 0 9px;font-size:11.5px;color:var(--t3);cursor:inherit;
   box-shadow:inset 0 -1px 0 var(--l1);background:none;border-radius:0;transition:opacity .3s var(--ease)}
-.tn-stage .tn-pane.pip .tn-glyph{display:inline-flex;flex:none;color:var(--t3)}
-.tn-stage .tn-pane.pip .tn-glyph .ico{width:12px;height:12px}
-.tn-stage .tn-pane.pip .tn-title{font-size:11.5px;font-weight:500;color:var(--t2)}
-.tn-stage .tn-pane.pip .tn-cwd{font-size:10.5px}
-.tn-stage .tn-pane.pip .tn-size,.tn-stage .tn-pane.pip .tn-git,.tn-stage .tn-pane.pip .tn-split,.tn-stage .tn-pane.pip .tn-kind{display:none}
-.tn-stage .tn-pane.pip .tn-hb{width:20px;height:20px;border-radius:6px}
-.tn-stage .tn-pane.pip .tn-hb .ico{width:12px;height:12px}
-.tn-stage .tn-pane.pip-glance .tn-zoomb{display:none}
-.tn-stage .tn-pane.pip-focus .tn-head::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:var(--grad);opacity:.85}
-.tn-stage .tn-pane.pip.on .tn-head{color:var(--t2)}
-.tn-stage .tn-pane.pip.pip-typing .tn-head{opacity:0}
-.tn-stage .tn-pane.pip.pip-typing .tn-head:focus-within{opacity:1}
+.tn-stage .tn-pane{
+  &.pip{
+    .tn-glyph{display:inline-flex;flex:none;color:var(--t3);
+      .ico{width:12px;height:12px}
+    }
+    .tn-title{font-size:11.5px;font-weight:500;color:var(--t2)}
+    .tn-cwd{font-size:10.5px}
+    .tn-size,.tn-git,.tn-split,.tn-kind{display:none}
+    .tn-hb{width:20px;height:20px;border-radius:6px;
+      .ico{width:12px;height:12px}
+    }
+  }
+  &.pip-glance .tn-zoomb{display:none}
+  &.pip-focus .tn-head::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:var(--grad);opacity:.85}
+  &.pip{
+    &.on .tn-head{color:var(--t2)}
+    &.pip-typing .tn-head{opacity:0;
+      &:focus-within{opacity:1}
+    }
+  }
+}
 
 /* the owner under a hovered PiP */
-.tn-stage .tn-pane .tn-body{transition:box-shadow .15s var(--ease)}
-.tn-stage .tn-pane.pip-owner .tn-body{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%)}
+.tn-stage .tn-pane{
+  .tn-body{transition:box-shadow .15s var(--ease)}
+  &.pip-owner .tn-body{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%)}
+}
 
 /* ---------- resize grips: the inner corner and the two inner edges */
-.tn-pip-grip{position:absolute;z-index:12;display:none}
-.tn-stage .tn-pane.pip .tn-pip-grip{display:block}
-.tn-stage .tn-pane.pip-expanded .tn-pip-grip,.tn-stage .tn-pane.pip-peek .tn-pip-grip{display:none}
-.tn-pip-grip.c{width:14px;height:14px;right:0;bottom:0;cursor:nwse-resize}
-.tn-pip-grip.x{width:6px;right:0;top:14px;bottom:14px;cursor:ew-resize}
-.tn-pip-grip.y{height:6px;bottom:0;left:14px;right:14px;cursor:ns-resize}
-.tn-pane.pip-r .tn-pip-grip.c,.tn-pane.pip-r .tn-pip-grip.x{right:auto;left:0}
-.tn-pane.pip-b .tn-pip-grip.c,.tn-pane.pip-b .tn-pip-grip.y{bottom:auto;top:0}
-.tn-pane.pip-r .tn-pip-grip.c,.tn-pane.pip-b .tn-pip-grip.c{cursor:nesw-resize}
-.tn-pane.pip-r.pip-b .tn-pip-grip.c{cursor:nwse-resize}
+.tn-pip-grip{position:absolute;z-index:12;display:none;
+  .tn-stage .tn-pane.pip &{display:block}
+  .tn-stage .tn-pane.pip-expanded &,.tn-stage .tn-pane.pip-peek &{display:none}
+  &.c{width:14px;height:14px;right:0;bottom:0;cursor:nwse-resize}
+  &.x{width:6px;right:0;top:14px;bottom:14px;cursor:ew-resize}
+  &.y{height:6px;bottom:0;left:14px;right:14px;cursor:ns-resize}
+  .tn-pane.pip-r &.c,.tn-pane.pip-r &.x{right:auto;left:0}
+  .tn-pane.pip-b &.c,.tn-pane.pip-b &.y{bottom:auto;top:0}
+  .tn-pane.pip-r &.c,.tn-pane.pip-b &.c{cursor:nesw-resize}
+  .tn-pane.pip-r.pip-b &.c{cursor:nwse-resize}
+}
 
 /* ---------- drag guides: the frame's corner brackets, the target accent */
-.tn-pip-guides{position:absolute;z-index:26;opacity:0;pointer-events:none}
-.tn-pip-guides.on{opacity:1;animation:tnPipIn .15s var(--ease)}
-.tn-pip-g{position:absolute;width:14px;height:14px;border:0 solid var(--l3);transition:border-color .12s var(--ease)}
-.tn-pip-g.tl,.tn-pip-g.hot{left:0;top:0;border-left-width:1.5px;border-top-width:1.5px;border-top-left-radius:5px}
-.tn-pip-g.tr{right:0;top:0;border-right-width:1.5px;border-top-width:1.5px;border-top-right-radius:5px}
-.tn-pip-g.bl{left:0;bottom:0;border-left-width:1.5px;border-bottom-width:1.5px;border-bottom-left-radius:5px}
-.tn-pip-g.br{right:0;bottom:0;border-right-width:1.5px;border-bottom-width:1.5px;border-bottom-right-radius:5px}
-/* the target: one accent top-left bracket over the neutral one, turned and
-   moved to its corner by pip.rs (an inline transform: no layout) */
-.tn-pip-g.hot{border-color:var(--accent);opacity:0}
+.tn-pip-guides{position:absolute;z-index:26;opacity:0;pointer-events:none;
+  &.on{opacity:1;animation:tnPipIn .15s var(--ease)}
+}
+.tn-pip-g{position:absolute;width:14px;height:14px;border:0 solid var(--l3);transition:border-color .12s var(--ease);
+  &.tl,&.hot{left:0;top:0;border-left-width:1.5px;border-top-width:1.5px;border-top-left-radius:5px}
+  &.tr{right:0;top:0;border-right-width:1.5px;border-top-width:1.5px;border-top-right-radius:5px}
+  &.bl{left:0;bottom:0;border-left-width:1.5px;border-bottom-width:1.5px;border-bottom-left-radius:5px}
+  &.br{right:0;bottom:0;border-right-width:1.5px;border-bottom-width:1.5px;border-bottom-right-radius:5px}
+  /* the target: one accent top-left bracket over the neutral one, turned and
+     moved to its corner by pip.rs (an inline transform: no layout) */
+  &.hot{border-color:var(--accent);opacity:0}
+}
 @keyframes tnPipIn{from{opacity:0}}
 
 /* ---------- stash tabs: glass slips at the frame's edge */
@@ -99,13 +121,14 @@ html.dense-islands .tn-stage .tn-pane.pip::before{display:none}
   pointer-events:auto;color:var(--t2);border-radius:0 8px 8px 0;background:var(--pop-bg);
   -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),0 8px 24px -8px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);
-  transition:color .15s var(--ease),background .15s var(--ease)}
-.tn-pip-tab.r{border-radius:8px 0 0 8px}
-.tn-pip-tab.on{display:flex}
-.tn-pip-tab.arrive{animation:tnPipTab .24s var(--out)}
-.tn-pip-tab.r.arrive{animation-name:tnPipTabR}
-.tn-pip-tab:hover{color:var(--t1)}
-.tn-pip-tab .ico{width:10px;height:10px}
+  transition:color .15s var(--ease),background .15s var(--ease);
+  &.r{border-radius:8px 0 0 8px}
+  &.on{display:flex}
+  &.arrive{animation:tnPipTab .24s var(--out)}
+  &.r.arrive{animation-name:tnPipTabR}
+  &:hover{color:var(--t1)}
+  .ico{width:10px;height:10px}
+}
 .tn-pip-dot{width:6px;height:6px;border-radius:50%;background:var(--ink-pen)}
 @keyframes tnPipTab{from{transform:translateX(-14px);opacity:0}}
 @keyframes tnPipTabR{from{transform:translateX(14px);opacity:0}}
@@ -114,9 +137,10 @@ html.dense-islands .tn-stage .tn-pane.pip::before{display:none}
 .tn-pip-chip{position:absolute;display:none;align-items:center;justify-content:center;padding:0 7px;border-radius:999px;
   font:10.5px var(--mono);font-variant-numeric:tabular-nums;color:var(--t2);background:var(--pop-bg);
   -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
-  box-shadow:0 0 0 1px var(--l2),0 6px 16px -6px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi)}
-.tn-pip-chip.on{display:flex}
-.tn-pip-chip:hover{color:var(--t1)}
+  box-shadow:0 0 0 1px var(--l2),0 6px 16px -6px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);
+  &.on{display:flex}
+  &:hover{color:var(--t1)}
+}
 .tn-drop.float{border-radius:var(--pip-r);box-shadow:inset 0 0 0 1.5px rgb(from var(--accent) r g b/60%)}
 /* the find bar on a PiP sits under its strip; a PiP's sidebar row nests
    under its owner's */
@@ -124,8 +148,9 @@ html.dense-islands .tn-stage .tn-pane.pip::before{display:none}
 .nav-row.tn-pip-row{padding-left:26px}
 /* a tab's Deck icon carries a small floating card while PiPs float over it */
 .tn-dk .tn-dk-pip{position:absolute;right:-2px;bottom:-2px;width:calc(var(--dk) * .45);height:calc(var(--dk) * .32);border-radius:2px;
-  background:var(--panel);box-shadow:0 0 0 1px var(--l3),0 1px 2px rgba(0,0,0,.25)}
-.tn-dk .tn-dk-pip.in{animation:tnPipIn .24s var(--out)}
+  background:var(--panel);box-shadow:0 0 0 1px var(--l3),0 1px 2px rgba(0,0,0,.25);
+  &.in{animation:tnPipIn .24s var(--out)}
+}
 /* tab peek: a PiP's thumbnail floats over its owner's */
 .tp-pane.tp-pip{z-index:2;border-radius:6px;background:var(--tv-bg);box-shadow:0 0 0 2px var(--l2),0 10px 30px -8px rgba(0,0,0,.4)}
 
@@ -138,9 +163,13 @@ html.dense-islands .tn-stage .tn-pane.pip::before{display:none}
    sits 1px inside the card's sides and bottom (pip.rs EDGE) so the rim
    frames it, its bottom corners rounded like the card's (--pip-pr, in the
    page's own px) */
-.tn-stage .tn-pane.pip.web .kit-web-page{flex:none;width:var(--pip-nw);height:var(--pip-nh);margin:0 1px;
-  transform:scale(var(--pip-s));transform-origin:0 0;border-radius:0 0 var(--pip-pr) var(--pip-pr)}
-/* scrollbars never show on a passive card: the grid's indicator, and the
-   page's own (the runtime hides it without changing the page's layout) */
-.tn-stage .tn-pane.pip-glance .tv-bar{display:none}
-.tn-stage .tn-pane.pip-glance .kit-web-page{scrollbar-width:none}
+.tn-stage .tn-pane{
+  &.pip.web .kit-web-page{flex:none;width:var(--pip-nw);height:var(--pip-nh);margin:0 1px;
+    transform:scale(var(--pip-s));transform-origin:0 0;border-radius:0 0 var(--pip-pr) var(--pip-pr)}
+  /* scrollbars never show on a passive card: the grid's indicator, and the
+     page's own (the runtime hides it without changing the page's layout) */
+  &.pip-glance{
+    .tv-bar{display:none}
+    .kit-web-page{scrollbar-width:none}
+  }
+}

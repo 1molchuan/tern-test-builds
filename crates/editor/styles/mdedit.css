@@ -10,8 +10,9 @@
 .mde-col{position:relative;max-width:832px;margin:0 auto;padding:28px 56px 240px;
   font:14px/1.6 var(--sans);letter-spacing:-.003em;color:var(--t1)}
 .mde-pad{height:0;pointer-events:none}
-.mde-chunk{display:block;padding-bottom:1px}
-.mde-chunk > :first-child{margin-top:0}
+.mde-chunk{display:block;padding-bottom:1px;
+  >:first-child{margin-top:0}
+}
 /* Painted caret and selection over the whole column. */
 .mde-over{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:2}
 /* The mode toggle's cross-fade (opacity only; the anchor line holds still). */
@@ -22,8 +23,9 @@
 .mde-gap{min-height:1.6em;margin:0}
 /* Empty list items and quotes (`- `, `> `): a line for the caret. */
 .mde-hollow{min-height:1.6em}
-.mde-hint{display:none;color:var(--t4);pointer-events:none;user-select:none}
-.editable .mde-empty .mde-hint{display:inline}
+.mde-hint{display:none;color:var(--t4);pointer-events:none;user-select:none;
+  .editable .mde-empty &{display:inline}
+}
 
 /* IME composition inline at the caret. */
 .mde-preedit{text-decoration:underline;text-decoration-color:var(--accent)}
@@ -32,8 +34,10 @@
 .mde .mde-picked{background:light-dark(rgb(from var(--accent) r g b/10%),rgb(from var(--accent) r g b/18%));box-shadow:0 0 0 3px light-dark(rgb(from var(--accent) r g b/10%),rgb(from var(--accent) r g b/18%));border-radius:6px}
 
 /* Editable task boxes are toggles. */
-.editable .md .task .cb{cursor:default}
-.editable .md a,.editable .md .ilink{cursor:text}
+.editable .md{
+  .task .cb{cursor:default}
+  a,.ilink{cursor:text}
+}
 
 /* Atoms: one caret stop, a ring when selected; math and diagrams open
    their source on click. */
@@ -41,24 +45,29 @@
 
 /* ---------- block handle */
 .mde-handle{position:absolute;z-index:3;display:flex;gap:2px;height:24px;margin-left:-52px;padding:0 2px;opacity:0;
-  pointer-events:none;transition:opacity .15s var(--ease)}
-.mde-handle.on{opacity:1;pointer-events:auto}
-.mde-handle button{width:22px;height:24px;border-radius:6px;display:grid;place-items:center;
-  font:600 13px/1 var(--sans);color:var(--t4);letter-spacing:-2px;transition:background .15s var(--ease),color .15s var(--ease)}
-.mde-handle button:hover{background:var(--l1);color:var(--t2)}
-.mde-handle .mde-grip{cursor:grab;letter-spacing:-3px}
+  pointer-events:none;transition:opacity .15s var(--ease);
+  &.on{opacity:1;pointer-events:auto}
+  button{width:22px;height:24px;border-radius:6px;display:grid;place-items:center;
+    font:600 13px/1 var(--sans);color:var(--t4);letter-spacing:-2px;transition:background .15s var(--ease),color .15s var(--ease);
+    &:hover{background:var(--l1);color:var(--t2)}
+  }
+  .mde-grip{cursor:grab;letter-spacing:-3px}
+}
 .mde-dragging{cursor:grabbing}
 .mde-drop{position:absolute;z-index:3;left:56px;right:56px;height:2px;border-radius:1px;background:var(--accent);opacity:0;
-  pointer-events:none;transition:opacity .1s var(--ease),top .08s var(--ease)}
-.mde-drop.on{opacity:1}
+  pointer-events:none;transition:opacity .1s var(--ease),top .08s var(--ease);
+  &.on{opacity:1}
+}
 /* Touch: no hover, so the caret's block shows its handle. */
 .mde.touch .mde-handle{opacity:1;pointer-events:auto}
 
 /* ---------- floating glass inside the column */
 .mde-pop{position:absolute;z-index:5;animation:popIn .22s var(--out)}
-.mde-slash{width:260px;max-height:320px;overflow-y:auto;scrollbar-width:thin}
-.mde-slash .mi{height:32px;gap:10px;cursor:default}
-.mde-slash .mi.on{background:rgb(from var(--accent) r g b/10%);box-shadow:inset 2px 0 0 var(--accent)}
+.mde-slash{width:260px;max-height:320px;overflow-y:auto;scrollbar-width:thin;
+  .mi{height:32px;gap:10px;cursor:default;
+    &.on{background:rgb(from var(--accent) r g b/10%);box-shadow:inset 2px 0 0 var(--accent)}
+  }
+}
 .mde-glyph{width:22px;height:22px;flex:none;display:grid;place-items:center;border-radius:6px;
   font:600 11px/1 var(--mono);color:var(--t2);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
 .mde-slash-none{padding:8px 10px;font-size:12.5px;color:var(--t3)}
@@ -68,8 +77,9 @@
 .mde-src-head{display:flex;align-items:center;gap:8px;height:22px;padding:0 4px 6px;font:500 12px var(--sans);color:var(--t2)}
 .mde-src-keys{margin-left:auto;font:11px var(--mono);color:var(--t4)}
 .mde-src-in{display:block;width:100%;min-height:72px;max-height:320px;padding:8px 10px;border-radius:8px;
-  font:12.5px/1.5 var(--mono);color:var(--t1);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
-.mde-src-in:focus{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/45%),0 0 0 3px rgb(from var(--accent) r g b/14%)}
+  font:12.5px/1.5 var(--mono);color:var(--t1);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1);
+  &:focus{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/45%),0 0 0 3px rgb(from var(--accent) r g b/14%)}
+}
 .mde-src-err:empty{display:none}
 .mde-src-err{margin-top:6px;padding:0 4px;font:12px/1.4 var(--mono);color:var(--bad)}
 .mde-src.bad .mde-src-in{box-shadow:inset 0 0 0 1px rgb(from var(--bad) r g b/50%)}
@@ -85,20 +95,27 @@
 .mde-code{position:relative;margin:.9em 0;border-radius:10px;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1);
   padding:12px 16px;overflow:hidden}
 .mde-chip{position:absolute;top:6px;right:8px;z-index:1;height:20px;padding:0 8px;border-radius:999px;
-  font:500 11px/20px var(--mono);color:var(--t3);background:var(--l1);opacity:0;transition:opacity .15s var(--ease)}
-.mde-code:hover .mde-chip,.mde-code:focus-within .mde-chip{opacity:1}
+  font:500 11px/20px var(--mono);color:var(--t3);background:var(--l1);opacity:0;transition:opacity .15s var(--ease);
+  .mde-code:hover &,.mde-code:focus-within &{opacity:1}
+}
 /* The inline code view pins glyphs to cells measured in the terminal face. */
 .mde-code{letter-spacing:normal;font-family:var(--tv-font,var(--mono))}
-.mde-chip:hover{color:var(--t1);background:var(--l2)}
-.mde-chip[disabled]{pointer-events:none}
+.mde-chip{
+  &:hover{color:var(--t1);background:var(--l2)}
+  &[disabled]{pointer-events:none}
+}
 /* Front matter: the document's properties as quiet YAML above its first
    block — a hairline card on the page, labeled, the values in --t2. */
 .mde-code.mde-meta{margin:0 0 1.5em;padding:10px 16px 12px;background:transparent;box-shadow:inset 0 0 0 1px var(--l2)}
-.mde-meta::before{content:"Properties";display:block;margin-bottom:6px;font:500 11.5px/16px var(--sans);letter-spacing:-.003em;color:var(--t3)}
-.mde-meta .ed-code{--ed-fg:var(--t2)}
+.mde-meta{
+  &::before{content:"Properties";display:block;margin-bottom:6px;font:500 11.5px/16px var(--sans);letter-spacing:-.003em;color:var(--t3)}
+  .ed-code{--ed-fg:var(--t2)}
+}
 
 /* ---------- PiP: a glance shows the document, nothing to touch; a moving
    pane defers work (the view relayouts once at the final size). */
-.pip-glance .mde{pointer-events:none;overflow:hidden}
-.pip-glance .mde-handle,.pip-glance .mde-pop,.pip-glance .mde-chip,.pip-glance .mde-over{display:none}
-.pip-glance .mde-col{padding-top:16px}
+.pip-glance{
+  .mde{pointer-events:none;overflow:hidden}
+  .mde-handle,.mde-pop,.mde-chip,.mde-over{display:none}
+  .mde-col{padding-top:16px}
+}
