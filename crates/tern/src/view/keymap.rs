@@ -641,6 +641,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+shift+x", "next_prompt"),
 	("apple:cmd+down", "next_prompt"),
 	("shift+cmd+k", "clear"),
+	// Terminal.app's line editing, as text: a program speaking the kitty
+	// keyboard protocol gets it too, not a ⌘ chord it may not bind.
+	("apple:cmd+left", "text:\\x01"),
+	("apple:cmd+right", "text:\\x05"),
+	("apple:cmd+backspace", "text:\\x15"),
 	("apple:alt+cmd+p", "insert_path"),
 	("pc:ctrl+shift+/", "insert_path"),
 	// Ctrl+Shift font keys by position: where ⇧0 types `=` (Turkish Q),
@@ -1585,6 +1590,12 @@ mod tests {
 		assert_eq!(first(Key::Left, false, true, false, true), Some(Action::Resize(Dir::Left)));
 		assert_eq!(first(Key::Left, true, false, true, true), run(Command::MovePane(Dir::Left)));
 		assert_eq!(first(Key::Left, false, false, true, true), Some(Action::Focus(Dir::Left)));
+		// ⌘← ⌘→ ⌘⌫ are bound as text, which the grid never encodes as a
+		// kitty keyboard protocol ⌘ chord.
+		let text = |bytes: &[u8]| Some(Action::Send(Rc::from(bytes)));
+		assert_eq!(cmd(Key::Left), text(b"\x01"));
+		assert_eq!(cmd(Key::Right), text(b"\x05"));
+		assert_eq!(cmd(Key::Backspace), text(b"\x15"));
 		// ⌘V and ⌘C stay with the text input and the grid.
 		assert_eq!(cmd(Key::Char('v')), None);
 		assert_eq!(cmd(Key::Char('c')), None);
@@ -1885,7 +1896,11 @@ mod tests {
 		let (apple, _) = Keymap::on(Keyboard::Apple, &Settings::default());
 		let (map, errors) = Keymap::on(Keyboard::Windows, &Settings::default());
 		assert!(errors.is_empty(), "{errors:?}");
-		let on_mac = |action: &Action| apple.binds().iter().any(|(_, a)| runs(a, action));
+		// `text:` defaults are Terminal.app's ⌘ line editing; on PCs the
+		// program reads its own Ctrl+A, Ctrl+E and Ctrl+U.
+		let on_mac = |action: &Action| {
+			!matches!(action, Action::Send(_)) && apple.binds().iter().any(|(_, a)| runs(a, action))
+		};
 		let mut wrong = Vec::new();
 		for (_, actions) in apple.binds() {
 			for action in actions.iter().filter(|a| on_mac(a)) {

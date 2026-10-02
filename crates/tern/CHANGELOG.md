@@ -17,6 +17,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - Fixed Korean, Chinese and Japanese characters drawn narrower than the two cells each takes with the default font, so a line of them ended early and the cursor sat far to the right of the text: every wide character is now centered in its two cells, decomposed Hangul (as macOS file names spell it) included
+- Fixed ⌘⌫, ⌘← and ⌘→ doing nothing in programs that turn on the kitty keyboard protocol (agent CLIs and other TUIs): they now always delete to the line's start and go to its start and end, as at the shell prompt. They are ordinary keybinds now (Settings › Keyboard), so `"cmd+backspace": "unbind"` hands the ⌘ chord itself to such a program
 - Fixed IME composition (Korean, Japanese, Chinese input) showing in a separate bordered box over the line: the text being composed is now drawn inline at the cursor, underlined, in the terminal's font and colors, covering only the cells it takes, with the cursor after it and the candidate window beside it
 - Fixed Tern on Windows drawing every frame on the CPU, slow and busy, on machines whose display driver has no Direct3D 12 (VMware and other VMs, older GPUs): it now renders on the GPU through the driver's Vulkan or OpenGL 4.3, without the window's translucency and material there. Settings › Advanced › Rendering names the graphics API in use
 

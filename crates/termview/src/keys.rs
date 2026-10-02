@@ -1,7 +1,9 @@
 //! What a key press in a focused grid does: encoded for the program, left to
 //! the text input (typing, IME, paste), kept by the app (⌘ chords, the
 //! Windows/Super key's, unless the program speaks the kitty keyboard
-//! protocol), copy, or a page of scrollback.
+//! protocol), copy, or a page of scrollback. Keys the host binds come
+//! before all of this (`TermHost::grid_keeps`): Tern's keymap sends macOS
+//! line editing (⌘⌫ as `^U`) that way, so it holds under the kitty protocol.
 //!
 //! Presses are read as the physical keys held ([`Keyboard::physical`]). The
 //! PC hosts (Windows, Linux) report Ctrl as [`Modifiers::meta`], the
@@ -31,8 +33,6 @@ pub enum Press {
 	Copy,
 	/// Encoded and sent to the program.
 	Send(TermKey, Mods),
-	/// Sent as is (macOS line-editing chords such as ⌘←).
-	Bytes(&'static [u8]),
 	/// ⇧`PageUp` / ⇧`PageDown`: a page of scrollback (positive: back in
 	/// history).
 	Page(i32),
@@ -184,17 +184,8 @@ pub fn press(
 		if kitty && let Some(code) = term_key(key, mods.shift) {
 			return Press::Send(code, m | Mods::SUPER);
 		}
-		// Without the protocol the Windows/Super key's chords are the app's,
-		// and ⌘ edits the line as in Terminal.app.
-		if keyboard.is_pc() {
-			return Press::App;
-		}
-		return match key {
-			Key::Left if plain => Press::Bytes(b"\x01"),
-			Key::Right if plain => Press::Bytes(b"\x05"),
-			Key::Backspace => Press::Bytes(b"\x15"),
-			_ => Press::App,
-		};
+		// Without the protocol ⌘ and Windows/Super chords are the app's.
+		return Press::App;
 	}
 	if composing {
 		return Press::Text;
@@ -506,16 +497,15 @@ mod tests {
 	}
 
 	#[test]
-	fn legacy_command_chords_stay_with_the_app_except_copy_and_line_editing() {
+	fn legacy_command_chords_stay_with_the_app_except_copy() {
 		assert_eq!(typing(&Key::Char('c'), META, false), Press::Copy);
 		assert_eq!(typing(&Key::Char('c'), mods(true, false, false, true), false), Press::App);
 		assert_eq!(typing(&Key::Char('k'), META, false), Press::App);
 		assert_eq!(typing(&Key::Char('v'), META, false), Press::App);
 		assert_eq!(typing(&Key::Char('t'), META, true), Press::App);
-		assert_eq!(typing(&Key::Left, META, false), Press::Bytes(b"\x01"));
-		assert_eq!(typing(&Key::Right, META, false), Press::Bytes(b"\x05"));
-		assert_eq!(typing(&Key::Backspace, META, false), Press::Bytes(b"\x15"));
-		// ⌥⌘← and ⌃⌘→ are app chords (pane focus, split resizing).
+		// The host's keymap sends ⌘← ⌘→ ⌘⌫ as line editing.
+		assert_eq!(typing(&Key::Left, META, false), Press::App);
+		assert_eq!(typing(&Key::Backspace, META, false), Press::App);
 		assert_eq!(typing(&Key::Left, mods(false, false, true, true), false), Press::App);
 		assert_eq!(typing(&Key::Right, mods(false, true, false, true), false), Press::App);
 		assert_eq!(typing(&Key::Up, META, false), Press::App);

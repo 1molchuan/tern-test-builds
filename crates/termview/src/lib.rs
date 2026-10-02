@@ -1804,6 +1804,21 @@ impl Grid {
 		}
 	}
 
+	/// Sends `bytes` the host's keymap binds to a key the user pressed (Tern's
+	/// `text:` bindings: ⌘⌫ as `^U`), as a typed key goes: the view follows
+	/// the live end, the echo predictor takes them as a keystroke it can't
+	/// guess, and the cursor stops blinking.
+	pub fn type_bytes<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, bytes: &[u8]) {
+		self.follow_typing();
+		self
+			.predict
+			.key(predict::Stroke::Other, term.screen(), ui.now);
+		term.write(bytes);
+		self.epoch = ui.now;
+		self.draw(ui, term);
+		self.blink(ui, false);
+	}
+
 	/// Scrolls `target` into view, placed by `align`.
 	pub fn reveal<A: 'static>(
 		&mut self,
@@ -2448,15 +2463,6 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 				}
 				grid.predict.key(stroke(key, mods), term.screen(), ui.now);
 				send_key(term, key, mods, pressed.us_char());
-			}
-		},
-		Press::Bytes(bytes) => {
-			if let Some(term) = term.as_deref_mut() {
-				grid.follow_typing();
-				grid
-					.predict
-					.key(predict::Stroke::Other, term.screen(), ui.now);
-				term.write(bytes);
 			}
 		},
 		Press::Page(dir) => {

@@ -522,6 +522,9 @@ fn label(action: &Action) -> String {
 		Action::Edge(true) => String::from("Scroll to top"),
 		Action::Edge(false) => String::from("Scroll to bottom"),
 		Action::Send(bytes) => match &bytes[..] {
+			b"\x01" => String::from("Line start"),
+			b"\x05" => String::from("Line end"),
+			b"\x15" => String::from("Delete to line start"),
 			b"\x1bb" => String::from("Word left"),
 			b"\x1bf" => String::from("Word right"),
 			b"\x1b\r" => String::from("Send Esc ↵"),
@@ -546,7 +549,10 @@ fn hint(action: &Action) -> String {
 	let when = match action {
 		Action::FindStep(_) => "While the find bar is open.",
 		Action::Edge(_) => "In a block, outside full-screen programs.",
-		Action::Send(_) => "In a block: what shells read as the Option-arrow and Alt-Enter keys.",
+		Action::Send(_) => {
+			"In a block: what shells read for line editing, Option-arrows and Alt-Enter, also under \
+			 the kitty keyboard protocol."
+		},
 		Action::Edit(_) => "In editors and text fields.",
 		Action::Code(_) => "In code and hex views.",
 		Action::Markdown(_) => "In rendered Markdown.",

@@ -13,9 +13,10 @@
 //! runs the editor chords the key resolves to ([`code_chord`],
 //! [`markdown_chord`]). What programs read (`text:` bindings,
 //! `scroll_top_at_shell`) applies only while a grid has focus, the latter
-//! only outside full-screen programs so editors keep their keys. Text fields
-//! keep every key without ⌘ or ⌃, so ⌥ chords (⌥1…9) type what Option makes
-//! there.
+//! only outside full-screen programs so editors keep their keys; the grid
+//! never sees those keys, so a program speaking the kitty keyboard protocol
+//! gets the bound text, not the chord. Text fields keep every key without ⌘
+//! or ⌃, so ⌥ chords (⌥1…9) type what Option makes there.
 //!
 //! The tables below are the defaults, as Apple keyboards press them. On
 //! Windows and Linux, and on a Mac with `swap_ctrl_cmd` (`keymap`), a ⌘
@@ -58,6 +59,7 @@
 //! | ⌘↑ ⌘↓ | previous / next prompt |
 //! | ⌘F, ⌘G / ⇧⌘G | find in scrollback, older / newer match |
 //! | ⇧⌘K | clear screen and scrollback |
+//! | ⌘← ⌘→ / ⌘⌫ | in a block: the line's start / end, delete to its start (`^A` `^E` / `^U`, even to a program speaking the kitty keyboard protocol; `unbind` hands it the ⌘ chord) |
 //! | ⌘+ ⌘− ⌘0 | font size up / down / reset |
 //! | ⌃⌘E / ⇧⌘E | show/hide Files, focus unchanged / toggle Files with focus (hidden: show and focus; shown: focus; focused: hide, focus back to the focused block) |
 //! | With focus in Files: ↑↓ ⇧↑↓ ⌥↑↓ ⌘↑ ←→ ⌥←→ ⌘←→ Home End ⇞⇟ | move, extend, siblings, parent, fold, fold deep, collapse/expand all, first/last, page |
@@ -143,6 +145,7 @@
 mod git;
 
 use stencil_editor::{Mode, keys::Chord as CodeChord, markdown::keys::Chord as MarkdownChord};
+use stencil_termview::{GridMut, TermHost as _};
 use stencil_ui::{
 	EditCommand, Event, EventKind, InputEvent, Key, KeyPress, Modifiers, NodeId, Shortcut, Tag, Ui,
 };
@@ -670,13 +673,11 @@ fn run(app: &mut Tern, action: Action) {
 			command.run(app);
 		},
 		Action::Send(bytes) => {
-			if let Some(term) = app
-				.session
-				.focus_id()
-				.and_then(|id| app.session.pane_mut(id))
-				.and_then(|p| p.term.as_mut())
-			{
-				term.write(&bytes);
+			if let Some(id) = app.session.focus_id() {
+				if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
+					grid.type_bytes(ui, term, &bytes);
+				}
+				app.grid_typed(id);
 			}
 			app.render();
 		},
