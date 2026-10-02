@@ -144,7 +144,8 @@ pub struct Pip {
 	pub stashed:    Option<Side>,
 	/// Stacking recency: bigger is nearer its corner (from the id counter).
 	pub raised:     u64,
-	/// Where it sat before it floated.
+	/// Where it sat before it floated, while it still sits where it popped
+	/// out ([`Node::pop`], [`Pip::place`]).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub home:       Option<Home>,
 	/// A browser `PiP`'s page layout size (CSS px): the size it had as a
@@ -172,6 +173,20 @@ impl Pip {
 				*id = f(*id);
 			}
 		}
+	}
+
+	/// Lands it over leaf `owner` in `corner`, shown, with stacking recency
+	/// `raised`. Moved to another owner or corner, it forgets its home: an
+	/// undirected [`dock`] then puts it beside its owner on the side it
+	/// sits, never back where it popped out of on the far side.
+	pub fn place(&mut self, owner: u64, corner: Corner, raised: u64) {
+		if (owner, corner) != (self.owner, self.corner) {
+			self.home = None;
+		}
+		self.owner = owner;
+		self.corner = corner;
+		self.stashed = None;
+		self.raised = raised;
 	}
 
 	/// Its size while focused.
@@ -252,9 +267,9 @@ pub fn owned(pips: &[Pip], owner: u64) -> Vec<u64> {
 
 /// Docks `PiP` `pip` (one of `pips`) back into `root`.
 ///
-/// With no `dir`, exactly
-/// where it floated from when those siblings are still together, else
-/// beside `target` (default its owner) on the side its corner faces (or on
+/// With no `dir`, exactly where it floated from when it still has its
+/// [`Pip::home`] and those siblings are still together, else beside
+/// `target` (default its owner) on the side its corner faces (or on
 /// `dir`), as split `split` taking `share` of the target's area (clamped to
 /// a quarter…half; default half). False, untouched, when `pip` is not among
 /// `pips` or `target` is no leaf of `root`.
@@ -299,14 +314,22 @@ pub fn dock(
 
 impl Node {
 	/// Lifts pane `pane` out of the tree to float over leaf `owner`
-	/// (default: the leaf taking its area over): that owner, where the pane
-	/// sat, and the owner's corner nearest the pane's old center. `None`,
-	/// untouched, for the root leaf, an unknown pane, or an owner that is no
-	/// other leaf.
-	pub fn pop(&mut self, pane: u64, owner: Option<u64>) -> Option<(u64, Home, Corner)> {
+	/// (default: the leaf taking its area over) in `corner` (default: the
+	/// owner's corner nearest the pane's old center): that owner and
+	/// corner, and where the pane sat when it floats in those defaults
+	/// (placed elsewhere, docking puts it beside its owner on the side it
+	/// sits instead, [`dock`]). `None`, untouched, for the root leaf, an
+	/// unknown pane, or an owner that is no other leaf.
+	pub fn pop(
+		&mut self,
+		pane: u64,
+		owner: Option<u64>,
+		corner: Option<Corner>,
+	) -> Option<(u64, Corner, Option<Home>)> {
+		let heir = self.heir(pane);
 		let owner = match owner {
 			Some(o) => Some(o).filter(|&o| o != pane && self.contains(o))?,
-			None => self.heir(pane)?,
+			None => heir?,
 		};
 		let center = |root: &Self, id: u64| {
 			let (panes, _) = root.layout(Rect::FULL);
@@ -317,11 +340,13 @@ impl Node {
 		};
 		let from = center(self, pane);
 		let home = self.lift(pane)?;
-		let corner = match (from, center(self, owner)) {
+		let nearest = match (from, center(self, owner)) {
 			(Some((px, py)), Some((ox, oy))) => Corner::of(px >= ox, py >= oy),
 			_ => Corner::BottomRight,
 		};
-		Some((owner, home, corner))
+		let corner = corner.unwrap_or(nearest);
+		let home = (heir == Some(owner) && corner == nearest).then_some(home);
+		Some((owner, corner, home))
 	}
 
 	/// The leaf that takes pane `pane`'s area over when it leaves: of its
@@ -525,6 +550,44 @@ mod tests {
 		assert_eq!(root, before);
 		let (panes, _) = root.layout(Rect::FULL);
 		assert_eq!(panes.len(), 1);
+	}
+
+	#[test]
+	fn an_undirected_dock_returns_home_only_while_the_pip_sits_where_it_popped_out() {
+		let left = |root: &Node, pane: u64| {
+			let (panes, _) = root.layout(Rect::FULL);
+			panes.into_iter().find(|(p, _)| *p == pane).map(|(_, r)| r.x)
+		};
+		// Pane 1 pops out of 1 | (2 / 3) over pane 2's bottom-left corner,
+		// nearest where it sat, and docks straight back.
+		let before = tree();
+		let mut root = before.clone();
+		let (owner, corner, home) = root.pop(1, None, None).expect("pops");
+		assert_eq!((owner, corner), (2, Corner::BottomLeft));
+		let popped = Pip { home, ..pip(1, owner, corner, 1) };
+		assert!(dock(&mut root, &mut vec![popped.clone()], 1, None, None, None, 12));
+		assert_eq!(root, before);
+
+		// Thrown to a right corner, it docks on the right, where it sits.
+		let mut root = before.clone();
+		root.lift(1).expect("lifts");
+		let mut thrown = popped.clone();
+		thrown.place(2, Corner::TopRight, 2);
+		assert!(dock(&mut root, &mut vec![thrown], 1, None, None, None, 12));
+		assert!(left(&root, 1) > left(&root, 2));
+
+		// Landing back in its own corner keeps the way home.
+		let mut kept = popped;
+		kept.place(2, Corner::BottomLeft, 3);
+		assert!(kept.home.is_some());
+
+		// Dropped straight into a right corner, it never had a way home.
+		let mut root = before;
+		let (_, corner, home) = root.pop(1, Some(2), Some(Corner::BottomRight)).expect("pops");
+		assert_eq!(home, None);
+		let mut pips = vec![Pip { home, ..pip(1, 2, corner, 4) }];
+		assert!(dock(&mut root, &mut pips, 1, None, None, None, 12));
+		assert!(left(&root, 1) > left(&root, 2));
 	}
 
 	#[test]

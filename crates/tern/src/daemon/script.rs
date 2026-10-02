@@ -1955,26 +1955,23 @@ impl Structure {
 		}
 		let tab = &mut self.tabs[from];
 		if let Some(pip) = tab.pip_mut(pane) {
-			pip.owner = over.unwrap_or(pip.owner);
-			pip.corner = corner.unwrap_or(pip.corner);
-			pip.stashed = None;
-			pip.raised = raised;
+			pip.place(over.unwrap_or(pip.owner), corner.unwrap_or(pip.corner), raised);
 			return Ok(());
 		}
-		let (owner, home, nearest) = tab
+		let (owner, corner, home) = tab
 			.root
-			.pop(pane, over)
+			.pop(pane, over, corner)
 			.ok_or_else(|| String::from("picture in picture needs a second block in its tab"))?;
 		layout::rebind(&mut tab.pips, pane, owner);
 		tab.pips.push(Pip {
 			pane,
 			owner,
-			corner: corner.unwrap_or(nearest),
+			corner,
 			size,
 			focus_size: None,
 			stashed: None,
 			raised,
-			home: Some(home),
+			home,
 			natural: None,
 		});
 		tab.focus = owner;

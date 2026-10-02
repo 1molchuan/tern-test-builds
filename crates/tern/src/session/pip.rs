@@ -120,9 +120,11 @@ impl Session {
 
 	/// Pops leaf `pane` out of its tree as a `PiP` over `owner` (default: the
 	/// leaf taking its area over) in `corner` (default: the owner's corner
-	/// nearest the pane's old center). Its own `PiPs` follow the owner; focus
-	/// goes to the owner. False, untouched, for the root leaf, a `PiP`, or an
-	/// owner that is not another leaf of its tab on its host.
+	/// nearest the pane's old center); only in those defaults does an
+	/// undirected dock return it to the split it left ([`Node::pop`]). Its
+	/// own `PiPs` follow the owner; focus goes to the owner. False,
+	/// untouched, for the root leaf, a `PiP`, or an owner that is not another
+	/// leaf of its tab on its host.
 	pub fn float(&mut self, pane: u64, owner: Option<u64>, corner: Option<Corner>) -> bool {
 		tracing::debug!(id = pane, owner, "pane float requested");
 		if !self.can_float(pane) {
@@ -137,10 +139,9 @@ impl Session {
 		let size = self.pane(pane).map_or(TERMINAL_SIZE, default_size);
 		let raised = self.raise_stamp(pane);
 		let tab = &mut self.tabs[at];
-		let Some((owner, home, nearest)) = tab.root.pop(pane, owner) else {
+		let Some((owner, corner, home)) = tab.root.pop(pane, owner, corner) else {
 			return false;
 		};
-		let corner = corner.unwrap_or(nearest);
 		layout::rebind(&mut tab.pips, pane, owner);
 		tab.pips.push(Pip {
 			pane,
@@ -150,7 +151,7 @@ impl Session {
 			focus_size: None,
 			stashed: None,
 			raised,
-			home: Some(home),
+			home,
 			natural: None,
 		});
 		tab.focus = owner;
@@ -209,7 +210,8 @@ impl Session {
 	}
 
 	/// Lands `PiP` `pip` over leaf `owner` (of its tab, on its host) in
-	/// `corner`, shown and nearest that corner. False when either is wrong.
+	/// `corner`, shown and nearest that corner ([`Pip::place`]). False when
+	/// either is wrong.
 	pub fn place_pip(&mut self, pip: u64, owner: u64, corner: Corner) -> bool {
 		let Some(at) = self.tab_of(pip) else {
 			return false;
@@ -221,10 +223,7 @@ impl Session {
 		let Some(p) = self.tabs[at].pip_mut(pip) else {
 			return false;
 		};
-		p.owner = owner;
-		p.corner = corner;
-		p.stashed = None;
-		p.raised = raised;
+		p.place(owner, corner, raised);
 		self.touch();
 		true
 	}
@@ -252,8 +251,9 @@ impl Session {
 	}
 
 	/// Docks `PiP` `pip` back into its tab's tree: with no `dir`, exactly where
-	/// it floated from when those siblings are still together, else beside
-	/// its owner on the side its corner faces; with `dir`, beside `target`
+	/// it floated from when it never moved and those siblings are still
+	/// together, else beside its owner on the side its corner faces; with
+	/// `dir`, beside `target`
 	/// (default its owner) on that side. `share` is the part of the target's
 	/// area it takes (clamped; default half). It takes focus. False when
 	/// `pip` does not float or `target` is no leaf of its tab.

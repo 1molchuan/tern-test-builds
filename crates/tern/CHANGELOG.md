@@ -39,6 +39,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed clicking the grip at the top of a split pane doing nothing: it now opens the pane's menu under it, with Close pane among its items (dragging the grip still moves the pane)
 - Fixed git blocks showing "Fetched all remotes" every few minutes as they fetched on their own: the background fetch now stays silent unless it fails, and only a Fetch you ask for reports. Settings › Git › Git notifications loses its Fetch results switch
 - Fixed omp's composer bouncing in twice when an agent block starts: omp draws a quick first frame, then moves the composer into its own container, and Tern drew the moved composer anew, replaying its entrance. Anything a program moves on its surface now stays as drawn, mid-motion included
+- Fixed Return to split (⌃⌘P) docking a picture in picture on the far side after it was thrown or moved to another corner: it now goes back into the split it left only while it still sits where it popped out, and otherwise docks beside its pane on the side it sits
 
 ## 0.2.8
 
