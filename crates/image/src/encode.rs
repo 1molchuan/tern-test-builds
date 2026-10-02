@@ -1,4 +1,4 @@
-//! PNG and JPEG encoding.
+//! PNG, JPEG and BMP encoding.
 
 use std::io::{self, Write};
 
@@ -19,6 +19,85 @@ pub fn encode_png(width: u32, height: u32, pixels: &[Rgba8], out: impl Write) ->
 	let mut writer = encoder.write_header()?;
 	writer.write_image_data(bytemuck::cast_slice(pixels))?;
 	writer.finish()?;
+	Ok(())
+}
+
+/// Writes `width × height` straight-alpha `pixels` (rows top to bottom) to
+/// `out` as an uncompressed Windows bitmap: 24-bit BGR with a
+/// `BITMAPINFOHEADER` when every pixel is opaque, else 32-bit BGRA with a
+/// `BITMAPV4HEADER` whose bit fields name the alpha channel. Rows are stored
+/// bottom-up, each padded to four bytes, at 72 dpi.
+///
+/// Fails when `out` fails, `pixels` has the wrong length, a side is 0 or
+/// the file would pass 4 GiB.
+pub fn encode_bmp(width: u32, height: u32, pixels: &[Rgba8], mut out: impl Write) -> io::Result<()> {
+	/// 72 dpi in px per meter.
+	const PPM: i32 = 2835;
+	let _span = tracing::debug_span!("encode_bmp", width, height).entered();
+	let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, why.to_owned());
+	let (Ok(w), Ok(h)) = (i32::try_from(width), i32::try_from(height)) else {
+		return Err(invalid("a BMP side is at most 2147483647 px"));
+	};
+	if width == 0 || height == 0 {
+		return Err(invalid("a BMP has at least one pixel"));
+	}
+	let (wu, hu) = (width as usize, height as usize);
+	if wu.checked_mul(hu) != Some(pixels.len()) {
+		return Err(invalid("the pixels do not fill the image"));
+	}
+	let alpha = pixels.iter().any(|p| p.0[3] != 255);
+	let (bytes_pp, info): (usize, u32) = if alpha { (4, 108) } else { (3, 40) };
+	let row = (wu * bytes_pp + 3) & !3;
+	let offset = 14 + info;
+	let Some((data, size)) = row
+		.checked_mul(hu)
+		.and_then(|d| u32::try_from(d).ok())
+		.and_then(|d| Some((d, d.checked_add(offset)?)))
+	else {
+		return Err(invalid("a BMP is at most 4 GiB"));
+	};
+	let mut head = Vec::with_capacity(offset as usize);
+	head.extend_from_slice(b"BM");
+	head.extend_from_slice(&size.to_le_bytes());
+	head.extend_from_slice(&0u32.to_le_bytes());
+	head.extend_from_slice(&offset.to_le_bytes());
+	head.extend_from_slice(&info.to_le_bytes());
+	head.extend_from_slice(&w.to_le_bytes());
+	// Positive height: rows bottom-up.
+	head.extend_from_slice(&h.to_le_bytes());
+	head.extend_from_slice(&1u16.to_le_bytes());
+	head.extend_from_slice(&(bytes_pp as u16 * 8).to_le_bytes());
+	// BI_BITFIELDS for BGRA, BI_RGB for BGR.
+	head.extend_from_slice(&(if alpha { 3u32 } else { 0 }).to_le_bytes());
+	head.extend_from_slice(&data.to_le_bytes());
+	head.extend_from_slice(&PPM.to_le_bytes());
+	head.extend_from_slice(&PPM.to_le_bytes());
+	head.extend_from_slice(&0u32.to_le_bytes());
+	head.extend_from_slice(&0u32.to_le_bytes());
+	if alpha {
+		for mask in [0x00ff_0000u32, 0x0000_ff00, 0x0000_00ff, 0xff00_0000] {
+			head.extend_from_slice(&mask.to_le_bytes());
+		}
+		// LCS_sRGB; the endpoints and gammas are then unused.
+		head.extend_from_slice(b"BGRs");
+		head.extend_from_slice(&[0; 48]);
+	}
+	debug_assert_eq!(head.len(), offset as usize);
+	out.write_all(&head)?;
+	let mut line = vec![0u8; row];
+	for y in (0..hu).rev() {
+		for (px, dst) in pixels[y * wu..(y + 1) * wu]
+			.iter()
+			.zip(line.chunks_exact_mut(bytes_pp))
+		{
+			let [r, g, b, a] = px.0;
+			dst[..3].copy_from_slice(&[b, g, r]);
+			if alpha {
+				dst[3] = a;
+			}
+		}
+		out.write_all(&line)?;
+	}
 	Ok(())
 }
 
@@ -367,6 +446,48 @@ mod tests {
 			.max()
 			.unwrap();
 		assert!(worst <= 12, "a smooth image survives quality 90 (off by {worst})");
+	}
+
+	/// A little-endian `u32` of `b` at `at`.
+	fn le32(b: &[u8], at: usize) -> u32 {
+		u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+	}
+
+	#[test]
+	fn opaque_bmps_are_24_bit_bottom_up_with_padded_rows() {
+		// 3 × 2: rows of 9 bytes padded to 12.
+		let red = Rgba8::new(255, 0, 0, 255);
+		let blue = Rgba8::new(0, 0, 255, 255);
+		let pixels = [red, red, red, blue, blue, blue];
+		let mut bmp = Vec::new();
+		encode_bmp(3, 2, &pixels, &mut bmp).unwrap();
+		assert_eq!(&bmp[..2], b"BM");
+		assert_eq!(le32(&bmp, 2) as usize, bmp.len(), "file size");
+		assert_eq!(le32(&bmp, 10), 54, "pixels after a BITMAPINFOHEADER");
+		assert_eq!(le32(&bmp, 14), 40);
+		assert_eq!((le32(&bmp, 18), le32(&bmp, 22)), (3, 2));
+		assert_eq!(u16::from_le_bytes([bmp[28], bmp[29]]), 24);
+		assert_eq!(le32(&bmp, 30), 0, "BI_RGB");
+		assert_eq!(le32(&bmp, 34), 24, "two rows of 12 bytes");
+		// The bottom row (blue) comes first, BGR, then padding.
+		assert_eq!(&bmp[54..66], &[255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0, 0]);
+		assert_eq!(&bmp[66..69], &[0, 0, 255]);
+	}
+
+	#[test]
+	fn translucent_bmps_keep_alpha_in_32_bit_fields() {
+		let pixels = [Rgba8::new(10, 20, 30, 128), Rgba8::new(40, 50, 60, 255)];
+		let mut bmp = Vec::new();
+		encode_bmp(2, 1, &pixels, &mut bmp).unwrap();
+		assert_eq!(le32(&bmp, 10), 122, "pixels after a BITMAPV4HEADER");
+		assert_eq!(le32(&bmp, 14), 108);
+		assert_eq!(u16::from_le_bytes([bmp[28], bmp[29]]), 32);
+		assert_eq!(le32(&bmp, 30), 3, "BI_BITFIELDS");
+		assert_eq!(le32(&bmp, 66), 0xff00_0000, "alpha mask");
+		assert_eq!(&bmp[122..], &[30, 20, 10, 128, 60, 50, 40, 255]);
+		assert_eq!(bmp.len(), 130);
+		assert!(encode_bmp(0, 1, &[], Vec::new()).is_err());
+		assert!(encode_bmp(2, 2, &pixels, Vec::new()).is_err());
 	}
 
 	#[test]

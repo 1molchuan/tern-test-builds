@@ -26,8 +26,9 @@
 //! - **Upload preparation** ([`Bitmap::premultiply`], [`mips`], [`halve`],
 //!   [`tile`]): premultiplied alpha, a box-filtered mip pyramid and tiles no
 //!   larger than a GPU texture.
-//! - **Encoding** ([`encode_png`], [`encode_jpeg`]): RGBA8 PNG and baseline
-//!   JPEG (4:2:0, the standard's tables) for images an app writes out.
+//! - **Encoding** ([`encode_png`], [`encode_jpeg`], [`encode_bmp`]): RGBA8
+//!   PNG, baseline JPEG (4:2:0, the standard's tables) and uncompressed BMP
+//!   (24-bit, or 32-bit with alpha) for images an app writes out.
 //!
 //! Every decoder checks the header's size against caller-chosen [`Limits`]
 //! before allocating any pixels, so untrusted input (clipboard contents,
@@ -62,7 +63,7 @@ pub mod svg;
 mod tile;
 
 pub use decode::decode;
-pub use encode::{encode_jpeg, encode_png};
+pub use encode::{encode_bmp, encode_jpeg, encode_png};
 pub use frames::{Blend, Dispose, Frame, Frames, decode_frames};
 pub use info::{ColorType, Info, info};
 pub use jpeg::{Reduced, decode_reduced, thumbnail};
