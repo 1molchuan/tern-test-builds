@@ -43,7 +43,9 @@
 .sf-md .md blockquote{margin:0 0 10px;padding:0 0 0 calc(1.5 * var(--sf-cw));border-left:2px solid var(--sf-p-mdQuoteBorder,var(--l3));color:var(--sf-p-mdQuote,var(--t2))}
 .sf-md .md hr{margin:calc(.5 * var(--sf-lh)) 0}
 .sf-md .md .tbl{margin:12px 0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;border-radius:0;box-shadow:none;background:none}
-.sf-md .md table{width:auto;font-size:inherit;line-height:var(--sf-lh)}
+/* tables share the surrounding prose's line box: a cell-height pitch under sans prose is shorter than
+   an inline code chip's padded background, so chips on wrapped lines overlap their neighbours */
+.sf-md .md table{width:auto;font-size:inherit;line-height:inherit}
 /* cells keep words whole: `anywhere` (from .md) drops a column's min-content to one letter, so auto layout
    split "Before" to fund the wide column; a cell too wide for the pane scrolls in .tbl instead */
 .sf-md .md th,.sf-md .md td{padding:3px 16px 3px 0;background:none;border-bottom:1px solid var(--l1);overflow-wrap:normal}
