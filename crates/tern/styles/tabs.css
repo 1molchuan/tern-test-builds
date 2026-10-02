@@ -24,7 +24,7 @@ html .tn-vt.tn-vt-ghosts{position:absolute;inset:0;z-index:3;overflow:visible;po
 .tn-vt .nav-row{gap:9px}
 .tn-vt .nav-row .tn-dk{--dk:18px}
 /* hits are tinted, never heavier, so matched text keeps its width */
-.tn-vt .nav-row .lbl mark{background:rgba(var(--accent-rgb),.16);color:var(--accent-ink);font-weight:inherit;border-radius:3px}
+.tn-vt .nav-row .lbl mark{background:rgb(from var(--accent) r g b/16%);color:var(--accent-ink);font-weight:inherit;border-radius:3px}
 .tn-vt .g-sp-cur .nav-head{color:var(--t2)}
 /* dragging a tab (tabdrag.rs): the held row follows the pointer as a card,
    the rows it passes slide out of its way without lighting up */
@@ -113,13 +113,13 @@ html.lay-rail.tabs-v.tabs-auto #panel{top:var(--tn-band)}
   transition:left .14s var(--out),top .14s var(--out),width .14s var(--out),height .14s var(--out)}
 .tn-drop.on{display:block}
 .tn-drop::before{content:"";position:absolute;left:6px;top:6px;right:6px;bottom:6px;border-radius:12px;
-  background:rgba(var(--accent-rgb),.16);box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.7),0 0 0 4px rgba(var(--accent-rgb),.08);
+  background:rgb(from var(--accent) r g b/16%);box-shadow:inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%),0 0 0 4px rgb(from var(--accent) r g b/8%);
   animation:dropIn .22s var(--out)}
 .tn-drop.swap::before{left:18%;top:18%;right:18%;bottom:18%;border-radius:16px}
 @keyframes dropIn{from{opacity:0;transform:scale(.97)}}
 .tn-drop-l{position:absolute;left:50%;top:50%;height:24px;transform:translate(-50%,-50%);min-width:60px;padding:0 10px;border-radius:999px;zoom:var(--tn-zoom,1);
   display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:500;color:#fff;background:var(--accent);
-  box-shadow:0 6px 18px -6px rgba(var(--accent-rgb),.7)}
+  box-shadow:0 6px 18px -6px rgb(from var(--accent) r g b/70%)}
 
 /* window controls the app draws in place of a system title bar (Linux,
    Windows; view/csd.rs): top right, the top bar keeps clear of them. Like
@@ -127,7 +127,7 @@ html.lay-rail.tabs-v.tabs-auto #panel{top:var(--tn-band)}
    in the zoomed bar (--tn-bar) */
 .csd-ctl{display:none}
 html.csd .csd-ctl{position:fixed;top:calc((var(--tn-bar) - 28px) / 2);right:8px;z-index:70;display:flex;align-items:center;gap:2px;-webkit-app-region:no-drag}
-html.csd .csd-ctl .csd-close:hover{background:#e5484d;color:#fff}
+html.csd .csd-ctl .csd-close:hover{background:var(--bad);color:#fff}
 html.csd #tabbar{padding-right:calc(112px / var(--tn-zoom,1))}
 /* the rail has no top bar: the controls take the top of its tab column, the
    room it keeps above the tabs (at least the controls' 52 window px), never
@@ -149,40 +149,32 @@ html.csd.lay-rail{--tn-rail-top:max(52px,calc(52px * var(--tn-zoom,1)))}
    labeled tab shows a dot before its title, and where the active tab is a
    floating fill (float, tiles, studio) the fill takes the color. Rail's
    active tab is joined to the terminal, so it keeps its fill. */
-[data-tc=red]{--tc:255,59,48}
-[data-tc=orange]{--tc:255,149,0}
-[data-tc=yellow]{--tc:230,172,0}
-[data-tc=green]{--tc:40,180,80}
-[data-tc=teal]{--tc:30,160,190}
-[data-tc=blue]{--tc:0,122,255}
-[data-tc=purple]{--tc:175,82,222}
-[data-tc=pink]{--tc:255,45,85}
-[data-theme=dark] [data-tc=red]{--tc:255,69,58}
-[data-theme=dark] [data-tc=orange]{--tc:255,159,10}
-[data-theme=dark] [data-tc=yellow]{--tc:255,214,10}
-[data-theme=dark] [data-tc=green]{--tc:48,209,88}
-[data-theme=dark] [data-tc=teal]{--tc:64,200,224}
-[data-theme=dark] [data-tc=blue]{--tc:10,132,255}
-[data-theme=dark] [data-tc=purple]{--tc:191,90,242}
-[data-theme=dark] [data-tc=pink]{--tc:255,55,95}
-.tn-tc{display:none;flex:none;width:7px;height:7px;border-radius:999px;background:rgb(var(--tc))}
+[data-tc=red]{--tc:light-dark(#ff3b30,#ff453a)}
+[data-tc=orange]{--tc:light-dark(#ff9500,#ff9f0a)}
+[data-tc=yellow]{--tc:light-dark(#e6ac00,#ffd60a)}
+[data-tc=green]{--tc:light-dark(#28b450,#30d158)}
+[data-tc=teal]{--tc:light-dark(#1ea0be,#40c8e0)}
+[data-tc=blue]{--tc:light-dark(#007aff,#0a84ff)}
+[data-tc=purple]{--tc:light-dark(#af52de,#bf5af2)}
+[data-tc=pink]{--tc:light-dark(#ff2d55,#ff375f)}
+.tn-tc{display:none;flex:none;width:7px;height:7px;border-radius:999px;background:var(--tc)}
 [data-tc] .tn-tc{display:block}
 html.lay-float .tt.on[data-tc],html.lay-tiles .tt.on[data-tc],html.lay-studio .tt.on[data-tc]{
-  background:rgba(var(--tc),.18);box-shadow:inset 0 0 0 1px rgba(var(--tc),.28)}
+  background:rgb(from var(--tc) r g b/18%);box-shadow:inset 0 0 0 1px rgb(from var(--tc) r g b/28%)}
 html.lay-studio.tn-themed .tt.on[data-tc]{background-image:none}
 
 /* the tab menu's swatches: none (a slashed ring), then the colors; the
    current one ringed over a gap */
 .tn-tc-sws{display:flex;align-items:center;gap:3px}
 .tn-tc-sw{position:relative;width:20px;height:20px;border-radius:999px;display:grid;place-items:center;transition:transform .12s var(--ease)}
-.tn-tc-sw::after{content:"";width:12px;height:12px;border-radius:999px;background:rgb(var(--tc));box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
+.tn-tc-sw::after{content:"";width:12px;height:12px;border-radius:999px;background:var(--tc);box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
 .tn-tc-sw[data-tc=none]::after{background:none;box-shadow:inset 0 0 0 1.25px var(--l4)}
 .tn-tc-sw[data-tc=none]::before{content:"";position:absolute;left:9.4px;top:4px;width:1.25px;height:12px;background:var(--l4);transform:rotate(-45deg)}
 .tn-tc-sw:hover{transform:scale(1.15)}
 .tn-tc-sw:active{transform:scale(.95)}
-.tn-tc-sw.on{box-shadow:0 0 0 1.5px rgba(var(--tc),.9)}
+.tn-tc-sw.on{box-shadow:0 0 0 1.5px rgb(from var(--tc) r g b/90%)}
 .tn-tc-sw[data-tc=none].on{box-shadow:0 0 0 1.5px var(--l4)}
-.tn-tc-sw:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
+.tn-tc-sw:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgb(from var(--accent) r g b/18%)}
 
 /* tabs take dropped panes */
-.tt.drop,.nav-row.drop,.tn-session-tab.drop,.tn-vt .nav-head.drop{background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.7)}
+.tt.drop,.nav-row.drop,.tn-session-tab.drop,.tn-vt .nav-head.drop{background:rgb(from var(--accent) r g b/12%);box-shadow:inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%)}

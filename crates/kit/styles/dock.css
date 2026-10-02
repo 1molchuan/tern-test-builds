@@ -13,14 +13,13 @@ html.has-statusbar #dock{bottom:26px}
 .dk .sq{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font:600 12px/1 var(--sans);letter-spacing:-.01em;color:#fff;background:var(--mk);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 1px 2px rgba(0,0,0,.12);opacity:.62;transition:opacity .15s,border-radius .25s var(--out),transform .2s var(--out),box-shadow .2s}
 [data-theme=dark] .dk .sq{opacity:.72}
-.dk .sq.glyph{color:var(--t2);background:var(--card);box-shadow:inset 0 0 0 1px var(--l2)}
-[data-theme=dark] .dk .sq.glyph{background:var(--raise)}
+.dk .sq.glyph{color:var(--t2);background:light-dark(var(--card),var(--raise));box-shadow:inset 0 0 0 1px var(--l2)}
 .dk .sq .ico{width:16px;height:16px}
 .dk:hover .sq{opacity:1;border-radius:12px;transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 4px 10px -3px rgba(0,0,0,.25)}
 .dk:active .sq{transform:scale(.94)}
-.dk.on .sq{opacity:1;border-radius:12px;transform:none;box-shadow:0 0 0 2px var(--page),0 0 0 3.5px rgba(var(--accent-rgb),.55)}
+.dk.on .sq{opacity:1;border-radius:12px;transform:none;box-shadow:0 0 0 2px var(--page),0 0 0 3.5px rgb(from var(--accent) r g b/55%)}
 .dk:focus-visible{outline:none}
-.dk:focus-visible .sq{opacity:1;box-shadow:0 0 0 2px var(--page),0 0 0 3.5px var(--accent),0 0 0 6px rgba(var(--accent-rgb),.18)}
+.dk:focus-visible .sq{opacity:1;box-shadow:0 0 0 2px var(--page),0 0 0 3.5px var(--accent),0 0 0 6px rgb(from var(--accent) r g b/18%)}
 /* the leading bar at the window edge: a stub on hover, full height when active */
 .dk::before{content:"";position:absolute;left:-10px;top:8px;bottom:8px;width:4px;border-radius:0 3px 3px 0;background:var(--t1);opacity:0;transform:scaleY(.4);transition:opacity .15s,transform .3s var(--out)}
 .dk:hover::before{opacity:.45}
@@ -30,7 +29,7 @@ html.has-statusbar #dock{bottom:26px}
 .dk-pip.att{display:block;background:var(--ink-pen)}
 .dk-pip.acc{display:block;background:var(--accent)}
 .dk-pip.live{display:block;top:1px;right:0;width:8px;height:8px;min-width:8px;padding:0;background:var(--live);animation:dkLive 2.2s steps(11) infinite}
-@keyframes dkLive{0%,100%{box-shadow:0 0 0 2px var(--page),0 0 0 2px rgba(var(--live-rgb),.35)}50%{box-shadow:0 0 0 2px var(--page),0 0 0 5px rgba(var(--live-rgb),0)}}
+@keyframes dkLive{0%,100%{box-shadow:0 0 0 2px var(--page),0 0 0 2px rgb(from var(--live) r g b/35%)}50%{box-shadow:0 0 0 2px var(--page),0 0 0 5px rgb(from var(--live) r g b/0%)}}
 .dk.arrive{animation:dkIn .4s var(--out)}
 @keyframes dkIn{from{opacity:0;transform:scale(.6)}}
 /* dragging: the held mark follows the pointer (inline transform), the others slide out of its way */

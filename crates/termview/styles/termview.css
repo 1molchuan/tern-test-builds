@@ -8,16 +8,10 @@
 
 :root{
   --tv-font:var(--mono);
-  --tv-bg:#fcfcfb;--tv-fg:#1f2126;--tv-cur:#2b2d33;--tv-cur-ink:#fcfcfb;--tv-sel:rgba(var(--accent-rgb),.2);
-  --tv-m1:rgba(245,177,61,.42);--tv-m2:rgba(var(--accent-rgb),.26);--tv-m3:rgba(var(--live-rgb),.24);
-  --ansi0:#1f2126;--ansi1:#cf3a3f;--ansi2:#1d8a5a;--ansi3:#a86a00;--ansi4:#2f5fe0;--ansi5:#8a4fd8;--ansi6:#0f7f93;--ansi7:#6f727b;
-  --ansi8:#80838c;--ansi9:#e5484d;--ansi10:#2fae74;--ansi11:#c98a0b;--ansi12:#3d6fff;--ansi13:#a86af4;--ansi14:#16a3c4;--ansi15:#9ea1a8
-}
-[data-theme=dark]{
-  --tv-bg:#0b0b0c;--tv-fg:#e4e4e7;--tv-cur:#e4e4e7;--tv-cur-ink:#0b0b0c;--tv-sel:rgba(var(--accent-rgb),.32);
-  --tv-m1:rgba(245,177,61,.34);--tv-m2:rgba(var(--accent-rgb),.34);--tv-m3:rgba(var(--live-rgb),.32);
-  --ansi0:#50525a;--ansi1:#ff6166;--ansi2:#3ecf8e;--ansi3:#f5b13d;--ansi4:#5b8dff;--ansi5:#b98cff;--ansi6:#35c7e6;--ansi7:#c9cad0;
-  --ansi8:#7a7c85;--ansi9:#ff8a8e;--ansi10:#6fe3b0;--ansi11:#ffd27a;--ansi12:#8fb6ff;--ansi13:#d2b3ff;--ansi14:#7fdcf0;--ansi15:#f7f7f8
+  --tv-bg:light-dark(#fcfcfb,#0b0b0c);--tv-fg:light-dark(#1f2126,#e4e4e7);--tv-cur:light-dark(#2b2d33,#e4e4e7);--tv-cur-ink:light-dark(#fcfcfb,#0b0b0c);--tv-sel:light-dark(rgb(from var(--accent) r g b/20%),rgb(from var(--accent) r g b/32%));
+  --tv-m1:light-dark(rgba(245,177,61,.42),rgba(245,177,61,.34));--tv-m2:light-dark(rgb(from var(--accent) r g b/26%),rgb(from var(--accent) r g b/34%));--tv-m3:light-dark(rgb(from var(--live) r g b/24%),rgb(from var(--live) r g b/32%));
+  --ansi0:light-dark(#1f2126,#50525a);--ansi1:light-dark(#cf3a3f,#ff6166);--ansi2:light-dark(#1d8a5a,#3ecf8e);--ansi3:light-dark(#a86a00,#f5b13d);--ansi4:light-dark(#2f5fe0,#5b8dff);--ansi5:light-dark(#8a4fd8,#b98cff);--ansi6:light-dark(#0f7f93,#35c7e6);--ansi7:light-dark(#6f727b,#c9cad0);
+  --ansi8:light-dark(#80838c,#7a7c85);--ansi9:light-dark(#e5484d,#ff8a8e);--ansi10:light-dark(#2fae74,#6fe3b0);--ansi11:light-dark(#c98a0b,#ffd27a);--ansi12:light-dark(#3d6fff,#8fb6ff);--ansi13:light-dark(#a86af4,#d2b3ff);--ansi14:light-dark(#16a3c4,#7fdcf0);--ansi15:light-dark(#9ea1a8,#f7f7f8)
 }
 
 /* ---------- grid */
@@ -124,11 +118,11 @@
 .tv-flash{position:absolute;border-radius:3px;opacity:0}
 .tv-flashes.on.a .tv-flash{animation:tvFlashA .7s var(--out) forwards}
 .tv-flashes.on.b .tv-flash{animation:tvFlashB .7s var(--out) forwards}
-@keyframes tvFlashA{0%{opacity:1;background:rgba(var(--accent-rgb),.42);box-shadow:0 0 0 2px rgba(var(--accent-rgb),.55)}100%{opacity:0;background:rgba(var(--accent-rgb),0);box-shadow:0 0 0 6px rgba(var(--accent-rgb),0)}}
-@keyframes tvFlashB{0%{opacity:1;background:rgba(var(--accent-rgb),.42);box-shadow:0 0 0 2px rgba(var(--accent-rgb),.55)}100%{opacity:0;background:rgba(var(--accent-rgb),0);box-shadow:0 0 0 6px rgba(var(--accent-rgb),0)}}
+@keyframes tvFlashA{0%{opacity:1;background:rgb(from var(--accent) r g b/42%);box-shadow:0 0 0 2px rgb(from var(--accent) r g b/55%)}100%{opacity:0;background:rgb(from var(--accent) r g b/0%);box-shadow:0 0 0 6px rgb(from var(--accent) r g b/0%)}}
+@keyframes tvFlashB{0%{opacity:1;background:rgb(from var(--accent) r g b/42%);box-shadow:0 0 0 2px rgb(from var(--accent) r g b/55%)}100%{opacity:0;background:rgb(from var(--accent) r g b/0%);box-shadow:0 0 0 6px rgb(from var(--accent) r g b/0%)}}
 .tv-copied{position:absolute;z-index:5;display:none;align-items:center;gap:5px;height:22px;padding:0 9px 0 7px;border-radius:999px;
   font:500 11.5px/1 var(--sans);letter-spacing:-.003em;white-space:nowrap;color:#fff;background:var(--accent);pointer-events:none;
-  box-shadow:0 6px 18px -6px rgba(var(--accent-rgb),.6),inset 0 1px 0 rgba(255,255,255,.25)}
+  box-shadow:0 6px 18px -6px rgb(from var(--accent) r g b/60%),inset 0 1px 0 rgba(255,255,255,.25)}
 .tv-copied .ico{width:12px;height:12px;stroke-width:1.8}
 .tv-copied.on{display:inline-flex}
 .tv-copied.on.a{animation:tvCopiedA .95s var(--out) forwards}
@@ -195,10 +189,9 @@
 .tv-pb.past .tv-pb-chip.t-error{color:var(--bad);--pb-tone:var(--bad)}
 
 /* ---------- the find's current match, over the other marks */
-:root{--tv-hit:rgba(245,177,61,.78)}
-[data-theme=dark]{--tv-hit:rgba(245,177,61,.6)}
+:root{--tv-hit:light-dark(rgba(245,177,61,.78),rgba(245,177,61,.6))}
 /* reduced motion: the copy feedback holds still for its moment instead */
 @media (prefers-reduced-motion:reduce){
   .tv-copied.on{animation:none!important;opacity:1}
-  .tv-flashes.on .tv-flash{animation:none!important;opacity:1;background:rgba(var(--accent-rgb),.28)}
+  .tv-flashes.on .tv-flash{animation:none!important;opacity:1;background:rgb(from var(--accent) r g b/28%)}
 }

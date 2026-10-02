@@ -2,7 +2,7 @@
 .gr{--gr-bg:var(--card);--gr-head:var(--tbl-head);position:relative;flex:1;min-width:0;min-height:0;overflow:hidden;background:var(--gr-bg);font-size:12.5px;line-height:1.3;color:var(--t1);outline:none}
 .gr:focus-visible{box-shadow:none}
 .gr::after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;z-index:8;pointer-events:none;border-radius:inherit;transition:box-shadow .15s var(--ease)}
-.gr:focus-visible::after{box-shadow:inset 0 0 0 1px var(--accent),inset 0 0 0 3px rgba(var(--accent-rgb),.18)}
+.gr:focus-visible::after{box-shadow:inset 0 0 0 1px var(--accent),inset 0 0 0 3px rgb(from var(--accent) r g b/18%)}
 .gr-scroll{position:absolute;left:0;top:0;right:0;bottom:0;overflow:auto;scrollbar-width:thin}
 .gr-space{position:relative}
 
@@ -21,7 +21,7 @@
 .gr-h.fzc{position:relative;flex:none;height:100%}
 .gr-h:hover{color:var(--t1);background:var(--l1)}
 .gr-h.sorted{color:var(--t1)}
-.gr-h.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.07)}
+.gr-h.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/7%)}
 .gr-hl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .gr-h.u .gr-hl{text-decoration:underline}
 .gr-h.i .gr-hl{font-style:italic}
@@ -30,7 +30,7 @@
 .gr-so.up .ico{transform:rotate(180deg)}
 .gr-so b{font:500 9.5px/1 var(--mono);letter-spacing:0}
 .gr-grip{position:absolute;top:0;bottom:0;right:0;width:6px;z-index:1;cursor:col-resize}
-.gr-grip:hover{background:linear-gradient(90deg,transparent 4px,rgba(var(--accent-rgb),.55) 4px 5px,transparent 5px)}
+.gr-grip:hover{background:linear-gradient(90deg,transparent 4px,rgb(from var(--accent) r g b/55%) 4px 5px,transparent 5px)}
 .gr-xs{position:absolute;top:0;bottom:0;display:flex;align-items:center;padding:0 3px;box-shadow:inset -1px 0 0 var(--l1)}
 .gr-xfz .gr-xs{position:relative;flex:none;height:100%}
 
@@ -41,7 +41,7 @@
 .gr.frozen .gr-fz{box-shadow:inset -1px 0 0 var(--l3)}
 .gr-rh{flex:none;height:100%;display:flex;align-items:center;justify-content:flex-end;padding:0 8px;font:11px var(--mono);letter-spacing:0;font-variant-numeric:tabular-nums;color:var(--t4);background:var(--gr-head);box-shadow:inset -1px 0 0 var(--l2),inset 0 -1px 0 var(--l1);transition:color .15s var(--ease)}
 .gr-rh:hover{color:var(--t2)}
-.gr-rh.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.08)}
+.gr-rh.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/8%)}
 .gr-c{position:absolute;top:0;height:100%;display:flex;align-items:center;gap:6px;padding:0 8px;white-space:nowrap;overflow:hidden;box-shadow:inset -1px -1px 0 var(--l1)}
 .gr-c.fzc{position:relative;flex:none}
 .gr-tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -68,10 +68,10 @@
 /* selection: a tint and the current cell's ring over the cell (above forced backgrounds) */
 .gr-c.on::after,.gr-c.cur::after,.gr-c.drop::after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none}
 .gr-c.on::after{background:var(--l2)}
-.gr.focused .gr-c.on::after{background:rgba(var(--accent-rgb),.12)}
+.gr.focused .gr-c.on::after{background:rgb(from var(--accent) r g b/12%)}
 .gr-c.cur::after{box-shadow:inset 0 0 0 1px var(--l4)}
 .gr.focused .gr-c.cur::after{box-shadow:inset 0 0 0 1.5px var(--accent)}
-.gr-c.drop::after{background:rgba(var(--accent-rgb),.16);box-shadow:inset 0 0 0 2px rgba(var(--accent-rgb),.6)}
+.gr-c.drop::after{background:rgb(from var(--accent) r g b/16%);box-shadow:inset 0 0 0 2px rgb(from var(--accent) r g b/60%)}
 
 /* inline editor over the cell, the app's box under it */
 .gr-ed{position:absolute;z-index:2;margin:0;padding:0 7px;border:0;border-radius:3px;font:inherit;color:var(--t1);background:var(--card);box-shadow:0 0 0 1.5px var(--accent),0 8px 24px -10px rgba(0,0,0,.35);outline:none}

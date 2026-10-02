@@ -374,8 +374,8 @@ const FLASH_MS: f64 = 600.0;
 /// on it was seen and kept the current session.
 fn flash(app: &mut Tern, node: NodeId) {
 	let keys = frames([
-		Frame::new().set(Property::BackgroundColor, "rgba(var(--accent-rgb),.24)"),
-		Frame::new().set(Property::BackgroundColor, "rgba(var(--accent-rgb),0)"),
+		Frame::new().set(Property::BackgroundColor, "rgb(from var(--accent) r g b/24%)"),
+		Frame::new().set(Property::BackgroundColor, "rgb(from var(--accent) r g b/0%)"),
 	]);
 	app.ui
 		.animate(node, keys, timing(FLASH_MS, OUT, Fill::None));

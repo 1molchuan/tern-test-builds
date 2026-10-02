@@ -21,9 +21,9 @@
 .tree-row.sec{font-weight:500}
 .tree-row.dim{color:var(--t4);font-weight:400}
 .tree-row.cur .lbl{color:var(--t1);font-weight:550}
-.tree-row.on{background-color:rgba(var(--accent-rgb),.1);color:var(--t1);box-shadow:inset 2px 0 0 var(--accent)}
+.tree-row.on{background-color:rgb(from var(--accent) r g b/10%);color:var(--t1);box-shadow:inset 2px 0 0 var(--accent)}
 .tree-row.on>.ico:not(.tw){color:var(--accent)}
-.tree-node:focus-visible>.tree-row{box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 1px rgba(var(--accent-rgb),.45)}
+.tree-node:focus-visible>.tree-row{box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 1px rgb(from var(--accent) r g b/45%)}
 /* children fold like .nav-items; each group draws its parent's guide at the parent's chevron */
 .tree-kids{display:grid;grid-template-rows:1fr;transition:grid-template-rows .3s var(--out)}
 .tree-kids>div{position:relative;min-height:0;overflow:hidden;display:flex;flex-direction:column;transition:opacity .22s var(--ease)}
@@ -35,8 +35,7 @@
 .tree.filtering .tree-row.shut .tw{transform:none}
 
 /* docked pane: the tree as a flush pane inside #panel */
-.tree-pane{width:232px;flex:none;display:flex;flex-direction:column;min-height:0;background:var(--raise);box-shadow:inset -1px 0 0 var(--l2);transition:margin-left .45s var(--out)}
-[data-theme=dark] .tree-pane{background:var(--panel)}
+.tree-pane{width:232px;flex:none;display:flex;flex-direction:column;min-height:0;background:light-dark(var(--raise),var(--panel));box-shadow:inset -1px 0 0 var(--l2);transition:margin-left .45s var(--out)}
 .tree-filter{height:40px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px 0 13px;color:var(--t4);box-shadow:inset 0 -1px 0 var(--l1)}
 .tree-filter .ico{width:13px;height:13px}
 .tree-filter input{all:unset;flex:1;min-width:0;font-size:12.5px;color:var(--t1);cursor:text}

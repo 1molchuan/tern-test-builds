@@ -10,7 +10,7 @@
 .sv.col>.sv-grip{width:auto;height:1px;cursor:row-resize}
 .sv-grip::before{content:"";position:absolute;top:0;bottom:0;left:-3px;right:-3px}
 .sv.col>.sv-grip::before{top:-3px;bottom:-3px;left:0;right:0}
-.sv-grip:hover,.sv-grip.dragging,.sv-grip:focus-visible{background:rgba(var(--accent-rgb),.45);box-shadow:none}
+.sv-grip:hover,.sv-grip.dragging,.sv-grip:focus-visible{background:rgb(from var(--accent) r g b/45%);box-shadow:none}
 .sv.resizing{cursor:col-resize}
 .sv.col.resizing{cursor:row-resize}
 .sv.resizing>.sv-pane{pointer-events:none}

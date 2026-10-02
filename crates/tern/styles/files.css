@@ -8,13 +8,12 @@
 .ft.on{display:flex}
 /* the content follows the font size (view/zoom.rs); the pane's width (--ft-w, the stage's margin) and its grip stay window px */
 .ft-head,.ft-tabs,.ft-filter,.ft-main,.ft-foot{zoom:var(--tn-zoom,1)}
-html.tn-themed .ft{background:rgba(var(--tn-ink-rgb),.025)}
-html.glass .ft{background:rgba(var(--tn-ink-rgb),.025)}
+html.tn-themed .ft{background:rgb(from var(--ink) r g b/2.5%)}
+html.glass .ft{background:rgb(from var(--ink) r g b/2.5%)}
 /* islands: one more card with the gutters of the settings sheet; tiles: one more tile, inset like the panes' cards */
 html.dense-islands .ft{top:4px;bottom:4px;margin-right:4px;width:calc(var(--ft-w,256px) - 4px)}
 html.lay-tiles .ft{top:3px;bottom:3px;margin-right:3px;width:calc(var(--ft-w,256px) - 6px)}
-html.dense-islands .ft,html.lay-tiles .ft{border-radius:11px;background:var(--panel);box-shadow:0 0 0 1px var(--l1);overflow:hidden}
-html.dense-islands[data-theme=dark] .ft,html.lay-tiles[data-theme=dark] .ft{box-shadow:0 0 0 1px var(--l2)}
+html.dense-islands .ft,html.lay-tiles .ft{border-radius:11px;background:var(--panel);box-shadow:0 0 0 1px light-dark(var(--l1),var(--l2));overflow:hidden}
 /* narrow windows: the pane floats over the stage (glass) instead of pushing it */
 html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),18px 0 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi)}
@@ -39,7 +38,7 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
 .ft-name{font-size:13px;font-weight:550;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto;
   transition:opacity .18s var(--ease)}
 .ft-host{display:none;flex:none;height:18px;padding:0 7px;border-radius:999px;font:11px/18px var(--mono);color:var(--t2);
-  background:rgba(var(--accent-rgb),.08);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.2)}
+  background:rgb(from var(--accent) r g b/8%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/20%)}
 .ft-host.on{display:inline-block}
 .ft-host.off{color:var(--t3);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2)}
 .ft-sp{flex:1}
@@ -52,7 +51,7 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
   transition:opacity .15s var(--ease),transform 0s .15s,background .15s,color .15s}
 .ft:hover .ft-rv,.ft-hb.on,.ft-hb:focus-visible,.ft-hb.ft-hide{opacity:1;transform:none;
   transition:opacity .15s var(--ease),transform 0s,background .15s,color .15s}
-.ft-hb.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+.ft-hb.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 /* a pressed pin stays shown at rest, beside Hide (in the room .pinned keeps) */
 .ft-hb.on{order:1}
 .ft-hide{order:2}
@@ -71,7 +70,7 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
 .ft-t .ico{width:14px;height:14px}
 .ft-t:hover{color:var(--t1);background:var(--l1)}
 .ft-t.on{color:var(--t1);background:var(--l2)}
-.ft-t:focus-visible{outline:none;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45)}
+.ft-t:focus-visible{outline:none;box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/45%)}
 .ft-tab{position:absolute;z-index:7;top:0;right:0;bottom:0;left:0;display:none;flex-direction:column;min-height:0;outline:none}
 .ft.t-changes .ft-tab.changes,.ft.t-refs .ft-tab.refs{display:flex}
 /* opacity as well: rows set their twisties visible, which visibility alone would let through */
@@ -152,12 +151,12 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
    color, and no other rule tests .on (the engine restyles only what a changed class can reach). */
 .ft .ft-row.on{background-color:var(--l2);box-shadow:none;color:var(--t1)}
 .ft .ft-row.on .ft-ic>.ico{color:var(--t2)}
-.ft.focus .ft-row.on{background-color:rgba(var(--accent-rgb),.1);box-shadow:inset 2px 0 0 var(--accent)}
+.ft.focus .ft-row.on{background-color:rgb(from var(--accent) r g b/10%);box-shadow:inset 2px 0 0 var(--accent)}
 .ft.focus .ft-row.on .ft-ic>.ico{color:var(--accent)}
-.ft.focus .ft-row.cursor:focus-visible{box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 1px rgba(var(--accent-rgb),.45)}
+.ft.focus .ft-row.cursor:focus-visible{box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 1px rgb(from var(--accent) r g b/45%)}
 /* drop targets */
-.ft-row.drop{background-color:rgba(var(--accent-rgb),.14);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.5);color:var(--t1)}
-.ft-body.drop{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45)}
+.ft-row.drop{background-color:rgb(from var(--accent) r g b/14%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/50%);color:var(--t1)}
+.ft-body.drop{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/45%)}
 
 /* sticky ancestors: the same rows, pinned over the top of the body */
 .ft-sticky{position:absolute;z-index:3;top:0;left:0;right:0;pointer-events:none}
@@ -192,13 +191,13 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
 
 /* the resize edge */
 .ft-grip{position:absolute;z-index:6;top:0;bottom:0;right:-4px;width:7px;cursor:col-resize;transition:background .15s}
-.ft-grip:hover,.ft-grip.dragging{background:linear-gradient(90deg,transparent 3px,rgba(var(--accent-rgb),.45) 3px 4px,transparent 4px)}
+.ft-grip:hover,.ft-grip.dragging{background:linear-gradient(90deg,transparent 3px,rgb(from var(--accent) r g b/45%) 3px 4px,transparent 4px)}
 html.ft-over .ft-grip{display:none}
 
 /* the inline rename field and the phantom new entry (view/files/ops.rs) */
 /* over the row's label: the row's indent (10 + --d × 14) + chevron (10 + 7) + icon (14 + 7), less the field's padding */
 .ft-rename{position:absolute;z-index:5;left:calc(42px + var(--d,0) * 14px);right:8px;height:24px;margin-top:0;padding:0 6px;border-radius:6px;
-  font-size:12.5px;color:var(--t1);background:var(--panel);box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18);outline:none}
+  font-size:12.5px;color:var(--t1);background:var(--panel);box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgb(from var(--accent) r g b/18%);outline:none}
 .ft-rename.phantom{left:calc(10px + var(--d,0) * 14px);padding-left:38px;background-color:var(--panel);
   background-image:none}
 .ft-rename-msg{position:absolute;z-index:6;left:calc(42px + var(--d,0) * 14px);right:8px;margin-top:2px;padding:3px 7px;border-radius:6px;
@@ -211,7 +210,7 @@ html.lay-studio .ft-head{height:30px;padding-left:10px}
 html.lay-studio.tabs-v .ft-head{height:calc(var(--tn-bar) / var(--tn-zoom,1))}
 
 /* the Files toggles (tab bar tools; rail gets its own beside New tab) */
-.tn-files-t[aria-pressed=true]{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+.tn-files-t[aria-pressed=true]{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 .tb-files{display:none}
 .tb-files .lbl,.tb-files .kbds{display:none}
 html.lay-rail .tb-tools .tn-files-t{display:none}
@@ -225,7 +224,7 @@ html.lay-studio .tb-files{display:inline-flex;order:-1;flex:none;width:28px;heig
   border-radius:8px;color:var(--t3)}
 html.lay-studio .tb-files .ico{width:15px;height:15px}
 html.lay-studio .tb-files:hover{color:var(--t1)}
-html.lay-studio .tb-files[aria-pressed=true]{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+html.lay-studio .tb-files[aria-pressed=true]{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 
 /* pane drops (drag.rs): where dropped files land shows on panedrag's .tn-drop (tabs.css); a local file over a remote pane shows why not */
 .tn-nodrop{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:20;display:none;padding:6px 12px;border-radius:999px;

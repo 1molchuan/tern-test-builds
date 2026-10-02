@@ -10,7 +10,7 @@
 //!   token read it with the Tern mapping as fallback ([`crate::text`]);
 //!   `.sf-pal` rules color code highlighting and markdown from the `syntax*`
 //!   and `md*` ones.
-//! - `--sf-c-<semantic>` and the tone triples (`--sf-ok-rgb`, …): the semantic
+//! - `--sf-c-<semantic>` and the tone colors (`--sf-ok`, …): the semantic
 //!   span tokens and card tones resolved through the palette ([`SEMANTIC`],
 //!   [`TONES`]).
 //! - `--sf-tint-<tone>`, `--sf-sel`, `--sf-mark-bg`, `--sf-status-bg`: the
@@ -51,13 +51,13 @@ pub const SEMANTIC: &[(&str, &[&str])] = &[
 	("info", &["syntaxType"]),
 ];
 
-/// Tone triples (`r,g,b` properties of `surface.css`) and their tokens.
+/// Tone colors (`surface.css`'s `[data-tone]` fills) and their tokens.
 pub const TONES: &[(&str, &str)] = &[
-	("--sf-accent-rgb", "accent"),
-	("--sf-ok-rgb", "success"),
-	("--sf-warn-rgb", "warning"),
-	("--sf-bad-rgb", "error"),
-	("--sf-muted-rgb", "muted"),
+	("--sf-accent", "accent"),
+	("--sf-ok", "success"),
+	("--sf-warn", "warning"),
+	("--sf-bad", "error"),
+	("--sf-muted", "muted"),
 ];
 
 /// `ThemeBg` fills and the tint properties they become.
@@ -145,8 +145,8 @@ pub fn resolve(
 		}
 	}
 	for (prop, token) in TONES {
-		if let Some(Rgb8([r, g, b])) = text.get(token) {
-			out.push(((*prop).to_owned(), format!("{r},{g},{b}")));
+		if let Some(color) = text.get(token) {
+			out.push(((*prop).to_owned(), hex(*color)));
 		}
 	}
 	out
@@ -210,7 +210,7 @@ mod tests {
 			"ins resolves through toolDiffAdded before success"
 		);
 		assert_eq!(get(&vars, "--sf-c-success"), Some("#73daca"));
-		assert_eq!(get(&vars, "--sf-accent-rgb"), Some("122,162,247"));
+		assert_eq!(get(&vars, "--sf-accent"), Some("#7aa2f7"));
 	}
 
 	#[test]

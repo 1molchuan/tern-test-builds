@@ -37,7 +37,7 @@
 .ks .nav-row .meta .ab .up{color:var(--accent-ink)}
 .ks .nav-row .meta .ab .dn{color:var(--ink-pen)}
 .ks .nav-row .meta .gone{display:inline;color:var(--bad);font-family:var(--sans)}
-.ks .nav-row.drop-target,.ks-chip.drop-target{background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.4)}
+.ks .nav-row.drop-target,.ks-chip.drop-target{background:rgb(from var(--accent) r g b/12%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/40%)}
 
 /* remotes: one row each, their branches in a sub-list capped at 5½ rows that fades while more is below */
 .ks .nav-row.folder.ks-remote .lbl{color:var(--t1)}
@@ -52,12 +52,11 @@
 .ks-chip:hover{background:var(--l2);color:var(--t1)}
 .ks-chip .ico{width:10px;height:10px;flex:none;color:var(--t3)}
 .ks-chip span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ks-chip.latest{color:#9a6208;background:rgba(217,138,11,.1);box-shadow:inset 0 0 0 1px rgba(217,138,11,.26)}
-[data-theme=dark] .ks-chip.latest{color:#f5b13d}
+.ks-chip.latest{color:light-dark(#9a6208,#f5b13d);background:rgb(from var(--warn) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--warn) r g b/26%)}
 .ks-chip.st{font:400 11.5px/1 var(--sans)}
 
 /* the foot: the in-progress operation and the branch footer */
-.ks .op-card{border-radius:10px;padding:9px 10px;background:rgba(217,138,11,.08);box-shadow:inset 0 0 0 1px rgba(217,138,11,.28);font-size:12px;color:var(--t2);display:flex;flex-direction:column;gap:7px;flex:none}
+.ks .op-card{border-radius:10px;padding:9px 10px;background:rgb(from var(--warn) r g b/8%);box-shadow:inset 0 0 0 1px rgb(from var(--warn) r g b/28%);font-size:12px;color:var(--t2);display:flex;flex-direction:column;gap:7px;flex:none}
 .ks .op-card .sc-title{margin:0;color:var(--warn)}
 .ks .op-card .sc-title .ico{width:13px;height:13px}
 .ks .op-card ul{margin:0;padding-left:16px;font:11.5px var(--mono);color:var(--t2)}

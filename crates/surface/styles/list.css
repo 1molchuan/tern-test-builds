@@ -18,12 +18,11 @@
   white-space:pre;color:var(--t1);transition:background-color .12s var(--ease),box-shadow .12s var(--ease)}
 .sf-list .sf-item{cursor:pointer}
 .sf-list .sf-item:hover{background-color:var(--l1)}
-.sf-item.sel,.sf-list .sf-item.sel:hover{background-color:var(--sf-sel,rgba(var(--accent-rgb),.1));box-shadow:inset 2px 0 0 var(--accent)}
-[data-theme=dark] .sf-item.sel,[data-theme=dark] .sf-list .sf-item.sel:hover{background-color:var(--sf-sel,rgba(var(--accent-rgb),.16))}
+.sf-item.sel,.sf-list .sf-item.sel:hover{background-color:var(--sf-sel,light-dark(rgb(from var(--accent) r g b/10%),rgb(from var(--accent) r g b/16%)));box-shadow:inset 2px 0 0 var(--accent)}
 .sf-item.off{color:var(--t4);cursor:default;pointer-events:none}
 .sf-item-ic{flex:none;display:grid;place-items:center;width:16px;height:16px;color:var(--t3)}
 .sf-item-ic .ico{width:14px;height:14px}
-.sf-item[data-tone] .sf-item-ic{color:rgb(var(--tc))}
+.sf-item[data-tone] .sf-item-ic{color:var(--tc)}
 .sf-item[data-tone=neutral] .sf-item-ic{color:var(--t3)}
 .sf-item.sel:not([data-tone]) .sf-item-ic{color:var(--accent-ink)}
 .sf-item.off .sf-item-ic{color:var(--t4)}
@@ -33,8 +32,7 @@
 .sf-item-value{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;color:var(--t3);font-variant-numeric:tabular-nums}
 .sf-item-hint{flex:none;gap:2px}
 .sf-item-hint .kbd{min-width:16px;height:16px;padding:0 4px;border-radius:4px;font-size:10.5px}
-.sf-item.sel mark.sf-mark{background:rgba(var(--accent-rgb),.2)}
-[data-theme=dark] .sf-item.sel mark.sf-mark{background:rgba(var(--accent-rgb),.28)}
+.sf-item.sel mark.sf-mark{background:light-dark(rgb(from var(--accent) r g b/20%),rgb(from var(--accent) r g b/28%))}
 /* in overlays the selection is the palette's (kit ⌘K, pickers): a neutral
    fill and the brand-gradient edge, so color stays with the content */
 .sf-ov-card .sf-list .sf-item{position:relative}

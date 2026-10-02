@@ -1,8 +1,7 @@
 /* toast levels (ToastLevel), kit-only, after the page's sections */
 .toast.info .ico{color:var(--accent)}
 .toast.err .ico{color:var(--bad)}
-.toast.err{box-shadow:0 0 0 1px rgba(229,72,77,.35),0 18px 40px -14px rgba(0,0,0,.3)}
-[data-theme=dark] .toast.err{box-shadow:0 0 0 1px rgba(255,97,102,.4),0 18px 40px -14px rgba(0,0,0,.6)}
+.toast.err{box-shadow:0 0 0 1px light-dark(rgb(from var(--bad) r g b/35%),rgb(from var(--bad) r g b/40%)),0 18px 40px -14px light-dark(rgba(0,0,0,.3),rgba(0,0,0,.6))}
 /* sized to its text: one 40px line, wrapping past 560px or the window (the
    page's fixed height clipped long notices and `left:50%` halved the room) */
 .toast{box-sizing:border-box;width:max-content;max-width:min(560px,calc(100vw - 32px));height:auto;min-height:40px;padding:10px 16px 10px 12px;line-height:20px}

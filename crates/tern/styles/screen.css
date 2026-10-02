@@ -19,7 +19,7 @@
 .sc-ctl{flex:none;gap:6px;padding:0 9px}
 .sc-ctl-i{display:inline-flex}
 .sc-ctl-i .ico{width:14px;height:14px}
-.tn-screen.ctl .sc-ctl{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+.tn-screen.ctl .sc-ctl{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 .sc-sp{flex:1 1 0;min-width:0}
 .sc-status{flex:0 1 auto;min-width:0;font:11.5px var(--mono);color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .tn-pane.pip .sc-status,.tn-pane.pip .sc-ctl .lbl{display:none}
@@ -37,14 +37,14 @@
   font:13px var(--sans);color:transparent;caret-color:transparent;background:transparent;box-shadow:none;opacity:0;pointer-events:none}
 .sc-input:focus,.sc-input:focus-visible{outline:none;box-shadow:none}
 .sc-input.ime{opacity:1;width:240px;padding:0 4px;color:var(--t1);background:var(--pop-bg);border-radius:4px;
-  box-shadow:0 0 0 1px rgba(var(--accent-rgb),.5),0 8px 24px -10px rgba(0,0,0,.35)}
+  box-shadow:0 0 0 1px rgb(from var(--accent) r g b/50%),0 8px 24px -10px rgba(0,0,0,.35)}
 
 /* connecting, out of reach, failed: a card over the canvas */
 .sc-note{display:none}
 .tn-screen.noted .sc-note{position:absolute;left:0;right:0;top:calc(40px * var(--tn-zoom,1));bottom:0;z-index:4;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--tv-bg)}
 .sc-card{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:420px;min-width:0;text-align:center;zoom:var(--tn-zoom,1);animation:scIn .35s var(--out)}
 .sc-ring{display:flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;margin-bottom:4px;border-radius:50%;
-  color:var(--accent-ink);background:rgba(var(--accent-rgb),.08);box-shadow:0 0 0 6px rgba(var(--accent-rgb),.04)}
+  color:var(--accent-ink);background:rgb(from var(--accent) r g b/8%);box-shadow:0 0 0 6px rgb(from var(--accent) r g b/4%)}
 .sc-ring .ico{width:20px;height:20px}
 .sc-ring.wait{animation:scPulse 1.6s var(--ease) infinite}
 .sc-ring.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--bad) 5%,transparent)}
@@ -54,7 +54,7 @@
   overflow-wrap:anywhere;background:color-mix(in srgb,var(--bad) 7%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 18%,transparent);user-select:text}
 .sc-card-acts{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:8px}
 @keyframes scIn{from{opacity:0;transform:translateY(6px)}}
-@keyframes scPulse{50%{box-shadow:0 0 0 10px rgba(var(--accent-rgb),.02)}}
+@keyframes scPulse{50%{box-shadow:0 0 0 10px rgb(from var(--accent) r g b/2%)}}
 
 /* view only while the host refuses input: a glass pill over the frame */
 .sc-banner{display:none}

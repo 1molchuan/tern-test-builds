@@ -50,7 +50,7 @@
 .sq-br-tg{height:24px;padding:0 8px;border-radius:6px;font-size:12px;color:var(--t3);transition:color .15s var(--ease),background .15s var(--ease)}
 .sq-br-tg.mono{font-family:var(--mono);font-size:11.5px}
 .sq-br-tg:hover{color:var(--t1);background:var(--l1)}
-.sq-br-tg.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
+.sq-br-tg.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/12%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%)}
 .sq-br-find-status{min-width:70px;margin:0 4px;font-size:12px;color:var(--bad);white-space:nowrap}
 .sq-br-find-row .btn.sm{height:24px;padding:0 10px;font-size:12px}
 
@@ -72,10 +72,10 @@
 /* The inline editor's value list (foreign keys, completion). */
 .sq-br-list{display:flex;flex-direction:column;min-width:160px;max-width:360px;max-height:220px;margin-top:4px;padding:4px;overflow-y:auto;scrollbar-width:thin;
 	border-radius:10px;background:var(--pop-bg);backdrop-filter:blur(24px) saturate(180%);
-	box-shadow:0 0 0 1px var(--l2),0 14px 40px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);animation:sq-br-in .18s var(--out)}
+	box-shadow:0 0 0 1px var(--l2),0 14px 40px -12px light-dark(rgba(0,0,0,.3),rgba(0,0,0,.6)),inset 0 1px 0 var(--glass-hi);animation:sq-br-in .18s var(--out)}
 .sq-br-opt{flex:none;height:24px;padding:0 8px;border-radius:6px;font:12.5px/24px var(--sans);color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sq-br-opt:hover{background:var(--l1)}
-.sq-br-opt.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.12)}
+.sq-br-opt.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/12%)}
 .sq-br-opt.null{font-style:italic;color:var(--t3)}
 
 /* Foot: pages, record label, go to row, statistics. */
@@ -88,6 +88,3 @@
 .sq-br-goto > *{flex:1}
 .sq-br-stats{display:none;padding:0 4px;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:text}
 .sq-br-stats.on{display:block}
-
-[data-theme=dark] .sq-br-tab.on{box-shadow:0 0 0 1px var(--l2),0 1px 0 var(--card)}
-[data-theme=dark] .sq-br-list{box-shadow:0 0 0 1px var(--l2),0 14px 40px -12px rgba(0,0,0,.6),inset 0 1px 0 var(--glass-hi)}

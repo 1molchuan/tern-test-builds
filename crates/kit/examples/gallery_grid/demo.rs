@@ -43,7 +43,7 @@ const CSS: &str =
 	 var(--glass-hi)}
 .demo-pop div{height:26px;display:flex;align-items:center;padding:0 \
 	 8px;border-radius:6px;font-size:12.5px;color:var(--t2)}
-.demo-pop .on{background:rgba(var(--accent-rgb),.12);color:var(--t1)}
+.demo-pop .on{background:rgb(from var(--accent) r g b/12%);color:var(--t1)}
 ";
 
 /// First names cells cycle through.

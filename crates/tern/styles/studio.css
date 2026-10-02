@@ -58,7 +58,7 @@ html.lay-studio .tt:hover{transition-duration:.085s}
 html.lay-studio .tt.on,html.lay-studio .tb-pill{color:var(--t1);background:var(--l2);box-shadow:inset 0 0 0 1px var(--l1),inset 0 1px 0 var(--glass-hi)}
 html.lay-studio .tb-pill{border-radius:999px}
 html.lay-studio.tn-themed .tt.on,html.lay-studio.tn-themed .tb-pill{
-  background-image:linear-gradient(rgba(var(--tn-wash-a-rgb),.16),rgba(var(--tn-wash-a-rgb),.16))}
+  background-image:linear-gradient(rgb(from var(--tv-sel-a) r g b/16%),rgb(from var(--tv-sel-a) r g b/16%))}
 html.lay-studio .tt:active{transform:scale(.98)}
 html.lay-studio .tt.leaving::before{display:none}
 html.lay-studio .tb-tabs.flying .tt.on{background:transparent;box-shadow:none}
@@ -86,8 +86,8 @@ html.lay-studio .tn-pane.file .ed-bar{gap:6px}
 html.lay-studio .tn-pane.file .ed-loc{background:var(--l1);border-radius:999px;padding:0 10px}
 html.lay-studio .tn-pane.file .ed-loc-in{border-radius:999px}
 html.lay-studio .tn-pane.file .ed-modes .seg{border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
-html.lay-studio .tn-pane.file .ed-modes .seg .mthumb{border-radius:999px;background:rgba(var(--accent-rgb),.14);box-shadow:none}
-html.lay-studio.tn-themed .tn-pane.file .ed-modes .seg .mthumb{background:rgba(var(--tn-wash-a-rgb),.2)}
+html.lay-studio .tn-pane.file .ed-modes .seg .mthumb{border-radius:999px;background:rgb(from var(--accent) r g b/14%);box-shadow:none}
+html.lay-studio.tn-themed .tn-pane.file .ed-modes .seg .mthumb{background:rgb(from var(--tv-sel-a) r g b/20%)}
 html.lay-studio .tn-pane.file .ed-modes .seg button{border-radius:999px}
 html.lay-studio .tn-pane.file .ed-mode-t .icon-btn{border-radius:999px;box-shadow:inset 0 0 0 1px var(--l2)}
 
@@ -156,7 +156,7 @@ html.lay-studio .tn-ib-row[aria-selected=true],html.lay-studio .pop .mi.sel,
 html.lay-studio .tn-hd-foot .btn:not(.quiet),html.lay-studio .tn-hd-foot .btn:not(.quiet):hover,
 html.lay-studio .tp-card.sel .tp-label{
   color:var(--t1);background-color:var(--l2);
-  background-image:linear-gradient(rgba(var(--tn-wash-a-rgb),.16),rgba(var(--tn-wash-a-rgb),.16));
+  background-image:linear-gradient(rgb(from var(--tv-sel-a) r g b/16%),rgb(from var(--tv-sel-a) r g b/16%));
   box-shadow:inset 0 0 0 1px var(--l1),inset 0 1px 0 var(--glass-hi)}
 html.lay-studio .pk-selbar::before,html.lay-studio .tn-cmdk .ck-item[aria-selected=true]::before,
 html.lay-studio .sf-ov-card .sf-list .sf-item.sel::after,html.lay-studio .tn-ib-row[aria-selected=true]::before{display:none}
@@ -166,10 +166,10 @@ html.lay-studio .tn-ib-row,html.lay-studio .pop .mi,html.lay-studio .tn-hp-act,h
 /* peek: the selected tab's label is the pill, its thumbnail ringed quietly */
 html.lay-studio .tp-label{padding:0 8px;border-radius:999px}
 html.lay-studio .tp-card.sel .tp-thumb,html.lay-studio .tp-card.sel:hover .tp-thumb{
-  box-shadow:0 0 0 1px var(--l3),0 0 0 4px rgba(var(--tn-wash-a-rgb),.18),0 10px 26px -14px rgba(0,0,0,.4)}
+  box-shadow:0 0 0 1px var(--l3),0 0 0 4px rgb(from var(--tv-sel-a) r g b/18%),0 10px 26px -14px rgba(0,0,0,.4)}
 /* inputs: soft pills */
 html.lay-studio .tn-rename-in,html.lay-studio .tn-hd-in{height:32px;padding:0 14px;border-radius:999px;background:var(--l1);box-shadow:none}
-html.lay-studio .tn-rename-in:focus,html.lay-studio .tn-hd-in:focus{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.16)}
+html.lay-studio .tn-rename-in:focus,html.lay-studio .tn-hd-in:focus{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/16%)}
 /* hover fades in fast and out faster, as on the tabs */
 html.lay-studio .pk-row,html.lay-studio .sf-ov-card .sf-list .sf-item,html.lay-studio .tn-cmdk .ck-item{transition:background-color .05s var(--ease)}
 html.lay-studio .pk-row:not(.grp):hover,html.lay-studio .sf-ov-card .sf-list .sf-item:hover,
@@ -177,7 +177,7 @@ html.lay-studio .tn-cmdk .ck-item:not([aria-selected=true]):hover{background-col
 html.lay-studio .pk-row.sel:not(.grp):hover{background-color:transparent}
 /* keyboard focus in another part of a sheet keeps its ring over the pill */
 html.lay-studio .pk-sheet.f-tabs .pk-tab.on,html.lay-studio .pk-sheet.f-scopes .pk-scope.nav-row.on{
-  box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.16)}
+  box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/16%)}
 
 /* heads: the pane header's glyph and title, then the search as a soft pill */
 html.lay-studio .pk-head{height:52px;gap:9px;padding:0 12px 0 16px}

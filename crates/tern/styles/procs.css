@@ -28,7 +28,7 @@
 .pr-modes .mode-seg button{height:22px;padding:0 9px;font-size:12px}
 .pr-speed{flex:none;font:11.5px var(--mono);color:var(--t3)}
 .pr-pause{flex:none}
-.pr-pause.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+.pr-pause.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 
 /* headers */
 .pr-head{flex:none;display:flex;align-items:center;gap:7px;height:26px;padding:0 10px;box-shadow:inset 0 -1px 0 var(--l1)}
@@ -60,7 +60,7 @@
 .tn-procs.flat .pr-row{background-image:none}
 .pr-row.own .pr-n{color:var(--accent-ink)}
 .pr-row.stop .pr-n,.pr-row.zombie .pr-n{color:var(--t4);font-style:italic}
-.pr-list:focus .pr-row.cur{box-shadow:inset 2px 0 0 var(--accent),inset 0 -1px 0 rgba(var(--accent-rgb),.3)}
+.pr-list:focus .pr-row.cur{box-shadow:inset 2px 0 0 var(--accent),inset 0 -1px 0 rgb(from var(--accent) r g b/30%)}
 
 /* cells (and their headers): fixed widths, numbers right-aligned in mono */
 .pr-c{position:relative;flex:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:right;font:11.5px var(--mono);font-variant-numeric:tabular-nums;color:var(--t2)}
@@ -74,8 +74,8 @@
 .pr-c.threads,.pr-h.threads{width:56px}
 .pr-c.disk,.pr-h.disk{width:80px}
 /* CPU and memory carry a bar of their share behind the number */
-.pr-c.cpu::before,.pr-c.memory::before{content:"";position:absolute;right:0;top:5px;bottom:5px;width:var(--p,0%);border-radius:3px;background:rgba(var(--accent-rgb),.13)}
-.pr-c.memory::before{background:rgba(var(--accent-rgb),.08)}
+.pr-c.cpu::before,.pr-c.memory::before{content:"";position:absolute;right:0;top:5px;bottom:5px;width:var(--p,0%);border-radius:3px;background:rgb(from var(--accent) r g b/13%)}
+.pr-c.memory::before{background:rgb(from var(--accent) r g b/8%)}
 
 /* narrow panes drop columns, tiny ones (a picture in picture) the extras */
 .tn-procs.narrow .pr-c.user,.tn-procs.narrow .pr-h.user,

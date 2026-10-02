@@ -6,8 +6,7 @@
 
 .mde{position:relative;flex:1;min-width:0;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;
   outline:none;cursor:text;user-select:text;
-  --mde-caret:var(--accent);--mde-sel:rgba(var(--accent-rgb),.2);--mde-sel-blur:rgba(var(--accent-rgb),.1)}
-[data-theme=dark] .mde{--mde-sel:rgba(var(--accent-rgb),.32);--mde-sel-blur:rgba(var(--accent-rgb),.16)}
+  --mde-caret:var(--accent);--mde-sel:light-dark(rgb(from var(--accent) r g b/20%),rgb(from var(--accent) r g b/32%));--mde-sel-blur:light-dark(rgb(from var(--accent) r g b/10%),rgb(from var(--accent) r g b/16%))}
 .mde-col{position:relative;max-width:832px;margin:0 auto;padding:28px 56px 240px;
   font:14px/1.6 var(--sans);letter-spacing:-.003em;color:var(--t1)}
 .mde-pad{height:0;pointer-events:none}
@@ -30,8 +29,7 @@
 .mde-preedit{text-decoration:underline;text-decoration-color:var(--accent)}
 
 /* Block selection (Esc, the margin): the blocks' own tint. */
-.mde .mde-picked{background:rgba(var(--accent-rgb),.1);box-shadow:0 0 0 3px rgba(var(--accent-rgb),.1);border-radius:6px}
-[data-theme=dark] .mde .mde-picked{background:rgba(var(--accent-rgb),.18);box-shadow:0 0 0 3px rgba(var(--accent-rgb),.18)}
+.mde .mde-picked{background:light-dark(rgb(from var(--accent) r g b/10%),rgb(from var(--accent) r g b/18%));box-shadow:0 0 0 3px light-dark(rgb(from var(--accent) r g b/10%),rgb(from var(--accent) r g b/18%));border-radius:6px}
 
 /* Editable task boxes are toggles. */
 .editable .md .task .cb{cursor:default}
@@ -60,7 +58,7 @@
 .mde-pop{position:absolute;z-index:5;animation:popIn .22s var(--out)}
 .mde-slash{width:260px;max-height:320px;overflow-y:auto;scrollbar-width:thin}
 .mde-slash .mi{height:32px;gap:10px;cursor:default}
-.mde-slash .mi.on{background:rgba(var(--accent-rgb),.1);box-shadow:inset 2px 0 0 var(--accent)}
+.mde-slash .mi.on{background:rgb(from var(--accent) r g b/10%);box-shadow:inset 2px 0 0 var(--accent)}
 .mde-glyph{width:22px;height:22px;flex:none;display:grid;place-items:center;border-radius:6px;
   font:600 11px/1 var(--mono);color:var(--t2);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
 .mde-slash-none{padding:8px 10px;font-size:12.5px;color:var(--t3)}
@@ -71,10 +69,10 @@
 .mde-src-keys{margin-left:auto;font:11px var(--mono);color:var(--t4)}
 .mde-src-in{display:block;width:100%;min-height:72px;max-height:320px;padding:8px 10px;border-radius:8px;
   font:12.5px/1.5 var(--mono);color:var(--t1);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
-.mde-src-in:focus{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45),0 0 0 3px rgba(var(--accent-rgb),.14)}
+.mde-src-in:focus{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/45%),0 0 0 3px rgb(from var(--accent) r g b/14%)}
 .mde-src-err:empty{display:none}
 .mde-src-err{margin-top:6px;padding:0 4px;font:12px/1.4 var(--mono);color:var(--bad)}
-.mde-src.bad .mde-src-in{box-shadow:inset 0 0 0 1px rgba(229,72,77,.5)}
+.mde-src.bad .mde-src-in{box-shadow:inset 0 0 0 1px rgb(from var(--bad) r g b/50%)}
 
 /* Link card: the URL in mono, then Edit / Open / Copy. */
 .mde-card{display:flex;align-items:center;gap:4px;min-width:0;max-width:460px;padding:4px 4px 4px 10px;border-radius:10px}

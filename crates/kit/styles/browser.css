@@ -5,7 +5,7 @@
 .kit-web-btn .ico{width:13px;height:13px}
 .kit-web-btn[disabled]{opacity:.35;pointer-events:none}
 .kit-web-url{flex:1;min-width:0;height:24px;padding:0 10px;border:0;border-radius:7px;outline:none;font:12px var(--mono);color:var(--t2);background:var(--l1)}
-.kit-web-url:focus{color:var(--t1);background:var(--l2);box-shadow:0 0 0 2px rgba(var(--accent-rgb),.35)}
+.kit-web-url:focus{color:var(--t1);background:var(--l2);box-shadow:0 0 0 2px rgb(from var(--accent) r g b/35%)}
 .kit-web-url::placeholder{color:var(--t4)}
 .kit-web-page{position:relative;flex:1;min-height:0;display:grid;place-items:center;overflow:hidden;background:var(--l1)}
 .kit-web-snap{position:absolute;inset:0;pointer-events:none}

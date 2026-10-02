@@ -1031,29 +1031,20 @@ const ANSI_TOKENS: [&str; 16] = [
 	"--ansi8", "--ansi9", "--ansi10", "--ansi11", "--ansi12", "--ansi13", "--ansi14", "--ansi15",
 ];
 
-/// A color as the `r,g,b` channel list CSS `rgba(var(--x), a)` takes.
-fn channels(Rgb8([r, g, b]): Rgb8) -> String {
-	format!("{r},{g},{b}")
-}
-
 impl Variant {
 	/// The custom properties that apply this variant on the root element:
 	/// kit tokens it sets outright, the grid's `--tv-*`/`--ansi*`, and the
-	/// `--tn-*` channels `themes.css` turns into glass-aware surfaces.
+	/// `--tn-*` colors `themes.css` turns into glass-aware surfaces (tints
+	/// are relative colors on them, `rgb(from var(--tn-page) r g b/72%)`).
 	pub fn tokens(&self) -> Vec<(&'static str, String)> {
 		let c = &self.chrome;
 		let [t2, t3, t4] = c.tones;
 		let [ok, bad, warn] = c.status;
 		let mut out = vec![
 			("--live", c.live.to_string()),
-			("--live-rgb", channels(c.live)),
-			("--tn-page-rgb", channels(c.page)),
-			("--tn-panel-rgb", channels(self.background)),
-			("--tn-ink-rgb", channels(c.ink)),
-			("--tn-pop-rgb", channels(c.pop)),
-			("--tn-sel-rgb", channels(self.selection)),
-			("--tn-wash-a-rgb", channels(c.wash[0])),
-			("--tn-wash-b-rgb", channels(c.wash[1])),
+			("--tn-page", c.page.to_string()),
+			("--tn-pop", c.pop.to_string()),
+			("--tn-sel", self.selection.to_string()),
 			("--card", c.card.to_string()),
 			("--raise", c.raise.to_string()),
 			("--code-bg", c.code.to_string()),
@@ -1064,7 +1055,6 @@ impl Variant {
 			("--t3", t3.to_string()),
 			("--t4", t4.to_string()),
 			("--accent", c.accent.to_string()),
-			("--accent-rgb", channels(c.accent)),
 			("--accent-ink", c.accent_ink.to_string()),
 			("--a1", c.grad[0].to_string()),
 			("--a2", c.grad[1].to_string()),

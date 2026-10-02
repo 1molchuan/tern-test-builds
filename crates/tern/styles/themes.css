@@ -7,22 +7,20 @@
 
 /* ---------- tokens from the channels */
 html.tn-themed{
-  --page:rgba(var(--tn-page-rgb),1);--panel:rgba(var(--tn-panel-rgb),1);
-  --l1:rgba(var(--tn-ink-rgb),.06);--l2:rgba(var(--tn-ink-rgb),.09);--l3:rgba(var(--tn-ink-rgb),.14);--l4:rgba(var(--tn-ink-rgb),.22);
-  --ink2:rgba(var(--tn-ink-rgb),.66);--ink3:rgba(var(--tn-ink-rgb),.44);--ink4:rgba(var(--tn-ink-rgb),.14);
-  --chip-bg:rgba(var(--tn-ink-rgb),.055);--well-line:rgba(var(--tn-ink-rgb),.065);
-  --pop-bg:rgba(var(--tn-pop-rgb),.84);--topbar-bg:rgba(var(--tn-page-rgb),.72);
-  --sf-neutral-rgb:var(--tn-ink-rgb);
-  --tv-sel:rgba(var(--tn-sel-rgb),.22);
-  --tv-m2:rgba(var(--accent-rgb),.26);--tv-m3:rgba(var(--accent-rgb),.24)
+  --page:var(--tn-page);--panel:var(--tv-bg);
+  --l1:rgb(from var(--ink) r g b/6%);--l2:rgb(from var(--ink) r g b/9%);--l3:rgb(from var(--ink) r g b/14%);--l4:rgb(from var(--ink) r g b/22%);
+  --ink2:rgb(from var(--ink) r g b/66%);--ink3:rgb(from var(--ink) r g b/44%);--ink4:rgb(from var(--ink) r g b/14%);
+  --chip-bg:rgb(from var(--ink) r g b/5.5%);--well-line:rgb(from var(--ink) r g b/6.5%);
+  --pop-bg:light-dark(rgb(from var(--tn-pop) r g b/84%),rgb(from var(--tn-pop) r g b/98%));--topbar-bg:light-dark(rgb(from var(--tn-page) r g b/72%),rgb(from var(--tn-page) r g b/56%));
+  --sf-neutral:var(--ink);
+  --tv-sel:light-dark(rgb(from var(--tn-sel) r g b/22%),rgb(from var(--tn-sel) r g b/34%));
+  --tv-m2:light-dark(rgb(from var(--accent) r g b/26%),rgb(from var(--accent) r g b/34%));--tv-m3:light-dark(rgb(from var(--accent) r g b/24%),rgb(from var(--accent) r g b/32%))
 }
-html.tn-themed[data-theme=dark]{--pop-bg:rgba(var(--tn-pop-rgb),.98);--topbar-bg:rgba(var(--tn-page-rgb),.56);--tv-sel:rgba(var(--tn-sel-rgb),.34);--tv-m2:rgba(var(--accent-rgb),.34);--tv-m3:rgba(var(--accent-rgb),.32)}
 /* glass windows: the page and the panel let the blurred desktop through,
    as much as the opacity setting says (view/picker.rs sets the alphas for
    the appearance) */
-html.tn-themed.glass{--page:rgba(var(--tn-page-rgb),var(--tn-page-a));--topbar-bg:transparent;--panel:rgba(var(--tn-panel-rgb),var(--tn-panel-a))}
-html.tn-themed .tn-cmdk{background:rgba(var(--tn-pop-rgb),.9)}
-html.tn-themed[data-theme=dark] .tn-cmdk{background:var(--pop-bg)}
+html.tn-themed.glass{--page:rgb(from var(--tn-page) r g b/var(--tn-page-a));--topbar-bg:transparent;--panel:rgb(from var(--tv-bg) r g b/var(--tn-panel-a))}
+html.tn-themed .tn-cmdk{background:light-dark(rgb(from var(--tn-pop) r g b/90%),var(--pop-bg))}
 /* the kit's blue ambient glow is its own brand, not the theme's */
 html.tn-themed #ambient{display:none}
 
@@ -58,4 +56,4 @@ html.tn-retint .cmdk{transition:background-color .4s var(--ease),color .4s var(-
   box-shadow:inset 0 0 0 1px var(--l2)}
 .tn-sw-fg{font:600 10.5px/1 var(--mono);margin-right:3px}
 .tn-sw-dot{width:7px;height:7px;border-radius:50%}
-.tn-thm-row[aria-selected=true] .tn-sw{box-shadow:inset 0 0 0 1px var(--l3),0 0 0 2px rgba(var(--accent-rgb),.22)}
+.tn-thm-row[aria-selected=true] .tn-sw{box-shadow:inset 0 0 0 1px var(--l3),0 0 0 2px rgb(from var(--accent) r g b/22%)}

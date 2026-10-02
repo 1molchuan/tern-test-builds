@@ -10,10 +10,10 @@
 :root{
   --ed-fg:var(--tv-fg,var(--t1));--ed-dim:var(--t4);--ed-num:color-mix(in srgb,var(--ed-fg) 30%,var(--tv-bg,var(--card)));
   --ed-num-cur:color-mix(in srgb,var(--ed-fg) 66%,var(--tv-bg,var(--card)));--ed-bad:var(--bad);
-  --ed-line:var(--l1);--ed-sel:var(--tv-sel,rgba(var(--accent-rgb),.2));--ed-bracket:var(--l3);--ed-guide:var(--l1);--ed-flash:var(--l2);
-  --ed-mark:var(--tv-m1,rgba(245,177,61,.42));--ed-hit:var(--tv-m2,rgba(var(--accent-rgb),.26));
-  --ed-caret:var(--accent);--ed-copied:rgba(var(--accent-rgb),.22);
-  --ed-thumb:rgba(0,0,0,.28);--ed-tick:rgba(245,177,61,.9);
+  --ed-line:var(--l1);--ed-sel:var(--tv-sel,rgb(from var(--accent) r g b/20%));--ed-bracket:var(--l3);--ed-guide:var(--l1);--ed-flash:var(--l2);
+  --ed-mark:var(--tv-m1,rgba(245,177,61,.42));--ed-hit:var(--tv-m2,rgb(from var(--accent) r g b/26%));
+  --ed-caret:var(--accent);--ed-copied:light-dark(rgb(from var(--accent) r g b/22%),rgb(from var(--accent) r g b/30%));
+  --ed-thumb:light-dark(rgba(0,0,0,.28),rgba(255,255,255,.3));--ed-tick:rgba(245,177,61,.9);
   --ed-git-add:var(--ok);--ed-git-mod:var(--warn);--ed-git-del:var(--bad);
   /* Inline diff: the git block's diff surface mixes (.kd-r.add/.del rows ~7.5%,
      .mk word marks ~25%) of the same --ok/--warn/--bad tokens */
@@ -25,7 +25,6 @@
   --ed-ghost:var(--t3);
   --ed-diag-error:var(--bad);--ed-diag-warn:var(--warn);--ed-diag-info:var(--accent)
 }
-[data-theme=dark]{--ed-thumb:rgba(255,255,255,.3);--ed-copied:rgba(var(--accent-rgb),.3)}
 
 /* ---------- the view */
 .ed-code{position:relative;flex:1;min-width:0;min-height:0;overflow:hidden;cursor:text;user-select:none;outline:none;
@@ -62,7 +61,7 @@
 .ed-find.goto .ed-tg,.ed-find.goto .ed-fb,.ed-find.goto .ed-find-count,.ed-find.goto .ed-rep{display:none}
 .ed-find-q{flex:1;min-width:0;height:26px;padding:0 8px;border:0;border-radius:7px;outline:none;
   background:var(--l1);color:var(--t1);font:400 12.5px/26px var(--mono)}
-.ed-find-q:focus{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.18)}
+.ed-find-q:focus{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/18%)}
 .ed-find-q.bad{box-shadow:0 0 0 1px var(--bad)}
 .ed-find-count{min-width:72px;padding:0 6px;text-align:right;color:var(--t3);font:400 11.5px/1 var(--mono);
   font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -70,7 +69,7 @@
 .ed-tg,.ed-fb,.ed-rb{height:24px;min-width:24px;padding:0 5px;border:0;border-radius:6px;background:transparent;
   color:var(--t3);font:500 11.5px/24px var(--mono);cursor:default;transition:background .15s var(--ease),color .15s var(--ease)}
 .ed-tg:hover,.ed-fb:hover,.ed-rb:hover{background:var(--l1);color:var(--t1)}
-.ed-tg.on{background:rgba(var(--accent-rgb),.14);color:var(--accent-ink)}
+.ed-tg.on{background:rgb(from var(--accent) r g b/14%);color:var(--accent-ink)}
 .ed-tg.word{text-decoration:underline}
 .ed-fb .ico{width:14px;height:14px}
 .ed-fb.down .ico{transform:rotate(180deg)}
@@ -83,7 +82,7 @@
   background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),0 12px 30px -14px rgba(0,0,0,.35),inset 0 1px 0 var(--glass-hi);
   animation:edFind .22s var(--out)}
-.ed-peek-lines{max-height:240px;overflow:auto;padding:4px 0;background:rgba(var(--bad-rgb,229,72,77),.08);
+.ed-peek-lines{max-height:240px;overflow:auto;padding:4px 0;background:rgb(from var(--bad) r g b/8%);
   font-family:var(--tv-font,var(--mono));white-space:pre;color:var(--t2);user-select:text}
 .ed-peek-l{padding:0 12px}
 .ed-peek-l.none{color:var(--t4);font-family:var(--sans)}

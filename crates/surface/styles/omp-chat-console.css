@@ -20,12 +20,10 @@
 /* ---------- tokens: the quote color omp's palette has no name for, the md
    heading, and the recipes the surfaces share (pane fill, box fill, strip
    fill, selection strip, dotted leader) */
-.sf-chat-console{--cn-quote:#e0c48a;--cn-gut:calc(3 * var(--sf-cw,7.2px));--cn-gap:calc(.75 * var(--sf-lh,17px));
-  --cn-head:var(--sf-p-mdHeading,var(--t1));--cn-pane:rgb(var(--tn-pop-rgb,18,19,24));--cn-box:rgba(255,255,255,.02);--cn-strip:rgba(0,0,0,.25);
-  --cn-sel:linear-gradient(90deg,rgba(var(--accent-rgb),.07),transparent 70%);
+.sf-chat-console{--cn-quote:light-dark(#9a6b12,#e0c48a);--cn-gut:calc(3 * var(--sf-cw,7.2px));--cn-gap:calc(.75 * var(--sf-lh,17px));
+  --cn-head:var(--sf-p-mdHeading,var(--t1));--cn-pane:var(--tn-pop,light-dark(#fcfcfa,#121318));--cn-box:light-dark(rgba(255,255,255,.5),rgba(255,255,255,.02));--cn-strip:light-dark(rgba(0,0,0,.03),rgba(0,0,0,.25));
+  --cn-sel:linear-gradient(90deg,rgb(from var(--accent) r g b/7%),transparent 70%);
   --cn-lead:repeating-linear-gradient(90deg,var(--l3) 0 1px,transparent 1px 5px)}
-[data-theme=light] .sf-chat-console{--cn-quote:#9a6b12;--cn-pane:rgb(var(--tn-pop-rgb,252,252,250));
-  --cn-box:rgba(255,255,255,.5);--cn-strip:rgba(0,0,0,.03)}
 
 /* ---------- column: the gutter sits inside the region, left of the text */
 .sf-chat-console.sf-main{box-sizing:border-box;width:100%;max-width:1040px;margin:0 auto;gap:var(--cn-gap);padding-left:var(--cn-gut);font-variant-numeric:tabular-nums}
@@ -37,7 +35,7 @@
 
 /* ---------- user: ❯ in the gutter, a faint accent strip between hairlines, no card */
 .sf-chat-console .sf-card[data-role="omp.user"]{margin:0 0 0 -12px;border-radius:0;
-  background:linear-gradient(90deg,rgba(var(--accent-rgb),.07),transparent 70%);box-shadow:inset 0 1px 0 var(--l1),inset 0 -1px 0 var(--l1)}
+  background:linear-gradient(90deg,rgb(from var(--accent) r g b/7%),transparent 70%);box-shadow:inset 0 1px 0 var(--l1),inset 0 -1px 0 var(--l1)}
 .sf-chat-console .sf-card[data-role="omp.user"]:not(:first-child){margin-top:4px}
 .sf-chat-console .sf-card[data-role="omp.user"]>.sf-card-body{padding:6px 12px;gap:calc(.5 * var(--sf-lh))}
 .sf-chat-console .sf-card[data-role="omp.user"]::before{content:"❯";position:absolute;left:calc(12px - var(--cn-gut));top:6px;width:calc(2 * var(--sf-cw));
@@ -84,7 +82,7 @@
    thought's; the run's blocks keep their own gutter glyphs, no rule ties them */
 .sf-chat-console.sf-main>.sf-work-head{min-height:var(--sf-lh);gap:var(--sf-cw);border-radius:0;font:inherit;color:var(--t4)}
 .sf-chat-console.sf-main>.sf-work-head:hover{color:var(--t3)}
-.sf-chat-console.sf-main>.sf-work-head:focus-visible{box-shadow:0 0 0 2px rgba(var(--accent-rgb),.45);border-radius:3px}
+.sf-chat-console.sf-main>.sf-work-head:focus-visible{box-shadow:0 0 0 2px rgb(from var(--accent) r g b/45%);border-radius:3px}
 .sf-chat-console.sf-main>.sf-work-head::before{content:"✻";position:absolute;left:calc(0px - var(--cn-gut));top:0;
   width:calc(2 * var(--sf-cw));line-height:var(--sf-lh);text-align:center;color:var(--t4);user-select:none;-webkit-user-select:none}
 .sf-chat-console.sf-main>.sf-work-head .sf-chev{width:var(--sf-cw);color:inherit}
@@ -96,7 +94,7 @@
 .sf-chat-console .sf-tool-head,.sf-chat-console .sf-tool.inline>.sf-tool-head{position:relative;gap:var(--sf-cw);min-height:var(--sf-lh);margin:0;padding:0;border-radius:0}
 .sf-chat-console .sf-tool.collapsible>.sf-tool-head:hover{background:none}
 .sf-chat-console .sf-tool.collapsible>.sf-tool-head:hover .sf-tool-title{text-decoration:underline;text-decoration-color:var(--l3)}
-.sf-chat-console .sf-tool-head:focus-visible{box-shadow:0 0 0 2px rgba(var(--accent-rgb),.45);border-radius:3px}
+.sf-chat-console .sf-tool-head:focus-visible{box-shadow:0 0 0 2px rgb(from var(--accent) r g b/45%);border-radius:3px}
 .sf-chat-console .sf-tool-ic{position:absolute;left:calc(0px - var(--cn-gut));top:0;width:calc(2 * var(--sf-cw));height:var(--sf-lh);color:var(--t4)}
 .sf-chat-console .sf-tool-ic .ico{display:none}
 .sf-chat-console .sf-tool-ic::before{content:"●";line-height:var(--sf-lh)}
@@ -120,7 +118,7 @@
 .sf-chat-console .sf-tool-meta{font-size:inherit;color:var(--t3)}
 .sf-chat-console .sf-tool-note{font:inherit;color:var(--t3)}
 .sf-chat-console .sf-tool-line>.sf-badge,.sf-chat-console .sf-tool-exit{align-self:baseline;height:auto;padding:0;border-radius:0;background:none;box-shadow:none;
-  font:inherit;color:rgb(var(--tc))}
+  font:inherit;color:var(--tc)}
 .sf-chat-console .sf-tool-line>.sf-badge:not([data-tone]),.sf-chat-console .sf-tool-line>.sf-badge[data-tone=neutral]{color:var(--t3)}
 .sf-chat-console .sf-tool-exit{color:var(--sf-p-error,var(--bad))}
 .sf-chat-console .sf-tool-time{font:var(--sf-fs)/var(--sf-lh) var(--tv-font,var(--mono)),monospace;color:var(--t3)}
@@ -185,7 +183,7 @@
 .sf-chat-console .sf-md .md ul:not(.tasks) ul:not(.tasks)>li::before{content:"·"}
 .sf-chat-console .sf-md .md li>.li-t>:is(ul,ol){margin-top:2px}
 .sf-chat-console .sf-md .md ol{padding-left:calc(3 * var(--sf-cw))}
-.sf-chat-console .sf-md .md .callout{gap:var(--sf-cw);padding:0 0 0 calc(1.5 * var(--sf-cw));border-radius:0;background:none;box-shadow:inset 1px 0 0 rgba(var(--accent-rgb),.5);
+.sf-chat-console .sf-md .md .callout{gap:var(--sf-cw);padding:0 0 0 calc(1.5 * var(--sf-cw));border-radius:0;background:none;box-shadow:inset 1px 0 0 rgb(from var(--accent) r g b/50%);
   font-size:inherit;line-height:inherit}
 .sf-chat-console .sf-md .md .callout:is(.warning,.caution){background:none;box-shadow:inset 1px 0 0 var(--warn)}
 .sf-chat-console .sf-md .md .callout .co-ic{width:14px;height:14px;margin-top:calc((var(--sf-lh) - 14px) / 2)}
@@ -213,13 +211,13 @@
 
 /* ---------- notices, markers, errors: one line each, the gutter carries the tone */
 .sf-chat-console .sf-section[data-role^="omp.notice."]>.sf-section-head,.sf-chat-console [data-role^="omp.marker."],.sf-chat-console [data-role="omp.tool.elided"]{font-size:inherit}
-.sf-chat-console .sf-card[data-role="omp.error"]{margin-left:-12px;border-radius:0;background:linear-gradient(90deg,rgba(var(--sf-bad-rgb),.08),transparent 70%);
-  box-shadow:inset 0 1px 0 rgba(var(--sf-bad-rgb),.18),inset 0 -1px 0 rgba(var(--sf-bad-rgb),.18);overflow:visible}
+.sf-chat-console .sf-card[data-role="omp.error"]{margin-left:-12px;border-radius:0;background:linear-gradient(90deg,rgb(from var(--sf-bad) r g b/8%),transparent 70%);
+  box-shadow:inset 0 1px 0 rgb(from var(--sf-bad) r g b/18%),inset 0 -1px 0 rgb(from var(--sf-bad) r g b/18%);overflow:visible}
 .sf-chat-console .sf-card[data-role="omp.error"]::before{content:"✗";left:calc(12px - var(--cn-gut));top:6px;bottom:auto;width:calc(2 * var(--sf-cw));
-  text-align:center;line-height:var(--sf-lh);background:none;color:rgb(var(--sf-bad-rgb))}
+  text-align:center;line-height:var(--sf-lh);background:none;color:var(--sf-bad)}
 .sf-chat-console .sf-card[data-role="omp.error"]>.sf-card-head{min-height:var(--sf-lh);padding:6px 12px 2px}
 .sf-chat-console .sf-card[data-role="omp.error"]>.sf-card-head .sf-card-ic{display:none}
-.sf-chat-console .sf-card[data-role="omp.error"]>.sf-card-head .sf-head{font:600 var(--sf-fs)/var(--sf-lh) var(--tv-font,var(--mono));color:rgb(var(--sf-bad-rgb))}
+.sf-chat-console .sf-card[data-role="omp.error"]>.sf-card-head .sf-head{font:600 var(--sf-fs)/var(--sf-lh) var(--tv-font,var(--mono));color:var(--sf-bad)}
 .sf-chat-console .sf-card[data-role="omp.error"]>.sf-card-body{padding:0 12px 6px;gap:6px}
 .sf-chat-console [data-role="omp.error.actions"]{margin-left:-6px;font:inherit}
 .sf-chat-console [data-role="omp.error.action"]{height:var(--sf-lh);padding:0 6px;border-radius:3px}
@@ -256,11 +254,10 @@
   width:calc(min(100%,1040px) - var(--cn-gut) + 12px);margin-left:calc(max(0px,(100% - 1040px) / 2) + var(--cn-gut) - 12px)}
 .sf-chat-console .sf-col[data-role^="omp.editor"]>[data-role="omp.composer.chips"]{margin-bottom:6px}
 .sf-chat-console .sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.line"],.sf-editor){gap:var(--sf-cw);align-items:baseline;min-height:40px;margin-bottom:10px;
-  padding:calc((40px - var(--sf-lh)) / 2) 12px;border-radius:6px;background:rgba(255,255,255,.02);box-shadow:inset 0 0 0 1px var(--l3);
+  padding:calc((40px - var(--sf-lh)) / 2) 12px;border-radius:6px;background:light-dark(rgba(255,255,255,.5),rgba(255,255,255,.02));box-shadow:inset 0 0 0 1px var(--l3);
   transition:box-shadow .3s var(--ease),max-height .32s var(--ease),opacity .18s var(--ease),margin .32s var(--ease)}
-[data-theme=light] .sf-chat-console .sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.line"],.sf-editor){background:rgba(255,255,255,.5)}
 .sf-chat-console .sf-col[data-role="omp.editor.bash"]>:is([data-role="omp.composer.line"],.sf-editor){box-shadow:inset 0 0 0 1px var(--l3),inset 2px 0 0 var(--sf-p-bashMode,var(--warn))}
-.sf-chat-console .sf-col[data-role="omp.editor.python"]>:is([data-role="omp.composer.line"],.sf-editor){box-shadow:inset 0 0 0 1px var(--l3),inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb)))}
+.sf-chat-console .sf-col[data-role="omp.editor.python"]>:is([data-role="omp.composer.line"],.sf-editor){box-shadow:inset 0 0 0 1px var(--l3),inset 2px 0 0 var(--sf-p-pythonMode,var(--sf-info))}
 /* the context hairline runs along the box's top edge on its measure, clear of its corners, not across the pane */
 .sf-chat-console .sf-col[data-role^="omp.editor"]>.sf-meter[data-role="omp.composer.context"]{right:auto;
   left:calc(max(0px,(100% - 1040px) / 2) + var(--cn-gut) - 6px);width:calc(min(100%,1040px) - var(--cn-gut))}
@@ -277,7 +274,7 @@
 .sf-chat-console .sf-col[data-role^="omp.editor"] .sf-editor{gap:var(--sf-cw);align-items:baseline}
 .sf-chat-console .sf-col[data-role^="omp.editor"] .sf-editor::before{content:"❯";flex:none;line-height:var(--sf-lh);color:var(--accent);user-select:none;-webkit-user-select:none}
 .sf-chat-console .sf-col[data-role="omp.editor.bash"] .sf-editor::before{color:var(--sf-p-bashMode,var(--warn))}
-.sf-chat-console .sf-col[data-role="omp.editor.python"] .sf-editor::before{color:var(--sf-p-pythonMode,rgb(var(--sf-info-rgb)))}
+.sf-chat-console .sf-col[data-role="omp.editor.python"] .sf-editor::before{color:var(--sf-p-pythonMode,var(--sf-info))}
 .sf-chat-console [data-role="omp.composer.mode"]{height:var(--sf-lh);margin-top:0;padding:0;border-radius:0;background:none;box-shadow:none;font:inherit}
 /* a block caret, as a terminal draws it */
 .sf-chat-console .sf-col[data-role^="omp.editor"] .sf-caret{width:var(--sf-cw);margin-right:calc(0px - var(--sf-cw));border-radius:0;background:var(--t2);opacity:.55}
@@ -298,9 +295,8 @@
 .sf-chat-console [data-role="omp.composer.stop"]:hover{background:none;color:var(--sf-p-error,var(--bad))}
 
 /* ---------- status line: a flat full-width segmented bar */
-.sf-chat-console .sf-status[data-role="omp.status"]{height:26px;margin:0 calc(0px - var(--tv-px,0px)) calc(0px - var(--tv-py,0px));padding:0;background:rgba(0,0,0,.25);box-shadow:inset 0 1px 0 var(--l2);
+.sf-chat-console .sf-status[data-role="omp.status"]{height:26px;margin:0 calc(0px - var(--tv-px,0px)) calc(0px - var(--tv-py,0px));padding:0;background:light-dark(rgba(0,0,0,.03),rgba(0,0,0,.25));box-shadow:inset 0 1px 0 var(--l2);
   font:12px/1 var(--tv-font,var(--mono));font-variant-numeric:tabular-nums;color:var(--t3)}
-[data-theme=light] .sf-chat-console .sf-status[data-role="omp.status"]{background:rgba(0,0,0,.03)}
 .sf-chat-console .sf-status[data-role="omp.status"] :is(.sf-st-row,.sf-st-l,.sf-st-r){height:100%;gap:0}
 .sf-chat-console .sf-status[data-role="omp.status"] .sf-seg{height:100%;gap:6px;padding:0 10px;border-radius:0;background:none;box-shadow:inset -1px 0 0 var(--l1)}
 .sf-chat-console .sf-status[data-role="omp.status"] .sf-st-r .sf-seg{box-shadow:inset 1px 0 0 var(--l1)}
@@ -308,9 +304,9 @@
 .sf-chat-console .sf-status[data-role="omp.status"] .sf-seg-t,.sf-chat-console .sf-status[data-role="omp.status"] .sf-seg .sf-seg-t{font:inherit;letter-spacing:0}
 .sf-chat-console .sf-status[data-role="omp.status"] .sf-seg-ic{color:var(--t4)}
 .sf-chat-console .sf-status[data-role="omp.status"] .sf-seg-ic .ico{width:12px;height:12px}
-.sf-chat-console .sf-status .sf-seg[data-role="omp.status.pi"]{width:auto;padding:0 10px;background:rgba(var(--accent-rgb),.16);color:var(--accent-ink);font-weight:500}
+.sf-chat-console .sf-status .sf-seg[data-role="omp.status.pi"]{width:auto;padding:0 10px;background:rgb(from var(--accent) r g b/16%);color:var(--accent-ink);font-weight:500}
 .sf-chat-console .sf-seg[data-role="omp.status.pi"] .sf-seg-ic{color:var(--accent-ink)}
-.sf-chat-console .sf-status .sf-seg[data-role="omp.status.pi"]:hover{background:rgba(var(--accent-rgb),.22)}
+.sf-chat-console .sf-status .sf-seg[data-role="omp.status.pi"]:hover{background:rgb(from var(--accent) r g b/22%)}
 .sf-chat-console .sf-status .sf-seg[data-role="omp.status.model"]{background:none;box-shadow:inset -1px 0 0 var(--l1)}
 .sf-chat-console .sf-seg[data-role="omp.status.model"] .sf-seg-ic{color:var(--t4)}
 .sf-chat-console .sf-seg[data-role="omp.status.model"] .sf-seg-t{font-weight:400;color:var(--t3)}
@@ -322,10 +318,9 @@
    the accent omp mark (`.sf-brand`, the view's deco) */
 .sf-chat-console .sf-row[data-role="omp.composer.bar"]{align-items:stretch;gap:0;height:26px;min-height:26px;
   margin:0 calc(0px - var(--tv-px,0px)) calc(0px - var(--tv-py,0px));border-radius:0;
-  background:rgba(0,0,0,.25);box-shadow:inset 0 1px 0 var(--l2);font:12px/1 var(--tv-font,var(--mono));font-variant-numeric:tabular-nums;color:var(--t3)}
-[data-theme=light] .sf-chat-console .sf-row[data-role="omp.composer.bar"]{background:rgba(0,0,0,.03)}
+  background:light-dark(rgba(0,0,0,.03),rgba(0,0,0,.25));box-shadow:inset 0 1px 0 var(--l2);font:12px/1 var(--tv-font,var(--mono));font-variant-numeric:tabular-nums;color:var(--t3)}
 .sf-chat-console .sf-row[data-role="omp.composer.bar"]>.sf-brand{display:flex;flex:none;align-items:center;order:-1;padding:0 10px;
-  background:rgba(var(--accent-rgb),.16);box-shadow:inset -1px 0 0 var(--l1);color:var(--accent-ink)}
+  background:rgb(from var(--accent) r g b/16%);box-shadow:inset -1px 0 0 var(--l1);color:var(--accent-ink)}
 .sf-chat-console .sf-brand>svg{width:13px;height:13px}
 .sf-chat-console .sf-row:is([data-role="omp.composer.model"],[data-role="omp.composer.effort"]){height:auto;gap:6px;padding:0 10px;border-radius:0;background:none;
   box-shadow:inset -1px 0 0 var(--l1);font:inherit;color:var(--t3)}
@@ -353,7 +348,7 @@
    after it, the usage at its right end */
 .sf-chat-console.sf-unfocused .sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.line"],.sf-editor){min-height:0;margin-bottom:0}
 .sf-chat-console .sf-caption{top:0;margin:0;gap:0;font:500 12px/26px var(--tv-font,var(--mono));letter-spacing:0;color:var(--accent-ink)}
-.sf-chat-console .sf-caption-name{padding:0 10px;background:rgba(var(--accent-rgb),.16);box-shadow:inset -1px 0 0 var(--l1)}
+.sf-chat-console .sf-caption-name{padding:0 10px;background:rgb(from var(--accent) r g b/16%);box-shadow:inset -1px 0 0 var(--l1)}
 .sf-chat-console .sf-caption-draft{padding:0 10px;font:inherit;font-weight:400;color:var(--t3)}
 .sf-chat-console .sf-row[data-role="omp.composer.bar"]>.sf-brand{transition:opacity .16s var(--ease)}
 .sf-chat-console.sf-unfocused .sf-row[data-role="omp.composer.bar"]>.sf-brand{opacity:0}
@@ -384,15 +379,14 @@
 .sf-chat-console .sf-picker .pk-sheet,.sf-chat-console .sf-overlay .sf-ov-card{border-radius:6px;background:var(--cn-pane);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
 .sf-chat-console .pk-sheet::after,.sf-chat-console .sf-ov-card::after{background:var(--l3)}
 .sf-chat-console .sf-picker.sz-screen .pk-sheet{border-radius:0;background:none}
-.sf-chat-console .sf-col[data-role^="omp.overlay."]{gap:10px;padding:10px 14px 12px;border-radius:6px;background:var(--cn-box);-webkit-backdrop-filter:none;backdrop-filter:none;
+.sf-chat-console .sf-col[data-role^="omp.overlay."]{gap:10px;padding:10px 14px 12px;border-radius:6px;background:light-dark(var(--cn-pane),var(--cn-box));-webkit-backdrop-filter:none;backdrop-filter:none;
   box-shadow:inset 0 0 0 1px var(--l3)}
-[data-theme=light] .sf-chat-console .sf-col[data-role^="omp.overlay."]{background:var(--cn-pane)}
 .sf-chat-console [data-role="omp.sheet.head"]{gap:var(--sf-cw);font-weight:600}
 /* panel cards in the transcript (jobs, context): the welcome card's hairline box */
 .sf-chat-console .sf-card:is([data-role="omp.jobs"],[data-role="omp.context"]),[data-theme] .sf-chat-console .sf-card:is([data-role="omp.jobs"],[data-role="omp.context"]){
   border-radius:6px;background:var(--cn-box);box-shadow:inset 0 0 0 1px var(--l3)}
-.sf-chat-console .sf-row[data-role="omp.errorBanner"]{gap:var(--sf-cw);border-radius:0;background:linear-gradient(90deg,rgba(var(--sf-bad-rgb),.08),transparent 70%);
-  box-shadow:inset 0 1px 0 rgba(var(--sf-bad-rgb),.18),inset 0 -1px 0 rgba(var(--sf-bad-rgb),.18)}
+.sf-chat-console .sf-row[data-role="omp.errorBanner"]{gap:var(--sf-cw);border-radius:0;background:linear-gradient(90deg,rgb(from var(--sf-bad) r g b/8%),transparent 70%);
+  box-shadow:inset 0 1px 0 rgb(from var(--sf-bad) r g b/18%),inset 0 -1px 0 rgb(from var(--sf-bad) r g b/18%)}
 
 /* ---------- shared marks: keys as plain text, tags as colored text, hits in the accent */
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .kbd{
@@ -403,9 +397,9 @@
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) mark.sf-mark{
   border-radius:0;background:none;box-shadow:none;font-weight:inherit;color:var(--accent-ink)}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) :is(.sf-badge,.sf-chip){
-  height:auto;padding:0;border-radius:0;background:none;box-shadow:none;font-weight:400;color:rgb(var(--tc))}
+  height:auto;padding:0;border-radius:0;background:none;box-shadow:none;font-weight:400;color:var(--tc)}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-row.gap-xs{column-gap:var(--sf-cw)}
-.sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-chip{color:rgb(var(--cc))}
+.sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-chip{color:var(--cc)}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-badge:is(:not([data-tone]),[data-tone=neutral]){
   background:none;box-shadow:none;color:var(--t3)}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-badge:is(:not([data-tone]),[data-tone=neutral])::before{content:"[";color:var(--t4)}
@@ -440,7 +434,7 @@
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) :is(.sf-input,.sf-editor){
   border-radius:3px;background:var(--cn-box);box-shadow:inset 0 0 0 1px var(--l3)}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) :is(.sf-input,.sf-editor).focused{
-  background:var(--cn-box);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55)}
+  background:var(--cn-box);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%)}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-caret{
   width:var(--sf-cw);margin-right:calc(0px - var(--sf-cw));border-radius:0;background:var(--t2);opacity:.45}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .focused .sf-caret{opacity:.75}
@@ -452,7 +446,7 @@
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-tabs .sf-tab:last-child{box-shadow:none}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-tabs .sf-tab:hover{background:var(--l1);color:var(--t1)}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-tabs .sf-tab.on{
-  background:rgba(var(--accent-rgb),.16);font-weight:500;color:var(--accent-ink)}
+  background:rgb(from var(--accent) r g b/16%);font-weight:500;color:var(--accent-ink)}
 /* lists: the selection is the user line's ❯ and accent strip between hairlines */
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-list .sf-item{position:relative;border-radius:0}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-list .sf-item.sel,
@@ -516,9 +510,9 @@
 .sf-chat-console .pk-tabs .pk-tab,.sf-chat-console .pk-tabs.seg .pk-tab{height:100%;gap:var(--sf-cw);padding:0 10px;border-radius:0;background:none;
   box-shadow:inset -1px 0 0 var(--l1);font-weight:400;color:var(--t3)}
 .sf-chat-console .pk-tabs .pk-tab:hover{background:var(--l1);color:var(--t1)}
-.sf-chat-console .pk-tabs .pk-tab.on,[data-theme] .sf-chat-console .pk-tabs.seg .pk-tab.on{background:rgba(var(--accent-rgb),.16);box-shadow:inset -1px 0 0 var(--l1);
+.sf-chat-console .pk-tabs .pk-tab.on,[data-theme] .sf-chat-console .pk-tabs.seg .pk-tab.on{background:rgb(from var(--accent) r g b/16%);box-shadow:inset -1px 0 0 var(--l1);
   font-weight:500;color:var(--accent-ink)}
-[data-theme] .sf-chat-console .pk-sheet.f-tabs .pk-tabs .pk-tab.on{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.6)}
+[data-theme] .sf-chat-console .pk-sheet.f-tabs .pk-tabs .pk-tab.on{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/60%)}
 .sf-chat-console .pk-tab .n{color:var(--t4)}
 .sf-chat-console .pk-tabs .pk-tab.on .n{color:inherit;opacity:.7}
 
@@ -548,7 +542,7 @@
 .sf-chat-console .pk-lead .pk-dot.corner{box-shadow:0 0 0 2px var(--cn-pane)}
 /* tags: colored text; role chips in brackets */
 .sf-chat-console .pk-tags{gap:var(--sf-cw)}
-.sf-chat-console .pk-badge,.sf-chat-console .pk-badge[data-tone]{height:auto;padding:0;border-radius:0;background:none;font-weight:400;color:rgb(var(--tc))}
+.sf-chat-console .pk-badge,.sf-chat-console .pk-badge[data-tone]{height:auto;padding:0;border-radius:0;background:none;font-weight:400;color:var(--tc)}
 .sf-chat-console .pk-badge:not([data-tone]),.sf-chat-console .pk-badge:is([data-tone=neutral],[data-tone=muted]){color:var(--t3)}
 .sf-chat-console .pk-chip,.sf-chat-console .pk-chip.on,.sf-chat-console .pk-chip.auto{gap:0;height:auto;padding:0;border-radius:0;background:none;box-shadow:none;outline:0;font-weight:400;color:var(--t3)}
 .sf-chat-console .pk-chip.on{color:var(--t2)}
@@ -583,18 +577,18 @@
 
 /* tree: guides end in a ├─ tick; ▸ / ▾ for the fold */
 .sf-chat-console .pk-g:last-child::after{content:"";position:absolute;left:7px;top:50%;width:6px;height:1px;background:var(--l2)}
-.sf-chat-console .pk-g.on:last-child::after{background:rgba(var(--accent-rgb),.4)}
+.sf-chat-console .pk-g.on:last-child::after{background:rgb(from var(--accent) r g b/40%)}
 .sf-chat-console .pk-chev{color:var(--t4)}
 .sf-chat-console .pk-chev .ico{display:none}
 .sf-chat-console .pk-chev:not(.leaf)::before{content:"▸"}
 .sf-chat-console .pk-chev.open:not(.leaf)::before{content:"▾"}
 
 /* confirm: the error line's recipe in place of the row */
-.sf-chat-console .pk-confirm{gap:var(--sf-cw);padding:0 8px 0 calc(3 * var(--sf-cw));border-radius:0;background:linear-gradient(90deg,rgba(var(--sf-bad-rgb),.1),transparent 70%);
-  box-shadow:inset 0 1px 0 rgba(var(--sf-bad-rgb),.25),inset 0 -1px 0 rgba(var(--sf-bad-rgb),.25)}
+.sf-chat-console .pk-confirm{gap:var(--sf-cw);padding:0 8px 0 calc(3 * var(--sf-cw));border-radius:0;background:linear-gradient(90deg,rgb(from var(--sf-bad) r g b/10%),transparent 70%);
+  box-shadow:inset 0 1px 0 rgb(from var(--sf-bad) r g b/25%),inset 0 -1px 0 rgb(from var(--sf-bad) r g b/25%)}
 .sf-chat-console .pk-confirm>.ico{display:none}
 .sf-chat-console .pk-confirm::before{content:"✗";position:absolute;left:calc(.5 * var(--sf-cw));top:50%;width:calc(2 * var(--sf-cw));height:var(--sf-lh);margin-top:calc(-.5 * var(--sf-lh));
-  line-height:var(--sf-lh);text-align:center;color:rgb(var(--sf-bad-rgb))}
+  line-height:var(--sf-lh);text-align:center;color:var(--sf-bad)}
 .sf-chat-console .pk-ct{font-weight:400}
 
 /* states: skeleton rows of dim cells, a hairline error box */
@@ -602,7 +596,7 @@
 .sf-chat-console .pk-sk .b{border-radius:0;background:repeating-linear-gradient(90deg,var(--l2) 0 calc(var(--sf-cw) - 2px),transparent calc(var(--sf-cw) - 2px) var(--sf-cw));animation:none}
 .sf-chat-console .pk-sk .lead{border-radius:2px}
 .sf-chat-console .pk-empty .t{color:var(--t3)}
-.sf-chat-console .pk-err{border-radius:3px;background:none;box-shadow:inset 0 0 0 1px rgba(var(--sf-bad-rgb),.3)}
+.sf-chat-console .pk-err{border-radius:3px;background:none;box-shadow:inset 0 0 0 1px rgb(from var(--sf-bad) r g b/30%)}
 
 /* preview: a detail pane behind a hairline; facts on dotted leaders */
 .sf-chat-console .pk-pv{padding:12px 16px 16px calc(2 * var(--sf-cw));background:none;box-shadow:inset 1px 0 0 var(--l2)}
@@ -629,7 +623,7 @@
 .sf-chat-console .pk-schip.on{color:var(--t1)}
 .sf-chat-console .pk-schip.on::before{content:"[x] ";color:var(--accent-ink)}
 .sf-chat-console .pk-schip:hover{background:var(--l1);color:var(--t1)}
-.sf-chat-console .pk-sheet.f-strip .pk-schip.sel{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.6)}
+.sf-chat-console .pk-sheet.f-strip .pk-schip.sel{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/60%)}
 
 /* footer: the status line's strip; keys lead (esc close), the primary is the accent segment */
 .sf-chat-console .pk-bar,.sf-chat-console .sf-picker.sz-md .pk-bar{--cn-fs:12px;height:26px;gap:0;padding:0;background:var(--cn-strip);box-shadow:inset 0 1px 0 var(--l2)}
@@ -639,11 +633,11 @@
 .sf-chat-console .pk-btn .kbds{order:-1}
 .sf-chat-console .pk-btn:hover{background:var(--l1);color:var(--t1)}
 .sf-chat-console .pk-btn:active{transform:none}
-.sf-chat-console .pk-bar .pk-btn.primary,[data-theme] .sf-chat-console .pk-bar .pk-btn.primary{margin:0;padding:0 12px;background:rgba(var(--accent-rgb),.16);
+.sf-chat-console .pk-bar .pk-btn.primary,[data-theme] .sf-chat-console .pk-bar .pk-btn.primary{margin:0;padding:0 12px;background:rgb(from var(--accent) r g b/16%);
   box-shadow:inset 1px 0 0 var(--l1);font-weight:500;color:var(--accent-ink)}
-[data-theme] .sf-chat-console .pk-bar .pk-btn.primary:hover{background:rgba(var(--accent-rgb),.22);color:var(--accent-ink)}
+[data-theme] .sf-chat-console .pk-bar .pk-btn.primary:hover{background:rgb(from var(--accent) r g b/22%);color:var(--accent-ink)}
 .sf-chat-console .pk-btn.primary .kbd{color:var(--accent-ink)}
-.sf-chat-console .pk-btn.on{background:rgba(var(--accent-rgb),.1);color:var(--accent-ink)}
+.sf-chat-console .pk-btn.on{background:rgb(from var(--accent) r g b/10%);color:var(--accent-ink)}
 .sf-chat-console .pk-btn.danger{color:var(--sf-p-error,var(--bad))}
 .sf-chat-console .pk-btn.off:hover{background:none;color:var(--t4)}
 .sf-chat-console .pk-confirm .pk-btn{height:22px;padding:0 var(--sf-cw);border-radius:3px;box-shadow:none;color:var(--t3)}
@@ -661,11 +655,11 @@
 .sf-chat-console .sf-row[data-role="omp.btn"] .sf-kbd .kbd{height:auto;min-width:0;padding:0;background:none;box-shadow:none;color:var(--t2);opacity:1}
 .sf-chat-console .sf-row[data-role="omp.btn"]:hover{background:var(--l1);color:var(--t1)}
 .sf-chat-console .sf-row[data-role="omp.btn"]:active{transform:none}
-.sf-chat-console .sf-row[data-role="omp.btn"][data-tone=accent]{background:rgba(var(--accent-rgb),.16);box-shadow:none;font-weight:500;color:var(--accent-ink)}
-.sf-chat-console .sf-row[data-role="omp.btn"][data-tone=accent]:hover{filter:none;background:rgba(var(--accent-rgb),.22)}
+.sf-chat-console .sf-row[data-role="omp.btn"][data-tone=accent]{background:rgb(from var(--accent) r g b/16%);box-shadow:none;font-weight:500;color:var(--accent-ink)}
+.sf-chat-console .sf-row[data-role="omp.btn"][data-tone=accent]:hover{filter:none;background:rgb(from var(--accent) r g b/22%)}
 .sf-chat-console .sf-row[data-role="omp.btn"][data-tone=accent] .sf-kbd .kbd,.sf-chat-console .sf-row[data-role="omp.btn"][data-tone=error] .sf-kbd .kbd{color:inherit}
 .sf-chat-console .sf-row[data-role="omp.btn"][data-tone=error]{background:none;box-shadow:none;color:var(--sf-p-error,var(--bad))}
-.sf-chat-console .sf-row[data-role="omp.btn"][data-tone=error]:hover{background:rgba(var(--sf-bad-rgb),.1)}
+.sf-chat-console .sf-row[data-role="omp.btn"][data-tone=error]:hover{background:rgb(from var(--sf-bad) r g b/10%)}
 .sf-chat-console .sf-row[data-role="omp.btn"][data-tone=muted]:hover{background:none;color:var(--t4)}
 
 /* ask: ( ) / (•) radios, [ ] / [x] checks, the recommended tag as text */
@@ -725,10 +719,10 @@
 .sf-chat-console [data-role="omp.plan.feedback"]{border-radius:3px}
 .sf-chat-console .sf-list[data-role="omp.plan.options"] .sf-item,.sf-chat-console .sf-list[data-role="omp.plan.options"] .sf-item:first-child{height:24px;min-height:24px;
   padding:0 var(--sf-cw);border-radius:3px;background:none;box-shadow:none;font-weight:400;color:var(--t3)}
-.sf-chat-console .sf-list[data-role="omp.plan.options"] .sf-item:first-child{background:rgba(var(--accent-rgb),.16);font-weight:500;color:var(--accent-ink)}
+.sf-chat-console .sf-list[data-role="omp.plan.options"] .sf-item:first-child{background:rgb(from var(--accent) r g b/16%);font-weight:500;color:var(--accent-ink)}
 .sf-chat-console .sf-list[data-role="omp.plan.options"] .sf-item.sel,.sf-chat-console .sf-list[data-role="omp.plan.options"] .sf-item.sel:hover{
-  background:none;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.6);color:var(--t1)}
-.sf-chat-console .sf-list[data-role="omp.plan.options"] .sf-item:first-child.sel{background:rgba(var(--accent-rgb),.16);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.6);color:var(--accent-ink)}
+  background:none;box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/60%);color:var(--t1)}
+.sf-chat-console .sf-list[data-role="omp.plan.options"] .sf-item:first-child.sel{background:rgb(from var(--accent) r g b/16%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/60%);color:var(--accent-ink)}
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-list[data-role="omp.plan.options"] .sf-item.sel::after{display:none}
 .sf-chat-console .sf-list[data-role="omp.plan.options"] .sf-item-hint .kbd{background:none}
 
@@ -766,7 +760,7 @@
 .sf-chat-console .sf-prefs .pf-mark{width:18px;height:18px;border-radius:3px;box-shadow:none}
 .sf-chat-console .sf-prefs .pf-mark .ico{width:11px;height:11px}
 .sf-chat-console .sf-prefs .pf-search{height:26px;margin:0 10px;gap:0;padding:0 var(--sf-cw);border-radius:3px;background:var(--cn-box);box-shadow:inset 0 0 0 1px var(--l3);color:var(--t3)}
-.sf-chat-console .sf-prefs .pf-search:focus-within{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55)}
+.sf-chat-console .sf-prefs .pf-search:focus-within{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%)}
 .sf-chat-console .sf-prefs .pf-search .ico{display:none}
 .sf-chat-console .sf-prefs .pf-search::before{content:"❯ ";flex:none;white-space:pre;color:var(--accent)}
 .sf-chat-console .sf-prefs .pf-caret{width:var(--sf-cw);height:var(--sf-lh);margin:0 calc(0px - var(--sf-cw)) 0 0;border-radius:0;background:var(--t2);opacity:.75}
@@ -838,8 +832,8 @@
   box-shadow:inset 0 0 0 1px var(--l3);font-weight:400;color:var(--t1)}
 [data-theme] .sf-chat-console .sf-prefs .btn:hover{background:var(--l1);box-shadow:inset 0 0 0 1px var(--l4)}
 .sf-chat-console .sf-prefs .btn:active{transform:none}
-[data-theme] .sf-chat-console .sf-prefs .btn.on{background:rgba(var(--accent-rgb),.16);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.3);color:var(--accent-ink)}
-[data-theme] .sf-chat-console .sf-prefs .btn.accent{background:rgba(var(--accent-rgb),.16);box-shadow:none;color:var(--accent-ink)}
+[data-theme] .sf-chat-console .sf-prefs .btn.on{background:rgb(from var(--accent) r g b/16%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/30%);color:var(--accent-ink)}
+[data-theme] .sf-chat-console .sf-prefs .btn.accent{background:rgb(from var(--accent) r g b/16%);box-shadow:none;color:var(--accent-ink)}
 .sf-chat-console .sf-prefs .pf-pick .ico{display:none}
 .sf-chat-console .sf-prefs .pf-pick::after{content:"▾";color:var(--t4)}
 .sf-chat-console .sf-prefs .icon-btn{width:22px;height:22px;border-radius:3px}
@@ -853,13 +847,13 @@
 .sf-chat-console .sf-prefs .pf-seg button,[data-theme] .sf-chat-console .sf-prefs .pf-seg button.on{height:100%;padding:0 var(--sf-cw);border-radius:0;background:none;
   box-shadow:inset -1px 0 0 var(--l2);font-weight:400;color:var(--t3)}
 .sf-chat-console .sf-prefs .pf-seg button:last-child{box-shadow:none}
-[data-theme] .sf-chat-console .sf-prefs .pf-seg button.on{background:rgba(var(--accent-rgb),.16);font-weight:500;color:var(--accent-ink)}
+[data-theme] .sf-chat-console .sf-prefs .pf-seg button.on{background:rgb(from var(--accent) r g b/16%);font-weight:500;color:var(--accent-ink)}
 .sf-chat-console .sf-prefs .pf-step{height:22px;border-radius:3px;background:none;box-shadow:inset 0 0 0 1px var(--l3)}
 .sf-chat-console .sf-prefs .pf-step button{width:22px;height:22px;border-radius:0}
 .sf-chat-console .sf-prefs .pf-step .v{min-width:calc(8 * var(--sf-cw))}
 .sf-chat-console .sf-prefs .pf-in,.sf-chat-console .sf-prefs .pf-area{height:22px;padding:0 var(--sf-cw);border-radius:3px;background:var(--cn-box);box-shadow:inset 0 0 0 1px var(--l3)}
 .sf-chat-console .sf-prefs .pf-area{height:150px;padding:4px var(--sf-cw);line-height:var(--sf-lh)}
-.sf-chat-console .sf-prefs .pf-in.editing{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55)}
+.sf-chat-console .sf-prefs .pf-in.editing{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%)}
 /* the choice menu: a hairline box of rows; ✓ marks the current value */
 .sf-chat-console .sf-prefs .pop{padding:4px 0;border-radius:3px;background:var(--cn-pane);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:0 0 0 1px var(--l3)}
 .sf-chat-console .sf-prefs .pop .mi{position:relative;height:auto;min-height:24px;gap:var(--sf-cw);padding:3px 10px 3px var(--sf-cw);border-radius:0}
@@ -877,7 +871,7 @@
 .sf-chat-console .sf-prefs .pf-chip::before{content:"[ ] ";white-space:pre;color:var(--t4)}
 .sf-chat-console .sf-prefs .pf-chip.on{color:var(--t1)}
 .sf-chat-console .sf-prefs .pf-chip.on::before{content:"[x] ";color:var(--accent-ink)}
-.sf-chat-console .sf-prefs :is(.pf-chip,.pf-oi).sel{outline:1px solid rgba(var(--accent-rgb),.6);outline-offset:0}
+.sf-chat-console .sf-prefs :is(.pf-chip,.pf-oi).sel{outline:1px solid rgb(from var(--accent) r g b/60%);outline-offset:0}
 .sf-chat-console .sf-prefs .pf-order{gap:0;padding:0;border-radius:3px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
 .sf-chat-console .sf-prefs .pf-oi{min-height:0;gap:var(--sf-cw);padding:3px var(--sf-cw) 3px 0;border-radius:0}
 .sf-chat-console .sf-prefs .pf-oi .n{color:var(--t4)}
@@ -902,10 +896,10 @@
 .sf-chat-console [data-role="omp.app.fresh"]{color:var(--t4)}
 .sf-chat-console [data-role="omp.app.empty-title"]{font-weight:600}
 .sf-chat-console .sf-icon[data-role^="omp.app.ibtn"]{width:24px;height:24px;border-radius:3px}
-.sf-chat-console .sf-icon[data-role="omp.app.ibtn.set"]{background:rgba(var(--accent-rgb),.16)}
+.sf-chat-console .sf-icon[data-role="omp.app.ibtn.set"]{background:rgb(from var(--accent) r g b/16%)}
 .sf-chat-console .sf-row[data-role="omp.app.qbtn"]{height:22px;padding:0 var(--sf-cw);border-radius:3px;font-weight:400;color:var(--t3)}
-.sf-chat-console .sf-row[data-role="omp.app.confirm"]{border-radius:0;background:linear-gradient(90deg,rgba(var(--tc),.1),transparent 70%);
-  box-shadow:inset 0 1px 0 rgba(var(--tc),.25),inset 0 -1px 0 rgba(var(--tc),.25)}
+.sf-chat-console .sf-row[data-role="omp.app.confirm"]{border-radius:0;background:linear-gradient(90deg,rgb(from var(--tc) r g b/10%),transparent 70%);
+  box-shadow:inset 0 1px 0 rgb(from var(--tc) r g b/25%),inset 0 -1px 0 rgb(from var(--tc) r g b/25%)}
 .sf-chat-console .sf-tabs[data-role="omp.app.seg"]{align-self:center}
 /* git: the diff in a hairline well; the changes sheet's rows take the selection */
 .sf-chat-console .sf-diff[data-role="omp.app.git.diff"]{border-radius:3px;box-shadow:inset 0 0 0 1px var(--l2)}
@@ -919,7 +913,7 @@
 .sf-chat-console :is(.sf-picker,.sf-overlay,.sf-prefs,[data-role^="omp.overlay."],[data-role^="omp.app."],[data-role^="omp.cleanse."],[data-role="omp.welcome"],[data-role="omp.jobs"],[data-role="omp.context"]) .sf-list[data-role="omp.app.git.files"] .sf-item.sel::after{
   left:0;width:var(--sf-cw)}
 .sf-chat-console .sf-item[data-role^="omp.app.git.file"] .sf-item-value{font-weight:400;color:var(--t4)}
-.sf-chat-console .sf-item[data-role^="omp.app.git.file"] .sf-item-hint .kbd{min-width:0;height:auto;padding:0;border-radius:0;background:none;font-weight:600;color:rgb(var(--tc))}
+.sf-chat-console .sf-item[data-role^="omp.app.git.file"] .sf-item-hint .kbd{min-width:0;height:auto;padding:0;border-radius:0;background:none;font-weight:600;color:var(--tc)}
 .sf-chat-console .sf-item[data-role^="omp.app.git.file"][data-tone=muted] .sf-item-hint .kbd{background:none;color:var(--t3)}
 .sf-chat-console .sf-list[data-role="omp.app.git.files"] .sf-list-empty{color:var(--t4)}
 /* the commit composer: plain fields, a hairline box while one edits; [x] toggles */
@@ -928,7 +922,7 @@
 .sf-chat-console [data-role="omp.app.git.summary.on"] .sf-input,.sf-chat-console .sf-editor[data-role="omp.app.git.body.on"],.sf-chat-console .sf-input[data-role="omp.app.git.field.on"]{
   background:none;box-shadow:none}
 .sf-chat-console [data-role$=".on"]:is([data-role^="omp.app.git.summary"],[data-role^="omp.app.git.body"],[data-role^="omp.app.git.field"]){
-  background:var(--cn-box);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45)}
+  background:var(--cn-box);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/45%)}
 .sf-chat-console .sf-row[data-role^="omp.app.git.toggle"]{height:22px;gap:0;padding:0 var(--sf-cw);border-radius:3px;font-weight:400;color:var(--t2)}
 .sf-chat-console .sf-row[data-role^="omp.app.git.toggle"] .sf-icon{display:none}
 .sf-chat-console .sf-row[data-role^="omp.app.git.toggle"]::before{content:"[ ] ";white-space:pre;color:var(--t4)}

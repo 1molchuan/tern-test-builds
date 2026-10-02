@@ -1,7 +1,6 @@
 /* syntax highlighting (highlight::Token) .tk-* classes, kit-only */
 /* the eleven categories on the Stencil lane hues, deepened for light pages and lifted for dark ones; painters read --tk-* through computed style */
-:root{--tk-comment:var(--t3);--tk-keyword:#8a3fd6;--tk-function:#2448c4;--tk-variable:var(--t1);--tk-string:#1d7f52;--tk-number:#b25e00;--tk-type:#0b7894;--tk-operator:#c2335f;--tk-punct:var(--t2);--tk-inserted:var(--ok);--tk-deleted:var(--bad)}
-[data-theme=dark]{--tk-keyword:#c29bff;--tk-function:#8fb6ff;--tk-string:#5fd39c;--tk-number:#f5b54a;--tk-type:#4fd2ee;--tk-operator:#ff8db2}
+:root{--tk-comment:var(--t3);--tk-keyword:light-dark(#8a3fd6,#c29bff);--tk-function:light-dark(#2448c4,#8fb6ff);--tk-variable:var(--t1);--tk-string:light-dark(#1d7f52,#5fd39c);--tk-number:light-dark(#b25e00,#f5b54a);--tk-type:light-dark(#0b7894,#4fd2ee);--tk-operator:light-dark(#c2335f,#ff8db2);--tk-punct:var(--t2);--tk-inserted:var(--ok);--tk-deleted:var(--bad)}
 .tk-comment{color:var(--tk-comment)}
 .tk-keyword{color:var(--tk-keyword)}
 .tk-function{color:var(--tk-function)}

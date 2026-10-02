@@ -4,10 +4,8 @@
 .pf.on{display:flex}
 
 /* nav */
-.pf-nav{width:236px;flex:none;display:flex;flex-direction:column;gap:16px;padding:14px 12px;overflow-y:auto;scrollbar-width:none;background:var(--raise);box-shadow:inset -1px 0 0 var(--l2)}
-[data-theme=dark] .pf-nav{background:var(--panel)}
-html.glass .pf-nav{background:rgba(24,26,44,.03)}
-html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
+.pf-nav{width:236px;flex:none;display:flex;flex-direction:column;gap:16px;padding:14px 12px;overflow-y:auto;scrollbar-width:none;background:light-dark(var(--raise),var(--panel));box-shadow:inset -1px 0 0 var(--l2)}
+html.glass .pf-nav{background:light-dark(rgba(24,26,44,.03),rgba(255,255,255,.025))}
 .pf-brand{display:flex;align-items:center;gap:10px;height:36px;padding:0 6px;font-size:14px;font-weight:600;letter-spacing:-.01em;color:var(--t1)}
 .pf-mark{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;color:#fff;background:var(--grad);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 12px -4px rgba(59,108,255,.6)}
 .pf-mark .ico{width:14px;height:14px}
@@ -23,7 +21,7 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 
 /* search */
 .pf-search{display:flex;align-items:center;gap:8px;height:30px;margin:-6px 0 -2px;padding:0 10px;border-radius:8px;color:var(--t3);background:var(--well);box-shadow:inset 0 0 0 1px var(--l2);transition:box-shadow .15s}
-.pf-search:focus-within{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
+.pf-search:focus-within{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%),0 0 0 3px rgb(from var(--accent) r g b/13%)}
 .pf-search .ico{width:14px;height:14px;flex:none}
 .pf-search input{flex:1;min-width:0;height:100%;padding:0;border:0;background:transparent;font-size:13px;color:var(--t1)}
 .pf-search input::placeholder{color:var(--t4)}
@@ -74,23 +72,22 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-add .pf-rec{display:none;font-size:11.5px;white-space:nowrap}
 .pf-row:hover .pf-add,.pf-row.focus .pf-add,.pf-row:focus-visible .pf-add,.pf-row:focus-within .pf-add,.pf-add:focus-visible{opacity:1}
 .pf-add:hover{color:var(--t1);background:var(--l1)}
-.pf-add.rec{opacity:1;padding:0 8px;color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
+.pf-add.rec{opacity:1;padding:0 8px;color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%),0 0 0 3px rgb(from var(--accent) r g b/13%)}
 .pf-add.rec .ico{display:none}
 .pf-add.rec .pf-rec{display:inline}
-.pf-add.rec.bad{color:var(--bad);background:rgba(229,72,77,.08);box-shadow:inset 0 0 0 1px rgba(229,72,77,.5)}
+.pf-add.rec.bad{color:var(--bad);background:rgb(from var(--bad) r g b/8%);box-shadow:inset 0 0 0 1px rgb(from var(--bad) r g b/50%)}
 
 /* text fields */
 .pf-in{width:260px;height:32px;padding:0 10px;border:0;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2);font-size:13px;color:var(--t1);transition:box-shadow .15s}
 .pf-in.mono{font-size:12.5px}
 .pf-in::placeholder{color:var(--t4)}
-.pf-in:focus,.pf-area:focus{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
+.pf-in:focus,.pf-area:focus{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%),0 0 0 3px rgb(from var(--accent) r g b/13%)}
 .pf-area{width:100%;height:150px;padding:10px 12px;border:0;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2);font-size:12.5px;line-height:1.6;color:var(--t1);transition:box-shadow .15s}
 
 /* switch: the knob slides on `left`, not a transform, so both ends snap to
    whole px like the track under a fractional zoom (a transformed box snaps
    from its unrounded translation and loses its inset on the right) */
-.pf-sw{position:relative;width:36px;height:22px;flex:none;border-radius:999px;background:var(--l3);box-shadow:inset 0 0 0 1px var(--l1);transition:background .25s var(--out)}
-[data-theme=dark] .pf-sw{background:rgba(255,255,255,.13)}
+.pf-sw{position:relative;width:36px;height:22px;flex:none;border-radius:999px;background:light-dark(var(--l3),rgba(255,255,255,.13));box-shadow:inset 0 0 0 1px var(--l1);transition:background .25s var(--out)}
 .pf-sw .knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.06);transition:left .32s var(--out)}
 .pf-sw.on{background:var(--accent);box-shadow:inset 0 0 0 1px rgba(0,0,0,.04)}
 .pf-sw.on .knob{left:16px}
@@ -106,8 +103,8 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-seg{display:flex;padding:2px;border-radius:9px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
 .pf-seg button{height:28px;padding:0 12px;text-align:center;border-radius:7px;font-size:12.5px;font-weight:500;white-space:nowrap;color:var(--t3);transition:color .2s,background .2s,box-shadow .2s}
 .pf-seg button:hover{color:var(--t2)}
-.pf-seg button.on{color:var(--t1);background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--l1)}
-[data-theme=dark] .pf-seg button.on{background:var(--raise);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 0 0 1px var(--l2)}
+.pf-seg button.on{color:var(--t1);background:light-dark(var(--card),var(--raise));box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--l1)}
+[data-theme=dark] .pf-seg button.on{box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 0 0 1px var(--l2)}
 .pf-row.stack .pf-seg{flex:1}
 .pf-row.stack .pf-seg button{flex:1 1 0}
 
@@ -133,7 +130,7 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-item .icon-btn{width:24px;height:24px;opacity:0}
 .pf-item .icon-btn .ico{width:13px;height:13px}
 .pf-item:hover .icon-btn,.pf-item:focus-visible .icon-btn,.pf-item:focus-within .icon-btn{opacity:1}
-.pf-item:focus-visible{box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
+.pf-item:focus-visible{box-shadow:inset 0 0 0 1.5px rgb(from var(--accent) r g b/55%),0 0 0 3px rgb(from var(--accent) r g b/13%)}
 .pf-empty{padding:14px 12px;font-size:12.5px;color:var(--t3)}
 .pf-inline{display:flex;gap:8px;padding:10px 12px 12px}
 .pf-inline .pf-in{flex:1;width:auto}
@@ -164,13 +161,13 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-row.off{opacity:.5}
 .pf-row.off .pf-ctl{pointer-events:none}
 /* keyboard focus on a row (omp's `.focus`, the kit page's own :focus-visible) and its section's title */
-.pf-row.focus,.pf-row:focus-visible{border-radius:12px;box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
-.pf-rows>.pf-row.focus:not(:first-child),.pf-rows>.pf-row:focus-visible:not(:first-child){box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
+.pf-row.focus,.pf-row:focus-visible{border-radius:12px;box-shadow:inset 0 0 0 1.5px rgb(from var(--accent) r g b/55%),0 0 0 3px rgb(from var(--accent) r g b/13%)}
+.pf-rows>.pf-row.focus:not(:first-child),.pf-rows>.pf-row:focus-visible:not(:first-child){box-shadow:inset 0 0 0 1.5px rgb(from var(--accent) r g b/55%),0 0 0 3px rgb(from var(--accent) r g b/13%)}
 .pf-sec.focus>.pf-sec-t{color:var(--accent-ink)}
 .pf-reset{height:24px;padding:0 8px;border-radius:6px;font-size:12px;color:var(--t3);opacity:0;transition:opacity .15s,background .15s,color .15s}
 .pf-row:hover .pf-reset,.pf-row.focus .pf-reset,.pf-row:focus-visible .pf-reset,.pf-row:focus-within .pf-reset,.pf-reset:focus-visible{opacity:1}
 .pf-reset:hover{background:var(--l1);color:var(--t1)}
-.pf-lbl mark{padding:0 1px;border-radius:3px;color:inherit;background:rgba(var(--accent-rgb),.2)}
+.pf-lbl mark{padding:0 1px;border-radius:3px;color:inherit;background:rgb(from var(--accent) r g b/20%)}
 
 /* popup choice: the current value as a button, the options in a kit .pop under it. Long options wrap: the menu is
    capped at 420px and at the room its host measures left of the button (--pf-room); `.pop.pf-menu .mi` outranks the
@@ -182,7 +179,7 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-pick .ico{color:var(--t3)}
 .pf-menu{position:absolute;top:calc(100% + 4px);right:0;left:auto;max-width:min(420px,var(--pf-room,420px));max-height:340px;overflow-y:auto;scrollbar-width:thin}
 .pop.pf-menu .mi{height:auto;min-height:34px;padding:6px 10px 6px 6px;text-align:left}
-.pf-menu .mi.sel{background:rgba(var(--accent-rgb),.12)}
+.pf-menu .mi.sel{background:rgb(from var(--accent) r g b/12%)}
 .pf-check{width:16px;flex:none;display:grid;place-items:center;color:var(--accent-ink)}
 .pf-check .ico{width:13px;height:13px;color:inherit}
 .pf-ml{display:flex;flex-direction:column;min-width:0;gap:1px}
@@ -194,8 +191,8 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-chip{height:28px;display:inline-flex;align-items:center;gap:6px;padding:0 11px;border-radius:999px;font-size:12.5px;color:var(--t2);background:var(--well);box-shadow:inset 0 0 0 1px var(--l2);transition:background .15s,color .15s,box-shadow .15s}
 .pf-chip:hover{color:var(--t1)}
 .pf-chip .ico{width:12px;height:12px}
-.pf-chip.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.25)}
-.pf-chip.sel,.pf-oi.sel{outline:2px solid rgba(var(--accent-rgb),.45);outline-offset:1px}
+.pf-chip.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/25%)}
+.pf-chip.sel,.pf-oi.sel{outline:2px solid rgb(from var(--accent) r g b/45%);outline-offset:1px}
 .pf-order{display:flex;flex-direction:column;gap:1px;padding:3px;border-radius:10px;background:var(--well);box-shadow:inset 0 0 0 1px var(--l2)}
 .pf-oi{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 10px 4px 4px;border-radius:8px;font-size:13px;color:var(--t2);transition:background .15s}
 .pf-oi:hover{background:var(--l1)}
@@ -220,12 +217,10 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 
 /* sheet (Form::Sheet): docked beside a live surface, which the app sizes and places; a header (title, close, search, the pages
    as an icon tab strip over a hairline) over a narrow document whose rows wrap their controls under the label when short of room */
-.pf.sheet{flex-direction:column;background:var(--raise);box-shadow:inset 1px 0 0 var(--l2)}
+.pf.sheet{flex-direction:column;background:light-dark(var(--raise),var(--panel));box-shadow:inset 1px 0 0 var(--l2)}
 .pf.sheet.on{animation:pfSheet .32s var(--out)}
 @keyframes pfSheet{from{opacity:0;transform:translateX(14px)}}
-[data-theme=dark] .pf.sheet{background:var(--panel)}
-html.glass .pf.sheet{background:rgba(24,26,44,.03)}
-html.glass[data-theme=dark] .pf.sheet{background:rgba(255,255,255,.025)}
+html.glass .pf.sheet{background:light-dark(rgba(24,26,44,.03),rgba(255,255,255,.025))}
 .pf.sheet .pf-nav{width:auto;flex:none;gap:8px;padding:8px 12px 0;overflow:visible;background:none;box-shadow:inset 0 -1px 0 var(--l1)}
 .pf.sheet .pf-brand{height:36px;gap:9px;padding:0 0 0 2px;font-size:14px;font-weight:550}
 .pf.sheet .pf-mark{width:22px;height:22px;border-radius:7px}
@@ -247,7 +242,7 @@ html.glass[data-theme=dark] .pf.sheet{background:rgba(255,255,255,.025)}
 .pf.sheet .pf-nav .nav-row.on,[data-theme=dark] .pf.sheet .pf-nav .nav-row.on{background:none;box-shadow:none;color:var(--accent)}
 .pf.sheet .pf-nav .nav-row.on .ico{stroke:currentColor;color:var(--accent)}
 .pf.sheet .pf-nav .nav-row.on::after{content:"";position:absolute;left:8px;right:8px;bottom:-4px;height:2px;border-radius:1px;background:var(--accent)}
-.pf.sheet .pf-nav .nav-row:focus-visible{box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
+.pf.sheet .pf-nav .nav-row:focus-visible{box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgb(from var(--accent) r g b/18%)}
 .pf.sheet .pf-doc{max-width:none;margin:0;padding:18px 16px 64px}
 .pf.sheet .pf-head{padding-bottom:16px}
 .pf.sheet .pf-eyebrow{margin-bottom:6px}

@@ -8,7 +8,7 @@
 .ed-img-stage{position:absolute;inset:0;outline:none;touch-action:none}
 .ed-img-stage.pan,.ed-img-stage.space{cursor:grab}
 .ed-img-stage.dragging{cursor:grabbing}
-.ed-img-stage:focus-visible{box-shadow:inset 0 0 0 1px var(--accent),inset 0 0 0 3px rgba(var(--accent-rgb),.18)}
+.ed-img-stage:focus-visible{box-shadow:inset 0 0 0 1px var(--accent),inset 0 0 0 3px rgb(from var(--accent) r g b/18%)}
 
 /* the SVG preview beside its source */
 .ed[data-kind=svg][data-mode=source] .ed-img{flex:0 0 42%;box-shadow:inset 1px 0 0 var(--l1)}
@@ -39,7 +39,7 @@
 .ed-img.paused .ed-play .ico:first-child{display:none}
 .ed-img.paused .ed-play .ico:last-child{display:block}
 .ed-anim-n{min-width:68px;padding:0 4px;text-align:center;font:12px var(--mono);font-variant-numeric:tabular-nums;color:var(--t2)}
-.ed-loop.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+.ed-loop.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 
 /* ---------- toolbar controls */
 .ed-img-tools{display:flex;align-items:center;gap:2px}
@@ -47,7 +47,7 @@
   font:12px var(--mono);font-variant-numeric:tabular-nums;color:var(--t2);transition:background .15s,color .15s}
 .ed-zoom:hover{background:var(--l1);color:var(--t1)}
 .ed-zoom .ico{width:12px;height:12px;color:var(--t3)}
-.ed-info-btn.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+.ed-info-btn.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 .pop .ed-mck{display:inline-block;width:15px;height:15px;flex:none}
 
 /* ---------- the ⓘ popover (glass) */

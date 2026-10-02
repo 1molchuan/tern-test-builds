@@ -51,9 +51,9 @@
 .sq-ce-null.on{display:block}
 
 .sq-ce-ext{display:none;flex:none;align-items:center;gap:8px;margin:6px 8px 0;padding:5px 5px 5px 10px;border-radius:10px;font-size:12px;color:var(--t2);
-  background:rgba(var(--accent-rgb),.06);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.18)}
+  background:rgb(from var(--accent) r g b/6%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/18%)}
 .sq-ce-ext.on{display:flex;animation:sqCeIn .22s var(--out)}
-.sq-ce-ext.changed{color:var(--t1);background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.32)}
+.sq-ce-ext.changed{color:var(--t1);background:rgb(from var(--accent) r g b/12%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/32%)}
 .sq-ce-ext>.ico{flex:none;width:14px;height:14px;color:var(--accent-ink)}
 .sq-ce-ext-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sq-ce-ext .btn.sm{height:24px;padding:0 9px;font-size:12px}
@@ -65,11 +65,11 @@
 .sq-ce-err.on{display:block}
 .sq-ce-ovr{cursor:default;font:500 10.5px/18px var(--mono);color:var(--t2);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2)}
 .sq-ce-ovr:hover{color:var(--t1);background:var(--l2)}
-.sq-ce-ovr.ovr{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
-.sq-ce-ovr.ovr:hover{background:rgba(var(--accent-rgb),.16)}
+.sq-ce-ovr.ovr{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%)}
+.sq-ce-ovr.ovr:hover{background:rgb(from var(--accent) r g b/16%)}
 .sq-ce-apply{flex:none;height:26px;gap:6px;padding:0 6px 0 10px;font-size:12px}
 .sq-ce-apply .kbds{opacity:.7}
-.sq-ce-apply.dirty{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.3)}
+.sq-ce-apply.dirty{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/30%)}
 
 /* the hex editor: rows of 20px (hex.rs ROW_H), bytes as wide as the Data Browser font needs (em) */
 .sq-hex{display:none;position:relative;flex:1;min-height:0;outline:none;font:var(--sq-ce-font,12px)/20px var(--mono);color:var(--t1);font-variant-numeric:tabular-nums}
@@ -85,13 +85,11 @@
 .sq-hex-a{flex:none;display:flex;margin-left:12px;padding-left:10px;box-shadow:inset 1px 0 0 var(--l1)}
 .sq-hex-a .b{width:.66em;height:18px;line-height:18px;text-align:center;border-radius:2px}
 .sq-hex .b.zero,.sq-hex .b.np{color:var(--t4)}
-.sq-hex .b.sel{background:rgba(var(--accent-rgb),.16)}
+.sq-hex .b.sel{background:light-dark(rgb(from var(--accent) r g b/16%),rgb(from var(--accent) r g b/26%))}
 .sq-hex .b.cur{box-shadow:inset 2px 0 0 var(--accent)}
-.sq-hex.ovr .b.cur{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55)}
-.sq-hex.ovr:focus .b.cur{color:#fff;background:var(--accent);box-shadow:none}
-.sq-hex.ovr:focus .b.cur.lo{color:var(--t1);background:linear-gradient(90deg,rgba(var(--accent-rgb),.18) 50%,rgba(var(--accent-rgb),.55) 50%)}
-.sq-hex .b.cur2{box-shadow:inset 0 -2px 0 rgba(var(--accent-rgb),.5)}
+.sq-hex.ovr .b.cur{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%)}
+.sq-hex.ovr:focus .b.cur{color:light-dark(#fff,#000);background:var(--accent);box-shadow:none}
+.sq-hex.ovr:focus .b.cur.lo{color:var(--t1);background:linear-gradient(90deg,rgb(from var(--accent) r g b/18%) 50%,rgb(from var(--accent) r g b/55%) 50%)}
+.sq-hex .b.cur2{box-shadow:inset 0 -2px 0 rgb(from var(--accent) r g b/50%)}
 .sq-hex .b.slot.cur{box-shadow:inset 2px 0 0 var(--accent)}
-.sq-hex.ro .b.cur,.sq-hex.ro.ovr:focus .b.cur{color:inherit;background:rgba(var(--accent-rgb),.14);box-shadow:none}
-[data-theme=dark] .sq-hex .b.sel{background:rgba(var(--accent-rgb),.26)}
-[data-theme=dark] .sq-hex.ovr:focus .b.cur{color:#000}
+.sq-hex.ro .b.cur,.sq-hex.ro.ovr:focus .b.cur{color:inherit;background:rgb(from var(--accent) r g b/14%);box-shadow:none}

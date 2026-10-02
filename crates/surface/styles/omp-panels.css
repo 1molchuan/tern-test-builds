@@ -43,7 +43,7 @@
 @keyframes omp-confetti{from{opacity:0;transform:translateY(-40px) scale(.6)}30%{opacity:1}to{opacity:0;transform:translateY(120px) scale(1.1)}}
 /* error banner (§9.7): an error-tinted strip in the dock with its Details action */
 .sf-row[data-role="omp.errorBanner"]{gap:10px;margin:0 0 8px;padding:8px 10px 8px 14px;border-radius:10px;color:var(--t1);
-  background:rgba(var(--sf-bad-rgb),.08);box-shadow:inset 0 0 0 1px rgba(var(--sf-bad-rgb),.22),inset 2px 0 0 var(--bad);
+  background:rgb(from var(--sf-bad) r g b/8%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-bad) r g b/22%),inset 2px 0 0 var(--bad);
   >.sf-text:first-child{flex:1 1 auto;min-width:0}
 }
 
@@ -55,11 +55,11 @@
   &:hover{color:var(--t1);background:var(--l2)}
   &:active{transform:scale(.98)}
   .sf-kbd .kbd{height:16px;min-width:16px;font-size:10px;opacity:.8}
-  &[data-tone=accent]{color:#fff;background:var(--grad,var(--accent));box-shadow:0 1px 0 rgba(255,255,255,.18) inset,0 6px 16px -8px rgba(var(--accent-rgb),.8);
+  &[data-tone=accent]{color:#fff;background:var(--grad,var(--accent));box-shadow:0 1px 0 rgba(255,255,255,.18) inset,0 6px 16px -8px rgb(from var(--accent) r g b/80%);
     &:hover{filter:brightness(1.06)}
     .sf-kbd .kbd{color:#fff;background:rgba(255,255,255,.18);box-shadow:none}
   }
-  &[data-tone=error]{color:var(--bad);background:rgba(var(--tc),.08);box-shadow:inset 0 0 0 1px rgba(var(--tc),.22)}
+  &[data-tone=error]{color:var(--bad);background:rgb(from var(--tc) r g b/8%);box-shadow:inset 0 0 0 1px rgb(from var(--tc) r g b/22%)}
   .sf-text{white-space:pre}
 }
 
@@ -175,9 +175,9 @@
   >.sf-list-scroll>.sf-list-slot,.sf-list-slot{flex-direction:row;flex-wrap:wrap;gap:6px}
   .sf-item{height:30px;min-height:30px;padding:0 12px;border-radius:8px;font:500 12.5px/1 var(--sans);color:var(--t2);background:var(--chip-bg,var(--l1));box-shadow:inset 0 0 0 1px var(--l2);
     .sf-item-detail{display:none}
-    &.sel{color:var(--t1);box-shadow:inset 0 0 0 1px var(--l3),0 0 0 3px rgba(var(--accent-rgb),.25)}
-    &:first-child{color:#fff;background:var(--grad,var(--accent));box-shadow:0 6px 16px -8px rgba(var(--accent-rgb),.8);
-      &.sel{box-shadow:0 0 0 3px rgba(var(--accent-rgb),.3),0 6px 16px -8px rgba(var(--accent-rgb),.8)}
+    &.sel{color:var(--t1);box-shadow:inset 0 0 0 1px var(--l3),0 0 0 3px rgb(from var(--accent) r g b/25%)}
+    &:first-child{color:#fff;background:var(--grad,var(--accent));box-shadow:0 6px 16px -8px rgb(from var(--accent) r g b/80%);
+      &.sel{box-shadow:0 0 0 3px rgb(from var(--accent) r g b/30%),0 6px 16px -8px rgb(from var(--accent) r g b/80%)}
     }
   }
 }
@@ -209,7 +209,7 @@
     &.sel::before{box-shadow:inset 0 0 0 1.5px var(--accent)}
   }
   .sf-item-value{height:18px;padding:0 7px;border-radius:999px;font:500 11px/18px var(--sans);
-    color:var(--accent-ink,var(--accent));background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22);
+    color:var(--accent-ink,var(--accent));background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
     .sf-t-accent{color:inherit}
   }
 }

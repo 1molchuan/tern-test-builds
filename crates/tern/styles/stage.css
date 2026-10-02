@@ -35,7 +35,7 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .tn-hb{width:24px;height:24px;border-radius:7px;flex:none;opacity:0;transition:opacity .15s,background .15s,color .15s}
 .tn-pane:hover .tn-hb,.tn-pane.on .tn-hb,.tn-hb.on,.tn-head:focus-within .tn-hb{opacity:1}
 .tn-hb .ico{width:13px;height:13px}
-.tn-hb.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+.tn-hb.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 .tn-body{position:relative;flex:1;min-height:0;min-width:0;display:flex}
 
 /* ⌘ over a path in terminal output (termlinks): an accent underline under the path (a segment per row it wraps over), a hand pointer */
@@ -66,7 +66,7 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 
 /* bell */
 .tn-pane.bell .tn-body::after{content:"";position:absolute;inset:0;z-index:6;pointer-events:none;
-  background:rgba(var(--ink-pen-rgb),.06);box-shadow:inset 0 0 0 2px rgba(var(--ink-pen-rgb),.5);animation:tnBell .65s var(--out) forwards}
+  background:rgb(from var(--ink-pen) r g b/6%);box-shadow:inset 0 0 0 2px rgb(from var(--ink-pen) r g b/50%);animation:tnBell .65s var(--out) forwards}
 @keyframes tnBell{from{opacity:1}to{opacity:0}}
 
 /* progress (OSC 9;4): along the body's top edge, clipped by its rounded box where a layout rounds it */
@@ -87,7 +87,7 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
   box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);animation:tnRise .32s var(--out)}
 @keyframes tnRise{from{opacity:0;transform:translateY(6px)}}
 .tn-card-ic{width:34px;height:34px;margin-bottom:5px;border-radius:50%;display:grid;place-items:center;color:var(--bad);
-  background:rgba(229,72,77,.1);box-shadow:inset 0 0 0 1px rgba(229,72,77,.2)}
+  background:rgb(from var(--bad) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--bad) r g b/20%)}
 .tn-card-ic .ico{width:16px;height:16px}
 .tn-card-t{font-size:14.5px;font-weight:550;letter-spacing:-.012em;color:var(--t1)}
 .tn-card-s{font:12px/1.45 var(--mono);color:var(--t3);text-align:center;overflow-wrap:anywhere}
@@ -134,15 +134,15 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .tn-div::before{content:"";position:absolute;background:var(--l2);transition:background .15s var(--ease)}
 .tn-div.row::before{left:3px;top:0;bottom:0;width:1px}
 .tn-div.col::before{top:3px;left:0;right:0;height:1px}
-.tn-div:hover::before,.tn-div.dragging::before{background:rgba(var(--accent-rgb),.55)}
+.tn-div:hover::before,.tn-div.dragging::before{background:rgb(from var(--accent) r g b/55%)}
 
 /* ---------- empty state */
 .tn-empty{position:absolute;inset:0;z-index:2;display:none;flex-direction:column;align-items:center;justify-content:center;gap:6px;zoom:var(--tn-zoom,1)}
 .tn-stage.empty .tn-empty{display:flex;animation:tnRise .4s var(--out)}
 .tn-ring{width:52px;height:52px;margin-bottom:12px;border-radius:50%;position:relative;display:grid;place-items:center;color:var(--t2);
-  background:radial-gradient(circle,var(--l1),transparent 72%);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
+  background:radial-gradient(circle,var(--l1),transparent 72%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%)}
 .tn-ring .ico{width:20px;height:20px}
-.tn-ring::before,.tn-ring::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.35);animation:tnRing 2.8s linear infinite}
+.tn-ring::before,.tn-ring::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/35%);animation:tnRing 2.8s linear infinite}
 .tn-ring::after{animation-delay:.35s}
 /* 70 ms steps in both segments (and on the second ring's delay): the empty stage wakes ~14 times a second */
 @keyframes tnRing{0%{transform:scale(.3);opacity:0;animation-timing-function:steps(12)}30%{transform:scale(.66);opacity:1;animation-timing-function:steps(28)}100%{transform:scale(1.5);opacity:0}}

@@ -7,12 +7,10 @@
   color:var(--tv-fg,var(--t1));transition:box-shadow .15s var(--ease),background .15s var(--ease)}
 /* editor: paper with a hairline top; a soft accent ring while focused */
 .sf-editor{padding:6px 10px;border-radius:var(--r-ctl);box-shadow:inset 0 1px 0 var(--l1)}
-.sf-editor.focused{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.3),0 0 0 3px rgba(var(--accent-rgb),.08)}
-[data-theme=dark] .sf-editor.focused{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.42),0 0 0 3px rgba(var(--accent-rgb),.14)}
+.sf-editor.focused{box-shadow:inset 0 0 0 1px light-dark(rgb(from var(--accent) r g b/30%),rgb(from var(--accent) r g b/42%)),0 0 0 3px light-dark(rgb(from var(--accent) r g b/8%),rgb(from var(--accent) r g b/14%))}
 /* input: one line in a tinted well */
 .sf-input{align-items:center;height:calc(var(--sf-lh) + 8px);padding:0 8px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
-.sf-input.focused{background:transparent;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45),0 0 0 3px rgba(var(--accent-rgb),.12)}
-[data-theme=dark] .sf-input.focused{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.18)}
+.sf-input.focused{background:transparent;box-shadow:inset 0 0 0 1px light-dark(rgb(from var(--accent) r g b/45%),rgb(from var(--accent) r g b/55%)),0 0 0 3px light-dark(rgb(from var(--accent) r g b/12%),rgb(from var(--accent) r g b/18%))}
 .sf-editor.readonly,.sf-input.readonly{cursor:default}
 .sf-ed-scroll{flex:1;min-width:0}
 .sf-editor.capped .sf-ed-scroll{overflow-y:auto;scrollbar-width:thin}
@@ -22,8 +20,7 @@
 .sf-ed-prompt{color:var(--t3)}
 .sf-ed-ghost,.sf-ed-ph{color:var(--t4)}
 .sf-ed-prompt,.sf-ed-ghost,.sf-ed-ph{user-select:none;-webkit-user-select:none}
-.sf-ed-sel{border-radius:2px;background:rgba(var(--accent-rgb),.2)}
-[data-theme=dark] .sf-ed-sel{background:rgba(var(--accent-rgb),.34)}
+.sf-ed-sel{border-radius:2px;background:light-dark(rgb(from var(--accent) r g b/20%),rgb(from var(--accent) r g b/34%))}
 /* the caret: a 2px beam that takes no room; blinks while focused, dim otherwise */
 .sf-caret{display:inline-block;width:2px;height:var(--sf-lh);margin-right:-2px;vertical-align:top;border-radius:1px;
   background:var(--tv-cur,var(--accent));opacity:.3}
@@ -38,7 +35,7 @@
   font:500 10.5px/1 var(--sans);letter-spacing:-.003em;white-space:nowrap;color:var(--t3);background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--l2)}
 .sf-ed-mode.on{display:inline-flex}
 .sf-input .sf-ed-mode{margin-top:0}
-.sf-ed-mode[data-mode=insert]{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
+.sf-ed-mode[data-mode=insert]{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%)}
 
 /* ---------- the composer drawing its Markdown (.markdown, not kit's prose .md; kinds/editor/markdown.rs): every source byte stays
    in the text; syntax away from the caret hides, near it shows dim; a bullet and a quote's `>` keep their
@@ -79,7 +76,7 @@
 .sf-seg.shrinks{flex:0 1 auto;overflow:hidden}
 .sf-seg-ic{flex:none;display:inline-grid;place-items:center;width:12px;height:12px}
 .sf-seg-ic .ico{width:12px;height:12px}
-.sf-seg[data-tone] .sf-seg-ic{color:rgb(var(--tc))}
+.sf-seg[data-tone] .sf-seg-ic{color:var(--tc)}
 .sf-seg[data-tone=neutral] .sf-seg-ic{color:inherit}
 .sf-seg-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre;font-variant-numeric:tabular-nums}
 .sf-seg-k{display:inline-flex;align-items:center}

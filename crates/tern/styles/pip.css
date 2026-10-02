@@ -66,7 +66,7 @@ html.dense-islands .tn-stage .tn-pane.pip::before{display:none}
 
 /* the owner under a hovered PiP */
 .tn-stage .tn-pane .tn-body{transition:box-shadow .15s var(--ease)}
-.tn-stage .tn-pane.pip-owner .tn-body{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55)}
+.tn-stage .tn-pane.pip-owner .tn-body{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%)}
 
 /* ---------- resize grips: the inner corner and the two inner edges */
 .tn-pip-grip{position:absolute;z-index:12;display:none}
@@ -117,7 +117,7 @@ html.dense-islands .tn-stage .tn-pane.pip::before{display:none}
   box-shadow:0 0 0 1px var(--l2),0 6px 16px -6px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi)}
 .tn-pip-chip.on{display:flex}
 .tn-pip-chip:hover{color:var(--t1)}
-.tn-drop.float{border-radius:var(--pip-r);box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.6)}
+.tn-drop.float{border-radius:var(--pip-r);box-shadow:inset 0 0 0 1.5px rgb(from var(--accent) r g b/60%)}
 /* the find bar on a PiP sits under its strip; a PiP's sidebar row nests
    under its owner's */
 .tn-find.below-strip{margin-top:24px}

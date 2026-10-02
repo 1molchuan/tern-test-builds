@@ -14,7 +14,7 @@
 .mmd svg .cluster-label .nodeLabel,.mmd svg .cluster-label span{color:var(--t3)!important;font-size:11px!important}
 .mmd svg marker path{stroke:none}
 .mmd svg .node.accent rect,.mmd svg .node.accent polygon{animation:nodeGlow 2.2s var(--ease) 3}
-@keyframes nodeGlow{0%,100%{filter:none}40%{filter:drop-shadow(0 0 6px rgba(61,111,255,.55))}}
+@keyframes nodeGlow{0%,100%{filter:none}40%{filter:drop-shadow(0 0 6px rgb(from var(--accent) r g b/55%))}}
 .mmd svg .messageLine0,.mmd svg .messageLine1{stroke-width:1px!important}
 .mmd svg .messageLine1{stroke-dasharray:2 3!important}
 .mmd svg .actor{stroke-width:1px!important}

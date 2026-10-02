@@ -16,9 +16,9 @@
 .sq-pl-load.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 26%,transparent)}
 
 .sq-pl-chart{position:relative;flex:1 1 56%;min-height:180px;margin:0 8px;border-radius:12px;overflow:hidden;outline:none;cursor:crosshair;
-  background:var(--panel);box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.04)}
-.sq-pl-chart:focus-visible{box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
-[data-theme=dark] .sq-pl-chart{background:rgba(255,255,255,.025);box-shadow:0 0 0 1px var(--l1)}
+  background:light-dark(var(--panel),rgba(255,255,255,.025));box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.04)}
+.sq-pl-chart:focus-visible{box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgb(from var(--accent) r g b/18%)}
+[data-theme=dark] .sq-pl-chart{box-shadow:0 0 0 1px var(--l1)}
 .sq-pl-svg{position:absolute;left:0;top:0;width:100%;height:100%}
 .sq-pl-grid{fill:none;stroke:var(--l1);stroke-width:1}
 .sq-pl-frame{fill:none;stroke:var(--l2);stroke-width:1;opacity:0}
@@ -31,8 +31,8 @@
 .sq-pl-ticks .tk{fill:var(--t3);font-family:var(--mono);font-size:10.5px}
 .sq-pl-ticks .ttl{fill:var(--t2);font-family:var(--sans);font-size:11.5px;font-weight:500}
 
-.sq-pl-band{display:none;position:absolute;pointer-events:none;background:rgba(var(--accent-rgb),.1);
-  box-shadow:inset 1px 0 0 rgba(var(--accent-rgb),.5),inset -1px 0 0 rgba(var(--accent-rgb),.5)}
+.sq-pl-band{display:none;position:absolute;pointer-events:none;background:rgb(from var(--accent) r g b/10%);
+  box-shadow:inset 1px 0 0 rgb(from var(--accent) r g b/50%),inset -1px 0 0 rgb(from var(--accent) r g b/50%)}
 .sq-pl-band.on{display:block}
 .sq-pl-legend{display:none;position:absolute;top:10px;right:12px;flex-direction:column;gap:3px;padding:6px 9px;border-radius:8px;pointer-events:none;
   font-size:11.5px;color:var(--t2);background:var(--pop-bg);-webkit-backdrop-filter:blur(16px) saturate(160%);backdrop-filter:blur(16px) saturate(160%);
@@ -61,7 +61,7 @@
 .sq-pl-name{flex:1;min-width:0;display:flex;align-items:center;gap:6px}
 .sq-pl-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--t1)}
 .sq-pl-ty{flex:none;height:16px;padding:0 5px;border-radius:4px;font:500 10px/16px var(--mono);color:var(--t3);background:var(--l1)}
-.sq-pl-ty.t-time{color:var(--accent-ink);background:rgba(var(--accent-rgb),.08)}
+.sq-pl-ty.t-time{color:var(--accent-ink);background:rgb(from var(--accent) r g b/8%)}
 .sq-pl-ty.t-label{color:var(--ink-pen);background:color-mix(in srgb,var(--ink-pen) 10%,transparent)}
 .sq-pl-c{flex:none;width:46px;display:flex;align-items:center;justify-content:center}
 .sq-pl-x{width:22px;height:22px;display:flex;align-items:center;justify-content:center;border-radius:6px}

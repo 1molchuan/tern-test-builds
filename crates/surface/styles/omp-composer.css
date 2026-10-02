@@ -8,11 +8,11 @@
 
 /* ---------- composer: the pane's one hero glass bar */
 .sf-col[data-role="omp.editor"],.sf-col[data-role^="omp.editor."]{position:relative;isolation:isolate;margin:0 12px 8px;min-height:44px;padding:11px 14px;gap:8px;
-  border-radius:16px;background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  border-radius:16px;background:light-dark(var(--pop-bg),var(--raise));-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi);
   transform-origin:50% 100%;animation:omp-droplet .56s var(--out) both}
 /* the dark is flat: an opaque raised bar edged by its hairline, no blur */
-[data-theme=dark] .sf-col[data-role="omp.editor"],[data-theme=dark] .sf-col[data-role^="omp.editor."]{background:var(--raise);-webkit-backdrop-filter:none;backdrop-filter:none;
+[data-theme=dark] .sf-col[data-role="omp.editor"],[data-theme=dark] .sf-col[data-role^="omp.editor."]{-webkit-backdrop-filter:none;backdrop-filter:none;
   box-shadow:0 0 0 1px var(--l2),0 12px 30px -16px rgba(0,0,0,.6),inset 0 1px 0 var(--glass-hi)}
 /* specular: a soft highlight across the top, chromatic fringes at the ends in the brand gradient's stops (the theme's);
    none in the flat dark */
@@ -30,9 +30,9 @@
 
 /* mode cues: a 2px stripe in the mode's color at the bar's leading edge */
 .sf-col[data-role="omp.editor.bash"]{box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
-.sf-col[data-role="omp.editor.python"]{box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
+.sf-col[data-role="omp.editor.python"]{box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,var(--sf-info)),0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
 [data-theme=dark] .sf-col[data-role="omp.editor.bash"]{box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
-[data-theme=dark] .sf-col[data-role="omp.editor.python"]{box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
+[data-theme=dark] .sf-col[data-role="omp.editor.python"]{box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,var(--sf-info)),0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
 /* a running turn (the bar's `tone:"pending"`): the bar keeps its idle ring;
    a comet in the theme's accent runs along the context line on its top edge
    (below), so motion says "working" in every theme, light or dark */
@@ -51,7 +51,7 @@
 [data-role="omp.composer.context"] :is(.sf-mt-fill,.sf-mt-part){border-radius:1px;background-color:color-mix(in srgb,var(--t1) 42%,transparent)}
 [data-role="omp.composer.context"][data-level=bad] :is(.sf-mt-fill,.sf-mt-part){background-color:var(--bad)!important}
 .sf-meter[data-role="omp.composer.context"] .sf-mt-mark{top:-2px;bottom:-2px;width:1px;margin-left:0;border-radius:0;background:transparent;box-shadow:none;color:var(--t3);transition:background-color .18s var(--ease)}
-.sf-meter[data-role="omp.composer.context"] .sf-mt-mark[data-tone]{color:rgb(var(--tc));background:transparent}
+.sf-meter[data-role="omp.composer.context"] .sf-mt-mark[data-tone]{color:var(--tc);background:transparent}
 [data-role="omp.composer.context"] .sf-mt-mark>svg{opacity:.75;transition:transform .22s var(--out),opacity .18s var(--ease)}
 .sf-meter[data-role="omp.composer.context"] .sf-mt-mark.icon>svg{top:auto;bottom:calc(50% + 2px);left:-4.5px;width:10px;height:10px;margin-top:0}
 [data-role="omp.composer.context"] :is(.sf-mt-lbl,.sf-mt-total){position:absolute;top:-1px;font:500 9.5px/11px var(--mono);opacity:0;transition:opacity .18s var(--ease)}
@@ -62,7 +62,7 @@
 [data-role="omp.composer.context"]:hover .sf-mt-rail{background:color-mix(in srgb,var(--t1) 13%,transparent)}
 [data-role="omp.composer.context"]:hover :is(.sf-mt-fill,.sf-mt-part){border-radius:2px}
 [data-role="omp.composer.context"]:hover .sf-mt-mark{top:-3px;bottom:-3px;background:color-mix(in srgb,var(--t1) 40%,transparent)}
-[data-role="omp.composer.context"]:hover .sf-mt-mark[data-tone]{background:rgb(var(--tc))}
+[data-role="omp.composer.context"]:hover .sf-mt-mark[data-tone]{background:var(--tc)}
 [data-role="omp.composer.context"]:hover .sf-mt-mark>svg{transform:translateY(-3px);opacity:1}
 [data-role="omp.composer.context"]:hover :is(.sf-mt-lbl,.sf-mt-total){opacity:1}
 /* the running turn's comet: a short ink stretch sweeping the line, light on dark and dark on light; ink, not
@@ -74,8 +74,8 @@
 @keyframes omp-comet{from{transform:translateX(-100%)}to{transform:translateX(420%)}}
 
 [data-role="omp.composer.mode"]{flex:none;gap:4px;height:20px;margin-top:calc((var(--sf-lh) - 20px) / 2);padding:0 8px;border-radius:999px;
-  font:500 11.5px/1 var(--mono);color:var(--warn);background:rgba(var(--sf-warn-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--sf-warn-rgb),.22)}
-.sf-col[data-role="omp.editor.python"] [data-role="omp.composer.mode"]{color:rgb(var(--sf-info-rgb));background:rgba(var(--sf-info-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--sf-info-rgb),.22)}
+  font:500 11.5px/1 var(--mono);color:var(--warn);background:rgb(from var(--sf-warn) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-warn) r g b/22%)}
+.sf-col[data-role="omp.editor.python"] [data-role="omp.composer.mode"]{color:var(--sf-info);background:rgb(from var(--sf-info) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-info) r g b/22%)}
 [data-role="omp.composer.mode"] .sf-icon{width:12px;height:12px}
 [data-role="omp.composer.mode"] .sf-icon .ico{width:12px;height:12px}
 
@@ -93,7 +93,7 @@
 [data-role="omp.composer.crumb"]:hover{color:var(--t1)}
 [data-role="omp.composer.crumb"]::after{content:"›";margin-left:6px;font-family:var(--sans);color:var(--t4)}
 .sf-text[data-role="omp.composer.agent"]{flex:0 1 auto;min-width:0;height:20px;padding:0 8px;overflow:hidden;text-overflow:ellipsis;border-radius:999px;
-  font:550 11.5px/20px var(--mono);color:var(--warn);background:rgba(var(--sf-warn-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--sf-warn-rgb),.22)}
+  font:550 11.5px/20px var(--mono);color:var(--warn);background:rgb(from var(--sf-warn) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-warn) r g b/22%)}
 .sf-row[data-role="omp.composer.exit"]{flex:none;gap:5px;height:20px;margin-left:auto;padding:0 8px 0 3px;border-radius:999px;color:var(--t3);cursor:pointer;
   transition:background-color .15s var(--ease),color .15s var(--ease),transform .1s var(--ease)}
 .sf-row[data-role="omp.composer.exit"]:hover{background:var(--l2);color:var(--t1)}
@@ -110,15 +110,14 @@
 /* vim: NORMAL in accent, VISUAL in warning, INSERT hidden; block caret outside insert */
 .sf-col[data-role^="omp.editor"] .sf-ed-mode{height:20px;margin-top:calc((var(--sf-lh) - 20px) / 2);font:550 10.5px/1 var(--mono);letter-spacing:.02em}
 .sf-ed-mode[data-mode=insert]{display:none}
-.sf-ed-mode[data-mode=normal]{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.24)}
-.sf-ed-mode[data-mode=visual]{color:var(--warn);background:rgba(var(--sf-warn-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--sf-warn-rgb),.24)}
+.sf-ed-mode[data-mode=normal]{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/24%)}
+.sf-ed-mode[data-mode=visual]{color:var(--warn);background:rgb(from var(--sf-warn) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-warn) r g b/24%)}
 .sf-editor[data-mode=normal] .sf-caret,.sf-editor[data-mode=visual] .sf-caret{width:var(--sf-cw,.6em);margin-right:calc(0px - var(--sf-cw,.6em));border-radius:2px;opacity:.5}
 .sf-editor[data-mode=visual] .sf-caret{background:var(--warn)}
 .sf-editor.focused[data-mode=normal] .sf-caret,.sf-editor.focused[data-mode=visual] .sf-caret{opacity:.55;animation:none}
 /* magic keywords: omp's rainbow drifting through the word */
 .sf-editor .sf-fx-shimmer{font-weight:550;color:transparent;-webkit-background-clip:text;background-clip:text;background-size:220% 100%;
-  background-image:linear-gradient(90deg,#d6259f,#7a3fe6,#0f9fb5,#d98a0b,#d6259f);animation:omp-rainbow 2.6s steps(32) infinite}
-[data-theme=dark] .sf-editor .sf-fx-shimmer{background-image:linear-gradient(90deg,#ed4abf,#9b4dff,#5ad8e6,#ffb347,#ed4abf)}
+  background-image:linear-gradient(90deg,light-dark(#d6259f,#ed4abf),light-dark(#7a3fe6,#9b4dff),light-dark(#0f9fb5,#5ad8e6),light-dark(var(--warn),#ffb347),light-dark(#d6259f,#ed4abf));animation:omp-rainbow 2.6s steps(32) infinite}
 .sf-editor .sf-fx-shimmer .sf-sh{color:transparent;animation:none}
 @keyframes omp-rainbow{from{background-position:0% 0}to{background-position:220% 0}}
 
@@ -138,7 +137,7 @@
 [data-role="omp.composer.model"]>.sf-icon:last-child .ico{width:12px;height:12px}
 [data-role="omp.composer.model"]>.sf-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
 /* effort: the `effort` glyph (surface.css) and the level; an omp without that kind sends a 4-step meter (▮▮▮▯) */
-[data-role="omp.composer.effort"] .sf-meter{--mt:rgb(var(--sf-info-rgb));gap:0}
+[data-role="omp.composer.effort"] .sf-meter{--mt:var(--sf-info);gap:0}
 [data-role="omp.composer.effort"]>.sf-text{white-space:pre}
 /* facts: the rarer status-line segments as small mono facts, right-aligned
    in the bar's flexible space; lowest priority drops first */
@@ -160,8 +159,8 @@
 [data-role="omp.composer.send"] .kbd{height:24px;min-width:28px;border-radius:8px;font-size:12px;color:var(--t3);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2)}
 [data-role="omp.composer.send"]:hover .kbd{color:var(--t1);background:var(--l2)}
 [data-role="omp.composer.stop"]{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:8px;white-space:pre;cursor:pointer;
-  font:550 12px/1 var(--sans);color:var(--bad);background:rgba(var(--sf-bad-rgb),.08);box-shadow:inset 0 0 0 1px rgba(var(--sf-bad-rgb),.22);animation:omp-rise .2s var(--out)}
-[data-role="omp.composer.stop"]:hover{background:rgba(var(--sf-bad-rgb),.14)}
+  font:550 12px/1 var(--sans);color:var(--bad);background:rgb(from var(--sf-bad) r g b/8%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-bad) r g b/22%);animation:omp-rise .2s var(--out)}
+[data-role="omp.composer.stop"]:hover{background:rgb(from var(--sf-bad) r g b/14%)}
 /* attachments: a row of 44px tiles above the text, each a preview (the image,
    or a pasted text's leading lines as a tiny page) beside its `#N` token and
    caption (pixel size, line count). omp's card body folds into the tile's grid. */
@@ -287,7 +286,7 @@
 :is(.sf-col,.sf-card-body,.sf-section-body,.sf-main,.sf-block-body)>.sf-meter[data-style=bar]{flex:none}
 .sf-meter[data-level=warn]{--mt:var(--warn)}
 .sf-meter[data-level=bad]{--mt:var(--bad)}
-.sf-meter[data-tone]:not([data-tone=neutral]){--mt:rgb(var(--tc))}
+.sf-meter[data-tone]:not([data-tone=neutral]){--mt:var(--tc)}
 .sf-mt-track{position:relative;flex:1;min-width:40px;height:4px;border-radius:999px;background:var(--l2)}
 .sf-meter[data-size=md] .sf-mt-track{height:6px}
 .sf-meter[data-size=lg] .sf-mt-track{height:10px}
@@ -302,12 +301,12 @@
 .sf-mt-ring .arc.gap{stroke-opacity:0}
 .hatch.sf-mt-part,.sf-mt-blocks i.hatch{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.45) 0 1.5px,transparent 1.5px 4px)}
 .sf-mt-mark{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--t2);box-shadow:0 0 0 1px var(--panel)}
-.sf-mt-mark[data-tone]{background:rgb(var(--tc))}
+.sf-mt-mark[data-tone]{background:var(--tc)}
 /* a mark with an icon: the icon centered on the track, which breaks for it (`--sf-mt-gap`) */
 .sf-mt-track.gapped{background:none}
 .sf-mt-rail{position:absolute;top:0;right:0;bottom:0;left:0;border-radius:inherit;background:var(--l2)}
 .sf-mt-mark.icon{width:1px;margin-left:0;background:none;box-shadow:none;color:var(--t2)}
-.sf-mt-mark.icon[data-tone]{background:none;color:rgb(var(--tc))}
+.sf-mt-mark.icon[data-tone]{background:none;color:var(--tc)}
 .sf-mt-mark.icon>svg{position:absolute;left:-5px;top:50%;width:11px;height:11px;margin-top:-5.5px}
 .sf-mt-ring{flex:none;width:12px;height:12px;overflow:visible}
 .sf-meter[data-size=md] .sf-mt-ring{width:16px;height:16px}
@@ -318,7 +317,7 @@
 .sf-meter[data-size=lg] .sf-mt-ring .track,.sf-meter[data-size=lg] .sf-mt-ring .arc{stroke-width:1.4}
 .sf-mt-ring .arc.sf-hidden{stroke-opacity:0}
 .sf-mt-ring .mark{stroke:var(--t2);stroke-width:1.3;stroke-linecap:round}
-.sf-mt-ring .mark[data-tone]{stroke:rgb(var(--tc))}
+.sf-mt-ring .mark[data-tone]{stroke:var(--tc)}
 .sf-mt-blocks{display:flex;flex-wrap:wrap;flex:none;width:98px;gap:2px}
 .sf-mt-blocks i{display:block;width:8px;height:8px;border-radius:2px;background-color:var(--l2);transition:background-color .3s var(--ease)}
 .sf-mt-blocks i.on{background-color:var(--mt)}

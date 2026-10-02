@@ -35,7 +35,7 @@
 .sq-chip{display:none;flex:none;height:18px;padding:0 7px;border-radius:999px;font:500 11px/18px var(--sans);white-space:nowrap}
 .sq-chip.on{display:inline-block}
 .sq-chip.ro{color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 24%,transparent)}
-.sq-chip.mem{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
+.sq-chip.mem{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%)}
 .sq-modes{flex:none;display:flex;margin-left:6px}
 .sq-modes .seg.mode-seg,.sq-sheet-modes .seg.mode-seg,.sq-log-head .seg.mode-seg{height:24px;margin:0;padding:2px;border-radius:7px}
 .sq-modes .seg button,.sq-sheet-modes .seg button,.sq-log-head .seg button{height:20px;padding:0 9px;border-radius:5px;font-size:12px;white-space:nowrap}
@@ -44,7 +44,7 @@
 .sq-hb{width:26px;height:26px;border-radius:7px;color:var(--t3)}
 .sq-hb .ico{width:15px;height:15px}
 .sq-hb:hover{color:var(--t1);background:var(--l1)}
-.sq-tg.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+.sq-tg.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 .sq-write{height:24px;padding:0 6px 0 9px;margin:0 2px;gap:6px;font-size:12px}
 .sq-write .kbds{opacity:.7}
 .sq-write.busy .lbl{opacity:.55}
@@ -86,7 +86,7 @@
 .tn-pane.pip .sq-state,.tn-sql>.sq-state:first-child{top:0}
 .sq-card{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:440px;min-width:0;text-align:center;animation:sqIn .35s var(--out)}
 .sq-ring{display:flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;margin-bottom:4px;border-radius:50%;
-  color:var(--accent-ink);background:rgba(var(--accent-rgb),.08);box-shadow:0 0 0 6px rgba(var(--accent-rgb),.04)}
+  color:var(--accent-ink);background:rgb(from var(--accent) r g b/8%);box-shadow:0 0 0 6px rgb(from var(--accent) r g b/4%)}
 .sq-ring .ico{width:20px;height:20px}
 .sq-ring.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--bad) 5%,transparent)}
 .sq-card-t{font:550 15px/1.3 var(--sans);letter-spacing:-.014em;color:var(--t1);overflow-wrap:anywhere}
@@ -124,8 +124,8 @@
 .sq-st-sec.none{color:var(--t4)}
 .sq-st-row{display:flex;align-items:center;height:28px;padding:0 12px;cursor:default;color:var(--t2)}
 .sq-st-row:hover{background:var(--l1)}
-.sq-st-row.sel{background:rgba(var(--accent-rgb),.09);box-shadow:inset 2px 0 0 var(--accent)}
-.sq-st-list:focus .sq-st-row.sel{background:rgba(var(--accent-rgb),.13)}
+.sq-st-row.sel{background:rgb(from var(--accent) r g b/9%);box-shadow:inset 2px 0 0 var(--accent)}
+.sq-st-list:focus .sq-st-row.sel{background:rgb(from var(--accent) r g b/13%)}
 .sq-st-chev{display:inline-flex;flex:none;width:14px;height:14px;color:var(--t4);transition:transform .18s var(--out)}
 .sq-st-chev .ico{width:12px;height:12px}
 .sq-st-chev.off{visibility:hidden}

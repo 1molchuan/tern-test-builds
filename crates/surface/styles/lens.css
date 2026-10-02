@@ -9,8 +9,8 @@
 .sf-block{position:relative;display:flex;flex-direction:column;min-width:0;padding:1px 0 1px 10px}
 .sf-block::before{content:"";position:absolute;left:0;top:2px;bottom:2px;width:2px;border-radius:1px;background:var(--l1);transition:background .2s var(--ease)}
 .sf-block:hover::before{background:var(--l3)}
-.sf-block[data-state=running]::before{background:rgba(var(--live-rgb),.4)}
-.sf-block.failed::before{background:rgba(var(--sf-bad-rgb),.5)}
+.sf-block[data-state=running]::before{background:rgb(from var(--live) r g b/40%)}
+.sf-block.failed::before{background:rgb(from var(--sf-bad) r g b/50%)}
 .sf-block-body{display:flex;flex-direction:column;gap:var(--sf-inner-gap);min-width:0}
 /* lens cards carry no role icon, so the body lines up with the head's text
    instead of hanging under an icon column that isn't there */
@@ -47,7 +47,7 @@
 .sf-block-copy:hover{background:var(--l1);color:var(--t1)}
 .sf-block-copy .ico{width:13px;height:13px}
 .sf-block-opt:active,.sf-block-copy:active{transform:scale(.97)}
-.sf-block-opt:focus-visible,.sf-block-copy:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.18)}
+.sf-block-opt:focus-visible,.sf-block-copy:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/18%)}
 
 /* foot: exit status and duration, persistent but muted */
 .sf-block-foot{display:flex;align-items:center;gap:8px;height:var(--sf-lh);margin-top:2px;

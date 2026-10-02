@@ -28,7 +28,7 @@
 .tp-gh{display:flex;align-items:center;gap:8px;height:34px;margin:0;font-size:13.5px;font-weight:550;letter-spacing:-.01em;color:var(--t1);zoom:var(--tn-zoom,1)}
 .tp-gn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .tp-gc{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;
-  color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
+  color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%)}
 .tp-gk{margin-left:auto;font:11.5px var(--mono);color:var(--t3);font-variant-numeric:tabular-nums}
 .tp-cards{display:flex;flex-wrap:wrap;gap:12px}
 .tp-mc .tp-card{flex:none;width:var(--tp-grid-w)}
@@ -41,8 +41,8 @@
 .tp-card:hover .tp-thumb{box-shadow:0 0 0 1px var(--l3),0 12px 28px -14px rgba(0,0,0,.4)}
 .tp-mc .tp-card:hover .tp-thumb{transform:translateY(-3px)}
 [data-theme=dark] .tp-card:hover .tp-thumb{box-shadow:0 0 0 1px var(--l3),0 14px 32px -14px rgba(0,0,0,.9)}
-.tp-card.alert .tp-thumb{box-shadow:0 0 0 1px rgba(var(--ink-pen-rgb),.6),0 8px 22px -14px rgba(0,0,0,.35)}
-.tp-card.sel .tp-thumb,.tp-card.sel:hover .tp-thumb{box-shadow:0 0 0 2px var(--accent),0 0 0 5px rgba(var(--accent-rgb),.18),0 10px 26px -14px rgba(0,0,0,.4)}
+.tp-card.alert .tp-thumb{box-shadow:0 0 0 1px rgb(from var(--ink-pen) r g b/60%),0 8px 22px -14px rgba(0,0,0,.35)}
+.tp-card.sel .tp-thumb,.tp-card.sel:hover .tp-thumb{box-shadow:0 0 0 2px var(--accent),0 0 0 5px rgb(from var(--accent) r g b/18%),0 10px 26px -14px rgba(0,0,0,.4)}
 .tp-card:active .tp-thumb{transform:scale(.985)}
 
 /* the stage at its real size, scaled into the thumbnail */

@@ -101,7 +101,7 @@
 .pk-scope .pk-lock .ico{width:13px;height:13px}
 .pk-scope.dis:hover .pk-lock{display:inline-flex}
 .pk-scope.dis:hover .meta{display:none}
-.pk-sheet.f-scopes .pk-scope.on{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.16)}
+.pk-sheet.f-scopes .pk-scope.on{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/16%)}
 .pk-sgh{flex:none;display:flex;align-items:center;height:26px;margin-top:10px;padding:0 8px;font-size:12px;font-weight:500;color:var(--t3)}
 .pk-ssep{flex:none;height:1px;margin:6px 8px;background:var(--l1)}
 
@@ -109,7 +109,7 @@
 .pk-mark{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;
   font:600 9.5px/1 var(--sans);letter-spacing:.01em;color:#fff;text-transform:uppercase;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
 .pk-mark.none{background:var(--l1);box-shadow:none}
-.pk-dot{flex:none;display:inline-block;width:6px;height:6px;border-radius:50%;background:rgb(var(--tc))}
+.pk-dot{flex:none;display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--tc)}
 .pk-dot[data-tone=muted]{background:none;box-shadow:inset 0 0 0 1.25px var(--t4)}
 .pk-dot[data-tone=pending]{animation:sf-pulse 1.6s steps(8) infinite}
 
@@ -123,12 +123,12 @@
   font:500 12.5px var(--sans);color:var(--t3);cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
 .pk-tab:hover{color:var(--t1);background:var(--l1)}
 .pk-tab .n{font:11px var(--mono);color:var(--t4);font-variant-numeric:tabular-nums}
-.pk-tabs.chips .pk-tab.on{background:rgba(var(--accent-rgb),.12);color:var(--accent-ink)}
+.pk-tabs.chips .pk-tab.on{background:rgb(from var(--accent) r g b/12%);color:var(--accent-ink)}
 .pk-tabs.chips .pk-tab.on .n{color:inherit;opacity:.7}
 .pk-tabs.seg .pk-tab{height:24px}
-.pk-tabs.seg .pk-tab.on{background:var(--card);color:var(--t1);box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.06)}
-[data-theme=dark] .pk-tabs.seg .pk-tab.on{background:rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
-.pk-sheet.f-tabs .pk-tab.on{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.16)}
+.pk-tabs.seg .pk-tab.on{background:light-dark(var(--card),rgba(255,255,255,.1));color:var(--t1);box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.06)}
+[data-theme=dark] .pk-tabs.seg .pk-tab.on{box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.pk-sheet.f-tabs .pk-tab.on{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/16%)}
 
 /* column heads: their own quiet row only when the list opens without a
    group header (otherwise the first header and the sticky copy carry them) */
@@ -196,7 +196,7 @@
 /* badges and role chips: small, ringless tags; tones and thinking dots carry the color */
 .pk-badge{flex:none;display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;font:500 11px/1 var(--sans);
   color:var(--t2);background:var(--l1)}
-.pk-badge[data-tone]{color:rgb(var(--tc));background:rgba(var(--tc),.12)}
+.pk-badge[data-tone]{color:var(--tc);background:rgb(from var(--tc) r g b/12%)}
 .pk-badge[data-tone=neutral],.pk-badge[data-tone=muted]{color:var(--t2);background:var(--l1)}
 /* tags give way to the label: the strip shrinks and tags that no longer fit
    wrap onto a hidden second line, so none is ever cut (the zero-width lead
@@ -258,7 +258,7 @@
 .pk-guides{flex:none;display:inline-flex;align-self:stretch}
 .pk-g{position:relative;width:14px}
 .pk-g::before{content:"";position:absolute;left:7px;top:0;bottom:0;width:1px;background:var(--l2)}
-.pk-g.on::before{background:rgba(var(--accent-rgb),.4)}
+.pk-g.on::before{background:rgb(from var(--accent) r g b/40%)}
 .pk-chev{flex:none;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;color:var(--t3)}
 .pk-chev .ico{width:11px;height:11px;transition:transform .2s var(--out)}
 .pk-chev.open .ico{transform:rotate(90deg)}
@@ -268,7 +268,7 @@
 
 /* ---------- confirm strip (replaces the selected row) */
 .pk-confirm{position:absolute;left:0;right:0;z-index:3;display:flex;align-items:center;gap:10px;padding:0 8px 0 12px;border-radius:8px;
-  background:rgba(var(--bad-rgb,229,72,77),.08);box-shadow:inset 0 0 0 1px rgba(var(--bad-rgb,229,72,77),.2);color:var(--t1);
+  background:rgb(from var(--bad) r g b/8%);box-shadow:inset 0 0 0 1px rgb(from var(--bad) r g b/20%);color:var(--t1);
   animation:sf-fade .16s var(--ease)}
 .pk-confirm>.ico{width:14px;height:14px;color:var(--bad)}
 .pk-ct{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
@@ -311,7 +311,7 @@
 .pk-pv-slot .sf-kv-v{font-family:var(--mono);color:var(--t1);text-align:right}
 .pk-pv-slot .sf-md{font-family:var(--tv-font,var(--mono));font-size:var(--sf-fs,12px);line-height:var(--sf-lh,17px)}
 .pk-pv-slot .sf-section{box-shadow:inset 0 1px 0 var(--l1);padding-top:10px}
-.pk-pv-slot .sf-badge{border-radius:5px;box-shadow:none;background:rgba(var(--tc),.12)}
+.pk-pv-slot .sf-badge{border-radius:5px;box-shadow:none;background:rgb(from var(--tc) r g b/12%)}
 .pk-pv-slot .sf-badge:not([data-tone]),.pk-pv-slot .sf-badge[data-tone=neutral]{background:var(--l1)}
 /* md sheets: the preview is one quiet summary line under the list */
 .sf-picker.sz-md.pv-below .pk-pv{height:auto;max-height:120px;padding:11px 20px 12px;background:none}
@@ -326,7 +326,7 @@
 .pk-pv-slot [data-role="omp.picker.block.focused"]::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--grad)}
 /* rewind: the drop warning above the turn */
 .pk-pv-slot [data-role="omp.rewind.drop"]{font:500 12.5px var(--sans);color:var(--warn)}
-.pk-sheet.f-preview .pk-pv{box-shadow:inset 1px 0 0 var(--l1),inset 0 0 0 1px rgba(var(--accent-rgb),.35)}
+.pk-sheet.f-preview .pk-pv{box-shadow:inset 1px 0 0 var(--l1),inset 0 0 0 1px rgb(from var(--accent) r g b/35%)}
 
 /* ---------- strip (role assignment) */
 .pk-strip{flex:none;display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 18px;box-shadow:inset 0 1px 0 var(--l1)}
@@ -336,8 +336,8 @@
 .pk-schip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:0;border-radius:7px;background:none;
   font:500 12px var(--sans);color:var(--t3);box-shadow:inset 0 0 0 1px var(--l2);cursor:pointer;transition:background .15s,color .15s}
 .pk-schip:hover{background:var(--l1);color:var(--t1)}
-.pk-schip.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
-.pk-sheet.f-strip .pk-schip.sel{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.16)}
+.pk-schip.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%)}
+.pk-sheet.f-strip .pk-schip.sel{box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/16%)}
 
 /* ---------- footer: secondary actions · end actions · the primary in the corner */
 .pk-bar{flex:none;display:flex;align-items:center;gap:2px;height:48px;padding:0 10px 0 12px;box-shadow:inset 0 1px 0 var(--l1)}
@@ -351,15 +351,14 @@
 .pk-btn:active{transform:scale(.97)}
 .pk-btn .kbds{display:inline-flex;gap:2px}
 .pk-btn .kbd{height:18px;min-width:18px;padding:0 4px;border-radius:4px;font-size:10.5px;color:var(--t3)}
-.pk-btn.primary{height:30px;margin-left:6px;padding:0 6px 0 12px;color:var(--t1);background:var(--card);
+.pk-btn.primary{height:30px;margin-left:6px;padding:0 6px 0 12px;color:var(--t1);background:light-dark(var(--card),rgba(255,255,255,.1));
   box-shadow:0 0 0 1px var(--l2),0 1px 2px rgba(0,0,0,.06)}
 .pk-btn.primary .kbd{background:var(--l1);box-shadow:none;color:var(--t2)}
-[data-theme=dark] .pk-btn.primary{background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px var(--l2),inset 0 1px 0 rgba(255,255,255,.06)}
-.pk-btn.primary:hover{background:var(--card);color:var(--t1);box-shadow:0 0 0 1px var(--l3),0 1px 3px rgba(0,0,0,.08)}
-[data-theme=dark] .pk-btn.primary:hover{background:rgba(255,255,255,.14)}
-.pk-btn.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+[data-theme=dark] .pk-btn.primary{box-shadow:inset 0 0 0 1px var(--l2),inset 0 1px 0 rgba(255,255,255,.06)}
+.pk-btn.primary:hover{background:light-dark(var(--card),rgba(255,255,255,.14));color:var(--t1);box-shadow:0 0 0 1px var(--l3),0 1px 3px rgba(0,0,0,.08)}
+.pk-btn.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
 .pk-btn.danger{color:var(--bad)}
-.pk-btn.danger:hover{background:rgba(var(--bad-rgb,229,72,77),.1);color:var(--bad)}
+.pk-btn.danger:hover{background:rgb(from var(--bad) r g b/10%);color:var(--bad)}
 .pk-btn.off{opacity:.45;cursor:default}
 .pk-btn.off:hover{background:none;color:var(--t2)}
 .pk-confirm .pk-btn{height:24px}

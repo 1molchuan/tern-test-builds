@@ -17,7 +17,7 @@
 .sf-main>.sf-work-head{display:flex;align-items:center;gap:4px;min-height:24px;color:var(--t3);cursor:pointer;border-radius:7px;
   transition:color .15s var(--ease)}
 .sf-main>.sf-work-head:hover{color:var(--t1)}
-.sf-main>.sf-work-head:focus-visible{box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
+.sf-main>.sf-work-head:focus-visible{box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgb(from var(--accent) r g b/18%)}
 .sf-main>.sf-work-head .sf-work-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sf-main>.sf-work-head .sf-chev{display:grid;place-items:center;flex:none;width:14px;height:14px;color:var(--t3);transform:rotate(-90deg);
   transition:transform .26s var(--out)}
@@ -35,8 +35,7 @@
 [data-role="omp.turn.usage"] .sf-text,.sf-text[data-role="omp.turn.usage"]{white-space:pre;color:inherit;user-select:text}
 
 /* ---------- user message: a head-less frame, the fill says "you" */
-.sf-card[data-role="omp.user"]{border-radius:12px;background:var(--sf-tint-user,rgba(var(--sf-user-rgb),.05));box-shadow:none}
-[data-theme=dark] .sf-card[data-role="omp.user"]{background:var(--sf-tint-user,rgba(var(--sf-user-rgb),.06));box-shadow:none}
+.sf-card[data-role="omp.user"]{border-radius:12px;background:var(--sf-tint-user,light-dark(rgb(from var(--sf-user) r g b/5%),rgb(from var(--sf-user) r g b/6%)));box-shadow:none}
 [data-theme=light] .sf-card[data-role="omp.user"]{box-shadow:inset 0 0 0 1px var(--l1)}
 .sf-card[data-role="omp.user"]>.sf-card-body{gap:var(--sf-inner-gap);padding:10px 14px}
 .sf-card[data-role="omp.user"] .sf-md .md{color:var(--sf-p-userMessageText,var(--t1))}
@@ -93,10 +92,10 @@
 [data-role="omp.assistant.rewound-tag"]{align-self:flex-start}
 
 /* ---------- error frame: one frame, a 2px leading bar, the message once, actions */
-.sf-card[data-role="omp.error"]{overflow:hidden;background:var(--sf-tint-error,rgba(var(--sf-bad-rgb),.06));box-shadow:inset 0 0 0 1px rgba(var(--sf-bad-rgb),.14)}
-.sf-card[data-role="omp.error"]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:rgb(var(--sf-bad-rgb))}
+.sf-card[data-role="omp.error"]{overflow:hidden;background:var(--sf-tint-error,rgb(from var(--sf-bad) r g b/6%));box-shadow:inset 0 0 0 1px rgb(from var(--sf-bad) r g b/14%)}
+.sf-card[data-role="omp.error"]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--sf-bad)}
 .sf-card[data-role="omp.error"]>.sf-card-head{padding:10px 12px 4px 14px}
-.sf-card[data-role="omp.error"]>.sf-card-head .sf-card-ic{color:rgb(var(--sf-bad-rgb))}
+.sf-card[data-role="omp.error"]>.sf-card-head .sf-card-ic{color:var(--sf-bad)}
 .sf-card[data-role="omp.error"]>.sf-card-head .sf-head{font:550 13px/1.3 var(--sans)}
 [data-role="omp.error.code"]{font-family:var(--mono)}
 .sf-card[data-role="omp.error"]>.sf-card-body{padding:0 12px 10px 38px;gap:10px}
@@ -114,9 +113,9 @@
 .sf-section[data-role^="omp.notice."]>.sf-section-head,[data-role^="omp.marker."],[data-role="omp.tool.elided"]{font-size:12px;color:var(--t3)}
 [data-role^="omp.marker."]{color:var(--t4)}
 [data-role^="omp.marker."] .sf-icon,.sf-section[data-role^="omp.notice."] .sf-icon{flex:none;width:14px;height:14px;color:var(--t4)}
-.sf-section[data-role="omp.notice.ttsr"] .sf-icon{color:rgb(var(--sf-warn-rgb))}
+.sf-section[data-role="omp.notice.ttsr"] .sf-icon{color:var(--sf-warn)}
 .sf-section[data-role^="omp.notice."]>.sf-section-body{margin-left:6px;padding-left:16px;color:var(--t3);font-size:12px}
-[data-role="omp.marker.served-model"] .sf-icon{color:rgb(var(--sf-warn-rgb))}
+[data-role="omp.marker.served-model"] .sf-icon{color:var(--sf-warn)}
 
 /* ---------- compaction / handoff / branch: a centered divider chip */
 .sf-section:is([data-role="omp.compaction"],[data-role="omp.handoff"],[data-role="omp.branch"])>.sf-section-head{justify-content:center;gap:10px;margin:0;padding:0;background:none}
@@ -136,8 +135,8 @@
 .sf-card:is([data-role="omp.custom"],[data-role="omp.hook"],[data-role="omp.advisor"])>.sf-card-head .sf-head{font:550 12px/1.3 var(--sans);color:var(--sf-p-customMessageLabel,var(--t2))}
 
 /* ---------- welcome: the hero card */
-.sf-card[data-role="omp.welcome"]{max-width:880px;overflow:hidden;background:linear-gradient(180deg,rgba(var(--accent-rgb),.06),transparent 70%),var(--sf-card-bg);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.2),0 12px 40px -24px rgba(var(--accent-rgb),.5)}
-[data-theme=light] .sf-card[data-role="omp.welcome"]{background:rgba(var(--accent-rgb),.04);box-shadow:inset 0 0 0 1px var(--l2)}
+.sf-card[data-role="omp.welcome"]{max-width:880px;overflow:hidden;background:linear-gradient(180deg,rgb(from var(--accent) r g b/6%),transparent 70%),var(--sf-card-bg);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/20%),0 12px 40px -24px rgb(from var(--accent) r g b/50%)}
+[data-theme=light] .sf-card[data-role="omp.welcome"]{background:rgb(from var(--accent) r g b/4%);box-shadow:inset 0 0 0 1px var(--l2)}
 .sf-card[data-role="omp.welcome"]>.sf-card-body{gap:0;padding:0}
 /* The grid wraps below 560px: the brand then takes the whole first row and the info the next.
    The divider follows the wrap with no query: the brand draws it to its right, the info above
@@ -150,12 +149,12 @@
 [data-role="omp.welcome.logo"]{margin:14px 0 16px;animation:omp-welcome-rise .7s var(--out) both}
 [data-role="omp.welcome.logo"] .trace{stroke-dasharray:1 1;animation:omp-welcome-trace 1.5s var(--out) both}
 [data-role="omp.welcome.logo"] .mark{animation:omp-welcome-fill 1.3s var(--out) both}
-[data-role="omp.welcome.logo"] .s0{stop-color:#d6259f;animation:omp-welcome-s0 1.8s var(--out) both}
-[data-role="omp.welcome.logo"] .s1{stop-color:#7a3fe6;animation:omp-welcome-s1 1.8s var(--out) both}
-[data-role="omp.welcome.logo"] .s2{stop-color:#0f9fb5;animation:omp-welcome-s2 1.8s var(--out) both}
-[data-theme=dark] [data-role="omp.welcome.logo"] .s0{stop-color:#ed4abf;animation-name:omp-welcome-s0d}
-[data-theme=dark] [data-role="omp.welcome.logo"] .s1{stop-color:#9b4dff;animation-name:omp-welcome-s1d}
-[data-theme=dark] [data-role="omp.welcome.logo"] .s2{stop-color:#5ad8e6;animation-name:omp-welcome-s2d}
+[data-role="omp.welcome.logo"] .s0{stop-color:light-dark(#d6259f,#ed4abf);animation:omp-welcome-s0 1.8s var(--out) both}
+[data-role="omp.welcome.logo"] .s1{stop-color:light-dark(#7a3fe6,#9b4dff);animation:omp-welcome-s1 1.8s var(--out) both}
+[data-role="omp.welcome.logo"] .s2{stop-color:light-dark(#0f9fb5,#5ad8e6);animation:omp-welcome-s2 1.8s var(--out) both}
+[data-theme=dark] [data-role="omp.welcome.logo"] .s0{animation-name:omp-welcome-s0d}
+[data-theme=dark] [data-role="omp.welcome.logo"] .s1{animation-name:omp-welcome-s1d}
+[data-theme=dark] [data-role="omp.welcome.logo"] .s2{animation-name:omp-welcome-s2d}
 @keyframes omp-welcome-rise{from{opacity:0;transform:translateY(6px) scale(.94)}to{opacity:1;transform:none}}
 @keyframes omp-welcome-trace{0%{stroke-dashoffset:1;stroke-opacity:1}60%{stroke-dashoffset:0;stroke-opacity:1}100%{stroke-dashoffset:0;stroke-opacity:0}}
 @keyframes omp-welcome-fill{0%,35%{fill-opacity:0}100%{fill-opacity:1}}
@@ -186,9 +185,9 @@
 [data-role="omp.welcome.lsp-type"]{height:16px;padding:0 5px;font:10.5px var(--mono)}
 /* tip strip: the card's footer */
 [data-role="omp.welcome.tip"]{padding:9px 16px;background:var(--sf-shade);box-shadow:inset 0 1px 0 var(--l1);font:12.5px/1.45 var(--sans);color:var(--t2)}
-[data-role="omp.welcome.tip-icon"]{flex:none;width:14px;height:14px;margin-top:1px;color:rgb(var(--sf-warn-rgb))}
+[data-role="omp.welcome.tip-icon"]{flex:none;width:14px;height:14px;margin-top:1px;color:var(--sf-warn)}
 [data-role="omp.welcome.tip-text"]{flex:1}
-[data-role="omp.welcome.new"]{flex:none;height:18px;padding:0 7px;border-radius:999px;font:600 11px/18px var(--sans);background:rgba(var(--accent-rgb),.12)}
+[data-role="omp.welcome.new"]{flex:none;height:18px;padding:0 7px;border-radius:999px;font:600 11px/18px var(--sans);background:rgb(from var(--accent) r g b/12%)}
 
 /* ---------- the rewind page (esc esc): omp's replayed transcript as a screen surface (`o` role omp.rewind),
    read like the live one. The turn Enter continues from is `pick`: an accent bar down its blocks' left edge,
@@ -210,7 +209,7 @@
 .sf-row[data-role="omp.rewind.strip"]{align-items:flex-start;gap:16px;overflow-x:auto;padding:4px 2px 8px}
 .sf-col[data-role="omp.rewind.branch"]{flex:0 0 calc(50% - 8px);min-width:0;gap:var(--sf-block-gap);padding:12px 14px 14px 18px;border-radius:12px;
   box-shadow:inset 0 0 0 1px var(--l1);opacity:.55;transition:opacity .18s var(--ease),box-shadow .18s var(--ease)}
-.sf-col[data-role="omp.rewind.branch"][data-tone="accent"]{opacity:1;background:rgba(var(--accent-rgb),.03);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.4)}
+.sf-col[data-role="omp.rewind.branch"][data-tone="accent"]{opacity:1;background:rgb(from var(--accent) r g b/3%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/40%)}
 [data-role="omp.rewind.branch"] [data-mark="pick"]::after{left:-10px}
 [data-role="omp.rewind.branch.head"]{font:500 12px/1.4 var(--sans);color:var(--t3)}
 /* the bar docked under the page */

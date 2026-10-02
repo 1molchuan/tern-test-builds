@@ -1122,7 +1122,7 @@ impl NavigatorHandle {
 				if i == active {
 					f.set(
 						P::BackgroundColor,
-						format!("rgba(var(--accent-rgb),{:.3})", 0.1 * p.rail_in(x)),
+						format!("rgb(from var(--accent) r g b/{:.1}%)", 10.0 * p.rail_in(x)),
 					)
 				} else {
 					f

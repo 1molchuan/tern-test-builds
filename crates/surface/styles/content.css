@@ -96,11 +96,9 @@
 .sf-code.numbers .sf-gut{display:block}
 .sf-lt{flex:1;min-width:0;padding:0 12px}
 .sf-code.numbers .sf-lt{padding-left:2px}
-.sf-ln.mk{background:rgba(var(--tc),.08);box-shadow:inset 2px 0 0 rgba(var(--tc),.7)}
-.sf-ln.mk .sf-gut{color:rgb(var(--tc))}
-[data-theme=dark] .sf-ln.mk{background:rgba(var(--tc),.11)}
-.sf-ln.mk .sf-em{background:rgba(var(--tc),.24);border-radius:3px}
-[data-theme=dark] .sf-ln.mk .sf-em{background:rgba(var(--tc),.3)}
+.sf-ln.mk{background:light-dark(rgb(from var(--tc) r g b/8%),rgb(from var(--tc) r g b/11%));box-shadow:inset 2px 0 0 rgb(from var(--tc) r g b/70%)}
+.sf-ln.mk .sf-gut{color:var(--tc)}
+.sf-ln.mk .sf-em{background:light-dark(rgb(from var(--tc) r g b/24%),rgb(from var(--tc) r g b/30%));border-radius:3px}
 
 /* ---------- diff */
 /* inside a card the card is the frame: the diff sits flush in its body */
@@ -111,20 +109,14 @@
 .sf-dg{flex:none;width:calc(var(--sf-gw) + 14px);padding:0 6px 0 8px;text-align:right;color:var(--t4);font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none}
 .sf-dm{flex:none;width:calc(2 * var(--sf-cw));text-align:center;color:var(--t4);user-select:none;-webkit-user-select:none}
 .sf-dt{flex:1;min-width:0;padding-right:12px}
-.sf-dl.add{background:rgba(47,174,116,.07)}
-.sf-dl.add>.sf-dg:first-child{box-shadow:inset 2px 0 0 rgba(47,174,116,.6)}
+.sf-dl.add{background:rgb(from var(--ok) r g b/7%)}
+.sf-dl.add>.sf-dg:first-child{box-shadow:inset 2px 0 0 rgb(from var(--ok) r g b/60%)}
 .sf-dl.add .sf-dm{color:var(--ok)}
-.sf-dl.add .sf-em{background:rgba(47,174,116,.2);border-radius:3px}
-.sf-dl.del{background:rgba(229,72,77,.07)}
-.sf-dl.del>.sf-dg:first-child{box-shadow:inset 2px 0 0 rgba(229,72,77,.6)}
+.sf-dl.add .sf-em{background:light-dark(rgb(from var(--ok) r g b/20%),rgb(from var(--ok) r g b/22%));border-radius:3px}
+.sf-dl.del{background:light-dark(rgb(from var(--bad) r g b/7%),rgb(from var(--bad) r g b/8%))}
+.sf-dl.del>.sf-dg:first-child{box-shadow:inset 2px 0 0 rgb(from var(--bad) r g b/60%)}
 .sf-dl.del .sf-dm{color:var(--bad)}
-.sf-dl.del .sf-em{background:rgba(229,72,77,.18);border-radius:3px}
-[data-theme=dark] .sf-dl.add{background:rgba(62,207,142,.07)}
-[data-theme=dark] .sf-dl.add>.sf-dg:first-child{box-shadow:inset 2px 0 0 rgba(62,207,142,.6)}
-[data-theme=dark] .sf-dl.add .sf-em{background:rgba(62,207,142,.22)}
-[data-theme=dark] .sf-dl.del{background:rgba(255,97,102,.08)}
-[data-theme=dark] .sf-dl.del>.sf-dg:first-child{box-shadow:inset 2px 0 0 rgba(255,97,102,.6)}
-[data-theme=dark] .sf-dl.del .sf-em{background:rgba(255,97,102,.24)}
+.sf-dl.del .sf-em{background:light-dark(rgb(from var(--bad) r g b/18%),rgb(from var(--bad) r g b/24%));border-radius:3px}
 /* between hunks: a quiet fold marker, the line numbers carry the position */
 .sf-dsep{display:flex;align-items:center;gap:8px;height:var(--sf-lh);margin:3px 0;padding-left:calc(var(--sf-gw) + 14px);white-space:pre;
   font-size:.92em;color:var(--t4);user-select:none;-webkit-user-select:none}

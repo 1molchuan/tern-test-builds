@@ -9,8 +9,8 @@
 .sq-x-tab{position:relative;flex:none;height:28px;max-width:220px;display:flex;align-items:center;gap:6px;padding:0 6px 0 9px;border-radius:8px;
   color:var(--t3);font-size:12.5px;letter-spacing:-.003em;white-space:nowrap;cursor:default;transition:background .15s var(--ease),color .15s var(--ease)}
 .sq-x-tab:hover{background:var(--l1);color:var(--t2)}
-.sq-x-tab.on{background:var(--card);color:var(--t1);box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.05)}
-[data-theme=dark] .sq-x-tab.on{background:rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.sq-x-tab.on{background:light-dark(var(--card),rgba(255,255,255,.08));color:var(--t1);box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.05)}
+[data-theme=dark] .sq-x-tab.on{box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
 .sq-x-tab-ic{flex:none;display:grid;place-items:center;width:14px;height:14px;color:var(--t4)}
 .sq-x-tab-ic .ico{width:13px;height:13px}
 .sq-x-tab.on .sq-x-tab-ic{color:var(--t3)}
@@ -22,7 +22,7 @@
 .sq-x-close:hover{background:var(--l2);color:var(--t1)}
 .sq-x-live{width:7px;height:7px;border-radius:50%;background:var(--live);box-shadow:0 0 0 3px color-mix(in srgb,var(--live) 18%,transparent);animation:sqxPulse 1.2s var(--ease) infinite}
 @keyframes sqxPulse{50%{opacity:.45}}
-.sq-x-rename{width:140px;height:20px;padding:0 5px;border:0;border-radius:5px;background:var(--well);color:var(--t1);font:inherit;box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.18);outline:none}
+.sq-x-rename{width:140px;height:20px;padding:0 5px;border:0;border-radius:5px;background:var(--well);color:var(--t1);font:inherit;box-shadow:0 0 0 1px var(--accent),0 0 0 3px rgb(from var(--accent) r g b/18%);outline:none}
 .sq-x-add{flex:none}
 .sq-x-acts{flex:none;display:flex;align-items:center;gap:2px}
 .sq-x-acts .dis{opacity:.38;pointer-events:none}
@@ -66,9 +66,8 @@
 .sq-x-msg{flex:1;min-height:0;display:flex;overflow:auto;box-shadow:inset 0 1px 0 var(--l1);scrollbar-width:thin}
 .sq-x-msg-t{flex:1;margin:0;padding:8px 12px 10px 14px;font:var(--sq-res-fs,12px)/1.5 var(--mono);color:var(--t2);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .sq-x-msg.ok .sq-x-msg-t{box-shadow:inset 2px 0 0 var(--ok)}
-.sq-x-msg.error{background:color-mix(in srgb,var(--bad) 7%,transparent)}
+.sq-x-msg.error{background:light-dark(color-mix(in srgb,var(--bad) 7%,transparent),color-mix(in srgb,var(--bad) 12%,transparent))}
 .sq-x-msg.error .sq-x-msg-t{color:var(--t1);box-shadow:inset 2px 0 0 var(--bad)}
-[data-theme=dark] .sq-x-msg.error{background:color-mix(in srgb,var(--bad) 12%,transparent)}
 
 /* ---------- SQL Log drawer: head (title · User/Application/Error log · count · find · Clear · ×), the read-only log editor */
 .sq-log-n{font-size:11.5px;color:var(--t3);font-variant-numeric:tabular-nums;white-space:nowrap}

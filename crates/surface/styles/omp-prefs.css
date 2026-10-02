@@ -14,7 +14,7 @@
 .sf-prefs .pf.sheet .pf-close{display:grid}
 
 /* program accent under "Use program colors": switches, eyebrows, dots take omp's accent */
-.sf-pal .sf-prefs{--accent:var(--sf-c-accent,var(--accent));--accent-ink:var(--sf-c-accent,var(--accent-ink));--accent-rgb:var(--sf-accent-rgb,var(--accent-rgb))}
+.sf-pal .sf-prefs{--accent:var(--sf-c-accent,var(--accent));--accent-ink:var(--sf-c-accent,var(--accent-ink))}
 
 /* nav: the changed count per page */
 .sf-prefs .nav-row .meta.pf-changed{color:var(--accent-ink)}
@@ -31,7 +31,7 @@
 .sf-prefs .pf-in .v,.sf-prefs .pf-in .ph{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .sf-prefs .pf-in .ph{color:var(--t4)}
 .sf-prefs .pf-in .secret{letter-spacing:.12em;color:var(--t2)}
-.sf-prefs .pf-in.editing{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
+.sf-prefs .pf-in.editing{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/55%),0 0 0 3px rgb(from var(--accent) r g b/13%)}
 .sf-prefs .pf-caret{flex:none;width:1.5px;height:16px;margin:0 -.75px;background:var(--accent);animation:pfCaret 1.1s steps(1) infinite}
 @keyframes pfCaret{50%{opacity:0}}
 .sf-still .sf-prefs .pf-caret{animation:none}

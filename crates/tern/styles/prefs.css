@@ -15,15 +15,14 @@
 /* likewise a control wider than the row: a wide field takes the row, a segmented control wraps its options */
 .tn-stage>.pf .pf-ctl{max-width:100%}
 .tn-stage>.pf .pf-seg{flex-wrap:wrap;max-width:100%}
-html.tn-themed .pf.sheet{background:rgba(var(--tn-ink-rgb),.03)}
+html.tn-themed .pf.sheet{background:rgb(from var(--ink) r g b/3%)}
 /* islands and tiles: the sheet is one more card, a gutter from the panes and the window */
 html.dense-islands .tn-stage>.pf{top:4px;bottom:4px;margin-left:4px;width:calc(var(--tn-sheet) - 8px)}
 html.lay-tiles .tn-stage>.pf{top:3px;bottom:3px;margin-left:3px;width:calc(var(--tn-sheet) - 6px)}
-html.dense-islands .tn-stage>.pf,html.lay-tiles .tn-stage>.pf{border-radius:12px;background:var(--panel);box-shadow:0 0 0 1px var(--l1)}
-html.dense-islands[data-theme=dark] .tn-stage>.pf,html.lay-tiles[data-theme=dark] .tn-stage>.pf{box-shadow:0 0 0 1px var(--l2)}
+html.dense-islands .tn-stage>.pf,html.lay-tiles .tn-stage>.pf{border-radius:12px;background:var(--panel);box-shadow:0 0 0 1px light-dark(var(--l1),var(--l2))}
 /* the edge grip: drag to resize (or ←→ while focused), a hairline of accent while held, hovered or focused */
 .tn-pf-grip{position:absolute;z-index:6;top:0;bottom:0;left:-4px;width:7px;cursor:col-resize;transition:background .15s}
-.tn-pf-grip:hover,.tn-pf-grip.dragging,.tn-pf-grip:focus-visible{background:linear-gradient(90deg,transparent 3px,rgba(var(--accent-rgb),.45) 3px 4px,transparent 4px)}
+.tn-pf-grip:hover,.tn-pf-grip.dragging,.tn-pf-grip:focus-visible{background:linear-gradient(90deg,transparent 3px,rgb(from var(--accent) r g b/45%) 3px 4px,transparent 4px)}
 .tn-pf-grip:focus-visible{box-shadow:none}
 
 /* ---------- prompt styles (prompt.rs): each style's name over a sample of its prompt, drawn by the grid's renderer on the
@@ -32,8 +31,8 @@ html.dense-islands[data-theme=dark] .tn-stage>.pf,html.lay-tiles[data-theme=dark
 .tn-ps-o{display:flex;flex-direction:column;gap:6px;padding:6px 6px 6px;border-radius:10px;text-align:left;box-shadow:0 0 0 1px var(--l1);
   transition:box-shadow .2s var(--out)}
 .tn-ps-o:hover{box-shadow:0 0 0 1px var(--l4)}
-.tn-ps-o.on{box-shadow:0 0 0 2px var(--accent),0 0 0 5px rgba(var(--accent-rgb),.13)}
-.tn-ps-o:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
+.tn-ps-o.on{box-shadow:0 0 0 2px var(--accent),0 0 0 5px rgb(from var(--accent) r g b/13%)}
+.tn-ps-o:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgb(from var(--accent) r g b/18%)}
 .tn-ps-h{display:flex;align-items:center;gap:6px;min-width:0;padding:0 4px;font-size:12px;font-weight:500;color:var(--t2);white-space:nowrap}
 .tn-ps-h .cap{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:400;color:var(--t3)}
 .tn-ps-h .ico{display:none;flex:none;width:12px;height:12px;margin-left:auto;color:var(--accent-ink)}
@@ -46,9 +45,9 @@ html.dense-islands[data-theme=dark] .tn-stage>.pf,html.lay-tiles[data-theme=dark
 .tn-pg-t{display:flex;flex-direction:column;gap:7px;padding:4px 4px 7px;border-radius:10px;text-align:left;box-shadow:0 0 0 1px var(--l1);
   transition:box-shadow .2s var(--out),transform .2s var(--out)}
 .tn-pg-t:hover{box-shadow:0 0 0 1px var(--l4)}
-.tn-pg-t.sel{box-shadow:0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 4px rgba(var(--accent-rgb),.12);transform:translateY(-1px)}
-.tn-pg-t.on{box-shadow:0 0 0 2px var(--accent),0 0 0 5px rgba(var(--accent-rgb),.13)}
-.tn-pg-t:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
+.tn-pg-t.sel{box-shadow:0 0 0 1px rgb(from var(--accent) r g b/55%),0 0 0 4px rgb(from var(--accent) r g b/12%);transform:translateY(-1px)}
+.tn-pg-t.on{box-shadow:0 0 0 2px var(--accent),0 0 0 5px rgb(from var(--accent) r g b/13%)}
+.tn-pg-t:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgb(from var(--accent) r g b/18%)}
 .tn-pg-sw{display:flex;flex-direction:column;justify-content:space-between;height:52px;padding:8px 9px;border-radius:7px;box-shadow:inset 0 0 0 1px var(--l2)}
 .tn-pg-fg{font:600 12px/1 var(--mono)}
 .tn-pg-dots{display:flex;gap:4px}
@@ -98,7 +97,7 @@ html.dense-islands[data-theme=dark] .tn-stage>.pf,html.lay-tiles[data-theme=dark
 .pf-db-ft .pf-in{width:100%;height:28px}
 .pf-db-ft .icon-btn[disabled]{opacity:0;pointer-events:none}
 .pf-db-num{width:110px;text-align:right}
-.pf-in.pf-db-bad,.pf-in.pf-db-bad:focus{box-shadow:inset 0 0 0 1px var(--bad),0 0 0 3px rgba(229,72,77,.15)}
+.pf-in.pf-db-bad,.pf-in.pf-db-bad:focus{box-shadow:inset 0 0 0 1px var(--bad),0 0 0 3px rgb(from var(--bad) r g b/15%)}
 .pf-db-color{flex:1;min-width:0;display:flex;align-items:center;gap:8px}
 .pf-db-color .pf-in{flex:1;min-width:0;width:auto}
 .pf-db-sw{flex:none;width:18px;height:18px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--l2)}

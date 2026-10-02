@@ -18,7 +18,7 @@
 .tn-pk-path .nm{flex:none;color:var(--t1);font-weight:500}
 .tn-pk-item .ck-label.path{font:12.5px var(--mono);color:var(--t1)}
 .tn-pk-item .ck-label .dim{color:var(--t4)}
-.tn-pk .ck-label mark{background:rgba(var(--accent-rgb),.16);color:var(--accent-ink);font-weight:inherit;border-radius:3px}
+.tn-pk .ck-label mark{background:rgb(from var(--accent) r g b/16%);color:var(--accent-ink);font-weight:inherit;border-radius:3px}
 .tn-pk .ck-ic>.ico{width:14px;height:14px}
 .tn-pk .ck-ic .tn-dk{--dk:18px}
 .tn-pk-check{flex:none;display:grid;place-items:center;color:var(--accent-ink)}
