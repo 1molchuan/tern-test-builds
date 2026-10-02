@@ -274,8 +274,8 @@ unicode-linebreak = "0.1.5"
 xutf = "1.6.0"
 # Tern: the theme omp's `config.yml` chooses (already in the tree through syntect).
 yaml-rust = "0.4.5"
-# Blocking HTTP/1.1 client: Reel's local AI endpoint, stencil-git's AI provider
-# and avatars. TLS through rustls on ring (no OpenSSL, so Linux builds link no
+# Blocking HTTP/1.1 client: Reel's local AI endpoint and stencil-git's
+# avatars. TLS through rustls on ring (no OpenSSL, so Linux builds link no
 # libssl/libcrypto) with the system trust store (agents select
 # `RootCerts::PlatformVerifier`); no compression. The `rustls` feature is what
 # selects the ring provider in 3.4 (its bundled webpki roots stay unused).
