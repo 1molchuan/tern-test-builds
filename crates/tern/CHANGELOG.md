@@ -29,6 +29,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Changed PC keybindings for recent switches to require Ctrl+Alt+Shift
 - Updated git block toolbar and pane focus to support dynamic repository resolution
 - Changed Files pane Refs tab to follow the active repository only while visible
 - Updated dark‑theme editor background to use var(--l2) for ::after pseudo‑element
@@ -47,6 +48,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Fixed PDF parsing head offset calculation to correctly locate xref subsection header
 - Fixed websocket frame handling for 16-bit payload lengths
 - Fixed a file block showing an image or other binary as garbled UTF-8 text when the file was empty or missing as it opened and was written afterwards (a screenshot a tool is about to save): the block now shows the image, or hex for other binary content
 - Fixed a crash when the Files pane switched folders (closing a block, focusing a note, pinning a folder) right after the pointer rested on a closed folder

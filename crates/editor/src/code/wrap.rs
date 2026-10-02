@@ -503,7 +503,7 @@ pub fn rows(
 	for (at, cluster) in Clusters::from(line, 0) {
 		let blank = is_blank(cluster);
 		let word = (!blank).then(|| is_word(cluster));
-		if !blank && col > row_col {
+		if !chars && !blank && col > row_col {
 			let class_change =
 				mode == WrapMode::Word && !prev_blank && prev_word.is_some() && prev_word != word;
 			if prev_blank || class_change {

@@ -508,7 +508,8 @@ mod tests {
 		let xref: usize = tail.lines().next().unwrap().parse().expect("xref offset");
 		assert!(pdf[xref..].starts_with(b"xref\n0 "), "startxref points at the table");
 		let table = &pdf[xref..];
-		let head_end = table.iter().position(|b| *b == b'\n').unwrap() + 1;
+		// "xref\n0 N\n": the subsection head is the second line.
+		let head_end = 5 + table[5..].iter().position(|b| *b == b'\n').unwrap() + 1;
 		let count: usize = std::str::from_utf8(&table[7..head_end - 1])
 			.unwrap()
 			.parse()

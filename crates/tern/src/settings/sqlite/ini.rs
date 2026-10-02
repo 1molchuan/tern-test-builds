@@ -654,9 +654,14 @@ mod tests {
 	#[test]
 	fn db4s_files_are_read_and_others_refused() {
 		let mut s = SqliteSettings::default();
-		let text = "[%General]\nlanguage=de_DE\nmaxRecentFiles=7\n\n[databrowser]\nnull_bg_colour=@\
-		            Variant(\\0\\0\\0\\x43\\x1\\xff\\xff\\x12\\x12\\x34\\x34\\xab\\xab\\0\\0)\\
-		            n[exportcsv]\nseparator=59\n[editor]\nupper_keywords=false\n";
+		let text = concat!(
+			"[%General]\nlanguage=de_DE\nmaxRecentFiles=7\n\n",
+			"[databrowser]\n",
+			"null_bg_colour=@Variant(\\0\\0\\0\\x43\\x1\\xff\\xff\\x12\\x12\\x34\\x34\\xab\\xab\\0\\\
+			 0)\n",
+			"[exportcsv]\nseparator=59\n",
+			"[editor]\nupper_keywords=false\n",
+		);
 		assert_eq!(import(&mut s, text), Ok(4));
 		assert_eq!(s.max_recent, 7);
 		assert_eq!(s.null_colors.bg.as_deref(), Some("#1234ab"));
