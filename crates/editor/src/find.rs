@@ -116,7 +116,7 @@ impl Hits {
 }
 
 /// `1204` → `1,204`.
-fn thousands(n: usize) -> String {
+pub fn thousands(n: usize) -> String {
 	let digits = n.to_string();
 	let mut out = String::with_capacity(digits.len() + digits.len() / 3);
 	for (i, c) in digits.chars().enumerate() {
@@ -214,6 +214,8 @@ pub struct FindBar {
 	shown:     String,
 	/// The text changed since the count started.
 	stale:     bool,
+	/// The host marks matches without the bar ([`CodeView::mark_matches`]).
+	marking:   bool,
 }
 
 impl FindBar {
@@ -271,6 +273,7 @@ impl FindBar {
 			fade:      0.0,
 			shown:     String::new(),
 			stale:     false,
+			marking:   false,
 		}
 	}
 
@@ -286,7 +289,7 @@ impl FindBar {
 
 	/// Matches in the viewport (while open or fading).
 	pub fn visible(&self) -> &[Range<usize>] {
-		if self.open || self.fade > 0.0 {
+		if self.open || self.fade > 0.0 || self.marking {
 			&self.hits.visible
 		} else {
 			&[]
@@ -324,6 +327,7 @@ impl FindBar {
 	) {
 		let was = self.mode;
 		self.open = true;
+		self.marking = false;
 		self.mode = mode;
 		self.replacing = replacing || (self.replacing && mode == Mode::Find && was == Mode::Find);
 		self.fade = 0.0;
@@ -729,6 +733,29 @@ impl CodeView {
 		self.find_changed(ui, doc);
 	}
 
+	/// Marks `query`'s matches the way the bar does, with `current` as the
+	/// current match, while the bar stays closed: a host searching across
+	/// several views (a notebook's cells) runs one bar of its own and has
+	/// each view paint its matches. `None` clears the marks.
+	pub fn mark_matches<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		query: Option<&Query>,
+		current: Option<Range<usize>>,
+	) {
+		if self.find.is_open() {
+			return;
+		}
+		self.find.counting = None;
+		self.find.fade = 0.0;
+		self.find.hits.clear();
+		self.find.matcher = query.and_then(|q| Matcher::new(q).ok());
+		self.find.marking = self.find.matcher.is_some();
+		self.find.hits.current = current.filter(|_| self.find.marking);
+		self.layout(ui, doc);
+	}
+
 	/// Closes the find bar; focus returns to the text.
 	pub fn close_find<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
 		self.find.hide(ui);
@@ -866,7 +893,7 @@ impl CodeView {
 	/// fading).
 	pub(crate) fn scan_find(&mut self, text: &Rope, range: Range<usize>) {
 		self.find.hits.visible.clear();
-		if !(self.find.is_open() || self.find.fade() > 0.0) {
+		if !(self.find.is_open() || self.find.fade() > 0.0 || self.find.marking) {
 			return;
 		}
 		let Some(matcher) = &self.find.matcher else {
