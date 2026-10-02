@@ -167,9 +167,7 @@ impl FontSystem {
 			.shaping
 			.plans
 			.entry((font, script, flags))
-			.or_insert_with(|| {
-				ShapePlan::new(&shaper, direction, script, None, &features)
-			});
+			.or_insert_with(|| ShapePlan::new(&shaper, direction, script, None, &features));
 		// Blink shapes at a 16.16 fixed-point scale (GPOS values scale with it)
 		// with advances from Skia/CoreText; harfrust's builtin advances would
 		// round variation deltas to whole font units.

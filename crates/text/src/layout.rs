@@ -1647,7 +1647,9 @@ impl Prepared {
 			let info = &self.items[cluster.item as usize];
 			if cluster.kind == Kind::Box {
 				let y = box_top(info, line);
-				line.boxes.push(PlacedBox { span: info.span, x: lefts[index], y });
+				line
+					.boxes
+					.push(PlacedBox { span: info.span, x: lefts[index], y });
 			}
 			if cluster.run == u32::MAX {
 				visual += 1;

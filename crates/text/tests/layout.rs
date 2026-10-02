@@ -811,8 +811,7 @@ fn visual_clusters(paragraph: &Paragraph) -> Vec<u32> {
 #[test]
 fn plain_text_stays_off_the_bidi_path() {
 	let mut fonts = fonts();
-	let plain =
-		layout(&mut fonts, &text("Canvas 日本語", &sans(14.0)), None, &pre(Direction::Ltr));
+	let plain = layout(&mut fonts, &text("Canvas 日本語", &sans(14.0)), None, &pre(Direction::Ltr));
 	assert!(!plain.is_bidi() && !plain.is_rtl());
 	let auto = layout(&mut fonts, &text("Canvas", &sans(14.0)), None, &pre(Direction::Auto));
 	assert!(!auto.is_bidi());
@@ -884,8 +883,7 @@ fn auto_direction_lays_arabic_out_right_to_left_around_latin() {
 	let mut fonts = fonts();
 	// Arabic seen, lam, alef, meem (8 bytes; lam-alef may ligate), a space,
 	// then "abc" 9..12.
-	let paragraph =
-		layout(&mut fonts, &text("سلام abc", &sans(14.0)), None, &pre(Direction::Auto));
+	let paragraph = layout(&mut fonts, &text("سلام abc", &sans(14.0)), None, &pre(Direction::Auto));
 	assert!(paragraph.is_bidi() && paragraph.is_rtl());
 	let x = |offset| paragraph.caret(7, offset).0;
 	let width = paragraph.lines[0].width;

@@ -36,7 +36,7 @@ impl Direction {
 
 /// How rule L1 treats a cluster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reset {
+pub enum Reset {
 	/// Keeps its resolved level.
 	Keep,
 	/// White space or isolate formatting: back to the paragraph level before
@@ -49,7 +49,7 @@ pub(crate) enum Reset {
 
 /// Whether original bidi class `class` is white space for rule L1 (white
 /// space and isolate formatting characters).
-pub(crate) const fn is_white(class: BidiClass) -> bool {
+pub const fn is_white(class: BidiClass) -> bool {
 	matches!(
 		class,
 		BidiClass::WS | BidiClass::FSI | BidiClass::LRI | BidiClass::RLI | BidiClass::PDI
@@ -72,26 +72,26 @@ fn has_rtl(text: &str) -> bool {
 
 /// The paragraph embedding level of `text` laid out in `direction`; `None`
 /// when it lays out left to right as it is (no bidi work at all).
-pub(crate) fn base_level(text: &str, direction: Direction) -> Option<Level> {
+pub fn base_level(text: &str, direction: Direction) -> Option<Level> {
 	match direction {
 		Direction::Rtl => Some(Level::rtl()),
 		Direction::LtrOverride => None,
 		_ if !has_rtl(text) => None,
 		Direction::Ltr => Some(Level::ltr()),
-		Direction::Auto => Some(
-			if unicode_bidi::get_base_direction_full(text) == unicode_bidi::Direction::Rtl {
+		Direction::Auto => {
+			Some(if unicode_bidi::get_base_direction_full(text) == unicode_bidi::Direction::Rtl {
 				Level::rtl()
 			} else {
 				Level::ltr()
-			},
-		),
+			})
+		},
 	}
 }
 
 /// Rule L1 over one line's `levels` (logical order): separators, and the
 /// white space before them or at the line's end, go back to paragraph level
 /// `para`. `class(i)` classifies the line's `i`-th cluster.
-pub(crate) fn reset(levels: &mut [u8], class: impl Fn(usize) -> Reset, para: u8) {
+pub fn reset(levels: &mut [u8], class: impl Fn(usize) -> Reset, para: u8) {
 	let mut trailing = true;
 	for (index, level) in levels.iter_mut().enumerate().rev() {
 		match class(index) {
@@ -108,7 +108,7 @@ pub(crate) fn reset(levels: &mut [u8], class: impl Fn(usize) -> Reset, para: u8)
 
 /// Rule L2: the visual order (left to right) of clusters at `levels`
 /// (logical order) into `order`, as indices into `levels`.
-pub(crate) fn visual_order(levels: &[u8], order: &mut Vec<u32>) {
+pub fn visual_order(levels: &[u8], order: &mut Vec<u32>) {
 	order.clear();
 	order.extend(0..levels.len() as u32);
 	let Some(lowest_odd) = levels.iter().copied().filter(|level| level % 2 == 1).min() else {
