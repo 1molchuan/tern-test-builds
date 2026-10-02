@@ -48,6 +48,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Made the dark appearance's floating chrome flat in every material: the palette, dialogs and omp's composer are opaque, edged by hairlines, without blur
 - Replaced the orange ring and glow around omp's composer while a turn runs with a comet that sweeps the composer's context line, in light and dark
 - Made themed chrome stay in the theme's background family: the palette, popovers and cards are lighter steps of the background's own hue instead of the theme's card color (dark-celestial's blue, dark-synthwave's purple), and secondary text keeps only a hint of the theme's hue and reads more clearly
+- Replaced the Files pane's "Can't show this folder" card with the pane sliding away: when the folder it follows is gone or can't be read, it slides out of the way and slides back once it follows one it can show
 
 ### Fixed
 
@@ -55,7 +56,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed websocket frame handling for 16-bit payload lengths
 - Fixed a file block showing an image or other binary as garbled UTF-8 text when the file was empty or missing as it opened and was written afterwards (a screenshot a tool is about to save): the block now shows the image, or hex for other binary content
 - Fixed a crash when the Files pane switched folders (closing a block, focusing a note, pinning a folder) right after the pointer rested on a closed folder
-- Fixed the Files pane showing "Can't show this folder" while a note was focused: it now keeps the folder it showed
+- Fixed the Files pane giving up its folder while a note was focused: it now keeps the folder it showed
 
 ## 0.2.8
 

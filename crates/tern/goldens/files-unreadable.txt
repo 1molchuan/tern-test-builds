@@ -1,0 +1,5 @@
+# The pinned root is missing: no error card, the pane slides away (the Files setting stays on).
+ready
+files root /tmp/tern-files-missing-root/gone
+files wait
+shot files-unreadable
