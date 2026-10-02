@@ -292,11 +292,19 @@ struct Resolving {
 	/// The edited cell: Apply writes here, whatever the grids show
 	/// meanwhile.
 	cell: CellRef,
-	/// The cell the grids moved to meanwhile (`Some(None)`: no cell),
-	/// followed once the edits are applied or discarded.
-	next: Option<Option<CellRef>>,
+	/// The cell the grids moved to meanwhile, followed once the edits are
+	/// applied or discarded.
+	next: Next,
 	/// What runs after Apply's write or Discard, in order; Cancel drops it.
 	then: Vec<Then>,
+}
+
+/// Where the grids moved while edits were being resolved.
+enum Next {
+	/// They did not move.
+	Stay,
+	/// They moved to this cell (`None`: no cell).
+	To(Option<CellRef>),
 }
 
 /// The Edit Cell sheet.
@@ -642,7 +650,7 @@ pub fn follow(app: &mut Tern, id: u64, cell: Option<CellRef>) {
 				}
 			}
 		} else {
-			resolving.next = Some(cell);
+			resolving.next = Next::To(cell);
 		}
 		return;
 	}
@@ -662,7 +670,7 @@ pub fn follow(app: &mut Tern, id: u64, cell: Option<CellRef>) {
 	// Whatever the sheet's read-only state became since the edit, the
 	// edits are resolved first (DB4S `setCurrentIndex`).
 	if cv.modified && cv.cell.is_some() {
-		ask_unsaved(app, id, Some(cell), None, true);
+		ask_unsaved(app, id, Next::To(cell), None, true);
 		return;
 	}
 	cv.cell = cell;
@@ -670,8 +678,9 @@ pub fn follow(app: &mut Tern, id: u64, cell: Option<CellRef>) {
 	app.render();
 }
 
-/// Runs `then` once block `id`'s unapplied cell edits are resolved: at
-/// once when there are none (returns false); else after asking Apply,
+/// Runs `then` once block `id`'s unapplied cell edits are resolved.
+///
+/// At once when there are none (returns false); else after asking Apply,
 /// Discard or Cancel (returns true), `then` running after Apply's write
 /// finished or after Discard, never after Cancel or a refused write. The
 /// grids, Browse's filters and the close chain call it before replacing
@@ -689,21 +698,17 @@ pub fn resolve_then(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern) + 'sta
 		then(app);
 		return false;
 	}
-	ask_unsaved(app, id, None, Some(Box::new(then)), true);
+	ask_unsaved(app, id, Next::Stay, Some(Box::new(then)), true);
 	true
 }
 
 /// Asks whether to apply the unapplied edits before going on (DB4S
-/// `promptSaveData`), keeping the edited cell as Apply's target: `next`
+/// `promptSaveData`).
+///
+/// Keeps the edited cell as Apply's target: `next`
 /// is the cell to follow afterwards, `then` what runs; `cancel` offers
 /// Cancel (keep editing, nothing runs).
-fn ask_unsaved(
-	app: &mut Tern,
-	id: u64,
-	next: Option<Option<CellRef>>,
-	then: Option<Then>,
-	cancel: bool,
-) {
+fn ask_unsaved(app: &mut Tern, id: u64, next: Next, then: Option<Then>, cancel: bool) {
 	let Some(cv) = app.stage.sqlite_mut(id).map(|v| &mut v.cell) else {
 		return;
 	};
@@ -720,16 +725,16 @@ fn ask_unsaved(
 			buttons.push(String::from("Cancel"));
 		}
 		let dialog = app.system.message_box(MessageBox {
-			kind:     MessageKind::Question,
-			title:    Some(String::from("Unsaved data in the cell editor")),
-			message:  String::from("Unsaved data in the cell editor"),
-			detail:   Some(format!(
-				"The cell editor contains data not yet applied to the database.\nDo you want to \
-				 apply the edited data to {at}?"
+			kind: MessageKind::Question,
+			title: Some(String::from("Unsaved data in the cell editor")),
+			message: String::from("Unsaved data in the cell editor"),
+			detail: Some(format!(
+				"The cell editor contains data not yet applied to the database.\nDo you want to apply \
+				 the edited data to {at}?"
 			)),
 			buttons,
-			default:  0,
-			cancel:   cancel.then_some(2),
+			default: 0,
+			cancel: cancel.then_some(2),
 			checkbox: None,
 		});
 		super::track(app, dialog, id, AreaAsk::Cell(Asked::Unsaved));
@@ -789,7 +794,7 @@ fn resolved(app: &mut Tern, id: u64) {
 		return;
 	};
 	tracing::debug!(block = id, waiting = resolving.then.len(), "cell edits resolved");
-	if let Some(next) = resolving.next {
+	if let Next::To(next) = resolving.next {
 		follow(app, id, next);
 	}
 	for then in resolving.then {
@@ -853,17 +858,8 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 			.hex
 			.set_bytes(ui, if cv.null { Vec::new() } else { bytes.clone() }),
 		Mode::Image => match kind {
-			Kind::Image(image) if image.format.raster().is_some() => {
-				load_image(ui, cv, &bytes, image.format.extension());
-			},
+			Kind::Image(image) => load_image(ui, cv, &bytes, image.format.extension()),
 			Kind::Svg { .. } => load_image(ui, cv, &bytes, "svg"),
-			Kind::Image(image) => note(
-				cv,
-				ui,
-				&format!("No preview for {} images", image.format.label()),
-				"Its size is in the line below. Export it to open it elsewhere, or switch to Binary \
-				 mode.",
-			),
 			Kind::Null => note(cv, ui, "NULL", "Import an image file to set one."),
 			_ => note(
 				cv,
@@ -1130,6 +1126,7 @@ pub fn sync(
 	block: &SqliteBlock,
 	settings: &SqliteSettings,
 ) {
+	let _span = tracing::trace_span!("sqlite_cell_sync").entered();
 	let writable = view.writable();
 	let cv = &mut view.cell;
 	let (read_only, why) = match &cv.cell {
@@ -1192,13 +1189,14 @@ pub fn sync(
 /// Advances block `id`'s sheet: the code view, the image, the external
 /// file's watch; whether frames are needed.
 pub fn tick(app: &mut Tern, id: u64, window: bool) -> bool {
+	let _span = tracing::trace_span!("sqlite_cell_tick").entered();
 	watch(app, id);
 	let ask = app
 		.stage
 		.sqlite(id)
 		.is_some_and(|v| v.cell.ro_due && v.cell.modified && v.cell.resolving.is_none());
 	if ask {
-		ask_unsaved(app, id, None, None, false);
+		ask_unsaved(app, id, Next::Stay, None, false);
 	}
 	let now = app.ui.now;
 	let Tern { ui, stage, .. } = app;
@@ -1672,7 +1670,7 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 					// The edited cell stays the target while the box is up.
 					cv.resolving.get_or_insert_with(|| Resolving {
 						cell: cell.clone(),
-						next: None,
+						next: Next::Stay,
 						then: Vec::new(),
 					});
 					let dialog = app.system.message_box(MessageBox {
@@ -1724,7 +1722,7 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 				// The edited cell stays the target until the result lands.
 				cv.resolving.get_or_insert_with(|| Resolving {
 					cell: cell.clone(),
-					next: None,
+					next: Next::Stay,
 					then: Vec::new(),
 				});
 				tracing::debug!(block = id, "cell expression evaluating");
@@ -1834,34 +1832,34 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				&message,
 			),
 			Err(eval) => match *eval {
-			(cell, Ok(value)) => {
-				// Stored as a blob unless the result is text (DB4S
-				// `evaluateText`).
-				let value = match value {
-					Value::Blob(b) if data::is_text_only(&b, None, data::Check::Full) => {
-						Value::Text(String::from_utf8_lossy(&b).into_owned())
-					},
-					Value::Text(t) if !data::is_text_only(t.as_bytes(), None, data::Check::Full) => {
-						Value::Blob(t.into_bytes())
-					},
-					other => other,
-				};
-				write(app, id, &cell, value);
-			},
-			(_, Err(message)) => {
-				stencil_kit::toast_level(
-					&mut app.ui,
-					ToastLevel::Error,
-					"Couldn't evaluate the expression",
-					&message,
-				);
-				tracing::warn!(block = id, "cell expression failed to evaluate");
-				if let Some((ui, cv, _)) = parts(app, id) {
-					update_info(ui, cv);
-				}
-				// The edits stay; what waited on them doesn't run.
-				cancel_resolving(app, id);
-			},
+				(cell, Ok(value)) => {
+					// Stored as a blob unless the result is text (DB4S
+					// `evaluateText`).
+					let value = match value {
+						Value::Blob(b) if data::is_text_only(&b, None, data::Check::Full) => {
+							Value::Text(String::from_utf8_lossy(&b).into_owned())
+						},
+						Value::Text(t) if !data::is_text_only(t.as_bytes(), None, data::Check::Full) => {
+							Value::Blob(t.into_bytes())
+						},
+						other => other,
+					};
+					write(app, id, &cell, value);
+				},
+				(_, Err(message)) => {
+					stencil_kit::toast_level(
+						&mut app.ui,
+						ToastLevel::Error,
+						"Couldn't evaluate the expression",
+						&message,
+					);
+					tracing::warn!(block = id, "cell expression failed to evaluate");
+					if let Some((ui, cv, _)) = parts(app, id) {
+						update_info(ui, cv);
+					}
+					// The edits stay; what waited on them doesn't run.
+					cancel_resolving(app, id);
+				},
 			},
 		}
 	}
@@ -1920,6 +1918,7 @@ fn load_cell(
 			editable,
 		})
 	});
+	tracing::debug!(block = id, rowid, "cell read queued");
 	view.cell.jobs.push(Job::Load(pending));
 	Ok(())
 }
@@ -1999,8 +1998,10 @@ pub fn import(app: &mut Tern, id: u64, path: &Path, reference: bool) {
 		app.render();
 		return;
 	}
+	let _span = tracing::debug_span!("sqlite.cell_import", path = %path.display()).entered();
 	match std::fs::read(path) {
 		Ok(bytes) => {
+			tracing::info!(block = id, path = %path.display(), bytes = bytes.len(), "cell imported a file");
 			let size = data::human_size(bytes.len() as u64);
 			take_bytes(app, id, bytes);
 			stencil_kit::toast(
@@ -2009,12 +2010,15 @@ pub fn import(app: &mut Tern, id: u64, path: &Path, reference: bool) {
 				&format!("{} · {size} · Apply to write it", path.display()),
 			);
 		},
-		Err(e) => stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			"Couldn't import the file",
-			&e.to_string(),
-		),
+		Err(e) => {
+			tracing::warn!(block = id, path = %path.display(), error = %e, "cell import failed");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't import the file",
+				&e.to_string(),
+			);
+		},
 	}
 	app.render();
 }
@@ -2110,18 +2114,25 @@ pub fn export(app: &mut Tern, id: u64, path: &Path, dump: bool) {
 	} else {
 		bytes
 	};
+	let _span = tracing::debug_span!("sqlite.cell_export", path = %path.display(), dump).entered();
 	match std::fs::write(path, &out) {
-		Ok(()) => stencil_kit::toast(
-			&mut app.ui,
-			"Exported the cell",
-			&format!("{} · {}", path.display(), data::human_size(out.len() as u64)),
-		),
-		Err(e) => stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			"Couldn't export the cell",
-			&e.to_string(),
-		),
+		Ok(()) => {
+			tracing::info!(block = id, path = %path.display(), bytes = out.len(), "cell exported");
+			stencil_kit::toast(
+				&mut app.ui,
+				"Exported the cell",
+				&format!("{} · {}", path.display(), data::human_size(out.len() as u64)),
+			);
+		},
+		Err(e) => {
+			tracing::warn!(block = id, path = %path.display(), error = %e, "cell export failed");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't export the cell",
+				&e.to_string(),
+			);
+		},
 	}
 }
 
@@ -2142,6 +2153,7 @@ pub fn open_external(app: &mut Tern, id: u64) {
 		.map_or(0, |d| d.as_nanos() % 1_000_000);
 	let path = std::env::temp_dir().join(format!("Tern-cell-{id}-{stamp:06}.{ext}"));
 	if let Err(e) = std::fs::write(&path, &bytes) {
+		tracing::warn!(block = id, path = %path.display(), error = %e, "cell temp file failed");
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
@@ -2151,6 +2163,7 @@ pub fn open_external(app: &mut Tern, id: u64) {
 		return;
 	}
 	let written = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+	tracing::info!(block = id, path = %path.display(), "cell opened in its default app");
 	#[cfg(not(target_arch = "wasm32"))]
 	app.system.open_path(path.clone());
 	let now = app.ui.now;
@@ -2184,6 +2197,9 @@ fn watch(app: &mut Tern, id: u64) {
 	let changed = modified.is_some() && modified != ext.written;
 	let flipped = changed && !ext.changed;
 	ext.changed |= changed;
+	if flipped {
+		tracing::debug!(block = id, path = %ext.path.display(), "cell external file changed");
+	}
 	app.ui.wake_at(now + WATCH_MS);
 	if flipped {
 		app.render();
@@ -2202,15 +2218,19 @@ pub fn external_apply(app: &mut Tern, id: u64) {
 	};
 	match std::fs::read(&ext.path) {
 		Ok(bytes) => {
+			tracing::info!(block = id, path = %ext.path.display(), "cell applied its external file");
 			take_bytes(app, id, bytes);
 			apply(app, id);
 		},
-		Err(e) => stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			"Couldn't read the file back",
-			&e.to_string(),
-		),
+		Err(e) => {
+			tracing::warn!(block = id, path = %ext.path.display(), error = %e, "cell external read failed");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't read the file back",
+				&e.to_string(),
+			);
+		},
 	}
 	let _ = std::fs::remove_file(&ext.path);
 	app.render();

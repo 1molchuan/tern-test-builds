@@ -29,11 +29,11 @@ const HELVETICA: [u16; 95] = [
 	278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, // ␠ to /
 	556, 556, 556, 556, 556, 556, 556, 556, 556, 556, // 0 to 9
 	278, 278, 584, 584, 584, 556, 1015, // : to @
-	667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722,
-	667, 611, 722, 667, 944, 667, 667, 611, // A to Z
+	667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667,
+	611, 722, 667, 944, 667, 667, 611, // A to Z
 	278, 278, 278, 469, 556, 333, // [ to `
-	556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333,
-	500, 278, 556, 500, 722, 500, 500, 500, // a to z
+	556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500,
+	278, 556, 500, 722, 500, 500, 500, // a to z
 	334, 260, 334, 584, // { to ~
 ];
 
@@ -44,9 +44,17 @@ struct N(f32);
 
 impl fmt::Display for N {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let v = if self.0.is_finite() { f64::from(self.0) } else { 0.0 };
+		let v = if self.0.is_finite() {
+			f64::from(self.0)
+		} else {
+			0.0
+		};
 		let milli = (v * 1000.0).round() as i64;
-		let (sign, abs) = if milli < 0 { ("-", -milli) } else { ("", milli) };
+		let (sign, abs) = if milli < 0 {
+			("-", -milli)
+		} else {
+			("", milli)
+		};
 		let (int, mut frac) = (abs / 1000, abs % 1000);
 		if frac == 0 {
 			return write!(f, "{sign}{int}");
@@ -65,8 +73,14 @@ fn rgb(color: &str) -> [f32; 3] {
 	let hex = color.trim().trim_start_matches('#');
 	let at = |i: usize, n: usize| -> Option<u8> { u8::from_str_radix(hex.get(i..i + n)?, 16).ok() };
 	let c = match hex.len() {
-		3 | 4 => at(0, 1).zip(at(1, 1)).zip(at(2, 1)).map(|((r, g), b)| [r * 17, g * 17, b * 17]),
-		6 | 8 => at(0, 2).zip(at(2, 2)).zip(at(4, 2)).map(|((r, g), b)| [r, g, b]),
+		3 | 4 => at(0, 1)
+			.zip(at(1, 1))
+			.zip(at(2, 1))
+			.map(|((r, g), b)| [r * 17, g * 17, b * 17]),
+		6 | 8 => at(0, 2)
+			.zip(at(2, 2))
+			.zip(at(4, 2))
+			.map(|((r, g), b)| [r, g, b]),
 		_ => None,
 	};
 	c.unwrap_or_default().map(|c| f32::from(c) / 255.0)
@@ -344,7 +358,8 @@ impl Writer {
 			// Each entry is exactly 20 bytes.
 			let _ = writeln!(out, "{offset:010} 00000 n ");
 		}
-		let _ = writeln!(out, "trailer\n<< /Size {size} /Root {root} 0 R >>\nstartxref\n{xref}\n%%EOF");
+		let _ =
+			writeln!(out, "trailer\n<< /Size {size} /Root {root} 0 R >>\nstartxref\n{xref}\n%%EOF");
 		self.buf
 	}
 }
@@ -363,8 +378,8 @@ impl fmt::Write for Bytes<'_> {
 /// `data`'s series when asked.
 pub fn plot(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> Vec<u8> {
 	let [w, h] = scene.size;
-	let _span = tracing::debug_span!("plot_pdf", width = w, height = h, series = data.series.len())
-		.entered();
+	let _span =
+		tracing::debug_span!("plot_pdf", width = w, height = h, series = data.series.len()).entered();
 	let [fx, fy, fw, fh] = scene.frame;
 	let mut c = Content { s: String::with_capacity(16 * 1024), path: Path::default() };
 	// PDF space is bottom-up: draw in the scene's px from the top left.
@@ -478,8 +493,10 @@ pub fn plot(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> Vec<u
 mod tests {
 	use stencil_sqlite::project::{LineStyle, PointShape};
 
-	use super::*;
-	use super::super::chart::{self, ColumnType, Options, Series, YAxis, Zoom};
+	use super::{
+		super::chart::{self, ColumnType, Options, Series, YAxis, Zoom},
+		*,
+	};
 
 	/// Checks the trailer, the cross-reference table and every object's
 	/// offset; the objects' bodies by number.
@@ -512,7 +529,8 @@ mod tests {
 				.expect("endobj");
 			bodies.push(String::from_utf8_lossy(&rest[..end]).into_owned());
 		}
-		let trailer = std::str::from_utf8(&pdf[xref + head_end + 20 * count..]).expect("ASCII trailer");
+		let trailer =
+			std::str::from_utf8(&pdf[xref + head_end + 20 * count..]).expect("ASCII trailer");
 		assert!(trailer.starts_with(&format!("trailer\n<< /Size {count} /Root 1 0 R >>")));
 		bodies
 	}

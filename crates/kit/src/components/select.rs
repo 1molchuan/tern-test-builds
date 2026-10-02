@@ -457,9 +457,9 @@ type OnText<A> = Rc<dyn Fn(&mut A, &str)>;
 
 /// The suggestions matching `text`, as indices into `all`.
 ///
-/// Every one when `text` is empty or is itself a suggestion (the list then shows all the
-/// alternatives), else those containing it case-insensitively, prefix
-/// matches first.
+/// Every one when `text` is empty or is itself a suggestion (the list then
+/// shows all the alternatives), else those containing it case-insensitively,
+/// prefix matches first.
 pub fn suggest(all: &[String], text: &str) -> Vec<usize> {
 	let needle = text.trim().to_lowercase();
 	if needle.is_empty() || all.iter().any(|s| s.to_lowercase() == needle) {
@@ -481,10 +481,10 @@ pub fn suggest(all: &[String], text: &str) -> Vec<usize> {
 
 /// An editable chooser: a text field whose dropdown offers suggestions.
 ///
-/// The dropdown is a `.pop.combo-list` listbox (`role=combobox`) under the field. Typing filters
-/// them ([`suggest`]); ↓↑ open and move through them, ⏎ takes the
-/// highlighted one, Esc closes the list; the chevron shows them all. Focus
-/// stays in the field throughout.
+/// The dropdown is a `.pop.combo-list` listbox (`role=combobox`) under the
+/// field. Typing filters them ([`suggest`]); ↓↑ open and move through them, ⏎
+/// takes the highlighted one, Esc closes the list; the chevron shows them all.
+/// Focus stays in the field throughout.
 pub struct Combo<A: 'static> {
 	/// The field's look.
 	field:       super::TextField<A>,

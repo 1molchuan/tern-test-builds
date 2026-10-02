@@ -227,7 +227,8 @@ impl Styles {
 
 	/// The rule [`Self::matching`] finds.
 	fn rule(&self, col: usize, rowid: &Value, value: &Value) -> Option<&Rule> {
-		self.first(true, col, &rowid.text())
+		self
+			.first(true, col, &rowid.text())
 			.or_else(|| self.first(false, col, &value.text()))
 	}
 
@@ -322,9 +323,9 @@ pub enum Targets {
 
 /// Changes the formats `targets` names in `settings`.
 ///
-/// This is DB4S `modifySingleFormat`: an existing format with the same condition is
-/// changed in place; else a new one starts from `base(grid column)` (the
-/// cell's current look) and is added in DB4S's order.
+/// This is DB4S `modifySingleFormat`: an existing format with the same
+/// condition is changed in place; else a new one starts from `base(grid
+/// column)` (the cell's current look) and is added in DB4S's order.
 pub fn modify(
 	settings: &mut BrowseSettings,
 	targets: &Targets,

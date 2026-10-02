@@ -48,8 +48,9 @@ const fn ids(block: u64) -> (u64, u64) {
 	(old, old + 1)
 }
 
-/// The git block an image view id belongs to and whether it is the new
-/// side (`None`: not a side's id). Only `[IMAGES, 2 IMAGES)` belongs to
+/// The git block an image view id belongs to and whether it is the new side.
+///
+/// `None`: not a side's id. Only `[IMAGES, 2 IMAGES)` belongs to
 /// git: ids with the top bit set are the SQLite block's editors
 /// (`sqlite::code_id`), so the two schemes never overlap.
 pub const fn owner(image: u64) -> Option<(u64, bool)> {

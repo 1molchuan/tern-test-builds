@@ -471,7 +471,9 @@ pub fn write_many(app: &mut Tern, id: u64, writes: Vec<Write>, done: Option<Stri
 }
 
 /// Edit Cell's Apply into the cell it was opened on (DB4S writes to the
-/// retained model index): `table`'s column `column` of the record `key`,
+/// retained model index).
+///
+/// `table`'s column `column` of the record `key`,
 /// wherever the current tab is now. The tab browsing `table` shows the
 /// value at once when its row `row` still is that record.
 pub fn write_to(
@@ -755,8 +757,8 @@ pub fn copy_above(app: &mut Tern, id: u64) {
 
 /// Pastes `data` into block `id`'s selection (DB4S `paste`).
 ///
-/// An image alone goes into the first cell as PNG; our own copy pastes its exact
-/// values; other text is parsed as tab-separated; a single value fills
+/// An image alone goes into the first cell as PNG; our own copy pastes its
+/// exact values; other text is parsed as tab-separated; a single value fills
 /// the selection; a shape mismatch asks first. Whether it took it.
 pub fn paste(app: &mut Tern, id: u64, data: stencil_window::ClipboardData) -> bool {
 	let Some(view) = app.stage.sqlite(id) else {

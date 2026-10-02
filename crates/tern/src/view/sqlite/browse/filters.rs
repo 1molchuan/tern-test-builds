@@ -299,8 +299,9 @@ pub fn column_name(app: &Tern, id: u64, col: usize) -> Option<String> {
 	}
 }
 
-/// Sets grid column `col`'s filter text in block `id` (DB4S
-/// `updateFilter`): stored in the table's settings (removed when empty),
+/// Sets grid column `col`'s filter text in block `id` (DB4S `updateFilter`).
+///
+/// Stored in the table's settings (removed when empty),
 /// the rows fetched again when it changed. An unapplied Edit Cell edit is
 /// resolved first, so the filter sees the values it would write.
 pub fn set_filter(app: &mut Tern, id: u64, col: usize, text: &str) {
@@ -425,8 +426,8 @@ pub fn any(app: &Tern, view: &SqliteView) -> bool {
 
 /// The cell menu's "Use as filter" (DB4S `useAsFilter`).
 ///
-/// Grid column `column`'s filter becomes `filter` of `value`, applied now; the field
-/// takes focus with the caret at the end (a range waits for its upper
+/// Grid column `column`'s filter becomes `filter` of `value`, applied now; the
+/// field takes focus with the caret at the end (a range waits for its upper
 /// bound there).
 pub fn use_as_filter(app: &mut Tern, id: u64, column: usize, filter: CellFilter, value: &Value) {
 	let esc = super::escape(&app.session.settings.sqlite);

@@ -34,7 +34,8 @@ pub enum Key {
 	OpenDefault,
 	/// Copy the hex editor's selection as hex and ASCII.
 	CopyHexAscii,
-	/// Switch the hex editor between overwriting and inserting.
+	/// Switch every cell editor between inserting and overwriting (the
+	/// sheet also takes Insert for it).
 	Overwrite,
 	/// Word wrap.
 	WordWrap,

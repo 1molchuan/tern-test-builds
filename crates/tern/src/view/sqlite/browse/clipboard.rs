@@ -256,6 +256,9 @@ pub fn copy(picked: &Picked, source: &dyn Source, mode: Copy, table: Option<&Obj
 							stencil_image::Format::Jpeg => "jpeg",
 							stencil_image::Format::Gif => "gif",
 							stencil_image::Format::Webp => "webp",
+							stencil_image::Format::Bmp => "bmp",
+							stencil_image::Format::Ico => "x-icon",
+							stencil_image::Format::Tiff => "tiff",
 						};
 						let _ = write!(
 							html,
@@ -563,9 +566,9 @@ mod tests {
 			.unwrap();
 		assert!(
 			html.contains(
-				"<td>it&#39;s</td><td style=\"font-family:&#39;Menlo&#39;;font-size:13px;\
-				 font-style:normal;font-weight:bold;background-color:#ffffff;color:#ff0000;\
-				 text-align:right;\">7</td>"
+				"<td>it&#39;s</td><td \
+				 style=\"font-family:&#39;Menlo&#39;;font-size:13px;font-style:normal;font-weight:\
+				 bold;background-color:#ffffff;color:#ff0000;text-align:right;\">7</td>"
 			),
 			"{html}"
 		);
