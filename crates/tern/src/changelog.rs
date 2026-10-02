@@ -71,10 +71,13 @@ pub fn since(changelog: &str, seen: &str, current: &str) -> Option<String> {
 		if line.trim().is_empty() {
 			continue;
 		}
-		let at = groups.iter().position(|(k, _)| *k == kind).unwrap_or_else(|| {
-			groups.push((kind, Vec::new()));
-			groups.len() - 1
-		});
+		let at = groups
+			.iter()
+			.position(|(k, _)| *k == kind)
+			.unwrap_or_else(|| {
+				groups.push((kind, Vec::new()));
+				groups.len() - 1
+			});
 		groups[at].1.push(line);
 	}
 	if !any {
@@ -96,8 +99,8 @@ pub fn since(changelog: &str, seen: &str, current: &str) -> Option<String> {
 	Some(note)
 }
 
-/// A release version, `MAJOR.MINOR.PATCH[-PRE][+BUILD]`, ordered as SemVer
-/// orders them (the build suffix ignored).
+/// A release version, `MAJOR.MINOR.PATCH[-PRE][+BUILD]`, ordered as
+/// semantic versioning orders them (the build suffix ignored).
 #[derive(Debug, PartialEq, Eq)]
 struct Version<'a> {
 	/// Major, minor, patch.
@@ -125,12 +128,15 @@ impl<'a> Version<'a> {
 
 impl Ord for Version<'_> {
 	fn cmp(&self, other: &Self) -> Ordering {
-		self.core.cmp(&other.core).then_with(|| match (self.pre, other.pre) {
-			(None, None) => Ordering::Equal,
-			(None, Some(_)) => Ordering::Greater,
-			(Some(_), None) => Ordering::Less,
-			(Some(a), Some(b)) => pre_cmp(a, b),
-		})
+		self
+			.core
+			.cmp(&other.core)
+			.then_with(|| match (self.pre, other.pre) {
+				(None, None) => Ordering::Equal,
+				(None, Some(_)) => Ordering::Greater,
+				(Some(_), None) => Ordering::Less,
+				(Some(a), Some(b)) => pre_cmp(a, b),
+			})
 	}
 }
 
@@ -140,8 +146,8 @@ impl PartialOrd for Version<'_> {
 	}
 }
 
-/// SemVer's pre-release order: identifier by identifier, numbers below
-/// words and by value, a prefix before what extends it.
+/// Semantic versioning's pre-release order: identifier by identifier,
+/// numbers below words and by value, a prefix before what extends it.
 fn pre_cmp(a: &str, b: &str) -> Ordering {
 	let (mut a, mut b) = (a.split('.'), b.split('.'));
 	loop {
@@ -168,14 +174,17 @@ fn pre_cmp(a: &str, b: &str) -> Ordering {
 mod tests {
 	use super::since;
 
-	const LOG: &str = "# Tern changelog\n\nIntro.\n\n## 0.3.0\n\n### Features\n\n- C feature.\n\n### Fixes\n\n- C fix.\n\n## 0.3.0-rc.1\n\n- RC note.\n\n## 0.2.1\n\n- B note\n  continued.\n\n## 0.2.0\n\n- A note.\n";
+	const LOG: &str = "# Tern changelog\n\nIntro.\n\n## 0.3.0\n\n### Features\n\n- C \
+	                   feature.\n\n### Fixes\n\n- C fix.\n\n## 0.3.0-rc.1\n\n- RC note.\n\n## \
+	                   0.2.1\n\n- B note\n  continued.\n\n## 0.2.0\n\n- A note.\n";
 
 	#[test]
 	fn takes_releases_above_seen_up_to_current_newest_first() {
 		assert_eq!(
 			since(LOG, "0.2.0", "0.3.0").as_deref(),
 			Some(
-				"# Tern v0.2.0 – v0.3.0\n\n- RC note.\n- B note\n  continued.\n\n## Features\n\n- C feature.\n\n## Fixes\n\n- C fix.\n"
+				"# Tern v0.2.0 – v0.3.0\n\n- RC note.\n- B note\n  continued.\n\n## Features\n\n- C \
+				 feature.\n\n## Fixes\n\n- C fix.\n"
 			)
 		);
 	}

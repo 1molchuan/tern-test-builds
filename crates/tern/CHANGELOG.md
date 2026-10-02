@@ -2,79 +2,316 @@
 
 User-facing changes per released version. Each `tern-v<version>` tag must have a
 `## <version>` section here; the release tooling publishes that section with the
-build, and it shows on the Discord build announcement.
+build, and it shows on the Discord build announcement. To write a section,
+`bun tools/build/release-context.ts tern <version>` dumps the version's commits
+and the omp prompts behind them. The file is baked into Tern: after an update,
+the first launch opens the sections since the last version launched as one
+note, each `### <kind>` merged across versions (`src/changelog.rs`).
+
+## 0.2.7
+
+### Added
+
+- Added New Window (⌘N); each window keeps its own sessions, and windows reopen at launch
+- Added moving panes into another session from the picker, the pane menu, or by dropping them on a session
+- Added session locks, which refuse to close a session, its tabs or blocks
+- Added a close confirmation for sessions, tabs and windows with programs running (Settings: never, running programs, always); an agent counts as running only mid-turn
+- Added notes attached to a session or a block (Session note, Block note in the palette)
+- Added Hide side tabs, which tucks the vertical tab list into an edge strip that slides out on hover
+- Added a setting to stay in the current session when clicking another session's tab
+- Added a setting for where new agents open: a split, a new tab, or in place of a lone idle shell
+- Added renaming remote hosts in Settings › Hosts, without reconnecting or re-trusting the key
+- Added a Reduce motion setting (System, On, Off)
+- Added copying tables as TSV and formulas as TeX, from a selection or the agent pane menu (Copy table, Copy TeX)
+- Added a Renderer row in Preferences › Advanced showing the GPU adapter, with a warning when rendering falls back to software
+- Added kinetic touchpad scrolling on Linux: scrolls coast on after the fingers lift
+- Added right-click on process blocks to open the pane menu, and a filter item in their menu
+- Added a focus mark on the focused pane in headerless splits
+- Added Settings… to the account popover, and the session switcher chord to the palette's Sessions footer
+- Added a What's new note after an update: the first launch of a new version opens the release notes since the version you ran before
+
+### Changed
+
+- Side tabs carry the host, account, session, + and Files buttons instead of leaving them in an empty top bar
+- Lowered idle CPU and GPU use: indicators animate in steps, open pickers and dialogs pause the dimmed backdrop, rendering and hit-testing redo only what changed, and minimized windows stop drawing on Windows
+- VSync (`sync_to_display`) is on by default
+- Panes start from a login environment instead of inheriting the daemon's (`NO_COLOR`, `CI`, `PAGER=cat` from the launching process)
+- A vertical wheel scrolls wide tables sideways
+- `tern <cmd> --help` and wrong calls print only that command's usage; failing to reach a daemon says to start Tern or run inside a Tern pane
+- "Also attached here" names peers by key comment instead of fingerprint
+- Linux builds no longer need OpenSSL, and glibc builds run on RHEL, Oracle and Rocky Linux 8 and later
+- Running spinners follow the text color instead of the accent
+- Composer context-meter icons sit above the line instead of across the border
+- Shell-only items no longer appear in the pane menus of non-shell blocks
+
+### Fixed
+
+- Fixed omp live voice recording nothing on macOS: Tern now declares the privacy uses programs in it ask for (microphone, camera, system audio, speech recognition, AppleScript, local network, contacts, calendars, location, photos and more), so macOS prompts instead of refusing silently
+- Fixed ⌘V with only an image on the clipboard doing nothing; omp now attaches the image
+- Fixed session switches reverting while a file block was open
+- Fixed `ls` splitting names with spaces into separate entries
+- Fixed panes in nested splits shrinking to slivers; every pane keeps a minimum size
+- Fixed the pane's directory staying stale after `cd dir && program` until the program exited
+- Fixed installed fonts not being found by family name
+- Fixed the slash menu staying open after a click outside it
+- Fixed the Agents and Activity lists jumping back to the selection while scrolling
+- Fixed long options in omp settings menus being cut off; they now wrap
+- Fixed session info and other overlay text not being selectable
+- Fixed agent panes jumping scroll position while long documents settle
+- Fixed long agent transcripts going blank while jumping through them from the scrollbar's marks
+- Fixed the scrollbar lighting marks the jump passes over instead of the one clicked
+- Fixed long recent-activity summaries in the omp Agents hub preview wrapping over the rows below; truncated text now stays on one line with an ellipsis
+- Fixed inline code in wrapped omp table cells overlapping the lines around it and the row dividers
 
 ## 0.2.6
 
-- Mermaid diagrams open in the lightbox and can be copied as images; markdown blocks offer Copy in their menu.
-- New elastic overscroll setting (on by default).
-- The mouse back button leaves omp's subagent view.
-- Live color status indicator; running and attention marks follow the accent.
-- Remotes honor `IdentityAgent` and `IdentityFile` from `ssh_config`.
-- `tern serve` points at `tern remote serve`, and remote pairing explains it needs UDP 8376.
-- Windows: blur is an on/off toggle.
-- Fixed a hidden-thinking ghost row and the islands file tree inset.
+### Added
+
+- Added Open on Mermaid diagrams in file blocks and omp transcripts, showing them in the lightbox with sharp pan and zoom
+- Added Copy Image and Copy Mermaid Source to the right-click menu of rendered Mermaid diagrams
+- Added Copy to the Markdown block handle menu, to right-click on a rendered block, and to the pane menu over omp transcript Markdown
+- Added an Overscroll switch under Settings › Terminal › Scrolling (`overscroll` in settings.json, on by default) to turn off elastic rubber-band scrolling
+- Added mouse back button support to leave omp's subagent view; side buttons are passed to programs that track the mouse
+- Added support for `IdentityAgent` and `IdentityFile` from `~/.ssh/config` for remote hosts, so agents like Secretive work
+
+### Changed
+
+- Running indicators (tabs, spinners, tools) now share one theme-aware live color, while bell, waiting and inbox marks use the theme accent
+- The Add Host dialog and Settings › Hosts now explain that pairing needs `tern remote serve` with UDP port 8376 reachable (tailnet works, SSH tunnels do not)
+- `tern serve` now points users at `tern remote serve` for remote connections
+- Blur is now an on/off switch on Windows
+- ⌘ and Super key combos Tern does not bind are now sent to programs using the kitty keyboard protocol, so omp receives them
+
+### Fixed
+
+- Fixed the omp todo popover not scrolling with the mouse wheel
+- Fixed hidden thinking blocks still showing a collapsed "thinking" row
+- Fixed high CPU usage while moving the mouse and while processes update
+- Fixed Tern crashing on Linux when an agent opened a browser block in containers or on hosts that restrict user namespaces
+- Fixed `WEBKIT_DISABLE_COMPOSITING_MODE` and `WEBKIT_DISABLE_DMABUF_RENDERER` having no effect with WPE WebKit on Linux
+- Fixed browser blocks going silently blank on Linux when the web process crashed; they now report the failure
+- Fixed the Markdown editor's right-click menu staying open and reopening on every click
+- Fixed the caret getting stuck on empty list items and quotes in the Markdown editor
+- Fixed selection near nested blocks, at soft-wrapped line ends, and copied list markers landing on their own line
+- Fixed the islands file tree not lining up with pane cards
 
 ## 0.2.5
 
-- PowerShell shell integration.
-- macOS: respects the system-wide Ctrl/⌘ swap.
-- Relative file paths in chat links open correctly.
-- Windows: panics are logged, failed window launches are reported, and paths canonicalize correctly.
-- Restarting opens exactly one window; commands in panes restored from the daemon are lensed again.
-- Windows can no longer be sized below the minimum.
+### Added
+
+- Added PowerShell shell integration (pwsh and Windows PowerShell), so the files pane follows `cd` and command marks work on Windows
+- Added a `swap_ctrl_cmd` setting and a Modifier section in keyboard preferences on macOS for systems where Ctrl and ⌘ are swapped (e.g. via Karabiner), alongside the Option-as-Alt choice
+- Added opening relative and home-relative file paths (e.g. `docs/a.md:12`, `~/x`) from links in surfaces, resolved against the pane's working directory, with an error toast when the file doesn't exist
+- Added a crash log at `%LOCALAPPDATA%\Tern\crash.log` and error dialogs for window launches that previously failed silently on Windows
+
+### Fixed
+
+- Fixed kitty graphics protocol images never being drawn, leaving blank space locally and over ssh
+- Fixed Return in the command palette and settings search interrupting IME composition before it committed
+- Fixed material and blur settings doing nothing on Windows 10
+- Fixed Alt+numpad codes typing nothing and triggering Alt+digit shortcuts on Windows
+- Fixed crashes on Windows caused by other apps' copies of `dxcompiler.dll`
+- Fixed file paths showing a `\\?\` prefix and mismatching on Windows
+- Fixed crashes when closing a focused web page with Ctrl+Shift+W and other web view teardown issues on Windows
+- Fixed offscreen web views creating GL contexts on Linux
+- Fixed command lenses not applying in remote panes and in panes restored from the session daemon until reopened
+- Fixed Tern opening an invisible window on every launch after being closed while minimized on Windows
+- Fixed restarting after an update opening more than one window
+- Fixed the tok/s readout overlapping the send/stop button in the omp chat composer
+- Fixed high idle CPU usage from background threads spinning while waiting
 
 ## 0.2.4
 
-- Restart command to relaunch Tern; Windows restarts for updates start a single Tern.
-- Process block with live process sampling.
-- Spell-check corrections in the pane menu.
-- Programmable security and paste-handling policies.
-- PC text-field editing keys in the composer.
-- Multiline prompts render on the input line; box-drawing characters are drawn as crisp vector strokes.
-- Faster rendering, compressed scrollback, and full-screen scrolling without copying.
-- Icons for bun, deno, ruby and java.
-- Linux: new tabs open in the current window; client decorations follow the compositor.
+### Added
+
+- Added process blocks (New process block): a live process table with CPU, memory and GPU usage, sorting, tree view, filter, row copy and quit/force-quit with confirmation
+- Added Bun, Deno, Ruby and Java icons for blocks running those runtimes
+- Added Security and Pasting settings: Allow/Ask/Never for programs copying to the clipboard and for program (OSC 8) links, a Program notifications toggle, and confirmation or sanitizing of risky and large pastes
+- Added `notification_filters` in settings.json to drop matching program notifications
+- Added a Restart Tern command to the command palette
+- Added spelling suggestions to the right-click menu for misspelled words in the composer
+- Added browser blocks on Linux, using WPE WebKit or WebKitGTK
+- Added Ctrl word moves, word deletes, select-all and Shift selection keys in the composer on Windows and Linux
+- Added native drawing of the multiline prompt frame on the input line
+
+### Changed
+
+- New tabs and sessions open as tabs in the current window on Linux instead of separate windows
+- Box-drawing characters draw as exact vector strokes, so borders join cleanly without gaps or overlaps
+- Consecutive agent thoughts collapse into one block showing their total time
+- Window decorations follow the compositor's preference on Linux
+- Toasts size to their text instead of a clipped half-width row
+
+### Fixed
+
+- Fixed restarting to update starting more than one Tern on Windows
+- Fixed programs that read pasted data (bracketed paste events) getting a clipboard permission error
+- Fixed Tern hanging when clicking below the output of a collapsed tool block
+- Fixed tail-clamped tool output not painting the lines it shows
+- Fixed picker meters replaying their fill animation on every update
+- Fixed the session daemon lingering after its socket was removed
 
 ## 0.2.3
 
-- Smooth pixel scrolling.
-- Shell flavour detection picks the right profile automatically.
-- Face-aware font measuring and rendering.
-- Windows: file association registration.
-- Better directory resolution when launching from the CLI.
+### Added
+
+- Added a Smooth scrolling setting (Settings → Terminal → Scrolling, on by default) that scrolls the terminal by pixels and eases mouse-wheel steps; Reduce Motion keeps whole-row scrolling
+- Added a Font setting in Settings → Appearance to choose the terminal grid's font family, with fallbacks and a notice when a family isn't installed
+- Added color emoji, COLR and OpenType SVG glyph rendering and system font fallback on Linux
+- Added Windows file associations, registered on launch and cleaned up across updates
+
+### Changed
+
+- Changed the working indicator to a continuously rotating animation that is easier to see
+- Changed the default shell to your login shell (from `$SHELL` or your account entry), with correct session resume for fish and PowerShell
+- Changed new windows to open in the shell's current directory when launched from a terminal and in your home folder otherwise, including the first tab on Windows
+- Changed labels and key chords in Settings to match your platform ("this PC" on Windows and Linux)
+
+### Fixed
+
+- Fixed Tern showing the wrong version number in the update view
+- Fixed erased cells filling with opaque black instead of the background on Windows, e.g. with PSReadLine
+- Fixed hovering a folder in the Files pane showing an invalid name error on Windows
+- Fixed the command palette list jumping around when scrolling with the mouse wheel
+- Fixed the theme preview in Settings → Appearance getting stuck after moving the pointer from one theme to another
+- Fixed the settings sheet changing size with the view zoom and switch knobs rendering blurry
+- Fixed Tern rendering incorrectly on Linux GPUs that only support OpenGL ES 3.2
+- Fixed Tern hanging when the Secret Service keyring doesn't respond on Linux
+- Fixed deleted saved credentials reappearing when the system keyring was temporarily unavailable
 
 ## 0.2.2
 
-- Links open on a plain click, with link preferences and a right-click "open link" item.
-- Multi-key chord sequences and terminal keymap presets.
-- The vsync setting is now `sync_to_display`, off by default.
-- Secrets fall back to a file when the system store fails.
+### Added
+
+- Added shortcut presets in Settings › Keyboard with the real Ghostty, kitty, cmux and tmux defaults
+- Added tmux-style prefix chords, set under Settings › Keyboard › Prefix (`keymap_prefix`)
+- Added General › Links preferences to open links with a plain click or ⌘-click, and to open web links in Tern or the default browser (⌥ opens the other)
+- Added link items to the pane right-click menu: open the file, open the link in Tern or the browser, and copy the link or path
+- Added a hand pointer over clickable URLs in terminal cells
+
+### Changed
+
+- Links in terminal output and omp chat now open on a single click by default
+- VSync is now off by default, and its settings key is renamed to `sync_to_display`
+- Removed the New Window command and its shortcuts, including ⌃↩
+- Long omp transcripts and rich content now render and scroll much faster, with off-screen content skipped and images kept cached while scrolled away
+
+### Fixed
+
+- Fixed typing lagging by seconds on macOS when the GPU held onto frames
+- Fixed Tern freezing when a program in a pane stopped reading its input
+- Fixed panes stopping to redraw when a program left a synchronized update unfinished
+- Fixed wide code blocks, tables and diagrams in omp chat not scrolling horizontally
+- Fixed garbled host names on macOS by showing the Sharing name instead
+- Fixed the omp settings sheet clipping its controls and long labels overflowing
+- Fixed sign-in failing when the system keychain is unavailable by falling back to an owner-only file
 
 ## 0.2.1
 
-- Setting for what new tabs and splits open.
-- Themes draw on their ported terminal color schemes.
-- Fixed the profile picture for sessions stored before it was supported.
+### Added
+
+- Added a "New tabs and splits open" setting under Preferences › General to choose whether ⌘T, ⌘D and ⇧⌘D open a shell or an agent
+
+### Changed
+
+- Themes ported from known schemes (GitHub, Nord, Catppuccin, …) now use the scheme's real terminal background, foreground and ANSI colors instead of an accent-tinted wash
+
+### Fixed
+
+- Fixed the account avatar not showing your profile picture for accounts signed in before pictures were supported
+- Fixed the account avatar's hover background being off-center
 
 ## 0.2.0
 
-- Refined chat surfaces, markdown editing and pane chrome.
-- Shows your account's profile picture.
-- Lens blocks keep working after `clear`.
+### Added
+
+- Added your Stencil account's profile picture to the sign-in screen and the tab bar
+- Added Go to Stencil and Sign out to the host popover while signed in
+- Added a Composer setting to show omp's composer as plain text or rendered Markdown
+- Added compaction points and the full context window size to the context meter in omp chats, with the percentage shown on hover
+
+### Changed
+
+- Pane headers now default to Never
+- Screenshots now frame the window on a gradient in the theme's colours with a soft shadow instead of a plain white background
+- omp's working indicator is now the animated Stencil mark
+- omp's composer and its progress tint now follow the theme's accent instead of a fixed purple
+- Pickers such as `/resume` are slimmer, drop their title and scope toggle, and fit narrow panes
+- `tern help` is reorganized into grouped, coloured sections
+
+### Fixed
+
+- Fixed shell aliases and other `~/.zshenv` settings missing in zsh panes
+- Fixed `clear` leaving scrollback visible and lens blocks stopping after it
+- Fixed Copy from the right-click menu not copying text selected in omp's composer
+- Fixed the host popover flickering and losing hover while panes below it update
+- Fixed Tern failing to start on clean Windows installs missing VCRUNTIME140.dll
 
 ## 0.1.2
 
-- Pane headers replace the classic, edge and strip layouts; the command palette lists panes.
-- Editable shortcuts in keyboard preferences, matched by physical key.
-- Tab context menu; middle click closes tabs.
-- Drop files onto a chat pane to attach them; chat images open in a zoomable lightbox.
-- Native selection and editing in the chat composer, an effort picker, and esc-esc rewind.
-- Prompt minimap and faster alt-wheel scrolling.
-- Clear material with blur by default.
-- Windows: `tern.exe` is a GUI app with a `tern.com` launcher.
-- Reworked daemon attach and update handoff.
+### Added
+
+- Added Preferences › Panes › Pane headers (never, split, always), showing each pane's title with split, float, zoom and close buttons
+- Added editing shortcuts in Preferences › Keyboard: remove a chord, record a new one, reset a row, or Restore all defaults
+- Added native text selection and editing in omp's chat composer (⇧/⌥/⌘ arrows, drag, ⌘A/⌘C/⌘X), toggled by the Native composer editing setting
+- Added a zoomable lightbox for chat images and attachments, with pan, fit or actual size, and gallery stepping
+- Added a prompt minimap on the chat scrollbar: ticks for each prompt, named on hover, jumping to it on click
+- Added faster scrollback scrolling with ⌥ held on the wheel
+- Added a tab context menu, and closing tabs with a middle click
+- Added attaching files by dropping them onto a chat pane
+- Added an effort picker for omp's thinking level
+- Added a full-page view for omp's esc-esc rewind, showing dropped turns and forks
+- Added chat images surviving a window restart or pane restore
+
+### Changed
+
+- Removed the Classic, Edge and Strip layouts; settings using them fall back to Tiles
+- The command palette lists every pane (with its tab and unseen-alert dot) instead of tabs and blocks
+- Clear is now the default material, with a 56pt blur
+- Unfocused panes fold omp's composer to a single caption row with the session name
+- The "N lines below" pill is restyled and folds to a round arrow when idle
+- Reader and Spine transcripts scroll under the composer dock and fade out there
+- Console shows thinking in full while it streams, then folds it away
+- omp's idle recap is drawn like a thought instead of a dim line
+- Panes are named after the program running in them even when a window attaches after it started
+- Shortcuts match by physical key, so ⌃⇧digits work on Turkish and ⌘digits on AZERTY layouts
+- On Windows and Linux, plain Ctrl chords go to the program (Ctrl+C interrupts); Tern's shortcuts move to Ctrl+Shift, with copy/paste on Ctrl+Shift+C/V
+- `tern.exe` no longer opens a console window on Windows; typing `tern` in a shell runs the new `tern.com` launcher
+- Notification toasts can be clicked to act on them
+
+### Fixed
+
+- Fixed omp tool output expanding or collapsing at random while resizing, and cutting off lines of tools below
+- Fixed Reader and Spine transcripts flickering and remounting blocks while scrolling
+- Fixed the transcript lurching while resizing a tail-locked pane
+- Fixed the Ask sheet's scrollbar running through its rounded corners
+- Fixed context meter colours not matching their legend in omp's /context view
+- Fixed `clear` letting old output scroll back above the prompt, and not clearing the pane in other windows attached to the daemon
+- Fixed the PiP owner ring staying stuck on a pane after the PiP was docked or closed
+- Fixed omp chat input not reaching omp on Windows
+- Fixed git helper processes flashing console windows on Windows
+- Fixed panes opened from a window or daemon started inside a Tern pane inheriting its lens and completion settings
 
 ## 0.1.1
 
-- First beta build.
+### Added
+
+- Added the first beta of Tern, a GPU-rendered terminal with tabs, windows and split panes (Split right, Split down, Move pane, Even out splits, Zoom block)
+- Added persistent sessions served by a background daemon, so shells survive closing the window, with Restart shell and Close session commands
+- Added the `tern` CLI to script sessions: `tern ls`, `tern new`, `tern new-tab`, `tern open`, `tern run`, `tern send`, `tern kill`
+- Added remote hosts: connect to other machines (including over Tailscale) and run sessions there from the same window
+- Added shell integration with prompt marks: Jump to previous/next prompt, per-command blocks, and a native prompt with native shell completion
+- Added command output lenses that render known command output as rich, interactive views
+- Added horizontal or vertical tabs, Peek at tabs, Mission Control, Tidy tab title and a sidebar with a Files tree
+- Added built-in file viewing and editing with Markdown rendering (Toggle Markdown source), diffs with Next/Previous change, and Revert to saved
+- Added picture-in-picture panes for browser pages, files and notes (Open URL in picture in picture, Open URL in split, New note)
+- Added agent blocks alongside shell blocks (New agent block) with Fold tool calls
+- Added Find in scrollback, Open scrollback in editor, Copy on select, clickable file paths and links, and Quick Look previews
+- Added a command palette and fully remappable keybindings
+- Added Settings pages for appearance, keyboard, prompt and hosts, with live Reload settings from settings.json
+- Added bundled themes with a theme picker, light/dark/system appearance, Automatic contrast correction and Use program colors
+- Added glass window translucency and configurable window chrome
+- Added font size zoom (Increase, Decrease, Reset font size) and a Screenshot command
+- Added automatic updates with Check for updates and Restart to update
+- Added Stencil sign-in to unlock the beta, with Sign out of Stencil
+- Added moving Tern into the Applications folder on first launch on macOS
