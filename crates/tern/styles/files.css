@@ -123,7 +123,7 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
 .ft-row.cut{opacity:.5}
 .ft-row.denied .ft-ic::after{content:"";position:absolute;right:-3px;bottom:-2px;width:6px;height:5px;border-radius:1.5px;background:var(--t3)}
 /* loading: the chevron pulses (after 120 ms, so fast listings never flash) */
-.ft-row.loading .tw{animation:ft-pulse 1.2s .12s var(--ease) infinite}
+.ft-row.loading .tw{animation:ft-pulse 1.2s .12s steps(6) infinite}
 @keyframes ft-pulse{0%,100%{opacity:1}50%{opacity:.5}}
 /* the editor block's file; filter: dim non-matching ancestors */
 .ft-row.cur .lbl{color:var(--t1);font-weight:550}
@@ -162,7 +162,7 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
 .ft-skel{height:24px;display:flex;align-items:center;gap:7px;padding:0 10px 0 27px;opacity:0;animation:ft-appear .2s .12s var(--ease) forwards}
 .ft-skel .sk-ic{width:14px;height:14px;border-radius:4px;background:var(--l2)}
 .ft-skel .sk-l{height:9px;border-radius:5px;width:calc(40% + var(--i) * 7%);background:linear-gradient(90deg,var(--l1),var(--l2),var(--l1));
-  background-size:200% 100%;animation:ft-shimmer 1.6s linear infinite}
+  background-size:200% 100%;animation:ft-shimmer 1.6s steps(16) infinite}
 @keyframes ft-appear{to{opacity:1}}
 @keyframes ft-shimmer{from{background-position:100% 0}to{background-position:-100% 0}}
 .ft-calm{margin:auto;display:flex;flex-direction:column;align-items:center;gap:12px;padding:24px;text-align:center}

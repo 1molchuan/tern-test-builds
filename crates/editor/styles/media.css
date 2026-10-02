@@ -17,7 +17,7 @@
 /* loading: the fitted rectangle shimmers (only past 50 ms) */
 .ed-img-ph{position:absolute;display:none;border-radius:2px;pointer-events:none;
   background:linear-gradient(90deg,var(--l1) 0,var(--l2) 40%,var(--l1) 80%);background-size:300% 100%;
-  animation:edImgSk 1.6s var(--ease) infinite}
+  animation:edImgSk 1.6s steps(16) infinite}
 .ed-img-ph.on{display:block}
 @keyframes edImgSk{from{background-position:100% 0}to{background-position:-100% 0}}
 
@@ -67,7 +67,7 @@
 .ed-ext-page{flex:1;min-width:0;min-height:0;background:var(--tv-bg)}
 /* under the page while it loads (the web view draws over it once it paints) */
 .ed-ext.loading .ed-ext-page{background:linear-gradient(90deg,var(--l1) 0,var(--l2) 40%,var(--l1) 80%);background-size:300% 100%;
-  animation:edImgSk 1.6s var(--ease) infinite}
+  animation:edImgSk 1.6s steps(16) infinite}
 .ed[data-mode=hex] .ed-ext,.ed[data-mode=card] .ed-ext{display:none}
 .pip-glance .ed-ext-page{pointer-events:none}
 

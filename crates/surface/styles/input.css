@@ -27,7 +27,7 @@
 /* the caret: a 2px beam that takes no room; blinks while focused, dim otherwise */
 .sf-caret{display:inline-block;width:2px;height:var(--sf-lh);margin-right:-2px;vertical-align:top;border-radius:1px;
   background:var(--tv-cur,var(--accent));opacity:.3}
-.sf-editor.focused .sf-caret,.sf-input.focused .sf-caret{opacity:1;animation:sf-blink 1.06s linear infinite}
+.sf-editor.focused .sf-caret,.sf-input.focused .sf-caret{opacity:1;animation:sf-blink 1.06s steps(2) infinite}
 .sf-editor.readonly .sf-caret,.sf-input.readonly .sf-caret{visibility:hidden}
 .sf-editor.readonly.focused .sf-caret,.sf-input.readonly.focused .sf-caret{visibility:visible}
 /* a native selection (kinds/editing.rs) shows as the highlight alone, as in a text field */

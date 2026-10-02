@@ -101,7 +101,7 @@
 .sf-chat-console .sf-tool-ic .ico{display:none}
 .sf-chat-console .sf-tool-ic::before{content:"●";line-height:var(--sf-lh)}
 .sf-chat-console .sf-tool.st-done>.sf-tool-head>.sf-tool-ic{color:var(--sf-p-success,var(--ok))}
-.sf-chat-console .sf-tool.st-running>.sf-tool-head>.sf-tool-ic{color:var(--live);animation:sf-pulse 1.2s var(--ease) infinite}
+.sf-chat-console .sf-tool.st-running>.sf-tool-head>.sf-tool-ic{color:var(--live);animation:sf-pulse 1.2s steps(6) infinite}
 .sf-chat-console .sf-tool.st-error>.sf-tool-head>.sf-tool-ic{color:var(--sf-p-error,var(--bad))}
 .sf-chat-console .sf-tool.st-cancelled>.sf-tool-head>.sf-tool-ic{color:var(--t4)}
 /* the line: title · target · leader · meta badges · note exit, then the time */

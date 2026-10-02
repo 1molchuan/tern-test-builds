@@ -940,7 +940,7 @@ pub struct Settings {
 	pub antialias:            bool,
 	/// Multisample anti-aliasing: shapes shaded per sample.
 	pub msaa:                 Msaa,
-	/// Frames present on the display's refresh (vsync); off, the default,
+	/// Frames present on the display's refresh (vsync), the default; off
 	/// presents at once (may tear).
 	pub sync_to_display:      bool,
 	/// Frames the GPU may queue ahead of the display (1–
@@ -1146,7 +1146,7 @@ impl Default for Settings {
 			prefs_width:          DEFAULT_PREFS_WIDTH,
 			antialias:            true,
 			msaa:                 Msaa::default(),
-			sync_to_display:      false,
+			sync_to_display:      true,
 			frame_latency:        2,
 			files:                FileSettings::default(),
 			file_tree:            FileTreeSettings::default(),

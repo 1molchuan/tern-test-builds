@@ -111,7 +111,7 @@
 .pk-mark.none{background:var(--l1);box-shadow:none}
 .pk-dot{flex:none;display:inline-block;width:6px;height:6px;border-radius:50%;background:rgb(var(--tc))}
 .pk-dot[data-tone=muted]{background:none;box-shadow:inset 0 0 0 1.25px var(--t4)}
-.pk-dot[data-tone=pending]{animation:sf-pulse 1.6s var(--ease) infinite}
+.pk-dot[data-tone=pending]{animation:sf-pulse 1.6s steps(8) infinite}
 
 /* tabs: segmented (≤ 4) or a chip row that scrolls with a fade */
 .pk-tabs{flex:none;display:flex;align-items:center;height:42px;padding:0 12px;overflow:hidden}
@@ -282,7 +282,7 @@
 .pk-sk{display:flex;align-items:center;gap:10px;height:36px;padding:0 12px}
 .sf-picker.lay-cards .pk-sk{height:54px}
 .pk-sk .b{display:block;height:9px;border-radius:5px;
-  background:linear-gradient(90deg,var(--l1) 0%,var(--l2) 50%,var(--l1) 100%);background-size:200% 100%;animation:pk-shimmer 1.6s linear infinite}
+  background:linear-gradient(90deg,var(--l1) 0%,var(--l2) 50%,var(--l1) 100%);background-size:200% 100%;animation:pk-shimmer 1.6s steps(16) infinite}
 .pk-sk .lead{width:16px;height:16px;border-radius:5px}
 .pk-sk .line{flex:none}
 .pk-sk .fact{margin-left:auto;width:56px}

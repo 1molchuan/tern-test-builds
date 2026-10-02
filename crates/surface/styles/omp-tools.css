@@ -18,7 +18,7 @@
    retracts from the top when the call settles */
 .sf-tool-bar{position:absolute;left:0;top:10px;bottom:10px;width:2px;border-radius:0 2px 2px 0;background:var(--live);
   transform:scaleY(0);transform-origin:top;transition:transform .3s var(--out),background .18s var(--ease);pointer-events:none}
-.sf-tool.card.st-running>.sf-tool-bar{transform:none;animation:sf-tool-bar 1.6s var(--ease) infinite}
+.sf-tool.card.st-running>.sf-tool-bar{transform:none;animation:sf-tool-bar 1.6s steps(8) infinite}
 .sf-tool.card.st-error>.sf-tool-bar{transform:none;background:var(--bad)}
 .sf-tool.inline>.sf-tool-bar{display:none}
 @keyframes sf-tool-bar{0%,100%{opacity:1}50%{opacity:.4}}
@@ -65,7 +65,7 @@
 .sf-tool-st .ico{width:14px;height:14px}
 .sf-tool.st-error .sf-tool-st{color:var(--bad)}
 .sf-tool.st-cancelled .sf-tool-st{color:var(--t3)}
-.sf-tool-spin{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(var(--live-rgb),.22);position:relative;animation:sf-turn .9s linear infinite}
+.sf-tool-spin{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(var(--live-rgb),.22);position:relative;animation:sf-turn .9s steps(12) infinite}
 .sf-tool-spin::after{content:"";position:absolute;left:4.5px;top:0;width:3px;height:3px;border-radius:50%;background:var(--live)}
 .sf-tool-head>.sf-chev{opacity:0;transition:opacity .15s var(--ease),transform .2s var(--out)}
 .sf-tool:not(.collapsible)>.sf-tool-head>.sf-chev{display:none}
@@ -195,7 +195,7 @@
 .sf-ck-note{flex:1 0 100%;padding-left:22px;font-size:12px;line-height:1.4;color:var(--t3);padding-bottom:2px}
 .sf-ck-item.st-pending .sf-ck-g{box-shadow:inset 0 0 0 1.5px var(--t4)}
 .sf-ck-item.st-active .sf-ck-g{box-shadow:inset 0 0 0 1.5px var(--accent)}
-.sf-ck-item.st-active .sf-ck-g .dot{width:4px;height:4px;border-radius:50%;background:var(--accent);animation:sf-pulse 1.6s var(--ease) infinite}
+.sf-ck-item.st-active .sf-ck-g .dot{width:4px;height:4px;border-radius:50%;background:var(--accent);animation:sf-pulse 1.6s steps(8) infinite}
 .sf-ck-item.st-active .sf-ck-t{color:var(--t1);font-weight:550}
 .sf-ck-item.st-done .sf-ck-g{background:var(--sf-p-success,var(--ok));color:var(--panel,#fff)}
 .sf-ck-item.st-done .sf-ck-g .ico{width:10px;height:10px;stroke-width:2}
@@ -237,7 +237,7 @@
 .sf-agent-g{flex:none;display:grid;place-items:center;width:14px;height:14px}
 .sf-agent-g .ico{width:13px;height:13px}
 .sf-agent-g .hollow{width:8px;height:8px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--t4)}
-.sf-agent-g .live{width:8px;height:8px;border-radius:50%;background:var(--live);box-shadow:0 0 0 3px rgba(var(--live-rgb),.18);animation:sf-pulse 1.6s var(--ease) infinite}
+.sf-agent-g .live{width:8px;height:8px;border-radius:50%;background:var(--live);box-shadow:0 0 0 3px rgba(var(--live-rgb),.18);animation:sf-pulse 1.6s steps(8) infinite}
 .sf-agent.st-done .sf-agent-g{color:var(--sf-p-success,var(--ok))}
 .sf-agent.st-failed .sf-agent-g{color:var(--bad)}
 .sf-agent.st-aborted .sf-agent-g{color:var(--t3)}

@@ -112,7 +112,7 @@
 /* ---------- state: a busy program breathes a live ring; an unseen alert
    rings the tile in the attention color */
 .tn-dk-c.d0.busy::after{content:"";position:absolute;left:-1.5px;top:-1.5px;right:-1.5px;bottom:-1.5px;border-radius:32%;pointer-events:none;
-  box-shadow:0 0 0 1px rgba(var(--live-rgb),.55);animation:tnDkLive 2.2s var(--ease) infinite}
+  box-shadow:0 0 0 1px rgba(var(--live-rgb),.55);animation:tnDkLive 2.2s steps(11) infinite}
 @keyframes tnDkLive{0%{opacity:0}50%{opacity:1}100%{opacity:0}}
 .tn-dk-c.alert{box-shadow:0 0 0 1.5px var(--ink-pen),inset 0 1px 0 rgba(255,255,255,.42),0 0 6px rgba(var(--ink-pen-rgb),.45)}
 

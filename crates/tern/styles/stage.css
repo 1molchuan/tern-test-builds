@@ -54,7 +54,7 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .tn-prog.on{opacity:1}
 .tn-prog.err{background:var(--bad)}
 .tn-prog.paused{background:var(--warn)}
-.tn-prog.ind{animation:tnInd 1.3s var(--ease) infinite}
+.tn-prog.ind{animation:tnInd 1.3s steps(16) infinite}
 @keyframes tnInd{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
 
 /* ---------- exit / error card */
@@ -97,7 +97,7 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .tn-stage .tn-pane.pip.file .tn-glyph .ico{width:12px;height:12px}
 .tn-dirty{display:inline-block;width:7px;height:7px;margin:0 0 1px 6px;border-radius:50%;background:var(--t2);vertical-align:middle}
 .tn-pane.on .tn-dirty{background:var(--t1)}
-.tn-dirty.saving{background:none;box-shadow:inset 0 0 0 1.5px var(--t3);border-top-color:transparent;animation:tnSave .8s linear infinite}
+.tn-dirty.saving{background:none;box-shadow:inset 0 0 0 1.5px var(--t3);border-top-color:transparent;animation:tnSave .8s steps(8) infinite}
 @keyframes tnSave{to{transform:rotate(360deg)}}
 .tn-pane.file .tn-glyph{color:var(--t3)}
 .tn-pane.file .tn-body{background:var(--tv-bg)}
@@ -117,9 +117,10 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .tn-ring{width:52px;height:52px;margin-bottom:12px;border-radius:50%;position:relative;display:grid;place-items:center;color:var(--t2);
   background:radial-gradient(circle,var(--l1),transparent 72%);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
 .tn-ring .ico{width:20px;height:20px}
-.tn-ring::before,.tn-ring::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.35);animation:tnRing 2.8s var(--ease) infinite}
+.tn-ring::before,.tn-ring::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.35);animation:tnRing 2.8s linear infinite}
 .tn-ring::after{animation-delay:.35s}
-@keyframes tnRing{0%{transform:scale(.3);opacity:0}30%{opacity:1}100%{transform:scale(1.5);opacity:0}}
+/* 70 ms steps in both segments (and on the second ring's delay): the empty stage wakes ~14 times a second */
+@keyframes tnRing{0%{transform:scale(.3);opacity:0;animation-timing-function:steps(12)}30%{transform:scale(.66);opacity:1;animation-timing-function:steps(28)}100%{transform:scale(1.5);opacity:0}}
 .tn-empty-t{font-size:15px;font-weight:550;letter-spacing:-.014em;color:var(--t1)}
 .tn-empty-s{font-size:13px;color:var(--t3);margin-bottom:14px}
 .btn.accent .kbds{margin-left:4px;margin-right:-4px}

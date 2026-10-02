@@ -67,7 +67,7 @@
 /* the thought keeps its own face against the answer's `.sf-main .sf-md .md` prose */
 .sf-chat-spine .sf-section[data-role^="omp.thinking"]>.sf-section-body .md{font:inherit}
 .sf-chat-spine.sf-main>[data-role^="omp.assistant"]>.sf-section[data-role="omp.thinking.live"]::before{background:radial-gradient(circle,var(--sf-p-thinkingMedium,var(--accent)) 0 2.5px,var(--sp-node) 3px);
-  box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45);animation:sf-pulse 1.6s var(--ease) infinite}
+  box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45);animation:sf-pulse 1.6s steps(8) infinite}
 
 /* ---------- prose: Geist 14/1.62 on a 760px measure */
 .sf-chat-spine.sf-main .sf-md{gap:10px}

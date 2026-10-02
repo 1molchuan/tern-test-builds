@@ -21,7 +21,7 @@
 .md .md-img.framed{display:inline-block;padding:0;background:none;box-shadow:none;line-height:0}
 .md .md-img-frame{display:block;max-width:100%;border-radius:6px;box-shadow:0 0 0 1px var(--l1)}
 .md .md-img.loading .md-img-frame{background:var(--well)}
-.md .md-img.loading{animation:mdImgWait 1.6s ease-in-out .4s infinite}
+.md .md-img.loading{animation:mdImgWait 1.6s steps(8) .4s infinite}
 @keyframes mdImgWait{50%{opacity:.55}}
 .md .cb.toggle{cursor:pointer;transition:box-shadow .15s var(--ease),background .15s var(--ease)}
 .md .cb.toggle:hover{box-shadow:inset 0 0 0 1.25px var(--t3)}

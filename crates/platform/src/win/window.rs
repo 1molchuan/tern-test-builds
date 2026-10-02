@@ -51,9 +51,9 @@ use windows_sys::{
 				GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
 				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HTMAXBUTTON, HWND_TOP, IDC_APPSTARTING,
 				IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
-				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsChild, IsWindowVisible, IsZoomed,
-				KillTimer, LoadCursorW, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG, MessageBoxW,
-				PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsChild, IsIconic, IsWindowVisible,
+				IsZoomed, KillTimer, LoadCursorW, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG,
+				MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
 				SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_MENUDROPALIGNMENT,
 				SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
 				SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
@@ -690,7 +690,11 @@ impl Shared {
 			},
 			WM_PAINT => self.paint(),
 			WM_ERASEBKGND => return Some(1),
-			WM_SIZE if wparam != SIZE_MINIMIZED as usize => self.notify_resize(),
+			WM_SIZE if wparam != SIZE_MINIMIZED as usize => {
+				self.notify_resize();
+				// Restored from minimized: the frame held meanwhile ticks.
+				self.pace();
+			},
 			WM_DPICHANGED => {
 				// SAFETY: `lParam` of `WM_DPICHANGED` is the suggested window
 				// rect.
@@ -1073,13 +1077,17 @@ impl Shared {
 		}
 	}
 
-	/// A display refresh: one `frame` if requested.
+	/// A display refresh: one `frame` if requested. Minimized, a requested
+	/// frame waits (ticking stops) until `WM_SIZE` restores the window, as
+	/// macOS skips frames while a window is occluded: nothing would show.
 	fn tick(&self) {
 		let Some(pacer) = self.pacer.get() else {
 			return;
 		};
 		pacer.ticked();
-		if !self.frame_requested.get() || !self.attached.get() {
+		// SAFETY: plain query of this window.
+		let minimized = unsafe { IsIconic(self.hwnd()) } != 0;
+		if !self.frame_requested.get() || !self.attached.get() || minimized {
 			pacer.want(false);
 			return;
 		}

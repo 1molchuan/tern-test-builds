@@ -37,8 +37,9 @@ html.review .mode-seg .mthumb{transform:translateX(100%)}
 .presence{display:flex;align-items:center;margin:0 10px 0 14px}
 .pav{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:500 10.5px/1 var(--sans);color:#fff;box-shadow:0 0 0 2px var(--page);margin-left:-6px;position:relative}
 .pav:first-child{margin-left:0}
-.pav.live::after{content:"";position:absolute;inset:-4px;border-radius:50%;box-shadow:0 0 0 1.5px var(--live);animation:ping 2.4s var(--ease) infinite}
-@keyframes ping{0%{box-shadow:0 0 0 1.5px rgba(var(--live-rgb),.9),0 0 0 0 rgba(var(--live-rgb),.35)}70%{box-shadow:0 0 0 1.5px rgba(var(--live-rgb),.9),0 0 0 6px rgba(var(--live-rgb),0)}100%{box-shadow:0 0 0 1.5px rgba(var(--live-rgb),.9),0 0 0 0 rgba(var(--live-rgb),0)}}
+.pav.live::after{content:"";position:absolute;inset:-4px;border-radius:50%;box-shadow:0 0 0 1.5px var(--live);animation:ping 2.4s linear infinite}
+/* ~100 ms steps in both segments: a live avatar wakes ~10 times a second, not every refresh */
+@keyframes ping{0%{box-shadow:0 0 0 1.5px rgba(var(--live-rgb),.9),0 0 0 0 rgba(var(--live-rgb),.35);animation-timing-function:steps(17)}70%{box-shadow:0 0 0 1.5px rgba(var(--live-rgb),.9),0 0 0 6px rgba(var(--live-rgb),0);animation-timing-function:steps(7)}100%{box-shadow:0 0 0 1.5px rgba(var(--live-rgb),.9),0 0 0 0 rgba(var(--live-rgb),0)}}
 .btn{height:32px;padding:0 12px;border-radius:8px;display:inline-flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;color:var(--t1);background:var(--card);box-shadow:inset 0 0 0 1px var(--l2),0 1px 2px rgba(0,0,0,.05);transition:box-shadow .15s,background .15s,transform .1s;white-space:nowrap}
 [data-theme=dark] .btn{background:var(--raise);box-shadow:inset 0 0 0 1px var(--l2),inset 0 1px 0 rgba(255,255,255,.05)}
 .btn:hover{box-shadow:inset 0 0 0 1px var(--l3),0 1px 2px rgba(0,0,0,.06)}

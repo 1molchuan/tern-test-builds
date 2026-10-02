@@ -167,7 +167,7 @@
 .tv-pb-chip.t-accent,.tv-pb-chip.t-info,.tv-pb-chip.t-success,.tv-pb-chip.t-warning,.tv-pb-chip.t-error{color:var(--pb-tone);background:none}
 .tv-pb-chip.t-accent::before,.tv-pb-chip.t-info::before,.tv-pb-chip.t-success::before,.tv-pb-chip.t-warning::before,.tv-pb-chip.t-error::before{
   content:"";position:absolute;inset:0;border-radius:inherit;background:var(--pb-tone);opacity:.1}
-.tv-pb-chip.t-pending .tv-pb-t{animation:tvPbWait 1.4s var(--ease) infinite}
+.tv-pb-chip.t-pending .tv-pb-t{animation:tvPbWait 1.4s steps(7) infinite}
 @keyframes tvPbWait{50%{opacity:.45}}
 /* the time of day is a fact, not a chip */
 .tv-pb-chip.k-time{padding:0 2px;background:none;color:var(--t3)}

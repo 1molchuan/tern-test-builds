@@ -1163,11 +1163,31 @@ impl View {
 				if i == 2 {
 					let layer = cx.st.regions[2];
 					let ui = &*cx.ui;
-					cx.st.aside = cx.st.nodes.values().any(|m| {
-						m.kind == Kind::Prefs
-							&& ui.contains(m.el)
-							&& ui.ancestors(m.el).any(|a| a == layer)
+					let in_layer =
+						|m: &Mounted| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer);
+					cx.st.aside = cx
+						.st
+						.nodes
+						.values()
+						.any(|m| m.kind == Kind::Prefs && in_layer(m));
+					// A sheet over the pane (a picker, a modal or full
+					// overlay) dims and blurs `main` and `dock`: their
+					// motion holds (`.sf-covered`) so the backdrop under it
+					// stays as rendered instead of being blurred again on
+					// every frame.
+					let covered = cx.st.nodes.values().any(|m| {
+						let sheet = match m.kind {
+							Kind::Picker => true,
+							Kind::Overlay => {
+								ui.has_class(m.el, "modal") || ui.has_class(m.el, "sz-full")
+							},
+							_ => false,
+						};
+						sheet && in_layer(m)
 					});
+					let [main, dock, _] = cx.st.regions;
+					cx.ui.toggle_class(main, "sf-covered", covered);
+					cx.ui.toggle_class(dock, "sf-covered", covered);
 				}
 			}
 		}

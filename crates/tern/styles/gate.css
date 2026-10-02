@@ -36,7 +36,7 @@ html.gated .csd-ctl{z-index:99}
 .tn-gate-mark.brand{color:#fff;background:linear-gradient(135deg,var(--a1),var(--a2));
   box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 12px 28px -10px rgba(59,108,255,.6)}
 .tn-gate-mark.live::after{content:"";position:absolute;inset:-6px;border-radius:20px;box-shadow:0 0 0 1.5px rgba(var(--accent-rgb),.55);
-  animation:tnGateRing 1.8s var(--ease) infinite}
+  animation:tnGateRing 1.8s steps(18) infinite}
 @keyframes tnGateRing{0%{opacity:.9;transform:scale(.94)}100%{opacity:0;transform:scale(1.12)}}
 .tn-gate-mark.wait{color:var(--ink-pen);background:rgba(var(--ink-pen-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--ink-pen-rgb),.24)}
 .tn-gate-mark.bad{color:var(--bad);background:rgba(229,72,77,.08);box-shadow:inset 0 0 0 1px rgba(229,72,77,.22)}

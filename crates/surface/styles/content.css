@@ -70,7 +70,7 @@
 /* the tail of a streaming document is provisional */
 .sf-md .md.streaming>*:last-child{opacity:.86}
 /* streaming caret: a 2px accent bar after the last glyph, pulsing (still under reduced motion) */
-.sf-md .md.streaming>:is(p,h1,h2,h3,h4):last-child::after,.sf-md .md.streaming>:is(ul,ol):last-child>li:last-child>.li-t::after{content:"";display:inline-block;width:2px;height:1.15em;margin-left:2px;vertical-align:-.2em;border-radius:1px;background:var(--accent);animation:sf-pulse 1.1s var(--ease) infinite}
+.sf-md .md.streaming>:is(p,h1,h2,h3,h4):last-child::after,.sf-md .md.streaming>:is(ul,ol):last-child>li:last-child>.li-t::after{content:"";display:inline-block;width:2px;height:1.15em;margin-left:2px;vertical-align:-.2em;border-radius:1px;background:var(--accent);animation:sf-pulse 1.1s steps(6) infinite}
 @media (prefers-reduced-motion:reduce){.sf-md .md.streaming ::after{animation:none}}
 
 /* ---------- math */

@@ -33,7 +33,7 @@
 .ed-loc.note{font:500 12.5px/24px var(--sans);letter-spacing:-.003em}
 .ed-dirty{display:none;flex:none;width:7px;height:7px;margin:0 0 0 7px;border-radius:50%;background:var(--t2)}
 .ed-dirty.on{display:block}
-.ed-dirty.saving{background:none;box-shadow:inset 0 0 0 1.5px var(--t3);animation:edSave .8s linear infinite}
+.ed-dirty.saving{background:none;box-shadow:inset 0 0 0 1.5px var(--t3);animation:edSave .8s steps(8) infinite}
 @keyframes edSave{to{transform:rotate(360deg)}}
 .ed-loc-in{display:none;flex:1 1 auto;min-width:120px;height:24px;padding:0 8px;border-radius:7px;font:12px var(--mono);color:var(--t1);
   background:var(--l1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45),0 0 0 3px rgba(var(--accent-rgb),.14)}
@@ -111,7 +111,7 @@ button.ed-chip.git:hover{background:var(--l2);color:var(--t1)}
 .ed-card.skeleton.skeleton-on{opacity:1}
 .ed-skel{height:var(--ed-row,18px);width:100%;display:flex;align-items:center}
 .ed-skel::before{content:"";height:9px;width:var(--w);border-radius:5px;
-  background:linear-gradient(90deg,var(--l1) 0,var(--l2) 40%,var(--l1) 80%);background-size:300% 100%;animation:edSk 1.6s var(--ease) infinite}
+  background:linear-gradient(90deg,var(--l1) 0,var(--l2) 40%,var(--l1) 80%);background-size:300% 100%;animation:edSk 1.6s steps(16) infinite}
 @keyframes edSk{from{background-position:100% 0}to{background-position:-100% 0}}
 .ed.loading .ed-body>*:not(.ed-card){visibility:hidden}
 
