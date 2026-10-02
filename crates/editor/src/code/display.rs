@@ -33,7 +33,7 @@ use stencil_textbuf::Rope;
 
 use super::{
 	cells::{self, ColumnIndex},
-	wrap::{self, RowStart, WrapMap},
+	wrap::{self, RowStart, WrapMap, WrapMode},
 };
 use crate::limits;
 
@@ -152,6 +152,8 @@ pub struct DisplayMap {
 	wrap:     Option<WrapMap>,
 	/// The wrap width in cells (0: no wrap).
 	width:    u32,
+	/// Where rows may break.
+	mode:     WrapMode,
 	/// Tab stops every this many cells.
 	tab:      u32,
 	/// Continuation rows of `key: value` lines hang under the value.
@@ -177,6 +179,7 @@ impl DisplayMap {
 		Self {
 			wrap: None,
 			width: 0,
+			mode: WrapMode::Never,
 			tab: tab.max(1),
 			hang: false,
 			lines,
@@ -201,6 +204,11 @@ impl DisplayMap {
 	/// The wrap width in cells (0: not wrapping).
 	pub const fn width(&self) -> u32 {
 		self.width
+	}
+
+	/// Where rows may break ([`WrapMode::Never`]: not wrapping).
+	pub const fn mode(&self) -> WrapMode {
+		self.mode
 	}
 
 	/// Whether `key: value` lines hang their continuation rows under the
@@ -259,13 +267,18 @@ impl DisplayMap {
 		true
 	}
 
-	/// Wraps at `width` cells (`None`: no wrap); true when it changed.
-	pub fn set_wrap(&mut self, width: Option<u32>) -> bool {
-		let width = width.map_or(0, |w| w.max(8));
-		if width == self.width {
+	/// Wraps at `width` cells breaking per `mode` (`None` or
+	/// [`WrapMode::Never`]: no wrap); true when it changed.
+	pub fn set_wrap(&mut self, width: Option<u32>, mode: WrapMode) -> bool {
+		let (width, mode) = match width {
+			Some(w) if mode.wraps() => (w.max(8), mode),
+			_ => (0, WrapMode::Never),
+		};
+		if width == self.width && mode == self.mode {
 			return false;
 		}
 		self.width = width;
+		self.mode = mode;
 		self.starts.clear();
 		self.cached = None;
 		match (&mut self.wrap, width) {
@@ -466,7 +479,7 @@ impl DisplayMap {
 			return 0;
 		}
 		let s = text.line(line);
-		let n = wrap::rows(&s, self.width, self.tab, self.hang, |_| {});
+		let n = wrap::rows(&s, self.width, self.tab, self.hang, self.mode, |_| {});
 		self.set_count(line, n)
 	}
 
@@ -512,7 +525,7 @@ impl DisplayMap {
 			self.scratch.clear();
 			let s = text.line(line);
 			let scratch = &mut self.scratch;
-			wrap::rows(&s, self.width, self.tab, self.hang, |r| scratch.push(r));
+			wrap::rows(&s, self.width, self.tab, self.hang, self.mode, |r| scratch.push(r));
 			self.cached = Some(line);
 		}
 		row_in(&self.scratch, sub, len)
@@ -693,7 +706,7 @@ mod tests {
 	fn wrapped_rows_map_both_ways() {
 		let text = rope("aaa bbb ccc ddd\nx\n");
 		let mut map = DisplayMap::new(0..text.len_lines(), 4);
-		map.set_wrap(Some(8));
+		map.set_wrap(Some(8), WrapMode::Whitespace);
 		// "aaa bbb " / "ccc " / "ddd": continuation rows have 8 − 2 cells.
 		assert_eq!(map.measure(&text, 0), 2);
 		assert_eq!(map.rows(), 5);
@@ -711,7 +724,7 @@ mod tests {
 	fn phantom_rows_sit_above_their_line_and_never_hold_the_text() {
 		let text = rope("a\naaa bbb ccc\nc\n");
 		let mut map = DisplayMap::new(0..text.len_lines(), 4);
-		map.set_wrap(Some(8));
+		map.set_wrap(Some(8), WrapMode::Whitespace);
 		// "aaa bbb " / "ccc".
 		assert_eq!(map.measure(&text, 1), 1);
 		assert!(map.set_phantoms([(1, 2), (3, 1)]));

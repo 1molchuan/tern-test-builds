@@ -885,13 +885,12 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			let paint = solid(fill::DIAG + usize::from(severity.min(2)));
 			let (x0, x1) = (x_of(a), x_of(b));
 			let mut points: SmallVec<[[f32; 2]; 64]> = SmallVec::new();
-			let mut x = x0;
-			let mut up = false;
-			while x < x1 {
-				points.push([x, if up { base - 1.5 } else { base + 0.5 }]);
-				x += 2.0;
-				up = !up;
+			let steps = ((x1 - x0) / 2.0).ceil().max(0.0) as usize;
+			for k in 0..steps {
+				let x = x0 + 2.0 * k as f32;
+				points.push([x, if k % 2 == 1 { base - 1.5 } else { base + 0.5 }]);
 			}
+			let up = steps % 2 == 1;
 			points.push([x1, if up { base - 1.5 } else { base + 0.5 }]);
 			cx.scene.stroke(&points, 1.0, &paint, None, true);
 		}

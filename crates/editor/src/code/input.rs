@@ -92,7 +92,7 @@ fn dropped<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		} else {
 			let at = view
 				.hit_at(ui, &doc, ev.x, ev.y)
-				.map_or(view.sels.primary().head, |(at, ..)| at);
+				.map_or_else(|| view.sels.primary().head, |(at, ..)| at);
 			view.set_selections(ui, &doc, Selections::caret(at));
 			view.focus(ui);
 			match view.insert_text(ui, &mut doc, &text) {
@@ -423,8 +423,11 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) 
 	match input {
 		BeforeInput::Insert(s) => {
 			clear_preedit(app, id, slot);
+			let overwrite = app.code(id, slot).is_some_and(|c| c.view.overwrite);
 			if s == "\n" || s == "\r" {
 				run(app, id, slot, edit::newline);
+			} else if overwrite {
+				run(app, id, slot, |cx| edit::overwrite(cx, &s));
 			} else {
 				run(app, id, slot, |cx| edit::insert(cx, &s));
 			}

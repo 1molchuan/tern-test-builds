@@ -38,7 +38,7 @@ use stencil_ui::{Component, Event, Key, NodeId, Ui, ui};
 
 use crate::{
 	FileAction, Kind, Mode, OpenTarget,
-	code::{Anchor, CodeView, Layout as CodeLayout},
+	code::{Anchor, CodeView, Layout as CodeLayout, WrapMode},
 	compare::CompareView,
 	document::Document,
 	hex::HexView,
@@ -1839,7 +1839,7 @@ fn apply_prefs<A: 'static>(
 			1.0
 		},
 	);
-	code.set_wrap(ui, doc, prefs.wrap);
+	code.set_wrap(ui, doc, if prefs.wrap { WrapMode::Whitespace } else { WrapMode::Never });
 }
 
 /// How the toolbar fits its room ([`FileView::fit_bar`]).

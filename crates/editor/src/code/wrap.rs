@@ -12,12 +12,45 @@
 //! synchronously and a worker measures the rest, viewport outward, while the
 //! scroll anchor keeps the viewport still as estimates are replaced.
 //!
-//! [`rows`] breaks a line greedily at word boundaries on the cell grid (a
-//! break after whitespace; a word wider than the row breaks at the cell),
-//! with continuation rows indented to the line's indentation plus two cells
-//! (at most half the row).
+//! [`rows`] breaks a line greedily on the cell grid at the opportunities its
+//! [`WrapMode`] allows (Scintilla's `SC_WRAP_*`: after whitespace, also
+//! between word and punctuation characters, or at any character); a run
+//! wider than the row breaks at the cell. Continuation rows are indented to
+//! the line's indentation plus two cells (at most half the row).
 
 use super::cells::{Clusters, advance, is_blank};
+
+/// Where soft wrap may break a line (Scintilla's `SC_WRAP_*`, DB4S's
+/// `editor/wrap_lines`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WrapMode {
+	/// No soft wrap.
+	#[default]
+	Never,
+	/// After whitespace and between word and punctuation characters
+	/// (`SC_WRAP_WORD`).
+	Word,
+	/// At any character (`SC_WRAP_CHAR`).
+	Character,
+	/// Only after whitespace (`SC_WRAP_WHITESPACE`).
+	Whitespace,
+}
+
+impl WrapMode {
+	/// Whether lines wrap at all.
+	pub const fn wraps(self) -> bool {
+		!matches!(self, Self::Never)
+	}
+}
+
+/// Whether a non-blank cluster is a word character (letters, digits, `_`,
+/// anything non-ASCII) rather than punctuation.
+fn is_word(cluster: &str) -> bool {
+	cluster
+		.chars()
+		.next()
+		.is_some_and(|c| c.is_alphanumeric() || c == '_' || !c.is_ascii())
+}
 
 /// Target lines per chunk; chunks split at twice and merge below half.
 const CHUNK: usize = 1024;
@@ -423,11 +456,21 @@ pub struct RowStart {
 
 /// The rows `line` wraps into at `width` cells with tab stops every `tab`:
 /// calls `row` for each row's start (the first at byte 0) and returns the
-/// row count. `width` 0 means no wrap (one row). `hang`: a `key: value`
-/// line's continuation rows hang under its value (YAML properties).
-pub fn rows(line: &str, width: u32, tab: u32, hang: bool, mut row: impl FnMut(RowStart)) -> u32 {
+/// row count. `width` 0 or [`WrapMode::Never`] means no wrap (one row).
+/// `hang`: a `key: value` line's continuation rows hang under its value
+/// (YAML properties). `mode` picks the break opportunities.
+pub fn rows(
+	line: &str,
+	width: u32,
+	tab: u32,
+	hang: bool,
+	mode: WrapMode,
+	mut row: impl FnMut(RowStart),
+) -> u32 {
 	row(RowStart { byte: 0, col: 0, indent: 0 });
-	if width == 0 || line.len() as u64 <= u64::from(width) && !line.contains('\t') && line.is_ascii()
+	if width == 0
+		|| !mode.wraps()
+		|| line.len() as u64 <= u64::from(width) && !line.contains('\t') && line.is_ascii()
 	{
 		return 1;
 	}
@@ -450,18 +493,27 @@ pub fn rows(line: &str, width: u32, tab: u32, hang: bool, mut row: impl FnMut(Ro
 	let mut row_col = 0u32;
 	let mut avail = width;
 	// The last break opportunity in the current row: the byte and column
-	// after a run of blanks.
+	// after a run of blanks (or a word/punctuation change in word mode).
+	// Character mode keeps none: the overflowing cluster starts the row.
 	let mut brk: Option<(usize, u32)> = None;
 	let mut col = 0u32;
 	let mut prev_blank = false;
+	let mut prev_word: Option<bool> = None;
+	let chars = mode == WrapMode::Character;
 	for (at, cluster) in Clusters::from(line, 0) {
 		let blank = is_blank(cluster);
-		if prev_blank && !blank && col > row_col {
-			brk = Some((at, col));
+		let word = (!blank).then(|| is_word(cluster));
+		if !blank && col > row_col {
+			let class_change =
+				mode == WrapMode::Word && !prev_blank && prev_word.is_some() && prev_word != word;
+			if prev_blank || class_change {
+				brk = Some((at, col));
+			}
 		}
 		let w = advance(cluster, col, tab);
-		// Blanks may hang past the edge; anything else starts a row.
-		if !blank && col + w - row_col > avail && col > row_col {
+		// Blanks may hang past the edge (except when breaking anywhere);
+		// anything else starts a row.
+		if (chars || !blank) && col + w - row_col > avail && col > row_col {
 			let (byte, start) = brk.filter(|&(_, c)| c > row_col).unwrap_or((at, col));
 			row(RowStart { byte: byte as u32, col: start, indent: cont });
 			count += 1;
@@ -491,6 +543,7 @@ pub fn rows(line: &str, width: u32, tab: u32, hang: bool, mut row: impl FnMut(Ro
 		}
 		col += w;
 		prev_blank = blank;
+		prev_word = word;
 	}
 	count
 }
@@ -590,8 +643,12 @@ mod tests {
 	}
 
 	fn starts(line: &str, width: u32) -> Vec<(u32, u32, u32)> {
+		starts_in(line, width, WrapMode::Whitespace)
+	}
+
+	fn starts_in(line: &str, width: u32, mode: WrapMode) -> Vec<(u32, u32, u32)> {
 		let mut out = Vec::new();
-		let n = rows(line, width, 4, false, |r| out.push((r.byte, r.col, r.indent)));
+		let n = rows(line, width, 4, false, mode, |r| out.push((r.byte, r.col, r.indent)));
 		assert_eq!(n as usize, out.len());
 		out
 	}
@@ -600,7 +657,7 @@ mod tests {
 	fn property_values_hang_under_their_column() {
 		let hung = |line: &str, width: u32| {
 			let mut out = Vec::new();
-			rows(line, width, 4, true, |r| out.push(r.indent));
+			rows(line, width, 4, true, WrapMode::Whitespace, |r| out.push(r.indent));
 			out
 		};
 		// "title: " is 7 cells: continuations start under the value.
@@ -623,5 +680,37 @@ mod tests {
 		assert_eq!(starts("abcdefghij", 4), [(0, 0, 0), (4, 4, 2), (6, 6, 2), (8, 8, 2)]);
 		// A wide character never straddles the edge.
 		assert_eq!(starts("ab中", 3), [(0, 0, 0), (2, 2, 1)]);
+	}
+
+	#[test]
+	fn four_modes_break_differently() {
+		let line = "select a.bcd, efgh";
+		let byte = |mode| -> Vec<u32> { starts_in(line, 10, mode).iter().map(|s| s.0).collect() };
+		// Never: one row however long.
+		assert_eq!(byte(WrapMode::Never), [0]);
+		// Whitespace: only after blanks ("select " / "a.bcd, " / "efgh").
+		assert_eq!(byte(WrapMode::Whitespace), [0, 7, 14]);
+		// Word: also at word/punctuation changes ("select a." / "bcd, " /
+		// "efgh").
+		assert_eq!(byte(WrapMode::Word), [0, 9, 14]);
+		// Character: at the cell, blanks included ("select a.b" / "cd, efgh").
+		assert_eq!(byte(WrapMode::Character), [0, 10]);
+	}
+
+	#[test]
+	fn character_mode_breaks_inside_words_and_blanks() {
+		// Character breaks at cell 8 even mid-word or on a blank; whitespace
+		// lets the blank hang and breaks before "b".
+		assert_eq!(starts_in("aaa bbbbbccc", 8, WrapMode::Character)[1], (8, 8, 2));
+		assert_eq!(starts_in("aaaaaaa  b", 8, WrapMode::Character)[1], (8, 8, 2));
+		assert_eq!(starts_in("aaaaaaa  b", 8, WrapMode::Whitespace)[1], (9, 9, 2));
+	}
+
+	#[test]
+	fn overlong_runs_fall_back_to_the_cell() {
+		// No opportunity in "abcdefghij": every mode breaks at the cell.
+		for mode in [WrapMode::Word, WrapMode::Whitespace, WrapMode::Character] {
+			assert_eq!(starts_in("abcdefghij", 4, mode)[1], (4, 4, 2));
+		}
 	}
 }

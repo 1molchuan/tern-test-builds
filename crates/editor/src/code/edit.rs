@@ -14,6 +14,8 @@
 //!   blank, a closer or the line's end (quotes also not after a word
 //!   character), wrap a non-empty selection, and are typed over when the next
 //!   character is the closer.
+//! - In overwrite mode ([`overwrite`]) each typed grapheme replaces the one
+//!   after the caret, never a line break; nothing auto-closes.
 //! - ⌫/⌦ delete a grapheme (⌫ inside an empty pair deletes both), ⌥ a word, ⌘⌫
 //!   to the line start (at column 0: the line break before).
 //! - ⏎ keeps the indentation, adds a level after `{ ( [ :` and splits `{|}`
@@ -195,6 +197,47 @@ fn pairs_here(cx: &Ctx<'_>, at: usize, open: char) -> bool {
 		.is_none_or(|c| c.is_whitespace() || matches!(c, ')' | ']' | '}' | ',' | ';' | ':'));
 	let quote = matches!(open, '"' | '\'' | '`');
 	next_ok && !(quote && cx.char_before(at).is_some_and(|c| is_word(c) || c == open))
+}
+
+/// Types `s` in overwrite mode: each caret replaces as many graphemes
+/// after it as `s` holds, stopping at the line's end (a line break is
+/// never typed over, so text past it doesn't move up); a selection is
+/// replaced as by [`insert`]. Nothing auto-closes.
+pub fn overwrite(cx: &Ctx<'_>, s: &str) -> Outcome {
+	let count = graphemes(s);
+	let mut b = ChangeSet::builder(cx.text.len());
+	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
+	let mut shift = 0isize;
+	let mut last_end = 0;
+	for sel in cx.sels {
+		let mut r = sel.range();
+		if sel.is_empty() {
+			for _ in 0..count {
+				if cx.char_at(r.end).is_none() {
+					break;
+				}
+				r.end = stencil_textbuf::segment::next_grapheme(cx.text, r.end);
+			}
+		}
+		// Neighboring carets may reach into each other: clip.
+		r.start = r.start.max(last_end);
+		r.end = r.end.max(r.start);
+		last_end = r.end;
+		b.replace(r.clone(), s.to_owned());
+		carets.push(Selection::caret((r.start as isize + shift) as usize + s.len()));
+		shift += s.len() as isize - r.len() as isize;
+	}
+	cx.tx(b.finish(), Selections::new(carets, cx.primary()), EditKind::Insert)
+}
+
+/// How many grapheme clusters `s` holds.
+fn graphemes(s: &str) -> usize {
+	let (mut n, mut at) = (0, 0);
+	while at < s.len() {
+		at = stencil_textbuf::segment::next_grapheme(s, at);
+		n += 1;
+	}
+	n
 }
 
 /// The one char `s` holds.
@@ -874,6 +917,25 @@ mod tests {
 		assert_eq!(run("say |", |cx| insert(cx, "\"")), "say \"|\"");
 		// Multi-caret typing.
 		assert_eq!(run("a| b| c|", |cx| insert(cx, "x")), "ax| bx| cx|");
+	}
+
+	#[test]
+	fn overwrite_replaces_graphemes_up_to_the_line_end() {
+		assert_eq!(run("a|bc", |cx| overwrite(cx, "x")), "ax|c");
+		assert_eq!(run("a|bc", |cx| overwrite(cx, "xy")), "axy|");
+		// At the line's end it inserts; the next line stays put.
+		assert_eq!(run("ab|\ncd", |cx| overwrite(cx, "x")), "abx|\ncd");
+		assert_eq!(run("a|b\ncd", |cx| overwrite(cx, "xyz")), "axyz|\ncd");
+		assert_eq!(run("a|b\r\ncd", |cx| overwrite(cx, "xy")), "axy|\r\ncd");
+		assert_eq!(run("ab|", |cx| overwrite(cx, "x")), "abx|");
+		// A grapheme cluster is typed over whole.
+		assert_eq!(run("|e\u{301}f", |cx| overwrite(cx, "x")), "x|f");
+		// Openers don't pair; closers don't skip.
+		assert_eq!(run("|ab", |cx| overwrite(cx, "(")), "(|b");
+		// A selection is replaced like typing.
+		assert_eq!(run("[ab]c", |cx| overwrite(cx, "x")), "x|c");
+		// Every caret.
+		assert_eq!(run("|ab |cd", |cx| overwrite(cx, "x")), "x|b x|d");
 	}
 
 	#[test]

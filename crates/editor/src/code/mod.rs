@@ -79,6 +79,7 @@ use self::{
 };
 pub use self::{
 	diag::{Diagnostic, Severity},
+	wrap::WrapMode,
 	display::{DisplayMap, Slot},
 	input::{command, run_chord},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
@@ -226,6 +227,8 @@ struct Measure {
 	tab:   u32,
 	/// `key: value` rows hang under the value.
 	hang:  bool,
+	/// Where rows may break.
+	mode:  WrapMode,
 }
 
 impl Task for Measure {
@@ -238,7 +241,8 @@ impl Task for Measure {
 			let n = if self.text.line_range(self.next).len() > limits::WRAP_SYNC_BYTES {
 				1
 			} else {
-				wrap::rows(&self.text.line(self.next), self.width, self.tab, self.hang, |_| {})
+				let line = self.text.line(self.next);
+				wrap::rows(&line, self.width, self.tab, self.hang, self.mode, |_| {})
 			};
 			batch.push(n);
 			self.next += 1;
@@ -268,6 +272,8 @@ struct LongRows {
 	tab:   u32,
 	/// `key: value` rows hang under the value.
 	hang:  bool,
+	/// Where rows may break.
+	mode:  WrapMode,
 }
 
 impl Task for LongRows {
@@ -277,7 +283,7 @@ impl Task for LongRows {
 		let s = self.text.line(self.line);
 		let _span = tracing::trace_span!("wrap_long_line", bytes = s.len()).entered();
 		let mut starts = Vec::new();
-		wrap::rows(&s, self.width, self.tab, self.hang, |r| starts.push(r));
+		wrap::rows(&s, self.width, self.tab, self.hang, self.mode, |r| starts.push(r));
 		out.push((self.line, starts));
 		true
 	}
@@ -361,8 +367,8 @@ pub struct CodeView {
 	/// A new box size and when it was first seen (wrap waits for it to
 	/// hold).
 	pending:         Option<([f32; 2], f64)>,
-	/// Soft wrap is on.
-	wrap:            bool,
+	/// Where soft wrap breaks lines ([`WrapMode::Never`]: off).
+	wrap:            WrapMode,
 	/// Line numbers are on.
 	numbers:         bool,
 	/// The block is a `PiP` glance (no gutter).
@@ -394,6 +400,8 @@ pub struct CodeView {
 	grab:            Option<f32>,
 	/// IME composition at the primary caret: text and selected range.
 	preedit:         Option<(String, Option<(usize, usize)>)>,
+	/// Typing replaces the grapheme after each caret (overwrite mode).
+	overwrite:       bool,
 	/// Background measurement.
 	measuring:       Option<Handle<(usize, SmallVec<[u32; 64]>)>>,
 	/// The version measured for.
@@ -501,7 +509,7 @@ impl CodeView {
 			line_height: 1.42,
 			size: [0.0, 0.0],
 			pending: None,
-			wrap: false,
+			wrap: WrapMode::Never,
 			numbers: layout == Layout::Block,
 			glance: false,
 			moving: false,
@@ -517,6 +525,7 @@ impl CodeView {
 			bar_until: 0.0,
 			grab: None,
 			preedit: None,
+			overwrite: false,
 			measuring: None,
 			measured_at: 0,
 			long_rows: Vec::new(),
@@ -613,9 +622,12 @@ impl CodeView {
 		}
 	}
 
-	/// Keeps the note under its diagnostic's first character as the view
-	/// scrolls (above it when that row is the last that fits).
+	/// Keeps the note clear of its diagnostic's text as the view scrolls:
+	/// under the range's last row, or above its first row when the measured
+	/// bubble would overflow the bottom; left-aligned with the range's first
+	/// character and kept inside the view.
 	fn place_note<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let _span = tracing::trace_span!("place_note").entered();
 		let (Some((i, node)), Some(m)) = (self.diags.note, self.metrics) else {
 			return;
 		};
@@ -623,20 +635,43 @@ impl CodeView {
 			self.close_note(ui);
 			return;
 		};
-		let at = d.range.start.min(doc.text.len());
-		let (_, row, col) = self.map.point(&doc.text, at);
+		let len = doc.text.len();
+		let start = d.range.start.min(len);
+		// A range ending at a line's start covers nothing on that line.
+		let mut end = d.range.end.clamp(start, len);
+		let end_line = doc.text.byte_to_line(end);
+		if end > start
+			&& end_line > doc.text.byte_to_line(start)
+			&& doc.text.line_to_byte(end_line) == end
+		{
+			end -= 1;
+		}
+		let (_, first, col) = self.map.point(&doc.text, start);
+		let (_, last, _) = self.map.point(&doc.text, end);
 		let row_h = f64::from(m.h);
-		let top = (row as f64).mul_add(row_h, -self.offset()) + f64::from(self.over);
-		let below = top + row_h + 2.0;
-		let y = if below + row_h * 2.0 > f64::from(self.size[1]) && top > row_h * 2.0 {
+		let (offset, over) = (self.offset(), f64::from(self.over));
+		let row_top = |row: u64| (row as f64).mul_add(row_h, -offset) + over;
+		let size = ui.rect(node);
+		// Not laid out yet: assume two rows.
+		let (note_w, note_h) = if size.h > 0.0 {
+			(f64::from(size.w), f64::from(size.h))
+		} else {
+			(0.0, row_h * 2.0)
+		};
+		let view_w = f64::from(self.size[0]);
+		let view_h = f64::from(self.size[1]);
+		let below = row_top(last) + row_h + 2.0;
+		let above = row_top(first) - 2.0 - note_h;
+		let y = if below + note_h > view_h && above >= 0.0 {
 			ui.add_class(node, "above");
-			top - 2.0
+			above
 		} else {
 			ui.remove_class(node, "above");
 			below
 		};
-		let gutter = self.gutter_cols(doc) as f32 * m.w;
-		let x = (gutter + col as f32 * m.w - self.scroll_x as f32).max(gutter);
+		let gutter = f64::from(self.gutter_cols(doc) as f32 * m.w);
+		let x = f64::from(col as f32 * m.w) + gutter - self.scroll_x;
+		let x = x.min(view_w - note_w - 4.0).max(gutter);
 		ui.set_style_prop(node, "top", &format!("{y}px"));
 		ui.set_style_prop(node, "left", &format!("{x}px"));
 	}
@@ -1075,6 +1110,11 @@ impl CodeView {
 
 	/// Whether soft wrap is on.
 	pub const fn wraps(&self) -> bool {
+		self.wrap.wraps()
+	}
+
+	/// Where soft wrap breaks lines.
+	pub const fn wrap_mode(&self) -> WrapMode {
 		self.wrap
 	}
 
@@ -1086,6 +1126,17 @@ impl CodeView {
 	/// Whether the view has keyboard focus.
 	pub fn focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
 		ui.focused() == Some(self.root)
+	}
+
+	/// Makes typing replace the grapheme after each caret, never a line
+	/// break (overwrite mode), or insert (the default).
+	pub const fn set_overwrite(&mut self, on: bool) {
+		self.overwrite = on;
+	}
+
+	/// Whether typing overwrites ([`Self::set_overwrite`]).
+	pub const fn overwrite(&self) -> bool {
+		self.overwrite
 	}
 
 	/// Gives the view keyboard focus.
@@ -1152,10 +1203,13 @@ impl CodeView {
 		}
 	}
 
-	/// Turns soft wrap on or off (off past the wrap tier); the anchor line
-	/// stays at the top.
-	pub fn set_wrap<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, on: bool) {
-		self.wrap = on;
+	/// Sets where soft wrap breaks lines ([`WrapMode::Never`]: off; off past
+	/// the wrap tier too); the anchor line stays at the top.
+	pub fn set_wrap<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, mode: WrapMode) {
+		if mode != self.wrap {
+			tracing::debug!(?mode, "soft wrap mode");
+		}
+		self.wrap = mode;
 		if self.apply_wrap(doc) {
 			self.layout(ui, doc);
 		}
@@ -1172,7 +1226,7 @@ impl CodeView {
 	/// The wrap width for the current box, or `None` when not wrapping.
 	fn wrap_width(&self, doc: &Document) -> Option<u32> {
 		let m = self.metrics?;
-		(self.wrap && doc.meta.tier().wrap()).then(|| {
+		(self.wrap.wraps() && doc.meta.tier().wrap()).then(|| {
 			let text_w = self.size[0] - self.gutter_cols(doc) as f32 * m.w - m.w;
 			(text_w / m.w).floor().max(8.0) as u32
 		})
@@ -1182,7 +1236,7 @@ impl CodeView {
 	/// changed.
 	fn apply_wrap(&mut self, doc: &Document) -> bool {
 		let width = self.wrap_width(doc);
-		if !self.map.set_wrap(width) {
+		if !self.map.set_wrap(width, self.wrap) {
 			return false;
 		}
 		self.rewrap();
@@ -1643,6 +1697,7 @@ impl CodeView {
 			width: self.map.width(),
 			tab: self.map.tab(),
 			hang: self.map.hang(),
+			mode: self.map.mode(),
 		};
 		self.measuring = Some(work::spawn(task, waker));
 		self.measured_at = doc.version;
@@ -1918,6 +1973,7 @@ impl CodeView {
 			width: self.map.width(),
 			tab: self.map.tab(),
 			hang: self.map.hang(),
+			mode: self.map.mode(),
 		};
 		self.long_rows.push(work::spawn(task, waker));
 	}
@@ -2031,7 +2087,9 @@ impl CodeView {
 				row.text.extend(text.chunks_in(range.clone()));
 				self.starts.clear();
 				let starts = &mut self.starts;
-				wrap::rows(&row.text, self.map.width(), self.map.tab(), self.map.hang(), |r| {
+				let (width, tab, hang, mode) =
+					(self.map.width(), self.map.tab(), self.map.hang(), self.map.mode());
+				wrap::rows(&row.text, width, tab, hang, mode, |r| {
 					starts.push(r);
 				});
 				let i = (sub as usize).min(self.starts.len() - 1);

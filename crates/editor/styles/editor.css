@@ -112,7 +112,6 @@
   background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:inset 2px 0 0 var(--ed-diag-error),0 0 0 1px var(--l2),0 8px 22px -10px rgba(0,0,0,.32),inset 0 1px 0 var(--glass-hi);
   animation:edDiag .16s var(--out)}
-.ed-diag.above{transform:translateY(-100%)}
 .ed-diag.warn{box-shadow:inset 2px 0 0 var(--ed-diag-warn),0 0 0 1px var(--l2),0 8px 22px -10px rgba(0,0,0,.32),inset 0 1px 0 var(--glass-hi)}
 .ed-diag.info{box-shadow:inset 2px 0 0 var(--ed-diag-info),0 0 0 1px var(--l2),0 8px 22px -10px rgba(0,0,0,.32),inset 0 1px 0 var(--glass-hi)}
 @keyframes edDiag{from{opacity:0}}
