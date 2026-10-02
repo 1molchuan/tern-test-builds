@@ -1114,8 +1114,11 @@ impl MarkdownEditor {
 	}
 
 	/// The document range of the unit (top-level block or list item)
-	/// holding `at`.
+	/// holding `at`; none in an empty document.
 	pub(super) fn unit_range(&mut self, at: usize) -> Option<Range<usize>> {
+		if self.chunks.list.is_empty() {
+			return None;
+		}
 		let i = self.chunks.index_of(at);
 		let (map, base, range) = self.ctx_of(i);
 		let src = &self.chunks.src[range];

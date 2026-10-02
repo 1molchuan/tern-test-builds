@@ -321,6 +321,17 @@ fn a_click_past_a_line_end_lands_at_that_line_end() {
 }
 
 #[test]
+fn a_margin_click_in_an_empty_document_picks_nothing() {
+	let mut app = app("");
+	frame(&mut app, 0.0);
+	let ed = app.ed.as_mut().expect("mounted");
+	let col = app.ui.rect(ed.col);
+	let at = ed.offset_at(&mut app.ui, col.x + 2.0, col.y + 10.0).expect("the empty stop");
+	ed.pick_at(&mut app.ui, at);
+	assert!(ed.picked.is_empty());
+}
+
+#[test]
 fn front_matter_shows_as_properties_not_prose() {
 	let text = "---\ntitle: Field notes\ntags: [a, b]\n---\n\n# Field notes\n\nBody.\n";
 	let mut app = app(text);
