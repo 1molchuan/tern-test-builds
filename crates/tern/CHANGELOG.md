@@ -10,12 +10,17 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Added screen blocks (New screen block): the display of the machine a session runs on, live in a block, this Mac's or a remote host's, through Tern's own links (the session daemon there shares it). Pick the display, fit it to the block or show it at actual size, and with Control on the pointer, wheel, keys and typed text go to it (Tern's own shortcuts stay Tern's); ⌘C and ⌘V copy and paste there, the clipboard following both ways. Missing Screen Recording or Accessibility permission shows a card that opens the right System Settings pane
+
 ### Fixed
 
 - Fixed Tern on Windows lagging and taking keys and clicks late while anything animated or output streamed: with VSync on (the default since 0.2.7) a frame no longer waits for the display on the window's thread, and input waiting in the queue now goes ahead of the next frame and of background wakes
 - Fixed changing a setting holding up the window while settings.json was written (slowest on Windows, where a virus scanner checks every new file): the file is now written in the background, and a write that fails still shows as a toast
 - Fixed the window looking on disk for the focused pane's git checkout at every redraw: the answer is reused for two seconds, and looked up again as soon as a command finishes or Tern clones or creates a repository
 - Fixed a Files pane on a git checkout that holds Tern's own folders (a dotfiles repository in the home folder) running `git status` about once a second as Tern wrote its log and saved its sessions
+- Fixed clicking the grip at the top of a split pane doing nothing: it now opens the pane's menu under it, with Close pane among its items (dragging the grip still moves the pane)
 
 ## 0.2.8
 

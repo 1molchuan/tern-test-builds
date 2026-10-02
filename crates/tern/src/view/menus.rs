@@ -24,6 +24,19 @@ pub struct Menus {
 	rename: Option<(NodeId, NodeId)>,
 	/// What the rename field names.
 	target: Renaming,
+	/// Where focus was when the popover opened (outside any popover): the
+	/// rename field returns focus there ([`super::stage::return_focus`]).
+	opener: Option<NodeId>,
+}
+
+/// The focused node when it is outside every popover, for
+/// [`Menus::opener`]; the last opener when focus is in one (a menu item
+/// opening the rename field).
+fn opener(app: &Tern) -> Option<NodeId> {
+	match app.ui.focused() {
+		Some(f) if app.ui.closest(f, ".pop").is_none() => Some(f),
+		_ => app.menus.opener,
+	}
 }
 
 /// What the rename field names.
@@ -56,6 +69,7 @@ impl Menus {
 /// to stay on screen; replaces any open popover.
 pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> MenuHandle {
 	close(app);
+	app.menus.opener = opener(app);
 	let menu = items.into_iter().fold(Menu::default(), Menu::item);
 	let handle = menu
 		// An item may have opened the next menu (a submenu) before this
@@ -130,9 +144,22 @@ fn item(command: Command) -> MenuItem<Tern> {
 /// which the press focused.
 ///
 /// A browser or task-manager block gets only the splits, zoom and close (a
-/// task-manager block also its filter).
+/// task-manager block also its filter, a screen block its modes first).
 pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
-	let GridMenu { x, y, selected, link, hyperlink } = menu;
+	let (x, y) = (menu.x, menu.y);
+	open_pane_menu(app, id, Some(menu), x, y);
+}
+
+/// Pane `id`'s menu from a click on its grip (`grip`, the `.tn-grip`
+/// handle), under the grip: the pane's own items, none about content.
+pub fn grip_menu(app: &mut Tern, id: u64, grip: NodeId) {
+	let r = app.ui.rect(grip);
+	open_pane_menu(app, id, None, r.x, r.y + r.h + 4.0);
+}
+
+/// Opens pane `id`'s menu at viewport (`x`, `y`); `press`, the press on
+/// the pane's content, adds the items about what lies under it.
+fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f32) {
 	// A picture in picture has its own menu (return to split, dock, corners).
 	if app.session.is_pip(id) {
 		super::pip::pip_menu(app, id, x, y);
@@ -152,7 +179,10 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	let shell = pane.is_some_and(|p| p.term.is_some() || p.ended.is_some());
 	let procs = pane.is_some_and(|p| p.procs().is_some());
 	let target = app.session.settings.link_target;
-	let mut items = spelling_items(app, id, x, y);
+	let mut items = press
+		.as_ref()
+		.map(|p| spelling_items(app, id, p.x, p.y))
+		.unwrap_or_default();
 	// A SQLite block: write, revert, undo, its areas and its database menu
 	// first.
 	#[cfg(not(target_arch = "wasm32"))]
@@ -160,13 +190,19 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	// A notebook block: its cell, run and kernel actions first.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	items.extend(super::notebook::pane_items(app, id));
+	// A board block: the selected card's actions and the views first.
+	items.extend(super::board::pane_items(app, id));
+	// A screen block: fit or actual size, control or view only, reconnect.
+	items.extend(super::screen::pane_items(app, id));
+	let block = press.as_ref().and_then(|p| {
+		app.stage
+			.surfaces(id)
+			.and_then(|views| views.markdown_at(&app.ui, [p.x, p.y]))
+	});
+	let GridMenu { selected, link, hyperlink, .. } = press.unwrap_or_default();
 	if let Some(url) = link {
 		items.extend(link_items(id, url, hyperlink, target));
 	}
-	let block = app
-		.stage
-		.surfaces(id)
-		.and_then(|views| views.markdown_at(&app.ui, [x, y]));
 	if selected {
 		items.push(item(Command::Copy));
 	}
@@ -469,6 +505,7 @@ pub fn rename_saved_host(
 
 /// The rename field titled `title` holding `current`, under `anchor`.
 fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: NodeId) {
+	app.menus.opener = opener(app);
 	let body = app.ui.body();
 	let ui = &mut app.ui;
 	let r = ui!(ui, body =>
@@ -486,11 +523,14 @@ fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: 
 	app.menus.target = Renaming::Tab;
 }
 
-/// The rename field's keys: Enter saves, Esc cancels.
+/// The rename field's keys: Enter saves, Esc cancels; ⇥ stays in the field.
 fn rename_key(app: &mut Tern, ev: &mut Event) {
-	let Some((_, input)) = app.menus.rename else {
+	let Some((root, input)) = app.menus.rename else {
 		return;
 	};
+	if stencil_kit::focus::trap(&mut app.ui, root, ev) {
+		return;
+	}
 	match ev.key {
 		Some(Key::Enter) => {
 			let name = app.ui.input_value(input).to_owned();
@@ -520,6 +560,11 @@ fn rename_key(app: &mut Tern, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
+	let open = app.menus.root().is_some();
 	close(app);
 	app.render();
+	if open {
+		let restore = app.menus.opener.take();
+		super::stage::return_focus(app, restore);
+	}
 }

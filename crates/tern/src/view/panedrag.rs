@@ -6,7 +6,8 @@
 //! center) on hover, which is the handle. A press on
 //! a handle arms the drag; past [`THRESHOLD`] px of travel the pane leaves
 //! as a system drag (`Document::start_drag`, HTML5 semantics) carrying
-//! `tern-pane:<id>` text.
+//! `tern-pane:<id>` text. A click on the grip (no drag) opens the pane menu
+//! under it ([`menus::grip_menu`](super::menus::grip_menu)).
 //!
 //! **Targets.** While the drag is over another pane of the tab, a
 //! translucent accent overlay (`.tn-drop`) fills where it will land: the
@@ -104,8 +105,13 @@ pub fn mount(app: &mut Tern) {
 /// Makes pane `pane`'s view a drop target and gives it its grip.
 pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
 	ui!(ui, root =>
-		<button class="tn-grip" title="Drag to move the pane  ⌃⌥←↑→↓" aria-label="Move pane"
-			on:pointerdown={move |app: &mut Tern, ev| arm(app, pane, ev)}><i:grip/></button>
+		<button class="tn-grip" title="Drag to move the pane  ⌃⌥←↑→↓ · click for its menu"
+			aria-label="Pane menu" aria-haspopup="menu"
+			on:pointerdown={move |app: &mut Tern, ev| arm(app, pane, ev)}
+			on:click={move |app: &mut Tern, ev: &mut Event| {
+				ev.stop();
+				super::menus::grip_menu(app, pane, ev.current);
+			}}><i:grip/></button>
 	);
 	ui.on(root, EventKind::DragEnter, move |app: &mut Tern, ev: &mut Event| {
 		over_pane(app, pane, root, ev);
