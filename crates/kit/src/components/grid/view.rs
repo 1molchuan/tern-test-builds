@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	ImageKey, NodeId, PaintCx, ScrollBehavior, Tag, Ui,
-	css::{Length, Property, Value},
+	ImageKey, InlineStyle, NodeId, PaintCx, ScrollBehavior, Tag, Ui,
+	css::{FontFamily, Property, Value},
 	gfx,
 };
 
@@ -155,7 +155,7 @@ pub(super) fn el<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str, parent: Node
 fn set_px<A: 'static>(ui: &mut Ui<A>, node: NodeId, prop: Property, last: &mut f32, value: f32) {
 	if *last != value {
 		*last = value;
-		ui.set_style_value(node, prop, Value::Length(Length::Px(value)));
+		ui.style(node).set(prop, value);
 	}
 }
 
@@ -204,27 +204,30 @@ fn apply_style<A: 'static>(
 	let (o, n) = (old.unwrap_or(&none), new.unwrap_or(&none));
 	if o.family != n.family {
 		match &n.family {
-			Some(f) => ui.set_style_prop(node, "font-family", &format!("\"{}\"", f.replace('"', ""))),
-			None => ui.clear_style_value(node, Property::FontFamily),
-		}
+			Some(f) => ui.style(node).set(
+				Property::FontFamily,
+				Value::FontFamilies(vec![FontFamily::Named(f.replace('"', ""))]),
+			),
+			None => ui.style(node).clear(Property::FontFamily),
+		};
 	}
 	if o.fg != n.fg {
 		match n.fg {
-			Some(c) => ui.set_style_value(node, Property::Color, Value::Color(c)),
-			None => ui.clear_style_value(node, Property::Color),
-		}
+			Some(c) => ui.style(node).set(Property::Color, c),
+			None => ui.style(node).clear(Property::Color),
+		};
 	}
 	if o.bg != n.bg {
 		match n.bg {
-			Some(c) => ui.set_style_value(node, Property::BackgroundColor, Value::Color(c)),
-			None => ui.clear_style_value(node, Property::BackgroundColor),
-		}
+			Some(c) => ui.style(node).set(Property::BackgroundColor, c),
+			None => ui.style(node).clear(Property::BackgroundColor),
+		};
 	}
 	if o.size != n.size {
 		match n.size {
-			Some(s) => ui.set_style_value(node, Property::FontSize, Value::Length(Length::Px(s))),
-			None => ui.clear_style_value(node, Property::FontSize),
-		}
+			Some(s) => ui.style(node).set(Property::FontSize, s),
+			None => ui.style(node).clear(Property::FontSize),
+		};
 	}
 	ui.toggle_class(node, "b", n.bold);
 	ui.toggle_class(node, "i", n.italic);
@@ -446,7 +449,7 @@ impl RowSlot {
 		let node = el(ui, Tag::Div, "gr-row", plane);
 		ui.set_attr(node, "role", "row");
 		ui.set_attr(node, "hidden", true);
-		ui.set_style(node, format!("top:0px;height:{stride}px").as_str());
+		ui.set_style(node, InlineStyle::new().with(Property::Top, 0.0).with(Property::Height, stride));
 		let fz = el(ui, Tag::Div, "gr-fz", node);
 		let num = el(ui, Tag::Div, "gr-rh", fz);
 		ui.set_attr(num, "role", "rowheader");
@@ -662,13 +665,18 @@ impl Grid {
 		let rows = self.row_geom(height);
 		ui.set_style(
 			self.space,
-			format!("width:{}px;height:{}px", self.columns.width(), height + rows.spacer()).as_str(),
+			InlineStyle::new()
+				.with(Property::Width, self.columns.width())
+				.with(Property::Height, height + rows.spacer()),
 		);
-		ui.set_style(self.head, format!("height:{height}px").as_str());
-		ui.set_style(self.head_fz, format!("width:{sticky}px;height:{height}px").as_str());
-		ui.set_style(self.corner, format!("width:{head}px").as_str());
+		ui.set_style(self.head, InlineStyle::new().with(Property::Height, height));
+		ui.set_style(
+			self.head_fz,
+			InlineStyle::new().with(Property::Width, sticky).with(Property::Height, height),
+		);
+		ui.set_style(self.corner, InlineStyle::new().with(Property::Width, head));
 		ui.set_attr(self.corner, "hidden", head == 0.0);
-		ui.set_style(self.extra_gap, format!("width:{head}px").as_str());
+		ui.set_style(self.extra_gap, InlineStyle::new().with(Property::Width, head));
 		ui.set_attr(self.extra_fz, "hidden", !self.extra);
 		ui.set_attr(self.extra_row, "hidden", !self.extra);
 		ui.toggle_class(self.root, "has-extra", self.extra);
@@ -701,8 +709,8 @@ impl Grid {
 		}
 		for slot in &mut self.ring {
 			slot.row = NONE;
-			ui.set_style_value(slot.fz, Property::Width, Value::Length(Length::Px(sticky)));
-			ui.set_style_value(slot.num, Property::Width, Value::Length(Length::Px(head)));
+			ui.style(slot.fz).set(Property::Width, sticky);
+			ui.style(slot.num).set(Property::Width, head);
 			ui.set_attr(slot.num, "hidden", head == 0.0);
 			while slot.frozen.len() > fz {
 				let cell = slot.frozen.pop().expect("longer than fz");
@@ -746,12 +754,15 @@ impl Grid {
 			let w = self.columns.w(p);
 			if p < self.columns.frozen {
 				ui.append(self.extra_fz, slot);
-				ui.set_style(slot, format!("width:{w}px").as_str());
+				ui.set_style(slot, InlineStyle::new().with(Property::Width, w));
 			} else {
 				if ui.parent(slot) != Some(self.extra_row) {
 					ui.append(self.extra_row, slot);
 				}
-				ui.set_style(slot, format!("left:{}px;width:{w}px", self.columns.x[p]).as_str());
+				ui.set_style(
+					slot,
+					InlineStyle::new().with(Property::Left, self.columns.x[p]).with(Property::Width, w),
+				);
 			}
 		}
 	}
@@ -805,7 +816,7 @@ impl Grid {
 		let plane_top = head + px(f64::from(offset) + float(self.base).mul_add(stride, -virt));
 		if plane_top != self.plane_top {
 			self.plane_top = plane_top;
-			ui.set_style_value(self.plane, Property::Top, Value::Length(Length::Px(plane_top)));
+			ui.style(self.plane).set(Property::Top, plane_top);
 		}
 
 		// Column ring: grows to the widest window seen (remapping cells).
@@ -846,12 +857,8 @@ impl Grid {
 	fn new_row<A: 'static>(&self, ui: &mut Ui<A>) -> RowSlot {
 		let mut slot = RowSlot::new(ui, self.plane, self.stride);
 		let head = self.columns.head;
-		ui.set_style_value(
-			slot.fz,
-			Property::Width,
-			Value::Length(Length::Px(self.columns.sticky())),
-		);
-		ui.set_style_value(slot.num, Property::Width, Value::Length(Length::Px(head)));
+		ui.style(slot.fz).set(Property::Width, self.columns.sticky());
+		ui.style(slot.num).set(Property::Width, head);
 		ui.set_attr(slot.num, "hidden", head == 0.0);
 		for p in 0..self.columns.frozen {
 			let mut cell = CellSlot::new(ui, slot.fz, true);
@@ -1025,10 +1032,20 @@ impl Grid {
 		let rect = [x, y, w, h];
 		if rect != self.editor.rect {
 			self.editor.rect = rect;
-			ui.set_style(field, format!("left:{x}px;top:{y}px;width:{w}px;height:{h}px").as_str());
+			ui.set_style(
+				field,
+				InlineStyle::new()
+					.with(Property::Left, x)
+					.with(Property::Top, y)
+					.with(Property::Width, w)
+					.with(Property::Height, h),
+			);
 			ui.set_style(
 				self.editor.slot,
-				format!("left:{x}px;top:{}px;min-width:{w}px", y + h).as_str(),
+				InlineStyle::new()
+					.with(Property::Left, x)
+					.with(Property::Top, y + h)
+					.with(Property::MinWidth, w),
 			);
 		}
 	}

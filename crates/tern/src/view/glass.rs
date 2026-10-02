@@ -14,7 +14,11 @@
 //! a blur change there switches the material to [`Material::Clear`], whose
 //! window-server blur takes it.
 
-use stencil_ui::{Event, Key, NodeId, PointerButton, ui};
+use stencil_ui::{
+	Event, InlineStyle, Key, NodeId, PointerButton,
+	css::{Length, Property as P},
+	ui,
+};
 
 use super::{Tern, palette, picker, stage};
 use crate::settings::{DEFAULT_BLUR, FIXED_BLUR, MAX_BLUR, Material, Settings};
@@ -246,7 +250,9 @@ fn show(app: &mut Tern) {
 		let slider = h.sliders[knob.index()];
 		let off = m == Material::Solid || (knob == Knob::Blur && m == Material::Glass);
 		let pct = u32::from(v) * 100 / u32::from(knob.max());
-		ui.set_style(slider.fill, format!("width:{pct}%").as_str());
+		#[expect(clippy::cast_precision_loss, reason = "a percentage ≤ 100")]
+		let pct = Length::Percent(pct as f32);
+		ui.set_style(slider.fill, InlineStyle::new().with(P::Width, pct));
 		ui.set_text(slider.value, &text);
 		ui.toggle_class(slider.root, "off", off);
 		ui.set_attr(slider.track, "aria-valuenow", v.to_string());

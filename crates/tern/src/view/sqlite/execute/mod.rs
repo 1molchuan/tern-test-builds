@@ -33,7 +33,7 @@ use stencil_editor::{CodeMut, MenuContext, keys::Chord as CodeChord};
 use stencil_kit::{Axis, DialogHandle, Kbds, Split, SplitHandle};
 use stencil_sqlite::run::Scope;
 use stencil_textbuf::Transaction;
-use stencil_ui::{Component, Event, Key, KeyPress, NodeId, Ui, ui};
+use stencil_ui::{Component, Event, Key, KeyPress, NodeId, Ui, css::Length, ui};
 use stencil_window::DialogResult;
 
 pub use self::{
@@ -405,11 +405,11 @@ fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSet
 		retile(ui, view.id, x, &want, settings);
 	}
 	if want.font.is_empty() {
-		ui.set_style_prop(x.eds, "--sq-ed-font", "var(--tv-font, var(--mono))");
+		ui.style(x.eds).var("--sq-ed-font", "var(--tv-font, var(--mono))");
 	} else {
-		ui.set_style_prop(x.eds, "--sq-ed-font", &format!("\"{}\", var(--mono)", want.font));
+		ui.style(x.eds).var("--sq-ed-font", &format!("\"{}\", var(--mono)", want.font));
 	}
-	ui.set_style_prop(x.root, "--sq-res-fs", &format!("{}px", super::font_px(want.res_size.max(6))));
+	ui.style(x.root).var("--sq-res-fs", Length::Px(super::font_px(want.res_size.max(6))));
 	ui.toggle_class(x.root, "tiled", want.tiling);
 	ui.toggle_class(x.root, "plain-errors", !want.errors);
 	for tab in &mut x.tabs {

@@ -13,6 +13,7 @@ use stencil_platform::{
 };
 use stencil_ui::{
 	InputEvent, PointerButton, Ui, a11y,
+	css::Length,
 	gfx::{Gpu, Presented, Renderer, Surface},
 };
 #[cfg(target_os = "linux")]
@@ -303,7 +304,7 @@ impl<D: Doc> DocWindow<D> {
 			self.inset = Some(inset);
 			let ui = self.doc.ui();
 			let root = ui.root();
-			ui.set_style_prop(root, "--tl-inset", &format!("{inset}px"));
+			ui.style(root).var("--tl-inset", Length::from(inset));
 		}
 	}
 

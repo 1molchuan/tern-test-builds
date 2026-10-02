@@ -343,7 +343,7 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 				<span class="nb-toc-live" role="img" aria-label="Running"/>
 			</div>
 		);
-		ui.set_style_prop(r.root, "--d", &e.depth.to_string());
+		ui.style(r.root).var("--d", e.depth);
 		ui.set_attr(r.root, "data-level", e.heading.level.to_string());
 		ui.set_attr(r.root, "data-i", i.to_string());
 		ui.set_attr(r.root, "data-cell", cell.to_string());

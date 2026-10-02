@@ -134,8 +134,9 @@ use stencil_term::{
 	SelectionMode, SurfaceId, Terminal, prompt_bar::BarLook,
 };
 use stencil_ui::{
-	Event, EventKind, HasUi, KeyPress, Modifiers, NodeId, PointerButton, PointerType, TimerId, Ui,
-	css::{Keyword, Property, Value},
+	Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton, PointerType,
+	TimerId, Ui,
+	css::{Keyword, Length, Property as P, TransformFn, Value},
 	gfx,
 	input::Preedit,
 	ui,
@@ -796,8 +797,7 @@ impl Grid {
 			return;
 		}
 		let (x, y) = options.padding;
-		ui.set_style_prop(self.root, "--tv-px", &format!("{x}px"));
-		ui.set_style_prop(self.root, "--tv-py", &format!("{y}px"));
+		ui.style(self.root).var("--tv-px", Length::Px(x)).var("--tv-py", Length::Px(y));
 		if options.bold_is_bright != self.options.bold_is_bright {
 			let mut frame = self.frame.borrow_mut();
 			frame.bold_bright = options.bold_is_bright;
@@ -828,7 +828,7 @@ impl Grid {
 	pub fn mirror<A: 'static>(&mut self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
 		let (x, y) = self.options.padding;
 		let node = ui!(ui, parent => <div class="tv-mirror" aria-hidden="true"/>).root;
-		ui.set_style(node, format!("left:{x}px;top:{y}px").as_str());
+		ui.set_style(node, InlineStyle::new().with(P::Left, x).with(P::Top, y));
 		ui.set_painter(node, Some(painter(Rc::clone(&self.frame))));
 		self.mirrors.push(node);
 		node
@@ -954,7 +954,7 @@ impl Grid {
 			return false;
 		}
 		self.aside = w;
-		ui.set_style_prop(self.root, "--tv-aside", &format!("{w}px"));
+		ui.style(self.root).var("--tv-aside", Length::Px(w));
 		true
 	}
 
@@ -1019,10 +1019,13 @@ impl Grid {
 				.zip(self.metrics)
 				.and_then(|(p, m)| {
 					let cells = Composition::lay_out(p, (0, 0), u16::MAX)?.end;
-					Some(format!(";width:{}px", f32::from(cells).mul_add(m.w, THIN).ceil()))
-				})
-				.unwrap_or_default();
-			ui.set_style(self.input, format!("left:{x}px;top:{y}px{width}").as_str());
+					Some(f32::from(cells).mul_add(m.w, THIN).ceil())
+				});
+			let mut style = InlineStyle::new().with(P::Left, x).with(P::Top, y);
+			if let Some(width) = width {
+				style = style.with(P::Width, width);
+			}
+			ui.set_style(self.input, style);
 			return;
 		}
 		let (Some(m), Some((r, c))) = (self.metrics, self.caret.as_ref().and_then(|c| c.field))
@@ -1030,7 +1033,7 @@ impl Grid {
 			return;
 		};
 		let (x, y) = (f32::from(c) * m.w, self.row_top(r));
-		ui.set_style(self.input, format!("left:{x}px;top:{y}px").as_str());
+		ui.set_style(self.input, InlineStyle::new().with(P::Left, x).with(P::Top, y));
 	}
 
 	/// The top of visible row `row` (px below the cells' origin).
@@ -1061,8 +1064,9 @@ impl Grid {
 			return;
 		}
 		let m = cell.0;
-		ui.set_style_prop(self.root, "--tv-fs", &format!("{}px", m.font));
-		ui.set_style_prop(self.root, "--tv-lh", &format!("{}px", m.h));
+		ui.style(self.root)
+			.var("--tv-fs", Length::Px(f32::from(m.font)))
+			.var("--tv-lh", Length::Px(m.h));
 		self.metrics = Some(m);
 		let mut frame = self.frame.borrow_mut();
 		frame.metrics = self.metrics;
@@ -1148,14 +1152,15 @@ impl Grid {
 		}
 		self.fitted = None;
 		ui.flush();
-		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+		let face = ui.node(self.probe).style.computed.get(P::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
 		let resized = self.metrics.is_none_or(|m| m.font != font);
 		if refaced || resized {
 			let h = line_height(font, self.options.line_height);
 			if resized {
-				ui.set_style_prop(self.root, "--tv-fs", &format!("{font}px"));
-				ui.set_style_prop(self.root, "--tv-lh", &format!("{h}px"));
+				ui.style(self.root)
+					.var("--tv-fs", Length::Px(f32::from(font)))
+					.var("--tv-lh", Length::Px(h));
 			}
 			#[expect(clippy::cast_precision_loss, reason = "a small constant")]
 			let w = {
@@ -1165,7 +1170,7 @@ impl Grid {
 			if w <= 0.0 {
 				return false;
 			}
-			let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+			let face = ui.node(self.probe).style.computed.get(P::FontFamily);
 			self.face = Some(face.clone());
 			self.metrics = Some(Metrics { font, w, h });
 			let mut frame = self.frame.borrow_mut();
@@ -1396,7 +1401,7 @@ impl Grid {
 				ui.toggle_class(self.cursor, "thin", caret.shape != CursorShape::Block);
 				ui.set_style(
 					self.cursor,
-					format!("left:{x}px;top:{top}px;width:{w}px;height:{h}px").as_str(),
+					InlineStyle::new().with(P::Left, x).with(P::Top, top).with(P::Width, w).with(P::Height, h),
 				);
 				let ch = if caret.shape == CursorShape::Block {
 					caret.ch.as_str()
@@ -1620,7 +1625,7 @@ impl Grid {
 	/// `dock` px tall.
 	fn dock_styles<A: 'static>(&mut self, ui: &mut Ui<A>, dock: f32, under: f32) {
 		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under);
-		ui.set_style_prop(self.blocks_el, "bottom", &bottom);
+		ui.style(self.blocks_el).text(P::Bottom, &bottom);
 		if (under - self.under).abs() >= 0.5 {
 			self.under = under;
 			let mask = if under > 0.0 {
@@ -1628,7 +1633,7 @@ impl Grid {
 			} else {
 				String::new()
 			};
-			ui.set_style_prop(self.blocks_el, "mask-image", &mask);
+			ui.style(self.blocks_el).text(P::MaskImage, &mask);
 		}
 		// The scrollbar's track ends above the dock unless the dock floats
 		// clear of the bar's edge; the empty value falls back to the sheet's.
@@ -1637,8 +1642,8 @@ impl Grid {
 		} else {
 			String::new()
 		};
-		ui.set_style_prop(self.bar, "bottom", &bar);
-		ui.set_style_prop(self.pill, "--tv-dock-h", &format!("{dock}px"));
+		ui.style(self.bar).text(P::Bottom, &bar);
+		ui.style(self.pill).var("--tv-dock-h", Length::Px(dock));
 	}
 
 	/// The tail-locked scroll position: the content's end at the viewport's
@@ -1691,7 +1696,7 @@ impl Grid {
 			for el in els {
 				ui.toggle_class(el, "gone", shown.is_none());
 				if let Some((top, _)) = shown {
-					ui.set_style(el, format!("top:{top}px").as_str());
+					ui.set_style(el, InlineStyle::new().with(P::Top, top));
 				}
 			}
 		}
@@ -1718,7 +1723,7 @@ impl Grid {
 					.node(child)
 					.style
 					.computed
-					.keyword(Property::OverflowAnchor)
+					.keyword(P::OverflowAnchor)
 					== Some(Keyword::None);
 				if r.h > 0.0 && r.y + r.h > edge && !excluded {
 					next = Some(child);
@@ -1961,7 +1966,7 @@ impl Grid {
 				let el = ticks[n];
 				let old = tick_at.get(n);
 				if old.is_none_or(|t| (t.y - y).abs() >= 0.5) {
-					ui.set_style(el, format!("top:{y}px").as_str());
+					ui.set_style(el, InlineStyle::new().with(P::Top, y));
 				}
 				if old.is_none_or(|t| t.label != mark.label) {
 					ui.set_attr(el, "title", mark.label.to_string());
@@ -2040,7 +2045,7 @@ impl Grid {
 		if geo != self.bar_geo {
 			self.bar_geo = geo;
 			if let Some((top, len)) = geo {
-				ui.set_style(self.thumb, format!("top:{top}px;height:{len}px").as_str());
+				ui.set_style(self.thumb, InlineStyle::new().with(P::Top, top).with(P::Height, len));
 			}
 		}
 	}
@@ -2131,7 +2136,7 @@ impl Grid {
 			let flash = ui!(ui, host => <div class="tv-flash"/>).root;
 			ui.set_style(
 				flash,
-				format!("left:{}px;top:{}px;width:{}px;height:{}px", r.x, r.y, r.w, r.h).as_str(),
+				InlineStyle::new().with(P::Left, r.x).with(P::Top, r.y).with(P::Width, r.w).with(P::Height, r.h),
 			);
 		}
 		let top = if below {
@@ -2139,7 +2144,7 @@ impl Grid {
 		} else {
 			first.y - 26.0
 		};
-		ui.set_style(self.chip, format!("left:{}px;top:{top}px", first.x).as_str());
+		ui.set_style(self.chip, InlineStyle::new().with(P::Left, first.x).with(P::Top, top));
 		self.copy_odd = !self.copy_odd;
 		ui.toggle_class(self.chip, "below", below);
 		for node in [self.chip, self.flashes] {
@@ -3033,7 +3038,7 @@ fn bar_up<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 fn overscroll<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, id: u64, delta: f32) {
 	grid.over = scroll::rubber(grid.over, delta);
 	ui.remove_class(grid.body, "settle");
-	ui.set_style_prop(grid.body, "transform", &format!("translateY({}px)", grid.over));
+	ui.style(grid.body).set(P::Transform, TransformFn::translate_y(grid.over));
 	if let Some(timer) = grid.settle.take() {
 		ui.cancel_timer(timer);
 	}
@@ -3044,7 +3049,7 @@ fn overscroll<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, id: u64, delta: f32)
 		grid.settle = None;
 		grid.over = 0.0;
 		ui.add_class(grid.body, "settle");
-		ui.set_style_prop(grid.body, "transform", "translateY(0px)");
+		ui.style(grid.body).set(P::Transform, TransformFn::translate_y(0.0));
 	}));
 }
 

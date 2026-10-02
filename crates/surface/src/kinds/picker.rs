@@ -47,7 +47,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use stencil_icons::Icon;
 use stencil_term::{Node, RevealAt};
-use stencil_ui::{Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui};
+use stencil_ui::{
+	Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui,
+	css::{Length, Property as P, TransformFn},
+};
 
 use crate::{
 	icons,
@@ -571,8 +574,7 @@ impl PickerState {
 				}
 				let y = self.tops[i];
 				let h = self.tops[i + 1] - y;
-				ui.set_style_prop(row.el, "top", &format!("{y}px"));
-				ui.set_style_prop(row.el, "height", &format!("{h}px"));
+				ui.style(row.el).set(P::Top, y).set(P::Height, h);
 				let stagger = self
 					.arrive
 					.then(|| i.saturating_sub(range.start))
@@ -799,7 +801,7 @@ fn draw_marked<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span], marks
 /// An 18px provider mark: initials on the avatar gradient of `seed`.
 fn draw_mark<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, seed: &str) {
 	let m = el(ui, parent, Tag::Span, "pk-mark");
-	ui.set_style_prop(m, "background", &stencil_kit::avatar_background(seed));
+	ui.style(m).text(P::Background, &stencil_kit::avatar_background(seed));
 	let initials: String = text
 		.chars()
 		.filter(|c| !c.is_whitespace())
@@ -836,7 +838,7 @@ fn draw_heads<A: 'static>(ui: &mut Ui<A>, parent: NodeId, columns: &[Column]) {
 	ui.set_attr(facts, "aria-hidden", "true");
 	for (i, col) in columns.iter().enumerate() {
 		let h = text_el(ui, facts, &format!("pk-fact pk-fh c{i} {}", col.fmt.class()), &col.head);
-		ui.set_style_prop(h, "width", &format!("{}px", col.width));
+		ui.style(h).set(P::Width, col.width);
 	}
 	el(ui, parent, Tag::Span, "pk-cur");
 }
@@ -848,7 +850,7 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 	ui.toggle_class(e, "arr-a", cx.stagger.is_some() && parity);
 	ui.toggle_class(e, "arr-b", cx.stagger.is_some() && !parity);
 	if let Some(i) = cx.stagger {
-		ui.set_style_prop(e, "animation-delay", &format!("{}ms", i * 24));
+		ui.style(e).set(P::AnimationDelay, std::time::Duration::from_millis(i as u64 * 24));
 	}
 	let item = match entry {
 		Entry::Group { label, count } => {
@@ -988,7 +990,7 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 			ui.toggle_class(c, "auto", chip.auto);
 			if let Some(dot) = &chip.dot {
 				let d = el(ui, c, Tag::I, "pk-cdot");
-				ui.set_style_prop(d, "background", &format!("var(--sf-p-{dot},var(--t3))"));
+				ui.style(d).text(P::Background, &format!("var(--sf-p-{dot},var(--t3))"));
 			}
 			ui.append_text(c, &chip.text);
 		}
@@ -1010,12 +1012,14 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 		let facts = el(ui, e, Tag::Div, "pk-facts");
 		for (i, col) in cx.columns.iter().enumerate().take(MAX_COLUMNS) {
 			let f = el(ui, facts, Tag::Span, &format!("pk-fact c{i} {}", col.fmt.class()));
-			ui.set_style_prop(f, "width", &format!("{}px", col.width));
+			ui.style(f).set(P::Width, col.width);
 			match (col.fmt, item.fact(&col.id)) {
 				(Fmt::Bar, Some(Fact::Num(v))) => {
 					let track = el(ui, f, Tag::Span, "pk-meter");
 					let fill = el(ui, track, Tag::I, if cx.fresh { "grow" } else { "" });
-					ui.set_style_prop(fill, "width", &format!("{:.1}%", v.clamp(0.0, 1.0) * 100.0));
+					#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
+					let pct = (v.clamp(0.0, 1.0) * 100.0) as f32;
+					ui.style(fill).set(P::Width, Length::Percent(pct));
 					if let Some(t) = &item.title {
 						ui.set_attr(f, "title", t.clone());
 					}
@@ -1501,7 +1505,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let own_row = ps.heads && !matches!(ps.entries.first(), Some(Entry::Group { .. }));
 		ui.toggle_class(dom.colhead, "sf-hidden", !own_row);
 		let height = ps.tops.last().copied().unwrap_or(0.0);
-		ui.set_style_prop(dom.spacer, "height", &format!("{height}px"));
+		ui.style(dom.spacer).set(P::Height, height);
 	}
 	ps.arrive = arrive;
 
@@ -1517,8 +1521,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if let Some(i) = ps.selected_index() {
 		let (y, h) = (ps.tops[i], ps.entry_h(i));
 		ui.remove_class(dom.selbar, "sf-hidden");
-		ui.set_style_prop(dom.selbar, "transform", &format!("translateY({y}px)"));
-		ui.set_style_prop(dom.selbar, "height", &format!("{h}px"));
+		ui.style(dom.selbar)
+			.set(P::Transform, TransformFn::translate_y(y))
+			.set(P::Height, h);
 		set_attr_opt(
 			ui,
 			dom.spacer,
@@ -1539,8 +1544,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(dom.confirm, "sf-hidden", !ps.confirm);
 		ui.clear_children(dom.confirm);
 		if let (Some(c), Some(i)) = (confirm, at) {
-			ui.set_style_prop(dom.confirm, "top", &format!("{}px", ps.tops[i]));
-			ui.set_style_prop(dom.confirm, "height", &format!("{}px", ps.entry_h(i)));
+			ui.style(dom.confirm)
+				.set(P::Top, ps.tops[i])
+				.set(P::Height, ps.entry_h(i));
 			chips::append_icon(ui, dom.confirm, Icon::Trash);
 			let t = el(ui, dom.confirm, Tag::Span, "pk-ct");
 			text::append(ui, t, &c.text("text"));
@@ -1808,7 +1814,7 @@ fn draw_strip<A: 'static>(ui: &mut Ui<A>, dom: Dom, strip: Option<Props<'_>>) {
 		ui.set_attr(b, "data-v", id.to_owned());
 		if let Some(dot) = c.str("dot") {
 			let d = el(ui, b, Tag::I, "pk-cdot");
-			ui.set_style_prop(d, "background", &format!("var(--sf-p-{dot},var(--t3))"));
+			ui.style(d).text(P::Background, &format!("var(--sf-p-{dot},var(--t3))"));
 		}
 		let l = el(ui, b, Tag::Span, "lbl");
 		text::append(ui, l, &c.text("label"));
@@ -1851,7 +1857,9 @@ fn draw_state<A: 'static>(ui: &mut Ui<A>, dom: Dom, p: Props<'_>, state: &str, e
 				let r = el(ui, dom.state, Tag::Div, "pk-sk");
 				el(ui, r, Tag::Span, "b lead");
 				let b = el(ui, r, Tag::Span, "b line");
-				ui.set_style_prop(b, "width", &format!("{}%", 38 + (i * 17) % 40));
+				#[expect(clippy::cast_precision_loss, reason = "a small percentage")]
+				let pct = (38 + (i * 17) % 40) as f32;
+				ui.style(b).set(P::Width, Length::Percent(pct));
 				el(ui, r, Tag::Span, "b fact");
 			}
 		},

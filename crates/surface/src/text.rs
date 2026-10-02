@@ -21,7 +21,10 @@
 //! covers the space after it.
 
 use serde_json::Value;
-use stencil_ui::{NodeId, Tag, Ui};
+use stencil_ui::{
+	NodeId, Tag, Ui,
+	css::{Property as P, Value as CssValue},
+};
 
 use crate::tokens;
 
@@ -207,8 +210,10 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 			// Redraws recreate the span (an editor rebuilds its runs on every
 			// keystroke): start its loop that far back so it keeps the
 			// document clock's phase instead of restarting.
-			let delay = format!("-{:.0}ms", ui.now);
-			ui.set_style_prop(el, "animation-delay", &delay);
+			// A negative delay: `Duration` cannot say it, so the seconds go in as-is.
+			#[expect(clippy::cast_possible_truncation, reason = "CSS times are f32 seconds")]
+			let delay = CssValue::Times(vec![(-ui.now / 1000.0) as f32]);
+			ui.style(el).set(P::AnimationDelay, delay);
 		}
 		if let Some(href) = &span.href {
 			ui.add_class(el, "sf-link");
@@ -216,7 +221,7 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 			ui.set_attr(el, "title", format!("{href}  ⌘-click to open"));
 		}
 		if let Some(color) = tokens::program_color(&span.s) {
-			ui.set_style_prop(el, "color", &color);
+			ui.style(el).text(P::Color, &color);
 		}
 		if span.fx == "shimmer" {
 			shimmer_chars(ui, el, &span.t, 0);
@@ -258,7 +263,7 @@ pub fn shimmer_chars<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str, start: 
 	for ch in text.chars() {
 		let c = ui.create(Tag::Span);
 		ui.add_class(c, "sf-sh");
-		ui.set_style_prop(c, "--i", &i.to_string());
+		ui.style(c).var("--i", i);
 		let mut buf = [0; 4];
 		ui.append_text(c, ch.encode_utf8(&mut buf));
 		ui.append(el, c);

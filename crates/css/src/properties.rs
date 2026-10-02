@@ -1133,6 +1133,94 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 	}
 }
 
+impl Property {
+	/// How a bare number declares this longhand: CSS's unitless rule where CSS
+	/// reads a number (`opacity`, `line-height`, `z-index`), CSS pixels where a
+	/// unit is mandatory (the quirks reading), `None` where a number is invalid
+	/// (times, keyword-only longhands, shorthands).
+	#[must_use]
+	pub fn number_value(self, n: f32) -> Option<Value> {
+		Some(match self {
+			Self::Top
+			| Self::Right
+			| Self::Bottom
+			| Self::Left
+			| Self::Width
+			| Self::Height
+			| Self::MinWidth
+			| Self::MinHeight
+			| Self::MaxWidth
+			| Self::MaxHeight
+			| Self::FlexBasis
+			| Self::MarginTop
+			| Self::MarginRight
+			| Self::MarginBottom
+			| Self::MarginLeft
+			| Self::PaddingTop
+			| Self::PaddingRight
+			| Self::PaddingBottom
+			| Self::PaddingLeft
+			| Self::OutlineOffset
+			| Self::ScrollPaddingTop
+			| Self::ScrollPaddingRight
+			| Self::ScrollPaddingBottom
+			| Self::ScrollPaddingLeft
+			| Self::Rx
+			| Self::Ry
+			| Self::RowGap
+			| Self::ColumnGap
+			| Self::BorderTopWidth
+			| Self::BorderRightWidth
+			| Self::BorderBottomWidth
+			| Self::BorderLeftWidth
+			| Self::OutlineWidth
+			| Self::Perspective
+			| Self::FontSize
+			| Self::LetterSpacing
+			| Self::StrokeWidth
+			| Self::StrokeDashoffset
+			| Self::VerticalAlign => Value::Length(Length::Px(n)),
+			Self::BorderTopLeftRadius
+			| Self::BorderTopRightRadius
+			| Self::BorderBottomRightRadius
+			| Self::BorderBottomLeftRadius => Value::Radius(Length::Px(n), Length::Px(n)),
+			Self::StrokeDasharray => Value::Dashes(vec![Length::Px(n)]),
+			Self::ZIndex | Self::Order | Self::LineClamp => {
+				debug_assert!(n.fract() == 0.0, "{} takes an integer, got {n}", self.name());
+				Value::Integer(n as i32)
+			},
+			// Clamped like the `<alpha-value>` grammar.
+			Self::Opacity | Self::StrokeOpacity | Self::FillOpacity | Self::StopOpacity => {
+				Value::Number(n.clamp(0.0, 1.0))
+			},
+			Self::FlexGrow
+			| Self::FlexShrink
+			| Self::StrokeMiterlimit
+			| Self::Zoom
+			| Self::LineHeight
+			| Self::FontWeight
+			| Self::TabSize => Value::Number(n),
+			_ => return None,
+		})
+	}
+
+	/// Gives a typed value the form this longhand stores: numbers and integers
+	/// through [`Self::number_value`], every other value unchanged (whether it
+	/// fits the grammar is the caller's concern). `None` where a number is
+	/// invalid.
+	#[must_use]
+	pub fn coerce(self, value: Value) -> Option<Value> {
+		match value {
+			Value::Number(n) => self.number_value(n),
+			Value::Integer(_) if matches!(self, Self::ZIndex | Self::Order | Self::LineClamp) => {
+				Some(value)
+			},
+			Value::Integer(i) => self.number_value(i as f32),
+			other => Some(other),
+		}
+	}
+}
+
 /// Parses a longhand value including CSS-wide keywords, requiring full
 /// consumption.
 pub fn longhand_value(property: Property, input: &mut Parser<'_>) -> PResult<Value> {

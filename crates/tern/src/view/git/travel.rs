@@ -13,7 +13,11 @@
 //! instant. A discrete swipe (a lone `Ended`) travels directly.
 
 use stencil_git::repo::{Selection, Travel};
-use stencil_ui::{Event, EventKind, NodeId, ScrollPhase, SwipeDirection, ui};
+use stencil_ui::{
+	Event, EventKind, NodeId, ScrollPhase, SwipeDirection,
+	css::{Property as P, TransformFn},
+	ui,
+};
 
 use super::{dialog, view, view_mut};
 use crate::view::{Tern, palette};
@@ -194,7 +198,7 @@ fn begin(app: &mut Tern, id: u64, way: Travel) {
 	ui.remove_class(edge, "done");
 	ui.toggle_class(edge, "fwd", way == Travel::Forward);
 	ui.add_class(edge, "on");
-	ui.set_style_prop(edge, "opacity", "0");
+	ui.style(edge).set(P::Opacity, 0.0);
 	if let Some(node) = follow {
 		ui.remove_class(node, "gb-swipe-back");
 		ui.add_class(node, "gb-swiping");
@@ -216,18 +220,15 @@ fn follow(app: &mut Tern, id: u64, progress: f32) {
 	let sign = if s.way == Travel::Back { 1.0 } else { -1.0 };
 	let edge = t.edge;
 	let ui = &mut app.ui;
-	ui.set_style_prop(edge, "opacity", &format!("{p:.3}"));
 	// The chevron slides in from the edge and firms up at full progress.
-	ui.set_style_prop(
-		edge,
-		"transform",
-		&format!("translateX({:.1}px)", sign * p.mul_add(18.0, -18.0)),
-	);
+	ui.style(edge)
+		.set(P::Opacity, p)
+		.set(P::Transform, TransformFn::translate_x(sign * p.mul_add(18.0, -18.0)));
 	ui.toggle_class(edge, "ready", p >= 1.0);
 	if let Some(node) = s.follow {
 		// Rubber-banded: the surface lags the fingers more as it goes.
 		let x = sign * FOLLOW_PX * p.mul_add(-0.35, 1.0) * p;
-		ui.set_style_prop(node, "transform", &format!("translateX({x:.1}px)"));
+		ui.style(node).set(P::Transform, TransformFn::translate_x(x));
 	}
 }
 
@@ -249,8 +250,9 @@ fn commit(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	ui.remove_class(node, "gb-swiping");
 	ui.add_class(node, "gb-swipe-go");
-	ui.set_style_prop(node, "transform", &format!("translateX({:.1}px)", sign * w * 0.5));
-	ui.set_style_prop(node, "opacity", "0");
+	ui.style(node)
+		.set(P::Transform, TransformFn::translate_x(sign * w * 0.5))
+		.set(P::Opacity, 0.0);
 	let seq = t.seq;
 	app.ui.after(SETTLE_MS, move |app: &mut Tern| {
 		if state(app, id).seq == seq
@@ -275,7 +277,7 @@ fn cancel(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	ui.remove_class(node, "gb-swiping");
 	ui.add_class(node, "gb-swipe-back");
-	ui.set_style_prop(node, "transform", "");
+	ui.style(node).clear(P::Transform);
 	let seq = state(app, id).seq;
 	app.ui.after(SETTLE_MS, move |app: &mut Tern| {
 		if state(app, id).seq == seq {
@@ -294,8 +296,7 @@ fn hide_edge(app: &mut Tern, id: u64) {
 	ui.add_class(edge, "done");
 	ui.remove_class(edge, "on");
 	ui.remove_class(edge, "ready");
-	ui.set_style_prop(edge, "opacity", "");
-	ui.set_style_prop(edge, "transform", "");
+	ui.style(edge).clear(P::Opacity).clear(P::Transform);
 }
 
 /// Drops the inline follow state of git block `id`'s finished swipe's
@@ -310,8 +311,7 @@ fn settle(app: &mut Tern, id: u64, s: Swipe) {
 		if let Some(root) = root {
 			ui.remove_class(root, "gb-swiping");
 		}
-		ui.set_style_prop(node, "transform", "");
-		ui.set_style_prop(node, "opacity", "");
+		ui.style(node).clear(P::Transform).clear(P::Opacity);
 	}
 }
 

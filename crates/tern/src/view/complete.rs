@@ -38,7 +38,10 @@ use stencil_icons::Icon;
 use stencil_kit::fuzzy::fuzzy;
 use stencil_term::completion::{self, Item, ItemKind, Request};
 use stencil_ui::{
-	Component, Event, EventKind, Key, Modifiers, NodeId, PointerType, ScrollBlock, Ui, ui,
+	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerType, ScrollBlock,
+	Ui,
+	css::Property as P,
+	ui,
 };
 
 use super::{Tern, palette::mark_hits};
@@ -232,32 +235,26 @@ fn place(app: &mut Tern) {
 		let up = h > below && above > below;
 		ui.toggle_class(root, "up", up);
 		if up {
-			format!(
-				"left:{}px;bottom:{}px;min-width:{}px;max-height:{}px",
-				left / z,
-				(vh - r.y + gap) / z,
-				w / z,
-				above / z
-			)
+			InlineStyle::new()
+				.with(P::Left, left / z)
+				.with(P::Bottom, (vh - r.y + gap) / z)
+				.with(P::MinWidth, w / z)
+				.with(P::MaxHeight, above / z)
 		} else {
-			format!(
-				"left:{}px;top:{}px;min-width:{}px;max-height:{}px",
-				left / z,
-				top / z,
-				w / z,
-				below / z
-			)
+			InlineStyle::new()
+				.with(P::Left, left / z)
+				.with(P::Top, top / z)
+				.with(P::MinWidth, w / z)
+				.with(P::MaxHeight, below / z)
 		}
 	} else {
 		ui.remove_class(root, "up");
-		format!(
-			"left:{}px;top:{}px;min-width:{}px",
-			((vw - w) / 2.0).max(EDGE) / z,
-			vh * 0.2 / z,
-			w / z
-		)
+		InlineStyle::new()
+			.with(P::Left, ((vw - w) / 2.0).max(EDGE) / z)
+			.with(P::Top, vh * 0.2 / z)
+			.with(P::MinWidth, w / z)
 	};
-	ui.set_style(root, style.as_str());
+	ui.set_style(root, style);
 }
 
 /// Hides the popover without replying; focus returns to the pane.

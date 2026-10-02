@@ -39,7 +39,7 @@ use std::{
 
 use stencil_ui::{
 	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui,
-	css::{Property, Value},
+	css::{Length, Property, Value},
 	ui,
 };
 
@@ -915,8 +915,9 @@ impl HexView {
 		if refaced || resized {
 			let h = (f32::from(self.font) * 1.42).round();
 			if resized {
-				ui.set_style_prop(self.root, "--ed-fs", &format!("{}px", self.font));
-				ui.set_style_prop(self.root, "--ed-lh", &format!("{h}px"));
+				ui.style(self.root)
+					.var("--ed-fs", Length::Px(f32::from(self.font)))
+					.var("--ed-lh", Length::Px(h));
 				ui.flush();
 			}
 			let w = ui.box_size(self.probe)[0] / PROBE as f32;

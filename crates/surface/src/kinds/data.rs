@@ -37,7 +37,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{
+	EventKind, HasUi, InlineStyle, NodeId, Tag, Ui,
+	css::{Length, Property as P, TrackSize, Value as CssValue},
+};
 
 use crate::{
 	icons,
@@ -209,7 +212,7 @@ struct Table {
 	/// Which columns show.
 	shown:    Vec<bool>,
 	/// `grid-template-columns` set.
-	template: String,
+	template: Vec<TrackSize>,
 }
 
 /// One drawn table row.
@@ -635,13 +638,15 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let nat: Vec<f32> = idx.iter().map(|&i| natural[i]).collect();
 	let grow: Vec<f64> = idx.iter().map(|&i| s.cols[i].grow).collect();
 	let tracks = track_widths(&nat, &grow, available, floor);
-	let template: String = tracks
+	let template: Vec<TrackSize> = tracks
 		.iter()
-		.map(|w| format!("{:.3}px", w / zoom))
-		.collect::<Vec<_>>()
-		.join(" ");
+		.map(|w| TrackSize::Length(Length::Px(w / zoom)))
+		.collect();
 	if template != s.template {
-		ui.set_style(grid, format!("grid-template-columns:{template}").as_str());
+		ui.set_style(
+			grid,
+			InlineStyle::new().with(P::GridTemplateColumns, CssValue::GridTracks(template.clone())),
+		);
 		s.template = template;
 	}
 	for (&i, &w) in idx.iter().zip(&tracks) {
@@ -808,7 +813,7 @@ fn items<A: 'static>(
 		}
 		if depth != item.depth {
 			item.depth = depth;
-			ui.set_style_prop(item.node, "--d", &depth.to_string());
+			ui.style(item.node).var("--d", depth);
 			ui.set_attr(item.node, "aria-level", (depth + 1).to_string());
 		}
 		let parent = !kids.is_empty();
@@ -848,7 +853,7 @@ fn new_item<A: 'static>(ui: &mut Ui<A>, id: &str) -> Item {
 	ui.add_class(node, "sf-tree-node");
 	ui.set_attr(node, "role", "treeitem");
 	ui.set_attr(node, "aria-level", "1");
-	ui.set_style_prop(node, "--d", "0");
+	ui.style(node).var("--d", 0);
 	let row = ui.create(Tag::Div);
 	ui.add_class(row, "sf-tree-row");
 	ui.add_class(row, "leaf");

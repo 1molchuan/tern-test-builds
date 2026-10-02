@@ -1,6 +1,6 @@
 //! Layout tests over styled documents.
 
-use crate::{Document, NodeId, Tag};
+use crate::{Document, NodeId, Tag, css::Property as P};
 
 /// A document with `css` registered, `html,body` margin-free.
 fn doc(css: &str) -> Document {
@@ -285,10 +285,10 @@ fn scroll_offsets_clamp_when_the_overflow_goes() {
 	d.flush();
 	d.set_scroll(scroller, 40.0, 100.0);
 	// The content narrows to fit: no horizontal overflow remains to scroll.
-	d.set_style_prop(content, "width", "80px");
+	d.style(content).set(P::Width, 80.0);
 	d.flush();
 	assert_eq!(d.node(scroller).scroll, [0.0, 100.0], "only the vanished overflow resets");
-	d.set_style_prop(content, "height", "70px");
+	d.style(content).set(P::Height, 70.0);
 	d.flush();
 	assert_eq!(d.node(scroller).scroll, [0.0, 20.0], "a shorter content clamps to its new end");
 }
@@ -860,8 +860,7 @@ fn pool(d: &mut Document, rows: usize) -> Vec<NodeId> {
 }
 
 fn set_top(d: &mut Document, node: NodeId, top: f32) {
-	use crate::css::{Length, Property, Value};
-	d.set_style_value(node, Property::Top, Value::Length(Length::Px(top)));
+	d.style(node).set(P::Top, top);
 }
 
 #[test]
@@ -1189,7 +1188,7 @@ fn a_slot_moved_inside_its_plane_lays_out_the_slot_alone() {
 	// request, the plane's layout standing.
 	let (d, nodes, laid_out) = relayout(FULL_PLANE_CSS, full_plane, |d, nodes| {
 		set_top(d, nodes[1 + 5 * 3], 1200.0);
-		d.set_style_prop(nodes[1 + 5 * 3], "padding-left", "30px");
+		d.style(nodes[1 + 5 * 3]).set(P::PaddingLeft, 30.0);
 		d.set_text(nodes[3 + 5 * 3], "moved");
 	});
 	let row = nodes[1 + 5 * 3];
@@ -1209,7 +1208,7 @@ fn a_slot_moved_inside_its_plane_lays_out_the_slot_alone() {
 	assert!(laid_out.contains(&nodes[0]), "{laid_out:?}");
 	let (_, nodes, laid_out) = relayout(FULL_PLANE_CSS, full_plane, |d, nodes| {
 		set_top(d, nodes[1], 48.0);
-		d.set_style_prop(nodes[1], "padding-top", "30px");
+		d.style(nodes[1]).set(P::PaddingTop, 30.0);
 	});
 	assert!(laid_out.contains(&nodes[0]), "{laid_out:?}");
 }

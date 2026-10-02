@@ -16,7 +16,7 @@ use std::{
 };
 
 use stencil_icons::Icon;
-use stencil_ui::{Child, EventKind, Handle, HasUi, IntoChild, Key, NodeId, Tag, Ui};
+use stencil_ui::{Child, EventKind, Handle, HasUi, IntoChild, Key, NodeId, Tag, Ui, css::Property as P};
 
 use super::TypeAhead;
 
@@ -410,7 +410,7 @@ impl<A: HasUi> Menu<A> {
 		let r = ui.rect(anchor);
 		let handle = self.open(ui, r.x, r.y + r.h + 4.0);
 		let z = ui.current_zoom(handle.root);
-		ui.set_style_prop(handle.root, "min-width", &format!("{}px", r.w.max(0.0) / z));
+		ui.style(handle.root).set(P::MinWidth, r.w.max(0.0) / z);
 		ui.rect(handle.root);
 		// Its box, not its rect: the rect is still scaled by the opening
 		// animation.
@@ -459,8 +459,7 @@ pub fn place_at<A: 'static>(ui: &mut Ui<A>, root: NodeId, x: f32, y: f32) {
 /// own px, which its `zoom` multiplies, are those over the zoom.
 fn put<A: 'static>(ui: &mut Ui<A>, pop: NodeId, left: f32, top: f32) {
 	let z = ui.current_zoom(pop);
-	ui.set_style_prop(pop, "left", &format!("{}px", left / z));
-	ui.set_style_prop(pop, "top", &format!("{}px", top / z));
+	ui.style(pop).set(P::Left, left / z).set(P::Top, top / z);
 }
 
 /// Mounts `items` into `root` (a `.pop`) as one level, submenus nested

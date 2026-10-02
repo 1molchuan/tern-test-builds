@@ -32,7 +32,11 @@ use std::path::{Path, PathBuf};
 
 use stencil_icons::Icon;
 use stencil_kit::{Kbd, Theme, fuzzy::fuzzy};
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{
+	Component, Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Ui,
+	css::{Property as P, TransformFn},
+	ui,
+};
 
 use super::{Tern, deck, palette::mark_hits};
 use crate::{
@@ -271,8 +275,7 @@ pub fn sync_style(app: &mut Tern) {
 	if app.picker.alpha != Some(alpha) {
 		app.picker.alpha = Some(alpha);
 		let (panel, page) = glass_alpha(alpha.0, alpha.1);
-		ui.set_style_prop(html, "--tn-panel-a", &format!("{panel:.3}"));
-		ui.set_style_prop(html, "--tn-page-a", &format!("{page:.3}"));
+		ui.style(html).var("--tn-panel-a", panel).var("--tn-page-a", page);
 	}
 }
 
@@ -774,8 +777,13 @@ fn place_at_cursor(app: &mut Tern) {
 	};
 	let zoom = app.ui.current_zoom(card);
 	let (left, top) = (left / zoom, top / zoom);
-	app.ui
-		.set_style(card, format!("left:{left}px;top:{top}px;transform:none").as_str());
+	app.ui.set_style(
+		card,
+		InlineStyle::new()
+			.with(P::Left, left)
+			.with(P::Top, top)
+			.with(P::Transform, Vec::<TransformFn>::new()),
+	);
 }
 
 // ---------------------------------------------------------------- style

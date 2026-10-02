@@ -64,14 +64,12 @@ impl IconHandle {
 		match icon.style() {
 			IconStyle::Stroke => {
 				ui.add_class(root, "ico");
-				ui.clear_style_value(root, Property::Width);
-				ui.clear_style_value(root, Property::Height);
+				ui.style(root).clear(Property::Width).clear(Property::Height);
 			},
 			IconStyle::Fill => {
 				ui.remove_class(root, "ico");
 				let [w, h] = icon.size();
-				ui.set_style_prop(root, "width", &format!("{w}px"));
-				ui.set_style_prop(root, "height", &format!("{h}px"));
+				ui.style(root).set(Property::Width, w).set(Property::Height, h);
 			},
 		}
 		ui.set_painter(root, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(icon, cx))));

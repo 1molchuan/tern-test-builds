@@ -8,14 +8,16 @@
 //! the grid's look and the next serial background, Reset (after a
 //! confirmation) empties the list. Nothing changes until Save.
 
-use std::fmt::Write as _;
-
 use stencil_kit::{
 	Checkbox, ColorWell, Combo, Dialog, DialogHandle, DialogSize, NumberField, NumberRange, Select,
 	SelectOption, Side, form,
 };
 use stencil_sqlite::format::{self, Align, CondFormat};
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{
+	Component, InlineStyle, NodeId, Ui,
+	css::{FontFamily, Keyword as K, Property as P, Value},
+	ui,
+};
 
 use super::formats::{self as fmt, Defaults, FONTS};
 use crate::view::Tern;
@@ -316,42 +318,33 @@ fn row(
 
 /// Shows format `f`'s look on its sample.
 fn paint_sample(ui: &mut Ui<Tern>, node: NodeId, f: &CondFormat) {
-	let mut css = String::new();
+	let mut style = InlineStyle::new();
 	if !f.fg.is_empty() {
-		write!(css, "color:{};", f.fg).ok();
+		style = style.with_text(P::Color, &f.fg);
 	}
 	if !f.bg.is_empty() {
-		write!(css, "background:{};", f.bg).ok();
+		style = style.with_text(P::Background, &f.bg);
 	}
 	if !f.font.is_empty() {
-		write!(css, "font-family:\"{}\";", f.font.replace('"', "")).ok();
+		style = style
+			.with(P::FontFamily, Value::FontFamilies(vec![FontFamily::Named(f.font.replace('"', ""))]));
 	}
 	if f.size > 0.0 {
-		write!(css, "font-size:{}px;", f.size * 4.0 / 3.0).ok();
+		style = style.with(P::FontSize, f.size * 4.0 / 3.0);
 	}
-	css.push_str(if f.bold {
-		"font-weight:600;"
-	} else {
-		"font-weight:400;"
-	});
-	css.push_str(if f.italic {
-		"font-style:italic;"
-	} else {
-		"font-style:normal;"
-	});
-	css.push_str(if f.underline {
-		"text-decoration:underline;"
-	} else {
-		"text-decoration:none;"
-	});
-	css.push_str(match f.align {
-		Align::Left | Align::Justify => "text-align:left;",
-		Align::Center => "text-align:center;",
-		Align::Right => "text-align:right;",
-	});
+	let align = match f.align {
+		Align::Left | Align::Justify => K::Left,
+		Align::Center => K::Center,
+		Align::Right => K::Right,
+	};
+	let style = style
+		.with(P::FontWeight, if f.bold { 600.0 } else { 400.0 })
+		.with(P::FontStyle, if f.italic { K::Italic } else { K::Normal })
+		.with_text(P::TextDecoration, if f.underline { "underline" } else { "none" })
+		.with(P::TextAlign, align);
 	// Inline declarations go through `set_style` (a `style` attribute is
 	// not parsed into them).
-	ui.set_style(node, css.as_str());
+	ui.set_style(node, style);
 }
 
 /// Presses the open manager's Add format (or, `primary`, Save) button

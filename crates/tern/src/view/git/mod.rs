@@ -62,7 +62,7 @@ use stencil_git::{
 	settings::GitSettings,
 };
 use stencil_kit::{Theme, ToastLevel};
-use stencil_ui::{Event, NodeId, Ui, ui};
+use stencil_ui::{Event, NodeId, Ui, css::Length, ui};
 
 use super::Tern;
 use crate::session::Toast;
@@ -546,7 +546,7 @@ fn sync_layout(app: &mut Tern, id: u64) {
 	let (root, state) = (view.regions.root, view.regions.state);
 	ui.toggle_class(root, "insp-open", inspector);
 	ui.toggle_class(root, "surface-open", surface);
-	ui.set_style_prop(root, "--insp", &format!("{width}px"));
+	ui.style(root).var("--insp", Length::Px(width));
 	let card = match (&view.failed, repo) {
 		(Some(error), _) => Some(("Not a git repository", error.clone())),
 		(None, Some(r)) if !r.ready => {

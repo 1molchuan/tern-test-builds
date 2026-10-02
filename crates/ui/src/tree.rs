@@ -12,7 +12,8 @@ use slotmap::SlotMap;
 use smallvec::SmallVec;
 
 use crate::{
-	Atom, Event, EventKind, Painter, a11y, anim, css, gfx, input, layout, paint, style, text,
+	Atom, Event, EventKind, InlineStyle, Painter, a11y, anim, css, gfx, input, layout, paint, style,
+	text,
 };
 
 slotmap::new_key_type! {
@@ -264,33 +265,6 @@ impl From<usize> for AttrValue {
 	}
 }
 
-/// Inline style declarations (`el.style.cssText`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct InlineStyle(pub Vec<css::Declaration>);
-
-impl From<&str> for InlineStyle {
-	fn from(src: &str) -> Self {
-		let (declarations, errors) = css::parse_inline(src);
-		debug_assert!(errors.is_empty(), "invalid inline style {src:?}: {errors:?}");
-		Self(declarations)
-	}
-}
-impl From<String> for InlineStyle {
-	fn from(src: String) -> Self {
-		Self::from(src.as_str())
-	}
-}
-impl From<&String> for InlineStyle {
-	fn from(src: &String) -> Self {
-		Self::from(src.as_str())
-	}
-}
-impl From<Vec<css::Declaration>> for InlineStyle {
-	fn from(declarations: Vec<css::Declaration>) -> Self {
-		Self(declarations)
-	}
-}
-
 /// Interaction state flags that `:hover`, `:active`, `:focus`, `:focus-visible`
 /// and `:focus-within` match against. Maintained by [`crate::input`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -517,8 +491,8 @@ pub struct Node {
 	pub classes:      SmallVec<[Atom; 4]>,
 	/// Attributes in insertion order.
 	pub attrs:        SmallVec<[(Atom, AttrValue); 2]>,
-	/// Inline style declarations (highest-priority normal declarations).
-	pub inline_style: Vec<css::Declaration>,
+	/// Inline style (highest-priority normal declarations); `None` when empty.
+	pub inline:       Option<Box<InlineStyle>>,
 	/// Interaction state for pseudo-classes.
 	pub state:        ElementState,
 	/// Pending pipeline work.
@@ -552,7 +526,7 @@ impl Node {
 			pseudo: None,
 			classes: SmallVec::new(),
 			attrs: SmallVec::new(),
-			inline_style: Vec::new(),
+			inline: None,
 			state: ElementState::default(),
 			dirty: Dirty::STYLE | Dirty::LAYOUT | Dirty::PAINT | Dirty::CONTENT,
 			scroll: [0.0; 2],
@@ -1211,80 +1185,13 @@ impl Document {
 		self.nodes[id].attr(Atom::new(name))
 	}
 
-	/// Replaces all inline declarations (DOM `el.style.cssText = …`).
+	/// Replaces all inline declarations (DOM `el.style.cssText = …`); edit one
+	/// declaration with [`Document::style`].
 	pub fn set_style(&mut self, id: NodeId, style: impl Into<InlineStyle>) {
-		let InlineStyle(declarations) = style.into();
-		if self.nodes[id].inline_style != declarations {
-			self.nodes[id].inline_style = declarations;
-			self.mark_style(id);
-		}
-	}
-
-	/// Sets one inline property from CSS text (DOM `el.style.setProperty(name,
-	/// value)`); an empty value removes it. Shorthands expand; `var()` stays
-	/// unresolved until the cascade.
-	pub fn set_style_prop(&mut self, id: NodeId, name: &str, value: &str) {
-		let (mut declarations, errors) = css::parse_inline(&format!("{name}:{value}"));
-		debug_assert!(value.is_empty() || errors.is_empty(), "invalid {name}: {value:?}: {errors:?}");
-		if name.starts_with("--") {
-			// Custom property: replace any previous inline value of the same name.
-			let inline = &mut self.nodes[id].inline_style;
-			let before = inline.clone();
-			inline
-				.retain(|d| !matches!(&d.value, css::DeclValue::Custom { name: n, .. } if n == name));
-			inline.append(&mut declarations);
-			if *inline != before {
-				self.mark_style(id);
-			}
-			return;
-		}
-		let Some(property) = css::Property::from_name(name) else {
-			return;
-		};
-		let longhands: SmallVec<[css::Property; 8]> = if property.is_shorthand() {
-			property
-				.longhands()
-				.iter()
-				.copied()
-				.chain([property])
-				.collect()
-		} else {
-			smallvec::smallvec![property]
-		};
-		let inline = &mut self.nodes[id].inline_style;
-		// Setting the value it has changes nothing (callers set per frame).
-		if inline
-			.iter()
-			.filter(|d| longhands.contains(&d.property))
-			.eq(declarations.iter())
-		{
-			return;
-		}
-		inline.retain(|d| !longhands.contains(&d.property));
-		inline.append(&mut declarations);
-		self.mark_style(id);
-	}
-
-	/// Sets one typed inline longhand without parsing (hot per-frame path:
-	/// transforms, opacity, filters written by app animation loops).
-	pub fn set_style_value(&mut self, id: NodeId, property: css::Property, value: css::Value) {
-		let inline = &mut self.nodes[id].inline_style;
-		let declaration =
-			css::Declaration { property, value: css::DeclValue::Value(value), important: false };
-		match inline.iter_mut().find(|d| d.property == property) {
-			Some(existing) if *existing == declaration => return,
-			Some(existing) => *existing = declaration,
-			None => inline.push(declaration),
-		}
-		self.mark_style(id);
-	}
-
-	/// Removes one inline longhand.
-	pub fn clear_style_value(&mut self, id: NodeId, property: css::Property) {
-		let inline = &mut self.nodes[id].inline_style;
-		let before = inline.len();
-		inline.retain(|d| d.property != property);
-		if inline.len() != before {
+		let new = style.into();
+		let new = (!new.is_empty()).then(|| Box::new(new));
+		if self.nodes[id].inline != new {
+			self.nodes[id].inline = new;
 			self.mark_style(id);
 		}
 	}
@@ -1627,6 +1534,7 @@ impl<A: 'static> DerefMut for Ui<A> {
 #[cfg(test)]
 mod tests {
 	use super::{Document, Tag};
+	use crate::css::Property;
 
 	/// Ids held past their node's removal (an event target an earlier handler
 	/// re-rendered, a timer's element) read as an empty, detached node.
@@ -1676,7 +1584,7 @@ mod tests {
 		doc.add_class(gone, "x");
 		doc.set_attr(gone, "title", "t");
 		doc.set_text(gone, "text");
-		doc.set_style_prop(gone, "color", "red");
+		doc.style(gone).text(Property::Color, "red");
 		doc.node_mut(gone).scroll = [1.0, 2.0];
 		doc.clear_children(gone);
 		doc.remove(gone);

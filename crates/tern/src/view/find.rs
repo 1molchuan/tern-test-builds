@@ -16,7 +16,11 @@
 
 use stencil_term::Marker;
 use stencil_termview::{Align, Target};
-use stencil_ui::{Event, Key, NodeId, gfx, ui};
+use stencil_ui::{
+	Event, InlineStyle, Key, NodeId,
+	css::{Calc, Length, Property as P, TransformFn},
+	gfx, ui,
+};
 
 use super::{Tern, surface::NodeHit};
 use crate::layout::Rect;
@@ -204,12 +208,18 @@ pub fn sync(app: &mut Tern) {
 fn place(app: &mut Tern) {
 	let Find { root, nudge, place: (right, top), .. } = app.find;
 	let nudge = nudge / super::zoom::factor(app);
+	let edge = |pct: f32, px: f32| {
+		Length::Calc(Box::new(Calc::Sum(
+			Box::new(Calc::Leaf(Length::Percent(pct))),
+			Box::new(Calc::Leaf(Length::Px(px))),
+		)))
+	};
 	app.ui.set_style(
 		root,
-		format!(
-			"right:calc({right}% + 12px);top:calc({top}% + 10px);transform:translateY({nudge}px)"
-		)
-		.as_str(),
+		InlineStyle::new()
+			.with(P::Right, edge(right, 12.0))
+			.with(P::Top, edge(top, 10.0))
+			.with(P::Transform, TransformFn::translate_y(nudge)),
 	);
 }
 

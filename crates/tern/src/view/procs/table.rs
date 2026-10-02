@@ -9,7 +9,10 @@ use std::{
 use stencil_icons::{Icon, IconHandle};
 use stencil_kit::RowView;
 use stencil_procs::{Proc, State};
-use stencil_ui::{Component, NodeId, Tag, Ui};
+use stencil_ui::{
+	Component, NodeId, Tag, Ui,
+	css::{BgSize, Length, Property as P, Value},
+};
 
 use super::{Tern, units};
 use crate::{
@@ -300,8 +303,14 @@ impl RowView<Tern> for Fill<'_> {
 		if slot.depth != r.depth {
 			slot.depth = r.depth;
 			let indent = f32::from(r.depth) * INDENT;
-			ui.set_style_prop(slot.tw, "margin-left", &format!("{indent}px"));
-			ui.set_style_prop(node, "background-size", &format!("{indent}px 100%"));
+			ui.style(slot.tw).set(P::MarginLeft, indent);
+			ui.style(node).set(
+				P::BackgroundSize,
+				Value::Sizes(vec![BgSize::Explicit(
+					Some(Length::Px(indent)),
+					Some(Length::Percent(100.0)),
+				)]),
+			);
 			ui.set_attr(node, "aria-level", u32::from(r.depth) + 1);
 		}
 		let icon = glyph(p);
@@ -337,7 +346,7 @@ impl RowView<Tern> for Fill<'_> {
 		for (i, cell) in [(0, slot.cols[2]), (1, slot.cols[3])] {
 			if slot.bars[i] != bars[i] {
 				slot.bars[i] = bars[i];
-				ui.set_style_prop(cell, "--p", &format!("{}%", bars[i]));
+				ui.style(cell).var("--p", Length::Percent(f32::from(bars[i])));
 			}
 		}
 	}

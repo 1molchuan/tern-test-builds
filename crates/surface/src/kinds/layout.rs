@@ -453,7 +453,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		Some(hidden) => {
 			cx.ui.add_class(el, "clamped");
 			cx.ui
-				.set_style_prop(el, "--sf-clamp", &format!("{}px", cx.st.css(clamp)));
+				.style(el)
+				.var("--sf-clamp", stencil_ui::css::Length::Px(cx.st.css(clamp)));
 			if s.more_at == Some(hidden) {
 				return;
 			}

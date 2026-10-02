@@ -33,7 +33,9 @@
 
 use stencil_kit::motion::Spring;
 use stencil_ui::{
-	Event, EventKind, Key, NodeId, ScrollPhase, SwipeDirection, css::TimingFunction, ui,
+	Event, EventKind, InlineStyle, Key, NodeId, ScrollPhase, SwipeDirection,
+	css::{Length, Position, Property as P, TimingFunction, TransformFn, Value},
+	ui,
 };
 
 use super::{Tern, deck, stage, tabbar};
@@ -743,10 +745,11 @@ fn sync_geometry(app: &mut Tern) {
 	app.peek.geometry = geometry;
 	let root = app.peek.root;
 	let ui = &mut app.ui;
-	ui.set_style_prop(root, "--tp-push", &format!("{push}px"));
-	ui.set_style_prop(root, "--tp-strip-w", &format!("{strip}px"));
-	ui.set_style_prop(root, "--tp-grid-w", &format!("{grid}px"));
-	ui.set_style_prop(root, "--tp-grid-max", &format!("{}px", grid * colsf + GAP * (colsf - 1.0)));
+	ui.style(root)
+		.var("--tp-push", Length::Px(push))
+		.var("--tp-strip-w", Length::Px(strip))
+		.var("--tp-grid-w", Length::Px(grid))
+		.var("--tp-grid-max", Length::Px(grid * colsf + GAP * (colsf - 1.0)));
 	// Every scene re-scales.
 	for card in app.peek.cards.iter_mut().chain(app.peek.grid.iter_mut()) {
 		card.key = None;
@@ -861,7 +864,7 @@ fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
 			</div>
 		</div>
 	);
-	ui.set_style_prop(r.root, "--i", &n.to_string());
+	ui.style(r.root).var("--i", n);
 	Card {
 		index,
 		tab,
@@ -941,11 +944,14 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	ui.toggle_class(card.node, "alert", key.alert.is_some());
 	ui.set_style(
 		card.thumb,
-		format!("width:{width}px;height:{}px", width * sh / sw.max(1.0)).as_str(),
+		InlineStyle::new().with(P::Width, width).with(P::Height, width * sh / sw.max(1.0)),
 	);
 	ui.set_style(
 		card.scene,
-		format!("width:{sw}px;height:{sh}px;transform:scale({scale})").as_str(),
+		InlineStyle::new()
+			.with(P::Width, sw)
+			.with(P::Height, sh)
+			.with(P::Transform, TransformFn::scale(scale)),
 	);
 	if before.as_ref().is_none_or(|b| b.deck != key.deck) {
 		ui.clear_children(card.deck);
@@ -985,7 +991,14 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 			let ui = &mut app.ui;
 			let pane =
 				ui!(ui, card.scene => <div class="tp-pane"><div ref=body class="tp-body"/></div>);
-			ui.set_style(pane.root, format!("left:{x}%;top:{y}%;width:{w}%;height:{h}%").as_str());
+			ui.set_style(
+				pane.root,
+				InlineStyle::new()
+					.with(P::Left, Length::Percent(x))
+					.with(P::Top, Length::Percent(y))
+					.with(P::Width, Length::Percent(w))
+					.with(P::Height, Length::Percent(h)),
+			);
 			let pip = floating.contains(&id);
 			ui.toggle_class(pane.root, "tp-pip", pip);
 			ui.toggle_class(pane.root, "multi", multi && !pip);
@@ -1161,43 +1174,47 @@ fn apply(app: &mut Tern) {
 		let t = OUT.evaluate(((ui.now - start) / ARRIVE_MS).clamp(0.0, 1.0) as f32);
 		let (tx, ty) = (x * (1.0 - t), y * (1.0 - t));
 		let (kx, ky) = (sx + (1.0 - sx) * t, sy + (1.0 - sy) * t);
-		ui.set_style_prop(stage, "transform", &format!("translate({tx}px,{ty}px) scale({kx},{ky})"));
-		ui.set_style_prop(stage, "transform-origin", "0 0");
-		ui.set_style_prop(stage, "opacity", "1");
-		ui.set_style_prop(stage, "z-index", "31");
-		ui.set_style_prop(root, "opacity", &format!("{}", 1.0 - t));
+		ui.style(stage)
+			.set(P::Transform, vec![TransformFn::translate(tx, ty), TransformFn::Scale(kx, ky, 1.0)])
+			.set(
+				P::TransformOrigin,
+				Value::Position(Position { x: Length::ZERO, y: Length::ZERO }),
+			)
+			.set(P::Opacity, 1.0)
+			.set(P::ZIndex, 31);
+		ui.style(root).set(P::Opacity, 1.0 - t);
 		ui.add_class(root, "zoom");
 		return;
 	}
 	ui.remove_class(root, "zoom");
-	ui.set_style_prop(root, "opacity", "");
-	ui.set_style_prop(stage, "transform-origin", "");
-	ui.set_style_prop(stage, "z-index", "");
+	ui.style(root).clear(P::Opacity);
+	ui.style(stage).clear(P::TransformOrigin).clear(P::ZIndex);
 	let open = p > 0.001;
 	ui.toggle_class(root, "open", open);
 	ui.toggle_class(root, "at-mission", level == Level::Mission);
 	ui.toggle_class(root, "at-peek", level == Level::Peek);
 	if !open {
-		ui.set_style_prop(stage, "transform", "");
-		ui.set_style_prop(stage, "opacity", "");
+		ui.style(stage).clear(P::Transform).clear(P::Opacity);
 		return;
 	}
 	let peek = p.min(1.0);
 	let deep = (p - 1.0).clamp(0.0, 1.0);
 	let h = g.stage[1];
 	let y = peek * g.push + deep * (h - g.push + PAD);
-	ui.set_style_prop(stage, "transform", &format!("translateY({y}px)"));
-	ui.set_style_prop(stage, "opacity", &format!("{}", 1.0 - deep * 0.5));
+	ui.style(stage)
+		.set(P::Transform, TransformFn::translate_y(y))
+		.set(P::Opacity, 1.0 - deep * 0.5);
 	let strip_y = (peek - 1.0) * g.push - deep * 24.0;
-	ui.set_style_prop(strip, "transform", &format!("translateY({strip_y}px)"));
-	ui.set_style_prop(strip, "opacity", &format!("{}", (peek - deep * 1.6).clamp(0.0, 1.0)));
+	ui.style(strip)
+		.set(P::Transform, TransformFn::translate_y(strip_y))
+		.set(P::Opacity, (peek - deep * 1.6).clamp(0.0, 1.0));
 	let scale = 0.94 + 0.06 * deep;
-	ui.set_style_prop(
-		mc,
-		"transform",
-		&format!("translateY({}px) scale({scale})", (1.0 - deep) * -28.0),
-	);
-	ui.set_style_prop(mc, "opacity", &format!("{}", (deep * 1.4 - 0.2).clamp(0.0, 1.0)));
+	ui.style(mc)
+		.set(
+			P::Transform,
+			vec![TransformFn::translate_y((1.0 - deep) * -28.0), TransformFn::scale(scale)],
+		)
+		.set(P::Opacity, (deep * 1.4 - 0.2).clamp(0.0, 1.0));
 }
 
 /// The overlay's state for `state`: level, position, selection and cards.

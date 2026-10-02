@@ -7,7 +7,11 @@
 //! cards) the area scrolls along.
 
 use stencil_board::CardId;
-use stencil_ui::{Event, Key, NodeId, Tag, css::Property, gfx::Rect};
+use stencil_ui::{
+	Event, Key, NodeId, Tag,
+	css::{Property, TransformFn},
+	gfx::Rect,
+};
 
 use super::{io, ops, render};
 use crate::view::Tern;
@@ -132,14 +136,14 @@ fn lift(app: &mut Tern, id: u64) {
 	ui.deny_click();
 	let slot = ui.create(Tag::Div);
 	ui.add_class(slot, "bd-slot");
-	ui.set_style_prop(slot, "height", &format!("{:.2}px", r.h / z));
+	ui.style(slot).set(Property::Height, r.h / z);
 	if let Some(parent) = ui.parent(drag.node) {
 		ui.insert_before(parent, slot, Some(drag.node));
 	}
 	drag.slot = Some(slot);
 	ui.append(view.ghosts, drag.node);
 	ui.add_class(drag.node, "lifted");
-	ui.set_style_prop(drag.node, "width", &format!("{:.2}px", r.w / z));
+	ui.style(drag.node).set(Property::Width, r.w / z);
 	ui.add_class(view.root, "dragging");
 }
 
@@ -157,7 +161,7 @@ fn place(app: &mut Tern, id: u64) {
 	let z = ui.current_zoom(view.root);
 	let x = (drag.pointer.0 - drag.grab.0 - frame.x) / z;
 	let y = (drag.pointer.1 - drag.grab.1 - frame.y) / z;
-	ui.set_style_prop(drag.node, "transform", &format!("translate({x:.2}px,{y:.2}px)"));
+	ui.style(drag.node).set(Property::Transform, TransformFn::translate(x, y));
 	if target == drag.target {
 		return;
 	}
@@ -317,8 +321,7 @@ fn land(app: &mut Tern, id: u64, drag: &Drag, to: Option<(usize, usize)>) {
 		app.ui.remove(slot);
 	}
 	app.ui.remove_class(drag.node, "lifted");
-	app.ui.clear_style_value(drag.node, Property::Transform);
-	app.ui.clear_style_value(drag.node, Property::Width);
+	app.ui.style(drag.node).clear(Property::Transform).clear(Property::Width);
 	let Some(view) = app.stage.board_mut(id) else {
 		return;
 	};

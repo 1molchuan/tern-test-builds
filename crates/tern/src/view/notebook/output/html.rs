@@ -391,7 +391,7 @@ impl Builder<'_, '_> {
 			.join(";");
 		let (declarations, _) = css::parse_inline(&kept);
 		if !declarations.is_empty() {
-			self.ui.set_style(el, InlineStyle(declarations));
+			self.ui.set_style(el, InlineStyle::from(declarations));
 		}
 	}
 }

@@ -18,7 +18,7 @@
 //! of the repository in its `data-repo`; [`attach`] makes one draggable
 //! too.
 
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, paint, ui};
+use stencil_ui::{Event, EventKind, NodeId, PointerButton, css::Property as P, paint, ui};
 
 use super::{Origin, menus::RefTarget};
 use crate::view::Tern;
@@ -158,9 +158,9 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 		// Window px, in the ghost's zoomed px (`--tn-zoom`).
 		let z = app.ui.current_zoom(ghost);
 		app.ui
-			.set_style_prop(ghost, "left", &format!("{}px", (ev.x + 12.0) / z));
-		app.ui
-			.set_style_prop(ghost, "top", &format!("{}px", (ev.y + 10.0) / z));
+			.style(ghost)
+			.set(P::Left, (ev.x + 12.0) / z)
+			.set(P::Top, (ev.y + 10.0) / z);
 	}
 	let over = target_at(app, &drag.origin, ev.x, ev.y)
 		.filter(|(_, t)| *t != drag.source)

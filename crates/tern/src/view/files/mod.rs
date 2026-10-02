@@ -56,7 +56,11 @@ use stencil_files::{
 	proto::{Prio, rel_of},
 };
 use stencil_kit::{RowPool, ToastLevel, TypeAhead};
-use stencil_ui::{Event, NodeId, PointerButton, ui};
+use stencil_ui::{
+	Event, NodeId, PointerButton,
+	css::{Length, Property as P},
+	ui,
+};
 
 use super::{Tern, file, place, zoom};
 use crate::{
@@ -681,8 +685,8 @@ fn sync_width(app: &mut Tern, open: bool) {
 	let panel = app.ui.viewport[0];
 	let over = open && panel - f32::from(width) < NARROW;
 	let want = (if open && !over { width } else { 0 }, over);
-	app.ui
-		.set_style_prop(app.tree.root, "--ft-w", &format!("{width}px"));
+	let root = app.tree.root;
+	app.ui.style(root).var("--ft-w", Length::Px(f32::from(width)));
 	// The head's tools grow with the font, the width doesn't.
 	let narrow = f32::from(width) < f32::from(NARROW_HEAD) * zoom::factor(app);
 	app.ui.toggle_class(app.tree.root, "narrow", narrow);
@@ -698,8 +702,7 @@ fn sync_width(app: &mut Tern, open: bool) {
 	// included), a margin restyles the stage alone.
 	let set = move |app: &mut Tern| {
 		let stage = app.stage.root();
-		app.ui
-			.set_style_prop(stage, "margin-left", &format!("{}px", want.0));
+		app.ui.style(stage).set(P::MarginLeft, f32::from(want.0));
 		let html = app.ui.root();
 		app.ui.toggle_class(html, "ft-over", want.1);
 	};
@@ -1038,7 +1041,7 @@ fn sync_card(app: &mut Tern) {
 		LOADING => {
 			for i in 0..6 {
 				let row = ui!(ui, state => <div class="ft-skel"><span class="sk-ic"/><span class="sk-l"/></div>).root;
-				ui.set_style_prop(row, "--i", &i.to_string());
+				ui.style(row).var("--i", i);
 			}
 		},
 		EMPTY => {

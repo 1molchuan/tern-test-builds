@@ -33,7 +33,10 @@ use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use stencil_kit::Kbd;
 use stencil_term::{Document, Kind, Node, RevealAt};
-use stencil_ui::{Component, Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui};
+use stencil_ui::{
+	Component, Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui,
+	css::{Length, Property as P},
+};
 
 use crate::{
 	icons,
@@ -485,7 +488,7 @@ struct ListState {
 	/// Scrolls itself (`max` set).
 	own:        bool,
 	/// The `max-height` drawn.
-	max:        Option<String>,
+	max:        Option<Length>,
 	/// Row height (window px).
 	row_h:      f32,
 	/// Row height in the region's CSS px (its zoom makes it [`Self::row_h`]).
@@ -573,8 +576,7 @@ impl ListState {
 				}
 				#[expect(clippy::cast_precision_loss, reason = "row indices stay far below 2^24")]
 				let y = i as f32 * self.row_css;
-				ui.set_style_prop(el, "top", &format!("{y}px"));
-				ui.set_style_prop(el, "height", &format!("{}px", self.row_css));
+				ui.style(el).set(P::Top, y).set(P::Height, self.row_css);
 				ui.set_attr(el, "data-item", item.id.clone());
 				row.view.draw(ui, &item.data, None, &self.filter);
 				row.key = Some((i, self.generation));
@@ -601,17 +603,18 @@ impl ListState {
 
 /// The `max-height` for list prop `max` with rows `row_css` CSS px tall:
 /// rows for `{"lines":N}`, a share of the window for a fraction.
-fn max_css(p: Props<'_>, row_css: f32) -> Option<String> {
+#[expect(clippy::cast_possible_truncation, reason = "CSS lengths are f32")]
+fn max_css(p: Props<'_>, row_css: f32) -> Option<Length> {
 	match p.get("max")? {
 		Value::Number(n) => n
 			.as_f64()
 			.filter(|f| f.is_finite() && *f > 0.0)
-			.map(|f| format!("{}vh", f * 100.0)),
+			.map(|f| Length::Vh((f * 100.0) as f32)),
 		Value::Object(o) => o
 			.get("lines")
 			.and_then(Value::as_f64)
 			.filter(|l| l.is_finite() && *l > 0.0)
-			.map(|l| format!("{}px", l * f64::from(row_css))),
+			.map(|l| Length::Px((l * f64::from(row_css)) as f32)),
 		_ => None,
 	}
 }
@@ -642,7 +645,11 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let max = max_css(p, row_css);
 	if ls.max != max {
 		ui.toggle_class(dom.scroller, "max", max.is_some());
-		ui.set_style_prop(dom.scroller, "max-height", max.as_deref().unwrap_or(""));
+		let mut style = ui.style(dom.scroller);
+		match &max {
+			Some(len) => style.set(P::MaxHeight, len.clone()),
+			None => style.clear(P::MaxHeight),
+		};
 		ls.own = max.is_some();
 		ls.max = max;
 	}
@@ -685,8 +692,7 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		}
 		#[expect(clippy::cast_precision_loss, reason = "row counts stay far below 2^24")]
 		let height = ls.rows.len() as f32 * ls.row_css;
-		cx.ui
-			.set_style_prop(dom.spacer, "height", &format!("{height}px"));
+		cx.ui.style(dom.spacer).set(P::Height, height);
 	} else {
 		let kids = cx.place_children(dom.slot, ids);
 		let ls = m.state::<ListState>();

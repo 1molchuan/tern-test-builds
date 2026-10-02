@@ -130,7 +130,11 @@ impl Extent {
 		match self {
 			Self::Ch(n) => format!("calc({n} * var(--sf-cw))"),
 			Self::Lines(n) => format!("calc({n} * var(--sf-lh))"),
-			Self::Fraction(f) => format!("{}%", f * 100.0),
+			Self::Fraction(f) => {
+				#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
+				let pct = (f * 100.0) as f32;
+				stencil_ui::css::Length::Percent(pct).to_string()
+			},
 		}
 	}
 }

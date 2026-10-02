@@ -30,7 +30,7 @@ use stencil_git::{
 	ops::Op,
 	repo::{OpenMode, RepoSession},
 };
-use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, ui};
+use stencil_ui::{Event, EventKind, InlineStyle, Key, NodeId, PointerButton, css::Property as P, ui};
 
 use crate::view::{
 	Tern,
@@ -434,8 +434,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 			on:focus={move |app: &mut Tern, ev| list_focused(app, sheet, ev.current)}/>
 	)
 	.root;
-	app.ui
-		.set_style_prop(host, "height", &format!("{}px", items.len() as f32 * ROW));
+	app.ui.style(host).set(P::Height, items.len() as f32 * ROW);
 	if let Some(lists) = sheet.lists_mut(app) {
 		let cursor = lists
 			.cursors
@@ -644,7 +643,7 @@ fn relayout(app: &mut Tern, sheet: Sheet) {
 	let closed = &lists.closed;
 	for list in &mut lists.all {
 		let items = flatten(&list.entries, tree, list.kind.prefix(), closed);
-		ui.set_style_prop(list.host, "height", &format!("{}px", items.len() as f32 * ROW));
+		ui.style(list.host).set(P::Height, items.len() as f32 * ROW);
 		ui.toggle_class(list.host, "tree", tree);
 		list.items = Rc::new(items);
 		list.window = None;
@@ -761,7 +760,7 @@ fn mount_row(
 	marks: &Marks,
 	tree: bool,
 ) {
-	let top = format!("top:{}px", at as f32 * ROW);
+	let top = InlineStyle::new().with(P::Top, at as f32 * ROW);
 	match item {
 		Item::Folder { key, path, label, depth, closed, count } => {
 			let r = ui!(&mut app.ui, host =>
@@ -929,11 +928,7 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 /// Indents a tree row by `depth`.
 fn indent(app: &mut Tern, row: NodeId, depth: u16, tree: bool) {
 	if tree {
-		app.ui.set_style_prop(
-			row,
-			"padding-left",
-			&format!("{}px", 10.0 + f32::from(depth) * INDENT),
-		);
+		app.ui.style(row).set(P::PaddingLeft, 10.0 + f32::from(depth) * INDENT);
 	}
 }
 

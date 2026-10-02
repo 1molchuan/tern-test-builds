@@ -43,7 +43,10 @@ use rustc_hash::FxHashMap;
 use stencil_icons::Icon;
 use stencil_kit::highlight::{Grammar, Job, Spans};
 use stencil_term::Node;
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::{
+	HasUi, InlineStyle, NodeId, Tag, Ui,
+	css::{Length, Property as P},
+};
 
 use crate::{
 	kinds::chips,
@@ -462,8 +465,14 @@ impl CodeState {
 		order.push(dom.pads[1]);
 		place(ui, dom.lines, &order);
 		let below = self.lines.len().saturating_sub(window.end);
-		ui.set_style(dom.pads[0], format!("height:calc({} * var(--sf-lh))", window.start).as_str());
-		ui.set_style(dom.pads[1], format!("height:calc({below} * var(--sf-lh))").as_str());
+		ui.set_style(
+			dom.pads[0],
+			InlineStyle::new().with_text(P::Height, &format!("calc({} * var(--sf-lh))", window.start)),
+		);
+		ui.set_style(
+			dom.pads[1],
+			InlineStyle::new().with_text(P::Height, &format!("calc({below} * var(--sf-lh))")),
+		);
 		self.rows = rows;
 		self.window = window;
 	}
@@ -588,7 +597,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.toggle_class(el, "virtual", s.virt);
 	#[expect(clippy::cast_precision_loss, reason = "a digit count")]
 	let gutter = digits(s.start + n.saturating_sub(1)) as f32 * cx.env.cell.0;
-	ui.set_style_prop(el, "--sf-gw", &format!("{}px", cx.st.css(gutter)));
+	ui.style(el).var("--sf-gw", Length::Px(cx.st.css(gutter)));
 	let window = if s.virt {
 		let start = s.window.start.min(n);
 		let end = if s.window.is_empty() {

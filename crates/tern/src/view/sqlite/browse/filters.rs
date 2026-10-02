@@ -17,7 +17,9 @@ use stencil_sqlite::{
 	Value,
 	filter::{self, CellFilter},
 };
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, ui};
+use stencil_ui::{
+	Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, css::Property as P, ui,
+};
 
 use super::super::SqliteView;
 use crate::view::{Tern, keymap::sqlite::browse::Key as Chord, menus};
@@ -596,8 +598,7 @@ pub fn help(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let z = ui.current_zoom(pop.root);
 	let left = ((x - r.x) / z).clamp(8.0, (r.w / z - 340.0).max(8.0));
 	let top = ((y - r.y) / z + 8.0).clamp(8.0, (r.h / z - 300.0).max(8.0));
-	ui.set_style_prop(pop.root, "left", &format!("{left}px"));
-	ui.set_style_prop(pop.root, "top", &format!("{top}px"));
+	ui.style(pop.root).set(P::Left, left).set(P::Top, top);
 	ui.focus(pop.root);
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.browse.columns.filters.help = Some(pop.root);

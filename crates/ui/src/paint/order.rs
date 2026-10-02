@@ -1480,7 +1480,7 @@ fn clip_shape(
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::Tag;
+	use crate::{Tag, css::Property as P};
 
 	/// Nodes of `Box` items in paint order.
 	fn boxes(plan: &Plan) -> Vec<NodeId> {
@@ -1515,7 +1515,7 @@ mod tests {
 		doc.add_class(rails, "rails");
 		let stage = doc.create(Tag::Div);
 		doc.add_class(stage, "stage");
-		doc.set_style_prop(stage, "perspective", "1150px");
+		doc.style(stage).set(P::Perspective, 1150.0);
 		let threads = doc.create(Tag::Div);
 		doc.add_class(threads, "threads");
 		for n in [rails, stage, threads] {
@@ -1525,7 +1525,7 @@ mod tests {
 		for z in [160, 100, 130] {
 			let s = doc.create(Tag::Section);
 			doc.add_class(s, "sheet");
-			doc.set_style_prop(s, "z-index", &z.to_string());
+			doc.style(s).set(P::ZIndex, z);
 			doc.append(stage, s);
 			sheets.push(s);
 		}
@@ -1709,7 +1709,9 @@ mod tests {
 					let on = !doc.has_class(n, class);
 					doc.toggle_class(n, class, on);
 				},
-				5 => doc.set_style_prop(pick(&mut rng), "z-index", Z[rng.below(Z.len())]),
+				5 => {
+					doc.style(pick(&mut rng)).text(P::ZIndex, Z[rng.below(Z.len())]);
+				},
 				_ => {
 					let scrollers: Vec<_> = nodes
 						.iter()

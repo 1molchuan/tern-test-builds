@@ -49,7 +49,11 @@ use stencil_screen::{
 	Display, Failure, FailureKind, Mirror, Os, Region,
 	proto::{Cursor, Event, Open, Request},
 };
-use stencil_ui::{Component, Event as UiEvent, EventKind, ImageKey, NodeId, Ui, gfx, ui};
+use stencil_ui::{
+	Component, Event as UiEvent, EventKind, ImageKey, NodeId, Ui,
+	css::{Length, Property as P},
+	gfx, ui,
+};
 use web_time::Instant;
 
 use self::paint::{Scene, Shape};
@@ -906,11 +910,11 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 		let scale = ui.scale.max(f32::EPSILON);
 		#[expect(clippy::cast_precision_loss, reason = "display sizes are far below 2^24")]
 		let (w, h) = (w as f32 / scale, h as f32 / scale);
-		ui.set_style_prop(view.canvas, "width", &format!("{w}px"));
-		ui.set_style_prop(view.canvas, "height", &format!("{h}px"));
+		ui.style(view.canvas).set(P::Width, w).set(P::Height, h);
 	} else {
-		ui.set_style_prop(view.canvas, "width", "100%");
-		ui.set_style_prop(view.canvas, "height", "100%");
+		ui.style(view.canvas)
+			.set(P::Width, Length::Percent(100.0))
+			.set(P::Height, Length::Percent(100.0));
 	}
 	if before.as_ref().map(|f| &f.note) != Some(&face.note) {
 		show_note(ui, view, &face.note);

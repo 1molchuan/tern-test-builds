@@ -21,7 +21,8 @@
 use std::ops::Range;
 
 use stencil_ui::{
-	BeforeInput, EditCommand, EditContext, Event, Key, NodeId, PointerButton, Ui, ui,
+	BeforeInput, EditCommand, EditContext, Event, Key, NodeId, PointerButton, Ui, css::Property as P,
+	ui,
 };
 
 use crate::view::Tern;
@@ -246,7 +247,7 @@ impl HexEditor {
 	/// Refills the pool for the scroll position.
 	pub fn render(&mut self, ui: &mut Ui<Tern>) {
 		let count = self.row_count();
-		ui.set_style_prop(self.spacer, "height", &format!("{}px", count as f32 * ROW_H));
+		ui.style(self.spacer).set(P::Height, count as f32 * ROW_H);
 		let [top, height] = self.viewport(ui);
 		let height = height.max(ROW_H * 8.0);
 		let first = (top / ROW_H).floor().max(0.0) as usize;
@@ -267,7 +268,7 @@ impl HexEditor {
 			}
 			ui.toggle_class(row.root, "off", false);
 			if row.shows != r {
-				ui.set_style_prop(row.root, "top", &format!("{}px", r as f32 * ROW_H));
+				ui.style(row.root).set(P::Top, r as f32 * ROW_H);
 				ui.set_text(row.off, &format!("{:0w$x}", r * 16, w = self.digits));
 				row.shows = r;
 			}

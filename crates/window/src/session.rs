@@ -1572,7 +1572,7 @@ pub fn run_file_observed<A: App>(
 mod tests {
 	use std::fmt;
 
-	use stencil_ui::{DragData, DragOps, DropOp, EventKind, HasUi, Ui};
+	use stencil_ui::{DragData, DragOps, DropOp, EventKind, HasUi, InlineStyle, Ui, css::Property as P};
 
 	use super::*;
 	use crate::{
@@ -2319,8 +2319,8 @@ mod tests {
 				let button = ui.create(stencil_ui::Tag::Button);
 				ui.add_class(button, class);
 				ui.set_attr(button, "title", title);
-				let style = format!("position:absolute;left:{left}px;top:20px;width:28px;height:28px");
-				ui.set_style(button, style.as_str());
+				let style = InlineStyle::from("position:absolute;top:20px;width:28px;height:28px");
+				ui.set_style(button, style.with(P::Left, left));
 				ui.append(body, button);
 			}
 			Ok(Self { ui })
@@ -2371,8 +2371,8 @@ mod tests {
 			for (class, top) in [("nav-row", 20), ("xp-scroll", 80)] {
 				let el = ui.create(stencil_ui::Tag::Div);
 				ui.add_class(el, class);
-				let style = format!("position:absolute;left:20px;top:{top}px;width:300px;height:30px");
-				ui.set_style(el, style.as_str());
+				let style = InlineStyle::from("position:absolute;left:20px;width:300px;height:30px");
+				ui.set_style(el, style.with(P::Top, top));
 				ui.append_text(el, "Some words to copy");
 				ui.append(body, el);
 			}

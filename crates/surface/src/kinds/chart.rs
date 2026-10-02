@@ -48,7 +48,7 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 		None | Some("accent") => "var(--sf-p-accent, var(--accent))".to_owned(),
 		Some(token) => tokens::fill_color(token).unwrap_or_else(|| "var(--accent)".to_owned()),
 	};
-	ui.set_style_prop(el, "--chart-c", &color);
+	ui.style(el).var("--chart-c", &color);
 	if kind == "heatmap" {
 		heatmap(ui, el, p);
 	} else {
@@ -109,7 +109,7 @@ fn heatmap<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 			continue;
 		};
 		let ml = label(ui, mls, "ml", text);
-		ui.set_style_prop(ml, "--at", &at.to_string());
+		ui.style(ml).var("--at", u32::try_from(at).unwrap_or(u32::MAX));
 	}
 	let grid = ui.create(Tag::Div);
 	ui.add_class(grid, "grid");
@@ -123,7 +123,7 @@ fn heatmap<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 	for x in 0..ncols {
 		let wk = ui.create(Tag::Div);
 		ui.add_class(wk, "wk");
-		ui.set_style_prop(wk, "--x", &x.to_string());
+		ui.style(wk).var("--x", x);
 		ui.append(grid, wk);
 		for (y, row) in cells.iter().enumerate() {
 			let c = ui.create(Tag::Span);
@@ -162,8 +162,7 @@ fn bars<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 		} else {
 			0.0
 		};
-		ui.set_style_prop(b, "--v", &format!("{frac:.4}"));
-		ui.set_style_prop(b, "--x", &i.to_string());
+		ui.style(b).var("--v", frac).var("--x", i);
 		let title = s
 			.get("title")
 			.and_then(Value::as_str)

@@ -34,7 +34,11 @@ use std::{path::Path, sync::Arc};
 
 use stencil_kit::{Kbds, Segmented, SegmentedHandle};
 use stencil_textbuf::Rope;
-use stencil_ui::{Component, Event, Key, NodeId, Ui, ui};
+use stencil_ui::{
+	Component, Event, Key, NodeId, Ui,
+	css::{Length, Property as P},
+	ui,
+};
 
 use crate::{
 	FileAction, Kind, Mode, OpenTarget,
@@ -1614,7 +1618,9 @@ impl FileView {
 			Load::Ready | Load::Failed(_) => (0.0, false),
 		};
 		ui.toggle_class(self.prog, "on", busy);
-		ui.set_style_prop(self.prog, "width", &format!("{width}%"));
+		#[expect(clippy::cast_possible_truncation, reason = "a percentage")]
+		let width = Length::Percent(width as f32);
+		ui.style(self.prog).set(P::Width, width);
 		ui.toggle_class(self.root, "loading", busy && self.shows_skeleton());
 		match &status.load {
 			Load::Opening | Load::Loading { .. } if self.shows_skeleton() => {
@@ -1622,10 +1628,10 @@ impl FileView {
 				// delay so quick loads never flash it.
 				ui.add_class(self.card, "skeleton");
 				self.opening = Some(now);
-				let widths = [62, 48, 71, 35, 0, 58, 44, 66, 27, 53, 0, 40];
+				let widths = [62.0, 48.0, 71.0, 35.0, 0.0, 58.0, 44.0, 66.0, 27.0, 53.0, 0.0, 40.0];
 				for w in widths {
 					let row = ui!(ui, self.card => <div class="ed-skel"/>).root;
-					ui.set_style_prop(row, "--w", &format!("{w}%"));
+					ui.style(row).var("--w", Length::Percent(w));
 				}
 			},
 			Load::Failed(failure) => {

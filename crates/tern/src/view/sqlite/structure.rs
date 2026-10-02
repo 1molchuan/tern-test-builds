@@ -46,7 +46,9 @@ use stencil_sqlite::{
 	project::ExpandedItem,
 	schema::{Objects, Schema},
 };
-use stencil_ui::{Component, DragData, DragOps, DropOp, Event, Key, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{
+	Component, DragData, DragOps, DropOp, Event, Key, NodeId, PointerButton, Ui, css::Length, ui,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 use stencil_window::{MessageBox, MessageKind};
@@ -405,7 +407,7 @@ impl Listing {
 		}
 		self.font = pt;
 		let px = f32::from(pt.clamp(6, 32)) * 4.0 / 3.0;
-		ui.set_style_prop(self.list, "--sq-st-fs", &format!("{px:.1}px"));
+		ui.style(self.list).var("--sq-st-fs", Length::Px(px));
 	}
 
 	/// The current row.

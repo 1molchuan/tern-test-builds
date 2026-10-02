@@ -14,7 +14,7 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use stencil_notebook::ansi::{self, Style};
-use stencil_ui::{NodeId, Tag, Ui, gfx};
+use stencil_ui::{InlineStyle, NodeId, Tag, Ui, css::Property as P, gfx};
 
 use super::text;
 use crate::view::Tern;
@@ -158,7 +158,7 @@ fn fill(ui: &mut Ui<Tern>, all: &str, chunk: &mut Chunk) {
 	chunk.end = spans.last().map_or(chunk.start, |s| s.style);
 	ui.clear_children(chunk.node);
 	ui.remove_class(chunk.node, "lazy");
-	ui.set_style(chunk.node, text::inline(""));
+	ui.set_style(chunk.node, InlineStyle::new());
 	text::append_spans(ui, chunk.node, &spans);
 	chunk.filled = true;
 }
@@ -171,10 +171,10 @@ fn empty(ui: &mut Ui<Tern>, chunk: &Chunk, height: Option<f32>) {
 	let style = match height {
 		// Window px into the chunk's style: over its zoom (the notebook's
 		// text size, notebook-output.css).
-		Some(h) => format!("height:{:.1}px", h / ui.current_zoom(chunk.node)),
-		None => format!("--n:{}", chunk.lines),
+		Some(h) => InlineStyle::new().with(P::Height, h / ui.current_zoom(chunk.node)),
+		None => InlineStyle::new().with_var("--n", chunk.lines),
 	};
-	ui.set_style(chunk.node, text::inline(&style));
+	ui.set_style(chunk.node, style);
 }
 
 /// The style `text` ends in, starting in `start`.

@@ -34,6 +34,7 @@
 //! style `Rc` (refreshed whenever the parent's computed style changes).
 
 mod cascade;
+mod inline;
 mod matching;
 mod sheet;
 #[cfg(test)]
@@ -50,6 +51,7 @@ use smallvec::SmallVec;
 use stencil_color::Rgba;
 
 pub(crate) use self::cascade::zoom_lengths;
+pub use self::inline::{InlineStyle, Style, VarValue};
 use self::{
 	cascade::{CascadeInput, WORDS, cascade},
 	matching::{AncestorDeps, Bloom, Feature, STATES, Subject, element_bounds, matches_any},
@@ -1033,7 +1035,7 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 		}
 		// A moved element inherits from a new parent.
 		need_cascade |= moved;
-		let has_inline = !n.inline_style.is_empty();
+		let has_inline = n.inline.as_ref().is_some_and(|i| !i.is_empty());
 		// SVG elements may have presentational hints from changed attributes.
 		let hinted = n.tag().is_some_and(|t| t == Tag::Svg || t.is_svg_content());
 		if cache.matched != matched || has_inline || cache.had_inline || hinted {
@@ -1092,7 +1094,7 @@ fn visit(doc: &mut Document, node: NodeId, pass: Pass, walk: &mut Walk) {
 		let new = cascade(&CascadeInput {
 			matched: &n.style.cache.matched,
 			pseudo: None,
-			inline: &n.inline_style,
+			inline: n.inline.as_deref(),
 			hints: &hints,
 			parent: parent_style.as_deref(),
 			initial: &doc.styles.initial,
@@ -1454,6 +1456,10 @@ fn adopts(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 		return false;
 	}
 	let n = &doc.nodes[node];
+	let inline = n.inline.as_deref();
+	if inline.is_some_and(|i| i.slotted().any(|p| has_longhand(changed, p))) {
+		return false;
+	}
 	let hints = presentational_hints(n);
 	let declarations = n
 		.style
@@ -1462,7 +1468,7 @@ fn adopts(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 		.iter()
 		.filter(|m| m.pseudo.is_none())
 		.flat_map(|m| m.rule.declarations.iter())
-		.chain(&n.inline_style)
+		.chain(inline.map_or(&[][..], InlineStyle::rest))
 		.chain(&hints);
 	for d in declarations {
 		let p = d.property;
@@ -1529,6 +1535,14 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 			true
 		},
 	};
+	let inline = n.inline.as_deref();
+	if let Some(inline) = inline {
+		for p in inline.slotted().filter(|&p| has_longhand(changed, p)) {
+			if !record(p, inline.value(p).as_ref()) {
+				return false;
+			}
+		}
+	}
 	let declarations = n
 		.style
 		.cache
@@ -1536,7 +1550,7 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 		.iter()
 		.filter(|m| m.pseudo.is_none())
 		.flat_map(|m| m.rule.declarations.iter())
-		.chain(&n.inline_style)
+		.chain(inline.map_or(&[][..], InlineStyle::rest))
 		.chain(&hints);
 	for d in declarations {
 		let p = d.property;
@@ -1621,7 +1635,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 	let input = CascadeInput {
 		matched:     &n.style.cache.matched,
 		pseudo:      None,
-		inline:      &n.inline_style,
+		inline:      n.inline.as_deref(),
 		hints:       &hints,
 		parent:      n.parent.map(|p| &*doc.nodes[p].style.computed),
 		initial:     &doc.styles.initial,
@@ -1645,7 +1659,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 		.matched
 		.iter()
 		.flat_map(|m| m.rule.declarations.iter())
-		.chain(&n.inline_style)
+		.chain(n.inline.as_deref().map_or(&[][..], InlineStyle::rest))
 		.chain(&hints)
 		.any(|d| matches!(&d.value, DeclValue::Unresolved(raw) if changed.read_by(raw)));
 	if reads {
@@ -1686,7 +1700,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 		cascade(&CascadeInput {
 			matched,
 			pseudo: Some(kind),
-			inline: &[],
+			inline: None,
 			hints: &[],
 			parent: Some(parent),
 			initial: &styles.initial,

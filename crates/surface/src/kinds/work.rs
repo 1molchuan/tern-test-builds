@@ -33,7 +33,10 @@ use std::collections::HashSet;
 use serde_json::Value;
 use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
-use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{
+	EventKind, HasUi, Key, NodeId, Tag, Ui,
+	css::{Length, Property as P, Value as CssValue},
+};
 
 use crate::{
 	clock::{Format, Timer},
@@ -86,7 +89,10 @@ fn ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, done: usize, total: usize) -
 	} else {
 		done as f32 / total as f32
 	};
-	ui.set_style_prop(fill, "stroke-dasharray", &format!("{frac} 1"));
+	ui.style(fill).set(
+		P::StrokeDasharray,
+		CssValue::Dashes(vec![Length::Px(frac), Length::Px(1.0)]),
+	);
 	ui.toggle_class(svg, "full", total > 0 && done == total);
 	svg
 }
@@ -551,7 +557,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	}
 	ui.toggle_class(el_, "collapsible", collapsible);
 	let depth = p.count("depth").unwrap_or(0).min(6);
-	ui.set_style_prop(el_, "--sf-depth", &depth.to_string());
+	ui.style(el_).var("--sf-depth", depth);
 	// Line 1.
 	ui.clear_children(row);
 	let g = el(ui, row, Tag::Span, "sf-agent-g");
@@ -603,7 +609,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		let mc = el(ui, stats_el, Tag::Span, "model");
 		if let Some(tok) = p.str("thinking") {
 			let dot = el(ui, mc, Tag::I, "dot");
-			ui.set_style_prop(dot, "background", &format!("var(--sf-p-{tok},var(--t4))"));
+			ui.style(dot).text(P::Background, &format!("var(--sf-p-{tok},var(--t4))"));
 		}
 		ui.append_text(mc, model.rsplit('/').next().unwrap_or(model));
 		ui.set_attr(mc, "title", model.to_owned());
@@ -634,7 +640,9 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 			ui.toggle_class(meter, "warn", frac >= 0.75);
 			ui.toggle_class(meter, "bad", frac >= 0.9);
 			let fill = el(ui, meter, Tag::I, "fill");
-			ui.set_style_prop(fill, "width", &format!("{:.0}%", frac * 100.0));
+			#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
+			let width = Length::Percent((frac * 100.0) as f32);
+			ui.style(fill).set(P::Width, width);
 			let label = st
 				.str("contextLabel")
 				.map_or_else(|| format!("{:.0}% context", frac * 100.0), str::to_owned);

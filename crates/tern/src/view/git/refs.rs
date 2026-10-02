@@ -36,7 +36,11 @@ use stencil_git::{
 };
 use stencil_icons::Icon;
 use stencil_kit::{DotState, NavGroup, NavGroupHandle, StatusDot};
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, ui};
+use stencil_ui::{
+	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock,
+	css::{Keyword as K, Property as P},
+	ui,
+};
 
 use super::{Origin, dialog::Form, fmt, menus, menus::RefTarget, refdrag};
 use crate::{filetree::FilesTab, view::Tern};
@@ -1439,7 +1443,7 @@ fn sync_chrome(app: &mut Tern, c: &Chrome) {
 			</div>
 		);
 		if conflicts.is_empty() {
-			ui.set_style_prop(r.list, "display", "none");
+			ui.style(r.list).set(P::Display, K::None);
 		}
 		for path in conflicts.iter().take(6) {
 			ui!(ui, r.list => <li>{path.clone()}</li>);
@@ -1450,7 +1454,11 @@ fn sync_chrome(app: &mut Tern, c: &Chrome) {
 	}
 
 	ui.clear_children(card);
-	ui.set_style_prop(card, "display", if c.card.is_some() { "" } else { "none" });
+	if c.card.is_some() {
+		ui.style(card).clear(P::Display);
+	} else {
+		ui.style(card).set(P::Display, K::None);
+	}
 	let Some(k) = &c.card else {
 		return;
 	};

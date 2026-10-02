@@ -32,7 +32,7 @@ use stencil_kit::{
 use stencil_ui::{
 	Component, NodeId, Tag, Ui,
 	anim::{AnimId, Fill as AnimFill},
-	css::{Length, Property, Value},
+	css::{BgSize, InsetRect, Keyword, Length, Property, Value},
 };
 
 use super::Tern;
@@ -414,8 +414,14 @@ impl Fill<'_> {
 			// would resize its content box (laying out every item again). As
 			// the chevron's margin it moves the items and narrows the label.
 			let indent = f32::from(r.depth) * INDENT;
-			ui.set_style_value(slot.tw, Property::MarginLeft, Value::Length(Length::Px(indent)));
-			ui.set_style_prop(node, "background-size", &format!("{indent}px 100%"));
+			ui.style(slot.tw).set(Property::MarginLeft, indent);
+			ui.style(node).set(
+				Property::BackgroundSize,
+				Value::Sizes(vec![BgSize::Explicit(
+					Some(Length::Px(indent)),
+					Some(Length::Percent(100.0)),
+				)]),
+			);
 			ui.set_attr(node, "aria-level", u32::from(r.depth) + 1);
 		}
 		if fresh {
@@ -901,28 +907,27 @@ fn sticky(
 		.last()
 		.map_or(0.0, |t| t + stencil_kit::TREE_ROW)
 		.max(0.0);
-	ui.set_style_prop(
-		body,
-		"clip-path",
-		&if bottom > 0.0 {
-			format!("inset({bottom}px 0 0 0)")
-		} else {
-			String::from("none")
-		},
-	);
+	let clip = if bottom > 0.0 {
+		Value::ClipInset(Box::new(InsetRect {
+			top:    Length::Px(bottom),
+			right:  Length::ZERO,
+			bottom: Length::ZERO,
+			left:   Length::ZERO,
+			radii:  InsetRect::SQUARE,
+		}))
+	} else {
+		Value::Keyword(Keyword::None)
+	};
+	ui.style(body).set(Property::ClipPath, clip);
 	if stickies.is_empty() {
-		ui.set_style_prop(host, "height", &format!("{}px", STICKY as f32 * stencil_kit::TREE_ROW));
+		ui.style(host).set(Property::Height, STICKY as f32 * stencil_kit::TREE_ROW);
 	}
 	while stickies.len() < STICKY {
 		let node = ui.create(Tag::Div);
 		ui.add_class(node, "tree-row");
 		ui.add_class(node, "ft-stuck");
 		ui.add_class(node, "parked");
-		ui.set_style_prop(
-			node,
-			"top",
-			&format!("{}px", stickies.len() as f32 * stencil_kit::TREE_ROW),
-		);
+		ui.style(node).set(Property::Top, stickies.len() as f32 * stencil_kit::TREE_ROW);
 		ui.append(host, node);
 		let slot = fill.create(ui, node);
 		ui.remove_attr(node, "role");
@@ -934,7 +939,7 @@ fn sticky(
 			ui.remove_class(*node, "parked");
 			ui.set_attr(*node, "data-row", row.to_string());
 			ui.set_attr(*node, "data-k", k.to_string());
-			ui.set_style_prop(*node, "top", &format!("{}px", tops[k]));
+			ui.style(*node).set(Property::Top, tops[k]);
 			if let Some(r) = fill.flat.get(row) {
 				fill.paint(ui, *node, slot, r, row);
 			}

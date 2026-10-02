@@ -43,7 +43,11 @@ use std::{
 use stencil_icons::Icon;
 use stencil_kit::{Kbds, MenuItem, RowPool, Segmented, SegmentedHandle, ToastLevel};
 use stencil_procs::{Proc, Signal, Snapshot};
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{
+	Component, Event, EventKind, Key, NodeId, PointerButton, Ui,
+	css::{Length, Property as P},
+	ui,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
@@ -724,7 +728,7 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, procs: &Pro
 	let used = format!("{} of {}", units::size(t.memory_used), units::size(t.memory_total));
 	ui.set_text(mem.value, &used);
 	let share = procs.history.back().map_or(0.0, |h| h[2]);
-	ui.set_style_prop(mem.paint[0], "width", &format!("{:.1}%", share * 100.0));
+	ui.style(mem.paint[0]).set(P::Width, Length::Percent(share * 100.0));
 	ui.toggle_class(mem.root, "high", share > 0.9);
 	let swap = if t.swap_total > 0 {
 		format!(" · swap {} of {}", units::size(t.swap_used), units::size(t.swap_total))

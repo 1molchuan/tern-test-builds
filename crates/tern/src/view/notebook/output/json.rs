@@ -7,7 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
-use stencil_ui::{EventKind, NodeId, Tag, Ui};
+use stencil_ui::{EventKind, InlineStyle, NodeId, Tag, Ui};
 
 use crate::view::Tern;
 
@@ -198,7 +198,7 @@ fn render(ui: &mut Ui<Tern>, root: NodeId, value: &Value, state: &State) {
 			| Row::Leaf { depth, .. }
 			| Row::More { depth, .. } => *depth,
 		};
-		ui.set_style(el, super::text::inline(&format!("--d:{depth}")));
+		ui.set_style(el, InlineStyle::new().with_var("--d", depth));
 		match row {
 			Row::Open { key, path, array, count, open, .. } => {
 				ui.set_attr(el, "data-path", path);

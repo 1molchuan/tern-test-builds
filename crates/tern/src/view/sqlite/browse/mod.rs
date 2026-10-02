@@ -53,7 +53,7 @@ use stencil_sqlite::{
 	query::Query,
 	schema::{Relation, Schema},
 };
-use stencil_ui::{Component as _, EventKind, NodeId, Ui, ui};
+use stencil_ui::{Component as _, EventKind, NodeId, Ui, css::Length, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
@@ -1010,9 +1010,9 @@ fn apply_font(ui: &mut Ui<Tern>, grid: &Grid, family: &str, points: u8) {
 	let chosen = !family.trim().is_empty();
 	ui.toggle_class(grid.root(), "sq-own-font", chosen);
 	if chosen {
-		ui.set_style_prop(grid.root(), "--sq-cell-font", &format!("\"{family}\""));
+		ui.style(grid.root()).var("--sq-cell-font", &format!("\"{family}\""));
 	}
-	ui.set_style_prop(grid.root(), "--sq-cell-size", &format!("{}px", font_px(points)));
+	ui.style(grid.root()).var("--sq-cell-size", Length::Px(font_px(points)));
 }
 
 /// The grid's row height for a cell font of `points`: the kit's, or

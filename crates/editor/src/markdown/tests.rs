@@ -8,7 +8,10 @@
 use std::{fmt::Write as _, sync::Arc};
 
 use stencil_textbuf::{Rope, Selection, Transaction, encoding};
-use stencil_ui::{HasUi, Ui};
+use stencil_ui::{
+	HasUi, Ui,
+	css::{Keyword as K, Property as P},
+};
 use web_time::Instant;
 
 use super::{MarkdownEditor, input::Did};
@@ -96,8 +99,7 @@ fn app(text: &str) -> App {
 	}
 	app.ui.set_viewport(1280.0, 800.0, 2.0);
 	let body = app.ui.body();
-	app.ui.set_style_prop(body, "display", "flex");
-	app.ui.set_style_prop(body, "height", "800px");
+	app.ui.style(body).set(P::Display, K::Flex).set(P::Height, 800.0);
 	let mut ed = MarkdownEditor::mount(&mut app.ui, body, 1, waker);
 	ed.set_editable(&mut app.ui, true);
 	app.ed = Some(ed);

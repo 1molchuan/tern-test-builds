@@ -18,7 +18,11 @@ use stencil_git::{
 };
 use stencil_icons::Icon;
 use stencil_kit::MarkdownView;
-use stencil_ui::{Component, Event, EventKind, NodeId, ui};
+use stencil_ui::{
+	Component, Event, EventKind, NodeId,
+	css::{Keyword as K, Property as P},
+	ui,
+};
 
 use super::{
 	super::changes::files::{self, Entry, ListKind, Sheet},
@@ -361,16 +365,13 @@ pub fn sync_message(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	match (open, height) {
 		(true, _) => {
-			ui.set_style_prop(body, "max-height", "none");
-			ui.set_style_prop(body, "height", "auto");
+			ui.style(body).set(P::MaxHeight, K::None).set(P::Height, K::Auto);
 		},
 		(false, Some(h)) => {
-			ui.set_style_prop(body, "max-height", "none");
-			ui.set_style_prop(body, "height", &format!("{h}px"));
+			ui.style(body).set(P::MaxHeight, K::None).set(P::Height, h);
 		},
 		(false, None) => {
-			ui.set_style_prop(body, "max-height", "");
-			ui.set_style_prop(body, "height", "");
+			ui.style(body).clear(P::MaxHeight).clear(P::Height);
 		},
 	}
 	let _ = ui.rect(body);

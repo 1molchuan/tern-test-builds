@@ -53,8 +53,8 @@
 use std::ops::Range;
 
 use stencil_ui::{
-	NodeId, ScrollBehavior, Tag, Ui,
-	css::{Length, Property, Value},
+	InlineStyle, NodeId, ScrollBehavior, Tag, Ui,
+	css::Property,
 };
 
 /// Tallest spacer in CSS px (2²⁴): taller lists scale to virtual pixels.
@@ -227,7 +227,7 @@ impl<S> RowPool<S> {
 		self.rows = rows;
 		self.pinned = self.pinned.filter(|&p| p < rows);
 		let height = self.height();
-		ui.set_style_value(self.spacer, Property::Height, Value::Length(Length::Px(height)));
+		ui.style(self.spacer).set(Property::Height, height);
 		let (offset, view) = self.viewport(ui);
 		if !shrunk || offset + view <= height {
 			return;
@@ -531,7 +531,7 @@ impl<S> RowPool<S> {
 		let plane_top = px(f64::from(offset) + float(self.base).mul_add(stride, -virt));
 		if plane_top != self.plane_top {
 			self.plane_top = plane_top;
-			ui.set_style_value(self.plane, Property::Top, Value::Length(Length::Px(plane_top)));
+			ui.style(self.plane).set(Property::Top, plane_top);
 		}
 
 		let mut filled = 0;
@@ -601,8 +601,9 @@ impl<S> RowPool<S> {
 		let node = ui.create(Tag::Div);
 		ui.add_class(node, "tree-row");
 		ui.set_attr(node, "hidden", true);
-		let style = format!("position:absolute;left:0;top:0px;width:100%;height:{}px", self.stride);
-		ui.set_style(node, style.as_str());
+		let style = InlineStyle::from("position:absolute;left:0;top:0px;width:100%")
+			.with(Property::Height, self.stride);
+		ui.set_style(node, style);
 		ui.append(self.plane, node);
 		let cache = view.create(ui, node);
 		Slot { node, row: NONE, top: 0.0, hidden: true, stale: false, cache }
@@ -625,7 +626,7 @@ impl<S> RowPool<S> {
 fn place<A, S>(ui: &mut Ui<A>, slot: &mut Slot<S>, top: f32) {
 	if slot.top != top {
 		slot.top = top;
-		ui.set_style_value(slot.node, Property::Top, Value::Length(Length::Px(top)));
+		ui.style(slot.node).set(Property::Top, top);
 	}
 }
 

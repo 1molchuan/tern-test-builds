@@ -155,7 +155,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	if height > 0.0 && (height - pf.height).abs() > 0.5 {
 		pf.height = height;
 		cx.ui
-			.set_style_prop(el, "height", &format!("{}px", cx.st.css(height)));
+			.style(el)
+			.set(stencil_ui::css::Property::Height, cx.st.css(height));
 	}
 	let sheet = region.is_some_and(|r| cx.ui.has_class(r, "sf-layer"));
 	if cx.ui.has_class(root, "sheet") != sheet {
@@ -204,7 +205,7 @@ fn fit_menu<A: HasUi>(cx: &mut Cx<'_, A>, pf: &mut Pf) {
 		return;
 	}
 	pf.menu = Some((menu, room));
-	ui.set_style_prop(menu, "--pf-room", &format!("{room}px"));
+	ui.style(menu).var("--pf-room", stencil_ui::css::Length::Px(room));
 }
 
 // ------------------------------------------------------------------ build

@@ -23,7 +23,11 @@ use stencil_git::{
 	repo::{Lines, Open, OpenMode, RowAction},
 };
 use stencil_kit::highlight::{Grammar, Job, Spans, Token};
-use stencil_ui::{Event, NodeId, PointerButton, ScrollBehavior, Tag, Ui, ui};
+use stencil_ui::{
+	Event, NodeId, PointerButton, ScrollBehavior, Tag, Ui,
+	css::{Length, Property as P, TransformFn},
+	ui,
+};
 
 use super::{
 	font, minimap,
@@ -506,8 +510,8 @@ fn grow(app: &mut Tern, id: u64, show: &Show) {
 		.mul_add(b.cw, 14.0 * b.pad)
 		.round();
 	let height = b.layout.len() as f32 * b.rh;
-	ui.set_style_prop(n.root, "--kd-gw", &format!("{gw}px"));
-	ui.set_style_prop(n.space, "height", &format!("{height}px"));
+	ui.style(n.root).var("--kd-gw", Length::Px(gw));
+	ui.style(n.space).set(P::Height, height);
 	cols(app, id, show, false);
 	minimap::rebuild(app, id, dark);
 }
@@ -634,10 +638,11 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 	let rows = b.layout.len();
 	let digits = b.layout_digits();
 	let gw = (digits as f32).mul_add(b.cw, 14.0 * b.pad).round();
-	ui.set_style_prop(n.root, "--kd-fs", &format!("{font}px"));
-	ui.set_style_prop(n.root, "--kd-rh", &format!("{}px", b.rh));
-	ui.set_style_prop(n.root, "--kd-gw", &format!("{gw}px"));
-	ui.set_style_prop(n.space, "height", &format!("{}px", rows as f32 * b.rh));
+	ui.style(n.root)
+		.var("--kd-fs", Length::Px(font))
+		.var("--kd-rh", Length::Px(b.rh))
+		.var("--kd-gw", Length::Px(gw));
+	ui.style(n.space).set(P::Height, rows as f32 * b.rh);
 	let text = matches!(show, Show::Diff(_) | Show::File(_) | Show::Stream(_));
 	ui.toggle_class(n.view, "st", !text);
 	ui.toggle_class(n.view, "split", key.split);
@@ -758,14 +763,16 @@ fn state(app: &mut Tern, id: u64, show: &Show) {
 		},
 		Show::Loading => {
 			let sk = ui!(ui, n.state => <div class="kd-skel" aria-label="Loading"/>).root;
-			for (i, w) in [62, 38, 74, 55, 0, 46, 68, 30, 58, 0, 71, 44, 36, 63, 52]
+			for (i, w) in [
+				62.0, 38.0, 74.0, 55.0, 0.0, 46.0, 68.0, 30.0, 58.0, 0.0, 71.0, 44.0, 36.0, 63.0, 52.0,
+			]
 				.iter()
 				.enumerate()
 			{
 				let r =
 					ui!(ui, sk => <div class="kd-sk-r"><span class="g"/><span ref=bar class="b"/></div>);
-				ui.set_style_prop(r.bar, "width", &format!("{w}%"));
-				ui.set_style_prop(r.root, "animation-delay", &format!("{}ms", i * 40));
+				ui.style(r.bar).set(P::Width, Length::Percent(*w));
+				ui.style(r.root).set(P::AnimationDelay, std::time::Duration::from_millis(i as u64 * 40));
 			}
 		},
 		Show::Error(message) => {
@@ -1095,7 +1102,7 @@ fn build(
 ) -> Slot {
 	let node = ui.create(Tag::Div);
 	ui.add_class(node, "kd-r");
-	ui.set_style_prop(node, "top", &format!("{}px", idx as f32 * b.rh));
+	ui.style(node).set(P::Top, idx as f32 * b.rh);
 	ui.toggle_class(node, "pk", key.picked);
 	ui.toggle_class(node, "hit", key.hit > 0);
 	ui.toggle_class(node, "cur", key.hit == 2 || key.hunk);
@@ -1319,7 +1326,7 @@ fn code(
 	let t = ui.create(Tag::Span);
 	ui.add_class(t, "kd-t");
 	if kx > 0.0 {
-		ui.set_style_prop(t, "transform", &format!("translateX({}px)", -kx));
+		ui.style(t).set(P::Transform, TransformFn::translate_x(-kx));
 	}
 	ui.append(cell, t);
 	if text.is_empty() || span.is_empty() {
@@ -1499,10 +1506,9 @@ pub fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 	ev.prevent();
 	b.kx = kx;
-	let transform = format!("translateX({}px)", -kx);
 	for s in &b.slots {
 		for &t in &s.texts {
-			ui.set_style_prop(t, "transform", &transform);
+			ui.style(t).set(P::Transform, TransformFn::translate_x(-kx));
 		}
 	}
 }

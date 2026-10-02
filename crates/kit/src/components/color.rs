@@ -9,7 +9,7 @@ use std::{
 };
 
 use stencil_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui, css::Property as P};
 
 use crate::Theme;
 
@@ -455,15 +455,14 @@ impl<A: HasUi> ColorPicker<A> {
 /// `zoom` on popovers multiplies, are those over the zoom.
 fn put<A: 'static>(ui: &mut Ui<A>, pop: NodeId, left: f32, top: f32) {
 	let z = ui.current_zoom(pop);
-	ui.set_style_prop(pop, "left", &format!("{}px", left / z));
-	ui.set_style_prop(pop, "top", &format!("{}px", top / z));
+	ui.style(pop).set(P::Left, left / z).set(P::Top, top / z);
 }
 
 /// Appends a swatch button for `hex` to `parent` (`.on` when current).
 fn swatch<A: 'static>(ui: &mut Ui<A>, parent: NodeId, hex: &str, current: Option<&str>) -> NodeId {
 	let b = ui.create(Tag::Button);
 	ui.add_class(b, "cp-sw");
-	ui.set_style_prop(b, "--c", hex);
+	ui.style(b).var("--c", hex);
 	ui.set_attr(b, "aria-label", hex.to_owned());
 	ui.set_attr(b, "title", hex.to_owned());
 	let on = current == Some(hex);
@@ -477,7 +476,7 @@ fn swatch<A: 'static>(ui: &mut Ui<A>, parent: NodeId, hex: &str, current: Option
 fn set_preview<A: 'static>(ui: &mut Ui<A>, prev: NodeId, color: Option<&str>) {
 	match color {
 		Some(c) => {
-			ui.set_style_prop(prev, "--c", c);
+			ui.style(prev).var("--c", c);
 			ui.remove_class(prev, "none");
 		},
 		None => ui.add_class(prev, "none"),
@@ -643,7 +642,7 @@ impl<A: HasUi> ColorWellHandle<A> {
 fn render_well<A: 'static>(ui: &mut Ui<A>, s: &WellState<A>) {
 	let value = s.value.borrow();
 	if let Some(c) = value.as_deref() {
-		ui.set_style_prop(s.chip, "--c", c);
+		ui.style(s.chip).var("--c", c);
 		ui.remove_class(s.chip, "none");
 		ui.set_text(s.text, c);
 	} else {

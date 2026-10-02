@@ -246,8 +246,9 @@ fn icon_node<A: 'static>(ui: &mut Ui<A>, image: &Image, icons: &mut Vec<ImageKey
 	icons.push(key);
 	let points = [image.width, image.height].map(|px| (f64::from(px) / image.scale) as f32);
 	let fit = (ICON / points[0].max(points[1])).min(1.0);
-	ui.set_style_prop(node, "width", &format!("{}px", points[0] * fit));
-	ui.set_style_prop(node, "height", &format!("{}px", points[1] * fit));
+	ui.style(node)
+		.set(Property::Width, points[0] * fit)
+		.set(Property::Height, points[1] * fit);
 	let template = image.template;
 	ui.set_painter(
 		node,

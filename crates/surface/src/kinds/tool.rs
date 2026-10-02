@@ -644,7 +644,8 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) -> f32 {
 	};
 	cx.ui.add_class(el_, "clamped");
 	cx.ui
-		.set_style_prop(el_, "--sf-clamp", &format!("{}px", cx.st.css(clamp)));
+		.style(el_)
+		.var("--sf-clamp", stencil_ui::css::Length::Px(cx.st.css(clamp)));
 	let lift = if tail { natural - clamp } else { 0.0 };
 	if s.more_at == Some((hidden, tail)) {
 		return lift;

@@ -28,7 +28,7 @@ use stencil_term::Node;
 use stencil_ui::{
 	HasUi, NodeId, Tag, Ui,
 	anim::{KeyframeSpec, Timing},
-	css::Property,
+	css::{Length, Property, Value as CssValue},
 };
 
 use crate::{
@@ -282,7 +282,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.set_attr(el, "aria-valuenow", format!("{pct}"));
 		// The value (0–1) for sheets that redraw the meter (a chat
 		// style's bar in place of the ring).
-		ui.set_style_prop(el, "--sf-meter", &format!("{}", v.clamp(0.0, 1.0)));
+		ui.style(el).var("--sf-meter", v.clamp(0.0, 1.0));
 		ui.remove_class(el, "unknown");
 	} else {
 		ui.remove_attr(el, "aria-valuenow");
@@ -409,7 +409,7 @@ pub(crate) fn build_bar<A: 'static>(
 		ui.add_class(track, "gapped");
 		let rail = ui.create(Tag::Div);
 		ui.add_class(rail, "sf-mt-rail");
-		ui.set_style_prop(rail, "mask-image", &mask);
+		ui.style(rail).text(Property::MaskImage, &mask);
 		ui.append(track, rail);
 	}
 	let mut fills = Vec::with_capacity(parts.len());
@@ -428,7 +428,7 @@ pub(crate) fn build_bar<A: 'static>(
 		ui.toggle_class(f, "hatch", part.hatch);
 		ui.toggle_class(f, "gap", part.is_gap());
 		if let Some(color) = part_color(part) {
-			ui.set_style_prop(f, "background-color", &color);
+			ui.style(f).text(Property::BackgroundColor, &color);
 		}
 		if !part.label.is_empty() {
 			ui.set_attr(f, "title", part.label.clone());
@@ -439,7 +439,9 @@ pub(crate) fn build_bar<A: 'static>(
 	for mark in marks {
 		let t = ui.create(Tag::Div);
 		ui.add_class(t, "sf-mt-mark");
-		ui.set_style_prop(t, "left", &format!("{:.2}%", mark.at * 100.0));
+		#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
+		let left = Length::Percent((mark.at * 100.0) as f32);
+		ui.style(t).set(Property::Left, left);
 		if !mark.tone.is_empty() {
 			ui.set_attr(t, "data-tone", mark.tone.clone());
 		}
@@ -474,7 +476,7 @@ fn gap_fills<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Part], marks
 	let mut at = 0.0;
 	for (&f, part) in fills.iter().zip(parts) {
 		let mask = gap_mask(&gaps, at, part.value);
-		ui.set_style_prop(f, "mask-image", mask.as_deref().unwrap_or("none"));
+		ui.style(f).text(Property::MaskImage, mask.as_deref().unwrap_or("none"));
 		at += part.value;
 	}
 }
@@ -505,14 +507,16 @@ pub fn gap_mask(gaps: &[f64], from: f64, span: f64) -> Option<String> {
 pub(crate) fn fill_bar<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Part], grow: bool) {
 	let mut at = 0.0;
 	for (&f, part) in fills.iter().zip(parts) {
-		let left = format!("{:.2}%", at * 100.0);
-		let width = format!("{:.2}%", part.value * 100.0);
-		ui.set_style_prop(f, "left", &left);
-		ui.set_style_prop(f, "width", &width);
+		#[expect(clippy::cast_possible_truncation, reason = "CSS percentages")]
+		let (left, width) = (
+			Length::Percent((at * 100.0) as f32),
+			Length::Percent((part.value * 100.0) as f32),
+		);
+		ui.style(f).set(Property::Left, left).set(Property::Width, width.clone());
 		if grow {
 			ui.animate(
 				f,
-				vec![frame(Property::Width, "0%"), frame(Property::Width, &width)],
+				vec![frame(Property::Width, "0%"), frame(Property::Width, &width.to_string())],
 				timing(),
 			);
 		}
@@ -536,7 +540,7 @@ fn build_ring<A: 'static>(ui: &mut Ui<A>, el: NodeId, d: &Drawn) -> Vec<NodeId> 
 		ui.set_attr(arc, "transform", "rotate(-90 8 8)");
 		ui.toggle_class(arc, "gap", part.is_gap());
 		if let Some(color) = part_color(part) {
-			ui.set_style_prop(arc, "stroke", &color);
+			ui.style(arc).text(Property::Stroke, &color);
 		}
 		ui.append(svg, arc);
 		fills.push(arc);
@@ -573,7 +577,9 @@ pub(crate) fn inline_ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, value: f64
 	let arc = circle(ui, "arc");
 	ui.set_attr(arc, "pathLength", 1.0);
 	ui.set_attr(arc, "transform", "rotate(-90 8 8)");
-	ui.set_style_prop(arc, "stroke-dasharray", &format!("{value:.4} 1"));
+	#[expect(clippy::cast_possible_truncation, reason = "a dash length")]
+	let dash = CssValue::Dashes(vec![Length::Px(value as f32), Length::Px(1.0)]);
+	ui.style(arc).set(Property::StrokeDasharray, dash);
 	ui.toggle_class(arc, "sf-hidden", value <= 0.0);
 	ui.append(svg, arc);
 	ui.append(parent, svg);
@@ -593,15 +599,19 @@ fn circle<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
 fn fill_ring<A: 'static>(ui: &mut Ui<A>, arcs: &[NodeId], parts: &[Part], grow: bool) {
 	let mut at = 0.0;
 	for (&arc, part) in arcs.iter().zip(parts) {
-		let dash = format!("{:.4} 1", part.value);
-		let offset = format!("{:.4}", -at);
-		ui.set_style_prop(arc, "stroke-dasharray", &dash);
-		ui.set_style_prop(arc, "stroke-dashoffset", &offset);
+		#[expect(clippy::cast_possible_truncation, reason = "a dash length")]
+		let dash = CssValue::Dashes(vec![Length::Px(part.value as f32), Length::Px(1.0)]);
+		ui.style(arc)
+			.set(Property::StrokeDasharray, dash)
+			.set(Property::StrokeDashoffset, -at);
 		ui.toggle_class(arc, "sf-hidden", part.value <= 0.0);
 		if grow {
 			ui.animate(
 				arc,
-				vec![frame(Property::StrokeDasharray, "0 1"), frame(Property::StrokeDasharray, &dash)],
+				vec![
+					frame(Property::StrokeDasharray, "0 1"),
+					frame(Property::StrokeDasharray, &format!("{} 1", part.value)),
+				],
 				timing(),
 			);
 		}
@@ -618,10 +628,11 @@ fn fill_blocks<A: 'static>(ui: &mut Ui<A>, cells: &[NodeId], parts: &[Part]) {
 		for &cell in it.by_ref().take(n) {
 			ui.toggle_class(cell, "on", !part.is_gap());
 			ui.toggle_class(cell, "hatch", part.hatch && !part.is_gap());
+			let mut style = ui.style(cell);
 			match &color {
-				Some(c) => ui.set_style_prop(cell, "background-color", c),
-				None => ui.set_style_prop(cell, "background-color", ""),
-			}
+				Some(c) => style.text(Property::BackgroundColor, c),
+				None => style.clear(Property::BackgroundColor),
+			};
 			if part.label.is_empty() {
 				ui.remove_attr(cell, "title");
 			} else {
@@ -632,7 +643,7 @@ fn fill_blocks<A: 'static>(ui: &mut Ui<A>, cells: &[NodeId], parts: &[Part]) {
 	for &cell in it {
 		ui.remove_class(cell, "on");
 		ui.remove_class(cell, "hatch");
-		ui.set_style_prop(cell, "background-color", "");
+		ui.style(cell).clear(Property::BackgroundColor);
 		ui.remove_attr(cell, "title");
 	}
 }

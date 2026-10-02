@@ -260,7 +260,10 @@ impl Document {
 #[cfg(test)]
 mod tests {
 	use super::{Plan, client_rect, hit_in, hit_test};
-	use crate::{Document, NodeId, Tag};
+	use crate::{
+		Document, NodeId, Tag,
+		css::{Keyword as K, Property as P, TransformFn},
+	};
 
 	/// [`hit_test`] at `(x, y)`, checked against a paint order built afresh.
 	fn hit(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
@@ -322,16 +325,16 @@ mod tests {
 		assert_eq!(hit(&doc, 250.0, 50.0), Some(second));
 
 		// Style changes: before and after the flush that applies them.
-		doc.set_style_prop(a, "z-index", "1");
+		doc.style(a).set(P::ZIndex, 1);
 		hit(&doc, 50.0, 50.0);
 		doc.flush();
 		assert_eq!(hit(&doc, 50.0, 50.0), Some(a));
-		doc.set_style_prop(a, "transform", "translateX(300px)");
+		doc.style(a).set(P::Transform, TransformFn::translate_x(300.0));
 		hit(&doc, 50.0, 50.0);
 		doc.flush();
 		assert_eq!(hit(&doc, 50.0, 50.0), Some(b));
 		assert_eq!(hit(&doc, 350.0, 50.0), Some(a));
-		doc.set_style_prop(b, "display", "none");
+		doc.style(b).set(P::Display, K::None);
 		doc.flush();
 		assert_ne!(hit(&doc, 50.0, 50.0), Some(b));
 
@@ -408,7 +411,7 @@ mod tests {
 		up_to_date(&doc);
 		assert_eq!(builds(&doc), built, "scrolling reuses the order");
 
-		doc.set_style_prop(moved, "transform", "rotate(45deg)");
+		doc.style(moved).set(P::Transform, TransformFn::rotate(45.0));
 		doc.flush();
 		hit(&doc, 30.0, 30.0);
 		up_to_date(&doc);
@@ -490,7 +493,7 @@ mod tests {
 		assert!(!doc.drag_region_at(30.0, 60.0));
 		assert!(!doc.drag_region_at(30.0, 500.0));
 		// A nearer `no-drag` on the label wins over the bar.
-		doc.set_style_prop(label, "app-region", "no-drag");
+		doc.style(label).set(P::AppRegion, K::NoDrag);
 		assert!(!doc.drag_region_at(25.0, 5.0));
 	}
 }

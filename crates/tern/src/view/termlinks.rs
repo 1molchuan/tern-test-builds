@@ -29,7 +29,9 @@ use std::{ops::Range, path::PathBuf};
 use serde_json::{Value, json};
 use stencil_term::Screen;
 use stencil_termview::Grid;
-use stencil_ui::{Event, EventKind, Modifiers, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{
+	Event, EventKind, InlineStyle, Modifiers, NodeId, PointerButton, Ui, css::Property as P, ui,
+};
 
 use super::{
 	Tern,
@@ -382,7 +384,10 @@ fn show(app: &mut Tern, shown: Option<Shown>) {
 			let seg = ui.children(s.line)[k];
 			if k < usize::from(s.n) {
 				let [x, y, w] = s.segs[k];
-				ui.set_style(seg, format!("left:{x}px;top:{y}px;width:{w}px").as_str());
+				ui.set_style(
+					seg,
+					InlineStyle::new().with(P::Left, x).with(P::Top, y).with(P::Width, w),
+				);
 			} else {
 				ui.set_style(seg, "display:none");
 			}

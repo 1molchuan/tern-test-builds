@@ -59,6 +59,14 @@ pub fn fixed(x: f64, digits: usize) -> String {
 	if x < 0.0 { format!("-{s}") } else { s }
 }
 
+/// JS `toFixed` as a number, for typed style values ported from pages that
+/// formatted them with it: ties round away from zero.
+pub fn round_to(x: f64, digits: usize) -> f64 {
+	#[expect(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "digits ≤ 20")]
+	let s = 10f64.powi(digits as i32);
+	(x * s).round() / s
+}
+
 /// JavaScript's `String(x)` for a finite number: `-0` prints as `0`.
 pub fn js_num(x: f64) -> String {
 	if x == 0.0 {

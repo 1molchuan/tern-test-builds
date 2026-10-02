@@ -17,7 +17,7 @@
 //! other does not): controls over a native web view keep their tooltips off
 //! the page, which draws above everything the document draws.
 
-use stencil_ui::{Document, NodeId, Tag, gfx, input::Tooltip};
+use stencil_ui::{Document, NodeId, Tag, css::Property as P, gfx, input::Tooltip};
 
 /// Gap between the anchor (or the pointer) and the tooltip, CSS px.
 const GAP: f32 = 6.0;
@@ -226,8 +226,7 @@ impl TooltipLayer {
 		// multiplies the px written into its style.
 		let zoom = doc.current_zoom(node);
 		let (x, y) = (x / zoom, y / zoom);
-		doc.set_style_prop(node, "left", &format!("{x}px"));
-		doc.set_style_prop(node, "top", &format!("{y}px"));
+		doc.style(node).set(P::Left, x).set(P::Top, y);
 		doc.toggle_class(node, "above", above);
 		self.node = Some(node);
 		self.shown = Some(tip);

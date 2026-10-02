@@ -19,7 +19,7 @@
 //! ui.append(svg, core);
 //! // every frame:
 //! ui.set_attr(core, "d", "M10 10 C80 0 120 90 200 60");
-//! ui.set_style_prop(core, "stroke-dasharray", "0.4 1");
+//! ui.style(core).set(P::StrokeDasharray, Value::Dashes(vec![Length::Px(0.4), Length::Px(1.0)]));
 //! ```
 //!
 //! or with `ui!` (tags are the SVG names, attributes pass through):

@@ -34,7 +34,11 @@ pub use export_data::DataKind;
 use stencil_icons::Icon;
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
 use stencil_sqlite::{Pending, conn::Conn, ident::ObjectId, worker::Wake};
-use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
+use stencil_ui::{
+	Event, EventKind, NodeId, Ui,
+	css::{Length, Property as P},
+	ui,
+};
 use stencil_window::{CommandError, DialogResult, MessageBox, OpenDialog, SaveDialog, Settle};
 
 use super::{AreaAsk, Reload, SqliteView};
@@ -459,7 +463,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			if p != job.shown {
 				job.shown = p;
 				let ui = &mut app.ui;
-				ui.set_style_prop(job.fill, "width", &format!("{}%", p / 10));
+				ui.style(job.fill).set(P::Width, Length::Percent((p / 10) as f32));
 				ui.toggle_class(job.strip, "unknown", total == u64::MAX);
 				let text = if total == u64::MAX {
 					String::new()

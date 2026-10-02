@@ -13,7 +13,7 @@ use super::{
 	ComputedStyle, SELECTION_PRUNE_MIN, font_smoothing, paragraph_style, restyle, text_style,
 };
 use crate::{
-	Document, ElementState, NodeId, NodeKind, Tag,
+	Dirty, Document, ElementState, NodeId, NodeKind, Tag,
 	css::{Keyword, Length, Property, PseudoElement, Value},
 	text,
 };
@@ -1244,6 +1244,103 @@ fn changing_a_zoom_restyles_children_that_declare_their_lengths() {
 	assert_eq!((s.font_size(), px(&s, Property::LineHeight)), (15.0, 21.0));
 	doc.set_style(host, "");
 	assert_eq!(style(&mut doc, child).font_size(), 10.0);
+}
+
+#[test]
+fn typed_inline_writes_compute_with_their_units() {
+	let mut doc = doc_with("");
+	let body = doc.body();
+	let n = el(&mut doc, body, Tag::Div, "");
+	doc.style(n)
+		.set(Property::Top, 12.0)
+		.set(Property::Width, Length::Percent(50.0))
+		.set(Property::LineHeight, 1.5)
+		.set(Property::ZIndex, 3)
+		.var("--w", Length::Px(224.0))
+		.var("--d", 3)
+		.var("--name", " a b ");
+	let s = style(&mut doc, n);
+	assert_eq!(px(&s, Property::Top), 12.0);
+	assert_eq!(s.get(Property::Width), &Value::Length(Length::Percent(50.0)));
+	assert_eq!(s.get(Property::LineHeight), &Value::Number(1.5), "unitless stays a number");
+	assert_eq!(s.get(Property::ZIndex), &Value::Integer(3));
+	assert_eq!((s.var("--w"), s.var("--d"), s.var("--name")), (Some("224px"), Some("3"), Some("a b")));
+	doc.style(n).var("--w", Length::Px(9.6));
+	assert_eq!(style(&mut doc, n).var("--w"), Some("9.6px"), "rewritten in place");
+}
+
+#[test]
+fn the_later_inline_declaration_wins() {
+	let mut doc = doc_with("");
+	let body = doc.body();
+	let n = el(&mut doc, body, Tag::Div, "");
+	doc.style(n).set(Property::Top, 3.0).text(Property::Inset, "0");
+	assert_eq!(px(&style(&mut doc, n), Property::Top), 0.0, "a shorthand replaces the slot");
+
+	doc.set_style(n, "");
+	doc.style(n)
+		.var("--x", "5px")
+		.text(Property::Inset, "var(--x)")
+		.set(Property::Top, 3.0);
+	let s = style(&mut doc, n);
+	assert_eq!((px(&s, Property::Top), px(&s, Property::Left)), (3.0, 5.0), "a typed longhand beats earlier shorthand text");
+
+	doc.set_style(n, "top: 7px !important");
+	doc.style(n).set(Property::Top, 3.0);
+	assert_eq!(px(&style(&mut doc, n), Property::Top), 7.0, "`!important` outranks a typed value");
+	doc.style(n).clear(Property::Top);
+	assert!(doc.node(n).inline.is_none(), "clearing removes the important text too");
+}
+
+#[test]
+fn clearing_the_last_inline_declaration_drops_the_style() {
+	let mut doc = doc_with("");
+	let body = doc.body();
+	let n = el(&mut doc, body, Tag::Div, "");
+	doc.style(n).set(Property::Top, 1.0).clear(Property::Top);
+	assert!(doc.node(n).inline.is_none());
+	doc.style(n)
+		.text(Property::Inset, "var(--x)")
+		.set(Property::Left, 2.0)
+		.clear(Property::Inset);
+	assert!(doc.node(n).inline.is_none(), "a shorthand clears its text and its longhands' slots");
+	doc.style(n).var("--x", 1).clear_var("--x");
+	assert!(doc.node(n).inline.is_none());
+}
+
+#[test]
+fn unchanged_inline_writes_restyle_nothing() {
+	let mut doc = doc_with("");
+	let body = doc.body();
+	let n = el(&mut doc, body, Tag::Div, "");
+	let writes = |doc: &mut Document, top: f32| {
+		doc.style(n).set(Property::Top, top).var("--x", Length::Px(top));
+	};
+	writes(&mut doc, 4.0);
+	restyle(&mut doc);
+	writes(&mut doc, 4.0);
+	assert!(!doc.node(n).dirty.contains(Dirty::STYLE), "same values");
+	writes(&mut doc, 5.0);
+	assert!(doc.node(n).dirty.contains(Dirty::STYLE), "changed values");
+	assert_eq!(px(&style(&mut doc, n), Property::Top), 5.0);
+}
+
+#[test]
+fn inline_slots_spare_and_recascade_like_text() {
+	// A slotted inherited longhand the element declares keeps its value when
+	// the parent's changes; an undeclared one follows it.
+	let mut doc = doc_with(".big{font-size:30px}");
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "");
+	let own = el(&mut doc, host, Tag::Div, "");
+	let plain = el(&mut doc, host, Tag::Div, "");
+	doc.style(own).set(Property::FontSize, 12.0);
+	restyle(&mut doc);
+	doc.add_class(host, "big");
+	assert_eq!(style(&mut doc, own).font_size(), 12.0);
+	assert_eq!(style(&mut doc, plain).font_size(), 30.0);
+	doc.style(own).clear(Property::FontSize);
+	assert_eq!(style(&mut doc, own).font_size(), 30.0);
 }
 
 #[test]

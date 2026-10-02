@@ -12,7 +12,9 @@
 //! tooltip's own, the Help sheet's ([`super::help`]), the rest dropped.
 
 use stencil_notebook::{MimeBundle, kernel::RequestId};
-use stencil_ui::{Event, Key, KeyPress, NodeId, Ui, gfx::Rect, ui};
+use stencil_ui::{
+	Event, InlineStyle, Key, KeyPress, NodeId, Ui, css::Property as P, gfx::Rect, ui,
+};
 
 use super::{complete::caret, kernel, output::text};
 use crate::view::Tern;
@@ -195,7 +197,7 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 	ui.toggle_class(r.root, "more", tall);
 	let z = ui.current_zoom(r.root);
 	let style = place(ui.viewport, caret_box, if tall { TALL } else { HEIGHT }, z);
-	ui.set_style(r.root, style.as_str());
+	ui.set_style(r.root, style);
 	if let Some(view) = app.stage.notebook_mut(id) {
 		view.tip.open = Some(Open { root: r.root, at: asked.at, detail: asked.detail });
 	}
@@ -204,23 +206,21 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 /// The card's position by the viewport box `caret`, in its own px at zoom
 /// `z` (it follows the font size): under the caret, or over it when a card
 /// `height` px tall fits only there.
-fn place(viewport: [f32; 2], caret: Rect, height: f32, z: f32) -> String {
+fn place(viewport: [f32; 2], caret: Rect, height: f32, z: f32) -> InlineStyle {
 	let [vw, vh] = viewport;
 	let height = height * z;
 	let left = caret.x.min(vw - WIDTH * z - 8.0).max(8.0) / z;
 	let below = caret.y + caret.h + GAP;
 	if below + height > vh && caret.y - GAP > vh - below {
-		format!(
-			"left:{left}px;bottom:{}px;max-height:{}px",
-			(vh - caret.y + GAP) / z,
-			(caret.y - GAP - 8.0).min(height) / z
-		)
+		InlineStyle::new()
+			.with(P::Left, left)
+			.with(P::Bottom, (vh - caret.y + GAP) / z)
+			.with(P::MaxHeight, (caret.y - GAP - 8.0).min(height) / z)
 	} else {
-		format!(
-			"left:{left}px;top:{}px;max-height:{}px",
-			below / z,
-			(vh - below - 8.0).min(height) / z
-		)
+		InlineStyle::new()
+			.with(P::Left, left)
+			.with(P::Top, below / z)
+			.with(P::MaxHeight, (vh - below - 8.0).min(height) / z)
 	}
 }
 
@@ -284,21 +284,34 @@ pub fn key(app: &mut Tern, id: u64, ev: &Event) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::gfx::Rect;
+	use stencil_ui::{
+		InlineStyle,
+		css::{DeclValue, Length, Property as P, Value},
+		gfx::Rect,
+	};
 
 	use super::{HEIGHT, place};
+
+	/// `style`'s px value for `property`.
+	fn px(style: &InlineStyle, property: P) -> Option<f32> {
+		style.declarations().into_iter().find(|d| d.property == property).and_then(|d| match d.value {
+			DeclValue::Value(Value::Length(Length::Px(v))) => Some(v),
+			_ => None,
+		})
+	}
 
 	#[test]
 	fn the_card_goes_over_the_caret_only_when_it_fits_better_there() {
 		let near_top = place([1200.0, 800.0], Rect::new(100.0, 100.0, 2.0, 18.0), HEIGHT, 1.0);
-		assert!(near_top.contains("top:122px"), "{near_top}");
+		assert_eq!(px(&near_top, P::Top), Some(122.0), "{near_top:?}");
 		let near_bottom = place([1200.0, 800.0], Rect::new(100.0, 700.0, 2.0, 18.0), HEIGHT, 1.0);
-		assert!(near_bottom.contains("bottom:104px"), "{near_bottom}");
+		assert_eq!(px(&near_bottom, P::Bottom), Some(104.0), "{near_bottom:?}");
 		let right_edge = place([1200.0, 800.0], Rect::new(1150.0, 100.0, 2.0, 18.0), HEIGHT, 1.0);
-		assert!(right_edge.starts_with("left:772px"), "{right_edge}");
+		assert_eq!(px(&right_edge, P::Left), Some(772.0), "{right_edge:?}");
 		// At twice the font size the card is twice as wide in window px, and
 		// what is written into it is in its own (halved) px.
 		let zoomed = place([1200.0, 800.0], Rect::new(1150.0, 100.0, 2.0, 18.0), HEIGHT, 2.0);
-		assert!(zoomed.starts_with("left:176px;top:61px"), "{zoomed}");
+		assert_eq!(px(&zoomed, P::Left), Some(176.0), "{zoomed:?}");
+		assert_eq!(px(&zoomed, P::Top), Some(61.0), "{zoomed:?}");
 	}
 }

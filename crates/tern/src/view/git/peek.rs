@@ -7,7 +7,7 @@
 
 use stencil_git::model::{RefKind, RefLabel};
 use stencil_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, ui};
+use stencil_ui::{Event, EventKind, NodeId, css::Property as P, ui};
 
 use super::{avatar, fmt};
 use crate::view::Tern;
@@ -111,9 +111,7 @@ fn place(app: &mut Tern, pop: NodeId, row: NodeId, x: f32) {
 	app.ui.toggle_class(pop, "above", top < anchor.y);
 	// Window px, in the card's zoomed px (`--tn-zoom`).
 	let z = app.ui.current_zoom(pop);
-	app.ui
-		.set_style_prop(pop, "left", &format!("{}px", left / z));
-	app.ui.set_style_prop(pop, "top", &format!("{}px", top / z));
+	app.ui.style(pop).set(P::Left, left / z).set(P::Top, top / z);
 }
 
 /// A ref label's icon and tint class.

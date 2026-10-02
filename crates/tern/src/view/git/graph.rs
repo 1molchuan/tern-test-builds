@@ -44,7 +44,11 @@ use stencil_git::{
 };
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Theme};
-use stencil_ui::{Event, EventKind, Key, NodeId, PaintCx, PointerButton, ScrollBehavior, gfx, ui};
+use stencil_ui::{
+	Event, EventKind, InlineStyle, Key, NodeId, PaintCx, PointerButton, ScrollBehavior,
+	css::{Length, Property as P, TransformFn},
+	gfx, ui,
+};
 
 use super::{Origin, avatar, fmt, menus, menus::RefTarget, refdrag};
 use crate::view::{Tern, stage::Stage};
@@ -838,10 +842,11 @@ fn sync_cols(app: &mut Tern, id: u64) {
 	}
 	let root = g.root;
 	let ui = &mut app.ui;
-	ui.set_style_prop(root, "--kg-refs", &format!("{}px", next.refs));
-	ui.set_style_prop(root, "--kg-lanes", &format!("{}px", next.lanes));
-	ui.set_style_prop(root, "--kg-msg", &format!("{}px", next.msg));
-	ui.set_style_prop(root, "--kg-min", &format!("{}px", next.total()));
+	ui.style(root)
+		.var("--kg-refs", Length::Px(next.refs))
+		.var("--kg-lanes", Length::Px(next.lanes))
+		.var("--kg-msg", Length::Px(next.msg))
+		.var("--kg-min", Length::Px(next.total()));
 	ui.toggle_class(root, "no-author", !next.author);
 	ui.toggle_class(root, "no-date", !next.date);
 	ui.toggle_class(root, "no-sha", !next.sha);
@@ -968,9 +973,8 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot, items: usize) {
 	let (spacer, node) = (g.spacer, g.foot);
 	let top = px(items) * ROW_H;
 	let ui = &mut app.ui;
-	ui.set_style_prop(spacer, "height", &format!("{}px", top + foot.height()));
-	ui.set_style_prop(node, "top", &format!("{top}px"));
-	ui.set_style_prop(node, "height", &format!("{}px", foot.height()));
+	ui.style(spacer).set(P::Height, top + foot.height());
+	ui.style(node).set(P::Top, top).set(P::Height, foot.height());
 	if g.foot_is.as_ref() == Some(&foot) {
 		return;
 	}
@@ -988,13 +992,13 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot, items: usize) {
 				let dot = LANE_PAD + LANE_W / 2.0 - DOT_R;
 				let r = ui!(ui, node =>
 					<div class="kg-sk">
-						<span class="sk-refs"><span class="sk-bar" style={format!("width:{}px", widths[0])}/></span>
-						<span class="sk-lane"><span class="sk-dot" style={format!("left:{dot}px")}/></span>
-						<span class="sk-msg"><span class="sk-bar" style={format!("width:{}px", widths[1])}/></span>
-						<span class="sk-bar sk-end" style={format!("width:{}px", widths[2])}/>
+						<span class="sk-refs"><span class="sk-bar" style={InlineStyle::new().with(P::Width, px(widths[0]))}/></span>
+						<span class="sk-lane"><span class="sk-dot" style={InlineStyle::new().with(P::Left, dot)}/></span>
+						<span class="sk-msg"><span class="sk-bar" style={InlineStyle::new().with(P::Width, px(widths[1]))}/></span>
+						<span class="sk-bar sk-end" style={InlineStyle::new().with(P::Width, px(widths[2]))}/>
 					</div>
 				);
-				ui.set_style_prop(r.root, "animation-delay", &format!("{}ms", i * 70));
+				ui.style(r.root).set(P::AnimationDelay, std::time::Duration::from_millis(i as u64 * 70));
 			}
 		},
 		Foot::Empty { dirty } => {
@@ -1069,8 +1073,7 @@ fn on_scroll(app: &mut Tern, id: u64) {
 	let wips = g.model.as_ref().map_or(0, |m| m.wips.len());
 	let [left, top] = app.ui.node(scroller).scroll;
 	let z = app.ui.current_zoom(scroller);
-	app.ui
-		.set_style_prop(track, "transform", &format!("translateX({}px)", -left / z));
+	app.ui.style(track).set(P::Transform, TransformFn::translate_x(-left / z));
 	app.ui.toggle_class(root, "scrolled", top > 1.0);
 	refresh(app, id);
 	let Some(repo) = super::repo(app, id) else {
@@ -1221,7 +1224,7 @@ fn fill(app: &mut Tern, id: u64, s: usize, item: usize, snap: &Snapshot, wips: &
 		return;
 	};
 	let ui = &mut app.ui;
-	ui.set_style_prop(slot.root, "top", &format!("{}px", px(item) * ROW_H));
+	ui.style(slot.root).set(P::Top, px(item) * ROW_H);
 	for cell in [slot.refs, slot.lanes, slot.msg, slot.author] {
 		ui.clear_children(cell);
 	}
@@ -1362,7 +1365,7 @@ fn fill_commit(
 		let av =
 			avatar::mount(app, slot.lanes, &commit.author, &commit.email, &format!("kg-av l{color}"));
 		let x = lane_x(lane) - AVATAR_R;
-		app.ui.set_style_prop(av, "left", &format!("{x}px"));
+		app.ui.style(av).set(P::Left, x);
 		app.ui.toggle_class(av, "head", head);
 	}
 	// Message (after the lane bar closing the band), author, date, SHA.

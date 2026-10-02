@@ -67,7 +67,7 @@ use stencil_textbuf::{
 };
 use stencil_ui::{
 	EditContext, NodeId, TimerId, Ui,
-	css::{Property, Value},
+	css::{Length, Property as P, Value},
 	gfx, ui,
 };
 
@@ -679,8 +679,7 @@ impl CodeView {
 		let x = x.min(view_w - note_w - 4.0).max(gutter);
 		// Window px into the note's style: over its zoom.
 		let z = f64::from(ui.current_zoom(node));
-		ui.set_style_prop(node, "top", &format!("{}px", y / z));
-		ui.set_style_prop(node, "left", &format!("{}px", x / z));
+		ui.style(node).set(P::Top, y / z).set(P::Left, x / z);
 	}
 
 	/// Sets the stored versions git markers compare against (the index and
@@ -964,7 +963,7 @@ impl CodeView {
 		let first = (top as f64).mul_add(row_h, -self.offset()) + (row_h - bar_h) * 0.5;
 		let floor = (end as f64).mul_add(row_h, -self.offset()) - bar_h;
 		let y = first.max(floor.min(2.0));
-		ui.set_style_prop(node, "top", &format!("{}px", y / z));
+		ui.style(node).set(P::Top, y / z);
 	}
 
 	/// The hunks against the git base (for the host's status or navigation).
@@ -1049,7 +1048,7 @@ impl CodeView {
 				edge - root.y
 			});
 		let z = ui.current_zoom(node);
-		ui.set_style_prop(node, "top", &format!("{}px", y / z));
+		ui.style(node).set(P::Top, y / z);
 	}
 
 	/// Reverts the peeked hunk to the base's lines (one undoable edit);
@@ -1766,22 +1765,23 @@ impl CodeView {
 		let mut changed = false;
 		self.zoom = ui.current_zoom(self.root);
 		let px = f32::from(self.font) * self.zoom;
-		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+		let face = ui.node(self.probe).style.computed.get(P::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
 		let resized = self.metrics.is_none_or(|m| m.font != px);
 		if refaced || resized {
 			let h = (px * self.line_height).round();
 			if resized {
 				// Both are multiplied by the zoom: the row is `h` window px.
-				ui.set_style_prop(self.root, "--ed-fs", &format!("{}px", self.font));
-				ui.set_style_prop(self.root, "--ed-lh", &format!("{}px", h / self.zoom));
+				ui.style(self.root)
+					.var("--ed-fs", Length::Px(f32::from(self.font)))
+					.var("--ed-lh", Length::Px(h / self.zoom));
 				ui.flush();
 			}
 			let w = ui.box_size(self.probe)[0] / PROBE as f32;
 			if w <= 0.0 {
 				return false;
 			}
-			let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+			let face = ui.node(self.probe).style.computed.get(P::FontFamily);
 			self.face = Some(face.clone());
 			self.metrics = Some(Metrics { font: px, w, h });
 			{
@@ -1852,7 +1852,7 @@ impl CodeView {
 			self.size[1] = (self.map.rows() as f64 * h) as f32;
 			if self.size[1] != self.height {
 				self.height = self.size[1];
-				ui.set_style_prop(self.root, "height", &format!("{}px", self.size[1] / self.zoom));
+				ui.style(self.root).set(P::Height, self.size[1] / self.zoom);
 			}
 		}
 		// Measure what shows (wrap), then settle the anchor's row.

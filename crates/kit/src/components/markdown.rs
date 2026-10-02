@@ -64,7 +64,9 @@ use stencil_markdown::{
 };
 use stencil_math::{Paint, Style};
 use stencil_ui::{
-	Component, EventKind, Handle, HasUi, ImageKey, Key, NodeId, PaintCx, Tag, Ui, gfx,
+	Component, EventKind, Handle, HasUi, ImageKey, InlineStyle, Key, NodeId, PaintCx, Tag, Ui,
+	css::{Length, Property as P, Value},
+	gfx,
 };
 
 use crate::{
@@ -821,7 +823,11 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				// marker text is the item's own `list-style-type` string.
 				self
 					.ui
-					.set_style(li, format!("list-style-type:\"{}. \"", n.saturating_add(k)));
+					.set_style(
+						li,
+						InlineStyle::new()
+							.with(P::ListStyleType, Value::Str(format!("{}. ", n.saturating_add(k)))),
+					);
 			}
 			let t = self.el(li, Tag::Span, &["li-t"]);
 			let mut blocks = item.blocks.iter();
@@ -1075,7 +1081,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			.set_attr(svg, "viewBox", format!("0 {} {} {total}", -math.height, math.width));
 		self
 			.ui
-			.set_style(svg, format!("width:{}em;height:{total}em", math.width));
+			.set_style(
+				svg,
+				InlineStyle::new()
+					.with(P::Width, Length::Em(math.width))
+					.with(P::Height, Length::Em(total)),
+			);
 		self.ui.set_attr(svg, "role", "img");
 		self.ui.set_attr(svg, "aria-label", tex.to_owned());
 		let fence = if matches!(style, Style::Display) {
@@ -1108,7 +1119,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	fn chip(&mut self, parent: NodeId, color: Rgba8) {
 		let chip = self.el(parent, Tag::Span, &["chip"]);
 		self.ui.set_attr(chip, "aria-hidden", "true");
-		self.ui.set_style(chip, format!("background:{color}"));
+		self.ui
+			.set_style(chip, InlineStyle::new().with_text(P::Background, &color.to_string()));
 	}
 
 	/// The inline content of a block (paragraph, heading, cell, tight item):
@@ -1206,9 +1218,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 						// the text's. `vertical-align` (unlike a negative margin)
 						// keeps the depth inside the line box, so deep formulas
 						// push the next line down instead of overlapping it.
-						self
-							.ui
-							.set_style_prop(svg, "vertical-align", &format!("{}em", -depth));
+						self.ui.style(svg).set(P::VerticalAlign, Length::Em(-depth));
 					}
 					self.unit(span);
 				},

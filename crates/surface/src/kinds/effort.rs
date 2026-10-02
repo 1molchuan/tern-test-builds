@@ -18,7 +18,7 @@ use stencil_term::Node;
 use stencil_ui::{
 	HasUi, NodeId, Tag, Ui,
 	anim::{KeyframeSpec, Timing},
-	css::Property,
+	css::{Length, Property, Value},
 };
 
 use crate::{
@@ -103,9 +103,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let (n, token) = step.unwrap_or((0, "thinkingOff"));
 	ui.set_attr(el, "aria-valuenow", n.to_string());
-	let dash = format!("{:.4} 1", n as f64 / (LADDER.len() - 1) as f64);
-	ui.set_style_prop(arc, "stroke-dasharray", &dash);
-	ui.set_style_prop(arc, "stroke", &tokens::fill_color(token).unwrap_or_default());
+	let frac = n as f32 / (LADDER.len() - 1) as f32;
+	let dash = format!("{frac} 1");
+	ui.style(arc)
+		.set(Property::StrokeDasharray, Value::Dashes(vec![Length::Px(frac), Length::Px(1.0)]))
+		.text(Property::Stroke, &tokens::fill_color(token).unwrap_or_default());
 	ui.toggle_class(arc, "sf-hidden", n == 0);
 	if first && !still && n > 0 {
 		ui.animate(

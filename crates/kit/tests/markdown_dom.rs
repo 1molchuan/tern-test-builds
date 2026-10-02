@@ -17,7 +17,8 @@ use std::{fmt::Write as _, fs, path::PathBuf};
 use serde_json::Value;
 use stencil_kit::MarkdownView;
 use stencil_ui::{
-	Component, HasUi, InputEvent, Modifiers, NodeId, NodeKind, Pointer, PointerButton, Ui, css,
+	Component, HasUi, InlineStyle, InputEvent, Modifiers, NodeId, NodeKind, Pointer, PointerButton,
+	Ui, css,
 	input::selection_text,
 };
 
@@ -135,7 +136,7 @@ fn style_of(css_text: &str) -> String {
 	}
 	let (decls, errors) = css::parse_inline(css_text);
 	assert!(errors.is_empty(), "bad inline style {css_text:?}");
-	format!("{decls:?}")
+	format!("{:?}", InlineStyle::from(decls))
 }
 
 /// Decodes the page's `esc()` entities.
@@ -248,11 +249,7 @@ fn from_dom(ui: &Ui<App>, id: NodeId, in_pre: bool) -> N {
 				.iter()
 				.filter_map(|(k, v)| v.text().map(|v| (k.text().to_string(), v.into_owned())))
 				.collect();
-			let style = if node.inline_style.is_empty() {
-				String::new()
-			} else {
-				format!("{:?}", node.inline_style)
-			};
+			let style = node.inline.as_deref().map(|i| format!("{i:?}")).unwrap_or_default();
 			N::element(name, classes, attrs, style, children, in_pre)
 		},
 	}

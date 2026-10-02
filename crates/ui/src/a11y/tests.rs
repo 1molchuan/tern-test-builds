@@ -11,7 +11,10 @@ use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
 use rustc_hash::FxHashSet;
 
 use super::{Pending, WINDOW, node_id};
-use crate::{AccessibleText, EditContext, Event, EventKind, NodeId, PointerButton, Tag, Ui, gfx};
+use crate::{
+	AccessibleText, EditContext, Event, EventKind, InlineStyle, NodeId, PointerButton, Tag, Ui,
+	css::Property, gfx,
+};
 
 struct App {
 	ui:  Ui<Self>,
@@ -443,8 +446,9 @@ fn a_moved_layer_carries_its_content() {
 	let mut app = app();
 	let body = app.ui.body();
 	let layer = el(&mut app, body, Tag::Section, &[("aria-label", "Transcript")]);
-	let place = |top: f32| format!("position:absolute;left:0;width:300px;top:{top}px");
-	app.ui.set_style(layer, &place(0.0));
+	let place =
+		|top: f32| InlineStyle::from("position:absolute;left:0;width:300px").with(Property::Top, top);
+	app.ui.set_style(layer, place(0.0));
 	let mut rows = Vec::new();
 	let mut texts = Vec::new();
 	for row in 0..12 {
@@ -460,7 +464,7 @@ fn a_moved_layer_carries_its_content() {
 	check_rects(&platform, &app, &boxes, "start");
 
 	for (step, top) in [("moved", -120.0), ("moved again", 37.5)] {
-		app.ui.set_style(layer, &place(top));
+		app.ui.set_style(layer, place(top));
 		assert_eq!(platform.sync(&mut app, step), 1, "{step}: the layer alone, not its rows");
 		check_rects(&platform, &app, &boxes, step);
 	}

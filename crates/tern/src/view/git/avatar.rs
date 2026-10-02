@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 use stencil_git::{Waker, avatars};
 use stencil_ui::{
 	ImageKey, NodeId, PaintCx, Tag, Ui,
+	css::Property as P,
 	gfx::{self, ImageData, ImageFormat},
 };
 
@@ -86,11 +87,8 @@ pub fn mount(app: &mut Tern, parent: NodeId, name: &str, email: &str, class: &st
 		ui.add_class(root, c);
 	}
 	ui.set_attr(root, "title", format!("{name} <{email}>"));
-	ui.set_style_prop(
-		root,
-		"background",
-		&stencil_kit::avatar_background(if key.is_empty() { name } else { &key }),
-	);
+	ui.style(root)
+		.text(P::Background, &stencil_kit::avatar_background(if key.is_empty() { name } else { &key }));
 	ui.append_text(root, &stencil_kit::initials(name));
 	let images = Rc::clone(&avatars.images);
 	let painted = key.clone();

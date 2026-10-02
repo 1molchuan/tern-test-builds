@@ -9,7 +9,7 @@
 //! - `m.el` is the node's element (`.sf.sf-<kind>`, common props applied by the
 //!   view). Build inside it on `pass.first`, patch on `pass.props`. Never
 //!   `set_style` on `m.el` (inline style there is the common props'); classes,
-//!   attributes and `set_style_prop` are fine.
+//!   attributes and `ui.style(el).set(…)` are fine.
 //! - Container kinds set `m.slot` (default `m.el`) and the view reconciles
 //!   children into it after `render`.
 //! - Kinds that own their children ([`Children::Own`]) are rendered on every

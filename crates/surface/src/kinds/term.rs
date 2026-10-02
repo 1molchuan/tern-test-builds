@@ -27,7 +27,10 @@ use std::borrow::Cow;
 use stencil_icons::Icon;
 use stencil_term::{Kind, Node};
 use stencil_termview::mini::Mini;
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{
+	EventKind, HasUi, NodeId, Tag, Ui,
+	css::{Length, Property as P},
+};
 
 use crate::{
 	kinds::chips,
@@ -88,7 +91,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	mini.set_cell(cx.ui, font, w, h);
 	// The grid is the terminal's, in window px: it undoes the region's zoom.
 	cx.ui
-		.set_style_prop(mini.root(), "zoom", &cx.st.zoom.recip().to_string());
+		.style(mini.root())
+		.set(P::Zoom, cx.st.zoom.recip());
 	if rows {
 		let lines: Vec<&str> = p.arr("lines").iter().filter_map(|v| v.as_str()).collect();
 		let cols = p
@@ -285,12 +289,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	// Scrolling still repicks the painted window below, but does not rewrite
 	// the same geometry (or parse three inline declarations) on every fit.
 	if t.geometry != Some(geometry) {
+		cx.ui.style(clip).var("--sf-clip", Length::Px(geometry[0]));
 		cx.ui
-			.set_style_prop(clip, "--sf-clip", &format!("{}px", geometry[0]));
-		cx.ui
-			.set_style_prop(root, "height", &format!("{}px", geometry[1]));
-		cx.ui
-			.set_style_prop(root, "margin-top", &format!("{}px", geometry[2]));
+			.style(root)
+			.set(P::Height, geometry[1])
+			.set(P::MarginTop, geometry[2]);
 		t.geometry = Some(geometry);
 	}
 	if let Some(more) = t.more {

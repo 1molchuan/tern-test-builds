@@ -346,7 +346,7 @@ fn opacity_transition_advances_with_time() {
 	let (mut doc, root) = document(svg);
 	let dot = doc.children(root)[0];
 	let _ = ours(&gpu, &mut doc, 40, 40, 0.0);
-	doc.set_style_prop(dot, "opacity", "0");
+	doc.style(dot).set(Property::Opacity, 0.0);
 	doc.update(0.0);
 	let image = ours(&gpu, &mut doc, 40, 40, 200.0);
 	let o = doc

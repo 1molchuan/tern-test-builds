@@ -58,8 +58,8 @@ use stencil_kit::{
 use stencil_ui::{
 	Component, Event, EventKind, NodeId, PointerButton, ScrollPhase, Ui,
 	anim::{AnimId, Fill},
-	css::{Property, TimingFunction},
-	gfx, ui,
+	css::{Calc, Length, Position, Property, TimingFunction, TransformFn, Value},
+	gfx, ui, InlineStyle,
 };
 
 use super::{Tern, commands::Command, menus};
@@ -292,7 +292,7 @@ struct Drag {
 	/// Its tilt from its place now (deg), under the lean.
 	tilt:      (f32, f32),
 	/// The transform it shows now.
-	transform: String,
+	transform: Vec<TransformFn>,
 }
 
 /// A glance card leaning toward the pointer over it, one spring per axis
@@ -399,10 +399,9 @@ pub struct Pips {
 	stage:      [f32; 2],
 	/// The stage size the last applied layout was written against.
 	stage_seen: [f32; 2],
-	/// What each `PiP`'s style says (the key it was written from).
-	styles:     Vec<(u64, String, String)>,
-	/// Reused buffer.
-	scratch:    String,
+	/// What each `PiP`'s style says (the key it was written from) and the
+	/// resting transform it shows (`None`: unknown, the next one is written).
+	styles:     Vec<(u64, InlineStyle, Option<Vec<TransformFn>>)>,
 	/// Cards in flight.
 	flights:    Vec<Flight>,
 	/// A card being dragged.
@@ -684,9 +683,10 @@ fn peek_of(deck: Deck, bottom: bool) -> Option<(f32, f32)> {
 	}
 }
 
-/// Writes a card's transform into `out`: offset (px), deck peek, tilt.
+/// Writes a card's transform into `out`: offset (px), deck peek, tilt
+/// (empty is `none`).
 fn write_transform(
-	out: &mut String,
+	out: &mut Vec<TransformFn>,
 	(dx, dy): (f64, f64),
 	(yaw, pitch): (f32, f32),
 	peek: Option<(f32, f32)>,
@@ -694,12 +694,12 @@ fn write_transform(
 	out.clear();
 	let flat = yaw.abs() < 0.01 && pitch.abs() < 0.01;
 	if dx.abs() < 0.005 && dy.abs() < 0.005 && flat && peek.is_none() {
-		out.push_str("none");
 		return;
 	}
-	let _ = write!(out, "translate({dx:.2}px,{dy:.2}px)");
+	out.push(TransformFn::translate(dx, dy));
 	if let Some((lift, scale)) = peek {
-		let _ = write!(out, " translateY({lift:.2}px) scale({scale:.3})");
+		out.push(TransformFn::translate_y(lift));
+		out.push(TransformFn::scale(scale));
 	}
 	if !flat {
 		// Turned about its outer edges, which stay where the flat card has
@@ -710,42 +710,57 @@ fn write_transform(
 		let reach = if peek.is_some() { 100.0 } else { 50.0 };
 		let side = |a: f32| if a.abs() < 0.01 { 0.0 } else { a.signum() };
 		let (px, py) = (-side(yaw) * 50.0, side(pitch) * reach);
-		let _ = write!(
-			out,
-			" perspective({PERSPECTIVE}px) translate({px}%,{py}%) rotateY({yaw:.3}deg) \
-			 rotateX({pitch:.3}deg) translate({}%,{}%)",
-			-px, -py
-		);
+		out.extend([
+			TransformFn::Perspective(Some(Length::Px(PERSPECTIVE))),
+			TransformFn::translate(Length::Percent(px), Length::Percent(py)),
+			TransformFn::Rotate { x: 0.0, y: 1.0, z: 0.0, angle: yaw },
+			TransformFn::Rotate { x: 1.0, y: 0.0, z: 0.0, angle: pitch },
+			TransformFn::translate(Length::Percent(-px), Length::Percent(-py)),
+		]);
 	}
 }
 
-/// A transform string (allocating: keyframes).
+/// A transform's keyframe text (allocating: keyframes take CSS text).
 fn transform_of(offset: (f64, f64), t: (f32, f32), peek: Option<(f32, f32)>) -> String {
+	let mut fns = Vec::new();
+	write_transform(&mut fns, offset, t, peek);
+	if fns.is_empty() {
+		return String::from("none");
+	}
 	let mut s = String::new();
-	write_transform(&mut s, offset, t, peek);
+	for f in &fns {
+		let sep = if s.is_empty() { "" } else { " " };
+		let _ = match f {
+			TransformFn::Translate(x, y, z) => write!(s, "{sep}translate3d({x},{y},{z})"),
+			TransformFn::Scale(x, y, z) => write!(s, "{sep}scale3d({x},{y},{z})"),
+			TransformFn::Rotate { x, y, z, angle } => {
+				write!(s, "{sep}rotate3d({x},{y},{z},{angle}deg)")
+			},
+			TransformFn::Perspective(Some(d)) => write!(s, "{sep}perspective({d})"),
+			_ => unreachable!("write_transform writes translate, scale, rotate, perspective"),
+		};
+	}
 	s
 }
 
 /// `calc(<frac>% ± <px>px)`: stage-relative anchoring.
-fn anchor(out: &mut String, frac: f32, px: f32) {
-	let pct = frac * 100.0;
-	if px < 0.0 {
-		let _ = write!(out, "calc({pct:.4}% - {:.2}px)", -px);
-	} else {
-		let _ = write!(out, "calc({pct:.4}% + {px:.2}px)");
-	}
+fn anchor(frac: f32, px: f32) -> Length {
+	Length::Calc(Box::new(Calc::Sum(
+		Box::new(Calc::Leaf(Length::Percent(frac * 100.0))),
+		Box::new(Calc::Leaf(Length::Px(px))),
+	)))
 }
 
 /// Box `b` anchored to its frame's `corner` edges on a stage of `size`, as
 /// `left/top/width/height`.
-fn box_style(out: &mut String, b: gfx::Rect, f: &Framing, corner: Corner, size: [f32; 2]) {
+fn box_style(b: gfx::Rect, f: &Framing, corner: Corner, size: [f32; 2]) -> InlineStyle {
 	let fx = if corner.right() { f.fx.1 } else { f.fx.0 };
 	let fy = if corner.bottom() { f.fy.1 } else { f.fy.0 };
-	out.push_str("left:");
-	anchor(out, fx, b.x - fx * size[0]);
-	out.push_str(";top:");
-	anchor(out, fy, b.y - fy * size[1]);
-	let _ = write!(out, ";width:{:.0}px;height:{:.0}px", b.w, b.h);
+	InlineStyle::new()
+		.with(Property::Left, anchor(fx, b.x - fx * size[0]))
+		.with(Property::Top, anchor(fy, b.y - fy * size[1]))
+		.with(Property::Width, b.w.round())
+		.with(Property::Height, b.h.round())
 }
 
 /// Linear interpolation between rects.
@@ -1249,11 +1264,8 @@ fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
 		.find(|m| m.pane == p.pane)
 		.and_then(|m| m.hold);
 	let bx = hold.unwrap_or(p.bx);
-	let mut s = std::mem::take(&mut app.pip.scratch);
-	s.clear();
-	box_style(&mut s, bx, &p.frame, p.corner, app.pip.stage);
-	let _ = write!(s, ";z-index:{}", p.z);
-	page_vars(app, &mut s, bx, p);
+	let s = box_style(bx, &p.frame, p.corner, app.pip.stage).with(Property::ZIndex, p.z);
+	let s = page_vars(app, s, bx, p);
 	let styles = &mut app.pip.styles;
 	let changed = match styles.iter_mut().find(|(id, ..)| *id == p.pane) {
 		Some((_, key, _)) if *key == s => false,
@@ -1262,15 +1274,15 @@ fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
 			true
 		},
 		None => {
-			styles.push((p.pane, s.clone(), String::new()));
+			styles.push((p.pane, s.clone(), None));
 			true
 		},
 	};
 	if changed {
-		app.ui.set_style(root, s.as_str());
+		app.ui.set_style(root, s);
 		// The inline transform went with the old declarations.
 		if let Some(entry) = app.pip.styles.iter_mut().find(|(id, ..)| *id == p.pane) {
-			entry.2.clear();
+			entry.2 = None;
 		}
 		// A held card keeps following the pointer.
 		if let Some(d) = app
@@ -1280,10 +1292,9 @@ fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
 			.filter(|d| d.pane == p.pane && d.lifted)
 		{
 			let t = d.transform.clone();
-			app.ui.set_style_prop(root, "transform", &t);
+			app.ui.style(root).set(Property::Transform, t);
 		}
 	}
-	app.pip.scratch = s;
 }
 
 /// A browser `PiP`'s page variables for its card at `bx`: the page keeps its
@@ -1293,9 +1304,9 @@ fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
 /// spans whole device px (its edges sit on pixels) and written exactly
 /// (shortest round trip). A held box (a morph) keeps them too, or the page
 /// slot would collapse and relayout the page.
-fn page_vars(app: &Tern, s: &mut String, bx: gfx::Rect, p: &Placed) {
+fn page_vars(app: &Tern, s: InlineStyle, bx: gfx::Rect, p: &Placed) -> InlineStyle {
 	let Some((nw, nh)) = natural(app, p.pane) else {
-		return;
+		return s;
 	};
 	let bar = if p.mode == Mode::Glance { 0.0 } else { KIT_BAR };
 	let top = (STRIP + bar) * super::zoom::factor(app);
@@ -1303,19 +1314,24 @@ fn page_vars(app: &Tern, s: &mut String, bx: gfx::Rect, p: &Placed) {
 	let px = nw * app.ui.scale.max(1.0);
 	let scale = ((fit * px + 1e-3).floor() / px).max(0.05);
 	let pr = (p.frame.r - EDGE).max(0.0) / scale;
-	let _ = write!(s, ";--pip-nw:{nw:.0}px;--pip-nh:{nh:.0}px;--pip-s:{scale};--pip-pr:{pr:.2}px");
+	s.with_var("--pip-nw", Length::Px(nw.round()))
+		.with_var("--pip-nh", Length::Px(nh.round()))
+		.with_var("--pip-s", scale)
+		.with_var("--pip-pr", Length::Px(pr))
 }
 
 /// Sets `PiP` `pane`'s resting transform unless it already shows it.
-fn set_transform(app: &mut Tern, root: NodeId, pane: u64, value: &str) {
+fn set_transform(app: &mut Tern, root: NodeId, pane: u64, value: &[TransformFn]) {
 	let entry = app.pip.styles.iter_mut().find(|(id, ..)| *id == pane);
 	match entry {
-		Some((_, _, t)) if t == value => {},
+		Some((_, _, Some(t))) if t.as_slice() == value => {},
 		Some((_, _, t)) => {
-			value.clone_into(t);
-			app.ui.set_style_prop(root, "transform", value);
+			*t = Some(value.to_vec());
+			app.ui.style(root).set(Property::Transform, value.to_vec());
 		},
-		None => app.ui.set_style_prop(root, "transform", value),
+		None => {
+			app.ui.style(root).set(Property::Transform, value.to_vec());
+		},
 	}
 }
 
@@ -1455,10 +1471,9 @@ fn catch(app: &mut Tern, pane: u64) -> Option<([f64; 2], [f64; 2])> {
 /// Shows card `p` at rest (leaning toward the pointer, when it does).
 fn rest(app: &mut Tern, root: NodeId, p: &Placed) {
 	let t = leaned(app, p.pane, rest_tilt(p));
-	let mut s = std::mem::take(&mut app.pip.scratch);
+	let mut s = Vec::new();
 	write_transform(&mut s, (0.0, 0.0), t, peek_of(p.deck, p.corner.bottom()));
 	set_transform(app, root, p.pane, &s);
-	app.pip.scratch = s;
 }
 
 /// Whether card `p` rests in its box, free to lean: a whole glance card no
@@ -1562,7 +1577,8 @@ fn step_leans(app: &mut Tern) -> bool {
 			let t = leaned(app, pane, tilt);
 			if let Some(d) = app.pip.drag.as_mut() {
 				write_transform(&mut d.transform, offset, t, None);
-				app.ui.set_style_prop(root, "transform", &d.transform);
+				let t = d.transform.clone();
+				app.ui.style(root).set(Property::Transform, t);
 			}
 		} else if let Some(p) = placed
 			&& let Some(root) = app.stage.pane_root(pane)
@@ -1881,14 +1897,12 @@ fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 
 /// Writes card `p`'s box held at `hold` (a shrink showing).
 fn write_held(app: &mut Tern, root: NodeId, p: &Placed, hold: gfx::Rect) {
-	let mut s = String::new();
-	box_style(&mut s, hold, &p.frame, p.corner, app.pip.stage);
-	let _ = write!(s, ";z-index:{}", p.z);
-	page_vars(app, &mut s, hold, p);
-	app.ui.set_style(root, s.as_str());
+	let s = box_style(hold, &p.frame, p.corner, app.pip.stage).with(Property::ZIndex, p.z);
+	let s = page_vars(app, s, hold, p);
+	app.ui.set_style(root, s.clone());
 	if let Some(entry) = app.pip.styles.iter_mut().find(|(id, ..)| *id == p.pane) {
 		entry.1 = s;
-		entry.2.clear();
+		entry.2 = None;
 	}
 	rest(app, root, p);
 }
@@ -1907,7 +1921,10 @@ fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 	let (cw, ch) = (to.w / s, to.h / s);
 	let radius = var_px(&app.ui, app.stage.root(), "--pip-r").unwrap_or(12.0);
 	write_held(app, root, p, from);
-	app.ui.set_style_prop(root, "transform-origin", "0 0");
+	app.ui.style(root).set(
+		Property::TransformOrigin,
+		Value::Position(Position { x: Length::ZERO, y: Length::ZERO }),
+	);
 	let spring = STACK;
 	let (keys, ms) = stencil_kit::motion::spring_frames(spring.k, spring.c, |x, _, _| {
 		let q = x as f32;
@@ -1936,7 +1953,9 @@ fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 			app.ui.anim_cancel(m.anim);
 		}
 		if let Some(root) = app.stage.pane_root(pane) {
-			app.ui.set_style_prop(root, "transform-origin", "50% 50%");
+			app.ui
+				.style(root)
+				.set(Property::TransformOrigin, Value::Position(Position::center()));
 			// Laid out at PiP size now: the tilt comes in from flat.
 			if let Some(p) = app.pip.laid.iter().find(|p| p.pane == pane).cloned() {
 				tilt_in(app, root, &p);
@@ -2092,9 +2111,7 @@ fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 			continue;
 		};
 		let corner = Corner::of(t.side == Side::Right, false);
-		let mut s = String::new();
-		box_style(&mut s, t.bx, &t.frame, corner, size);
-		app.ui.set_style(node, s.as_str());
+		app.ui.set_style(node, box_style(t.bx, &t.frame, corner, size));
 		app.ui.toggle_class(node, "on", true);
 		app.ui.toggle_class(node, "r", t.side == Side::Right);
 		let fresh = !app.pip.tabs_laid.iter().any(|x| x.pane == t.pane)
@@ -2186,10 +2203,9 @@ fn sync_chips(app: &mut Tern, placed: &[Placed]) {
 		} else {
 			p.bx.y + p.bx.h - ch / 2.0
 		};
-		let mut s = String::new();
-		box_style(&mut s, gfx::Rect::new(x, y, cw, ch), &p.frame, p.corner, size);
-		let _ = write!(s, ";z-index:{}", p.z + 1);
-		app.ui.set_style(node, s.as_str());
+		let s = box_style(gfx::Rect::new(x, y, cw, ch), &p.frame, p.corner, size)
+			.with(Property::ZIndex, p.z + 1);
+		app.ui.set_style(node, s);
 		app.ui.toggle_class(node, "on", true);
 		app.ui.set_text(node, &format!("+{behind}"));
 		let label = format!("{} pictures in picture, {}", behind + 1, p.corner.label());
@@ -2279,7 +2295,7 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 		armed: None,
 		mode,
 		tilt: (0.0, 0.0),
-		transform: String::new(),
+		transform: Vec::new(),
 	});
 	// Layered before it moves, so the first move composites a cached raster.
 	app.ui.add_class(root, "pip-lift");
@@ -2295,13 +2311,13 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 fn lifted(app: &mut Tern, root: NodeId) {
 	app.ui.add_class(root, "pip-moving");
 	app.ui.add_class(root, "pip-dragging");
-	app.ui.set_style_prop(root, "z-index", "27");
+	app.ui.style(root).set(Property::ZIndex, 27);
 	// The drag writes its own z-index and transform: the landing rewrites
 	// both, even when it rests where it was.
 	let pane = app.pip.drag.as_ref().map(|d| d.pane);
 	if let Some(entry) = app.pip.styles.iter_mut().find(|(id, ..)| Some(*id) == pane) {
-		entry.1.clear();
-		entry.2.clear();
+		entry.1 = InlineStyle::new();
+		entry.2 = None;
 	}
 	app.pip.fan = None;
 	app.ui.toggle_class(app.pip.guides, "on", true);
@@ -2367,10 +2383,11 @@ fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 	};
 	d.tilt = t;
 	write_transform(&mut d.transform, offset, shown, None);
-	app.ui.set_style_prop(root, "transform", &d.transform);
+	let t = d.transform.clone();
+	app.ui.style(root).set(Property::Transform, t);
 	// The card's cached rest transform no longer shows: the landing writes it.
 	if let Some(entry) = app.pip.styles.iter_mut().find(|(id, ..)| *id == pane) {
-		entry.2.clear();
+		entry.2 = None;
 	}
 	let v = d.tracker.velocity(now);
 	// The corner the throw would take, previewed by the guides.
@@ -2389,9 +2406,14 @@ fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 		gfx::Rect::new(f.px.x + inset, f.px.y + inset, f.px.w - 2.0 * inset, f.px.h - 2.0 * inset)
 	});
 	if changed_frame && let Some(r) = guide {
-		let style =
-			format!("left:{:.1}px;top:{:.1}px;width:{:.1}px;height:{:.1}px", r.x, r.y, r.w, r.h);
-		app.ui.set_style(app.pip.guides, style.as_str());
+		app.ui.set_style(
+			app.pip.guides,
+			InlineStyle::new()
+				.with(Property::Left, r.x)
+				.with(Property::Top, r.y)
+				.with(Property::Width, r.w)
+				.with(Property::Height, r.h),
+		);
 	}
 	// One accent bracket turns and slides between corners by transform:
 	// one restyle and no layout when the target changes, nothing otherwise.
@@ -2402,16 +2424,19 @@ fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 				let x = if c.right() { r.w - BRACKET } else { 0.0 };
 				let y = if c.bottom() { r.h - BRACKET } else { 0.0 };
 				let turn = match c {
-					Corner::TopLeft => 0,
-					Corner::TopRight => 90,
-					Corner::BottomRight => 180,
-					Corner::BottomLeft => 270,
+					Corner::TopLeft => 0.0,
+					Corner::TopRight => 90.0,
+					Corner::BottomRight => 180.0,
+					Corner::BottomLeft => 270.0,
 				};
-				format!("opacity:1;transform:translate({x:.1}px,{y:.1}px) rotate({turn}deg)")
+				InlineStyle::new().with(Property::Opacity, 1.0).with(
+					Property::Transform,
+					vec![TransformFn::translate(x, y), TransformFn::rotate(turn)],
+				)
 			},
-			_ => String::from("opacity:0"),
+			_ => InlineStyle::new().with(Property::Opacity, 0.0),
 		};
-		app.ui.set_style(app.pip.hot, style.as_str());
+		app.ui.set_style(app.pip.hot, style);
 	}
 	dock_band(app, local, v, shift, now);
 }
@@ -3641,7 +3666,7 @@ fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_window::CommandError> {
 		armed: None,
 		mode: mode_of(app, id),
 		tilt: (0.0, 0.0),
-		transform: String::new(),
+		transform: Vec::new(),
 	});
 	app.ui.add_class(root, "pip-lift");
 	lifted(app, root);

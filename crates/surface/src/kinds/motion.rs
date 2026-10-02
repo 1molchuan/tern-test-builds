@@ -453,13 +453,14 @@ fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, p: Props<'_>, m: &mut Mounted) {
 	ui.toggle_class(el, "kitt", mode == "kitt");
 	if let Some(palette) = p.obj("palette") {
 		for (key, var) in [("low", "--sh-lo"), ("mid", "--sh-mid"), ("high", "--sh-hi")] {
-			match palette
+			let text = match palette
 				.str(key)
 				.and_then(|t| tokens::span_classes(t).first().copied())
 			{
-				Some(token) => ui.set_style_prop(el, var, &format!("var(--sf-c-{token})")),
-				None => ui.set_style_prop(el, var, "initial"),
-			}
+				Some(token) => format!("var(--sf-c-{token})"),
+				None => "initial".to_owned(),
+			};
+			ui.style(el).var(var, &text);
 		}
 	}
 	let d = m.state::<Drawn>();
@@ -507,7 +508,9 @@ fn progress<A: HasUi>(ui: &mut Ui<A>, p: Props<'_>, m: &mut Mounted) {
 	if let Some(v) = p.num("value") {
 		let pct = (v.clamp(0.0, 1.0) * 100.0).round();
 		ui.remove_class(el, "indeterminate");
-		ui.set_style_prop(fill, "width", &format!("{pct}%"));
+		#[expect(clippy::cast_possible_truncation, reason = "a whole percentage")]
+		let width = stencil_ui::css::Length::Percent(pct as f32);
+		ui.style(fill).set(Property::Width, width);
 		ui.set_attr(el, "aria-valuenow", format!("{pct}"));
 	} else {
 		ui.add_class(el, "indeterminate");

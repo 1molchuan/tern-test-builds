@@ -17,7 +17,10 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use stencil_ui::{Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{
+	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, Tag, Ui,
+	css::{Length, Property as P},
+};
 
 /// Resize callback: the first pane's new fraction.
 type OnResize<A> = Rc<dyn Fn(&mut A, f32)>;
@@ -138,7 +141,7 @@ impl SplitHandle {
 	/// sizes still hold in layout). No callback runs.
 	pub fn set_fraction<A: 'static>(self, ui: &mut Ui<A>, fraction: f32) {
 		let f = fraction.clamp(0.0, 1.0);
-		ui.set_style_prop(self.first, "flex-basis", &format!("{:.3}%", f * 100.0));
+		ui.style(self.first).set(P::FlexBasis, Length::Percent(f * 100.0));
 		ui.set_attr(self.grip, "data-f", format!("{f:.4}"));
 		ui.set_attr(self.grip, "aria-valuenow", format!("{:.0}", f * 100.0));
 	}
@@ -198,9 +201,9 @@ impl<A: HasUi> Component<A> for Split<A> {
 		ui.set_attr(grip, "aria-orientation", if col { "horizontal" } else { "vertical" });
 		ui.set_attr(grip, "aria-valuemin", "0");
 		ui.set_attr(grip, "aria-valuemax", "100");
-		let dim = if col { "min-height" } else { "min-width" };
-		ui.set_style_prop(first, dim, &format!("{}px", self.min[0]));
-		ui.set_style_prop(second, dim, &format!("{}px", self.min[1]));
+		let dim = if col { P::MinHeight } else { P::MinWidth };
+		ui.style(first).set(dim, self.min[0]);
+		ui.style(second).set(dim, self.min[1]);
 		for n in [first, grip, second] {
 			ui.append(root, n);
 		}

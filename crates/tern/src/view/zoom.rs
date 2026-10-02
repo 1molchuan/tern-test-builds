@@ -52,7 +52,7 @@ pub fn factor(app: &Tern) -> f32 {
 pub fn sync(app: &mut Tern) {
 	let zoom = factor(app);
 	let html = app.ui.root();
-	app.ui.set_style_prop(html, "--tn-zoom", &zoom.to_string());
+	app.ui.style(html).var("--tn-zoom", zoom);
 }
 
 /// Listens for pinches anywhere in the window.

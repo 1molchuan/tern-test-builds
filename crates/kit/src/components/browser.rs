@@ -68,7 +68,9 @@ use std::{fmt::Write as _, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	Component, Event, HasUi, Key, NodeId, PaintCx, Painter, Ui, WebEvent, WebNav, gfx, ui,
+	Component, Event, HasUi, Key, NodeId, PaintCx, Painter, Ui, WebEvent, WebNav,
+	css::{Length, Property as P},
+	gfx, ui,
 };
 
 /// What a blank page is called until it shows one.
@@ -527,7 +529,7 @@ impl BrowserView {
 		ui.toggle_class(self.root, "failed", page.error.is_some());
 		ui.toggle_class(self.loading, "on", page.loading.is_some());
 		let width = page.loading.map_or(0.0, |p| (p * 100.0).clamp(8.0, 100.0));
-		ui.set_style_prop(self.loading, "width", &format!("{width}%"));
+		ui.style(self.loading).set(P::Width, Length::Percent(width));
 		self.page = page.clone();
 	}
 }

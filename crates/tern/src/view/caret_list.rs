@@ -20,7 +20,9 @@
 use std::rc::Rc;
 
 use stencil_icons::Icon;
-use stencil_ui::{Component, EventKind, NodeId, ScrollBlock, Ui, gfx::Rect, ui};
+use stencil_ui::{
+	Component, EventKind, InlineStyle, NodeId, ScrollBlock, Ui, css::Property as P, gfx::Rect, ui,
+};
 
 use super::Tern;
 
@@ -114,11 +116,13 @@ impl CaretList {
 		let left = caret.x.min(WIDTH.mul_add(-z, vw)).max(8.0) / z;
 		let below = caret.y + caret.h + GAP;
 		let style = if HEIGHT.mul_add(z, below) > vh && caret.y > HEIGHT * z {
-			format!("left:{left}px;bottom:{}px", (vh - caret.y + GAP) / z)
+			InlineStyle::new()
+				.with(P::Left, left)
+				.with(P::Bottom, (vh - caret.y + GAP) / z)
 		} else {
-			format!("left:{left}px;top:{}px", below / z)
+			InlineStyle::new().with(P::Left, left).with(P::Top, below / z)
 		};
-		ui.set_style(r.root, style.as_str());
+		ui.set_style(r.root, style);
 		Self { root: r.root, doc: r.doc, rows: nodes, sel: 0 }
 	}
 

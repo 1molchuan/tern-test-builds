@@ -1261,7 +1261,7 @@ fn first_focusable(ui: &Ui<Tern>, node: NodeId) -> Option<NodeId> {
 fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	let list = d.n.rows;
 	ui.clear_children(list);
-	ui.set_style_prop(list, "--sq-cols", FIELD_COLS);
+	ui.style(list).var("--sq-cols", FIELD_COLS);
 	ui!(ui, list =>
 		<div class="sq-lt-head" role="row">
 			<span>"Name"</span><span>"Type"</span>
@@ -1419,11 +1419,8 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	// Keys.
 	let list = d.n.lists[0];
 	ui.clear_children(list);
-	ui.set_style_prop(
-		list,
-		"--sq-cols",
-		"minmax(150px,1.2fr) 140px minmax(110px,1fr) minmax(200px,2fr)",
-	);
+	ui.style(list)
+		.var("--sq-cols", "minmax(150px,1.2fr) 140px minmax(110px,1fr) minmax(200px,2fr)");
 	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Columns"</span><span>"Type"</span><span>"Name"</span><span>"SQL"</span></div>);
 	let keys = model.of_kind(0);
 	if keys.is_empty() {
@@ -1454,11 +1451,8 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	// Foreign keys.
 	let list = d.n.lists[1];
 	ui.clear_children(list);
-	ui.set_style_prop(
-		list,
-		"--sq-cols",
-		"minmax(140px,1fr) minmax(100px,.8fr) minmax(180px,1.6fr) minmax(200px,2fr)",
-	);
+	ui.style(list)
+		.var("--sq-cols", "minmax(140px,1fr) minmax(100px,.8fr) minmax(180px,1.6fr) minmax(200px,2fr)");
 	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Columns"</span><span>"Name"</span><span>"References"</span><span>"SQL"</span></div>);
 	let fks = model.of_kind(1);
 	if fks.is_empty() {
@@ -1489,7 +1483,7 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	// Checks.
 	let list = d.n.lists[2];
 	ui.clear_children(list);
-	ui.set_style_prop(list, "--sq-cols", "minmax(220px,2fr) minmax(100px,.8fr) minmax(200px,2fr)");
+	ui.style(list).var("--sq-cols", "minmax(220px,2fr) minmax(100px,.8fr) minmax(200px,2fr)");
 	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Check"</span><span>"Name"</span><span>"SQL"</span></div>);
 	let checks = model.of_kind(2);
 	if checks.is_empty() {

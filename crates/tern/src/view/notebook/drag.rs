@@ -7,7 +7,12 @@
 use std::collections::HashMap;
 
 use stencil_kit::motion::{OUT, flip, timing};
-use stencil_ui::{Event, PointerButton, anim::Fill, gfx::Rect};
+use stencil_ui::{
+	Event, PointerButton,
+	anim::Fill,
+	css::{Property as P, TransformFn},
+	gfx::Rect,
+};
 
 use super::{Focus, NotebookView};
 use crate::view::Tern;
@@ -73,7 +78,7 @@ pub fn moved(app: &mut Tern, id: u64, ev: &Event) {
 		drag.moving = true;
 		ui.add_class(me, "lifted");
 	}
-	ui.set_style_prop(me, "transform", &format!("translateY({dy}px)"));
+	ui.style(me).set(P::Transform, TransformFn::translate_y(dy));
 	// The gap under the pointer: before the first cell whose middle is
 	// below it.
 	let mut target = model.cells.len();
@@ -102,7 +107,7 @@ pub fn moved(app: &mut Tern, id: u64, ev: &Event) {
 		stencil_ui::ui!(ui, *list => <div class="nb-drop" aria-hidden="true"/>).root
 	});
 	if let Some(y) = line_y {
-		ui.set_style_prop(line, "top", &format!("{}px", y - origin.y - 1.0));
+		ui.style(line).set(P::Top, y - origin.y - 1.0);
 	}
 }
 
@@ -122,7 +127,7 @@ pub fn up(app: &mut Tern, id: u64, _ev: &Event) {
 	}
 	if let Some(root) = root {
 		app.ui.remove_class(root, "lifted");
-		app.ui.set_style_prop(root, "transform", "");
+		app.ui.style(root).clear(P::Transform);
 	}
 	if !drag.moving {
 		if let Some(view) = app.stage.notebook_mut(id)

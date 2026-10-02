@@ -65,7 +65,9 @@ use std::{
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, Select, SelectHandle};
 use stencil_notebook::CellKind;
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Ui, ui};
+use stencil_ui::{
+	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Ui, css::Length, ui,
+};
 use stencil_window::{DialogId, DialogResult};
 
 pub use self::io::{new_notebook, open_dialog};
@@ -719,9 +721,8 @@ fn sync_view(app: &mut Tern, id: u64) {
 		.map(|i| (i.cell, i.prompt.clone(), i.password));
 	// The cells' text: the editors take the px, the rest zooms by the ratio
 	// (notebook.css).
-	ui.set_style_prop(view.root, "--nb-fs", &format!("{font}px"));
 	let zoom = f32::from(font) / f32::from(DEFAULT_FONT);
-	ui.set_style_prop(view.root, "--nb-zoom", &zoom.to_string());
+	ui.style(view.root).var("--nb-fs", Length::Px(f32::from(font))).var("--nb-zoom", zoom);
 	for (i, cell) in model.cells.iter().enumerate() {
 		let Some(cv) = view.views.get_mut(&cell.key) else {
 			continue;
@@ -847,7 +848,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, sh
 		view.sheet_modes.set_value(ui, sheet.code());
 	}
 	ui.toggle_class(view.root, "sheeted", shown.sheet.0.is_some());
-	ui.set_style_prop(view.root, "--nb-sheet-w", &format!("{}px", shown.sheet.1));
+	ui.style(view.root).var("--nb-sheet-w", Length::Px(f32::from(shown.sheet.1)));
 	ui.toggle_class(view.root, "empty", ready && shown.empty);
 	ui.set_attr(view.root, "aria-label", format!("Notebook {}", block.name()));
 	sync_state(ui, view, block, &shown.phase);
@@ -1356,8 +1357,7 @@ fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 	)]
 	let width = raw.round() as u16;
 	let root = view.root;
-	app.ui
-		.set_style_prop(root, "--nb-sheet-w", &format!("{width}px"));
+	app.ui.style(root).var("--nb-sheet-w", Length::Px(f32::from(width)));
 	app.session.set_notebook_sheet_width(id, width);
 }
 

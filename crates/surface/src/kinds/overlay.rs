@@ -20,12 +20,10 @@
 //! [span.sf-ov-ic, span.sf-ov-title], div.sf-ov-body]]`. The icon shows
 //! for omp panel sheets (`role` `omp.overlay.<name>`, [`sheet_icon`]).
 
-use std::fmt::Write as _;
-
 use serde_json::Value;
 use stencil_icons::Icon;
 use stencil_term::Node;
-use stencil_ui::{HasUi, NodeId, Tag, gfx};
+use stencil_ui::{HasUi, InlineStyle, NodeId, Tag, css::Property as P, gfx};
 
 use crate::{
 	icons,
@@ -172,7 +170,7 @@ struct Ov {
 	/// The anchor.
 	anchor: Option<Anchor>,
 	/// Inline style set on the card by [`fit`].
-	style:  String,
+	style:  InlineStyle,
 }
 
 /// Builds or patches an overlay.
@@ -280,7 +278,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		// CSS places the fixed anchors; clear what fit set for the old one.
 		if !o.style.is_empty() {
 			ui.set_style(card, "");
-			o.style.clear();
+			o.style = InlineStyle::new();
 		}
 		ui.remove_class(card, "above");
 		ui.remove_class(card, "lost");
@@ -335,14 +333,14 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let [w, h] = ui.box_size(card);
 	let natural = css(h - ui.client_size(body)[1] + ui.scroll_size(body)[1]);
 	let at = place(ar, [css(w), natural], ui.box_size(layer).map(css), side);
-	let mut style = format!("left:{:.1}px;top:{:.1}px", at.x, at.y);
+	let mut style = InlineStyle::new().with(P::Left, at.x).with(P::Top, at.y);
 	if natural > at.max_h {
-		let _ = write!(style, ";max-height:{:.1}px", at.max_h);
+		style = style.with(P::MaxHeight, at.max_h);
 	}
 	ui.toggle_class(card, "above", at.side == Side::Above);
 	let o = m.state::<Ov>();
 	if style != o.style {
-		ui.set_style(card, style.as_str());
+		ui.set_style(card, style.clone());
 		o.style = style;
 	}
 }

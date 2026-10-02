@@ -6,6 +6,8 @@
 //! in `0..=1`. `none` for list-valued properties (`box-shadow`, `transform`,
 //! `filter`) is the empty list.
 
+use std::fmt;
+
 use cssparser::{ParseError as CssError, Parser, Token};
 use stencil_color::{
 	Hsl, Rgba, Rgba8, Srgb,
@@ -247,6 +249,72 @@ impl Calc {
 			Self::Max(items) => fold_extremum(items, false),
 			other => other,
 		}
+	}
+}
+
+/// CSS text: `9.6px`, `50%`, `calc(100% - 20px)` (Rust's float formatting never
+/// uses exponent form, which CSS would reject).
+impl fmt::Display for Length {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Px(v) => write!(f, "{v}px"),
+			Self::Percent(v) => write!(f, "{v}%"),
+			Self::Em(v) => write!(f, "{v}em"),
+			Self::Vw(v) => write!(f, "{v}vw"),
+			Self::Vh(v) => write!(f, "{v}vh"),
+			Self::Calc(c) => write!(f, "calc({c})"),
+		}
+	}
+}
+
+/// The inside of a `calc()`: `100% - 20px`, `(1em + 2px) * 3`, `min(10px, 5%)`.
+impl fmt::Display for Calc {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		/// A product/quotient operand, parenthesized when it is a sum or difference.
+		fn operand(c: &Calc, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+			match c {
+				Calc::Sum(..) | Calc::Difference(..) => write!(f, "({c})"),
+				_ => write!(f, "{c}"),
+			}
+		}
+		/// A comma-separated argument list.
+		fn list(name: &str, items: &[Calc], f: &mut fmt::Formatter<'_>) -> fmt::Result {
+			f.write_str(name)?;
+			f.write_str("(")?;
+			for (i, item) in items.iter().enumerate() {
+				if i > 0 {
+					f.write_str(", ")?;
+				}
+				write!(f, "{item}")?;
+			}
+			f.write_str(")")
+		}
+		match self {
+			Self::Leaf(l) => write!(f, "{l}"),
+			Self::Number(n) => write!(f, "{n}"),
+			Self::Sum(a, b) => write!(f, "{a} + {b}"),
+			Self::Difference(a, b) => write!(f, "{a} - {b}"),
+			Self::Product(a, b) | Self::Quotient(a, b) => {
+				operand(a, f)?;
+				f.write_str(if matches!(self, Self::Product(..)) { " * " } else { " / " })?;
+				operand(b, f)
+			},
+			Self::Min(items) => list("min", items, f),
+			Self::Max(items) => list("max", items, f),
+		}
+	}
+}
+
+/// A bare number is CSS pixels.
+impl From<f32> for Length {
+	fn from(v: f32) -> Self {
+		Self::Px(v)
+	}
+}
+/// A bare number is CSS pixels.
+impl From<f64> for Length {
+	fn from(v: f64) -> Self {
+		Self::Px(v as f32)
 	}
 }
 
@@ -512,6 +580,35 @@ pub enum TransformFn {
 	},
 }
 
+impl TransformFn {
+	/// `translate(x, y)`.
+	pub fn translate(x: impl Into<Length>, y: impl Into<Length>) -> Self {
+		Self::Translate(x.into(), y.into(), Length::ZERO)
+	}
+
+	/// `translateX(x)`.
+	pub fn translate_x(x: impl Into<Length>) -> Self {
+		Self::Translate(x.into(), Length::ZERO, Length::ZERO)
+	}
+
+	/// `translateY(y)`.
+	pub fn translate_y(y: impl Into<Length>) -> Self {
+		Self::Translate(Length::ZERO, y.into(), Length::ZERO)
+	}
+
+	/// `scale(s)`.
+	#[must_use]
+	pub const fn scale(s: f32) -> Self {
+		Self::Scale(s, s, 1.0)
+	}
+
+	/// `rotate(<degrees>deg)`.
+	#[must_use]
+	pub const fn rotate(degrees: f32) -> Self {
+		Self::Rotate { x: 0.0, y: 0.0, z: 1.0, angle: degrees }
+	}
+}
+
 /// A filter function (`filter`, `backdrop-filter`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum FilterFn {
@@ -708,6 +805,72 @@ pub enum Value {
 	Colors(Vec<Rgba>),
 	/// A string (`list-style-type: "-"`).
 	Str(String),
+}
+
+/// A bare number; [`Property::coerce`] gives it the unit the property reads.
+impl From<f32> for Value {
+	fn from(v: f32) -> Self {
+		Self::Number(v)
+	}
+}
+/// A bare number; [`Property::coerce`] gives it the unit the property reads.
+impl From<f64> for Value {
+	fn from(v: f64) -> Self {
+		Self::Number(v as f32)
+	}
+}
+/// An integer; [`Property::coerce`] turns it into a number or length where the
+/// property is not an integer one.
+impl From<i32> for Value {
+	fn from(v: i32) -> Self {
+		Self::Integer(v)
+	}
+}
+impl From<Length> for Value {
+	fn from(v: Length) -> Self {
+		Self::Length(v)
+	}
+}
+impl From<Keyword> for Value {
+	fn from(v: Keyword) -> Self {
+		Self::Keyword(v)
+	}
+}
+impl From<CssWide> for Value {
+	fn from(v: CssWide) -> Self {
+		Self::Wide(v)
+	}
+}
+impl From<Rgba> for Value {
+	fn from(v: Rgba) -> Self {
+		Self::Color(v)
+	}
+}
+/// One time (`animation-delay`, `transition-duration`).
+impl From<std::time::Duration> for Value {
+	fn from(v: std::time::Duration) -> Self {
+		Self::Times(vec![v.as_secs_f32()])
+	}
+}
+impl From<TransformFn> for Value {
+	fn from(v: TransformFn) -> Self {
+		Self::Transforms(vec![v])
+	}
+}
+impl From<Vec<TransformFn>> for Value {
+	fn from(v: Vec<TransformFn>) -> Self {
+		Self::Transforms(v)
+	}
+}
+impl From<FilterFn> for Value {
+	fn from(v: FilterFn) -> Self {
+		Self::Filters(vec![v])
+	}
+}
+impl From<Vec<FilterFn>> for Value {
+	fn from(v: Vec<FilterFn>) -> Self {
+		Self::Filters(v)
+	}
 }
 
 /// One `<grid-line>` of a `grid-column` / `grid-row` placement.

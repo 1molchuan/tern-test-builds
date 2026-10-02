@@ -16,7 +16,7 @@ use std::{fmt, time::Duration};
 
 use stencil_icons::Icon;
 use stencil_kit::Kbd;
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, ScrollBlock, ui};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, ScrollBlock, css::Property as P, ui};
 
 use super::{Tern, commands::Command, menus, palette, picker, stage};
 use crate::{
@@ -419,7 +419,7 @@ fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 	ui.add_class(r.ic, tone);
 	Component::<Tern>::mount(icon, ui, r.ic);
 	ui.toggle_class(r.det, "mono", mono);
-	ui.set_style_prop(r.root, "--i", &index.min(12).to_string());
+	ui.style(r.root).var("--i", index.min(12));
 	if let Some(sub) = &row.sub {
 		let s = ui!(ui, r.root => <span class="tn-ib-sub">{sub.clone()}</span>).root;
 		ui.insert_before(r.root, s, Some(r.det));
@@ -601,10 +601,7 @@ fn place(app: &mut Tern) {
 	let left = left.min(vw - r.w - EDGE).max(EDGE);
 	// The popover follows the font size: its px are at its zoom.
 	let zoom = app.ui.current_zoom(root);
-	app.ui
-		.set_style_prop(root, "left", &format!("{}px", left / zoom));
-	app.ui
-		.set_style_prop(root, "top", &format!("{}px", top / zoom));
+	app.ui.style(root).set(P::Left, left / zoom).set(P::Top, top / zoom);
 }
 
 /// The `alert` world command: an entry on the focused pane, as if it happened

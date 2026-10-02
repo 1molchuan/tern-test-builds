@@ -16,7 +16,7 @@ use stencil_kit::{
 };
 use stencil_term::PromptStyle;
 use stencil_termview::PromptSample;
-use stencil_ui::{Event, Key, NodeId, Ui, ui};
+use stencil_ui::{Event, Key, NodeId, Ui, css::Property as P, ui};
 
 use super::Tern;
 use crate::{profile, settings::prompt_style_label, view::zoom};
@@ -120,7 +120,7 @@ fn mount_sample(
 	let font = (f32::from(FONT) * zoom).round().max(1.0) as u16;
 	let sample = PromptSample::mount(ui, sw, sample(style), font, profile::GRID.line_height)?;
 	if let Some(&root) = ui.children(sw).last() {
-		ui.set_style_prop(root, "zoom", &(1.0 / zoom).to_string());
+		ui.style(root).set(P::Zoom, 1.0 / zoom);
 	}
 	Some(sample)
 }

@@ -22,7 +22,10 @@ use stencil_term::{
 	Attrs, Color, Pen, PromptBar, Run, Screen, Underline,
 	prompt_bar::{BarLook, RowBar, Segment, Span, StyledBar, StyledRun, StyledText, Tone},
 };
-use stencil_ui::{Component, NodeId, Tag, Ui};
+use stencil_ui::{
+	Component, InlineStyle, NodeId, Tag, Ui,
+	css::{Length, Property as P},
+};
 
 use crate::{
 	Metrics, PROBE, line_height,
@@ -613,7 +616,7 @@ impl Bars {
 			return;
 		}
 		self.height = Some(height);
-		ui.set_style_prop(self.host, "height", &format!("{height}px"));
+		ui.style(self.host).set(P::Height, height);
 	}
 
 	/// Shows `shown` (each native bar's top in px and the bar) in gaps
@@ -792,7 +795,7 @@ impl Slot {
 			if self.top.is_none() {
 				ui.remove_class(self.el, "gone");
 			}
-			ui.set_style(self.el, format!("top:{top}px;width:{width}px").as_str());
+			ui.set_style(self.el, InlineStyle::new().with(P::Top, top).with(P::Width, width));
 			self.top = Some(top);
 		}
 		if !resized && self.plan.is_some() {
@@ -914,9 +917,10 @@ impl PromptSample {
 		let frame = Rc::new(RefCell::new(Frame::default()));
 		ui.set_painter(rows_el, Some(painter(Rc::clone(&frame))));
 		let h = line_height(font, line);
-		ui.set_style_prop(root, "--tv-fs", &format!("{font}px"));
-		ui.set_style_prop(root, "--tv-lh", &format!("{h}px"));
-		ui.set_style_prop(root, "height", &format!("{}px", f32::from(SAMPLE_ROWS) * h));
+		ui.style(root)
+			.var("--tv-fs", Length::Px(f32::from(font)))
+			.var("--tv-lh", Length::Px(h))
+			.set(P::Height, f32::from(SAMPLE_ROWS) * h);
 		Some(Self {
 			rows_el,
 			probe,
@@ -998,7 +1002,7 @@ impl PromptSample {
 		drop(frame);
 		ui.set_style(
 			self.rows_el,
-			format!("top:0;height:{}px", f32::from(SAMPLE_ROWS) * m.h).as_str(),
+			InlineStyle::new().with(P::Top, 0.0).with(P::Height, f32::from(SAMPLE_ROWS) * m.h),
 		);
 		ui.mark_paint(self.rows_el);
 		self.bars.sync(ui, &shown, width, m.w);
@@ -1007,7 +1011,7 @@ impl PromptSample {
 				let (x, y) = (f32::from(c) * m.w, f32::from(r + 1) * m.h);
 				ui.set_style(
 					self.cursor,
-					format!("left:{x}px;top:{y}px;width:{}px;height:{}px", m.w, m.h).as_str(),
+					InlineStyle::new().with(P::Left, x).with(P::Top, y).with(P::Width, m.w).with(P::Height, m.h),
 				);
 				ui.remove_class(self.cursor, "gone");
 			},

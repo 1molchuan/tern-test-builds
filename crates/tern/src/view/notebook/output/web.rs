@@ -15,9 +15,8 @@ use std::{
 };
 
 use rustc_hash::FxHasher;
-use stencil_ui::{EventKind, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{EventKind, InlineStyle, NodeId, PointerButton, Tag, Ui, css::Property as P};
 
-use super::text;
 use crate::view::Tern;
 
 /// The view's height until resized, in CSS px.
@@ -144,7 +143,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) -> WebOutput {
 	ui.append(parent, root);
 	let page = ui.create(Tag::Div);
 	ui.add_class(page, "nbo-web-page");
-	ui.set_style(page, text::inline(&format!("height:{HEIGHT}px")));
+	ui.set_style(page, InlineStyle::new().with(P::Height, HEIGHT));
 	// Shown where no web view draws (headless) and while one loads.
 	let note = ui.create(Tag::Div);
 	ui.add_class(note, "nbo-web-note");
@@ -167,8 +166,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) -> WebOutput {
 		ev.stop();
 		last.set(Some(h));
 		if !fixed.get() {
-			app.ui
-				.set_style(page, text::inline(&format!("height:{h:.0}px")));
+			app.ui.set_style(page, InlineStyle::new().with(P::Height, h));
 		}
 	});
 	let grip = ui.create(Tag::Div);
@@ -201,8 +199,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) -> WebOutput {
 			return;
 		};
 		let h = (height + ev.y - y).max(MIN_HEIGHT);
-		app.ui
-			.set_style(page, text::inline(&format!("height:{h:.0}px")));
+		app.ui.set_style(page, InlineStyle::new().with(P::Height, h));
 	});
 	let up = Rc::clone(&drag);
 	let release = move |app: &mut Tern, _: &mut stencil_ui::Event| {
@@ -216,8 +213,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) -> WebOutput {
 	ui.on(grip, EventKind::DblClick, move |app: &mut Tern, ev| {
 		manual.set(false);
 		let h = reported.get().unwrap_or(HEIGHT);
-		app.ui
-			.set_style(page, text::inline(&format!("height:{h:.0}px")));
+		app.ui.set_style(page, InlineStyle::new().with(P::Height, h));
 		ev.stop();
 	});
 	WebOutput { page }

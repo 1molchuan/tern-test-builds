@@ -21,7 +21,7 @@ use stencil_kit::{
 	},
 	toast_action,
 };
-use stencil_ui::{Event, EventKind, NodeId, ui};
+use stencil_ui::{Event, EventKind, InlineStyle, NodeId, css::Property as P, ui};
 use stencil_window::{DialogId, DialogResult, FileFilter, OpenDialog, Pick, SaveDialog};
 
 use super::Tern;
@@ -1124,7 +1124,7 @@ fn color(
 fn paint_swatch(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, color: Option<&str>) {
 	ui.toggle_class(node, "none", color.is_none());
 	match color {
-		Some(c) => ui.set_style(node, format!("background:{c}").as_str()),
+		Some(c) => ui.set_style(node, InlineStyle::new().with_text(P::Background, c)),
 		None => ui.set_style(node, ""),
 	}
 }

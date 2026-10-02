@@ -978,7 +978,9 @@ mod tests {
 
 	use crate::{
 		Document, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, ScrollPhase,
-		Tag, Ui, gfx,
+		Tag, Ui,
+		css::{Length, Property as P, Value},
+		gfx,
 	};
 
 	/// An app driving a document by input.
@@ -1257,12 +1259,12 @@ mod tests {
 
 	/// Changes wrapping, glyph metrics and overflowing decoration fragments.
 	fn reflow_rich_page(doc: &mut Document, prose: NodeId, marks: &[NodeId]) {
-		doc.set_style_prop(prose, "width", "190px");
-		doc.set_style_prop(prose, "font-size", "22px");
+		doc.style(prose).set(P::Width, 190.0).set(P::FontSize, 22.0);
 		for &mark in marks.iter().step_by(17) {
-			doc.set_style_prop(mark, "font-size", "48px");
-			doc.set_style_prop(mark, "line-height", "2px");
-			doc.set_style_prop(mark, "box-shadow", "0 -180px 0 0 #0c0");
+			doc.style(mark)
+				.set(P::FontSize, 48.0)
+				.set(P::LineHeight, Length::Px(2.0))
+				.text(P::BoxShadow, "0 -180px 0 0 #0c0");
 		}
 	}
 
@@ -1357,8 +1359,7 @@ mod tests {
 			el(&mut doc, clip, "ring");
 			el(&mut doc, clip, "blur");
 			let lifted = el(&mut doc, clip, "line");
-			doc.set_style_prop(lifted, "left", "70px");
-			doc.set_style_prop(lifted, "top", "180px");
+			doc.style(lifted).set(P::Left, 70.0).set(P::Top, 180.0);
 			let lift = doc.create(Tag::Span);
 			doc.add_class(lift, "lift");
 			doc.append_text(lift, "lifted");
@@ -1366,13 +1367,11 @@ mod tests {
 			lifts.push(lift);
 			let big = el(&mut doc, clip, "line");
 			doc.add_class(big, "big");
-			doc.set_style_prop(big, "left", "130px");
-			doc.set_style_prop(big, "top", "104px");
+			doc.style(big).set(P::Left, 130.0).set(P::Top, 104.0);
 			doc.append_text(big, "Hlg");
 			for i in 0..4 {
 				let far = el(&mut doc, clip, "line");
-				doc.set_style_prop(far, "left", "10px");
-				doc.set_style_prop(far, "top", &format!("{}px", 300 + 40 * i));
+				doc.style(far).set(P::Left, 10.0).set(P::Top, 300 + 40 * i);
 				doc.append_text(far, "far below the clip");
 			}
 			clips.push(clip);
@@ -1394,7 +1393,7 @@ mod tests {
 		// the IFC's offscreen box and text layout do not move. Growing the
 		// shadow again must invalidate the previously non-overlapping bound.
 		for &lift in &lifts {
-			doc.set_style_prop(lift, "box-shadow", "none");
+			doc.style(lift).set(P::BoxShadow, Value::Shadows(vec![]));
 		}
 		doc.update(1.0);
 		let removed = paint(&mut doc, &gpu, &mut renderer, "inline spill removed");
@@ -1404,7 +1403,7 @@ mod tests {
 			"the removed inline shadow no longer paints",
 		);
 		for &lift in &lifts {
-			doc.set_style_prop(lift, "box-shadow", "0 -100px 0 0 #0c0");
+			doc.style(lift).text(P::BoxShadow, "0 -100px 0 0 #0c0");
 		}
 		doc.update(2.0);
 		let restored = paint(&mut doc, &gpu, &mut renderer, "inline spill restored");

@@ -63,10 +63,10 @@ use stencil_term::{
 };
 use stencil_termview::{BarEnd, Mark};
 use stencil_ui::{
-	EditCommand, Event, EventKind, HasUi, Modifiers, NodeId, PointerButton, ScrollBehavior,
-	ScrollBlock, Tag, Ui,
+	EditCommand, Event, EventKind, HasUi, InlineStyle, Modifiers, NodeId, PointerButton,
+	ScrollBehavior, ScrollBlock, Tag, Ui,
 	color::Rgb8,
-	css::{Keyword, Property},
+	css::{Keyword, Length, Property},
 	gfx,
 };
 
@@ -1105,18 +1105,17 @@ impl View {
 				palette.map_or_else(Vec::new, |_| program_vars(ui, st.regions[0], surface, env.dark));
 			// The grid metrics in the regions' own (zoomed) px, so they come
 			// out exact; `--sf-zoom` unzooms the host's px (`--tv-aside`).
-			let mut style = format!(
-				"zoom:{0};--sf-zoom:{0};--sf-fs:{1}px;--sf-lh:{2}px;--sf-cw:{3}px;",
-				st.zoom,
-				st.css(env.font),
-				st.css(env.cell.1),
-				st.css(env.cell.0)
-			);
+			let mut style = InlineStyle::new()
+				.with(Property::Zoom, st.zoom)
+				.with_var("--sf-zoom", st.zoom)
+				.with_var("--sf-fs", Length::Px(st.css(env.font)))
+				.with_var("--sf-lh", Length::Px(st.css(env.cell.1)))
+				.with_var("--sf-cw", Length::Px(st.css(env.cell.0)));
 			for (name, value) in &vars {
-				let _ = write!(style, "{name}:{value};");
+				style = style.with_var(name, value);
 			}
 			for &el in &st.regions {
-				ui.set_style(el, style.as_str());
+				ui.set_style(el, style.clone());
 				ui.toggle_class(el, "sf-pal", palette.is_some());
 			}
 			changed = true;
@@ -1819,14 +1818,13 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 				if h > 0.0 {
 					cx.st.fold_h.insert(row, h);
 				}
-				cx.ui
-					.set_style_prop(row, "max-height", &format!("{:.2}px", cx.st.css(h)));
+				cx.ui.style(row).set(Property::MaxHeight, cx.st.css(h));
 			}
 			cx.ui.flush();
 		}
 		// Every sync while folded: a row omp rebuilds meanwhile starts capped.
 		for &row in &rows {
-			cx.ui.set_style_prop(row, "max-height", "0px");
+			cx.ui.style(row).set(Property::MaxHeight, 0.0);
 		}
 	} else if flipped {
 		for &row in &rows {
@@ -1837,10 +1835,9 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 				.copied()
 				.unwrap_or(cx.st.line + 4.0 * cx.st.zoom);
 			if still {
-				cx.ui.set_style_prop(row, "max-height", "");
+				cx.ui.style(row).clear(Property::MaxHeight);
 			} else {
-				cx.ui
-					.set_style_prop(row, "max-height", &format!("{:.2}px", cx.st.css(h)));
+				cx.ui.style(row).set(Property::MaxHeight, cx.st.css(h));
 			}
 		}
 		if !still {
@@ -1858,7 +1855,7 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 				let ui = app.ui();
 				for &row in &rows {
 					if ui.contains(row) {
-						ui.set_style_prop(row, "max-height", "");
+						ui.style(row).clear(Property::MaxHeight);
 					}
 				}
 			});
@@ -1868,7 +1865,7 @@ fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 		// (a cap left on would clip the lines typed after it).
 		cx.st.unfold_end = None;
 		for &row in &rows {
-			cx.ui.set_style_prop(row, "max-height", "");
+			cx.ui.style(row).clear(Property::MaxHeight);
 		}
 	}
 }
@@ -2392,7 +2389,7 @@ fn sync_window<A: HasUi>(
 		let height = cx.st.css((space - gap).max(0.0));
 		if cx.st.window.pads[i] != height {
 			cx.st.window.pads[i] = height;
-			cx.ui.set_style(pad, format!("height:{height}px").as_str());
+			cx.ui.set_style(pad, InlineStyle::new().with(Property::Height, height));
 			moved = true;
 		}
 	}
@@ -2638,25 +2635,32 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	set_attr_opt(ui, el, "title", p.str("title"));
 	set_attr_opt(ui, el, "aria-label", p.str("aria"));
 	ui.toggle_class(el, "sf-hidden", p.flag("hidden"));
-	let mut style = String::new();
+	let mut style = InlineStyle::new();
 	if let Some(g) = p.num("grow") {
-		let _ = write!(style, "flex-grow:{g};");
+		style = style.with(Property::FlexGrow, g);
 	}
 	if let Some(s) = p.num("shrink") {
-		let _ = write!(style, "flex-shrink:{s};");
+		style = style.with(Property::FlexShrink, s);
 	}
 	match p.get("basis") {
 		Some(Value::Number(n)) => {
-			let _ = write!(style, "flex-basis:{}%;", n.as_f64().unwrap_or(0.0) * 100.0);
+			#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
+			let pct = (n.as_f64().unwrap_or(0.0) * 100.0) as f32;
+			style = style.with(Property::FlexBasis, Length::Percent(pct));
 		},
-		Some(Value::String(s)) if s == "content" => style.push_str("flex-basis:auto;flex-shrink:0;"),
+		Some(Value::String(s)) if s == "content" => {
+			style = style.with(Property::FlexBasis, Keyword::Auto).with(Property::FlexShrink, 0.0);
+		},
 		_ => {},
 	}
-	for (prop, css) in [("min", "min"), ("max", "max")] {
+	for (prop, props) in [
+		("min", [Property::MinWidth, Property::MinHeight]),
+		("max", [Property::MaxWidth, Property::MaxHeight]),
+	] {
 		let Some(bounds) = p.obj(prop) else { continue };
-		for (axis, dim) in [("w", "width"), ("h", "height")] {
+		for (axis, property) in ["w", "h"].into_iter().zip(props) {
 			if let Some(e) = bounds.get(axis).and_then(Extent::parse) {
-				let _ = write!(style, "{css}-{dim}:{};", e.css());
+				style = style.with_text(property, &e.css());
 			}
 		}
 	}
@@ -2667,7 +2671,7 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.is_some();
 	ui.toggle_class(el, "sf-clip", clips);
 	// Inline style is common-prop territory; kinds style children instead.
-	ui.set_style(el, style.as_str());
+	ui.set_style(el, style);
 	common_actions(cx, node, m);
 }
 

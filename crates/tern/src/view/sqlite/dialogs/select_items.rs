@@ -11,7 +11,7 @@
 
 use stencil_icons::Icon;
 use stencil_kit::{Select, SelectHandle, SelectOption, TextField, form};
-use stencil_ui::{Component, Event, Key, NodeId, Ui, ui};
+use stencil_ui::{Component, Event, InlineStyle, Key, NodeId, Ui, css::Property as P, ui};
 
 use super::edit_table::{Picked, Target};
 use crate::view::Tern;
@@ -128,7 +128,7 @@ fn place(ui: &mut Ui<Tern>, card: NodeId, anchor: NodeId, root: NodeId) {
 	} else {
 		below
 	};
-	ui.set_style(root, format!("left:{left}px;top:{top}px").as_str());
+	ui.set_style(root, InlineStyle::new().with(P::Left, left).with(P::Top, top));
 }
 
 /// The popover's keys: Tab cycles within it; Esc closes it without

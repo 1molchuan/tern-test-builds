@@ -29,7 +29,8 @@ use stencil_image::{Format, Limits};
 use stencil_kit::MarkdownHandle;
 use stencil_term::{Kind, Node, Surfaces};
 use stencil_ui::{
-	EventKind, HasUi, ImageKey, NodeId, PaintCx, Tag, Ui,
+	EventKind, HasUi, ImageKey, InlineStyle, NodeId, PaintCx, Tag, Ui,
+	css::{Length, Property as P},
 	gfx::{self, ImageData, ImageFormat},
 };
 
@@ -375,11 +376,14 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		&& let Some(&svg) = ui.children(el).first()
 	{
 		let [w, h] = natural_size(shown.size, s.pixels);
-		let max_h = shown
-			.max_h
-			.map(|mh| format!(";max-height:{mh}px"))
-			.unwrap_or_default();
-		ui.set_style(svg, format!("width:{w}px;height:{h}px;max-width:100%{max_h}").as_str());
+		let mut style = InlineStyle::new()
+			.with(P::Width, w)
+			.with(P::Height, h)
+			.with(P::MaxWidth, Length::Percent(100.0));
+		if let Some(mh) = shown.max_h {
+			style = style.with(P::MaxHeight, mh);
+		}
+		ui.set_style(svg, style);
 		let name = if shown.alt.is_empty() {
 			"Image"
 		} else {
@@ -395,9 +399,7 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			frame,
 			shown
 				.max_h
-				.map(|mh| format!("max-height:{mh}px"))
-				.unwrap_or_default()
-				.as_str(),
+				.map_or_else(InlineStyle::new, |mh| InlineStyle::new().with(P::MaxHeight, mh)),
 		);
 		let name = if shown.alt.is_empty() {
 			"Image"

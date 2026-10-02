@@ -6,7 +6,7 @@ use std::rc::Rc;
 use smallvec::SmallVec;
 
 use super::{
-	ComputedStyle, Vars,
+	ComputedStyle, InlineStyle, Vars,
 	sheet::{Matched, Origin},
 };
 use crate::css::{
@@ -26,8 +26,8 @@ pub(super) struct CascadeInput<'a> {
 	pub matched:     &'a [Matched],
 	/// Which rules apply: the element's (`None`) or a pseudo-element's.
 	pub pseudo:      Option<PseudoElement>,
-	/// Inline declarations (elements only).
-	pub inline:      &'a [Declaration],
+	/// Inline style (elements only).
+	pub inline:      Option<&'a InlineStyle>,
 	/// Presentational hints (SVG presentation attributes): author-level
 	/// declarations ordered before every author rule.
 	pub hints:       &'a [Declaration],
@@ -57,6 +57,18 @@ enum Slot<'a> {
 	Value(&'a Value),
 	/// Index into the pending `var()` declarations.
 	Unresolved(u16),
+	/// The element's inline slot for this longhand; [`InlineStyle::value`]
+	/// resolves it.
+	Inline,
+}
+
+/// One item of [`each_declaration`].
+#[derive(Clone, Copy)]
+enum Item<'a> {
+	/// A declaration.
+	Decl(&'a Declaration),
+	/// A longhand held typed in the element's inline style.
+	Slot(Property),
 }
 
 /// Declared values of one element.
@@ -72,7 +84,14 @@ struct Declared<'a> {
 
 impl<'a> Declared<'a> {
 	/// Applies one declaration on top of what is declared so far.
-	fn apply(&mut self, declaration: &'a Declaration) {
+	fn apply(&mut self, item: Item<'a>) {
+		let declaration = match item {
+			Item::Decl(d) => d,
+			Item::Slot(p) => {
+				self.slots[p as usize] = Slot::Inline;
+				return;
+			},
+		};
 		let property = declaration.property;
 		match &declaration.value {
 			DeclValue::Custom { name, value } => self.customs.push((name.as_str(), value.as_str())),
@@ -121,8 +140,10 @@ pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 /// variables takes these.
 pub(super) fn custom_vars(input: &CascadeInput<'_>) -> Rc<Vars> {
 	let mut customs: SmallVec<[(&str, &str); 4]> = SmallVec::new();
-	each_declaration(input, |d| {
-		if let DeclValue::Custom { name, value } = &d.value {
+	each_declaration(input, |item| {
+		if let Item::Decl(d) = item
+			&& let DeclValue::Custom { name, value } = &d.value
+		{
 			customs.push((name.as_str(), value.as_str()));
 		}
 	});
@@ -131,28 +152,34 @@ pub(super) fn custom_vars(input: &CascadeInput<'_>) -> Rc<Vars> {
 
 /// Calls `f` with every declaration that applies, in ascending cascade
 /// priority: normal then `!important`, each with presentational hints
-/// before the first author rule and inline declarations last.
-fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(&'a Declaration)) {
+/// before the first author rule and inline declarations last (the inline
+/// typed slots, normal priority, after the inline text declarations).
+fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(Item<'a>)) {
 	for important in [false, true] {
+		let mut decl = |d: &'a Declaration| f(Item::Decl(d));
 		let mut hints = (!important).then_some(input.hints);
 		for m in input.matched.iter().filter(|m| m.pseudo == input.pseudo) {
 			if m.rule.origin == Origin::Author
 				&& let Some(hints) = hints.take()
 			{
-				hints.iter().for_each(&mut f);
+				hints.iter().for_each(&mut decl);
 			}
 			m.rule
 				.declarations
 				.iter()
 				.filter(|d| d.important == important)
-				.for_each(&mut f);
+				.for_each(&mut decl);
 		}
-		hints.unwrap_or_default().iter().for_each(&mut f);
-		input
-			.inline
+		hints.unwrap_or_default().iter().for_each(&mut decl);
+		let Some(inline) = input.inline else { continue };
+		inline
+			.rest()
 			.iter()
 			.filter(|d| d.important == important)
-			.for_each(&mut f);
+			.for_each(&mut decl);
+		if !important {
+			inline.slotted().for_each(|p| f(Item::Slot(p)));
+		}
 	}
 }
 
@@ -257,7 +284,8 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	let scheme = match declared.slots[Property::ColorScheme as usize] {
 		Slot::Value(v) => Scheme::of(v),
 		Slot::Wide(CssWide::Initial) => Scheme::Light,
-		Slot::None | Slot::Wide(_) => parent.scheme(),
+		// `color-scheme` has no inline slot.
+		Slot::None | Slot::Wide(_) | Slot::Inline => parent.scheme(),
 		Slot::Unresolved(k) => {
 			let (property, raw) = declared.unresolved[usize::from(k)];
 			css::resolve_unresolved(property, raw, &lookup, parent.scheme())
@@ -290,6 +318,14 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 			Slot::Value(v) => {
 				fresh[i / 64] |= 1 << (i % 64);
 				v.clone()
+			},
+			Slot::Inline => match input.inline.and_then(|inline| inline.value(p)) {
+				Some(Value::Wide(w)) => wide(w),
+				Some(v) => {
+					fresh[i / 64] |= 1 << (i % 64);
+					v
+				},
+				None => wide(CssWide::Unset),
 			},
 			Slot::Unresolved(k) => {
 				let k = usize::from(k);

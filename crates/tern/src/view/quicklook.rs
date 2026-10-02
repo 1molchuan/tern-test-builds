@@ -26,7 +26,9 @@ use stencil_editor::{
 };
 use stencil_kit::browser::{BrowserMut, BrowserView, Page};
 use stencil_textbuf::encoding;
-use stencil_ui::{Component, Event, Key, NodeId, gfx::Rect, ui};
+use stencil_ui::{
+	Component, Event, InlineStyle, Key, NodeId, css::Property as P, gfx::Rect, ui,
+};
 
 use super::{
 	Tern,
@@ -263,8 +265,14 @@ fn place(app: &mut Tern, pop: NodeId, at: Rect, page: bool) {
 		above
 	};
 	app.ui.toggle_class(pop, "above", top < at.y);
-	app.ui
-		.set_style(pop, format!("left:{left}px;top:{top}px;width:{w}px;height:{h}px").as_str());
+	app.ui.set_style(
+		pop,
+		InlineStyle::new()
+			.with(P::Left, left)
+			.with(P::Top, top)
+			.with(P::Width, w)
+			.with(P::Height, h),
+	);
 }
 
 /// Reads the peek's file: the window's own text when it has the file open,

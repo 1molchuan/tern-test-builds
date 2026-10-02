@@ -2,7 +2,7 @@
 //! and meta (`.av`), and the coloring every mark shares ([`initials`],
 //! [`avatar_background`]): people, repositories, dock marks.
 
-use stencil_ui::{Component, NodeId, Tag, Ui};
+use stencil_ui::{Component, NodeId, Tag, Ui, css::Property as P};
 
 /// Which avatar flavor (and so which element and class) to mount.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,7 +135,7 @@ impl<A: 'static> Component<A> for Avatar {
 			},
 		}
 		if let Some(bg) = self.background {
-			ui.set_style_prop(root, "background", &bg);
+			ui.style(root).text(P::Background, &bg);
 		}
 		if let Some(title) = self.title {
 			ui.set_attr(root, "title", title);

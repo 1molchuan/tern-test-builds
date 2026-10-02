@@ -47,7 +47,7 @@ use stencil_sqlite::{
 	project::{LineStyle, PlotSeries, PlotSettings, PointShape},
 	rows::RowCache,
 };
-use stencil_ui::{Component, Event, NodeId, Tag, Ui, ui};
+use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, DialogResult, FileFilter, SaveDialog, Settle};
 
@@ -722,7 +722,7 @@ fn list(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 		let is_x = plot.settings.x_axis == col.name;
 		let numeric = col.ty == ColumnType::Numeric;
 		let row = ui!(ui, plot.list =>
-			<div class="sq-pl-row" role="row" style={format!("--i:{i}")}>
+			<div class="sq-pl-row" role="row" style={InlineStyle::new().with_var("--i", i)}>
 				<span class="sq-pl-name" role="cell" title={col.name.clone()}>
 					<span class="sq-pl-n">{col.name.clone()}</span>
 					<span ref=ty class="sq-pl-ty">{col.ty.label()}</span>
@@ -761,7 +761,7 @@ fn list(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 				</span>
 			);
 			if on {
-				ui.set_style_prop(r.root, "--c", &color);
+				ui.style(r.root).var("--c", &color);
 			}
 		}
 	}
@@ -841,7 +841,7 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	for layer in &scene.layers {
 		let g = ui.create(Tag::G);
 		ui.append(plot.layers, g);
-		ui.set_style_prop(g, "--c", &layer.color);
+		ui.style(g).var("--c", &layer.color);
 		for (d, class) in
 			[(&layer.bars, "sq-pl-bars"), (&layer.line, "sq-pl-line"), (&layer.points, "sq-pl-pts")]
 		{
@@ -970,7 +970,7 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			let model_row = plot.rows.get(row).copied().unwrap_or(row) + 1;
 			ui!(ui, plot.readout =>
 				<span class="sq-pl-rd">
-					<i class="sq-pl-dot" style={format!("--c:{}", s.color)}/>
+					<i class="sq-pl-dot" style={InlineStyle::new().with_var("--c", &s.color)}/>
 					<b>{s.name.clone()}</b>
 					<span class="mono">{format!("{x_text}, {y_text}")}</span>
 					<span class="sq-pl-rn mono">{format!("row {model_row}")}</span>
@@ -988,7 +988,7 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			let above = py - rh - 10.0;
 			let top = if above >= fy { above } else { py + 12.0 };
 			let top = top.min(size[1] - rh - 4.0).max(4.0);
-			ui.set_style(plot.readout, format!("left:{left:.0}px;top:{top:.0}px").as_str());
+			ui.set_style(plot.readout, InlineStyle::new().with(P::Left, left).with(P::Top, top));
 		}
 	}
 	let hovering = !cursor.is_empty();
@@ -1004,7 +1004,7 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 				""
 			};
 			ui!(ui, plot.legend =>
-				<span class="sq-pl-lg"><i class="sq-pl-dot" style={format!("--c:{}", s.color)}/>{format!("{}{axis}", s.name)}</span>
+				<span class="sq-pl-lg"><i class="sq-pl-dot" style={InlineStyle::new().with_var("--c", &s.color)}/>{format!("{}{axis}", s.name)}</span>
 			);
 		}
 	}
@@ -1422,8 +1422,11 @@ fn moved(app: &mut Tern, id: u64, ev: &Event) {
 			let (a, b) = (drag.start[0].min(at[0]).max(fx), drag.start[0].max(at[0]).min(fx + fw));
 			ui.set_style(
 				plot.band,
-				format!("left:{a:.0}px;top:{fy:.0}px;width:{:.0}px;height:{fh:.0}px", (b - a).max(1.0))
-					.as_str(),
+				InlineStyle::new()
+					.with(P::Left, a)
+					.with(P::Top, fy)
+					.with(P::Width, (b - a).max(1.0))
+					.with(P::Height, fh),
 			);
 			ui.toggle_class(plot.band, "on", true);
 		} else {

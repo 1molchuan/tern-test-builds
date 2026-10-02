@@ -38,7 +38,8 @@ use stencil_termview::{Grid, GridMenu, Options};
 use stencil_ui::{
 	Component, Event, NodeId, TimerId,
 	anim::{AnimId, Fill, Timing},
-	css::Property,
+	InlineStyle,
+	css::{Length, Property},
 	gfx, ui,
 };
 
@@ -760,7 +761,7 @@ fn sync_face(app: &mut Tern) {
 	let css = profile::font_family(typed);
 	app.stage.face = Some(typed.clone());
 	for root in [app.stage.root, app.peek.root()] {
-		app.ui.set_style_prop(root, "--tv-font", &css);
+		app.ui.style(root).var("--tv-font", &css);
 	}
 }
 
@@ -1204,7 +1205,14 @@ pub fn sync(app: &mut Tern) {
 				unfloated.push((view.root, view.id));
 			}
 			let (x, y, w, h) = (r.x * 100.0, r.y * 100.0, r.w * 100.0, r.h * 100.0);
-			ui.set_style(view.root, format!("left:{x}%;top:{y}%;width:{w}%;height:{h}%").as_str());
+			ui.set_style(
+				view.root,
+				InlineStyle::new()
+					.with(Property::Left, Length::Percent(x))
+					.with(Property::Top, Length::Percent(y))
+					.with(Property::Width, Length::Percent(w))
+					.with(Property::Height, Length::Percent(h)),
+			);
 			ui.toggle_class(view.root, "dim", (multi || pip_focused) && !on);
 			ui.toggle_class(view.root, "multi", multi);
 			ui.toggle_class(view.root, "lone", lone);
@@ -1572,10 +1580,16 @@ fn sync_dividers(
 		let at = d.at(root.and_then(|r| r.ratio(d.split)).unwrap_or(0.5)) * 100.0;
 		let a = d.area;
 		let style = match d.axis {
-			Axis::Row => format!("left:{at}%;top:{}%;height:{}%", a.y * 100.0, a.h * 100.0),
-			Axis::Column => format!("top:{at}%;left:{}%;width:{}%", a.x * 100.0, a.w * 100.0),
+			Axis::Row => InlineStyle::new()
+				.with(Property::Left, Length::Percent(at))
+				.with(Property::Top, Length::Percent(a.y * 100.0))
+				.with(Property::Height, Length::Percent(a.h * 100.0)),
+			Axis::Column => InlineStyle::new()
+				.with(Property::Top, Length::Percent(at))
+				.with(Property::Left, Length::Percent(a.x * 100.0))
+				.with(Property::Width, Length::Percent(a.w * 100.0)),
 		};
-		ui.set_style(node, style.as_str());
+		ui.set_style(node, style);
 	}
 }
 
@@ -1903,7 +1917,7 @@ fn sync_progress(
 		Some((_, percent)) => percent.min(100),
 		None => 0,
 	};
-	ui.set_style_prop(bar, "width", &format!("{width}%"));
+	ui.style(bar).set(Property::Width, Length::Percent(f32::from(width)));
 }
 
 /// Gives the keyboard back after a transient surface (overlay, popover,

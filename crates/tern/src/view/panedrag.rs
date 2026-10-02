@@ -29,7 +29,11 @@
 //! Move pane to session… are the drops onto a tab and a session (see
 //! `keys`).
 
-use stencil_ui::{DragData, DragOps, DropOp, Event, EventKind, NodeId, PointerButton, ui};
+use stencil_ui::{
+	DragData, DragOps, DropOp, Event, EventKind, InlineStyle, NodeId, PointerButton,
+	css::{Length, Property as P},
+	ui,
+};
 
 use super::Tern;
 use crate::{
@@ -348,14 +352,14 @@ pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
 
 /// Puts the overlay over `z` (fractions of the stage).
 fn place_overlay(ui: &mut stencil_ui::Ui<Tern>, overlay: NodeId, z: Rect) {
-	let style = format!(
-		"left:{}%;top:{}%;width:{}%;height:{}%",
-		z.x * 100.0,
-		z.y * 100.0,
-		z.w * 100.0,
-		z.h * 100.0
+	ui.set_style(
+		overlay,
+		InlineStyle::new()
+			.with(P::Left, Length::Percent(z.x * 100.0))
+			.with(P::Top, Length::Percent(z.y * 100.0))
+			.with(P::Width, Length::Percent(z.w * 100.0))
+			.with(P::Height, Length::Percent(z.h * 100.0)),
 	);
-	ui.set_style(overlay, style.as_str());
 }
 
 /// Shows the overlay over `zone` (fractions of the stage) labeled as

@@ -9,7 +9,7 @@ use std::{
 };
 
 use stencil_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui, css::Property as P};
 
 use super::{FieldHandle, Menu, MenuHandle, MenuItem, TypeAhead};
 
@@ -690,14 +690,15 @@ fn show_list<A: HasUi>(ui: &mut Ui<A>, s: &Rc<ComboState<A>>, all: bool) {
 	let r = ui.rect(s.field.root);
 	let z = ui.current_zoom(list);
 	let gap = 4.0 * z;
-	ui.set_style_prop(list, "left", &format!("{}px", r.x / z));
-	ui.set_style_prop(list, "top", &format!("{}px", (r.y + r.h + gap) / z));
-	ui.set_style_prop(list, "min-width", &format!("{}px", r.w / z));
+	ui.style(list)
+		.set(P::Left, r.x / z)
+		.set(P::Top, (r.y + r.h + gap) / z)
+		.set(P::MinWidth, r.w / z);
 	ui.rect(list);
 	let [_, h] = ui.box_size(list);
 	let vh = ui.viewport[1];
 	if r.y + r.h + gap + h > vh - 8.0 * z && r.y - gap - h >= 8.0 * z {
-		ui.set_style_prop(list, "top", &format!("{}px", (r.y - gap - h) / z));
+		ui.style(list).set(P::Top, (r.y - gap - h) / z);
 	}
 }
 

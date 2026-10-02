@@ -41,7 +41,7 @@ use stencil_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, Ui,
 	anim::{AnimId, Fill},
-	css::Property as P,
+	css::{Property as P, TransformFn},
 	ui,
 };
 
@@ -598,9 +598,11 @@ impl DockHandle {
 			};
 			match shift {
 				Some(dy) => {
-					ui.set_style_prop(mark.button, "transform", &format!("translateY({dy:.2}px)"));
+					ui.style(mark.button).set(P::Transform, TransformFn::translate_y(dy));
 				},
-				None => ui.clear_style_value(mark.button, P::Transform),
+				None => {
+					ui.style(mark.button).clear(P::Transform);
+				},
 			}
 		}
 		s.press = Some(p);
@@ -613,7 +615,7 @@ impl DockHandle {
 		ui.remove_class(self.list, "dragging");
 		for button in marks {
 			ui.remove_class(button, "lifted");
-			ui.clear_style_value(button, P::Transform);
+			ui.style(button).clear(P::Transform);
 		}
 	}
 
@@ -722,7 +724,7 @@ fn paint<A: 'static>(ui: &mut Ui<A>, mark: &mut Mark, item: &DockItem, index: us
 				.background
 				.clone()
 				.unwrap_or_else(|| avatar_background(&item.name));
-			ui.set_style_prop(mark.sq, "--mk", &bg);
+			ui.style(mark.sq).var("--mk", &bg);
 		}
 	}
 	let (class, text) = match &item.pip {

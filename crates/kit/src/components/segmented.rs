@@ -4,7 +4,10 @@
 
 use std::rc::Rc;
 
-use stencil_ui::{Component, EventKind, Handle, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{
+	Component, EventKind, Handle, HasUi, NodeId, Tag, Ui,
+	css::{Length, Property as P, TransformFn},
+};
 
 /// Change callback.
 type OnChange<A> = Rc<dyn Fn(&mut A, &str)>;
@@ -86,7 +89,8 @@ impl SegmentedHandle {
 			ui.toggle_class(button, "on", on);
 			ui.set_attr(button, "aria-checked", if on { "true" } else { "false" });
 			if on {
-				ui.set_style_prop(self.thumb, "transform", &format!("translateX({}%)", (i - 1) * 100));
+				ui.style(self.thumb)
+					.set(P::Transform, TransformFn::translate_x(Length::Percent((i - 1) as f32 * 100.0)));
 			}
 		}
 		crate::focus::rove(ui, self.root);
@@ -117,7 +121,7 @@ impl<A: HasUi> Component<A> for Segmented<A> {
 		ui.set_attr(thumb, "aria-hidden", "true");
 		ui.append(root, thumb);
 		// Segments share the width equally; the thumb spans one (`--n`).
-		ui.set_style_prop(root, "--n", &self.options.len().to_string());
+		ui.style(root).var("--n", self.options.len());
 		let handle = SegmentedHandle { root, thumb };
 		for (value, label) in self.options {
 			let button = ui.create(Tag::Button);

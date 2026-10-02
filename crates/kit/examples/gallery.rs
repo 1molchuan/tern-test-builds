@@ -40,7 +40,11 @@ use stencil_kit::{
 	Select, SelectOption, Side, Split, TREE_ROW, TextField, Theme, ToggleMark, Tree, TreeItem,
 	TreePane, assets, flatten, form,
 };
-use stencil_ui::{Component, HasUi, InputEvent, Key, Modifiers, NodeId, Tag, Ui, gfx, ui};
+use stencil_ui::{
+	Component, HasUi, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
+	css::{Length, Property as P},
+	gfx, ui,
+};
 
 #[path = "gallery_grid/demo.rs"]
 mod grid_demo;
@@ -683,7 +687,7 @@ fn navigator(ui: &mut Ui<App>, collapsed: bool) {
 		let row =
 			Component::mount(NavRow::default().icon(icon).label(label).meta(meta), ui, nav.list);
 		if depth > 0 {
-			ui.set_style_prop(row.root, "padding-left", "24px");
+			ui.style(row.root).set(P::PaddingLeft, 24.0);
 		}
 	}
 	branch_foot(ui, nav.foot);
@@ -961,9 +965,9 @@ fn dialog(app: &mut App) {
 		win,
 	);
 	let lines = gx_div(ui, split.first, "gx-lines");
-	for w in [62, 88, 74, 91, 55, 80, 67, 85, 72, 60, 90, 77, 58, 83, 70, 64, 92, 75, 81, 69] {
+	for w in [62_u8, 88, 74, 91, 55, 80, 67, 85, 72, 60, 90, 77, 58, 83, 70, 64, 92, 75, 81, 69] {
 		let l = gx_div(ui, lines, "gx-line");
-		ui.set_style_prop(l, "width", &format!("{w}%"));
+		ui.style(l).set(P::Width, Length::Percent(f32::from(w)));
 	}
 	let side = gx_div(ui, split.second, "gx-side");
 	ui.append_text(side, "Schema");

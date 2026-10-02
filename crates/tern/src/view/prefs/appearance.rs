@@ -11,13 +11,16 @@
 //! profile it reads; once a theme is kept here, a button goes back to
 //! following omp.
 
+use stencil_color::Rgba;
 use stencil_kit::{
 	focus,
 	prefs::{Steps, actions, section, segmented, stack, stepper, switch, text},
 };
 use stencil_surface::Chat;
 use stencil_termview::FONT_RANGE;
-use stencil_ui::{Event, EventKind, Key, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{
+	Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Ui, css::Property as P, ui,
+};
 
 use super::Tern;
 use crate::{
@@ -371,11 +374,11 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 				<span class="tn-pg-n"><span class="nm">{name}</span><i:check/></span>
 			</button>
 		);
-		ui.set_style(r.sw, format!("background:{}", variant.background).as_str());
-		ui.set_style(r.fg, format!("color:{}", variant.foreground).as_str());
+		ui.set_style(r.sw, InlineStyle::new().with(P::BackgroundColor, Rgba::from(variant.background)));
+		ui.set_style(r.fg, InlineStyle::new().with(P::Color, Rgba::from(variant.foreground)));
 		for color in variant.swatch() {
 			let dot = ui!(ui, r.dots => <i/>).root;
-			ui.set_style(dot, format!("background:{color}").as_str());
+			ui.set_style(dot, InlineStyle::new().with(P::BackgroundColor, Rgba::from(color)));
 		}
 	}
 	// One Tab stop: the kept theme's tile.

@@ -7,7 +7,11 @@ use stencil_git::{
 	model::{Commit, short},
 	repo::OpenMode,
 };
-use stencil_ui::{NodeId, ScrollBehavior, Tag, ui};
+use stencil_ui::{
+	NodeId, ScrollBehavior, Tag,
+	css::{Keyword as K, Length, Property as P},
+	ui,
+};
 
 use super::{nodes, open, split, surface, surface_mut};
 use crate::view::{
@@ -100,14 +104,15 @@ pub fn sync(app: &mut Tern, id: u64) {
 		h.commits.clone_from(&commits);
 		ui.clear_children(n.hspace);
 		if let Some(list) = &commits {
-			ui.set_style_prop(n.hspace, "height", &format!("{}px", list.len() as f32 * ROW_H));
+			ui.style(n.hspace).set(P::Height, list.len() as f32 * ROW_H);
 			ui.scroll_to(n.hscr, 0.0, 0.0, ScrollBehavior::Instant);
 		} else {
-			ui.set_style_prop(n.hspace, "height", "auto");
-			for i in 0..8 {
+			ui.style(n.hspace).set(P::Height, K::Auto);
+			for i in 0..8_u16 {
 				let r = ui!(ui, n.hspace => <div class="kd-hr sk"><span class="av"/><span class="l"><span ref=a/><span/></span></div>);
-				ui.set_style_prop(r.a, "width", &format!("{}%", 50 + (i * 17) % 40));
-				ui.set_style_prop(r.root, "animation-delay", &format!("{}ms", i * 60));
+				ui.style(r.a).set(P::Width, Length::Percent(f32::from(50 + (i * 17) % 40)));
+				ui.style(r.root)
+					.set(P::AnimationDelay, std::time::Duration::from_millis(u64::from(i) * 60));
 			}
 		}
 	}
@@ -200,7 +205,7 @@ fn row(
 		</button>
 	);
 	ui.add_class(node, "kd-hs");
-	ui.set_style_prop(node, "top", &format!("{}px", idx as f32 * ROW_H));
+	ui.style(node).set(P::Top, idx as f32 * ROW_H);
 	avatar::mount(app, r.av, &c.author, &c.email, "sm");
 	node
 }

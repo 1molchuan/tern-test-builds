@@ -501,8 +501,9 @@ fn cells<A: 'static>(
 		&& let Some((width, unit)) = indent(&line.text)
 	{
 		ui.add_class(t, "ind");
-		ui.set_style_prop(t, "--ind", &format!("calc({width} * var(--sf-cw))"));
-		ui.set_style_prop(t, "--ind-unit", &format!("calc({unit} * var(--sf-cw))"));
+		ui.style(t)
+			.var("--ind", &format!("calc({width} * var(--sf-cw))"))
+			.var("--ind-unit", &format!("calc({unit} * var(--sf-cw))"));
 	}
 	t
 }
@@ -717,7 +718,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	#[expect(clippy::cast_precision_loss, reason = "a digit count")]
 	let gutter = code::digits(s.model.max_num()) as f32 * cx.env.cell.0;
-	ui.set_style_prop(root, "--sf-gw", &format!("{}px", cx.st.css(gutter)));
+	ui.style(root).var("--sf-gw", stencil_ui::css::Length::Px(cx.st.css(gutter)));
 	let mode = match p.str("mode") {
 		Some("unified") => Some(false),
 		Some("split") => Some(true),

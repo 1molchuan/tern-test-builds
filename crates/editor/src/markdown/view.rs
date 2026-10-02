@@ -10,7 +10,7 @@ use stencil_kit::{
 	markdown::{Builder, CodeBlock, Hooks, Images, Sink, TaskToggle},
 };
 use stencil_markdown::{Block, BlockKind, BlockSpan, Options, RunKind, SourceMap, parse_mapped};
-use stencil_ui::{NodeId, Tag, TextPos, Ui, gfx};
+use stencil_ui::{NodeId, Tag, TextPos, Ui, css::Property as P, gfx};
 
 use super::{
 	MarkdownEditor, OVERSCAN_PX, Shared, VIRTUAL_MIN,
@@ -644,8 +644,8 @@ impl MarkdownEditor {
 	fn size_spacers<A: 'static>(&mut self, ui: &mut Ui<A>, want: &Range<usize>) {
 		let above = self.chunks.y_of(want.start);
 		let below = self.chunks.total() - self.chunks.y_of(want.end);
-		ui.set_style_prop(self.top, "height", &format!("{}px", above.round()));
-		ui.set_style_prop(self.bottom, "height", &format!("{}px", below.max(0.0).round()));
+		ui.style(self.top).set(P::Height, above.round());
+		ui.style(self.bottom).set(P::Height, below.max(0.0).round());
 	}
 
 	/// The chunk-local context of chunk `i` (its cached parse).

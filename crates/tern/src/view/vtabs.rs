@@ -49,7 +49,11 @@ use stencil_kit::{
 	motion::{Frame, OUT, flip, frames, timing},
 };
 use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, anim::Fill, css::Property, gfx::Rect, ui,
+	Component, Event, EventKind, InlineStyle, Key, NodeId,
+	anim::Fill,
+	css::{Keyword, Property},
+	gfx::Rect,
+	ui,
 };
 
 use super::{
@@ -365,14 +369,15 @@ fn lift(app: &mut Tern, next: &Shown) -> Option<Was> {
 		}
 		let ui = &mut app.ui;
 		ui.append(layer, node);
-		let style = format!(
-			"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px",
-			(r.x - origin.x) / zoom,
-			(r.y - origin.y) / zoom,
-			r.w / zoom,
-			r.h / zoom
+		ui.set_style(
+			node,
+			InlineStyle::new()
+				.with(Property::Position, Keyword::Absolute)
+				.with(Property::Left, (r.x - origin.x) / zoom)
+				.with(Property::Top, (r.y - origin.y) / zoom)
+				.with(Property::Width, r.w / zoom)
+				.with(Property::Height, r.h / zoom),
 		);
-		ui.set_style(node, style.as_str());
 		let keys = frames([
 			Frame::new().set(Property::Opacity, "1"),
 			Frame::new().set(Property::Opacity, "0"),

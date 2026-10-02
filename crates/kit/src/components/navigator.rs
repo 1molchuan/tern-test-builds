@@ -961,7 +961,7 @@ impl NavigatorHandle {
 			self.morph(ui, collapsed);
 		} else {
 			self.settle(ui);
-			ui.clear_style_value(self.body, P::Height);
+			ui.style(self.body).clear(P::Height);
 			self.apply(ui, collapsed);
 		}
 	}
@@ -1037,9 +1037,9 @@ impl NavigatorHandle {
 		// On the rail the body keeps the height it had, so the rows in view
 		// stay the ones that fade out.
 		if collapsed {
-			ui.set_style_prop(self.body, "height", &px(f64::from(a.body.h)));
+			ui.style(self.body).set(P::Height, a.body.h);
 		} else {
-			ui.clear_style_value(self.body, P::Height);
+			ui.style(self.body).clear(P::Height);
 		}
 		self.apply(ui, collapsed);
 		let b = self.snap(ui);

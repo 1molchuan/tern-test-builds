@@ -1,7 +1,7 @@
 //! `ui!` markup against the real runtime: element trees, refs, components and
 //! fragments.
 
-use stencil_ui::{Child, Component, EventKind, Handle, IntoChild, NodeId, Ui, ui};
+use stencil_ui::{Child, Component, EventKind, Handle, InlineStyle, IntoChild, NodeId, Ui, ui};
 
 #[derive(Default)]
 struct App {
@@ -74,7 +74,7 @@ fn mounts_elements_refs_and_control_flow() {
 	assert!(ui.has_handler(r.go, EventKind::Click));
 	assert_eq!(ui.attr(r.root, "data-id").and_then(|v| v.text()).as_deref(), Some("x"));
 	// `gap` expands to row-gap + column-gap.
-	assert_eq!(ui.node(r.root).inline_style.len(), 3);
+	assert_eq!(ui.node(r.root).inline.as_deref().map_or(0, InlineStyle::len), 3);
 }
 
 #[test]

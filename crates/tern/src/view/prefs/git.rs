@@ -27,7 +27,7 @@ use stencil_kit::{
 		switch, text,
 	},
 };
-use stencil_ui::{Event, EventKind, Key as KeyName, NodeId, ui};
+use stencil_ui::{Event, EventKind, Key as KeyName, NodeId, css::Property as P, ui};
 
 use super::Tern;
 use crate::view::git::{Origin, focused_root, follow, menus, pathpick};
@@ -323,11 +323,8 @@ fn profiles(app: &mut Tern) {
 					}}><i:trash/></span>
 			</button>
 		);
-		ui.set_style_prop(
-			r.av,
-			"background",
-			&stencil_kit::avatar_background(&profile.identity.email),
-		);
+		ui.style(r.av)
+			.text(P::Background, &stencil_kit::avatar_background(&profile.identity.email));
 	}
 	// One Tab stop: ↑↓ choose another identity.
 	focus::roving(ui, group, Axis::Column);

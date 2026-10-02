@@ -5,7 +5,7 @@
 use std::{fmt::Write as _, ops::Range};
 
 use stencil_notebook::ansi::{Color, Span, Style};
-use stencil_ui::{InlineStyle, NodeId, Tag, Ui, css};
+use stencil_ui::{InlineStyle, NodeId, Tag, Ui, css::Property as P};
 
 use crate::view::Tern;
 
@@ -178,11 +178,6 @@ pub fn append_linked(ui: &mut Ui<Tern>, parent: NodeId, text: &str) {
 	}
 }
 
-/// Inline declarations from CSS the renderer wrote (always valid).
-pub fn inline(css_text: &str) -> InlineStyle {
-	InlineStyle(css::parse_inline(css_text).0)
-}
-
 /// Appends `spans` to `parent`: unstyled runs as text, styled ones as
 /// `span`s (`.b` bold, `.d` dim, `.i` italic, `.u` underline, `.s` struck,
 /// colors inline; inverse swaps them, the page and text colors standing in
@@ -225,15 +220,15 @@ pub fn append_spans(ui: &mut Ui<Tern>, parent: NodeId, spans: &[Span]) {
 		} else {
 			(style.fg.map(color_css), style.bg.map(color_css))
 		};
-		let mut decls = String::new();
+		let mut decls = InlineStyle::new();
 		if let Some(fg) = fg {
-			let _ = write!(decls, "color:{fg};");
+			decls = decls.with_text(P::Color, &fg);
 		}
 		if let Some(bg) = bg {
-			let _ = write!(decls, "background:{bg};");
+			decls = decls.with_text(P::Background, &bg);
 		}
 		if !decls.is_empty() {
-			ui.set_style(el, inline(&decls));
+			ui.set_style(el, decls);
 		}
 		append_linked(ui, el, &span.text);
 		ui.append(parent, el);

@@ -573,7 +573,11 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 #[cfg(test)]
 mod tests {
 	use super::hit_test;
-	use crate::{Document, NodeId, Tag, gfx};
+	use crate::{
+		Document, NodeId, Tag,
+		css::{Length, Property},
+		gfx,
+	};
 
 	/// A deterministic xorshift generator.
 	struct Rng(u64);
@@ -772,12 +776,12 @@ mod tests {
 				},
 				Edit::Width(i) => {
 					if let Some(n) = self.pick(doc, i) {
-						doc.set_style_prop(n, "width", &format!("{}%", 10 + i));
+						doc.style(n).set(Property::Width, Length::Percent((10 + i) as f32));
 					}
 				},
 				Edit::Transform(i, t) => {
 					if let Some(n) = self.pick(doc, i) {
-						doc.set_style_prop(n, "transform", t);
+						doc.style(n).text(Property::Transform, t);
 					}
 				},
 				Edit::Reparent(i, j) => {
@@ -790,12 +794,12 @@ mod tests {
 				},
 				Edit::ZIndex(i, z) => {
 					if let Some(n) = self.pick(doc, i) {
-						doc.set_style_prop(n, "z-index", z);
+						doc.style(n).text(Property::ZIndex, z);
 					}
 				},
 				Edit::Position(i, p) => {
 					if let Some(n) = self.pick(doc, i) {
-						doc.set_style_prop(n, "position", p);
+						doc.style(n).text(Property::Position, p);
 					}
 				},
 			}

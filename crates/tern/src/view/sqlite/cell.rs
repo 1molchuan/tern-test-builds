@@ -60,7 +60,7 @@ use stencil_sqlite::{
 	data::{self, Kind, json, xml},
 };
 use stencil_textbuf::{Rope, Transaction};
-use stencil_ui::{Component, Event, Key, NodeId, Ui, ui};
+use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{
 	CommandError, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog, Settle,
@@ -1161,7 +1161,7 @@ pub fn sync(
 		cv.applied = Some(key);
 		let points = settings.browse_font_size.max(8);
 		cv.code.set_font(ui, super::code_font_px(points));
-		ui.set_style_prop(cv.main, "--sq-ce-font", &format!("{}px", super::font_px(points)));
+		ui.style(cv.main).var("--sq-ce-font", Length::Px(super::font_px(points)));
 		ui.toggle_class(cv.main, "wrap", settings.editor_word_wrap);
 		if let Some(doc) = cv.doc.as_ref() {
 			let wrap = if settings.editor_word_wrap {

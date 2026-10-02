@@ -41,9 +41,9 @@ use stencil_kit::{
 	motion::{Frame, OUT, Pin, flip_spring, frames, reveal_spring, timing, translate},
 };
 use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, PointerButton, TimerId,
+	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, TimerId,
 	anim::{AnimId, Fill, KeyframeSpec},
-	css::{Property, TimingFunction},
+	css::{Keyword, Property, TimingFunction},
 	gfx::Rect,
 	ui,
 };
@@ -767,11 +767,15 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 				app.ui.set_attr(node, "aria-hidden", "true");
 				app.ui.set_attr(node, "aria-selected", "false");
 				app.ui.set_attr(node, "disabled", true);
-				let style = format!(
-					"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px",
-					r.x, r.y, r.w, r.h
+				app.ui.set_style(
+					node,
+					InlineStyle::new()
+						.with(Property::Position, Keyword::Absolute)
+						.with(Property::Left, r.x)
+						.with(Property::Top, r.y)
+						.with(Property::Width, r.w)
+						.with(Property::Height, r.h),
 				);
-				app.ui.set_style(node, style.as_str());
 				leaving.push(node);
 			},
 			None => app.ui.remove(node),
@@ -995,8 +999,14 @@ fn glide(
 		(from.y + from.h).max(to.y + to.h) - y,
 	);
 	let pill = ui!(ui, host => <span class="tb-pill" aria-hidden="true"/>).root;
-	let style = format!("left:{}px;top:{}px;width:{}px;height:{}px", over.x, over.y, over.w, over.h);
-	ui.set_style(pill, style.as_str());
+	ui.set_style(
+		pill,
+		InlineStyle::new()
+			.with(Property::Left, over.x)
+			.with(Property::Top, over.y)
+			.with(Property::Width, over.w)
+			.with(Property::Height, over.h),
+	);
 	ui.add_class(host, "flying");
 	let radius = if layout == Layout::Studio {
 		to.h / 2.0

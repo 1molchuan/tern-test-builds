@@ -22,7 +22,10 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_term::{Config, Run, Screen};
-use stencil_ui::{NodeId, Tag, Ui};
+use stencil_ui::{
+	InlineStyle, NodeId, Tag, Ui,
+	css::{Length, Property as P},
+};
 
 use crate::{
 	Metrics,
@@ -104,8 +107,7 @@ impl Mini {
 		frame.metrics = Some(m);
 		frame.invalidate();
 		drop(frame);
-		ui.set_style_prop(self.root, "--tv-fs", &format!("{font}px"));
-		ui.set_style_prop(self.root, "--tv-lh", &format!("{h}px"));
+		ui.style(self.root).var("--tv-fs", Length::Px(f32::from(font))).var("--tv-lh", Length::Px(h));
 		self.stale = true;
 	}
 
@@ -168,8 +170,8 @@ impl Mini {
 		let h = self.line_height();
 		#[expect(clippy::cast_precision_loss, reason = "line counts far below 2^24")]
 		let (top, height, total_h) = (first as f32 * h, count as f32 * h, total as f32 * h);
-		ui.set_style_prop(self.root, "height", &format!("{total_h}px"));
-		ui.set_style(self.rows_el, format!("top:{top}px;height:{height}px").as_str());
+		ui.style(self.root).set(P::Height, total_h);
+		ui.set_style(self.rows_el, InlineStyle::new().with(P::Top, top).with(P::Height, height));
 		if !self.stale && self.window == (first, count) {
 			return;
 		}

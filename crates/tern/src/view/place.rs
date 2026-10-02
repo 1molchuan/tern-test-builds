@@ -12,7 +12,11 @@
 use std::fmt::Write as _;
 
 use stencil_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{
+	Component, NodeId, Ui,
+	css::{Keyword as K, Property as P},
+	ui,
+};
 
 use super::Tern;
 use crate::gitinfo::Summary;
@@ -39,11 +43,11 @@ pub fn path(ui: &mut Ui<Tern>, host: NodeId, path: &str) {
 pub fn git(ui: &mut Ui<Tern>, host: NodeId, summary: Option<&Summary>) {
 	ui.clear_children(host);
 	let Some(s) = summary else {
-		ui.set_style_prop(host, "display", "none");
+		ui.style(host).set(P::Display, K::None);
 		ui.remove_attr(host, "title");
 		return;
 	};
-	ui.set_style_prop(host, "display", "");
+	ui.style(host).clear(P::Display);
 	Component::<Tern>::mount(Icon::Branch, ui, host);
 	let br = ui!(ui, host => <span class="br">{name(s)}</span>).root;
 	ui.toggle_class(br, "det", s.branch.is_none());

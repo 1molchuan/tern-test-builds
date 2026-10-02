@@ -75,7 +75,7 @@ use stencil_sqlite::{
 	project::Project,
 	schema::Schema,
 };
-use stencil_ui::{Component, Event, Key, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Component, Event, Key, NodeId, PointerButton, Ui, css::Length, ui};
 use stencil_window::{
 	DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
 };
@@ -1471,7 +1471,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, shown:
 		view.sheet_modes.set_value(ui, sheet.code());
 	}
 	ui.toggle_class(view.root, "sheeted", block.sheet.is_some());
-	ui.set_style_prop(view.root, "--sq-sheet-w", &format!("{}px", block.sheet_width));
+	ui.style(view.root).var("--sq-sheet-w", Length::Px(f32::from(block.sheet_width)));
 	ui.toggle_class(view.root, "logged", block.log_open);
 	ui.toggle_class(view.root, "ro", open && status.read_only);
 	ui.set_attr(view.root, "aria-label", format!("SQLite database {name}"));
@@ -1832,8 +1832,7 @@ fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 	)]
 	let width = raw.round() as u16;
 	let root = view.root;
-	app.ui
-		.set_style_prop(root, "--sq-sheet-w", &format!("{width}px"));
+	app.ui.style(root).var("--sq-sheet-w", Length::Px(f32::from(width)));
 	app.session.set_sqlite_sheet_width(id, width);
 }
 

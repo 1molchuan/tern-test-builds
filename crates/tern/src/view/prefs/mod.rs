@@ -60,7 +60,9 @@ use std::{fmt, path::PathBuf};
 use serde_json::{Value, json};
 use stencil_icons::Icon;
 use stencil_kit::prefs::{self as kit, Form, Group, PrefsApp};
-use stencil_ui::{Event, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, ui};
+use stencil_ui::{
+	Event, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, css::Length, ui,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
@@ -585,7 +587,7 @@ fn sync_width(app: &mut Tern) {
 	}
 	app.prefs.width = Some(w);
 	let html = app.ui.root();
-	app.ui.set_style_prop(html, "--tn-sheet", &format!("{w}px"));
+	app.ui.style(html).var("--tn-sheet", Length::Px(f32::from(w)));
 }
 
 /// Sizes the stage around the sheet, rebuilds the sheet when a setting

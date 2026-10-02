@@ -11,7 +11,10 @@
 //! the grids.
 
 use stencil_kit::{Kbd, fuzzy::fuzzy};
-use stencil_ui::{Event, EventKind, Key, NodeId, ScrollBlock, TimerId, ui};
+use stencil_color::Rgba;
+use stencil_ui::{
+	Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, TimerId, css::Property as P, ui,
+};
 
 use super::{Tern, palette};
 use crate::themes::Variant;
@@ -223,7 +226,7 @@ pub fn tint(app: &mut Tern, variant: &Variant, fade: bool) {
 		app.theme_picker.fade = Some(timer);
 	}
 	for (name, value) in variant.tokens() {
-		app.ui.set_style_prop(root, name, &value);
+		app.ui.style(root).var(name, &value);
 	}
 	app.ui.add_class(root, "tn-themed");
 	if app.theme_picker.open && app.theme_picker.drawn != Some(app.dark_slot()) {
@@ -240,8 +243,11 @@ pub fn contrast(app: &mut Tern, on: bool) {
 	}
 	app.theme_picker.contrast = Some(on);
 	let root = app.ui.root();
-	app.ui
-		.set_style_prop(root, "--tv-contrast", if on { CONTRAST_MIN } else { "" });
+	if on {
+		app.ui.style(root).var("--tv-contrast", CONTRAST_MIN);
+	} else {
+		app.ui.style(root).clear_var("--tv-contrast");
+	}
 }
 
 /// Rebuilds the rows for the filter: every theme whose name matches, best
@@ -303,11 +309,16 @@ fn row(app: &mut Tern, index: usize, marks: &[usize], current: bool) -> Option<N
 		</div>
 	);
 	let bg = variant.background;
-	ui.set_style(r.strip, format!("background:{bg};color:{}", variant.foreground).as_str());
+	ui.set_style(
+		r.strip,
+		InlineStyle::new()
+			.with_text(P::Background, &bg.to_string())
+			.with(P::Color, Rgba::from(variant.foreground)),
+	);
 	ui!(ui, r.strip => <span class="tn-sw-fg">"Aa"</span>);
 	for color in variant.swatch() {
 		let dot = ui!(ui, r.strip => <span class="tn-sw-dot"/>).root;
-		ui.set_style(dot, format!("background:{color}").as_str());
+		ui.set_style(dot, InlineStyle::new().with_text(P::Background, &color.to_string()));
 	}
 	palette::mark_hits(ui, r.label, &name, marks);
 	if dark != slot {

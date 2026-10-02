@@ -26,7 +26,7 @@ use stencil_kit::motion::{Frame, spring_animate, translate};
 use stencil_ui::{
 	Event, EventKind, NodeId, PointerButton, PointerType, Ui,
 	anim::{AnimId, Fill},
-	css::Property,
+	css::{Property, TransformFn},
 };
 
 use super::{Tern, tabbar, vtabs};
@@ -303,10 +303,10 @@ fn place(app: &mut Tern) {
 	};
 	let step = held.size + gap;
 	let to = p.to;
-	let axis = if p.vertical {
-		"translateY"
+	let axis: fn(f32) -> TransformFn = if p.vertical {
+		TransformFn::translate_y
 	} else {
-		"translateX"
+		TransformFn::translate_x
 	};
 	for (j, slot) in p.slots.iter_mut().enumerate() {
 		let shift = if j == from {
@@ -323,10 +323,9 @@ fn place(app: &mut Tern) {
 		}
 		slot.shift = shift;
 		if shift.abs() < 0.01 {
-			app.ui.clear_style_value(slot.node, Property::Transform);
+			app.ui.style(slot.node).clear(Property::Transform);
 		} else {
-			app.ui
-				.set_style_prop(slot.node, "transform", &format!("{axis}({shift:.2}px)"));
+			app.ui.style(slot.node).set(Property::Transform, axis(shift));
 		}
 	}
 	app.tab_drag.press = Some(p);
@@ -372,7 +371,7 @@ fn rest(ui: &mut Ui<Tern>, slots: &[Slot]) {
 	for slot in slots {
 		if ui.contains(slot.node) {
 			ui.remove_class(slot.node, "lifted");
-			ui.clear_style_value(slot.node, Property::Transform);
+			ui.style(slot.node).clear(Property::Transform);
 		}
 	}
 }

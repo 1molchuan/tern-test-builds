@@ -45,7 +45,7 @@ use stencil_icons::Icon;
 use stencil_kit::{MarkdownHandle, MarkdownView, MenuItem, ToastLevel, markdown::Picture};
 use stencil_notebook::{MimeBundle, Output, Stream, ansi, outputs::Outputs};
 use stencil_termview::TermHost as _;
-use stencil_ui::{Component as _, EventKind, NodeId, PaintCx, PointerButton, Tag, Ui, gfx};
+use stencil_ui::{Component as _, EventKind, InlineStyle, NodeId, PaintCx, PointerButton, Tag, Ui, gfx};
 use stencil_window::{DialogId, DialogResult, FileFilter, SaveDialog};
 
 pub use self::images::Images;
@@ -317,8 +317,9 @@ impl OutputArea {
 			self.scroll = Some(cx.scroll);
 			let lines = cx.scroll.lines();
 			ui.toggle_class(self.root, "scrolled", lines.is_some());
-			let style = lines.map_or_else(String::new, |n| format!("--nbo-max:{n}"));
-			ui.set_style(self.root, text::inline(&style));
+			let style =
+				lines.map_or_else(InlineStyle::new, |n| InlineStyle::new().with_var("--nbo-max", n));
+			ui.set_style(self.root, style);
 		}
 		let dark = dark(ui);
 		let items = outputs.items();

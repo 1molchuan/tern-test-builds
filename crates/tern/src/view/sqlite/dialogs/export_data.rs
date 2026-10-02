@@ -469,7 +469,7 @@ impl Picker {
 		for (i, (oid, view)) in items.into_iter().enumerate() {
 			let on = selected(&oid);
 			let row = ui!(ui, self.list => <div class="sq-ex-it"/>);
-			ui.set_style_prop(row.root, "--i", &i.min(12).to_string());
+			ui.style(row.root).var("--i", i.min(12));
 			let name = oid.to_string();
 			let target = oid.clone();
 			let check = Component::mount(

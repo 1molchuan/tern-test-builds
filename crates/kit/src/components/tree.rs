@@ -568,7 +568,7 @@ impl FlatRow<'_> {
 	/// stays the caller's.
 	pub fn sync<A: 'static>(&self, ui: &mut Ui<A>, row: NodeId) {
 		ui.add_class(row, "tree-row");
-		ui.set_style_prop(row, "--d", &self.depth.to_string());
+		ui.style(row).var("--d", self.depth);
 		fill_row(ui, row, self.item);
 		let shut = self.item.disclosure() && !self.open;
 		ui.toggle_class(row, "shut", shut);
@@ -627,7 +627,7 @@ fn create_node<A: 'static>(ui: &mut Ui<A>, item: &TreeItem, depth: usize) -> Nod
 	ui.set_attr(node, "aria-level", (depth + 1).to_string());
 	ui.set_attr(node, "aria-selected", "false");
 	ui.set_attr(node, "tabindex", "-1");
-	ui.set_style_prop(node, "--d", &depth.to_string());
+	ui.style(node).var("--d", depth);
 	let row = ui.create(Tag::Div);
 	ui.add_class(row, "tree-row");
 	ui.append(node, row);

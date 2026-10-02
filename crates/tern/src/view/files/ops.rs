@@ -16,7 +16,7 @@ use stencil_files::{
 	sort,
 };
 use stencil_kit::{TREE_ROW, ToastLevel};
-use stencil_ui::{Event, EventKind, Key, NodeId, Tag};
+use stencil_ui::{Event, EventKind, Key, NodeId, Tag, css::Property as P};
 use stencil_window::{ClipboardData, DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, file, input};
@@ -296,12 +296,12 @@ fn show_field(
 	ui.set_attr(input, "type", "text");
 	ui.set_attr(input, "spellcheck", "false");
 	ui.set_attr(input, "aria-label", aria.to_owned());
-	ui.set_style_prop(input, "--d", &depth.to_string());
+	ui.style(input).var("--d", u32::from(depth));
 	let msg = ui.create(Tag::Div);
 	ui.add_class(msg, "ft-rename-msg");
 	ui.set_attr(msg, "role", "alert");
 	ui.set_attr(msg, "hidden", true);
-	ui.set_style_prop(msg, "--d", &depth.to_string());
+	ui.style(msg).var("--d", u32::from(depth));
 	ui.append(main, input);
 	ui.append(main, msg);
 	ui.set_input_value(input, name);
@@ -331,9 +331,8 @@ fn place(app: &mut Tern) {
 	let (input, msg) = (f.input, f.msg);
 	let scroll = app.ui.node(app.tree.body).scroll[1] / super::zoom::factor(app);
 	let top = f.row as f32 * TREE_ROW - scroll;
-	app.ui.set_style_prop(input, "top", &format!("{top}px"));
-	app.ui
-		.set_style_prop(msg, "top", &format!("{}px", top + TREE_ROW));
+	app.ui.style(input).set(P::Top, top);
+	app.ui.style(msg).set(P::Top, top + TREE_ROW);
 }
 
 /// ⏎ commits, Esc cancels; other keys stay in the field.

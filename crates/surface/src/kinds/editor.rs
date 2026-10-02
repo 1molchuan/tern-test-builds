@@ -53,7 +53,9 @@ use stencil_kit::highlight::{Grammar, Spans, Token};
 use stencil_term::{Document, Kind, Node};
 use stencil_textbuf::segment;
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, NodeKind, PointerButton, Tag, TextPos, Ui, gfx,
+	Event, EventKind, HasUi, InlineStyle, NodeId, NodeKind, PointerButton, Tag, TextPos, Ui,
+	css::{Property as P, TransformFn},
+	gfx,
 	input::selection_range,
 };
 
@@ -597,7 +599,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	if ed.lines != lines {
 		match lines {
-			Some(n) => ui.set_style(scroll, format!("max-height:calc({n} * var(--sf-lh))").as_str()),
+			Some(n) => ui.set_style(
+				scroll,
+				InlineStyle::new().with_text(P::MaxHeight, &format!("calc({n} * var(--sf-lh))")),
+			),
 			None => ui.set_style(scroll, ""),
 		}
 		ui.toggle_class(el, "capped", lines.is_some());
@@ -1128,12 +1133,12 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 		.map_or([0.0; 2], |to| [to.x - laid[0], to.y - laid[1]]);
 	if nudge != ed.nudge {
 		ed.nudge = nudge;
-		let shift = if nudge == [0.0; 2] {
-			String::new()
+		if nudge == [0.0; 2] {
+			ui.style(caret).clear(P::Transform);
 		} else {
-			format!("translate({}px,{}px)", nudge[0] / zoom, nudge[1] / zoom)
-		};
-		ui.set_style_prop(caret, "transform", &shift);
+			ui.style(caret)
+				.set(P::Transform, TransformFn::translate(nudge[0] / zoom, nudge[1] / zoom));
+		}
 	}
 }
 
