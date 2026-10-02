@@ -527,9 +527,10 @@ pub struct Grid {
 	/// Scroll anchoring inside the top block: its surface, a node under the
 	/// viewport's top and that node's y from the block's top when drawn.
 	anchor:        Option<(SurfaceId, NodeId, f32)>,
-	/// The focused surface editor's caret (viewport px): the IME field
-	/// follows it instead of the terminal cursor.
-	caret_at:      Option<gfx::Rect>,
+	/// The focused surface editor's caret in the cells' own px (from
+	/// `.tv-rows`' origin, before transforms, whole): the IME field follows
+	/// it instead of the terminal cursor.
+	caret_at:      Option<[f32; 2]>,
 	/// The focused surface editor sits in the dock (the program's
 	/// composer): a plain Return in it sends, so it re-locks the tail.
 	composer:      bool,
@@ -973,7 +974,14 @@ impl Grid {
 	/// follows the live end again.
 	pub fn set_caret<A: 'static>(&mut self, ui: &mut Ui<A>, caret: Option<NodeId>) {
 		self.composer = caret.is_some_and(|c| ui.ancestors(c).any(|a| a == self.dock));
-		let caret = caret.map(|c| ui.rect(c));
+		// Mapped back into the cells' own px: a transform carrying the whole
+		// pane (a picture in picture moving and tilting) leaves it alone, so
+		// the field restyles (and the grid lays out) only when the caret moves.
+		let caret = caret.and_then(|c| {
+			let at = ui.rect(c);
+			stencil_ui::paint::to_local(ui, self.rows_el, at.x, at.y)
+				.map(|[x, y]| [x.round(), y.round()])
+		});
 		if self.caret_at == caret {
 			return;
 		}
@@ -983,9 +991,7 @@ impl Grid {
 
 	/// Moves the IME field to the surface caret, else the terminal cursor.
 	fn place_input<A: 'static>(&self, ui: &mut Ui<A>) {
-		if let Some(caret) = self.caret_at {
-			let origin = ui.rect(self.rows_el);
-			let (x, y) = (caret.x - origin.x, caret.y - origin.y);
+		if let Some([x, y]) = self.caret_at {
 			ui.set_style(self.input, format!("left:{x}px;top:{y}px").as_str());
 			return;
 		}
