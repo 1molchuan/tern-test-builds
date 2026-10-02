@@ -5,17 +5,20 @@
    HTML maps onto native DOM (.nbo-html), images paint into img.nbo-img, JSON is
    a tree (.nbo-json), interactive pages are web views (.nbo-web). Documented
    literal colors: the stderr wash (dark twin below), the image plates
-   (needs_background), the mark highlight. */
+   (needs_background), the mark highlight. Text follows the notebook's text
+   size (zoom:var(--nb-zoom), notebook.css); images and web pages keep their
+   own px, so the rows' unzoomed lengths multiply by --nb-zoom. */
 
 .nbo{--nbo-lh:18px;--nbo-bg:var(--panel);position:relative;display:flex;flex-direction:column;min-width:0;
   user-select:text;-webkit-user-select:text}
 .nbo.empty{display:none}
-.nbo.scrolled{max-height:calc(var(--nbo-max) * var(--nbo-lh) + 10px);overflow-x:hidden;overflow-y:auto;scrollbar-width:thin}
+.nbo.scrolled{max-height:calc(var(--nbo-max) * var(--nbo-lh) * var(--nb-zoom,1) + 10px);overflow-x:hidden;overflow-y:auto;scrollbar-width:thin}
+.nbo :is(.nbo-prompt,.nbo-text,.nbo-note,.nbo-file,.nbo-html,.nbo-md,.nbo-json,.nbo-web-note){zoom:var(--nb-zoom,1)}
 
-.nbo-row{display:grid;grid-template-columns:var(--nb-prompt,76px) minmax(0,1fr);min-width:0}
+.nbo-row{display:grid;grid-template-columns:calc(var(--nb-prompt,76px) * var(--nb-zoom,1)) minmax(0,1fr);min-width:0}
 .nbo-prompt{padding:5px 12px 0 0;text-align:right;white-space:nowrap;font-family:var(--mono);font-size:12px;line-height:var(--nbo-lh);
   font-variant-numeric:tabular-nums;color:var(--t3);user-select:none;-webkit-user-select:none}
-.nbo-body{min-width:0;padding:4px var(--nb-code-x,10px);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.nbo-body{min-width:0;padding:calc(4px * var(--nb-zoom,1)) calc(var(--nb-code-x,10px) * var(--nb-zoom,1));overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
 .nbo-row.stderr .nbo-body,.nbo-row.error .nbo-body{background:rgba(229,72,77,.055);border-radius:6px;margin:1px 0}
 [data-theme=dark] .nbo-row.stderr .nbo-body,[data-theme=dark] .nbo-row.error .nbo-body{background:rgba(255,97,102,.075)}
 

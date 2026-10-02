@@ -107,13 +107,16 @@ impl CaretList {
 		if rows.len() > LIMIT {
 			ui!(ui, r.list => <div class="tn-cmp-more">{format!("{} more · type to narrow", rows.len() - LIMIT)}</div>);
 		}
+		// Window px, in the popover's own px: a flavor may zoom it (the
+		// notebook's follows the font size, notebook.css).
+		let z = ui.current_zoom(r.root);
 		let [vw, vh] = ui.viewport;
-		let left = caret.x.min(vw - WIDTH).max(8.0);
+		let left = caret.x.min(WIDTH.mul_add(-z, vw)).max(8.0) / z;
 		let below = caret.y + caret.h + GAP;
-		let style = if below + HEIGHT > vh && caret.y > HEIGHT {
-			format!("left:{left}px;bottom:{}px", vh - caret.y + GAP)
+		let style = if HEIGHT.mul_add(z, below) > vh && caret.y > HEIGHT * z {
+			format!("left:{left}px;bottom:{}px", (vh - caret.y + GAP) / z)
 		} else {
-			format!("left:{left}px;top:{below}px")
+			format!("left:{left}px;top:{}px", below / z)
 		};
 		ui.set_style(r.root, style.as_str());
 		Self { root: r.root, doc: r.doc, rows: nodes, sel: 0 }

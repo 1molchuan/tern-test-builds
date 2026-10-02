@@ -14,12 +14,12 @@
 //! states). Selecting the main working tree's row shows the Files pane's
 //! Changes tab ([`super::changes::show`]); a linked worktree's opens a git
 //! block on it. Each commit row paints its own band of lanes from
-//! [`stencil_git::graph::Row`] the way GitKraken draws them: a line between
-//! lanes runs horizontally at the node's height and turns into the other
-//! lane's vertical with a rounded corner; dots, hollow merge rings, avatars
-//! at the start of an author's run, an accent halo on `HEAD` and a dashed
-//! ring on unpushed commits; behind the node a faint band of its lane color
-//! runs to the column's edge, where the message cell's lane bar closes it.
+//! [`stencil_git::graph::Row`]: a line between lanes runs horizontally at
+//! the node's height and turns into the other lane's vertical with a
+//! rounded corner; dots, hollow merge rings, avatars at the start of an
+//! author's run, an accent halo on `HEAD` and a dashed ring on unpushed
+//! commits; behind the node a faint band of its lane color runs to the
+//! column's edge, where the message cell's lane bar closes it.
 
 use std::{
 	cell::Cell,
@@ -1880,8 +1880,8 @@ fn band_y(y: Y, top: f32, z: f32) -> f32 {
 
 /// Points from `node`, a point at the node's height, to `lane`, a point on
 /// another lane's vertical: a straight line when they share a lane or a
-/// height, else GitKraken's elbow — horizontal from `node`, then a quarter
-/// circle of radius up to `r` into `lane`'s vertical.
+/// height, else an elbow: horizontal from `node`, then a quarter circle of
+/// radius up to `r` into `lane`'s vertical.
 fn elbow(node: [f32; 2], lane: [f32; 2], r: f32) -> Vec<[f32; 2]> {
 	let (dx, dy) = (lane[0] - node[0], lane[1] - node[1]);
 	if dx.abs() < 0.01 || dy.abs() < 0.01 {
@@ -2054,7 +2054,8 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 		let color = gfx::Paint::Solid(lane_color(d.color, dark).fade(0.8));
 		for (y0, y1) in [(a[1], cut.min(b[1])), (resume.max(a[1]), b[1])] {
 			if y1 - y0 > 0.01 {
-				let dash = gfx::Dash { pattern: pattern.to_vec(), offset: (y0 - top).rem_euclid(period) };
+				let dash =
+					gfx::Dash { pattern: pattern.to_vec(), offset: (y0 - top).rem_euclid(period) };
 				scene.stroke(&[[a[0], y0], [a[0], y1]], 1.5 * z, &color, Some(dash), false);
 			}
 		}

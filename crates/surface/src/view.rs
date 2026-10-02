@@ -78,10 +78,13 @@ use crate::{
 	text, thoughts,
 };
 
-/// The terminal font size (px) the surface sheets are drawn for. Each region
-/// is zoomed by `font / DESIGN_FONT` ([`Env::zoom`]), so every length the
-/// sheets set follows the terminal's font size.
-pub const DESIGN_FONT: f32 = 12.0;
+/// The terminal font size (px) the surface sheets are drawn for.
+///
+/// Tern's default, which its own pane sheets are drawn for too
+/// (`--tn-zoom`), so a surface and a block beside it show the same px at the
+/// same size. Each region is zoomed by `font / DESIGN_FONT` ([`Env::zoom`]),
+/// so every length the sheets set follows the terminal's font size.
+pub const DESIGN_FONT: f32 = 13.0;
 /// Blocks in `main` before it virtualizes (with a viewport).
 const VIRTUAL_MIN: usize = 64;
 /// Lines of measured or estimated block extents past which `main`

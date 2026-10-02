@@ -1,13 +1,18 @@
 //! The font size beyond the grid, and pinching it.
 //!
 //! What reads like terminal content follows the font size: the panes'
-//! content (file, git, process and browser blocks' views and bars, pane
-//! headers, cards) and what pops up over it (menus, find, completions,
-//! quick look), as surfaces do (`stencil_surface::View`). The sheets give
-//! those roots `zoom:var(--tn-zoom)`, the font size over [`DEFAULT_FONT`]
-//! ([`sync`]), so a sheet's px read as drawn at the default size. The
-//! window's frame (tab bar, tab column, status line), the settings sheet
-//! and SQLite blocks (sized by their own settings) keep their size.
+//! content (file, git, notebook, process and browser blocks' views and
+//! bars, pane headers, cards) and what pops up over it (menus, find,
+//! completions, quick look). The sheets give those roots
+//! `zoom:var(--tn-zoom)`, the font size over [`DEFAULT_FONT`] ([`sync`]),
+//! so a sheet's px read as drawn at the default size. Surfaces
+//! (`stencil_surface::View`) zoom their regions by the same ratio (their
+//! sheets are drawn for the same default), so equal px read equal in a
+//! surface and in a block beside it. A notebook's cells follow the
+//! notebook's text size instead (`--nb-zoom`: the font size until ⌘+ ⌘−
+//! change it in that block). The window's frame (tab bar, tab column,
+//! status line), the settings sheet and SQLite blocks (sized by their own
+//! settings) keep their size.
 //!
 //! Under a zoom, measured lengths (rects, box sizes, scroll offsets) are
 //! window px, while a px length written into a zoomed element's style is
@@ -24,6 +29,10 @@ use stencil_ui::{Event, EventKind, ScrollPhase};
 
 use super::Tern;
 use crate::settings::DEFAULT_FONT;
+
+// Surfaces zoom by `font / DESIGN_FONT` as the pane sheets do by
+// `--tn-zoom`: one design size, or a surface outsizes the block beside it.
+const _: () = assert!(stencil_surface::view::DESIGN_FONT == DEFAULT_FONT as f32);
 
 /// A pinch in progress: the font it started from and the scale so far.
 #[derive(Clone, Copy, Debug, Default)]

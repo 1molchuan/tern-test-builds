@@ -193,27 +193,34 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 	text::append_spans(ui, r.text, &stencil_notebook::ansi::parse(text.trim_end()));
 	let tall = asked.detail > 0;
 	ui.toggle_class(r.root, "more", tall);
-	let style = place(ui.viewport, caret_box, if tall { TALL } else { HEIGHT });
+	let z = ui.current_zoom(r.root);
+	let style = place(ui.viewport, caret_box, if tall { TALL } else { HEIGHT }, z);
 	ui.set_style(r.root, style.as_str());
 	if let Some(view) = app.stage.notebook_mut(id) {
 		view.tip.open = Some(Open { root: r.root, at: asked.at, detail: asked.detail });
 	}
 }
 
-/// The card's position by the viewport box `caret`: under it, or over it
-/// when a card `height` tall fits only there.
-fn place(viewport: [f32; 2], caret: Rect, height: f32) -> String {
+/// The card's position by the viewport box `caret`, in its own px at zoom
+/// `z` (it follows the font size): under the caret, or over it when a card
+/// `height` px tall fits only there.
+fn place(viewport: [f32; 2], caret: Rect, height: f32, z: f32) -> String {
 	let [vw, vh] = viewport;
-	let left = caret.x.min(vw - WIDTH - 8.0).max(8.0);
+	let height = height * z;
+	let left = caret.x.min(vw - WIDTH * z - 8.0).max(8.0) / z;
 	let below = caret.y + caret.h + GAP;
 	if below + height > vh && caret.y - GAP > vh - below {
 		format!(
 			"left:{left}px;bottom:{}px;max-height:{}px",
-			vh - caret.y + GAP,
-			(caret.y - GAP - 8.0).min(height)
+			(vh - caret.y + GAP) / z,
+			(caret.y - GAP - 8.0).min(height) / z
 		)
 	} else {
-		format!("left:{left}px;top:{below}px;max-height:{}px", (vh - below - 8.0).min(height))
+		format!(
+			"left:{left}px;top:{}px;max-height:{}px",
+			below / z,
+			(vh - below - 8.0).min(height) / z
+		)
 	}
 }
 
@@ -283,11 +290,15 @@ mod tests {
 
 	#[test]
 	fn the_card_goes_over_the_caret_only_when_it_fits_better_there() {
-		let near_top = place([1200.0, 800.0], Rect::new(100.0, 100.0, 2.0, 18.0), HEIGHT);
+		let near_top = place([1200.0, 800.0], Rect::new(100.0, 100.0, 2.0, 18.0), HEIGHT, 1.0);
 		assert!(near_top.contains("top:122px"), "{near_top}");
-		let near_bottom = place([1200.0, 800.0], Rect::new(100.0, 700.0, 2.0, 18.0), HEIGHT);
+		let near_bottom = place([1200.0, 800.0], Rect::new(100.0, 700.0, 2.0, 18.0), HEIGHT, 1.0);
 		assert!(near_bottom.contains("bottom:104px"), "{near_bottom}");
-		let right_edge = place([1200.0, 800.0], Rect::new(1150.0, 100.0, 2.0, 18.0), HEIGHT);
+		let right_edge = place([1200.0, 800.0], Rect::new(1150.0, 100.0, 2.0, 18.0), HEIGHT, 1.0);
 		assert!(right_edge.starts_with("left:772px"), "{right_edge}");
+		// At twice the font size the card is twice as wide in window px, and
+		// what is written into it is in its own (halved) px.
+		let zoomed = place([1200.0, 800.0], Rect::new(1150.0, 100.0, 2.0, 18.0), HEIGHT, 2.0);
+		assert!(zoomed.starts_with("left:176px;top:61px"), "{zoomed}");
 	}
 }

@@ -81,13 +81,16 @@ use super::{
 	keymap::{self, NotebookChord},
 	menus,
 };
-use crate::session::{
-	Pane,
-	file::Where,
-	notebook::{MAX_SHEET_WIDTH, MIN_SHEET_WIDTH, NotebookBlock, Sheet},
+use crate::{
+	session::{
+		Pane,
+		file::Where,
+		notebook::{MAX_SHEET_WIDTH, MIN_SHEET_WIDTH, NotebookBlock, Sheet},
+	},
+	settings::DEFAULT_FONT,
 };
 
-/// Below this width (px) the toolbar drops its secondary buttons.
+/// Below this width (the toolbar's px) it drops its secondary buttons.
 const NARROW: f32 = 640.0;
 
 /// How long a double press's second press may wait (ms).
@@ -205,8 +208,9 @@ pub struct NotebookView {
 	views:          HashMap<u32, CellView>,
 	/// The keys in DOM order.
 	order:          Vec<u32>,
-	/// The text size (px; ⌘+ ⌘− change it).
-	pub font:       u16,
+	/// The text size ⌘+ ⌘− set in this block (px; `None`: the font size,
+	/// followed as it changes).
+	font:           Option<u16>,
 	/// What the chrome last showed.
 	shown:          Option<Shown>,
 	/// A double press's first press and when.
@@ -308,6 +312,19 @@ impl NotebookView {
 	/// The key of the cell whose editor has focus (edit mode).
 	pub fn editing(&self, ui: &Ui<Tern>) -> Option<u32> {
 		self.views.values().find(|v| v.editing(ui)).map(|v| v.key)
+	}
+
+	/// The text size the cells show (px): this block's own, else the font
+	/// size `base`.
+	fn text_size(&self, base: u16) -> u16 {
+		self.font.unwrap_or(base).clamp(FONT_RANGE.0, FONT_RANGE.1)
+	}
+
+	/// Sets this block's text size to `px`; the font size `base` itself
+	/// sets none, so the block follows it again.
+	fn set_text_size(&mut self, px: u16, base: u16) {
+		let px = px.clamp(FONT_RANGE.0, FONT_RANGE.1);
+		self.font = (px != base).then_some(px);
 	}
 
 	/// Whether the notebook has unsaved changes.
@@ -488,7 +505,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		kernel: kernel::Runner::default(),
 		views: HashMap::new(),
 		order: Vec::new(),
-		font: 0,
+		font: None,
 		shown: None,
 		twice: None,
 		autosave_at: None,
@@ -636,9 +653,7 @@ fn sync_view(app: &mut Tern, id: u64) {
 	let Some(view) = stage.notebook_mut(id) else {
 		return;
 	};
-	if view.font == 0 {
-		view.font = base.clamp(FONT_RANGE.0, FONT_RANGE.1);
-	}
+	let font = view.text_size(base);
 	let dir = block
 		.path
 		.parent()
@@ -646,21 +661,21 @@ fn sync_view(app: &mut Tern, id: u64) {
 		.unwrap_or_default();
 	let editing = view.editing(ui);
 	let shown = Shown {
-		path:  block.path.clone(),
+		path: block.path.clone(),
 		dirty: view.dirty(),
 		phase: view.phase.clone(),
-		chip:  view.kernel.chip(),
-		kind:  view.model.as_ref().and_then(|m| {
+		chip: view.kernel.chip(),
+		kind: view.model.as_ref().and_then(|m| {
 			let kinds: Vec<CellKind> = m.cells[m.selected()].iter().map(|c| c.kind).collect();
 			kinds
 				.first()
 				.copied()
 				.filter(|k| kinds.iter().all(|x| x == k))
 		}),
-		busy:  view.busy(),
+		busy: view.busy(),
 		sheet: (block.sheet, block.sheet_width),
 		empty: view.model.as_ref().is_some_and(|m| m.cells.is_empty()),
-		font:  view.font,
+		font,
 	};
 	if view.shown.as_ref() != Some(&shown) {
 		sync_chrome(ui, view, &block, &shown);
@@ -701,26 +716,30 @@ fn sync_view(app: &mut Tern, id: u64) {
 		.input
 		.as_ref()
 		.map(|i| (i.cell, i.prompt.clone(), i.password));
-	ui.set_style_prop(view.root, "--nb-fs", &format!("{}px", view.font));
+	// The cells' text: the editors take the px, the rest zooms by the ratio
+	// (notebook.css).
+	ui.set_style_prop(view.root, "--nb-fs", &format!("{font}px"));
+	let zoom = f32::from(font) / f32::from(DEFAULT_FONT);
+	ui.set_style_prop(view.root, "--nb-zoom", &zoom.to_string());
 	for (i, cell) in model.cells.iter().enumerate() {
 		let Some(cv) = view.views.get_mut(&cell.key) else {
 			continue;
 		};
 		let cx = cells::Cx {
-			dir:         &dir,
-			images:      &images,
-			runtime:     &runtime,
+			dir: &dir,
+			images: &images,
+			runtime: &runtime,
 			interactive: settings.interactive_html,
-			scroll:      settings.scroll_outputs_lines,
-			numbers:     settings.line_numbers,
-			wrap:        settings.wrap_code,
-			font:        view.font,
-			sel:         selected.contains(&i),
-			active:      model.selection.active == cell.key,
-			edit:        editing == Some(cell.key),
-			folded:      folds.hidden.contains(&cell.key),
-			hides:       folds.hides.get(&cell.key).copied().unwrap_or(0),
-			input:       input
+			scroll: settings.scroll_outputs_lines,
+			numbers: settings.line_numbers,
+			wrap: settings.wrap_code,
+			font,
+			sel: selected.contains(&i),
+			active: model.selection.active == cell.key,
+			edit: editing == Some(cell.key),
+			folded: folds.hidden.contains(&cell.key),
+			hides: folds.hides.get(&cell.key).copied().unwrap_or(0),
+			input: input
 				.as_ref()
 				.filter(|(key, ..)| *key == cell.key)
 				.map(|(_, p, pw)| (p.clone(), *pw)),
@@ -733,20 +752,20 @@ fn sync_view(app: &mut Tern, id: u64) {
 		Some(Focus::Editor(key, caret)) => {
 			if let (Some(cv), Some(cell)) = (view.views.get_mut(&key), model.get(key)) {
 				let cx = cells::Cx {
-					dir:         &dir,
-					images:      &images,
-					runtime:     &runtime,
+					dir: &dir,
+					images: &images,
+					runtime: &runtime,
 					interactive: settings.interactive_html,
-					scroll:      settings.scroll_outputs_lines,
-					numbers:     settings.line_numbers,
-					wrap:        settings.wrap_code,
-					font:        view.font,
-					sel:         true,
-					active:      true,
-					edit:        true,
-					folded:      false,
-					hides:       0,
-					input:       None,
+					scroll: settings.scroll_outputs_lines,
+					numbers: settings.line_numbers,
+					wrap: settings.wrap_code,
+					font,
+					sel: true,
+					active: true,
+					edit: true,
+					folded: false,
+					hides: 0,
+					input: None,
 				};
 				cv.focus_editor(ui, id, cell, &cx);
 				if let Some(code) = &mut cv.code {
@@ -878,7 +897,8 @@ fn sync_state(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, pha
 pub fn fit(app: &mut Tern) {
 	let Tern { ui, stage, .. } = app;
 	for view in stage.notebook_views() {
-		let width = ui.box_size(view.root)[0];
+		// The room in the toolbar's own px: it follows the font size.
+		let width = ui.box_size(view.root)[0] / ui.node(view.bar).style.computed.zoom();
 		if width <= 0.0 || (width - view.width).abs() < 1.0 {
 			continue;
 		}
@@ -1342,13 +1362,12 @@ fn zoom(app: &mut Tern, id: u64, step: i8) {
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};
-	let now = if view.font == 0 { base } else { view.font };
-	view.font = match step {
-		0 => base,
-		s if s > 0 => now.saturating_add(1),
-		_ => now.saturating_sub(1),
+	let now = view.text_size(base);
+	match step {
+		0 => view.font = None,
+		s if s > 0 => view.set_text_size(now.saturating_add(1), base),
+		_ => view.set_text_size(now.saturating_sub(1), base),
 	}
-	.clamp(FONT_RANGE.0, FONT_RANGE.1);
 }
 
 /// Copies block `id`'s selected cells (command mode; an editor copies its
@@ -1587,7 +1606,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"editing": editing.and_then(|k| model.and_then(|m| m.index(k))),
 				"can_undo": model.is_some_and(Model::can_undo),
 				"can_redo": model.is_some_and(Model::can_redo),
-				"font": view.font,
+				"font": view.text_size(app.session.settings.font_size),
 				"kernel": view.kernel.state(),
 				"completion": view.complete.state(),
 				"tooltip": view.tip.state(&app.ui),
@@ -1717,7 +1736,8 @@ fn follow_caret(app: &mut Tern, id: u64) {
 	} else {
 		return;
 	};
-	app.ui.scroll_to(scroll, left, top + delta, ScrollBehavior::Instant);
+	app.ui
+		.scroll_to(scroll, left, top + delta, ScrollBehavior::Instant);
 }
 
 /// Whether the focused block keeps `press` from its cell editor
@@ -1794,10 +1814,11 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_editor:
 /// Cell editor `id` asked for text size `px` (pinch, its own keys): the
 /// notebook's size.
 pub fn set_font_size(app: &mut Tern, id: u64, px: u16) {
+	let base = app.session.settings.font_size;
 	if let Some((block, _)) = code_of(id)
 		&& let Some(view) = app.stage.notebook_mut(block)
 	{
-		view.font = px.clamp(FONT_RANGE.0, FONT_RANGE.1);
+		view.set_text_size(px, base);
 		app.render();
 	}
 }

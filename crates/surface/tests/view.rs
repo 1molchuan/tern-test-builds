@@ -2,7 +2,7 @@
 //! `stencil-term` screen and are drawn into a `stencil-ui` document.
 
 use serde_json::{Value, json};
-use stencil_surface::{Chat, EditOp, Env, Hosts, Output, View};
+use stencil_surface::{Chat, EditOp, Env, Hosts, Output, View, view::DESIGN_FONT};
 use stencil_term::{Config, Screen};
 use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
@@ -103,7 +103,8 @@ impl Pane {
 			dark: false,
 			reduce_motion: self.still,
 			program_colors: false,
-			font: 12.0,
+			// The sheets' own size: no zoom, so their px are window px.
+			font: DESIGN_FONT,
 			cell: self.cell,
 			now: self.now,
 			viewport,
@@ -1256,7 +1257,7 @@ fn a_run_of_arrows_keeps_the_caret_x_across_a_short_row() {
 	let mut pane = Pane::new();
 	// A line soft-wrapping over several rows, its last one short; the caret
 	// ends the longer line after it.
-	let long = format!("{}end", "wrapping words ".repeat(30));
+	let long = format!("{}end", "wrapping words ".repeat(27));
 	let text =
 		format!("one\n{long}\nand a last line that runs on well past the end of the row above");
 	let n = text.encode_utf16().count();

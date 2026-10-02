@@ -163,12 +163,17 @@ fn fill(ui: &mut Ui<Tern>, all: &str, chunk: &mut Chunk) {
 	chunk.filled = true;
 }
 
-/// Empties `chunk` to a box of `height` CSS px (`None`: its lines' height).
+/// Empties `chunk` to a box of `height` window px (`None`: its lines'
+/// height).
 fn empty(ui: &mut Ui<Tern>, chunk: &Chunk, height: Option<f32>) {
 	ui.clear_children(chunk.node);
 	ui.add_class(chunk.node, "lazy");
-	let style =
-		height.map_or_else(|| format!("--n:{}", chunk.lines), |h| format!("height:{h:.1}px"));
+	let style = match height {
+		// Window px into the chunk's style: over its zoom (the notebook's
+		// text size, notebook-output.css).
+		Some(h) => format!("height:{:.1}px", h / ui.current_zoom(chunk.node)),
+		None => format!("--n:{}", chunk.lines),
+	};
 	ui.set_style(chunk.node, text::inline(&style));
 }
 
