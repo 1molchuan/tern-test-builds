@@ -1215,6 +1215,75 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 }
 
 #[test]
+fn a_vertical_wheel_scrolls_a_horizontal_only_box_sideways() {
+	let mut doc = Document::new();
+	let body = doc.body();
+	let page = doc.create(Tag::Div);
+	doc.append(body, page);
+	let table = doc.create(Tag::Div);
+	doc.append(page, table);
+	let wide = |contain: bool| Scroller {
+		max:     [60.0, 0.0],
+		user:    [true, true],
+		contain: [contain; 2],
+	};
+	let tall = Scroller { max: [0.0, 200.0], user: [false, true], contain: [false; 2] };
+	let find = move |_: &Document, node: NodeId| {
+		(node == table)
+			.then(|| wide(false))
+			.or_else(|| (node == page).then_some(tall))
+	};
+	let path = [table, page, body];
+
+	assert_eq!(apply(&mut doc, &path, [0.0, 40.0], true, &find), (Some(table), [0.0, 0.0]));
+	assert_eq!(doc.node(table).scroll, [40.0, 0.0], "the wheel's y moves the table's x");
+	assert_eq!(doc.node(page).scroll, [0.0, 0.0], "the page stays while the table takes it");
+
+	apply(&mut doc, &path, [0.0, 50.0], true, &find);
+	assert_eq!(
+		(doc.node(table).scroll, doc.node(page).scroll),
+		([60.0, 0.0], [0.0, 30.0]),
+		"past the table's end the rest scrolls the page down"
+	);
+
+	apply(&mut doc, &path, [0.0, -100.0], true, &find);
+	assert_eq!(
+		(doc.node(table).scroll, doc.node(page).scroll),
+		([0.0, 0.0], [0.0, 0.0]),
+		"up scrolls the table back, then the page"
+	);
+
+	apply(&mut doc, &path, [10.0, 40.0], true, &find);
+	assert_eq!(
+		(doc.node(table).scroll, doc.node(page).scroll),
+		([10.0, 0.0], [0.0, 40.0]),
+		"a delta with x keeps its axes"
+	);
+	doc.set_scroll(table, 0.0, 0.0);
+	doc.set_scroll(page, 0.0, 0.0);
+
+	apply(&mut doc, &path, [0.0, 40.0], false, &find);
+	assert_eq!(
+		(doc.node(table).scroll, doc.node(page).scroll),
+		([0.0, 0.0], [0.0, 40.0]),
+		"not a wheel (a pan): no axis swap"
+	);
+	doc.set_scroll(page, 0.0, 0.0);
+
+	let contained = move |_: &Document, node: NodeId| {
+		(node == table)
+			.then(|| wide(true))
+			.or_else(|| (node == page).then_some(tall))
+	};
+	assert_eq!(
+		apply(&mut doc, &path, [0.0, 100.0], true, &contained),
+		(Some(table), [0.0, 0.0]),
+		"overscroll containment keeps the rest from the page"
+	);
+	assert_eq!((doc.node(table).scroll, doc.node(page).scroll), ([60.0, 0.0], [0.0, 0.0]));
+}
+
+#[test]
 fn scroll_alignment_follows_cssom_view() {
 	use super::scroll::align_axis;
 	use crate::ScrollBlock::*;

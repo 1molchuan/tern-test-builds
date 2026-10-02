@@ -5,7 +5,8 @@
 //!
 //! Everything floats in the column (`position: absolute`) on the kit's
 //! glass (`.pop`); keyboard first: the slash menu steers with ↑↓ ⏎ Esc and
-//! filters with kit's `fuzzy`, the popovers take focus and give it back.
+//! filters with kit's `fuzzy`, closes on a press outside it, and the
+//! popovers take focus and give it back.
 
 use std::ops::Range;
 
@@ -170,6 +171,22 @@ impl Menus {
 		ui.on(r.plus, EventKind::Click, move |app: &mut A, ev| {
 			ev.prevent();
 			plus(app, id);
+		});
+		// A press anywhere outside the slash menu closes it (the `+` opens it
+		// on the click that follows its own press).
+		let body = ui.body();
+		ui.on(body, EventKind::PointerDown, move |app: &mut A, ev| {
+			let target = ev.target;
+			let _ = with(app, id, |ed, ui, _| {
+				if ed
+					.menus
+					.slash
+					.as_ref()
+					.is_some_and(|s| !super::view::is_inside(ui, target, s.pop))
+				{
+					ed.menus.close_slash(ui);
+				}
+			});
 		});
 		Self {
 			handle: r.root,
