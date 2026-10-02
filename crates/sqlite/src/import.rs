@@ -363,7 +363,9 @@ fn next_type(old: &str, value: &str, locale: NumberLocale) -> &'static str {
 	}
 }
 
-/// The columns an import creates (DB4S `generateFieldList`): one per field
+/// The columns an import creates (DB4S `generateFieldList`).
+///
+/// One per field
 /// of the widest of the first [`PREVIEW_ROWS`] rows, named from the header
 /// row or `field<N>`, typed from the data rows unless detection is off.
 pub fn fields(source: &Source, options: &ImportOptions) -> Result<Vec<ImportField>> {
@@ -593,8 +595,9 @@ fn default_value(conn: &Conn, default: &str) -> Value {
 		.unwrap_or_else(|_| Value::Text(default.to_owned()))
 }
 
-/// Imports `source` into `table` in `main` (DB4S `importCsv` after the
-/// checks of [`decide`]): creates the table from [`fields`] unless it
+/// Imports `source` into `table` in `main` (DB4S `importCsv` after [`decide`]).
+///
+/// Creates the table from [`fields`] unless it
 /// exists (then the columns must match in number), inserts every data row
 /// with the conflict strategy inside savepoint `db4s_csvimport_<time>`,
 /// reverted when a row fails or `progress` cancels (then the error is
@@ -606,6 +609,7 @@ pub fn import(
 	options: &ImportOptions,
 	progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<Imported> {
+	let _span = tracing::debug_span!("sqlite_import").entered();
 	let fields = fields(source, options)?;
 	if fields.is_empty() {
 		return Ok(Imported { table: table.to_owned(), rows: 0, created: false });

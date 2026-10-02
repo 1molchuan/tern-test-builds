@@ -96,6 +96,60 @@ impl Value {
 			other => Cow::Owned(other.text().into_owned().into_bytes()),
 		}
 	}
+
+	/// The value to bind for a table whose text is stored in `encoding`
+	/// (DB4S `SqliteTableModel::encode` before every write): text becomes
+	/// the encoding's bytes, still bound as `TEXT`; everything else, and
+	/// any text without an encoding (or UTF-8), binds as is. Record edits
+	/// bind through it so a table read through [`Value::from_text_bytes`]
+	/// gets back the bytes it had.
+	pub fn encoded(&self, encoding: Option<&'static encoding_rs::Encoding>) -> Encoded<'_> {
+		let text = match self {
+			Self::Text(s) => match encode_text(s, encoding) {
+				std::borrow::Cow::Owned(bytes) => Some(bytes),
+				std::borrow::Cow::Borrowed(_) => None,
+			},
+			_ => None,
+		};
+		Encoded { value: self, text }
+	}
+}
+
+/// `text` as a table encoding stores it: the encoding's bytes (characters
+/// it lacks as `&#N;`, `encoding_rs`'s substitute), or the UTF-8 bytes,
+/// borrowed, when there is no encoding, it is UTF-8 or the bytes come out
+/// the same. Writes and filters encode through it, reads decode through
+/// [`Value::from_text_bytes`].
+pub fn encode_text(
+	text: &str,
+	encoding: Option<&'static encoding_rs::Encoding>,
+) -> std::borrow::Cow<'_, [u8]> {
+	use std::borrow::Cow;
+	match encoding {
+		Some(encoding) if encoding != encoding_rs::UTF_8 => match encoding.encode(text).0 {
+			Cow::Owned(bytes) if bytes != text.as_bytes() => Cow::Owned(bytes),
+			_ => Cow::Borrowed(text.as_bytes()),
+		},
+		_ => Cow::Borrowed(text.as_bytes()),
+	}
+}
+
+/// A [`Value`] bound through a table encoding ([`Value::encoded`]).
+#[derive(Clone, Debug)]
+pub struct Encoded<'a> {
+	/// The value.
+	value: &'a Value,
+	/// Its text in the table encoding, when that differs from UTF-8.
+	text:  Option<Vec<u8>>,
+}
+
+impl rusqlite::ToSql for Encoded<'_> {
+	fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+		match &self.text {
+			Some(bytes) => Ok(ToSqlOutput::Borrowed(ValueRef::Text(bytes))),
+			None => rusqlite::ToSql::to_sql(self.value),
+		}
+	}
 }
 
 /// A float as SQLite prints it: `1.0`, `0.5`, `1.0e+20`.
@@ -133,12 +187,38 @@ impl rusqlite::types::FromSql for Value {
 
 #[cfg(test)]
 mod tests {
-	use super::real_text;
+	use super::{Value, encode_text, real_text};
 
 	#[test]
 	fn reals_print_as_sqlite_does() {
 		assert_eq!(real_text(1.0), "1.0");
 		assert_eq!(real_text(0.5), "0.5");
 		assert_eq!(real_text(-3.0), "-3.0");
+	}
+
+	#[test]
+	fn legacy_text_binds_its_encoding_bytes_and_reads_back() {
+		let latin = Some(encoding_rs::WINDOWS_1252);
+		assert_eq!(&*encode_text("é", latin), [0xE9]);
+		assert_eq!(&*encode_text("é", None), "é".as_bytes());
+		assert_eq!(&*encode_text("é", Some(encoding_rs::UTF_8)), "é".as_bytes());
+		assert!(matches!(encode_text("plain", latin), std::borrow::Cow::Borrowed(_)));
+		let db = rusqlite::Connection::open_in_memory().unwrap();
+		db.execute_batch("CREATE TABLE t(v)").unwrap();
+		let value = Value::Text(String::from("café"));
+		db.execute("INSERT INTO t VALUES (?1)", [value.encoded(latin)])
+			.unwrap();
+		db.execute("INSERT INTO t VALUES (?1)", [Value::Integer(3).encoded(latin)])
+			.unwrap();
+		let rows: Vec<(String, Vec<u8>)> = db
+			.prepare("SELECT typeof(v), CAST(v AS BLOB) FROM t")
+			.unwrap()
+			.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+			.unwrap()
+			.collect::<rusqlite::Result<_>>()
+			.unwrap();
+		assert_eq!(rows[0], (String::from("text"), b"caf\xE9".to_vec()));
+		assert_eq!(rows[1].0, "integer");
+		assert_eq!(Value::from_text_bytes(&rows[0].1, latin), value);
 	}
 }

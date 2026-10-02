@@ -244,8 +244,9 @@ fn utf8(c: Option<char>) -> Vec<u8> {
 	c.map(|c| c.to_string().into_bytes()).unwrap_or_default()
 }
 
-/// Parses UTF-8 CSV from `input` (DB4S `CSVParser::parse`), calling
-/// `on_row(row_number, row)` for each row (0-based, header included);
+/// Parses UTF-8 CSV from `input` (DB4S `CSVParser::parse`).
+///
+/// Calls `on_row(row_number, row)` for each row (0-based, header included);
 /// returning `false` from it aborts. `limit` stops after that many rows
 /// (previews); `progress` gets the bytes read after each chunk and cancels
 /// by returning `false`. Errors are I/O errors of `input`.

@@ -66,8 +66,9 @@ macro_rules! preset {
 	};
 }
 
-/// DB4S's display formats in menu order (`ColumnDisplayFormatDialog`),
-/// between [`DEFAULT`] (first, group 0) and [`CUSTOM`] (last, with JSON).
+/// DB4S's display formats in menu order (`ColumnDisplayFormatDialog`).
+///
+/// They sit between [`DEFAULT`] (first, group 0) and [`CUSTOM`] (last, with JSON).
 /// The expressions are DB4S's, byte for byte, so formats saved by DB4S
 /// are recognized ([`recognize`]).
 pub const PRESETS: [Preset; 21] = [
@@ -181,8 +182,9 @@ pub fn custom_shape_ok(column: &str, expr: &str) -> bool {
 	regex::Regex::new(&pattern).is_ok_and(|re| re.is_match(expr))
 }
 
-/// Vets a custom display format of `column` in `table` (DB4S
-/// `ColumnDisplayFormatDialog::accept`): it must apply a function to the
+/// Vets a custom display format of `column` in `table`.
+///
+/// DB4S `ColumnDisplayFormatDialog::accept`: it must apply a function to the
 /// column, and `SELECT expr FROM table LIMIT 1` must run and return one
 /// column. The error is the message to show.
 pub fn check_custom(conn: &Conn, table: &ObjectId, column: &str, expr: &str) -> crate::Result<()> {
@@ -306,7 +308,7 @@ impl CondFormat {
 	/// The SQL condition of its filter (DB4S `sqlCondition`), `None` when
 	/// it has none.
 	pub fn sql_condition(&self, escape: Option<char>) -> Option<String> {
-		crate::filter::to_sql_condition(&self.filter, escape)
+		crate::filter::to_sql_condition(&self.filter, escape, None)
 	}
 
 	/// How to decide whether a cell showing `value` matches (DB4S
@@ -342,7 +344,7 @@ impl CondFormat {
 			return Some(false);
 		};
 		// DB4S compares the value bare only when the condition has no quote.
-		let left = if cond.sql().contains('\'') {
+		let left = if cond.sql(None).contains('\'') {
 			Operand::Text(value)
 		} else if let Some(n) = value_number(value) {
 			Operand::Number(exact(n)?)
@@ -456,8 +458,9 @@ pub fn matching<'a>(
 	formats.iter().find(|f| f.matches_in(conn, value, escape))
 }
 
-/// Adds `format` to a column's formats the way DB4S orders them
-/// (`addCondFormatToMap`): one with the same condition is replaced in
+/// Adds `format` to a column's formats the way DB4S orders them.
+///
+/// This is `addCondFormatToMap`: one with the same condition is replaced in
 /// place; otherwise a conditionless format goes last (it applies to every
 /// cell, so it must not eclipse the others) and a conditional one first.
 pub fn add_to(formats: &mut Vec<CondFormat>, format: CondFormat, escape: Option<char>) {

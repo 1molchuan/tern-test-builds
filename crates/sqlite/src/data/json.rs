@@ -311,7 +311,9 @@ fn sort(node: &mut Node, keys: Keys) {
 			if keys == Keys::Sorted {
 				members.sort_by(|a, b| a.1.cmp(&b.1));
 			}
-			members.iter_mut().for_each(|m| sort(&mut m.2, keys));
+			for m in members.iter_mut() {
+				sort(&mut m.2, keys);
+			}
 		},
 	}
 }

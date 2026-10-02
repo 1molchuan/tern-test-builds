@@ -19,7 +19,7 @@ use rusqlite::types::ValueRef;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	Error, ObjectId, Result,
+	Error, ObjectId, Result, Value,
 	conn::{Conn, Source},
 	csv::{self, CsvOptions, Progress},
 	ident,
@@ -80,6 +80,7 @@ pub fn export_csv(
 	options: &CsvOptions,
 	progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<u64> {
+	let _span = tracing::debug_span!("sqlite.export", kind = "csv").entered();
 	conn.log().push(Source::App, sql);
 	let db = conn.raw()?;
 	let mut reals = RealText::new(db)?;
@@ -103,11 +104,13 @@ pub fn export_csv(
 		}
 	}
 	report(progress, done, None)?;
+	tracing::debug!(rows = done, "export finished");
 	Ok(done)
 }
 
-/// Writes the result of `sql` as JSON (DB4S `exportQueryJson`): an array
-/// of objects keyed by column name (keys sorted, a repeated name keeps
+/// Writes the result of `sql` as JSON (DB4S `exportQueryJson`).
+///
+/// The output is an array of objects keyed by column name (keys sorted, a repeated name keeps
 /// its last column, as DB4S's JSON library does); integers and reals as
 /// numbers, text as strings, blobs as Base64, `NULL` as null. Pretty
 /// printing indents by four. A result without rows is written `null`,
@@ -119,59 +122,159 @@ pub fn export_json(
 	pretty: bool,
 	progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<u64> {
+	let _span = tracing::debug_span!("sqlite.export", kind = "json").entered();
 	conn.log().push(Source::App, sql);
 	let db = conn.raw()?;
 	let mut stmt = db.prepare(sql)?;
-	// Keys in order, each with the column it takes its value from.
-	let mut keys: BTreeMap<String, usize> = BTreeMap::new();
-	for (i, name) in stmt.column_names().into_iter().enumerate() {
-		keys.insert(name.to_owned(), i);
-	}
-	let keys: Vec<(String, usize)> = keys.into_iter().collect();
+	let keys = json_keys(stmt.column_names().into_iter());
 	let mut rows = stmt.query([])?;
 	let mut done: u64 = 0;
 	let mut text = String::new();
 	while let Some(row) = rows.next()? {
-		text.clear();
-		text.push_str(match (done, pretty) {
-			(0, true) => "[\n    {",
-			(0, false) => "[{",
-			(_, true) => ",\n    {",
-			(_, false) => ",{",
-		});
-		for (k, (key, column)) in keys.iter().enumerate() {
-			if k > 0 {
-				text.push(',');
-			}
-			if pretty {
-				text.push_str("\n        ");
-			}
-			json_string(&mut text, key);
-			text.push_str(if pretty { ": " } else { ":" });
-			match row.get_ref(*column)? {
-				ValueRef::Null => text.push_str("null"),
-				ValueRef::Integer(i) => text.push_str(&i.to_string()),
-				ValueRef::Real(f) => text.push_str(&json_number(f)),
-				ValueRef::Text(bytes) => json_string(&mut text, &String::from_utf8_lossy(bytes)),
-				ValueRef::Blob(bytes) => {
-					json_string(&mut text, &base64::engine::general_purpose::STANDARD.encode(bytes));
-				},
-			}
-		}
-		text.push_str(if pretty { "\n    }" } else { "}" });
+		json_object(&mut text, &keys, pretty, done, |i| Ok(row.get_ref(i)?))?;
 		out.write_all(text.as_bytes())?;
 		done += 1;
 		if done.is_multiple_of(PROGRESS_EVERY) {
 			report(progress, done, None)?;
 		}
 	}
-	out.write_all(match (done, pretty) {
+	json_end(out, done, pretty)?;
+	report(progress, done, None)?;
+	tracing::debug!(rows = done, "export finished");
+	Ok(done)
+}
+
+/// Writes fixed result rows (`columns` names them) as CSV, exactly as
+/// [`export_csv`] writes a query's result: for rows that can't be fetched
+/// again (Execute's `RETURNING` results). Returns the rows written.
+pub fn export_rows_csv(
+	conn: &Conn,
+	columns: &[String],
+	rows: &[Vec<Value>],
+	out: &mut dyn Write,
+	options: &CsvOptions,
+	progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<u64> {
+	let _span = tracing::debug_span!("sqlite.export", kind = "csv", held = rows.len()).entered();
+	let mut reals = RealText::new(conn.raw()?)?;
+	let mut writer = csv::Writer::new(out, options);
+	if options.header {
+		let names: Vec<&str> = columns.iter().map(String::as_str).collect();
+		writer.header(&names)?;
+	}
+	let mut done: u64 = 0;
+	for row in rows {
+		let mut cells = Vec::with_capacity(columns.len());
+		for i in 0..columns.len() {
+			cells.push(column_bytes(value_ref(row.get(i)), &mut reals)?);
+		}
+		writer.row(&cells)?;
+		done += 1;
+		if done.is_multiple_of(PROGRESS_EVERY) {
+			report(progress, done, None)?;
+		}
+	}
+	report(progress, done, None)?;
+	tracing::debug!(rows = done, "export finished");
+	Ok(done)
+}
+
+/// Writes fixed result rows as JSON, exactly as [`export_json`] writes a
+/// query's result. Returns the rows written.
+pub fn export_rows_json(
+	columns: &[String],
+	rows: &[Vec<Value>],
+	out: &mut dyn Write,
+	pretty: bool,
+	progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<u64> {
+	let _span = tracing::debug_span!("sqlite.export", kind = "json", held = rows.len()).entered();
+	let keys = json_keys(columns.iter().map(String::as_str));
+	let mut done: u64 = 0;
+	let mut text = String::new();
+	for row in rows {
+		json_object(&mut text, &keys, pretty, done, |i| Ok(value_ref(row.get(i))))?;
+		out.write_all(text.as_bytes())?;
+		done += 1;
+		if done.is_multiple_of(PROGRESS_EVERY) {
+			report(progress, done, None)?;
+		}
+	}
+	json_end(out, done, pretty)?;
+	report(progress, done, None)?;
+	tracing::debug!(rows = done, "export finished");
+	Ok(done)
+}
+
+/// A held value as SQLite would hand it over (a missing cell is `NULL`).
+fn value_ref(value: Option<&Value>) -> ValueRef<'_> {
+	match value {
+		None | Some(Value::Null) => ValueRef::Null,
+		Some(Value::Integer(i)) => ValueRef::Integer(*i),
+		Some(Value::Real(f)) => ValueRef::Real(*f),
+		Some(Value::Text(s)) => ValueRef::Text(s.as_bytes()),
+		Some(Value::Blob(b)) => ValueRef::Blob(b),
+	}
+}
+
+/// JSON's keys in order, each with the column it takes its value from (a
+/// repeated name keeps its last column).
+fn json_keys<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, usize)> {
+	let mut keys: BTreeMap<String, usize> = BTreeMap::new();
+	for (i, name) in names.enumerate() {
+		keys.insert(name.to_owned(), i);
+	}
+	keys.into_iter().collect()
+}
+
+/// Puts row number `done`'s JSON object, with its separator, in `text`;
+/// `value(i)` is column `i`'s value.
+fn json_object<'v>(
+	text: &mut String,
+	keys: &[(String, usize)],
+	pretty: bool,
+	done: u64,
+	value: impl Fn(usize) -> Result<ValueRef<'v>>,
+) -> Result<()> {
+	text.clear();
+	text.push_str(match (done, pretty) {
+		(0, true) => "[\n    {",
+		(0, false) => "[{",
+		(_, true) => ",\n    {",
+		(_, false) => ",{",
+	});
+	for (k, (key, column)) in keys.iter().enumerate() {
+		if k > 0 {
+			text.push(',');
+		}
+		if pretty {
+			text.push_str("\n        ");
+		}
+		json_string(text, key);
+		text.push_str(if pretty { ": " } else { ":" });
+		match value(*column)? {
+			ValueRef::Null => text.push_str("null"),
+			ValueRef::Integer(i) => text.push_str(&i.to_string()),
+			ValueRef::Real(f) => text.push_str(&json_number(f)),
+			ValueRef::Text(bytes) => json_string(text, &String::from_utf8_lossy(bytes)),
+			ValueRef::Blob(bytes) => {
+				json_string(text, &base64::engine::general_purpose::STANDARD.encode(bytes));
+			},
+		}
+	}
+	text.push_str(if pretty { "\n    }" } else { "}" });
+	Ok(())
+}
+
+/// Closes the JSON array of `done` rows (`null` for none, like DB4S).
+fn json_end(out: &mut dyn Write, done: u64, pretty: bool) -> Result<()> {
+	let tail: &[u8] = match (done, pretty) {
 		(0, _) => b"null",
 		(_, true) => b"\n]",
 		(_, false) => b"]",
-	})?;
-	report(progress, done, None)?;
-	Ok(done)
+	};
+	out.write_all(tail)?;
+	Ok(())
 }
 
 /// A JSON string literal as `nlohmann::json` writes it: `"`, `\` and
@@ -334,7 +437,9 @@ fn if_not_exists(statement: &str) -> String {
 	}
 }
 
-/// Dumps tables of `main` as SQL (DB4S `DBBrowserDB::dump`): `BEGIN
+/// Dumps tables of `main` as SQL (DB4S `DBBrowserDB::dump`).
+///
+/// Writes `BEGIN
 /// TRANSACTION;`, every selected table's `CREATE` (after a `DROP TABLE IF
 /// EXISTS` unless the old schema is kept), their rows as `INSERT`s
 /// (generated columns left out), then views, indices and triggers, and
@@ -346,6 +451,8 @@ pub fn dump(
 	out: &mut dyn Write,
 	progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<()> {
+	let _span = tracing::debug_span!("sqlite.export", kind = "sql", tables = options.tables.len())
+		.entered();
 	let db = conn.raw()?;
 	let empty = crate::schema::Objects::default();
 	let objects = conn.schema().objects("main").unwrap_or(&empty);
@@ -500,6 +607,7 @@ pub fn dump(
 	}
 
 	out.write_all(b"COMMIT;\n")?;
+	tracing::debug!(tables = tables.len(), "dump finished");
 	Ok(())
 }
 
@@ -588,6 +696,23 @@ pub fn export_to_file(
 	})
 }
 
+/// Exports fixed result rows (`columns` names them) into `path` in
+/// `format`, as [`export_to_file`] exports a query's; returns the rows
+/// written.
+pub fn export_rows_to_file(
+	conn: &Conn,
+	columns: &[String],
+	rows: &[Vec<Value>],
+	path: &Path,
+	format: &DataFormat,
+	progress: &mut dyn FnMut(Progress) -> bool,
+) -> Result<u64> {
+	write_file(path, |out| match format {
+		DataFormat::Csv(options) => export_rows_csv(conn, columns, rows, out, options, progress),
+		DataFormat::Json { pretty } => export_rows_json(columns, rows, out, *pretty, progress),
+	})
+}
+
 /// One table's export result.
 #[derive(Debug)]
 pub struct TableExport {
@@ -599,8 +724,9 @@ pub struct TableExport {
 	pub result: Result<u64>,
 }
 
-/// Exports each table to its own file (DB4S's multi-table Export CSV /
-/// JSON): `files` pairs each table with its path ([`file_name`] in the
+/// Exports each table to its own file (DB4S's multi-table Export CSV / JSON).
+///
+/// `files` pairs each table with its path ([`file_name`] in the
 /// chosen directory). Failures don't stop the others ("Export finished
 /// with errors."); a cancel does, and the remaining tables are left out.
 pub fn export_tables(
@@ -625,7 +751,7 @@ pub fn export_tables(
 mod tests {
 	use super::{
 		DataFormat, DumpOptions, DumpWhat, dump, dump_to_file, export_csv, export_json,
-		export_tables, file_name, json_number,
+		export_rows_csv, export_rows_json, export_tables, file_name, json_number,
 	};
 	use crate::{
 		ObjectId,
@@ -706,6 +832,41 @@ break', 1e300 * 1e300, 'text blob');
 			"[\n    {\n        \"x\": 1,\n        \"y\": \"é\\n\"\n    }\n]"
 		);
 		assert_eq!(json(&conn, "SELECT * FROM t WHERE 0", true), "null");
+	}
+
+	/// Held rows export byte-identically to the query they came from.
+	#[test]
+	fn held_rows_export_like_their_query() {
+		let conn = fixture();
+		let sql = "SELECT id, name AS id, score, data FROM t";
+		let db = conn.raw().unwrap();
+		let mut stmt = db.prepare(sql).unwrap();
+		let columns: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+		let rows: Vec<Vec<crate::Value>> = stmt
+			.query_map([], |row| {
+				(0..4)
+					.map(|i| row.get_ref(i).map(|v| crate::Value::from_ref(v, None)))
+					.collect()
+			})
+			.unwrap()
+			.map(Result::unwrap)
+			.collect();
+		for options in [
+			CsvOptions::default(),
+			CsvOptions { header: false, separator: Some(';'), ..CsvOptions::default() },
+		] {
+			let mut out = Vec::new();
+			export_rows_csv(&conn, &columns, &rows, &mut out, &options, &mut |_| true).unwrap();
+			assert_eq!(String::from_utf8(out).unwrap(), csv(&conn, sql, &options));
+		}
+		for pretty in [false, true] {
+			let mut out = Vec::new();
+			export_rows_json(&columns, &rows, &mut out, pretty, &mut |_| true).unwrap();
+			assert_eq!(String::from_utf8(out).unwrap(), json(&conn, sql, pretty));
+		}
+		let mut out = Vec::new();
+		export_rows_json(&columns, &[], &mut out, false, &mut |_| true).unwrap();
+		assert_eq!(out, b"null");
 	}
 
 	#[test]

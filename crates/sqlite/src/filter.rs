@@ -26,8 +26,9 @@ pub const HELP: &str =
 /// (DB4S's `databrowser/filter_escape` default).
 pub const DEFAULT_ESCAPE: char = '\\';
 
-/// The SQL condition (without the column) a filter text stands for, `None`
-/// when it filters nothing (empty, `%`, `%%`). `escape` is the LIKE escape
+/// The SQL condition (without the column) a filter text stands for.
+///
+/// `None` when it filters nothing (empty, `%`, `%%`). `escape` is the LIKE escape
 /// character from the settings (`None`: no `ESCAPE` clause). Rules, in
 /// DB4S's order:
 ///
@@ -38,11 +39,17 @@ pub const DEFAULT_ESCAPE: char = '\\';
 /// - `/re/`: `REGEXP 're'`;
 /// - anything else: `LIKE '%x%'`, or `LIKE 'x'` as typed when it has a `%`.
 ///
-/// The browse model calls it for every filter, global term and conditional
-/// format; encoding the literal into a table's text encoding is the
-/// caller's.
-pub fn to_sql_condition(value: &str, escape: Option<char>) -> Option<String> {
-	Condition::parse(value, escape).map(|c| c.sql())
+/// The browse model calls it for every filter and global term with the
+/// table's text `encoding` (DB4S's `filterToSqlCondition(value, encoding)`):
+/// quoted operands carry the bytes the table stores ([`ident::string_in`]),
+/// so they compare equal to the text the grid decodes. Conditional formats
+/// compare decoded text and pass `None`.
+pub fn to_sql_condition(
+	value: &str,
+	escape: Option<char>,
+	encoding: Option<&'static encoding_rs::Encoding>,
+) -> Option<String> {
+	Condition::parse(value, escape).map(|c| c.sql(encoding))
 }
 
 /// A filter text read by the grammar: the pieces of its SQL condition,
@@ -128,15 +135,16 @@ impl<'a> Condition<'a> {
 		Some(Self { op, val, high: None, bare, escape: like_escape })
 	}
 
-	/// The SQL condition: `op operand [AND high] [ESCAPE 'c']`.
-	pub(crate) fn sql(&self) -> String {
+	/// The SQL condition: `op operand [AND high] [ESCAPE 'c']`, a quoted
+	/// operand in the table's text `encoding`.
+	pub(crate) fn sql(&self, encoding: Option<&'static encoding_rs::Encoding>) -> String {
 		let mut sql = String::with_capacity(self.op.len() + self.val.len() + 16);
 		sql.push_str(self.op);
 		sql.push(' ');
 		if self.bare {
 			sql.push_str(&self.val);
 		} else {
-			sql.push_str(&ident::string(&self.val));
+			sql.push_str(&ident::string_in(&self.val, encoding));
 		}
 		if let Some(high) = self.high {
 			sql.push_str(" AND ");
@@ -351,7 +359,7 @@ mod tests {
 	use super::{CellFilter, DEFAULT_ESCAPE, HELPERS, PRESETS, to_sql_condition};
 
 	fn sql(value: &str) -> Option<String> {
-		to_sql_condition(value, Some(DEFAULT_ESCAPE))
+		to_sql_condition(value, Some(DEFAULT_ESCAPE), None)
 	}
 
 	#[test]
@@ -398,8 +406,18 @@ mod tests {
 	#[test]
 	fn quotes_are_doubled_and_escape_is_optional() {
 		assert_eq!(sql("=it's").as_deref(), Some("= 'it''s'"));
-		assert_eq!(to_sql_condition("a", None).as_deref(), Some("LIKE '%a%'"));
-		assert_eq!(to_sql_condition("a", Some('\'')).as_deref(), Some("LIKE '%a%' ESCAPE ''''"));
+		assert_eq!(to_sql_condition("a", None, None).as_deref(), Some("LIKE '%a%'"));
+		assert_eq!(
+			to_sql_condition("a", Some('\''), None).as_deref(),
+			Some("LIKE '%a%' ESCAPE ''''")
+		);
+		let latin = Some(encoding_rs::WINDOWS_1252);
+		assert_eq!(
+			to_sql_condition("=é", None, latin).as_deref(),
+			Some("= CAST(X'E9' AS TEXT)")
+		);
+		assert_eq!(to_sql_condition("=e", None, latin).as_deref(), Some("= 'e'"));
+		assert_eq!(to_sql_condition(">5", None, latin).as_deref(), Some("> 5"));
 		assert_eq!(sql(">inf").as_deref(), Some("> 'inf'"));
 		assert_eq!(sql(">1e40").as_deref(), Some("> '1e40'"));
 	}

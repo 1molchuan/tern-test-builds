@@ -66,13 +66,21 @@ impl Db {
 		thread::Builder::new()
 			.name(String::from("sqlite"))
 			.spawn(move || {
+				tracing::debug!("sqlite worker started");
 				let mut conn = conn;
 				for job in inbox {
-					job(&mut conn);
+					{
+						let _span = tracing::debug_span!("sqlite_job").entered();
+						job(&mut conn);
+					}
 					*worker.interrupt.lock() = conn.interrupt_handle();
 					worker.queued.fetch_sub(1, Ordering::AcqRel);
 					waker();
 				}
+				if let Err(error) = conn.close() {
+					tracing::warn!(error = %error, "cannot close the database as the worker ends");
+				}
+				tracing::debug!("sqlite worker done");
 			})
 			.expect("spawning the sqlite worker");
 		Self { jobs, shared, log, wake }

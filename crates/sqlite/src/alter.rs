@@ -87,6 +87,7 @@ pub fn alter_table(
 	track: &[Track],
 	new_schema: Option<&str>,
 ) -> Result<Altered> {
+	let _span = tracing::debug_span!("sqlite_alter_table").entered();
 	// Part 1: check the arguments.
 	let schema = if table.schema.is_empty() {
 		"main"

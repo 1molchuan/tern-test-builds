@@ -9,9 +9,9 @@
 //! return rows hand back their SQL; the results grid pages it with
 //! [`Conn::fetch`]/[`Conn::count`] as DB4S's model does. A modifying run
 //! sets one [`RESTOREPOINT`] plus one undo point, so Write, Revert and Undo
-//! treat the whole run as one change. Pragma assignments, `VACUUM`,
-//! `ATTACH` and `DETACH` can't run inside that transaction: with changes
-//! outstanding the run pauses with [`Step::NeedsCommit`] until the user
+//! treat the whole run as one change. Pragma assignments and `VACUUM`
+//! can't run inside that transaction: with changes outstanding the run
+//! pauses with [`Step::NeedsCommit`] until the user
 //! allows the commit ([`Run::allow_commit`]) or refuses
 //! ([`Run::refuse_commit`]).
 //!
@@ -181,8 +181,8 @@ pub fn finished_text(last: &Statement, status: &str) -> String {
 pub enum Step {
 	/// A statement ran (or failed).
 	Statement(Statement),
-	/// The next statement (a pragma assignment, `VACUUM`, `ATTACH`,
-	/// `DETACH`) must commit the outstanding changes first. Ask "Setting
+	/// The next statement (a pragma assignment or `VACUUM`) must commit
+	/// the outstanding changes first. Ask "Setting
 	/// PRAGMA values or vacuuming will commit your current transaction.
 	/// Are you sure?", then [`Run::allow_commit`] and step again, or
 	/// [`Run::refuse_commit`].
@@ -338,7 +338,8 @@ impl Run {
 	}
 
 	/// Refuses the commit [`Step::NeedsCommit`] asked for: the run ends
-	/// with that statement failing "Execution aborted by user".
+	/// with that statement failing "Execution aborted by user", its keyword
+	/// marked.
 	pub fn refuse_commit(&mut self, conn: &mut Conn) -> Result<Statement> {
 		let (range, sql) = self.trimmed(self.pos, self.script.statement_end(self.pos));
 		let keyword = range.start..(range.start + 6).min(range.end);
@@ -369,6 +370,11 @@ impl Run {
 
 	/// Ends the run.
 	fn finish(&mut self, conn: &mut Conn) -> Result<()> {
+		tracing::debug!(
+			modified = self.modified,
+			structure_changed = self.structure_changed,
+			"sql run finished"
+		);
 		self.done = true;
 		if self.structure_changed {
 			conn.reload_schema()?;
@@ -424,6 +430,7 @@ impl Run {
 
 	/// Runs the statement `start..stmt_end`.
 	fn execute(&mut self, conn: &mut Conn, start: usize, stmt_end: usize) -> Result<Step> {
+		let _span = tracing::debug_span!("sqlite_statement").entered();
 		let began = Instant::now();
 		let (range, sql) = self.trimmed(start, stmt_end);
 		let kind = lexer::statement_kind(&sql);
@@ -457,14 +464,14 @@ impl Run {
 		let outcome = if let Err(error) = prepared {
 			failure(&error, start)
 		} else {
+			// Only pragma assignments and VACUUM commit first (DB4S
+			// `RunSql`); ATTACH and DETACH run in the transaction like any
+			// statement, their savepoint released below when unneeded.
 			let lower = statement.sql.to_ascii_lowercase();
 			let outside_transaction = (kind == StatementKind::Pragma
 				&& statement.sql.contains('=')
 				&& !lower.contains("defer_foreign_keys"))
-				|| matches!(
-					kind,
-					StatementKind::Vacuum | StatementKind::Attach | StatementKind::Detach
-				);
+				|| kind == StatementKind::Vacuum;
 			if outside_transaction {
 				if conn.dirty() {
 					if self.commit_allowed != Some(start) {
@@ -637,6 +644,7 @@ pub fn batch(
 	mode: Batch,
 	progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<()> {
+	let _span = tracing::debug_span!("sqlite_batch", bytes = sql.len()).entered();
 	conn.log().push(Source::App, sql);
 	let script = Script::new(sql.to_owned());
 	let text = script.text.as_str();
@@ -878,6 +886,26 @@ mod tests {
 		assert!(done[0].structure_changed);
 		assert!(!conn.dirty());
 		assert!(conn.schema().objects("db2").is_none());
+	}
+
+	#[test]
+	fn attach_and_detach_keep_outstanding_changes() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("kept.db");
+		rusqlite::Connection::open(&path)
+			.unwrap()
+			.execute_batch("CREATE TABLE elsewhere(a);")
+			.unwrap();
+		let mut conn = memory("CREATE TABLE t(v);");
+		conn
+			.execute("INSERT INTO t VALUES (1)", Source::App)
+			.unwrap();
+		let text = format!("ATTACH '{}' AS aux;\nDETACH aux;", path.display());
+		let done = all(&mut conn, |c| Run::all(c, &text));
+		assert!(done.iter().all(Statement::ok), "{done:?}");
+		assert!(conn.dirty() && conn.can_undo());
+		conn.revert_all().unwrap();
+		assert_eq!(count(&conn, "SELECT count(*) FROM t"), 0);
 	}
 
 	#[test]

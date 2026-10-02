@@ -22,6 +22,11 @@ pub enum Error {
 	/// (setting a savepoint, as DB4S refuses it).
 	#[error("the database is read-only")]
 	ReadOnly,
+	/// A statement needs a collation SQLite doesn't have and the user has
+	/// not allowed its stand-in yet (DB4S's "Collation needed! Proceed?"):
+	/// ask, then [`crate::conn::Conn::allow_collation`] and retry.
+	#[error("no such collation sequence: {0}")]
+	CollationNeeded(String),
 	/// Anything else, worded for people.
 	#[error("{0}")]
 	Message(String),
@@ -29,8 +34,15 @@ pub enum Error {
 
 impl From<rusqlite::Error> for Error {
 	/// SQLite's errors, except `SQLITE_INTERRUPT` which is
-	/// [`Error::Interrupted`] so callers tell a stop from a failure.
+	/// [`Error::Interrupted`] so callers tell a stop from a failure, and a
+	/// missing collation, which is [`Error::CollationNeeded`] so the UI
+	/// can ask for it.
 	fn from(error: rusqlite::Error) -> Self {
+		if let rusqlite::Error::SqliteFailure(_, Some(message)) = &error
+			&& let Some(name) = crate::conn::needed_collation(message)
+		{
+			return Self::CollationNeeded(name.to_owned());
+		}
 		match error.sqlite_error_code() {
 			Some(rusqlite::ErrorCode::OperationInterrupted) => Self::Interrupted,
 			_ => Self::Sqlite(error),

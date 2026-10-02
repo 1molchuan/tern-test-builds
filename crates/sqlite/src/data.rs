@@ -10,7 +10,7 @@
 pub mod json;
 pub mod xml;
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use encoding_rs::{DecoderResult, Encoding, UTF_8, UTF_16BE, UTF_16LE};
 
@@ -49,8 +49,9 @@ pub fn split_bom(bytes: &[u8]) -> (&[u8], &[u8]) {
 	bytes.split_at(len)
 }
 
-/// Whether `bytes` are text in `encoding` (`None`: UTF-8), DB4S's
-/// `isTextOnly`. Data starting with a byte order mark is text when the
+/// Whether `bytes` are text in `encoding` (`None`: UTF-8).
+///
+/// DB4S's `isTextOnly`. Data starting with a byte order mark is text when the
 /// mark is the encoding's own. [`Check::Quick`] on more than 512 bytes
 /// only decodes the first 512 (a character cut at the end is fine) and
 /// refuses NULs anywhere for UTF-8 and ISO-8859 encodings; otherwise
@@ -107,7 +108,7 @@ fn decodes_cleanly(codec: &'static Encoding, bytes: &[u8]) -> bool {
 fn printable(c: char) -> bool {
 	let u = u32::from(c);
 	let noncharacter = (0xfdd0..=0xfdef).contains(&u) || u & 0xfffe == 0xfffe;
-	!noncharacter && !(c.is_control() && !c.is_whitespace())
+	!noncharacter && (!c.is_control() || c.is_whitespace())
 }
 
 /// Whether the grid shows a cell as binary (`BLOB`): not text by a quick
@@ -490,14 +491,14 @@ pub fn hex_dump(bytes: &[u8]) -> String {
 		let mut hex = String::with_capacity(48);
 		let mut ascii = String::with_capacity(17);
 		for &b in chunk {
-			hex.push_str(&format!(" {b:02x}"));
+			write!(hex, " {b:02x}").ok();
 			ascii.push(if (0x20..=0x7e).contains(&b) {
 				char::from(b)
 			} else {
 				'.'
 			});
 		}
-		out.push_str(&format!("{:0width$x} {hex:<48}  {ascii:<17}\n", line * 16));
+		writeln!(out, "{:0width$x} {hex:<48}  {ascii:<17}", line * 16).ok();
 	}
 	out
 }

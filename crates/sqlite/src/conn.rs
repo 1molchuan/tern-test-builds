@@ -36,13 +36,17 @@ use crate::{
 	schema::{Create, Field, MasterRow, Schema, Table},
 };
 
-/// Who issued a logged statement (the SQL Log's two sources).
+/// Where a log entry came from (the SQL Log's three sources).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
 	/// The user's own SQL (Execute SQL, filters they typed).
 	User,
 	/// SQL the application generated (browsing, edits, schema reads).
 	App,
+	/// SQLite's error log (`SQLITE_CONFIG_LOG`): `(code) message`, as DB4S's
+	/// Error Log shows it. Process-wide, so every open connection's log
+	/// gets every entry.
+	Error,
 }
 
 /// One logged statement.
@@ -63,6 +67,49 @@ struct LogInner {
 	entries: Vec<Entry>,
 	/// Bumped on every change, so views redraw only when it moved.
 	seq:     u64,
+}
+
+/// Every live [`Log`] of a [`Conn`], which SQLite's error log reaches.
+static LOGS: LazyLock<Mutex<Vec<std::sync::Weak<Mutex<LogInner>>>>> =
+	LazyLock::new(|| Mutex::new(Vec::new()));
+
+/// Adds `log` to the logs SQLite's error log reaches, forgetting dropped
+/// ones.
+fn register_log(log: &Log) {
+	let mut logs = LOGS.lock();
+	logs.retain(|l| l.strong_count() > 0);
+	logs.push(Arc::downgrade(&log.0));
+}
+
+/// SQLite's error log callback (DB4S `errorLogCallback`): `(code)
+/// message` into every live log.
+fn error_log(code: std::ffi::c_int, message: &str) {
+	let logs: Vec<Log> = LOGS
+		.lock()
+		.iter()
+		.filter_map(std::sync::Weak::upgrade)
+		.map(Log)
+		.collect();
+	tracing::debug!(code, logs = logs.len(), "sqlite error log entry");
+	for log in logs {
+		log.push(Source::Error, format!("({code}) {message}"));
+	}
+}
+
+/// Installs [`error_log`] as SQLite's log callback, once per process and
+/// before the first connection (DB4S does in `DBBrowserDB`'s constructor):
+/// SQLite takes it only before it initializes, so a process that used
+/// SQLite earlier goes without (warned).
+fn install_error_log() {
+	static INSTALL: std::sync::Once = std::sync::Once::new();
+	INSTALL.call_once(|| {
+		// SAFETY: runs once, before this crate opens any connection; a
+		// SQLite that is already initialized refuses with SQLITE_MISUSE,
+		// which is handled below.
+		if let Err(error) = unsafe { rusqlite::trace::config_log(Some(error_log)) } {
+			tracing::warn!(error = %error, "cannot install the sqlite error log; the Error Log stays empty");
+		}
+	});
 }
 
 impl Log {
@@ -177,17 +224,29 @@ impl NewEncoding {
 }
 
 /// What happens when a statement needs a collation SQLite doesn't know
-/// (DB4S asks "Collation needed! Proceed?" and then registers a
-/// byte-comparing stand-in).
+/// (DB4S asks "Collation needed! Proceed?" unless told not to ask again,
+/// then registers a byte-comparing stand-in).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Collations {
-	/// Register the stand-in and remember its name
-	/// ([`Conn::auto_collations`]) so the UI can warn once.
+	/// Ask first: the collation stays missing, so the statement fails with
+	/// [`Error::CollationNeeded`] (its name also in
+	/// [`Conn::pending_collations`]) until the user allows it
+	/// ([`Conn::allow_collation`]) and the UI retries.
 	#[default]
+	Ask,
+	/// Don't ask again (DB4S `db/dont_ask_collation`): register the
+	/// stand-in at once and remember its name ([`Conn::auto_collations`]).
 	Fallback,
-	/// Leave it missing: the statement fails with SQLite's
-	/// "no such collation sequence".
-	Refuse,
+}
+
+/// The collation a "no such collation sequence: NAME" message names (what
+/// SQLite says, and Execute SQL's statement error shows, while a needed
+/// collation waits for [`Conn::allow_collation`]).
+pub fn needed_collation(message: &str) -> Option<&str> {
+	message
+		.strip_prefix("no such collation sequence: ")
+		.map(str::trim)
+		.filter(|name| !name.is_empty())
 }
 
 /// The DB4S preferences that shape a connection; [`Default`] is DB4S's
@@ -208,7 +267,7 @@ pub struct OpenOptions {
 	pub startup_sql:             String,
 	/// The encoding of databases created through [`Target::Create`].
 	pub encoding:                NewEncoding,
-	/// Unknown collations: stand in or refuse.
+	/// Unknown collations: ask first or stand in at once.
 	pub collations:              Collations,
 }
 
@@ -221,7 +280,7 @@ impl Default for OpenOptions {
 			extensions:              Vec::new(),
 			startup_sql:             String::new(),
 			encoding:                NewEncoding::Utf8,
-			collations:              Collations::Fallback,
+			collations:              Collations::Ask,
 		}
 	}
 }
@@ -365,10 +424,12 @@ const BUILTIN_COLLATIONS: [&str; 3] = ["BINARY", "NOCASE", "RTRIM"];
 /// Per-connection state the collation-needed callback reaches (SQLite's
 /// callback is a plain function, so it finds its connection by handle).
 struct Needed {
-	/// Stand in or refuse.
+	/// Ask first or stand in at once.
 	policy:  Collations,
-	/// Names stood in for so far.
+	/// Names stood in for so far (allowed).
 	created: Vec<String>,
+	/// Names asked for and not allowed yet.
+	pending: Vec<String>,
 	/// The connection's log, where each stand-in is noted.
 	log:     Log,
 }
@@ -392,7 +453,8 @@ fn fallback_compare(a: &str, b: &str) -> Ordering {
 		.then_with(|| a.as_bytes().cmp(b.as_bytes()))
 }
 
-/// Registers the stand-in for `name` when the connection's policy allows.
+/// Registers the stand-in for `name` when the connection's policy allows,
+/// else notes it as pending (the statement then fails for the UI to ask).
 fn stand_in(db: &rusqlite::Connection, name: &str) -> rusqlite::Result<()> {
 	if BUILTIN_COLLATIONS
 		.iter()
@@ -404,13 +466,28 @@ fn stand_in(db: &rusqlite::Connection, name: &str) -> rusqlite::Result<()> {
 	let Some(entry) = needed.get_mut(&handle_key(db)) else {
 		return Ok(());
 	};
-	if entry.policy == Collations::Refuse
-		|| entry.created.iter().any(|c| c.eq_ignore_ascii_case(name))
-	{
+	if entry.created.iter().any(|c| c.eq_ignore_ascii_case(name)) {
 		return Ok(());
 	}
+	if entry.policy == Collations::Ask {
+		if !entry.pending.iter().any(|c| c.eq_ignore_ascii_case(name)) {
+			tracing::debug!("collation needed; waiting for the user");
+			entry.pending.push(name.to_owned());
+		}
+		return Ok(());
+	}
+	register_stand_in(db, entry, name)
+}
+
+/// Registers DB4S's stand-in collation for `name` on `db` (DB4S
+/// `requestCollation` after "Yes") and notes it.
+fn register_stand_in(db: &rusqlite::Connection, entry: &mut Needed, name: &str) -> rusqlite::Result<()> {
 	db.create_collation(name, fallback_compare)?;
+	entry
+		.pending
+		.retain(|c| !c.eq_ignore_ascii_case(name));
 	entry.created.push(name.to_owned());
+	tracing::debug!("collation stand-in registered");
 	entry.log.push(
 		Source::App,
 		format!(
@@ -454,10 +531,12 @@ impl std::error::Error for FunctionError {}
 /// caches the last 50).
 const REGEX_CACHE: usize = 50;
 
-/// Registers `REGEXP(pattern, text)` (Unicode-aware; an invalid pattern
-/// fails with DB4S's "invalid operand"; `NULL` reads as empty text).
+/// Registers `REGEXP(pattern, text)` in the PCRE-style dialect of
+/// [`crate::regex`] (Unicode-aware; an invalid pattern fails with DB4S's
+/// "invalid operand"; `NULL` reads as empty text).
 fn register_regexp(db: &rusqlite::Connection) -> rusqlite::Result<()> {
-	let cache: Mutex<Vec<(String, Arc<regex::Regex>)>> = Mutex::new(Vec::with_capacity(REGEX_CACHE));
+	let cache: Mutex<Vec<(String, Arc<crate::regex::Regex>)>> =
+		Mutex::new(Vec::with_capacity(REGEX_CACHE));
 	db.create_scalar_function(
 		"REGEXP",
 		2,
@@ -469,7 +548,7 @@ fn register_regexp(db: &rusqlite::Connection) -> rusqlite::Result<()> {
 				if let Some(at) = cache.iter().position(|(p, _)| *p == pattern) {
 					Arc::clone(&cache[at].1)
 				} else {
-					let compiled = Arc::new(regex::Regex::new(&pattern).map_err(|_| {
+					let compiled = Arc::new(crate::regex::Regex::new(&pattern).map_err(|_| {
 						rusqlite::Error::UserFunctionError(Box::new(FunctionError("invalid operand")))
 					})?);
 					if cache.len() == REGEX_CACHE {
@@ -574,19 +653,28 @@ pub struct Conn {
 	/// Whether SQL may call `load_extension()` (restored after
 	/// [`Conn::load_extension`]).
 	load_extension_from_sql: bool,
+	/// What the open database was opened with ([`Conn::save_as`] reopens
+	/// with it).
+	options: OpenOptions,
 }
 
 impl Conn {
-	/// No database open yet.
+	/// No database open yet. The first one in the process installs
+	/// SQLite's error log ([`Source::Error`]), which reaches this
+	/// connection's log from now on.
 	pub fn new() -> Self {
+		install_error_log();
+		let log = Log::default();
+		register_log(&log);
 		Self {
 			db: None,
-			log: Log::default(),
+			log,
 			path: None,
 			read_only: false,
 			savepoints: Vec::new(),
 			schema: Schema::new(),
 			load_extension_from_sql: false,
+			options: OpenOptions::default(),
 		}
 	}
 
@@ -618,6 +706,7 @@ impl Conn {
 	/// schema. Extension and startup-SQL failures don't stop it; they come
 	/// back in the report.
 	pub fn open(&mut self, target: Target, options: &OpenOptions) -> Result<OpenReport> {
+		let _span = tracing::debug_span!("sqlite_open").entered();
 		self.close()?;
 		let flags = OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
 		let (db, path, read_only) = match target {
@@ -642,23 +731,54 @@ impl Conn {
 				(db, Some(path), read_only)
 			},
 		};
+		self.adopt(db, path, read_only, options, &[])
+	}
+
+	/// Makes `db` the open database and sets it up as [`Conn::open`]
+	/// describes; `allowed` are collations the user already allowed (they
+	/// get the stand-in at once). A setup failure closes it again.
+	fn adopt(
+		&mut self,
+		db: rusqlite::Connection,
+		path: Option<PathBuf>,
+		read_only: bool,
+		options: &OpenOptions,
+		allowed: &[String],
+	) -> Result<OpenReport> {
 		db.create_collation("UTF16", compare_utf16)?;
 		db.create_collation("UTF16CI", compare_utf16_ci)?;
-		NEEDED.lock().insert(handle_key(&db), Needed {
+		let mut entry = Needed {
 			policy:  options.collations,
 			created: Vec::new(),
+			pending: Vec::new(),
 			log:     self.log.clone(),
-		});
+		};
+		for name in allowed {
+			register_stand_in(&db, &mut entry, name)?;
+		}
+		NEEDED.lock().insert(handle_key(&db), entry);
 		db.collation_needed(collation_needed)?;
 		self.db = Some(db);
 		self.path = path;
 		self.read_only = read_only;
 		self.savepoints.clear();
 		self.load_extension_from_sql = options.load_extension_from_sql;
+		options.clone_into(&mut self.options);
 		match self.setup(options) {
-			Ok(report) => Ok(report),
+			Ok(report) => {
+				match &self.path {
+					Some(path) => {
+						tracing::info!(path = %path.display(), read_only, "database opened");
+					},
+					None => tracing::info!("in-memory database opened"),
+				}
+				Ok(report)
+			},
 			Err(error) => {
-				let _ = self.close();
+				tracing::debug!(error = %error, "database setup failed; closing it");
+				if let Err(close) = self.close() {
+					tracing::warn!(error = %close, "cannot close the half-opened database");
+				}
 				Err(error)
 			},
 		}
@@ -699,10 +819,15 @@ impl Conn {
 		if let Some(db) = self.db.take() {
 			NEEDED.lock().remove(&handle_key(&db));
 			if let Err((_, error)) = db.close() {
+				tracing::warn!(error = %error, "database didn't close cleanly");
 				self.log.push(
 					Source::App,
 					format!("-- Database didn't close correctly, probably still busy: {error}"),
 				);
+			}
+			match &self.path {
+				Some(path) => tracing::info!(path = %path.display(), "database closed"),
+				None => tracing::info!("in-memory database closed"),
 			}
 		}
 		self.path = None;
@@ -752,6 +877,116 @@ impl Conn {
 			.unwrap_or_default()
 	}
 
+	/// The collations statements (or the schema) asked for that wait for
+	/// the user's consent ([`Collations::Ask`]), oldest first: what to ask
+	/// about after an [`Error::CollationNeeded`], or right after opening.
+	pub fn pending_collations(&self) -> Vec<String> {
+		let Ok(db) = self.raw() else {
+			return Vec::new();
+		};
+		NEEDED
+			.lock()
+			.get(&handle_key(db))
+			.map(|n| n.pending.clone())
+			.unwrap_or_default()
+	}
+
+	/// The user said yes to "Collation needed! Proceed?" for `name` (DB4S
+	/// `requestCollation`): registers the byte-comparing stand-in, noted in
+	/// the log and kept for this connection (also across
+	/// [`Conn::save_as`]); retry what failed. Built-in collations need
+	/// nothing.
+	pub fn allow_collation(&mut self, name: &str) -> Result<()> {
+		let db = self.raw()?;
+		if BUILTIN_COLLATIONS
+			.iter()
+			.any(|b| b.eq_ignore_ascii_case(name))
+		{
+			return Ok(());
+		}
+		let mut needed = NEEDED.lock();
+		let Some(entry) = needed.get_mut(&handle_key(db)) else {
+			return Err(Error::Closed);
+		};
+		if entry.created.iter().any(|c| c.eq_ignore_ascii_case(name)) {
+			return Ok(());
+		}
+		register_stand_in(db, entry, name)?;
+		Ok(())
+	}
+
+	/// Changes whether unknown collations are asked about (DB4S's "Yes.
+	/// Don't ask again" turns asking off): [`Collations::Fallback`] also
+	/// allows every pending one.
+	pub fn set_collation_policy(&mut self, policy: Collations) -> Result<()> {
+		self.options.collations = policy;
+		let db = self.raw()?;
+		let mut needed = NEEDED.lock();
+		let Some(entry) = needed.get_mut(&handle_key(db)) else {
+			return Err(Error::Closed);
+		};
+		entry.policy = policy;
+		if policy == Collations::Fallback {
+			for name in entry.pending.clone() {
+				register_stand_in(db, entry, &name)?;
+			}
+		}
+		Ok(())
+	}
+
+	/// Saves the database under a new name (DB4S Save Database As,
+	/// `DBBrowserDB::saveAs`): copies `main` to `path` through SQLite's
+	/// backup API (an existing file is overwritten; the UI's save dialog
+	/// confirms that), reporting pages copied, then continues on the new
+	/// file as DB4S does: the old connection closes, attached databases
+	/// and temporary objects go with it, the new file opens writable with
+	/// the same options (functions, extensions and allowed collations
+	/// again; the startup SQL doesn't run again) and the schema is reread.
+	/// Works for in-memory and read-only databases. Refused while
+	/// [`Conn::dirty`] (DB4S disables the action then); `progress`
+	/// returning `false` cancels with [`Error::Interrupted`] and the
+	/// database stays as it was.
+	pub fn save_as(
+		&mut self,
+		path: &Path,
+		progress: &mut dyn FnMut(crate::csv::Progress) -> bool,
+	) -> Result<()> {
+		let _span = tracing::debug_span!("sqlite_save_as").entered();
+		let source = self.raw()?;
+		if self.dirty() {
+			return Err(Error::Message(String::from(
+				"Write or revert your changes before saving the database under a new name.",
+			)));
+		}
+		self.log.push(
+			Source::App,
+			format!("-- Saving the database as {}", path.display()),
+		);
+		let mut target = rusqlite::Connection::open_with_flags(
+			path,
+			OpenFlags::SQLITE_OPEN_READ_WRITE
+				| OpenFlags::SQLITE_OPEN_CREATE
+				| OpenFlags::SQLITE_OPEN_URI
+				| OpenFlags::SQLITE_OPEN_NO_MUTEX,
+		)?;
+		backup(source, &mut target, progress)?;
+		let read_only = target.is_readonly("main")? || !dir_writable(path);
+		let allowed = self.auto_collations();
+		let startup_sql = self.options.startup_sql.clone();
+		let options = OpenOptions { startup_sql: String::new(), ..self.options.clone() };
+		self.close()?;
+		let report = self.adopt(target, Some(path.to_path_buf()), read_only, &options, &allowed)?;
+		self.options.startup_sql = startup_sql;
+		for (extension, error) in &report.extension_errors {
+			tracing::warn!(
+				path = %extension.display(),
+				error = %error,
+				"extension didn't load again after save as"
+			);
+		}
+		Ok(())
+	}
+
 	// ── schema ──────────────────────────────────────────────────────
 
 	/// The schema as last read (all databases: `main`, `temp`, attached).
@@ -762,9 +997,12 @@ impl Conn {
 	/// Reads the schema again (DB4S `updateSchema`): `PRAGMA database_list`,
 	/// each database's `sqlite_master` (`sqlite_temp_master` for `temp`),
 	/// and `PRAGMA table_info` for views, virtual and unparsable tables.
-	/// Collations the schema names that SQLite lacks get the stand-in now
-	/// (the collation-needed callback misses UTF-16 databases).
+	/// Collations the schema names that SQLite lacks get the stand-in now,
+	/// or wait in [`Conn::pending_collations`] while asking
+	/// ([`Collations::Ask`]) (the collation-needed callback misses UTF-16
+	/// databases).
 	pub fn reload_schema(&mut self) -> Result<()> {
+		let _span = tracing::debug_span!("sqlite_schema").entered();
 		let mut schema = Schema::new();
 		for (name, _) in self.databases()? {
 			schema.add_schema(&name);
@@ -787,13 +1025,21 @@ impl Conn {
 				});
 			}
 		}
-		schema.fill_columns(|id| self.column_info(id).unwrap_or_default());
+		schema.fill_columns(|id| {
+			self
+				.column_info(id)
+				.inspect_err(|error| {
+					tracing::warn!(error = %error, "cannot read a relation's columns; showing none");
+				})
+				.unwrap_or_default()
+		});
+		tracing::debug!(schemata = schema.schemata.len(), "schema loaded");
 		self.schema = schema;
 		self.stand_in_schema_collations()
 	}
 
 	/// Registers the stand-in for collations the schema uses that SQLite
-	/// doesn't have (`PRAGMA collation_list`).
+	/// doesn't have (`PRAGMA collation_list`), or notes them as pending.
 	fn stand_in_schema_collations(&self) -> Result<()> {
 		let db = self.raw()?;
 		let mut used: Vec<String> = Vec::new();
@@ -941,6 +1187,7 @@ impl Conn {
 		limit: u64,
 		encoding: Option<&'static encoding_rs::Encoding>,
 	) -> Result<Rows> {
+		let _span = tracing::debug_span!("sqlite_fetch", offset, limit).entered();
 		let paged_in_sql = lexer::is_select_like(sql) && !lexer::has_limit_or_compound(sql);
 		let sql = lexer::paged(sql, limit, offset);
 		self.log.push(Source::App, sql.as_str());
@@ -969,6 +1216,7 @@ impl Conn {
 	/// `SELECT COUNT(*) FROM (sql)`, or stepping through `PRAGMA` and
 	/// `EXPLAIN` results, which `COUNT` can't wrap.
 	pub fn count(&self, sql: &str) -> Result<u64> {
+		let _span = tracing::debug_span!("sqlite_count").entered();
 		let db = self.raw()?;
 		if matches!(lexer::first_keyword(sql).as_deref(), Some("PRAGMA" | "EXPLAIN")) {
 			self.log.push(Source::App, sql);
@@ -1278,25 +1526,35 @@ impl Conn {
 		})
 	}
 
-	/// The `WHERE` condition matching `rowid` through `pks`.
-	fn rowid_condition(pks: &[String], rowid: &Value) -> String {
-		format!("{}={}", query::rowid_expr(pks), ident::literal(rowid))
+	/// The `WHERE` condition matching `rowid` through `pks`, a text rowid
+	/// in the table's `encoding` (it was decoded through it).
+	fn rowid_condition(
+		pks: &[String],
+		rowid: &Value,
+		encoding: Option<&'static encoding_rs::Encoding>,
+	) -> String {
+		format!("{}={}", query::rowid_expr(pks), ident::literal_in(rowid, encoding))
 	}
 
 	/// Deletes the records whose rowid (the value the browse query selects
 	/// first) is in `rowids` (DB4S `deleteRecords`, after an undo point);
-	/// views need their pseudo primary key.
+	/// views need their pseudo primary key. `encoding` is the table's text
+	/// encoding the rowids were decoded with.
 	pub fn delete_records(
 		&mut self,
 		table: &ObjectId,
 		rowids: &[Value],
 		pseudo_pk: &[String],
+		encoding: Option<&'static encoding_rs::Encoding>,
 	) -> Result<()> {
 		let pks = self.primary_key_for_editing(table, pseudo_pk);
 		if pks.is_empty() {
 			return Err(Error::Message(String::from("Cannot delete this object")));
 		}
-		let list: Vec<String> = rowids.iter().map(ident::literal).collect();
+		let list: Vec<String> = rowids
+			.iter()
+			.map(|rowid| ident::literal_in(rowid, encoding))
+			.collect();
 		let sql = format!(
 			"DELETE FROM {} WHERE {} IN ({});",
 			table.qualified(),
@@ -1311,7 +1569,9 @@ impl Conn {
 	/// `setTypedData` + `updateRecord`): an undo point, the restore point,
 	/// then a parameterised `UPDATE` binding the value with its own type
 	/// (see [`coerce_edit`] for typed text edits); the log shows it
-	/// expanded.
+	/// expanded. Text is stored in the table's `encoding` (DB4S
+	/// `SqliteTableModel::encode`), which the rowid was decoded with too,
+	/// so a legacy-encoded table keeps its bytes.
 	pub fn update_record(
 		&mut self,
 		table: &ObjectId,
@@ -1319,6 +1579,7 @@ impl Conn {
 		rowid: &Value,
 		value: &Value,
 		pseudo_pk: &[String],
+		encoding: Option<&'static encoding_rs::Encoding>,
 	) -> Result<()> {
 		let pks = self.primary_key_for_editing(table, pseudo_pk);
 		if pks.is_empty() {
@@ -1328,13 +1589,13 @@ impl Conn {
 			"UPDATE {} SET {}=? WHERE {}",
 			table.qualified(),
 			ident::quote(column),
-			Self::rowid_condition(&pks, rowid)
+			Self::rowid_condition(&pks, rowid, encoding)
 		);
 		self.set_undo_savepoint()?;
 		self.set_savepoint(RESTOREPOINT)?;
 		let db = self.raw()?;
 		let mut stmt = db.prepare(&sql)?;
-		stmt.raw_bind_parameter(1, value)?;
+		stmt.raw_bind_parameter(1, value.encoded(encoding))?;
 		self
 			.log
 			.push(Source::App, stmt.expanded_sql().unwrap_or(sql));
@@ -1342,40 +1603,113 @@ impl Conn {
 		Ok(())
 	}
 
-	/// The record `rowid` of `table` (DB4S `getRow`), every column, to show
-	/// a new record's defaults; `None` when there is no such record.
-	pub fn row(&self, table: &ObjectId, rowid: &Value) -> Result<Option<Vec<Value>>> {
+	/// The record `rowid` of `table` (DB4S `getRow`), every column decoded
+	/// through the table's `encoding`, to show a new record's defaults;
+	/// `None` when there is no such record.
+	pub fn row(
+		&self,
+		table: &ObjectId,
+		rowid: &Value,
+		encoding: Option<&'static encoding_rs::Encoding>,
+	) -> Result<Option<Vec<Value>>> {
 		let pks = self.table(table)?.rowid_columns();
 		let sql = format!(
 			"SELECT * FROM {} WHERE {}",
 			table.qualified(),
-			Self::rowid_condition(&pks, rowid)
+			Self::rowid_condition(&pks, rowid, encoding)
 		);
-		let rows = self.fetch_all(&sql, None)?;
+		let rows = self.fetch_all(&sql, encoding)?;
 		Ok(rows.rows.into_iter().next())
 	}
 
-	/// Duplicates the record `rowid` (DB4S `dittoRecord`): adds a blank
-	/// record, then copies every column outside the primary key (generated
-	/// columns excepted) into it. Returns the new record's rowid.
-	pub fn duplicate_record(&mut self, table: &ObjectId, rowid: &Value) -> Result<Value> {
-		let t = self.table(table)?.clone();
-		let old = self
-			.row(table, rowid)?
-			.ok_or_else(|| Error::Message(String::from("The record to duplicate is gone.")))?;
+	/// Duplicates the record `rowid` (DB4S `dittoRecord`), one undo point
+	/// for all of it. A table gets a blank record ([`Conn::add_record`])
+	/// whose columns outside the primary key (generated ones excepted) are
+	/// then copied from the old record in SQL, so their bytes stay exact;
+	/// the new rowid comes back. A view needs its pseudo primary key and an
+	/// `INSTEAD OF INSERT` trigger: its columns outside that key are
+	/// inserted from the old record, and `None` comes back since SQLite
+	/// can't tell the new record's key through a view. `encoding` is the
+	/// text encoding `rowid` was decoded with.
+	pub fn duplicate_record(
+		&mut self,
+		table: &ObjectId,
+		rowid: &Value,
+		pseudo_pk: &[String],
+		encoding: Option<&'static encoding_rs::Encoding>,
+	) -> Result<Option<Value>> {
+		let gone = || Error::Message(String::from("The record to duplicate is gone."));
+		let Some(t) = self.schema.table(table).cloned() else {
+			return self.duplicate_view_record(table, rowid, pseudo_pk, encoding).map(|()| None);
+		};
+		let old = Self::rowid_condition(&t.rowid_columns(), rowid, encoding);
+		let exists = format!("SELECT 1 FROM {} WHERE {old}", table.qualified());
+		if self.query_value(&exists)?.is_null() {
+			return Err(gone());
+		}
 		let new_rowid = self.add_record(table)?;
 		let pk: Vec<&str> = t
 			.primary_key_columns()
 			.iter()
 			.map(|c| c.name_or_expr.as_str())
 			.collect();
-		for (field, value) in t.fields.iter().zip(old) {
-			if field.generated.is_some() || pk.contains(&field.name.as_str()) {
-				continue;
-			}
-			self.update_record(table, &field.name, &new_rowid, &value, &[])?;
+		let copies: Vec<String> = t
+			.fields
+			.iter()
+			.filter(|f| f.generated.is_none() && !pk.contains(&f.name.as_str()))
+			.map(|f| {
+				let column = ident::quote(&f.name);
+				format!("{column}=(SELECT {column} FROM {} WHERE {old})", table.qualified())
+			})
+			.collect();
+		if !copies.is_empty() {
+			let sql = format!(
+				"UPDATE {} SET {} WHERE {};",
+				table.qualified(),
+				copies.join(", "),
+				Self::rowid_condition(&t.rowid_columns(), &new_rowid, None)
+			);
+			self.execute(&sql, Source::App)?;
 		}
-		Ok(new_rowid)
+		Ok(Some(new_rowid))
+	}
+
+	/// [`Conn::duplicate_record`] for a view: `INSERT INTO view(…) SELECT
+	/// … FROM view WHERE <pseudo key> = rowid`, after an undo point.
+	fn duplicate_view_record(
+		&mut self,
+		view: &ObjectId,
+		rowid: &Value,
+		pseudo_pk: &[String],
+		encoding: Option<&'static encoding_rs::Encoding>,
+	) -> Result<()> {
+		if pseudo_pk.is_empty() {
+			return Err(Error::Message(String::from("Cannot duplicate this object")));
+		}
+		let relation = self.schema.relation(view).ok_or_else(|| {
+			Error::Message(format!(
+				"No table with name '{}' exists in schema '{}'.",
+				view.name, view.schema
+			))
+		})?;
+		let columns: Vec<String> = relation
+			.fields()
+			.iter()
+			.filter(|f| !pseudo_pk.contains(&f.name))
+			.map(|f| ident::quote(&f.name))
+			.collect();
+		let old = Self::rowid_condition(pseudo_pk, rowid, encoding);
+		let sql = if columns.is_empty() {
+			format!("INSERT INTO {} DEFAULT VALUES;", view.qualified())
+		} else {
+			let list = columns.join(",");
+			format!(
+				"INSERT INTO {target}({list}) SELECT {list} FROM {target} WHERE {old};",
+				target = view.qualified()
+			)
+		};
+		self.set_undo_savepoint()?;
+		self.execute(&sql, Source::App)
 	}
 
 	// ── structure ───────────────────────────────────────────────────
@@ -1528,6 +1862,40 @@ fn dir_writable(path: &Path) -> bool {
 	std::fs::metadata(dir).is_ok_and(|m| !m.permissions().readonly())
 }
 
+/// Copies `source`'s `main` database into `target`'s through SQLite's
+/// backup API, a hundred pages a step, reporting pages copied; `progress`
+/// returning `false` stops it with [`Error::Interrupted`] and `target`'s
+/// write transaction rolls back, leaving it as it was.
+fn backup(
+	source: &rusqlite::Connection,
+	target: &mut rusqlite::Connection,
+	progress: &mut dyn FnMut(crate::csv::Progress) -> bool,
+) -> Result<()> {
+	use rusqlite::backup::{Backup, StepResult};
+	let backup = Backup::new(source, target)?;
+	loop {
+		let step = backup.step(100)?;
+		let state = backup.progress();
+		let total = u64::try_from(state.pagecount).unwrap_or(0);
+		let done = total.saturating_sub(u64::try_from(state.remaining).unwrap_or(0));
+		if !progress(crate::csv::Progress { done, total: Some(total) }) {
+			tracing::debug!(done, total, "backup canceled");
+			return Err(Error::Interrupted);
+		}
+		match step {
+			StepResult::Done => {
+				tracing::debug!(pages = total, "backup finished");
+				return Ok(());
+			},
+			StepResult::More => {},
+			StepResult::Busy | StepResult::Locked => {
+				std::thread::sleep(std::time::Duration::from_millis(10));
+			},
+			_ => {},
+		}
+	}
+}
+
 /// Writes a new database file with a valid header (DB4S `create`: sets
 /// the encoding, then creates and drops a table so the file isn't empty).
 fn create_file(path: &Path, encoding: NewEncoding, log: &Log) -> Result<()> {
@@ -1553,8 +1921,8 @@ mod tests {
 	use std::path::Path;
 
 	use super::{
-		Class, Conn, EditColumn, NewEncoding, ObjectKind, OpenOptions, Source, Target, coerce_edit,
-		default_alias,
+		Class, Collations, Conn, EditColumn, NewEncoding, ObjectKind, OpenOptions, Source, Target,
+		coerce_edit, default_alias,
 	};
 	use crate::{ObjectId, Value, schema::Field};
 
@@ -1582,10 +1950,10 @@ mod tests {
 		let t = ObjectId::main("t");
 		assert!(!conn.dirty());
 		conn
-			.update_record(&t, "v", &Value::Integer(1), &text("b"), &[])
+			.update_record(&t, "v", &Value::Integer(1), &text("b"), &[], None)
 			.unwrap();
 		conn
-			.update_record(&t, "v", &Value::Integer(1), &text("c"), &[])
+			.update_record(&t, "v", &Value::Integer(1), &text("c"), &[], None)
 			.unwrap();
 		assert!(conn.dirty() && conn.can_undo());
 		conn.undo().unwrap();
@@ -1595,7 +1963,7 @@ mod tests {
 		assert!(!conn.dirty());
 		assert_eq!(values(&conn, "SELECT v FROM t"), vec![vec![text("a")]]);
 		conn
-			.update_record(&t, "v", &Value::Integer(1), &text("d"), &[])
+			.update_record(&t, "v", &Value::Integer(1), &text("d"), &[], None)
 			.unwrap();
 		conn.release_all().unwrap();
 		assert!(!conn.dirty() && !conn.can_undo());
@@ -1750,7 +2118,9 @@ mod tests {
 		]]);
 		assert_eq!(conn.add_record(&ObjectId::main("r")).unwrap(), Value::Integer(10));
 		assert_eq!(
-			conn.row(&ObjectId::main("r"), &Value::Integer(10)).unwrap(),
+			conn
+				.row(&ObjectId::main("r"), &Value::Integer(10), None)
+				.unwrap(),
 			Some(vec![Value::Integer(10), Value::Integer(20)])
 		);
 		conn.add_record(&ObjectId::main("e")).unwrap();
@@ -1779,10 +2149,10 @@ mod tests {
 		assert_eq!(rowid, text("1:11:x"));
 		let k = ObjectId::main("k");
 		conn
-			.update_record(&k, "v", &rowid, &Value::Blob(vec![0, 1]), &[])
+			.update_record(&k, "v", &rowid, &Value::Blob(vec![0, 1]), &[], None)
 			.unwrap();
 		assert_eq!(values(&conn, "SELECT typeof(v) FROM k WHERE a = 1"), vec![vec![text("blob")]]);
-		conn.delete_records(&k, &[rowid], &[]).unwrap();
+		conn.delete_records(&k, &[rowid], &[], None).unwrap();
 		assert_eq!(values(&conn, "SELECT a FROM k"), vec![vec![Value::Integer(2)]]);
 	}
 
@@ -1794,7 +2164,11 @@ mod tests {
 		);
 		let w = ObjectId::main("w");
 		assert!(conn.primary_key_for_editing(&w, &[]).is_empty());
-		assert!(conn.delete_records(&w, &[Value::Integer(1)], &[]).is_err());
+		assert!(
+			conn
+				.delete_records(&w, &[Value::Integer(1)], &[], None)
+				.is_err()
+		);
 		assert_eq!(conn.primary_key_for_editing(&ObjectId::main("t"), &[]), vec![String::from(
 			"_rowid_"
 		)]);
@@ -1806,14 +2180,186 @@ mod tests {
 			"CREATE TABLE t(id INTEGER PRIMARY KEY, a, b); INSERT INTO t VALUES (1, 'x', 2.5);",
 		);
 		let new = conn
-			.duplicate_record(&ObjectId::main("t"), &Value::Integer(1))
+			.duplicate_record(&ObjectId::main("t"), &Value::Integer(1), &[], None)
 			.unwrap();
-		assert_eq!(new, Value::Integer(2));
+		assert_eq!(new, Some(Value::Integer(2)));
 		assert_eq!(values(&conn, "SELECT * FROM t WHERE id = 2"), vec![vec![
 			Value::Integer(2),
 			text("x"),
 			Value::Real(2.5)
 		]]);
+	}
+
+	#[test]
+	fn duplicating_through_a_view_needs_its_key_and_a_trigger() {
+		let mut conn = memory(
+			"CREATE TABLE t(id INTEGER PRIMARY KEY, a); INSERT INTO t VALUES (1, 'x');
+			 CREATE VIEW v AS SELECT id, a FROM t;
+			 CREATE VIEW plain AS SELECT id, a FROM t;
+			 CREATE TRIGGER v_insert INSTEAD OF INSERT ON v BEGIN INSERT INTO t(a) VALUES (NEW.a); END;",
+		);
+		let key = [String::from("id")];
+		assert!(
+			conn
+				.duplicate_record(&ObjectId::main("v"), &Value::Integer(1), &[], None)
+				.is_err()
+		);
+		assert!(
+			conn
+				.duplicate_record(&ObjectId::main("plain"), &Value::Integer(1), &key, None)
+				.is_err()
+		);
+		let new = conn
+			.duplicate_record(&ObjectId::main("v"), &Value::Integer(1), &key, None)
+			.unwrap();
+		assert_eq!(new, None);
+		assert_eq!(values(&conn, "SELECT id, a FROM t ORDER BY id"), vec![
+			vec![Value::Integer(1), text("x")],
+			vec![Value::Integer(2), text("x")]
+		]);
+		conn.undo().unwrap();
+		assert_eq!(values(&conn, "SELECT count(*) FROM t"), vec![vec![Value::Integer(1)]]);
+	}
+
+	#[test]
+	fn legacy_encoded_tables_keep_their_bytes_through_edits_and_filters() {
+		let latin = Some(encoding_rs::WINDOWS_1252);
+		let mut conn = memory(
+			"CREATE TABLE t(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID; INSERT INTO t VALUES \
+			 (CAST(X'E9' AS TEXT), CAST(X'63616665' AS TEXT));",
+		);
+		let t = ObjectId::main("t");
+		let rows = conn.fetch_all("SELECT k, v FROM t", latin).unwrap().rows;
+		assert_eq!(rows, vec![vec![text("é"), text("cafe")]]);
+		conn
+			.update_record(&t, "v", &rows[0][0], &text("café"), &[], latin)
+			.unwrap();
+		assert_eq!(values(&conn, "SELECT hex(v) FROM t"), vec![vec![text("636166E9")]]);
+		let duplicate_key = text("é");
+		assert!(
+			conn
+				.row(&t, &duplicate_key, latin)
+				.unwrap()
+				.is_some_and(|row| row == vec![text("é"), text("café")])
+		);
+		let mut query = crate::query::Query::new(t.clone(), vec![String::from("k"), String::from("v")]);
+		query.rowid = vec![String::from("k")];
+		query.apply_settings(&crate::project::BrowseSettings::default(), None, latin);
+		query.set_filter("v", "=café", None);
+		assert_eq!(conn.count(&query.select_sql(false)).unwrap(), 1);
+		query.set_global_filter(&[String::from("é")], None);
+		assert_eq!(conn.count(&query.select_sql(false)).unwrap(), 1);
+		conn.delete_records(&t, &[duplicate_key], &[], latin).unwrap();
+		assert_eq!(values(&conn, "SELECT count(*) FROM t"), vec![vec![Value::Integer(0)]]);
+	}
+
+	#[test]
+	fn save_as_copies_and_continues_on_the_new_file() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("saved.db");
+		let mut conn = memory("CREATE TABLE t(v); INSERT INTO t VALUES (1), (2);");
+		conn.execute("INSERT INTO t VALUES (3)", Source::App).unwrap();
+		assert!(conn.save_as(&path, &mut |_| true).is_err());
+		conn.release_all().unwrap();
+		let mut canceled = Conn::new();
+		canceled.open(Target::Memory, &OpenOptions::default()).unwrap();
+		canceled
+			.execute_clean("CREATE TABLE gone(x)", Source::App)
+			.unwrap();
+		let other = dir.path().join("canceled.db");
+		assert!(matches!(
+			canceled.save_as(&other, &mut |_| false),
+			Err(crate::Error::Interrupted)
+		));
+		assert!(canceled.is_memory());
+		let mut last = None;
+		conn
+			.save_as(&path, &mut |p| {
+				last = Some(p);
+				true
+			})
+			.unwrap();
+		let last = last.unwrap();
+		assert_eq!(Some(last.done), last.total);
+		assert_eq!(conn.path(), Some(path.as_path()));
+		assert!(!conn.is_memory() && !conn.read_only() && !conn.dirty());
+		assert!(conn.schema().table(&ObjectId::main("t")).is_some());
+		assert_eq!(conn.query_value("SELECT 'ab' REGEXP 'b'").unwrap(), Value::Integer(1));
+		conn
+			.execute("INSERT INTO t VALUES (4)", Source::App)
+			.unwrap();
+		conn.release_all().unwrap();
+		let on_disk = rusqlite::Connection::open(&path).unwrap();
+		let count: i64 = on_disk
+			.query_row("SELECT count(*) FROM t", [], |r| r.get(0))
+			.unwrap();
+		assert_eq!(count, 4);
+	}
+
+	#[test]
+	fn sqlite_error_log_reaches_every_live_log() {
+		let first = Conn::new();
+		let second = Conn::new();
+		let entry = "(284) automatic index on error_log_test(a)";
+		let has = |conn: &Conn| {
+			conn
+				.log()
+				.entries(Source::Error)
+				.iter()
+				.any(|e| e.sql == entry)
+		};
+		let before = first.log().seq();
+		super::error_log(284, "automatic index on error_log_test(a)");
+		assert!(first.log().seq() > before);
+		for conn in [&first, &second] {
+			assert!(has(conn));
+			assert!(conn.log().entries(Source::App).is_empty());
+		}
+		first.log().clear(Source::Error);
+		assert!(!has(&first));
+		assert!(has(&second));
+	}
+
+	#[test]
+	fn pragma_saves_reach_the_file_in_any_order() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("pragmas.db");
+		let mut conn = Conn::new();
+		conn
+			.open(Target::Create(path.clone()), &OpenOptions::default())
+			.unwrap();
+		conn
+			.execute("CREATE TABLE t(v); INSERT INTO t VALUES (1)", Source::App)
+			.unwrap();
+		assert!(conn.dirty());
+		for (name, value) in [
+			("journal_mode", "TRUNCATE"),
+			("user_version", "7"),
+			("page_size", "8192"),
+			("auto_vacuum", "1"),
+			("journal_mode", "WAL"),
+			("user_version", "8"),
+		] {
+			conn.set_pragma("main", name, value).unwrap();
+			assert!(!conn.dirty());
+			assert!(conn.raw().unwrap().is_autocommit());
+			let on_disk = rusqlite::Connection::open(&path).unwrap();
+			let read = |pragma: &str| -> String {
+				on_disk
+					.query_row(&format!("PRAGMA {pragma}"), [], |r| r.get::<_, Value>(0))
+					.unwrap()
+					.text()
+					.to_uppercase()
+			};
+			let expected = value.to_uppercase();
+			match name {
+				"journal_mode" if value == "WAL" => assert_eq!(read(name), expected),
+				"journal_mode" => {},
+				_ => assert_eq!(read(name), expected, "{name} after setting it"),
+			}
+		}
+		assert_eq!(conn.pragma("main", "user_version").unwrap(), Value::Integer(8));
+		assert_eq!(values(&conn, "SELECT v FROM t"), vec![vec![Value::Integer(1)]]);
 	}
 
 	#[test]
@@ -1874,10 +2420,31 @@ mod tests {
 
 	#[test]
 	fn regexp_and_collations_are_registered() {
-		let conn =
-			memory("CREATE TABLE t(a TEXT COLLATE mystery); INSERT INTO t VALUES ('bb'), ('a');");
+		let mut conn = Conn::new();
+		let options = OpenOptions { collations: Collations::Fallback, ..OpenOptions::default() };
+		conn.open(Target::Memory, &options).unwrap();
+		conn
+			.execute_clean(
+				"CREATE TABLE t(a TEXT COLLATE mystery); INSERT INTO t VALUES ('bb'), ('a');",
+				Source::App,
+			)
+			.unwrap();
 		assert_eq!(conn.query_value("SELECT 'Grüße' REGEXP '^\\w+$'").unwrap(), Value::Integer(1));
 		assert!(conn.query_value("SELECT 'x' REGEXP '('").is_err());
+		let not_containing = "REGEXP '^((?!b).)*$'";
+		assert_eq!(
+			conn
+				.query_value(&format!("SELECT 'abc' {not_containing}"))
+				.unwrap(),
+			Value::Integer(0)
+		);
+		assert_eq!(
+			conn
+				.query_value(&format!("SELECT 'acd' {not_containing}"))
+				.unwrap(),
+			Value::Integer(1)
+		);
+		assert_eq!(conn.query_value("SELECT 'abab' REGEXP '(ab)\\1'").unwrap(), Value::Integer(1));
 		assert_eq!(conn.auto_collations(), vec![String::from("mystery")]);
 		assert_eq!(values(&conn, "SELECT a FROM t ORDER BY a"), vec![vec![text("a")], vec![text(
 			"bb"
@@ -1894,17 +2461,49 @@ mod tests {
 	}
 
 	#[test]
-	fn refused_collations_stay_missing() {
+	fn unknown_collations_wait_for_consent() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("collate.db");
+		{
+			let db = rusqlite::Connection::open(&path).unwrap();
+			db.create_collation("mystery", |a: &str, b: &str| a.cmp(b))
+				.unwrap();
+			db.execute_batch(
+				"CREATE TABLE t(a TEXT COLLATE mystery); INSERT INTO t VALUES ('bb'), ('a');",
+			)
+			.unwrap();
+		}
 		let mut conn = Conn::new();
-		let options = OpenOptions {
-			collations: super::Collations::Refuse,
-			regex: false,
-			..OpenOptions::default()
-		};
-		conn.open(Target::Memory, &options).unwrap();
-		assert!(conn.query_value("SELECT 'a' = 'b' COLLATE other").is_err());
-		assert!(conn.query_value("SELECT 'a' REGEXP 'a'").is_err());
+		let options = OpenOptions { regex: false, ..OpenOptions::default() };
+		conn.open(Target::file(&path), &options).unwrap();
+		assert_eq!(conn.pending_collations(), vec![String::from("mystery")]);
 		assert!(conn.auto_collations().is_empty());
+		let sorted = "SELECT a FROM t ORDER BY a";
+		assert!(matches!(
+			conn.fetch_all(sorted, None),
+			Err(crate::Error::CollationNeeded(name)) if name == "mystery"
+		));
+		conn.allow_collation("mystery").unwrap();
+		assert!(conn.pending_collations().is_empty());
+		assert_eq!(conn.auto_collations(), vec![String::from("mystery")]);
+		assert_eq!(values(&conn, sorted), vec![vec![text("a")], vec![text("bb")]]);
+		let ad_hoc = "SELECT 'a' = 'b' COLLATE other";
+		assert!(matches!(
+			conn.query_value(ad_hoc),
+			Err(crate::Error::CollationNeeded(name)) if name == "other"
+		));
+		assert_eq!(conn.pending_collations(), vec![String::from("other")]);
+		conn.set_collation_policy(Collations::Fallback).unwrap();
+		assert!(conn.pending_collations().is_empty());
+		assert!(conn.query_value(ad_hoc).is_ok());
+		assert!(
+			conn
+				.query_value("SELECT 'a' = 'b' COLLATE third")
+				.is_ok()
+		);
+		assert!(conn.query_value("SELECT 'a' REGEXP 'a'").is_err());
+		assert_eq!(super::needed_collation("no such collation sequence: x y"), Some("x y"));
+		assert_eq!(super::needed_collation("no such table: x"), None);
 	}
 
 	#[test]

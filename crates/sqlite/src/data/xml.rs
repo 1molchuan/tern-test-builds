@@ -139,7 +139,7 @@ fn parse(text: &str) -> Result<Vec<Node>, Invalid> {
 				pending
 					.get_or_insert_with(|| (at, String::new()))
 					.1
-					.push_str(&format!("&{name};"));
+					.push_str(&["&", &name, ";"].concat());
 				continue;
 			},
 			_ => {},

@@ -14,9 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Value, filter, ident, ident::ObjectId};
 
-/// The SQL function that packs several rowid columns into one value
-/// (DB4S's `sqlb_make_single_value`, registered on every connection by
-/// [`crate::conn::Conn`]): each argument as `<byte length>:<text>`,
+/// The SQL function that packs several rowid columns into one value.
+///
+/// DB4S's `sqlb_make_single_value`, registered on every connection by
+/// [`crate::conn::Conn`]. Each argument as `<byte length>:<text>`,
 /// concatenated.
 pub const MAKE_SINGLE_VALUE: &str = "sqlb_make_single_value";
 
@@ -115,8 +116,9 @@ impl OrderBy {
 	}
 }
 
-/// The sort after a click on `column`'s header (DB4S
-/// `TableBrowser::headerClicked`). A plain click sorts by that column
+/// The sort after a click on `column`'s header.
+///
+/// DB4S `TableBrowser::headerClicked`. A plain click sorts by that column
 /// alone, flipping it when it already was the only sort column; an
 /// additive click (⌘-click) flips the column if present, else appends it
 /// ascending.
@@ -145,6 +147,11 @@ pub enum Additive {
 /// A browsed table or view with its filters, sort and display formats.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
+	/// The table's text encoding (`None`: the database's own), which
+	/// filter operands are written in so they compare with the bytes the
+	/// table stores; set it before the filters ([`Self::apply_settings`]
+	/// does).
+	pub encoding: Option<&'static encoding_rs::Encoding>,
 	/// The table or view.
 	pub table:   ObjectId,
 	/// Whether it is a view (its rowid is only real with a pseudo primary
@@ -188,12 +195,16 @@ impl Query {
 	/// `TableBrowser::buildQuery`): sort, column filters, global filter
 	/// terms, display formats (keyed by 1-based field index) and, for
 	/// views, the pseudo primary key (`unlock_view_pk`, comma-separated;
-	/// empty means `_rowid_`). `escape` is the LIKE escape setting.
+	/// empty means `_rowid_`). `escape` is the LIKE escape setting,
+	/// `encoding` the table's effective text encoding (its own, else the
+	/// project default; the one its rows are decoded with).
 	pub fn apply_settings(
 		&mut self,
 		settings: &crate::project::BrowseSettings,
 		escape: Option<char>,
+		encoding: Option<&'static encoding_rs::Encoding>,
 	) {
+		self.encoding = encoding;
 		self.order.clone_from(&settings.sort);
 		self.filters.clear();
 		for (column, text) in &settings.filters {
@@ -219,9 +230,10 @@ impl Query {
 	}
 
 	/// Sets `column`'s filter from its filter text (empty or matching
-	/// nothing removes it; DB4S `updateFilter`).
+	/// nothing removes it; DB4S `updateFilter`), its operand in
+	/// [`Self::encoding`].
 	pub fn set_filter(&mut self, column: &str, text: &str, escape: Option<char>) {
-		match filter::to_sql_condition(text, escape) {
+		match filter::to_sql_condition(text, escape, self.encoding) {
 			Some(condition) => {
 				self.filters.insert(column.to_owned(), condition);
 			},
@@ -236,7 +248,7 @@ impl Query {
 	pub fn set_global_filter(&mut self, terms: &[String], escape: Option<char>) {
 		self.global = terms
 			.iter()
-			.filter_map(|t| filter::to_sql_condition(t, escape))
+			.filter_map(|t| filter::to_sql_condition(t, escape, self.encoding))
 			.collect();
 	}
 

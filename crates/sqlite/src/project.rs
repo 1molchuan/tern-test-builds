@@ -1,5 +1,6 @@
-//! The project state DB4S keeps in `.sqbpro` files (its
-//! `MainWindow::saveProject`/`loadProject`): the database and how it was
+//! The project state DB4S keeps in `.sqbpro` files.
+//!
+//! Its `MainWindow::saveProject`/`loadProject`: the database and how it was
 //! opened, attached databases, open tabs, every browsed table's settings
 //! (`BrowseDataTableSettings`: sort, filters, widths, formats, plot) and
 //! the SQL editor tabs.
@@ -604,6 +605,7 @@ pub fn read(
 	project_path: &Path,
 	mut columns: impl FnMut(&ObjectId) -> Option<Vec<String>>,
 ) -> Result<Project> {
+	let _span = tracing::debug_span!("sqlite_project_read", bytes = xml.len()).entered();
 	let root = parse_root(xml)?;
 	let mut project = Project::default();
 	for node in &root.children {
@@ -629,7 +631,9 @@ pub fn read(
 	Ok(project)
 }
 
-/// Writes `project` as DB4S writes `.sqbpro` XML. `project_path` is where
+/// Writes `project` as DB4S writes `.sqbpro` XML.
+///
+/// `project_path` is where
 /// it will be saved (a database next to it is stored by file name only);
 /// `columns` answers the column names DB4S numbers sort and filter
 /// columns by.
@@ -638,6 +642,7 @@ pub fn write(
 	project_path: &Path,
 	mut columns: impl FnMut(&ObjectId) -> Option<Vec<String>>,
 ) -> String {
+	let _span = tracing::debug_span!("sqlite_project_write").entered();
 	let mut x = Xml::default();
 	x.out.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
 	x.open("sqlb_project", &[]);
