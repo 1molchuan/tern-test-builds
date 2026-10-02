@@ -7,8 +7,8 @@
 //! count, an unseen alert or a live dot, else the tab's shortcut
 //! ([`meta`]); while ⌥ alone is held, its number instead, the digit ⌥N
 //! picks it by ([`number`], [`show_numbers`]). One `#tabbar` serves every
-//! layout (`vtabs` has the orientation rule; rail with vertical tabs hides
-//! it for the tab column): its tabs, a new-tab button and the pane tools,
+//! layout (`vtabs` has the orientation rule; rail with vertical tabs makes
+//! it the tab column's head): its tabs, a new-tab button and the pane tools,
 //! which `layouts.css` (studio: `studio.css`) places and styles per layout
 //! (`html.lay-*`) and hides where a layout leaves them out. Tabs take
 //! dropped panes
@@ -151,6 +151,8 @@ struct Motion {
 /// Mounted tab bar and status line refs.
 #[derive(Default)]
 pub struct Tabbar {
+	/// `#tabbar`.
+	bar:    NodeId,
 	/// `.tb-in`, the strip (the float layout's pill).
 	inner:  NodeId,
 	/// `.tb-tabs`.
@@ -273,6 +275,13 @@ pub fn show_numbers(app: &mut Tern, on: bool) {
 	for host in [app.tabbar.tabs, app.regions.sidebar] {
 		app.ui.toggle_class(host, "tn-nums", on);
 	}
+	// An auto-hidden tab column comes out to show them.
+	super::sidebar::sync(app);
+}
+
+/// `#tabbar`.
+pub const fn bar(app: &Tern) -> NodeId {
+	app.tabbar.bar
 }
 
 /// Fills a tab's trailing meta: its alert, a live dot, else `hint`.
@@ -421,6 +430,7 @@ pub fn mount(app: &mut Tern) {
 	);
 	ui.on(body, EventKind::PointerMove, |app: &mut Tern, _| set_typing(app, false));
 	app.tabbar = Tabbar {
+		bar: r.root,
 		inner: r.inner,
 		tabs: r.tabs,
 		cwd: s.cwd,

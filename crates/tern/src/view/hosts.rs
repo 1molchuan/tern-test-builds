@@ -14,7 +14,7 @@
 //!   then the initials of the other windows and remote clients attached to the
 //!   current session's host (scripts come and go too fast to show there); shown
 //!   while either is there. A press opens the host popover, which leads with
-//!   the account (Go to Stencil, Sign out) while signed in.
+//!   the account (Go to Stencil, Settings…, Sign out) while signed in.
 //! - **Add remote host** (⌃⌘N): a dialog taking an address, an iroh endpoint id
 //!   or a peer found on the tailnet
 //!   ([`remote::discover`](crate::daemon::remote::discover)), and the user to
@@ -424,7 +424,7 @@ fn sync_stack(app: &mut Tern) {
 }
 
 /// The popover's account section while signed in: who, Go to Stencil (the
-/// account's page at the issuer) and Sign out.
+/// account's page at the issuer), Settings… and Sign out.
 fn render_account(ui: &mut stencil_ui::Ui<Tern>, picture: &Picture, card: NodeId, me: &str) {
 	let (host, url) = gate::profile();
 	let r = ui!(ui, card =>
@@ -445,6 +445,10 @@ fn render_account(ui: &mut stencil_ui::Ui<Tern>, picture: &Picture, card: NodeId
 		app.system.open_url(url.clone());
 	});
 	ui.set_attr(go, "title", format!("Opens your account on {host}"));
+	action(ui, r.acts, Icon::Sliders, "Settings…", &Command::Preferences.keys(), |app| {
+		close_popover(app);
+		Command::Preferences.run(app);
+	});
 	let out = action(ui, r.acts, Icon::LogOut, "Sign out", &[], |app| {
 		close_popover(app);
 		gate::sign_out(app);

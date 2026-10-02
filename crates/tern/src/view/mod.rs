@@ -204,6 +204,8 @@ pub struct Tern {
 	pub complete:       complete::Complete,
 	/// The vertical tab list.
 	pub vtabs:          vtabs::Vtabs,
+	/// The vertical tab column's auto-hide.
+	pub sidebar:        sidebar::Sidebar,
 	/// A pane being dragged to a new place.
 	pub pane_drag:      panedrag::PaneDrag,
 	/// The theme picker.
@@ -319,6 +321,7 @@ impl Tern {
 			picker: picker::Picker::default(),
 			complete: complete::Complete::default(),
 			vtabs: vtabs::Vtabs::default(),
+			sidebar: sidebar::Sidebar::default(),
 			pane_drag: panedrag::PaneDrag::default(),
 			theme_picker: theme_picker::ThemePicker::default(),
 			glass: glass::Hud::default(),
@@ -394,6 +397,7 @@ impl Tern {
 		shell::sync(self);
 		picker::sync_style(self);
 		vtabs::sync(self);
+		sidebar::sync(self);
 		sessions::sync(self);
 		picture::sync(self);
 		hosts::sync(self);

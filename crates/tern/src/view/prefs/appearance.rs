@@ -162,6 +162,15 @@ pub fn build(app: &mut Tern) {
 		|s| s.tabs,
 		|s, v| s.tabs = v,
 	);
+	switch(
+		app,
+		sec,
+		"Hide side tabs",
+		"Side tabs tuck into a strip at the window's edge and slide out while the pointer rests \
+		 there.",
+		|s| s.tabs_autohide,
+		|s, v| s.tabs_autohide = v,
+	);
 
 	// What a pane says about itself, the same in every layout: its
 	// directory and branch have one home — the status line while it shows,

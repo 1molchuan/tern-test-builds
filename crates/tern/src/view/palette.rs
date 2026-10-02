@@ -6,7 +6,9 @@
 //! ↑/↓ (⌃P/⌃N) move, ↵ runs, Esc or a press outside closes, Tab and ⇧Tab
 //! cycle the scopes ([`Scope`]). The Sessions scope (⌃⌘K, the session
 //! button) is the session switcher: sessions with their tab counts, plus a
-//! row creating one named after the query, so ↵ switches or creates.
+//! row creating one named after the query, so ↵ switches or creates. Its
+//! footer teaches the switcher's chord (the keymap's, `⌃⌘K` by default) for
+//! those who came by the button.
 //!
 //! A query that reads as a web address (`example.com`, `localhost:3000`,
 //! `https://…`) lists two rows first: open it in a browser block of its own
@@ -135,6 +137,8 @@ pub struct Palette {
 	input:   NodeId,
 	/// The scrolling list.
 	list:    NodeId,
+	/// The footer's scope hint (the Sessions scope's chord).
+	hint:    NodeId,
 	/// Showing.
 	open:    bool,
 	/// Selected row.
@@ -178,6 +182,7 @@ pub fn mount(app: &mut Tern) {
 				<div class="ck-foot">
 					<span><Kbd key="↑"/><Kbd key="↓"/>"navigate"</span>
 					<span><Kbd key="↵"/>"run"</span>
+					<span ref=hint class="tn-pl-hint" hidden/>
 					<span class="grow"><Kbd key="esc"/>"close"</span>
 				</div>
 			</div>
@@ -193,8 +198,14 @@ pub fn mount(app: &mut Tern) {
 		.root;
 		tabs.push(tab);
 	}
-	app.palette =
-		Palette { root: r.root, input: r.input, list: r.list, scopes: tabs, ..Palette::default() };
+	app.palette = Palette {
+		root: r.root,
+		input: r.input,
+		list: r.list,
+		hint: r.hint,
+		scopes: tabs,
+		..Palette::default()
+	};
 }
 
 /// Opens the palette in `scope` with an empty query.
@@ -215,8 +226,28 @@ pub fn set_scope(app: &mut Tern, scope: Scope) {
 		app.ui
 			.set_attr(tab, "aria-selected", if s == scope { "true" } else { "false" });
 	}
+	set_hint(app, scope);
 	relist(app);
 	app.ui.focus(input);
+}
+
+/// Fills the footer's hint for `scope`: in Sessions, the chord that opens
+/// the switcher from anywhere (the keymap's, so a rebinding shows); hidden
+/// elsewhere or while no key runs it.
+fn set_hint(app: &mut Tern, scope: Scope) {
+	let hint = app.palette.hint;
+	let keys = if scope == Scope::Sessions {
+		Command::SwitchSession.keys()
+	} else {
+		Vec::new()
+	};
+	let ui = &mut app.ui;
+	ui.clear_children(hint);
+	ui.set_attr(hint, "hidden", keys.is_empty());
+	if !keys.is_empty() {
+		ui!(ui, hint => <Kbds keys={&keys}/>);
+		ui.append_text(hint, "switch sessions anywhere");
+	}
 }
 
 /// The scope listed (automation state).

@@ -742,6 +742,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		("scroll <lines>", "scroll the focused pane back (negative: towards the live end)"),
 		("copy", "copy the focused pane's selection"),
 		("tabs horizontal|vertical|toggle", "the tab orientation"),
+		("tabs autohide on|off", "hide the vertical tab column at the window's edge"),
 		("filter \"<query>\"", "type into the vertical tab list's filter"),
 		("status-bar [on|off]", "show the status line (default: toggle)"),
 		("pane-headers never|split|always", "when panes wear their headers"),
@@ -1118,6 +1119,7 @@ impl Tern {
 		state["process_blocks"] = super::procs::state(self);
 		state["font_family"] = json!(self.session.settings.font_family);
 		state["face"] = json!(face.used());
+		state["tabs_out"] = json!(super::sidebar::out(self));
 		#[cfg(not(target_os = "ios"))]
 		{
 			state["update"] = super::update::state(self);

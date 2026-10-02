@@ -47,6 +47,8 @@ const TRAVEL_MS: f64 = 900.0;
 pub enum Nav {
 	/// `tabs horizontal|vertical|toggle` (`None`: toggle).
 	Tabs(Option<TabOrientation>),
+	/// `tabs autohide on|off`.
+	TabsAutohide(bool),
 	/// `filter "<query>"`.
 	Filter(String),
 	/// `status-bar [on|off]` (`None`: toggle).
@@ -172,7 +174,9 @@ impl Nav {
 				"horizontal" => Ok(Self::Tabs(Some(TabOrientation::Horizontal))),
 				"vertical" => Ok(Self::Tabs(Some(TabOrientation::Vertical))),
 				"" | "toggle" => Ok(Self::Tabs(None)),
-				_ => Err(String::from("tabs takes horizontal, vertical or toggle")),
+				"autohide on" => Ok(Self::TabsAutohide(true)),
+				"autohide off" => Ok(Self::TabsAutohide(false)),
+				_ => Err(String::from("tabs takes horizontal, vertical, toggle or autohide on|off")),
 			},
 			"filter" => Ok(Self::Filter(text.clone())),
 			"status-bar" => match text.as_str() {
@@ -256,6 +260,10 @@ impl Nav {
 					vtabs::toggle(app);
 				}
 				return Ok(Settle::After(TRAVEL_MS));
+			},
+			Self::TabsAutohide(on) => {
+				app.session.settings.tabs_autohide = *on;
+				app.session.save_settings();
 			},
 			Self::Filter(query) => vtabs::set_filter(app, query),
 			Self::StatusBar(want) => {
@@ -379,6 +387,7 @@ impl fmt::Display for Nav {
 			Self::Tabs(None) => write!(f, "tabs toggle"),
 			Self::Tabs(Some(TabOrientation::Horizontal)) => write!(f, "tabs horizontal"),
 			Self::Tabs(Some(TabOrientation::Vertical)) => write!(f, "tabs vertical"),
+			Self::TabsAutohide(on) => write!(f, "tabs autohide {}", if *on { "on" } else { "off" }),
 			Self::Filter(q) => write!(f, "filter {q:?}"),
 			Self::StatusBar(None) => write!(f, "status-bar"),
 			Self::StatusBar(Some(on)) => write!(f, "status-bar {}", if *on { "on" } else { "off" }),

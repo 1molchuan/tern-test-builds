@@ -76,8 +76,9 @@ struct Rows {
 /// Mounts the hidden Restart to update pills.
 ///
 /// One in the tab bar, before the inbox bell, and one at the foot of the
-/// vertical tab column (the rail layout with vertical tabs has no tab
-/// bar); `update.css` shows the one the layout has.
+/// vertical tab column (the rail layout with vertical tabs shrinks its tab
+/// bar to the column's head row); `update.css` shows the one the layout
+/// has.
 pub fn mount(app: &mut Tern) {
 	let slots = [inbox::badge_button(app), None];
 	let sidebar = app.regions.sidebar;

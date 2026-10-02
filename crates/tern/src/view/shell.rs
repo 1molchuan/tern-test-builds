@@ -1,6 +1,7 @@
 //! The static skeleton (ambient glow, the vertical tab column's `#sidebar`,
-//! the panel, the tab bar and status line) and the layout and pane-header
-//! classes the session drives.
+//! the panel, the drag band an auto-hidden column leaves in rail and studio,
+//! the tab bar and status line) and the layout and pane-header classes the
+//! session drives.
 
 use stencil_ui::ui;
 
@@ -15,6 +16,10 @@ pub fn mount(app: &mut Tern) {
 	ui!(ui, body => <div id="ambient"/>);
 	let sidebar = ui!(ui, body => <aside id="sidebar" aria-label="Tabs"/>).root;
 	let panel = ui!(ui, body => <main id="panel"/>).root;
+	// Rail's and studio's top bar is the tab column's head: while an
+	// auto-hidden column is in, this keeps the traffic lights' place and a
+	// window drag region (`tabs.css`).
+	ui!(ui, body => <div id="tn-band" aria-hidden="true"/>);
 	app.regions = Regions { sidebar, panel };
 	super::keys::install(app);
 	super::sidebar::mount(app);

@@ -113,12 +113,20 @@ html.lay-studio.tabs-v #tabbar{right:auto;width:var(--vt-w);padding-right:10px}
 html.lay-studio.tabs-v .tb-add{margin-left:auto}
 html.lay-studio.tabs-v #panel{left:0}
 html.lay-studio.tabs-v #sidebar{padding:42px 6px 8px 10px}
-html.lay-studio.tabs-v .tn-stage{top:0;left:var(--vt-w)}
+html.lay-studio.tabs-v .tn-stage{top:0;left:var(--vt-room)}
 html.lay-studio.tabs-v .tn-head{height:38px}
 html.lay-studio.tabs-v .tn-find.below-head{margin-top:38px}
-html.lay-studio.tabs-v.dense-islands .tn-stage{top:4px;left:calc(var(--vt-w) - 4px)}
+html.lay-studio.tabs-v.dense-islands .tn-stage{top:4px;left:calc(var(--vt-room) - 4px)}
 html.lay-studio.tabs-v.dense-islands .tn-head{height:32px}
 html.lay-studio.tabs-v.dense-islands .tn-find.below-head{margin-top:32px}
+/* auto-hidden (tabs.css): the column takes its head along, so the panes
+   sit under studio's 38px titlebar row (#tn-band) headed as in horizontal */
+html.lay-studio.tabs-v.tabs-auto .tn-stage{top:38px;--pip-head-top:30px}
+html.lay-studio.tabs-v.tabs-auto .tn-head,html.lay-studio.tabs-v.tabs-auto .ft-head{height:30px}
+html.lay-studio.tabs-v.tabs-auto .tn-find.below-head{margin-top:30px}
+html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-stage{top:34px;--pip-head-top:30px}
+html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-head{height:30px}
+html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-find.below-head{margin-top:30px}
 
 /* the foot: a gear for Preferences, then the filter as a soft pill */
 html.lay-studio .tn-vt-find{height:28px;margin:6px 0 0;padding:0;gap:6px;background:none}

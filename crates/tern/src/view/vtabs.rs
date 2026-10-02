@@ -14,7 +14,10 @@
 //! tools (and the traffic lights) but not its tabs; studio adds a
 //! Preferences gear before the filter. Rail's bar is already a column of
 //! the current session's tabs: horizontal keeps it, vertical swaps it for
-//! the grouped list in the same place.
+//! the grouped list in the same place and keeps the bar as the column's
+//! head, one row under the traffic lights (host, account, session button,
+//! `+`, Files, bell). The column can auto-hide to a strip at the edge
+//! (`super::sidebar`).
 //!
 //! The filter fuzzy-matches titles (kit `fuzzy`) and marks the hits with a
 //! tint, never a heavier weight, so matched text keeps its width. Groups

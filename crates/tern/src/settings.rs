@@ -831,6 +831,10 @@ pub struct Settings {
 	pub agent_command:        String,
 	/// Where the tab list sits.
 	pub tabs:                 TabOrientation,
+	/// The vertical tab column hides to a strip at the window's left edge
+	/// and slides out while the pointer rests there (or the filter, ⌥'s tab
+	/// numbers or one of its menus needs it): `view::sidebar`.
+	pub tabs_autohide:        bool,
 	/// When panes wear their headers.
 	pub pane_headers:         PaneHeaders,
 	/// The status line under the panes shows: the focused pane's
@@ -1094,6 +1098,7 @@ impl Default for Settings {
 			font_family:          String::new(),
 			agent_command:        String::from(DEFAULT_AGENT),
 			tabs:                 TabOrientation::default(),
+			tabs_autohide:        false,
 			pane_headers:         PaneHeaders::default(),
 			status_bar:           false,
 			material:             Material::default(),
