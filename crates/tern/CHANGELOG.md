@@ -46,6 +46,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Fixed websocket frame handling for 16-bit payload lengths
 - Fixed a file block showing an image or other binary as garbled UTF-8 text when the file was empty or missing as it opened and was written afterwards (a screenshot a tool is about to save): the block now shows the image, or hex for other binary content
 - Fixed a crash when the Files pane switched folders (closing a block, focusing a note, pinning a folder) right after the pointer rested on a closed folder
 - Fixed the Files pane showing "Can't show this folder" while a note was focused: it now keeps the folder it showed
