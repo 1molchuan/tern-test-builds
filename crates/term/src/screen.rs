@@ -2020,6 +2020,26 @@ mod tests {
 	}
 
 	#[test]
+	fn changing_the_scrollback_cap_applies_to_the_kept_lines() {
+		let config = Config { scrollback_lines: 1000, ..Config::default() };
+		let mut s = Screen::with_config(8, 2, config);
+		for i in 0..900 {
+			s.feed(format!("{i}\r\n").as_bytes());
+		}
+		assert_eq!(s.history_len(), 899);
+		s.scroll_display(800);
+		s.set_scrollback_lines(300);
+		assert_eq!(s.history_len(), 300, "the oldest lines go at once");
+		assert_eq!(s.display_offset(), 300, "the viewport stays within what is kept");
+		assert_eq!(text(&s, 0), "599");
+		s.set_scrollback_lines(1000);
+		for i in 900..1100 {
+			s.feed(format!("{i}\r\n").as_bytes());
+		}
+		assert_eq!(s.history_len(), 500, "a higher cap lets it grow again");
+	}
+
+	#[test]
 	fn scrollback_keeps_at_least_the_screen_height() {
 		// kitty sizes its history buffer as MAX(scrollback_lines, lines).
 		let config = Config { scrollback_lines: 0, ..Config::default() };

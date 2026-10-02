@@ -4,10 +4,14 @@
 //!
 //! A [`Line`] costs 24 bytes a cell in memory; a packed page of ordinary
 //! output costs about one, so a long scrollback stays small.
-//! Reading a cold line (scrolling back, searching, selecting) unpacks its
-//! page once and keeps it unpacked until the next page is sealed; changing
-//! a cold line (marks, hyperlink renumbering) unpacks it for good until it
-//! is sealed again. Every page holds [`PAGE`] lines; the first may have
+//! Reading a cold line (scrolling back, selecting) unpacks its page once and
+//! keeps it unpacked until the next page is sealed; changing one unpacks it
+//! for good until it is sealed again. Passes over every line (finding,
+//! marking, renumbering hyperlinks, restoring) take a page at a time
+//! ([`Scrollback::visit`], [`Scrollback::scan`],
+//! [`Scrollback::for_each_mut`]), so they never hold the scrollback
+//! unpacked; [`Scrollback::clear`] gives all of its storage back. Every
+//! page holds [`PAGE`] lines; the first may have
 //! lost its oldest ones to the scrollback limit (`skip`). A page also notes
 //! which of its lines anchor surfaces, so lines leave through
 //! [`Scrollback::drop_front`] without being unpacked.
@@ -66,32 +70,36 @@ impl Page {
 	/// The page's lines, unpacked on first use. A page that fails to
 	/// unpack (a corrupt snapshot) reads as blank lines.
 	fn lines(&self) -> &[Line] {
-		self.lines.get_or_init(|| {
-			let _span = tracing::trace_span!("scrollback_unpack").entered();
-			self
-				.packed
-				.as_ref()
-				.and_then(|p| {
-					let raw = p
-						.raw()
-						.inspect_err(|e| {
-							tracing::warn!(error = %e, "cannot decompress scrollback page");
-						})
-						.ok()?;
-					pack::decode_lines(&raw)
-						.inspect_err(|e| {
-							tracing::warn!(error = %e, "cannot decode scrollback page");
-						})
-						.ok()
-				})
-				.filter(|lines| {
-					if lines.len() != PAGE {
-						tracing::warn!(lines = lines.len(), "invalid scrollback page length");
-					}
-					lines.len() == PAGE
-				})
-				.unwrap_or_else(|| vec![Line::default(); PAGE])
-		})
+		self.lines.get_or_init(|| self.unpack())
+	}
+
+	/// The packed lines, decoded (blank lines for a page that does not
+	/// unpack).
+	fn unpack(&self) -> Vec<Line> {
+		let _span = tracing::trace_span!("scrollback_unpack").entered();
+		self
+			.packed
+			.as_ref()
+			.and_then(|p| {
+				let raw = p
+					.raw()
+					.inspect_err(|e| {
+						tracing::warn!(error = %e, "cannot decompress scrollback page");
+					})
+					.ok()?;
+				pack::decode_lines(&raw)
+					.inspect_err(|e| {
+						tracing::warn!(error = %e, "cannot decode scrollback page");
+					})
+					.ok()
+			})
+			.filter(|lines| {
+				if lines.len() != PAGE {
+					tracing::warn!(lines = lines.len(), "invalid scrollback page length");
+				}
+				lines.len() == PAGE
+			})
+			.unwrap_or_else(|| vec![Line::default(); PAGE])
 	}
 
 	/// The lines, unpacked for changing.
@@ -234,11 +242,6 @@ impl Scrollback {
 		self.hot.get_mut(index - cold)
 	}
 
-	/// Every line, oldest first (cold pages unpack as they are reached).
-	pub(crate) fn iter(&self) -> impl Iterator<Item = &Line> {
-		(0..self.len()).filter_map(|i| self.get(i))
-	}
-
 	/// Appends the newest line, sealing a page once the tail is long.
 	pub(crate) fn push_back(&mut self, line: Line) {
 		self.hot.push_back(line);
@@ -322,14 +325,40 @@ impl Scrollback {
 		self.hot.pop_back()
 	}
 
-	/// Forgets every line.
+	/// Forgets every line, releasing the storage they took (pages, the hot
+	/// tail's and the queues' capacity, the spare cell buffers).
 	pub(crate) fn clear(&mut self) {
-		self.base += self.pages.len() as u64;
-		self.pages.clear();
-		self.skip = 0;
-		self.hot.clear();
-		self.pending.clear();
-		self.open.get_mut().clear();
+		*self = Self { base: self.base + self.pages.len() as u64, ..Self::new() };
+	}
+
+	/// Gives back the capacity lines that left no longer need (after many
+	/// were dropped from the front).
+	pub(crate) fn shrink_to_fit(&mut self) {
+		self.pages.shrink_to_fit();
+		self.hot.shrink_to_fit();
+		self.pending.shrink_to_fit();
+	}
+
+	/// Visits every line, oldest first, without keeping pages unpacked: a
+	/// cold page not unpacked already is decoded for the visit only, so
+	/// reading a long scrollback through costs one page of lines at a time.
+	/// Pages whose surface anchors were unknown (restored ones) learn them
+	/// on the way, so dropping their lines later unpacks nothing.
+	pub(crate) fn scan(&mut self, mut f: impl FnMut(&Line)) {
+		let skip = self.skip;
+		for (i, page) in self.pages.iter_mut().enumerate() {
+			let from = if i == 0 { skip } else { 0 };
+			if let Some(lines) = page.lines.get() {
+				lines[from..].iter().for_each(&mut f);
+				continue;
+			}
+			let lines = page.unpack();
+			if page.anchors.is_none() {
+				page.anchors = Some(anchors(&lines));
+			}
+			lines[from..].iter().for_each(&mut f);
+		}
+		self.hot.iter().for_each(f);
 	}
 
 	/// Takes every line out, oldest first.
@@ -356,15 +385,51 @@ impl Scrollback {
 		out
 	}
 
-	/// Runs `f` on every line, oldest first, unpacking cold pages for good
-	/// until they are sealed again.
-	pub(crate) fn for_each_mut(&mut self, mut f: impl FnMut(&mut Line)) {
+	/// Runs `f` on every line, oldest first; `f` says whether it changed the
+	/// line. A cold page not unpacked already is unpacked for it and, when a
+	/// line of it changed, packed again on this thread before the next, so
+	/// changing a long scrollback through (marking, renumbering hyperlinks)
+	/// holds one page of lines at a time.
+	pub(crate) fn for_each_mut(&mut self, mut f: impl FnMut(&mut Line) -> bool) {
 		let skip = self.skip;
-		for page in 0..self.pages.len() {
-			let from = if page == 0 { skip } else { 0 };
-			self.write(page)[from..].iter_mut().for_each(&mut f);
+		let mut apply =
+			|lines: &mut [Line]| lines.iter_mut().fold(false, |changed, l| f(l) | changed);
+		for (i, page) in self.pages.iter_mut().enumerate() {
+			let from = if i == 0 { skip } else { 0 };
+			if let Some(lines) = page.lines.get_mut() {
+				// Open already (so noted): sealed with the others.
+				if apply(&mut lines[from..]) {
+					page.packed = None;
+				}
+				continue;
+			}
+			let mut lines = page.unpack();
+			if !apply(&mut lines[from..]) {
+				continue;
+			}
+			let anchors = Some(anchors(&lines));
+			let mut packed = Packed::here(lines);
+			let room = (2 * PAGE).saturating_sub(self.spares.len());
+			self
+				.spares
+				.extend(packed.poll().unwrap_or_default().into_iter().take(room));
+			*page = Page { packed: Some(packed), lines: OnceCell::new(), anchors };
 		}
-		self.hot.iter_mut().for_each(f);
+		apply(self.hot.make_contiguous());
+	}
+
+	/// Visits every line, oldest first, without keeping pages unpacked: a
+	/// cold page not unpacked already is decoded for the visit only.
+	pub(crate) fn visit(&self, mut f: impl FnMut(&Line)) {
+		let skip = self.skip;
+		for (i, page) in self.pages.iter().enumerate() {
+			let from = if i == 0 { skip } else { 0 };
+			match page.lines.get() {
+				Some(lines) => lines[from..].iter().for_each(&mut f),
+				None => page.unpack()[from..].iter().for_each(&mut f),
+			}
+		}
+		self.hot.iter().for_each(f);
 	}
 
 	/// The scrollback as bytes: the cold pages as they are stored, then the
@@ -377,6 +442,38 @@ impl Scrollback {
 		}
 		w.size(self.hot.len());
 		w.bytes(&pack::pack_lines(&self.hot));
+	}
+
+	/// [`Scrollback::save`] of the newest lines only: the hot tail and as
+	/// many of the newest cold pages as fit in `cap` bytes with it (whole
+	/// pages, so the cost is that of the pages written, not of the whole
+	/// scrollback). `cap` counts the length prefixes and counts too (at most
+	/// a varint's 10 bytes each); the tail is written even when it alone is
+	/// over `cap`.
+	pub(crate) fn save_within(&self, w: &mut Writer, cap: usize) {
+		const VARINT: usize = 10;
+		let hot = pack::pack_lines(&self.hot);
+		let mut left = cap.saturating_sub(hot.len() + 4 * VARINT);
+		let mut newest = Vec::new();
+		for page in self.pages.iter().rev() {
+			let bytes = page.packed();
+			let Some(rest) = left.checked_sub(bytes.len() + VARINT) else {
+				break;
+			};
+			left = rest;
+			newest.push(bytes);
+		}
+		w.size(if newest.len() == self.pages.len() {
+			self.skip
+		} else {
+			0
+		});
+		w.size(newest.len());
+		for bytes in newest.iter().rev() {
+			w.bytes(bytes);
+		}
+		w.size(self.hot.len());
+		w.bytes(&hot);
 	}
 
 	/// A scrollback [`Scrollback::save`] wrote. Cold pages stay packed until
@@ -455,7 +552,10 @@ mod tests {
 		for (i, expected) in model.iter().enumerate() {
 			assert_eq!(sb.get(i), Some(expected));
 		}
-		sb.for_each_mut(|l| l.wrapped = true);
+		sb.for_each_mut(|l| {
+			l.wrapped = true;
+			true
+		});
 		for l in &mut model {
 			l.wrapped = true;
 		}
@@ -497,6 +597,86 @@ mod tests {
 			let remaining: Vec<_> = (0..(HOT + 2 * PAGE)).map(line).collect();
 			assert_eq!(s.take_all(), remaining);
 		}
+	}
+
+	#[test]
+	fn passes_over_every_line_leave_the_pages_packed() {
+		let mut sb = Scrollback::new();
+		for n in 0..(PAGE * 4) {
+			let mut l = line(n);
+			l.surface = SurfaceId::new(5).filter(|_| n == PAGE + 3);
+			sb.push_back(l);
+		}
+		let mut w = Writer::default();
+		sb.save(&mut w);
+		let mut restored = Scrollback::restore(&mut Reader::new(&w.0)).expect("restores");
+		let packed = |s: &Scrollback| s.pages.iter().all(|p| p.lines.get().is_none());
+		let mut seen = Vec::new();
+		restored.scan(|l| seen.push(l.clone()));
+		let all = sb.take_all();
+		assert_eq!(seen, all);
+		assert!(packed(&restored));
+		assert!(restored.pages.iter().all(|p| p.anchors.is_some()), "scanning learns anchors");
+		seen.clear();
+		restored.visit(|l| seen.push(l.clone()));
+		assert_eq!(seen, all);
+		restored.for_each_mut(|l| {
+			l.wrapped = !l.wrapped;
+			true
+		});
+		assert!(packed(&restored), "changed pages are packed again");
+		let dropped: Vec<_> = (0..=PAGE + 3).map(|_| restored.drop_front()).collect();
+		assert!(packed(&restored), "anchors are known without unpacking");
+		assert_eq!(dropped[PAGE + 3], SurfaceId::new(5));
+		let flipped: Vec<bool> = all[PAGE + 4..].iter().map(|l| !l.wrapped).collect();
+		let wrapped: Vec<bool> = restored.take_all().iter().map(|l| l.wrapped).collect();
+		assert_eq!(wrapped, flipped);
+	}
+
+	#[test]
+	fn clearing_gives_the_storage_back() {
+		let mut sb = Scrollback::new();
+		for n in 0..(PAGE * 8) {
+			sb.push_back(line(n));
+		}
+		let next = sb.base + sb.pages.len() as u64;
+		sb.clear();
+		assert_eq!(sb.len(), 0);
+		assert_eq!(sb.base, next, "page names stay unique");
+		assert_eq!(
+			(sb.pages.capacity(), sb.hot.capacity(), sb.spares.capacity(), sb.pending.capacity()),
+			(0, 0, 0, 0)
+		);
+		sb.push_back(line(1));
+		assert_eq!(sb.take_all(), vec![line(1)]);
+	}
+
+	#[test]
+	fn saving_within_a_cap_keeps_the_newest_whole_pages() {
+		let mut sb = Scrollback::new();
+		let total = PAGE * 10 + 5;
+		for n in 0..total {
+			let mut l = Line::blank(40, Color::Default);
+			for (i, cell) in l.cells_mut().iter_mut().enumerate() {
+				cell.set_ch(char::from(b'a' + u8::try_from((n * 7 + i * 13) % 26).unwrap_or(0)));
+			}
+			sb.push_back(l);
+		}
+		let mut whole = Writer::default();
+		sb.save(&mut whole);
+		let mut w = Writer::default();
+		sb.save_within(&mut w, whole.0.len() / 2);
+		assert!(w.0.len() <= whole.0.len() / 2);
+		let mut kept = Scrollback::restore(&mut Reader::new(&w.0)).expect("restores");
+		let all = sb.take_all();
+		let n = kept.len();
+		assert!(n > HOT + PAGE && n < all.len(), "kept {n} of {}", all.len());
+		assert_eq!((all.len() - n) % PAGE, 0, "whole pages go");
+		assert_eq!(kept.take_all(), all[all.len() - n..].to_vec());
+		let mut everything = Writer::default();
+		Scrollback::from_lines(all.clone()).save_within(&mut everything, usize::MAX);
+		let mut restored = Scrollback::restore(&mut Reader::new(&everything.0)).expect("restores");
+		assert_eq!(restored.take_all(), all);
 	}
 
 	#[test]

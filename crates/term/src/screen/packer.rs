@@ -77,15 +77,19 @@ impl Packed {
 				pending: Some(answer),
 				spares:  Vec::new(),
 			},
-			Err(lines) => {
-				let _span = tracing::trace_span!("scrollback_pack", lines = lines.len()).entered();
-				let mut w = Writer::default();
-				pack::encode_lines(&mut w, &lines);
-				let mut packed = Self::new(Codec::Lz4.compress(&w.0), Codec::Lz4);
-				packed.spares = lines.into_iter().map(Line::into_buffer).collect();
-				packed
-			},
+			Err(lines) => Self::here(lines),
 		}
+	}
+
+	/// `lines`, packed on this thread; [`Packed::poll`] hands their cell
+	/// buffers back.
+	pub(super) fn here(lines: Vec<Line>) -> Self {
+		let _span = tracing::trace_span!("scrollback_pack", lines = lines.len()).entered();
+		let mut w = Writer::default();
+		pack::encode_lines(&mut w, &lines);
+		let mut packed = Self::new(Codec::Lz4.compress(&w.0), Codec::Lz4);
+		packed.spares = lines.into_iter().map(Line::into_buffer).collect();
+		packed
 	}
 
 	/// The packed lines, uncompressed (waiting for live work).

@@ -384,6 +384,9 @@ struct Daemon {
 	/// A window said [`Self::surfaces`] (or the state file kept what one
 	/// said): saved with the state, overriding the settings next start.
 	told:       bool,
+	/// Lines of scrollback each pane keeps: the user's `scrollback_lines`
+	/// setting, then what a window says ([`Request::Scrollback`]).
+	scrollback: usize,
 	/// The surface clock's origin (TSP chunk timeouts, `elapsed` ages).
 	started:    Instant,
 	/// The state file.
@@ -472,7 +475,9 @@ fn serve_with(socket: &Path, signals: bool) -> io::Result<Option<i32>> {
 	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes.try_clone()?);
 	// Panes started before any window says (restored ones, scripts') follow
 	// the settings.
-	daemon.surfaces = surfaces_of(&Settings::load());
+	let settings = Settings::load();
+	daemon.surfaces = surfaces_of(&settings);
+	daemon.scrollback = settings.scrollback_lines;
 	accept(listener, notes)?;
 	// Holding the socket, a state file left is a crashed daemon's.
 	if let Some(saved) = daemon.store.load() {
@@ -614,6 +619,7 @@ impl Daemon {
 			local: Identity::local(),
 			surfaces: surfaces_of(&Settings::default()),
 			told: false,
+			scrollback: profile::SCROLLBACK_LINES,
 			started: Instant::now(),
 			store,
 			dirty: false,
@@ -877,9 +883,10 @@ impl Daemon {
 	}
 
 	/// What the state file keeps now: the structure, every pane's program
-	/// and arguments, directory, sizes, screen and scrollback, and the omp
-	/// session file it reported (`None` until a window sent a structure:
-	/// panes without one are nobody's to restore).
+	/// and arguments, directory, sizes, screen and newest scrollback (up to
+	/// [`state::PANE_HISTORY_CAP`] bytes), and the omp session file it
+	/// reported (`None` until a window sent a structure: panes without one
+	/// are nobody's to restore).
 	fn state(&self) -> Option<State> {
 		let _span = tracing::debug_span!("daemon_snapshot", count = self.panes.len()).entered();
 		if self.layouts.is_empty() {
@@ -915,7 +922,7 @@ impl Daemon {
 					keep_open: p.keep_open,
 					prompt: p.prompt,
 					screen: screen.save(),
-					history: screen.save_history(),
+					history: screen.save_history_within(state::PANE_HISTORY_CAP),
 				}
 			})
 			.collect();
@@ -961,7 +968,7 @@ impl Daemon {
 				.copied()
 				.unwrap_or_default()
 				.to_owned();
-			let seed = state::seed(&pane, profile::config(self.theme));
+			let seed = state::seed(&pane, profile::config(self.theme, self.scrollback));
 			let relaunch =
 				state::relaunch(&pane.program, &pane.args, pane.omp_session_file.as_deref());
 			let relaunched = relaunch.is_some();
@@ -1211,6 +1218,12 @@ impl Daemon {
 					for pane in self.panes.values_mut() {
 						pane.term.respond(|s| s.set_theme(theme));
 					}
+				}
+			},
+			Request::Scrollback { lines } => {
+				self.scrollback = usize::try_from(lines).unwrap_or(usize::MAX);
+				for pane in self.panes.values_mut() {
+					pane.term.screen_mut().set_scrollback_lines(self.scrollback);
 				}
 			},
 			Request::Surfaces { enabled, dark, reduce_motion, lenses, complete } => {
@@ -1703,7 +1716,10 @@ impl Daemon {
 			cwd:               &cwd,
 			cols:              spawn.cols,
 			rows:              spawn.rows,
-			config:            profile::config(wire::decode_theme(&spawn.theme).unwrap_or(self.theme)),
+			config:            profile::config(
+				wire::decode_theme(&spawn.theme).unwrap_or(self.theme),
+				self.scrollback,
+			),
 			shell_integration: spawn
 				.prompt
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
@@ -1762,6 +1778,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::CancelList { .. } => "cancel_list",
 		Request::Whoami { .. } => "whoami",
 		Request::Surfaces { .. } => "surfaces",
+		Request::Scrollback { .. } => "scrollback",
 		Request::SetKeepOpen { .. } => "set_keep_open",
 		Request::Inspect { .. } => "inspect",
 		Request::Process { .. } => "process",

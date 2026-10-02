@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 
-use super::{Screen, scrollback::Scrollback};
+use super::Screen;
 use crate::{
 	cell::Line,
 	prompt_bar::{Message, RowBar},
@@ -153,18 +153,19 @@ impl Screen {
 		self.bar_index = index_bars(base, lines.iter());
 	}
 
-	/// `older` is about to go before the scrollback, whose lines' absolute
-	/// numbers then move up by its length: its bars go before the indexed
-	/// ones.
-	pub(super) fn bar_history_prepending(&mut self, older: &Scrollback) {
-		let added = older.len() as u64;
+	/// `added` older lines are about to go before the scrollback, whose
+	/// lines' absolute numbers then move up by that: their bars (`older`, by
+	/// index among them) go before the indexed ones.
+	pub(super) fn bar_history_prepending(&mut self, added: u64, mut older: VecDeque<(u64, RowBar)>) {
 		for (abs, _) in &mut self.bar_index {
 			*abs += added;
 		}
 		let base = self.pushed - self.history.len() as u64;
-		let mut index = index_bars(base, older.iter());
-		index.append(&mut self.bar_index);
-		self.bar_index = index;
+		for (abs, _) in &mut older {
+			*abs += base;
+		}
+		older.append(&mut self.bar_index);
+		self.bar_index = older;
 	}
 }
 

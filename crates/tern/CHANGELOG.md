@@ -10,6 +10,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Added a Scrollback setting (Settings › Terminal › Scrolling; `scrollback_lines` in settings.json, 200,000 lines by default): how many lines each pane keeps. A change applies to running panes at once, so lowering it trims a long-running pane's scrollback without closing it
+
 ### Changed
 
 - Tern is about 20 MB smaller on disk: its builds no longer carry their symbol tables
@@ -17,6 +21,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Fixed
 
 - Fixed Korean, Chinese and Japanese characters drawn narrower than the two cells each takes with the default font, so a line of them ended early and the cursor sat far to the right of the text: every wide character is now centered in its two cells, decomposed Hangul (as macOS file names spell it) included
+- Fixed the session daemon's memory climbing by hundreds of megabytes during heavy output and staying there: its periodic crash-recovery save unpacked the whole scrollback only to keep its newest 2 MB. Find in scrollback no longer unpacks the whole scrollback and holds it in memory either, and Clear (⇧⌘K) and programs' clear-scrollback (`ESC[3J`) now give the scrollback's storage back instead of keeping it for reuse
 - Fixed ⌘⌫, ⌘← and ⌘→ doing nothing in programs that turn on the kitty keyboard protocol (agent CLIs and other TUIs): they now always delete to the line's start and go to its start and end, as at the shell prompt. They are ordinary keybinds now (Settings › Keyboard), so `"cmd+backspace": "unbind"` hands the ⌘ chord itself to such a program
 - Fixed IME composition (Korean, Japanese, Chinese input) showing in a separate bordered box over the line: the text being composed is now drawn inline at the cursor, underlined, in the terminal's font and colors, covering only the cells it takes, with the cursor after it and the candidate window beside it
 - Fixed Tern on Windows drawing every frame on the CPU, slow and busy, on machines whose display driver has no Direct3D 12 (VMware and other VMs, older GPUs): it now renders on the GPU through the driver's Vulkan or OpenGL 4.3, without the window's translucency and material there. Settings › Advanced › Rendering names the graphics API in use

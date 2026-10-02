@@ -1143,6 +1143,13 @@ impl Client {
 			.send(&Request::Surfaces { enabled, dark, reduce_motion, lenses, complete });
 	}
 
+	/// Has every pane of the daemon keep at most `lines` lines of
+	/// scrollback, those started later too.
+	pub fn scrollback(&self, lines: usize) {
+		let lines = u64::try_from(lines).unwrap_or(u64::MAX);
+		self.shared.send(&Request::Scrollback { lines });
+	}
+
 	/// The window gained or lost focus; gaining it makes its sizes apply.
 	pub fn focus(&self, focused: bool) {
 		let was = self.shared.focused.swap(focused, Ordering::Relaxed);

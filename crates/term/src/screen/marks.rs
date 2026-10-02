@@ -125,21 +125,20 @@ impl Screen {
 		let Some(marker) = &self.marker else {
 			return 0;
 		};
-		let alt = self.alt_screen();
-		self
-			.history
-			.iter()
-			.filter(|_| !alt)
-			.chain(self.grid.iter())
-			.map(|line| {
-				let (text, _) = line_text(line);
-				marker
-					.patterns
-					.iter()
-					.map(|(_, regex)| regex.find_iter(&text).count())
-					.sum::<usize>()
-			})
-			.sum()
+		let mut count = 0;
+		let mut visit = |line: &Line| {
+			let (text, _) = line_text(line);
+			count += marker
+				.patterns
+				.iter()
+				.map(|(_, regex)| regex.find_iter(&text).count())
+				.sum::<usize>();
+		};
+		if !self.alt_screen() {
+			self.history.visit(&mut visit);
+		}
+		self.grid.iter().for_each(visit);
+		count
 	}
 
 	/// Every match of the marker in the active screen's lines, oldest first,
@@ -158,14 +157,11 @@ impl Screen {
 		} else {
 			self.history.len()
 		};
-		let lines = self
-			.history
-			.iter()
-			.skip(self.history.len() - history)
-			.chain(self.grid.iter());
 		let mut out = Vec::new();
-		for (i, line) in lines.enumerate() {
+		let mut i = 0;
+		let mut visit = |line: &Line| {
 			let row = i as i64 - history as i64;
+			i += 1;
 			let (text, columns) = line_text(line);
 			for (_, regex) in &marker.patterns {
 				for found in regex.find_iter(&text) {
@@ -181,7 +177,11 @@ impl Screen {
 					out.push((row, first as u16, (last - first) as u16));
 				}
 			}
+		};
+		if history > 0 {
+			self.history.visit(&mut visit);
 		}
+		self.grid.iter().for_each(visit);
 		out
 	}
 
@@ -203,21 +203,26 @@ impl Screen {
 	}
 }
 
-/// Clears every cell's mark.
-fn clear_marks(cells: &mut [Cell]) {
+/// Clears every cell's mark; true when one had any.
+fn clear_marks(cells: &mut [Cell]) -> bool {
+	let mut had = false;
 	for cell in cells {
+		had |= cell.mark() != 0;
 		cell.set_mark(0);
 	}
+	had
 }
 
-/// Marks the cells of one row that `marker` matches.
-fn mark_cells(line: &mut Line, marker: &Marker) {
-	clear_marks(line.cells_mut());
+/// Marks the cells of one row that `marker` matches; true when its marks
+/// may have changed (it had some or has some now).
+fn mark_cells(line: &mut Line, marker: &Marker) -> bool {
+	let had = clear_marks(line.cells_mut());
 	let (text, columns) = line_text(line);
 	let cells = line.cells_mut();
 	if text.is_empty() {
-		return;
+		return had;
 	}
+	let mut marked = false;
 	for (group, regex) in &marker.patterns {
 		for found in regex.find_iter(&text) {
 			for &(start, end, col, width) in &columns {
@@ -229,11 +234,13 @@ fn mark_cells(line: &mut Line, marker: &Marker) {
 					// combined regular expression does.
 					if cells[at].mark() == 0 {
 						cells[at].set_mark(*group);
+						marked = true;
 					}
 				}
 			}
 		}
 	}
+	had || marked
 }
 
 /// The row's text and, for every character of it, the byte range it occupies,

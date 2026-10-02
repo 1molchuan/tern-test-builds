@@ -607,6 +607,10 @@ pub struct Session {
 	pub window_focused: bool,
 	/// The colors programs see ([`Session::set_colors`]).
 	colors:             stencil_term::Theme,
+	/// Lines of scrollback the panes keep, as told to the daemons
+	/// ([`Settings::scrollback_lines`], applied by
+	/// [`Self::apply_scrollback`]).
+	scrollback:         usize,
 	/// Bumped on every change views render.
 	pub version:        u64,
 	/// Settings stay in memory (headless sessions).
@@ -701,6 +705,7 @@ impl Session {
 		let native_surfaces = settings.native_surfaces;
 		let command_lenses = settings.command_lenses;
 		let native_completion = settings.native_completion;
+		let scrollback = settings.scrollback_lines;
 		let names = if ephemeral {
 			NAME_SEED
 		} else {
@@ -735,6 +740,7 @@ impl Session {
 			browser_calls: Vec::new(),
 			window_focused: true,
 			colors: stencil_term::Theme::default(),
+			scrollback,
 			version: 0,
 			ephemeral,
 			window_key: String::new(),
@@ -1017,6 +1023,7 @@ impl Session {
 			return;
 		}
 		let colors = self.colors;
+		let scrollback = self.scrollback;
 		let surfaces = self.surface_env;
 		let prompt = self.settings.prompt();
 		let host = hosts::host_of(id);
@@ -1077,7 +1084,7 @@ impl Session {
 				prompt,
 			};
 			daemon.surfaces(surfaces);
-			pane.term = Some(daemon.spawn(spawn, profile::config(colors)));
+			pane.term = Some(daemon.spawn(spawn, profile::config(colors, scrollback)));
 			pane.ended = None;
 			pane.error = None;
 			return;
@@ -1108,7 +1115,7 @@ impl Session {
 			cwd,
 			cols: 80,
 			rows: 24,
-			config: profile::config(self.colors),
+			config: profile::config(self.colors, self.scrollback),
 			shell_integration: self
 				.settings
 				.prompt()
@@ -2373,7 +2380,25 @@ impl Session {
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.repos.configure(&self.settings.git);
+		self.apply_scrollback();
 		self.touch();
+	}
+
+	/// Applies a changed [`Settings::scrollback_lines`]: every pane (its
+	/// screen here and its daemon's) keeps that many lines from now on, a
+	/// lower cap dropping the oldest at once.
+	fn apply_scrollback(&mut self) {
+		let lines = self.settings.scrollback_lines;
+		if lines == self.scrollback {
+			return;
+		}
+		self.scrollback = lines;
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.scrollback(lines);
+		}
+		for term in self.panes.iter_mut().filter_map(|p| p.term.as_mut()) {
+			term.screen_mut().set_scrollback_lines(lines);
+		}
 	}
 
 	/// Whether the session leaves no files behind (headless ones): settings
@@ -2389,6 +2414,7 @@ impl Session {
 		self.touch();
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.repos.configure(&self.settings.git);
+		self.apply_scrollback();
 		if self.ephemeral {
 			return;
 		}
@@ -2979,8 +3005,11 @@ mod tests {
 	/// discards input).
 	fn showing(s: &mut Session, id: u64, output: &str) {
 		let inbox = stencil_term::Inbox::new();
-		let screen =
-			stencil_term::Screen::with_config(80, 24, profile::config(stencil_term::Theme::default()));
+		let screen = stencil_term::Screen::with_config(
+			80,
+			24,
+			profile::config(stencil_term::Theme::default(), profile::SCROLLBACK_LINES),
+		);
 		s.pane_mut(id).expect("the pane").term =
 			Some(Terminal::remote(screen, Box::new(Played), &inbox));
 		inbox.push(output.as_bytes());
@@ -3264,8 +3293,11 @@ mod tests {
 		let mut s = session();
 		let id = s.focus_id().expect("a pane");
 		let inbox = stencil_term::Inbox::new();
-		let screen =
-			stencil_term::Screen::with_config(80, 24, profile::config(stencil_term::Theme::default()));
+		let screen = stencil_term::Screen::with_config(
+			80,
+			24,
+			profile::config(stencil_term::Theme::default(), profile::SCROLLBACK_LINES),
+		);
 		s.pane_mut(id).expect("the pane").term =
 			Some(Terminal::remote(screen, Box::new(Played), &inbox));
 		let play = |s: &mut Session, output: &str| {

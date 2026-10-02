@@ -189,13 +189,39 @@ impl Screen {
 		self.forget_evicted_selection();
 	}
 
+	/// Keeps at most `lines` lines of scrollback from now on (at least the
+	/// screen's height): a lower cap drops the oldest lines at once,
+	/// with the surfaces they anchored, and gives back their storage.
+	pub fn set_scrollback_lines(&mut self, lines: usize) {
+		self.config.scrollback_lines = lines;
+		self.history_cap = lines.max(self.rows);
+		if self.history.len() <= self.history_cap {
+			return;
+		}
+		let _span =
+			tracing::debug_span!("scrollback_trim", from = self.history.len(), to = self.history_cap)
+				.entered();
+		while self.history.len() > self.history_cap {
+			if let Some(key) = self.history.drop_front() {
+				self.surface_evicted(key);
+			}
+		}
+		self.history.shrink_to_fit();
+		self.bar_index_trim();
+		self.offset = self.offset.min(self.history.len());
+		self.last_visited_prompt = None;
+		self.forget_evicted_selection();
+		self.touch();
+	}
+
 	/// Clears the scrollback and the pager history (CSI 3 J), keeping the
-	/// absolute line numbering so a selection's lines stay comparable.
+	/// absolute line numbering so a selection's lines stay comparable. The
+	/// storage they took is given back.
 	pub(super) fn clear_history(&mut self) {
 		self.history.clear();
 		self.surface_history_cleared();
 		self.bar_history_cleared();
-		self.pager.clear();
+		self.pager = Vec::new();
 		self.offset = 0;
 		self.last_visited_prompt = None;
 		self.forget_evicted_selection();

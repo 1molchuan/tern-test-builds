@@ -295,6 +295,17 @@ pub fn terminal(app: &mut Tern) {
 		|s| s.overscroll,
 		|s, v| s.overscroll = v,
 	);
+	stepper(
+		app,
+		sec,
+		"Scrollback",
+		"Lines each terminal keeps, compressed in memory in the session daemon and in this window; \
+		 lowering it frees the oldest at once, Clear frees them all. Crash recovery saves each \
+		 terminal's newest 2 MiB.",
+		|s| i64::try_from(s.scrollback_lines).unwrap_or(i64::MAX),
+		|s, v| s.scrollback_lines = usize::try_from(v).unwrap_or(profile::SCROLLBACK_LINES),
+		Steps { min: 1_000, max: 10_000_000, step: 10_000, unit: "lines", zero: None },
+	);
 
 	let sec = section(app, "Programs");
 	switch(
@@ -363,7 +374,6 @@ pub fn terminal(app: &mut Tern) {
 	let (x, y) = profile::GRID.padding;
 	let faces = profile::FONT_FAMILY.replace('"', "");
 	let facts = [
-		("Scrollback", format!("{} lines per block", thousands(profile::SCROLLBACK_LINES))),
 		("Fonts after yours", faces),
 		("Line height", format!("{} × the font size", profile::GRID.line_height)),
 		("Padding", format!("{x} × {y} px")),
@@ -465,19 +475,6 @@ fn security(app: &mut Tern) {
 		|s| s.paste.quote_urls_at_prompt,
 		|s, v| s.paste.quote_urls_at_prompt = v,
 	);
-}
-
-/// `n` with thin thousands separators (`200 000`).
-fn thousands(n: usize) -> String {
-	let digits = n.to_string();
-	let mut out = String::new();
-	for (i, c) in digits.chars().enumerate() {
-		if i > 0 && (digits.len() - i).is_multiple_of(3) {
-			out.push('\u{2009}');
-		}
-		out.push(c);
-	}
-	out
 }
 
 /// Sessions: the daemon, this window's sessions, launch.
@@ -727,16 +724,4 @@ pub(super) fn copy(app: &mut Tern, text: &str) {
 	app.session.clipboard = Some(text.to_owned());
 	stencil_kit::toast(&mut app.ui, "Copied", text);
 	app.render();
-}
-
-#[cfg(test)]
-mod tests {
-	use super::thousands;
-
-	#[test]
-	fn thousands_group_from_the_right() {
-		assert_eq!(thousands(200_000), "200\u{2009}000");
-		assert_eq!(thousands(1_234_567), "1\u{2009}234\u{2009}567");
-		assert_eq!(thousands(999), "999");
-	}
 }

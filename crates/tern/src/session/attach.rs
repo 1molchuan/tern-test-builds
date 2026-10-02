@@ -204,8 +204,8 @@ pub struct SavedPane {
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) file:     Option<super::file::SavedFile>,
-	/// A task-manager block's arrangement (`None`: not a task-manager block; older
-	/// structures have none).
+	/// A task-manager block's arrangement (`None`: not a task-manager block;
+	/// older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) procs:    Option<super::ProcsBlock>,
 	/// A git block's repository (`None`: not a git block; older structures
@@ -493,8 +493,10 @@ impl Session {
 		if let Some(wake) = &self.wake {
 			client.set_wake(wake.clone());
 		}
-		// Panes its scripts start from now on get this window's settings.
+		// Panes its scripts start from now on get this window's settings,
+		// and every pane its scrollback cap.
 		client.surfaces(self.surface_env);
+		client.scrollback(self.scrollback);
 		// Scripts on this machine drive pages through windows that can.
 		if host == LOCAL && super::web::DRIVES_PAGES {
 			client.offer_browsers();
@@ -777,7 +779,7 @@ impl Session {
 		};
 		let tag = |id: u64| tagged(host, id);
 		let shown = self.tab().map(|t| t.id);
-		let config = profile::config(self.colors);
+		let config = profile::config(self.colors, self.scrollback);
 		let (mut old, others): (Vec<Pane>, Vec<Pane>) = std::mem::take(&mut self.panes)
 			.into_iter()
 			.partition(|p| host_of(p.id) == host);
@@ -984,7 +986,7 @@ impl Session {
 		let updates = daemon.updates();
 		let mut changed = !updates.is_empty();
 		// Panes whose screen arrived after they were adopted.
-		let config = profile::config(self.colors);
+		let config = profile::config(self.colors, self.scrollback);
 		for pane in self
 			.panes
 			.iter_mut()

@@ -23,10 +23,10 @@ use stencil_term::{
 use super::identity::{Hop, Identity, Method};
 use crate::browse::Entry;
 
-/// The protocol version a window and the daemon must share (10: screen
-/// sharing sessions, [`Request::Screen`] and [`Reply::Screen`], which an
-/// older window or daemon reads as malformed).
-pub const VERSION: u32 = 10;
+/// The protocol version a window and the daemon must share (11: the
+/// scrollback cap, [`Request::Scrollback`], which an older daemon reads as
+/// malformed).
+pub const VERSION: u32 = 11;
 
 /// The prefix of every [`version_refusal`].
 const REFUSAL: &str = "the session daemon speaks protocol ";
@@ -283,6 +283,13 @@ pub enum Request {
 		id:      u64,
 		/// What the host is asked.
 		request: stencil_screen::proto::Request,
+	},
+	/// Every pane keeps at most `lines` lines of scrollback, those started
+	/// later too (tag 46; the `scrollback_lines` setting): a pane holding
+	/// more drops its oldest at once.
+	Scrollback {
+		/// The cap.
+		lines: u64,
 	},
 }
 
@@ -1360,6 +1367,10 @@ impl Request {
 				e.u64(*id);
 				e.nested(|e| request.encode(&mut e.0));
 			},
+			Self::Scrollback { lines } => {
+				e.u8(46);
+				e.u64(*lines);
+			},
 		}
 		e.0
 	}
@@ -1506,6 +1517,7 @@ impl Request {
 				id:      d.u64()?,
 				request: stencil_screen::proto::Request::decode(d.blob()?).map_err(|_| Malformed)?,
 			},
+			46 => Self::Scrollback { lines: d.u64()? },
 			_ => return Err(Malformed),
 		};
 		d.end()?;
@@ -2297,6 +2309,7 @@ mod tests {
 			Request::Resize { pane: 7, cols: 120, rows: 40, width: 960, height: 640 },
 			Request::Kill { pane: 7 },
 			Request::Clear { pane: 7 },
+			Request::Scrollback { lines: 200_000 },
 			Request::Layout(String::from("{\"spaces\":[]}")),
 			Request::Theme(Vec::new()),
 			Request::Focus,
@@ -2710,7 +2723,7 @@ mod tests {
 		// A script (omp) writes its hello and ops without this crate: pin the
 		// exact bytes of both, and that the relay frames are not pane-scoped.
 		let mut hello = vec![0];
-		hello.extend_from_slice(&10u32.to_le_bytes());
+		hello.extend_from_slice(&11u32.to_le_bytes());
 		hello.extend_from_slice(&[0, 1]);
 		let cli = ClientKind::Cli;
 		assert_eq!(

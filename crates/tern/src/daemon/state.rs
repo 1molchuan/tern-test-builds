@@ -50,8 +50,10 @@ pub(super) const SAVE_EVERY: Duration = Duration::from_secs(10);
 /// The least time between two saves a run of structure changes (a split
 /// being dragged) causes.
 pub(super) const LAYOUT_GAP: Duration = Duration::from_secs(1);
-/// Most bytes of (compressed) scrollback kept per pane; older lines go.
-const PANE_HISTORY_CAP: usize = 2 << 20;
+/// Most bytes of (compressed) scrollback kept per pane; older lines go. The
+/// daemon snapshots no more than this ([`Screen::save_history_within`]),
+/// so a save costs the same however long the scrollback.
+pub(super) const PANE_HISTORY_CAP: usize = 2 << 20;
 /// Most bytes in the file; past it the biggest scrollbacks lose their
 /// oldest lines first.
 const STATE_CAP: usize = 64 << 20;

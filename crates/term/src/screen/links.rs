@@ -231,9 +231,12 @@ impl Screen {
 			// pointing at unrelated hyperlinks of the new pool; kitty leaves
 			// them dangling, we clear them.
 			self.history.for_each_mut(|line| {
+				let mut had = false;
 				for cell in line.cells_mut() {
+					had |= cell.link() != 0;
 					cell.set_link(0);
 				}
+				had
 			});
 		}
 		if let Some(main) = &mut self.main_stash {
@@ -249,22 +252,27 @@ impl Screen {
 }
 
 /// Renumbers the hyperlink of every cell of `line`, adding the old ids it
+/// meets to the new pool as `1, 2, …` in visit order (as kitty does); true
+/// when an id changed.
 fn remap_line(
 	line: &mut Line,
 	pool: &HyperlinkPool,
 	map: &mut HashMap<u32, u32>,
 	entries: &mut Vec<Entry>,
 	keys: &mut HashMap<Vec<u8>, u32>,
-) {
+) -> bool {
+	let mut changed = false;
 	for cell in line.cells_mut() {
 		let old = cell.link();
 		if old == 0 {
 			continue;
 		}
 		if let Some(&new) = map.get(&old) {
+			changed |= new != old;
 			cell.set_link(new);
 			continue;
 		}
+		changed = true;
 		if entries.len() >= MAX_HYPERLINKS {
 			cell.set_link(0);
 			map.insert(old, 0);
@@ -281,6 +289,7 @@ fn remap_line(
 		map.insert(old, new);
 		cell.set_link(new);
 	}
+	changed
 }
 
 #[cfg(test)]

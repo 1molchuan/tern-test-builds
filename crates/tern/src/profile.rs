@@ -8,7 +8,7 @@
 //! | `adjust-cell-height = 0` | [`GRID`] line height (SF Mono's own ≈ 1.2) |
 //! | `bold-color = bright` | [`GRID`] `bold_is_bright` |
 //! | `command = /bin/zsh` | [`shell`]: the user's own login shell (zsh for the owner), run as a login shell on macOS |
-//! | `scrollback-limit = 500000000` | [`SCROLLBACK_LINES`] |
+//! | `scrollback-limit = 500000000` | [`SCROLLBACK_LINES`], the `scrollback_lines` setting's default |
 //! | `cursor-style = block`, `cursor-style-blink = true` | the grid's default cursor |
 //! | `unfocused-split-opacity = 0.8` | the `.tn-veil` over unfocused panes (`stage.css`) |
 //! | `background-opacity = 0.6`, `background-blur = 64` | the glass window (`themes.css`, `Material::Hud`); the Opacity and Blur settings ([`crate::settings::DEFAULT_OPACITY`], [`crate::settings::DEFAULT_BLUR`] (56), the default Clear material) |
@@ -211,8 +211,9 @@ pub const GRID: Options = Options {
 	smooth_scroll:  false,
 };
 
-/// Scrollback kept per pane (a 500 MB budget is in bytes; this is
-/// its order of magnitude in lines of a wide window).
+/// Scrollback kept per pane by default, the `scrollback_lines` setting's
+/// default (a 500 MB budget is in bytes; this is its order of
+/// magnitude in lines of a wide window).
 pub const SCROLLBACK_LINES: usize = 200_000;
 
 /// The terminal colors programs see (OSC 4/10/11/12 queries, color-scheme
@@ -248,16 +249,17 @@ pub fn blob_cache() -> Option<PathBuf> {
 	DIR.clone()
 }
 
-/// A pane's screen settings with the colors `theme`.
+/// A pane's screen settings with the colors `theme`, keeping
+/// `scrollback_lines` lines of scrollback.
 ///
 /// Programs learn they
 /// run in Tern (`TERM_PROGRAM`, the surface `hello`), surfaces are
 /// modeled (the "Native program surfaces" setting turns the answer off at
 /// runtime through [`stencil_term::SurfaceEnv`]) and their images kept in
 /// [`blob_cache`].
-pub fn config(theme: Theme) -> Config {
+pub fn config(theme: Theme, scrollback_lines: usize) -> Config {
 	Config {
-		scrollback_lines: SCROLLBACK_LINES,
+		scrollback_lines,
 		theme,
 		surfaces: true,
 		blob_cache: blob_cache(),

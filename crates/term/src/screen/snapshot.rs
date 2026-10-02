@@ -240,6 +240,20 @@ impl Screen {
 		w.0
 	}
 
+	/// [`Screen::save_history`] of the newest lines that fit in `max` bytes:
+	/// the newest cold pages whole, then the recent lines (those alone may
+	/// be over `max`). Costs what it writes, however long the scrollback.
+	#[must_use]
+	pub fn save_history_within(&self, max: usize) -> Vec<u8> {
+		let _span = tracing::trace_span!("history_snapshot", max).entered();
+		let mut w = Writer::default();
+		w.0.extend_from_slice(HISTORY_MAGIC);
+		w.size(self.cols);
+		let header = w.0.len();
+		self.history.save_within(&mut w, max.saturating_sub(header));
+		w.0
+	}
+
 	/// Puts the scrollback a [`Screen::save_history`] describes above this
 	/// screen's own, rewrapped when the width changed since. Absolute line
 	/// numbers shift, so the selection is dropped.
@@ -260,20 +274,6 @@ impl Screen {
 			return Err(Corrupt);
 		}
 		self.blocks = true;
-		// Restored surfaces awaiting their anchor may find it here; any
-		// other anchor names a surface this screen never had.
-		let awaiting = std::mem::take(&mut self.surfaces.awaiting);
-		let mut stray = false;
-		for line in older.iter() {
-			stray |= line.surface.is_some_and(|key| !awaiting.contains(&key));
-		}
-		if stray {
-			older.for_each_mut(|line| {
-				if line.surface.is_some_and(|key| !awaiting.contains(&key)) {
-					line.surface = None;
-				}
-			});
-		}
 		if cols != self.cols
 			&& let Ok(c) = u16::try_from(cols)
 		{
@@ -284,13 +284,38 @@ impl Screen {
 			scratch.resize(self.cols(), 1);
 			older = std::mem::replace(&mut scratch.history, Scrollback::new());
 		}
+		// Restored surfaces awaiting their anchor may find it here; any
+		// other anchor names a surface this screen never had. One pass over
+		// the lines, a page unpacked at a time, finds both and the bars.
+		let awaiting = std::mem::take(&mut self.surfaces.awaiting);
+		let mut stray = false;
+		let mut found: Vec<(usize, SurfaceId)> = Vec::new();
+		let mut bars = VecDeque::new();
+		let mut index = 0;
+		older.scan(|line| {
+			if let Some(key) = line.surface {
+				if awaiting.contains(&key) {
+					found.push((index, key));
+				} else {
+					stray = true;
+				}
+			}
+			if let Some(bar) = &line.bar {
+				bars.push_back((index as u64, bar.clone()));
+			}
+			index += 1;
+		});
+		if stray {
+			older.for_each_mut(|line| {
+				let stray = line.surface.is_some_and(|key| !awaiting.contains(&key));
+				if stray {
+					line.surface = None;
+				}
+				stray
+			});
+		}
 		let added = u64::try_from(older.len()).unwrap_or(u64::MAX);
-		let found: Vec<(usize, SurfaceId)> = older
-			.iter()
-			.enumerate()
-			.filter_map(|(i, line)| Some((i, line.surface?)))
-			.collect();
-		self.bar_history_prepending(&older);
+		self.bar_history_prepending(added, bars);
 		self.history.prepend(older);
 		self.pushed += added;
 		// Absolute numbers of the lines already here moved up by `added`.

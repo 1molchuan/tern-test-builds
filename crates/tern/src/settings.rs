@@ -910,6 +910,19 @@ pub struct Settings {
 	/// `/opt/homebrew/bin/nu`); empty: the baked one
 	/// ([`crate::profile::shell`]).
 	pub shell:                String,
+	/// Lines of scrollback each terminal pane keeps (default
+	/// [`crate::profile::SCROLLBACK_LINES`]); older lines are dropped as new
+	/// ones arrive. Changing it applies to running panes too: lowering it
+	/// drops their oldest lines at once and frees them.
+	///
+	/// Retention: the session daemon and every window showing a pane each
+	/// keep its scrollback in memory, the last few hundred lines as they
+	/// are and the rest as compressed pages of 128 lines, nothing on disk
+	/// but the daemon's state file, which keeps each pane's newest 2 MiB of
+	/// compressed scrollback (64 MiB in all, the biggest trimmed first) to
+	/// restore after a crash. Clear (⇧⌘K) and a program's `ESC [3J` drop the
+	/// scrollback and its pages in the daemon and every window.
+	pub scrollback_lines:     usize,
 	/// Shells whose zsh runs powerlevel10k draw its prompt as a native bar
 	/// (p10k is turned off in them); applies to shells started afterwards.
 	pub native_prompt:        bool,
@@ -1148,6 +1161,7 @@ impl Default for Settings {
 			composer_text: ComposerText::default(),
 			surface_chat: Chat::default(),
 			shell: String::new(),
+			scrollback_lines: crate::profile::SCROLLBACK_LINES,
 			native_prompt: true,
 			prompt_style: PromptStyle::default(),
 			new_tabs: TabDir::default(),
