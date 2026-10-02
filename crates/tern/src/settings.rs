@@ -961,6 +961,9 @@ pub struct Settings {
 	/// SQLite blocks: DB Browser for SQLite's preferences and the recent
 	/// databases (Settings › Databases).
 	pub sqlite:               sqlite::SqliteSettings,
+	/// Notebook blocks: the kernel, running, editing, outputs and saving
+	/// (Settings › Notebooks).
+	pub notebook:             notebook::NotebookSettings,
 	/// Keys bound over the defaults, by shortcut (`ctrl+a`): each replaces
 	/// every default binding of its keys (`view::keymap` names the
 	/// actions). Edited in `settings.json` or on the Keyboard page.
@@ -1163,6 +1166,7 @@ impl Default for Settings {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			git: stencil_git::settings::GitSettings::default(),
 			sqlite: sqlite::SqliteSettings::default(),
+			notebook: notebook::NotebookSettings::default(),
 			keybinds: BTreeMap::new(),
 			keymap: KeymapPreset::default(),
 			keymap_prefix: String::from(DEFAULT_PREFIX),
@@ -1271,6 +1275,7 @@ impl Settings {
 			.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH);
 		settings.frame_latency = settings.frame_latency.clamp(1, MAX_FRAME_LATENCY);
 		settings.sqlite.clamp();
+		settings.notebook.clamp();
 		settings
 	}
 
@@ -1304,6 +1309,7 @@ impl Settings {
 	}
 }
 
+pub mod notebook;
 pub mod sqlite;
 
 /// The page's local storage, when the browser allows it.

@@ -73,6 +73,9 @@ toml.workspace = true
 ureq.workspace = true
 # Git blocks: the git client core (it runs the `git` executable).
 stencil-git.workspace = true
+# Notebook blocks: the nbformat model and the Python kernel (it runs a
+# `python` executable).
+stencil-notebook.workspace = true
 
 # The session daemon's named pipe, its DACL and user checks on Windows.
 [target.'cfg(windows)'.dependencies]

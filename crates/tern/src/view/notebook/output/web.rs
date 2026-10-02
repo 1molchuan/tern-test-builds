@@ -1,0 +1,243 @@
+//! Interactive HTML (fragments carrying scripts or frames) and
+//! `application/javascript` outputs in a native web view: the fragment is
+//! written as a full page under the runtime directory, with a base style for
+//! the theme it was written in, and loaded from there. The page reports its
+//! content height through its title ([`HEIGHT_TITLE`]) and the view follows
+//! it (360 px until then, and where no page runs), until its bottom grip is
+//! dragged; a double-click on the grip goes back to following it.
+
+use std::{
+	cell::Cell,
+	fmt::Write as _,
+	hash::Hasher as _,
+	path::{Path, PathBuf},
+	rc::Rc,
+};
+
+use rustc_hash::FxHasher;
+use stencil_ui::{EventKind, NodeId, PointerButton, Tag, Ui};
+
+use super::text;
+use crate::view::Tern;
+
+/// The view's height until resized, in CSS px.
+pub const HEIGHT: f32 = 360.0;
+
+/// The shortest it resizes to, in CSS px.
+const MIN_HEIGHT: f32 = 40.0;
+
+/// The tallest it follows its page to, in CSS px (taller pages scroll).
+const MAX_AUTO_HEIGHT: f32 = 1200.0;
+
+/// The title prefix a page reports its content height with.
+pub const HEIGHT_TITLE: &str = "nbo-height:";
+
+/// Keeps the page's title at its content height (`nbo-height:N`).
+const HEIGHT_SCRIPT: &str = "<script>(function(){var last=-1;function report(){var \
+                             h=Math.ceil(Math.max(document.body.scrollHeight,document.\
+                             documentElement.scrollHeight));if(h!==last){last=h;document.title='\
+                             nbo-height:'+h;}}window.addEventListener('load',report);if(window.\
+                             ResizeObserver){new \
+                             ResizeObserver(report).observe(document.body);}setInterval(report,\
+                             1000);report();})();</script>";
+
+/// What a page shows.
+#[derive(Clone, Copy, Debug)]
+pub enum Content<'a> {
+	/// An HTML fragment.
+	Html(&'a str),
+	/// Code run with `element` bound to the output's `div` (classic
+	/// notebook's `application/javascript`).
+	Script(&'a str),
+}
+
+/// A mounted web view output.
+pub struct WebOutput {
+	/// The element the page fills.
+	pub page: NodeId,
+}
+
+/// The full page for `content`, styled for the dark theme or the light
+/// one.
+pub fn page(content: Content<'_>, dark: bool) -> String {
+	let (ink, dim, line, bg) = if dark {
+		("#ececee", "#9a9aa0", "rgba(255,255,255,.1)", "#0a0a0a")
+	} else {
+		("#1d1d1f", "#6e6e73", "rgba(0,0,0,.08)", "#ffffff")
+	};
+	let scheme = if dark { "dark" } else { "light" };
+	let mut out = String::new();
+	let _ = write!(
+		out,
+		"<!doctype html>\n<html class=\"{scheme}\"><head><meta charset=\"utf-8\"><meta \
+		 name=\"viewport\" \
+		 content=\"width=device-width,initial-scale=1\"><style>:root{{color-scheme:{scheme}}}html,\
+		 body{{margin:0;background:{bg};color:{ink}}}body{{padding:8px 10px;font:13px/1.5 \
+		 -apple-system,BlinkMacSystemFont,\"Segoe \
+		 UI\",system-ui,sans-serif}}a{{color:#3b6cff}}table{{border-collapse:collapse;\
+		 font-variant-numeric:tabular-nums}}th,td{{padding:4px 10px;border-bottom:1px solid \
+		 {line};text-align:right}}th{{color:{dim};font-weight:500}}pre,code{{font-family:\
+		 ui-monospace,Menlo,monospace;font-size:12px}}</style></head><body>\n"
+	);
+	match content {
+		Content::Html(html) => out.push_str(html),
+		Content::Script(js) => {
+			let _ = write!(
+				out,
+				"<div id=\"output\"></div>\n<script>(function(element){{\n{js}\n}})(document.\
+				 getElementById(\"output\"));</script>"
+			);
+		},
+	}
+	out.push('\n');
+	out.push_str(HEIGHT_SCRIPT);
+	out.push_str("\n</body></html>\n");
+	out
+}
+
+/// The content height a page title reports, in CSS px.
+pub fn reported_height(title: &str) -> Option<f32> {
+	title
+		.strip_prefix(HEIGHT_TITLE)?
+		.parse::<f32>()
+		.ok()
+		.filter(|h| h.is_finite() && *h > 0.0)
+		.map(|h| h.clamp(MIN_HEIGHT, MAX_AUTO_HEIGHT))
+}
+
+/// `path` as a `file://` address.
+pub fn file_url(path: &Path) -> String {
+	let raw = path.to_string_lossy().replace('\\', "/");
+	let mut out = String::from("file://");
+	if !raw.starts_with('/') {
+		out.push('/');
+	}
+	for b in raw.bytes() {
+		if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~' | b':') {
+			out.push(char::from(b));
+		} else {
+			let _ = write!(out, "%{b:02X}");
+		}
+	}
+	out
+}
+
+/// Writes `content`'s page under `runtime` (once per content and theme);
+/// its path.
+pub fn write(runtime: &Path, content: Content<'_>, dark: bool) -> std::io::Result<PathBuf> {
+	let html = page(content, dark);
+	let mut h = FxHasher::default();
+	h.write(html.as_bytes());
+	let dir = runtime.join("notebook-html");
+	std::fs::create_dir_all(&dir)?;
+	let path = dir.join(format!("{:016x}.html", h.finish()));
+	if !path.exists() {
+		std::fs::write(&path, html)?;
+	}
+	Ok(path)
+}
+
+/// Mounts a web view showing the page at `url` under `parent`.
+pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) -> WebOutput {
+	let root = ui.create(Tag::Div);
+	ui.add_class(root, "nbo-web");
+	ui.append(parent, root);
+	let page = ui.create(Tag::Div);
+	ui.add_class(page, "nbo-web-page");
+	ui.set_style(page, text::inline(&format!("height:{HEIGHT}px")));
+	// Shown where no web view draws (headless) and while one loads.
+	let note = ui.create(Tag::Div);
+	ui.add_class(note, "nbo-web-note");
+	ui.append_text(note, "Interactive output");
+	ui.append(page, note);
+	ui.append(root, page);
+	ui.embed_web(page, url);
+	// The grip took over the height (the page's reports are ignored).
+	let manual: Rc<Cell<bool>> = Rc::default();
+	// The page's last reported height.
+	let reported: Rc<Cell<Option<f32>>> = Rc::default();
+	let (fixed, last) = (Rc::clone(&manual), Rc::clone(&reported));
+	ui.on(page, EventKind::WebView, move |app: &mut Tern, ev| {
+		let Some(stencil_ui::WebEvent::Title(title)) = &ev.web else {
+			return;
+		};
+		let Some(h) = reported_height(title) else {
+			return;
+		};
+		ev.stop();
+		last.set(Some(h));
+		if !fixed.get() {
+			app.ui
+				.set_style(page, text::inline(&format!("height:{h:.0}px")));
+		}
+	});
+	let grip = ui.create(Tag::Div);
+	ui.add_class(grip, "nbo-grip");
+	ui.set_attr(grip, "role", "separator");
+	ui.set_attr(grip, "aria-orientation", "horizontal");
+	ui.set_attr(grip, "aria-label", "Resize output");
+	ui.set_attr(grip, "title", "Drag to resize · double-click to reset");
+	ui.append(root, grip);
+	// The press: its y and the page height then.
+	let drag: Rc<Cell<Option<(f32, f32)>>> = Rc::default();
+	let held = Rc::clone(&drag);
+	let held_manual = Rc::clone(&manual);
+	ui.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		if ev.button != PointerButton::Primary {
+			return;
+		}
+		let height = app.ui.rect(page).h;
+		held.set(Some((ev.y, height)));
+		held_manual.set(true);
+		app.ui.set_pointer_capture(grip);
+		// The page lets the pointer through while the grip drags.
+		app.ui.add_class(root, "dragging");
+		ev.prevent();
+		ev.stop();
+	});
+	let moving = Rc::clone(&drag);
+	ui.on(grip, EventKind::PointerMove, move |app: &mut Tern, ev| {
+		let Some((y, height)) = moving.get() else {
+			return;
+		};
+		let h = (height + ev.y - y).max(MIN_HEIGHT);
+		app.ui
+			.set_style(page, text::inline(&format!("height:{h:.0}px")));
+	});
+	let up = Rc::clone(&drag);
+	let release = move |app: &mut Tern, _: &mut stencil_ui::Event| {
+		if up.take().is_some() {
+			app.ui.release_pointer_capture();
+			app.ui.remove_class(root, "dragging");
+		}
+	};
+	ui.on(grip, EventKind::PointerUp, release.clone());
+	ui.on(grip, EventKind::LostPointerCapture, release);
+	ui.on(grip, EventKind::DblClick, move |app: &mut Tern, ev| {
+		manual.set(false);
+		let h = reported.get().unwrap_or(HEIGHT);
+		app.ui
+			.set_style(page, text::inline(&format!("height:{h:.0}px")));
+		ev.stop();
+	});
+	WebOutput { page }
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn pages_report_their_height() {
+		assert_eq!(reported_height("nbo-height:212"), Some(212.0));
+		assert_eq!(reported_height("nbo-height:5"), Some(MIN_HEIGHT));
+		assert_eq!(reported_height("nbo-height:99999"), Some(MAX_AUTO_HEIGHT));
+		assert_eq!(reported_height("My plot"), None);
+	}
+
+	#[test]
+	fn file_urls_escape_what_they_must() {
+		assert_eq!(file_url(Path::new("/tmp/a b/x.html")), "file:///tmp/a%20b/x.html");
+		assert_eq!(file_url(Path::new("C:\\rt\\x.html")), "file:///C:/rt/x.html");
+	}
+}

@@ -20,6 +20,8 @@ pub const FILE_SIZE: (f32, f32) = (420.0, 300.0);
 pub const PROCS_SIZE: (f32, f32) = (460.0, 300.0);
 /// A SQLite `PiP`'s default outer size (the header and a few rows).
 pub const SQLITE_SIZE: (f32, f32) = (480.0, 320.0);
+/// A notebook `PiP`'s default outer size (the toolbar and a cell or two).
+pub const NOTEBOOK_SIZE: (f32, f32) = (480.0, 320.0);
 /// How many `PiPs` one owner takes before a gentle warning.
 const MANY: usize = 8;
 
@@ -82,6 +84,7 @@ pub const fn default_size(pane: &Pane) -> (f32, f32) {
 		// A graph wants a file's width.
 		Body::Git(_) => FILE_SIZE,
 		Body::Sqlite(_) => SQLITE_SIZE,
+		Body::Notebook(_) => NOTEBOOK_SIZE,
 	}
 }
 

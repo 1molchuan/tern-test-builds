@@ -68,6 +68,11 @@ pub enum Command {
 	OpenDatabaseReadOnly,
 	/// The recently opened databases, to open one.
 	OpenRecentDatabase,
+	/// Create a Jupyter notebook (`Untitled.ipynb`, … in the focused pane's
+	/// folder) and open it in a notebook block.
+	NewNotebook,
+	/// Open a Jupyter notebook (`.ipynb`) in a notebook block.
+	OpenNotebook,
 	/// Open the focused pane's selected address (else a blank page) in a
 	/// browser block beside it.
 	OpenUrlInSplit,
@@ -320,7 +325,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 155] = [
+	pub const ALL: [Self; 157] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -345,6 +350,8 @@ impl Command {
 		Self::OpenDatabase,
 		Self::OpenDatabaseReadOnly,
 		Self::OpenRecentDatabase,
+		Self::NewNotebook,
+		Self::OpenNotebook,
 		Self::FocusAddress,
 		Self::SplitRight,
 		Self::SplitDown,
@@ -498,6 +505,8 @@ impl Command {
 			Self::OpenDatabase => "Open database…",
 			Self::OpenDatabaseReadOnly => "Open database read-only…",
 			Self::OpenRecentDatabase => "Open recent database",
+			Self::NewNotebook => "New notebook",
+			Self::OpenNotebook => "Open notebook…",
 			Self::OpenUrlInSplit => "Open URL in split",
 			Self::FocusAddress => "Focus address field",
 			Self::SplitRight => "Split right",
@@ -659,6 +668,8 @@ impl Command {
 			Self::OpenDatabase => "open_database",
 			Self::OpenDatabaseReadOnly => "open_database_read_only",
 			Self::OpenRecentDatabase => "open_recent_database",
+			Self::NewNotebook => "new_notebook",
+			Self::OpenNotebook => "open_notebook",
 			Self::OpenUrlInSplit => "open_url_in_split",
 			Self::FocusAddress => "focus_address",
 			Self::SplitRight => "split_right",
@@ -861,6 +872,7 @@ impl Command {
 			| Self::OpenDatabase
 			| Self::OpenDatabaseReadOnly
 			| Self::OpenRecentDatabase => Icon::Database,
+			Self::NewNotebook | Self::OpenNotebook => Icon::AppPython,
 			Self::OpenUrlInSplit | Self::OpenUrlInPip => Icon::Link,
 			Self::Pip | Self::PipOver | Self::NewBrowserPip | Self::PipCorner(Corner::BottomRight) => {
 				Icon::Pip
@@ -1021,6 +1033,8 @@ impl Command {
 			| Self::OpenDatabase
 			| Self::OpenDatabaseReadOnly
 			| Self::OpenRecentDatabase => crate::session::sqlite::SUPPORTED,
+			// Only where kernels run (not the web client or iOS).
+			Self::NewNotebook | Self::OpenNotebook => crate::session::notebook::SUPPORTED,
 			Self::NewWindow => super::windows::can_open(app),
 			_ => true,
 		}
@@ -1070,6 +1084,11 @@ impl Command {
 		// Unwritten database changes ask first; the answer quits.
 		#[cfg(not(target_arch = "wasm32"))]
 		if self == Self::Quit && super::sqlite::guard_quit(app) {
+			return;
+		}
+		// Unsaved notebooks ask first too.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if self == Self::Quit && super::notebook::guard_quit(app) {
 			return;
 		}
 		let s = &mut app.session;
@@ -1136,6 +1155,20 @@ impl Command {
 			| Self::OpenDatabase
 			| Self::OpenDatabaseReadOnly
 			| Self::OpenRecentDatabase => return,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::NewNotebook => {
+				palette::close(app);
+				super::notebook::new_notebook(app);
+				return;
+			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::OpenNotebook => {
+				palette::close(app);
+				super::notebook::open_dialog(app);
+				return;
+			},
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::NewNotebook | Self::OpenNotebook => return,
 			Self::NewProcessBlock => {
 				super::procs::open(app);
 				return;
@@ -1245,6 +1278,8 @@ impl Command {
 				let block = super::sqlite::find(app);
 				#[cfg(target_arch = "wasm32")]
 				let block = false;
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				let block = block || super::notebook::find(app);
 				if !block && !super::procs::focus_filter(app) {
 					find::open(app);
 				}

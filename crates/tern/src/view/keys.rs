@@ -37,6 +37,7 @@
 //! | ⌘L | a browser block's address field (↵ loads an address or searches, Esc restores) |
 //! | With a process block focused: ↑↓ ⇧↑↓ ←→, letters / ⌘F, ⌫ / ⌘⌫, ⌘C | move, extend, fold; filter; quit / force quit (asks first); copy rows (`view::procs`) |
 //! | With a SQLite block focused: ⌘S, ⌘Z, ⌥⌘1…4, ⌘E ⌥⌘D ⌘I, ⌘L; ⌘C ⌘V ⌘F go to its area | write, undo, areas, sheets, log (`keymap::sqlite`; `view::sqlite`) |
+//! | With a notebook block focused: Jupyter's command- and edit-mode keys (⇧↵ ⌃↵ ⌥↵ run, A B X C V D,D Z Y M R 1–6 J K L O I,I 0,0 …), ⌘S; ⌘C ⌘V ⌘F go to its cells | cells, runs, kernel (`keymap::notebook`; `view::notebook`) |
 //! | ⌃⌘K | switch session (the palette's Sessions scope) |
 //! | ⌃⌘H / ⌃⌘N | switch host (the palette's Hosts scope) / add a remote host |
 //! | ⌘D / ⇧⌘D | split right / split down |
@@ -324,18 +325,37 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	let sql_editor = sqlite && super::sqlite::editor_focused(app);
 	#[cfg(target_arch = "wasm32")]
 	let sql_editor = false;
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	let notebook = super::notebook::focused(app).is_some();
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	let notebook = false;
+	// A notebook cell's editor takes the editor chords too (its run keys
+	// come first), and the font size keys zoom it.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	let cell_editor = notebook && super::notebook::editor_focused(app);
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	let cell_editor = false;
 	let grid = app
 		.ui
 		.focused()
 		.is_some_and(|n| app.ui.has_class(n, "tv-input"));
 	match action {
 		Action::Code(CodeChord::Leave) => file.is_some_and(|m| m.is_code() || m == Mode::Hex),
-		Action::Code(_) => file.is_some_and(|m| m.is_code() || m == Mode::Hex) || sql_editor,
+		// The notebook's find bar searches every cell: a cell editor's own
+		// find chords (⌥⌘F) give way to it.
+		Action::Code(CodeChord::Find(_)) if cell_editor => false,
+		Action::Code(_) => {
+			file.is_some_and(|m| m.is_code() || m == Mode::Hex) || sql_editor || cell_editor
+		},
 		Action::Markdown(_) => file == Some(Mode::Rendered),
 		#[cfg(not(target_arch = "wasm32"))]
 		Action::Sqlite(chord) => super::sqlite::applies(app, *chord),
 		#[cfg(target_arch = "wasm32")]
 		Action::Sqlite(_) => false,
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Action::Notebook(chord) => super::notebook::applies(app, *chord),
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		Action::Notebook(_) => false,
 		Action::Edit(command) => {
 			(!browser
 				&& !grid && app
@@ -357,7 +377,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::InsertPath) => file.is_none_or(Mode::is_text) && !browser && !git,
 		// Images zoom with the font size keys.
 		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => {
-			file != Some(Mode::Image) && !sql_editor
+			file != Some(Mode::Image) && !sql_editor && !cell_editor
 		},
 		// A process block copies its selected rows and finds with its filter.
 		Action::Run(Command::Copy | Command::Find) => !browser && file.is_none() && !git,
@@ -375,7 +395,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			| Command::OpenScrollback
 			| Command::Clear
 			| Command::Restart,
-		) => !browser && file.is_none() && !procs && !git && !sqlite,
+		) => !browser && file.is_none() && !procs && !git && !sqlite && !notebook,
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(key) => git::applies(app, *key),
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
@@ -655,6 +675,10 @@ fn run(app: &mut Tern, action: Action) {
 		Action::Sqlite(chord) => super::sqlite::run_chord(app, chord),
 		#[cfg(target_arch = "wasm32")]
 		Action::Sqlite(_) => {},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		Action::Notebook(_) => {},
 	}
 }
 
@@ -699,6 +723,10 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	if super::sqlite::copy(app, id) {
+		return true;
+	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if super::notebook::copy(app, id) {
 		return true;
 	}
 	let Tern { ui, session, stage, .. } = app;

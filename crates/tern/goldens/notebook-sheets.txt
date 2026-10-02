@@ -1,0 +1,18 @@
+# The notebook block's right sheet, one shot per pane: Contents on the tour
+# fixture (headings nested, the section of the selected pandas cell
+# highlighted), Properties on that cell (kind, id, its `data` tag chip, cell
+# and notebook metadata JSON), then Variables after a live run of every
+# cell with Tern's own kernel (the traceback cell stops the run there).
+ready
+notebook fixture tour
+zoom
+notebook select 4
+notebook sheet contents
+shot notebook-sheet-contents
+notebook sheet properties
+shot notebook-sheet-properties
+notebook run all
+notebook wait
+notebook sheet variables
+notebook wait
+shot notebook-sheet-variables

@@ -49,7 +49,8 @@ use crate::{
 		DEFAULT_SPACE,
 		attach::{SavedPane, SavedSpace, SavedTab, Structure},
 		file::SavedFile,
-		pip::{BROWSER_SIZE, FILE_SIZE, PROCS_SIZE, SQLITE_SIZE, TERMINAL_SIZE},
+		notebook::NotebookBlock,
+		pip::{BROWSER_SIZE, FILE_SIZE, NOTEBOOK_SIZE, PROCS_SIZE, SQLITE_SIZE, TERMINAL_SIZE},
 		sqlite::{SqliteBlock, Start, Startup, Target as SqliteTarget},
 	},
 };
@@ -147,6 +148,9 @@ pub struct Block {
 	/// A SQLite block's database file (`:memory:` for an in-memory one).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub sqlite:    Option<String>,
+	/// A notebook block's `.ipynb` file.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub notebook:  Option<String>,
 	/// Columns.
 	pub cols:      u16,
 	/// Rows.
@@ -218,6 +222,9 @@ impl Block {
 			Some(MEMORY_DB) => return String::from(crate::session::sqlite::MEMORY_TITLE),
 			Some(path) => return basename(path),
 			None => {},
+		}
+		if let Some(path) = &self.notebook {
+			return basename(path);
 		}
 		basename(&self.program)
 	}
@@ -459,6 +466,9 @@ impl Script {
 					.path()
 					.map_or_else(|| String::from(MEMORY_DB), |p| p.to_string_lossy().into_owned())
 			}),
+			notebook: saved
+				.and_then(|p| p.notebook.as_ref())
+				.map(|b| b.path.to_string_lossy().into_owned()),
 			cols: info.map_or(0, |p| p.cols),
 			rows: info.map_or(0, |p| p.rows),
 			exited: info.and_then(|p| p.exited),
@@ -566,6 +576,9 @@ impl Script {
 				if block.sqlite.is_some() {
 					names.push(String::from("database"));
 				}
+				if block.notebook.is_some() {
+					names.push(String::from("notebook"));
+				}
 				if processes
 					&& block.live
 					&& block.exited.is_none()
@@ -618,6 +631,7 @@ impl Script {
 			procs: None,
 			git: None,
 			sqlite: None,
+			notebook: None,
 			restored: false,
 			note: None,
 		}
@@ -1018,6 +1032,17 @@ impl Script {
 				blocks.push(id);
 				continue;
 			}
+			// Notebooks open in notebook blocks, as a window's own open does
+			// (`view::notebook::opens`).
+			if crate::session::notebook::SUPPORTED && is_notebook(Path::new(&target.path)) {
+				let block = NotebookBlock::new(PathBuf::from(&target.path));
+				let (id, reused) = self.place_notebook(block, place, anchor, last);
+				if !reused {
+					last = Some(id);
+				}
+				blocks.push(id);
+				continue;
+			}
 			let goto = target.goto();
 			let reuse = matches!(place, P::Default | P::Preview)
 				.then(|| self.structure.showing(&target.path))
@@ -1070,6 +1095,7 @@ impl Script {
 				procs: None,
 				git: None,
 				sqlite: None,
+				notebook: None,
 				restored: false,
 				note: None,
 			};
@@ -1155,10 +1181,57 @@ impl Script {
 			procs: None,
 			git: None,
 			sqlite: Some(block),
+			notebook: None,
 			restored: false,
 			note: None,
 		};
 		// A database has no preview block: it opens beside.
+		let place = if place == open::Place::Preview {
+			open::Place::Default
+		} else {
+			place
+		};
+		self.place_pane(pane, place, anchor, last);
+		(id, false)
+	}
+
+	/// Puts notebook `block` where `place` says (after `last` in a batch,
+	/// else beside `anchor`, else in a tab of its own), unless
+	/// ([`open::Place::Default`]) a block shows the same notebook already.
+	/// Returns the block and whether it was one already there.
+	fn place_notebook(
+		&mut self,
+		block: NotebookBlock,
+		place: open::Place,
+		anchor: Option<u64>,
+		last: Option<u64>,
+	) -> (u64, bool) {
+		let reuse = matches!(place, open::Place::Default | open::Place::Preview)
+			.then(|| self.structure.showing_notebook(&block.path))
+			.flatten();
+		if let Some(id) = reuse {
+			return (id, true);
+		}
+		let cwd = block
+			.path
+			.parent()
+			.map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+		let id = self.id();
+		let pane = SavedPane {
+			id,
+			cwd,
+			command: None,
+			browser: None,
+			profile: None,
+			file: None,
+			procs: None,
+			git: None,
+			sqlite: None,
+			notebook: Some(block),
+			restored: false,
+			note: None,
+		};
+		// A notebook has no preview block: it opens beside.
 		let place = if place == open::Place::Preview {
 			open::Place::Default
 		} else {
@@ -1426,6 +1499,14 @@ fn database_block(path: &Path, read_only: bool, mut startup: Startup) -> io::Res
 		SqliteBlock::new(SqliteTarget::File { path: path.to_path_buf(), read_only }, Start::Open);
 	block.startup = Some(startup);
 	Ok(block)
+}
+
+/// Whether `path` names a Jupyter notebook (`.ipynb`), which opens in a
+/// notebook block.
+fn is_notebook(path: &Path) -> bool {
+	path
+		.extension()
+		.is_some_and(|e| e.eq_ignore_ascii_case("ipynb"))
 }
 
 /// A request that cannot be done as asked.
@@ -1877,6 +1958,7 @@ impl Structure {
 			Some(p) if p.procs.is_some() => PROCS_SIZE,
 			Some(p) if p.git.is_some() => FILE_SIZE,
 			Some(p) if p.sqlite.is_some() => SQLITE_SIZE,
+			Some(p) if p.notebook.is_some() => NOTEBOOK_SIZE,
 			_ => TERMINAL_SIZE,
 		}
 	}
@@ -1928,6 +2010,21 @@ impl Structure {
 	fn showing_database(&self, target: &SqliteTarget) -> Option<u64> {
 		let shows = |p: &&SavedPane| {
 			p.sqlite.as_ref().is_some_and(|b| b.target == *target) && self.tab_of(p.id).is_some()
+		};
+		let shown = self.shown_tab_of(self.space);
+		self
+			.panes
+			.iter()
+			.filter(shows)
+			.min_by_key(|p| self.tab_of(p.id) != shown)
+			.map(|p| p.id)
+	}
+
+	/// The notebook block of a tab holding the notebook at `path`,
+	/// preferring the tab shown.
+	fn showing_notebook(&self, path: &Path) -> Option<u64> {
+		let shows = |p: &&SavedPane| {
+			p.notebook.as_ref().is_some_and(|b| b.path == path) && self.tab_of(p.id).is_some()
 		};
 		let shown = self.shown_tab_of(self.space);
 		self
@@ -2010,6 +2107,7 @@ mod tests {
 			procs: None,
 			git: None,
 			sqlite: None,
+			notebook: None,
 			restored: false,
 			note: None,
 		}

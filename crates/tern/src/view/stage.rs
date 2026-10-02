@@ -252,6 +252,13 @@ enum BodyView {
 	/// note.
 	#[cfg(target_arch = "wasm32")]
 	Sqlite(NodeId),
+	/// A notebook block's cells and kernel.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Notebook(Box<super::notebook::NotebookView>),
+	/// A notebook block where no kernel runs (the web client, iOS): its
+	/// note.
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	Notebook(NodeId),
 }
 
 impl BodyView {
@@ -351,6 +358,24 @@ impl BodyView {
 	fn sqlite_mut(&mut self) -> Option<&mut super::sqlite::SqliteView> {
 		match self {
 			Self::Sqlite(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The notebook view.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn notebook(&self) -> Option<&super::notebook::NotebookView> {
+		match self {
+			Self::Notebook(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The notebook view, mutably.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn notebook_mut(&mut self) -> Option<&mut super::notebook::NotebookView> {
+		match self {
+			Self::Notebook(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -560,6 +585,38 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.sqlite())
 	}
 
+	/// Notebook block `id`'s view.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn notebook(&self, id: u64) -> Option<&super::notebook::NotebookView> {
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.notebook())
+	}
+
+	/// Notebook block `id`'s view, mutably.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn notebook_mut(&mut self, id: u64) -> Option<&mut super::notebook::NotebookView> {
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.notebook_mut())
+	}
+
+	/// Every notebook block's view.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn notebook_views(&mut self) -> impl Iterator<Item = &mut super::notebook::NotebookView> {
+		self.panes.iter_mut().filter_map(|v| v.body.notebook_mut())
+	}
+
+	/// Every notebook block's view.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn notebook_views_ref(&self) -> impl Iterator<Item = &super::notebook::NotebookView> {
+		self.panes.iter().filter_map(|v| v.body.notebook())
+	}
+
 	/// Pane `id`'s surface views.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
 		self.panes.iter().find(|v| v.id == id).map(|v| &v.surfaces)
@@ -625,6 +682,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let procs = app.session.pane(id).and_then(|p| p.procs().copied());
 	let git = app.session.pane(id).and_then(|p| p.git().cloned());
 	let sqlite = app.session.pane(id).and_then(|p| p.sqlite().cloned());
+	let notebook = app.session.pane(id).and_then(|p| p.notebook().cloned());
 	let file = app
 		.session
 		.pane(id)
@@ -710,6 +768,26 @@ fn mount_pane(app: &mut Tern, id: u64) {
 				</div></div></div>
 			);
 			BodyView::Sqlite(note.root)
+		}
+	} else if let Some(block) = notebook {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_icons::Icon::AppPython, ui, r.glyph);
+		ui.add_class(r.root, "notebook");
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			BodyView::Notebook(Box::new(super::notebook::mount(ui, r.body, id, &block)))
+		}
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		{
+			let _ = block;
+			let note = ui!(ui, r.body =>
+				<div class="tn-nb noted"><div class="nb-state"><div class="nb-card">
+					<span class="nb-ring"><i:app-python/></span>
+					<div class="nb-card-t">"Notebooks run in the desktop app"</div>
+					<div class="nb-card-s">"This window can't start a Python kernel."</div>
+				</div></div></div>
+			);
+			BodyView::Notebook(note.root)
 		}
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
@@ -1068,6 +1146,8 @@ pub fn sync(app: &mut Tern) {
 	super::procs::sync(app);
 	#[cfg(not(target_arch = "wasm32"))]
 	super::sqlite::sync(app);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	super::notebook::sync(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
 		super::pip::unfloat(app, root, id);
@@ -1516,6 +1596,7 @@ fn sync_head(
 			|| pane.procs().is_some()
 			|| pane.git().is_some()
 			|| pane.sqlite().is_some()
+			|| pane.notebook().is_some()
 		{
 			String::new()
 		} else {
@@ -1557,6 +1638,7 @@ fn sync_head(
 		None if pane.procs().is_some() => String::from("Process block"),
 		None if pane.git().is_some() => String::from("Git block"),
 		None if pane.sqlite().is_some() => format!("SQLite block, {}", head.title),
+		None if pane.notebook().is_some() => format!("Notebook block, {}", head.title),
 		None if head.agent => String::from("Agent block"),
 		None => String::from("Shell block"),
 	};
@@ -1772,6 +1854,16 @@ pub fn focus_grid(app: &mut Tern) {
 		}
 		return;
 	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if let Some(view) = stage.notebook(id) {
+		// A notebook block: its cell list takes the keys (command mode)
+		// unless something in the block (an editor, the stdin field, its
+		// bar) holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
 	match stage.grid_mut(id) {
 		Some(grid) if !grid.focused(ui) => grid.focus(ui),
 		Some(_) => {},
@@ -1844,6 +1936,11 @@ pub fn tick(app: &mut Tern) -> bool {
 	#[cfg(not(target_arch = "wasm32"))]
 	{
 		frames |= super::sqlite::tick(app, window);
+	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	{
+		super::notebook::fit(app);
+		frames |= super::notebook::tick(app, window);
 	}
 	// The find bar keeps out of the current match's way as the view moves.
 	find::follow(app);

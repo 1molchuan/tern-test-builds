@@ -116,6 +116,9 @@ pub enum Body {
 	Git(git::GitBlock),
 	/// A SQLite block ([`sqlite`]); such a pane runs no program.
 	Sqlite(Box<SqliteBlock>),
+	/// A notebook block ([`notebook`]); such a pane runs no program (its
+	/// kernel is each window's).
+	Notebook(Box<NotebookBlock>),
 }
 
 impl Body {
@@ -134,6 +137,7 @@ impl Body {
 			Self::Procs(_) => stencil_icons::Icon::Activity,
 			Self::Git(_) => stencil_icons::Icon::Branch,
 			Self::Sqlite(_) => stencil_icons::Icon::Database,
+			Self::Notebook(_) => stencil_icons::Icon::AppPython,
 		}
 	}
 }
@@ -303,6 +307,7 @@ impl Pane {
 			Body::Procs(_) => return Some(procs::TITLE),
 			Body::Git(block) => return Some(block.name()),
 			Body::Sqlite(block) => return Some(block.name()),
+			Body::Notebook(block) => return Some(block.name()),
 			Body::Program => {},
 		}
 		let title = self.title.trim();
@@ -2677,6 +2682,7 @@ pub(crate) mod attach;
 pub mod file;
 pub mod git;
 pub mod hosts;
+pub mod notebook;
 pub mod pip;
 pub mod procs;
 pub mod sqlite;
@@ -2684,6 +2690,7 @@ mod web;
 
 pub use file::FileBlock;
 pub use git::GitBlock;
+pub use notebook::NotebookBlock;
 pub use procs::ProcsBlock;
 pub use sqlite::SqliteBlock;
 pub use web::{BrowserCall, Caller, DRIVES_PAGES};

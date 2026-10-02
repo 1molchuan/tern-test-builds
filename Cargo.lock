@@ -6592,6 +6592,7 @@ dependencies = [
  "stencil-image",
  "stencil-kit",
  "stencil-lens",
+ "stencil-notebook",
  "stencil-platform",
  "stencil-procs",
  "stencil-sqlite",

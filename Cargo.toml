@@ -34,6 +34,7 @@ stencil-lens = { path = "crates/lens" }
 stencil-macros = { path = "crates/macros" }
 stencil-markdown = { path = "crates/markdown" }
 stencil-math = { path = "crates/math" }
+stencil-notebook = { path = "crates/notebook" }
 stencil-platform = { path = "crates/platform" }
 stencil-procs = { path = "crates/procs" }
 stencil-sqlite = { path = "crates/sqlite" }

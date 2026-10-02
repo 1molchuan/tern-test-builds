@@ -77,12 +77,15 @@
 //!   (`keys::git`);
 //! - `sqlite.ID`: a SQLite block action ([`SqliteChord::id`]: `sqlite.write`,
 //!   `sqlite.area.browse`, `sqlite.browse.…`), in the focused SQLite block;
+//! - `notebook.ID`: a notebook block action ([`NotebookChord::id`]), in the
+//!   focused notebook block;
 //! - `unbind` (or `[]`): nothing, so the keys reach the view or program.
 //!
 //! The Keyboard preferences page writes these entries through [`bind`],
 //! [`unbind`] and [`reset`], each keeping only what differs from the
 //! defaults and the preset.
 
+pub mod notebook;
 mod presets;
 pub mod sqlite;
 
@@ -99,7 +102,7 @@ use stencil_kit::Kbds;
 use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
 
-pub use self::sqlite::Chord as SqliteChord;
+pub use self::{notebook::Chord as NotebookChord, sqlite::Chord as SqliteChord};
 use super::commands::Command;
 use crate::{
 	layout::Dir,
@@ -138,6 +141,8 @@ pub enum Action {
 	Git(GitKey),
 	/// A SQLite block action (the focused block runs it).
 	Sqlite(SqliteChord),
+	/// A notebook block action (the focused block runs it).
+	Notebook(NotebookChord),
 }
 
 /// What a git key does, where focus is in a git block or the Files pane's
@@ -347,6 +352,11 @@ impl FromStr for Action {
 				.map(Self::Sqlite)
 				.ok_or_else(unknown);
 		}
+		if let Some(id) = s.strip_prefix("notebook.") {
+			return NotebookChord::from_id(id)
+				.map(Self::Notebook)
+				.ok_or_else(unknown);
+		}
 		Ok(match s {
 			"palette" => Self::Palette,
 			"last_tab" => Self::LastTab,
@@ -385,6 +395,7 @@ impl fmt::Display for Action {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git(key) => write!(f, "git.{}", key.id()),
 			Self::Sqlite(chord) => write!(f, "sqlite.{}", chord.id()),
+			Self::Notebook(chord) => write!(f, "notebook.{}", chord.id()),
 		}
 	}
 }
@@ -793,8 +804,24 @@ impl Keymap {
 		let sqlite = sqlite::defaults().filter_map(|(keys, chord)| {
 			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Sqlite(chord)))
 		});
+		let notebook = notebook::defaults().filter_map(|(keys, chord)| {
+			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Notebook(chord)))
+		});
 		let mut map = Self { keyboard, ..Self::default() };
-		map.over(layer(defaults.chain(editor).chain(markdown).chain(sqlite)), Under::Dropped);
+		// A key's first action that applies runs: the notebook's chords apply
+		// only in notebook blocks (in their mode), so they go before the
+		// editor's on the keys both bind (⇥ completes, ⇧⇥ inspects, ⌘⏎
+		// runs in a cell's editor, as in Jupyter).
+		map.over(
+			layer(
+				defaults
+					.chain(notebook)
+					.chain(editor)
+					.chain(markdown)
+					.chain(sqlite),
+			),
+			Under::Dropped,
+		);
 		for table in presets::tables(settings.keymap) {
 			let rows = table.iter().filter_map(|&(keys, name)| {
 				let action = match name {
@@ -822,8 +849,13 @@ impl Keymap {
 				let mut kept: Vec<Action> = below
 					.iter()
 					.filter(|a| {
-						matches!(a, Action::Code(_) | Action::Markdown(_) | Action::Sqlite(_))
-							&& !actions.contains(a)
+						matches!(
+							a,
+							Action::Code(_)
+								| Action::Markdown(_)
+								| Action::Sqlite(_)
+								| Action::Notebook(_)
+						) && !actions.contains(a)
 					})
 					.cloned()
 					.collect();
@@ -1375,14 +1407,15 @@ mod tests {
 		first_on(Keyboard::Apple, press)
 	}
 
-	/// [`first_of`] on `keyboard`, past the SQLite block's chords (they apply
-	/// only inside a SQLite block, never where a program runs).
+	/// [`first_of`] on `keyboard`, past the SQLite and notebook blocks'
+	/// chords (they apply only inside such a block, never where a program
+	/// runs).
 	fn first_on(keyboard: Keyboard, press: &KeyPress) -> Option<Action> {
 		let (map, _) = Keymap::on(keyboard, &Settings::default());
 		Shortcut::pressed(press).find_map(|chord| {
 			map.get(&[chord])
 				.iter()
-				.find(|a| !matches!(a, Action::Sqlite(_)))
+				.find(|a| !matches!(a, Action::Sqlite(_) | Action::Notebook(_)))
 				.cloned()
 		})
 	}
@@ -1409,10 +1442,10 @@ mod tests {
 
 	/// Whether `action` applies only in a view of its own: the editor's
 	/// chords, the git keys (in git blocks and the Files pane's git tabs)
-	/// and the SQLite block's chords.
+	/// and the SQLite and notebook blocks' chords.
 	const fn in_view(action: &Action) -> bool {
 		match action {
-			Action::Code(_) | Action::Markdown(_) | Action::Sqlite(_) => true,
+			Action::Code(_) | Action::Markdown(_) | Action::Sqlite(_) | Action::Notebook(_) => true,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Action::Git(_) => true,
 			_ => false,
@@ -1710,6 +1743,7 @@ mod tests {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Git,
 		Sqlite,
+		Notebook,
 	}
 
 	/// Where `action` applies, coarsely as `keys::applies` has it, and
@@ -1725,6 +1759,7 @@ mod tests {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Place::Git,
 			Place::Sqlite,
+			Place::Notebook,
 		];
 		const TEXT: &[Place] = &[Place::Code, Place::Markdown];
 		let places: &[Place] = match action {
@@ -1733,6 +1768,7 @@ mod tests {
 			Action::Code(_) | Action::Run(Command::ToggleWrap) => &[Place::Code],
 			Action::Markdown(_) | Action::Run(Command::ToggleSource) => &[Place::Markdown],
 			Action::Sqlite(_) => &[Place::Sqlite],
+			Action::Notebook(_) => &[Place::Notebook],
 			Action::FindStep(_) => return (&[Place::Terminal], true),
 			Action::Run(Command::ReopenNote) => return (ALL, true),
 			Action::Run(Command::FocusAddress) => &[Place::Code, Place::Markdown, Place::Browser],
@@ -1853,9 +1889,11 @@ mod tests {
 			Action::Resize(Dir::Up)
 		]);
 		assert_eq!(get("ctrl+f2"), [Action::Code(CodeChord::SelectAllMatches)]);
-		// Ctrl+Enter leaves an inline block in a code view, else is the
-		// program's.
+		// Ctrl+Enter runs a notebook cell (its editor too), leaves an inline
+		// block in other code views, else is the program's.
 		assert_eq!(get("ctrl+enter"), [
+			Action::Notebook(NotebookChord::Run),
+			Action::Notebook(NotebookChord::ApplyMetadata),
 			Action::Code(CodeChord::Leave),
 			Action::Sqlite(SqliteChord::Structure(sqlite::structure::Key::Refresh)),
 			Action::Sqlite(SqliteChord::Execute(sqlite::execute::Key::Execute)),
@@ -1915,8 +1953,11 @@ mod tests {
 	fn a_preset_takes_its_keys_and_leaves_the_editors_chords_ahead() {
 		let kitty = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Kitty, DEFAULT_PREFIX)).0;
 		assert_eq!(kitty.get(&keys("cmd+w")), [Action::Run(Command::CloseTab)]);
-		// Inline code blocks still leave on ⌘↵; SQLite blocks keep theirs.
+		// Notebook cells still run on ⌘↵ and inline code blocks leave; SQLite
+		// blocks keep theirs.
 		assert_eq!(kitty.get(&keys("cmd+enter")), [
+			Action::Notebook(NotebookChord::Run),
+			Action::Notebook(NotebookChord::ApplyMetadata),
 			Action::Code(CodeChord::Leave),
 			Action::Sqlite(SqliteChord::Structure(sqlite::structure::Key::Refresh)),
 			Action::Sqlite(SqliteChord::Execute(sqlite::execute::Key::Execute)),

@@ -1,0 +1,449 @@
+//! The Contents sheet: `JupyterLab`'s table of contents. Every ATX heading
+//! of the markdown cells (h1–h6), nested by level; a click selects the
+//! heading's cell and scrolls to it. The section holding the active cell is
+//! highlighted, sections with cells running or queued carry a live dot, and
+//! a heading cell's caret collapses its section in the notebook (and here)
+//! exactly as the cell's own caret does. Numbering (`1.2.`) is off until
+//! the header's toggle turns it on.
+//!
+//! ```text
+//! .nb-pane.nb-toc
+//!   .nb-pane-head     Contents  12                              [#]
+//!   .nb-toc-list
+//!     .nb-toc-row[.cur .live .collapsed] (--d: depth)  › 1.2  Title  ●
+//!   .nb-pane-empty    No headings yet
+//! ```
+
+use stencil_notebook::CellKind;
+use stencil_ui::{NodeId, ScrollBlock, Ui, ui};
+
+use super::{
+	Focus, NotebookView,
+	model::{Model, Run},
+	ops,
+};
+use crate::view::Tern;
+
+/// One heading of a markdown cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heading {
+	/// Its level (1–6).
+	pub level: u8,
+	/// Its text, inline markup dropped.
+	pub text:  String,
+}
+
+/// The ATX headings of markdown `source`, in order (fenced code skipped).
+pub fn headings(source: &str) -> Vec<Heading> {
+	let mut out = Vec::new();
+	let mut fence: Option<&str> = None;
+	for line in source.lines() {
+		let trimmed = line.trim_start();
+		if line.len() - trimmed.len() > 3 {
+			continue;
+		}
+		for mark in ["```", "~~~"] {
+			if trimmed.starts_with(mark) {
+				fence = match fence {
+					Some(open) if open == mark => None,
+					Some(open) => Some(open),
+					None => Some(mark),
+				};
+			}
+		}
+		if fence.is_some() || trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+			continue;
+		}
+		let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+		if !(1..=6).contains(&hashes) {
+			continue;
+		}
+		let rest = &trimmed[hashes..];
+		if !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+			continue;
+		}
+		// A closing run of hashes goes (`## Title ##`).
+		let rest = rest.trim();
+		let rest = match rest.trim_end_matches('#') {
+			r if r.is_empty() || r.ends_with([' ', '\t']) => r.trim_end(),
+			_ => rest,
+		};
+		let text = plain(rest);
+		if let Ok(level) = u8::try_from(hashes) {
+			out.push(Heading { level, text });
+		}
+	}
+	out
+}
+
+/// Heading markdown as plain text: emphasis and code marks dropped, links
+/// as their text.
+fn plain(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	let mut chars = text.chars().peekable();
+	while let Some(c) = chars.next() {
+		match c {
+			'*' | '_' | '`' => {},
+			'[' => {
+				let mut label = String::new();
+				for c in chars.by_ref() {
+					if c == ']' {
+						break;
+					}
+					label.push(c);
+				}
+				if chars.peek() == Some(&'(') {
+					for c in chars.by_ref() {
+						if c == ')' {
+							break;
+						}
+					}
+				}
+				out.push_str(&plain(&label));
+			},
+			_ => out.push(c),
+		}
+	}
+	out
+}
+
+/// A table of contents row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+	/// The cell's key.
+	pub cell:      u32,
+	/// The heading.
+	pub heading:   Heading,
+	/// Nesting depth (0: outermost), from the enclosing headings.
+	pub depth:     usize,
+	/// `1.2.1`: its number among its siblings, per level.
+	pub number:    String,
+	/// The first heading of its cell, which collapses the cell's section.
+	pub caret:     bool,
+	/// The section is collapsed in the notebook.
+	pub collapsed: bool,
+	/// Hidden under a collapsed heading.
+	pub hidden:    bool,
+	/// The section holds the active cell.
+	pub current:   bool,
+	/// A cell of its section runs or waits.
+	pub live:      bool,
+}
+
+/// The entries of `cells` (key, markdown headings, collapsed, running) with
+/// `active` the active cell's key: depth from a stack of open levels (a
+/// skipped level doesn't indent twice), numbers like `JupyterLab`'s
+/// (`1.`, `1.1.`), sections from each heading to the next of its level or
+/// higher.
+pub fn entries(cells: &[(u32, Vec<Heading>, bool, bool)], active: u32) -> Vec<Entry> {
+	let mut out: Vec<Entry> = Vec::new();
+	let mut stack: Vec<u8> = Vec::new();
+	let mut counters = [0usize; 6];
+	// Which entry each cell's section belongs to, for the highlights.
+	let mut owner: Option<usize> = None;
+	let mut hiding: Option<u8> = None;
+	let mut live_cells: Vec<(usize, bool)> = Vec::new();
+	for (key, heads, collapsed, live) in cells {
+		for (i, h) in heads.iter().enumerate() {
+			while stack.last().is_some_and(|&l| l >= h.level) {
+				stack.pop();
+			}
+			let depth = stack.len();
+			stack.push(h.level);
+			let at = usize::from(h.level.clamp(1, 6)) - 1;
+			counters[at] += 1;
+			for c in &mut counters[at + 1..] {
+				*c = 0;
+			}
+			let number = counters[..=at]
+				.iter()
+				.skip_while(|&&n| n == 0)
+				.map(ToString::to_string)
+				.collect::<Vec<_>>()
+				.join(".");
+			if hiding.is_some_and(|l| h.level <= l) {
+				hiding = None;
+			}
+			let caret = i == 0;
+			out.push(Entry {
+				cell: *key,
+				heading: h.clone(),
+				depth,
+				number: format!("{number}."),
+				caret,
+				collapsed: caret && *collapsed,
+				hidden: hiding.is_some(),
+				current: false,
+				live: false,
+			});
+			if caret && *collapsed && hiding.is_none() {
+				hiding = Some(h.level);
+			}
+			owner = Some(out.len() - 1);
+		}
+		if let Some(o) = owner {
+			if *key == active {
+				out[o].current = true;
+			}
+			live_cells.push((o, *live));
+		}
+	}
+	// A running cell marks its own section and every enclosing one.
+	for (o, live) in live_cells {
+		if !live {
+			continue;
+		}
+		let mut level = 7;
+		for e in out[..=o].iter_mut().rev() {
+			if e.heading.level < level {
+				e.live = true;
+				level = e.heading.level;
+			}
+		}
+	}
+	out
+}
+
+/// The entries of `model`.
+fn model_entries(model: &Model) -> Vec<Entry> {
+	let cells: Vec<(u32, Vec<Heading>, bool, bool)> = model
+		.cells
+		.iter()
+		.map(|c| {
+			let heads = if c.kind == CellKind::Markdown {
+				headings(&c.source())
+			} else {
+				Vec::new()
+			};
+			(c.key, heads, c.heading_collapsed(), c.run != Run::Idle)
+		})
+		.collect();
+	entries(&cells, model.selection.active)
+}
+
+/// Expands the collapsed headings hiding cell `key`.
+pub fn unfold(model: &mut Model, key: u32) {
+	loop {
+		let folds = ops::folds(model);
+		if !folds.hidden.contains(&key) {
+			return;
+		}
+		let Some(index) = model.index(key) else {
+			return;
+		};
+		let Some(owner) = model.cells[..index]
+			.iter()
+			.rev()
+			.find(|c| folds.hides.contains_key(&c.key))
+			.map(|c| c.key)
+		else {
+			return;
+		};
+		if let Some(cell) = model.get_mut(owner) {
+			cell.set_heading_collapsed(false);
+		}
+		model.changed = true;
+	}
+}
+
+/// The mounted pane.
+pub struct Pane {
+	/// `.nb-toc`.
+	pub root: NodeId,
+	/// The count.
+	count:    NodeId,
+	/// The numbering toggle.
+	numbers:  NodeId,
+	/// The rows.
+	list:     NodeId,
+	/// Numbering on.
+	numbered: bool,
+	/// What the rows show.
+	shown:    Option<(Vec<Entry>, bool)>,
+}
+
+/// Mounts the pane into `parent`.
+pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
+	let r = ui!(ui, parent =>
+		<div class="nb-pane nb-toc" role="navigation" aria-label="Table of contents">
+			<div class="nb-pane-head">
+				<span ref=count class="nb-pane-n"/>
+				<span class="nb-sp"/>
+				<button ref=numbers class="icon-btn nb-hb nb-tg" aria-pressed="false" title="Number headings"
+					aria-label="Number headings"
+					on:click={move |app: &mut Tern, _| toggle_numbers(app, id)}><i:hash/></button>
+			</div>
+			<div ref=list class="nb-toc-list" role="tree" aria-label="Headings"/>
+			<div class="nb-pane-empty">
+				<span class="nb-pane-ring"><i:list/></span>
+				<div class="nb-pane-empty-t">"No headings yet"</div>
+				<div class="nb-pane-empty-s">"Markdown headings (# Title) list here, nested by level."</div>
+			</div>
+		</div>
+	);
+	Pane {
+		root:     r.root,
+		count:    r.count,
+		numbers:  r.numbers,
+		list:     r.list,
+		numbered: false,
+		shown:    None,
+	}
+}
+
+/// Brings the pane up to date with block `id`'s cells.
+pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
+	let id = view.id;
+	let entries = view.model.as_ref().map(model_entries).unwrap_or_default();
+	let shown = (entries, pane.numbered);
+	if pane.shown.as_ref() == Some(&shown) {
+		return;
+	}
+	let (entries, numbered) = &shown;
+	ui.clear_children(pane.list);
+	let n = entries.len();
+	ui.set_text(pane.count, &match n {
+		0 => String::new(),
+		1 => String::from("1 heading"),
+		n => format!("{n} headings"),
+	});
+	ui.toggle_class(pane.root, "none", entries.is_empty());
+	ui.toggle_class(pane.numbers, "on", *numbered);
+	ui.set_attr(pane.numbers, "aria-pressed", if *numbered { "true" } else { "false" });
+	let mut current = None;
+	for (i, e) in entries.iter().enumerate() {
+		if e.hidden {
+			continue;
+		}
+		let cell = e.cell;
+		let r = ui!(ui, pane.list =>
+			<div class="nb-toc-row" role="treeitem" tabindex="-1"
+				on:click={move |app: &mut Tern, _| go(app, id, cell)}>
+				<button ref=caret class="nb-toc-caret" aria-label="Collapse section" title="Collapse section"
+					on:click={move |app: &mut Tern, ev| {
+						ev.stop();
+						ops::toggle_heading(app, id, cell);
+					}}><i:chev/></button>
+				<span ref=num class="nb-toc-num"/>
+				<span ref=text class="nb-toc-t"/>
+				<span class="nb-toc-live" role="img" aria-label="Running"/>
+			</div>
+		);
+		ui.set_style_prop(r.root, "--d", &e.depth.to_string());
+		ui.set_attr(r.root, "data-level", e.heading.level.to_string());
+		ui.set_attr(r.root, "data-i", i.to_string());
+		ui.set_text(r.text, &e.heading.text);
+		ui.set_attr(r.root, "title", e.heading.text.clone());
+		if *numbered {
+			ui.set_text(r.num, &e.number);
+		}
+		ui.toggle_class(r.root, "cur", e.current);
+		ui.toggle_class(r.root, "live", e.live);
+		ui.toggle_class(r.root, "collapsed", e.collapsed);
+		ui.toggle_class(r.root, "caret", e.caret);
+		if e.caret {
+			ui.set_attr(r.root, "aria-expanded", if e.collapsed { "false" } else { "true" });
+			let title = if e.collapsed {
+				"Expand section"
+			} else {
+				"Collapse section"
+			};
+			ui.set_attr(r.caret, "title", title);
+			ui.set_attr(r.caret, "aria-label", title);
+		}
+		if e.current {
+			current = Some(r.root);
+		}
+	}
+	if let Some(row) = current {
+		ui.scroll_into_view(row, ScrollBlock::Nearest);
+	}
+	pane.shown = Some(shown);
+}
+
+/// Turns the numbering on or off.
+fn toggle_numbers(app: &mut Tern, id: u64) {
+	if let Some(view) = app.stage.notebook_mut(id) {
+		view.sheets.toggle_numbers();
+	}
+	app.render();
+}
+
+/// A click on a heading: its cell becomes the selection (its collapsed
+/// parents expand) and scrolls to the top of the notebook.
+fn go(app: &mut Tern, id: u64, cell: u32) {
+	let Some(view) = app.stage.notebook_mut(id) else {
+		return;
+	};
+	let Some(model) = &mut view.model else {
+		return;
+	};
+	unfold(model, cell);
+	if let Some(index) = model.index(cell) {
+		model.select(index);
+	}
+	view.refocus = Some(Focus::List);
+	let root = view.views.get(&cell).map(|cv| cv.root);
+	app.render();
+	if let Some(root) = root {
+		app.ui.scroll_into_view(root, ScrollBlock::Start);
+	}
+}
+
+impl Pane {
+	/// Turns the numbering on or off.
+	pub const fn toggle_numbers(&mut self) {
+		self.numbered = !self.numbered;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn h(level: u8, text: &str) -> Heading {
+		Heading { level, text: text.to_owned() }
+	}
+
+	#[test]
+	fn headings_come_from_atx_lines_outside_fences() {
+		let src = "# Title\nText\n```\n# not a heading\n```\n## Part *one* ##\n#hashtag\n### [Link](http://x) `code`";
+		assert_eq!(headings(src), [h(1, "Title"), h(2, "Part one"), h(3, "Link code")]);
+		assert!(headings("    # indented code").is_empty());
+	}
+
+	#[test]
+	fn entries_nest_number_and_mark_sections() {
+		let cells = vec![
+			(1, vec![h(1, "Intro")], false, false),
+			(2, vec![], false, false),
+			(3, vec![h(3, "Deep"), h(2, "Data")], false, false),
+			(4, vec![], false, true),
+			(5, vec![h(1, "End")], false, false),
+		];
+		let e = entries(&cells, 4);
+		let shape: Vec<(&str, usize, &str, bool, bool)> = e
+			.iter()
+			.map(|e| (e.heading.text.as_str(), e.depth, e.number.as_str(), e.current, e.live))
+			.collect();
+		assert_eq!(shape, [
+			("Intro", 0, "1.", false, true),
+			// A skipped level indents once, numbered like JupyterLab.
+			("Deep", 1, "1.0.1.", false, false),
+			("Data", 1, "1.1.", true, true),
+			("End", 0, "2.", false, false),
+		]);
+		assert!(e[1].caret && !e[2].caret, "only a cell's first heading collapses its section");
+	}
+
+	#[test]
+	fn collapsed_sections_hide_their_subheadings() {
+		let cells = vec![
+			(1, vec![h(1, "A")], true, false),
+			(2, vec![h(2, "A.1")], false, false),
+			(3, vec![h(1, "B")], false, false),
+		];
+		let hidden: Vec<bool> = entries(&cells, 1).iter().map(|e| e.hidden).collect();
+		assert_eq!(hidden, [false, true, false]);
+	}
+}

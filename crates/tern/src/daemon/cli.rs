@@ -881,6 +881,7 @@ fn block_line(block: &Block, detail: bool) -> String {
 		&& !block.procs
 		&& block.git.is_none()
 		&& block.sqlite.is_none()
+		&& block.notebook.is_none()
 	{
 		line.push_str("  gone");
 	}

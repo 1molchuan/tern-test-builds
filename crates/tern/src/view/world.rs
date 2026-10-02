@@ -72,6 +72,12 @@
 //!   NAME|off|log on|off|write|revert|undo|exec "<sql>"|close` and `sqlite
 //!   <area> …`: SQLite blocks (see [`super::sqlite::world::Script`]);
 //!   `state.sqlite_blocks` describes them.
+//! - `notebook fixture NAME|new|open PATH|select N|edit|command|type TEXT|run
+//!   [all|N]|insert above|below [KIND]|kind KIND|delete|undo|redo| move
+//!   up|down|merge|split|collapse input|output|clear [all]|interrupt|
+//!   restart|save|wait|sheet NAME|none`: notebook blocks with the real kernel
+//!   (see [`super::notebook::world::Script`]; desktop); `state.notebook_blocks`
+//!   describes them.
 //! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
 //!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
 //!   [X Y] [to P] [hold]`).
@@ -195,6 +201,9 @@ pub enum World {
 	Git(super::gitworld::Git),
 	/// SQLite blocks: `sqlite …`.
 	Sqlite(super::sqlite::world::Script),
+	/// Notebook blocks: `notebook …`.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Notebook(super::notebook::world::Script),
 	/// The closed-beta gate: `account …`.
 	Account(super::gate::Script),
 	/// Auto update: `update …`.
@@ -384,6 +393,8 @@ impl scenario::World for World {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			"git" => super::gitworld::Git::parse(&words(a), fixture).map(Self::Git),
 			"sqlite" => super::sqlite::world::Script::parse(&words(a)).map(Self::Sqlite),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			"notebook" => super::notebook::world::Script::parse(&words(a)).map(Self::Notebook),
 			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
 			#[cfg(not(target_os = "ios"))]
 			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
@@ -532,6 +543,11 @@ impl scenario::World for World {
 				app.render();
 				return script.run(app);
 			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Notebook(script) => {
+				app.render();
+				return script.run(app);
+			},
 			Self::Account(script) => return script.run(app),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => return script.run(app),
@@ -610,6 +626,8 @@ impl fmt::Display for World {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git(command) => write!(f, "{command}"),
 			Self::Sqlite(script) => write!(f, "{script}"),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Notebook(script) => write!(f, "{script}"),
 			Self::Prefs(script) => write!(f, "{script}"),
 			Self::SurfacePlay(play) => write!(f, "{play}"),
 			Self::Feed(path) => write!(f, "feed {:?}", path.display().to_string()),
@@ -863,6 +881,12 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			 structure|browse|execute|pragmas|cell|plot|dialogs ...",
 			"SQLite blocks: open databases (fixtures from goldens/fixtures/sqlite), drive their \
 			 areas",
+		),
+		(
+			"notebook fixture|new|open|select|edit|command|type|run|insert|kind|delete|undo|redo|\
+			 move|merge|split|collapse|clear|interrupt|restart|save|wait|sheet ...",
+			"notebook blocks: open notebooks (fixtures from goldens/fixtures/notebook), edit and \
+			 run cells with the real kernel (desktop)",
 		),
 		(
 			"account signed-out|waiting|waitlisted|failed|signed-in ...",
@@ -1240,6 +1264,10 @@ impl Tern {
 			state["git_blocks"] = super::gitworld::state(self);
 		}
 		state["sqlite_blocks"] = super::sqlite::state(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			state["notebook_blocks"] = super::notebook::state(self);
+		}
 		state["font_family"] = json!(self.session.settings.font_family);
 		state["face"] = json!(face.used());
 		state["tabs_out"] = json!(super::sidebar::out(self));

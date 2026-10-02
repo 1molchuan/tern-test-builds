@@ -11,7 +11,8 @@
 //! lock leaves it alone; the confirmation still applies. SQLite blocks with
 //! unwritten changes (or in-memory data) ask Write / Discard / Cancel before
 //! any of these, the window and quitting included
-//! (`super::sqlite::guard_close`).
+//! (`super::sqlite::guard_close`); notebooks with unsaved changes ask Save
+//! / Don't Save / Cancel the same way (`super::notebook::guard_close`).
 
 use stencil_kit::ToastLevel;
 
@@ -56,6 +57,11 @@ pub fn close(app: &mut Tern, target: Target) {
 	if super::sqlite::guard_close(app, target) {
 		return;
 	}
+	// Notebooks with unsaved changes ask Save / Don't Save / Cancel first.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if super::notebook::guard_close(app, target) {
+		return;
+	}
 	let running = running(app, target);
 	if asks(app.session.settings.confirm_close, running.len()) {
 		super::ask::close(app, target, &running);
@@ -70,6 +76,11 @@ pub fn window_requested(app: &mut Tern) -> bool {
 	// Closing the window closes its database connections.
 	#[cfg(not(target_arch = "wasm32"))]
 	if super::sqlite::guard_close(app, Target::Window) {
+		return true;
+	}
+	// Closing the window ends its notebooks' kernels.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if super::notebook::guard_close(app, Target::Window) {
 		return true;
 	}
 	let running = running(app, Target::Window);

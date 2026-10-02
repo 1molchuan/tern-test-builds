@@ -114,15 +114,18 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 			.item(Submenu::app_menu(app_menu.item(settings)))
 			.submenu(
 				"&File",
-				database_items(
+				notebook_items(
 					app,
-					Menu::new()
-						.item(
-							with_keys(Action::new(NEW_WINDOW_ITEM, "New Window"), Command::NewWindow)
-								.enabled(super::windows::can_open(app)),
-						)
-						.item(with_keys(Action::new(NEW_NOTE_ITEM, "New Note"), Command::NewNote))
-						.separator(),
+					database_items(
+						app,
+						Menu::new()
+							.item(
+								with_keys(Action::new(NEW_WINDOW_ITEM, "New Window"), Command::NewWindow)
+									.enabled(super::windows::can_open(app)),
+							)
+							.item(with_keys(Action::new(NEW_NOTE_ITEM, "New Note"), Command::NewNote))
+							.separator(),
+					),
 				)
 				.role(Role::Close),
 			)
@@ -150,6 +153,19 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 #[cfg(not(target_arch = "wasm32"))]
 fn database_items(app: &Tern, menu: Menu) -> Menu {
 	super::sqlite::file_menu(app, menu).separator()
+}
+
+/// `menu` with the File menu's notebook items after it (New Notebook,
+/// Open Notebook…, and the focused notebook's Save, Export, …).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn notebook_items(app: &Tern, menu: Menu) -> Menu {
+	super::notebook::file_menu(app, menu).separator()
+}
+
+/// The web client and iOS open no notebooks.
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+const fn notebook_items(_app: &Tern, menu: Menu) -> Menu {
+	menu
 }
 
 /// The web client opens no databases.
@@ -223,6 +239,11 @@ fn paste(app: &mut Tern, to: super::Paste, text: Option<String>) {
 				app.render();
 				return;
 			}
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			if super::notebook::paste(app, &text) {
+				app.render();
+				return;
+			}
 			if !super::composer::insert(app, &text)
 				&& let Some(pane) = app.session.focus_id()
 			{
@@ -287,6 +308,11 @@ impl Doc for Tern {
 		} else if cfg!(not(target_arch = "wasm32")) && id.starts_with("sqlite.") {
 			#[cfg(not(target_arch = "wasm32"))]
 			super::sqlite::menu_action(self, id);
+		} else if cfg!(not(any(target_arch = "wasm32", target_os = "ios")))
+			&& id.starts_with("notebook.")
+		{
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			super::notebook::menu_action(self, id);
 		} else {
 			super::file::menu_action(self, id);
 		}
@@ -306,6 +332,8 @@ impl Doc for Tern {
 		self.procs.set_wake(wake.clone());
 		#[cfg(not(target_arch = "wasm32"))]
 		self.sqlite.set_wake(wake.clone());
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.notebooks.set_wake(wake.clone());
 		#[cfg(not(target_arch = "wasm32"))]
 		self.picture.set_wake(wake.clone());
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -434,13 +462,28 @@ impl Doc for Tern {
 		if let Some(to) = self.paste.take() {
 			#[cfg(not(target_arch = "wasm32"))]
 			let image = matches!(to, super::Paste::Pane) && super::sqlite::wants_image(self);
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			let image = image || (matches!(to, super::Paste::Pane) && super::notebook::wants_image(self));
 			#[cfg(target_arch = "wasm32")]
 			let image = false;
 			let data = if image { Some(host.clipboard()) } else { None };
 			match data {
 				#[cfg(not(target_arch = "wasm32"))]
 				Some(data) if data.text.is_none() && data.image.is_some() => {
-					super::sqlite::paste_data(self, data);
+					// A notebook's markdown cell takes it as an attachment, else
+					// a SQLite cell does.
+					#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+					let data = if super::notebook::wants_image(self) {
+						super::notebook::paste_data(self, data);
+						None
+					} else {
+						Some(data)
+					};
+					#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+					let data = Some(data);
+					if let Some(data) = data {
+						super::sqlite::paste_data(self, data);
+					}
 					self.render();
 				},
 				_ => paste(self, to, host.clipboard_text()),
@@ -494,6 +537,10 @@ impl Doc for Tern {
 				}
 				#[cfg(not(target_arch = "wasm32"))]
 				if super::sqlite::dialog(self, *id, result) {
+					return;
+				}
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				if super::notebook::dialog(self, *id, result) {
 					return;
 				}
 				#[cfg(target_os = "macos")]

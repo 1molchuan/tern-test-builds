@@ -216,6 +216,10 @@ pub struct SavedPane {
 	/// block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) sqlite:   Option<super::SqliteBlock>,
+	/// A notebook block's file and arrangement (`None`: not a notebook
+	/// block; older structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) notebook: Option<super::NotebookBlock>,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -655,6 +659,7 @@ impl Session {
 					procs:    p.procs().copied(),
 					git:      p.git().cloned(),
 					sqlite:   p.sqlite().cloned(),
+					notebook: p.notebook().cloned(),
 					restored: false,
 					note:     p.note.clone(),
 				})
@@ -721,51 +726,66 @@ impl Session {
 		for saved in s.panes {
 			let id = tag(saved.id);
 			let found = old.iter().position(|p| p.id == id);
-			let mut pane =
-				match (found, saved.browser, saved.file, saved.procs, saved.git, saved.sqlite) {
-					(Some(at), browser, file, procs, git, sqlite) => {
-						let mut pane = old.swap_remove(at);
-						// Another window's browser block went elsewhere: this one
-						// follows.
-						if let (Some(web), Some(url)) = (pane.page_mut(), browser)
-							&& web.url != url
-						{
-							*web = Page { profile: saved.profile, ..Page::new(url) };
-						}
-						// Another window's file block now shows another file.
-						if let (Some(block), Some(file)) = (pane.file_mut(), file) {
-							block.follow(host, &file);
-						}
-						// Another window sorted it differently.
-						if let (Some(block), Some(procs)) = (pane.procs_mut(), procs) {
-							*block = procs;
-						}
-						// Another window's git block went to another repository.
-						if let (Some(block), Some(git)) = (pane.git_mut(), git) {
-							*block = git;
-						}
-						// Another window switched areas or reopened it; how this
-						// window started it stays.
-						if let (Some(block), Some(sqlite)) = (pane.sqlite_mut(), sqlite) {
-							let start = block.start;
-							*block = sqlite;
-							block.start = start;
-						}
-						pane
-					},
-					(None, Some(url), ..) => {
-						Pane::browser(id, saved.cwd, Page { profile: saved.profile, ..Page::new(url) })
-					},
-					(None, None, Some(file), ..) => {
-						Pane::file_block(id, super::file::FileBlock::restore(host, &file))
-					},
-					(None, None, None, Some(procs), ..) => Pane::procs_block(id, saved.cwd, procs),
-					(None, None, None, None, Some(git), _) => Pane::git_block(id, git),
-					(None, None, None, None, None, Some(sqlite)) => {
-						Pane::sqlite_block(id, saved.cwd, sqlite)
-					},
-					(None, None, None, None, None, None) => Pane::new(id, saved.cwd, saved.command),
-				};
+			let mut pane = match (
+				found,
+				saved.browser,
+				saved.file,
+				saved.procs,
+				saved.git,
+				saved.sqlite,
+				saved.notebook,
+			) {
+				(Some(at), browser, file, procs, git, sqlite, notebook) => {
+					let mut pane = old.swap_remove(at);
+					// Another window's browser block went elsewhere: this one
+					// follows.
+					if let (Some(web), Some(url)) = (pane.page_mut(), browser)
+						&& web.url != url
+					{
+						*web = Page { profile: saved.profile, ..Page::new(url) };
+					}
+					// Another window's file block now shows another file.
+					if let (Some(block), Some(file)) = (pane.file_mut(), file) {
+						block.follow(host, &file);
+					}
+					// Another window sorted it differently.
+					if let (Some(block), Some(procs)) = (pane.procs_mut(), procs) {
+						*block = procs;
+					}
+					// Another window's git block went to another repository.
+					if let (Some(block), Some(git)) = (pane.git_mut(), git) {
+						*block = git;
+					}
+					// Another window switched areas or reopened it; how this
+					// window started it stays.
+					if let (Some(block), Some(sqlite)) = (pane.sqlite_mut(), sqlite) {
+						let start = block.start;
+						*block = sqlite;
+						block.start = start;
+					}
+					// Another window saved it under another name or chose
+					// another interpreter or sheet.
+					if let (Some(block), Some(notebook)) = (pane.notebook_mut(), notebook) {
+						*block = notebook;
+					}
+					pane
+				},
+				(None, Some(url), ..) => {
+					Pane::browser(id, saved.cwd, Page { profile: saved.profile, ..Page::new(url) })
+				},
+				(None, None, Some(file), ..) => {
+					Pane::file_block(id, super::file::FileBlock::restore(host, &file))
+				},
+				(None, None, None, Some(procs), ..) => Pane::procs_block(id, saved.cwd, procs),
+				(None, None, None, None, Some(git), ..) => Pane::git_block(id, git),
+				(None, None, None, None, None, Some(sqlite), _) => {
+					Pane::sqlite_block(id, saved.cwd, sqlite)
+				},
+				(None, None, None, None, None, None, Some(notebook)) => {
+					Pane::notebook_block(id, saved.cwd, notebook)
+				},
+				(None, None, None, None, None, None, None) => Pane::new(id, saved.cwd, saved.command),
+			};
 			if saved.restored {
 				// Restored after the daemon crashed: a login shell runs
 				// there now, and ↵ after it exits restarts that.
@@ -1340,6 +1360,28 @@ mod tests {
 		assert!(
 			!json
 				.contains(&format!(r#""id":{},"cwd":"/tmp","command":null,"browser""#, native(shell)))
+		);
+	}
+
+	#[test]
+	fn notebook_blocks_round_trip_through_the_structure() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let id = s.new_notebook(PathBuf::from("/work/a.ipynb"), super::super::file::Where::Default);
+		s.set_notebook_python(id, Some(PathBuf::from("/work/.venv/bin/python")));
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let saved = back
+			.panes
+			.iter()
+			.find(|p| p.id == native(id))
+			.expect("the block is saved");
+		assert_eq!(saved.notebook.as_ref(), s.pane(id).and_then(Pane::notebook));
+		assert!(
+			back
+				.panes
+				.iter()
+				.filter(|p| p.id != native(id))
+				.all(|p| p.notebook.is_none())
 		);
 	}
 

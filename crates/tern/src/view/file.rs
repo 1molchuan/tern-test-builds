@@ -309,6 +309,15 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 		};
 		return super::sqlite::open_path(app, &open.file.path, false, how);
 	}
+	// Jupyter notebooks on this machine open in a notebook block.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if open.file.host == crate::session::hosts::LOCAL && super::notebook::opens(&open.file.path) {
+		let how = match open.how {
+			Where::Preview | Where::Replace(_) => Where::Default,
+			how => how,
+		};
+		return super::notebook::open_path(app, &open.file.path, how);
+	}
 	let opened = app.session.open_file(&open)?;
 	tracing::debug!(id = opened.id, path = %open.file.path.display(), "file block opened");
 	app.files.note_recent(&open.file);
@@ -363,6 +372,7 @@ pub fn associations() -> stencil_window::Associations {
 			kind("DB Browser for SQLite project", FileRole::Editor, &["sqbpro"], &[
 				"application/x-sqbpro"
 			]),
+			kind("Jupyter notebook", FileRole::Editor, &["ipynb"], &["application/x-ipynb+json"]),
 		],
 	}
 }
@@ -2656,6 +2666,10 @@ impl EditorHost for Tern {
 		if super::sqlite::code_of(id).is_some() {
 			return super::sqlite::code(self, id);
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::notebook::code_of(id).is_some() {
+			return super::notebook::code(self, id);
+		}
 		let EditorMut { ui, view, doc } = self.editor(id)?;
 		let doc = doc?;
 		Some(stencil_editor::CodeMut { ui, view: view.code_mut(slot)?, doc })
@@ -2665,6 +2679,11 @@ impl EditorHost for Tern {
 		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::code_of(id).is_some() {
 			super::sqlite::edited(self, id, tx);
+			return;
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::notebook::code_of(id).is_some() {
+			super::notebook::edited(self, id, tx);
 			return;
 		}
 		let Some(doc) = self.files.doc_of_block(id).map(|d| d.id) else {
@@ -2854,6 +2873,11 @@ impl EditorHost for Tern {
 			super::sqlite::editor_menu(self, id, x, y, &at);
 			return;
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::notebook::code_of(id).is_some() {
+			super::notebook::editor_menu(self, id, x, y, &at);
+			return;
+		}
 		if id == super::lightbox::BLOCK {
 			if let MenuContext::Image { pixel } = at {
 				super::lightbox::menu(self, x, y, pixel.is_some());
@@ -2889,6 +2913,10 @@ impl EditorHost for Tern {
 		if super::sqlite::keeps(self, press) {
 			return true;
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::notebook::keeps(self, press) {
+			return true;
+		}
 		super::lightbox::keeps(self, &press.key, press.mods) || super::keys::kept_in_file(self, press)
 	}
 
@@ -2915,6 +2943,11 @@ impl EditorHost for Tern {
 			super::sqlite::set_font_size(self, id, px);
 			return;
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::notebook::code_of(id).is_some() {
+			super::notebook::set_font_size(self, id, px);
+			return;
+		}
 		self.session.set_font(px);
 		self.render();
 	}
@@ -2932,6 +2965,11 @@ impl EditorHost for Tern {
 		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::code_of(id).is_some() {
 			super::sqlite::selection_changed(self, id);
+			return;
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::notebook::code_of(id).is_some() {
+			super::notebook::selection_changed(self, id);
 			return;
 		}
 		super::stage::sync_heads(self);
@@ -2983,6 +3021,11 @@ impl EditorHost for Tern {
 			super::sqlite::activate(self, id);
 			return;
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::notebook::code_of(id).is_some() {
+			super::notebook::activate(self, id);
+			return;
+		}
 		super::menus::close(self);
 		if self.session.focus_id() != Some(id) {
 			self.session.focus(id);
@@ -3019,6 +3062,15 @@ impl EditorHost for Tern {
 		});
 	}
 
+	fn code_exit(&mut self, id: u64, _slot: u32, exit: stencil_editor::Exit) {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::notebook::code_of(id).is_some() {
+			super::notebook::code_exit(self, id, exit);
+		}
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		let _ = (id, exit);
+	}
+
 	fn request_paste(&mut self, _id: u64) {
 		// The window reads the clipboard and pastes into the focused view.
 		self.paste = Some(super::Paste::Text);
@@ -3033,6 +3085,10 @@ impl EditorHost for Tern {
 		#[cfg(not(target_arch = "wasm32"))]
 		if super::sqlite::code_of(id).is_some() {
 			super::sqlite::refused(self, id);
+			return;
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::notebook::code_of(id).is_some() {
 			return;
 		}
 		if let Some(view) = self.stage.file(id) {

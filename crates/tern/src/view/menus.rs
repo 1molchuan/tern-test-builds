@@ -153,6 +153,9 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	// first.
 	#[cfg(not(target_arch = "wasm32"))]
 	items.extend(super::sqlite::pane_items(app, id));
+	// A notebook block: its cell, run and kernel actions first.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	items.extend(super::notebook::pane_items(app, id));
 	if let Some(url) = link {
 		items.extend(link_items(id, url, hyperlink, target));
 	}

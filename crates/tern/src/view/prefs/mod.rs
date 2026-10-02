@@ -17,7 +17,8 @@
 //! [`appearance`]), Terminal (native program surfaces, the native prompt and
 //! its style picker with rendered samples ([`prompt`]), the built-in profile),
 //! Databases (the SQLite block's DB Browser for SQLite preferences;
-//! [`databases`]),
+//! [`databases`]), Notebooks (desktop: notebook blocks' kernel, running,
+//! editing, outputs and saving; `notebooks`),
 //! Keyboard (every command's shortcuts, to unbind, record or reset;
 //! [`keyboard`]), Git (desktop: git blocks' fetching, history, diffs,
 //! identities, SSH, signing, AI, and the focused repository's git-flow, LFS
@@ -42,6 +43,8 @@ mod databases;
 mod git;
 mod hosts;
 mod keyboard;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod notebooks;
 mod pages;
 mod prompt;
 
@@ -72,6 +75,9 @@ pub enum Page {
 	Terminal,
 	/// The SQLite block (DB Browser for SQLite's preferences).
 	Databases,
+	/// Notebook blocks: the kernel, running, editing, outputs, saving.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Notebooks,
 	/// Every shortcut.
 	Keyboard,
 	/// Git blocks and the focused repository.
@@ -88,11 +94,12 @@ pub enum Page {
 impl Page {
 	/// Every page in nav order.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub const ALL: [Self; 9] = [
+	pub const ALL: [Self; 10] = [
 		Self::General,
 		Self::Appearance,
 		Self::Terminal,
 		Self::Databases,
+		Self::Notebooks,
 		Self::Keyboard,
 		Self::Git,
 		Self::Sessions,
@@ -119,6 +126,8 @@ impl Page {
 			Self::Appearance => "appearance",
 			Self::Terminal => "terminal",
 			Self::Databases => "databases",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Notebooks => "notebooks",
 			Self::Keyboard => "keyboard",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "git",
@@ -141,6 +150,8 @@ impl kit::Page for Page {
 			Self::Appearance => "Appearance",
 			Self::Terminal => "Terminal",
 			Self::Databases => "Databases",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Notebooks => "Notebooks",
 			Self::Keyboard => "Keyboard",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "Git",
@@ -156,6 +167,8 @@ impl kit::Page for Page {
 			Self::Appearance => Icon::Sun,
 			Self::Terminal => Icon::Terminal,
 			Self::Databases => Icon::Database,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Notebooks => Icon::AppPython,
 			Self::Keyboard => Icon::Keyboard,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => Icon::Branch,
@@ -171,6 +184,8 @@ impl kit::Page for Page {
 			Self::Appearance => "Themes and interface style",
 			Self::Terminal => "The terminal itself",
 			Self::Databases => "SQLite databases",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Notebooks => "Jupyter notebooks",
 			Self::Keyboard => "Keyboard shortcuts",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "Git blocks and repositories",
@@ -192,6 +207,11 @@ impl kit::Page for Page {
 			},
 			Self::Databases => {
 				"How database blocks open, browse and edit SQLite files, as DB Browser for SQLite does."
+			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Notebooks => {
+				"Which Python notebook blocks run, and how cells edit, run, show their outputs and \
+				 save, as Jupyter does."
 			},
 			Self::Keyboard => {
 				"Every command and its shortcuts: Tern's, or another terminal's over them. Hover a \
@@ -275,6 +295,8 @@ fn discrete(settings: &Settings) -> Settings {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git: git::discrete(&settings.git),
 		sqlite: databases::discrete(&settings.sqlite),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		notebook: notebooks::discrete(&settings.notebook),
 		..settings.clone()
 	}
 }
@@ -362,6 +384,8 @@ impl PrefsApp for Tern {
 			Page::Appearance => appearance::build(self),
 			Page::Terminal => pages::terminal(self),
 			Page::Databases => databases::build(self),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Page::Notebooks => notebooks::build(self),
 			Page::Keyboard => keyboard::build(self),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Page::Git => git::build(self),

@@ -176,6 +176,8 @@ enum Action {
 	Git(usize),
 	/// Run a SQLite block action in the focused block.
 	Sqlite(super::keymap::SqliteChord),
+	/// Run a notebook block action in the focused block.
+	Notebook(super::keymap::NotebookChord),
 }
 
 /// One candidate row.
@@ -572,6 +574,20 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			sub:    String::new(),
 			keys:   super::keymap::shown_caps(&action),
 			danger: chord == super::keymap::SqliteChord::Close,
+		});
+	}
+	// The focused notebook block's actions (cells, runs, the kernel).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	for chord in super::notebook::palette_chords(app) {
+		let action = super::keymap::Action::Notebook(chord);
+		out.push(Item {
+			action: Action::Notebook(chord),
+			group:  "Notebook",
+			icon:   Icon::AppPython,
+			label:  chord.label().to_owned(),
+			sub:    String::new(),
+			keys:   super::keymap::shown_caps(&action),
+			danger: false,
 		});
 	}
 	for command in Command::ALL.into_iter().filter(|c| c.available(app)) {
@@ -997,6 +1013,10 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		Action::Sqlite(chord) => super::sqlite::run_chord(app, chord),
 		#[cfg(target_arch = "wasm32")]
 		Action::Sqlite(_) => {},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		Action::Notebook(_) => {},
 		Action::OpenFile(..) => {},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(_) => {},

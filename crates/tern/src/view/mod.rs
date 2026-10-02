@@ -71,6 +71,8 @@ pub mod melt;
 pub mod menus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod navworld;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod notebook;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
 pub mod palette;
@@ -152,6 +154,8 @@ const SHEETS: &[(&str, &str)] = &[
 	("sqlite-dialogs.css", include_str!("../../styles/sqlite-dialogs.css")),
 	("sqlite-execute.css", include_str!("../../styles/sqlite-execute.css")),
 	("sqlite-structure.css", include_str!("../../styles/sqlite-structure.css")),
+	("notebook.css", include_str!("../../styles/notebook.css")),
+	("notebook-output.css", include_str!("../../styles/notebook-output.css")),
 	("studio.css", include_str!("../../styles/studio.css")),
 	("pip.css", include_str!("../../styles/pip.css")),
 	("complete.css", include_str!("../../styles/complete.css")),
@@ -284,6 +288,9 @@ pub struct Tern {
 	/// The SQLite blocks' wake, native dialogs and pending projects.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub sqlite:         sqlite::Sqlite,
+	/// The notebook blocks' wake, native dialogs and image cache.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub notebooks:      notebook::Notebooks,
 	/// The force-click peek over a file block.
 	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
@@ -398,6 +405,8 @@ impl Tern {
 			procs: procs::Procs::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			sqlite: sqlite::Sqlite::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			notebooks: notebook::Notebooks::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
 			automation: automation::Automation::default(),
@@ -529,6 +538,8 @@ impl Tern {
 		git::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		sqlite::poll(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		notebook::poll(self);
 		termlinks::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		hosts::poll(self);

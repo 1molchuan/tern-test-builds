@@ -213,6 +213,9 @@ const fn git_covers(_app: &Tern) -> bool {
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("browser_sync").entered();
 	let covered = covered(app);
+	// Interactive notebook outputs' web views hide under the same overlays.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	super::notebook::cover_webs(app, covered);
 	let focus = app.session.focus_id();
 	let Tern { ui, stage, .. } = app;
 	for (id, view) in stage.webs() {

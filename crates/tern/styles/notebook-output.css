@@ -1,0 +1,142 @@
+/* Notebook outputs (view/notebook/output.rs): one .nbo per code cell, a row per
+   output — the prompt column (--nb-prompt, shared with the input prompt; Out[n]:
+   in mono --t3) and the body. Text outputs are mono at --nbo-lh, ANSI colors
+   from termview's --ansiN; stderr and errors sit on a faint --bad wash. Rich
+   HTML maps onto native DOM (.nbo-html), images paint into img.nbo-img, JSON is
+   a tree (.nbo-json), interactive pages are web views (.nbo-web). Documented
+   literal colors: the stderr wash (dark twin below), the image plates
+   (needs_background), the mark highlight. */
+
+.nbo{--nbo-lh:18px;--nbo-bg:var(--panel);position:relative;display:flex;flex-direction:column;min-width:0;
+  user-select:text;-webkit-user-select:text}
+.nbo.empty{display:none}
+.nbo.scrolled{max-height:calc(var(--nbo-max) * var(--nbo-lh) + 10px);overflow-x:hidden;overflow-y:auto;scrollbar-width:thin}
+
+.nbo-row{display:grid;grid-template-columns:var(--nb-prompt,76px) minmax(0,1fr);min-width:0}
+.nbo-prompt{padding:5px 12px 0 0;text-align:right;white-space:nowrap;font-family:var(--mono);font-size:12px;line-height:var(--nbo-lh);
+  font-variant-numeric:tabular-nums;color:var(--t3);user-select:none;-webkit-user-select:none}
+.nbo-body{min-width:0;padding:4px var(--nb-code-x,10px);overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.nbo-row.stderr .nbo-body,.nbo-row.error .nbo-body{background:rgba(229,72,77,.055);border-radius:6px;margin:1px 0}
+[data-theme=dark] .nbo-row.stderr .nbo-body,[data-theme=dark] .nbo-row.error .nbo-body{background:rgba(255,97,102,.075)}
+
+/* ---------- text: streams, tracebacks, text/plain */
+.nbo-text{font-family:var(--mono);font-size:12.5px;line-height:var(--nbo-lh);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:8;
+  color:var(--t1)}
+.nbo-chunk{display:block}
+.nbo-chunk.lazy{height:calc(var(--n) * var(--nbo-lh))}
+.nbo-text .b{font-weight:600}
+.nbo-text .d{opacity:.62}
+.nbo-text .i{font-style:italic}
+.nbo-text .u{text-decoration:underline}
+.nbo-text .s{text-decoration:line-through}
+.nbo-text .u.s{text-decoration:underline line-through}
+.nbo a[href],.nbo .nbo-link{color:var(--accent-ink);text-decoration:none;cursor:pointer;border-radius:3px;transition:background .15s var(--ease)}
+.nbo a[href]:hover,.nbo .nbo-link:hover{background:rgba(var(--accent-rgb),.1)}
+.nbo a[href]:focus-visible{box-shadow:0 0 0 2px rgba(var(--accent-rgb),.45)}
+
+/* ---------- notices, PDF chip */
+.nbo-note{display:flex;align-items:center;gap:6px;min-height:22px;font-size:12px;line-height:1.4;color:var(--t3);
+  user-select:none;-webkit-user-select:none}
+.nbo-note .ico{flex:none;width:13px;height:13px;color:var(--t4)}
+.nbo-file{display:inline-flex;align-items:center;gap:8px;height:32px;margin:2px 0;padding:0 4px 0 10px;border-radius:8px;
+  font-size:12.5px;color:var(--t2);background:var(--chip-bg);box-shadow:inset 0 0 0 1px var(--l1);user-select:none;-webkit-user-select:none}
+.nbo-file .ico{width:15px;height:15px;color:var(--t3)}
+.nbo-file .meta{font-family:var(--mono);font-size:11.5px;color:var(--t4);font-variant-numeric:tabular-nums}
+.nbo-btn{height:24px;padding:0 9px;border:0;border-radius:6px;font:500 12px/1 var(--sans);color:var(--t2);background:var(--card);
+  box-shadow:inset 0 0 0 1px var(--l2);cursor:pointer;transition:background .15s var(--ease),color .15s var(--ease),transform .1s}
+.nbo-btn:hover{color:var(--t1);background:var(--l1)}
+.nbo-btn:active{transform:scale(.97)}
+.nbo-btn:focus-visible{box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgba(var(--accent-rgb),.18)}
+
+/* ---------- images */
+.nbo-img{display:block;max-width:100%;height:auto;border-radius:2px}
+.nbo-img.unconfined{max-width:none}
+.nbo-img.loading,.nbo-pic.loading{border-radius:6px;background:linear-gradient(90deg,var(--l1) 0,var(--l2) 40%,var(--l1) 80%);
+  background-size:300% 100%;animation:nboWait 1.6s var(--ease) infinite}
+.nbo-img.missing,.nbo-pic.missing{width:96px;height:64px;border-radius:6px;box-shadow:inset 0 0 0 1px var(--l2);
+  background:repeating-linear-gradient(135deg,var(--l1) 0 1px,transparent 1px 7px)}
+@keyframes nboWait{from{background-position:100% 0}to{background-position:-100% 0}}
+[data-theme=dark] .nbo-img.plate-light{background:#ffffff;border-radius:4px}
+.nbo-img.plate-dark{background:#111113;border-radius:4px}
+[data-theme=dark] .nbo-img.plate-dark{background:transparent}
+
+/* ---------- HTML */
+.nbo-html{font-size:13px;line-height:1.5;color:var(--t1);overflow-wrap:break-word}
+.nbo-html p{margin:0 0 8px}
+.nbo-html h1{font-size:20px;font-weight:550;letter-spacing:-.02em;margin:10px 0 8px}
+.nbo-html h2{font-size:17px;font-weight:550;letter-spacing:-.014em;margin:10px 0 6px}
+.nbo-html h3{font-size:15px;font-weight:550;letter-spacing:-.01em;margin:8px 0 6px}
+.nbo-html h4,.nbo-html .h5{font-size:13.5px;font-weight:550;margin:8px 0 4px}
+.nbo-html .h6{font-size:12.5px;font-weight:500;margin:8px 0 4px;color:var(--t3)}
+.nbo-html ul,.nbo-html ol{margin:0 0 8px;padding-left:22px}
+.nbo-html li{margin:2px 0}
+.nbo-html dt{font-weight:550}
+.nbo-html dd{margin:0 0 6px 18px}
+.nbo-html blockquote{margin:4px 0 8px;padding:2px 0 2px 12px;color:var(--t2);box-shadow:inset 2px 0 0 var(--l3)}
+.nbo-html hr{height:1px;margin:10px 0;border:0;background:var(--l2)}
+.nbo-html code,.nbo-html kbd{font-family:var(--mono);font-size:12px;padding:1px 4px;border-radius:4px;background:var(--code-bg);
+  box-shadow:inset 0 0 0 1px var(--l1)}
+.nbo-html pre{margin:0 0 8px;padding:8px 10px;border-radius:8px;font-family:var(--mono);font-size:12px;line-height:var(--nbo-lh);
+  white-space:pre-wrap;background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--l1)}
+.nbo-html pre code{padding:0;background:none;box-shadow:none}
+.nbo-html mark{color:inherit;background:rgba(245,177,61,.32);border-radius:2px}
+[data-theme=dark] .nbo-html mark{background:rgba(245,177,61,.26)}
+.nbo-html .br{display:block}
+.nbo-html .u{text-decoration:underline}
+.nbo-html .sub{display:inline-block;font-size:.78em;line-height:1;transform:translateY(.25em)}
+.nbo-html .sup{display:inline-block;font-size:.78em;line-height:1;transform:translateY(-.4em)}
+.nbo-html .small{font-size:.86em}
+.nbo-html .big{font-size:1.17em}
+.nbo-html .center{text-align:center}
+.nbo-html .cap{padding:2px 0 6px;font-size:12px;color:var(--t3)}
+.nbo-html .btn{display:inline-block;padding:1px 8px;border-radius:6px;font-size:12px;color:var(--t2);box-shadow:inset 0 0 0 1px var(--l2)}
+.nbo-pic{display:inline-block;max-width:100%;height:auto;vertical-align:bottom}
+
+/* tables: hairlines, mono numbers right-aligned, no zebra; pandas' dataframe class is .df */
+.nbo-table{max-width:100%;margin:2px 0 8px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.nbo-html table{border-collapse:collapse;font-size:12.5px;line-height:1.45}
+.nbo-html th{padding:5px 12px;text-align:left;vertical-align:bottom;white-space:nowrap;font-weight:500;color:var(--t2);
+  border-bottom:1px solid var(--l3)}
+.nbo-html td{padding:5px 12px;vertical-align:top;color:var(--t1);border-bottom:1px solid var(--l1)}
+.nbo-html tbody th{vertical-align:top;color:var(--t3);font-weight:500;border-bottom:1px solid var(--l1)}
+.nbo-html td.num,.nbo-html th.num{text-align:right;font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.nbo-html .df th,.nbo-html .df td{text-align:right}
+.nbo-html .df tbody th{font-family:var(--mono);font-size:12px}
+.nbo-html tbody tr:hover td,.nbo-html tbody tr:hover th{background:rgba(var(--accent-rgb),.045)}
+.nbo-html .tfoot td,.nbo-html .tfoot th{color:var(--t2);border-top:1px solid var(--l2)}
+
+/* ---------- markdown, LaTeX (kit .md) */
+.nbo .nbo-md{font-size:13.5px}
+.nbo .nbo-md>:first-child{margin-top:0}
+.nbo .nbo-md>:last-child{margin-bottom:0}
+.nbo .nbo-md .math-display{margin:2px 0 4px}
+
+/* ---------- JSON tree */
+.nbo-json{padding:2px 0;font-family:var(--mono);font-size:12.5px;line-height:20px;color:var(--t1)}
+.nbo-jrow{position:relative;display:flex;align-items:center;gap:6px;height:20px;padding-left:calc(var(--d) * 14px + 16px);white-space:nowrap;
+  border-radius:4px}
+.nbo-jrow.box,.nbo-jrow.more{cursor:pointer}
+.nbo-jrow.box:hover,.nbo-jrow.more:hover{background:var(--l1)}
+.nbo-jrow .car{position:absolute;left:calc(var(--d) * 14px + 4px);top:7px;width:0;height:0;
+  border-left:4px solid var(--t4);border-top:3px solid transparent;border-bottom:3px solid transparent;transition:transform .15s var(--ease)}
+.nbo-jrow.open .car{transform:rotate(90deg)}
+.nbo-jrow .k{color:var(--t2)}
+.nbo-jrow .c{margin-left:-6px;color:var(--t4)}
+.nbo-jrow .p{color:var(--t3)}
+.nbo-jrow .m{font-family:var(--sans);font-size:11.5px;color:var(--t4)}
+.nbo-jrow.more .m{color:var(--accent-ink)}
+.nbo-jrow .str{color:var(--ok)}
+.nbo-jrow .num{color:var(--accent-ink)}
+.nbo-jrow .bool{color:var(--warn)}
+.nbo-jrow .null{color:var(--t3);font-style:italic}
+
+/* ---------- web views */
+.nbo-web{position:relative;min-width:0;padding-bottom:2px}
+.nbo-web-page{display:flex;align-items:center;justify-content:center;min-height:80px;border-radius:8px;overflow:hidden;
+  background:var(--card);box-shadow:0 0 0 1px var(--l1)}
+.nbo-web.dragging .nbo-web-page{pointer-events:none}
+.nbo-web-note{font-size:12px;color:var(--t4);user-select:none;-webkit-user-select:none}
+.nbo-grip{position:relative;height:8px;margin-top:-1px;cursor:row-resize}
+.nbo-grip::after{content:"";position:absolute;left:50%;top:3px;width:28px;height:2px;margin-left:-14px;border-radius:2px;background:var(--l2);
+  transition:background .15s var(--ease)}
+.nbo-grip:hover::after,.nbo-web.dragging .nbo-grip::after{background:rgba(var(--accent-rgb),.55)}

@@ -112,6 +112,9 @@ impl Program {
 		if pane.sqlite().is_some() {
 			return Self::Database;
 		}
+		if pane.notebook().is_some() {
+			return Self::Python;
+		}
 		let app = pane
 			.term
 			.as_ref()
