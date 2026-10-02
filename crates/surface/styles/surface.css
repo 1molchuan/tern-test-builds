@@ -260,6 +260,9 @@
 .sf-paused .sf-spin .strip,.sf-paused .sf-dots>i,.sf-paused .sf-orbit,.sf-paused .sf-sh,.sf-paused .sf-fx-pulse,
 .sf-still .sf-eff *,.sf-paused .sf-eff *{animation:none}
 .sf-still .sf-spindle,.sf-paused .sf-spindle{--sf-spindle:still}
+/* a block scrolled back into a virtualized main (view.rs `sync_window`): arrivals start
+   already over, loops keep running */
+.sf-back,.sf-back *{animation-delay:-60s!important}
 /* under a sheet (view.rs): every animation holds its frame until the sheet goes, so nothing
    under the dim and blur asks for frames */
 .sf-covered *,.sf-covered ::before,.sf-covered ::after{animation-play-state:paused!important}

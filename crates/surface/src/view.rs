@@ -624,40 +624,47 @@ impl Drawn {
 struct Window {
 	/// `main`'s `version` (its child list) `extents` and `sigs` follow;
 	/// `u64::MAX`: take them again.
-	version: u64,
+	version:   u64,
 	/// `main`'s `subtree` stamp they were brought up to: only blocks
 	/// stamped later changed since.
-	subtree: u64,
+	subtree:   u64,
 	/// Each block's extent ([`State::extent`]), in `main`'s order.
-	extents: Vec<f32>,
+	extents:   Vec<f32>,
 	/// Each block's [`decor_sig`], in `main`'s order.
-	sigs:    Vec<u64>,
+	sigs:      Vec<u64>,
 	/// Index in `main`'s children of the first block mounted.
-	first:   usize,
+	first:     usize,
 	/// A measurement moved a mounted block's extent: the next sync picks
 	/// the window again.
-	moved:   bool,
+	moved:     bool,
 	/// The spacers' heights as set (CSS px; NaN: not yet).
-	pads:    [f32; 2],
+	pads:      [f32; 2],
 	/// The elements placed in `main`, in order (spacers included).
-	order:   Vec<NodeId>,
+	order:     Vec<NodeId>,
+	/// `main`'s blocks as of the last pick, mounted or not: one mounted
+	/// later that is listed here scrolled back into view.
+	listed:    FxHashSet<Arc<str>>,
+	/// `main`'s `version` `listed` follows (`u64::MAX`: none yet).
+	listed_at: u64,
 	/// The previous `order`'s buffer, reused for the next.
-	spare:   Vec<NodeId>,
+	spare:     Vec<NodeId>,
 }
 
 impl Window {
 	/// Nothing taken yet.
 	const fn new() -> Self {
 		Self {
-			version: u64::MAX,
-			subtree: 0,
-			extents: Vec::new(),
-			sigs:    Vec::new(),
-			first:   0,
-			moved:   false,
-			pads:    [f32::NAN; 2],
-			order:   Vec::new(),
-			spare:   Vec::new(),
+			version:   u64::MAX,
+			subtree:   0,
+			extents:   Vec::new(),
+			sigs:      Vec::new(),
+			first:     0,
+			moved:     false,
+			pads:      [f32::NAN; 2],
+			order:     Vec::new(),
+			listed:    FxHashSet::with_hasher(rustc_hash::FxBuildHasher),
+			listed_at: u64::MAX,
+			spare:     Vec::new(),
 		}
 	}
 }
@@ -1208,7 +1215,6 @@ impl View {
 			if !cx.st.window.moved {
 				break;
 			}
-			eprintln!("DBG reround");
 			let main = cx.st.regions[0];
 			changed |= sync_region(&mut cx, "main", main, false);
 			changed |= fit_pass(&mut cx, false);
@@ -2306,11 +2312,6 @@ fn sync_window<A: HasUi>(
 	if first > last {
 		first = last;
 	}
-	{
-		let a: f32 = extents[..first].iter().sum::<f32>() + cx.st.spacing.1;
-		let b: f32 = a + extents[first..last].iter().sum::<f32>();
-		eprintln!("DBG window vp=({top:.0},{bottom:.0}) mounted=({a:.0},{b:.0}) first={first} last={last}");
-	}
 	for (i, h) in extents.iter().enumerate() {
 		if i < first {
 			above += h;
@@ -2337,9 +2338,21 @@ fn sync_window<A: HasUi>(
 		order.push(pad_top);
 	}
 	for id in window {
+		// A block `main` already listed at the last pick scrolls back into
+		// the window rather than arriving: `.sf-back` skips its arrival
+		// animations, which would fade in every block a scroll remounts.
+		let back = !cx.st.nodes.contains_key(&**id) && cx.st.window.listed.contains(id);
 		if let Some(el) = sync_node(cx, id) {
+			if back {
+				cx.ui.add_class(el, "sf-back");
+			}
 			order.push(el);
 		}
+	}
+	if cx.st.window.listed_at != node.version() {
+		cx.st.window.listed_at = node.version();
+		cx.st.window.listed.clear();
+		cx.st.window.listed.extend(ids.iter().cloned());
 	}
 	if below > 0.0 {
 		order.push(pad_bottom);
@@ -2347,7 +2360,10 @@ fn sync_window<A: HasUi>(
 	// A spacer replaces the omitted blocks' extents minus its own gap.
 	// Empty spacers stay detached so :first-child still names the first block.
 	let mut moved = false;
-	for (i, (pad, space)) in [(pad_top, above), (pad_bottom, below)].into_iter().enumerate() {
+	for (i, (pad, space)) in [(pad_top, above), (pad_bottom, below)]
+		.into_iter()
+		.enumerate()
+	{
 		let height = cx.st.css((space - gap).max(0.0));
 		if cx.st.window.pads[i] != height {
 			cx.st.window.pads[i] = height;
@@ -2834,10 +2850,7 @@ fn repin<A: 'static>(ui: &mut Ui<A>, st: &mut State) {
 /// `main`'s resolved row gap and content top (px), after layout.
 fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 	let main = ui.node(main);
-	(
-		main.style.computed.px(Property::RowGap, 0.0),
-		main.layout.border[0] + main.layout.padding[0],
-	)
+	(main.style.computed.px(Property::RowGap, 0.0), main.layout.border[0] + main.layout.padding[0])
 }
 
 /// Runs the fits due (see the module docs); true when any ran.
