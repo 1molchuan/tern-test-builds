@@ -132,7 +132,7 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str) {
 	let (message, detail, buttons, choices) =
 		match paste::prepare(text, &app.session.settings.paste, target) {
 			Paste::Ready(text) => {
-				app.session.paste_into(pane, &text);
+				app.paste_into(pane, &text);
 				return;
 			},
 			Paste::Dangerous { text, sanitized } => (
@@ -245,7 +245,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		Ask::Link { open, .. } if button == 0 => open(app),
 		Ask::Link { url, .. } if button == 1 => app.ui.input.copied = Some(url),
 		Ask::Paste { pane, mut choices } if button < choices.len() => {
-			app.session.paste_into(pane, &choices.swap_remove(button));
+			app.paste_into(pane, &choices.swap_remove(button));
 		},
 		Ask::Quit { targets, force } => {
 			let signal = match (force, button) {

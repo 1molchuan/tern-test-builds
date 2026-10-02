@@ -534,6 +534,16 @@ impl Tern {
 		self.session.publish();
 	}
 
+	/// Pastes `text` into pane `pane` at its cursor (bracketed when its
+	/// program asked) and brings the pane's view back to the live end, as
+	/// typing does ([`stencil_termview::Grid::show_input`]).
+	pub fn paste_into(&mut self, pane: u64, text: &str) {
+		self.session.paste_into(pane, text);
+		if let Some(GridMut { ui, grid, term: Some(term) }) = self.grid(pane) {
+			grid.show_input(ui, term);
+		}
+	}
+
 	/// Applies terminal output and re-renders what changed: output alone
 	/// re-syncs only the views that show screens ([`Self::render_screens`]).
 	pub fn poll(&mut self) {

@@ -765,7 +765,7 @@ pub fn insert_paths(app: &mut Tern) {
 	};
 	let mut text = crate::browse::insert_text(&cwd, &paths);
 	text.push(' ');
-	app.session.paste_into(id, &text);
+	app.paste_into(id, &text);
 	app.render();
 }
 

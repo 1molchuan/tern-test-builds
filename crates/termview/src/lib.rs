@@ -223,8 +223,9 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// characters at once. Hosts may rewrite or confirm it first (Tern:
 	/// kitty's `paste_actions`).
 	fn grid_paste(&mut self, id: u64, text: &str) {
-		if let Some(GridMut { term: Some(term), .. }) = self.grid(id) {
+		if let Some(GridMut { ui, grid, term: Some(term) }) = self.grid(id) {
 			term.paste(text);
+			grid.show_input(ui, term);
 		}
 	}
 
@@ -1709,6 +1710,25 @@ impl Grid {
 		self.anchor = None;
 	}
 
+	/// Tail-locks the view for keys or text the user sends the program, so
+	/// the prompt and what was typed show, as in every terminal; not while
+	/// the docked composer has the keys (the dock is always in view, and
+	/// only sending from it follows).
+	const fn follow_typing(&mut self) {
+		if !self.composer {
+			self.follow();
+		}
+	}
+
+	/// Back to the live end for text the host sends the program for the
+	/// user (a paste, dropped or picked paths), as typing goes: the view
+	/// stays put while the docked composer has the keys.
+	pub fn show_input<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+		if !self.composer {
+			self.scroll_to_end(ui, term);
+		}
+	}
+
 	/// Scrolls `target` into view, placed by `align`.
 	pub fn reveal<A: 'static>(
 		&mut self,
@@ -2337,10 +2357,12 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Press::Send(key, mods) => {
 			if let Some(term) = term.as_deref_mut() {
-				// Sending from the composer brings the reply into view, like
-				// a chat: the view follows the transcript's end again.
-				if key == TermKey::Enter && mods == Mods::EMPTY && grid.composer {
+				// A plain Return follows the live end even from the
+				// composer: sending brings the reply into view, like a chat.
+				if key == TermKey::Enter && mods == Mods::EMPTY {
 					grid.follow();
+				} else {
+					grid.follow_typing();
 				}
 				grid.predict.key(stroke(key, mods), term.screen(), ui.now);
 				send_key(term, key, mods, pressed.us_char());
@@ -2348,6 +2370,7 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Press::Bytes(bytes) => {
 			if let Some(term) = term.as_deref_mut() {
+				grid.follow_typing();
 				grid
 					.predict
 					.key(predict::Stroke::Other, term.screen(), ui.now);
@@ -2417,6 +2440,7 @@ fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 			if typed == predict::Stroke::Other {
 				pasted = true;
 			} else {
+				grid.follow_typing();
 				term.write(text.as_bytes());
 				grid.draw(ui, term);
 			}

@@ -793,11 +793,11 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 		app.session.navigate(pane, &url);
 	} else if has_surface(app, pane) {
 		let text = browse::attach_text(&p.cwd, &paths);
-		app.session.paste_into(pane, &text);
+		app.paste_into(pane, &text);
 	} else {
 		let mut text = browse::insert_text(&p.cwd, &paths);
 		text.push(' ');
-		app.session.paste_into(pane, &text);
+		app.paste_into(pane, &text);
 	}
 	app.session.focus(pane);
 	keys_to_pane(app);

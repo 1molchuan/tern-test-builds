@@ -437,15 +437,17 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) 
 				if doc.read_only() {
 					return;
 				}
+				let head = view.sels.primary().head;
 				view.preedit = (!text.is_empty()).then_some((text, cursor));
-				let line = doc.text.byte_to_line(view.sels.primary().head);
+				let line = doc.text.byte_to_line(head);
 				for row in &mut view.frame.borrow_mut().rows {
 					if row.line == line {
 						row.line = usize::MAX;
 					}
 				}
 				view.epoch = ui.now;
-				view.layout(ui, &doc);
+				// Composing brings the caret into view, as typing does.
+				view.reveal(ui, &doc, head, false);
 			}
 		},
 		BeforeInput::Command(cmd) => command(app, id, slot, cmd),
