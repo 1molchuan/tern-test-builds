@@ -103,8 +103,8 @@ pub enum Op {
 		/// New name.
 		to:   String,
 	},
-	/// Delete a local branch (never the checked-out one).
-	DeleteBranch(String),
+	/// Delete local branches in one go (none checked out in any worktree).
+	DeleteBranches(Vec<String>),
 	/// Delete a branch on its remote (`git push <remote> --delete <name>`).
 	DeleteRemoteBranch {
 		/// The remote.
@@ -298,7 +298,16 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::CheckoutDetached(rev) => checkout_detached(repo, rev),
 		Op::CreateBranch { name, at } => create_branch(repo, name, at.as_deref()),
 		Op::RenameBranch { from, to } => rename_branch(repo, from, to),
-		Op::DeleteBranch(name) => delete_branch(repo, name),
+		Op::DeleteBranches(names) => {
+			let deleted = delete_branches(repo, names.iter().map(String::as_str))?;
+			let message = match deleted.as_slice() {
+				[] => String::from("Nothing to delete"),
+				[(name, _)] => format!("Deleted {name}"),
+				all => format!("Deleted {} branches", all.len()),
+			};
+			let record = (!deleted.is_empty()).then_some(Record::BranchDelete { branches: deleted });
+			Ok(Outcome { message, record })
+		},
 		Op::DeleteRemoteBranch { remote, name } => {
 			git(repo, &["push", remote, "--delete", name])?;
 			Ok(toast(format!("Deleted {remote}/{name}")))
@@ -380,7 +389,7 @@ pub(crate) const fn kind(op: &Op) -> &'static str {
 		Op::CheckoutDetached(_) => "checkout_detached",
 		Op::CreateBranch { .. } => "create_branch",
 		Op::RenameBranch { .. } => "rename_branch",
-		Op::DeleteBranch(_) => "delete_branch",
+		Op::DeleteBranches(_) => "delete_branches",
 		Op::DeleteRemoteBranch { .. } => "delete_remote_branch",
 		Op::FastForward(_) => "fast_forward",
 		Op::FastForwardTo { .. } => "fast_forward_to",
@@ -506,7 +515,11 @@ pub(crate) fn git(repo: &Repo, args: &[&str]) -> Result<String, GitError> {
 }
 
 /// [`git`] with `input` on stdin.
-fn git_input(repo: &Repo, args: &[&str], input: Option<&[u8]>) -> Result<String, GitError> {
+pub(crate) fn git_input(
+	repo: &Repo,
+	args: &[&str],
+	input: Option<&[u8]>,
+) -> Result<String, GitError> {
 	let mut command = repo.command(args);
 	command.env("GIT_EDITOR", "true");
 	let out = run(command, &repo.config.program, args, input)?;
@@ -880,19 +893,57 @@ fn rename_branch(repo: &Repo, from: &str, to: &str) -> Result<Outcome, GitError>
 	})
 }
 
-/// Deletes local branch `name` (merged or not), never the checked-out one.
-fn delete_branch(repo: &Repo, name: &str) -> Result<Outcome, GitError> {
-	let name = required(name, "branch name")?;
-	if current_branch(repo)?.as_deref() == Some(name) {
+/// Deletes local branches `names` (merged or not) in one `git branch -D`;
+/// returns each deleted branch with its tip, in `names` order.
+///
+/// Every name is checked first, so a refusal deletes nothing (git itself
+/// would delete the others and fail on the refused one).
+///
+/// # Errors
+/// [`GitError::Invalid`] for an empty name, a missing branch, or one checked
+/// out in any worktree (this one included); the git error.
+pub(crate) fn delete_branches<'a>(
+	repo: &Repo,
+	names: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<(String, Oid)>, GitError> {
+	let names = names
+		.into_iter()
+		.map(|name| required(name, "branch name"))
+		.collect::<Result<Vec<_>, _>>()?;
+	if names.is_empty() {
+		return Ok(Vec::new());
+	}
+	let held = crate::read::checked_out(repo)?;
+	if let Some(name) = names.iter().find(|name| held.iter().any(|h| h == *name)) {
 		return Err(GitError::Invalid(format!("cannot delete {name}: it is checked out")));
 	}
-	let target = rev(repo, &format!("refs/heads/{name}"))?
-		.ok_or_else(|| GitError::Invalid(format!("no branch named {name}")))?;
-	git(repo, &["branch", "-D", name])?;
-	Ok(Outcome {
-		message: format!("Deleted {name}"),
-		record:  Some(Record::BranchDelete { branch: name.to_owned(), target }),
-	})
+	// One `for-each-ref` for every tip: a pattern also matches the refs under
+	// it (`refs/heads/a` → `refs/heads/a/b`), so lookups are exact.
+	let patterns: Vec<String> = names
+		.iter()
+		.map(|name| format!("refs/heads/{name}"))
+		.collect();
+	let mut args = vec!["for-each-ref", "--format=%(refname) %(objectname)"];
+	args.extend(patterns.iter().map(String::as_str));
+	let out = repo.git(&args)?;
+	let tips: Vec<(&str, &str)> = out
+		.lines()
+		.filter_map(|line| line.strip_prefix("refs/heads/")?.split_once(' '))
+		.collect();
+	let deleted = names
+		.iter()
+		.map(|&name| {
+			tips
+				.iter()
+				.find(|(branch, _)| *branch == name)
+				.map(|(_, tip)| (name.to_owned(), (*tip).to_owned()))
+				.ok_or_else(|| GitError::Invalid(format!("no branch named {name}")))
+		})
+		.collect::<Result<Vec<_>, _>>()?;
+	let mut args = vec!["branch", "-D", "--"];
+	args.extend(&names);
+	git(repo, &args)?;
+	Ok(deleted)
 }
 
 /// Fast-forwards local branch `target` to `source`: a merge when `target` is
@@ -1484,15 +1535,53 @@ pub(crate) mod tests {
 
 		t.exec(Op::RenameBranch { from: String::from("x"), to: String::from("y") });
 		assert_eq!(t.branch().as_deref(), Some("y"));
-		let current = execute(&t.repo, &Op::DeleteBranch(String::from("y")));
+		let current = execute(&t.repo, &Op::DeleteBranches(vec![String::from("y")]));
 		assert!(matches!(current, Err(GitError::Invalid(_))));
 		t.exec(Op::Checkout(String::from("main")));
-		let outcome = t.exec(Op::DeleteBranch(String::from("y")));
+		let outcome = t.exec(Op::DeleteBranches(vec![String::from("y")]));
 		assert!(!local_exists(&t.repo, "y").unwrap());
+		assert_eq!(outcome.message, "Deleted y");
 		assert_eq!(
 			outcome.record,
-			Some(Record::BranchDelete { branch: String::from("y"), target: first })
+			Some(Record::BranchDelete { branches: vec![(String::from("y"), first)] })
 		);
+	}
+
+	#[test]
+	fn delete_branches_all_or_none() {
+		let t = TempRepo::with_commit();
+		let first = t.head();
+		t.write("a.txt", "two\n");
+		let second = t.commit("second");
+		t.git(&["branch", "feature/a", &first]);
+		t.git(&["branch", "feature/ab"]);
+		let wt = t.dir.join("linked");
+		t.git(&["worktree", "add", "-q", "-b", "feature/wt", &wt.to_string_lossy()]);
+
+		// A branch checked out in a linked worktree, or a missing one, refuses
+		// the whole batch before git deletes the rest. `feature` is only a
+		// folder: its `for-each-ref` pattern matches the branches under it.
+		for refused in ["feature/wt", "feature"] {
+			let names = vec![String::from("feature/ab"), String::from(refused)];
+			let result = execute(&t.repo, &Op::DeleteBranches(names));
+			assert!(matches!(result, Err(GitError::Invalid(_))), "{refused}: {result:?}");
+			assert!(local_exists(&t.repo, "feature/ab").unwrap(), "{refused}");
+		}
+
+		let names = vec![String::from("feature/a"), String::from("feature/ab")];
+		let outcome = t.exec(Op::DeleteBranches(names));
+		assert_eq!(outcome.message, "Deleted 2 branches");
+		assert_eq!(
+			outcome.record,
+			Some(Record::BranchDelete {
+				branches: vec![
+					(String::from("feature/a"), first),
+					(String::from("feature/ab"), second),
+				],
+			})
+		);
+		assert!(!local_exists(&t.repo, "feature/a").unwrap());
+		assert!(!local_exists(&t.repo, "feature/ab").unwrap());
 	}
 
 	#[test]

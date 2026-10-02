@@ -548,7 +548,7 @@ mod tests {
 	fn failed_op_and_read_are_reported() {
 		let t = TempRepo::with_commit();
 		let worker = Worker::spawn(t.repo.clone(), None, || {});
-		let op = worker.submit(Job::Op(Op::DeleteBranch(String::from("main"))));
+		let op = worker.submit(Job::Op(Op::DeleteBranches(vec![String::from("main")])));
 		let detail = worker.submit(Job::Detail { id: String::from("0000000"), tree: false });
 		let events = drain_until(&worker, |events| events.iter().any(|(t, _)| *t == detail));
 		assert!(

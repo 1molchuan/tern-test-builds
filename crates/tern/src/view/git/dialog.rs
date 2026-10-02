@@ -253,7 +253,7 @@ pub fn demo(app: &mut Tern, origin: &Origin, name: &str) -> bool {
 			),
 			action: String::from("Delete branch"),
 			danger: true,
-			op:     Op::DeleteBranch(branch),
+			op:     Op::DeleteBranches(vec![branch]),
 		},
 		"discard" => Form::DiscardRows,
 		"ai-stage" => Form::AiStage,

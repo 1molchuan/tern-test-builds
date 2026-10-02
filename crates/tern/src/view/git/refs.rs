@@ -17,7 +17,8 @@
 //!
 //! Rows and chips: click jumps to the ref's commit in a git block on the
 //! repository ([`super::reveal`]), double-click checks it out, right-click
-//! (or ⌃-click) opens its menu, branches and tags drag onto each other
+//! (or ⌃-click) opens its menu (a branch folder's deletes the branches under
+//! it, [`menus::branch_folder`]), branches and tags drag onto each other
 //! ([`super::refdrag`]); ↑↓ move between them, ⏎ activates. Each section
 //! rebuilds only when its content changes.
 
@@ -1310,6 +1311,9 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 		Item::Remote { remote, name, .. } => menus::branch(app, &origin, name, Some(remote), x, y),
 		Item::Tag { name, .. } => menus::tag(app, &origin, name, x, y),
 		Item::Stash { index, .. } => menus::stash(app, &origin, *index, x, y),
+		Item::Folder { key, .. } if key.starts_with("b:") => {
+			menus::branch_folder(app, &origin, &key[2..], x, y);
+		},
 		Item::Folder { key, .. } if key.starts_with("r:") => {
 			let remote = key[2..].to_owned();
 			let items = vec![

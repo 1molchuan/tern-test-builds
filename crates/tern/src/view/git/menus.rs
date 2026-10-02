@@ -1,16 +1,16 @@
 //! Git context menus, and the external-tool actions they offer.
 //!
-//! Menus: commit, branch, tag, stash, file, ref drop and picked diff rows,
-//! each about a repository ([`Origin`]). Actions: copy, reveal, open in the
-//! default app, the external editor, a shell block in the repository and a
-//! remote's web page in a browser block. The menus are Tern's popovers
-//! ([`crate::view::menus`]): one is open at a time, and any press outside it
-//! or Escape closes it.
+//! Menus: commit, branch, branch folder, tag, stash, file, ref drop and
+//! picked diff rows, each about a repository ([`Origin`]). Actions: copy,
+//! reveal, open in the default app, the external editor, a shell block in
+//! the repository and a remote's web page in a browser block. The menus are
+//! Tern's popovers ([`crate::view::menus`]): one is open at a time, and any
+//! press outside it or Escape closes it.
 
 use std::path::{Path, PathBuf};
 
 use stencil_git::{
-	model::{DiffRequest, Head, ResetMode, Scope},
+	model::{DiffRequest, Head, ResetMode, Scope, Snapshot},
 	notes::Level,
 	ops::Op,
 	repo::{OpenMode, RowAction},
@@ -19,7 +19,7 @@ use stencil_icons::Icon;
 use stencil_kit::{MenuHandle, MenuItem};
 use stencil_ui::NodeId;
 
-use super::{Origin, dialog::Form};
+use super::{Origin, dialog::Form, fmt};
 use crate::{layout::Axis, view::Tern};
 
 /// Opens `items` with the top-left corner at viewport (`x`, `y`), shifted
@@ -239,7 +239,7 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 					body:   String::from("The branch reference is removed; undo restores it."),
 					action: String::from("Delete"),
 					danger: true,
-					op:     Op::DeleteBranch(n.clone()),
+					op:     Op::DeleteBranches(vec![n.clone()]),
 				});
 			}));
 		}
@@ -273,6 +273,130 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 	items.push(MenuItem::separator());
 	items.push(item("Copy branch name", Icon::Copy, move |app| copy(app, &full)));
 	open_at(app, x, y, items);
+}
+
+/// The local branches under a branch folder, as its menu deletes them.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct FolderBranches {
+	/// Deletable: checked out in no worktree.
+	free: Vec<String>,
+	/// The deletable ones whose upstream is gone.
+	gone: Vec<String>,
+	/// Checked out here or in a linked worktree (git refuses to delete them).
+	held: Vec<String>,
+}
+
+impl FolderBranches {
+	/// The local branches of `snap` under folder `path` (`feature/ui`: every
+	/// `feature/ui/…`, never `feature/uix`).
+	fn of(snap: &Snapshot, path: &str) -> Self {
+		let mut folder = Self::default();
+		let under = snap.branches.iter().filter(|b| {
+			b.remote.is_none()
+				&& b
+					.name
+					.strip_prefix(path)
+					.is_some_and(|rest| rest.starts_with('/'))
+		});
+		for b in under {
+			let held = b.current
+				|| snap
+					.worktrees
+					.iter()
+					.any(|w| w.branch.as_deref() == Some(b.name.as_str()));
+			if held {
+				folder.held.push(b.name.clone());
+				continue;
+			}
+			if b.gone {
+				folder.gone.push(b.name.clone());
+			}
+			folder.free.push(b.name.clone());
+		}
+		folder
+	}
+}
+
+/// The menu for branch folder `path` (`feature/ui`) in the Refs tab: delete
+/// every branch under it, or only those whose upstream is gone (the
+/// checked-out ones stay); copy its prefix.
+pub fn branch_folder(app: &mut Tern, origin: &Origin, path: &str, x: f32, y: f32) {
+	let Some(folder) = app
+		.session
+		.repos
+		.get(&origin.root)
+		.map(|r| FolderBranches::of(&r.snap, path))
+	else {
+		return;
+	};
+	let prefix = format!("{path}/");
+	let FolderBranches { free, gone, held } = folder;
+	let mut items = Vec::new();
+	if free.is_empty() {
+		items.push(
+			MenuItem::new("Delete branches…")
+				.lead(Icon::Trash)
+				.disabled(true),
+		);
+	} else {
+		if !gone.is_empty() && gone.len() < free.len() {
+			let label = format!("Delete {}…", fmt::count(gone.len(), "gone branch", "gone branches"));
+			let (o, p, h) = (origin.clone(), prefix.clone(), held.clone());
+			items.push(item(&label, Icon::Trash, move |app| {
+				confirm_delete(app, &o, &p, "gone branches", gone.clone(), &h);
+			}));
+		}
+		let label = format!("Delete {}…", fmt::count(free.len(), "branch", "branches"));
+		let (o, p) = (origin.clone(), prefix.clone());
+		items.push(item(&label, Icon::Trash, move |app| {
+			confirm_delete(app, &o, &p, "branches", free.clone(), &held);
+		}));
+	}
+	items.push(MenuItem::separator());
+	items.push(item("Copy prefix", Icon::Copy, move |app| copy(app, &prefix)));
+	open_at(app, x, y, items);
+}
+
+/// Asks before deleting `names`, the `what` (`branches`, `gone branches`)
+/// under `prefix`; the body also names the `held` ones that stay.
+fn confirm_delete(
+	app: &mut Tern,
+	origin: &Origin,
+	prefix: &str,
+	what: &str,
+	names: Vec<String>,
+	held: &[String],
+) {
+	let (title, deleted) = match names.as_slice() {
+		[one] => (format!("Delete {one}?"), format!("{one} is removed; undo restores it.")),
+		all => (
+			format!("Delete {} {what} under {prefix}?", all.len()),
+			format!("{} are removed; undo restores them.", names_line(all)),
+		),
+	};
+	let kept = match held {
+		[] => String::new(),
+		[one] => format!(" {one} stays: it is checked out."),
+		all => format!(" {} stay: they are checked out.", names_line(all)),
+	};
+	super::dialog::open(app, origin, Form::Confirm {
+		title,
+		body: format!("{deleted}{kept}"),
+		action: String::from("Delete"),
+		danger: true,
+		op: Op::DeleteBranches(names),
+	});
+}
+
+/// `a`, `a and b`, `a, b and c`, or the first three `and N more`.
+fn names_line(names: &[String]) -> String {
+	const SHOWN: usize = 3;
+	match names {
+		[] => String::new(),
+		[one] => one.clone(),
+		[init @ .., last] if names.len() <= SHOWN => format!("{} and {last}", init.join(", ")),
+		_ => format!("{} and {} more", names[..SHOWN].join(", "), names.len() - SHOWN),
+	}
 }
 
 /// The tag menu.
@@ -748,7 +872,53 @@ pub fn remote_page(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-	use super::remote_page;
+	use stencil_git::model::{Branch, Snapshot, Worktree};
+
+	use super::{FolderBranches, remote_page};
+
+	/// A branch tipped at a dummy commit.
+	fn branch(name: &str, remote: Option<&str>, gone: bool, current: bool) -> Branch {
+		Branch {
+			name: name.to_owned(),
+			remote: remote.map(str::to_owned),
+			target: String::from("0123456789abcdef0123456789abcdef01234567"),
+			upstream: None,
+			ahead: 0,
+			behind: 0,
+			gone,
+			current,
+		}
+	}
+
+	#[test]
+	fn folder_holds_only_its_deletable_locals() {
+		let snap = Snapshot {
+			branches: vec![
+				branch("feature/ui/a", None, true, false),
+				branch("feature/ui/deep/b", None, false, false),
+				branch("feature/ui/here", None, false, true),
+				branch("feature/ui/linked", None, true, false),
+				branch("feature/uix", None, false, false),
+				// Remote `feature`'s `ui/c`: remote-tracking names carry the remote.
+				branch("feature/ui/c", Some("feature"), false, false),
+			],
+			worktrees: vec![Worktree {
+				name:    String::from("linked"),
+				path:    "/tmp/linked".into(),
+				branch:  Some(String::from("feature/ui/linked")),
+				head:    None,
+				changes: 0,
+				locked:  false,
+			}],
+			..Snapshot::default()
+		};
+		let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		assert_eq!(FolderBranches::of(&snap, "feature/ui"), FolderBranches {
+			free: names(&["feature/ui/a", "feature/ui/deep/b"]),
+			gone: names(&["feature/ui/a"]),
+			held: names(&["feature/ui/here", "feature/ui/linked"]),
+		});
+	}
 
 	#[test]
 	fn remotes_map_to_their_web_pages() {

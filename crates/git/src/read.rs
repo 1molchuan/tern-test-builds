@@ -724,6 +724,16 @@ fn worktrees(repo: &Repo) -> Result<Vec<Worktree>, GitError> {
 		.collect())
 }
 
+/// The branches checked out in any worktree of `repo`, this one included
+/// (git refuses to delete them).
+pub(crate) fn checked_out(repo: &Repo) -> Result<Vec<String>, GitError> {
+	let out = repo.git(&["worktree", "list", "--porcelain"])?;
+	Ok(parse_worktrees(&out)
+		.into_iter()
+		.filter_map(|w| w.worktree.branch)
+		.collect())
+}
+
 /// `path` with symlinks resolved (`/tmp` → `/private/tmp`), else as given.
 fn canonical(path: &Path) -> PathBuf {
 	fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())

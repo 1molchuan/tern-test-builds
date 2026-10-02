@@ -8,13 +8,15 @@
 //! | reset | `Head` with its mode | `reset --<mode> before` | `reset --<mode> after` |
 //! | checkout | `Checkout` | check out `previous` | check out `target` |
 //! | create branch | `BranchCreate` | back to `previous`, delete the branch if it still points at `target` | recreate and check out |
-//! | delete branch | `BranchDelete` | recreate at `target` | delete again |
+//! | delete branches | `BranchDelete` | recreate each at its tip, all or none | delete again |
 //! | rename branch | `BranchRename` | rename back | rename again |
+
+use std::fmt::Write as _;
 
 use crate::{
 	GitError, Repo,
 	model::{Oid, ResetMode},
-	ops::{current_branch, git, rev, switch_to},
+	ops::{current_branch, delete_branches, git, git_input, rev, switch_to},
 };
 
 /// One undoable change.
@@ -47,12 +49,10 @@ pub enum Record {
 		/// What was checked out before (branch name or commit id).
 		previous: String,
 	},
-	/// A branch was deleted.
+	/// Branches were deleted.
 	BranchDelete {
-		/// Its name.
-		branch: String,
-		/// Its commit.
-		target: Oid,
+		/// Each one's name and tip.
+		branches: Vec<(String, Oid)>,
 	},
 	/// A branch was renamed.
 	BranchRename {
@@ -82,7 +82,10 @@ impl Record {
 				format!("checkout of {}", crate::model::short(target))
 			},
 			Self::BranchCreate { branch, .. } => format!("create branch {branch}"),
-			Self::BranchDelete { branch, .. } => format!("delete branch {branch}"),
+			Self::BranchDelete { branches } => match branches.as_slice() {
+				[(branch, _)] => format!("delete branch {branch}"),
+				all => format!("delete {} branches", all.len()),
+			},
 			Self::BranchRename { from, to } => format!("rename {from} → {to}"),
 		}
 	}
@@ -108,8 +111,13 @@ pub fn undo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 				},
 			}
 		},
-		Record::BranchDelete { branch, target } => {
-			git(repo, &["branch", branch, target])?;
+		Record::BranchDelete { branches } => {
+			// One transaction: a branch recreated since fails the lot.
+			let mut script = String::new();
+			for (branch, target) in branches {
+				let _ = writeln!(script, "create refs/heads/{branch} {target}");
+			}
+			git_input(repo, &["update-ref", "--stdin"], Some(script.as_bytes()))?;
 			Ok(())
 		},
 		Record::BranchRename { from, to } => rename(repo, to, from),
@@ -128,11 +136,9 @@ pub fn redo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 			git(repo, &["switch", "-c", branch, target])?;
 			Ok(())
 		},
-		Record::BranchDelete { branch, .. } => {
-			if current_branch(repo)?.as_deref() == Some(branch.as_str()) {
-				return Err(GitError::Invalid(format!("cannot delete {branch}: it is checked out")));
-			}
-			delete(repo, branch)
+		Record::BranchDelete { branches } => {
+			delete_branches(repo, branches.iter().map(|(branch, _)| branch.as_str()))?;
+			Ok(())
 		},
 		Record::BranchRename { from, to } => rename(repo, from, to),
 	}
@@ -245,16 +251,27 @@ mod tests {
 	}
 
 	#[test]
-	fn delete_branch_round_trip() {
+	fn delete_branches_round_trip() {
 		let t = TempRepo::with_commit();
-		t.git(&["branch", "gone"]);
-		let target = t.rev("gone");
-		let record = record_of(&t, Op::DeleteBranch(String::from("gone")));
+		let first = t.head();
+		t.git(&["branch", "feature/a"]);
+		t.write("a.txt", "two\n");
+		let second = t.commit("second");
+		t.git(&["branch", "feature/b"]);
+		let names = vec![String::from("feature/a"), String::from("feature/b")];
+		let record = record_of(&t, Op::DeleteBranches(names));
 		undo(&t.repo, &record).unwrap();
-		assert_eq!(t.rev("gone"), target);
+		assert_eq!(t.rev("feature/a"), first);
+		assert_eq!(t.rev("feature/b"), second);
 		assert_eq!(t.branch().as_deref(), Some("main"));
 		redo(&t.repo, &record).unwrap();
-		assert!(!local_exists(&t.repo, "gone").unwrap());
+		assert!(!local_exists(&t.repo, "feature/a").unwrap());
+		assert!(!local_exists(&t.repo, "feature/b").unwrap());
+
+		// One branch recreated since: undo restores none of them.
+		t.git(&["branch", "feature/b"]);
+		assert!(undo(&t.repo, &record).is_err());
+		assert!(!local_exists(&t.repo, "feature/a").unwrap());
 	}
 
 	#[test]
