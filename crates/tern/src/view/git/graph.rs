@@ -19,7 +19,7 @@
 //! lane's vertical with a rounded corner; dots, hollow merge rings, avatars
 //! at the start of an author's run, an accent halo on `HEAD` and a dashed
 //! ring on unpushed commits; behind the node a faint band of its lane color
-//! runs to the column's edge, closed there by a solid lane bar.
+//! runs to the column's edge, where the message cell's lane bar closes it.
 
 use std::{
 	cell::Cell,
@@ -67,11 +67,9 @@ const AVATAR_R: f32 = 8.0;
 /// Width of the lane-colored ring around a lane avatar (px; `.kg-av`'s
 /// box shadow).
 const AVATAR_RING: f32 = 2.0;
-/// Inset of a commit row's lane band from the row's top and bottom (px).
+/// Inset of a commit row's lane band from the row's top and bottom (px;
+/// `.kg-bar` matches it).
 const BAND_INSET: f32 = 3.0;
-/// Width of the lane bar closing a commit row's band at the column's edge
-/// (px).
-const BAR_W: f32 = 2.0;
 /// Working-tree node radius (px).
 const WIP_R: f32 = 4.5;
 /// Dash pattern of working-tree connectors (a period dividing [`ROW_H`]
@@ -1316,8 +1314,9 @@ fn fill_commit(
 		app.ui.set_style_prop(av, "left", &format!("{x}px"));
 		app.ui.toggle_class(av, "head", head);
 	}
-	// Message, author, date, SHA.
+	// Message (after the lane bar closing the band), author, date, SHA.
 	let ui = &mut app.ui;
+	ui!(ui, slot.msg => <span class="kg-bar" class={&format!("l{color}")}/>);
 	ui!(ui, slot.msg => <span class="kg-subj">{commit.subject.clone()}</span>);
 	if !commit.summary.is_empty() {
 		ui!(ui, slot.msg => <span class="kg-sum">{commit.summary.clone()}</span>);
@@ -1989,7 +1988,7 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 	let center = node.map(|n| at(n.lane, Y::Mid));
 	let clearance = node.map_or(0.0, |n| n.kind.clearance() * z);
 	// A commit's band: a faint strip of its lane color from the node to the
-	// column's edge, closed there by a solid bar.
+	// column's edge (the message cell's `.kg-bar` closes it).
 	if let (Some(n), Some(c)) = (node, center)
 		&& n.kind != NodeKind::Wip
 	{
@@ -2005,8 +2004,6 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 			c[0]
 		};
 		scene.fill(gfx::Rect::new(left, y, (right - left).max(0.0), h), gfx::Radii::ZERO, &band);
-		let bar = gfx::Rect::new(right - BAR_W * z, y, BAR_W * z, h);
-		scene.fill(bar, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 	}
 	// Accent halo behind the checked-out commit.
 	if let (Some(n), Some(c)) = (node, center)

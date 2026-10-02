@@ -82,7 +82,9 @@
 .kg-c.kg-refs{padding:0 6px 0 8px}
 /* lanes and avatars stop at the column's edge; halos may spill into the neighbor rows */
 .kg-c.kg-lanes{overflow-x:clip;overflow-y:visible}
-.kg-c.kg-msg{padding:0 12px 0 8px}
+.kg-c.kg-msg{padding:0 12px 0 10px}
+/* a commit's lane bar, closing the band graph.rs paints from its node (BAND_INSET) */
+.kg-bar{position:absolute;left:0;top:3px;bottom:3px;width:2px;background:rgb(var(--lr))}
 .kg-subj{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;color:var(--t1)}
 .kg-sum{flex:1 1 0;min-width:0;padding-left:8px;overflow:hidden;text-overflow:ellipsis;color:var(--t3)}
 .kg-row.wip .kg-c.kg-msg{gap:8px}
@@ -171,7 +173,7 @@
 .kg-sk .sk-lane{position:relative;width:var(--kg-lanes);flex:none;height:24px}
 .kg-sk .sk-lane::before{content:"";position:absolute;left:16px;top:0;bottom:0;width:2px;background:var(--l2)}
 .kg-sk .sk-dot{position:absolute;top:7px;width:10px;height:10px;border-radius:50%;background:var(--l3)}
-.kg-sk .sk-msg{flex:0 1 var(--kg-msg);min-width:160px;padding-left:8px}
+.kg-sk .sk-msg{flex:0 1 var(--kg-msg);min-width:160px;padding-left:10px}
 .kg-sk .sk-bar{display:block;height:9px;border-radius:5px;background:var(--l2)}
 .kg-sk .sk-end{flex:none;margin-right:24px}
 
