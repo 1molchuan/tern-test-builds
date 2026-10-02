@@ -12,6 +12,7 @@ use crate::{
 	build::{self, Align, Cell, Col, Item, MAX_ROWS, Node, NodeExt, Span, TreeNode, Truncate},
 	collect,
 	command::Command,
+	parse,
 };
 
 /// Options of `git` itself that take a value, so `git -C dir status` finds
@@ -392,17 +393,23 @@ fn status_long(lines: &[OutputLine]) -> Option<Status> {
 	let mut s = Status::default();
 	let mut known = false;
 	let mut area: Option<usize> = None;
+	// The rows of an untracked or ignored area, read once it ends.
+	let mut listed: Vec<&str> = Vec::new();
 	let mut diverged = false;
 	for line in lines {
 		let raw = line.text.trim_end();
 		let t = raw.trim_start();
 		if t.is_empty() {
+			list_paths(&mut s, area, &mut listed);
 			area = None;
 			continue;
 		}
 		if raw.len() != t.len() {
-			if let Some(a) = area {
-				status_entry(&mut s.sections[a], a, t);
+			match area {
+				_ if t.starts_with('(') => {},
+				Some(UNTRACKED | IGNORED) => listed.push(t),
+				Some(a) => status_entry(&mut s.sections[a], t),
+				None => {},
 			}
 			continue;
 		}
@@ -446,6 +453,7 @@ fn status_long(lines: &[OutputLine]) -> Option<Status> {
 				s.head.gone = true;
 			}
 		} else if let Some(a) = section(t) {
+			list_paths(&mut s, area, &mut listed);
 			area = Some(a);
 			known = true;
 		} else if t.starts_with("nothing to commit") {
@@ -456,7 +464,20 @@ fn status_long(lines: &[OutputLine]) -> Option<Status> {
 			s.notes.push(t.to_owned());
 		}
 	}
+	list_paths(&mut s, area, &mut listed);
 	known.then_some(s)
+}
+
+/// Takes the untracked or ignored paths `rows` listed under `area`: one per
+/// line, or packed into columns with `column.ui` ([`parse::packed`]).
+fn list_paths(s: &mut Status, area: Option<usize>, rows: &mut Vec<&str>) {
+	let (a, change) = match area {
+		Some(a @ UNTRACKED) => (a, ("untracked", "muted")),
+		Some(a @ IGNORED) => (a, ("ignored", "muted")),
+		_ => return,
+	};
+	s.sections[a].extend(parse::packed(rows).iter().map(|p| entry(change, p)));
+	rows.clear();
 }
 
 /// The area a long-form section header opens.
@@ -471,23 +492,9 @@ fn section(t: &str) -> Option<usize> {
 	})
 }
 
-/// One indented long-form line of area `a`: `modified:   path`, a hint `(use
-/// …)`, or untracked paths (in columns with `column.ui`).
-fn status_entry(entries: &mut Vec<Entry>, a: usize, t: &str) {
-	if t.starts_with('(') {
-		return;
-	}
-	if a == UNTRACKED || a == IGNORED {
-		let change = if a == UNTRACKED {
-			("untracked", "muted")
-		} else {
-			("ignored", "muted")
-		};
-		for p in t.split("  ").map(str::trim).filter(|p| !p.is_empty()) {
-			entries.push(entry(change, p));
-		}
-		return;
-	}
+/// One indented long-form line of a tracked area: `modified:   path (new
+/// commits)`.
+fn status_entry(entries: &mut Vec<Entry>, t: &str) {
 	let Some((c, rest)) = t
 		.split_once(':')
 		.and_then(|(w, rest)| Some((change(w)?, rest)))
@@ -1563,6 +1570,27 @@ mod tests {
 				.iter()
 				.any(|t| spans_text(&t["p"]["spans"]) == "You have unmerged paths.")
 		);
+	}
+
+	/// `column.ui` pads each column by one blank past its longest path, fills
+	/// columns top down, and leaves spaces in paths unquoted.
+	#[test]
+	fn columned_untracked_paths_split_at_column_starts_only() {
+		let v = view(
+			lens("git status"),
+			include_str!("../tests/fixtures/git_tree/status_columns.txt"),
+			0,
+		)
+		.unwrap();
+		assert_eq!(labels(section_of(&v, "untracked")), [
+			"crates/lens/tests/fixtures/rust/just_install.txt",
+			"crates/tern/goldens/fixtures/lens-just.just",
+			"crates/tern/goldens/lens-just.txt",
+			"d1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt",
+			"d2/bb.just",
+			"d2/cccccc.txt",
+			"my file.txt",
+		]);
 	}
 
 	#[test]

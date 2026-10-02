@@ -81,6 +81,47 @@ pub fn columns(lines: &[&str]) -> Option<Columns> {
 	Some(Columns { head: cells(header), rows: rows.iter().map(cells).collect() })
 }
 
+/// Entries packed into aligned columns (git's `column.ui`), down each column
+/// then across; without columns every line is one entry.
+///
+/// Columns start at the same display column on every row, and git pads each
+/// cell by a single blank past the column's longest entry.
+///
+/// A column starts where a visible character follows a blank on the first row
+/// (which fills every column) and on every other row that reaches it, so an
+/// entry holding a space (`my file.txt`) stays whole unless every row breaks
+/// at that column too.
+#[must_use]
+pub fn packed(lines: &[&str]) -> Vec<String> {
+	let laid: Vec<Laid> = lines
+		.iter()
+		.filter(|l| !l.trim().is_empty())
+		.map(|l| Laid::new(l.trim()))
+		.collect();
+	let words: Vec<Vec<(usize, usize)>> = laid.iter().map(Laid::words).collect();
+	let Some(first) = words.first() else {
+		return Vec::new();
+	};
+	let mut starts = vec![0];
+	starts.extend(first.iter().skip(1).map(|w| w.0).filter(|&x| {
+		laid[1..]
+			.iter()
+			.zip(&words[1..])
+			.all(|(l, w)| l.width <= x || w.iter().any(|w| w.0 == x))
+	}));
+	let mut out = Vec::new();
+	for (j, &from) in starts.iter().enumerate() {
+		let to = starts.get(j + 1).copied().unwrap_or(usize::MAX);
+		out.extend(
+			laid.iter()
+				.map(|l| l.slice(from, to).trim())
+				.filter(|cell| !cell.is_empty())
+				.map(str::to_owned),
+		);
+	}
+	out
+}
+
 /// A line laid out in display columns (tabs expanded to 8-column stops).
 struct Laid {
 	/// The text, tabs expanded.
