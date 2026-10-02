@@ -488,6 +488,19 @@ impl ImageView {
 		self.camera.as_ref().map(Camera::rect)
 	}
 
+	/// Whether a press at viewport (`x`, `y`) with event `target` landed on the
+	/// bare stage, off the picture (a lightbox closes on it).
+	pub fn bare_at<A: 'static>(&self, ui: &Ui<A>, target: NodeId, x: f32, y: f32) -> bool {
+		if target != self.stage {
+			return false;
+		}
+		let (Some(cam), Some([px, py])) = (self.camera.as_ref(), self.local(ui, x, y)) else {
+			return true;
+		};
+		let [rx, ry, w, h] = cam.rect();
+		px < rx || py < ry || px > rx + w || py > ry + h
+	}
+
 	/// Why the image cannot be shown (for the file view's error card).
 	pub const fn failure(&self) -> Option<&Failure> {
 		self.failure.as_ref()
