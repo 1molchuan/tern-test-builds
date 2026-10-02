@@ -1381,7 +1381,8 @@ impl Win {
 		seat.event_time.set(None);
 	}
 
-	/// Dispatches the scroll of a pointer frame (none over the frame).
+	/// Dispatches the scroll of a pointer frame (none over the frame); Shift
+	/// turns a vertical wheel horizontal, as on Windows.
 	fn scroll_frame(&self, axes: Axes) {
 		if self.on_frame.get().is_some() {
 			return;
@@ -1398,7 +1399,7 @@ impl Win {
 					f64::from(steps) / 120.0
 				}
 			};
-			let (dx, dy) =
+			let (mut dx, mut dy) =
 				(notches(axes.steps.0, axes.dx) * NOTCH, notches(axes.steps.1, axes.dy) * NOTCH);
 			if held.ctrl && !held.alt && dx == 0.0 && dy != 0.0 {
 				self.dispatch(Event::Magnify {
@@ -1407,6 +1408,9 @@ impl Win {
 					phase: ScrollPhase::None,
 				});
 				return;
+			}
+			if held.shift && dx == 0.0 {
+				(dx, dy) = (dy, 0.0);
 			}
 			self.dispatch(Event::Scroll {
 				pos,

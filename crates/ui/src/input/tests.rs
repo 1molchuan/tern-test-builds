@@ -1250,7 +1250,7 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 	};
 	let path = [inner, outer, body];
 
-	assert_eq!(apply(&mut doc, &path, [0.0, 30.0], false, &chaining), (Some(inner), [0.0, 0.0]));
+	assert_eq!(apply(&mut doc, &path, [0.0, 30.0], &chaining), (Some(inner), [0.0, 0.0]));
 	assert_eq!(doc.node(inner).scroll, [0.0, 50.0]);
 	assert_eq!(doc.node(outer).scroll, [0.0, 20.0], "the rest chains outward");
 	let scrolled: Vec<_> = doc
@@ -1262,12 +1262,12 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 	assert_eq!(scrolled, [(EventKind::Scroll, inner), (EventKind::Scroll, outer)]);
 
 	assert_eq!(
-		apply(&mut doc, &path, [0.0, 500.0], false, &chaining),
+		apply(&mut doc, &path, [0.0, 500.0], &chaining),
 		(Some(outer), [0.0, 420.0]),
 		"what no box took is left"
 	);
 	assert_eq!(doc.node(outer).scroll, [0.0, 100.0], "clamped to the extent");
-	apply(&mut doc, &path, [0.0, -1000.0], false, &chaining);
+	apply(&mut doc, &path, [0.0, -1000.0], &chaining);
 	assert_eq!((doc.node(inner).scroll, doc.node(outer).scroll), ([0.0, 0.0], [0.0, 0.0]));
 
 	let contained = move |_: &Document, node: NodeId| {
@@ -1276,82 +1276,13 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 			.or_else(|| (node == outer).then(|| y_scroller(100.0, false)))
 	};
 	assert_eq!(
-		apply(&mut doc, &path, [0.0, -10.0], false, &contained),
+		apply(&mut doc, &path, [0.0, -10.0], &contained),
 		(None, [0.0, 0.0]),
 		"contain stops chaining at the edge"
 	);
 	assert_eq!(doc.node(outer).scroll, [0.0, 0.0]);
-	assert_eq!(apply(&mut doc, &path, [5.0, 80.0], false, &contained), (Some(inner), [0.0, 0.0]));
+	assert_eq!(apply(&mut doc, &path, [5.0, 80.0], &contained), (Some(inner), [0.0, 0.0]));
 	assert_eq!((doc.node(inner).scroll, doc.node(outer).scroll), ([0.0, 50.0], [0.0, 0.0]));
-}
-
-#[test]
-fn a_vertical_wheel_scrolls_a_horizontal_only_box_sideways() {
-	let mut doc = Document::new();
-	let body = doc.body();
-	let page = doc.create(Tag::Div);
-	doc.append(body, page);
-	let table = doc.create(Tag::Div);
-	doc.append(page, table);
-	let wide = |contain: bool| Scroller {
-		max:     [60.0, 0.0],
-		user:    [true, true],
-		contain: [contain; 2],
-	};
-	let tall = Scroller { max: [0.0, 200.0], user: [false, true], contain: [false; 2] };
-	let find = move |_: &Document, node: NodeId| {
-		(node == table)
-			.then(|| wide(false))
-			.or_else(|| (node == page).then_some(tall))
-	};
-	let path = [table, page, body];
-
-	assert_eq!(apply(&mut doc, &path, [0.0, 40.0], true, &find), (Some(table), [0.0, 0.0]));
-	assert_eq!(doc.node(table).scroll, [40.0, 0.0], "the wheel's y moves the table's x");
-	assert_eq!(doc.node(page).scroll, [0.0, 0.0], "the page stays while the table takes it");
-
-	apply(&mut doc, &path, [0.0, 50.0], true, &find);
-	assert_eq!(
-		(doc.node(table).scroll, doc.node(page).scroll),
-		([60.0, 0.0], [0.0, 30.0]),
-		"past the table's end the rest scrolls the page down"
-	);
-
-	apply(&mut doc, &path, [0.0, -100.0], true, &find);
-	assert_eq!(
-		(doc.node(table).scroll, doc.node(page).scroll),
-		([0.0, 0.0], [0.0, 0.0]),
-		"up scrolls the table back, then the page"
-	);
-
-	apply(&mut doc, &path, [10.0, 40.0], true, &find);
-	assert_eq!(
-		(doc.node(table).scroll, doc.node(page).scroll),
-		([10.0, 0.0], [0.0, 40.0]),
-		"a delta with x keeps its axes"
-	);
-	doc.set_scroll(table, 0.0, 0.0);
-	doc.set_scroll(page, 0.0, 0.0);
-
-	apply(&mut doc, &path, [0.0, 40.0], false, &find);
-	assert_eq!(
-		(doc.node(table).scroll, doc.node(page).scroll),
-		([0.0, 0.0], [0.0, 40.0]),
-		"not a wheel (a pan): no axis swap"
-	);
-	doc.set_scroll(page, 0.0, 0.0);
-
-	let contained = move |_: &Document, node: NodeId| {
-		(node == table)
-			.then(|| wide(true))
-			.or_else(|| (node == page).then_some(tall))
-	};
-	assert_eq!(
-		apply(&mut doc, &path, [0.0, 100.0], true, &contained),
-		(Some(table), [0.0, 0.0]),
-		"overscroll containment keeps the rest from the page"
-	);
-	assert_eq!((doc.node(table).scroll, doc.node(page).scroll), ([60.0, 0.0], [0.0, 0.0]));
 }
 
 #[test]
@@ -1650,6 +1581,27 @@ fn wheel_interrupts_a_smooth_scroll() {
 	assert_eq!(scroll_top(&app, s), mid - 10.0);
 	run_frames(&mut app, 64.0);
 	assert_eq!(scroll_top(&app, s), mid - 10.0, "the animation stopped");
+}
+
+/// Vertical wheel travel over a box that scrolls only sideways (a wide
+/// table) scrolls the page around it, from a mouse wheel and a trackpad
+/// alike; only sideways travel scrolls the box.
+#[test]
+fn a_vertical_wheel_scrolls_the_page_past_a_wide_box() {
+	let (mut app, s, items) = scroller_app(".x{overflow-x:auto}.wide{width:300px;height:100px}");
+	let table = items[0];
+	app.ui.add_class(table, "x");
+	let wide = el(&mut app, table, Tag::Div);
+	app.ui.add_class(wide, "wide");
+	app.ui.update(16.0);
+	let scrolls = |app: &App| (app.ui.node(table).scroll, scroll_top(app, s));
+
+	send(&mut app, wheel(40.0, ScrollPhase::None, ScrollPhase::None), Some(wide));
+	assert_eq!(scrolls(&app), ([0.0, 0.0], 40.0), "a mouse wheel");
+	send(&mut app, pad(0.0, 20.0, ScrollPhase::Began, ScrollPhase::None), Some(wide));
+	assert_eq!(scrolls(&app), ([0.0, 0.0], 60.0), "a trackpad");
+	send(&mut app, pad(50.0, 0.0, ScrollPhase::Began, ScrollPhase::None), Some(wide));
+	assert_eq!(scrolls(&app), ([50.0, 0.0], 60.0), "sideways travel scrolls the box");
 }
 
 /// A press targeting an inline element (not the block laying out its text)
