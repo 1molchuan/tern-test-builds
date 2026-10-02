@@ -40,7 +40,7 @@ use crate::{
 	layout::{Axis, Dir, Node, Place},
 	profile, program,
 	settings::{
-		BlockKind, Headings, Layout, PaneHeaders, Permission, Settings, TabDir, TabOrientation,
+		AgentPlacement, BlockKind, Headings, Layout, PaneHeaders, Permission, Settings, TabDir, TabOrientation,
 		ThemePref,
 	},
 };
@@ -2618,6 +2618,66 @@ mod tests {
 		s.settings.agent_command = String::from("  ");
 		s.new_tab();
 		assert_eq!(command(&s), None);
+	}
+
+	/// A shell session whose agent blocks open by `placement`.
+	fn placing(placement: AgentPlacement) -> Session {
+		let settings = Settings { agent_placement: placement, ..Settings::default() };
+		Session::new(settings, PathBuf::from("/tmp"), true)
+	}
+
+	#[test]
+	fn split_placement_opens_the_agent_beside_the_focused_pane() {
+		let mut s = placing(AgentPlacement::Split);
+		let shell = s.focus_id().expect("a pane");
+		s.new_block(BlockKind::Agent);
+		let agent = s.focus_id().expect("a pane");
+		assert_eq!(s.tabs.len(), 1);
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![shell, agent]));
+		assert!(s.focused().is_some_and(|p| p.command.is_some()));
+	}
+
+	#[test]
+	fn new_tab_placement_opens_the_agent_in_a_tab_of_its_own() {
+		let mut s = placing(AgentPlacement::NewTab);
+		let shell = s.focus_id().expect("a pane");
+		s.new_block(BlockKind::Agent);
+		let agent = s.focus_id().expect("a pane");
+		assert_eq!(s.tabs.len(), 2);
+		assert_eq!(s.active, 1);
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![agent]));
+		assert_eq!(s.tabs[0].root.leaves(), vec![shell]);
+		// A shell block still splits.
+		s.new_block(BlockKind::Shell);
+		assert_eq!(s.tabs.len(), 2);
+	}
+
+	#[test]
+	fn replace_placement_takes_an_idle_lone_shells_place_and_splits_otherwise() {
+		let mut s = placing(AgentPlacement::ReplaceIfAlone);
+		let shell = s.focus_id().expect("a pane");
+		s.new_block(BlockKind::Agent);
+		let agent = s.focus_id().expect("a pane");
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![agent]));
+		assert!(s.pane(shell).is_none(), "the idle shell ended");
+		assert_eq!(s.panes.len(), 1);
+
+		// A busy lone shell is never replaced.
+		let mut s = placing(AgentPlacement::ReplaceIfAlone);
+		let shell = s.focus_id().expect("a pane");
+		if let Some(p) = s.panes.iter_mut().find(|p| p.id == shell) {
+			p.running = Some(Running { line: String::from("vim"), started: Instant::now() });
+		}
+		s.new_block(BlockKind::Agent);
+		let agent = s.focus_id().expect("a pane");
+		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![shell, agent]));
+
+		// Nor is a shell sharing its tab.
+		let mut s = placing(AgentPlacement::ReplaceIfAlone);
+		s.split(Axis::Row);
+		let before = s.tab().map(|t| t.root.leaves()).unwrap_or_default();
+		s.new_block(BlockKind::Agent);
+		assert_eq!(s.tab().map(|t| t.root.leaves().len()), Some(before.len() + 1));
 	}
 
 	#[test]
