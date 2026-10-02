@@ -15,7 +15,9 @@
 //! - container kinds get their children reconciled into their slot (new ones
 //!   mounted, gone ones dropped, moved ones re-inserted), and kinds that own
 //!   their children (`list`, `status`) place them themselves through
-//!   [`Cx::child`].
+//!   [`Cx::child`]. A node moved to another parent keeps its element, so its
+//!   state and running motion, wherever the walk meets the two parents
+//!   ([`release`]).
 //!
 //! After the walk a **fit** pass runs, with layout flushed, for the nodes
 //! whose look depends on measured size: truncation, priority dropping,
@@ -397,6 +399,8 @@ pub struct Mounted {
 	pub caret:   Option<NodeId>,
 	/// Whether the pointer handlers of `actions` are attached.
 	handlers:    bool,
+	/// The [`State::pass`] that last drew it.
+	drawn:       u64,
 	/// Kind-specific state.
 	pub state:   Option<Box<dyn Any>>,
 }
@@ -472,6 +476,12 @@ pub struct State {
 	unfold_end:        Option<f64>,
 	/// Drawn nodes by id.
 	pub nodes:         FxHashMap<String, Mounted>,
+	/// Drawn nodes whose parent let go of them while the document still
+	/// holds them elsewhere ([`release`]): kept, element and all, for the
+	/// parent they moved to; dropped when the sync ends undrawn.
+	orphans:           FxHashMap<String, Mounted>,
+	/// Counts the syncs that walked the document ([`Mounted::drawn`]).
+	pass:              u64,
 	/// Shared raster uploads, retained briefly while blocks are virtualized.
 	pub(crate) images: kinds::media::ImageCache,
 	/// Queued output.
@@ -880,7 +890,7 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	/// Removes node `id`'s element and forgets it and its drawn
 	/// descendants.
 	pub fn drop_node(&mut self, id: &str) {
-		drop_node(self.ui, self.st, id);
+		drop_node(self.ui, self.st, self.surface.doc(), id);
 	}
 
 	/// Queues a TSP event.
@@ -975,6 +985,8 @@ impl View {
 			fold_h: FxHashMap::default(),
 			unfold_end: None,
 			nodes: FxHashMap::default(),
+			orphans: FxHashMap::default(),
+			pass: 0,
 			images: kinds::media::ImageCache::default(),
 			out: Vec::new(),
 			dirty: false,
@@ -1169,6 +1181,7 @@ impl View {
 		let viewport_moved = cx.st.viewport != env.viewport;
 		cx.st.viewport = env.viewport;
 		let force = cx.st.force;
+		cx.st.pass += 1;
 		for (i, region) in ["main", "dock", "layer"].into_iter().enumerate() {
 			let el = cx.st.regions[i];
 			let stale = match (doc.get(region), cx.st.nodes.get(region)) {
@@ -1225,6 +1238,7 @@ impl View {
 			changed |= sync_region(&mut cx, "main", main, false);
 			changed |= fit_pass(&mut cx, false);
 		}
+		sweep_orphans(&mut cx);
 		scroll(&mut cx);
 		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(cx.ui, cx.st);
@@ -2036,7 +2050,7 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 	let Some(node) = cx.doc().get(id) else {
 		if let Some(m) = cx.st.nodes.remove(id) {
 			for kid in m.kids {
-				drop_node(cx.ui, cx.st, &kid);
+				release(cx.ui, cx.st, cx.surface.doc(), &kid, id);
 			}
 		}
 		if id == "main" {
@@ -2344,7 +2358,7 @@ fn sync_window<A: HasUi>(
 		let live: FxHashSet<&str> = window.iter().map(|id| &**id).collect();
 		for old in std::mem::take(&mut m.kids) {
 			if !live.contains(old.as_str()) {
-				drop_node(cx.ui, cx.st, &old);
+				release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
 			}
 		}
 		m.kids.extend(window.iter().map(|id| id.to_string()));
@@ -2394,6 +2408,8 @@ fn sync_window<A: HasUi>(
 /// Puts `els` under `slot` in order, moving only what is out of place;
 /// anything else in `slot` is detached, except generated pseudo-elements and
 /// the view's own `.sf-deco` elements (the work fold's heads, placed after).
+/// Elements move as by [`stencil_ui::Document::lift`]: one placed again by
+/// the next update, here or under another slot, keeps its motion.
 fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 	let mut cur: Vec<NodeId> = ui
 		.children(slot)
@@ -2405,13 +2421,14 @@ fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 		return;
 	}
 	for stale in cur.iter().copied().filter(|c| !els.contains(c)) {
-		ui.detach(stale);
+		ui.lift(stale);
 	}
 	cur.retain(|c| els.contains(c));
 	for (i, &el) in els.iter().enumerate() {
 		if cur.get(i) == Some(&el) {
 			continue;
 		}
+		ui.lift(el);
 		ui.insert_before(slot, el, cur.get(i).copied());
 		if let Some(at) = cur.iter().position(|&c| c == el) {
 			cur.remove(at);
@@ -2425,7 +2442,7 @@ fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: N
 	let ids = node.children();
 	for old in std::mem::take(&mut m.kids) {
 		if !ids.iter().any(|id| **id == *old) {
-			drop_node(cx.ui, cx.st, &old);
+			release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
 		}
 	}
 	m.kids = cx.place_children(slot, ids);
@@ -2444,6 +2461,7 @@ impl Mounted {
 			fit: None,
 			caret: None,
 			handlers: false,
+			drawn: 0,
 			state: None,
 		}
 	}
@@ -2453,15 +2471,23 @@ impl Mounted {
 fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 	let Some(node) = cx.doc().get(id) else {
 		tracing::debug!(id = id, "unknown surface node");
-		drop_node(cx.ui, cx.st, id);
+		drop_node(cx.ui, cx.st, cx.surface.doc(), id);
 		return None;
 	};
+	// Moved here from a parent that let go of it earlier in this sync.
+	if !cx.st.orphans.is_empty()
+		&& let Some(m) = cx.st.orphans.remove(id)
+	{
+		cx.st.nodes.insert(id.to_owned(), m);
+	}
 	let kind = node.kind();
+	let drawn = cx.st.pass;
 	if !cx.st.force
-		&& let Some(m) = cx.st.nodes.get(id)
+		&& let Some(m) = cx.st.nodes.get_mut(id)
 		&& m.kind == kind
 		&& m.subtree == node.subtree()
 	{
+		m.drawn = drawn;
 		return Some(m.el);
 	}
 	let existing = cx.st.nodes.remove(id);
@@ -2471,7 +2497,7 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 			if let Some(old) = old {
 				// The kind changed under the same id: start over.
 				cx.st.nodes.insert(id.to_owned(), old);
-				drop_node(cx.ui, cx.st, id);
+				drop_node(cx.ui, cx.st, cx.surface.doc(), id);
 			}
 			let el = cx.ui.create(kinds::tag(kind));
 			cx.ui.add_class(el, "sf");
@@ -2511,7 +2537,7 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 			kinds::render(cx, node, &mut m, pass);
 			for kid in old {
 				if !m.kids.contains(&kid) {
-					drop_node(cx.ui, cx.st, &kid);
+					release(cx.ui, cx.st, cx.surface.doc(), &kid, id);
 				}
 			}
 		},
@@ -2532,18 +2558,54 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 	}
 	m.version = node.version();
 	m.subtree = node.subtree();
+	m.drawn = drawn;
 	let el = m.el;
 	cx.st.nodes.insert(id.to_owned(), m);
 	Some(el)
 }
 
-/// Removes node `id`'s element and every drawn descendant's record.
-fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) {
+/// Lets go of drawn node `id`, which its parent `from` no longer draws.
+/// Gone from the document, or still `from`'s child there (a window or a
+/// rebuild leaving it out), it is dropped ([`drop_node`]). Moved to another
+/// parent, it keeps its element, and so its state and motion: untouched
+/// when that parent already drew it in this sync, else lifted out and kept
+/// in [`State::orphans`] for that parent ([`sweep_orphans`] drops it if
+/// none draws it).
+fn release<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &str, from: &str) {
+	let moved = doc.get(id).is_some_and(|node| node.parent() != Some(from));
+	if !moved {
+		drop_node(ui, st, doc, id);
+		return;
+	}
+	if st.nodes.get(id).is_none_or(|m| m.drawn == st.pass) {
+		return;
+	}
+	let m = st.nodes.remove(id).expect("looked up");
+	if ui.contains(m.el) {
+		ui.lift(m.el);
+	}
+	st.orphans.insert(id.to_owned(), m);
+}
+
+/// Drops the orphans no parent drew in this sync ([`release`]).
+fn sweep_orphans<A: HasUi>(cx: &mut Cx<'_, A>) {
+	// Dropping an orphan can orphan the descendants moved out of it.
+	while !cx.st.orphans.is_empty() {
+		for (id, m) in std::mem::take(&mut cx.st.orphans) {
+			cx.st.nodes.insert(id.clone(), m);
+			drop_node(cx.ui, cx.st, cx.surface.doc(), &id);
+		}
+	}
+}
+
+/// Removes node `id`'s element and every drawn descendant's record; a
+/// descendant moved elsewhere is let go of instead ([`release`]).
+fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &str) {
 	let Some(m) = st.nodes.remove(id) else {
 		return;
 	};
 	for kid in &m.kids {
-		drop_node(ui, st, kid);
+		release(ui, st, doc, kid, id);
 	}
 	kinds::unmount(ui, st, &m);
 	st.timers.remove(id);

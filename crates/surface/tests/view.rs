@@ -590,6 +590,66 @@ fn blocks_scrolled_back_into_the_window_skip_their_arrival() {
 }
 
 #[test]
+fn a_moved_node_keeps_its_element_and_its_arrival_does_not_replay() {
+	let mut pane = Pane::new();
+	pane.app.ui.add_sheet(
+		"arrival.css",
+		"@keyframes arrive{from{opacity:0}}
+		 [data-role=probe]{animation:arrive 1s both}",
+		stencil_surface::END_LINE + 1,
+	);
+	let opacity = |pane: &mut Pane, el: NodeId| {
+		pane.app.ui.flush();
+		pane
+			.app
+			.ui
+			.node(el)
+			.style
+			.computed
+			.number(Property::Opacity)
+	};
+	// omp's first frame docks its composer bare.
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "ed", "k": "col", "p": {"role": "probe"}, "c": [{"id": "draft", "k": "text", "p": {"text": "draft"}}]},
+		{"id": "b", "k": "col", "c": [{"id": "x", "k": "text", "p": {"text": "x", "role": "probe"}}]},
+	]}]]));
+	pane.sync(None);
+	let (ed, x) = (pane.el("ed").expect("ed drawn"), pane.el("x").expect("x drawn"));
+	assert_eq!(opacity(&mut pane, ed), Some(0.0), "a first mount arrives");
+	pane.now = 2000.0;
+	pane.sync(None);
+	assert_eq!(opacity(&mut pane, ed), Some(1.0));
+	// The runtime wraps it in a column of its own: the new parent is drawn
+	// inside the old one.
+	pane.frame(
+		json!([["add", "w", "dock", "ed", {"id": "w", "k": "col"}], ["move", "ed", "w", null]]),
+	);
+	pane.sync(None);
+	let w = pane.el("w").expect("w drawn");
+	assert_eq!(pane.el("ed"), Some(ed), "a move keeps the element");
+	assert_eq!(pane.app.ui.parent(ed), Some(w));
+	assert_eq!(pane.app.ui.text_content(ed), "draft", "and what it holds");
+	pane.now = 2100.0;
+	pane.sync(None);
+	assert_eq!(opacity(&mut pane, ed), Some(1.0), "a moved node does not arrive again");
+	// Into a parent drawn before the one it leaves.
+	pane.frame(json!([["move", "x", "w", null]]));
+	pane.sync(None);
+	assert_eq!(pane.el("x"), Some(x), "a node taken by an earlier parent stays");
+	assert_eq!(pane.app.ui.parent(x), Some(w));
+	// Out of a parent deleted in the same frame.
+	pane.frame(json!([["move", "ed", "dock", null], ["move", "x", "dock", null], ["del", "w"]]));
+	pane.sync(None);
+	assert_eq!(pane.el("ed"), Some(ed), "a node moved out of a deleted parent stays");
+	assert_eq!(pane.el("x"), Some(x));
+	assert_eq!(pane.el("w"), None);
+	pane.now = 2200.0;
+	pane.sync(None);
+	assert_eq!(opacity(&mut pane, ed), Some(1.0));
+	assert_eq!(opacity(&mut pane, x), Some(1.0));
+}
+
+#[test]
 fn a_few_huge_blocks_virtualize_and_a_few_small_ones_do_not() {
 	let body = "a line\n".repeat(120);
 	let mut huge = Pane::new();

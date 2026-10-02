@@ -431,6 +431,28 @@ fn moving_a_node_restarts_its_css_animations() {
 }
 
 #[test]
+fn a_lifted_node_keeps_its_css_animations_when_reinserted_by_the_next_tick() {
+	let mut h = Harness::new("@keyframes p { from { opacity: 0 } to { opacity: 1 } }");
+	h.restyle(style(&[(P::Animation, "p 100ms linear infinite")]));
+	h.at(50.0);
+	let parent = h.doc.parent(h.node).expect("attached");
+	let other = h.doc.create(Tag::Div);
+	h.doc.append(parent, other);
+	h.doc.lift(h.node);
+	h.doc.append(other, h.node);
+	h.at(60.0);
+	assert_close(h.opacity(), 0.6);
+
+	// Still out of the document at the next tick: disconnected after all.
+	h.doc.lift(h.node);
+	h.at(70.0);
+	assert_eq!(h.opacity(), None);
+	h.doc.append(parent, h.node);
+	h.at(80.0);
+	assert_close(h.opacity(), 0.0);
+}
+
+#[test]
 fn moving_a_node_keeps_waapi_animations() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));

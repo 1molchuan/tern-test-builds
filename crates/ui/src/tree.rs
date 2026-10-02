@@ -1017,8 +1017,27 @@ impl Document {
 	/// Detaches `id` from its parent, keeping the subtree alive for
 	/// re-insertion.
 	pub fn detach(&mut self, id: NodeId) {
+		if self.unlink(id) {
+			anim::disconnected(self, id);
+		}
+	}
+
+	/// Detaches `id` as the first half of a move (DOM `moveBefore`):
+	/// re-inserted ([`Self::insert_before`]) by the next [`Self::update`], its
+	/// subtree keeps its CSS transitions and animations where they were,
+	/// where a re-inserted one ([`Self::detach`]) restarts them; still
+	/// detached then, it is disconnected as by `detach`.
+	pub fn lift(&mut self, id: NodeId) {
+		if self.unlink(id) {
+			anim::lifted(self, id);
+		}
+	}
+
+	/// Takes `id` out of its parent's child list; false when it had no
+	/// parent.
+	fn unlink(&mut self, id: NodeId) -> bool {
 		let Some(parent) = self.nodes[id].parent.take() else {
-			return;
+			return false;
 		};
 		self.nodes[parent].children.retain(|&c| c != id);
 		self.element_moved(parent, id, false);
@@ -1030,7 +1049,7 @@ impl Document {
 		{
 			self.mark_style(parent);
 		}
-		anim::disconnected(self, id);
+		true
 	}
 
 	/// Removes `id` and its whole subtree from the document and frees them.

@@ -37,6 +37,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed ⌘L doing nothing in a file block (it now focuses the location field, which is also reachable with Tab), and Enter on the Files pane's More button not opening its menu
 - Fixed clicking the grip at the top of a split pane doing nothing: it now opens the pane's menu under it, with Close pane among its items (dragging the grip still moves the pane)
 - Fixed git blocks showing "Fetched all remotes" every few minutes as they fetched on their own: the background fetch now stays silent unless it fails, and only a Fetch you ask for reports. Settings › Git › Git notifications loses its Fetch results switch
+- Fixed omp's composer bouncing in twice when an agent block starts: omp draws a quick first frame, then moves the composer into its own container, and Tern drew the moved composer anew, replaying its entrance. Anything a program moves on its surface now stays as drawn, mid-motion included
 
 ## 0.2.8
 

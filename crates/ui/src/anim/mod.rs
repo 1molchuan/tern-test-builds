@@ -119,6 +119,8 @@ pub struct AnimState {
 	/// `true` once their CSS animations restarted (their `fresh` flags clear
 	/// on the following tick).
 	moved:    Vec<(NodeId, bool)>,
+	/// Roots of subtrees [`Document::lift`] detached since the last tick.
+	lifted:   Vec<NodeId>,
 	/// Reused subtree walk stack.
 	stack:    Vec<NodeId>,
 }
@@ -193,6 +195,9 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 	let _span = tracing::trace_span!("animation_tick", count = doc.anim.running.len()).entered();
 	let now = doc.now;
 	doc.anim.next = None;
+	if !doc.anim.lifted.is_empty() {
+		landed(doc);
+	}
 	if !doc.anim.moved.is_empty() {
 		reinserted(doc);
 	}
@@ -279,6 +284,24 @@ pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {
 	match doc.anim.moved.iter_mut().find(|(r, _)| *r == root) {
 		Some(entry) => entry.1 = false,
 		None => doc.anim.moved.push((root, false)),
+	}
+}
+
+/// Called when [`Document::lift`] detached `root`: the next tick decides
+/// whether it moved ([`landed`]).
+pub(crate) fn lifted(doc: &mut Document, root: NodeId) {
+	if !doc.anim.lifted.contains(&root) {
+		doc.anim.lifted.push(root);
+	}
+}
+
+/// Tick-time processing of lifted subtrees: those back in the document
+/// moved and keep their effects; the rest are disconnected now.
+fn landed(doc: &mut Document) {
+	for root in std::mem::take(&mut doc.anim.lifted) {
+		if doc.nodes.contains_key(root) && !doc.is_attached(root) {
+			disconnected(doc, root);
+		}
 	}
 }
 
