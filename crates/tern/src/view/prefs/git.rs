@@ -26,7 +26,7 @@ use stencil_kit::prefs::{
 use stencil_ui::{Event, EventKind, Key as KeyName, NodeId, ui};
 
 use super::Tern;
-use crate::view::git::{Origin, focused_root, menus, pathpick};
+use crate::view::git::{Origin, focused_root, follow, menus, pathpick};
 
 /// Reads a setting.
 type Get<T> = kit::Get<Tern, T>;
@@ -683,10 +683,12 @@ fn run(app: &mut Tern, op: Op) {
 
 /// The focused repository's state for its sections: its name and
 /// git-flow / LFS / sparse state (`None` while it is read, which this
-/// starts); `None` without a repository.
+/// starts); `None` without a repository. The page follows it, so it stays
+/// open until that state arrives.
 fn repo_state(app: &mut Tern) -> Option<(String, Option<RepoPrefs>)> {
 	let dir = focused_root(app)?;
 	let root = app.session.repos.open(&dir).ok()?;
+	follow(app, &root);
 	let repo = app.session.repos.get_mut(&root)?;
 	if repo.prefs.is_none() {
 		repo.load_prefs();

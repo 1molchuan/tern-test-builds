@@ -1003,14 +1003,21 @@ fn fold_line(present: [bool; 6]) -> String {
 
 // -------------------------------------------------------------------- sync
 
-/// Follows the focused repository (opening it once) and brings the tab to
-/// it: sections and foot, each only when it changed.
+/// While the tab shows, follows the focused repository (opening it once)
+/// and brings the tab to it: sections and foot, each only when it changed.
+///
+/// Hidden, it follows nothing, so moving focus between checkouts opens no
+/// repository for it.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("git_refs_sync").entered();
 	let Some(body) = app.git.refs.nodes.as_ref().map(|n| n.body) else {
 		return;
 	};
-	if !app.ui.contains(body) {
+	if !app.ui.contains(body)
+		|| !crate::view::files::is_open(app)
+		|| crate::view::files::tab(app) != FilesTab::Refs
+	{
+		app.git.refs.root = None;
 		return;
 	}
 	let root = super::focused_root(app);

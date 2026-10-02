@@ -133,11 +133,15 @@ impl Repos {
 	}
 
 	/// Opens the repository containing `dir` (once; later calls reuse it);
-	/// returns its root.
+	/// returns its root. An open repository's own root resolves without
+	/// running git (views call this on the UI thread as focus moves).
 	///
 	/// # Errors
 	/// `dir` is not inside a git worktree.
 	pub fn open(&mut self, dir: &Path) -> Result<PathBuf, String> {
+		if self.entries.contains_key(dir) {
+			return Ok(dir.to_path_buf());
+		}
 		let config = self.settings.git_config();
 		let root = crate::discover(dir, &config)
 			.ok_or_else(|| format!("{} is not inside a git repository", dir.display()))?;

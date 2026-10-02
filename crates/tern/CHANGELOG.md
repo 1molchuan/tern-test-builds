@@ -12,6 +12,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added repository-keep cache: keeps up to 4 repositories open across pane switches to eliminate repeated worker initialization and file watching
 - Added logs: every Tern process (windows, the session daemon, remote and web servers) keeps a log in ~/Library/Logs/Tern (%LOCALAPPDATA%\Tern\Logs on Windows, ~/.local/state/tern/logs on Linux), with crashes and their backtraces; STENCIL_LOG sets how much it records and STENCIL_TRACE records a profile to open in ui.perfetto.dev
 - Added Open logs and app state and Open app data folder (palette, and Settings › Advanced › Diagnostics): the first opens the logs folder in the Files pane with a fresh snapshot of what Tern shows beside it, the second Tern's state folder
 - Added animated focus stripe handoff between panes
@@ -24,6 +25,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Changed Files pane Refs tab to follow the active repository only while visible
 - Updated dark‑theme editor background to use var(--l2) for ::after pseudo‑element
 - Changed git block to focus on pointer down, bringing it to front
 - Changed worktree opening to navigate the current git block in place, preserving back history

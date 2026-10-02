@@ -106,6 +106,8 @@ pub fn sync(app: &mut Tern) {
 	if picker.fitted.is_some() && picker.fitted == app.prefs.width {
 		return;
 	}
+	// One layout for every sample: fitting one doesn't resize the others.
+	ui.flush();
 	let mut laid = true;
 	for sample in &mut picker.samples {
 		laid &= sample.fit(ui);

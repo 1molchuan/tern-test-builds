@@ -2049,12 +2049,8 @@ impl State {
 			return;
 		};
 		tracing::debug!(id = handle, path = %entry.path.display(), "file turned binary");
-		let reply = Reply::Changed {
-			handle,
-			version: entry.version(),
-			disk: None,
-			kind: DiskChange::Binary,
-		};
+		let reply =
+			Reply::Changed { handle, version: entry.version(), disk: None, kind: DiskChange::Binary };
 		self.broadcast(handle, &reply);
 		self.drop_entry(handle);
 	}

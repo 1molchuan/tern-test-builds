@@ -205,17 +205,19 @@ impl kit::Page for Page {
 	}
 }
 
-/// What the Git page's structure depends on ([`git::Key`]).
+/// What the Git page's structure depends on ([`git::Key`]) while it is
+/// built (shown, or under a search, which builds every page), else `None`.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-type GitShape = git::Key;
+type GitShape = Option<git::Key>;
 /// What the Git page's structure depends on: nothing without git blocks.
 #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 type GitShape = ();
 
 /// What the pages' structure depends on besides the page: every host's
 /// id and connection, whether the daemon is attached, the appearance
-/// whose theme the gallery chooses, and the Git page's repository and
-/// profiles.
+/// whose theme the gallery chooses, and, while the Git page is built, its
+/// repository and profiles (other pages stay put as focus moves between
+/// checkouts).
 type Shape = (Vec<(u8, String)>, bool, bool, GitShape);
 
 /// The mounted preferences.
@@ -322,7 +324,8 @@ impl PrefsApp for Tern {
 			.collect();
 		let attached = self.session.attached();
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		let git = git::key(self);
+		let git = (self.prefs.kit.page() == Some(Page::Git) || !self.prefs.kit.query().is_empty())
+			.then(|| git::key(self));
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		let git = ();
 		(hosts, attached, self.dark_slot(), git)

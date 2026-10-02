@@ -195,7 +195,8 @@ impl super::Session {
 	}
 
 	/// Ends the repositories no git block shows any more, except those in
-	/// `keep` (the ones the Files pane's git tabs show).
+	/// `keep` (the ones the Files pane's git tabs and the Git settings page
+	/// followed last).
 	pub fn retain_repos(&mut self, keep: &[PathBuf]) {
 		let shown: Vec<PathBuf> = self
 			.panes
