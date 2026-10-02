@@ -95,8 +95,9 @@
 //!   xkbcommon (compose sequences, client-side repeat); text input goes through
 //!   the input method (`zwp_text_input_v3`), cursors through the cursor-shape
 //!   protocol or the cursor theme. There is no menu bar (its accelerators
-//!   apply), no native context menu (`Host::popup_menu` closes at once), no
-//!   Dock, tray, badge or global shortcuts, and no accessibility adapter. The
+//!   apply), no native context menu (`Host::popup_menu` closes at once; apps
+//!   draw them and end them with `Host::end_drawn_menu`), no Dock, tray, badge
+//!   or global shortcuts, and no accessibility adapter. The
 //!   clipboard and drag and drop are the data device's (text, HTML, PNG images,
 //!   files as URI lists); dialogs, notifications, opening and revealing files,
 //!   secrets and the desktop's appearance go through the freedesktop tools
@@ -195,7 +196,7 @@ mod linux;
 mod locale;
 #[cfg(target_os = "macos")]
 mod mac;
-mod menu;
+pub mod menu;
 mod plist;
 pub mod secrets;
 mod share;
@@ -220,6 +221,7 @@ mod win;
 mod win_alt_code;
 
 pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
+pub use conventions::Keymap;
 /// The accessibility tree vocabulary of [`Host::update_accessibility`] and
 /// [`Event::AccessibilityAction`].
 pub use accesskit;

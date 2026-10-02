@@ -153,13 +153,9 @@ impl Accelerator {
 	}
 
 	/// The shortcut as a menu shows it under `keymap`: `⌥⇧⌘Z` on Apple
-	/// keyboards, `Ctrl+Alt+Shift+Z` elsewhere.
-	#[cfg_attr(
-		all(target_os = "macos", not(test)),
-		expect(dead_code, reason = "AppKit draws key equivalents itself")
-	)]
-	#[cfg(not(any(target_os = "ios", all(target_os = "linux", not(test)))))]
-	pub(crate) fn label(self, keymap: Keymap) -> String {
+	/// keyboards, `Ctrl+Alt+Shift+Z` elsewhere (the Windows, web and drawn
+	/// Linux menus; AppKit draws its own).
+	pub fn label(self, keymap: Keymap) -> String {
 		let m = self.modifiers(keymap);
 		let mut out = String::new();
 		match keymap {
@@ -195,8 +191,7 @@ fn function_key(code: u16) -> Option<u32> {
 		.map(|index| index as u32 + 1)
 }
 
-/// A key as Apple menus draw it (iOS and Wayland show no shortcut labels).
-#[cfg(not(any(target_os = "ios", all(target_os = "linux", not(test)))))]
+/// A key as Apple menus draw it.
 fn apple_key_label(key: Key) -> String {
 	let glyph = match key {
 		Key::Enter => "↩",

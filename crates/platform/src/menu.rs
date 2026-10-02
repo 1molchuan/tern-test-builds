@@ -34,6 +34,10 @@
 //!
 //! Labels may mark a Windows access key with `&` (`&File`; `&&` is a
 //! literal `&`); other hosts drop the marks.
+//!
+//! Each host builds a menu from its [`resolve`]d rows ([`Entry`]); so does
+//! `stencil-window` for the context menus it draws in the document on Linux,
+//! where Wayland has no native ones.
 
 use std::sync::Arc;
 
@@ -477,13 +481,13 @@ impl From<Role> for MenuItem {
 
 /// The host a menu is resolved for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code, reason = "each host resolves for its own target"))]
 pub enum Target {
 	/// AppKit.
 	Mac,
 	/// Win32.
 	Windows,
-	/// Wayland: no menu bar is shown; accelerators apply.
+	/// Wayland: no menu bar is shown, accelerators apply, and context menus
+	/// are drawn by the app.
 	Linux,
 	/// A browser, with the page's keyboard convention.
 	Web(Keymap),
@@ -574,9 +578,10 @@ pub struct Item {
 }
 
 /// Resolves `menu` for `target`: role labels and shortcuts filled in (`app`
-/// names the app in them), roles the target lacks dropped, access-key marks
-/// stripped off Windows, separators trimmed and collapsed, and submenus left
-/// empty dropped (except Services and the macOS Help menu).
+/// names the app in them), roles the target lacks dropped (and share rows on
+/// Linux, which has no share sheet), access-key marks stripped off Windows,
+/// separators trimmed and collapsed, and submenus left empty dropped (except
+/// Services and the macOS Help menu).
 pub fn resolve(menu: &Menu, target: Target, app: &str) -> Vec<Entry> {
 	let mut entries = Vec::with_capacity(menu.items.len());
 	for item in &menu.items {
@@ -654,7 +659,7 @@ pub fn resolve(menu: &Menu, target: Target, app: &str) -> Vec<Entry> {
 			},
 			MenuItem::Header(text) => Entry::Header(label(text, target)),
 			MenuItem::Share(share) => {
-				if share.data.is_empty() {
+				if share.data.is_empty() || target == Target::Linux {
 					continue;
 				}
 				Entry::Share(ShareMenu {
@@ -677,7 +682,7 @@ pub fn resolve(menu: &Menu, target: Target, app: &str) -> Vec<Entry> {
 	all(target_os = "macos", not(test)),
 	expect(dead_code, reason = "AppKit matches key equivalents itself")
 )]
-pub fn find_accelerator(
+pub(crate) fn find_accelerator(
 	entries: &[Entry],
 	key: Key,
 	mods: Modifiers,
@@ -764,6 +769,7 @@ fn role_default(role: Role, target: Target, app: &str) -> Option<(String, Option
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::ShareData;
 
 	/// Labels of `entries`, submenus as `label[…]`, separators as `-`.
 	fn outline(entries: &[Entry]) -> Vec<String> {
@@ -799,6 +805,14 @@ mod tests {
 			"&View[Toggle &Full Screen]",
 			"&Window[Mi&nimize]",
 		]);
+		// Wayland keeps Quit, Close, Minimize and full screen.
+		assert_eq!(outline(&resolve(&menu, Target::Linux, "Example")), [
+			"Example[Quit]",
+			"File[Close]",
+			"Edit[Undo,Redo,-,Cut,Copy,Paste,Select All]",
+			"View[Toggle Full Screen]",
+			"Window[Minimize]",
+		]);
 		// The web has no window roles: File and Window end up empty and go.
 		assert_eq!(outline(&resolve(&menu, Target::Web(Keymap::Pc), "Example")), [
 			"Edit[Undo,Redo,-,Cut,Copy,Select All]",
@@ -817,6 +831,18 @@ mod tests {
 			.item(Action::new("b", "B"))
 			.separator();
 		assert_eq!(outline(&resolve(&menu, Target::Windows, "App")), ["A", "-", "B"]);
+	}
+
+	#[test]
+	fn share_rows_go_where_there_is_no_share_sheet() {
+		let data = ShareData { text: Some("hi".into()), ..ShareData::default() };
+		let menu = Menu::new()
+			.item(Action::new("a", "A"))
+			.separator()
+			.item(MenuItem::Share(ShareMenu { label: "Share".into(), data }));
+		assert_eq!(outline(&resolve(&menu, Target::Windows, "App")), ["A", "-", "share:Share"]);
+		// Its separator goes with it.
+		assert_eq!(outline(&resolve(&menu, Target::Linux, "App")), ["A"]);
 	}
 
 	#[test]

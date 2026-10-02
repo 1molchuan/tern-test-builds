@@ -426,6 +426,33 @@ impl<A: HasUi> Menu<A> {
 		put(ui, handle.root, left, top);
 		handle
 	}
+
+	/// Opens the menu as a context menu at viewport (`x`, `y`), kept on
+	/// screen as [`place_at`] places it.
+	pub fn open_at(self, ui: &mut Ui<A>, x: f32, y: f32) -> MenuHandle {
+		let handle = self.open(ui, x, y);
+		place_at(ui, handle.root, x, y);
+		handle
+	}
+}
+
+/// Moves popover `root` (a `position: fixed` element under `<body>`) to
+/// viewport (`x`, `y`), as a context menu opens at the pointer: its top-left
+/// corner there, shifted left where it would cross the right edge, and above
+/// the point where it would cross the bottom.
+pub fn place_at<A: 'static>(ui: &mut Ui<A>, root: NodeId, x: f32, y: f32) {
+	// Laid out, measured by its box: its bounding rect is still scaled down
+	// by the opening animation.
+	ui.rect(root);
+	let [w, h] = ui.box_size(root);
+	let [vw, vh] = ui.viewport;
+	let left = x.min(vw - w - EDGE).max(EDGE);
+	let top = if y + h > vh - EDGE {
+		(y - h).max(EDGE)
+	} else {
+		y
+	};
+	put(ui, root, left, top);
 }
 
 /// Moves `pop` to (`left`, `top`) window px from its containing block: its

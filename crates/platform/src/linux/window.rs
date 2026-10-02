@@ -82,6 +82,8 @@ enum Queued {
 	Wake,
 	/// Close the window.
 	Close,
+	/// End a context menu the app drew ([`Win::end_menu`]).
+	Menu(Option<Command>),
 }
 
 /// `xdg_toplevel` states of the last configure.
@@ -382,6 +384,7 @@ impl Win {
 					Queued::Resize => self.notify_resize(),
 					Queued::Wake => self.wake(),
 					Queued::Close => self.destroy(),
+					Queued::Menu(chosen) => self.end_menu(chosen),
 				}
 			}
 		}
@@ -931,6 +934,23 @@ impl Win {
 	pub fn set_menu(&self, menu: Option<&Menu>) {
 		*self.menu.borrow_mut() =
 			menu.map_or_else(Vec::new, |menu| resolve(menu, Target::Linux, &self.app_name));
+	}
+
+	/// Ends a context menu the app drew in its document: runs `chosen` as
+	/// [`run_command`](Self::run_command) does, then delivers
+	/// [`Event::MenuClosed`]; after the current callback when one is running.
+	pub fn end_menu(&self, chosen: Option<Command>) {
+		if !self.attached.get() {
+			return;
+		}
+		if self.client.borrow().is_none() {
+			self.queued.borrow_mut().push(Queued::Menu(chosen));
+			return;
+		}
+		if let Some(command) = chosen {
+			self.run_command(command);
+		}
+		self.dispatch(Event::MenuClosed);
 	}
 
 	/// Runs a menu command: [`Event::Menu`] for app actions; roles are

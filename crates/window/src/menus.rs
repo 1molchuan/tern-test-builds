@@ -58,11 +58,21 @@ struct Dirty {
 
 /// A context menu and where it opens.
 #[derive(Clone, Debug, PartialEq)]
-struct Popup {
+pub struct Popup {
 	/// Its rows.
-	menu: Menu,
+	pub menu: Menu,
 	/// Top-left in viewport CSS px (= view points).
-	at:   [f32; 2],
+	pub at:   [f32; 2],
+}
+
+/// A context-menu request for the window to carry out
+/// ([`Menus::take_request`]).
+#[derive(Debug)]
+pub enum Request<'a> {
+	/// Show this menu, replacing the shown one.
+	Open(&'a Popup),
+	/// Close the shown menu.
+	Close,
 }
 
 /// Sets `slot` to `value` unless equal; returns whether it changed.
@@ -125,8 +135,8 @@ impl Menus {
 		self.tray.as_ref()
 	}
 
-	/// Pushes changed menus and context-menu requests to `host`,
-	/// remembering the shown context menu until [`Menus::forget_popup`].
+	/// Pushes changed menus to `host`, and the context-menu request the
+	/// window did not take itself ([`Menus::take_request`]).
 	pub(crate) fn push(&mut self, host: &mut Host) {
 		let dirty = std::mem::take(&mut self.dirty);
 		if dirty.bar {
@@ -138,14 +148,24 @@ impl Menus {
 		if dirty.tray {
 			host.set_tray(self.tray.as_ref());
 		}
-		if std::mem::take(&mut self.close) && self.open.is_some() {
-			host.close_popup_menu();
+		match self.take_request() {
+			Some(Request::Open(popup)) => {
+				let [x, y] = popup.at;
+				host.popup_menu(&popup.menu, Point { x: f64::from(x), y: f64::from(y) });
+			},
+			Some(Request::Close) => host.close_popup_menu(),
+			None => {},
 		}
+	}
+
+	/// The context-menu request since the last call: a requested menu, now
+	/// remembered as shown until [`Menus::forget_popup`], or closing the
+	/// shown one.
+	pub(crate) fn take_request(&mut self) -> Option<Request<'_>> {
 		if let Some(popup) = self.pending.take() {
-			let [x, y] = popup.at;
-			host.popup_menu(&popup.menu, Point { x: f64::from(x), y: f64::from(y) });
-			self.open = Some(popup);
+			return Some(Request::Open(self.open.insert(popup)));
 		}
+		(std::mem::take(&mut self.close) && self.open.is_some()).then_some(Request::Close)
 	}
 
 	/// Headless: applies context-menu requests without a host (a close

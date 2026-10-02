@@ -16,7 +16,7 @@ use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
 	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
 	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
-	WindowOptions,
+	WindowOptions, menu,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -347,15 +347,29 @@ impl Host {
 
 	/// Wayland has no native menus (toolkits draw their own): the menu is
 	/// not shown and [`Event::MenuClosed`](crate::Event::MenuClosed) follows
-	/// after the current callback, as if dismissed. Apps draw their menus in
-	/// the document.
+	/// after the current callback, as if dismissed. Apps draw context menus
+	/// in the document (`stencil-window` does, from the rows
+	/// [`menu::resolve`] gives for [`menu::Target::Linux`]) and end them with
+	/// [`end_drawn_menu`](Self::end_drawn_menu).
 	pub fn popup_menu(&mut self, _menu: &Menu, _at: Point) {
 		self.win.post(Event::MenuClosed);
 	}
 
-	/// No-op: no context menu is ever open (see
+	/// No-op: no native context menu is ever open (see
 	/// [`popup_menu`](Self::popup_menu)).
 	pub const fn close_popup_menu(&mut self) {}
+
+	/// Ends a context menu the app drew in its document as a native one
+	/// ends, after the current callback: the chosen row's
+	/// [`Event::Menu`](crate::Event::Menu), or its role performed as the
+	/// role's accelerator would (an Edit role arrives as
+	/// [`Event::Command`](crate::Event::Command); Minimize, Close, Quit and
+	/// Toggle Full Screen act on the window), then
+	/// [`Event::MenuClosed`](crate::Event::MenuClosed). `None` ends it
+	/// without a choice.
+	pub fn end_drawn_menu(&mut self, chosen: Option<menu::Command>) {
+		self.win.end_menu(chosen);
+	}
 
 	/// No-op: Linux has no Dock.
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}

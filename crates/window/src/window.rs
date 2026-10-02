@@ -14,9 +14,15 @@ use stencil_ui::{
 	gfx::{Gpu, Presented, Renderer, Surface},
 };
 #[cfg(target_os = "linux")]
+use stencil_platform::menu::{self, Target};
+#[cfg(target_os = "linux")]
 use stencil_ui::{WindowCorners, color::Rgba};
 use web_time::Instant;
 
+#[cfg(target_os = "linux")]
+use crate::drawn_menu::{DrawnMenu, Route};
+#[cfg(target_os = "linux")]
+use crate::menus::Request;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::live::Live;
 use crate::{
@@ -33,6 +39,10 @@ use crate::{
 /// the document's tooltip overlay ([`TooltipLayer`]), frame timing
 /// (`STENCIL_PERF`), the `freeze-anims` timeline and, with a control
 /// endpoint, the live control channel ([`crate::control`]).
+///
+/// On Linux, where Wayland has no native menus, it draws the document's
+/// context menus in the document (`crate::drawn_menu`) and keeps them modal
+/// as the native ones are elsewhere.
 ///
 /// While an assistive technology reads the window, every frame that changed
 /// the document sends the host its AccessKit tree (complete on activation;
@@ -137,6 +147,9 @@ pub struct DocWindow<D: Doc> {
 	opens:                  Vec<SystemEvent>,
 	/// Spell checking of the document's text fields.
 	spelling:               crate::spelling::WindowSpelling,
+	/// The context menu drawn in the document (Wayland has no native ones).
+	#[cfg(target_os = "linux")]
+	drawn:                  DrawnMenu,
 }
 
 thread_local! {
@@ -236,6 +249,8 @@ impl<D: Doc> DocWindow<D> {
 			live: Live::default(),
 			opens: Vec::new(),
 			spelling: crate::spelling::WindowSpelling::default(),
+			#[cfg(target_os = "linux")]
+			drawn: DrawnMenu::default(),
 		}
 	}
 
@@ -354,10 +369,56 @@ impl<D: Doc> DocWindow<D> {
 			host.request_frame();
 		}
 		self.push_web_calls(host);
+		#[cfg(target_os = "linux")]
+		self.sync_drawn_menu(host);
 		if let Some(menus) = self.doc.menus() {
 			menus.push(host);
 		}
 		self.push_system(host);
+	}
+
+	/// Ends the drawn context menu that closed itself (its choice and
+	/// `MenuClosed` come from the host), then shows or closes the one the
+	/// document asks for, taking the request from [`crate::Menus::push`].
+	#[cfg(target_os = "linux")]
+	fn sync_drawn_menu(&mut self, host: &mut Host) {
+		if let Some(ended) = self.drawn.ended(self.doc.ui()) {
+			host.end_drawn_menu(ended.chosen);
+		}
+		let Some(menus) = self.doc.menus() else {
+			return;
+		};
+		let open = match menus.take_request() {
+			None => return,
+			Some(Request::Close) => None,
+			Some(Request::Open(popup)) => {
+				Some((menu::resolve(&popup.menu, Target::Linux, &self.title), popup.at))
+			},
+		};
+		self.end_drawn_menu(host);
+		if let Some((rows, at)) = open {
+			self.drawn.open(self.doc.ui(), rows, at);
+		}
+		host.request_frame();
+	}
+
+	/// Removes the drawn context menu, if one shows, and ends it without a
+	/// choice: `MenuClosed` follows from the host.
+	#[cfg(target_os = "linux")]
+	fn end_drawn_menu(&mut self, host: &mut Host) {
+		if self.drawn.close(self.doc.ui()) {
+			host.end_drawn_menu(None);
+		}
+	}
+
+	/// Closes the shown context menu (the host's, or on Linux the drawn
+	/// one); `MenuClosed` follows.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn close_popup(&mut self, host: &mut Host) {
+		#[cfg(target_os = "linux")]
+		self.end_drawn_menu(host);
+		#[cfg(not(target_os = "linux"))]
+		host.close_popup_menu();
 	}
 
 	/// Tells the document which elements' web views just opened, then hands
@@ -543,6 +604,17 @@ impl<D: Doc> DocWindow<D> {
 	/// on `app-region: drag` areas move the window (a double click zooms it
 	/// like a titlebar). `time` is the event's host time, when known.
 	fn input(&mut self, host: &mut Host, event: Event, time: Option<f64>) -> bool {
+		#[cfg(target_os = "linux")]
+		match self.drawn.route(self.doc.ui(), &event) {
+			Route::Pass => {},
+			Route::Swallow => return true,
+			Route::Dismiss { deliver } => {
+				self.end_drawn_menu(host);
+				if !deliver {
+					return true;
+				}
+			},
+		}
 		// Linux title bars drawn by the app: a right-click opens the
 		// compositor's window menu.
 		#[cfg(target_os = "linux")]

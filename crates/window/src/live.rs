@@ -796,8 +796,8 @@ impl<D: crate::Doc> DocWindow<D> {
 			Op::Menu(id) => match self.doc.menus().and_then(|menus| menus.find(id)) {
 				Some(in_popup) => {
 					if in_popup {
-						// The platform's `MenuClosed` follows.
-						host.close_popup_menu();
+						// `MenuClosed` follows.
+						self.close_popup(host);
 					}
 					self.inject(host, Event::Menu(id.clone()));
 					done(Ok(None))
@@ -806,7 +806,7 @@ impl<D: crate::Doc> DocWindow<D> {
 			},
 			Op::MenuClose => {
 				if self.doc.menus().is_some_and(|menus| menus.popup_open()) {
-					host.close_popup_menu();
+					self.close_popup(host);
 					done(Ok(None))
 				} else {
 					done(Err("menu-close: no open context menu".to_owned()))

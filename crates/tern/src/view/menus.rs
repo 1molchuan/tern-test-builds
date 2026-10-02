@@ -2,7 +2,7 @@
 //! field. One is open at a time; a press outside or Esc closes it.
 
 use stencil_icons::Icon;
-use stencil_kit::{Menu, MenuHandle, MenuItem};
+use stencil_kit::{Menu, MenuHandle, MenuItem, place_at};
 use stencil_surface::Misspelling;
 use stencil_termview::{GridMenu, TermHost};
 use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
@@ -10,8 +10,6 @@ use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 use super::{Tern, ask, browser, commands::Command, file, tabbar};
 use crate::{session::TabColor, settings::LinkTarget};
 
-/// Gap between a popover and the viewport edge (px).
-const EDGE: f32 = 8.0;
 /// Most spelling guesses the pane menu offers (as text fields do).
 const MAX_GUESSES: usize = 5;
 
@@ -65,8 +63,8 @@ impl Menus {
 	}
 }
 
-/// Opens `items` with the top-left corner at viewport (`x`, `y`), shifted
-/// to stay on screen; replaces any open popover.
+/// Opens `items` with the top-left corner at viewport (`x`, `y`), kept on
+/// screen ([`place_at`]); replaces any open popover.
 pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> MenuHandle {
 	close(app);
 	app.menus.opener = opener(app);
@@ -75,31 +73,9 @@ pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> Me
 		// An item may have opened the next menu (a submenu) before this
 		// one closed: that one stays tracked.
 		.on_close(|app: &mut Tern| app.menus.open = app.menus.open.filter(|m| m.is_open(&app.ui)))
-		.open(&mut app.ui, x, y);
-	place(app, handle.root, x, y);
+		.open_at(&mut app.ui, x, y);
 	app.menus.open = Some(handle);
 	handle
-}
-
-/// Moves popover `root` to (`x`, `y`), kept inside the viewport.
-fn place(app: &mut Tern, root: NodeId, x: f32, y: f32) {
-	// Laid out, measured by its box: its bounding rect is still scaled
-	// down by the opening animation.
-	app.ui.rect(root);
-	let [w, h] = app.ui.box_size(root);
-	let [vw, vh] = app.ui.viewport;
-	let left = x.min(vw - w - EDGE).max(EDGE);
-	let top = if y + h > vh - EDGE {
-		(y - h).max(EDGE)
-	} else {
-		y
-	};
-	// Window px, in the popover's zoomed px (`--tn-zoom`).
-	let z = app.ui.current_zoom(root);
-	app.ui
-		.set_style_prop(root, "left", &format!("{}px", left / z));
-	app.ui
-		.set_style_prop(root, "top", &format!("{}px", top / z));
 }
 
 /// Closes the open menu or rename field; returns whether one was open.
@@ -517,7 +493,7 @@ fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: 
 	);
 	ui.set_input_value(r.input, current);
 	let anchor = app.ui.rect(anchor);
-	place(app, r.root, anchor.x, anchor.y + anchor.h + 6.0);
+	place_at(&mut app.ui, r.root, anchor.x, anchor.y + anchor.h + 6.0);
 	app.ui.focus(r.input);
 	app.menus.rename = Some((r.root, r.input));
 	app.menus.target = Renaming::Tab;
