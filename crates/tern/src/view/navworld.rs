@@ -25,6 +25,8 @@
 //!   `move-pane new-tab`: Move pane to tab; `move-pane session "<session>"`:
 //!   Move pane to session (a new tab there).
 //! - `tidy`: Tidy tab title; `previous-tab`: Show previous tab.
+//! - `cross-session-click switch|stay`: what a press on another session's tab
+//!   does.
 
 use std::{fmt, time::Instant};
 
@@ -34,7 +36,7 @@ use super::{Tern, panedrag, picker, vtabs};
 use crate::{
 	layout::{Dir, Place},
 	session::Running,
-	settings::{Density, Layout, Material, PaneHeaders, TabOrientation},
+	settings::{CrossSessionClick, Density, Layout, Material, PaneHeaders, TabOrientation},
 };
 
 /// Settle after a command (ms).
@@ -79,6 +81,8 @@ pub enum Nav {
 	Tidy,
 	/// `previous-tab`.
 	PreviousTab,
+	/// `cross-session-click switch|stay`.
+	CrossSessionClick(CrossSessionClick),
 }
 
 /// What `picker` does.
@@ -246,6 +250,11 @@ impl Nav {
 			},
 			"tidy" => Ok(Self::Tidy),
 			"previous-tab" => Ok(Self::PreviousTab),
+			"cross-session-click" => match text.as_str() {
+				"switch" => Ok(Self::CrossSessionClick(CrossSessionClick::Switch)),
+				"stay" => Ok(Self::CrossSessionClick(CrossSessionClick::Stay)),
+				_ => Err(String::from("cross-session-click takes switch or stay")),
+			},
 			_ => return None,
 		})
 	}
@@ -374,6 +383,10 @@ impl Nav {
 					return Err(fail("no previous tab"));
 				}
 			},
+			Self::CrossSessionClick(click) => {
+				app.session.settings.cross_session_click = *click;
+				app.session.save_settings();
+			},
 		}
 		app.render();
 		Ok(Settle::After(SETTLED_MS))
@@ -419,6 +432,8 @@ impl fmt::Display for Nav {
 			Self::MovePaneToSession(session) => write!(f, "move-pane session {session:?}"),
 			Self::Tidy => write!(f, "tidy"),
 			Self::PreviousTab => write!(f, "previous-tab"),
+			Self::CrossSessionClick(CrossSessionClick::Switch) => write!(f, "cross-session-click switch"),
+			Self::CrossSessionClick(CrossSessionClick::Stay) => write!(f, "cross-session-click stay"),
 		}
 	}
 }

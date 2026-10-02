@@ -334,6 +334,12 @@ pub fn color(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, color: Option<TabColor
 
 /// A press on tab `index`: the middle button closes it; any other
 /// activates it, and the secondary button then opens its menu.
+///
+/// A single press [`Session::holds_press`] (another session's tab, set to
+/// stay) only flashes the tab (its menu would be the current tab's); a
+/// double click switches.
+///
+/// [`Session::holds_press`]: crate::session::Session::holds_press
 pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 	if ev.button == PointerButton::Auxiliary {
 		ev.prevent();
@@ -341,6 +347,10 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 		if let Some(id) = app.session.tabs.get(index).map(|t| t.id) {
 			super::guard::close(app, super::guard::Target::Tab(id));
 		}
+		return;
+	}
+	if ev.clicks < 2 && app.session.holds_press(index) {
+		flash(app, ev.current);
 		return;
 	}
 	app.session.select_tab(index);
@@ -351,6 +361,19 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 		ev.stop();
 		menus::tab_menu(app, ev.x, ev.y);
 	}
+}
+
+/// How long a held press's flash fades (ms).
+const FLASH_MS: f64 = 600.0;
+
+/// Tints tab element `node` with the accent and fades it back: the press
+/// on it was seen and kept the current session.
+fn flash(app: &mut Tern, node: NodeId) {
+	let keys = frames([
+		Frame::new().set(Property::BackgroundColor, "rgba(var(--accent-rgb),.24)"),
+		Frame::new().set(Property::BackgroundColor, "rgba(var(--accent-rgb),0)"),
+	]);
+	app.ui.animate(node, keys, timing(FLASH_MS, OUT, Fill::None));
 }
 
 /// Where popovers about the active tab open: the active tab, in the

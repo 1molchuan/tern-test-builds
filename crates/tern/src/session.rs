@@ -40,8 +40,8 @@ use crate::{
 	layout::{Axis, Dir, Floor, Node, Place},
 	profile, program,
 	settings::{
-		AgentPlacement, BlockKind, Headings, Layout, PaneHeaders, Permission, Settings, TabDir, TabOrientation,
-		ThemePref,
+		AgentPlacement, BlockKind, CrossSessionClick, Headings, Layout, PaneHeaders, Permission, Settings, TabDir,
+		TabOrientation, ThemePref,
 	},
 };
 
@@ -1499,6 +1499,15 @@ impl Session {
 
 	/// Activates the current space's `nth` tab (⌘1–9).
 	pub fn select_space_tab(&mut self, nth: usize) {
+	/// Whether a single press on tab `index` leaves the current space be:
+	/// the tab is another space's and [`Settings::cross_session_click`] is
+	/// [`CrossSessionClick::Stay`]. Callers then only point at the tab; a
+	/// deliberate choice (a double click, ⏎) still [`Self::select_tab`]s.
+	pub fn holds_press(&self, index: usize) -> bool {
+		self.settings.cross_session_click == CrossSessionClick::Stay
+			&& self.tabs.get(index).is_some_and(|t| t.space != self.space)
+	}
+
 		if let Some(&index) = self.space_tabs(self.space).get(nth) {
 			self.select_tab(index);
 		}
@@ -2726,6 +2735,30 @@ mod tests {
 
 	/// A shell session whose agent blocks open by `placement`.
 	fn placing(placement: AgentPlacement) -> Session {
+	#[test]
+	fn stay_holds_presses_on_other_sessions_tabs_only() {
+		let mut s = session();
+		let here = s.active;
+		s.new_space(None);
+		let there = s.active;
+		s.new_tab();
+		let beside = s.active;
+		let current = s.space;
+		// Back in the first session, its tab and the other session's.
+		s.select_tab(here);
+		assert!(!s.holds_press(there), "Switch, the default, never holds");
+		s.settings.cross_session_click = CrossSessionClick::Stay;
+		assert!(s.holds_press(there));
+		assert!(!s.holds_press(here), "the current session's tabs still select");
+		assert!(!s.holds_press(usize::MAX));
+		// A deliberate choice still switches, and the session it lands in
+		// is the current one: its tabs select again.
+		s.select_tab(there);
+		assert_eq!(s.space, current);
+		assert!(!s.holds_press(beside));
+		assert!(s.holds_press(here));
+	}
+
 		let settings = Settings { agent_placement: placement, ..Settings::default() };
 		Session::new(settings, PathBuf::from("/tmp"), true)
 	}

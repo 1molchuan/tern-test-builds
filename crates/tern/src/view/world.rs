@@ -38,8 +38,8 @@
 //!   `freeze-anims` after it holds the frame mid-melt.
 //! - `tabs …`, `filter …`, `status-bar …`, `pane-headers …`, `style …`,
 //!   `interface-style`, `picker …`, `goto …`, `insert-path …`, `running …`,
-//!   `drag-pane …`, `move-pane …`, `tidy`, `previous-tab`: see
-//!   [`super::navworld`].
+//!   `drag-pane …`, `move-pane …`, `tidy`, `previous-tab`,
+//!   `cross-session-click …`: see [`super::navworld`].
 //! - `session new|switch|rename|close|lock …`, `sessions ["<query>"]`,
 //!   `block shell|agent`, `agent-command "<command>"`, `confirm-close …`:
 //!   see [`super::sessworld`].
@@ -334,7 +334,7 @@ impl scenario::World for World {
 			},
 			head @ ("tabs" | "filter" | "status-bar" | "pane-headers" | "style"
 			| "interface-style" | "picker" | "goto" | "insert-path" | "running"
-			| "drag-pane" | "move-pane" | "tidy" | "previous-tab") => {
+			| "drag-pane" | "move-pane" | "tidy" | "previous-tab" | "cross-session-click") => {
 				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
 				return super::navworld::Nav::parse(head, Some(text.join(" ")))
 					.map(|n| n.map(Self::Nav));
@@ -762,6 +762,7 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		),
 		("tidy", "Tidy tab title"),
 		("previous-tab", "Show previous tab"),
+		("cross-session-click switch|stay", "what a press on another session's tab does"),
 		("session new|switch|rename|close [\"<name>\"]", "create, switch to, rename or close a session"),
 		("sessions [\"<query>\"]", "open the session switcher"),
 		("block shell|agent", "a shell or agent block beside the focused pane"),

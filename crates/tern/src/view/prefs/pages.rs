@@ -9,7 +9,8 @@ use crate::{
 	profile,
 	session::hosts,
 	settings::{
-		self, AgentPlacement, AutoSave, BlockKind, ConfirmClose, DEFAULT_AGENT, LinkClick, LinkTarget, Msaa,
+		self, AgentPlacement, AutoSave, BlockKind, ConfirmClose, CrossSessionClick, DEFAULT_AGENT, LinkClick,
+		LinkTarget, Msaa,
 		Permission, TabDir,
 	},
 	view::{
@@ -512,6 +513,19 @@ pub fn sessions(app: &mut Tern) {
 	ui!(ui, ctl =>
 		<button class="btn sm" title={Command::SwitchSession.title()}
 			on:click={|app: &mut Tern, _| Command::SwitchSession.run(app)}><i:layers/>"Switch session…"</button>
+	);
+	segmented(
+		app,
+		sec,
+		"Clicking another session's tab",
+		&format!(
+			"In the side tab list and Mission Control. Stay keeps this session until a double click; \
+			 the session switcher ({}) and the inbox always switch.",
+			key(Command::SwitchSession, "ctrl+cmd+k")
+		),
+		&[(CrossSessionClick::Switch, "Switch"), (CrossSessionClick::Stay, "Stay")],
+		|s| s.cross_session_click,
+		|s, v| s.cross_session_click = v,
 	);
 
 	let sec = section(app, "At launch");

@@ -17,7 +17,9 @@
 //! gestures follow a spring; keyboard arrivals ease on `--out`; reduced
 //! motion jumps. Arrows move the selection ([`step`]), ⏎ or a click zooms
 //! the card into the full surface (FLIP: the stage starts at the card's
-//! rect and eases to its own), Esc closes.
+//! rect and eases to its own), Esc closes. With
+//! [`crate::settings::CrossSessionClick::Stay`] a click on another
+//! session's card only selects it: ⏎ or a double click opens it.
 //!
 //! Thumbnails are live and cheap: each pane in a thumbnail is a
 //! `stencil_termview` mirror (`Grid::mirror`) of the pane's own grid, a
@@ -840,18 +842,25 @@ fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
 	}
 }
 
-/// A click on tab `tab`'s card: opens it.
+/// A click on tab `tab`'s card: opens it. A single click that
+/// [`Session::holds_press`] (another session's card, set to stay) only
+/// selects it; ⏎ or a double click opens it.
 fn card_click(app: &mut Tern, tab: u64, ev: &mut Event) {
 	let cards = if app.peek.level == Level::Mission {
 		&app.peek.grid
 	} else {
 		&app.peek.cards
 	};
-	let Some(card) = cards.iter().find(|c| c.tab == tab) else {
+	let Some(at) = cards.iter().position(|c| c.tab == tab) else {
 		return;
 	};
-	let (index, thumb) = (card.index, card.thumb);
+	let (index, thumb) = (cards[at].index, cards[at].thumb);
 	ev.stop();
+	if ev.clicks < 2 && app.session.holds_press(index) {
+		app.peek.selected = at;
+		mark_selected(app);
+		return;
+	}
 	activate(app, index, thumb);
 }
 

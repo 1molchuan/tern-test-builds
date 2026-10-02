@@ -772,6 +772,22 @@ pub enum AgentPlacement {
 	NewTab,
 }
 
+/// What a press on another session's tab does.
+///
+/// It applies in the vertical tab list and Mission Control. Deliberate
+/// choices always switch: a double click, ⏎ in Mission Control, ↵ in the
+/// list's filter, the session switcher (⌃⌘K) and inbox jumps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrossSessionClick {
+	/// The press switches to that session and its tab.
+	#[default]
+	Switch,
+	/// The current session stays: the press only points at the tab (the
+	/// list's row flashes; Mission Control selects the card).
+	Stay,
+}
+
 /// Everything Tern remembers between launches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -903,6 +919,8 @@ pub struct Settings {
 	pub new_blocks:           BlockKind,
 	/// Where New agent block opens the agent.
 	pub agent_placement:      AgentPlacement,
+	/// What a press on another session's tab does.
+	pub cross_session_click:  CrossSessionClick,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
 	pub reconnect_hosts:      bool,
 	/// Tern checks for new builds on its own and downloads them in the
@@ -1121,6 +1139,7 @@ impl Default for Settings {
 			new_tabs:             TabDir::default(),
 			new_blocks:           BlockKind::default(),
 			agent_placement:      AgentPlacement::default(),
+			cross_session_click:  CrossSessionClick::default(),
 			reconnect_hosts:      true,
 			auto_update:          true,
 			ask_to_move:          true,

@@ -25,6 +25,10 @@
 //! ↵ in the filter opens the first hit, Esc clears it (then returns to the
 //! terminal).
 //!
+//! A press on another session's row switches to it, unless
+//! [`crate::settings::CrossSessionClick::Stay`] holds it: then the row
+//! flashes and the current session stays; a double click still switches.
+//!
 //! Switching animates FLIP-style: every tab measures where it was, the
 //! chrome switches, and each tab travels from its old place into its new
 //! one on `transform` and `opacity` (none under reduced motion).
