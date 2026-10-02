@@ -599,10 +599,26 @@ pub fn advanced(app: &mut Tern) {
 	}
 }
 
-/// Rendering: anti-aliasing, MSAA, vsync and frame queueing
+/// Rendering: the adapter the window draws with (warning when it is a CPU
+/// rasterizer), then anti-aliasing, MSAA, vsync and frame queueing
 /// ([`settings::Settings::render_options`]), applied from the next frame.
 fn rendering(app: &mut Tern) {
 	let sec = section(app, "Rendering");
+	if let Some(gpu) = super::gpu(app).cloned() {
+		if gpu.software {
+			let ui = &mut app.ui;
+			ui!(ui, sec =>
+				<div class="pf-status warn">{Icon::Warn}<span>"Software rendering: no usable GPU driver, so every frame is drawn on the CPU"</span></div>
+			);
+		}
+		let hint = if gpu.software {
+			"Glass, blurs and animation cost CPU time. On Linux, install Mesa's Vulkan driver for \
+			 the GPU; the Solid material spares the window's blur."
+		} else {
+			"The GPU and graphics API the window draws with."
+		};
+		value(app, sec, "Renderer", hint, &gpu.to_string());
+	}
 	switch(
 		app,
 		sec,

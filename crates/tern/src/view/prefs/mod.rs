@@ -196,6 +196,9 @@ pub struct Prefs {
 	width:   Option<u16>,
 	/// The Terminal page's prompt style picker.
 	prompt:  prompt::Picker,
+	/// The adapter the window renders with, once the driver said
+	/// ([`set_gpu`]).
+	gpu:     Option<stencil_ui::gfx::GpuInfo>,
 }
 
 /// `settings` without what changes without restructuring the page: the
@@ -466,6 +469,18 @@ pub fn sync(app: &mut Tern) {
 pub fn catalog_changed(app: &mut Tern) {
 	app.prefs.preview = None;
 	kit::refresh(app);
+}
+
+/// The window renders with `info` ([`stencil_window::Doc::gpu`]): the
+/// Rendering section names it, and warns when it draws on the CPU.
+pub fn set_gpu(app: &mut Tern, info: &stencil_ui::gfx::GpuInfo) {
+	app.prefs.gpu = Some(info.clone());
+	kit::refresh(app);
+}
+
+/// The adapter the window renders with, once the driver said.
+pub const fn gpu(app: &Tern) -> Option<&stencil_ui::gfx::GpuInfo> {
+	app.prefs.gpu.as_ref()
 }
 
 /// The theme the gallery previews, if any ([`super::theme_picker::shown`]).

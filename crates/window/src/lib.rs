@@ -258,6 +258,11 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// effects (show another window, quit) that [`Doc::sync`] applies. Hooks
 /// without a [`Host`] run on every driver, headless ones included.
 pub trait Doc: HasUi + 'static {
+	/// The GPU adapter the driver renders with (a settings page shows it,
+	/// [`GpuInfo::software`](stencil_ui::gfx::GpuInfo::software) warns of
+	/// CPU rendering). Called once, right before [`Doc::waker`].
+	fn gpu(&mut self, _info: &stencil_ui::gfx::GpuInfo) {}
+
 	/// How to wake the driver from worker threads or other windows. Called
 	/// once, before the first frame.
 	fn waker(&mut self, _wake: Wake) {}

@@ -248,6 +248,10 @@ impl Doc for Tern {
 		host.set_key_row(Some(key_row()));
 	}
 
+	fn gpu(&mut self, info: &stencil_ui::gfx::GpuInfo) {
+		super::prefs::set_gpu(self, info);
+	}
+
 	fn waker(&mut self, wake: Wake) {
 		self.files.set_wake(wake.clone());
 		self.procs.set_wake(wake.clone());

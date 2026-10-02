@@ -22,6 +22,8 @@ pub trait Pane {
 	/// Delivers what element `node`'s web view reported
 	/// ([`Ui::web_event`]); returns whether a handler ran.
 	fn web_event(&mut self, node: NodeId, event: WebEvent) -> bool;
+	/// [`Doc::gpu`].
+	fn gpu(&mut self, info: &gfx::GpuInfo);
 	/// [`Doc::waker`].
 	fn waker(&mut self, wake: Wake);
 	/// [`Doc::tick`].
@@ -72,6 +74,10 @@ impl<D: Doc> Pane for D {
 
 	fn web_event(&mut self, node: NodeId, event: WebEvent) -> bool {
 		Ui::web_event(self, D::ui, node, event)
+	}
+
+	fn gpu(&mut self, info: &gfx::GpuInfo) {
+		Doc::gpu(self, info);
 	}
 
 	fn waker(&mut self, wake: Wake) {

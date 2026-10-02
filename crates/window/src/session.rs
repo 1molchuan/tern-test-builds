@@ -337,6 +337,7 @@ impl<A: App> Session<A> {
 		let wake: crate::Wake = Arc::new(move || {
 			let _ = wake.send(());
 		});
+		Pane::gpu(&mut self.app, &self.gpu.info);
 		Pane::waker(&mut self.app, Arc::clone(&wake));
 		self.companions.clear();
 		self.slots.truncate(1);
@@ -344,6 +345,7 @@ impl<A: App> Session<A> {
 		self.slots[0].tooltip = TooltipLayer::default();
 		for c in self.app.companions() {
 			let mut doc = c.doc;
+			doc.gpu(&self.gpu.info);
 			doc.waker(Arc::clone(&wake));
 			let viewport = Viewport::of(&c.options, self.slots[0].viewport.scale);
 			self.slots.push(Slot {

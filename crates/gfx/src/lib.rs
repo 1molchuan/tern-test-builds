@@ -83,6 +83,78 @@ pub struct Gpu {
 	pub device:   wgpu::Device,
 	/// Submission queue.
 	pub queue:    wgpu::Queue,
+	/// What the adapter is, for diagnostics and settings pages.
+	pub info:     GpuInfo,
+}
+
+/// The adapter a [`Gpu`] renders on, as diagnostics and settings pages
+/// report it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GpuInfo {
+	/// The adapter's name ("Apple M3 Max", "llvmpipe (LLVM 17.0.6, 256
+	/// bits)").
+	pub name:     String,
+	/// The graphics API it is driven through ("Metal", "Vulkan", "OpenGL
+	/// ES", "Direct3D 12", "WebGPU").
+	pub backend:  &'static str,
+	/// The driver's name and version, empty when the backend does not say.
+	pub driver:   String,
+	/// The adapter rasterizes on the CPU ([`is_software`]): every frame
+	/// costs CPU time and effects such as backdrop blurs are slow.
+	pub software: bool,
+}
+
+impl GpuInfo {
+	/// Describes `info`.
+	#[must_use]
+	pub fn of(info: &wgpu::AdapterInfo) -> Self {
+		let backend = match info.backend {
+			wgpu::Backend::Noop => "none",
+			wgpu::Backend::Vulkan => "Vulkan",
+			wgpu::Backend::Metal => "Metal",
+			wgpu::Backend::Dx12 => "Direct3D 12",
+			wgpu::Backend::Gl => "OpenGL ES",
+			wgpu::Backend::BrowserWebGpu => "WebGPU",
+		};
+		let driver = [info.driver.trim(), info.driver_info.trim()]
+			.into_iter()
+			.filter(|part| !part.is_empty())
+			.collect::<Vec<_>>()
+			.join(" ");
+		Self {
+			name: info.name.clone(),
+			backend,
+			driver,
+			software: is_software(info.device_type, &info.name),
+		}
+	}
+}
+
+impl std::fmt::Display for GpuInfo {
+	/// `name (backend, driver)`.
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "{} ({}", self.name, self.backend)?;
+		if !self.driver.is_empty() {
+			write!(f, ", {}", self.driver)?;
+		}
+		f.write_str(")")
+	}
+}
+
+/// Whether an adapter rasterizes on the CPU.
+///
+/// That is wgpu's [`wgpu::DeviceType::Cpu`] (lavapipe on Vulkan, llvmpipe on
+/// GL, WARP on Direct3D 12), or the name of Mesa's or Google's software
+/// rasterizers for drivers that report another type.
+#[must_use]
+pub fn is_software(device_type: wgpu::DeviceType, name: &str) -> bool {
+	/// Software rasterizers, lowercase.
+	const NAMES: [&str; 4] = ["llvmpipe", "lavapipe", "softpipe", "swiftshader"];
+	if device_type == wgpu::DeviceType::Cpu {
+		return true;
+	}
+	let name = name.to_ascii_lowercase();
+	NAMES.iter().any(|software| name.contains(software))
 }
 
 impl Gpu {
@@ -173,14 +245,24 @@ impl Gpu {
 		let adapter = instance
 			.request_adapter(&wgpu::RequestAdapterOptions { power_preference, ..Default::default() })
 			.await?;
-		// The GL fallback is slower and easy to land on by accident (no
-		// `libvulkan.so.1` on the loader's path, as on NixOS), so say so.
+		let info = GpuInfo::of(&adapter.get_info());
+		// Without a GPU driver wgpu silently settles on a CPU rasterizer
+		// (lavapipe or llvmpipe on Linux), which is easy to land on by
+		// accident and makes every frame slow, so say so.
+		if info.software {
+			eprintln!(
+				"stencil-gfx: software rendering on {info}: no usable GPU driver, so every frame \
+				 is drawn on the CPU (on Linux, install Mesa's Vulkan driver for the GPU)"
+			);
+		}
+		// The GL fallback is slower than Vulkan on the same GPU and easy to
+		// land on by accident (no `libvulkan.so.1` on the loader's path, as
+		// on NixOS).
 		#[cfg(target_os = "linux")]
-		if adapter.get_info().backend == wgpu::Backend::Gl {
+		if !info.software && adapter.get_info().backend == wgpu::Backend::Gl {
 			eprintln!(
 				"stencil-gfx: no Vulkan device (is libvulkan.so.1 and a Vulkan driver installed?); \
-				 rendering with OpenGL ES on {}",
-				adapter.get_info().name
+				 rendering with {info}"
 			);
 		}
 		let (device, queue) = adapter
@@ -195,7 +277,7 @@ impl Gpu {
 				..Default::default()
 			})
 			.await?;
-		Ok(Self { instance, adapter, device, queue })
+		Ok(Self { instance, adapter, device, queue, info })
 	}
 
 	/// [`Self::open`], blocking the calling thread until the device is ready.
@@ -210,5 +292,27 @@ impl Gpu {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn wait_idle(&self) {
 		let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::is_software;
+
+	#[test]
+	fn cpu_adapters_and_known_rasterizers_are_software() {
+		use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other};
+		// lavapipe (Vulkan) and WARP report the CPU device type.
+		assert!(is_software(Cpu, "llvmpipe (LLVM 17.0.6, 256 bits)"));
+		assert!(is_software(Cpu, "Microsoft Basic Render Driver"));
+		// Drivers that report another type are caught by name.
+		assert!(is_software(Other, "llvmpipe (LLVM 15.0.7, 256 bits)"));
+		assert!(is_software(Other, "softpipe"));
+		assert!(is_software(Other, "SwiftShader Device (Subzero)"));
+		assert!(is_software(Other, "Lavapipe"));
+		// Hardware stays hardware.
+		assert!(!is_software(IntegratedGpu, "Apple M3 Max"));
+		assert!(!is_software(DiscreteGpu, "NVIDIA GeForce RTX 4090"));
+		assert!(!is_software(Other, "Mesa Intel(R) UHD Graphics 620 (KBL GT2)"));
 	}
 }

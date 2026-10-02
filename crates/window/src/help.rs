@@ -231,7 +231,7 @@ const CONTROL: &[(&str, &str)] = &[
 /// The runtime's environment variables.
 const ENVIRONMENT: &[(&str, &str)] = &[
 	("STENCIL_GPU=high-performance|low-power", "adapter preference (default high-performance)"),
-	("STENCIL_PERF=1|N", "frame timing reports every 120 (N) frames"),
+	("STENCIL_PERF=1|N", "the GPU adapter, then frame timing reports every 120 (N) frames"),
 	(
 		"STENCIL_PERF_NODES=1",
 		"`perf since` names the elements each frame restyled, laid out and wrote (headless)",

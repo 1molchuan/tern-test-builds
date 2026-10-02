@@ -194,8 +194,11 @@ impl<D: Doc> DocWindow<D> {
 		});
 		let mut renderer = Renderer::new(&gpu);
 		let perf = perf::Perf::from_env();
-		if perf.printing() && !renderer.set_gpu_timing(&gpu, true) {
-			eprintln!("stencil-window: GPU timestamps unavailable; reporting CPU only");
+		if perf.printing() {
+			eprintln!("stencil-window: rendering on {}", gpu.info);
+			if !renderer.set_gpu_timing(&gpu, true) {
+				eprintln!("stencil-window: GPU timestamps unavailable; reporting CPU only");
+			}
 		}
 		Self {
 			gpu,
@@ -719,6 +722,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// document coasts them on.
 		self.doc.ui().kinetic_wheel = cfg!(target_os = "linux");
 		self.sync_inset(host);
+		self.doc.gpu(&self.gpu.info);
 		#[cfg(not(target_arch = "wasm32"))]
 		{
 			let proxy = host.proxy();
