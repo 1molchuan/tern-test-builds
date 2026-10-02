@@ -632,10 +632,17 @@ impl Grid {
 		let at = self.drop_cell(ui, model, ev.x, ev.y);
 		self.drop = None;
 		self.mark(ui);
-		if let (Some(p), Some(data)) = (at, ev.data.take()) {
+		// Only an accepting cell takes the payload; elsewhere it bubbles on
+		// intact to the parent's drop handler.
+		let Some(p) = at else {
+			return;
+		};
+		if let Some(data) = ev.data.take() {
 			self
 				.outbox
 				.push(GridEvent::Drop { row: p.row, col: p.col, data });
+			ev.prevent();
+			ev.stop();
 		}
 	}
 }

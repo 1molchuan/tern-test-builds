@@ -20,6 +20,16 @@ type OnNumber<A> = Rc<dyn Fn(&mut A, i64)>;
 /// Plain callback.
 type OnEvent<A> = Rc<dyn Fn(&mut A)>;
 
+/// What Esc does in a text field.
+enum Escape<A> {
+	/// Nothing.
+	Off,
+	/// Clears the text.
+	Clear,
+	/// Clears the text, or, already empty, runs the callback.
+	ClearThen(OnEvent<A>),
+}
+
 /// What every field shares: the wrapper and its input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldHandle {
@@ -289,7 +299,7 @@ impl<A: HasUi> Component<A> for TextField<A> {
 		let (root, input) = mount_field(ui, parent, &self.look, None, "");
 		let clear = self.clearable.then(|| mount_clear(ui, root));
 		let handle = FieldHandle { root, input, clear };
-		wire_text(ui, handle, self.on_input, self.on_commit, None);
+		wire_text(ui, handle, self.on_input, self.on_commit, Escape::Off);
 		handle.sync_clear(ui);
 		handle.set_invalid(ui, self.look.invalid);
 		handle.set_disabled(ui, self.look.disabled);
@@ -303,7 +313,7 @@ fn wire_text<A: HasUi>(
 	handle: FieldHandle,
 	on_input: Option<OnText<A>>,
 	on_commit: Option<OnText<A>>,
-	on_escape: Option<Option<OnEvent<A>>>,
+	on_escape: Escape<A>,
 ) {
 	let input = handle.input;
 	let f = on_input.clone();
@@ -315,8 +325,11 @@ fn wire_text<A: HasUi>(
 			f(app, &v);
 		}
 	});
-	let escape = on_escape.is_some();
-	let on_escape = on_escape.flatten();
+	let escape = !matches!(on_escape, Escape::Off);
+	let on_escape = match on_escape {
+		Escape::ClearThen(e) => Some(e),
+		Escape::Off | Escape::Clear => None,
+	};
 	let f = on_input.clone();
 	ui.on(input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 		if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
@@ -440,7 +453,8 @@ impl<A: HasUi> Component<A> for SearchField<A> {
 		}
 		let clear = Some(mount_clear(ui, root));
 		let handle = FieldHandle { root, input, clear };
-		wire_text(ui, handle, self.on_input, self.on_commit, Some(self.on_escape));
+		let escape = self.on_escape.map_or(Escape::Clear, Escape::ClearThen);
+		wire_text(ui, handle, self.on_input, self.on_commit, escape);
 		handle.sync_clear(ui);
 		ui.toggle_class(root, "has-text", !self.look.value.is_empty());
 		ui.on(input, EventKind::Input, move |app: &mut A, _| {

@@ -93,8 +93,10 @@
 .sq-et .mdl-body{gap:12px}
 .sq-et-head .fm-rows{gap:8px}
 .sq-et-head .fm-ctl{gap:14px}
-.sq-et-panes{display:flex;flex-direction:column;gap:10px;min-height:0}
-.sq-et-pane{display:flex;flex-direction:column;gap:8px;min-height:0}
+.sq-et-panes{flex:1 1 auto;display:flex;flex-direction:column;gap:10px;min-height:0;overflow:hidden}
+.sq-et-pane{flex:1 1 auto;display:flex;flex-direction:column;gap:8px;min-height:0;max-height:340px;overflow:auto;scrollbar-width:thin}
+.sq-et-pane > *{flex:none}
+.sq-et .sq-sql-label,.sq-et .sq-sql{flex:none;position:relative}
 .sq-et-pane[hidden]{display:none}
 .sq-et-fields{max-height:300px}
 .sq-et-fields .sq-lt-row{min-height:34px}

@@ -499,6 +499,8 @@ pub const fn nav_for(key: &Key, mods: Modifiers) -> Option<(Nav, bool)> {
 		Key::End if jump => Nav::Last,
 		Key::Home => Nav::RowStart,
 		Key::End => Nav::RowEnd,
+		// ⌃/⌘ PageUp/PageDown belong to the app (DB4S switches tables).
+		Key::PageUp | Key::PageDown if jump => return None,
 		Key::PageUp => Nav::PageUp,
 		Key::PageDown => Nav::PageDown,
 		Key::Tab if jump || mods.alt => return None,
@@ -656,6 +658,10 @@ mod tests {
 		assert_eq!(nav_for(&Key::End, meta), Some((Nav::Last, false)));
 		assert_eq!(nav_for(&Key::Tab, shift), Some((Nav::Prev, false)));
 		assert_eq!(nav_for(&Key::Tab, meta), None, "⌘Tab is the system's");
+		let ctrl = Modifiers { ctrl: true, ..none };
+		assert_eq!(nav_for(&Key::PageDown, none), Some((Nav::PageDown, false)));
+		assert_eq!(nav_for(&Key::PageDown, ctrl), None, "⌃⇟ is the app's");
+		assert_eq!(nav_for(&Key::PageUp, meta), None, "⌘⇞ is the app's");
 		assert_eq!(nav_for(&Key::Char('a'), none), None);
 	}
 

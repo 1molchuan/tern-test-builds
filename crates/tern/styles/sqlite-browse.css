@@ -57,6 +57,9 @@
 /* Grids (one per tab) and the state card over them. */
 .sq-br-body{position:relative;flex:1;min-height:0;display:flex}
 .sq-br-grid{--gr-bg:var(--card)}
+/* The Data Browser font (settings: browse_font, browse_font_size) on every
+   cell kind; per-cell format fonts stay inline over it. */
+.sq-br-grid .gr-c,.sq-br-grid .gr-c.num,.sq-br-grid .gr-c.blob,.sq-br-grid .gr-ed{font-family:var(--sq-cell-font);font-size:var(--sq-cell-size)}
 .sq-br-grid[hidden]{display:none}
 .sq-br-state{display:none;position:absolute;inset:30px 0 0;z-index:5;align-items:center;justify-content:center;pointer-events:none}
 .sq-br-state.on{display:flex}

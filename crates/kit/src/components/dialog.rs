@@ -38,6 +38,8 @@ use super::{Segmented, SegmentedHandle};
 type Callback<A> = Rc<dyn Fn(&mut A)>;
 /// Tab change callback.
 type OnTab<A> = Rc<dyn Fn(&mut A, &str)>;
+/// Header tabs: `(value, label)` pairs, the current value, the callback.
+type Tabs<A> = (Vec<(String, String)>, String, OnTab<A>);
 /// Body builder.
 type Build<A> = Box<dyn FnOnce(&mut Ui<A>, NodeId)>;
 
@@ -96,7 +98,7 @@ pub struct Dialog<A: 'static> {
 	/// Width.
 	size:     DialogSize,
 	/// Header tabs: `(value, label)` pairs, the current value, the callback.
-	tabs:     Option<(Vec<(String, String)>, String, OnTab<A>)>,
+	tabs:     Option<Tabs<A>>,
 	/// Primary action label and callback.
 	primary:  Option<(String, Callback<A>)>,
 	/// The primary action destroys something (`--bad` button).
@@ -289,6 +291,7 @@ impl DialogHandle {
 			.focused()
 			.is_none_or(|f| f == self.layer || ui.ancestors(f).any(|a| a == self.layer));
 		ui.remove(self.layer);
+		tracing::debug!("dialog closed");
 		if inside && let Some(r) = self.restore.filter(|&r| ui.contains(r)) {
 			ui.focus(r);
 		}
@@ -365,7 +368,7 @@ impl DialogHandle {
 			.iter()
 			.copied()
 			.find(|&n| ui.ancestors(n).any(|a| a == self.body))
-			.or(self.primary.filter(|p| order.contains(p)))
+			.or_else(|| self.primary.filter(|p| order.contains(p)))
 			.unwrap_or(self.card);
 		focus(ui, first);
 	}
@@ -418,6 +421,7 @@ impl<A: HasUi> Dialog<A> {
 	/// Mounts the dialog over `scope` (which must be a positioned element:
 	/// the layer is `position:absolute; inset:0` in it) and moves focus in.
 	pub fn open(self, ui: &mut Ui<A>, scope: NodeId) -> DialogHandle {
+		tracing::debug!(title = %self.title, "dialog opened");
 		let restore = ui.focused();
 		let layer = div(ui, scope, "mdl-layer");
 		let card = div(ui, layer, "mdl");

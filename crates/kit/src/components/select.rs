@@ -455,8 +455,9 @@ impl<A: HasUi, T: Clone + PartialEq + 'static> Component<A> for Select<A, T> {
 /// Text callback.
 type OnText<A> = Rc<dyn Fn(&mut A, &str)>;
 
-/// The suggestions matching `text`, as indices into `all`: every one when
-/// `text` is empty or is itself a suggestion (the list then shows all the
+/// The suggestions matching `text`, as indices into `all`.
+///
+/// Every one when `text` is empty or is itself a suggestion (the list then shows all the
 /// alternatives), else those containing it case-insensitively, prefix
 /// matches first.
 pub fn suggest(all: &[String], text: &str) -> Vec<usize> {
@@ -478,8 +479,9 @@ pub fn suggest(all: &[String], text: &str) -> Vec<usize> {
 	prefix
 }
 
-/// An editable chooser: a text field whose dropdown offers suggestions
-/// (`role=combobox`, a `.pop.combo-list` listbox under it). Typing filters
+/// An editable chooser: a text field whose dropdown offers suggestions.
+///
+/// The dropdown is a `.pop.combo-list` listbox (`role=combobox`) under the field. Typing filters
 /// them ([`suggest`]); ↓↑ open and move through them, ⏎ takes the
 /// highlighted one, Esc closes the list; the chevron shows them all. Focus
 /// stays in the field throughout.

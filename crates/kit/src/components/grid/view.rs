@@ -600,6 +600,7 @@ impl Grid {
 	/// new; filters on the old ones survive).
 	pub fn refresh<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel) -> bool {
 		let (rows, cols) = (model.rows(), model.columns());
+		let _span = tracing::trace_span!("grid refresh", rows, cols).entered();
 		let changed = cols != self.cols;
 		if rows != self.rows || changed {
 			if number_width(rows) != number_width(self.rows) || changed {
@@ -753,6 +754,7 @@ impl Grid {
 		model: &mut dyn GridModel,
 		all: bool,
 	) {
+		let _span = tracing::trace_span!("grid refill", all).entered();
 		if self.dirty {
 			self.relayout(ui);
 		}
@@ -1223,7 +1225,14 @@ impl Grid {
 			}
 		}
 		ui.flush();
-		let mut out: Vec<(usize, f32)> = cols.iter().map(|&c| (c, MIN_WIDTH_FIT)).collect();
+		// An extra row's inputs (filters) need room to read their
+		// placeholder rather than show a clipped fragment of it.
+		let floor = if self.extra {
+			MIN_WIDTH_FIT_EXTRA
+		} else {
+			MIN_WIDTH_FIT
+		};
+		let mut out: Vec<(usize, f32)> = cols.iter().map(|&c| (c, floor)).collect();
 		for (col, node) in items {
 			let w = ui.rect(node).w.ceil() + 1.0;
 			if let Some(slot) = out.iter_mut().find(|(c, _)| *c == col) {
@@ -1289,3 +1298,7 @@ impl Grid {
 
 /// Narrowest width a fit gives (an empty column stays grabbable).
 const MIN_WIDTH_FIT: f32 = 40.0;
+
+/// Narrowest width a fit gives while the extra header row (filter inputs)
+/// shows, so a field fits its placeholder.
+const MIN_WIDTH_FIT_EXTRA: f32 = 64.0;

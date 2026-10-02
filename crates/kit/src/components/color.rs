@@ -15,6 +15,16 @@ use crate::Theme;
 
 /// Pick callback: the chosen color, `None` for none / default.
 type OnPick<A> = Rc<dyn Fn(&mut A, Option<String>)>;
+/// Close callback.
+type OnClose<A> = Rc<dyn Fn(&mut A)>;
+
+/// How a picker closed.
+enum Outcome {
+	/// Without a choice.
+	Cancelled,
+	/// With a color, or none (the theme's).
+	Picked(Option<String>),
+}
 
 /// Swatches per palette row.
 const COLUMNS: usize = 9;
@@ -117,7 +127,7 @@ pub struct ColorPicker<A: 'static> {
 	/// Called with the choice; the picker has closed.
 	on_pick:  Option<OnPick<A>>,
 	/// Called when it closed without a choice.
-	on_close: Option<Rc<dyn Fn(&mut A)>>,
+	on_close: Option<OnClose<A>>,
 }
 
 impl<A: 'static> Default for ColorPicker<A> {
@@ -210,25 +220,24 @@ struct Shared<A: 'static> {
 	/// Pick callback.
 	on_pick:  Option<OnPick<A>>,
 	/// Close callback.
-	on_close: Option<Rc<dyn Fn(&mut A)>>,
+	on_close: Option<OnClose<A>>,
 	/// Set once a pick closed it (focus-out after that is not a cancel).
 	done:     Cell<bool>,
 }
 
-/// Closes the picker with `pick` (`Some(None)`: none chosen; `None`:
-/// cancelled).
-fn finish<A: HasUi>(app: &mut A, s: &Shared<A>, pick: Option<Option<String>>) {
+/// Closes the picker with `pick`.
+fn finish<A: HasUi>(app: &mut A, s: &Shared<A>, pick: Outcome) {
 	if s.done.replace(true) {
 		return;
 	}
 	s.handle.close(app.ui());
 	match pick {
-		Some(color) => {
+		Outcome::Picked(color) => {
 			if let Some(f) = &s.on_pick {
 				f(app, color);
 			}
 		},
-		None => {
+		Outcome::Cancelled => {
 			if let Some(f) = &s.on_close {
 				f(app);
 			}
@@ -348,7 +357,7 @@ impl<A: HasUi> ColorPicker<A> {
 			let s = Rc::clone(&shared);
 			ui.on(node, EventKind::Click, move |app: &mut A, ev: &mut Event| {
 				ev.stop();
-				finish(app, &s, Some(color.clone()));
+				finish(app, &s, Outcome::Picked(color.clone()));
 			});
 		}
 		let input = field.input;
@@ -370,7 +379,7 @@ impl<A: HasUi> ColorPicker<A> {
 			ev.stop();
 			let ui = app.ui();
 			match parse_hex(&field.value(ui)) {
-				Some(c) => finish(app, &s, Some(Some(c))),
+				Some(c) => finish(app, &s, Outcome::Picked(Some(c))),
 				None => field.set_invalid(ui, true),
 			}
 		});
@@ -385,7 +394,7 @@ impl<A: HasUi> ColorPicker<A> {
 			if key == Key::Escape {
 				ev.prevent();
 				ev.stop();
-				finish(app, &s, None);
+				finish(app, &s, Outcome::Cancelled);
 				return;
 			}
 			let ui = app.ui();
@@ -410,7 +419,7 @@ impl<A: HasUi> ColorPicker<A> {
 			{
 				return;
 			}
-			finish(app, &s, None);
+			finish(app, &s, Outcome::Cancelled);
 		});
 		ui.on(root, EventKind::Click, |_: &mut A, ev: &mut Event| ev.stop());
 		ui.focus(focus.unwrap_or_else(|| {
@@ -698,7 +707,7 @@ impl<A: HasUi> Component<A> for ColorWell<A> {
 				if let Some(c) = &color {
 					push_recent(&mut st.recent.borrow_mut(), c, RECENT_MAX);
 				}
-				*st.value.borrow_mut() = color.clone();
+				st.value.borrow_mut().clone_from(&color);
 				render_well(app.ui(), &st);
 				if let Some(f) = &st.on_change {
 					f(app, color);

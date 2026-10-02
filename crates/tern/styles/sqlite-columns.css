@@ -10,7 +10,8 @@
 
 /* Filter fields in the grid's extra header row. */
 .sq-filter{width:100%;min-width:0}
-.sq-filter input{font-size:11.5px}
+.sq-filter.fld.sm{padding:0 5px}
+.sq-filter.fld.sm .fld-in,.sq-filter.fld.sm.mono .fld-in{font-size:11.5px}
 .sq-filter.bad input{color:var(--bad)}
 
 /* Rows under the toolbar: format toolbar and find column. */

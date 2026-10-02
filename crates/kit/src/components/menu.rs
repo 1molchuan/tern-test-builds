@@ -439,8 +439,9 @@ fn build<A: HasUi>(
 	ui.set_attr(root, "role", "menu");
 	ui.set_attr(root, "tabindex", "-1");
 	let checks = items.iter().any(|i| i.check.is_some());
-	// With both check marks and icons, every item keeps both columns.
-	let leads = checks && items.iter().any(|i| i.lead.is_some());
+	// When any item has a leading visual, every item keeps its column so
+	// labels share one text edge (independently of check marks).
+	let leads = items.iter().any(|i| i.lead.is_some());
 	let mut entries = Vec::new();
 	let mut subs = Vec::new();
 	for item in items {

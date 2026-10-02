@@ -1,4 +1,6 @@
-//! Form layout for dialog bodies and sheets (`.fm-*`), on the preferences'
+//! Form layout for dialog bodies and sheets (`.fm-*`).
+//!
+//! Built on the preferences'
 //! metrics: sections with a dim title, rows of a fixed-width label beside
 //! its control (or stacked over a wide one), help text under the control
 //! that an inline error replaces, and two-column grids of rows.

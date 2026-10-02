@@ -1,23 +1,21 @@
-/* SQLite blocks (view/sqlite): the header row lives in the pane header like a
-   file block's (location · unwritten dot · chips · area switch · actions ·
-   sheet and log toggles · ⋯); the body holds the shown area, the right sheet
-   (Edit Cell | Plot | Schema, resizable) and the SQL Log drawer; a state card
-   covers it while the database opens, is closed or failed. Areas style
-   themselves under their own .sq-<area> roots (sqlite-*.css may follow). */
+/* SQLite blocks (view/sqlite): a block like any other — the toolbar
+   (database icon · location · unwritten dot · chips · area switch · actions ·
+   sheet and log toggles · ⋯) is the body's top row, 34px like a file, git or
+   browser block's, and the pane header follows Preferences › Panes; under it
+   the shown area, the right sheet (Edit Cell | Plot | Schema, resizable) and
+   the SQL Log drawer; a state card covers them while the database opens, is
+   closed or failed. A PiP's strip names the database, so the toolbar steps
+   aside. Areas style themselves under their own .sq-<area> roots
+   (sqlite-*.css may follow). */
 
-/* header: one row per block, the pane's own title parts hidden */
-.tn-stage .tn-pane.sqlite .tn-head{display:flex;gap:6px;padding-left:10px;overflow:hidden}
-.tn-pane.sqlite .tn-head .tn-title,.tn-pane.sqlite .tn-head .tn-cwd,.tn-pane.sqlite .tn-head .tn-git,
-.tn-pane.sqlite .tn-head .tn-sp,.tn-pane.sqlite .tn-head .tn-size{display:none}
-.tn-pane.sqlite .tn-glyph{display:inline-flex;flex:none;color:var(--t3)}
-.tn-pane.sqlite .tn-glyph .ico{width:14px;height:14px}
-.tn-pane.sqlite.on .tn-glyph{color:var(--t2)}
-.tn-stage .tn-pane.sqlite .tn-head{background:none}
-.tn-stage .tn-pane.sqlite .tn-head::before{display:none}
-.tn-stage .tn-pane.pip.sqlite .tn-head .sq-bar{display:none}
 .tn-pane.sqlite .tn-body{background:var(--tv-bg)}
+.tn-stage .tn-pane.pip.sqlite .sq-bar{display:none}
 
-.sq-bar{flex:1 1 0;min-width:0;align-self:stretch;display:flex;align-items:center;gap:6px;font-size:12.5px;letter-spacing:-.003em;overflow:hidden}
+.sq-bar{flex:none;display:flex;align-items:center;gap:6px;height:34px;min-width:0;padding:0 6px 0 10px;font-size:12.5px;letter-spacing:-.003em;
+  overflow:hidden;box-shadow:inset 0 -1px 0 var(--l1)}
+.sq-ic{display:inline-flex;flex:none;color:var(--t3)}
+.sq-ic .ico{width:14px;height:14px}
+.tn-pane.on .sq-ic{color:var(--t2)}
 .sq-loc{display:flex;align-items:center;flex:0 1 auto;min-width:0;height:24px;overflow:hidden;white-space:nowrap}
 .sq-dir{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t4)}
 .sq-dir:empty{display:none}
@@ -72,13 +70,11 @@
 .sq-log{flex:1;min-width:0;display:flex;flex-direction:column}
 .sq-log-head{flex:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 6px 0 12px}
 .sq-log-t{font:500 12.5px var(--sans);color:var(--t1)}
-.sq-log-list{flex:1;min-height:0;overflow:auto;padding:0 12px 8px;scrollbar-width:thin;user-select:text}
-.sq-log-row{padding:3px 0;font:11.5px/1.45 var(--mono);color:var(--t2);white-space:pre-wrap;word-break:break-word;box-shadow:inset 0 -1px 0 var(--l1)}
-.sq-log-none{padding:10px 0;font-size:12px;color:var(--t4)}
 
 /* the state card: opening, closed, failed */
-.sq-state{display:none;position:absolute;left:0;top:0;right:0;bottom:0;z-index:5;align-items:center;justify-content:center;padding:24px;background:var(--tv-bg)}
+.sq-state{display:none;position:absolute;left:0;top:34px;right:0;bottom:0;z-index:5;align-items:center;justify-content:center;padding:24px;background:var(--tv-bg)}
 .tn-sql.noted .sq-state{display:flex}
+.tn-pane.pip .sq-state,.tn-sql>.sq-state:first-child{top:0}
 .sq-card{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:440px;min-width:0;text-align:center;animation:sqIn .35s var(--out)}
 .sq-ring{display:flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;margin-bottom:4px;border-radius:50%;
   color:var(--accent-ink);background:rgba(var(--accent-rgb),.08);box-shadow:0 0 0 6px rgba(var(--accent-rgb),.04)}
