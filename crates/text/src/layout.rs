@@ -421,6 +421,29 @@ struct Prepared {
 	level:       Option<u8>,
 }
 
+/// A paragraph's content shaped and segmented ([`shape`]).
+///
+/// [`layout_shaped`] lays it out at any width: re-wrapping the same content
+/// at another width (a box resized) skips white-space processing, font
+/// matching and shaping.
+pub struct Shaped(Prepared);
+
+impl std::fmt::Debug for Shaped {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Shaped")
+			.field("clusters", &self.0.clusters.len())
+			.field("glyphs", &self.0.glyphs.len())
+			.finish_non_exhaustive()
+	}
+}
+
+/// Shapes `items` for [`layout_shaped`], which must get the same `items`
+/// and `para`.
+pub fn shape(fonts: &mut FontSystem, items: &[InlineItem], para: &ParagraphStyle) -> Shaped {
+	let _span = tracing::trace_span!("text_shape", count = items.len()).entered();
+	Shaped(Prepared::new(fonts, items, para))
+}
+
 /// Lays out `items` into lines no wider than `max_width` (unbounded when
 /// `None`).
 pub fn layout(
@@ -429,8 +452,20 @@ pub fn layout(
 	max_width: Option<f32>,
 	para: &ParagraphStyle,
 ) -> Paragraph {
+	let shaped = shape(fonts, items, para);
+	layout_shaped(fonts, &shaped, items, max_width, para)
+}
+
+/// [`layout`] of content [`shape`] shaped from the same `items` and `para`.
+pub fn layout_shaped(
+	fonts: &mut FontSystem,
+	shaped: &Shaped,
+	items: &[InlineItem],
+	max_width: Option<f32>,
+	para: &ParagraphStyle,
+) -> Paragraph {
 	let _span = tracing::trace_span!("text_layout", count = items.len()).entered();
-	let prepared = Prepared::new(fonts, items, para);
+	let prepared = &shaped.0;
 	let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
 	let available = max_width.filter(|w| wraps && w.is_finite());
 	let mut lines = Vec::new();

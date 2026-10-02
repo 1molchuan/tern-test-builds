@@ -49,6 +49,6 @@ pub use bidi::Direction;
 pub use fonts::{Error, Family, FontMetrics, FontSystem, LineHeight, TextStyle, TextTransform};
 pub use layout::{
 	Align, BoxAlign, GlyphRun, InlineItem, Line, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph,
-	RunGlyphs, WhiteSpace, Wrap, layout,
+	RunGlyphs, Shaped, WhiteSpace, Wrap, layout, layout_shaped, shape,
 };
 pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask};

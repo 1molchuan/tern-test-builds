@@ -83,6 +83,9 @@ pub(super) struct AnonBox {
 	built:         bool,
 	/// Paragraph settings from the holder.
 	para:          text::ParagraphStyle,
+	/// `items` shaped: a width no paragraph in `results` has lays out from
+	/// it without shaping again (a pane resized re-wraps its text).
+	shaped:        Option<text::Shaped>,
 	/// Paragraphs per width constraint (`f32::to_bits`, `None` = unbounded).
 	results:       Vec<(Option<u32>, text::Paragraph)>,
 	/// The paragraph of the last full layout.
@@ -100,6 +103,7 @@ impl AnonBox {
 	/// Drops built items and cached layouts.
 	pub(super) fn invalidate(&mut self) {
 		self.built = false;
+		self.shaped = None;
 		self.results.clear();
 		let _ = self.cache.clear();
 	}
@@ -110,6 +114,7 @@ impl AnonBox {
 		self.spans.clear();
 		self.elements.clear();
 		self.atomics.clear();
+		self.shaped = None;
 		self.results.clear();
 		let holder = &doc.nodes[self.holder].style.computed;
 		// A zero-length run in the holder's style gives the root inline box's
@@ -220,7 +225,10 @@ impl AnonBox {
 		if let Some(i) = self.results.iter().position(|(k, _)| *k == key) {
 			return i;
 		}
-		let paragraph = text::layout(fonts, &self.items, limit, &self.para);
+		let shaped = self
+			.shaped
+			.get_or_insert_with(|| text::shape(fonts, &self.items, &self.para));
+		let paragraph = text::layout_shaped(fonts, shaped, &self.items, limit, &self.para);
 		if self.results.len() >= MAX_RESULTS {
 			self.results.remove(0);
 		}
@@ -416,6 +424,8 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 		a.atomics[i].margin = margin;
 	}
 	if changed {
+		// The boxes' sizes are part of the shaped content.
+		a.shaped = None;
 		a.results.clear();
 	}
 	let mut index = a.paragraph_at(&mut tree.doc.fonts, limit);
