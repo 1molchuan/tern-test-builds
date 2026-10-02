@@ -342,6 +342,31 @@ fn waapi_even_offsets_pause_seek_and_finish() {
 }
 
 #[test]
+fn a_deferred_start_holds_the_first_frame_until_two_ticks_pass() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[]));
+	let frames = || vec![opacity_frame(None, "0"), opacity_frame(None, "1")];
+	let id = h.animate(frames(), Timing { duration: 100.0, ..Timing::default() });
+	h.doc.anim_defer_start(id);
+	// The frame paying for the change runs long: its time does not count.
+	assert!(h.at(40.0), "a pending start asks for the frames it counts");
+	assert_eq!(h.opacity(), Some(0.0));
+	assert!(h.at(48.0));
+	assert_eq!(h.opacity(), Some(0.0), "the clock starts at the second tick");
+	h.at(98.0);
+	assert_close(h.opacity(), 0.5);
+	assert!(!h.at(148.0), "it ends a duration after its start");
+	assert_eq!(h.doc.take_finished(), vec![id]);
+
+	// A seek ends the wait.
+	let id = h.animate(frames(), Timing { duration: 100.0, ..Timing::default() });
+	h.doc.anim_defer_start(id);
+	h.doc.anim_seek(id, 25.0);
+	h.at(158.0);
+	assert_close(h.opacity(), 0.35);
+}
+
+#[test]
 fn waapi_fill_forwards_is_replaced_by_later_fill() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));

@@ -83,12 +83,25 @@ pub struct Effect {
 	pub paused:   bool,
 	/// The finish was processed (event sent, time frozen at the end).
 	pub finished: bool,
+	/// Animation ticks left before the clock starts from `hold`
+	/// ([`crate::Document::anim_defer_start`]); 0 once started.
+	pub pending:  u8,
 }
 
 impl Effect {
 	/// A new effect starting at `now`.
 	pub const fn new(id: u64, kind: Kind, timing: Timing, tracks: Vec<Track>, now: f64) -> Self {
-		Self { id, kind, timing, tracks, start: now, hold: None, paused: false, finished: false }
+		Self {
+			id,
+			kind,
+			timing,
+			tracks,
+			start: now,
+			hold: None,
+			paused: false,
+			finished: false,
+			pending: 0,
+		}
 	}
 
 	/// A CSS transition from `from` to `to`.
@@ -148,6 +161,10 @@ impl Effect {
 	/// `now` while some value changes continuously. The end of the active
 	/// interval counts as a change: its finish is processed then.
 	pub fn next_change(&self, now: f64) -> f64 {
+		// A pending start counts animation ticks.
+		if self.pending > 0 {
+			return now;
+		}
 		let timing = &self.timing;
 		let local = self.local(now);
 		let end = timing.end_time();
@@ -197,11 +214,34 @@ impl Effect {
 		}
 	}
 
+	/// Holds the current local time until `ticks` animation ticks have
+	/// passed, then runs on from it ([`Self::tick_pending`]).
+	pub fn defer(&mut self, now: f64, ticks: u8) {
+		if self.running() {
+			self.hold = Some(self.local(now));
+			self.pending = ticks;
+		}
+	}
+
+	/// One animation tick at `now` for a deferred start: the last one starts
+	/// the clock from the held time.
+	pub fn tick_pending(&mut self, now: f64) {
+		if self.pending == 0 {
+			return;
+		}
+		self.pending -= 1;
+		if self.pending == 0 {
+			let held = self.hold.take().unwrap_or(0.0);
+			self.start = now - held;
+		}
+	}
+
 	/// Pauses at the current local time.
 	pub fn pause(&mut self, now: f64) {
 		if !self.paused {
 			self.hold = Some(self.local(now));
 			self.paused = true;
+			self.pending = 0;
 		}
 	}
 
@@ -226,6 +266,7 @@ impl Effect {
 		self.hold = None;
 		self.paused = false;
 		self.finished = false;
+		self.pending = 0;
 	}
 
 	/// Sets the local time, keeping the paused state.
@@ -237,6 +278,7 @@ impl Effect {
 			self.hold = None;
 		}
 		self.finished = false;
+		self.pending = 0;
 	}
 
 	/// The value of the single-property effect (transitions) at `now`.

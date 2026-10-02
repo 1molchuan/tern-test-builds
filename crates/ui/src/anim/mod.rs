@@ -198,6 +198,9 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 	}
 	let mut list = std::mem::take(&mut doc.anim.running);
 	list.retain(|&node| {
+		if let Some(n) = doc.nodes.get_mut(node) {
+			n.anim.effects.iter_mut().for_each(|e| e.tick_pending(now));
+		}
 		let result = refresh(&mut doc.nodes, &mut doc.anim, now, node, None);
 		if result.changed {
 			doc.mark_animated(node);

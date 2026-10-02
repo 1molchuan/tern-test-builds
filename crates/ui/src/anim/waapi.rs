@@ -8,6 +8,11 @@ use super::{
 };
 use crate::{Document, NodeId, css::TimingFunction, style::Vars};
 
+/// Animation ticks a deferred start waits ([`Document::anim_defer_start`]):
+/// the frame drawing the change (it holds the first value), then the one
+/// starting the clock. The second also holds it, but on a cheap frame.
+const DEFER_TICKS: u8 = 2;
+
 impl Document {
 	/// Starts a WAAPI-style animation on `node` at the current time (the first
 	/// frame already shows it). Keyframes without an offset are spaced evenly
@@ -29,6 +34,24 @@ impl Document {
 		self.anim_sweep_ids();
 		self.anim_refresh(node);
 		id
+	}
+
+	/// Holds animation `id` where it is until the document has drawn a frame
+	/// showing it, then runs it on from there (WAAPI's pending start: its
+	/// clock starts on the frame after, the second animation tick). For a
+	/// motion revealing a change that the next frame pays for (a relayout
+	/// of what it uncovers): the motion starts once that frame is out
+	/// instead of skipping the time it took. A pause, seek, play or finish
+	/// ends the wait.
+	///
+	/// # Example
+	///
+	/// ```ignore
+	/// let reveal = doc.animate(card, keyframes, timing);
+	/// doc.anim_defer_start(reveal);
+	/// ```
+	pub fn anim_defer_start(&mut self, id: AnimId) {
+		self.anim_control(id, |e, now| e.defer(now, DEFER_TICKS));
 	}
 
 	/// Pauses an animation at its current time.
@@ -68,6 +91,7 @@ impl Document {
 				e.paused = false;
 				e.finished = false;
 				e.hold = None;
+				e.pending = 0;
 				e.start = now - end;
 			}
 		});
