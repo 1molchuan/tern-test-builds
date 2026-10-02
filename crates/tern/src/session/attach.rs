@@ -212,6 +212,10 @@ pub struct SavedPane {
 	/// have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) git:      Option<super::GitBlock>,
+	/// A SQLite block's database and arrangement (`None`: not a SQLite
+	/// block; older structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) sqlite:   Option<super::SqliteBlock>,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -650,6 +654,7 @@ impl Session {
 					file:     p.file().map(super::file::FileBlock::saved),
 					procs:    p.procs().copied(),
 					git:      p.git().cloned(),
+					sqlite:   p.sqlite().cloned(),
 					restored: false,
 					note:     p.note.clone(),
 				})
@@ -716,40 +721,51 @@ impl Session {
 		for saved in s.panes {
 			let id = tag(saved.id);
 			let found = old.iter().position(|p| p.id == id);
-			let mut pane = match (found, saved.browser, saved.file, saved.procs, saved.git) {
-				(Some(at), browser, file, procs, git) => {
-					let mut pane = old.swap_remove(at);
-					// Another window's browser block went elsewhere: this one
-					// follows.
-					if let (Some(web), Some(url)) = (pane.page_mut(), browser)
-						&& web.url != url
-					{
-						*web = Page { profile: saved.profile, ..Page::new(url) };
-					}
-					// Another window's file block now shows another file.
-					if let (Some(block), Some(file)) = (pane.file_mut(), file) {
-						block.follow(host, &file);
-					}
-					// Another window sorted it differently.
-					if let (Some(block), Some(procs)) = (pane.procs_mut(), procs) {
-						*block = procs;
-					}
-					// Another window's git block went to another repository.
-					if let (Some(block), Some(git)) = (pane.git_mut(), git) {
-						*block = git;
-					}
-					pane
-				},
-				(None, Some(url), ..) => {
-					Pane::browser(id, saved.cwd, Page { profile: saved.profile, ..Page::new(url) })
-				},
-				(None, None, Some(file), ..) => {
-					Pane::file_block(id, super::file::FileBlock::restore(host, &file))
-				},
-				(None, None, None, Some(procs), _) => Pane::procs_block(id, saved.cwd, procs),
-				(None, None, None, None, Some(git)) => Pane::git_block(id, git),
-				(None, None, None, None, None) => Pane::new(id, saved.cwd, saved.command),
-			};
+			let mut pane =
+				match (found, saved.browser, saved.file, saved.procs, saved.git, saved.sqlite) {
+					(Some(at), browser, file, procs, git, sqlite) => {
+						let mut pane = old.swap_remove(at);
+						// Another window's browser block went elsewhere: this one
+						// follows.
+						if let (Some(web), Some(url)) = (pane.page_mut(), browser)
+							&& web.url != url
+						{
+							*web = Page { profile: saved.profile, ..Page::new(url) };
+						}
+						// Another window's file block now shows another file.
+						if let (Some(block), Some(file)) = (pane.file_mut(), file) {
+							block.follow(host, &file);
+						}
+						// Another window sorted it differently.
+						if let (Some(block), Some(procs)) = (pane.procs_mut(), procs) {
+							*block = procs;
+						}
+						// Another window's git block went to another repository.
+						if let (Some(block), Some(git)) = (pane.git_mut(), git) {
+							*block = git;
+						}
+						// Another window switched areas or reopened it; how this
+						// window started it stays.
+						if let (Some(block), Some(sqlite)) = (pane.sqlite_mut(), sqlite) {
+							let start = block.start;
+							*block = sqlite;
+							block.start = start;
+						}
+						pane
+					},
+					(None, Some(url), ..) => {
+						Pane::browser(id, saved.cwd, Page { profile: saved.profile, ..Page::new(url) })
+					},
+					(None, None, Some(file), ..) => {
+						Pane::file_block(id, super::file::FileBlock::restore(host, &file))
+					},
+					(None, None, None, Some(procs), ..) => Pane::procs_block(id, saved.cwd, procs),
+					(None, None, None, None, Some(git), _) => Pane::git_block(id, git),
+					(None, None, None, None, None, Some(sqlite)) => {
+						Pane::sqlite_block(id, saved.cwd, sqlite)
+					},
+					(None, None, None, None, None, None) => Pane::new(id, saved.cwd, saved.command),
+				};
 			if saved.restored {
 				// Restored after the daemon crashed: a login shell runs
 				// there now, and ↵ after it exits restarts that.

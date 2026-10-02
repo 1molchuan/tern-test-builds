@@ -57,6 +57,17 @@ pub enum Command {
 	/// Open a git block on the focused pane's checkout beside it
 	/// ([`super::git`]).
 	NewGitBlock,
+	/// Create a SQLite database (a save dialog) and open it in a SQLite
+	/// block.
+	NewDatabase,
+	/// Open an in-memory SQLite database in a SQLite block.
+	NewMemoryDatabase,
+	/// Open a SQLite database (or DB4S project) file in a SQLite block.
+	OpenDatabase,
+	/// Open a SQLite database file read-only.
+	OpenDatabaseReadOnly,
+	/// The recently opened databases, to open one.
+	OpenRecentDatabase,
 	/// Open the focused pane's selected address (else a blank page) in a
 	/// browser block beside it.
 	OpenUrlInSplit,
@@ -309,7 +320,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 150] = [
+	pub const ALL: [Self; 155] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -329,6 +340,11 @@ impl Command {
 		Self::OpenUrlInPip,
 		Self::NewProcessBlock,
 		Self::NewGitBlock,
+		Self::NewDatabase,
+		Self::NewMemoryDatabase,
+		Self::OpenDatabase,
+		Self::OpenDatabaseReadOnly,
+		Self::OpenRecentDatabase,
 		Self::FocusAddress,
 		Self::SplitRight,
 		Self::SplitDown,
@@ -477,6 +493,11 @@ impl Command {
 			Self::NewBrowserBlock => "New browser block…",
 			Self::NewProcessBlock => "New process block",
 			Self::NewGitBlock => "New git block",
+			Self::NewDatabase => "New database…",
+			Self::NewMemoryDatabase => "New in-memory database",
+			Self::OpenDatabase => "Open database…",
+			Self::OpenDatabaseReadOnly => "Open database read-only…",
+			Self::OpenRecentDatabase => "Open recent database",
 			Self::OpenUrlInSplit => "Open URL in split",
 			Self::FocusAddress => "Focus address field",
 			Self::SplitRight => "Split right",
@@ -633,6 +654,11 @@ impl Command {
 			Self::NewBrowserBlock => "new_browser_block",
 			Self::NewProcessBlock => "new_process_block",
 			Self::NewGitBlock => "new_git_block",
+			Self::NewDatabase => "new_database",
+			Self::NewMemoryDatabase => "new_memory_database",
+			Self::OpenDatabase => "open_database",
+			Self::OpenDatabaseReadOnly => "open_database_read_only",
+			Self::OpenRecentDatabase => "open_recent_database",
 			Self::OpenUrlInSplit => "open_url_in_split",
 			Self::FocusAddress => "focus_address",
 			Self::SplitRight => "split_right",
@@ -830,6 +856,11 @@ impl Command {
 			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
 			Self::NewProcessBlock => Icon::Activity,
 			Self::NewGitBlock => Icon::Branch,
+			Self::NewDatabase
+			| Self::NewMemoryDatabase
+			| Self::OpenDatabase
+			| Self::OpenDatabaseReadOnly
+			| Self::OpenRecentDatabase => Icon::Database,
 			Self::OpenUrlInSplit | Self::OpenUrlInPip => Icon::Link,
 			Self::Pip | Self::PipOver | Self::NewBrowserPip | Self::PipCorner(Corner::BottomRight) => {
 				Icon::Pip
@@ -984,6 +1015,12 @@ impl Command {
 			// The web client and iOS have no git blocks.
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::NewGitBlock => false,
+			// Only where databases open (not the web client).
+			Self::NewDatabase
+			| Self::NewMemoryDatabase
+			| Self::OpenDatabase
+			| Self::OpenDatabaseReadOnly
+			| Self::OpenRecentDatabase => crate::session::sqlite::SUPPORTED,
 			Self::NewWindow => super::windows::can_open(app),
 			_ => true,
 		}
@@ -1030,6 +1067,11 @@ impl Command {
 			tracing::debug!(kind = self.id(), "view operation requested");
 		}
 		menus::close(app);
+		// Unwritten database changes ask first; the answer quits.
+		#[cfg(not(target_arch = "wasm32"))]
+		if self == Self::Quit && super::sqlite::guard_quit(app) {
+			return;
+		}
 		let s = &mut app.session;
 		let font = s.settings.font_size;
 		match self {
@@ -1065,6 +1107,35 @@ impl Command {
 				super::browser::open(app, "");
 				return;
 			},
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::NewDatabase => {
+				palette::close(app);
+				super::sqlite::new_database(app);
+				return;
+			},
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::NewMemoryDatabase => {
+				super::sqlite::new_memory(app);
+				return;
+			},
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::OpenDatabase | Self::OpenDatabaseReadOnly => {
+				palette::close(app);
+				super::sqlite::open_dialog(app, self == Self::OpenDatabaseReadOnly);
+				return;
+			},
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::OpenRecentDatabase => {
+				palette::close(app);
+				super::sqlite::open_recent(app);
+				return;
+			},
+			#[cfg(target_arch = "wasm32")]
+			Self::NewDatabase
+			| Self::NewMemoryDatabase
+			| Self::OpenDatabase
+			| Self::OpenDatabaseReadOnly
+			| Self::OpenRecentDatabase => return,
 			Self::NewProcessBlock => {
 				super::procs::open(app);
 				return;
@@ -1170,7 +1241,11 @@ impl Command {
 			},
 			Self::Find => {
 				palette::close(app);
-				if !super::procs::focus_filter(app) {
+				#[cfg(not(target_arch = "wasm32"))]
+				let block = super::sqlite::find(app);
+				#[cfg(target_arch = "wasm32")]
+				let block = false;
+				if !block && !super::procs::focus_filter(app) {
 					find::open(app);
 				}
 				return;

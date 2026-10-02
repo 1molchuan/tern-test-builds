@@ -1,0 +1,23 @@
+# SQLite block, Browse Data editing: the inline editor on a track's name
+# with the column's values completing under it; a foreign-key column's
+# editor listing the referenced ids (albums.artist_id → artists.id); a
+# committed edit (the toast, the unwritten-changes dot); the find bar with
+# a match selected; the cell menu.
+ready
+sqlite fixture sample
+zoom
+sqlite area browse
+sqlite browse table "tracks"
+sqlite browse edit 2:name Bl
+shot sqlite-browse-edit
+sqlite browse commit
+sqlite browse table "albums"
+sqlite browse edit 2:artist_id
+shot sqlite-browse-fk
+sqlite browse commit
+sqlite browse set 1:title Blue Train (Remastered)
+shot sqlite-browse-commit
+sqlite browse find "lighthouse"
+shot sqlite-browse-find
+sqlite browse menu 2:released
+shot sqlite-browse-menu

@@ -31,7 +31,8 @@ impl Sheet {
 /// components (shell controls, nav and badges, markdown / diagram views,
 /// palette and toast, reduced motion, docked tree, tooltips, dock, syntax
 /// highlighting tokens, markdown beyond the prototype, preferences, browser
-/// views). The prototype's page-specific sections (canvas, sheets, tiles,
+/// views, data grid, form controls, scoped dialogs and forms, split views).
+/// The prototype's page-specific sections (canvas, sheets, tiles,
 /// review, …) belong to `stencil-app`, which adds them with the same
 /// `@source` lines so the cascade order is unchanged.
 pub const SHEETS: &[Sheet] = &[
@@ -54,6 +55,10 @@ pub const SHEETS: &[Sheet] = &[
 	Sheet { name: "markdown.css", css: include_str!("../styles/markdown.css"), line: 1300 },
 	Sheet { name: "prefs.css", css: include_str!("../styles/prefs.css"), line: 1400 },
 	Sheet { name: "browser.css", css: include_str!("../styles/browser.css"), line: 1500 },
+	Sheet { name: "grid.css", css: include_str!("../styles/grid.css"), line: 1600 },
+	Sheet { name: "controls.css", css: include_str!("../styles/controls.css"), line: 1700 },
+	Sheet { name: "dialog.css", css: include_str!("../styles/dialog.css"), line: 1850 },
+	Sheet { name: "split.css", css: include_str!("../styles/split.css"), line: 1950 },
 ];
 
 /// Adds `sheets` to `ui`, each rule ordered by its `@source` line.

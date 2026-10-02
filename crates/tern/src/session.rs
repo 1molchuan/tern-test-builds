@@ -114,6 +114,8 @@ pub enum Body {
 	/// A git block ([`git`]); such a pane runs no program. Only desktop
 	/// windows show its repository; elsewhere it stands as a card.
 	Git(git::GitBlock),
+	/// A SQLite block ([`sqlite`]); such a pane runs no program.
+	Sqlite(Box<SqliteBlock>),
 }
 
 impl Body {
@@ -131,6 +133,7 @@ impl Body {
 			Self::File(block) => block.glyph().icon(),
 			Self::Procs(_) => stencil_icons::Icon::Activity,
 			Self::Git(_) => stencil_icons::Icon::Branch,
+			Self::Sqlite(_) => stencil_icons::Icon::Database,
 		}
 	}
 }
@@ -299,6 +302,7 @@ impl Pane {
 			Body::File(file) => return Some(file.name()),
 			Body::Procs(_) => return Some(procs::TITLE),
 			Body::Git(block) => return Some(block.name()),
+			Body::Sqlite(block) => return Some(block.name()),
 			Body::Program => {},
 		}
 		let title = self.title.trim();
@@ -2648,11 +2652,13 @@ pub mod git;
 pub mod hosts;
 pub mod pip;
 pub mod procs;
+pub mod sqlite;
 mod web;
 
 pub use file::FileBlock;
 pub use git::GitBlock;
 pub use procs::ProcsBlock;
+pub use sqlite::SqliteBlock;
 pub use web::{BrowserCall, Caller, DRIVES_PAGES};
 
 /// What the first space is called.

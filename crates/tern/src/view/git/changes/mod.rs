@@ -27,7 +27,7 @@ mod composer;
 pub mod files;
 mod wip;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use stencil_git::{ops::Op, repo::Selection, repos::Opening};
 use stencil_ui::{NodeId, ScrollBehavior, ui};
@@ -240,6 +240,7 @@ pub fn confirm_discard(app: &mut Tern, origin: &Origin, paths: &[String]) {
 #[cfg(test)]
 mod tests {
 	use std::{
+		path::Path,
 		process::Command,
 		sync::Arc,
 		time::{Duration, Instant},

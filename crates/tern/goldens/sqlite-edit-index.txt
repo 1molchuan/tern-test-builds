@@ -1,0 +1,25 @@
+# SQLite block: Create Index on the sample fixture's tracks table (DB4S's
+# Edit Index dialog): fresh (nothing to create yet, the primary says why),
+# then named, name DESC added, an expression column and a partial-index
+# condition; created and listed in the structure; then Edit Index on
+# tracks_album with its second column turned DESC, saved (dropped and
+# created again).
+ready
+sqlite fixture sample
+zoom
+sqlite dialogs create-index tracks
+shot sqlite-edit-index-new
+sqlite dialogs name tracks_name
+sqlite dialogs add name
+sqlite dialogs order 1 desc
+sqlite dialogs add-expr "lower(name)"
+sqlite dialogs where "price > 1"
+shot sqlite-edit-index
+sqlite dialogs remove 2
+sqlite dialogs accept
+sqlite area structure
+shot sqlite-edit-index-created
+sqlite dialogs edit-index tracks_album
+sqlite dialogs order 2 desc
+shot sqlite-edit-index-edit
+sqlite dialogs accept

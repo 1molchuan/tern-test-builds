@@ -13,6 +13,17 @@
 //! - Sidebar shapes ([`SHAPES`]): one app window per shape (topbar, sidebar,
 //!   panel), open and collapsed, and the navigator beside a repository dock →
 //!   `target/kit-gallery-shape-<name>-<theme>.png`.
+//! - Form controls ([`controls`]): a menu with sections, checks, a disabled and
+//!   a danger item and an open submenu; selects, a combo, checkboxes, text /
+//!   number / search fields, split views and color wells →
+//!   `target/kit-gallery-controls-<theme>.png`.
+//! - Dialog ([`dialog`]): a tabbed form dialog scoped to one pane of a split
+//!   window (form rows, two columns, an inline and a banner error) with its
+//!   color picker open → `target/kit-gallery-dialog-<theme>.png`.
+//! - Data grid (`gallery_grid/demo.rs`): a 100 000 × 50 table with a frozen
+//!   column, filters, sorts, skeleton rows and a selection; its inline editor
+//!   open; scrolled far →
+//!   `target/kit-gallery-grid[-edit|-scrolled]-<theme>.png`.
 //!
 //! `cargo run -p stencil-kit --example gallery`.
 
@@ -23,11 +34,16 @@ use std::{
 
 use stencil_icons::Icon;
 use stencil_kit::{
-	Badge, DiagramFit, DiagramView, Dock, DockItem, DockPip, FlatRow, MarkdownView, NavGroup,
-	NavKind, NavRow, NavToggle, Navigator, RowPool, RowView, TREE_ROW, Theme, ToggleMark, Tree,
-	TreeItem, TreePane, assets, flatten,
+	Axis, Badge, CheckState, Checkbox, ColorPicker, ColorWell, Combo, DiagramFit, DiagramView,
+	Dialog, DialogSize, Dock, DockItem, DockPip, FlatRow, MarkdownView, Menu, MenuItem, NavGroup,
+	NavKind, NavRow, NavToggle, Navigator, NumberField, NumberRange, RowPool, RowView, SearchField,
+	Select, SelectOption, Side, Split, TREE_ROW, TextField, Theme, ToggleMark, Tree, TreeItem,
+	TreePane, assets, flatten, form,
 };
-use stencil_ui::{Component, HasUi, NodeId, Tag, Ui, gfx, ui};
+use stencil_ui::{Component, HasUi, InputEvent, Key, Modifiers, NodeId, Tag, Ui, gfx, ui};
+
+#[path = "gallery_grid/demo.rs"]
+mod grid_demo;
 
 /// Viewport width in CSS px (the doc XP's scroll area is 860 wide; the article
 /// is 700).
@@ -169,6 +185,26 @@ fn main() {
 	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
 	content(&gpu, &mut gfx::Renderer::new(&gpu), &out);
 	features(&gpu, &mut gfx::Renderer::new(&gpu), &out);
+	grid_demo::run(&gpu, &out);
+	for theme in [Theme::Light, Theme::Dark] {
+		for (name, build, size) in
+			[("controls", controls as fn(&mut App), CONTROLS_SIZE), ("dialog", dialog, CONTROLS_SIZE)]
+		{
+			let mut renderer = gfx::Renderer::new(&gpu);
+			let mut app = App { ui: Ui::new() };
+			stencil_kit::install(&mut app.ui);
+			let errors = app.ui.add_sheet("gallery.css", CONTROLS_CSS, 10_000);
+			assert!(errors.is_empty(), "{errors:?}");
+			#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
+			app.ui.set_viewport(size.0 as f32, size.1 as f32, SCALE);
+			// The palette and glass follow the theme the views open under.
+			theme.apply(&mut app.ui);
+			build(&mut app);
+			let path = out.join(format!("kit-gallery-{name}-{}.png", theme.name()));
+			shoot(&mut app, &gpu, &mut renderer, size, theme, 0.0, &path);
+			println!("{name} {}: {}", theme.name(), path.display());
+		}
+	}
 	for &(name, build) in SHAPES {
 		// A renderer per document: its glyph atlas is keyed by the document's
 		// glyph source.
@@ -653,4 +689,362 @@ fn navigator(ui: &mut Ui<App>, collapsed: bool) {
 	branch_foot(ui, nav.foot);
 	nav.set_foot_mark(ui, Icon::Branch, "main · 0 ahead, 0 behind", "", false);
 	stage(ui, panel);
+}
+
+/// The form-control pages' viewport (CSS px).
+const CONTROLS_SIZE: (u32, u32) = (1120, 760);
+
+/// The control pages' frame: cards on the panel, and the split window the
+/// dialog is scoped to.
+const CONTROLS_CSS: &str = "
+.gx-page{position:absolute;inset:0;display:flex;flex-wrap:wrap;align-content:flex-start;gap:18px;\
+                            padding:26px;background:var(--panel)}
+.gx-card{width:338px;display:flex;flex-direction:column;gap:12px;padding:16px 18px \
+                            18px;border-radius:12px;background:var(--card);box-shadow:0 0 0 1px \
+                            var(--l2),0 1px 2px rgba(0,0,0,.03)}
+[data-theme=dark] .gx-card{background:var(--raise)}
+.gx-card.tall{height:334px}
+.gx-t{margin:0;font-size:12.5px;font-weight:500;color:var(--t3)}
+.gx-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}
+.gx-col{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
+.gx-col>.fld{align-self:stretch}
+.gx-split{height:196px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--l2)}
+.gx-fill{flex:1;display:grid;place-items:center;font:12px var(--mono);color:var(--t3)}
+.gx-win{position:absolute;inset:0;display:flex;padding:8px;background:var(--page)}
+.gx-win>.sv{border-radius:16px;overflow:hidden;background:var(--panel);box-shadow:0 0 0 1px \
+                            var(--l1),0 30px 80px -40px rgba(24,30,70,.28)}
+.gx-lines{display:flex;flex-direction:column;gap:12px;padding:22px 26px}
+.gx-line{height:12px;border-radius:6px;background:var(--l1)}
+.gx-side{padding:18px;font-size:13px;color:var(--t3)}
+";
+
+/// Appends `<div class="…">` to `parent`.
+fn gx_div(ui: &mut Ui<App>, parent: NodeId, class: &str) -> NodeId {
+	let n = ui.create(Tag::Div);
+	for c in class.split_whitespace() {
+		ui.add_class(n, c);
+	}
+	ui.append(parent, n);
+	n
+}
+
+/// Appends a titled demo card to `parent`; returns it.
+fn gx_card(ui: &mut Ui<App>, parent: NodeId, title: &str) -> NodeId {
+	let card = gx_div(ui, parent, "gx-card");
+	let t = ui.create(Tag::H3);
+	ui.add_class(t, "gx-t");
+	ui.append_text(t, title);
+	ui.append(card, t);
+	card
+}
+
+/// Fills a split pane with a centered mono caption.
+fn gx_fill(ui: &mut Ui<App>, pane: NodeId, text: &str) {
+	let f = gx_div(ui, pane, "gx-fill");
+	ui.append_text(f, text);
+}
+
+/// Presses `key` on the focused element.
+fn gx_press(app: &mut App, key: Key) {
+	let event = InputEvent::KeyDown {
+		key,
+		mods: Modifiers::default(),
+		repeat: false,
+		physical: Default::default(),
+	};
+	Ui::handle_input(app, |app| &mut app.ui, event);
+}
+
+/// SQLite's column types, as a select's options.
+fn gx_types() -> Vec<SelectOption<&'static str>> {
+	["INTEGER", "TEXT", "BLOB", "REAL", "NUMERIC"]
+		.map(|t| SelectOption::new(t, t))
+		.to_vec()
+}
+
+/// Form controls: a context menu opened from the keyboard with its Export
+/// submenu open, selects (plain, compact mono, empty) and a combo,
+/// checkboxes (on, off, mixed, disabled), text / invalid / number / search
+/// fields, a row split holding a column split, and color wells.
+fn controls(app: &mut App) {
+	let ui = &mut app.ui;
+	let body = ui.body();
+	ui.set_style(body, "margin:0");
+	let page = gx_div(ui, body, "gx-page");
+	let menu_card = gx_card(ui, page, "Menu");
+	ui.add_class(menu_card, "tall");
+
+	let c = gx_card(ui, page, "Select and combo");
+	let col = gx_div(ui, c, "gx-col");
+	let row = gx_div(ui, col, "gx-row");
+	let encodings = vec![
+		SelectOption::new("utf8", "UTF-8"),
+		SelectOption::new("utf16", "UTF-16").detail("le"),
+		SelectOption::new("latin1", "Latin-1"),
+	];
+	Component::mount(
+		Select::<App, &str>::default()
+			.label("Encoding")
+			.options(encodings)
+			.value("utf8"),
+		ui,
+		row,
+	);
+	Component::mount(
+		Select::<App, &str>::default()
+			.label("Type")
+			.sm(true)
+			.mono(true)
+			.options(gx_types())
+			.value("INTEGER"),
+		ui,
+		row,
+	);
+	Component::mount(
+		Select::<App, &str>::default()
+			.label("Table")
+			.placeholder("Choose a table…")
+			.option("users", "users"),
+		ui,
+		col,
+	);
+	let combo = Combo::<App>::default()
+		.label("Type")
+		.mono(true)
+		.value("VARCHAR(255)")
+		.suggestions(
+			["INTEGER", "TEXT", "VARCHAR(255)", "BLOB"]
+				.map(String::from)
+				.to_vec(),
+		);
+	Component::mount(combo, ui, col);
+
+	let c = gx_card(ui, page, "Checkbox");
+	let col = gx_div(ui, c, "gx-col");
+	Component::mount(Checkbox::<App>::default().label("Not null").checked(true), ui, col);
+	Component::mount(Checkbox::<App>::default().label("Primary key"), ui, col);
+	Component::mount(
+		Checkbox::<App>::default()
+			.label("Select all columns")
+			.state(CheckState::Mixed),
+		ui,
+		col,
+	);
+	Component::mount(Checkbox::<App>::default().label("Unique").disabled(true), ui, col);
+
+	let c = gx_card(ui, page, "Fields");
+	let col = gx_div(ui, c, "gx-col");
+	Component::mount(
+		TextField::<App>::default()
+			.label("Table name")
+			.mono(true)
+			.value("users"),
+		ui,
+		col,
+	);
+	Component::mount(
+		TextField::<App>::default()
+			.label("Name")
+			.clearable(true)
+			.invalid(true)
+			.value("1st table"),
+		ui,
+		col,
+	);
+	Component::mount(
+		NumberField::<App>::default()
+			.label("Page size")
+			.number(4096)
+			.unit("bytes")
+			.range(NumberRange { min: 512, max: 65_536, step: 512 }),
+		ui,
+		col,
+	);
+	Component::mount(
+		SearchField::<App>::default()
+			.placeholder("Find in table")
+			.keys("⌘F"),
+		ui,
+		col,
+	);
+	Component::mount(SearchField::<App>::default().sm(true).value("alice"), ui, col);
+
+	let c = gx_card(ui, page, "Split");
+	let holder = gx_div(ui, c, "gx-split");
+	let split = Component::mount(
+		Split::<App>::default()
+			.fraction(0.38)
+			.min(60.0, 60.0)
+			.label("Resize editor"),
+		ui,
+		holder,
+	);
+	gx_fill(ui, split.first, "tables");
+	let inner = Component::mount(
+		Split::<App>::default()
+			.axis(Axis::Column)
+			.fraction(0.62)
+			.min(40.0, 32.0)
+			.label("Resize results"),
+		ui,
+		split.second,
+	);
+	gx_fill(ui, inner.first, "results");
+	gx_fill(ui, inner.second, "messages");
+
+	let c = gx_card(ui, page, "Color");
+	let row = gx_div(ui, c, "gx-row");
+	Component::mount(
+		ColorWell::<App>::default()
+			.label("Text color")
+			.value(Some("#3d6fff".into())),
+		ui,
+		row,
+	);
+	Component::mount(
+		ColorWell::<App>::default()
+			.label("Background")
+			.none("Default"),
+		ui,
+		row,
+	);
+
+	// The menu, opened from the keyboard over its card: down to Export and
+	// into its submenu.
+	ui.update(0.0);
+	let r = ui.rect(menu_card);
+	let menu = Menu::<App>::default()
+		.item(MenuItem::section("Table users"))
+		.item(MenuItem::new("Browse table").lead(Icon::Grid).sub("⌘1"))
+		.item(MenuItem::new("Copy create statement").lead(Icon::Copy))
+		.item(MenuItem::new("Show row ids").checked(true))
+		.item(MenuItem::new("Wrap long values").checked(false))
+		.item(MenuItem::separator())
+		.item(
+			MenuItem::submenu("Export", vec![
+				MenuItem::new("CSV…").sub("⌘⇧E"),
+				MenuItem::new("JSON…"),
+				MenuItem::new("SQL dump…").disabled(true),
+			])
+			.lead(Icon::Download),
+		)
+		.item(
+			MenuItem::new("Modify table…")
+				.lead(Icon::Pen)
+				.disabled(true),
+		)
+		.item(MenuItem::separator())
+		.item(MenuItem::new("Delete table…").lead(Icon::Trash).danger())
+		.select(0);
+	menu.open(ui, r.x + 18.0, r.y + 40.0);
+	for key in [Key::Down, Key::Down, Key::Down, Key::Down, Key::Right] {
+		gx_press(app, key);
+	}
+}
+
+/// A form dialog scoped to the left pane of a split window: header icon,
+/// title, subtitle and tabs; a section of rows (field, select, checkboxes),
+/// a two-column section with an inline error and a color well whose picker
+/// is open; help text, an error banner and the footer (Show SQL lead,
+/// Cancel, Save ⌘⏎).
+fn dialog(app: &mut App) {
+	let ui = &mut app.ui;
+	let body = ui.body();
+	ui.set_style(body, "margin:0");
+	let win = gx_div(ui, body, "gx-win");
+	let split = Component::mount(
+		Split::<App>::default()
+			.fraction(0.76)
+			.min(420.0, 160.0)
+			.label("Resize sidebar"),
+		ui,
+		win,
+	);
+	let lines = gx_div(ui, split.first, "gx-lines");
+	for w in [62, 88, 74, 91, 55, 80, 67, 85, 72, 60, 90, 77, 58, 83, 70, 64, 92, 75, 81, 69] {
+		let l = gx_div(ui, lines, "gx-line");
+		ui.set_style_prop(l, "width", &format!("{w}%"));
+	}
+	let side = gx_div(ui, split.second, "gx-side");
+	ui.append_text(side, "Schema");
+	ui.update(0.0);
+	let tabs = [("fields", "Fields"), ("constraints", "Constraints"), ("sql", "SQL")]
+		.map(|(v, l)| (v.to_owned(), l.to_owned()))
+		.to_vec();
+	let dlg = Dialog::<App>::new("Edit table")
+		.subtitle("main.users · 4 columns")
+		.icon(Icon::Database)
+		.size(DialogSize::Md)
+		.tabs(tabs, "fields", |_: &mut App, _| {})
+		.primary("Save", |_: &mut App| {})
+		.button("Show SQL", Side::Lead, |_: &mut App| {})
+		.open(ui, split.first);
+
+	let rows = form::section(ui, dlg.body, None);
+	let name = form::row(ui, rows, "Table name");
+	Component::mount(TextField::<App>::default().mono(true).value("users"), ui, name.control);
+	let schema = form::row(ui, rows, "Schema");
+	Component::mount(
+		Select::<App, &str>::default()
+			.option("main", "main")
+			.option("temp", "temp")
+			.value("main"),
+		ui,
+		schema.control,
+	);
+	let opts = form::bare(ui, rows);
+	Component::mount(Checkbox::<App>::default().label("Without rowid"), ui, opts.control);
+	Component::mount(Checkbox::<App>::default().label("Strict").checked(true), ui, opts.control);
+
+	let section = form::section(ui, dlg.body, Some("Column"));
+	let [left, right] = form::columns(ui, section);
+	let col = form::row(ui, left, "Name");
+	Component::mount(TextField::<App>::default().mono(true).value("email"), ui, col.control);
+	col.set_error(ui, Some("A column named email already exists"));
+	let ty = form::row(ui, left, "Type");
+	Component::mount(
+		Combo::<App>::default()
+			.mono(true)
+			.value("TEXT")
+			.suggestions(["INTEGER", "TEXT", "BLOB"].map(String::from).to_vec()),
+		ui,
+		ty.control,
+	);
+	let def = form::row(ui, right, "Default");
+	Component::mount(TextField::<App>::default().mono(true).placeholder("NULL"), ui, def.control);
+	let collation = form::row(ui, right, "Collation");
+	Component::mount(
+		Select::<App, &str>::default()
+			.mono(true)
+			.options(
+				["BINARY", "NOCASE", "RTRIM"]
+					.map(|c| SelectOption::new(c, c))
+					.to_vec(),
+			)
+			.value("NOCASE"),
+		ui,
+		collation.control,
+	);
+	let color = form::row(ui, left, "Color");
+	let well = Component::mount(
+		ColorWell::<App>::default()
+			.label("Color")
+			.value(Some("#2fae74".into())),
+		ui,
+		color.control,
+	);
+	form::help(
+		ui,
+		dlg.body,
+		"Saving rebuilds the table in one transaction; nothing changes until then.",
+	);
+	dlg.set_error(ui, Some("near \"FORM\": syntax error"));
+	dlg.focus_first(ui);
+	ui.update(0.0);
+	let anchor = stencil_ui::Handle::root(&well);
+	ColorPicker::<App>::default()
+		.value(Some("#2fae74".into()))
+		.none("Default")
+		.recent(["#e5484d", "#2fae74", "#6e56cf"].map(String::from).to_vec())
+		.open_below(ui, anchor);
 }

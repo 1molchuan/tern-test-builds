@@ -114,14 +114,17 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 			.item(Submenu::app_menu(app_menu.item(settings)))
 			.submenu(
 				"&File",
-				Menu::new()
-					.item(
-						with_keys(Action::new(NEW_WINDOW_ITEM, "New Window"), Command::NewWindow)
-							.enabled(super::windows::can_open(app)),
-					)
-					.item(with_keys(Action::new(NEW_NOTE_ITEM, "New Note"), Command::NewNote))
-					.separator()
-					.role(Role::Close),
+				database_items(
+					app,
+					Menu::new()
+						.item(
+							with_keys(Action::new(NEW_WINDOW_ITEM, "New Window"), Command::NewWindow)
+								.enabled(super::windows::can_open(app)),
+						)
+						.item(with_keys(Action::new(NEW_NOTE_ITEM, "New Note"), Command::NewNote))
+						.separator(),
+				)
+				.role(Role::Close),
 			)
 			.item(Submenu::edit_menu())
 			.submenu(
@@ -140,6 +143,19 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 			)
 			.item(Submenu::window_menu())
 	})
+}
+
+/// `menu` with the File menu's database items after it (New Database…,
+/// Open Database…, Open Recent Database ▸, …).
+#[cfg(not(target_arch = "wasm32"))]
+fn database_items(app: &Tern, menu: Menu) -> Menu {
+	super::sqlite::file_menu(app, menu).separator()
+}
+
+/// The web client opens no databases.
+#[cfg(target_arch = "wasm32")]
+const fn database_items(_app: &Tern, menu: Menu) -> Menu {
+	menu
 }
 
 /// The app menu's Check for Updates… item, reading Restart to Update while
@@ -202,6 +218,11 @@ fn paste(app: &mut Tern, to: super::Paste, text: Option<String>) {
 	let text = text.filter(|t| !t.is_empty());
 	match (to, text) {
 		(super::Paste::Pane, Some(text)) => {
+			#[cfg(not(target_arch = "wasm32"))]
+			if super::sqlite::paste(app, &text) {
+				app.render();
+				return;
+			}
 			if !super::composer::insert(app, &text)
 				&& let Some(pane) = app.session.focus_id()
 			{
@@ -263,6 +284,9 @@ impl Doc for Tern {
 			Command::NewWindow.run(self);
 		} else if id.starts_with("files.") {
 			super::files::menu::action(self, id);
+		} else if cfg!(not(target_arch = "wasm32")) && id.starts_with("sqlite.") {
+			#[cfg(not(target_arch = "wasm32"))]
+			super::sqlite::menu_action(self, id);
 		} else {
 			super::file::menu_action(self, id);
 		}
@@ -280,6 +304,8 @@ impl Doc for Tern {
 	fn waker(&mut self, wake: Wake) {
 		self.files.set_wake(wake.clone());
 		self.procs.set_wake(wake.clone());
+		#[cfg(not(target_arch = "wasm32"))]
+		self.sqlite.set_wake(wake.clone());
 		#[cfg(not(target_arch = "wasm32"))]
 		self.picture.set_wake(wake.clone());
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -406,7 +432,19 @@ impl Doc for Tern {
 			super::files::ops::paste_clipboard(self, host.clipboard());
 		}
 		if let Some(to) = self.paste.take() {
-			paste(self, to, host.clipboard_text());
+			#[cfg(not(target_arch = "wasm32"))]
+			let image = matches!(to, super::Paste::Pane) && super::sqlite::wants_image(self);
+			#[cfg(target_arch = "wasm32")]
+			let image = false;
+			let data = if image { Some(host.clipboard()) } else { None };
+			match data {
+				#[cfg(not(target_arch = "wasm32"))]
+				Some(data) if data.text.is_none() && data.image.is_some() => {
+					super::sqlite::paste_data(self, data);
+					self.render();
+				},
+				_ => paste(self, to, host.clipboard_text()),
+			}
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		super::git::host_sync(self);
@@ -454,12 +492,19 @@ impl Doc for Tern {
 				if super::ask::dialog(self, *id, result) {
 					return;
 				}
+				#[cfg(not(target_arch = "wasm32"))]
+				if super::sqlite::dialog(self, *id, result) {
+					return;
+				}
 				#[cfg(target_os = "macos")]
 				if super::relocate::dialog(self, *id, result) {
 					return;
 				}
 				#[cfg(not(target_arch = "wasm32"))]
 				if super::daemon::dialog(self, *id, result) {
+					return;
+				}
+				if super::prefs::dialog(self, *id, result) {
 					return;
 				}
 				if !super::files::dialog(self, *id, result) {

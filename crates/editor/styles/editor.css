@@ -22,7 +22,8 @@
   --ed-git-del-bg:color-mix(in srgb,var(--ed-git-del) 7%,transparent);
   --ed-git-mod-word:color-mix(in srgb,var(--ed-git-mod) 26%,transparent);
   --ed-git-del-word:color-mix(in srgb,var(--ed-git-del) 22%,transparent);
-  --ed-ghost:var(--t3)
+  --ed-ghost:var(--t3);
+  --ed-diag-error:var(--bad);--ed-diag-warn:var(--warn);--ed-diag-info:var(--accent)
 }
 [data-theme=dark]{--ed-thumb:rgba(255,255,255,.3);--ed-copied:rgba(var(--accent-rgb),.3)}
 
@@ -102,6 +103,19 @@
 .ed-hb:hover{background:var(--l1);color:var(--t1)}
 .ed-hb:active{transform:scale(.97)}
 .ed-hb.quiet{color:var(--t3)}
+
+/* ---------- diagnostic note: the message of the squiggle under the caret
+   or the pointer, a small glass card under (.above: over) its first
+   character, a 2px tone bar on its leading edge */
+.ed-diag{position:absolute;z-index:3;max-width:min(520px,calc(100% - 24px));padding:5px 10px 6px 12px;border-radius:8px;
+  pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--t1);font:400 12px/1.45 var(--sans);letter-spacing:-.003em;
+  background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  box-shadow:inset 2px 0 0 var(--ed-diag-error),0 0 0 1px var(--l2),0 8px 22px -10px rgba(0,0,0,.32),inset 0 1px 0 var(--glass-hi);
+  animation:edDiag .16s var(--out)}
+.ed-diag.above{transform:translateY(-100%)}
+.ed-diag.warn{box-shadow:inset 2px 0 0 var(--ed-diag-warn),0 0 0 1px var(--l2),0 8px 22px -10px rgba(0,0,0,.32),inset 0 1px 0 var(--glass-hi)}
+.ed-diag.info{box-shadow:inset 2px 0 0 var(--ed-diag-info),0 0 0 1px var(--l2),0 8px 22px -10px rgba(0,0,0,.32),inset 0 1px 0 var(--glass-hi)}
+@keyframes edDiag{from{opacity:0}}
 
 /* ---------- PiP: a glance shows code without chrome */
 .pip-glance .ed-code{pointer-events:none}

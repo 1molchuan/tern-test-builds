@@ -1,0 +1,954 @@
+//! Choosers: [`Select`] (a compact button showing the current option that
+//! opens a kit [`Menu`] of the options, the current one checked) and
+//! [`Combo`] (an editable field with a dropdown of suggestions, for free
+//! text with common values: SQL types, collations).
+
+use std::{
+	cell::{Cell, RefCell},
+	rc::Rc,
+};
+
+use stencil_icons::Icon;
+use stencil_ui::{Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui};
+
+use super::{FieldHandle, Menu, MenuHandle, MenuItem, TypeAhead};
+
+/// One choice of a [`Select`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectOption<T> {
+	/// What choosing it sets.
+	pub value:    T,
+	/// Its label (the button shows it while chosen).
+	pub label:    String,
+	/// Leading icon.
+	pub icon:     Option<Icon>,
+	/// Trailing detail in the menu (mono, dim): a keycap, a count.
+	pub detail:   Option<String>,
+	/// Shown but not choosable.
+	pub disabled: bool,
+}
+
+impl<T> SelectOption<T> {
+	/// An option labeled `label`.
+	pub fn new(value: T, label: impl Into<String>) -> Self {
+		Self { value, label: label.into(), icon: None, detail: None, disabled: false }
+	}
+
+	/// Sets the leading icon.
+	#[must_use]
+	pub const fn icon(mut self, icon: Icon) -> Self {
+		self.icon = Some(icon);
+		self
+	}
+
+	/// Sets the trailing detail.
+	#[must_use]
+	pub fn detail(mut self, detail: impl Into<String>) -> Self {
+		self.detail = Some(detail.into());
+		self
+	}
+
+	/// Makes it not choosable.
+	#[must_use]
+	pub const fn disabled(mut self, disabled: bool) -> Self {
+		self.disabled = disabled;
+		self
+	}
+}
+
+/// Change callback.
+type OnChange<A, T> = Rc<dyn Fn(&mut A, &T)>;
+
+/// A dropdown chooser: `<button class="sel-btn" aria-haspopup="menu"
+/// aria-expanded="…">[icon]<span class="v">Label</span><svg chev/></button>`.
+///
+/// Click, Space, ⏎, ↓ or ↑ open the options as a kit [`Menu`] under it,
+/// the current one checked and highlighted; letters typed on the closed
+/// button choose the next option starting with them (Finder-style), as a
+/// native popup button does. `on_change` runs after the user chose a
+/// different option.
+pub struct Select<A: 'static, T: 'static> {
+	/// The choices.
+	options:     Vec<SelectOption<T>>,
+	/// The current choice.
+	value:       Option<T>,
+	/// Shown while nothing is chosen.
+	placeholder: String,
+	/// Accessible name (when no form label names it).
+	label:       Option<String>,
+	/// Compact (26px).
+	sm:          bool,
+	/// Mono labels (types, encodings, identifiers).
+	mono:        bool,
+	/// Disabled.
+	disabled:    bool,
+	/// Called with the new value.
+	on_change:   Option<OnChange<A, T>>,
+}
+
+impl<A: 'static, T: 'static> Default for Select<A, T> {
+	fn default() -> Self {
+		Self {
+			options:     Vec::new(),
+			value:       None,
+			placeholder: String::new(),
+			label:       None,
+			sm:          false,
+			mono:        false,
+			disabled:    false,
+			on_change:   None,
+		}
+	}
+}
+
+impl<A: 'static, T: Clone + PartialEq + 'static> Select<A, T> {
+	/// Replaces the options.
+	#[must_use]
+	pub fn options(mut self, options: Vec<SelectOption<T>>) -> Self {
+		self.options = options;
+		self
+	}
+
+	/// Appends one option.
+	#[must_use]
+	pub fn option(mut self, value: T, label: impl Into<String>) -> Self {
+		self.options.push(SelectOption::new(value, label));
+		self
+	}
+
+	/// Sets the current value.
+	#[must_use]
+	pub fn value(mut self, value: T) -> Self {
+		self.value = Some(value);
+		self
+	}
+
+	/// Sets the text shown while nothing is chosen.
+	#[must_use]
+	pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
+		self.placeholder = placeholder.into();
+		self
+	}
+
+	/// Names the control (`aria-label`) when no form label does.
+	#[must_use]
+	pub fn label(mut self, label: impl Into<String>) -> Self {
+		self.label = Some(label.into());
+		self
+	}
+
+	/// Compact (26px) variant for toolbars.
+	#[must_use]
+	pub const fn sm(mut self, sm: bool) -> Self {
+		self.sm = sm;
+		self
+	}
+
+	/// Mono labels.
+	#[must_use]
+	pub const fn mono(mut self, mono: bool) -> Self {
+		self.mono = mono;
+		self
+	}
+
+	/// Starts disabled.
+	#[must_use]
+	pub const fn disabled(mut self, disabled: bool) -> Self {
+		self.disabled = disabled;
+		self
+	}
+
+	/// Sets the change callback.
+	#[must_use]
+	pub fn on_change(mut self, f: impl Fn(&mut A, &T) + 'static) -> Self {
+		self.on_change = Some(Rc::new(f));
+		self
+	}
+}
+
+/// A [`Select`]'s live state.
+struct SelectState<A: 'static, T: 'static> {
+	/// The `.sel-btn`.
+	root:        NodeId,
+	/// Its icon slot.
+	icon:        NodeId,
+	/// Its label text node.
+	text:        NodeId,
+	/// The choices.
+	options:     RefCell<Vec<SelectOption<T>>>,
+	/// The current choice.
+	value:       RefCell<Option<T>>,
+	/// Shown while nothing is chosen.
+	placeholder: String,
+	/// The open menu.
+	menu:        Cell<Option<MenuHandle>>,
+	/// A press on the button closed the menu: the click that follows must
+	/// not open it again.
+	toggled:     Cell<bool>,
+	/// Type-ahead on the closed button.
+	typed:       RefCell<TypeAhead>,
+	/// Change callback.
+	on_change:   Option<OnChange<A, T>>,
+}
+
+/// A mounted [`Select`]; cheap to clone (shared state).
+pub struct SelectHandle<A: 'static, T: 'static> {
+	/// Shared state.
+	state: Rc<SelectState<A, T>>,
+}
+
+impl<A: 'static, T: 'static> Clone for SelectHandle<A, T> {
+	fn clone(&self) -> Self {
+		Self { state: Rc::clone(&self.state) }
+	}
+}
+
+impl<A: 'static, T: 'static> Handle for SelectHandle<A, T> {
+	fn root(&self) -> NodeId {
+		self.state.root
+	}
+}
+
+impl<A: HasUi, T: Clone + PartialEq + 'static> SelectHandle<A, T> {
+	/// The `.sel-btn`.
+	pub fn root(&self) -> NodeId {
+		self.state.root
+	}
+
+	/// The current value.
+	pub fn value(&self) -> Option<T> {
+		self.state.value.borrow().clone()
+	}
+
+	/// Shows `value` as chosen (no callback runs); `None` shows the
+	/// placeholder.
+	pub fn set_value(&self, ui: &mut Ui<A>, value: Option<T>) {
+		*self.state.value.borrow_mut() = value;
+		render(ui, &self.state);
+	}
+
+	/// Replaces the options, keeping the value (the app re-sets it when it
+	/// is gone).
+	pub fn set_options(&self, ui: &mut Ui<A>, options: Vec<SelectOption<T>>) {
+		*self.state.options.borrow_mut() = options;
+		self.close(ui);
+		render(ui, &self.state);
+	}
+
+	/// Enables or disables it (closing its menu).
+	pub fn set_disabled(&self, ui: &mut Ui<A>, disabled: bool) {
+		self.close(ui);
+		if disabled {
+			ui.set_attr(self.state.root, "disabled", true);
+		} else {
+			ui.remove_attr(self.state.root, "disabled");
+		}
+		ui.toggle_class(self.state.root, "dis", disabled);
+	}
+
+	/// Opens the options menu.
+	pub fn open(&self, ui: &mut Ui<A>) {
+		open(ui, &self.state);
+	}
+
+	/// Closes the options menu if open.
+	pub fn close(&self, ui: &mut Ui<A>) {
+		if let Some(menu) = self.state.menu.take() {
+			menu.close(ui);
+			ui.set_attr(self.state.root, "aria-expanded", "false");
+		}
+	}
+
+	/// Whether the options menu is open.
+	pub fn is_open(&self, ui: &Ui<A>) -> bool {
+		self.state.menu.get().is_some_and(|m| m.is_open(ui))
+	}
+}
+
+/// Shows the current choice (or the placeholder) on the button.
+fn render<A: 'static, T: PartialEq>(ui: &mut Ui<A>, s: &SelectState<A, T>) {
+	let options = s.options.borrow();
+	let value = s.value.borrow();
+	let current = value
+		.as_ref()
+		.and_then(|v| options.iter().find(|o| o.value == *v));
+	ui.set_text(s.text, current.map_or(s.placeholder.as_str(), |o| o.label.as_str()));
+	ui.toggle_class(s.root, "empty", current.is_none());
+	ui.clear_children(s.icon);
+	match current.and_then(|o| o.icon) {
+		Some(icon) => {
+			super::decorative_icon(ui, icon, s.icon);
+			ui.remove_attr(s.icon, "hidden");
+		},
+		None => ui.set_attr(s.icon, "hidden", true),
+	}
+}
+
+/// Opens the options menu under the button, the current choice checked
+/// and highlighted.
+fn open<A: HasUi, T: Clone + PartialEq + 'static>(ui: &mut Ui<A>, s: &Rc<SelectState<A, T>>) {
+	if s.menu.get().is_some_and(|m| m.is_open(ui)) || ui.has_class(s.root, "dis") {
+		return;
+	}
+	let options = s.options.borrow();
+	let value = s.value.borrow();
+	let mut menu = Menu::default().class("sel-menu");
+	let mut current = None;
+	for (i, o) in options.iter().enumerate() {
+		let on = value.as_ref() == Some(&o.value);
+		if on {
+			current = Some(i);
+		}
+		let mut item = MenuItem::new(o.label.clone())
+			.radio(on)
+			.disabled(o.disabled);
+		if let Some(icon) = o.icon {
+			item = item.lead(icon);
+		}
+		if let Some(d) = &o.detail {
+			item = item.sub(d.clone());
+		}
+		let state = Rc::clone(s);
+		item = item.on_click(move |app: &mut A| choose(app, &state, i));
+		menu = menu.item(item);
+	}
+	menu = menu.select(current.unwrap_or(0));
+	if let Some(label) = ui.attr(s.root, "aria-label").and_then(|v| v.text()) {
+		menu = menu.label(label.into_owned());
+	}
+	let state = Rc::clone(s);
+	menu = menu.on_close(move |app: &mut A| {
+		let ui = app.ui();
+		if state.menu.get().is_some_and(|m| !m.is_open(ui)) {
+			state.menu.set(None);
+			ui.set_attr(state.root, "aria-expanded", "false");
+		}
+	});
+	drop((options, value));
+	let handle = menu.open_below(ui, s.root);
+	if ui.has_class(s.root, "mono") {
+		ui.add_class(handle.root, "mono");
+	}
+	s.menu.set(Some(handle));
+	ui.set_attr(s.root, "aria-expanded", "true");
+}
+
+/// Chooses option `i` (no-op when it is current or disabled).
+fn choose<A: HasUi, T: Clone + PartialEq + 'static>(
+	app: &mut A,
+	s: &Rc<SelectState<A, T>>,
+	i: usize,
+) {
+	let value = {
+		let options = s.options.borrow();
+		let Some(o) = options.get(i).filter(|o| !o.disabled) else {
+			return;
+		};
+		if s.value.borrow().as_ref() == Some(&o.value) {
+			return;
+		}
+		o.value.clone()
+	};
+	*s.value.borrow_mut() = Some(value.clone());
+	render(app.ui(), s);
+	if let Some(f) = &s.on_change {
+		f(app, &value);
+	}
+}
+
+impl<A: HasUi, T: Clone + PartialEq + 'static> Component<A> for Select<A, T> {
+	type Handle = SelectHandle<A, T>;
+
+	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> SelectHandle<A, T> {
+		let root = ui.create(Tag::Button);
+		ui.add_class(root, "sel-btn");
+		ui.toggle_class(root, "sm", self.sm);
+		ui.toggle_class(root, "mono", self.mono);
+		ui.set_attr(root, "aria-haspopup", "menu");
+		ui.set_attr(root, "aria-expanded", "false");
+		if let Some(label) = self.label {
+			ui.set_attr(root, "aria-label", label);
+		}
+		let icon = ui.create(Tag::Span);
+		ui.add_class(icon, "sel-ic");
+		ui.append(root, icon);
+		let v = ui.create(Tag::Span);
+		ui.add_class(v, "v");
+		let text = ui.append_text(v, "");
+		ui.append(root, v);
+		super::decorative_icon(ui, Icon::Chev, root);
+		ui.append(parent, root);
+		let state = Rc::new(SelectState {
+			root,
+			icon,
+			text,
+			options: RefCell::new(self.options),
+			value: RefCell::new(self.value),
+			placeholder: self.placeholder,
+			menu: Cell::new(None),
+			toggled: Cell::new(false),
+			typed: RefCell::new(TypeAhead::new()),
+			on_change: self.on_change,
+		});
+		render(ui, &state);
+		let handle = SelectHandle { state: Rc::clone(&state) };
+		handle.set_disabled(ui, self.disabled);
+		let s = Rc::clone(&state);
+		ui.on(root, EventKind::PointerDown, move |app: &mut A, _| {
+			let ui = app.ui();
+			let open = s.menu.take().filter(|m| m.is_open(ui));
+			s.toggled.set(open.is_some());
+			if let Some(m) = open {
+				m.close(ui);
+				ui.set_attr(s.root, "aria-expanded", "false");
+			}
+		});
+		let s = Rc::clone(&state);
+		ui.on(root, EventKind::Click, move |app: &mut A, ev: &mut Event| {
+			ev.stop();
+			if !s.toggled.replace(false) {
+				open(app.ui(), &s);
+			}
+		});
+		let s = Rc::clone(&state);
+		ui.on(root, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+				return;
+			}
+			match ev.key {
+				Some(Key::Down | Key::Up) => {
+					ev.prevent();
+					open(app.ui(), &s);
+				},
+				Some(Key::Char(c)) => {
+					ev.prevent();
+					let ui = app.ui();
+					let now = ui.now;
+					let found = {
+						let options = s.options.borrow();
+						let value = s.value.borrow();
+						let from = value
+							.as_ref()
+							.and_then(|v| options.iter().position(|o| o.value == *v))
+							.unwrap_or(0);
+						let mut typed = s.typed.borrow_mut();
+						typed.push(c, now);
+						typed.find(options.len(), from, |i| {
+							if options[i].disabled {
+								""
+							} else {
+								options[i].label.as_str()
+							}
+						})
+					};
+					if let Some(i) = found {
+						choose(app, &s, i);
+					}
+				},
+				_ => {},
+			}
+		});
+		handle
+	}
+}
+
+/// Text callback.
+type OnText<A> = Rc<dyn Fn(&mut A, &str)>;
+
+/// The suggestions matching `text`, as indices into `all`: every one when
+/// `text` is empty or is itself a suggestion (the list then shows all the
+/// alternatives), else those containing it case-insensitively, prefix
+/// matches first.
+pub fn suggest(all: &[String], text: &str) -> Vec<usize> {
+	let needle = text.trim().to_lowercase();
+	if needle.is_empty() || all.iter().any(|s| s.to_lowercase() == needle) {
+		return (0..all.len()).collect();
+	}
+	let mut prefix = Vec::new();
+	let mut inner = Vec::new();
+	for (i, s) in all.iter().enumerate() {
+		let s = s.to_lowercase();
+		if s.starts_with(&needle) {
+			prefix.push(i);
+		} else if s.contains(&needle) {
+			inner.push(i);
+		}
+	}
+	prefix.extend(inner);
+	prefix
+}
+
+/// An editable chooser: a text field whose dropdown offers suggestions
+/// (`role=combobox`, a `.pop.combo-list` listbox under it). Typing filters
+/// them ([`suggest`]); ↓↑ open and move through them, ⏎ takes the
+/// highlighted one, Esc closes the list; the chevron shows them all. Focus
+/// stays in the field throughout.
+pub struct Combo<A: 'static> {
+	/// The field's look.
+	field:       super::TextField<A>,
+	/// The suggestions.
+	suggestions: Vec<String>,
+	/// Called with the text after every edit or pick.
+	on_change:   Option<OnText<A>>,
+}
+
+impl<A: 'static> Default for Combo<A> {
+	fn default() -> Self {
+		Self { field: super::TextField::default(), suggestions: Vec::new(), on_change: None }
+	}
+}
+
+impl<A: 'static> Combo<A> {
+	/// Sets the initial text.
+	#[must_use]
+	pub fn value(mut self, value: impl Into<String>) -> Self {
+		self.field = self.field.value(value);
+		self
+	}
+
+	/// Sets the placeholder.
+	#[must_use]
+	pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
+		self.field = self.field.placeholder(placeholder);
+		self
+	}
+
+	/// Names the field when no form label does.
+	#[must_use]
+	pub fn label(mut self, label: impl Into<String>) -> Self {
+		self.field = self.field.label(label);
+		self
+	}
+
+	/// Mono text.
+	#[must_use]
+	pub fn mono(mut self, mono: bool) -> Self {
+		self.field = self.field.mono(mono);
+		self
+	}
+
+	/// Compact (26px) variant.
+	#[must_use]
+	pub fn sm(mut self, sm: bool) -> Self {
+		self.field = self.field.sm(sm);
+		self
+	}
+
+	/// Starts disabled.
+	#[must_use]
+	pub fn disabled(mut self, disabled: bool) -> Self {
+		self.field = self.field.disabled(disabled);
+		self
+	}
+
+	/// Sets the suggestions.
+	#[must_use]
+	pub fn suggestions(mut self, suggestions: Vec<String>) -> Self {
+		self.suggestions = suggestions;
+		self
+	}
+
+	/// Sets the callback run with the text after every edit or pick.
+	#[must_use]
+	pub fn on_change(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
+		self.on_change = Some(Rc::new(f));
+		self
+	}
+}
+
+/// A [`Combo`]'s live state.
+struct ComboState<A: 'static> {
+	/// The field.
+	field:       FieldHandle,
+	/// The open list.
+	list:        Cell<Option<NodeId>>,
+	/// The listed suggestions (indices into `suggestions`).
+	shown:       RefCell<Vec<usize>>,
+	/// The highlighted row of the list.
+	sel:         Cell<Option<usize>>,
+	/// The suggestions.
+	suggestions: RefCell<Vec<String>>,
+	/// Change callback.
+	on_change:   Option<OnText<A>>,
+}
+
+/// A mounted [`Combo`]; cheap to clone (shared state).
+pub struct ComboHandle<A: 'static> {
+	/// Shared state.
+	state: Rc<ComboState<A>>,
+}
+
+impl<A: 'static> Clone for ComboHandle<A> {
+	fn clone(&self) -> Self {
+		Self { state: Rc::clone(&self.state) }
+	}
+}
+
+impl<A: 'static> Handle for ComboHandle<A> {
+	fn root(&self) -> NodeId {
+		self.state.field.root
+	}
+}
+
+impl<A: HasUi> ComboHandle<A> {
+	/// The field (value, invalid state, focus).
+	pub fn field(&self) -> FieldHandle {
+		self.state.field
+	}
+
+	/// The text.
+	pub fn value(&self, ui: &Ui<A>) -> String {
+		self.state.field.value(ui)
+	}
+
+	/// Replaces the text (no callback runs).
+	pub fn set_value(&self, ui: &mut Ui<A>, value: &str) {
+		self.state.field.set_value(ui, value);
+	}
+
+	/// Replaces the suggestions.
+	pub fn set_suggestions(&self, ui: &mut Ui<A>, suggestions: Vec<String>) {
+		*self.state.suggestions.borrow_mut() = suggestions;
+		close_list(ui, &self.state);
+	}
+
+	/// Whether the suggestion list is open.
+	pub fn is_open(&self) -> bool {
+		self.state.list.get().is_some()
+	}
+}
+
+/// Closes the suggestion list.
+fn close_list<A: 'static>(ui: &mut Ui<A>, s: &ComboState<A>) {
+	if let Some(list) = s.list.take()
+		&& ui.contains(list)
+	{
+		ui.remove(list);
+	}
+	s.sel.set(None);
+	ui.set_attr(s.field.input, "aria-expanded", "false");
+	ui.remove_class(s.field.root, "open");
+}
+
+/// Opens (or refreshes) the list with the suggestions for the field's
+/// text (`all`: every one); closes it when none match.
+fn show_list<A: HasUi>(ui: &mut Ui<A>, s: &Rc<ComboState<A>>, all: bool) {
+	let text = s.field.value(ui);
+	let shown = {
+		let suggestions = s.suggestions.borrow();
+		if all {
+			(0..suggestions.len()).collect()
+		} else {
+			suggest(&suggestions, &text)
+		}
+	};
+	if shown.is_empty() {
+		close_list(ui, s);
+		return;
+	}
+	let list = if let Some(list) = s.list.get().filter(|&l| ui.contains(l)) {
+		ui.clear_children(list);
+		list
+	} else {
+		let list = ui.create(Tag::Div);
+		ui.add_class(list, "pop");
+		ui.add_class(list, "combo-list");
+		ui.set_attr(list, "role", "listbox");
+		if ui.has_class(s.field.root, "mono") {
+			ui.add_class(list, "mono");
+		}
+		let body = ui.body();
+		ui.append(body, list);
+		s.list.set(Some(list));
+		list
+	};
+	let suggestions = s.suggestions.borrow();
+	for (row, &i) in shown.iter().enumerate() {
+		let opt = ui.create(Tag::Div);
+		ui.add_class(opt, "mi");
+		ui.set_attr(opt, "role", "option");
+		ui.set_attr(opt, "aria-selected", "false");
+		ui.append_text(opt, &suggestions[i]);
+		ui.append(list, opt);
+		// Keep focus (and the caret) in the field.
+		ui.on(opt, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.prevent());
+		let st = Rc::clone(s);
+		ui.on(opt, EventKind::Click, move |app: &mut A, ev: &mut Event| {
+			ev.stop();
+			pick(app, &st, row);
+		});
+	}
+	drop(suggestions);
+	*s.shown.borrow_mut() = shown;
+	s.sel.set(None);
+	ui.set_attr(s.field.input, "aria-expanded", "true");
+	ui.add_class(s.field.root, "open");
+	let r = ui.rect(s.field.root);
+	ui.set_style_prop(list, "left", &format!("{}px", r.x));
+	ui.set_style_prop(list, "top", &format!("{}px", r.y + r.h + 4.0));
+	ui.set_style_prop(list, "min-width", &format!("{}px", r.w));
+	ui.rect(list);
+	let [_, h] = ui.box_size(list);
+	let vh = ui.viewport[1];
+	if r.y + r.h + 4.0 + h > vh - 8.0 && r.y - 4.0 - h >= 8.0 {
+		ui.set_style_prop(list, "top", &format!("{}px", r.y - 4.0 - h));
+	}
+}
+
+/// Moves the list's highlight to `row`.
+fn highlight_row<A: 'static>(ui: &mut Ui<A>, s: &ComboState<A>, row: Option<usize>) {
+	let Some(list) = s.list.get() else {
+		return;
+	};
+	let rows = ui.children(list).to_vec();
+	if let Some(old) = s.sel.get().and_then(|i| rows.get(i)) {
+		ui.remove_class(*old, "sel");
+		ui.set_attr(*old, "aria-selected", "false");
+	}
+	s.sel.set(row);
+	if let Some(&n) = row.and_then(|i| rows.get(i)) {
+		ui.add_class(n, "sel");
+		ui.set_attr(n, "aria-selected", "true");
+		ui.scroll_into_view(n, stencil_ui::ScrollBlock::Nearest);
+	}
+}
+
+/// Takes the suggestion on list row `row`.
+fn pick<A: HasUi>(app: &mut A, s: &Rc<ComboState<A>>, row: usize) {
+	let Some(text) = s
+		.shown
+		.borrow()
+		.get(row)
+		.and_then(|&i| s.suggestions.borrow().get(i).cloned())
+	else {
+		return;
+	};
+	let ui = app.ui();
+	s.field.set_value(ui, &text);
+	close_list(ui, s);
+	if let Some(f) = &s.on_change {
+		f(app, &text);
+	}
+}
+
+impl<A: HasUi> Component<A> for Combo<A> {
+	type Handle = ComboHandle<A>;
+
+	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> ComboHandle<A> {
+		let field = Component::mount(self.field, ui, parent);
+		ui.add_class(field.root, "combo");
+		ui.set_attr(field.input, "role", "combobox");
+		ui.set_attr(field.input, "aria-autocomplete", "list");
+		ui.set_attr(field.input, "aria-expanded", "false");
+		let drop = ui.create(Tag::Button);
+		ui.add_class(drop, "fld-drop");
+		ui.set_attr(drop, "aria-label", "Show suggestions");
+		ui.set_attr(drop, "tabindex", "-1");
+		super::decorative_icon(ui, Icon::Chev, drop);
+		ui.append(field.root, drop);
+		let state = Rc::new(ComboState {
+			field,
+			list: Cell::new(None),
+			shown: RefCell::new(Vec::new()),
+			sel: Cell::new(None),
+			suggestions: RefCell::new(self.suggestions),
+			on_change: self.on_change,
+		});
+		let s = Rc::clone(&state);
+		ui.on(drop, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.prevent());
+		ui.on(drop, EventKind::Click, move |app: &mut A, ev: &mut Event| {
+			ev.stop();
+			let ui = app.ui();
+			if ui.has_class(s.field.root, "dis") {
+				return;
+			}
+			ui.focus(s.field.input);
+			if s.list.get().is_some() {
+				close_list(ui, &s);
+			} else {
+				show_list(ui, &s, true);
+			}
+		});
+		let s = Rc::clone(&state);
+		ui.on(field.input, EventKind::Input, move |app: &mut A, _| {
+			let ui = app.ui();
+			let text = s.field.value(ui);
+			if text.is_empty() {
+				close_list(ui, &s);
+			} else {
+				show_list(ui, &s, false);
+			}
+			if let Some(f) = &s.on_change {
+				f(app, &text);
+			}
+		});
+		let s = Rc::clone(&state);
+		ui.on(field.input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+				return;
+			}
+			let ui = app.ui();
+			let open = s.list.get().is_some();
+			let handled = match ev.key {
+				Some(Key::Down | Key::Up) => {
+					if !open {
+						show_list(ui, &s, true);
+					}
+					let n = s.shown.borrow().len();
+					let enabled = vec![true; n];
+					let next = super::menu::step(&enabled, s.sel.get(), ev.key == Some(Key::Down));
+					highlight_row(ui, &s, next);
+					true
+				},
+				Some(Key::Enter) if open => {
+					match s.sel.get() {
+						Some(row) => pick(app, &s, row),
+						None => close_list(ui, &s),
+					}
+					true
+				},
+				Some(Key::Escape) if open => {
+					close_list(ui, &s);
+					true
+				},
+				_ => false,
+			};
+			if handled {
+				ev.prevent();
+				ev.stop();
+			}
+		});
+		let s = Rc::clone(&state);
+		ui.on(field.input, EventKind::Blur, move |app: &mut A, _| close_list(app.ui(), &s));
+		ComboHandle { state }
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{cell::RefCell, rc::Rc};
+
+	use stencil_ui::{Component, HasUi, InputEvent, Key, Modifiers, Ui};
+
+	use super::{Combo, Select, SelectOption, suggest};
+
+	/// Minimal app recording changes.
+	struct App {
+		/// The UI under test.
+		ui:  Ui<Self>,
+		/// Values reported.
+		got: Rc<RefCell<Vec<String>>>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	fn app() -> App {
+		let mut app = App { ui: Ui::new(), got: Rc::default() };
+		crate::install(&mut app.ui);
+		app.ui.set_viewport(800.0, 600.0, 1.0);
+		app
+	}
+
+	fn press(app: &mut App, key: Key) {
+		let event = InputEvent::KeyDown {
+			key,
+			mods: Modifiers::default(),
+			repeat: false,
+			physical: Default::default(),
+		};
+		Ui::handle_input(app, |app| &mut app.ui, event);
+	}
+
+	fn types() -> Select<App, &'static str> {
+		Select::default()
+			.options(vec![
+				SelectOption::new("INTEGER", "INTEGER"),
+				SelectOption::new("TEXT", "TEXT"),
+				SelectOption::new("TIME", "TIME").disabled(true),
+				SelectOption::new("BLOB", "BLOB"),
+				SelectOption::new("REAL", "REAL"),
+				SelectOption::new("NUMERIC", "NUMERIC"),
+			])
+			.value("TEXT")
+	}
+
+	#[test]
+	fn typing_on_the_closed_button_chooses_by_prefix() {
+		let mut app = app();
+		let body = app.ui.body();
+		let got = Rc::clone(&app.got);
+		let sel = types().on_change(move |_: &mut App, v| got.borrow_mut().push((*v).to_owned()));
+		let sel = Component::mount(sel, &mut app.ui, body);
+		app.ui.focus(sel.root());
+		press(&mut app, Key::Char('t'));
+		assert_eq!(sel.value(), Some("TEXT"), "T from TEXT skips the disabled TIME and wraps");
+		app.ui.now += 2_000.0;
+		press(&mut app, Key::Char('b'));
+		assert_eq!(sel.value(), Some("BLOB"), "a new letter after the pause starts over");
+		app.ui.now += 2_000.0;
+		press(&mut app, Key::Char('n'));
+		assert_eq!(sel.value(), Some("NUMERIC"));
+		assert_eq!(*app.got.borrow(), ["BLOB", "NUMERIC"]);
+		assert_eq!(app.ui.text_content(sel.root()), "NUMERIC");
+	}
+
+	#[test]
+	fn arrow_opens_the_menu_on_the_current_choice_and_enter_picks() {
+		let mut app = app();
+		let body = app.ui.body();
+		let got = Rc::clone(&app.got);
+		let sel = types().on_change(move |_: &mut App, v| got.borrow_mut().push((*v).to_owned()));
+		let sel = Component::mount(sel, &mut app.ui, body);
+		app.ui.update(0.0);
+		app.ui.focus(sel.root());
+		press(&mut app, Key::Down);
+		assert!(sel.is_open(&app.ui));
+		let focused = app.ui.focused().map(|f| app.ui.text_content(f));
+		assert_eq!(focused.as_deref(), Some("TEXT"));
+		press(&mut app, Key::Down);
+		press(&mut app, Key::Enter);
+		assert!(!sel.is_open(&app.ui));
+		assert_eq!(sel.value(), Some("BLOB"));
+		assert_eq!(app.ui.focused(), Some(sel.root()), "focus returns to the button");
+		assert_eq!(*app.got.borrow(), ["BLOB"]);
+	}
+
+	#[test]
+	fn suggestions_rank_prefix_matches_first() {
+		let all: Vec<String> = ["BINARY", "NOCASE", "RTRIM", "UNICODE_NOCASE"]
+			.map(String::from)
+			.to_vec();
+		assert_eq!(suggest(&all, "no"), [1, 3]);
+		assert_eq!(suggest(&all, "case"), [1, 3]);
+		assert_eq!(suggest(&all, "trim"), [2]);
+		assert_eq!(suggest(&all, ""), [0, 1, 2, 3]);
+		assert_eq!(suggest(&all, "nocase"), [0, 1, 2, 3], "an exact value lists every alternative");
+		assert!(suggest(&all, "zz").is_empty());
+	}
+
+	#[test]
+	fn combo_arrows_pick_a_suggestion_and_keep_focus() {
+		let mut app = app();
+		let body = app.ui.body();
+		let got = Rc::clone(&app.got);
+		let combo = Combo::default()
+			.suggestions(["INTEGER", "INT", "TEXT"].map(String::from).to_vec())
+			.on_change(move |_: &mut App, v| got.borrow_mut().push(v.to_owned()));
+		let combo = Component::mount(combo, &mut app.ui, body);
+		app.ui.update(0.0);
+		let input = combo.field().input;
+		app.ui.focus(input);
+		press(&mut app, Key::Down);
+		assert!(combo.is_open());
+		press(&mut app, Key::Down);
+		press(&mut app, Key::Enter);
+		assert!(!combo.is_open());
+		assert_eq!(combo.value(&app.ui), "INT");
+		assert_eq!(app.ui.focused(), Some(input));
+		assert_eq!(*app.got.borrow(), ["INT"]);
+	}
+}

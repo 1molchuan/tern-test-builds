@@ -1,0 +1,783 @@
+//! Export SQL (DB4S `ExportSqlDialog` → `DBBrowserDB::dump`): main's
+//! tables written as a SQL script by `stencil_sqlite::export::dump_to_file`.
+//!
+//! The tables are a checkable list (all checked, or only those the
+//! caller names, as DB4S preselects the browsed table) beside the dump's
+//! options: what to export (everything, schema only, data only), what the
+//! script does with an existing schema (keep it: `CREATE TABLE IF NOT
+//! EXISTS`; overwrite it: `DROP TABLE`, then `CREATE TABLE`), whether the
+//! `CREATE` statements are written as SQLite stored them, column names
+//! in each `INSERT INTO` and several rows per `INSERT`. Options that do
+//! nothing for the chosen export are disabled (DB4S hides the old-schema
+//! choice for data only). A sketch of the script follows every change.
+//! Views are always dumped and indices and triggers come with their
+//! table, so the list holds tables only (internal `sqlite_*` ones, which
+//! are never dumped, left out).
+//!
+//! World words (`sqlite dialogs …` while it is open): `select NAME
+//! on|off`, `all`, `none`, `what everything|schema|data`, `column-names
+//! on|off`, `multi-row on|off`, `keep-original on|off`, `keep-schema
+//! on|off`; `accept PATH` writes PATH without asking.
+
+use std::path::{Path, PathBuf};
+
+use stencil_icons::Icon;
+use stencil_kit::{
+	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Select, SelectHandle, SelectOption,
+	ToastLevel,
+	form::{self, FormRow},
+	toast_level,
+};
+use stencil_sqlite::{
+	Error,
+	csv::Progress,
+	export::{self, DumpOptions, DumpWhat},
+	ident::{self, ObjectId},
+	schema::Schema,
+};
+use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_window::{DialogResult, FileFilter, SaveDialog};
+
+use super::{
+	Open,
+	export_data::{Picker, Picks},
+};
+use crate::{settings::sqlite::DialogMemory, view::Tern};
+
+/// The dump's options as chosen (DB4S `exportsql/*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DumpChoices {
+	/// Everything, schema only or data only.
+	pub(super) what:            DumpWhat,
+	/// Keep column names in INSERT INTO.
+	pub(super) column_names:    bool,
+	/// Multiple rows (VALUES) per INSERT statement.
+	pub(super) multi_row:       bool,
+	/// Keep original CREATE statements.
+	pub(super) keep_original:   bool,
+	/// Keep old schema (CREATE TABLE IF NOT EXISTS), else overwrite it.
+	pub(super) keep_old_schema: bool,
+}
+
+/// `what`'s name in settings, `state` and world words.
+const fn what_code(what: DumpWhat) -> &'static str {
+	match what {
+		DumpWhat::Everything => "everything",
+		DumpWhat::SchemaOnly => "schema",
+		DumpWhat::DataOnly => "data",
+	}
+}
+
+/// The export named `code` (unknown names: everything).
+fn what_of(code: &str) -> Option<DumpWhat> {
+	match code {
+		"everything" => Some(DumpWhat::Everything),
+		"schema" => Some(DumpWhat::SchemaOnly),
+		"data" => Some(DumpWhat::DataOnly),
+		_ => None,
+	}
+}
+
+impl DumpChoices {
+	/// The remembered choices.
+	pub(super) fn remembered(memory: &DialogMemory) -> Self {
+		Self {
+			what:            what_of(&memory.sql_what).unwrap_or_default(),
+			column_names:    memory.sql_column_names,
+			multi_row:       memory.sql_multi_row,
+			keep_original:   memory.sql_keep_original,
+			keep_old_schema: memory.sql_keep_old_schema,
+		}
+	}
+
+	/// Writes them to the dialogs' memory.
+	pub(super) fn remember(self, memory: &mut DialogMemory) {
+		what_code(self.what).clone_into(&mut memory.sql_what);
+		memory.sql_column_names = self.column_names;
+		memory.sql_multi_row = self.multi_row;
+		memory.sql_keep_original = self.keep_original;
+		memory.sql_keep_old_schema = self.keep_old_schema;
+	}
+
+	/// The engine's options for dumping `tables` (main's, by name).
+	pub(super) const fn options(self, tables: Vec<String>) -> DumpOptions {
+		DumpOptions {
+			tables,
+			what: self.what,
+			column_names_in_insert: self.column_names,
+			multi_row_insert: self.multi_row,
+			keep_original_create: self.keep_original,
+			keep_old_schema: self.keep_old_schema,
+		}
+	}
+
+	/// Whether the dump writes `CREATE` statements (the schema options
+	/// matter).
+	pub(super) const fn schema(self) -> bool {
+		matches!(self.what, DumpWhat::Everything | DumpWhat::SchemaOnly)
+	}
+
+	/// Whether the dump writes `INSERT` statements (the data options
+	/// matter).
+	pub(super) const fn data(self) -> bool {
+		matches!(self.what, DumpWhat::Everything | DumpWhat::DataOnly)
+	}
+}
+
+/// A sketch of the script the dump writes for `first` (a table's name
+/// and its dumped columns) and `more` other tables: the statements' shape
+/// with `…` for definitions and values.
+pub(super) fn sketch(c: DumpChoices, first: Option<(&str, &[String])>, more: usize) -> String {
+	let mut out = String::from("BEGIN TRANSACTION;\n");
+	let Some((name, columns)) = first else {
+		out.push_str("COMMIT;\n");
+		return out;
+	};
+	let table = ident::quote(name);
+	if c.schema() {
+		if !c.keep_old_schema {
+			out.push_str(&format!("DROP TABLE IF EXISTS {table};\n"));
+		}
+		let exists = if c.keep_old_schema {
+			" IF NOT EXISTS"
+		} else {
+			""
+		};
+		out.push_str(&format!("CREATE TABLE{exists} {table} (…);\n"));
+	}
+	if c.data() {
+		let names = if c.column_names {
+			format!(
+				" ({})",
+				columns
+					.iter()
+					.map(|n| ident::quote(n))
+					.collect::<Vec<_>>()
+					.join(",")
+			)
+		} else {
+			String::new()
+		};
+		if c.multi_row {
+			out.push_str(&format!("INSERT INTO {table}{names} VALUES (…),\n (…);\n"));
+		} else {
+			out.push_str(&format!(
+				"INSERT INTO {table}{names} VALUES (…);\nINSERT INTO {table}{names} VALUES (…);\n"
+			));
+		}
+	}
+	if more > 0 {
+		out.push_str(&format!(
+			"-- the same for {more} more table{}\n",
+			if more == 1 { "" } else { "s" }
+		));
+	}
+	if c.schema() {
+		let drops = if c.keep_old_schema { "" } else { "DROP …; " };
+		out.push_str(&format!("-- views, indices, triggers: {drops}CREATE …;\n"));
+	}
+	out.push_str("COMMIT;\n");
+	out
+}
+
+/// The tables Export SQL lists: main's, sorted, internal ones left out.
+fn listed(schema: &Schema) -> Vec<(ObjectId, bool)> {
+	schema
+		.objects("main")
+		.map(|o| {
+			o.tables
+				.keys()
+				.filter(|n| {
+					!n.get(..7)
+						.is_some_and(|p| p.eq_ignore_ascii_case("sqlite_"))
+				})
+				.map(|n| (ObjectId::main(n.clone()), false))
+				.collect()
+		})
+		.unwrap_or_default()
+}
+
+/// The columns the dump writes for each of main's tables (generated ones
+/// left out), for the sketch.
+fn dumped_columns(schema: &Schema) -> Vec<(String, Vec<String>)> {
+	schema
+		.objects("main")
+		.map(|o| {
+			o.tables
+				.values()
+				.map(|t| {
+					(
+						t.name.clone(),
+						t.fields
+							.iter()
+							.filter(|f| f.generated.is_none())
+							.map(|f| f.name.clone())
+							.collect(),
+					)
+				})
+				.collect()
+		})
+		.unwrap_or_default()
+}
+
+/// The options' controls.
+struct Controls {
+	/// Export everything / schema only / data only.
+	what:          SelectHandle<Tern, DumpWhat>,
+	/// Keep / overwrite the old schema.
+	old_schema:    SelectHandle<Tern, bool>,
+	/// Its row.
+	old_row:       FormRow,
+	/// Keep original CREATE statements.
+	keep_original: CheckboxHandle,
+	/// Keep column names in INSERT INTO.
+	column_names:  CheckboxHandle,
+	/// Multiple rows per INSERT.
+	multi_row:     CheckboxHandle,
+}
+
+/// The open Export SQL dialog.
+pub(super) struct ExportSql {
+	/// The kit dialog.
+	pub(super) handle: DialogHandle,
+	/// The block.
+	id:                u64,
+	/// The table list.
+	picker:            Picker,
+	/// The options.
+	choices:           DumpChoices,
+	/// Their controls.
+	controls:          Controls,
+	/// The script's sketch.
+	sketch:            NodeId,
+	/// Each table's dumped columns, for the sketch.
+	columns:           Vec<(String, Vec<String>)>,
+	/// The schema version the list shows.
+	seq:               u64,
+}
+
+impl Picks for ExportSql {
+	fn handle(&self) -> DialogHandle {
+		self.handle
+	}
+
+	fn picker(&mut self) -> Option<&mut Picker> {
+		Some(&mut self.picker)
+	}
+
+	fn picked(ui: &mut Ui<Tern>, d: &mut Self) {
+		d.show(ui);
+	}
+}
+
+impl ExportSql {
+	/// The checked tables' names.
+	fn tables(&self) -> Vec<String> {
+		self.picker.selected().into_iter().map(|o| o.name).collect()
+	}
+
+	/// The sketch of the script for the current choices.
+	fn sketch_text(&self) -> String {
+		let tables = self.tables();
+		let first = tables.first().map(|t| {
+			let columns = self
+				.columns
+				.iter()
+				.find(|(n, _)| n == t)
+				.map_or(&[][..], |(_, c)| c.as_slice());
+			(t.as_str(), columns)
+		});
+		sketch(self.choices, first, tables.len().saturating_sub(1))
+	}
+
+	/// Shows the choices in their controls, disables what doesn't apply
+	/// and redraws the sketch.
+	fn show(&self, ui: &mut Ui<Tern>) {
+		let c = &self.controls;
+		let schema = self.choices.schema();
+		let data = self.choices.data();
+		c.what.set_value(ui, Some(self.choices.what));
+		c.old_schema
+			.set_value(ui, Some(self.choices.keep_old_schema));
+		c.old_schema.set_disabled(ui, !schema);
+		c.old_row.set_disabled(ui, !schema);
+		c.keep_original.set_state(ui, self.choices.keep_original);
+		c.keep_original.set_disabled(ui, !schema);
+		c.column_names.set_state(ui, self.choices.column_names);
+		c.column_names.set_disabled(ui, !data);
+		c.multi_row.set_state(ui, self.choices.multi_row);
+		c.multi_row.set_disabled(ui, !data);
+		ui.set_text(self.sketch, &self.sketch_text());
+	}
+}
+
+/// Changes block `id`'s Export SQL choices with `f`.
+fn edit(app: &mut Tern, id: u64, f: impl FnOnce(&mut DumpChoices)) {
+	super::with::<ExportSql, _>(app, id, |ui, d| {
+		f(&mut d.choices);
+		d.show(ui);
+	});
+	app.render();
+}
+
+/// Opens Export SQL in block `id` with `tables` checked (empty: all).
+pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
+	let Some(view) = app.stage.sqlite(id).filter(|v| v.is_open()) else {
+		return;
+	};
+	let schema = std::sync::Arc::clone(&view.schema);
+	let seq = view.schema_seq;
+	let choices = DumpChoices::remembered(&app.session.settings.sqlite.dialogs);
+	let database = super::block(app, id)
+		.map(|b| b.name().to_owned())
+		.unwrap_or_default();
+	let dialog = Dialog::<Tern>::new("Export SQL")
+		.subtitle(database)
+		.icon(Icon::Database)
+		.size(DialogSize::Lg)
+		.primary("Export…", move |app: &mut Tern| accept(app, id, None));
+	let Some(handle) = super::open_dialog(app, id, dialog) else {
+		return;
+	};
+	let ui = &mut app.ui;
+	let root = ui!(ui, handle.body => <div class="sq-ex sq-es"/>).root;
+	let selected = |o: &ObjectId| tables.is_empty() || tables.contains(&o.name);
+	let picker = Picker::mount::<ExportSql>(
+		ui,
+		root,
+		id,
+		"Tables",
+		listed(&schema),
+		&selected,
+		"No tables to export",
+	);
+	let opts = ui!(ui, root => <div class="sq-ex-opts"/>).root;
+
+	let rows = form::section(ui, opts, None);
+	let row = form::row(ui, rows, "Export");
+	let what = Component::mount(
+		Select::<Tern, DumpWhat>::default()
+			.label("What to export")
+			.options(vec![
+				SelectOption::new(DumpWhat::Everything, "Everything").detail("schema and data"),
+				SelectOption::new(DumpWhat::SchemaOnly, "Schema only").detail("CREATE"),
+				SelectOption::new(DumpWhat::DataOnly, "Data only").detail("INSERT"),
+			])
+			.value(choices.what)
+			.on_change(move |app: &mut Tern, w: &DumpWhat| edit(app, id, |c| c.what = *w)),
+		ui,
+		row.control,
+	);
+
+	let rows = form::section(ui, opts, Some("Schema"));
+	let old_row = form::row(ui, rows, "Old schema");
+	let old_schema = Component::mount(
+		Select::<Tern, bool>::default()
+			.label("Old schema")
+			.options(vec![
+				SelectOption::new(true, "Keep old schema").detail("CREATE TABLE IF NOT EXISTS"),
+				SelectOption::new(false, "Overwrite old schema")
+					.detail("DROP TABLE, then CREATE TABLE"),
+			])
+			.value(choices.keep_old_schema)
+			.on_change(move |app: &mut Tern, keep: &bool| {
+				edit(app, id, |c| c.keep_old_schema = *keep);
+			}),
+		ui,
+		old_row.control,
+	);
+	let row = form::bare(ui, rows);
+	let keep_original = Component::mount(
+		Checkbox::<Tern>::default()
+			.label("Keep original CREATE statements")
+			.title("Write each CREATE as SQLite stored it instead of regenerating it")
+			.checked(choices.keep_original)
+			.on_change(move |app: &mut Tern, on| edit(app, id, |c| c.keep_original = on)),
+		ui,
+		row.control,
+	);
+
+	let rows = form::section(ui, opts, Some("Data"));
+	let row = form::bare(ui, rows);
+	let column_names = Component::mount(
+		Checkbox::<Tern>::default()
+			.label("Keep column names in INSERT INTO")
+			.checked(choices.column_names)
+			.on_change(move |app: &mut Tern, on| edit(app, id, |c| c.column_names = on)),
+		ui,
+		row.control,
+	);
+	let row = form::bare(ui, rows);
+	let multi_row = Component::mount(
+		Checkbox::<Tern>::default()
+			.label("Multiple rows (VALUES) per INSERT statement")
+			.checked(choices.multi_row)
+			.on_change(move |app: &mut Tern, on| edit(app, id, |c| c.multi_row = on)),
+		ui,
+		row.control,
+	);
+	form::help(ui, opts, "Views are always included; indices and triggers come with their tables.");
+	let s = ui!(ui, opts =>
+		<div class="sq-es-sketch">
+			<span class="sq-sql-label">"Script"</span>
+			<pre ref=pre class="sq-sql" aria-label="What the script looks like"/>
+		</div>
+	);
+	let controls = Controls { what, old_schema, old_row, keep_original, column_names, multi_row };
+	let columns = dumped_columns(&schema);
+	let d = ExportSql { handle, id, picker, choices, controls, sketch: s.pre, columns, seq };
+	d.show(ui);
+	handle.focus_first(ui);
+	super::put(app, id, Open::Sql(Box::new(d)));
+	app.render();
+}
+
+/// Re-lists the tables when the schema changed (`seq` is the view's).
+pub(super) fn sync(ui: &mut Ui<Tern>, d: &mut ExportSql, schema: &Schema, seq: u64) {
+	if d.seq == seq {
+		return;
+	}
+	d.seq = seq;
+	d.columns = dumped_columns(schema);
+	let id = d.id;
+	d.picker.relist::<ExportSql>(ui, id, listed(schema));
+	d.show(ui);
+}
+
+/// Where a native dialog's answer goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+	/// The script's file.
+	File,
+}
+
+/// Export…: checks the selection, then asks for the file (or writes
+/// `path`).
+pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
+	let Some(d) = super::get::<ExportSql>(app, id) else {
+		return;
+	};
+	let tables = d.tables();
+	let all = tables.len() == d.picker.len();
+	if tables.is_empty() {
+		super::error(app, id, Some("Please select at least one table."));
+		return;
+	}
+	if let Some(path) = path {
+		start(app, id, path);
+		return;
+	}
+	// DB4S proposes the table's name for one table, the database's for all.
+	let db = super::block(app, id)
+		.and_then(|b| b.target.path())
+		.map(Path::to_path_buf);
+	let (name, directory) = match (tables.as_slice(), &db) {
+		([one], _) => (Some(format!("{one}.sql")), None),
+		(_, Some(db)) if all => (
+			db.file_name()
+				.map(|n| format!("{}.sql", n.to_string_lossy())),
+			db.parent().map(Path::to_path_buf),
+		),
+		_ => (None, None),
+	};
+	let filter = |name: &str, ext: &str| FileFilter {
+		name:       name.to_owned(),
+		extensions: vec![ext.to_owned()],
+	};
+	let dialog = SaveDialog {
+		title: Some(String::from("Choose a filename to export")),
+		button: Some(String::from("Export")),
+		name,
+		directory,
+		filters: vec![
+			filter("SQL Files", "sql"),
+			filter("Text Files", "txt"),
+			filter("All Files", "*"),
+		],
+		..SaveDialog::default()
+	};
+	super::ask_save(app, id, dialog, super::Asked::Dump(Asked::File));
+}
+
+/// The save dialog answered: the export starts (a cancel keeps the
+/// dialog open).
+pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
+	let (Asked::File, DialogResult::Save(Some(path))) = (asked, result) else {
+		return;
+	};
+	if super::get::<ExportSql>(app, id).is_none() {
+		return;
+	}
+	super::note_dir(app, path.parent().unwrap_or(path));
+	start(app, id, path.clone());
+}
+
+/// Remembers the options and writes the dump to `path`.
+fn start(app: &mut Tern, id: u64, path: PathBuf) {
+	let Some(d) = super::get::<ExportSql>(app, id) else {
+		return;
+	};
+	let choices = d.choices;
+	let options = choices.options(d.tables());
+	choices.remember(&mut app.session.settings.sqlite.dialogs);
+	app.session.save_settings();
+	super::error(app, id, None);
+	let file = path
+		.file_name()
+		.map(|n| n.to_string_lossy().into_owned())
+		.unwrap_or_default();
+	super::job(app, id, &format!("Exporting {file}…"), move |conn, meter| {
+		let result = export::dump_to_file(conn, &options, &path, &mut |p: Progress| {
+			meter.tick(p.done, p.total)
+		});
+		Box::new(move |app: &mut Tern, id: u64| landed(app, id, &path, result))
+	});
+}
+
+/// The dump finished.
+fn landed(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Result<()>) {
+	match result {
+		Ok(()) => {
+			super::close(app, id);
+			toast_level(
+				&mut app.ui,
+				ToastLevel::Success,
+				"Export completed.",
+				&path.display().to_string(),
+			);
+		},
+		Err(Error::Interrupted) => {
+			toast_level(
+				&mut app.ui,
+				ToastLevel::Info,
+				"Export cancelled or failed.",
+				"Stopped; nothing was written.",
+			);
+		},
+		Err(e) => {
+			let message = e.to_string();
+			super::error(app, id, Some(&message));
+			toast_level(&mut app.ui, ToastLevel::Error, "Export cancelled or failed.", &message);
+		},
+	}
+	app.render();
+}
+
+/// The dialog's world words (see the module docs).
+pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), String> {
+	let set =
+		|word: Option<&&str>, name: &str| super::on_off(word).map_err(|e| format!("{name} {e}"));
+	let change: Box<dyn FnOnce(&mut DumpChoices)> = match words.first().copied() {
+		Some("select" | "all" | "none") => {
+			let done = super::with::<ExportSql, _>(app, id, |ui, d| {
+				let r = d
+					.picker
+					.command(ui, words)
+					.unwrap_or_else(|| Err(String::from("unknown words")));
+				d.handle.set_error(ui, None);
+				d.show(ui);
+				r
+			});
+			app.render();
+			return done.unwrap_or_else(|| Err(String::from("Export SQL isn't open")));
+		},
+		Some("what") => {
+			let what = words
+				.get(1)
+				.and_then(|w| what_of(w))
+				.ok_or_else(|| String::from("what takes everything, schema or data"))?;
+			Box::new(move |c| c.what = what)
+		},
+		Some("column-names") => {
+			let on = set(words.get(1), "column-names")?;
+			Box::new(move |c| c.column_names = on)
+		},
+		Some("multi-row") => {
+			let on = set(words.get(1), "multi-row")?;
+			Box::new(move |c| c.multi_row = on)
+		},
+		Some("keep-original") => {
+			let on = set(words.get(1), "keep-original")?;
+			Box::new(move |c| c.keep_original = on)
+		},
+		Some("keep-schema") => {
+			let on = set(words.get(1), "keep-schema")?;
+			Box::new(move |c| c.keep_old_schema = on)
+		},
+		_ => {
+			return Err(String::from(
+				"Export SQL takes select NAME on|off, all, none, what, column-names, multi-row, \
+				 keep-original, keep-schema or accept PATH",
+			));
+		},
+	};
+	if super::get::<ExportSql>(app, id).is_none() {
+		return Err(String::from("Export SQL isn't open"));
+	}
+	edit(app, id, change);
+	Ok(())
+}
+
+/// What `state` shows of the open dialog.
+pub(super) fn state(d: &ExportSql) -> serde_json::Value {
+	let c = d.choices;
+	serde_json::json!({
+		"tables": d.picker.state(),
+		"selected": d.tables(),
+		"what": what_code(c.what),
+		"column_names": c.column_names,
+		"multi_row": c.multi_row,
+		"keep_original": c.keep_original,
+		"keep_old_schema": c.keep_old_schema,
+		"schema_options": c.schema(),
+		"data_options": c.data(),
+		"sketch": d.sketch_text(),
+	})
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_sqlite::{
+		conn::{Conn, OpenOptions, Source, Target},
+		export::{self, DumpOptions, DumpWhat},
+	};
+
+	use super::{DumpChoices, dumped_columns, listed, sketch};
+	use crate::settings::sqlite::DialogMemory;
+
+	fn db() -> Conn {
+		let mut conn = Conn::new();
+		conn.open(Target::Memory, &OpenOptions::default()).unwrap();
+		conn
+			.execute_clean(
+				"CREATE TABLE b(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT, w INTEGER GENERATED \
+				 ALWAYS AS (id * 2));
+			INSERT INTO b(v) VALUES('x'), ('it''s'), (NULL);
+			CREATE TABLE a(k);
+			INSERT INTO a VALUES(1.5), (X'00');
+			CREATE VIEW vb AS SELECT v FROM b;
+			CREATE INDEX b_v ON b(v);",
+				Source::App,
+			)
+			.unwrap();
+		conn.reload_schema().unwrap();
+		conn
+	}
+
+	fn dumped(conn: &Conn, options: &DumpOptions) -> Vec<u8> {
+		let mut out = Vec::new();
+		export::dump(conn, options, &mut out, &mut |_| true).unwrap();
+		out
+	}
+
+	#[test]
+	fn remembered_choices_round_trip_and_map_to_dump_options() {
+		let memory = DialogMemory {
+			sql_what: String::from("data"),
+			sql_column_names: true,
+			sql_multi_row: true,
+			sql_keep_original: true,
+			sql_keep_old_schema: false,
+			..DialogMemory::default()
+		};
+		let c = DumpChoices::remembered(&memory);
+		assert_eq!(c.options(vec![String::from("b")]), DumpOptions {
+			tables:                 vec![String::from("b")],
+			what:                   DumpWhat::DataOnly,
+			column_names_in_insert: true,
+			multi_row_insert:       true,
+			keep_original_create:   true,
+			keep_old_schema:        false,
+		});
+		let mut back = DialogMemory::default();
+		c.remember(&mut back);
+		assert_eq!(DumpChoices::remembered(&back), c);
+		assert_eq!(back.sql_what, "data");
+		// Defaults are DB4S's: everything, keep the old schema.
+		let d = DumpChoices::remembered(&DialogMemory::default());
+		assert_eq!(d.options(Vec::new()), DumpOptions::default());
+		assert_eq!(
+			DumpChoices::remembered(&DialogMemory {
+				sql_what: String::from("?"),
+				..DialogMemory::default()
+			})
+			.what,
+			DumpWhat::Everything
+		);
+	}
+
+	#[test]
+	fn only_relevant_options_stay_enabled() {
+		let c = |what| DumpChoices { what, ..DumpChoices::remembered(&DialogMemory::default()) };
+		assert_eq!((c(DumpWhat::Everything).schema(), c(DumpWhat::Everything).data()), (true, true));
+		assert_eq!((c(DumpWhat::SchemaOnly).schema(), c(DumpWhat::SchemaOnly).data()), (true, false));
+		assert_eq!((c(DumpWhat::DataOnly).schema(), c(DumpWhat::DataOnly).data()), (false, true));
+	}
+
+	/// What the dialog's choices dump is byte-identical to the engine's
+	/// dump with the same options spelled out, for every combination.
+	#[test]
+	fn dumps_match_the_engine_byte_for_byte() {
+		let conn = db();
+		for what in [DumpWhat::Everything, DumpWhat::SchemaOnly, DumpWhat::DataOnly] {
+			for bits in 0..16u8 {
+				let flag = |i: u8| bits & (1 << i) != 0;
+				let c = DumpChoices {
+					what,
+					column_names: flag(0),
+					multi_row: flag(1),
+					keep_original: flag(2),
+					keep_old_schema: flag(3),
+				};
+				let tables = vec![String::from("a"), String::from("b")];
+				let spelled = DumpOptions {
+					tables: tables.clone(),
+					what,
+					column_names_in_insert: flag(0),
+					multi_row_insert: flag(1),
+					keep_original_create: flag(2),
+					keep_old_schema: flag(3),
+				};
+				let dir = tempfile::tempdir().unwrap();
+				let path = dir.path().join("db.sql");
+				export::dump_to_file(&conn, &c.options(tables), &path, &mut |_| true).unwrap();
+				assert_eq!(std::fs::read(&path).unwrap(), dumped(&conn, &spelled), "{c:?}");
+			}
+		}
+	}
+
+	#[test]
+	fn lists_main_tables_sorted_without_internal_ones() {
+		let conn = db();
+		let names: Vec<String> = listed(conn.schema())
+			.into_iter()
+			.map(|(o, _)| o.name)
+			.collect();
+		assert_eq!(names, ["a", "b"]);
+		let columns = dumped_columns(conn.schema());
+		assert!(columns.contains(&(String::from("b"), vec![String::from("id"), String::from("v")])));
+	}
+
+	#[test]
+	fn sketch_follows_the_options() {
+		let columns = [String::from("id"), String::from("v")];
+		let base = DumpChoices::remembered(&DialogMemory::default());
+		assert_eq!(
+			sketch(base, Some(("b", &columns)), 0),
+			"BEGIN TRANSACTION;\nCREATE TABLE IF NOT EXISTS \"b\" (…);\nINSERT INTO \"b\" VALUES \
+			 (…);\nINSERT INTO \"b\" VALUES (…);\n-- views, indices, triggers: CREATE …;\nCOMMIT;\n"
+		);
+		let c = DumpChoices { what: DumpWhat::DataOnly, column_names: true, multi_row: true, ..base };
+		assert_eq!(
+			sketch(c, Some(("b", &columns)), 2),
+			"BEGIN TRANSACTION;\nINSERT INTO \"b\" (\"id\",\"v\") VALUES (…),\n (…);\n-- the same \
+			 for 2 more tables\nCOMMIT;\n"
+		);
+		let c = DumpChoices { what: DumpWhat::SchemaOnly, keep_old_schema: false, ..base };
+		assert_eq!(
+			sketch(c, Some(("b", &columns)), 1),
+			"BEGIN TRANSACTION;\nDROP TABLE IF EXISTS \"b\";\nCREATE TABLE \"b\" (…);\n-- the same \
+			 for 1 more table\n-- views, indices, triggers: DROP …; CREATE …;\nCOMMIT;\n"
+		);
+	}
+}

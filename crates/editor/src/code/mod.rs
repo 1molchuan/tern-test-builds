@@ -48,6 +48,7 @@
 
 pub(crate) mod bar;
 pub mod cells;
+mod diag;
 mod display;
 pub mod edit;
 pub mod git;
@@ -70,7 +71,6 @@ use stencil_ui::{
 	gfx, ui,
 };
 
-pub(crate) use self::input::command;
 use self::{
 	bar::BarFrame,
 	cells::{Clusters, advance},
@@ -78,7 +78,9 @@ use self::{
 	wrap::RowStart,
 };
 pub use self::{
+	diag::{Diagnostic, Severity},
 	display::{DisplayMap, Slot},
+	input::{command, run_chord},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
 };
 use crate::{
@@ -441,6 +443,8 @@ pub struct CodeView {
 	/// The hover bar of the hunk under the pointer: the hunk's (first text
 	/// line, first base line) and the element.
 	hover:           Option<((usize, usize), NodeId)>,
+	/// The host's diagnostics and their note.
+	diags:           diag::Diagnostics,
 }
 
 impl CodeView {
@@ -533,7 +537,108 @@ impl CodeView {
 			filled: 0..0,
 			peek: None,
 			hover: None,
+			diags: diag::Diagnostics::default(),
 		}
+	}
+
+	/// Replaces the view's diagnostics with `list` (document byte ranges;
+	/// empty clears them): squiggles under their text, and a note with the
+	/// message while the primary caret is in one or the pointer rests on
+	/// it. They follow later edits until the next call.
+	pub fn set_diagnostics<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		list: Vec<Diagnostic>,
+	) {
+		self.diags.set(list, doc.text.len());
+		self.close_note(ui);
+		self.layout(ui, doc);
+	}
+
+	/// The view's diagnostics, their ranges mapped through the edits since
+	/// they were set.
+	pub fn diagnostics(&self) -> &[Diagnostic] {
+		&self.diags.list
+	}
+
+	/// The message of the diagnostic the note shows now, if any (hosts'
+	/// automation state).
+	pub fn diagnostic_note(&self) -> Option<&str> {
+		let (i, _) = self.diags.note?;
+		self.diags.list.get(i).map(|d| d.message.as_str())
+	}
+
+	/// The pointer rests over diagnostic `i` (`None`: over none).
+	pub(crate) fn hover_diagnostic<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		i: Option<usize>,
+	) {
+		if self.diags.hover == i {
+			return;
+		}
+		self.diags.hover = i;
+		self.sync_note(ui, doc);
+	}
+
+	/// Shows the note of the diagnostic the caret or the pointer is on (or
+	/// none), under the start of its range.
+	fn sync_note<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let want = if self.focused || self.diags.hover.is_some() {
+			self.diags.shown(self.sels.primary().head)
+		} else {
+			None
+		};
+		if want != self.diags.note.map(|(i, _)| i) {
+			self.close_note(ui);
+			if let Some(i) = want {
+				let class = self.diags.note_class(i);
+				let message = self.diags.list[i].message.clone();
+				let r = ui!(ui, self.root =>
+					<div class="ed-diag" role="tooltip" aria-live="polite">{message}</div>
+				);
+				ui.add_class(r.root, class);
+				self.diags.note = Some((i, r.root));
+			}
+		}
+		self.place_note(ui, doc);
+	}
+
+	/// Removes the diagnostic note.
+	fn close_note<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some((_, node)) = self.diags.note.take() {
+			ui.remove(node);
+		}
+	}
+
+	/// Keeps the note under its diagnostic's first character as the view
+	/// scrolls (above it when that row is the last that fits).
+	fn place_note<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let (Some((i, node)), Some(m)) = (self.diags.note, self.metrics) else {
+			return;
+		};
+		let Some(d) = self.diags.list.get(i) else {
+			self.close_note(ui);
+			return;
+		};
+		let at = d.range.start.min(doc.text.len());
+		let (_, row, col) = self.map.point(&doc.text, at);
+		let row_h = f64::from(m.h);
+		let top = (row as f64).mul_add(row_h, -self.offset()) + f64::from(self.over);
+		let below = top + row_h + 2.0;
+		let y = if below + row_h * 2.0 > f64::from(self.size[1]) && top > row_h * 2.0 {
+			ui.add_class(node, "above");
+			top - 2.0
+		} else {
+			ui.remove_class(node, "above");
+			below
+		};
+		let gutter = self.gutter_cols(doc) as f32 * m.w;
+		let x = (gutter + col as f32 * m.w - self.scroll_x as f32).max(gutter);
+		ui.set_style_prop(node, "top", &format!("{y}px"));
+		ui.set_style_prop(node, "left", &format!("{x}px"));
 	}
 
 	/// Sets the stored versions git markers compare against (the index and
@@ -1056,6 +1161,14 @@ impl CodeView {
 		}
 	}
 
+	/// Puts tab stops every `cells` cells (a host's tab size setting).
+	pub fn set_tab_width<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, cells: u32) {
+		if self.map.set_tab(cells) {
+			self.rewrap();
+			self.layout(ui, doc);
+		}
+	}
+
 	/// The wrap width for the current box, or `None` when not wrapping.
 	fn wrap_width(&self, doc: &Document) -> Option<u32> {
 		let m = self.metrics?;
@@ -1257,18 +1370,25 @@ impl CodeView {
 					match change {
 						Change::Edit(cs, splices) => {
 							self.sels.map(cs);
+							self.diags.map(cs);
 							for s in splices {
 								self.splice(*s);
 							}
 							self.edit_inline_tracker(doc, splices);
 						},
 						Change::Append { splice, .. } => self.splice(*splice),
-						Change::Reset => self.reset(doc),
+						Change::Reset => {
+							self.diags.list.clear();
+							self.reset(doc);
+						},
 					}
 				}
 				self.sels.clamp(doc.text.len());
 			},
-			Since::Lost => self.reset(doc),
+			Since::Lost => {
+				self.diags.list.clear();
+				self.reset(doc);
+			},
 		}
 		// Hunks below an edit follow it until the next diff lands, and so do
 		// their phantom rows.
@@ -1736,6 +1856,9 @@ impl CodeView {
 		if self.hover.is_some() {
 			self.place_hover(ui, doc);
 		}
+		if !self.diags.list.is_empty() || self.diags.note.is_some() {
+			self.sync_note(ui, doc);
+		}
 		ui.mark_paint(self.text_el);
 	}
 
@@ -2102,6 +2225,7 @@ impl CodeView {
 		for (i, row) in rows.iter_mut().enumerate() {
 			row.sel.clear();
 			row.marks.clear();
+			row.diags.clear();
 			if row.line == usize::MAX {
 				continue;
 			}
@@ -2188,6 +2312,18 @@ impl CodeView {
 			// Continuation rows of a current line are current too.
 			if focused && !any_selected && current.contains(&row.line) && !lines.contains(&vis_row) {
 				lines.push(vis_row);
+			}
+			for d in &self.diags.list {
+				// An empty range marks one character (or the line end).
+				let end = d.range.end.max(d.range.start + 1);
+				if end <= row_start || d.range.start > row_end || (d.range.start == row_end && !at_end)
+				{
+					continue;
+				}
+				let a = Self::col_in_row(row, line_start, d.range.start.max(row_start), tab)
+					.unwrap_or(row.x0);
+				let b = Self::col_in_row(row, line_start, end.min(row_end), tab).unwrap_or(a);
+				row.diags.push((a, b.max(a + 1), d.severity.code()));
 			}
 			for m in visible {
 				if m.end < row_start || m.start > row_end {

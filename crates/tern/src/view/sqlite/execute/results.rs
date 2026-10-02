@@ -1,0 +1,814 @@
+//! The Execute area's results and message panes (DB4S
+//! `SqlExecutionArea`'s results grid and `editErrors`).
+//!
+//! The grid shows what the current tab's last row-returning statement
+//! returned: a query paged lazily through the browse grid's
+//! [`QueryModel`] (read-only), or the rows a writing statement returned
+//! (`… RETURNING`). Its head counts the rows and offers Save results
+//! (Export to CSV, Export to JSON, Save as view); its menu copies (plain,
+//! with headers, as SQL). Columns fit their contents (capped at 300px)
+//! once per run. The current cell feeds the Edit Cell sheet (read-only)
+//! and a double-click opens it there; the Plot sheet plots the rows. The
+//! message pane under it reads DB4S's status text in mono, tinted when
+//! the run failed.
+
+use std::{borrow::Cow, ops::Range};
+
+use stencil_kit::{
+	Grid, GridEvent, MenuItem,
+	grid::{Cell, CellKind, GridCtx, GridModel, Header, MenuTarget, Pos, SelectMode},
+};
+use stencil_sqlite::{Db, Value, conn::Rows};
+use stencil_ui::{Component, NodeId, Ui, ui};
+
+use super::Chord;
+use crate::view::{
+	Tern,
+	sqlite::{
+		SqliteView,
+		browse::{
+			clipboard,
+			model::{Display, Plain, QueryModel, RowCount, Source},
+		},
+		cell, grid as sqlite_grid, plot,
+	},
+};
+
+/// What a tab's last run returned.
+#[derive(Default)]
+pub enum Results {
+	/// Nothing (yet).
+	#[default]
+	None,
+	/// A query's rows, paged.
+	Query {
+		/// The rows.
+		model: Box<QueryModel>,
+		/// The statement.
+		sql:   String,
+	},
+	/// Rows a writing statement returned.
+	Rows(Rows),
+}
+
+impl Results {
+	/// Whether pages or the count are on their way.
+	pub fn busy(&self) -> bool {
+		matches!(self, Self::Query { model, .. } if model.busy())
+	}
+
+	/// Whether a statement returned rows (even none).
+	pub const fn has_rows(&self) -> bool {
+		!matches!(self, Self::None)
+	}
+
+	/// The query's model.
+	pub fn query(&self) -> Option<&QueryModel> {
+		match self {
+			Self::Query { model, .. } => Some(model),
+			_ => None,
+		}
+	}
+
+	/// The query's SQL.
+	pub fn sql(&self) -> Option<&str> {
+		match self {
+			Self::Query { sql, .. } => Some(sql),
+			_ => None,
+		}
+	}
+
+	/// Forgets the results.
+	pub fn clear(&mut self) {
+		*self = Self::None;
+	}
+
+	/// Shows `sql`'s rows through `source`.
+	pub fn start_query(&mut self, db: &Db, source: Source, sql: String) {
+		let mut model = Box::new(QueryModel::new());
+		model.start(db, source, false);
+		*self = Self::Query { model, sql };
+	}
+
+	/// Shows rows a statement returned.
+	pub fn set_rows(&mut self, rows: Rows) {
+		*self = Self::Rows(rows);
+	}
+
+	/// The rows shown (the count when known).
+	fn count(&self) -> Option<usize> {
+		match self {
+			Self::None => None,
+			Self::Query { model, .. } => match model.count() {
+				RowCount::Complete(n) => Some(n),
+				RowCount::Partial(_) | RowCount::Unknown => None,
+			},
+			Self::Rows(rows) => Some(rows.rows.len()),
+		}
+	}
+
+	/// What changes when the shown rows do.
+	fn seq(&self) -> u64 {
+		match self {
+			Self::Query { model, .. } => model.seq(),
+			_ => 0,
+		}
+	}
+
+	/// The column names.
+	fn columns(&self) -> &[String] {
+		match self {
+			Self::None => &[],
+			Self::Query { model, .. } => model.columns(),
+			Self::Rows(rows) => &rows.columns,
+		}
+	}
+
+	/// Cell (`row`, `col`)'s value, when loaded.
+	fn value(&self, row: usize, col: usize) -> Option<&Value> {
+		match self {
+			Self::None => None,
+			Self::Query { model, .. } => model.value(row, col),
+			Self::Rows(rows) => rows.rows.get(row)?.get(col),
+		}
+	}
+
+	/// For `state`.
+	pub fn state(&self) -> serde_json::Value {
+		match self {
+			Self::None => serde_json::Value::Null,
+			Self::Query { model, sql } => serde_json::json!({
+				"sql": sql,
+				"columns": model.columns(),
+				"rows": model.rows(),
+				"complete": matches!(model.count(), RowCount::Complete(_)),
+				"first": (0..model.columns().len()).map(|c| model.value(0, c).map(|v| v.text().into_owned())).collect::<Vec<_>>(),
+				"error": model.error(),
+			}),
+			Self::Rows(rows) => serde_json::json!({
+				"columns": rows.columns,
+				"rows": rows.rows.len(),
+				"first": rows.rows.first().map(|r| r.iter().map(|v| v.text().into_owned()).collect::<Vec<_>>()),
+			}),
+		}
+	}
+}
+
+/// The message pane's text after a run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Message {
+	/// DB4S's status text.
+	pub text:  String,
+	/// The run failed.
+	pub error: bool,
+}
+
+/// The results and message panes.
+pub struct Pane {
+	/// `.sq-x-res`.
+	pub root:     NodeId,
+	/// `.sq-x-msg`.
+	pub msg_root: NodeId,
+	/// The row count.
+	count:        NodeId,
+	/// Save results.
+	save:         NodeId,
+	/// The grid.
+	pub grid:     Grid,
+	/// The message text.
+	msg:          NodeId,
+	/// What the panes last showed: the tab, the rows' sequence, the
+	/// message. `None`: show again.
+	pub shown:    Option<(u32, u64, bool, Message)>,
+	/// The run whose columns were fitted (tab and the results' identity).
+	fitted:       Option<(u32, usize)>,
+}
+
+/// Mounts the results into `top` and the messages into `bottom` for
+/// block `id`.
+pub fn mount(ui: &mut Ui<Tern>, top: NodeId, bottom: NodeId, id: u64) -> Pane {
+	let r = ui!(ui, top =>
+		<div class="sq-x-res" aria-label="Results">
+			<div class="sq-x-res-head">
+				<span class="sq-x-res-t">"Results"</span>
+				<span ref=count class="sq-x-count mono"/>
+				<span class="sq-sp"/>
+				<button ref=save class="btn sm quiet sq-x-save" title="Save the results"
+					on:click={move |app: &mut Tern, ev| save_menu(app, id, ev)}><i:download/>"Save results"<i:chev/></button>
+			</div>
+			<div ref=grid_box class="sq-x-grid"/>
+			<div class="sq-x-empty">
+				<span class="sq-x-empty-t">"No results yet"</span>
+				<span class="sq-x-empty-s">"Statements that return rows show them here."</span>
+			</div>
+		</div>
+	);
+	let m = ui!(ui, bottom =>
+		<div class="sq-x-msg" aria-label="Messages" title="Results of the last executed statements">
+			<pre ref=text class="sq-x-msg-t mono" role="status" aria-live="polite"/>
+		</div>
+	);
+	let grid =
+		Grid::mount::<Tern>(ui, r.grid_box, sqlite_grid::key(id, sqlite_grid::GridArea::Execute, 0));
+	Pane {
+		root: r.root,
+		msg_root: m.root,
+		count: r.count,
+		save: r.save,
+		grid,
+		msg: m.text,
+		shown: None,
+		fitted: None,
+	}
+}
+
+/// A read-only grid model over rows a statement returned.
+struct Fixed<'a> {
+	/// The rows.
+	rows:    &'a Rows,
+	/// How cells read.
+	display: &'a Display,
+}
+
+impl GridModel for Fixed<'_> {
+	fn rows(&self) -> usize {
+		self.rows.rows.len()
+	}
+
+	fn columns(&self) -> usize {
+		self.rows.columns.len()
+	}
+
+	fn header(&self, col: usize) -> Header<'_> {
+		Header::new(self.rows.columns.get(col).map_or("", String::as_str))
+	}
+
+	fn cell(&self, row: usize, col: usize) -> Cell<'_> {
+		let Some(value) = self.rows.rows.get(row).and_then(|r| r.get(col)) else {
+			return Cell::new("", CellKind::Plain);
+		};
+		match value {
+			Value::Null => Cell::new(self.display.null_text.clone(), CellKind::Null),
+			Value::Blob(_) => Cell::new(self.display.blob_text.clone(), CellKind::Blob),
+			Value::Integer(_) | Value::Real(_) => Cell::new(value.text(), CellKind::Number),
+			v => Cell::new(
+				crate::view::sqlite::browse::model::truncated(v.text(), self.display.symbol_limit),
+				CellKind::Plain,
+			),
+		}
+	}
+
+	fn edit_mode(&self, _row: usize, _col: usize) -> stencil_kit::grid::EditMode {
+		stencil_kit::grid::EditMode::ReadOnly
+	}
+
+	fn edit_text(&self, row: usize, col: usize) -> Cow<'_, str> {
+		self
+			.rows
+			.rows
+			.get(row)
+			.and_then(|r| r.get(col))
+			.map_or(Cow::Borrowed(""), Value::text)
+	}
+}
+
+/// A model with nothing in it.
+struct Empty;
+
+impl GridModel for Empty {
+	fn rows(&self) -> usize {
+		0
+	}
+
+	fn columns(&self) -> usize {
+		0
+	}
+
+	fn header(&self, _col: usize) -> Header<'_> {
+		Header::new("")
+	}
+
+	fn cell(&self, _row: usize, _col: usize) -> Cell<'_> {
+		Cell::new("", CellKind::Plain)
+	}
+}
+
+/// Calls `f` with the results grid of block `id` and a model over the
+/// current tab's results (the grid host's routing).
+pub fn with_grid(app: &mut Tern, id: u64, _slot: u32, f: &mut dyn FnMut(GridCtx<'_, Tern>)) {
+	let display = Display::of(&app.session.settings.sqlite);
+	let Tern { ui, stage, .. } = app;
+	let Some(view) = stage.sqlite_mut(id) else {
+		return;
+	};
+	let SqliteView { db, execute, .. } = view;
+	let super::ExecuteView { res, tabs, current, .. } = execute;
+	let results = tabs.get_mut(*current).map(|t| &mut t.results);
+	match results {
+		Some(Results::Query { model, .. }) => {
+			let mut m = Plain { model, db: db.as_ref(), display: &display };
+			f(GridCtx { ui, grid: &mut res.grid, model: &mut m });
+		},
+		Some(Results::Rows(rows)) => {
+			let mut m = Fixed { rows, display: &display };
+			f(GridCtx { ui, grid: &mut res.grid, model: &mut m });
+		},
+		_ => f(GridCtx { ui, grid: &mut res.grid, model: &mut Empty }),
+	}
+}
+
+/// What the results grid reports.
+pub fn grid_event(app: &mut Tern, id: u64, _slot: u32, event: GridEvent) {
+	match event {
+		// Clicking a header selects its column (DB4S's results).
+		GridEvent::HeaderClick { col, mods } => {
+			let mode = SelectMode::of(mods);
+			let Tern { ui, stage, .. } = app;
+			if let Some(view) = stage.sqlite_mut(id) {
+				view.execute.res.grid.select_columns(ui, col, mode);
+			}
+			follow_cell(app, id);
+		},
+		GridEvent::Selection => {
+			follow_cell(app, id);
+			follow_plot(app, id);
+		},
+		GridEvent::Denied { row, col } | GridEvent::EditRequested { row, col, .. } => {
+			if let Some(c) = cell_ref(app, id, Pos { row, col }) {
+				cell::open(app, id, c);
+			}
+		},
+		GridEvent::Menu { target, x, y } => {
+			let _ = target;
+			grid_menu(app, id, x, y);
+		},
+		_ => {},
+	}
+}
+
+/// The Edit Cell sheet follows the results' current cell.
+fn follow_cell(app: &mut Tern, id: u64) {
+	let pos = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.execute.res.grid.current());
+	let c = pos.and_then(|p| cell_ref(app, id, p));
+	cell::follow(app, id, c);
+}
+
+/// The Plot sheet lights up the selected rows.
+fn follow_plot(app: &mut Tern, id: u64) {
+	let rows = app.stage.sqlite(id).and_then(|v| {
+		let b = v.execute.res.grid.selection().touched_rows();
+		let start = b.first().map(|r| r.start)?;
+		let end = b.last().map(|r| r.end)?;
+		Some(start..end)
+	});
+	if let Some(rows) = rows {
+		plot::follow_selection(app, id, rows);
+	}
+}
+
+/// Cell `pos` of block `id`'s results for the Edit Cell sheet
+/// (read-only, like DB4S's query results).
+fn cell_ref(app: &Tern, id: u64, pos: Pos) -> Option<cell::CellRef> {
+	let x = &app.stage.sqlite(id)?.execute;
+	let results = &x.tab()?.results;
+	let name = results.columns().get(pos.col)?.clone();
+	let value = results.value(pos.row, pos.col)?.clone();
+	Some(cell::CellRef {
+		source: cell::Source::Execute,
+		table: None,
+		row: pos.row,
+		column: pos.col,
+		name,
+		key: Value::Null,
+		value,
+		editable: false,
+	})
+}
+
+/// Brings the results and the message pane up to date with the current
+/// tab.
+pub fn sync(
+	ui: &mut Ui<Tern>,
+	view: &mut SqliteView,
+	settings: &crate::settings::sqlite::SqliteSettings,
+) {
+	let display = Display::of(settings);
+	let SqliteView { db, execute, .. } = view;
+	let super::ExecuteView { res, tabs, current, .. } = execute;
+	let Some(tab) = tabs.get_mut(*current) else {
+		return;
+	};
+	let shown = (tab.key, tab.results.seq(), tab.results.has_rows(), tab.message.clone());
+	if res.shown.as_ref() == Some(&shown) {
+		return;
+	}
+	res.shown = Some(shown);
+	let has = tab.results.has_rows();
+	ui.toggle_class(res.root, "has", has);
+	let count = match (&tab.results, tab.results.count()) {
+		(Results::None, _) => String::new(),
+		(_, Some(1)) => String::from("1 row"),
+		(_, Some(n)) => format!("{n} rows"),
+		(Results::Query { model, .. }, None) => match model.count() {
+			RowCount::Partial(n) => format!("{n}+ rows · counting…"),
+			_ => String::from("Determining row count…"),
+		},
+		(Results::Rows(_), None) => String::new(),
+	};
+	ui.set_text(res.count, &count);
+	if has {
+		ui.remove_attr(res.save, "disabled");
+	} else {
+		ui.set_attr(res.save, "disabled", "");
+	}
+	ui.toggle_class(res.save, "dis", !has);
+	let identity = match &tab.results {
+		Results::Query { model, .. } => std::ptr::from_ref::<QueryModel>(model.as_ref()) as usize,
+		Results::Rows(rows) => std::ptr::from_ref::<Rows>(rows) as usize,
+		Results::None => 0,
+	};
+	let fit = has && res.fitted != Some((tab.key, identity)) && !tab.results.columns().is_empty();
+	match &mut tab.results {
+		Results::Query { model, .. } => {
+			model.take_thumbs(ui);
+			let mut m = Plain { model, db: db.as_ref(), display: &display };
+			res.grid.refresh(ui, &mut m);
+			if fit && m.model.first_page().is_some() {
+				res.grid.fit_all(ui, &mut m);
+				res.fitted = Some((tab.key, identity));
+			}
+		},
+		Results::Rows(rows) => {
+			let mut m = Fixed { rows, display: &display };
+			res.grid.refresh(ui, &mut m);
+			if fit {
+				res.grid.fit_all(ui, &mut m);
+				res.fitted = Some((tab.key, identity));
+			}
+		},
+		Results::None => {
+			res.grid.refresh(ui, &mut Empty);
+		},
+	}
+	ui.set_text(res.msg, &tab.message.text);
+	ui.toggle_class(res.msg_root, "error", tab.message.error && settings.error_indicators);
+	ui.toggle_class(res.msg_root, "ok", !tab.message.text.is_empty() && !tab.message.error);
+}
+
+/// Takes landed result pages of every tab of block `id`; whether any did.
+pub fn poll(app: &mut Tern, id: u64) -> bool {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return false;
+	};
+	let SqliteView { db, execute, .. } = view;
+	let mut landed = false;
+	for tab in &mut execute.tabs {
+		if let Results::Query { model, .. } = &mut tab.results
+			&& model.poll()
+		{
+			landed = true;
+			if let Some(db) = db.as_ref() {
+				model.follow_up(db);
+			}
+		}
+	}
+	if landed {
+		execute.res.shown = None;
+	}
+	landed
+}
+
+/// Whether keyboard focus is in `view`'s results grid.
+pub fn focused(app: &Tern, view: &SqliteView) -> bool {
+	let root = view.execute.res.grid.root();
+	app.ui
+		.focused()
+		.is_some_and(|f| f == root || app.ui.ancestors(f).any(|a| a == root))
+}
+
+/// Gives block `id`'s results grid keyboard focus.
+pub fn focus(app: &mut Tern, id: u64) {
+	let Tern { ui, stage, .. } = app;
+	if let Some(view) = stage.sqlite(id) {
+		view.execute.res.grid.focus(ui);
+	}
+}
+
+/// What a copy writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyMode {
+	/// The values.
+	Plain,
+	/// With the column names.
+	Headers,
+	/// As `INSERT` statements.
+	Sql,
+}
+
+/// The results as a clipboard source.
+struct Copied<'a>(&'a Results);
+
+impl clipboard::Source for Copied<'_> {
+	fn name(&self, col: usize) -> Cow<'_, str> {
+		Cow::Borrowed(self.0.columns().get(col).map_or("", String::as_str))
+	}
+
+	fn value(&self, row: usize, col: usize) -> Option<&Value> {
+		self.0.value(row, col)
+	}
+
+	fn is_binary(&self, value: &Value) -> bool {
+		stencil_sqlite::data::value_is_binary(value, None)
+	}
+}
+
+/// Copies the selected results of block `id` (`mode`); whether anything
+/// was selected.
+pub fn copy(app: &mut Tern, id: u64, mode: CopyMode) -> bool {
+	let Some(clip) = app.stage.sqlite(id).and_then(|v| {
+		let x = &v.execute;
+		let picked = clipboard::pick(x.res.grid.selection(), |c| x.res.grid.is_hidden(c))?;
+		let results = &x.tab()?.results;
+		let mode = match mode {
+			CopyMode::Plain => clipboard::Copy::Plain,
+			CopyMode::Headers => clipboard::Copy::Headers,
+			CopyMode::Sql => clipboard::Copy::Sql,
+		};
+		Some(clipboard::copy(&picked, &Copied(results), mode, None))
+	}) else {
+		return false;
+	};
+	app.system.set_clipboard(stencil_window::ClipboardData {
+		text: Some(clip.text),
+		html: clip.html,
+		..stencil_window::ClipboardData::default()
+	});
+	true
+}
+
+/// Export the results' query to a CSV (or, with `json`, a JSON) file.
+pub fn export(app: &mut Tern, id: u64, json: bool) {
+	let Some((sql, title)) = app.stage.sqlite(id).and_then(|v| {
+		let tab = v.execute.tab()?;
+		Some((tab.results.sql()?.to_owned(), tab.title.clone()))
+	}) else {
+		return;
+	};
+	let kind = if json {
+		crate::view::sqlite::dialogs::DataKind::Json
+	} else {
+		crate::view::sqlite::dialogs::DataKind::Csv
+	};
+	crate::view::sqlite::dialogs::export_query(app, id, sql, title, kind);
+}
+
+/// Save as view: asks the view's name (again while an object of that
+/// name exists).
+pub fn ask_view_name(app: &mut Tern, id: u64) {
+	view_name_dialog(app, id, String::new(), None);
+}
+
+/// The view-name dialog, prefilled with `name`, showing `error`.
+fn view_name_dialog(app: &mut Tern, id: u64, name: String, error: Option<&str>) {
+	let Some(scope) = app.stage.sqlite(id).map(|v| v.root) else {
+		return;
+	};
+	let field = std::rc::Rc::new(std::cell::Cell::new(None::<stencil_kit::FieldHandle>));
+	let f = std::rc::Rc::clone(&field);
+	let handle = stencil_kit::Dialog::<Tern>::new("Save as view")
+		.subtitle("Please specify the view name")
+		.size(stencil_kit::DialogSize::Sm)
+		.primary("Save View", move |app: &mut Tern| {
+			let Some(h) = f.get() else { return };
+			let name = h.value(&app.ui).trim().to_owned();
+			save_view(app, id, &name);
+		})
+		.body(move |ui, body| {
+			let h = stencil_kit::TextField::<Tern>::default()
+				.value(name.clone())
+				.placeholder("View name")
+				.mono(true)
+				.spellcheck(false)
+				.mount(ui, body);
+			field.set(Some(h));
+			h.focus(ui);
+		})
+		.open(&mut app.ui, scope);
+	if let Some(error) = error {
+		handle.set_error(&mut app.ui, Some(error));
+	}
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.execute.view_dialog = Some(handle);
+	}
+}
+
+/// Saves the results as view `name` without asking (world commands); an
+/// existing name opens the dialog with DB4S's error.
+pub fn save_view_named(app: &mut Tern, id: u64, name: &str) {
+	let taken = app.stage.sqlite(id).is_some_and(|v| {
+		v.schema.objects("main").is_some_and(|o| {
+			o.tables
+				.keys()
+				.chain(o.views.keys())
+				.chain(o.indices.keys())
+				.chain(o.triggers.keys())
+				.any(|k| k.eq_ignore_ascii_case(name))
+		})
+	});
+	if taken {
+		view_name_dialog(
+			app,
+			id,
+			name.to_owned(),
+			Some("There is already an object with that name. Please choose a different name."),
+		);
+	} else {
+		save_view(app, id, name);
+	}
+}
+
+/// Selects results cell (`row`, `col`) of block `id`.
+pub fn select_cell(app: &mut Tern, id: u64, row: usize, col: usize) {
+	{
+		let Tern { ui, stage, .. } = &mut *app;
+		let Some(view) = stage.sqlite_mut(id) else {
+			return;
+		};
+		view
+			.execute
+			.res
+			.grid
+			.select(ui, Pos { row, col }, SelectMode::Replace);
+		view.execute.res.grid.focus(ui);
+	}
+	follow_cell(app, id);
+}
+
+/// Creates view `name` from the results' query (DB4S `saveAsView`).
+fn save_view(app: &mut Tern, id: u64, name: &str) {
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let Some(sql) = view
+		.execute
+		.tab()
+		.and_then(|t| t.results.sql())
+		.map(str::to_owned)
+	else {
+		return;
+	};
+	let dialog = view.execute.view_dialog;
+	if name.is_empty() {
+		return;
+	}
+	let taken = view.schema.objects("main").is_some_and(|o| {
+		o.tables
+			.keys()
+			.chain(o.views.keys())
+			.chain(o.indices.keys())
+			.chain(o.triggers.keys())
+			.any(|k| k.eq_ignore_ascii_case(name))
+	});
+	if taken {
+		if let Some(d) = dialog {
+			d.set_error(
+				&mut app.ui,
+				Some("There is already an object with that name. Please choose a different name."),
+			);
+			d.shake(&mut app.ui);
+		}
+		return;
+	}
+	if let Some(d) = dialog {
+		d.close(&mut app.ui);
+	}
+	let name = name.to_owned();
+	let create = format!(
+		"CREATE VIEW {} AS {};",
+		stencil_sqlite::ident::quote(&name),
+		sql.trim().trim_end_matches(';')
+	);
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.execute.view_dialog = None;
+		view.exec("View successfully created.", crate::view::sqlite::Reload::Schema, move |c| {
+			c.set_undo_savepoint()?;
+			c.execute(&create, stencil_sqlite::conn::Source::App)
+				.map(|()| name.clone())
+		});
+	}
+	app.render();
+}
+
+/// The Save results menu under its button.
+fn save_menu(app: &mut Tern, id: u64, ev: &stencil_ui::Event) {
+	let r = app.ui.rect(ev.current);
+	let items = save_items(app, id);
+	crate::view::menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+}
+
+/// Save results' rows: export to CSV, to JSON, save as view.
+fn save_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
+	let Some(view) = app.stage.sqlite(id) else {
+		return Vec::new();
+	};
+	let row = |k: Chord, label: &str| {
+		MenuItem::new(label)
+			.sub(super::chord_sub(k))
+			.disabled(!super::applies(app, view, k))
+			.on_click(move |app: &mut Tern| super::chord(app, id, k))
+	};
+	vec![
+		row(Chord::ExportCsv, "Export to CSV…"),
+		row(Chord::ExportJson, "Export to JSON…"),
+		row(Chord::SaveView, "Save as view…"),
+	]
+}
+
+/// The results grid's menu: copy (plain, with headers, as SQL), then
+/// Save results.
+fn grid_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let any = app
+		.stage
+		.sqlite(id)
+		.is_some_and(|v| v.execute.tab().is_some_and(|t| t.results.has_rows()));
+	let copy_row = |label: &str, keys: String, mode: CopyMode| {
+		MenuItem::new(label)
+			.sub(keys)
+			.disabled(!any)
+			.on_click(move |app: &mut Tern| {
+				copy(app, id, mode);
+			})
+	};
+	let mut items = vec![
+		copy_row("Copy", String::from("⌘C"), CopyMode::Plain),
+		copy_row("Copy with Headers", super::chord_sub(Chord::CopyHeaders), CopyMode::Headers),
+		copy_row("Copy as SQL", super::chord_sub(Chord::CopySql), CopyMode::Sql),
+		MenuItem::separator(),
+	];
+	items.push(MenuItem::submenu("Save results", save_items(app, id)));
+	crate::view::menus::open_at(app, x, y, items);
+}
+
+/// The current tab's result rows for the Plot sheet.
+pub fn plot_feed(view: &SqliteView) -> Option<plot::Feed<'_>> {
+	let tab = view.execute.tab()?;
+	match &tab.results {
+		Results::None => None,
+		Results::Query { model, .. } => Some(plot::Feed {
+			table:   None,
+			columns: model.columns(),
+			rows:    plot::Rows::Cache(model.cache()),
+			offset:  model.offset(),
+			total:   match model.count() {
+				RowCount::Complete(n) => Some(n),
+				_ => None,
+			},
+			seq:     model.seq(),
+		}),
+		Results::Rows(rows) => Some(plot::Feed {
+			table:   None,
+			columns: &rows.columns,
+			rows:    plot::Rows::Dense(&rows.rows),
+			offset:  0,
+			total:   Some(rows.rows.len()),
+			seq:     0,
+		}),
+	}
+}
+
+/// Loads every result row of block `id`'s current tab (DB4S
+/// `completeCache`: the Plot sheet's Load all data).
+pub fn load_all(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let SqliteView { db, execute, .. } = view;
+	let current = execute.current;
+	if let (Some(db), Some(Results::Query { model, .. })) =
+		(db.as_ref(), execute.tabs.get_mut(current).map(|t| &mut t.results))
+	{
+		model.load_all(db);
+	}
+}
+
+/// Selects result rows `rows` of block `id` (a click or span in the Plot
+/// sheet).
+pub fn select_rows(app: &mut Tern, id: u64, rows: Range<usize>) {
+	let Tern { ui, stage, .. } = app;
+	let Some(view) = stage.sqlite_mut(id) else {
+		return;
+	};
+	let grid = &mut view.execute.res.grid;
+	if rows.is_empty() {
+		return;
+	}
+	grid.select_rows(ui, rows.start, SelectMode::Replace);
+	if rows.len() > 1 {
+		grid.select_rows(ui, rows.end - 1, SelectMode::Extend);
+	}
+	app.render();
+	let _ = MenuTarget::Corner;
+}

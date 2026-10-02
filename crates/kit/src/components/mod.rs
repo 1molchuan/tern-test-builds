@@ -11,8 +11,14 @@ mod avatar;
 mod badge;
 pub mod browser;
 mod button;
+mod checkbox;
+mod color;
 mod diagram;
+mod dialog;
 mod dock;
+mod field;
+pub mod form;
+pub mod grid;
 mod kbd;
 pub mod markdown;
 mod menu;
@@ -22,6 +28,8 @@ pub mod prefs;
 mod rows;
 mod search;
 mod segmented;
+mod select;
+mod split;
 mod status;
 mod statusbar;
 mod toast;
@@ -35,8 +43,13 @@ pub use self::{
 	avatar::*,
 	badge::*,
 	button::*,
+	checkbox::*,
+	color::*,
 	diagram::*,
+	dialog::*,
 	dock::*,
+	field::*,
+	grid::{Grid, GridEvent, GridHost, GridModel},
 	kbd::*,
 	markdown::{MarkdownHandle, MarkdownView},
 	menu::*,
@@ -45,6 +58,8 @@ pub use self::{
 	rows::*,
 	search::*,
 	segmented::*,
+	select::*,
+	split::*,
 	status::*,
 	statusbar::*,
 	toast::*,

@@ -1,0 +1,118 @@
+/* SQLite blocks: the Database Structure area's toolbar, selection, schema
+   nodes, marks, row counts and drop target; the Edit Pragmas form; notes in
+   the tools' dialogs (view/sqlite/{structure,pragmas,tools}.rs). Loaded
+   after sqlite.css, whose listing rules it builds on. */
+
+/* toolbar: create · modify/delete (labels follow the selection) │ counts · refresh */
+.sq-st-bar{flex:none;display:flex;align-items:center;gap:2px;height:38px;padding:0 8px;box-shadow:inset 0 -1px 0 var(--l1)}
+.sq-tb{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:7px;font:500 12.5px var(--sans);letter-spacing:-.003em;
+  color:var(--t2);white-space:nowrap;transition:background .15s var(--ease),color .15s var(--ease)}
+.sq-tb .ico{width:14px;height:14px;color:var(--t3)}
+.sq-tb:hover{color:var(--t1);background:var(--l1)}
+.sq-tb:hover .ico{color:var(--t2)}
+.sq-tb:active{transform:scale(.97)}
+.sq-tb[disabled]{opacity:.4;pointer-events:none}
+.sq-tb.danger:hover{color:var(--bad);background:color-mix(in srgb,var(--bad) 8%,transparent)}
+.sq-tb.danger:hover .ico{color:var(--bad)}
+.sq-tb.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
+.sq-tb.on .ico{color:var(--accent-ink)}
+.sq-tb.icon{width:28px;padding:0;justify-content:center}
+.sq-tb-sep{flex:none;width:1px;height:16px;margin:0 6px;background:var(--l2)}
+.tn-sql.narrow .sq-tb .lbl{display:none}
+.tn-sql.narrow .sq-tb{width:28px;padding:0;justify-content:center}
+
+/* the structure font (Settings › Databases, DB4S db/fontsize) scales rows */
+.sq-st-list{font-size:var(--sq-st-fs,13px)}
+.sq-st-row{height:auto;min-height:calc(var(--sq-st-fs,13px) + 15px)}
+.sq-st-list .sq-st-c.mono{font-size:calc(var(--sq-st-fs,13px) - 1.5px)}
+.sq-st-sec{font-size:calc(var(--sq-st-fs,13px) - 1px)}
+/* sections fold from their heads */
+.sq-st-sec{cursor:default;border-radius:6px}
+.sq-st-sec .sq-st-chev{width:12px;height:12px;margin-right:-1px}
+.sq-st-sec .sq-st-chev .ico{width:11px;height:11px}
+.sq-st-sec.open .sq-st-chev{transform:rotate(90deg)}
+.sq-st-sec:hover .lbl{color:var(--t1)}
+.sq-st-sec.nested{padding-left:30px}
+
+/* schema nodes (Temporary, attached databases) and what sits under them */
+.sq-st-row.db{margin-top:6px}
+.sq-st-row.db .sq-st-n{font-weight:500}
+.sq-st-row.db .sq-st-ic{color:var(--t2)}
+.sq-st-row.db.open .sq-st-chev{transform:rotate(90deg)}
+.sq-st-row.db .sq-st-c.sql{color:var(--t4)}
+.sq-st-row.obj.nested .sq-st-c.name{padding-left:18px}
+.sq-st-row.field.nested .sq-st-c.name{padding-left:63px}
+
+/* selection: every picked row tinted, the current one carries the bar */
+.sq-st-row.sel{box-shadow:none}
+.sq-st-row.cur{box-shadow:inset 2px 0 0 var(--accent)}
+.sq-st-list:focus .sq-st-row.cur{box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
+
+/* field marks: key (primary key), link (foreign key) */
+.sq-st-mk{display:inline-flex;flex:none;width:12px;height:12px;margin-left:-18px;margin-right:6px;color:var(--t4)}
+.sq-st-mk .ico{width:12px;height:12px}
+.sq-st-row.field .sq-st-mk:empty{visibility:hidden}
+
+/* row counts after a table's name */
+.sq-st-count{flex:none;margin-left:2px;padding:0 6px;height:17px;border-radius:999px;font:500 10.5px/17px var(--mono);font-variant-numeric:tabular-nums;
+  color:var(--t3);background:var(--l1)}
+.sq-st-count:empty{display:none}
+.sq-st-count.off{display:none}
+.sq-st-count.sk{display:inline-block;width:28px;background:linear-gradient(90deg,var(--l1) 0,var(--l2) 40%,var(--l1) 80%);background-size:300% 100%;
+  animation:sqSk 1.6s var(--ease) infinite}
+.sq-st-count.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+@keyframes sqSk{from{background-position:100% 0}to{background-position:-100% 0}}
+
+/* text dragged in from another database */
+.sq-st-list.drop{background:rgba(var(--accent-rgb),.05);box-shadow:inset 0 0 0 2px rgba(var(--accent-rgb),.35);border-radius:8px}
+
+/* notes in the area and the tools' dialogs */
+.sq-note{display:none;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:8px;font-size:12.5px;line-height:1.45;color:var(--t2);
+  background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
+.sq-note.on,.mdl .sq-note{display:flex}
+.sq-note .ico{flex:none;width:14px;height:14px;margin-top:1.5px;color:var(--t3)}
+.sq-note.warn{color:var(--t1);background:color-mix(in srgb,var(--warn) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 22%,transparent)}
+.sq-note.warn .ico{color:var(--warn)}
+.mdl .sq-note{margin:2px 0 10px}
+.sq-checks{display:flex;flex-direction:column;gap:10px;padding:2px 2px 4px}
+
+/* Edit Pragmas: a centered form in groups, a foot with the edits */
+.sq-pragmas{position:relative}
+.sq-pr-scroll{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+.sq-pr-page{max-width:760px;margin:0 auto;padding:22px 28px 28px;display:flex;flex-direction:column;gap:14px}
+.sq-pr-title{font:550 16px/1.3 var(--sans);letter-spacing:-.014em;color:var(--t1)}
+.sq-pr-sub{margin-top:2px;font-size:12.5px;color:var(--t3)}
+.sq-pr-form{display:flex;flex-direction:column;gap:18px;animation:sqIn .3s var(--out)}
+.sq-pr-form.off{display:none}
+.sq-pr-gt{padding:0 2px 6px;font:500 12px var(--sans);color:var(--t3)}
+.sq-pr-list{border-radius:12px;background:var(--card);box-shadow:0 0 0 1px var(--l2),0 1px 2px rgba(0,0,0,.03)}
+[data-theme=dark] .sq-pr-list{background:rgba(255,255,255,.025);box-shadow:0 0 0 1px var(--l2)}
+.sq-pr-row{display:flex;align-items:center;gap:20px;min-height:52px;padding:9px 14px 9px 16px;box-shadow:inset 0 -1px 0 var(--l1)}
+.sq-pr-row:last-child{box-shadow:none}
+.sq-pr-l{flex:1;min-width:0}
+.sq-pr-lt{position:relative;display:flex;align-items:baseline;gap:8px;font:500 13px/1.35 var(--sans);color:var(--t1)}
+.sq-pr-n{font-size:11px;color:var(--t4)}
+.sq-pr-help{margin-top:2px;font-size:12px;line-height:1.4;color:var(--t3)}
+.sq-pr-dot{position:absolute;left:-11px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:transparent;transition:background .15s var(--ease)}
+.sq-pr-row.changed .sq-pr-dot{background:var(--accent)}
+.sq-pr-row.changed .sq-pr-lt>span:nth-child(2){color:var(--accent-ink)}
+.sq-pr-c{flex:none;display:flex;justify-content:flex-end;width:200px}
+.sq-pr-c .sel-btn,.sq-pr-c .fld{width:100%}
+.sq-pr-skel{display:flex;flex-direction:column;border-radius:12px;box-shadow:0 0 0 1px var(--l1)}
+.sq-pr-skel.off{display:none}
+.sq-pr-skrow{display:flex;align-items:center;gap:20px;height:52px;padding:0 16px;box-shadow:inset 0 -1px 0 var(--l1)}
+.sq-pr-skrow .sk{height:9px;border-radius:5px;background:linear-gradient(90deg,var(--l1) 0,var(--l2) 40%,var(--l1) 80%);background-size:300% 100%;
+  animation:sqSk 1.6s var(--ease) infinite}
+.sq-pr-skrow .sk.a{width:38%}
+.sq-pr-skrow .sk.b{width:160px;margin-left:auto}
+.sq-pr-err{display:none;flex-direction:column;align-items:center;gap:8px;padding:28px 16px;text-align:center}
+.sq-pr-err.on{display:flex}
+.sq-err-msg{max-width:100%;padding:8px 10px;border-radius:8px;font:11.5px/1.5 var(--mono);color:var(--bad);white-space:pre-wrap;overflow-wrap:anywhere;
+  background:color-mix(in srgb,var(--bad) 7%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 18%,transparent);user-select:text}
+.sq-pr-foot{flex:none;display:flex;align-items:center;gap:8px;height:46px;padding:0 14px 0 18px;box-shadow:inset 0 1px 0 var(--l1)}
+.sq-pr-count{font-size:12.5px;color:var(--t4)}
+.sq-pr-count.on{color:var(--accent-ink);font-weight:500}
+.sq-pr-foot .btn.off{display:none}
+.sq-pr-foot .btn[disabled]{opacity:.45;pointer-events:none}
+.sq-pr-foot .kbd{height:17px;min-width:17px;margin-left:6px;margin-right:-4px;font-size:10.5px}
+.sq-pr-foot .kbd.off{display:none}

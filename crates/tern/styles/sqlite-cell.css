@@ -1,0 +1,88 @@
+/* Edit Cell sheet (view/sqlite/cell.rs): a head with the mode and where the
+   cell is, a quiet bar of text toggles and icon actions, the editor of the
+   mode (code view, right-to-left text, hex editor, image; SVG shows the
+   preview over its source), the external-app banner, and a foot with the
+   info line and Apply ⌘⏎. */
+
+.sq-cell .sq-empty.off{display:none}
+.sq-ce{display:none;flex:1;min-height:0;flex-direction:column}
+.sq-ce.on{display:flex;animation:sqCeIn .22s var(--out)}
+@keyframes sqCeIn{from{opacity:0;transform:translateY(4px)}}
+
+.sq-ce-head{flex:none;display:flex;align-items:center;gap:8px;height:38px;padding:0 10px}
+.sq-ce-mode{flex:none;display:flex}
+.sq-ce-place{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11.5px/1 var(--mono);color:var(--t3);user-select:text}
+
+.sq-ce-bar{flex:none;display:flex;align-items:center;gap:1px;height:32px;padding:0 6px 0 7px;box-shadow:inset 0 -1px 0 var(--l1)}
+.sq-ce-tg{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 7px;border-radius:6px;font-size:12px;color:var(--t3);white-space:nowrap;transition:background .15s var(--ease),color .15s var(--ease)}
+.sq-ce-tg .ico{display:none;width:11px;height:11px}
+.sq-ce-tg:hover{background:var(--l1);color:var(--t1)}
+.sq-ce-tg.on{color:var(--accent-ink)}
+.sq-ce-tg.on .ico{display:inline-block}
+.sq-ce-tg[disabled]{opacity:.4;pointer-events:none}
+.sq-ce-tg.off{display:none}
+.sq-ce-tools{display:none;align-items:center;margin-right:2px}
+.sq-ce-tools.on{display:flex}
+.sq-ce .sq-hb[disabled],.sq-ce .sq-ce-apply[disabled]{opacity:.38;pointer-events:none}
+
+.sq-ce-body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.sq-ce-code{display:none;position:relative;flex:1;min-height:0}
+.sq-ce-code.on{display:flex}
+.sq-ce-code>.ed-code{flex:1;min-width:0}
+.sq-ce-rtl{display:none;flex:1;min-height:0;margin:0;padding:10px 14px;border:none;outline:none;background:transparent;
+  font:var(--sq-ce-font,13px)/1.55 var(--sans);color:var(--t1);text-align:right;white-space:pre;overflow:auto;scrollbar-width:thin;user-select:text}
+.sq-ce.wrap .sq-ce-rtl{white-space:pre-wrap}
+.sq-ce-rtl.on{display:block}
+.sq-ce-image{display:none;position:relative;flex:1;min-height:0}
+.sq-ce-image.on{display:flex}
+.sq-ce-image>.ed-img{flex:1;min-width:0}
+.sq-ce[data-mode=svg] .sq-ce-image{flex:0 0 42%;box-shadow:inset 0 -1px 0 var(--l1)}
+.sq-ce-note{display:none;position:absolute;inset:0;z-index:2;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:24px;text-align:center}
+.sq-ce-note.on{display:flex;animation:sqCeIn .22s var(--out)}
+.sq-ce-null{display:none;position:absolute;top:8px;right:12px;z-index:2;height:18px;padding:0 7px;border-radius:5px;
+  font:500 11px/18px var(--mono);font-style:italic;color:var(--t3);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1);pointer-events:none}
+.sq-ce-null.on{display:block}
+
+.sq-ce-ext{display:none;flex:none;align-items:center;gap:8px;margin:6px 8px 0;padding:5px 5px 5px 10px;border-radius:10px;font-size:12px;color:var(--t2);
+  background:rgba(var(--accent-rgb),.06);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.18)}
+.sq-ce-ext.on{display:flex;animation:sqCeIn .22s var(--out)}
+.sq-ce-ext.changed{color:var(--t1);background:rgba(var(--accent-rgb),.12);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.32)}
+.sq-ce-ext>.ico{flex:none;width:14px;height:14px;color:var(--accent-ink)}
+.sq-ce-ext-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sq-ce-ext .btn.sm{height:24px;padding:0 9px;font-size:12px}
+
+.sq-ce-foot{flex:none;display:flex;align-items:center;gap:8px;min-height:42px;padding:6px 8px 6px 12px;box-shadow:inset 0 1px 0 var(--l1)}
+.sq-ce-msgs{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.sq-ce-info{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11.5px/1.4 var(--mono);color:var(--t3);font-variant-numeric:tabular-nums;user-select:text}
+.sq-ce-err{display:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11.5px/1.4 var(--mono);color:var(--bad);user-select:text}
+.sq-ce-err.on{display:block}
+.sq-ce-ovr{cursor:default;font:500 10.5px/18px var(--mono);color:var(--t2);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2)}
+.sq-ce-ovr:hover{color:var(--t1);background:var(--l2)}
+.sq-ce-apply{flex:none;height:26px;gap:6px;padding:0 6px 0 10px;font-size:12px}
+.sq-ce-apply .kbds{opacity:.7}
+.sq-ce-apply.dirty{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.3)}
+
+/* the hex editor */
+.sq-hex{display:none;position:relative;flex:1;min-height:0;outline:none;font:var(--sq-ce-font,12px)/20px var(--mono);color:var(--t1);font-variant-numeric:tabular-nums}
+.sq-hex.on{display:flex}
+.sq-hex-scroll{flex:1;min-width:0;min-height:0;overflow:auto;scrollbar-width:thin;padding:6px 0}
+.sq-hex-space{position:relative;min-width:470px}
+.sq-hex-row{position:absolute;left:0;right:0;height:20px;display:flex;align-items:center;padding:0 12px;white-space:pre}
+.sq-hex-row.off{display:none}
+.sq-hex-off{flex:none;min-width:40px;margin-right:12px;color:var(--t4)}
+.sq-hex-h{flex:none;display:flex}
+.sq-hex-h .b{width:20px;height:18px;line-height:18px;text-align:center;border-radius:4px}
+.sq-hex-h .b.gap{margin-right:8px}
+.sq-hex-a{flex:none;display:flex;margin-left:12px;padding-left:10px;box-shadow:inset 1px 0 0 var(--l1)}
+.sq-hex-a .b{width:8px;height:18px;line-height:18px;text-align:center;border-radius:2px}
+.sq-hex .b.zero,.sq-hex .b.np{color:var(--t4)}
+.sq-hex .b.sel{background:rgba(var(--accent-rgb),.16)}
+.sq-hex .b.cur{box-shadow:inset 2px 0 0 var(--accent)}
+.sq-hex.ovr .b.cur{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55)}
+.sq-hex.ovr:focus .b.cur{color:#fff;background:var(--accent);box-shadow:none}
+.sq-hex.ovr:focus .b.cur.lo{color:var(--t1);background:linear-gradient(90deg,rgba(var(--accent-rgb),.18) 50%,rgba(var(--accent-rgb),.55) 50%)}
+.sq-hex .b.cur2{box-shadow:inset 0 -2px 0 rgba(var(--accent-rgb),.5)}
+.sq-hex .b.slot.cur{box-shadow:inset 2px 0 0 var(--accent)}
+.sq-hex.ro .b.cur,.sq-hex.ro.ovr:focus .b.cur{color:inherit;background:rgba(var(--accent-rgb),.14);box-shadow:none}
+[data-theme=dark] .sq-hex .b.sel{background:rgba(var(--accent-rgb),.26)}
+[data-theme=dark] .sq-hex.ovr:focus .b.cur{color:#000}

@@ -1,0 +1,835 @@
+//! Conditional formats in the Browse Data grid (DB4S `CondFormat`,
+//! `TableBrowser::modifyFormat`, the format toolbar).
+//!
+//! A table's formats live in its project settings: `cond_formats` per grid
+//! column (tried in order, first match wins) and `row_id_formats` per grid
+//! column whose condition (`=<rowid>`) is matched against the row's rowid
+//! and wins over the column's. [`Styles`] compiles them once per requery so
+//! the grid asks [`style`] for every painted cell without a database round
+//! trip: [`CondFormat::matches`] answers in Rust and `/regex/` conditions
+//! run the same `regex` crate the connection's `REGEXP` uses.
+//!
+//! The format toolbar ([`Toolbar`], toggled from the column tools) changes
+//! the formats of the fully selected columns (under the column's current
+//! filter) or, when no whole column is selected, row-id formats of the
+//! selected cells, exactly as DB4S's `modifyFormat`; it reflects the
+//! current cell's format.
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use stencil_color::{Rgba, Rgba8};
+use stencil_kit::{
+	ColorWell, ColorWellHandle, Combo, ComboHandle, NumberField, NumberHandle, NumberRange,
+	grid::{Align as GridAlign, CellStyle},
+};
+use stencil_sqlite::{
+	Value,
+	format::{self, Align, CondFormat},
+	project::BrowseSettings,
+};
+use stencil_ui::{Component, NodeId, Ui, ui};
+
+use super::super::SqliteView;
+use crate::{
+	settings::sqlite::SqliteSettings,
+	view::{Tern, keymap::sqlite::browse::Key as Chord},
+};
+
+/// One compiled format.
+struct Rule {
+	/// The format.
+	format: CondFormat,
+	/// A `/regex/` condition's pattern, compiled (`None` inside: invalid,
+	/// matches nothing, as SQLite's `REGEXP` fails).
+	regex:  Option<Option<regex::Regex>>,
+	/// The look it gives.
+	style:  CellStyle,
+}
+
+impl Rule {
+	/// Compiles `format`.
+	fn new(format: &CondFormat) -> Self {
+		let regex = regex_pattern(&format.filter).map(|p| regex::Regex::new(p).ok());
+		Self { format: format.clone(), regex, style: look(format) }
+	}
+
+	/// Whether a cell showing `text` matches (DB4S
+	/// `getMatchingCondFormat`). Conditions only SQLite could decide
+	/// (comparisons of integers past 2^53 or `inf`/`nan`) do not match.
+	fn matches(&self, text: &str, escape: Option<char>) -> bool {
+		match &self.regex {
+			Some(re) => re.as_ref().is_some_and(|re| re.is_match(text)),
+			None => self.format.matches(text, escape).unwrap_or(false),
+		}
+	}
+}
+
+/// The pattern of a `/regex/` filter (DB4S: wrapped in `/`, longer than
+/// two characters).
+fn regex_pattern(filter: &str) -> Option<&str> {
+	(filter.len() > 2 && filter.starts_with('/') && filter.ends_with('/'))
+		.then(|| &filter[1..filter.len() - 1])
+}
+
+/// A format's look as a grid style.
+fn look(format: &CondFormat) -> CellStyle {
+	let color = |hex: &str| Rgba8::parse_hex(hex).map(Rgba::from);
+	CellStyle {
+		family:    (!format.font.is_empty()).then(|| Arc::from(format.font.as_str())),
+		fg:        color(&format.fg),
+		bg:        color(&format.bg),
+		bold:      format.bold,
+		italic:    format.italic,
+		underline: format.underline,
+		align:     Some(grid_align(format.align)),
+		size:      (format.size > 0.0).then(|| points_to_px(format.size)),
+	}
+}
+
+/// CSS px for a font size in points.
+fn points_to_px(points: f32) -> f32 {
+	points * 4.0 / 3.0
+}
+
+/// The grid's alignment for a format's (justified single-line text reads
+/// as left-aligned).
+const fn grid_align(align: Align) -> GridAlign {
+	match align {
+		Align::Left | Align::Justify => GridAlign::Left,
+		Align::Center => GridAlign::Center,
+		Align::Right => GridAlign::Right,
+	}
+}
+
+/// A table's conditional and row-id formats, compiled for painting.
+#[derive(Default)]
+pub struct Styles {
+	/// Column formats by grid column.
+	columns: BTreeMap<usize, Vec<Rule>>,
+	/// Row-id formats by grid column.
+	rows:    BTreeMap<usize, Vec<Rule>>,
+	/// The filter escape character.
+	escape:  Option<char>,
+}
+
+impl Styles {
+	/// Compiles `settings`' formats; `escape` is the filter escape setting
+	/// ([`super::escape`]).
+	pub fn new(settings: &BrowseSettings, escape: Option<char>) -> Self {
+		let compile = |map: &BTreeMap<usize, Vec<CondFormat>>| {
+			map.iter()
+				.filter(|(_, v)| !v.is_empty())
+				.map(|(&col, v)| (col, v.iter().map(Rule::new).collect()))
+				.collect()
+		};
+		Self {
+			columns: compile(&settings.cond_formats),
+			rows: compile(&settings.row_id_formats),
+			escape,
+		}
+	}
+
+	/// Whether no format is set.
+	pub fn is_empty(&self) -> bool {
+		self.columns.is_empty() && self.rows.is_empty()
+	}
+
+	/// The format a cell of grid column `col` takes: the first row-id
+	/// format matching its row's `rowid`, else the first column format
+	/// matching its `value` (DB4S's precedence).
+	pub fn matching(&self, col: usize, rowid: &Value, value: &Value) -> Option<&CondFormat> {
+		self.rule(col, rowid, value).map(|r| &r.format)
+	}
+
+	/// The rule [`Self::matching`] finds.
+	fn rule(&self, col: usize, rowid: &Value, value: &Value) -> Option<&Rule> {
+		first(self.rows.get(&col), &rowid.text(), self.escape)
+			.or_else(|| first(self.columns.get(&col), &value.text(), self.escape))
+	}
+}
+
+/// The first of `rules` matching a cell showing `text`.
+fn first<'a>(rules: Option<&'a Vec<Rule>>, text: &str, escape: Option<char>) -> Option<&'a Rule> {
+	rules.and_then(|r| r.iter().find(|r| r.matches(text, escape)))
+}
+
+/// The look a cell of grid column `col` takes from its conditional
+/// formats (`None`: its kind's). `plain` is false for NULL and binary
+/// cells, which keep their own colors and font and take only the
+/// format's alignment, as in DB4S.
+pub fn style(
+	styles: &Styles,
+	col: usize,
+	rowid: &Value,
+	value: &Value,
+	plain: bool,
+) -> Option<CellStyle> {
+	if styles.is_empty() {
+		return None;
+	}
+	let rule = styles.rule(col, rowid, value)?;
+	if plain {
+		Some(rule.style.clone())
+	} else {
+		Some(CellStyle { align: rule.style.align, ..CellStyle::default() })
+	}
+}
+
+/// A change the format toolbar makes to the formats it targets.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+	/// Font family.
+	Font(String),
+	/// Font size (pt).
+	Size(f32),
+	/// Bold on or off.
+	Bold(bool),
+	/// Italic on or off.
+	Italic(bool),
+	/// Underline on or off.
+	Underline(bool),
+	/// Text color.
+	Fg(String),
+	/// Background color.
+	Bg(String),
+	/// Alignment.
+	Align(Align),
+}
+
+impl Change {
+	/// Applies it to `format`.
+	fn apply(&self, format: &mut CondFormat) {
+		match self {
+			Self::Font(f) => f.clone_into(&mut format.font),
+			Self::Size(s) => format.size = *s,
+			Self::Bold(on) => format.bold = *on,
+			Self::Italic(on) => format.italic = *on,
+			Self::Underline(on) => format.underline = *on,
+			Self::Fg(c) => c.clone_into(&mut format.fg),
+			Self::Bg(c) => c.clone_into(&mut format.bg),
+			Self::Align(a) => format.align = *a,
+		}
+	}
+}
+
+/// What a format change targets (DB4S `modifyFormat`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Targets {
+	/// Fully selected grid columns with their current filter text: their
+	/// column format under that condition.
+	Columns(Vec<(usize, String)>),
+	/// Selected cells (grid column, the row's rowid text): their row-id
+	/// format `=<rowid>`.
+	Cells(Vec<(usize, String)>),
+}
+
+/// Changes the formats `targets` names in `settings` (DB4S
+/// `modifySingleFormat`): an existing format with the same condition is
+/// changed in place; else a new one starts from `base(grid column)` (the
+/// cell's current look) and is added in DB4S's order.
+pub fn modify(
+	settings: &mut BrowseSettings,
+	targets: &Targets,
+	change: &Change,
+	escape: Option<char>,
+	base: &dyn Fn(usize) -> CondFormat,
+) {
+	let (row_id, list): (bool, Vec<(usize, String)>) = match targets {
+		Targets::Columns(c) => (false, c.clone()),
+		Targets::Cells(c) => (
+			true,
+			c.iter()
+				.map(|(col, rowid)| (*col, format!("={rowid}")))
+				.collect(),
+		),
+	};
+	for (col, filter) in list {
+		let formats = if row_id {
+			&mut settings.row_id_formats
+		} else {
+			&mut settings.cond_formats
+		};
+		let formats = formats.entry(col).or_default();
+		if let Some(existing) = formats.iter_mut().find(|f| f.filter == filter) {
+			change.apply(existing);
+		} else {
+			let mut new = base(col);
+			new.filter = filter;
+			change.apply(&mut new);
+			format::add_to(formats, new, escape);
+		}
+	}
+}
+
+/// Clear Format (DB4S `actionClearFormat`): every column format of the
+/// fully selected `columns` and the row-id formats of the selected
+/// `cells` (grid column, rowid text).
+pub fn clear(settings: &mut BrowseSettings, columns: &[usize], cells: &[(usize, String)]) {
+	for col in columns {
+		settings.cond_formats.remove(col);
+	}
+	for (col, rowid) in cells {
+		let filter = format!("={rowid}");
+		if let Some(list) = settings.row_id_formats.get_mut(col) {
+			list.retain(|f| f.filter != filter);
+			if list.is_empty() {
+				settings.row_id_formats.remove(col);
+			}
+		}
+	}
+}
+
+/// A new format for the filter text `filter` of a column (DB4S
+/// `addCondFormatFromFilter`): the regular text color, the next serial
+/// background for the theme, the grid font, left-aligned.
+pub fn from_filter(filter: &str, defaults: &Defaults, serial: usize) -> CondFormat {
+	CondFormat {
+		filter: filter.to_owned(),
+		fg: defaults.fg.clone(),
+		bg: format::serial_color(serial, defaults.dark).to_owned(),
+		font: defaults.font.clone(),
+		size: defaults.size,
+		align: Align::Left,
+		..CondFormat::default()
+	}
+}
+
+/// The grid's own look new formats start from (DB4S's settings and
+/// theme).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Defaults {
+	/// Regular text color.
+	pub fg:   String,
+	/// Regular background.
+	pub bg:   String,
+	/// Grid font family (empty: the grid's own face).
+	pub font: String,
+	/// Grid font size (pt; 0: the grid's own size).
+	pub size: f32,
+	/// The dark theme shows.
+	pub dark: bool,
+}
+
+impl Defaults {
+	/// From the data browser settings and the theme.
+	pub fn of(settings: &SqliteSettings, dark: bool) -> Self {
+		let (fg, bg) = if dark {
+			("#ededed", "#0a0a0a")
+		} else {
+			("#171717", "#ffffff")
+		};
+		Self {
+			fg: settings
+				.regular_colors
+				.fg
+				.clone()
+				.unwrap_or_else(|| fg.to_owned()),
+			bg: settings
+				.regular_colors
+				.bg
+				.clone()
+				.unwrap_or_else(|| bg.to_owned()),
+			font: settings.browse_font.clone(),
+			size: 0.0,
+			dark,
+		}
+	}
+
+	/// A format with this look and no condition, aligned `align`.
+	pub fn format(&self, align: Align) -> CondFormat {
+		CondFormat {
+			fg: self.fg.clone(),
+			bg: self.bg.clone(),
+			font: self.font.clone(),
+			size: self.size,
+			align,
+			..CondFormat::default()
+		}
+	}
+}
+
+/// How many serial colors `settings` already handed out (the next new
+/// format's background index).
+pub fn serial_count(settings: &BrowseSettings) -> usize {
+	settings.cond_formats.values().map(Vec::len).sum()
+}
+
+/// Font families the font field suggests.
+pub const FONTS: [&str; 8] = [
+	"Berkeley Mono",
+	"Geist",
+	"Helvetica Neue",
+	"Menlo",
+	"Georgia",
+	"Times New Roman",
+	"Courier New",
+	"Arial",
+];
+
+/// The format toolbar (DB4S `formatFrame`), in the column bar.
+pub struct Toolbar {
+	/// `.sq-fmt`.
+	pub root: NodeId,
+	/// Shown.
+	pub open: bool,
+	/// Font family.
+	font:     ComboHandle<Tern>,
+	/// Font size.
+	size:     NumberHandle,
+	/// Bold, italic, underline.
+	toggles:  [NodeId; 3],
+	/// Text color.
+	fg:       ColorWellHandle<Tern>,
+	/// Background color.
+	bg:       ColorWellHandle<Tern>,
+	/// Left, center, right, justify.
+	aligns:   [NodeId; 4],
+	/// What it last showed.
+	shown:    Option<CondFormat>,
+}
+
+impl Toolbar {
+	/// Mounts it (hidden) into `parent` for block `id`.
+	pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Self {
+		let r = ui!(ui, parent =>
+			<div class="sq-fmt" role="toolbar" aria-label="Format" hidden="">
+				<span ref=font class="sq-fmt-font"/>
+				<span ref=size class="sq-fmt-size"/>
+				<span class="sq-div"/>
+				<button ref=bold class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| toggle(app, id, 0)}><i:bold/></button>
+				<button ref=italic class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| toggle(app, id, 1)}><i:italic/></button>
+				<button ref=under class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| toggle(app, id, 2)}><i:underline/></button>
+				<span class="sq-div"/>
+				<span ref=fg class="sq-fmt-color"/>
+				<span ref=bg class="sq-fmt-color"/>
+				<span class="sq-div"/>
+				<button ref=left class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| change(app, id, &Change::Align(Align::Left))}><i:align-left/></button>
+				<button ref=center class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| change(app, id, &Change::Align(Align::Center))}><i:align-center/></button>
+				<button ref=right class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| change(app, id, &Change::Align(Align::Right))}><i:align-right/></button>
+				<button ref=justify class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| change(app, id, &Change::Align(Align::Justify))}><i:align-justify/></button>
+				<span class="sq-div"/>
+				<button ref=edit class="btn sm quiet"
+					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::EditCondFormats)}>"Conditional formats…"</button>
+				<button ref=clear class="icon-btn sq-hb"
+					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::ClearFormat)}><i:eraser/></button>
+				<span class="sq-sp"/>
+				<button class="icon-btn sq-hb" aria-label="Hide format toolbar"
+					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::FormatToolbar)}><i:x/></button>
+			</div>
+		);
+		let font = Combo::<Tern>::default()
+			.sm(true)
+			.label("Font")
+			.placeholder("Grid font")
+			.suggestions(FONTS.map(String::from).to_vec())
+			.on_change(move |app: &mut Tern, v: &str| {
+				if !v.trim().is_empty() {
+					change(app, id, &Change::Font(v.trim().to_owned()));
+				}
+			})
+			.mount(ui, r.font);
+		let size = NumberField::<Tern>::default()
+			.sm(true)
+			.label("Font size")
+			.range(NumberRange { min: 1, max: 96, step: 1 })
+			.unit("pt")
+			.on_change(move |app: &mut Tern, v: i64| {
+				#[expect(clippy::cast_precision_loss, reason = "point sizes are tiny")]
+				change(app, id, &Change::Size(v as f32));
+			})
+			.mount(ui, r.size);
+		let fg = ColorWell::<Tern>::default()
+			.label("Text color")
+			.on_change(move |app: &mut Tern, c: Option<String>| {
+				if let Some(c) = c {
+					change(app, id, &Change::Fg(c));
+				}
+			})
+			.mount(ui, r.fg);
+		let bg = ColorWell::<Tern>::default()
+			.label("Background color")
+			.on_change(move |app: &mut Tern, c: Option<String>| {
+				if let Some(c) = c {
+					change(app, id, &Change::Bg(c));
+				}
+			})
+			.mount(ui, r.bg);
+		for (node, chord) in [
+			(r.bold, Chord::Bold),
+			(r.italic, Chord::Italic),
+			(r.under, Chord::Underline),
+			(r.left, Chord::AlignLeft),
+			(r.center, Chord::AlignCenter),
+			(r.right, Chord::AlignRight),
+			(r.justify, Chord::AlignJustify),
+			(r.edit, Chord::EditCondFormats),
+			(r.clear, Chord::ClearFormat),
+		] {
+			ui.set_attr(node, "title", super::columns::chord_title(chord));
+			ui.set_attr(node, "aria-label", chord.label());
+		}
+		Self {
+			root: r.root,
+			open: false,
+			font,
+			size,
+			toggles: [r.bold, r.italic, r.under],
+			fg,
+			bg,
+			aligns: [r.left, r.center, r.right, r.justify],
+			shown: None,
+		}
+	}
+
+	/// Shows or hides it.
+	pub fn set_open(&mut self, ui: &mut Ui<Tern>, open: bool) {
+		self.open = open;
+		if open {
+			ui.remove_attr(self.root, "hidden");
+		} else {
+			ui.set_attr(self.root, "hidden", "");
+		}
+	}
+
+	/// Reflects the current cell's format `current` (DB4S
+	/// `currentIndexChanged`).
+	/// `grid_pt` is the grid's font size, shown for formats that keep it.
+	pub fn show(&mut self, ui: &mut Ui<Tern>, current: &CondFormat, grid_pt: f32) {
+		if self.shown.as_ref() == Some(current) {
+			return;
+		}
+		self.font.set_value(ui, &current.font);
+		let size = if current.size > 0.0 {
+			current.size
+		} else {
+			grid_pt
+		};
+		#[expect(clippy::cast_possible_truncation, reason = "point sizes are tiny")]
+		self.size.set_number(ui, size.round() as i64);
+		for (node, on) in self
+			.toggles
+			.iter()
+			.zip([current.bold, current.italic, current.underline])
+		{
+			press(ui, *node, on);
+		}
+		self.fg.set_value(ui, Some(current.fg.clone()));
+		self.bg.set_value(ui, Some(current.bg.clone()));
+		for (node, align) in
+			self
+				.aligns
+				.iter()
+				.zip([Align::Left, Align::Center, Align::Right, Align::Justify])
+		{
+			press(ui, *node, current.align == align);
+		}
+		self.shown = Some(current.clone());
+	}
+}
+
+/// Sets a toggle's pressed state.
+fn press(ui: &mut Ui<Tern>, node: NodeId, on: bool) {
+	ui.set_attr(node, "aria-pressed", if on { "true" } else { "false" });
+	ui.toggle_class(node, "on", on);
+}
+
+/// Bold (0), italic (1) or underline (2) flipped from what the toolbar
+/// shows.
+fn toggle(app: &mut Tern, id: u64, which: usize) {
+	let dark = app.theme == stencil_kit::Theme::Dark;
+	let defaults = Defaults::of(&app.session.settings.sqlite, dark);
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let current = super::tab(view)
+		.and_then(|t| t.grid.current())
+		.unwrap_or_default();
+	let shown = current_look(view, &defaults, current.row, current.col);
+	let c = match which {
+		0 => Change::Bold(!shown.bold),
+		1 => Change::Italic(!shown.italic),
+		_ => Change::Underline(!shown.underline),
+	};
+	change(app, id, &c);
+}
+
+/// Runs a toolbar chord (⌘B, ⌘U, alignments…) in block `id`.
+pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
+	match chord {
+		Chord::Bold => toggle(app, id, 0),
+		Chord::Italic => toggle(app, id, 1),
+		Chord::Underline => toggle(app, id, 2),
+		Chord::AlignLeft => change(app, id, &Change::Align(Align::Left)),
+		Chord::AlignCenter => change(app, id, &Change::Align(Align::Center)),
+		Chord::AlignRight => change(app, id, &Change::Align(Align::Right)),
+		Chord::AlignJustify => change(app, id, &Change::Align(Align::Justify)),
+		Chord::ClearFormat => clear_selection(app, id),
+		_ => {},
+	}
+}
+
+/// The selection's targets in block `id`'s current tab (DB4S
+/// `modifyFormat`): fully selected columns with their filter text, else
+/// every selected loaded cell with its rowid.
+fn targets(view: &SqliteView, settings: &BrowseSettings) -> Option<(Targets, Vec<usize>)> {
+	let tab = super::tab(view)?;
+	let sel = tab.grid.selection();
+	let (rows, cols) = tab.grid.shape();
+	let full: Vec<usize> = sel
+		.full_columns(rows)
+		.into_iter()
+		.flatten()
+		.filter(|&c| c < cols)
+		.collect();
+	if !full.is_empty() {
+		let with_filter = full
+			.iter()
+			.map(|&c| {
+				let name = c.checked_sub(1).and_then(|i| tab.query.columns.get(i));
+				(
+					c,
+					name
+						.and_then(|n| settings.filters.get(n))
+						.cloned()
+						.unwrap_or_default(),
+				)
+			})
+			.collect();
+		return Some((Targets::Columns(with_filter), full));
+	}
+	let mut cells = Vec::new();
+	for range in sel.ranges() {
+		for row in range.rows.clone() {
+			let Some(values) = tab.model.row(row) else {
+				continue;
+			};
+			let rowid = values
+				.first()
+				.map(|v| v.text().into_owned())
+				.unwrap_or_default();
+			for col in range.cols.clone() {
+				if !cells.contains(&(col, rowid.clone())) {
+					cells.push((col, rowid.clone()));
+				}
+			}
+		}
+	}
+	(!cells.is_empty()).then_some((Targets::Cells(cells), Vec::new()))
+}
+
+/// The look a cell of the current tab has now: its matching format, else
+/// the grid's defaults with the column's natural alignment (DB4S's
+/// `CondFormat(filter, model, index)`).
+fn current_look(view: &SqliteView, defaults: &Defaults, row: usize, col: usize) -> CondFormat {
+	let Some(tab) = super::tab(view) else {
+		return defaults.format(Align::Left);
+	};
+	let values = tab.model.row(row);
+	let null = Value::Null;
+	let rowid = values.and_then(|v| v.first()).unwrap_or(&null);
+	let value = values.and_then(|v| v.get(col)).unwrap_or(&null);
+	if let Some(f) = tab.styles.matching(col, rowid, value) {
+		return f.clone();
+	}
+	let numeric = matches!(value, Value::Integer(_) | Value::Real(_));
+	defaults.format(if numeric { Align::Right } else { Align::Left })
+}
+
+/// Applies `change` to the formats the selection targets in block `id`
+/// and toasts it.
+pub fn change(app: &mut Tern, id: u64, change: &Change) {
+	let dark = app.theme == stencil_kit::Theme::Dark;
+	let defaults = Defaults::of(&app.session.settings.sqlite, dark);
+	let escape = super::escape(&app.session.settings.sqlite);
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let Some(table) = super::tab(view).map(|t| t.table.clone()) else {
+		return;
+	};
+	let current = super::tab(view)
+		.and_then(|t| t.grid.current())
+		.unwrap_or_default();
+	let project = super::super::block_of(&app.session, id)
+		.map(|b| b.project.clone())
+		.unwrap_or_default();
+	let settings = project.settings(&table).cloned().unwrap_or_default();
+	let Some((targets, _)) = targets(view, &settings) else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Info,
+			"Select cells or columns first",
+			"",
+		);
+		return;
+	};
+	let bases: BTreeMap<usize, CondFormat> = match &targets {
+		Targets::Columns(c) => c
+			.iter()
+			.map(|(col, _)| (*col, current_look(view, &defaults, current.row, *col)))
+			.collect(),
+		Targets::Cells(c) => c
+			.iter()
+			.map(|(col, _)| (*col, current_look(view, &defaults, current.row, *col)))
+			.collect(),
+	};
+	let base = |col: usize| {
+		bases
+			.get(&col)
+			.cloned()
+			.unwrap_or_else(|| defaults.format(Align::Left))
+	};
+	app.session.update_sqlite_project(id, |p| {
+		modify(p.settings_mut(&table), &targets, change, escape, &base);
+	});
+	super::requery(app, id);
+}
+
+/// Clear Format on block `id`'s selection.
+fn clear_selection(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let Some(table) = super::tab(view).map(|t| t.table.clone()) else {
+		return;
+	};
+	let project = super::super::block_of(&app.session, id)
+		.map(|b| b.project.clone())
+		.unwrap_or_default();
+	let settings = project.settings(&table).cloned().unwrap_or_default();
+	let Some((targets, full)) = targets(view, &settings) else {
+		return;
+	};
+	let cells = match targets {
+		Targets::Cells(c) => c,
+		Targets::Columns(_) => Vec::new(),
+	};
+	app.session
+		.update_sqlite_project(id, |p| clear(p.settings_mut(&table), &full, &cells));
+	super::requery(app, id);
+	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, "Cleared formats", "");
+}
+
+/// Reflects the current cell in the toolbar of block `id`'s view, when
+/// it shows.
+pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSettings, dark: bool) {
+	if !view.browse.columns.toolbar.open {
+		return;
+	}
+	let defaults = Defaults::of(settings, dark);
+	let current = super::tab(view)
+		.and_then(|t| t.grid.current())
+		.unwrap_or_default();
+	let look = current_look(view, &defaults, current.row, current.col.max(1));
+	view
+		.browse
+		.columns
+		.toolbar
+		.show(ui, &look, f32::from(settings.browse_font_size));
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_sqlite::{Value, format::Align, project::BrowseSettings};
+
+	use super::{Change, Defaults, Styles, Targets, clear, from_filter, modify, style};
+
+	fn defaults() -> Defaults {
+		Defaults {
+			fg:   "#000000".into(),
+			bg:   "#ffffff".into(),
+			font: "Mono".into(),
+			size: 10.0,
+			dark: false,
+		}
+	}
+
+	#[test]
+	fn row_id_formats_win_over_column_formats_and_null_cells_keep_only_alignment() {
+		let mut s = BrowseSettings::default();
+		let base = |_| defaults().format(Align::Left);
+		modify(&mut s, &Targets::Columns(vec![(1, ">5".into())]), &Change::Bold(true), None, &base);
+		modify(
+			&mut s,
+			&Targets::Cells(vec![(1, "3".into())]),
+			&Change::Align(Align::Center),
+			None,
+			&base,
+		);
+		let styles = Styles::new(&s, None);
+		let bold = style(&styles, 1, &Value::Integer(1), &Value::Integer(9), true).unwrap();
+		assert!(bold.bold);
+		assert!(style(&styles, 1, &Value::Integer(1), &Value::Integer(2), true).is_none());
+		let row = style(&styles, 1, &Value::Integer(3), &Value::Integer(9), true).unwrap();
+		assert!(!row.bold, "the row-id format wins");
+		let null = style(&styles, 1, &Value::Integer(3), &Value::Null, false).unwrap();
+		assert!(null.fg.is_none() && null.align.is_some());
+		assert!(style(&styles, 2, &Value::Integer(3), &Value::Integer(9), true).is_none());
+	}
+
+	#[test]
+	fn modifying_the_same_condition_changes_it_in_place_and_conditionless_go_last() {
+		let mut s = BrowseSettings::default();
+		let base = |_| defaults().format(Align::Left);
+		modify(
+			&mut s,
+			&Targets::Columns(vec![(2, String::new())]),
+			&Change::Italic(true),
+			None,
+			&base,
+		);
+		modify(
+			&mut s,
+			&Targets::Columns(vec![(2, "foo".into())]),
+			&Change::Fg("#ff0000".into()),
+			None,
+			&base,
+		);
+		modify(&mut s, &Targets::Columns(vec![(2, "foo".into())]), &Change::Bold(true), None, &base);
+		let list = &s.cond_formats[&2];
+		assert_eq!(list.len(), 2);
+		assert_eq!(list[0].filter, "foo");
+		assert!(list[0].bold && list[0].fg == "#ff0000");
+		assert_eq!(list[1].filter, "");
+		clear(&mut s, &[2], &[]);
+		assert!(s.cond_formats.is_empty());
+	}
+
+	#[test]
+	fn regex_conditions_match_like_sqlite_regexp_and_invalid_ones_never() {
+		let mut s = BrowseSettings::default();
+		s.cond_formats.insert(1, vec![
+			from_filter("/^ab+c$/", &defaults(), 0),
+			from_filter("/(/", &defaults(), 1),
+		]);
+		let styles = Styles::new(&s, None);
+		assert!(
+			styles
+				.matching(1, &Value::Null, &Value::Text("abbbc".into()))
+				.is_some()
+		);
+		assert!(
+			styles
+				.matching(1, &Value::Null, &Value::Text("xabc".into()))
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn clearing_cells_removes_only_their_rows() {
+		let mut s = BrowseSettings::default();
+		let base = |_| defaults().format(Align::Left);
+		let cells = Targets::Cells(vec![(1, "1".into()), (1, "2".into())]);
+		modify(&mut s, &cells, &Change::Bold(true), None, &base);
+		clear(&mut s, &[], &[(1, "1".into())]);
+		assert_eq!(s.row_id_formats[&1].len(), 1);
+		assert_eq!(s.row_id_formats[&1][0].filter, "=2");
+	}
+}

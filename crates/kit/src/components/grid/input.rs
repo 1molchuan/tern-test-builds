@@ -1,0 +1,641 @@
+//! The grid's input: handlers wired at mount ([`wire`]) reach the grid
+//! through [`GridHost::with_grid`] ([`run`]) and turn pointer, key, focus
+//! and drag input into selection changes, edits and [`GridEvent`]s.
+
+use stencil_ui::{DropOp, Event, EventKind, Key, NodeId, PointerButton, Ui};
+
+use super::{
+	EditStart, Grid, GridCtx, GridEvent, GridHost, GridModel, HEADER_HEIGHT, MenuTarget, Pos,
+	SelectMode, Step,
+	geom::{HitX, MIN_WIDTH},
+	nav_for, step,
+};
+
+/// Auto-scroll tick while a drag selection is past an edge, in ms.
+const TICK_MS: f64 = 30.0;
+
+/// Most px an auto-scroll tick moves.
+const TICK_MAX: f32 = 80.0;
+
+/// Runs `f` on grid `key`'s parts, then delivers what it queued.
+fn run<A: GridHost>(
+	app: &mut A,
+	key: u64,
+	f: impl FnOnce(&mut Grid, &mut Ui<A>, &mut dyn GridModel),
+) {
+	let mut f = Some(f);
+	let mut out = Vec::new();
+	app.with_grid(key, &mut |ctx: GridCtx<'_, A>| {
+		if let Some(f) = f.take() {
+			f(ctx.grid, ctx.ui, ctx.model);
+			out = std::mem::take(&mut ctx.grid.outbox);
+		}
+	});
+	for event in out {
+		app.grid_event(key, event);
+	}
+}
+
+/// Subscribes the grid's elements to their input.
+pub(super) fn wire<A: GridHost>(ui: &mut Ui<A>, grid: &Grid) {
+	let key = grid.key;
+	let (root, scroller) = (grid.root, grid.scroller);
+	ui.on(scroller, EventKind::Scroll, move |app: &mut A, _| {
+		run(app, key, |g, ui, m| g.update(ui, m, false));
+	});
+	ui.on(scroller, EventKind::PointerDown, move |app: &mut A, ev| {
+		run(app, key, |g, ui, _| g.press(ui, ev));
+	});
+	ui.on(scroller, EventKind::PointerMove, move |app: &mut A, ev| {
+		run(app, key, |g, ui, m| g.pointer_move(ui, m, ev));
+	});
+	ui.on(scroller, EventKind::PointerUp, move |app: &mut A, _| {
+		run(app, key, |g, _, _| g.release());
+	});
+	ui.on(scroller, EventKind::PointerCancel, move |app: &mut A, _| {
+		run(app, key, |g, _, _| g.release());
+	});
+	ui.on(scroller, EventKind::Click, move |app: &mut A, ev| {
+		run(app, key, |g, ui, _| g.click(ui, ev));
+	});
+	ui.on(scroller, EventKind::DblClick, move |app: &mut A, ev| {
+		run(app, key, |g, ui, m| g.double_click(ui, m, ev));
+	});
+	ui.on(scroller, EventKind::DragOver, move |app: &mut A, ev| {
+		run(app, key, |g, ui, m| g.drag_over(ui, m, ev));
+	});
+	ui.on(scroller, EventKind::DragLeave, move |app: &mut A, _| {
+		run(app, key, |g, ui, _| {
+			if g.drop.take().is_some() {
+				g.mark(ui);
+			}
+		});
+	});
+	ui.on(scroller, EventKind::Drop, move |app: &mut A, ev| {
+		run(app, key, |g, ui, m| g.dropped(ui, m, ev));
+	});
+	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| {
+		run(app, key, |g, ui, m| g.on_key(ui, m, ev));
+	});
+	for kind in [EventKind::FocusIn, EventKind::FocusOut] {
+		ui.on(root, kind, move |app: &mut A, _| {
+			run(app, key, |g, ui, _| {
+				let f = ui.focused();
+				g.focused = f == Some(g.root) || f.is_some() && f == g.editor.field;
+				g.mark(ui);
+			});
+		});
+	}
+	for field in [grid.editor.input, grid.editor.area] {
+		ui.on(field, EventKind::KeyDown, move |app: &mut A, ev| {
+			run(app, key, |g, ui, m| g.editor_key(ui, m, ev));
+		});
+		ui.on(field, EventKind::Input, move |app: &mut A, _| {
+			run(app, key, |g, ui, _| g.editor_grew(ui, field));
+		});
+		ui.on(field, EventKind::Blur, move |app: &mut A, _| {
+			run(app, key, |g, ui, _| {
+				if g.editor.field == Some(field) {
+					g.finish(ui);
+				}
+			});
+		});
+	}
+}
+
+/// What a viewport point hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Zone {
+	/// The corner (select all).
+	Corner,
+	/// Shown position `p`'s header label; `edge` when on its right edge.
+	Header { col: usize, edge: bool },
+	/// The extra row (app content, ignored).
+	Extra,
+	/// Row `row`'s number.
+	Number(usize),
+	/// A body cell.
+	Cell(Pos),
+	/// Nothing (past the columns, the scrollbars).
+	None,
+}
+
+impl Grid {
+	/// Grid-local coordinates of viewport point (`x`, `y`).
+	fn local<A: 'static>(&self, ui: &mut Ui<A>, x: f32, y: f32) -> [f32; 2] {
+		let r = ui.rect(self.scroller);
+		[x - r.x, y - r.y]
+	}
+
+	/// What grid-local point `[lx, ly]` hits.
+	fn zone<A: 'static>(&self, ui: &Ui<A>, [lx, ly]: [f32; 2]) -> Zone {
+		let ([left, offset], [cw, ch]) = self.viewport(ui);
+		if lx < 0.0 || ly < 0.0 || lx >= cw || ly >= ch {
+			return Zone::None;
+		}
+		let head = self.head_height();
+		if ly < HEADER_HEIGHT {
+			if let Some(p) = self.columns.edge(lx, left) {
+				return Zone::Header { col: self.columns.shown[p], edge: true };
+			}
+			return match self.columns.hit(lx, left) {
+				HitX::Head => Zone::Corner,
+				HitX::Col(p) => Zone::Header { col: self.columns.shown[p], edge: false },
+				HitX::Past => Zone::None,
+			};
+		}
+		if ly < head {
+			return Zone::Extra;
+		}
+		let rows = self.row_geom(head);
+		let Some(row) = rows.at(ly, offset, (ch - head).max(0.0)) else {
+			return Zone::None;
+		};
+		match self.columns.hit(lx, left) {
+			HitX::Head => Zone::Number(row),
+			HitX::Col(p) => Zone::Cell(Pos::new(row, self.columns.shown[p])),
+			HitX::Past => Zone::None,
+		}
+	}
+
+	/// The columns a resize of `col` applies to: every fully selected
+	/// shown column when `col` is one of them (DB4S), else `col`.
+	fn resize_set(&self, col: usize) -> Vec<usize> {
+		let full = self.sel.full_columns(self.rows);
+		if self.rows > 0 && full.iter().any(|r| r.contains(&col)) {
+			full
+				.into_iter()
+				.flatten()
+				.filter(|&c| self.columns.pos_exact(c).is_some())
+				.collect()
+		} else {
+			vec![col]
+		}
+	}
+
+	/// A press: selection, drags, resizes and context menus.
+	fn press<A: 'static>(&mut self, ui: &mut Ui<A>, ev: &mut Event) {
+		self.resized = false;
+		if self.in_app_content(ui, ev.target) {
+			if ui
+				.inclusive_ancestors(ev.target)
+				.any(|n| n == self.editor.slot)
+			{
+				ev.keep_focus();
+			}
+			return;
+		}
+		let primary = ev.button == PointerButton::Primary;
+		if !primary && ev.button != PointerButton::Secondary {
+			return;
+		}
+		// ⌃-click is the secondary click on a Mac.
+		let menu = !primary || ev.mods.ctrl && !ev.mods.shift && !ev.mods.meta;
+		let local = self.local(ui, ev.x, ev.y);
+		self.pointer = [ev.x, ev.y];
+		let mode = SelectMode::of(ev.mods);
+		let (x, y) = (ev.x, ev.y);
+		match self.zone(ui, local) {
+			Zone::Header { col, edge: true } if !menu => {
+				let cols = self.resize_set(col);
+				self.drag = Some(super::Drag::Resize { col, cols, x0: x, w0: self.width(col) });
+				ui.set_pointer_capture(self.scroller);
+			},
+			Zone::Header { col, .. } if menu => {
+				self
+					.outbox
+					.push(GridEvent::Menu { target: MenuTarget::Header(col), x, y });
+			},
+			Zone::Corner if menu => {
+				self
+					.outbox
+					.push(GridEvent::Menu { target: MenuTarget::Corner, x, y });
+			},
+			Zone::Corner => {
+				self.select_all(ui);
+				self.outbox.push(GridEvent::Selection);
+			},
+			Zone::Number(row) if menu => {
+				if !self
+					.sel
+					.full_rows(self.cols)
+					.iter()
+					.any(|r| r.contains(&row))
+				{
+					self.select_rows(ui, row, SelectMode::Replace);
+					self.outbox.push(GridEvent::Selection);
+				}
+				self
+					.outbox
+					.push(GridEvent::Menu { target: MenuTarget::RowHeader(row), x, y });
+			},
+			Zone::Number(row) => {
+				self.select_rows(ui, row, mode);
+				self.drag = Some(super::Drag::Rows);
+				ui.set_pointer_capture(self.scroller);
+				self.outbox.push(GridEvent::Selection);
+			},
+			Zone::Cell(p) if menu => {
+				if !self.sel.contains(p.row, p.col) {
+					self.select(ui, p, SelectMode::Replace);
+					self.outbox.push(GridEvent::Selection);
+				}
+				self
+					.outbox
+					.push(GridEvent::Menu { target: MenuTarget::Cell(p), x, y });
+			},
+			Zone::Cell(p) if ev.mods.shift && (ev.mods.meta || ev.mods.ctrl) => {
+				self
+					.outbox
+					.push(GridEvent::ModClick { row: p.row, col: p.col, mods: ev.mods });
+			},
+			Zone::Cell(p) => {
+				self.select(ui, p, mode);
+				self.drag = Some(super::Drag::Cells);
+				ui.set_pointer_capture(self.scroller);
+				self.outbox.push(GridEvent::Selection);
+			},
+			Zone::Header { .. } | Zone::Extra | Zone::None => {},
+		}
+	}
+
+	/// Whether `node` is app content inside the grid (extra-row slots,
+	/// the editor and its slot), which handles its own input.
+	fn in_app_content<A: 'static>(&self, ui: &Ui<A>, node: NodeId) -> bool {
+		let ed = &self.editor;
+		ui.inclusive_ancestors(node)
+			.any(|n| n == ed.input || n == ed.area || n == ed.slot || self.slots.contains(&n))
+	}
+
+	/// Pointer moves: resize or extend the dragged selection.
+	fn pointer_move<A: GridHost>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, ev: &Event) {
+		let Some(drag) = &self.drag else {
+			return;
+		};
+		self.pointer = [ev.x, ev.y];
+		if let super::Drag::Resize { cols, x0, w0, .. } = drag {
+			let w = (w0 + ev.x - x0).max(MIN_WIDTH);
+			for c in cols.clone() {
+				self.set_width(c, w);
+			}
+			self.update(ui, model, false);
+			return;
+		}
+		self.drag_to(ui);
+		self.auto_scroll(ui);
+	}
+
+	/// Extends the dragged selection to the cell under the last pointer
+	/// position, clamped into the body.
+	fn drag_to<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let rows_drag = matches!(self.drag, Some(super::Drag::Rows));
+		let ([_, _], [cw, ch]) = self.viewport(ui);
+		let [lx, ly] = self.local(ui, self.pointer[0], self.pointer[1]);
+		let head = self.head_height();
+		let lx = lx.clamp(self.columns.head, (cw - 1.0).max(self.columns.head));
+		let ly = ly.clamp(head, (ch - 1.0).max(head));
+		let p = match self.zone(ui, [lx, ly]) {
+			Zone::Cell(p) => p,
+			Zone::Number(row) => Pos::new(row, self.columns.shown.first().copied().unwrap_or(0)),
+			_ => {
+				// Past the last column: the last shown one.
+				let ([_, offset], _) = self.viewport(ui);
+				let rows = self.row_geom(head);
+				let (Some(row), Some(&col)) =
+					(rows.at(ly, offset, (ch - head).max(0.0)), self.columns.shown.last())
+				else {
+					return;
+				};
+				Pos::new(row, col)
+			},
+		};
+		let before = self.sel.clone();
+		if rows_drag {
+			self.sel.rows(
+				p.row,
+				before.cursor().map_or(p.col, |c| c.col),
+				self.cols,
+				SelectMode::Extend,
+			);
+		} else {
+			self.sel.extend(p);
+		}
+		if self.sel != before {
+			self.mark(ui);
+			self.outbox.push(GridEvent::Selection);
+		}
+	}
+
+	/// How far past the body's edges the drag pointer is, `[dx, dy]` (0
+	/// inside).
+	fn overshoot<A: 'static>(&self, ui: &mut Ui<A>) -> [f32; 2] {
+		let ([_, _], [cw, ch]) = self.viewport(ui);
+		let [lx, ly] = self.local(ui, self.pointer[0], self.pointer[1]);
+		let head = self.head_height();
+		let past = |v: f32, lo: f32, hi: f32| {
+			if v < lo {
+				v - lo
+			} else if v > hi {
+				v - hi
+			} else {
+				0.0
+			}
+		};
+		let dx = if matches!(self.drag, Some(super::Drag::Rows)) {
+			0.0
+		} else {
+			past(lx, self.columns.sticky(), cw)
+		};
+		[dx, past(ly, head, ch)]
+	}
+
+	/// Starts auto-scrolling while the drag pointer is past an edge.
+	fn auto_scroll<A: GridHost>(&mut self, ui: &mut Ui<A>) {
+		if self.ticking || self.overshoot(ui) == [0.0, 0.0] {
+			return;
+		}
+		self.ticking = true;
+		let key = self.key;
+		ui.after(TICK_MS, move |app: &mut A| run(app, key, |g, ui, m| g.tick(ui, m)));
+	}
+
+	/// One auto-scroll step: scroll toward the pointer, extend, go on.
+	fn tick<A: GridHost>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel) {
+		self.ticking = false;
+		if !matches!(self.drag, Some(super::Drag::Cells | super::Drag::Rows)) {
+			return;
+		}
+		let [dx, dy] = self.overshoot(ui);
+		if [dx, dy] == [0.0, 0.0] {
+			return;
+		}
+		let ([left, top], _) = self.viewport(ui);
+		let step = |d: f32| (d * 0.5).clamp(-TICK_MAX, TICK_MAX);
+		ui.scroll_to(
+			self.scroller,
+			left + step(dx),
+			top + step(dy),
+			stencil_ui::ScrollBehavior::Auto,
+		);
+		self.update(ui, model, false);
+		self.drag_to(ui);
+		self.auto_scroll(ui);
+	}
+
+	/// The press ended: a resize reports its widths.
+	fn release(&mut self) {
+		if let Some(super::Drag::Resize { col, cols, w0, .. }) = self.drag.take() {
+			self.resized = true;
+			if self.width(col) != w0 {
+				let widths = cols.into_iter().map(|c| (c, self.width(c))).collect();
+				self.outbox.push(GridEvent::Resized(widths));
+			}
+		}
+	}
+
+	/// A click on a header label is the app's (sort, select).
+	fn click<A: 'static>(&mut self, ui: &mut Ui<A>, ev: &Event) {
+		if std::mem::take(&mut self.resized)
+			|| ev.button != PointerButton::Primary
+			|| ev.mods.ctrl && !ev.mods.shift && !ev.mods.meta
+		{
+			return;
+		}
+		if self.in_app_content(ui, ev.target) {
+			return;
+		}
+		let local = self.local(ui, ev.x, ev.y);
+		if let Zone::Header { col, edge: false } = self.zone(ui, local) {
+			self
+				.outbox
+				.push(GridEvent::HeaderClick { col, mods: ev.mods });
+		}
+	}
+
+	/// Double-click: a header edge fits its columns, a cell edits.
+	fn double_click<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, ev: &Event) {
+		if ev.button != PointerButton::Primary || self.in_app_content(ui, ev.target) {
+			return;
+		}
+		let local = self.local(ui, ev.x, ev.y);
+		match self.zone(ui, local) {
+			Zone::Header { col, edge: true } => {
+				let cols = self.resize_set(col);
+				let widths = self.fit(ui, model, &cols, None);
+				self.outbox.push(GridEvent::Resized(widths));
+			},
+			Zone::Cell(p) if !ev.mods.shift && !ev.mods.meta && self.activate => {
+				self.finish(ui);
+				self
+					.outbox
+					.push(GridEvent::Activated { row: p.row, col: p.col });
+			},
+			Zone::Cell(p) if !ev.mods.shift && !ev.mods.meta => self.start_edit(ui, model, p, None),
+			_ => {},
+		}
+	}
+
+	/// Opens an editor on `p` and reports how (an open editor commits
+	/// first).
+	fn start_edit<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		model: &mut dyn GridModel,
+		p: Pos,
+		initial: Option<String>,
+	) {
+		self.finish(ui);
+		let (row, col) = (p.row, p.col);
+		let event = match self.edit(ui, model, p, initial.as_deref()) {
+			EditStart::Opened { input, slot } => GridEvent::EditOpened { row, col, input, slot },
+			EditStart::Custom => GridEvent::EditRequested { row, col, initial },
+			EditStart::Denied => GridEvent::Denied { row, col },
+		};
+		self.outbox.push(event);
+	}
+
+	/// Commits the open editor, reporting it.
+	fn finish<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some((p, text)) = self.commit(ui) {
+			self
+				.outbox
+				.push(GridEvent::Commit { row: p.row, col: p.col, text });
+			self
+				.outbox
+				.push(GridEvent::EditClosed { row: p.row, col: p.col });
+		}
+	}
+
+	/// Moves the current cell to `p` (⇧: extending), revealed.
+	fn go<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, p: Pos, extend: bool) {
+		if extend {
+			self.sel.extend(p);
+		} else {
+			self.sel.select(p);
+		}
+		self.scroll_to(ui, model, p, false);
+		self.mark(ui);
+		self.outbox.push(GridEvent::Selection);
+	}
+
+	/// The current cell, or the first one.
+	fn here(&self) -> Option<Pos> {
+		self.sel.cursor().or_else(|| {
+			let col = *self.columns.shown.first()?;
+			(self.rows > 0).then_some(Pos::new(0, col))
+		})
+	}
+
+	/// Keys on the focused grid (see the module's table).
+	fn on_key<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, ev: &mut Event) {
+		if ev.target != self.root {
+			return;
+		}
+		let Some(key) = ev.key.clone() else {
+			return;
+		};
+		let mods = ev.mods;
+		let Some(here) = self.here() else {
+			return;
+		};
+		if let Some((nav, extend)) = nav_for(&key, mods) {
+			let ([_, _], [_, ch]) = self.viewport(ui);
+			let head = self.head_height();
+			let page = self.row_geom(head).page((ch - head).max(0.0));
+			match step(here, nav, self.rows, &self.columns.shown, page) {
+				Some(Step::To(p)) => self.go(ui, model, p, extend),
+				Some(Step::PastEnd) => self.outbox.push(GridEvent::TabPastEnd),
+				None => return,
+			}
+			ev.prevent();
+			ev.stop();
+			return;
+		}
+		let plain = !mods.meta && !mods.ctrl && !mods.alt;
+		match key {
+			Key::Enter if plain && !mods.shift => self.start_edit(ui, model, here, None),
+			Key::Escape if plain => {
+				if self.sel.is_single() || self.sel.is_empty() {
+					return;
+				}
+				self.sel.collapse();
+				self.mark(ui);
+				self.outbox.push(GridEvent::Selection);
+			},
+			Key::Char('a') if (mods.meta || mods.ctrl) && !mods.shift && !mods.alt => {
+				self.select_all(ui);
+				self.outbox.push(GridEvent::Selection);
+			},
+			Key::Space if mods.ctrl && !mods.shift && !mods.meta => {
+				self.select_columns(ui, here.col, SelectMode::Replace);
+				self.outbox.push(GridEvent::Selection);
+			},
+			Key::Space if mods.shift && !mods.ctrl && !mods.meta => {
+				self.select_rows(ui, here.row, SelectMode::Replace);
+				self.outbox.push(GridEvent::Selection);
+			},
+			Key::Space if plain => self.start_edit(ui, model, here, Some(" ".to_owned())),
+			Key::Char(c) if !mods.meta && !mods.ctrl && !c.is_control() => {
+				let text: String = if mods.shift {
+					c.to_uppercase().collect()
+				} else {
+					c.to_string()
+				};
+				self.start_edit(ui, model, here, Some(text));
+			},
+			_ => return,
+		}
+		ev.prevent();
+		ev.stop();
+	}
+
+	/// Keys in the inline editor: ⏎ commits, Tab commits and moves, Esc
+	/// cancels.
+	fn editor_key<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, ev: &mut Event) {
+		let Some(key) = ev.key.clone() else {
+			return;
+		};
+		let Some(at) = self.editor.pos else {
+			return;
+		};
+		let m = ev.mods;
+		match key {
+			Key::Enter if !m.shift && !m.alt && !m.meta && !m.ctrl => self.finish(ui),
+			Key::Escape => {
+				if let Some(p) = self.cancel(ui) {
+					self
+						.outbox
+						.push(GridEvent::EditClosed { row: p.row, col: p.col });
+				}
+			},
+			Key::Tab if !m.meta && !m.ctrl && !m.alt => {
+				self.finish(ui);
+				let nav = if m.shift {
+					super::Nav::Prev
+				} else {
+					super::Nav::Next
+				};
+				match step(at, nav, self.rows, &self.columns.shown, 1) {
+					Some(Step::To(p)) => self.go(ui, model, p, false),
+					Some(Step::PastEnd) => self.outbox.push(GridEvent::TabPastEnd),
+					None => {},
+				}
+			},
+			_ => return,
+		}
+		ev.prevent();
+		ev.stop();
+	}
+
+	/// The multi-line editor grows with its lines.
+	fn editor_grew<A: 'static>(&mut self, ui: &mut Ui<A>, field: NodeId) {
+		if field != self.editor.area || self.editor.field != Some(field) {
+			return;
+		}
+		let lines = ui.input_value(field).lines().count().max(1);
+		if lines != self.editor.lines {
+			self.editor.lines = lines;
+			self.place_editor(ui);
+		}
+	}
+
+	/// The body cell under a drag at viewport (`x`, `y`) when the model
+	/// takes drops there.
+	fn drop_cell<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		model: &dyn GridModel,
+		x: f32,
+		y: f32,
+	) -> Option<Pos> {
+		let local = self.local(ui, x, y);
+		match self.zone(ui, local) {
+			Zone::Cell(p) if model.accepts_drop(p.row, p.col) => Some(p),
+			_ => None,
+		}
+	}
+
+	/// A drag hovers: accept (and highlight) cells the model takes.
+	fn drag_over<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel, ev: &mut Event) {
+		let at = self.drop_cell(ui, model, ev.x, ev.y);
+		if at.is_some() {
+			ev.set_drop_operation(Some(DropOp::Copy));
+		}
+		if at != self.drop {
+			self.drop = at;
+			self.mark(ui);
+		}
+	}
+
+	/// A drop on an accepting cell is the app's.
+	fn dropped<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel, ev: &mut Event) {
+		let at = self.drop_cell(ui, model, ev.x, ev.y);
+		self.drop = None;
+		self.mark(ui);
+		if let (Some(p), Some(data)) = (at, ev.data.take()) {
+			self
+				.outbox
+				.push(GridEvent::Drop { row: p.row, col: p.col, data });
+		}
+	}
+}

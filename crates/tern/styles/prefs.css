@@ -80,3 +80,18 @@ html.dense-islands[data-theme=dark] .tn-stage>.pf,html.lay-tiles[data-theme=dark
 .tn-pk{gap:12px}
 .tn-pk .tn-pk-host{flex:none;width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1)}
 .tn-pk .tn-pk-fp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--t3);user-select:text}
+
+/* ---------- Databases page (prefs/databases.rs): the location folder, file type rows, number and color fields */
+.pf-db-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--t2);user-select:text}
+.pf-db-path.dim{color:var(--t4)}
+.pf-db-ft{height:auto;gap:4px;padding:8px 6px 8px 8px}
+.pf-db-ft-in{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.pf-db-ft .pf-in{width:100%;height:28px}
+.pf-db-ft .icon-btn[disabled]{opacity:0;pointer-events:none}
+.pf-db-num{width:110px;text-align:right}
+.pf-in.pf-db-bad,.pf-in.pf-db-bad:focus{box-shadow:inset 0 0 0 1px var(--bad),0 0 0 3px rgba(229,72,77,.15)}
+.pf-db-color{flex:1;min-width:0;display:flex;align-items:center;gap:8px}
+.pf-db-color .pf-in{flex:1;min-width:0;width:auto}
+.pf-db-sw{flex:none;width:18px;height:18px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--l2)}
+.pf-db-sw.none{background:linear-gradient(135deg,transparent 46%,var(--t4) 46%,var(--t4) 54%,transparent 54%)}
+.pf-area.pf-db-sql{height:96px}

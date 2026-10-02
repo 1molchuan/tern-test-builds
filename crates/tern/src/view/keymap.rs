@@ -75,6 +75,8 @@
 //! - `git.ID`: a git key ([`GitKey::id`]: `git.next_commit`, `git.stage`, …),
 //!   where focus is in a git block or the Files pane's Changes or Refs tab
 //!   (`keys::git`);
+//! - `sqlite.ID`: a SQLite block action ([`SqliteChord::id`]: `sqlite.write`,
+//!   `sqlite.area.browse`, `sqlite.browse.…`), in the focused SQLite block;
 //! - `unbind` (or `[]`): nothing, so the keys reach the view or program.
 //!
 //! The Keyboard preferences page writes these entries through [`bind`],
@@ -82,6 +84,7 @@
 //! defaults and the preset.
 
 mod presets;
+pub mod sqlite;
 
 use std::{
 	cell::RefCell,
@@ -96,6 +99,7 @@ use stencil_kit::Kbds;
 use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
 
+pub use self::sqlite::Chord as SqliteChord;
 use super::commands::Command;
 use crate::{
 	layout::Dir,
@@ -132,6 +136,8 @@ pub enum Action {
 	/// A git key (`keys::git` runs it).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Git(GitKey),
+	/// A SQLite block action (the focused block runs it).
+	Sqlite(SqliteChord),
 }
 
 /// What a git key does, where focus is in a git block or the Files pane's
@@ -336,6 +342,11 @@ impl FromStr for Action {
 		if let Some(id) = s.strip_prefix("git.") {
 			return GitKey::from_id(id).map(Self::Git).ok_or_else(unknown);
 		}
+		if let Some(id) = s.strip_prefix("sqlite.") {
+			return SqliteChord::from_id(id)
+				.map(Self::Sqlite)
+				.ok_or_else(unknown);
+		}
 		Ok(match s {
 			"palette" => Self::Palette,
 			"last_tab" => Self::LastTab,
@@ -373,6 +384,7 @@ impl fmt::Display for Action {
 			Self::Markdown(chord) => write!(f, "markdown.{}", chord.id()),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git(key) => write!(f, "git.{}", key.id()),
+			Self::Sqlite(chord) => write!(f, "sqlite.{}", chord.id()),
 		}
 	}
 }
@@ -620,6 +632,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("apple:cmd+q", "quit"),
 	("pc:alt+f4", "quit"),
 	("apple:cmd+o", "open_file"),
+	("apple:shift+cmd+o", "open_database_read_only"),
+	// DB4S's Ctrl+Shift+O splits down on PCs (Windows Terminal's).
+	("pc:ctrl+alt+shift+o", "open_database_read_only"),
 	("pc:ctrl+f12", "open_file"),
 	("alt+cmd+n", "new_note"),
 	("cmd+z", "reopen_note"),
@@ -767,7 +782,7 @@ impl Keymap {
 		let parse = |keys: &str| vec![keys.parse::<Shortcut>().expect("default shortcuts parse")];
 		let defaults = DEFAULTS.iter().filter_map(|&(keys, name)| {
 			let action = name.parse().expect("default actions parse");
-			Some((default_keys(keyboard, keys, &prefix)?, action))
+			Some((default_keys(keyboard, keys, &prefix, Scope::Tern)?, action))
 		});
 		let editor = stencil_editor::keys::DEFAULTS
 			.iter()
@@ -775,8 +790,11 @@ impl Keymap {
 		let markdown = stencil_editor::markdown::keys::DEFAULTS
 			.iter()
 			.map(|&(k, c)| (parse(k), Action::Markdown(c)));
+		let sqlite = sqlite::defaults().filter_map(|(keys, chord)| {
+			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Sqlite(chord)))
+		});
 		let mut map = Self { keyboard, ..Self::default() };
-		map.over(layer(defaults.chain(editor).chain(markdown)), Under::Dropped);
+		map.over(layer(defaults.chain(editor).chain(markdown).chain(sqlite)), Under::Dropped);
 		for table in presets::tables(settings.keymap) {
 			let rows = table.iter().filter_map(|&(keys, name)| {
 				let action = match name {
@@ -784,7 +802,7 @@ impl Keymap {
 					"send_prefix" => Action::Send(Rc::from([send_prefix?].as_slice())),
 					name => name.parse().expect("preset actions parse"),
 				};
-				Some((default_keys(keyboard, keys, &prefix)?, action))
+				Some((default_keys(keyboard, keys, &prefix, Scope::Tern)?, action))
 			});
 			map.over(layer(rows), Under::EditorKept);
 		}
@@ -804,7 +822,8 @@ impl Keymap {
 				let mut kept: Vec<Action> = below
 					.iter()
 					.filter(|a| {
-						matches!(a, Action::Code(_) | Action::Markdown(_)) && !actions.contains(a)
+						matches!(a, Action::Code(_) | Action::Markdown(_) | Action::Sqlite(_))
+							&& !actions.contains(a)
 					})
 					.cloned()
 					.collect();
@@ -1010,6 +1029,18 @@ fn split(keys: &str) -> Vec<&str> {
 	chords
 }
 
+/// Where a default row's chords apply, which decides where its ⌘ lands on
+/// PCs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+	/// Tern's own actions, which also run where a program has the keys: ⌘
+	/// moves onto Ctrl+Shift so plain Ctrl chords stay the program's.
+	Tern,
+	/// A view's own chords (the SQLite block's), which run only where no
+	/// program listens: ⌘ is plain Ctrl, as in DB4S and the editor.
+	View,
+}
+
 /// A [`DEFAULTS`] or preset row's keys on `keyboard`; `None` where the row
 /// is the other keyboard's. `prefix` stands for
 /// [`Settings::keymap_prefix`]. `pc:` rows bind on PCs alone and name the
@@ -1017,8 +1048,14 @@ fn split(keys: &str) -> Vec<&str> {
 /// Ctrl key); `apple:` rows bind on Apple keyboards alone. The rest bind on
 /// both: on PCs, whose hosts report Ctrl as `meta`, their ⌘ layer moves
 /// onto Ctrl+Shift (keeping its ⌥) and ⌃ onto Ctrl, so plain Ctrl chords
-/// stay the program's and the Windows key has no defaults.
-fn default_keys(keyboard: Keyboard, row: &str, prefix: &Shortcut) -> Option<Vec<Shortcut>> {
+/// stay the program's and the Windows key has no defaults; a
+/// [`Scope::View`] row's ⌘ lands on plain Ctrl instead.
+fn default_keys(
+	keyboard: Keyboard,
+	row: &str,
+	prefix: &Shortcut,
+	scope: Scope,
+) -> Option<Vec<Shortcut>> {
 	const PARSE: &str = "default shortcuts parse";
 	let pc = keyboard.is_pc();
 	let (only_pc, keys) = match (row.strip_prefix("pc:"), row.strip_prefix("apple:")) {
@@ -1041,8 +1078,8 @@ fn default_keys(keyboard: Keyboard, row: &str, prefix: &Shortcut) -> Option<Vec<
 			return shortcut;
 		}
 		let Modifiers { shift, ctrl, alt, meta, right_alt } = shortcut.mods;
-		let mods =
-			Modifiers { shift: shift || meta, ctrl: false, alt, meta: ctrl || meta, right_alt };
+		let shift = shift || (meta && scope == Scope::Tern);
+		let mods = Modifiers { shift, ctrl: false, alt, meta: ctrl || meta, right_alt };
 		Shortcut { mods, ..shortcut }
 	};
 	Some(split(keys).into_iter().map(chord).collect())
@@ -1338,10 +1375,16 @@ mod tests {
 		first_on(Keyboard::Apple, press)
 	}
 
-	/// [`first_of`] on `keyboard`.
+	/// [`first_of`] on `keyboard`, past the SQLite block's chords (they apply
+	/// only inside a SQLite block, never where a program runs).
 	fn first_on(keyboard: Keyboard, press: &KeyPress) -> Option<Action> {
 		let (map, _) = Keymap::on(keyboard, &Settings::default());
-		Shortcut::pressed(press).find_map(|chord| map.get(&[chord]).first().cloned())
+		Shortcut::pressed(press).find_map(|chord| {
+			map.get(&[chord])
+				.iter()
+				.find(|a| !matches!(a, Action::Sqlite(_)))
+				.cloned()
+		})
 	}
 
 	/// A US keyboard's press of `key` (a character as typed, Shift applied)
@@ -1365,11 +1408,11 @@ mod tests {
 	}
 
 	/// Whether `action` applies only in a view of its own: the editor's
-	/// chords, and the git keys (in git blocks and the Files pane's git
-	/// tabs).
+	/// chords, the git keys (in git blocks and the Files pane's git tabs)
+	/// and the SQLite block's chords.
 	const fn in_view(action: &Action) -> bool {
 		match action {
-			Action::Code(_) | Action::Markdown(_) => true,
+			Action::Code(_) | Action::Markdown(_) | Action::Sqlite(_) => true,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Action::Git(_) => true,
 			_ => false,
@@ -1570,7 +1613,8 @@ mod tests {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Action::Git(GitKey::Find),
 			Action::Run(Command::Find),
-			Action::Code(CodeChord::Find(false))
+			Action::Code(CodeChord::Find(false)),
+			Action::Sqlite(SqliteChord::Browse(sqlite::browse::Key::Find)),
 		]);
 		assert_eq!(map.get(&keys("ctrl+a")), []);
 	}
@@ -1665,6 +1709,7 @@ mod tests {
 		Browser,
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Git,
+		Sqlite,
 	}
 
 	/// Where `action` applies, coarsely as `keys::applies` has it, and
@@ -1679,6 +1724,7 @@ mod tests {
 			Place::Browser,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Place::Git,
+			Place::Sqlite,
 		];
 		const TEXT: &[Place] = &[Place::Code, Place::Markdown];
 		let places: &[Place] = match action {
@@ -1686,6 +1732,7 @@ mod tests {
 			Action::Git(_) => &[Place::Git],
 			Action::Code(_) | Action::Run(Command::ToggleWrap) => &[Place::Code],
 			Action::Markdown(_) | Action::Run(Command::ToggleSource) => &[Place::Markdown],
+			Action::Sqlite(_) => &[Place::Sqlite],
 			Action::FindStep(_) => return (&[Place::Terminal], true),
 			Action::Run(Command::ReopenNote) => return (ALL, true),
 			Action::Run(Command::FocusAddress) => &[Place::Code, Place::Markdown, Place::Browser],
@@ -1742,16 +1789,20 @@ mod tests {
 		let (map, errors) = Keymap::on(Keyboard::Windows, &Settings::default());
 		assert!(errors.is_empty(), "{errors:?}");
 		let on_mac = |action: &Action| apple.binds().iter().any(|(_, a)| runs(a, action));
+		let mut wrong = Vec::new();
 		for (_, actions) in apple.binds() {
 			for action in actions.iter().filter(|a| on_mac(a)) {
 				let shown = map.keys(action).next();
-				assert!(
-					shown.is_some_and(|keys| runs(map.get(keys), action)),
-					"{action} shows {:?} on PCs, which runs something else",
-					shown.map(|keys| label(&caps_on(Keyboard::Windows, keys)))
-				);
+				if !shown.is_some_and(|keys| runs(map.get(keys), action)) {
+					wrong.push(format!(
+						"{action} shows {:?} on PCs, which runs {:?}",
+						shown.map(|keys| label(&caps_on(Keyboard::Windows, keys))),
+						shown.map(|keys| map.get(keys))
+					));
+				}
 			}
 		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
 	}
 
 	#[test]
@@ -1781,10 +1832,15 @@ mod tests {
 		assert_eq!(ctrl_shift(Key::Char('|')), run(Command::ToggleTabOrientation));
 		assert_eq!(pc(&map, Key::Home, true, true, true, false), run(Command::MovePane(Dir::Left)));
 		// F3 and Shift+F3 step through matches, the find bar's or the editor's.
-		assert_eq!(get("f3"), [Action::FindStep(true), Action::Code(CodeChord::FindStep(false))]);
+		assert_eq!(get("f3"), [
+			Action::FindStep(true),
+			Action::Code(CodeChord::FindStep(false)),
+			Action::Sqlite(SqliteChord::Browse(sqlite::browse::Key::FindNext)),
+		]);
 		assert_eq!(get("shift+f3"), [
 			Action::FindStep(false),
-			Action::Code(CodeChord::FindStep(true))
+			Action::Code(CodeChord::FindStep(true)),
+			Action::Sqlite(SqliteChord::Browse(sqlite::browse::Key::FindPrevious)),
 		]);
 		// VS Code's Markdown preview key shows the source; terminals paste.
 		assert_eq!(get("ctrl+shift+v"), [
@@ -1799,7 +1855,13 @@ mod tests {
 		assert_eq!(get("ctrl+f2"), [Action::Code(CodeChord::SelectAllMatches)]);
 		// Ctrl+Enter leaves an inline block in a code view, else is the
 		// program's.
-		assert_eq!(get("ctrl+enter"), [Action::Code(CodeChord::Leave)]);
+		assert_eq!(get("ctrl+enter"), [
+			Action::Code(CodeChord::Leave),
+			Action::Sqlite(SqliteChord::Structure(sqlite::structure::Key::Refresh)),
+			Action::Sqlite(SqliteChord::Execute(sqlite::execute::Key::Execute)),
+			Action::Sqlite(SqliteChord::Pragmas(sqlite::pragmas::Key::Save)),
+			Action::Sqlite(SqliteChord::Cell(sqlite::cell::Key::Apply)),
+		]);
 		assert_eq!(ctrl(Key::Enter), None);
 	}
 
@@ -1853,9 +1915,13 @@ mod tests {
 	fn a_preset_takes_its_keys_and_leaves_the_editors_chords_ahead() {
 		let kitty = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Kitty, DEFAULT_PREFIX)).0;
 		assert_eq!(kitty.get(&keys("cmd+w")), [Action::Run(Command::CloseTab)]);
-		// Inline code blocks still leave on ⌘↵.
+		// Inline code blocks still leave on ⌘↵; SQLite blocks keep theirs.
 		assert_eq!(kitty.get(&keys("cmd+enter")), [
 			Action::Code(CodeChord::Leave),
+			Action::Sqlite(SqliteChord::Structure(sqlite::structure::Key::Refresh)),
+			Action::Sqlite(SqliteChord::Execute(sqlite::execute::Key::Execute)),
+			Action::Sqlite(SqliteChord::Pragmas(sqlite::pragmas::Key::Save)),
+			Action::Sqlite(SqliteChord::Cell(sqlite::cell::Key::Apply)),
 			Action::Run(Command::SplitRight)
 		]);
 		assert_eq!(

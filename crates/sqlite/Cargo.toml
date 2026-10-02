@@ -1,0 +1,26 @@
+[package]
+name = "stencil-sqlite"
+description = "UI-free SQLite database engine behind Tern's database block (DB Browser for SQLite's feature set): schema model and CREATE parser, table rebuilds, savepoint editing, pragmas, script execution, filtered and sorted paged queries, display and conditional formats, CSV/JSON/SQL import and export, project files, on a worker thread."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+base64.workspace = true
+encoding_rs.workspace = true
+kanal.workspace = true
+parking_lot.workspace = true
+quick-xml.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stencil-image.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

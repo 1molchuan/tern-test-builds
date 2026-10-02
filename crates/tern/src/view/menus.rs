@@ -149,6 +149,10 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	let procs = pane.is_some_and(|p| p.procs().is_some());
 	let target = app.session.settings.link_target;
 	let mut items = spelling_items(app, id, x, y);
+	// A SQLite block: write, revert, undo, its areas and its database menu
+	// first.
+	#[cfg(not(target_arch = "wasm32"))]
+	items.extend(super::sqlite::pane_items(app, id));
 	if let Some(url) = link {
 		items.extend(link_items(id, url, hyperlink, target));
 	}

@@ -139,8 +139,10 @@ mod fill {
 	pub const WORD_MOD: usize = 15;
 	/// Inline diff: changed words of a deleted line.
 	pub const WORD_DEL: usize = 16;
+	/// Diagnostics: error squiggles (then warning, info: by severity code).
+	pub const DIAG: usize = 17;
 	/// Number of fill slots.
-	pub const COUNT: usize = 17;
+	pub const COUNT: usize = 20;
 }
 
 /// Custom properties of the fills, by slot.
@@ -162,6 +164,9 @@ const FILL_VARS: [&str; fill::COUNT] = [
 	"--ed-git-del-bg",
 	"--ed-git-mod-word",
 	"--ed-git-del-word",
+	"--ed-diag-error",
+	"--ed-diag-warn",
+	"--ed-diag-info",
 ];
 
 /// Git marker: added lines.
@@ -278,6 +283,9 @@ pub struct Row {
 	pub sel:      SmallVec<[(u32, u32, bool); 2]>,
 	/// Find marks: display-column ranges; `true`: the current match.
 	pub marks:    SmallVec<[(u32, u32, bool); 4]>,
+	/// Diagnostic squiggles: display-column ranges and the severity code
+	/// ([`super::Severity`]).
+	pub diags:    SmallVec<[(u32, u32, u8); 1]>,
 	/// Whether the text changed since the glyphs were placed.
 	pub dirty:    bool,
 	/// Placed glyphs.
@@ -308,6 +316,7 @@ impl Row {
 		self.spans.clear();
 		self.sel.clear();
 		self.marks.clear();
+		self.diags.clear();
 		self.preedit = None;
 		self.lossy = false;
 		self.trailing = 0;
@@ -861,6 +870,30 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				}
 				col += w;
 			}
+		}
+	}
+	// Diagnostic squiggles: a zigzag under the marked cells.
+	for (i, row) in rows.iter().enumerate() {
+		if row.diags.is_empty() {
+			continue;
+		}
+		let Some(y) = row_top(first + i as u64) else {
+			continue;
+		};
+		let base = y + m.h - 2.5;
+		for &(a, b, severity) in &row.diags {
+			let paint = solid(fill::DIAG + usize::from(severity.min(2)));
+			let (x0, x1) = (x_of(a), x_of(b));
+			let mut points: SmallVec<[[f32; 2]; 64]> = SmallVec::new();
+			let mut x = x0;
+			let mut up = false;
+			while x < x1 {
+				points.push([x, if up { base - 1.5 } else { base + 0.5 }]);
+				x += 2.0;
+				up = !up;
+			}
+			points.push([x1, if up { base - 1.5 } else { base + 0.5 }]);
+			cx.scene.stroke(&points, 1.0, &paint, None, true);
 		}
 	}
 	// Carets.

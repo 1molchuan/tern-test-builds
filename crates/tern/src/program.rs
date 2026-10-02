@@ -109,6 +109,9 @@ impl Program {
 		if pane.git().is_some() {
 			return Self::Git;
 		}
+		if pane.sqlite().is_some() {
+			return Self::Database;
+		}
 		let app = pane
 			.term
 			.as_ref()

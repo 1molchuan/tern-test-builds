@@ -245,6 +245,13 @@ enum BodyView {
 	/// A git block where no git runs (a browser tab, iOS): a card.
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 	Git,
+	/// A SQLite block's database.
+	#[cfg(not(target_arch = "wasm32"))]
+	Sqlite(Box<super::sqlite::SqliteView>),
+	/// A SQLite block where databases can't open (the web client): its
+	/// note.
+	#[cfg(target_arch = "wasm32")]
+	Sqlite(NodeId),
 }
 
 impl BodyView {
@@ -326,6 +333,24 @@ impl BodyView {
 	fn git_mut(&mut self) -> Option<&mut super::git::GitView> {
 		match self {
 			Self::Git(git) => Some(git),
+			_ => None,
+		}
+	}
+
+	/// The SQLite view.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn sqlite(&self) -> Option<&super::sqlite::SqliteView> {
+		match self {
+			Self::Sqlite(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The SQLite view, mutably.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn sqlite_mut(&mut self) -> Option<&mut super::sqlite::SqliteView> {
+		match self {
+			Self::Sqlite(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -503,6 +528,38 @@ impl Stage {
 			.filter_map(|v| Some((v.id, v.body.git()?)))
 	}
 
+	/// SQLite block `id`'s view.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn sqlite(&self, id: u64) -> Option<&super::sqlite::SqliteView> {
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.sqlite())
+	}
+
+	/// SQLite block `id`'s view, mutably.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn sqlite_mut(&mut self, id: u64) -> Option<&mut super::sqlite::SqliteView> {
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.sqlite_mut())
+	}
+
+	/// Every SQLite block's view.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn sqlite_views(&mut self) -> impl Iterator<Item = &mut super::sqlite::SqliteView> {
+		self.panes.iter_mut().filter_map(|v| v.body.sqlite_mut())
+	}
+
+	/// Every SQLite block's view.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn sqlite_views_ref(&self) -> impl Iterator<Item = &super::sqlite::SqliteView> {
+		self.panes.iter().filter_map(|v| v.body.sqlite())
+	}
+
 	/// Pane `id`'s surface views.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
 		self.panes.iter().find(|v| v.id == id).map(|v| &v.surfaces)
@@ -567,6 +624,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let page = app.session.pane(id).and_then(|p| p.page().cloned());
 	let procs = app.session.pane(id).and_then(|p| p.procs().copied());
 	let git = app.session.pane(id).and_then(|p| p.git().cloned());
+	let sqlite = app.session.pane(id).and_then(|p| p.sqlite().cloned());
 	let file = app
 		.session
 		.pane(id)
@@ -630,6 +688,31 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_icons::Icon::Branch, ui, r.glyph);
 		ui.add_class(r.root, "git");
 		mount_git(ui, r.body, id, block)
+	} else if let Some(block) = sqlite {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_icons::Icon::Database, ui, r.glyph);
+		ui.add_class(r.root, "sqlite");
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			// One header row per SQLite block, like a file block's: the
+			// location, the area switch and the actions sit in the pane
+			// header, before the block buttons.
+			let view = super::sqlite::mount(ui, r.body, id, &block);
+			ui.insert_before(r.bar, view.toolbar(), Some(r.size));
+			BodyView::Sqlite(Box::new(view))
+		}
+		#[cfg(target_arch = "wasm32")]
+		{
+			let _ = block;
+			let note = ui!(ui, r.body =>
+				<div class="tn-sql noted"><div class="sq-state"><div class="sq-card">
+					<span class="sq-ring"><i:database/></span>
+					<div class="sq-card-t">"Databases open in the desktop app"</div>
+					<div class="sq-card-s">"This window can't reach the database's file."</div>
+				</div></div></div>
+			);
+			BodyView::Sqlite(note.root)
+		}
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
@@ -985,6 +1068,8 @@ pub fn sync(app: &mut Tern) {
 	super::surface::answer(app, asks);
 	super::file::sync(app);
 	super::procs::sync(app);
+	#[cfg(not(target_arch = "wasm32"))]
+	super::sqlite::sync(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
 		super::pip::unfloat(app, root, id);
@@ -1427,8 +1512,13 @@ fn sync_head(
 	let head = Head {
 		title: if studio { pane.caption() } else { pane.label() },
 		// The process table has no directory to name; a file block's
-		// toolbar names its location, a git block's its branch.
-		cwd: if pane.file().is_some() || pane.procs().is_some() || pane.git().is_some() {
+		// toolbar names its location, a git block's its branch, a SQLite
+		// block's its database.
+		cwd: if pane.file().is_some()
+			|| pane.procs().is_some()
+			|| pane.git().is_some()
+			|| pane.sqlite().is_some()
+		{
 			String::new()
 		} else {
 			web.map_or_else(|| display_path(&pane.cwd), Page::site)
@@ -1468,6 +1558,7 @@ fn sync_head(
 		None if web.is_some() => String::from("Browser block"),
 		None if pane.procs().is_some() => String::from("Process block"),
 		None if pane.git().is_some() => String::from("Git block"),
+		None if pane.sqlite().is_some() => format!("SQLite block, {}", head.title),
 		None if head.agent => String::from("Agent block"),
 		None => String::from("Shell block"),
 	};
@@ -1628,7 +1719,7 @@ fn sync_progress(
 pub fn focus_grid(app: &mut Tern) {
 	if super::gate::is_shown(app)
 		|| palette::is_open(app)
-		|| menus::editing(app)
+		|| menus::is_open(app)
 		|| find::has_focus(app)
 		|| super::inbox::is_open(app)
 		|| super::peek::is_open(app)
@@ -1669,6 +1760,15 @@ pub fn focus_grid(app: &mut Tern) {
 	if let Some(view) = stage.procs(id) {
 		// A process block: its table takes the keys unless its filter
 		// (or anything else in it) holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	if let Some(view) = stage.sqlite(id) {
+		// A SQLite block: its area takes the keys unless something in the
+		// block (a field, the grid, its bar) holds them.
 		if !view.holds_focus(ui) {
 			view.focus(ui);
 		}
@@ -1741,6 +1841,12 @@ pub fn tick(app: &mut Tern) -> bool {
 	super::surface::answer(app, asks);
 	frames |= super::file::tick(app, &visible, window);
 	super::procs::fit(app);
+	#[cfg(not(target_arch = "wasm32"))]
+	super::sqlite::fit(app);
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		frames |= super::sqlite::tick(app, window);
+	}
 	// The find bar keeps out of the current match's way as the view moves.
 	find::follow(app);
 	frames

@@ -1,0 +1,28 @@
+# Browse Data formats on the sample fixture: the display format dialog on
+# tracks.milliseconds; a preset applied; the conditional formats manager
+# with two formats; and the format toolbar after bolding a selected
+# column and coloring a row's cells (a row-id format).
+ready
+sqlite fixture sample
+zoom
+sqlite area browse
+sqlite browse table tracks
+sqlite browse format-dialog milliseconds
+shot sqlite-browse-display-format
+key Escape
+sqlite browse format number hex
+sqlite browse condformat price >1
+sqlite browse condformat name /^[A-M]/
+sqlite browse condformats price
+sqlite browse condformats-add
+shot sqlite-browse-condformats
+sqlite browse condformats-save
+sqlite browse format_toolbar
+sqlite browse select-col name
+sqlite browse fmt bold
+sqlite browse select 3:4
+sqlite browse fmt bg #ffd320
+sqlite browse select 3:5
+sqlite browse fmt bg #ffd320
+sqlite browse select 6:4
+shot sqlite-browse-format-toolbar

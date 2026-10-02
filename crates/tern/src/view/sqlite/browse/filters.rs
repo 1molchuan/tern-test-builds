@@ -1,0 +1,581 @@
+//! Browse Data filters (DB4S `FilterLineEdit`, `FilterTableHeader`, the
+//! global filter field).
+//!
+//! Every grid column gets a filter field in the grid's extra header row.
+//! Typing applies after the `filter_delay_ms` setting (⏎ or leaving the
+//! field at once), Tab/⇧Tab move between the fields (Tab past the last
+//! one gives the grid focus), and the text follows the filter grammar of
+//! `stencil_sqlite::filter` with the escape-character setting. A field's
+//! context menu sets presets and operator helpers (the `?` placeholder
+//! comes selected), shows the grammar, and turns the filter into a
+//! conditional format. The global filter matches each space-separated term
+//! in any column. Filters live in the table's project settings (`filters`
+//! by column name, `global_filters`), so they come back with the table.
+
+use stencil_kit::{FieldHandle, MenuItem, SearchField, TextField};
+use stencil_sqlite::{
+	Value,
+	filter::{self, CellFilter},
+};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, ui};
+
+use super::super::SqliteView;
+use crate::view::{Tern, keymap::sqlite::browse::Key as Chord, menus};
+
+/// One column's filter field.
+struct Field {
+	/// Grid column.
+	col:    usize,
+	/// The grid's extra-row slot it lives in.
+	slot:   NodeId,
+	/// The field.
+	handle: FieldHandle,
+}
+
+/// The filter fields of the shown tab and the global filter.
+pub struct Filters {
+	/// The column fields.
+	fields:     Vec<Field>,
+	/// The global filter field (column tools).
+	pub global: FieldHandle,
+	/// Pending delayed applies, by grid column (`usize::MAX`: global).
+	timers:     Vec<(usize, TimerId)>,
+	/// The grammar popover.
+	help:       Option<NodeId>,
+}
+
+/// The global filter's timer key.
+const GLOBAL: usize = usize::MAX;
+
+impl Filters {
+	/// Mounts the global filter field into `tools` for block `id`.
+	pub fn mount(ui: &mut Ui<Tern>, tools: NodeId, id: u64) -> Self {
+		let global = SearchField::<Tern>::default()
+			.sm(true)
+			.placeholder("Filter in any column")
+			.label("Filter in any column")
+			.keys("⇧⌘F")
+			.on_input(move |app: &mut Tern, text: &str| delay(app, id, GLOBAL, text))
+			.on_commit(move |app: &mut Tern, text: &str| set_global(app, id, text))
+			.on_escape(move |app: &mut Tern| super::focus_grid(app, id))
+			.mount(ui, tools);
+		ui.add_class(global.root, "sq-gfilter");
+		ui.set_attr(global.input, "spellcheck", "false");
+		Self { fields: Vec::new(), global, timers: Vec::new(), help: None }
+	}
+
+	/// The field of grid column `col`.
+	fn field(&self, col: usize) -> Option<&Field> {
+		self.fields.iter().find(|f| f.col == col)
+	}
+
+	/// The filter fields' inputs in column order.
+	fn inputs(&self) -> Vec<(usize, NodeId)> {
+		let mut v: Vec<(usize, NodeId)> = self
+			.fields
+			.iter()
+			.map(|f| (f.col, f.handle.input))
+			.collect();
+		v.sort_unstable();
+		v
+	}
+}
+
+/// Fills the grid's extra row of block `id`'s current tab with filter
+/// fields showing the table's filters (DB4S `generateFilters`): one per
+/// data column, and one for the rowid column while it shows; the global
+/// field shows the global terms. A field being typed in keeps its text.
+pub fn sync(
+	ui: &mut Ui<Tern>,
+	view: &mut SqliteView,
+	id: u64,
+	filters: &std::collections::BTreeMap<String, String>,
+	global: &[String],
+) {
+	let Some(tab) = super::tab(view) else { return };
+	let (_, cols) = tab.grid.shape();
+	let rowid_name = match tab.query.rowid.as_slice() {
+		[one] if !tab.grid.is_hidden(0) => Some(one.clone()),
+		_ => None,
+	};
+	let names: Vec<Option<String>> = (0..cols)
+		.map(|c| {
+			if c == 0 {
+				rowid_name.clone()
+			} else {
+				tab.query.columns.get(c - 1).cloned()
+			}
+		})
+		.collect();
+	let slots: Vec<Option<NodeId>> = (0..cols).map(|c| tab.grid.extra_slot(c)).collect();
+	let state = &mut view.browse.columns.filters;
+	state
+		.fields
+		.retain(|f| f.col < cols && slots[f.col] == Some(f.slot) && names[f.col].is_some());
+	let focused = ui.focused();
+	for (col, (name, slot)) in names.iter().zip(&slots).enumerate() {
+		let (Some(name), Some(slot)) = (name, slot) else {
+			if let Some(slot) = slot {
+				for child in ui.children(*slot).to_vec() {
+					ui.remove(child);
+				}
+			}
+			continue;
+		};
+		if state.field(col).is_none() {
+			for child in ui.children(*slot).to_vec() {
+				ui.remove(child);
+			}
+			let handle = mount_field(ui, *slot, id, col, name);
+			state.fields.push(Field { col, slot: *slot, handle });
+		}
+		let Some(field) = state.field(col) else {
+			continue;
+		};
+		let text = filters.get(name).map_or("", String::as_str);
+		if focused != Some(field.handle.input) && field.handle.value(ui) != text {
+			field.handle.set_value(ui, text);
+		}
+		mark(ui, field.handle, text);
+	}
+	let joined = global.join(" ");
+	let g = state.global;
+	if focused != Some(g.input) && g.value(ui) != joined {
+		g.set_value(ui, &joined);
+	}
+}
+
+/// Marks a field whose `/regex/` does not compile (it would fail the
+/// query) invalid, titled with why.
+fn mark(ui: &mut Ui<Tern>, field: FieldHandle, text: &str) {
+	let error = invalid(text);
+	field.set_invalid(ui, error.is_some());
+	match error {
+		Some(e) => ui.set_attr(field.input, "title", format!("Invalid regular expression: {e}")),
+		None => ui.set_attr(field.input, "title", "Filter  ⌃⇧F · right-click for expressions"),
+	}
+}
+
+/// Why filter `text` cannot run (`None`: it can): a `/regex/` the
+/// connection's `REGEXP` would reject.
+pub fn invalid(text: &str) -> Option<String> {
+	let pattern = (text.len() > 2 && text.starts_with('/') && text.ends_with('/'))
+		.then(|| &text[1..text.len() - 1])?;
+	regex::Regex::new(pattern).err().map(|e| {
+		e.to_string()
+			.lines()
+			.last()
+			.unwrap_or_default()
+			.trim()
+			.to_owned()
+	})
+}
+
+/// Mounts the filter field of grid column `col` (`name`) into `slot`.
+fn mount_field(ui: &mut Ui<Tern>, slot: NodeId, id: u64, col: usize, name: &str) -> FieldHandle {
+	let handle = TextField::<Tern>::default()
+		.sm(true)
+		.mono(true)
+		.placeholder("Filter")
+		.label(format!("Filter {name}"))
+		.on_input(move |app: &mut Tern, text: &str| delay(app, id, col, text))
+		.on_commit(move |app: &mut Tern, text: &str| set_filter(app, id, col, text))
+		.mount(ui, slot);
+	ui.add_class(handle.root, "sq-filter");
+	ui.set_attr(handle.input, "spellcheck", "false");
+	let input = handle.input;
+	ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
+		if ev.key == Some(Key::Tab) && !ev.mods.meta && !ev.mods.ctrl && !ev.mods.alt {
+			ev.prevent();
+			ev.stop();
+			let text = app.ui.input_value(input).to_owned();
+			set_filter(app, id, col, &text);
+			cycle(app, id, col, ev.mods.shift);
+		}
+	});
+	ui.on(input, EventKind::Blur, move |app: &mut Tern, _| {
+		let text = app.ui.input_value(input).to_owned();
+		set_filter(app, id, col, &text);
+	});
+	ui.on(input, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+		let secondary =
+			ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+		if secondary {
+			ev.prevent();
+			ev.stop();
+			menu(app, id, Some(col), ev.x, ev.y);
+		}
+	});
+	ui.on(handle.root, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
+	handle
+}
+
+/// Tab (or ⇧Tab) out of column `col`'s filter: the next (previous) one,
+/// past the last the grid (DB4S `FilterLineEdit::keyPressEvent`).
+fn cycle(app: &mut Tern, id: u64, col: usize, back: bool) {
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let inputs = view.browse.columns.filters.inputs();
+	let at = inputs.iter().position(|(c, _)| *c == col);
+	let next = match (at, back) {
+		(Some(i), false) => inputs.get(i + 1),
+		(Some(i), true) => i.checked_sub(1).and_then(|i| inputs.get(i)),
+		(None, _) => None,
+	};
+	match next {
+		Some((_, input)) => {
+			let input = *input;
+			app.ui.focus(input);
+			app.ui.select_input(input);
+		},
+		None => super::focus_grid(app, id),
+	}
+}
+
+/// Restarts the delay before column `col`'s (or the global) filter
+/// applies `text`.
+fn delay(app: &mut Tern, id: u64, col: usize, text: &str) {
+	let ms = f64::from(app.session.settings.sqlite.filter_delay_ms);
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let timers = &mut view.browse.columns.filters.timers;
+	if let Some(at) = timers.iter().position(|(c, _)| *c == col) {
+		let (_, timer) = timers.remove(at);
+		app.ui.cancel_timer(timer);
+	}
+	let text = text.to_owned();
+	let timer = app.ui.after(ms, move |app: &mut Tern| {
+		if col == GLOBAL {
+			set_global(app, id, &text);
+		} else {
+			set_filter(app, id, col, &text);
+		}
+	});
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.browse.columns.filters.timers.push((col, timer));
+	}
+}
+
+/// Drops the pending delay of `col`.
+fn settle(app: &mut Tern, id: u64, col: usize) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let timers = &mut view.browse.columns.filters.timers;
+	if let Some(at) = timers.iter().position(|(c, _)| *c == col) {
+		let (_, timer) = timers.remove(at);
+		app.ui.cancel_timer(timer);
+	}
+}
+
+/// The column name of grid column `col` in block `id`'s current tab (the
+/// rowid's for column 0).
+pub fn column_name(app: &Tern, id: u64, col: usize) -> Option<String> {
+	let tab = super::tab(app.stage.sqlite(id)?)?;
+	if col == 0 {
+		match tab.query.rowid.as_slice() {
+			[one] => Some(one.clone()),
+			_ => None,
+		}
+	} else {
+		tab.query.columns.get(col - 1).cloned()
+	}
+}
+
+/// Sets grid column `col`'s filter text in block `id` (DB4S
+/// `updateFilter`): stored in the table's settings (removed when empty),
+/// the rows fetched again when it changed.
+pub fn set_filter(app: &mut Tern, id: u64, col: usize, text: &str) {
+	settle(app, id, col);
+	let Some(name) = column_name(app, id, col) else {
+		return;
+	};
+	let Some(table) = app
+		.stage
+		.sqlite(id)
+		.and_then(super::tab)
+		.map(|t| t.table.clone())
+	else {
+		return;
+	};
+	let current = super::super::block_of(&app.session, id)
+		.and_then(|b| b.project.settings(&table))
+		.and_then(|s| s.filters.get(&name).cloned())
+		.unwrap_or_default();
+	if current == text {
+		return;
+	}
+	app.session.update_sqlite_project(id, |p| {
+		let filters = &mut p.settings_mut(&table).filters;
+		if text.is_empty() {
+			filters.remove(&name);
+		} else {
+			filters.insert(name.clone(), text.to_owned());
+		}
+	});
+	super::requery(app, id);
+}
+
+/// Sets block `id`'s global filter from the field's `text`: its
+/// space-separated terms (DB4S `updateGlobalFilter`).
+pub fn set_global(app: &mut Tern, id: u64, text: &str) {
+	settle(app, id, GLOBAL);
+	let Some(table) = app
+		.stage
+		.sqlite(id)
+		.and_then(super::tab)
+		.map(|t| t.table.clone())
+	else {
+		return;
+	};
+	let terms = filter::global_terms(text);
+	let current = super::super::block_of(&app.session, id)
+		.and_then(|b| b.project.settings(&table))
+		.map(|s| s.global_filters.clone())
+		.unwrap_or_default();
+	if current == terms {
+		return;
+	}
+	app.session
+		.update_sqlite_project(id, |p| p.settings_mut(&table).global_filters = terms);
+	super::requery(app, id);
+}
+
+/// Clear Filters: every column filter and the global filter of the
+/// current table.
+pub fn clear(app: &mut Tern, id: u64) {
+	let Some(table) = app
+		.stage
+		.sqlite(id)
+		.and_then(super::tab)
+		.map(|t| t.table.clone())
+	else {
+		return;
+	};
+	app.session.update_sqlite_project(id, |p| {
+		let s = p.settings_mut(&table);
+		s.filters.clear();
+		s.global_filters.clear();
+	});
+	super::requery(app, id);
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Success,
+		"Cleared filters",
+		&table.name,
+	);
+}
+
+/// Whether the current table has a filter to clear.
+pub fn any(app: &Tern, view: &SqliteView) -> bool {
+	super::tab(view)
+		.and_then(|t| {
+			super::super::block_of(&app.session, view.id)?
+				.project
+				.settings(&t.table)
+		})
+		.is_some_and(|s| !s.filters.is_empty() || !s.global_filters.is_empty())
+}
+
+/// The cell menu's "Use as filter" (DB4S `useAsFilter`): grid column
+/// `column`'s filter becomes `filter` of `value`, applied now; the field
+/// takes focus with the caret at the end (a range waits for its upper
+/// bound there).
+pub fn use_as_filter(app: &mut Tern, id: u64, column: usize, filter: CellFilter, value: &Value) {
+	let esc = super::escape(&app.session.settings.sqlite);
+	let text = match value {
+		Value::Null => filter.text(None, esc),
+		v => filter.text(Some(&v.text()), esc),
+	};
+	set_filter(app, id, column, &text);
+	if let Some(input) = app.stage.sqlite(id).and_then(|v| {
+		v.browse
+			.columns
+			.filters
+			.field(column)
+			.map(|f| f.handle.input)
+	}) {
+		app.ui.set_input_value(input, &text);
+		if filter == CellFilter::Range {
+			app.ui.focus(input);
+			let n = text.chars().count();
+			app.ui.select_input_range(input, n, n);
+		}
+	}
+}
+
+/// Focuses grid column `col`'s filter field (⌃⇧F on the current column).
+pub fn focus(app: &mut Tern, id: u64, col: usize) -> bool {
+	let Some(view) = app.stage.sqlite(id) else {
+		return false;
+	};
+	let filters = &view.browse.columns.filters;
+	let input = filters
+		.field(col)
+		.or_else(|| filters.fields.iter().min_by_key(|f| f.col))
+		.map(|f| f.handle.input);
+	let Some(input) = input else { return false };
+	app.ui.focus(input);
+	app.ui.select_input(input);
+	true
+}
+
+/// Focuses the global filter field.
+pub fn focus_global(app: &mut Tern, id: u64) {
+	let Some(input) = app
+		.stage
+		.sqlite(id)
+		.map(|v| v.browse.columns.filters.global.input)
+	else {
+		return;
+	};
+	app.ui.focus(input);
+	app.ui.select_input(input);
+}
+
+/// Writes `text` into grid column `col`'s field; with a `?` placeholder
+/// in `selection`, selects it so typing replaces it (DB4S
+/// `setFilterHelper`). Applies like typing does.
+fn put(app: &mut Tern, id: u64, col: usize, template: &filter::Template) {
+	let Some(input) = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.browse.columns.filters.field(col).map(|f| f.handle.input))
+	else {
+		return;
+	};
+	let text = template.text();
+	app.ui.set_input_value(input, &text);
+	app.ui.focus(input);
+	match template.selection() {
+		Some(r) => {
+			app.ui.select_input_range(input, r.start, r.end);
+			delay(app, id, col, &text);
+		},
+		None => set_filter(app, id, col, &text),
+	}
+}
+
+/// The filter field menu of grid column `col` (`None`: the global field)
+/// at viewport (`x`, `y`) (DB4S `FilterLineEdit::showContextMenu`).
+pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
+	let text = col
+		.and_then(|c| {
+			app.stage
+				.sqlite(id)?
+				.browse
+				.columns
+				.filters
+				.field(c)
+				.map(|f| f.handle)
+		})
+		.map(|h| h.value(&app.ui))
+		.unwrap_or_default();
+	let mut expr =
+		vec![MenuItem::new("What's this?").on_click(move |app: &mut Tern| help(app, id, x, y))];
+	if let Some(col) = col {
+		expr.push(MenuItem::separator());
+		for t in filter::PRESETS.iter().chain(&filter::HELPERS) {
+			if t == &filter::HELPERS[0] {
+				expr.push(MenuItem::separator());
+			}
+			let t = *t;
+			expr.push(MenuItem::new(t.label).on_click(move |app: &mut Tern| put(app, id, col, &t)));
+		}
+	}
+	let mut items = vec![MenuItem::submenu("Set filter expression", expr)];
+	if let Some(col) = col {
+		items.push(MenuItem::separator());
+		if text.is_empty() {
+			items.push(
+				MenuItem::new("Clear all conditional formats")
+					.on_click(move |app: &mut Tern| super::condformats::clear_column(app, id, col)),
+			);
+		} else {
+			let t = text;
+			items.push(MenuItem::new("Use for conditional format").on_click(move |app: &mut Tern| {
+				super::condformats::add_from_filter(app, id, col, &t);
+			}));
+		}
+		items.push(
+			MenuItem::new("Edit conditional formats…")
+				.sub(super::columns::caps(Chord::EditCondFormats))
+				.on_click(move |app: &mut Tern| super::condformats::open(app, id, col)),
+		);
+	}
+	menus::open_at(app, x, y, items);
+}
+
+/// Shows the filter grammar (DB4S's What's This) in a popover at
+/// viewport (`x`, `y`); Esc, a click or leaving it closes it.
+pub fn help(app: &mut Tern, id: u64, x: f32, y: f32) {
+	close_help(app, id);
+	let Some(root) = app.stage.sqlite(id).map(|v| v.root) else {
+		return;
+	};
+	let r = app.ui.rect(root);
+	let mut lines = filter::HELP.lines();
+	let lead = lines.next().unwrap_or_default().to_owned();
+	let ui = &mut app.ui;
+	let pop = ui!(ui, root =>
+		<div class="sq-help" role="dialog" aria-label="Filter expressions" tabindex="-1"
+			on:keydown={move |app: &mut Tern, ev| if ev.key == Some(Key::Escape) { ev.prevent(); ev.stop(); close_help(app, id) }}
+			on:pointerdown={move |app: &mut Tern, ev| { ev.stop(); close_help(app, id) }}
+			on:blur={move |app: &mut Tern, _| close_help(app, id)}>
+			<div class="sq-help-t">"Filter expressions"</div>
+			<p class="sq-help-s">{lead}</p>
+			<div ref=rows class="sq-help-rows"/>
+		</div>
+	);
+	for line in lines {
+		let line = line.trim();
+		if line.is_empty() {
+			continue;
+		}
+		match line.split_once('\t') {
+			Some((op, what)) => {
+				ui!(ui, pop.rows =>
+					<div class="sq-help-row"><code>{op.to_owned()}</code><span>{what.trim().to_owned()}</span></div>
+				);
+			},
+			_ => {
+				ui!(ui, pop.rows => <p class="sq-help-s">{line.to_owned()}</p>);
+			},
+		}
+	}
+	let left = (x - r.x).clamp(8.0, (r.w - 340.0).max(8.0));
+	let top = (y - r.y + 8.0).clamp(8.0, (r.h - 300.0).max(8.0));
+	ui.set_style_prop(pop.root, "left", &format!("{left}px"));
+	ui.set_style_prop(pop.root, "top", &format!("{top}px"));
+	ui.focus(pop.root);
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.browse.columns.filters.help = Some(pop.root);
+	}
+}
+
+/// Closes the grammar popover.
+fn close_help(app: &mut Tern, id: u64) {
+	let Some(node) = app
+		.stage
+		.sqlite_mut(id)
+		.and_then(|v| v.browse.columns.filters.help.take())
+	else {
+		return;
+	};
+	app.ui.remove(node);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::invalid;
+
+	#[test]
+	fn only_regex_filters_that_do_not_compile_are_invalid() {
+		assert!(invalid("/(/").is_some());
+		assert!(invalid("/^a+$/").is_none());
+		assert!(invalid(">5").is_none());
+		assert!(invalid("//").is_none(), "two slashes are a LIKE filter");
+	}
+}

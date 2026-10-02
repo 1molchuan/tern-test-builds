@@ -1,0 +1,893 @@
+//! Writing cells (DB4S `SqliteTableModel::setTypedData`, the editor
+//! delegate and `ExtendedTableWidget`'s edit actions).
+//!
+//! Every write goes through [`write_cell`] (or [`write_many`]): the value
+//! shows in the grid at once, then the connection runs
+//! [`stencil_sqlite::conn::Conn::update_record`] (an undo point each, so
+//! ⌘Z takes edits back one by one); the refetch after the job puts the
+//! database's truth back (a refused edit returns to the old value, with
+//! SQLite's message in a toast). Text is typed by the column's affinity
+//! ([`stencil_sqlite::conn::coerce_edit`]): numbers in integer and real
+//! columns, `0` for an emptied integer primary key; blobs and `NULL`
+//! are written as they are.
+//!
+//! The inline editor gets a list under it: a foreign-key column's values
+//! (`SELECT col FROM target [UNION SELECT NULL]`), or, below the
+//! completion threshold, the column's distinct non-empty values filtered
+//! by what is typed; ↑↓ pick, ⏎ commits.
+
+use stencil_kit::{
+	MenuItem, ToastLevel,
+	grid::{EditStart, Pos},
+};
+use stencil_sqlite::{
+	Pending, Value, conn::coerce_edit, filter::CellFilter, ident, query::rowid_value,
+};
+use stencil_ui::{DragData, EventKind, Key, NodeId, Ui, ui};
+
+use super::{Asked, Tab, clipboard, model::RowCount, tab, with_current};
+use crate::view::{Tern, sqlite::Reload};
+
+/// What the open inline editor lists under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListKind {
+	/// A foreign key's values (a dropdown: every value).
+	Foreign,
+	/// The column's values (a completer: those matching the text).
+	Complete,
+}
+
+/// The inline editor's extras.
+pub struct Editing {
+	/// The cell.
+	pub pos:     Pos,
+	/// The editor's text field.
+	input:       NodeId,
+	/// The box under it.
+	slot:        NodeId,
+	/// The list's kind.
+	kind:        ListKind,
+	/// The values, once loaded (`None` is `NULL`).
+	values:      Vec<Option<String>>,
+	/// Their query.
+	pending:     Option<Pending<Result<Vec<Option<String>>, String>>>,
+	/// The values the list shows now (indices into `values`).
+	shown:       Vec<usize>,
+	/// The highlighted row of `shown`.
+	highlighted: Option<usize>,
+}
+
+impl Editing {
+	/// The values the list shows (`state`).
+	pub fn choices(&self) -> Vec<String> {
+		self
+			.shown
+			.iter()
+			.map(|&i| {
+				self.values[i]
+					.clone()
+					.unwrap_or_else(|| String::from("NULL"))
+			})
+			.collect()
+	}
+}
+
+/// Reads grid cells for a copy (the rowid column is grid column 0).
+pub struct CopySource<'a> {
+	/// The tab.
+	pub tab: &'a Tab,
+}
+
+impl clipboard::Source for CopySource<'_> {
+	fn name(&self, col: usize) -> std::borrow::Cow<'_, str> {
+		match self.tab.meta.column(col) {
+			Some(c) => std::borrow::Cow::Borrowed(c.name.as_str()),
+			None => std::borrow::Cow::Owned(self.tab.query.rowid_header()),
+		}
+	}
+
+	fn value(&self, row: usize, col: usize) -> Option<&Value> {
+		if col == 0 {
+			self.tab.model.lead(row, 0)
+		} else {
+			self.tab.model.value(row, col - 1)
+		}
+	}
+
+	fn is_binary(&self, value: &Value) -> bool {
+		let encoding = self.tab.model.source().and_then(|s| s.encoding);
+		stencil_sqlite::data::value_is_binary(value, encoding)
+	}
+}
+
+/// Opens the inline editor on `p` (typing `text` into it when given);
+/// binary and long cells open Edit Cell instead.
+pub fn start(app: &mut Tern, id: u64, p: Pos, text: Option<&str>) {
+	let mut started = None;
+	with_current(app, id, &mut |ctx| started = Some(ctx.grid.edit(ctx.ui, ctx.model, p, text)));
+	match started {
+		Some(EditStart::Opened { input, slot }) => opened(app, id, p.row, p.col, input, slot),
+		Some(EditStart::Custom) => super::open_cell(app, id, p.row, p.col),
+		Some(EditStart::Denied) => denied(app, id, p.row, p.col),
+		None => {},
+	}
+}
+
+/// Commits the open inline editor.
+pub fn commit_open(app: &mut Tern, id: u64) {
+	let mut committed = None;
+	with_current(app, id, &mut |ctx| committed = ctx.grid.commit(ctx.ui));
+	closed(app, id);
+	if let Some((p, text)) = committed {
+		commit(app, id, p.row, p.col, &text);
+	}
+}
+
+/// Why cell (`row`, `col`) can't be edited, in a toast.
+pub fn denied(app: &mut Tern, id: u64, row: usize, col: usize) {
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let Some(tab) = view.browse.tab() else {
+		return;
+	};
+	let reason = if !view.writable() {
+		"The database is open read-only."
+	} else if col == 0 {
+		"The rowid column identifies the row; it isn't edited here."
+	} else if tab.meta.is_view && !tab.meta.editable {
+		"Views are read-only until editing is unlocked with a pseudo primary key (header menu ▸ \
+		 Unlock view editing)."
+	} else if !tab.meta.editable {
+		"This table can't be edited."
+	} else if tab.model.count() == RowCount::Unknown {
+		"The rows are still being counted."
+	} else if tab.meta.column(col).is_some_and(|c| c.generated) {
+		"Generated columns are computed by SQLite."
+	} else if tab
+		.meta
+		.column(col)
+		.is_some_and(|c| tab.query.formats.contains_key(&c.name))
+	{
+		"The column shows through a display format; reset it to edit the stored value."
+	} else if tab.model.row(row).is_none() {
+		"The row is still loading."
+	} else {
+		"This cell can't be edited."
+	};
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Read-only cell", reason);
+}
+
+/// The inline editor opened on (`row`, `col`): loads its list (foreign
+/// values or completions) and wires its keys once.
+pub fn opened(app: &mut Tern, id: u64, row: usize, col: usize, input: NodeId, slot: NodeId) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let threshold = view.browse.threshold;
+	let Some(tab) = view.browse.tab() else {
+		return;
+	};
+	let Some(meta) = tab.meta.column(col).cloned() else {
+		return;
+	};
+	let table = tab.table.clone();
+	let rows = tab.model.rows();
+	let (kind, sql) = match &meta.fk {
+		Some((target, column)) => {
+			let mut sql = format!("SELECT {} FROM {}", ident::quote(column), target.qualified());
+			if !meta.not_null {
+				sql.push_str(" UNION SELECT NULL");
+			}
+			(ListKind::Foreign, Some(sql))
+		},
+		None if rows <= threshold => {
+			let c = ident::quote(&meta.name);
+			(
+				ListKind::Complete,
+				Some(format!(
+					"SELECT DISTINCT {c} FROM {} WHERE {c} IS NOT NULL AND CAST({c} AS TEXT) <> '' \
+					 ORDER BY 1",
+					table.qualified()
+				)),
+			)
+		},
+		None => (ListKind::Complete, None),
+	};
+	let pending = match (sql, view.db.as_ref()) {
+		(Some(sql), Some(db)) => Some(db.call(move |c| {
+			c.fetch_all(&sql, None)
+				.map_err(|e| e.to_string())
+				.map(|rows| {
+					rows
+						.rows
+						.into_iter()
+						.map(|r| {
+							r.into_iter()
+								.next()
+								.filter(|v| !v.is_null())
+								.map(|v| v.text().into_owned())
+						})
+						.collect()
+				})
+		})),
+		_ => None,
+	};
+	let fresh = !view.browse.wired.contains(&input);
+	if fresh {
+		view.browse.wired.push(input);
+	}
+	view.browse.editing = Some(Editing {
+		pos: Pos::new(row, col),
+		input,
+		slot,
+		kind,
+		values: Vec::new(),
+		pending,
+		shown: Vec::new(),
+		highlighted: None,
+	});
+	if fresh {
+		app.ui
+			.on(input, EventKind::Input, move |app: &mut Tern, _| refilter(app, id));
+		app.ui
+			.on(input, EventKind::KeyDown, move |app: &mut Tern, ev| list_key(app, id, ev));
+	}
+}
+
+/// The inline editor closed.
+pub fn closed(app: &mut Tern, id: u64) {
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.browse.editing = None;
+	}
+}
+
+/// Takes the editor list's values when they land; whether they did.
+pub fn poll(app: &mut Tern, id: u64) -> bool {
+	let Some(editing) = app
+		.stage
+		.sqlite_mut(id)
+		.and_then(|v| v.browse.editing.as_mut())
+	else {
+		return false;
+	};
+	let Some(result) = editing.pending.as_mut().and_then(Pending::take) else {
+		return false;
+	};
+	editing.pending = None;
+	editing.values = result.unwrap_or_default();
+	refilter(app, id);
+	true
+}
+
+/// Re-lists the editor's values for what is typed.
+fn refilter(app: &mut Tern, id: u64) {
+	let Tern { ui, stage, .. } = app;
+	let Some(editing) = stage.sqlite_mut(id).and_then(|v| v.browse.editing.as_mut()) else {
+		return;
+	};
+	let typed = ui.input_value(editing.input).to_owned();
+	editing.shown = match editing.kind {
+		ListKind::Foreign => (0..editing.values.len()).collect(),
+		ListKind::Complete => {
+			let texts: Vec<String> = editing
+				.values
+				.iter()
+				.map(|v| v.clone().unwrap_or_default())
+				.collect();
+			stencil_kit::suggest(&texts, &typed)
+				.into_iter()
+				.filter(|&i| texts[i] != typed)
+				.take(50)
+				.collect()
+		},
+	};
+	editing.highlighted = match editing.kind {
+		ListKind::Foreign => editing
+			.shown
+			.iter()
+			.position(|&i| editing.values[i].as_deref() == Some(typed.as_str())),
+		ListKind::Complete => None,
+	};
+	render_list(ui, editing, id);
+}
+
+/// Draws the editor's list into its slot.
+fn render_list(ui: &mut Ui<Tern>, editing: &Editing, id: u64) {
+	ui.clear_children(editing.slot);
+	if editing.shown.is_empty() {
+		return;
+	}
+	let list = ui!(ui, editing.slot =>
+		<div class="sq-br-list" role="listbox" aria-label={match editing.kind { ListKind::Foreign => "Referenced values", ListKind::Complete => "Values in this column" }}/>
+	);
+	for (n, &i) in editing.shown.iter().enumerate() {
+		let value = editing.values[i].clone();
+		let text = value.clone().unwrap_or_else(|| String::from("NULL"));
+		let chosen = value.clone();
+		let r = ui!(ui, list.root =>
+			<div class="sq-br-opt" role="option"
+				on:pointerdown={move |app: &mut Tern, ev| { ev.prevent(); choose(app, id, chosen.clone()); }}>
+				{text}
+			</div>
+		);
+		ui.toggle_class(r.root, "null", value.is_none());
+		ui.toggle_class(r.root, "on", editing.highlighted == Some(n));
+		ui.set_attr(
+			r.root,
+			"aria-selected",
+			if editing.highlighted == Some(n) {
+				"true"
+			} else {
+				"false"
+			},
+		);
+	}
+}
+
+/// ↑↓ in the editor move through its list, putting the value in the
+/// field (⏎ then commits it, as the grid's editor does).
+fn list_key(app: &mut Tern, id: u64, ev: &mut stencil_ui::Event) {
+	let Tern { ui, stage, .. } = app;
+	let Some(editing) = stage.sqlite_mut(id).and_then(|v| v.browse.editing.as_mut()) else {
+		return;
+	};
+	if editing.shown.is_empty() {
+		return;
+	}
+	let last = editing.shown.len() - 1;
+	let next = match ev.key {
+		Some(Key::Down) => editing.highlighted.map_or(0, |h| (h + 1).min(last)),
+		Some(Key::Up) => match editing.highlighted {
+			Some(h) => h.saturating_sub(1),
+			None => return,
+		},
+		_ => return,
+	};
+	ev.prevent();
+	ev.stop();
+	editing.highlighted = Some(next);
+	let text = editing.values[editing.shown[next]]
+		.clone()
+		.unwrap_or_default();
+	ui.set_input_value(editing.input, &text);
+	render_list(ui, editing, id);
+}
+
+/// A click on a listed value: it is written (a foreign key's `NULL` too).
+fn choose(app: &mut Tern, id: u64, value: Option<String>) {
+	let Some(pos) = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.browse.editing.as_ref())
+		.map(|e| e.pos)
+	else {
+		return;
+	};
+	with_current(app, id, &mut |ctx| {
+		ctx.grid.cancel(ctx.ui);
+	});
+	closed(app, id);
+	match value {
+		Some(text) => commit(app, id, pos.row, pos.col, &text),
+		None => {
+			if let Some(rowid) = rowid_of(app, id, pos.row) {
+				write_cell(app, id, pos.row, pos.col, &rowid, Value::Null);
+			}
+		},
+	}
+	app.render();
+}
+
+/// Row `row`'s identity in block `id`'s current tab, when loaded.
+fn rowid_of(app: &Tern, id: u64, row: usize) -> Option<Value> {
+	app.stage
+		.sqlite(id)
+		.and_then(tab)
+		.and_then(|t| t.model.lead(row, 0))
+		.cloned()
+}
+
+/// An inline edit of cell (`row`, `col`) to `text` committed: typed by
+/// the column's affinity and written (unchanged text writes nothing).
+pub fn commit(app: &mut Tern, id: u64, row: usize, col: usize, text: &str) {
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	let Some(meta) = tab.meta.column(col) else {
+		return;
+	};
+	let Some(rowid) = tab.model.lead(row, 0).cloned() else {
+		return;
+	};
+	let old = tab.model.value(row, col - 1);
+	if old.is_some_and(|v| !v.is_null() && v.text() == text) {
+		return;
+	}
+	let Some(column) = meta.edit else {
+		return;
+	};
+	write_cell(app, id, row, col, &rowid, coerce_edit(text, column));
+}
+
+/// Writes `value` into grid cell (`row`, `col`) of the record `rowid`.
+pub fn write_cell(app: &mut Tern, id: u64, row: usize, col: usize, rowid: &Value, value: Value) {
+	write_many(app, id, vec![(row, col, rowid.clone(), value)], None);
+}
+
+/// One cell write: grid row and column, the record, the value.
+type Write = (usize, usize, Value, Value);
+
+/// Writes `writes` in one job (one undo point each), showing them at
+/// once; the toast says `done` (or describes a single edit).
+pub fn write_many(app: &mut Tern, id: u64, writes: Vec<Write>, done: Option<String>) {
+	if writes.is_empty() {
+		return;
+	}
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	if !view.writable() {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Read-only database",
+			"Reopen it writable to edit.",
+		);
+		return;
+	}
+	let Some(tab) = view.browse.tab_mut() else {
+		return;
+	};
+	let table = tab.table.clone();
+	let pseudo = tab.meta.pseudo_pk.clone();
+	let mut jobs = Vec::with_capacity(writes.len());
+	for (row, col, rowid, value) in writes {
+		let Some(meta) = tab.meta.column(col).cloned() else {
+			continue;
+		};
+		tab.model.set_value(row, col - 1, value.clone());
+		// An edit to the row's identity moves it (DB4S keeps its cached
+		// rowid in step).
+		if tab.meta.rowid_alias == Some(col - 1) && matches!(value, Value::Integer(_)) {
+			tab.model.set_lead(row, 0, value.clone());
+		} else if tab.query.rowid.contains(&meta.name) && tab.query.has_custom_rowid() {
+			let key: Vec<Value> = tab
+				.query
+				.rowid
+				.iter()
+				.filter_map(|r| tab.meta.columns.iter().position(|c| c.name == *r))
+				.filter_map(|i| tab.model.value(row, i).cloned())
+				.collect();
+			let new = if key.len() == 1 {
+				key[0].clone()
+			} else {
+				Value::Text(rowid_value(&key))
+			};
+			tab.model.set_lead(row, 0, new);
+		}
+		jobs.push((meta.name, rowid, value));
+	}
+	let done = done.unwrap_or_else(|| match jobs.as_slice() {
+		[(column, _, value)] => format!("Set {column} to {}", short(value)),
+		many => format!("Updated {} cells", many.len()),
+	});
+	let count = jobs.len();
+	view.exec(done, Reload::Status, move |c| {
+		for (column, rowid, value) in &jobs {
+			c.update_record(&table, column, rowid, value, &pseudo)?;
+		}
+		Ok(format!("{} · {count} {}", table, if count == 1 { "cell" } else { "cells" }))
+	});
+	app.render();
+}
+
+/// A value for a toast: `NULL`, a blob's size, or the text cut short.
+fn short(value: &Value) -> String {
+	match value {
+		Value::Null => String::from("NULL"),
+		Value::Blob(b) => format!("a {}-byte blob", b.len()),
+		v => {
+			let text = v.text();
+			let cut = super::model::truncated(text, 40);
+			format!("“{cut}”")
+		},
+	}
+}
+
+/// The selected cells that may be written, in grid order (shown, not the
+/// rowid, editable columns, loaded rows): (row, col, rowid).
+fn writable_cells(tab: &Tab) -> Vec<(usize, usize, Value)> {
+	let Some(picked) = clipboard::pick(tab.grid.selection(), |c| tab.grid.is_hidden(c)) else {
+		return Vec::new();
+	};
+	let mut out = Vec::new();
+	for &row in &picked.rows {
+		let Some(rowid) = tab.model.lead(row, 0) else {
+			continue;
+		};
+		for &col in &picked.cols {
+			if col == 0 || !picked.contains(row, col) {
+				continue;
+			}
+			if tab
+				.meta
+				.column(col)
+				.is_some_and(|c| !c.generated && !tab.query.formats.contains_key(&c.name))
+			{
+				out.push((row, col, rowid.clone()));
+			}
+		}
+	}
+	out
+}
+
+/// Set to NULL (⌥⌫): every selected cell, unless a column is `NOT NULL`
+/// (then nothing changes and a warning says which).
+pub fn set_null(app: &mut Tern, id: u64) {
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	let cells = writable_cells(tab);
+	if let Some(&(_, col, _)) = cells
+		.iter()
+		.find(|(_, c, _)| tab.meta.column(*c).is_some_and(|m| m.not_null))
+	{
+		let name = tab
+			.meta
+			.column(col)
+			.map(|c| c.name.clone())
+			.unwrap_or_default();
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Can't set the selection to NULL",
+			&format!("Column {name} has a NOT NULL constraint."),
+		);
+		return;
+	}
+	let n = cells.len();
+	let writes = cells
+		.into_iter()
+		.map(|(r, c, k)| (r, c, k, Value::Null))
+		.collect();
+	write_many(
+		app,
+		id,
+		writes,
+		Some(if n == 1 {
+			String::from("Set to NULL")
+		} else {
+			format!("Set {n} cells to NULL")
+		}),
+	);
+}
+
+/// Delete (⌦/⌫): whole selected records are deleted; else the selected
+/// cells become empty text (DB4S).
+pub fn clear_or_delete(app: &mut Tern, id: u64) {
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	if !tab
+		.grid
+		.selection()
+		.full_rows(tab.meta.columns.len() + 1)
+		.is_empty()
+	{
+		super::records::delete(app, id);
+		return;
+	}
+	clear(app, id);
+}
+
+/// Empty cells (⌫): the selected cells become empty text; never deletes
+/// records (DB4S's Backspace).
+pub fn clear(app: &mut Tern, id: u64) {
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	let cells = writable_cells(tab);
+	let n = cells.len();
+	let writes = cells
+		.into_iter()
+		.map(|(r, c, k)| (r, c, k, Value::Text(String::new())))
+		.collect();
+	write_many(
+		app,
+		id,
+		writes,
+		Some(if n == 1 {
+			String::from("Emptied a cell")
+		} else {
+			format!("Emptied {n} cells")
+		}),
+	);
+}
+
+/// Cut (⌘X): copies, then empties the cells (`''` in `NOT NULL`
+/// columns, `NULL` elsewhere).
+pub fn cut(app: &mut Tern, id: u64) {
+	if !super::copy_as(app, id, clipboard::Copy::Plain) {
+		return;
+	}
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	let writes: Vec<Write> = writable_cells(tab)
+		.into_iter()
+		.map(|(r, c, k)| {
+			let empty = if tab.meta.column(c).is_some_and(|m| m.not_null) {
+				Value::Text(String::new())
+			} else {
+				Value::Null
+			};
+			(r, c, k, empty)
+		})
+		.collect();
+	let n = writes.len();
+	write_many(app, id, writes, Some(format!("Cut {n} {}", if n == 1 { "cell" } else { "cells" })));
+}
+
+/// Copy cell above (⌘'): binary values are copied at once; text opens
+/// the inline editor with the value above (DB4S, like a spreadsheet).
+pub fn copy_above(app: &mut Tern, id: u64) {
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	let Some(p) = tab.grid.current().filter(|p| p.row > 0 && p.col > 0) else {
+		return;
+	};
+	let Some(above) = tab.model.value(p.row - 1, p.col - 1).cloned() else {
+		return;
+	};
+	if tab.model.is_binary(p.row - 1, p.col - 1) {
+		if let Some(rowid) = tab.model.lead(p.row, 0).cloned() {
+			write_cell(app, id, p.row, p.col, &rowid, above);
+		}
+		return;
+	}
+	let text = above.text().into_owned();
+	start(app, id, p, Some(&text));
+}
+
+/// Pastes `data` into block `id`'s selection (DB4S `paste`): an image
+/// alone goes into the first cell as PNG; our own copy pastes its exact
+/// values; other text is parsed as tab-separated; a single value fills
+/// the selection; a shape mismatch asks first. Whether it took it.
+pub fn paste(app: &mut Tern, id: u64, data: stencil_window::ClipboardData) -> bool {
+	let Some(view) = app.stage.sqlite(id) else {
+		return false;
+	};
+	let Some(tab) = view.browse.tab() else {
+		return false;
+	};
+	if !super::editable(view, tab) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Can't paste here",
+			"The grid is read-only.",
+		);
+		return true;
+	}
+	let Some(bounds) = tab.grid.selection().bounds() else {
+		return false;
+	};
+	if data.text.is_none()
+		&& let Some(image) = &data.image
+	{
+		let Some(bytes) = png(image) else {
+			return false;
+		};
+		let first = bounds.rows.start;
+		let col = (bounds.cols.start..bounds.cols.end)
+			.find(|&c| c > 0 && !tab.grid.is_hidden(c))
+			.unwrap_or(1);
+		if let Some(rowid) = tab.model.lead(first, 0).cloned() {
+			write_many(
+				app,
+				id,
+				vec![(first, col, rowid, Value::Blob(bytes))],
+				Some(String::from("Pasted an image")),
+			);
+		}
+		return true;
+	}
+	let Some(text) = data.text.as_deref() else {
+		return false;
+	};
+	let ours = view.browse.clip.as_ref().filter(|c| {
+		c.text == text
+			|| data
+				.html
+				.as_deref()
+				.is_some_and(|h| h.contains(clipboard::STAMP) && c.html.as_deref() == Some(h))
+	});
+	let rows: Vec<Vec<Option<Value>>> = match ours {
+		Some(clip) => clip.buffer.clone(),
+		None => clipboard::parse(text)
+			.into_iter()
+			.map(|r| r.into_iter().map(|f| f.map(Value::Text)).collect())
+			.collect(),
+	};
+	let shown: Vec<usize> = (1..=tab.meta.columns.len())
+		.filter(|&c| !tab.grid.is_hidden(c))
+		.collect();
+	let cols = bounds.cols.start.max(1)..bounds.cols.end.max(2);
+	let Some(plan) = clipboard::plan(&rows, (bounds.rows, cols), tab.model.rows(), &shown) else {
+		return true;
+	};
+	if plan.mismatch {
+		let dialog = app.system.message_box(stencil_window::MessageBox {
+			kind:     stencil_window::MessageKind::Question,
+			title:    Some(String::from("Paste anyway?")),
+			message:  String::from("The clipboard holds more cells than the range selected."),
+			detail:   Some(String::from("Pasting writes past the selection, from its first cell.")),
+			buttons:  vec![String::from("Paste"), String::from("Cancel")],
+			default:  0,
+			cancel:   Some(1),
+			checkbox: None,
+		});
+		super::super::track(app, dialog, id, super::super::AreaAsk::Browse(Asked::Paste(plan)));
+		return true;
+	}
+	write_plan(app, id, plan);
+	true
+}
+
+/// Writes a paste's planned cells (text typed by affinity, blobs and
+/// `NULL` as they are; unloaded rows and read-only columns skipped).
+pub fn write_plan(app: &mut Tern, id: u64, plan: clipboard::Plan) {
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	let mut writes = Vec::with_capacity(plan.writes.len());
+	for (row, col, value) in plan.writes {
+		let (Some(rowid), Some(meta)) = (tab.model.lead(row, 0), tab.meta.column(col)) else {
+			continue;
+		};
+		if meta.generated || tab.query.formats.contains_key(&meta.name) {
+			continue;
+		}
+		let value = match value {
+			None => Value::Null,
+			Some(Value::Text(t)) => meta
+				.edit
+				.map_or(Value::Text(t.clone()), |e| coerce_edit(&t, e)),
+			Some(v) => v,
+		};
+		writes.push((row, col, rowid.clone(), value));
+	}
+	let n = writes.len();
+	write_many(
+		app,
+		id,
+		writes,
+		Some(format!("Pasted {n} {}", if n == 1 { "cell" } else { "cells" })),
+	);
+}
+
+/// A clipboard bitmap as PNG bytes.
+fn png(image: &stencil_window::Image) -> Option<Vec<u8>> {
+	let mut out = Vec::new();
+	stencil_image::encode_png(image.width, image.height, &image.pixels, &mut out).ok()?;
+	Some(out)
+}
+
+/// Image `bytes` as a clipboard bitmap (a plain copy of one image cell).
+pub fn clipboard_image(bytes: &[u8]) -> Option<stencil_window::Image> {
+	let format = stencil_image::Format::sniff(bytes)?;
+	let bitmap = stencil_image::decode(format, bytes, stencil_image::Limits {
+		side:   16384,
+		pixels: 128 * 1024 * 1024,
+	})
+	.ok()?;
+	Some(stencil_window::Image {
+		width:    bitmap.width,
+		height:   bitmap.height,
+		scale:    1.0,
+		pixels:   std::sync::Arc::from(bitmap.pixels.as_slice()),
+		template: false,
+	})
+}
+
+/// Something dropped on cell (`row`, `col`): a file's bytes or the text
+/// go into it (DB4S `dropMimeData`; a `.csv` file offers its import).
+pub fn dropped(app: &mut Tern, id: u64, row: usize, col: usize, data: &DragData) {
+	let Some(rowid) = rowid_of(app, id, row) else {
+		return;
+	};
+	if let Some(path) = data.files.first() {
+		if path
+			.extension()
+			.is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+			&& data.files.len() == 1
+			&& col == 0
+		{
+			super::dialogs::import_csv_paths(app, id, data.files.clone());
+			return;
+		}
+		match std::fs::read(path) {
+			Ok(bytes) => {
+				let value = match String::from_utf8(bytes) {
+					Ok(text) if !stencil_sqlite::data::is_binary(text.as_bytes(), None) => {
+						Value::Text(text)
+					},
+					Ok(text) => Value::Blob(text.into_bytes()),
+					Err(e) => Value::Blob(e.into_bytes()),
+				};
+				let name = path
+					.file_name()
+					.map(|n| n.to_string_lossy().into_owned())
+					.unwrap_or_default();
+				write_many(
+					app,
+					id,
+					vec![(row, col, rowid, value)],
+					Some(format!("Put {name} in the cell")),
+				);
+			},
+			Err(e) => stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't read the file",
+				&e.to_string(),
+			),
+		}
+		return;
+	}
+	let text = data.text.clone().or_else(|| data.urls.first().cloned());
+	if let Some(text) = text {
+		commit(app, id, row, col, &text);
+	}
+}
+
+/// The cell menu's filter rows for cell `p`: Use as Exact Filter, the
+/// Use in Filter Expression ▸ submenu (DB4S `useAsFilter`) and Edit
+/// Conditional Formats….
+pub fn filter_items(id: u64, p: Pos) -> Vec<MenuItem<Tern>> {
+	let item = move |f: CellFilter| {
+		MenuItem::new(f.label()).on_click(move |app: &mut Tern| use_as_filter(app, id, p, f))
+	};
+	vec![
+		item(CellFilter::Exact).lead(stencil_icons::Icon::Funnel),
+		MenuItem::submenu(
+			"Use in Filter Expression",
+			CellFilter::ALL[1..].iter().map(|&f| item(f)).collect(),
+		),
+		MenuItem::new("Edit Conditional Formats…")
+			.lead(stencil_icons::Icon::Palette)
+			.on_click(move |app: &mut Tern| super::condformats::open(app, id, p.col)),
+		MenuItem::separator(),
+	]
+}
+
+/// Sets cell `p`'s column filter from its value through `f`.
+fn use_as_filter(app: &mut Tern, id: u64, p: Pos, f: CellFilter) {
+	let Some(value) = app
+		.stage
+		.sqlite(id)
+		.and_then(tab)
+		.and_then(|t| t.model.value(p.row, p.col.checked_sub(1)?))
+		.cloned()
+	else {
+		return;
+	};
+	super::filters::use_as_filter(app, id, p.col, f, &value);
+	app.render();
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_sqlite::Value;
+
+	use super::short;
+
+	#[test]
+	fn toast_values_are_short() {
+		assert_eq!(short(&Value::Null), "NULL");
+		assert_eq!(short(&Value::Blob(vec![1, 2])), "a 2-byte blob");
+		assert_eq!(short(&Value::Text("x".repeat(50))), format!("“{} ...”", "x".repeat(40)));
+	}
+}

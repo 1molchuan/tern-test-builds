@@ -1082,7 +1082,7 @@ impl Session {
 	/// Puts new block `id` on the `dir` side of pane `target` (the leaf a
 	/// `PiP` floats over), half and half, and focuses it; beside the focused
 	/// pane when `target` is gone.
-	fn split_file(&mut self, target: u64, id: u64, dir: Dir) {
+	pub(super) fn split_file(&mut self, target: u64, id: u64, dir: Dir) {
 		let target = self.pip(target).map_or(target, |p| p.owner);
 		let split = self.id_on(hosts::host_of(target));
 		let placed = self

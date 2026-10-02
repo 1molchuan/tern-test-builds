@@ -54,6 +54,11 @@ rustc-hash.workspace = true
 rustls.workspace = true
 sha1.workspace = true
 ssh-key.workspace = true
+# SQLite blocks' database engine (bundled SQLite on a worker thread).
+stencil-sqlite.workspace = true
+# Browse Data: conditional formats' `/regex/` conditions and table encodings.
+encoding_rs.workspace = true
+regex.workspace = true
 tokio.workspace = true
 
 # The remote service's host key and access policy: it serves from a Unix

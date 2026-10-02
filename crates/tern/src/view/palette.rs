@@ -174,6 +174,8 @@ enum Action {
 	/// Run git row `n` of [`Palette::git`].
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Git(usize),
+	/// Run a SQLite block action in the focused block.
+	Sqlite(super::keymap::SqliteChord),
 }
 
 /// One candidate row.
@@ -558,6 +560,20 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 	out.extend(space_items(app, query, false));
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	out.extend(git_items(app, query));
+	// The focused SQLite block's actions (the block's and its area's).
+	#[cfg(not(target_arch = "wasm32"))]
+	for chord in super::sqlite::palette_chords(app) {
+		let action = super::keymap::Action::Sqlite(chord);
+		out.push(Item {
+			action: Action::Sqlite(chord),
+			group:  "Database",
+			icon:   Icon::Database,
+			label:  chord.label().to_owned(),
+			sub:    String::new(),
+			keys:   super::keymap::shown_caps(&action),
+			danger: chord == super::keymap::SqliteChord::Close,
+		});
+	}
 	for command in Command::ALL.into_iter().filter(|c| c.available(app)) {
 		let sub = match command {
 			Command::Theme => s
@@ -977,6 +993,10 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 			}
 		},
 		Action::Run(command) => command.run(app),
+		#[cfg(not(target_arch = "wasm32"))]
+		Action::Sqlite(chord) => super::sqlite::run_chord(app, chord),
+		#[cfg(target_arch = "wasm32")]
+		Action::Sqlite(_) => {},
 		Action::OpenFile(..) => {},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(_) => {},

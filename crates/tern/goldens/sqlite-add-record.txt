@@ -1,0 +1,27 @@
+# SQLite block: Add Record (DB4S's Insert Values dialog) on the sample
+# fixture: tracks first (key, foreign-key links, NOT NULL bold, a default
+# shown as the blank's placeholder; nothing entered: DEFAULT VALUES), then
+# values typed and one set to NULL; cancelled. Then genres: a name that
+# already exists fails on its UNIQUE constraint (the dialog stays open with
+# SQLite's message), another one is inserted and shows in Browse Data.
+ready
+sqlite fixture sample
+zoom
+sqlite dialogs add-record tracks
+shot sqlite-add-record
+sqlite dialogs value 2 1
+sqlite dialogs value 4 9
+sqlite dialogs value 5 "Night Drive"
+sqlite dialogs null 3
+sqlite dialogs value 6 241000
+shot sqlite-add-record-filled
+sqlite dialogs cancel
+sqlite dialogs add-record genres
+sqlite dialogs value 2 Ambient
+sqlite dialogs accept
+shot sqlite-add-record-error
+sqlite dialogs value 2 Shoegaze
+sqlite dialogs accept
+sqlite area browse
+sqlite browse table genres
+shot sqlite-add-record-inserted

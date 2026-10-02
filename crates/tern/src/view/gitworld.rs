@@ -58,7 +58,7 @@ use stencil_window::{CommandError, Settle};
 
 use super::{
 	Tern,
-	git::{self, Origin, changes, dialog, diff, editor, graph, menus, peek, refs},
+	git::{self, GitView, Origin, changes, dialog, diff, editor, graph, menus, peek, refs},
 };
 use crate::{filetree::FilesTab, session::Pane};
 

@@ -1,0 +1,10 @@
+# SQLite block, Edit Pragmas area: the sample fixture's 18 pragmas in their
+# groups, journal mode and foreign keys edited (marked, the foot counting 2
+# changes with Reset and Save ⌘⏎).
+ready
+sqlite fixture sample
+zoom
+sqlite area pragmas
+sqlite pragmas set journal_mode WAL
+sqlite pragmas set foreign_keys off
+shot sqlite-pragmas

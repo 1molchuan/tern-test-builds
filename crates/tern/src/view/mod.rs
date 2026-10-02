@@ -93,6 +93,8 @@ pub mod sessions;
 pub mod sessworld;
 pub mod shell;
 pub mod sidebar;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sqlite;
 pub mod stage;
 pub mod surface;
 pub mod tabbar;
@@ -138,6 +140,14 @@ const SHEETS: &[(&str, &str)] = &[
 	("prefs.css", include_str!("../../styles/prefs.css")),
 	("files.css", include_str!("../../styles/files.css")),
 	("procs.css", include_str!("../../styles/procs.css")),
+	("sqlite.css", include_str!("../../styles/sqlite.css")),
+	("sqlite-browse.css", include_str!("../../styles/sqlite-browse.css")),
+	("sqlite-cell.css", include_str!("../../styles/sqlite-cell.css")),
+	("sqlite-plot.css", include_str!("../../styles/sqlite-plot.css")),
+	("sqlite-columns.css", include_str!("../../styles/sqlite-columns.css")),
+	("sqlite-dialogs.css", include_str!("../../styles/sqlite-dialogs.css")),
+	("sqlite-execute.css", include_str!("../../styles/sqlite-execute.css")),
+	("sqlite-structure.css", include_str!("../../styles/sqlite-structure.css")),
 	("studio.css", include_str!("../../styles/studio.css")),
 	("pip.css", include_str!("../../styles/pip.css")),
 	("complete.css", include_str!("../../styles/complete.css")),
@@ -265,6 +275,9 @@ pub struct Tern {
 	pub files:          file::Files,
 	/// The process blocks' sampler and samples.
 	pub procs:          procs::Procs,
+	/// The SQLite blocks' wake, native dialogs and pending projects.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub sqlite:         sqlite::Sqlite,
 	/// The force-click peek over a file block.
 	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
@@ -376,6 +389,8 @@ impl Tern {
 			pip: pip::Pips::default(),
 			files: file::Files::default(),
 			procs: procs::Procs::default(),
+			#[cfg(not(target_arch = "wasm32"))]
+			sqlite: sqlite::Sqlite::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
 			automation: automation::Automation::default(),
@@ -504,6 +519,8 @@ impl Tern {
 		procs::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git::poll(self);
+		#[cfg(not(target_arch = "wasm32"))]
+		sqlite::poll(self);
 		termlinks::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		hosts::poll(self);

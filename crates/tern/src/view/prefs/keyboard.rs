@@ -40,6 +40,7 @@ const TOPICS: &[&str] = &[
 	"Window",
 	"Typing",
 	"Editor",
+	"Databases",
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	"Git",
 ];
@@ -214,7 +215,11 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 	let keymap = keymap::current();
 	let defaults = Keymap::defaults(settings);
 	let mut all: Vec<&Action> = Vec::new();
-	let commands: Vec<Action> = Command::ALL.into_iter().map(Action::Run).collect();
+	let commands: Vec<Action> = Command::ALL
+		.into_iter()
+		.map(Action::Run)
+		.chain(keymap::SqliteChord::all().into_iter().map(Action::Sqlite))
+		.collect();
 	let bound = keymap.binds().iter().chain(defaults.binds());
 	for action in bound.flat_map(|(_, actions)| actions).chain(&commands) {
 		if !all.contains(&action) {
@@ -516,6 +521,7 @@ fn label(action: &Action) -> String {
 		Action::Markdown(chord) => words(chord.id()),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(key) => words(key.id()),
+		Action::Sqlite(chord) => chord.label().trim_end_matches('…').to_owned(),
 	}
 }
 
@@ -530,6 +536,7 @@ fn hint(action: &Action) -> String {
 		Action::Markdown(_) => "In rendered Markdown.",
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(_) => "In git blocks and the Files pane's Changes and Refs tabs.",
+		Action::Sqlite(_) => "In SQLite blocks.",
 		_ => "",
 	};
 	if when.is_empty() {
@@ -556,8 +563,9 @@ fn place(action: &Action) -> (usize, usize) {
 		Action::Edge(_) => (2, at(Command::ScrollTop)),
 		Action::Send(_) => (4, 0),
 		Action::Edit(_) | Action::Code(_) | Action::Markdown(_) => (5, 0),
+		Action::Sqlite(_) => (6, 0),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		Action::Git(_) => (6, 0),
+		Action::Git(_) => (7, 0),
 		Action::Run(command) => (topic(*command), at(*command)),
 	}
 }
@@ -593,6 +601,11 @@ const fn topic(command: Command) -> usize {
 		| Command::NewBrowserBlock
 		| Command::NewProcessBlock
 		| Command::NewGitBlock
+		| Command::NewDatabase
+		| Command::NewMemoryDatabase
+		| Command::OpenDatabase
+		| Command::OpenDatabaseReadOnly
+		| Command::OpenRecentDatabase
 		| Command::OpenUrlInSplit
 		| Command::FocusAddress
 		| Command::SplitRight

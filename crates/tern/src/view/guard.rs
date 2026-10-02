@@ -8,7 +8,10 @@
 //! says whether a message box ([`super::ask::close`]) asks first: never,
 //! when a program other than an idle shell would end, or always. Closing the
 //! window only disconnects (its programs keep running in the daemon), so the
-//! lock leaves it alone; the confirmation still applies.
+//! lock leaves it alone; the confirmation still applies. SQLite blocks with
+//! unwritten changes (or in-memory data) ask Write / Discard / Cancel before
+//! any of these, the window and quitting included
+//! (`super::sqlite::guard_close`).
 
 use stencil_kit::ToastLevel;
 
@@ -47,6 +50,12 @@ pub fn close(app: &mut Tern, target: Target) {
 		app.render();
 		return;
 	}
+	// Databases with unwritten changes (or in-memory data) ask Write /
+	// Discard / Cancel first; the answer comes back here.
+	#[cfg(not(target_arch = "wasm32"))]
+	if super::sqlite::guard_close(app, target) {
+		return;
+	}
 	let running = running(app, target);
 	if asks(app.session.settings.confirm_close, running.len()) {
 		super::ask::close(app, target, &running);
@@ -58,6 +67,11 @@ pub fn close(app: &mut Tern, target: Target) {
 /// The window's close button was pressed: whether to keep it open, asking
 /// first as [`close`] does (the answer closes it on the next sync).
 pub fn window_requested(app: &mut Tern) -> bool {
+	// Closing the window closes its database connections.
+	#[cfg(not(target_arch = "wasm32"))]
+	if super::sqlite::guard_close(app, Target::Window) {
+		return true;
+	}
 	let running = running(app, Target::Window);
 	if !asks(app.session.settings.confirm_close, running.len()) {
 		return false;

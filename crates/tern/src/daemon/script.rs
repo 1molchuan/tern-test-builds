@@ -49,12 +49,16 @@ use crate::{
 		DEFAULT_SPACE,
 		attach::{SavedPane, SavedSpace, SavedTab, Structure},
 		file::SavedFile,
-		pip::{BROWSER_SIZE, FILE_SIZE, PROCS_SIZE, TERMINAL_SIZE},
+		pip::{BROWSER_SIZE, FILE_SIZE, PROCS_SIZE, SQLITE_SIZE, TERMINAL_SIZE},
 	},
 };
 
 /// The block name for the focused block of the tab shown.
 pub const FOCUSED: &str = "@focused";
+
+/// What [`Block::sqlite`] says for an in-memory database (SQLite's own
+/// name for one).
+pub const MEMORY_DB: &str = ":memory:";
 
 /// The socket scripts reach: `$TERN_DAEMON_SOCKET`, else the daemon of the
 /// pane this runs in, else the user's ([`super::socket_path`]).
@@ -139,6 +143,9 @@ pub struct Block {
 	/// A git block's repository root.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub git:       Option<String>,
+	/// A SQLite block's database file (`:memory:` for an in-memory one).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub sqlite:    Option<String>,
 	/// Columns.
 	pub cols:      u16,
 	/// Rows.
@@ -205,6 +212,11 @@ impl Block {
 		}
 		if let Some(root) = &self.git {
 			return basename(root);
+		}
+		match self.sqlite.as_deref() {
+			Some(MEMORY_DB) => return String::from(crate::session::sqlite::MEMORY_TITLE),
+			Some(path) => return basename(path),
+			None => {},
 		}
 		basename(&self.program)
 	}
@@ -441,6 +453,11 @@ impl Script {
 			git: saved
 				.and_then(|p| p.git.as_ref())
 				.map(|g| g.root.to_string_lossy().into_owned()),
+			sqlite: saved.and_then(|p| p.sqlite.as_ref()).map(|b| {
+				b.target
+					.path()
+					.map_or_else(|| String::from(MEMORY_DB), |p| p.to_string_lossy().into_owned())
+			}),
 			cols: info.map_or(0, |p| p.cols),
 			rows: info.map_or(0, |p| p.rows),
 			exited: info.and_then(|p| p.exited),
@@ -545,6 +562,9 @@ impl Script {
 				if block.git.is_some() {
 					names.push(String::from("git"));
 				}
+				if block.sqlite.is_some() {
+					names.push(String::from("database"));
+				}
 				if processes
 					&& block.live
 					&& block.exited.is_none()
@@ -596,6 +616,7 @@ impl Script {
 			file: None,
 			procs: None,
 			git: None,
+			sqlite: None,
 			restored: false,
 			note: None,
 		}
@@ -1035,6 +1056,7 @@ impl Script {
 				file: Some(saved),
 				procs: None,
 				git: None,
+				sqlite: None,
 				restored: false,
 				note: None,
 			};
@@ -1719,6 +1741,7 @@ impl Structure {
 			Some(p) if p.file.is_some() => FILE_SIZE,
 			Some(p) if p.procs.is_some() => PROCS_SIZE,
 			Some(p) if p.git.is_some() => FILE_SIZE,
+			Some(p) if p.sqlite.is_some() => SQLITE_SIZE,
 			_ => TERMINAL_SIZE,
 		}
 	}
@@ -1836,6 +1859,7 @@ mod tests {
 			file: None,
 			procs: None,
 			git: None,
+			sqlite: None,
 			restored: false,
 			note: None,
 		}

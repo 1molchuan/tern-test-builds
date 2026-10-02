@@ -295,6 +295,20 @@ impl Doc {
 pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	let _span = tracing::debug_span!("file_open", path = %open.file.path.display()).entered();
 	open.file.path = resolve(app, &open.file);
+	// Databases and DB4S projects on this machine open in a SQLite block
+	// (every route lands here: Finder, `tern open`, the Files pane, drops,
+	// the palette).
+	#[cfg(not(target_arch = "wasm32"))]
+	if open.file.host == crate::session::hosts::LOCAL
+		&& super::sqlite::opens(&app.session.settings.sqlite, &open.file.path)
+	{
+		let how = match open.how {
+			// A preview never takes over a database.
+			Where::Preview | Where::Replace(_) => Where::Default,
+			how => how,
+		};
+		return super::sqlite::open_path(app, &open.file.path, false, how);
+	}
 	let opened = app.session.open_file(&open)?;
 	tracing::debug!(id = opened.id, path = %open.file.path.display(), "file block opened");
 	app.files.note_recent(&open.file);
@@ -342,6 +356,13 @@ pub fn associations() -> stencil_window::Associations {
 				"image/webp",
 			]),
 			kind("SVG drawing", FileRole::Editor, &["svg"], &["image/svg+xml"]),
+			kind("SQLite database", FileRole::Editor, &crate::settings::sqlite::EXTENSIONS, &[
+				"application/vnd.sqlite3",
+				"application/x-sqlite3",
+			]),
+			kind("DB Browser for SQLite project", FileRole::Editor, &["sqbpro"], &[
+				"application/x-sqbpro"
+			]),
 		],
 	}
 }
@@ -2630,7 +2651,22 @@ impl EditorHost for Tern {
 		Some(EditorMut { ui, view, doc })
 	}
 
+	fn code(&mut self, id: u64, slot: u32) -> Option<stencil_editor::CodeMut<'_, Self>> {
+		#[cfg(not(target_arch = "wasm32"))]
+		if super::sqlite::code_of(id).is_some() {
+			return super::sqlite::code(self, id);
+		}
+		let EditorMut { ui, view, doc } = self.editor(id)?;
+		let doc = doc?;
+		Some(stencil_editor::CodeMut { ui, view: view.code_mut(slot)?, doc })
+	}
+
 	fn edited(&mut self, id: u64, tx: &Transaction) {
+		#[cfg(not(target_arch = "wasm32"))]
+		if super::sqlite::code_of(id).is_some() {
+			super::sqlite::edited(self, id, tx);
+			return;
+		}
 		let Some(doc) = self.files.doc_of_block(id).map(|d| d.id) else {
 			return;
 		};
@@ -2813,6 +2849,11 @@ impl EditorHost for Tern {
 	}
 
 	fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {
+		#[cfg(not(target_arch = "wasm32"))]
+		if super::sqlite::code_of(id).is_some() {
+			super::sqlite::editor_menu(self, id, x, y, &at);
+			return;
+		}
 		if id == super::lightbox::BLOCK {
 			if let MenuContext::Image { pixel } = at {
 				super::lightbox::menu(self, x, y, pixel.is_some());
@@ -2844,6 +2885,10 @@ impl EditorHost for Tern {
 		if super::git::editor::keeps(self, press) {
 			return true;
 		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if super::sqlite::keeps(self, press) {
+			return true;
+		}
 		super::lightbox::keeps(self, &press.key, press.mods) || super::keys::kept_in_file(self, press)
 	}
 
@@ -2856,8 +2901,8 @@ impl EditorHost for Tern {
 	}
 
 	#[cfg_attr(
-		any(target_arch = "wasm32", target_os = "ios"),
-		expect(unused_variables, reason = "only git blocks size by their id")
+		target_arch = "wasm32",
+		expect(unused_variables, reason = "only git and SQLite blocks size by their id")
 	)]
 	fn set_font_size(&mut self, id: u64, px: u16) {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -2865,18 +2910,28 @@ impl EditorHost for Tern {
 			super::git::diff::set_font_size(self, id, px);
 			return;
 		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if super::sqlite::code_of(id).is_some() {
+			super::sqlite::set_font_size(self, id, px);
+			return;
+		}
 		self.session.set_font(px);
 		self.render();
 	}
 
 	#[cfg_attr(
-		any(target_arch = "wasm32", target_os = "ios"),
-		expect(unused_variables, reason = "only git blocks answer by their id")
+		target_arch = "wasm32",
+		expect(unused_variables, reason = "only git and SQLite blocks answer by their id")
 	)]
 	fn selection_changed(&mut self, id: u64) {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			super::git::editor::selection_changed(self, id);
+			return;
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if super::sqlite::code_of(id).is_some() {
+			super::sqlite::selection_changed(self, id);
 			return;
 		}
 		super::stage::sync_heads(self);
@@ -2922,6 +2977,12 @@ impl EditorHost for Tern {
 		if id == super::quicklook::BLOCK || id == super::lightbox::BLOCK {
 			return;
 		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if super::sqlite::code_of(id).is_some() {
+			super::menus::close(self);
+			super::sqlite::activate(self, id);
+			return;
+		}
 		super::menus::close(self);
 		if self.session.focus_id() != Some(id) {
 			self.session.focus(id);
@@ -2936,6 +2997,10 @@ impl EditorHost for Tern {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			return super::git::diff::media::image(self, id);
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if super::sqlite::code_of(id).is_some() {
+			return super::sqlite::image(self, id);
 		}
 		let EditorMut { ui, view, .. } = self.editor(id)?;
 		Some(stencil_editor::ImageMut { ui, view: view.image_mut()? })
@@ -2963,6 +3028,11 @@ impl EditorHost for Tern {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		if super::git::editor::hosts(self, id) {
 			super::git::editor::refused(self, id);
+			return;
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if super::sqlite::code_of(id).is_some() {
+			super::sqlite::refused(self, id);
 			return;
 		}
 		if let Some(view) = self.stage.file(id) {

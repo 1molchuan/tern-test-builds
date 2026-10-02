@@ -1,0 +1,919 @@
+//! The Execute SQL area (DB4S's third tab, `SqlExecutionArea`): SQL
+//! editor tabs over the results grid and the message pane, and the SQL
+//! Log drawer (DB4S's SQL Log dock).
+//!
+//! ```text
+//! .sq-area.sq-execute
+//!   .sq-x-bar      SQL 1 ● | Report.sql × | +      ▶ Execute ⌘⏎  ⇥ Line ⇧F5  ■ Stop  ⋯
+//!   .sv            the editor (one code view per tab) │ results / messages
+//!     .sq-x-eds    .sq-x-ed per tab (the current one shows)
+//!     .sv          .sq-x-res (count, Save results ▾, the grid) / .sq-x-msg
+//! ```
+//!
+//! [`tabs`] keeps the SQL tabs (their documents and code views, files,
+//! titles, the project's `sql_tabs`), [`run`] executes them statement by
+//! statement on the connection, [`results`] shows what the last
+//! row-returning statement returned and the message pane, [`complete`]
+//! completes as the user types, [`log`] is the SQL Log drawer and
+//! [`script`] the `sqlite execute …` world commands.
+//!
+//! Editors are code views keyed by synthetic editor ids
+//! ([`super::code_id`]: the block and the tab's key), so the editor's host
+//! callbacks ([`code`], [`edited`], [`menu`] …) land on the right tab.
+
+pub mod complete;
+mod log;
+mod results;
+mod run;
+mod script;
+mod tabs;
+
+use stencil_editor::{CodeMut, MenuContext, keys::Chord as CodeChord};
+use stencil_kit::{Axis, DialogHandle, Kbds, Split, SplitHandle};
+use stencil_sqlite::run::Scope;
+use stencil_textbuf::Transaction;
+use stencil_ui::{Component, Event, Key, KeyPress, NodeId, Ui, ui};
+use stencil_window::DialogResult;
+
+pub use self::{
+	log::{LogView, mount_log, sync_log},
+	results::{grid_event, load_all, plot_feed, select_rows, with_grid},
+	script::Script,
+	tabs::{flush, insert_text, open_sql, save_files},
+};
+use super::SqliteView;
+use crate::{
+	session::sqlite::SqliteBlock,
+	settings::sqlite::SqliteSettings,
+	view::{Tern, keymap::sqlite::execute::Key as Chord},
+};
+
+/// The Execute SQL area.
+pub struct ExecuteView {
+	/// `.sq-area.sq-execute`.
+	pub root:         NodeId,
+	/// The tab chips.
+	strip:            NodeId,
+	/// Execute all.
+	run_btn:          NodeId,
+	/// Execute current line.
+	line_btn:         NodeId,
+	/// Stop.
+	stop_btn:         NodeId,
+	/// The editor/results split's container.
+	frame:            NodeId,
+	/// Editor │ results.
+	split:            SplitHandle,
+	/// Results / messages.
+	lower:            SplitHandle,
+	/// The editors' container.
+	eds:              NodeId,
+	/// The results pane.
+	res:              results::Pane,
+	/// The SQL tabs.
+	tabs:             Vec<tabs::Tab>,
+	/// The shown tab, an index into `tabs`.
+	current:          usize,
+	/// The next tab's key.
+	next_key:         u32,
+	/// The number the next new tab's title takes (`SQL n`; DB4S starts
+	/// over once the last tab closes).
+	counter:          u32,
+	/// The tabs were read from the block's project.
+	loaded:           bool,
+	/// The statements running, if any.
+	running:          Option<run::Running>,
+	/// The completion list, while open.
+	pub completion:   Option<complete::Completion>,
+	/// Editor zoom steps over the set font size.
+	zoom:             i16,
+	/// What the editors last showed of the settings.
+	applied:          Option<Applied>,
+	/// The strip's last content.
+	strip_shown:      Option<Vec<tabs::Chip>>,
+	/// The tabs' text waits to go into the project.
+	persist_due:      bool,
+	/// The tab being renamed inline: its key.
+	renaming:         Option<u32>,
+	/// Files' modification times last checked (app ms).
+	watched_at:       f64,
+	/// Close this tab once its Save As lands (the unsaved-tab question).
+	close_after_save: Option<u32>,
+	/// A tab chip being dragged.
+	chip_drag:        Option<tabs::ChipDrag>,
+	/// The Save as view dialog, while open.
+	view_dialog:      Option<DialogHandle>,
+}
+
+/// The settings the editors last applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Applied {
+	/// Font family.
+	font:     String,
+	/// Font size (px, zoom included).
+	size:     u16,
+	/// Tab width.
+	tab:      u8,
+	/// Indent with tabs.
+	tabs:     bool,
+	/// Wrap.
+	wrap:     bool,
+	/// Side by side.
+	tiling:   bool,
+	/// The results' font size.
+	res_size: u8,
+	/// Error indicators.
+	errors:   bool,
+}
+
+impl ExecuteView {
+	/// Whether it waits for a job of its own (statements, result pages).
+	pub fn busy(&self) -> bool {
+		self.running.is_some() || self.tabs.iter().any(|t| t.results.busy())
+	}
+
+	/// The current tab.
+	fn tab(&self) -> Option<&tabs::Tab> {
+		self.tabs.get(self.current)
+	}
+
+	/// The current tab, mutably.
+	fn tab_mut(&mut self) -> Option<&mut tabs::Tab> {
+		self.tabs.get_mut(self.current)
+	}
+
+	/// Tab `key`'s index.
+	fn index(&self, key: u32) -> Option<usize> {
+		self.tabs.iter().position(|t| t.key == key)
+	}
+}
+
+/// Mounts block `id`'s Execute SQL area into `parent`.
+pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
+	let r = ui!(ui, parent =>
+		<section class="sq-area sq-execute" aria-label="Execute SQL">
+			<div class="sq-x-bar">
+				<div ref=strip class="sq-x-tabs" role="tablist" aria-label="SQL tabs"/>
+				<button class="icon-btn sq-hb sq-x-add" aria-label="New SQL tab"
+					on:click={move |app: &mut Tern, _| tabs::new_tab(app, id, None, String::new(), None)}><i:plus/></button>
+				<span class="sq-sp"/>
+				<span class="sq-x-acts" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
+					<button ref=run class="btn sm sq-x-run"
+						on:click={move |app: &mut Tern, _| run::execute(app, id, Scope::All)}>
+						<i:play/><span class="lbl">"Execute"</span><Kbds keys={&["⌘", "⏎"]}/>
+					</button>
+					<button ref=line class="icon-btn sq-hb"
+						on:click={move |app: &mut Tern, _| run::execute(app, id, Scope::Line)}><i:corner-down-right/></button>
+					<button ref=stop class="icon-btn sq-hb sq-x-stop"
+						on:click={move |app: &mut Tern, _| run::stop(app, id)}><i:stop/></button>
+					<span class="sq-div"/>
+					<button class="icon-btn sq-hb" aria-label="SQL menu" title="SQL"
+						on:click={move |app: &mut Tern, ev| more_menu(app, id, ev)}><i:more/></button>
+				</span>
+			</div>
+			<div ref=frame class="sq-x-frame"/>
+		</section>
+	);
+	for (node, chord) in
+		[(r.run, Chord::Execute), (r.line, Chord::ExecuteLine), (r.stop, Chord::Stop)]
+	{
+		ui.set_attr(node, "title", chord_title(chord));
+		ui.set_attr(node, "aria-label", chord.label());
+	}
+	let (split, lower, eds, res) = mount_panes(ui, r.frame, id, false, 500, 720);
+	ExecuteView {
+		root: r.root,
+		strip: r.strip,
+		run_btn: r.run,
+		line_btn: r.line,
+		stop_btn: r.stop,
+		frame: r.frame,
+		split,
+		lower,
+		eds,
+		res,
+		tabs: Vec::new(),
+		current: 0,
+		next_key: 1,
+		counter: 1,
+		loaded: false,
+		running: None,
+		completion: None,
+		zoom: 0,
+		applied: None,
+		strip_shown: None,
+		persist_due: false,
+		renaming: None,
+		watched_at: 0.0,
+		close_after_save: None,
+		chip_drag: None,
+		view_dialog: None,
+	}
+}
+
+/// Mounts the editor/results split (side by side with `tiling`) into
+/// `frame` with the fractions (per mille) the settings keep: the split,
+/// the lower split, the editors' container and the results pane.
+fn mount_panes(
+	ui: &mut Ui<Tern>,
+	frame: NodeId,
+	id: u64,
+	tiling: bool,
+	editor: u16,
+	results: u16,
+) -> (SplitHandle, SplitHandle, NodeId, results::Pane) {
+	let split = Split::<Tern>::default()
+		.axis(if tiling { Axis::Row } else { Axis::Column })
+		.fraction(f32::from(editor) / 1000.0)
+		.default_fraction(0.5)
+		.min(80.0, 96.0)
+		.label("Resize the editor and the results")
+		.on_resize(move |app: &mut Tern, f| save_split(app, f, true))
+		.mount(ui, frame);
+	let eds = ui!(ui, split.first =>
+		<div class="sq-x-eds" on:keydown={move |app: &mut Tern, ev| editor_keys(app, id, ev)}
+			on:dragover={|_app: &mut Tern, ev| {
+				if ev.data.as_ref().is_some_and(|d| d.files.len() == 1) {
+					ev.set_drop_operation(Some(stencil_ui::DropOp::Copy));
+					ev.prevent();
+					ev.stop();
+				}
+			}}
+			on:drop={move |app: &mut Tern, ev| {
+				let file = ev.data.as_ref().filter(|d| d.files.len() == 1).map(|d| d.files[0].clone());
+				if let Some(path) = file {
+					ev.prevent();
+					ev.stop();
+					tabs::drop_file(app, id, &path);
+				}
+			}}/>
+	)
+	.root;
+	let lower = Split::<Tern>::default()
+		.axis(Axis::Column)
+		.fraction(f32::from(results) / 1000.0)
+		.default_fraction(0.72)
+		.min(64.0, 44.0)
+		.label("Resize the results and the messages")
+		.on_resize(move |app: &mut Tern, f| save_split(app, f, false))
+		.mount(ui, split.second);
+	let res = results::mount(ui, lower.first, lower.second, id);
+	(split, lower, eds, res)
+}
+
+/// Keeps a split's new fraction in the settings (`editor`: the editor's
+/// split, else the results').
+fn save_split(app: &mut Tern, fraction: f32, editor: bool) {
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "a clamped per-mille fraction"
+	)]
+	let mille = (fraction.clamp(0.05, 0.95) * 1000.0).round() as u16;
+	let s = &mut app.session.settings.sqlite;
+	if editor {
+		s.editor_split = mille;
+	} else {
+		s.results_split = mille;
+	}
+	app.session.save_settings();
+}
+
+/// A chord's tooltip: its label and keys.
+fn chord_title(chord: Chord) -> String {
+	let caps = super::super::keymap::shown_caps(&super::super::keymap::Action::Sqlite(
+		super::super::keymap::SqliteChord::Execute(chord),
+	));
+	if caps.is_empty() {
+		chord.label().to_owned()
+	} else {
+		format!("{}  {}", chord.label(), caps.concat())
+	}
+}
+
+/// A chord's keycaps for a menu row.
+fn chord_sub(chord: Chord) -> String {
+	super::super::keymap::label(&super::super::keymap::shown_caps(
+		&super::super::keymap::Action::Sqlite(super::super::keymap::SqliteChord::Execute(chord)),
+	))
+}
+
+/// Reads every open block's SQL tabs from its project the first time its
+/// database is open (documents need the window's waker, so this runs
+/// with the app, before the views sync).
+pub fn prepare(app: &mut Tern) {
+	let ids: Vec<u64> = app
+		.stage
+		.sqlite_views_ref()
+		.filter(|v| v.is_open() && !v.execute.loaded)
+		.map(|v| v.id)
+		.collect();
+	for id in ids {
+		tabs::load(app, id);
+	}
+}
+
+/// Brings the area up to date with the view, its block and the settings.
+pub fn sync(
+	ui: &mut Ui<Tern>,
+	view: &mut SqliteView,
+	block: &SqliteBlock,
+	settings: &SqliteSettings,
+) {
+	apply_settings(ui, view, settings);
+	// The completion list goes with the editor's focus.
+	let eds = view.execute.eds;
+	let in_editor = ui
+		.focused()
+		.is_some_and(|f| f == eds || ui.ancestors(f).any(|a| a == eds));
+	if !in_editor && let Some(c) = view.execute.completion.take() {
+		complete::remove(ui, c);
+	}
+	tabs::sync_strip(ui, view, block, settings);
+	results::sync(ui, view, settings);
+	let running = view.execute.running.is_some();
+	let open = view.is_open();
+	let x = &view.execute;
+	let can = |ui: &mut Ui<Tern>, node: NodeId, on: bool| {
+		if on {
+			ui.remove_attr(node, "disabled");
+		} else {
+			ui.set_attr(node, "disabled", "");
+		}
+		ui.toggle_class(node, "dis", !on);
+	};
+	can(ui, x.run_btn, open && !running);
+	can(ui, x.line_btn, open && !running);
+	can(ui, x.stop_btn, running);
+	ui.toggle_class(x.run_btn, "busy", running);
+	ui.toggle_class(view.execute.root, "running", running);
+}
+
+/// Applies the editor settings (font, size, zoom, tabs, wrap) to every
+/// tab and the tiling to the split.
+fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSettings) {
+	let x = &mut view.execute;
+	let base = i32::from(settings.editor_font_size.max(6));
+	let size = u16::try_from((base + i32::from(x.zoom)).clamp(6, 40)).unwrap_or(12);
+	let want = Applied {
+		font: settings.editor_font.clone(),
+		size,
+		tab: settings.tab_size,
+		tabs: settings.indent_tabs,
+		wrap: settings.wrap != crate::settings::sqlite::Wrap::Never,
+		tiling: settings.horizontal_tiling,
+		res_size: settings.results_font_size,
+		errors: settings.error_indicators,
+	};
+	if x.applied.as_ref() == Some(&want) {
+		return;
+	}
+	// The split was mounted stacked at the default fractions: the first
+	// apply puts the settings' in.
+	let first = x.applied.is_none();
+	if first {
+		x.split
+			.set_fraction(ui, f32::from(settings.editor_split) / 1000.0);
+		x.lower
+			.set_fraction(ui, f32::from(settings.results_split) / 1000.0);
+	}
+	let tiling_changed = x
+		.applied
+		.as_ref()
+		.map_or(want.tiling, |a| a.tiling != want.tiling);
+	if tiling_changed {
+		retile(ui, view.id, x, &want, settings);
+	}
+	if want.font.is_empty() {
+		ui.set_style_prop(x.eds, "--sq-ed-font", "var(--tv-font, var(--mono))");
+	} else {
+		ui.set_style_prop(x.eds, "--sq-ed-font", &format!("\"{}\", var(--mono)", want.font));
+	}
+	ui.set_style_prop(x.root, "--sq-res-fs", &format!("{}px", want.res_size.max(6)));
+	ui.toggle_class(x.root, "tiled", want.tiling);
+	ui.toggle_class(x.root, "plain-errors", !want.errors);
+	for tab in &mut x.tabs {
+		tabs::apply_to(ui, tab, &want);
+	}
+	x.applied = Some(want);
+}
+
+/// Mounts the split again for the other tiling, moving the editors and
+/// the results into it.
+fn retile(
+	ui: &mut Ui<Tern>,
+	id: u64,
+	x: &mut ExecuteView,
+	want: &Applied,
+	settings: &SqliteSettings,
+) {
+	let old = (x.split.root, x.eds, x.res.root, x.res.msg_root);
+	let split = Split::<Tern>::default()
+		.axis(if want.tiling { Axis::Row } else { Axis::Column })
+		.fraction(f32::from(settings.editor_split) / 1000.0)
+		.default_fraction(0.5)
+		.min(80.0, 96.0)
+		.label("Resize the editor and the results")
+		.on_resize(move |app: &mut Tern, f| save_split(app, f, true))
+		.mount(ui, x.frame);
+	let lower = Split::<Tern>::default()
+		.axis(Axis::Column)
+		.fraction(f32::from(settings.results_split) / 1000.0)
+		.default_fraction(0.72)
+		.min(64.0, 44.0)
+		.label("Resize the results and the messages")
+		.on_resize(move |app: &mut Tern, f| save_split(app, f, false))
+		.mount(ui, split.second);
+	ui.append(split.first, old.1);
+	ui.append(lower.first, old.2);
+	ui.append(lower.second, old.3);
+	ui.remove(old.0);
+	x.split = split;
+	x.lower = lower;
+	let _ = id;
+}
+
+/// Takes the area's job results (statements, result pages) for block
+/// `id`; whether any landed.
+pub fn poll(app: &mut Tern, id: u64) -> bool {
+	// Pages first: a run waiting for its statement's first page goes on in
+	// the same poll.
+	let mut landed = results::poll(app, id);
+	landed |= run::poll(app, id);
+	landed
+}
+
+/// Every frame: the editors' code views (highlighting, blink, wrap) of
+/// every shown Execute area; whether frames are still needed.
+pub fn tick(app: &mut Tern, window: bool) -> bool {
+	let now = app.ui.now;
+	let shown: Vec<u64> = app
+		.stage
+		.sqlite_views_ref()
+		.filter(|v| {
+			app.session
+				.pane(v.id)
+				.and_then(crate::session::Pane::sqlite)
+				.is_some_and(|b| b.area == crate::session::sqlite::Area::Execute)
+		})
+		.map(|v| v.id)
+		.collect();
+	let Tern { ui, stage, .. } = app;
+	let mut frames = false;
+	for id in shown {
+		let Some(view) = stage.sqlite_mut(id) else {
+			continue;
+		};
+		let x = &mut view.execute;
+		let current = x.current;
+		if let Some(tab) = x.tabs.get_mut(current) {
+			frames |= tab.code.tick(ui, &mut tab.doc, now, window);
+		}
+	}
+	frames
+}
+
+/// Whether `chord` can run in `view` now (never while focus is in the
+/// right sheet, whose own chords share keys).
+pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
+	let in_sheet = app
+		.ui
+		.focused()
+		.is_some_and(|f| f == view.sheet || app.ui.ancestors(f).any(|a| a == view.sheet));
+	if in_sheet {
+		return false;
+	}
+	let x = &view.execute;
+	let open = view.is_open();
+	let running = x.running.is_some();
+	let has_rows = x.tab().is_some_and(|t| t.results.has_rows());
+	let editor = editor_focused(app, view);
+	match chord {
+		Chord::Execute | Chord::ExecuteLine => open && !running,
+		Chord::Stop => running,
+		Chord::NewTab
+		| Chord::OpenFile
+		| Chord::Tiling
+		| Chord::FocusEditor
+		| Chord::FocusResults => open,
+		Chord::SaveFile
+		| Chord::SaveFileAs
+		| Chord::CloseTab
+		| Chord::RenameTab
+		| Chord::DuplicateTab => open && x.tab().is_some(),
+		Chord::NextTab | Chord::PreviousTab => open && x.tabs.len() > 1,
+		Chord::Complete => editor && app.session.settings.sqlite.completion,
+		Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset => editor,
+		Chord::CopyHeaders | Chord::CopySql => results::focused(app, view) && has_rows,
+		Chord::ExportCsv | Chord::ExportJson => {
+			has_rows && x.tab().is_some_and(|t| t.results.query().is_some())
+		},
+		Chord::SaveView => view.writable() && x.tab().is_some_and(|t| t.results.query().is_some()),
+	}
+}
+
+/// Runs `chord` in block `id`.
+pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
+	match chord {
+		Chord::Execute => run::execute(app, id, Scope::All),
+		Chord::ExecuteLine => run::execute(app, id, Scope::Line),
+		Chord::Stop => run::stop(app, id),
+		Chord::NewTab => tabs::new_tab(app, id, None, String::new(), None),
+		Chord::OpenFile => tabs::open_dialog(app, id),
+		Chord::SaveFile => tabs::save(app, id, None, false),
+		Chord::SaveFileAs => tabs::save(app, id, None, true),
+		Chord::CloseTab => tabs::ask_close(app, id, None),
+		Chord::RenameTab => tabs::start_rename(app, id, None),
+		Chord::DuplicateTab => tabs::duplicate(app, id, None),
+		Chord::NextTab => tabs::cycle(app, id, 1),
+		Chord::PreviousTab => tabs::cycle(app, id, -1),
+		Chord::FocusEditor => focus_editor(app, id),
+		Chord::FocusResults => results::focus(app, id),
+		Chord::Complete => tabs::complete(app, id, true),
+		Chord::ZoomIn => zoom(app, id, 1),
+		Chord::ZoomOut => zoom(app, id, -1),
+		Chord::ZoomReset => zoom(app, id, 0),
+		Chord::CopyHeaders => {
+			results::copy(app, id, results::CopyMode::Headers);
+		},
+		Chord::CopySql => {
+			results::copy(app, id, results::CopyMode::Sql);
+		},
+		Chord::ExportCsv => results::export(app, id, false),
+		Chord::ExportJson => results::export(app, id, true),
+		Chord::SaveView => results::ask_view_name(app, id),
+		Chord::Tiling => {
+			let s = &mut app.session.settings.sqlite;
+			s.horizontal_tiling = !s.horizontal_tiling;
+			app.session.save_settings();
+			app.render();
+		},
+	}
+}
+
+/// Zooms block `id`'s editors a step in (`1`), out (`-1`) or back (`0`).
+fn zoom(app: &mut Tern, id: u64, by: i16) {
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		let x = &mut view.execute;
+		x.zoom = if by == 0 {
+			0
+		} else {
+			(x.zoom + by).clamp(-6, 24)
+		};
+	}
+	app.render();
+}
+
+/// Whether keyboard focus is in one of `view`'s SQL editors.
+pub fn editor_focused(app: &Tern, view: &SqliteView) -> bool {
+	app.ui
+		.focused()
+		.is_some_and(|f| f == view.execute.eds || app.ui.ancestors(f).any(|a| a == view.execute.eds))
+}
+
+/// Whether keyboard focus is in an SQL editor of the focused block (the
+/// editor chords apply there).
+pub fn any_editor_focused(app: &Tern) -> bool {
+	super::focused(app)
+		.and_then(|id| app.stage.sqlite(id))
+		.is_some_and(|v| editor_focused(app, v))
+}
+
+/// Gives block `id`'s current SQL editor keyboard focus.
+pub fn focus_editor(app: &mut Tern, id: u64) {
+	let Tern { ui, stage, .. } = app;
+	if let Some(tab) = stage.sqlite_mut(id).and_then(|v| v.execute.tab_mut()) {
+		tab.code.focus(ui);
+	}
+}
+
+/// Copies the area's selection: the results' selected cells; whether it
+/// did (the editor copies its own text).
+pub fn copy(app: &mut Tern, id: u64) -> bool {
+	let in_results = app
+		.stage
+		.sqlite(id)
+		.is_some_and(|v| results::focused(app, v));
+	in_results && results::copy(app, id, results::CopyMode::Plain)
+}
+
+/// ⌘F in the area: the editor's find bar; whether it took the key.
+pub fn find(app: &mut Tern, id: u64) -> bool {
+	let Tern { ui, stage, .. } = app;
+	let Some(tab) = stage.sqlite_mut(id).and_then(|v| v.execute.tab_mut()) else {
+		return false;
+	};
+	tab.code
+		.open_find(ui, &tab.doc, stencil_editor::find::Mode::Find, false);
+	true
+}
+
+/// The area's `state`: tabs, the running state, the last message, the
+/// results, diagnostics, completion and the log.
+pub fn state(view: &SqliteView) -> serde_json::Value {
+	let x = &view.execute;
+	let tabs: Vec<serde_json::Value> = x
+		.tabs
+		.iter()
+		.map(|t| {
+			serde_json::json!({
+				"key": t.key,
+				"title": t.title,
+				"file": t.file,
+				"modified": t.modified,
+				"text": t.doc.text.to_string(),
+				"caret": t.code.selections().primary().head,
+				"read_only": t.doc.read_only(),
+				"message": t.message.text,
+				"error": t.message.error,
+				"results": t.results.state(),
+				"diagnostics": t.code.diagnostics().iter().map(|d| serde_json::json!({
+					"from": d.range.start, "to": d.range.end, "message": d.message,
+				})).collect::<Vec<_>>(),
+				"note": t.code.diagnostic_note(),
+			})
+		})
+		.collect();
+	let completion = x.completion.as_ref().map(|c| {
+		serde_json::json!({
+			"prefix": c.word.prefix,
+			"qualifier": c.word.qualifier,
+			"selected": c.chosen().map(|h| h.label.clone()),
+			"items": c.hits.iter().take(20).map(|h| serde_json::json!({ "label": h.label, "kind": h.kind.code() })).collect::<Vec<_>>(),
+			"count": c.hits.len(),
+		})
+	});
+	serde_json::json!({
+		"tabs": tabs,
+		"current": x.current,
+		"running": x.running.as_ref().map(run::Running::state),
+		"zoom": x.zoom,
+		"completion": completion,
+		"log": log::state(view),
+	})
+}
+
+/// Keys inside the editors while the completion list is open: ↑ ↓ move,
+/// ⏎ ⇥ insert, Esc closes (the editor keeps them through
+/// [`keeps`]).
+fn editor_keys(app: &mut Tern, id: u64, ev: &mut Event) {
+	if app
+		.stage
+		.sqlite(id)
+		.is_none_or(|v| v.execute.completion.is_none())
+	{
+		return;
+	}
+	let Some(key) = ev.key.clone() else {
+		return;
+	};
+	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+		return;
+	}
+	match key {
+		Key::Up => complete::step(app, id, -1),
+		Key::Down => complete::step(app, id, 1),
+		Key::PageUp => complete::step(app, id, -8),
+		Key::PageDown => complete::step(app, id, 8),
+		Key::Enter | Key::Tab => complete::accept(app, id, None),
+		Key::Escape => complete::close(app, id),
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+}
+
+/// Whether the focused SQL editor leaves `press` to the area (the
+/// completion list's keys while it is open).
+pub fn keeps(app: &Tern, press: &KeyPress) -> bool {
+	let Some(view) = super::focused(app).and_then(|id| app.stage.sqlite(id)) else {
+		return false;
+	};
+	if view.execute.completion.is_none() || !editor_focused(app, view) {
+		return false;
+	}
+	let m = press.mods;
+	!(m.meta || m.ctrl || m.alt)
+		&& matches!(
+			press.key,
+			Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter | Key::Tab | Key::Escape
+		)
+}
+
+/// SQL tab `slot`'s code view of block `block` with its document
+/// (`EditorHost::code`).
+pub fn code(app: &mut Tern, block: u64, slot: u32) -> Option<CodeMut<'_, Tern>> {
+	let Tern { ui, stage, .. } = app;
+	let tab = stage
+		.sqlite_mut(block)?
+		.execute
+		.tabs
+		.iter_mut()
+		.find(|t| t.key == slot)?;
+	Some(CodeMut { ui, view: &mut tab.code, doc: stencil_editor::DocMut::from(&mut tab.doc) })
+}
+
+/// The user edited SQL tab `slot` of block `block` (`EditorHost::edited`):
+/// it is modified, its text goes into the project soon, completion
+/// follows the typing.
+pub fn edited(app: &mut Tern, block: u64, slot: u32, tx: &Transaction) {
+	tabs::edited(app, block, slot, tx);
+}
+
+/// The carets moved in SQL tab `slot` (`EditorHost::selection_changed`):
+/// a completion list whose word the caret left closes.
+pub fn selection_changed(app: &mut Tern, block: u64, slot: u32) {
+	tabs::caret_moved(app, block, slot);
+}
+
+/// The user tried to type into SQL tab `slot` while it is read-only
+/// (statements run in it).
+pub fn refused(app: &mut Tern, block: u64, _slot: u32) {
+	if app
+		.stage
+		.sqlite(block)
+		.is_some_and(|v| v.execute.running.is_some())
+	{
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Info,
+			"The editor is read-only while statements run",
+			"Stop  ⌘.",
+		);
+	}
+}
+
+/// The editor's text size keys and pinch in SQL tab `slot`: the area's
+/// zoom (DB4S's editor zoom), not Tern's font size.
+pub fn set_font_size(app: &mut Tern, block: u64, px: u16) {
+	let base = i32::from(app.session.settings.sqlite.editor_font_size.max(6));
+	if let Some(view) = app.stage.sqlite_mut(block) {
+		view.execute.zoom = i16::try_from(i32::from(px) - base)
+			.unwrap_or(0)
+			.clamp(-6, 24);
+	}
+	app.render();
+}
+
+/// The SQL editor's context menu (`EditorHost::menu`): the text commands,
+/// find and replace, comment, execution and zoom.
+pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuContext) {
+	let MenuContext::Text { selection, read_only, .. } = *at else {
+		return;
+	};
+	let code_id = super::code_id(block, slot);
+	let item = |label: &str, keys: &[&str], disabled: bool, cmd: stencil_ui::EditCommand| {
+		stencil_kit::MenuItem::new(label)
+			.sub(keys.concat())
+			.disabled(disabled)
+			.on_click(move |app: &mut Tern| stencil_editor::code::command(app, code_id, 0, cmd))
+	};
+	let chord_item = |label: &str, keys: &[&str], c: CodeChord, disabled: bool| {
+		stencil_kit::MenuItem::new(label)
+			.sub(keys.concat())
+			.disabled(disabled)
+			.on_click(move |app: &mut Tern| stencil_editor::code::run_chord(app, code_id, 0, c))
+	};
+	let area = |key: Chord, disabled: bool| {
+		stencil_kit::MenuItem::new(key.label())
+			.sub(chord_sub(key))
+			.disabled(disabled)
+			.on_click(move |app: &mut Tern| chord(app, block, key))
+	};
+	let running = app
+		.stage
+		.sqlite(block)
+		.is_some_and(|v| v.execute.running.is_some());
+	let items = vec![
+		chord_item("Undo", &["⌘", "Z"], CodeChord::Undo, read_only),
+		chord_item("Redo", &["⇧", "⌘", "Z"], CodeChord::Redo, read_only),
+		stencil_kit::MenuItem::separator(),
+		item("Cut", &["⌘", "X"], !selection || read_only, stencil_ui::EditCommand::Cut),
+		item("Copy", &["⌘", "C"], !selection, stencil_ui::EditCommand::Copy),
+		stencil_kit::MenuItem::new("Paste")
+			.sub("⌘V")
+			.disabled(read_only)
+			.on_click(move |app: &mut Tern| {
+				focus_editor(app, block);
+				app.paste = Some(super::super::Paste::Text);
+			}),
+		item("Delete", &["⌫"], !selection || read_only, stencil_ui::EditCommand::DeleteBackward),
+		item("Select All", &["⌘", "A"], false, stencil_ui::EditCommand::SelectAll),
+		stencil_kit::MenuItem::separator(),
+		chord_item("Find…", &["⌘", "F"], CodeChord::Find(false), false),
+		chord_item("Find and Replace…", &["⌥", "⌘", "F"], CodeChord::Find(true), read_only),
+		chord_item("Toggle Comment", &["⌘", "/"], CodeChord::Comment, read_only),
+		stencil_kit::MenuItem::separator(),
+		area(Chord::Execute, running),
+		area(Chord::ExecuteLine, running),
+		area(Chord::Stop, !running),
+		stencil_kit::MenuItem::separator(),
+		stencil_kit::MenuItem::submenu("Zoom", vec![
+			area(Chord::ZoomIn, false),
+			area(Chord::ZoomOut, false),
+			area(Chord::ZoomReset, false),
+		]),
+	];
+	super::super::menus::open_at(app, x, y, items);
+}
+
+/// The ⋯ SQL menu under its button: tabs, files, results and layout.
+fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
+	app.session.focus(id);
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let ready = |k: Chord| applies(app, view, k);
+	let row = |k: Chord, icon: Option<stencil_icons::Icon>| {
+		let mut item = stencil_kit::MenuItem::new(k.label())
+			.sub(chord_sub(k))
+			.disabled(!ready(k))
+			.on_click(move |app: &mut Tern| chord(app, id, k));
+		if let Some(icon) = icon {
+			item = item.lead(icon);
+		}
+		item
+	};
+	let tiling = app.session.settings.sqlite.horizontal_tiling;
+	let items = vec![
+		row(Chord::NewTab, Some(stencil_icons::Icon::Plus)),
+		row(Chord::OpenFile, Some(stencil_icons::Icon::Open)),
+		row(Chord::SaveFile, Some(stencil_icons::Icon::Save)),
+		row(Chord::SaveFileAs, None),
+		stencil_kit::MenuItem::separator(),
+		row(Chord::RenameTab, None),
+		row(Chord::DuplicateTab, None),
+		row(Chord::CloseTab, None),
+		stencil_kit::MenuItem::separator(),
+		stencil_kit::MenuItem::submenu("Save results", vec![
+			row(Chord::ExportCsv, None),
+			row(Chord::ExportJson, None),
+			row(Chord::SaveView, None),
+		]),
+		stencil_kit::MenuItem::separator(),
+		stencil_kit::MenuItem::new(Chord::Tiling.label())
+			.checked(tiling)
+			.on_click(move |app: &mut Tern| chord(app, id, Chord::Tiling)),
+		stencil_kit::MenuItem::submenu("Zoom", vec![
+			row(Chord::ZoomIn, None),
+			row(Chord::ZoomOut, None),
+			row(Chord::ZoomReset, None),
+		]),
+	];
+	let r = app.ui.rect(ev.current);
+	super::super::menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+}
+
+/// A native dialog an Execute area opened.
+pub enum Asked {
+	/// Open SQL file…: the files to open.
+	Open,
+	/// Save SQL file as…: tab `key`'s new file.
+	SaveAs(u32),
+	/// Close tab `key` with unsaved changes: Save / Discard / Cancel.
+	CloseUnsaved(u32),
+	/// Close tab `key` while its statements run: Close / Cancel.
+	CloseRunning(u32),
+	/// Run `scope` while other statements run: stop them first?
+	Replace(Scope),
+	/// A statement would commit: allow it?
+	Commit,
+	/// Tab `key`'s file changed on disk: reload?
+	Reload(u32),
+}
+
+/// Answers a native dialog the area of block `id` opened.
+pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
+	match (asked, result) {
+		(Asked::Open, DialogResult::Open { files, .. }) => tabs::open_files(app, id, files),
+		(Asked::SaveAs(key), DialogResult::Save(Some(path))) => {
+			tabs::save_to(app, id, key, path.clone());
+		},
+		(Asked::CloseUnsaved(key), DialogResult::Message { button, .. }) => {
+			tabs::answer_unsaved(app, id, key, *button);
+		},
+		(Asked::CloseRunning(key), DialogResult::Message { button: 0, .. }) => {
+			run::stop(app, id);
+			tabs::close_after_stop(app, id, key);
+		},
+		(Asked::Replace(scope), DialogResult::Message { button: 0, .. }) => {
+			run::replace(app, id, scope);
+		},
+		(Asked::Commit, DialogResult::Message { button, .. }) => {
+			run::commit_answer(app, id, *button == 0);
+		},
+		(Asked::Commit, _) => run::commit_answer(app, id, false),
+		(Asked::Reload(key), DialogResult::Message { button, .. }) => {
+			tabs::reload_answer(app, id, key, *button);
+		},
+		_ => {},
+	}
+	app.render();
+}
+
+/// Asks the native `message` for block `id`'s area; its answer comes back
+/// through [`answer`] as `asked`.
+fn ask(app: &mut Tern, id: u64, message: stencil_window::MessageBox, asked: Asked) {
+	let dialog = app.system.message_box(message);
+	super::track(app, dialog, id, super::AreaAsk::Execute(asked));
+}

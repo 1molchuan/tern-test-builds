@@ -1,0 +1,253 @@
+//! Records: New Record (defaults, falling back to Insert Values when the
+//! table's constraints refuse a blank row), Insert Values, Delete
+//! Record(s) and Duplicate Record(s) (DB4S `TableBrowser::addRecord`,
+//! `deleteRecord`, `duplicateRecord`; `SqliteTableModel::insertRows`,
+//! `removeRows`, `dittoRecord`).
+//!
+//! Deleting asks nothing: every record job sets an undo point first, so
+//! ⌘Z brings the rows back.
+
+use stencil_icons::Icon;
+use stencil_kit::{MenuItem, ToastLevel};
+use stencil_sqlite::{ObjectId, Pending, Value};
+use stencil_ui::NodeId;
+
+use super::{Chord, chord_item, tab, tab_mut};
+use crate::view::{Tern, menus, sqlite::Reload};
+
+/// What happens once a record job lands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Then {
+	/// Select the record it made (its rowid comes back).
+	select:   bool,
+	/// When SQLite refuses it, open Insert Values for this table instead
+	/// of reporting the error (a blank row its constraints reject).
+	fallback: Option<ObjectId>,
+}
+
+/// A record job in flight.
+pub struct Job {
+	/// The success toast.
+	done:    String,
+	/// What follows.
+	then:    Then,
+	/// The rowid of the record it made (if any), or SQLite's message.
+	pending: Pending<Result<Option<Value>, String>>,
+}
+
+/// Takes landed record jobs of block `id`; whether any landed.
+pub fn poll(app: &mut Tern, id: u64) -> bool {
+	let landed_edit = super::edit::poll(app, id);
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return landed_edit;
+	};
+	let mut landed = Vec::new();
+	let mut i = 0;
+	while i < view.browse.jobs.len() {
+		match view.browse.jobs[i].pending.take() {
+			Some(result) => landed.push((view.browse.jobs.remove(i), result)),
+			None => i += 1,
+		}
+	}
+	if landed.is_empty() {
+		return landed_edit;
+	}
+	// Dirty, undo and the rows follow the change.
+	view.exec("", Reload::Status, |_| Ok(String::new()));
+	for (job, result) in landed {
+		match (result, job.then) {
+			(Ok(rowid), then) => {
+				stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &job.done, "⌘Z undoes it");
+				if then.select
+					&& let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut)
+				{
+					tab.focus = rowid;
+				}
+			},
+			(Err(_), Then { fallback: Some(table), .. }) => {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Info,
+					"The table needs values for a new record",
+					"Fill them in, then save.",
+				);
+				super::dialogs::add_record(app, id, &table);
+			},
+			(Err(message), _) => {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					&format!("Couldn't {}", job.done.to_lowercase()),
+					&message,
+				);
+			},
+		}
+	}
+	app.render();
+	true
+}
+
+/// Queues `job` on block `id`'s connection.
+fn queue(
+	app: &mut Tern,
+	id: u64,
+	done: String,
+	then: Then,
+	job: impl FnOnce(&mut stencil_sqlite::conn::Conn) -> stencil_sqlite::Result<Option<Value>>
+	+ Send
+	+ 'static,
+) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let Some(db) = &view.db else {
+		return;
+	};
+	let pending = db.call(move |c| job(c).map_err(|e| e.to_string()));
+	view.browse.jobs.push(Job { done, then, pending });
+	app.render();
+}
+
+/// New Record (defaults): a blank row with the columns' defaults (DB4S
+/// `addRecord`); views with a pseudo key, and tables whose constraints
+/// refuse it, open Insert Values instead.
+pub fn new_record(app: &mut Tern, id: u64) {
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	let table = tab.table.clone();
+	if tab.meta.is_view {
+		super::dialogs::add_record(app, id, &table);
+		return;
+	}
+	let then = Then { select: true, fallback: Some(table.clone()) };
+	queue(app, id, String::from("Added a record"), then, move |c| c.add_record(&table).map(Some));
+}
+
+/// Insert Values…: the Add Record dialog for the current table.
+pub fn insert_values(app: &mut Tern, id: u64) {
+	if let Some(table) = app.stage.sqlite(id).and_then(tab).map(|t| t.table.clone()) {
+		super::dialogs::add_record(app, id, &table);
+	}
+}
+
+/// Tab past the last cell: a new record, like New Record (DB4S).
+pub fn insert_after_last(app: &mut Tern, id: u64) {
+	let can = app
+		.stage
+		.sqlite(id)
+		.is_some_and(|v| v.browse.tab().is_some_and(|t| super::editable(v, t)));
+	if can {
+		new_record(app, id);
+	}
+}
+
+/// Delete Record(s): the records touched by the selection (DB4S deletes
+/// the rows of the selected cells); undoable.
+pub fn delete(app: &mut Tern, id: u64) {
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	let rows: Vec<usize> = tab
+		.grid
+		.selection()
+		.touched_rows()
+		.into_iter()
+		.flatten()
+		.collect();
+	if rows.is_empty() {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Select a record first",
+			"Click a row number to select records.",
+		);
+		return;
+	}
+	let rowids: Vec<Value> = rows
+		.iter()
+		.filter_map(|&r| tab.model.lead(r, 0).cloned())
+		.collect();
+	if rowids.len() < rows.len() {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Some rows are still loading",
+			"Try again once they show.",
+		);
+		return;
+	}
+	let table = tab.table.clone();
+	let pseudo = tab.meta.pseudo_pk.clone();
+	let n = rowids.len();
+	let done = if n == 1 {
+		String::from("Deleted a record")
+	} else {
+		format!("Deleted {} records", super::thousands(n))
+	};
+	if let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut) {
+		for &row in rows.iter().rev() {
+			tab.model.erase_row(row);
+		}
+		let mut sel = stencil_kit::grid::GridSelection::new();
+		if let Some(&first) = rows.first() {
+			let col = tab.grid.current().map_or(1, |p| p.col);
+			sel.select(stencil_kit::grid::Pos::new(
+				first.min(tab.model.rows().saturating_sub(1)),
+				col,
+			));
+		}
+		tab.grid.set_selection(&mut app.ui, sel);
+	}
+	queue(app, id, done, Then::default(), move |c| {
+		c.delete_records(&table, &rowids, &pseudo).map(|()| None)
+	});
+}
+
+/// Duplicate Record(s) (⇧⌘"): each selected record copied into a new one
+/// (its key columns new); the last copy is selected.
+pub fn duplicate(app: &mut Tern, id: u64) {
+	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+		return;
+	};
+	let rowids: Vec<Value> = tab
+		.grid
+		.selection()
+		.touched_rows()
+		.into_iter()
+		.flatten()
+		.filter_map(|r| tab.model.lead(r, 0).cloned())
+		.collect();
+	if rowids.is_empty() {
+		return;
+	}
+	let table = tab.table.clone();
+	let n = rowids.len();
+	let done = if n == 1 {
+		String::from("Duplicated a record")
+	} else {
+		format!("Duplicated {n} records")
+	};
+	queue(app, id, done, Then { select: true, fallback: None }, move |c| {
+		let mut last = None;
+		for rowid in &rowids {
+			last = Some(c.duplicate_record(&table, rowid)?);
+		}
+		Ok(last)
+	});
+}
+
+/// The New Record button's ▾ menu under `anchor`: New Record, Insert
+/// Values….
+pub fn new_menu(app: &mut Tern, id: u64, anchor: NodeId) {
+	let can = app
+		.stage
+		.sqlite(id)
+		.is_some_and(|v| v.browse.tab().is_some_and(|t| super::editable(v, t)));
+	let r = app.ui.rect(anchor);
+	let items: Vec<MenuItem<Tern>> = vec![
+		chord_item(id, Chord::NewRecord, Some(Icon::FilePlus), !can),
+		chord_item(id, Chord::InsertValues, Some(Icon::List), !can),
+	];
+	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+}

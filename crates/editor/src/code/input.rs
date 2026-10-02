@@ -37,10 +37,13 @@ pub(super) fn wire<A: EditorHost>(
 	ui.on(text, EventKind::PointerDown, move |app: &mut A, ev| pointerdown(app, id, slot, ev));
 	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev| pointermove(app, id, slot, ev));
 	ui.on(root, EventKind::PointerLeave, move |app: &mut A, _| {
-		if let Some(CodeMut { ui, view, .. }) = app.code(id, slot) {
+		if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
 			view.close_hover(ui);
+			view.hover_diagnostic(ui, &doc, None);
 		}
 	});
+	ui.on(root, EventKind::DragOver, move |app: &mut A, ev| drag_over(app, id, slot, ev));
+	ui.on(root, EventKind::Drop, move |app: &mut A, ev| dropped(app, id, slot, ev));
 	ui.on(root, EventKind::PointerUp, move |app: &mut A, ev| pointerup(app, id, slot, ev));
 	ui.on(root, EventKind::Wheel, move |app: &mut A, ev| wheel(app, id, slot, ev));
 	ui.on(root, EventKind::Magnify, move |app: &mut A, ev| magnify(app, id, slot, ev));
@@ -48,6 +51,57 @@ pub(super) fn wire<A: EditorHost>(
 	ui.on(bar, EventKind::PointerDown, move |app: &mut A, ev| bar_down(app, id, slot, ev));
 	ui.on(bar, EventKind::PointerMove, move |app: &mut A, ev| bar_move(app, id, slot, ev));
 	ui.on(bar, EventKind::PointerUp, move |app: &mut A, ev| bar_up(app, id, slot, ev));
+}
+
+/// A drag over the view: dragged text (a name from a schema tree, a
+/// snippet) is accepted as a copy into an editable document; files and
+/// other data go on to the host.
+fn drag_over<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	let Some(CodeMut { doc, .. }) = app.code(id, slot) else {
+		return;
+	};
+	let text = ev
+		.data
+		.as_ref()
+		.is_some_and(|d| d.text.is_some() && d.files.is_empty());
+	if text && !doc.read_only() {
+		ev.set_drop_operation(Some(stencil_ui::DropOp::Copy));
+		ev.prevent();
+	}
+}
+
+/// Dropped text goes in at the point it was dropped on, selected, as one
+/// undo step.
+fn dropped<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	let Some(text) = ev
+		.data
+		.as_ref()
+		.filter(|d| d.files.is_empty())
+		.and_then(|d| d.text.clone())
+	else {
+		return;
+	};
+	ev.prevent();
+	ev.stop();
+	let did = {
+		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
+			return;
+		};
+		if doc.read_only() {
+			Did::Refused
+		} else {
+			let at = view
+				.hit_at(ui, &doc, ev.x, ev.y)
+				.map_or(view.sels.primary().head, |(at, ..)| at);
+			view.set_selections(ui, &doc, Selections::caret(at));
+			view.focus(ui);
+			match view.insert_text(ui, &mut doc, &text) {
+				Some(tx) => Did::Edited(tx),
+				None => Did::Nothing,
+			}
+		}
+	};
+	report(app, id, did);
 }
 
 /// What an editing handler did, reported to the host after the borrow.
@@ -155,6 +209,34 @@ impl CodeView {
 				m.h,
 			),
 		))
+	}
+
+	/// The viewport box of the primary caret (a popover anchored to it: a
+	/// completion list); `None` before the cell is measured.
+	pub fn caret_box<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+	) -> Option<stencil_ui::gfx::Rect> {
+		let m = self.metrics?;
+		let origin = ui.rect(self.text_el);
+		let gutter = self.gutter_cols(doc) as f32 * m.w;
+		let (_, row, col) = self.map.point(&doc.text, self.sels.primary().head);
+		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.over;
+		let x = (f64::from(col) * f64::from(m.w) - self.scroll_x) as f32;
+		Some(stencil_ui::gfx::Rect::new(origin.x + gutter + x, origin.y + y, 2.0, m.h))
+	}
+
+	/// The document byte under viewport point (`x`, `y`) (a drop's
+	/// target); `None` before the cell is measured.
+	pub fn offset_at<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		x: f32,
+		y: f32,
+	) -> Option<usize> {
+		self.hit_at(ui, doc, x, y).map(|(at, ..)| at)
 	}
 
 	/// The document byte under viewport point (`x`, `y`) and its visual
@@ -702,6 +784,12 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
+	run_chord(app, id, slot, c);
+}
+
+/// Runs editor chord `c` in code view `slot` of `id`, as its keys would
+/// (hosts' menus: Undo, Redo, Toggle comment, Find…).
+pub fn run_chord<A: EditorHost>(app: &mut A, id: u64, slot: u32, c: Chord) {
 	match c {
 		Chord::MoveLines(down) => run(app, id, slot, |cx| edit::move_lines(cx, down)),
 		Chord::DuplicateLines(down) => run(app, id, slot, |cx| edit::duplicate_lines(cx, down)),
@@ -996,6 +1084,12 @@ fn pointermove<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		if view.layout == Layout::Block && !view.git.hunks().is_empty() {
 			let hunk = view.row_at(ui, ev.y).and_then(|row| view.hunk_on_row(row));
 			view.hover_hunk(ui, &doc, hunk);
+		}
+		if !view.diags.list.is_empty() {
+			let over = view
+				.hit_at(ui, &doc, ev.x, ev.y)
+				.and_then(|(at, ..)| view.diags.at(at));
+			view.hover_diagnostic(ui, &doc, over);
 		}
 		return;
 	}

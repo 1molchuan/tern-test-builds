@@ -1,0 +1,232 @@
+//! The display format dialog (DB4S `ColumnDisplayFormatDialog`): a column
+//! is shown (and filtered) through an SQL expression, one of DB4S's
+//! presets or a custom one the database vets before it is used.
+
+use stencil_kit::{
+	Dialog, DialogHandle, DialogSize, FieldHandle, Select, SelectHandle, SelectOption, TextField,
+	form,
+};
+use stencil_sqlite::format;
+use stencil_ui::Component;
+
+use crate::view::Tern;
+
+/// The open dialog.
+pub struct Editor {
+	/// Grid column (≥ 1).
+	col:    usize,
+	/// The column's name.
+	name:   String,
+	/// The dialog.
+	dialog: DialogHandle,
+	/// The format choice.
+	choice: SelectHandle<Tern, &'static str>,
+	/// The expression.
+	expr:   FieldHandle,
+}
+
+/// The choices in DB4S's order: Default, the presets, Custom.
+fn options() -> Vec<SelectOption<&'static str>> {
+	let mut v = vec![SelectOption::new(format::DEFAULT, format::DEFAULT_LABEL)];
+	v.extend(
+		format::PRESETS
+			.iter()
+			.map(|p| SelectOption::new(p.key, p.label)),
+	);
+	v.push(SelectOption::new(format::CUSTOM, format::CUSTOM_LABEL));
+	v
+}
+
+/// Opens the dialog on grid column `col` (≥ 1) of block `id`'s current
+/// table (DB4S `editDisplayFormat`).
+pub fn open(app: &mut Tern, id: u64, col: usize) {
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let Some(tab) = super::tab(view) else { return };
+	let Some(name) = col
+		.checked_sub(1)
+		.and_then(|i| tab.query.columns.get(i))
+		.cloned()
+	else {
+		return;
+	};
+	let table = tab.table.clone();
+	let root = view.root;
+	let stored = super::super::block_of(&app.session, id)
+		.and_then(|b| b.project.settings(&table))
+		.and_then(|s| s.display_formats.get(&col).cloned())
+		.unwrap_or_default();
+	let shown = format::recognize(&name, &stored);
+	close(app, id);
+	let dialog = Dialog::<Tern>::new(format!("Display format of \u{201c}{name}\u{201d}"))
+		.subtitle(format!("{} \u{b7} cells show, and filters match, the formatted value", table.name))
+		.icon(stencil_icons::Icon::Type)
+		.size(DialogSize::Md)
+		.primary("Apply", move |app: &mut Tern| apply(app, id))
+		.cancel("Cancel")
+		.on_close(move |app: &mut Tern| {
+			if let Some(view) = app.stage.sqlite_mut(id) {
+				view.browse.columns.display = None;
+			}
+		})
+		.open(&mut app.ui, root);
+	let ui = &mut app.ui;
+	let rows = form::section(ui, dialog.body, None);
+	let row = form::row(ui, rows, "Format");
+	let choice = Select::<Tern, &'static str>::default()
+		.label("Display format")
+		.options(options())
+		.value(shown.key)
+		.on_change(move |app: &mut Tern, key: &&'static str| chose(app, id, key))
+		.mount(ui, row.control);
+	let row = form::stack(ui, rows, "Expression");
+	let expr = TextField::<Tern>::default()
+		.mono(true)
+		.label("Expression")
+		.value(shown.expr)
+		.on_input(move |app: &mut Tern, _: &str| typed(app, id))
+		.mount(ui, row.control);
+	ui.set_attr(expr.input, "spellcheck", "false");
+	form::help(
+		ui,
+		dialog.body,
+		"A custom format must apply a function to the column, like upper(\"name\"), and return one \
+		 value.",
+	);
+	dialog.focus_first(ui);
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.browse.columns.display = Some(Editor { col, name, dialog, choice, expr });
+	}
+}
+
+/// Closes the dialog without applying.
+pub fn close(app: &mut Tern, id: u64) {
+	if let Some(e) = app
+		.stage
+		.sqlite_mut(id)
+		.and_then(|v| v.browse.columns.display.take())
+	{
+		e.dialog.close(&mut app.ui);
+	}
+}
+
+/// A choice puts its expression in the field (DB4S `updateSqlCode`).
+fn chose(app: &mut Tern, id: u64, key: &str) {
+	let Some(e) = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.browse.columns.display.as_ref())
+	else {
+		return;
+	};
+	if let Some(expr) = format::expr_for(key, &e.name) {
+		e.expr.set_value(&mut app.ui, &expr);
+	}
+	e.dialog.set_error(&mut app.ui, None);
+}
+
+/// Typing makes the choice Custom (DB4S `setCustom`).
+fn typed(app: &mut Tern, id: u64) {
+	let Some(e) = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.browse.columns.display.as_ref())
+	else {
+		return;
+	};
+	if e.choice.value() != Some(format::CUSTOM) {
+		e.choice.set_value(&mut app.ui, Some(format::CUSTOM));
+	}
+	e.dialog.set_error(&mut app.ui, None);
+}
+
+/// Types `expr` as a custom expression and applies it (scripts).
+pub fn type_custom(app: &mut Tern, id: u64, expr: &str) {
+	let Some(e) = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.browse.columns.display.as_ref())
+	else {
+		return;
+	};
+	e.expr.set_value(&mut app.ui, expr);
+	typed(app, id);
+	apply(app, id);
+}
+
+/// Apply: Default clears the format, a preset is stored as is, a custom
+/// expression first runs against the table (DB4S `accept`).
+fn apply(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let Some(table) = super::tab(view).map(|t| t.table.clone()) else {
+		return;
+	};
+	let Some(e) = view.browse.columns.display.as_ref() else {
+		return;
+	};
+	let key = e.choice.value().unwrap_or(format::DEFAULT);
+	let expr = e.expr.value(&app.ui);
+	let (col, name, dialog) = (e.col, e.name.clone(), e.dialog);
+	if key != format::CUSTOM {
+		let stored = if key == format::DEFAULT {
+			String::new()
+		} else {
+			expr
+		};
+		store(app, id, col, &stored);
+		return;
+	}
+	dialog.set_busy(&mut app.ui, true);
+	let job_expr = expr.clone();
+	super::columns::spawn(
+		view,
+		move |c| format::check_custom(c, &table, &name, &job_expr).map_err(|e| e.to_string()),
+		move |app: &mut Tern, result: Result<(), String>| {
+			dialog.set_busy(&mut app.ui, false);
+			match result {
+				Ok(()) => store(app, id, col, &expr),
+				Err(message) => {
+					dialog.set_error(&mut app.ui, Some(&message));
+					dialog.shake(&mut app.ui);
+				},
+			}
+		},
+	);
+}
+
+/// Stores `expr` (empty: Default) as grid column `col`'s display format
+/// and closes the dialog.
+fn store(app: &mut Tern, id: u64, col: usize, expr: &str) {
+	let Some(table) = app
+		.stage
+		.sqlite(id)
+		.and_then(super::tab)
+		.map(|t| t.table.clone())
+	else {
+		return;
+	};
+	app.session.update_sqlite_project(id, |p| {
+		let s = p.settings_mut(&table);
+		if expr.is_empty() {
+			s.display_formats.remove(&col);
+		} else {
+			s.display_formats.insert(col, expr.to_owned());
+		}
+	});
+	close(app, id);
+	super::requery(app, id);
+	let detail = if expr.is_empty() {
+		String::from("default")
+	} else {
+		expr.to_owned()
+	};
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Success,
+		"Set display format",
+		&detail,
+	);
+}

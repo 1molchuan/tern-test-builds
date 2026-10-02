@@ -553,7 +553,7 @@ fn schedule_auto_fetch(app: &mut Tern) {
 }
 
 /// Starts dragging block `id`'s inspector grip.
-fn grip_start(app: &mut Tern, id: u64, ev: &Event) {
+fn grip_start(app: &mut Tern, id: u64, ev: &mut Event) {
 	let w0 = app.session.settings.git.inspector_width;
 	let Some(view) = view_mut(app, id) else {
 		return;
@@ -566,7 +566,7 @@ fn grip_start(app: &mut Tern, id: u64, ev: &Event) {
 }
 
 /// Follows the pointer while block `id`'s grip is held.
-fn grip_drag(app: &mut Tern, id: u64, ev: &mut Event) {
+fn grip_drag(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(view) = view(app, id) else {
 		return;
 	};
@@ -580,7 +580,7 @@ fn grip_drag(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// Ends block `id`'s grip drag and keeps the width.
-fn grip_end(app: &mut Tern, id: u64, ev: &mut Event) {
+fn grip_end(app: &mut Tern, id: u64, ev: &Event) {
 	if view_mut(app, id).and_then(|v| v.grip.take()).is_none() {
 		return;
 	}

@@ -1,0 +1,360 @@
+//! The grid driven like a user would: pointer and key input through the
+//! document, observed through events, the selection and what is mounted.
+#![expect(clippy::single_range_in_vec_init, reason = "lists of one range are the expected values")]
+
+use std::{borrow::Cow, ops::Range};
+
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Ui};
+
+use super::{
+	Cell, CellKind, CellRange, EditMode, Grid, GridCtx, GridEvent, GridHost, GridModel, Header,
+	MenuTarget, Pos,
+};
+
+/// A synthetic table: `r{row}c{col}` cells, rows outside `loaded` not yet
+/// loaded, column 2 numbers, column 3 read-only, edits stored.
+struct Model {
+	rows:   usize,
+	cols:   usize,
+	loaded: Range<usize>,
+	needs:  Vec<Range<usize>>,
+}
+
+impl GridModel for Model {
+	fn rows(&self) -> usize {
+		self.rows
+	}
+
+	fn columns(&self) -> usize {
+		self.cols
+	}
+
+	fn header(&self, col: usize) -> Header<'_> {
+		Header::new(format!("col {col}"))
+	}
+
+	fn cell(&self, row: usize, col: usize) -> Cell<'_> {
+		if !self.loaded.contains(&row) {
+			return Cell::LOADING;
+		}
+		let kind = if col == 2 {
+			CellKind::Number
+		} else {
+			CellKind::Plain
+		};
+		Cell::new(Cow::Owned(format!("r{row}c{col}")), kind)
+	}
+
+	fn need(&mut self, rows: Range<usize>) {
+		self.needs.push(rows);
+	}
+
+	fn edit_mode(&self, _: usize, col: usize) -> EditMode {
+		if col == 3 {
+			EditMode::ReadOnly
+		} else {
+			EditMode::Text
+		}
+	}
+}
+
+struct App {
+	ui:    Ui<Self>,
+	grid:  Option<Grid>,
+	model: Model,
+	log:   Vec<GridEvent>,
+}
+
+impl GridHost for App {
+	fn with_grid(&mut self, _: u64, f: &mut dyn FnMut(GridCtx<'_, Self>)) {
+		let Self { ui, grid, model, .. } = self;
+		if let Some(grid) = grid {
+			f(GridCtx { ui, grid, model });
+		}
+	}
+
+	fn grid_event(&mut self, _: u64, event: GridEvent) {
+		self.log.push(event);
+	}
+}
+
+impl App {
+	fn grid(&mut self) -> &mut Grid {
+		self.grid.as_mut().expect("mounted")
+	}
+
+	/// Refreshes the grid against the model and lays out.
+	fn refresh(&mut self) {
+		let Self { ui, grid, model, .. } = self;
+		grid.as_mut().expect("mounted").refresh(ui, model);
+		ui.update(0.0);
+	}
+
+	/// Viewport center of the element showing `p`.
+	fn center(&mut self, p: Pos) -> [f32; 2] {
+		let node = self.grid().cell_node(p).expect("cell mounted");
+		self.ui.update(0.0);
+		let r = self.ui.rect(node);
+		[r.x + r.w / 2.0, r.y + r.h / 2.0]
+	}
+
+	fn input(&mut self, event: InputEvent) {
+		Ui::handle_input(self, |app| &mut app.ui, event);
+		Ui::dispatch_pending(self, |app| &mut app.ui);
+		self.ui.update(0.0);
+	}
+
+	fn press(&mut self, [x, y]: [f32; 2], button: PointerButton, mods: Modifiers, clicks: u32) {
+		let pointer = Pointer::MOUSE;
+		self.input(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+		self.input(InputEvent::PointerUp { x, y, button, pointer, mods });
+	}
+
+	fn click(&mut self, at: [f32; 2], mods: Modifiers) {
+		self.press(at, PointerButton::Primary, mods, 1);
+	}
+
+	fn key(&mut self, key: Key, mods: Modifiers) {
+		self.input(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
+	}
+
+	fn focused(&self) -> Option<NodeId> {
+		self.ui.focused()
+	}
+}
+
+const NONE: Modifiers = Modifiers {
+	shift:     false,
+	ctrl:      false,
+	alt:       false,
+	meta:      false,
+	right_alt: false,
+};
+const SHIFT: Modifiers = Modifiers { shift: true, ..NONE };
+const META: Modifiers = Modifiers { meta: true, ..NONE };
+
+/// A 600×300 grid over `rows` × `cols` with `loaded` rows loaded.
+fn mount(rows: usize, cols: usize, loaded: Range<usize>) -> App {
+	let mut app = App {
+		ui:    Ui::new(),
+		grid:  None,
+		model: Model { rows, cols, loaded, needs: Vec::new() },
+		log:   Vec::new(),
+	};
+	let errors = app
+		.ui
+		.add_sheet("grid.css", include_str!("../../../styles/grid.css"), 0);
+	assert!(errors.is_empty(), "{errors:?}");
+	// kit's theme.css reset.
+	let errors = app
+		.ui
+		.add_sheet("reset.css", "*,*::before,*::after{box-sizing:border-box}", 0);
+	assert!(errors.is_empty(), "{errors:?}");
+	app.ui.set_viewport(600.0, 300.0, 1.0);
+	let body = app.ui.body();
+	app.ui.set_style(body, "margin:0");
+	let grid = Grid::mount(&mut app.ui, body, 7);
+	app.ui
+		.set_style(grid.root(), "position:absolute;left:0;top:0;width:600px;height:300px");
+	app.grid = Some(grid);
+	app.ui.update(0.0);
+	app.refresh();
+	app
+}
+
+#[test]
+fn a_million_rows_mount_only_the_view_and_ask_for_their_pages() {
+	let mut app = mount(1_000_000, 200, 0..100);
+	let g = app.grid();
+	// 300 px of view: ~11 rows plus overscan; ~5 columns plus overscan.
+	assert!(g.ring_len() < 30, "{} rows mounted", g.ring_len());
+	assert!(g.ring_cols() < 12, "{} columns mounted", g.ring_cols());
+	let end = app.grid().window().end;
+	assert_eq!(app.model.needs.last(), Some(&(0..end)));
+	let node = app.grid().cell_node(Pos::new(3, 1)).expect("mounted");
+	assert_eq!(app.ui.text_content(node), "r3c1");
+
+	// Jump to the far corner: the last row and column mount, unloaded rows
+	// show skeletons, and the model hears which rows to load.
+	let App { ui, grid, model, .. } = &mut app;
+	grid
+		.as_mut()
+		.expect("mounted")
+		.scroll_to(ui, model, Pos::new(999_999, 199), false);
+	ui.update(0.0);
+	let g = app.grid();
+	assert!(g.window().contains(&999_999), "{:?}", g.window());
+	assert!(g.colwin().contains(&199));
+	let node = g
+		.cell_node(Pos::new(999_999, 199))
+		.expect("corner cell mounted");
+	assert!(app.ui.has_class(node, "load"), "not loaded: a skeleton");
+	assert_eq!(app.model.needs.last().map(|r| r.end), Some(1_000_000));
+	assert!(app.grid().ring_len() < 30);
+}
+
+#[test]
+fn clicks_extend_toggle_and_keys_move_the_current_cell() {
+	let mut app = mount(50, 6, 0..50);
+	let at = app.center(Pos::new(1, 1));
+	app.click(at, NONE);
+	assert_eq!(app.grid().current(), Some(Pos::new(1, 1)));
+	assert_eq!(app.focused(), Some(app.grid().root()), "a click focuses the grid");
+	let at = app.center(Pos::new(3, 2));
+	app.click(at, SHIFT);
+	assert_eq!(app.grid().selection().ranges(), [CellRange { rows: 1..4, cols: 1..3 }]);
+	let at = app.center(Pos::new(5, 0));
+	app.click(at, META);
+	assert!(app.grid().selection().contains(5, 0) && app.grid().selection().contains(2, 2));
+
+	app.key(Key::Escape, NONE);
+	assert!(app.grid().selection().is_single(), "Esc collapses to the current cell");
+	app.key(Key::Down, NONE);
+	app.key(Key::Right, SHIFT);
+	app.key(Key::Right, SHIFT);
+	assert_eq!(app.grid().current(), Some(Pos::new(6, 2)));
+	assert_eq!(app.grid().selection().ranges(), [CellRange { rows: 6..7, cols: 0..3 }]);
+	app.key(Key::Down, META);
+	assert_eq!(app.grid().current(), Some(Pos::new(49, 2)));
+	assert!(app.grid().visible_rows().contains(&49), "moves scroll the cell into view");
+	app.key(Key::End, META);
+	app.key(Key::Tab, NONE);
+	assert_eq!(app.log.last(), Some(&GridEvent::TabPastEnd));
+	assert!(app.log.contains(&GridEvent::Selection));
+}
+
+#[test]
+fn row_numbers_select_rows_and_secondary_clicks_open_menus() {
+	let mut app = mount(50, 6, 0..50);
+	let cell = app.center(Pos::new(2, 0));
+	let number = [10.0, cell[1]];
+	app.click(number, NONE);
+	assert_eq!(app.grid().selection().full_rows(6), [2..3]);
+	let below = [10.0, app.center(Pos::new(4, 0))[1]];
+	app.click(below, SHIFT);
+	assert_eq!(app.grid().selection().full_rows(6), [2..5]);
+
+	// A secondary click on an unselected cell selects it first.
+	let at = app.center(Pos::new(8, 1));
+	app.press(at, PointerButton::Secondary, NONE, 1);
+	assert_eq!(app.grid().current(), Some(Pos::new(8, 1)));
+	assert!(matches!(
+		app.log.last(),
+		Some(GridEvent::Menu { target: MenuTarget::Cell(Pos { row: 8, col: 1 }), .. })
+	));
+	app.press(number, PointerButton::Secondary, NONE, 1);
+	assert!(matches!(
+		app.log.last(),
+		Some(GridEvent::Menu { target: MenuTarget::RowHeader(2), .. })
+	));
+	// ⌘⇧-click reports and leaves the selection alone.
+	let at = app.center(Pos::new(3, 4));
+	app.click(at, Modifiers { shift: true, meta: true, ..NONE });
+	assert!(matches!(app.log.last(), Some(GridEvent::ModClick { row: 3, col: 4, .. })));
+	assert_eq!(app.grid().current(), Some(Pos::new(2, 1)));
+}
+
+#[test]
+fn typing_edits_enter_commits_escape_cancels_tab_moves() {
+	let mut app = mount(10, 5, 0..10);
+	let at = app.center(Pos::new(1, 1));
+	app.click(at, NONE);
+	app.key(Key::Char('q'), SHIFT);
+	let Some(GridEvent::EditOpened { input, row: 1, col: 1, .. }) = app.log.last().cloned() else {
+		panic!("no editor: {:?}", app.log.last());
+	};
+	assert_eq!(app.ui.input_value(input), "Q");
+	assert_eq!(app.focused(), Some(input));
+	app.key(Key::Enter, NONE);
+	assert!(
+		app.log
+			.contains(&GridEvent::Commit { row: 1, col: 1, text: "Q".into() })
+	);
+	assert_eq!(app.log.last(), Some(&GridEvent::EditClosed { row: 1, col: 1 }));
+	assert_eq!(app.focused(), Some(app.grid().root()), "focus returns to the grid");
+
+	// Enter starts from the full value; Esc drops the change.
+	app.key(Key::Enter, NONE);
+	assert_eq!(app.ui.input_value(input), "r1c1");
+	app.log.clear();
+	app.key(Key::Escape, NONE);
+	assert_eq!(app.log, [GridEvent::EditClosed { row: 1, col: 1 }]);
+
+	// Tab commits and moves right.
+	app.key(Key::Enter, NONE);
+	app.key(Key::Tab, NONE);
+	assert!(
+		app.log
+			.contains(&GridEvent::Commit { row: 1, col: 1, text: "r1c1".into() })
+	);
+	assert_eq!(app.grid().current(), Some(Pos::new(1, 2)));
+
+	// A click elsewhere commits through the blur.
+	app.key(Key::Char('7'), NONE);
+	let other = app.center(Pos::new(4, 0));
+	app.click(other, NONE);
+	assert!(
+		app.log
+			.contains(&GridEvent::Commit { row: 1, col: 2, text: "7".into() })
+	);
+	assert_eq!(app.grid().editing(), None);
+
+	// Read-only cells refuse.
+	let ro = app.center(Pos::new(2, 3));
+	app.press(ro, PointerButton::Primary, NONE, 1);
+	app.press(ro, PointerButton::Primary, NONE, 2);
+	assert_eq!(app.log.last(), Some(&GridEvent::Denied { row: 2, col: 3 }));
+}
+
+#[test]
+fn header_clicks_go_to_the_app_and_edges_resize_selected_columns() {
+	let mut app = mount(10, 5, 0..10);
+	let head = |app: &mut App, col: usize| {
+		let p = app.center(Pos::new(0, col));
+		[p[0], 15.0]
+	};
+	let at = head(&mut app, 1);
+	app.click(at, NONE);
+	assert_eq!(app.log.last(), Some(&GridEvent::HeaderClick { col: 1, mods: NONE }));
+
+	// Select columns 1 and 2 whole, then drag column 1's right edge.
+	let App { ui, grid, .. } = &mut app;
+	let g = grid.as_mut().expect("mounted");
+	g.select_columns(ui, 1, super::SelectMode::Replace);
+	g.select_columns(ui, 2, super::SelectMode::Extend);
+	let edge = app.grid().columns().x[2];
+	let (x, y) = (edge - 1.0, 15.0);
+	let (pointer, button, mods) = (Pointer::MOUSE, PointerButton::Primary, NONE);
+	app.input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	app.input(InputEvent::PointerMove { x: x + 30.0, y, pointer, mods });
+	app.input(InputEvent::PointerUp { x: x + 30.0, y, button, pointer, mods });
+	assert_eq!(app.log.last(), Some(&GridEvent::Resized(vec![(1, 150.0), (2, 150.0)])));
+	assert_eq!(app.grid().width(2), 150.0);
+	let sorts = app
+		.log
+		.iter()
+		.filter(|e| matches!(e, GridEvent::HeaderClick { .. }))
+		.count();
+	assert_eq!(sorts, 1, "a resize is not a sort");
+}
+
+#[test]
+fn frozen_columns_stay_under_the_pointer_while_the_rest_scrolls() {
+	let mut app = mount(10, 30, 0..10);
+	app.grid().set_frozen(1);
+	app.refresh();
+	let frozen = app.center(Pos::new(2, 0));
+	let scroller = app.grid().scroller();
+	app.ui.scroll_to(scroller, 900.0, 0.0, ScrollBehavior::Auto);
+	Ui::dispatch_pending(&mut app, |app| &mut app.ui);
+	app.ui.update(0.0);
+	assert!(app.grid().colwin().start > 3, "scrolled: {:?}", app.grid().colwin());
+	app.click(frozen, NONE);
+	assert_eq!(app.grid().current(), Some(Pos::new(2, 0)));
+	assert_eq!(app.center(Pos::new(2, 0)), frozen, "the frozen cell did not move");
+	// Past it, content x maps to the scrolled column under the pointer.
+	let next = [frozen[0] + 100.0, frozen[1]];
+	app.click(next, NONE);
+	let col = app.grid().current().expect("current").col;
+	assert!(col > 5, "column {col} under the pointer");
+}

@@ -1,0 +1,29 @@
+# Browse Data column tools on the sample fixture's tracks: column filters
+# (a numeric range and a LIKE), a global filter term, a two-column sort
+# with ordinals, the name column frozen, conditional formats from filter
+# texts (price > 1, long tracks); then the header menu, and a filter
+# field's menu with its Set filter expression submenu.
+ready
+sqlite fixture sample
+zoom
+sqlite area browse
+sqlite browse table tracks
+sqlite browse filter milliseconds 200000~400000
+sqlite browse filter name e
+sqlite browse global o
+sqlite browse sort price
+sqlite browse sort name add
+sqlite browse freeze name
+sqlite browse condformat price >1
+sqlite browse condformat milliseconds >300000
+sqlite browse select 2:5
+shot sqlite-browse-filters
+wait 500
+sqlite browse header-menu price
+shot sqlite-browse-header-menu
+key Escape
+sqlite browse filter-menu name
+shot sqlite-browse-filter-menu
+key Escape
+sqlite browse filter-help
+shot sqlite-browse-filter-help

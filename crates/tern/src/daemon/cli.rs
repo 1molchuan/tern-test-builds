@@ -794,7 +794,12 @@ fn block_line(block: &Block, detail: bool) -> String {
 	if block.keep_open {
 		line.push_str("  keep-open");
 	}
-	if !block.live && block.browser.is_none() && !block.procs && block.git.is_none() {
+	if !block.live
+		&& block.browser.is_none()
+		&& !block.procs
+		&& block.git.is_none()
+		&& block.sqlite.is_none()
+	{
 		line.push_str("  gone");
 	}
 	line

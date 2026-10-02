@@ -68,6 +68,10 @@
 //!   refs|dialog|menu|peek|wait …`: git blocks and the Files pane's Changes and
 //!   Refs tabs over a fixture repository or a directory (see
 //!   [`super::gitworld`]; desktop); `state.git_blocks` describes them.
+//! - `sqlite fixture NAME [ro]|open PATH [ro]|new PATH|memory|area NAME|sheet
+//!   NAME|off|log on|off|write|revert|undo|exec "<sql>"|close` and `sqlite
+//!   <area> …`: SQLite blocks (see [`super::sqlite::world::Script`]);
+//!   `state.sqlite_blocks` describes them.
 //! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
 //!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
 //!   [X Y] [to P] [hold]`).
@@ -107,7 +111,7 @@ const SETTLED_MS: f64 = 450.0;
 const RUN_OUTPUT: Duration = Duration::from_millis(1200);
 
 /// A world command (see the module docs).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum World {
 	/// `ready`.
 	Ready,
@@ -189,6 +193,8 @@ pub enum World {
 	/// Git blocks: `git …`.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Git(super::gitworld::Git),
+	/// SQLite blocks: `sqlite …`.
+	Sqlite(super::sqlite::world::Script),
 	/// The closed-beta gate: `account …`.
 	Account(super::gate::Script),
 	/// Auto update: `update …`.
@@ -377,6 +383,7 @@ impl scenario::World for World {
 			"procs" => super::procs::Script::parse(&words(a)).map(Self::Procs),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			"git" => super::gitworld::Git::parse(&words(a), fixture).map(Self::Git),
+			"sqlite" => super::sqlite::world::Script::parse(&words(a)).map(Self::Sqlite),
 			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
 			#[cfg(not(target_os = "ios"))]
 			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
@@ -521,6 +528,10 @@ impl scenario::World for World {
 				app.render();
 				return command.run(app);
 			},
+			Self::Sqlite(script) => {
+				app.render();
+				return script.run(app);
+			},
 			Self::Account(script) => return script.run(app),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => return script.run(app),
@@ -598,6 +609,7 @@ impl fmt::Display for World {
 			Self::Procs(script) => write!(f, "{script}"),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git(command) => write!(f, "{command}"),
+			Self::Sqlite(script) => write!(f, "{script}"),
 			Self::Prefs(script) => write!(f, "{script}"),
 			Self::SurfacePlay(play) => write!(f, "{play}"),
 			Self::Feed(path) => write!(f, "feed {:?}", path.display().to_string()),
@@ -845,6 +857,12 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"git open|select|search|loading|diff|find|pick|set|whitespace|ai|tab|refs|dialog|menu|\
 			 peek|wait ...",
 			"git blocks and the Files pane's Changes and Refs tabs (desktop)",
+		),
+		(
+			"sqlite fixture|open|new|memory|area|sheet|log|write|revert|undo|exec|close ..., sqlite \
+			 structure|browse|execute|pragmas|cell|plot|dialogs ...",
+			"SQLite blocks: open databases (fixtures from goldens/fixtures/sqlite), drive their \
+			 areas",
 		),
 		(
 			"account signed-out|waiting|waitlisted|failed|signed-in ...",
@@ -1221,6 +1239,7 @@ impl Tern {
 		{
 			state["git_blocks"] = super::gitworld::state(self);
 		}
+		state["sqlite_blocks"] = super::sqlite::state(self);
 		state["font_family"] = json!(self.session.settings.font_family);
 		state["face"] = json!(face.used());
 		state["tabs_out"] = json!(super::sidebar::out(self));

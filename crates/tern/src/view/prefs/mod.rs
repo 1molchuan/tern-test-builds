@@ -16,6 +16,8 @@
 //! interface style, program colors;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt and
 //! its style picker with rendered samples ([`prompt`]), the built-in profile),
+//! Databases (the SQLite block's DB Browser for SQLite preferences;
+//! [`databases`]),
 //! Keyboard (every command's shortcuts, to unbind, record or reset;
 //! [`keyboard`]), Git (desktop: git blocks' fetching, history, diffs,
 //! identities, SSH, signing, AI, and the focused repository's git-flow, LFS
@@ -35,6 +37,7 @@
 //! pane every key is the terminal's, and commands leave the sheet open.
 
 mod appearance;
+mod databases;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod git;
 mod hosts;
@@ -51,6 +54,7 @@ use stencil_ui::{Event, Key, Modifiers, PointerButton, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
+pub use self::databases::dialog;
 use super::{Tern, menus, palette, stage};
 use crate::settings::{DEFAULT_PREFS_WIDTH, MIN_PREFS_WIDTH, Settings};
 
@@ -66,6 +70,8 @@ pub enum Page {
 	Appearance,
 	/// Program surfaces and the built-in profile.
 	Terminal,
+	/// The SQLite block (DB Browser for SQLite's preferences).
+	Databases,
 	/// Every shortcut.
 	Keyboard,
 	/// Git blocks and the focused repository.
@@ -82,10 +88,11 @@ pub enum Page {
 impl Page {
 	/// Every page in nav order.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	pub const ALL: [Self; 8] = [
+	pub const ALL: [Self; 9] = [
 		Self::General,
 		Self::Appearance,
 		Self::Terminal,
+		Self::Databases,
 		Self::Keyboard,
 		Self::Git,
 		Self::Sessions,
@@ -94,10 +101,11 @@ impl Page {
 	];
 	/// Every page in nav order.
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
-	pub const ALL: [Self; 7] = [
+	pub const ALL: [Self; 8] = [
 		Self::General,
 		Self::Appearance,
 		Self::Terminal,
+		Self::Databases,
 		Self::Keyboard,
 		Self::Sessions,
 		Self::Hosts,
@@ -110,6 +118,7 @@ impl Page {
 			Self::General => "general",
 			Self::Appearance => "appearance",
 			Self::Terminal => "terminal",
+			Self::Databases => "databases",
 			Self::Keyboard => "keyboard",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "git",
@@ -131,6 +140,7 @@ impl kit::Page for Page {
 			Self::General => "General",
 			Self::Appearance => "Appearance",
 			Self::Terminal => "Terminal",
+			Self::Databases => "Databases",
 			Self::Keyboard => "Keyboard",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "Git",
@@ -145,6 +155,7 @@ impl kit::Page for Page {
 			Self::General => Icon::Sliders,
 			Self::Appearance => Icon::Sun,
 			Self::Terminal => Icon::Terminal,
+			Self::Databases => Icon::Database,
 			Self::Keyboard => Icon::Keyboard,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => Icon::Branch,
@@ -159,6 +170,7 @@ impl kit::Page for Page {
 			Self::General => "Shell, tabs and selection",
 			Self::Appearance => "Themes and interface style",
 			Self::Terminal => "The terminal itself",
+			Self::Databases => "SQLite databases",
 			Self::Keyboard => "Keyboard shortcuts",
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git => "Git blocks and repositories",
@@ -177,6 +189,9 @@ impl kit::Page for Page {
 			},
 			Self::Terminal => {
 				"How programs and the shell's prompt draw, and the profile Tern is built with."
+			},
+			Self::Databases => {
+				"How database blocks open, browse and edit SQLite files, as DB Browser for SQLite does."
 			},
 			Self::Keyboard => {
 				"Every command and its shortcuts: Tern's, or another terminal's over them. Hover a \
@@ -246,6 +261,8 @@ pub struct Prefs {
 	/// The Git page's path pickers and AI key field.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(crate) git: git::GitPrefs,
+	/// The open dialog the Databases page waits on, and what it picks.
+	dialog:         Option<(stencil_window::DialogId, databases::Picking)>,
 }
 
 /// `settings` without what changes without restructuring the page: the
@@ -257,6 +274,7 @@ fn discrete(settings: &Settings) -> Settings {
 		prefs_width: 0,
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git: git::discrete(&settings.git),
+		sqlite: databases::discrete(&settings.sqlite),
 		..settings.clone()
 	}
 }
@@ -343,6 +361,7 @@ impl PrefsApp for Tern {
 			Page::General => pages::general(self),
 			Page::Appearance => appearance::build(self),
 			Page::Terminal => pages::terminal(self),
+			Page::Databases => databases::build(self),
 			Page::Keyboard => keyboard::build(self),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Page::Git => git::build(self),

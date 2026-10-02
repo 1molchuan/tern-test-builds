@@ -1,0 +1,2301 @@
+//! SQLite blocks: a pane holding a SQLite database the way DB Browser for
+//! SQLite (DB4S) does — its structure, its data, SQL against it and its
+//! pragmas — among the terminals.
+//!
+//! The session keeps what each block holds and how it is arranged
+//! ([`SqliteBlock`]); every window mounting one owns its connection: a
+//! [`Db`] on its own thread (`stencil_sqlite`), the open job, the schema it
+//! last read, and the views of the areas. Every edit happens inside the
+//! engine's savepoints, so a block is dirty until Write Changes (⌘S)
+//! commits them; Revert drops them (asking first) and Undo goes back one
+//! change. Closing a dirty block, its tab, session or window, or quitting,
+//! asks Write / Discard / Cancel first ([`guard_close`]); an in-memory
+//! database with anything in it asks too, its data being lost on close.
+//!
+//! ```text
+//! .tn-pane.sqlite
+//!   .tn-head  [db] dir/name ● read-only  [Structure|Browse|Execute|Pragmas]  ⟲ ↶ Write ⌘S │ ✎ ▦ ⧉ ≡ ⋯
+//!   .tn-body
+//!     .tn-sql
+//!       .sq-main
+//!         .sq-areas      one area shown (structure, browse, execute, pragmas)
+//!         .sq-sheet      Edit Cell | Plot | Schema, resizable (its width persists)
+//!       .sq-drawer       the SQL Log
+//!       .sq-state        opening, closed and error cards over the rest
+//! ```
+//!
+//! Areas live in their modules ([`structure`], [`browse`], [`execute`],
+//! [`pragmas`], [`cell`], [`plot`], [`dialogs`]): each mounts into the
+//! container this module gives it (`mount`), brings itself up to date in
+//! `sync(ui, view, block, settings)` (reading [`SqliteView::schema`], the
+//! sequence numbers that say the schema or the data changed, and starting
+//! jobs on [`SqliteView::db`]), takes its keymap chords
+//! (`crate::view::keymap::sqlite`), its world commands (a `Script`) and
+//! reports its `state`. Mutations go through [`SqliteView::exec`], which
+//! toasts what happened, refreshes dirty/undo and, when asked, the schema.
+//!
+//! Opening: the palette's New database…, New in-memory database, Open
+//! database…, Open database read-only… and Open recent database (also in
+//! the File menu); database files (`.db .sqlite .sqlite3 .db3`, the
+//! configured file types, or anything starting with SQLite's header)
+//! opened from Finder, `tern open`, the Files pane or a drop open in a
+//! SQLite block ([`opens`], called by `view::file::open`), and DB4S
+//! project files (`.sqbpro`) open their database with the project applied.
+
+pub mod browse;
+pub mod cell;
+pub mod dialogs;
+pub mod execute;
+pub mod grid;
+pub mod plot;
+pub mod pragmas;
+pub mod project;
+pub mod structure;
+pub mod tools;
+pub mod world;
+
+use std::{
+	collections::HashMap,
+	path::{Path, PathBuf},
+	sync::Arc,
+};
+
+use stencil_icons::Icon;
+use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
+use stencil_sqlite::{
+	Db, Pending,
+	conn::{Conn, OpenOptions},
+	project::Project,
+	schema::Schema,
+};
+use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
+use stencil_window::{
+	DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
+};
+
+use super::{Tern, guard, keymap::SqliteChord, menus};
+use crate::{
+	session::{
+		Pane, Session,
+		file::Where,
+		sqlite::{
+			Area, MAX_SHEET_WIDTH, MEMORY_TITLE, MIN_SHEET_WIDTH, Sheet, SqliteBlock, Start, Target,
+		},
+	},
+	settings::sqlite::{self as prefs, SqliteSettings},
+};
+
+/// Below this width (px) the header drops its labels (`narrow`).
+const NARROW: f32 = 720.0;
+
+/// The window's side of every SQLite block: the wake new connections
+/// report through and the native dialogs waiting for answers.
+#[derive(Default)]
+pub struct Sqlite {
+	/// The window's wake (`Doc::waker`).
+	wake:        Option<stencil_window::Wake>,
+	/// The folder dialogs used last while Tern runs (the Session location
+	/// policy).
+	session_dir: Option<String>,
+	/// Open dialogs and message boxes, with what they ask.
+	asks:        Vec<(DialogId, Ask)>,
+	/// Project files waiting for their block to mount: block id → the
+	/// project's path and XML.
+	projects:    HashMap<u64, (PathBuf, String)>,
+	/// The identifier quotes last handed to the engine.
+	quotes:      Option<prefs::IdentQuotes>,
+}
+
+impl Sqlite {
+	/// Hands new connections the window's wake (`Doc::waker`).
+	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
+		self.wake = Some(wake);
+	}
+
+	/// The wake a new connection reports through (none yet: a no-op, the
+	/// next frame polls).
+	fn wake(&self) -> stencil_sqlite::Wake {
+		self.wake.clone().unwrap_or_else(|| Arc::new(|| {}))
+	}
+}
+
+/// What a native dialog asks.
+enum Ask {
+	/// New database…: where to create it.
+	Create,
+	/// Open database…: which file (read-only or not).
+	Open {
+		/// Open it read-only.
+		read_only: bool,
+	},
+	/// Revert block `id`'s changes: button 0 reverts.
+	Revert(u64),
+	/// Closing blocks with unwritten changes (or in-memory data): button 0
+	/// writes (or, for in-memory ones, closes), 1 discards, the last
+	/// cancels; then `then` goes on.
+	Close {
+		/// The blocks asked about.
+		blocks: Vec<u64>,
+		/// Whether any has changes to write (else the box only confirms
+		/// losing in-memory data).
+		writes: bool,
+		/// What closes once they are settled.
+		then:   Then,
+	},
+	/// An area's own question (its module answers).
+	Area(u64, AreaAsk),
+}
+
+/// An area's open dialog, answered through its module.
+pub enum AreaAsk {
+	/// The dialogs module's (import, export, attach, extensions, …).
+	Dialogs(dialogs::Asked),
+	/// The structure's, tools' and project's (delete, attach, extension,
+	/// project files, pragma commits).
+	Tools(tools::Asked),
+	/// Browse Data's (load every row, paste anyway).
+	Browse(browse::Asked),
+	/// The Execute SQL area's (SQL files, unsaved tabs, commits).
+	Execute(execute::Asked),
+	/// The Edit Cell sheet's (unsaved edits, invalid data, import, export).
+	Cell(cell::Asked),
+	/// The Plot sheet's (save the plot).
+	Plot(plot::Asked),
+}
+
+/// What a close question lets go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+	/// Closing this (through the regular guard, which may ask about
+	/// running programs).
+	Close(guard::Target),
+	/// Quitting Tern.
+	Quit,
+}
+
+/// Where a block's database stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Phase {
+	/// Nothing open: a restored block waiting for Open, or closed.
+	Closed,
+	/// Opening (or creating) the file.
+	Opening,
+	/// Open.
+	Open,
+	/// Opening failed with SQLite's message.
+	Failed(String),
+}
+
+/// What the connection reports after each job.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+	/// Edits wait for Write Changes.
+	pub dirty:     bool,
+	/// Undo has a change to go back.
+	pub can_undo:  bool,
+	/// Opened read-only (asked for, or a file Tern can't write).
+	pub read_only: bool,
+	/// An in-memory database.
+	pub memory:    bool,
+	/// The database's text encoding (`UTF-8`, …).
+	pub encoding:  String,
+}
+
+impl Status {
+	/// `conn`'s status.
+	fn of(conn: &Conn) -> Self {
+		Self {
+			dirty:     conn.dirty(),
+			can_undo:  conn.can_undo(),
+			read_only: conn.read_only(),
+			memory:    conn.is_memory(),
+			encoding:  conn.encoding().unwrap_or_default(),
+		}
+	}
+}
+
+/// What reloads after a job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reload {
+	/// Only dirty and undo (data edits).
+	Status,
+	/// The schema too (structure changes, revert, undo).
+	Schema,
+}
+
+/// A job's result as the view applies it.
+struct Landed {
+	/// What the job reports: a detail for its toast, or SQLite's message.
+	result: Result<String, String>,
+	/// The connection's status after it.
+	status: Status,
+	/// The schema after it, when reloaded.
+	schema: Option<Schema>,
+}
+
+/// A lifecycle or area job in flight.
+struct Job {
+	/// The toast once it worked (`Wrote changes`); empty: none.
+	done:    String,
+	/// Whether it changed data the areas show (all but writes).
+	changes: bool,
+	/// Its result.
+	pending: Pending<Landed>,
+}
+
+/// An open job's result.
+struct Opened {
+	/// The status.
+	status:   Status,
+	/// The schema.
+	schema:   Schema,
+	/// Problems that didn't stop the open (an extension that failed to
+	/// load, the startup SQL failing, a project's attachment).
+	warnings: Vec<String>,
+	/// The project read with the database's columns, when one was applied.
+	project:  Option<Project>,
+}
+
+/// One SQLite block's mounted view.
+pub struct SqliteView {
+	/// The block.
+	pub id:          u64,
+	/// `.tn-sql`, in the pane body.
+	pub root:        NodeId,
+	/// `.sq-bar`, in the pane header.
+	pub bar:         NodeId,
+	/// The location (`dir/` + name).
+	loc:             NodeId,
+	/// The directory part.
+	dir:             NodeId,
+	/// The name part.
+	name:            NodeId,
+	/// The unwritten-changes dot.
+	dirty_dot:       NodeId,
+	/// The read-only chip.
+	ro_chip:         NodeId,
+	/// The in-memory chip.
+	mem_chip:        NodeId,
+	/// The area switch.
+	modes:           SegmentedHandle,
+	/// Undo, Revert, Write Changes.
+	undo:            NodeId,
+	/// Revert.
+	revert:          NodeId,
+	/// Write Changes.
+	write:           NodeId,
+	/// The sheet toggles, by [`Sheet::ALL`].
+	sheet_toggles:   [NodeId; 3],
+	/// The log toggle.
+	log_toggle:      NodeId,
+	/// The areas' container.
+	pub areas:       NodeId,
+	/// `.sq-sheet`.
+	pub sheet:       NodeId,
+	/// The sheet's switch.
+	sheet_modes:     SegmentedHandle,
+	/// The sheet's body.
+	pub sheet_body:  NodeId,
+	/// `.sq-drawer`.
+	pub drawer:      NodeId,
+	/// The drawer's body (the log).
+	pub drawer_body: NodeId,
+	/// The state card.
+	state_card:      NodeId,
+	/// The connection, once a database opened (or is opening).
+	pub db:          Option<Db>,
+	/// Where the database stands.
+	pub phase:       Phase,
+	/// The connection's last status.
+	pub status:      Status,
+	/// The schema last read.
+	pub schema:      Arc<Schema>,
+	/// Bumped whenever the schema was read again.
+	pub schema_seq:  u64,
+	/// Bumped whenever a job changed data (edits, revert, undo, scripts):
+	/// shown rows fetch again.
+	pub data_seq:    u64,
+	/// The open job.
+	opening:         Option<Pending<Result<Opened, String>>>,
+	/// Jobs in flight.
+	jobs:            Vec<Job>,
+	/// The project to apply once the database opened (a `.sqbpro`): its
+	/// path and XML.
+	project:         Option<(PathBuf, String)>,
+	/// Closing it was settled (written, or its loss accepted): the guard
+	/// lets it go.
+	settled:         bool,
+	/// Close questions waiting for this block's write to land.
+	then:            Option<Then>,
+	/// The Database Structure area.
+	pub structure:   structure::StructureView,
+	/// The Browse Data area.
+	pub browse:      browse::BrowseView,
+	/// The Execute SQL area.
+	pub execute:     execute::ExecuteView,
+	/// The Edit Pragmas area.
+	pub pragmas:     pragmas::PragmasView,
+	/// The Edit Cell sheet.
+	pub cell:        cell::CellView,
+	/// The Plot sheet.
+	pub plot:        plot::PlotView,
+	/// The Schema sheet.
+	pub schema_tree: structure::SchemaSheet,
+	/// The SQL Log drawer.
+	pub log:         execute::LogView,
+	/// The block's dialogs.
+	pub dialogs:     dialogs::DialogsView,
+	/// What the chrome last showed.
+	shown:           Option<Shown>,
+	/// The width the header last fitted (px).
+	width:           f32,
+	/// The sheet grip's drag: pointer x and width at the press.
+	grip:            Option<(f32, f32)>,
+}
+
+/// What the chrome shows, to skip unchanged syncs.
+#[derive(Clone, Debug, PartialEq)]
+struct Shown {
+	/// The target.
+	target: Target,
+	/// The area.
+	area:   Area,
+	/// The sheet.
+	sheet:  Option<Sheet>,
+	/// Its width.
+	width:  u16,
+	/// The log.
+	log:    bool,
+	/// The phase.
+	phase:  Phase,
+	/// The status.
+	status: Status,
+	/// Jobs running.
+	busy:   bool,
+}
+
+impl SqliteView {
+	/// The header bar, which the stage puts in the pane header.
+	pub const fn toolbar(&self) -> NodeId {
+		self.bar
+	}
+
+	/// Whether keyboard focus is inside the block (its body or its bar).
+	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
+		ui.focused().is_some_and(|f| {
+			[self.root, self.bar]
+				.iter()
+				.any(|&r| f == r || ui.ancestors(f).any(|a| a == r))
+		})
+	}
+
+	/// Gives the shown area keyboard focus.
+	pub fn focus(&self, ui: &mut Ui<Tern>) {
+		ui.focus(self.root);
+	}
+
+	/// Whether its database is open.
+	pub fn is_open(&self) -> bool {
+		self.phase == Phase::Open
+	}
+
+	/// Whether jobs run (the open, edits, an area's queries).
+	pub fn busy(&self) -> bool {
+		self.opening.is_some()
+			|| !self.jobs.is_empty()
+			|| self.db.as_ref().is_some_and(Db::busy)
+			|| self.browse.busy()
+			|| self.execute.busy()
+			|| self.pragmas.busy()
+			|| self.structure.busy()
+			|| self.cell.busy()
+			|| self.dialogs.busy()
+	}
+
+	/// Whether its database may change (open, not read-only).
+	pub fn writable(&self) -> bool {
+		self.is_open() && !self.status.read_only
+	}
+
+	/// Runs `job` on the connection; once it lands, toasts `done` (with
+	/// the detail the job returns) or SQLite's message, refreshes dirty
+	/// and undo, the schema with [`Reload::Schema`], and bumps
+	/// [`SqliteView::data_seq`] unless `done` is a write. Areas run every
+	/// mutation through it.
+	pub fn exec(
+		&mut self,
+		done: impl Into<String>,
+		reload: Reload,
+		job: impl FnOnce(&mut Conn) -> stencil_sqlite::Result<String> + Send + 'static,
+	) {
+		let Some(db) = &self.db else {
+			return;
+		};
+		let pending = db.call(move |c| {
+			let result = job(c).map_err(|e| e.to_string());
+			let schema = (reload == Reload::Schema)
+				.then(|| c.reload_schema().ok().map(|()| c.schema().clone()))
+				.flatten();
+			Landed { result, status: Status::of(c), schema }
+		});
+		self
+			.jobs
+			.push(Job { done: done.into(), changes: true, pending });
+	}
+
+	/// Puts a schema read just now in place.
+	fn set_schema(&mut self, schema: Schema) {
+		self.schema = Arc::new(schema);
+		self.schema_seq += 1;
+	}
+}
+
+/// The connection settings `settings` ask for (DB4S's preferences).
+pub fn open_options(settings: &SqliteSettings) -> OpenOptions {
+	OpenOptions {
+		foreign_keys: settings.foreign_keys,
+		regex: !settings.disable_regex,
+		load_extension_from_sql: settings.load_extension,
+		extensions: settings.extensions.iter().map(PathBuf::from).collect(),
+		startup_sql: settings.startup_sql.clone(),
+		encoding: encoding(&settings.encoding),
+		..OpenOptions::default()
+	}
+}
+
+/// The engine's encoding for new databases named `name`.
+fn encoding(name: &str) -> stencil_sqlite::conn::NewEncoding {
+	use stencil_sqlite::conn::NewEncoding;
+	match name.to_ascii_lowercase().as_str() {
+		"utf-16" => NewEncoding::Utf16,
+		"utf-16le" => NewEncoding::Utf16le,
+		"utf-16be" => NewEncoding::Utf16be,
+		_ => NewEncoding::Utf8,
+	}
+}
+
+/// The engine's target for `block`.
+fn conn_target(block: &SqliteBlock) -> stencil_sqlite::conn::Target {
+	use stencil_sqlite::conn::Target as T;
+	match (&block.target, block.start) {
+		(Target::File { path, .. }, Start::Create) => T::Create(path.clone()),
+		(Target::File { path, read_only }, _) => {
+			T::File { path: path.clone(), read_only: *read_only }
+		},
+		(Target::Memory, _) => T::Memory,
+	}
+}
+
+/// Mounts SQLite block `id`'s view into its pane body; the stage puts
+/// [`SqliteView::toolbar`] in the pane header.
+pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> SqliteView {
+	let bar = ui!(ui, body =>
+		<div class="sq-bar">
+			<span ref=loc class="sq-loc"><span ref=dir class="sq-dir"/><span ref=name class="sq-name"/></span>
+			<span ref=dot class="sq-dot" role="img" aria-label="Unwritten changes" title="Unwritten changes  ⌘S"/>
+			<span ref=ro class="sq-chip ro" title="Opened read-only: changes can't be written">"read-only"</span>
+			<span ref=mem class="sq-chip mem" title="An in-memory database: closing it loses its data">"in memory"</span>
+			<span ref=modes class="sq-modes" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}/>
+			<span class="sq-sp"/>
+			<span class="sq-acts" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
+				<button ref=undo class="icon-btn sq-hb" aria-label="Undo last change"
+					on:click={move |app: &mut Tern, _| undo(app, id)}><i:undo/></button>
+				<button ref=revert class="icon-btn sq-hb" aria-label="Revert changes…"
+					on:click={move |app: &mut Tern, _| ask_revert(app, id)}><i:revert/></button>
+				<button ref=write class="btn sm sq-write"
+					on:click={move |app: &mut Tern, _| write(app, id)}>
+					<span class="lbl">"Write Changes"</span><Kbds keys={&["⌘", "S"]}/>
+				</button>
+				<span class="sq-div"/>
+				<button ref=cell class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Cell)}><i:pen/></button>
+				<button ref=plot class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Plot)}><i:chart/></button>
+				<button ref=schema class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Schema)}><i:tree/></button>
+				<button ref=log class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={move |app: &mut Tern, _| toggle_log(app, id)}><i:history/></button>
+				<button class="icon-btn sq-hb" aria-label="Database menu" title="Database"
+					on:click={move |app: &mut Tern, ev| more_menu(app, id, ev)}><i:more/></button>
+			</span>
+		</div>
+	);
+	for (node, chord) in [
+		(bar.undo, SqliteChord::Undo),
+		(bar.revert, SqliteChord::Revert),
+		(bar.write, SqliteChord::Write),
+		(bar.cell, SqliteChord::Sheet(Sheet::Cell)),
+		(bar.plot, SqliteChord::Sheet(Sheet::Plot)),
+		(bar.schema, SqliteChord::Sheet(Sheet::Schema)),
+		(bar.log, SqliteChord::Log),
+	] {
+		ui.set_attr(node, "title", chord_title(chord));
+		if ui.attr(node, "aria-label").is_none() {
+			ui.set_attr(node, "aria-label", chord.label());
+		}
+	}
+	let modes = Segmented::default()
+		.options(
+			Area::ALL
+				.iter()
+				.map(|a| (a.code().to_owned(), a.label().to_owned()))
+				.collect(),
+		)
+		.value(block.area.code())
+		.on_change(move |app: &mut Tern, value| {
+			if let Some(area) = Area::from_code(value) {
+				show_area(app, id, area);
+			}
+		})
+		.mount(ui, bar.modes);
+	ui.add_class(modes.root, "mode-seg");
+	ui.set_attr(modes.root, "aria-label", "Area");
+	let r = ui!(ui, body =>
+		<div class="tn-sql" role="region" aria-label="SQLite database" tabindex="-1"
+			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}>
+			<div class="sq-main">
+				<div ref=areas class="sq-areas"/>
+				<aside ref=sheet class="sq-sheet" aria-label="Sheet">
+					<div class="sq-grip" title="Drag to resize"
+						on:pointerdown={move |app: &mut Tern, ev| grip_down(app, id, ev)}
+						on:pointermove={move |app: &mut Tern, ev| grip_move(app, id, ev)}
+						on:pointerup={move |app: &mut Tern, ev| grip_up(app, id, ev)}/>
+					<div class="sq-sheet-head">
+						<span ref=sheet_modes class="sq-sheet-modes"/>
+						<span class="sq-sp"/>
+						<button class="icon-btn sq-hb" aria-label="Close sheet"
+							on:click={move |app: &mut Tern, _| set_sheet(app, id, None)}><i:x/></button>
+					</div>
+					<div ref=sheet_body class="sq-sheet-body"/>
+				</aside>
+			</div>
+			<section ref=drawer class="sq-drawer" aria-label="SQL log">
+				<div ref=drawer_body class="sq-drawer-body"/>
+			</section>
+			<div ref=state class="sq-state"/>
+		</div>
+	);
+	let sheet_modes = Segmented::default()
+		.options(
+			Sheet::ALL
+				.iter()
+				.map(|s| (s.code().to_owned(), s.label().to_owned()))
+				.collect(),
+		)
+		.value(block.sheet.unwrap_or(Sheet::Cell).code())
+		.on_change(move |app: &mut Tern, value| {
+			if let Some(sheet) = Sheet::from_code(value) {
+				set_sheet(app, id, Some(sheet));
+			}
+		})
+		.mount(ui, r.sheet_modes);
+	ui.add_class(sheet_modes.root, "mode-seg");
+	ui.set_attr(sheet_modes.root, "aria-label", "Sheet");
+	let structure = structure::mount(ui, r.areas, id);
+	let browse = browse::mount(ui, r.areas, id);
+	let execute = execute::mount(ui, r.areas, id);
+	let pragmas = pragmas::mount(ui, r.areas, id);
+	let cell = cell::mount(ui, r.sheet_body, id);
+	let plot = plot::mount(ui, r.sheet_body, id);
+	let schema_tree = structure::mount_sheet(ui, r.sheet_body, id);
+	let log = execute::mount_log(ui, r.drawer_body, id);
+	let dialogs = dialogs::mount(ui, r.root, id);
+	SqliteView {
+		id,
+		root: r.root,
+		bar: bar.root,
+		loc: bar.loc,
+		dir: bar.dir,
+		name: bar.name,
+		dirty_dot: bar.dot,
+		ro_chip: bar.ro,
+		mem_chip: bar.mem,
+		modes,
+		undo: bar.undo,
+		revert: bar.revert,
+		write: bar.write,
+		sheet_toggles: [bar.cell, bar.plot, bar.schema],
+		log_toggle: bar.log,
+		areas: r.areas,
+		sheet: r.sheet,
+		sheet_modes,
+		sheet_body: r.sheet_body,
+		drawer: r.drawer,
+		drawer_body: r.drawer_body,
+		state_card: r.state,
+		db: None,
+		phase: Phase::Closed,
+		status: Status::default(),
+		schema: Arc::new(Schema::new()),
+		schema_seq: 0,
+		data_seq: 0,
+		opening: None,
+		jobs: Vec::new(),
+		project: None,
+		settled: false,
+		then: None,
+		structure,
+		browse,
+		execute,
+		pragmas,
+		cell,
+		plot,
+		schema_tree,
+		log,
+		dialogs,
+		shown: None,
+		width: 0.0,
+		grip: None,
+	}
+}
+
+/// A chord's tooltip: its label and keys (`Write changes  ⌘S`).
+fn chord_title(chord: SqliteChord) -> String {
+	let caps = super::keymap::shown_caps(&super::keymap::Action::Sqlite(chord));
+	let label = chord.label();
+	if caps.is_empty() {
+		label.to_owned()
+	} else {
+		format!("{label}  {}", caps.concat())
+	}
+}
+
+/// Starts block `id`'s database as its block says: a new or opened block
+/// opens at once, a restored one when the settings reopen restored blocks
+/// (else it waits for Open). Called once the view mounted.
+pub fn start(app: &mut Tern, id: u64) {
+	let Some(block) = app.session.pane(id).and_then(Pane::sqlite).cloned() else {
+		return;
+	};
+	let project = app.sqlite.projects.remove(&id);
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.project = project;
+	}
+	let reopen = app.session.settings.sqlite.reopen_on_restore;
+	if block.start != Start::Restored || reopen {
+		begin_open(app, id);
+	}
+	app.session.sqlite_started(id);
+}
+
+/// Opens (or creates) block `id`'s database on its connection.
+fn begin_open(app: &mut Tern, id: u64) {
+	let Some(block) = app.session.pane(id).and_then(Pane::sqlite).cloned() else {
+		return;
+	};
+	sync_quotes(app);
+	let options = open_options(&app.session.settings.sqlite);
+	let wake = app.sqlite.wake();
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let target = conn_target(&block);
+	let project = view.project.clone();
+	let db = view.db.get_or_insert_with(|| Db::spawn(wake));
+	view.opening = Some(db.call(move |c| open_job(c, target, &options, project)));
+	view.phase = Phase::Opening;
+	view.settled = false;
+}
+
+/// Open (again) on block `id`'s card: opens its database and shows it.
+fn reopen(app: &mut Tern, id: u64) {
+	begin_open(app, id);
+	app.render();
+}
+
+/// The open job: open, apply a project's pragmas and attachments and read
+/// its settings against the schema.
+fn open_job(
+	c: &mut Conn,
+	target: stencil_sqlite::conn::Target,
+	options: &OpenOptions,
+	project: Option<(PathBuf, String)>,
+) -> Result<Opened, String> {
+	let report = c.open(target, options).map_err(|e| e.to_string())?;
+	let mut warnings: Vec<String> = report
+		.extension_errors
+		.iter()
+		.map(|(path, error)| format!("{}: {error}", path.display()))
+		.collect();
+	warnings.extend(
+		report
+			.startup_sql_error
+			.map(|e| format!("Startup SQL: {e}")),
+	);
+	let mut read = None;
+	if let Some((path, xml)) = project {
+		match stencil_sqlite::project::head(&xml, &path) {
+			Ok(head) => {
+				for attached in &head.attached {
+					if let Err(e) = c.attach(&attached.path, &attached.schema) {
+						warnings.push(format!("Attaching {}: {e}", attached.path.display()));
+					}
+				}
+				for (name, value) in head.pragmas.pairs() {
+					if let Err(e) = c.set_pragma("main", name, &value) {
+						warnings.push(format!("PRAGMA {name}: {e}"));
+					}
+				}
+				let _ = c.reload_schema();
+			},
+			Err(e) => warnings.push(format!("Project: {e}")),
+		}
+		let schema = c.schema().clone();
+		let mut columns = |id: &stencil_sqlite::ObjectId| {
+			schema
+				.relation(id)
+				.map(|r| r.fields().iter().map(|f| f.name.clone()).collect())
+		};
+		match stencil_sqlite::project::read(&xml, &path, &mut columns) {
+			Ok(project) => read = Some(project),
+			Err(e) => warnings.push(format!("Project: {e}")),
+		}
+	}
+	Ok(Opened { status: Status::of(c), schema: c.schema().clone(), warnings, project: read })
+}
+
+/// Hands the engine the identifier quotes the settings name, when they
+/// changed (a process-wide choice, like DB4S's).
+fn sync_quotes(app: &mut Tern) {
+	let quotes = app.session.settings.sqlite.quotes;
+	if app.sqlite.quotes == Some(quotes) {
+		return;
+	}
+	app.sqlite.quotes = Some(quotes);
+	stencil_sqlite::ident::set_quotes(match quotes {
+		prefs::IdentQuotes::Double => stencil_sqlite::ident::Quotes::Double,
+		prefs::IdentQuotes::Grave => stencil_sqlite::ident::Quotes::Grave,
+		prefs::IdentQuotes::Square => stencil_sqlite::ident::Quotes::Brackets,
+	});
+}
+
+/// Applies what landed since the last poll (the connections' wake): opens,
+/// jobs and the areas' own results; re-renders when anything did.
+pub fn poll(app: &mut Tern) {
+	let ids: Vec<u64> = app.stage.sqlite_views_ref().map(|v| v.id).collect();
+	let mut landed = false;
+	for id in ids {
+		landed |= poll_open(app, id);
+		landed |= poll_jobs(app, id);
+		landed |= area_poll(app, id);
+		landed |= dialogs::poll(app, id);
+		landed |= cell::poll(app, id);
+	}
+	if landed {
+		app.render();
+	}
+}
+
+/// Takes block `id`'s open result; whether one landed.
+fn poll_open(app: &mut Tern, id: u64) -> bool {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return false;
+	};
+	let Some(result) = view.opening.as_mut().and_then(Pending::take) else {
+		return false;
+	};
+	view.opening = None;
+	match result {
+		Ok(opened) => {
+			view.phase = Phase::Open;
+			view.status = opened.status;
+			view.set_schema(opened.schema);
+			view.data_seq += 1;
+			let from_project = view.project.take().map(|(path, _)| path);
+			let warnings = opened.warnings;
+			if let Some(project) = opened.project {
+				app.session.update_sqlite_project(id, |p| *p = project);
+			}
+			if let Some(path) = &from_project {
+				app.session.set_sqlite_project_file(id, Some(path.clone()));
+			}
+			let block = app.session.pane(id).and_then(Pane::sqlite).cloned();
+			if let Some(block) = block {
+				// A created file opens as itself from now on.
+				if block.start == Start::Create {
+					app.session.sqlite_started(id);
+				}
+				remember(app, &block, from_project.as_deref());
+			}
+			if let Some(first) = warnings.first() {
+				let more = match warnings.len() {
+					1 => String::new(),
+					n => format!(" (and {} more)", n - 1),
+				};
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Info,
+					"Opened with problems",
+					&format!("{first}{more}"),
+				);
+			}
+		},
+		Err(message) => view.phase = Phase::Failed(message),
+	}
+	true
+}
+
+/// Adds the block's file (or the project it came from) to the recent
+/// list.
+fn remember(app: &mut Tern, block: &SqliteBlock, project: Option<&Path>) {
+	let path = project.or_else(|| block.target.path());
+	let Some(path) = path else {
+		return;
+	};
+	let read_only = project.is_none() && block.target.read_only();
+	let s = &mut app.session.settings.sqlite;
+	let before = s.recent.clone();
+	s.remember(&path.to_string_lossy(), read_only);
+	if s.recent != before {
+		recent_changed(app);
+	}
+}
+
+/// Saves the settings after the recent list changed and rebuilds the menu
+/// bar's Open Recent Database.
+fn recent_changed(app: &mut Tern) {
+	app.session.save_settings();
+	app.bar.set_bar(super::window::menu_bar(app));
+}
+
+/// Takes block `id`'s finished jobs; whether any landed.
+fn poll_jobs(app: &mut Tern, id: u64) -> bool {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return false;
+	};
+	let mut toasts = Vec::new();
+	let mut landed = false;
+	let mut i = 0;
+	while i < view.jobs.len() {
+		let Some(done) = view.jobs[i].pending.take() else {
+			i += 1;
+			continue;
+		};
+		let job = view.jobs.remove(i);
+		landed = true;
+		view.status = done.status;
+		if let Some(schema) = done.schema {
+			view.set_schema(schema);
+		}
+		if job.changes {
+			view.data_seq += 1;
+		}
+		match done.result {
+			Ok(detail) if !job.done.is_empty() => toasts.push((ToastLevel::Success, job.done, detail)),
+			Ok(_) => {},
+			Err(message) => toasts.push((ToastLevel::Error, failed(&job.done), message)),
+		}
+	}
+	let then = view
+		.then
+		.filter(|_| view.jobs.is_empty() && !view.status.dirty);
+	if then.is_some() {
+		view.then = None;
+		view.settled = true;
+	}
+	let failed_write = view.then.is_some() && view.jobs.is_empty() && view.status.dirty;
+	if failed_write {
+		// The write failed: the close it was for stops here.
+		view.then = None;
+	}
+	for (level, text, sub) in toasts {
+		stencil_kit::toast_level(&mut app.ui, level, &text, &sub);
+	}
+	if let Some(then) = then {
+		continue_close(app, then);
+	}
+	landed
+}
+
+/// The failure toast for a job announced as `done` (`Wrote changes` →
+/// `Couldn't write changes`).
+fn failed(done: &str) -> String {
+	match done {
+		WROTE => String::from("Couldn't write changes"),
+		REVERTED => String::from("Couldn't revert changes"),
+		UNDID => String::from("Couldn't undo"),
+		"" => String::from("SQLite refused"),
+		other => format!("Failed: {}", other.to_lowercase()),
+	}
+}
+
+/// Toasts of the lifecycle jobs.
+const WROTE: &str = "Wrote changes";
+/// Revert's toast.
+const REVERTED: &str = "Reverted changes";
+/// Undo's toast.
+const UNDID: &str = "Undid the last change";
+
+/// The areas' own results (their queries), through their modules.
+fn area_poll(app: &mut Tern, id: u64) -> bool {
+	let tools = tools::poll(app, id);
+	let tools = execute::poll(app, id) || tools;
+	let tools = browse::poll(app, id) || tools;
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return tools;
+	};
+	let SqliteView { pragmas, structure, log, db, .. } = view;
+	let mut landed = pragmas.poll();
+	landed |= structure.poll();
+	landed |= log.poll(db.as_ref());
+	landed || tools
+}
+
+/// Brings every SQLite block's view up to date with its block, the
+/// settings and its connection.
+pub fn sync(app: &mut Tern) {
+	sync_quotes(app);
+	execute::prepare(app);
+	let starting: Vec<u64> = app
+		.stage
+		.sqlite_views_ref()
+		.filter(|v| v.shown.is_none())
+		.map(|v| v.id)
+		.collect();
+	for id in starting {
+		start(app, id);
+	}
+	let Tern { ui, session, stage, .. } = app;
+	let settings = &session.settings.sqlite;
+	for view in stage.sqlite_views() {
+		let Some(block) = session.pane(view.id).and_then(Pane::sqlite) else {
+			continue;
+		};
+		sync_view(ui, view, block, settings);
+	}
+}
+
+/// Brings `view` up to date with `block`.
+fn sync_view(
+	ui: &mut Ui<Tern>,
+	view: &mut SqliteView,
+	block: &SqliteBlock,
+	settings: &SqliteSettings,
+) {
+	let busy = !view.jobs.is_empty() || view.opening.is_some();
+	let shown = Shown {
+		target: block.target.clone(),
+		area: block.area,
+		sheet: block.sheet,
+		width: block.sheet_width,
+		log: block.log_open,
+		phase: view.phase.clone(),
+		status: view.status.clone(),
+		busy,
+	};
+	if view.shown.as_ref() != Some(&shown) {
+		sync_chrome(ui, view, block, &shown);
+		view.shown = Some(shown);
+	}
+	if view.is_open() {
+		match block.area {
+			Area::Structure => structure::sync(ui, view, block, settings),
+			Area::Browse => browse::sync(ui, view, block, settings),
+			Area::Execute => execute::sync(ui, view, block, settings),
+			Area::Pragmas => pragmas::sync(ui, view, block, settings),
+		}
+		match block.sheet {
+			Some(Sheet::Cell) => cell::sync(ui, view, block, settings),
+			Some(Sheet::Plot) => plot::sync(ui, view, block, settings),
+			Some(Sheet::Schema) => structure::sync_sheet(ui, view, block, settings),
+			None => {},
+		}
+		if block.log_open {
+			execute::sync_log(ui, view, block, settings);
+		}
+	}
+	dialogs::sync(ui, view, block, settings);
+}
+
+/// The header, the containers and the state card.
+fn sync_chrome(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, shown: &Shown) {
+	// Location: dim folder, strong name; the full path on hover.
+	let (dir, name, title) = match block.target.path() {
+		Some(path) => {
+			let dir = path
+				.parent()
+				.map(|p| format!("{}/", crate::session::display_path(p)))
+				.unwrap_or_default();
+			(dir, block.name().to_owned(), path.to_string_lossy().into_owned())
+		},
+		None => (String::new(), String::from(MEMORY_TITLE), String::from(MEMORY_TITLE)),
+	};
+	ui.set_text(view.dir, &dir);
+	ui.set_text(view.name, &name);
+	ui.set_attr(view.loc, "title", title);
+	let open = shown.phase == Phase::Open;
+	let status = &shown.status;
+	ui.toggle_class(view.dirty_dot, "on", open && status.dirty);
+	ui.toggle_class(view.ro_chip, "on", open && status.read_only);
+	ui.toggle_class(view.mem_chip, "on", matches!(block.target, Target::Memory));
+	view.modes.set_value(ui, block.area.code());
+	let can = |ui: &mut Ui<Tern>, node: NodeId, on: bool| {
+		if on {
+			ui.remove_attr(node, "disabled");
+			ui.remove_attr(node, "aria-disabled");
+		} else {
+			ui.set_attr(node, "disabled", "");
+			ui.set_attr(node, "aria-disabled", "true");
+		}
+		ui.toggle_class(node, "dis", !on);
+	};
+	can(ui, view.write, open && status.dirty && !status.read_only && !shown.busy);
+	can(ui, view.revert, open && status.dirty && !shown.busy);
+	can(ui, view.undo, open && status.can_undo && !shown.busy);
+	ui.toggle_class(view.write, "busy", shown.busy && status.dirty);
+	for (node, sheet) in view.sheet_toggles.iter().zip(Sheet::ALL) {
+		let on = block.sheet == Some(sheet);
+		ui.toggle_class(*node, "on", on);
+		ui.set_attr(*node, "aria-pressed", if on { "true" } else { "false" });
+	}
+	ui.toggle_class(view.log_toggle, "on", block.log_open);
+	ui.set_attr(view.log_toggle, "aria-pressed", if block.log_open { "true" } else { "false" });
+	// Containers.
+	let area_roots = [
+		(Area::Structure, view.structure.root),
+		(Area::Browse, view.browse.root),
+		(Area::Execute, view.execute.root),
+		(Area::Pragmas, view.pragmas.root),
+	];
+	for (area, root) in area_roots {
+		ui.toggle_class(root, "on", area == block.area);
+	}
+	let sheet_roots = [
+		(Sheet::Cell, view.cell.root),
+		(Sheet::Plot, view.plot.root),
+		(Sheet::Schema, view.schema_tree.root),
+	];
+	for (sheet, root) in sheet_roots {
+		ui.toggle_class(root, "on", block.sheet == Some(sheet));
+	}
+	if let Some(sheet) = block.sheet {
+		view.sheet_modes.set_value(ui, sheet.code());
+	}
+	ui.toggle_class(view.root, "sheeted", block.sheet.is_some());
+	ui.set_style_prop(view.root, "--sq-sheet-w", &format!("{}px", block.sheet_width));
+	ui.toggle_class(view.root, "logged", block.log_open);
+	ui.toggle_class(view.root, "ro", open && status.read_only);
+	ui.set_attr(view.root, "aria-label", format!("SQLite database {name}"));
+	sync_state(ui, view, block, &shown.phase);
+}
+
+/// The card over the body while the database isn't open: opening
+/// (skeleton), closed (Open), failed (SQLite's message, Try again).
+fn sync_state(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, phase: &Phase) {
+	let card = view.state_card;
+	ui.clear_children(card);
+	ui.toggle_class(view.root, "noted", *phase != Phase::Open);
+	let id = view.id;
+	let name = block.name().to_owned();
+	match phase {
+		Phase::Open => {},
+		Phase::Opening => {
+			let verb = if block.start == Start::Create {
+				"Creating"
+			} else {
+				"Opening"
+			};
+			ui!(ui, card =>
+				<div class="sq-card loading" role="status">
+					<span class="sq-ring"><i:database/></span>
+					<div class="sq-card-t">{format!("{verb} {name}…")}</div>
+					<div class="sq-skel"><i/><i/><i/></div>
+				</div>
+			);
+		},
+		Phase::Closed => {
+			let path = block
+				.target
+				.path()
+				.map(|p| p.to_string_lossy().into_owned())
+				.unwrap_or_default();
+			ui!(ui, card =>
+				<div class="sq-card">
+					<span class="sq-ring"><i:database/></span>
+					<div class="sq-card-t">{name}</div>
+					<div class="sq-card-s mono">{path}</div>
+					<button class="btn accent" on:click={move |app: &mut Tern, _| reopen(app, id)}>
+						<i:open/>"Open database"
+					</button>
+				</div>
+			);
+		},
+		Phase::Failed(message) => {
+			let message = message.clone();
+			ui!(ui, card =>
+				<div class="sq-card error" role="alert">
+					<span class="sq-ring bad"><i:warn/></span>
+					<div class="sq-card-t">{format!("Couldn't open {name}")}</div>
+					<pre class="sq-card-err">{message}</pre>
+					<div class="sq-card-acts">
+						<button class="btn" on:click={move |app: &mut Tern, _| reopen(app, id)}>
+							<i:repeat/>"Try again"
+						</button>
+						<button class="btn quiet" on:click={move |app: &mut Tern, _| open_dialog(app, false)}>
+							"Open another…"
+						</button>
+					</div>
+				</div>
+			);
+		},
+	}
+}
+
+/// Fits each SQLite block's header to its width (`narrow` drops labels);
+/// every frame, cheap while widths stay.
+pub fn fit(app: &mut Tern) {
+	let Tern { ui, stage, .. } = app;
+	for view in stage.sqlite_views() {
+		let width = ui.box_size(view.root)[0];
+		if width <= 0.0 || (width - view.width).abs() < 1.0 {
+			continue;
+		}
+		view.width = width;
+		ui.toggle_class(view.bar, "narrow", width < NARROW);
+		ui.toggle_class(view.root, "narrow", width < NARROW);
+	}
+}
+
+/// The focused pane, when it is a SQLite block.
+pub fn focused(app: &Tern) -> Option<u64> {
+	app.session
+		.focused()
+		.filter(|p| p.sqlite().is_some())
+		.map(|p| p.id)
+}
+
+/// A press anywhere in block `id`: it takes focus; the secondary button
+/// off the areas' own menus opens the pane menu.
+fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
+	if app.session.focus_id() != Some(id) {
+		app.session.focus(id);
+		app.render();
+	}
+	let secondary =
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+	if secondary && app.ui.closest(ev.target, "input,textarea").is_none() {
+		ev.prevent();
+		ev.stop();
+		menus::pane_menu(app, id, stencil_termview::GridMenu {
+			x: ev.x,
+			y: ev.y,
+			..Default::default()
+		});
+	}
+}
+
+/// Shows `area` in block `id`.
+pub fn show_area(app: &mut Tern, id: u64, area: Area) {
+	app.session.set_sqlite_area(id, area);
+	app.render();
+}
+
+/// Shows `sheet` (or none) in block `id`.
+pub fn set_sheet(app: &mut Tern, id: u64, sheet: Option<Sheet>) {
+	app.session.set_sqlite_sheet(id, sheet);
+	app.render();
+}
+
+/// Shows `sheet` in block `id`, or hides it when it shows.
+pub fn toggle_sheet(app: &mut Tern, id: u64, sheet: Sheet) {
+	let now = app
+		.session
+		.pane(id)
+		.and_then(Pane::sqlite)
+		.and_then(|b| b.sheet);
+	set_sheet(app, id, (now != Some(sheet)).then_some(sheet));
+}
+
+/// Shows or hides block `id`'s SQL Log.
+pub fn toggle_log(app: &mut Tern, id: u64) {
+	let open = app
+		.session
+		.pane(id)
+		.and_then(Pane::sqlite)
+		.is_some_and(|b| b.log_open);
+	app.session.set_sqlite_log(id, !open);
+	app.render();
+}
+
+/// Starts dragging block `id`'s sheet edge.
+fn grip_down(app: &mut Tern, id: u64, ev: &mut Event) {
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	ev.stop();
+	ev.prevent();
+	let width = app
+		.session
+		.pane(id)
+		.and_then(Pane::sqlite)
+		.map_or(0, |b| b.sheet_width);
+	app.ui.add_class(ev.current, "dragging");
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.grip = Some((ev.x, f32::from(width)));
+	}
+}
+
+/// Follows the pointer with block `id`'s sheet edge (dragging left widens
+/// the sheet), within the block.
+fn grip_move(app: &mut Tern, id: u64, ev: &mut Event) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let Some((x0, w0)) = view.grip else {
+		return;
+	};
+	let room = (app.ui.box_size(view.root)[0] - 240.0).max(f32::from(MIN_SHEET_WIDTH));
+	let raw =
+		(w0 + x0 - ev.x).clamp(f32::from(MIN_SHEET_WIDTH), room.min(f32::from(MAX_SHEET_WIDTH)));
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "clamped to the sheet's px range"
+	)]
+	let width = raw.round() as u16;
+	let root = view.root;
+	app.ui
+		.set_style_prop(root, "--sq-sheet-w", &format!("{width}px"));
+	app.session.set_sqlite_sheet_width(id, width);
+}
+
+/// Ends block `id`'s sheet drag; the width stays with the block.
+fn grip_up(app: &mut Tern, id: u64, ev: &mut Event) {
+	app.ui.remove_class(ev.current, "dragging");
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.grip = None;
+	}
+	app.render();
+}
+
+/// Write Changes on block `id` (⌘S): commits every edit.
+pub fn write(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	if !view.writable() || !view.status.dirty {
+		return;
+	}
+	view.jobs.push(Job {
+		done:    String::from(WROTE),
+		changes: false,
+		pending: match &view.db {
+			Some(db) => db.call(|c| {
+				let result = c
+					.release_all()
+					.map(|()| String::new())
+					.map_err(|e| e.to_string());
+				Landed { result, status: Status::of(c), schema: None }
+			}),
+			None => return,
+		},
+	});
+	app.render();
+}
+
+/// Revert Changes on block `id`: asks first (its edits since the last
+/// write go), then reverts.
+pub fn ask_revert(app: &mut Tern, id: u64) {
+	let Some(view) = app
+		.stage
+		.sqlite(id)
+		.filter(|v| v.is_open() && v.status.dirty)
+	else {
+		return;
+	};
+	let _ = view;
+	let name = app
+		.session
+		.pane(id)
+		.and_then(Pane::sqlite)
+		.map(|b| b.name().to_owned())
+		.unwrap_or_default();
+	let dialog = app.system.message_box(MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Revert changes?")),
+		message:  format!("Revert the changes to “{name}”?"),
+		detail:   Some(String::from("Everything since the last write goes back to how it was.")),
+		buttons:  vec![String::from("Revert"), String::from("Cancel")],
+		default:  1,
+		cancel:   Some(1),
+		checkbox: None,
+	});
+	app.sqlite.asks.push((dialog, Ask::Revert(id)));
+}
+
+/// Reverts block `id`'s changes without asking.
+pub fn revert(app: &mut Tern, id: u64) {
+	if let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.is_open()) {
+		view.exec(REVERTED, Reload::Schema, |c| c.revert_all().map(|()| String::new()));
+	}
+	app.render();
+}
+
+/// Undo on block `id`: back to before the last change.
+pub fn undo(app: &mut Tern, id: u64) {
+	if let Some(view) = app
+		.stage
+		.sqlite_mut(id)
+		.filter(|v| v.is_open() && v.status.can_undo)
+	{
+		view.exec(UNDID, Reload::Schema, |c| c.undo().map(|()| String::new()));
+	}
+	app.render();
+}
+
+/// Reopens block `id`'s file read-only, or writable again; refuses while
+/// it has unwritten changes.
+pub fn toggle_read_only(app: &mut Tern, id: u64) {
+	let Some(block) = app.session.pane(id).and_then(Pane::sqlite).cloned() else {
+		return;
+	};
+	let Target::File { path, read_only } = block.target else {
+		return;
+	};
+	if app.stage.sqlite(id).is_some_and(|v| v.status.dirty) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Write or revert the changes first",
+			"Reopening drops unwritten changes.",
+		);
+		return;
+	}
+	app.session
+		.set_sqlite_target(id, Target::File { path, read_only: !read_only });
+	reopen(app, id);
+}
+
+/// Whether block `id` needs asking before it closes: unwritten changes,
+/// or an in-memory database with something in it.
+fn needs_asking(view: &SqliteView, block: &SqliteBlock) -> bool {
+	if view.settled || !view.is_open() {
+		return false;
+	}
+	view.status.dirty || (matches!(block.target, Target::Memory) && !view.schema.is_empty())
+}
+
+/// The guard's SQLite part: when closing `target` would drop unwritten
+/// changes (or in-memory data), asks Write / Discard / Cancel and returns
+/// true (the answer goes on with the close); false lets the guard go on.
+pub fn guard_close(app: &mut Tern, target: guard::Target) -> bool {
+	ask_close(app, &blocks_of(app, target), Then::Close(target))
+}
+
+/// [`guard_close`] for quitting: true while it asks (the answer quits).
+pub fn guard_quit(app: &mut Tern) -> bool {
+	let blocks: Vec<u64> = app.stage.sqlite_views_ref().map(|v| v.id).collect();
+	ask_close(app, &blocks, Then::Quit)
+}
+
+/// The SQLite blocks closing `target` closes.
+fn blocks_of(app: &Tern, target: guard::Target) -> Vec<u64> {
+	let s = &app.session;
+	let in_tabs = |pred: &dyn Fn(&crate::session::Tab) -> bool| -> Vec<u64> {
+		s.tabs
+			.iter()
+			.filter(|t| pred(t))
+			.flat_map(crate::session::Tab::blocks)
+			.collect()
+	};
+	let ids = match target {
+		guard::Target::Pane(id) => vec![id],
+		guard::Target::Tab(id) => in_tabs(&|t| t.id == id),
+		guard::Target::Space(id) => in_tabs(&|t| t.space == id),
+		guard::Target::Window => in_tabs(&|_| true),
+	};
+	ids.into_iter()
+		.filter(|id| app.stage.sqlite(*id).is_some())
+		.collect()
+}
+
+/// Asks about closing `blocks` when any needs it; whether it asked.
+fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
+	let asking: Vec<(u64, String, bool)> = blocks
+		.iter()
+		.filter_map(|&id| {
+			let view = app.stage.sqlite(id)?;
+			let block = app.session.pane(id)?.sqlite()?;
+			needs_asking(view, block).then(|| (id, block.name().to_owned(), view.status.dirty))
+		})
+		.collect();
+	if asking.is_empty() {
+		return false;
+	}
+	let writes = asking.iter().any(|(_, _, dirty)| *dirty);
+	let ids: Vec<u64> = asking.iter().map(|(id, ..)| *id).collect();
+	let (message, detail, buttons) = match asking.as_slice() {
+		[(_, name, true)] => (
+			format!("Write the changes to “{name}” before closing?"),
+			"Discarding them leaves the file as it was last written.",
+			vec!["Write Changes", "Discard", "Cancel"],
+		),
+		[(_, _, false)] => {
+			(String::from("Close this in-memory database?"), "All of its data is lost.", vec![
+				"Close", "Cancel",
+			])
+		},
+		many if writes => (
+			format!("{} databases have unwritten changes. Write them before closing?", many.len()),
+			"Discarding leaves each file as it was last written; in-memory databases lose their data \
+			 either way.",
+			vec!["Write Changes", "Discard", "Cancel"],
+		),
+		many => {
+			(format!("Close {} in-memory databases?", many.len()), "All of their data is lost.", vec![
+				"Close", "Cancel",
+			])
+		},
+	};
+	let cancel = buttons.len() - 1;
+	let dialog = app.system.message_box(MessageBox {
+		kind: MessageKind::Warning,
+		title: Some(String::from(if writes {
+			"Unwritten changes"
+		} else {
+			"Close database?"
+		})),
+		message,
+		detail: Some(detail.to_owned()),
+		buttons: buttons.into_iter().map(String::from).collect(),
+		default: 0,
+		cancel: Some(cancel),
+		checkbox: None,
+	});
+	app.sqlite
+		.asks
+		.push((dialog, Ask::Close { blocks: ids, writes, then }));
+	true
+}
+
+/// The close question answered with `button`.
+fn answer_close(app: &mut Tern, blocks: &[u64], writes: bool, then: Then, button: usize) {
+	let write_all = writes && button == 0;
+	let discard = (writes && button == 1) || (!writes && button == 0);
+	if !write_all && !discard {
+		return;
+	}
+	let mut waiting = false;
+	for &id in blocks {
+		let Some(view) = app.stage.sqlite_mut(id) else {
+			continue;
+		};
+		if write_all && view.status.dirty && view.writable() {
+			view.then = Some(then);
+			waiting = true;
+			continue;
+		}
+		view.settled = true;
+	}
+	if write_all {
+		for &id in blocks {
+			if app.stage.sqlite(id).is_some_and(|v| v.then.is_some()) {
+				write(app, id);
+			}
+		}
+	}
+	if !waiting {
+		continue_close(app, then);
+	}
+}
+
+/// Goes on with a close once every block it waited for settled.
+fn continue_close(app: &mut Tern, then: Then) {
+	let waiting = app.stage.sqlite_views_ref().any(|v| v.then == Some(then));
+	if waiting {
+		return;
+	}
+	match then {
+		Then::Close(guard::Target::Window) => {
+			if !guard::window_requested(app) {
+				app.close_window = true;
+			}
+		},
+		Then::Close(target) => guard::close(app, target),
+		Then::Quit => super::commands::Command::Quit.run(app),
+	}
+	app.render();
+}
+
+/// Routes the answer to native dialog `dialog`, which an area of block
+/// `id` opened (a file to import, a path to export to), back to it.
+pub fn track(app: &mut Tern, dialog: DialogId, id: u64, ask: AreaAsk) {
+	app.sqlite.asks.push((dialog, Ask::Area(id, ask)));
+}
+
+/// A native dialog answered; whether it was one of these.
+pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
+	let Some(at) = app.sqlite.asks.iter().position(|(d, _)| *d == id) else {
+		return false;
+	};
+	let (_, ask) = app.sqlite.asks.remove(at);
+	match (ask, result) {
+		(Ask::Create, DialogResult::Save(Some(path))) => {
+			note_dir(app, path);
+			let _ = std::fs::remove_file(path);
+			app.session.new_sqlite(
+				Target::File { path: path.clone(), read_only: false },
+				Start::Create,
+				Where::Beside,
+			);
+		},
+		(Ask::Open { read_only }, DialogResult::Open { files, .. }) => {
+			if let Some(path) = files.first() {
+				note_dir(app, path);
+				open_path(app, path, read_only, Where::Default);
+			}
+		},
+		(Ask::Revert(block), DialogResult::Message { button: 0, .. }) => revert(app, block),
+		(Ask::Close { blocks, writes, then }, DialogResult::Message { button, .. }) => {
+			answer_close(app, &blocks, writes, then, *button);
+		},
+		(Ask::Area(block, AreaAsk::Dialogs(asked)), result) => {
+			dialogs::answer(app, block, asked, result);
+		},
+		(Ask::Area(block, AreaAsk::Tools(asked)), result) => tools::answer(app, block, asked, result),
+		(Ask::Area(block, AreaAsk::Browse(asked)), result) => {
+			browse::answer(app, block, asked, result);
+		},
+		(Ask::Area(block, AreaAsk::Execute(asked)), result) => {
+			execute::answer(app, block, asked, result);
+		},
+		(Ask::Area(block, AreaAsk::Cell(asked)), result) => cell::answer(app, block, asked, result),
+		(Ask::Area(block, AreaAsk::Plot(asked)), result) => plot::answer(app, block, asked, result),
+		_ => {},
+	}
+	app.render();
+	true
+}
+
+/// Remembers the folder of `path` for the next dialog (the location
+/// policy).
+fn note_dir(app: &mut Tern, path: &Path) {
+	let Some(dir) = path.parent().map(|d| d.to_string_lossy().into_owned()) else {
+		return;
+	};
+	app.sqlite.session_dir = Some(dir.clone());
+	let s = &mut app.session.settings.sqlite;
+	if s.location == prefs::Location::Remember && s.last_dir != dir {
+		s.last_dir = dir;
+		app.session.save_settings();
+	}
+}
+
+/// The folder a dialog starts in.
+fn dialog_dir(app: &Tern) -> Option<PathBuf> {
+	app.session
+		.settings
+		.sqlite
+		.dialog_dir(app.sqlite.session_dir.as_deref())
+		.map(PathBuf::from)
+}
+
+/// The database file types the dialogs offer (the settings' DB file
+/// extensions), then all files.
+fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
+	let mut filters: Vec<FileFilter> = settings
+		.file_types
+		.iter()
+		.map(|t| FileFilter {
+			name:       t.filter(),
+			extensions: t.extensions().map(str::to_owned).collect(),
+		})
+		.filter(|f| !f.extensions.is_empty())
+		.collect();
+	filters.push(FileFilter {
+		name:       format!("DB Browser for SQLite project files (*.{})", prefs::PROJECT_EXTENSION),
+		extensions: vec![String::from(prefs::PROJECT_EXTENSION)],
+	});
+	filters.push(FileFilter {
+		name:       String::from("All files (*)"),
+		extensions: vec![String::from("*")],
+	});
+	filters
+}
+
+/// New database…: asks where to create it (DB4S's Ctrl+N).
+pub fn new_database(app: &mut Tern) {
+	let dialog = app.system.save_dialog(SaveDialog {
+		title: Some(String::from("New database")),
+		button: Some(String::from("Create")),
+		directory: dialog_dir(app),
+		name: Some(String::from("database.db")),
+		filters: filters(&app.session.settings.sqlite)
+			.into_iter()
+			.filter(|f| !f.extensions.iter().any(|e| e == prefs::PROJECT_EXTENSION))
+			.collect(),
+		..SaveDialog::default()
+	});
+	app.sqlite.asks.push((dialog, Ask::Create));
+}
+
+/// New in-memory database: a block holding `:memory:`.
+pub fn new_memory(app: &mut Tern) {
+	app.session
+		.new_sqlite(Target::Memory, Start::Open, Where::Beside);
+	app.render();
+}
+
+/// Open database… (read-only with `read_only`, DB4S's ⇧⌘O): asks which
+/// file.
+pub fn open_dialog(app: &mut Tern, read_only: bool) {
+	let dialog = app.system.open_dialog(OpenDialog {
+		title: Some(String::from(if read_only {
+			"Open database read-only"
+		} else {
+			"Open database"
+		})),
+		button: Some(String::from("Open")),
+		directory: dialog_dir(app),
+		pick: Pick::Files,
+		filters: filters(&app.session.settings.sqlite),
+		..OpenDialog::default()
+	});
+	app.sqlite.asks.push((dialog, Ask::Open { read_only }));
+}
+
+/// The recent databases as menu items (newest first; DB4S's Open Recent:
+/// missing files left out, read-only ones marked, ⇧ inverts read-only
+/// through the alternate item), then Clear.
+pub fn recent_items(app: &Tern) -> Vec<MenuItem<Tern>> {
+	let mut items: Vec<MenuItem<Tern>> = app
+		.session
+		.settings
+		.sqlite
+		.recent_existing()
+		.map(|r| {
+			let path = PathBuf::from(&r.path);
+			let read_only = r.read_only;
+			let label = path
+				.file_name()
+				.map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned());
+			let sub = if read_only {
+				format!("{} · read-only", short_dir(&path))
+			} else {
+				short_dir(&path)
+			};
+			MenuItem::new(label)
+				.lead(Icon::Database)
+				.sub(sub)
+				.on_click(move |app: &mut Tern| {
+					open_path(app, &path, read_only, Where::Default);
+				})
+		})
+		.collect();
+	if items.is_empty() {
+		items.push(MenuItem::new("No recent databases").disabled(true));
+	} else {
+		items.push(MenuItem::separator());
+		items.push(MenuItem::new("Clear list").on_click(|app: &mut Tern| {
+			app.session.settings.sqlite.recent.clear();
+			recent_changed(app);
+			app.render();
+		}));
+	}
+	items
+}
+
+/// `path`'s folder as a menu row says it (`~/data`).
+fn short_dir(path: &Path) -> String {
+	path
+		.parent()
+		.map(crate::session::display_path)
+		.unwrap_or_default()
+}
+
+/// Open recent database: the recent list as a menu over the stage.
+pub fn open_recent(app: &mut Tern) {
+	app.session.settings.sqlite.forget_missing();
+	let items = recent_items(app);
+	let stage = app.ui.rect(app.stage.root());
+	menus::open_at(app, stage.x + stage.w / 2.0 - 140.0, stage.y + 60.0, items);
+}
+
+/// Whether `path` (a local file) is a database or project Tern opens in a
+/// SQLite block: by extension (the settings' file types), by SQLite's
+/// header, or a `.sqbpro`.
+pub fn opens(settings: &SqliteSettings, path: &Path) -> bool {
+	if path.is_dir() {
+		return false;
+	}
+	if is_project(path) || settings.is_database_name(path) {
+		return true;
+	}
+	let mut head = [0_u8; 16];
+	std::fs::File::open(path)
+		.and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+		.is_ok_and(|()| prefs::is_database_header(&head))
+}
+
+/// Whether `path` names a DB4S project file.
+fn is_project(path: &Path) -> bool {
+	path
+		.extension()
+		.is_some_and(|e| e.eq_ignore_ascii_case(prefs::PROJECT_EXTENSION))
+}
+
+/// Opens database (or project) `path` in a SQLite block where `how`
+/// says; returns the block.
+pub fn open_path(app: &mut Tern, path: &Path, read_only: bool, how: Where) -> Option<u64> {
+	let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+	if is_project(&path) {
+		return open_project(app, &path, how);
+	}
+	let id = app
+		.session
+		.new_sqlite(Target::File { path, read_only }, Start::Open, how);
+	app.render();
+	Some(id)
+}
+
+/// Opens DB4S project `path`: its database in a new block, then the
+/// project's pragmas, attachments and settings.
+fn open_project(app: &mut Tern, path: &Path, how: Where) -> Option<u64> {
+	let xml = match std::fs::read_to_string(path) {
+		Ok(xml) => xml,
+		Err(e) => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't read the project",
+				&e.to_string(),
+			);
+			return None;
+		},
+	};
+	let head = match stencil_sqlite::project::head(&xml, path) {
+		Ok(head) => head,
+		Err(e) => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Not a project file",
+				&e.to_string(),
+			);
+			return None;
+		},
+	};
+	let target = Target::File { path: head.db, read_only: head.read_only };
+	let id = app.session.new_sqlite(target.clone(), Start::Open, how);
+	let project = (path.to_path_buf(), xml);
+	match app.stage.sqlite_mut(id) {
+		// The database shows in a block already: it reopens with the
+		// project applied, unless it has changes to settle first.
+		Some(view) if view.status.dirty => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Info,
+				"Write or revert the changes first",
+				"Opening the project reopens its database.",
+			);
+		},
+		Some(view) => {
+			view.project = Some(project);
+			app.session.set_sqlite_target(id, target);
+			begin_open(app, id);
+		},
+		None => {
+			app.sqlite.projects.insert(id, project);
+		},
+	}
+	app.render();
+	Some(id)
+}
+
+/// `menu` with the File menu's database items after it, their ids routed
+/// back through [`menu_action`].
+pub fn file_menu(app: &Tern, menu: stencil_window::Menu) -> stencil_window::Menu {
+	use stencil_window::{Action, Menu};
+	let mut recent = Menu::new();
+	for (i, r) in app.session.settings.sqlite.recent_existing().enumerate() {
+		let label = if r.read_only {
+			format!("{} (read-only)", r.path)
+		} else {
+			r.path.clone()
+		};
+		recent = recent.item(Action::new(format!("{RECENT_ITEM}{i}"), label));
+	}
+	recent = recent
+		.separator()
+		.item(Action::new(CLEAR_RECENT_ITEM, "Clear List"));
+	menu
+		.item(Action::new(NEW_ITEM, "New Database…"))
+		.item(Action::new(MEMORY_ITEM, "New In-Memory Database"))
+		.item(Action::new(OPEN_ITEM, "Open Database…"))
+		.item(Action::new(OPEN_RO_ITEM, "Open Database Read-Only…"))
+		.submenu("Open Recent Database", recent)
+}
+
+/// File menu item ids.
+const NEW_ITEM: &str = "sqlite.new";
+/// New In-Memory Database.
+const MEMORY_ITEM: &str = "sqlite.memory";
+/// Open Database….
+const OPEN_ITEM: &str = "sqlite.open";
+/// Open Database Read-Only….
+const OPEN_RO_ITEM: &str = "sqlite.open_ro";
+/// Open Recent Database ▸ entry N (`sqlite.recent.N`).
+const RECENT_ITEM: &str = "sqlite.recent.";
+/// Open Recent Database ▸ Clear List.
+const CLEAR_RECENT_ITEM: &str = "sqlite.clear_recent";
+
+/// A File menu item chosen; whether it was one of these.
+pub fn menu_action(app: &mut Tern, id: &str) -> bool {
+	match id {
+		NEW_ITEM => new_database(app),
+		MEMORY_ITEM => new_memory(app),
+		OPEN_ITEM => open_dialog(app, false),
+		OPEN_RO_ITEM => open_dialog(app, true),
+		CLEAR_RECENT_ITEM => {
+			app.session.settings.sqlite.recent.clear();
+			recent_changed(app);
+			app.render();
+		},
+		_ => {
+			let Some(n) = id
+				.strip_prefix(RECENT_ITEM)
+				.and_then(|n| n.parse::<usize>().ok())
+			else {
+				return false;
+			};
+			let entry = app
+				.session
+				.settings
+				.sqlite
+				.recent_existing()
+				.nth(n)
+				.cloned();
+			if let Some(r) = entry {
+				open_path(app, Path::new(&r.path), r.read_only, Where::Default);
+			}
+		},
+	}
+	true
+}
+
+/// Whether `chord`'s keys run it now in the focused block: when it can
+/// run ([`ready`]), except ⌘Z while a text field or editor has focus,
+/// which keeps it for its own undo.
+pub fn applies(app: &Tern, chord: SqliteChord) -> bool {
+	let typing = app.ui.focused().is_some_and(|n| {
+		app.ui.closest(n, "input,textarea").is_some() || app.ui.edit_context(n).is_some()
+	});
+	ready(app, chord) && !(chord == SqliteChord::Undo && typing)
+}
+
+/// Whether `chord` can run now in the focused block (the palette lists
+/// those).
+fn ready(app: &Tern, chord: SqliteChord) -> bool {
+	let Some(id) = focused(app) else {
+		return false;
+	};
+	let Some(view) = app.stage.sqlite(id) else {
+		return false;
+	};
+	let block = app.session.pane(id).and_then(Pane::sqlite);
+	// An open dialog owns the block: only its own chords run.
+	if view.dialogs.is_open() && !matches!(chord, SqliteChord::Dialogs(_)) {
+		return false;
+	}
+	match chord {
+		SqliteChord::Write => view.writable() && view.status.dirty,
+		SqliteChord::Revert => view.is_open() && view.status.dirty,
+		SqliteChord::Undo => view.is_open() && view.status.can_undo,
+		SqliteChord::Area(_) | SqliteChord::Sheet(_) | SqliteChord::Log | SqliteChord::Close => true,
+		SqliteChord::ReadOnly => block.is_some_and(|b| b.target.path().is_some()),
+		SqliteChord::Structure(k) => structure::applies(app, view, k),
+		SqliteChord::Browse(k) => browse::applies(app, view, k),
+		SqliteChord::Execute(k) => execute::applies(app, view, k),
+		SqliteChord::Pragmas(k) => pragmas::applies(app, view, k),
+		SqliteChord::Cell(k) => cell::applies(app, view, k),
+		SqliteChord::Plot(k) => plot::applies(app, view, k),
+		SqliteChord::Dialogs(k) => dialogs::applies(app, view, k),
+		SqliteChord::Tools(k) => tools::applies(app, view, k),
+	}
+}
+
+/// Runs `chord` in the focused block.
+pub fn run_chord(app: &mut Tern, chord: SqliteChord) {
+	let Some(id) = focused(app) else {
+		return;
+	};
+	match chord {
+		SqliteChord::Write => write(app, id),
+		SqliteChord::Revert => ask_revert(app, id),
+		SqliteChord::Undo => undo(app, id),
+		SqliteChord::Area(area) => show_area(app, id, area),
+		SqliteChord::Sheet(sheet) => toggle_sheet(app, id, sheet),
+		SqliteChord::Log => toggle_log(app, id),
+		SqliteChord::ReadOnly => toggle_read_only(app, id),
+		SqliteChord::Close => guard::close(app, guard::Target::Pane(id)),
+		SqliteChord::Structure(k) => structure::chord(app, id, k),
+		SqliteChord::Browse(k) => browse::chord(app, id, k),
+		SqliteChord::Execute(k) => execute::chord(app, id, k),
+		SqliteChord::Pragmas(k) => pragmas::chord(app, id, k),
+		SqliteChord::Cell(k) => cell::chord(app, id, k),
+		SqliteChord::Plot(k) => plot::chord(app, id, k),
+		SqliteChord::Dialogs(k) => dialogs::chord(app, id, k),
+		SqliteChord::Tools(k) => tools::run_chord(app, id, k),
+	}
+}
+
+/// The chords the palette lists for the focused block: the block's, and
+/// the shown area's, that apply now.
+pub fn palette_chords(app: &Tern) -> Vec<SqliteChord> {
+	let Some(area) = focused(app)
+		.and_then(|id| app.session.pane(id))
+		.and_then(Pane::sqlite)
+		.map(|b| b.area)
+	else {
+		return Vec::new();
+	};
+	SqliteChord::all()
+		.into_iter()
+		.filter(|c| c.area().is_none_or(|a| a == area))
+		.filter(|c| ready(app, *c))
+		.collect()
+}
+
+/// Copies block `id`'s selection (the shown area's); whether it did.
+pub fn copy(app: &mut Tern, id: u64) -> bool {
+	let Some(area) = app.session.pane(id).and_then(Pane::sqlite).map(|b| b.area) else {
+		return false;
+	};
+	if structure::sheet_focused(app, id) {
+		return structure::copy(app, id);
+	}
+	if cell::copy(app, id) || plot::copy(app, id) {
+		return true;
+	}
+	match area {
+		Area::Structure => structure::copy(app, id),
+		Area::Browse => browse::copy(app, id),
+		Area::Execute => execute::copy(app, id),
+		Area::Pragmas => false,
+	}
+}
+
+/// Whether a paste into the focused block may take an image (Browse
+/// Data's grid stores it in a cell): the window then reads the whole
+/// clipboard.
+pub fn wants_image(app: &Tern) -> bool {
+	focused(app).is_some_and(|id| {
+		app.session
+			.pane(id)
+			.and_then(Pane::sqlite)
+			.is_some_and(|b| b.area == Area::Browse)
+	})
+}
+
+/// Pastes the whole clipboard (an image) into the focused block's Browse
+/// Data grid; whether it took it.
+pub fn paste_data(app: &mut Tern, data: stencil_window::ClipboardData) -> bool {
+	match focused(app) {
+		Some(id) if wants_image(app) => browse::paste_data(app, id, data),
+		_ => false,
+	}
+}
+
+/// Pastes `text` into the focused block's area; whether it took it.
+pub fn paste(app: &mut Tern, text: &str) -> bool {
+	let Some(id) = focused(app) else {
+		return false;
+	};
+	if dialogs::paste(app, id, text) {
+		return true;
+	}
+	if cell::paste(app, id, text) {
+		return true;
+	}
+	match app.session.pane(id).and_then(Pane::sqlite).map(|b| b.area) {
+		Some(Area::Browse) => browse::paste(app, id, text),
+		_ => false,
+	}
+}
+
+/// ⌘F in the focused block: the shown area's find or filter; whether it
+/// took it.
+pub fn find(app: &mut Tern) -> bool {
+	let Some(id) = focused(app) else {
+		return false;
+	};
+	match app.session.pane(id).and_then(Pane::sqlite).map(|b| b.area) {
+		Some(Area::Structure) => structure::find(app, id),
+		Some(Area::Browse) => browse::find(app, id),
+		Some(Area::Execute) => execute::find(app, id),
+		_ => false,
+	}
+}
+
+/// The pane menu's SQLite rows for block `id`: write, revert, undo, the
+/// areas, the sheets and the database menu.
+pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
+	let Some(view) = app.stage.sqlite(id) else {
+		return Vec::new();
+	};
+	let block = app.session.pane(id).and_then(Pane::sqlite);
+	let area = block.map(|b| b.area);
+	let mut items = vec![
+		chord_item(SqliteChord::Write, Icon::Save, !(view.writable() && view.status.dirty)),
+		chord_item(SqliteChord::Revert, Icon::Revert, !(view.is_open() && view.status.dirty)),
+		chord_item(SqliteChord::Undo, Icon::Undo, !(view.is_open() && view.status.can_undo)),
+		MenuItem::separator(),
+	];
+	for a in Area::ALL {
+		items.push(
+			MenuItem::new(a.label())
+				.radio(area == Some(a))
+				.sub(super::keymap::label(&super::keymap::shown_caps(&super::keymap::Action::Sqlite(
+					SqliteChord::Area(a),
+				))))
+				.on_click(move |app: &mut Tern| show_area(app, id, a)),
+		);
+	}
+	items.push(MenuItem::separator());
+	items.extend(database_items(app, id));
+	items.push(MenuItem::separator());
+	items
+}
+
+/// A menu item running `chord` in block `id`'s focus.
+fn chord_item(chord: SqliteChord, icon: Icon, disabled: bool) -> MenuItem<Tern> {
+	let caps = super::keymap::shown_caps(&super::keymap::Action::Sqlite(chord));
+	MenuItem::new(chord.label())
+		.lead(icon)
+		.sub(super::keymap::label(&caps))
+		.disabled(disabled)
+		.on_click(move |app: &mut Tern| run_chord(app, chord))
+}
+
+/// The ⋯ Database menu's rows for block `id`: open, attach, import,
+/// export, tools, project, close.
+fn database_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
+	let view = app.stage.sqlite(id);
+	let open = view.is_some_and(SqliteView::is_open);
+	let file = app
+		.session
+		.pane(id)
+		.and_then(Pane::sqlite)
+		.and_then(|b| b.target.path().map(|_| b.target.read_only()));
+	let mut items = vec![
+		MenuItem::new("Open database…")
+			.lead(Icon::Open)
+			.on_click(|app: &mut Tern| open_dialog(app, false)),
+		MenuItem::new("Open database read-only…").on_click(|app: &mut Tern| open_dialog(app, true)),
+		MenuItem::submenu("Open recent", recent_items(app)),
+	];
+	if let Some(read_only) = file {
+		items.push(
+			MenuItem::new(if read_only {
+				"Reopen writable"
+			} else {
+				"Reopen read-only"
+			})
+			.disabled(!open)
+			.on_click(move |app: &mut Tern| toggle_read_only(app, id)),
+		);
+	}
+	items.push(MenuItem::separator());
+	items.extend(dialogs::menu_items(app, id));
+	items.push(MenuItem::separator());
+	items.push(
+		MenuItem::new("Close database")
+			.lead(Icon::X)
+			.on_click(move |app: &mut Tern| guard::close(app, guard::Target::Pane(id))),
+	);
+	items
+}
+
+/// The ⋯ button's Database menu under it.
+fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
+	app.session.focus(id);
+	let items = database_items(app, id);
+	let r = app.ui.rect(ev.current);
+	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+}
+
+/// Every SQLite block's view for `state.sqlite_blocks[]`: what it holds,
+/// where its database stands, what it shows and each area's own state.
+pub fn state(app: &Tern) -> serde_json::Value {
+	let blocks: Vec<serde_json::Value> = app
+		.stage
+		.sqlite_views_ref()
+		.filter_map(|v| {
+			let block = app.session.pane(v.id)?.sqlite()?;
+			let phase = match &v.phase {
+				Phase::Closed => serde_json::json!("closed"),
+				Phase::Opening => serde_json::json!("opening"),
+				Phase::Open => serde_json::json!("open"),
+				Phase::Failed(message) => serde_json::json!({ "failed": message }),
+			};
+			Some(serde_json::json!({
+				"id": v.id,
+				"name": block.name(),
+				"path": block.target.path(),
+				"memory": matches!(block.target, Target::Memory),
+				"project": block.project_file,
+				"phase": phase,
+				"dirty": v.status.dirty,
+				"can_undo": v.status.can_undo,
+				"read_only": v.status.read_only,
+				"encoding": v.status.encoding,
+				"busy": v.busy(),
+				"area": block.area.code(),
+				"sheet": block.sheet.map(Sheet::code),
+				"sheet_width": block.sheet_width,
+				"log": block.log_open,
+				"schema_seq": v.schema_seq,
+				"data_seq": v.data_seq,
+				"structure": structure::state(v),
+				"browse": browse::state(v, block),
+				"execute": execute::state(v),
+				"pragmas": pragmas::state(v),
+				"cell": cell::state(v),
+				"plot": plot::state(v),
+				"dialogs": dialogs::state(v),
+			}))
+		})
+		.collect();
+	let recent: Vec<serde_json::Value> = app
+		.session
+		.settings
+		.sqlite
+		.recent
+		.iter()
+		.map(|r| serde_json::json!({ "path": r.path, "read_only": r.read_only }))
+		.collect();
+	serde_json::json!({ "blocks": blocks, "recent": recent, "asking": app.sqlite.asks.len() })
+}
+
+/// Whether every SQLite block of the window settled: nothing opening and
+/// no job running (world commands wait for it).
+pub fn settled(app: &Tern) -> bool {
+	app.stage.sqlite_views_ref().all(|v| !v.busy())
+}
+
+/// The session a module needs beside a view (areas reading the block).
+pub fn block_of(session: &Session, id: u64) -> Option<&SqliteBlock> {
+	session.pane(id).and_then(Pane::sqlite)
+}
+
+/// Bits of an editor id holding the block (the slot sits above them).
+const CODE_BLOCK_BITS: u32 = 40;
+
+/// The editor id of code view `slot` of block `block` (an SQL tab's key,
+/// or [`cell::SLOT`]): the `EditorHost` callbacks carry only an id, so
+/// the SQLite block's editors get ids of their own, the top bit set
+/// (pane ids never reach it).
+pub fn code_id(block: u64, slot: u32) -> u64 {
+	(1 << 63) | (u64::from(slot) << CODE_BLOCK_BITS) | (block & ((1 << CODE_BLOCK_BITS) - 1))
+}
+
+/// The block and slot editor id `id` stands for ([`code_id`]); `None`
+/// for other ids.
+pub fn code_of(id: u64) -> Option<(u64, u32)> {
+	if id >> 63 == 0 {
+		return None;
+	}
+	let slot = u32::try_from((id >> CODE_BLOCK_BITS) & 0x7f_ffff).ok()?;
+	Some((id & ((1 << CODE_BLOCK_BITS) - 1), slot))
+}
+
+/// The code view editor id `id` names, with its document
+/// (`EditorHost::code` for SQLite editors).
+pub fn code(app: &mut Tern, id: u64) -> Option<stencil_editor::CodeMut<'_, Tern>> {
+	let (block, slot) = code_of(id)?;
+	if slot == cell::SLOT {
+		return cell::code(app, block);
+	}
+	execute::code(app, block, slot)
+}
+
+/// An edit in SQLite editor `id` (`EditorHost::edited`).
+pub fn edited(app: &mut Tern, id: u64, tx: &stencil_textbuf::Transaction) {
+	if let Some((block, slot)) = code_of(id) {
+		if slot == cell::SLOT {
+			return cell::edited(app, block, tx);
+		}
+		execute::edited(app, block, slot, tx);
+	}
+}
+
+/// The carets moved in SQLite editor `id`.
+pub fn selection_changed(app: &mut Tern, id: u64) {
+	if let Some((block, slot)) = code_of(id) {
+		if slot == cell::SLOT {
+			return cell::selection_changed(app, block);
+		}
+		execute::selection_changed(app, block, slot);
+	}
+}
+
+/// SQLite editor `id` refused an edit (read-only).
+pub fn refused(app: &mut Tern, id: u64) {
+	if let Some((block, slot)) = code_of(id) {
+		if slot == cell::SLOT {
+			return cell::refused(app, block);
+		}
+		execute::refused(app, block, slot);
+	}
+}
+
+/// SQLite editor `id`'s context menu at viewport (`x`, `y`).
+pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_editor::MenuContext) {
+	if let Some((block, slot)) = code_of(id) {
+		if slot == cell::SLOT {
+			return cell::menu(app, block, x, y, at);
+		}
+		execute::menu(app, block, slot, x, y, at);
+	}
+}
+
+/// SQLite editor `id` asked for text size `px` (pinch, the editor's own
+/// keys): its area's zoom.
+pub fn set_font_size(app: &mut Tern, id: u64, px: u16) {
+	if let Some((block, _)) = code_of(id) {
+		execute::set_font_size(app, block, px);
+	}
+}
+
+/// SQLite editor `id` took focus or a press: its block becomes the
+/// focused pane.
+pub fn activate(app: &mut Tern, id: u64) {
+	if let Some((block, _)) = code_of(id)
+		&& app.session.focus_id() != Some(block)
+	{
+		app.session.focus(block);
+		app.render();
+	}
+}
+
+/// Whether the focused SQLite block keeps key `press` from its editor
+/// (`EditorHost::keeps`: the completion list's keys).
+pub fn keeps(app: &Tern, press: &stencil_ui::KeyPress) -> bool {
+	execute::keeps(app, press)
+}
+
+/// Whether keyboard focus is in a SQLite block's SQL editor (the editor
+/// chords apply there).
+pub fn editor_focused(app: &Tern) -> bool {
+	execute::any_editor_focused(app) || cell::editor_focused(app)
+}
+
+/// Every frame: the SQLite blocks' editors (highlighting, blink, wrap);
+/// whether frames are still needed.
+pub fn tick(app: &mut Tern, window: bool) -> bool {
+	let mut frames = execute::tick(app, window);
+	let ids: Vec<u64> = app.stage.sqlite_views_ref().map(|v| v.id).collect();
+	for id in ids {
+		frames |= cell::tick(app, id, window);
+		frames |= plot::tick(app, id);
+	}
+	frames
+}
+
+/// The image view SQLite editor `id` names (`EditorHost::image`: the Edit
+/// Cell sheet's).
+pub fn image(app: &mut Tern, id: u64) -> Option<stencil_editor::ImageMut<'_, Tern>> {
+	let (block, slot) = code_of(id)?;
+	(slot == cell::SLOT).then_some(())?;
+	cell::image(app, block)
+}
