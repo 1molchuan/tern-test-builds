@@ -127,7 +127,7 @@ lz4_flex = { version = "0.11.6", default-features = false, features = ["std", "c
 memchr = "2.8.3"
 merman = { version = "0.8.0-alpha.6", default-features = false, features = ["svg"] }
 # stencil-term: zlib payloads of the kitty graphics and file transfer
-# protocols.
+# protocols; stencil-image: Deflate-compressed TIFF strips.
 miniz_oxide = "0.9.1"
 # stencil-gfx's tests: its shaders translated as wgpu's GL backend does (wgpu's
 # own naga).
