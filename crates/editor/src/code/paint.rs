@@ -220,9 +220,10 @@ pub const fn gutter_cols(lines: usize) -> u32 {
 }
 
 /// The git lane's left edge from the gutter's left edge (px), for a gutter
-/// of `gutter` cells of width `cell`: half a cell right of the numbers.
+/// of `gutter` cells of width `cell`: half a cell right of the numbers (a
+/// view without a gutter has none: 0 cells).
 pub fn git_lane_x(gutter: u32, cell: f32) -> f32 {
-	(gutter - GUTTER_PAD) as f32 * cell + (cell * 0.5).round()
+	gutter.saturating_sub(GUTTER_PAD) as f32 * cell + (cell * 0.5).round()
 }
 
 /// A placed glyph of a row.

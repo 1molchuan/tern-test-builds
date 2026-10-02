@@ -2596,31 +2596,32 @@ impl CodeView {
 	}
 
 	/// Scrolls so byte `at` is visible with a margin of rows and columns;
-	/// `center`: put its row mid-viewport.
-	/// Before the first layout it waits for it ([`CodeView::tick`]); every
-	/// caller reveals the primary caret.
+	/// `center`: put its row mid-viewport. An inline view never scrolls
+	/// vertically (its host's page does) but keeps the column in view.
+	/// Either way it lays out at once, so an edit or a caret move shows this
+	/// frame. Before the first layout it waits for it ([`CodeView::tick`]);
+	/// every caller reveals the primary caret.
 	pub fn reveal<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize, center: bool) {
 		let Some(m) = self.metrics else {
 			self.reveal_due = Some(center);
 			return;
 		};
 		self.reveal_due = None;
-		if self.layout == Layout::Inline {
-			return;
-		}
 		let (_, row, col) = self.map.point(&doc.text, at);
-		let h = f64::from(m.h);
-		let y = row as f64 * h;
-		let off = self.offset();
-		let view = f64::from(self.size[1]);
-		if center {
-			self.set_offset(y - (view - h) * 0.5);
-		} else {
-			let margin = (MARGIN_ROWS * h).min((view - h) * 0.5).max(0.0);
-			if y < off + margin {
-				self.set_offset(y - margin);
-			} else if y + h > off + view - margin {
-				self.set_offset(y + h + margin - view);
+		if self.layout == Layout::Block {
+			let h = f64::from(m.h);
+			let y = row as f64 * h;
+			let off = self.offset();
+			let view = f64::from(self.size[1]);
+			if center {
+				self.set_offset(y - (view - h) * 0.5);
+			} else {
+				let margin = (MARGIN_ROWS * h).min((view - h) * 0.5).max(0.0);
+				if y < off + margin {
+					self.set_offset(y - margin);
+				} else if y + h > off + view - margin {
+					self.set_offset(y + h + margin - view);
+				}
 			}
 		}
 		if !self.map.wraps() {
