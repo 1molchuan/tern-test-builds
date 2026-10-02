@@ -1,0 +1,10 @@
+   Compiling stencil-term v0.1.0 (/work/stencil/crates/term)
+   Compiling stencil-lens v0.1.0 (/work/stencil/crates/lens)
+   Compiling stencil-surface v0.1.0 (/work/stencil/crates/surface)
+   Compiling stencil-tern v0.1.0 (/work/stencil/crates/tern)
+    Finished `release` profile [optimized] target(s) in 1m 17s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.28.0
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+tern: wrote /var/folders/06/v170cl6d5gjftkvfr7hzxynw0000gn/T/tmp.Xk2vQ1/Tern.app (so.stencil.tern 0.1.0)
+/var/folders/06/v170cl6d5gjftkvfr7hzxynw0000gn/T/tmp.Xk2vQ1/Tern.app: replacing existing signature
+installed /Applications/Tern.app

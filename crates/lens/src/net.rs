@@ -590,11 +590,12 @@ fn http_include(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Optio
 			);
 		},
 		Some(first) => {
-			c.extend(
+			c.push(build::lines(
 				std::iter::once(first)
 					.chain(pre)
-					.map(|l| build::text(vec![span(l, "warning")])),
-			);
+					.map(|l| build::text(vec![span(l, "warning")]))
+					.collect(),
+			));
 		},
 		None => {},
 	}
@@ -732,11 +733,14 @@ fn curl_download(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Opti
 	if let Some(p) = bar {
 		c.push(build::progress(Some(p / 100.0), vec![span(percent(p), "num")]));
 	}
-	c.extend(
-		errors
-			.into_iter()
-			.map(|e| build::text(vec![span(e, "error")])),
-	);
+	if !errors.is_empty() {
+		c.push(build::lines(
+			errors
+				.into_iter()
+				.map(|e| build::text(vec![span(e, "error")]))
+				.collect(),
+		));
+	}
 	(!c.is_empty()).then(|| build::col(c))
 }
 
@@ -852,11 +856,14 @@ fn wget(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> 
 		if !items.is_empty() {
 			c.push(build::kv(items));
 		}
-		c.extend(
-			d.errors
-				.iter()
-				.map(|e| build::text(vec![span(*e, "error")])),
-		);
+		if !d.errors.is_empty() {
+			c.push(build::lines(
+				d.errors
+					.iter()
+					.map(|e| build::text(vec![span(*e, "error")]))
+					.collect(),
+			));
+		}
 	}
 	Some(build::col(c))
 }
@@ -1053,11 +1060,14 @@ fn dig_view(texts: &[&str]) -> Option<Node> {
 			section.collapsed(true)
 		});
 	}
-	c.extend(
-		errors
-			.into_iter()
-			.map(|e| build::text(vec![span(e, "error")])),
-	);
+	if !errors.is_empty() {
+		c.push(build::lines(
+			errors
+				.into_iter()
+				.map(|e| build::text(vec![span(e, "error")]))
+				.collect(),
+		));
+	}
 	if !stats.is_empty() {
 		c.push(build::kv(stats));
 	}

@@ -1327,7 +1327,7 @@ fn cal(lines: &[OutputLine], _: Option<i32>, _: &Ctx) -> Option<Node> {
 	match months.len() {
 		0 => None,
 		1 => months.pop(),
-		_ => Some(build::row(months).prop("wrap", true)),
+		_ => Some(build::row(months).prop("gap", "lg").prop("wrap", true)),
 	}
 }
 
@@ -1607,12 +1607,11 @@ fn brew_outdated(texts: &[&str]) -> Option<Node> {
 			row
 		})
 		.collect();
-	let mut out = warnings;
-	out.push(capped(build::table(cols, rows), total));
-	Some(if out.len() == 1 {
-		out.remove(0)
+	let table = capped(build::table(cols, rows), total);
+	Some(if warnings.is_empty() {
+		table
 	} else {
-		build::col(out)
+		build::col(vec![build::lines(warnings), table])
 	})
 }
 

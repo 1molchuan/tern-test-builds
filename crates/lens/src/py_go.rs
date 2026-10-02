@@ -431,11 +431,14 @@ fn pytest(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> 
 			"muted",
 		)]));
 	}
-	c.extend(
-		p.notes
-			.iter()
-			.map(|n| build::text(vec![span(n.clone(), "warning")])),
-	);
+	if !p.notes.is_empty() {
+		c.push(build::lines(
+			p.notes
+				.iter()
+				.map(|n| build::text(vec![span(n.clone(), "warning")]))
+				.collect(),
+		));
+	}
 	for f in &p.failures {
 		let reason = p.reasons.iter().find(|(name, ..)| *name == f.name);
 		c.push(failure_card(f, reason, base));

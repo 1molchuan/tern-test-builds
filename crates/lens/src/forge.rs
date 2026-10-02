@@ -601,7 +601,9 @@ fn jj_status(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Nod
 				.tone("error"),
 		);
 	}
-	out.extend(notes);
+	if !notes.is_empty() {
+		out.push(build::lines(notes));
+	}
 	if !commits.is_empty() {
 		out.push(build::kv(commits));
 	}

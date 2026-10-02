@@ -524,7 +524,7 @@ fn head_row(head: &Head) -> Option<Node> {
 	if head.gone {
 		c.push(build::badge("upstream gone", "error"));
 	}
-	Some(build::row(c).prop("gap", 6).prop("align", "center"))
+	Some(build::row(c))
 }
 
 /// A path label: `old → new` for renames, each a link.
@@ -547,14 +547,19 @@ fn capped(items: Vec<Item>) -> Vec<Node> {
 	c
 }
 
-/// Branch head, notes, then one section per non-empty area.
+/// Branch head, notes, then one section per non-empty area. A row names its
+/// change only when the section's title doesn't already (every Untracked row
+/// is untracked).
 fn status_view(s: &Status, cwd: Option<&Path>) -> Node {
 	let mut c: Vec<Node> = head_row(&s.head).into_iter().collect();
-	c.extend(
-		s.notes
-			.iter()
-			.map(|n| build::text(vec![build::span(n.as_str(), "muted")])),
-	);
+	if !s.notes.is_empty() {
+		c.push(build::lines(
+			s.notes
+				.iter()
+				.map(|n| build::text(vec![build::span(n.as_str(), "muted")]))
+				.collect(),
+		));
+	}
 	for ((title, key, tone), entries) in AREAS.iter().zip(&s.sections) {
 		if entries.is_empty() {
 			continue;
@@ -568,7 +573,11 @@ fn status_view(s: &Status, cwd: Option<&Path>) -> Node {
 					.iter()
 					.map(|n| build::span(n.as_str(), "muted"))
 					.collect(),
-				value: vec![build::span(e.change.0, e.change.1)],
+				value: if e.change.0 == *key {
+					Vec::new()
+				} else {
+					vec![build::span(e.change.0, e.change.1)]
+				},
 				..Item::default()
 			})
 			.collect();
@@ -1334,14 +1343,21 @@ fn transfer(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Nod
 		c.extend(stat_table(&stats, ctx.cwd.as_deref()));
 	}
 	c.extend(summary.map(|s| build::text(vec![build::span(s, "muted")])));
-	c.extend(notes.into_iter().map(|(n, tone)| {
-		let span = if n.starts_with("http") {
-			url_span(&n)
-		} else {
-			build::span(n, tone)
-		};
-		build::text(vec![span])
-	}));
+	if !notes.is_empty() {
+		c.push(build::lines(
+			notes
+				.into_iter()
+				.map(|(n, tone)| {
+					let span = if n.starts_with("http") {
+						url_span(&n)
+					} else {
+						build::span(n, tone)
+					};
+					build::text(vec![span])
+				})
+				.collect(),
+		));
+	}
 	(!c.is_empty()).then(|| build::col(c))
 }
 

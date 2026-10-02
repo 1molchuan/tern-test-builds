@@ -752,10 +752,16 @@ fn tldr(lines: &[OutputLine], status: Option<i32>, _: &Ctx) -> Option<Node> {
 		c.push(build::text(vec![build::span(title, "strong")]));
 		summary.remove(0);
 	}
-	for line in summary {
-		c.push(
-			build::text(vec![build::span(line.trim_start_matches("> "), "muted")]).prop("wrap", true),
-		);
+	if !summary.is_empty() {
+		c.push(build::lines(
+			summary
+				.into_iter()
+				.map(|line| {
+					build::text(vec![build::span(line.trim_start_matches("> "), "muted")])
+						.prop("wrap", true)
+				})
+				.collect(),
+		));
 	}
 	let mut i = first;
 	while i < text.len() {
@@ -784,7 +790,7 @@ fn tldr(lines: &[OutputLine], status: Option<i32>, _: &Ctx) -> Option<Node> {
 			build::code(command.join("\n"), Some("sh"), None),
 		]));
 	}
-	Some(build::col(c).prop("gap", 12))
+	Some(build::col(c).prop("gap", "md"))
 }
 
 /// Tone of a unit's active state (`active`, `failed`, `activating`, `inactive`,
@@ -893,7 +899,7 @@ fn unit_card(lines: &[OutputLine]) -> Node {
 		if !since.is_empty() {
 			badge.push(build::text(vec![build::span(format!("since {since}"), "muted")]));
 		}
-		c.push(build::row(badge).prop("gap", 8).prop("align", "center"));
+		c.push(build::row(badge));
 	}
 	if !kv.is_empty() {
 		c.push(build::kv(kv));

@@ -12,6 +12,16 @@
 .sf-block[data-state=running]::before{background:rgba(var(--live-rgb),.4)}
 .sf-block.failed::before{background:rgba(var(--sf-bad-rgb),.5)}
 .sf-block-body{display:flex;flex-direction:column;gap:var(--sf-inner-gap);min-width:0}
+/* lens cards carry no role icon, so the body lines up with the head's text
+   instead of hanging under an icon column that isn't there */
+.sf-block-body .sf-card-body{padding-left:12px}
+/* a command's output rows (`role:"output"`, build.make): lines of output, not
+   choices, so they select as text, ignore the pointer and wrap instead of
+   losing their ends (a virtual list keeps one line per row) */
+.sf-list[data-role=output]{user-select:text;-webkit-user-select:text}
+.sf-list[data-role=output] .sf-item{cursor:auto}
+.sf-list[data-role=output] .sf-item:hover{background-color:transparent}
+.sf-list[data-role=output]:not(.virtual) .sf-item{white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* toolbar: fades in over the output's top-right corner */
 .sf-block-bar{position:absolute;top:0;right:0;z-index:2;display:flex;align-items:center;gap:4px;height:24px;padding:0 2px 0 8px;border-radius:8px;

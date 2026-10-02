@@ -709,7 +709,7 @@ fn follow(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node>
 			None => out.push(entry(t)),
 		}
 	}
-	(!out.is_empty()).then(|| col(out))
+	(!out.is_empty()).then(|| build::lines(out))
 }
 
 /// Severity of a log line.
@@ -804,9 +804,7 @@ fn entry(line: &str) -> Node {
 	spans.extend(log.message);
 	let body = text(spans);
 	match log.level {
-		Some(level) => row(vec![badge(level.name(), level.tone()), body])
-			.prop("gap", "sm")
-			.prop("align", "baseline"),
+		Some(level) => row(vec![badge(level.name(), level.tone()), body]).prop("align", "baseline"),
 		None => body,
 	}
 }
@@ -1419,13 +1417,18 @@ fn objects(v: &Value) -> Option<Node> {
 }
 
 /// Tables in aligned output (box-drawn, ASCII, markdown, psql, dash-ruled)
-/// with the lines between them as muted notes; `None` without a table.
+/// with each run of lines between them as one passage of muted notes; `None`
+/// without a table.
 fn results(lines: &[&str]) -> Option<Node> {
 	let mut out = Vec::new();
+	let mut notes = Vec::new();
 	let mut tables = 0;
 	let mut i = 0;
 	while i < lines.len() {
 		if let Some((node, next)) = framed(lines, i).or_else(|| ruled(lines, i)) {
+			if !notes.is_empty() {
+				out.push(build::lines(std::mem::take(&mut notes)));
+			}
 			out.push(node);
 			tables += 1;
 			i = next;
@@ -1433,12 +1436,15 @@ fn results(lines: &[&str]) -> Option<Node> {
 		}
 		let note = lines[i].trim();
 		if !note.is_empty() && !count_line(note) {
-			out.push(text(vec![span(note, "muted")]));
+			notes.push(text(vec![span(note, "muted")]));
 		}
 		i += 1;
 	}
 	if tables == 0 {
 		return None;
+	}
+	if !notes.is_empty() {
+		out.push(build::lines(notes));
 	}
 	one(out)
 }
@@ -1538,8 +1544,12 @@ fn framed(lines: &[&str], at: usize) -> Option<(Node, usize)> {
 		.unwrap_or_else(|| vec![String::new(); ranges.len()]);
 	body.retain(|r| !r.iter().all(|c| matches!(c.as_str(), "·" | "…" | "...")));
 	let table = grid(names, body)?;
-	notes.insert(0, table);
-	Some((one(notes)?, j))
+	let node = if notes.is_empty() {
+		table
+	} else {
+		col(vec![table, build::lines(notes)])
+	};
+	Some((node, j))
 }
 
 /// Column ranges of a psql rule (`----+------`, joints at `+`) or a dash

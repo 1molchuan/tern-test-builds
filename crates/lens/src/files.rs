@@ -705,9 +705,15 @@ fn is_error(text: &str, program: &str) -> bool {
 		.is_some_and(|r| r.starts_with(": "))
 }
 
-/// Diagnostic lines as error-toned text.
-fn error_nodes(errs: &[&str]) -> impl Iterator<Item = Node> {
-	errs.iter().map(|e| build::text(vec![span(*e, "error")]))
+/// Diagnostic lines as one passage of error-toned text; `None` without any.
+fn error_lines(errs: &[&str]) -> Option<Node> {
+	(!errs.is_empty()).then(|| {
+		build::lines(
+			errs.iter()
+				.map(|e| build::text(vec![span(*e, "error")]))
+				.collect(),
+		)
+	})
 }
 
 /// `name` inside `dir` (`None`: as is).
@@ -813,7 +819,7 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 			body.extend(c);
 		}
 	}
-	body.extend(error_nodes(&errs));
+	body.extend(error_lines(&errs));
 	Some(if body.len() == 1 {
 		body.remove(0)
 	} else {
@@ -1284,7 +1290,7 @@ fn find_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<No
 	if count > MAX_ROWS {
 		out.push(build::overflow(count - MAX_ROWS));
 	}
-	out.extend(error_nodes(&errs));
+	out.extend(error_lines(&errs));
 	Some(build::col(out))
 }
 
@@ -1425,7 +1431,7 @@ fn usage(
 	if hidden > 0 {
 		out.push(build::overflow(hidden));
 	}
-	out.extend(error_nodes(errs));
+	out.extend(error_lines(errs));
 	Some(build::col(out))
 }
 
@@ -1494,7 +1500,7 @@ fn wc_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 		})
 		.collect();
 	let mut out = vec![build::table(cols, cells)];
-	out.extend(error_nodes(&errs));
+	out.extend(error_lines(&errs));
 	Some(if out.len() == 1 {
 		out.remove(0)
 	} else {
@@ -1681,7 +1687,7 @@ fn stat_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Nod
 			build::card(vec![build::path(path, cwd)], vec![build::kv(items)])
 		})
 		.collect();
-	out.extend(error_nodes(&errs));
+	out.extend(error_lines(&errs));
 	Some(if out.len() == 1 {
 		out.remove(0)
 	} else {

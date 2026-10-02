@@ -115,14 +115,25 @@ pub fn text(spans: Vec<Span>) -> Node {
 	node("text", props([("spans", Value::Array(spans))]), Vec::new())
 }
 
-/// A vertical stack.
+/// Spacing between the children of [`col`] and [`row`] unless a `gap` prop
+/// overrides it (`none|xs|sm|md|lg`; numbers aren't tokens and read as `none`).
+const GAP: &str = "sm";
+
+/// A vertical stack of parts [`GAP`] apart; lines of one text stream go in
+/// [`lines`] instead.
 pub fn col(c: Vec<Node>) -> Node {
-	node("col", Map::new(), c)
+	node("col", props([("gap", GAP.into())]), c)
 }
 
-/// A horizontal row.
+/// Consecutive lines of one text stream (a log, stderr lines, notes) stacked
+/// with no space between them, so they read as one passage inside a [`col`].
+pub fn lines(c: Vec<Node>) -> Node {
+	node("col", props([("gap", "none".into())]), c)
+}
+
+/// A horizontal row, children [`GAP`] apart.
 pub fn row(c: Vec<Node>) -> Node {
-	node("row", Map::new(), c)
+	node("row", props([("gap", GAP.into())]), c)
 }
 
 /// A card headed by `head` over `c`.
@@ -624,10 +635,7 @@ pub fn test_summary(passed: u32, failed: u32, skipped: u32, took: Option<&str>) 
 		counts.push(span(took, "muted"));
 	}
 	let tone = if failed > 0 { "error" } else { "success" };
-	row(vec![bar, text(counts)])
-		.prop("gap", "sm")
-		.prop("align", "center")
-		.tone(tone)
+	row(vec![bar, text(counts)]).tone(tone)
 }
 
 /// Muted "… N more (Raw shows everything)" line.
@@ -788,7 +796,7 @@ mod tests {
 
 	#[test]
 	fn node_ext_adds_props_to_nodes_without_any() {
-		let n = col(vec![]).key("k").collapsed(true).role("lens.x");
+		let n = list(Vec::new()).key("k").collapsed(true).role("lens.x");
 		assert_eq!(
 			n["p"],
 			json!({ "key": "k", "collapsible": true, "collapsed": true, "role": "lens.x" })

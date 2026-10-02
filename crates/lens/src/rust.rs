@@ -472,7 +472,34 @@ fn rustc_body(lines: &[&str], mut i: usize, d: &mut Diag) -> usize {
 	}
 	d.snippet = snippet.finish();
 	lint_code(d);
+	future_incompat(d);
 	i
+}
+
+/// Cargo's future-incompatibility summary (`the following packages contain
+/// code that will be rejected by a future version of Rust: nix v0.28.0` with a
+/// note on the two ways to see the problems) cut to the packages and the
+/// report command.
+fn future_incompat(d: &mut Diag) {
+	const HEAD: &str =
+		"the following packages contain code that will be rejected by a future version of Rust: ";
+	let Some(packages) = d.message.strip_prefix(HEAD) else {
+		return;
+	};
+	let verb = if packages.contains(", ") {
+		"contain"
+	} else {
+		"contains"
+	};
+	d.message = format!("{packages} {verb} code a future Rust will reject");
+	for note in &mut d.notes {
+		if let Some(report) = note
+			.split('`')
+			.find(|s| s.starts_with("cargo report future-incompatibilities"))
+		{
+			*note = format!("details: `{report}`");
+		}
+	}
 }
 
 /// Lifts the lint name out of rustc's "`#[warn(unused_mut)]` on by default"
@@ -638,8 +665,13 @@ fn tally(diags: &[&Diag]) -> (usize, usize) {
 	(errors, warnings)
 }
 
-/// Error/warning count badges.
+/// Error/warning count badges for a summary row, only when the diagnostics
+/// fall into more than one group of [`diag_sections`]: a lone file section
+/// carries its own counts, and a lone card speaks for itself.
 fn count_badges(diags: &[&Diag]) -> Vec<Node> {
+	if groups(diags) < 2 {
+		return Vec::new();
+	}
 	let (errors, warnings) = tally(diags);
 	let mut out = Vec::new();
 	if errors > 0 {
@@ -649,6 +681,16 @@ fn count_badges(diags: &[&Diag]) -> Vec<Node> {
 		out.push(build::badge(count(warnings, "warning"), "warning"));
 	}
 	out
+}
+
+/// How many groups [`diag_sections`] draws: a section per file, a card per
+/// unlocated diagnostic.
+fn groups(diags: &[&Diag]) -> usize {
+	let mut files = HashSet::new();
+	diags
+		.iter()
+		.filter(|d| d.path.as_deref().is_none_or(|p| files.insert(p)))
+		.count()
 }
 
 /// Diagnostic cards grouped into one section per file (keyed by path) with its
@@ -766,7 +808,9 @@ impl<'a> Cargo<'a> {
 		}
 	}
 
-	/// State badge, profile/duration/crate count, and diagnostic counts.
+	/// State badge, profile and crate count, and diagnostic counts. Cargo's
+	/// duration shows only when the command went on to run something
+	/// (`ran`): otherwise the block's foot already says how long it took.
 	fn head(&self, diags: &[&Diag], exit: Option<i32>, ran: bool) -> Node {
 		let (errors, _) = tally(diags);
 		let failed = self.failed
@@ -781,24 +825,58 @@ impl<'a> Cargo<'a> {
 		} else {
 			("Compiling", "pending")
 		};
-		let mut detail: Vec<Span> = Vec::new();
-		if let Some((profile, took)) = self.finished {
-			detail.push(span(profile, "code"));
-			detail.push(span(" profile", "muted"));
-			if !took.is_empty() {
-				detail.push(span(format!(" · {took}"), "muted"));
-			}
-		}
-		if !self.compiled.is_empty() {
-			let sep = if detail.is_empty() { "" } else { " · " };
-			detail.push(span(format!("{sep}{} compiled", self.compiled.len()), "muted"));
-		}
+		let detail = self.detail(ran);
 		let mut c = vec![build::badge(state, tone)];
 		if !detail.is_empty() {
 			c.push(build::text(detail));
 		}
 		c.extend(count_badges(diags));
 		build::row(c)
+	}
+
+	/// Profile, cargo's duration (with `took`) and crate count as muted
+	/// spans: `release profile · 4 compiled`.
+	fn detail(&self, took: bool) -> Vec<Span> {
+		let mut detail = Vec::new();
+		if let Some((profile, t)) = self.finished {
+			detail.push(span(profile, "code"));
+			detail.push(span(" profile", "muted"));
+			if took && !t.is_empty() {
+				detail.push(span(format!(" · {t}"), "muted"));
+			}
+		}
+		if !self.compiled.is_empty() {
+			let sep = if detail.is_empty() { "" } else { " · " };
+			detail.push(span(format!("{sep}{} compiled", self.compiled.len()), "muted"));
+		}
+		detail
+	}
+
+	/// Whether the run compiled anything (or got as far as `Finished`), so one
+	/// row can stand for it.
+	const fn built(&self) -> bool {
+		self.finished.is_some() || self.building.is_some() || !self.compiled.is_empty()
+	}
+
+	/// One row standing for a whole cargo run inside a build runner's output
+	/// (`build.make`): its state word, profile and crate count. `live` while
+	/// it is the last thing a still-running command printed.
+	fn item(&self, live: bool) -> Item {
+		let (word, tone) = if self.failed {
+			("Failed", "error")
+		} else if self.finished.is_some() {
+			("Finished", "success")
+		} else if live {
+			("Compiling", "info")
+		} else {
+			("Compiled", "muted")
+		};
+		Item {
+			label: vec![span(word, &format!("strong {tone}"))],
+			detail: self.detail(false),
+			tone: Some(tone),
+			..Item::default()
+		}
 	}
 }
 
@@ -1307,8 +1385,8 @@ fn test_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 	Some(build::col(c))
 }
 
-/// `rustc`/`clang`/`gcc`/`cc`/`swiftc`: diagnostic cards grouped by file under
-/// the error/warning counts.
+/// `rustc`/`clang`/`gcc`/`cc`/`swiftc`: diagnostic cards grouped by file,
+/// under the error/warning counts when there are several groups.
 fn diag_view(lines: &[OutputLine], _exit: Option<i32>, ctx: &Ctx) -> Option<Node> {
 	let texts = texts(lines);
 	let pieces = pieces(&texts);
@@ -1316,7 +1394,11 @@ fn diag_view(lines: &[OutputLine], _exit: Option<i32>, ctx: &Ctx) -> Option<Node
 	if diags.is_empty() {
 		return None;
 	}
-	let mut c = vec![build::row(count_badges(&diags))];
+	let badges = count_badges(&diags);
+	let mut c = Vec::new();
+	if !badges.is_empty() {
+		c.push(build::row(badges));
+	}
 	c.extend(diag_sections(&diags, ctx.cwd.as_deref()));
 	Some(build::col(c))
 }
@@ -1359,22 +1441,58 @@ fn runner_error(t: &str) -> bool {
 		|| t.starts_with("error: Recipe `")
 }
 
-/// `build.make`: make/just/ninja/cmake --build as state, ninja progress,
-/// diagnostic cards and a step list (tool echoes muted, runner errors red).
-/// Declines output with no build structure at all.
+/// Whether piece `p` belongs to a cargo run inside a build runner's output:
+/// cargo's status lines (up to a `Running` that hands over to a program), its
+/// summary trailers, the diagnostics it printed, blank lines.
+fn cargo_part(p: &Piece<'_>) -> bool {
+	match *p {
+		Piece::Diag(_) => true,
+		Piece::Line(line) => {
+			line.trim().is_empty()
+				|| trailer(line)
+				|| verb(line).is_some_and(|(w, _)| !matches!(w, "Running" | "Doc-tests"))
+		},
+	}
+}
+
+/// Output rows a `build.make` view shows open under diagnostics; more fold
+/// into a collapsed Output section.
+const OPEN_STEPS: usize = 10;
+
+/// `build.make`: make/just/ninja/cmake --build as progress, diagnostic cards
+/// and the output's rows (a cargo run folded into one, tool echoes muted,
+/// runner errors red). The block's chrome carries state, exit and duration,
+/// so no summary row repeats them. Declines output with no build structure
+/// at all.
 fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node> {
 	let texts = texts(lines);
 	let pieces = pieces(&texts);
 	let diags = diags(&pieces);
 	let mut steps = Vec::new();
 	let mut progress = None;
-	let mut failed = false;
+	let mut compiling = None;
 	let mut structured = !diags.is_empty();
-	for p in &pieces {
+	let mut i = 0;
+	while let Some(p) = pieces.get(i) {
+		i += 1;
 		let &Piece::Line(line) = p else { continue };
 		let t = line.trim();
 		if t.is_empty() || noise(t) {
 			continue;
+		}
+		if cargo_part(p) && verb(line).is_some() {
+			let end = (i..pieces.len())
+				.find(|&j| !cargo_part(&pieces[j]))
+				.unwrap_or(pieces.len());
+			let cargo = Cargo::read(&pieces[i - 1..end]);
+			if cargo.built() {
+				let live = exit.is_none() && end == pieces.len() && cargo.finished.is_none();
+				steps.push(cargo.item(live));
+				compiling = live.then_some(cargo);
+				structured = true;
+				i = end;
+				continue;
+			}
 		}
 		let item = if let Some((n, m, what)) = step_progress(t) {
 			progress = Some((n, m, what));
@@ -1386,7 +1504,6 @@ fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 				..Item::default()
 			}
 		} else if runner_error(t) {
-			failed = true;
 			structured = true;
 			Item { label: vec![span(t, "error")], tone: Some("error"), ..Item::default() }
 		} else if (t.starts_with("make")
@@ -1411,19 +1528,14 @@ fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 	if !structured {
 		return None;
 	}
-	let (errors, _) = tally(&diags);
-	let (state, tone) = if failed || errors > 0 || exit.is_some_and(|s| s != 0) {
-		("Failed", "error")
-	} else if exit.is_some() {
-		("Done", "success")
-	} else {
-		("Running", "pending")
-	};
-	let mut head =
-		vec![build::badge(state, tone), build::text(vec![span(count(steps.len(), "step"), "muted")])];
-	head.extend(count_badges(&diags));
-	let mut c = vec![build::row(head)];
-	if exit.is_none()
+	let mut c = Vec::new();
+	let badges = count_badges(&diags);
+	if !badges.is_empty() {
+		c.push(build::row(badges));
+	}
+	if let Some(cargo) = compiling {
+		c.push(cargo.progress());
+	} else if exit.is_none()
 		&& let Some((n, m, what)) = progress
 	{
 		let label = vec![span(format!("{n}/{m}"), "num"), span(format!("  {what}"), "muted")];
@@ -1432,16 +1544,17 @@ fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 	c.extend(diag_sections(&diags, ctx.cwd.as_deref()));
 	if !steps.is_empty() {
 		let total = steps.len();
-		let mut body = vec![build::list(steps.into_iter().take(MAX_ROWS).collect())];
+		let rows = build::list(steps.into_iter().take(MAX_ROWS).collect()).role("output");
+		let mut body = vec![rows];
 		if total > MAX_ROWS {
 			body.push(build::overflow(total - MAX_ROWS));
 		}
-		let head = vec![span("Steps", "strong"), span(format!("  {total}"), "muted")];
-		c.push(
-			build::section(head, body)
-				.key("steps")
-				.collapsed(!diags.is_empty()),
-		);
+		if diags.is_empty() || total <= OPEN_STEPS {
+			c.extend(body);
+		} else {
+			let head = vec![span("Output", "strong"), span(format!("  {total}"), "muted")];
+			c.push(build::section(head, body).key("output").collapsed(true));
+		}
 	}
 	Some(build::col(c))
 }
@@ -1818,7 +1931,7 @@ mod tests {
 			.iter()
 			.filter_map(|b| b["p"]["text"].as_str())
 			.collect();
-		assert_eq!(badges, ["Finished", "1 warning"]);
+		assert_eq!(badges, ["Finished"], "the lone file section carries the count");
 		assert_eq!(keys(&done, "section"), ["Cargo.toml"]);
 	}
 
@@ -1935,7 +2048,7 @@ mod tests {
 			2,
 		)
 		.unwrap();
-		assert_eq!(keys(&v, "section"), ["broken.c", "steps"]);
+		assert_eq!(keys(&v, "section"), ["broken.c"], "two output rows stay open");
 		let steps: Vec<&Node> = find(&v, "item");
 		assert_eq!(steps.len(), 2);
 		assert_eq!(steps[1]["p"]["tone"], "error");
@@ -1956,6 +2069,46 @@ mod tests {
 			.filter_map(|i| i["p"]["tone"].as_str())
 			.collect();
 		assert_eq!(tones, ["error", "muted", "error"]);
+	}
+
+	/// The text of an item's `label` or `detail` spans.
+	fn spans(item: &Node, prop: &str) -> String {
+		item["p"][prop]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter_map(|s| s["t"].as_str())
+			.collect()
+	}
+
+	#[test]
+	fn just_folds_a_cargo_build_into_one_row_and_keeps_the_output_open() {
+		let fixture = include_str!("../tests/fixtures/rust/just_install.txt");
+		let diags = read(fixture);
+		assert_eq!(diags.len(), 1);
+		assert_eq!(diags[0].message, "nix v0.28.0 contains code a future Rust will reject");
+		assert_eq!(diags[0].notes, ["details: `cargo report future-incompatibilities --id 1`"]);
+
+		let done = view(collect("build.make", make_view, ctx()), fixture, 0).unwrap();
+		assert!(find(&done, "badge").is_empty(), "a lone card needs no count row");
+		assert!(find(&done, "section").is_empty());
+		assert_eq!(find(&done, "card").len(), 1);
+		let items = find(&done, "item");
+		let labels: Vec<String> = items.iter().map(|i| spans(i, "label")).collect();
+		assert_eq!(labels, [
+			"Finished",
+			"tern: wrote /var/folders/06/v170cl6d5gjftkvfr7hzxynw0000gn/T/tmp.Xk2vQ1/Tern.app \
+			 (so.stencil.tern 0.1.0)",
+			"/var/folders/06/v170cl6d5gjftkvfr7hzxynw0000gn/T/tmp.Xk2vQ1/Tern.app: replacing \
+			 existing signature",
+			"installed /Applications/Tern.app",
+		]);
+		assert_eq!(spans(items[0], "detail"), "release profile · 4 compiled");
+
+		let lines = lines(fixture);
+		let running = make_view(&lines[..3], None, &ctx()).unwrap();
+		assert_eq!(find(&running, "progress").len(), 1);
+		assert_eq!(spans(find(&running, "item")[0], "label"), "Compiling");
 	}
 
 	#[test]

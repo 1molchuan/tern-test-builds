@@ -743,8 +743,12 @@ fn matches(mode: &Mode, lines: &[&OutputLine], cwd: Option<&Path>) -> Option<Nod
 	if results.files.is_empty() {
 		return None;
 	}
-	let total: usize = results.files.iter().map(|f| f.matches).sum();
-	let mut c = vec![build::text(vec![build::span(tally(total, results.files.len()), "muted")])];
+	// A lone file's section head already says how many matches it holds.
+	let mut c = Vec::new();
+	if results.files.len() > 1 {
+		let total: usize = results.files.iter().map(|f| f.matches).sum();
+		c.push(build::text(vec![build::span(tally(total, results.files.len()), "muted")]));
+	}
 	let mut budget = MAX_ROWS;
 	let mut hidden = 0;
 	for file in results.files {
