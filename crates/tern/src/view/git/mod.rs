@@ -42,7 +42,11 @@ pub mod refs;
 pub mod toolbar;
 pub mod travel;
 
-use std::path::{Path, PathBuf};
+use std::{
+	cell::RefCell,
+	path::{Path, PathBuf},
+	time::{Duration, Instant},
+};
 
 use stencil_git::{
 	notes::Notes,
@@ -70,6 +74,9 @@ const AUTO_FETCH_CHECK_MS: f64 = 30_000.0;
 /// moving focus between tabs in a few checkouts finds them open instead of
 /// starting each one's worker, watcher and first read again.
 const KEPT: usize = 4;
+/// How long a [`focused_root`] lookup is reused: bounds how late a `git
+/// init` or clone made outside Tern, or a `.git` removed outside it, shows.
+const ROOT_TTL: Duration = Duration::from_secs(2);
 
 /// What every git block and the Files tabs share.
 pub struct Git {
@@ -90,6 +97,21 @@ pub struct Git {
 	/// The repositories the Files pane's git tabs and the Git settings page
 	/// followed last, newest first (at most [`KEPT`]): they stay open.
 	followed:    Vec<PathBuf>,
+	/// The last [`focused_root`] lookup in a local pane's directory.
+	root:        RefCell<Option<RootLookup>>,
+}
+
+/// A [`focused_root`] lookup in a local pane's directory.
+struct RootLookup {
+	/// The pane's directory.
+	cwd:   PathBuf,
+	/// [`Session::checkout_epoch`](crate::session::Session::checkout_epoch)
+	/// then.
+	epoch: u64,
+	/// When it was made.
+	at:    Instant,
+	/// The checkout's root, symlinks followed (`None`: outside one).
+	root:  Option<PathBuf>,
 }
 
 impl Git {
@@ -105,6 +127,7 @@ impl Git {
 			changes:  changes::Changes::default(),
 			refs:     refs::Refs::default(),
 			followed: Vec::new(),
+			root:     RefCell::new(None),
 		}
 	}
 }
@@ -597,6 +620,9 @@ pub fn open(app: &mut Tern) {
 		return;
 	};
 	let cwd = pane.cwd.clone();
+	// A fresh lookup: a checkout made outside Tern a moment ago is not
+	// reported missing.
+	app.git.root.take();
 	let found = focused_root(app)
 		.ok_or_else(|| format!("{} is not inside a git repository", cwd.display()))
 		.and_then(|dir| block_root(app, &dir));
@@ -656,7 +682,9 @@ pub fn run(app: &mut Tern, origin: &Origin, op: Op) {
 
 /// The repository the Files pane's Changes and Refs tabs follow: the
 /// focused git block's, else the checkout holding the focused pane's
-/// directory on this machine.
+/// directory on this machine. The checkout lookup is reused for the same
+/// directory for [`ROOT_TTL`], until Tern runs a command or creates a
+/// repository.
 pub fn focused_root(app: &Tern) -> Option<PathBuf> {
 	let pane = app.session.focused()?;
 	if let Some(block) = pane.git() {
@@ -665,9 +693,18 @@ pub fn focused_root(app: &Tern) -> Option<PathBuf> {
 	if crate::session::hosts::host_of(pane.id) != crate::session::hosts::LOCAL {
 		return None;
 	}
+	let epoch = app.session.checkout_epoch();
+	let fresh = |l: &&RootLookup| l.epoch == epoch && l.cwd == pane.cwd && l.at.elapsed() < ROOT_TTL;
+	if let Some(hit) = app.git.root.borrow().as_ref().filter(fresh) {
+		return hit.root.clone();
+	}
 	// Spelled as the repositories resolve roots (symlinks followed), so it
 	// matches the blocks' roots.
-	crate::gitinfo::root_of(&pane.cwd).map(|root| dunce::canonicalize(&root).unwrap_or(root))
+	let root =
+		crate::gitinfo::root_of(&pane.cwd).map(|root| dunce::canonicalize(&root).unwrap_or(root));
+	*app.git.root.borrow_mut() =
+		Some(RootLookup { cwd: pane.cwd.clone(), epoch, at: Instant::now(), root: root.clone() });
+	root
 }
 
 /// A git block on `root` in the active tab, the focused one first.

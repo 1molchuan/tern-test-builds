@@ -186,10 +186,19 @@ impl super::Session {
 		let Polled { changed, created } = self.repos.poll();
 		let noted = self.toast_repo_notes();
 		let opened = !created.is_empty();
+		if opened {
+			self.checkout_epoch += 1;
+		}
 		for root in created {
 			self.open_git(root);
 		}
 		changed || noted || opened
+	}
+
+	/// Changes whenever Tern itself may have made or removed a checkout (a
+	/// local command finished, a clone or init completed).
+	pub fn checkout_epoch(&self) -> u64 {
+		self.checkout_epoch
 	}
 
 	/// Queues the repositories' new notes as toasts (the view shows them at

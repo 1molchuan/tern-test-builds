@@ -662,6 +662,11 @@ pub struct Session {
 	/// ([`git`]).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub repos:          stencil_git::repos::Repos,
+	/// Bumped when Tern itself may have made or removed a checkout (a
+	/// local command finished, a clone or init completed), so answers
+	/// cached per directory ([`crate::view::git::focused_root`]) are dropped.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	checkout_epoch:     u64,
 	/// Where `tern open` in the panes this process runs reaches the window
 	/// (started with the first of them).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -748,6 +753,8 @@ impl Session {
 			files: crate::filetree::Files::new(ephemeral),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			repos,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			checkout_epoch: 0,
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: None,
 		};
@@ -2483,8 +2490,12 @@ impl Session {
 						if local {
 							self.git.refresh(&pane.cwd);
 							#[cfg(not(target_os = "ios"))]
-							if let Some(root) = crate::gitinfo::root_of(&pane.cwd) {
-								self.repos.refresh(&root);
+							{
+								// It may also have made or removed a checkout.
+								self.checkout_epoch += 1;
+								if let Some(root) = crate::gitinfo::root_of(&pane.cwd) {
+									self.repos.refresh(&root);
+								}
 							}
 						}
 						let took = run.started.elapsed();
