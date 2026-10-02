@@ -698,7 +698,7 @@ pub(super) enum Target {
 	/// Constraint `.0`'s columns.
 	Columns(usize),
 	/// Foreign key constraint `.0`'s reference.
-	FkTarget(usize),
+	FkRef(usize),
 }
 
 /// A popover's result.
@@ -830,13 +830,13 @@ fn prepare(app: &mut Tern, id: u64, table: Option<ObjectId>, fk_on: bool) {
 	let savepoint = generate_savepoint_name("edittable");
 	let name = savepoint.clone();
 	super::query(app, id, move |c: &mut Conn| -> Landing {
-		let mut failed = None;
-		if fk_on {
-			failed = c
-				.release_all()
+		let mut failed = if fk_on {
+			c.release_all()
 				.and_then(|()| c.set_pragma("main", "foreign_keys", "0"))
-				.err();
-		}
+				.err()
+		} else {
+			None
+		};
 		let mut collations: Vec<String> = c
 			.fetch_all("PRAGMA collation_list;", None)
 			.map(|r| {
@@ -952,7 +952,7 @@ fn build(
 			ui.insert_before(handle.body, callout, first);
 		}
 	}
-	let mut d = EditTable {
+	let d = EditTable {
 		handle,
 		model,
 		original,
@@ -968,7 +968,7 @@ fn build(
 		n,
 		notice: None,
 	};
-	render(ui, id, &mut d);
+	render(ui, id, &d);
 	handle.focus_first(ui);
 	super::put(app, id, super::Open::Table(Box::new(d)));
 	app.render();
@@ -1153,7 +1153,7 @@ const FIELD_COLS: &str = "minmax(132px,1.3fr) 128px 30px 30px 30px 30px minmax(9
                           minmax(96px,1fr) 118px minmax(150px,1.4fr)";
 
 /// Redraws everything from the model, keeping focus where it was.
-fn render(ui: &mut Ui<Tern>, id: u64, d: &mut EditTable) {
+fn render(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	let root = d.handle.card;
 	let focus = focused_key(ui, root);
 	render_fields(ui, id, d);
@@ -1258,7 +1258,7 @@ fn first_focusable(ui: &Ui<Tern>, node: NodeId) -> Option<NodeId> {
 }
 
 /// The field rows.
-fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &mut EditTable) {
+fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	let list = d.n.rows;
 	ui.clear_children(list);
 	ui.set_style_prop(list, "--sq-cols", FIELD_COLS);
@@ -1277,11 +1277,11 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &mut EditTable) {
 	for (i, f) in d.model.table.fields.iter().enumerate() {
 		let on = d.selected == Some(i);
 		let row = ui!(ui, list =>
-			<div class={if on { "sq-lt-row on" } else { "sq-lt-row" }} role="row" aria-selected={if on { "true" } else { "false" }}
+			<div class="sq-lt-row" class:on={on} role="row" aria-selected={if on { "true" } else { "false" }}
 				on:pointerdown={move |app: &mut Tern, _| select_quiet(app, id, i)}/>
 		);
 		let row = row.root;
-		text_input(ui, id, row, i, Text::Name, &f.name, "name", "mono");
+		text_input(ui, id, row, i, Text::Name, &f.name, "name");
 		// Type: a free combo, or STRICT's fixed list.
 		let ty_cell = ui!(ui, row => <div class="sq-et-ty" data-k={format!("f{i}.type")}/>).root;
 		if strict {
@@ -1342,9 +1342,8 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &mut EditTable) {
 			Text::Default,
 			&f.default_value().map(default_shown).unwrap_or_default(),
 			"NULL",
-			"mono",
 		);
-		text_input(ui, id, row, i, Text::Check, f.check_expr().unwrap_or_default(), "", "mono");
+		text_input(ui, id, row, i, Text::Check, f.check_expr().unwrap_or_default(), "");
 		let coll_cell = ui!(ui, row => <div class="sq-et-coll" data-k={format!("f{i}.coll")}/>).root;
 		let current = f.collation().unwrap_or_default().to_owned();
 		let mut options: Vec<SelectOption<String>> = d
@@ -1372,7 +1371,7 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &mut EditTable) {
 			.map(ForeignKey::target_sql);
 		let empty = fk.is_none();
 		let pick = ui!(ui, row =>
-			<button class={if empty { "sq-pick empty" } else { "sq-pick" }} data-k={format!("f{i}.fk")}
+			<button class="sq-pick" class:empty={empty} data-k={format!("f{i}.fk")}
 				title="Choose the referenced table and column"
 				on:click={move |app: &mut Tern, ev| open_field_fk(app, id, i, ev.current)}>
 				<i:link/><span>{fk.unwrap_or_else(|| String::from("None"))}</span>
@@ -1383,7 +1382,6 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &mut EditTable) {
 }
 
 /// A text cell of field `i` (`what`) committing on ⏎ or leaving it.
-#[expect(clippy::too_many_arguments, reason = "one cell's whole description")]
 fn text_input(
 	ui: &mut Ui<Tern>,
 	id: u64,
@@ -1392,12 +1390,10 @@ fn text_input(
 	what: Text,
 	value: &str,
 	placeholder: &str,
-	class: &str,
 ) {
 	let key = format!("f{i}.{what:?}");
-	let classes = format!("sq-in {class}");
 	let input = ui!(ui, row =>
-		<input class={classes.as_str()} data-k={key} spellcheck="false" autocomplete="off"
+		<input class="sq-in mono" data-k={key} spellcheck="false" autocomplete="off"
 			placeholder={placeholder.to_owned()} aria-label={format!("{what:?}")}
 			on:keydown={move |app: &mut Tern, ev: &mut Event| {
 				if ev.key == Some(Key::Enter) {
@@ -1418,7 +1414,7 @@ fn text_input(
 }
 
 /// The constraint lists.
-fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &mut EditTable) {
+fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	let model = &d.model;
 	// Keys.
 	let list = d.n.lists[0];
@@ -1483,7 +1479,7 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &mut EditTable) {
 		};
 		let empty = target.is_none();
 		ui!(ui, r =>
-			<button class={if empty { "sq-pick empty" } else { "sq-pick" }} data-k={format!("fk{row}.ref")}
+			<button class="sq-pick" class:empty={empty} data-k={format!("fk{row}.ref")}
 				on:click={move |app: &mut Tern, ev| open_fk_target(app, id, ci, ev.current)}>
 				<i:link/><span>{target.unwrap_or_else(|| String::from("Choose…"))}</span>
 			</button>
@@ -1536,7 +1532,7 @@ fn constraint_row(
 	on: bool,
 ) -> NodeId {
 	ui!(ui, list =>
-		<div class={if on { "sq-lt-row on" } else { "sq-lt-row" }} role="row"
+		<div class="sq-lt-row" class:on={on} role="row"
 			on:pointerdown={move |app: &mut Tern, _| choose(app, id, kind, row)}/>
 	)
 	.root
@@ -1553,7 +1549,7 @@ fn columns_pick(
 ) {
 	let empty = columns.is_empty();
 	ui!(ui, row =>
-		<button class={if empty { "sq-pick empty" } else { "sq-pick" }} data-k={key} title="Choose the columns"
+		<button class="sq-pick" class:empty={empty} data-k={key} title="Choose the columns"
 			on:click={move |app: &mut Tern, ev| open_columns(app, id, target, ev.current)}>
 			<i:columns/><span>{if empty { String::from("Choose…") } else { columns.to_owned() }}</span>
 		</button>
@@ -2025,7 +2021,7 @@ fn open_fk_target(app: &mut Tern, id: u64, ci: usize, anchor: NodeId) {
 	};
 	let current = current_of(fk);
 	let (card, tables) = (d.handle.card, editor_tables(d));
-	select_items::open_fk(app, id, card, anchor, tables, current, Target::FkTarget(ci));
+	select_items::open_fk(app, id, card, anchor, tables, current, Target::FkRef(ci));
 }
 
 /// A popover's result.
@@ -2034,7 +2030,7 @@ pub(super) fn picked(app: &mut Tern, id: u64, target: Target, picked: Picked) {
 		match (target, picked) {
 			(Target::Columns(ci), Picked::Columns(columns)) => d.model.set_columns(ci, &columns),
 			(Target::FieldFk(i), Picked::Fk(key)) => d.model.set_field_fk(i, key),
-			(Target::FkTarget(ci), Picked::Fk(key)) => {
+			(Target::FkRef(ci), Picked::Fk(key)) => {
 				d.model.set_fk_target(ci, key);
 				d.chosen[1] = None;
 			},
@@ -2410,7 +2406,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &[&str]) -> Result<(), Str
 		["fk", _, "references", ..] => {
 			let ci = nth(1, 1)?;
 			let key = fk_words(&words[3..]);
-			picked(app, id, Target::FkTarget(ci), Picked::Fk(key));
+			picked(app, id, Target::FkRef(ci), Picked::Fk(key));
 		},
 		["check", _, "expr", ..] => {
 			let ci = nth(2, 1)?;

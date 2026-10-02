@@ -39,10 +39,6 @@ use stencil_ui::{
 
 use crate::settings::sqlite::SqliteSettings;
 
-/// Rows a query shows at most (DB4S `databrowser/rows_limit`); past it the
-/// record label says "clipped".
-pub const ROWS_LIMIT: usize = 10_000_000;
-
 /// Longest side a cell thumbnail keeps, in px (the row is ~26px; this
 /// leaves room for taller rows and the backing scale).
 const THUMB_SIDE: u32 = 96;
@@ -111,7 +107,8 @@ pub struct Source {
 	pub encoding:  Option<&'static encoding_rs::Encoding>,
 	/// Rows per page (DB4S `db/prefetchsize`).
 	pub chunk:     usize,
-	/// Rows shown at most ([`ROWS_LIMIT`]).
+	/// Rows shown at most (DB4S `databrowser/rows_limit`, the
+	/// `rows_limit` setting); past it the record label says "clipped".
 	pub limit:     usize,
 	/// Each column's storage class by affinity (numbers right-align);
 	/// shorter than the columns (or empty): the value's own class decides.
@@ -131,7 +128,7 @@ impl Source {
 			chunk: usize::try_from(settings.prefetch)
 				.unwrap_or(usize::MAX)
 				.max(1),
-			limit: ROWS_LIMIT,
+			limit: settings.rows_limit.max(1),
 			affinity: Vec::new(),
 			thumbs: settings.image_preview,
 		}
@@ -249,6 +246,7 @@ impl QueryModel {
 			self.decltypes.clear();
 		}
 		let first = 0..source.chunk;
+		tracing::debug!(generation, keep, chunk = source.chunk, "browse query started");
 		self.source = Some(source);
 		self.fetch(db, first, generation);
 		self.count_rows(db, generation);
@@ -273,6 +271,7 @@ impl QueryModel {
 			if current.load(Ordering::Acquire) != generation {
 				return Err(Failed::Stale);
 			}
+			let _span = tracing::debug_span!("browse count", generation).entered();
 			let n = match count_sql {
 				Some(sql) => c.query_value(&sql).map(|v| match v {
 					Value::Integer(i) => u64::try_from(i).unwrap_or(0),
@@ -301,8 +300,10 @@ impl QueryModel {
 			if current.load(Ordering::Acquire) != generation {
 				return Err(Failed::Stale);
 			}
+			let _span = tracing::debug_span!("browse page", start, rows = asked).entered();
 			page(c, &sql, start, asked, encoding, thumbs)
 		});
+		tracing::debug!(start, rows = asked, "browse page queued");
 		self.fetches.push(Fetch { range, pending });
 	}
 
@@ -319,7 +320,10 @@ impl QueryModel {
 			changed = true;
 			match result {
 				Ok(page) => self.land(page),
-				Err(Failed::Sql(message)) => self.error = Some(message),
+				Err(Failed::Sql(message)) => {
+					tracing::warn!("browse page failed");
+					self.error = Some(message);
+				},
 				Err(Failed::Stale) => {},
 			}
 		}
@@ -328,10 +332,14 @@ impl QueryModel {
 			changed = true;
 			match result {
 				Ok(n) => {
+					tracing::debug!(rows = n, "browse count landed");
 					self.count = Some(RowCount::Complete(usize::try_from(n).unwrap_or(usize::MAX)));
 					self.seq += 1;
 				},
-				Err(Failed::Sql(message)) => self.error = Some(message),
+				Err(Failed::Sql(message)) => {
+					tracing::warn!("browse count failed");
+					self.error = Some(message);
+				},
 				Err(Failed::Stale) => {},
 			}
 		}
@@ -478,7 +486,7 @@ impl QueryModel {
 	/// The rows a grid shows: the count clipped at the rows limit (rows
 	/// seen so far while counting).
 	pub fn rows(&self) -> usize {
-		let limit = self.source.as_ref().map_or(ROWS_LIMIT, |s| s.limit);
+		let limit = self.source.as_ref().map_or(usize::MAX, |s| s.limit);
 		match self.count {
 			Some(RowCount::Complete(n) | RowCount::Partial(n)) => n.min(limit),
 			Some(RowCount::Unknown) | None => 0,
@@ -492,7 +500,7 @@ impl QueryModel {
 
 	/// Whether the rows limit cut the rows shown.
 	pub fn clipped(&self) -> bool {
-		let limit = self.source.as_ref().map_or(ROWS_LIMIT, |s| s.limit);
+		let limit = self.source.as_ref().map_or(usize::MAX, |s| s.limit);
 		matches!(self.count, Some(RowCount::Complete(n)) if n > limit)
 	}
 
@@ -802,7 +810,7 @@ mod tests {
 			offset: 1,
 			encoding: None,
 			chunk,
-			limit: super::ROWS_LIMIT,
+			limit: 10_000_000,
 			affinity: Vec::new(),
 			thumbs: false,
 		}

@@ -95,12 +95,13 @@ struct Landed {
 
 /// Steps `run` once on the worker.
 fn step(c: &mut Conn, mut run: Run) -> Landed {
+	let _span = tracing::debug_span!("sql_step").entered();
 	let step = run.step(c).map_err(|e| e.to_string());
 	finish_landed(c, run, step)
 }
 
 /// The report after a step.
-fn finish_landed(c: &mut Conn, run: Run, step: Result<Option<Step>, String>) -> Landed {
+fn finish_landed(c: &Conn, run: Run, step: Result<Option<Step>, String>) -> Landed {
 	let schema = (run.done() && run.structure_changed()).then(|| c.schema().clone());
 	Landed { run, step, status: Status::of(c), schema }
 }
@@ -188,6 +189,7 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 		step(c, run)
 	});
 	x.strip_shown = None;
+	tracing::debug!(block = id, tab = key, ?scope, "sql run started");
 	x.running = Some(Running {
 		tab: key,
 		scope,
@@ -216,6 +218,7 @@ pub fn stop(app: &mut Tern, id: u64) {
 		return;
 	};
 	r.stopping = true;
+	tracing::debug!(block = id, tab = r.tab, "sql run stopping");
 	if let Some(db) = &view.db {
 		db.interrupt();
 	}
@@ -252,6 +255,7 @@ pub fn commit_answer(app: &mut Tern, id: u64, allow: bool) {
 		return;
 	};
 	r.asking_commit = false;
+	tracing::debug!(block = id, allow, "sql run commit answered");
 	let Some(mut run) = r.run.take() else {
 		return;
 	};
@@ -302,6 +306,7 @@ fn apply(app: &mut Tern, id: u64, landed: Landed) {
 	match landed.step {
 		Err(message) => {
 			let tab = r.tab;
+			tracing::warn!(block = id, error = %message, "sql run step failed");
 			if let Some(i) = view.execute.index(tab) {
 				view.execute.tabs[i].message = results::Message {
 					text:  format!("Execution finished with errors.\n{message}"),
@@ -312,6 +317,7 @@ fn apply(app: &mut Tern, id: u64, landed: Landed) {
 		},
 		Ok(None) => end(app, id),
 		Ok(Some(Step::NeedsCommit { .. })) => {
+			tracing::debug!(block = id, "sql run asks before committing");
 			r.asking_commit = true;
 			super::ask(
 				app,
@@ -515,6 +521,14 @@ fn end(app: &mut Tern, id: u64) {
 	let Some(r) = view.execute.running.take() else {
 		return;
 	};
+	tracing::debug!(
+		block = id,
+		tab = r.tab,
+		statements = r.done,
+		stopped = r.stopping,
+		ok = r.last.as_ref().is_none_or(|(s, _)| s.ok()),
+		"sql run ended"
+	);
 	view.data_seq += 1;
 	view.execute.strip_shown = None;
 	view.execute.res.shown = None;
@@ -539,6 +553,8 @@ fn end(app: &mut Tern, id: u64) {
 	if let Some(key) = r.close_tab {
 		super::tabs::close(app, id, key);
 	}
+	// A database close waiting for the run to stop goes on.
+	super::close::stopped(app, id);
 	if let Some(scope) = r.then {
 		execute(app, id, scope);
 	}

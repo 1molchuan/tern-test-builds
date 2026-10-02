@@ -75,7 +75,13 @@ impl Editing {
 /// Reads grid cells for a copy (the rowid column is grid column 0).
 pub struct CopySource<'a> {
 	/// The tab.
-	pub tab: &'a Tab,
+	pub tab:     &'a Tab,
+	/// How cells read.
+	pub display: &'a super::Display,
+	/// Settings colors: regular, NULL, binary, formatted.
+	pub colors:  &'a [Option<stencil_kit::grid::CellStyle>; 4],
+	/// The Data Browser font: family (empty: monospace) and size (pt).
+	pub font:    (&'a str, u8),
 }
 
 impl clipboard::Source for CopySource<'_> {
@@ -97,6 +103,42 @@ impl clipboard::Source for CopySource<'_> {
 	fn is_binary(&self, value: &Value) -> bool {
 		let encoding = self.tab.model.source().and_then(|s| s.encoding);
 		stencil_sqlite::data::value_is_binary(value, encoding)
+	}
+
+	/// The cell's settings and format look over the browse font; numbers
+	/// right-align as the grid shows them.
+	fn style(&self, row: usize, col: usize) -> Option<stencil_kit::grid::CellStyle> {
+		use stencil_kit::grid::{Align, CellKind};
+		let (kind, style) = if col == 0 {
+			(CellKind::Number, None)
+		} else {
+			let look = super::Look {
+				model:   &self.tab.model,
+				query:   &self.tab.query,
+				meta:    &self.tab.meta,
+				styles:  &self.tab.styles,
+				display: self.display,
+				colors:  self.colors,
+			};
+			let cell = look.cell(row, col);
+			(cell.kind, cell.style)
+		};
+		let mut style = style.unwrap_or_default();
+		if style.family.is_none() {
+			let family = if self.font.0.trim().is_empty() {
+				"monospace"
+			} else {
+				self.font.0
+			};
+			style.family = Some(std::sync::Arc::from(family));
+		}
+		if style.size.is_none() {
+			style.size = Some(super::font_px(self.font.1));
+		}
+		if style.align.is_none() && kind == CellKind::Number {
+			style.align = Some(Align::Right);
+		}
+		Some(style)
 	}
 }
 
@@ -418,9 +460,64 @@ pub fn write_cell(app: &mut Tern, id: u64, row: usize, col: usize, rowid: &Value
 /// One cell write: grid row and column, the record, the value.
 type Write = (usize, usize, Value, Value);
 
-/// Writes `writes` in one job (one undo point each), showing them at
-/// once; the toast says `done` (or describes a single edit).
+/// Writes `writes` into the current tab in one job (one undo point each),
+/// showing them at once; the toast says `done` (or describes a single
+/// edit).
 pub fn write_many(app: &mut Tern, id: u64, writes: Vec<Write>, done: Option<String>) {
+	let Some(at) = app.stage.sqlite(id).map(|v| v.browse.current) else {
+		return;
+	};
+	write_in(app, id, at, writes, done);
+}
+
+/// Edit Cell's Apply into the cell it was opened on (DB4S writes to the
+/// retained model index): `table`'s column `column` of the record `key`,
+/// wherever the current tab is now. The tab browsing `table` shows the
+/// value at once when its row `row` still is that record.
+pub fn write_to(
+	app: &mut Tern,
+	id: u64,
+	table: &stencil_sqlite::ObjectId,
+	column: &str,
+	row: usize,
+	key: &Value,
+	value: Value,
+) {
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let browse = &view.browse;
+	// Prefer the current tab when it browses the table (tabs may repeat).
+	let at = browse
+		.tab()
+		.filter(|t| t.table == *table)
+		.map(|_| browse.current)
+		.or_else(|| browse.tabs.iter().position(|t| t.table == *table));
+	let Some(at) = at else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't apply the edit",
+			&format!("{table} is no longer open in Browse Data."),
+		);
+		return;
+	};
+	let Some(col) = browse.tabs[at]
+		.meta
+		.columns
+		.iter()
+		.position(|c| c.name == column)
+	else {
+		return;
+	};
+	write_in(app, id, at, vec![(row, col + 1, key.clone(), value)], None);
+}
+
+/// [`write_many`] into tab `at` (not necessarily the current one). A
+/// write shows in the grid at once only when its row still holds the
+/// record it targets; the job writes by record either way, through the
+/// table's text encoding.
+fn write_in(app: &mut Tern, id: u64, at: usize, writes: Vec<Write>, done: Option<String>) {
 	if writes.is_empty() {
 		return;
 	}
@@ -436,16 +533,21 @@ pub fn write_many(app: &mut Tern, id: u64, writes: Vec<Write>, done: Option<Stri
 		);
 		return;
 	}
-	let Some(tab) = view.browse.tab_mut() else {
+	let Some(tab) = view.browse.tabs.get_mut(at) else {
 		return;
 	};
 	let table = tab.table.clone();
 	let pseudo = tab.meta.pseudo_pk.clone();
+	let encoding = tab.query.encoding;
 	let mut jobs = Vec::with_capacity(writes.len());
 	for (row, col, rowid, value) in writes {
 		let Some(meta) = tab.meta.column(col).cloned() else {
 			continue;
 		};
+		if tab.model.lead(row, 0) != Some(&rowid) {
+			jobs.push((meta.name, rowid, value));
+			continue;
+		}
 		tab.model.set_value(row, col - 1, value.clone());
 		// An edit to the row's identity moves it (DB4S keeps its cached
 		// rowid in step).
@@ -475,7 +577,7 @@ pub fn write_many(app: &mut Tern, id: u64, writes: Vec<Write>, done: Option<Stri
 	let count = jobs.len();
 	view.exec(done, Reload::Status, move |c| {
 		for (column, rowid, value) in &jobs {
-			c.update_record(&table, column, rowid, value, &pseudo)?;
+			c.update_record(&table, column, rowid, value, &pseudo, encoding)?;
 		}
 		Ok(format!("{} · {count} {}", table, if count == 1 { "cell" } else { "cells" }))
 	});
@@ -651,8 +753,9 @@ pub fn copy_above(app: &mut Tern, id: u64) {
 	start(app, id, p, Some(&text));
 }
 
-/// Pastes `data` into block `id`'s selection (DB4S `paste`): an image
-/// alone goes into the first cell as PNG; our own copy pastes its exact
+/// Pastes `data` into block `id`'s selection (DB4S `paste`).
+///
+/// An image alone goes into the first cell as PNG; our own copy pastes its exact
 /// values; other text is parsed as tab-separated; a single value fills
 /// the selection; a shape mismatch asks first. Whether it took it.
 pub fn paste(app: &mut Tern, id: u64, data: stencil_window::ClipboardData) -> bool {
@@ -754,7 +857,7 @@ pub fn write_plan(app: &mut Tern, id: u64, plan: clipboard::Plan) {
 			None => Value::Null,
 			Some(Value::Text(t)) => meta
 				.edit
-				.map_or(Value::Text(t.clone()), |e| coerce_edit(&t, e)),
+				.map_or_else(|| Value::Text(t.clone()), |e| coerce_edit(&t, e)),
 			Some(v) => v,
 		};
 		writes.push((row, col, rowid.clone(), value));

@@ -1,5 +1,6 @@
-//! The Database Structure area (DB4S's first tab) and the Schema sheet (its
-//! DB Schema dock): every table, index, view and trigger of each schema the
+//! The Database Structure area (DB4S's first tab) and the Schema sheet.
+//!
+//! The sheet is DB4S's DB Schema dock: every table, index, view and trigger of each schema the
 //! connection sees (`main` at the top, then `temp` and each attached
 //! database as a node of its own), with their `CREATE` statements; tables
 //! and views unfold into their fields (key and link marks on primary- and
@@ -33,7 +34,7 @@
 
 use std::{
 	collections::{HashMap, HashSet},
-	fmt,
+	fmt::{self, Write as _},
 };
 
 use stencil_icons::Icon;
@@ -179,7 +180,9 @@ impl Item {
 	}
 }
 
-/// The text a drop of `items` onto the SQL editor inserts (DB4S
+/// The text a drop of `items` onto the SQL editor inserts.
+///
+/// (DB4S
 /// `DbStructureModel::mimeData` for names): each item's name as `opts`
 /// say (schema-qualified, quoted), fields joined by `, `; when every item
 /// is a field of one table (or one table) and the options ask, a `SELECT`
@@ -502,8 +505,7 @@ impl StructureView {
 
 	/// Takes its jobs' results; whether any landed.
 	pub fn poll(&mut self) -> bool {
-		let mut landed = false;
-		if let Some(done) = self.counts.pending.as_mut().and_then(Pending::take) {
+		let counted = if let Some(done) = self.counts.pending.as_mut().and_then(Pending::take) {
 			self.counts.pending = None;
 			match done {
 				Ok(by_name) => {
@@ -513,15 +515,19 @@ impl StructureView {
 				Err(e) => self.counts.error = Some(e),
 			}
 			self.facts += 1;
-			landed = true;
-		}
-		if let Some(list) = self.files_job.as_mut().and_then(Pending::take) {
+			true
+		} else {
+			false
+		};
+		let listed = if let Some(list) = self.files_job.as_mut().and_then(Pending::take) {
 			self.files_job = None;
 			self.files = list.into_iter().collect();
 			self.facts += 1;
-			landed = true;
-		}
-		landed
+			true
+		} else {
+			false
+		};
+		counted || listed
 	}
 }
 
@@ -660,7 +666,7 @@ pub fn sync(
 	ui.toggle_class(view.structure.head, "off", view.schema.is_empty());
 	let facts = view.structure.facts;
 	let counts = view.structure.counts.on.then_some(&view.structure.counts);
-	let f = Facts { counts, files: &view.structure.files, facts };
+	let f = Facts { counts, files: &view.structure.files, version: facts };
 	let listing = &mut view.structure.listing;
 	listing.set_font(ui, settings.structure_font);
 	restore_expanded(listing, &view.schema, block);
@@ -680,7 +686,7 @@ pub fn sync_sheet(
 		.schema_tree
 		.listing
 		.set_font(ui, settings.structure_font);
-	let f = Facts { counts: None, files: &view.structure.files, facts: view.structure.facts };
+	let f = Facts { counts: None, files: &view.structure.files, version: view.structure.facts };
 	fill(ui, &mut view.schema_tree.listing, &view.schema, view.schema_seq, true, view.id, true, &f);
 }
 
@@ -783,7 +789,7 @@ struct Facts<'a> {
 	/// Each schema's file.
 	files:  &'a HashMap<String, String>,
 	/// Their sequence.
-	facts:  u64,
+	version: u64,
 }
 
 /// Opens the objects the block's project lists as expanded (DB4S's
@@ -957,7 +963,7 @@ fn fill(
 	sheet: bool,
 	facts: &Facts<'_>,
 ) {
-	let key = Shown { schema: seq, folds: listing.folds, one: one_line, facts: facts.facts };
+	let key = Shown { schema: seq, folds: listing.folds, one: one_line, facts: facts.version };
 	if listing.shown.as_ref() == Some(&key) {
 		return;
 	}
@@ -1878,7 +1884,7 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 /// Past the threshold, an armed press starts a drag of the selection:
 /// names (or a `SELECT`/`INSERT`) from the name column, statements (and a
 /// table's rows) from the Schema column.
-fn drag_move(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
+fn drag_move(app: &mut Tern, id: u64, sheet: bool, ev: &Event) {
 	let Some(listing) = listing_mut(app, id, sheet) else {
 		return;
 	};
@@ -1935,7 +1941,7 @@ fn statements(app: &Tern, id: u64, items: &[(Item, String)]) -> String {
 			.and_then(Result::ok);
 		for row in rows.map(|r| r.rows).unwrap_or_default() {
 			let values: Vec<String> = row.iter().map(ident::literal).collect();
-			out.push_str(&format!("INSERT INTO {} VALUES({});\n", oid.sql(), values.join(",")));
+			writeln!(out, "INSERT INTO {} VALUES({});", oid.sql(), values.join(",")).ok();
 		}
 	}
 	out

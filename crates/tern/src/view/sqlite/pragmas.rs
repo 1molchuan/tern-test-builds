@@ -1,4 +1,6 @@
-//! The Edit Pragmas area (DB4S's fourth tab): the main database's 18
+//! The Edit Pragmas area (DB4S's fourth tab).
+//!
+//! The main database's 18
 //! pragmas DB4S edits, as a form in four groups, each with a line on what
 //! it does. Edits wait in the form (changed rows marked, a count in the
 //! foot) until Save (⌘⏎), which sets each changed pragma in DB4S's order
@@ -12,7 +14,7 @@
 //! (F5 / ⌘R); `case_sensitive_like` can't be read, so the engine probes
 //! it.
 
-use std::{collections::HashMap, fmt};
+use std::{collections::HashMap, fmt, hash::BuildHasher};
 
 use stencil_kit::{
 	CheckState, Checkbox, CheckboxHandle, NumberField, NumberHandle, NumberRange, Select,
@@ -268,7 +270,9 @@ fn normalize(name: &str, value: &Value) -> String {
 }
 
 /// The changed pragmas in Save's order: `(name, value)`.
-pub fn ordered(edits: &HashMap<&'static str, String>) -> Vec<(&'static str, String)> {
+pub fn ordered<S: BuildHasher>(
+	edits: &HashMap<&'static str, String, S>,
+) -> Vec<(&'static str, String)> {
 	SAVE_ORDER
 		.iter()
 		.filter_map(|n| edits.get(n).map(|v| (*n, v.clone())))
@@ -701,6 +705,7 @@ pub fn save_now(app: &mut Tern, id: u64) {
 	if changes.is_empty() {
 		return;
 	}
+	tracing::debug!(id, count = changes.len(), "saving pragmas");
 	view.pragmas.stale = true;
 	tools::run(
 		view,

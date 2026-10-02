@@ -9,8 +9,9 @@
 //! placed elements refilled as the box scrolls, so a large blob costs the
 //! rows on screen. The editor is an edit context: typing goes to the side
 //! the caret is in — hex digits in the hex side (high nibble, then low),
-//! characters in the ASCII side — overwriting bytes, or inserting them
-//! after Insert (or the foot's mode chip) switches to insert mode. Tab
+//! characters in the ASCII side — inserting bytes, or overwriting them
+//! while the sheet's shared mode overwrites (Insert or the foot's chip,
+//! handled by the sheet). Tab
 //! changes sides; arrows move a byte (↑↓ a row, ⇞⇟ a page, Home/End the
 //! row, ⌘↑↓ the ends), ⇧ extends the selection, a drag selects; ⌫ and
 //! ⌦ delete the selection or a byte; ⌘A selects all; ⌘C copies the
@@ -121,7 +122,7 @@ impl HexEditor {
 			low: false,
 			anchor: None,
 			side: Side::Hex,
-			overwrite: true,
+			overwrite: false,
 			read_only: false,
 			dragging: false,
 			undo: Vec::new(),
@@ -157,14 +158,10 @@ impl HexEditor {
 		self.render(ui);
 	}
 
-	/// Whether typing overwrites.
-	pub const fn overwrite(&self) -> bool {
-		self.overwrite
-	}
-
-	/// Switches between overwriting and inserting (DB4S: Insert).
-	pub fn toggle_overwrite(&mut self, ui: &mut Ui<Tern>) {
-		self.overwrite = !self.overwrite;
+	/// Makes typing overwrite bytes (or insert them): the sheet's shared
+	/// mode (DB4S: Insert).
+	pub fn set_overwrite(&mut self, ui: &mut Ui<Tern>, overwrite: bool) {
+		self.overwrite = overwrite;
 		self.render(ui);
 	}
 
@@ -309,7 +306,7 @@ impl HexEditor {
 	}
 
 	/// Scrolls so the caret's row shows.
-	fn reveal(&mut self, ui: &mut Ui<Tern>) {
+	fn reveal(&self, ui: &mut Ui<Tern>) {
 		let row = self.caret / 16;
 		let top = ui.node(self.scroller).scroll[1];
 		let height = ui.box_size(self.scroller)[1];
@@ -367,11 +364,7 @@ impl HexEditor {
 		self.snapshot();
 		let replaced = self.delete_selection();
 		for &b in new {
-			if self.overwrite && !replaced && self.caret < self.bytes.len() {
-				self.bytes[self.caret] = b;
-			} else {
-				self.bytes.insert(self.caret, b);
-			}
+			place(&mut self.bytes, self.caret, b, self.overwrite && !replaced);
 			self.caret += 1;
 		}
 		self.low = false;
@@ -388,11 +381,7 @@ impl HexEditor {
 		}
 		self.snapshot();
 		let replaced = self.delete_selection();
-		if self.overwrite && !replaced && self.caret < self.bytes.len() {
-			self.bytes[self.caret] = (d << 4) | (self.bytes[self.caret] & 0x0f);
-		} else {
-			self.bytes.insert(self.caret, d << 4);
-		}
+		high_nibble(&mut self.bytes, self.caret, d, self.overwrite && !replaced);
 		self.low = true;
 	}
 
@@ -642,7 +631,28 @@ fn before_input(app: &mut Tern, id: u64, ev: &mut Event) {
 	after(app, id, changed, true);
 }
 
-/// Keys the text system doesn't turn into commands: pages and Insert.
+/// Writes byte `b` at `at`: over the byte there when overwriting (and one
+/// is there), else inserted before it.
+fn place(bytes: &mut Vec<u8>, at: usize, b: u8, overwrite: bool) {
+	if overwrite && at < bytes.len() {
+		bytes[at] = b;
+	} else {
+		bytes.insert(at, b);
+	}
+}
+
+/// Types hex digit `d` as the high nibble at `at`: over the byte there
+/// (keeping its low nibble) when overwriting, else a new byte.
+fn high_nibble(bytes: &mut Vec<u8>, at: usize, d: u8, overwrite: bool) {
+	if overwrite && at < bytes.len() {
+		bytes[at] = (d << 4) | (bytes[at] & 0x0f);
+	} else {
+		bytes.insert(at, d << 4);
+	}
+}
+
+/// Keys the text system doesn't turn into commands: pages (Insert
+/// bubbles to the sheet, which switches every editor).
 fn key(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some((ui, hex)) = editor(app, id) else {
 		return;
@@ -651,19 +661,12 @@ fn key(app: &mut Tern, id: u64, ev: &mut Event) {
 	match ev.key {
 		Some(Key::PageUp) => hex.move_to(hex.caret.saturating_sub(page), ev.mods.shift),
 		Some(Key::PageDown) => hex.move_to(hex.caret + page, ev.mods.shift),
-		Some(Key::Other(code)) if is_insert(code) => hex.toggle_overwrite(ui),
 		_ => return,
 	}
 	ev.prevent();
 	ev.stop();
 	after(app, id, false, true);
 	super::hex_moved(app, id);
-}
-
-/// Whether platform key code `code` is Insert (macOS: the Help key, which
-/// PC keyboards' Insert sends).
-const fn is_insert(code: u16) -> bool {
-	matches!(code, 0x72 | 0x2d)
 }
 
 /// A press on a cell: the caret goes there (⇧ extends) and a drag starts.
@@ -759,7 +762,22 @@ fn scrolled(app: &mut Tern, id: u64) {
 
 #[cfg(test)]
 mod tests {
-	use super::{address_digits, parse_hex};
+	use super::{address_digits, high_nibble, parse_hex, place};
+
+	#[test]
+	fn typing_inserts_or_overwrites_bytes() {
+		let mut bytes = vec![0x11, 0x22];
+		place(&mut bytes, 1, 0xaa, false);
+		assert_eq!(bytes, [0x11, 0xaa, 0x22], "insertion pushes the byte at the caret along");
+		place(&mut bytes, 1, 0xbb, true);
+		assert_eq!(bytes, [0x11, 0xbb, 0x22], "overwriting replaces it");
+		place(&mut bytes, 3, 0xcc, true);
+		assert_eq!(bytes, [0x11, 0xbb, 0x22, 0xcc], "past the end, overwriting appends");
+		high_nibble(&mut bytes, 0, 0x7, true);
+		assert_eq!(bytes[0], 0x71, "an overwritten high nibble keeps the low one");
+		high_nibble(&mut bytes, 0, 0x5, false);
+		assert_eq!(&bytes[..2], [0x50, 0x71], "an inserted digit starts a new byte");
+	}
 
 	#[test]
 	fn pasted_hex_reads_as_bytes() {

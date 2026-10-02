@@ -8,6 +8,8 @@
 //! the grid's look and the next serial background, Reset (after a
 //! confirmation) empties the list. Nothing changes until Save.
 
+use std::fmt::Write as _;
+
 use stencil_kit::{
 	Checkbox, ColorWell, Combo, Dialog, DialogHandle, DialogSize, NumberField, NumberRange, Select,
 	SelectOption, Side, form,
@@ -314,12 +316,18 @@ fn row(
 
 /// Shows format `f`'s look on its sample.
 fn paint_sample(ui: &mut Ui<Tern>, node: NodeId, f: &CondFormat) {
-	let mut css = format!("color:{};background:{};", f.fg, f.bg);
+	let mut css = String::new();
+	if !f.fg.is_empty() {
+		write!(css, "color:{};", f.fg).ok();
+	}
+	if !f.bg.is_empty() {
+		write!(css, "background:{};", f.bg).ok();
+	}
 	if !f.font.is_empty() {
-		css.push_str(&format!("font-family:\"{}\";", f.font.replace('"', "")));
+		write!(css, "font-family:\"{}\";", f.font.replace('"', "")).ok();
 	}
 	if f.size > 0.0 {
-		css.push_str(&format!("font-size:{}px;", f.size * 4.0 / 3.0));
+		write!(css, "font-size:{}px;", f.size * 4.0 / 3.0).ok();
 	}
 	css.push_str(if f.bold {
 		"font-weight:600;"
@@ -341,7 +349,9 @@ fn paint_sample(ui: &mut Ui<Tern>, node: NodeId, f: &CondFormat) {
 		Align::Center => "text-align:center;",
 		Align::Right => "text-align:right;",
 	});
-	ui.set_attr(node, "style", css);
+	// Inline declarations go through `set_style` (a `style` attribute is
+	// not parsed into them).
+	ui.set_style(node, css.as_str());
 }
 
 /// Presses the open manager's Add format (or, `primary`, Save) button

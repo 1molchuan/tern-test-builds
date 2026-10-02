@@ -406,6 +406,7 @@ pub fn sync(
 		return;
 	}
 	res.shown = Some(shown);
+	let _span = tracing::trace_span!("execute_results_sync").entered();
 	let has = tab.results.has_rows();
 	ui.toggle_class(res.root, "has", has);
 	let count = match (&tab.results, tab.results.count()) {
@@ -476,6 +477,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		}
 	}
 	if landed {
+		tracing::trace!(block = id, "execute result pages landed");
 		execute.res.shown = None;
 	}
 	landed
@@ -549,11 +551,27 @@ pub fn copy(app: &mut Tern, id: u64, mode: CopyMode) -> bool {
 	true
 }
 
-/// Export the results' query to a CSV (or, with `json`, a JSON) file.
+/// What Save results exports: the query (run again by the writer) or the
+/// rows a writing statement returned (written as they are, never run
+/// again: DB4S saves `… RETURNING` results without repeating the change).
+enum Exported {
+	/// The query's SQL.
+	Query(String),
+	/// The returned rows.
+	Rows(Rows),
+}
+
+/// Export the results to a CSV (or, with `json`, a JSON) file: a query
+/// through its SQL, `… RETURNING` rows as captured.
 pub fn export(app: &mut Tern, id: u64, json: bool) {
-	let Some((sql, title)) = app.stage.sqlite(id).and_then(|v| {
+	let Some((what, title)) = app.stage.sqlite(id).and_then(|v| {
 		let tab = v.execute.tab()?;
-		Some((tab.results.sql()?.to_owned(), tab.title.clone()))
+		let what = match &tab.results {
+			Results::None => return None,
+			Results::Query { sql, .. } => Exported::Query(sql.clone()),
+			Results::Rows(rows) => Exported::Rows(rows.clone()),
+		};
+		Some((what, tab.title.clone()))
 	}) else {
 		return;
 	};
@@ -562,7 +580,16 @@ pub fn export(app: &mut Tern, id: u64, json: bool) {
 	} else {
 		crate::view::sqlite::dialogs::DataKind::Csv
 	};
-	crate::view::sqlite::dialogs::export_query(app, id, sql, title, kind);
+	match what {
+		Exported::Query(sql) => {
+			tracing::debug!(block = id, json, "export the results' query");
+			crate::view::sqlite::dialogs::export_query(app, id, sql, title, kind);
+		},
+		Exported::Rows(rows) => {
+			tracing::debug!(block = id, json, rows = rows.rows.len(), "export returned rows");
+			crate::view::sqlite::dialogs::export_rows(app, id, rows.columns, rows.rows, title, kind);
+		},
+	}
 }
 
 /// Save as view: asks the view's name (again while an object of that
@@ -686,6 +713,7 @@ fn save_view(app: &mut Tern, id: u64, name: &str) {
 		d.close(&mut app.ui);
 	}
 	let name = name.to_owned();
+	tracing::debug!(block = id, "save the results as a view");
 	let create = format!(
 		"CREATE VIEW {} AS {};",
 		stencil_sqlite::ident::quote(&name),

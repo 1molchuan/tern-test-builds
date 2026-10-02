@@ -7,7 +7,10 @@
 //! and wins over the column's. [`Styles`] compiles them once per requery so
 //! the grid asks [`style`] for every painted cell without a database round
 //! trip: [`CondFormat::matches`] answers in Rust and `/regex/` conditions
-//! run the same `regex` crate the connection's `REGEXP` uses.
+//! run the same regex engine the connection's `REGEXP` uses. Conditions
+//! only SQLite can decide (integers past 2^53, `inf`/`nan`) are asked on
+//! the connection's worker ([`CondFormat::matches_in`]; DB4S evaluates
+//! every condition in SQLite), cached, and the grid repaints with them.
 //!
 //! The format toolbar ([`Toolbar`], toggled from the column tools) changes
 //! the formats of the fully selected columns (under the column's current
@@ -15,7 +18,11 @@
 //! selected cells, exactly as DB4S's `modifyFormat`; it reflects the
 //! current cell's format.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+	cell::RefCell,
+	collections::{BTreeMap, HashMap},
+	sync::Arc,
+};
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_kit::{
@@ -23,9 +30,10 @@ use stencil_kit::{
 	grid::{Align as GridAlign, CellStyle},
 };
 use stencil_sqlite::{
-	Value,
+	Db, Pending, Value,
 	format::{self, Align, CondFormat},
 	project::BrowseSettings,
+	regex::Regex,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 
@@ -35,13 +43,20 @@ use crate::{
 	view::{Tern, keymap::sqlite::browse::Key as Chord},
 };
 
+/// A `/regex/` condition's compiled pattern.
+enum Pattern {
+	/// It compiled.
+	Valid(Regex),
+	/// Invalid: matches nothing, as SQLite's `REGEXP` fails.
+	Invalid,
+}
+
 /// One compiled format.
 struct Rule {
 	/// The format.
 	format: CondFormat,
-	/// A `/regex/` condition's pattern, compiled (`None` inside: invalid,
-	/// matches nothing, as SQLite's `REGEXP` fails).
-	regex:  Option<Option<regex::Regex>>,
+	/// A `/regex/` condition's pattern, compiled.
+	regex:  Option<Pattern>,
 	/// The look it gives.
 	style:  CellStyle,
 }
@@ -49,20 +64,29 @@ struct Rule {
 impl Rule {
 	/// Compiles `format`.
 	fn new(format: &CondFormat) -> Self {
-		let regex = regex_pattern(&format.filter).map(|p| regex::Regex::new(p).ok());
+		let regex = regex_pattern(&format.filter)
+			.map(|p| Regex::new(p).map_or(Pattern::Invalid, Pattern::Valid));
 		Self { format: format.clone(), regex, style: look(format) }
 	}
 
 	/// Whether a cell showing `text` matches (DB4S
-	/// `getMatchingCondFormat`). Conditions only SQLite could decide
-	/// (comparisons of integers past 2^53 or `inf`/`nan`) do not match.
-	fn matches(&self, text: &str, escape: Option<char>) -> bool {
+	/// `getMatchingCondFormat`); `None` when only SQLite can tell
+	/// (comparisons of integers past 2^53 or `inf`/`nan`).
+	fn matches(&self, text: &str, escape: Option<char>) -> Option<bool> {
 		match &self.regex {
-			Some(re) => re.as_ref().is_some_and(|re| re.is_match(text)),
-			None => self.format.matches(text, escape).unwrap_or(false),
+			Some(Pattern::Valid(re)) => Some(re.is_match(text)),
+			Some(Pattern::Invalid) => Some(false),
+			None => self.format.matches(text, escape),
 		}
 	}
 }
+
+/// A condition Rust could not decide: (row-id format, grid column, rule
+/// index, the cell's text).
+type Undecided = (bool, usize, usize, String);
+
+/// SQLite's verdicts on a batch of undecided conditions.
+type Verdicts = Vec<(Undecided, bool)>;
 
 /// The pattern of a `/regex/` filter (DB4S: wrapped in `/`, longer than
 /// two characters).
@@ -110,6 +134,13 @@ pub struct Styles {
 	rows:    BTreeMap<usize, Vec<Rule>>,
 	/// The filter escape character.
 	escape:  Option<char>,
+	/// SQLite's verdicts on conditions Rust could not decide.
+	decided: HashMap<Undecided, bool>,
+	/// Undecided conditions painting met, to ask SQLite (painting holds
+	/// the styles shared).
+	asked:   RefCell<Vec<Undecided>>,
+	/// The batch being decided on the worker.
+	pending: Option<Pending<Verdicts>>,
 }
 
 impl Styles {
@@ -126,12 +157,65 @@ impl Styles {
 			columns: compile(&settings.cond_formats),
 			rows: compile(&settings.row_id_formats),
 			escape,
+			decided: HashMap::new(),
+			asked: RefCell::new(Vec::new()),
+			pending: None,
 		}
 	}
 
 	/// Whether no format is set.
 	pub fn is_empty(&self) -> bool {
 		self.columns.is_empty() && self.rows.is_empty()
+	}
+
+	/// Whether SQLite is deciding conditions.
+	pub const fn busy(&self) -> bool {
+		self.pending.is_some()
+	}
+
+	/// Sends the undecided conditions painting met to `db`'s worker (one
+	/// batch at a time; later ones wait for the next call).
+	pub fn resolve(&mut self, db: &Db) {
+		if self.pending.is_some() {
+			return;
+		}
+		let mut asked = std::mem::take(self.asked.get_mut());
+		asked.sort_unstable();
+		asked.dedup();
+		asked.retain(|k| !self.decided.contains_key(k));
+		if asked.is_empty() {
+			return;
+		}
+		let batch: Vec<(Undecided, CondFormat)> = asked
+			.into_iter()
+			.filter_map(|k| {
+				let rules = if k.0 { &self.rows } else { &self.columns };
+				let format = rules.get(&k.1)?.get(k.2)?.format.clone();
+				Some((k, format))
+			})
+			.collect();
+		let escape = self.escape;
+		tracing::debug!(conditions = batch.len(), "deciding conditional formats in SQLite");
+		self.pending = Some(db.call(move |c| {
+			batch
+				.into_iter()
+				.map(|(k, format)| {
+					let verdict = format.matches_in(c, &k.3, escape);
+					(k, verdict)
+				})
+				.collect()
+		}));
+	}
+
+	/// Takes SQLite's landed verdicts; whether any landed (the grid
+	/// repaints with them).
+	pub fn poll(&mut self) -> bool {
+		let Some(verdicts) = self.pending.as_mut().and_then(Pending::take) else {
+			return false;
+		};
+		self.pending = None;
+		self.decided.extend(verdicts);
+		true
 	}
 
 	/// The format a cell of grid column `col` takes: the first row-id
@@ -143,18 +227,31 @@ impl Styles {
 
 	/// The rule [`Self::matching`] finds.
 	fn rule(&self, col: usize, rowid: &Value, value: &Value) -> Option<&Rule> {
-		first(self.rows.get(&col), &rowid.text(), self.escape)
-			.or_else(|| first(self.columns.get(&col), &value.text(), self.escape))
+		self.first(true, col, &rowid.text())
+			.or_else(|| self.first(false, col, &value.text()))
+	}
+
+	/// The first row-id (`rows`) or column rule of grid column `col`
+	/// matching a cell showing `text`. A condition only SQLite can decide
+	/// takes its cached verdict, or is asked for and skipped meanwhile.
+	fn first(&self, rows: bool, col: usize, text: &str) -> Option<&Rule> {
+		let rules = if rows { &self.rows } else { &self.columns }.get(&col)?;
+		rules.iter().enumerate().find_map(|(i, r)| {
+			let hit = r.matches(text, self.escape).unwrap_or_else(|| {
+				let key = (rows, col, i, text.to_owned());
+				self.decided.get(&key).copied().unwrap_or_else(|| {
+					self.asked.borrow_mut().push(key);
+					false
+				})
+			});
+			hit.then_some(r)
+		})
 	}
 }
 
-/// The first of `rules` matching a cell showing `text`.
-fn first<'a>(rules: Option<&'a Vec<Rule>>, text: &str, escape: Option<char>) -> Option<&'a Rule> {
-	rules.and_then(|r| r.iter().find(|r| r.matches(text, escape)))
-}
-
-/// The look a cell of grid column `col` takes from its conditional
-/// formats (`None`: its kind's). `plain` is false for NULL and binary
+/// The look a cell of grid column `col` takes from its conditional formats.
+///
+/// `None` is its kind's. `plain` is false for NULL and binary
 /// cells, which keep their own colors and font and take only the
 /// format's alignment, as in DB4S.
 pub fn style(
@@ -223,8 +320,9 @@ pub enum Targets {
 	Cells(Vec<(usize, String)>),
 }
 
-/// Changes the formats `targets` names in `settings` (DB4S
-/// `modifySingleFormat`): an existing format with the same condition is
+/// Changes the formats `targets` names in `settings`.
+///
+/// This is DB4S `modifySingleFormat`: an existing format with the same condition is
 /// changed in place; else a new one starts from `base(grid column)` (the
 /// cell's current look) and is added in DB4S's order.
 pub fn modify(
@@ -820,6 +918,34 @@ mod tests {
 				.matching(1, &Value::Null, &Value::Text("xabc".into()))
 				.is_none()
 		);
+	}
+
+	#[test]
+	fn conditions_only_sqlite_decides_match_once_it_answers() {
+		use stencil_sqlite::{
+			Db,
+			conn::{OpenOptions, Target},
+		};
+		let mut s = BrowseSettings::default();
+		s.cond_formats
+			.insert(1, vec![from_filter(">0", &defaults(), 0)]);
+		let mut styles = Styles::new(&s, None);
+		// Past 2^53: Rust can't compare it exactly, SQLite can.
+		let big = Value::Integer(9_007_199_254_740_993);
+		assert!(styles.matching(1, &Value::Null, &big).is_none(), "undecided until asked");
+		let db = Db::spawn(std::sync::Arc::new(|| {}));
+		db.call(|c| {
+			c.open(Target::Memory, &OpenOptions::default()).unwrap();
+		})
+		.wait();
+		styles.resolve(&db);
+		assert!(styles.busy());
+		while !styles.poll() {
+			db.call(|_| ()).wait();
+		}
+		assert!(styles.matching(1, &Value::Null, &big).is_some());
+		styles.resolve(&db);
+		assert!(!styles.busy(), "a decided condition is not asked again");
 	}
 
 	#[test]

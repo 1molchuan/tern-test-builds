@@ -234,7 +234,7 @@ enum BodyView {
 	/// A program's terminal grid.
 	Grid(Box<Grid>),
 	/// A browser block's page.
-	Web(BrowserView),
+	Web(Box<BrowserView>),
 	/// A file block's file.
 	File(Box<FileView>),
 	/// A process block's table.
@@ -272,7 +272,7 @@ impl BodyView {
 	}
 
 	/// The browser view.
-	const fn web(&self) -> Option<&BrowserView> {
+	fn web(&self) -> Option<&BrowserView> {
 		match self {
 			Self::Web(web) => Some(web),
 			_ => None,
@@ -280,7 +280,7 @@ impl BodyView {
 	}
 
 	/// The browser view, mutably.
-	const fn web_mut(&mut self) -> Option<&mut BrowserView> {
+	fn web_mut(&mut self) -> Option<&mut BrowserView> {
 		match self {
 			Self::Web(web) => Some(web),
 			_ => None,
@@ -672,7 +672,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_icons::Icon::Globe, ui, r.glyph);
 		ui.add_class(r.root, "web");
-		BodyView::Web(super::browser::mount(ui, r.body, id, page))
+		BodyView::Web(Box::new(super::browser::mount(ui, r.body, id, page)))
 	} else if let Some((kind, mode, icon)) = file {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(icon, ui, r.glyph);
@@ -694,12 +694,10 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		ui.add_class(r.root, "sqlite");
 		#[cfg(not(target_arch = "wasm32"))]
 		{
-			// One header row per SQLite block, like a file block's: the
-			// location, the area switch and the actions sit in the pane
-			// header, before the block buttons.
-			let view = super::sqlite::mount(ui, r.body, id, &block);
-			ui.insert_before(r.bar, view.toolbar(), Some(r.size));
-			BodyView::Sqlite(Box::new(view))
+			// A block like any other: its toolbar (location, area switch,
+			// actions) is the top row of its body, as a git or file
+			// block's; the pane header follows Preferences › Panes.
+			BodyView::Sqlite(Box::new(super::sqlite::mount(ui, r.body, id, &block)))
 		}
 		#[cfg(target_arch = "wasm32")]
 		{

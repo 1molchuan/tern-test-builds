@@ -195,6 +195,7 @@ pub fn load(app: &mut Tern, id: u64) {
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.execute.loaded = true;
 	}
+	let _span = tracing::debug_span!("sql_tabs_load", block = id, tabs = tabs.len()).entered();
 	let mut failures = Vec::new();
 	for tab in &tabs {
 		let (text, file) = match &tab.source {
@@ -202,6 +203,7 @@ pub fn load(app: &mut Tern, id: u64) {
 			SqlSource::File(path) => match read_file(path) {
 				Ok(text) => (text, Some(path.clone())),
 				Err(e) => {
+					tracing::warn!(path = %path.display(), error = %e, "cannot read a project's SQL file");
 					failures.push(format!("Couldn't read file \"{}\": {e}.", path.display()));
 					(String::new(), Some(path.clone()))
 				},
@@ -444,7 +446,7 @@ pub fn duplicate_title(title: &str, taken: &[&str]) -> String {
 		base.truncate(open);
 	}
 	let base = base.trim_end().to_owned();
-	(1..)
+	(1..u32::MAX)
 		.map(|k| format!("{base} ({k})"))
 		.find(|t| !taken.contains(&t.as_str()))
 		.unwrap_or(base)
@@ -472,7 +474,7 @@ pub fn rename(app: &mut Tern, id: u64, key: u32, title: &str) {
 		if let Some(i) = x.index(key)
 			&& !title.is_empty()
 		{
-			x.tabs[i].title = title.to_owned();
+			title.clone_into(&mut x.tabs[i].title);
 			let label = format!("SQL editor {title}");
 			let root = x.tabs[i].code.root();
 			app.ui.set_attr(root, "aria-label", label);
@@ -657,8 +659,12 @@ pub fn open_files(app: &mut Tern, id: u64, files: &[PathBuf]) {
 	for path in files {
 		super::super::note_dir(app, path);
 		let text = match read_file(path) {
-			Ok(text) => text,
+			Ok(text) => {
+				tracing::info!(block = id, path = %path.display(), "SQL file opened");
+				text
+			},
 			Err(e) => {
+				tracing::warn!(path = %path.display(), error = %e, "cannot open the SQL file");
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
@@ -708,12 +714,15 @@ pub fn drop_file(app: &mut Tern, id: u64, path: &Path) {
 				super::focus_editor(app, id);
 			}
 		},
-		Err(e) => stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			"Couldn't read the dropped file",
-			&format!("Couldn't read file \"{}\": {e}.", path.display()),
-		),
+		Err(e) => {
+			tracing::warn!(path = %path.display(), error = %e, "cannot read the dropped SQL file");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't read the dropped file",
+				&format!("Couldn't read file \"{}\": {e}.", path.display()),
+			);
+		},
 	}
 }
 
@@ -748,9 +757,12 @@ pub fn save(app: &mut Tern, id: u64, key: Option<u32>, as_new: bool) {
 		return;
 	};
 	if let Some(path) = file.filter(|_| !as_new) {
-		save_to(app, id, key, path)
+		save_to(app, id, key, path);
 	} else {
-		let name = if title.ends_with(".sql") {
+		let is_sql = Path::new(&title)
+			.extension()
+			.is_some_and(|e| e.eq_ignore_ascii_case("sql"));
+		let name = if is_sql {
 			title
 		} else {
 			format!("{title}.sql")
@@ -779,6 +791,7 @@ pub fn save_to(app: &mut Tern, id: u64, key: u32, path: PathBuf) {
 	};
 	match std::fs::write(&path, text.as_bytes()) {
 		Ok(()) => {
+			tracing::info!(block = id, path = %path.display(), "SQL file saved");
 			super::super::note_dir(app, &path);
 			let close_now = app.stage.sqlite_mut(id).is_some_and(|view| {
 				let x = &mut view.execute;
@@ -806,6 +819,7 @@ pub fn save_to(app: &mut Tern, id: u64, key: u32, path: PathBuf) {
 			}
 		},
 		Err(e) => {
+			tracing::error!(path = %path.display(), error = %e, "cannot save the SQL file");
 			if let Some(view) = app.stage.sqlite_mut(id) {
 				view.execute.close_after_save = None;
 			}
@@ -1294,7 +1308,7 @@ fn chip_down(app: &mut Tern, id: u64, key: u32, ev: &mut Event) {
 
 /// A chip dragged: past a few px, the tab moves to the slot under the
 /// pointer.
-fn chip_move(app: &mut Tern, id: u64, ev: &mut Event) {
+fn chip_move(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(drag) = app.stage.sqlite(id).and_then(|v| v.execute.chip_drag) else {
 		return;
 	};
@@ -1313,7 +1327,7 @@ fn chip_move(app: &mut Tern, id: u64, ev: &mut Event) {
 			let r = app.ui.rect(c);
 			ev.x < r.x + r.w
 		})
-		.unwrap_or(chips.len().saturating_sub(1));
+		.unwrap_or_else(|| chips.len().saturating_sub(1));
 	if let Some(view) = app.stage.sqlite_mut(id)
 		&& let Some(d) = view.execute.chip_drag.as_mut()
 	{
@@ -1455,12 +1469,15 @@ fn reload(app: &mut Tern, id: u64, key: u32, path: &Path) {
 				tab.modified = false;
 			}
 		},
-		Err(e) => stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			"Couldn't reload the SQL file",
-			&format!("Couldn't read file \"{}\": {e}.", path.display()),
-		),
+		Err(e) => {
+			tracing::warn!(path = %path.display(), error = %e, "cannot reload the SQL file");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't reload the SQL file",
+				&format!("Couldn't read file \"{}\": {e}.", path.display()),
+			);
+		},
 	}
 }
 

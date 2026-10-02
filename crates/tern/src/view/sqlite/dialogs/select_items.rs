@@ -172,7 +172,7 @@ pub(super) fn open_items(
 		.filter(|c| !selected.iter().any(|s| s.eq_ignore_ascii_case(c)))
 		.cloned()
 		.collect();
-	let mut items = Items {
+	let items = Items {
 		root: r.root,
 		left: r.left,
 		right: r.right,
@@ -182,7 +182,7 @@ pub(super) fn open_items(
 		hi: None,
 		target,
 	};
-	render_items(ui, id, &mut items);
+	render_items(ui, id, &items);
 	ui.update(0.0);
 	place(ui, card, anchor, r.root);
 	ui.focus(r.left);
@@ -200,7 +200,7 @@ fn items_mut(app: &mut Tern, id: u64) -> Option<(&mut Ui<Tern>, &mut Items)> {
 }
 
 /// Redraws both lists.
-fn render_items(ui: &mut Ui<Tern>, id: u64, p: &mut Items) {
+fn render_items(ui: &mut Ui<Tern>, id: u64, p: &Items) {
 	for (side, list) in [(0, p.left), (1, p.right)] {
 		ui.clear_children(list);
 		let names = if side == 0 { &p.available } else { &p.selected };
@@ -210,7 +210,7 @@ fn render_items(ui: &mut Ui<Tern>, id: u64, p: &mut Items) {
 		for (i, name) in names.iter().enumerate() {
 			let on = p.hi == Some((side, i));
 			let row = ui!(ui, list =>
-				<div class={if on { "it on" } else { "it" }} role="option" aria-selected={if on { "true" } else { "false" }}
+				<div class="it" class:on={on} role="option" aria-selected={if on { "true" } else { "false" }}
 					on:click={move |app: &mut Tern, _| highlight(app, id, side, i)}
 					on:dblclick={move |app: &mut Tern, _| { highlight(app, id, side, i); shift(app, id, side); }}>
 					<span>{name.clone()}</span>

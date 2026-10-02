@@ -1,4 +1,5 @@
-//! DB4S's Tools menu and the database-level actions around the structure:
+//! DB4S's Tools menu and the database-level actions around the structure.
+//!
 //! Compact Database (a dialog choosing the schemas to `VACUUM`), Integrity
 //! Check, Quick Integrity Check, Foreign-Key Check and Optimize (each runs
 //! its `PRAGMA` in a new Execute tab, as DB4S does), Show Row Counts (the
@@ -55,6 +56,12 @@ pub enum Then {
 		path:  PathBuf,
 		/// Close the project (and its database) once saved.
 		close: bool,
+	},
+	/// Save Database As… copied the database to `path` and the connection
+	/// continues there: the block holds that file now.
+	SavedAs {
+		/// The new file.
+		path: PathBuf,
 	},
 }
 
@@ -125,8 +132,6 @@ pub enum Asked {
 		/// Close the project once saved.
 		close: bool,
 	},
-	/// Save the changed project before closing it: 0 saves, 1 discards.
-	CloseProject,
 	/// Saving pragmas commits the pending changes (button 0 goes on).
 	CommitPragmas,
 }
@@ -172,19 +177,18 @@ pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 			if let Some(path) = file {
 				super::note_dir(app, &path);
 				project::save_to(app, id, &stencil_sqlite::project::with_extension(&path), close);
+			} else {
+				execute::project_unsaved(app, id);
 			}
-		},
-		Asked::CloseProject => match button {
-			Some(0) => project::save(app, id, true),
-			Some(1) => project::close_now(app, id),
-			_ => {},
 		},
 		Asked::CommitPragmas if button == Some(0) => super::pragmas::save_now(app, id),
 		_ => {},
 	}
 }
 
-/// Runs `job` on block `view`'s connection; once it lands, toasts `ok`
+/// Runs `job` on block `view`'s connection.
+///
+/// Once it lands, toasts `ok`
 /// (with the job's detail) or `fail` with SQLite's message, refreshes the
 /// status (and the schema with [`Reload::Schema`], then the areas' data
 /// too), and on success does `then`.
@@ -199,7 +203,9 @@ pub fn run(
 	let Some(db) = &view.db else {
 		return;
 	};
+	tracing::debug!(id = view.id, job = %ok, "tools job queued");
 	let pending = db.call(move |c| {
+		let _span = tracing::debug_span!("tools_job").entered();
 		let result = job(c).map_err(|e| e.to_string());
 		let schema = (reload == Reload::Schema)
 			.then(|| c.reload_schema().ok().map(|()| c.schema().clone()))
@@ -247,7 +253,11 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				follow(app, id, task.then);
 			},
 			Err(message) => {
+				tracing::warn!(id, job = %task.fail, "tools job failed");
 				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &task.fail, &message);
+				if matches!(task.then, Then::ProjectSaved { .. }) {
+					execute::project_unsaved(app, id);
+				}
 			},
 		}
 	}
@@ -259,6 +269,7 @@ fn follow(app: &mut Tern, id: u64, then: Then) {
 	match then {
 		Then::Nothing => {},
 		Then::ProjectSaved { path, close } => project::saved(app, id, &path, close),
+		Then::SavedAs { path } => super::saved_as(app, id, path),
 	}
 }
 
@@ -830,6 +841,12 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::DropQualified | Chord::DropQuoted => true,
 		Chord::SaveProject | Chord::SaveProjectAs | Chord::SaveAll => view.is_open() && file,
 		Chord::CloseProject => block.is_some_and(|b| b.project_file.is_some()),
+		// DB4S disables Save Database As while there are changes to write.
+		Chord::SaveDatabaseAs => view.is_open() && !view.status.dirty,
+		Chord::Recent(n) => super::recent_entry(app, n).is_some(),
+		Chord::RecentFlipped(n) => {
+			app.session.settings.sqlite.recent_ro_keys && super::recent_entry(app, n).is_some()
+		},
 	}
 }
 
@@ -850,6 +867,9 @@ pub fn run_chord(app: &mut Tern, id: u64, chord: Chord) {
 		Chord::SaveProjectAs => project::ask_save_as(app, id, false),
 		Chord::SaveAll => project::save_all(app, id),
 		Chord::CloseProject => project::close(app, id),
+		Chord::SaveDatabaseAs => super::ask_save_as(app, id),
+		Chord::Recent(n) => super::open_recent_entry(app, n, false),
+		Chord::RecentFlipped(n) => super::open_recent_entry(app, n, true),
 		Chord::DropSelect
 		| Chord::DropInsert
 		| Chord::DropNames
@@ -925,12 +945,15 @@ pub enum Script {
 	OpenProject(String),
 	/// `sqlite tools save-project-as PATH`.
 	SaveProjectAs(String),
+	/// `sqlite tools save-database-as PATH`: Save Database As… to that
+	/// file.
+	SaveDatabaseAs(String),
 	/// `sqlite tools drop select|insert|names|qualified|quoted`.
 	Drop(Chord),
 }
 
 /// World spellings of the tools chords [`Script::Chord`] runs.
-const CHORDS: [(&str, Chord); 11] = [
+const CHORDS: [(&str, Chord); 12] = [
 	("compact", Chord::Compact),
 	("integrity", Chord::IntegrityCheck),
 	("quick-check", Chord::QuickCheck),
@@ -942,6 +965,7 @@ const CHORDS: [(&str, Chord); 11] = [
 	("close-project", Chord::CloseProject),
 	("detach-menu", Chord::Detach),
 	("save-project-as-dialog", Chord::SaveProjectAs),
+	("save-database-as-dialog", Chord::SaveDatabaseAs),
 ];
 
 /// World spellings of the drop options.
@@ -979,6 +1003,7 @@ impl Script {
 			Some("detach") if named => Ok(Self::Detach(rest())),
 			Some("open-project") if named => Ok(Self::OpenProject(rest())),
 			Some("save-project-as") if named => Ok(Self::SaveProjectAs(rest())),
+			Some("save-database-as") if named => Ok(Self::SaveDatabaseAs(rest())),
 			Some("drop") if named => DROPS
 				.iter()
 				.find(|(w, _)| *w == words[1])
@@ -994,7 +1019,7 @@ impl Script {
 			None => Err(String::from(
 				"sqlite tools takes compact, integrity, quick-check, fk-check, optimize, row-counts, \
 				 save-project, save-all, close-project, pick, alias, ok, cancel, load-extension, \
-				 attach, detach, open-project, save-project-as or drop",
+				 attach, detach, open-project, save-project-as, save-database-as or drop",
 			)),
 		}
 	}
@@ -1058,6 +1083,16 @@ impl Script {
 					false,
 				);
 			},
+			Self::SaveDatabaseAs(path) => {
+				let ready = app
+					.stage
+					.sqlite(id)
+					.is_some_and(|v| applies(app, v, Chord::SaveDatabaseAs));
+				if !ready {
+					return Err(failed("Save database as can't run now (unwritten changes?)"));
+				}
+				super::save_as(app, id, Path::new(path));
+			},
 		}
 		Ok(Settle::Until { done: super::settled, then: super::world::SETTLE_MS })
 	}
@@ -1092,6 +1127,7 @@ impl fmt::Display for Script {
 			Self::Detach(alias) => write!(f, "sqlite tools detach {alias:?}"),
 			Self::OpenProject(path) => write!(f, "sqlite tools open-project {path:?}"),
 			Self::SaveProjectAs(path) => write!(f, "sqlite tools save-project-as {path:?}"),
+			Self::SaveDatabaseAs(path) => write!(f, "sqlite tools save-database-as {path:?}"),
 		}
 	}
 }
@@ -1111,6 +1147,8 @@ mod tests {
 			"sqlite tools drop qualified",
 			"sqlite tools save-all",
 			"sqlite tools save-project-as \"/tmp/p.sqbpro\"",
+			"sqlite tools save-database-as \"/tmp/copy.db\"",
+			"sqlite tools save-database-as-dialog",
 		] {
 			let words: Vec<&str> = text.split(' ').skip(2).collect();
 			assert_eq!(Script::parse(&words).unwrap().to_string(), text);

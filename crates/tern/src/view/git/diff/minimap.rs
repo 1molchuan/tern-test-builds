@@ -252,7 +252,7 @@ pub fn drag(app: &mut Tern, id: u64, ev: &Event) {
 }
 
 /// Ends scrubbing block `id`'s rail.
-pub fn release(app: &mut Tern, id: u64, _: &Event) {
+pub fn release(app: &Tern, id: u64, _: &Event) {
 	if let Some(diff) = surface(app, id) {
 		diff.body.mini.borrow_mut().drag = false;
 	}

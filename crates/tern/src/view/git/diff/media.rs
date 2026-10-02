@@ -49,12 +49,15 @@ const fn ids(block: u64) -> (u64, u64) {
 }
 
 /// The git block an image view id belongs to and whether it is the new
-/// side (`None`: not a side's id).
+/// side (`None`: not a side's id). Only `[IMAGES, 2 IMAGES)` belongs to
+/// git: ids with the top bit set are the SQLite block's editors
+/// (`sqlite::code_id`), so the two schemes never overlap.
 pub const fn owner(image: u64) -> Option<(u64, bool)> {
-	match image.checked_sub(IMAGES) {
-		Some(at) => Some((at / 2, at % 2 == 1)),
-		None => None,
+	if image >> 62 != 1 {
+		return None;
 	}
+	let at = image - IMAGES;
+	Some((at / 2, at % 2 == 1))
 }
 
 /// The shown change's image views (dropped, textures and all, when it

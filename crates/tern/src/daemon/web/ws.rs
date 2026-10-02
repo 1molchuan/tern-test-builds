@@ -305,7 +305,7 @@ mod tests {
 		match payload.len() {
 			n if n < 126 => frame.push(0b1000_0000 | n as u8),
 			n => {
-				frame.push(0b1000_0000 | 126);
+				frame.push(0b1000_0000 | 0x7e);
 				frame.extend_from_slice(&(n as u16).to_be_bytes());
 			},
 		}

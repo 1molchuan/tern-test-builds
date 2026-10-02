@@ -152,7 +152,7 @@ fn encoding_pick(encoding: &str) -> (&'static str, String) {
 	ENCODINGS
 		.iter()
 		.find(|e| **e == encoding)
-		.map_or((OTHER_ENCODING, encoding.to_owned()), |e| (*e, String::new()))
+		.map_or_else(|| (OTHER_ENCODING, encoding.to_owned()), |e| (*e, String::new()))
 }
 
 /// The encoding chosen (DB4S `currentEncoding`): Other's label, UTF-8
@@ -224,7 +224,7 @@ fn remember(m: &mut DialogMemory, o: &ImportOptions) {
 	m.csv_local_conventions = o.local_conventions;
 	m.csv_fail_on_missing = o.fail_on_missing;
 	m.csv_ignore_defaults = o.ignore_defaults;
-	m.csv_conflict = conflict_word(o.conflict).to_owned();
+	conflict_word(o.conflict).clone_into(&mut m.csv_conflict);
 	m.csv_sanitize = o.sanitize_names;
 }
 
@@ -252,13 +252,30 @@ fn locale_for(tag: &str) -> NumberLocale {
 	}
 }
 
-/// The system's number conventions (`LC_ALL`, `LC_NUMERIC`, `LANG`), for
-/// "Use local number conventions" (DB4S `QLocale::system()`).
+/// The conventions of the system's number format; a locale writing no
+/// group separator gets the one its decimal separator leaves free.
+fn locale_of(format: stencil_platform::NumberFormat) -> NumberLocale {
+	let decimal = format.decimal;
+	let group = format
+		.group
+		.filter(|g| *g != decimal)
+		.unwrap_or(if decimal == ',' { '.' } else { ',' });
+	NumberLocale { decimal, group }
+}
+
+/// The system's number conventions, for "Use local number conventions"
+/// (DB4S `QLocale::system()`): an explicit `LC_ALL` / `LC_NUMERIC`
+/// first, then the effective platform format (the regional settings
+/// GUI launches carry, which have no locale variables), then `LANG`.
 fn system_locale() -> NumberLocale {
-	["LC_ALL", "LC_NUMERIC", "LANG"]
-		.iter()
-		.find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
-		.map_or(NumberLocale::C, |tag| locale_for(&tag))
+	let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+	if let Some(tag) = env("LC_ALL").or_else(|| env("LC_NUMERIC")) {
+		return locale_for(&tag);
+	}
+	if let Some(format) = stencil_platform::number_format() {
+		return locale_of(format);
+	}
+	env("LANG").map_or(NumberLocale::C, |tag| locale_for(&tag))
 }
 
 /// The name proposed for `source`'s table: the file's base name, DB4S's
@@ -1666,12 +1683,19 @@ fn start(app: &mut Tern, id: u64, i: usize, table: String) {
 		return;
 	};
 	let started = super::job(app, id, &format!("Importing {label}\u{2026}"), move |conn, meter| {
+		let _span = tracing::debug_span!("sqlite.import_csv", file = i).entered();
 		let result =
 			import::import(conn, &source, &table, &opts, &mut |p| meter.tick(p.done, p.total))
 				.map_err(|e| match e {
 					stencil_sqlite::Error::Interrupted => None,
-					e => Some(e.to_string()),
+					e => {
+						tracing::warn!("CSV import failed");
+						Some(e.to_string())
+					},
 				});
+		if let Ok(done) = &result {
+			tracing::debug!(rows = done.rows, created = done.created, "CSV import finished");
+		}
 		Box::new(move |app: &mut Tern, id: u64| imported(app, id, i, result))
 	});
 	if !started {
@@ -1942,7 +1966,8 @@ mod tests {
 
 	use super::{
 		CharPick, CharSetting, DialogMemory, QUOTES, SEPARATORS, Which, char_word, conflict_of,
-		conflict_word, encoding_of, encoding_pick, locale_for, options_from, remember, table_for,
+		conflict_word, encoding_of, encoding_pick, locale_for, locale_of, options_from, remember,
+		table_for,
 	};
 
 	#[test]
@@ -2026,6 +2051,18 @@ mod tests {
 		assert_eq!(options_from(&m, locale), o);
 		m.csv_encoding.clear();
 		assert_eq!(options_from(&m, locale).encoding, "UTF-8");
+	}
+
+	#[test]
+	fn system_number_formats_give_their_conventions() {
+		use stencil_platform::NumberFormat;
+		let of = |decimal, group| locale_of(NumberFormat { decimal, group });
+		assert_eq!(of(',', Some('.')), NumberLocale { decimal: ',', group: '.' });
+		assert_eq!(of(',', Some('\u{202f}')), NumberLocale { decimal: ',', group: '\u{202f}' });
+		// No group separator (or the decimal one again): the free one.
+		assert_eq!(of(',', None), NumberLocale { decimal: ',', group: '.' });
+		assert_eq!(of('.', None), NumberLocale::C);
+		assert_eq!(of('.', Some('.')), NumberLocale::C);
 	}
 
 	#[test]

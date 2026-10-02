@@ -50,6 +50,7 @@ use crate::{
 		attach::{SavedPane, SavedSpace, SavedTab, Structure},
 		file::SavedFile,
 		pip::{BROWSER_SIZE, FILE_SIZE, PROCS_SIZE, SQLITE_SIZE, TERMINAL_SIZE},
+		sqlite::{SqliteBlock, Start, Startup, Target as SqliteTarget},
 	},
 };
 
@@ -997,7 +998,8 @@ impl Script {
 		if place == P::Preview && files.len() > 1 {
 			return Err(invalid("a preview shows one file"));
 		}
-		let rendered = crate::settings::Settings::load().files.markdown_rendered;
+		let settings = crate::settings::Settings::load();
+		let rendered = settings.files.markdown_rendered;
 		let s = &self.structure;
 		let anchor = near
 			.filter(|&p| s.tab_of(p).is_some())
@@ -1005,6 +1007,17 @@ impl Script {
 		let mut blocks = Vec::with_capacity(files.len());
 		let mut last: Option<u64> = None;
 		for target in files {
+			// Databases and DB4S projects open in SQLite blocks, as a
+			// window's own open does (`view::file::open`).
+			if settings.sqlite.opens(Path::new(&target.path)) {
+				let block = database_block(Path::new(&target.path), false, Startup::default())?;
+				let (id, reused) = self.place_database(block, place, anchor, last);
+				if !reused {
+					last = Some(id);
+				}
+				blocks.push(id);
+				continue;
+			}
 			let goto = target.goto();
 			let reuse = matches!(place, P::Default | P::Preview)
 				.then(|| self.structure.showing(&target.path))
@@ -1060,28 +1073,7 @@ impl Script {
 				restored: false,
 				note: None,
 			};
-			let split = self.id();
-			let (first, rest) = if place == P::Down {
-				(Axis::Column, Axis::Row)
-			} else {
-				(Axis::Row, Axis::Column)
-			};
-			match (last, anchor) {
-				(Some(previous), _) => {
-					self.structure.split(previous, pane, split, rest);
-				},
-				(None, Some(anchor)) if place != P::Tab => {
-					let leaf = self.structure.leaf_of(anchor);
-					self.structure.split(leaf, pane, split, first);
-				},
-				(None, anchor) => {
-					let space = match anchor.and_then(|a| self.structure.tab_of(a)) {
-						Some(at) => self.structure.tabs[at].space,
-						None => self.home_space(),
-					};
-					self.structure.open_tab(space, split, pane);
-				},
-			}
+			self.place_pane(pane, place, anchor, last);
 			last = Some(id);
 			blocks.push(id);
 		}
@@ -1092,6 +1084,122 @@ impl Script {
 		}
 		self.commit(false, &[])?;
 		Ok(blocks)
+	}
+
+	/// Opens database `db` (`tern db`) in a SQLite block as `place` says,
+	/// beside block `near` (else the focused block of the tab shown); it
+	/// takes focus and its startup runs in the window once the database
+	/// opened. Returns the block.
+	///
+	/// # Errors
+	/// When `db` names a project that doesn't read, or the daemon does not
+	/// answer.
+	pub fn open_database(
+		&mut self,
+		db: &open::Database,
+		place: open::Place,
+		near: Option<u64>,
+	) -> io::Result<u64> {
+		let s = &self.structure;
+		let anchor = near
+			.filter(|&p| s.tab_of(p).is_some())
+			.or_else(|| s.shown_tab_of(s.space).map(|at| s.tabs[at].focus));
+		let block = database_block(Path::new(&db.path), db.read_only, db.startup.clone())?;
+		let (id, _) = self.place_database(block, place, anchor, None);
+		self.structure.focus(id);
+		self.commit(false, &[])?;
+		Ok(id)
+	}
+
+	/// Puts SQLite `block` where `place` says (after `last` in a batch,
+	/// else beside `anchor`, else in a tab of its own), unless
+	/// ([`open::Place::Default`]) a block shows the same database the same
+	/// way already: that one gets `block`'s startup. Returns the block and
+	/// whether it was one already there.
+	fn place_database(
+		&mut self,
+		block: SqliteBlock,
+		place: open::Place,
+		anchor: Option<u64>,
+		last: Option<u64>,
+	) -> (u64, bool) {
+		let reuse = (matches!(place, open::Place::Default | open::Place::Preview)
+			&& block.project_file.is_none())
+		.then(|| self.structure.showing_database(&block.target))
+		.flatten();
+		if let Some(id) = reuse {
+			if let Some(shown) = self
+				.structure
+				.panes
+				.iter_mut()
+				.find(|p| p.id == id)
+				.and_then(|p| p.sqlite.as_mut())
+			{
+				shown.startup = block.startup;
+			}
+			return (id, true);
+		}
+		let cwd = block
+			.target
+			.path()
+			.and_then(Path::parent)
+			.map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+		let id = self.id();
+		let pane = SavedPane {
+			id,
+			cwd,
+			command: None,
+			browser: None,
+			profile: None,
+			file: None,
+			procs: None,
+			git: None,
+			sqlite: Some(block),
+			restored: false,
+			note: None,
+		};
+		// A database has no preview block: it opens beside.
+		let place = if place == open::Place::Preview {
+			open::Place::Default
+		} else {
+			place
+		};
+		self.place_pane(pane, place, anchor, last);
+		(id, false)
+	}
+
+	/// Puts new `pane` where `place` says: after `last` (the block before
+	/// it in a batch), else beside `anchor` (a split, unless a tab is
+	/// asked for), else in a tab of its own.
+	fn place_pane(
+		&mut self,
+		pane: SavedPane,
+		place: open::Place,
+		anchor: Option<u64>,
+		last: Option<u64>,
+	) {
+		let split = self.id();
+		let (first, rest) = if place == open::Place::Down {
+			(Axis::Column, Axis::Row)
+		} else {
+			(Axis::Row, Axis::Column)
+		};
+		match (last, anchor) {
+			(Some(previous), _) => {
+				self.structure.split(previous, pane, split, rest);
+			},
+			(None, Some(anchor)) if place != open::Place::Tab => {
+				let leaf = self.structure.leaf_of(anchor);
+				self.structure.split(leaf, pane, split, first);
+			},
+			(None, anchor) => {
+				let space = match anchor.and_then(|a| self.structure.tab_of(a)) {
+					Some(at) => self.structure.tabs[at].space,
+					None => self.home_space(),
+				};
+				self.structure.open_tab(space, split, pane);
+			},
+		}
 	}
 
 	/// The session shown, else the first; a new one when there is none.
@@ -1291,6 +1399,35 @@ fn basename(path: &str) -> String {
 		.map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
 		.trim_start_matches('-')
 		.to_lowercase()
+}
+
+/// The SQLite block `tern open` or `tern db` opens for `path`: the
+/// database (read-only with `read_only`), or for a DB4S project its
+/// database (read-only when the project says so too) with the project to
+/// apply. `startup` runs once it opened (the window opens it at once).
+///
+/// # Errors
+/// When a project doesn't read.
+fn database_block(path: &Path, read_only: bool, mut startup: Startup) -> io::Result<SqliteBlock> {
+	if crate::settings::sqlite::is_project(path) {
+		let xml = std::fs::read_to_string(path)?;
+		let head = stencil_sqlite::project::head(&xml, path)
+			.map_err(|e| invalid(format!("{}: {e}", path.display())))?;
+		let mut block = SqliteBlock::new(
+			SqliteTarget::File { path: head.db, read_only: read_only || head.read_only },
+			Start::Open,
+		);
+		block.project_file = Some(path.to_path_buf());
+		startup.project = true;
+		block.startup = Some(startup);
+		return Ok(block);
+	}
+	let mut block = SqliteBlock::new(
+		SqliteTarget::File { path: path.to_path_buf(), read_only },
+		Start::Open,
+	);
+	block.startup = Some(startup);
+	Ok(block)
 }
 
 /// A request that cannot be done as asked.
@@ -1778,6 +1915,21 @@ impl Structure {
 	fn showing(&self, path: &str) -> Option<u64> {
 		let shows = |p: &&SavedPane| {
 			p.file.as_ref().is_some_and(|f| f.path == path) && self.tab_of(p.id).is_some()
+		};
+		let shown = self.shown_tab_of(self.space);
+		self
+			.panes
+			.iter()
+			.filter(shows)
+			.min_by_key(|p| self.tab_of(p.id) != shown)
+			.map(|p| p.id)
+	}
+
+	/// The SQLite block of a tab holding `target`'s database opened the
+	/// same way (read-only or not), preferring the tab shown.
+	fn showing_database(&self, target: &SqliteTarget) -> Option<u64> {
+		let shows = |p: &&SavedPane| {
+			p.sqlite.as_ref().is_some_and(|b| b.target == *target) && self.tab_of(p.id).is_some()
 		};
 		let shown = self.shown_tab_of(self.space);
 		self

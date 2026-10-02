@@ -259,8 +259,9 @@ pub fn rowid_allowed(query: &Query) -> bool {
 	!query.is_view && !query.has_custom_rowid()
 }
 
-/// Applies `settings`' column layout to `grid` (DB4S's
-/// `TableBrowser::refresh` part): the rowid column 0 hidden unless shown
+/// Applies `settings`' column layout to `grid`.
+///
+/// This is DB4S's `TableBrowser::refresh` part: the rowid column 0 hidden unless shown
 /// and allowed, hidden columns, frozen columns, stored widths, and the
 /// filter row. The grid calls it before `Grid::refresh`.
 pub fn configure(
@@ -622,11 +623,11 @@ fn close_prompt(app: &mut Tern, id: u64) {
 	}
 }
 
+/// The open prompt's dialog, field and named checkboxes.
+type PromptParts = (DialogHandle, Option<FieldHandle>, Vec<(String, CheckboxHandle)>);
+
 /// The open prompt's parts.
-fn prompt_parts(
-	app: &Tern,
-	id: u64,
-) -> Option<(DialogHandle, Option<FieldHandle>, Vec<(String, CheckboxHandle)>)> {
+fn prompt_parts(app: &Tern, id: u64) -> Option<PromptParts> {
 	let p = app.stage.sqlite(id)?.browse.columns.prompt.as_ref()?;
 	Some((p.dialog, p.field, p.checks.clone()))
 }

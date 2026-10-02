@@ -24,7 +24,7 @@ use super::{
 use crate::layout::{Axis, Corner, Dir};
 
 /// The commands, as `tern <command>`.
-const COMMANDS: [&str; 20] = [
+const COMMANDS: [&str; 21] = [
 	"ls",
 	"inspect",
 	"new",
@@ -44,12 +44,13 @@ const COMMANDS: [&str; 20] = [
 	"process",
 	"events",
 	"open",
+	"db",
 	"browser",
 ];
 
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them.
-const SYNTAX: [(&str, &str); 23] = [
+const SYNTAX: [(&str, &str); 24] = [
 	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
 	("inspect", "tern inspect [--json]                     that, every pane and every client"),
 	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
@@ -73,6 +74,10 @@ const SYNTAX: [(&str, &str); 23] = [
 	("events", "tern events [--filter KIND,...]           JSON lines until interrupted"),
 	("open", "tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]..."),
 	(
+		"db",
+		"tern db PATH|--project FILE [--read-only] [--sql FILE]... [--table T] [--import-csv FILE]...",
+	),
+	(
 		"browser",
 		"tern browser JSON [--timeout SECONDS]     a browser automation op, its JSON answer",
 	),
@@ -95,7 +100,7 @@ BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
 look in one session. --json prints what a command found or did as JSON.";
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 5] = [
+const DETAILS: [(&str, &str); 6] = [
 	("wait", "`tern wait` exits with the program's status (124: out of time)."),
 	(
 		"pip",
@@ -116,6 +121,16 @@ Tern running it starts one. --wait returns once every block it opened
 closes (or the last window does): 0 when each was saved or clean, 1 when
 unsaved changes were discarded; so EDITOR='tern open --wait' edits a git
 commit message beside the shell.",
+	),
+	(
+		"db",
+		"\
+`tern db` opens a SQLite database (or a DB Browser for SQLite project) in
+a database block, as DB Browser for SQLite's command line does: read-only
+with --read-only; then each --sql file runs against it in order, --table
+shows that table in Browse, and --import-csv opens Import CSV with the
+files. --split right|down or --tab place it; a block already showing the
+database the same way takes the request instead.",
 	),
 	(
 		"browser",
@@ -165,7 +180,7 @@ fn usage(name: &str) -> String {
 }
 
 /// Flags that take a value.
-const VALUED: [&str; 10] = [
+const VALUED: [&str; 14] = [
 	"--window",
 	"--cwd",
 	"--until",
@@ -176,6 +191,10 @@ const VALUED: [&str; 10] = [
 	"--over",
 	"--corner",
 	"--split",
+	"--sql",
+	"--table",
+	"--import-csv",
+	"--project",
 ];
 /// The flags of a block's launch.
 const LAUNCH: [&str; 2] = ["--cwd", "--keep-open"];
@@ -286,6 +305,15 @@ impl Args {
 	/// Whether flag `name` is given.
 	fn has(&self, name: &str) -> bool {
 		self.flags.iter().any(|(n, _)| n == name)
+	}
+
+	/// Every value of repeatable flag `name`, in order.
+	fn values<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+		self
+			.flags
+			.iter()
+			.filter(move |(n, _)| n == name)
+			.filter_map(|(_, v)| v.as_deref())
 	}
 
 	/// Flag `name`'s value.
@@ -621,6 +649,60 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				ExitCode::SUCCESS
 			})
 		},
+		("db", words) => {
+			args.allow(&[
+				"--read-only",
+				"--sql",
+				"--table",
+				"--import-csv",
+				"--project",
+				"--split",
+				"--tab",
+			])?;
+			let place = match (args.value("--split"), args.has("--tab")) {
+				(None, false) => Place::Default,
+				(Some("right"), false) => Place::Right,
+				(Some("down"), false) => Place::Down,
+				(Some(dir), false) => {
+					return Err(Fail::Usage(format!("split goes right or down, not {dir}")));
+				},
+				(None, true) => Place::Tab,
+				_ => return Err(Fail::Usage(String::from("pick one of --split and --tab"))),
+			};
+			let cwd = std::env::current_dir()?;
+			let absolute = |p: &str| {
+				let path = cwd.join(p);
+				dunce::canonicalize(&path).unwrap_or(path)
+			};
+			let path = match (words, args.value("--project")) {
+				([path], None) => absolute(*path),
+				([], Some(project)) => absolute(project),
+				([], None) => return Err(Fail::Usage(String::from("db takes a database file"))),
+				_ => {
+					return Err(Fail::Usage(String::from(
+						"db takes one database file, or --project FILE",
+					)));
+				},
+			};
+			let files = |flag: &str| -> Vec<std::path::PathBuf> {
+				args.values(flag).map(|p| absolute(p)).collect()
+			};
+			let db = open::Database {
+				path:      path.to_string_lossy().into_owned(),
+				read_only: args.has("--read-only"),
+				startup:   crate::session::sqlite::Startup {
+					project:    false,
+					sql:        files("--sql"),
+					table:      args.value("--table").map(str::to_owned),
+					import_csv: files("--import-csv"),
+				},
+			};
+			let opened = open::open_database(&db, place, &args.window())?;
+			if json {
+				print_json(&opened)?;
+			}
+			Ok(ExitCode::SUCCESS)
+		},
 		("capture", [block]) => {
 			args.allow(&["--html", "--ansi", "--scrollback"])?;
 			let format = match (args.has("--html"), args.has("--ansi")) {
@@ -903,6 +985,27 @@ mod tests {
 		assert!(!send.contains("tern split") && !send.contains("LAUNCH is"));
 		assert!(usage("split").contains("LAUNCH is"));
 		assert!(usage("nope").starts_with("tern COMMAND, a COMMAND of ls, inspect"));
+	}
+
+	#[test]
+	fn db_takes_repeated_sql_and_csv_files_in_order() {
+		let args = Args::parse(strings(&[
+			"app.db",
+			"--sql",
+			"a.sql",
+			"--table",
+			"t",
+			"--sql=b.sql",
+			"--import-csv",
+			"x.csv",
+			"--read-only",
+		]))
+		.expect("parse");
+		assert_eq!(args.words, ["app.db"]);
+		assert_eq!(args.values("--sql").collect::<Vec<_>>(), ["a.sql", "b.sql"]);
+		assert_eq!(args.values("--import-csv").collect::<Vec<_>>(), ["x.csv"]);
+		assert_eq!(args.value("--table"), Some("t"));
+		assert!(args.has("--read-only"));
 	}
 
 	#[test]

@@ -120,6 +120,45 @@ impl Area {
 	pub fn from_code(code: &str) -> Option<Self> {
 		Self::ALL.into_iter().find(|a| a.code() == code)
 	}
+
+	/// Its DB4S main tab's object name, as project files store it
+	/// (`main_tabs`, `current_tab`).
+	pub const fn db4s(self) -> &'static str {
+		match self {
+			Self::Structure => "structure",
+			Self::Browse => "browser",
+			Self::Execute => "query",
+			Self::Pragmas => "pragmas",
+		}
+	}
+
+	/// The area DB4S main tab `name` is ([`Area::db4s`]).
+	pub fn from_db4s(name: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|a| a.db4s() == name)
+	}
+}
+
+/// What a block opened from the command line does once its database
+/// opened (DB4S's command line: `-s`, `-t`, `--import-csv`, a project),
+/// carried to the window that mounts it and done there once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Startup {
+	/// Apply the block's project file when opening (a `.sqbpro` opened from
+	/// the command line).
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub project:    bool,
+	/// SQL files run in order, as they come (DB4S `-s`, `executeMultiSQL`
+	/// without a savepoint).
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub sql:        Vec<PathBuf>,
+	/// The table Browse Data shows (DB4S `-t`), in `main`.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub table:      Option<String>,
+	/// CSV files Import CSV opens with (DB4S `--import-csv`; into
+	/// [`Startup::table`] when one is named).
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub import_csv: Vec<PathBuf>,
 }
 
 /// What the right sheet shows (DB4S's docks, one at a time).
@@ -195,6 +234,10 @@ pub struct SqliteBlock {
 	/// tabs, plot settings, attached databases.
 	#[serde(default)]
 	pub project:      Project,
+	/// What to do once the database opened, when it was opened from the
+	/// command line; a block carrying it opens at once, even restored.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub startup:      Option<Startup>,
 	/// How the view starts the database (not saved: a restored block is
 	/// [`Start::Restored`]).
 	#[serde(skip)]
@@ -217,6 +260,7 @@ impl SqliteBlock {
 			sheet_width: SHEET_WIDTH,
 			log_open: false,
 			project: Project::default(),
+			startup: None,
 			start,
 		}
 	}
@@ -260,8 +304,8 @@ impl Pane {
 impl Session {
 	/// Opens a SQLite block holding `target` where `how` says (on this
 	/// machine: databases open locally); it takes focus. A file already
-	/// open in a block of this host is focused instead
-	/// ([`Where::Default`]). Returns the block's id.
+	/// open the same way (read-only or not) in a block of this host is
+	/// focused instead ([`Where::Default`]). Returns the block's id.
 	pub fn new_sqlite(&mut self, target: Target, start: Start, how: Where) -> u64 {
 		if self.current_host() != hosts::LOCAL {
 			self.switch_host(hosts::LOCAL);
@@ -294,9 +338,10 @@ impl Session {
 		id
 	}
 
-	/// The local SQLite block in a tab holding `target`'s file, if any.
+	/// The local SQLite block in a tab holding `target`'s file opened the
+	/// same way (read-only or writable), if any.
 	fn sqlite_showing(&self, target: &Target) -> Option<u64> {
-		let path = target.path()?;
+		target.path()?;
 		self
 			.tabs
 			.iter()
@@ -306,7 +351,7 @@ impl Session {
 				self
 					.pane(id)
 					.and_then(Pane::sqlite)
-					.is_some_and(|b| b.target.path() == Some(path))
+					.is_some_and(|b| b.target == *target)
 			})
 	}
 
@@ -361,6 +406,19 @@ impl Session {
 		self.edit_sqlite(id, |b| f(&mut b.project));
 	}
 
+	/// Gives SQLite block `id` a command-line startup to run once its
+	/// database opened (`tern db`).
+	pub fn set_sqlite_startup(&mut self, id: u64, startup: Startup) {
+		self.edit_sqlite(id, |b| b.startup = Some(startup));
+	}
+
+	/// Takes SQLite block `id`'s command-line startup, so it runs once.
+	pub fn take_sqlite_startup(&mut self, id: u64) -> Option<Startup> {
+		let mut taken = None;
+		self.edit_sqlite(id, |b| taken = b.startup.take());
+		taken
+	}
+
 	/// Marks SQLite block `id`'s start handled, so later mounts (another
 	/// window) reopen like a restored block.
 	pub fn sqlite_started(&mut self, id: u64) {
@@ -374,7 +432,7 @@ impl Session {
 mod tests {
 	use std::path::PathBuf;
 
-	use super::{Area, MEMORY_TITLE, SqliteBlock, Start, Target};
+	use super::{Area, MEMORY_TITLE, SqliteBlock, Start, Startup, Target};
 
 	#[test]
 	fn blocks_are_named_by_their_file_and_round_trip_without_their_start() {
@@ -391,5 +449,23 @@ mod tests {
 		assert_eq!(back, block);
 		let old: SqliteBlock = serde_json::from_str(r#"{"target":"memory"}"#).expect("minimal");
 		assert_eq!((old.area, old.sheet_width), (Area::Structure, super::SHEET_WIDTH));
+		assert_eq!(old.startup, None);
+	}
+
+	#[test]
+	fn command_line_startups_reach_the_window_and_db4s_tab_names_map_back() {
+		let mut block = SqliteBlock::new(Target::Memory, Start::Open);
+		block.startup = Some(Startup {
+			sql: vec![PathBuf::from("/a.sql"), PathBuf::from("/b.sql")],
+			table: Some(String::from("t")),
+			..Startup::default()
+		});
+		let back: SqliteBlock =
+			serde_json::from_str(&serde_json::to_string(&block).expect("save")).expect("load");
+		assert_eq!(back.startup, block.startup, "the daemon's request survives the structure");
+		for area in Area::ALL {
+			assert_eq!(Area::from_db4s(area.db4s()), Some(area));
+		}
+		assert_eq!(Area::from_db4s("query"), Some(Area::Execute));
 	}
 }

@@ -1,4 +1,6 @@
-//! Records: New Record (defaults, falling back to Insert Values when the
+//! Records: New, Insert Values, Delete and Duplicate.
+//!
+//! New Record (defaults, falling back to Insert Values when the
 //! table's constraints refuse a blank row), Insert Values, Delete
 //! Record(s) and Duplicate Record(s) (DB4S `TableBrowser::addRecord`,
 //! `deleteRecord`, `duplicateRecord`; `SqliteTableModel::insertRows`,
@@ -179,6 +181,7 @@ pub fn delete(app: &mut Tern, id: u64) {
 	}
 	let table = tab.table.clone();
 	let pseudo = tab.meta.pseudo_pk.clone();
+	let encoding = tab.query.encoding;
 	let n = rowids.len();
 	let done = if n == 1 {
 		String::from("Deleted a record")
@@ -200,7 +203,8 @@ pub fn delete(app: &mut Tern, id: u64) {
 		tab.grid.set_selection(&mut app.ui, sel);
 	}
 	queue(app, id, done, Then::default(), move |c| {
-		c.delete_records(&table, &rowids, &pseudo).map(|()| None)
+		c.delete_records(&table, &rowids, &pseudo, encoding)
+			.map(|()| None)
 	});
 }
 
@@ -222,6 +226,8 @@ pub fn duplicate(app: &mut Tern, id: u64) {
 		return;
 	}
 	let table = tab.table.clone();
+	let pseudo = tab.meta.pseudo_pk.clone();
+	let encoding = tab.query.encoding;
 	let n = rowids.len();
 	let done = if n == 1 {
 		String::from("Duplicated a record")
@@ -229,9 +235,11 @@ pub fn duplicate(app: &mut Tern, id: u64) {
 		format!("Duplicated {n} records")
 	};
 	queue(app, id, done, Then { select: true, fallback: None }, move |c| {
+		// A view (through its INSTEAD OF trigger) can't name the new
+		// record: nothing is selected then.
 		let mut last = None;
 		for rowid in &rowids {
-			last = Some(c.duplicate_record(&table, rowid)?);
+			last = c.duplicate_record(&table, rowid, &pseudo, encoding)?;
 		}
 		Ok(last)
 	});

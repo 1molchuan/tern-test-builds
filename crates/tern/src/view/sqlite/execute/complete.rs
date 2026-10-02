@@ -1,5 +1,7 @@
-//! SQL completion in the Execute area's editor (DB4S `SqlUiLexer` with
-//! `QScintilla`'s autocompletion): keywords in the configured case, the
+//! SQL completion in the Execute area's editor.
+//!
+//! DB4S `SqlUiLexer` with `QScintilla`'s autocompletion: keywords in the
+//! configured case, the
 //! built-in functions with their one-line documentation, the schemas, the
 //! tables and views, and columns — every relation's after a bare start,
 //! one relation's after `table.` or an alias (`FROM albums a … a.`),
@@ -253,6 +255,7 @@ fn columns_of(schema: &Schema, in_schema: Option<&str>, name: &str) -> Option<Ve
 /// Every candidate for `word` in `text` against `schema`, those starting
 /// with what was typed (case-insensitively), sorted by label.
 pub fn candidates(schema: &Schema, text: &str, word: &Word, case: KeywordCase) -> Vec<Candidate> {
+	let _span = tracing::trace_span!("sql_completion", qualified = word.qualifier.is_some()).entered();
 	let mut all = Vec::new();
 	if let Some(q) = &word.qualifier {
 		if let Some((_, objects)) = schema

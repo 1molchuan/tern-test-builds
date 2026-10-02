@@ -26,6 +26,13 @@
 //!
 //! The window socket speaks JSON lines: one [`Request`], then the window's
 //! [`Reply`]s (the blocks, their dirty state as it changes, the close).
+//!
+//! Databases and DB4S projects (by extension, the Databases preference's
+//! file types or SQLite's header) open in SQLite blocks either way.
+//! `tern db PATH …` ([`open_database`]) opens one with DB4S's command-line
+//! options — read-only, SQL files to run, a table to browse, CSV files to
+//! import — carried to the window in the block ([`Startup`]) and done
+//! there once the database opened.
 
 use std::{
 	io::{self, BufRead as _, BufReader, Read as _, Write as _},
@@ -43,6 +50,7 @@ use super::{
 	script::{self, Script},
 	transport::{self, Claim, Stream},
 };
+use crate::session::sqlite::Startup;
 
 /// Pane environment variable naming the socket of the window that runs
 /// the pane's program itself (empty in the daemon's panes).
@@ -148,6 +156,22 @@ pub struct Request {
 	/// Answer again once every block closed.
 	#[serde(default)]
 	pub wait:  bool,
+	/// A database `tern db` opens (`files` is empty then).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub database: Option<Database>,
+}
+
+/// A database `tern db` opens, with what to do once it opened.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Database {
+	/// The database or `.sqbpro` project file, absolute.
+	pub path:      String,
+	/// Open it read-only (DB4S `-R`).
+	#[serde(default)]
+	pub read_only: bool,
+	/// SQL files, a table, CSV imports (DB4S `-s`, `-t`, `--import-csv`).
+	#[serde(default)]
+	pub startup:   Startup,
 }
 
 /// What a window answers.
@@ -383,10 +407,64 @@ pub fn open(files: &[Target], place: Place, wait: bool, window: &str) -> io::Res
 	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
 	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
 		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
-		let request = Request { files: files.to_vec(), place, pane, wait };
+		let request = Request { files: files.to_vec(), place, pane, wait, database: None };
 		return in_window(Path::new(&socket), &request);
 	}
 	in_daemon(files, place, wait, window)
+}
+
+/// Opens database `db` in a SQLite block as `place` says, in the Tern
+/// this process runs under (as [`open`] routes files); its startup runs
+/// in the window once the database opened.
+///
+/// # Errors
+/// When no Tern answers and none can be started, or `db` can't open (a
+/// project that doesn't read).
+pub fn open_database(db: &Database, place: Place, window: &str) -> io::Result<Opened> {
+	let _span = tracing::debug_span!("open_database", read_only = db.read_only).entered();
+	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
+	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
+		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
+		let request =
+			Request { files: Vec::new(), place, pane, wait: false, database: Some(db.clone()) };
+		return in_window(Path::new(&socket), &request);
+	}
+	let (mut script, near) = daemon(window)?;
+	let block = script.open_database(db, place, near)?;
+	let dir = Path::new(&db.path)
+		.parent()
+		.map_or_else(crate::session::home_dir, Path::to_path_buf);
+	if !script.viewed() {
+		launch_window(&dir)
+			.map_err(|e| io::Error::new(e.kind(), format!("could not open a window: {e}")))?;
+	}
+	Ok(Opened { blocks: vec![block], discarded: false })
+}
+
+/// The session daemon for window key `window` (started when the user's
+/// isn't running), and the pane this process runs in when it is one of
+/// that daemon's (what opens goes beside it).
+fn daemon(window: &str) -> io::Result<(Script, Option<u64>)> {
+	let socket = script::socket().ok_or_else(|| {
+		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+	})?;
+	let script = match Script::connect_in(&socket, window) {
+		Ok(script) => script,
+		// The user's daemon is not running: start it (a pane's daemon, or
+		// one named on purpose, is not ours to start).
+		Err(error)
+			if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
+				&& std::env::var_os(super::SOCKET_ENV).is_none_or(|v| v.is_empty())
+				&& std::env::var_os(PANE_SOCKET_ENV).is_none_or(|v| v.is_empty()) =>
+		{
+			start_daemon(&socket, window)?
+		},
+		Err(error) => return Err(error),
+	};
+	let near = std::env::var_os(PANE_SOCKET_ENV)
+		.filter(|s| Path::new(s) == socket)
+		.and_then(|_| std::env::var(PANE_ENV).ok()?.parse().ok());
+	Ok((script, near))
 }
 
 /// Asks the window listening on `socket`.
@@ -430,26 +508,8 @@ fn in_window(socket: &Path, request: &Request) -> io::Result<Opened> {
 /// Opens the files through the session daemon, in window key `window`'s
 /// structure.
 fn in_daemon(files: &[Target], place: Place, wait: bool, window: &str) -> io::Result<Opened> {
-	let socket = script::socket().ok_or_else(|| {
-		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
-	})?;
-	let mut script = match Script::connect_in(&socket, window) {
-		Ok(script) => script,
-		// The user's daemon is not running: start it (a pane's daemon, or
-		// one named on purpose, is not ours to start).
-		Err(error)
-			if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
-				&& std::env::var_os(super::SOCKET_ENV).is_none_or(|v| v.is_empty())
-				&& std::env::var_os(PANE_SOCKET_ENV).is_none_or(|v| v.is_empty()) =>
-		{
-			start_daemon(&socket, window)?
-		},
-		Err(error) => return Err(error),
-	};
 	// Run in one of this daemon's panes: beside it.
-	let near = std::env::var_os(PANE_SOCKET_ENV)
-		.filter(|s| Path::new(s) == socket)
-		.and_then(|_| std::env::var(PANE_ENV).ok()?.parse().ok());
+	let (mut script, near) = daemon(window)?;
 	let blocks = script.open(files, place, near)?;
 	let launched = !script.viewed();
 	if launched {

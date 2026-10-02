@@ -5,11 +5,11 @@
 
 use std::{fmt, path::PathBuf};
 
-use stencil_sqlite::run::Scope;
+use stencil_sqlite::{conn::Source, run::Scope};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
-use super::{Chord, complete, results, run, tabs};
+use super::{Chord, complete, log, results, run, tabs};
 use crate::view::Tern;
 
 /// A `sqlite execute …` world command.
@@ -65,6 +65,10 @@ pub enum Script {
 	Focus(bool),
 	/// `chord ID`: run an Execute chord by its id.
 	Chord(Chord),
+	/// `log-source user|app|error`: what the SQL Log shows.
+	LogSource(Source),
+	/// `log-find QUERY`: the SQL Log's find bar searching for QUERY.
+	LogFind(String),
 }
 
 /// `text` with `\n` and `\t` escapes read.
@@ -142,10 +146,17 @@ impl Script {
 				.and_then(|w| Chord::ALL.into_iter().find(|c| c.id() == *w))
 				.map(Self::Chord)
 				.ok_or_else(|| String::from("sqlite execute chord takes an Execute chord id")),
+			Some("log-source") => match words.get(1).copied() {
+				Some("user") => Ok(Self::LogSource(Source::User)),
+				Some("app") => Ok(Self::LogSource(Source::App)),
+				Some("error") => Ok(Self::LogSource(Source::Error)),
+				_ => Err(String::from("sqlite execute log-source takes user, app or error")),
+			},
+			Some("log-find") if words.len() > 1 => Ok(Self::LogFind(rest())),
 			_ => Err(format!(
 				"unknown command: sqlite execute {} (new, text, type, caret, select, run, line, stop, \
 				 tab, close, rename, duplicate, move, complete, accept, pick, open, save, view, cell, \
-				 copy, tiling, zoom, focus, chord)",
+				 copy, tiling, zoom, focus, chord, log-source, log-find)",
 				words.join(" ")
 			)),
 		}
@@ -223,6 +234,12 @@ impl Script {
 				}
 			},
 			Self::Chord(chord) => super::chord(app, id, *chord),
+			Self::LogSource(source) => log::set_source(app, id, *source),
+			Self::LogFind(query) => {
+				if !log::search(app, id, query) {
+					return Err(CommandError::Failed(String::from("the SQL Log isn't open")));
+				}
+			},
 		}
 		app.render();
 		Ok(settle)
@@ -273,6 +290,10 @@ impl fmt::Display for Script {
 			Self::Focus(true) => write!(f, "focus editor"),
 			Self::Focus(false) => write!(f, "focus results"),
 			Self::Chord(c) => write!(f, "chord {}", c.id()),
+			Self::LogSource(Source::User) => write!(f, "log-source user"),
+			Self::LogSource(Source::App) => write!(f, "log-source app"),
+			Self::LogSource(Source::Error) => write!(f, "log-source error"),
+			Self::LogFind(query) => write!(f, "log-find {query}"),
 		}
 	}
 }
@@ -310,6 +331,8 @@ mod tests {
 			"zoom in",
 			"focus results",
 			"chord execute_line",
+			"log-source error",
+			"log-find SELECT",
 		] {
 			let words: Vec<&str> = line.split(' ').collect();
 			let script = Script::parse(&words).unwrap_or_else(|e| panic!("{line}: {e}"));

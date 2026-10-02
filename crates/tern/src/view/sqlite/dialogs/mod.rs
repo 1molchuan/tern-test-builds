@@ -1,6 +1,8 @@
-//! The SQLite block's dialogs (DB4S's Edit Table, Edit Index, Add Record,
-//! Import CSV, Import SQL, Export CSV/JSON and Export SQL): kit dialogs
-//! scoped to the block (a glass card over a dim of it), never windows.
+//! The SQLite block's dialogs: kit dialogs scoped to the block, never windows.
+//!
+//! DB4S's Edit Table, Edit Index, Add Record, Import CSV, Import SQL,
+//! Export CSV/JSON and Export SQL, each a glass card over a dim of the
+//! block.
 //!
 //! One dialog is open per block at a time ([`DialogsView`] holds it, each
 //! kind in its module). Their work runs on the block's connection: quick
@@ -20,7 +22,7 @@ mod import_sql;
 mod select_items;
 
 use std::{
-	fmt,
+	fmt::{self, Write as _},
 	path::PathBuf,
 	sync::{
 		Arc,
@@ -704,6 +706,20 @@ pub fn export_query(app: &mut Tern, id: u64, sql: String, suggested_name: String
 	export_data::open(app, id, kind, export_data::Source::Query { sql, name: suggested_name });
 }
 
+/// Export result rows already fetched (Execute's `RETURNING` results) as
+/// CSV or JSON without running anything again: the options, then where
+/// to. `name` is the suggested file name without extension.
+pub fn export_rows(
+	app: &mut Tern,
+	id: u64,
+	columns: Vec<String>,
+	rows: Vec<Vec<stencil_sqlite::Value>>,
+	name: String,
+	kind: DataKind,
+) {
+	export_data::open(app, id, kind, export_data::Source::Rows { columns, rows, name });
+}
+
 /// Export ▸ Database to SQL file… with `tables` preselected (empty: all).
 pub fn export_sql(app: &mut Tern, id: u64, tables: Vec<String>) {
 	export_sql::open(app, id, tables);
@@ -1117,10 +1133,10 @@ impl Script {
 impl fmt::Display for Script {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		let list = |words: &[String]| {
-			words
-				.iter()
-				.map(|w| format!(" {}", spell(w)))
-				.collect::<String>()
+			words.iter().fold(String::new(), |mut s, w| {
+				write!(s, " {}", spell(w)).ok();
+				s
+			})
 		};
 		let kind = |k: DataKind| match k {
 			DataKind::Csv => "csv",

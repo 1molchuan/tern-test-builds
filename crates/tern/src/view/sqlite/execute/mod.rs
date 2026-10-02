@@ -21,6 +21,7 @@
 //! ([`super::code_id`]: the block and the tab's key), so the editor's host
 //! callbacks ([`code`], [`edited`], [`menu`] …) land on the right tab.
 
+mod close;
 pub mod complete;
 mod log;
 mod results;
@@ -36,7 +37,8 @@ use stencil_ui::{Component, Event, Key, KeyPress, NodeId, Ui, ui};
 use stencil_window::DialogResult;
 
 pub use self::{
-	log::{LogView, mount_log, sync_log},
+	close::{guard_close, project_saved, project_unsaved},
+	log::{LogView, find as find_log, focused as log_focused, mount_log, sync_log},
 	results::{grid_event, load_all, plot_feed, select_rows, with_grid},
 	script::Script,
 	tabs::{flush, insert_text, open_sql, save_files},
@@ -103,6 +105,8 @@ pub struct ExecuteView {
 	chip_drag:        Option<tabs::ChipDrag>,
 	/// The Save as view dialog, while open.
 	view_dialog:      Option<DialogHandle>,
+	/// A close of the database waiting on the area's questions.
+	guard:            Option<close::Guard>,
 }
 
 /// The settings the editors last applied.
@@ -117,7 +121,7 @@ struct Applied {
 	/// Indent with tabs.
 	tabs:     bool,
 	/// Wrap.
-	wrap:     bool,
+	wrap:     stencil_editor::WrapMode,
 	/// Side by side.
 	tiling:   bool,
 	/// The results' font size.
@@ -208,6 +212,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 		close_after_save: None,
 		chip_drag: None,
 		view_dialog: None,
+		guard: None,
 	}
 }
 
@@ -311,6 +316,7 @@ pub fn prepare(app: &mut Tern) {
 	for id in ids {
 		tabs::load(app, id);
 	}
+	log::prepare(app);
 }
 
 /// Brings the area up to date with the view, its block and the settings.
@@ -349,6 +355,19 @@ pub fn sync(
 	ui.toggle_class(view.execute.root, "running", running);
 }
 
+/// The editor's wrap mode for DB4S's `editor/wrap_lines` setting.
+const fn wrap_mode(wrap: crate::settings::sqlite::Wrap) -> stencil_editor::WrapMode {
+	use stencil_editor::WrapMode;
+
+	use crate::settings::sqlite::Wrap;
+	match wrap {
+		Wrap::Never => WrapMode::Never,
+		Wrap::Word => WrapMode::Word,
+		Wrap::Character => WrapMode::Character,
+		Wrap::Whitespace => WrapMode::Whitespace,
+	}
+}
+
 /// Applies the editor settings (font, size, zoom, tabs, wrap) to every
 /// tab and the tiling to the split.
 fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSettings) {
@@ -360,7 +379,7 @@ fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSet
 		size,
 		tab: settings.tab_size,
 		tabs: settings.indent_tabs,
-		wrap: settings.wrap != crate::settings::sqlite::Wrap::Never,
+		wrap: wrap_mode(settings.wrap),
 		tiling: settings.horizontal_tiling,
 		res_size: settings.results_font_size,
 		errors: settings.error_indicators,
@@ -470,6 +489,10 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 			frames |= tab.code.tick(ui, &mut tab.doc, now, window);
 		}
 	}
+	let ids: Vec<u64> = app.stage.sqlite_views_ref().map(|v| v.id).collect();
+	for id in ids {
+		frames |= log::tick(app, id, window);
+	}
 	frames
 }
 
@@ -505,9 +528,8 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::Complete => editor && app.session.settings.sqlite.completion,
 		Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset => editor,
 		Chord::CopyHeaders | Chord::CopySql => results::focused(app, view) && has_rows,
-		Chord::ExportCsv | Chord::ExportJson => {
-			has_rows && x.tab().is_some_and(|t| t.results.query().is_some())
-		},
+		// A query exports through its SQL, `… RETURNING` rows as captured.
+		Chord::ExportCsv | Chord::ExportJson => has_rows,
 		Chord::SaveView => view.writable() && x.tab().is_some_and(|t| t.results.query().is_some()),
 	}
 }
@@ -571,12 +593,12 @@ pub fn editor_focused(app: &Tern, view: &SqliteView) -> bool {
 		.is_some_and(|f| f == view.execute.eds || app.ui.ancestors(f).any(|a| a == view.execute.eds))
 }
 
-/// Whether keyboard focus is in an SQL editor of the focused block (the
-/// editor chords apply there).
+/// Whether keyboard focus is in an SQL editor of the focused block, the
+/// SQL Log's among them (the editor chords apply there).
 pub fn any_editor_focused(app: &Tern) -> bool {
 	super::focused(app)
 		.and_then(|id| app.stage.sqlite(id))
-		.is_some_and(|v| editor_focused(app, v))
+		.is_some_and(|v| editor_focused(app, v) || log::editor_focused(app, v))
 }
 
 /// Gives block `id`'s current SQL editor keyboard focus.
@@ -703,6 +725,9 @@ pub fn keeps(app: &Tern, press: &KeyPress) -> bool {
 /// SQL tab `slot`'s code view of block `block` with its document
 /// (`EditorHost::code`).
 pub fn code(app: &mut Tern, block: u64, slot: u32) -> Option<CodeMut<'_, Tern>> {
+	if slot == log::SLOT {
+		return log::code(app, block);
+	}
 	let Tern { ui, stage, .. } = app;
 	let tab = stage
 		.sqlite_mut(block)?
@@ -717,22 +742,27 @@ pub fn code(app: &mut Tern, block: u64, slot: u32) -> Option<CodeMut<'_, Tern>> 
 /// it is modified, its text goes into the project soon, completion
 /// follows the typing.
 pub fn edited(app: &mut Tern, block: u64, slot: u32, tx: &Transaction) {
-	tabs::edited(app, block, slot, tx);
+	if slot != log::SLOT {
+		tabs::edited(app, block, slot, tx);
+	}
 }
 
 /// The carets moved in SQL tab `slot` (`EditorHost::selection_changed`):
 /// a completion list whose word the caret left closes.
 pub fn selection_changed(app: &mut Tern, block: u64, slot: u32) {
-	tabs::caret_moved(app, block, slot);
+	if slot != log::SLOT {
+		tabs::caret_moved(app, block, slot);
+	}
 }
 
 /// The user tried to type into SQL tab `slot` while it is read-only
-/// (statements run in it).
-pub fn refused(app: &mut Tern, block: u64, _slot: u32) {
-	if app
-		.stage
-		.sqlite(block)
-		.is_some_and(|v| v.execute.running.is_some())
+/// (statements run in it); the SQL Log is read-only for good.
+pub fn refused(app: &mut Tern, block: u64, slot: u32) {
+	if slot != log::SLOT
+		&& app
+			.stage
+			.sqlite(block)
+			.is_some_and(|v| v.execute.running.is_some())
 	{
 		stencil_kit::toast_level(
 			&mut app.ui,
@@ -758,6 +788,10 @@ pub fn set_font_size(app: &mut Tern, block: u64, px: u16) {
 /// The SQL editor's context menu (`EditorHost::menu`): the text commands,
 /// find and replace, comment, execution and zoom.
 pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuContext) {
+	if slot == log::SLOT {
+		log::menu(app, block, x, y, at);
+		return;
+	}
 	let MenuContext::Text { selection, read_only, .. } = *at else {
 		return;
 	};
@@ -880,6 +914,12 @@ pub enum Asked {
 	Commit,
 	/// Tab `key`'s file changed on disk: reload?
 	Reload(u32),
+	/// Closing the database: save tab `key`'s changed file?
+	GuardFile(u32),
+	/// Closing the database: save the tabs without a file in the project?
+	GuardBuffers,
+	/// Closing the database: stop the running statements?
+	GuardRunning,
 }
 
 /// Answers a native dialog the area of block `id` opened.
@@ -905,6 +945,18 @@ pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 		(Asked::Commit, _) => run::commit_answer(app, id, false),
 		(Asked::Reload(key), DialogResult::Message { button, .. }) => {
 			tabs::reload_answer(app, id, key, *button);
+		},
+		(Asked::GuardFile(key), DialogResult::Message { button, .. }) => {
+			close::answer_file(app, id, key, *button);
+		},
+		(Asked::GuardBuffers, DialogResult::Message { button, .. }) => {
+			close::answer_buffers(app, id, *button);
+		},
+		(Asked::GuardRunning, DialogResult::Message { button, .. }) => {
+			close::answer_running(app, id, *button);
+		},
+		(Asked::GuardFile(_) | Asked::GuardBuffers | Asked::GuardRunning, _) => {
+			close::cancel(app, id);
 		},
 		_ => {},
 	}

@@ -12,9 +12,12 @@
 
 use std::borrow::Cow;
 
-use regex::{Regex, RegexBuilder};
 use stencil_kit::{FieldHandle, TextField};
-use stencil_sqlite::{Pending, Value, conn::coerce_edit};
+use stencil_sqlite::{
+	Pending, Value,
+	conn::coerce_edit,
+	regex::{Flags, Regex},
+};
 use stencil_ui::{Component as _, EventKind, Key, NodeId, Ui, ui};
 
 use super::{Chord, SqliteView, tab, title, with_current};
@@ -34,13 +37,13 @@ pub struct Options {
 	pub regex: bool,
 }
 
-/// What a search looks for, compiled.
-#[derive(Clone, Debug)]
+/// What a search looks for, compiled with the engine's regex (the one
+/// SQL `REGEXP` runs, Perl syntax as DB4S's `QRegularExpression`).
 pub struct Matcher {
 	/// The pattern (escaped text unless a regular expression), anchored
 	/// for whole cells.
 	find:    Regex,
-	/// Replacements expand `$1` groups (regular expressions only).
+	/// Replacements expand Qt's `\N` groups (regular expressions only).
 	expands: bool,
 }
 
@@ -48,20 +51,13 @@ impl Matcher {
 	/// Compiles `text` under `options`; a bad regular expression fails
 	/// with its message.
 	pub fn new(text: &str, options: Options) -> Result<Self, String> {
-		let body = if options.regex {
+		let pattern = if options.regex {
 			text.to_owned()
 		} else {
-			regex::escape(text)
+			escape(text)
 		};
-		let pattern = if options.whole {
-			format!(r"\A(?:{body})\z")
-		} else {
-			body
-		};
-		let find = RegexBuilder::new(&pattern)
-			.case_insensitive(!options.case)
-			.build()
-			.map_err(|e| e.to_string())?;
+		let flags = Flags { ignore_case: !options.case, anchored: options.whole };
+		let find = Regex::with_flags(&pattern, flags).map_err(|e| e.to_string())?;
 		Ok(Self { find, expands: options.regex })
 	}
 
@@ -70,33 +66,57 @@ impl Matcher {
 		self.find.is_match(text)
 	}
 
-	/// `text` with every match replaced by `with` (Qt's `\1` back
-	/// references work as `$1` does).
+	/// `text` with every match replaced by `with` (DB4S `replaceInValue`):
+	/// a regular expression expands Qt's `\N` back references and keeps
+	/// `$` literal; plain text replaces literally.
 	pub fn replace<'a>(&self, text: &'a str, with: &str) -> Cow<'a, str> {
 		if self.expands {
-			let with = qt_groups(with);
-			self.find.replace_all(text, with.as_str())
+			Cow::Owned(self.find.replace_all(text, with))
 		} else {
-			self.find.replace_all(text, regex::NoExpand(with))
+			literal_replace(&self.find, text, with)
 		}
 	}
 }
 
-/// `\N` back references (Qt) as `${N}` (the regex crate), `$` kept.
-fn qt_groups(with: &str) -> String {
-	let mut out = String::with_capacity(with.len());
-	let mut chars = with.chars().peekable();
-	while let Some(c) = chars.next() {
-		if c == '\\'
-			&& let Some(d) = chars.peek().copied().filter(char::is_ascii_digit)
-		{
-			chars.next();
-			out.push_str(&format!("${{{d}}}"));
-		} else {
-			out.push(c);
+/// `text` as a pattern matching it literally: ASCII punctuation escaped.
+fn escape(text: &str) -> String {
+	let mut out = String::with_capacity(text.len() * 2);
+	for c in text.chars() {
+		if c.is_ascii_punctuation() {
+			out.push('\\');
 		}
+		out.push(c);
 	}
 	out
+}
+
+/// Every match of `find` in `text` replaced by `with`, taken literally.
+fn literal_replace<'a>(find: &Regex, text: &'a str, with: &str) -> Cow<'a, str> {
+	let mut out = String::new();
+	let mut done = 0;
+	let mut at = 0;
+	let mut replaced = false;
+	while at <= text.len() {
+		let Some(m) = find.find(&text[at..]) else {
+			break;
+		};
+		replaced = true;
+		let (start, end) = (at + m.start, at + m.end);
+		out.push_str(&text[done..start]);
+		out.push_str(with);
+		done = end;
+		at = if end > start {
+			end
+		} else {
+			// An empty match: step over one character.
+			end + text[end..].chars().next().map_or(1, char::len_utf8)
+		};
+	}
+	if !replaced {
+		return Cow::Borrowed(text);
+	}
+	out.push_str(&text[done..]);
+	Cow::Owned(out)
 }
 
 /// Where to look: the query, its shown columns, the start and direction.
@@ -477,7 +497,10 @@ fn search(app: &mut Tern, id: u64, back: bool, include: bool) {
 	let Some(db) = &view.db else {
 		return;
 	};
-	let pending = db.call(move |c| find_next(c, &search, &matcher).map_err(|e| e.to_string()));
+	let pending = db.call(move |c| {
+		let _span = tracing::debug_span!("find", back = search.back, rows = search.rows).entered();
+		find_next(c, &search, &matcher).map_err(|e| e.to_string())
+	});
 	view.browse.find.pending = Some(pending);
 	app.render();
 }
@@ -550,7 +573,7 @@ pub fn replace(app: &mut Tern, id: u64) {
 	};
 	let value = meta
 		.edit
-		.map_or(Value::Text(new.clone()), |e| coerce_edit(&new, e));
+		.map_or_else(|| Value::Text(new.clone()), |e| coerce_edit(&new, e));
 	super::edit::write_many(
 		app,
 		id,
@@ -601,6 +624,7 @@ pub fn replace_all(app: &mut Tern, id: u64) {
 	let table = tab.table.clone();
 	let pseudo = tab.meta.pseudo_pk.clone();
 	view.exec("Replace All", Reload::Status, move |c| {
+		let _span = tracing::debug_span!("replace all", rows = search.rows).entered();
 		let mut writes = Vec::new();
 		{
 			let mut pages = Pages { conn: c, search: &search, page: None };
@@ -625,8 +649,9 @@ pub fn replace_all(app: &mut Tern, id: u64) {
 			return Err(stencil_sqlite::Error::Message(String::from("No match")));
 		}
 		for (rowid, column, value) in &writes {
-			c.update_record(&table, column, rowid, value, &pseudo)?;
+			c.update_record(&table, column, rowid, value, &pseudo, search.encoding)?;
 		}
+		tracing::debug!(writes = writes.len(), "replace all done");
 		Ok(format!("{} replacement(s) made.", writes.len()))
 	});
 	app.render();
@@ -659,7 +684,7 @@ pub fn run_replace(app: &mut Tern, id: u64, with: &str, all: bool) {
 
 #[cfg(test)]
 mod tests {
-	use super::{Matcher, Options, Search, order, qt_groups};
+	use super::{Matcher, Options, Search, order};
 
 	fn opts(case: bool, whole: bool, regex: bool) -> Options {
 		Options { case, whole, regex }
@@ -688,7 +713,13 @@ mod tests {
 		assert_eq!(m.replace("a$b", "$1"), "a$1b", "plain text replacements are literal");
 		let m = Matcher::new("(\\w+)@(\\w+)", opts(false, false, true)).unwrap();
 		assert_eq!(m.replace("me@host", "\\2 at \\1"), "host at me");
-		assert_eq!(qt_groups("\\1-\\x"), "${1}-\\x");
+		let m = Matcher::new("foo", opts(false, false, true)).unwrap();
+		assert_eq!(m.replace("a foo", "$5"), "a $5", "a regex replacement keeps `$` literal");
+		let m = Matcher::new("a.b", opts(false, false, false)).unwrap();
+		assert_eq!(m.replace("a.b axb", "\\0"), "\\0 axb", "plain text replaces literally");
+		let m = Matcher::new("x", opts(false, true, false)).unwrap();
+		assert_eq!(m.replace("X", "y"), "y", "a whole-cell match replaces the cell");
+		assert_eq!(m.replace("xx", "y"), "xx");
 	}
 
 	#[test]

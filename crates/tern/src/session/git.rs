@@ -136,7 +136,7 @@ impl super::Session {
 			return;
 		}
 		tracing::debug!(id, path = %root.display(), "git block moved to its worktree root");
-		block.root = root.clone();
+		block.root.clone_from(&root);
 		pane.cwd = root;
 		self.touch();
 	}
@@ -153,7 +153,7 @@ impl super::Session {
 			return;
 		};
 		tracing::debug!(id, path = %root.display(), depth = block.back.len(), "git block went back");
-		block.root = root.clone();
+		block.root.clone_from(&root);
 		pane.cwd = root;
 		self.touch();
 	}

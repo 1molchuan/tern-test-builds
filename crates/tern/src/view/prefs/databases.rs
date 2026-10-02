@@ -22,14 +22,18 @@ use stencil_kit::{
 	toast_action,
 };
 use stencil_ui::{Event, EventKind, NodeId, ui};
-use stencil_window::{DialogId, DialogResult, FileFilter, OpenDialog, Pick};
+use stencil_window::{DialogId, DialogResult, FileFilter, OpenDialog, Pick, SaveDialog};
 
 use super::Tern;
 use crate::{
 	settings::sqlite::{
 		CellColors, FileType, IdentQuotes, KeywordCase, Location, MAX_RECENT, SqliteSettings, Wrap,
+		ini,
 	},
-	view::{keymap::chord_label, menus},
+	view::{
+		keymap::{self, sqlite::tools::Key as ToolsKey},
+		menus,
+	},
 };
 
 /// The encodings a new database may get (DB4S's).
@@ -48,6 +52,10 @@ pub enum Picking {
 	Folder,
 	/// Extension libraries to add.
 	Extensions,
+	/// A DB4S settings file to import.
+	Import,
+	/// Where to export the page as a DB4S settings file.
+	Export,
 }
 
 /// Builds the page.
@@ -74,6 +82,7 @@ pub fn discrete(settings: &SqliteSettings) -> SqliteSettings {
 			.map(|_| FileType { description: String::new(), patterns: Vec::new() })
 			.collect(),
 		prefetch: 0,
+		rows_limit: 0,
 		startup_sql: String::new(),
 		browse_font: String::new(),
 		symbol_limit: 0,
@@ -119,8 +128,9 @@ fn general(app: &mut Tern) {
 		sec,
 		"Read-only recent shortcuts",
 		&format!(
-			"{}–9 open recent databases read-only.",
-			chord_label("ctrl+shift+1").trim_end_matches('1')
+			"{}–9 open recent databases with read-only inverted, as {}–9 open them.",
+			flipped_keys(ToolsKey::RecentFlipped(0)),
+			flipped_keys(ToolsKey::Recent(0)),
 		),
 		|s| s.sqlite.recent_ro_keys,
 		|s, v| s.sqlite.recent_ro_keys = v,
@@ -141,6 +151,15 @@ fn general(app: &mut Tern) {
 		|s| s.sqlite.ask_sql_tabs,
 		|s, v| s.sqlite.ask_sql_tabs = v,
 	);
+}
+
+/// The keys of recent chord `key` without its digit (`⌃⇧`), as the
+/// keymap binds them now.
+fn flipped_keys(key: ToolsKey) -> String {
+	let action = keymap::Action::Sqlite(keymap::SqliteChord::Tools(key));
+	keymap::label(&keymap::shown_caps(&action))
+		.trim_end_matches('1')
+		.to_owned()
 }
 
 /// The default location's folder, with Choose… (the native folder dialog)
@@ -288,7 +307,7 @@ fn database(app: &mut Tern) {
 				.find(|e| *e == s.sqlite.encoding)
 				.unwrap_or(ENCODINGS[0])
 		},
-		|s, v| s.sqlite.encoding = v.to_owned(),
+		|s, v| v.clone_into(&mut s.sqlite.encoding),
 	);
 	switch(
 		app,
@@ -328,7 +347,7 @@ fn database(app: &mut Tern) {
 				.find(|t| *t == s.sqlite.default_field_type)
 				.unwrap_or(FIELD_TYPES[0])
 		},
-		|s, v| s.sqlite.default_field_type = v.to_owned(),
+		|s, v| v.clone_into(&mut s.sqlite.default_field_type),
 	);
 	stepper(
 		app,
@@ -346,6 +365,15 @@ fn database(app: &mut Tern) {
 		"A database opened read-only reloads when its file changes on disk.",
 		|s| s.sqlite.watch_read_only,
 		|s, v| s.sqlite.watch_read_only = v,
+	);
+	switch(
+		app,
+		sec,
+		"Don't ask about collations",
+		"A database using a collation SQLite doesn't know gets a stand-in that sorts shorter text \
+		 first, without asking.",
+		|s| s.sqlite.dont_ask_collation,
+		|s, v| s.sqlite.dont_ask_collation = v,
 	);
 	let ctl = row(
 		app,
@@ -389,6 +417,16 @@ fn browser(app: &mut Tern) {
 		|s| i64::from(s.sqlite.browse_font_size),
 		|s, v| s.sqlite.browse_font_size = font(v),
 		FONT,
+	);
+	number(
+		app,
+		sec,
+		"Row limit",
+		"Most rows a table or query shows in the grid.",
+		|s| u32::try_from(s.sqlite.rows_limit).unwrap_or(u32::MAX),
+		|s, v| s.sqlite.rows_limit = usize::try_from(v).unwrap_or(usize::MAX),
+		1,
+		u32::MAX,
 	);
 	number(
 		app,
@@ -718,9 +756,42 @@ fn extensions(app: &mut Tern) {
 	);
 }
 
-/// Restore defaults: the page back to DB4S's defaults, with an Undo.
+/// Restore defaults: the page back to DB4S's defaults, with an Undo; and
+/// DB4S's Export/Import Settings (its INI files, the keys this page
+/// keeps).
 fn defaults(app: &mut Tern) {
 	let sec = section(app, "Defaults");
+	let ctl = actions(
+		app,
+		sec,
+		"DB Browser for SQLite settings",
+		"Import the settings of a file DB Browser for SQLite exported, or export this page as one.",
+	);
+	let ui = &mut app.ui;
+	ui!(ui, ctl =>
+		<button class="btn sm" on:click={|app: &mut Tern, _| {
+			let id = app.system.open_dialog(OpenDialog {
+				title: Some(String::from("Import settings")),
+				button: Some(String::from("Import")),
+				pick: Pick::Files,
+				filters: ini_filters(),
+				..OpenDialog::default()
+			});
+			app.prefs.dialog = Some((id, Picking::Import));
+		}}><i:download/>"Import…"</button>
+	);
+	ui!(ui, ctl =>
+		<button class="btn sm" on:click={|app: &mut Tern, _| {
+			let id = app.system.save_dialog(SaveDialog {
+				title: Some(String::from("Export settings")),
+				button: Some(String::from("Export")),
+				name: Some(String::from("sqlitebrowser.ini")),
+				filters: ini_filters(),
+				..SaveDialog::default()
+			});
+			app.prefs.dialog = Some((id, Picking::Export));
+		}}><i:share/>"Export…"</button>
+	);
 	let ctl = actions(
 		app,
 		sec,
@@ -764,11 +835,108 @@ fn restore(app: &mut Tern, sqlite: SqliteSettings) {
 	kit::save(app);
 }
 
+/// The file types the settings dialogs offer.
+fn ini_filters() -> Vec<FileFilter> {
+	vec![
+		FileFilter {
+			name:       String::from("Initialization files (*.ini)"),
+			extensions: vec![String::from("ini")],
+		},
+		FileFilter { name: String::from("All files (*)"), extensions: vec![String::from("*")] },
+	]
+}
+
+/// Import settings: reads DB4S settings file `path` into the page, saved,
+/// with an Undo; failures toast why.
+fn import_ini(app: &mut Tern, path: &std::path::Path) {
+	let text = match std::fs::read_to_string(path) {
+		Ok(text) => text,
+		Err(e) => {
+			tracing::warn!(path = %path.display(), error = %e, "couldn't read the settings file");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't import the settings",
+				&e.to_string(),
+			);
+			return;
+		},
+	};
+	let before = app.session.settings.sqlite.clone();
+	let mut next = before.clone();
+	match ini::import(&mut next, &text) {
+		Ok(took) => {
+			tracing::debug!(path = %path.display(), keys = took, "imported database settings");
+			restore(app, next);
+			toast_action(
+				&mut app.ui,
+				ToastLevel::Success,
+				"Imported the database settings",
+				&format!("{took} settings from {}", crate::session::display_path(path)),
+				"Undo",
+				"",
+				move |app: &mut Tern| {
+					let now = &app.session.settings.sqlite;
+					let undone = SqliteSettings {
+						recent: now.recent.clone(),
+						last_dir: now.last_dir.clone(),
+						..before.clone()
+					};
+					restore(app, undone);
+				},
+			);
+		},
+		Err(e) => {
+			tracing::warn!(path = %path.display(), "not a DB4S settings file");
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't import the settings", &e);
+		},
+	}
+}
+
+/// Export settings: writes the page to `path` as a DB4S settings file.
+fn export_ini(app: &mut Tern, path: &std::path::Path) {
+	let text = ini::export(&app.session.settings.sqlite);
+	match std::fs::write(path, text) {
+		Ok(()) => {
+			tracing::debug!(path = %path.display(), "exported database settings");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Success,
+				"Exported the database settings",
+				&crate::session::display_path(path),
+			);
+		},
+		Err(e) => {
+			tracing::warn!(path = %path.display(), error = %e, "couldn't write the settings file");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't export the settings",
+				&e.to_string(),
+			);
+		},
+	}
+}
+
 /// An open dialog answered; whether the page opened it.
 pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	let Some((_, picking)) = app.prefs.dialog.take_if(|(d, _)| *d == id) else {
 		return false;
 	};
+	match (picking, result) {
+		(Picking::Export, DialogResult::Save(Some(path))) => {
+			export_ini(app, path);
+			return true;
+		},
+		(Picking::Import, DialogResult::Open { files, .. }) => {
+			if let Some(path) = files.first() {
+				import_ini(app, path);
+			}
+			return true;
+		},
+		(Picking::Import | Picking::Export, _) => return true,
+		(Picking::Folder | Picking::Extensions, _) => {},
+	}
 	let DialogResult::Open { files, .. } = result else {
 		return true;
 	};
@@ -790,6 +958,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 				}
 			}
 		},
+		Picking::Import | Picking::Export => {},
 	}
 	kit::refresh(app);
 	kit::save(app);
@@ -891,13 +1060,16 @@ fn number(
 	ui.set_input_value(input, &v.to_string());
 }
 
+/// A color setting's getter and setter.
+type ColorField = (Get<Tern, Option<String>>, Set<Tern, Option<String>>);
+
 /// A cell kind's text and background colors, each a `#rrggbb` field with
 /// its swatch; empty keeps the theme's.
 fn colors(
 	app: &mut Tern,
 	sec: NodeId,
 	label: &str,
-	fields: [(Get<Tern, Option<String>>, Set<Tern, Option<String>>); 2],
+	fields: [ColorField; 2],
 ) {
 	let ctl = row(app, sec, label, "Text and background, as #rrggbb. Empty keeps the theme's.");
 	stack(app, ctl);
@@ -930,8 +1102,8 @@ fn color(
 	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
 		let parsed = parse_color(app.ui.input_value(ev.current));
 		app.ui
-			.toggle_class(ev.current, "pf-db-bad", parsed.is_none());
-		if let Some(c) = parsed {
+			.toggle_class(ev.current, "pf-db-bad", parsed.is_err());
+		if let Ok(c) = parsed {
 			paint_swatch(&mut app.ui, swatch, c.as_deref());
 			set(&mut app.session.settings, c);
 			kit::save_soon(app);
@@ -954,15 +1126,19 @@ fn paint_swatch(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, color: Option<&str>
 	}
 }
 
-/// What a color field holds: `Some(None)` empty (the theme's),
-/// `Some(Some("#rrggbb"))` a color (lowercased, `#` optional), `None`
-/// anything else.
-fn parse_color(typed: &str) -> Option<Option<String>> {
+/// What a color field holds: `Ok(None)` empty (the theme's),
+/// `Ok(Some("#rrggbb"))` a color (lowercased, `#` optional), `Err` anything
+/// else.
+#[allow(clippy::result_unit_err, reason = "private; the only failure is 'not a color'")]
+fn parse_color(typed: &str) -> Result<Option<String>, ()> {
 	let t = typed.trim();
 	if t.is_empty() {
-		return Some(None);
+		return Ok(None);
 	}
 	let hex = t.strip_prefix('#').unwrap_or(t);
-	(hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-		.then(|| Some(format!("#{}", hex.to_ascii_lowercase())))
+	if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+		Ok(Some(format!("#{}", hex.to_ascii_lowercase())))
+	} else {
+		Err(())
+	}
 }

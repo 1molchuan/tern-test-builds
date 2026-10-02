@@ -1,4 +1,6 @@
-//! The Plot sheet's model, free of the UI: what a column holds (DB4S
+//! The Plot sheet's model, free of the UI.
+//!
+//! What a column holds (DB4S
 //! `PlotDock::guessDataType`), X and Y values the way DB4S reads them
 //! (ISO dates and times as seconds, `NULL` as a gap), the axes' ranges and
 //! ticks (nice numbers, calendar-aware time steps, decades for log
@@ -55,8 +57,10 @@ impl ColumnType {
 	}
 }
 
-/// The type of a column from its first [`GUESS_ROWS`] values (DB4S
-/// `guessDataType`): `NULL` or a number reads as numeric, an ISO
+/// The type of a column from its first [`GUESS_ROWS`] values.
+///
+/// DB4S
+/// `guessDataType`: `NULL` or a number reads as numeric, an ISO
 /// date-time as a date when its time is midnight (unless an earlier row
 /// had a time), a time of day as a time; anything else makes it a label
 /// column and ends the look. `None` without rows (DB4S leaves such a
@@ -183,8 +187,10 @@ fn clock(b: &[u8], at: &mut usize) -> Option<f64> {
 	(h < 24 && m < 60 && s < 61.0).then(|| f64::from(h * 3600 + m * 60) + s)
 }
 
-/// An ISO 8601 date or date-time (`2024-03-01`, `2024-03-01T10:20:30`,
-/// a space for the `T`, fractions, `Z` or `±hh:mm`; Qt's
+/// An ISO 8601 date or date-time, as seconds since the epoch.
+///
+/// Reads `2024-03-01`, `2024-03-01T10:20:30`,
+/// a space for the `T`, fractions, `Z` or `±hh:mm` (Qt's
 /// `QDateTime::fromString(…, Qt::ISODate)`): seconds since the epoch, and
 /// whether its time is midnight.
 pub fn parse_datetime(text: &str) -> Option<(f64, bool)> {
@@ -323,7 +329,8 @@ impl Data {
 /// Whether `x` never decreases, gaps aside (DB4S compares neighbors, NaN
 /// comparisons pass).
 pub fn is_sorted(x: &[f64]) -> bool {
-	x.windows(2).all(|w| !(w[0] > w[1]))
+	x.windows(2)
+		.all(|w| !matches!(w[0].partial_cmp(&w[1]), Some(std::cmp::Ordering::Greater)))
 }
 
 /// The context menu's toggles.
@@ -406,17 +413,18 @@ pub fn nice_ticks(lo: f64, hi: f64, max: usize) -> Vec<f64> {
 	}
 	// Ticks land on the step's decimals (no `3.4000000000000004`).
 	let scale = 10f64.powi((-step.log10().floor()).max(0.0) as i32 + 1);
+	if last < first {
+		return Vec::new();
+	}
 	let mut ticks = Vec::new();
-	let mut i = first;
-	while i <= last {
-		let v = i * step;
+	for k in 0..=(last - first) as usize {
+		let v = (first + k as f64) * step;
 		let v = if scale > 1.0 {
 			(v * scale).round() / scale
 		} else {
 			v
 		};
 		ticks.push(if v.abs() < step * 1e-9 { 0.0 } else { v });
-		i += 1.0;
 	}
 	ticks
 }
@@ -536,7 +544,9 @@ fn superscript(n: i32) -> String {
 	out
 }
 
-/// An axis number as DB4S formats it (`adjustOneAxisFormat`): fixed with
+/// An axis number as DB4S formats it (`adjustOneAxisFormat`).
+///
+/// Fixed with
 /// 0 decimals (2 for small ranges), or general with 2 significant digits
 /// (6 for small ranges) and powers of ten written `1.5×10⁶`. A range is
 /// big when its center is above 999 and it spans more than 10.
@@ -615,7 +625,9 @@ pub fn format_x(v: f64, ty: ColumnType, fixed: bool, range: Range) -> String {
 	}
 }
 
-/// The rows to draw of a line sorted by X: per pixel column (one of
+/// The rows to draw of a line sorted by X.
+///
+/// Per pixel column (one of
 /// `buckets` across `range`) the first, lowest, highest and last point,
 /// in row order, plus the gaps (`NaN` Y or X) that break it and the
 /// points just outside the range that lead into it. Short series come
@@ -861,6 +873,8 @@ pub fn ranges(data: &Data, opts: Options, zoom: Zoom) -> (Range, Range, Range) {
 
 /// Lays `data` out in `size` px.
 pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
+	let _span =
+		tracing::trace_span!("plot_scene", rows = data.x.len(), series = data.series.len()).entered();
 	let (xr, y1r, y2r) = ranges(data, opts, zoom);
 	let has_y2 = data.has_y2();
 	let log_x = opts.log_x && !data.bars();
@@ -1346,6 +1360,7 @@ fn xml(text: &str) -> String {
 /// `scene` as a standalone SVG document in `colors` (Save as SVG), with a
 /// legend of `data`'s series when asked.
 pub fn svg(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> String {
+	let _span = tracing::debug_span!("plot_svg", series = data.series.len()).entered();
 	let [w, h] = scene.size;
 	let [fx, fy, fw, fh] = scene.frame;
 	let mut s = String::with_capacity(4096);

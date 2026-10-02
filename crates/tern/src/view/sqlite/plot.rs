@@ -27,10 +27,14 @@
 //! the grid, ⇧-drag the rows across the span (DB4S's data-range
 //! selection); drag pans, the wheel zooms about the pointer (⇧ X only, ⌥
 //! Y only), a double-click fits again. The grid's selection lights its points
-//! up ([`follow_selection`]). Save as PNG, JPG or SVG; Copy puts the chart on
-//! the clipboard. Long series are decimated for drawing.
+//! up ([`follow_selection`]). Save as PNG, JPG, BMP, PDF (vector, [`pdf`]) or
+//! SVG; Copy puts the chart on the clipboard. Long series are decimated for
+//! drawing. The line type and point shape persist in the settings (DB4S
+//! `PlotDock/lineType`, `pointShape`: Line and Disc at first); a series
+//! starts with them.
 
 pub mod chart;
+pub mod pdf;
 
 use std::{fmt, ops::Range as Span, path::PathBuf};
 
@@ -272,7 +276,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 					<span class="sq-sp"/>
 					<button ref=load class="btn sm quiet sq-pl-load"
 						on:click={move |app: &mut Tern, _| load_all(app, id)}><i:download/>"Load all"</button>
-					<button class="icon-btn sq-hb" aria-label="Save plot…" title="Save plot as PNG, JPG or SVG…"
+					<button class="icon-btn sq-hb" aria-label="Save plot…" title="Save plot as PNG, JPG, PDF, BMP or SVG…"
 						on:click={move |app: &mut Tern, _| ask_save(app, id)}><i:save/></button>
 					<button class="icon-btn sq-hb" aria-label="Plot options" title="Plot options"
 						on:click={move |app: &mut Tern, ev| options_menu(app, id, ev)}><i:more/></button>
@@ -329,7 +333,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 				.map(|s| SelectOption::new(*s, shape_label(*s)))
 				.collect(),
 		)
-		.value(PointShape::None)
+		.value(PointShape::Disc)
 		.label("Point shape")
 		.sm(true)
 		.on_change(move |app: &mut Tern, shape: &PointShape| set_shape(app, id, *shape))
@@ -379,7 +383,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 		loaded: (0, None),
 		picker: None,
 		line: LineStyle::Line,
-		shape: PointShape::None,
+		shape: PointShape::Disc,
 	}
 }
 
@@ -560,6 +564,11 @@ pub fn sync(
 		},
 		Some((origin, key, loaded, fresh)) => {
 			if plot.origin.as_ref() != Some(&origin) {
+				tracing::debug!(
+					block = plot.id,
+					results = origin == Origin::Results,
+					"plot source changed"
+				);
 				plot.zoom = Zoom::default();
 				plot.hover = None;
 			}
@@ -581,7 +590,26 @@ pub fn sync(
 			plot.origin = Some(origin);
 		},
 	}
+	// The persisted choices, unless a plotted series has its own (`show`).
+	plot.line = default_line(settings);
+	plot.shape = default_shape(settings);
 	show(ui, plot);
+}
+
+/// The line type new series get (DB4S `PlotDock/lineType`).
+fn default_line(settings: &SqliteSettings) -> LineStyle {
+	LineStyle::ALL
+		.get(usize::from(settings.plot_line_type))
+		.copied()
+		.unwrap_or(LineStyle::Line)
+}
+
+/// The point shape new series get (DB4S `PlotDock/pointShape`).
+fn default_shape(settings: &SqliteSettings) -> PointShape {
+	PointShape::CHOICES
+		.get(usize::from(settings.plot_point_shape))
+		.copied()
+		.unwrap_or(PointShape::Disc)
 }
 
 /// Advances block `id`'s plot (its chart follows the sheet's size);
@@ -688,18 +716,18 @@ fn list(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 		let name = col.name.clone();
 		let is_x = plot.settings.x_axis == col.name;
 		let numeric = col.ty == ColumnType::Numeric;
-		let ty_class = format!("sq-pl-ty t-{}", type_code(col.ty));
 		let row = ui!(ui, plot.list =>
 			<div class="sq-pl-row" role="row" style={format!("--i:{i}")}>
 				<span class="sq-pl-name" role="cell" title={col.name.clone()}>
 					<span class="sq-pl-n">{col.name.clone()}</span>
-					<span class={ty_class.as_str()}>{col.ty.label()}</span>
+					<span ref=ty class="sq-pl-ty">{col.ty.label()}</span>
 				</span>
 				<span ref=x class="sq-pl-c" role="cell"/>
 				<span ref=y1 class="sq-pl-c" role="cell"/>
 				<span ref=y2 class="sq-pl-c" role="cell"/>
 			</div>
 		);
+		ui.add_class(row.ty, type_code(col.ty));
 		let n = name.clone();
 		ui!(ui, row.x =>
 			<button class="sq-pl-x" class:on={is_x} role="radio" aria-checked={if is_x { "true" } else { "false" }}
@@ -734,18 +762,19 @@ fn list(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	}
 }
 
-/// A column type's CSS suffix.
+/// A column type's chip class (beside `.sq-pl-ty`).
 const fn type_code(ty: ColumnType) -> &'static str {
 	match ty {
-		ColumnType::Numeric => "num",
-		ColumnType::Date | ColumnType::DateTime | ColumnType::Time => "time",
-		ColumnType::Label => "label",
+		ColumnType::Numeric => "t-num",
+		ColumnType::Date | ColumnType::DateTime | ColumnType::Time => "t-time",
+		ColumnType::Label => "t-label",
 	}
 }
 
 /// Lays the chart out and puts it in the `<svg>` when anything it shows
 /// changed.
 fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
+	let _span = tracing::trace_span!("plot_draw").entered();
 	let size = ui.box_size(plot.chart);
 	plot.size = size;
 	let options = options(&plot.settings);
@@ -931,8 +960,16 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 					<span class="sq-pl-rn mono">{format!("row {model_row}")}</span>
 				</span>
 			);
-			let left = (px + 12.0).min(size[0] - 180.0).max(4.0);
-			let top = if py > fy + 40.0 { py - 34.0 } else { py + 12.0 };
+			// Measure it where it may take the chart's width (its CSS caps
+			// that and wraps long labels), then keep it inside the chart:
+			// right of the point, else left; above it, else below.
+			ui.set_style(plot.readout, "left:4px;top:4px");
+			ui.toggle_class(plot.readout, "on", true);
+			let r = ui.rect(plot.readout);
+			let left = (px + 12.0).min(size[0] - r.w - 4.0).max(4.0);
+			let above = py - r.h - 10.0;
+			let top = if above >= fy { above } else { py + 12.0 };
+			let top = top.min(size[1] - r.h - 4.0).max(4.0);
 			ui.set_style(plot.readout, format!("left:{left:.0}px;top:{top:.0}px").as_str());
 		}
 	}
@@ -1015,10 +1052,7 @@ pub fn set_x(app: &mut Tern, id: u64, name: &str) {
 
 /// Plots `name` on `axis`, or stops plotting it there.
 pub fn toggle_y(app: &mut Tern, id: u64, axis: YAxis, name: &str) {
-	let (line, shape) = app
-		.stage
-		.sqlite(id)
-		.map_or((LineStyle::Line, PointShape::None), |v| (v.plot.line, v.plot.shape));
+	let (line, shape) = new_series_style(app, id);
 	let name = name.to_owned();
 	edit(app, id, move |s| {
 		let color = next_color(s);
@@ -1052,10 +1086,7 @@ pub fn toggle_y(app: &mut Tern, id: u64, axis: YAxis, name: &str) {
 /// it and forgets the series).
 pub fn set_color(app: &mut Tern, id: u64, axis: YAxis, name: &str, color: Option<String>) {
 	let name = name.to_owned();
-	let (line, shape) = app
-		.stage
-		.sqlite(id)
-		.map_or((LineStyle::Line, PointShape::None), |v| (v.plot.line, v.plot.shape));
+	let (line, shape) = new_series_style(app, id);
 	edit(app, id, move |s| {
 		let map = if axis == YAxis::Y1 {
 			&mut s.y1
@@ -1078,6 +1109,39 @@ pub fn set_color(app: &mut Tern, id: u64, axis: YAxis, name: &str, color: Option
 			},
 		}
 	});
+}
+
+/// The line type and point shape a new series of block `id` gets: what
+/// the combos show, else the persisted choices.
+fn new_series_style(app: &Tern, id: u64) -> (LineStyle, PointShape) {
+	app.stage.sqlite(id).map_or_else(
+		|| {
+			let s = &app.session.settings.sqlite;
+			(default_line(s), default_shape(s))
+		},
+		|v| (v.plot.line, v.plot.shape),
+	)
+}
+
+/// Persists the combos' line type and point shape as the choices new
+/// series start with (DB4S saves them as its dock closes).
+fn remember(app: &mut Tern, line: Option<LineStyle>, shape: Option<PointShape>) {
+	let s = &mut app.session.settings.sqlite;
+	let before = (s.plot_line_type, s.plot_point_shape);
+	if let Some(i) = line.and_then(|l| LineStyle::ALL.iter().position(|x| *x == l)) {
+		s.plot_line_type = i as u8;
+	}
+	if let Some(i) = shape.and_then(|p| PointShape::CHOICES.iter().position(|x| *x == p)) {
+		s.plot_point_shape = i as u8;
+	}
+	if (s.plot_line_type, s.plot_point_shape) != before {
+		tracing::debug!(
+			line = s.plot_line_type,
+			point = s.plot_point_shape,
+			"plot line and point defaults changed"
+		);
+		app.session.save_settings();
+	}
 }
 
 /// Opens the color picker for `name` on `axis` under `anchor` (DB4S's
@@ -1116,6 +1180,7 @@ pub fn set_line(app: &mut Tern, id: u64, style: LineStyle) {
 	if unsorted && !matches!(style, LineStyle::None | LineStyle::Line) {
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Curves keep row order", CURVES);
 	}
+	remember(app, Some(style), None);
 	edit(app, id, move |s| {
 		for series in s.y1.values_mut().chain(s.y2.values_mut()) {
 			series.line_style = style;
@@ -1128,6 +1193,7 @@ pub fn set_shape(app: &mut Tern, id: u64, shape: PointShape) {
 	if let Some(v) = app.stage.sqlite_mut(id) {
 		v.plot.shape = shape;
 	}
+	remember(app, None, Some(shape));
 	edit(app, id, move |s| {
 		for series in s.y1.values_mut().chain(s.y2.values_mut()) {
 			series.point_shape = shape;
@@ -1314,7 +1380,7 @@ fn down(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// Pointer moves: pans or spans a drag, else reads out the nearest point.
-fn moved(app: &mut Tern, id: u64, ev: &mut Event) {
+fn moved(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(at) = local(app, id, ev) else {
 		return;
 	};
@@ -1364,7 +1430,7 @@ fn moved(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// Release: a click selects the nearest point's row, a ⇧-drag the rows
 /// across its span.
-fn up(app: &mut Tern, id: u64, ev: &mut Event) {
+fn up(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(at) = local(app, id, ev) else {
 		return;
 	};
@@ -1480,7 +1546,7 @@ fn context(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// The ⋯ menu under its button.
-fn options_menu(app: &mut Tern, id: u64, ev: &mut Event) {
+fn options_menu(app: &mut Tern, id: u64, ev: &Event) {
 	let r = app.ui.rect(ev.current);
 	let items = menu_items(app, id);
 	crate::view::menus::open_at(app, r.x, r.y + r.h + 4.0, items);
@@ -1543,7 +1609,8 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	items
 }
 
-/// Save plot…: asks where (PNG, JPG or SVG by extension; DB4S's dialog).
+/// Save plot…: asks where (PNG, JPG, PDF, BMP or SVG by extension; DB4S's
+/// dialog).
 pub fn ask_save(app: &mut Tern, id: u64) {
 	#[cfg(not(target_arch = "wasm32"))]
 	{
@@ -1569,6 +1636,8 @@ pub fn ask_save(app: &mut Tern, id: u64) {
 			filters: vec![
 				filter("PNG (*.png)", &["png"]),
 				filter("JPG (*.jpg)", &["jpg", "jpeg"]),
+				filter("PDF (*.pdf)", &["pdf"]),
+				filter("BMP (*.bmp)", &["bmp"]),
 				filter("SVG (*.svg)", &["svg"]),
 				filter("All Files (*)", &["*"]),
 			],
@@ -1594,6 +1663,10 @@ enum Format {
 	Png,
 	/// JPEG.
 	Jpg,
+	/// Windows bitmap.
+	Bmp,
+	/// PDF (vector).
+	Pdf,
 	/// SVG.
 	Svg,
 }
@@ -1609,6 +1682,8 @@ fn format_of(path: PathBuf) -> (Format, PathBuf) {
 	{
 		Some("png") => (Format::Png, path),
 		Some("jpg" | "jpeg") => (Format::Jpg, path),
+		Some("bmp") => (Format::Bmp, path),
+		Some("pdf") => (Format::Pdf, path),
 		Some("svg") => (Format::Svg, path),
 		_ => {
 			let mut p = path.into_os_string();
@@ -1634,7 +1709,9 @@ fn palette(app: &Tern) -> chart::Palette {
 /// Writes block `id`'s plot to `path`.
 pub fn save(app: &mut Tern, id: u64, path: PathBuf) {
 	let (format, path) = format_of(path);
-	if format == Format::Svg {
+	tracing::info!(path = %path.display(), format = ?format, "saving the plot");
+	if matches!(format, Format::Svg | Format::Pdf) {
+		// Vector formats draw the laid-out scene.
 		let colors = palette(app);
 		let Some(view) = app.stage.sqlite(id) else {
 			return;
@@ -1642,31 +1719,41 @@ pub fn save(app: &mut Tern, id: u64, path: PathBuf) {
 		let (Some(scene), Some(data)) = (view.plot.scene.as_ref(), view.plot.data.as_ref()) else {
 			return;
 		};
-		let doc = chart::svg(scene, data, &colors, view.plot.settings.legend);
+		let legend = view.plot.settings.legend;
+		let doc = if format == Format::Pdf {
+			pdf::plot(scene, data, &colors, legend)
+		} else {
+			chart::svg(scene, data, &colors, legend).into_bytes()
+		};
 		saved(app, &path, std::fs::write(&path, doc).map_err(|e| e.to_string()));
 		return;
 	}
 	capture(app, id, move |app, bitmap| {
-		let result = (|| -> Result<(), String> {
-			let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
-			let out = std::io::BufWriter::new(file);
+		let result = (|| -> std::io::Result<()> {
+			use std::io::Write as _;
+			let file = std::fs::File::create(&path)?;
+			let mut out = std::io::BufWriter::new(file);
+			let (w, h, px) = (bitmap.width, bitmap.height, &bitmap.pixels);
 			match format {
-				Format::Jpg => {
-					stencil_image::encode_jpeg(bitmap.width, bitmap.height, &bitmap.pixels, 92, out)
-				},
-				_ => stencil_image::encode_png(bitmap.width, bitmap.height, &bitmap.pixels, out),
-			}
-			.map_err(|e| e.to_string())
+				Format::Jpg => stencil_image::encode_jpeg(w, h, px, 92, &mut out),
+				Format::Bmp => stencil_image::encode_bmp(w, h, px, &mut out),
+				_ => stencil_image::encode_png(w, h, px, &mut out),
+			}?;
+			out.flush()
 		})();
-		saved(app, &path, result);
+		saved(app, &path, result.map_err(|e| e.to_string()));
 	});
 }
 
 /// Toasts how saving to `path` went.
 fn saved(app: &mut Tern, path: &std::path::Path, result: Result<(), String>) {
 	match result {
-		Ok(()) => stencil_kit::toast(&mut app.ui, "Saved the plot", &path.to_string_lossy()),
+		Ok(()) => {
+			tracing::debug!(path = %path.display(), "plot saved");
+			stencil_kit::toast(&mut app.ui, "Saved the plot", &path.to_string_lossy());
+		},
 		Err(e) => {
+			tracing::error!(path = %path.display(), error = %e, "cannot save the plot");
 			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't save the plot", &e);
 		},
 	}
@@ -1821,6 +1908,8 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 		"x_ticks": plot.scene.as_ref().map(|s| s.x_ticks.iter().map(|t| t.text.clone()).collect::<Vec<_>>()),
 		"zoomed": plot.zoom != Zoom::default(),
 		"selected": [plot.selected.start, plot.selected.end],
+		"line": line_label(plot.line),
+		"point": shape_label(plot.shape),
 		"hover": plot.hover.map(|(s, row)| serde_json::json!({ "series": s, "row": plot.rows.get(row) })),
 	})
 }
@@ -2041,5 +2130,42 @@ impl fmt::Display for Script {
 			Self::Save(path) => write!(f, "sqlite plot save {path:?}"),
 			Self::Copy => f.write_str("sqlite plot copy"),
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use stencil_sqlite::project::{LineStyle, PointShape};
+
+	use super::{Format, default_line, default_shape, format_of};
+	use crate::settings::sqlite::SqliteSettings;
+
+	#[test]
+	fn saving_picks_the_format_by_extension_and_defaults_to_png() {
+		let f = |p: &str| {
+			let (format, path) = format_of(PathBuf::from(p));
+			(format, path.to_string_lossy().into_owned())
+		};
+		assert_eq!(f("/x/plot.PDF"), (Format::Pdf, String::from("/x/plot.PDF")));
+		assert_eq!(f("/x/plot.bmp"), (Format::Bmp, String::from("/x/plot.bmp")));
+		assert_eq!(f("/x/plot.jpeg"), (Format::Jpg, String::from("/x/plot.jpeg")));
+		assert_eq!(f("/x/plot.svg"), (Format::Svg, String::from("/x/plot.svg")));
+		assert_eq!(f("/x/plot"), (Format::Png, String::from("/x/plot.png")));
+		assert_eq!(f("/x/plot.tiff"), (Format::Png, String::from("/x/plot.tiff.png")));
+	}
+
+	#[test]
+	fn plot_defaults_are_db4s_combo_indexes() {
+		let mut s = SqliteSettings::default();
+		assert_eq!((default_line(&s), default_shape(&s)), (LineStyle::Line, PointShape::Disc));
+		s.plot_line_type = 2;
+		s.plot_point_shape = 3;
+		assert_eq!((default_line(&s), default_shape(&s)), (LineStyle::StepLeft, PointShape::Circle));
+		// A hand-edited file out of range falls back to DB4S's defaults.
+		s.plot_line_type = 40;
+		s.plot_point_shape = 40;
+		assert_eq!((default_line(&s), default_shape(&s)), (LineStyle::Line, PointShape::Disc));
 	}
 }

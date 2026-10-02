@@ -10,16 +10,21 @@
 //! in each `INSERT INTO` and several rows per `INSERT`. Options that do
 //! nothing for the chosen export are disabled (DB4S hides the old-schema
 //! choice for data only). A sketch of the script follows every change.
-//! Views are always dumped and indices and triggers come with their
-//! table, so the list holds tables only (internal `sqlite_*` ones, which
-//! are never dumped, left out).
+//! The list holds main's tables, then its views (DB4S lists both;
+//! internal `sqlite_*` tables, which are never dumped, left out). Any
+//! checked item starts the dump; as in DB4S's `dump`, views are always
+//! written whatever is checked, and indices and triggers come with their
+//! table.
 //!
 //! World words (`sqlite dialogs …` while it is open): `select NAME
 //! on|off`, `all`, `none`, `what everything|schema|data`, `column-names
 //! on|off`, `multi-row on|off`, `keep-original on|off`, `keep-schema
 //! on|off`; `accept PATH` writes PATH without asking.
 
-use std::path::{Path, PathBuf};
+use std::{
+	fmt::Write as _,
+	path::{Path, PathBuf},
+};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -130,20 +135,23 @@ impl DumpChoices {
 pub(super) fn sketch(c: DumpChoices, first: Option<(&str, &[String])>, more: usize) -> String {
 	let mut out = String::from("BEGIN TRANSACTION;\n");
 	let Some((name, columns)) = first else {
+		if c.schema() {
+			out.push_str("-- views: CREATE …;\n");
+		}
 		out.push_str("COMMIT;\n");
 		return out;
 	};
 	let table = ident::quote(name);
 	if c.schema() {
 		if !c.keep_old_schema {
-			out.push_str(&format!("DROP TABLE IF EXISTS {table};\n"));
+			writeln!(out, "DROP TABLE IF EXISTS {table};").ok();
 		}
 		let exists = if c.keep_old_schema {
 			" IF NOT EXISTS"
 		} else {
 			""
 		};
-		out.push_str(&format!("CREATE TABLE{exists} {table} (…);\n"));
+		writeln!(out, "CREATE TABLE{exists} {table} (…);").ok();
 	}
 	if c.data() {
 		let names = if c.column_names {
@@ -159,22 +167,21 @@ pub(super) fn sketch(c: DumpChoices, first: Option<(&str, &[String])>, more: usi
 			String::new()
 		};
 		if c.multi_row {
-			out.push_str(&format!("INSERT INTO {table}{names} VALUES (…),\n (…);\n"));
+			writeln!(out, "INSERT INTO {table}{names} VALUES (…),\n (…);").ok();
 		} else {
-			out.push_str(&format!(
-				"INSERT INTO {table}{names} VALUES (…);\nINSERT INTO {table}{names} VALUES (…);\n"
-			));
+			writeln!(
+				out,
+				"INSERT INTO {table}{names} VALUES (…);\nINSERT INTO {table}{names} VALUES (…);"
+			)
+			.ok();
 		}
 	}
 	if more > 0 {
-		out.push_str(&format!(
-			"-- the same for {more} more table{}\n",
-			if more == 1 { "" } else { "s" }
-		));
+		writeln!(out, "-- the same for {more} more table{}", if more == 1 { "" } else { "s" }).ok();
 	}
 	if c.schema() {
 		let drops = if c.keep_old_schema { "" } else { "DROP …; " };
-		out.push_str(&format!("-- views, indices, triggers: {drops}CREATE …;\n"));
+		writeln!(out, "-- views, indices, triggers: {drops}CREATE …;").ok();
 	}
 	out.push_str("COMMIT;\n");
 	out
@@ -192,6 +199,7 @@ fn listed(schema: &Schema) -> Vec<(ObjectId, bool)> {
 						.is_some_and(|p| p.eq_ignore_ascii_case("sqlite_"))
 				})
 				.map(|n| (ObjectId::main(n.clone()), false))
+				.chain(o.views.keys().map(|n| (ObjectId::main(n.clone()), true)))
 				.collect()
 		})
 		.unwrap_or_default()
@@ -271,9 +279,17 @@ impl Picks for ExportSql {
 }
 
 impl ExportSql {
-	/// The checked tables' names.
-	fn tables(&self) -> Vec<String> {
+	/// The checked objects' names (tables and views).
+	fn picked(&self) -> Vec<String> {
 		self.picker.selected().into_iter().map(|o| o.name).collect()
+	}
+
+	/// The checked tables' names (views are dumped regardless).
+	fn tables(&self) -> Vec<String> {
+		self.picked()
+			.into_iter()
+			.filter(|n| self.columns.iter().any(|(t, _)| t == n))
+			.collect()
 	}
 
 	/// The sketch of the script for the current choices.
@@ -349,7 +365,7 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 		"Tables",
 		listed(&schema),
 		&selected,
-		"No tables to export",
+		"No tables or views to export",
 	);
 	let opts = ui!(ui, root => <div class="sq-ex-opts"/>).root;
 
@@ -457,10 +473,10 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 	let Some(d) = super::get::<ExportSql>(app, id) else {
 		return;
 	};
-	let tables = d.tables();
+	let tables = d.picked();
 	let all = tables.len() == d.picker.len();
 	if tables.is_empty() {
-		super::error(app, id, Some("Please select at least one table."));
+		super::error(app, id, Some("Please select at least one table or view."));
 		return;
 	}
 	if let Some(path) = path {
@@ -527,6 +543,7 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 		.map(|n| n.to_string_lossy().into_owned())
 		.unwrap_or_default();
 	super::job(app, id, &format!("Exporting {file}…"), move |conn, meter| {
+		let _span = tracing::debug_span!("sqlite.export_sql", path = %path.display()).entered();
 		let result = export::dump_to_file(conn, &options, &path, &mut |p: Progress| {
 			meter.tick(p.done, p.total)
 		});
@@ -555,6 +572,7 @@ fn landed(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Result<(
 			);
 		},
 		Err(e) => {
+			tracing::warn!(path = %path.display(), "SQL export failed");
 			let message = e.to_string();
 			super::error(app, id, Some(&message));
 			toast_level(&mut app.ui, ToastLevel::Error, "Export cancelled or failed.", &message);
@@ -623,7 +641,7 @@ pub(super) fn state(d: &ExportSql) -> serde_json::Value {
 	let c = d.choices;
 	serde_json::json!({
 		"tables": d.picker.state(),
-		"selected": d.tables(),
+		"selected": d.picked(),
 		"what": what_code(c.what),
 		"column_names": c.column_names,
 		"multi_row": c.multi_row,
@@ -753,7 +771,8 @@ mod tests {
 			.into_iter()
 			.map(|(o, _)| o.name)
 			.collect();
-		assert_eq!(names, ["a", "b"]);
+		assert_eq!(names, ["a", "b", "vb"]);
+		assert_eq!(listed(conn.schema()).last().map(|(_, view)| *view), Some(true));
 		let columns = dumped_columns(conn.schema());
 		assert!(columns.contains(&(String::from("b"), vec![String::from("id"), String::from("v")])));
 	}
@@ -779,5 +798,25 @@ mod tests {
 			"BEGIN TRANSACTION;\nDROP TABLE IF EXISTS \"b\";\nCREATE TABLE \"b\" (…);\n-- the same \
 			 for 1 more table\n-- views, indices, triggers: DROP …; CREATE …;\nCOMMIT;\n"
 		);
+		// Only views checked: the dump still writes every view.
+		assert_eq!(sketch(base, None, 0), "BEGIN TRANSACTION;\n-- views: CREATE …;\nCOMMIT;\n");
+		assert_eq!(
+			sketch(DumpChoices { what: DumpWhat::DataOnly, ..base }, None, 0),
+			"BEGIN TRANSACTION;\nCOMMIT;\n"
+		);
+	}
+
+	/// A database holding only a view lists it and dumps it with nothing
+	/// but the view checked.
+	#[test]
+	fn a_view_only_database_dumps_its_views() {
+		let mut conn = Conn::new();
+		conn.open(Target::Memory, &OpenOptions::default()).unwrap();
+		conn.execute_clean("CREATE VIEW v AS SELECT 1;", Source::App).unwrap();
+		conn.reload_schema().unwrap();
+		assert_eq!(listed(conn.schema()), [(stencil_sqlite::ident::ObjectId::main("v"), true)]);
+		let c = DumpChoices::remembered(&DialogMemory::default());
+		let out = String::from_utf8(dumped(&conn, &c.options(Vec::new()))).unwrap();
+		assert!(out.contains("CREATE VIEW"), "{out}");
 	}
 }

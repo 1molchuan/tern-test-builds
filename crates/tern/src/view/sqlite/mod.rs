@@ -73,7 +73,11 @@ use stencil_window::{
 	DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
 };
 
-use super::{Tern, guard, keymap::SqliteChord, menus};
+use super::{
+	Tern, guard,
+	keymap::{SqliteChord, sqlite::tools::Key as ToolsKey},
+	menus,
+};
 use crate::{
 	session::{
 		Pane, Session,
@@ -104,6 +108,14 @@ pub struct Sqlite {
 	projects:    HashMap<u64, (PathBuf, String)>,
 	/// The identifier quotes last handed to the engine.
 	quotes:      Option<prefs::IdentQuotes>,
+	/// A close goes on after a question it asked was answered: the guard
+	/// keeps what the sequence settled so far ([`guard_close`]).
+	continuing:  bool,
+	/// Shift was held at the last key or pointer event (DB4S inverts a
+	/// recent entry's read-only mode with Shift).
+	shift:       bool,
+	/// The listener tracking [`Sqlite::shift`] is on the document.
+	listening:   bool,
 }
 
 impl Sqlite {
@@ -144,6 +156,42 @@ enum Ask {
 	},
 	/// An area's own question (its module answers).
 	Area(u64, AreaAsk),
+	/// The close sequence's project question for block `id`: 0 saves, 1
+	/// doesn't, 2 cancels.
+	Project(u64),
+	/// DB4S's "Collation needed! Proceed?" for block `id`'s collation
+	/// `name`: 0 proceeds and stops asking, 1 proceeds, 2 refuses.
+	Collation {
+		/// The block.
+		id:   u64,
+		/// The collation.
+		name: String,
+	},
+	/// Save Database As…: where block `id`'s database goes.
+	SaveAs(u64),
+}
+
+/// A step of a block's close sequence before its database's own question
+/// (DB4S `closeFiles`: SQL tabs, then the project, then the database).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+	/// The Edit Cell sheet's unapplied edit.
+	Cell,
+	/// Unsaved SQL tabs and running statements.
+	Tabs,
+	/// A changed project file.
+	Project,
+}
+
+/// The steps of a close sequence a block has settled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Cleared {
+	/// The cell edit.
+	cell:    bool,
+	/// The SQL tabs.
+	tabs:    bool,
+	/// The project.
+	project: bool,
 }
 
 /// An area's open dialog, answered through its module.
@@ -199,17 +247,32 @@ pub struct Status {
 	pub memory:    bool,
 	/// The database's text encoding (`UTF-8`, …).
 	pub encoding:  String,
+	/// The live values of the pragmas a project stores (DB4S counts a
+	/// change to them as a project change).
+	pub pragmas:   stencil_sqlite::project::Pragmas,
+	/// The attached databases, as a project stores them.
+	pub attached:  Vec<stencil_sqlite::project::Attached>,
+	/// Collations the database asked for that SQLite doesn't know and the
+	/// user hasn't allowed yet (DB4S's "Collation needed! Proceed?").
+	pub collations: Vec<String>,
 }
 
 impl Status {
 	/// `conn`'s status.
 	fn of(conn: &Conn) -> Self {
+		let mut live = Project::default();
+		if let Err(e) = live.sync_from(conn) {
+			tracing::warn!(error = %e, "couldn't read the project's live state");
+		}
 		Self {
-			dirty:     conn.dirty(),
-			can_undo:  conn.can_undo(),
-			read_only: conn.read_only(),
-			memory:    conn.is_memory(),
-			encoding:  conn.encoding().unwrap_or_default(),
+			dirty:      conn.dirty(),
+			can_undo:   conn.can_undo(),
+			read_only:  conn.read_only(),
+			memory:     conn.is_memory(),
+			encoding:   conn.encoding().unwrap_or_default(),
+			pragmas:    live.pragmas,
+			attached:   live.attached,
+			collations: conn.pending_collations(),
 		}
 	}
 }
@@ -262,7 +325,7 @@ pub struct SqliteView {
 	pub id:          u64,
 	/// `.tn-sql`, in the pane body.
 	pub root:        NodeId,
-	/// `.sq-bar`, in the pane header.
+	/// `.sq-bar`, the block's toolbar (its body's top row).
 	pub bar:         NodeId,
 	/// The location (`dir/` + name).
 	loc:             NodeId,
@@ -327,6 +390,22 @@ pub struct SqliteView {
 	settled:         bool,
 	/// Close questions waiting for this block's write to land.
 	then:            Option<Then>,
+	/// The close its sequence waits on while a step's question is open.
+	closing:         Option<Then>,
+	/// The close sequence's steps settled since the close began.
+	cleared:         Cleared,
+	/// A collation question is open.
+	asking_collation: bool,
+	/// Collations the user refused (asked no more on this connection).
+	refused:         Vec<String>,
+	/// The watch on a read-only database's file (the Databases preference
+	/// "Refresh read-only databases").
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	watch:           Option<stencil_platform::watch::FileWatch>,
+	/// Set by the watch when the file changed; the next poll refreshes.
+	file_changed:    Arc<std::sync::atomic::AtomicBool>,
+	/// The database's path as the log names it, once it opened.
+	log_path:        Option<String>,
 	/// The Database Structure area.
 	pub structure:   structure::StructureView,
 	/// The Browse Data area.
@@ -374,12 +453,16 @@ struct Shown {
 	busy:   bool,
 }
 
-impl SqliteView {
-	/// The header bar, which the stage puts in the pane header.
-	pub const fn toolbar(&self) -> NodeId {
-		self.bar
+impl Drop for SqliteView {
+	/// The connection goes with the view: its database closes.
+	fn drop(&mut self) {
+		if let Some(path) = &self.log_path {
+			tracing::info!(id = self.id, path = %path, "database closed");
+		}
 	}
+}
 
+impl SqliteView {
 	/// Whether keyboard focus is inside the block (its body or its bar).
 	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
 		ui.focused().is_some_and(|f| {
@@ -431,16 +514,17 @@ impl SqliteView {
 		let Some(db) = &self.db else {
 			return;
 		};
+		let done = done.into();
+		tracing::debug!(id = self.id, job = %done, ?reload, "job queued");
 		let pending = db.call(move |c| {
+			let _span = tracing::debug_span!("block_job").entered();
 			let result = job(c).map_err(|e| e.to_string());
 			let schema = (reload == Reload::Schema)
 				.then(|| c.reload_schema().ok().map(|()| c.schema().clone()))
 				.flatten();
 			Landed { result, status: Status::of(c), schema }
 		});
-		self
-			.jobs
-			.push(Job { done: done.into(), changes: true, pending });
+		self.jobs.push(Job { done, changes: true, pending });
 	}
 
 	/// Puts a schema read just now in place.
@@ -459,6 +543,11 @@ pub fn open_options(settings: &SqliteSettings) -> OpenOptions {
 		extensions: settings.extensions.iter().map(PathBuf::from).collect(),
 		startup_sql: settings.startup_sql.clone(),
 		encoding: encoding(&settings.encoding),
+		collations: if settings.dont_ask_collation {
+			stencil_sqlite::conn::Collations::Fallback
+		} else {
+			stencil_sqlite::conn::Collations::Ask
+		},
 		..OpenOptions::default()
 	}
 }
@@ -486,11 +575,12 @@ fn conn_target(block: &SqliteBlock) -> stencil_sqlite::conn::Target {
 	}
 }
 
-/// Mounts SQLite block `id`'s view into its pane body; the stage puts
-/// [`SqliteView::toolbar`] in the pane header.
+/// Mounts SQLite block `id`'s view into its pane body: its toolbar, then
+/// the areas, the sheet, the log drawer and the state card.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> SqliteView {
 	let bar = ui!(ui, body =>
-		<div class="sq-bar">
+		<div class="sq-bar" role="toolbar" aria-label="Database">
+			<span class="sq-ic" aria-hidden="true"><i:database/></span>
 			<span ref=loc class="sq-loc"><span ref=dir class="sq-dir"/><span ref=name class="sq-name"/></span>
 			<span ref=dot class="sq-dot" role="img" aria-label="Unwritten changes" title="Unwritten changes  ⌘S"/>
 			<span ref=ro class="sq-chip ro" title="Opened read-only: changes can't be written">"read-only"</span>
@@ -553,7 +643,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 	let r = ui!(ui, body =>
 		<div class="tn-sql" role="region" aria-label="SQLite database" tabindex="-1"
 			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}>
-			<div class="sq-main">
+			<div ref=main class="sq-main">
 				<div ref=areas class="sq-areas"/>
 				<aside ref=sheet class="sq-sheet" aria-label="Sheet">
 					<div class="sq-grip" title="Drag to resize"
@@ -575,6 +665,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 			<div ref=state class="sq-state"/>
 		</div>
 	);
+	// The toolbar is the block's top row (block chrome, like a git or file
+	// block's), over the areas.
+	ui.insert_before(r.root, bar.root, Some(r.main));
 	let sheet_modes = Segmented::default()
 		.options(
 			Sheet::ALL
@@ -634,6 +727,14 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		project: None,
 		settled: false,
 		then: None,
+		closing: None,
+		cleared: Cleared::default(),
+		asking_collation: false,
+		refused: Vec::new(),
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		watch: None,
+		file_changed: Arc::default(),
+		log_path: None,
 		structure,
 		browse,
 		execute,
@@ -660,19 +761,38 @@ fn chord_title(chord: SqliteChord) -> String {
 	}
 }
 
-/// Starts block `id`'s database as its block says: a new or opened block
-/// opens at once, a restored one when the settings reopen restored blocks
-/// (else it waits for Open). Called once the view mounted.
+/// Starts block `id`'s database as its block says: a new or opened block,
+/// or one the command line opened ([`SqliteBlock::startup`]), opens at
+/// once; a restored one when the settings reopen restored blocks (else it
+/// waits for Open). Called once the view mounted.
 pub fn start(app: &mut Tern, id: u64) {
 	let Some(block) = app.session.pane(id).and_then(Pane::sqlite).cloned() else {
 		return;
 	};
-	let project = app.sqlite.projects.remove(&id);
+	let mut project = app.sqlite.projects.remove(&id);
+	// A project opened from the command line: its file, read here.
+	if project.is_none()
+		&& block.startup.as_ref().is_some_and(|s| s.project)
+		&& let Some(file) = &block.project_file
+	{
+		match std::fs::read_to_string(file) {
+			Ok(xml) => project = Some((file.clone(), xml)),
+			Err(e) => {
+				tracing::warn!(id, path = %file.display(), error = %e, "couldn't read the project");
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					"Couldn't read the project",
+					&e.to_string(),
+				);
+			},
+		}
+	}
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.project = project;
 	}
 	let reopen = app.session.settings.sqlite.reopen_on_restore;
-	if block.start != Start::Restored || reopen {
+	if block.start != Start::Restored || reopen || block.startup.is_some() {
 		begin_open(app, id);
 	}
 	app.session.sqlite_started(id);
@@ -691,8 +811,12 @@ fn begin_open(app: &mut Tern, id: u64) {
 	};
 	let target = conn_target(&block);
 	let project = view.project.clone();
+	tracing::debug!(id, read_only = block.target.read_only(), project = project.is_some(), "opening database");
 	let db = view.db.get_or_insert_with(|| Db::spawn(wake));
-	view.opening = Some(db.call(move |c| open_job(c, target, &options, project)));
+	view.opening = Some(db.call(move |c| {
+		let _span = tracing::debug_span!("open_database", id).entered();
+		open_job(c, target, &options, project)
+	}));
 	view.phase = Phase::Opening;
 	view.settled = false;
 }
@@ -780,9 +904,223 @@ pub fn poll(app: &mut Tern) {
 		landed |= area_poll(app, id);
 		landed |= dialogs::poll(app, id);
 		landed |= cell::poll(app, id);
+		landed |= poll_file(app, id);
+		ask_collation(app, id);
 	}
 	if landed {
 		app.render();
+	}
+}
+
+/// Refreshes block `id` when its watched file changed on disk (a
+/// read-only database another program writes, DB4S's watcher): the
+/// schema again and every shown row; whether it did.
+fn poll_file(app: &mut Tern, id: u64) -> bool {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return false;
+	};
+	if !view.file_changed.swap(false, std::sync::atomic::Ordering::Relaxed) || !view.is_open() {
+		return false;
+	}
+	tracing::debug!(id, "database file changed on disk, refreshing");
+	view.exec("", Reload::Schema, |_| Ok(String::new()));
+	true
+}
+
+/// Keeps a watch on each read-only database's file while the Databases
+/// preference "Refresh read-only databases" is on (DB4S `db/watcher`),
+/// and none otherwise.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn sync_watches(app: &mut Tern) {
+	let on = app.session.settings.sqlite.watch_read_only;
+	let wake = app.sqlite.wake();
+	let Tern { session, stage, .. } = app;
+	for view in stage.sqlite_views() {
+		let path = session
+			.pane(view.id)
+			.and_then(Pane::sqlite)
+			.and_then(|b| b.target.path().map(Path::to_path_buf));
+		let want = on && view.is_open() && view.status.read_only;
+		match (want, path, view.watch.is_some()) {
+			(true, Some(path), false) => {
+				let changed = Arc::clone(&view.file_changed);
+				let wake = wake.clone();
+				let sink: stencil_platform::watch::Sink = Box::new(move |_events| {
+					changed.store(true, std::sync::atomic::Ordering::Relaxed);
+					wake();
+				});
+				match stencil_platform::watch::files(WATCH_LATENCY, sink) {
+					Ok(watch) => {
+						watch.add(&path);
+						tracing::debug!(id = view.id, path = %path.display(), "watching database file");
+						view.watch = Some(watch);
+					},
+					Err(e) => {
+						tracing::warn!(id = view.id, path = %path.display(), error = %e, "can't watch database file");
+					},
+				}
+			},
+			(false, _, true) | (_, None, true) => {
+				tracing::debug!(id = view.id, "stopped watching database file");
+				view.watch = None;
+			},
+			_ => {},
+		}
+	}
+}
+
+/// No file watching on this platform.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+const fn sync_watches(_app: &mut Tern) {}
+
+/// How long the database watch gathers changes before it reports (a
+/// writer's burst refreshes once).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const WATCH_LATENCY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Asks about the first collation block `id`'s database needs that SQLite
+/// doesn't know (DB4S `requestCollation`), unless the preference says not
+/// to ask: then the stand-in is allowed for every collation at once.
+fn ask_collation(app: &mut Tern, id: u64) {
+	let dont_ask = app.session.settings.sqlite.dont_ask_collation;
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	// Asked already, or a job (an allowed stand-in) may still answer it.
+	if view.asking_collation || !view.is_open() || view.opening.is_some() || !view.jobs.is_empty() {
+		return;
+	}
+	let Some(name) = view
+		.status
+		.collations
+		.iter()
+		.find(|c| !view.refused.contains(c))
+		.cloned()
+	else {
+		return;
+	};
+	if dont_ask {
+		allow_collation(view, None);
+		return;
+	}
+	view.asking_collation = true;
+	tracing::debug!(id, "asking about an unknown collation");
+	let dialog = app.system.message_box(MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Collation needed! Proceed?")),
+		message:  format!(
+			"A table in this database requires a special collation function “{name}” that this \
+			 application can't provide without further knowledge."
+		),
+		detail:   Some(String::from(
+			"If you choose to proceed, be aware bad things can happen to your database. Create a \
+			 backup!",
+		)),
+		buttons:  vec![
+			String::from("Yes. Don't ask again"),
+			String::from("Yes"),
+			String::from("No"),
+		],
+		default:  2,
+		cancel:   Some(2),
+		checkbox: None,
+	});
+	app.sqlite.asks.push((dialog, Ask::Collation { id, name }));
+}
+
+/// Registers DB4S's stand-in for collation `name` (every one asked for
+/// with `None`, the policy then standing in from now on) on `view`'s
+/// connection; the schema and the shown rows read again, so what failed
+/// for want of it runs again.
+fn allow_collation(view: &mut SqliteView, name: Option<String>) {
+	view.exec("", Reload::Schema, move |c| {
+		match name {
+			Some(name) => c.allow_collation(&name)?,
+			None => c.set_collation_policy(stencil_sqlite::conn::Collations::Fallback)?,
+		}
+		Ok(String::new())
+	});
+}
+
+/// The collation question answered with `button`.
+fn answer_collation(app: &mut Tern, id: u64, name: String, button: usize) {
+	if button == 0 {
+		app.session.settings.sqlite.dont_ask_collation = true;
+		app.session.save_settings();
+	}
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	view.asking_collation = false;
+	match button {
+		0 => allow_collation(view, None),
+		1 => allow_collation(view, Some(name)),
+		_ => {
+			tracing::debug!(id, "unknown collation refused");
+			view.refused.push(name);
+		},
+	}
+}
+
+/// Runs what the command line asked of block `id` once its database
+/// opened (DB4S `Application`): each SQL file as it comes, then Browse
+/// Data on the table, then Import CSV with the files.
+fn run_startup(app: &mut Tern, id: u64) {
+	let Some(startup) = app.session.take_sqlite_startup(id) else {
+		return;
+	};
+	let _span = tracing::debug_span!("startup", id, sql = startup.sql.len(), csv = startup.import_csv.len()).entered();
+	for path in &startup.sql {
+		let name = path
+			.file_name()
+			.map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+		let sql = match std::fs::read_to_string(path) {
+			Ok(sql) => sql,
+			Err(e) => {
+				tracing::warn!(id, path = %path.display(), error = %e, "couldn't read startup SQL");
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					&format!("Couldn't read {name}"),
+					&e.to_string(),
+				);
+				continue;
+			},
+		};
+		if let Some(view) = app.stage.sqlite_mut(id) {
+			view.exec(format!("Ran {name}"), Reload::Schema, move |c| {
+				stencil_sqlite::run::batch(c, &sql, stencil_sqlite::run::Batch::Clean, &mut |_| true)
+					.map(|()| String::new())
+			});
+		}
+	}
+	if let Some(table) = &startup.table {
+		browse::show_table(app, id, &stencil_sqlite::ObjectId::main(table.clone()));
+		show_area(app, id, Area::Browse);
+	}
+	if !startup.import_csv.is_empty() {
+		dialogs::import_csv_paths(app, id, startup.import_csv);
+	}
+}
+
+/// Follows Shift on the document, so a recent entry chosen with it held
+/// opens with read-only inverted (DB4S's `keyboardModifiers`): the native
+/// menu's choice carries no modifiers.
+fn listen_shift(app: &mut Tern) {
+	if app.sqlite.listening {
+		return;
+	}
+	app.sqlite.listening = true;
+	let root = app.ui.body();
+	for kind in [
+		stencil_ui::EventKind::KeyDown,
+		stencil_ui::EventKind::KeyUp,
+		stencil_ui::EventKind::PointerMove,
+		stencil_ui::EventKind::PointerDown,
+	] {
+		app.ui.on(root, kind, |app: &mut Tern, ev: &mut Event| {
+			app.sqlite.shift = ev.mods.shift;
+		});
 	}
 }
 
@@ -804,7 +1142,15 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 			let from_project = view.project.take().map(|(path, _)| path);
 			let warnings = opened.warnings;
 			if let Some(project) = opened.project {
+				// The project's main tab shows (DB4S `current_tab`).
+				let area = project
+					.main_tabs
+					.get(project.current_main_tab)
+					.and_then(|name| Area::from_db4s(name));
 				app.session.update_sqlite_project(id, |p| *p = project);
+				if let Some(area) = area {
+					app.session.set_sqlite_area(id, area);
+				}
 			}
 			if let Some(path) = &from_project {
 				app.session.set_sqlite_project_file(id, Some(path.clone()));
@@ -814,6 +1160,14 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 				// A created file opens as itself from now on.
 				if block.start == Start::Create {
 					app.session.sqlite_started(id);
+				}
+				let path = block
+					.target
+					.path()
+					.map_or_else(|| String::from(":memory:"), |p| p.display().to_string());
+				if let Some(view) = app.stage.sqlite_mut(id) {
+					tracing::info!(id, path = %path, read_only = view.status.read_only, "database opened");
+					view.log_path = Some(path);
 				}
 				remember(app, &block, from_project.as_deref());
 			}
@@ -830,8 +1184,13 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 				);
 			}
 		},
-		Err(message) => view.phase = Phase::Failed(message),
+		Err(message) => {
+			tracing::warn!(id, "database didn't open");
+			view.phase = Phase::Failed(message);
+			return true;
+		},
 	}
+	run_startup(app, id);
 	true
 }
 
@@ -883,7 +1242,10 @@ fn poll_jobs(app: &mut Tern, id: u64) -> bool {
 		match done.result {
 			Ok(detail) if !job.done.is_empty() => toasts.push((ToastLevel::Success, job.done, detail)),
 			Ok(_) => {},
-			Err(message) => toasts.push((ToastLevel::Error, failed(&job.done), message)),
+			Err(message) => {
+				tracing::warn!(id, job = %job.done, "job failed");
+				toasts.push((ToastLevel::Error, failed(&job.done), message));
+			},
 		}
 	}
 	let then = view
@@ -944,7 +1306,10 @@ fn area_poll(app: &mut Tern, id: u64) -> bool {
 /// Brings every SQLite block's view up to date with its block, the
 /// settings and its connection.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("sqlite_sync").entered();
 	sync_quotes(app);
+	listen_shift(app);
+	sync_watches(app);
 	execute::prepare(app);
 	let starting: Vec<u64> = app
 		.stage
@@ -954,6 +1319,18 @@ pub fn sync(app: &mut Tern) {
 		.collect();
 	for id in starting {
 		start(app, id);
+	}
+	// A command line asking more of a block already open (`tern db` on a
+	// database a block shows): it runs now.
+	let asked: Vec<u64> = app
+		.stage
+		.sqlite_views_ref()
+		.filter(|v| v.is_open() && v.opening.is_none())
+		.filter(|v| block_of(&app.session, v.id).is_some_and(|b| b.startup.is_some()))
+		.map(|v| v.id)
+		.collect();
+	for id in asked {
+		run_startup(app, id);
 	}
 	let Tern { ui, session, stage, .. } = app;
 	let settings = &session.settings.sqlite;
@@ -1184,10 +1561,30 @@ fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 }
 
-/// Shows `area` in block `id`.
+/// Shows `area` in block `id`; the project keeps it as its current main
+/// tab (DB4S `current_tab`).
 pub fn show_area(app: &mut Tern, id: u64, area: Area) {
 	app.session.set_sqlite_area(id, area);
+	app.session
+		.update_sqlite_project(id, |p| set_main_tab(p, area));
 	app.render();
+}
+
+/// Records `area` as `project`'s current main tab, every area open as
+/// DB4S's main tabs are when the project has none listed.
+pub fn set_main_tab(project: &mut Project, area: Area) {
+	if project.main_tabs.is_empty() {
+		project.main_tabs = Area::ALL.iter().map(|a| a.db4s().to_owned()).collect();
+	}
+	let name = area.db4s();
+	let at = match project.main_tabs.iter().position(|t| t == name) {
+		Some(at) => at,
+		None => {
+			project.main_tabs.push(name.to_owned());
+			project.main_tabs.len() - 1
+		},
+	};
+	project.current_main_tab = at;
 }
 
 /// Shows `sheet` (or none) in block `id`.
@@ -1237,7 +1634,7 @@ fn grip_down(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// Follows the pointer with block `id`'s sheet edge (dragging left widens
 /// the sheet), within the block.
-fn grip_move(app: &mut Tern, id: u64, ev: &mut Event) {
+fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return;
 	};
@@ -1260,7 +1657,7 @@ fn grip_move(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// Ends block `id`'s sheet drag; the width stays with the block.
-fn grip_up(app: &mut Tern, id: u64, ev: &mut Event) {
+fn grip_up(app: &mut Tern, id: u64, ev: &Event) {
 	app.ui.remove_class(ev.current, "dragging");
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.grip = None;
@@ -1290,6 +1687,86 @@ pub fn write(app: &mut Tern, id: u64) {
 			None => return,
 		},
 	});
+	app.render();
+}
+
+/// Save Database As… on block `id` (DB4S `fileSaveAs`): asks where, then
+/// copies the database there through SQLite's backup and goes on with
+/// the copy. Refused while changes wait for Write Changes, as DB4S
+/// disables it then.
+pub fn ask_save_as(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.sqlite(id).filter(|v| v.is_open()) else {
+		return;
+	};
+	if view.status.dirty {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Write or revert the changes first",
+			"Save database as copies the database as it was last written.",
+		);
+		return;
+	}
+	let block = app.session.pane(id).and_then(Pane::sqlite);
+	let name = block
+		.and_then(|b| b.target.path())
+		.and_then(Path::file_name)
+		.map_or_else(|| String::from("database.db"), |n| n.to_string_lossy().into_owned());
+	let dialog = app.system.save_dialog(SaveDialog {
+		title: Some(String::from("Save database as")),
+		button: Some(String::from("Save")),
+		directory: dialog_dir(app),
+		name: Some(name),
+		filters: filters(&app.session.settings.sqlite)
+			.into_iter()
+			.filter(|f| !f.extensions.iter().any(|e| e == prefs::PROJECT_EXTENSION))
+			.collect(),
+		..SaveDialog::default()
+	});
+	app.sqlite.asks.push((dialog, Ask::SaveAs(id)));
+}
+
+/// Copies block `id`'s database to `path` (replacing a file there, which
+/// the save dialog confirmed) and continues on the copy.
+pub fn save_as(app: &mut Tern, id: u64, path: &Path) {
+	let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+	let Some(view) = app
+		.stage
+		.sqlite_mut(id)
+		.filter(|v| v.is_open() && !v.status.dirty)
+	else {
+		return;
+	};
+	tracing::debug!(id, path = %path.display(), "saving database as");
+	let (to, shown) = (path.clone(), crate::session::display_path(&path));
+	tools::run(
+		view,
+		String::from("Saved the database"),
+		String::from("Couldn't save the database"),
+		Reload::Schema,
+		move |c| {
+			let _span = tracing::debug_span!("save_database_as").entered();
+			c.save_as(&to, &mut |_| true)?;
+			Ok(shown)
+		},
+		tools::Then::SavedAs { path },
+	);
+	app.render();
+}
+
+/// Save Database As… worked: block `id` holds `path` now (writable, as
+/// the connection reopened it), the recent list names it (DB4S
+/// `setCurrentFile`, `addToRecentFilesMenu`).
+pub fn saved_as(app: &mut Tern, id: u64, path: PathBuf) {
+	tracing::info!(id, path = %path.display(), "database saved as");
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.log_path = Some(path.display().to_string());
+	}
+	app.session
+		.set_sqlite_target(id, Target::File { path, read_only: false });
+	if let Some(block) = app.session.pane(id).and_then(Pane::sqlite).cloned() {
+		remember(app, &block, None);
+	}
 	app.render();
 }
 
@@ -1375,17 +1852,121 @@ fn needs_asking(view: &SqliteView, block: &SqliteBlock) -> bool {
 	view.status.dirty || (matches!(block.target, Target::Memory) && !view.schema.is_empty())
 }
 
-/// The guard's SQLite part: when closing `target` would drop unwritten
-/// changes (or in-memory data), asks Write / Discard / Cancel and returns
-/// true (the answer goes on with the close); false lets the guard go on.
+/// The guard's SQLite part: asks before closing `target` drops anything.
+///
+/// One cancellable sequence per close, block by block in DB4S's order
+/// (`closeFiles`): the Edit Cell sheet's unapplied edit, unsaved SQL tabs
+/// and running statements (`execute::guard_close`, honoring "Ask about SQL
+/// tabs"), a changed project file (Save / Don't Save / Cancel), then
+/// every block's unwritten changes or in-memory data at once (Write /
+/// Discard / Cancel). Returns true while a question is open (its answer
+/// goes on with the close, each settled step kept); false lets the guard
+/// go on. Cancelling any step keeps everything open, a project
+/// association included.
 pub fn guard_close(app: &mut Tern, target: guard::Target) -> bool {
-	ask_close(app, &blocks_of(app, target), Then::Close(target))
+	let blocks = blocks_of(app, target);
+	sequence(app, &blocks, Then::Close(target))
 }
 
 /// [`guard_close`] for quitting: true while it asks (the answer quits).
 pub fn guard_quit(app: &mut Tern) -> bool {
 	let blocks: Vec<u64> = app.stage.sqlite_views_ref().map(|v| v.id).collect();
-	ask_close(app, &blocks, Then::Quit)
+	sequence(app, &blocks, Then::Quit)
+}
+
+/// The close sequence over `blocks` toward `then`: a fresh close starts
+/// every block's steps over, one going on after an answer keeps them.
+fn sequence(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
+	let continuing = std::mem::take(&mut app.sqlite.continuing);
+	let _span = tracing::debug_span!("close_sequence", blocks = blocks.len(), continuing).entered();
+	if !continuing {
+		for &id in blocks {
+			if let Some(view) = app.stage.sqlite_mut(id) {
+				view.cleared = Cleared::default();
+				view.closing = None;
+				view.settled = false;
+			}
+		}
+	}
+	for &id in blocks {
+		if ask_steps(app, id, then) {
+			return true;
+		}
+	}
+	ask_close(app, blocks, then)
+}
+
+/// Block `id`'s steps before its database's question; whether one asks
+/// now (its answer goes on with `then`).
+fn ask_steps(app: &mut Tern, id: u64, then: Then) -> bool {
+	let Some(done) = app.stage.sqlite(id).map(|v| v.cleared) else {
+		return false;
+	};
+	// Each guard runs its `then` at once when it has nothing to ask.
+	if !done.cell && cell::resolve_then(app, id, move |app: &mut Tern| cleared(app, id, Stage::Cell))
+	{
+		wait_on(app, id, then);
+		return true;
+	}
+	if !done.tabs
+		&& execute::guard_close(app, id, move |app: &mut Tern| cleared(app, id, Stage::Tabs))
+	{
+		wait_on(app, id, then);
+		return true;
+	}
+	if !done.project {
+		if project::modified(app, id)
+			&& let Some(dialog) = project::ask_close(app, id)
+		{
+			app.sqlite.asks.push((dialog, Ask::Project(id)));
+			wait_on(app, id, then);
+			return true;
+		}
+		if let Some(view) = app.stage.sqlite_mut(id) {
+			view.cleared.project = true;
+		}
+	}
+	false
+}
+
+/// Block `id`'s close sequence waits on a question toward `then`.
+fn wait_on(app: &mut Tern, id: u64, then: Then) {
+	tracing::debug!(id, "close waits on a question");
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.closing = Some(then);
+	}
+}
+
+/// Step `stage` of block `id`'s close sequence is settled (answered, or
+/// nothing to ask); a close waiting on it goes on.
+pub fn cleared(app: &mut Tern, id: u64, stage: Stage) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	match stage {
+		Stage::Cell => view.cleared.cell = true,
+		Stage::Tabs => view.cleared.tabs = true,
+		Stage::Project => view.cleared.project = true,
+	}
+	if let Some(then) = view.closing.take() {
+		tracing::debug!(id, ?stage, "close step answered, going on");
+		continue_close(app, then);
+	}
+}
+
+/// The close sequence's project question answered with `button`.
+fn answer_project(app: &mut Tern, id: u64, button: usize) {
+	match button {
+		// The save lands in `project::saved`, which goes on.
+		0 => project::save(app, id, true),
+		1 => cleared(app, id, Stage::Project),
+		_ => {
+			tracing::debug!(id, "close cancelled at the project");
+			if let Some(view) = app.stage.sqlite_mut(id) {
+				view.closing = None;
+			}
+		},
+	}
 }
 
 /// The SQLite blocks closing `target` closes.
@@ -1499,12 +2080,14 @@ fn answer_close(app: &mut Tern, blocks: &[u64], writes: bool, then: Then, button
 	}
 }
 
-/// Goes on with a close once every block it waited for settled.
+/// Goes on with a close once every block it waited for settled; the
+/// guard it runs again keeps the steps settled so far.
 fn continue_close(app: &mut Tern, then: Then) {
 	let waiting = app.stage.sqlite_views_ref().any(|v| v.then == Some(then));
 	if waiting {
 		return;
 	}
+	app.sqlite.continuing = true;
 	match then {
 		Then::Close(guard::Target::Window) => {
 			if !guard::window_requested(app) {
@@ -1514,6 +2097,9 @@ fn continue_close(app: &mut Tern, then: Then) {
 		Then::Close(target) => guard::close(app, target),
 		Then::Quit => super::commands::Command::Quit.run(app),
 	}
+	// A guard that returned before reaching the sequence (a locked
+	// session) leaves no flag behind.
+	app.sqlite.continuing = false;
 	app.render();
 }
 
@@ -1548,6 +2134,18 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		(Ask::Revert(block), DialogResult::Message { button: 0, .. }) => revert(app, block),
 		(Ask::Close { blocks, writes, then }, DialogResult::Message { button, .. }) => {
 			answer_close(app, &blocks, writes, then, *button);
+		},
+		(Ask::Project(block), DialogResult::Message { button, .. }) => {
+			answer_project(app, block, *button);
+		},
+		(Ask::Project(block), _) => answer_project(app, block, 2),
+		(Ask::Collation { id: block, name }, DialogResult::Message { button, .. }) => {
+			answer_collation(app, block, name, *button);
+		},
+		(Ask::Collation { id: block, name }, _) => answer_collation(app, block, name, 2),
+		(Ask::SaveAs(block), DialogResult::Save(Some(path))) => {
+			note_dir(app, path);
+			save_as(app, block, path);
 		},
 		(Ask::Area(block, AreaAsk::Dialogs(asked)), result) => {
 			dialogs::answer(app, block, asked, result);
@@ -1655,30 +2253,43 @@ pub fn open_dialog(app: &mut Tern, read_only: bool) {
 }
 
 /// The recent databases as menu items (newest first; DB4S's Open Recent:
-/// missing files left out, read-only ones marked, ⇧ inverts read-only
-/// through the alternate item), then Clear.
+/// missing files left out, read-only ones marked, the first nine with
+/// their keys; Shift held while choosing one inverts its read-only
+/// mode), then Clear.
 pub fn recent_items(app: &Tern) -> Vec<MenuItem<Tern>> {
 	let mut items: Vec<MenuItem<Tern>> = app
 		.session
 		.settings
 		.sqlite
 		.recent_existing()
-		.map(|r| {
+		.enumerate()
+		.map(|(n, r)| {
 			let path = PathBuf::from(&r.path);
 			let read_only = r.read_only;
 			let label = path
 				.file_name()
 				.map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned());
-			let sub = if read_only {
-				format!("{} · read-only", short_dir(&path))
-			} else {
-				short_dir(&path)
+			let keys = u8::try_from(n)
+				.ok()
+				.map(|n| {
+					super::keymap::label(&super::keymap::shown_caps(&super::keymap::Action::Sqlite(
+						SqliteChord::Tools(ToolsKey::Recent(n)),
+					)))
+				})
+				.filter(|k| !k.is_empty() && n < 9);
+			let dir = short_dir(&path);
+			let sub = match (read_only, keys) {
+				(true, Some(k)) => format!("{dir} · read-only · {k}"),
+				(true, None) => format!("{dir} · read-only"),
+				(false, Some(k)) => format!("{dir} · {k}"),
+				(false, None) => dir,
 			};
 			MenuItem::new(label)
 				.lead(Icon::Database)
 				.sub(sub)
 				.on_click(move |app: &mut Tern| {
-					open_path(app, &path, read_only, Where::Default);
+					let flip = app.sqlite.shift;
+					open_recent_path(app, &path, read_only != flip);
 				})
 		})
 		.collect();
@@ -1693,6 +2304,39 @@ pub fn recent_items(app: &Tern) -> Vec<MenuItem<Tern>> {
 		}));
 	}
 	items
+}
+
+/// Recent entry `n` (0-based, among those that exist), as DB4S's
+/// numbered Open Recent actions count them.
+pub fn recent_entry(app: &Tern, n: u8) -> Option<prefs::Recent> {
+	app.session
+		.settings
+		.sqlite
+		.recent_existing()
+		.nth(usize::from(n))
+		.cloned()
+}
+
+/// Opens recent entry `n` (DB4S's ⌃1…⌃9), with read-only inverted when
+/// `flip` (⌃⇧1…⌃⇧9).
+pub fn open_recent_entry(app: &mut Tern, n: u8, flip: bool) {
+	if let Some(r) = recent_entry(app, n) {
+		open_recent_path(app, Path::new(&r.path), r.read_only != flip);
+	}
+}
+
+/// Opens recent file `path` read-only or not, saying so (DB4S "Opened
+/// '%1' in read-only mode from recent file list").
+fn open_recent_path(app: &mut Tern, path: &Path, read_only: bool) {
+	tracing::debug!(read_only, "opening a recent database");
+	if open_path(app, path, read_only, Where::Default).is_some() && read_only {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Opened read-only from the recent list",
+			&crate::session::display_path(path),
+		);
+	}
 }
 
 /// `path`'s folder as a menu row says it (`~/data`).
@@ -1713,44 +2357,53 @@ pub fn open_recent(app: &mut Tern) {
 
 /// Whether `path` (a local file) is a database or project Tern opens in a
 /// SQLite block: by extension (the settings' file types), by SQLite's
-/// header, or a `.sqbpro`.
+/// header, or a `.sqbpro` ([`SqliteSettings::opens`], which the daemon's
+/// `tern open` asks too).
 pub fn opens(settings: &SqliteSettings, path: &Path) -> bool {
-	if path.is_dir() {
-		return false;
-	}
-	if is_project(path) || settings.is_database_name(path) {
-		return true;
-	}
-	let mut head = [0_u8; 16];
-	std::fs::File::open(path)
-		.and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
-		.is_ok_and(|()| prefs::is_database_header(&head))
-}
-
-/// Whether `path` names a DB4S project file.
-fn is_project(path: &Path) -> bool {
-	path
-		.extension()
-		.is_some_and(|e| e.eq_ignore_ascii_case(prefs::PROJECT_EXTENSION))
+	settings.opens(path)
 }
 
 /// Opens database (or project) `path` in a SQLite block where `how`
-/// says; returns the block.
+/// says (read-only with `read_only`; a project's own read-only flag adds
+/// to it); returns the block.
 pub fn open_path(app: &mut Tern, path: &Path, read_only: bool, how: Where) -> Option<u64> {
+	open_with(app, path, read_only, None, how)
+}
+
+/// [`open_path`] for the command line (`tern db`): once the database
+/// opened, the block runs `startup` (its SQL files, table and imports). A
+/// block already showing the database the same way runs it now.
+pub fn open_with(
+	app: &mut Tern,
+	path: &Path,
+	read_only: bool,
+	startup: Option<crate::session::sqlite::Startup>,
+	how: Where,
+) -> Option<u64> {
 	let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-	if is_project(&path) {
-		return open_project(app, &path, how);
+	let _span = tracing::debug_span!("open_database_path", read_only, startup = startup.is_some()).entered();
+	let id = if prefs::is_project(&path) {
+		open_project(app, &path, read_only, how)?
+	} else {
+		app.session
+			.new_sqlite(Target::File { path, read_only }, Start::Open, how)
+	};
+	if let Some(startup) = startup {
+		app.session.set_sqlite_startup(id, startup);
+		// A block already open (reused) runs it at once; a new one once
+		// its database opened.
+		if app.stage.sqlite(id).is_some_and(SqliteView::is_open) {
+			run_startup(app, id);
+		}
 	}
-	let id = app
-		.session
-		.new_sqlite(Target::File { path, read_only }, Start::Open, how);
 	app.render();
 	Some(id)
 }
 
-/// Opens DB4S project `path`: its database in a new block, then the
-/// project's pragmas, attachments and settings.
-fn open_project(app: &mut Tern, path: &Path, how: Where) -> Option<u64> {
+/// Opens DB4S project `path`: its database in a new block (read-only
+/// when the project or `read_only` says), then the project's pragmas,
+/// attachments and settings.
+fn open_project(app: &mut Tern, path: &Path, read_only: bool, how: Where) -> Option<u64> {
 	let xml = match std::fs::read_to_string(path) {
 		Ok(xml) => xml,
 		Err(e) => {
@@ -1775,7 +2428,7 @@ fn open_project(app: &mut Tern, path: &Path, how: Where) -> Option<u64> {
 			return None;
 		},
 	};
-	let target = Target::File { path: head.db, read_only: head.read_only };
+	let target = Target::File { path: head.db, read_only: head.read_only || read_only };
 	let id = app.session.new_sqlite(target.clone(), Start::Open, how);
 	let project = (path.to_path_buf(), xml);
 	match app.stage.sqlite_mut(id) {
@@ -1818,12 +2471,15 @@ pub fn file_menu(app: &Tern, menu: stencil_window::Menu) -> stencil_window::Menu
 	recent = recent
 		.separator()
 		.item(Action::new(CLEAR_RECENT_ITEM, "Clear List"));
+	// The menu bar isn't rebuilt as blocks change: Save Database As says
+	// why when the focused block can't save now.
 	menu
 		.item(Action::new(NEW_ITEM, "New Database…"))
 		.item(Action::new(MEMORY_ITEM, "New In-Memory Database"))
 		.item(Action::new(OPEN_ITEM, "Open Database…"))
 		.item(Action::new(OPEN_RO_ITEM, "Open Database Read-Only…"))
 		.submenu("Open Recent Database", recent)
+		.item(Action::new(SAVE_AS_ITEM, "Save Database As…"))
 }
 
 /// File menu item ids.
@@ -1838,6 +2494,8 @@ const OPEN_RO_ITEM: &str = "sqlite.open_ro";
 const RECENT_ITEM: &str = "sqlite.recent.";
 /// Open Recent Database ▸ Clear List.
 const CLEAR_RECENT_ITEM: &str = "sqlite.clear_recent";
+/// Save Database As… (the focused block's).
+const SAVE_AS_ITEM: &str = "sqlite.save_as";
 
 /// A File menu item chosen; whether it was one of these.
 pub fn menu_action(app: &mut Tern, id: &str) -> bool {
@@ -1846,6 +2504,11 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 		MEMORY_ITEM => new_memory(app),
 		OPEN_ITEM => open_dialog(app, false),
 		OPEN_RO_ITEM => open_dialog(app, true),
+		SAVE_AS_ITEM => {
+			if let Some(id) = focused(app) {
+				ask_save_as(app, id);
+			}
+		},
 		CLEAR_RECENT_ITEM => {
 			app.session.settings.sqlite.recent.clear();
 			recent_changed(app);
@@ -1866,7 +2529,9 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 				.nth(n)
 				.cloned();
 			if let Some(r) = entry {
-				open_path(app, Path::new(&r.path), r.read_only, Where::Default);
+				// Shift held while choosing inverts read-only (DB4S).
+				let flip = app.sqlite.shift;
+				open_recent_path(app, Path::new(&r.path), r.read_only != flip);
 			}
 		},
 	}
@@ -1949,9 +2614,17 @@ pub fn palette_chords(app: &Tern) -> Vec<SqliteChord> {
 	else {
 		return Vec::new();
 	};
+	// The numbered recent entries are keys, not rows (Open recent lists
+	// them by name).
 	SqliteChord::all()
 		.into_iter()
 		.filter(|c| c.area().is_none_or(|a| a == area))
+		.filter(|c| {
+			!matches!(
+				c,
+				SqliteChord::Tools(ToolsKey::Recent(_) | ToolsKey::RecentFlipped(_))
+			)
+		})
 		.filter(|c| ready(app, *c))
 		.collect()
 }
@@ -2013,12 +2686,19 @@ pub fn paste(app: &mut Tern, text: &str) -> bool {
 	}
 }
 
-/// ⌘F in the focused block: the shown area's find or filter; whether it
-/// took it.
+/// ⌘F in the focused block: the SQL Log's find while focus is in the
+/// log, else the shown area's find or filter; whether it took it.
 pub fn find(app: &mut Tern) -> bool {
 	let Some(id) = focused(app) else {
 		return false;
 	};
+	if app
+		.stage
+		.sqlite(id)
+		.is_some_and(|v| execute::log_focused(app, v))
+	{
+		return execute::find_log(app, id);
+	}
 	match app.session.pane(id).and_then(Pane::sqlite).map(|b| b.area) {
 		Some(Area::Structure) => structure::find(app, id),
 		Some(Area::Browse) => browse::find(app, id),
@@ -2083,6 +2763,12 @@ fn database_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.on_click(|app: &mut Tern| open_dialog(app, false)),
 		MenuItem::new("Open database read-only…").on_click(|app: &mut Tern| open_dialog(app, true)),
 		MenuItem::submenu("Open recent", recent_items(app)),
+		// DB4S disables it while changes wait for Write Changes.
+		chord_item(
+			SqliteChord::Tools(ToolsKey::SaveDatabaseAs),
+			Icon::Save,
+			!(open && view.is_some_and(|v| !v.status.dirty)),
+		),
 	];
 	if let Some(read_only) = file {
 		items.push(
@@ -2146,6 +2832,8 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"log": block.log_open,
 				"schema_seq": v.schema_seq,
 				"data_seq": v.data_seq,
+				"collations": v.status.collations,
+				"startup": block.startup.is_some(),
 				"structure": structure::state(v),
 				"browse": browse::state(v, block),
 				"execute": execute::state(v),
@@ -2181,8 +2869,10 @@ pub fn block_of(session: &Session, id: u64) -> Option<&SqliteBlock> {
 /// Bits of an editor id holding the block (the slot sits above them).
 const CODE_BLOCK_BITS: u32 = 40;
 
-/// The editor id of code view `slot` of block `block` (an SQL tab's key,
-/// or [`cell::SLOT`]): the `EditorHost` callbacks carry only an id, so
+/// The editor id of code view `slot` of block `block`.
+///
+/// The slot is an SQL tab's key,
+/// or [`cell::SLOT`]: the `EditorHost` callbacks carry only an id, so
 /// the SQLite block's editors get ids of their own, the top bit set
 /// (pane ids never reach it).
 pub fn code_id(block: u64, slot: u32) -> u64 {

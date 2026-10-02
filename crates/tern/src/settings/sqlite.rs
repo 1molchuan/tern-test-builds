@@ -8,6 +8,8 @@
 //! styles, language, application style, `SQLCipher`, proxy, update checks)
 //! has no field here.
 
+pub mod ini;
+
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -248,6 +250,8 @@ pub struct SqliteSettings {
 	pub hide_line_breaks:   bool,
 	/// Rows the data browser fetches per page.
 	pub prefetch:           u32,
+	/// Most rows a browse query fetches (DB4S `databrowser/rows_limit`).
+	pub rows_limit:         usize,
 	/// The type new fields get in Edit Table.
 	pub default_field_type: String,
 	/// The structure's font size (pt).
@@ -256,6 +260,10 @@ pub struct SqliteSettings {
 	pub watch_read_only:    bool,
 	/// SQL run after opening a database (not read-only ones).
 	pub startup_sql:        String,
+	/// A database asking for a collation SQLite doesn't know gets DB4S's
+	/// stand-in without asking (DB4S `db/dont_ask_collation`, the "don't
+	/// ask again" box of its "Collation needed! Proceed?").
+	pub dont_ask_collation: bool,
 	// Data browser
 	/// The grid's font family; empty: the monospace face.
 	pub browse_font:        String,
@@ -334,6 +342,14 @@ pub struct SqliteSettings {
 	pub disable_regex:      bool,
 	/// SQL may call `load_extension()`.
 	pub load_extension:     bool,
+	// Plot
+	/// The Plot sheet's line type, as DB4S's combo index (`PlotDock/lineType`:
+	/// None, Line, StepLeft, StepRight, StepCenter, Impulse; default Line).
+	pub plot_line_type:     u8,
+	/// The Plot sheet's point shape, as DB4S's combo index
+	/// (`PlotDock/pointShape`: None, Cross, Plus, Circle, Disc, …; default
+	/// Disc).
+	pub plot_point_shape:   u8,
 	// Dialogs
 	/// What Import CSV and the exports used last.
 	pub dialogs:            DialogMemory,
@@ -446,10 +462,12 @@ impl Default for SqliteSettings {
 			foreign_keys:       true,
 			hide_line_breaks:   true,
 			prefetch:           50_000,
+			rows_limit:         10_000_000,
 			default_field_type: String::from("INTEGER"),
 			structure_font:     10,
 			watch_read_only:    false,
 			startup_sql:        String::new(),
+			dont_ask_collation: false,
 			browse_font:        String::new(),
 			browse_font_size:   10,
 			symbol_limit:       5000,
@@ -486,6 +504,8 @@ impl Default for SqliteSettings {
 			extensions:         Vec::new(),
 			disable_regex:      false,
 			load_extension:     false,
+			plot_line_type:     1,
+			plot_point_shape:   4,
 			dialogs:            DialogMemory::default(),
 		}
 	}
@@ -558,6 +578,24 @@ impl SqliteSettings {
 				.any(|e| e.eq_ignore_ascii_case(&ext))
 	}
 
+	/// Whether `path` (a local file) is a database or project Tern opens in
+	/// a SQLite block: a `.sqbpro`, a name the file types or [`EXTENSIONS`]
+	/// name, or a file starting with SQLite's header. The window's opens
+	/// (Finder, the Files pane, a drop) and the daemon's (`tern open`) ask
+	/// the same.
+	pub fn opens(&self, path: &Path) -> bool {
+		if path.is_dir() {
+			return false;
+		}
+		if is_project(path) || self.is_database_name(path) {
+			return true;
+		}
+		let mut head = [0_u8; 16];
+		std::fs::File::open(path)
+			.and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+			.is_ok_and(|()| is_database_header(&head))
+	}
+
 	/// Clamps values a hand-edited file may have put out of range.
 	pub fn clamp(&mut self) {
 		self.max_recent = self.max_recent.clamp(1, MAX_RECENT);
@@ -567,6 +605,13 @@ impl SqliteSettings {
 		self.results_split = self.results_split.clamp(50, 950);
 		self.recent.truncate(usize::from(self.max_recent));
 	}
+}
+
+/// Whether `path` names a DB4S project file (`.sqbpro`).
+pub fn is_project(path: &Path) -> bool {
+	path
+		.extension()
+		.is_some_and(|e| e.eq_ignore_ascii_case(PROJECT_EXTENSION))
 }
 
 /// Whether `head` (a file's first bytes) is a SQLite database's header

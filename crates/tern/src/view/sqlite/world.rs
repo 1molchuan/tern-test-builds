@@ -1,4 +1,6 @@
-//! `sqlite …` world commands: open databases (a fixture built from
+//! `sqlite …` world commands.
+//!
+//! They open databases (a fixture built from
 //! `goldens/fixtures/sqlite/NAME.sql`, a file, a new one, memory), switch
 //! areas and sheets, write, revert and undo, run SQL, close, and hand
 //! `sqlite <area> …` to the area's own `Script`. Every command waits
@@ -165,6 +167,7 @@ impl Script {
 	/// one; then waits for its jobs.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		let _span = tracing::debug_span!("sqlite_world").entered();
 		let settle = Settle::Until { done: super::settled, then: SETTLE_MS };
 		match self {
 			Self::Fixture { name, read_only } => {

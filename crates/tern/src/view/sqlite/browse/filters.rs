@@ -61,6 +61,8 @@ impl Filters {
 			.mount(ui, tools);
 		ui.add_class(global.root, "sq-gfilter");
 		ui.set_attr(global.input, "spellcheck", "false");
+		let input = global.input;
+		ui.on(input, EventKind::Focus, move |app: &mut Tern, _| guard_focus(app, id, input));
 		Self { fields: Vec::new(), global, timers: Vec::new(), help: None }
 	}
 
@@ -81,8 +83,9 @@ impl Filters {
 	}
 }
 
-/// Fills the grid's extra row of block `id`'s current tab with filter
-/// fields showing the table's filters (DB4S `generateFilters`): one per
+/// Fills the grid's extra row of block `id`'s current tab with filter fields.
+///
+/// The fields show the table's filters (DB4S `generateFilters`): one per
 /// data column, and one for the rowid column while it shows; the global
 /// field shows the global terms. A field being typed in keeps its text.
 pub fn sync(
@@ -161,7 +164,7 @@ fn mark(ui: &mut Ui<Tern>, field: FieldHandle, text: &str) {
 pub fn invalid(text: &str) -> Option<String> {
 	let pattern = (text.len() > 2 && text.starts_with('/') && text.ends_with('/'))
 		.then(|| &text[1..text.len() - 1])?;
-	regex::Regex::new(pattern).err().map(|e| {
+	stencil_sqlite::regex::Regex::new(pattern).err().map(|e| {
 		e.to_string()
 			.lines()
 			.last()
@@ -197,6 +200,7 @@ fn mount_field(ui: &mut Ui<Tern>, slot: NodeId, id: u64, col: usize, name: &str)
 		let text = app.ui.input_value(input).to_owned();
 		set_filter(app, id, col, &text);
 	});
+	ui.on(input, EventKind::Focus, move |app: &mut Tern, _| guard_focus(app, id, input));
 	ui.on(input, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 		let secondary =
 			ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
@@ -208,6 +212,17 @@ fn mount_field(ui: &mut Ui<Tern>, slot: NodeId, id: u64, col: usize, name: &str)
 	});
 	ui.on(handle.root, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
 	handle
+}
+
+/// A filter field (`input`) takes focus: an unapplied Edit Cell edit is
+/// resolved first (DB4S `TableBrowser` asks on filter focus). While the
+/// question is open the field keeps focus; Cancel leaves the edit pending.
+fn guard_focus(app: &mut Tern, id: u64, input: NodeId) {
+	super::super::cell::resolve_then(app, id, move |app: &mut Tern| {
+		if app.ui.focused() != Some(input) {
+			app.ui.focus(input);
+		}
+	});
 }
 
 /// Tab (or ⇧Tab) out of column `col`'s filter: the next (previous) one,
@@ -286,27 +301,41 @@ pub fn column_name(app: &Tern, id: u64, col: usize) -> Option<String> {
 
 /// Sets grid column `col`'s filter text in block `id` (DB4S
 /// `updateFilter`): stored in the table's settings (removed when empty),
-/// the rows fetched again when it changed.
+/// the rows fetched again when it changed. An unapplied Edit Cell edit is
+/// resolved first, so the filter sees the values it would write.
 pub fn set_filter(app: &mut Tern, id: u64, col: usize, text: &str) {
 	settle(app, id, col);
-	let Some(name) = column_name(app, id, col) else {
+	if filter_change(app, id, col, text).is_none() {
 		return;
-	};
-	let Some(table) = app
-		.stage
-		.sqlite(id)
-		.and_then(super::tab)
-		.map(|t| t.table.clone())
-	else {
-		return;
-	};
+	}
+	let text = text.to_owned();
+	super::super::cell::resolve_then(app, id, move |app: &mut Tern| {
+		apply_filter(app, id, col, &text);
+	});
+}
+
+/// The table and column name whose filter `text` would change (`None`:
+/// no current tab, or the filter already reads `text`).
+fn filter_change(
+	app: &Tern,
+	id: u64,
+	col: usize,
+	text: &str,
+) -> Option<(stencil_sqlite::ObjectId, String)> {
+	let name = column_name(app, id, col)?;
+	let table = super::tab(app.stage.sqlite(id)?)?.table.clone();
 	let current = super::super::block_of(&app.session, id)
 		.and_then(|b| b.project.settings(&table))
 		.and_then(|s| s.filters.get(&name).cloned())
 		.unwrap_or_default();
-	if current == text {
+	(current != text).then_some((table, name))
+}
+
+/// [`set_filter`] once edits are resolved.
+fn apply_filter(app: &mut Tern, id: u64, col: usize, text: &str) {
+	let Some((table, name)) = filter_change(app, id, col, text) else {
 		return;
-	}
+	};
 	app.session.update_sqlite_project(id, |p| {
 		let filters = &mut p.settings_mut(&table).filters;
 		if text.is_empty() {
@@ -319,25 +348,40 @@ pub fn set_filter(app: &mut Tern, id: u64, col: usize, text: &str) {
 }
 
 /// Sets block `id`'s global filter from the field's `text`: its
-/// space-separated terms (DB4S `updateGlobalFilter`).
+/// space-separated terms (DB4S `updateGlobalFilter`), once an unapplied
+/// Edit Cell edit is resolved.
 pub fn set_global(app: &mut Tern, id: u64, text: &str) {
 	settle(app, id, GLOBAL);
-	let Some(table) = app
-		.stage
-		.sqlite(id)
-		.and_then(super::tab)
-		.map(|t| t.table.clone())
-	else {
+	if global_change(app, id, text).is_none() {
 		return;
-	};
+	}
+	let text = text.to_owned();
+	super::super::cell::resolve_then(app, id, move |app: &mut Tern| {
+		apply_global(app, id, &text);
+	});
+}
+
+/// The table and the global filter terms `text` would set (`None`: no
+/// current tab, or the terms are already set).
+fn global_change(
+	app: &Tern,
+	id: u64,
+	text: &str,
+) -> Option<(stencil_sqlite::ObjectId, Vec<String>)> {
+	let table = super::tab(app.stage.sqlite(id)?)?.table.clone();
 	let terms = filter::global_terms(text);
 	let current = super::super::block_of(&app.session, id)
 		.and_then(|b| b.project.settings(&table))
 		.map(|s| s.global_filters.clone())
 		.unwrap_or_default();
-	if current == terms {
+	(current != terms).then_some((table, terms))
+}
+
+/// [`set_global`] once edits are resolved.
+fn apply_global(app: &mut Tern, id: u64, text: &str) {
+	let Some((table, terms)) = global_change(app, id, text) else {
 		return;
-	}
+	};
 	app.session
 		.update_sqlite_project(id, |p| p.settings_mut(&table).global_filters = terms);
 	super::requery(app, id);
@@ -379,8 +423,9 @@ pub fn any(app: &Tern, view: &SqliteView) -> bool {
 		.is_some_and(|s| !s.filters.is_empty() || !s.global_filters.is_empty())
 }
 
-/// The cell menu's "Use as filter" (DB4S `useAsFilter`): grid column
-/// `column`'s filter becomes `filter` of `value`, applied now; the field
+/// The cell menu's "Use as filter" (DB4S `useAsFilter`).
+///
+/// Grid column `column`'s filter becomes `filter` of `value`, applied now; the field
 /// takes focus with the caret at the end (a range waits for its upper
 /// bound there).
 pub fn use_as_filter(app: &mut Tern, id: u64, column: usize, filter: CellFilter, value: &Value) {

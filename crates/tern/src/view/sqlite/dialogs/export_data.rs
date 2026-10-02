@@ -19,7 +19,10 @@
 //! on|off`; `accept PATH` exports to PATH (the folder when several
 //! tables are selected) without asking.
 
-use std::path::{Path, PathBuf};
+use std::{
+	path::{Path, PathBuf},
+	sync::Arc,
+};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -27,7 +30,7 @@ use stencil_kit::{
 	SelectHandle, SelectOption, TextField, ToastLevel, form, toast_level,
 };
 use stencil_sqlite::{
-	Error,
+	Error, Value,
 	csv::{CsvOptions, Progress},
 	export::{self, DataFormat, TableExport},
 	ident::ObjectId,
@@ -78,6 +81,25 @@ pub(super) enum Source {
 		/// The suggested file name.
 		name: String,
 	},
+	/// Rows already fetched (Execute's `RETURNING` results, which running
+	/// again would change the data), written as they are.
+	Rows {
+		/// The columns' names.
+		columns: Vec<String>,
+		/// The rows.
+		rows:    Vec<Vec<Value>>,
+		/// The suggested file name.
+		name:    String,
+	},
+}
+
+/// One result exported as is: a query run again, or rows held.
+#[derive(Clone)]
+enum Given {
+	/// The `SELECT` to run.
+	Sql(String),
+	/// The columns' names and the rows.
+	Rows(Arc<(Vec<String>, Vec<Vec<Value>>)>),
 }
 
 // The options as the dialog holds them.
@@ -327,6 +349,15 @@ pub(super) fn rows_text(n: u64) -> String {
 	} else {
 		format!("{n} rows")
 	}
+}
+
+/// What held rows show where a query would: their count and columns.
+fn held_text(columns: &[String], rows: usize) -> String {
+	format!(
+		"{rows} row{} as fetched · {}",
+		if rows == 1 { "" } else { "s" },
+		columns.join(", ")
+	)
 }
 
 /// The destination line under the options for `names` (the files the
@@ -623,8 +654,8 @@ pub(super) struct ExportData {
 	id:                u64,
 	/// CSV or JSON.
 	kind:              DataKind,
-	/// The query and its suggested name, when exporting one.
-	query:             Option<(String, String)>,
+	/// The result and its suggested name, when exporting one.
+	query:             Option<(Given, String)>,
 	/// The table list (none for a query).
 	picker:            Option<Picker>,
 	/// CSV options.
@@ -763,7 +794,10 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 	};
 	let (items, query) = match source {
 		Source::Tables(tables) => (Some((listed(&schema), tables)), None),
-		Source::Query { sql, name } => (None, Some((sql, name))),
+		Source::Query { sql, name } => (None, Some((Given::Sql(sql), name))),
+		Source::Rows { columns, rows, name } => {
+			(None, Some((Given::Rows(Arc::new((columns, rows))), name)))
+		},
 	};
 	// The query itself shows in full above the options.
 	let subtitle = if query.is_some() {
@@ -806,14 +840,27 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 		)
 	});
 	let opts = ui!(ui, root => <div class="sq-ex-opts"/>).root;
-	if let Some((sql, _)) = &query {
-		ui!(ui, opts =>
-			<div class="sq-ex-q">
-				<span class="sq-sql-label">"Query"</span>
-				<pre class="sq-sql">{sql.clone()}</pre>
-			</div>
-		);
-		ui.add_class(root, "query");
+	match &query {
+		Some((Given::Sql(sql), _)) => {
+			ui!(ui, opts =>
+				<div class="sq-ex-q">
+					<span class="sq-sql-label">"Query"</span>
+					<pre class="sq-sql">{sql.clone()}</pre>
+				</div>
+			);
+			ui.add_class(root, "query");
+		},
+		Some((Given::Rows(held), _)) => {
+			let (columns, rows) = &**held;
+			ui!(ui, opts =>
+				<div class="sq-ex-q">
+					<span class="sq-sql-label">"Result"</span>
+					<pre class="sq-sql">{held_text(columns, rows.len())}</pre>
+				</div>
+			);
+			ui.add_class(root, "query");
+		},
+		None => {},
 	}
 	let rows = form::section(
 		ui,
@@ -893,7 +940,7 @@ fn mount_csv(ui: &mut Ui<Tern>, rows: NodeId, id: u64, c: &CsvChoices) -> CsvCon
 		row.control,
 	);
 	let sep_other = other(ui, row.control, "Other field separator", "Char", &c.sep_other, |c, t| {
-		c.sep_other = t.to_owned();
+		t.clone_into(&mut c.sep_other);
 	});
 	ui.add_class(sep_other.root, "sq-ex-char");
 	let row = form::row(ui, rows, "Quote character");
@@ -908,7 +955,7 @@ fn mount_csv(ui: &mut Ui<Tern>, rows: NodeId, id: u64, c: &CsvChoices) -> CsvCon
 	);
 	let quote_other =
 		other(ui, row.control, "Other quote character", "Char", &c.quote_other, |c, t| {
-			c.quote_other = t.to_owned();
+			t.clone_into(&mut c.quote_other);
 		});
 	ui.add_class(quote_other.root, "sq-ex-char");
 	let row = form::row(ui, rows, "New lines");
@@ -923,7 +970,7 @@ fn mount_csv(ui: &mut Ui<Tern>, rows: NodeId, id: u64, c: &CsvChoices) -> CsvCon
 	);
 	let newline_other =
 		other(ui, row.control, "Other new line characters", "Text", &c.newline_other, |c, t| {
-			c.newline_other = t.to_owned();
+			t.clone_into(&mut c.newline_other);
 		});
 	ui.add_class(newline_other.root, "sq-ex-text");
 	CsvControls { header, sep, sep_other, quote, quote_other, newline, newline_other }
@@ -1070,27 +1117,35 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 	}
 	app.session.save_settings();
 	super::error(app, id, None);
-	let one = match (&query, tables.as_slice()) {
-		(Some((sql, _)), _) => Some(sql.clone()),
-		(None, [table]) => Some(export::table_query(table)),
+	let one = match (query, tables.as_slice()) {
+		(Some((given, _)), _) => Some(given),
+		(None, [table]) => Some(Given::Sql(export::table_query(table))),
 		_ => None,
 	};
-	if let Some(sql) = one {
+	if let Some(given) = one {
 		let file = path
 			.file_name()
 			.map(|n| n.to_string_lossy().into_owned())
 			.unwrap_or_default();
 		let title = format!("Exporting {file}…");
 		super::job(app, id, &title, move |conn, meter| {
-			let result = export::export_to_file(conn, &sql, &path, &format, &mut |p: Progress| {
-				meter.tick(p.done, p.total)
-			});
+			let _span = tracing::debug_span!("sqlite.export_data", kind = kind.code()).entered();
+			let mut tick = |p: Progress| meter.tick(p.done, p.total);
+			let result = match &given {
+				Given::Sql(sql) => export::export_to_file(conn, sql, &path, &format, &mut tick),
+				Given::Rows(held) => {
+					export::export_rows_to_file(conn, &held.0, &held.1, &path, &format, &mut tick)
+				},
+			};
 			Box::new(move |app: &mut Tern, id: u64| landed_one(app, id, &path, result))
 		});
 	} else {
 		let files = files(&path, &tables, &format);
 		let title = format!("Exporting {} tables…", files.len());
 		super::job(app, id, &title, move |conn, meter| {
+			let _span =
+				tracing::debug_span!("sqlite.export_tables", kind = kind.code(), files = files.len())
+					.entered();
 			let results = export::export_tables(conn, &files, &format, &mut |p: Progress| {
 				meter.tick(p.done, p.total)
 			});
@@ -1121,6 +1176,7 @@ fn landed_one(app: &mut Tern, id: u64, path: &Path, result: stencil_sqlite::Resu
 			toast_level(&mut app.ui, ToastLevel::Info, "Export stopped", "Nothing was written.");
 		},
 		Err(e) => {
+			tracing::warn!(path = %path.display(), "data export failed");
 			let message = e.to_string();
 			if super::get::<ExportData>(app, id).is_some() {
 				super::error(app, id, Some(&message));
@@ -1297,8 +1353,19 @@ pub(super) fn state(d: &ExportData) -> serde_json::Value {
 	let options = d.csv.options();
 	serde_json::json!({
 		"kind": d.kind.code(),
-		"source": if d.query.is_some() { "query" } else { "tables" },
-		"query": d.query.as_ref().map(|(sql, _)| sql),
+		"source": match &d.query {
+			Some((Given::Sql(_), _)) => "query",
+			Some((Given::Rows(_), _)) => "rows",
+			None => "tables",
+		},
+		"query": match &d.query {
+			Some((Given::Sql(sql), _)) => Some(sql.as_str()),
+			_ => None,
+		},
+		"held_rows": match &d.query {
+			Some((Given::Rows(held), _)) => Some(held.1.len()),
+			_ => None,
+		},
 		"tables": d.picker.as_ref().map(Picker::state),
 		"selected": d.tables().iter().map(ToString::to_string).collect::<Vec<_>>(),
 		"files": d.names(),

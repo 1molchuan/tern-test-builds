@@ -16,7 +16,7 @@
 use std::{borrow::Cow, fmt::Write as _, ops::Range, sync::LazyLock};
 
 use regex::Regex;
-use stencil_kit::grid::GridSelection;
+use stencil_kit::grid::{Align, CellStyle, GridSelection};
 use stencil_sqlite::{ObjectId, Value, ident};
 
 /// What a copy writes.
@@ -88,6 +88,55 @@ pub trait Source {
 	fn value(&self, row: usize, col: usize) -> Option<&Value>;
 	/// Whether a value shows as binary.
 	fn is_binary(&self, value: &Value) -> bool;
+	/// Cell (`row`, `col`)'s look as the grid paints it (font, colors,
+	/// emphasis, alignment), copied into its HTML cell as DB4S does;
+	/// `None`: a source without per-cell looks.
+	fn style(&self, _row: usize, _col: usize) -> Option<CellStyle> {
+		None
+	}
+}
+
+/// `style` as the declarations of an HTML cell's `style` attribute
+/// (DB4S `copyMimeData`: font, size, emphasis, colors, alignment).
+fn css(style: &CellStyle) -> String {
+	let mut out = String::new();
+	if let Some(family) = &style.family {
+		let _ = write!(out, "font-family:'{}';", family.replace(['\'', '"', ';', '\\'], ""));
+	}
+	if let Some(size) = style.size {
+		let _ = write!(out, "font-size:{size}px;");
+	}
+	out.push_str(if style.italic {
+		"font-style:italic;"
+	} else {
+		"font-style:normal;"
+	});
+	out.push_str(if style.bold {
+		"font-weight:bold;"
+	} else {
+		"font-weight:normal;"
+	});
+	if style.underline {
+		out.push_str("text-decoration:underline;");
+	}
+	let hex = |c: stencil_color::Rgba| {
+		let [r, g, b, _] = c.to_rgba8().0;
+		format!("#{r:02x}{g:02x}{b:02x}")
+	};
+	if let Some(bg) = style.bg {
+		let _ = write!(out, "background-color:{};", hex(bg));
+	}
+	if let Some(fg) = style.fg {
+		let _ = write!(out, "color:{};", hex(fg));
+	}
+	if let Some(align) = style.align {
+		out.push_str(match align {
+			Align::Left => "text-align:left;",
+			Align::Center => "text-align:center;",
+			Align::Right => "text-align:right;",
+		});
+	}
+	out
 }
 
 /// What lands on the clipboard (besides an image, see [`single_image`]).
@@ -164,7 +213,16 @@ pub fn copy(picked: &Picked, source: &dyn Source, mode: Copy, table: Option<&Obj
 				.contains(row, col)
 				.then(|| source.value(row, col))
 				.flatten();
-			html.push_str("<td>");
+			match picked
+				.contains(row, col)
+				.then(|| source.style(row, col))
+				.flatten()
+			{
+				Some(style) => {
+					let _ = write!(html, "<td style=\"{}\">", escape_html(&css(&style)));
+				},
+				None => html.push_str("<td>"),
+			}
 			match value {
 				None | Some(Value::Null) => {
 					if sql {
@@ -245,8 +303,9 @@ fn escape_html(text: &str) -> Cow<'_, str> {
 	Cow::Owned(out)
 }
 
-/// Clipboard text as rows of fields (DB4S `parseClipboard`): tabs split
-/// fields, line breaks rows; a field in double quotes may hold line
+/// Clipboard text as rows of fields (DB4S `parseClipboard`).
+///
+/// Tabs split fields, line breaks rows; a field in double quotes may hold line
 /// breaks, `""` is a quote; SOH is a tab (`LibreOffice`); one trailing line
 /// break is dropped. Empty fields are `None` (pasted as `NULL`).
 pub fn parse(text: &str) -> Vec<Vec<Option<String>>> {
@@ -463,6 +522,53 @@ mod tests {
 		sel.click(a, SelectMode::Replace);
 		sel.click(b, SelectMode::Extend);
 		sel
+	}
+
+	/// [`grid`] whose `n` column paints bold, right-aligned, red on white.
+	struct Styled(Grid);
+
+	impl Source for Styled {
+		fn name(&self, col: usize) -> Cow<'_, str> {
+			self.0.name(col)
+		}
+
+		fn value(&self, row: usize, col: usize) -> Option<&Value> {
+			self.0.value(row, col)
+		}
+
+		fn is_binary(&self, value: &Value) -> bool {
+			self.0.is_binary(value)
+		}
+
+		fn style(&self, _row: usize, col: usize) -> Option<stencil_kit::grid::CellStyle> {
+			let rgb = |r, g, b| stencil_color::Rgba::from(stencil_color::Rgba8([r, g, b, 255]));
+			(col == 2).then(|| stencil_kit::grid::CellStyle {
+				family: Some("Menlo".into()),
+				size: Some(13.0),
+				bold: true,
+				fg: Some(rgb(255, 0, 0)),
+				bg: Some(rgb(255, 255, 255)),
+				align: Some(stencil_kit::grid::Align::Right),
+				..Default::default()
+			})
+		}
+	}
+
+	#[test]
+	fn html_cells_carry_the_look_the_grid_paints() {
+		let sel = select(Pos::new(0, 1), Pos::new(0, 2));
+		let picked = pick(&sel, |c| c == 0).unwrap();
+		let html = copy(&picked, &Styled(grid()), Copy::Plain, None)
+			.html
+			.unwrap();
+		assert!(
+			html.contains(
+				"<td>it&#39;s</td><td style=\"font-family:&#39;Menlo&#39;;font-size:13px;\
+				 font-style:normal;font-weight:bold;background-color:#ffffff;color:#ff0000;\
+				 text-align:right;\">7</td>"
+			),
+			"{html}"
+		);
 	}
 
 	#[test]

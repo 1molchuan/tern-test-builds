@@ -30,13 +30,21 @@
 //! the buffer (Binary mode: also as a hex dump), Open in external
 //! application writes it to a temporary file, opens that, watches it and
 //! offers to apply the saved file; Open in default application opens the
-//! text as a URL or path (relative to the database's folder). Switching
-//! to another cell with unapplied edits asks to apply them first.
+//! text as a URL or path (relative to the database's folder). Insert (or
+//! the foot's chip) switches every editor between inserting (the start)
+//! and overwriting.
+//!
+//! Unapplied edits are resolved before anything replaces them: switching
+//! to another cell, the editor turning read-only, or a caller of
+//! [`resolve_then`] asks Apply or Discard first. Apply writes to the
+//! edited cell even while its invalid-data box or evaluation is pending;
+//! the next cell shows, and what waited runs, only once the edits are
+//! written or discarded (Cancel keeps them and runs nothing).
 
 mod hex;
 
 use std::{
-	fmt,
+	fmt::{self, Write as _},
 	path::{Path, PathBuf},
 	sync::Arc,
 };
@@ -52,7 +60,7 @@ use stencil_sqlite::{
 	data::{self, Kind, json, xml},
 };
 use stencil_textbuf::{Rope, Transaction};
-use stencil_ui::{Component, Event, NodeId, Ui, ui};
+use stencil_ui::{Component, Event, Key, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{
 	CommandError, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog, Settle,
@@ -235,10 +243,11 @@ impl Mode {
 
 /// A native dialog the sheet opened.
 pub enum Asked {
-	/// "Apply the edited data?" before moving to `next` (button 0
-	/// applies, 1 discards).
+	/// "Apply the edited data?" before the sheet moves on (button 0
+	/// applies, 1 discards, 2 cancels when offered).
 	Unsaved,
-	/// "Invalid data for this mode": button 0 writes `value` anyway.
+	/// "Invalid data for this mode": button 0 writes `value` anyway to
+	/// the edited cell; Cancel keeps the edits.
 	Invalid(Value),
 	/// Import a file (`reference`: its path as text).
 	Import {
@@ -270,6 +279,24 @@ enum Job {
 	Load(Pending<Result<CellRef, String>>),
 	/// An evaluation for `cell`.
 	Eval(CellRef, Pending<Result<Value, String>>),
+}
+
+/// What runs once unapplied edits are applied or discarded.
+type Then = Box<dyn FnOnce(&mut Tern)>;
+
+/// Unapplied edits being resolved before the sheet moves on (DB4S
+/// resolves the old buffer before a cell switch): an "apply the edited
+/// data?" box, an "apply invalid data anyway?" box or an evaluation is
+/// pending.
+struct Resolving {
+	/// The edited cell: Apply writes here, whatever the grids show
+	/// meanwhile.
+	cell: CellRef,
+	/// The cell the grids moved to meanwhile (`Some(None)`: no cell),
+	/// followed once the edits are applied or discarded.
+	next: Option<Option<CellRef>>,
+	/// What runs after Apply's write or Discard, in order; Cancel drops it.
+	then: Vec<Then>,
 }
 
 /// The Edit Cell sheet.
@@ -322,7 +349,7 @@ pub struct CellView {
 	info:       NodeId,
 	/// The validation message.
 	error:      NodeId,
-	/// The hex editor's overwrite chip.
+	/// The insert/overwrite chip.
 	ovr:        NodeId,
 	/// Apply.
 	apply_btn:  NodeId,
@@ -353,8 +380,15 @@ pub struct CellView {
 	jobs:       Vec<Job>,
 	/// The external edit.
 	external:   Option<External>,
-	/// An "apply unsaved?" box is up: the cell to move to after it.
-	waiting:    Option<Option<CellRef>>,
+	/// Unapplied edits being resolved (a box or an evaluation is pending).
+	resolving:  Option<Resolving>,
+	/// Becoming read-only waits for the unapplied edits to be resolved.
+	ro_due:     bool,
+	/// Apply's write is running (its own follow refreshes the value).
+	writing:    bool,
+	/// Typing replaces instead of inserting, in every editor (DB4S:
+	/// Insert; insertion at first).
+	overwrite:  bool,
 	/// The window's waker (the code view's highlighting, the image).
 	waker:      Option<Waker>,
 	/// The settings last applied (wrap, font size, word wrap).
@@ -366,7 +400,8 @@ pub struct CellView {
 /// Mounts block `id`'s Edit Cell sheet into `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 	let r = ui!(ui, parent =>
-		<section class="sq-sheet-pane sq-cell" aria-label="Edit Cell">
+		<section class="sq-sheet-pane sq-cell" aria-label="Edit Cell"
+			on:keydown={move |app: &mut Tern, ev| key_down(app, id, ev)}>
 			<div ref=empty class="sq-empty">
 				<span class="sq-ring"><i:pen/></span>
 				<div class="sq-empty-t">"No cell selected"</div>
@@ -425,8 +460,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 						<span ref=info class="sq-ce-info"/>
 						<span ref=error class="sq-ce-err" role="alert"/>
 					</span>
-					<button ref=ovr class="sq-chip sq-ce-ovr" title="Typing overwrites bytes; click (or Insert) to insert instead"
-						on:click={move |app: &mut Tern, _| toggle_overwrite(app, id)}>"Overwrite"</button>
+					<button ref=ovr class="sq-chip sq-ce-ovr" title="Typing inserts; click (or press Insert) to overwrite instead"
+						on:click={move |app: &mut Tern, _| toggle_overwrite(app, id)}>"Insert"</button>
 					<button ref=apply class="btn sm sq-ce-apply"
 						on:click={move |app: &mut Tern, _| apply(app, id)}>
 						<span class="lbl">"Apply"</span><Kbds keys={&["⌘", "⏎"]}/>
@@ -501,7 +536,10 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 		invalid: None,
 		jobs: Vec::new(),
 		external: None,
-		waiting: None,
+		resolving: None,
+		ro_due: false,
+		writing: false,
+		overwrite: false,
 		waker: None,
 		applied: None,
 		shown_info: String::new(),
@@ -584,8 +622,9 @@ fn keep_waker(app: &mut Tern, id: u64) {
 	}
 }
 
-/// The current cell of block `id`'s grid moved to `cell` (or there is
-/// none), or its value changed after a fetch: the grids call it. Moving
+/// The current cell of block `id`'s grid moved to `cell` (or there is none).
+///
+/// Also called when its value changed after a fetch: the grids call it. Moving
 /// away from unapplied edits asks to apply them first (DB4S
 /// `promptSaveData`).
 pub fn follow(app: &mut Tern, id: u64, cell: Option<CellRef>) {
@@ -593,8 +632,18 @@ pub fn follow(app: &mut Tern, id: u64, cell: Option<CellRef>) {
 	let Some((ui, cv, settings)) = parts(app, id) else {
 		return;
 	};
-	if cv.waiting.is_some() {
-		cv.waiting = Some(cell);
+	if let Some(resolving) = cv.resolving.as_mut() {
+		if cv.writing {
+			// Apply's own write hands the stored value back.
+			if let Some(new) = cell.as_ref().filter(|new| resolving.cell.same(new)) {
+				resolving.cell.clone_from(new);
+				if let Some(old) = cv.cell.as_mut().filter(|old| old.same(new)) {
+					old.clone_from(new);
+				}
+			}
+		} else {
+			resolving.next = Some(cell);
+		}
 		return;
 	}
 	match (&mut cv.cell, &cell) {
@@ -610,35 +659,142 @@ pub fn follow(app: &mut Tern, id: u64, cell: Option<CellRef>) {
 		(None, None) => return,
 		_ => {},
 	}
-	if cv.modified && !cv.read_only && cv.cell.is_some() {
-		let at = cv
-			.cell
-			.as_ref()
-			.map(|c| format!("row={}, column={}", c.row + 1, c.name))
-			.unwrap_or_default();
-		cv.waiting = Some(cell);
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			let dialog = app.system.message_box(MessageBox {
-				kind:     MessageKind::Question,
-				title:    Some(String::from("Unsaved data in the cell editor")),
-				message:  String::from("Unsaved data in the cell editor"),
-				detail:   Some(format!(
-					"The cell editor contains data not yet applied to the database.\nDo you want to \
-					 apply the edited data to {at}?"
-				)),
-				buttons:  vec![String::from("Apply"), String::from("Discard")],
-				default:  0,
-				cancel:   Some(1),
-				checkbox: None,
-			});
-			super::track(app, dialog, id, AreaAsk::Cell(Asked::Unsaved));
-		}
+	// Whatever the sheet's read-only state became since the edit, the
+	// edits are resolved first (DB4S `setCurrentIndex`).
+	if cv.modified && cv.cell.is_some() {
+		ask_unsaved(app, id, Some(cell), None, true);
 		return;
 	}
 	cv.cell = cell;
 	reload(ui, cv, settings);
 	app.render();
+}
+
+/// Runs `then` once block `id`'s unapplied cell edits are resolved: at
+/// once when there are none (returns false); else after asking Apply,
+/// Discard or Cancel (returns true), `then` running after Apply's write
+/// finished or after Discard, never after Cancel or a refused write. The
+/// grids, Browse's filters and the close chain call it before replacing
+/// what the sheet edits.
+pub fn resolve_then(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern) + 'static) -> bool {
+	let Some(cv) = app.stage.sqlite_mut(id).map(|v| &mut v.cell) else {
+		then(app);
+		return false;
+	};
+	if let Some(resolving) = cv.resolving.as_mut() {
+		resolving.then.push(Box::new(then));
+		return true;
+	}
+	if !cv.modified || cv.cell.is_none() {
+		then(app);
+		return false;
+	}
+	ask_unsaved(app, id, None, Some(Box::new(then)), true);
+	true
+}
+
+/// Asks whether to apply the unapplied edits before going on (DB4S
+/// `promptSaveData`), keeping the edited cell as Apply's target: `next`
+/// is the cell to follow afterwards, `then` what runs; `cancel` offers
+/// Cancel (keep editing, nothing runs).
+fn ask_unsaved(
+	app: &mut Tern,
+	id: u64,
+	next: Option<Option<CellRef>>,
+	then: Option<Then>,
+	cancel: bool,
+) {
+	let Some(cv) = app.stage.sqlite_mut(id).map(|v| &mut v.cell) else {
+		return;
+	};
+	let Some(cell) = cv.cell.clone() else {
+		return;
+	};
+	let at = format!("row={}, column={}", cell.row + 1, cell.name);
+	cv.resolving = Some(Resolving { cell, next, then: then.into_iter().collect() });
+	tracing::debug!(block = id, cancel, "cell edits: asking apply or discard");
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		let mut buttons = vec![String::from("Apply"), String::from("Discard")];
+		if cancel {
+			buttons.push(String::from("Cancel"));
+		}
+		let dialog = app.system.message_box(MessageBox {
+			kind:     MessageKind::Question,
+			title:    Some(String::from("Unsaved data in the cell editor")),
+			message:  String::from("Unsaved data in the cell editor"),
+			detail:   Some(format!(
+				"The cell editor contains data not yet applied to the database.\nDo you want to \
+				 apply the edited data to {at}?"
+			)),
+			buttons,
+			default:  0,
+			cancel:   cancel.then_some(2),
+			checkbox: None,
+		});
+		super::track(app, dialog, id, AreaAsk::Cell(Asked::Unsaved));
+	}
+	#[cfg(target_arch = "wasm32")]
+	{
+		let _ = at;
+		apply_resolving(app, id);
+	}
+}
+
+/// Apply in the "apply the edited data?" box: the buffer goes to the
+/// edited cell.
+fn apply_resolving(app: &mut Tern, id: u64) {
+	let Some(cell) = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.cell.resolving.as_ref())
+		.map(|r| r.cell.clone())
+	else {
+		return;
+	};
+	apply_to(app, id, cell);
+}
+
+/// Discard in the "apply the edited data?" box: the cell shows again,
+/// then the sheet moves on.
+#[cfg(not(target_arch = "wasm32"))]
+fn discard_resolving(app: &mut Tern, id: u64) {
+	if let Some((ui, cv, settings)) = parts(app, id) {
+		load(ui, cv, settings);
+	}
+	tracing::debug!(block = id, "cell edits discarded");
+	resolved(app, id);
+}
+
+/// Cancel (or a refused write): the edits stay, nothing waiting runs and
+/// the sheet keeps its cell.
+fn cancel_resolving(app: &mut Tern, id: u64) {
+	if let Some((ui, cv, settings)) = parts(app, id)
+		&& cv.resolving.take().is_some()
+	{
+		tracing::debug!(block = id, "cell edits kept");
+		show(ui, cv, settings);
+	}
+	app.render();
+}
+
+/// The edits are applied or discarded: the cell the grids moved to
+/// meanwhile shows, then what waited runs.
+fn resolved(app: &mut Tern, id: u64) {
+	let Some(resolving) = app
+		.stage
+		.sqlite_mut(id)
+		.and_then(|v| v.cell.resolving.take())
+	else {
+		return;
+	};
+	tracing::debug!(block = id, waiting = resolving.then.len(), "cell edits resolved");
+	if let Some(next) = resolving.next {
+		follow(app, id, next);
+	}
+	for then in resolving.then {
+		then(app);
+	}
 }
 
 /// Edits `cell` (a double-click, the grid's Edit cell): shows the sheet
@@ -856,15 +1012,16 @@ fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 			&settings.null_text
 		},
 	);
-	ui.toggle_class(cv.ovr, "on", mode == Mode::Binary && !cv.read_only);
-	ui.set_text(
-		cv.ovr,
-		if cv.hex.overwrite() {
-			"Overwrite"
-		} else {
-			"Insert"
-		},
-	);
+	ui.toggle_class(cv.ovr, "on", mode != Mode::Image && !cv.unshown && !cv.read_only);
+	ui.toggle_class(cv.ovr, "ovr", cv.overwrite);
+	let (label, title) = if cv.overwrite {
+		("Overwrite", "Typing overwrites; click (or press Insert) to insert instead")
+	} else {
+		("Insert", "Typing inserts; click (or press Insert) to overwrite instead")
+	};
+	ui.set_text(cv.ovr, label);
+	ui.set_attr(cv.ovr, "title", title);
+	ui.set_attr(cv.ovr, "aria-pressed", if cv.overwrite { "true" } else { "false" });
 	if cv.read_only {
 		ui.set_attr(cv.rtl, "readonly", "");
 	} else {
@@ -947,9 +1104,9 @@ fn update_info(ui: &mut Ui<Tern>, cv: &mut CellView) {
 				let (at, _) = cv.hex.caret();
 				let sel = cv.hex.selection();
 				if sel.is_empty() {
-					line.push_str(&format!(" · offset {at:#x}"));
+					write!(line, " · offset {at:#x}").ok();
 				} else {
-					line.push_str(&format!(" · {} selected at {:#x}", sel.len(), sel.start));
+					write!(line, " · {} selected at {:#x}", sel.len(), sel.start).ok();
 				}
 			}
 			if cv.jobs.iter().any(|j| matches!(j, Job::Eval(..))) {
@@ -983,7 +1140,19 @@ pub fn sync(
 		Some(c) if !c.editable => (true, "This table or view can't be edited"),
 		Some(_) => (false, ""),
 	};
-	if (read_only, why) != (cv.read_only, cv.why) {
+	// DB4S `setReadOnly`: unapplied edits are applied or discarded before
+	// the editor turns read-only (`tick` asks); until then it stays as it
+	// was.
+	let hold = read_only && !cv.read_only && cv.modified && cv.cell.is_some();
+	if hold != cv.ro_due {
+		cv.ro_due = hold;
+		if hold {
+			let now = ui.now;
+			ui.wake_at(now);
+		}
+	}
+	if !hold && (read_only, why) != (cv.read_only, cv.why) {
+		tracing::debug!(block = view.id, read_only, why, "cell editor access");
 		cv.read_only = read_only;
 		cv.why = why;
 		if let Some(doc) = cv.doc.as_mut() {
@@ -1002,7 +1171,12 @@ pub fn sync(
 		);
 		ui.toggle_class(cv.main, "wrap", settings.editor_word_wrap);
 		if let Some(doc) = cv.doc.as_ref() {
-			cv.code.set_wrap(ui, doc, settings.editor_word_wrap);
+			let wrap = if settings.editor_word_wrap {
+				stencil_editor::WrapMode::Whitespace
+			} else {
+				stencil_editor::WrapMode::Never
+			};
+			cv.code.set_wrap(ui, doc, wrap);
 		}
 	}
 	if cv.stale {
@@ -1019,6 +1193,13 @@ pub fn sync(
 /// file's watch; whether frames are needed.
 pub fn tick(app: &mut Tern, id: u64, window: bool) -> bool {
 	watch(app, id);
+	let ask = app
+		.stage
+		.sqlite(id)
+		.is_some_and(|v| v.cell.ro_due && v.cell.modified && v.cell.resolving.is_none());
+	if ask {
+		ask_unsaved(app, id, None, None, false);
+	}
 	let now = app.ui.now;
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.sqlite_mut(id) else {
@@ -1191,7 +1372,7 @@ fn cell_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		),
 		MenuItem::separator(),
 		item(Chord::CopyHexAscii, Icon::Copy, !hex),
-		check(Chord::Overwrite, cv.hex.overwrite(), !hex || ro),
+		check(Chord::Overwrite, cv.overwrite, ro),
 		MenuItem::separator(),
 		check(Chord::AutoSwitch, s.auto_switch_mode, false),
 		check(Chord::WordWrap, s.editor_word_wrap, false),
@@ -1201,7 +1382,7 @@ fn cell_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 }
 
 /// The ⋯ menu under its button.
-fn more(app: &mut Tern, id: u64, ev: &mut Event) {
+fn more(app: &mut Tern, id: u64, ev: &Event) {
 	let r = app.ui.rect(ev.current);
 	let items = cell_items(app, id);
 	crate::view::menus::open_at(app, r.x, r.y + r.h + 4.0, items);
@@ -1328,12 +1509,41 @@ fn hex_moved(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Switches the hex editor between overwriting and inserting.
+/// Switches every editor (text, right-to-left text, bytes) between
+/// inserting and overwriting (DB4S `toggleOverwriteMode`); refused while
+/// the cell is read-only.
 pub fn toggle_overwrite(app: &mut Tern, id: u64) {
-	if let Some((ui, cv, settings)) = parts(app, id) {
-		cv.hex.toggle_overwrite(ui);
-		show(ui, cv, settings);
+	let Some((ui, cv, settings)) = parts(app, id) else {
+		return;
+	};
+	if cv.read_only {
+		refused(app, id);
+		return;
 	}
+	cv.overwrite = !cv.overwrite;
+	tracing::debug!(block = id, overwrite = cv.overwrite, "cell editor typing mode");
+	cv.hex.set_overwrite(ui, cv.overwrite);
+	cv.code.set_overwrite(cv.overwrite);
+	ui.set_input_overwrite(cv.rtl, cv.overwrite);
+	show(ui, cv, settings);
+}
+
+/// A key in the sheet: Insert switches between inserting and overwriting
+/// in every editor mode.
+fn key_down(app: &mut Tern, id: u64, ev: &mut Event) {
+	if let Some(Key::Other(code)) = ev.key
+		&& is_insert(code)
+	{
+		toggle_overwrite(app, id);
+		ev.prevent();
+		ev.stop();
+	}
+}
+
+/// Whether platform key code `code` is Insert (macOS: the Help key, which
+/// PC keyboards' Insert sends).
+const fn is_insert(code: u16) -> bool {
+	matches!(code, 0x72 | 0x2d)
 }
 
 /// Set as NULL: empties the editors; Apply writes `NULL`.
@@ -1377,11 +1587,15 @@ fn take_bytes(app: &mut Tern, id: u64, bytes: Vec<u8>) {
 	show(ui, cv, settings);
 }
 
-/// Apply (⌘⏎): writes the edited value to the cell (DB4S `accept`).
+/// Apply (⌘⏎): writes the edited value to the cell (DB4S `accept`);
+/// nothing while an earlier Apply still asks or evaluates.
 pub fn apply(app: &mut Tern, id: u64) {
-	let Some((ui, cv, settings)) = parts(app, id) else {
+	let Some((_, cv, _)) = parts(app, id) else {
 		return;
 	};
+	if cv.resolving.is_some() {
+		return;
+	}
 	let Some(cell) = cv.cell.clone() else {
 		return;
 	};
@@ -1389,6 +1603,16 @@ pub fn apply(app: &mut Tern, id: u64) {
 		refused(app, id);
 		return;
 	}
+	apply_to(app, id, cell);
+}
+
+/// Writes the edited buffer to `cell`, the edited cell even if the grids
+/// moved on. An "apply invalid data anyway?" box or an evaluation keeps
+/// the edits resolving (follows wait) until it is answered or lands.
+fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
+	let Some((ui, cv, settings)) = parts(app, id) else {
+		return;
+	};
 	if cv.null {
 		write(app, id, &cell, Value::Null);
 		return;
@@ -1439,10 +1663,18 @@ pub fn apply(app: &mut Tern, id: u64) {
 				show(ui, cv, settings);
 				let value = Value::Text(format!("{}{body}", String::from_utf8_lossy(&cv.bom)));
 				if cell.value.text() == body {
+					// Nothing to write; the error stays underlined.
+					unmodified(app, id);
 					return;
 				}
 				#[cfg(not(target_arch = "wasm32"))]
 				{
+					// The edited cell stays the target while the box is up.
+					cv.resolving.get_or_insert_with(|| Resolving {
+						cell: cell.clone(),
+						next: None,
+						then: Vec::new(),
+					});
 					let dialog = app.system.message_box(MessageBox {
 						kind:     MessageKind::Warning,
 						title:    Some(String::from("Invalid data for this mode")),
@@ -1485,9 +1717,17 @@ pub fn apply(app: &mut Tern, id: u64) {
 					c.query_value(&sql).map_err(|e| e.to_string())
 				})
 			}) else {
+				cancel_resolving(app, id);
 				return;
 			};
 			if let Some((ui, cv, _)) = parts(app, id) {
+				// The edited cell stays the target until the result lands.
+				cv.resolving.get_or_insert_with(|| Resolving {
+					cell: cell.clone(),
+					next: None,
+					then: Vec::new(),
+				});
+				tracing::debug!(block = id, "cell expression evaluating");
 				cv.jobs.push(Job::Eval(cell, pending));
 				update_info(ui, cv);
 			}
@@ -1515,21 +1755,51 @@ pub fn apply(app: &mut Tern, id: u64) {
 }
 
 /// Writes `value` to `cell` through Browse Data; the edits are applied.
+/// A read-only database refuses it: the edits stay and nothing waiting
+/// runs.
 fn write(app: &mut Tern, id: u64, cell: &CellRef, value: Value) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	if !view.writable() {
+		tracing::warn!(block = id, "cell write refused: the database is read-only");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Read-only database",
+			"Reopen it writable to edit.",
+		);
+		cancel_resolving(app, id);
+		return;
+	}
+	tracing::debug!(block = id, column = %cell.name, "cell value written");
+	view.cell.writing = true;
 	super::browse::apply_cell(app, id, cell, value);
+	if let Some(view) = app.stage.sqlite_mut(id) {
+		view.cell.writing = false;
+	}
 	done(app, id);
 }
 
 /// The edits are applied (or there was nothing to write).
 fn done(app: &mut Tern, id: u64) {
-	if let Some((ui, cv, settings)) = parts(app, id) {
-		cv.modified = false;
+	if let Some((ui, cv, _)) = parts(app, id) {
 		cv.invalid = None;
 		if let Some(doc) = cv.doc.as_ref() {
 			cv.code.set_diagnostics(ui, doc, Vec::new());
 		}
+	}
+	unmodified(app, id);
+}
+
+/// The buffer stands as the cell's value now: the edits are no longer
+/// pending, and what waited on them goes on.
+fn unmodified(app: &mut Tern, id: u64) {
+	if let Some((ui, cv, settings)) = parts(app, id) {
+		cv.modified = false;
 		show(ui, cv, settings);
 	}
+	resolved(app, id);
 	app.render();
 }
 
@@ -1543,7 +1813,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	while i < view.cell.jobs.len() {
 		let ready = match &mut view.cell.jobs[i] {
 			Job::Load(p) => p.take().map(Ok),
-			Job::Eval(cell, p) => p.take().map(|r| Err((cell.clone(), r))),
+			Job::Eval(cell, p) => p.take().map(|r| Err(Box::new((cell.clone(), r)))),
 		};
 		match ready {
 			Some(r) => {
@@ -1563,7 +1833,8 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				"Couldn't read the cell",
 				&message,
 			),
-			Err((cell, Ok(value))) => {
+			Err(eval) => match *eval {
+			(cell, Ok(value)) => {
 				// Stored as a blob unless the result is text (DB4S
 				// `evaluateText`).
 				let value = match value {
@@ -1577,16 +1848,20 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				};
 				write(app, id, &cell, value);
 			},
-			Err((_, Err(message))) => {
+			(_, Err(message)) => {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
 					"Couldn't evaluate the expression",
 					&message,
 				);
+				tracing::warn!(block = id, "cell expression failed to evaluate");
 				if let Some((ui, cv, _)) = parts(app, id) {
 					update_info(ui, cv);
 				}
+				// The edits stay; what waited on them doesn't run.
+				cancel_resolving(app, id);
+			},
 			},
 		}
 	}
@@ -2102,25 +2377,22 @@ pub fn paste(app: &mut Tern, id: u64, text: &str) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 	match (asked, result) {
-		(Asked::Unsaved, DialogResult::Message { button, .. }) => {
-			let next = app
-				.stage
-				.sqlite_mut(id)
-				.and_then(|v| v.cell.waiting.take())
-				.unwrap_or(None);
-			if *button == 0 {
-				apply(app, id);
-			}
-			if let Some((_, cv, _)) = parts(app, id) {
-				cv.modified = false;
-			}
-			follow(app, id, next);
-		},
+		(Asked::Unsaved, DialogResult::Message { button: 0, .. }) => apply_resolving(app, id),
+		(Asked::Unsaved, DialogResult::Message { button: 1, .. }) => discard_resolving(app, id),
 		(Asked::Invalid(value), DialogResult::Message { button: 0, .. }) => {
-			if let Some(cell) = app.stage.sqlite(id).and_then(|v| v.cell.cell.clone()) {
-				write(app, id, &cell, value);
+			// Written to the cell that was edited, not whichever the grids
+			// show now.
+			let cell = app
+				.stage
+				.sqlite(id)
+				.and_then(|v| v.cell.resolving.as_ref())
+				.map(|r| r.cell.clone());
+			match cell {
+				Some(cell) => write(app, id, &cell, value),
+				None => cancel_resolving(app, id),
 			}
 		},
+		(Asked::Unsaved | Asked::Invalid(_), _) => cancel_resolving(app, id),
 		(Asked::Import { reference }, DialogResult::Open { files, .. }) => {
 			if let Some(path) = files.first() {
 				import(app, id, path, reference);
@@ -2150,7 +2422,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::Discard => inside && cv.modified,
 		Chord::CopyHexAscii => inside && hex,
 		Chord::SetNull | Chord::Import | Chord::ImportReference => !cv.read_only,
-		Chord::Overwrite => hex && !cv.read_only,
+		Chord::Overwrite => !cv.read_only,
 		Chord::Export | Chord::OpenExternal => !cv.null,
 		Chord::ExportDump => hex && !cv.null,
 		Chord::OpenDefault => !cv.null && matches!(cv.mode, Mode::Text | Mode::RtlText),
@@ -2236,11 +2508,11 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 			"len": cv.hex.bytes().len(),
 			"caret": cv.hex.caret().0,
 			"selection": [cv.hex.selection().start, cv.hex.selection().end],
-			"overwrite": cv.hex.overwrite(),
 		}),
+		"overwrite": cv.overwrite,
 		"evaluating": cv.jobs.iter().any(|j| matches!(j, Job::Eval(..))),
 		"external": cv.external.as_ref().map(|e| serde_json::json!({ "path": e.path, "changed": e.changed })),
-		"asking": cv.waiting.is_some(),
+		"asking": cv.resolving.is_some(),
 	})
 }
 
@@ -2450,7 +2722,7 @@ impl Script {
 				if app
 					.stage
 					.sqlite(id)
-					.is_some_and(|v| v.cell.hex.overwrite() != *on)
+					.is_some_and(|v| v.cell.overwrite != *on)
 				{
 					toggle_overwrite(app, id);
 				}

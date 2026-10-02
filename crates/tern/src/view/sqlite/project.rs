@@ -33,7 +33,7 @@ fn filters() -> Vec<FileFilter> {
 	vec![
 		FileFilter {
 			name:       String::from("DB Browser for SQLite project files (*.sqbpro)"),
-			extensions: vec![PROJECT_EXTENSION.trim_start_matches('.').to_owned()],
+			extensions: vec![PROJECT_EXTENSION.to_owned()],
 		},
 		FileFilter { name: String::from("All files"), extensions: vec![String::from("*")] },
 	]
@@ -95,7 +95,7 @@ pub fn ask_save_as(app: &mut Tern, id: u64, close: bool) {
 	let base = current.as_deref().or(db.as_deref());
 	let name = base
 		.and_then(Path::file_stem)
-		.map(|s| format!("{}{PROJECT_EXTENSION}", s.to_string_lossy()));
+		.map(|s| format!("{}.{PROJECT_EXTENSION}", s.to_string_lossy()));
 	let directory = base
 		.and_then(Path::parent)
 		.map(Path::to_path_buf)
@@ -115,8 +115,10 @@ pub fn ask_save_as(app: &mut Tern, id: u64, close: bool) {
 /// connection adds: the Structure area's expanded rows put in.
 fn current(app: &Tern, id: u64) -> Option<Project> {
 	let view = app.stage.sqlite(id)?;
-	let mut project = app.session.pane(id).and_then(Pane::sqlite)?.project.clone();
+	let block = app.session.pane(id).and_then(Pane::sqlite)?;
+	let mut project = block.project.clone();
 	project.structure.expanded = structure::expanded(view);
+	super::set_main_tab(&mut project, block.area);
 	Some(project)
 }
 
@@ -153,15 +155,17 @@ pub fn save_to(app: &mut Tern, id: u64, path: &Path, close: bool) {
 }
 
 /// A save to `path` worked: it is the block's project file now, in the
-/// recent list; Close Project's save closes it.
+/// recent list; a save the close sequence asked for lets it go on.
 pub fn saved(app: &mut Tern, id: u64, path: &Path, close: bool) {
+	tracing::debug!(id, path = %path.display(), "project saved");
 	app.session
 		.set_sqlite_project_file(id, Some(path.to_path_buf()));
 	if let Some(block) = app.session.pane(id).and_then(Pane::sqlite).cloned() {
 		super::remember(app, &block, Some(path));
 	}
+	execute::project_saved(app, id);
 	if close {
-		close_now(app, id);
+		super::cleared(app, id, super::Stage::Project);
 	}
 	app.render();
 }
@@ -187,8 +191,10 @@ pub fn save_all(app: &mut Tern, id: u64) {
 
 /// Whether saving block `id`'s project now would write something other
 /// than its file holds (the file read back through the same writer, so
-/// only what a project stores counts).
-fn modified(app: &Tern, id: u64) -> bool {
+/// only what a project stores counts): its browse settings, tabs and
+/// layout, and the connection's read-only state, project pragmas and
+/// attachments as they are now (DB4S marks the project changed by them).
+pub fn modified(app: &Tern, id: u64) -> bool {
 	let Some(path) = app
 		.session
 		.pane(id)
@@ -207,52 +213,55 @@ fn modified(app: &Tern, id: u64) -> bool {
 	else {
 		return true;
 	};
-	// What the connection adds when saving isn't the user's to lose here.
-	now.db = disk.db.clone();
-	now.read_only = disk.read_only;
-	now.pragmas = disk.pragmas.clone();
-	now.attached = disk.attached.clone();
+	// The database is the block's own: it can't have changed under it. The
+	// rest is the connection as it is now (closed: as the file says).
+	now.db.clone_from(&disk.db);
+	if view.is_open() {
+		now.read_only = view.status.read_only;
+		now.pragmas.clone_from(&view.status.pragmas);
+		now.attached.clone_from(&view.status.attached);
+	} else {
+		now.read_only = disk.read_only;
+		now.pragmas.clone_from(&disk.pragmas);
+		now.attached.clone_from(&disk.attached);
+	}
 	sqbpro::write(&now, &path, columns) != sqbpro::write(&disk, &path, columns)
 }
 
-/// Close Project: asks to save a changed project (Save / Don't Save /
-/// Cancel), then closes it and its database.
-pub fn close(app: &mut Tern, id: u64) {
-	let Some(file) = app
+/// The close sequence's project question (DB4S "Do you want to save the
+/// changes made to the project file?"): Save / Don't Save / Cancel; the
+/// caller routes the answer. `None` when the block has no project file.
+pub fn ask_close(app: &mut Tern, id: u64) -> Option<stencil_window::DialogId> {
+	let file = app
 		.session
 		.pane(id)
 		.and_then(Pane::sqlite)
-		.and_then(|b| b.project_file.clone())
-	else {
-		return;
-	};
-	if !modified(app, id) {
-		close_now(app, id);
-		return;
-	}
+		.and_then(|b| b.project_file.clone())?;
 	let name = file
 		.file_name()
 		.map(|n| n.to_string_lossy().into_owned())
 		.unwrap_or_default();
-	let dialog = app.system.message_box(MessageBox {
+	Some(app.system.message_box(MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Save the project?")),
 		message:  format!("Do you want to save the changes made to the project file “{name}”?"),
 		detail:   Some(String::from(
-			"Your browse settings, SQL tabs and layout changed since it was saved.",
+			"Its browse settings, SQL tabs, layout, pragmas or attached databases changed since it \
+			 was saved.",
 		)),
 		buttons:  vec![String::from("Save"), String::from("Don't Save"), String::from("Cancel")],
 		default:  0,
 		cancel:   Some(2),
 		checkbox: None,
-	});
-	tools::track(app, dialog, id, tools::Asked::CloseProject);
+	}))
 }
 
-/// Closes block `id`'s project and its database (asking about unwritten
-/// changes as any close does).
-pub fn close_now(app: &mut Tern, id: u64) {
-	app.session.set_sqlite_project_file(id, None);
+/// Close Project: closes the block — its project and its database —
+/// through the close sequence, which asks about a pending cell edit,
+/// unsaved SQL tabs, a changed project and unwritten changes first;
+/// cancelling any of them keeps everything open, the project association
+/// included.
+pub fn close(app: &mut Tern, id: u64) {
 	guard::close(app, guard::Target::Pane(id));
 	app.render();
 }

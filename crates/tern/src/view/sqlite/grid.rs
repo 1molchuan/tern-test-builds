@@ -1,4 +1,6 @@
-//! Tern's side of the kit data grid ([`GridHost`]): every SQLite grid —
+//! Tern's side of the kit data grid ([`GridHost`]).
+//!
+//! Every SQLite grid —
 //! a Browse Data tab's, the Execute SQL results', a dialog's preview — is
 //! keyed by its block, its area and a slot within the area ([`key`]), and
 //! routed to the area that owns it.

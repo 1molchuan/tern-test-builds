@@ -225,10 +225,16 @@ fn run_script(app: &mut Tern, id: u64, script: PathBuf, mode: Batch) -> bool {
 		.unwrap_or_default();
 	let title = format!("Importing {name}\u{2026}");
 	super::job(app, id, &title, move |conn, meter| {
+		let _span = tracing::debug_span!("sqlite.import_sql", path = %script.display()).entered();
 		let outcome = import(conn, &script, mode, &mut |p| {
 			let total = u64::try_from(p.total).unwrap_or(u64::MAX);
 			meter.tick(u64::try_from(p.done).unwrap_or(total), Some(total))
 		});
+		if matches!(outcome, Outcome::Failed(_)) {
+			tracing::warn!("SQL import failed");
+		} else {
+			tracing::debug!(violations = matches!(outcome, Outcome::Violations), "SQL import ended");
+		}
 		Box::new(move |app: &mut Tern, id: u64| landed(app, id, &name, outcome))
 	})
 }

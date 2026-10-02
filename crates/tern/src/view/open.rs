@@ -66,6 +66,27 @@ pub fn poll(app: &mut Tern) {
 /// preview.
 fn open(app: &mut Tern, request: &Request) -> Result<Vec<u64>, String> {
 	let _span = tracing::debug_span!("open_request", count = request.files.len()).entered();
+	// `tern db`: a database with its command-line startup.
+	if let Some(db) = &request.database {
+		if let Some(beside) = request.pane.filter(|&p| app.session.pane(p).is_some()) {
+			app.session.focus(beside);
+		}
+		let how = match request.place {
+			Place::Tab => Where::Tab,
+			Place::Down => Where::Below,
+			Place::Right => Where::Beside,
+			Place::Default | Place::Preview => Where::Default,
+		};
+		return super::sqlite::open_with(
+			app,
+			std::path::Path::new(&db.path),
+			db.read_only,
+			Some(db.startup.clone()),
+			how,
+		)
+		.map(|id| vec![id])
+		.ok_or_else(|| format!("{} cannot open in a SQLite block", db.path));
+	}
 	if request.place == Place::Preview && request.files.len() > 1 {
 		return Err(String::from("a preview shows one file"));
 	}

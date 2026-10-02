@@ -33,7 +33,10 @@ pub mod formats;
 pub mod model;
 pub mod records;
 
-use std::{fmt, ops::Range};
+use std::{
+	fmt::{self, Write as _},
+	ops::Range,
+};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -163,6 +166,8 @@ pub struct Tab {
 	stats:        String,
 	/// The table is gone from the schema.
 	missing:      bool,
+	/// The cell font (family, pt) last applied to its grid.
+	font:         Option<(String, u8)>,
 }
 
 /// The Browse Data area.
@@ -231,7 +236,10 @@ impl BrowseView {
 		!self.jobs.is_empty()
 			|| self.find.busy()
 			|| self.columns.busy()
-			|| self.tabs.iter().any(|t| t.model.busy())
+			|| self
+				.tabs
+				.iter()
+				.any(|t| t.model.busy() || t.styles.busy())
 	}
 
 	/// The current tab.
@@ -426,16 +434,18 @@ fn wanted(project: &Project, schema: &Schema) -> Vec<BrowseTab> {
 	}
 }
 
-/// The query and editing shape of `table` under `settings`.
+/// The query and editing shape of `table` under `settings`; filter
+/// operands are encoded through `encoding` (the table's text encoding).
 fn build(
 	schema: &Schema,
 	table: &ObjectId,
 	settings: &BrowseSettings,
 	escape: Option<char>,
+	encoding: Option<&'static encoding_rs::Encoding>,
 ) -> Option<(Query, Meta)> {
 	let relation = schema.relation(table)?;
 	let mut query = Query::for_relation(table.clone(), relation);
-	query.apply_settings(settings, escape);
+	query.apply_settings(settings, escape, encoding);
 	let meta = meta_of(schema, table, relation, &query);
 	Some((query, meta))
 }
@@ -499,8 +509,9 @@ fn meta_of(schema: &Schema, table: &ObjectId, relation: Relation<'_>, query: &Qu
 	Meta {
 		columns,
 		is_view: relation.is_view(),
-		editable: query.is_editable()
-			&& !as_table.is_some_and(stencil_sqlite::schema::Table::is_virtual),
+		// Virtual tables are editable as SQLite lets them be (a read-only
+		// module refuses with its own message), as in DB4S.
+		editable: query.is_editable(),
 		pseudo_pk: if relation.is_view() && query.has_custom_rowid() {
 			query.rowid.clone()
 		} else {
@@ -521,24 +532,27 @@ fn layout_key(s: &BrowseSettings) -> impl PartialEq + '_ {
 	(&s.column_widths, &s.hidden_columns, s.show_rowid, s.frozen_columns)
 }
 
-/// The model source `query` pages through for `tab`: text decodes
-/// through the table's encoding, else the project's default one.
-fn source_of(
-	query: &Query,
-	meta: &Meta,
+/// A table's text encoding (DB4S `setEncoding`): its own setting, else
+/// the project's default one (`None`: UTF-8 as SQLite stores it).
+fn encoding_of(
 	settings: &BrowseSettings,
 	project: &Project,
-	prefs: &SqliteSettings,
-) -> Source {
-	let mut source = Source::new(query.select_sql(true), prefs);
-	source.count_sql = Some(query.count_sql());
-	source.offset = 1;
+) -> Option<&'static encoding_rs::Encoding> {
 	let label = if settings.encoding.trim().is_empty() {
 		&project.default_encoding
 	} else {
 		&settings.encoding
 	};
-	source.encoding = encoding_rs::Encoding::for_label(label.trim().as_bytes());
+	encoding_rs::Encoding::for_label(label.trim().as_bytes())
+}
+
+/// The model source `query` pages through: text decodes through the
+/// query's encoding ([`encoding_of`]).
+fn source_of(query: &Query, meta: &Meta, prefs: &SqliteSettings) -> Source {
+	let mut source = Source::new(query.select_sql(true), prefs);
+	source.count_sql = Some(query.count_sql());
+	source.offset = 1;
+	source.encoding = query.encoding;
 	source.affinity = meta
 		.columns
 		.iter()
@@ -571,6 +585,56 @@ pub(crate) struct Cells<'a> {
 	pub db:       Option<&'a Db>,
 	/// Cells may change (writable, an editable relation, rows counted).
 	pub editable: bool,
+}
+
+/// What a data cell's look comes from: its kind's settings colors, then
+/// its conditional format (shared by the grid and the HTML copy).
+pub(crate) struct Look<'a> {
+	/// The rows.
+	pub model:   &'a QueryModel,
+	/// The query (display formats).
+	pub query:   &'a Query,
+	/// The editing shape.
+	pub meta:    &'a Meta,
+	/// Conditional and row formats.
+	pub styles:  &'a formats::Styles,
+	/// How cells read.
+	pub display: &'a Display,
+	/// Settings colors: regular, NULL, binary, formatted.
+	pub colors:  &'a [Option<CellStyle>; 4],
+}
+
+impl<'a> Look<'a> {
+	/// Grid cell (`row`, `col`) (`col` ≥ 1, a data column) as the grid
+	/// paints it.
+	pub fn cell(&self, row: usize, col: usize) -> Cell<'a> {
+		let mut cell = self.model.cell(self.display, row, col - 1);
+		let formatted = self
+			.meta
+			.column(col)
+			.is_some_and(|c| self.query.formats.contains_key(&c.name));
+		let tone = match cell.kind {
+			CellKind::Loading => return cell,
+			CellKind::Null => 1,
+			CellKind::Blob => 2,
+			_ if formatted => {
+				cell.kind = CellKind::Formatted;
+				3
+			},
+			_ => 0,
+		};
+		if let Some(style) = &self.colors[tone] {
+			cell.style = Some(style.clone());
+		}
+		if !self.styles.is_empty()
+			&& let (Some(rowid), Some(value)) =
+				(self.model.lead(row, 0), self.model.value(row, col - 1))
+			&& let Some(style) = formats::style(self.styles, col, rowid, value, tone == 0 || tone == 3)
+		{
+			cell.style = Some(style);
+		}
+		cell
+	}
 }
 
 impl Cells<'_> {
@@ -622,32 +686,15 @@ impl GridModel for Cells<'_> {
 				None => Cell::LOADING,
 			};
 		}
-		let mut cell = self.model.cell(self.display, row, col - 1);
-		let formatted = self
-			.meta
-			.column(col)
-			.is_some_and(|c| self.query.formats.contains_key(&c.name));
-		let tone = match cell.kind {
-			CellKind::Loading => return cell,
-			CellKind::Null => 1,
-			CellKind::Blob => 2,
-			_ if formatted => {
-				cell.kind = CellKind::Formatted;
-				3
-			},
-			_ => 0,
+		let look = Look {
+			model:   &*self.model,
+			query:   self.query,
+			meta:    self.meta,
+			styles:  self.styles,
+			display: self.display,
+			colors:  self.colors,
 		};
-		if let Some(style) = &self.colors[tone] {
-			cell.style = Some(style.clone());
-		}
-		if !self.styles.is_empty()
-			&& let (Some(rowid), Some(value)) =
-				(self.model.lead(row, 0), self.model.value(row, col - 1))
-			&& let Some(style) = formats::style(self.styles, col, rowid, value, tone == 0 || tone == 3)
-		{
-			cell.style = Some(style);
-		}
-		cell
+		look.cell(row, col)
 	}
 
 	fn need(&mut self, rows: Range<usize>) {
@@ -848,10 +895,21 @@ pub fn sync(
 	let current = browse.current;
 	let escape = escape(settings);
 	let adjust = browse.adjust_rows;
+	let font = (settings.browse_font.clone(), settings.browse_font_size);
 	for (i, tab) in browse.tabs.iter_mut().enumerate() {
 		ui.toggle_class(tab.grid.root(), "on", i == current);
 		ui.set_attr(tab.grid.root(), "hidden", i != current);
+		if tab.font.as_ref() != Some(&font) {
+			apply_font(ui, &tab.grid, &font.0, font.1);
+			// New metrics: fit the columns without a stored width again.
+			if tab.font.is_some() {
+				tab.fitted = false;
+				tab.model_seq = u64::MAX;
+			}
+			tab.font = Some(font.clone());
+		}
 	}
+	let row_height = row_height(font.1);
 	if let (Some(tab), Some(db)) = (browse.tabs.get_mut(current), view.db.as_ref()) {
 		let table_settings = block
 			.project
@@ -863,9 +921,11 @@ pub fn sync(
 			|| schema_changed
 			|| query_key(&tab.settings) != query_key(&table_settings);
 		if fresh {
-			if let Some((query, meta)) = build(&schema, &tab.table, &table_settings, escape) {
+			let encoding = encoding_of(&table_settings, &block.project);
+			if let Some((query, meta)) = build(&schema, &tab.table, &table_settings, escape, encoding)
+			{
 				let keep = tab.model.is_started() && tab.query.columns == query.columns;
-				let source = source_of(&query, &meta, &table_settings, &block.project, settings);
+				let source = source_of(&query, &meta, settings);
 				tab.query = query;
 				tab.meta = meta;
 				tab.missing = false;
@@ -899,11 +959,8 @@ pub fn sync(
 		}
 		tab.model.follow_up(db);
 		tab.model.take_thumbs(ui);
-		tab.grid.set_row_height(if adjust {
-			stencil_kit::grid::ROW_HEIGHT * 3.0
-		} else {
-			stencil_kit::grid::ROW_HEIGHT
-		});
+		tab.grid
+			.set_row_height(if adjust { row_height * 3.0 } else { row_height });
 		tab.grid.set_wrap(ui, adjust && settings.cell_word_wrap);
 		let can =
 			writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing;
@@ -940,9 +997,37 @@ pub fn sync(
 		} else {
 			grid.sync(ui, &mut cells);
 		}
+		// Conditions painting could not decide go to SQLite.
+		styles.resolve(db);
 	}
 	sync_chrome(ui, view, block);
 	columns::sync(ui, view, block, settings, dark);
+}
+
+/// Gives `grid`'s cells (text, numbers, blobs alike) the Data Browser font
+/// (DB4S `databrowser/font` and `fontsize`): `family` (empty: the
+/// monospace face) at `points`.
+fn apply_font(ui: &mut Ui<Tern>, grid: &Grid, family: &str, points: u8) {
+	let family = family.replace(['"', ';', '\\'], "");
+	let family = if family.trim().is_empty() {
+		String::from("var(--mono)")
+	} else {
+		format!("\"{family}\"")
+	};
+	ui.set_style_prop(grid.root(), "--sq-cell-font", &family);
+	ui.set_style_prop(grid.root(), "--sq-cell-size", &format!("{}px", font_px(points)));
+}
+
+/// CSS px of a font size in points (0: the default 10pt).
+fn font_px(points: u8) -> f32 {
+	let points = if points == 0 { 10 } else { points };
+	f32::from(points) * 4.0 / 3.0
+}
+
+/// The grid's row height for a cell font of `points`: the kit's, or
+/// taller when the font needs it.
+fn row_height(points: u8) -> f32 {
+	stencil_kit::grid::ROW_HEIGHT.max(font_px(points).mul_add(1.3, 8.0).ceil())
 }
 
 /// Whether the project stores a width for `table`'s column `col`.
@@ -997,6 +1082,7 @@ fn reconcile(ui: &mut Ui<Tern>, browse: &mut BrowseView, wanted: &[BrowseTab], i
 			stats_sel: None,
 			stats: String::new(),
 			missing: false,
+			font: None,
 		});
 	}
 }
@@ -1019,7 +1105,7 @@ fn record_label(tab: &Tab) -> String {
 		RowCount::Complete(n) => {
 			let mut text = format!("{} – {} of {}", thousands(from), thousands(to), thousands(n));
 			if tab.model.clipped() {
-				text.push_str(&format!(" (clipped at {} rows)", thousands(rows)));
+				write!(text, " (clipped at {} rows)", thousands(rows)).ok();
 			}
 			text
 		},
@@ -1075,13 +1161,15 @@ fn stats_text(tab: &Tab, threshold: usize) -> String {
 		});
 		if let Some(s) = clipboard::stats(values) {
 			let n = clipboard::number_text;
-			text.push_str(&format!(
+			write!(
+				text,
 				" · Σ {} · avg {} · min {} · max {}",
 				n(s.sum),
 				n(s.average()),
 				n(s.min),
 				n(s.max)
-			));
+			)
+			.ok();
 		}
 	}
 	text
@@ -1266,6 +1354,11 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		if tab.model.poll() {
 			landed = true;
 			follow |= i == current;
+		}
+		if tab.styles.poll() {
+			// SQLite decided conditions: repaint with them.
+			tab.model_seq = u64::MAX;
+			landed = true;
 		}
 	}
 	landed |= records::poll(app, id);
@@ -1677,7 +1770,7 @@ fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
 		.sub(keymap::label(&keymap::shown_caps(&keymap::Action::Sqlite(
 			keymap::SqliteChord::Browse(Chord::DuplicateRecord),
 		))))
-		.disabled(!can || tab.meta.is_view)
+		.disabled(!can)
 		.on_click(move |app: &mut Tern| run(app, id, Chord::DuplicateRecord)),
 		MenuItem::new(if n > 1 {
 			"Delete records"
@@ -1742,7 +1835,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::CloseTab => !view.browse.tabs.is_empty(),
 		Chord::NewRecord | Chord::InsertValues => can,
 		Chord::DeleteRecords => can && has_sel,
-		Chord::DuplicateRecord => can && !tab.meta.is_view && has_sel,
+		Chord::DuplicateRecord => can && has_sel,
 		Chord::CopyAbove => {
 			can && in_grid && tab.grid.current().is_some_and(|p| p.row > 0 && p.col > 0)
 		},
@@ -1950,15 +2043,23 @@ pub fn plot_feed(view: &SqliteView) -> Option<plot::Feed<'_>> {
 /// Edit Cell's Apply: writes `value` into `cell` (typed like an inline
 /// edit when it is text), then Edit Cell follows the new value.
 pub fn apply_cell(app: &mut Tern, id: u64, cell: &cell::CellRef, value: Value) {
-	edit::write_cell(app, id, cell.row, cell.column + 1, &cell.key, value);
+	let Some(table) = cell.table.as_ref() else {
+		return;
+	};
+	edit::write_to(app, id, table, &cell.name, cell.row, &cell.key, value.clone());
+	// Edit Cell follows the cell it wrote (the value as typed for the
+	// column), whichever tab is current.
 	let mut followed = cell.clone();
-	if let Some(tab) = app.stage.sqlite(id).and_then(tab) {
-		followed.value = tab
-			.model
-			.value(cell.row, cell.column)
-			.cloned()
-			.unwrap_or_default();
-	}
+	followed.value = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| {
+			let t = v.browse.tabs.iter().find(|t| t.table == *table)?;
+			(t.model.lead(cell.row, 0) == Some(&cell.key))
+				.then(|| t.model.value(cell.row, cell.column).cloned())
+				.flatten()
+		})
+		.unwrap_or(value);
 	cell::follow(app, id, Some(followed));
 }
 
@@ -1973,7 +2074,13 @@ fn copy_as(app: &mut Tern, id: u64, mode: clipboard::Copy) -> bool {
 	let Some(picked) = clipboard::pick(tab.grid.selection(), |c| tab.grid.is_hidden(c)) else {
 		return false;
 	};
-	let source = edit::CopySource { tab };
+	let prefs = &app.session.settings.sqlite;
+	let source = edit::CopySource {
+		tab,
+		display: &view.browse.display,
+		colors: &view.browse.colors,
+		font: (prefs.browse_font.as_str(), prefs.browse_font_size),
+	};
 	if mode == clipboard::Copy::Plain
 		&& let Some(bytes) = clipboard::single_image(&picked, &source)
 		&& let Some(image) = edit::clipboard_image(bytes)
@@ -2429,5 +2536,12 @@ mod tests {
 		assert_eq!(thousands(999), "999");
 		assert_eq!(thousands(3201), "3,201");
 		assert_eq!(thousands(10_000_000), "10,000,000");
+	}
+
+	#[test]
+	fn rows_grow_only_for_fonts_that_need_it() {
+		assert_eq!(super::row_height(10), stencil_kit::grid::ROW_HEIGHT);
+		assert_eq!(super::row_height(0), stencil_kit::grid::ROW_HEIGHT);
+		assert!(super::row_height(24) > stencil_kit::grid::ROW_HEIGHT);
 	}
 }
