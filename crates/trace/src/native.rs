@@ -132,6 +132,11 @@ pub fn set_profile_dependencies(level: Option<LevelFilter>) {
 
 /// Logs every panic as an error with its backtrace and writes the log out
 /// before the previous hook runs (which may abort).
+///
+/// The backtrace is the full one, every frame with its address, beside the
+/// [`image_base`]: a shipped build is stripped, so its frames have no names
+/// until resolved against that build's symbols
+/// (`tools/build/package-tern.sh`).
 fn hook_panics() {
 	let previous = std::panic::take_hook();
 	std::panic::set_hook(Box::new(move |info| {
@@ -142,11 +147,38 @@ fn hook_panics() {
 		tracing::error!(
 			thread = thread.name().unwrap_or("(unnamed)"),
 			location = location.as_deref().unwrap_or("(unknown)"),
-			"panicked: {message}\n{backtrace}"
+			image_base = format_args!("{:#x}", image_base()),
+			"panicked: {message}\n{backtrace:#}"
 		);
 		crate::flush();
 		previous(info);
 	}));
+}
+
+/// Where this process's executable is loaded: a backtrace's addresses minus
+/// it are offsets into the executable, which its symbols resolve. 0 when the
+/// system does not say.
+pub fn image_base() -> usize {
+	#[cfg(unix)]
+	{
+		let mut info = std::mem::MaybeUninit::<libc::Dl_info>::zeroed();
+		let here: fn() -> usize = image_base;
+		// SAFETY: `here` is code of the executable (this crate links into it
+		// statically) and `info` is writable; `dladdr` only fills it.
+		let found = unsafe { libc::dladdr(here as *const libc::c_void, info.as_mut_ptr()) };
+		if found == 0 {
+			return 0;
+		}
+		// SAFETY: `dladdr` succeeded, so it filled `info`.
+		unsafe { info.assume_init() }.dli_fbase.addr()
+	}
+	#[cfg(windows)]
+	{
+		use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+
+		// SAFETY: a null name is the executable's own module.
+		unsafe { GetModuleHandleW(std::ptr::null()) }.addr()
+	}
 }
 
 /// Writes the buffered log out and finishes a recording profile as the

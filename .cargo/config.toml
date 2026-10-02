@@ -7,9 +7,11 @@ rustflags = [
 ]
 
 # Link the MSVC C runtime statically: a dynamic one needs VCRUNTIME140.dll,
-# which a clean Windows install (and Tern's installer) does not provide.
+# which a clean Windows install (and Tern's installer) does not provide. Its
+# objects name a .pdb the CRT does not ship, which a linker writing a .pdb
+# (profile.ci) would warn about once per object (LNK4099).
 [target.'cfg(all(windows, target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/IGNORE:4099"]
 
 [unstable]
 # Store each crate's metadata only in its .rmeta instead of duplicating it into

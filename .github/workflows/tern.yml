@@ -12,7 +12,9 @@ name: Tern
 # signed and notarized .dmg on macOS, a per-user setup .exe on Windows
 # (package-tern-setup.sh), the .tar.gz itself on Linux. Every job runs on
 # Linux: macOS and Windows builds are cross-compiled, signed, notarized and
-# packaged there.
+# packaged there. The binaries ship stripped; each target's debug symbols
+# (.dSYM, .debug, .pdb) are a -symbols archive beside its packages, kept as
+# a run artifact and, when publishing, on build.stencil.so for admins.
 on:
    push:
       tags: ["tern-v*"]
@@ -176,6 +178,15 @@ jobs:
               if-no-files-found: error
               compression-level: 0
 
+         # Apart from the packages, so the installer job's tern-windows-*
+         # never downloads them.
+         - uses: actions/upload-artifact@v4
+           with:
+              name: tern-symbols-${{ matrix.target }}
+              path: dist/Tern-${{ needs.version.outputs.version }}-${{ matrix.target }}-symbols.*
+              if-no-files-found: error
+              compression-level: 0
+
    # The per-user Windows installers, wrapped around the portable packages on
    # one x86-64 runner (Inno Setup, under Wine in an amd64 container,
    # compiles for either architecture).
@@ -228,9 +239,10 @@ jobs:
               path: dist
               merge-multiple: true
 
-         # Tern-<version>-<platform>-<arch>[-setup].<ext>: the platform may
-         # hold a dash (linux-musl), the arch does not. Disk images and
-         # setup programs are installers; zips and tarballs the archives
+         # Tern-<version>-<platform>-<arch>[-setup|-symbols].<ext>: the
+         # platform may hold a dash (linux-musl), the arch does not. Disk
+         # images and setup programs are installers, -symbols archives the
+         # admin-only debug symbols; other zips and tarballs the archives
          # installed Terns update from.
          # The version's crates/tern/CHANGELOG.md section rides along as the
          # build's release notes (shown on the Discord build card).
@@ -246,11 +258,13 @@ jobs:
                  kind=archive
                  case $target in
                  *.dmg | *-setup.exe) kind=installer ;;
+                 *-symbols.zip | *-symbols.tar.gz) kind=symbols ;;
                  esac
                  target=${target%.zip}
                  target=${target%.tar.gz}
                  target=${target%.dmg}
                  target=${target%-setup.exe}
+                 target=${target%-symbols}
                  specs+=("$file:${target%-*}:${target##*-}:$kind")
               done
               tools/build/upload.sh tern "$version" "${specs[@]}"

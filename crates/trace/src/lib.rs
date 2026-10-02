@@ -27,8 +27,9 @@
 //!   <https://ui.perfetto.dev> or `chrome://tracing`; from launch with
 //!   `STENCIL_TRACE`, or between the control protocol's `trace start` and
 //!   `trace stop`.
-//! - **Panics** log their message, thread, location and backtrace as an error,
-//!   then run the previous hook.
+//! - **Panics** log their message, thread, location, [`image_base`] and full
+//!   backtrace (each frame's address, for the symbols of a stripped build) as
+//!   an error, then run the previous hook.
 //! - **`log` records** (wgpu, naga, ureq, rustls) arrive as events of their
 //!   module's target.
 //!
@@ -100,6 +101,9 @@ mod file;
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod profile;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::image_base;
 
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;

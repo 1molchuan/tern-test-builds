@@ -18,6 +18,10 @@ parking_lot.workspace = true
 stencil-platform.workspace = true
 tracing-log.workspace = true
 
+# `image_base` of a panic's log entry.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
 # The browser console, and `localStorage.STENCIL_LOG` for directives.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true

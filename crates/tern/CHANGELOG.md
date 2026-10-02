@@ -10,6 +10,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Tern is about 20 MB smaller on disk: its builds no longer carry their symbol tables
+
 ### Fixed
 
 - Fixed Tern on Windows drawing every frame on the CPU, slow and busy, on machines whose display driver has no Direct3D 12 (VMware and other VMs, older GPUs): it now renders on the GPU through the driver's Vulkan or OpenGL 4.3, without the window's translucency and material there. Settings › Advanced › Rendering names the graphics API in use

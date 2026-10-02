@@ -31,26 +31,47 @@
 # unzip, clang, lld and llvm (ld64.lld, lld-link, llvm-ar, llvm-rc on PATH
 # or in llvm-config's bindir), and for macOS targets cmake, zlib and bzip2
 # headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
-# libbz2-dev hfsprogs zip unzip). It writes into OUT_DIR, printing each
-# file's path on a line of its own:
+# libbz2-dev hfsprogs zip unzip); Linux legs use their container's objcopy.
+# It writes into OUT_DIR, printing each file's path on a line of its own:
 #   macOS    Tern-VERSION-TARGET.zip: Tern.app, signed (below), zipped, what
 #            installed Terns update from; Tern-VERSION-TARGET.dmg: the disk
 #            image people install from (Tern.app beside an Applications link
-#            to drag it onto)
+#            to drag it onto); Tern-VERSION-TARGET-symbols.zip: tern.dSYM
 #   Linux    Tern-VERSION-TARGET.tar.gz: tern/tern, tarred. Browser blocks
 #            need a web engine the binary loads at run time when installed
 #            (optional; it starts without): WPE WebKit 2.0 with
 #            WPEBackend-fdo (Debian/Ubuntu libwpewebkit-2.0-1
 #            libwpebackend-fdo-1.0-1, Arch/Fedora wpewebkit
 #            wpebackend-fdo), else WebKitGTK 4.1 (libwebkit2gtk-4.1-0,
-#            webkit2gtk-4.1, Nix webkitgtk_4_1)
+#            webkit2gtk-4.1, Nix webkitgtk_4_1);
+#            Tern-VERSION-TARGET-symbols.tar.gz: tern/tern.debug
 #   Windows  Tern-VERSION-TARGET.zip: tern/tern.exe (GUI subsystem: no
 #            console window), tern/tern.com (stencil-tern-console, the
 #            console launcher a typed `tern` runs), and tern/conpty.dll and
 #            tern/OpenConsole.exe (the pinned NuGet ConPTY, below), zipped
-#            (its installer is package-tern-setup.sh's)
+#            (its installer is package-tern-setup.sh's);
+#            Tern-VERSION-TARGET-symbols.zip: tern/tern.pdb and
+#            tern/tern_console.pdb (tern.com's)
 # Each carries assets/fonts where stencil-kit's assets::dir() finds them: the
 # bundle's Resources/assets, else an assets/ beside the executable.
+#
+# Every executable ships stripped: no symbol table, no debug info, no
+# function names. The line tables the ci profile builds (Cargo.toml) go to
+# the -symbols archive, which CI keeps on build.stencil.so for admins
+# (apps/build/README.md): on macOS rustc runs dsymutil (LLVM's) before it
+# strips, on Linux objcopy moves them to tern.debug, which the stripped
+# binary names in its .gnu_debuglink, on Windows lld-link writes the .pdb the
+# executable names. Unpacked over the package's tern/ folder (Linux,
+# Windows), debuggers and Rust backtraces find them; LLDB finds a dSYM by its
+# UUID anywhere Spotlight looks. A panic's log entry (stencil-trace's log;
+# crash.log on Windows) names the executable's image base BASE and each
+# frame's address ADDR, a return address, so resolve ADDR-1 with LLVM's
+# symbolizer, which demangles Rust names and expands inlined frames:
+#   llvm-symbolizer --obj=FILE --adjust-vma=$((BASE - LINKED)) ADDR-1…
+# FILE and LINKED, the address the executable was linked at, are on macOS
+# tern.dSYM/Contents/Resources/DWARF/tern and 0x100000000, on Linux
+# tern/tern.debug and 0, on Windows tern/tern.exe (its .pdb beside it;
+# tern.com likewise) and 0x140000000.
 #
 # Windows' own ConPTY (conhost) re-renders a program's output and drops the
 # APC strings Tern's surface protocol travels in; the ConPTY Windows Terminal
@@ -122,6 +143,7 @@ in_container() {
 			rustup toolchain install
 			tools/build/package-tern.sh "$@" >/dev/null' sh "$target" "$version" /out >&2
 	echo "$out/$name.tar.gz"
+	echo "$out/$name-symbols.tar.gz"
 	exit
 }
 
@@ -195,10 +217,13 @@ macos-*)
 	# linker version makes clang pass the `-platform_version` ld64.lld
 	# requires. The C compiler (ring) and the linker find the SDK through
 	# SDKROOT. RUSTFLAGS replaces .cargo/config.toml's macOS linker flags.
+	# rustc writes the line tables to tern.dSYM with dsymutil (LLVM's),
+	# then strips the executable.
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "AR_$env=llvm-ar"
 	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)")
-	cross=(env SDKROOT="$stage/MacOSX$sdk_version.sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}")
+	cross=(env SDKROOT="$stage/MacOSX$sdk_version.sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}"
+		CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)
 	build=(cargo build)
 	;;
 windows-*)
@@ -312,7 +337,8 @@ macos-*)
 	cp -R assets/fonts "$app/Contents/Resources/assets/fonts"
 	archive=$out/$name.zip
 	image=$out/$name.dmg
-	rm -f "$archive" "$image"
+	symbols=$out/$name-symbols.zip
+	rm -f "$archive" "$image" "$symbols"
 	# The hardened runtime lets the bundle (the responsible process of every
 	# program run in Tern) use the microphone and camera only when entitled.
 	entitlements=crates/tern/assets/macos-entitlements.plist
@@ -333,16 +359,22 @@ macos-*)
 		sign_macos "$image"
 		notarize "$image"
 	fi
+	# Cargo links tern.dSYM to rustc's; zip stores what the link points at.
+	(cd "$(dirname "$bin")" && zip -qr -X "$symbols" tern.dSYM)
 	echo "$archive"
 	echo "$image"
+	echo "$symbols"
 	exit
 	;;
 linux-*)
-	mkdir -p "$stage/tern/assets"
-	cp "$bin" "$stage/tern/tern"
+	mkdir -p "$stage/tern/assets" "$stage/symbols/tern"
+	objcopy --only-keep-debug "$bin" "$stage/symbols/tern/tern.debug"
+	objcopy --strip-all --add-gnu-debuglink="$stage/symbols/tern/tern.debug" "$bin" "$stage/tern/tern"
 	cp -R assets/fonts "$stage/tern/assets/fonts"
 	artifact=$out/$name.tar.gz
+	symbols=$out/$name-symbols.tar.gz
 	tar -C "$stage" -czf "$artifact" tern
+	tar -C "$stage/symbols" -czf "$symbols" tern
 	;;
 windows-*)
 	conpty_version=1.24.260710001
@@ -357,14 +389,18 @@ windows-*)
 	console=build/native/runtimes/$conpty_arch/OpenConsole.exe
 	unzip -q "$nupkg" "$dll" "$console" -d "$stage/conpty"
 
-	mkdir -p "$stage/tern/assets"
+	mkdir -p "$stage/tern/assets" "$stage/symbols/tern"
 	cp "$bin.exe" "$stage/tern/tern.exe"
 	cp "$(dirname "$bin")/tern-console.exe" "$stage/tern/tern.com"
 	cp "$stage/conpty/$dll" "$stage/conpty/$console" "$stage/tern/"
 	cp -R assets/fonts "$stage/tern/assets/fonts"
+	cp "$(dirname "$bin")"/{tern,tern_console}.pdb "$stage/symbols/tern/"
 	artifact=$out/$name.zip
-	rm -f "$artifact"
+	symbols=$out/$name-symbols.zip
+	rm -f "$artifact" "$symbols"
 	(cd "$stage" && zip -qr -X "$artifact" tern)
+	(cd "$stage/symbols" && zip -qr -X "$symbols" tern)
 	;;
 esac
 echo "$artifact"
+echo "$symbols"

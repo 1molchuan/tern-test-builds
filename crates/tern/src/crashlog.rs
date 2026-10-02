@@ -6,9 +6,11 @@
 //! unwind and aborts the process instead). [`install`] makes every panic of
 //! the process append an entry to `crash.log` in the state directory
 //! (`%LOCALAPPDATA%\Tern`), with the build, the thread, the message and a
-//! backtrace with the executable's base address (a stripped build shows
-//! addresses only). A window launch also says so in a message box when it
-//! is the main thread that panicked, which no panic survives.
+//! backtrace with the executable's base address ([`stencil_trace::image_base`]:
+//! a shipped build is stripped and shows addresses only, which its symbols
+//! resolve, `tools/build/package-tern.sh`). A window launch also says so in a
+//! message box when it is the main thread that panicked, which no panic
+//! survives.
 
 use std::{
 	backtrace::Backtrace,
@@ -74,19 +76,10 @@ fn entry(info: &PanicHookInfo<'_>) -> String {
 		version = crate::VERSION,
 		commit = crate::commit().unwrap_or("development"),
 		pid = std::process::id(),
-		base = image_base(),
+		base = stencil_trace::image_base(),
 		thread = thread.name().unwrap_or("<unnamed>"),
 		backtrace = Backtrace::force_capture(),
 	)
-}
-
-/// Where the executable is loaded: with it, a backtrace's addresses resolve
-/// against the symbols of the same build.
-fn image_base() -> usize {
-	use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-
-	// SAFETY: a null name is the executable's own module.
-	unsafe { GetModuleHandleW(std::ptr::null()) as usize }
 }
 
 /// Appends `entry` to the log at `path`, creating it and its directory.
