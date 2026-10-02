@@ -38,6 +38,8 @@
 pub mod ask;
 pub mod automation;
 pub mod browser;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod caret_list;
 pub mod commands;
 pub mod complete;
 mod composer;

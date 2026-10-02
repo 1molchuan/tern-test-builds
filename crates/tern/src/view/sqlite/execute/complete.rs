@@ -16,22 +16,26 @@
 //! [`word_at`] and [`candidates`] are the pure part (tested below); the
 //! rest mounts and drives the popover.
 
+use std::rc::Rc;
+
 use stencil_icons::Icon;
 use stencil_sqlite::{
 	keywords::{FUNCTIONS, KEYWORDS},
 	lexer::{self, Kind as TokenKind},
 	schema::Schema,
 };
-use stencil_ui::{Component, EventKind, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::Ui;
 
-use super::super::SqliteView;
-use crate::{settings::sqlite::KeywordCase, view::Tern};
+use crate::{
+	settings::sqlite::KeywordCase,
+	view::{
+		Tern,
+		caret_list::{self, CaretList, Row},
+	},
+};
 
 /// Identifier characters typed before the list opens by itself.
 pub const THRESHOLD: usize = 3;
-
-/// Rows listed at most.
-const LIMIT: usize = 80;
 
 /// What a candidate is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -398,20 +402,16 @@ pub struct Completion {
 	pub word:  Word,
 	/// What matches it.
 	pub hits:  Vec<Candidate>,
-	/// The selected row.
-	pub sel:   usize,
 	/// Opened with ⌃Space (stays open for an empty start).
 	pub asked: bool,
-	/// `.sq-cmp`.
-	root:      NodeId,
-	/// Its rows, parallel to `hits`.
-	rows:      Vec<NodeId>,
+	/// The popover, its rows parallel to `hits`.
+	list:      CaretList,
 }
 
 impl Completion {
 	/// The candidate chosen now.
 	pub fn chosen(&self) -> Option<&Candidate> {
-		self.hits.get(self.sel)
+		self.hits.get(self.list.sel())
 	}
 }
 
@@ -435,45 +435,29 @@ pub fn show(
 	let Some(view) = stage.sqlite_mut(id) else {
 		return;
 	};
-	let body = ui.body();
-	let r = ui!(ui, body =>
-		<div class="sq-cmp" role="listbox" aria-label="SQL completions"
-			on:pointerdown={|_app: &mut Tern, ev| { ev.prevent(); ev.stop(); }}>
-			<div ref=list class="sq-cmp-list"/>
-			<div ref=doc class="sq-cmp-doc"/>
-		</div>
+	let typed = word.prefix.chars().count();
+	let rows: Vec<Row> = hits
+		.iter()
+		.take(caret_list::LIMIT)
+		.map(|hit| Row {
+			icon:   hit.kind.icon(),
+			word:   hit.label.clone(),
+			marked: typed,
+			detail: short_detail(hit),
+		})
+		.collect();
+	let list = CaretList::mount(
+		ui,
+		"sq-cmp",
+		"SQL completions",
+		&rows,
+		caret,
+		Rc::new(move |app: &mut Tern, i| accept(app, id, Some(i))),
+		Rc::new(move |app: &mut Tern, i| select(app, id, i, false)),
 	);
-	let mut rows = Vec::with_capacity(hits.len().min(LIMIT));
-	for (i, hit) in hits.iter().take(LIMIT).enumerate() {
-		let row = ui!(ui, r.list =>
-			<div class="tn-cmp-row sq-cmp-row" role="option" aria-selected={if i == 0 { "true" } else { "false" }}
-				on:click={move |app: &mut Tern, _| accept(app, id, Some(i))}>
-				<span ref=ic class="tn-cmp-ic"/>
-				<span class="tn-cmp-w mono">{hit.label.clone()}</span>
-				<span class="tn-cmp-d">{short_detail(hit)}</span>
-			</div>
-		);
-		Component::<Tern>::mount(hit.kind.icon(), ui, row.ic);
-		let root = row.root;
-		ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| select(app, id, i, false));
-		rows.push(root);
-	}
-	if hits.len() > LIMIT {
-		ui!(ui, r.list => <div class="tn-cmp-more">{format!("{} more · type to narrow", hits.len() - LIMIT)}</div>);
-	}
-	let [vw, vh] = ui.viewport;
-	let left = caret.x.min(vw - 380.0).max(8.0);
-	let below = caret.y + caret.h + 4.0;
-	let style = if below + 260.0 > vh && caret.y > 260.0 {
-		format!("left:{left}px;bottom:{}px", vh - caret.y + 4.0)
-	} else {
-		format!("left:{left}px;top:{below}px")
-	};
-	ui.set_style(r.root, style.as_str());
-	let doc_node = r.doc;
-	view.execute.completion =
-		Some(Completion { tab, word, hits, sel: 0, asked, root: r.root, rows });
-	sync_doc(ui, view, doc_node);
+	let completion = Completion { tab, word, hits, asked, list };
+	sync_doc(ui, &completion);
+	view.execute.completion = Some(completion);
 }
 
 /// The first line of a candidate's detail for its row.
@@ -485,21 +469,14 @@ fn short_detail(c: &Candidate) -> String {
 }
 
 /// Shows the selected function's documentation under the list.
-fn sync_doc(ui: &mut Ui<Tern>, view: &SqliteView, node: NodeId) {
-	let Some(c) = view.execute.completion.as_ref() else {
-		return;
-	};
-	let doc = c
-		.chosen()
-		.filter(|c| c.kind == Kind::Function)
-		.map(|c| c.detail.clone());
-	ui.toggle_class(node, "on", doc.is_some());
-	ui.set_text(node, doc.as_deref().unwrap_or(""));
+fn sync_doc(ui: &mut Ui<Tern>, c: &Completion) {
+	let doc = c.chosen().filter(|c| c.kind == Kind::Function);
+	c.list.set_doc(ui, doc.map(|c| c.detail.as_str()));
 }
 
 /// Unmounts a completion list taken from its view.
 pub fn remove(ui: &mut Ui<Tern>, c: Completion) {
-	ui.remove(c.root);
+	c.list.remove(ui);
 }
 
 /// Closes block `id`'s completion list.
@@ -509,7 +486,7 @@ pub fn close(app: &mut Tern, id: u64) {
 		.sqlite_mut(id)
 		.and_then(|v| v.execute.completion.take())
 	{
-		ui.remove(c.root);
+		c.list.remove(ui);
 	}
 }
 
@@ -522,44 +499,29 @@ pub fn select(app: &mut Tern, id: u64, i: usize, reveal: bool) {
 	let Some(c) = view.execute.completion.as_mut() else {
 		return;
 	};
-	if i >= c.rows.len() || i == c.sel {
-		return;
-	}
-	ui.set_attr(c.rows[c.sel], "aria-selected", "false");
-	ui.set_attr(c.rows[i], "aria-selected", "true");
-	c.sel = i;
-	if reveal {
-		ui.scroll_into_view(c.rows[i], ScrollBlock::Nearest);
-	}
-	let doc = ui.children(c.root).get(1).copied();
-	if let Some(doc) = doc {
-		sync_doc(ui, view, doc);
+	if c.list.select(ui, i, reveal) {
+		sync_doc(ui, c);
 	}
 }
 
-/// Moves the selection by `by` rows, wrapping.
+/// Moves the selection by `by` rows (one row wraps around the ends).
 pub fn step(app: &mut Tern, id: u64, by: isize) {
-	let Some((sel, len)) = app
+	let Some(to) = app
 		.stage
 		.sqlite(id)
 		.and_then(|v| v.execute.completion.as_ref())
-		.map(|c| (c.sel, c.rows.len()))
+		.map(|c| c.list.step_to(by))
 	else {
 		return;
 	};
-	if len == 0 {
-		return;
-	}
-	let len = isize::try_from(len).unwrap_or(isize::MAX);
-	let to = (isize::try_from(sel).unwrap_or(0) + by).rem_euclid(len);
-	select(app, id, usize::try_from(to).unwrap_or(0), true);
+	select(app, id, to, true);
 }
 
 /// Inserts candidate `i` (`None`: the selected one) over the typed start.
 pub fn accept(app: &mut Tern, id: u64, i: Option<usize>) {
 	let Some((tab, start, insert)) = app.stage.sqlite(id).and_then(|v| {
 		let c = v.execute.completion.as_ref()?;
-		let hit = c.hits.get(i.unwrap_or(c.sel))?;
+		let hit = c.hits.get(i.unwrap_or_else(|| c.list.sel()))?;
 		Some((c.tab, c.word.start, hit.insert.clone()))
 	}) else {
 		close(app, id);

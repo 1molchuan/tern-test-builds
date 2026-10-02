@@ -33,3 +33,18 @@
 .tn-cmp-d{flex:1;min-width:0;padding-left:20px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--t3)}
 #cmp mark{background:rgba(var(--accent-rgb),.16);color:var(--accent-ink);font-weight:inherit;border-radius:3px}
 .tn-cmp-more,.tn-cmp-empty{padding:6px 8px 4px;font-size:12px;color:var(--t4)}
+
+/* A completion list at an editor's caret (view/caret_list.rs: the SQLite and
+   notebook blocks): the same rows on a fixed 380px glass card, the typed
+   start of each word in accent ink, the selected row's documentation in a
+   line under the list. */
+.tn-clist{position:fixed;z-index:94;width:380px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;border-radius:var(--r-card);overflow:hidden;
+  background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
+  box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);animation:clistIn .16s var(--out)}
+[data-theme=dark] .tn-clist{box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.72),inset 0 1px 0 var(--glass-hi)}
+@keyframes clistIn{from{opacity:0;transform:translateY(-3px) scale(.98)}}
+.tn-clist-list{max-height:236px;overflow:auto;padding:4px;scrollbar-width:thin}
+.tn-clist mark{background:none;color:var(--accent-ink);font-weight:550}
+.tn-clist .tn-cmp-d{font:11.5px var(--mono);color:var(--t4)}
+.tn-clist-doc{display:none;max-height:96px;overflow:auto;padding:7px 12px 9px;border-top:1px solid var(--l1);font-size:12px;line-height:1.45;color:var(--t2);white-space:pre-wrap;scrollbar-width:thin;user-select:text}
+.tn-clist-doc.on{display:block}
