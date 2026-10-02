@@ -128,6 +128,7 @@ fn blank(runs: &[Run], range: std::ops::Range<usize>) -> bool {
 			return true;
 		}
 		run.multicell.is_none()
+			&& run.clusters.is_empty()
 			&& run.text.chars().count() == usize::from(run.cols)
 			&& run.pen.bg == Color::Default
 			&& !run.pen.attrs.contains(Attrs::INVERSE)
@@ -154,13 +155,24 @@ fn overlay(runs: &mut Vec<Run>, text: &StyledText, start: usize, stop: usize) {
 		if col < start {
 			let n = start - col;
 			let text = run.text.chars().take(n).collect();
-			kept.push(Run { text, cols: u16::try_from(n).unwrap_or(u16::MAX), ..run });
+			kept.push(Run {
+				text,
+				clusters: Vec::new(),
+				cols: u16::try_from(n).unwrap_or(u16::MAX),
+				..run
+			});
 		}
 		if end > stop {
 			let n = end - stop;
 			let text = run.text.chars().skip(stop - col).collect();
 			let col = u16::try_from(stop).unwrap_or(u16::MAX);
-			kept.push(Run { text, col, cols: u16::try_from(n).unwrap_or(u16::MAX), ..run });
+			kept.push(Run {
+				text,
+				clusters: Vec::new(),
+				col,
+				cols: u16::try_from(n).unwrap_or(u16::MAX),
+				..run
+			});
 		}
 	}
 	let mut row = Cells { limit: stop, col: start, runs: Vec::new() };
@@ -245,7 +257,8 @@ impl Cells {
 		};
 		if self.col < self.limit {
 			let col = u16::try_from(self.col).unwrap_or(u16::MAX);
-			let run = Run { text: "…".to_owned(), col, cols: 1, ..last.clone() };
+			let run =
+				Run { text: "…".to_owned(), clusters: Vec::new(), col, cols: 1, ..last.clone() };
 			self.runs.push(run);
 			self.col += 1;
 			return;
@@ -255,14 +268,26 @@ impl Cells {
 			let Some(c) = last.text.pop() else { break };
 			w = char_cols(c);
 		}
+		let len = last.text.len();
+		last.clusters.retain(|&start| (start as usize) < len);
 		let w = u16::try_from(w).unwrap_or(0);
 		match w {
 			0 => {},
-			1 => last.text.push('…'),
+			1 => {
+				if !last.clusters.is_empty() {
+					last.clusters.push(len as u32);
+				}
+				last.text.push('…');
+			},
 			_ => {
 				last.cols -= w;
-				let run =
-					Run { text: "… ".to_owned(), col: last.col + last.cols, cols: 2, ..last.clone() };
+				let run = Run {
+					text: "… ".to_owned(),
+					clusters: Vec::new(),
+					col: last.col + last.cols,
+					cols: 2,
+					..last.clone()
+				};
 				if last.text.is_empty() {
 					*last = run;
 				} else {
@@ -297,11 +322,18 @@ impl Cells {
 		let pen = pen(style);
 		let col = u16::try_from(self.col).unwrap_or(u16::MAX);
 		match self.runs.last_mut() {
+			// A combining mark joins the cell before it.
+			Some(last) if w == 0 => {
+				if last.clusters.is_empty() {
+					last.clusters = last.text.char_indices().map(|(i, _)| i as u32).collect();
+				}
+				last.text.push(c);
+			},
 			Some(last)
-				if w == 0
-					|| (last.pen == pen
-						&& last.col + last.cols == col
-						&& usize::from(last.cols) == last.text.chars().count() * w) =>
+				if last.pen == pen
+					&& last.col + last.cols == col
+					&& last.clusters.is_empty()
+					&& usize::from(last.cols) == last.text.chars().count() * w =>
 			{
 				last.text.push(c);
 				last.cols += u16::try_from(w).unwrap_or(0);
@@ -309,6 +341,7 @@ impl Cells {
 			_ if w == 0 => {},
 			_ => self.runs.push(Run {
 				text: c.to_string(),
+				clusters: Vec::new(),
 				pen,
 				link: 0,
 				mark: 0,

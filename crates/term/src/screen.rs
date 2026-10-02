@@ -75,10 +75,19 @@ use crate::{
 static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 /// A run of cells in one row sharing colors, attributes and selection state.
+///
+/// Screen runs never mix widths: every character cell is one column, or every
+/// one is a wide character's two, so a painter can pin each cell's text to
+/// its columns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
 	/// The run's text (wide characters once, no text for their second cell).
 	pub text:      String,
+	/// Where each character cell's text starts in `text` (byte offsets, one
+	/// per cell) when some cell holds a cluster of several characters
+	/// (combining marks, decomposed Hangul, an emoji ZWJ sequence); empty
+	/// when every cell holds exactly one character.
+	pub clusters:  Vec<u32>,
 	/// Colors, attributes and underline; `INVERSE` is not applied to the
 	/// colors.
 	pub pen:       Pen,
@@ -727,7 +736,7 @@ impl Screen {
 	/// Viewport-relative `row` (honoring the scroll offset) as attribute
 	/// runs, including rows just below the viewport while scrolled back
 	/// for pixel scrolling. Trailing default blanks outside the selection
-	/// are omitted.
+	/// are omitted, and narrow and wide characters never share a run.
 	#[must_use]
 	pub fn runs(&self, row: u16) -> Vec<Run> {
 		let row = usize::from(row);
@@ -744,10 +753,16 @@ impl Screen {
 			.iter()
 			.enumerate()
 			.rposition(|(col, cell)| !cell.is_default_blank() || selected(col))
-			.map_or(0, |last| last + 1);
+			// A wide character's spacer, a default blank itself, goes with it.
+			.map_or(0, |last| {
+				let wide = line.cells()[last].width() == Width::Wide;
+				(last + 1 + usize::from(wide)).min(line.cells().len())
+			});
 		let mut runs: Vec<Run> = Vec::new();
 		// The packed pen of the last run, compared instead of its `Pen`.
 		let mut style = Style::DEFAULT;
+		// Whether the last run holds wide characters.
+		let mut wide = false;
 		let mut col = 0;
 		while col < end {
 			let cell = line.cells()[col];
@@ -760,16 +775,29 @@ impl Screen {
 			}
 			let selected = selected(col);
 			let mark = cell.mark();
+			// A spacer goes with the wide character before it.
+			let cell_wide = cell.width() != Width::Narrow;
 			match runs.last_mut() {
 				Some(run)
 					if style == cell.style()
+						&& wide == cell_wide
 						&& run.link == cell.link()
 						&& run.mark == mark
 						&& run.selected == selected
 						&& run.multicell.is_none()
 						&& cell.multicell().is_none() =>
 				{
+					let at = run.text.len();
 					line.push_text(col, &mut run.text);
+					if cell.has_extra() && run.clusters.is_empty() {
+						run.clusters = run.text[..at]
+							.char_indices()
+							.map(|(i, _)| i as u32)
+							.collect();
+					}
+					if !run.clusters.is_empty() && run.text.len() > at {
+						run.clusters.push(at as u32);
+					}
 					run.cols += 1;
 				},
 				_ => {
@@ -779,8 +807,14 @@ impl Screen {
 						.multicell()
 						.map_or(1, |block| u16::from(block.cells_wide()));
 					style = cell.style();
+					wide = cell_wide;
 					runs.push(Run {
 						text,
+						clusters: if cell.has_extra() {
+							vec![0]
+						} else {
+							Vec::new()
+						},
 						pen: cell.pen(),
 						link: cell.link(),
 						mark,
@@ -2042,7 +2076,8 @@ mod tests {
 	fn wide_characters_take_two_cells() {
 		let s = screen(6, 2, "中a");
 		let runs = s.runs(0);
-		assert_eq!((runs[0].text.as_str(), runs[0].cols), ("中a", 3));
+		assert_eq!((runs[0].text.as_str(), runs[0].cols), ("中", 2));
+		assert_eq!((runs[1].text.as_str(), runs[1].col, runs[1].cols), ("a", 2, 1));
 		assert_eq!(s.cursor(), Some((0, 3)));
 		let s = screen(3, 2, "ab中");
 		assert_eq!(rows(&s), ["ab", "中"]);
@@ -2060,6 +2095,35 @@ mod tests {
 		let s = screen(5, 1, "e\u{301}x");
 		assert_eq!(text(&s, 0), "e\u{301}x");
 		assert_eq!(s.cursor(), Some((0, 2)));
+	}
+
+	#[test]
+	fn runs_keep_one_width_and_mark_cluster_cells() {
+		// (text, col, cols, clusters) of each run.
+		let parts = |s: &Screen| -> Vec<(String, u16, u16, Vec<u32>)> {
+			s.runs(0)
+				.into_iter()
+				.map(|r| (r.text, r.col, r.cols, r.clusters))
+				.collect()
+		};
+		// A wide character last on the row keeps its second column.
+		let s = screen(20, 1, "ab한글");
+		assert_eq!(parts(&s)[1], ("한글".into(), 2, 4, vec![]));
+		let s = screen(20, 1, "ab그리고cd한글|");
+		assert_eq!(parts(&s), [
+			("ab".into(), 0, 2, vec![]),
+			("그리고".into(), 2, 6, vec![]),
+			("cd".into(), 8, 2, vec![]),
+			("한글".into(), 10, 4, vec![]),
+			("|".into(), 14, 1, vec![]),
+		]);
+		// Decomposed Hangul and combining marks: a cell holding several
+		// characters gives the run the byte offset of every cell.
+		let s = screen(20, 1, "\u{1100}\u{1161}\u{1102}\u{1161}xe\u{301}y");
+		assert_eq!(parts(&s), [
+			("\u{1100}\u{1161}\u{1102}\u{1161}".into(), 0, 4, vec![0, 6]),
+			("xe\u{301}y".into(), 4, 3, vec![0, 1, 4]),
+		]);
 	}
 
 	#[test]

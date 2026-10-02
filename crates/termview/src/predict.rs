@@ -695,6 +695,7 @@ impl Cells {
 				}
 			};
 			if run.multicell.is_some()
+				|| !run.clusters.is_empty()
 				|| chars + wide != usize::from(run.cols) && chars != usize::from(run.cols)
 			{
 				for col in run.col..run.col.saturating_add(run.cols) {
@@ -803,6 +804,7 @@ impl Cells {
 fn blank(col: u16) -> Run {
 	Run {
 		text: String::from(" "),
+		clusters: Vec::new(),
 		pen: Default::default(),
 		link: 0,
 		mark: 0,

@@ -164,10 +164,15 @@ fn var_color(style: &ComputedStyle, name: &str) -> Option<Rgba> {
 	}
 }
 
-/// Columns each character of `run` covers: 1 or 2 when every character is
-/// that wide, `None` when the run mixes widths.
+/// Columns each character cell of `run` covers: 1 or 2 when every cell is
+/// that wide (as every screen run's are), `None` when the run mixes widths
+/// or is an OSC 66 block its text does not split evenly.
 pub fn char_cols(run: &Run) -> Option<u16> {
-	let count = run.text.chars().count();
+	let count = if run.clusters.is_empty() {
+		run.text.chars().count()
+	} else {
+		run.clusters.len()
+	};
 	if count == usize::from(run.cols) {
 		Some(1)
 	} else if count * 2 == usize::from(run.cols) {
@@ -177,8 +182,20 @@ pub fn char_cols(run: &Run) -> Option<u16> {
 	}
 }
 
-/// The character at column `col` of a row's `runs` and the columns it
-/// covers; empty when the cell is blank or its run mixes widths.
+/// Fills `out` with where each character cell of `run` starts in its text
+/// (byte offsets, one per cell).
+pub fn cell_starts(run: &Run, out: &mut Vec<usize>) {
+	out.clear();
+	if run.clusters.is_empty() {
+		out.extend(run.text.char_indices().map(|(i, _)| i));
+	} else {
+		out.extend(run.clusters.iter().map(|&i| i as usize));
+	}
+}
+
+/// The text of the cell at column `col` of a row's `runs` (a character and
+/// its combining marks) and the columns it covers; empty when the cell is
+/// blank or its run mixes widths.
 pub fn cell_text(runs: &[Run], col: u16) -> (String, u16) {
 	let Some(run) = runs.iter().find(|r| (r.col..r.col + r.cols).contains(&col)) else {
 		return (String::new(), 1);
@@ -186,12 +203,14 @@ pub fn cell_text(runs: &[Run], col: u16) -> (String, u16) {
 	let Some(w) = char_cols(run) else {
 		return (String::new(), 1);
 	};
-	let ch = run
-		.text
-		.chars()
-		.nth(usize::from((col - run.col) / w))
-		.unwrap_or(' ');
-	(ch.to_string(), w)
+	let mut starts = Vec::new();
+	cell_starts(run, &mut starts);
+	let cell = usize::from((col - run.col) / w);
+	let Some(&from) = starts.get(cell) else {
+		return (String::from(" "), w);
+	};
+	let to = starts.get(cell + 1).copied().unwrap_or(run.text.len());
+	(run.text[from..to].to_owned(), w)
 }
 
 #[cfg(test)]
@@ -282,11 +301,14 @@ mod tests {
 	#[test]
 	fn cursor_cell_text_follows_character_widths() {
 		let mut screen = Screen::new(20, 1);
-		screen.feed("   xyz\x1b[31m日本".as_bytes());
+		screen.feed("   xyz\x1b[31m日本\u{1100}\u{1161}e\u{301}x".as_bytes());
 		let runs = screen.runs(0);
 		assert_eq!(cell_text(&runs, 4), (String::from("y"), 1));
 		assert_eq!(cell_text(&runs, 6), (String::from("日"), 2));
 		assert_eq!(cell_text(&runs, 8), (String::from("本"), 2));
-		assert_eq!(cell_text(&runs, 12), (String::new(), 1));
+		assert_eq!(cell_text(&runs, 10), (String::from("\u{1100}\u{1161}"), 2));
+		assert_eq!(cell_text(&runs, 12), (String::from("e\u{301}"), 1));
+		assert_eq!(cell_text(&runs, 13), (String::from("x"), 1));
+		assert_eq!(cell_text(&runs, 16), (String::new(), 1));
 	}
 }

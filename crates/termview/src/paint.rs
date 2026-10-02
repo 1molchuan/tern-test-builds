@@ -2,6 +2,12 @@
 //! the scene — cell backgrounds, then glyphs placed on the column grid,
 //! then underlines and strikes — with no element per row or run.
 //!
+//! Glyphs are pinned per character cell, not per character: a cell's
+//! glyphs (its character with any combining marks, decomposed Hangul or
+//! joined emoji) start at the cell's left edge whatever the shaper's
+//! advances, and a wide character's are centered in its two cells when
+//! narrower than them, so a fallback face never drifts off the grid.
+//!
 //! Shaping is cached per row and dropped when the row's runs or the cell
 //! metrics change; the theme's colors are read from the element's custom
 //! properties on each paint so theme switches need no redraw from the grid.
@@ -12,7 +18,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use stencil_term::{Attrs, PLACEHOLDER_CHAR, Palette, Run, Underline, diacritic_number};
+use stencil_term::{Attrs, PLACEHOLDER_CHAR, Palette, Run, Underline};
 use stencil_ui::{
 	PaintCx, Painter,
 	color::{Rgb8, Rgba},
@@ -25,7 +31,7 @@ use crate::{
 	Metrics, boxdraw,
 	contrast::{Corrector, selection_tint},
 	images::Picture,
-	look::{Back, Inks, Look, char_cols, look},
+	look::{Back, Inks, Look, cell_starts, char_cols, look},
 };
 
 /// Opacity of dim (SGR 2) text.
@@ -116,7 +122,7 @@ impl Row {
 		}
 		for run in &mut runs {
 			if run.text.contains(PLACEHOLDER_CHAR) {
-				run.text = blank_placeholders(&run.text);
+				blank_placeholders(run);
 			}
 		}
 		if self.runs.as_ref() == Some(&runs) {
@@ -219,6 +225,11 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	}
 	let window_h = cx.doc.viewport[1].max(1.0);
 	let mut glyphs = Vec::new();
+	// Where each cell of the run being drawn starts in its text, and how far
+	// each of its glyphs moves onto its cell ([`pin`]); kept to reuse their
+	// storage.
+	let mut starts: Vec<usize> = Vec::new();
+	let mut shifts: Vec<f32> = Vec::new();
 	for (r, row) in rows.iter_mut().enumerate() {
 		let Some(runs) = &row.runs else {
 			continue;
@@ -296,10 +307,12 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				look.attrs.contains(Attrs::HIDDEN) || (*blink_off && look.attrs.contains(Attrs::BLINK));
 			if !hidden {
 				let mask = GlyphMask::new(smoothing, fg.to_rgba8().rgb());
-				// Uniform-width runs pin each character to its column so
-				// fallback and wide glyphs never drift off the grid.
-				let pitch = char_cols(run).map(|w| f32::from(w) * m.w);
-				let starts: Vec<usize> = run.text.char_indices().map(|(i, _)| i).collect();
+				// Each cell's glyphs are pinned to its columns so fallback
+				// and wide glyphs never drift off the grid (screen runs never
+				// mix widths; a run that does keeps its shaped places).
+				let cols = char_cols(run);
+				let pitch = cols.map(|w| f32::from(w) * m.w);
+				cell_starts(run, &mut starts);
 				// Box-drawing characters are stroked on the cell grid, not
 				// shaped: a face's glyphs overshoot the cell and bead into a
 				// dashed line (see [`boxdraw`]). Only one shaped as a cluster
@@ -321,37 +334,34 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 							&& (end == run.text.len() || clusters.binary_search(&end).is_ok())
 					};
 					let paint = gfx::Paint::Solid(fg);
-					for (i, (byte, c)) in starts.iter().zip(run.text.chars()).enumerate() {
-						if let Some(shape) = boxdraw::shape(c).filter(|_| alone(*byte, c.len_utf8())) {
+					for (i, &byte) in starts.iter().enumerate() {
+						let Some(c) = run.text[byte..].chars().next() else {
+							continue;
+						};
+						if let Some(shape) = boxdraw::shape(c).filter(|_| alone(byte, c.len_utf8())) {
 							#[expect(clippy::cast_precision_loss, reason = "column in a visible row")]
 							let x = left + i as f32 * p;
 							boxdraw::draw(cx, shape, gfx::Rect::new(x, top, p, m.h), scale, &paint);
-							stroked.push(*byte);
+							stroked.push(byte);
 						}
 					}
 				}
+				match pitch {
+					Some(p) => {
+						let center = cols == Some(2) && run.multicell.is_none();
+						pin(line, &starts, p, center, &mut shifts);
+					},
+					None => shifts.clear(),
+				}
 				glyphs.clear();
-				// The cluster being placed and its first glyph's shaped x.
-				let mut cluster = (u32::MAX, 0.0);
+				let mut shift = shifts.iter().copied();
 				for grun in &line.runs {
 					let run_glyphs = para.run_glyphs(cx.fonts, grun, mask, scale);
 					for g in &grun.glyphs {
-						if g.cluster != cluster.0 {
-							cluster = (g.cluster, g.x);
-						}
+						let x = left + g.x + shift.next().unwrap_or(0.0);
 						if stroked.binary_search(&(g.cluster as usize)).is_ok() {
 							continue;
 						}
-						let x = match pitch {
-							Some(p) => {
-								let ch = starts.partition_point(|&s| s < g.cluster as usize);
-								#[expect(clippy::cast_precision_loss, reason = "column in a visible row")]
-								let cell = ch as f32 * p;
-								let inset = g.x - cluster.1;
-								left + cell + inset
-							},
-							None => left + g.x,
-						};
 						let (key, pen) = run_glyphs.key(g, x * scale);
 						glyphs.push(gfx::GlyphInstance {
 							key: gfx::GlyphKey(key.0),
@@ -394,6 +404,49 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	}
 }
 
+/// Fills `shifts` with how far each glyph of `line` (in order) moves from its
+/// shaped x to sit on its run's character cells, `pitch` px wide, which
+/// start at bytes `starts` of the text: a cell's glyphs start at the cell's
+/// left edge whatever the shaper's advances. With `center` (wide
+/// characters) a cell's glyphs narrower than the cell are centered in it (a
+/// fallback face's ideographs are often narrower than two of the grid
+/// font's cells); wider ones keep to its left edge.
+fn pin(line: &text::Line, starts: &[usize], pitch: f32, center: bool, shifts: &mut Vec<f32>) {
+	shifts.clear();
+	// Moves the glyphs from `first` on, those of `cell` whose first glyph
+	// is shaped at `x` and whose advance ends at `end`.
+	let settle = |shifts: &mut Vec<f32>, (cell, x, first): (usize, f32, usize), end: f32| {
+		let natural = end - x;
+		let inset = if center && natural > 0.0 {
+			((pitch - natural) * 0.5).max(0.0)
+		} else {
+			0.0
+		};
+		#[expect(clippy::cast_precision_loss, reason = "column in a visible row")]
+		let at = cell as f32 * pitch + inset;
+		shifts[first..].fill(at - x);
+	};
+	// The cell being placed, its first glyph's shaped x and that glyph's
+	// index in `shifts`.
+	let mut open: Option<(usize, f32, usize)> = None;
+	for g in line.runs.iter().flat_map(|grun| &grun.glyphs) {
+		let cell = starts
+			.partition_point(|&s| s <= g.cluster as usize)
+			.saturating_sub(1);
+		if open.is_none_or(|(c, ..)| c != cell) {
+			if let Some(done) = open {
+				settle(shifts, done, g.x);
+			}
+			open = Some((cell, g.x, shifts.len()));
+		}
+		shifts.push(0.0);
+	}
+	if let Some(done) = open {
+		let end = line.runs.last().map_or(done.1, |grun| grun.x + grun.width);
+		settle(shifts, done, end);
+	}
+}
+
 /// Draws `pictures` with the cells' origin at `(ox, oy)`.
 fn draw_pictures<'a>(
 	cx: &mut PaintCx<'_>,
@@ -419,21 +472,28 @@ fn draw_pictures<'a>(
 	}
 }
 
-/// column and image diacritics) a blank: its cell shows a piece of an
-/// image ([`crate::images`]), never a glyph.
-fn blank_placeholders(text: &str) -> String {
-	let mut out = String::with_capacity(text.len());
-	let mut in_placeholder = false;
-	for c in text.chars() {
-		if c == PLACEHOLDER_CHAR {
-			in_placeholder = true;
-			out.push(' ');
-		} else if !(in_placeholder && diacritic_number(c) != 0) {
-			in_placeholder = false;
-			out.push(c);
+/// Makes each kitty Unicode placeholder cell of `run` (the character and its
+/// row, column and image diacritics) a blank: it shows a piece of an image
+/// ([`crate::images`]), never a glyph.
+fn blank_placeholders(run: &mut Run) {
+	let mut starts = Vec::new();
+	cell_starts(run, &mut starts);
+	let mut text = String::with_capacity(run.text.len());
+	let mut clusters = Vec::with_capacity(starts.len());
+	for (i, &from) in starts.iter().enumerate() {
+		let cell = &run.text[from..starts.get(i + 1).copied().unwrap_or(run.text.len())];
+		clusters.push(text.len() as u32);
+		if cell.starts_with(PLACEHOLDER_CHAR) {
+			text.push(' ');
+		} else {
+			text.push_str(cell);
 		}
 	}
-	out
+	if clusters.len() == text.chars().count() {
+		clusters.clear();
+	}
+	run.text = text;
+	run.clusters = clusters;
 }
 
 /// Whether `c` is a powerline separator (U+E0B0–U+E0D7: the solid and thin
@@ -451,10 +511,13 @@ fn joins(text: &str) -> bool {
 
 /// `run` split where powerline separators start and end (a separator and
 /// the segment text after it often share a pen), so [`joins`] sees the
-/// separators alone. Runs of mixed widths or multicell text stay whole.
+/// separators alone. Runs of mixed widths, clusters or multicell text stay
+/// whole.
 fn split_joins(run: Run) -> Vec<Run> {
 	let mixed = run.text.chars().any(separator) && !run.text.chars().all(separator);
-	let Some(w) = char_cols(&run).filter(|_| mixed && run.multicell.is_none()) else {
+	let Some(w) =
+		char_cols(&run).filter(|_| mixed && run.multicell.is_none() && run.clusters.is_empty())
+	else {
 		return vec![run];
 	};
 	let mut out: Vec<Run> = Vec::new();
@@ -530,13 +593,79 @@ fn underline(
 #[cfg(test)]
 mod tests {
 	use stencil_term::Pen;
+	use stencil_ui::text::{GlyphRun, Line, PlacedGlyph};
 
 	use super::*;
+
+	/// Where [`pin`] puts glyphs shaped at `(x, cluster)` in one glyph run
+	/// ending at `end`, for cells starting at bytes `starts`, `pitch` wide.
+	fn pinned(
+		glyphs: &[(f32, u32)],
+		end: f32,
+		starts: &[usize],
+		pitch: f32,
+		center: bool,
+	) -> Vec<f32> {
+		let glyphs: Vec<PlacedGlyph> = glyphs
+			.iter()
+			.map(|&(x, cluster)| PlacedGlyph { x, cluster, ..PlacedGlyph::default() })
+			.collect();
+		let line = Line {
+			runs: vec![GlyphRun { glyphs, width: end, ..GlyphRun::default() }],
+			..Line::default()
+		};
+		let mut shifts = Vec::new();
+		pin(&line, starts, pitch, center, &mut shifts);
+		line.runs[0]
+			.glyphs
+			.iter()
+			.zip(shifts)
+			.map(|(g, shift)| g.x + shift)
+			.collect()
+	}
+
+	#[test]
+	fn placeholder_cells_become_one_blank_each() {
+		let mut screen = stencil_term::Screen::new(10, 1);
+		screen.feed("a\u{10eeee}\u{305}\u{305}\u{10eeee}\u{305}\u{30d}e\u{301}".as_bytes());
+		let mut row = Row::default();
+		row.set(screen.runs(0));
+		let parts: Vec<(&str, u16, &[u32])> = row
+			.runs
+			.iter()
+			.flatten()
+			.map(|r| (r.text.as_str(), r.cols, r.clusters.as_slice()))
+			.collect();
+		assert_eq!(parts, [("a  e\u{301}", 4, &[0, 1, 2, 3][..])]);
+	}
+
+	#[test]
+	fn wide_glyphs_sit_centered_on_their_cells() {
+		// `그리고` in a fallback face 13 px a character, on 8 px cells: each
+		// starts its own two cells, centered, rather than drifting left.
+		assert_eq!(pinned(&[(0.0, 0), (13.0, 3), (26.0, 6)], 39.0, &[0, 3, 6], 16.0, true), [
+			1.5, 17.5, 33.5
+		]);
+		// Decomposed `가나`: a cell's jamo move together, wherever the
+		// shaper put the cluster boundaries.
+		assert_eq!(pinned(&[(0.0, 0), (6.5, 3), (13.0, 6), (19.5, 9)], 26.0, &[0, 6], 16.0, true), [
+			1.5, 8.0, 17.5, 24.0
+		]);
+		// Wider than two cells: kept at the left edge.
+		assert_eq!(pinned(&[(0.0, 0), (20.0, 3)], 40.0, &[0, 3], 16.0, true), [0.0, 16.0]);
+		// Narrow cells start at their left edge, never centered; `é` with
+		// a combining mark is one cell.
+		assert_eq!(
+			pinned(&[(0.0, 0), (7.5, 1), (7.5, 2), (15.0, 4)], 22.5, &[0, 1, 4], 8.0, false),
+			[0.0, 8.0, 8.0, 16.0]
+		);
+	}
 
 	/// A one-run row reading `text`.
 	fn runs(text: &str) -> Vec<Run> {
 		vec![Run {
 			text:      text.to_owned(),
+			clusters:  Vec::new(),
 			pen:       Pen::default(),
 			link:      0,
 			mark:      0,
@@ -584,6 +713,7 @@ mod tests {
 	fn a_separator_sharing_a_pen_with_text_gets_a_run_of_its_own() {
 		let run = Run {
 			text:      "\u{e0b0} ~/w \u{e0b1}\u{e0b1}x".to_owned(),
+			clusters:  Vec::new(),
 			pen:       Pen::default(),
 			link:      0,
 			mark:      0,
