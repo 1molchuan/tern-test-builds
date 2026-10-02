@@ -604,6 +604,8 @@ fn remember_scroll(app: &mut Tern) {
 	app.ui.set_scroll(body, 0.0, to);
 	app.tree.shown = None;
 	app.tree.head = None;
+	// Its node indexes the old root's tree.
+	app.tree.hover = None;
 }
 
 /// Sets the stage's `margin-left`: the pane's width while shown (0 when it
@@ -1329,7 +1331,12 @@ pub fn prefetch(app: &mut Tern, node: NodeIx) {
 	let Some(root) = app.session.files.root() else {
 		return;
 	};
-	if root.filtering() || root.tree.load(node) != Load::Unloaded || !root.tree.kind(node).is_dir() {
+	// The folder may have gone since the hover (a re-listing freed it).
+	if root.filtering()
+		|| !root.tree.is_live(node)
+		|| root.tree.load(node) != Load::Unloaded
+		|| !root.tree.kind(node).is_dir()
+	{
 		return;
 	}
 	app.session.files.list(node, Prio::Prefetch);

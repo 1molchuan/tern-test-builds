@@ -539,7 +539,8 @@ pub fn wanted(session: &Session) -> Option<(HostId, PathBuf, bool)> {
 	let pane = session.pane(tab.focus)?;
 	let host = crate::session::hosts::host_of(pane.id);
 	if let Some(file) = pane.file() {
-		return Some((file.file.host, file.file.dir(), false));
+		// A note has no folder: keep the last root.
+		return (!file.file.is_note()).then(|| (file.file.host, file.file.dir(), false));
 	}
 	if pane.cwd_host.is_some() {
 		// The shell reports a directory on another machine (ssh): keep
