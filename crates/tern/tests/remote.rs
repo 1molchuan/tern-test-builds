@@ -49,7 +49,7 @@ use stencil_tern::{
 		client::{Client, Depth, FsSession, LinkState, ScreenSession, Update},
 		identity::Method,
 		remote::{Auth, ConnectError, HostSpec, KnownHosts, Options, connect_with, iroh_hint},
-		wire::{Spawn, encode_theme},
+		wire::Spawn,
 	},
 	layout::Axis,
 	profile,
@@ -396,7 +396,7 @@ fn spawn(pane: u64, cwd: &Path, program: &str, args: &[&str]) -> Spawn {
 		args: args.iter().map(|a| (*a).to_owned()).collect(),
 		cols: 200,
 		rows: 12,
-		theme: encode_theme(&Theme::default()),
+		theme: None,
 		keep_open: false,
 		prompt: None,
 	}

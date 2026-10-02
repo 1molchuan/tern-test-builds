@@ -641,7 +641,7 @@ impl Script {
 			args,
 			cols: 80,
 			rows: 24,
-			theme: Vec::new(),
+			theme: None,
 			keep_open: launch.keep_open,
 			prompt: crate::settings::Settings::load().prompt(),
 		});

@@ -41,6 +41,7 @@ use std::{
 	time::Duration,
 };
 
+use bytes::Bytes;
 use kanal::{Receiver, Sender};
 use stencil_platform::user::Env;
 use stencil_term::{Config, Prompt, Screen};
@@ -449,7 +450,7 @@ fn fit(state: &mut State, pane_cap: usize, total_cap: usize) {
 /// Keeps the newest lines of the scrollback snapshot `history` (at width
 /// `cols`) that fit in `cap` bytes; none when not one line does or the
 /// snapshot does not read.
-fn trim(history: &mut Vec<u8>, cols: u16, cap: usize) {
+fn trim(history: &mut Bytes, cols: u16, cap: usize) {
 	if history.len() <= cap {
 		return;
 	}
@@ -467,12 +468,12 @@ fn trim(history: &mut Vec<u8>, cols: u16, cap: usize) {
 		};
 		let bytes = screen.save_history();
 		if bytes.len() <= cap {
-			*history = bytes;
+			*history = Bytes::from(bytes);
 			return;
 		}
 		size = bytes.len();
 	}
-	history.clear();
+	*history = Bytes::new();
 }
 
 /// A one-row screen holding the newest `lines` lines of the scrollback
@@ -587,8 +588,8 @@ mod tests {
 			exited:           None,
 			keep_open:        false,
 			prompt:           None,
-			screen:           screen.save(),
-			history:          screen.save_history(),
+			screen:           Bytes::from(screen.save()),
+			history:          Bytes::from(screen.save_history()),
 		}
 	}
 
@@ -764,7 +765,7 @@ mod tests {
 		let mut state = State {
 			next_block: 1,
 			layouts:    [(String::new(), String::from("{}"))].into(),
-			theme:      Vec::new(),
+			theme:      stencil_term::Theme::default(),
 			surfaces:   None,
 			panes:      vec![pane(1, 20_000), pane(2, 50)],
 		};

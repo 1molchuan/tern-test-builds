@@ -1,0 +1,721 @@
+// The session daemon's protocol: what a window or script asks the daemon
+// (`Request`) and what the daemon tells it (`Reply`), plus the daemon's
+// state file (`State`). `crates/tern/src/daemon/wire.rs` is the Rust side:
+// its enums are the API, this schema the bytes between builds.
+//
+// Compatibility. Every frame is one `Request` or `Reply`, and a build never
+// refuses another build's: fields it does not know are skipped, fields the
+// sender does not know read as their defaults, and a message kind it does
+// not know is ignored (`DecodeError::Unknown`). So:
+//
+// - Add a field: a new number, never a reused or renumbered one, and a
+//   default (0, empty, false, unset) that means what an older sender meant.
+// - Add a message kind: a new `oneof` number. An older peer ignores it, so
+//   whoever sends one that expects an answer first checks the peer's
+//   protocol level (`Hello.version`, `Welcome.version`).
+// - Add an enum value: an older peer ignores the whole message, as for an
+//   unknown kind.
+// - Never change a field's type or meaning; retire a field by reserving
+//   its number instead.
+//
+// `wire::VERSION` is the protocol level: bump it with each such addition,
+// so a window can tell the user its daemon is behind.
+syntax = "proto3";
+
+package tern.daemon;
+
+import "files.proto";
+
+// What connects to the daemon.
+enum ClientKind {
+  CLIENT_KIND_UNSPECIFIED = 0;
+  // A window showing panes: gets every pane's screen and output.
+  CLIENT_KIND_WINDOW = 1;
+  // A script or command line: gets answers and the events it subscribed
+  // to, no screens or output.
+  CLIENT_KIND_CLI = 2;
+  // A client on another machine, through the network service (the daemon
+  // says so; a hello cannot claim it).
+  CLIENT_KIND_REMOTE = 3;
+}
+
+// How a hop's principal proved who it is.
+enum Method {
+  METHOD_UNSPECIFIED = 0;
+  // The local user at a window on the machine itself.
+  METHOD_LOCAL = 1;
+  // A signature by an SSH key the acting user's `authorized_keys` lists.
+  METHOD_SSH_KEY = 2;
+  // The Tailscale login of the connecting node, from Tailscale's `whois`.
+  METHOD_TAILSCALE = 3;
+}
+
+// One link of an identity chain: a principal authenticated one way, from
+// one place, acting as a user on a host.
+message Hop {
+  // Who: a Tailscale login, an SSH key fingerprint and comment, or the
+  // local user name.
+  string principal = 1;
+  // How it was verified.
+  Method method = 2;
+  // Where from: the peer's address (empty for `METHOD_LOCAL`).
+  string from = 3;
+  // The host it reached.
+  string host = 4;
+  // The local user it acts as there.
+  string user = 5;
+}
+
+// Who a client is: the chain of hops, origin first; the last hop is the
+// one acting here. A chain has at least one hop and at most eight.
+message Identity {
+  repeated Hop hops = 1;
+}
+
+// The colors programs see (answers to color queries, color-scheme
+// reports). Colors are `0xRRGGBB`; the rest of the theme is the default.
+message Theme {
+  // The 256-color palette as 768 bytes, each entry's red, green and blue.
+  bytes palette = 1;
+  fixed32 foreground = 2;
+  fixed32 background = 3;
+  // Unset: reverse video.
+  optional fixed32 cursor = 4;
+  // Unset: the cell's own background.
+  optional fixed32 cursor_text = 5;
+  // Unset: reverse video.
+  optional fixed32 selection_foreground = 6;
+  // Unset: reverse video.
+  optional fixed32 selection_background = 7;
+}
+
+// What the daemon's screens tell programs in the surface `hello`: the
+// "Native program surfaces" setting and the window's appearance.
+message SurfaceEnv {
+  // Answer `hello` and model surfaces.
+  bool enabled = 1;
+  // The appearance is dark.
+  bool dark = 2;
+  // Reduce Motion is on.
+  bool reduce_motion = 3;
+  // Show recognized commands' output as native blocks.
+  bool lenses = 4;
+  // The window shows native completion: shells start with
+  // `TERN_COMPLETE=1`.
+  bool complete = 5;
+}
+
+// How to start a pane's program.
+message Spawn {
+  // The pane id (the window allocates it from its id block).
+  uint64 pane = 1;
+  // Working directory.
+  string cwd = 2;
+  // The program; empty for the daemon user's login shell.
+  string program = 3;
+  // Its arguments.
+  repeated string args = 4;
+  // Initial columns.
+  uint32 cols = 5;
+  // Initial rows.
+  uint32 rows = 6;
+  // The colors it starts with; unset: the daemon's current colors (a
+  // restored or script-started pane).
+  Theme theme = 7;
+  // The pane stays after its program exits.
+  bool keep_open = 8;
+  // A native prompt style by name (`PromptStyle::name`); unset: p10k draws
+  // as usual. A name this build does not know is the default style.
+  optional string prompt = 9;
+}
+
+// What a window asks the daemon.
+message Request {
+  // The first message: the window's protocol level.
+  message Hello {
+    // `wire::VERSION` as the client knows it.
+    uint32 version = 1;
+    // Who is connecting, as the network service verified it; unset from a
+    // local window (the daemon's own user).
+    Identity identity = 2;
+    // What is connecting.
+    ClientKind kind = 3;
+    // The window whose structure and panes it shows or scripts (empty:
+    // the first window).
+    string window = 4;
+  }
+  // Input for a pane's program.
+  message Input {
+    uint64 pane = 1;
+    // Bytes to write.
+    bytes bytes = 2;
+  }
+  // Resize a pane's pseudoterminal.
+  message Resize {
+    uint64 pane = 1;
+    uint32 cols = 2;
+    uint32 rows = 3;
+    // Pixel width of the grid.
+    uint32 width = 4;
+    // Pixel height of the grid.
+    uint32 height = 5;
+  }
+  // End a pane's program and forget it.
+  message Kill {
+    uint64 pane = 1;
+  }
+  // Clear a pane's screen and scrollback and have its program redraw.
+  message Clear {
+    uint64 pane = 1;
+  }
+  // The sessions, tabs and splits as the window now has them (JSON,
+  // opaque to the daemon but for its `panes` ids).
+  message Layout {
+    string json = 1;
+  }
+  // The window gained focus: sizes follow it from now on.
+  message Focus {}
+  // How much of a directory a listing wants.
+  enum Depth {
+    DEPTH_UNSPECIFIED = 0;
+    // The tree below it, breadth-first, as `browse::Walk` bounds it.
+    DEPTH_TREE = 1;
+    // Its children, directories first.
+    DEPTH_CHILDREN = 2;
+  }
+  // List a directory on the daemon's machine; answered by `Reply.Dir`
+  // batches carrying the same `id`.
+  message ListDir {
+    // The window's id for this listing.
+    uint64 id = 1;
+    // Absolute, or `~`/`~/…`/relative to the daemon user's home.
+    string path = 2;
+    Depth depth = 3;
+    // With `DEPTH_CHILDREN`: hidden entries too.
+    bool hidden = 4;
+    // Directories only.
+    bool dirs_only = 5;
+  }
+  // Stop a listing.
+  message CancelList {
+    uint64 id = 1;
+  }
+  // Who started a pane (`tern whoami`); allowed before `Hello`, answered
+  // by `Reply.Identity`.
+  message Whoami {
+    uint64 pane = 1;
+  }
+  // Keep a pane after its program exits, or let it go as usual.
+  message SetKeepOpen {
+    uint64 pane = 1;
+    bool on = 2;
+  }
+  // The structure, every pane and every client; answered by
+  // `Reply.Inspect`.
+  message Inspect {
+    // The client's id for the answer.
+    uint64 id = 1;
+  }
+  // A pane's program and the job in front of its terminal; answered by
+  // `Reply.Process`.
+  message Process {
+    uint64 id = 1;
+    uint64 pane = 2;
+  }
+  // How a capture is written.
+  enum CaptureFormat {
+    CAPTURE_FORMAT_UNSPECIFIED = 0;
+    CAPTURE_FORMAT_TEXT = 1;
+    CAPTURE_FORMAT_HTML = 2;
+    CAPTURE_FORMAT_ANSI = 3;
+  }
+  // A pane's screen as the daemon has it; answered by `Reply.Capture`.
+  message Capture {
+    uint64 id = 1;
+    uint64 pane = 2;
+    CaptureFormat format = 3;
+    // Its scrollback too.
+    bool scrollback = 4;
+  }
+  // A key press for a pane, encoded as its program's keyboard modes ask.
+  message Key {
+    uint64 pane = 1;
+    // The key (`wire::key_named`).
+    string key = 2;
+    // The modifiers held (`stencil_term::Mods` bits).
+    uint32 mods = 3;
+  }
+  enum MouseAction {
+    MOUSE_ACTION_UNSPECIFIED = 0;
+    MOUSE_ACTION_PRESS = 1;
+    MOUSE_ACTION_RELEASE = 2;
+    MOUSE_ACTION_MOTION = 3;
+  }
+  enum MouseButton {
+    // No button (motion with none held).
+    MOUSE_BUTTON_NONE = 0;
+    MOUSE_BUTTON_LEFT = 1;
+    MOUSE_BUTTON_MIDDLE = 2;
+    MOUSE_BUTTON_RIGHT = 3;
+    MOUSE_BUTTON_WHEEL_UP = 4;
+    MOUSE_BUTTON_WHEEL_DOWN = 5;
+    MOUSE_BUTTON_WHEEL_LEFT = 6;
+    MOUSE_BUTTON_WHEEL_RIGHT = 7;
+    MOUSE_BUTTON_8 = 8;
+    MOUSE_BUTTON_9 = 9;
+    MOUSE_BUTTON_10 = 10;
+    MOUSE_BUTTON_11 = 11;
+  }
+  // A pointer event for a pane, reported in its program's mouse tracking
+  // mode and encoding.
+  message Mouse {
+    uint64 pane = 1;
+    MouseAction action = 2;
+    // The button pressed or released, or held during motion.
+    MouseButton button = 3;
+    // 0-based column.
+    uint32 col = 4;
+    // 0-based row.
+    uint32 row = 5;
+    // The modifiers held (`stencil_term::Mods` bits).
+    uint32 mods = 6;
+  }
+  // Text pasted into a pane (bracketed when its program asked).
+  message Paste {
+    uint64 pane = 1;
+    string text = 2;
+  }
+  // The events this client wants from now on, as `Reply.Event` (none:
+  // stop).
+  message Subscribe {
+    // The kinds (`wire::Events` bits).
+    uint32 events = 1;
+  }
+  // When a `Wait` is answered.
+  enum Until {
+    UNTIL_UNSPECIFIED = 0;
+    // The program exited (the answer carries its status).
+    UNTIL_EXIT = 1;
+    // The shell shows its prompt (shell integration marks it).
+    UNTIL_PROMPT = 2;
+    // The program wrote nothing for `idle_ms`.
+    UNTIL_IDLE = 3;
+  }
+  // Answer `Reply.Waited` once a pane meets `until`.
+  message Wait {
+    uint64 id = 1;
+    uint64 pane = 2;
+    Until until = 3;
+    // With `UNTIL_IDLE`: the quiet time, in milliseconds.
+    uint32 idle_ms = 4;
+  }
+  // A message for a Files tree session of this client: the first starts
+  // the session's engine on the daemon's machine, `Close` ends it.
+  message Fs {
+    // The session (the client allocates it).
+    uint64 id = 1;
+    // What the engine is asked (`stencil_files::proto::Request`, its own
+    // encoding).
+    bytes request = 2;
+  }
+  // A browser automation op for a window's browser block (from a CLI
+  // client only): the daemon relays `json` to a local window as
+  // `Reply.BrowserCall` and its answer back as `Reply.Browser` carrying
+  // `id`.
+  message Browser {
+    uint64 id = 1;
+    // The op (JSON, `{"op": …}`).
+    string json = 2;
+  }
+  // A window's answer to `Reply.BrowserCall`.
+  message BrowserAnswer {
+    // The daemon's call id.
+    uint64 call = 1;
+    // The answer (JSON, `{"ok": …}` or `{"error": {"kind", "message"}}`).
+    string json = 2;
+  }
+  // This window runs browser ops (right after its hello): only windows
+  // that said so get `Reply.BrowserCall`s.
+  message Browsers {}
+  // Stop the daemon as a stop signal would: every program ends and the
+  // state stays for the next daemon to restore. Only a local window may.
+  message Stop {}
+  // A message for a screen sharing session of this client: `Open` starts
+  // sharing the daemon machine's display, `Close` ends the session.
+  message Screen {
+    // The session (the client allocates it).
+    uint64 id = 1;
+    // What the host is asked (`stencil_screen::proto::Request`, its own
+    // encoding).
+    bytes request = 2;
+  }
+  // Every pane keeps at most `lines` lines of scrollback, those started
+  // later too.
+  message Scrollback {
+    uint64 lines = 1;
+  }
+
+  oneof kind {
+    Hello hello = 1;
+    Spawn spawn = 2;
+    Input input = 3;
+    Resize resize = 4;
+    Kill kill = 5;
+    Clear clear = 6;
+    Layout layout = 7;
+    // Programs should get these colors.
+    Theme theme = 8;
+    Focus focus = 9;
+    ListDir list_dir = 10;
+    CancelList cancel_list = 11;
+    Whoami whoami = 12;
+    // What the daemon's screens tell programs from now on.
+    SurfaceEnv surfaces = 13;
+    SetKeepOpen set_keep_open = 14;
+    Inspect inspect = 15;
+    Process process = 16;
+    Capture capture = 17;
+    Key key = 18;
+    Mouse mouse = 19;
+    Paste paste = 20;
+    Subscribe subscribe = 21;
+    Wait wait = 22;
+    Fs fs = 23;
+    tern.files.Request file = 24;
+    Browser browser = 25;
+    BrowserAnswer browser_answer = 26;
+    Browsers browsers = 27;
+    Stop stop = 28;
+    Screen screen = 29;
+    Scrollback scrollback = 30;
+  }
+}
+
+// One client that said hello.
+message ClientInfo {
+  // Its connection id.
+  uint64 conn = 1;
+  Identity identity = 2;
+  ClientKind kind = 3;
+  // When it said hello, in milliseconds since the Unix epoch.
+  uint64 since = 4;
+}
+
+// One pane in an inspection.
+message PaneInfo {
+  uint64 pane = 1;
+  // The program it runs.
+  string program = 2;
+  repeated string args = 3;
+  // Its working directory: the last its shell reported, else where it
+  // started.
+  string cwd = 4;
+  uint32 cols = 5;
+  uint32 rows = 6;
+  // Pixel width of its grid (0: never reported).
+  uint32 width = 7;
+  // Pixel height of its grid (0: never reported).
+  uint32 height = 8;
+  // Its program's exit status, once it exited.
+  optional sint32 exited = 9;
+  // Who started it.
+  Identity identity = 10;
+  // It stays after its program exits.
+  bool keep_open = 11;
+  // The title its program set.
+  string title = 12;
+}
+
+// One process of a pane.
+message Proc {
+  uint32 pid = 1;
+  // Its name (the executable's).
+  string name = 2;
+  // Its arguments, the program first (empty when unreadable).
+  repeated string argv = 3;
+  // Its working directory, when readable.
+  optional string cwd = 4;
+}
+
+// News a subscribed client hears.
+message Event {
+  message ClientConnected {
+    ClientInfo client = 1;
+  }
+  message ClientLeft {
+    ClientInfo client = 1;
+  }
+  // Client `by` started a pane.
+  message PaneSpawned {
+    uint64 pane = 1;
+    // The client's connection id.
+    uint64 by = 2;
+  }
+  message PaneResized {
+    uint64 pane = 1;
+    uint32 cols = 2;
+    uint32 rows = 3;
+  }
+  // Client `by` killed a pane.
+  message PaneClosed {
+    uint64 pane = 1;
+    uint64 by = 2;
+  }
+  message PaneExited {
+    uint64 pane = 1;
+    sint32 status = 2;
+  }
+  // Client `by` published a new structure.
+  message LayoutChanged {
+    uint64 by = 1;
+  }
+  message TitleChanged {
+    uint64 pane = 1;
+    string title = 2;
+  }
+  // A pane's shell reported its directory (empty: cleared).
+  message CwdChanged {
+    uint64 pane = 1;
+    string cwd = 2;
+  }
+  message Bell {
+    uint64 pane = 1;
+  }
+
+  oneof kind {
+    ClientConnected client_connected = 1;
+    ClientLeft client_left = 2;
+    PaneSpawned pane_spawned = 3;
+    PaneResized pane_resized = 4;
+    PaneClosed pane_closed = 5;
+    PaneExited pane_exited = 6;
+    LayoutChanged layout_changed = 7;
+    TitleChanged title_changed = 8;
+    CwdChanged cwd_changed = 9;
+    Bell bell = 10;
+  }
+}
+
+// What the daemon tells a window.
+message Reply {
+  // The answer to `Request.Hello`: ids from `ids` on are the window's to
+  // allocate; a `Snapshot` follows for each of `panes` panes (the window
+  // key's), then their `History`.
+  message Welcome {
+    // First id of the window's block.
+    uint64 ids = 1;
+    // The saved structure (JSON) of the window's key, if any.
+    optional string layout = 2;
+    // How many snapshots follow.
+    uint32 panes = 3;
+    // Who the daemon takes the window for.
+    Identity identity = 4;
+    // The connection's id at the daemon: the `conn` its `ClientInfo` and
+    // client events carry.
+    uint64 conn = 5;
+    // The commit the daemon's build was made from (unset: a development
+    // build), so a window of another build can offer to restart it.
+    optional string build = 6;
+    // `wire::VERSION` as the daemon knows it: a window of a higher level
+    // tells the user to restart the daemon.
+    uint32 version = 7;
+  }
+  // A pane's screen as escape sequences for a fresh `cols`×`rows` screen.
+  message Snapshot {
+    uint64 pane = 1;
+    uint32 cols = 2;
+    uint32 rows = 3;
+    // The program's exit status, if it has exited.
+    optional sint32 exited = 4;
+    // The pane stays after its program exits: windows keep showing it.
+    bool keep_open = 5;
+    // The escape sequences.
+    bytes screen = 6;
+  }
+  // A pane's scrollback at width `cols`.
+  message History {
+    uint64 pane = 1;
+    uint32 cols = 2;
+    bytes bytes = 3;
+  }
+  // Program output of a pane, raw as the program wrote it.
+  message Output {
+    uint64 pane = 1;
+    bytes bytes = 2;
+  }
+  // A pane's program exited.
+  message Exited {
+    uint64 pane = 1;
+    sint32 status = 2;
+  }
+  // Another window changed the structure (JSON).
+  message Layout {
+    string json = 1;
+  }
+  // A pane's program could not start.
+  message Failed {
+    uint64 pane = 1;
+    string error = 2;
+  }
+  // One entry of a directory listing.
+  message Entry {
+    // Its path relative to the listed directory, `/`-separated.
+    string rel = 1;
+    // It is a directory.
+    bool dir = 2;
+  }
+  // A batch of a listing (`Request.ListDir`).
+  message Dir {
+    uint64 id = 1;
+    // The absolute directory listed.
+    string root = 2;
+    repeated Entry entries = 3;
+    // The last batch.
+    bool done = 4;
+    // Why the listing failed (with `done`).
+    optional string error = 5;
+  }
+  // A pane now stays after its program exits, or no longer does.
+  message KeepOpen {
+    uint64 pane = 1;
+    bool on = 2;
+  }
+  // The answer to `Request.Inspect`.
+  message Inspect {
+    uint64 id = 1;
+    // The sessions, tabs and splits as a window last published them.
+    optional string layout = 2;
+    repeated PaneInfo panes = 3;
+    repeated ClientInfo clients = 4;
+  }
+  // The answer to `Request.Process`.
+  message Process {
+    uint64 id = 1;
+    uint64 pane = 2;
+    // The program the pane started (unset once it exited).
+    Proc child = 3;
+    // The terminal's foreground process group.
+    optional uint32 group = 4;
+    // That group's leader: the job running in front, or the shell itself
+    // at its prompt.
+    Proc foreground = 5;
+  }
+  // The answer to `Request.Capture`.
+  message Capture {
+    uint64 id = 1;
+    // The screen in the format asked for.
+    string text = 2;
+  }
+  // The answer to `Request.Wait`: the condition holds.
+  message Waited {
+    uint64 id = 1;
+    // The program's exit status, when it exited.
+    optional sint32 status = 2;
+  }
+  // A request cannot be answered (no such pane, it was killed).
+  message Error {
+    uint64 id = 1;
+    string error = 2;
+  }
+  // What a Files tree session (`Request.Fs`) reports.
+  message Fs {
+    uint64 id = 1;
+    // The engine's event (`stencil_files::proto::Event`, its own
+    // encoding).
+    bytes event = 2;
+  }
+  // The answer to `Request.Browser`.
+  message Browser {
+    uint64 id = 1;
+    // The answer (JSON, `{"ok": …}` or `{"error": {"kind", "message"}}`).
+    string json = 2;
+  }
+  // A browser automation op for this window to run and answer with
+  // `Request.BrowserAnswer` carrying `call`.
+  message BrowserCall {
+    uint64 call = 1;
+    // The op (JSON), as the script sent it.
+    string json = 2;
+  }
+  // What a screen sharing session (`Request.Screen`) reports.
+  message Screen {
+    uint64 id = 1;
+    // The host's event (`stencil_screen::proto::Event`, its own encoding).
+    bytes event = 2;
+  }
+
+  oneof kind {
+    Welcome welcome = 1;
+    Snapshot snapshot = 2;
+    History history = 3;
+    Output output = 4;
+    Exited exited = 5;
+    Layout layout = 6;
+    Failed failed = 7;
+    Dir dir = 8;
+    // The chain `Request.Whoami` asked for.
+    Identity identity = 9;
+    KeepOpen keep_open = 10;
+    Inspect inspect = 11;
+    Process process = 12;
+    Capture capture = 13;
+    Waited waited = 14;
+    Error error = 15;
+    Event event = 16;
+    Fs fs = 17;
+    tern.files.Reply file = 18;
+    Browser browser = 19;
+    BrowserCall browser_call = 20;
+    Screen screen = 21;
+  }
+}
+
+// One pane in the daemon's state file.
+message PaneState {
+  uint64 pane = 1;
+  // The program it ran (a restart runs it again: as a login shell, or
+  // relaunching the omp session it had).
+  string program = 2;
+  // The program's arguments (an agent pane's login shell `-c` command).
+  repeated string args = 3;
+  // The session file the omp it runs reported, which a restart resumes.
+  optional string omp_session_file = 4;
+  // Its working directory: the last one its shell reported, else where it
+  // started.
+  string cwd = 5;
+  // Pixel width of its grid (0: never reported).
+  uint32 width = 6;
+  // Pixel height of its grid (0: never reported).
+  uint32 height = 7;
+  // Who started it.
+  Identity identity = 8;
+  uint32 cols = 9;
+  uint32 rows = 10;
+  // Its program's exit status, if it had exited.
+  optional sint32 exited = 11;
+  // It stays after its program exits.
+  bool keep_open = 12;
+  // Its native prompt style, kept when it restarts.
+  optional string prompt = 13;
+  // Its screen (`stencil_term::Screen::save`).
+  bytes screen = 14;
+  // Its scrollback at `cols` (`stencil_term::Screen::save_history`;
+  // empty: none).
+  bytes history = 15;
+}
+
+// What the daemon keeps on disk so that a daemon started after it crashed
+// can offer its sessions again (after the file's magic, `TDS8`).
+message State {
+  // The next window's id block (past every saved id).
+  uint64 next_block = 1;
+  // The structure the last window of each window key sent (JSON), by key
+  // (empty: the first window).
+  map<string, string> layouts = 2;
+  // The colors programs had.
+  Theme theme = 3;
+  // What the last window said about surfaces, lenses and completion: the
+  // restored panes' environment. Unset: no window said.
+  SurfaceEnv surfaces = 4;
+  repeated PaneState panes = 5;
+}

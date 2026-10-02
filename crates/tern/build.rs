@@ -1,16 +1,45 @@
-//! Embeds Tern's icon (`assets/icon/tern.ico`) in the Windows executable as
-//! icon resource 1: the icon Explorer, pinned taskbar buttons, shortcuts and
-//! file-type `DefaultIcon`s (`"<exe>",0`) show. `rc.exe` compiles it on
-//! Windows, `llvm-rc` when cross-compiling (cargo-xwin sets it up; `RC` or
-//! `RC_<target>` pick another). Without a resource compiler the executable
-//! builds without the icon and Cargo prints a warning. Other targets build
-//! nothing.
+//! Generates the daemon protocol's messages from `proto/*.proto` into
+//! `OUT_DIR` (`src/pb.rs` includes them): protox compiles the schema in pure
+//! Rust, so no `protoc` is needed, and prost-build writes the Rust with
+//! every `bytes` field as a `bytes::Bytes` (a payload decodes as a slice of
+//! the frame it came in, not a copy) and every map as a `BTreeMap`.
+//!
+//! On Windows targets it also embeds Tern's icon (`assets/icon/tern.ico`)
+//! in the executable as icon resource 1: the icon Explorer, pinned taskbar
+//! buttons, shortcuts and file-type `DefaultIcon`s (`"<exe>",0`) show.
+//! `rc.exe` compiles it on Windows, `llvm-rc` when cross-compiling
+//! (cargo-xwin sets it up; `RC` or `RC_<target>` pick another). Without a
+//! resource compiler the executable builds without the icon and Cargo
+//! prints a warning.
 
 use std::{env, fs, path::PathBuf};
 
 use embed_resource::CompilationResult;
 
+/// The protocol schema, the daemon's file importing the file hub's.
+const PROTOS: [&str; 2] = ["proto/daemon.proto", "proto/files.proto"];
+
 fn main() {
+	protocol();
+	icon();
+}
+
+/// Writes `tern.daemon.rs` and `tern.files.rs` to `OUT_DIR`.
+fn protocol() {
+	for proto in PROTOS {
+		println!("cargo::rerun-if-changed={proto}");
+	}
+	let descriptors = protox::compile(PROTOS, ["proto"])
+		.unwrap_or_else(|error| panic!("the daemon protocol schema does not compile:\n{error:?}"));
+	prost_build::Config::new()
+		.bytes(["."])
+		.btree_map(["."])
+		.compile_fds(descriptors)
+		.expect("writing the daemon protocol's messages");
+}
+
+/// Embeds the Windows icon resource; nothing on other targets.
+fn icon() {
 	let icon = "assets/icon/tern.ico";
 	println!("cargo::rerun-if-changed={icon}");
 	if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {

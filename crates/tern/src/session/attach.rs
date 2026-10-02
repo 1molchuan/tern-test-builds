@@ -29,7 +29,7 @@
 //! changed are counted ([`Session::peer_changes`]) for the tab bar to flash.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::time::Duration;
+use std::{cmp::Ordering, time::Duration};
 use std::{collections::HashMap, thread};
 
 use kanal::Receiver;
@@ -264,16 +264,14 @@ impl Session {
 		self.restore.get_or_insert_with(Restore::default);
 		match Client::connect_running(&self.window_key) {
 			Ok((client, welcome)) => self.attach(client, welcome),
-			// Only an older daemon is offered for replacement: replacing a
-			// newer one would downgrade every other window.
-			Err(ConnectError::Stale(stale))
-				if stale.pid.is_some() && stale.protocol < wire::VERSION =>
-			{
+			// An older daemon that hung up is offered for replacement, given
+			// a process to replace.
+			Err(ConnectError::Stale(stale)) if stale.pid.is_some() => {
 				self.stale_daemon = Some(stale);
 			},
-			// A daemon that refused or hung up holds the socket: one started
-			// now would only wait for it.
-			Err(error @ (ConnectError::Stale(_) | ConnectError::HungUp)) => {
+			// A daemon that hung up holds the socket: one started now would
+			// only wait for it.
+			Err(error @ ConnectError::Stale(_)) => {
 				self.no_daemon(&error.to_string());
 			},
 			Err(ConnectError::Failed(_)) => match Client::launch() {
@@ -293,8 +291,7 @@ impl Session {
 	/// attached.
 	///
 	/// # Errors
-	/// As [`Client::connect_running`]; [`ConnectError::HungUp`] means the
-	/// daemon is from before windows of their own.
+	/// As [`Client::connect_running`].
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn join_daemon(&mut self) -> Result<(), ConnectError> {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
@@ -384,7 +381,6 @@ impl Session {
 		let attached = match Client::connect_running(window) {
 			Ok(attached) => Ok(attached),
 			Err(ConnectError::Stale(stale)) => Client::replace_local(&stale, window),
-			Err(error @ ConnectError::HungUp) => Err(error.to_string()),
 			Err(ConnectError::Failed(_)) => {
 				Client::launch().and_then(|()| Client::connect_launched(window))
 			},
@@ -396,24 +392,21 @@ impl Session {
 		self.start_waiting();
 	}
 
-	/// Whether this machine's attached daemon is another build than this
-	/// packaged window's, or one from before windows of their own
-	/// ([`Session::daemon_hung_up`]; all a development window learns): it
-	/// serves the window, but runs that build's code until
-	/// [`Session::restart_daemon`].
+	/// Whether this machine's attached daemon speaks an older protocol
+	/// level than this window, or is another packaged build than this
+	/// packaged window's: it serves the window, but runs that build's code
+	/// until [`Session::restart_daemon`]. A newer daemon is never offered a
+	/// restart: it would downgrade.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn daemon_outdated(&self) -> bool {
-		(self.daemon_keyless
-			|| crate::commit().is_some_and(|own| self.daemon_build.as_deref() != Some(own)))
-			&& self.host(LOCAL).is_some_and(|h| h.client.is_some())
-	}
-
-	/// Notes that this machine's attached daemon hung up on another window's
-	/// hello ([`ConnectError::HungUp`]): it is from before windows of their
-	/// own, outdated until it is replaced.
-	#[cfg(not(target_arch = "wasm32"))]
-	pub const fn daemon_hung_up(&mut self) {
-		self.daemon_keyless = true;
+		let older = match self.daemon_version.cmp(&wire::VERSION) {
+			Ordering::Less => true,
+			Ordering::Equal => {
+				crate::commit().is_some_and(|own| self.daemon_build.as_deref() != Some(own))
+			},
+			Ordering::Greater => false,
+		};
+		older && self.host(LOCAL).is_some_and(|h| h.client.is_some())
 	}
 
 	/// Restarts this machine's attached daemon as this build's
@@ -504,7 +497,7 @@ impl Session {
 		#[cfg(not(target_arch = "wasm32"))]
 		if host == LOCAL {
 			self.daemon_build = welcome.build;
-			self.daemon_keyless = false;
+			self.daemon_version = welcome.version;
 		}
 		let reattach = rejoin || self.host(host).is_some_and(|h| h.client.is_some());
 		let Some(h) = self.host_mut(host) else {

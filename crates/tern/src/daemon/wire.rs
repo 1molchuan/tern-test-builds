@@ -1,62 +1,79 @@
 //! The daemon's wire format: length-prefixed binary frames (see the
 //! [module docs](super) for the conversation).
 //!
-//! A frame is a little-endian `u32` payload length, then the payload: a tag
-//! byte naming the message and its fields in order. Integers are
-//! little-endian; byte strings and UTF-8 strings are a `u32` length and the
-//! bytes; an optional value is a `0`/`1` byte, then the value when present;
-//! a string list is a `u32` count and the strings. The daemon's state file
-//! ([`State`]) uses the same encoding and nests the reply payloads a
-//! welcome sends.
+//! A frame is a little-endian `u32` payload length, then the payload: a
+//! protobuf `tern.daemon.Request` or `Reply` (`proto/daemon.proto`, the
+//! schema between builds; `crate::pb` is its generated code). The enums
+//! here are the API; each converts to and from its message, and
+//! [`DecodeError`] tells a broken peer ([`DecodeError::Malformed`]) from a
+//! newer one ([`DecodeError::Unknown`]). The daemon's state file
+//! ([`State`]) is a magic and a `tern.daemon.State`.
 
 use std::{
 	collections::BTreeMap,
 	io::{self, Read, Write},
 };
 
+use bytes::Bytes;
+use prost::Message;
 use serde::{Serialize, Serializer};
 use stencil_color::Rgb8;
 use stencil_term::{
 	CaptureFormat, Key, Mods, MouseAction, MouseButton, PromptStyle, SurfaceEnv, Theme,
 };
 
-use super::identity::{Hop, Identity, Method};
-use crate::browse::Entry;
+use super::{
+	identity::{Hop, Identity, MAX_HOPS, Method},
+	legacy,
+};
+use crate::{
+	browse::Entry,
+	pb::{
+		daemon as pb,
+		daemon::{event, reply, request},
+	},
+};
 
-/// The protocol version a window and the daemon must share (11: the
-/// scrollback cap, [`Request::Scrollback`], which an older daemon reads as
-/// malformed).
-pub const VERSION: u32 = 11;
-
-/// The prefix of every [`version_refusal`].
-const REFUSAL: &str = "the session daemon speaks protocol ";
-
-/// The refusal a daemon sends a client speaking another protocol. Its text
-/// is part of the protocol: every daemon since protocol 2 sends exactly
-/// this, and [`refused_protocol`] reads it back.
-pub fn version_refusal(daemon: u32, client: u32) -> String {
-	format!("{REFUSAL}{daemon}, this window {client}")
-}
-
-/// The protocol a daemon named in a [`version_refusal`]; `None` for any
-/// other refusal.
-pub fn refused_protocol(reason: &str) -> Option<u32> {
-	let (daemon, rest) = reason.strip_prefix(REFUSAL)?.split_once(',')?;
-	rest
-		.starts_with(" this window ")
-		.then(|| daemon.parse().ok())
-		.flatten()
-}
+/// The protocol level (12: the protobuf encoding and [`Reply::Welcome`]'s
+/// `version`).
+///
+/// Bumped when a message, a field or a value is added, never a gate: peers
+/// of different levels serve each other, skipping what they do not know
+/// (the compatibility notes in `proto/daemon.proto`), and a window compares
+/// the daemon's to tell the user it is behind.
+pub const VERSION: u32 = 12;
 
 /// The largest frame either side accepts (a snapshot of a huge scrollback
 /// fits well within it).
 pub const MAX_FRAME: usize = 256 << 20;
 
+/// Why a payload did not decode to a message this build handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodeError {
+	/// Not a message of this schema (bad protobuf, a value out of range, a
+	/// required chain missing): the peer is broken; the connection ends.
+	Malformed,
+	/// A message kind or enum value this build does not know: a newer
+	/// peer's. Ignore the frame.
+	Unknown,
+}
+
+impl std::fmt::Display for DecodeError {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(match self {
+			Self::Malformed => "malformed daemon message",
+			Self::Unknown => "daemon message of a newer protocol",
+		})
+	}
+}
+
+impl std::error::Error for DecodeError {}
+
 /// What a window asks the daemon (not `Eq`: [`Request::Screen`] input
 /// carries coordinates as floats).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
-	/// The first message: the window's protocol version.
+	/// The first message: the window's protocol level.
 	Hello {
 		/// [`VERSION`] as the window knows it.
 		version:  u32,
@@ -68,10 +85,6 @@ pub enum Request {
 		/// The window whose structure and panes it shows or scripts (empty:
 		/// the first window). Each window key has a structure of its own,
 		/// and its panes' screens and output reach only that key's windows.
-		/// A hello with a key encodes it after an explicit kind byte, so a
-		/// daemon from before window keys reads it as malformed: only the
-		/// first window's hello stays the version-2 layout older daemons
-		/// refuse by version.
 		window:   String,
 	},
 	/// Start a program in a new pane.
@@ -81,7 +94,7 @@ pub enum Request {
 		/// The pane.
 		pane:  u64,
 		/// Bytes to write.
-		bytes: Vec<u8>,
+		bytes: Bytes,
 	},
 	/// Resize pane `pane`'s pseudoterminal.
 	Resize {
@@ -102,8 +115,8 @@ pub enum Request {
 		pane: u64,
 	},
 	/// Clear pane `pane`'s screen and scrollback and have its program
-	/// redraw (tag 43): the clear reaches every window as
-	/// [`Reply::Output`], after the output before it.
+	/// redraw: the clear reaches every window as [`Reply::Output`], after
+	/// the output before it.
 	Clear {
 		/// The pane.
 		pane: u64,
@@ -112,8 +125,9 @@ pub enum Request {
 	/// the daemon but for its `panes` ids, JSON): kept as the structure of
 	/// the sender's window key and relayed to that key's other windows.
 	Layout(String),
-	/// Programs should get these colors ([`encode_theme`]).
-	Theme(Vec<u8>),
+	/// Programs should get these colors (boxed: a request is otherwise a
+	/// few words).
+	Theme(Box<Theme>),
 	/// The window gained focus: sizes follow it from now on.
 	Focus,
 	/// List a directory on the daemon's machine; answered by
@@ -238,19 +252,18 @@ pub enum Request {
 		/// The condition.
 		until: Until,
 	},
-	/// A message for the Files tree session `id` of this client (tag 21):
-	/// the first starts the session's engine on the daemon's machine,
-	/// [`stencil_files::proto::Request::Close`] ends it. Tags 22–27 stay
-	/// reserved for the Files tree.
+	/// A message for the Files tree session `id` of this client: the first
+	/// starts the session's engine on the daemon's machine,
+	/// [`stencil_files::proto::Request::Close`] ends it.
 	Fs {
 		/// The session (the client allocates it).
 		id:      u64,
 		/// What the engine is asked.
 		request: stencil_files::proto::Request,
 	},
-	/// A file message for the daemon's file hub (tags 28–39).
+	/// A file message for the daemon's file hub.
 	File(crate::files::wire::Request),
-	/// A browser automation op for a window's browser block (tag 40; from a
+	/// A browser automation op for a window's browser block (from a
 	/// [`ClientKind::Cli`] client only): the daemon relays `json` to a local
 	/// window as [`Reply::BrowserCall`] and its answer back as
 	/// [`Reply::Browser`] carrying `id`.
@@ -260,21 +273,21 @@ pub enum Request {
 		/// The op (JSON, `{"op": …}`; see the daemon module docs).
 		json: String,
 	},
-	/// A window's answer to [`Reply::BrowserCall`] `call` (tag 41).
+	/// A window's answer to [`Reply::BrowserCall`] `call`.
 	BrowserAnswer {
 		/// The daemon's call id.
 		call: u64,
 		/// The answer (JSON, `{"ok": …}` or `{"error": {"kind", "message"}}`).
 		json: String,
 	},
-	/// This window runs browser ops (tag 42, right after its hello): only
-	/// windows that said so get [`Reply::BrowserCall`]s.
+	/// This window runs browser ops (right after its hello): only windows
+	/// that said so get [`Reply::BrowserCall`]s.
 	Browsers,
-	/// Stop the daemon as a stop signal would (tag 44): every program ends
-	/// and the state stays for the next daemon to restore. Only a local
-	/// window may: a window restarting an older build's daemon.
+	/// Stop the daemon as a stop signal would: every program ends and the
+	/// state stays for the next daemon to restore. Only a local window may:
+	/// a window restarting an older build's daemon.
 	Stop,
-	/// A message for screen sharing session `id` of this client (tag 45):
+	/// A message for screen sharing session `id` of this client:
 	/// [`Open`](stencil_screen::proto::Request::Open) starts sharing the
 	/// daemon machine's display,
 	/// [`Close`](stencil_screen::proto::Request::Close) ends the session;
@@ -286,8 +299,8 @@ pub enum Request {
 		request: stencil_screen::proto::Request,
 	},
 	/// Every pane keeps at most `lines` lines of scrollback, those started
-	/// later too (tag 46; the `scrollback_lines` setting): a pane holding
-	/// more drops its oldest at once.
+	/// later too (the `scrollback_lines` setting): a pane holding more
+	/// drops its oldest at once.
 	Scrollback {
 		/// The cap.
 		lines: u64,
@@ -696,8 +709,8 @@ pub enum Depth {
 	Tree,
 }
 
-/// How to start a pane's program.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How to start a pane's program (not `Eq`: its theme is not).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Spawn {
 	/// The pane id (the window allocates it from its id block).
 	pub pane:      u64,
@@ -712,8 +725,10 @@ pub struct Spawn {
 	pub cols:      u16,
 	/// Initial rows.
 	pub rows:      u16,
-	/// The colors it starts with ([`encode_theme`]).
-	pub theme:     Vec<u8>,
+	/// The colors it starts with; `None`: the daemon's current colors (a
+	/// restored or script-started pane). Boxed: a request is otherwise a
+	/// few words.
+	pub theme:     Option<Box<Theme>>,
 	/// The pane stays after its program exits ([`Request::SetKeepOpen`]).
 	pub keep_open: bool,
 	/// A shell whose zsh runs powerlevel10k draws its prompt as a native bar
@@ -747,9 +762,10 @@ pub enum Reply {
 		/// development build), so a window of another build can offer to
 		/// restart it.
 		build:    Option<String>,
+		/// [`VERSION`] as the daemon knows it: a window of a higher level
+		/// tells the user to restart the daemon.
+		version:  u32,
 	},
-	/// The daemon will not serve this window (another protocol version).
-	Refused(String),
 	/// Pane `pane`'s screen as escape sequences for a fresh `cols`×`rows`
 	/// screen (`stencil_term::Screen::snapshot`).
 	Snapshot {
@@ -764,7 +780,7 @@ pub enum Reply {
 		/// The pane stays after its program exits: windows keep showing it.
 		keep_open: bool,
 		/// The escape sequences.
-		screen:    Vec<u8>,
+		screen:    Bytes,
 	},
 	/// Pane `pane`'s scrollback (`stencil_term::Screen::history_snapshot`)
 	/// at width `cols`.
@@ -774,14 +790,14 @@ pub enum Reply {
 		/// Width it was laid out at.
 		cols:  u16,
 		/// The escape sequences.
-		bytes: Vec<u8>,
+		bytes: Bytes,
 	},
 	/// Program output of pane `pane`.
 	Output {
 		/// The pane.
 		pane:  u64,
 		/// Raw bytes as the program wrote them.
-		bytes: Vec<u8>,
+		bytes: Bytes,
 	},
 	/// Pane `pane`'s program exited.
 	Exited {
@@ -858,16 +874,16 @@ pub enum Reply {
 	},
 	/// Something a [`Request::Subscribe`] asked to hear about.
 	Event(Event),
-	/// What the Files tree session `id` ([`Request::Fs`]) reports (tag 17).
+	/// What the Files tree session `id` ([`Request::Fs`]) reports.
 	Fs {
 		/// The session.
 		id:    u64,
 		/// The engine's event.
 		event: stencil_files::proto::Event,
 	},
-	/// A file message from the daemon's file hub (tags 18–29).
+	/// A file message from the daemon's file hub.
 	File(crate::files::wire::Reply),
-	/// The answer to [`Request::Browser`] `id` (tag 30).
+	/// The answer to [`Request::Browser`] `id`.
 	Browser {
 		/// The request.
 		id:   u64,
@@ -875,15 +891,14 @@ pub enum Reply {
 		json: String,
 	},
 	/// A browser automation op for this window to run and answer with
-	/// [`Request::BrowserAnswer`] carrying `call` (tag 31).
+	/// [`Request::BrowserAnswer`] carrying `call`.
 	BrowserCall {
 		/// The daemon's call id.
 		call: u64,
 		/// The op (JSON), as the script sent it.
 		json: String,
 	},
-	/// What screen sharing session `id` ([`Request::Screen`]) reports
-	/// (tag 32).
+	/// What screen sharing session `id` ([`Request::Screen`]) reports.
 	Screen {
 		/// The session.
 		id:    u64,
@@ -894,22 +909,7 @@ pub enum Reply {
 
 /// The first bytes of a daemon state file ([`State::encode`]), with its
 /// format version.
-const STATE_MAGIC: &[u8; 4] = b"TDS7";
-
-/// The previous format's magic: one structure (the first window's) in
-/// place of one per window key.
-const STATE_MAGIC_V6: &[u8; 4] = b"TDS6";
-
-/// The format before that: the same file without the surface
-/// settings, still read so a restart across the upgrade restores its panes.
-const STATE_MAGIC_V5: &[u8; 4] = b"TDS5";
-
-/// The format before that: without the panes' arguments and omp session
-/// files either.
-const STATE_MAGIC_V4: &[u8; 4] = b"TDS4";
-
-/// The format before that: without the panes' prompt looks either.
-const STATE_MAGIC_V2: &[u8; 4] = b"TDS2";
+const STATE_MAGIC: &[u8; 4] = b"TDS8";
 
 /// Bytes [`State::size`] allows per pane besides its strings, screen and
 /// scrollback (numbers, length prefixes, a short identity chain).
@@ -918,23 +918,18 @@ const PANE_FRAMING: usize = 256;
 /// What the daemon keeps on disk so that a daemon started after it crashed
 /// can offer its sessions again.
 ///
-/// The file is the magic `TDS7`, the next id block, the count of window
-/// structures and each one's window key and structure, the
-/// theme ([`encode_theme`]), the surface settings (optional, the
-/// [`Request::Surfaces`] flags byte) and the pane count; then per pane its
-/// program, directory, pixel size, identity, prompt style, arguments and
-/// omp session file, followed by its screen and its scrollback as the very
-/// [`Reply::Snapshot`] and
-/// [`Reply::History`] payloads a welcome sends, each length-prefixed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The file is the magic `TDS8`, then a `tern.daemon.State`: the next id
+/// block, each window key's structure, the theme, the surface settings and
+/// every pane with its screen and scrollback as a welcome would send them.
+#[derive(Clone, Debug, PartialEq)]
 pub struct State {
 	/// The next window's id block (past every saved id).
 	pub next_block: u64,
 	/// The structure the last window of each window key sent (JSON), by
 	/// key (empty: the first window).
 	pub layouts:    BTreeMap<String, String>,
-	/// The colors programs had ([`encode_theme`]).
-	pub theme:      Vec<u8>,
+	/// The colors programs had.
+	pub theme:      Theme,
 	/// What the last window said about surfaces, lenses and completion
 	/// ([`Request::Surfaces`]): the restored panes' environment. `None` in
 	/// files from before it was kept.
@@ -976,117 +971,38 @@ pub struct PaneState {
 	/// Its native prompt style ([`Spawn::prompt`]), kept when it restarts.
 	pub prompt:           Option<PromptStyle>,
 	/// Its screen (`stencil_term::Screen::save`).
-	pub screen:           Vec<u8>,
+	pub screen:           Bytes,
 	/// Its scrollback at `cols` (`stencil_term::Screen::save_history`; empty:
 	/// none).
-	pub history:          Vec<u8>,
+	pub history:          Bytes,
 }
 
 impl State {
 	/// The state file's bytes.
 	pub fn encode(&self) -> Vec<u8> {
 		let _span = tracing::debug_span!("daemon_state_encode", count = self.panes.len()).entered();
-		let mut e = Enc(Vec::with_capacity(self.size()));
-		e.0.extend_from_slice(STATE_MAGIC);
-		e.u64(self.next_block);
-		e.u32(u32::try_from(self.layouts.len()).unwrap_or(u32::MAX));
-		for (window, layout) in &self.layouts {
-			e.str(window);
-			e.str(layout);
-		}
-		e.bytes(&self.theme);
-		e.opt(self.surfaces, Enc::surfaces);
-		e.u32(u32::try_from(self.panes.len()).unwrap_or(u32::MAX));
-		for p in &self.panes {
-			e.str(&p.program);
-			e.str(&p.cwd);
-			e.u16(p.width);
-			e.u16(p.height);
-			e.identity(&p.identity);
-			e.prompt(p.prompt);
-			e.strs(&p.args);
-			e.opt(p.omp_session_file.as_deref(), Enc::str);
-			e.nested(|e| e.snapshot(p.pane, p.cols, p.rows, p.exited, p.keep_open, &p.screen));
-			e.nested(|e| e.history(p.pane, p.cols, &p.history));
-		}
-		e.0
+		let mut out = Vec::with_capacity(self.size());
+		out.extend_from_slice(STATE_MAGIC);
+		pb::State::from(self)
+			.encode(&mut out)
+			.expect("a Vec has room for any message");
+		out
 	}
 
 	/// Reads a state file's bytes.
 	///
 	/// # Errors
-	/// When they are not a state file of this format version or the four
-	/// before (whose one structure becomes the first window's).
-	pub fn decode(bytes: &[u8]) -> Result<Self, Malformed> {
+	/// When they are not a state file of this format version or the one
+	/// before (`legacy::state_v7`).
+	pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
 		let _span = tracing::debug_span!("daemon_state_decode", bytes = bytes.len()).entered();
-		let mut d = Dec { buf: bytes, at: 0 };
-		let (windows, surfaces, prompts, args) = match d.take(4)? {
-			magic if magic == STATE_MAGIC => (true, true, true, true),
-			magic if magic == STATE_MAGIC_V6 => (false, true, true, true),
-			magic if magic == STATE_MAGIC_V5 => (false, false, true, true),
-			magic if magic == STATE_MAGIC_V4 => (false, false, true, false),
-			magic if magic == STATE_MAGIC_V2 => (false, false, false, false),
-			_ => return Err(Malformed),
-		};
-		let next_block = d.u64()?;
-		let layouts = if windows {
-			let count = d.u32()?;
-			(0..count)
-				.map(|_| Ok((d.string()?, d.string()?)))
-				.collect::<Result<_, _>>()?
-		} else {
-			BTreeMap::from([(String::new(), d.string()?)])
-		};
-		let theme = d.bytes()?;
-		let surfaces = if surfaces {
-			d.opt(Dec::surfaces)?
-		} else {
-			None
-		};
-		let count = d.u32()?;
-		let panes = (0..count)
-			.map(|_| {
-				let program = d.string()?;
-				let cwd = d.string()?;
-				let width = d.u16()?;
-				let height = d.u16()?;
-				let identity = d.identity()?;
-				let prompt = if prompts { d.prompt()? } else { None };
-				let (args, omp_session_file) = if args {
-					(d.strings()?, d.opt(Dec::string)?)
-				} else {
-					(Vec::new(), None)
-				};
-				let Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } = d.reply()? else {
-					return Err(Malformed);
-				};
-				let Reply::History { pane: of, bytes: history, .. } = d.reply()? else {
-					return Err(Malformed);
-				};
-				if of != pane {
-					return Err(Malformed);
-				}
-				Ok(PaneState {
-					pane,
-					program,
-					args,
-					omp_session_file,
-					cwd,
-					width,
-					height,
-					identity,
-					cols,
-					rows,
-					exited,
-					keep_open,
-					prompt,
-					screen,
-					history,
-				})
-			})
-			.collect::<Result<_, _>>()?;
-		d.end()?;
-		Ok(Self { next_block, layouts, theme, surfaces, panes })
+		match bytes.split_first_chunk::<4>() {
+			Some((STATE_MAGIC, rest)) => pb::State::decode(rest)
+				.map_err(|_| DecodeError::Malformed)?
+				.try_into(),
+			Some((legacy::STATE_MAGIC_V7, _)) => legacy::state_v7(bytes),
+			_ => Err(DecodeError::Malformed),
+		}
 	}
 
 	/// About how many bytes [`State::encode`] writes (for caps and
@@ -1107,12 +1023,18 @@ impl State {
 			})
 			.sum();
 		let layouts: usize = self.layouts.iter().map(|(k, v)| k.len() + v.len()).sum();
-		PANE_FRAMING + layouts + self.theme.len() + panes
+		PANE_FRAMING + layouts + theme_size(&self.theme) + panes
 	}
 }
 
+/// About how many bytes a [`Theme`] takes on the wire: its palette and six
+/// `fixed32` colors with their tags.
+const fn theme_size(theme: &Theme) -> usize {
+	theme.palette.len() * 3 + 6 * 5 + 4
+}
+
 /// A stream of its own for some replies, so that they never wait behind
-/// others on a network link ([`route_of`]).
+/// others on a network link ([`Reply::route`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
 	/// A pane's snapshot, history, output, exit, failure and keep-open.
@@ -1121,408 +1043,837 @@ pub enum Route {
 	Screen(u64),
 }
 
-/// The stream a reply payload travels on, read without decoding it; `None`
-/// for control traffic.
-///
-/// Every pane-scoped reply (snapshot, history, output, exit, failure,
-/// keep-open) starts with its tag and the pane id, and every screen reply
-/// with its tag and the session id; the network service routes each
-/// pane's and each screen session's frames to a stream of their own with
-/// it, so a flood of output or frames never delays the rest.
-pub fn route_of(payload: &[u8]) -> Option<Route> {
-	let id = || Some(u64::from_le_bytes(payload.get(1..9)?.try_into().ok()?));
-	match payload.first()? {
-		2..=5 | 7 | 10 => id().map(Route::Pane),
-		32 => id().map(Route::Screen),
-		_ => None,
-	}
-}
-
-/// The screen sharing session a request payload ends
-/// ([`Request::Screen`] carrying
-/// [`Close`](stencil_screen::proto::Request::Close)), read without decoding
-/// the rest: the network service then finishes that session's stream.
-pub fn screen_closed(payload: &[u8]) -> Option<u64> {
-	if *payload.first()? != 45 {
-		return None;
-	}
-	let id = u64::from_le_bytes(payload.get(1..9)?.try_into().ok()?);
-	let len = usize::try_from(u32::from_le_bytes(payload.get(9..13)?.try_into().ok()?)).ok()?;
-	let inner = payload.get(13..13usize.checked_add(len)?)?;
-	(stencil_screen::proto::Request::decode(inner) == Ok(stencil_screen::proto::Request::Close))
-		.then_some(id)
-}
-
-/// Mouse buttons by their code on the wire.
-const BUTTONS: [MouseButton; 11] = [
-	MouseButton::Left,
-	MouseButton::Middle,
-	MouseButton::Right,
-	MouseButton::WheelUp,
-	MouseButton::WheelDown,
-	MouseButton::WheelLeft,
-	MouseButton::WheelRight,
-	MouseButton::Button8,
-	MouseButton::Button9,
-	MouseButton::Button10,
-	MouseButton::Button11,
+/// Mouse buttons by their value on the wire ([`request::MouseButton`],
+/// `MOUSE_BUTTON_NONE` left out).
+const BUTTONS: [(MouseButton, request::MouseButton); 11] = [
+	(MouseButton::Left, request::MouseButton::Left),
+	(MouseButton::Middle, request::MouseButton::Middle),
+	(MouseButton::Right, request::MouseButton::Right),
+	(MouseButton::WheelUp, request::MouseButton::WheelUp),
+	(MouseButton::WheelDown, request::MouseButton::WheelDown),
+	(MouseButton::WheelLeft, request::MouseButton::WheelLeft),
+	(MouseButton::WheelRight, request::MouseButton::WheelRight),
+	(MouseButton::Button8, request::MouseButton::MouseButton8),
+	(MouseButton::Button9, request::MouseButton::MouseButton9),
+	(MouseButton::Button10, request::MouseButton::MouseButton10),
+	(MouseButton::Button11, request::MouseButton::MouseButton11),
 ];
 
-/// `button`'s code on the wire (its place in [`BUTTONS`]).
-fn button_code(button: MouseButton) -> u8 {
-	BUTTONS
-		.iter()
-		.position(|&b| b == button)
-		.and_then(|at| u8::try_from(at).ok())
-		.unwrap_or(0)
+/// `button`'s value on the wire (`MOUSE_BUTTON_NONE` for none).
+fn button_code(button: Option<MouseButton>) -> i32 {
+	button
+		.and_then(|button| BUTTONS.iter().find(|&&(b, _)| b == button))
+		.map_or(request::MouseButton::None, |&(_, code)| code) as i32
 }
 
-/// A payload that does not decode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Malformed;
+/// The button of wire value `code`: `None` for `MOUSE_BUTTON_NONE`,
+/// `Unknown` past this build's buttons.
+fn button_of(code: i32) -> Result<Option<MouseButton>, DecodeError> {
+	let code = request::MouseButton::try_from(code).map_err(|_| DecodeError::Unknown)?;
+	Ok(BUTTONS.iter().find(|&&(_, c)| c == code).map(|&(b, _)| b))
+}
 
-impl std::fmt::Display for Malformed {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str("malformed daemon message")
+/// The enum value `v` names: `Unknown` past this build's schema,
+/// `Malformed` for `unspecified`, which no sender means.
+fn enum_of<E: TryFrom<i32> + PartialEq>(v: i32, unspecified: E) -> Result<E, DecodeError> {
+	let value = E::try_from(v).map_err(|_| DecodeError::Unknown)?;
+	if value == unspecified {
+		return Err(DecodeError::Malformed);
+	}
+	Ok(value)
+}
+
+/// A `u32` the schema carries for a domain `u16`.
+fn u16_of(v: u32) -> Result<u16, DecodeError> {
+	u16::try_from(v).map_err(|_| DecodeError::Malformed)
+}
+
+/// A `u32` the schema carries for [`Mods`] bits.
+fn mods_of(v: u32) -> Result<Mods, DecodeError> {
+	u8::try_from(v)
+		.map(Mods::from_bits)
+		.map_err(|_| DecodeError::Malformed)
+}
+
+/// `kind` on the wire.
+const fn client_kind_code(kind: ClientKind) -> i32 {
+	match kind {
+		ClientKind::Window => pb::ClientKind::Window as i32,
+		ClientKind::Cli => pb::ClientKind::Cli as i32,
+		ClientKind::Remote => pb::ClientKind::Remote as i32,
 	}
 }
 
-impl std::error::Error for Malformed {}
+/// The client kind of wire value `v`.
+fn client_kind_of(v: i32) -> Result<ClientKind, DecodeError> {
+	Ok(match enum_of(v, pb::ClientKind::Unspecified)? {
+		pb::ClientKind::Window => ClientKind::Window,
+		pb::ClientKind::Cli => ClientKind::Cli,
+		pb::ClientKind::Remote | pb::ClientKind::Unspecified => ClientKind::Remote,
+	})
+}
+
+/// The identity a message requires; `Malformed` when it is missing.
+fn identity_of(identity: Option<pb::Identity>) -> Result<Identity, DecodeError> {
+	identity.ok_or(DecodeError::Malformed)?.try_into()
+}
+
+/// A native prompt style by name, as the schema carries it.
+fn prompt_code(style: PromptStyle) -> String {
+	style.name().to_owned()
+}
+
+/// The prompt style called `name`; one this build does not know is the
+/// default style.
+fn prompt_of(name: &str) -> PromptStyle {
+	PromptStyle::parse(name).unwrap_or_default()
+}
+
+/// A nested message with an encoding of its own, as bytes.
+fn nested(encode: impl FnOnce(&mut Vec<u8>)) -> Bytes {
+	let mut out = Vec::new();
+	encode(&mut out);
+	Bytes::from(out)
+}
+
+impl From<&Identity> for pb::Identity {
+	fn from(identity: &Identity) -> Self {
+		Self {
+			hops: identity
+				.hops
+				.iter()
+				.map(|hop| pb::Hop {
+					principal: hop.principal.clone(),
+					method:    match hop.method {
+						Method::Local => pb::Method::Local,
+						Method::SshKey => pb::Method::SshKey,
+						Method::Tailscale => pb::Method::Tailscale,
+					} as i32,
+					from:      hop.from.clone(),
+					host:      hop.host.clone(),
+					user:      hop.user.clone(),
+				})
+				.collect(),
+		}
+	}
+}
+
+impl TryFrom<pb::Identity> for Identity {
+	type Error = DecodeError;
+
+	/// A chain of 0 or more than [`MAX_HOPS`] hops is malformed.
+	fn try_from(identity: pb::Identity) -> Result<Self, DecodeError> {
+		if identity.hops.is_empty() || identity.hops.len() > MAX_HOPS {
+			return Err(DecodeError::Malformed);
+		}
+		let hops = identity
+			.hops
+			.into_iter()
+			.map(|hop| {
+				Ok(Hop {
+					principal: hop.principal,
+					method:    match enum_of(hop.method, pb::Method::Unspecified)? {
+						pb::Method::Local => Method::Local,
+						pb::Method::SshKey => Method::SshKey,
+						pb::Method::Tailscale | pb::Method::Unspecified => Method::Tailscale,
+					},
+					from:      hop.from,
+					host:      hop.host,
+					user:      hop.user,
+				})
+			})
+			.collect::<Result<_, _>>()?;
+		Ok(Self { hops })
+	}
+}
+
+/// `color` as `0xRRGGBB`.
+const fn pack(color: Rgb8) -> u32 {
+	let [r, g, b] = color.0;
+	u32::from_be_bytes([0, r, g, b])
+}
+
+/// The color `0xRRGGBB` packs (its top byte ignored).
+const fn unpack(packed: u32) -> Rgb8 {
+	let [_, r, g, b] = packed.to_be_bytes();
+	Rgb8([r, g, b])
+}
+
+impl From<&Theme> for pb::Theme {
+	fn from(theme: &Theme) -> Self {
+		Self {
+			palette:              theme.palette.iter().flat_map(|c| c.0).collect(),
+			foreground:           pack(theme.foreground),
+			background:           pack(theme.background),
+			cursor:               theme.cursor.map(pack),
+			cursor_text:          theme.cursor_text.map(pack),
+			selection_foreground: theme.selection_foreground.map(pack),
+			selection_background: theme.selection_background.map(pack),
+		}
+	}
+}
+
+impl TryFrom<pb::Theme> for Theme {
+	type Error = DecodeError;
+
+	/// The carried colors over the default theme's other settings; a
+	/// palette that is not 768 bytes is malformed.
+	fn try_from(pb: pb::Theme) -> Result<Self, DecodeError> {
+		let mut theme = Self::default();
+		let (entries, rest) = pb.palette.as_chunks::<3>();
+		if entries.len() != theme.palette.len() || !rest.is_empty() {
+			return Err(DecodeError::Malformed);
+		}
+		for (slot, &rgb) in theme.palette.iter_mut().zip(entries) {
+			*slot = Rgb8(rgb);
+		}
+		theme.foreground = unpack(pb.foreground);
+		theme.background = unpack(pb.background);
+		theme.cursor = pb.cursor.map(unpack);
+		theme.cursor_text = pb.cursor_text.map(unpack);
+		theme.selection_foreground = pb.selection_foreground.map(unpack);
+		theme.selection_background = pb.selection_background.map(unpack);
+		Ok(theme)
+	}
+}
+
+impl From<SurfaceEnv> for pb::SurfaceEnv {
+	fn from(env: SurfaceEnv) -> Self {
+		let SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = env;
+		Self { enabled, dark, reduce_motion, lenses, complete }
+	}
+}
+
+impl From<pb::SurfaceEnv> for SurfaceEnv {
+	fn from(pb: pb::SurfaceEnv) -> Self {
+		let pb::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = pb;
+		Self { enabled, dark, reduce_motion, lenses, complete }
+	}
+}
+
+impl From<&Spawn> for pb::Spawn {
+	fn from(spawn: &Spawn) -> Self {
+		Self {
+			pane:      spawn.pane,
+			cwd:       spawn.cwd.clone(),
+			program:   spawn.program.clone(),
+			args:      spawn.args.clone(),
+			cols:      u32::from(spawn.cols),
+			rows:      u32::from(spawn.rows),
+			theme:     spawn.theme.as_deref().map(pb::Theme::from),
+			keep_open: spawn.keep_open,
+			prompt:    spawn.prompt.map(prompt_code),
+		}
+	}
+}
+
+impl TryFrom<pb::Spawn> for Spawn {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::Spawn) -> Result<Self, DecodeError> {
+		Ok(Self {
+			pane:      pb.pane,
+			cwd:       pb.cwd,
+			program:   pb.program,
+			args:      pb.args,
+			cols:      u16_of(pb.cols)?,
+			rows:      u16_of(pb.rows)?,
+			theme:     pb
+				.theme
+				.map(|theme| Theme::try_from(theme).map(Box::new))
+				.transpose()?,
+			keep_open: pb.keep_open,
+			prompt:    pb.prompt.as_deref().map(prompt_of),
+		})
+	}
+}
+
+impl From<&ClientInfo> for pb::ClientInfo {
+	fn from(client: &ClientInfo) -> Self {
+		Self {
+			conn:     client.conn,
+			identity: Some(pb::Identity::from(&client.identity)),
+			kind:     client_kind_code(client.kind),
+			since:    client.since,
+		}
+	}
+}
+
+impl TryFrom<pb::ClientInfo> for ClientInfo {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::ClientInfo) -> Result<Self, DecodeError> {
+		Ok(Self {
+			conn:     pb.conn,
+			identity: identity_of(pb.identity)?,
+			kind:     client_kind_of(pb.kind)?,
+			since:    pb.since,
+		})
+	}
+}
+
+impl From<&PaneInfo> for pb::PaneInfo {
+	fn from(pane: &PaneInfo) -> Self {
+		Self {
+			pane:      pane.pane,
+			program:   pane.program.clone(),
+			args:      pane.args.clone(),
+			cwd:       pane.cwd.clone(),
+			cols:      u32::from(pane.cols),
+			rows:      u32::from(pane.rows),
+			width:     u32::from(pane.width),
+			height:    u32::from(pane.height),
+			exited:    pane.exited,
+			identity:  Some(pb::Identity::from(&pane.identity)),
+			keep_open: pane.keep_open,
+			title:     pane.title.clone(),
+		}
+	}
+}
+
+impl TryFrom<pb::PaneInfo> for PaneInfo {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::PaneInfo) -> Result<Self, DecodeError> {
+		Ok(Self {
+			pane:      pb.pane,
+			program:   pb.program,
+			args:      pb.args,
+			cwd:       pb.cwd,
+			cols:      u16_of(pb.cols)?,
+			rows:      u16_of(pb.rows)?,
+			width:     u16_of(pb.width)?,
+			height:    u16_of(pb.height)?,
+			exited:    pb.exited,
+			identity:  identity_of(pb.identity)?,
+			keep_open: pb.keep_open,
+			title:     pb.title,
+		})
+	}
+}
+
+impl From<&Proc> for pb::Proc {
+	fn from(proc: &Proc) -> Self {
+		Self {
+			pid:  proc.pid,
+			name: proc.name.clone(),
+			argv: proc.argv.clone(),
+			cwd:  proc.cwd.clone(),
+		}
+	}
+}
+
+impl From<pb::Proc> for Proc {
+	fn from(pb: pb::Proc) -> Self {
+		Self { pid: pb.pid, name: pb.name, argv: pb.argv, cwd: pb.cwd }
+	}
+}
+
+impl From<(u64, &ProcessInfo)> for reply::Process {
+	fn from((id, process): (u64, &ProcessInfo)) -> Self {
+		Self {
+			id,
+			pane: process.pane,
+			child: process.child.as_ref().map(pb::Proc::from),
+			group: process.group,
+			foreground: process.foreground.as_ref().map(pb::Proc::from),
+		}
+	}
+}
+
+impl From<reply::Process> for (u64, ProcessInfo) {
+	fn from(pb: reply::Process) -> Self {
+		(pb.id, ProcessInfo {
+			pane:       pb.pane,
+			child:      pb.child.map(Proc::from),
+			group:      pb.group,
+			foreground: pb.foreground.map(Proc::from),
+		})
+	}
+}
+
+impl From<(u64, &Inspect)> for reply::Inspect {
+	fn from((id, inspect): (u64, &Inspect)) -> Self {
+		Self {
+			id,
+			layout: inspect.layout.clone(),
+			panes: inspect.panes.iter().map(pb::PaneInfo::from).collect(),
+			clients: inspect.clients.iter().map(pb::ClientInfo::from).collect(),
+		}
+	}
+}
+
+impl TryFrom<reply::Inspect> for (u64, Inspect) {
+	type Error = DecodeError;
+
+	fn try_from(pb: reply::Inspect) -> Result<Self, DecodeError> {
+		Ok((pb.id, Inspect {
+			layout:  pb.layout,
+			panes:   pb
+				.panes
+				.into_iter()
+				.map(PaneInfo::try_from)
+				.collect::<Result<_, _>>()?,
+			clients: pb
+				.clients
+				.into_iter()
+				.map(ClientInfo::try_from)
+				.collect::<Result<_, _>>()?,
+		}))
+	}
+}
+
+impl From<&Entry> for reply::Entry {
+	fn from(entry: &Entry) -> Self {
+		Self { rel: entry.rel.clone(), dir: entry.dir }
+	}
+}
+
+impl From<reply::Entry> for Entry {
+	fn from(pb: reply::Entry) -> Self {
+		Self { rel: pb.rel, dir: pb.dir }
+	}
+}
+
+impl From<&Event> for pb::Event {
+	fn from(event: &Event) -> Self {
+		use event::Kind;
+		let kind = match event {
+			Event::ClientConnected(client) => Kind::ClientConnected(event::ClientConnected {
+				client: Some(pb::ClientInfo::from(client)),
+			}),
+			Event::ClientLeft(client) => {
+				Kind::ClientLeft(event::ClientLeft { client: Some(pb::ClientInfo::from(client)) })
+			},
+			&Event::PaneSpawned { pane, by } => Kind::PaneSpawned(event::PaneSpawned { pane, by }),
+			&Event::PaneResized { pane, cols, rows } => Kind::PaneResized(event::PaneResized {
+				pane,
+				cols: u32::from(cols),
+				rows: u32::from(rows),
+			}),
+			&Event::PaneClosed { pane, by } => Kind::PaneClosed(event::PaneClosed { pane, by }),
+			&Event::PaneExited { pane, status } => {
+				Kind::PaneExited(event::PaneExited { pane, status })
+			},
+			&Event::LayoutChanged { by } => Kind::LayoutChanged(event::LayoutChanged { by }),
+			Event::TitleChanged { pane, title } => {
+				Kind::TitleChanged(event::TitleChanged { pane: *pane, title: title.clone() })
+			},
+			Event::CwdChanged { pane, cwd } => {
+				Kind::CwdChanged(event::CwdChanged { pane: *pane, cwd: cwd.clone() })
+			},
+			&Event::Bell { pane } => Kind::Bell(event::Bell { pane }),
+		};
+		Self { kind: Some(kind) }
+	}
+}
+
+impl TryFrom<pb::Event> for Event {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::Event) -> Result<Self, DecodeError> {
+		use event::Kind;
+		let client =
+			|client: Option<pb::ClientInfo>| client.ok_or(DecodeError::Malformed)?.try_into();
+		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
+			Kind::ClientConnected(e) => Self::ClientConnected(client(e.client)?),
+			Kind::ClientLeft(e) => Self::ClientLeft(client(e.client)?),
+			Kind::PaneSpawned(e) => Self::PaneSpawned { pane: e.pane, by: e.by },
+			Kind::PaneResized(e) => {
+				Self::PaneResized { pane: e.pane, cols: u16_of(e.cols)?, rows: u16_of(e.rows)? }
+			},
+			Kind::PaneClosed(e) => Self::PaneClosed { pane: e.pane, by: e.by },
+			Kind::PaneExited(e) => Self::PaneExited { pane: e.pane, status: e.status },
+			Kind::LayoutChanged(e) => Self::LayoutChanged { by: e.by },
+			Kind::TitleChanged(e) => Self::TitleChanged { pane: e.pane, title: e.title },
+			Kind::CwdChanged(e) => Self::CwdChanged { pane: e.pane, cwd: e.cwd },
+			Kind::Bell(e) => Self::Bell { pane: e.pane },
+		})
+	}
+}
+
+impl From<&Request> for pb::Request {
+	fn from(request: &Request) -> Self {
+		use request::Kind;
+		let kind = match request {
+			Request::Hello { version, identity, kind, window } => Kind::Hello(request::Hello {
+				version:  *version,
+				identity: identity.as_ref().map(pb::Identity::from),
+				kind:     client_kind_code(*kind),
+				window:   window.clone(),
+			}),
+			Request::Spawn(spawn) => Kind::Spawn(pb::Spawn::from(spawn)),
+			Request::Input { pane, bytes } => {
+				Kind::Input(request::Input { pane: *pane, bytes: bytes.clone() })
+			},
+			&Request::Resize { pane, cols, rows, width, height } => Kind::Resize(request::Resize {
+				pane,
+				cols: u32::from(cols),
+				rows: u32::from(rows),
+				width: u32::from(width),
+				height: u32::from(height),
+			}),
+			&Request::Kill { pane } => Kind::Kill(request::Kill { pane }),
+			&Request::Clear { pane } => Kind::Clear(request::Clear { pane }),
+			Request::Layout(json) => Kind::Layout(request::Layout { json: json.clone() }),
+			Request::Theme(theme) => Kind::Theme(pb::Theme::from(&**theme)),
+			Request::Focus => Kind::Focus(request::Focus {}),
+			Request::ListDir { id, path, depth, dirs_only } => {
+				let (depth, hidden) = match *depth {
+					Depth::Tree => (request::Depth::Tree, false),
+					Depth::Children { hidden } => (request::Depth::Children, hidden),
+				};
+				Kind::ListDir(request::ListDir {
+					id: *id,
+					path: path.clone(),
+					depth: depth as i32,
+					hidden,
+					dirs_only: *dirs_only,
+				})
+			},
+			&Request::CancelList { id } => Kind::CancelList(request::CancelList { id }),
+			&Request::Whoami { pane } => Kind::Whoami(request::Whoami { pane }),
+			&Request::Surfaces { enabled, dark, reduce_motion, lenses, complete } => {
+				Kind::Surfaces(pb::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete })
+			},
+			&Request::SetKeepOpen { pane, on } => Kind::SetKeepOpen(request::SetKeepOpen { pane, on }),
+			&Request::Inspect { id } => Kind::Inspect(request::Inspect { id }),
+			&Request::Process { id, pane } => Kind::Process(request::Process { id, pane }),
+			&Request::Capture { id, pane, format, scrollback } => Kind::Capture(request::Capture {
+				id,
+				pane,
+				format: match format {
+					CaptureFormat::Text => request::CaptureFormat::Text,
+					CaptureFormat::Html => request::CaptureFormat::Html,
+					CaptureFormat::Ansi => request::CaptureFormat::Ansi,
+				} as i32,
+				scrollback,
+			}),
+			Request::Key { pane, key, mods } => {
+				Kind::Key(request::Key { pane: *pane, key: key.clone(), mods: u32::from(mods.bits()) })
+			},
+			&Request::Mouse { pane, action, button, col, row, mods } => Kind::Mouse(request::Mouse {
+				pane,
+				action: match action {
+					MouseAction::Press => request::MouseAction::Press,
+					MouseAction::Release => request::MouseAction::Release,
+					MouseAction::Motion => request::MouseAction::Motion,
+				} as i32,
+				button: button_code(button),
+				col: u32::from(col),
+				row: u32::from(row),
+				mods: u32::from(mods.bits()),
+			}),
+			Request::Paste { pane, text } => {
+				Kind::Paste(request::Paste { pane: *pane, text: text.clone() })
+			},
+			Request::Subscribe { events } => Kind::Subscribe(request::Subscribe { events: events.0 }),
+			&Request::Wait { id, pane, until } => {
+				let (until, idle_ms) = match until {
+					Until::Exit => (request::Until::Exit, 0),
+					Until::Prompt => (request::Until::Prompt, 0),
+					Until::Idle(ms) => (request::Until::Idle, ms),
+				};
+				Kind::Wait(request::Wait { id, pane, until: until as i32, idle_ms })
+			},
+			Request::Fs { id, request } => {
+				Kind::Fs(request::Fs { id: *id, request: nested(|out| request.encode(out)) })
+			},
+			Request::File(request) => Kind::File(crate::pb::files::Request::from(request)),
+			Request::Browser { id, json } => {
+				Kind::Browser(request::Browser { id: *id, json: json.clone() })
+			},
+			Request::BrowserAnswer { call, json } => {
+				Kind::BrowserAnswer(request::BrowserAnswer { call: *call, json: json.clone() })
+			},
+			Request::Browsers => Kind::Browsers(request::Browsers {}),
+			Request::Stop => Kind::Stop(request::Stop {}),
+			Request::Screen { id, request } => Kind::Screen(request::Screen {
+				id:      *id,
+				request: nested(|out| request.encode(out)),
+			}),
+			&Request::Scrollback { lines } => Kind::Scrollback(request::Scrollback { lines }),
+		};
+		Self { kind: Some(kind) }
+	}
+}
+
+impl TryFrom<pb::Request> for Request {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::Request) -> Result<Self, DecodeError> {
+		use request::Kind;
+		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
+			Kind::Hello(m) => Self::Hello {
+				version:  m.version,
+				identity: m.identity.map(Identity::try_from).transpose()?,
+				kind:     client_kind_of(m.kind)?,
+				window:   m.window,
+			},
+			Kind::Spawn(m) => Self::Spawn(m.try_into()?),
+			Kind::Input(m) => Self::Input { pane: m.pane, bytes: m.bytes },
+			Kind::Resize(m) => Self::Resize {
+				pane:   m.pane,
+				cols:   u16_of(m.cols)?,
+				rows:   u16_of(m.rows)?,
+				width:  u16_of(m.width)?,
+				height: u16_of(m.height)?,
+			},
+			Kind::Kill(m) => Self::Kill { pane: m.pane },
+			Kind::Clear(m) => Self::Clear { pane: m.pane },
+			Kind::Layout(m) => Self::Layout(m.json),
+			Kind::Theme(m) => Self::Theme(Box::new(m.try_into()?)),
+			Kind::Focus(_) => Self::Focus,
+			Kind::ListDir(m) => Self::ListDir {
+				id:        m.id,
+				path:      m.path,
+				depth:     match enum_of(m.depth, request::Depth::Unspecified)? {
+					request::Depth::Tree => Depth::Tree,
+					request::Depth::Children | request::Depth::Unspecified => {
+						Depth::Children { hidden: m.hidden }
+					},
+				},
+				dirs_only: m.dirs_only,
+			},
+			Kind::CancelList(m) => Self::CancelList { id: m.id },
+			Kind::Whoami(m) => Self::Whoami { pane: m.pane },
+			Kind::Surfaces(m) => {
+				let SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = m.into();
+				Self::Surfaces { enabled, dark, reduce_motion, lenses, complete }
+			},
+			Kind::SetKeepOpen(m) => Self::SetKeepOpen { pane: m.pane, on: m.on },
+			Kind::Inspect(m) => Self::Inspect { id: m.id },
+			Kind::Process(m) => Self::Process { id: m.id, pane: m.pane },
+			Kind::Capture(m) => Self::Capture {
+				id:         m.id,
+				pane:       m.pane,
+				format:     match enum_of(m.format, request::CaptureFormat::Unspecified)? {
+					request::CaptureFormat::Text => CaptureFormat::Text,
+					request::CaptureFormat::Html => CaptureFormat::Html,
+					request::CaptureFormat::Ansi | request::CaptureFormat::Unspecified => {
+						CaptureFormat::Ansi
+					},
+				},
+				scrollback: m.scrollback,
+			},
+			Kind::Key(m) => Self::Key { pane: m.pane, key: m.key, mods: mods_of(m.mods)? },
+			Kind::Mouse(m) => Self::Mouse {
+				pane:   m.pane,
+				action: match enum_of(m.action, request::MouseAction::Unspecified)? {
+					request::MouseAction::Press => MouseAction::Press,
+					request::MouseAction::Release => MouseAction::Release,
+					request::MouseAction::Motion | request::MouseAction::Unspecified => {
+						MouseAction::Motion
+					},
+				},
+				button: button_of(m.button)?,
+				col:    u16_of(m.col)?,
+				row:    u16_of(m.row)?,
+				mods:   mods_of(m.mods)?,
+			},
+			Kind::Paste(m) => Self::Paste { pane: m.pane, text: m.text },
+			Kind::Subscribe(m) => Self::Subscribe { events: Events(m.events & Events::ALL.0) },
+			Kind::Wait(m) => Self::Wait {
+				id:    m.id,
+				pane:  m.pane,
+				until: match enum_of(m.until, request::Until::Unspecified)? {
+					request::Until::Exit => Until::Exit,
+					request::Until::Prompt => Until::Prompt,
+					request::Until::Idle | request::Until::Unspecified => Until::Idle(m.idle_ms),
+				},
+			},
+			Kind::Fs(m) => Self::Fs {
+				id:      m.id,
+				request: stencil_files::proto::Request::decode(&m.request)
+					.map_err(|_| DecodeError::Malformed)?,
+			},
+			Kind::File(m) => Self::File(m.try_into()?),
+			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
+			Kind::BrowserAnswer(m) => Self::BrowserAnswer { call: m.call, json: m.json },
+			Kind::Browsers(_) => Self::Browsers,
+			Kind::Stop(_) => Self::Stop,
+			Kind::Screen(m) => Self::Screen {
+				id:      m.id,
+				request: stencil_screen::proto::Request::decode(&m.request)
+					.map_err(|_| DecodeError::Malformed)?,
+			},
+			Kind::Scrollback(m) => Self::Scrollback { lines: m.lines },
+		})
+	}
+}
 
 impl Request {
 	/// The message as a frame payload.
 	pub fn encode(&self) -> Vec<u8> {
 		let _span = tracing::trace_span!("daemon_wire_encode").entered();
-		let mut e = Enc::default();
-		match self {
-			Self::Hello { version, identity, kind, window } => {
-				e.u8(0);
-				e.u32(*version);
-				e.opt(identity.as_ref(), Enc::identity);
-				// The first window's hello ends here as a version-2 one did,
-				// so a daemon of that version can still refuse it by version.
-				match kind {
-					ClientKind::Window if window.is_empty() => {},
-					ClientKind::Window => e.u8(0),
-					ClientKind::Cli => e.u8(1),
-					ClientKind::Remote => e.u8(2),
-				}
-				if !window.is_empty() {
-					e.str(window);
-				}
-			},
-			Self::Spawn(s) => {
-				e.u8(1);
-				e.u64(s.pane);
-				e.str(&s.cwd);
-				e.str(&s.program);
-				e.u32(u32::try_from(s.args.len()).unwrap_or(u32::MAX));
-				for arg in &s.args {
-					e.str(arg);
-				}
-				e.u16(s.cols);
-				e.u16(s.rows);
-				e.bytes(&s.theme);
-				e.u8(u8::from(s.keep_open));
-				e.prompt(s.prompt);
-			},
-			Self::Input { pane, bytes } => {
-				e.u8(2);
-				e.u64(*pane);
-				e.bytes(bytes);
-			},
-			Self::Resize { pane, cols, rows, width, height } => {
-				e.u8(3);
-				e.u64(*pane);
-				e.u16(*cols);
-				e.u16(*rows);
-				e.u16(*width);
-				e.u16(*height);
-			},
-			Self::Kill { pane } => {
-				e.u8(4);
-				e.u64(*pane);
-			},
-			Self::Layout(json) => {
-				e.u8(5);
-				e.str(json);
-			},
-			Self::Theme(theme) => {
-				e.u8(6);
-				e.bytes(theme);
-			},
-			Self::Focus => e.u8(7),
-			Self::ListDir { id, path, depth, dirs_only } => {
-				e.u8(8);
-				e.u64(*id);
-				e.str(path);
-				e.u8(match depth {
-					Depth::Tree => 0,
-					Depth::Children { hidden: false } => 1,
-					Depth::Children { hidden: true } => 2,
-				});
-				e.u8(u8::from(*dirs_only));
-			},
-			Self::CancelList { id } => {
-				e.u8(9);
-				e.u64(*id);
-			},
-			Self::Whoami { pane } => {
-				e.u8(10);
-				e.u64(*pane);
-			},
-			&Self::Surfaces { enabled, dark, reduce_motion, lenses, complete } => {
-				e.u8(11);
-				e.surfaces(SurfaceEnv { enabled, dark, reduce_motion, lenses, complete });
-			},
-			Self::SetKeepOpen { pane, on } => {
-				e.u8(12);
-				e.u64(*pane);
-				e.u8(u8::from(*on));
-			},
-			Self::Inspect { id } => {
-				e.u8(13);
-				e.u64(*id);
-			},
-			Self::Process { id, pane } => {
-				e.u8(14);
-				e.u64(*id);
-				e.u64(*pane);
-			},
-			Self::Capture { id, pane, format, scrollback } => {
-				e.u8(15);
-				e.u64(*id);
-				e.u64(*pane);
-				e.u8(match format {
-					CaptureFormat::Text => 0,
-					CaptureFormat::Html => 1,
-					CaptureFormat::Ansi => 2,
-				});
-				e.u8(u8::from(*scrollback));
-			},
-			Self::Key { pane, key, mods } => {
-				e.u8(16);
-				e.u64(*pane);
-				e.str(key);
-				e.u8(mods.bits());
-			},
-			Self::Mouse { pane, action, button, col, row, mods } => {
-				e.u8(17);
-				e.u64(*pane);
-				e.u8(match action {
-					MouseAction::Press => 0,
-					MouseAction::Release => 1,
-					MouseAction::Motion => 2,
-				});
-				e.opt(*button, |e, b| e.u8(button_code(b)));
-				e.u16(*col);
-				e.u16(*row);
-				e.u8(mods.bits());
-			},
-			Self::Paste { pane, text } => {
-				e.u8(18);
-				e.u64(*pane);
-				e.str(text);
-			},
-			Self::Subscribe { events } => {
-				e.u8(19);
-				e.u32(events.0);
-			},
-			Self::Wait { id, pane, until } => {
-				e.u8(20);
-				e.u64(*id);
-				e.u64(*pane);
-				match until {
-					Until::Exit => e.u8(0),
-					Until::Prompt => e.u8(1),
-					Until::Idle(ms) => {
-						e.u8(2);
-						e.u32(*ms);
-					},
-				}
-			},
-			Self::Fs { id, request } => {
-				e.u8(21);
-				e.u64(*id);
-				e.nested(|e| request.encode(&mut e.0));
-			},
-			Self::File(request) => request.encode(&mut e),
-			Self::Browser { id, json } => {
-				e.u8(40);
-				e.u64(*id);
-				e.str(json);
-			},
-			Self::BrowserAnswer { call, json } => {
-				e.u8(41);
-				e.u64(*call);
-				e.str(json);
-			},
-			Self::Browsers => e.u8(42),
-			Self::Stop => e.u8(44),
-			Self::Clear { pane } => {
-				e.u8(43);
-				e.u64(*pane);
-			},
-			Self::Screen { id, request } => {
-				e.u8(45);
-				e.u64(*id);
-				e.nested(|e| request.encode(&mut e.0));
-			},
-			Self::Scrollback { lines } => {
-				e.u8(46);
-				e.u64(*lines);
-			},
-		}
-		e.0
+		pb::Request::from(self).encode_to_vec()
 	}
 
-	/// Decodes a frame payload.
+	/// Decodes a frame payload; its byte strings are slices of `payload`,
+	/// not copies.
 	///
 	/// # Errors
-	/// When the payload is truncated, has trailing bytes or an unknown tag.
-	pub fn decode(payload: &[u8]) -> Result<Self, Malformed> {
+	/// [`DecodeError::Malformed`] for bytes that are not a request,
+	/// [`DecodeError::Unknown`] for a request kind or value this build does
+	/// not know.
+	pub fn decode(payload: Bytes) -> Result<Self, DecodeError> {
 		let _span = tracing::trace_span!("daemon_wire_decode", bytes = payload.len()).entered();
-		let mut d = Dec { buf: payload, at: 0 };
-		let message = match d.u8()? {
-			// A version-1 window's hello ends after the version, a version-2
-			// one after the identity; they still decode, so the daemon can
-			// refuse them by version.
-			0 => {
-				let version = d.u32()?;
-				let identity = if d.at == d.buf.len() || d.u8()? == 0 {
-					None
-				} else {
-					Some(d.identity()?)
-				};
-				let kind = if d.at == d.buf.len() {
-					ClientKind::Window
-				} else {
-					match d.u8()? {
-						0 => ClientKind::Window,
-						1 => ClientKind::Cli,
-						2 => ClientKind::Remote,
-						_ => return Err(Malformed),
-					}
-				};
-				let window = if d.at == d.buf.len() {
-					String::new()
-				} else {
-					d.string()?
-				};
-				Self::Hello { version, identity, kind, window }
-			},
-			1 => {
-				let pane = d.u64()?;
-				let cwd = d.string()?;
-				let program = d.string()?;
-				let count = d.u32()?;
-				let args = (0..count).map(|_| d.string()).collect::<Result<_, _>>()?;
-				Self::Spawn(Spawn {
-					pane,
-					cwd,
-					program,
-					args,
-					cols: d.u16()?,
-					rows: d.u16()?,
-					theme: d.bytes()?,
-					keep_open: d.u8()? != 0,
-					prompt: d.prompt()?,
+		pb::Request::decode(payload)
+			.map_err(|_| DecodeError::Malformed)?
+			.try_into()
+	}
+
+	/// The screen sharing session this request ends ([`Request::Screen`]
+	/// carrying [`Close`](stencil_screen::proto::Request::Close)): the
+	/// network service then finishes that session's stream.
+	pub const fn closes_screen(&self) -> Option<u64> {
+		match self {
+			Self::Screen { id, request: stencil_screen::proto::Request::Close } => Some(*id),
+			_ => None,
+		}
+	}
+}
+
+impl From<&Reply> for pb::Reply {
+	fn from(reply: &Reply) -> Self {
+		use reply::Kind;
+		let kind = match reply {
+			Reply::Welcome { ids, layout, panes, identity, conn, build, version } => {
+				Kind::Welcome(reply::Welcome {
+					ids:      *ids,
+					layout:   layout.clone(),
+					panes:    *panes,
+					identity: Some(pb::Identity::from(identity)),
+					conn:     *conn,
+					build:    build.clone(),
+					version:  *version,
 				})
 			},
-			2 => Self::Input { pane: d.u64()?, bytes: d.bytes()? },
-			3 => Self::Resize {
-				pane:   d.u64()?,
-				cols:   d.u16()?,
-				rows:   d.u16()?,
-				width:  d.u16()?,
-				height: d.u16()?,
+			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
+				Kind::Snapshot(reply::Snapshot {
+					pane:      *pane,
+					cols:      u32::from(*cols),
+					rows:      u32::from(*rows),
+					exited:    *exited,
+					keep_open: *keep_open,
+					screen:    screen.clone(),
+				})
 			},
-			4 => Self::Kill { pane: d.u64()? },
-			5 => Self::Layout(d.string()?),
-			6 => Self::Theme(d.bytes()?),
-			7 => Self::Focus,
-			8 => Self::ListDir {
-				id:        d.u64()?,
-				path:      d.string()?,
-				depth:     match d.u8()? {
-					0 => Depth::Tree,
-					1 => Depth::Children { hidden: false },
-					2 => Depth::Children { hidden: true },
-					_ => return Err(Malformed),
-				},
-				dirs_only: d.u8()? != 0,
+			Reply::History { pane, cols, bytes } => Kind::History(reply::History {
+				pane:  *pane,
+				cols:  u32::from(*cols),
+				bytes: bytes.clone(),
+			}),
+			Reply::Output { pane, bytes } => {
+				Kind::Output(reply::Output { pane: *pane, bytes: bytes.clone() })
 			},
-			9 => Self::CancelList { id: d.u64()? },
-			10 => Self::Whoami { pane: d.u64()? },
-			11 => {
-				let SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = d.surfaces()?;
-				Self::Surfaces { enabled, dark, reduce_motion, lenses, complete }
+			&Reply::Exited { pane, status } => Kind::Exited(reply::Exited { pane, status }),
+			Reply::Layout(json) => Kind::Layout(reply::Layout { json: json.clone() }),
+			Reply::Failed { pane, error } => {
+				Kind::Failed(reply::Failed { pane: *pane, error: error.clone() })
 			},
-			12 => Self::SetKeepOpen { pane: d.u64()?, on: d.u8()? != 0 },
-			13 => Self::Inspect { id: d.u64()? },
-			14 => Self::Process { id: d.u64()?, pane: d.u64()? },
-			15 => Self::Capture {
-				id:         d.u64()?,
-				pane:       d.u64()?,
-				format:     match d.u8()? {
-					0 => CaptureFormat::Text,
-					1 => CaptureFormat::Html,
-					2 => CaptureFormat::Ansi,
-					_ => return Err(Malformed),
-				},
-				scrollback: d.u8()? != 0,
+			Reply::Dir { id, root, entries, done, error } => Kind::Dir(reply::Dir {
+				id:      *id,
+				root:    root.clone(),
+				entries: entries.iter().map(reply::Entry::from).collect(),
+				done:    *done,
+				error:   error.clone(),
+			}),
+			Reply::Identity(identity) => Kind::Identity(pb::Identity::from(identity)),
+			&Reply::KeepOpen { pane, on } => Kind::KeepOpen(reply::KeepOpen { pane, on }),
+			Reply::Inspect { id, inspect } => Kind::Inspect(reply::Inspect::from((*id, inspect))),
+			Reply::Process { id, process } => Kind::Process(reply::Process::from((*id, process))),
+			Reply::Capture { id, text } => {
+				Kind::Capture(reply::Capture { id: *id, text: text.clone() })
 			},
-			16 => Self::Key { pane: d.u64()?, key: d.string()?, mods: Mods::from_bits(d.u8()?) },
-			17 => Self::Mouse {
-				pane:   d.u64()?,
-				action: match d.u8()? {
-					0 => MouseAction::Press,
-					1 => MouseAction::Release,
-					2 => MouseAction::Motion,
-					_ => return Err(Malformed),
-				},
-				button: if d.u8()? == 0 {
-					None
-				} else {
-					Some(*BUTTONS.get(usize::from(d.u8()?)).ok_or(Malformed)?)
-				},
-				col:    d.u16()?,
-				row:    d.u16()?,
-				mods:   Mods::from_bits(d.u8()?),
+			&Reply::Waited { id, status } => Kind::Waited(reply::Waited { id, status }),
+			Reply::Error { id, error } => {
+				Kind::Error(reply::Error { id: *id, error: error.clone() })
 			},
-			18 => Self::Paste { pane: d.u64()?, text: d.string()? },
-			19 => Self::Subscribe { events: Events(d.u32()? & Events::ALL.0) },
-			20 => Self::Wait {
-				id:    d.u64()?,
-				pane:  d.u64()?,
-				until: match d.u8()? {
-					0 => Until::Exit,
-					1 => Until::Prompt,
-					2 => Until::Idle(d.u32()?),
-					_ => return Err(Malformed),
-				},
+			Reply::Event(event) => Kind::Event(pb::Event::from(event)),
+			Reply::Fs { id, event } => {
+				Kind::Fs(reply::Fs { id: *id, event: nested(|out| event.encode(out)) })
 			},
-			21 => Self::Fs {
-				id:      d.u64()?,
-				request: stencil_files::proto::Request::decode(d.blob()?).map_err(|_| Malformed)?,
+			Reply::File(reply) => Kind::File(crate::pb::files::Reply::from(reply)),
+			Reply::Browser { id, json } => {
+				Kind::Browser(reply::Browser { id: *id, json: json.clone() })
 			},
-			tag if crate::files::wire::REQUEST_TAGS.contains(&tag) => {
-				Self::File(crate::files::wire::Request::decode(tag, &mut d)?)
+			Reply::BrowserCall { call, json } => {
+				Kind::BrowserCall(reply::BrowserCall { call: *call, json: json.clone() })
 			},
-			40 => Self::Browser { id: d.u64()?, json: d.string()? },
-			41 => Self::BrowserAnswer { call: d.u64()?, json: d.string()? },
-			42 => Self::Browsers,
-			43 => Self::Clear { pane: d.u64()? },
-			44 => Self::Stop,
-			45 => Self::Screen {
-				id:      d.u64()?,
-				request: stencil_screen::proto::Request::decode(d.blob()?).map_err(|_| Malformed)?,
+			Reply::Screen { id, event } => {
+				Kind::Screen(reply::Screen { id: *id, event: nested(|out| event.encode(out)) })
 			},
-			46 => Self::Scrollback { lines: d.u64()? },
-			_ => return Err(Malformed),
 		};
-		d.end()?;
-		Ok(message)
+		Self { kind: Some(kind) }
+	}
+}
+
+impl TryFrom<pb::Reply> for Reply {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::Reply) -> Result<Self, DecodeError> {
+		use reply::Kind;
+		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
+			Kind::Welcome(m) => Self::Welcome {
+				ids:      m.ids,
+				layout:   m.layout,
+				panes:    m.panes,
+				identity: identity_of(m.identity)?,
+				conn:     m.conn,
+				build:    m.build,
+				version:  m.version,
+			},
+			Kind::Snapshot(m) => Self::Snapshot {
+				pane:      m.pane,
+				cols:      u16_of(m.cols)?,
+				rows:      u16_of(m.rows)?,
+				exited:    m.exited,
+				keep_open: m.keep_open,
+				screen:    m.screen,
+			},
+			Kind::History(m) => {
+				Self::History { pane: m.pane, cols: u16_of(m.cols)?, bytes: m.bytes }
+			},
+			Kind::Output(m) => Self::Output { pane: m.pane, bytes: m.bytes },
+			Kind::Exited(m) => Self::Exited { pane: m.pane, status: m.status },
+			Kind::Layout(m) => Self::Layout(m.json),
+			Kind::Failed(m) => Self::Failed { pane: m.pane, error: m.error },
+			Kind::Dir(m) => Self::Dir {
+				id:      m.id,
+				root:    m.root,
+				entries: m.entries.into_iter().map(Entry::from).collect(),
+				done:    m.done,
+				error:   m.error,
+			},
+			Kind::Identity(m) => Self::Identity(m.try_into()?),
+			Kind::KeepOpen(m) => Self::KeepOpen { pane: m.pane, on: m.on },
+			Kind::Inspect(m) => {
+				let (id, inspect) = m.try_into()?;
+				Self::Inspect { id, inspect }
+			},
+			Kind::Process(m) => {
+				let (id, process) = m.into();
+				Self::Process { id, process }
+			},
+			Kind::Capture(m) => Self::Capture { id: m.id, text: m.text },
+			Kind::Waited(m) => Self::Waited { id: m.id, status: m.status },
+			Kind::Error(m) => Self::Error { id: m.id, error: m.error },
+			Kind::Event(m) => Self::Event(m.try_into()?),
+			Kind::Fs(m) => Self::Fs {
+				id:    m.id,
+				event: stencil_files::proto::Event::decode(&m.event)
+					.map_err(|_| DecodeError::Malformed)?,
+			},
+			Kind::File(m) => Self::File(m.try_into()?),
+			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
+			Kind::BrowserCall(m) => Self::BrowserCall { call: m.call, json: m.json },
+			Kind::Screen(m) => Self::Screen {
+				id:    m.id,
+				event: stencil_screen::proto::Event::decode(&m.event)
+					.map_err(|_| DecodeError::Malformed)?,
+			},
+		})
 	}
 }
 
@@ -1530,359 +1881,120 @@ impl Reply {
 	/// The message as a frame payload.
 	pub fn encode(&self) -> Vec<u8> {
 		let _span = tracing::trace_span!("daemon_wire_encode").entered();
-		let mut e = Enc::default();
-		match self {
-			Self::Welcome { ids, layout, panes, identity, conn, build } => {
-				e.u8(0);
-				e.u64(*ids);
-				e.opt(layout.as_deref(), |e, s| e.str(s));
-				e.u32(*panes);
-				e.identity(identity);
-				e.u64(*conn);
-				e.opt(build.as_deref(), |e, s| e.str(s));
-			},
-			Self::Refused(reason) => {
-				e.u8(1);
-				e.str(reason);
-			},
-			Self::Snapshot { pane, cols, rows, exited, keep_open, screen } => {
-				e.snapshot(*pane, *cols, *rows, *exited, *keep_open, screen);
-			},
-			Self::History { pane, cols, bytes } => e.history(*pane, *cols, bytes),
-			Self::Output { pane, bytes } => {
-				e.u8(4);
-				e.u64(*pane);
-				e.bytes(bytes);
-			},
-			Self::Exited { pane, status } => {
-				e.u8(5);
-				e.u64(*pane);
-				e.i32(*status);
-			},
-			Self::Layout(json) => {
-				e.u8(6);
-				e.str(json);
-			},
-			Self::Failed { pane, error } => {
-				e.u8(7);
-				e.u64(*pane);
-				e.str(error);
-			},
-			Self::Dir { id, root, entries, done, error } => {
-				e.u8(8);
-				e.u64(*id);
-				e.str(root);
-				e.u32(u32::try_from(entries.len()).unwrap_or(u32::MAX));
-				for entry in entries {
-					e.str(&entry.rel);
-					e.u8(u8::from(entry.dir));
-				}
-				e.u8(u8::from(*done));
-				e.opt(error.as_deref(), |e, s| e.str(s));
-			},
-			Self::Identity(identity) => {
-				e.u8(9);
-				e.identity(identity);
-			},
-			Self::KeepOpen { pane, on } => {
-				e.u8(10);
-				e.u64(*pane);
-				e.u8(u8::from(*on));
-			},
-			Self::Inspect { id, inspect } => {
-				e.u8(11);
-				e.u64(*id);
-				e.opt(inspect.layout.as_deref(), |e, s| e.str(s));
-				e.u32(u32::try_from(inspect.panes.len()).unwrap_or(u32::MAX));
-				for p in &inspect.panes {
-					e.u64(p.pane);
-					e.str(&p.program);
-					e.strs(&p.args);
-					e.str(&p.cwd);
-					e.u16(p.cols);
-					e.u16(p.rows);
-					e.u16(p.width);
-					e.u16(p.height);
-					e.opt(p.exited, Enc::i32);
-					e.identity(&p.identity);
-					e.u8(u8::from(p.keep_open));
-					e.str(&p.title);
-				}
-				e.u32(u32::try_from(inspect.clients.len()).unwrap_or(u32::MAX));
-				for client in &inspect.clients {
-					e.client(client);
-				}
-			},
-			Self::Process { id, process } => {
-				e.u8(12);
-				e.u64(*id);
-				e.u64(process.pane);
-				e.opt(process.child.as_ref(), Enc::proc);
-				e.opt(process.group, Enc::u32);
-				e.opt(process.foreground.as_ref(), Enc::proc);
-			},
-			Self::Capture { id, text } => {
-				e.u8(13);
-				e.u64(*id);
-				e.str(text);
-			},
-			Self::Waited { id, status } => {
-				e.u8(14);
-				e.u64(*id);
-				e.opt(*status, Enc::i32);
-			},
-			Self::Error { id, error } => {
-				e.u8(15);
-				e.u64(*id);
-				e.str(error);
-			},
-			Self::Event(event) => {
-				e.u8(16);
-				match event {
-					Event::ClientConnected(client) => {
-						e.u8(0);
-						e.client(client);
-					},
-					Event::ClientLeft(client) => {
-						e.u8(1);
-						e.client(client);
-					},
-					Event::PaneSpawned { pane, by } => {
-						e.u8(2);
-						e.u64(*pane);
-						e.u64(*by);
-					},
-					Event::PaneResized { pane, cols, rows } => {
-						e.u8(3);
-						e.u64(*pane);
-						e.u16(*cols);
-						e.u16(*rows);
-					},
-					Event::PaneClosed { pane, by } => {
-						e.u8(4);
-						e.u64(*pane);
-						e.u64(*by);
-					},
-					Event::PaneExited { pane, status } => {
-						e.u8(5);
-						e.u64(*pane);
-						e.i32(*status);
-					},
-					Event::LayoutChanged { by } => {
-						e.u8(6);
-						e.u64(*by);
-					},
-					Event::TitleChanged { pane, title } => {
-						e.u8(7);
-						e.u64(*pane);
-						e.str(title);
-					},
-					Event::CwdChanged { pane, cwd } => {
-						e.u8(8);
-						e.u64(*pane);
-						e.str(cwd);
-					},
-					Event::Bell { pane } => {
-						e.u8(9);
-						e.u64(*pane);
-					},
-				}
-			},
-			Self::Fs { id, event } => {
-				e.u8(17);
-				e.u64(*id);
-				e.nested(|e| event.encode(&mut e.0));
-			},
-			Self::File(reply) => reply.encode(&mut e),
-			Self::Browser { id, json } => {
-				e.u8(30);
-				e.u64(*id);
-				e.str(json);
-			},
-			Self::BrowserCall { call, json } => {
-				e.u8(31);
-				e.u64(*call);
-				e.str(json);
-			},
-			Self::Screen { id, event } => {
-				e.u8(32);
-				e.u64(*id);
-				e.nested(|e| event.encode(&mut e.0));
-			},
-		}
-		e.0
+		pb::Reply::from(self).encode_to_vec()
 	}
 
-	/// Decodes a frame payload.
+	/// Decodes a frame payload; its byte strings are slices of `payload`,
+	/// not copies.
 	///
 	/// # Errors
-	/// When the payload is truncated, has trailing bytes or an unknown tag.
-	pub fn decode(payload: &[u8]) -> Result<Self, Malformed> {
+	/// [`DecodeError::Malformed`] for bytes that are not a reply,
+	/// [`DecodeError::Unknown`] for a reply kind or value this build does
+	/// not know.
+	pub fn decode(payload: Bytes) -> Result<Self, DecodeError> {
 		let _span = tracing::trace_span!("daemon_wire_decode", bytes = payload.len()).entered();
-		let mut d = Dec { buf: payload, at: 0 };
-		let message = match d.u8()? {
-			0 => Self::Welcome {
-				ids:      d.u64()?,
-				layout:   if d.u8()? == 0 {
-					None
-				} else {
-					Some(d.string()?)
-				},
-				panes:    d.u32()?,
-				identity: d.identity()?,
-				conn:     d.u64()?,
-				build:    if d.u8()? == 0 {
-					None
-				} else {
-					Some(d.string()?)
-				},
-			},
-			1 => Self::Refused(d.string()?),
-			2 => Self::Snapshot {
-				pane:      d.u64()?,
-				cols:      d.u16()?,
-				rows:      d.u16()?,
-				exited:    d.opt(Dec::i32)?,
-				keep_open: d.u8()? != 0,
-				screen:    d.bytes()?,
-			},
-			3 => Self::History { pane: d.u64()?, cols: d.u16()?, bytes: d.bytes()? },
-			4 => Self::Output { pane: d.u64()?, bytes: d.bytes()? },
-			5 => Self::Exited { pane: d.u64()?, status: d.i32()? },
-			6 => Self::Layout(d.string()?),
-			7 => Self::Failed { pane: d.u64()?, error: d.string()? },
-			8 => {
-				let id = d.u64()?;
-				let root = d.string()?;
-				let count = d.u32()?;
-				let entries = (0..count)
-					.map(|_| Ok(Entry { rel: d.string()?, dir: d.u8()? != 0 }))
-					.collect::<Result<_, Malformed>>()?;
-				Self::Dir {
-					id,
-					root,
-					entries,
-					done: d.u8()? != 0,
-					error: if d.u8()? == 0 {
-						None
-					} else {
-						Some(d.string()?)
-					},
-				}
-			},
-			9 => Self::Identity(d.identity()?),
-			10 => Self::KeepOpen { pane: d.u64()?, on: d.u8()? != 0 },
-			11 => {
-				let id = d.u64()?;
-				let layout = d.opt(Dec::string)?;
-				let count = d.u32()?;
-				let panes = (0..count)
-					.map(|_| {
-						Ok(PaneInfo {
-							pane:      d.u64()?,
-							program:   d.string()?,
-							args:      d.strings()?,
-							cwd:       d.string()?,
-							cols:      d.u16()?,
-							rows:      d.u16()?,
-							width:     d.u16()?,
-							height:    d.u16()?,
-							exited:    d.opt(Dec::i32)?,
-							identity:  d.identity()?,
-							keep_open: d.u8()? != 0,
-							title:     d.string()?,
-						})
-					})
-					.collect::<Result<_, Malformed>>()?;
-				let count = d.u32()?;
-				let clients = (0..count).map(|_| d.client()).collect::<Result<_, _>>()?;
-				Self::Inspect { id, inspect: Inspect { layout, panes, clients } }
-			},
-			12 => Self::Process {
-				id:      d.u64()?,
-				process: ProcessInfo {
-					pane:       d.u64()?,
-					child:      d.opt(Dec::proc)?,
-					group:      d.opt(Dec::u32)?,
-					foreground: d.opt(Dec::proc)?,
-				},
-			},
-			13 => Self::Capture { id: d.u64()?, text: d.string()? },
-			14 => Self::Waited { id: d.u64()?, status: d.opt(Dec::i32)? },
-			15 => Self::Error { id: d.u64()?, error: d.string()? },
-			16 => Self::Event(match d.u8()? {
-				0 => Event::ClientConnected(d.client()?),
-				1 => Event::ClientLeft(d.client()?),
-				2 => Event::PaneSpawned { pane: d.u64()?, by: d.u64()? },
-				3 => Event::PaneResized { pane: d.u64()?, cols: d.u16()?, rows: d.u16()? },
-				4 => Event::PaneClosed { pane: d.u64()?, by: d.u64()? },
-				5 => Event::PaneExited { pane: d.u64()?, status: d.i32()? },
-				6 => Event::LayoutChanged { by: d.u64()? },
-				7 => Event::TitleChanged { pane: d.u64()?, title: d.string()? },
-				8 => Event::CwdChanged { pane: d.u64()?, cwd: d.string()? },
-				9 => Event::Bell { pane: d.u64()? },
-				_ => return Err(Malformed),
-			}),
-			17 => Self::Fs {
-				id:    d.u64()?,
-				event: stencil_files::proto::Event::decode(d.blob()?).map_err(|_| Malformed)?,
-			},
-			tag if crate::files::wire::REPLY_TAGS.contains(&tag) => {
-				Self::File(crate::files::wire::Reply::decode(tag, &mut d)?)
-			},
-			30 => Self::Browser { id: d.u64()?, json: d.string()? },
-			31 => Self::BrowserCall { call: d.u64()?, json: d.string()? },
-			32 => Self::Screen {
-				id:    d.u64()?,
-				event: stencil_screen::proto::Event::decode(d.blob()?).map_err(|_| Malformed)?,
-			},
-			_ => return Err(Malformed),
-		};
-		d.end()?;
-		Ok(message)
+		pb::Reply::decode(payload)
+			.map_err(|_| DecodeError::Malformed)?
+			.try_into()
+	}
+
+	/// The stream the reply travels on over a network link; `None` for
+	/// control traffic.
+	///
+	/// The network service routes each pane's replies (snapshot, history,
+	/// output, exit, failure, keep-open) and each screen session's to a
+	/// stream of their own, so a flood of output or frames never delays the
+	/// rest.
+	pub const fn route(&self) -> Option<Route> {
+		match self {
+			Self::Snapshot { pane, .. }
+			| Self::History { pane, .. }
+			| Self::Output { pane, .. }
+			| Self::Exited { pane, .. }
+			| Self::Failed { pane, .. }
+			| Self::KeepOpen { pane, .. } => Some(Route::Pane(*pane)),
+			Self::Screen { id, .. } => Some(Route::Screen(*id)),
+			_ => None,
+		}
 	}
 }
 
-/// The colors programs see (answers to color queries, color-scheme
-/// reports) as bytes: the 256-color palette, foreground, background, then
-/// the optional cursor, cursor text and selection colors.
-pub fn encode_theme(theme: &Theme) -> Vec<u8> {
-	let mut e = Enc::default();
-	let rgb = |e: &mut Enc, c: Rgb8| e.0.extend_from_slice(&c.0);
-	for &c in &theme.palette {
-		rgb(&mut e, c);
+impl From<&PaneState> for pb::PaneState {
+	fn from(pane: &PaneState) -> Self {
+		Self {
+			pane:             pane.pane,
+			program:          pane.program.clone(),
+			args:             pane.args.clone(),
+			omp_session_file: pane.omp_session_file.clone(),
+			cwd:              pane.cwd.clone(),
+			width:            u32::from(pane.width),
+			height:           u32::from(pane.height),
+			identity:         Some(pb::Identity::from(&pane.identity)),
+			cols:             u32::from(pane.cols),
+			rows:             u32::from(pane.rows),
+			exited:           pane.exited,
+			keep_open:        pane.keep_open,
+			prompt:           pane.prompt.map(prompt_code),
+			screen:           pane.screen.clone(),
+			history:          pane.history.clone(),
+		}
 	}
-	rgb(&mut e, theme.foreground);
-	rgb(&mut e, theme.background);
-	for c in
-		[theme.cursor, theme.cursor_text, theme.selection_foreground, theme.selection_background]
-	{
-		e.opt(c, rgb);
-	}
-	e.0
 }
 
-/// The colors [`encode_theme`] wrote, over the default theme's other
-/// settings; `None` when the bytes are not a theme.
-pub fn decode_theme(bytes: &[u8]) -> Option<Theme> {
-	let mut d = Dec { buf: bytes, at: 0 };
-	let rgb = |d: &mut Dec<'_>| d.array::<3>().ok().map(Rgb8);
-	let mut theme = Theme::default();
-	for c in &mut theme.palette {
-		*c = rgb(&mut d)?;
+impl TryFrom<pb::PaneState> for PaneState {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::PaneState) -> Result<Self, DecodeError> {
+		Ok(Self {
+			pane:             pb.pane,
+			program:          pb.program,
+			args:             pb.args,
+			omp_session_file: pb.omp_session_file,
+			cwd:              pb.cwd,
+			width:            u16_of(pb.width)?,
+			height:           u16_of(pb.height)?,
+			identity:         identity_of(pb.identity)?,
+			cols:             u16_of(pb.cols)?,
+			rows:             u16_of(pb.rows)?,
+			exited:           pb.exited,
+			keep_open:        pb.keep_open,
+			prompt:           pb.prompt.as_deref().map(prompt_of),
+			screen:           pb.screen,
+			history:          pb.history,
+		})
 	}
-	theme.foreground = rgb(&mut d)?;
-	theme.background = rgb(&mut d)?;
-	let opt = |d: &mut Dec<'_>| match d.u8().ok()? {
-		0 => Some(None),
-		_ => rgb(d).map(Some),
-	};
-	theme.cursor = opt(&mut d)?;
-	theme.cursor_text = opt(&mut d)?;
-	theme.selection_foreground = opt(&mut d)?;
-	theme.selection_background = opt(&mut d)?;
-	d.end().ok()?;
-	Some(theme)
+}
+
+impl From<&State> for pb::State {
+	fn from(state: &State) -> Self {
+		Self {
+			next_block: state.next_block,
+			layouts:    state.layouts.clone(),
+			theme:      Some(pb::Theme::from(&state.theme)),
+			surfaces:   state.surfaces.map(pb::SurfaceEnv::from),
+			panes:      state.panes.iter().map(pb::PaneState::from).collect(),
+		}
+	}
+}
+
+impl TryFrom<pb::State> for State {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::State) -> Result<Self, DecodeError> {
+		Ok(Self {
+			next_block: pb.next_block,
+			layouts:    pb.layouts,
+			theme:      pb
+				.theme
+				.map_or_else(|| Ok(Theme::default()), Theme::try_from)?,
+			surfaces:   pb.surfaces.map(SurfaceEnv::from),
+			panes:      pb
+				.panes
+				.into_iter()
+				.map(PaneState::try_from)
+				.collect::<Result<_, _>>()?,
+		})
+	}
 }
 
 /// Writes one frame.
@@ -1914,352 +2026,35 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Vec<u8>> {
 	Ok(payload)
 }
 
-/// A payload being written (the file messages, `crate::files::wire`, write
-/// through it too).
-#[derive(Default)]
-pub(crate) struct Enc(pub(crate) Vec<u8>);
-
-impl Enc {
-	/// One byte.
-	pub(crate) fn u8(&mut self, v: u8) {
-		self.0.push(v);
-	}
-
-	/// A little-endian `u16`.
-	fn u16(&mut self, v: u16) {
-		self.0.extend_from_slice(&v.to_le_bytes());
-	}
-
-	/// A little-endian `u32`.
-	pub(crate) fn u32(&mut self, v: u32) {
-		self.0.extend_from_slice(&v.to_le_bytes());
-	}
-
-	/// A little-endian `i32`.
-	fn i32(&mut self, v: i32) {
-		self.0.extend_from_slice(&v.to_le_bytes());
-	}
-
-	/// A little-endian `u64`.
-	pub(crate) fn u64(&mut self, v: u64) {
-		self.0.extend_from_slice(&v.to_le_bytes());
-	}
-
-	/// A length-prefixed byte string.
-	pub(crate) fn bytes(&mut self, v: &[u8]) {
-		self.u32(u32::try_from(v.len()).unwrap_or(u32::MAX));
-		self.0.extend_from_slice(v);
-	}
-
-	/// A length-prefixed UTF-8 string.
-	pub(crate) fn str(&mut self, v: &str) {
-		self.bytes(v.as_bytes());
-	}
-
-	/// An identity chain: the hop count, then each hop's principal, method,
-	/// origin, host and user.
-	fn identity(&mut self, identity: &Identity) {
-		self.u32(u32::try_from(identity.hops.len()).unwrap_or(u32::MAX));
-		for hop in &identity.hops {
-			self.str(&hop.principal);
-			self.u8(match hop.method {
-				Method::Local => 0,
-				Method::SshKey => 1,
-				Method::Tailscale => 2,
-			});
-			self.str(&hop.from);
-			self.str(&hop.host);
-			self.str(&hop.user);
-		}
-	}
-
-	/// A string list: the count, then each string.
-	fn strs(&mut self, v: &[String]) {
-		self.u32(u32::try_from(v.len()).unwrap_or(u32::MAX));
-		for s in v {
-			self.str(s);
-		}
-	}
-
-	/// A [`ClientInfo`]: its connection id, identity, kind and start.
-	fn client(&mut self, client: &ClientInfo) {
-		self.u64(client.conn);
-		self.identity(&client.identity);
-		self.u8(match client.kind {
-			ClientKind::Window => 0,
-			ClientKind::Cli => 1,
-			ClientKind::Remote => 2,
-		});
-		self.u64(client.since);
-	}
-
-	/// A [`Proc`]: its id, name, arguments and directory.
-	fn proc(&mut self, proc: &Proc) {
-		self.u32(proc.pid);
-		self.str(&proc.name);
-		self.strs(&proc.argv);
-		self.opt(proc.cwd.as_deref(), Self::str);
-	}
-
-	/// A [`Reply::Snapshot`] payload.
-	fn snapshot(
-		&mut self,
-		pane: u64,
-		cols: u16,
-		rows: u16,
-		exited: Option<i32>,
-		keep_open: bool,
-		screen: &[u8],
-	) {
-		self.u8(2);
-		self.u64(pane);
-		self.u16(cols);
-		self.u16(rows);
-		self.opt(exited, Self::i32);
-		self.u8(u8::from(keep_open));
-		self.bytes(screen);
-	}
-
-	/// A [`Reply::History`] payload.
-	fn history(&mut self, pane: u64, cols: u16, bytes: &[u8]) {
-		self.u8(3);
-		self.u64(pane);
-		self.u16(cols);
-		self.bytes(bytes);
-	}
-
-	/// What `put` writes, length-prefixed.
-	fn nested(&mut self, put: impl FnOnce(&mut Self)) {
-		let at = self.0.len();
-		self.u32(0);
-		put(self);
-		let len = u32::try_from(self.0.len() - at - 4).unwrap_or(u32::MAX);
-		self.0[at..at + 4].copy_from_slice(&len.to_le_bytes());
-	}
-
-	/// A presence byte, then the value.
-	pub(crate) fn opt<T>(&mut self, v: Option<T>, put: impl FnOnce(&mut Self, T)) {
-		match v {
-			Some(v) => {
-				self.u8(1);
-				put(self, v);
-			},
-			None => self.u8(0),
-		}
-	}
-
-	/// A native prompt style, by [`PromptStyle::name`].
-	fn prompt(&mut self, style: Option<PromptStyle>) {
-		self.opt(style, |e, style| e.str(style.name()));
-	}
-
-	/// A [`SurfaceEnv`] as one byte of flags.
-	fn surfaces(&mut self, env: SurfaceEnv) {
-		let SurfaceEnv { enabled, dark, reduce_motion, lenses, complete } = env;
-		self.u8(
-			u8::from(enabled)
-				| u8::from(dark) << 1
-				| u8::from(reduce_motion) << 2
-				| u8::from(lenses) << 3
-				| u8::from(complete) << 4,
-		);
-	}
-}
-
-/// A payload being read (the file messages, `crate::files::wire`, read
-/// through it too).
-pub(crate) struct Dec<'a> {
-	/// The payload.
-	buf: &'a [u8],
-	/// Read position.
-	at:  usize,
-}
-
-impl Dec<'_> {
-	/// A reader at the start of `buf`.
-	pub(crate) const fn new(buf: &[u8]) -> Dec<'_> {
-		Dec { buf, at: 0 }
-	}
-
-	/// The next `n` bytes.
-	pub(crate) fn take(&mut self, n: usize) -> Result<&[u8], Malformed> {
-		let end = self
-			.at
-			.checked_add(n)
-			.filter(|&e| e <= self.buf.len())
-			.ok_or(Malformed)?;
-		let out = &self.buf[self.at..end];
-		self.at = end;
-		Ok(out)
-	}
-
-	/// The next `N` bytes as an array.
-	fn array<const N: usize>(&mut self) -> Result<[u8; N], Malformed> {
-		self.take(N)?.try_into().map_err(|_| Malformed)
-	}
-
-	/// One byte.
-	pub(crate) fn u8(&mut self) -> Result<u8, Malformed> {
-		Ok(self.array::<1>()?[0])
-	}
-
-	/// A little-endian `u16`.
-	fn u16(&mut self) -> Result<u16, Malformed> {
-		Ok(u16::from_le_bytes(self.array()?))
-	}
-
-	/// A little-endian `u32`.
-	pub(crate) fn u32(&mut self) -> Result<u32, Malformed> {
-		Ok(u32::from_le_bytes(self.array()?))
-	}
-
-	/// A little-endian `i32`.
-	fn i32(&mut self) -> Result<i32, Malformed> {
-		Ok(i32::from_le_bytes(self.array()?))
-	}
-
-	/// A little-endian `u64`.
-	pub(crate) fn u64(&mut self) -> Result<u64, Malformed> {
-		Ok(u64::from_le_bytes(self.array()?))
-	}
-
-	/// A length-prefixed byte string.
-	pub(crate) fn bytes(&mut self) -> Result<Vec<u8>, Malformed> {
-		let len = usize::try_from(self.u32()?).map_err(|_| Malformed)?;
-		Ok(self.take(len)?.to_vec())
-	}
-
-	/// A length-prefixed UTF-8 string.
-	pub(crate) fn string(&mut self) -> Result<String, Malformed> {
-		String::from_utf8(self.bytes()?).map_err(|_| Malformed)
-	}
-
-	/// A string list ([`Enc::strs`]).
-	fn strings(&mut self) -> Result<Vec<String>, Malformed> {
-		let count = self.u32()?;
-		(0..count).map(|_| self.string()).collect()
-	}
-
-	/// A presence byte, then the value `get` reads when present.
-	pub(crate) fn opt<T>(
-		&mut self,
-		get: impl FnOnce(&mut Self) -> Result<T, Malformed>,
-	) -> Result<Option<T>, Malformed> {
-		match self.u8()? {
-			0 => Ok(None),
-			_ => get(self).map(Some),
-		}
-	}
-
-	/// A native prompt style ([`Enc::prompt`]).
-	fn prompt(&mut self) -> Result<Option<PromptStyle>, Malformed> {
-		self.opt(|d| PromptStyle::parse(&d.string()?).ok_or(Malformed))
-	}
-
-	/// A [`SurfaceEnv`] ([`Enc::surfaces`]).
-	fn surfaces(&mut self) -> Result<SurfaceEnv, Malformed> {
-		let bits = self.u8()?;
-		Ok(SurfaceEnv {
-			enabled:       bits & 1 != 0,
-			dark:          bits & 2 != 0,
-			reduce_motion: bits & 4 != 0,
-			lenses:        bits & 8 != 0,
-			complete:      bits & 16 != 0,
-		})
-	}
-
-	/// A [`ClientInfo`] ([`Enc::client`]).
-	fn client(&mut self) -> Result<ClientInfo, Malformed> {
-		Ok(ClientInfo {
-			conn:     self.u64()?,
-			identity: self.identity()?,
-			kind:     match self.u8()? {
-				0 => ClientKind::Window,
-				1 => ClientKind::Cli,
-				2 => ClientKind::Remote,
-				_ => return Err(Malformed),
-			},
-			since:    self.u64()?,
-		})
-	}
-
-	/// A [`Proc`] ([`Enc::proc`]).
-	fn proc(&mut self) -> Result<Proc, Malformed> {
-		Ok(Proc {
-			pid:  self.u32()?,
-			name: self.string()?,
-			argv: self.strings()?,
-			cwd:  self.opt(Self::string)?,
-		})
-	}
-
-	/// An identity chain ([`Enc::identity`]); an empty chain is malformed.
-	fn identity(&mut self) -> Result<Identity, Malformed> {
-		let count = self.u32()?;
-		if count == 0 || count as usize > super::identity::MAX_HOPS {
-			return Err(Malformed);
-		}
-		let hops = (0..count)
-			.map(|_| {
-				let principal = self.string()?;
-				let method = match self.u8()? {
-					0 => Method::Local,
-					1 => Method::SshKey,
-					2 => Method::Tailscale,
-					_ => return Err(Malformed),
-				};
-				Ok(Hop {
-					principal,
-					method,
-					from: self.string()?,
-					host: self.string()?,
-					user: self.string()?,
-				})
-			})
-			.collect::<Result<_, _>>()?;
-		Ok(Identity { hops })
-	}
-
-	/// A length-prefixed [`Reply`] payload ([`Enc::nested`]).
-	fn reply(&mut self) -> Result<Reply, Malformed> {
-		Reply::decode(self.blob()?)
-	}
-
-	/// A length-prefixed payload's bytes ([`Enc::nested`]).
-	fn blob(&mut self) -> Result<&[u8], Malformed> {
-		let len = usize::try_from(self.u32()?).map_err(|_| Malformed)?;
-		self.take(len)
-	}
-
-	/// Fails on trailing bytes.
-	const fn end(&self) -> Result<(), Malformed> {
-		if self.at == self.buf.len() {
-			Ok(())
-		} else {
-			Err(Malformed)
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
 
-	#[test]
-	fn wire_refusal_names_the_daemons_protocol() {
-		// The literal text daemons since protocol 2 send.
-		assert_eq!(refused_protocol("the session daemon speaks protocol 2, this window 6"), Some(2));
-		assert_eq!(refused_protocol(&version_refusal(5, 6)), Some(5));
-		assert_eq!(refused_protocol("\\\\.\\pipe\\tern: served by another user's process"), None);
-		assert_eq!(refused_protocol("the session daemon speaks protocol x, this window 6"), None);
+	/// A chain of two hops, as the network service builds one.
+	fn chain() -> Identity {
+		Identity::chain(
+			vec![Hop::new("me", Method::Local, "", "laptop", "me")],
+			Hop::new("me@github", Method::Tailscale, "100.64.0.2", "server", "root"),
+		)
+	}
+
+	/// A theme with every optional color set or cleared.
+	fn theme() -> Theme {
+		let mut theme = Theme::default();
+		theme.palette[3] = Rgb8([1, 2, 3]);
+		theme.palette[255] = Rgb8([255, 254, 253]);
+		theme.background = Rgb8([9, 9, 9]);
+		theme.foreground = Rgb8([0xff, 0, 0x80]);
+		theme.cursor = Some(Rgb8([4, 5, 6]));
+		theme.cursor_text = None;
+		theme.selection_foreground = None;
+		theme.selection_background = Some(Rgb8([0, 0, 0]));
+		theme
 	}
 
 	#[test]
 	fn every_message_round_trips_through_a_frame() {
-		let chain = Identity::chain(
-			vec![Hop::new("me", Method::Local, "", "laptop", "me")],
-			Hop::new("me@github", Method::Tailscale, "100.64.0.2", "server", "root"),
-		);
+		let chain = chain();
 		let hello = |identity, kind, window: &str| Request::Hello {
 			version: VERSION,
 			identity,
@@ -2280,7 +2075,7 @@ mod tests {
 				args:      vec![String::from("-l"), String::from("-c"), String::from("claude")],
 				cols:      80,
 				rows:      24,
-				theme:     encode_theme(&Theme::default()),
+				theme:     Some(Box::new(theme())),
 				keep_open: true,
 				prompt:    None,
 			}),
@@ -2291,7 +2086,7 @@ mod tests {
 				args:      Vec::new(),
 				cols:      80,
 				rows:      24,
-				theme:     Vec::new(),
+				theme:     None,
 				keep_open: false,
 				prompt:    Some(PromptStyle::Imported),
 			}),
@@ -2302,17 +2097,18 @@ mod tests {
 				args:      Vec::new(),
 				cols:      80,
 				rows:      24,
-				theme:     Vec::new(),
+				theme:     Some(Box::default()),
 				keep_open: false,
 				prompt:    Some(PromptStyle::Starship),
 			}),
-			Request::Input { pane: 7, bytes: b"ls\r\x1b[A".to_vec() },
+			Request::Input { pane: 7, bytes: Bytes::from_static(b"ls\r\x1b[A") },
 			Request::Resize { pane: 7, cols: 120, rows: 40, width: 960, height: 640 },
 			Request::Kill { pane: 7 },
 			Request::Clear { pane: 7 },
 			Request::Scrollback { lines: 200_000 },
 			Request::Layout(String::from("{\"spaces\":[]}")),
-			Request::Theme(Vec::new()),
+			Request::Theme(Box::new(theme())),
+			Request::Theme(Box::default()),
 			Request::Focus,
 			Request::Stop,
 			Request::ListDir {
@@ -2325,6 +2121,12 @@ mod tests {
 				id:        4,
 				path:      String::from("/"),
 				depth:     Depth::Children { hidden: true },
+				dirs_only: false,
+			},
+			Request::ListDir {
+				id:        5,
+				path:      String::from("/"),
+				depth:     Depth::Children { hidden: false },
 				dirs_only: false,
 			},
 			Request::CancelList { id: 3 },
@@ -2398,12 +2200,16 @@ mod tests {
 			Request::Wait { id: 6, pane: 7, until: Until::Exit },
 			Request::Wait { id: 7, pane: 7, until: Until::Prompt },
 			Request::Wait { id: 8, pane: 7, until: Until::Idle(250) },
+			Request::Browser { id: u64::MAX, json: String::from("{\"op\":\"state\",\"ü\":1}") },
+			Request::BrowserAnswer { call: 3, json: String::from("{\"ok\":{}}") },
+			Request::Browsers,
 		];
 		for message in requests {
 			let mut stream = Vec::new();
 			write_frame(&mut stream, &message.encode()).expect("write");
 			let payload = read_frame(&mut stream.as_slice()).expect("read");
-			assert_eq!(Request::decode(&payload), Ok(message));
+			assert_eq!(message.closes_screen(), None);
+			assert_eq!(Request::decode(Bytes::from(payload)), Ok(message));
 		}
 		let replies = [
 			Reply::Welcome {
@@ -2413,6 +2219,7 @@ mod tests {
 				identity: chain.clone(),
 				conn:     u64::MAX,
 				build:    Some(String::from("abcdef0123")),
+				version:  VERSION,
 			},
 			Reply::Welcome {
 				ids:      1,
@@ -2421,15 +2228,15 @@ mod tests {
 				identity: Identity::local(),
 				conn:     1,
 				build:    None,
+				version:  0,
 			},
-			Reply::Refused(String::from("version 2")),
 			Reply::Snapshot {
 				pane:      2,
 				cols:      80,
 				rows:      24,
 				exited:    Some(-1),
 				keep_open: true,
-				screen:    b"\x1b[1;1Hx".to_vec(),
+				screen:    Bytes::from_static(b"\x1b[1;1Hx"),
 			},
 			Reply::Snapshot {
 				pane:      2,
@@ -2437,10 +2244,10 @@ mod tests {
 				rows:      24,
 				exited:    None,
 				keep_open: false,
-				screen:    Vec::new(),
+				screen:    Bytes::new(),
 			},
-			Reply::History { pane: 2, cols: 80, bytes: b"old\r\n".to_vec() },
-			Reply::Output { pane: 2, bytes: vec![0, 255, 27] },
+			Reply::History { pane: 2, cols: 80, bytes: Bytes::from_static(b"old\r\n") },
+			Reply::Output { pane: 2, bytes: Bytes::from(vec![0, 255, 27]) },
 			Reply::Exited { pane: 2, status: 130 },
 			Reply::Layout(String::from("{}")),
 			Reply::Failed { pane: 2, error: String::from("no such file") },
@@ -2553,9 +2360,10 @@ mod tests {
 			Reply::Event(Event::TitleChanged { pane: 2, title: String::from("ü") }),
 			Reply::Event(Event::CwdChanged { pane: 2, cwd: String::new() }),
 			Reply::Event(Event::Bell { pane: 2 }),
+			Reply::Browser { id: 9, json: String::from("{\"ok\":{}}") },
+			Reply::BrowserCall { call: 1, json: String::new() },
 		];
 		for message in replies {
-			let payload = message.encode();
 			let pane = match &message {
 				Reply::Snapshot { pane, .. }
 				| Reply::History { pane, .. }
@@ -2565,9 +2373,25 @@ mod tests {
 				| Reply::KeepOpen { pane, .. } => Some(*pane),
 				_ => None,
 			};
-			assert_eq!(route_of(&payload), pane.map(Route::Pane), "routing {message:?}");
-			assert_eq!(Reply::decode(&payload), Ok(message));
+			assert_eq!(message.route(), pane.map(Route::Pane), "routing {message:?}");
+			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 		}
+	}
+
+	#[test]
+	fn a_hello_written_by_hand_as_raw_protobuf_decodes() {
+		// A script (omp) writes its hello without this crate: field 1 (the
+		// hello message) holding version 12 (field 1) and kind CLI (field 3).
+		let hello = Bytes::from_static(&[0x0a, 0x04, 0x08, 0x0c, 0x18, 0x02]);
+		assert_eq!(
+			Request::decode(hello),
+			Ok(Request::Hello {
+				version:  12,
+				identity: None,
+				kind:     ClientKind::Cli,
+				window:   String::new(),
+			})
+		);
 	}
 
 	#[test]
@@ -2598,7 +2422,7 @@ mod tests {
 		];
 		for (id, request) in (u64::MAX - 10..).zip(requests) {
 			let message = Request::Fs { id, request };
-			assert_eq!(Request::decode(&message.encode()), Ok(message));
+			assert_eq!(Request::decode(Bytes::from(message.encode())), Ok(message));
 		}
 		let mut listing = Listing::with_capacity(2);
 		listing.push(b"src", Kind::Dir, Flags::default());
@@ -2636,15 +2460,14 @@ mod tests {
 		];
 		for (id, event) in (1..).zip(events) {
 			let message = Reply::Fs { id, event };
-			let payload = message.encode();
-			assert_eq!(route_of(&payload), None, "control traffic: {message:?}");
-			assert_eq!(Reply::decode(&payload), Ok(message));
+			assert_eq!(message.route(), None, "control traffic: {message:?}");
+			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 		}
 		// An inner message that doesn't decode spoils the frame.
-		let mut payload = Reply::Fs { id: 1, event: fs::Event::Live(true) }.encode();
-		let at = payload.len() - 2;
-		payload[at] = 0xff;
-		assert_eq!(Reply::decode(&payload), Err(Malformed));
+		let spoiled = pb::Reply {
+			kind: Some(reply::Kind::Fs(reply::Fs { id: 1, event: Bytes::from_static(&[0xff]) })),
+		};
+		assert_eq!(Reply::decode(spoiled.encode_to_vec().into()), Err(DecodeError::Malformed));
 	}
 
 	#[test]
@@ -2686,13 +2509,9 @@ mod tests {
 		for (id, request) in (u64::MAX - 20..).zip(requests) {
 			let closes = request == screen::Request::Close;
 			let message = Request::Screen { id, request };
-			let payload = message.encode();
-			assert_eq!(payload[0], 45);
-			assert_eq!(payload[1..9], id.to_le_bytes());
-			assert_eq!(screen_closed(&payload), closes.then_some(id), "{message:?}");
-			assert_eq!(Request::decode(&payload), Ok(message));
+			assert_eq!(message.closes_screen(), closes.then_some(id), "{message:?}");
+			assert_eq!(Request::decode(Bytes::from(message.encode())), Ok(message));
 		}
-		assert_eq!(screen_closed(&Request::Stop.encode()), None);
 		let display = Display {
 			id:      String::from("1"),
 			name:    String::from("Built-in"),
@@ -2739,131 +2558,113 @@ mod tests {
 		];
 		for (id, event) in (1..).zip(events) {
 			let message = Reply::Screen { id, event };
-			let payload = message.encode();
-			assert_eq!(payload[0], 32);
-			assert_eq!(route_of(&payload), Some(Route::Screen(id)), "{message:?}");
-			assert_eq!(Reply::decode(&payload), Ok(message));
+			assert_eq!(message.route(), Some(Route::Screen(id)), "{message:?}");
+			assert_eq!(Reply::decode(Bytes::from(message.encode())), Ok(message));
 		}
 		// An inner message that doesn't decode spoils the frame.
-		let mut payload = Reply::Screen { id: 1, event: screen::Event::Cursor(None) }.encode();
-		payload.push(0);
-		let inner = u32::try_from(payload.len() - 13).expect("small");
-		payload[9..13].copy_from_slice(&inner.to_le_bytes());
-		assert_eq!(Reply::decode(&payload), Err(Malformed));
-	}
-
-	#[test]
-	fn browser_messages_round_trip_in_the_layout_scripts_write_by_hand() {
-		// A script (omp) writes its hello and ops without this crate: pin the
-		// exact bytes of both, and that the relay frames are not pane-scoped.
-		let mut hello = vec![0];
-		hello.extend_from_slice(&11u32.to_le_bytes());
-		hello.extend_from_slice(&[0, 1]);
-		let cli = ClientKind::Cli;
-		assert_eq!(
-			Request::Hello {
-				version:  VERSION,
-				identity: None,
-				kind:     cli,
-				window:   String::new(),
-			}
-			.encode(),
-			hello
-		);
-		let json = String::from("{\"op\":\"state\",\"block\":7,\"ü\":1}");
-		let mut browser = vec![40];
-		browser.extend_from_slice(&u64::MAX.to_le_bytes());
-		browser.extend_from_slice(&u32::try_from(json.len()).unwrap().to_le_bytes());
-		browser.extend_from_slice(json.as_bytes());
-		let request = Request::Browser { id: u64::MAX, json: json.clone() };
-		assert_eq!(request.encode(), browser);
-		assert_eq!(Request::decode(&browser), Ok(request));
-		let answer = Request::BrowserAnswer { call: 3, json: String::from("{\"ok\":{}}") };
-		assert_eq!(answer.encode()[0], 41);
-		assert_eq!(Request::decode(&answer.encode()), Ok(answer));
-		assert_eq!(Request::Browsers.encode(), [42]);
-		assert_eq!(Request::decode(&[42]), Ok(Request::Browsers));
-		for (tag, reply) in [
-			(30, Reply::Browser { id: 9, json: json.clone() }),
-			(31, Reply::BrowserCall { call: 1, json: String::new() }),
-		] {
-			let payload = reply.encode();
-			assert_eq!(payload[0], tag);
-			assert_eq!(route_of(&payload), None, "control traffic: {reply:?}");
-			assert_eq!(Reply::decode(&payload), Ok(reply));
-		}
-	}
-
-	#[test]
-	fn older_hellos_decode_so_they_can_be_refused() {
-		let mut v1 = vec![0];
-		v1.extend_from_slice(&1u32.to_le_bytes());
-		let window = ClientKind::Window;
-		let first = String::new;
-		assert_eq!(
-			Request::decode(&v1),
-			Ok(Request::Hello { version: 1, identity: None, kind: window, window: first() })
-		);
-		// Version 2 added the identity, not the kind.
-		let mut v2 = vec![0];
-		v2.extend_from_slice(&2u32.to_le_bytes());
-		v2.push(0);
-		assert_eq!(
-			Request::decode(&v2),
-			Ok(Request::Hello { version: 2, identity: None, kind: window, window: first() })
-		);
-		// And the first window's hello is laid out as version 2's, so an
-		// older daemon decodes it and refuses it rather than dropping it.
-		let mut v3 = vec![0];
-		v3.extend_from_slice(&VERSION.to_le_bytes());
-		v3.push(0);
-		assert_eq!(
-			Request::Hello { version: VERSION, identity: None, kind: window, window: first() }
-				.encode(),
-			v3
-		);
-	}
-
-	#[test]
-	fn a_state_file_from_before_window_keys_gives_its_structure_to_the_first_window() {
-		let state = State {
-			next_block: 1 << 32,
-			layouts:    BTreeMap::from([
-				(String::new(), String::from("{\"spaces\":[1]}")),
-				(String::from("2"), String::from("{\"spaces\":[2]}")),
-			]),
-			theme:      Vec::new(),
-			surfaces:   None,
-			panes:      Vec::new(),
+		let mut inner = Vec::new();
+		screen::Event::Cursor(None).encode(&mut inner);
+		inner.push(0);
+		let spoiled = pb::Reply {
+			kind: Some(reply::Kind::Screen(reply::Screen { id: 1, event: Bytes::from(inner) })),
 		};
-		assert_eq!(State::decode(&state.encode()), Ok(state.clone()));
-		// The same file as `TDS6` wrote it: one structure where the window
-		// structures are.
-		let mut v6 = STATE_MAGIC_V6.to_vec();
-		v6.extend_from_slice(&state.next_block.to_le_bytes());
-		let layout = "{\"spaces\":[1]}";
-		v6.extend_from_slice(&u32::try_from(layout.len()).unwrap().to_le_bytes());
-		v6.extend_from_slice(layout.as_bytes());
-		let current = state.encode();
-		// Theme, surfaces and the pane count, as both versions write them.
-		let windows: usize = state
-			.layouts
-			.iter()
-			.map(|(k, v)| 8 + k.len() + v.len())
-			.sum();
-		let at = STATE_MAGIC.len() + 8 + 4 + windows;
-		v6.extend_from_slice(&current[at..]);
-		let old = State::decode(&v6).expect("a TDS6 file reads");
-		assert_eq!(
-			old.layouts,
-			BTreeMap::from([(String::new(), String::from(layout))]),
-			"its one structure is the first window's"
-		);
+		assert_eq!(Reply::decode(spoiled.encode_to_vec().into()), Err(DecodeError::Malformed));
 	}
 
 	#[test]
-	fn a_state_file_keeps_each_panes_keep_open_flag_prompt_style_arguments_and_session_file() {
-		let pane = |pane, keep_open, prompt| PaneState {
+	fn unknown_kinds_and_values_are_a_newer_peers_and_garbage_is_malformed() {
+		let none = pb::Request { kind: None };
+		assert_eq!(Request::decode(none.encode_to_vec().into()), Err(DecodeError::Unknown));
+		assert_eq!(
+			Reply::decode(pb::Reply { kind: None }.encode_to_vec().into()),
+			Err(DecodeError::Unknown)
+		);
+		let newer = pb::Request {
+			kind: Some(request::Kind::Hello(request::Hello {
+				version:  VERSION + 1,
+				identity: None,
+				kind:     99,
+				window:   String::new(),
+			})),
+		};
+		assert_eq!(Request::decode(newer.encode_to_vec().into()), Err(DecodeError::Unknown));
+		// Unspecified where a value is required: the sender is broken.
+		let unspecified = pb::Request {
+			kind: Some(request::Kind::Capture(request::Capture {
+				id:         1,
+				pane:       2,
+				format:     0,
+				scrollback: false,
+			})),
+		};
+		assert_eq!(Request::decode(unspecified.encode_to_vec().into()), Err(DecodeError::Malformed));
+		// A size past `u16`.
+		let wide = pb::Request {
+			kind: Some(request::Kind::Resize(request::Resize {
+				pane:   1,
+				cols:   1 << 16,
+				rows:   24,
+				width:  0,
+				height: 0,
+			})),
+		};
+		assert_eq!(Request::decode(wide.encode_to_vec().into()), Err(DecodeError::Malformed));
+		// Not protobuf at all.
+		assert_eq!(
+			Request::decode(Bytes::from_static(&[0xff, 0xff, 0xff, 0xff])),
+			Err(DecodeError::Malformed)
+		);
+		assert_eq!(
+			Reply::decode(Bytes::from_static(&[0xff, 0xff, 0xff, 0xff])),
+			Err(DecodeError::Malformed)
+		);
+		let huge = u32::try_from(MAX_FRAME + 1).expect("fits").to_le_bytes();
+		assert!(read_frame(&mut huge.as_slice()).is_err());
+	}
+
+	#[test]
+	fn empty_missing_or_oversized_identity_chains_are_malformed() {
+		let empty = pb::Reply { kind: Some(reply::Kind::Identity(pb::Identity { hops: vec![] })) };
+		assert_eq!(Reply::decode(empty.encode_to_vec().into()), Err(DecodeError::Malformed));
+		let long = Identity { hops: vec![Identity::local().hops[0].clone(); MAX_HOPS + 1] };
+		assert_eq!(Reply::decode(Reply::Identity(long).encode().into()), Err(DecodeError::Malformed));
+		let missing = pb::Reply {
+			kind: Some(reply::Kind::Welcome(reply::Welcome {
+				ids:      1,
+				layout:   None,
+				panes:    0,
+				identity: None,
+				conn:     1,
+				build:    None,
+				version:  VERSION,
+			})),
+		};
+		assert_eq!(Reply::decode(missing.encode_to_vec().into()), Err(DecodeError::Malformed));
+	}
+
+	#[test]
+	fn themes_round_trip_and_a_spawn_without_one_takes_the_daemons() {
+		let theme = theme();
+		let back = Theme::try_from(pb::Theme::from(&theme)).expect("decodes");
+		assert_eq!(back, theme);
+		assert_eq!(Theme::try_from(pb::Theme::from(&Theme::default())), Ok(Theme::default()));
+		let short = pb::Theme { palette: Bytes::from_static(b"short"), ..pb::Theme::from(&theme) };
+		assert_eq!(Theme::try_from(short), Err(DecodeError::Malformed));
+		let spawn = pb::Spawn { pane: 1, theme: None, ..Default::default() };
+		assert_eq!(Spawn::try_from(spawn).map(|s| s.theme), Ok(None));
+	}
+
+	#[test]
+	fn an_unknown_prompt_style_is_the_default_one() {
+		let spawn = pb::Spawn { prompt: Some(String::from("nope")), ..Default::default() };
+		assert_eq!(Spawn::try_from(spawn).map(|s| s.prompt), Ok(Some(PromptStyle::default())));
+		let spawn = pb::Spawn { prompt: None, ..Default::default() };
+		assert_eq!(Spawn::try_from(spawn).map(|s| s.prompt), Ok(None));
+	}
+
+	/// A saved pane with every field set.
+	fn pane(pane: u64, keep_open: bool, prompt: Option<PromptStyle>) -> PaneState {
+		PaneState {
 			pane,
 			program: String::from("/bin/zsh"),
 			args: vec![String::from("-l"), String::from("-c"), String::from("omp")],
@@ -2871,27 +2672,219 @@ mod tests {
 			cwd: String::from("/tmp"),
 			width: 640,
 			height: 480,
-			identity: Identity::local(),
+			identity: chain(),
 			cols: 80,
 			rows: 24,
-			exited: Some(0),
+			exited: (pane == 3).then_some(0),
 			keep_open,
 			prompt,
-			screen: b"\x1b[Hx".to_vec(),
-			history: Vec::new(),
-		};
-		let state = State {
+			screen: Bytes::from_static(b"\x1b[Hx"),
+			history: if pane == 1 {
+				Bytes::from_static(b"old\r\n")
+			} else {
+				Bytes::new()
+			},
+		}
+	}
+
+	/// A state with two window structures and three panes.
+	fn state() -> State {
+		State {
 			next_block: 3 << 32,
-			layouts:    BTreeMap::from([(String::new(), String::from("{}"))]),
-			theme:      Vec::new(),
+			layouts:    BTreeMap::from([
+				(String::new(), String::from("{\"spaces\":[1]}")),
+				(String::from("2"), String::from("{\"spaces\":[2]}")),
+			]),
+			theme:      theme(),
 			surfaces:   Some(SurfaceEnv { lenses: true, dark: true, ..SurfaceEnv::default() }),
 			panes:      vec![
 				pane(1, true, None),
 				pane(2, false, Some(PromptStyle::Imported)),
 				pane(3, false, Some(PromptStyle::Starship)),
 			],
+		}
+	}
+
+	#[test]
+	fn a_state_file_round_trips() {
+		let state = state();
+		let bytes = state.encode();
+		assert_eq!(&bytes[..4], b"TDS8");
+		assert!(bytes.len() <= state.size() + 64, "{} within {}", bytes.len(), state.size());
+		assert_eq!(State::decode(&bytes), Ok(state));
+		let bare = State {
+			next_block: 1,
+			layouts:    BTreeMap::new(),
+			theme:      Theme::default(),
+			surfaces:   None,
+			panes:      Vec::new(),
 		};
-		assert_eq!(State::decode(&state.encode()), Ok(state));
+		assert_eq!(State::decode(&bare.encode()), Ok(bare));
+		assert_eq!(State::decode(b"TDS6\0\0\0\0"), Err(DecodeError::Malformed));
+		assert_eq!(State::decode(b"TDS8\xff\xff"), Err(DecodeError::Malformed));
+		assert_eq!(State::decode(b""), Err(DecodeError::Malformed));
+	}
+
+	/// The hand-rolled encoding the pre-protobuf daemon wrote its state
+	/// file in: little-endian integers, length-prefixed strings, presence
+	/// bytes.
+	struct V7(Vec<u8>);
+
+	impl V7 {
+		fn u8(&mut self, v: u8) {
+			self.0.push(v);
+		}
+
+		fn u16(&mut self, v: u16) {
+			self.0.extend_from_slice(&v.to_le_bytes());
+		}
+
+		fn u32(&mut self, v: u32) {
+			self.0.extend_from_slice(&v.to_le_bytes());
+		}
+
+		fn u64(&mut self, v: u64) {
+			self.0.extend_from_slice(&v.to_le_bytes());
+		}
+
+		fn bytes(&mut self, v: &[u8]) {
+			self.u32(u32::try_from(v.len()).expect("short"));
+			self.0.extend_from_slice(v);
+		}
+
+		fn str(&mut self, v: &str) {
+			self.bytes(v.as_bytes());
+		}
+
+		fn opt<T>(&mut self, v: Option<T>, put: impl FnOnce(&mut Self, T)) {
+			match v {
+				Some(v) => {
+					self.u8(1);
+					put(self, v);
+				},
+				None => self.u8(0),
+			}
+		}
+
+		fn rgb(&mut self, c: Rgb8) {
+			self.0.extend_from_slice(&c.0);
+		}
+
+		fn theme(&mut self, theme: &Theme) {
+			let mut t = Self(Vec::new());
+			for &c in &theme.palette {
+				t.rgb(c);
+			}
+			t.rgb(theme.foreground);
+			t.rgb(theme.background);
+			for c in [
+				theme.cursor,
+				theme.cursor_text,
+				theme.selection_foreground,
+				theme.selection_background,
+			] {
+				t.opt(c, Self::rgb);
+			}
+			self.bytes(&t.0);
+		}
+
+		fn identity(&mut self, identity: &Identity) {
+			self.u32(u32::try_from(identity.hops.len()).expect("short"));
+			for hop in &identity.hops {
+				self.str(&hop.principal);
+				self.u8(match hop.method {
+					Method::Local => 0,
+					Method::SshKey => 1,
+					Method::Tailscale => 2,
+				});
+				self.str(&hop.from);
+				self.str(&hop.host);
+				self.str(&hop.user);
+			}
+		}
+
+		fn nested(&mut self, put: impl FnOnce(&mut Self)) {
+			let mut inner = Self(Vec::new());
+			put(&mut inner);
+			self.bytes(&inner.0);
+		}
+
+		fn state(state: &State) -> Vec<u8> {
+			let mut e = Self(b"TDS7".to_vec());
+			e.u64(state.next_block);
+			e.u32(u32::try_from(state.layouts.len()).expect("short"));
+			for (window, layout) in &state.layouts {
+				e.str(window);
+				e.str(layout);
+			}
+			e.theme(&state.theme);
+			e.opt(state.surfaces, |e, s| {
+				e.u8(
+					u8::from(s.enabled)
+						| u8::from(s.dark) << 1
+						| u8::from(s.reduce_motion) << 2
+						| u8::from(s.lenses) << 3
+						| u8::from(s.complete) << 4,
+				);
+			});
+			e.u32(u32::try_from(state.panes.len()).expect("short"));
+			for p in &state.panes {
+				e.str(&p.program);
+				e.str(&p.cwd);
+				e.u16(p.width);
+				e.u16(p.height);
+				e.identity(&p.identity);
+				e.opt(p.prompt, |e, style| e.str(style.name()));
+				e.u32(u32::try_from(p.args.len()).expect("short"));
+				for arg in &p.args {
+					e.str(arg);
+				}
+				e.opt(p.omp_session_file.as_deref(), Self::str);
+				e.nested(|e| {
+					e.u8(2);
+					e.u64(p.pane);
+					e.u16(p.cols);
+					e.u16(p.rows);
+					e.opt(p.exited, |e, status| e.0.extend_from_slice(&status.to_le_bytes()));
+					e.u8(u8::from(p.keep_open));
+					e.bytes(&p.screen);
+				});
+				e.nested(|e| {
+					e.u8(3);
+					e.u64(p.pane);
+					e.u16(p.cols);
+					e.bytes(&p.history);
+				});
+			}
+			e.0
+		}
+	}
+
+	#[test]
+	fn a_state_file_of_the_previous_encoding_still_reads() {
+		let state = state();
+		let v7 = V7::state(&state);
+		assert_eq!(State::decode(&v7), Ok(state.clone()));
+		// Without surfaces, with an empty theme (what a daemon that never
+		// heard a theme wrote): the defaults.
+		let bare = State { theme: Theme::default(), surfaces: None, ..state.clone() };
+		let mut v7 = V7::state(&bare);
+		let theme_at = 4
+			+ 8 + 4
+			+ bare
+				.layouts
+				.iter()
+				.map(|(k, v)| 8 + k.len() + v.len())
+				.sum::<usize>();
+		let theme_len = 3 * 256 + 6 + 4 * 4;
+		v7.splice(theme_at..theme_at + 4 + theme_len, 0u32.to_le_bytes());
+		assert_eq!(State::decode(&v7), Ok(bare));
+		// Truncated or trailing bytes are malformed, as they were.
+		let v7 = V7::state(&state);
+		assert_eq!(State::decode(&v7[..v7.len() - 1]), Err(DecodeError::Malformed));
+		let mut longer = v7;
+		longer.push(0);
+		assert_eq!(State::decode(&longer), Err(DecodeError::Malformed));
 	}
 
 	#[test]
@@ -2924,45 +2917,5 @@ mod tests {
 		let event =
 			serde_json::to_value(Event::PaneExited { pane: 4, status: 2 }).expect("serializes");
 		assert_eq!(event, serde_json::json!({"event": "pane_exited", "pane": 4, "status": 2}));
-	}
-
-	#[test]
-	fn empty_or_oversized_identity_chains_are_malformed() {
-		let mut empty = Reply::Identity(Identity::local()).encode();
-		empty.truncate(1);
-		empty.extend_from_slice(&0u32.to_le_bytes());
-		assert_eq!(Reply::decode(&empty), Err(Malformed));
-		let long = Identity {
-			hops: vec![Identity::local().hops[0].clone(); crate::daemon::identity::MAX_HOPS + 1],
-		};
-		assert_eq!(Reply::decode(&Reply::Identity(long).encode()), Err(Malformed));
-	}
-
-	#[test]
-	fn themes_round_trip() {
-		let mut theme = Theme::default();
-		theme.palette[3] = Rgb8([1, 2, 3]);
-		theme.background = Rgb8([9, 9, 9]);
-		theme.cursor = Some(Rgb8([4, 5, 6]));
-		theme.selection_background = None;
-		let back = decode_theme(&encode_theme(&theme)).expect("decodes");
-		assert_eq!(
-			(back.palette, back.background, back.cursor),
-			(theme.palette, theme.background, theme.cursor)
-		);
-		assert_eq!(back.selection_background, None);
-		assert!(decode_theme(b"short").is_none());
-	}
-
-	#[test]
-	fn truncated_trailing_and_unknown_payloads_are_rejected() {
-		let payload = Request::Input { pane: 1, bytes: b"abc".to_vec() }.encode();
-		assert_eq!(Request::decode(&payload[..payload.len() - 1]), Err(Malformed));
-		let mut longer = payload;
-		longer.push(0);
-		assert_eq!(Request::decode(&longer), Err(Malformed));
-		assert_eq!(Reply::decode(&[99]), Err(Malformed));
-		let huge = u32::try_from(MAX_FRAME + 1).expect("fits").to_le_bytes();
-		assert!(read_frame(&mut huge.as_slice()).is_err());
 	}
 }

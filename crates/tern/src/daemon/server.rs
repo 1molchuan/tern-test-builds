@@ -42,6 +42,7 @@ use std::{
 	},
 };
 
+use bytes::Bytes;
 #[cfg(windows)]
 use kanal::ReceiveErrorTimeout;
 use kanal::{Receiver, Sender};
@@ -59,8 +60,8 @@ use super::{
 	state::{self, Store},
 	transport::{self, Claim, Listener},
 	wire::{
-		self, ClientInfo, ClientKind, Depth, Event, Events, Inspect, PaneInfo, PaneState,
-		ProcessInfo, Reply, Request, Spawn, State, Until,
+		self, ClientInfo, ClientKind, DecodeError, Depth, Event, Events, Inspect, PaneInfo,
+		PaneState, ProcessInfo, Reply, Request, Spawn, State, Until,
 	},
 };
 use crate::{
@@ -564,9 +565,13 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 										bytes = payload.len()
 									)
 									.entered();
-									match Request::decode(&payload) {
+									match Request::decode(Bytes::from(payload)) {
 										Ok(request) => Note::Request(id, request),
-										Err(error) => {
+										Err(DecodeError::Unknown) => {
+											tracing::debug!(id, "request of a newer protocol ignored");
+											continue;
+										},
+										Err(error @ DecodeError::Malformed) => {
 											tracing::warn!(id, error = %error, "malformed daemon request");
 											Note::Gone(id)
 										},
@@ -924,15 +929,15 @@ impl Daemon {
 					exited: p.exited,
 					keep_open: p.keep_open,
 					prompt: p.prompt,
-					screen: screen.save(),
-					history: screen.save_history_within(state::PANE_HISTORY_CAP),
+					screen: Bytes::from(screen.save()),
+					history: Bytes::from(screen.save_history_within(state::PANE_HISTORY_CAP)),
 				}
 			})
 			.collect();
 		Some(State {
 			next_block: self.next_block,
 			layouts: self.layouts.clone(),
-			theme: wire::encode_theme(&self.theme),
+			theme: self.theme,
 			surfaces: self.told.then_some(self.surfaces),
 			panes,
 		})
@@ -949,9 +954,7 @@ impl Daemon {
 		let _span = tracing::debug_span!("daemon_restore", count = saved.panes.len()).entered();
 		tracing::info!(count = saved.panes.len(), "restoring daemon panes");
 		self.next_block = self.next_block.max(saved.next_block);
-		if let Some(theme) = wire::decode_theme(&saved.theme) {
-			self.theme = theme;
-		}
+		self.theme = saved.theme;
 		// The restored shells get what the last window said.
 		if let Some(surfaces) = saved.surfaces {
 			self.surfaces = surfaces;
@@ -982,7 +985,7 @@ impl Daemon {
 				args:      relaunch.unwrap_or_else(|| login.clone()),
 				cols:      pane.cols,
 				rows:      pane.rows,
-				theme:     Vec::new(),
+				theme:     None,
 				keep_open: pane.keep_open,
 				prompt:    pane.prompt,
 			};
@@ -1050,7 +1053,7 @@ impl Daemon {
 		self.dirty = true;
 		pane.wrote_at = Instant::now();
 		let events = answer(id, &mut pane.term);
-		self.tell_pane(id, &Reply::Output { pane: id, bytes: out });
+		self.tell_pane(id, &Reply::Output { pane: id, bytes: Bytes::from(out) });
 		for event in events {
 			self.emit(&event);
 		}
@@ -1141,7 +1144,7 @@ impl Daemon {
 			id = from,
 			kind = request_kind(&request),
 			bytes = match &request {
-				Request::Input { bytes, .. } | Request::Theme(bytes) => bytes.len(),
+				Request::Input { bytes, .. } => bytes.len(),
 				Request::Layout(json)
 				| Request::Browser { json, .. }
 				| Request::BrowserAnswer { json, .. } => json.len(),
@@ -1214,13 +1217,11 @@ impl Daemon {
 				self.tell_notes();
 				self.emit(&Event::LayoutChanged { by: from });
 			},
-			Request::Theme(bytes) => {
-				if let Some(theme) = wire::decode_theme(&bytes) {
-					self.theme = theme;
-					self.dirty = true;
-					for pane in self.panes.values_mut() {
-						pane.term.respond(|s| s.set_theme(theme));
-					}
+			Request::Theme(theme) => {
+				self.theme = *theme;
+				self.dirty = true;
+				for pane in self.panes.values_mut() {
+					pane.term.respond(|s| s.set_theme(self.theme));
 				}
 			},
 			Request::Scrollback { lines } => {
@@ -1584,12 +1585,10 @@ impl Daemon {
 		if let Some(identity) = identity {
 			client.identity = identity;
 		}
+		// Served all the same: unknown messages and fields are skipped on
+		// both sides.
 		if version != wire::VERSION {
-			tracing::warn!(id, version, "daemon protocol version mismatch");
-			let reason = wire::version_refusal(wire::VERSION, version);
-			let _ = client.tx.send(Arc::from(Reply::Refused(reason).encode()));
-			self.clients.remove(&id);
-			return;
+			tracing::info!(id, version, daemon = wire::VERSION, "client protocol level differs");
 		}
 		client.ready = true;
 		tracing::info!(id, kind = ?kind, "daemon client attached");
@@ -1624,6 +1623,7 @@ impl Daemon {
 			identity: client.identity.clone(),
 			conn: id,
 			build: crate::commit().map(str::to_owned),
+			version: wire::VERSION,
 		}];
 		if screens {
 			for &(pane, p) in &shown {
@@ -1634,12 +1634,16 @@ impl Daemon {
 					rows: screen.rows(),
 					exited: p.exited,
 					keep_open: p.keep_open,
-					screen: screen.save(),
+					screen: Bytes::from(screen.save()),
 				});
 			}
 			for &(pane, p) in &shown {
 				let screen = p.term.screen();
-				frames.push(Reply::History { pane, cols: screen.cols(), bytes: screen.save_history() });
+				frames.push(Reply::History {
+					pane,
+					cols: screen.cols(),
+					bytes: Bytes::from(screen.save_history()),
+				});
 			}
 		}
 		for frame in frames {
@@ -1669,7 +1673,7 @@ impl Daemon {
 					rows:      screen.rows(),
 					exited:    None,
 					keep_open: spawn.keep_open,
-					screen:    screen.save(),
+					screen:    Bytes::from(screen.save()),
 				};
 				let window = self.window_of(from);
 				self.broadcast(&blank, Some(from), &window);
@@ -1722,7 +1726,7 @@ impl Daemon {
 			cols:              spawn.cols,
 			rows:              spawn.rows,
 			config:            profile::config(
-				wire::decode_theme(&spawn.theme).unwrap_or(self.theme),
+				spawn.theme.as_deref().copied().unwrap_or(self.theme),
 				self.scrollback,
 			),
 			shell_integration: spawn
@@ -2231,13 +2235,13 @@ mod tests {
 	fn heard(rx: &Receiver<Arc<[u8]>>) -> Vec<Reply> {
 		let mut replies = Vec::new();
 		while let Ok(Some(frame)) = rx.try_recv() {
-			replies.push(Reply::decode(&frame).expect("decodes"));
+			replies.push(Reply::decode(Bytes::copy_from_slice(&frame)).expect("decodes"));
 		}
 		replies
 	}
 
 	#[test]
-	fn hellos_are_checked_and_only_the_network_service_names_a_remote_client() {
+	fn every_protocol_level_is_welcomed_and_only_the_network_service_names_a_remote_client() {
 		let (_wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
 		let hello = |version, identity, kind| Request::Hello {
@@ -2246,11 +2250,18 @@ mod tests {
 			kind,
 			window: String::new(),
 		};
-		// Another protocol version is refused and forgotten.
-		let old = join(&mut daemon, 1);
-		daemon.note(Note::Request(1, hello(wire::VERSION + 1, None, ClientKind::Window)));
-		assert!(matches!(&heard(&old)[..], [Reply::Refused(_)]));
-		assert!(!daemon.clients.contains_key(&1));
+		// Another protocol level, newer or older, is served; the welcome
+		// says the daemon's own.
+		for (id, version) in [(1, wire::VERSION + 1), (4, wire::VERSION - 1)] {
+			let other = join(&mut daemon, id);
+			daemon.note(Note::Request(id, hello(version, None, ClientKind::Window)));
+			let welcome = heard(&other);
+			assert!(
+				matches!(&welcome[..], [Reply::Welcome { conn, version, .. }] if *conn == id && *version == wire::VERSION),
+				"{welcome:?}"
+			);
+			assert!(daemon.clients[&id].ready);
+		}
 		// A local connection cannot pass for a remote one…
 		let local = join(&mut daemon, 2);
 		daemon.note(Note::Request(2, hello(wire::VERSION, None, ClientKind::Remote)));
@@ -2485,8 +2496,8 @@ mod tests {
 		}
 		// `tern whoami` may ask before a hello…
 		wire::write_frame(&mut early, &Request::Whoami { pane: 9 }.encode()).expect("write");
-		let reply =
-			Reply::decode(&wire::read_frame(&mut early).expect("an answer")).expect("decodes");
+		let reply = Reply::decode(Bytes::from(wire::read_frame(&mut early).expect("an answer")))
+			.expect("decodes");
 		assert!(matches!(reply, Reply::Failed { pane: 9, .. }), "{reply:?}");
 		// …but anything else before it drops the connection.
 		let spawn = Spawn {
@@ -2496,7 +2507,7 @@ mod tests {
 			args:      Vec::new(),
 			cols:      80,
 			rows:      24,
-			theme:     wire::encode_theme(&Theme::default()),
+			theme:     Some(Box::default()),
 			keep_open: false,
 			prompt:    None,
 		};
@@ -2514,8 +2525,8 @@ mod tests {
 			.encode(),
 		)
 		.expect("write");
-		let welcome =
-			Reply::decode(&wire::read_frame(&mut window).expect("welcome")).expect("decodes");
+		let welcome = Reply::decode(Bytes::from(wire::read_frame(&mut window).expect("welcome")))
+			.expect("decodes");
 		assert!(
 			matches!(welcome, Reply::Welcome { panes: 0, .. }),
 			"the early spawn started nothing: {welcome:?}"

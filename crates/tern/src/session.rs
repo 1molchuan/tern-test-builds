@@ -648,10 +648,10 @@ pub struct Session {
 	/// (`None`: a development build; [`Self::daemon_outdated`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	daemon_build:       Option<String>,
-	/// This machine's attached daemon hung up on another window's hello: it
-	/// is from before windows of their own ([`Self::daemon_outdated`]).
+	/// The protocol level of this machine's attached daemon, from its
+	/// welcome (0 until attached; [`Self::daemon_outdated`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	daemon_keyless:     bool,
+	daemon_version:     u32,
 	/// This machine's daemon is not asked for until
 	/// [`Self::resume_daemon`] ([`Self::defer_daemon`]); this machine's
 	/// panes wait for it.
@@ -760,7 +760,7 @@ impl Session {
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_build: None,
 			#[cfg(not(target_arch = "wasm32"))]
-			daemon_keyless: false,
+			daemon_version: 0,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_deferred: false,
 			attached: attach::Attached::default(),
@@ -1079,7 +1079,7 @@ impl Session {
 				args,
 				cols: 80,
 				rows: 24,
-				theme: crate::daemon::wire::encode_theme(&colors),
+				theme: Some(Box::new(colors)),
 				keep_open: false,
 				prompt,
 			};
@@ -2266,7 +2266,7 @@ impl Session {
 		}
 		self.colors = colors;
 		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
-			client.theme(crate::daemon::wire::encode_theme(&colors));
+			client.theme(colors);
 		}
 		for term in self.panes.iter_mut().filter_map(|p| p.term.as_mut()) {
 			term.respond(|screen| screen.set_theme(colors));

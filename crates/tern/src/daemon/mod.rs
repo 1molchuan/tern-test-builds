@@ -49,8 +49,12 @@
 //!
 //! # Protocol
 //!
-//! Frames of [`wire`] messages over the socket. A window says
-//! [`Request::Hello`](wire::Request::Hello) with the protocol version; the
+//! Frames of [`wire`] messages over the socket: each a little-endian `u32`
+//! length, then a protobuf `tern.daemon.Request` or `Reply`
+//! (`proto/daemon.proto`), so builds of different protocol levels keep
+//! talking: a field a peer does not know is skipped, a message kind it does
+//! not know is ignored, and no daemon refuses a client by version. A window
+//! says [`Request::Hello`](wire::Request::Hello) with its protocol level; the
 //! daemon answers [`Reply::Welcome`](wire::Reply::Welcome) (the window's id
 //! block, the saved structure, how many panes follow, the connection's id
 //! that inspections and client events name it by), then one
@@ -189,6 +193,7 @@
 pub mod cli;
 pub mod client;
 pub mod identity;
+pub(crate) mod legacy;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
 #[cfg(not(target_arch = "wasm32"))]

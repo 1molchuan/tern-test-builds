@@ -17,6 +17,7 @@ use std::{
 	time::Duration,
 };
 
+use bytes::Bytes;
 use js_sys::{ArrayBuffer, Function, Promise, Uint8Array};
 use kanal::Receiver;
 use stencil_window::Wake;
@@ -26,7 +27,7 @@ use web_sys::{BinaryType, MessageEvent, WebSocket};
 
 use super::{
 	client::{Client, Shared, Transport, Update, Welcome},
-	wire::{self, ClientKind, Reply, Request},
+	wire::{self, ClientKind, DecodeError, Reply, Request},
 };
 
 /// How long the handshake may take (the welcome and every pane's screen,
@@ -135,22 +136,29 @@ impl Conn {
 	/// One frame arrived.
 	fn received(&self, frame: &[u8]) {
 		let _span = tracing::trace_span!("websocket_message", bytes = frame.len()).entered();
-		let reply = wire::read_frame(&mut &frame[..]).ok().and_then(|payload| {
-			Reply::decode(&payload)
-				.inspect_err(|error| {
-					tracing::warn!(error = %error, bytes = payload.len(), "malformed websocket reply");
-				})
-				.ok()
-		});
+		let reply = match wire::read_frame(&mut &frame[..]).map(|p| Reply::decode(Bytes::from(p))) {
+			Ok(Ok(reply)) => Some(reply),
+			Ok(Err(DecodeError::Unknown)) => {
+				tracing::debug!("reply of a newer protocol ignored");
+				return;
+			},
+			Ok(Err(error @ DecodeError::Malformed)) => {
+				tracing::warn!(error = %error, bytes = frame.len(), "malformed websocket reply");
+				None
+			},
+			Err(_) => None,
+		};
 		let phase = std::mem::replace(&mut *self.phase.borrow_mut(), Phase::Over);
 		match (phase, reply) {
-			(Phase::Hello, Some(Reply::Welcome { ids, layout, panes, identity, conn, build })) => {
+			(
+				Phase::Hello,
+				Some(Reply::Welcome { ids, layout, panes, identity, conn, build, version }),
+			) => {
 				let shared = Arc::new(Shared::new(Box::new(Socket(self.socket.clone()))));
 				shared.welcomed(conn);
-				let welcome = Welcome { ids, layout, identity, conn, build };
+				let welcome = Welcome { ids, layout, identity, conn, build, version };
 				self.screens(panes, shared, welcome);
 			},
-			(Phase::Hello, Some(Reply::Refused(reason))) => self.refuse(reason),
 			(Phase::Hello, _) => self.refuse(String::from("the daemon did not say hello")),
 			(Phase::Screens { left, shared, welcome }, Some(reply)) => {
 				shared.apply(reply);

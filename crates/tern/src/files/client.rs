@@ -125,7 +125,7 @@ pub enum FileEvent {
 		/// Where they sit in the file.
 		offset: u64,
 		/// The bytes.
-		bytes:  Vec<u8>,
+		bytes:  bytes::Bytes,
 		/// The file's size.
 		size:   u64,
 		/// The last piece.

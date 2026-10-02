@@ -2,10 +2,12 @@
 //! quit or a crash loses nothing.
 //!
 //! One file per buffer, `<dir>/<sha256(path)>.journal` (the hub's `dir` is
-//! `buffers/` in the daemon's state directory): the magic `TFJ1`, a
+//! `buffers/` in the daemon's state directory): the magic `TFJ2`, a
 //! length-prefixed header (the file's [`Meta`]: path, encoding, BOM, line
-//! endings and the disk state the buffer was based on, in the wire's
-//! encoding), then the text as one raw deflate stream. The hub writes it on
+//! endings and the disk state the buffer was based on, as the protobuf
+//! `tern.files.Meta` of the wire), then the text as one raw deflate stream.
+//! A `TFJ1` journal, whose header is in the wire's former hand-rolled
+//! encoding, is still read ([`crate::daemon::legacy`]). The hub writes it on
 //! a worker a second after the last edit (streamed from a snapshot of the
 //! rope, never the whole text at once), to a temporary file synced and
 //! renamed into place, and deletes it when the buffer is saved, reverted or
@@ -24,14 +26,21 @@ use miniz_oxide::{
 	deflate::{CompressionLevel, core::CompressorOxide, stream::deflate},
 	inflate::stream::{InflateState, inflate},
 };
+use prost::Message as _;
 use sha2::{Digest as _, Sha256};
 use stencil_textbuf::{Builder, Rope};
 
-use super::wire::{self, Meta};
-use crate::daemon::wire::{Dec, Enc};
+use super::wire::Meta;
+use crate::{
+	daemon::{legacy, wire::DecodeError},
+	pb,
+};
 
 /// The first bytes of a journal, with its format version.
-const MAGIC: &[u8; 4] = b"TFJ1";
+const MAGIC: &[u8; 4] = b"TFJ2";
+
+/// The magic of journals written before the wire moved to protobuf.
+const MAGIC_V1: &[u8; 4] = b"TFJ1";
 
 /// Scratch space for one round through the (de)compressor.
 const SCRATCH: usize = 256 << 10;
@@ -67,15 +76,14 @@ pub fn write(dir: &Path, meta: &Meta, rope: &Rope) -> io::Result<()> {
 	let temp = path.with_extension("journal.tmp");
 	let result = (|| {
 		let mut out = File::create(&temp)?;
-		let mut header = Enc::default();
-		wire::put_meta(&mut header, meta);
+		let header = pb::files::Meta::from(meta).encode_to_vec();
 		out.write_all(MAGIC)?;
 		out.write_all(
-			&u32::try_from(header.0.len())
+			&u32::try_from(header.len())
 				.unwrap_or(u32::MAX)
 				.to_le_bytes(),
 		)?;
-		out.write_all(&header.0)?;
+		out.write_all(&header)?;
 		let mut compressor = Box::new(CompressorOxide::with_format_and_level(
 			DataFormat::Raw,
 			CompressionLevel::BestSpeed,
@@ -182,13 +190,22 @@ pub fn read(path: &Path) -> io::Result<Journal> {
 	let mut file = File::open(path)?;
 	let mut head = [0; 8];
 	file.read_exact(&mut head)?;
-	if &head[..4] != MAGIC {
-		return Err(invalid("not a journal"));
-	}
+	let legacy = match &head[..4] {
+		magic if magic == MAGIC => false,
+		magic if magic == MAGIC_V1 => true,
+		_ => return Err(invalid("not a journal")),
+	};
 	let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
 	let mut header = vec![0; len];
 	file.read_exact(&mut header)?;
-	let mut meta = wire::get_meta(&mut Dec::new(&header)).map_err(|_| invalid("bad header"))?;
+	let meta = if legacy {
+		legacy::journal_meta_v1(&header)
+	} else {
+		pb::files::Meta::decode(header.as_slice())
+			.map_err(|_| DecodeError::Malformed)
+			.and_then(Meta::try_from)
+	};
+	let mut meta = meta.map_err(|_| invalid("bad header"))?;
 	meta.restored = true;
 	meta.clean = false;
 	let mut state = InflateState::new_boxed(DataFormat::Raw);
@@ -325,6 +342,52 @@ mod tests {
 		// Removing it leaves nothing to restore.
 		remove(dir.path(), Path::new(&meta.path));
 		assert!(load(dir.path()).is_empty());
+	}
+
+	#[test]
+	fn a_journal_of_the_former_encoding_is_still_read() {
+		let dir = tempfile::tempdir().unwrap();
+		let text = "old journal ✓\n";
+		// The `TFJ1` header, as the former wire's `put_meta` laid it out:
+		// length-prefixed strings, bytes for BOM, line endings, final newline,
+		// a flag byte (lossy, read-only, clean, restored) and a presence byte
+		// before the disk's four little-endian words.
+		let mut header = Vec::new();
+		let put_str = |header: &mut Vec<u8>, s: &str| {
+			header.extend_from_slice(&(s.len() as u32).to_le_bytes());
+			header.extend_from_slice(s.as_bytes());
+		};
+		put_str(&mut header, "/old/file.txt");
+		put_str(&mut header, "windows-1252");
+		header.extend_from_slice(&[0, 1, 1, 1, 0b0100, 1]);
+		for word in [7u64, 9, 11, 13] {
+			header.extend_from_slice(&word.to_le_bytes());
+		}
+		let mut compressor = Box::new(CompressorOxide::with_format_and_level(
+			DataFormat::Raw,
+			CompressionLevel::BestSpeed,
+		));
+		let mut scratch = vec![0; SCRATCH];
+		let path = file(dir.path(), Path::new("/old/file.txt"));
+		create_dir(dir.path()).unwrap();
+		let mut out = File::create(&path).unwrap();
+		out.write_all(MAGIC_V1).unwrap();
+		out.write_all(&(header.len() as u32).to_le_bytes()).unwrap();
+		out.write_all(&header).unwrap();
+		compress(&mut compressor, text.as_bytes(), MZFlush::Finish, &mut scratch, &mut out).unwrap();
+		drop(out);
+		let journal = read(&path).unwrap();
+		assert_eq!(journal.rope, text);
+		assert_eq!(journal.meta.path, "/old/file.txt");
+		assert_eq!(journal.meta.text, TextMeta {
+			encoding:      WINDOWS_1252,
+			bom:           false,
+			eol:           Eol::CrLf,
+			newline:       Eol::CrLf,
+			final_newline: true,
+		});
+		assert_eq!(journal.meta.disk, Some(Disk { mtime: 7, size: 9, inode: 11, hash: 13 }));
+		assert!(journal.meta.restored && !journal.meta.clean);
 	}
 
 	#[test]

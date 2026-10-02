@@ -212,12 +212,6 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				Ok(()) => REGISTRY.with_borrow_mut(|r| {
 					r.keys.insert(key);
 				}),
-				// Only a daemon from before windows of their own hangs up on
-				// a keyed hello: outdated from now on (⌘N stays shut).
-				Err(ConnectError::HungUp) => {
-					app.session.daemon_hung_up();
-					refuse(app);
-				},
 				Err(error) => failed(app, "Couldn't open a new window", &error),
 			}
 		}

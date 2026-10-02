@@ -1,7 +1,7 @@
 //! The session daemon in the window: replacing a stale one, restarting an
 //! outdated one.
 //!
-//! A daemon of an older protocol refuses the window
+//! Only a daemon from before protocol 12 hangs up on the window's hello
 //! ([`Session::stale_daemon`]): [`ask`] opens a native dialog and
 //! [`dialog`] answers it. Replace stops the old daemon and starts this
 //! build's, which restores its sessions ([`Session::replace_daemon`]); Keep
@@ -9,8 +9,8 @@
 //! A Tern that Restart to Update started replaces it without asking: its
 //! user already chose to update.
 //!
-//! A daemon of another build that speaks this protocol serves the window
-//! and keeps its programs running ([`Session::daemon_outdated`]), so
+//! A daemon of another build, or of an older protocol level, serves the
+//! window and keeps its programs running ([`Session::daemon_outdated`]), so
 //! nothing restarts it by itself: [`offer`] shows a toast once, and the
 //! palette's Restart session daemon runs [`restart`]
 //! ([`Session::restart_daemon`]). New Window stays shut beside it
@@ -26,7 +26,6 @@ use stencil_kit::ToastLevel;
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::Tern;
-use crate::daemon::wire;
 
 /// Asks once whether to replace the older daemon
 /// [`Session::stale_daemon`](crate::session::Session::stale_daemon) names;
@@ -35,22 +34,20 @@ pub fn ask(app: &mut Tern) {
 	if app.daemon_ask.is_some() {
 		return;
 	}
-	let Some(stale) = &app.session.stale_daemon else {
+	if app.session.stale_daemon.is_none() {
 		return;
-	};
+	}
 	#[cfg(not(target_os = "ios"))]
 	if crate::update::restarted() {
 		app.session.replace_daemon();
 		app.render();
 		return;
 	}
-	let detail = format!(
-		"It speaks protocol {} and this window {}, so they cannot talk. Replacing it restarts every \
-		 program it runs: omp sessions resume, other panes come back as shells with their \
-		 scrollback. Keeping it runs this window's programs in the window, and they end when it \
-		 closes.",
-		stale.protocol,
-		wire::VERSION,
+	let detail = String::from(
+		"It is from an older Tern that cannot read this window's hello, so they cannot talk. \
+		 Replacing it restarts every program it runs: omp sessions resume, other panes come back as \
+		 shells with their scrollback. Keeping it runs this window's programs in the window, and \
+		 they end when it closes.",
 	);
 	app.daemon_ask = Some(app.system.message_box(MessageBox {
 		kind:     MessageKind::Warning,

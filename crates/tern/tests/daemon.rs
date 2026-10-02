@@ -18,14 +18,15 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use bytes::Bytes;
 use stencil_screen::{
 	Button, Buttons, FailureKind, Mods as ScreenMods,
 	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
 };
-use stencil_term::{CaptureFormat, Config, SurfaceEnv, Terminal, Theme};
+use stencil_term::{CaptureFormat, Config, SurfaceEnv, Terminal};
 use stencil_tern::daemon::{
 	client::{Client, ConnectError, ScreenSession, Update, Welcome},
-	wire::{self, ClientKind, Event, Events, Reply, Spawn, Until, encode_theme},
+	wire::{self, ClientKind, Event, Events, Spawn, Until},
 };
 
 /// A daemon on its own socket, killed when dropped.
@@ -93,7 +94,7 @@ fn start(socket: &Path, env: &[(&str, &str)]) -> Child {
 }
 
 /// Waits for pane `pane`'s scrollback to arrive.
-fn history(client: &Client, pane: u64) -> Vec<u8> {
+fn history(client: &Client, pane: u64) -> Bytes {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
 		if let Some(bytes) = client.updates().into_iter().find_map(|u| match u {
@@ -144,7 +145,7 @@ fn pane(pane: u64, program: &str, args: &[&str]) -> Spawn {
 		args: args.iter().map(|a| (*a).to_owned()).collect(),
 		cols: 40,
 		rows: 10,
-		theme: encode_theme(&Theme::default()),
+		theme: None,
 		keep_open: false,
 		prompt: None,
 	}
@@ -265,7 +266,7 @@ fn a_program_keeps_running_while_detached_and_reattaching_restores_it() {
 		],
 		cols: 40,
 		rows: 10,
-		theme: encode_theme(&Theme::default()),
+		theme: None,
 		keep_open: false,
 		prompt: None,
 	};
@@ -319,7 +320,7 @@ fn a_daemon_killed_hard_comes_back_with_the_structure_screen_and_scrollback() {
 		],
 		cols: 40,
 		rows: 10,
-		theme: encode_theme(&Theme::default()),
+		theme: None,
 		keep_open: false,
 		prompt: None,
 	};
@@ -475,7 +476,7 @@ fn the_daemon_answers_the_surface_hello_without_further_input_and_names_tern() {
 		args: vec![String::from("-c"), String::from(probe)],
 		cols: 80,
 		rows: 10,
-		theme: encode_theme(&Theme::default()),
+		theme: None,
 		keep_open: false,
 		prompt: None,
 	};
@@ -499,7 +500,7 @@ fn a_second_window_sees_the_same_pane_live_and_its_input_reaches_the_program() {
 		args: Vec::new(),
 		cols: 40,
 		rows: 10,
-		theme: encode_theme(&Theme::default()),
+		theme: None,
 		keep_open: false,
 		prompt: None,
 	};
@@ -908,9 +909,9 @@ fn two_windows_showing_different_tabs_do_not_echo_each_others_structure() {
 const STALE_SOCKET: &str = "TERN_TEST_STALE_DAEMON";
 
 /// An older build's daemon, as far as a window can tell: it holds the
-/// socket's lock and refuses every hello with the text protocol-2 daemons
-/// send. Runs only as the child of
-/// [`a_stale_daemon_is_replaced_by_this_builds_daemon`].
+/// socket's lock and hangs up on every hello without a word, as a daemon
+/// from before protocol 12 does with a protobuf one. Runs only as the
+/// child of [`a_stale_daemon_is_replaced_by_this_builds_daemon`].
 #[test]
 #[ignore = "child of a_stale_daemon_is_replaced_by_this_builds_daemon"]
 fn stale_daemon_stand_in() {
@@ -923,12 +924,8 @@ fn stale_daemon_stand_in() {
 	lock.try_lock().expect("the socket's lock");
 	let _ = std::fs::remove_file(&socket);
 	let listener = std::os::unix::net::UnixListener::bind(&socket).expect("the socket");
-	let refusal =
-		Reply::Refused("the session daemon speaks protocol 2, this window 6".into()).encode();
 	for mut stream in listener.incoming().flatten() {
-		if wire::read_frame(&mut stream).is_ok() {
-			let _ = wire::write_frame(&mut stream, &refusal);
-		}
+		let _ = wire::read_frame(&mut stream);
 	}
 }
 
@@ -956,14 +953,13 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 			.spawn()
 			.expect("the stand-in starts"),
 	);
-	let stale = eventually("the stand-in's refusal", || match Client::connect_to(&socket) {
+	let stale = eventually("the stand-in's hang-up", || match Client::connect_to(&socket) {
 		Err(error) => match ConnectError::from(error) {
 			ConnectError::Stale(stale) => Some(stale),
-			ConnectError::HungUp | ConnectError::Failed(_) => None,
+			ConnectError::Failed(_) => None,
 		},
 		Ok(_) => panic!("the stand-in welcomed a window"),
 	});
-	assert_eq!(stale.protocol, 2);
 	assert_eq!(stale.pid, Some(stand_in.0.id()), "the socket's peer is the stand-in");
 
 	let (client, welcome) =
@@ -1001,10 +997,11 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 }
 
 #[test]
-fn a_daemon_hanging_up_on_a_keyed_hello_is_told_apart_from_none() {
-	// A daemon from before window keys reads a keyed hello as malformed and
-	// hangs up without a word.
-	let socket = std::env::temp_dir().join(format!("tern-keyless-{}.sock", std::process::id()));
+fn a_daemon_hanging_up_on_the_hello_is_told_apart_from_none() {
+	// A daemon from before protocol 12 reads a protobuf hello as malformed
+	// and hangs up without a word: an older build's, with a process to
+	// replace.
+	let socket = std::env::temp_dir().join(format!("tern-hangup-{}.sock", std::process::id()));
 	let _ = std::fs::remove_file(&socket);
 	let listener = std::os::unix::net::UnixListener::bind(&socket).expect("the socket");
 	thread::spawn(move || {
@@ -1013,7 +1010,10 @@ fn a_daemon_hanging_up_on_a_keyed_hello_is_told_apart_from_none() {
 		}
 	});
 	let error = Client::connect_as(&socket, ClientKind::Window, "2").expect_err("hung up");
-	assert!(matches!(ConnectError::from(error), ConnectError::HungUp));
+	let ConnectError::Stale(stale) = ConnectError::from(error) else {
+		panic!("a hang-up is an older daemon's");
+	};
+	assert_eq!(stale.pid, Some(std::process::id()), "the socket's peer credentials");
 	let _ = std::fs::remove_file(&socket);
 	let error = Client::connect_as(&socket, ClientKind::Window, "2").expect_err("nobody there");
 	assert!(matches!(ConnectError::from(error), ConnectError::Failed(_)));

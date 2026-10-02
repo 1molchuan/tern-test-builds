@@ -66,6 +66,10 @@ base64 = "0.23.1"
 # stencil-platform (macOS): completion handlers of sheets, notifications.
 block2 = "0.6.2"
 bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
+# stencil-tern: the daemon protocol's payloads (output, screens, scrollback)
+# as reference-counted slices of the frame they arrived in (already in the
+# tree through tokio and quinn).
+bytes = "1.12.1"
 console_error_panic_hook = "0.1.7"
 cssparser = "0.38.0"
 dispatch2 = "0.3.1"
@@ -216,6 +220,12 @@ pollster = "1.0.1"
 # stencil-term: the shell on a pseudoterminal (ConPTY on Windows).
 portable-pty = "0.9.0"
 proc-macro2 = "1.0.107"
+# stencil-tern: the daemon protocol (`crates/tern/proto/*.proto`) as
+# protobuf messages; `prost-build` generates them in the build script from
+# the descriptors `protox` compiles, so no `protoc` is needed.
+prost = "0.14.4"
+prost-build = "0.14.4"
+protox = "0.9.1"
 quote = "1.0.47"
 # stencil-sqlite: Tern's database block (DB Browser for SQLite's `.sqbpro`
 # project files, XML cell validation and formatting).

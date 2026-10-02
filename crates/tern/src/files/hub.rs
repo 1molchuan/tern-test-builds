@@ -114,7 +114,7 @@ use super::{
 		SaveFailure, note_id,
 	},
 };
-use crate::daemon::wire::Enc;
+use crate::pb;
 
 /// How long a clean buffer nobody shows is kept for a window reconnecting.
 pub const LINGER: Duration = Duration::from_secs(120);
@@ -186,9 +186,9 @@ impl std::fmt::Debug for Sink {
 
 /// `reply` as a daemon frame payload.
 fn frame(reply: &Reply) -> Arc<[u8]> {
-	let mut e = Enc::default();
-	reply.encode(&mut e);
-	Arc::from(e.0)
+	use prost::Message as _;
+	let kind = pb::daemon::reply::Kind::File(pb::files::Reply::from(reply));
+	Arc::from(pb::daemon::Reply { kind: Some(kind) }.encode_to_vec())
 }
 
 /// Sends `reply` to every sink, encoding it once for all frame sinks.
@@ -1251,7 +1251,7 @@ impl State {
 					let path = expand_home(&path);
 					let result =
 						disk::read_range(&path, offset, len, CHUNK, |offset, bytes, size, last| {
-							sink.send(Reply::Bytes { id, offset, bytes, size, last });
+							sink.send(Reply::Bytes { id, offset, bytes: bytes.into(), size, last });
 							true
 						});
 					if let Err(error) = result {

@@ -3,10 +3,15 @@
 //!
 //! They travel inside the daemon's frames as
 //! [`daemon::wire::Request::File`](crate::daemon::wire::Request::File) and
-//! [`daemon::wire::Reply::File`](crate::daemon::wire::Reply::File), in the
-//! daemon's tag space (requests [`REQUEST_TAGS`], replies [`REPLY_TAGS`])
-//! and encoding (see [`crate::daemon::wire`]); an in-process hub takes the
-//! same values without encoding them.
+//! [`daemon::wire::Reply::File`](crate::daemon::wire::Reply::File), as the
+//! protobuf messages of `proto/files.proto` ([`crate::pb::files`]): the
+//! conversions here (`From<&Request>` / `TryFrom<pb::files::Request>` and
+//! the same for [`Reply`] and [`Meta`]) are the only place that reads or
+//! writes them, and they follow the compatibility rules of
+//! [`crate::daemon::wire`] (unknown fields skipped, missing ones default, a
+//! kind or enum value this build does not know is
+//! [`DecodeError::Unknown`], a broken message [`DecodeError::Malformed`]).
+//! An in-process hub takes the same values without encoding them.
 //!
 //! # The conversation
 //!
@@ -46,24 +51,16 @@
 //! Offsets in text are UTF-8 byte offsets into the buffer; `Meta::text`
 //! says how the file's bytes decode to it and encode back.
 
-use std::{
-	ops::{Range, RangeInclusive},
-	sync::Arc,
-};
+use std::{ops::Range, sync::Arc};
 
+use bytes::Bytes;
 use stencil_textbuf::{
 	Rope,
 	change::ChangeSet,
 	encoding::{Encoding, Eol, Meta as TextMeta},
 };
 
-use crate::daemon::wire::{Dec, Enc, Malformed};
-
-/// The daemon request tags the file requests use.
-pub const REQUEST_TAGS: RangeInclusive<u8> = 28..=39;
-
-/// The daemon reply tags the file replies use.
-pub const REPLY_TAGS: RangeInclusive<u8> = 18..=29;
+use crate::{daemon::wire::DecodeError, pb::files as pb};
 
 /// The origin of changes that came from the disk (reloads, reverts).
 pub const DISK: u64 = 0;
@@ -384,8 +381,8 @@ pub enum Reply {
 		id:     u64,
 		/// Where they sit in the file.
 		offset: u64,
-		/// The bytes.
-		bytes:  Vec<u8>,
+		/// The bytes (a slice of the frame they came in).
+		bytes:  Bytes,
 		/// The file's size.
 		size:   u64,
 		/// The last piece.
@@ -483,496 +480,500 @@ pub enum Reply {
 	},
 }
 
-impl Request {
-	/// Writes the message (its tag first) into `e`.
-	pub(crate) fn encode(&self, e: &mut Enc) {
+impl From<&Request> for pb::Request {
+	fn from(request: &Request) -> Self {
+		use pb::request::{self as w, Kind};
 		let _span = tracing::trace_span!("file_request_encode").entered();
-		match self {
-			Self::Open { id, path, create } => {
-				e.u8(28);
-				e.u64(*id);
-				e.str(path);
-				e.u8(u8::from(*create));
+		let kind = match request {
+			Request::Open { id, path, create } => {
+				Kind::Open(w::Open { id: *id, path: path.clone(), create: *create })
 			},
-			Self::Resume { id, path, handle, replica, version } => {
-				e.u8(29);
-				e.u64(*id);
-				e.str(path);
-				e.u64(*handle);
-				e.u64(*replica);
-				e.u64(*version);
+			Request::Resume { id, path, handle, replica, version } => Kind::Resume(w::Resume {
+				id:      *id,
+				path:    path.clone(),
+				handle:  *handle,
+				replica: *replica,
+				version: *version,
+			}),
+			Request::Bytes { id, path, offset, len } => Kind::Bytes(w::Bytes {
+				id:     *id,
+				path:   path.clone(),
+				offset: *offset,
+				len:    *len,
+			}),
+			Request::Edit { handle, base, seq, changes } => Kind::Edit(w::Edit {
+				handle:  *handle,
+				base:    *base,
+				seq:     *seq,
+				changes: Some(put_changes(changes)),
+			}),
+			Request::Save { handle, version, to, over, create_dirs } => Kind::Save(w::Save {
+				handle:      *handle,
+				version:     *version,
+				to:          to.clone(),
+				over:        *over,
+				create_dirs: *create_dirs,
+			}),
+			Request::Revert { handle } => Kind::Revert(w::Revert { handle: *handle }),
+			Request::Reopen { handle, encoding } => {
+				Kind::Reopen(w::Reopen { handle: *handle, encoding: encoding.clone() })
 			},
-			Self::Bytes { id, path, offset, len } => {
-				e.u8(30);
-				e.u64(*id);
-				e.str(path);
-				e.u64(*offset);
-				e.u64(*len);
+			Request::Close { handle } => Kind::Close(w::Close { handle: *handle }),
+			Request::Stat { id, path } => Kind::Stat(w::Stat { id: *id, path: path.clone() }),
+			Request::DeleteNote { path } => Kind::DeleteNote(w::DeleteNote { path: path.clone() }),
+			Request::Stage { handle, hunk } => {
+				Kind::Stage(w::Stage { handle: *handle, hunk: hunk.clone() })
 			},
-			Self::Edit { handle, base, seq, changes } => {
-				e.u8(31);
-				e.u64(*handle);
-				e.u64(*base);
-				e.u64(*seq);
-				put_changes(e, changes);
-			},
-			Self::Save { handle, version, to, over, create_dirs } => {
-				e.u8(32);
-				e.u64(*handle);
-				e.u64(*version);
-				e.opt(to.as_deref(), Enc::str);
-				e.opt(*over, Enc::u64);
-				e.u8(u8::from(*create_dirs));
-			},
-			Self::Revert { handle } => {
-				e.u8(33);
-				e.u64(*handle);
-			},
-			Self::Reopen { handle, encoding } => {
-				e.u8(34);
-				e.u64(*handle);
-				e.str(encoding);
-			},
-			Self::Close { handle } => {
-				e.u8(35);
-				e.u64(*handle);
-			},
-			Self::Stat { id, path } => {
-				e.u8(36);
-				e.u64(*id);
-				e.str(path);
-			},
-			Self::DeleteNote { path } => {
-				e.u8(37);
-				e.str(path);
-			},
-			Self::Stage { handle, hunk } => {
-				e.u8(38);
-				e.u64(*handle);
-				e.str(hunk);
-			},
-		}
+		};
+		Self { kind: Some(kind) }
 	}
+}
 
-	/// Reads the message tagged `tag` (one of [`REQUEST_TAGS`]) from `d`.
-	pub(crate) fn decode(tag: u8, d: &mut Dec<'_>) -> Result<Self, Malformed> {
-		let _span = tracing::trace_span!("file_request_decode", kind = tag).entered();
-		Ok(match tag {
-			28 => Self::Open { id: d.u64()?, path: d.string()?, create: d.u8()? != 0 },
-			29 => Self::Resume {
-				id:      d.u64()?,
-				path:    d.string()?,
-				handle:  d.u64()?,
-				replica: d.u64()?,
-				version: d.u64()?,
+impl TryFrom<pb::Request> for Request {
+	type Error = DecodeError;
+
+	fn try_from(request: pb::Request) -> Result<Self, DecodeError> {
+		use pb::request::Kind;
+		let _span = tracing::trace_span!("file_request_decode").entered();
+		Ok(match request.kind.ok_or(DecodeError::Unknown)? {
+			Kind::Open(m) => Self::Open { id: m.id, path: m.path, create: m.create },
+			Kind::Resume(m) => Self::Resume {
+				id:      m.id,
+				path:    m.path,
+				handle:  m.handle,
+				replica: m.replica,
+				version: m.version,
 			},
-			30 => Self::Bytes {
-				id:     d.u64()?,
-				path:   d.string()?,
-				offset: d.u64()?,
-				len:    d.u64()?,
+			Kind::Bytes(m) => {
+				Self::Bytes { id: m.id, path: m.path, offset: m.offset, len: m.len }
 			},
-			31 => Self::Edit {
-				handle:  d.u64()?,
-				base:    d.u64()?,
-				seq:     d.u64()?,
-				changes: get_changes(d)?,
+			Kind::Edit(m) => Self::Edit {
+				handle:  m.handle,
+				base:    m.base,
+				seq:     m.seq,
+				changes: get_changes(m.changes.ok_or(DecodeError::Malformed)?)?,
 			},
-			32 => Self::Save {
-				handle:      d.u64()?,
-				version:     d.u64()?,
-				to:          d.opt(Dec::string)?,
-				over:        d.opt(Dec::u64)?,
-				create_dirs: d.u8()? != 0,
+			Kind::Save(m) => Self::Save {
+				handle:      m.handle,
+				version:     m.version,
+				to:          m.to,
+				over:        m.over,
+				create_dirs: m.create_dirs,
 			},
-			33 => Self::Revert { handle: d.u64()? },
-			34 => Self::Reopen { handle: d.u64()?, encoding: d.string()? },
-			35 => Self::Close { handle: d.u64()? },
-			36 => Self::Stat { id: d.u64()?, path: d.string()? },
-			37 => Self::DeleteNote { path: d.string()? },
-			38 => Self::Stage { handle: d.u64()?, hunk: d.string()? },
-			_ => return Err(Malformed),
+			Kind::Revert(m) => Self::Revert { handle: m.handle },
+			Kind::Reopen(m) => Self::Reopen { handle: m.handle, encoding: m.encoding },
+			Kind::Close(m) => Self::Close { handle: m.handle },
+			Kind::Stat(m) => Self::Stat { id: m.id, path: m.path },
+			Kind::DeleteNote(m) => Self::DeleteNote { path: m.path },
+			Kind::Stage(m) => Self::Stage { handle: m.handle, hunk: m.hunk },
 		})
 	}
 }
 
-impl Reply {
-	/// Writes the message (its tag first) into `e`.
-	pub(crate) fn encode(&self, e: &mut Enc) {
+impl From<&Reply> for pb::Reply {
+	fn from(reply: &Reply) -> Self {
+		use pb::reply::{self as w, Kind};
 		let _span = tracing::trace_span!("file_reply_encode").entered();
-		match self {
-			Self::Meta { id, handle, replica, meta, version, size } => {
-				e.u8(18);
-				e.u64(*id);
-				e.u64(*handle);
-				e.u64(*replica);
-				put_meta(e, meta);
-				e.u64(*version);
-				e.u64(*size);
-			},
-			Self::Chunk { handle, offset, text, done, last } => {
-				e.u8(19);
-				e.u64(*handle);
-				e.u64(*offset);
-				e.u32(u32::try_from(text.len()).unwrap_or(u32::MAX));
+		let kind = match reply {
+			Reply::Meta { id, handle, replica, meta, version, size } => Kind::Meta(w::Meta {
+				id:      *id,
+				handle:  *handle,
+				replica: *replica,
+				meta:    Some(pb::Meta::from(meta)),
+				version: *version,
+				size:    *size,
+			}),
+			Reply::Chunk { handle, offset, text, done, last } => {
+				let mut bytes = Vec::with_capacity(text.len());
 				for piece in text.chunks() {
-					e.0.extend_from_slice(piece.as_bytes());
+					bytes.extend_from_slice(piece.as_bytes());
 				}
-				e.u64(*done);
-				e.u8(u8::from(*last));
+				Kind::Chunk(w::Chunk {
+					handle: *handle,
+					offset: *offset,
+					text:   Bytes::from(bytes),
+					done:   *done,
+					last:   *last,
+				})
 			},
-			Self::Bytes { id, offset, bytes, size, last } => {
-				e.u8(20);
-				e.u64(*id);
-				e.u64(*offset);
-				e.bytes(bytes);
-				e.u64(*size);
-				e.u8(u8::from(*last));
+			Reply::Bytes { id, offset, bytes, size, last } => Kind::Bytes(w::Bytes {
+				id:     *id,
+				offset: *offset,
+				bytes:  bytes.clone(),
+				size:   *size,
+				last:   *last,
+			}),
+			Reply::Edited { handle, version, origin, seq, changes } => Kind::Edited(w::Edited {
+				handle:  *handle,
+				version: *version,
+				origin:  *origin,
+				seq:     *seq,
+				changes: Some(put_changes(changes)),
+			}),
+			Reply::Saved { handle, version, disk } => Kind::Saved(w::Saved {
+				handle:  *handle,
+				version: *version,
+				disk:    Some(pb::Disk::from(*disk)),
+			}),
+			Reply::SaveFailed { handle, failure } => Kind::SaveFailed(w::SaveFailed {
+				handle:  *handle,
+				failure: Some(match failure {
+					SaveFailure::Changed(disk) => w::save_failed::Failure::Changed((*disk).into()),
+					SaveFailure::Error(error) => w::save_failed::Failure::Error(error.into()),
+				}),
+			}),
+			Reply::Changed { handle, version, disk, kind } => Kind::Changed(w::Changed {
+				handle:  *handle,
+				version: *version,
+				disk:    disk.map(pb::Disk::from),
+				kind:    w::DiskChange::from(*kind) as i32,
+			}),
+			Reply::Stat { id, path, stat } => Kind::Stat(w::Stat {
+				id:     *id,
+				path:   path.clone(),
+				result: Some(match stat {
+					Ok(stat) => w::stat::Result::Stat(stat.into()),
+					Err(error) => w::stat::Result::Error(error.into()),
+				}),
+			}),
+			Reply::Refused { handle, reason } => {
+				Kind::Refused(w::Refused { handle: *handle, reason: reason.clone() })
 			},
-			Self::Edited { handle, version, origin, seq, changes } => {
-				e.u8(21);
-				e.u64(*handle);
-				e.u64(*version);
-				e.u64(*origin);
-				e.u64(*seq);
-				put_changes(e, changes);
+			Reply::Failed { id, error } => {
+				Kind::Failed(w::Failed { id: *id, error: Some(error.into()) })
 			},
-			Self::Saved { handle, version, disk } => {
-				e.u8(22);
-				e.u64(*handle);
-				e.u64(*version);
-				put_disk(e, disk);
+			Reply::Resumed { id, handle, version } => {
+				Kind::Resumed(w::Resumed { id: *id, handle: *handle, version: *version })
 			},
-			Self::SaveFailed { handle, failure } => {
-				e.u8(23);
-				e.u64(*handle);
-				match failure {
-					SaveFailure::Changed(disk) => {
-						e.u8(0);
-						put_disk(e, disk);
-					},
-					SaveFailure::Error(error) => {
-						e.u8(1);
-						put_error(e, error);
-					},
-				}
+			Reply::Git { handle, bases, staged } => {
+				let (staged, why) = match staged {
+					None => (w::Staged::None, String::new()),
+					Some(Ok(())) => (w::Staged::Ok, String::new()),
+					Some(Err(why)) => (w::Staged::Failed, why.clone()),
+				};
+				Kind::Git(w::Git {
+					handle: *handle,
+					bases: bases.as_ref().map(pb::GitBases::from),
+					staged: staged as i32,
+					why,
+				})
 			},
-			Self::Changed { handle, version, disk, kind } => {
-				e.u8(24);
-				e.u64(*handle);
-				e.u64(*version);
-				e.opt(disk.as_ref(), put_disk);
-				e.u8(match kind {
-					DiskChange::Modified => 0,
-					DiskChange::Deleted => 1,
-					DiskChange::Reloaded => 2,
-					DiskChange::Binary => 3,
-				});
-			},
-			Self::Stat { id, path, stat } => {
-				e.u8(25);
-				e.u64(*id);
-				e.str(path);
-				match stat {
-					Ok(stat) => {
-						e.u8(1);
-						e.u8(match stat.kind {
-							EntryKind::File => 0,
-							EntryKind::Dir => 1,
-							EntryKind::Other => 2,
-						});
-						e.u64(stat.size);
-						e.u64(stat.mtime.cast_unsigned());
-						e.u8(u8::from(stat.read_only));
-					},
-					Err(error) => {
-						e.u8(0);
-						put_error(e, error);
-					},
-				}
-			},
-			Self::Refused { handle, reason } => {
-				e.u8(26);
-				e.u64(*handle);
-				e.str(reason);
-			},
-			Self::Failed { id, error } => {
-				e.u8(27);
-				e.u64(*id);
-				put_error(e, error);
-			},
-			Self::Resumed { id, handle, version } => {
-				e.u8(28);
-				e.u64(*id);
-				e.u64(*handle);
-				e.u64(*version);
-			},
-			Self::Git { handle, bases, staged } => {
-				e.u8(29);
-				e.u64(*handle);
-				e.opt(bases.as_ref(), |e, b| {
-					e.opt(b.index.as_deref(), Enc::str);
-					e.opt(b.head.as_deref(), Enc::str);
-					e.u8(u8::from(b.stage));
-				});
-				match staged {
-					None => e.u8(0),
-					Some(Ok(())) => e.u8(1),
-					Some(Err(why)) => {
-						e.u8(2);
-						e.str(why);
-					},
-				}
-			},
-		}
+		};
+		Self { kind: Some(kind) }
 	}
+}
 
-	/// Reads the message tagged `tag` (one of [`REPLY_TAGS`]) from `d`.
-	pub(crate) fn decode(tag: u8, d: &mut Dec<'_>) -> Result<Self, Malformed> {
-		let _span = tracing::trace_span!("file_reply_decode", kind = tag).entered();
-		Ok(match tag {
-			18 => Self::Meta {
-				id:      d.u64()?,
-				handle:  d.u64()?,
-				replica: d.u64()?,
-				meta:    get_meta(d)?,
-				version: d.u64()?,
-				size:    d.u64()?,
+impl TryFrom<pb::Reply> for Reply {
+	type Error = DecodeError;
+
+	fn try_from(reply: pb::Reply) -> Result<Self, DecodeError> {
+		use pb::reply::{self as w, Kind};
+		let _span = tracing::trace_span!("file_reply_decode").entered();
+		Ok(match reply.kind.ok_or(DecodeError::Unknown)? {
+			Kind::Meta(m) => Self::Meta {
+				id:      m.id,
+				handle:  m.handle,
+				replica: m.replica,
+				meta:    Meta::try_from(m.meta.ok_or(DecodeError::Malformed)?)?,
+				version: m.version,
+				size:    m.size,
 			},
-			19 => Self::Chunk {
-				handle: d.u64()?,
-				offset: d.u64()?,
-				text:   {
-					let len = usize::try_from(d.u32()?).map_err(|_| Malformed)?;
-					Rope::from(std::str::from_utf8(d.take(len)?).map_err(|_| Malformed)?)
-				},
-				done:   d.u64()?,
-				last:   d.u8()? != 0,
+			Kind::Chunk(m) => Self::Chunk {
+				handle: m.handle,
+				offset: m.offset,
+				text:   Rope::from(std::str::from_utf8(&m.text).map_err(|_| DecodeError::Malformed)?),
+				done:   m.done,
+				last:   m.last,
 			},
-			20 => Self::Bytes {
-				id:     d.u64()?,
-				offset: d.u64()?,
-				bytes:  d.bytes()?,
-				size:   d.u64()?,
-				last:   d.u8()? != 0,
+			Kind::Bytes(m) => Self::Bytes {
+				id:     m.id,
+				offset: m.offset,
+				bytes:  m.bytes,
+				size:   m.size,
+				last:   m.last,
 			},
-			21 => Self::Edited {
-				handle:  d.u64()?,
-				version: d.u64()?,
-				origin:  d.u64()?,
-				seq:     d.u64()?,
-				changes: get_changes(d)?,
+			Kind::Edited(m) => Self::Edited {
+				handle:  m.handle,
+				version: m.version,
+				origin:  m.origin,
+				seq:     m.seq,
+				changes: get_changes(m.changes.ok_or(DecodeError::Malformed)?)?,
 			},
-			22 => Self::Saved { handle: d.u64()?, version: d.u64()?, disk: get_disk(d)? },
-			23 => Self::SaveFailed {
-				handle:  d.u64()?,
-				failure: match d.u8()? {
-					0 => SaveFailure::Changed(get_disk(d)?),
-					1 => SaveFailure::Error(get_error(d)?),
-					_ => return Err(Malformed),
-				},
+			Kind::Saved(m) => Self::Saved {
+				handle:  m.handle,
+				version: m.version,
+				disk:    m.disk.ok_or(DecodeError::Malformed)?.into(),
 			},
-			24 => Self::Changed {
-				handle:  d.u64()?,
-				version: d.u64()?,
-				disk:    d.opt(get_disk)?,
-				kind:    match d.u8()? {
-					0 => DiskChange::Modified,
-					1 => DiskChange::Deleted,
-					2 => DiskChange::Reloaded,
-					3 => DiskChange::Binary,
-					_ => return Err(Malformed),
+			Kind::SaveFailed(m) => Self::SaveFailed {
+				handle:  m.handle,
+				failure: match m.failure.ok_or(DecodeError::Malformed)? {
+					w::save_failed::Failure::Changed(disk) => SaveFailure::Changed(disk.into()),
+					w::save_failed::Failure::Error(error) => SaveFailure::Error(Error::try_from(error)?),
 				},
 			},
-			25 => Self::Stat {
-				id:   d.u64()?,
-				path: d.string()?,
-				stat: match d.u8()? {
-					0 => Err(get_error(d)?),
-					_ => Ok(Stat {
-						kind:      match d.u8()? {
-							0 => EntryKind::File,
-							1 => EntryKind::Dir,
-							2 => EntryKind::Other,
-							_ => return Err(Malformed),
-						},
-						size:      d.u64()?,
-						mtime:     d.u64()?.cast_signed(),
-						read_only: d.u8()? != 0,
-					}),
+			Kind::Changed(m) => Self::Changed {
+				handle:  m.handle,
+				version: m.version,
+				disk:    m.disk.map(Disk::from),
+				kind:    DiskChange::try_from(
+					w::DiskChange::try_from(m.kind).map_err(|_| DecodeError::Unknown)?,
+				)?,
+			},
+			Kind::Stat(m) => Self::Stat {
+				id:   m.id,
+				path: m.path,
+				stat: match m.result.ok_or(DecodeError::Malformed)? {
+					w::stat::Result::Stat(stat) => Ok(Stat::try_from(stat)?),
+					w::stat::Result::Error(error) => Err(Error::try_from(error)?),
 				},
 			},
-			26 => Self::Refused { handle: d.u64()?, reason: d.string()? },
-			27 => Self::Failed { id: d.u64()?, error: get_error(d)? },
-			28 => Self::Resumed { id: d.u64()?, handle: d.u64()?, version: d.u64()? },
-			29 => Self::Git {
-				handle: d.u64()?,
-				bases:  d.opt(|d| {
-					Ok(GitBases {
-						index: d.opt(Dec::string)?,
-						head:  d.opt(Dec::string)?,
-						stage: d.u8()? != 0,
-					})
-				})?,
-				staged: match d.u8()? {
-					0 => None,
-					1 => Some(Ok(())),
-					2 => Some(Err(d.string()?)),
-					_ => return Err(Malformed),
+			Kind::Refused(m) => Self::Refused { handle: m.handle, reason: m.reason },
+			Kind::Failed(m) => Self::Failed {
+				id:    m.id,
+				error: Error::try_from(m.error.ok_or(DecodeError::Malformed)?)?,
+			},
+			Kind::Resumed(m) => Self::Resumed { id: m.id, handle: m.handle, version: m.version },
+			Kind::Git(m) => Self::Git {
+				handle: m.handle,
+				bases:  m.bases.map(GitBases::from),
+				staged: match w::Staged::try_from(m.staged).map_err(|_| DecodeError::Unknown)? {
+					w::Staged::None => None,
+					w::Staged::Ok => Some(Ok(())),
+					w::Staged::Failed => Some(Err(m.why)),
 				},
 			},
-			_ => return Err(Malformed),
 		})
 	}
 }
 
-/// A change set: its base length, then each replaced range and its text.
-fn put_changes(e: &mut Enc, changes: &ChangeSet) {
-	e.u64(changes.base_len() as u64);
-	let edits = changes.edits();
-	e.u32(u32::try_from(edits.len()).unwrap_or(u32::MAX));
-	for edit in edits {
-		e.u64(edit.range.start as u64);
-		e.u64(edit.range.end as u64);
-		e.str(&edit.text);
+/// A change set as the wire carries it.
+fn put_changes(changes: &ChangeSet) -> pb::ChangeSet {
+	pb::ChangeSet {
+		base_len: changes.base_len() as u64,
+		edits:    changes
+			.edits()
+			.iter()
+			.map(|edit| pb::Edit {
+				start: edit.range.start as u64,
+				end:   edit.range.end as u64,
+				text:  String::from(&*edit.text),
+			})
+			.collect(),
 	}
 }
 
-/// A change set [`put_changes`] wrote; one that is not sorted, overlaps or
+/// A change set the wire carried; one that is not sorted, overlaps or
 /// reaches past its base is malformed.
-fn get_changes(d: &mut Dec<'_>) -> Result<ChangeSet, Malformed> {
-	let base = offset(d.u64()?)?;
-	let count = d.u32()? as usize;
-	// A count the payload cannot hold is malformed before anything is
-	// allocated for it (each edit takes at least 20 bytes).
-	let mut edits: Vec<(Range<usize>, Arc<str>)> = Vec::with_capacity(count.min(4096));
-	for _ in 0..count {
-		let range = offset(d.u64()?)?..offset(d.u64()?)?;
-		let len = d.u32()? as usize;
-		let text = std::str::from_utf8(d.take(len)?).map_err(|_| Malformed)?;
-		edits.push((range, Arc::from(text)));
-	}
-	ChangeSet::from_edits(base, edits).map_err(|_| Malformed)
+fn get_changes(changes: pb::ChangeSet) -> Result<ChangeSet, DecodeError> {
+	let base = offset(changes.base_len)?;
+	let edits = changes
+		.edits
+		.into_iter()
+		.map(|edit| Ok((offset(edit.start)?..offset(edit.end)?, Arc::from(edit.text))))
+		.collect::<Result<Vec<(Range<usize>, Arc<str>)>, DecodeError>>()?;
+	ChangeSet::from_edits(base, edits).map_err(|_| DecodeError::Malformed)
 }
 
 /// A wire offset as a buffer offset.
-fn offset(v: u64) -> Result<usize, Malformed> {
-	usize::try_from(v).map_err(|_| Malformed)
+fn offset(v: u64) -> Result<usize, DecodeError> {
+	usize::try_from(v).map_err(|_| DecodeError::Malformed)
 }
 
-/// A [`Disk`].
-fn put_disk(e: &mut Enc, disk: &Disk) {
-	e.u64(disk.mtime.cast_unsigned());
-	e.u64(disk.size);
-	e.u64(disk.inode);
-	e.u64(disk.hash);
-}
-
-/// A [`Disk`] [`put_disk`] wrote.
-fn get_disk(d: &mut Dec<'_>) -> Result<Disk, Malformed> {
-	Ok(Disk { mtime: d.u64()?.cast_signed(), size: d.u64()?, inode: d.u64()?, hash: d.u64()? })
-}
-
-/// A [`Meta`]: the path, the text encoding by name, BOM, line endings and
-/// final newline, then the flags and the disk.
-pub(crate) fn put_meta(e: &mut Enc, meta: &Meta) {
-	e.str(&meta.path);
-	e.str(meta.text.encoding.name());
-	e.u8(u8::from(meta.text.bom));
-	e.u8(eol_code(meta.text.eol));
-	e.u8(eol_code(meta.text.newline));
-	e.u8(u8::from(meta.text.final_newline));
-	e.u8(
-		u8::from(meta.lossy)
-			| u8::from(meta.read_only) << 1
-			| u8::from(meta.clean) << 2
-			| u8::from(meta.restored) << 3,
-	);
-	e.opt(meta.disk.as_ref(), put_disk);
-}
-
-/// A [`Meta`] [`put_meta`] wrote; an encoding `encoding_rs` does not know
-/// is malformed.
-pub(crate) fn get_meta(d: &mut Dec<'_>) -> Result<Meta, Malformed> {
-	let path = d.string()?;
-	let encoding = Encoding::for_label(d.string()?.as_bytes()).ok_or(Malformed)?;
-	let bom = d.u8()? != 0;
-	let eol = eol_of(d.u8()?)?;
-	let newline = eol_of(d.u8()?)?;
-	let final_newline = d.u8()? != 0;
-	let flags = d.u8()?;
-	Ok(Meta {
-		path,
-		text: TextMeta { encoding, bom, eol, newline, final_newline },
-		lossy: flags & 1 != 0,
-		read_only: flags & 2 != 0,
-		clean: flags & 4 != 0,
-		restored: flags & 8 != 0,
-		disk: d.opt(get_disk)?,
-	})
-}
-
-/// The wire code of line endings.
-const fn eol_code(eol: Eol) -> u8 {
-	match eol {
-		Eol::Lf => 0,
-		Eol::CrLf => 1,
-		Eol::Cr => 2,
-		Eol::Mixed => 3,
+impl From<Disk> for pb::Disk {
+	fn from(disk: Disk) -> Self {
+		Self { mtime: disk.mtime, size: disk.size, inode: disk.inode, hash: disk.hash }
 	}
 }
 
-/// The line endings of wire code `code`.
-const fn eol_of(code: u8) -> Result<Eol, Malformed> {
-	Ok(match code {
-		0 => Eol::Lf,
-		1 => Eol::CrLf,
-		2 => Eol::Cr,
-		3 => Eol::Mixed,
-		_ => return Err(Malformed),
-	})
-}
-
-/// An [`Error`]: a kind byte, then its size or message.
-fn put_error(e: &mut Enc, error: &Error) {
-	match error {
-		Error::NotFound => e.u8(0),
-		Error::Denied => e.u8(1),
-		Error::Directory => e.u8(2),
-		Error::NotFile => e.u8(3),
-		Error::TooLarge(size) => {
-			e.u8(4);
-			e.u64(*size);
-		},
-		Error::Binary(size) => {
-			e.u8(5);
-			e.u64(*size);
-		},
-		Error::Io(message) => {
-			e.u8(6);
-			e.str(message);
-		},
-		Error::MissingParent => e.u8(7),
+impl From<pb::Disk> for Disk {
+	fn from(disk: pb::Disk) -> Self {
+		Self { mtime: disk.mtime, size: disk.size, inode: disk.inode, hash: disk.hash }
 	}
 }
 
-/// An [`Error`] [`put_error`] wrote.
-fn get_error(d: &mut Dec<'_>) -> Result<Error, Malformed> {
-	Ok(match d.u8()? {
-		0 => Error::NotFound,
-		1 => Error::Denied,
-		2 => Error::Directory,
-		3 => Error::NotFile,
-		4 => Error::TooLarge(d.u64()?),
-		5 => Error::Binary(d.u64()?),
-		6 => Error::Io(d.string()?),
-		7 => Error::MissingParent,
-		_ => return Err(Malformed),
+impl From<&Meta> for pb::Meta {
+	fn from(meta: &Meta) -> Self {
+		Self {
+			path:          meta.path.clone(),
+			encoding:      String::from(meta.text.encoding.name()),
+			bom:           meta.text.bom,
+			eol:           pb::Eol::from(meta.text.eol) as i32,
+			newline:       pb::Eol::from(meta.text.newline) as i32,
+			final_newline: meta.text.final_newline,
+			lossy:         meta.lossy,
+			read_only:     meta.read_only,
+			clean:         meta.clean,
+			restored:      meta.restored,
+			disk:          meta.disk.map(pb::Disk::from),
+		}
+	}
+}
+
+impl TryFrom<pb::Meta> for Meta {
+	type Error = DecodeError;
+
+	/// An encoding `encoding_rs` does not know, or unspecified line endings,
+	/// are malformed.
+	fn try_from(meta: pb::Meta) -> Result<Self, DecodeError> {
+		let encoding = Encoding::for_label(meta.encoding.as_bytes()).ok_or(DecodeError::Malformed)?;
+		Ok(Self {
+			path:      meta.path,
+			text:      TextMeta {
+				encoding,
+				bom: meta.bom,
+				eol: eol_of(meta.eol)?,
+				newline: eol_of(meta.newline)?,
+				final_newline: meta.final_newline,
+			},
+			lossy:     meta.lossy,
+			read_only: meta.read_only,
+			clean:     meta.clean,
+			restored:  meta.restored,
+			disk:      meta.disk.map(Disk::from),
+		})
+	}
+}
+
+impl From<Eol> for pb::Eol {
+	fn from(eol: Eol) -> Self {
+		match eol {
+			Eol::Lf => Self::Lf,
+			Eol::CrLf => Self::Crlf,
+			Eol::Cr => Self::Cr,
+			Eol::Mixed => Self::Mixed,
+		}
+	}
+}
+
+/// The line endings of wire value `value`: unspecified is malformed, a
+/// value this build does not know unknown.
+fn eol_of(value: i32) -> Result<Eol, DecodeError> {
+	Ok(match pb::Eol::try_from(value).map_err(|_| DecodeError::Unknown)? {
+		pb::Eol::Unspecified => return Err(DecodeError::Malformed),
+		pb::Eol::Lf => Eol::Lf,
+		pb::Eol::Crlf => Eol::CrLf,
+		pb::Eol::Cr => Eol::Cr,
+		pb::Eol::Mixed => Eol::Mixed,
 	})
+}
+
+impl From<DiskChange> for pb::reply::DiskChange {
+	fn from(kind: DiskChange) -> Self {
+		match kind {
+			DiskChange::Modified => Self::Modified,
+			DiskChange::Deleted => Self::Deleted,
+			DiskChange::Reloaded => Self::Reloaded,
+			DiskChange::Binary => Self::Binary,
+		}
+	}
+}
+
+impl TryFrom<pb::reply::DiskChange> for DiskChange {
+	type Error = DecodeError;
+
+	/// Unspecified is malformed.
+	fn try_from(kind: pb::reply::DiskChange) -> Result<Self, DecodeError> {
+		use pb::reply::DiskChange as Wire;
+		Ok(match kind {
+			Wire::Unspecified => return Err(DecodeError::Malformed),
+			Wire::Modified => Self::Modified,
+			Wire::Deleted => Self::Deleted,
+			Wire::Reloaded => Self::Reloaded,
+			Wire::Binary => Self::Binary,
+		})
+	}
+}
+
+impl From<&Stat> for pb::Stat {
+	fn from(stat: &Stat) -> Self {
+		Self {
+			kind:      match stat.kind {
+				EntryKind::File => pb::stat::Kind::File,
+				EntryKind::Dir => pb::stat::Kind::Dir,
+				EntryKind::Other => pb::stat::Kind::Other,
+			} as i32,
+			size:      stat.size,
+			mtime:     stat.mtime,
+			read_only: stat.read_only,
+		}
+	}
+}
+
+impl TryFrom<pb::Stat> for Stat {
+	type Error = DecodeError;
+
+	/// An unspecified kind is malformed, one this build does not know
+	/// unknown.
+	fn try_from(stat: pb::Stat) -> Result<Self, DecodeError> {
+		use pb::stat::Kind;
+		Ok(Self {
+			kind:      match Kind::try_from(stat.kind).map_err(|_| DecodeError::Unknown)? {
+				Kind::Unspecified => return Err(DecodeError::Malformed),
+				Kind::File => EntryKind::File,
+				Kind::Dir => EntryKind::Dir,
+				Kind::Other => EntryKind::Other,
+			},
+			size:      stat.size,
+			mtime:     stat.mtime,
+			read_only: stat.read_only,
+		})
+	}
+}
+
+impl From<&Error> for pb::Error {
+	fn from(error: &Error) -> Self {
+		use pb::error::Kind;
+		let (kind, size, message) = match error {
+			Error::NotFound => (Kind::NotFound, 0, String::new()),
+			Error::Denied => (Kind::Denied, 0, String::new()),
+			Error::Directory => (Kind::Directory, 0, String::new()),
+			Error::NotFile => (Kind::NotFile, 0, String::new()),
+			Error::TooLarge(size) => (Kind::TooLarge, *size, String::new()),
+			Error::Binary(size) => (Kind::Binary, *size, String::new()),
+			Error::MissingParent => (Kind::MissingParent, 0, String::new()),
+			Error::Io(message) => (Kind::Io, 0, message.clone()),
+		};
+		Self { kind: kind as i32, size, message }
+	}
+}
+
+impl TryFrom<pb::Error> for Error {
+	type Error = DecodeError;
+
+	/// An unspecified kind is malformed, one this build does not know
+	/// unknown.
+	fn try_from(error: pb::Error) -> Result<Self, DecodeError> {
+		use pb::error::Kind;
+		Ok(match Kind::try_from(error.kind).map_err(|_| DecodeError::Unknown)? {
+			Kind::Unspecified => return Err(DecodeError::Malformed),
+			Kind::NotFound => Self::NotFound,
+			Kind::Denied => Self::Denied,
+			Kind::Directory => Self::Directory,
+			Kind::NotFile => Self::NotFile,
+			Kind::TooLarge => Self::TooLarge(error.size),
+			Kind::Binary => Self::Binary(error.size),
+			Kind::MissingParent => Self::MissingParent,
+			Kind::Io => Self::Io(error.message),
+		})
+	}
+}
+
+impl From<&GitBases> for pb::GitBases {
+	fn from(bases: &GitBases) -> Self {
+		Self { index: bases.index.clone(), head: bases.head.clone(), stage: bases.stage }
+	}
+}
+
+impl From<pb::GitBases> for GitBases {
+	fn from(bases: pb::GitBases) -> Self {
+		Self { index: bases.index, head: bases.head, stage: bases.stage }
+	}
 }
 
 #[cfg(test)]
 mod tests {
+	use std::ops::Range;
+
 	use stencil_textbuf::encoding::{UTF_16LE, WINDOWS_1252};
 
 	use super::*;
@@ -983,10 +984,9 @@ mod tests {
 		ChangeSet::replace(base, range, text)
 	}
 
-	#[test]
-	fn every_file_message_round_trips_through_a_daemon_frame() {
-		let disk = Disk { mtime: -5, size: 1 << 40, inode: 99, hash: u64::MAX };
-		let meta = Meta {
+	/// A file's metadata with every field set.
+	fn meta() -> Meta {
+		Meta {
 			path:      String::from("/tmp/ünïcode path.rs"),
 			text:      TextMeta {
 				encoding:      UTF_16LE,
@@ -999,8 +999,14 @@ mod tests {
 			read_only: false,
 			clean:     true,
 			restored:  true,
-			disk:      Some(disk),
-		};
+			disk:      Some(Disk { mtime: -5, size: 1 << 40, inode: 99, hash: u64::MAX }),
+		}
+	}
+
+	#[test]
+	fn every_file_message_round_trips_through_a_daemon_frame() {
+		let meta = meta();
+		let disk = meta.disk.unwrap();
 		let requests = [
 			Request::Open { id: 1, path: String::from("~/a"), create: true },
 			Request::Resume {
@@ -1035,7 +1041,7 @@ mod tests {
 		];
 		for request in requests {
 			let framed = DaemonRequest::File(request);
-			assert_eq!(DaemonRequest::decode(&framed.encode()), Ok(framed));
+			assert_eq!(DaemonRequest::decode(Bytes::from(framed.encode())), Ok(framed));
 		}
 		let replies = [
 			Reply::Meta {
@@ -1065,7 +1071,13 @@ mod tests {
 				done:   8,
 				last:   true,
 			},
-			Reply::Bytes { id: 9, offset: 10, bytes: vec![0, 255, 1], size: 11, last: false },
+			Reply::Bytes {
+				id:     9,
+				offset: 10,
+				bytes:  Bytes::from_static(&[0, 255, 1]),
+				size:   11,
+				last:   false,
+			},
 			Reply::Edited {
 				handle:  12,
 				version: 13,
@@ -1090,7 +1102,7 @@ mod tests {
 				stat: Ok(Stat {
 					kind:      EntryKind::Dir,
 					size:      20,
-					mtime:     21,
+					mtime:     -21,
 					read_only: true,
 				}),
 			},
@@ -1121,30 +1133,68 @@ mod tests {
 		];
 		for reply in replies {
 			let framed = DaemonReply::File(reply);
-			assert_eq!(DaemonReply::decode(&framed.encode()), Ok(framed));
+			assert_eq!(DaemonReply::decode(Bytes::from(framed.encode())), Ok(framed));
 		}
 	}
 
 	#[test]
 	fn a_change_set_that_is_unsorted_or_past_its_base_is_malformed() {
-		let edit = |changes: &[(u64, u64, &str)], base: u64| {
-			let mut e = Enc::default();
-			e.u8(31);
-			e.u64(1);
-			e.u64(2);
-			e.u64(3);
-			e.u64(base);
-			e.u32(changes.len() as u32);
-			for &(start, end, text) in changes {
-				e.u64(start);
-				e.u64(end);
-				e.str(text);
-			}
-			DaemonRequest::decode(&e.0)
+		let edit = |edits: &[(u64, u64, &str)], base_len: u64| {
+			let edits = edits
+				.iter()
+				.map(|&(start, end, text)| pb::Edit { start, end, text: String::from(text) })
+				.collect();
+			Request::try_from(pb::Request {
+				kind: Some(pb::request::Kind::Edit(pb::request::Edit {
+					handle:  1,
+					base:    2,
+					seq:     3,
+					changes: Some(pb::ChangeSet { base_len, edits }),
+				})),
+			})
 		};
 		assert!(edit(&[(0, 1, "x"), (3, 4, "y")], 10).is_ok());
-		assert!(edit(&[(3, 4, "y"), (0, 1, "x")], 10).is_err());
-		assert!(edit(&[(0, 11, "x")], 10).is_err());
-		assert!(edit(&[(4, 2, "x")], 10).is_err());
+		assert_eq!(edit(&[(3, 4, "y"), (0, 1, "x")], 10), Err(DecodeError::Malformed));
+		assert_eq!(edit(&[(0, 11, "x")], 10), Err(DecodeError::Malformed));
+		assert_eq!(edit(&[(4, 2, "x")], 10), Err(DecodeError::Malformed));
+		// Touching edits coalesce; overlapping ones are malformed.
+		assert!(edit(&[(0, 1, "x"), (1, 3, "y")], 10).is_ok());
+		assert_eq!(edit(&[(0, 2, "x"), (1, 3, "y")], 10), Err(DecodeError::Malformed));
+	}
+
+	#[test]
+	fn a_newer_peers_values_are_unknown_and_broken_ones_malformed() {
+		let failed = |kind: i32| {
+			Reply::try_from(pb::Reply {
+				kind: Some(pb::reply::Kind::Failed(pb::reply::Failed {
+					id:    1,
+					error: Some(pb::Error { kind, size: 0, message: String::new() }),
+				})),
+			})
+		};
+		assert_eq!(failed(99), Err(DecodeError::Unknown));
+		assert_eq!(failed(0), Err(DecodeError::Malformed));
+		assert_eq!(failed(1), Ok(Reply::Failed { id: 1, error: Error::NotFound }));
+		assert_eq!(Reply::try_from(pb::Reply { kind: None }), Err(DecodeError::Unknown));
+		assert_eq!(Request::try_from(pb::Request { kind: None }), Err(DecodeError::Unknown));
+		// A reply whose required message is missing.
+		let bare = pb::reply::Kind::Meta(pb::reply::Meta { id: 1, ..Default::default() });
+		assert_eq!(Reply::try_from(pb::Reply { kind: Some(bare) }), Err(DecodeError::Malformed));
+		// Text that is not UTF-8.
+		let chunk = pb::reply::Kind::Chunk(pb::reply::Chunk {
+			text: Bytes::from_static(&[0xff]),
+			..Default::default()
+		});
+		assert_eq!(Reply::try_from(pb::Reply { kind: Some(chunk) }), Err(DecodeError::Malformed));
+	}
+
+	#[test]
+	fn a_meta_with_an_unknown_encoding_or_no_line_endings_is_malformed() {
+		let good = pb::Meta::from(&meta());
+		assert_eq!(Meta::try_from(good.clone()), Ok(meta()));
+		let unknown = pb::Meta { encoding: String::from("ebcdic-2026"), ..good.clone() };
+		assert_eq!(Meta::try_from(unknown), Err(DecodeError::Malformed));
+		assert_eq!(Meta::try_from(pb::Meta { eol: 0, ..good.clone() }), Err(DecodeError::Malformed));
+		assert_eq!(Meta::try_from(pb::Meta { newline: 77, ..good }), Err(DecodeError::Unknown));
 	}
 }

@@ -58,6 +58,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use bytes::Bytes;
+
 use super::{
 	client::start_daemon,
 	identity::Identity,
@@ -756,10 +758,11 @@ fn forward(
 		let ws::Message::Binary(frame) = message else {
 			return Err(broken("the wire carries binary messages"));
 		};
+		let frame = Bytes::from(frame);
 		let payload = frame
 			.split_first_chunk::<4>()
 			.filter(|(len, payload)| u32::from_le_bytes(**len) as usize == payload.len())
-			.map(|(_, payload)| payload)
+			.map(|_| frame.slice(4..))
 			.ok_or_else(|| broken("a message is one length-prefixed frame"))?;
 		match Request::decode(payload) {
 			Ok(Request::Hello { version, kind: ClientKind::Window, window, .. }) => {
@@ -777,6 +780,8 @@ fn forward(
 			// A browser tab drives no pages (scripts' browser ops never go to
 			// it) and never stops the daemon its host runs.
 			Ok(Request::Browsers | Request::Stop) => {},
+			// Anything else, a newer protocol's message included, is the
+			// daemon's to read.
 			_ => daemon.write_all(&frame)?,
 		}
 	}

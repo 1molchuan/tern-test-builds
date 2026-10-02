@@ -28,6 +28,7 @@ use std::{
 #[cfg(not(target_arch = "wasm32"))]
 use std::{path::Path, thread, time::Instant};
 
+use bytes::Bytes;
 use kanal::{ReceiveErrorTimeout, Receiver, Sender};
 use parking_lot::Mutex;
 use stencil_files::proto as fs;
@@ -38,9 +39,9 @@ use stencil_term::{
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::transport::{self, Stream};
-#[cfg(not(target_arch = "wasm32"))]
-use super::wire::ClientKind;
 pub use super::wire::Depth;
+#[cfg(not(target_arch = "wasm32"))]
+use super::wire::{ClientKind, DecodeError};
 use super::{
 	identity::Identity,
 	wire::{self, Event, Events, Inspect, ProcessInfo, Reply, Request, Spawn, Until},
@@ -78,20 +79,20 @@ pub struct Welcome {
 	/// The commit the daemon's build was made from (`None`: a development
 	/// build).
 	pub build:    Option<String>,
+	/// The daemon's protocol level ([`wire::VERSION`] of its build).
+	pub version:  u32,
 }
 
-/// This machine's daemon refused this build's protocol: another build's
-/// `tern daemon` still holds the socket.
+/// An older build's daemon holds the socket: it hung up on the hello
+/// without a word (every daemon before protocol 12 reads one as malformed).
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stale {
-	/// The protocol it speaks.
-	pub protocol: u32,
 	/// Its process: the socket's peer credentials, the pipe's server on
 	/// Windows; `None` where the platform does not say.
-	pub pid:      Option<u32>,
-	/// Its refusal, as sent.
-	pub reason:   String,
+	pub pid:    Option<u32>,
+	/// What happened, for the user.
+	pub reason: String,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -104,32 +105,13 @@ impl std::fmt::Display for Stale {
 #[cfg(not(target_arch = "wasm32"))]
 impl std::error::Error for Stale {}
 
-/// The daemon hung up on the hello without answering
-/// ([`ConnectError::HungUp`]).
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug)]
-struct HungUp;
-
-#[cfg(not(target_arch = "wasm32"))]
-impl std::fmt::Display for HungUp {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str("the session daemon hung up without answering")
-	}
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl std::error::Error for HungUp {}
-
 /// Why attaching to this machine's daemon failed.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub enum ConnectError {
-	/// Another build's daemon holds the socket ([`Client::replace`]).
+	/// An older build's daemon holds the socket and hung up on the hello
+	/// ([`Client::replace`]).
 	Stale(Stale),
-	/// A daemon holds the socket but hung up on the hello without
-	/// answering: one from before window keys reads a keyed hello as
-	/// malformed.
-	HungUp,
 	/// Nothing answered, or the handshake broke.
 	Failed(String),
 }
@@ -139,7 +121,6 @@ impl std::fmt::Display for ConnectError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
 			Self::Stale(stale) => f.write_str(&stale.reason),
-			Self::HungUp => std::fmt::Display::fmt(&HungUp, f),
 			Self::Failed(reason) => f.write_str(reason),
 		}
 	}
@@ -147,14 +128,11 @@ impl std::fmt::Display for ConnectError {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl From<io::Error> for ConnectError {
-	/// Recovers the [`Stale`] or [`HungUp`] [`Client::connect_as`] wraps in
-	/// its error.
+	/// Recovers the [`Stale`] [`Client::connect_as`] wraps in its error.
 	fn from(error: io::Error) -> Self {
 		let inner = error.get_ref();
 		if let Some(stale) = inner.and_then(|inner| inner.downcast_ref::<Stale>()) {
 			Self::Stale(stale.clone())
-		} else if inner.is_some_and(|inner| inner.is::<HungUp>()) {
-			Self::HungUp
 		} else {
 			Self::Failed(error.to_string())
 		}
@@ -169,7 +147,7 @@ pub enum Update {
 		/// The pane.
 		pane:  u64,
 		/// The scrollback snapshot.
-		bytes: Vec<u8>,
+		bytes: Bytes,
 	},
 	/// Another window changed the structure (JSON).
 	Layout(String),
@@ -255,7 +233,7 @@ impl Transport for Socket {
 /// A pane's screen that arrived before the session built its terminal.
 struct Pending {
 	/// [`Screen::save`] bytes.
-	screen: Vec<u8>,
+	screen: Bytes,
 	/// The screen's size.
 	size:   (u16, u16),
 	/// Where its output queues meanwhile.
@@ -423,7 +401,7 @@ impl Shared {
 		(cols, rows): (u16, u16),
 		exited: Option<i32>,
 		keep_open: bool,
-		screen: Vec<u8>,
+		screen: Bytes,
 	) {
 		let inbox = Inbox::new();
 		let known = self.inboxes.lock().insert(pane, inbox.clone()).is_some();
@@ -517,7 +495,7 @@ impl Shared {
 				let conn = self.conn.load(Ordering::Relaxed);
 				self.push(Update::BrowserCall { call, json, conn });
 			},
-			Reply::Welcome { .. } | Reply::Refused(_) | Reply::Identity(_) => {},
+			Reply::Welcome { .. } | Reply::Identity(_) => {},
 		}
 	}
 
@@ -632,11 +610,9 @@ impl Client {
 	/// ([`super::socket_path`]) if one runs.
 	///
 	/// # Errors
-	/// [`ConnectError::Stale`] when another build's daemon refuses this
-	/// window's protocol; [`ConnectError::HungUp`] when it hangs up on the
-	/// hello (a daemon from before window keys, for a keyed `window`);
-	/// [`ConnectError::Failed`] when none answers, it refuses for another
-	/// reason or the handshake breaks.
+	/// [`ConnectError::Stale`] when an older build's daemon hangs up on
+	/// the hello (one from before protocol 12 reads it as malformed);
+	/// [`ConnectError::Failed`] when none answers or the handshake breaks.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn connect_running(window: &str) -> Result<(Self, Welcome), ConnectError> {
 		let path = super::socket_path()
@@ -777,7 +753,7 @@ impl Client {
 	///
 	/// # Errors
 	/// When nothing listens there (or, on Windows, another user serves the
-	/// pipe), the daemon refuses this client or the handshake breaks.
+	/// pipe), an older daemon hangs up ([`Stale`]) or the handshake breaks.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn connect_as(socket: &Path, kind: ClientKind, window: &str) -> io::Result<(Self, Welcome)> {
 		let _span = tracing::debug_span!(
@@ -800,10 +776,10 @@ impl Client {
 			}
 			.encode(),
 		)?;
-		let malformed = |_| io::Error::new(io::ErrorKind::InvalidData, "malformed daemon message");
+		let malformed = |e: DecodeError| io::Error::new(io::ErrorKind::InvalidData, e);
 		let first = match wire::read_frame(&mut stream) {
 			Ok(first) => first,
-			// A daemon from before window keys reads a keyed hello as
+			// A daemon from before protocol 12 reads a protobuf hello as
 			// malformed and hangs up without a word.
 			Err(error)
 				if matches!(
@@ -811,30 +787,23 @@ impl Client {
 					io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
 				) =>
 			{
-				return Err(io::Error::new(error.kind(), HungUp));
+				return Err(io::Error::new(error.kind(), Stale {
+					pid:    peer,
+					reason: "the session daemon hung up on the hello: it is an older Tern's".into(),
+				}));
 			},
 			Err(error) => return Err(error),
 		};
-		let first = Reply::decode(&first).map_err(malformed)?;
-		let (ids, layout, panes, identity, conn, build) = match first {
-			Reply::Welcome { ids, layout, panes, identity, conn, build } => {
-				(ids, layout, panes, identity, conn, build)
-			},
-			Reply::Refused(reason) => {
-				let Some(protocol) = wire::refused_protocol(&reason) else {
-					return Err(io::Error::other(reason));
-				};
-				return Err(io::Error::other(Stale { protocol, pid: peer, reason }));
-			},
-			_ => {
-				return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
-			},
+		let first = Reply::decode(Bytes::from(first)).map_err(malformed)?;
+		let Reply::Welcome { ids, layout, panes, identity, conn, build, version } = first else {
+			return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
 		};
 		let shared = Arc::new(Shared::new(Box::new(Socket(Mutex::new(stream.try_clone()?)))));
 		shared.welcomed(conn);
 		tracing::debug!(id = conn, kind = ?kind, "daemon connection welcomed");
 		for _ in 0..panes {
-			let reply = Reply::decode(&wire::read_frame(&mut stream)?).map_err(malformed)?;
+			let reply =
+				Reply::decode(Bytes::from(wire::read_frame(&mut stream)?)).map_err(malformed)?;
 			shared.apply(reply);
 		}
 		stream.set_read_timeout(None)?;
@@ -843,9 +812,12 @@ impl Client {
 			.name("tern-daemon-client".into())
 			.spawn(move || {
 				loop {
-					match wire::read_frame(&mut stream).map(|p| Reply::decode(&p)) {
+					match wire::read_frame(&mut stream).map(|p| Reply::decode(Bytes::from(p))) {
 						Ok(Ok(reply)) => reader.apply(reply),
-						Ok(Err(error)) => {
+						Ok(Err(DecodeError::Unknown)) => {
+							tracing::debug!("reply of a newer protocol ignored");
+						},
+						Ok(Err(error @ DecodeError::Malformed)) => {
 							tracing::warn!(error = %error, "malformed daemon reply");
 						},
 						Err(error) => {
@@ -860,7 +832,7 @@ impl Client {
 					reader.wake();
 				}
 			})?;
-		Ok((Self { shared }, Welcome { ids, layout, identity, conn, build }))
+		Ok((Self { shared }, Welcome { ids, layout, identity, conn, build, version }))
 	}
 
 	/// This connection's id at the daemon: the `conn` of its entry in
@@ -935,7 +907,7 @@ impl Client {
 	pub fn input(&self, pane: u64, bytes: &[u8]) {
 		self
 			.shared
-			.send(&Request::Input { pane, bytes: bytes.to_vec() });
+			.send(&Request::Input { pane, bytes: Bytes::copy_from_slice(bytes) });
 	}
 
 	/// Resizes pane `pane` to `cols`×`rows` over a `width`×`height` pixel
@@ -1126,9 +1098,9 @@ impl Client {
 		self.shared.send(&Request::Layout(json));
 	}
 
-	/// Gives every program these colors ([`wire::encode_theme`]).
-	pub fn theme(&self, theme: Vec<u8>) {
-		self.shared.send(&Request::Theme(theme));
+	/// Gives every program these colors.
+	pub fn theme(&self, theme: stencil_term::Theme) {
+		self.shared.send(&Request::Theme(Box::new(theme)));
 	}
 
 	/// Tells the daemon's screens what to answer a surface `hello` with,
@@ -1576,7 +1548,7 @@ impl Link for PaneLink {
 	fn write(&mut self, bytes: &[u8]) {
 		self
 			.shared
-			.send(&Request::Input { pane: self.pane, bytes: bytes.to_vec() });
+			.send(&Request::Input { pane: self.pane, bytes: Bytes::copy_from_slice(bytes) });
 	}
 
 	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) {

@@ -18,6 +18,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Tern is about 20 MB smaller on disk: its builds no longer carry their symbol tables
+- Windows and session daemons of different Tern builds now work together: the daemon no longer has to be replaced after every update, Tern offers to restart it instead
 
 ### Fixed
 

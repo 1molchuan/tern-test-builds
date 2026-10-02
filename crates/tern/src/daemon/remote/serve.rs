@@ -34,6 +34,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use bytes::Bytes;
 use noq::{Endpoint, RecvStream, SendStream};
 use parking_lot::Mutex;
 use ssh_key::PublicKey;
@@ -58,7 +59,7 @@ use super::{
 use crate::{
 	daemon::{
 		identity::{self, Hop, Identity, Method, sanitize},
-		wire::{self, Request, Route},
+		wire::{self, Reply, Request, Route},
 	},
 	login_env::Account,
 };
@@ -1035,7 +1036,7 @@ fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<
 #[derive(Default)]
 struct Lanes {
 	/// Each stream's writer, by what it carries.
-	open:   HashMap<Route, mpsc::UnboundedSender<Vec<u8>>>,
+	open:   HashMap<Route, mpsc::UnboundedSender<Bytes>>,
 	/// Screen sharing sessions the client closed: what they still report is
 	/// dropped rather than opening their stream again (a client never reuses
 	/// a session id).
@@ -1072,9 +1073,12 @@ async fn upstream(
 ) -> io::Result<()> {
 	let mut greeted = false;
 	loop {
-		let payload = proto::read_frame(&mut recv, wire::MAX_FRAME).await?;
-		let payload = stamp(payload, &identity, &mut greeted)?;
-		if let Some(id) = wire::screen_closed(&payload) {
+		let payload = Bytes::from(proto::read_frame(&mut recv, wire::MAX_FRAME).await?);
+		// A newer protocol's request decodes to nothing here and passes
+		// as it is: the daemon decides what it is.
+		let request = Request::decode(payload.clone()).ok();
+		let payload = stamp(payload, request.as_ref(), &identity, &mut greeted)?;
+		if let Some(id) = request.as_ref().and_then(Request::closes_screen) {
 			let mut lanes = lanes.lock();
 			lanes.closed.insert(id);
 			// The writer finishes the stream when its sender drops.
@@ -1084,17 +1088,30 @@ async fn upstream(
 	}
 }
 
-/// A client request as the daemon hears it: the first must be a hello, and
-/// every hello carries the identity verified here (the client cannot claim
-/// one, nor skip the hello and act as the daemon's local user).
+/// A client request `payload` (decoded as `request`, `None` when this
+/// build cannot read it) as the daemon hears it: the first must be a
+/// hello, and every hello carries the identity verified here (the client
+/// cannot claim one, nor skip the hello and act as the daemon's local
+/// user).
 ///
 /// # Errors
 /// When a request comes before the hello.
-fn stamp(payload: Vec<u8>, identity: &Identity, greeted: &mut bool) -> io::Result<Vec<u8>> {
-	match Request::decode(&payload) {
-		Ok(Request::Hello { version, kind, window, .. }) => {
+fn stamp(
+	payload: Bytes,
+	request: Option<&Request>,
+	identity: &Identity,
+	greeted: &mut bool,
+) -> io::Result<Bytes> {
+	match request {
+		Some(Request::Hello { version, kind, window, .. }) => {
 			*greeted = true;
-			Ok(Request::Hello { version, identity: Some(identity.clone()), kind, window }.encode())
+			let hello = Request::Hello {
+				version:  *version,
+				identity: Some(identity.clone()),
+				kind:     *kind,
+				window:   window.clone(),
+			};
+			Ok(Bytes::from(hello.encode()))
 		},
 		_ if !*greeted => {
 			Err(io::Error::new(io::ErrorKind::InvalidData, "a request before the hello"))
@@ -1113,8 +1130,10 @@ async fn downstream(
 ) -> io::Result<()> {
 	let control = writer(async move { Ok(send) });
 	loop {
-		let payload = proto::read_frame(&mut from_daemon, wire::MAX_FRAME).await?;
-		let Some(route) = wire::route_of(&payload) else {
+		let payload = Bytes::from(proto::read_frame(&mut from_daemon, wire::MAX_FRAME).await?);
+		// A reply this build cannot read goes down control: the client
+		// decides what it is.
+		let Some(route) = Reply::decode(payload.clone()).ok().and_then(|r| r.route()) else {
 			control
 				.send(payload)
 				.map_err(|_| io::Error::other("the control stream closed"))?;
@@ -1147,8 +1166,8 @@ async fn downstream(
 /// channel (so one slow stream never holds up the others).
 fn writer(
 	open: impl Future<Output = io::Result<SendStream>> + Send + 'static,
-) -> mpsc::UnboundedSender<Vec<u8>> {
-	let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+) -> mpsc::UnboundedSender<Bytes> {
+	let (tx, mut rx) = mpsc::unbounded_channel::<Bytes>();
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
 			let mut stream = match open.await {
@@ -1281,22 +1300,25 @@ mod tests {
 			hops: vec![Hop::new("SHA256:k", Method::SshKey, "192.0.2.1", "server", "can")],
 		};
 		let mut greeted = false;
-		let whoami = Request::Whoami { pane: 1 }.encode();
-		assert!(
-			stamp(whoami.clone(), &identity, &mut greeted).is_err(),
-			"no requests before the hello"
-		);
+		let mut stamp = |payload: &Bytes| {
+			let request = Request::decode(payload.clone()).ok();
+			stamp(payload.clone(), request.as_ref(), &identity, &mut greeted)
+		};
+		let whoami = Bytes::from(Request::Whoami { pane: 1 }.encode());
+		assert!(stamp(&whoami).is_err(), "no requests before the hello");
 		let cli = wire::ClientKind::Cli;
-		let claimed = Request::Hello {
-			version:  wire::VERSION,
-			identity: Some(Identity::local()),
-			kind:     cli,
-			window:   String::from("2"),
-		}
-		.encode();
-		let heard = stamp(claimed, &identity, &mut greeted).expect("hello passes");
+		let claimed = Bytes::from(
+			Request::Hello {
+				version:  wire::VERSION,
+				identity: Some(Identity::local()),
+				kind:     cli,
+				window:   String::from("2"),
+			}
+			.encode(),
+		);
+		let heard = stamp(&claimed).expect("hello passes");
 		assert_eq!(
-			Request::decode(&heard),
+			Request::decode(heard),
 			Ok(Request::Hello {
 				version:  wire::VERSION,
 				identity: Some(identity.clone()),
@@ -1304,7 +1326,7 @@ mod tests {
 				window:   String::from("2"),
 			})
 		);
-		assert_eq!(stamp(whoami.clone(), &identity, &mut greeted).expect("after the hello"), whoami);
+		assert_eq!(stamp(&whoami).expect("after the hello"), whoami);
 	}
 
 	#[test]

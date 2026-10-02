@@ -215,7 +215,7 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 		args:      vec![String::from("-i")],
 		cols:      80,
 		rows:      24,
-		theme:     Vec::new(),
+		theme:     None,
 		keep_open: false,
 		prompt:    None,
 	});

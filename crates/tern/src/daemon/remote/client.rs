@@ -15,6 +15,7 @@ use std::{
 	time::Duration,
 };
 
+use bytes::Bytes;
 use kanal::Sender;
 use noq::{RecvStream, SendStream};
 use parking_lot::Mutex;
@@ -32,7 +33,7 @@ use super::{
 use crate::daemon::{
 	client::{Client, LinkState, Shared, Transport, Update, Welcome},
 	identity::Identity,
-	wire::{self, ClientKind, Reply, Request},
+	wire::{self, ClientKind, DecodeError, Reply, Request},
 };
 
 /// How a client proves who it is.
@@ -744,14 +745,18 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
 			while let Ok(payload) = proto::read_frame(&mut control, wire::MAX_FRAME).await {
-				match Reply::decode(&payload) {
+				let bytes = payload.len();
+				match Reply::decode(Bytes::from(payload)) {
 					Ok(reply) => {
 						if tx_control.send(reply).is_err() {
 							return;
 						}
 					},
-					Err(error) => {
-						tracing::warn!(error = %error, bytes = payload.len(), "malformed remote control reply");
+					Err(DecodeError::Unknown) => {
+						tracing::debug!("reply of a newer protocol ignored");
+					},
+					Err(error @ DecodeError::Malformed) => {
+						tracing::warn!(error = %error, bytes, "malformed remote control reply");
 					},
 				}
 			}
@@ -769,14 +774,18 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 							return;
 						}
 						while let Ok(payload) = proto::read_frame(&mut stream, wire::MAX_FRAME).await {
-							match Reply::decode(&payload) {
+							let bytes = payload.len();
+							match Reply::decode(Bytes::from(payload)) {
 								Ok(reply) => {
 									if tx.send(reply).is_err() {
 										return;
 									}
 								},
-								Err(error) => {
-									tracing::warn!(error = %error, bytes = payload.len(), "malformed remote stream reply");
+								Err(DecodeError::Unknown) => {
+									tracing::debug!("reply of a newer protocol ignored");
+								},
+								Err(error @ DecodeError::Malformed) => {
+									tracing::warn!(error = %error, bytes, "malformed remote stream reply");
 								},
 							}
 						}
@@ -800,11 +809,10 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 	let mut snapshots = 0;
 	let (welcome, panes) = loop {
 		match session.replies.recv().await.ok_or_else(closed)? {
-			Reply::Welcome { ids, layout, panes, identity, conn, build } => {
+			Reply::Welcome { ids, layout, panes, identity, conn, build, version } => {
 				shared.upgrade().ok_or_else(closed)?.welcomed(conn);
-				break (Welcome { ids, layout, identity, conn, build }, panes);
+				break (Welcome { ids, layout, identity, conn, build, version }, panes);
 			},
-			Reply::Refused(reason) => return Err(ConnectError::Protocol(reason)),
 			other => {
 				snapshots += u32::from(matches!(other, Reply::Snapshot { .. }));
 				shared.upgrade().ok_or_else(closed)?.apply(other);

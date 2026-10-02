@@ -264,7 +264,7 @@ impl Socket {
 		};
 		let len = u32::from_le_bytes(frame[..4].try_into().expect("a prefix")) as usize;
 		assert_eq!(len, frame.len() - 4, "one message is one whole frame");
-		Reply::decode(&frame[4..]).expect("a reply")
+		Reply::decode(bytes::Bytes::from(frame).slice(4..)).expect("a reply")
 	}
 }
 
@@ -386,7 +386,7 @@ fn the_api_scripts_what_windows_show_and_pushes_events() {
 		args:      vec![String::from("-i")],
 		cols:      80,
 		rows:      24,
-		theme:     Vec::new(),
+		theme:     None,
 		keep_open: false,
 		prompt:    None,
 	});
@@ -482,7 +482,7 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 		args:      vec![String::from("-c"), String::from("echo wire-$((6*7)); sleep 5")],
 		cols:      80,
 		rows:      24,
-		theme:     Vec::new(),
+		theme:     None,
 		keep_open: false,
 		prompt:    None,
 	}));
