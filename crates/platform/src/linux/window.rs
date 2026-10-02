@@ -1021,15 +1021,9 @@ impl Win {
 		if self.webviews.focused().is_some() && self.key_to_page(code, down, key, held) {
 			return;
 		}
-		let consumed = self.dispatch(Event::Key {
-			key,
-			code: super::keyboard::virtual_key(code),
-			unshifted,
-			chars,
-			mods,
-			repeat,
-			down,
-		});
+		let at = super::keyboard::virtual_key(code);
+		let consumed =
+			self.dispatch(Event::Key { key, code: at, unshifted, chars, mods, repeat, down });
 		if !down {
 			return;
 		}
@@ -1039,7 +1033,9 @@ impl Win {
 			}
 			return;
 		}
-		let accelerated = find_accelerator(&self.menu.borrow(), key, mods, Keymap::Pc).cloned();
+		// Chords by their US keys on non-Latin layouts (Ctrl+С copies).
+		let chord = vk::latin_key(key, at);
+		let accelerated = find_accelerator(&self.menu.borrow(), chord, mods, Keymap::Pc).cloned();
 		let page = self.webviews.focused().is_some();
 		// A focused page edits its own text: the Edit menu's roles reach it
 		// as their keys, like the first responder on macOS.
@@ -1069,7 +1065,7 @@ impl Win {
 		} else {
 			TextInput::Off
 		};
-		match conventions::binding(key, held, Keymap::Pc, text_input) {
+		match conventions::binding(chord, held, Keymap::Pc, text_input) {
 			Some(Binding::Menu(command)) => {
 				self.dispatch(Event::Command(command));
 				return;
@@ -1082,7 +1078,7 @@ impl Win {
 			},
 			None => {},
 		}
-		if let Some(command) = clipboard_command(key, held) {
+		if let Some(command) = clipboard_command(chord, held) {
 			self.dispatch(Event::Command(command));
 			return;
 		}

@@ -36,7 +36,7 @@ use stencil_color::Rgba8;
 use stencil_image::{Bitmap, Format, Info, svg::Svg};
 use stencil_kit::{MenuItem, motion::fling::VelocityTracker, toast};
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, KeyPress, NodeId, PointerButton, PointerType, ScrollPhase, Ui,
+	Event, EventKind, HasUi, Key, NodeId, PointerButton, PointerType, ScrollPhase, Ui,
 	paint::to_local, ui,
 };
 
@@ -1156,7 +1156,8 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if app.keeps(&press) || app.ui().closest(ev.target, "input,textarea").is_some() {
 		return;
 	}
-	let KeyPress { key, mods, .. } = press;
+	// Letter keys on any layout: a non-Latin letter reads as its US key.
+	let (key, mods) = (press.latin_key(), press.mods);
 	let chord = mods.meta || mods.ctrl;
 	let plain = !mods.meta && !mods.ctrl && !mods.alt;
 	let handled = match key {

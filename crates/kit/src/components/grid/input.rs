@@ -526,6 +526,10 @@ impl Grid {
 			return;
 		}
 		let plain = !mods.meta && !mods.ctrl && !mods.alt;
+		// ⌘A / Ctrl+A on any layout: a non-Latin letter reads as its US key.
+		let select_all = ev
+			.key_press()
+			.is_some_and(|p| p.latin_key() == Key::Char('a'));
 		match key {
 			Key::Enter if plain && !mods.shift => self.start_edit(ui, model, here, None),
 			Key::Escape if plain => {
@@ -536,7 +540,7 @@ impl Grid {
 				self.mark(ui);
 				self.outbox.push(GridEvent::Selection);
 			},
-			Key::Char('a') if (mods.meta || mods.ctrl) && !mods.shift && !mods.alt => {
+			Key::Char(_) if select_all && (mods.meta || mods.ctrl) && !mods.shift && !mods.alt => {
 				self.select_all(ui);
 				self.outbox.push(GridEvent::Selection);
 			},

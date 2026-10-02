@@ -21,7 +21,7 @@ use super::{
 use crate::{
 	EditCommand, Event, Key, Modifiers, MouseButton, Pointer, PointerKind, Role, ScrollPhase,
 	conventions::{self, Binding, Held, MultiClick, Press, TextInput},
-	input::{LINE_PIXELS, utf16_to_byte},
+	input::{LINE_PIXELS, utf16_to_byte, vk},
 	menu::{self, Command},
 };
 
@@ -436,9 +436,10 @@ fn key_down(shared: &Shared, event: &web_sys::Event) {
 	let key = input::key(event, shared.keymap);
 	let held = Held::of_key(event);
 	let mods = held.modifiers(shared.keymap);
+	let code = input::code(event, shared.keymap);
 	let translated = Event::Key {
 		key,
-		code: input::code(event, shared.keymap),
+		code,
 		unshifted: input::unshifted(event),
 		chars: input::characters(event, key),
 		mods,
@@ -449,7 +450,9 @@ fn key_down(shared: &Shared, event: &web_sys::Event) {
 		event.prevent_default();
 		return;
 	}
-	if menu_accelerator(shared, event, key, mods) {
+	// Chords by their US keys on non-Latin layouts (⌘Ф selects all).
+	let chord = vk::latin_key(key, code);
+	if menu_accelerator(shared, event, chord, mods) {
 		return;
 	}
 	let text_input = if shared.caret.get().is_some() {
@@ -457,7 +460,7 @@ fn key_down(shared: &Shared, event: &web_sys::Event) {
 	} else {
 		TextInput::Off
 	};
-	match conventions::binding(key, held, shared.keymap, text_input) {
+	match conventions::binding(chord, held, shared.keymap, text_input) {
 		Some(Binding::Menu(command)) => {
 			if shared.dispatch(Event::Command(command)) {
 				event.prevent_default();

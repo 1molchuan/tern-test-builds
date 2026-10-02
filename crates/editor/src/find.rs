@@ -581,7 +581,8 @@ fn field_key<A: EditorHost>(
 	ev: &mut Event,
 	in_replace: bool,
 ) {
-	let Some(key) = ev.key.clone() else {
+	// ⌘G / ⌥⌘F on any layout: a non-Latin letter reads as its US key.
+	let Some(key) = ev.key_press().map(|press| press.latin_key()) else {
 		return;
 	};
 	let m = ev.mods;

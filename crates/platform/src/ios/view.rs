@@ -999,7 +999,8 @@ impl StencilView {
 		if self.dispatch(stroke.event(chars, mods, true)) {
 			return true;
 		}
-		let key = stroke.key;
+		// Chords by their US keys on non-Latin layouts (⌘С copies).
+		let key = vk::latin_key(stroke.key, stroke.code);
 		let command =
 			menu::find_accelerator(&self.ivars().menu.borrow(), key, mods, Keymap::Apple).cloned();
 		if let Some(command) = command {

@@ -2307,7 +2307,6 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if app.grid_keeps(&pressed) {
 		return;
 	}
-	let key = pressed.key;
 	let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
 		return;
 	};
@@ -2323,7 +2322,7 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		}
 	});
 	let kitty = term.as_deref().is_some_and(|t| t.screen().key_flags() != 0);
-	let press = press(grid.options.keyboard, &key, ev.mods, composing, option, kitty);
+	let press = press(grid.options.keyboard, &pressed, composing, option, kitty);
 	let typed = !matches!(press, Press::Copy);
 	match press {
 		Press::App => return,
@@ -2344,7 +2343,7 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 					grid.follow();
 				}
 				grid.predict.key(stroke(key, mods), term.screen(), ui.now);
-				send_key(term, key, mods);
+				send_key(term, key, mods, pressed.us_char());
 			}
 		},
 		Press::Bytes(bytes) => {
@@ -2364,7 +2363,7 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 					} else {
 						TermKey::PageDown
 					};
-					send_key(term, code, Mods::SHIFT);
+					send_key(term, code, Mods::SHIFT, None);
 				} else {
 					let page = i32::from(screen.rows().saturating_sub(1).max(1));
 					grid.scroll_by(ui, term, dir * page);
@@ -3025,7 +3024,7 @@ fn scroll_by<A: TermHost>(
 		TermKey::Up
 	};
 	for _ in 0..count {
-		send_key(term, code, Mods::EMPTY);
+		send_key(term, code, Mods::EMPTY, None);
 	}
 	grid.draw(ui, term);
 }

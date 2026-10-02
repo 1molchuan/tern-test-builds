@@ -107,6 +107,7 @@ use crate::{
 	Image, Material, Menu, MouseButton, Point, Pointer, PointerKind, Rect, Role, ScrollPhase, Size,
 	Tray, WindowOptions,
 	conventions::{self, Binding, Keymap, MultiClick, Press, TextInput},
+	input::vk,
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
 
@@ -1439,11 +1440,13 @@ impl Shared {
 		if self.dispatch(event) {
 			return true;
 		}
+		// Chords by their US keys on non-Latin layouts (Ctrl+С copies).
+		let chord = vk::latin_key(logical, key.code());
 		let accelerated = self
 			.bar
 			.borrow()
 			.as_ref()
-			.and_then(|bar| find_accelerator(&bar.entries, logical, mods, Keymap::Pc).cloned());
+			.and_then(|bar| find_accelerator(&bar.entries, chord, mods, Keymap::Pc).cloned());
 		if let Some(command) = accelerated {
 			self.run_command(command);
 			return true;
@@ -1453,7 +1456,7 @@ impl Shared {
 		} else {
 			TextInput::Off
 		};
-		match conventions::binding(logical, held, Keymap::Pc, text_input) {
+		match conventions::binding(chord, held, Keymap::Pc, text_input) {
 			Some(Binding::Menu(command)) => return self.dispatch(Event::Command(command)),
 			Some(Binding::Text(command)) => {
 				if let Some(command) = command {
@@ -1463,7 +1466,7 @@ impl Shared {
 			},
 			None => {},
 		}
-		if let Some(command) = input::clipboard_command(logical, held) {
+		if let Some(command) = input::clipboard_command(chord, held) {
 			return self.dispatch(Event::Command(command));
 		}
 		if key.vk == VK_F11 && held == conventions::Held::default() {

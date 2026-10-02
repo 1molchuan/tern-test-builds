@@ -778,6 +778,37 @@ pub mod vk {
 			.map(|&(base, ..)| base)
 	}
 
+	/// `key` as menu accelerators and the Edit-menu and clipboard chords read
+	/// it: where the layout types a letter of a non-Latin alphabet (Cyrillic,
+	/// Greek, …), the character US ANSI key `code` types alone (upper case
+	/// where Shift made the letter so), so Ctrl+С copies on a Russian layout;
+	/// any other key as is. Apps read their shortcuts the same way
+	/// (`stencil_ui::KeyPress::latin_key`).
+	pub fn latin_key(key: Key, code: Option<u16>) -> Key {
+		let Key::Char(c) = key else {
+			return key;
+		};
+		// Letters outside the Latin blocks; Latin letters with diacritics
+		// (`é`, `ü`, `ı`) and dead keys' accents keep their own reading.
+		let latin = matches!(
+			c,
+			'\0'..='\u{36f}'
+				| '\u{1e00}'..='\u{1eff}'
+				| '\u{2c60}'..='\u{2c7f}'
+				| '\u{a720}'..='\u{a7ff}'
+				| '\u{ab30}'..='\u{ab6f}'
+				| '\u{ff21}'..='\u{ff5a}'
+		);
+		match code.and_then(ansi_char) {
+			Some(us) if c.is_alphabetic() && !latin => Key::Char(if c.is_uppercase() {
+				us.to_ascii_uppercase()
+			} else {
+				us
+			}),
+			_ => key,
+		}
+	}
+
 	/// The physical key and unshifted character a US ANSI keyboard reports
 	/// for a press of `key` ([`Event::Key`](crate::Event::Key)'s `code` and
 	/// `unshifted`): for synthesized presses, which name keys by what they
@@ -825,6 +856,19 @@ pub fn utf16_to_byte(text: &str, index: usize) -> usize {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn non_latin_letters_read_as_their_us_keys_for_chords() {
+		// Russian: Ctrl+С on US C copies, Ctrl+Shift+М on US V pastes.
+		assert_eq!(vk::latin_key(Key::Char('с'), Some(0x08)), Key::Char('c'));
+		assert_eq!(vk::latin_key(Key::Char('М'), Some(0x09)), Key::Char('V'));
+		assert_eq!(vk::latin_key(Key::Char('х'), Some(0x21)), Key::Char('['));
+		// Latin layouts and keys without a US key keep their own reading.
+		assert_eq!(vk::latin_key(Key::Char('a'), Some(0x0c)), Key::Char('a'), "AZERTY A on US Q");
+		assert_eq!(vk::latin_key(Key::Char('ü'), Some(0x21)), Key::Char('ü'));
+		assert_eq!(vk::latin_key(Key::Char('с'), None), Key::Char('с'));
+		assert_eq!(vk::latin_key(Key::Enter, Some(0x24)), Key::Enter);
+	}
 
 	#[test]
 	fn utf16_offsets_map_to_char_boundaries() {

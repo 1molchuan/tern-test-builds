@@ -1,6 +1,7 @@
 //! [`Shortcut`]: one key chord as keymaps spell it (`ctrl+shift+t`,
-//! `cmd+/`, `alt+f5`, `cmd+digit_1`), and the chords a key press may mean
-//! ([`Shortcut::pressed`]).
+//! `cmd+/`, `alt+f5`, `cmd+digit_1`), and the chords a key press may mean,
+//! tried as its physical key and characters, then as the US key at its
+//! position on layouts typing another alphabet ([`Shortcut::pressed`]).
 
 use std::{fmt, str::FromStr};
 
@@ -150,8 +151,12 @@ const NAMED: [(Key, &str, &[&str], &str); 14] = [
 /// `minus`, `equal`, `bracket_left`, `quote`, `intl_backslash`, …: W3C
 /// `code` names in snake case) or `f1`–`f20`;
 /// case-insensitive. Characters are what the
-/// layout types, never a US reading: `ctrl+shift+2` is the key typing `2`
-/// with ⌃⇧ held, and `cmd+plus` needs a key typing `+` without Shift.
+/// layout types, never a US reading on a Latin layout: `ctrl+shift+2` is
+/// the key typing `2` with ⌃⇧ held, and `cmd+plus` needs a key typing `+`
+/// without Shift. Where the layout types a letter of another alphabet
+/// (Cyrillic, Greek, …), a press also reads as the US character of its key
+/// ([`KeyPress::us_char`]), as browsers and native apps read it: `cmd+t` is
+/// ⌘ on the key typing Russian `е`.
 /// [`Display`](fmt::Display) prints the canonical form, which parses back.
 ///
 /// # Example
@@ -193,6 +198,65 @@ impl KeyPress {
 	pub fn new(key: Key, mods: Modifiers) -> Self {
 		Self { key, mods, physical: Physical::default() }
 	}
+
+	/// The character its key types alone on a US keyboard, where the layout
+	/// types a letter of a non-Latin alphabet on it (`t` for the key typing
+	/// Russian `е`, `[` for `х`): the reading shortcuts spelled in Latin
+	/// characters match on Cyrillic, Greek, Hebrew, … layouts. `None` on
+	/// Latin layouts (AZERTY, Dvorak, German, Turkish keep their own
+	/// characters) and for keys outside the main block.
+	pub fn us_char(&self) -> Option<char> {
+		let typed = match self.key {
+			Key::Char(c) => Some(c),
+			_ => None,
+		};
+		[typed, self.physical.unshifted]
+			.into_iter()
+			.flatten()
+			.any(non_latin_letter)
+			.then(|| self.physical.us())
+			.flatten()
+	}
+
+	/// The key as code matching characters reads it on any layout: a
+	/// non-Latin letter becomes its key's US character ([`KeyPress::us_char`];
+	/// upper case where Shift made the letter so), every other key stays.
+	pub fn latin_key(&self) -> Key {
+		match (&self.key, self.us_char()) {
+			(Key::Char(c), Some(us)) if c.is_uppercase() => Key::Char(us.to_ascii_uppercase()),
+			(Key::Char(_), Some(us)) => Key::Char(us),
+			(key, _) => key.clone(),
+		}
+	}
+}
+
+impl Physical {
+	/// What the key types alone on a US ANSI keyboard (`t` for
+	/// `kVK_ANSI_T`); `None` outside the main block or when the key is
+	/// unknown.
+	pub fn us(self) -> Option<char> {
+		let code = self.code?;
+		PHYSICAL
+			.iter()
+			.find(|&&(_, at, _)| at == code)
+			.map(|&(.., us)| us)
+	}
+}
+
+/// Whether `c` is a letter of an alphabet other than Latin (Cyrillic `е`,
+/// Greek, Hebrew, Arabic, kana, …); Latin letters with diacritics (`é`, `ü`,
+/// `ı`) and the accents of dead keys (`ˆ`) are not.
+fn non_latin_letter(c: char) -> bool {
+	c.is_alphabetic()
+		&& !matches!(
+			c,
+			'\0'..='\u{36f}'
+				| '\u{1e00}'..='\u{1eff}'
+				| '\u{2c60}'..='\u{2c7f}'
+				| '\u{a720}'..='\u{a7ff}'
+				| '\u{ab30}'..='\u{ab6f}'
+				| '\u{ff21}'..='\u{ff5a}'
+		)
 }
 
 /// Why a shortcut string does not parse.
@@ -221,16 +285,23 @@ impl std::error::Error for ShortcutError {}
 impl Shortcut {
 	/// The chords `press` may mean, in the order a keymap tries them: its
 	/// physical key, the character it typed, then the character its key
-	/// types alone. So on Turkish Q ⌃⇧3, which types `^`, is `ctrl+shift+^`
-	/// if bound, else `ctrl+shift+3`; on AZERTY ⌘ on the key typing `&` is
-	/// `cmd+digit_1` if bound, else `cmd+&`.
-	/// Modifiers stay as held (Shift too); either Option key is `alt`.
+	/// types alone; last, on a layout typing a non-Latin letter there, the
+	/// US character of its key ([`KeyPress::us_char`]). So on Turkish Q
+	/// ⌃⇧3, which types `^`, is `ctrl+shift+^` if bound, else
+	/// `ctrl+shift+3`; on AZERTY ⌘ on the key typing `&` is `cmd+digit_1` if
+	/// bound, else `cmd+&`; on Russian ⌘ on the key typing `е` is `cmd+е` if
+	/// bound, else `cmd+t`. Modifiers stay as held (Shift too); either Option
+	/// key is `alt`.
 	pub fn pressed(press: &KeyPress) -> impl Iterator<Item = Self> + use<> {
 		let mods = Modifiers { right_alt: false, ..press.mods };
 		let Physical { code, unshifted } = press.physical;
-		let keys =
-			[code.map(Key::Other), Some(fold(&press.key)), unshifted.map(|c| fold(&Key::Char(c)))];
-		let mut chords = SmallVec::<[Self; 3]>::new();
+		let keys = [
+			code.map(Key::Other),
+			Some(fold(&press.key)),
+			unshifted.map(|c| fold(&Key::Char(c))),
+			press.us_char().map(Key::Char),
+		];
+		let mut chords = SmallVec::<[Self; 4]>::new();
 		for key in keys.into_iter().flatten() {
 			let chord = Self { key, mods };
 			if !chords.contains(&chord) {
@@ -243,10 +314,12 @@ impl Shortcut {
 	/// The chord a shortcut recorder writes for `press`: the modifiers as
 	/// held (either Option key is `alt`) with the character the key types
 	/// alone, so ⌃⇧2 records `ctrl+shift+2` whatever ⇧2 types, else the key
-	/// pressed. `None` for a non-character key without a keycap: a modifier
-	/// alone, or a key no binding can name.
+	/// pressed. A key typing a non-Latin letter records its US character
+	/// ([`KeyPress::us_char`]: `cmd+t`, not `cmd+е`), which it matches on
+	/// every layout. `None` for a non-character key without a keycap: a
+	/// modifier alone, or a key no binding can name.
 	pub fn recorded(press: &KeyPress) -> Option<Self> {
-		let key = match (&press.key, press.physical.unshifted) {
+		let key = match (&press.key, press.us_char().or(press.physical.unshifted)) {
 			(Key::Char(_), Some(c)) => fold(&Key::Char(c)),
 			(key, _) => fold(key),
 		};
@@ -451,6 +524,70 @@ mod tests {
 	}
 
 	#[test]
+	fn non_latin_letters_also_read_as_the_us_key_after_the_layouts_own() {
+		let cmd = mods(false, false, false, true);
+		// Russian: ⌘ on the key typing `е` (US T), ⌘⇧ on the one typing `х`
+		// (US [).
+		assert_eq!(chords('е', cmd, 0x11, 'е'), ["cmd+key_t", "cmd+е", "cmd+t"]);
+		assert_eq!(chords('Х', mods(false, false, true, true), 0x21, 'х'), [
+			"shift+cmd+bracket_left",
+			"shift+cmd+х",
+			"shift+cmd+["
+		]);
+		// Greek ⌃⇧ on the key typing `κ` (US K), as PCs report Ctrl.
+		assert_eq!(chords('Κ', mods(false, false, true, true), 0x28, 'κ'), [
+			"shift+cmd+key_k",
+			"shift+cmd+κ",
+			"shift+cmd+k"
+		]);
+		// Latin layouts keep their own characters: AZERTY's `a` on US Q,
+		// Dvorak's `y` on US T, German `ü` on US [, Turkish `ı` on US I.
+		assert_eq!(chords('a', cmd, 0x0c, 'a'), ["cmd+key_q", "cmd+a"]);
+		assert_eq!(chords('y', cmd, 0x11, 'y'), ["cmd+key_t", "cmd+y"]);
+		assert_eq!(chords('ü', cmd, 0x21, 'ü'), ["cmd+bracket_left", "cmd+ü"]);
+		assert_eq!(chords('ı', cmd, 0x22, 'ı'), ["cmd+key_i", "cmd+ı"]);
+		// Without a physical key there is no US reading.
+		let synthesized = KeyPress::new(Key::Char('е'), cmd);
+		assert_eq!(Shortcut::pressed(&synthesized).collect::<Vec<_>>(), [parse("cmd+е")]);
+	}
+
+	#[test]
+	fn a_binding_spelled_in_the_layouts_letter_wins_over_the_us_reading() {
+		let cmd = mods(false, false, false, true);
+		let press = KeyPress {
+			key:      Key::Char('е'),
+			mods:     cmd,
+			physical: Physical { code: Some(0x11), unshifted: Some('е') },
+		};
+		let bound = [(parse("cmd+t"), "us"), (parse("cmd+е"), "russian")];
+		let first = Shortcut::pressed(&press).find_map(|chord| {
+			bound
+				.iter()
+				.find(|(s, _)| *s == chord)
+				.map(|&(_, name)| name)
+		});
+		assert_eq!(first, Some("russian"));
+		let us_only =
+			Shortcut::pressed(&press).find_map(|chord| (chord == bound[0].0).then_some("us"));
+		assert_eq!(us_only, Some("us"));
+	}
+
+	#[test]
+	fn latin_key_reads_non_latin_letters_as_their_us_keys() {
+		let press = |key, code, unshifted| KeyPress {
+			key,
+			mods: mods(false, false, false, true),
+			physical: Physical { code: Some(code), unshifted: Some(unshifted) },
+		};
+		assert_eq!(press(Key::Char('с'), 0x08, 'с').latin_key(), Key::Char('c'));
+		assert_eq!(press(Key::Char('С'), 0x08, 'с').latin_key(), Key::Char('C'));
+		assert_eq!(press(Key::Char('х'), 0x21, 'х').us_char(), Some('['));
+		assert_eq!(press(Key::Char('q'), 0x00, 'q').latin_key(), Key::Char('q'), "AZERTY Q on US A");
+		assert_eq!(press(Key::Char('ö'), 0x29, 'ö').us_char(), None);
+		assert_eq!(press(Key::Enter, 0x24, 'е').latin_key(), Key::Enter);
+	}
+
+	#[test]
 	fn recording_keeps_the_unshifted_character_and_skips_bare_modifiers() {
 		let record = |key, mods, code, unshifted| {
 			let physical = Physical { code: Some(code), unshifted };
@@ -461,6 +598,9 @@ mod tests {
 		// do.
 		assert_eq!(record(Key::Char('\''), cs, 0x13, Some('2')).as_deref(), Some("ctrl+shift+2"));
 		assert_eq!(record(Key::Char('T'), cs, 0x11, Some('t')).as_deref(), Some("ctrl+shift+t"));
+		// Russian: the key typing `е` records as US T, which it matches on
+		// every layout.
+		assert_eq!(record(Key::Char('Е'), cs, 0x11, Some('е')).as_deref(), Some("ctrl+shift+t"));
 		assert_eq!(record(Key::Left, cs, 0x7b, None).as_deref(), Some("ctrl+shift+left"));
 		// ⌘ held alone (kVK_Command) names no key.
 		assert_eq!(record(Key::Other(0x37), mods(false, false, false, true), 0x37, None), None);

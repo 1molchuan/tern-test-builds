@@ -56,7 +56,10 @@
 //! physical key (`cmd+digit_1`, `ctrl+key_a`, `alt+bracket_left`). A press
 //! tries its physical key, the character it typed, then the
 //! character its key types alone, so `ctrl+shift+2` is ⌃⇧2 whether ⇧2
-//! types `@` (US) or `'` (Turkish). Action names:
+//! types `@` (US) or `'` (Turkish); last, where the layout types a letter of
+//! another alphabet (Cyrillic, Greek, …), its key's US character, so `cmd+t`
+//! opens a tab on a Russian layout too, unless `cmd+е` is bound. Action
+//! names:
 //!
 //! - every palette command by its [`Command::id`] (`new_tab`, `split_right`,
 //!   `layout:rail`, `move_pane:left`, …);
@@ -1538,6 +1541,12 @@ mod tests {
 		// AZERTY: the digit row types `&` alone; ⌘ on it is still tab 1.
 		let cmd = Modifiers { meta: true, ..Modifiers::default() };
 		assert_eq!(first_of(&press('&', cmd, 0x12, '&')), Some(Action::Tab(0)));
+		// Russian: the letters read as their US keys, ⌘ on the key typing `е`
+		// (US T) opens a tab, `л` (US K) the palette, Ctrl+Shift+Е on PCs too.
+		assert_eq!(first_of(&press('е', cmd, 0x11, 'е')), run(Command::NewTab));
+		assert_eq!(first_of(&press('л', cmd, 0x28, 'л')), Some(Action::Palette));
+		assert_eq!(pc(press('Е', cs, 0x11, 'е')), run(Command::NewTab));
+		assert_eq!(pc(press('Ц', cs, 0x0d, 'ц')), run(Command::ClosePane));
 	}
 
 	#[test]

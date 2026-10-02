@@ -5,7 +5,7 @@
 //! [`super::EventKind::BeforeInput`]) or text field.
 
 use super::{
-	BeforeInput, EditCommand, Event, EventKind, Key, Modifiers, Physical, Preedit, UiOf,
+	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, Physical, Preedit, UiOf,
 	dispatch::dispatch, edit, field, focus, select,
 };
 use crate::{Document, NodeId, Tag};
@@ -65,7 +65,8 @@ pub(super) fn down<A: 'static>(
 	let tab_is_text = editing.is_some_and(|node| edit::takes_tab(doc, node));
 	let button = focused_button(doc).filter(|_| plain);
 	let textarea = focused.filter(|&n| plain && doc.node(n).tag() == Some(Tag::Textarea));
-	let default = match key {
+	// ⌘C copies on any layout: a non-Latin letter reads as its US key.
+	let default = match (KeyPress { key, mods, physical }).latin_key() {
 		Key::Tab if plain && !tab_is_text => focus::move_focus(doc, !mods.shift),
 		Key::Enter if textarea.is_some() => {
 			textarea.is_some_and(|node| field::command(doc, node, EditCommand::InsertNewline))
