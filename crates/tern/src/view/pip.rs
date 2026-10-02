@@ -25,7 +25,10 @@
 //! lands on an interruptible spring (response .42 s, ζ .82) sampled into
 //! keyframes the engine plays. Neighbors make room on the tab strip's
 //! spring. Size changes (focus growth, expand, pop out, dock) reveal the
-//! box at its larger size, so a terminal reflows once.
+//! box at its larger size, so a terminal reflows once, and start their
+//! motion only once the frame paying for that reflow is drawn
+//! ([`stencil_ui::Document::anim_defer_start`]): a long frame delays the
+//! motion instead of showing as a jump in it.
 //!
 //! **Tilt.** A glance `PiP` turns a few degrees to face its owner's center
 //! like a wraparound side monitor (perspective `rotateY`/`rotateX` about its
@@ -53,7 +56,7 @@ use stencil_kit::{
 	},
 };
 use stencil_ui::{
-	Component, Event, EventKind, NodeId, PointerButton, ScrollPhase, TimerId, Ui,
+	Component, Event, EventKind, NodeId, PointerButton, ScrollPhase, Ui,
 	anim::{AnimId, Fill},
 	css::{Property, TimingFunction},
 	gfx, ui,
@@ -312,14 +315,12 @@ struct Lean {
 #[derive(Clone, Copy, Debug)]
 struct Morph {
 	/// The `PiP`.
-	pane:  u64,
+	pane: u64,
 	/// Where the box stays laid out meanwhile (stage px; `None`: its new
 	/// place).
-	hold:  Option<gfx::Rect>,
-	/// Its animation.
-	anim:  AnimId,
-	/// Its end.
-	timer: TimerId,
+	hold: Option<gfx::Rect>,
+	/// Its animation (its finish ends the morph).
+	anim: AnimId,
 }
 
 /// A card on its way out of sight (stashing, its owner hiding): shown at
@@ -1650,28 +1651,42 @@ fn ease(app: &mut Tern, root: NodeId, p: &Placed, from: gfx::Rect, ms: f64) {
 	});
 }
 
-/// Marks `root` moving (views defer heavy work) and layered for `ms`, then
-/// settles it.
+/// Marks `root` moving and layered (its raster cached while it travels) for
+/// `ms`, then settles it.
 fn lift(app: &mut Tern, root: NodeId, pane: u64, ms: f64) {
 	app.ui.add_class(root, "pip-lift");
 	app.ui.add_class(root, "pip-moving");
-	app.ui.after(ms, move |app: &mut Tern| {
-		let flying = app
-			.pip
-			.flights
-			.iter()
-			.any(|f| f.pane == pane && app.ui.now < f.t0 + f.ms - 1.0);
-		let held = app.pip.drag.as_ref().is_some_and(|d| d.pane == pane);
-		if !app.ui.contains(root) || flying || held {
-			return;
+	app.ui
+		.after(ms, move |app: &mut Tern| settle(app, root, pane));
+}
+
+/// [`lift`] until morph `anim` finishes (its start waits for the frame that
+/// lays the card out, so its end is not known up front).
+fn lift_until(app: &mut Tern, root: NodeId, pane: u64, anim: AnimId) {
+	app.ui.add_class(root, "pip-lift");
+	app.ui.add_class(root, "pip-moving");
+	app.ui
+		.on_finish(anim, move |app: &mut Tern| settle(app, root, pane));
+}
+
+/// A lifted card's motion ended: unless another flight or the pointer
+/// carries it, it stops moving, and stays layered a moment longer.
+fn settle(app: &mut Tern, root: NodeId, pane: u64) {
+	let flying = app
+		.pip
+		.flights
+		.iter()
+		.any(|f| f.pane == pane && app.ui.now < f.t0 + f.ms - 1.0);
+	let held = app.pip.drag.as_ref().is_some_and(|d| d.pane == pane);
+	if !app.ui.contains(root) || flying || held {
+		return;
+	}
+	app.ui.remove_class(root, "pip-moving");
+	app.ui.after(LIFT_LINGER_MS, move |app: &mut Tern| {
+		let busy = app.ui.has_class(root, "pip-moving");
+		if app.ui.contains(root) && !busy {
+			app.ui.remove_class(root, "pip-lift");
 		}
-		app.ui.remove_class(root, "pip-moving");
-		app.ui.after(LIFT_LINGER_MS, move |app: &mut Tern| {
-			let busy = app.ui.has_class(root, "pip-moving");
-			if app.ui.contains(root) && !busy {
-				app.ui.remove_class(root, "pip-lift");
-			}
-		});
 	});
 }
 
@@ -1709,8 +1724,11 @@ fn arrive(app: &mut Tern, root: NodeId, p: &Placed) {
 			.set(Property::Opacity, "1")
 			.set(Property::Scale, "1"),
 	]);
-	app.ui
-		.animate(root, keys, timing(FADE_MS * 2.0, stencil_kit::motion::OUT, Fill::Backwards));
+	// Its first frame lays out the new card: the fade starts after it.
+	let anim =
+		app.ui
+			.animate(root, keys, timing(FADE_MS * 2.0, stencil_kit::motion::OUT, Fill::Backwards));
+	app.ui.anim_defer_start(anim);
 }
 
 /// The rect card `p` slides to when stashed against `side`: just past its
@@ -1787,13 +1805,14 @@ fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 
 /// A glance ↔ focus ↔ expanded change: the box is laid out at the larger
 /// size and shown as a rectangle growing from (or shrinking to) the
-/// anchored corner, the tilt easing with it. A terminal reflows once.
+/// anchored corner, the tilt easing with it. A terminal reflows once, in
+/// the frame before the motion starts (a deferred start: the time that
+/// frame takes never shows as a jump).
 fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 	catch(app, p.pane);
 	if let Some(at) = app.pip.morphs.iter().position(|m| m.pane == p.pane) {
 		let m = app.pip.morphs.remove(at);
 		app.ui.anim_cancel(m.anim);
-		app.ui.cancel_timer(m.timer);
 	}
 	rest(app, root, p);
 	if app.ui.reduced_motion {
@@ -1838,15 +1857,19 @@ fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 	}
 	freeze(app, p.pane, true);
 	let pane = p.pane;
-	let timer = app.ui.after(ms, move |app: &mut Tern| {
+	app.ui.on_finish(anim, move |app: &mut Tern| {
+	app.ui.anim_defer_start(anim);
 		app.pip.morphs.retain(|m| m.pane != pane);
 		freeze(app, pane, false);
-		app.render();
+		// A shrink lays the card out at its new size now.
+		if !grows {
+			app.render();
+		}
 	});
-	lift(app, root, pane, ms);
+	lift_until(app, root, pane, anim);
 	app.pip
 		.morphs
-		.push(Morph { pane, hold: (!grows).then_some(layout), anim, timer });
+		.push(Morph { pane, hold: (!grows).then_some(layout), anim });
 }
 
 /// Writes card `p`'s box held at `hold` (a shrink showing).
@@ -1899,11 +1922,12 @@ fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 		.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards));
 	freeze(app, p.pane, true);
 	let pane = p.pane;
-	let timer = app.ui.after(ms, move |app: &mut Tern| {
+	app.ui.on_finish(anim, move |app: &mut Tern| {
 		if let Some(at) = app.pip.morphs.iter().position(|m| m.pane == pane) {
 			let m = app.pip.morphs.remove(at);
 			app.ui.anim_cancel(m.anim);
 		}
+	app.ui.anim_defer_start(anim);
 		if let Some(root) = app.stage.pane_root(pane) {
 			app.ui.set_style_prop(root, "transform-origin", "50% 50%");
 			// Laid out at PiP size now: the tilt comes in from flat.
@@ -1914,10 +1938,8 @@ fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 		freeze(app, pane, false);
 		app.render();
 	});
-	lift(app, root, pane, ms);
-	app.pip
-		.morphs
-		.push(Morph { pane, hold: Some(from), anim, timer });
+	lift_until(app, root, pane, anim);
+	app.pip.morphs.push(Morph { pane, hold: Some(from), anim });
 }
 
 /// Eases card `p`'s tilt in from flat (after a morph that showed it flat).
@@ -1930,7 +1952,9 @@ fn tilt_in(app: &mut Tern, root: NodeId, p: &Placed) {
 		Frame::new().set(Property::Transform, "none"),
 		Frame::new().set(Property::Transform, transform_of((0.0, 0.0), rest_tilt(p), None)),
 	]);
-	app.ui
+	// It comes with the relayout at the card's new size.
+	let anim = app
+		.ui
 		.animate(root, keys, timing(220.0, stencil_kit::motion::OUT, Fill::Backwards));
 }
 
@@ -1939,6 +1963,7 @@ fn tilt_in(app: &mut Tern, root: NodeId, p: &Placed) {
 /// as it goes.
 fn dock_reveal(app: &mut Tern, b: &Placed) {
 	let Some(root) = app.stage.pane_root(b.pane) else {
+	app.ui.anim_defer_start(anim);
 		return;
 	};
 	let from = visual(app, b);
@@ -1980,15 +2005,17 @@ fn dock_reveal(app: &mut Tern, b: &Placed) {
 				format!("inset({top:.2}px {right:.2}px {bottom:.2}px {left:.2}px)"),
 			)
 	});
-	app.ui
+	let anim = app
+		.ui
 		.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
 	freeze(app, b.pane, true);
 	let pane = b.pane;
-	app.ui.after(ms, move |app: &mut Tern| {
+	app.ui.on_finish(anim, move |app: &mut Tern| {
 		freeze(app, pane, false);
 		app.render();
 	});
 }
+	app.ui.anim_defer_start(anim);
 
 /// Shows (`on`) a still of `PiP` `pane`'s page in place of its native web
 /// view while a morph scales or crops it; back to the live page after.
