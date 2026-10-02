@@ -227,6 +227,18 @@ impl Pane {
 		self.progress.is_some() || (self.running.is_some() && !self.reports)
 	}
 
+	/// Whether closing it ends more than an idle shell: its program is alive
+	/// and runs a command, is an agent, or names itself something other
+	/// than a shell (an editor that set its title).
+	pub fn runs_program(&self) -> bool {
+		self.body.is_program()
+			&& self.exited.is_none()
+			&& self.error.is_none()
+			&& (self.running.is_some()
+				|| self.command.is_some()
+				|| crate::program::Program::of(self) != crate::program::Program::Shell)
+	}
+
 	/// A browser block's page.
 	pub const fn page(&self) -> Option<&Page> {
 		match &self.body {
@@ -381,9 +393,12 @@ impl Pane {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Space {
 	/// Stable id.
-	pub id:   u64,
+	pub id:     u64,
 	/// What the user calls it ("drifting cedar").
-	pub name: String,
+	pub name:   String,
+	/// Locked by the user: closing it, its tabs or its blocks is refused
+	/// (`view::guard`), so a stray ⌘W cannot end its programs.
+	pub locked: bool,
 }
 
 /// A tab: panes in a split tree.
@@ -818,6 +833,24 @@ impl Session {
 	/// The index of the tab holding pane `id`.
 	fn tab_of(&self, id: u64) -> Option<usize> {
 		self.tabs.iter().position(|t| t.holds(id))
+	}
+
+	/// The space of the tab holding pane `id`.
+	pub fn pane_space(&self, id: u64) -> Option<u64> {
+		self.tab_of(id).map(|at| self.tabs[at].space)
+	}
+
+	/// Whether space `id` is locked against closing ([`Space::locked`]).
+	pub fn is_locked(&self, id: u64) -> bool {
+		self.spaces.iter().any(|s| s.id == id && s.locked)
+	}
+
+	/// Locks (or unlocks) space `id` against closing.
+	pub fn set_locked(&mut self, id: u64, locked: bool) {
+		if let Some(space) = self.spaces.iter_mut().find(|s| s.id == id && s.locked != locked) {
+			space.locked = locked;
+			self.touch();
+		}
 	}
 
 	/// What to call tab `tab`: its name, else its focused pane's label.

@@ -527,7 +527,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::Zoom.run(app); }}><i:expand/></button>
 				<button class="icon-btn tn-hb" title={Command::ClosePane.title()} aria-label="Close block"
 					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-					on:click={move |app: &mut Tern, _| { super::file::close_pane(app, id); }}><i:x/></button>
+					on:click={move |app: &mut Tern, _| { super::guard::close(app, super::guard::Target::Pane(id)); }}><i:x/></button>
 			</header>
 			<div ref=body class="tn-body"/>
 		</section>
@@ -1382,7 +1382,7 @@ fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane) {
 				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.restart(id); app.render(); }}>
 					<i:rewind/>{retry}<Kbds keys={&["↵"]}/>
 				</button>
-				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| { app.session.close_pane(id); app.render(); }}>
+				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| super::guard::close(app, super::guard::Target::Pane(id))}>
 					"Close"<Kbds keys={&Command::ClosePane.keys()}/>
 				</button>
 			</div>

@@ -329,8 +329,9 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 	if ev.button == PointerButton::Auxiliary {
 		ev.prevent();
 		ev.stop();
-		app.session.close_tab(index);
-		app.render();
+		if let Some(id) = app.session.tabs.get(index).map(|t| t.id) {
+			super::guard::close(app, super::guard::Target::Tab(id));
+		}
 		return;
 	}
 	app.session.select_tab(index);

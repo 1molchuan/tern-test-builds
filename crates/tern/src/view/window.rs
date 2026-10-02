@@ -285,6 +285,9 @@ impl Doc for Tern {
 			paste(self, super::Paste::Text, None);
 			return true;
 		}
+		if let Event::CloseRequested = event {
+			return super::guard::window_requested(self);
+		}
 		if let Event::WindowFocus(focused) = event {
 			self.session.set_window_focused(*focused);
 			if *focused {
@@ -324,6 +327,11 @@ impl Doc for Tern {
 	}
 
 	fn sync(&mut self, host: &mut Host) {
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if std::mem::take(&mut self.close_window) {
+			host.close();
+			return;
+		}
 		let layout = self.session.settings.layout;
 		if self.lights != Some(layout) {
 			self.lights = Some(layout);

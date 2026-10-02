@@ -679,6 +679,21 @@ pub enum Permission {
 	Deny,
 }
 
+/// When closing a block, tab, session or window asks first (`view::guard`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfirmClose {
+	/// Never: closing is immediate.
+	Never,
+	/// When a program other than an idle shell would end (a command running,
+	/// an agent, an editor), as Terminal.app and iTerm2 do by default: idle
+	/// shells close at once, so only a stray ⌘W over real work asks.
+	#[default]
+	RunningPrograms,
+	/// Every time.
+	Always,
+}
+
 /// What happens to text pasted into a pane, kitty's `paste_actions` (its
 /// `filter` script and `no-op` aside).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -799,6 +814,8 @@ pub struct Settings {
 	pub notification_filters: Vec<String>,
 	/// What happens to pasted text.
 	pub paste:                PasteSettings,
+	/// When closing asks first.
+	pub confirm_close:        ConfirmClose,
 	/// When low-contrast text colors are corrected.
 	pub contrast:             Contrast,
 	/// Window chrome.
@@ -1070,6 +1087,7 @@ impl Default for Settings {
 			notifications:        true,
 			notification_filters: Vec::new(),
 			paste:                PasteSettings::default(),
+			confirm_close:        ConfirmClose::default(),
 			contrast:             Contrast::default(),
 			layout:               Layout::default(),
 			font_size:            DEFAULT_FONT,

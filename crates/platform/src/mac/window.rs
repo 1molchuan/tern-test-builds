@@ -11,7 +11,9 @@ use std::{
 
 use dispatch2::DispatchQueue;
 use objc2::{
-	DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
+	DefinedClass, MainThreadOnly, define_class, msg_send,
+	rc::Retained,
+	runtime::{Bool, ProtocolObject},
 };
 use objc2_app_kit::{
 	NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSAutoresizingMaskOptions,
@@ -315,6 +317,13 @@ define_class!(
 		#[unsafe(method(windowDidExitFullScreen:))]
 		fn window_did_exit_full_screen(&self, _notification: &NSNotification) {
 			self.ivars().layout_traffic_lights();
+		}
+
+		/// The close button (or ⌘W's `performClose:`): the app may keep the
+		/// window open by handling [`Event::CloseRequested`].
+		#[unsafe(method(windowShouldClose:))]
+		fn window_should_close(&self, _sender: &NSWindow) -> Bool {
+			Bool::new(!self.ivars().dispatch(Event::CloseRequested))
 		}
 
 		#[unsafe(method(windowWillClose:))]

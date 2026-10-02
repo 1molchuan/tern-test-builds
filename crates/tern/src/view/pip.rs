@@ -3230,9 +3230,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		"Close block",
 		Icon::X,
 		Command::ClosePane.shortcut(),
-		Box::new(move |app| {
-			super::file::close_pane(app, id);
-		}),
+		Box::new(move |app| super::guard::close(app, super::guard::Target::Pane(id))),
 	));
 	menus::open_at(app, x, y, items);
 }

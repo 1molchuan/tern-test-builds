@@ -3,7 +3,11 @@
 //! - `session new ["<name>"]`: create a session (a random name without one),
 //!   switch to it and open its first tab.
 //! - `session switch "<name>"`, `session rename "<name>"` (the current one),
-//!   `session close` (the current one).
+//!   `session close` (the current one, through [`super::guard`]: a locked
+//!   session refuses, and Confirm before closing may ask),
+//!   `session lock` (locks or unlocks the current one).
+//! - `confirm-close never|running|always`: the Confirm before closing
+//!   setting.
 //! - `sessions ["<query>"]`: the palette's Sessions scope (the session
 //!   switcher) with that query typed.
 //! - `block shell|agent`: a shell block or an agent block beside the focused
@@ -17,7 +21,7 @@ use std::fmt;
 use stencil_window::{CommandError, Settle};
 
 use super::{Tern, palette, world};
-use crate::settings::BlockKind;
+use crate::settings::{BlockKind, ConfirmClose};
 
 /// Settle after a command (ms).
 const SETTLED_MS: f64 = 450.0;
@@ -33,6 +37,10 @@ pub enum Sess {
 	Rename(String),
 	/// `session close`.
 	Close,
+	/// `session lock`.
+	Lock,
+	/// `confirm-close never|running|always`.
+	ConfirmClose(ConfirmClose),
 	/// `sessions ["<query>"]`.
 	Switcher(String),
 	/// `block shell|agent`.
@@ -65,7 +73,14 @@ impl Sess {
 				"switch" => named(Self::Switch, "switch"),
 				"rename" => named(Self::Rename, "rename"),
 				"close" => Ok(Self::Close),
-				_ => Err(String::from("session takes new, switch, rename or close")),
+				"lock" => Ok(Self::Lock),
+				_ => Err(String::from("session takes new, switch, rename, close or lock")),
+			},
+			"confirm-close" => match text {
+				"never" => Ok(Self::ConfirmClose(ConfirmClose::Never)),
+				"running" => Ok(Self::ConfirmClose(ConfirmClose::RunningPrograms)),
+				"always" => Ok(Self::ConfirmClose(ConfirmClose::Always)),
+				_ => Err(String::from("confirm-close takes never, running or always")),
 			},
 			"sessions" => Ok(Self::Switcher(text.to_owned())),
 			"block" => BlockKind::parse(text)
@@ -105,8 +120,11 @@ impl Sess {
 			},
 			Self::Close => {
 				let space = s.space;
-				s.close_space(space);
+				super::guard::close(app, super::guard::Target::Space(space));
+				return Ok(Settle::After(SETTLED_MS));
 			},
+			Self::Lock => super::guard::toggle_lock(app),
+			Self::ConfirmClose(policy) => s.settings.confirm_close = *policy,
 			Self::Switcher(query) => {
 				palette::open_scope(app, palette::Scope::Sessions);
 				palette::set_query(app, query);
@@ -130,6 +148,10 @@ impl fmt::Display for Sess {
 			Self::Switch(name) => write!(f, "session switch {name:?}"),
 			Self::Rename(name) => write!(f, "session rename {name:?}"),
 			Self::Close => write!(f, "session close"),
+			Self::Lock => write!(f, "session lock"),
+			Self::ConfirmClose(ConfirmClose::Never) => write!(f, "confirm-close never"),
+			Self::ConfirmClose(ConfirmClose::RunningPrograms) => write!(f, "confirm-close running"),
+			Self::ConfirmClose(ConfirmClose::Always) => write!(f, "confirm-close always"),
 			Self::Switcher(q) if q.is_empty() => write!(f, "sessions"),
 			Self::Switcher(q) => write!(f, "sessions {q:?}"),
 			Self::Block(kind) => write!(f, "block {}", kind.name()),

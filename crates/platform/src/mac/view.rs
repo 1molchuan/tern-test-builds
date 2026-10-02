@@ -88,6 +88,8 @@ pub enum Deferred {
 	TitlebarDoubleClick,
 	/// Terminate the application.
 	Quit,
+	/// Close the window (`close`, which skips `windowShouldClose:`).
+	Close,
 	/// Show the requested context menus (`popup_next`).
 	Popup,
 	/// Begin the app's drag out of the window
@@ -1661,6 +1663,11 @@ impl StencilView {
 				}
 			},
 			Deferred::Quit => NSApplication::sharedApplication(self.mtm()).terminate(None),
+			Deferred::Close => {
+				if let Some(window) = self.window() {
+					window.close();
+				}
+			},
 			Deferred::Popup => self.run_popups(),
 			Deferred::StartDrag(outgoing) => self.begin_drag(outgoing),
 		}

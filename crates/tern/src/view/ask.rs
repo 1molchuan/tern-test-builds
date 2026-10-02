@@ -3,14 +3,15 @@
 //! A clipboard write under [`Settings::clipboard_write`] Ask, an OSC 8
 //! hyperlink under [`Settings::hyperlinks`] Ask, a paste [`crate::paste`]
 //! holds back, and quitting processes from a process block
-//! ([`super::procs`]). Answers come back through [`dialog`].
+//! ([`super::procs`]), and closing what [`super::guard`] asks about.
+//! Answers come back through [`dialog`].
 //!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
 
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
 
-use super::Tern;
+use super::{Tern, guard};
 use crate::{
 	paste::{self, Paste, Target},
 	session::Pane,
@@ -58,6 +59,8 @@ enum Ask {
 		/// Button 0 force quits (the box asked about forcing).
 		force:   bool,
 	},
+	/// Closing `target`: button 0 closes it.
+	Close(guard::Target),
 }
 
 /// Asks about the clipboard writes programs made under Ask
@@ -194,6 +197,40 @@ pub fn quit(app: &mut Tern, targets: Vec<(u32, String)>, force: bool) {
 	app.asks.open.push((id, Ask::Quit { targets, force }));
 }
 
+/// Asks whether to close `target`, whose `running` programs (labels) would
+/// end: Close or Cancel.
+pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
+	let what = match target {
+		guard::Target::Pane(_) => "block",
+		guard::Target::Tab(_) => "tab",
+		guard::Target::Space(_) => "session",
+		guard::Target::Window => "window",
+	};
+	let message = match running {
+		[] => format!("Close this {what}?"),
+		[one] => format!("Close this {what}? “{one}” is running."),
+		many => format!("Close this {what}? {} programs are running.", many.len()),
+	};
+	let detail = if target == guard::Target::Window {
+		"Its programs keep running in the background; reopening Tern brings them back."
+	} else if running.is_empty() {
+		"Its shells end."
+	} else {
+		"They end at once, without saving anything."
+	};
+	let id = app.system.message_box(MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(format!("Close {what}?")),
+		message,
+		detail:   Some(detail.to_owned()),
+		buttons:  vec![String::from("Close"), String::from("Cancel")],
+		default:  0,
+		cancel:   Some(1),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::Close(target)));
+}
+
 /// A message box answered; whether it was one of these.
 pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	let Some(at) = app.asks.open.iter().position(|(d, _)| *d == id) else {
@@ -218,6 +255,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 			};
 			super::procs::signal(app, &targets, signal);
 		},
+		Ask::Close(target) if button == 0 => guard::perform(app, target),
 		_ => return true,
 	}
 	app.render();

@@ -291,7 +291,8 @@ fn copy_item(label: &str, text: String) -> MenuItem<Tern> {
 }
 
 /// The tab menu, about the active tab (a secondary press on a tab selects
-/// it first): rename, tidy title, color label, then new, move and close.
+/// it first): rename, tidy title, color label, then new, move, lock its
+/// session and close.
 pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	let s = &app.session;
 	let Some(color) = s.tab().map(|t| t.color) else {
@@ -299,6 +300,7 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 		return;
 	};
 	let others = s.space_tabs(s.space).len() > 1;
+	let locked = s.is_locked(s.space);
 	let swatches = swatches(&mut app.ui, color);
 	let mut items = vec![
 		item(Command::Rename),
@@ -312,6 +314,12 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 		items.push(item(Command::MoveTabRight));
 	}
 	items.push(MenuItem::separator());
+	let lock = if locked { "Unlock session" } else { "Lock session" };
+	items.push(
+		MenuItem::new(lock)
+			.lead(Icon::Lock)
+			.on_click(|app: &mut Tern| Command::LockSession.run(app)),
+	);
 	items.push(item(Command::CloseTab));
 	open_at(app, x, y, items);
 }

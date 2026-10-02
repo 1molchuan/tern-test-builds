@@ -104,11 +104,11 @@ pub fn apply(app: &mut Tern, host: &mut stencil_platform::Host) -> bool {
 	match app.csd.action.take() {
 		Some(Action::Minimize) => host.minimize(),
 		Some(Action::Maximize) => host.titlebar_double_click(),
-		Some(Action::Close) => {
+		Some(Action::Close) if !super::guard::window_requested(app) => {
 			host.close();
 			return true;
 		},
-		None => {},
+		Some(Action::Close) | None => {},
 	}
 	false
 }

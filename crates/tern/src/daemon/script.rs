@@ -613,7 +613,7 @@ impl Script {
 		self
 			.structure
 			.spaces
-			.push(SavedSpace { id: session, name: name.to_owned() });
+			.push(SavedSpace { id: session, name: name.to_owned(), locked: false });
 		self.structure.open_tab(session, tab, pane);
 		self.commit(true, &[])?;
 		Ok(Created { session, tab, block })
@@ -1030,7 +1030,7 @@ impl Script {
 		self
 			.structure
 			.spaces
-			.push(SavedSpace { id, name: String::from(DEFAULT_SPACE) });
+			.push(SavedSpace { id, name: String::from(DEFAULT_SPACE), locked: false });
 		id
 	}
 
@@ -1789,10 +1789,10 @@ mod tests {
 	/// (pane 4), session 5 "play" with tab 12 (pane 6); tab 10 shown.
 	fn structure() -> Structure {
 		let mut s = Structure::default();
-		s.spaces = vec![SavedSpace { id: 1, name: String::from("work") }, SavedSpace {
-			id:   5,
-			name: String::from("play"),
-		}];
+		s.spaces = vec![
+			SavedSpace { id: 1, name: String::from("work"), locked: false },
+			SavedSpace { id: 5, name: String::from("play"), locked: false },
+		];
 		s.open_tab(1, 10, pane(2));
 		assert!(s.split(2, pane(3), 20, Axis::Row));
 		s.tabs[0].focus = 3;

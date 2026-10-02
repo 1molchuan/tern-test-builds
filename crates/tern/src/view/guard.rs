@@ -1,0 +1,144 @@
+//! Guards on closing: what ⌘W, ⌥⌘W, Close session, a middle-click on a tab
+//! and the window's close button go through before they end programs.
+//!
+//! A locked session ([`crate::session::Space::locked`], Lock session in the
+//! palette and the session menus) refuses to close it, its tabs or its
+//! blocks, with a toast. Otherwise
+//! [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
+//! says whether a message box ([`super::ask::close`]) asks first: never,
+//! when a program other than an idle shell would end, or always. Closing the
+//! window only disconnects (its programs keep running in the daemon), so the
+//! lock leaves it alone; the confirmation still applies.
+
+use stencil_kit::ToastLevel;
+
+use super::Tern;
+use crate::{session::Pane, settings::ConfirmClose};
+
+/// What is being closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+	/// Block `id`.
+	Pane(u64),
+	/// The tab with id `id`.
+	Tab(u64),
+	/// Session (space) `id`.
+	Space(u64),
+	/// The window.
+	Window,
+}
+
+/// Closes `target`, refusing in a locked session and asking first as
+/// [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
+/// says.
+pub fn close(app: &mut Tern, target: Target) {
+	if let Some(space) = locked(app, target) {
+		let name = app
+			.session
+			.space_of(space)
+			.map(|s| s.name.clone())
+			.unwrap_or_default();
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&format!("“{name}” is locked"),
+			"Unlock the session to close it, its tabs or its blocks.",
+		);
+		app.render();
+		return;
+	}
+	let running = running(app, target);
+	if asks(app.session.settings.confirm_close, running.len()) {
+		super::ask::close(app, target, &running);
+	} else {
+		perform(app, target);
+	}
+}
+
+/// The window's close button was pressed: whether to keep it open, asking
+/// first as [`close`] does (the answer closes it on the next sync).
+pub fn window_requested(app: &mut Tern) -> bool {
+	let running = running(app, Target::Window);
+	if !asks(app.session.settings.confirm_close, running.len()) {
+		return false;
+	}
+	super::ask::close(app, Target::Window, &running);
+	true
+}
+
+/// Closes `target` without asking.
+pub fn perform(app: &mut Tern, target: Target) {
+	let s = &mut app.session;
+	match target {
+		Target::Pane(id) => {
+			super::file::close_pane(app, id);
+			return;
+		},
+		Target::Tab(id) => {
+			if let Some(index) = s.tabs.iter().position(|t| t.id == id) {
+				s.close_tab(index);
+			}
+		},
+		Target::Space(id) => s.close_space(id),
+		Target::Window => app.close_window = true,
+	}
+	app.render();
+}
+
+/// Toggles the lock on the current session.
+pub fn toggle_lock(app: &mut Tern) {
+	let space = app.session.space;
+	let locked = app.session.is_locked(space);
+	app.session.set_locked(space, !locked);
+	app.render();
+}
+
+/// Whether `policy` asks before closing something with `running` busy
+/// programs.
+const fn asks(policy: ConfirmClose, running: usize) -> bool {
+	match policy {
+		ConfirmClose::Never => false,
+		ConfirmClose::RunningPrograms => running > 0,
+		ConfirmClose::Always => true,
+	}
+}
+
+/// The locked session `target` belongs to, if it does.
+fn locked(app: &Tern, target: Target) -> Option<u64> {
+	let s = &app.session;
+	let space = match target {
+		Target::Pane(id) => s.pane_space(id)?,
+		Target::Tab(id) => s.tabs.iter().find(|t| t.id == id)?.space,
+		Target::Space(id) => id,
+		Target::Window => return None,
+	};
+	s.is_locked(space).then_some(space)
+}
+
+/// The labels of the busy programs ([`Pane::runs_program`]) closing
+/// `target` would end (for the window: that it would leave running).
+fn running(app: &Tern, target: Target) -> Vec<String> {
+	let s = &app.session;
+	let blocks: Vec<u64> = match target {
+		Target::Pane(id) => vec![id],
+		Target::Tab(id) => s
+			.tabs
+			.iter()
+			.find(|t| t.id == id)
+			.map(|t| t.blocks())
+			.unwrap_or_default(),
+		Target::Space(id) => s
+			.tabs
+			.iter()
+			.filter(|t| t.space == id)
+			.flat_map(|t| t.blocks())
+			.collect(),
+		Target::Window => s.tabs.iter().flat_map(|t| t.blocks()).collect(),
+	};
+	blocks
+		.into_iter()
+		.filter_map(|id| s.pane(id))
+		.filter(|p| p.runs_program())
+		.map(Pane::label)
+		.collect()
+}

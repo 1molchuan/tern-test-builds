@@ -9,7 +9,8 @@ use crate::{
 	profile,
 	session::hosts,
 	settings::{
-		self, AgentPlacement, AutoSave, BlockKind, DEFAULT_AGENT, LinkClick, LinkTarget, Msaa, Permission, TabDir,
+		self, AgentPlacement, AutoSave, BlockKind, ConfirmClose, DEFAULT_AGENT, LinkClick, LinkTarget, Msaa,
+		Permission, TabDir,
 	},
 	view::{
 		commands::Command,
@@ -525,6 +526,23 @@ pub fn sessions(app: &mut Tern) {
 		),
 		|s| s.reconnect_hosts,
 		|s, v| s.reconnect_hosts = v,
+	);
+
+	let sec = section(app, "Closing");
+	segmented(
+		app,
+		sec,
+		"Confirm before closing",
+		"Closing a block, tab or session ends its programs. Running programs asks only when one \
+		 is busy (a command, an agent, an editor); idle shells close at once. A locked session \
+		 refuses to close either way.",
+		&[
+			(ConfirmClose::Never, "Never"),
+			(ConfirmClose::RunningPrograms, "Running programs"),
+			(ConfirmClose::Always, "Always"),
+		],
+		|s| s.confirm_close,
+		|s, v| s.confirm_close = v,
 	);
 }
 

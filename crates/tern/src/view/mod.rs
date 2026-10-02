@@ -48,6 +48,7 @@ pub mod find;
 pub mod fps;
 pub mod gate;
 pub mod glass;
+pub mod guard;
 pub mod hosts;
 pub mod inbox;
 mod keymap;
@@ -257,6 +258,8 @@ pub struct Tern {
 	pub links:          termlinks::TermLinks,
 	/// Confirmations of programs' requests and pastes, waiting for answers.
 	pub asks:           ask::Asks,
+	/// Closing the window was confirmed ([`guard`]): the next sync closes it.
+	pub close_window:   bool,
 	/// The open question whether to replace a stale daemon ([`daemon::ask`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_ask:     Option<stencil_window::DialogId>,
@@ -342,6 +345,7 @@ impl Tern {
 			opens: open::Opens::default(),
 			links: termlinks::TermLinks::default(),
 			asks: ask::Asks::default(),
+			close_window: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_ask: None,
 			#[cfg(not(target_arch = "wasm32"))]

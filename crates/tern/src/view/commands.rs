@@ -36,6 +36,9 @@ pub enum Command {
 	NewSession,
 	/// Rename the current session.
 	RenameSession,
+	/// Lock (or unlock) the current session against closing
+	/// ([`super::guard`]).
+	LockSession,
 	/// Close the current session and end its programs.
 	CloseSession,
 	/// Open a shell block beside the focused one.
@@ -287,11 +290,12 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 142] = [
+	pub const ALL: [Self; 143] = [
 		Self::NewTab,
 		Self::SwitchSession,
 		Self::NewSession,
 		Self::RenameSession,
+		Self::LockSession,
 		Self::CloseSession,
 		Self::SwitchHost,
 		Self::AddRemoteHost,
@@ -439,6 +443,7 @@ impl Command {
 			Self::SwitchSession => "Switch session…",
 			Self::NewSession => "New session",
 			Self::RenameSession => "Rename session…",
+			Self::LockSession => "Lock session",
 			Self::CloseSession => "Close session",
 			Self::NewShellBlock => "New shell block",
 			Self::NewAgentBlock => "New agent block",
@@ -587,6 +592,7 @@ impl Command {
 			Self::SwitchSession => "switch_session",
 			Self::NewSession => "new_session",
 			Self::RenameSession => "rename_session",
+			Self::LockSession => "lock_session",
 			Self::CloseSession => "close_session",
 			Self::NewShellBlock => "new_shell_block",
 			Self::NewAgentBlock => "new_agent_block",
@@ -777,6 +783,7 @@ impl Command {
 			Self::SwitchSession => Icon::Layers,
 			Self::NewSession => Icon::Plus,
 			Self::RenameSession => Icon::Pen,
+			Self::LockSession => Icon::Lock,
 			Self::CloseSession => Icon::X,
 			Self::NewShellBlock => Icon::Terminal,
 			Self::NewAgentBlock => Icon::Sparkle,
@@ -940,6 +947,7 @@ impl Command {
 			Self::Layout(layout) => s.settings.layout == layout,
 			Self::Chat(chat) => s.settings.surface_chat == chat,
 			Self::SurfaceHeadings(headings) => s.settings.surface_headings == headings,
+			Self::LockSession => s.is_locked(s.space),
 			_ => false,
 		}
 	}
@@ -968,9 +976,14 @@ impl Command {
 				menus::rename_session(app);
 				return;
 			},
+			Self::LockSession => {
+				super::guard::toggle_lock(app);
+				return;
+			},
 			Self::CloseSession => {
 				let space = s.space;
-				s.close_space(space);
+				super::guard::close(app, super::guard::Target::Space(space));
+				return;
 			},
 			Self::NewShellBlock => s.new_block(BlockKind::Shell),
 			Self::NewAgentBlock => s.new_block(BlockKind::Agent),
@@ -995,13 +1008,15 @@ impl Command {
 			Self::SplitDown => s.split(Axis::Column),
 			Self::ClosePane => {
 				if let Some(id) = s.focus_id() {
-					super::file::close_pane(app, id);
+					super::guard::close(app, super::guard::Target::Pane(id));
 				}
 				return;
 			},
 			Self::CloseTab => {
-				let active = s.active;
-				s.close_tab(active);
+				if let Some(id) = s.tab().map(|t| t.id) {
+					super::guard::close(app, super::guard::Target::Tab(id));
+				}
+				return;
 			},
 			Self::Zoom => {
 				if super::pip::focused(app) {

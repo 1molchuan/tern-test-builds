@@ -1982,9 +1982,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 			}
 		},
 		FileAction::Compare => compare(app, id),
-		FileAction::Close => {
-			close_pane(app, id);
-		},
+		FileAction::Close => super::guard::close(app, super::guard::Target::Pane(id)),
 		FileAction::CopyAsMarkdown => {
 			let text = app
 				.files

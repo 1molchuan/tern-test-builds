@@ -578,6 +578,12 @@ impl Host {
 		self.view.defer(Deferred::Quit);
 	}
 
+	/// Closes this window after the current callback returns, without
+	/// asking its app ([`Event::CloseRequested`](crate::Event::CloseRequested)).
+	pub fn close(&mut self) {
+		self.view.defer(Deferred::Close);
+	}
+
 	/// Sets (`Some`) or clears (`None`) the Dock icon's badge (Electron
 	/// `app.dock.setBadge`). App-wide: the last call from any window wins.
 	pub fn set_badge(&mut self, text: Option<&str>) {

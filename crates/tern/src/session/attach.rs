@@ -135,9 +135,12 @@ pub struct Structure {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedSpace {
 	/// Id.
-	pub(crate) id:   u64,
+	pub(crate) id:     u64,
 	/// Name.
-	pub(crate) name: String,
+	pub(crate) name:   String,
+	/// Locked against closing ([`Space::locked`]).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub(crate) locked: bool,
 }
 
 /// A saved [`Tab`].
@@ -1230,5 +1233,20 @@ mod tests {
 		let old = r#"{"id":1,"space":1,"name":null,"root":{"Leaf":1},"focus":1,"zoomed":false}"#;
 		let tab: SavedTab = serde_json::from_str(old).expect("an older tab parses");
 		assert_eq!(tab.color, None);
+	}
+
+	#[test]
+	fn session_locks_round_trip_and_older_sessions_read_unlocked() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let first = s.space;
+		s.set_locked(first, true);
+		s.new_space(Some(String::from("open")));
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let locks: Vec<bool> = back.spaces.iter().map(|x| x.locked).collect();
+		assert_eq!(locks, [true, false]);
+		let old: SavedSpace =
+			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
+		assert!(!old.locked);
 	}
 }
