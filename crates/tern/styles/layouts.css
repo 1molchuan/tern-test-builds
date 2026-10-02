@@ -9,13 +9,6 @@
 #tabbar,#statusline,#sidebar{display:none}
 #tabbar{position:fixed;z-index:30;display:flex;align-items:center;gap:2px;-webkit-app-region:drag}
 #tabbar button{-webkit-app-region:no-drag}
-/* a file block's header row (its toolbar, stage.css) is its only chrome —
-   a 30px strip on the terminal surface with a hairline under it */
-.tn-stage .tn-pane.file .tn-head{background:none}
-.tn-stage .tn-pane.file .tn-head::before{display:none}
-/* float: the toolbar steps aside while typing, like the pill */
-html.lay-float .ed-bar{transition:opacity .2s var(--ease),transform .2s var(--ease)}
-html.lay-float .ed-bar.tn-typing{opacity:0;transform:translateY(-4px);pointer-events:none}
 
 .tb-in{flex:1;align-self:stretch;min-width:0;display:flex;align-items:center;gap:2px}
 .tb-tabs{display:flex;align-items:center;gap:2px;min-width:0}

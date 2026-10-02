@@ -761,7 +761,7 @@ pub(super) fn laid_rects(tab: &crate::session::Tab) -> Vec<(u64, Rect)> {
 }
 
 /// Whether owners show a header the frame starts below (Preferences ›
-/// Panes; a file block's toolbar in any case).
+/// Panes).
 const fn heads(app: &Tern, multi: bool) -> bool {
 	app.session.settings.pane_headers.shows(multi)
 }

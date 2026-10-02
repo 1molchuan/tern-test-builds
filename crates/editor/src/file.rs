@@ -11,9 +11,7 @@
 //! own tools slot; the facts; the mode control and its folded toggle;
 //! `⋯`), `.ed-bars` (the conflict or
 //! deleted bar), `.ed-body` (the view, or a card: loading skeleton,
-//! failure, metadata) and `.ed-prog` (the load hairline). A host with its
-//! own block header may move `.ed-bar` into it ([`FileView::toolbar`]):
-//! the bar carries its own state classes and handlers.
+//! failure, metadata) and `.ed-prog` (the load hairline).
 //!
 //! The toolbar's controls follow one spec per kind and mode ([`Chrome`]),
 //! applied whenever the view shows, changes kind or changes mode: nothing
@@ -325,9 +323,7 @@ impl FileView {
 				on:focusin={move |app: &mut A, _| app.activate(id)}
 				on:focusout={move |app: &mut A, _| app.focus_left(id)}
 				on:pointerdown={move |app: &mut A, _| app.activate(id)}>
-				<div ref=bar class="ed-bar" role="toolbar" aria-label="File"
-					on:focusin={move |app: &mut A, _| app.activate(id)}
-					on:focusout={move |app: &mut A, _| app.focus_left(id)}>
+				<div ref=bar class="ed-bar" role="toolbar" aria-label="File">
 					<button ref=back class="icon-btn ed-nav" title="Back  ⌃⌘←" aria-label="Back"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| { app.history(id, false); }}><i:back/></button>
@@ -748,8 +744,8 @@ impl FileView {
 		}
 	}
 
-	/// The toolbar. A host with its own block header may move it there: it
-	/// keeps its handlers and state classes (`loc-edit`) on itself.
+	/// The toolbar (`.ed-bar`): hosts open the block's menus (⋯, encoding,
+	/// line endings) under its right end.
 	pub const fn toolbar(&self) -> NodeId {
 		self.bar
 	}
@@ -769,7 +765,7 @@ impl FileView {
 		self.shown.as_ref().is_some_and(|s| s.saving)
 	}
 
-	/// The shown view's one-line summary for the block's header: where the
+	/// The shown view's one-line summary for the toolbar's facts: where the
 	/// caret is (`Ln 12, Col 4`), the image's size (`1920 × 1080`), the
 	/// hex offset; empty while nothing is shown.
 	pub fn summary(&self) -> String {
@@ -1139,14 +1135,11 @@ impl FileView {
 		ui.remove_class(self.git_chip, "on");
 	}
 
-	/// Whether keyboard focus is anywhere in this block: its views, bars
-	/// and fields, or its toolbar (which may live in the host's header).
+	/// Whether keyboard focus is anywhere in this block: its toolbar,
+	/// views, bars and fields.
 	pub fn contains_focus<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		ui.focused().is_some_and(|f| {
-			[self.root, self.bar]
-				.into_iter()
-				.any(|root| f == root || ui.ancestors(f).any(|a| a == root))
-		})
+		ui.focused()
+			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
 	}
 
 	/// Whether keyboard focus is where typing goes in this block: the shown
@@ -1158,7 +1151,7 @@ impl FileView {
 			return false;
 		};
 		let within = |root: NodeId| f == root || ui.ancestors(f).any(|a| a == root);
-		// The toolbar may live in the host's header, outside the root.
+		// The toolbar's fields hold focus; its buttons do not.
 		if within(self.bar) {
 			return ui.closest(f, "input,textarea").is_some();
 		}

@@ -533,7 +533,7 @@ pub fn sync(app: &mut Tern) {
 	for doc in want_hex {
 		fetch_hex(app, doc);
 	}
-	// A mode switch or a newly shown file changed what the header's facts
+	// A mode switch or a newly shown file changed what the toolbar's facts
 	// say (`Ln 12, Col 4` in Source, nothing in Rendered).
 	super::stage::sync_heads(app);
 }
@@ -998,9 +998,9 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			d.bar = match kind {
 				wire::DiskChange::Deleted => Bar::Deleted { dirty: !clean },
 				wire::DiskChange::Modified if !clean => Bar::Conflict,
-				wire::DiskChange::Modified
-				| wire::DiskChange::Reloaded
-				| wire::DiskChange::Binary => Bar::None,
+				wire::DiskChange::Modified | wire::DiskChange::Reloaded | wire::DiskChange::Binary => {
+					Bar::None
+				},
 			};
 			if kind == wire::DiskChange::Reloaded {
 				d.updated = Some(now);

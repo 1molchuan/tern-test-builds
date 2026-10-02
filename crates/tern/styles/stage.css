@@ -1,7 +1,7 @@
 /* The stage: the active tab's panes at percentages of the panel, 1px
    divider lines with 7px grips, pane headers on `.headed` panes (Preferences
-   › Panes: never, once a tab is split, or always; file blocks in any case;
-   the focused one carries the brand bar), a veil over unfocused panes, the
+   › Panes: never, once a tab is split, or always; the focused one carries
+   the brand bar), a veil over unfocused panes, the
    bell flash, the OSC 9;4 progress bar, the exit/error card and the empty
    state. The header names the pane's directory and branch unless the status
    line shows (html.tn-status), which is then their one home. */
@@ -90,32 +90,19 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .btn.sm .kbd{height:17px;min-width:17px;padding:0 4px;font-size:10.5px}
 .btn.sm .kbds{margin-right:-4px;margin-left:2px}
 
-/* ---------- file blocks: one header row in every layout. The file's own
-   toolbar (`.ed-bar`, moved in by stage.rs) names the file — its type
-   glyph, location with the dirty dot, chips, the view's tools, the facts
-   (the caret's place or the image's size, where a terminal shows its grid
-   size), mode control and ⋯ — so the pane's title, place, git part and
-   size step aside; the block buttons follow on the right. The toolbar is
-   the header's one flexible part: it fits the room left by the glyph and
-   the buttons (editor file/fit.rs). A PiP strip keeps its glyph and
-   title. */
+/* ---------- file blocks: a block like any other. The file's toolbar
+   (`.ed-bar`: location with the dirty dot, chips, the view's tools, the
+   facts, mode control, ⋯) is the top row of its body, as a git block's or
+   a browser block's; the pane header follows Preferences › Panes and names
+   the file (italic while a preview, the dirty dot after it). A PiP's strip
+   names the file, so its toolbar steps aside (an image keeps its aspect
+   under the strip alone, pip.rs `aspect`). */
 .tn-title.preview{font-style:italic}
-.tn-stage .tn-pane.file .tn-head{display:flex;gap:6px;padding-left:10px;overflow:hidden}
-.tn-pane.file .tn-head .tn-title,.tn-pane.file .tn-head .tn-cwd,.tn-pane.file .tn-head .tn-git,.tn-pane.file .tn-head .tn-sp,
-.tn-pane.file .tn-head .tn-size{display:none}
-.tn-pane.file .tn-glyph{display:inline-flex;flex:none;color:var(--t3)}
-.tn-pane.file .tn-glyph .ico{width:14px;height:14px}
-.tn-pane.file.on .tn-glyph{color:var(--t2)}
-.tn-pane.file .tn-head .ed-bar{flex:1 1 0;align-self:stretch;height:auto;min-width:0;padding:0;background:none;box-shadow:none}
-.tn-pane.file .ed-prog{top:0}
-.tn-stage .tn-pane.pip.file .tn-head .ed-bar{display:none}
-.tn-stage .tn-pane.pip.file .tn-head .tn-title,.tn-stage .tn-pane.pip.file .tn-head .tn-sp{display:block}
-.tn-stage .tn-pane.pip.file .tn-glyph .ico{width:12px;height:12px}
+.tn-stage .tn-pane.pip.file .ed-bar{display:none}
 .tn-dirty{display:inline-block;width:7px;height:7px;margin:0 0 1px 6px;border-radius:50%;background:var(--t2);vertical-align:middle}
 .tn-pane.on .tn-dirty{background:var(--t1)}
 .tn-dirty.saving{background:none;box-shadow:inset 0 0 0 1.5px var(--t3);border-top-color:transparent;animation:tnSave .8s steps(8) infinite}
 @keyframes tnSave{to{transform:rotate(360deg)}}
-.tn-pane.file .tn-glyph{color:var(--t3)}
 .tn-pane.file .tn-body{background:var(--tv-bg)}
 
 /* ---------- dividers */

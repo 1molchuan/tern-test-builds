@@ -616,12 +616,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(icon, ui, r.glyph);
 		ui.add_class(r.root, "file");
-		let view = FileView::mount(ui, r.body, id, kind, mode, rendered, waker);
-		// One header row per file block: the file's toolbar (location,
-		// facts, mode control, ⋯) lives in the pane header, before the
-		// block buttons.
-		ui.insert_before(r.bar, view.toolbar(), Some(r.size));
-		BodyView::File(Box::new(view))
+		BodyView::File(Box::new(FileView::mount(ui, r.body, id, kind, mode, rendered, waker)))
 	} else if let Some(block) = procs {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_icons::Icon::Activity, ui, r.glyph);
@@ -901,8 +896,7 @@ pub fn sync(app: &mut Tern) {
 		..profile::GRID
 	};
 	let studio = app.session.settings.layout == crate::settings::Layout::Studio;
-	// Whether a tree pane wears its header (Preferences › Panes); a file
-	// block's header is its toolbar, worn in any case.
+	// Whether a tree pane wears its header (Preferences › Panes).
 	let headed = app.session.settings.pane_headers.shows(multi);
 	let mut asks = Vec::new();
 	let shown = super::surface::Cx::of(app, true);
@@ -949,7 +943,7 @@ pub fn sync(app: &mut Tern) {
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
-		ui.toggle_class(view.root, "headed", !floating && (headed || pane.file().is_some()));
+		ui.toggle_class(view.root, "headed", !floating && headed);
 		if let (Some(web_view), Some(web)) = (view.body.web_mut(), pane.page()) {
 			web_view.show(ui, web);
 		}
@@ -1377,7 +1371,7 @@ fn drag_end(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
-/// Refreshes the file blocks' header facts (`Ln 12, Col 4`, the image
+/// Refreshes the file blocks' toolbar facts (`Ln 12, Col 4`, the image
 /// size) after a caret or selection moved: only the facts slot changes,
 /// so no full stage sync runs on the typing path.
 pub fn sync_heads(app: &mut Tern) {
@@ -1429,9 +1423,9 @@ fn sync_head(
 	});
 	let head = Head {
 		title: if studio { pane.caption() } else { pane.label() },
-		// A note has no directory to name, nor has the process table; a git
-		// block's toolbar names its branch.
-		cwd: if pane.file().is_some_and(crate::session::FileBlock::is_note)
+		// The process table has no directory to name; a file block's
+		// toolbar names its location, a git block's its branch.
+		cwd: if pane.file().is_some()
 			|| pane.procs().is_some()
 			|| pane.git().is_some()
 		{

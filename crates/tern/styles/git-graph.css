@@ -241,8 +241,9 @@ html.glass .gb.gb-swiping .kd{background:var(--panel)}
 
 /* ---------- toolbar (toolbar.rs), a row across the top of the block: the branch, then
    compact groups (sync, history, actions); fetch / pull / push spin while
-   they run and carry the behind / ahead counts */
-.gb-tools{flex:none;display:flex;align-items:center;gap:5px;height:32px;min-width:0;padding:0 8px;overflow:hidden;box-shadow:inset 0 -1px 0 var(--l1)}
+   they run and carry the behind / ahead counts. 34px like a file block's
+   and a browser block's toolbars, so side by side their hairlines meet */
+.gb-tools{flex:none;display:flex;align-items:center;gap:5px;height:34px;min-width:0;padding:0 8px;overflow:hidden;box-shadow:inset 0 -1px 0 var(--l1)}
 .gb.stated .gb-tools{visibility:hidden}
 .gb-tools .gb-tb-branch{display:inline-flex;align-items:center;gap:5px;height:22px;min-width:0;max-width:240px;padding:0 6px;border-radius:6px;font-size:12px;font-weight:500;color:var(--t2);white-space:nowrap;transition:background .15s,color .15s}
 .gb-tools .gb-tb-branch:hover{background:var(--l1);color:var(--t1)}

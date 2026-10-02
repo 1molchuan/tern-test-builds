@@ -78,9 +78,9 @@ html.lay-studio .tn-hb.tn-split .ico{width:14px;height:14px}
 html.lay-studio .tn-find.below-head{margin-top:30px}
 html.lay-studio.tn-themed .tn-head{transition:background-color .4s var(--ease),color .4s var(--ease)}
 
-/* ---------- file blocks: the location in the soft --l1 pill, the mode
-   control and chips as the active tab's tinted pills */
-html.lay-studio .tn-pane.file .tn-head .ed-bar{gap:6px}
+/* ---------- file blocks: the toolbar's location in the soft --l1 pill,
+   the mode control and chips as the active tab's tinted pills */
+html.lay-studio .tn-pane.file .ed-bar{gap:6px}
 html.lay-studio .tn-pane.file .ed-loc{background:var(--l1);border-radius:999px;padding:0 10px}
 html.lay-studio .tn-pane.file .ed-loc-in{border-radius:999px}
 html.lay-studio .tn-pane.file .ed-modes .seg{border-radius:999px;background:none;box-shadow:inset 0 0 0 1px var(--l2)}
@@ -88,8 +88,6 @@ html.lay-studio .tn-pane.file .ed-modes .seg .mthumb{border-radius:999px;backgro
 html.lay-studio.tn-themed .tn-pane.file .ed-modes .seg .mthumb{background:rgba(var(--tn-wash-a-rgb),.2)}
 html.lay-studio .tn-pane.file .ed-modes .seg button{border-radius:999px}
 html.lay-studio .tn-pane.file .ed-mode-t .icon-btn{border-radius:999px;box-shadow:inset 0 0 0 1px var(--l2)}
-/* no size facts in studio headers (terminals show no grid size either) */
-html.lay-studio .tn-pane.file .ed-facts{display:none}
 
 /* ---------- compact: flush panes, the header a hairline above the grid */
 html.lay-studio.dense-compact .tn-head{box-shadow:inset 0 -1px 0 var(--l1)}

@@ -178,8 +178,7 @@ pub fn sync(app: &mut Tern) {
 	app.find.place = ((1.0 - r.x - r.w) * 100.0, r.y * 100.0);
 	place(app);
 	let multi = app.session.tab().is_some_and(|t| t.laid().len() > 1);
-	let headed = app.session.settings.pane_headers.shows(multi)
-		|| app.session.pane(id).is_some_and(|p| p.file().is_some());
+	let headed = app.session.settings.pane_headers.shows(multi);
 	app.ui
 		.toggle_class(root, "below-head", headed && floating.is_none());
 	app.ui.toggle_class(root, "below-strip", floating.is_some());
