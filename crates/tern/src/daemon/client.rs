@@ -710,7 +710,7 @@ impl Client {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
 		self.shared.send(&Request::Stop);
-		if !closed_within(&path, STOP) {
+		if !gone_within(&path, STOP) {
 			return Err(String::from("the session daemon did not stop"));
 		}
 		Self::succeed(&exe, &path, window)
@@ -1449,12 +1449,16 @@ impl Drop for ScreenSession {
 	}
 }
 
-/// Whether `socket` stopped accepting connections within `wait`.
+/// Whether the daemon on `socket` was gone within `wait`: its socket
+/// stopped accepting connections and its lock is free
+/// ([`transport::released`]). A daemon may stop answering before it has
+/// saved its state; one started before it lets go of the lock finds the
+/// socket taken and exits.
 #[cfg(not(target_arch = "wasm32"))]
-fn closed_within(socket: &Path, wait: Duration) -> bool {
+fn gone_within(socket: &Path, wait: Duration) -> bool {
 	let deadline = Instant::now() + wait;
 	while Instant::now() < deadline {
-		if transport::connect(socket).is_err() {
+		if transport::connect(socket).is_err() && transport::released(socket) {
 			return true;
 		}
 		thread::sleep(Duration::from_millis(10));
@@ -1463,8 +1467,8 @@ fn closed_within(socket: &Path, wait: Duration) -> bool {
 }
 
 /// Stops the daemon `pid` serving `socket`: SIGTERM, then SIGKILL, each
-/// given [`STOP`] for the socket to stop accepting connections. The socket,
-/// not the pid, tells: a killed daemon whose parent lives on stays a zombie.
+/// given [`STOP`] to be gone ([`gone_within`]). The socket and its lock,
+/// not the pid, tell: a killed daemon whose parent lives on stays a zombie.
 ///
 /// # Errors
 /// When `pid` is out of range, signaling it fails, or the socket still
@@ -1480,7 +1484,7 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 				return Err(format!("could not stop the old session daemon (pid {pid}): {error}"));
 			}
 		}
-		if closed_within(socket, STOP) {
+		if gone_within(socket, STOP) {
 			return Ok(());
 		}
 	}
@@ -1512,7 +1516,7 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 		// SAFETY: a live process handle with terminate access.
 		(unsafe { TerminateProcess(process.as_raw_handle(), 1) } == 0).then(io::Error::last_os_error)
 	};
-	if closed_within(socket, STOP) {
+	if gone_within(socket, STOP) {
 		return Ok(());
 	}
 	Err(match failed {

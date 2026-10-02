@@ -41,8 +41,9 @@
 //! exits cleanly. A daemon that starts and finds one left
 //! by a daemon that crashed or was stopped restarts each pane in its
 //! directory, under its saved screen and scrollback (without the prompt a
-//! shell sat at): an agent pane whose session file is still there runs its
-//! command again with `--resume` that file, every other pane a login shell.
+//! shell sat at; omp transcripts as read-only surfaces): an agent pane whose
+//! session file is still there runs its command again with `--resume` that
+//! file, every other pane a login shell.
 //! It offers each saved structure to the next window of its key, the login
 //! shells marked restored.
 //!

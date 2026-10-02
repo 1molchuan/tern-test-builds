@@ -530,8 +530,11 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 					},
 				};
 				let (frames, queue) = kanal::unbounded::<Arc<[u8]>>();
+				// The loop is done: the daemon is saving and letting go. The
+				// socket keeps answering (each connection hung up at once)
+				// until it does, so nothing takes this daemon for gone early.
 				if !notes.send(Note::Joined(id, frames)) {
-					return;
+					continue;
 				}
 				let mut writer = stream;
 				let writer_thread = thread::Builder::new()

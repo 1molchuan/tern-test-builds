@@ -17,9 +17,11 @@
 //! last size, with the saved screen and scrollback ([`seed`]) as scrollback
 //! above what the new program shows. A shell that sat at its prompt leaves
 //! that prompt (and what was half typed on it) out, as the new shell prints
-//! its own. Native TSP surfaces on it stay surfaces: the screen snapshot
+//! its own; a shell running a command keeps every row, the command's line
+//! included. Native TSP surfaces on it stay surfaces: the screen snapshot
 //! carries their last documents, and they come back closed, read-only in
-//! that scrollback where their anchor rows went (not flattened to text).
+//! that scrollback where their anchor rows went (not flattened to text),
+//! where the new shell's prompts leave them.
 //!
 //! An agent pane (a login shell running `-c COMMAND`) whose omp reported its
 //! session file (the OSC 1337 user variable [`OMP_SESSION_VAR`]), still on
@@ -497,10 +499,11 @@ pub(super) struct Seed {
 
 /// Pane `saved`'s scrollback with its screen below it, as one scrollback
 /// snapshot for a fresh screen to take ([`Screen::restore_history`]): the
-/// main grid, down to its last line that is not blank (above the prompt its
-/// shell sat at, if it did: [`prompt_start`]), scrolled up under the saved
-/// scrollback; with its inline surfaces, closed. `None` when the screen
-/// does not read.
+/// main grid, down to its last line with text or a surface's anchor (the
+/// row an omp transcript hangs on has no text of its own), above the prompt
+/// its shell sat at if it did ([`prompt_start`]), scrolled up under the
+/// saved scrollback; with its inline surfaces, closed. `None` when the
+/// screen does not read.
 pub(super) fn seed(saved: &PaneState, config: Config) -> Option<Seed> {
 	let mut screen = Screen::restore(&saved.screen, config).ok()?;
 	if !saved.history.is_empty() {
@@ -511,9 +514,14 @@ pub(super) fn seed(saved: &PaneState, config: Config) -> Option<Seed> {
 	// last row scrolls the top line into the scrollback.
 	screen.feed(b"\x1b[?1049l\x1b[r");
 	let rows = screen.rows();
+	let anchored: Vec<u16> = screen
+		.anchors()
+		.into_iter()
+		.filter_map(|(row, _)| u16::try_from(row).ok())
+		.collect();
 	let used = (0..prompt.unwrap_or(rows))
 		.rev()
-		.find(|&row| !screen.runs(row).is_empty())
+		.find(|&row| anchored.contains(&row) || !screen.runs(row).is_empty())
 		.map_or(0, |row| usize::from(row) + 1);
 	screen.feed(format!("\x1b[{rows};1H").as_bytes());
 	screen.feed(&b"\n".repeat(used));
@@ -528,9 +536,11 @@ pub(super) fn seed(saved: &PaneState, config: Config) -> Option<Seed> {
 /// bar sits on it) when `screen`'s shell waits at it on the main grid: the
 /// nearest mark at or above the cursor (a prompt's later lines have none,
 /// or a continuation mark) is that start, not a command's output (`OSC
-/// 133;C`). `None` without one in the grid.
+/// 133;C`). `None` without one in the grid, and while a command runs: its
+/// output may have covered the row its `OSC 133;C` marked (an inline
+/// surface's anchor), leaving its prompt's mark the nearest.
 fn prompt_start(screen: &Screen) -> Option<u16> {
-	if screen.alt_screen() {
+	if screen.alt_screen() || screen.command_running() {
 		return None;
 	}
 	let (cursor, _) = screen.cursor_cell()?;
@@ -612,6 +622,39 @@ mod tests {
 		// While a command runs, the screen stays whole.
 		screen.feed(b"o x\r\n\x1b]133;C\x07x\r\n");
 		assert_eq!(seeded(&screen), ["$ echo hi", "hi", "~/src", "❯ echo x", "x"]);
+	}
+
+	#[test]
+	fn a_running_omp_keeps_its_command_line_and_its_transcript() {
+		let config = || Config { surfaces: true, ..Config::default() };
+		let mut screen = Screen::with_config(40, 8, config());
+		screen.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07a\r\n\x1b]133;D;0\x07");
+		// omp's transcript is an inline surface on the row its `133;C` marked.
+		screen.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07omp\r\n\x1b]133;C\x07");
+		screen.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+		screen.feed(
+			b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[[\"add\",\"t\",\"s1\",null,{\"id\":\"t\",\"k\":\"text\",\"p\":{\"text\":\"hi\"}}]]}\x1b\\",
+		);
+		assert_eq!(screen.anchors().len(), 1, "omp's surface is anchored");
+		let seed = seed(&saved(1, &screen), config()).expect("seeds");
+		assert_eq!(text(&seed.history, 40), ["$ ls", "a", "$ omp"]);
+		// The restored pane shows the transcript, closed, in its scrollback,
+		// past the new shell's prompt, and so does a window it reaches
+		// through a snapshot.
+		let mut restored = Screen::with_config(40, 8, config());
+		restored.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);
+		restored.restore_history(&seed.history).expect("restores");
+		restored.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+		let mut window = Screen::restore(&restored.save(), config()).expect("restores");
+		window
+			.restore_history(&restored.save_history())
+			.expect("restores");
+		window.feed(b"\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
+		for screen in [&restored, &window] {
+			let anchors = screen.anchors();
+			assert_eq!(anchors.len(), 1, "{anchors:?}");
+			assert!(anchors[0].0 < 0, "in the scrollback: {anchors:?}");
+		}
 	}
 
 	#[cfg(unix)]

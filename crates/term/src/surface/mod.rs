@@ -110,6 +110,10 @@ pub struct Surface {
 	pub(crate) acked:   u64,
 	/// The program palette its `t` messages sent.
 	pub(crate) palette: Option<ProgramPalette>,
+	/// Replayed from another screen's scrollback
+	/// ([`crate::Screen::seed_surfaces`]): no program owns it, so a shell
+	/// prompt leaves it and no program adopts it.
+	pub(crate) seeded:  bool,
 }
 
 impl Surface {
@@ -127,6 +131,7 @@ impl Surface {
 			seq: 0,
 			acked: 0,
 			palette: None,
+			seeded: false,
 		}
 	}
 

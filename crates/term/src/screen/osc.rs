@@ -158,6 +158,13 @@ impl Screen {
 		self.last_exit_status
 	}
 
+	/// Whether a command the shell started (`OSC 133;C`) is still running:
+	/// until its `OSC 133;D` or the next prompt, the shell is not at one.
+	#[must_use]
+	pub const fn command_running(&self) -> bool {
+		self.command_running
+	}
+
 	/// The mouse pointer shape in effect on the active screen: the top of its
 	/// is grabbed or a hyperlink is hovered).
 	#[must_use]

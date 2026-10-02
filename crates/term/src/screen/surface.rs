@@ -212,9 +212,10 @@ impl Screen {
 	/// shell has the pane back: every program surface is discarded, the ones
 	/// the program already closed with `keep:true` included, the way leaving
 	/// the alternate screen takes the program's screen with it. Lens blocks
-	/// are command output and stay. Nothing answers the program any more
-	/// until something asks or opens a surface (an `adopt` after `fg` hears
-	/// `gone` and starts over).
+	/// are command output and stay, as do seeded surfaces
+	/// ([`Screen::seed_surfaces`]), which are no program's. Nothing answers
+	/// the program any more until something asks or opens a surface (an
+	/// `adopt` after `fg` hears `gone` and starts over).
 	pub(super) fn discard_surfaces(&mut self) {
 		self.surfaces.gone = true;
 		self.surfaces.app = None;
@@ -223,7 +224,7 @@ impl Screen {
 			.surfaces
 			.list
 			.iter()
-			.filter(|s| s.mode != SurfaceMode::Block)
+			.filter(|s| s.mode != SurfaceMode::Block && !s.seeded)
 			.map(Surface::key)
 			.collect();
 		for key in all {
@@ -431,6 +432,7 @@ impl Screen {
 		surface.closed = mode == SurfaceMode::Block;
 		surface.title = title;
 		surface.role = role;
+		surface.seeded = self.surfaces_restoring && message.param("seeded").is_some();
 		self.surfaces.insert(surface);
 		self.surface_changed(key);
 	}
@@ -449,7 +451,7 @@ impl Screen {
 			.list
 			.iter()
 			.rev()
-			.find(|s| s.closed && s.mode == SurfaceMode::Inline && s.id == id)
+			.find(|s| s.closed && !s.seeded && s.mode == SurfaceMode::Inline && s.id == id)
 			.map(Surface::key);
 		let Some(key) = found else {
 			self.surface_reply("e", &json!({"ev": "gone", "ids": [id]}));
@@ -979,10 +981,16 @@ impl Screen {
 
 	/// Replays [`Screen::history_surfaces`] into this screen before the
 	/// scrollback holding their anchor rows arrives
-	/// ([`Screen::restore_history`]), which binds them there.
+	/// ([`Screen::restore_history`]), which binds them there. They belong to
+	/// no program here: the shell's prompts keep them (unlike the surfaces
+	/// of a program that just exited), and snapshots carry that along.
 	pub fn seed_surfaces(&mut self, next: u32, bytes: &[u8]) {
 		self.touch();
+		let before: Vec<SurfaceId> = self.surfaces.list.iter().map(Surface::key).collect();
 		self.restore_surfaces(next, bytes, false);
+		for surface in &mut self.surfaces.list {
+			surface.seeded |= !before.contains(&surface.key);
+		}
 	}
 
 	/// `order`'s surfaces as TSP messages ([`Screen::surfaces_snapshot`]);
@@ -1015,7 +1023,8 @@ impl Screen {
 			} else {
 				"m"
 			};
-			let params = format!("key={};buf={buf}", surface.key.get());
+			let seeded = if surface.seeded { ";seeded=1" } else { "" };
+			let params = format!("key={};buf={buf}{seeded}", surface.key.get());
 			out.extend_from_slice(&wire::encode_with("o", &params, &Value::Object(open)));
 			if let Some(palette) = &surface.palette {
 				let mut body = Map::new();

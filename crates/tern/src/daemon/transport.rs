@@ -193,6 +193,25 @@ pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listen
 	Ok(pipe::Server::bind(socket)?.map(|(stop, pipe)| (Claim { _stop: stop }, Listener { pipe })))
 }
 
+/// Whether no daemon holds `socket` any more: a daemon keeps its lock until
+/// it has saved its state and let go of the socket, past the moment its
+/// socket stops answering.
+#[cfg(unix)]
+pub(in crate::daemon) fn released(socket: &Path) -> bool {
+	// No lock file: no daemon ever claimed the socket.
+	let Ok(lock) = File::open(lock_path(socket)) else {
+		return true;
+	};
+	!matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+}
+
+/// Whether no daemon holds `socket` any more: the pipe's first instance is
+/// the lock, so a pipe that stopped answering is free.
+#[cfg(windows)]
+pub(in crate::daemon) const fn released(_socket: &Path) -> bool {
+	true
+}
+
 /// The lock file guarding `socket`.
 #[cfg(unix)]
 fn lock_path(socket: &Path) -> PathBuf {
@@ -372,6 +391,21 @@ mod tests {
 		drop(claim);
 		assert!(!socket.exists(), "the socket goes with the claim");
 		assert!(bind(&socket).expect("binds again").is_some());
+	}
+
+	#[test]
+	fn a_stopping_daemon_is_not_released_until_its_claim_goes() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let socket = tmp.path().join("d/daemon.sock");
+		let (claim, listener) = bind(&socket).expect("binds").expect("free");
+		assert!(!released(&socket));
+		// Saving its state, it no longer answers but still holds the lock.
+		drop(listener);
+		assert!(connect(&socket).is_err());
+		assert!(!released(&socket));
+		drop(claim);
+		assert!(released(&socket));
+		assert!(bind(&socket).expect("binds").is_some(), "asking kept no lock");
 	}
 
 	#[test]
