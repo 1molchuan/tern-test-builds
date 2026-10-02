@@ -221,10 +221,10 @@ impl Surface {
 	}
 
 	/// Applies `options`' presentation settings: vsync picks the present mode
-	/// (FIFO, or Mailbox on Linux; without vsync Immediate, else Mailbox,
-	/// where offered) and `frame_latency` (clamped to 1–3) the swapchain
-	/// depth. Reconfigures right away when configured and changed, else
-	/// applies with the next [`Self::configure`].
+	/// (FIFO, or Mailbox on Linux and Windows; without vsync Immediate, else
+	/// Mailbox, where offered) and `frame_latency` (clamped to 1–3) the
+	/// swapchain depth. Reconfigures right away when configured and changed,
+	/// else applies with the next [`Self::configure`].
 	pub fn set_options(&mut self, gpu: &Gpu, options: &RenderOptions) {
 		let mode = present_mode(&self.present_modes, options.vsync);
 		let latency = options.frame_latency.clamp(1, 3);
@@ -353,13 +353,17 @@ impl wgpu::rwh::HasDisplayHandle for WaylandDisplay {
 
 /// The present mode for `vsync` among the surface's `modes`.
 ///
-/// With vsync: FIFO, or Mailbox on Linux where offered, because the Wayland
-/// host already paces frames on the compositor's frame callbacks and Mesa's
-/// FIFO blocks the presenting (UI) thread while the window is hidden.
+/// With vsync: FIFO, or Mailbox on Linux and Windows where offered. Their
+/// hosts already pace frames on the display (Wayland's frame callbacks,
+/// `DwmFlush`), and FIFO blocks the presenting (UI) thread: Mesa's while the
+/// window is hidden, DXGI's for up to a refresh per frame once frames queue,
+/// which holds back the input waiting behind it. Mailbox still never tears:
+/// the compositor shows the newest whole frame at each refresh.
 /// Without: Immediate (may tear), else Mailbox, else FIFO (always offered).
 fn present_mode(modes: &[wgpu::PresentMode], vsync: bool) -> wgpu::PresentMode {
 	use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
-	let wanted: &[wgpu::PresentMode] = match (vsync, cfg!(target_os = "linux")) {
+	let paced = cfg!(any(target_os = "linux", target_os = "windows"));
+	let wanted: &[wgpu::PresentMode] = match (vsync, paced) {
 		(true, true) => &[Mailbox],
 		(true, false) => &[],
 		(false, _) => &[Immediate, Mailbox],

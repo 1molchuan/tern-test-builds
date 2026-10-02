@@ -53,7 +53,8 @@ use windows_sys::{
 				IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
 				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsChild, IsIconic, IsWindowVisible,
 				IsZoomed, KillTimer, LoadCursorW, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG,
-				MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+				MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_REMOVE, PeekMessageW,
+				PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
 				SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_MENUDROPALIGNMENT,
 				SPI_GETCLIENTAREAANIMATION, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
 				SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
@@ -70,9 +71,9 @@ use windows_sys::{
 				WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
 				WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NULL, WM_PAINT,
 				WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
-				WM_POINTERUPDATE, WM_POWERBROADCAST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
-				WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
-				WM_TIMER, WM_WTSSESSION_CHANGE, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW,
+				WM_POINTERUPDATE, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+				WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
+				WM_SYSKEYUP, WM_TIMER, WM_WTSSESSION_CHANGE, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW,
 				WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW, WS_POPUP, WindowFromPoint,
 			},
 		},
@@ -380,16 +381,55 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		if got <= 0 {
 			break;
 		}
-		if shared.alt_code(&msg) || shared.key_down(&msg) {
-			continue;
+		if matches!(msg.message, WM_TICK | WM_WAKE) {
+			dispatch_input(&shared);
 		}
-		// SAFETY: `msg` was filled by `GetMessageW`.
-		unsafe {
-			TranslateMessage(&msg);
-			DispatchMessageW(&msg);
-		}
+		dispatch(&shared, &msg);
 	}
 	std::process::exit(0)
+}
+
+/// Translates and dispatches `msg` unless Alt-code typing or a key press
+/// used it up.
+fn dispatch(shared: &Shared, msg: &MSG) {
+	if shared.alt_code(msg) || shared.key_down(msg) {
+		return;
+	}
+	// SAFETY: `msg` was filled by `GetMessageW` or `PeekMessageW`.
+	unsafe {
+		TranslateMessage(msg);
+		DispatchMessageW(msg);
+	}
+}
+
+/// Dispatches the keyboard and mouse input waiting in the queue, ahead of
+/// a tick or wake just taken from it. `GetMessageW` returns posted messages
+/// before input, and the pacer posts the next tick while a frame runs, so a
+/// frame that lasts a refresh (waiting on the display, or just heavy) would
+/// otherwise hold input back for as long as frames are wanted.
+fn dispatch_input(shared: &Shared) {
+	while let Some(msg) = take(ptr::null_mut(), 0, 0, PM_QS_INPUT) {
+		dispatch(shared, &msg);
+	}
+}
+
+/// Removes the next message of this thread's queue for `hwnd` (null: any
+/// window) in `first..=last` (`0, 0`: any) among the `queues` kinds (`0`:
+/// all), if there is one. A `WM_QUIT`, which every filter matches, is
+/// posted again for `run`'s `GetMessageW` and ends the search.
+fn take(hwnd: HWND, first: u32, last: u32, queues: PEEK_MESSAGE_REMOVE_TYPE) -> Option<MSG> {
+	// SAFETY: `MSG` is plain data; all-zero is valid.
+	let mut msg: MSG = unsafe { mem::zeroed() };
+	// SAFETY: `msg` is writable; `hwnd` is null or a window of this thread.
+	if unsafe { PeekMessageW(&mut msg, hwnd, first, last, PM_REMOVE | queues) } == 0 {
+		return None;
+	}
+	if msg.message == WM_QUIT {
+		// SAFETY: plain call on the window's thread.
+		unsafe { PostQuitMessage(msg.wParam as i32) };
+		return None;
+	}
+	Some(msg)
 }
 
 /// Registers the window class (no background brush: the app paints every
@@ -1317,6 +1357,10 @@ impl Shared {
 	/// Delivers a [`Proxy::wake`](crate::Proxy::wake) to the app (queued when
 	/// a callback is running).
 	fn wake(&self) {
+		// The app drains all of its pending work per wake, so the wakes
+		// posted meanwhile (a busy worker posts one per item) are covered by
+		// this one instead of each running the app again ahead of input.
+		while take(self.hwnd(), WM_WAKE, WM_WAKE, 0).is_some() {}
 		if !self.attached.get() {
 			return;
 		}

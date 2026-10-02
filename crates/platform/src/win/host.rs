@@ -685,8 +685,8 @@ impl Host {
 }
 
 /// Wakes the app on the window's thread from any thread: each
-/// [`wake`](Self::wake) posts one message that delivers one
-/// [`App::wake`](crate::App::wake).
+/// [`wake`](Self::wake) posts a message, and handling one delivers one
+/// [`App::wake`](crate::App::wake) for every wake posted until then.
 #[derive(Clone)]
 pub struct Proxy {
 	/// The window handle (window handles are process-global).
