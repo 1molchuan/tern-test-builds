@@ -11,7 +11,6 @@ use super::{
 use crate::{
 	ComputedStyle,
 	css::{DeclValue, Keyframes, Keyword, Property, TimingFunction, Value},
-	style::Vars,
 };
 
 /// `list[i]`, repeating the list to cover `i`.
@@ -121,7 +120,7 @@ pub fn update<'k>(
 			if (*old_easing != easing || stale_vars)
 				&& let Some(kf) = keyframes(name)
 			{
-				let (tracks, uses_vars) = tracks(kf, &new.vars, easing);
+				let (tracks, uses_vars) = tracks(kf, new, easing);
 				*old_easing = easing;
 				*vars = uses_vars.then(|| Rc::clone(&new.vars));
 				effect.tracks = tracks;
@@ -140,7 +139,7 @@ pub fn update<'k>(
 			}
 			anim.effects.push(effect);
 		} else if let Some(kf) = keyframes(name) {
-			let (tracks, uses_vars) = tracks(kf, &new.vars, easing);
+			let (tracks, uses_vars) = tracks(kf, new, easing);
 			let kind = Kind::Css {
 				name: name.clone(),
 				occurrence,
@@ -157,10 +156,15 @@ pub fn update<'k>(
 	}
 }
 
-/// Builds per-property tracks from a `@keyframes` rule, resolving `var()`
-/// against `vars`; `default` is the animation's timing function. Returns the
-/// tracks and whether any declaration used `var()`.
-pub fn tracks(keyframes: &Keyframes, vars: &Vars, default: TimingFunction) -> (Vec<Track>, bool) {
+/// Builds per-property tracks from a `@keyframes` rule, resolving `var()` and
+/// `light-dark()` against the element's `style`; `default` is the animation's
+/// timing function. Returns the tracks and whether any declaration needed
+/// that resolution.
+pub fn tracks(
+	keyframes: &Keyframes,
+	style: &ComputedStyle,
+	default: TimingFunction,
+) -> (Vec<Track>, bool) {
 	let mut tracks: Vec<Track> = Vec::new();
 	let mut uses_vars = false;
 	let mut decls: Vec<(Property, Value)> = Vec::new();
@@ -183,7 +187,7 @@ pub fn tracks(keyframes: &Keyframes, vars: &Vars, default: TimingFunction) -> (V
 				DeclValue::Value(value) => accept(decl.property, value.clone()),
 				DeclValue::Unresolved(raw) => {
 					uses_vars = true;
-					for (property, value) in resolve(decl.property, raw, vars).unwrap_or_default() {
+					for (property, value) in resolve(decl.property, raw, style).unwrap_or_default() {
 						accept(property, value);
 					}
 				},

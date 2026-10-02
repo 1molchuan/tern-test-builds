@@ -29,7 +29,7 @@ use super::{
 };
 use crate::{
 	ComputedStyle, Document, NodeId, Tag,
-	css::{self, Keyword, Property, Value},
+	css::{Keyword, Property, Value},
 	gfx, input, layout, style, text,
 };
 
@@ -904,12 +904,7 @@ fn spelling_marks(
 	let n = doc.node(root);
 	let style = &*n.style.computed;
 	let color = style
-		.var("--spelling-error-color")
-		.and_then(|text| css::parse_value(Property::Color, text.trim()).ok())
-		.and_then(|value| match value {
-			Value::Color(c) => Some(c),
-			_ => None,
-		})
+		.var_color("--spelling-error-color")
 		.unwrap_or(SPELLING_COLOR);
 	let paint = gfx::Paint::Solid(color);
 	let metrics = e.fonts.metrics(&style::text_style(style));

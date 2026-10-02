@@ -40,6 +40,7 @@ mod sheet;
 mod tests;
 
 use std::{
+	borrow::Cow,
 	hash::{Hash, Hasher},
 	rc::{Rc, Weak},
 };
@@ -58,7 +59,7 @@ use crate::{
 	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Tag, anim,
 	css::{
 		self, ContentItem, CssWide, DeclValue, FontFamily, GenericFamily, Invalidation, Keyword,
-		Length, LengthContext, Property, PseudoElement, Value,
+		Length, LengthContext, Property, PseudoElement, Scheme, Value,
 	},
 	text,
 };
@@ -301,6 +302,12 @@ impl ComputedStyle {
 		self.keyword(p) == Some(k)
 	}
 
+	/// The color scheme the element's `light-dark()` colors took (its
+	/// computed `color-scheme`).
+	pub fn scheme(&self) -> Scheme {
+		Scheme::of(self.get(Property::ColorScheme))
+	}
+
 	/// The value as a length, if it is one.
 	pub fn length(&self, p: Property) -> Option<&Length> {
 		match self.get(p) {
@@ -378,9 +385,65 @@ impl ComputedStyle {
 		}
 	}
 
-	/// Resolves a custom property's raw text (`--accent-rgb` → `"61,111,255"`).
+	/// A custom property's text with `var()` substituted (`--side` →
+	/// `"244px"`); `light-dark()` stays as written, see [`Self::var_value`].
 	pub fn var(&self, name: &str) -> Option<&str> {
 		self.vars.get(name).map(|v| &**v)
+	}
+
+	/// A custom property's value as a declaration using it sees it:
+	/// `light-dark()` picked under this element's color scheme.
+	pub fn var_value(&self, name: &str) -> Option<Cow<'_, str>> {
+		Some(css::pick_light_dark(self.var(name)?, self.scheme()))
+	}
+
+	/// A custom property's value parsed as a color (`--accent` → its
+	/// `Rgba`); `None` when unset or not a color. Painters reading a token
+	/// every frame keep a [`VarColor`] instead.
+	pub fn var_color(&self, name: &str) -> Option<Rgba> {
+		match css::parse_value(Property::Color, self.var_value(name)?.trim()).ok()? {
+			Value::Color(c) => Some(c),
+			_ => None,
+		}
+	}
+}
+
+/// A custom property a painter reads as a color each frame: re-parsed only
+/// when the property's text or the element's color scheme changes, so steady
+/// frames allocate nothing.
+#[derive(Clone, Debug, Default)]
+pub struct VarColor {
+	/// The property's text as last parsed.
+	text:   Option<Box<str>>,
+	/// The scheme it was parsed under.
+	scheme: Scheme,
+	/// The parsed color; `None` while unset or not a color.
+	color:  Option<Rgba>,
+}
+
+impl VarColor {
+	/// Brings the color up to date with `style`'s property `name`; true when
+	/// it changed.
+	pub fn sync(&mut self, style: &ComputedStyle, name: &str) -> bool {
+		let now = style.var(name);
+		let scheme = style.scheme();
+		if self.text.as_deref() == now && self.scheme == scheme {
+			return false;
+		}
+		self.text = now.map(Box::from);
+		self.scheme = scheme;
+		self.color = style.var_color(name);
+		true
+	}
+
+	/// The color, or `fallback` while the property is unset or not a color.
+	pub fn get(&self, fallback: Rgba) -> Rgba {
+		self.color.unwrap_or(fallback)
+	}
+
+	/// The color, if the property is set to one.
+	pub const fn color(&self) -> Option<Rgba> {
+		self.color
 	}
 }
 
@@ -1439,6 +1502,11 @@ fn adopts(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 /// (`block`, `flex`, `grid`, `none`, …).
 fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 	let n = &doc.nodes[node];
+	// Any `light-dark()`, declared or reached through `var()`, follows the
+	// inherited scheme.
+	if has_longhand(changed, Property::ColorScheme) {
+		return false;
+	}
 	let hints = presentational_hints(n);
 	let vars = &n.style.base.vars;
 	let lookup = |name: &str| vars.get(name).map(|v| v.to_string());
@@ -1484,7 +1552,7 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 				if !longhands.iter().any(|&l| has_longhand(changed, l)) {
 					continue;
 				}
-				let resolved = css::resolve_unresolved(p, raw, &lookup).ok();
+				let resolved = css::resolve_unresolved(p, raw, &lookup, n.style.base.scheme()).ok();
 				for &l in longhands.iter().filter(|&&l| has_longhand(changed, l)) {
 					let value = resolved
 						.iter()

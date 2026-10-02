@@ -8,12 +8,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_kit::scrollbar;
-use stencil_ui::{
-	PaintCx, Painter,
-	color::Rgba,
-	css::{Property, Value},
-	gfx,
-};
+use stencil_ui::{PaintCx, Painter, VarColor, color::Rgba, gfx};
 
 /// Most ticks drawn (one per track pixel at most).
 pub const TICKS: usize = 2_048;
@@ -35,27 +30,12 @@ pub struct BarFrame {
 	ticks:   Vec<u64>,
 	/// Ticks changed since the last check.
 	changed: bool,
-	/// Thumb and tick colors with the property texts they came from.
-	colors:  [(Option<Box<str>>, Rgba); 2],
+	/// Thumb and tick colors, read from their properties when they change.
+	colors:  [VarColor; 2],
 }
 
-/// The color of custom property `name`, re-parsed only when its text
-/// changed since `cached`.
-fn color(
-	style: &stencil_ui::ComputedStyle,
-	name: &str,
-	cached: &mut (Option<Box<str>>, Rgba),
-) -> Rgba {
-	let now = style.var(name);
-	if cached.0.as_deref() != now || cached.0.is_none() {
-		cached.0 = Some(now.unwrap_or_default().into());
-		cached.1 = match now.map(|v| stencil_ui::css::parse_value(Property::Color, v.trim())) {
-			Some(Ok(Value::Color(c))) => c,
-			_ => Rgba::new(0.5, 0.5, 0.5, 0.5),
-		};
-	}
-	cached.1
-}
+/// Thumb and tick color while their property is unset.
+const PLAIN: Rgba = Rgba::new(0.5, 0.5, 0.5, 0.5);
 
 impl BarFrame {
 	/// Sets the geometry; true when it changed.
@@ -103,8 +83,10 @@ pub fn painter(frame: Rc<RefCell<BarFrame>>) -> Painter {
 		let mut f = frame.borrow_mut();
 		let track = cx.content;
 		f.track = track.h;
-		let thumb = color(cx.style, "--ed-thumb", &mut f.colors[0]);
-		let tick = color(cx.style, "--ed-tick", &mut f.colors[1]);
+		f.colors[0].sync(cx.style, "--ed-thumb");
+		f.colors[1].sync(cx.style, "--ed-tick");
+		let thumb = f.colors[0].get(PLAIN);
+		let tick = f.colors[1].get(PLAIN);
 		if !f.ticks.is_empty() && f.rows > 0 {
 			let tick = gfx::Paint::Solid(tick);
 			let mut last = -1.0f32;

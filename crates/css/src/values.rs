@@ -885,13 +885,7 @@ fn calc_value(input: &mut Parser<'_>) -> PResult<Calc> {
 pub fn angle(input: &mut Parser<'_>) -> PResult<f32> {
 	let token = input.next()?.clone();
 	match token {
-		Token::Dimension { value, unit, .. } => match unit.to_ascii_lowercase().as_str() {
-			"deg" => Ok(value),
-			"rad" => Ok(value.to_degrees()),
-			"grad" => Ok(value * 0.9),
-			"turn" => Ok(value * 360.0),
-			_ => invalid(format!("unsupported angle unit `{unit}`")),
-		},
+		Token::Dimension { .. } => angle_of(&token),
 		Token::Number { value, .. } if is_zero(value) => Ok(0.0),
 		t => unexpected(&t),
 	}
@@ -1043,18 +1037,234 @@ fn abs_color_or_current(input: &mut Parser<'_>) -> PResult<Option<AbsColor>> {
 		},
 		Token::Function(name) => {
 			let name = name.to_ascii_lowercase();
-			match name.as_str() {
-				"rgb" | "rgba" => input.parse_nested_block(rgb_args)?,
-				"hsl" | "hsla" => input.parse_nested_block(hsl_args)?,
-				"oklab" => return input.parse_nested_block(oklab_args).map(Some),
-				"oklch" => return input.parse_nested_block(oklch_args).map(Some),
-				"color-mix" => return input.parse_nested_block(color_mix_args).map(Some),
-				_ => return invalid(format!("unsupported color function `{name}()`")),
+			return match name.as_str() {
+				"rgb" | "rgba" | "hsl" | "hsla" | "oklab" | "oklch" => {
+					input.parse_nested_block(|i| color_function(&name, i))
+				},
+				"color-mix" => input.parse_nested_block(color_mix_args),
+				_ => invalid(format!("unsupported color function `{name}()`")),
 			}
+			.map(Some);
 		},
 		t => return unexpected(&t),
 	};
 	Ok(Some(AbsColor::from_rgba(srgb)))
+}
+
+/// The arguments of a color function: its absolute form, or the relative
+/// form `from <color> …` (CSS Color 5 §4) whose channels may name the
+/// origin's (`r g b`, `h s l`, `l a b`, `l c h`, `alpha`) and compute on them.
+fn color_function(name: &str, input: &mut Parser<'_>) -> PResult<AbsColor> {
+	if input
+		.try_parse(|i| i.expect_ident_matching("from"))
+		.is_err()
+	{
+		return match name {
+			"rgb" | "rgba" => rgb_args(input).map(AbsColor::from_rgba),
+			"hsl" | "hsla" => hsl_args(input).map(AbsColor::from_rgba),
+			"oklab" => oklab_args(input),
+			_ => oklch_args(input),
+		};
+	}
+	let Some(origin) = abs_color_or_current(input)? else {
+		return invalid("currentColor cannot be a relative color's origin");
+	};
+	let (space, names, scale, percent_refs) = match name {
+		// Channel keywords carry the units the channels are written in.
+		"rgb" | "rgba" => (Space::Srgb, ["r", "g", "b"], 255.0, [255.0; 3]),
+		"hsl" | "hsla" => (Space::Hsl, ["h", "s", "l"], 100.0, [0.0, 100.0, 100.0]),
+		"oklab" => (Space::Oklab, ["l", "a", "b"], 1.0, [1.0, 0.4, 0.4]),
+		_ => (Space::Oklch, ["l", "c", "h"], 1.0, [1.0, 0.4, 0.0]),
+	};
+	let origin = origin.convert(space);
+	let hue = space.hue_index();
+	// Missing origin components read as zero through their keywords; hues
+	// are degrees, every other channel is scaled to its written units.
+	let mut values = [0.0_f32; 4];
+	for (i, component) in origin.components.iter().enumerate() {
+		let v = component.unwrap_or(0.0);
+		values[i] = if hue == Some(i) {
+			v
+		} else {
+			v * scale
+		};
+	}
+	values[3] = origin.alpha.unwrap_or(0.0);
+	let env = ChannelEnv { names, values };
+	let mut components = [None; 3];
+	for (i, slot) in components.iter_mut().enumerate() {
+		let channel = relative_channel(input, &env, percent_refs[i], hue == Some(i))?;
+		*slot = channel.map(|v| {
+			if hue == Some(i) {
+				v
+			} else {
+				v / scale
+			}
+		});
+	}
+	// Unlike an absolute color's, an omitted alpha is the origin's.
+	let alpha = if input.is_exhausted() {
+		origin.alpha
+	} else {
+		input.expect_delim('/')?;
+		relative_channel(input, &env, 1.0, false)?.map(|a| a.clamp(0.0, 1.0))
+	};
+	let clamp = |c: Option<f32>, lo: f32, hi: f32| c.map(|v| v.clamp(lo, hi));
+	let components = match space {
+		Space::Srgb => components.map(|c| clamp(c, 0.0, 1.0)),
+		Space::Hsl => [components[0], clamp(components[1], 0.0, 1.0), clamp(components[2], 0.0, 1.0)],
+		Space::Oklab => [clamp(components[0], 0.0, 1.0), components[1], components[2]],
+		_ => [clamp(components[0], 0.0, 1.0), clamp(components[1], 0.0, f32::INFINITY), components[2]],
+	};
+	Ok(AbsColor { space, components, alpha })
+}
+
+/// What a relative color's channel keywords stand for: the origin's channels
+/// in the function's written units and its alpha.
+struct ChannelEnv {
+	/// The three channel keywords.
+	names:  [&'static str; 3],
+	/// Their values, then `alpha`.
+	values: [f32; 4],
+}
+
+impl ChannelEnv {
+	/// The value a keyword stands for.
+	fn get(&self, name: &str) -> Option<f32> {
+		if name.eq_ignore_ascii_case("alpha") {
+			return Some(self.values[3]);
+		}
+		self
+			.names
+			.iter()
+			.position(|n| name.eq_ignore_ascii_case(n))
+			.map(|i| self.values[i])
+	}
+}
+
+/// One channel of a relative color: `none`, a keyword, a number, a
+/// percentage of `percent_ref`, an angle when `hue`, or a math function over
+/// those.
+fn relative_channel(
+	input: &mut Parser<'_>,
+	env: &ChannelEnv,
+	percent_ref: f32,
+	hue: bool,
+) -> PResult<Option<f32>> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(None);
+	}
+	scalar_value(input, env, percent_ref, hue).map(Some)
+}
+
+/// `<calc-value>` over numbers and channel keywords.
+fn scalar_value(
+	input: &mut Parser<'_>,
+	env: &ChannelEnv,
+	percent_ref: f32,
+	hue: bool,
+) -> PResult<f32> {
+	let token = input.next()?.clone();
+	match token {
+		Token::Number { value, .. } => Ok(value),
+		Token::Percentage { unit_value, .. } => Ok(unit_value * percent_ref),
+		Token::Dimension { .. } if hue => angle_of(&token),
+		Token::Ident(name) => match env.get(&name) {
+			Some(v) => Ok(v),
+			None => invalid(format!("unknown channel keyword `{name}`")),
+		},
+		Token::ParenthesisBlock => {
+			input.parse_nested_block(|i| scalar_sum(i, env, percent_ref, hue))
+		},
+		Token::Function(name) if is_math_fn(&name) => {
+			let name = name.to_ascii_lowercase();
+			input.parse_nested_block(|i| scalar_math(&name, i, env, percent_ref, hue))
+		},
+		t => unexpected(&t),
+	}
+}
+
+/// An `<angle>` dimension token in degrees.
+fn angle_of(token: &Token<'_>) -> PResult<f32> {
+	match token {
+		Token::Dimension { value, unit, .. } => match unit.to_ascii_lowercase().as_str() {
+			"deg" => Ok(*value),
+			"rad" => Ok(value.to_degrees()),
+			"grad" => Ok(value * 0.9),
+			"turn" => Ok(value * 360.0),
+			_ => invalid(format!("unsupported angle unit `{unit}`")),
+		},
+		t => unexpected(t),
+	}
+}
+
+/// The arguments of a math function over channel values.
+fn scalar_math(
+	name: &str,
+	input: &mut Parser<'_>,
+	env: &ChannelEnv,
+	percent_ref: f32,
+	hue: bool,
+) -> PResult<f32> {
+	if name == "calc" {
+		return scalar_sum(input, env, percent_ref, hue);
+	}
+	let items = input.parse_comma_separated(|i| scalar_sum(i, env, percent_ref, hue))?;
+	match (name, items.as_slice()) {
+		("min", [_, ..]) => Ok(items.iter().copied().fold(f32::INFINITY, f32::min)),
+		("max", [_, ..]) => Ok(items.iter().copied().fold(f32::NEG_INFINITY, f32::max)),
+		("clamp", &[lo, v, hi]) => Ok(v.min(hi).max(lo)),
+		_ => invalid(format!("invalid arguments to `{name}()`")),
+	}
+}
+
+/// `<calc-sum>` over channel values.
+fn scalar_sum(
+	input: &mut Parser<'_>,
+	env: &ChannelEnv,
+	percent_ref: f32,
+	hue: bool,
+) -> PResult<f32> {
+	let mut acc = scalar_product(input, env, percent_ref, hue)?;
+	loop {
+		let state = input.state();
+		let sign = match input.next().ok().cloned() {
+			Some(Token::Delim('+')) => 1.0,
+			Some(Token::Delim('-')) => -1.0,
+			_ => {
+				input.reset(&state);
+				return Ok(acc);
+			},
+		};
+		acc += sign * scalar_product(input, env, percent_ref, hue)?;
+	}
+}
+
+/// `<calc-product>` over channel values.
+fn scalar_product(
+	input: &mut Parser<'_>,
+	env: &ChannelEnv,
+	percent_ref: f32,
+	hue: bool,
+) -> PResult<f32> {
+	let mut acc = scalar_value(input, env, percent_ref, hue)?;
+	loop {
+		let state = input.state();
+		match input.next().ok().cloned() {
+			Some(Token::Delim('*')) => acc *= scalar_value(input, env, percent_ref, hue)?,
+			Some(Token::Delim('/')) => {
+				let divisor = scalar_value(input, env, percent_ref, hue)?;
+				if is_zero(divisor) {
+					return invalid("division by zero in a color channel");
+				}
+				acc /= divisor;
+			},
+			_ => {
+				input.reset(&state);
+				return Ok(acc);
+			},
+		}
+	}
 }
 
 /// Parses a concrete color (`currentColor` rejected).

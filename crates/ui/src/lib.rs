@@ -91,7 +91,7 @@ pub use stencil_css as css;
 pub use stencil_gfx as gfx;
 pub use stencil_macros::ui;
 pub use stencil_text as text;
-pub use style::ComputedStyle;
+pub use style::{ComputedStyle, VarColor};
 pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, InlineStyle, Node, NodeId, NodeKind, Nodes,
 	Tag, Ui,

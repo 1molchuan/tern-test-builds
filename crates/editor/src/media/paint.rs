@@ -7,9 +7,9 @@
 use std::{cell::RefCell, hash::Hasher, rc::Rc};
 
 use rustc_hash::FxHasher;
-use stencil_color::{PremulRgba8, Rgba, css::parse_rgb};
+use stencil_color::{PremulRgba8, Rgba};
 use stencil_ui::{
-	ImageKey, PaintCx, Painter,
+	ImageKey, PaintCx, Painter, VarColor,
 	gfx::{self, Radii, Rect, Sampling},
 };
 
@@ -59,17 +59,26 @@ pub type Shared = Rc<RefCell<Scene>>;
 /// A painter drawing `scene`.
 pub fn painter(scene: &Shared) -> Painter {
 	let scene = Rc::clone(scene);
-	Rc::new(move |cx: &mut PaintCx<'_>| paint(&scene.borrow(), cx))
+	let tokens = RefCell::new(<[VarColor; 2]>::default());
+	Rc::new(move |cx: &mut PaintCx<'_>| {
+		let mut tokens = tokens.borrow_mut();
+		tokens[0].sync(cx.style, "--l1");
+		tokens[1].sync(cx.style, "--l2");
+		let lines = Lines { l1: tokens[0].get(Rgba::TRANSPARENT), l2: tokens[1].get(Rgba::TRANSPARENT) };
+		paint(&scene.borrow(), lines, cx);
+	})
+}
+
+/// The hairline tokens the checkerboard and pixel grid are drawn in.
+#[derive(Clone, Copy)]
+struct Lines {
+	l1: Rgba,
+	l2: Rgba,
 }
 
 /// The grid's opacity at `zoom`: none below 400%, full from 800%.
 pub fn grid_alpha(zoom: f32) -> f32 {
 	((zoom - GRID.0) / (GRID.1 - GRID.0)).clamp(0.0, 1.0)
-}
-
-/// A custom property's color (`rgba(…)` tokens), transparent when unset.
-fn token(cx: &PaintCx<'_>, name: &str) -> Rgba {
-	cx.style.var(name).and_then(parse_rgb).unwrap_or_default()
 }
 
 /// `v` snapped to the device pixel grid.
@@ -78,7 +87,7 @@ fn snap(v: f32, scale: f32) -> f32 {
 }
 
 /// Paints `scene` into the stage.
-fn paint(scene: &Scene, cx: &mut PaintCx<'_>) {
+fn paint(scene: &Scene, lines: Lines, cx: &mut PaintCx<'_>) {
 	let Some(pose) = scene.pose else {
 		return;
 	};
@@ -96,7 +105,7 @@ fn paint(scene: &Scene, cx: &mut PaintCx<'_>) {
 	cx.scene.push_clip(content, Radii::ZERO);
 	cx.scene.push_clip(image, Radii::all(RADIUS));
 	if scene.alpha {
-		checkerboard(cx, image, shown);
+		checkerboard(cx, lines, image, shown);
 	}
 	let sampling = if scene.nearest {
 		Sampling::Nearest
@@ -120,7 +129,7 @@ fn paint(scene: &Scene, cx: &mut PaintCx<'_>) {
 	}
 	let alpha = grid_alpha(scene.zoom);
 	if alpha > 0.0 && scene.cell > 0.0 {
-		grid(cx, scene, pose, [x, y], shown, alpha);
+		grid(cx, scene, pose, [x, y], shown, alpha, lines.l2);
 	}
 	cx.scene.pop_clip();
 	cx.scene.pop_clip();
@@ -128,9 +137,8 @@ fn paint(scene: &Scene, cx: &mut PaintCx<'_>) {
 
 /// The checkerboard behind the image: 8 px squares of `--l1` and `--l2`
 /// anchored at the image's corner, drawn from one cached texture.
-fn checkerboard(cx: &mut PaintCx<'_>, image: Rect, shown: Rect) {
-	let (a, b) =
-		(token(cx, "--l1").to_rgba8().premultiply(), token(cx, "--l2").to_rgba8().premultiply());
+fn checkerboard(cx: &mut PaintCx<'_>, lines: Lines, image: Rect, shown: Rect) {
+	let (a, b) = (lines.l1.to_rgba8().premultiply(), lines.l2.to_rgba8().premultiply());
 	let scale = cx.scale.max(0.1);
 	let side = (CHECK_TILE * scale).round() as u32;
 	let square = (CHECK * scale).round().max(1.0) as u32;
@@ -176,10 +184,17 @@ fn fill_check(data: &mut [u8], side: u32, square: u32, a: PremulRgba8, b: Premul
 	}
 }
 
-/// The pixel grid over the shown part: one device px lines in `--l2` at
-/// every image pixel boundary.
-fn grid(cx: &mut PaintCx<'_>, scene: &Scene, pose: Pose, at: [f32; 2], shown: Rect, alpha: f32) {
-	let color = token(cx, "--l2");
+/// The pixel grid over the shown part: one device px lines in `--l2`
+/// (`color`) at every image pixel boundary.
+fn grid(
+	cx: &mut PaintCx<'_>,
+	scene: &Scene,
+	pose: Pose,
+	at: [f32; 2],
+	shown: Rect,
+	alpha: f32,
+	color: Rgba,
+) {
 	let paint = gfx::Paint::Solid(color.with_alpha(color.a() * alpha));
 	let scale = cx.scale.max(0.1);
 	let line = 1.0 / scale;

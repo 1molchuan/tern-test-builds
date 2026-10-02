@@ -473,7 +473,13 @@ pub const fn keyframe_property(property: Property) -> bool {
 }
 
 /// Parses keyframe text for `property` (shorthands expand) after substituting
-/// `var()` from `vars`.
-pub fn resolve(property: Property, text: &str, vars: &Vars) -> Option<Vec<(Property, Value)>> {
-	css::resolve_unresolved(property, text, &|name| vars.get(name).map(|v| String::from(&**v))).ok()
+/// `var()` and picking `light-dark()` from the element's `style`.
+pub fn resolve(
+	property: Property,
+	text: &str,
+	style: &ComputedStyle,
+) -> Option<Vec<(Property, Value)>> {
+	let vars = &style.vars;
+	let lookup = |name: &str| vars.get(name).map(|v| String::from(&**v));
+	css::resolve_unresolved(property, text, &lookup, style.scheme()).ok()
 }

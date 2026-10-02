@@ -237,21 +237,13 @@ pub fn will_change(style: &ComputedStyle, names: &[&str]) -> bool {
 	}
 }
 
-/// The `rgba(var(--accent-rgb), a)` color used for default selection
-/// highlights.
+/// The `--accent` token at `alpha`, the color of default selection
+/// highlights (kit's blue when the page defines none).
 pub fn accent(style: &ComputedStyle, alpha: f32) -> Rgba {
-	let mut rgb = [61u8, 111, 255];
-	if let Some(text) = style.var("--accent-rgb") {
-		let parts: Vec<u8> = text
-			.split(',')
-			.filter_map(|p| p.trim().parse::<f32>().ok())
-			.map(|v| v.clamp(0.0, 255.0) as u8)
-			.collect();
-		if let [r, g, b] = parts[..] {
-			rgb = [r, g, b];
-		}
-	}
-	Rgba::from(Rgb8(rgb)).with_alpha(alpha)
+	style
+		.var_color("--accent")
+		.unwrap_or_else(|| Rgba::from(Rgb8([61, 111, 255])))
+		.with_alpha(alpha)
 }
 
 /// Rectangle helper from a layout `(x, y, w, h)` tuple.

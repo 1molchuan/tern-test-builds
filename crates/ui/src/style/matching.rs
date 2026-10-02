@@ -875,7 +875,10 @@ impl CompiledPseudo {
 			PseudoClass::Root => Self::Root,
 			PseudoClass::Empty => Self::Empty,
 			PseudoClass::Not(list) => Self::Not(list.iter().map(CompiledCompound::new).collect()),
-			PseudoClass::Is(list) => Self::Is(list.iter().map(CompiledCompound::new).collect()),
+			// Specificity is the selector's, settled at parse; matching is `:is()`'s.
+			PseudoClass::Is(list) | PseudoClass::Where(list) => {
+				Self::Is(list.iter().map(CompiledCompound::new).collect())
+			},
 		}
 	}
 }

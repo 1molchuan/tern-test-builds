@@ -120,6 +120,8 @@ pub enum PseudoClass {
 	Not(Vec<Compound>),
 	/// `:is(<compound>#)`: any of the listed compounds.
 	Is(Vec<Compound>),
+	/// `:where(<compound>#)`: `:is()` that adds no specificity.
+	Where(Vec<Compound>),
 }
 
 impl PseudoClass {
@@ -134,7 +136,7 @@ impl PseudoClass {
 			| Self::NthLastChild(..)
 			| Self::NthOfType(_)
 			| Self::NthLastOfType(_) => true,
-			Self::Not(list) | Self::Is(list) => list
+			Self::Not(list) | Self::Is(list) | Self::Where(list) => list
 				.iter()
 				.any(|c| c.pseudo.iter().any(Self::is_structural)),
 			_ => false,
@@ -210,6 +212,7 @@ impl Compound {
 		for p in &self.pseudo {
 			let (args, own) = match p {
 				PseudoClass::Not(args) | PseudoClass::Is(args) => (Some(args), 0),
+				PseudoClass::Where(_) => (None, 0),
 				PseudoClass::NthChild(_, of) | PseudoClass::NthLastChild(_, of) => (of.as_ref(), 1),
 				_ => (None, 1),
 			};
@@ -609,6 +612,10 @@ fn compound(
 					Token::Function(name) if name.eq_ignore_ascii_case("is") => {
 						let args = input.parse_nested_block(compound_list)?;
 						out.pseudo.push(PseudoClass::Is(args));
+					},
+					Token::Function(name) if name.eq_ignore_ascii_case("where") => {
+						let args = input.parse_nested_block(compound_list)?;
+						out.pseudo.push(PseudoClass::Where(args));
 					},
 					Token::Function(name) => {
 						let lower = name.to_ascii_lowercase();

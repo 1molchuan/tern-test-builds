@@ -1,4 +1,5 @@
-//! `oklab()`, `oklch()` and `color-mix()` parsing against reference values.
+//! `oklab()`, `oklch()`, `color-mix()` and relative color parsing against
+//! reference values.
 //!
 //! References were computed with Bun + culori 4.0.2: culori parses each color
 //! and does every color-space conversion (its Oklab uses Ottosson's
@@ -120,6 +121,75 @@ fn color_mix_nested_and_in_other_values() {
 	};
 	let alpha = shadows[0].color.expect("concrete shadow color").a();
 	assert!((alpha - 0.36).abs() < 1e-4, "shadow alpha {alpha}");
+}
+
+#[test]
+fn relative_rgb_keeps_or_rewrites_channels() {
+	// The token-tint idiom: the origin's channels with a new alpha.
+	check("rgb(from #3d6fff r g b / 10%)", [61.0 / 255.0, 111.0 / 255.0, 1.0, 0.1]);
+	check("rgba(from rgb(61 111 255 / .5) r g b / alpha)", [61.0 / 255.0, 111.0 / 255.0, 1.0, 0.5]);
+	// Keywords are 0..255 numbers that math and percentages mix with.
+	check("rgb(from #3d6fff calc(r / 2) 50% b / calc(alpha - .25))", [
+		30.5 / 255.0,
+		0.5,
+		1.0,
+		0.75,
+	]);
+	check("rgb(from #3d6fff b g r)", [1.0, 111.0 / 255.0, 61.0 / 255.0, 1.0]);
+	// `none` is a missing channel (zero when displayed); the origin's alpha
+	// comes along when none is written.
+	check("rgb(from rgb(10 20 30 / .4) none g b)", [0.0, 20.0 / 255.0, 30.0 / 255.0, 0.4]);
+	check("rgb(from #3d6fff r g b / none)", [61.0 / 255.0, 111.0 / 255.0, 1.0, 0.0]);
+	// Channels clamp to the display range.
+	check("rgb(from #3d6fff calc(r * 9) g b)", [1.0, 111.0 / 255.0, 1.0, 1.0]);
+}
+
+#[test]
+fn relative_colors_in_polar_and_lab_spaces() {
+	// hsl: `h` in degrees, `s`/`l` as 0..100 numbers.
+	check("hsl(from red h s l)", [1.0, 0.0, 0.0, 1.0]);
+	check("hsl(from red calc(h + 120) s l)", [0.0, 1.0, 0.0, 1.0]);
+	check("hsl(from red h s calc(l / 2))", [0.5, 0.0, 0.0, 1.0]);
+	check("hsl(from red 0 100% 25%)", [0.5, 0.0, 0.0, 1.0]);
+	// oklch / oklab: `l` in 0..1; identity round-trips.
+	check("oklch(from oklch(0.77 0.115 210) l c h)", [0.2673, 0.7838, 0.8649, 1.0]);
+	check("oklch(from oklch(0.77 0.115 210) l c h / 50%)", [0.2673, 0.7838, 0.8649, 0.5]);
+	check("oklab(from oklab(0.5 0.1 -0.1) l a b)", color("oklab(0.5 0.1 -0.1)").0);
+	// A darker variant: the lightness keyword scaled.
+	check("oklch(from oklch(0.77 0.115 210) calc(l * 0.5) c h)", color("oklch(0.385 0.115 210)").0);
+	// Angles read as such in the hue slot.
+	check("oklch(from oklch(0.77 0.115 210) l c 0.5turn)", color("oklch(0.77 0.115 180)").0);
+}
+
+#[test]
+fn relative_colors_sit_in_other_values() {
+	let Ok(Value::Shadows(shadows)) =
+		parse_value(Property::BoxShadow, "inset 0 0 0 1px rgb(from #3d6fff r g b / 22%)")
+	else {
+		panic!("shadow with a relative color should parse");
+	};
+	let alpha = shadows[0].color.expect("concrete shadow color").a();
+	assert!((alpha - 0.22).abs() < 1e-4, "shadow alpha {alpha}");
+	check("color-mix(in srgb, rgb(from #3d6fff r g b / 50%), transparent)", [
+		61.0 / 255.0,
+		111.0 / 255.0,
+		1.0,
+		0.25,
+	]);
+}
+
+#[test]
+fn relative_color_rejections() {
+	for src in [
+		"rgb(from currentcolor r g b / 50%)",
+		"rgb(from #3d6fff r g x)",
+		"rgb(from #3d6fff r, g, b)",
+		"rgb(from #3d6fff r g b / calc(alpha / 0))",
+		"oklch(from #3d6fff l c)",
+		"rgb(from)",
+	] {
+		assert!(parse_value(Property::Color, src).is_err(), "{src} should be rejected");
+	}
 }
 
 #[test]

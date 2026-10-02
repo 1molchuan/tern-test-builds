@@ -5,10 +5,12 @@
 //! parse verbatim ([`parse_stylesheet`]), CSS Nesting included: nested style
 //! rules (`&`, relative selectors) and nested `@media` flatten into plain
 //! [`StyleRule`]s at parse time. Shorthands expand to longhands at
-//! parse time unless they contain `var()`, in which case they stay
-//! [`DeclValue::Unresolved`] (tagged with the shorthand property) until the
-//! cascade substitutes custom properties ([`substitute_vars`],
-//! [`resolve_unresolved`]).
+//! parse time unless they contain `var()` or `light-dark()`, in which case
+//! they stay [`DeclValue::Unresolved`] (tagged with the shorthand property)
+//! until the cascade substitutes custom properties and picks the element's
+//! color scheme's branch ([`substitute_vars`], [`pick_light_dark`],
+//! [`resolve_unresolved`]). Colors take CSS Color 4 syntax plus Color 5's
+//! `color-mix()` and relative colors (`rgb(from var(--accent) r g b / 10%)`).
 //!
 //! Stylesheet parsing emits a trace-level `parse_sheet` span with its byte
 //! count. Invalid rules remain caller-reported errors, not log events.
@@ -28,8 +30,8 @@ pub use crate::{
 	},
 	keywords::Keyword,
 	parse::{
-		contains_var, for_each_var, parse_expanded, parse_inline, parse_stylesheet, parse_value,
-		resolve_unresolved, substitute_vars,
+		contains_light_dark, contains_var, for_each_var, parse_expanded, parse_inline,
+		parse_stylesheet, parse_value, pick_light_dark, resolve_unresolved, substitute_vars,
 	},
 	properties::{IGNORED_PROPERTIES, Invalidation, Property, translate_webkit_mask_composite},
 	selectors::{
@@ -44,6 +46,33 @@ pub use crate::{
 		TransitionTarget, Value,
 	},
 };
+
+/// The color scheme an element's `light-dark()` picks under: its computed
+/// `color-scheme`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scheme {
+	/// `light`, or `normal` (the page's default).
+	#[default]
+	Light,
+	/// `dark`.
+	Dark,
+}
+
+impl Scheme {
+	/// The scheme a computed `color-scheme` value selects: `dark` when it
+	/// lists `dark` without `light`, else light.
+	#[must_use]
+	pub fn of(color_scheme: &Value) -> Self {
+		match color_scheme {
+			Value::Keywords(list)
+				if list.contains(&Keyword::Dark) && !list.contains(&Keyword::Light) =>
+			{
+				Self::Dark
+			},
+			_ => Self::Light,
+		}
+	}
+}
 
 /// A parse error with its source location.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

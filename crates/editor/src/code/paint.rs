@@ -23,7 +23,7 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use stencil_kit::highlight::Token;
 use stencil_ui::{
-	ComputedStyle, PaintCx, Painter,
+	ComputedStyle, PaintCx, Painter, VarColor,
 	color::Rgba,
 	css::{Property, Value},
 	gfx,
@@ -480,11 +480,11 @@ impl ClusterCache {
 	}
 }
 
-/// Colors read from custom properties, re-parsed when their text changes.
+/// Colors read from custom properties, re-parsed when they change.
 #[derive(Default)]
 struct Inks {
-	/// Raw property texts the colors were parsed from.
-	raw:   Vec<Option<Box<str>>>,
+	/// The properties, ink slots then fill slots.
+	vars:  Vec<VarColor>,
 	/// Text colors by ink slot.
 	ink:   [Rgba; ink::COUNT],
 	/// Glyph masks by ink slot.
@@ -497,35 +497,21 @@ impl Inks {
 	/// Brings the colors up to date with `style`; true when any changed.
 	fn update(&mut self, style: &ComputedStyle) -> bool {
 		let names = INK_VARS.iter().chain(FILL_VARS.iter());
-		if self.raw.len() != INK_VARS.len() + FILL_VARS.len() {
-			self.raw = vec![None; INK_VARS.len() + FILL_VARS.len()];
+		if self.vars.len() != INK_VARS.len() + FILL_VARS.len() {
+			self.vars = vec![VarColor::default(); INK_VARS.len() + FILL_VARS.len()];
 		}
 		let mut changed = false;
 		for (i, name) in names.enumerate() {
-			let now = style.var(name);
-			if self.raw[i].as_deref() == now {
-				continue;
-			}
-			changed = true;
-			self.raw[i] = now.map(Box::from);
-			let clear = Rgba::new(0.0, 0.0, 0.0, 0.0);
-			let parsed = now.and_then(parse_color);
-			if i < ink::COUNT {
-				self.ink[i] = parsed.unwrap_or(if i == 0 {
-					Rgba::new(0.5, 0.5, 0.5, 1.0)
-				} else {
-					self.ink[0]
-				});
-			} else {
-				self.fill[i - ink::COUNT] = parsed.unwrap_or(clear);
-			}
+			changed |= self.vars[i].sync(style, name);
 		}
 		if changed {
 			// Tokens without their property fall back to the plain ink.
+			self.ink[0] = self.vars[0].get(Rgba::new(0.5, 0.5, 0.5, 1.0));
 			for i in 1..ink::COUNT {
-				if self.raw[i].is_none() {
-					self.ink[i] = self.ink[0];
-				}
+				self.ink[i] = self.vars[i].get(self.ink[0]);
+			}
+			for i in 0..fill::COUNT {
+				self.fill[i] = self.vars[ink::COUNT + i].get(Rgba::new(0.0, 0.0, 0.0, 0.0));
 			}
 			let smoothing = font_smoothing(style);
 			for i in 0..ink::COUNT {
@@ -533,14 +519,6 @@ impl Inks {
 			}
 		}
 		changed
-	}
-}
-
-/// A custom property's text parsed as a color.
-fn parse_color(raw: &str) -> Option<Rgba> {
-	match stencil_ui::css::parse_value(Property::Color, raw.trim()).ok()? {
-		Value::Color(c) => Some(c),
-		_ => None,
 	}
 }
 

@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use stencil_css::{
-	BgSize, DeclValue, Declaration, FilterFn, Length, MediaQuery, Property, PseudoClass, StyleRule,
-	Stylesheet, TimingFunction, TransitionTarget, Value, for_each_var, interpolate,
+	BgSize, DeclValue, Declaration, FilterFn, Length, MediaQuery, Property, PseudoClass, Scheme,
+	StyleRule, Stylesheet, TimingFunction, TransitionTarget, Value, for_each_var, interpolate,
 	pack_specificity, parse_selectors, parse_stylesheet, parse_value, resolve_unresolved,
 	substitute_vars,
 };
@@ -197,6 +197,7 @@ fn every_var_declaration_resolves_in_both_themes() {
 	for dark in [false, true] {
 		let tokens = tokens(&sheet, dark);
 		let lookup = |name: &str| tokens.get(name).cloned();
+		let scheme = if dark { Scheme::Dark } else { Scheme::Light };
 		let rule_decls = sheet.rules.iter().flat_map(|r| &r.declarations);
 		let frame_decls = sheet
 			.keyframes
@@ -207,7 +208,7 @@ fn every_var_declaration_resolves_in_both_themes() {
 		let mut resolved = 0;
 		for d in rule_decls.chain(frame_decls) {
 			if let DeclValue::Unresolved(raw) = &d.value {
-				match resolve_unresolved(d.property, raw, &lookup) {
+				match resolve_unresolved(d.property, raw, &lookup, scheme) {
 					Ok(_) => resolved += 1,
 					Err(e) => failures.push(format!("{}: {raw}: {e}", d.property.name())),
 				}

@@ -6,7 +6,6 @@ use stencil_term::{Attrs, Color, Palette, Run, Underline};
 use stencil_ui::{
 	ComputedStyle,
 	color::{Rgb8, Rgba},
-	css::{Property, Value},
 };
 
 /// A color slot of the theme or an explicit color.
@@ -118,20 +117,25 @@ impl Inks {
 	/// back to the foreground (text) or transparent (fills).
 	pub fn of(style: &ComputedStyle) -> Self {
 		let clear = Rgba::new(0.0, 0.0, 0.0, 0.0);
-		let fg = var_color(style, "--tv-fg").unwrap_or(Rgba::new(0.5, 0.5, 0.5, 1.0));
+		let fg = style
+			.var_color("--tv-fg")
+			.unwrap_or(Rgba::new(0.5, 0.5, 0.5, 1.0));
 		Self {
 			fg,
-			bg: var_color(style, "--tv-bg").unwrap_or(clear),
-			sel: var_color(style, "--tv-sel").unwrap_or(clear),
-			marks: ["--tv-m1", "--tv-m2", "--tv-m3"].map(|n| var_color(style, n).unwrap_or(clear)),
-			ansi: std::array::from_fn(|i| var_color(style, &format!("--ansi{i}")).unwrap_or(fg)),
-			hit: var_color(style, "--tv-hit").unwrap_or(Rgba::new(0.96, 0.69, 0.24, 0.85)),
+			bg: style.var_color("--tv-bg").unwrap_or(clear),
+			sel: style.var_color("--tv-sel").unwrap_or(clear),
+			marks: ["--tv-m1", "--tv-m2", "--tv-m3"].map(|n| style.var_color(n).unwrap_or(clear)),
+			ansi: std::array::from_fn(|i| style.var_color(&format!("--ansi{i}")).unwrap_or(fg)),
+			hit: style
+				.var_color("--tv-hit")
+				.unwrap_or(Rgba::new(0.96, 0.69, 0.24, 0.85)),
 			contrast: style
 				.var("--tv-contrast")
 				.and_then(|v| v.trim().parse::<f64>().ok())
 				.filter(|&min| min > 1.0),
-			sel_grad: var_color(style, "--tv-sel-a")
-				.zip(var_color(style, "--tv-sel-b"))
+			sel_grad: style
+				.var_color("--tv-sel-a")
+				.zip(style.var_color("--tv-sel-b"))
 				.map(|(a, b)| (a.to_rgba8().rgb(), b.to_rgba8().rgb())),
 		}
 	}
@@ -153,14 +157,6 @@ impl Inks {
 			Back::Selected => self.sel,
 			Back::Mark(n) => self.marks[usize::from(n.clamp(1, 3) - 1)],
 		}
-	}
-}
-
-/// Custom property `name` of `style` parsed as a color.
-fn var_color(style: &ComputedStyle, name: &str) -> Option<Rgba> {
-	match stencil_ui::css::parse_value(Property::Color, style.var(name)?.trim()).ok()? {
-		Value::Color(c) => Some(c),
-		_ => None,
 	}
 }
 

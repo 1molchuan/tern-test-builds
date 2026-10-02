@@ -6,7 +6,7 @@ use super::{
 	next_id, refresh,
 	timing::Timing,
 };
-use crate::{Document, NodeId, css::TimingFunction, style::Vars};
+use crate::{ComputedStyle, Document, NodeId, css::TimingFunction};
 
 /// Animation ticks a deferred start waits ([`Document::anim_defer_start`]):
 /// the frame drawing the change (it holds the first value), then the one
@@ -26,7 +26,7 @@ impl Document {
 		let Some(n) = self.nodes.get_mut(node) else {
 			return id;
 		};
-		let tracks = tracks(keyframes, &n.style.base.vars);
+		let tracks = tracks(keyframes, &n.style.base);
 		n.anim
 			.effects
 			.push(Effect::new(id.0, Kind::Waapi, timing, tracks, self.now));
@@ -190,13 +190,13 @@ impl Document {
 }
 
 /// Builds property tracks from WAAPI keyframes, computing missing offsets.
-fn tracks(keyframes: Vec<KeyframeSpec>, vars: &Vars) -> Vec<Track> {
+fn tracks(keyframes: Vec<KeyframeSpec>, style: &ComputedStyle) -> Vec<Track> {
 	let offsets = offsets(&keyframes);
 	let mut tracks = Vec::new();
 	for (keyframe, offset) in keyframes.into_iter().zip(offsets) {
 		let easing = keyframe.easing.unwrap_or(TimingFunction::Linear);
 		for (property, text) in keyframe.props {
-			for (longhand, value) in resolve(property, &text, vars).unwrap_or_default() {
+			for (longhand, value) in resolve(property, &text, style).unwrap_or_default() {
 				if keyframe_property(longhand) {
 					push_frame(&mut tracks, longhand, Frame { offset, value: Some(value), easing });
 				}

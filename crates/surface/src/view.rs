@@ -1595,13 +1595,7 @@ fn program_vars<A: 'static>(
 	};
 	ui.flush();
 	let style = std::rc::Rc::clone(&ui.node(region).style.computed);
-	let color = |name: &str| {
-		let value = style.var(name)?;
-		match stencil_ui::css::parse_value(stencil_ui::css::Property::Color, value.trim()).ok()? {
-			stencil_ui::css::Value::Color(c) => Some(c.to_rgba8().rgb()),
-			_ => None,
-		}
-	};
+	let color = |name: &str| style.var_color(name).map(|c| c.to_rgba8().rgb());
 	let fallback = if dark {
 		Rgb8([11, 11, 12])
 	} else {

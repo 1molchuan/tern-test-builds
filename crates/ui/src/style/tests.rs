@@ -200,6 +200,37 @@ fn var_substitution_and_dark_theme() {
 }
 
 #[test]
+fn light_dark_follows_the_inherited_color_scheme() {
+	let mut doc = doc_with(
+		":root{color-scheme:light;--ink:light-dark(#1b1c20,#ededed)}
+		 [data-theme=dark]{color-scheme:dark}
+		 .x{color:var(--ink);background-color:rgb(from light-dark(#3d6fff,#5a8cff) r g b / 22%)}
+		 .y{color-scheme:dark;border-top:1px solid light-dark(red,blue)}
+		 .z{color:light-dark(red)}",
+	);
+	let body = doc.body();
+	let x = el(&mut doc, body, Tag::Div, "x");
+	let y = el(&mut doc, x, Tag::Div, "y x");
+	let z = el(&mut doc, x, Tag::Div, "z");
+	let s = style(&mut doc, x);
+	assert_eq!(rgba(s.color(Property::Color)), [0x1b, 0x1c, 0x20, 100]);
+	assert_eq!(rgba(s.color(Property::BackgroundColor)), [61, 111, 255, 22]);
+	// An element's own `color-scheme` decides for its declarations, var() or
+	// shorthand alike; a malformed call is invalid at computed-value time.
+	let s = style(&mut doc, y);
+	assert_eq!(rgba(s.color(Property::Color)), [0xed, 0xed, 0xed, 100]);
+	assert_eq!(rgba(s.color(Property::BorderTopColor)), [0, 0, 255, 100]);
+	assert_eq!(rgba(style(&mut doc, z).color(Property::Color)), [0x1b, 0x1c, 0x20, 100]);
+
+	let root = doc.root();
+	doc.set_attr(root, "data-theme", "dark");
+	let s = style(&mut doc, x);
+	assert_eq!(rgba(s.color(Property::Color)), [0xed, 0xed, 0xed, 100]);
+	assert_eq!(rgba(s.color(Property::BackgroundColor)), [90, 140, 255, 22]);
+	assert_eq!(rgba(style(&mut doc, z).color(Property::Color)), [0xed, 0xed, 0xed, 100]);
+}
+
+#[test]
 fn inheritance_absolutizes_em() {
 	let mut doc = doc_with(
 		"body{color:#1b1c20;font-size:14px;letter-spacing:-.003em;line-height:1.5}

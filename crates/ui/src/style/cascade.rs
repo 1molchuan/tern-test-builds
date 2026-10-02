@@ -11,7 +11,8 @@ use super::{
 };
 use crate::css::{
 	self, BgSize, Calc, CssWide, DeclValue, Declaration, FilterFn, Image, Keyword, Length,
-	LengthContext, Property, PseudoElement, RadialSize, Shadow, TrackSize, TransformFn, Value,
+	LengthContext, Property, PseudoElement, RadialSize, Scheme, Shadow, TrackSize, TransformFn,
+	Value,
 };
 
 /// Number of longhands.
@@ -251,6 +252,25 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	let mut resolved: SmallVec<[Option<Expanded>; 4]> =
 		SmallVec::from_elem(None, declared.unresolved.len());
 	let mut failed: SmallVec<[bool; 4]> = SmallVec::from_elem(false, declared.unresolved.len());
+	// `light-dark()` anywhere on the element picks by its own `color-scheme`,
+	// so that computes first (inherited unless declared; `initial` is light).
+	let scheme = match declared.slots[Property::ColorScheme as usize] {
+		Slot::Value(v) => Scheme::of(v),
+		Slot::Wide(CssWide::Initial) => Scheme::Light,
+		Slot::None | Slot::Wide(_) => parent.scheme(),
+		Slot::Unresolved(k) => {
+			let (property, raw) = declared.unresolved[usize::from(k)];
+			css::resolve_unresolved(property, raw, &lookup, parent.scheme())
+				.ok()
+				.and_then(|list| {
+					list
+						.into_iter()
+						.find(|(p, _)| *p == Property::ColorScheme)
+						.map(|(_, v)| Scheme::of(&v))
+				})
+				.unwrap_or_else(|| parent.scheme())
+		},
+	};
 	let mut fresh = [0_u64; WORDS];
 	// Longhands whose value is the parent's.
 	let mut inherited = [0_u64; WORDS];
@@ -275,7 +295,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 				let k = usize::from(k);
 				if resolved[k].is_none() && !failed[k] {
 					let (property, raw) = declared.unresolved[k];
-					match css::resolve_unresolved(property, raw, &lookup) {
+					match css::resolve_unresolved(property, raw, &lookup, scheme) {
 						Ok(list) => resolved[k] = Some(list),
 						Err(_) => failed[k] = true,
 					}

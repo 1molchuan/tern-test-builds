@@ -1,6 +1,8 @@
 //! Stylesheet, inline-style and value entry points on top of cssparser's rule
 //! and declaration iterators, plus `var()` substitution.
 
+use std::borrow::Cow;
+
 use cssparser::{
 	AtRuleParser, BasicParseError, CowRcStr, DeclarationParser, ParseError as CssError, Parser,
 	ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, SourceLocation,
@@ -8,8 +10,8 @@ use cssparser::{
 };
 
 use crate::{
-	DeclValue, Declaration, FontFace, Keyframe, Keyframes, MediaQuery, ParseError, StyleRule,
-	Stylesheet,
+	DeclValue, Declaration, FontFace, Keyframe, Keyframes, MediaQuery, ParseError, Scheme,
+	StyleRule, Stylesheet,
 	properties::{
 		IGNORED_PROPERTIES, Property, longhand_value, shorthand_value,
 		translate_webkit_mask_composite,
@@ -124,8 +126,8 @@ pub fn parse_expanded(property: Property, src: &str) -> Result<Vec<(Property, Va
 	result.map_err(|e| value_error(property, &input, &e))
 }
 
-/// Substitutes `var()` in an [`DeclValue::Unresolved`] value and parses it
-/// (expanding shorthands).
+/// Substitutes `var()` in an [`DeclValue::Unresolved`] value, picks its
+/// `light-dark()` branches for `scheme` and parses it (expanding shorthands).
 ///
 /// # Errors
 /// A missing variable without fallback (invalid at computed-value time) or an
@@ -134,13 +136,14 @@ pub fn resolve_unresolved(
 	property: Property,
 	raw: &str,
 	lookup: &dyn Fn(&str) -> Option<String>,
+	scheme: Scheme,
 ) -> Result<Vec<(Property, Value)>, ParseError> {
 	let Some(substituted) = substitute_vars(raw, lookup) else {
 		let input = Parser::new(raw);
 		let error = CssError::custom(format!("unresolvable var() in `{raw}`"));
 		return Err(value_error(property, &input, &error));
 	};
-	parse_expanded(property, &substituted)
+	parse_expanded(property, &pick_light_dark(&substituted, scheme))
 }
 
 // ---------------------------------------------------------------------------
@@ -712,7 +715,7 @@ fn declarations(name: &str, raw: &str, important: bool) -> PResult<Vec<Declarati
 	} else {
 		raw
 	};
-	if contains_var(raw) {
+	if contains_var(raw) || contains_light_dark(raw) {
 		return Ok(vec![Declaration {
 			property,
 			value: DeclValue::Unresolved(raw.to_owned()),
@@ -734,30 +737,109 @@ fn declarations(name: &str, raw: &str, important: bool) -> PResult<Vec<Declarati
 /// Whether a value contains a `var()` reference at any nesting depth.
 #[must_use]
 pub fn contains_var(raw: &str) -> bool {
-	let mut input = Parser::new(raw);
-	tokens_contain_var(&mut input)
+	contains_function(raw, "var")
 }
 
-/// Token walk for [`contains_var`]. Consumes the whole input so nested blocks
-/// parse to exhaustion.
-fn tokens_contain_var(input: &mut Parser<'_>) -> bool {
+/// Whether a value contains a `light-dark()` at any nesting depth (resolved
+/// per element, like `var()`).
+#[must_use]
+pub fn contains_light_dark(raw: &str) -> bool {
+	contains_function(raw, "light-dark")
+}
+
+/// Whether a value calls function `name` at any nesting depth.
+fn contains_function(raw: &str, name: &str) -> bool {
+	let mut input = Parser::new(raw);
+	tokens_contain(&mut input, name)
+}
+
+/// Token walk for [`contains_function`]. Consumes the whole input so nested
+/// blocks parse to exhaustion.
+fn tokens_contain(input: &mut Parser<'_>, name: &str) -> bool {
 	let mut found = false;
 	while let Ok(token) = input.next_including_whitespace_and_comments() {
 		let token = token.clone();
 		match token {
-			Token::Function(name) if name.eq_ignore_ascii_case("var") => found = true,
+			Token::Function(called) if called.eq_ignore_ascii_case(name) => found = true,
 			Token::Function(_)
 			| Token::ParenthesisBlock
 			| Token::SquareBracketBlock
 			| Token::CurlyBracketBlock => {
 				found |= input
-					.parse_nested_block(|i| Ok::<bool, CssError<()>>(tokens_contain_var(i)))
+					.parse_nested_block(|i| Ok::<bool, CssError<()>>(tokens_contain(i, name)))
 					.unwrap_or(false);
 			},
 			_ => {},
 		}
 	}
 	found
+}
+
+// ---------------------------------------------------------------------------
+// light-dark() resolution
+// ---------------------------------------------------------------------------
+
+/// Replaces every `light-dark(<light>, <dark>)` in `text` by the branch for
+/// `scheme`.
+///
+/// Nested calls resolve innermost first. Borrows from `text` when nothing is
+/// picked or the whole value is one call (a token's `light-dark(#a,#b)`), so
+/// painters re-reading tokens each frame allocate nothing. A call without
+/// exactly two arguments stays as written (the value then fails to parse).
+#[must_use]
+pub fn pick_light_dark(text: &str, scheme: Scheme) -> Cow<'_, str> {
+	let bytes = text.as_bytes();
+	let mut out: Option<String> = None;
+	let mut copied = 0;
+	let mut i = 0;
+	while i < bytes.len() {
+		match bytes[i] {
+			b'"' | b'\'' => i = skip_string(bytes, i),
+			b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_comment(bytes, i),
+			_ if function_at(bytes, i, b"light-dark(") => {
+				let open = i + "light-dark(".len();
+				let Some(close) = closing_paren(bytes, open) else {
+					break;
+				};
+				let (light, dark) = split_fallback(&text[open..close]);
+				let dark = dark.map(split_fallback);
+				let branch = match (scheme, dark) {
+					(_, None | Some((_, Some(_)))) => {
+						i = open;
+						continue;
+					},
+					(Scheme::Light, Some(_)) => light,
+					(Scheme::Dark, Some((dark, None))) => dark,
+				};
+				let branch = branch.trim();
+				let picked = pick_light_dark(branch, scheme);
+				if out.is_none() && text[..i].trim().is_empty() && text[close + 1..].trim().is_empty() {
+					// The whole value is this one call: its branch, still borrowed.
+					return picked;
+				}
+				let out = out.get_or_insert_with(|| String::with_capacity(text.len()));
+				out.push_str(&text[copied..i]);
+				out.push_str(&picked);
+				i = close + 1;
+				copied = i;
+			},
+			_ => i += 1,
+		}
+	}
+	match out {
+		Some(mut out) => {
+			out.push_str(&text[copied..]);
+			Cow::Owned(out)
+		},
+		None => Cow::Borrowed(text),
+	}
+}
+
+/// Whether the function call `name` (including its `(`) starts at byte `i`.
+fn function_at(bytes: &[u8], i: usize, name: &[u8]) -> bool {
+	bytes.len() >= i + name.len()
+		&& bytes[i..i + name.len()].eq_ignore_ascii_case(name)
+		&& (i == 0 || !is_ident_byte(bytes[i - 1]))
 }
 
 // ---------------------------------------------------------------------------
@@ -807,9 +889,7 @@ const fn is_ident_byte(b: u8) -> bool {
 
 /// Whether `var(` starts at byte `i`.
 fn var_at(bytes: &[u8], i: usize) -> bool {
-	bytes.len() >= i + 4
-		&& bytes[i..i + 4].eq_ignore_ascii_case(b"var(")
-		&& (i == 0 || !is_ident_byte(bytes[i - 1]))
+	function_at(bytes, i, b"var(")
 }
 
 /// Index just past the end of the quoted string starting at `i`.

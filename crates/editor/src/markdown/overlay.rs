@@ -13,12 +13,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use stencil_ui::{
-	PaintCx, Painter, Ui,
-	color::Rgba,
-	css::{self, Property, Value},
-	gfx,
-};
+use stencil_ui::{PaintCx, Painter, Ui, VarColor, color::Rgba, gfx};
 
 use super::MarkdownEditor;
 use crate::code::git::{self, Kind};
@@ -50,50 +45,41 @@ pub struct Overlay {
 	/// ([`Kind::Deleted`]: lines deleted above it).
 	pub marks:     Vec<(gfx::Rect, Kind)>,
 	/// Colors: caret, selection, unfocused selection, added, modified,
-	/// deleted, and the raw texts they were parsed from.
-	colors:        [(Option<Box<str>>, Rgba); 6],
+	/// deleted, read from their properties when they change.
+	vars:          [VarColor; 6],
+	/// The colors as last read ([`VARS`]' order).
+	colors:        [Rgba; 6],
 }
 
 /// The custom properties of the colors.
 const VARS: [&str; 6] =
 	["--mde-caret", "--mde-sel", "--mde-sel-blur", "--ed-git-add", "--ed-git-mod", "--ed-git-del"];
 
-/// A custom property's text as a color.
-fn parse(raw: &str) -> Option<Rgba> {
-	match css::parse_value(Property::Color, raw.trim()).ok()? {
-		Value::Color(c) => Some(c),
-		_ => None,
-	}
-}
-
 /// The overlay's painter.
 pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 	Rc::new(move |cx: &mut PaintCx<'_>| {
 		let mut o = overlay.borrow_mut();
 		for (k, name) in VARS.iter().enumerate() {
-			let now = cx.style.var(name);
-			if o.colors[k].0.as_deref() != now {
-				let c = now
-					.and_then(parse)
-					.unwrap_or_else(|| Rgba::new(0.23, 0.42, 1.0, if k == 0 { 1.0 } else { 0.2 }));
-				o.colors[k] = (now.map(Box::from), c);
+			if o.vars[k].sync(cx.style, name) {
+				let fallback = Rgba::new(0.23, 0.42, 1.0, if k == 0 { 1.0 } else { 0.2 });
+				o.colors[k] = o.vars[k].get(fallback);
 			}
 		}
 		let (x0, y0) = (cx.content.x, cx.content.y);
 		for (r, kind) in &o.marks {
 			let (ink, rect, radii) = match kind {
 				Kind::Added => (
-					o.colors[3].1,
+					o.colors[3],
 					gfx::Rect::new(x0 + r.x, y0 + r.y, MARK_W, r.h),
 					gfx::Radii::all(MARK_W * 0.5),
 				),
 				Kind::Modified => (
-					o.colors[4].1,
+					o.colors[4],
 					gfx::Rect::new(x0 + r.x, y0 + r.y, MARK_W, r.h),
 					gfx::Radii::all(MARK_W * 0.5),
 				),
 				Kind::Deleted => (
-					o.colors[5].1,
+					o.colors[5],
 					gfx::Rect::new(x0 + r.x, y0 + r.y - WEDGE_H * 0.5, MARK_W + 2.0, WEDGE_H),
 					gfx::Radii::all(WEDGE_H * 0.5),
 				),
@@ -101,9 +87,9 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 			cx.scene.fill(rect, radii, &gfx::Paint::Solid(ink));
 		}
 		let sel = if o.hollow {
-			o.colors[2].1
+			o.colors[2]
 		} else {
-			o.colors[1].1
+			o.colors[1]
 		};
 		for r in &o.sel {
 			cx.scene.fill(
@@ -116,7 +102,7 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 			&& !o.blink_off
 		{
 			let rect = gfx::Rect::new(x0 + c.x - CARET_W / 2.0, y0 + c.y, CARET_W, c.h);
-			let ink = gfx::Paint::Solid(o.colors[0].1);
+			let ink = gfx::Paint::Solid(o.colors[0]);
 			if o.hollow {
 				// Unfocused: a 1 px outline.
 				let one = 1.0 / cx.scale.max(1.0);
