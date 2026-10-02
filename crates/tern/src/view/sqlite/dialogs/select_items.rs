@@ -33,10 +33,24 @@ impl Popover {
 		}
 	}
 
-	/// Removes it.
+	/// What opened it (focus returns there).
+	const fn anchor(&self) -> NodeId {
+		match self {
+			Self::Items(p) => p.anchor,
+			Self::Fk(p) => p.anchor,
+		}
+	}
+
+	/// Removes it; focus inside it returns to its anchor.
 	pub(super) fn close(self, ui: &mut Ui<Tern>) {
 		let root = self.root();
+		let inside = ui
+			.focused()
+			.is_none_or(|f| ui.inclusive_ancestors(f).any(|n| n == root));
 		ui.remove(root);
+		if inside && ui.contains(self.anchor()) {
+			stencil_kit::focus::focus(ui, self.anchor());
+		}
 	}
 
 	/// What `state` shows of it.
@@ -61,6 +75,8 @@ impl Popover {
 pub(super) struct Items {
 	/// `.sq-pop`.
 	root:      NodeId,
+	/// What opened it.
+	anchor:    NodeId,
 	/// The available list.
 	left:      NodeId,
 	/// The selected list.
@@ -81,6 +97,8 @@ pub(super) struct Items {
 pub(super) struct Fk {
 	/// `.sq-pop`.
 	root:    NodeId,
+	/// What opened it.
+	anchor:  NodeId,
 	/// Tables to reference with their columns (the edited table first).
 	tables:  Vec<(String, Vec<String>)>,
 	/// The chosen table.
@@ -113,8 +131,12 @@ fn place(ui: &mut Ui<Tern>, card: NodeId, anchor: NodeId, root: NodeId) {
 	ui.set_style(root, format!("left:{left}px;top:{top}px").as_str());
 }
 
-/// The popover's Esc: closes it without touching the dialog.
+/// The popover's keys: Tab cycles within it; Esc closes it without
+/// touching the dialog.
 fn popover_key(app: &mut Tern, id: u64, ev: &mut Event) {
+	if stencil_kit::focus::trap(&mut app.ui, ev.current, ev) {
+		return;
+	}
 	if ev.key == Some(Key::Escape) {
 		ev.stop();
 		ev.prevent();
@@ -176,6 +198,7 @@ pub(super) fn open_items(
 		.collect();
 	let items = Items {
 		root: r.root,
+		anchor,
 		left: r.left,
 		right: r.right,
 		available,
@@ -413,7 +436,19 @@ pub(super) fn open_fk(
 	);
 	ui.update(0.0);
 	place(ui, card, anchor, r.root);
-	let fk = Fk { root: r.root, tables, table, column, columns, clauses: clauses_field, target };
+	if let Some(&first) = stencil_kit::focus::focusables(ui, r.root).first() {
+		stencil_kit::focus::focus(ui, first);
+	}
+	let fk = Fk {
+		root: r.root,
+		anchor,
+		tables,
+		table,
+		column,
+		columns,
+		clauses: clauses_field,
+		target,
+	};
 	super::set_popover(app, id, Popover::Fk(fk));
 	app.render();
 }

@@ -14,6 +14,7 @@
 //! | keys | action |
 //! |---|---|
 //! | ↑ ↓, ⌃P ⌃N, ⇧⇥ ⇥ | move |
+//! | ⇞ ⇟ | move a page (stopping at the ends) |
 //! | ↵, → | accept (`cmp;pick`) |
 //! | Esc, ⌃G | dismiss (`cmp;none`) |
 //! | letters, ⌫ | edit the filter; ⌫ on an empty one dismisses, then erases on the line |
@@ -104,6 +105,8 @@ struct Hit {
 enum Act {
 	/// Move the selection this many rows (wrapping).
 	Move(isize),
+	/// Move the selection a page down (`true`) or up, stopping at the ends.
+	Page(bool),
 	/// Pick the selected candidate.
 	Accept,
 	/// Close, keeping what was typed.
@@ -460,6 +463,19 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 				select(app, to, true);
 			}
 		},
+		Act::Page(down) => {
+			if let Some(o) = &app.complete.open
+				&& !o.rows.is_empty()
+			{
+				let page = super::palette::PAGE;
+				let to = if down {
+					(o.sel + page).min(o.rows.len() - 1)
+				} else {
+					o.sel.saturating_sub(page)
+				};
+				select(app, to, true);
+			}
+		},
 		Act::Accept => {
 			let sel = app.complete.open.as_ref().map_or(0, |o| o.sel);
 			accept(app, sel);
@@ -500,6 +516,8 @@ const fn act(key: &Key, mods: Modifiers, empty: bool) -> Option<Act> {
 		Key::Tab => Act::Move(1),
 		Key::Char('p') if ctrl => Act::Move(-1),
 		Key::Char('n') if ctrl => Act::Move(1),
+		Key::PageDown => Act::Page(true),
+		Key::PageUp => Act::Page(false),
 		Key::Enter => Act::Accept,
 		Key::Right if plain => Act::Accept,
 		Key::Escape => Act::Dismiss,

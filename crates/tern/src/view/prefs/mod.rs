@@ -35,9 +35,14 @@
 //! (headless sessions never write), so changes apply live. A setting changed
 //! elsewhere while the page shows (⌘+, the palette, a reload) rebuilds it.
 //!
-//! Opening focuses the search field. Keys while focus is in the sheet: ⌘F
-//! search, Esc clears the search or closes, ⌘W closes; with focus in a
-//! pane every key is the terminal's, and commands leave the sheet open.
+//! Opening focuses the search field. Keys while focus is in the sheet: the
+//! kit page's (`stencil_kit::prefs`: Tab stays in the sheet, ↑↓ rows, ←→
+//! pages, ⏎ acts, letters search, Esc one layer back), ⌘F search, ⌘W
+//! closes; on the edge grip ←→ resize and ⏎ restores the default width.
+//! The theme gallery and the prompt style list are one Tab stop each whose
+//! arrows move inside them and on to the rows around them at their ends.
+//! With focus in a pane every key is the terminal's, and commands leave the
+//! sheet open; closing gives the focused pane its keys back.
 
 mod appearance;
 mod databases;
@@ -488,6 +493,8 @@ pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let grip = ui!(ui, root =>
 		<div class="tn-pf-grip" title="Drag to resize · double-click for the default width"
+			role="separator" aria-orientation="vertical" aria-label="Resize settings" tabindex="0"
+			on:keydown={grip_key}
 			on:pointerdown={grip_down} on:pointermove={grip_move} on:pointerup={grip_up}
 			on:dblclick={|app: &mut Tern, _| {
 				app.session.settings.prefs_width = DEFAULT_PREFS_WIDTH;
@@ -498,6 +505,27 @@ pub fn mount(app: &mut Tern) {
 	.root;
 	let first = app.ui.children(root).first().copied();
 	app.ui.insert_before(root, grip, first);
+}
+
+/// ← → move the sheet's edge 16 px (⇧: 64), ⏎ restores the default width.
+fn grip_key(app: &mut Tern, ev: &mut Event) {
+	let m = ev.mods;
+	if m.meta || m.ctrl || m.alt {
+		return;
+	}
+	let step = if m.shift { 64.0 } else { 16.0 };
+	let now = f32::from(width(app));
+	let want = match ev.key {
+		Some(Key::Left) => now + step,
+		Some(Key::Right) => now - step,
+		Some(Key::Enter) => f32::from(DEFAULT_PREFS_WIDTH),
+		_ => return,
+	};
+	ev.prevent();
+	ev.stop();
+	app.session.settings.prefs_width = fit(app, want);
+	app.session.save_settings();
+	app.render();
 }
 
 /// Starts dragging the sheet's edge.

@@ -8,7 +8,15 @@
 //! A list is a host of the full height inside its sheet's scroller; only
 //! the rows in (and near) the scroller's viewport are mounted, in chunks,
 //! re-filled when the viewport, the items or the marks (the open file,
-//! checked paths) change.
+//! checked paths, the keyboard cursor) change.
+//!
+//! Each list is one Tab stop (its host) with a keyboard cursor (`.focus`
+//! row, kept in the model so it survives the virtualized refill): ↑/↓ (J/K)
+//! move it, Home/End and PgUp/PgDn jump, ⏎ opens the file (a folder
+//! toggles; ←/→ close/open it), Space checks an unstaged file (opens
+//! elsewhere), S / U stage / unstage a working-tree row, ⌦/⌫ asks to
+//! discard an unstaged one. The row buttons are pointer shortcuts for
+//! these, out of the Tab order.
 
 use std::{
 	collections::{BTreeMap, HashSet},
@@ -22,7 +30,7 @@ use stencil_git::{
 	ops::Op,
 	repo::{OpenMode, RepoSession},
 };
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, ui};
+use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, ui};
 
 use crate::view::{
 	Tern,
@@ -100,12 +108,20 @@ pub struct Lists {
 	all:        Vec<List>,
 	/// Collapsed folder keys (list prefix + folder path).
 	closed:     FxHashSet<String>,
+	/// The cursors of the lists before the sheet last rebuilt (a list of
+	/// the same kind takes its cursor over).
+	cursors:    Vec<(ListKind, usize)>,
 }
 
 impl Lists {
-	/// Forgets the mounted lists (the sheet is rebuilding).
+	/// Forgets the mounted lists (the sheet is rebuilding), keeping their
+	/// cursors for the lists that replace them.
 	pub fn clear(&mut self) {
-		self.all.clear();
+		self.cursors = self
+			.all
+			.drain(..)
+			.filter_map(|l| l.cursor.map(|c| (l.kind, c)))
+			.collect();
 	}
 }
 
@@ -377,6 +393,8 @@ struct Marks {
 	active:  Option<String>,
 	/// Checked paths (unstaged list).
 	checked: Vec<String>,
+	/// The keyboard cursor's row.
+	cursor:  Option<usize>,
 }
 
 /// A mounted list.
@@ -393,6 +411,8 @@ pub struct List {
 	window:   Option<(usize, usize)>,
 	/// Marks the mounted rows show.
 	marks:    Marks,
+	/// The keyboard cursor's row.
+	cursor:   Option<usize>,
 }
 
 /// Mounts a list of `entries` under `parent` and registers it with
@@ -403,10 +423,26 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 		return;
 	};
 	let items = flatten(&entries, tree, kind.prefix(), &lists.closed);
-	let host = ui!(&mut app.ui, parent => <div class="ki-list" class:tree={tree}/>).root;
+	let label = match kind {
+		ListKind::Unstaged => "Unstaged files",
+		ListKind::Staged => "Staged files",
+		ListKind::Commit(_) | ListKind::Range { .. } => "Changed files",
+	};
+	let host = ui!(&mut app.ui, parent =>
+		<div class="ki-list" class:tree={tree} tabindex="0" role="listbox" aria-label={label}
+			on:keydown={move |app: &mut Tern, ev| list_key(app, sheet, ev)}
+			on:focus={move |app: &mut Tern, ev| list_focused(app, sheet, ev.current)}/>
+	)
+	.root;
 	app.ui
 		.set_style_prop(host, "height", &format!("{}px", items.len() as f32 * ROW));
 	if let Some(lists) = sheet.lists_mut(app) {
+		let cursor = lists
+			.cursors
+			.iter()
+			.find(|(k, _)| *k == kind)
+			.map(|&(_, c)| c.min(items.len().saturating_sub(1)))
+			.filter(|_| !items.is_empty());
 		lists.all.push(List {
 			kind,
 			host,
@@ -414,8 +450,181 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 			items: Rc::new(items),
 			window: None,
 			marks: Marks::default(),
+			cursor,
 		});
 	}
+}
+
+/// The index of `sheet`'s list mounted at `host`.
+fn list_at(app: &Tern, sheet: Sheet, host: NodeId) -> Option<usize> {
+	sheet.lists(app)?.all.iter().position(|l| l.host == host)
+}
+
+/// A list took focus: its cursor starts on the open file, else the first
+/// row.
+fn list_focused(app: &mut Tern, sheet: Sheet, host: NodeId) {
+	let Some(i) = list_at(app, sheet, host) else {
+		return;
+	};
+	let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
+		return;
+	};
+	if list.cursor.is_some() || list.items.is_empty() {
+		return;
+	}
+	let active = marks(app, sheet, &list.kind).active;
+	let at = active
+		.and_then(|path| {
+			list.items.iter().position(
+				|item| matches!(item, Item::File { entry, .. } if list.entries[*entry].path == path),
+			)
+		})
+		.unwrap_or(0);
+	move_cursor(app, sheet, i, at);
+}
+
+/// Puts list `i`'s cursor on row `at` and scrolls the sheet to show it.
+fn move_cursor(app: &mut Tern, sheet: Sheet, i: usize, at: usize) {
+	let Some(lists) = sheet.lists_mut(app) else {
+		return;
+	};
+	let scroll = lists.scroll;
+	let Some(list) = lists.all.get_mut(i) else {
+		return;
+	};
+	list.cursor = Some(at);
+	let host = list.host;
+	let z = app.ui.current_zoom(host);
+	let (view, r) = (app.ui.rect(scroll), app.ui.rect(host));
+	let (top, bottom) = (r.y + at as f32 * ROW * z, r.y + (at as f32 + 1.0) * ROW * z);
+	let [left, y] = app.ui.node(scroll).scroll;
+	let delta = if top < view.y {
+		top - view.y
+	} else if bottom > view.y + view.h {
+		bottom - (view.y + view.h)
+	} else {
+		0.0
+	};
+	if delta != 0.0 {
+		app.ui
+			.scroll_to(scroll, left, y + delta, stencil_ui::ScrollBehavior::Instant);
+	}
+	refill(app, sheet);
+}
+
+/// The focused list's keys (see the module docs).
+fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
+	if ev.target != ev.current || ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+		return;
+	}
+	let Some(i) = list_at(app, sheet, ev.current) else {
+		return;
+	};
+	let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
+		return;
+	};
+	let len = list.items.len();
+	if len == 0 {
+		return;
+	}
+	let at = list.cursor.unwrap_or(0).min(len - 1);
+	let kind = list.kind.clone();
+	let item = list.items[at].clone();
+	let path = match &item {
+		Item::File { entry, .. } => Some(list.entries[*entry].path.clone()),
+		Item::Folder { .. } => None,
+	};
+	let under = |app: &Tern| -> Vec<String> {
+		let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
+			return Vec::new();
+		};
+		match &item {
+			Item::File { entry, .. } => vec![list.entries[*entry].path.clone()],
+			Item::Folder { path, .. } => {
+				let prefix = format!("{path}/");
+				list.entries
+					.iter()
+					.filter(|e| e.path.starts_with(&prefix))
+					.map(|e| e.path.clone())
+					.collect()
+			},
+		}
+	};
+	let scroll = sheet.lists(app).map_or(ev.current, |l| l.scroll);
+	let page = ((app.ui.rect(scroll).h
+		/ (ROW * app.ui.current_zoom(ev.current))) as usize)
+		.saturating_sub(1)
+		.max(1);
+	let moved = match ev.key {
+		Some(Key::Down | Key::Char('j')) => Some((at + 1).min(len - 1)),
+		Some(Key::Up | Key::Char('k')) => Some(at.saturating_sub(1)),
+		Some(Key::Home) => Some(0),
+		Some(Key::End) => Some(len - 1),
+		Some(Key::PageDown) => Some((at + page).min(len - 1)),
+		Some(Key::PageUp) => Some(at.saturating_sub(page)),
+		_ => None,
+	};
+	if let Some(to) = moved {
+		move_cursor(app, sheet, i, to);
+	} else {
+		match (&ev.key, &item) {
+			(Some(Key::Enter), Item::Folder { key, .. })
+			| (Some(Key::Space), Item::Folder { key, .. }) => toggle_folder(app, sheet, key),
+			(Some(Key::Left), Item::Folder { key, closed: false, .. })
+			| (Some(Key::Right), Item::Folder { key, closed: true, .. }) => {
+				toggle_folder(app, sheet, key);
+			},
+			(Some(Key::Space), Item::File { .. }) if kind == ListKind::Unstaged => {
+				if let (Some(root), Some(p)) = (sheet.root(app), path) {
+					app.session
+						.repos
+						.with(&root, |repo, _| repo.toggle_checked(&p));
+				}
+				app.render();
+			},
+			(Some(Key::Enter | Key::Space), Item::File { entry, .. }) => {
+				let Some(e) = sheet.lists(app).and_then(|l| l.all.get(i)).map(|l| l.entries[*entry].clone())
+				else {
+					return;
+				};
+				let request = DiffRequest {
+					path:       e.path,
+					old_path:   e.old_path,
+					scope:      kind.scope(),
+					whitespace: Default::default(),
+				};
+				let mode = if e.change.is_none() {
+					OpenMode::File
+				} else {
+					OpenMode::Diff
+				};
+				open(app, sheet, request, mode);
+			},
+			(Some(Key::Char('s')), _) if kind == ListKind::Unstaged => {
+				let paths = under(app);
+				if let Some(origin) = sheet.origin(app) {
+					git::run(app, &origin, Op::Stage(paths));
+				}
+				app.render();
+			},
+			(Some(Key::Char('u')), _) if kind == ListKind::Staged => {
+				let paths = under(app);
+				if let Some(origin) = sheet.origin(app) {
+					git::run(app, &origin, Op::Unstage(paths));
+				}
+				app.render();
+			},
+			(Some(Key::Delete | Key::Backspace), _) if kind == ListKind::Unstaged => {
+				let paths = under(app);
+				if let Some(origin) = sheet.origin(app) {
+					super::confirm_discard(app, &origin, &paths);
+				}
+			},
+			_ => return,
+		}
+	}
+	ev.prevent();
+	ev.stop();
 }
 
 /// Re-computes every list's rows in `sheet` (a folder opened or closed).
@@ -482,7 +691,7 @@ fn marks(app: &Tern, sheet: Sheet, kind: &ListKind) -> Marks {
 	} else {
 		Vec::new()
 	};
-	Marks { active, checked }
+	Marks { active, checked, cursor: None }
 }
 
 /// Mounts the rows each list of `sheet` needs for its scroller's viewport
@@ -515,10 +724,10 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 			.saturating_mul(CHUNK)
 			.min(len);
 		let start = (first.saturating_sub(OVERSCAN) / CHUNK * CHUNK).min(end);
-		let marks = marks(app, sheet, &kind);
 		let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
 			return;
 		};
+		let marks = Marks { cursor: list.cursor, ..marks(app, sheet, &kind) };
 		if list.window == Some((start, end)) && list.marks == marks {
 			continue;
 		}
@@ -552,7 +761,7 @@ fn mount_row(
 	match item {
 		Item::Folder { key, path, label, depth, closed, count } => {
 			let r = ui!(&mut app.ui, host =>
-				<div class="ki-row ki-folder" class:closed={*closed} style={top} title={path.clone()}>
+				<div class="ki-row ki-folder" class:closed={*closed} class:focus={marks.cursor == Some(at)} style={top} title={path.clone()}>
 					<i:chev class="fchev"/>
 					<i:folder class="fic"/>
 					<span class="ki-name">{label.clone()}</span>
@@ -588,10 +797,10 @@ fn mount_row(
 				.as_ref()
 				.map_or_else(|| e.path.clone(), |old| format!("{old} → {}", e.path));
 			let r = ui!(&mut app.ui, host =>
-				<div class="ki-row ki-file" class:on={active} class:dim={change.is_none()}
+				<div class="ki-row ki-file" class:on={active} class:focus={marks.cursor == Some(at)} class:dim={change.is_none()}
 					class:conflict={change == Some(Change::Conflicted)} style={top} title={title}>
 					if *kind == ListKind::Unstaged {
-						<button ref=cb class="ki-cb" class:on={checked} aria-label="Select file" title="Select file"><i:check/></button>
+						<button ref=cb class="ki-cb" class:on={checked} tabindex="-1" role="checkbox" aria-checked={if checked { "true" } else { "false" }} aria-label="Select file" title="Select file  space"><i:check/></button>
 					}
 					<span ref=st class="ki-st"/>
 					<span class="ki-path">
@@ -739,7 +948,7 @@ fn row_actions(
 	if *kind == ListKind::Staged {
 		let p = paths;
 		ui!(ui, acts =>
-			<button class="ki-act" title="Unstage" on:click={move |app: &mut Tern, ev| {
+			<button class="ki-act" tabindex="-1" title="Unstage  U" on:click={move |app: &mut Tern, ev| {
 				ev.stop();
 				if let Some(origin) = sheet.origin(app) {
 					git::run(app, &origin, Op::Unstage(p.clone()));
@@ -751,7 +960,7 @@ fn row_actions(
 	}
 	let discard = paths.clone();
 	ui!(ui, acts =>
-		<button class="ki-act icon" title="Discard changes…" aria-label="Discard changes" on:click={move |app: &mut Tern, ev| {
+		<button class="ki-act icon" tabindex="-1" title="Discard changes…  ⌫" aria-label="Discard changes" on:click={move |app: &mut Tern, ev| {
 			ev.stop();
 			if let Some(origin) = sheet.origin(app) {
 				super::confirm_discard(app, &origin, &discard);
@@ -760,12 +969,12 @@ fn row_actions(
 	);
 	let label = if conflict { "Resolve" } else { "Stage" };
 	let title = if conflict {
-		"Mark resolved (stage)"
+		"Mark resolved (stage)  S"
 	} else {
-		"Stage"
+		"Stage  S"
 	};
 	ui!(ui, acts =>
-		<button class="ki-act" title={title} on:click={move |app: &mut Tern, ev| {
+		<button class="ki-act" tabindex="-1" title={title} on:click={move |app: &mut Tern, ev| {
 			ev.stop();
 			if let Some(origin) = sheet.origin(app) {
 				git::run(app, &origin, Op::Stage(paths.clone()));
@@ -778,16 +987,18 @@ fn row_actions(
 /// The Path / Tree segmented toggle (`compact`: icons only).
 pub fn mount_mode(app: &mut Tern, parent: NodeId, compact: bool) {
 	let tree = app.session.settings.git.path_tree;
-	ui!(&mut app.ui, parent =>
-		<div class="ki-seg" class:compact={compact} role="group" aria-label="File list layout">
-			<button class:on={!tree} title="Paths" aria-label="Paths" on:click={|app: &mut Tern, _| set_tree(app, false)}>
+	let seg = ui!(&mut app.ui, parent =>
+		<div class="ki-seg" class:compact={compact} role="radiogroup" aria-label="File list layout">
+			<button class:on={!tree} role="radio" aria-checked={if tree { "false" } else { "true" }} title="Paths" aria-label="Paths" on:click={|app: &mut Tern, _| set_tree(app, false)}>
 				<i:list/>if !compact { "Path" }
 			</button>
-			<button class:on={tree} title="Folder tree" aria-label="Folder tree" on:click={|app: &mut Tern, _| set_tree(app, true)}>
+			<button class:on={tree} role="radio" aria-checked={if tree { "true" } else { "false" }} title="Folder tree" aria-label="Folder tree" on:click={|app: &mut Tern, _| set_tree(app, true)}>
 				<i:tree/>if !compact { "Tree" }
 			</button>
 		</div>
-	);
+	)
+	.root;
+	stencil_kit::focus::roving(&mut app.ui, seg, stencil_kit::focus::Axis::Row);
 }
 
 /// Mounts the colored `3 modified · 1 added` counts (and line totals when

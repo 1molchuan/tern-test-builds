@@ -39,6 +39,7 @@
 //! | Home / End, ⌘Home / ⌘End | row start/end, first/last cell |
 //! | `PgUp` / `PgDn` | a page up/down (⇧ extends) |
 //! | Tab / ⇧Tab | next/previous cell, wrapping rows; past the last cell: [`GridEvent::TabPastEnd`] |
+//! | ⌥Tab / ⌥⇧Tab | leave the grid: the next / previous control (in its dialog) |
 //! | ⏎ | edit the current cell |
 //! | typing (no ⌘/⌃) | edit, replacing the value with what was typed |
 //! | ⌘A | select all |

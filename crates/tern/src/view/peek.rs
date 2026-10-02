@@ -383,6 +383,7 @@ pub fn mount(app: &mut Tern) {
 			<div ref=mc class="tp-mc" role="listbox" aria-label="Every tab by session"/>
 		</div>
 	);
+	stencil_kit::focus::contain(ui, r.root);
 	app.peek.root = r.root;
 	app.peek.strip = r.strip;
 	app.peek.mc = r.mc;
@@ -572,8 +573,9 @@ fn select_active(app: &mut Tern) {
 
 // ------------------------------------------------------------------ keys
 
-/// Keys while the overlay has focus: arrows select, ⏎ opens, Esc closes;
-/// ⌃⌥ chords and ⌘ chords go on to the app's shortcuts.
+/// Keys while the overlay has focus: arrows select, Home/End the first or
+/// last card, ⏎ (Space) opens, Esc closes; Tab stays in the overlay; ⌃⌥
+/// chords and ⌘ chords go on to the app's shortcuts.
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
@@ -593,8 +595,19 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		true
 	} else {
 		match key {
-			Key::Enter => {
+			Key::Enter | Key::Space => {
 				open_selected(app);
+				true
+			},
+			Key::Home | Key::End => {
+				let n = if app.peek.level == Level::Mission {
+					app.peek.grid.len()
+				} else {
+					app.peek.cards.len()
+				};
+				app.peek.selected = if key == Key::Home { 0 } else { n.saturating_sub(1) };
+				mark_selected(app);
+				reveal_selected(app);
 				true
 			},
 			Key::Escape => {
@@ -619,6 +632,19 @@ pub fn move_selection(app: &mut Tern, arrow: Arrow) {
 	};
 	app.peek.selected = step(&groups, cols, p.selected, arrow);
 	mark_selected(app);
+	reveal_selected(app);
+}
+
+/// Scrolls the selected card of the open level into view.
+fn reveal_selected(app: &mut Tern) {
+	let cards = if app.peek.level == Level::Mission {
+		&app.peek.grid
+	} else {
+		&app.peek.cards
+	};
+	if let Some(node) = cards.get(app.peek.selected).map(|c| c.node) {
+		stencil_kit::focus::reveal(&mut app.ui, node);
+	}
 }
 
 /// Opens the selected card's tab.

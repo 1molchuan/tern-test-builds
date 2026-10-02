@@ -66,6 +66,9 @@
 
 /* ---------- rows */
 .kg-scroll{position:relative;flex:1;min-height:0;overflow:auto}
+.kg-scroll:focus{box-shadow:none}
+.kg-scroll:focus-visible{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.35)}
+.kg-scroll:focus .kg-row.sel{box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.7)}
 .kg-spacer{position:relative;min-width:var(--kg-min)}
 .kg-row{position:absolute;left:0;right:0;height:24px;display:flex;align-items:stretch;color:var(--t1)}
 .kg-row.off{display:none}

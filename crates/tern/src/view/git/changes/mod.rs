@@ -141,6 +141,8 @@ pub fn sync(app: &mut Tern) {
 /// scrolls to the top, animates the body in and remounts the composer.
 fn rebuild(app: &mut Tern, next: Option<&(PathBuf, View)>, moved: bool) {
 	let _span = tracing::trace_span!("git_changes_rebuild").entered();
+	let host = tab_body(app, FilesTab::Changes);
+	let kept = if moved { None } else { git::keep(&mut app.ui, host) };
 	let c = &mut app.git.changes;
 	let (head, scroll) = (c.head, c.lists.scroll);
 	c.lists.clear();
@@ -162,6 +164,8 @@ fn rebuild(app: &mut Tern, next: Option<&(PathBuf, View)>, moved: bool) {
 		Some((_, View::Failed(error))) => card(app, "Not a git repository", error),
 		Some((_, View::Wip(w))) => wip::mount(app, w),
 	}
+	// The control focus was on (a list, a button) takes it again.
+	git::refocus(&mut app.ui, host, kept);
 }
 
 /// A calm card in the body: `title` over `sub`.

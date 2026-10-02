@@ -2437,6 +2437,11 @@ pub fn command(app: &mut Tern, command: super::commands::Command) {
 				view.focus_goto(&mut app.ui);
 			}
 		},
+		Command::FocusAddress => {
+			if let Some(view) = app.stage.file(id) {
+				view.focus_location(&mut app.ui);
+			}
+		},
 		Command::ReopenWithEncoding | Command::LineEndings => {
 			// Under the toolbar's right end, where the ⋯ button opens.
 			if let Some(bar) = app.stage.file(id).map(stencil_editor::FileView::toolbar) {

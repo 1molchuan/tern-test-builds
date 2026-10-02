@@ -23,7 +23,28 @@
 //!
 //! The page rebuilds only when its structure changes: the page, the query,
 //! the app's [`PrefsApp::Key`] or an explicit [`refresh`]; controls update in
-//! place, and a rebuild of the same page keeps the scroll position.
+//! place, and a rebuild of the same page keeps the scroll position and puts
+//! focus back on the same row and control.
+//!
+//! Keys (omp's settings, natively). The page holds focus: Tab and ⇧Tab
+//! cycle through its controls and never leave it. The page tabs are one Tab
+//! stop whose arrows open the previous or next page. The document's stops —
+//! its rows, list items (`.pf-item`), search result headings and any other
+//! block of controls in a section (a gallery, a form) — take a focus ring:
+//!
+//! | keys | on a stop |
+//! |---|---|
+//! | ↑ ↓ | previous / next stop (↑ from the first: the search field; ↓ from the search field or the page tabs: the first) |
+//! | ← → | previous / next page |
+//! | PgUp PgDn, Home End | previous / next section, first / last stop |
+//! | ⏎ Space | a switch flips, a segmented choice takes its next option, a shortcut row records; otherwise focus enters the stop's first control |
+//! | letters | search (typed into the search field) |
+//! | Esc | clears the search, else closes the page |
+//!
+//! Inside a stop, a control's own keys apply (←→ choose a segment, step a
+//! stepper), ↑↓ still move between stops (a text area keeps them) and Esc
+//! goes back to the stop. Custom content that takes arrows itself (a tile
+//! gallery) stops the keys it uses and lets ↑↓ through at its edges.
 //!
 //! ```ignore
 //! impl PrefsApp for MyApp {
@@ -44,9 +65,12 @@
 //! ```
 
 use stencil_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, Key, KeyPress, NodeId, ScrollBehavior, Shortcut, ui};
+use stencil_ui::{
+	Event, EventKind, HasUi, Key, KeyPress, NodeId, ScrollBehavior, Shortcut, Tag, Ui, ui,
+};
 
 use super::Kbds;
+use crate::focus::{self, Axis};
 
 /// How long a text field waits after the last keystroke before saving (ms).
 const SAVE_DELAY_MS: f64 = 450.0;
@@ -267,6 +291,16 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 			</div>
 		</div>
 	);
+	ui.set_attr(r.groups, "role", "tablist");
+	ui.set_attr(r.groups, "aria-label", "Pages");
+	let (orientation, axis) = match form {
+		Form::Page => ("vertical", Axis::Column),
+		Form::Sheet => ("horizontal", Axis::Row),
+	};
+	ui.set_attr(r.groups, "aria-orientation", orientation);
+	focus::roving(ui, r.groups, axis);
+	focus::contain(ui, r.root);
+	ui.on(r.root, EventKind::KeyDown, page_key::<A>);
 	match form {
 		Form::Page => {
 			ui!(ui, r.root =>
@@ -277,8 +311,6 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 			);
 		},
 		Form::Sheet => {
-			ui.set_attr(r.groups, "role", "tablist");
-			ui.set_attr(r.groups, "aria-label", "Pages");
 			ui!(ui, r.brand =>
 				<button class="icon-btn pf-close" title={format!("Close {}  esc", title.to_lowercase())}
 					aria-label={format!("Close {}", title.to_lowercase())}
@@ -313,9 +345,17 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 }
 
 /// The search field's keys: Esc clears a query (else closes the page), ⏎
-/// opens the first result's page, ↓ moves into the results.
+/// opens the first result's page, ↓ moves to the document's first stop.
 fn search_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
+	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+		return;
+	}
 	match ev.key {
+		Some(Key::Down) => {
+			ev.prevent();
+			ev.stop();
+			land_at(app, 0);
+		},
 		Some(Key::Escape) if !app.prefs().query.is_empty() => {
 			ev.prevent();
 			ev.stop();
@@ -371,10 +411,16 @@ pub fn show<A: PrefsApp>(app: &mut A, page: A::Page) {
 	app.render();
 }
 
-/// Closes the page (saving pending edits); no-op while closed.
+/// Closes the page (saving pending edits); no-op while closed. Focus inside
+/// it is dropped before [`PrefsApp::closed`] places it.
 pub fn close<A: PrefsApp>(app: &mut A) {
+	let root = app.prefs().root;
 	if app.prefs().page.take().is_none() {
 		return;
+	}
+	let ui = app.ui();
+	if ui.focused().is_some_and(|f| within(ui, f, root)) {
+		ui.blur();
 	}
 	flush(app);
 	app.render();
@@ -439,6 +485,7 @@ pub fn sync<A: PrefsApp>(app: &mut A) {
 		.is_some_and(|s| s.0 == page && s.2.is_empty() != searching);
 	let (scroll, doc, root) = (p.scroll, p.doc, p.root);
 	let focused = app.ui().focused().filter(|&f| within(app.ui(), f, root));
+	let spot = same_page.then(|| spot(app.ui(), doc)).flatten();
 	let top = if same_page {
 		app.ui().node(scroll).scroll[1]
 	} else {
@@ -459,7 +506,10 @@ pub fn sync<A: PrefsApp>(app: &mut A) {
 		.scroll_to(scroll, 0.0, top, ScrollBehavior::Instant);
 	app.prefs().shown = Some(next);
 	if focused.is_some_and(|f| !app.ui().contains(f)) {
-		refocus(app);
+		match spot {
+			Some(spot) => restore(app, &spot),
+			None => refocus(app),
+		}
 	}
 }
 
@@ -480,6 +530,311 @@ fn refocus<A: PrefsApp>(app: &mut A) {
 	}
 }
 
+// --------------------------------------------------------------- keyboard
+
+/// Whether `n` is a stop that takes focus itself (a row, a list item, a
+/// search result heading); other stops are blocks focus enters.
+fn holds<A: 'static>(ui: &Ui<A>, n: NodeId) -> bool {
+	ui.has_class(n, "pf-row") || ui.has_class(n, "pf-item") || ui.has_class(n, "pf-part-h")
+}
+
+/// The document's stops in order (see the module docs): rows, list items
+/// with controls, search result headings, and the other children of a
+/// section's rows that hold controls. Unrendered ones are left out.
+fn stops<A: 'static>(ui: &mut Ui<A>, doc: NodeId) -> Vec<NodeId> {
+	fn walk<A: 'static>(ui: &mut Ui<A>, node: NodeId, rows: bool, out: &mut Vec<NodeId>) {
+		for n in ui.children(node).to_vec() {
+			if ui.node(n).tag().is_none() {
+				continue;
+			}
+			let r = ui.rect(n);
+			if r.w <= 0.0 && r.h <= 0.0 {
+				continue;
+			}
+			if ui.has_class(n, "pf-row") || ui.has_class(n, "pf-part-h") {
+				out.push(n);
+			} else if ui.has_class(n, "pf-item") || (rows && !ui.has_class(n, "pf-list")) {
+				if !focus::focusables(ui, n).is_empty() {
+					out.push(n);
+				}
+			} else {
+				let rows = ui.has_class(n, "pf-rows");
+				walk(ui, n, rows, out);
+			}
+		}
+	}
+	let mut out = Vec::new();
+	walk(ui, doc, false, &mut out);
+	out
+}
+
+/// The index of the stop `node` is (or is in).
+fn stop_of<A: 'static>(ui: &Ui<A>, stops: &[NodeId], node: NodeId) -> Option<usize> {
+	stops
+		.iter()
+		.position(|&s| s == node || ui.ancestors(node).any(|a| a == s))
+}
+
+/// Focuses stop `stop`: the stop itself when it [`holds`] focus, else its
+/// first control; the view follows.
+fn land<A: 'static>(ui: &mut Ui<A>, stop: NodeId) {
+	if holds(ui, stop) {
+		if ui.attr(stop, "tabindex").is_none() {
+			ui.set_attr(stop, "tabindex", "-1");
+		}
+		focus::focus(ui, stop);
+	} else if let Some(&first) = focus::focusables(ui, stop).first() {
+		focus::focus(ui, first);
+	}
+}
+
+/// Focuses the document's stop `index` (clamped); `false` when it has none.
+fn land_at<A: PrefsApp>(app: &mut A, index: usize) -> bool {
+	let doc = app.prefs().doc;
+	let ui = app.ui();
+	let stops = stops(ui, doc);
+	let Some(&stop) = stops.get(index.min(stops.len().saturating_sub(1))) else {
+		return false;
+	};
+	land(ui, stop);
+	true
+}
+
+/// Where focus is in the document, to put it back after a rebuild of the
+/// same page: its stop's search text and index, and the control within it.
+struct Spot {
+	/// The stop's `data-q` (its label and hint), empty for blocks.
+	q:     String,
+	/// The stop's index.
+	stop:  usize,
+	/// The focused control's index among the stop's, `None` on the stop.
+	inner: Option<usize>,
+}
+
+/// Where focus is in `doc`, if it is there.
+fn spot<A: 'static>(ui: &mut Ui<A>, doc: NodeId) -> Option<Spot> {
+	let focused = ui.focused().filter(|&f| within(ui, f, doc))?;
+	let stops = stops(ui, doc);
+	let stop = stop_of(ui, &stops, focused)?;
+	let inner = (stops[stop] != focused)
+		.then(|| {
+			focus::focusables(ui, stops[stop])
+				.iter()
+				.position(|&n| n == focused)
+		})
+		.flatten();
+	Some(Spot { q: search_text(ui, stops[stop]), stop, inner })
+}
+
+/// Puts focus back where `spot` was after a rebuild: the stop with the same
+/// search text (else at the same index), the same control within it.
+fn restore<A: PrefsApp>(app: &mut A, spot: &Spot) {
+	let doc = app.prefs().doc;
+	let ui = app.ui();
+	let stops = stops(ui, doc);
+	let same = (!spot.q.is_empty())
+		.then(|| stops.iter().position(|&s| search_text(ui, s) == spot.q))
+		.flatten();
+	let Some(&stop) = same
+		.or_else(|| stops.len().checked_sub(1).map(|last| spot.stop.min(last)))
+		.and_then(|i| stops.get(i))
+	else {
+		refocus(app);
+		return;
+	};
+	let control = spot
+		.inner
+		.and_then(|i| focus::focusables(ui, stop).get(i).copied());
+	match control {
+		Some(control) => focus::focus(ui, control),
+		None => land(ui, stop),
+	}
+}
+
+/// The first descendant of `root` with `class`.
+fn find<A: 'static>(ui: &Ui<A>, root: NodeId, class: &str) -> Option<NodeId> {
+	ui.children(root).iter().find_map(|&n| {
+		if ui.has_class(n, class) {
+			Some(n)
+		} else {
+			find(ui, n, class)
+		}
+	})
+}
+
+/// ⏎ / Space on stop `stop`: flips its switch, chooses its segmented
+/// control's next option, records its shortcut, presses its only button
+/// (a popup choice, an action), else moves focus to its first control. A
+/// dimmed (`.off`) row does nothing.
+fn activate<A: PrefsApp>(app: &mut A, stop: NodeId) {
+	let ui = app.ui();
+	if ui.has_class(stop, "off") {
+		return;
+	}
+	let click = if let Some(sw) = find(ui, stop, "pf-sw") {
+		Some(sw)
+	} else if let Some(seg) = find(ui, stop, "pf-seg") {
+		let options: Vec<NodeId> = ui.children(seg).to_vec();
+		let at = options.iter().position(|&o| ui.has_class(o, "on"));
+		at.map_or_else(|| options.first(), |i| options.get((i + 1) % options.len()))
+			.copied()
+	} else {
+		find(ui, stop, "pf-add")
+	};
+	let controls = focus::focusables(ui, stop);
+	// A plain button; a group's one Tab stop (a radio, a tab) is entered.
+	let only = match controls[..] {
+		[button]
+			if ui.node(button).tag() == Some(Tag::Button) && ui.attr(button, "role").is_none() =>
+		{
+			Some(button)
+		},
+		_ => None,
+	};
+	match click.or(only) {
+		Some(node) => {
+			Ui::click(app, |app: &mut A| app.ui(), node);
+		},
+		None => {
+			if let Some(&first) = controls.first() {
+				focus::focus(ui, first);
+			}
+		},
+	}
+}
+
+/// Opens the page `step` away from the open one in nav order (wrapping)
+/// and focuses its first stop.
+fn turn<A: PrefsApp>(app: &mut A, step: isize) {
+	let pages = pages(app);
+	let Some(at) = app
+		.prefs()
+		.page
+		.and_then(|p| pages.iter().position(|&q| q == p))
+	else {
+		return;
+	};
+	let n = pages.len().cast_signed();
+	let next = (at.cast_signed() + step).rem_euclid(n).cast_unsigned();
+	show(app, pages[next]);
+	if !land_at(app, 0) {
+		refocus(app);
+	}
+}
+
+/// The stop PgUp (`back`) or PgDn moves to from stop `at`: the first stop of
+/// the previous section (of this one when `at` is inside it) or the next.
+fn section_step<A: 'static>(ui: &Ui<A>, stops: &[NodeId], at: usize, back: bool) -> usize {
+	let sec = |i: usize| ui.closest(stops[i], ".pf-sec");
+	let first_of = |i: usize| {
+		let s = sec(i);
+		(0..=i).rev().take_while(|&j| sec(j) == s).last().unwrap_or(i)
+	};
+	if back {
+		let start = first_of(at);
+		if start < at || start == 0 {
+			start
+		} else {
+			first_of(start - 1)
+		}
+	} else {
+		let s = sec(at);
+		(at + 1..stops.len())
+			.find(|&j| sec(j) != s)
+			.unwrap_or(stops.len() - 1)
+	}
+}
+
+/// The page's keys (see the module docs), after its controls' own.
+fn page_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
+	let m = ev.mods;
+	if m.meta || m.ctrl || m.alt {
+		return;
+	}
+	let Some(key) = ev.key.clone() else {
+		return;
+	};
+	let (doc, groups, search, searching) = {
+		let p = app.prefs();
+		(p.doc, p.groups, p.search, !p.query.is_empty())
+	};
+	let ui = app.ui();
+	let Some(focused) = ui.focused() else {
+		return;
+	};
+	let stops = stops(ui, doc);
+	let at = stop_of(ui, &stops, focused);
+	let on_stop = at.is_some_and(|i| stops[i] == focused);
+	let in_nav = within(ui, focused, groups);
+	let tag = ui.node(focused).tag();
+	let text = tag == Some(Tag::Input) || tag == Some(Tag::Textarea);
+	// Multi-line text keeps its arrows.
+	let lines = tag == Some(Tag::Textarea) || ui.edit_context(focused).is_some();
+	match key {
+		Key::Up | Key::Down if !lines => {
+			let down = key == Key::Down;
+			match at {
+				Some(0) if !down => {
+					// The search field, else the open page's tab.
+					if let Some(back) = search.or_else(|| find(ui, groups, "on")) {
+						focus::focus(ui, back);
+					}
+				},
+				Some(i) => {
+					let next = if down {
+						(i + 1).min(stops.len() - 1)
+					} else {
+						i - 1
+					};
+					land(ui, stops[next]);
+				},
+				None if down && in_nav => {
+					land_at(app, 0);
+				},
+				None => return,
+			}
+		},
+		Key::Left | Key::Right if on_stop && !searching => {
+			turn(app, if key == Key::Left { -1 } else { 1 });
+		},
+		Key::Home | Key::End if on_stop => {
+			let i = if key == Key::Home { 0 } else { stops.len() - 1 };
+			land(ui, stops[i]);
+		},
+		Key::PageUp | Key::PageDown if at.is_some() && !text => {
+			let i = section_step(ui, &stops, at.unwrap_or(0), key == Key::PageUp);
+			land(ui, stops[i]);
+		},
+		Key::Enter | Key::Space if on_stop && !ui.has_class(focused, "pf-part-h") => {
+			activate(app, focused);
+		},
+		Key::Escape => match at {
+			Some(i) if !on_stop => land(ui, stops[i]),
+			_ => {
+				escape(app);
+				// A cleared search leaves focus in its field, as omp's does.
+				if searching {
+					focus_search(app);
+				}
+			},
+		},
+		Key::Char(c) if on_stop && !c.is_control() => {
+			let Some(input) = search else {
+				return;
+			};
+			let query = format!("{}{c}", ui.input_value(input));
+			set_query(app, &query);
+			let ui = app.ui();
+			ui.focus(input);
+			let end = ui.input_value(input).len();
+			ui.select_input_range(input, end, end);
+		},
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+}
+
 /// Rebuilds the nav's groups with `page` highlighted.
 fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 	let groups = app.groups();
@@ -497,7 +852,8 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 		for p in group.pages {
 			let row = ui!(ui, r.items =>
 				<button class="nav-row" class:on={Some(p) == page} class:off={off.is_some()}
-					title={off.unwrap_or_default()}
+					title={off.unwrap_or_default()} role="tab"
+					aria-selected={(Some(p) == page).to_string()}
 					on:click={move |app: &mut A, _| {
 						if off.is_none() {
 							show(app, p);
@@ -512,11 +868,11 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 				let title =
 					off.map_or_else(|| p.title().to_owned(), |why| format!("{} · {why}", p.title()));
 				ui.set_attr(row, "title", title);
-				ui.set_attr(row, "role", "tab");
-				ui.set_attr(row, "aria-selected", (Some(p) == page).to_string());
+				ui.set_attr(row, "aria-label", p.title());
 			}
 		}
 	}
+	focus::rove(ui, into);
 }
 
 /// The eyebrow, headline and lead.
@@ -723,12 +1079,12 @@ pub fn section<A: PrefsApp>(app: &mut A, title: &str) -> NodeId {
 }
 
 /// A row with `label` and `hint` (what search matches); returns the
-/// control slot.
+/// control slot. The row is a keyboard stop (focusable, out of Tab order).
 pub fn row<A: PrefsApp>(app: &mut A, sec: NodeId, label: &str, hint: &str) -> NodeId {
 	let q = format!("{label} {hint}").to_lowercase();
 	let ui = app.ui();
 	ui!(ui, sec =>
-		<div class="pf-row" data-q={q}>
+		<div class="pf-row" data-q={q} tabindex="-1">
 			<div class="pf-lbl">
 				<div class="t">{label.to_owned()}</div>
 				if !hint.is_empty() { <div class="h">{hint.to_owned()}</div> }
@@ -821,6 +1177,21 @@ pub fn stepper<A: PrefsApp>(
 			<button ref=plus aria-label={more.clone()} title={more}><i:plus/></button>
 		</div>
 	);
+	// ← → step it like − and + while focus is on either.
+	let (minus, plus) = (r.minus, r.plus);
+	ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+		if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+			return;
+		}
+		let button = match ev.key {
+			Some(Key::Left) => minus,
+			Some(Key::Right) => plus,
+			_ => return,
+		};
+		ev.prevent();
+		ev.stop();
+		Ui::click(app, |app: &mut A| app.ui(), button);
+	});
 	for (button, sign) in [(r.minus, -1), (r.plus, 1)] {
 		let value = r.value;
 		ui.on(button, EventKind::Click, move |app: &mut A, _| {
@@ -911,6 +1282,7 @@ pub fn segmented<A: PrefsApp, T: Copy + PartialEq + 'static>(
 				}}>{name.to_owned()}</button>
 		);
 	}
+	focus::roving(ui, seg, Axis::Row);
 	ctl
 }
 
@@ -1255,5 +1627,186 @@ mod tests {
 		assert_eq!(filter(&mut ui, doc, &terms("interface")), 2, "a whole section counts its rows");
 		assert_eq!(filter(&mut ui, doc, &terms("nothing here")), 0);
 		assert!(ui.children(doc).is_empty());
+	}
+
+	/// The keyboard model (module docs) on a sheet with two pages.
+	mod keys {
+		use stencil_icons::Icon;
+		use stencil_ui::{HasUi, InputEvent, Key, Modifiers, NodeId, Ui};
+
+		use super::super::{
+			Form, Group, Options, Page, Prefs, PrefsApp, mount, section, segmented, show, switch,
+		};
+
+		#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+		enum P {
+			One,
+			Two,
+		}
+
+		impl Page for P {
+			fn title(self) -> &'static str {
+				match self {
+					Self::One => "One",
+					Self::Two => "Two",
+				}
+			}
+
+			fn icon(self) -> Icon {
+				Icon::Check
+			}
+
+			fn headline(self) -> &'static str {
+				self.title()
+			}
+
+			fn lead(self) -> &'static str {
+				""
+			}
+		}
+
+		#[derive(Default)]
+		struct Settings {
+			wrap:  bool,
+			mode:  u8,
+			extra: bool,
+		}
+
+		struct App {
+			ui:       Ui<Self>,
+			prefs:    Prefs<Self>,
+			settings: Settings,
+		}
+
+		impl HasUi for App {
+			fn ui(&mut self) -> &mut Ui<Self> {
+				&mut self.ui
+			}
+		}
+
+		impl PrefsApp for App {
+			type Key = bool;
+			type Page = P;
+			type Settings = Settings;
+
+			fn prefs(&mut self) -> &mut Prefs<Self> {
+				&mut self.prefs
+			}
+
+			fn settings(&mut self) -> &mut Settings {
+				&mut self.settings
+			}
+
+			fn save_settings(&mut self) {}
+
+			fn render(&mut self) {
+				super::super::sync(self);
+				self.ui.update(0.0);
+			}
+
+			// Turning Wrap on adds a row: the page rebuilds.
+			fn key(&self) -> bool {
+				self.settings.wrap
+			}
+
+			fn groups(&self) -> Vec<Group<P>> {
+				vec![Group::new("App", vec![P::One, P::Two])]
+			}
+
+			fn build(&mut self, page: P) {
+				let sec = section(self, "Text");
+				if page == P::Two {
+					switch(self, sec, "Extra", "", |s| s.extra, |s, v| s.extra = v);
+					return;
+				}
+				if self.settings.wrap {
+					switch(self, sec, "Margin", "", |s| s.extra, |s, v| s.extra = v);
+				}
+				switch(self, sec, "Wrap", "", |s| s.wrap, |s, v| s.wrap = v);
+				let modes = [(0, "A"), (1, "B"), (2, "C")];
+				segmented(self, sec, "Mode", "", &modes, |s| s.mode, |s, v| s.mode = v);
+			}
+		}
+
+		fn press(app: &mut App, key: Key, mods: Modifiers) {
+			let event = InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() };
+			Ui::handle_input(app, |app| &mut app.ui, event);
+			app.ui.update(0.0);
+		}
+
+		fn key(app: &mut App, key: Key) {
+			press(app, key, Modifiers::default());
+		}
+
+		/// The focused element's `data-q` (a row's label), else its tag.
+		fn at(app: &App) -> String {
+			let f = app.ui.focused().expect("focus stays in the page");
+			app.ui
+				.attr(f, "data-q")
+				.and_then(|v| v.text().map(|t| t.trim().to_owned()))
+				.unwrap_or_else(|| format!("{:?}", app.ui.node(f).tag()))
+		}
+
+		fn open() -> (App, NodeId) {
+			let mut app = App { ui: Ui::new(), prefs: Prefs::default(), settings: Settings::default() };
+			crate::install(&mut app.ui);
+			app.ui.set_viewport(500.0, 700.0, 1.0);
+			let body = app.ui.body();
+			let outside = app.ui.create(stencil_ui::Tag::Button);
+			app.ui.append(body, outside);
+			let opts = Options { title: "Settings", search: true, form: Form::Sheet };
+			mount(&mut app, body, opts);
+			let root = app.prefs.root();
+			app.ui.set_style(root, "position:absolute;inset:0");
+			show(&mut app, P::One);
+			assert!(super::super::focus_search(&mut app));
+			(app, outside)
+		}
+
+		#[test]
+		fn arrows_walk_rows_enter_acts_and_focus_survives_rebuilds() {
+			let (mut app, outside) = open();
+			key(&mut app, Key::Down);
+			assert_eq!(at(&app), "wrap", "↓ from the search field: the first row");
+			key(&mut app, Key::Down);
+			assert_eq!(at(&app), "mode");
+			key(&mut app, Key::Enter);
+			assert_eq!(app.settings.mode, 1, "⏎ takes the segmented row's next option");
+			assert_eq!(at(&app), "mode", "and focus stays on the row");
+			key(&mut app, Key::Up);
+			key(&mut app, Key::Space);
+			assert!(app.settings.wrap, "Space flips the switch row");
+			assert_eq!(at(&app), "wrap", "the rebuild (a Margin row appeared) keeps the row");
+			key(&mut app, Key::Up);
+			assert_eq!(at(&app), "margin");
+			key(&mut app, Key::Up);
+			assert_eq!(app.ui.focused(), app.prefs.search, "↑ from the first row: search");
+
+			key(&mut app, Key::Down);
+			key(&mut app, Key::Right);
+			assert_eq!(app.prefs.page(), Some(P::Two), "→ on a row: the next page");
+			assert_eq!(at(&app), "extra", "focus lands on its first row");
+			press(&mut app, Key::Tab, Modifiers::default());
+			assert_eq!(at(&app), "Some(Button)", "Tab from a row: its control");
+			key(&mut app, Key::Escape);
+			assert_eq!(at(&app), "extra", "Esc in a row's control: back to the row");
+
+			for _ in 0..8 {
+				press(&mut app, Key::Tab, Modifiers::default());
+				assert_ne!(app.ui.focused(), Some(outside), "Tab never leaves the page");
+			}
+			app.ui.focus(app.prefs.search.expect("a search field"));
+			key(&mut app, Key::Escape);
+			assert!(!app.prefs.is_open(), "Esc on an empty search closes");
+		}
+
+		#[test]
+		fn typing_on_a_row_searches() {
+			let (mut app, _) = open();
+			key(&mut app, Key::Down);
+			key(&mut app, Key::Char('m'));
+			assert_eq!(app.prefs.query(), "m");
+			assert_eq!(app.ui.focused(), app.prefs.search);
+		}
 	}
 }

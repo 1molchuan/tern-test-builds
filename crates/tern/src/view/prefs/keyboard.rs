@@ -609,6 +609,7 @@ const fn topic(command: Command) -> usize {
 		| Command::Rename
 		| Command::ShowPreviousTab
 		| Command::TidyTabTitle
+		| Command::FocusTabs
 		| Command::Peek
 		| Command::MissionControl
 		| Command::ToggleTabOrientation

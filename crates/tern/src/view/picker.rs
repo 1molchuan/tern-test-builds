@@ -205,6 +205,8 @@ pub struct Picker {
 	walked:   Vec<Entry>,
 	/// The walk still runs.
 	walking:  bool,
+	/// Where focus was before it opened ([`super::stage::return_focus`]).
+	restore:  Option<NodeId>,
 	/// The window has glass (`html.glass`, set at boot outside headless
 	/// runs), which the solid material takes off.
 	glass:    bool,
@@ -378,7 +380,9 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 	super::palette::close(app);
 	super::menus::close(app);
 	cancel(app);
+	let restore = super::palette::opener(app);
 	let p = &mut app.picker;
+	p.restore = restore;
 	let (root, card, icon_host, input, list, path) =
 		(p.root, p.card, p.icon, p.input, p.list, p.path);
 	p.mode = Some(mode);
@@ -436,7 +440,8 @@ fn close(app: &mut Tern) {
 	}
 	dismiss(app);
 	app.render();
-	super::stage::focus_grid(app);
+	let restore = app.picker.restore.take();
+	super::stage::return_focus(app, restore);
 }
 
 /// Hides the picker, stops its walk and drops its focus without
@@ -1176,12 +1181,24 @@ fn insert(app: &mut Tern, pane: u64, origin: &Path, target: PathBuf) {
 	app.render();
 }
 
-/// The field's keys: ↑/↓ (⌃P/⌃N) move, ↵ chooses (⌘↵ splits), Esc
-/// cancels; in the browser `/` and ⇥ descend, ⌫ on an empty query goes up
-/// and `~` goes home.
+/// The field's keys: ↑/↓ (⌃P/⌃N) move, ⇞/⇟ page, Home/End (empty query)
+/// go to the ends, ↵ chooses (⌘↵ splits), Esc cancels (focus goes back
+/// where it was); in the browser `/` and ⇥ descend, ⌫ on an empty query
+/// goes up and `~` goes home; elsewhere ⇥ stays in the picker.
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let browsing = matches!(app.picker.mode, Some(Mode::Browse { .. }));
 	let empty = app.ui.input_value(app.picker.input).is_empty();
+	if let Some(to) = super::palette::list_jump(ev, app.picker.sel, app.picker.rows.len(), empty) {
+		app.picker.sel = to;
+		select(app);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
+	let card = app.picker.card;
+	if !browsing && stencil_kit::focus::trap(&mut app.ui, card, ev) {
+		return;
+	}
 	match ev.key {
 		Some(Key::Down) => step(app, 1),
 		Some(Key::Char('n')) if super::palette::ctrl_key(ev) => step(app, 1),

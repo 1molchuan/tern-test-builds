@@ -144,8 +144,9 @@ pub fn mount(app: &mut Tern, f: &WipFrame) {
 	let r = ui!(&mut app.ui, scroll =>
 		<section class="ki-sec ki-group">
 			<div class="ki-ghead">
-				<span ref=all class="ki-cb" class:on={f.all} class:some={!f.all && f.checked > 0}
-					title="Select all" role="checkbox"><i:check/></span>
+				<button ref=all class="ki-cb" class:on={f.all} class:some={!f.all && f.checked > 0}
+					title="Select all" aria-label="Select all" role="checkbox"
+					aria-checked={if f.all { "true" } else if f.checked > 0 { "mixed" } else { "false" }}><i:check/></button>
 				<span class="ki-gtitle">"Unstaged"</span>
 				<span class="ki-fn">{n.to_string()}</span>
 				<span class="grow"/>
@@ -170,6 +171,7 @@ pub fn mount(app: &mut Tern, f: &WipFrame) {
 		});
 	if n == 0 {
 		app.ui.add_class(r.all, "off");
+		app.ui.set_attr(r.all, "disabled", true);
 	}
 	if !checked.is_empty() {
 		let k = checked.len();

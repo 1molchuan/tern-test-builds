@@ -16,7 +16,8 @@
 //!
 //! ⏎ or the header's Open opens the target as ⌘-click would (⌥: beside,
 //! or a URL in a browser block); Esc, a press outside or opening closes
-//! the card. The card holds keyboard focus while open; a click in its text
+//! the card. The card holds keyboard focus while open (Tab cycles its Open
+//! button and text); a click in its text
 //! selects for copying. Its view and page are hosted under [`BLOCK`].
 
 use stencil_editor::{
@@ -196,6 +197,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		</div>
 	);
 	Component::<Tern>::mount(icon, ui, r.icon);
+	stencil_kit::focus::contain(ui, r.root);
 	place(app, r.root, at, matches!(target, Target::Url(_)));
 	let owner_id = owner;
 	app.quicklook.pop = Some(Pop {

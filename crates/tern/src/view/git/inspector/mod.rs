@@ -124,6 +124,11 @@ fn frame(app: &Tern, id: u64) -> Option<Frame> {
 /// subject) scrolls to the top and animates the body in.
 fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 	let _span = tracing::trace_span!("git_inspector_rebuild", id).entered();
+	let Some(region) = git::view(app, id).map(|v| v.regions.inspector) else {
+		return;
+	};
+	let had_focus = holds(&app.ui, region);
+	let kept = if moved { None } else { git::keep(&mut app.ui, region) };
 	let Some(view) = git::view_mut(app, id) else {
 		return;
 	};
@@ -141,6 +146,36 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 		None => {},
 		Some(Frame::Commit(c)) => detail::mount(app, id, c),
 		Some(Frame::Range(r)) => detail::mount_range(app, id, r),
+	}
+	// Focus was on a part that is gone: the same control of the same
+	// subject's new frame takes it, else the new frame's files, else
+	// (nothing selected) the graph.
+	git::refocus(&mut app.ui, region, kept);
+	if had_focus && !holds(&app.ui, region) && !focus(app, id) {
+		git::graph::focus(app, id);
+	}
+}
+
+/// Whether keyboard focus is in `region`.
+fn holds(ui: &Ui<Tern>, region: NodeId) -> bool {
+	ui.focused()
+		.is_some_and(|f| ui.contains(f) && ui.ancestors(f).any(|a| a == region))
+}
+
+/// Moves keyboard focus into block `id`'s inspector: its first file list,
+/// else its first control. False when it shows nothing to focus.
+pub fn focus(app: &mut Tern, id: u64) -> bool {
+	let Some(region) = git::view(app, id).map(|v| v.regions.inspector) else {
+		return false;
+	};
+	let targets = stencil_kit::focus::focusables(&mut app.ui, region);
+	let list = targets.iter().copied().find(|&n| app.ui.has_class(n, "ki-list"));
+	match list.or_else(|| targets.first().copied()) {
+		Some(node) => {
+			stencil_kit::focus::focus(&mut app.ui, node);
+			true
+		},
+		None => false,
 	}
 }
 

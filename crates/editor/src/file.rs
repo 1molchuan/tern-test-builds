@@ -333,8 +333,15 @@ impl FileView {
 					<button ref=forward class="icon-btn ed-nav" title="Forward  ⌃⌘→" aria-label="Forward"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| { app.history(id, true); }}><i:chev-r/></button>
-					<div ref=loc class="ed-loc" title="Location  ⌘L" role="button" aria-label="Location"
+					<div ref=loc class="ed-loc" title="Location  ⌘L" role="button" aria-label="Location" tabindex="0"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:keydown={move |app: &mut A, ev| {
+							if matches!(ev.key, Some(Key::Enter | Key::Char(' '))) {
+								ev.prevent();
+								ev.stop();
+								focus_location(app, id);
+							}
+						}}
 						on:click={move |app: &mut A, _| focus_location(app, id)}>
 						<span ref=loc_dir class="ed-loc-dir"/>
 						<span ref=loc_name class="ed-loc-name"/>
@@ -2081,7 +2088,7 @@ fn location_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			ev.prevent();
 			let text = e.ui.input_value(field).to_owned();
 			e.ui.remove_class(e.view.bar, "loc-edit");
-			e.ui.blur();
+			e.view.focus(e.ui);
 			drop(e);
 			if let Some(target) = location_target(&text) {
 				app.open(id, &target, stencil_ui::Modifiers::default());
@@ -2089,8 +2096,9 @@ fn location_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Some(Key::Escape) => {
 			ev.prevent();
+			ev.stop();
 			e.ui.remove_class(e.view.bar, "loc-edit");
-			e.ui.blur();
+			e.view.focus(e.ui);
 		},
 		_ => {},
 	}

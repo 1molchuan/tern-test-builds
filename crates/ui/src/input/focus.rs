@@ -3,7 +3,7 @@
 
 use super::{ChainKind, EventKind, dispatch::queue, edit, field, set_chain, set_flag};
 use crate::{
-	Atom, AttrValue, Document, ElementState, Node, NodeId, Tag,
+	Atom, AttrValue, Document, ElementState, Node, NodeId, ScrollBlock, Tag,
 	css::{Keyword, Property},
 };
 
@@ -133,20 +133,31 @@ pub(super) fn set_focus(doc: &mut Document, node: Option<NodeId>, kind: FocusTyp
 }
 
 /// Focusable elements in sequential navigation order: positive `tabindex`
-/// ascending, then tree order; skips `tabindex < 0`, disabled controls and
-/// unrendered elements.
-fn tab_order(doc: &Document) -> Vec<NodeId> {
+/// ascending, then tree order; skips `tabindex < 0`, disabled controls,
+/// `inert` subtrees and unrendered elements. With `from` (an element out of
+/// that order, such as a `tabindex="-1"` row), also where it sits: the
+/// index in the order of the first `tabindex="0"` element after it in tree
+/// order (its descendants first), the order's length when none follows.
+fn tab_order(doc: &Document, from: Option<NodeId>) -> (Vec<NodeId>, Option<usize>) {
 	let tabindex = Atom::new("tabindex");
 	let disabled = Atom::new("disabled");
+	let inert = Atom::new("inert");
 	let mut order: Vec<(i32, NodeId)> = Vec::new();
+	let mut zeros_before = None;
 	let mut stack = vec![doc.root()];
 	while let Some(node) = stack.pop() {
+		if Some(node) == from {
+			zeros_before = Some(order.iter().filter(|&&(index, _)| index == 0).count());
+		}
 		let n = doc.node(node);
 		let Some(tag) = n.tag() else {
 			continue;
 		};
 		let style = &n.style.computed;
-		if n.pseudo.is_some() || style.is(Property::Display, Keyword::None) {
+		if n.pseudo.is_some()
+			|| style.is(Property::Display, Keyword::None)
+			|| n.attr(inert).is_some()
+		{
 			continue;
 		}
 		stack.extend(n.children.iter().rev().copied());
@@ -165,32 +176,40 @@ fn tab_order(doc: &Document) -> Vec<NodeId> {
 		order.push((index, node));
 	}
 	order.sort_by_key(|&(index, _)| if index > 0 { index } else { i32::MAX });
-	order.into_iter().map(|(_, node)| node).collect()
+	let positives = order.iter().filter(|&&(index, _)| index > 0).count();
+	let start = zeros_before.map(|zeros| positives + zeros);
+	(order.into_iter().map(|(_, node)| node).collect(), start)
 }
 
 /// Tab / Shift-Tab: focuses the next / previous element in tab order
 /// (wrapping), selecting an `<input>`'s content like a browser (a
-/// `<textarea>` keeps its selection). Returns whether anything is focusable.
+/// `<textarea>` keeps its selection), and scrolls it into view as little as
+/// needed (sequential focus navigation's "scroll into view if needed").
+/// Returns whether anything is focusable.
 pub(super) fn move_focus(doc: &mut Document, forward: bool) -> bool {
-	let order = tab_order(doc);
+	let focused = doc.focused();
+	let (order, start) = tab_order(doc, focused);
 	let len = order.len();
 	if len == 0 {
 		return false;
 	}
-	let current = doc
-		.focused()
-		.and_then(|f| order.iter().position(|&n| n == f));
-	let next = match (current, forward) {
-		(Some(i), true) => (i + 1) % len,
-		(Some(i), false) => (i + len - 1) % len,
-		(None, true) => 0,
-		(None, false) => len - 1,
+	let current = focused.and_then(|f| order.iter().position(|&n| n == f));
+	// Focus out of the order (a `tabindex="-1"` row) goes on from where it
+	// is, as a browser's sequential navigation starting point does.
+	let next = match (current, start, forward) {
+		(Some(i), _, true) => (i + 1) % len,
+		(Some(i), _, false) => (i + len - 1) % len,
+		(None, Some(s), true) => s % len,
+		(None, Some(s), false) => (s + len - 1) % len,
+		(None, None, true) => 0,
+		(None, None, false) => len - 1,
 	};
 	let node = order[next];
 	set_focus(doc, Some(node), FocusType::Keyboard);
 	if doc.node(node).tag() == Some(Tag::Input) {
 		field::select_all(doc, node);
 	}
+	doc.scroll_into_view(node, ScrollBlock::Nearest);
 	true
 }
 

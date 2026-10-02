@@ -414,6 +414,8 @@ fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Bar {
 			<div ref=err class="nb-find-err" role="alert"/>
 		</div>
 	);
+	// Tab and ⇧Tab cycle through the bar's controls until Esc closes it.
+	stencil_kit::focus::contain(ui, r.root);
 	Bar {
 		root:    r.root,
 		query:   r.query,

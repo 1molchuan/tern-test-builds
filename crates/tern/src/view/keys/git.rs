@@ -275,7 +275,9 @@ fn discard_key(app: &mut Tern, origin: &Origin) {
 
 /// Esc: closes the commit peek, else, with focus in a git block or tab,
 /// the topmost of the repository's transients: the diff's find, the diff,
-/// the graph's search, the selection. False when nothing closed.
+/// focus in the inspector (back to the graph), the graph's search, the
+/// selection. Focus left on a closed part goes to the block's graph.
+/// False when nothing closed.
 pub fn escape(app: &mut Tern) -> bool {
 	if peek::close(app) {
 		return true;
@@ -283,6 +285,12 @@ pub fn escape(app: &mut Tern) -> bool {
 	let Some(origin) = origin(app) else {
 		return false;
 	};
+	let shown = block(app).and_then(|id| git::view(app, id).map(|v| (id, v.regions.inspector)));
+	let in_inspector = shown.is_some_and(|(_, region)| {
+		app.ui
+			.focused()
+			.is_some_and(|f| app.ui.ancestors(f).any(|a| a == region))
+	});
 	let Some(repo) = app.session.repos.get(&origin.root) else {
 		return false;
 	};
@@ -292,6 +300,12 @@ pub fn escape(app: &mut Tern) -> bool {
 		repo.search.is_some(),
 		repo.sel != Selection::None,
 	);
+	if !diff_search && !open && in_inspector {
+		if let Some((id, _)) = shown {
+			graph::focus(app, id);
+		}
+		return true;
+	}
 	app.session.repos.with(&origin.root, |repo, _| {
 		if diff_search {
 			repo.set_diff_search(None);
@@ -304,5 +318,13 @@ pub fn escape(app: &mut Tern) -> bool {
 		}
 	});
 	app.render();
+	if let Some((id, _)) = shown
+		&& app
+			.ui
+			.focused()
+			.is_none_or(|f| !app.ui.contains(f) || !app.ui.is_attached(f))
+	{
+		graph::focus(app, id);
+	}
 	diff_search || open || search || sel
 }

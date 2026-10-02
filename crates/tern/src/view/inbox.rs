@@ -94,6 +94,8 @@ pub struct Inbox {
 	shown:  Option<Vec<Group>>,
 	/// The count the badges last showed.
 	badged: Option<usize>,
+	/// What held focus when it opened (it gets it back on close).
+	prev:   Option<NodeId>,
 }
 
 /// Mounts the hidden popover into `<body>`.
@@ -118,6 +120,7 @@ pub fn mount(app: &mut Tern) {
 			</div>
 		</div>
 	);
+	stencil_kit::focus::contain(ui, r.root);
 	app.inbox.root = r.root;
 	app.inbox.count = r.count;
 	app.inbox.clear = r.clear;
@@ -170,6 +173,7 @@ pub fn open(app: &mut Tern) {
 		picker::cancel(app);
 	}
 	let (root, list) = (app.inbox.root, app.inbox.list);
+	app.inbox.prev = app.ui.focused();
 	app.inbox.open = true;
 	app.inbox.sel = 0;
 	app.inbox.shown = None;
@@ -178,17 +182,24 @@ pub fn open(app: &mut Tern) {
 	app.ui.focus(list);
 }
 
-/// Closes the popover and gives the keyboard back to the focused pane.
+/// Closes the popover and gives the keyboard back to what had it before.
 pub fn close(app: &mut Tern) {
+	let prev = app.inbox.prev.take();
+	shut(app, prev);
+}
+
+/// Hides the popover and focuses `back` (else the focused pane's grid).
+fn shut(app: &mut Tern, back: Option<NodeId>) {
 	if !app.inbox.open {
 		return;
 	}
 	app.inbox.open = false;
+	app.inbox.prev = None;
 	let root = app.inbox.root;
 	app.ui.set_attr(root, "hidden", true);
 	app.ui.blur();
 	app.render();
-	stage::focus_grid(app);
+	stage::return_focus(app, back);
 }
 
 /// Closes the popover on a press outside it and its badge (from the
@@ -402,7 +413,7 @@ fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 			<span class="tn-ib-lbl">{row.label.clone()}</span>
 			<span ref=det class="tn-ib-det">{detail.clone()}</span>
 			<span ref=meta class="tn-ib-meta"/>
-			<button ref=x class="tn-ib-x" aria-label="Dismiss" title="Dismiss  ⌫"><i:x/></button>
+			<button ref=x class="tn-ib-x" tabindex="-1" aria-label="Dismiss" title="Dismiss  ⌫"><i:x/></button>
 		</div>
 	);
 	ui.add_class(r.ic, tone);
@@ -478,7 +489,7 @@ fn jump(app: &mut Tern, index: usize) {
 		return;
 	};
 	app.session.focus(pane);
-	close(app);
+	shut(app, None);
 }
 
 /// Dismisses entry `seq` without going there.

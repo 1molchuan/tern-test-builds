@@ -109,6 +109,8 @@ pub struct Hud {
 	open:     bool,
 	/// A press on a track is being dragged.
 	dragging: bool,
+	/// What held focus when it opened (it gets it back on close).
+	prev:     Option<NodeId>,
 }
 
 /// One knob's slider.
@@ -173,6 +175,7 @@ pub fn mount(app: &mut Tern) {
 		<div class="tn-op-note">"Liquid Glass blurs on its own; moving Blur switches to Clear."</div>
 	)
 	.root;
+	stencil_kit::focus::contain(ui, r.card);
 	app.glass = Hud { root: r.root, material: r.material, note, sliders, ..Hud::default() };
 }
 
@@ -186,6 +189,9 @@ pub fn open(app: &mut Tern, knob: Knob) {
 	super::menus::close(app);
 	palette::close(app);
 	let root = app.glass.root;
+	if !app.glass.open {
+		app.glass.prev = app.ui.focused();
+	}
 	app.glass.open = true;
 	app.ui.remove_attr(root, "hidden");
 	show(app);
@@ -203,7 +209,8 @@ pub fn close(app: &mut Tern) {
 	app.ui.set_attr(root, "hidden", true);
 	app.ui.blur();
 	app.render();
-	stage::focus_grid(app);
+	let prev = app.glass.prev.take();
+	stage::return_focus(app, prev);
 }
 
 /// Moves the keys to `knob`'s slider.
@@ -278,8 +285,8 @@ fn commit(app: &mut Tern) {
 	app.render();
 }
 
-/// ←/→ and Home/End set `knob`, ↑/↓ move to the other slider, Esc and ↵
-/// dismiss.
+/// ←/→ and Home/End set `knob`, ↑/↓ (Tab, ⇧Tab) move to the other slider,
+/// Esc and ↵ dismiss.
 fn keydown(app: &mut Tern, ev: &mut Event, knob: Knob) {
 	let Some(key) = ev.key.clone() else {
 		return;
@@ -307,6 +314,13 @@ fn keydown(app: &mut Tern, ev: &mut Event, knob: Knob) {
 		},
 		Key::Down => {
 			focus(app, Knob::Blur);
+			ev.prevent();
+			ev.stop();
+			return;
+		},
+		Key::Tab if !ev.mods.alt => {
+			let other = if knob == Knob::Opacity { Knob::Blur } else { Knob::Opacity };
+			focus(app, other);
 			ev.prevent();
 			ev.stop();
 			return;

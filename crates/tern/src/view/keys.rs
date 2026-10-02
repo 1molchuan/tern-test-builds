@@ -592,6 +592,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		ev.prevent();
 		ev.stop();
 	}
+									|| super::tabbar::escape_chrome(app)
 }
 
 /// The document keyup listener: tracks ⌥ for the tabs' numbers and the

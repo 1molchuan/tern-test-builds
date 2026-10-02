@@ -194,7 +194,7 @@ fn mount(app: &mut Tern, stamp: u64) -> Refs {
 	let r = ui!(&mut app.ui, foot =>
 		<div class="ki-composer">
 			<div class="ki-cm-sum">
-				<input ref=summary class="ki-summary" placeholder="Summary" spellcheck="false" autocomplete="off"
+				<input ref=summary class="ki-summary" placeholder="Summary" aria-label="Commit summary" spellcheck="false" autocomplete="off"
 					on:input={|app: &mut Tern, ev| {
 						let text = app.ui.input_value(ev.target).to_owned();
 						if let Some(origin) = origin(app) {
@@ -205,7 +205,7 @@ fn mount(app: &mut Tern, stamp: u64) -> Refs {
 					on:keydown={|app: &mut Tern, ev| keydown(app, ev, true)}/>
 				<span ref=count class="ki-count72 zero" title="Summary length (72 is the convention)">"0"</span>
 			</div>
-			<textarea ref=body class="ki-desc" placeholder="Why this change…" spellcheck="false"
+			<textarea ref=body class="ki-desc" placeholder="Why this change…" aria-label="Commit description" spellcheck="false"
 				on:input={|app: &mut Tern, ev| {
 					let text = app.ui.input_value(ev.target).to_owned();
 					if let Some(origin) = origin(app) {

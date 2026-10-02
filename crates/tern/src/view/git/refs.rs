@@ -19,8 +19,10 @@
 //! repository ([`super::reveal`]), double-click checks it out, right-click
 //! (or ⌃-click) opens its menu (a branch folder's deletes the branches under
 //! it, [`menus::branch_folder`]), branches and tags drag onto each other
-//! ([`super::refdrag`]); ↑↓ move between them, ⏎ activates. Each section
-//! rebuilds only when its content changes.
+//! ([`super::refdrag`]); ↑↓ move between them, ⏎ activates. The list is
+//! one Tab stop (the row last focused); Esc in the filter clears it, then
+//! goes back to that row. Each section rebuilds only when its content
+//! changes, focus staying on the row it was on.
 
 use std::{
 	cmp::Ordering,
@@ -394,7 +396,14 @@ fn wire_filter(app: &mut Tern, input: NodeId, clear: NodeId) {
 	ui.on(input, EventKind::KeyDown, |app: &mut Tern, ev: &mut Event| match ev.key {
 		Some(Key::Escape) => {
 			if app.git.refs.query.is_empty() {
-				app.ui.blur();
+				// Out of the filter: to the list's row, else the focused pane.
+				let stop = focusables(app)
+					.into_iter()
+					.find(|&n| app.ui.attr(n, "tabindex").and_then(|v| v.text().map(|t| t == "0")) == Some(true));
+				match stop {
+					Some(row) => focus(app, row),
+					None => crate::view::stage::focus_grid(app),
+				}
 			} else {
 				clear_filter(app);
 			}
@@ -419,7 +428,12 @@ fn wire_filter(app: &mut Tern, input: NodeId, clear: NodeId) {
 
 /// ↑↓ Home End between the list's rows, chips and section titles (↑ from
 /// the first returns to the filter); the window's keys never see them.
+/// The list is one Tab stop: the row last focused ([`rove`]).
 fn wire_keys(app: &mut Tern, list: NodeId) {
+	app.ui
+		.on(list, EventKind::FocusIn, |app: &mut Tern, ev: &mut Event| {
+			rove(app, Some(ev.target));
+		});
 	app.ui
 		.on(list, EventKind::KeyDown, |app: &mut Tern, ev: &mut Event| {
 			let Some(key) = ev.key.clone() else {
@@ -474,6 +488,28 @@ fn focusables(app: &Tern) -> Vec<NodeId> {
 		stack.extend(app.ui.children(node).iter().rev().copied());
 	}
 	out
+}
+
+/// Makes one of the list's buttons its Tab stop (`tabindex="0"`, the
+/// others `-1`): `stop`, else the one that was, else the first.
+fn rove(app: &mut Tern, stop: Option<NodeId>) {
+	let all = focusables(app);
+	let is_stop = |app: &Tern, n: NodeId| {
+		app.ui
+			.attr(n, "tabindex")
+			.and_then(|v| v.text().map(|t| t == "0"))
+			== Some(true)
+	};
+	let stop = stop
+		.filter(|s| all.contains(s))
+		.or_else(|| all.iter().copied().find(|&n| is_stop(app, n)))
+		.or_else(|| all.first().copied());
+	for n in all {
+		let index = if Some(n) == stop { "0" } else { "-1" };
+		if app.ui.attr(n, "tabindex").and_then(|v| v.text().map(|t| t == index)) != Some(true) {
+			app.ui.set_attr(n, "tabindex", index);
+		}
+	}
 }
 
 /// Focuses `node`, scrolling it into view.
@@ -1025,6 +1061,8 @@ pub fn sync(app: &mut Tern) {
 	let chrome = chrome(app);
 	let filtering = !app.git.refs.query.trim().is_empty();
 	let mut hits = 0;
+	let list = app.git.refs.nodes.as_ref().map(|n| n.list);
+	let kept = list.and_then(|list| super::keep(&mut app.ui, list));
 	for kind in Kind::ALL {
 		let next = section(app, kind);
 		hits += next.count;
@@ -1040,6 +1078,10 @@ pub fn sync(app: &mut Tern) {
 		let fold = folded(app, kind);
 		group.set_collapsed(&mut app.ui, fold);
 	}
+	if let Some(list) = list {
+		super::refocus(&mut app.ui, list, kept);
+	}
+	rove(app, None);
 	let Some(n) = &app.git.refs.nodes else {
 		return;
 	};

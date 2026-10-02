@@ -18,7 +18,7 @@
 .sq-x-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--warn);margin-right:2px}
 .sq-x-close{flex:none;display:grid;place-items:center;width:18px;height:18px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--t4);opacity:0;transition:opacity .15s var(--ease),background .15s var(--ease)}
 .sq-x-close .ico{width:11px;height:11px}
-.sq-x-tab:hover .sq-x-close,.sq-x-tab.on .sq-x-close{opacity:1}
+.sq-x-tab:hover .sq-x-close,.sq-x-tab.on .sq-x-close,.sq-x-tab:focus-within .sq-x-close{opacity:1}
 .sq-x-close:hover{background:var(--l2);color:var(--t1)}
 .sq-x-live{width:7px;height:7px;border-radius:50%;background:var(--live);box-shadow:0 0 0 3px color-mix(in srgb,var(--live) 18%,transparent);animation:sqxPulse 1.2s var(--ease) infinite}
 @keyframes sqxPulse{50%{opacity:.45}}

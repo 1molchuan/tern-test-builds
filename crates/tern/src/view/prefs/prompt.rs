@@ -10,10 +10,13 @@
 //! and End move between options. The samples lay out again when the sheet
 //! changes width; the options dim while the native prompt is off.
 
-use stencil_kit::prefs::{row, stack};
+use stencil_kit::{
+	focus,
+	prefs::{row, stack},
+};
 use stencil_term::PromptStyle;
 use stencil_termview::PromptSample;
-use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{Event, Key, NodeId, Ui, ui};
 
 use super::Tern;
 use crate::{profile, settings::prompt_style_label, view::zoom};
@@ -94,6 +97,8 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 		ui!(ui, r.head => <i:check/>);
 		samples.extend(mount_sample(ui, r.sw, style, zoom));
 	}
+	// One Tab stop: the chosen style.
+	focus::rove(ui, list);
 	app.prefs.prompt = Picker { row: holder, samples, fitted: None, zoom };
 	sync(app);
 }
@@ -185,8 +190,13 @@ fn options(app: &Tern) -> Vec<NodeId> {
 		.collect()
 }
 
-/// ↑↓ Home End move between options; ⏎ and Space pick the focused one.
+/// ↑↓ Home End move between options (the focused one is the list's Tab
+/// stop); ⏎ and Space pick it. ↑ on the first and ↓ on the last go on to
+/// the page's rows around the list.
 fn keydown(app: &mut Tern, ev: &mut Event) {
+	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+		return;
+	}
 	let options = options(app);
 	let Some(at) = app
 		.ui
@@ -210,10 +220,16 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		},
 		_ => return,
 	};
+	let next = to.and_then(|i| options.get(i)).copied();
+	if next.is_none() && matches!(ev.key, Some(Key::Up | Key::Down)) {
+		return;
+	}
 	ev.prevent();
 	ev.stop();
-	if let Some(&next) = to.and_then(|i| options.get(i)) {
-		app.ui.focus(next);
-		app.ui.scroll_into_view(next, ScrollBlock::Nearest);
+	if let Some(next) = next {
+		if let Some(list) = app.ui.parent(next) {
+			focus::rove_to(&mut app.ui, list, next);
+		}
+		focus::focus(&mut app.ui, next);
 	}
 }

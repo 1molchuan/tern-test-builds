@@ -320,10 +320,13 @@ fn sync_tabs(app: &mut Tern) {
 		ui.toggle_class(button, "on", on);
 		ui.set_attr(button, "aria-selected", if on { "true" } else { "false" });
 	}
+	stencil_kit::focus::rove(ui, tabs);
 	ui.toggle_class(root, "t-changes", shown.0 == FilesTab::Changes);
 	ui.toggle_class(root, "t-refs", shown.0 == FilesTab::Refs);
-	// Focus stays in the pane, on the tab now shown.
-	if had_focus {
+	// Focus stays in the pane, on the tab now shown (on the strip while
+	// its arrows move through it).
+	let on_strip = app.ui.focused().is_some_and(|f| app.ui.ancestors(f).any(|a| a == tabs));
+	if had_focus && !on_strip {
 		focus_tab(app);
 	}
 }
@@ -420,6 +423,7 @@ fn mount(app: &mut Tern) {
 	t.ta = r.ta;
 	t.state = r.state;
 	t.pool = Some(pool);
+	stencil_kit::focus::roving(&mut app.ui, r.tabs, stencil_kit::focus::Axis::Row);
 	input::attach(app);
 	drag::attach(app);
 	filetree::restore_tab(&mut app.session);

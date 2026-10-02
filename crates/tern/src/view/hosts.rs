@@ -115,6 +115,8 @@ struct Dialog {
 	/// iOS: the row showing this device's public key, once built.
 	#[cfg(target_os = "ios")]
 	device:   Option<NodeId>,
+	/// What held focus when it opened (it gets it back on cancel).
+	prev:     Option<NodeId>,
 }
 
 /// What the host popover shows but its state line. [`sync`] runs on every
@@ -165,6 +167,8 @@ pub struct Hosts {
 	stacked:   Option<(Option<String>, Option<ImageKey>, Vec<Other>)>,
 	/// The open popover (its backdrop) and its host.
 	popover:   Option<(NodeId, HostId)>,
+	/// What held focus when the popover opened (it gets it back on close).
+	prev:      Option<NodeId>,
 	/// What the open popover shows and its state line's text node (updated
 	/// in place as the round trip changes).
 	card:      Option<(Card, NodeId)>,
@@ -504,7 +508,9 @@ fn toggle_popover(app: &mut Tern) {
 
 /// Opens host `host`'s popover with its top-left at viewport (`x`, `y`).
 pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
+	let prev = app.hosts.popover.map_or_else(|| app.ui.focused(), |_| app.hosts.prev);
 	close_popover(app);
+	app.hosts.prev = prev;
 	super::menus::close(app);
 	let body = app.ui.body();
 	let ui = &mut app.ui;
@@ -523,6 +529,7 @@ pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
 	let Some(card) = app.ui.children(back).first().copied() else {
 		return;
 	};
+	stencil_kit::focus::contain(&mut app.ui, card);
 	let r = app.ui.rect(card);
 	let [vw, vh] = app.ui.viewport;
 	let left = x.min(vw - r.w - EDGE).max(EDGE);
@@ -548,7 +555,8 @@ pub fn close_popover(app: &mut Tern) {
 		&& app.ui.contains(back)
 	{
 		app.ui.remove(back);
-		super::stage::focus_grid(app);
+		let prev = app.hosts.prev.take();
+		super::stage::return_focus(app, prev);
 	}
 }
 
@@ -557,13 +565,34 @@ pub const fn popover_open(app: &Tern) -> bool {
 	app.hosts.popover.is_some()
 }
 
-/// Esc closes the popover.
+/// Esc closes the popover; ↑↓ (Home/End) move between its actions.
 fn popover_key(app: &mut Tern, ev: &mut Event) {
 	if ev.key == Some(Key::Escape) {
 		close_popover(app);
 		ev.prevent();
 		ev.stop();
+		return;
 	}
+	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+		return;
+	}
+	let acts = app.ui.query_all(".tn-hp .tn-hp-act").unwrap_or_default();
+	let Some(last) = acts.len().checked_sub(1) else {
+		return;
+	};
+	let at = acts.iter().position(|&a| a == ev.target);
+	let to = match (ev.key.clone(), at) {
+		(Some(Key::Down), Some(at)) => if at == last { 0 } else { at + 1 },
+		(Some(Key::Down), None) => 0,
+		(Some(Key::Up), Some(at)) => if at == 0 { last } else { at - 1 },
+		(Some(Key::Up), None) => last,
+		(Some(Key::Home), _) => 0,
+		(Some(Key::End), _) => last,
+		_ => return,
+	};
+	stencil_kit::focus::focus(&mut app.ui, acts[to]);
+	ev.prevent();
+	ev.stop();
 }
 
 /// Fills the popover for its host: head, identity chain, actions. Rebuilds
@@ -798,7 +827,7 @@ fn mount_dialog(app: &mut Tern) {
 	let add = Command::AddRemoteHost.keys();
 	let r = ui!(ui, body =>
 		<div id="hostdlg" class="tn-hd-back" hidden on:pointerdown={|app: &mut Tern, ev| if ev.target == app.hosts.dialog.root { cancel_dialog(app); }}>
-			<div class="tn-hd" role="dialog" aria-label="Add remote host" on:keydown={dialog_key}>
+			<div ref=card class="tn-hd" role="dialog" aria-label="Add remote host" on:keydown={dialog_key}>
 				<div ref=address class="tn-hd-step">
 					<div class="tn-hd-head">
 						<span class="tn-hd-ic" aria-hidden="true"><i:server/></span>
@@ -843,6 +872,7 @@ fn mount_dialog(app: &mut Tern) {
 			</div>
 		</div>
 	);
+	stencil_kit::focus::contain(ui, r.card);
 	app.hosts.dialog = Dialog {
 		root: r.root,
 		address: r.address,
@@ -863,7 +893,11 @@ fn mount_dialog(app: &mut Tern) {
 pub fn open_dialog(app: &mut Tern, address: &str) {
 	palette::close(app);
 	close_popover(app);
+	let prev = app.ui.focused();
 	let d = &mut app.hosts.dialog;
+	if !d.open {
+		d.prev = prev;
+	}
 	d.pending = None;
 	d.shown = None;
 	d.open = true;
@@ -1017,11 +1051,13 @@ fn render_peers(app: &mut Tern) {
 		}
 		return;
 	}
-	for peer in found {
+	for (i, peer) in found.into_iter().enumerate() {
 		let address = peer.address.clone();
 		let title = format!("{} · {}", peer.address, peer.detail);
+		// One Tab stop: ↑↓ move between the peers (`peer_key`).
+		let tabindex = if i == 0 { "0" } else { "-1" };
 		ui!(ui, list =>
-			<button class="tn-hd-peer" role="option" aria-selected="false" title={title}
+			<button class="tn-hd-peer" role="option" aria-selected="false" title={title} tabindex={tabindex}
 				on:click={move |app: &mut Tern, _| {
 					let host = app.hosts.dialog.host;
 					app.ui.set_input_value(host, &address);
@@ -1093,12 +1129,22 @@ fn cancel_dialog(app: &mut Tern) {
 	app.ui.set_attr(root, "hidden", true);
 	app.ui.blur();
 	app.render();
-	super::stage::focus_grid(app);
+	let prev = app.hosts.dialog.prev.take();
+	super::stage::return_focus(app, prev);
 }
 
-/// The dialog's keys: ↵ connects (or trusts), Esc cancels.
+/// The dialog's keys: ↵ connects (or trusts) from a field, Esc cancels;
+/// ↑↓ (Home/End) move between the discovered peers, ↵ on one picks it, ↵
+/// on a button presses it.
 fn dialog_key(app: &mut Tern, ev: &mut Event) {
+	let on_button = app.ui.closest(ev.target, "button") == Some(ev.target);
+	if on_button && app.ui.has_class(ev.target, "tn-hd-peer") && peer_key(app, ev) {
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	match ev.key {
+		Some(Key::Enter) if on_button => return,
 		Some(Key::Enter) => {
 			let verifying = app
 				.hosts
@@ -1113,6 +1159,31 @@ fn dialog_key(app: &mut Tern, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
+}
+
+/// ↑↓ Home End on a discovered peer: focus moves to another and makes it
+/// the list's Tab stop; `false` for other keys.
+fn peer_key(app: &mut Tern, ev: &Event) -> bool {
+	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+		return false;
+	}
+	let peers = app.ui.children(app.hosts.dialog.peers).to_vec();
+	let Some(at) = peers.iter().position(|&p| p == ev.target) else {
+		return false;
+	};
+	let last = peers.len() - 1;
+	let to = match ev.key {
+		Some(Key::Down) => if at == last { 0 } else { at + 1 },
+		Some(Key::Up) => if at == 0 { last } else { at - 1 },
+		Some(Key::Home) => 0,
+		Some(Key::End) => last,
+		_ => return false,
+	};
+	for (i, &p) in peers.iter().enumerate() {
+		app.ui.set_attr(p, "tabindex", if i == to { "0" } else { "-1" });
+	}
+	stencil_kit::focus::focus(&mut app.ui, peers[to]);
+	true
 }
 
 /// Waits on host `id` (automation: the dialog follows a staged host).

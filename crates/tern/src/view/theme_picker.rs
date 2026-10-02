@@ -23,9 +23,6 @@ const RETINT_MS: f64 = 480.0;
 /// The WCAG ratio automatic contrast correction brings program text to.
 const CONTRAST_MIN: &str = "4.5";
 
-/// Rows ⇞/⇟ move.
-const PAGE: usize = 8;
-
 /// The mounted picker and its state.
 #[derive(Default)]
 pub struct ThemePicker {
@@ -39,6 +36,8 @@ pub struct ThemePicker {
 	mode:       NodeId,
 	/// Showing.
 	open:       bool,
+	/// Where focus was before it opened ([`super::stage::return_focus`]).
+	restore:    Option<NodeId>,
 	/// Selected row.
 	sel:        usize,
 	/// Rows in list order with their catalog index.
@@ -113,9 +112,15 @@ pub fn open(app: &mut Tern) {
 	super::menus::close(app);
 	palette::close(app);
 	let current = shown(app);
+	let restore = if app.theme_picker.open {
+		app.theme_picker.restore
+	} else {
+		palette::opener(app)
+	};
 	let p = &mut app.theme_picker;
 	let (root, input) = (p.root, p.input);
 	p.open = true;
+	p.restore = restore;
 	p.preview = Some(current);
 	p.drawn = None;
 	app.ui.remove_attr(root, "hidden");
@@ -146,7 +151,8 @@ pub fn close(app: &mut Tern, keep: bool) {
 	app.ui.set_attr(root, "hidden", true);
 	app.ui.blur();
 	app.render();
-	super::stage::focus_grid(app);
+	let restore = app.theme_picker.restore.take();
+	super::stage::return_focus(app, restore);
 }
 
 /// Previews the theme called `name` as if arrowed to (automation); `false`
@@ -372,15 +378,28 @@ fn step(app: &mut Tern, down: bool, by: usize) {
 }
 
 /// The filter's keys: ↑/↓ (⌃P/⌃N) preview the next theme, ⇞/⇟ jump a
-/// page, ↵ keeps the theme, Esc restores the previous one.
+/// page, Home/End (empty filter) the ends, ↵ keeps the theme, Esc restores
+/// the previous one; ⇥ stays in the picker.
 fn keydown(app: &mut Tern, ev: &mut Event) {
+	let empty = app.ui.input_value(app.theme_picker.input).is_empty();
+	let (sel, n) = (app.theme_picker.sel, app.theme_picker.rows.len());
+	if let Some(to) = palette::list_jump(ev, sel, n, empty) {
+		app.theme_picker.sel = to;
+		select(app);
+		preview_selected(app);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
+	let root = app.theme_picker.root;
+	if stencil_kit::focus::trap(&mut app.ui, root, ev) {
+		return;
+	}
 	match ev.key {
 		Some(Key::Down) => step(app, true, 1),
 		Some(Key::Char('n')) if super::palette::ctrl_key(ev) => step(app, true, 1),
 		Some(Key::Up) => step(app, false, 1),
 		Some(Key::Char('p')) if super::palette::ctrl_key(ev) => step(app, false, 1),
-		Some(Key::PageDown) => step(app, true, PAGE),
-		Some(Key::PageUp) => step(app, false, PAGE),
 		Some(Key::Enter) => close(app, true),
 		Some(Key::Escape) => close(app, false),
 		_ => return,

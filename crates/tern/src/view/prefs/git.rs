@@ -11,7 +11,7 @@ use std::{path::PathBuf, rc::Rc};
 
 use stencil_git::{
 	Encoding, Identity,
-	ai::{DEFAULT_MODEL, ENDPOINT_ENV, KEY_ENV, MODEL_ENV},
+	ai::DEFAULT_MODEL,
 	model::{LfsOp, PullMode},
 	notes::Level,
 	ops::{Gitflow, Op},
@@ -21,8 +21,8 @@ use stencil_git::{
 };
 use stencil_icons::Icon;
 use stencil_kit::prefs::{
-	self as kit, Steps, actions, refresh, row, save, save_soon, section, segmented, stack, stepper,
-	switch, text, text_input,
+	self as kit, Steps, actions, row, save, save_soon, section, segmented, stack, stepper, switch,
+	text,
 };
 use stencil_ui::{Event, EventKind, Key as KeyName, NodeId, ui};
 
@@ -44,8 +44,6 @@ pub(super) type Key =
 /// The page's own state.
 #[derive(Default)]
 pub struct GitPrefs {
-	/// The AI key field is being edited.
-	edit_key:    bool,
 	/// Path pickers on the page ([`pathpick`] finds them by input).
 	pub pickers: Vec<pathpick::Picker>,
 }
@@ -60,10 +58,8 @@ pub(super) fn key(app: &Tern) -> Key {
 	(repo, (settings.profiles.clone(), settings.profile.clone()))
 }
 
-/// The page is about to show: re-reads the focused repository's state
-/// and closes the AI key field.
+/// The page is about to show: re-reads the focused repository's state.
 pub(super) fn showing(app: &mut Tern) {
-	app.prefs.git.edit_key = false;
 	if let Some(root) = focused_root(app)
 		&& let Some(repo) = app.session.repos.get_mut(&root)
 		&& repo.prefs.is_some()
@@ -91,9 +87,7 @@ pub(super) fn discrete(git: &GitSettings) -> GitSettings {
 		gpg_key_id: String::new(),
 		git_executable: String::new(),
 		gitflow: Gitflow::default(),
-		ai_endpoint: String::new(),
 		ai_model: String::new(),
-		ai_key: String::new(),
 		ref_column_width: d.ref_column_width,
 		graph_column_width: d.graph_column_width,
 		message_column_width: d.message_column_width,
@@ -580,90 +574,19 @@ fn tools(app: &mut Tern) {
 
 // --------------------------------------------------------------------- ai
 
-/// AI: the effective configuration, endpoint, model and key.
+/// AI: the omp model that explains commits, writes messages and stages.
 fn ai(app: &mut Tern) {
-	let config = app.session.settings.git.ai_config();
-	let env = |key: &str| std::env::var_os(key).is_some_and(|v| !v.is_empty());
 	let sec = section(app, "AI assistant");
-	let ui = &mut app.ui;
-	let (ok, line) = if config.is_configured() {
-		(true, format!("Ready · {}", config.model))
-	} else {
-		(false, String::from("Not configured: add an endpoint below"))
-	};
-	let icon = if ok { Icon::Check } else { Icon::Info };
-	ui!(ui, sec =>
-		<div class="pf-status" class:ok={ok}>
-			{icon}
-			<span>{line}</span>
-			<span class="mono dim">{config.endpoint}</span>
-		</div>
-	);
-	let overridden = |key: &str| {
-		if env(key) {
-			format!("Overridden by {key}.")
-		} else {
-			String::new()
-		}
-	};
-	let hint = format!(
-		"An OpenAI-compatible chat-completions URL, for explaining commits and writing messages. {}",
-		overridden(ENDPOINT_ENV)
-	);
-	text(
-		app,
-		sec,
-		"Endpoint",
-		hint.trim_end(),
-		"https://api.example.com/v1/chat/completions",
-		|s| s.git.ai_endpoint.clone(),
-		|s, v| s.git.ai_endpoint = v,
-	);
-	let hint = format!("Empty uses {DEFAULT_MODEL}. {}", overridden(MODEL_ENV));
 	text(
 		app,
 		sec,
 		"Model",
-		hint.trim_end(),
+		"Runs through omp with its sign-ins: an omp model or role. Empty uses omp's commit role, \
+		 else its smol role.",
 		DEFAULT_MODEL,
 		|s| s.git.ai_model.clone(),
 		|s, v| s.git.ai_model = v,
 	);
-	let hint = format!("Sent as a bearer token; empty sends none. {}", overridden(KEY_ENV));
-	let ctl = row(app, sec, "API key", hint.trim_end());
-	stack(app, ctl);
-	let key = app.session.settings.git.ai_key.clone();
-	if key.is_empty() || app.prefs.git.edit_key {
-		let input = text_input(app, ctl, "sk-…", &key, |s, v| s.git.ai_key = v);
-		if app.prefs.git.edit_key {
-			app.ui.focus(input);
-		}
-		return;
-	}
-	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<div class="gp-secret">
-			<span class="mono">{mask(&key)}</span>
-			<button class="btn sm quiet" on:click={|app: &mut Tern, _| {
-				app.prefs.git.edit_key = true;
-				refresh(app);
-				app.render();
-			}}>"Change"</button>
-			<button class="btn sm quiet" on:click={|app: &mut Tern, _| {
-				app.session.settings.git.ai_key.clear();
-				save_soon(app);
-				refresh(app);
-				app.render();
-			}}>"Remove"</button>
-		</div>
-	);
-}
-
-/// `key` hidden but for its last four characters.
-fn mask(key: &str) -> String {
-	let n = key.chars().count();
-	let tail: String = key.chars().skip(n.saturating_sub(4)).collect();
-	format!("{}{tail}", "•".repeat(n.saturating_sub(4).clamp(4, 12)))
 }
 
 // ------------------------------------------------------------- repository
@@ -911,7 +834,7 @@ fn sparse(app: &mut Tern, sparse: Option<&str>) {
 mod tests {
 	use stencil_git::{Identity, settings::Profile};
 
-	use super::{mask, profile_problem};
+	use super::profile_problem;
 
 	#[test]
 	fn profiles_need_unique_names_and_an_email() {
@@ -923,11 +846,5 @@ mod tests {
 		assert!(profile_problem(&existing, "Work", "Ada", "a@b").is_some(), "duplicate name");
 		assert!(profile_problem(&existing, "Home", "", "a@b").is_some(), "missing author");
 		assert!(profile_problem(&existing, "Home", "Ada", "not-an-email").is_some());
-	}
-
-	#[test]
-	fn keys_are_masked_to_their_tail() {
-		assert_eq!(mask("sk-abcdefgh1234"), "•••••••••••1234");
-		assert_eq!(mask("ab"), "••••ab");
 	}
 }

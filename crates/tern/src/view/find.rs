@@ -74,6 +74,7 @@ pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, stage =>
 		<div class="tn-find" role="search" hidden
+			on:keydown={bar_keydown}
 			on:pointerenter={|app: &mut Tern, _| app.find.hovered = true}
 			on:pointerleave={|app: &mut Tern, _| { app.find.hovered = false; follow(app); }}>
 			<i:search/>
@@ -118,7 +119,16 @@ pub fn close(app: &mut Tern) {
 	};
 	unmark(app, id);
 	let root = app.find.root;
+	let inside = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.inclusive_ancestors(f).any(|n| n == root));
 	app.ui.set_attr(root, "hidden", true);
+	if inside {
+		// Focus never stays on the hidden bar: back to the pane searched.
+		app.ui.blur();
+		super::stage::focus_grid(app);
+	}
 	app.render();
 }
 
@@ -127,9 +137,14 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.find.pane.is_some()
 }
 
-/// Whether the query field has keyboard focus.
+/// Whether the bar (its query field or a button) has keyboard focus.
 pub fn has_focus(app: &Tern) -> bool {
-	is_open(app) && app.ui.focused() == Some(app.find.input)
+	let root = app.find.root;
+	is_open(app)
+		&& app
+			.ui
+			.focused()
+			.is_some_and(|f| app.ui.inclusive_ancestors(f).any(|n| n == root))
 }
 
 /// The query, match count, current match (1-based) and how far the bar
@@ -356,6 +371,20 @@ fn show(app: &mut Tern, id: u64) {
 		},
 	}
 	follow(app);
+}
+
+/// The whole bar's keys: Tab / ⇧Tab cycle its field and buttons (never into
+/// a grid), Esc closes from any of them.
+fn bar_keydown(app: &mut Tern, ev: &mut Event) {
+	let root = app.find.root;
+	if stencil_kit::focus::trap(&mut app.ui, root, ev) {
+		return;
+	}
+	if ev.key == Some(Key::Escape) {
+		close(app);
+		ev.prevent();
+		ev.stop();
+	}
 }
 
 /// The query's keys: ↵ older match, ⇧↵ newer, Esc closes.

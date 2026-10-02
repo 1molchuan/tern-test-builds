@@ -1178,10 +1178,12 @@ pub fn sync_strip(
 	if x.strip_shown.as_ref() == Some(&chips) {
 		return;
 	}
+	let had_focus = super::super::tabs_focused(ui, x.strip);
 	ui.clear_children(x.strip);
 	for chip in &chips {
 		mount_chip(ui, x.strip, id, chip);
 	}
+	super::super::tabs_rebuilt(ui, x.strip, had_focus);
 	x.strip_shown = Some(chips);
 }
 

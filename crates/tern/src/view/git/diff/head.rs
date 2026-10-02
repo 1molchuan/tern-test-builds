@@ -158,6 +158,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		return;
 	};
 	let ui = &mut app.ui;
+	let kept = git::keep(ui, head);
 	ui.clear_children(head);
 	let (dir, name) = fmt::split_path(&next.path);
 	let modes = [(OpenMode::Diff, "Diff"), (OpenMode::File, "File"), (OpenMode::History, "History")];
@@ -201,11 +202,13 @@ pub fn sync(app: &mut Tern, id: u64) {
 	for (mode, label) in modes {
 		let on = mode == next.mode;
 		ui!(ui, r.seg =>
-			<button class:on={on} role="tab" on:click={move |app: &mut Tern, _| set_mode(app, id, mode)}>{label}</button>
+			<button class:on={on} role="tab" aria-selected={if on { "true" } else { "false" }} on:click={move |app: &mut Tern, _| set_mode(app, id, mode)}>{label}</button>
 		);
 	}
+	stencil_kit::focus::roving(ui, r.seg, stencil_kit::focus::Axis::Row);
 	tools(app, id, r.tools, r.nav, &next);
 	actions(app, id, r.acts, &next);
+	git::refocus(&mut app.ui, head, kept);
 	if let Some(diff) = surface_mut(app, id) {
 		diff.head.shown = Some(next);
 	}
@@ -220,17 +223,21 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 		let other = if on_staged { unstaged } else { staged };
 		let r = ui!(ui, tools =>
 			<div ref=sides class="kd-sides" class:locked={!other} title={if other { "Switch between the staged and unstaged change" } else { "This file has no change on the other side" }}>
-				<button class:on={!on_staged} on:click={move |app: &mut Tern, _| toggle_scope(app, id, Scope::Unstaged)}>"Unstaged"</button>
-				<button class:on={on_staged} on:click={move |app: &mut Tern, _| toggle_scope(app, id, Scope::Staged)}>"Staged"</button>
+				<button class:on={!on_staged} role="radio" aria-checked={if on_staged { "false" } else { "true" }} on:click={move |app: &mut Tern, _| toggle_scope(app, id, Scope::Unstaged)}>"Unstaged"</button>
+				<button class:on={on_staged} role="radio" aria-checked={if on_staged { "true" } else { "false" }} on:click={move |app: &mut Tern, _| toggle_scope(app, id, Scope::Staged)}>"Staged"</button>
 			</div>
 		);
-		if !other {
+		ui.set_attr(r.sides, "role", "radiogroup");
+		ui.set_attr(r.sides, "aria-label", "Side");
+		if other {
+			stencil_kit::focus::roving(ui, r.sides, stencil_kit::focus::Axis::Row);
+		} else {
 			ui.set_attr(r.sides, "aria-disabled", "true");
 		}
 	}
 	if next.mode == OpenMode::File {
 		ui!(ui, tools =>
-			<button class="kd-chip" class:on={next.wrap} title="Wrap long lines  W" aria-label="Wrap long lines"
+			<button class="kd-chip" class:on={next.wrap} aria-pressed={if next.wrap { "true" } else { "false" }} title="Wrap long lines  W" aria-label="Wrap long lines"
 				on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}>"Wrap"</button>
 		);
 	} else {
@@ -246,17 +253,17 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 					if formatting { <b>"+"</b> }
 					<span class="lbl">{ws_short(next.ws)}</span>
 				</button>
-				<button class="kd-chip" class:on={next.wrap} title="Wrap long lines  W" aria-label="Wrap long lines"
+				<button class="kd-chip" class:on={next.wrap} aria-pressed={if next.wrap { "true" } else { "false" }} title="Wrap long lines  W" aria-label="Wrap long lines"
 					on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}>"Wrap"</button>
 			</span>
 		);
 		ui!(ui, g =>
 			<span class="kd-w">
-				<button class="icon-btn" class:on={!split} title="Unified" aria-label="Unified view"
+				<button class="icon-btn" class:on={!split} aria-pressed={if split { "false" } else { "true" }} title="Unified" aria-label="Unified view"
 					on:click={move |app: &mut Tern, _| set_split(app, false)}><i:unified/></button>
-				<button class="icon-btn" class:on={split} title="Side by side" aria-label="Split view"
+				<button class="icon-btn" class:on={split} aria-pressed={if split { "true" } else { "false" }} title="Side by side" aria-label="Split view"
 					on:click={move |app: &mut Tern, _| set_split(app, true)}><i:split/></button>
-				<button class="icon-btn" class:on={one} title="One change at a time" aria-label="Hunk view"
+				<button class="icon-btn" class:on={one} aria-pressed={if one { "true" } else { "false" }} title="One change at a time" aria-label="Hunk view"
 					on:click={move |app: &mut Tern, _| toggle_hunk_view(app, id)}><i:layers/></button>
 				<span class="kd-sep"/>
 			</span>
@@ -520,7 +527,16 @@ pub fn find_step(app: &mut Tern, id: u64, delta: isize) {
 /// Closes block `id`'s find bar.
 pub fn find_close(app: &mut Tern, id: u64) {
 	git::with_repo(app, id, |repo, _| repo.set_diff_search(None));
+	let in_bar = nodes(app, id).is_some_and(|n| {
+		app.ui
+			.focused()
+			.is_some_and(|f| f == n.find || app.ui.ancestors(f).any(|a| a == n.find))
+	});
 	app.render();
+	// Focus in the closed bar goes to the diff it searched.
+	if in_bar && let Some(scroll) = nodes(app, id).map(|n| n.scroll) {
+		stencil_kit::focus::focus(&mut app.ui, scroll);
+	}
 }
 
 // ------------------------------------------------------------ picked bar

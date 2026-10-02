@@ -223,7 +223,8 @@ impl FindBar {
 	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, target: Target) -> Self {
 		let r = ui!(ui, parent =>
 			<div class="ed-find" role="search" aria-label="Find"
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}>
+				on:pointerdown={|_app: &mut A, ev| ev.stop()}
+				on:keydown={move |app: &mut A, ev| bar_key(app, id, target, ev)}>
 				<div class="ed-find-row">
 					<input ref=query class="ed-find-q" placeholder="Find" aria-label="Find" spellcheck="false"
 						autocomplete="off"
@@ -627,6 +628,23 @@ fn field_key<A: EditorHost>(
 			close(app, id, target);
 		},
 		_ => {},
+	}
+}
+
+/// Keys anywhere in the bar (the fields' own run first): Tab and ⇧Tab
+/// cycle through its controls, never into the text under it; Esc on a
+/// toggle or button closes, as in the fields.
+fn bar_key<A: EditorHost>(app: &mut A, id: u64, target: Target, ev: &mut Event) {
+	let Some(bar) = app.ui().closest(ev.target, ".ed-find") else {
+		return;
+	};
+	if stencil_kit::focus::trap(app.ui(), bar, ev) {
+		return;
+	}
+	if ev.key == Some(Key::Escape) {
+		ev.prevent();
+		ev.stop();
+		close(app, id, target);
 	}
 }
 

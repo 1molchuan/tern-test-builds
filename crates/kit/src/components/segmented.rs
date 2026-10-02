@@ -1,4 +1,6 @@
-//! Segmented control with a sliding thumb (`.seg` + `.mthumb`).
+//! Segmented control with a sliding thumb (`.seg` + `.mthumb`): a radio
+//! group, one Tab stop whose arrow keys choose the previous or next segment
+//! ([`crate::focus::roving`]).
 
 use std::rc::Rc;
 
@@ -87,6 +89,7 @@ impl SegmentedHandle {
 				ui.set_style_prop(self.thumb, "transform", &format!("translateX({}%)", (i - 1) * 100));
 			}
 		}
+		crate::focus::rove(ui, self.root);
 	}
 
 	/// The selected value.
@@ -131,6 +134,7 @@ impl<A: HasUi> Component<A> for Segmented<A> {
 			});
 		}
 		handle.set_value(ui, &self.value);
+		crate::focus::roving(ui, root, crate::focus::Axis::Both);
 		ui.append(parent, root);
 		handle
 	}

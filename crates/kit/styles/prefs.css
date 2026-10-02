@@ -72,7 +72,7 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-add{height:20px;min-width:20px;padding:0 4px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:5px;color:var(--t3);box-shadow:inset 0 0 0 1px var(--l2);opacity:0;transition:opacity .15s,color .15s,background .15s}
 .pf-add .ico{width:11px;height:11px}
 .pf-add .pf-rec{display:none;font-size:11.5px;white-space:nowrap}
-.pf-row:hover .pf-add,.pf-row.focus .pf-add,.pf-add:focus-visible{opacity:1}
+.pf-row:hover .pf-add,.pf-row.focus .pf-add,.pf-row:focus-visible .pf-add,.pf-row:focus-within .pf-add,.pf-add:focus-visible{opacity:1}
 .pf-add:hover{color:var(--t1);background:var(--l1)}
 .pf-add.rec{opacity:1;padding:0 8px;color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
 .pf-add.rec .ico{display:none}
@@ -132,7 +132,8 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-item .mono{flex:1;min-width:0}
 .pf-item .icon-btn{width:24px;height:24px;opacity:0}
 .pf-item .icon-btn .ico{width:13px;height:13px}
-.pf-item:hover .icon-btn{opacity:1}
+.pf-item:hover .icon-btn,.pf-item:focus-visible .icon-btn,.pf-item:focus-within .icon-btn{opacity:1}
+.pf-item:focus-visible{box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
 .pf-empty{padding:14px 12px;font-size:12.5px;color:var(--t3)}
 .pf-inline{display:flex;gap:8px;padding:10px 12px 12px}
 .pf-inline .pf-in{flex:1;width:auto}
@@ -162,11 +163,12 @@ html.glass[data-theme=dark] .pf-nav{background:rgba(255,255,255,.025)}
 .pf-lbl .h.pf-warn{color:var(--warn)}
 .pf-row.off{opacity:.5}
 .pf-row.off .pf-ctl{pointer-events:none}
-.pf-row.focus{border-radius:12px;box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
-.pf-rows>.pf-row.focus:not(:first-child){box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
+/* keyboard focus on a row (omp's `.focus`, the kit page's own :focus-visible) and its section's title */
+.pf-row.focus,.pf-row:focus-visible{border-radius:12px;box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
+.pf-rows>.pf-row.focus:not(:first-child),.pf-rows>.pf-row:focus-visible:not(:first-child){box-shadow:inset 0 0 0 1.5px rgba(var(--accent-rgb),.55),0 0 0 3px rgba(var(--accent-rgb),.13)}
 .pf-sec.focus>.pf-sec-t{color:var(--accent-ink)}
 .pf-reset{height:24px;padding:0 8px;border-radius:6px;font-size:12px;color:var(--t3);opacity:0;transition:opacity .15s,background .15s,color .15s}
-.pf-row:hover .pf-reset,.pf-row.focus .pf-reset,.pf-reset:focus-visible{opacity:1}
+.pf-row:hover .pf-reset,.pf-row.focus .pf-reset,.pf-row:focus-visible .pf-reset,.pf-row:focus-within .pf-reset,.pf-reset:focus-visible{opacity:1}
 .pf-reset:hover{background:var(--l1);color:var(--t1)}
 .pf-lbl mark{padding:0 1px;border-radius:3px;color:inherit;background:rgba(var(--accent-rgb),.2)}
 

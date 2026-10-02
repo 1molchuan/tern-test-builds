@@ -41,7 +41,7 @@ use stencil_kit::{
 	motion::{Frame, OUT, Pin, flip_spring, frames, reveal_spring, timing, translate},
 };
 use stencil_ui::{
-	Component, Event, EventKind, NodeId, PointerButton, TimerId,
+	Component, Event, EventKind, Key, NodeId, PointerButton, TimerId,
 	anim::{AnimId, Fill, KeyframeSpec},
 	css::{Property, TimingFunction},
 	gfx::Rect,
@@ -464,6 +464,10 @@ pub fn mount(app: &mut Tern) {
 		</footer>
 	);
 	tabdrag::attach(ui, r.tabs, List::Bar);
+	// One Tab stop (the active tab); ← → Home End move to another, ⏎ / Space
+	// select it (`strip_key`).
+	stencil_kit::focus::roving_manual(ui, r.tabs, stencil_kit::focus::Axis::Row);
+	ui.on(r.tabs, EventKind::KeyDown, strip_key);
 	ui.on(body, EventKind::PointerMove, |app: &mut Tern, _| set_typing(app, false));
 	app.tabbar = Tabbar {
 		bar: r.root,
@@ -477,6 +481,61 @@ pub fn mount(app: &mut Tern) {
 		..Tabbar::default()
 	};
 	super::inbox::badge(app, r.inner, None);
+}
+
+/// Moves keyboard focus to the tab list: the vertical list's active row
+/// while tabs are vertical, else the strip's active tab.
+pub fn focus_tabs(app: &mut Tern) {
+	set_typing(app, false);
+	if super::vtabs::vertical(app) {
+		super::vtabs::focus_list(app);
+		return;
+	}
+	let tabs = app.tabbar.tabs;
+	stencil_kit::focus::rove(&mut app.ui, tabs);
+	let on = app.tabbar.items.iter().map(|i| i.root).find(|&n| app.ui.has_class(n, "on"));
+	if let Some(on) = on {
+		stencil_kit::focus::focus(&mut app.ui, on);
+	}
+}
+
+/// Esc with keyboard focus on a window chrome control (the tab bar, status
+/// line, tab column, a pane header, the window controls): back to the
+/// focused pane. False when focus is elsewhere.
+pub fn escape_chrome(app: &mut Tern) -> bool {
+	let on_chrome = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.closest(f, "#tabbar,#statusline,#sidebar,.tn-head,.csd-ctl").is_some());
+	if on_chrome {
+		app.ui.blur();
+		super::stage::focus_grid(app);
+	}
+	on_chrome
+}
+
+/// The strip's own keys beside its arrows (`focus::roving`): ↵ / Space go
+/// to the selected tab's terminal, Esc too.
+fn strip_key(app: &mut Tern, ev: &mut Event) {
+	let m = ev.mods;
+	if m.meta || m.ctrl || m.alt || !matches!(ev.key, Some(Key::Enter | Key::Space | Key::Escape)) {
+		return;
+	}
+	// Other buttons in the strip (the session and host tabs) keep theirs.
+	let Some(at) = app.ui.focused().and_then(|f| app.tabbar.items.iter().position(|i| i.root == f))
+	else {
+		return;
+	};
+	ev.prevent();
+	ev.stop();
+	if ev.key != Some(Key::Escape)
+		&& let Some(index) = tab_rows(&app.session).get(at).map(|r| r.index)
+	{
+		app.session.select_tab(index);
+		app.render();
+	}
+	app.ui.blur();
+	super::stage::focus_grid(app);
 }
 
 /// Syncs the tabs and the status line.
@@ -657,6 +716,10 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 		motion.timer = Some(app.ui.after(ms, end_motion));
 		app.tabbar.motion = Some(motion);
 	}
+	if selected {
+		let tabs = app.tabbar.tabs;
+		stencil_kit::focus::rove(&mut app.ui, tabs);
+	}
 }
 
 /// The active tab's box among `rows` (the tabs the strip shows), as
@@ -693,6 +756,8 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 				app.ui.remove_class(node, "on");
 				app.ui.add_class(node, "leaving");
 				app.ui.set_attr(node, "aria-hidden", "true");
+				app.ui.set_attr(node, "aria-selected", "false");
+				app.ui.set_attr(node, "disabled", true);
 				let style = format!(
 					"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px",
 					r.x, r.y, r.w, r.h
@@ -731,6 +796,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		fill(ui, &mut item, row, i, i > 0 && rows[i - 1].on, old, true);
 		app.tabbar.items.push(item);
 	}
+	stencil_kit::focus::rove(&mut app.ui, host);
 	if before.is_some() {
 		animate_tabs(app, rows, &was, active_was, &leaving);
 	}

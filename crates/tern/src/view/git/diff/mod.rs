@@ -139,7 +139,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 				</aside>
 				<div ref=view class="kd-view">
 					<div ref=cols class="kd-cols"/>
-					<div ref=scroll class="kd-scroll"
+					<div ref=scroll class="kd-scroll" tabindex="0" role="document" aria-label="Diff"
 						on:scroll={move |app: &mut Tern, _| body::scrolled(app, id)}
 						on:wheel={move |app: &mut Tern, ev| body::wheel(app, id, ev)}
 						on:pointerdown={move |app: &mut Tern, ev| body::press(app, id, ev)}
@@ -154,11 +154,11 @@ pub fn mount(app: &mut Tern, id: u64) {
 							on:input={move |app: &mut Tern, ev| head::find_input(app, id, ev)}
 							on:keydown={move |app: &mut Tern, ev| head::find_key(app, id, ev)}/>
 						<span ref=count class="kd-n"/>
-						<button class="icon-btn" title="Previous match  ⇧⏎"
+						<button class="icon-btn" title="Previous match  ⇧⏎" aria-label="Previous match"
 							on:click={move |app: &mut Tern, _| head::find_step(app, id, -1)}><i:chev-up/></button>
-						<button class="icon-btn" title="Next match  ⏎"
+						<button class="icon-btn" title="Next match  ⏎" aria-label="Next match"
 							on:click={move |app: &mut Tern, _| head::find_step(app, id, 1)}><i:chev/></button>
-						<button class="icon-btn" title="Close  Esc"
+						<button class="icon-btn" title="Close  Esc" aria-label="Close find"
 							on:click={move |app: &mut Tern, _| head::find_close(app, id)}><i:x/></button>
 					</div>
 				</div>

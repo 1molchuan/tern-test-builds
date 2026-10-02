@@ -498,6 +498,17 @@ impl Grid {
 			return;
 		};
 		let mods = ev.mods;
+		// ⌥Tab / ⌥⇧Tab leave the grid (Tab moves between its cells): the next
+		// or previous control in its dialog, else in the document.
+		if key == Key::Tab && mods.alt && !mods.meta && !mods.ctrl {
+			let scope = ui
+				.closest(self.root, "[role=dialog]")
+				.unwrap_or_else(|| ui.body());
+			crate::focus::cycle(ui, scope, !mods.shift);
+			ev.prevent();
+			ev.stop();
+			return;
+		}
 		let Some(here) = self.here() else {
 			return;
 		};

@@ -440,7 +440,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 						on:input={move |app: &mut Tern, ev| filtered(app, id, ev)}
 						on:keydown={move |app: &mut Tern, ev| filter_key(app, id, ev)}/>
 					<span ref=count class="pr-count"/>
-					<button class="icon-btn pr-find-x" title="Clear filter  esc" aria-label="Clear filter"
+					<button class="icon-btn pr-find-x" title="Clear filter  esc" aria-label="Clear filter" tabindex="-1"
 						on:click={move |app: &mut Tern, _| clear_filter(app, id)}><i:x/></button>
 				</label>
 			</div>
@@ -473,6 +473,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 			app.render();
 		})
 		.mount(ui, r.modes);
+	// Tab into the closed pill opens it, as typing does.
+	ui.on(r.filter, EventKind::FocusIn, move |app: &mut Tern, _| show_find(app, id));
 	// An empty filter left behind goes (after focus has moved on).
 	ui.on(r.filter, EventKind::FocusOut, move |app: &mut Tern, _| {
 		app.ui.after(0.0, move |app: &mut Tern| show_find(app, id));

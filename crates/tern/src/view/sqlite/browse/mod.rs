@@ -362,6 +362,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> BrowseView {
 	ui.set_attr(goto.input, "aria-label", "Go to row");
 	ui.set_attr(goto.input, "spellcheck", "false");
 	let find = find::mount(ui, r.find, id);
+	stencil_kit::focus::roving(ui, r.tabstrip, stencil_kit::focus::Axis::Row);
 	BrowseView {
 		root: r.root,
 		tabstrip: r.tabstrip,
@@ -1197,6 +1198,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 	let wanted = wanted(&block.project, &view.schema);
 	let titles: Vec<String> = wanted.iter().map(|t| t.title.clone()).collect();
 	if browse.shown.tabs != (titles.clone(), current) {
+		let had_focus = super::tabs_focused(ui, browse.tabstrip);
 		ui.clear_children(browse.tabstrip);
 		let id = view.id;
 		for (i, title) in titles.iter().enumerate() {
@@ -1219,6 +1221,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 			ui.set_attr(r.root, "aria-selected", if i == current { "true" } else { "false" });
 			ui.set_attr(r.root, "title", title.clone());
 		}
+		super::tabs_rebuilt(ui, browse.tabstrip, had_focus);
 		ui.toggle_class(browse.tabstrip, "on", titles.len() > 1);
 		browse.shown.tabs = (titles, current);
 	}

@@ -49,6 +49,8 @@ pub struct Shot {
 pub struct Lightbox {
 	/// The overlay.
 	open: Option<Shown>,
+	/// What held focus when it opened (it gets it back on close).
+	prev: Option<NodeId>,
 }
 
 /// The overlay while it shows.
@@ -83,7 +85,9 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 	if shots.is_empty() {
 		return;
 	}
+	let prev = if app.lightbox.open.is_some() { app.lightbox.prev } else { app.ui.focused() };
 	close(app);
+	app.lightbox.prev = prev;
 	super::menus::close(app);
 	let at = at.min(shots.len() - 1);
 	let gallery = shots.len() > 1;
@@ -112,6 +116,7 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 		</div>
 	);
 	ui.toggle_class(r.root, "gallery", gallery);
+	stencil_kit::focus::contain(ui, r.root);
 	app.lightbox.open = Some(Shown {
 		root: r.root,
 		frame: r.frame,
@@ -351,8 +356,8 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, pixel: bool) {
 	super::menus::open_at(app, x, y, items);
 }
 
-/// Closes the lightbox and gives the grid its focus back; whether it was
-/// open.
+/// Closes the lightbox and gives focus back to what had it before (else
+/// the grid); whether it was open.
 pub fn close(app: &mut Tern) -> bool {
 	let Some(mut lb) = app.lightbox.open.take() else {
 		return false;
@@ -363,7 +368,8 @@ pub fn close(app: &mut Tern) -> bool {
 	if app.ui.contains(lb.root) {
 		app.ui.remove(lb.root);
 	}
-	super::stage::focus_grid(app);
+	let prev = app.lightbox.prev.take();
+	super::stage::return_focus(app, prev);
 	app.render();
 	true
 }

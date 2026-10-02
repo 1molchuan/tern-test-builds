@@ -340,6 +340,10 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 		.mount(ui, r.opts);
 	ui.set_attr(line_sel.root(), "title", "Line type: how points connect");
 	ui.set_attr(shape_sel.root(), "title", "Point shape: the marker at each point");
+	// The X choices are one radio group: one Tab stop, ↑↓ choose.
+	ui.set_attr(r.list, "role", "radiogroup");
+	ui.set_attr(r.list, "aria-label", "X axis");
+	stencil_kit::focus::roving(ui, r.list, stencil_kit::focus::Axis::Column);
 	PlotView {
 		root: r.root,
 		id,
@@ -706,6 +710,7 @@ fn list(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	}
 	plot.listed = Some(key);
 	let id = plot.id;
+	let had_focus = super::tabs_focused(ui, plot.list);
 	ui.clear_children(plot.list);
 	let x_type = plot
 		.columns
@@ -760,6 +765,7 @@ fn list(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			}
 		}
 	}
+	super::tabs_rebuilt(ui, plot.list, had_focus);
 }
 
 /// A column type's chip class (beside `.sq-pl-ty`).

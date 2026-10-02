@@ -113,6 +113,7 @@ html.lay-float .tb-in{flex:none;align-self:center;height:32px;padding:0 4px;bord
   box-shadow:0 0 0 1px var(--l2),0 14px 40px -14px rgba(0,0,0,.5),inset 0 1px 0 var(--glass-hi);
   transition:opacity .3s var(--ease),transform .3s var(--out)}
 html.lay-float .tb-in.tn-typing{opacity:0;transform:translateY(-6px);pointer-events:none}
+html.lay-float .tb-in.tn-typing:focus-within{opacity:1;transform:none;pointer-events:auto}
 html.lay-float .tt{height:24px;padding:0 10px}
 html.lay-float .tt.on{background:var(--l2)}
 html.lay-float .tb-pill{background:var(--l2)}

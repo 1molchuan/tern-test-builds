@@ -196,6 +196,8 @@ html.glass[data-theme=dark] .gb-inspector{background:rgba(255,255,255,.025)}
 .ki .ki-row.dim{color:var(--t3)}
 .ki .ki-row.dim .ki-name{color:var(--t3)}
 .ki .ki-row.conflict .ki-name{color:var(--bad)}
+.ki .ki-list:focus,.ki .ki-list:focus-visible{box-shadow:none}
+.ki .ki-list:focus .ki-row.focus{background:var(--l1);box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px rgba(var(--accent-rgb),.14)}
 .ki .ki-st{width:15px;height:15px;border-radius:4px;flex:none;display:grid;place-items:center;font:600 9.5px/1 var(--mono);color:var(--t3);background:var(--l1)}
 .ki .ki-st.modified{color:var(--warn);background:rgba(217,138,11,.12)}
 .ki .ki-st.added,.ki .ki-st.untracked{color:var(--ok);background:rgba(47,174,116,.12)}
@@ -225,7 +227,8 @@ html.glass[data-theme=dark] .gb-inspector{background:rgba(255,255,255,.025)}
 /* hover actions (working-tree rows) */
 .gb-changes .ki-acts{display:none;align-items:center;gap:3px;flex:none;margin-right:-4px}
 .gb-changes .ki-row:hover .ki-acts{display:flex}
-.gb-changes .ki-row:hover .ki-stat,.gb-changes .ki-row:hover .ki-count{display:none}
+.gb-changes .ki-list:focus .ki-row.focus .ki-acts{display:flex}
+.gb-changes .ki-row:hover .ki-stat,.gb-changes .ki-row:hover .ki-count,.gb-changes .ki-list:focus .ki-row.focus .ki-stat,.gb-changes .ki-list:focus .ki-row.focus .ki-count{display:none}
 .gb-changes .ki-act{height:20px;padding:0 7px 0 5px;border-radius:5px;display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;color:var(--t1);background:var(--card);box-shadow:inset 0 0 0 1px var(--l2),0 1px 2px rgba(0,0,0,.05);transition:box-shadow .15s,color .15s}
 .gb-changes .ki-act:hover{box-shadow:inset 0 0 0 1px var(--l3),0 1px 2px rgba(0,0,0,.06)}
 .gb-changes .ki-act .ico{width:11px;height:11px;stroke-width:2}

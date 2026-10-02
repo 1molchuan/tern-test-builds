@@ -14,12 +14,16 @@
 //! The listing is asked for when the sheet opens and after every finished
 //! run while it shows (a kernel restart counts). A row's context menu
 //! copies its name or value, or inspects it in the Help sheet.
+//!
+//! Keyboard: ↓ in the filter goes to the rows (one Tab stop); ↑↓ Home End
+//! PgUp PgDn move between them, ↑ on the first goes back to the filter, ⏎
+//! or Space opens the row's menu.
 
 use stencil_kit::MenuItem;
 use stencil_notebook::kernel::Variable;
-use stencil_ui::{Event, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Event, Key, NodeId, PointerButton, Ui, ui};
 
-use super::{NotebookView, model::Run};
+use super::{NotebookView, model::Run, sheets};
 use crate::view::{Tern, menus};
 
 /// The longest value summary a cell shows (the full text is its title).
@@ -77,7 +81,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 				<i:search/>
 				<input ref=filter class="nb-vars-filter" placeholder="Filter" aria-label="Filter variables"
 					spellcheck="false" autocomplete="off"
-					on:input={|app: &mut Tern, _| app.render()}/>
+					on:input={|app: &mut Tern, _| app.render()}
+					on:keydown={move |app: &mut Tern, ev| filter_key(app, id, ev)}/>
 			</div>
 			<div ref=table class="nb-vars-table" role="table" aria-label="Variables"/>
 			<div class="nb-pane-empty">
@@ -164,6 +169,12 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 		return;
 	}
 	pane.shown = Some(shown);
+	// The row focus was on, found again by name among the new rows.
+	let was = ui
+		.focused()
+		.and_then(|f| ui.closest(f, ".nb-vars-row"))
+		.and_then(|r| ui.attr(r, "data-name").and_then(|v| v.text().map(String::from)));
+	let mut refocus = None;
 	ui.clear_children(pane.table);
 	let vars: Vec<&Variable> = listing
 		.map(|(_, v)| v.iter().filter(|v| passes(v, &filter)).collect())
@@ -189,6 +200,9 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 	ui.set_text(pane.empty_s, line);
 	ui.toggle_class(pane.root, "none", vars.is_empty());
 	if vars.is_empty() {
+		if was.is_some() {
+			ui.focus(pane.filter);
+		}
 		return;
 	}
 	ui!(ui, pane.table =>
@@ -202,15 +216,21 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 	for v in vars {
 		let name = v.name.clone();
 		let value = v.summary.clone();
+		let (key_name, key_value) = (name.clone(), value.clone());
 		let r = ui!(ui, pane.table =>
 			<div class="nb-vars-row" role="row" tabindex="-1"
-				on:pointerdown={move |app: &mut Tern, ev| row_press(app, id, &name, &value, ev)}>
+				on:pointerdown={move |app: &mut Tern, ev| row_press(app, id, &name, &value, ev)}
+				on:keydown={move |app: &mut Tern, ev| row_key(app, id, &key_name, &key_value, ev)}>
 				<span ref=n class="nb-vars-n" role="cell"/>
 				<span ref=k class="nb-vars-k" role="cell"/>
 				<span ref=s class="nb-vars-s" role="cell"/>
 				<span ref=val class="nb-vars-v" role="cell"/>
 			</div>
 		);
+		ui.set_attr(r.root, "data-name", v.name.clone());
+		if was.as_deref() == Some(v.name.as_str()) {
+			refocus = Some(r.root);
+		}
 		ui.set_text(r.n, &v.name);
 		ui.set_attr(r.n, "title", v.name.clone());
 		ui.set_text(r.k, &v.kind);
@@ -218,6 +238,76 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 		ui.set_text(r.s, v.size.as_deref().unwrap_or("—"));
 		ui.set_text(r.val, &truncate(&v.summary, SUMMARY_CHARS));
 		ui.set_attr(r.val, "title", v.summary.clone());
+	}
+	sheets::rove_to(ui, pane.table, ROW, refocus);
+	match (refocus, was) {
+		(Some(row), _) => sheets::focus_row(ui, pane.table, ROW, row),
+		// The focused variable is gone: the first row takes focus.
+		(None, Some(_)) => {
+			if let Some(&row) = ui.children(pane.table).iter().find(|&&n| ui.has_class(n, ROW) && !ui.has_class(n, "head")) {
+				sheets::focus_row(ui, pane.table, ROW, row);
+			}
+		},
+		(None, None) => {},
+	}
+}
+
+/// A variable row's class.
+const ROW: &str = "nb-vars-row";
+
+/// ↓ in block `id`'s filter: focus goes to the first row.
+fn filter_key(app: &mut Tern, id: u64, ev: &mut Event) {
+	let m = ev.mods;
+	if ev.key != Some(Key::Down) || m.meta || m.ctrl || m.alt || m.shift {
+		return;
+	}
+	let Some(table) = app
+		.stage
+		.notebook(id)
+		.and_then(|v| v.sheets.variables.as_ref())
+		.map(|p| p.table)
+	else {
+		return;
+	};
+	sheets::list_key(&mut app.ui, table, ROW, ev);
+}
+
+/// Keys on a variable's row: ↑↓ Home End PgUp PgDn move (↑ on the first
+/// row: the filter), ⏎ or Space opens its menu.
+fn row_key(app: &mut Tern, id: u64, name: &str, value: &str, ev: &mut Event) {
+	let Some((table, filter)) = app
+		.stage
+		.notebook(id)
+		.and_then(|v| v.sheets.variables.as_ref())
+		.map(|p| (p.table, p.filter))
+	else {
+		return;
+	};
+	let m = ev.mods;
+	if m.meta || m.ctrl || m.alt {
+		return;
+	}
+	let first = app
+		.ui
+		.children(table)
+		.iter()
+		.copied()
+		.find(|&n| app.ui.has_class(n, ROW) && !app.ui.has_class(n, "head"));
+	match ev.key {
+		Some(Key::Up) if first == Some(ev.current) => {
+			ev.prevent();
+			ev.stop();
+			stencil_kit::focus::focus(&mut app.ui, filter);
+		},
+		Some(Key::Enter | Key::Space) => {
+			ev.prevent();
+			ev.stop();
+			let r = app.ui.rect(ev.current);
+			row_menu(app, id, name, value, r.x + 12.0, r.y + r.h);
+		},
+		_ => {
+			sheets::list_key(&mut app.ui, table, ROW, ev);
+		},
 	}
 }
 

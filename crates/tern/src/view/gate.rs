@@ -392,21 +392,8 @@ fn build(app: &mut Tern) -> NodeId {
 fn key(app: &mut Tern, ev: &mut Event) {
 	match ev.key {
 		Some(Key::Tab) => {
-			let buttons = app.ui.query_all("#gate button").unwrap_or_default();
-			if !buttons.is_empty() {
-				let at = app
-					.ui
-					.focused()
-					.and_then(|f| buttons.iter().position(|&b| b == f));
-				let len = buttons.len();
-				let next = match (at, ev.mods.shift) {
-					(Some(i), false) => (i + 1) % len,
-					(Some(i), true) => (i + len - 1) % len,
-					(None, false) => 0,
-					(None, true) => len - 1,
-				};
-				app.ui.focus(buttons[next]);
-			}
+			let root = app.gate.root;
+			stencil_kit::focus::cycle(&mut app.ui, root, !ev.mods.shift);
 			ev.prevent();
 		},
 		Some(Key::Escape) => {

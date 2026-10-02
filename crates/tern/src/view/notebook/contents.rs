@@ -6,6 +6,10 @@
 //! exactly as the cell's own caret does. Numbering (`1.2.`) is off until
 //! the header's toggle turns it on.
 //!
+//! Keyboard: the tree is one Tab stop (the current heading); ↑↓ Home End
+//! PgUp PgDn move between headings, ⏎ or Space goes to one (focus back to
+//! the cells), ← collapses and → expands its section.
+//!
 //! ```text
 //! .nb-pane.nb-toc
 //!   .nb-pane-head     Contents  12                              [#]
@@ -15,12 +19,12 @@
 //! ```
 
 use stencil_notebook::CellKind;
-use stencil_ui::{NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
 
 use super::{
 	Focus, NotebookView,
 	model::{Model, Run},
-	ops,
+	ops, sheets,
 };
 use crate::view::Tern;
 
@@ -273,7 +277,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 					aria-label="Number headings"
 					on:click={move |app: &mut Tern, _| toggle_numbers(app, id)}><i:hash/></button>
 			</div>
-			<div ref=list class="nb-toc-list" role="tree" aria-label="Headings"/>
+			<div ref=list class="nb-toc-list" role="tree" aria-label="Headings"
+				on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}/>
 			<div class="nb-pane-empty">
 				<span class="nb-pane-ring"><i:list/></span>
 				<div class="nb-pane-empty-t">"No headings yet"</div>
@@ -300,6 +305,12 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 		return;
 	}
 	let (entries, numbered) = &shown;
+	// The heading focus was on, found again among the new rows.
+	let was = ui
+		.focused()
+		.and_then(|f| ui.closest(f, ".nb-toc-row"))
+		.and_then(|r| ui.attr(r, "data-i").and_then(|v| v.text().map(String::from)));
+	let mut refocus = None;
 	ui.clear_children(pane.list);
 	let n = entries.len();
 	ui.set_text(pane.count, &match n {
@@ -319,7 +330,7 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 		let r = ui!(ui, pane.list =>
 			<div class="nb-toc-row" role="treeitem" tabindex="-1"
 				on:click={move |app: &mut Tern, _| go(app, id, cell)}>
-				<button ref=caret class="nb-toc-caret" aria-label="Collapse section" title="Collapse section"
+				<button ref=caret class="nb-toc-caret" tabindex="-1" aria-label="Collapse section" title="Collapse section"
 					on:click={move |app: &mut Tern, ev| {
 						ev.stop();
 						ops::toggle_heading(app, id, cell);
@@ -332,6 +343,10 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 		ui.set_style_prop(r.root, "--d", &e.depth.to_string());
 		ui.set_attr(r.root, "data-level", e.heading.level.to_string());
 		ui.set_attr(r.root, "data-i", i.to_string());
+		ui.set_attr(r.root, "data-cell", cell.to_string());
+		if was.as_deref() == Some(i.to_string().as_str()) {
+			refocus = Some(r.root);
+		}
 		ui.set_text(r.text, &e.heading.text);
 		ui.set_attr(r.root, "title", e.heading.text.clone());
 		if *numbered {
@@ -355,10 +370,62 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 			current = Some(r.root);
 		}
 	}
-	if let Some(row) = current {
+	sheets::rove_to(ui, pane.list, "nb-toc-row", refocus.or(current));
+	if let Some(row) = refocus {
+		sheets::focus_row(ui, pane.list, "nb-toc-row", row);
+	} else if let Some(row) = current {
 		ui.scroll_into_view(row, ScrollBlock::Nearest);
 	}
 	pane.shown = Some(shown);
+}
+
+/// Keys on a heading of block `id`'s tree: ↑↓ Home End PgUp PgDn move,
+/// ⏎/Space go to it, ←/→ collapse/expand its section.
+fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
+	let Some(list) = app
+		.stage
+		.notebook(id)
+		.and_then(|v| v.sheets.contents_list())
+	else {
+		return;
+	};
+	if sheets::list_key(&mut app.ui, list, "nb-toc-row", ev) {
+		return;
+	}
+	let m = ev.mods;
+	if m.meta || m.ctrl || m.alt {
+		return;
+	}
+	let Some(row) = app.ui.closest(ev.target, ".nb-toc-row") else {
+		return;
+	};
+	let Some(cell) = app
+		.ui
+		.attr(row, "data-cell")
+		.and_then(|v| v.text()?.parse::<u32>().ok())
+	else {
+		return;
+	};
+	let collapsed = app.ui.has_class(row, "collapsed");
+	let caret = app.ui.has_class(row, "caret");
+	match ev.key {
+		Some(Key::Enter | Key::Space) => {
+			ev.prevent();
+			ev.stop();
+			go(app, id, cell);
+		},
+		Some(Key::Left) if caret && !collapsed => {
+			ev.prevent();
+			ev.stop();
+			ops::toggle_heading(app, id, cell);
+		},
+		Some(Key::Right) if caret && collapsed => {
+			ev.prevent();
+			ev.stop();
+			ops::toggle_heading(app, id, cell);
+		},
+		_ => {},
+	}
 }
 
 /// Turns the numbering on or off.
@@ -394,6 +461,11 @@ impl Pane {
 	/// Turns the numbering on or off.
 	pub const fn toggle_numbers(&mut self) {
 		self.numbered = !self.numbered;
+	}
+
+	/// The heading rows' parent.
+	pub const fn list(&self) -> NodeId {
+		self.list
 	}
 }
 

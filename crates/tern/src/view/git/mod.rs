@@ -23,6 +23,12 @@
 //! (shared by every block and tab showing it); each block's mounted view is
 //! a [`GitView`] in the stage; what all of them share is [`Git`].
 //!
+//! Keyboard: a block's commit list is its focus home ([`focus`]); the
+//! graph's, inspector's and file lists' keys are in their modules, the
+//! window-level git keys in `view/keys/git.rs`. Transients (dialogs, the
+//! peek, menus) return focus where they found it
+//! ([`return_focus`](super::stage::return_focus)).
+//!
 //! [`Session::repos`]: crate::session::Session::repos
 
 pub mod avatar;
@@ -289,6 +295,66 @@ pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: PathBuf) -> G
 		grip: None,
 		mounted: false,
 		failed: None,
+	}
+}
+
+/// Gives git block `id` the keys: its commit list takes focus unless
+/// something in the block (a field, a list, the diff) already holds it
+/// (the block's part of [`stage::focus_grid`](super::stage::focus_grid)).
+pub fn focus(app: &mut Tern, id: u64) {
+	let Some(root) = view(app, id).map(|v| v.regions.root) else {
+		return;
+	};
+	let inside = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.ancestors(f).any(|a| a == root));
+	if !inside {
+		graph::focus(app, id);
+	}
+}
+
+/// The control under a region that had focus before the region rebuilt
+/// ([`keep`], [`refocus`]).
+pub struct Kept {
+	/// Its place among the region's focusables.
+	index: usize,
+	/// Its `aria-label`, else its text.
+	name:  String,
+}
+
+/// The name [`refocus`] finds a control by again.
+fn control_name(ui: &Ui<Tern>, node: NodeId) -> String {
+	ui.attr(node, "aria-label")
+		.and_then(|v| v.text().map(|t| t.into_owned()))
+		.unwrap_or_else(|| ui.text_content(node))
+}
+
+/// Remembers the focused control under `region` (`None` when focus is
+/// elsewhere), before `region` is cleared and rebuilt.
+pub fn keep(ui: &mut Ui<Tern>, region: NodeId) -> Option<Kept> {
+	let focused = ui.focused()?;
+	let index = stencil_kit::focus::focusables(ui, region)
+		.iter()
+		.position(|&n| n == focused)?;
+	Some(Kept { index, name: control_name(ui, focused) })
+}
+
+/// Puts focus back on the rebuilt `region`'s control `kept` was (the one
+/// with its name, else the one at its place), so a control that rebuilds
+/// its own row keeps the keyboard.
+pub fn refocus(ui: &mut Ui<Tern>, region: NodeId, kept: Option<Kept>) {
+	let Some(kept) = kept else {
+		return;
+	};
+	if ui.focused().is_some_and(|f| ui.contains(f) && ui.is_attached(f)) {
+		return;
+	}
+	let all = stencil_kit::focus::focusables(ui, region);
+	let same = all.iter().copied().find(|&n| control_name(ui, n) == kept.name);
+	let near = all.get(kept.index.min(all.len().saturating_sub(1))).copied();
+	if let Some(node) = same.or(near) {
+		stencil_kit::focus::focus(ui, node);
 	}
 }
 

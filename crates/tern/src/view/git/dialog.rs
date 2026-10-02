@@ -175,6 +175,8 @@ pub struct Dialog {
 	tried:              bool,
 	/// Path pickers in the form.
 	pub(super) pickers: Vec<Picker>,
+	/// What held focus when the dialog opened (it returns there on close).
+	prior:              Option<NodeId>,
 }
 
 /// Opens `form` on `origin`'s repository (replacing any open dialog and
@@ -182,7 +184,9 @@ pub struct Dialog {
 pub fn open(app: &mut Tern, origin: &Origin, form: Form) {
 	crate::view::menus::close(app);
 	close(app);
+	let prior = app.ui.focused();
 	let d = &mut app.git.dialog;
+	d.prior = prior;
 	d.form = Some(form);
 	d.origin = Some(origin.clone());
 	d.provider = Provider::Url;
@@ -198,7 +202,8 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.git.dialog.form.is_some()
 }
 
-/// Closes the dialog without acting.
+/// Closes the dialog without acting; focus returns where it was when the
+/// dialog opened.
 pub fn close(app: &mut Tern) {
 	let d = &mut app.git.dialog;
 	d.form = None;
@@ -207,10 +212,12 @@ pub fn close(app: &mut Tern) {
 	d.fields.clear();
 	d.preview = None;
 	d.counter = None;
+	let prior = d.prior.take();
 	if let Some(root) = d.root.take()
 		&& app.ui.contains(root)
 	{
 		app.ui.remove(root);
+		crate::view::stage::return_focus(app, prior);
 	}
 }
 
@@ -589,9 +596,10 @@ fn build(app: &mut Tern) {
 	ui!(ui, keys => <span>{s.action.to_lowercase()}</span>);
 	ui!(ui, keys => <span class="kbd">"esc"</span>);
 	ui!(ui, keys => <span>"cancel"</span>);
+	stencil_kit::focus::contain(&mut app.ui, r.card);
 	let first = app.git.dialog.fields.first().map(|(_, n)| *n);
 	match first {
-		Some(node) => app.ui.focus(node),
+		Some(node) => stencil_kit::focus::focus(&mut app.ui, node),
 		None => app.ui.focus(r.card),
 	}
 	revalidate(app);
@@ -683,7 +691,7 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 fn remote_fields(app: &mut Tern, parent: NodeId) {
 	let current = app.git.dialog.provider;
 	let ui = &mut app.ui;
-	let strip = ui!(ui, parent => <div class="dlg-seg" role="tablist"/>).root;
+	let strip = ui!(ui, parent => <div class="dlg-seg" role="tablist" aria-label="Provider"/>).root;
 	for provider in Provider::ALL {
 		let icon = match provider {
 			Provider::Url => Icon::Link,
@@ -691,10 +699,11 @@ fn remote_fields(app: &mut Tern, parent: NodeId) {
 			Provider::Gitea => Icon::Box,
 		};
 		ui!(ui, strip =>
-			<button class:on={provider == current} role="tab"
+			<button class:on={provider == current} role="tab" aria-selected={if provider == current { "true" } else { "false" }}
 				on:click={move |app: &mut Tern, _| switch_provider(app, provider)}>{icon}{provider.label()}</button>
 		);
 	}
+	stencil_kit::focus::roving(ui, strip, stencil_kit::focus::Axis::Row);
 	let name = drafted(app, F::Name, "");
 	input(app, parent, F::Name, "Name", "origin", &name, true);
 	match current {
@@ -736,7 +745,21 @@ fn switch_provider(app: &mut Tern, provider: Provider) {
 		.map(|&(f, node)| (f, app.ui.input_value(node).to_owned()))
 		.collect();
 	app.git.dialog.provider = provider;
+	let on_strip = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.closest(f, ".dlg-seg").is_some());
 	build(app);
+	// Arrowing along the strip rebuilt the card: focus stays on the strip.
+	if on_strip {
+		let card = app.git.dialog.card;
+		let chosen = stencil_kit::focus::focusables(&mut app.ui, card)
+			.into_iter()
+			.find(|&n| app.ui.closest(n, ".dlg-seg").is_some());
+		if let Some(tab) = chosen {
+			stencil_kit::focus::focus(&mut app.ui, tab);
+		}
+	}
 }
 
 /// A labeled single-line field.

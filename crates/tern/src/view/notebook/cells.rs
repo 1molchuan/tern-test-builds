@@ -184,7 +184,7 @@ impl CellView {
 						on:pointerdown={move |app: &mut Tern, ev| super::drag::down(app, block, key, ev)}
 						on:pointermove={move |app: &mut Tern, ev| super::drag::moved(app, block, ev)}
 						on:pointerup={move |app: &mut Tern, ev| super::drag::up(app, block, ev)}>
-						<button ref=caret class="nb-caret" aria-label="Collapse section" title="Collapse section"
+						<button ref=caret class="nb-caret" tabindex="-1" aria-label="Collapse section" title="Collapse section"
 							on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 							on:click={move |app: &mut Tern, _| super::ops::toggle_heading(app, block, key)}><i:chev/></button>
 						<span ref=prompt class="nb-prompt"/>
@@ -518,7 +518,16 @@ impl CellView {
 					ui.set_input_value(self.stdin_field, "");
 					ui.focus(self.stdin_field);
 				},
-				None => ui.remove_class(self.stdin, "on"),
+				None => {
+					// Answered (or the run ended): focus leaves the hidden
+					// field for the cell list (command mode).
+					if ui.focused() == Some(self.stdin_field)
+						&& let Some(list) = ui.closest(self.root, ".nb-scroll")
+					{
+						ui.focus(list);
+					}
+					ui.remove_class(self.stdin, "on");
+				},
 			}
 		}
 		ui.toggle_class(self.outs, "on", cell.kind == CellKind::Code);

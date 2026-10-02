@@ -218,6 +218,8 @@ pub enum Command {
 	PaneHeaders(PaneHeaders),
 	/// Show or hide the status line.
 	StatusBar,
+	/// Move keyboard focus to the tab list (its active tab).
+	FocusTabs,
 	/// Pick the layout, material and density with a live preview.
 	InterfaceStyle,
 	/// Open a tab in a directory browsed from the focused pane's.
@@ -336,7 +338,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 161] = [
+	pub const ALL: [Self; 162] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -442,6 +444,7 @@ impl Command {
 		Self::Files,
 		Self::FocusFiles,
 		Self::RevealActiveFile,
+		Self::FocusTabs,
 		Self::RevealCwd,
 		Self::FilesPin,
 		Self::OpenFolder,
@@ -606,6 +609,7 @@ impl Command {
 			Self::StatusBar => "Show status line",
 			Self::InterfaceStyle => "Change interface style…",
 			Self::GotoDirectory => "Go to directory…",
+			Self::FocusTabs => "Focus tab list",
 			Self::InsertPath => "Insert path…",
 			Self::Files => "Show/hide files",
 			Self::FocusFiles => "Focus Files",
@@ -773,6 +777,7 @@ impl Command {
 			Self::InterfaceStyle => "interface_style",
 			Self::GotoDirectory => "goto_directory",
 			Self::InsertPath => "insert_path",
+			Self::FocusTabs => "focus_tabs",
 			Self::Files => "files",
 			Self::FocusFiles => "focus_files",
 			Self::RevealActiveFile => "reveal_active_file",
@@ -982,6 +987,7 @@ impl Command {
 			Self::MovePane(Dir::Down) => Icon::Chev,
 			Self::MovePaneToTab => Icon::Split,
 			Self::MovePaneToSession => Icon::Layers,
+			Self::FocusTabs => Icon::TabsH,
 			Self::SwitchHost => Icon::Server,
 			Self::AddRemoteHost | Self::NewSessionOnHost => Icon::Plus,
 			Self::DisconnectHost => Icon::X,
@@ -1226,7 +1232,11 @@ impl Command {
 				return;
 			},
 			Self::FocusAddress => {
-				super::browser::focus_field(app);
+				if super::file::focused(app).is_some() {
+					super::file::command(app, self);
+				} else {
+					super::browser::focus_field(app);
+				}
 				return;
 			},
 			Self::SplitRight => s.split(Axis::Row),
@@ -1484,6 +1494,11 @@ impl Command {
 			},
 			Self::FilesFilter => {
 				palette::close(app);
+			Self::FocusTabs => {
+				palette::close(app);
+				super::tabbar::focus_tabs(app);
+				return;
+			},
 				super::files::set_open(app, true);
 				app.render();
 				super::files::input::open_filter(app);

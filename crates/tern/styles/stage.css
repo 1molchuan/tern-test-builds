@@ -33,7 +33,7 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .tn-size{font:11px var(--mono);color:var(--t4);flex:none;font-variant-numeric:tabular-nums}
 .tn-st{display:inline-flex;align-items:center;flex:none}
 .tn-hb{width:24px;height:24px;border-radius:7px;flex:none;opacity:0;transition:opacity .15s,background .15s,color .15s}
-.tn-pane:hover .tn-hb,.tn-pane.on .tn-hb,.tn-hb.on{opacity:1}
+.tn-pane:hover .tn-hb,.tn-pane.on .tn-hb,.tn-hb.on,.tn-head:focus-within .tn-hb{opacity:1}
 .tn-hb .ico{width:13px;height:13px}
 .tn-hb.on{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}
 .tn-body{position:relative;flex:1;min-height:0;min-width:0;display:flex}

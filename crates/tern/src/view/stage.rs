@@ -1872,9 +1872,9 @@ pub fn focus_grid(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
-	// A field outside the panes (the find bar, a sheet), or in the focused
-	// block, keeps the keys; one left in another block (a task-manager block's
-	// filter) gives them up when focus moves to this block.
+	// A shown field outside the panes (the find bar, a sheet), or in the
+	// focused block, keeps the keys; one left in another block (a
+	// task-manager block's filter) or hidden with its surface gives them up.
 	let mine = app.stage.pane_root(id);
 	let typing_elsewhere = app.ui.focused().is_some_and(|f| {
 		let pane = app.ui.closest(f, ".tn-pane");
@@ -1906,6 +1906,26 @@ pub fn focus_grid(app: &mut Tern) {
 	#[cfg(not(target_arch = "wasm32"))]
 	if let Some(view) = stage.sqlite(id) {
 		// A SQLite block: its area takes the keys unless something in the
+/// Gives the keyboard back after a transient surface (overlay, popover,
+/// dialog, sheet) closes: to `prev` (what held focus when it opened) while
+/// it is still mounted and shown, else to the focused pane's grid
+/// ([`focus_grid`]). A pane's own input always goes through [`focus_grid`]:
+/// the focused pane may have changed.
+pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
+	let back = prev.filter(|&n| {
+		app.ui.contains(n)
+			&& n != app.ui.body()
+			&& app.ui.is_attached(n)
+			&& !app.ui.has_class(n, "tv-input")
+			&& app.ui.closest(n, "[hidden]").is_none()
+			&& app.ui.rect(n).w > 0.0
+	});
+	match back {
+		Some(n) => stencil_kit::focus::focus(&mut app.ui, n),
+		None => focus_grid(app),
+	}
+}
+
 		// block (a field, the grid, its bar) holds them.
 		if !view.holds_focus(ui) {
 			view.focus(ui);
@@ -1940,10 +1960,18 @@ pub fn focus_grid(app: &mut Tern) {
 				ui.blur();
 			}
 		},
+			&& app.ui.rect(f).w > 0.0
 	}
 }
 
 /// Follows pane resizes and blinks the focused cursor; returns whether
+	// A git block: its commit list takes the keys unless something in the
+	// block holds them.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if app.stage.git(id).is_some() {
+		super::git::focus(app, id);
+		return;
+	}
 /// frames are needed.
 pub fn tick(app: &mut Tern) -> bool {
 	let _span = tracing::trace_span!("stage_tick").entered();

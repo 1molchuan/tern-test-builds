@@ -41,6 +41,13 @@
 //! opened from Finder, `tern open`, the Files pane or a drop open in a
 //! SQLite block ([`opens`], called by `view::file::open`), and DB4S
 //! project files (`.sqbpro`) open their database with the project applied.
+//!
+//! Keyboard: the area switch and the sheet switch are one Tab stop each
+//! (←→ choose); switching areas with focus in one moves it to the shown
+//! area's list, grid or editor. ⌘E / ⌥⌘D / ⌘I and ⌘L (or their toolbar
+//! buttons) show a sheet or the log with focus in it; Esc there (a key its
+//! controls leave alone) or hiding it again puts focus back where it was.
+//! The Browse and Execute tab strips are one Tab stop with ←→ between tabs.
 
 pub mod browse;
 pub mod cell;
@@ -68,7 +75,7 @@ use stencil_sqlite::{
 	project::Project,
 	schema::Schema,
 };
-use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Component, Event, Key, NodeId, PointerButton, Ui, ui};
 use stencil_window::{
 	DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
 };
@@ -425,6 +432,9 @@ pub struct SqliteView {
 	pub log:          execute::LogView,
 	/// The block's dialogs.
 	pub dialogs:      dialogs::DialogsView,
+	/// Where focus was before the keyboard opened the sheet or log (it
+	/// returns there when they close).
+	panel_return:     Option<NodeId>,
 	/// What the chrome last showed.
 	shown:            Option<Shown>,
 	/// The width the header last fitted (px).
@@ -645,7 +655,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}>
 			<div ref=main class="sq-main">
 				<div ref=areas class="sq-areas"/>
-				<aside ref=sheet class="sq-sheet" aria-label="Sheet">
+				<aside ref=sheet class="sq-sheet" aria-label="Sheet"
+					on:keydown={move |app: &mut Tern, ev| panel_key(app, id, ev, false)}>
 					<div class="sq-grip" title="Drag to resize"
 						on:pointerdown={move |app: &mut Tern, ev| grip_down(app, id, ev)}
 						on:pointermove={move |app: &mut Tern, ev| grip_move(app, id, ev)}
@@ -654,12 +665,13 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 						<span ref=sheet_modes class="sq-sheet-modes"/>
 						<span class="sq-sp"/>
 						<button class="icon-btn sq-hb" aria-label="Close sheet"
-							on:click={move |app: &mut Tern, _| set_sheet(app, id, None)}><i:x/></button>
+							on:click={move |app: &mut Tern, _| close_sheet(app, id)}><i:x/></button>
 					</div>
 					<div ref=sheet_body class="sq-sheet-body"/>
 				</aside>
 			</div>
-			<section ref=drawer class="sq-drawer" aria-label="SQL log">
+			<section ref=drawer class="sq-drawer" aria-label="SQL log"
+				on:keydown={move |app: &mut Tern, ev| panel_key(app, id, ev, true)}>
 				<div ref=drawer_body class="sq-drawer-body"/>
 			</section>
 			<div ref=state class="sq-state"/>
@@ -744,6 +756,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		schema_tree,
 		log,
 		dialogs,
+		panel_return: None,
 		shown: None,
 		width: 0.0,
 		grip: None,
@@ -1574,10 +1587,27 @@ fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
 /// Shows `area` in block `id`; the project keeps it as its current main
 /// tab (DB4S `current_tab`).
 pub fn show_area(app: &mut Tern, id: u64, area: Area) {
+	// Focus in the area that hides (its grid, list or editor) moves into the
+	// shown one rather than falling to nothing.
+	let areas = app.stage.sqlite(id).map(|v| v.areas);
+	let was_in = areas.is_some_and(|a| within(&app.ui, a));
 	app.session.set_sqlite_area(id, area);
 	app.session
 		.update_sqlite_project(id, |p| set_main_tab(p, area));
 	app.render();
+	let Some(areas) = areas.filter(|_| was_in) else {
+		return;
+	};
+	match area {
+		Area::Browse => browse::focus_grid(app, id),
+		Area::Execute => execute::focus_editor(app, id),
+		Area::Structure => {
+			if let Some(list) = app.stage.sqlite(id).map(|v| v.structure.list()) {
+				stencil_kit::focus::focus(&mut app.ui, list);
+			}
+		},
+		Area::Pragmas => focus_first(&mut app.ui, areas),
+	}
 }
 
 /// Records `area` as `project`'s current main tab, every area open as
@@ -1596,31 +1626,165 @@ pub fn set_main_tab(project: &mut Project, area: Area) {
 	project.current_main_tab = at;
 }
 
+/// The controls under `root` focus can sit on (buttons, fields, anything
+/// with a `tabindex`), in tree order.
+fn controls(ui: &Ui<Tern>, root: NodeId) -> Vec<NodeId> {
+	let mut out = Vec::new();
+	let mut stack: Vec<NodeId> = ui.children(root).iter().rev().copied().collect();
+	while let Some(n) = stack.pop() {
+		if ui.matches(n, "button,input,textarea,[tabindex]") {
+			out.push(n);
+		}
+		stack.extend(ui.children(n).iter().rev().copied());
+	}
+	out
+}
+
+/// Where focus sits among the controls of `strip` (a tab strip or list
+/// about to rebuild), if inside it.
+fn tabs_focused(ui: &Ui<Tern>, strip: NodeId) -> Option<usize> {
+	let f = ui.focused()?;
+	controls(ui, strip).iter().position(|&n| n == f)
+}
+
+/// `strip`'s items were rebuilt: its chosen tab or radio is its Tab stop
+/// (arrows move between them), and the control at the place focus had
+/// (`had_focus`, from [`tabs_focused`]) takes it back.
+fn tabs_rebuilt(ui: &mut Ui<Tern>, strip: NodeId, had_focus: Option<usize>) {
+	stencil_kit::focus::rove(ui, strip);
+	if let Some(at) = had_focus {
+		let items = controls(ui, strip);
+		if let Some(&n) = items.get(at).or_else(|| items.last()) {
+			stencil_kit::focus::focus(ui, n);
+		}
+	}
+}
+
 /// Shows `sheet` (or none) in block `id`.
 pub fn set_sheet(app: &mut Tern, id: u64, sheet: Option<Sheet>) {
 	app.session.set_sqlite_sheet(id, sheet);
 	app.render();
 }
 
-/// Shows `sheet` in block `id`, or hides it when it shows.
+/// Shows `sheet` in block `id`, or hides it when it shows. Focus goes
+/// into the shown sheet and back to where it was when it hides.
 pub fn toggle_sheet(app: &mut Tern, id: u64, sheet: Sheet) {
 	let now = app
 		.session
 		.pane(id)
 		.and_then(Pane::sqlite)
 		.and_then(|b| b.sheet);
-	set_sheet(app, id, (now != Some(sheet)).then_some(sheet));
+	if now == Some(sheet) {
+		close_sheet(app, id);
+		return;
+	}
+	let Some(view) = app.stage.sqlite(id) else {
+		return set_sheet(app, id, Some(sheet));
+	};
+	let (panel, drawer) = (view.sheet, view.drawer);
+	if !within(&app.ui, panel) && !within(&app.ui, drawer) {
+		let back = app.ui.focused();
+		if let Some(view) = app.stage.sqlite_mut(id) {
+			view.panel_return = back;
+		}
+	}
+	set_sheet(app, id, Some(sheet));
+	if sheet == Sheet::Cell {
+		cell::focus_editor(app, id);
+	}
+	// Edit Cell with no cell loaded hides its editor: its first control.
+	if let Some(view) = app.stage.sqlite(id) {
+		let (panel, body) = (view.sheet, view.sheet_body);
+		let ui = &mut app.ui;
+		let shown = within(ui, panel) && ui.focused().is_some_and(|f| ui.rect(f).w > 0.0);
+		if !shown {
+			focus_first(ui, body);
+		}
+	}
 }
 
-/// Shows or hides block `id`'s SQL Log.
+/// Hides block `id`'s sheet; focus inside it goes back to where it was.
+fn close_sheet(app: &mut Tern, id: u64) {
+	let inside = app.stage.sqlite(id).is_some_and(|v| within(&app.ui, v.sheet));
+	set_sheet(app, id, None);
+	if inside {
+		focus_back(app, id);
+	}
+}
+
+/// Shows or hides block `id`'s SQL Log: focus goes into the shown log
+/// and back to where it was when it hides.
 pub fn toggle_log(app: &mut Tern, id: u64) {
 	let open = app
 		.session
 		.pane(id)
 		.and_then(Pane::sqlite)
 		.is_some_and(|b| b.log_open);
+	let Some(view) = app.stage.sqlite(id) else {
+		return;
+	};
+	let (panel, drawer, body) = (view.sheet, view.drawer, view.drawer_body);
+	let inside = within(&app.ui, drawer);
+	if !open && !inside && !within(&app.ui, panel) {
+		let back = app.ui.focused();
+		if let Some(view) = app.stage.sqlite_mut(id) {
+			view.panel_return = back;
+		}
+	}
 	app.session.set_sqlite_log(id, !open);
 	app.render();
+	if !open {
+		focus_first(&mut app.ui, body);
+	} else if inside {
+		focus_back(app, id);
+	}
+}
+
+/// Esc in block `id`'s sheet (`log` false) or log (a key their controls
+/// left alone) hides it.
+fn panel_key(app: &mut Tern, id: u64, ev: &mut Event, log: bool) {
+	let m = ev.mods;
+	if ev.key != Some(Key::Escape) || ev.is_prevented() || m.meta || m.ctrl || m.alt || m.shift {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	if log {
+		toggle_log(app, id);
+	} else {
+		close_sheet(app, id);
+	}
+}
+
+/// Whether keyboard focus is inside `root`.
+fn within(ui: &Ui<Tern>, root: NodeId) -> bool {
+	ui.focused()
+		.is_some_and(|f| ui.inclusive_ancestors(f).any(|n| n == root))
+}
+
+/// Focuses the first control in `root`, if any.
+fn focus_first(ui: &mut Ui<Tern>, root: NodeId) {
+	ui.update(0.0);
+	if let Some(&first) = stencil_kit::focus::focusables(ui, root).first() {
+		stencil_kit::focus::focus(ui, first);
+	}
+}
+
+/// Focus goes back to where it was before block `id`'s sheet or log
+/// took it, else to the block.
+fn focus_back(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let back = view.panel_return.take();
+	let (sheet, drawer, root) = (view.sheet, view.drawer, view.root);
+	let ui = &mut app.ui;
+	match back {
+		Some(n) if ui.contains(n) && !ui.inclusive_ancestors(n).any(|a| a == sheet || a == drawer) => {
+			stencil_kit::focus::focus(ui, n);
+		},
+		_ => ui.focus(root),
+	}
 }
 
 /// Starts dragging block `id`'s sheet edge.

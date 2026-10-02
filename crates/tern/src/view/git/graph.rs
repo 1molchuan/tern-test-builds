@@ -20,6 +20,12 @@
 //! author's run, an accent halo on `HEAD` and a dashed ring on unpushed
 //! commits; behind the node a faint band of its lane color runs to the
 //! column's edge, where the message cell's lane bar closes it.
+//!
+//! Keyboard: the history scroller is the block's focus home (one Tab stop,
+//! `role="grid"`). J/K ↓/↑ and Space are the window's git keys; on the
+//! focused list Home / End select the newest / oldest loaded commit, PgUp /
+//! PgDn move a page and ⏎ moves focus into the inspector (Esc there comes
+//! back). Esc in the search field closes it, focus returning to the list.
 
 use std::{
 	cell::Cell,
@@ -606,7 +612,8 @@ pub fn mount(app: &mut Tern, id: u64) {
 					<div class="kg-h kg-sha"><span>"SHA"</span></div>
 				</div>
 			</div>
-			<div ref=scroller class="kg-scroll">
+			<div ref=scroller class="kg-scroll" tabindex="0" role="grid" aria-label="Commit history"
+				on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}>
 				<div ref=spacer class="kg-spacer">
 					<div ref=foot class="kg-foot"/>
 				</div>
@@ -722,10 +729,49 @@ pub fn theme_changed(app: &mut Tern, id: u64) {
 	}
 }
 
+/// Puts keyboard focus on git block `id`'s commit list (its rows' keys
+/// are the window's git keys: J/K ↓/↑, Space; [`list_key`] the rest).
+pub fn focus(app: &mut Tern, id: u64) {
+	if let Some(scroller) = graph(&app.stage, id).map(|g| g.scroller) {
+		stencil_kit::focus::focus(&mut app.ui, scroller);
+	}
+}
+
+/// Keys on the focused commit list besides the window's git keys: Home /
+/// End select the newest / oldest loaded commit, PgUp / PgDn move a page,
+/// ⏎ moves focus into the inspector.
+fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
+	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt || Some(ev.target) != graph(&app.stage, id).map(|g| g.scroller) {
+		return;
+	}
+	let Some(scroller) = graph(&app.stage, id).map(|g| g.scroller) else {
+		return;
+	};
+	let page = ((app.ui.rect(scroller).h / app.ui.current_zoom(scroller) / ROW_H) as isize - 1).max(1);
+	let delta = match ev.key {
+		Some(Key::Home) => -isize::MAX,
+		Some(Key::End) => isize::MAX,
+		Some(Key::PageUp) => -page,
+		Some(Key::PageDown) => page,
+		Some(Key::Enter) => {
+			if super::inspector::focus(app, id) {
+				ev.prevent();
+				ev.stop();
+			}
+			return;
+		},
+		_ => return,
+	};
+	super::with_repo(app, id, |repo, _| repo.step(delta));
+	app.render();
+	ev.prevent();
+	ev.stop();
+}
+
 /// Focuses git block `id`'s graph search field.
 pub fn focus_search(app: &mut Tern, id: u64) {
 	if let Some(input) = graph(&app.stage, id).map(|g| g.input) {
-		app.ui.focus(input);
+		stencil_kit::focus::focus(&mut app.ui, input);
 	}
 }
 
@@ -1695,14 +1741,18 @@ fn step_search(app: &mut Tern, id: u64, delta: isize) {
 	app.render();
 }
 
-/// Closes git block `id`'s search and returns focus to the page.
+/// Closes git block `id`'s search; focus in its bar goes to the commit
+/// list.
 fn close_search(app: &mut Tern, id: u64) {
 	super::with_repo(app, id, |repo, _| repo.close_search());
-	let input = graph(&app.stage, id).map(|g| g.input);
-	if input.is_some() && app.ui.focused() == input {
-		app.ui.blur();
-	}
+	let in_bar = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.closest(f, ".kg-search").is_some());
 	app.render();
+	if in_bar {
+		focus(app, id);
+	}
 }
 
 // ----------------------------------------------------------------- columns

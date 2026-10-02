@@ -6,8 +6,10 @@
 //! (case-insensitive prefix; dot-entries only when the prefix starts with
 //! `.`), git repositories marked with a branch icon. `~` expands to the home
 //! directory and relative paths resolve against it. ↑/↓ move through the
-//! list, Tab completes the highlighted entry (a directory gains a trailing
-//! `/` so the next level lists at once), Enter completes it once the user
+//! list, Tab completes the highlighted entry while there is something to
+//! complete (a partly typed name, or a highlight the user moved; a
+//! directory gains a trailing `/` so the next level lists at once; else
+//! Tab moves focus on), Enter completes it once the user
 //! moved the highlight (else it submits the surrounding form), a click
 //! completes too.
 //!
@@ -375,7 +377,8 @@ fn step(app: &mut Tern, input: NodeId, forward: bool) {
 	}
 }
 
-/// ↑/↓ highlight, Tab completes, Enter completes after navigating.
+/// ↑/↓ highlight, Tab completes a partial name or the moved highlight (else
+/// moves focus on), Enter completes after navigating.
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let input = ev.current;
 	let Some((n, sel, navigated)) = find(app, input).map(|p| (p.entries.len(), p.sel, p.navigated))
@@ -384,6 +387,13 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	};
 	let m = ev.mods;
 	let plain = !m.meta && !m.ctrl && !m.alt;
+	// Tab completes a partly typed name (or the highlight the user moved
+	// to); with nothing to complete it moves focus on, as everywhere.
+	let completes = navigated || {
+		let value = app.ui.input_value(input).to_owned();
+		let entry = find(app, input).and_then(|p| p.entries.get(sel).cloned());
+		!split(&value).1.is_empty() && entry.is_some_and(|e| complete(&value, &e) != value)
+	};
 	let handled = match ev.key {
 		Some(Key::Down) if n > 0 => {
 			step(app, input, true);
@@ -393,7 +403,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 			step(app, input, false);
 			true
 		},
-		Some(Key::Tab) if plain && !m.shift && n > 0 => {
+		Some(Key::Tab) if plain && !m.shift && n > 0 && completes => {
 			apply(app, input, sel);
 			true
 		},

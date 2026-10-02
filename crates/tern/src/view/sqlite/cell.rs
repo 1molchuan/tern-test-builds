@@ -1383,7 +1383,7 @@ fn more(app: &mut Tern, id: u64, ev: &Event) {
 }
 
 /// Focuses the editor of the current mode.
-fn focus_editor(app: &mut Tern, id: u64) {
+pub(super) fn focus_editor(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.sqlite_mut(id) else {
 		return;

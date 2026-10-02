@@ -21,9 +21,10 @@ html.dense-islands .tn-stage>.pf{top:4px;bottom:4px;margin-left:4px;width:calc(v
 html.lay-tiles .tn-stage>.pf{top:3px;bottom:3px;margin-left:3px;width:calc(var(--tn-sheet) - 6px)}
 html.dense-islands .tn-stage>.pf,html.lay-tiles .tn-stage>.pf{border-radius:12px;background:var(--panel);box-shadow:0 0 0 1px var(--l1)}
 html.dense-islands[data-theme=dark] .tn-stage>.pf,html.lay-tiles[data-theme=dark] .tn-stage>.pf{box-shadow:0 0 0 1px var(--l2)}
-/* the edge grip: drag to resize, a hairline of accent while held or hovered */
+/* the edge grip: drag to resize (or ←→ while focused), a hairline of accent while held, hovered or focused */
 .tn-pf-grip{position:absolute;z-index:6;top:0;bottom:0;left:-4px;width:7px;cursor:col-resize;transition:background .15s}
-.tn-pf-grip:hover,.tn-pf-grip.dragging{background:linear-gradient(90deg,transparent 3px,rgba(var(--accent-rgb),.45) 3px 4px,transparent 4px)}
+.tn-pf-grip:hover,.tn-pf-grip.dragging,.tn-pf-grip:focus-visible{background:linear-gradient(90deg,transparent 3px,rgba(var(--accent-rgb),.45) 3px 4px,transparent 4px)}
+.tn-pf-grip:focus-visible{box-shadow:none}
 
 /* ---------- prompt styles (prompt.rs): each style's name over a sample of its prompt, drawn by the grid's renderer on the
    terminal's background; the chosen one ringed in accent with a check, like the theme gallery's tiles */

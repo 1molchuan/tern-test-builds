@@ -363,58 +363,15 @@ impl DialogHandle {
 	/// Focuses the first control in the body (else the primary button,
 	/// else the card).
 	pub fn focus_first<A: 'static>(self, ui: &mut Ui<A>) {
-		let order = focusables(ui, self.card);
+		let order = crate::focus::focusables(ui, self.card);
 		let first = order
 			.iter()
 			.copied()
 			.find(|&n| ui.ancestors(n).any(|a| a == self.body))
 			.or_else(|| self.primary.filter(|p| order.contains(p)))
 			.unwrap_or(self.card);
-		focus(ui, first);
+		crate::focus::focus(ui, first);
 	}
-}
-
-/// Focuses `node`, selecting a text input's content (as Tab does).
-fn focus<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
-	ui.focus(node);
-	if ui.node(node).tag() == Some(Tag::Input) {
-		let len = ui.input_value(node).len();
-		ui.select_input_range(node, 0, len);
-	}
-}
-
-/// The controls under `root` Tab visits, in tree order: enabled inputs,
-/// textareas and buttons, edit contexts and `tabindex ≥ 0` elements that
-/// are rendered (hidden subtrees and `tabindex="-1"` left out).
-fn focusables<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Vec<NodeId> {
-	let mut out = Vec::new();
-	let mut stack: Vec<NodeId> = ui.children(root).iter().rev().copied().collect();
-	while let Some(n) = stack.pop() {
-		let node = ui.node(n);
-		let Some(tag) = node.tag() else {
-			continue;
-		};
-		if ui.attr(n, "hidden").is_some() || ui.attr(n, "inert").is_some() {
-			continue;
-		}
-		let index = ui
-			.attr(n, "tabindex")
-			.and_then(|v| v.text())
-			.and_then(|v| v.trim().parse::<i32>().ok());
-		let control = matches!(tag, Tag::Input | Tag::Textarea | Tag::Button);
-		let takes = match index {
-			Some(i) => i >= 0,
-			None => control || ui.edit_context(n).is_some(),
-		};
-		if takes && ui.attr(n, "disabled").is_none() {
-			let r = ui.rect(n);
-			if r.w > 0.0 || r.h > 0.0 {
-				out.push(n);
-			}
-		}
-		stack.extend(ui.children(n).iter().rev().copied());
-	}
-	out
 }
 
 impl<A: HasUi> Dialog<A> {
@@ -570,23 +527,7 @@ impl<A: HasUi> Dialog<A> {
 					}
 				},
 				Key::Tab if !chord && !ev.mods.alt => {
-					let ui = app.ui();
-					let order = focusables(ui, card);
-					if order.is_empty() {
-						ui.focus(card);
-					} else {
-						let at = ui
-							.focused()
-							.and_then(|f| order.iter().position(|&n| n == f));
-						let n = order.len();
-						let next = match (at, ev.mods.shift) {
-							(Some(i), false) => (i + 1) % n,
-							(Some(i), true) => (i + n - 1) % n,
-							(None, false) => 0,
-							(None, true) => n - 1,
-						};
-						focus(ui, order[next]);
-					}
+					crate::focus::cycle(app.ui(), card, !ev.mods.shift);
 				},
 				_ => return,
 			}

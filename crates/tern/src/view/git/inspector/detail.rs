@@ -377,6 +377,7 @@ pub fn sync_message(app: &mut Tern, id: u64) {
 	let overflow = ui.max_scroll(body)[1] > 0.5;
 	ui.toggle_class(more, "show", open || overflow);
 	ui.set_text(more, if open { "Show less" } else { "Show more" });
+	ui.set_attr(more, "aria-expanded", if open { "true" } else { "false" });
 }
 
 /// A person line: avatar, name, email and date.

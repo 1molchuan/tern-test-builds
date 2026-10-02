@@ -65,7 +65,7 @@ use std::{
 use stencil_icons::Icon;
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, Select, SelectHandle};
 use stencil_notebook::CellKind;
-use stencil_ui::{Component, Event, EventKind, NodeId, PointerButton, ScrollBehavior, Ui, ui};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Ui, ui};
 use stencil_window::{DialogId, DialogResult};
 
 pub use self::io::{new_notebook, open_dialog};
@@ -440,7 +440,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 							on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Markdown)}><i:plus/>"Markdown"</button>
 					</div>
 				</div>
-				<aside ref=sheet class="nb-sheet" aria-label="Sheet">
+				<aside ref=sheet class="nb-sheet" aria-label="Sheet"
+					on:keydown={move |app: &mut Tern, ev| sheets::key(app, id, ev)}>
 					<div class="nb-grip" title="Drag to resize"
 						on:pointerdown={move |app: &mut Tern, ev| grip_down(app, id, ev)}
 						on:pointermove={move |app: &mut Tern, ev| grip_move(app, id, ev)}
@@ -1291,8 +1292,22 @@ fn cell_double(app: &mut Tern, id: u64, key: u32, ev: &Event) {
 
 /// Shows `sheet` (or none) in block `id`.
 pub fn set_sheet(app: &mut Tern, id: u64, sheet: Option<Sheet>) {
+	// Focus follows the sheet: into it when it opens from elsewhere, back
+	// to the cells when it closes holding focus (never left on a hidden
+	// node); switching panes from inside it keeps focus there.
+	let inside = sheets::holds_focus(app, id);
 	app.session.set_notebook_sheet(id, sheet);
 	app.render();
+	match sheet {
+		Some(_) if !inside => sheets::enter(app, id),
+		None if inside => {
+			if let Some(view) = app.stage.notebook(id) {
+				let scroll = view.scroll;
+				app.ui.focus(scroll);
+			}
+		},
+		_ => {},
+	}
 }
 
 /// Shows `sheet` in block `id`, or hides it when it shows.
@@ -1753,7 +1768,45 @@ fn assist_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	if complete::key(app, id, ev) || inspect::key(app, id, ev) {
 		ev.prevent();
 		ev.stop();
+		return;
 	}
+	section_key(app, id, ev);
+}
+
+/// ← / → in command mode on a heading cell: collapses or expands its
+/// section (the cell's caret, which takes no Tab stop).
+fn section_key(app: &mut Tern, id: u64, ev: &mut Event) {
+	let m = ev.mods;
+	let expand = match ev.key {
+		Some(Key::Left) => false,
+		Some(Key::Right) => true,
+		_ => return,
+	};
+	if m.meta || m.ctrl || m.alt || m.shift {
+		return;
+	}
+	let Some(view) = app.stage.notebook(id) else {
+		return;
+	};
+	if app.ui.focused() != Some(view.scroll) {
+		return;
+	}
+	let Some(cell) = view
+		.model
+		.as_ref()
+		.and_then(|m| Some(m.cells.get(m.active()?)?.key))
+	else {
+		return;
+	};
+	let Some(root) = view.views.get(&cell).map(|cv| cv.root) else {
+		return;
+	};
+	if !app.ui.has_class(root, "heading") || app.ui.has_class(root, "h-collapsed") != expand {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	ops::toggle_heading(app, id, cell);
 }
 
 /// Cell editor `id`'s context menu at (`x`, `y`): the text commands, then

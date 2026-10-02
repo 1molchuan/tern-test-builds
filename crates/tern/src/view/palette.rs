@@ -227,6 +227,8 @@ pub struct Palette {
 	hint:           NodeId,
 	/// Showing.
 	open:           bool,
+	/// Where focus was before the palette opened ([`refocus`]).
+	restore:        Option<NodeId>,
 	/// Selected row.
 	sel:            usize,
 	/// Row actions in list order.
@@ -364,9 +366,11 @@ pub const fn scope(app: &Tern) -> Scope {
 /// Opens the palette with an empty query.
 pub fn open(app: &mut Tern) {
 	super::menus::close(app);
+	let restore = if app.palette.open { app.palette.restore } else { app.ui.focused() };
 	let p = &mut app.palette;
 	let (root, input) = (p.root, p.input);
 	p.open = true;
+	p.restore = restore;
 	app.hosts.pick = super::hosts::Pick::default();
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	super::git::palette::prepare(app);
@@ -381,7 +385,35 @@ pub fn close(app: &mut Tern) {
 		return;
 	}
 	dismiss(app);
-	super::stage::focus_grid(app);
+	let restore = app.palette.restore.take();
+	super::stage::return_focus(app, restore);
+}
+
+/// Where an overlay opening now returns focus when it closes: the focused
+/// node, or with none (a palette row dropped it to open the overlay) where
+/// the palette was opened from.
+pub(super) fn opener(app: &Tern) -> Option<NodeId> {
+	app.ui.focused().or(app.palette.restore)
+}
+
+/// Rows ⇞/⇟ move in the overlays' lists.
+pub(super) const PAGE: usize = 8;
+
+/// The list keys the overlays' query fields share past ↑/↓: ⇞/⇟ move a
+/// page (stopping at the ends), Home/End go to the first/last row while
+/// the query is empty (in a typed query they move the caret). The new
+/// selection of `n` rows from `sel`, or `None` for any other key.
+pub(super) fn list_jump(ev: &Event, sel: usize, n: usize, empty: bool) -> Option<usize> {
+	if n == 0 || ev.mods.meta || ev.mods.ctrl || ev.mods.alt || ev.mods.shift {
+		return None;
+	}
+	match ev.key {
+		Some(Key::PageDown) => Some((sel + PAGE).min(n - 1)),
+		Some(Key::PageUp) => Some(sel.saturating_sub(PAGE)),
+		Some(Key::Home) if empty => Some(0),
+		Some(Key::End) if empty => Some(n - 1),
+		_ => None,
+	}
 }
 
 /// Hides the palette and drops its focus without refocusing a pane: for
@@ -1293,9 +1325,11 @@ pub(super) fn ctrl_key(ev: &Event) -> bool {
 	mods.ctrl && !mods.meta && !mods.alt
 }
 
-/// The field's keys: ↑/↓ (⌃P/⌃N) move, ⇥/⇧⇥ and →/← (empty query; in a
-/// typed one they move the caret) switch scope, ↵ runs, Esc closes, ⌫ on an
-/// empty query goes back from the Commands scope ([`Palette::back`]).
+/// The field's keys: ↑/↓ (⌃P/⌃N) move, ⇞/⇟ page, Home/End (empty query)
+/// go to the ends ([`list_jump`]), ⇥/⇧⇥ and →/← (empty query; in a typed
+/// one they move the caret) switch scope, ↵ runs, Esc closes
+/// (focus goes back where it was, [`refocus`]), ⌫ on an empty query goes
+/// back from the Commands scope ([`Palette::back`]).
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	if matches!(ev.key, Some(Key::Backspace))
 		&& let Some(back) = app.palette.back
@@ -1307,6 +1341,16 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let empty = app.ui.input_value(app.palette.input).is_empty();
+	if let Some(to) = list_jump(ev, app.palette.sel, app.palette.rows.len(), empty) {
+		app.palette.sel = to;
+		select(app);
+		if let Some(&row) = app.palette.rows.get(to) {
+			app.ui.scroll_into_view(row, ScrollBlock::Nearest);
+		}
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	let plain = !ev.mods.meta && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
 	let turn = |app: &mut Tern, d: isize| {
 		let scope = app.palette.scope.cycle(d, in_repo(app));

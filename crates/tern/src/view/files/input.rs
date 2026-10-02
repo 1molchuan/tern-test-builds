@@ -526,6 +526,16 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	{
 		return;
 	}
+	// A header button or page tab keeps its own keys (⏎/Space click it, the
+	// tab strip's arrows rove); Esc still leaves the pane.
+	if app.ui.closest(ev.target, "button").is_some() {
+		if key == Key::Escape && ev.mods == Modifiers::default() {
+			ev.prevent();
+			ev.stop();
+			escape(app);
+		}
+		return;
+	}
 	if tree_key(app, &key, ev.mods, ev.time) {
 		ev.prevent();
 		ev.stop();

@@ -17,7 +17,7 @@
 .sq-br-tab.on{color:var(--t1);background:var(--card);box-shadow:0 0 0 1px var(--l2),0 1px 0 var(--card)}
 .sq-br-tab-x{display:flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;border-radius:5px;color:var(--t4);opacity:0;transition:opacity .15s var(--ease)}
 .sq-br-tab-x .ico{width:11px;height:11px}
-.sq-br-tab:hover .sq-br-tab-x,.sq-br-tab.on .sq-br-tab-x{opacity:1}
+.sq-br-tab:hover .sq-br-tab-x,.sq-br-tab.on .sq-br-tab-x,.sq-br-tab:focus-within .sq-br-tab-x{opacity:1}
 .sq-br-tab-x:hover{color:var(--t1);background:var(--l2)}
 
 /* Toolbar. */

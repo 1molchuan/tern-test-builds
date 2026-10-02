@@ -1004,6 +1004,13 @@ fn tab_moves_focus_in_tree_order() {
 /// A focused, laid-out `<textarea>` with declarations `css` (monospace UA
 /// font, no padding or border), logging its Input events.
 fn textarea_app(css: &str) -> (App, NodeId) {
+
+	app.ui.focus(skipped);
+	send(&mut app, key(Key::Tab, false), None);
+	assert_eq!(app.ui.focused(), Some(d), "Tab from an element Tab skips goes on from it");
+	app.ui.focus(skipped);
+	send(&mut app, key(Key::Tab, true), None);
+	assert_eq!(app.ui.focused(), Some(b), "and ⇧Tab back from it");
 	let mut app = app();
 	let sheet = format!("html,body{{margin:0}}textarea{{padding:0;border:0;{css}}}");
 	let errors = app.ui.add_sheet("textarea.css", &sheet, 0);

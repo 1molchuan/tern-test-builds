@@ -75,29 +75,29 @@ pub fn mount(app: &mut Tern, id: u64) {
 			<button ref=branch class="gb-tb-branch" title="Switch branch"
 				on:click={move |app: &mut Tern, _| act(app, id, super::palette::branches)}/>
 			<div class="gb-grp" role="group" aria-label="Sync">
-				<button ref=fetch class="icon-btn gb-tb sy" title="Fetch all remotes"
+				<button ref=fetch class="icon-btn gb-tb sy" aria-label="Fetch all remotes" title="Fetch all remotes"
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { app.session.repos.fetch(&origin.root); app.render(); })}><i:fetch/></button>
-				<button ref=pull class="icon-btn gb-tb sy" title="Pull"
+				<button ref=pull class="icon-btn gb-tb sy" aria-label="Pull" title="Pull"
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { app.session.repos.pull(&origin.root, None); app.render(); })}><i:pull/></button>
 				<button class="icon-btn gb-tb sy chev" aria-label="Pull options" title="Pull options"
 					on:click={move |app: &mut Tern, ev| pull_menu(app, id, ev)}><i:chev/></button>
-				<button ref=push class="icon-btn gb-tb sy" title="Push"
+				<button ref=push class="icon-btn gb-tb sy" aria-label="Push" title="Push"
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { super::run(app, origin, Op::Push { force: false }); app.render(); })}><i:push/></button>
 			</div>
 			<div class="gb-grp" role="group" aria-label="History">
-				<button ref=undo class="icon-btn gb-tb" title="Undo  ⌘Z"
+				<button ref=undo class="icon-btn gb-tb" aria-label="Undo" title="Undo  ⌘Z"
 					on:click={move |app: &mut Tern, _| act(app, id, undo)}><i:undo/></button>
-				<button ref=redo class="icon-btn gb-tb" title="Redo  ⇧⌘Z"
+				<button ref=redo class="icon-btn gb-tb" aria-label="Redo" title="Redo  ⇧⌘Z"
 					on:click={move |app: &mut Tern, _| act(app, id, redo)}><i:redo/></button>
 			</div>
 			<div ref=actions class="gb-grp" role="group" aria-label="Actions">
-				<button class="icon-btn gb-tb" title="New branch  ⌘B"
+				<button class="icon-btn gb-tb" aria-label="New branch" title="New branch  ⌘B"
 					on:click={move |app: &mut Tern, _| act(app, id, new_branch)}><i:branch/></button>
-				<button class="icon-btn gb-tb" title="Stash changes"
+				<button class="icon-btn gb-tb" aria-label="Stash changes" title="Stash changes"
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { super::run(app, origin, Op::Stash(None)); app.render(); })}><i:stash/></button>
-				<button class="icon-btn gb-tb" title="Pop stash"
+				<button class="icon-btn gb-tb" aria-label="Pop stash" title="Pop stash"
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { super::run(app, origin, Op::StashPop(0)); app.render(); })}><i:rewind/></button>
-				<button class="icon-btn gb-tb" title="More actions"
+				<button class="icon-btn gb-tb" aria-label="More actions" title="More actions"
 					on:click={move |app: &mut Tern, ev| more_menu(app, id, ev)}><i:more/></button>
 			</div>
 		</div>

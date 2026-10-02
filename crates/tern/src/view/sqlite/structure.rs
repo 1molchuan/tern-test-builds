@@ -498,6 +498,11 @@ pub struct StructureView {
 }
 
 impl StructureView {
+	/// The objects list (the area's keyboard home).
+	pub const fn list(&self) -> NodeId {
+		self.listing.list
+	}
+
 	/// Whether it waits for a job of its own.
 	pub const fn busy(&self) -> bool {
 		self.counts.pending.is_some() || self.files_job.is_some() || self.tools.busy()

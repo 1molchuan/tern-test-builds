@@ -1539,4 +1539,11 @@ impl<A: 'static> Ui<A> {
 	pub fn dispatch_pending(app: &mut A, ui_of: fn(&mut A) -> &mut Self) -> bool {
 		dispatch::flush_pending(app, ui_of)
 	}
+
+	/// Clicks `node` (DOM `el.click()`): a Click with `clicks == 0`, as a
+	/// keyboard activation sends, through its handlers. Returns whether any
+	/// ran.
+	pub fn click(app: &mut A, ui_of: fn(&mut A) -> &mut Self, node: NodeId) -> bool {
+		dispatch::dispatch(app, ui_of, &mut Event::new(EventKind::Click, node))
+	}
 }

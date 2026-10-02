@@ -171,7 +171,7 @@ pub struct Vtabs {
 /// Mounts the list host into the sidebar.
 pub fn mount_list(app: &mut Tern, side: NodeId) {
 	let ui = &mut app.ui;
-	let list = ui!(ui, side => <nav class="tn-vt" aria-label="Tabs by session"/>).root;
+	let list = ui!(ui, side => <nav class="tn-vt" aria-label="Tabs by session" on:keydown={list_key}/>).root;
 	let ghosts = ui!(ui, side => <div class="tn-vt tn-vt-ghosts" aria-hidden="true"/>).root;
 	tabdrag::attach(ui, list, List::Vertical);
 	app.vtabs.list = list;
@@ -411,6 +411,13 @@ fn scaled(r: Rect, zoom: f32) -> Rect {
 /// Rebuilds the groups and rows.
 fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 	let list = app.vtabs.list;
+	// Keyboard focus on a row or head survives the rebuild (on the same
+	// tab's row, else the active one).
+	let held = app
+		.ui
+		.focused()
+		.filter(|&f| app.ui.inclusive_ancestors(f).any(|n| n == list));
+	let held_tab = held.and_then(|f| app.vtabs.rows.iter().find(|&&(_, n)| n == f).map(|&(t, _)| t));
 	let decks = |tab: u64| {
 		before.and_then(|b| {
 			b.groups
@@ -500,6 +507,17 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 				tab_press(app, index, ev);
 				tabdrag::arm(app, List::Vertical, tab, ev);
 			});
+			ui.on(r.root, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
+				let m = ev.mods;
+				if matches!(ev.key, Some(Key::Enter | Key::Space)) && !(m.meta || m.ctrl || m.alt) {
+					ev.prevent();
+					ev.stop();
+					app.session.select_tab(index);
+					app.render();
+					super::stage::focus_grid(app);
+				}
+			});
+			ui.set_attr(r.root, "tabindex", if row.on { "0" } else { "-1" });
 			panedrag::attach_tab(ui, r.root, index);
 			app.vtabs.rows.push((row.tab, r.root));
 		}
@@ -515,6 +533,98 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		let text = format!("No tabs match “{}”", shown.query);
 		ui!(ui, list => <div class="tn-vt-none">{text}</div>);
 	}
+	// One Tab stop: the active row (else the first item); ↑↓ move inside.
+	let items = list_items(&mut app.ui, list);
+	let active = app
+		.vtabs
+		.rows
+		.iter()
+		.map(|&(_, n)| n)
+		.find(|&n| app.ui.attr(n, "tabindex").and_then(|v| v.text().map(|t| t == "0")).unwrap_or(false))
+		.or_else(|| items.first().copied());
+	for &n in &items {
+		app.ui.set_attr(n, "tabindex", if Some(n) == active { "0" } else { "-1" });
+	}
+	if held.is_some() {
+		let to = held_tab
+			.and_then(|t| row(app, t))
+			.or(active);
+		if let Some(to) = to {
+			stencil_kit::focus::focus(&mut app.ui, to);
+		}
+	}
+}
+
+/// The list's keyboard items in order: host names, group heads and rows
+/// that show.
+fn list_items(ui: &mut stencil_ui::Ui<Tern>, list: NodeId) -> Vec<NodeId> {
+	let mut out = Vec::new();
+	let mut stack: Vec<NodeId> = ui.children(list).iter().rev().copied().collect();
+	while let Some(n) = stack.pop() {
+		if ui.has_class(n, "nav-row") || ui.has_class(n, "nav-head") || ui.has_class(n, "tn-vt-host-name") {
+			out.push(n);
+			continue;
+		}
+		// A folded group's rows are not shown.
+		if ui.has_class(n, "nav-items") && ui.parent(n).is_some_and(|g| ui.has_class(g, "collapsed")) {
+			continue;
+		}
+		stack.extend(ui.children(n).iter().rev().copied());
+	}
+	out
+}
+
+/// Focuses the active tab's row (else the list's first item).
+pub fn focus_list(app: &mut Tern) {
+	let list = app.vtabs.list;
+	let items = list_items(&mut app.ui, list);
+	let to = app
+		.session
+		.tab()
+		.map(|t| t.id)
+		.and_then(|t| row(app, t))
+		.or_else(|| items.first().copied());
+	if let Some(to) = to {
+		stencil_kit::focus::focus(&mut app.ui, to);
+	}
+	// An auto-hidden column slides out while focus is in it.
+	super::sidebar::sync(app);
+}
+
+/// The list's keys: ↑↓ Home End move between its items (the moved-to one
+/// becomes the Tab stop), Esc returns to the terminal. A row's ↵ / Space
+/// opens its tab (its own handler).
+fn list_key(app: &mut Tern, ev: &mut Event) {
+	let m = ev.mods;
+	if m.meta || m.ctrl || m.alt {
+		return;
+	}
+	let list = app.vtabs.list;
+	if ev.key == Some(Key::Escape) {
+		ev.prevent();
+		ev.stop();
+		app.ui.blur();
+		super::stage::focus_grid(app);
+		return;
+	}
+	let items = list_items(&mut app.ui, list);
+	let Some(at) = app.ui.focused().and_then(|f| items.iter().position(|&n| n == f)) else {
+		return;
+	};
+	let n = items.len();
+	let next = match ev.key {
+		Some(Key::Up) => (at + n - 1) % n,
+		Some(Key::Down) => (at + 1) % n,
+		Some(Key::Home) => 0,
+		Some(Key::End) => n - 1,
+		_ => return,
+	};
+	ev.prevent();
+	ev.stop();
+	for &i in &items {
+		app.ui.set_attr(i, "tabindex", if i == items[next] { "0" } else { "-1" });
+	}
+	stencil_kit::focus::focus(&mut app.ui, items[next]);
 }
 
 /// One host's head: its connection dot, name and state; Retry once it

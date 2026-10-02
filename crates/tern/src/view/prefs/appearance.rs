@@ -11,7 +11,10 @@
 //! profile it reads; once a theme is kept here, a button goes back to
 //! following omp.
 
-use stencil_kit::prefs::{Steps, actions, section, segmented, stack, stepper, switch, text};
+use stencil_kit::{
+	focus,
+	prefs::{Steps, actions, section, segmented, stack, stepper, switch, text},
+};
 use stencil_surface::Chat;
 use stencil_termview::FONT_RANGE;
 use stencil_ui::{Event, EventKind, Key, NodeId, ScrollBlock, Ui, ui};
@@ -337,6 +340,14 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 	let grid = ui!(ui, sec =>
 		<div class="tn-pg" role="radiogroup" aria-label="Themes"
 			on:pointerleave={|app: &mut Tern, _| preview_pointer(app, None)}
+			on:focusout={|app: &mut Tern, ev: &mut Event| {
+				// Tabbing out of the gallery ends an arrowed preview.
+				let grid = ev.current;
+				let inside = app.ui.focused().is_some_and(|f| app.ui.ancestors(f).any(|a| a == grid));
+				if !inside {
+					preview(app, None);
+				}
+			}}
 			on:keydown={gallery_key}/>
 	)
 	.root;
@@ -367,6 +378,8 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 			ui.set_style(dot, format!("background:{color}").as_str());
 		}
 	}
+	// One Tab stop: the kept theme's tile.
+	focus::rove(ui, grid);
 }
 
 /// Where the themes come from: following omp's choice (what a running omp
@@ -481,8 +494,13 @@ fn commit(app: &mut Tern, index: usize) {
 	app.render();
 }
 
-/// Arrows move between tiles (previewing each), ⏎ keeps the focused one.
+/// Arrows move between tiles (previewing each; the tile focus is on is the
+/// gallery's Tab stop), ⏎ keeps the focused one. ↑ on the first row and ↓
+/// on the last go on to the page's rows around the gallery.
 fn gallery_key(app: &mut Tern, ev: &mut Event) {
+	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
+		return;
+	}
 	let Some(tile) = app.ui.focused().filter(|&n| app.ui.has_class(n, "tn-pg-t")) else {
 		return;
 	};
@@ -510,11 +528,15 @@ fn gallery_key(app: &mut Tern, ev: &mut Event) {
 		},
 		_ => return,
 	};
+	let next = to.and_then(|i| tiles.get(i)).copied();
+	if next.is_none() && matches!(ev.key, Some(Key::Up | Key::Down)) {
+		return;
+	}
 	ev.prevent();
 	ev.stop();
-	if let Some(&next) = to.and_then(|i| tiles.get(i)) {
-		app.ui.focus(next);
-		app.ui.scroll_into_view(next, ScrollBlock::Nearest);
+	if let Some(next) = next {
+		focus::rove_to(&mut app.ui, grid, next);
+		focus::focus(&mut app.ui, next);
 	}
 }
 

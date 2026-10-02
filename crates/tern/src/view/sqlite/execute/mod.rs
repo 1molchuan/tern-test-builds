@@ -184,6 +184,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 		ui.set_attr(node, "title", chord_title(chord));
 		ui.set_attr(node, "aria-label", chord.label());
 	}
+	stencil_kit::focus::roving(ui, r.strip, stencil_kit::focus::Axis::Row);
 	let (split, lower, eds, res) = mount_panes(ui, r.frame, id, false, 500, 720);
 	ExecuteView {
 		root: r.root,
