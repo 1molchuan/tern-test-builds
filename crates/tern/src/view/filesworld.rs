@@ -583,7 +583,7 @@ impl Tern {
 	pub fn files_state(&self) -> serde_json::Value {
 		let files = &self.session.files;
 		let Some(root) = files.root() else {
-			return serde_json::json!({ "shown": files::is_open(self), "root": null });
+			return serde_json::json!({ "shown": files::shows(self), "root": null });
 		};
 		let (tree, flat, sel) = root.shown();
 		let rel = |i: usize| {
@@ -593,7 +593,7 @@ impl Tern {
 		};
 		let (nodes, names, kids) = root.tree.bytes();
 		serde_json::json!({
-			"shown": files::is_open(self),
+			"shown": files::shows(self),
 			"focused": files::has_focus(self),
 			"width": self.session.settings.file_tree.width,
 			"root": root.key.path.display().to_string(),

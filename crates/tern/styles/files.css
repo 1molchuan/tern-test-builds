@@ -172,7 +172,8 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
 .ft-ta.miss{color:var(--bad);box-shadow:0 0 0 1px rgba(255,80,80,.35)}
 @keyframes ft-ta{from{opacity:0;transform:translateY(-2px)}}
 
-/* state cards: loading skeleton (after 120 ms), empty, error, nothing to follow, no match */
+/* state cards: loading skeleton (after 120 ms), empty, nothing to follow, no match; a folder it can't show slides the
+   pane away instead (view/files/mod.rs) */
 .ft-state{position:absolute;top:0;right:0;bottom:0;left:0;display:none;flex-direction:column;pointer-events:none}
 .ft-state.on{display:flex}
 .ft-state button{pointer-events:auto}
@@ -184,11 +185,6 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
 @keyframes ft-shimmer{from{background-position:100% 0}to{background-position:-100% 0}}
 .ft-calm{margin:auto;display:flex;flex-direction:column;align-items:center;gap:12px;padding:24px;text-align:center}
 .ft-calm-t{font-size:13px;color:var(--t3)}
-.ft-err{margin:14px 12px;display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;background:rgba(255,80,80,.05);
-  box-shadow:inset 0 0 0 1px rgba(255,80,80,.18)}
-.ft-err-t{font-size:12.5px;font-weight:550;color:var(--t1)}
-.ft-err-m{font:11.5px var(--mono);color:var(--bad);user-select:text}
-.ft-err-a{display:flex;gap:6px}
 .ft-nomatch{padding:12px 14px;font-size:12.5px;color:var(--t3)}
 .ft-nomatch em{font-style:normal;color:var(--t1)}
 

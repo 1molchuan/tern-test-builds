@@ -258,6 +258,13 @@ impl Root {
 		self.tree.load(self.tree.root()) == Load::Loaded
 	}
 
+	/// Whether the root can't show: it failed to open, or listing its folder
+	/// failed (deleted, unmounted, no permission, not a folder). The view
+	/// slides the pane away meanwhile ([`crate::view::files::shows`]).
+	pub fn failed(&self) -> bool {
+		self.error.is_some() || (!self.loaded() && self.tree.error(self.tree.root()).is_some())
+	}
+
 	/// Keeps the selection's indices valid across the rows' changes, and
 	/// records them for the view to play.
 	pub fn follow_splices(&mut self) {

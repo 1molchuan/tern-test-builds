@@ -28,7 +28,7 @@
 //!     div.ft-body[role=tree]   the scroller: RowPool slots (rows.rs)
 //!     div.ft-sticky            the cursor's ancestors pinned over the top
 //!     div.ft-ta                the type-ahead chip
-//!     div.ft-state             loading, empty, error and nothing-to-follow cards
+//!     div.ft-state             loading, empty, nothing-to-follow and no-match cards
 //!     div.ft-tab.changes       the Changes tab's body (view/git/changes)
 //!     div.ft-tab.refs          the Refs tab's body (view/git/refs.rs)
 //!   footer.ft-foot  git part · meta (shown when either has something)
@@ -38,6 +38,10 @@
 //! Keys, pointer and type-ahead live in [`input`], the rows in [`rows`],
 //! the native context menus in [`menu`], file operations and the inline
 //! rename field in [`ops`], drag and drop in [`drag`].
+//!
+//! A folder the tree can't show (deleted, no permission) shows no error:
+//! the pane slides away while the Files tab follows it and slides back once
+//! it follows one it can ([`shows`]).
 
 pub mod drag;
 pub mod input;
@@ -225,9 +229,21 @@ pub fn has_focus(app: &Tern) -> bool {
 			.is_some_and(|f| f == app.tree.root || app.ui.ancestors(f).any(|a| a == app.tree.root))
 }
 
-/// Whether the pane shows.
+/// Whether the pane is on (the setting the toggles show); it shows unless
+/// [`unreadable`].
 pub const fn is_open(app: &Tern) -> bool {
 	app.session.settings.file_tree.open
+}
+
+/// Whether the Files tab follows a folder it can't show
+/// ([`filetree::Root::failed`]): the pane stays out of the way meanwhile.
+fn unreadable(app: &Tern) -> bool {
+	app.session.files.root().is_some_and(filetree::Root::failed) && tab(app) == FilesTab::Files
+}
+
+/// Whether the pane shows: on, and not [`unreadable`].
+pub fn shows(app: &Tern) -> bool {
+	is_open(app) && !unreadable(app)
 }
 
 /// The pane's tabs in strip order.
@@ -468,7 +484,9 @@ pub fn focus(app: &mut Tern) {
 	}
 	set_open(app, true);
 	app.render();
-	focus_tab(app);
+	if shows(app) {
+		focus_tab(app);
+	}
 }
 
 /// Gives the cursor row (or the you-are-here folder, or the first row)
@@ -535,10 +553,22 @@ pub fn sync(app: &mut Tern) {
 		mount(app);
 	}
 	filetree::set_shown(&mut app.session, open);
-	sync_width(app, open);
+	if open {
+		// First: the root it follows decides whether the pane shows.
+		filetree::follow(&mut app.session);
+	}
+	let shows = open && !unreadable(app);
+	sync_width(app, shows);
 	let root = app.tree.root;
-	app.ui.toggle_class(root, "on", open);
-	if !open {
+	app.ui.toggle_class(root, "on", shows);
+	if !shows {
+		// No pointer rests on a hidden row, and the keys go back to the
+		// block.
+		app.tree.hover = None;
+		if has_focus(app) {
+			app.ui.blur();
+			super::stage::focus_grid(app);
+		}
 		return;
 	}
 	let settings = &app.session.settings.file_tree;
@@ -548,7 +578,6 @@ pub fn sync(app: &mut Tern) {
 		app.tree.shown = None;
 	}
 	app.tree.view_key = Some(wanted);
-	filetree::follow(&mut app.session);
 	auto_reveal(app);
 	remember_scroll(app);
 	sync_head(app);
@@ -925,24 +954,22 @@ fn rows_key(app: &Tern) -> Option<RowsKey> {
 	})
 }
 
-/// The state card over the body: loading skeleton, empty, error, nothing
-/// to follow.
+/// The state card over the body: loading skeleton, empty, nothing to
+/// follow, no match.
 fn sync_card(app: &mut Tern) {
 	/// Card kinds.
 	const NONE: u8 = 0;
 	const LOADING: u8 = 1;
 	const EMPTY: u8 = 2;
-	const ERROR: u8 = 3;
-	const NOTHING: u8 = 4;
-	const NO_MATCH: u8 = 5;
+	const NOTHING: u8 = 3;
+	const NO_MATCH: u8 = 4;
 	let files = &app.session.files;
 	let card = match files.root() {
 		None => (NOTHING, String::new()),
-		Some(r) if r.error.is_some() => (ERROR, r.error.clone().unwrap_or_default()),
-		Some(r) if !r.loaded() => {
-			let err = r.tree.error(r.tree.root()).map(str::to_owned);
-			err.map_or((LOADING, String::new()), |e| (ERROR, e))
-		},
+		// The pane slides away from it on the Files tab ([`unreadable`]);
+		// the git tabs cover the card.
+		Some(r) if r.failed() => (NONE, String::new()),
+		Some(r) if !r.loaded() => (LOADING, String::new()),
 		Some(r)
 			if r
 				.filter
@@ -979,19 +1006,6 @@ fn sync_card(app: &mut Tern) {
 				<div class="ft-calm">
 					<div class="ft-calm-t">"This folder is empty"</div>
 					<button class="btn sm" on:click={|app: &mut Tern, _| ops::new_entry(app, false)}><i:file-plus/>"New file"</button>
-				</div>
-			);
-		},
-		ERROR => {
-			let message = card.1.clone();
-			ui!(ui, state =>
-				<div class="ft-err">
-					<div class="ft-err-t">"Can't show this folder"</div>
-					<div class="ft-err-m">{message}</div>
-					<div class="ft-err-a">
-						<button class="btn sm" on:click={|app: &mut Tern, _| go_to_parent(app)}>"Go to parent"</button>
-						<button class="btn sm quiet" on:click={|app: &mut Tern, _| { filetree::pin(&mut app.session, None); app.render(); }}>"Follow block"</button>
-					</div>
 				</div>
 			);
 		},
@@ -1116,17 +1130,6 @@ pub fn collapse_all(app: &mut Tern) {
 		root.sel.clear();
 	}
 	app.session.files.generation += 1;
-	app.render();
-}
-
-/// The root's parent becomes the pinned root (root missing).
-fn go_to_parent(app: &mut Tern) {
-	let Some(key) = app.session.files.root().map(|r| r.key.clone()) else {
-		return;
-	};
-	if let Some(parent) = key.path.parent() {
-		filetree::pin(&mut app.session, Some(RootKey { host: key.host, path: parent.to_path_buf() }));
-	}
 	app.render();
 }
 
