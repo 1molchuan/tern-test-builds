@@ -104,12 +104,32 @@ impl std::fmt::Display for Stale {
 #[cfg(not(target_arch = "wasm32"))]
 impl std::error::Error for Stale {}
 
+/// The daemon hung up on the hello without answering
+/// ([`ConnectError::HungUp`]).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct HungUp;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::fmt::Display for HungUp {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("the session daemon hung up without answering")
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::error::Error for HungUp {}
+
 /// Why attaching to this machine's daemon failed.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub enum ConnectError {
 	/// Another build's daemon holds the socket ([`Client::replace`]).
 	Stale(Stale),
+	/// A daemon holds the socket but hung up on the hello without
+	/// answering: one from before window keys reads a keyed hello as
+	/// malformed.
+	HungUp,
 	/// Nothing answered, or the handshake broke.
 	Failed(String),
 }
@@ -119,6 +139,7 @@ impl std::fmt::Display for ConnectError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
 			Self::Stale(stale) => f.write_str(&stale.reason),
+			Self::HungUp => std::fmt::Display::fmt(&HungUp, f),
 			Self::Failed(reason) => f.write_str(reason),
 		}
 	}
@@ -126,14 +147,16 @@ impl std::fmt::Display for ConnectError {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl From<io::Error> for ConnectError {
-	/// Recovers the [`Stale`] [`Client::connect_as`] wraps in its error.
+	/// Recovers the [`Stale`] or [`HungUp`] [`Client::connect_as`] wraps in
+	/// its error.
 	fn from(error: io::Error) -> Self {
-		match error
-			.get_ref()
-			.and_then(|inner| inner.downcast_ref::<Stale>())
-		{
-			Some(stale) => Self::Stale(stale.clone()),
-			None => Self::Failed(error.to_string()),
+		let inner = error.get_ref();
+		if let Some(stale) = inner.and_then(|inner| inner.downcast_ref::<Stale>()) {
+			Self::Stale(stale.clone())
+		} else if inner.is_some_and(|inner| inner.is::<HungUp>()) {
+			Self::HungUp
+		} else {
+			Self::Failed(error.to_string())
 		}
 	}
 }
@@ -610,8 +633,10 @@ impl Client {
 	///
 	/// # Errors
 	/// [`ConnectError::Stale`] when another build's daemon refuses this
-	/// window's protocol; [`ConnectError::Failed`] when none answers, it
-	/// refuses for another reason or the handshake breaks.
+	/// window's protocol; [`ConnectError::HungUp`] when it hangs up on the
+	/// hello (a daemon from before window keys, for a keyed `window`);
+	/// [`ConnectError::Failed`] when none answers, it refuses for another
+	/// reason or the handshake breaks.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn connect_running(window: &str) -> Result<(Self, Welcome), ConnectError> {
 		let path = super::socket_path()
@@ -776,7 +801,21 @@ impl Client {
 			.encode(),
 		)?;
 		let malformed = |_| io::Error::new(io::ErrorKind::InvalidData, "malformed daemon message");
-		let first = Reply::decode(&wire::read_frame(&mut stream)?).map_err(malformed)?;
+		let first = match wire::read_frame(&mut stream) {
+			Ok(first) => first,
+			// A daemon from before window keys reads a keyed hello as
+			// malformed and hangs up without a word.
+			Err(error)
+				if matches!(
+					error.kind(),
+					io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+				) =>
+			{
+				return Err(io::Error::new(error.kind(), HungUp));
+			},
+			Err(error) => return Err(error),
+		};
+		let first = Reply::decode(&first).map_err(malformed)?;
 		let (ids, layout, panes, identity, conn, build) = match first {
 			Reply::Welcome { ids, layout, panes, identity, conn, build } => {
 				(ids, layout, panes, identity, conn, build)

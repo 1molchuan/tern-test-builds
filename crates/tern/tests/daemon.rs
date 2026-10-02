@@ -960,7 +960,7 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	let stale = eventually("the stand-in's refusal", || match Client::connect_to(&socket) {
 		Err(error) => match ConnectError::from(error) {
 			ConnectError::Stale(stale) => Some(stale),
-			ConnectError::Failed(_) => None,
+			ConnectError::HungUp | ConnectError::Failed(_) => None,
 		},
 		Ok(_) => panic!("the stand-in welcomed a window"),
 	});
@@ -999,4 +999,23 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	unsafe { libc::kill(daemon, libc::SIGKILL) };
 	let _ = std::fs::remove_file(&socket);
 	let _ = std::fs::remove_file(state_of(&socket));
+}
+
+#[test]
+fn a_daemon_hanging_up_on_a_keyed_hello_is_told_apart_from_none() {
+	// A daemon from before window keys reads a keyed hello as malformed and
+	// hangs up without a word.
+	let socket = std::env::temp_dir().join(format!("tern-keyless-{}.sock", std::process::id()));
+	let _ = std::fs::remove_file(&socket);
+	let listener = std::os::unix::net::UnixListener::bind(&socket).expect("the socket");
+	thread::spawn(move || {
+		for mut stream in listener.incoming().flatten() {
+			let _ = wire::read_frame(&mut stream);
+		}
+	});
+	let error = Client::connect_as(&socket, ClientKind::Window, "2").expect_err("hung up");
+	assert!(matches!(ConnectError::from(error), ConnectError::HungUp));
+	let _ = std::fs::remove_file(&socket);
+	let error = Client::connect_as(&socket, ClientKind::Window, "2").expect_err("nobody there");
+	assert!(matches!(ConnectError::from(error), ConnectError::Failed(_)));
 }

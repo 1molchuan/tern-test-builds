@@ -13,7 +13,8 @@
 //! and keeps its programs running ([`Session::daemon_outdated`]), so
 //! nothing restarts it by itself: [`offer`] shows a toast once, and the
 //! palette's Restart session daemon runs [`restart`]
-//! ([`Session::restart_daemon`]).
+//! ([`Session::restart_daemon`]). New Window stays shut beside it
+//! ([`refuse_window`] offers the restart instead).
 //!
 //! [`Session::stale_daemon`]: crate::session::Session::stale_daemon
 //! [`Session::replace_daemon`]: crate::session::Session::replace_daemon
@@ -99,6 +100,22 @@ pub fn offer(app: &mut Tern) {
 		ToastLevel::Info,
 		"The session daemon runs an older Tern",
 		"Restart it to finish updating: omp sessions resume, other programs end",
+		"Restart",
+		"",
+		restart,
+	);
+}
+
+/// Says New Window can't open beside the outdated daemon (it would not keep
+/// the window's sessions apart) and offers [`restart`], standing in for
+/// [`offer`]'s toast.
+pub fn refuse_window(app: &mut Tern) {
+	app.daemon_offered = true;
+	stencil_kit::toast_action(
+		&mut app.ui,
+		ToastLevel::Info,
+		"Couldn't open a new window",
+		"The session daemon runs an older Tern: restart it first",
 		"Restart",
 		"",
 		restart,

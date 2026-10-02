@@ -271,7 +271,11 @@ impl Session {
 			{
 				self.stale_daemon = Some(stale);
 			},
-			Err(ConnectError::Stale(stale)) => self.no_daemon(&stale.reason),
+			// A daemon that refused or hung up holds the socket: one started
+			// now would only wait for it.
+			Err(error @ (ConnectError::Stale(_) | ConnectError::HungUp)) => {
+				self.no_daemon(&error.to_string());
+			},
 			Err(ConnectError::Failed(_)) => match Client::launch() {
 				Ok(()) => self.daemon_starting = true,
 				Err(error) => self.no_daemon(&error),
@@ -280,6 +284,24 @@ impl Session {
 		// The handshake and restore (or the daemon's launch) in the launch
 		// timing, apart from the rest of boot.
 		stencil_window::perf::launch_mark("daemon");
+	}
+
+	/// Attaches a window that opens beside the first (New Window, or one
+	/// whose sessions the daemon kept) to this machine's running daemon.
+	/// Unlike [`Session::attach_daemon`] it never starts, replaces or does
+	/// without one: the first window settled that, and this one opens only
+	/// attached.
+	///
+	/// # Errors
+	/// As [`Client::connect_running`]; [`ConnectError::HungUp`] means the
+	/// daemon is from before windows of their own.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn join_daemon(&mut self) -> Result<(), ConnectError> {
+		let _span = tracing::debug_span!("daemon_handshake").entered();
+		let (client, welcome) = Client::connect_running(&self.window_key)?;
+		self.restore.get_or_insert_with(Restore::default);
+		self.attach(client, welcome);
+		Ok(())
 	}
 
 	/// Whether this machine's side of the window has settled: past the first
@@ -349,6 +371,7 @@ impl Session {
 		let attached = match Client::connect_running(window) {
 			Ok(attached) => Ok(attached),
 			Err(ConnectError::Stale(stale)) => Client::replace_local(&stale, window),
+			Err(error @ ConnectError::HungUp) => Err(error.to_string()),
 			Err(ConnectError::Failed(_)) => {
 				Client::launch().and_then(|()| Client::connect_launched(window))
 			},
@@ -361,12 +384,23 @@ impl Session {
 	}
 
 	/// Whether this machine's attached daemon is another build than this
-	/// packaged window's (a development window never says): it serves the
-	/// window, but runs that build's code until [`Session::restart_daemon`].
+	/// packaged window's, or one from before windows of their own
+	/// ([`Session::daemon_hung_up`]; all a development window learns): it
+	/// serves the window, but runs that build's code until
+	/// [`Session::restart_daemon`].
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn daemon_outdated(&self) -> bool {
-		crate::commit().is_some_and(|own| self.daemon_build.as_deref() != Some(own))
+		(self.daemon_keyless
+			|| crate::commit().is_some_and(|own| self.daemon_build.as_deref() != Some(own)))
 			&& self.host(LOCAL).is_some_and(|h| h.client.is_some())
+	}
+
+	/// Notes that this machine's attached daemon hung up on another window's
+	/// hello ([`ConnectError::HungUp`]): it is from before windows of their
+	/// own, outdated until it is replaced.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub const fn daemon_hung_up(&mut self) {
+		self.daemon_keyless = true;
 	}
 
 	/// Restarts this machine's attached daemon as this build's
@@ -455,6 +489,7 @@ impl Session {
 		#[cfg(not(target_arch = "wasm32"))]
 		if host == LOCAL {
 			self.daemon_build = welcome.build;
+			self.daemon_keyless = false;
 		}
 		let reattach = rejoin || self.host(host).is_some_and(|h| h.client.is_some());
 		let Some(h) = self.host_mut(host) else {
@@ -553,8 +588,9 @@ impl Session {
 	}
 
 	/// Makes this the window of key `key` (empty: the first window), before
-	/// [`Session::attach_daemon`]: its hosts' daemons keep its sessions apart
-	/// from every other window's, and show it only its own panes.
+	/// [`Session::attach_daemon`] or [`Session::join_daemon`]: its hosts'
+	/// daemons keep its sessions apart from every other window's, and show
+	/// it only its own panes.
 	pub fn set_window_key(&mut self, key: String) {
 		self.window_key = key;
 	}
