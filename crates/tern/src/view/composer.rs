@@ -21,6 +21,7 @@
 //! | ⌘←/⌘→, Home/End | the drawn line's start or end |
 //! | ⌘A | select all |
 //! | ⌘C, ⌘X or ⌃X | copy, cut the selection |
+//! | ⌃Z | undo |
 //! | ←/→/↑/↓ … , ⌫, ⌦, typing, pasting | collapse, delete or replace the selection |
 //!
 //! On PC keyboards (Windows, Linux), as their text fields have it:
@@ -33,6 +34,7 @@
 //! | Home/End, Ctrl+Home/End | the drawn line's or the text's start or end |
 //! | Ctrl+A | select all |
 //! | Ctrl+C, Ctrl+X | copy, cut the selection |
+//! | Ctrl+Z | undo |
 //! | ←/→/↑/↓ …, Backspace, Delete (Ctrl: word), typing, pasting | collapse, delete or replace the selection |
 //!
 //! Alt and the Windows/Super key chords stay the program's and the app's.
@@ -43,6 +45,12 @@
 //! Vim mode or when the composer is empty. On Apple keyboards ⌃A stays the
 //! program's line start; `"ctrl+a": "edit.select_all"` in `keybinds` makes it
 //! select all.
+//!
+//! Undo is the exception: ⌃Z (Ctrl+Z) undoes with or without a selection,
+//! in an empty composer too (a cleared draft comes back), as an `undo`
+//! event that runs the program's own history, instead of reaching the
+//! program as the suspend key. A program whose `hello` lacks `undo`, Vim
+//! mode and the setting off leave it the program's.
 
 use stencil_surface::EditOp;
 use stencil_termview::Keyboard;
@@ -88,13 +96,15 @@ const fn pc_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 		Key::Char('a' | 'A') if word && !m.shift => E::SelectAll,
 		Key::Char('c' | 'C') if word && !m.shift => E::Copy,
 		Key::Char('x' | 'X') if word && !m.shift => E::Cut,
+		Key::Char('z' | 'Z') if word && !m.shift => E::Undo,
 		_ => return None,
 	})
 }
 
 /// [`command`] on Apple keyboards: macOS bindings, never with ⌥⌘ (pane
 /// focus and moves) or ⌃, the program's control keys, but for the
-/// selecting ⇧⌃←/→ beside the program's ⌃←/→ word moves and cut on ⌃X.
+/// selecting ⇧⌃←/→ beside the program's ⌃←/→ word moves, cut on ⌃X and
+/// undo on ⌃Z (the suspend key a shell would stop the program with).
 const fn apple_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 	use EditCommand as E;
 	let extend = m.shift;
@@ -109,6 +119,7 @@ const fn apple_command(key: &Key, m: Modifiers) -> Option<EditCommand> {
 			Key::Left => Some(E::MoveWordLeft { extend }),
 			Key::Right => Some(E::MoveWordRight { extend }),
 			Key::Char('x' | 'X') if !m.shift => Some(E::Cut),
+			Key::Char('z' | 'Z') if !m.shift => Some(E::Undo),
 			_ => None,
 		};
 	}
@@ -235,7 +246,7 @@ mod tests {
 	}
 
 	#[test]
-	fn apple_ctrl_selects_by_word_and_cuts() {
+	fn apple_ctrl_selects_by_word_cuts_and_undoes() {
 		let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
 		let ctrl_shift = Modifiers { shift: true, ..ctrl };
 		let on = |keyboard, key: Key, m| command(keyboard, &key, m);
@@ -248,11 +259,14 @@ mod tests {
 			Some(EditCommand::MoveWordRight { extend: false })
 		);
 		assert_eq!(on(Keyboard::Apple, Key::Char('x'), ctrl), Some(EditCommand::Cut));
+		assert_eq!(on(Keyboard::Apple, Key::Char('z'), ctrl), Some(EditCommand::Undo));
+		assert_eq!(on(Keyboard::Apple, Key::Char('Z'), ctrl_shift), None, "⌃⇧Z is the program's");
 		assert_eq!(on(Keyboard::Apple, Key::Left, Modifiers { alt: true, ..ctrl }), None);
 		// On a PC `ctrl` is the Windows or Super key.
 		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
 			assert_eq!(on(keyboard, Key::Left, ctrl_shift), None);
 			assert_eq!(on(keyboard, Key::Char('x'), ctrl), None);
+			assert_eq!(on(keyboard, Key::Char('z'), ctrl), None);
 		}
 	}
 
@@ -266,6 +280,7 @@ mod tests {
 				command(keyboard, &key, keyboard.physical(held))
 			};
 			assert_eq!(on(Key::Char('a'), true, false, false), Some(E::SelectAll));
+			assert_eq!(on(Key::Char('z'), true, false, false), Some(E::Undo));
 			assert_eq!(on(Key::Left, true, true, false), Some(E::MoveWordLeft { extend: true }));
 			assert_eq!(on(Key::Backspace, true, false, false), Some(E::DeleteWordBackward));
 			assert_eq!(on(Key::Delete, true, false, false), Some(E::DeleteWordForward));

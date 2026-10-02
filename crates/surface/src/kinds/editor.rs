@@ -32,7 +32,8 @@
 //! by dragging in the text (`.selecting` while one shows, drawn as the
 //! program's selection is). A click places the program's caret; on a field
 //! without the focus (and not `readonly`) it asks the program for the keys
-//! with a `focus` event instead.
+//! with a `focus` event instead. Undo goes to the program as an `undo`
+//! event: the text's history is the program's.
 //!
 //! A context menu over a `typo` decoration offers the window spell
 //! checker's guesses for it ([`misspelling_at`]); a pick goes to the
@@ -690,6 +691,11 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 			ed.sel = None;
 			out.copy = copy;
 			out.event = Some(edit_event(id, &text, (from, to), &with, from + len16(&with)));
+		},
+		// The program's next frame shows the text undone.
+		Plan::Undo => {
+			ed.sel = None;
+			out.event = Some(json!({ "ev": "undo", "id": id }));
 		},
 	}
 	ed.reselect(ui, el);

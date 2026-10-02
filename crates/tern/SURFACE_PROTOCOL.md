@@ -88,10 +88,10 @@ ESC _ tsp;f;{"sf":"s1","s":812,"ops":[["text","a41","append"," and then the pars
 1. **Detection.** omp writes the hello query followed by a DA1 sentinel. This is the pattern `ProcessTerminal` already uses for the kitty keyboard, OSC 11 and Glyph Protocol probes (`packages/tui/src/terminal.ts` DA1 sentinel owners).
 
    ```
-   ESC _ tsp;q;{"q":"hello","v":[1],"app":"omp","features":["edit"],"ver":"14.2.0"} ESC \   ESC [ c
+   ESC _ tsp;q;{"q":"hello","v":[1],"app":"omp","features":["edit","undo"],"ver":"14.2.0"} ESC \   ESC [ c
    ```
 
-   `features` names what the program handles beyond v1: `edit`, it applies `edit` events (§11.3), so the terminal may keep a native selection in its editors (§8.5). A snapshot's replayed hello keeps them.
+   `features` names what the program handles beyond v1: `edit`, it applies `edit` events (§11.3), so the terminal may keep a native selection in its editors (§8.5); `undo`, it applies `undo` events, so the terminal may take the undo key in them. A snapshot's replayed hello keeps them.
 
    A terminal that answers DA1 without a `tsp;r` reply first doesn't support TSP. omp keeps its ANSI renderer.
 
@@ -298,6 +298,8 @@ Selection stays omp's state: arrows reach omp as keys, and omp sends `set select
 
 **Native editing.** Unless the editor has a `mode` (vim) or is `readonly`, Tern also keeps a selection of its own over the text, as a GUI text field has (Settings › Terminal › Native composer editing, on by default), when the program's `hello` lists the `edit` feature (§3): it applies `edit` events. For any other program (omp before it applied them) every key stays the program's, since a key acting on Tern's selection would reach it as an event it drops. ⇧ with the arrows, ⌥/⌘ for words and lines, ⇧Home/End, or a drag in the text select; ⌘A selects all; ⌘C copies locally. On PC keyboards Ctrl stands for ⌘ as their text fields have it: Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+⇧←/→ selecting by word, Ctrl+⇧Home/End to the text's ends, Ctrl+Backspace/Delete deleting a selection; Alt chords stay the program's. Tern draws that selection instead of the program's `cursor`/`anchor` until the text changes. Once there is a selection, typing, pasting, ⌫/⌦ and ⌘X replace it, and a plain arrow collapses it. A click places the caret. Only Tern knows where the text soft-wraps, so a plain ↑/↓ moves the caret to the drawn line above or below, at the x a run of them started from, and ⌘←/⌘→ (Home/End) to the drawn line's start or end (before the soft wrap). Each of those goes to the program as one `edit` event (§11.3), never as keys. Otherwise, with no selection, or in an empty editor, every key is the program's as before: ↑ on the first drawn line and ↓ on the last (omp's prompt history, which then sees the first or last logical line), ↑/↓ while an `overlay` hangs off the caret (its list), ⇧↑ in omp's empty composer (recalls a queued message). A program that takes these moves from Tern keeps its own ↑/↓ and line start/end on logical lines.
 
+**Undo.** When the program's `hello` also lists `undo`, ⌃Z (Ctrl+Z on PC keyboards) in a natively edited editor goes to the program as one `undo` event (§11.3) instead of as a key, with or without a selection and in an empty editor too, so a cleared draft comes back; Tern's selection ends. The history is the program's own, where each `edit` event is one step. ⌃Z is the job-control suspend key a shell would stop omp with; in Tern's composer it undoes, and in Vim mode, with native editing off or for a program without `undo` it stays the program's.
+
 Autocomplete is an `overlay` anchored to the editor caret (`anchor:{"caret":"<editor id>"}`) containing a `list`.
 
 ### 8.6 Chrome
@@ -349,7 +351,7 @@ Tern draws them with the glass recipe of the design system. Keyboard focus stays
 
 ### 11.1 Keys
 
-Keys still reach the program as pty input: kitty keyboard protocol, bracketed paste, the existing `StdinBuffer`. A focused `editor`/`input` shows the caret, but the text model is omp's. The exception is native editing (§8.5): keys acting on Tern's selection become an `edit` event. IME composition happens in Tern's hidden textarea (the termview `.tv-input` path) and is committed to the pty as text, exactly as today. Tern draws the preedit inline at the editor caret.
+Keys still reach the program as pty input: kitty keyboard protocol, bracketed paste, the existing `StdinBuffer`. A focused `editor`/`input` shows the caret, but the text model is omp's. The exception is native editing (§8.5): keys acting on Tern's selection become an `edit` event, and ⌃Z an `undo` event. IME composition happens in Tern's hidden textarea (the termview `.tv-input` path) and is committed to the pty as text, exactly as today. Tern draws the preedit inline at the editor caret.
 
 ### 11.2 Pointer and view actions
 
@@ -379,6 +381,7 @@ Hover, scrolling, text selection, tooltips and the context menu are Tern-local. 
 | `toggle` / `select` / `activate` / `action` | §11.2 | User action. |
 | `focus` | `id` | A primary click asked for the keys: in an `editor`/`input` (not `readonly`) that isn't the focus (§5.1 `focus`), or in a `prefs` node while the focus is in a field outside it. The program moves its keyboard focus there (and answers with a `focus` op), or ignores it: a modal overlay keeps the keys. |
 | `edit` | `id`, `from`, `to`, `text`, `cursor`, `len` | Native editing (§8.5): replace UTF-16 `[from, to)` of editor `id`'s text with `text` (one undo unit), then put the caret at `cursor` in the result. `from == to` with an empty `text` only moves the caret. `len` is the UTF-16 length of the text Tern saw: the program ignores the event when its text has changed since (keys in flight). Sent only to a program whose `hello` lists the `edit` feature (§3). |
+| `undo` | `id` | Native editing (§8.5): undo the last change to editor `id`'s text through the program's own history (an `edit` is one step); nothing when there is none. Written to the pty in order with the keys around it, so it needs no `len`. Sent only to a program whose `hello` lists the `undo` feature (§3). |
 | `error` | `s`, `op`, `msg` | A rejected op, a dropped chunk. |
 | `gone` | `ids` | Tern dropped these nodes or surfaces under its retention budget (§12), or an `adopt` found nothing. The program stops referencing them. |
 

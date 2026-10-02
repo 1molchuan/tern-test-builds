@@ -12,6 +12,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added undo to omp's composer: ⌃Z (Ctrl+Z on Windows and Linux) undoes the last change to the draft, even one cleared by mistake, instead of suspending omp (with an omp that supports it, and Native composer editing on)
 - Added board blocks (New board block, ⌥⌘K): a project's TODO.md, an Obsidian Kanban board or any Markdown checklist as a kanban board or a todo list beside your terminals. `##` headings are lanes and `- [ ]` items cards, with #tags, due dates (📅 2026-10-05), subtask progress and notes; drag cards between lanes or move them with ⌥ and the arrows, Space marks one done (into the Done lane when there is one), ⏎ edits, N adds, ⌘I opens its details, / filters, V switches board and list. Every change is written to the file at once and edits from other programs (an agent ticking boxes) show up as they happen; Open board… and Open as board open any Markdown file this way
 - Added screen blocks (New screen block): the display of the machine a session runs on, live in a block, this Mac's or a remote host's, through Tern's own links (the session daemon there shares it). Pick the display, fit it to the block or show it at actual size, and with Control on the pointer, wheel, keys and typed text go to it (Tern's own shortcuts stay Tern's); ⌘C and ⌘V copy and paste there, the clipboard following both ways. Missing Screen Recording or Accessibility permission shows a card that opens the right System Settings pane
 

@@ -1157,6 +1157,40 @@ fn a_program_that_does_not_apply_edits_keeps_every_key() {
 }
 
 #[test]
+fn undo_asks_a_program_that_applies_it_even_with_nothing_to_select() {
+	let composer = json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0}},
+		]}],
+		["focus", "ed"],
+	]);
+	let undo = EditOp::Command(EditCommand::Undo);
+	// Its `hello` lists `edit` alone (omp before `undo`): the key stays the
+	// program's.
+	let mut old = Pane::new();
+	old.frame(composer.clone());
+	old.sync(None);
+	assert!(!old.view.accepts(&old.app.ui, undo));
+	assert!(old.view.edit(&mut old.app.ui, undo).is_none());
+	// An empty draft (cleared by mistake) still undoes, through the
+	// program's own history.
+	let mut pane = Pane::for_program(&["edit", "undo"]);
+	pane.frame(composer);
+	pane.sync(None);
+	assert!(pane.view.accepts(&pane.app.ui, undo));
+	let undone = pane
+		.view
+		.edit(&mut pane.app.ui, undo)
+		.expect("undo applies");
+	assert_eq!(undone.event, Some(json!({"ev": "undo", "sf": "s1", "id": "ed"})));
+	assert_eq!(undone.copy, None);
+	// In Vim mode the program keeps it.
+	pane.frame(json!([["set", "ed", {"mode": "NORMAL"}]]));
+	pane.sync(None);
+	assert!(!pane.view.accepts(&pane.app.ui, undo));
+}
+
+#[test]
 fn clicks_ask_for_the_keys_between_the_composer_and_a_settings_sheet() {
 	let mut pane = Pane::new();
 	pane.frame(json!([

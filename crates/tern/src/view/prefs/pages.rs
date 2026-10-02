@@ -323,13 +323,20 @@ pub fn terminal(app: &mut Tern) {
 		|s| s.native_completion,
 		|s, v| s.native_completion = v,
 	);
+	// The Ctrl key: `meta` on PCs (`composer::pc_command`).
+	let undo = chord_label(if app.session.settings.keyboard().is_pc() {
+		"cmd+z"
+	} else {
+		"ctrl+z"
+	});
 	switch(
 		app,
 		sec,
 		"Native composer editing",
 		&format!(
 			"Select with {} and the arrows or by dragging in omp's composer, then type over it, {}, \
-			 {} or {}. Off, or in Vim mode, every key goes to the program.",
+			 {} or {}; {undo} undoes instead of suspending omp. Off, or in Vim mode, every key goes \
+			 to the program.",
 			modifier(|m| &mut m.shift),
 			chord_label("cmd+x"),
 			chord_label("cmd+c"),

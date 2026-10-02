@@ -138,6 +138,9 @@ pub enum Plan {
 	Caret(usize),
 	/// Put this on the clipboard; the selection stays.
 	Copy(String),
+	/// Tell the program to undo its text's last change (its own history,
+	/// where an `edit` is one step); the selection ends.
+	Undo,
 }
 
 /// What `op` does to an editor showing `text`, or `None` to pass the key on.
@@ -155,7 +158,7 @@ pub enum Plan {
 /// history). With one, moves collapse it, and
 /// deletes, typing, cut and copy act on it. An empty text has nothing to
 /// select: every key stays the program's (omp's ⇧↑ recalls a queued message
-/// there).
+/// there). Undo always applies, so a draft cleared by mistake comes back.
 pub fn plan(
 	text: &str,
 	cursor: usize,
@@ -163,6 +166,9 @@ pub fn plan(
 	op: Op<'_>,
 	mut drawn: impl FnMut(usize, Motion) -> Option<usize>,
 ) -> Option<Plan> {
+	if op == Op::Command(EditCommand::Undo) {
+		return Some(Plan::Undo);
+	}
 	let len = len16(text);
 	if len == 0 {
 		return None;

@@ -6,7 +6,10 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::{Config, Screen, ScrollBy, SurfaceEnv, SurfaceId, SurfaceState, surface::Document};
+use crate::{
+	Config, ProgramFeatures, Screen, ScrollBy, SurfaceEnv, SurfaceId, SurfaceState,
+	surface::Document,
+};
 
 /// `ESC _ tsp;<verb>[;<params>];<body> ESC \`.
 fn apc(verb: &str, params: &str, body: &[u8]) -> Vec<u8> {
@@ -485,17 +488,22 @@ impl<T> Pipe for T {}
 #[test]
 fn the_hello_names_the_program_and_its_features_while_it_listens_and_across_a_snapshot() {
 	let mut s = screen(80, 24, 100, 1 << 20);
-	s.feed(&msg("q", &json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit"]})));
+	s.feed(&msg(
+		"q",
+		&json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit", "later", "undo"]}),
+	));
 	s.take_replies();
 	assert_eq!(s.surfaces().app(), None, "no surface open yet");
+	assert_eq!(s.surfaces().features(), ProgramFeatures::default());
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	assert_eq!(s.surfaces().app(), Some("omp"));
-	assert!(s.surfaces().edits());
+	let both = ProgramFeatures { edit: true, undo: true };
+	assert_eq!(s.surfaces().features(), both, "unknown features are ignored");
 	// A window attaching later restores the name and features without
 	// answering them.
 	let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
 	assert_eq!(copy.surfaces().app(), Some("omp"));
-	assert!(copy.surfaces().edits());
+	assert_eq!(copy.surfaces().features(), both);
 	assert!(copy.take_replies().is_empty());
 	// The shell's prompt: the program is gone, and so are its name and
 	// features.
@@ -503,7 +511,7 @@ fn the_hello_names_the_program_and_its_features_while_it_listens_and_across_a_sn
 	assert_eq!(s.surfaces().app(), None);
 	s.feed(&msg("o", &json!({"id": "s2"})));
 	assert_eq!(s.surfaces().app(), None, "a program that never said hello is nameless");
-	assert!(!s.surfaces().edits(), "nor does it apply edits");
+	assert_eq!(s.surfaces().features(), ProgramFeatures::default(), "nor does it apply edits");
 }
 
 #[test]

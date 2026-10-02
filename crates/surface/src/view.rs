@@ -56,10 +56,13 @@ use std::{
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
 use stencil_icons::Icon;
-use stencil_term::{Document, Kind, Node, RevealAt, ScrollBy, Surface, SurfaceMode, Surfaces};
+use stencil_term::{
+	Document, Kind, Node, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceMode, Surfaces,
+};
 use stencil_termview::{BarEnd, Mark};
 use stencil_ui::{
-	Event, EventKind, HasUi, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, Tag, Ui,
+	EditCommand, Event, EventKind, HasUi, Modifiers, NodeId, PointerButton, ScrollBehavior,
+	ScrollBlock, Tag, Ui,
 	color::Rgb8,
 	css::{Keyword, Property},
 	gfx,
@@ -163,8 +166,9 @@ pub struct Env<'a> {
 	/// Tern's "Native composer editing" setting: editors keep a native
 	/// selection ([`crate::kinds::editing`], [`View::edit`]) and a click
 	/// places their caret, for a program that applies `edit` events
-	/// ([`Surfaces::edits`]); off, or for any other program, every key and
-	/// click is the program's.
+	/// ([`Surfaces::features`]), and undo goes to one that applies `undo`
+	/// events; off, or for any other program, every key and click is the
+	/// program's.
 	pub native_editing:    bool,
 	/// Tern's "Composer" setting: omp's composer draws its Markdown as it
 	/// will read (emphasis, code, links, headings, lists, quotes styled; the
@@ -527,8 +531,8 @@ pub struct State {
 	/// [`Env::native_editing`] at the last sync, for a program that applies
 	/// `edit` events.
 	pub native_edit:   bool,
-	/// The program applies `edit` events.
-	edits:             bool,
+	/// The events the program applies beyond the core set.
+	features:          ProgramFeatures,
 	/// [`Env::plain_links`] at the last sync.
 	plain_links:       bool,
 	/// Node shown as the find hit.
@@ -996,7 +1000,7 @@ impl View {
 			pin: None,
 			focus: None,
 			native_edit: false,
-			edits: false,
+			features: ProgramFeatures::default(),
 			plain_links: false,
 			hit: None,
 			look: (0, 0, 0),
@@ -1041,8 +1045,8 @@ impl View {
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;
-		st.edits = env.surfaces.edits();
-		st.native_edit = env.native_editing && st.edits;
+		st.features = env.surfaces.features();
+		st.native_edit = env.native_editing && st.features.edit;
 		st.plain_links = env.plain_links;
 		// A new font or cell redraws every node; colors are CSS variables.
 		#[expect(
@@ -1319,8 +1323,7 @@ impl View {
 	/// program.
 	pub fn accepts<A: 'static>(&self, ui: &Ui<A>, op: EditOp<'_>) -> bool {
 		let st = self.st.borrow();
-		st.native_edit
-			&& !lists_at_caret(ui, &st, op)
+		edits_natively(ui, &st, op)
 			&& st
 				.focus
 				.as_ref()
@@ -1337,10 +1340,7 @@ impl View {
 	pub fn edit<A: 'static>(&mut self, ui: &mut Ui<A>, op: EditOp<'_>) -> Option<Edited> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
-		if !st.native_edit {
-			return None;
-		}
-		if lists_at_caret(ui, st, op) {
+		if !edits_natively(ui, st, op) {
 			return None;
 		}
 		let id = st.focus.clone()?;
@@ -1363,7 +1363,7 @@ impl View {
 	/// spell checker, or when the program does not apply `edit` events.
 	pub fn misspelling_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<Misspelling> {
 		let st = self.st.borrow();
-		if !st.edits {
+		if !st.features.edit {
 			return None;
 		}
 		st.nodes
@@ -1741,6 +1741,15 @@ fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
 	let doc = cx.doc();
 	let node = find_role(doc, doc.get("dock")?, |r| r.starts_with("omp.editor"))?;
 	Some(cx.st.nodes.get(node.id())?.el)
+}
+
+/// Whether native editing may take `op` from the program, whichever editor
+/// has the focus: it is on, the program applies what `op` would send it
+/// (undo needs the `undo` feature), and `op` is not a list's key.
+fn edits_natively<A: 'static>(ui: &Ui<A>, st: &State, op: EditOp<'_>) -> bool {
+	st.native_edit
+		&& (st.features.undo || op != EditOp::Command(EditCommand::Undo))
+		&& !lists_at_caret(ui, st, op)
 }
 
 /// Whether `op` is a plain ↑/↓ while a list is open at the caret (omp's

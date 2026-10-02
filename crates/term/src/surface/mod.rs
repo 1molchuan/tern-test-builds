@@ -312,6 +312,43 @@ pub struct ProgramPalette {
 	pub version:    u64,
 }
 
+/// What a program's `hello` listed in `features` (§3): the events beyond
+/// the core set it applies. Hosts read it through [`Surfaces::features`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ProgramFeatures {
+	/// `edit`: it applies `edit` events (§8.5). A host keeps a native
+	/// selection in its editors only then, since keys that act on it reach
+	/// the program as nothing but that event.
+	pub edit: bool,
+	/// `undo`: it applies `undo` events (§8.5). A host takes the undo key
+	/// from it in its editors only then.
+	pub undo: bool,
+}
+
+impl ProgramFeatures {
+	/// The features among `names` (a `hello`'s `features`; unknown names
+	/// are ignored).
+	pub(crate) fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+		let mut features = Self::default();
+		for name in names {
+			match name {
+				"edit" => features.edit = true,
+				"undo" => features.undo = true,
+				_ => {},
+			}
+		}
+		features
+	}
+
+	/// The names a `hello` lists for them.
+	pub(crate) fn names(self) -> Vec<&'static str> {
+		[("edit", self.edit), ("undo", self.undo)]
+			.into_iter()
+			.filter_map(|(name, on)| on.then_some(name))
+			.collect()
+	}
+}
+
 /// What the host tells programs in the `hello` reply, settable at runtime.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SurfaceEnv {
@@ -378,9 +415,8 @@ pub struct Surfaces {
 	pub(crate) gone:      bool,
 	/// What the program's `hello` called it (`app`), until it is gone.
 	pub(crate) app:       Option<String>,
-	/// The program's `hello` listed the `edit` feature: it applies `edit`
-	/// events (§8.5), until it is gone.
-	pub(crate) edits:     bool,
+	/// The features the program's `hello` listed, until it is gone.
+	pub(crate) features:  ProgramFeatures,
 }
 
 impl Surfaces {
@@ -464,13 +500,15 @@ impl Surfaces {
 		self.app.as_deref().filter(|_| self.listening())
 	}
 
-	/// Whether the program applies `edit` events (its `hello` listed the
-	/// `edit` feature) while it listens ([`Surfaces::listening`]): a host
-	/// keeps a native selection in its editors only then, since keys that
-	/// act on it reach the program as nothing but that event.
+	/// The features the program's `hello` listed, while it listens
+	/// ([`Surfaces::listening`]); none otherwise.
 	#[must_use]
-	pub fn edits(&self) -> bool {
-		self.edits && self.listening()
+	pub fn features(&self) -> ProgramFeatures {
+		if self.listening() {
+			self.features
+		} else {
+			ProgramFeatures::default()
+		}
 	}
 
 	/// Whether a program reads the events the host originates (acks, view
@@ -635,7 +673,7 @@ impl Surfaces {
 		self.awaiting.clear();
 		self.gone = true;
 		self.app = None;
-		self.edits = false;
+		self.features = ProgramFeatures::default();
 		keys
 	}
 }
