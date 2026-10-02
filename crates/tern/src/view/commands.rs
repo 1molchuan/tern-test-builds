@@ -248,6 +248,11 @@ pub enum Command {
 	/// Open a new note (Markdown kept with the session) beside the
 	/// focused block.
 	NewNote,
+	/// Show the current session's note (created the first time) beside
+	/// the focused block; every tab of the session reaches it.
+	SessionNote,
+	/// Show the focused block's note (created the first time) beside it.
+	PaneNote,
 	/// Bring back the note closed last, while its Undo toast is up.
 	ReopenNote,
 	/// Save the focused file block.
@@ -292,7 +297,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 143] = [
+	pub const ALL: [Self; 146] = [
 		Self::NewTab,
 		Self::SwitchSession,
 		Self::NewSession,
@@ -419,6 +424,8 @@ impl Command {
 		Self::Fps,
 		Self::OpenFile,
 		Self::NewNote,
+		Self::SessionNote,
+		Self::PaneNote,
 		Self::ReopenNote,
 		Self::Save,
 		Self::SaveAs,
@@ -568,6 +575,8 @@ impl Command {
 			Self::Screenshot => "Screenshot",
 			Self::OpenFile => "Open file…",
 			Self::NewNote => "New note",
+			Self::SessionNote => "Session note",
+			Self::PaneNote => "Block note",
 			Self::ReopenNote => "Reopen closed note",
 			Self::Save => "Save",
 			Self::SaveAs => "Save as…",
@@ -718,6 +727,8 @@ impl Command {
 			Self::Screenshot => "screenshot",
 			Self::OpenFile => "open_file",
 			Self::NewNote => "new_note",
+			Self::SessionNote => "session_note",
+			Self::PaneNote => "pane_note",
 			Self::ReopenNote => "reopen_note",
 			Self::Save => "save",
 			Self::SaveAs => "save_as",
@@ -883,7 +894,7 @@ impl Command {
 			Self::Fps => Icon::Gauge,
 			Self::Screenshot => Icon::Image,
 			Self::OpenFile => Icon::File,
-			Self::NewNote => Icon::Pen,
+			Self::NewNote | Self::SessionNote | Self::PaneNote => Icon::Pen,
 			Self::ReopenNote => Icon::Rewind,
 			Self::Save | Self::SaveAs => Icon::Save,
 			Self::Revert => Icon::Rewind,
@@ -1314,6 +1325,20 @@ impl Command {
 			Self::NewNote => {
 				palette::close(app);
 				super::file::new_note(app);
+				return;
+			},
+			Self::SessionNote => {
+				palette::close(app);
+				if app.session.session_note().is_some() {
+					app.render();
+				}
+				return;
+			},
+			Self::PaneNote => {
+				palette::close(app);
+				if app.session.pane_note().is_some() {
+					app.render();
+				}
 				return;
 			},
 			Self::ReopenNote => {

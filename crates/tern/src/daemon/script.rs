@@ -551,6 +551,7 @@ impl Script {
 			file: None,
 			procs: None,
 			restored: false,
+			note: None,
 		}
 	}
 
@@ -613,7 +614,7 @@ impl Script {
 		self
 			.structure
 			.spaces
-			.push(SavedSpace { id: session, name: name.to_owned(), locked: false });
+			.push(SavedSpace { id: session, name: name.to_owned(), locked: false, note: None });
 		self.structure.open_tab(session, tab, pane);
 		self.commit(true, &[])?;
 		Ok(Created { session, tab, block })
@@ -986,6 +987,7 @@ impl Script {
 				file: Some(saved),
 				procs: None,
 				restored: false,
+				note: None,
 			};
 			let split = self.id();
 			let (first, rest) = if place == P::Down {
@@ -1030,7 +1032,7 @@ impl Script {
 		self
 			.structure
 			.spaces
-			.push(SavedSpace { id, name: String::from(DEFAULT_SPACE), locked: false });
+			.push(SavedSpace { id, name: String::from(DEFAULT_SPACE), locked: false, note: None });
 		id
 	}
 
@@ -1782,6 +1784,7 @@ mod tests {
 			file: None,
 			procs: None,
 			restored: false,
+			note: None,
 		}
 	}
 
@@ -1790,8 +1793,8 @@ mod tests {
 	fn structure() -> Structure {
 		let mut s = Structure::default();
 		s.spaces = vec![
-			SavedSpace { id: 1, name: String::from("work"), locked: false },
-			SavedSpace { id: 5, name: String::from("play"), locked: false },
+			SavedSpace { id: 1, name: String::from("work"), locked: false, note: None },
+			SavedSpace { id: 5, name: String::from("play"), locked: false, note: None },
 		];
 		s.open_tab(1, 10, pane(2));
 		assert!(s.split(2, pane(3), 20, Axis::Row));

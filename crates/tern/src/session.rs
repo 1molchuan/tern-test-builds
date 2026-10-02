@@ -179,6 +179,9 @@ pub struct Pane {
 	pub palette:      crate::themes::Heard,
 	/// What it shows.
 	pub body:         Body,
+	/// The note attached to it (`note:<id>`, [`Session::pane_note`]):
+	/// the structure names it, so it outlives every block showing it.
+	pub note:         Option<String>,
 }
 
 impl Pane {
@@ -205,6 +208,7 @@ impl Pane {
 			ended: None,
 			palette: crate::themes::Heard::new(),
 			body: Body::Program,
+			note: None,
 		}
 	}
 
@@ -399,6 +403,9 @@ pub struct Space {
 	/// Locked by the user: closing it, its tabs or its blocks is refused
 	/// (`view::guard`), so a stray ⌘W cannot end its programs.
 	pub locked: bool,
+	/// The session's note (`note:<id>`, [`Session::session_note`]): the
+	/// structure names it, so it outlives every block showing it.
+	pub note:   Option<String>,
 }
 
 /// A tab: panes in a split tree.
@@ -647,7 +654,7 @@ impl Session {
 				.map_or(NAME_SEED, |d| d.as_nanos().try_into().unwrap_or(NAME_SEED))
 		};
 		let mut session = Self {
-			spaces: vec![Space { id: 1, name: String::from(DEFAULT_SPACE), locked: false }],
+			spaces: vec![Space { id: 1, name: String::from(DEFAULT_SPACE), locked: false, note: None }],
 			space: 1,
 			tabs: Vec::new(),
 			active: 0,
@@ -1464,6 +1471,8 @@ impl Session {
 		moved
 	}
 
+	/// Zooms the focused pane to fill its tab, or back (a focused `PiP`
+	/// expands in its window instead: view state).
 	pub fn toggle_zoom(&mut self) {
 		if let Some(tab) = self.tab_mut()
 			&& tab.pip(tab.focus).is_none()
@@ -1497,8 +1506,6 @@ impl Session {
 		}
 	}
 
-	/// Activates the current space's `nth` tab (⌘1–9).
-	pub fn select_space_tab(&mut self, nth: usize) {
 	/// Whether a single press on tab `index` leaves the current space be:
 	/// the tab is another space's and [`Settings::cross_session_click`] is
 	/// [`CrossSessionClick::Stay`]. Callers then only point at the tab; a
@@ -1508,6 +1515,8 @@ impl Session {
 			&& self.tabs.get(index).is_some_and(|t| t.space != self.space)
 	}
 
+	/// Activates the current space's `nth` tab (⌘1–9).
+	pub fn select_space_tab(&mut self, nth: usize) {
 		if let Some(&index) = self.space_tabs(self.space).get(nth) {
 			self.select_tab(index);
 		}
@@ -1620,7 +1629,7 @@ impl Session {
 			.filter(|n| !n.is_empty())
 			.unwrap_or_else(|| self.random_name());
 		let id = self.id();
-		self.spaces.push(Space { id, name, locked: false });
+		self.spaces.push(Space { id, name, locked: false, note: None });
 		self.switch_space(id);
 		self.new_tab();
 		id
@@ -2733,8 +2742,6 @@ mod tests {
 		assert_eq!(command(&s), None);
 	}
 
-	/// A shell session whose agent blocks open by `placement`.
-	fn placing(placement: AgentPlacement) -> Session {
 	#[test]
 	fn stay_holds_presses_on_other_sessions_tabs_only() {
 		let mut s = session();
@@ -2759,6 +2766,8 @@ mod tests {
 		assert!(s.holds_press(here));
 	}
 
+	/// A shell session whose agent blocks open by `placement`.
+	fn placing(placement: AgentPlacement) -> Session {
 		let settings = Settings { agent_placement: placement, ..Settings::default() };
 		Session::new(settings, PathBuf::from("/tmp"), true)
 	}
@@ -2937,7 +2946,7 @@ mod tests {
 		assert_eq!(s.focus_id(), Some(theirs));
 		// Another host's session and tabs refuse it, with a toast.
 		let remote = hosts::tagged(1, 50);
-		s.spaces.push(Space { id: remote, name: String::from("far"), locked: false });
+		s.spaces.push(Space { id: remote, name: String::from("far"), locked: false, note: None });
 		s.tabs.push(Tab {
 			id:     hosts::tagged(1, 51),
 			space:  remote,

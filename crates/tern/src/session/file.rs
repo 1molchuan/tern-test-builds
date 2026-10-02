@@ -1078,6 +1078,58 @@ impl Session {
 			.map(|o| o.id)
 	}
 
+	/// Shows the current session's note (creating it the first time):
+	/// the current tab's block showing it takes focus, else it opens beside
+	/// the focused block. Every tab of the session reaches the same note.
+	/// Its block id; `None` when the session's host is not attached.
+	pub fn session_note(&mut self) -> Option<u64> {
+		let host = self.current_host();
+		self.host(host)?;
+		let space = self.space;
+		let path = match self.space_of(space).and_then(|s| s.note.clone()) {
+			Some(path) => path,
+			None => {
+				let path = format!("{NOTE_PREFIX}{}", self.new_note_id());
+				self.spaces.iter_mut().find(|s| s.id == space)?.note = Some(path.clone());
+				path
+			},
+		};
+		self.show_note(FileRef { host, path: PathBuf::from(path) })
+	}
+
+	/// Shows the focused block's note (creating it the first time) as
+	/// [`Session::session_note`] does; `None` when no block is focused, the
+	/// focused block is a note itself or its host is not attached.
+	pub fn pane_note(&mut self) -> Option<u64> {
+		let owner = self.focus_id()?;
+		let host = hosts::host_of(owner);
+		self.host(host)?;
+		let pane = self.pane(owner)?;
+		if pane.file().is_some_and(FileBlock::is_note) {
+			return None;
+		}
+		let path = match pane.note.clone() {
+			Some(path) => path,
+			None => {
+				let path = format!("{NOTE_PREFIX}{}", self.new_note_id());
+				self.pane_mut(owner)?.note = Some(path.clone());
+				path
+			},
+		};
+		self.show_note(FileRef { host, path: PathBuf::from(path) })
+	}
+
+	/// Focuses the current tab's block showing note `file`, else opens it
+	/// beside the focused block; its block id.
+	fn show_note(&mut self, file: FileRef) -> Option<u64> {
+		if let Some(id) = self.tab_blocks().into_iter().find(|&id| self.shows(id, &file)) {
+			self.focus(id);
+			self.touch();
+			return Some(id);
+		}
+		self.open_file(&Open::new(file, Where::Beside)).map(|o| o.id)
+	}
+
 	/// A fresh note id: 128 random bits in hex (a fixed sequence in
 	/// ephemeral sessions, so headless runs repeat).
 	fn new_note_id(&mut self) -> String {

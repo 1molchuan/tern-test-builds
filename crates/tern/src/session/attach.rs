@@ -141,6 +141,9 @@ pub struct SavedSpace {
 	/// Locked against closing ([`Space::locked`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) locked: bool,
+	/// Its note (`note:<id>`; older structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) note:   Option<String>,
 }
 
 /// A saved [`Tab`].
@@ -198,6 +201,9 @@ pub struct SavedPane {
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) restored: bool,
+	/// The note attached to it (`note:<id>`; older structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) note:     Option<String>,
 }
 
 /// How [`Session::adopt`] treats what the window shows.
@@ -470,7 +476,7 @@ impl Session {
 		};
 		self
 			.spaces
-			.push(Space { id, name: String::from(DEFAULT_SPACE), locked: false });
+			.push(Space { id, name: String::from(DEFAULT_SPACE), locked: false, note: None });
 		let shown = self.tab().map(|t| t.id);
 		let current = self.space;
 		self.open_tab(id, home);
@@ -529,7 +535,12 @@ impl Session {
 				.spaces
 				.iter()
 				.filter(|s| on(s.id))
-				.map(|s| SavedSpace { id: native(s.id), name: s.name.clone(), locked: s.locked })
+				.map(|s| SavedSpace {
+					id:     native(s.id),
+					name:   s.name.clone(),
+					locked: s.locked,
+					note:   s.note.clone(),
+				})
 				.collect(),
 			space: space.map_or(0, native),
 			tabs: self
@@ -575,6 +586,7 @@ impl Session {
 					file:     p.file().map(super::file::FileBlock::saved),
 					procs:    p.procs().copied(),
 					restored: false,
+					note:     p.note.clone(),
 				})
 				.collect(),
 			recent,
@@ -663,6 +675,7 @@ impl Session {
 				// there now, and ↵ after it exits restarts that.
 				pane.command = None;
 			}
+			pane.note = saved.note;
 			if pane.term.is_none() && pane.body.is_program() {
 				// New here, or back after its host was lost.
 				pane.term = daemon.take_terminal(saved.id, config.clone());
@@ -686,7 +699,7 @@ impl Session {
 		let spaces = s
 			.spaces
 			.into_iter()
-			.map(|x| Space { id: tag(x.id), name: x.name, locked: x.locked });
+			.map(|x| Space { id: tag(x.id), name: x.name, locked: x.locked, note: x.note });
 		self.spaces.splice(at..at, spaces);
 		self.tabs.retain(|t| host_of(t.id) != host);
 		self.files.pins.retain(|&id, _| host_of(id) != host);
@@ -1219,6 +1232,47 @@ mod tests {
 		s.attached.open_at = Some((900, 600));
 		assert_eq!(s.take_open_size(), Some((900.0, 600.0)));
 		assert_eq!(s.structure(LOCAL).window, Some((900, 600)));
+	}
+
+	#[test]
+	fn session_and_block_notes_round_trip_and_are_named() {
+		let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let shown = |s: &Session, id: u64| s.pane(id).and_then(Pane::file).map(|b| b.file.clone());
+		let mut s = new();
+		let shell = s.focus_id().expect("a shell pane");
+		let block = s.pane_note().expect("attached");
+		assert_eq!(s.pane_note(), None, "a note has no note of its own");
+		s.focus(shell);
+		let first = s.session_note().expect("attached");
+		let session = shown(&s, first).expect("a note block");
+		// Another tab reaches the same note; asking again in a tab showing
+		// it focuses that block.
+		s.new_tab();
+		let other = s.session_note().expect("attached");
+		assert_ne!(other, first);
+		assert_eq!(shown(&s, other).as_ref(), Some(&session));
+		assert_eq!(s.session_note(), Some(other));
+
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let mut ids = crate::files::hub::note_ids_in(&json);
+		ids.sort();
+		ids.dedup();
+		let mut want: Vec<String> = [&session, &shown(&s, block).expect("note")]
+			.iter()
+			.map(|f| crate::files::wire::note_id(f.path.to_str().unwrap()).unwrap().to_owned())
+			.collect();
+		want.sort();
+		assert_eq!(ids, want, "reconcile keeps both notes");
+
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let space = back.spaces.iter().find(|x| x.id == native(s.space)).and_then(|x| x.note.as_deref());
+		assert_eq!(space, session.path.to_str());
+		let pane = back.panes.iter().find(|p| p.id == native(shell)).and_then(|p| p.note.clone());
+		assert!(pane.is_some());
+		assert_eq!(pane, s.pane(shell).and_then(|p| p.note.clone()));
+		let old = r#"{"id":1,"name":"work"}"#;
+		let saved: SavedSpace = serde_json::from_str(old).expect("an older session parses");
+		assert_eq!(saved.note, None);
 	}
 
 	#[test]
