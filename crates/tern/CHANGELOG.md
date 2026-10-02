@@ -8,10 +8,12 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
-## Unreleased
+## 0.2.8
 
 ### Added
 
+- Added scrollbars you can grab: a box's scrollbar shows briefly when the pointer enters it and stays while the pointer is near its edge, and its thumb drags
+- Added scrolling while selecting: dragging a selection past the edge of a code block, table or list scrolls it and keeps selecting
 - Added rearranging tabs by dragging them, in the tab bar and the vertical tab list: the held tab follows the pointer, the others slide out of its way, and Esc puts it back
 - Added left and right arrow SVG icons
 - Added SQLite blocks, everything DB Browser for SQLite does in a block: open a database (New database…, New in-memory database, Open database… and its read-only and recent variants, or any .db/.sqlite/.sqlite3/.db3 file or DB4S .sqbpro project from Finder, the Files pane or `tern open`); browse tables with per-column filters, sorting, display and conditional formats, inline editing with undo, foreign-key jumps, find and replace and the clipboard; run SQL in tabs with completion, error squiggles and results; edit pragmas, tables, indices and records; import and export CSV, JSON and SQL; Edit Cell (text, JSON, XML, hex, images including BMP, ICO and TIFF; Insert switches every editor to overwriting) and Plot sheets; SQL Log; Write Changes ⌘S, Revert and Undo; and a Databases page in Preferences
@@ -64,13 +66,6 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed the Files pane giving up its folder while a note was focused: it now keeps the folder it showed
 - Fixed a picture in picture stuttering as it grows into focus (and shrinks back, pops out or docks): the motion now starts once its reflowed content is on screen instead of jumping past the time that took, focusing a long omp chat restyles a fraction of it, and re-wrapping text at a new width no longer shapes it again
 - Fixed animations dropping every other frame on macOS when the display reports a shown frame a moment late: the frame now draws as soon as a buffer comes back instead of a refresh later
-
-## 0.2.8
-
-### Added
-
-- Added scrollbars you can grab: a box's scrollbar shows briefly when the pointer enters it and stays while the pointer is near its edge, and its thumb drags
-- Added scrolling while selecting: dragging a selection past the edge of a code block, table or list scrolls it and keeps selecting
 
 ## 0.2.7
 
