@@ -25,19 +25,20 @@
 //! ([`Output::Diagram`]).
 
 use std::{
+	borrow::Cow,
 	cell::RefCell,
 	rc::{Rc, Weak},
 };
 
 use stencil_kit::{MarkdownHandle, MarkdownView};
-use stencil_markdown::Definitions;
+use stencil_markdown::{Block, Definitions, Options};
 use stencil_term::Node;
-use stencil_ui::{Component, HasUi, NodeId, Ui};
+use stencil_ui::{Component, HasUi, NodeId, Tag, Ui};
 
 use crate::{
 	props::Props,
 	text::{self, Span},
-	view::{Cx, MarkdownAt, Mounted, Output, Pass, State},
+	view::{CopiedTable, Cx, MarkdownAt, Mounted, Output, Pass, State},
 };
 
 /// The `marks` spans a view's prose draws, shared with its chunks' views.
@@ -175,22 +176,78 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// The markdown of the block (top-level chunk) of drawn `md` node `m` that
-/// element `el` is in, with the mermaid figure `el` is in; `None` when
-/// `el` is in none of them.
+/// element `el` is in, with the mermaid figure, table and formula (kit's
+/// `data-tex`) `el` is in; `None` when `el` is in none of them.
 pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<MarkdownAt> {
 	let inside = |root: NodeId| ui.inclusive_ancestors(el).any(|n| n == root);
-	let chunk = m
-		.get::<MdState<A>>()?
-		.chunks
-		.iter()
-		.find(|c| inside(c.view.root))?;
+	let state = m.get::<MdState<A>>()?;
+	let chunk = state.chunks.iter().find(|c| inside(c.view.root))?;
 	let diagram = chunk
 		.view
 		.figures
 		.iter()
 		.find(|f| inside(f.el))
 		.map(|f| f.source.to_string());
-	Some(MarkdownAt { markdown: chunk.src.trim_end().to_owned(), diagram })
+	let tex = ui
+		.inclusive_ancestors(el)
+		.find_map(|n| ui.attr(n, "data-tex")?.text().map(Cow::into_owned));
+	let table = ui
+		.inclusive_ancestors(el)
+		.find(|&n| ui.node(n).tag() == Some(Tag::Table))
+		.and_then(|table| copied_table(ui, chunk.view.root, table, &chunk.src, &state.defs));
+	Some(MarkdownAt { markdown: chunk.src.trim_end().to_owned(), diagram, table, tex })
+}
+
+/// The clipboard flavors of rendered `table` in the chunk drawn from `src`
+/// into `root`: the parsed table at the same place among the chunk's
+/// tables (in tree order, nested ones included).
+fn copied_table<A: 'static>(
+	ui: &Ui<A>,
+	root: NodeId,
+	table: NodeId,
+	src: &str,
+	defs: &Definitions,
+) -> Option<CopiedTable> {
+	let mut index = 0;
+	let mut stack = vec![root];
+	loop {
+		let node = stack.pop()?;
+		if node == table {
+			break;
+		}
+		if ui.node(node).tag() == Some(Tag::Table) {
+			index += 1;
+		}
+		stack.extend(ui.children(node).iter().rev());
+	}
+	let doc = stencil_markdown::parse_with(src, &Options::default(), defs);
+	let mut tables = Vec::new();
+	tables_in(&doc.blocks, &mut tables);
+	let found = *tables.get(index)?;
+	let Block::Table { head, rows, .. } = found else {
+		return None;
+	};
+	Some(CopiedTable {
+		text: stencil_markdown::tsv::table(head, rows),
+		html: stencil_markdown::html::render_block(found),
+	})
+}
+
+/// Appends the tables among `blocks` (nested ones included) in source
+/// order.
+fn tables_in<'d, 'a>(blocks: &'d [Block<'a>], out: &mut Vec<&'d Block<'a>>) {
+	for b in blocks {
+		match b {
+			Block::Table { .. } => out.push(b),
+			Block::Callout { blocks, .. } | Block::Quote(blocks) => tables_in(blocks, out),
+			Block::List { items, .. } => {
+				for item in items {
+					tables_in(&item.blocks, out);
+				}
+			},
+			_ => {},
+		}
+	}
 }
 
 /// `prose` as spans: plain runs, and each occurrence of a mark's text as a

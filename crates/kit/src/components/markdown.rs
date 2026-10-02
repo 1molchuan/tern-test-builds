@@ -41,7 +41,9 @@
 //! - Math: `span.math` (`.display` for display spans) or `div.math-display`
 //!   around an `svg` typeset by [`stencil_math::render`], painted in
 //!   `currentColor` unless the TeX colors it; a formula that does not typeset
-//!   shows its source as `code.math-err`, titled with the error.
+//!   shows its source as `code.math-err`, titled with the error. The wrapper
+//!   holds the TeX in `data-tex`; the svg copies as `$tex$` / `$$tex$$` in a
+//!   text selection (`data-copy`).
 //! - Streaming ([`MarkdownView::streaming`]): a mermaid fence the source ends
 //!   inside is a `mermaid` code block, so a half-written diagram is not laid
 //!   out on every append; it becomes a figure once its closing fence arrives or
@@ -1051,7 +1053,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// Typesets `tex` into `host`: an `svg` sized in em (returned with the
 	/// formula's depth), or on failure `code.math-err` showing the source.
+	/// `host` keeps the TeX in `data-tex` (a context menu's Copy TeX); the
+	/// svg copies as it in a text selection, delimited (`data-copy`).
 	fn formula(&mut self, host: NodeId, tex: &str, style: Style) -> Option<(NodeId, f32)> {
+		self.ui.set_attr(host, "data-tex", tex.to_owned());
 		let math = match stencil_math::render(tex, style) {
 			Ok(math) => math,
 			Err(err) => {
@@ -1071,6 +1076,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			.set_style(svg, format!("width:{}em;height:{total}em", math.width));
 		self.ui.set_attr(svg, "role", "img");
 		self.ui.set_attr(svg, "aria-label", tex.to_owned());
+		let fence = if matches!(style, Style::Display) { "$$" } else { "$" };
+		self.ui.set_attr(svg, "data-copy", format!("{fence}{tex}{fence}"));
 		for shape in &math.shapes {
 			let path = self.el(svg, Tag::Path, &[]);
 			self.ui.set_attr(path, "d", shape.d.clone());

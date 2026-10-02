@@ -837,6 +837,9 @@ pub struct InputState {
 	/// Text for the host to put on the clipboard (set by copy/cut; the host
 	/// takes it).
 	pub copied:         Option<String>,
+	/// The HTML flavor of `copied`, set with it by a rich copy (rendered
+	/// Markdown, a table); the host takes both, and drops this one alone.
+	pub copied_html:    Option<String>,
 	/// The drag out of the window requested with [`Document::start_drag`],
 	/// until its `DragEnd`.
 	drag_out:           Option<DragOut>,
@@ -1121,7 +1124,9 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 
 /// The document selection as text (DOM `getSelection().toString()`): text
 /// nodes in tree order, a line break between paragraphs, a list item's
-/// marker on its first line; empty when nothing is selected.
+/// marker on its first line, table cells tab-separated with a row per line,
+/// and the `data-copy` text of a spanned `img` or `svg` (a formula's TeX);
+/// empty when nothing is selected.
 pub fn selection_text(doc: &crate::Document) -> String {
 	select::text(doc)
 }

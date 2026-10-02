@@ -324,6 +324,21 @@ pub struct MarkdownAt {
 	/// The mermaid source of the diagram under the point, when it is over
 	/// one.
 	pub diagram:  Option<String>,
+	/// The table under the point, when it is over one.
+	pub table:    Option<CopiedTable>,
+	/// The TeX source of the formula under the point (no delimiters), when
+	/// it is over one.
+	pub tex:      Option<String>,
+}
+
+/// A rendered markdown table's clipboard flavors ([`MarkdownAt::table`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopiedTable {
+	/// Tab-separated values: a line per row, the header first
+	/// ([`stencil_markdown::tsv::table`]).
+	pub text: String,
+	/// The table as semantic HTML ([`stencil_markdown::html`]).
+	pub html: String,
 }
 
 /// One rendered surface (see the module docs).
@@ -1310,8 +1325,8 @@ impl View {
 	}
 
 	/// The rendered markdown block (a top-level block of an `md` node) drawn
-	/// under viewport point `at`, with the diagram under it, for a context
-	/// menu to copy; `None` over anything else.
+	/// under viewport point `at`, with the diagram, table or formula under
+	/// it, for a context menu to copy; `None` over anything else.
 	pub fn markdown_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<MarkdownAt> {
 		let hit = stencil_ui::paint::hit_test(ui.document(), at[0], at[1])?;
 		let st = self.st.borrow();

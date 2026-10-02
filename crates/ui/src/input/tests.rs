@@ -1743,6 +1743,78 @@ fn a_copied_list_keeps_each_marker_on_its_items_line() {
 	assert_eq!(selection_text(&app.ui), "1. one\n\u{25e6} nested\n2. two");
 }
 
+/// Selects from the start of `from`'s first text node to the end of `to`'s
+/// last one.
+fn select_between(app: &mut App, from: NodeId, to: NodeId) {
+	let start = app.ui.children(from)[0];
+	let end = *app.ui.children(to).last().expect("text");
+	let len = app.ui.text_content(end).len();
+	super::select::set_selection(
+		&mut app.ui,
+		Some(Selection { anchor: TextPos::new(start, 0), focus: TextPos::new(end, len) }),
+	);
+}
+
+/// A selected table copies as tab-separated values: a tab between a row's
+/// cells (one per empty cell skipped too, keeping columns aligned), a line
+/// per row, a cell's blocks joined by a space.
+#[test]
+fn a_copied_table_is_tab_separated_rows() {
+	let mut app = app();
+	let body = app.ui.body();
+	let before = el(&mut app, body, Tag::P);
+	app.ui.append_text(before, "intro");
+	let table = el(&mut app, body, Tag::Table);
+	let rows = [["a", "b", "c"], ["", "2", "3"], ["x", "", "z"]];
+	let mut cells = Vec::new();
+	for row in rows {
+		let tr = el(&mut app, table, Tag::Tr);
+		for text in row {
+			let td = el(&mut app, tr, Tag::Td);
+			if !text.is_empty() {
+				app.ui.append_text(td, text);
+			}
+			cells.push(td);
+		}
+	}
+	let two = el(&mut app, cells[4], Tag::P);
+	app.ui.append_text(two, "more");
+	let after = el(&mut app, body, Tag::P);
+	app.ui.append_text(after, "outro");
+	app.ui.update(0.0);
+	select_between(&mut app, cells[0], cells[8]);
+	assert_eq!(selection_text(&app.ui), "a\tb\tc\n\t2 more\t3\nx\t\tz");
+	select_between(&mut app, before, after);
+	assert_eq!(selection_text(&app.ui), "intro\na\tb\tc\n\t2 more\t3\nx\t\tz\noutro");
+}
+
+/// A selection spanning a typeset formula (an `svg` with no text) copies
+/// its `data-copy` source in place: inline within its line, a block formula
+/// on a line of its own.
+#[test]
+fn a_copied_formula_is_its_source() {
+	let mut app = app();
+	let errors = app.ui.add_sheet("math.css", ".block{display:block}", 0);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P);
+	app.ui.append_text(p, "area ");
+	let inline = el(&mut app, p, Tag::Svg);
+	app.ui.set_attr(inline, "data-copy", "$\\pi r^2$");
+	app.ui.set_style(inline, "width:20px;height:10px");
+	app.ui.append_text(p, " here");
+	let display = el(&mut app, body, Tag::Div);
+	let block = el(&mut app, display, Tag::Svg);
+	app.ui.add_class(block, "block");
+	app.ui.set_attr(block, "data-copy", "$$e^{i\\pi}$$");
+	app.ui.set_style(block, "width:20px;height:10px");
+	let after = el(&mut app, body, Tag::P);
+	app.ui.append_text(after, "done");
+	app.ui.update(0.0);
+	select_between(&mut app, p, after);
+	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n$$e^{i\\pi}$$\ndone");
+}
+
 /// A laid-out app with one `.g` element in `<body>`, styled by `css`.
 fn grip_app(css: &str) -> (App, NodeId) {
 	let mut app = app();

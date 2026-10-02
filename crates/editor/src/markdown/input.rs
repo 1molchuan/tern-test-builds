@@ -71,9 +71,9 @@ pub fn report<A: EditorHost>(app: &mut A, id: u64, did: Did) {
 		Did::Refused => app.refused(id),
 		Did::Open(target) => app.open(id, &target, stencil_ui::Modifiers::default()),
 		Did::Copy(text, html) => {
-			if !app.clipboard(id, &text, &html) {
-				app.ui().input.copied = Some(text);
-			}
+			let input = &mut app.ui().input;
+			input.copied = Some(text);
+			input.copied_html = Some(html);
 		},
 		Did::PasteImage => {
 			app.paste_image(id);
@@ -519,7 +519,7 @@ impl MarkdownEditor {
 			return None;
 		}
 		let text = self.ctx(sel.range(), false, |ctx| ops::copy(ctx, sel));
-		let html = super::html::render(&text);
+		let html = stencil_markdown::html::render(&text);
 		Some((text, html))
 	}
 
@@ -532,7 +532,7 @@ impl MarkdownEditor {
 			.map(|r| self.chunks.src.get(r.clone()))
 			.collect::<Option<Vec<&str>>>()?;
 		let text = parts.join(&format!("{eol}{eol}"));
-		let html = super::html::render(&text);
+		let html = stencil_markdown::html::render(&text);
 		Some((text, html))
 	}
 

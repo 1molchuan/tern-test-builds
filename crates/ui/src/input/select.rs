@@ -5,7 +5,7 @@
 //! Positions are `(text node, byte offset)`, found by hit-testing the inline
 //! formatting context ([`crate::layout::InlineLayout`]) under the pointer.
 
-use std::cmp::Ordering;
+use std::{borrow::Cow, cmp::Ordering};
 
 use smallvec::SmallVec;
 use stencil_textbuf::segment;
@@ -653,6 +653,58 @@ impl Bounds {
 	}
 }
 
+/// The attribute giving a replaced element (`img`, `svg`) the text a
+/// selection spanning it copies, as its pixels hold none (a typeset
+/// formula's TeX source).
+const COPY_TEXT: &str = "data-copy";
+
+/// What selected node `node` contributes to the copied text: the selected
+/// part of a shown text node, or the [`COPY_TEXT`] of a shown, selectable
+/// replaced element the selection spans (the walk only visits elements
+/// between its endpoints, which are text).
+fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<Cow<'a, str>> {
+	let shown = |n: NodeId| {
+		!doc.node(n)
+			.style
+			.computed
+			.is(Property::Display, Keyword::None)
+	};
+	let Some(text) = text_of(doc, node) else {
+		if !matches!(doc.node(node).tag(), Some(Tag::Img | Tag::Svg))
+			|| !shown(node)
+			|| !selectable(doc, node)
+		{
+			return None;
+		}
+		return doc.attr(node, COPY_TEXT)?.text();
+	};
+	if !shown(doc.parent(node)?) {
+		return None;
+	}
+	let (from, to) = bounds.range_in(doc, node)?;
+	let (from, to) = (segment::floor_char(text, from), segment::floor_char(text, to));
+	(from < to).then(|| Cow::Borrowed(&text[from..to]))
+}
+
+/// The table cell (`display: table-cell`) holding `node`, with its row and
+/// its index among the row's cells.
+fn cell_of(doc: &Document, node: NodeId) -> Option<(NodeId, NodeId, usize)> {
+	let is = |n: NodeId, display: Keyword| doc.node(n).style.computed.is(Property::Display, display);
+	let cell = doc
+		.ancestors(node)
+		.find(|&n| is(n, Keyword::TableCell))?;
+	let row = doc
+		.ancestors(cell)
+		.find(|&n| is(n, Keyword::TableRow))?;
+	let index = doc
+		.children(row)
+		.iter()
+		.take_while(|&&c| c != cell)
+		.filter(|&&c| is(c, Keyword::TableCell))
+		.count();
+	Some((cell, row, index))
+}
+
 /// The selected text (see [`super::selection_text`]).
 pub(super) fn text(doc: &Document) -> String {
 	let mut out = String::new();
@@ -660,38 +712,41 @@ pub(super) fn text(doc: &Document) -> String {
 		return out;
 	};
 	let mut last_holder = None;
+	let mut last_cell: Option<(NodeId, NodeId, usize)> = None;
 	// An outside list marker lays out apart from its item's text but heads
 	// the item's first line: no line break after it.
 	let mut after_marker = false;
 	walk(doc, bounds.start.node, bounds.end.node, |node| {
-		let Some(text) = text_of(doc, node) else {
+		let Some(piece) = copied_piece(doc, &bounds, node) else {
 			return;
 		};
-		let Some(parent) = doc.parent(node) else {
-			return;
-		};
-		if doc
-			.node(parent)
-			.style
-			.computed
-			.is(Property::Display, Keyword::None)
-		{
-			return;
+		// Content laid out outside any inline formatting context (a block
+		// formula) is a line of its own.
+		let holder = inline_layout(doc, node)
+			.map_or((node, None), |(holder, inline)| (holder, Some(inline.origin)));
+		let cell = cell_of(doc, node);
+		if !out.is_empty() && Some(holder) != last_holder && !after_marker {
+			// Cells end with a tab each (as many as the row's empty cells
+			// skipped), rows with a line break; blocks within one cell join
+			// with a space, keeping each table row on one line.
+			match (last_cell, cell) {
+				(Some((a, ..)), Some((b, ..))) if a == b => out.push(' '),
+				(Some((_, row_a, a)), Some((_, row_b, b))) if row_a == row_b => {
+					out.extend(std::iter::repeat_n('\t', b.saturating_sub(a).max(1)));
+				},
+				(_, Some((.., b))) => {
+					out.push('\n');
+					out.extend(std::iter::repeat_n('\t', b));
+				},
+				_ => out.push('\n'),
+			}
 		}
-		let Some((from, to)) = bounds.range_in(doc, node) else {
-			return;
-		};
-		let (from, to) = (segment::floor_char(text, from), segment::floor_char(text, to));
-		if from >= to {
-			return;
-		}
-		let holder = inline_layout(doc, node).map(|(holder, inline)| (holder, inline.origin));
-		if !out.is_empty() && holder != last_holder && !after_marker {
-			out.push('\n');
-		}
-		last_holder = holder;
-		after_marker = doc.node(parent).pseudo == Some(PseudoElement::Marker);
-		out.push_str(&text[from..to]);
+		last_holder = Some(holder);
+		last_cell = cell;
+		after_marker = doc
+			.parent(node)
+			.is_some_and(|p| doc.node(p).pseudo == Some(PseudoElement::Marker));
+		out.push_str(&piece);
 	});
 	out
 }

@@ -145,13 +145,6 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	/// The user tried to edit read-only `id`: flash the lock, tell why once.
 	fn refused(&mut self, _id: u64) {}
 
-	/// Puts rich text on the clipboard: `text` (Markdown source) with its
-	/// `html` rendering (rendered Markdown's Copy). False when the host has
-	/// no rich clipboard: the view then copies the text alone.
-	fn clipboard(&mut self, _id: u64, _text: &str, _html: &str) -> bool {
-		false
-	}
-
 	/// A paste into rendered Markdown brought no text: when the clipboard
 	/// holds an image, save it beside the document as `<doc-stem>-<n>.png`
 	/// and answer with `MarkdownEditor::insert_image`. False without one.

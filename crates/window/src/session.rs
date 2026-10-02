@@ -1169,7 +1169,10 @@ impl<A: App> Session<A> {
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let target = self.target();
 		let handled = target.input(event);
-		if let Some(text) = target.doc().input.copied.take() {
+		// The headless clipboard holds text: a rich copy's HTML goes.
+		let input = &mut target.doc().input;
+		input.copied_html = None;
+		if let Some(text) = input.copied.take() {
 			self.clipboard = Some(text);
 		}
 		self.wants = true;

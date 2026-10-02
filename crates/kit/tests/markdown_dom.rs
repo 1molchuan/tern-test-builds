@@ -16,7 +16,10 @@ use std::{fmt::Write as _, fs, path::PathBuf};
 
 use serde_json::Value;
 use stencil_kit::MarkdownView;
-use stencil_ui::{Component, HasUi, NodeId, NodeKind, Ui, css};
+use stencil_ui::{
+	Component, HasUi, InputEvent, Modifiers, NodeId, NodeKind, Pointer, PointerButton, Ui, css,
+	input::selection_text,
+};
 
 /// Minimal app hosting the view.
 struct App {
@@ -406,6 +409,39 @@ fn math_typesets_to_an_em_sized_svg_or_shows_its_source() {
 		panic!("one display block: {display:?}")
 	};
 	assert!(matches!(elements(ui, block)[..], [("svg", _)]));
+}
+
+/// A drag across rendered Markdown copies a table as tab-separated rows and
+/// each formula as its delimited TeX, in its line.
+#[test]
+fn selected_tables_and_formulas_copy_as_text() {
+	let (mut app, md) = mount(
+		"Area $\\pi r^2$ here.\n\n| a | b |\n|---|---|\n| 1 | $x$ |\n|  | z |\n\n$$e^{i\\pi}$$\n\nafter",
+	);
+	let errors = app.ui.add_sheet("select.css", ".md{user-select:text}", 0);
+	assert!(errors.is_empty(), "{errors:?}");
+	app.ui.update(0.0);
+	let blocks = elements(&app.ui, md);
+	let (first, last) = (app.ui.rect(blocks[0].1), app.ui.rect(blocks[blocks.len() - 1].1));
+	let ui_of: fn(&mut App) -> &mut Ui<App> = |app| &mut app.ui;
+	let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+	let (x, y) = (first.x + 1.0, first.y + first.h / 2.0);
+	let button = PointerButton::Primary;
+	Ui::handle_input(&mut app, ui_of, InputEvent::PointerDown {
+		x,
+		y,
+		button,
+		clicks: 1,
+		pointer,
+		mods,
+	});
+	let (x, y) = (last.x + last.w - 1.0, last.y + last.h / 2.0);
+	Ui::handle_input(&mut app, ui_of, InputEvent::PointerMove { x, y, pointer, mods });
+	Ui::handle_input(&mut app, ui_of, InputEvent::PointerUp { x, y, button, pointer, mods });
+	assert_eq!(
+		selection_text(app.ui.document()),
+		"Area $\\pi r^2$ here.\na\tb\n1\t$x$\n\tz\n$$e^{i\\pi}$$\nafter"
+	);
 }
 
 #[test]

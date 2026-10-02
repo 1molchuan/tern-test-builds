@@ -27,16 +27,21 @@
 //! collects the link reference definitions a chunk parse
 //! ([`parse_with`]) resolves against, so chunked parsing renders exactly
 //! as a whole parse does.
+//!
+//! Copying: [`html::render`] turns Markdown into the semantic HTML a rich
+//! clipboard carries; [`tsv::table`] a table into tab-separated values.
 
 mod block;
 mod chunk;
 mod content;
 mod entity;
+pub mod html;
 mod inline;
 mod link;
 mod map;
 mod math;
 mod tag;
+pub mod tsv;
 
 use std::borrow::Cow;
 

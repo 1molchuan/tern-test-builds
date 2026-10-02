@@ -66,7 +66,7 @@ pub use self::{
 		editing::Op as EditOp,
 		editor::{Edited, Misspelling},
 	},
-	view::{Chat, Env, Hosts, MarkdownAt, MenuItem, Output, View, Zoomed},
+	view::{Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, View, Zoomed},
 };
 
 /// The stylesheets (`name`, source) hosts load once, after kit's and

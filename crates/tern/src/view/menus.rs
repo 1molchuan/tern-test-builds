@@ -119,7 +119,8 @@ fn item(command: Command) -> MenuItem<Tern> {
 }
 
 /// The pane menu: spelling guesses for a misspelled word under the press
-/// (in a program's composer), the link under it, copy and paste, splits,
+/// (in a program's composer), the link under it, copy (a rendered table as
+/// TSV with its HTML, a formula's TeX) and paste, splits,
 /// zoom, find, clear, restart, close. It acts on pane `id`, which the press
 /// focused.
 pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
@@ -154,6 +155,20 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	if let Some(block) = block {
 		if !selected {
 			items.push(copy_item("Copy", block.markdown));
+		}
+		if let Some(table) = block.table {
+			items.push(MenuItem::new("Copy table").lead(Icon::Copy).on_click(
+				move |app: &mut Tern| {
+					app.system.set_clipboard(stencil_window::ClipboardData {
+						text: Some(table.text.clone()),
+						html: Some(table.html.clone()),
+						..stencil_window::ClipboardData::default()
+					});
+				},
+			));
+		}
+		if let Some(tex) = block.tex {
+			items.push(copy_item("Copy TeX", tex));
 		}
 		if let Some(diagram) = block.diagram {
 			let source = diagram.clone();

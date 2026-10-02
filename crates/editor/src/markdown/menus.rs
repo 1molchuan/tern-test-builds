@@ -615,11 +615,7 @@ fn card_button<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			meta: true,
 			..Default::default()
 		}),
-		_ => {
-			if !app.clipboard(id, &url, "") {
-				app.ui().input.copied = Some(url);
-			}
-		},
+		_ => app.ui().input.copied = Some(url),
 	}
 }
 
@@ -781,10 +777,7 @@ fn block_menu<A: EditorHost>(app: &mut A, id: u64, unit: Range<usize>, x: f32, y
 	]);
 	if let Some(slug) = slug {
 		items.push(MenuItem::new("Copy link to heading").on_click(move |app: &mut A| {
-			let link = format!("#{slug}");
-			if !app.clipboard(id, &link, "") {
-				app.ui().input.copied = Some(link);
-			}
+			app.ui().input.copied = Some(format!("#{slug}"));
 			stencil_kit::toast(app.ui(), "Copied link to heading", "");
 		}));
 	}

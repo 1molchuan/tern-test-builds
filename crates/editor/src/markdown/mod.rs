@@ -41,7 +41,6 @@
 //! the morph ends (the pane is laid out once at its final size).
 
 mod chunks;
-mod html;
 mod input;
 pub mod keys;
 mod menus;

@@ -1,12 +1,12 @@
-//! The HTML flavor of copied Markdown (plan §4.7.1 "copy/paste"): the
-//! copied source rendered as plain semantic HTML, so pasting into mail or
-//! a document keeps headings, emphasis, lists, links, tables and code.
-//! Math keeps its TeX (in a `code` element with the delimiters), diagrams
-//! their source; raw HTML stays escaped text, as the view shows it.
+//! The HTML flavor of copied Markdown: the copied source rendered as plain
+//! semantic HTML, so pasting into mail or a document keeps headings,
+//! emphasis, lists, links, tables and code. Math keeps its TeX (in a `code`
+//! element with the delimiters), diagrams their source; raw HTML stays
+//! escaped text, as the views show it.
 
 use std::fmt::Write as _;
 
-use stencil_markdown::{Align, Block, Cell, Inline, Options, parse};
+use crate::{Align, Block, Cell, Inline, Options, parse};
 
 /// The HTML rendering of Markdown `src`.
 pub fn render(src: &str) -> String {
@@ -15,6 +15,13 @@ pub fn render(src: &str) -> String {
 	for b in &doc.blocks {
 		block(&mut out, b);
 	}
+	out
+}
+
+/// The HTML rendering of one parsed block (a table a view copies alone).
+pub fn render_block(b: &Block<'_>) -> String {
+	let mut out = String::new();
+	block(&mut out, b);
 	out
 }
 

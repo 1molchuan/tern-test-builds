@@ -430,8 +430,16 @@ impl HostSync {
 			});
 			host.set_text_input(rect);
 		}
+		let html = input.copied_html.take();
 		if let Some(text) = input.copied.take() {
-			host.set_clipboard_text(&text);
+			match html {
+				Some(html) => host.set_clipboard(&ClipboardData {
+					text: Some(text),
+					html: Some(html),
+					..ClipboardData::default()
+				}),
+				None => host.set_clipboard_text(&text),
+			}
 		}
 		if let Some(out) = input.start_drag_request() {
 			let data = convert::host_drag_data(&out.data);
