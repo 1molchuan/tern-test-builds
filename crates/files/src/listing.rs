@@ -36,17 +36,6 @@ impl Kind {
 	pub const fn is_link(self) -> bool {
 		matches!(self, Self::SymlinkDir | Self::SymlinkFile)
 	}
-
-	/// The kind stored as `byte`.
-	pub const fn from_u8(byte: u8) -> Self {
-		match byte {
-			1 => Self::Dir,
-			2 => Self::SymlinkDir,
-			3 => Self::SymlinkFile,
-			4 => Self::Other,
-			_ => Self::File,
-		}
-	}
 }
 
 /// Per-entry facts found while listing.
@@ -267,33 +256,6 @@ impl Listing {
 		}
 		out
 	}
-
-	/// The raw parts, for a wire codec: the names buffer and per entry
-	/// `(name length, kind, flags)`.
-	pub fn parts(&self) -> (&[u8], impl ExactSizeIterator<Item = (u32, u8, u8)> + '_) {
-		(
-			&self.names,
-			self
-				.entries
-				.iter()
-				.map(|r| (r.len, r.kind as u8, r.flags.0)),
-		)
-	}
-
-	/// Rebuilds a listing from [`parts`](Self::parts) (names back to back
-	/// in entry order); `None` when the lengths don't add up.
-	pub fn from_parts(
-		names: Vec<u8>,
-		entries: impl IntoIterator<Item = (u32, u8, u8)>,
-	) -> Option<Self> {
-		let mut recs = Vec::new();
-		let mut off = 0_u32;
-		for (len, kind, flags) in entries {
-			recs.push(Rec { off, len, kind: Kind::from_u8(kind), flags: Flags(flags) });
-			off = off.checked_add(len)?;
-		}
-		(off as usize == names.len()).then_some(Self { names, entries: recs })
-	}
 }
 
 /// Two records by [`sort::order`].
@@ -456,9 +418,6 @@ mod tests {
 		assert_eq!(old.patched(&added, &removed), new);
 		assert_eq!(new.find(b"e", true), Some(0));
 		assert_eq!(new.find(b"e", false), None);
-		let (names, parts) = new.parts();
-		let back = Listing::from_parts(names.to_vec(), parts).unwrap();
-		assert_eq!(back, new);
 		// Many removals among kept names, across folders and natural order.
 		let names: Vec<(String, Kind)> = (0..300)
 			.map(|i| (format!("f{i}"), if i % 7 == 0 { Kind::Dir } else { Kind::File }))

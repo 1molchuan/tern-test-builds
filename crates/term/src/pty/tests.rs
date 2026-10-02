@@ -127,6 +127,53 @@ fn program_output_reaches_the_screen_and_exit_is_reported() {
 }
 
 #[test]
+fn an_adopted_program_runs_on_with_its_input_output_size_and_exit() {
+	use std::os::fd::{FromRawFd as _, OwnedFd};
+
+	/// Reads `term`'s pseudoterminal until its screen shows `needle`.
+	fn read_until(term: &mut Terminal, needle: &str) {
+		let mut buf = vec![0; 4096];
+		while !screen_text(term).contains(needle) {
+			assert!(term.read_pty(&mut buf).expect("reads") > 0, "{}", screen_text(term));
+			term.pump();
+		}
+	}
+
+	let dir = std::env::temp_dir();
+	let script = "stty raw -echo; printf 'GO\\n'; head -c 2; stty size; exit 3";
+	let mut first = Terminal::spawn_unread(SpawnOptions {
+		program:           "/bin/sh",
+		args:              &["-c", script],
+		cwd:               &dir,
+		cols:              40,
+		rows:              8,
+		config:            Config::default(),
+		shell_integration: ShellIntegration::Disabled,
+		base_env:          None,
+		env:               &[],
+	})
+	.expect("spawn /bin/sh");
+	read_until(&mut first, "GO");
+	let fd = first.pty_fd().expect("a pseudoterminal");
+	let pid = first.child_pid().expect("a process");
+	// SAFETY: duplicates an open descriptor into a fresh one this test owns.
+	let master = unsafe { OwnedFd::from_raw_fd(libc::dup(fd)) };
+	// The image that started it is gone without hanging up on it, as an
+	// `exec` leaves it.
+	std::mem::forget(first);
+	let mut term = Terminal::adopt(master, pid, None, Screen::new(40, 8)).expect("adopts");
+	term.resize(50, 9);
+	term.write(b"hi");
+	read_until(&mut term, "9 50");
+	assert!(screen_text(&term).contains("hi"), "{}", screen_text(&term));
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while term.exit_status().is_none() && Instant::now() < deadline {
+		thread::sleep(Duration::from_millis(20));
+	}
+	assert_eq!(term.exit_status(), Some(3));
+}
+
+#[test]
 fn a_clear_reaches_mirrors_after_the_output_before_it() {
 	let dir = std::env::temp_dir();
 	let mut term =

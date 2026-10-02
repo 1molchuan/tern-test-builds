@@ -709,7 +709,7 @@ async fn authenticate(
 ) -> Result<(), ConnectError> {
 	let broken = |e: io::Error| ConnectError::Unreachable(e.to_string());
 	loop {
-		match proto::read_msg::<ServerMsg>(recv).await.map_err(broken)? {
+		match proto::read_server(recv).await.map_err(broken)? {
 			ServerMsg::Challenge { nonce, key, user } => {
 				let credential = usize::try_from(key)
 					.ok()

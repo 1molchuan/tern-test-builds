@@ -16,15 +16,17 @@ use std::{env, fs, path::PathBuf};
 
 use embed_resource::CompilationResult;
 
-/// The protocol schema, the daemon's file importing the file hub's.
-const PROTOS: [&str; 2] = ["proto/daemon.proto", "proto/files.proto"];
+/// The protocol schema: the daemon's file importing the file hub's, and the
+/// network service's handshake importing the daemon's.
+const PROTOS: [&str; 3] = ["proto/daemon.proto", "proto/files.proto", "proto/remote.proto"];
 
 fn main() {
 	protocol();
 	icon();
 }
 
-/// Writes `tern.daemon.rs` and `tern.files.rs` to `OUT_DIR`.
+/// Writes `tern.daemon.rs`, `tern.files.rs` and `tern.remote.rs` to
+/// `OUT_DIR`.
 fn protocol() {
 	for proto in PROTOS {
 		println!("cargo::rerun-if-changed={proto}");

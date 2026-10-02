@@ -1,17 +1,24 @@
 //! What a viewer and a host's [`crate::Server`] say to each other.
 //!
-//! [`Request`]s in, [`Event`]s out. Both encode to compact little-endian
-//! bytes ([`Request::encode`], [`Event::encode`]) for the Tern daemon's wire,
-//! which carries them per session.
+//! [`Request`]s in, [`Event`]s out. Both encode to `stencil.screen` protobuf
+//! bytes ([`Request::encode`], [`Event::encode`]; `proto/screen.proto` is the
+//! schema) for the Tern daemon's wire, which carries them per session. The
+//! enums here are the API; [`DecodeError`] tells a broken peer
+//! ([`DecodeError::Malformed`]) from a newer one ([`DecodeError::Unknown`]).
 //!
 //! Coordinates in requests and in [`Event::CursorAt`] and [`Cursor`] are the
 //! shared display's own pixels ([`crate::Display::width`] ×
 //! [`crate::Display::height`]); only frame tiles speak the frame's pixels,
 //! which [`Event::Started`] sizes (smaller when the frame fits a viewer).
 
+use prost::Message as _;
 use stencil_color::Rgb8;
 
-use crate::{Buttons, Display, Failure, FailureKind, Mods, Os, Rect, keys::Code};
+use crate::{
+	Buttons, Display, Failure, FailureKind, Mods, Os, Rect,
+	keys::Code,
+	pb::{self, event, request, tile},
+};
 
 /// Most frames a server keeps in flight without an [`Request::Ack`].
 pub const WINDOW: u64 = 2;
@@ -170,466 +177,386 @@ pub enum Event {
 	Failed(Failure),
 }
 
-/// Bytes that are not a message: truncated, trailing or unknown.
+/// Why bytes did not decode to a message this build handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Malformed;
+pub enum DecodeError {
+	/// Not a message of this schema (bad protobuf, a value out of range, a
+	/// required part missing): the sender is broken.
+	Malformed,
+	/// A kind or value this build does not know: a newer peer's; ignore it.
+	Unknown,
+}
+
+impl std::fmt::Display for DecodeError {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(match self {
+			Self::Malformed => "malformed screen message",
+			Self::Unknown => "screen message of a newer protocol",
+		})
+	}
+}
+
+impl std::error::Error for DecodeError {}
 
 impl Request {
 	/// Appends the encoded request to `out`.
 	pub fn encode(&self, out: &mut Vec<u8>) {
-		let mut e = Enc(out);
-		match self {
-			Self::Open(open) => {
-				e.u8(0);
-				e.opt(open.display.as_deref(), Enc::str);
-				e.opt(open.fit.as_ref(), |e, &fit| e.size(fit));
-				e.bool(open.lossy);
-			},
-			Self::Fit(fit) => {
-				e.u8(1);
-				e.opt(fit.as_ref(), |e, &fit| e.size(fit));
-			},
-			Self::Ack(seq) => {
-				e.u8(2);
-				e.u64(*seq);
-			},
-			Self::Pointer { x, y, buttons, mods } => {
-				e.u8(3);
-				e.f32(*x);
-				e.f32(*y);
-				e.u8(buttons.0);
-				e.u8(mods.0);
-			},
-			Self::Wheel { x, y, dx, dy, lines, mods } => {
-				e.u8(4);
-				e.f32(*x);
-				e.f32(*y);
-				e.f32(*dx);
-				e.f32(*dy);
-				e.bool(*lines);
-				e.u8(mods.0);
-			},
-			Self::Key { code, down, mods } => {
-				e.u8(5);
-				e.u16(code.0);
-				e.bool(*down);
-				e.u8(mods.0);
-			},
-			Self::Text(text) => {
-				e.u8(6);
-				e.str(text);
-			},
-			Self::Clipboard(text) => {
-				e.u8(7);
-				e.str(text);
-			},
-			Self::Release => e.u8(8),
-			Self::Close => e.u8(9),
-		}
+		pb::Request::from(self)
+			.encode(out)
+			.expect("a Vec has room for any message");
 	}
 
 	/// The request `bytes` encode.
 	///
 	/// # Errors
 	///
-	/// [`Malformed`] for truncated, trailing or unknown bytes.
-	pub fn decode(bytes: &[u8]) -> Result<Self, Malformed> {
-		let mut d = Dec(bytes);
-		let request = match d.u8()? {
-			0 => Self::Open(Open {
-				display: d.opt(Dec::string)?,
-				fit:     d.opt(Dec::size)?,
-				lossy:   d.bool()?,
-			}),
-			1 => Self::Fit(d.opt(Dec::size)?),
-			2 => Self::Ack(d.u64()?),
-			3 => Self::Pointer {
-				x:       d.f32()?,
-				y:       d.f32()?,
-				buttons: d.buttons()?,
-				mods:    d.mods()?,
-			},
-			4 => Self::Wheel {
-				x:     d.f32()?,
-				y:     d.f32()?,
-				dx:    d.f32()?,
-				dy:    d.f32()?,
-				lines: d.bool()?,
-				mods:  d.mods()?,
-			},
-			5 => Self::Key { code: Code(d.u16()?), down: d.bool()?, mods: d.mods()? },
-			6 => Self::Text(d.string()?),
-			7 => Self::Clipboard(d.string()?),
-			8 => Self::Release,
-			9 => Self::Close,
-			_ => return Err(Malformed),
-		};
-		d.end()?;
-		Ok(request)
+	/// [`DecodeError::Malformed`] for bytes that are not a request,
+	/// [`DecodeError::Unknown`] for a kind or value this build does not know.
+	pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+		pb::Request::decode(bytes)
+			.map_err(|_| DecodeError::Malformed)?
+			.try_into()
 	}
 }
 
 impl Event {
 	/// Appends the encoded event to `out`.
 	pub fn encode(&self, out: &mut Vec<u8>) {
-		let mut e = Enc(out);
-		match self {
-			Self::Host { os, displays } => {
-				e.u8(0);
-				e.u8(match os {
-					Os::Mac => 0,
-					Os::Windows => 1,
-					Os::Linux => 2,
-				});
-				e.len(displays.len());
-				for display in displays {
-					e.display(display);
-				}
-			},
-			Self::Started { display, width, height } => {
-				e.u8(1);
-				e.display(display);
-				e.u32(*width);
-				e.u32(*height);
-			},
-			Self::Frame { seq, tiles } => {
-				// Reserved up front: each payload is appended once.
-				let payloads: usize = tiles
-					.iter()
-					.map(|tile| match &tile.data {
-						TileData::Solid(_) => 3,
-						TileData::Lz4(bytes) | TileData::Jpeg(bytes) => 4 + bytes.len(),
-					})
-					.sum();
-				e.0.reserve(1 + 8 + 4 + tiles.len() * (16 + 1) + payloads);
-				e.u8(2);
-				e.u64(*seq);
-				e.len(tiles.len());
-				for tile in tiles {
-					e.rect(tile.rect);
-					match &tile.data {
-						TileData::Solid(color) => {
-							e.u8(0);
-							e.0.extend_from_slice(&color.0);
-						},
-						TileData::Lz4(bytes) => {
-							e.u8(1);
-							e.bytes(bytes);
-						},
-						TileData::Jpeg(bytes) => {
-							e.u8(2);
-							e.bytes(bytes);
-						},
-					}
-				}
-			},
-			Self::Cursor(cursor) => {
-				e.u8(3);
-				e.opt(cursor.as_ref(), |e, cursor| {
-					e.u32(cursor.width);
-					e.u32(cursor.height);
-					e.size(cursor.hotspot);
-					e.bytes(&cursor.rgba);
-				});
-			},
-			Self::CursorAt { x, y } => {
-				e.u8(4);
-				e.f32(*x);
-				e.f32(*y);
-			},
-			Self::Clipboard(text) => {
-				e.u8(5);
-				e.str(text);
-			},
-			Self::Input(failure) => {
-				e.u8(6);
-				e.opt(failure.as_ref(), Enc::failure);
-			},
-			Self::Failed(failure) => {
-				e.u8(7);
-				e.failure(failure);
-			},
-		}
+		pb::Event::from(self)
+			.encode(out)
+			.expect("a Vec has room for any message");
 	}
 
 	/// The event `bytes` encode.
 	///
 	/// # Errors
 	///
-	/// [`Malformed`] for truncated, trailing or unknown bytes.
-	pub fn decode(bytes: &[u8]) -> Result<Self, Malformed> {
-		let mut d = Dec(bytes);
-		let event = match d.u8()? {
-			0 => {
-				let os = match d.u8()? {
-					0 => Os::Mac,
-					1 => Os::Windows,
-					2 => Os::Linux,
-					_ => return Err(Malformed),
-				};
-				let n = d.len()?;
-				let displays = (0..n).map(|_| d.display()).collect::<Result<_, _>>()?;
-				Self::Host { os, displays }
-			},
-			1 => Self::Started { display: d.display()?, width: d.u32()?, height: d.u32()? },
-			2 => {
-				let seq = d.u64()?;
-				let n = d.len()?;
-				let mut tiles = Vec::with_capacity(n);
-				for _ in 0..n {
-					let rect = d.rect()?;
-					let data = match d.u8()? {
-						0 => {
-							let rgb = d.take(3)?;
-							TileData::Solid(Rgb8([rgb[0], rgb[1], rgb[2]]))
-						},
-						1 => TileData::Lz4(d.bytes()?),
-						2 => TileData::Jpeg(d.bytes()?),
-						_ => return Err(Malformed),
-					};
-					tiles.push(Tile { rect, data });
-				}
-				Self::Frame { seq, tiles }
-			},
-			3 => Self::Cursor(d.opt(|d| {
-				let (width, height) = (d.u32()?, d.u32()?);
-				let hotspot = d.size()?;
-				let rgba = d.bytes()?;
-				if rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
-					return Err(Malformed);
-				}
-				Ok(Cursor { width, height, hotspot, rgba })
-			})?),
-			4 => Self::CursorAt { x: d.f32()?, y: d.f32()? },
-			5 => Self::Clipboard(d.string()?),
-			6 => Self::Input(d.opt(Dec::failure)?),
-			7 => Self::Failed(d.failure()?),
-			_ => return Err(Malformed),
-		};
-		d.end()?;
-		Ok(event)
+	/// [`DecodeError::Malformed`] for bytes that are not an event,
+	/// [`DecodeError::Unknown`] for a kind or value this build does not know.
+	pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+		pb::Event::decode(bytes)
+			.map_err(|_| DecodeError::Malformed)?
+			.try_into()
 	}
 }
 
-/// The encoder: appends to a buffer.
-struct Enc<'a>(&'a mut Vec<u8>);
-
-impl Enc<'_> {
-	fn u8(&mut self, v: u8) {
-		self.0.push(v);
+/// The enum value `v` names; `Unknown` past this build's schema,
+/// `Malformed` for `unspecified`, which no sender means.
+fn enum_of<E: TryFrom<i32> + PartialEq>(v: i32, unspecified: E) -> Result<E, DecodeError> {
+	let value = E::try_from(v).map_err(|_| DecodeError::Unknown)?;
+	if value == unspecified {
+		return Err(DecodeError::Malformed);
 	}
+	Ok(value)
+}
 
-	fn bool(&mut self, v: bool) {
-		self.u8(u8::from(v));
-	}
+/// A `u32` the schema carries for a domain `u16`.
+fn u16_of(v: u32) -> Result<u16, DecodeError> {
+	u16::try_from(v).map_err(|_| DecodeError::Malformed)
+}
 
-	fn u16(&mut self, v: u16) {
-		self.0.extend_from_slice(&v.to_le_bytes());
-	}
-
-	fn u32(&mut self, v: u32) {
-		self.0.extend_from_slice(&v.to_le_bytes());
-	}
-
-	fn u64(&mut self, v: u64) {
-		self.0.extend_from_slice(&v.to_le_bytes());
-	}
-
-	fn f32(&mut self, v: f32) {
-		self.u32(v.to_bits());
-	}
-
-	/// A count of what follows.
-	fn len(&mut self, n: usize) {
-		self.u32(n as u32);
-	}
-
-	fn bytes(&mut self, v: &[u8]) {
-		self.len(v.len());
-		self.0.extend_from_slice(v);
-	}
-
-	fn str(&mut self, v: &str) {
-		self.bytes(v.as_bytes());
-	}
-
-	fn size(&mut self, v: [u32; 2]) {
-		self.u32(v[0]);
-		self.u32(v[1]);
-	}
-
-	fn rect(&mut self, r: Rect) {
-		self.u32(r.x);
-		self.u32(r.y);
-		self.u32(r.width);
-		self.u32(r.height);
-	}
-
-	fn opt<T: ?Sized>(&mut self, v: Option<&T>, f: impl FnOnce(&mut Self, &T)) {
-		match v {
-			Some(v) => {
-				self.u8(1);
-				f(self, v);
-			},
-			None => self.u8(0),
-		}
-	}
-
-	fn display(&mut self, d: &Display) {
-		self.str(&d.id);
-		self.str(&d.name);
-		self.u32(d.width);
-		self.u32(d.height);
-		self.f32(d.scale);
-		self.bool(d.primary);
-	}
-
-	fn failure(&mut self, f: &Failure) {
-		self.u8(match f.kind {
-			FailureKind::CapturePermission => 0,
-			FailureKind::InputPermission => 1,
-			FailureKind::Unsupported => 2,
-			FailureKind::DisplayGone => 3,
-			FailureKind::Other => 4,
-		});
-		self.str(&f.message);
+/// Modifiers: no bits beyond the four [`Mods`] knows.
+const fn mods_of(v: u32) -> Result<Mods, DecodeError> {
+	match v {
+		bits @ 0..=0x0f => Ok(Mods(bits as u8)),
+		_ => Err(DecodeError::Malformed),
 	}
 }
 
-/// The decoder: consumes a message's bytes front to back.
-struct Dec<'a>(&'a [u8]);
-
-impl Dec<'_> {
-	const fn take(&mut self, n: usize) -> Result<&[u8], Malformed> {
-		if self.0.len() < n {
-			return Err(Malformed);
-		}
-		let (head, rest) = self.0.split_at(n);
-		self.0 = rest;
-		Ok(head)
+/// Buttons: no bits beyond [`crate::Button::ALL`].
+const fn buttons_of(v: u32) -> Result<Buttons, DecodeError> {
+	match v {
+		bits @ 0..=0x1f => Ok(Buttons(bits as u8)),
+		_ => Err(DecodeError::Malformed),
 	}
+}
 
-	fn array<const N: usize>(&mut self) -> Result<[u8; N], Malformed> {
-		let mut out = [0; N];
-		out.copy_from_slice(self.take(N)?);
-		Ok(out)
+impl From<[u32; 2]> for pb::Size {
+	fn from([width, height]: [u32; 2]) -> Self {
+		Self { width, height }
 	}
+}
 
-	fn u8(&mut self) -> Result<u8, Malformed> {
-		Ok(self.take(1)?[0])
+impl From<pb::Size> for [u32; 2] {
+	fn from(size: pb::Size) -> Self {
+		[size.width, size.height]
 	}
+}
 
-	fn bool(&mut self) -> Result<bool, Malformed> {
-		match self.u8()? {
-			0 => Ok(false),
-			1 => Ok(true),
-			_ => Err(Malformed),
-		}
-	}
-
-	fn u16(&mut self) -> Result<u16, Malformed> {
-		self.array().map(u16::from_le_bytes)
-	}
-
-	fn u32(&mut self) -> Result<u32, Malformed> {
-		self.array().map(u32::from_le_bytes)
-	}
-
-	fn u64(&mut self) -> Result<u64, Malformed> {
-		self.array().map(u64::from_le_bytes)
-	}
-
-	fn f32(&mut self) -> Result<f32, Malformed> {
-		self.u32().map(f32::from_bits)
-	}
-
-	/// A count, bounded by the bytes left (each item takes at least one).
-	fn len(&mut self) -> Result<usize, Malformed> {
-		let n = self.u32()? as usize;
-		if n > self.0.len() {
-			return Err(Malformed);
-		}
-		Ok(n)
-	}
-
-	fn bytes(&mut self) -> Result<Vec<u8>, Malformed> {
-		let n = self.u32()? as usize;
-		Ok(self.take(n)?.to_vec())
-	}
-
-	fn string(&mut self) -> Result<String, Malformed> {
-		String::from_utf8(self.bytes()?).map_err(|_| Malformed)
-	}
-
-	fn size(&mut self) -> Result<[u32; 2], Malformed> {
-		Ok([self.u32()?, self.u32()?])
-	}
-
-	fn rect(&mut self) -> Result<Rect, Malformed> {
-		Ok(Rect {
-			x:      self.u32()?,
-			y:      self.u32()?,
-			width:  self.u32()?,
-			height: self.u32()?,
-		})
-	}
-
-	/// Modifiers: no bits beyond the four [`Mods`] knows.
-	fn mods(&mut self) -> Result<Mods, Malformed> {
-		match self.u8()? {
-			bits @ 0..=0x0f => Ok(Mods(bits)),
-			_ => Err(Malformed),
+impl From<&Display> for pb::Display {
+	fn from(d: &Display) -> Self {
+		Self {
+			id:      d.id.clone(),
+			name:    d.name.clone(),
+			width:   d.width,
+			height:  d.height,
+			scale:   d.scale,
+			primary: d.primary,
 		}
 	}
+}
 
-	/// Buttons: no bits beyond [`crate::Button::ALL`].
-	fn buttons(&mut self) -> Result<Buttons, Malformed> {
-		match self.u8()? {
-			bits @ 0..=0x1f => Ok(Buttons(bits)),
-			_ => Err(Malformed),
+impl From<pb::Display> for Display {
+	fn from(pb: pb::Display) -> Self {
+		Self {
+			id:      pb.id,
+			name:    pb.name,
+			width:   pb.width,
+			height:  pb.height,
+			scale:   pb.scale,
+			primary: pb.primary,
 		}
 	}
+}
 
-	fn opt<T>(
-		&mut self,
-		f: impl FnOnce(&mut Self) -> Result<T, Malformed>,
-	) -> Result<Option<T>, Malformed> {
-		match self.u8()? {
-			0 => Ok(None),
-			1 => f(self).map(Some),
-			_ => Err(Malformed),
-		}
-	}
-
-	fn display(&mut self) -> Result<Display, Malformed> {
-		Ok(Display {
-			id:      self.string()?,
-			name:    self.string()?,
-			width:   self.u32()?,
-			height:  self.u32()?,
-			scale:   self.f32()?,
-			primary: self.bool()?,
-		})
-	}
-
-	fn failure(&mut self) -> Result<Failure, Malformed> {
-		let kind = match self.u8()? {
-			0 => FailureKind::CapturePermission,
-			1 => FailureKind::InputPermission,
-			2 => FailureKind::Unsupported,
-			3 => FailureKind::DisplayGone,
-			4 => FailureKind::Other,
-			_ => return Err(Malformed),
+impl From<&Failure> for pb::Failure {
+	fn from(f: &Failure) -> Self {
+		let kind = match f.kind {
+			FailureKind::CapturePermission => pb::FailureKind::CapturePermission,
+			FailureKind::InputPermission => pb::FailureKind::InputPermission,
+			FailureKind::Unsupported => pb::FailureKind::Unsupported,
+			FailureKind::DisplayGone => pb::FailureKind::DisplayGone,
+			FailureKind::Other => pb::FailureKind::Other,
 		};
-		Ok(Failure { kind, message: self.string()? })
+		Self { kind: kind as i32, message: f.message.clone() }
 	}
+}
 
-	const fn end(&self) -> Result<(), Malformed> {
-		if self.0.is_empty() {
-			Ok(())
-		} else {
-			Err(Malformed)
+impl TryFrom<pb::Failure> for Failure {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::Failure) -> Result<Self, DecodeError> {
+		let kind = match enum_of(pb.kind, pb::FailureKind::Unspecified)? {
+			pb::FailureKind::Unspecified => unreachable!("enum_of rejects it"),
+			pb::FailureKind::CapturePermission => FailureKind::CapturePermission,
+			pb::FailureKind::InputPermission => FailureKind::InputPermission,
+			pb::FailureKind::Unsupported => FailureKind::Unsupported,
+			pb::FailureKind::DisplayGone => FailureKind::DisplayGone,
+			pb::FailureKind::Other => FailureKind::Other,
+		};
+		Ok(Self { kind, message: pb.message })
+	}
+}
+
+/// The failure a message requires; `Malformed` when it is missing.
+fn failure_of(failure: Option<pb::Failure>) -> Result<Failure, DecodeError> {
+	failure.ok_or(DecodeError::Malformed)?.try_into()
+}
+
+impl From<Rect> for pb::Rect {
+	fn from(r: Rect) -> Self {
+		Self { x: r.x, y: r.y, width: r.width, height: r.height }
+	}
+}
+
+impl From<pb::Rect> for Rect {
+	fn from(pb: pb::Rect) -> Self {
+		Self { x: pb.x, y: pb.y, width: pb.width, height: pb.height }
+	}
+}
+
+impl From<&Tile> for pb::Tile {
+	fn from(t: &Tile) -> Self {
+		let data = match &t.data {
+			TileData::Solid(Rgb8([r, g, b])) => tile::Data::Solid(u32::from_be_bytes([0, *r, *g, *b])),
+			TileData::Lz4(bytes) => tile::Data::Lz4(bytes.clone()),
+			TileData::Jpeg(bytes) => tile::Data::Jpeg(bytes.clone()),
+		};
+		Self { rect: Some(t.rect.into()), data: Some(data) }
+	}
+}
+
+impl TryFrom<pb::Tile> for Tile {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::Tile) -> Result<Self, DecodeError> {
+		let data = match pb.data.ok_or(DecodeError::Malformed)? {
+			tile::Data::Solid(packed) => {
+				let [_, r, g, b] = packed.to_be_bytes();
+				TileData::Solid(Rgb8([r, g, b]))
+			},
+			tile::Data::Lz4(bytes) => TileData::Lz4(bytes),
+			tile::Data::Jpeg(bytes) => TileData::Jpeg(bytes),
+		};
+		Ok(Self { rect: pb.rect.ok_or(DecodeError::Malformed)?.into(), data })
+	}
+}
+
+impl From<&Cursor> for pb::Cursor {
+	fn from(c: &Cursor) -> Self {
+		Self {
+			width:     c.width,
+			height:    c.height,
+			hotspot_x: c.hotspot[0],
+			hotspot_y: c.hotspot[1],
+			rgba:      c.rgba.clone(),
 		}
+	}
+}
+
+impl TryFrom<pb::Cursor> for Cursor {
+	type Error = DecodeError;
+
+	/// Pixels that do not fill `width × height` are malformed.
+	fn try_from(pb: pb::Cursor) -> Result<Self, DecodeError> {
+		if pb.rgba.len() as u64 != u64::from(pb.width) * u64::from(pb.height) * 4 {
+			return Err(DecodeError::Malformed);
+		}
+		Ok(Self {
+			width:   pb.width,
+			height:  pb.height,
+			hotspot: [pb.hotspot_x, pb.hotspot_y],
+			rgba:    pb.rgba,
+		})
+	}
+}
+
+impl From<&Request> for pb::Request {
+	fn from(request: &Request) -> Self {
+		use request::Kind;
+		let kind = match request {
+			Request::Open(open) => Kind::Open(request::Open {
+				display: open.display.clone(),
+				fit:     open.fit.map(Into::into),
+				lossy:   open.lossy,
+			}),
+			Request::Fit(fit) => Kind::Fit(request::Fit { size: fit.map(Into::into) }),
+			Request::Ack(seq) => Kind::Ack(request::Ack { seq: *seq }),
+			Request::Pointer { x, y, buttons, mods } => Kind::Pointer(request::Pointer {
+				x:       *x,
+				y:       *y,
+				buttons: u32::from(buttons.0),
+				mods:    u32::from(mods.0),
+			}),
+			Request::Wheel { x, y, dx, dy, lines, mods } => Kind::Wheel(request::Wheel {
+				x:     *x,
+				y:     *y,
+				dx:    *dx,
+				dy:    *dy,
+				lines: *lines,
+				mods:  u32::from(mods.0),
+			}),
+			Request::Key { code, down, mods } => Kind::Key(request::Key {
+				code: u32::from(code.0),
+				down: *down,
+				mods: u32::from(mods.0),
+			}),
+			Request::Text(text) => Kind::Text(request::Text { text: text.clone() }),
+			Request::Clipboard(text) => Kind::Clipboard(request::Clipboard { text: text.clone() }),
+			Request::Release => Kind::Release(request::Release {}),
+			Request::Close => Kind::Close(request::Close {}),
+		};
+		Self { kind: Some(kind) }
+	}
+}
+
+impl TryFrom<pb::Request> for Request {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::Request) -> Result<Self, DecodeError> {
+		use request::Kind;
+		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
+			Kind::Open(m) => Self::Open(Open {
+				display: m.display,
+				fit:     m.fit.map(Into::into),
+				lossy:   m.lossy,
+			}),
+			Kind::Fit(m) => Self::Fit(m.size.map(Into::into)),
+			Kind::Ack(m) => Self::Ack(m.seq),
+			Kind::Pointer(m) => Self::Pointer {
+				x:       m.x,
+				y:       m.y,
+				buttons: buttons_of(m.buttons)?,
+				mods:    mods_of(m.mods)?,
+			},
+			Kind::Wheel(m) => Self::Wheel {
+				x:     m.x,
+				y:     m.y,
+				dx:    m.dx,
+				dy:    m.dy,
+				lines: m.lines,
+				mods:  mods_of(m.mods)?,
+			},
+			Kind::Key(m) => {
+				Self::Key { code: Code(u16_of(m.code)?), down: m.down, mods: mods_of(m.mods)? }
+			},
+			Kind::Text(m) => Self::Text(m.text),
+			Kind::Clipboard(m) => Self::Clipboard(m.text),
+			Kind::Release(request::Release {}) => Self::Release,
+			Kind::Close(request::Close {}) => Self::Close,
+		})
+	}
+}
+
+impl From<&Event> for pb::Event {
+	fn from(event: &Event) -> Self {
+		use event::Kind;
+		let kind = match event {
+			Event::Host { os, displays } => Kind::Host(event::Host {
+				os:       match os {
+					Os::Mac => pb::Os::Mac,
+					Os::Windows => pb::Os::Windows,
+					Os::Linux => pb::Os::Linux,
+				} as i32,
+				displays: displays.iter().map(pb::Display::from).collect(),
+			}),
+			Event::Started { display, width, height } => Kind::Started(event::Started {
+				display: Some(display.into()),
+				width:   *width,
+				height:  *height,
+			}),
+			Event::Frame { seq, tiles } => Kind::Frame(event::Frame {
+				seq:   *seq,
+				tiles: tiles.iter().map(pb::Tile::from).collect(),
+			}),
+			Event::Cursor(cursor) => {
+				Kind::Cursor(event::CursorShape { cursor: cursor.as_ref().map(pb::Cursor::from) })
+			},
+			Event::CursorAt { x, y } => Kind::CursorAt(event::CursorAt { x: *x, y: *y }),
+			Event::Clipboard(text) => Kind::Clipboard(event::Clipboard { text: text.clone() }),
+			Event::Input(failure) => {
+				Kind::Input(event::Input { failure: failure.as_ref().map(pb::Failure::from) })
+			},
+			Event::Failed(failure) => Kind::Failed(event::Failed { failure: Some(failure.into()) }),
+		};
+		Self { kind: Some(kind) }
+	}
+}
+
+impl TryFrom<pb::Event> for Event {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::Event) -> Result<Self, DecodeError> {
+		use event::Kind;
+		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
+			Kind::Host(m) => Self::Host {
+				os:       match enum_of(m.os, pb::Os::Unspecified)? {
+					pb::Os::Unspecified => unreachable!("enum_of rejects it"),
+					pb::Os::Mac => Os::Mac,
+					pb::Os::Windows => Os::Windows,
+					pb::Os::Linux => Os::Linux,
+				},
+				displays: m.displays.into_iter().map(Display::from).collect(),
+			},
+			Kind::Started(m) => Self::Started {
+				display: m.display.ok_or(DecodeError::Malformed)?.into(),
+				width:   m.width,
+				height:  m.height,
+			},
+			Kind::Frame(m) => Self::Frame {
+				seq:   m.seq,
+				tiles: m
+					.tiles
+					.into_iter()
+					.map(Tile::try_from)
+					.collect::<Result<_, _>>()?,
+			},
+			Kind::Cursor(m) => Self::Cursor(m.cursor.map(Cursor::try_from).transpose()?),
+			Kind::CursorAt(m) => Self::CursorAt { x: m.x, y: m.y },
+			Kind::Clipboard(m) => Self::Clipboard(m.text),
+			Kind::Input(m) => Self::Input(m.failure.map(Failure::try_from).transpose()?),
+			Kind::Failed(m) => Self::Failed(failure_of(m.failure)?),
+		})
 	}
 }
 
@@ -688,7 +615,9 @@ mod tests {
 		vec![
 			Event::Host { os: Os::Linux, displays: vec![display(), Display::default()] },
 			Event::Host { os: Os::Windows, displays: vec![] },
+			Event::Host { os: Os::Mac, displays: vec![] },
 			Event::Started { display: display(), width: 1920, height: 1080 },
+			Event::Started { display: Display::default(), width: 0, height: 0 },
 			Event::Frame { seq: 7, tiles: vec![] },
 			Event::Frame {
 				seq:   8,
@@ -698,12 +627,20 @@ mod tests {
 						data: TileData::Solid(Rgb8([1, 2, 3])),
 					},
 					Tile {
+						rect: Rect { x: 0, y: 0, width: 0, height: 0 },
+						data: TileData::Solid(Rgb8([0, 0, 0])),
+					},
+					Tile {
 						rect: Rect { x: 64, y: 0, width: 64, height: 64 },
 						data: TileData::Lz4(vec![9; 40]),
 					},
 					Tile {
 						rect: Rect { x: 128, y: 0, width: 3, height: 5 },
 						data: TileData::Jpeg(vec![0xff, 0xd8, 0, 0xff, 0xd9]),
+					},
+					Tile {
+						rect: Rect { x: 128, y: 0, width: 3, height: 5 },
+						data: TileData::Jpeg(vec![]),
 					},
 				],
 			},
@@ -714,6 +651,7 @@ mod tests {
 				hotspot: [1, 0],
 				rgba:    vec![0, 0, 0, 255, 255, 255, 255, 128],
 			})),
+			Event::Cursor(Some(Cursor { width: 0, height: 0, hotspot: [0, 0], rgba: vec![] })),
 			Event::CursorAt { x: 100.5, y: 3.0 },
 			Event::Clipboard("copied ✂".into()),
 			Event::Input(None),
@@ -756,63 +694,89 @@ mod tests {
 	}
 
 	#[test]
-	fn truncated_and_trailing_bytes_are_malformed() {
-		for request in requests() {
-			let mut bytes = encoded(&request, Request::encode);
-			for n in 0..bytes.len() {
-				assert_eq!(Request::decode(&bytes[..n]), Err(Malformed), "{request:?} cut at {n}");
-			}
-			bytes.push(0);
-			assert_eq!(Request::decode(&bytes), Err(Malformed), "{request:?} with a trailing byte");
-		}
-		for event in events() {
-			let mut bytes = encoded(&event, Event::encode);
-			for n in 0..bytes.len() {
-				assert_eq!(Event::decode(&bytes[..n]), Err(Malformed), "{event:?} cut at {n}");
-			}
-			bytes.push(0);
-			assert_eq!(Event::decode(&bytes), Err(Malformed), "{event:?} with a trailing byte");
+	fn garbage_is_malformed() {
+		for bytes in [&[0xff, 0xff, 0xff, 0xff][..], &[0x0a, 0x7f], &[0x08]] {
+			assert_eq!(Request::decode(bytes), Err(DecodeError::Malformed), "{bytes:?}");
+			assert_eq!(Event::decode(bytes), Err(DecodeError::Malformed), "{bytes:?}");
 		}
 	}
 
 	#[test]
-	fn unknown_values_are_malformed() {
-		// Unknown message tags.
-		assert_eq!(Request::decode(&[10]), Err(Malformed));
-		assert_eq!(Event::decode(&[8]), Err(Malformed));
-		// A bool that is neither 0 nor 1 (`Open.lossy`).
-		assert_eq!(Request::decode(&[0, 0, 0, 2]), Err(Malformed));
-		// An option tag that is neither 0 nor 1.
-		assert_eq!(Request::decode(&[1, 2]), Err(Malformed));
-		// Modifier and button bits nobody defined.
-		let pointer = |buttons: u8, mods: u8| {
-			let mut bytes = vec![3];
-			bytes.extend_from_slice(&[0; 8]);
-			bytes.extend_from_slice(&[buttons, mods]);
-			Request::decode(&bytes)
+	fn newer_kinds_and_values_are_unknown() {
+		let none = pb::Request { kind: None };
+		assert_eq!(Request::decode(&none.encode_to_vec()), Err(DecodeError::Unknown));
+		let none = pb::Event { kind: None };
+		assert_eq!(Event::decode(&none.encode_to_vec()), Err(DecodeError::Unknown));
+		// A `oneof` number this build has no variant for: prost keeps it
+		// out of `kind`.
+		let mut newer = vec![];
+		prost::encoding::encode_key(99, prost::encoding::WireType::LengthDelimited, &mut newer);
+		prost::encoding::encode_varint(0, &mut newer);
+		assert_eq!(Request::decode(&newer), Err(DecodeError::Unknown));
+		assert_eq!(Event::decode(&newer), Err(DecodeError::Unknown));
+		// Enum values past the schema.
+		let os =
+			pb::Event { kind: Some(event::Kind::Host(event::Host { os: 77, displays: vec![] })) };
+		assert_eq!(Event::decode(&os.encode_to_vec()), Err(DecodeError::Unknown));
+		let failed = pb::Event {
+			kind: Some(event::Kind::Failed(event::Failed {
+				failure: Some(pb::Failure { kind: 77, message: String::new() }),
+			})),
+		};
+		assert_eq!(Event::decode(&failed.encode_to_vec()), Err(DecodeError::Unknown));
+	}
+
+	#[test]
+	fn broken_values_are_malformed() {
+		// Unspecified where a value is required.
+		let os = pb::Event { kind: Some(event::Kind::Host(event::Host { os: 0, displays: vec![] })) };
+		assert_eq!(Event::decode(&os.encode_to_vec()), Err(DecodeError::Malformed));
+		let input = pb::Event {
+			kind: Some(event::Kind::Input(event::Input {
+				failure: Some(pb::Failure { kind: 0, message: "x".into() }),
+			})),
+		};
+		assert_eq!(Event::decode(&input.encode_to_vec()), Err(DecodeError::Malformed));
+		// Required parts missing.
+		let started = pb::Event {
+			kind: Some(event::Kind::Started(event::Started { display: None, width: 1, height: 1 })),
+		};
+		assert_eq!(Event::decode(&started.encode_to_vec()), Err(DecodeError::Malformed));
+		let failed = pb::Event { kind: Some(event::Kind::Failed(event::Failed { failure: None })) };
+		assert_eq!(Event::decode(&failed.encode_to_vec()), Err(DecodeError::Malformed));
+		let frame = |tile: pb::Tile| pb::Event {
+			kind: Some(event::Kind::Frame(event::Frame { seq: 1, tiles: vec![tile] })),
+		};
+		let no_rect = frame(pb::Tile { rect: None, data: Some(tile::Data::Solid(0)) });
+		assert_eq!(Event::decode(&no_rect.encode_to_vec()), Err(DecodeError::Malformed));
+		let no_data = frame(pb::Tile { rect: Some(pb::Rect::default()), data: None });
+		assert_eq!(Event::decode(&no_data.encode_to_vec()), Err(DecodeError::Malformed));
+		// Modifier and button bits nobody defined, a key code past `u16`.
+		let pointer = |buttons: u32, mods: u32| {
+			let pb = pb::Request {
+				kind: Some(request::Kind::Pointer(request::Pointer { x: 0.0, y: 0.0, buttons, mods })),
+			};
+			Request::decode(&pb.encode_to_vec())
 		};
 		assert!(pointer(0x1f, 0x0f).is_ok());
-		assert_eq!(pointer(0x20, 0), Err(Malformed));
-		assert_eq!(pointer(0, 0x10), Err(Malformed));
-		// Text that is not UTF-8.
-		assert_eq!(Request::decode(&[6, 1, 0, 0, 0, 0xff]), Err(Malformed));
-		// An unknown OS, tile encoding and failure kind.
-		assert_eq!(Event::decode(&[0, 3, 0, 0, 0, 0]), Err(Malformed));
-		let mut frame = vec![2];
-		frame.extend_from_slice(&1u64.to_le_bytes());
-		frame.extend_from_slice(&1u32.to_le_bytes());
-		frame.extend_from_slice(&[0; 16]);
-		frame.extend_from_slice(&[3, 0, 0, 0, 0]);
-		assert_eq!(Event::decode(&frame), Err(Malformed));
-		assert_eq!(Event::decode(&[7, 5, 0, 0, 0, 0]), Err(Malformed));
-		// A count larger than the bytes left.
-		assert_eq!(Event::decode(&[0, 0, 0xff, 0xff, 0xff, 0xff]), Err(Malformed));
+		assert_eq!(pointer(0x20, 0), Err(DecodeError::Malformed));
+		assert_eq!(pointer(0, 0x10), Err(DecodeError::Malformed));
+		let key = pb::Request {
+			kind: Some(request::Kind::Key(request::Key { code: 0x1_0000, down: true, mods: 0 })),
+		};
+		assert_eq!(Request::decode(&key.encode_to_vec()), Err(DecodeError::Malformed));
 		// A cursor whose pixels do not fill it.
-		let mut cursor = vec![3, 1];
-		for v in [2u32, 2, 0, 0, 4] {
-			cursor.extend_from_slice(&v.to_le_bytes());
-		}
-		cursor.extend_from_slice(&[0; 4]);
-		assert_eq!(Event::decode(&cursor), Err(Malformed));
+		let cursor = pb::Event {
+			kind: Some(event::Kind::Cursor(event::CursorShape {
+				cursor: Some(pb::Cursor {
+					width:     2,
+					height:    2,
+					hotspot_x: 0,
+					hotspot_y: 0,
+					rgba:      vec![0; 4],
+				}),
+			})),
+		};
+		assert_eq!(Event::decode(&cursor.encode_to_vec()), Err(DecodeError::Malformed));
 	}
 }

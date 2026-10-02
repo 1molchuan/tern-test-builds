@@ -1,0 +1,86 @@
+// The network service's authentication handshake: what a remote client
+// says on its control stream before it is authenticated (`ClientMsg`) and
+// what the server answers (`ServerMsg`). From `Accepted` on the stream
+// carries the daemon protocol (`daemon.proto`).
+// `crates/tern/src/daemon/remote/proto.rs` is the Rust side: its enums are
+// the API, this schema the bytes between builds.
+//
+// Compatibility. Every frame is one `ClientMsg` or `ServerMsg`, and a
+// build never refuses another build's: fields it does not know are
+// skipped, fields the sender does not know read as their defaults, and a
+// message kind it does not know is ignored. So:
+//
+// - Add a field: a new number, never a reused or renumbered one, and a
+//   default (0, empty, false, unset) that means what an older sender meant.
+// - Add a message kind: a new `oneof` number. An older peer ignores it, so
+//   whoever sends one that expects an answer first checks the peer's
+//   version (`Hello.version`).
+// - Add an enum value: an older peer ignores the whole message, as for an
+//   unknown kind.
+// - Never change a field's type or meaning; retire a field by reserving
+//   its number instead.
+//
+// `remote::proto::VERSION` is the handshake's version: bump it with each
+// such addition. The signed transcript (`remote::auth::transcript`) does
+// not depend on this encoding.
+syntax = "proto3";
+
+package tern.remote;
+
+import "daemon.proto";
+
+// What a client says before it is authenticated.
+message ClientMsg {
+  // The opening.
+  message Hello {
+    // `remote::proto::VERSION` as the client knows it.
+    uint32 version = 1;
+    // The local user to act as; the policy's default when unset.
+    optional string user = 2;
+    // Try the peer's Tailscale identity first.
+    bool tailscale = 3;
+    // SSH public keys (OpenSSH format) the client can sign with.
+    repeated string keys = 4;
+    // The chain the client already carries (claimed).
+    repeated tern.daemon.Hop prior = 5;
+  }
+  // The signature the challenge asked for.
+  message Proof {
+    // An SSHSIG in PEM.
+    string signature = 1;
+  }
+
+  oneof kind {
+    Hello hello = 1;
+    Proof proof = 2;
+  }
+}
+
+// What the server answers before the client is authenticated.
+message ServerMsg {
+  // Sign the transcript with offered key `key`.
+  message Challenge {
+    // Fresh random bytes, exactly 32.
+    bytes nonce = 1;
+    // Index into the hello's `keys`.
+    uint32 key = 2;
+    // The user the proof is for (the default when the hello named none).
+    string user = 3;
+  }
+  // Authenticated: the daemon protocol starts.
+  message Accepted {
+    // The chain, as the daemon records it.
+    tern.daemon.Identity identity = 1;
+  }
+  // Not authenticated; the connection closes.
+  message Denied {
+    // A reason safe to tell an unauthenticated peer.
+    string reason = 1;
+  }
+
+  oneof kind {
+    Challenge challenge = 1;
+    Accepted accepted = 2;
+    Denied denied = 3;
+  }
+}

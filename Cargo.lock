@@ -6806,6 +6806,9 @@ dependencies = [
  "libc",
  "memchr",
  "parking_lot",
+ "prost",
+ "prost-build",
+ "protox",
  "rustc-hash 2.1.3",
  "stencil-platform",
  "stencil-vcs",
@@ -7070,6 +7073,9 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-screen-capture-kit",
  "parking_lot",
+ "prost",
+ "prost-build",
+ "protox",
  "stencil-color",
  "stencil-image",
  "tracing",
@@ -7126,6 +7132,7 @@ dependencies = [
 name = "stencil-term"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.23.1",
  "bytemuck",
  "kanal",
@@ -7135,6 +7142,9 @@ dependencies = [
  "parking_lot",
  "png",
  "portable-pty",
+ "prost",
+ "prost-build",
+ "protox",
  "regex",
  "serde_json",
  "sha2 0.10.9",

@@ -87,6 +87,9 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 	}
 }
 
+#[cfg(unix)]
+mod handoff;
+
 /// How long the daemon lingers with no window and nothing running.
 const IDLE_EXIT: Duration = Duration::from_secs(10);
 /// How often the daemon checks that its socket is still its own.
@@ -401,6 +404,15 @@ struct Daemon {
 	/// A local window asked it to stop ([`Request::Stop`]): the loop ends
 	/// as on a stop signal.
 	stopping:   bool,
+	/// A local window asked it to become another build
+	/// ([`Request::Upgrade`]): the client, its question's id and the
+	/// executable.
+	upgrade:    Option<(u64, u64, String)>,
+	/// The lock file and listening socket a `tern daemon` process keeps
+	/// open across the `exec` of an upgrade (`None` in process: tests and
+	/// stand-ins never `exec`).
+	#[cfg(unix)]
+	held:       Option<(RawFd, RawFd)>,
 	/// The note channel, for Files tree engines' wakes (and on Windows
 	/// panes' reader and exit threads).
 	notes:      Arc<Notes>,
@@ -437,29 +449,59 @@ enum End {
 /// # Errors
 /// When the socket or its lock cannot be set up.
 pub fn serve(socket: &Path) -> io::Result<()> {
-	serve_with(socket, false).map(drop)
+	serve_with(socket, Host::InProcess).map(drop)
 }
 
 /// Serves on `socket` as the `tern daemon` process: [`serve`], and on Unix
 /// SIGTERM, SIGHUP and SIGINT, like a window's [`Request::Stop`], write the
 /// state one last time (kept for the next daemon) and end it early; the
-/// signal that did is returned.
+/// signal that did is returned. A local window may have it become another
+/// build in place ([`Request::Upgrade`]): the image that build starts is
+/// given the handoff file `handoff` names, and takes the socket and every
+/// pane over from it.
 ///
 /// # Errors
 /// When the socket, its lock or the signal handlers cannot be set up.
-pub(super) fn serve_process(socket: &Path) -> io::Result<Option<i32>> {
-	serve_with(socket, true)
+pub(super) fn serve_process(socket: &Path, handoff: Option<&Path>) -> io::Result<Option<i32>> {
+	serve_with(socket, Host::Process(handoff))
 }
 
-/// [`serve`], catching the stop signals when `signals` (a process of its
-/// own) says; the signal that stopped it, if one did.
-fn serve_with(socket: &Path, signals: bool) -> io::Result<Option<i32>> {
-	let Some((claim, listener)) = transport::bind(socket)? else {
+/// Where a daemon runs.
+#[derive(Clone, Copy)]
+enum Host<'a> {
+	/// Inside another program (tests, stand-ins): no stop signals, never an
+	/// `exec`.
+	InProcess,
+	/// As `tern daemon`, with the handoff file an upgrade left it, if any.
+	Process(Option<&'a Path>),
+}
+
+/// [`serve`] as `host` says; the signal that stopped it, if one did.
+fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
+	let process = matches!(host, Host::Process(_));
+	let (claimed, handoff): (_, Option<wire::Handoff>) = match host {
+		#[cfg(unix)]
+		Host::Process(Some(path)) => match handoff::take(path) {
+			Some(taken) => match transport::adopt(socket, taken.lock, taken.listener) {
+				Ok(claimed) => (Some(claimed), Some(taken)),
+				Err(error) => {
+					tracing::error!(error = %error, "cannot take over the daemon's socket");
+					handoff::release(&taken);
+					(transport::bind(socket)?, None)
+				},
+			},
+			None => (transport::bind(socket)?, None),
+		},
+		_ => (transport::bind(socket)?, None),
+	};
+	let Some((claim, listener)) = claimed else {
 		return Ok(None);
 	};
-	tracing::info!(path = %socket.display(), "daemon started");
+	tracing::info!(path = %socket.display(), handed = handoff.is_some(), "daemon started");
+	#[cfg(unix)]
+	let held = process.then(|| transport::descriptors(&claim, &listener));
 	let (wakeup, notes) = channel()?;
-	if signals {
+	if process {
 		#[cfg(unix)]
 		stop::catch(&notes.poke)?;
 	}
@@ -474,15 +516,25 @@ fn serve_with(socket: &Path, signals: bool) -> io::Result<Option<i32>> {
 			.expect("cannot start daemon blob cache pruning");
 	}
 	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes.try_clone()?);
+	#[cfg(unix)]
+	{
+		daemon.held = held;
+	}
 	// Panes started before any window says (restored ones, scripts') follow
 	// the settings.
 	let settings = Settings::load();
 	daemon.surfaces = surfaces_of(&settings);
 	daemon.scrollback = settings.scrollback_lines;
 	accept(listener, notes)?;
-	// Holding the socket, a state file left is a crashed daemon's.
-	if let Some(saved) = daemon.store.load() {
-		daemon.restore(saved);
+	match handoff {
+		#[cfg(unix)]
+		Some(handoff) => daemon.take_over(handoff),
+		// Holding the socket, a state file left is a crashed daemon's.
+		_ => {
+			if let Some(saved) = daemon.store.load() {
+				daemon.restore(saved);
+			}
+		},
 	}
 	let end = daemon.run(wakeup, &claim);
 	let signal = if let End::Stopped(signal) = end {
@@ -634,11 +686,21 @@ impl Daemon {
 			relaid: false,
 			saved_at: None,
 			stopping: false,
+			upgrade: None,
+			#[cfg(unix)]
+			held: None,
 			notes: Arc::new(notes),
 			files,
 			notes_told: false,
 			relay: Relay::default(),
 		}
+	}
+
+	/// A daemon on Windows cannot become another build in place (no
+	/// `exec`): why, for [`Request::Upgrade`].
+	#[cfg(windows)]
+	fn hand_over(&mut self, _exe: &str) -> String {
+		String::from("a daemon on Windows cannot upgrade in place")
 	}
 
 	/// Hands the file hub the notes the structure names, the first time
@@ -745,6 +807,12 @@ impl Daemon {
 			}
 			if self.stopping {
 				return End::Stopped(None);
+			}
+			if let Some((from, id, exe)) = self.upgrade.take() {
+				// Back only when it failed.
+				let error = self.hand_over(&exe);
+				tracing::warn!(error = %error, "cannot hand the daemon over");
+				self.send(from, &Reply::Error { id, error });
 			}
 			if checked.elapsed() >= CLAIM_CHECK {
 				if !claim.held() {
@@ -896,10 +964,13 @@ impl Daemon {
 	/// reported (`None` until a window sent a structure: panes without one
 	/// are nobody's to restore).
 	fn state(&self) -> Option<State> {
+		(!self.layouts.is_empty()).then(|| self.snapshot(state::PANE_HISTORY_CAP))
+	}
+
+	/// Everything [`Daemon::state`] keeps, each scrollback's newest
+	/// `history_cap` bytes (`usize::MAX`: whole), structure or not.
+	fn snapshot(&self, history_cap: usize) -> State {
 		let _span = tracing::debug_span!("daemon_snapshot", count = self.panes.len()).entered();
-		if self.layouts.is_empty() {
-			return None;
-		}
 		let panes = self
 			.panes
 			.iter()
@@ -930,17 +1001,17 @@ impl Daemon {
 					keep_open: p.keep_open,
 					prompt: p.prompt,
 					screen: Bytes::from(screen.save()),
-					history: Bytes::from(screen.save_history_within(state::PANE_HISTORY_CAP)),
+					history: Bytes::from(screen.save_history_within(history_cap)),
 				}
 			})
 			.collect();
-		Some(State {
+		State {
 			next_block: self.next_block,
 			layouts: self.layouts.clone(),
 			theme: self.theme,
 			surfaces: self.told.then_some(self.surfaces),
 			panes,
-		})
+		}
 	}
 
 	/// Takes over what a crashed daemon saved: its structure for the next
@@ -1249,6 +1320,18 @@ impl Daemon {
 					.clients
 					.get(&from)
 					.is_some_and(|c| c.kind == ClientKind::Window);
+			},
+			Request::Upgrade { id, exe } => {
+				if self
+					.clients
+					.get(&from)
+					.is_some_and(|c| c.kind == ClientKind::Window)
+				{
+					self.upgrade = Some((from, id, exe));
+				} else {
+					let error = String::from("only a window on this machine may upgrade the daemon");
+					self.send(from, &Reply::Error { id, error });
+				}
 			},
 			Request::ListDir { id, path, depth, dirs_only } => {
 				self.list(from, id, &path, depth, dirs_only);
@@ -1804,6 +1887,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::BrowserAnswer { .. } => "browser_answer",
 		Request::Browsers => "browsers",
 		Request::Stop => "stop",
+		Request::Upgrade { .. } => "upgrade",
 	}
 }
 

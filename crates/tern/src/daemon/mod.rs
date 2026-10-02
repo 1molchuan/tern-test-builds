@@ -47,6 +47,20 @@
 //! It offers each saved structure to the next window of its key, the login
 //! shells marked restored.
 //!
+//! # Upgrades
+//!
+//! A window restarting its daemon to run its own build (Restart session
+//! daemon) asks one of protocol 13 or later on Unix to
+//! [`Upgrade`](wire::Request::Upgrade): the daemon `exec`s the window's
+//! executable in place, keeping its lock file, its listening socket and
+//! every pane's controlling pseudoterminal open across it, and leaves its
+//! state with every scrollback whole in a handoff file beside the state
+//! file ([`wire::Handoff`]). The new image (`tern daemon --handoff PATH`)
+//! takes the socket and every pane over as they were: the programs stay
+//! the process's children and keep running, and windows reconnect to the
+//! same socket. A daemon that cannot (older, on Windows, or the `exec`
+//! failed) is stopped and restored as after a crash.
+//!
 //! # Protocol
 //!
 //! Frames of [`wire`] messages over the socket: each a little-endian `u32`
@@ -291,7 +305,9 @@ pub fn private_socket(dir: &std::path::Path) -> PathBuf {
 	dir.join("daemon.sock")
 }
 
-/// `tern daemon [--socket PATH]`: serves until nothing needs it.
+/// `tern daemon [--socket PATH] [--handoff PATH]`: serves until nothing
+/// needs it; `--handoff` names what the image before an upgrade in place
+/// left this one (the daemon passes it to itself).
 ///
 /// Exits when no window is attached and no
 /// program runs, when a window asks it to stop, or (on Unix) on
@@ -301,9 +317,11 @@ pub fn private_socket(dir: &std::path::Path) -> PathBuf {
 pub fn main() -> ExitCode {
 	let mut args = std::env::args().skip(2);
 	let mut socket = None;
+	let mut handoff = None;
 	while let Some(arg) = args.next() {
 		match arg.as_str() {
 			"--socket" => socket = args.next().map(PathBuf::from),
+			"--handoff" => handoff = args.next().map(PathBuf::from),
 			other => {
 				eprintln!("tern daemon: unknown argument {other}\nusage: tern daemon [--socket PATH]");
 				return ExitCode::from(2);
@@ -314,7 +332,7 @@ pub fn main() -> ExitCode {
 		eprintln!("tern daemon: no directory for the socket");
 		return ExitCode::FAILURE;
 	};
-	match server::serve_process(&socket) {
+	match server::serve_process(&socket, handoff.as_deref()) {
 		Ok(None) => ExitCode::SUCCESS,
 		Ok(Some(signal)) => ExitCode::from(u8::try_from(128 + signal).unwrap_or(u8::MAX)),
 		Err(error) => {

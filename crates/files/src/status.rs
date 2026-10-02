@@ -26,17 +26,6 @@ pub enum Status {
 }
 
 impl Status {
-	/// The status stored as `byte` (wire and persistence form).
-	pub const fn from_u8(byte: u8) -> Self {
-		match byte {
-			1 => Self::Untracked,
-			2 => Self::Staged,
-			3 => Self::Modified,
-			4 => Self::Conflicted,
-			_ => Self::Clean,
-		}
-	}
-
 	/// The glyph Tern's crumbs use for it (`●`, `+`, `?`, `!`), none when
 	/// clean.
 	pub const fn glyph(self) -> &'static str {

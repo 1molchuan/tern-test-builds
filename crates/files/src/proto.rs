@@ -2,20 +2,26 @@
 //!
 //! [`Request`]s in, [`Event`]s out, the same whether the engine runs in-process
 //! ([`crate::worker::Worker`]) or in a daemon on another host. Both encode
-//! to compact little-endian bytes ([`Request::encode`], [`Event::encode`])
-//! for the daemon's wire.
+//! to `stencil.files` protobuf (`proto/files.proto`, the schema between
+//! builds; `crate::pb` is its generated code) for the daemon's wire
+//! ([`Request::encode`], [`Event::encode`]). The enums here are the API;
+//! each converts to and from its message, and [`DecodeError`] tells a
+//! broken peer ([`DecodeError::Malformed`]) from a newer one
+//! ([`DecodeError::Unknown`]).
 //!
 //! Paths below the root ([`RelPath`]) are raw bytes, `/`-separated, empty
 //! for the root; paths in operations are absolute on the engine's host.
 
 use std::path::{Path, PathBuf};
 
+use prost::Message as _;
 use stencil_platform::Trashed;
 use stencil_vcs::WorktreeSummary;
 
 use crate::{
-	listing::Listing,
+	listing::{Flags, Kind, Listing},
 	ops::{Op, Outcome, UndoRecord},
+	pb,
 	status::{Status, StatusDelta},
 };
 
@@ -50,18 +56,6 @@ pub enum Prio {
 	Prefetch = 2,
 	/// A folder restored from the last session.
 	Restore  = 3,
-}
-
-impl Prio {
-	/// The priority stored as `byte`.
-	const fn from_u8(byte: u8) -> Self {
-		match byte {
-			1 => Self::Reveal,
-			2 => Self::Prefetch,
-			3 => Self::Restore,
-			_ => Self::Visible,
-		}
-	}
 }
 
 /// A file operation, or undoing one.
@@ -220,544 +214,582 @@ pub enum Event {
 	Live(bool),
 }
 
-/// Bytes that didn't decode.
+/// Why bytes did not decode to a message this build handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Malformed;
+pub enum DecodeError {
+	/// Not a message of this schema (bad protobuf, a required part
+	/// missing): the sender is broken.
+	Malformed,
+	/// A message kind or enum value this build does not know: a newer
+	/// peer's; ignore it.
+	Unknown,
+}
 
-impl std::fmt::Display for Malformed {
+impl std::fmt::Display for DecodeError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str("malformed files message")
+		f.write_str(match self {
+			Self::Malformed => "malformed files message",
+			Self::Unknown => "files message of a newer protocol",
+		})
 	}
 }
 
-impl std::error::Error for Malformed {}
+impl std::error::Error for DecodeError {}
 
 impl Request {
 	/// Appends the encoded request to `out`.
 	pub fn encode(&self, out: &mut Vec<u8>) {
-		let e = &mut Enc(out);
-		match self {
-			Self::Resolve { dir } => {
-				e.u8(0);
-				e.path(dir);
-			},
-			Self::Open { root, opts } => {
-				e.u8(1);
-				e.path(root);
-				e.opts(*opts);
-			},
-			Self::List { dir, prio } => {
-				e.u8(2);
-				e.bytes(dir);
-				e.u8(*prio as u8);
-			},
-			Self::Forget { dir } => {
-				e.u8(3);
-				e.bytes(dir);
-			},
-			Self::Filter { generation, query } => {
-				e.u8(4);
-				e.u32(*generation);
-				e.bytes(query.as_bytes());
-			},
-			Self::Op { id, change } => {
-				e.u8(5);
-				e.u32(*id);
-				match change {
-					Change::Run(op) => {
-						e.u8(0);
-						e.op(op);
-					},
-					Change::Revert(record) => {
-						e.u8(1);
-						e.record(record);
-					},
-				}
-			},
-			Self::SetOpts(opts) => {
-				e.u8(6);
-				e.opts(*opts);
-			},
-			Self::Shown(on) => {
-				e.u8(7);
-				e.u8(u8::from(*on));
-			},
-			Self::Refresh => e.u8(8),
-			Self::Close => e.u8(9),
-			Self::Watch(on) => {
-				e.u8(10);
-				e.u8(u8::from(*on));
-			},
-		}
+		pb::Request::from(self)
+			.encode(out)
+			.expect("a Vec has room for any message");
 	}
 
 	/// Decodes a whole request.
 	///
 	/// # Errors
-	/// Truncated, trailing or unknown bytes.
-	pub fn decode(bytes: &[u8]) -> Result<Self, Malformed> {
-		let d = &mut Dec(bytes);
-		let request = match d.u8()? {
-			0 => Self::Resolve { dir: d.path()? },
-			1 => Self::Open { root: d.path()?, opts: d.opts()? },
-			2 => Self::List { dir: d.bytes()?, prio: Prio::from_u8(d.u8()?) },
-			3 => Self::Forget { dir: d.bytes()? },
-			4 => Self::Filter { generation: d.u32()?, query: d.string()? },
-			5 => {
-				let id = d.u32()?;
-				let change = match d.u8()? {
-					0 => Change::Run(d.op()?),
-					1 => Change::Revert(d.record()?),
-					_ => return Err(Malformed),
-				};
-				Self::Op { id, change }
-			},
-			6 => Self::SetOpts(d.opts()?),
-			7 => Self::Shown(d.u8()? != 0),
-			8 => Self::Refresh,
-			9 => Self::Close,
-			10 => Self::Watch(d.u8()? != 0),
-			_ => return Err(Malformed),
-		};
-		d.end()?;
-		Ok(request)
+	/// [`DecodeError::Malformed`] for bytes that are not a request or miss
+	/// a required part, [`DecodeError::Unknown`] for a kind or value this
+	/// build does not know.
+	pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+		pb::Request::decode(bytes)
+			.map_err(|_| DecodeError::Malformed)?
+			.try_into()
 	}
 }
 
 impl Event {
 	/// Appends the encoded event to `out`.
 	pub fn encode(&self, out: &mut Vec<u8>) {
-		let e = &mut Enc(out);
-		match self {
-			Self::Resolved { dir, root } => {
-				e.u8(0);
-				e.path(dir);
-				e.path(root);
-			},
-			Self::Opened { root, repo, error } => {
-				e.u8(1);
-				e.path(root);
-				e.opt(repo.as_ref(), |e, p| e.path(p));
-				e.opt(error.as_ref(), |e, s| e.bytes(s.as_bytes()));
-			},
-			Self::Listed { dir, listing } => {
-				e.u8(2);
-				e.bytes(dir);
-				e.listing(listing);
-			},
-			Self::Delta { dir, added, removed } => {
-				e.u8(3);
-				e.bytes(dir);
-				e.listing(added);
-				e.u32(removed.len() as u32);
-				for (name, is_dir) in removed {
-					e.bytes(name);
-					e.u8(u8::from(*is_dir));
-				}
-			},
-			Self::Failed { dir, error } => {
-				e.u8(4);
-				e.bytes(dir);
-				e.bytes(error.as_bytes());
-			},
-			Self::Status { delta, summary, ms } => {
-				e.u8(5);
-				e.u32(ms.to_bits());
-				e.summary(summary);
-				for list in [&delta.changed, &delta.aggregates] {
-					e.u32(list.len() as u32);
-					for (path, status) in list {
-						e.bytes(path);
-						e.u8(*status as u8);
-					}
-				}
-				e.u32(delta.dirs.len() as u32);
-				for (path, on) in &delta.dirs {
-					e.bytes(path);
-					e.u8(u8::from(*on));
-				}
-			},
-			Self::Matches { generation, items, total, indexed, done, ms } => {
-				e.u8(6);
-				e.u32(*generation);
-				e.u32(items.len() as u32);
-				for m in items {
-					e.bytes(&m.path);
-					e.u8(u8::from(m.dir));
-					e.u32(m.score as u32);
-				}
-				e.u32(*total);
-				e.u32(*indexed);
-				e.u8(u8::from(*done));
-				e.u32(ms.to_bits());
-			},
-			Self::OpDone { id, outcome } => {
-				e.u8(7);
-				e.u32(*id);
-				e.opt(outcome.record.as_ref(), Enc::record);
-				e.paths(&outcome.done);
-				e.u32(outcome.errors.len() as u32);
-				for (path, error) in &outcome.errors {
-					e.path(path);
-					e.bytes(error.as_bytes());
-				}
-				e.paths(&outcome.touched);
-			},
-			Self::Live(on) => {
-				e.u8(8);
-				e.u8(u8::from(*on));
-			},
-		}
+		pb::Event::from(self)
+			.encode(out)
+			.expect("a Vec has room for any message");
 	}
 
 	/// Decodes a whole event.
 	///
 	/// # Errors
-	/// Truncated, trailing or unknown bytes.
-	pub fn decode(bytes: &[u8]) -> Result<Self, Malformed> {
-		let d = &mut Dec(bytes);
-		let event = match d.u8()? {
-			0 => Self::Resolved { dir: d.path()?, root: d.path()? },
-			1 => {
-				Self::Opened { root: d.path()?, repo: d.opt(Dec::path)?, error: d.opt(Dec::string)? }
-			},
-			2 => Self::Listed { dir: d.bytes()?, listing: d.listing()? },
-			3 => {
-				let dir = d.bytes()?;
-				let added = d.listing()?;
-				let n = d.len()?;
-				let mut removed = Vec::with_capacity(n);
-				for _ in 0..n {
-					removed.push((d.bytes()?, d.u8()? != 0));
-				}
-				Self::Delta { dir, added, removed }
-			},
-			4 => Self::Failed { dir: d.bytes()?, error: d.string()? },
-			5 => {
-				let ms = f32::from_bits(d.u32()?);
-				let summary = d.summary()?;
-				let mut lists = [Vec::new(), Vec::new()];
-				for list in &mut lists {
-					let n = d.len()?;
-					for _ in 0..n {
-						list.push((d.bytes()?, Status::from_u8(d.u8()?)));
-					}
-				}
-				let n = d.len()?;
-				let mut dirs = Vec::with_capacity(n);
-				for _ in 0..n {
-					dirs.push((d.bytes()?, d.u8()? != 0));
-				}
-				let [changed, aggregates] = lists;
-				Self::Status { delta: StatusDelta { changed, dirs, aggregates }, summary, ms }
-			},
-			6 => {
-				let generation = d.u32()?;
-				let n = d.len()?;
-				let mut items = Vec::with_capacity(n);
-				for _ in 0..n {
-					items.push(Match { path: d.bytes()?, dir: d.u8()? != 0, score: d.u32()? as i32 });
-				}
-				Self::Matches {
-					generation,
-					items,
-					total: d.u32()?,
-					indexed: d.u32()?,
-					done: d.u8()? != 0,
-					ms: f32::from_bits(d.u32()?),
-				}
-			},
-			7 => {
-				let id = d.u32()?;
-				let record = d.opt(Dec::record)?;
-				let done = d.paths()?;
-				let n = d.len()?;
-				let mut errors = Vec::with_capacity(n);
-				for _ in 0..n {
-					errors.push((d.path()?, d.string()?));
-				}
-				let touched = d.paths()?;
-				Self::OpDone { id, outcome: Outcome { record, done, errors, touched } }
-			},
-			8 => Self::Live(d.u8()? != 0),
-			_ => return Err(Malformed),
-		};
-		d.end()?;
-		Ok(event)
+	/// [`DecodeError::Malformed`] for bytes that are not an event or miss a
+	/// required part, [`DecodeError::Unknown`] for a kind or value this
+	/// build does not know.
+	pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+		pb::Event::decode(bytes)
+			.map_err(|_| DecodeError::Malformed)?
+			.try_into()
 	}
 }
 
-/// The encoder.
-struct Enc<'a>(&'a mut Vec<u8>);
+/// `path` on the wire.
+fn path(path: &Path) -> Vec<u8> {
+	path_bytes(path).into_owned()
+}
 
-impl Enc<'_> {
-	fn u8(&mut self, v: u8) {
-		self.0.push(v);
-	}
+/// `paths` on the wire.
+fn paths(paths: &[PathBuf]) -> Vec<Vec<u8>> {
+	paths.iter().map(|p| path(p)).collect()
+}
 
-	fn u32(&mut self, v: u32) {
-		self.0.extend_from_slice(&v.to_le_bytes());
-	}
+/// The paths of wire `paths`.
+fn paths_of(paths: Vec<Vec<u8>>) -> Vec<PathBuf> {
+	paths.into_iter().map(bytes_path).collect()
+}
 
-	fn bytes(&mut self, v: &[u8]) {
-		self.u32(v.len() as u32);
-		self.0.extend_from_slice(v);
-	}
+/// A nested message the schema requires; `Malformed` when it is missing.
+fn required<T>(message: Option<T>) -> Result<T, DecodeError> {
+	message.ok_or(DecodeError::Malformed)
+}
 
-	fn path(&mut self, p: &Path) {
-		self.bytes(&path_bytes(p));
-	}
+/// The enum value `v` names: `Unknown` past this build's schema.
+fn enum_of<E: TryFrom<i32>>(v: i32) -> Result<E, DecodeError> {
+	E::try_from(v).map_err(|_| DecodeError::Unknown)
+}
 
-	fn paths(&mut self, ps: &[PathBuf]) {
-		self.u32(ps.len() as u32);
-		for p in ps {
-			self.path(p);
+impl From<Prio> for pb::Prio {
+	fn from(prio: Prio) -> Self {
+		match prio {
+			Prio::Visible => Self::Visible,
+			Prio::Reveal => Self::Reveal,
+			Prio::Prefetch => Self::Prefetch,
+			Prio::Restore => Self::Restore,
 		}
 	}
+}
 
-	fn opt<T>(&mut self, v: Option<&T>, f: impl FnOnce(&mut Self, &T)) {
-		match v {
-			Some(v) => {
-				self.u8(1);
-				f(self, v);
-			},
-			None => self.u8(0),
+impl From<pb::Prio> for Prio {
+	fn from(prio: pb::Prio) -> Self {
+		match prio {
+			pb::Prio::Visible => Self::Visible,
+			pb::Prio::Reveal => Self::Reveal,
+			pb::Prio::Prefetch => Self::Prefetch,
+			pb::Prio::Restore => Self::Restore,
 		}
 	}
+}
 
-	fn opts(&mut self, o: Opts) {
-		self.u8(u8::from(o.hidden) | u8::from(o.search_ignored) << 1);
-	}
-
-	fn text_opt(&mut self, s: Option<&String>) {
-		self.opt(s, |e, s| e.bytes(s.as_bytes()));
-	}
-
-	fn summary(&mut self, s: &WorktreeSummary) {
-		self.text_opt(s.branch.as_ref());
-		self.text_opt(s.commit.as_ref());
-		self.text_opt(s.upstream.as_ref());
-		for n in [s.ahead, s.behind, s.staged, s.modified, s.untracked, s.conflicted] {
-			self.u32(n);
+impl From<Kind> for pb::Kind {
+	fn from(kind: Kind) -> Self {
+		match kind {
+			Kind::File => Self::File,
+			Kind::Dir => Self::Dir,
+			Kind::SymlinkDir => Self::SymlinkDir,
+			Kind::SymlinkFile => Self::SymlinkFile,
+			Kind::Other => Self::Other,
 		}
 	}
+}
 
-	fn listing(&mut self, l: &Listing) {
-		let (names, entries) = l.parts();
-		self.bytes(names);
-		self.u32(entries.len() as u32);
-		for (len, kind, flags) in entries {
-			self.u32(len);
-			self.u8(kind);
-			self.u8(flags);
+impl From<pb::Kind> for Kind {
+	fn from(kind: pb::Kind) -> Self {
+		match kind {
+			pb::Kind::File => Self::File,
+			pb::Kind::Dir => Self::Dir,
+			pb::Kind::SymlinkDir => Self::SymlinkDir,
+			pb::Kind::SymlinkFile => Self::SymlinkFile,
+			pb::Kind::Other => Self::Other,
 		}
 	}
+}
 
-	fn op(&mut self, op: &Op) {
-		match op {
+impl From<Status> for pb::Status {
+	fn from(status: Status) -> Self {
+		match status {
+			Status::Clean => Self::Clean,
+			Status::Untracked => Self::Untracked,
+			Status::Staged => Self::Staged,
+			Status::Modified => Self::Modified,
+			Status::Conflicted => Self::Conflicted,
+		}
+	}
+}
+
+impl From<pb::Status> for Status {
+	fn from(status: pb::Status) -> Self {
+		match status {
+			pb::Status::Clean => Self::Clean,
+			pb::Status::Untracked => Self::Untracked,
+			pb::Status::Staged => Self::Staged,
+			pb::Status::Modified => Self::Modified,
+			pb::Status::Conflicted => Self::Conflicted,
+		}
+	}
+}
+
+impl From<Opts> for pb::Opts {
+	fn from(opts: Opts) -> Self {
+		Self { hidden: opts.hidden, search_ignored: opts.search_ignored }
+	}
+}
+
+impl From<pb::Opts> for Opts {
+	fn from(opts: pb::Opts) -> Self {
+		Self { hidden: opts.hidden, search_ignored: opts.search_ignored }
+	}
+}
+
+impl From<&Listing> for pb::Listing {
+	fn from(listing: &Listing) -> Self {
+		Self {
+			entries: listing
+				.iter()
+				.map(|e| pb::Entry {
+					name:    e.name.to_vec(),
+					kind:    pb::Kind::from(e.kind) as i32,
+					exec:    e.flags.has(Flags::EXEC),
+					hidden:  e.flags.has(Flags::HIDDEN),
+					ignored: e.flags.has(Flags::IGNORED),
+				})
+				.collect(),
+		}
+	}
+}
+
+impl TryFrom<pb::Listing> for Listing {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::Listing) -> Result<Self, DecodeError> {
+		let mut listing = Self::with_capacity(pb.entries.len());
+		for e in pb.entries {
+			let kind = Kind::from(enum_of::<pb::Kind>(e.kind)?);
+			let mut flags = Flags::default();
+			for (on, bit) in
+				[(e.exec, Flags::EXEC), (e.hidden, Flags::HIDDEN), (e.ignored, Flags::IGNORED)]
+			{
+				if on {
+					flags.0 |= bit;
+				}
+			}
+			listing.push(&e.name, kind, flags);
+		}
+		Ok(listing)
+	}
+}
+
+/// `(from, to)` on the wire.
+fn pair(from: &Path, to: &Path) -> pb::Pair {
+	pb::Pair { from: path(from), to: path(to) }
+}
+
+impl From<&Op> for pb::Op {
+	fn from(op: &Op) -> Self {
+		use pb::op::Kind;
+		let kind = match op {
 			Op::Rename { from, to } => {
-				self.u8(0);
-				self.path(from);
-				self.path(to);
+				Kind::Rename(pb::op::Rename { from: path(from), to: path(to) })
 			},
-			Op::Create { path, dir } => {
-				self.u8(1);
-				self.path(path);
-				self.u8(u8::from(*dir));
-			},
+			Op::Create { path: p, dir } => Kind::Create(pb::op::Create { path: path(p), dir: *dir }),
 			Op::Move { items, into } => {
-				self.u8(2);
-				self.paths(items);
-				self.path(into);
+				Kind::Move(pb::op::Move { items: paths(items), into: path(into) })
 			},
 			Op::Copy { items, into } => {
-				self.u8(3);
-				self.paths(items);
-				self.path(into);
+				Kind::Copy(pb::op::Copy { items: paths(items), into: path(into) })
 			},
-			Op::Trash { items } => {
-				self.u8(4);
-				self.paths(items);
-			},
-			Op::Delete { items } => {
-				self.u8(5);
-				self.paths(items);
-			},
-		}
+			Op::Trash { items } => Kind::Trash(pb::op::Trash { items: paths(items) }),
+			Op::Delete { items } => Kind::Delete(pb::op::Delete { items: paths(items) }),
+		};
+		Self { kind: Some(kind) }
 	}
+}
 
-	fn record(&mut self, r: &UndoRecord) {
-		match r {
+impl TryFrom<pb::Op> for Op {
+	type Error = DecodeError;
+
+	/// An operation without a kind is malformed.
+	fn try_from(pb: pb::Op) -> Result<Self, DecodeError> {
+		use pb::op::Kind;
+		Ok(match required(pb.kind)? {
+			Kind::Rename(m) => Self::Rename { from: bytes_path(m.from), to: bytes_path(m.to) },
+			Kind::Create(m) => Self::Create { path: bytes_path(m.path), dir: m.dir },
+			Kind::Move(m) => Self::Move { items: paths_of(m.items), into: bytes_path(m.into) },
+			Kind::Copy(m) => Self::Copy { items: paths_of(m.items), into: bytes_path(m.into) },
+			Kind::Trash(m) => Self::Trash { items: paths_of(m.items) },
+			Kind::Delete(m) => Self::Delete { items: paths_of(m.items) },
+		})
+	}
+}
+
+impl From<&UndoRecord> for pb::UndoRecord {
+	fn from(record: &UndoRecord) -> Self {
+		use pb::undo_record::{Copied, Created, Kind, Moved, Renamed, Restored, Trashed};
+		let kind = match record {
 			UndoRecord::Renamed { from, to } => {
-				self.u8(0);
-				self.path(from);
-				self.path(to);
+				Kind::Renamed(Renamed { from: path(from), to: path(to) })
 			},
-			UndoRecord::Created { paths } => {
-				self.u8(1);
-				self.paths(paths);
-			},
+			UndoRecord::Created { paths: p } => Kind::Created(Created { paths: paths(p) }),
 			UndoRecord::Moved { pairs } => {
-				self.u8(2);
-				self.u32(pairs.len() as u32);
-				for (a, b) in pairs {
-					self.path(a);
-					self.path(b);
-				}
+				Kind::Moved(Moved { pairs: pairs.iter().map(|(from, to)| pair(from, to)).collect() })
 			},
-			UndoRecord::Copied { created } => {
-				self.u8(3);
-				self.paths(created);
-			},
+			UndoRecord::Copied { created } => Kind::Copied(Copied { created: paths(created) }),
 			UndoRecord::Trashed { items } => {
-				self.u8(4);
-				self.u32(items.len() as u32);
-				for t in items {
-					self.path(&t.from);
-					self.path(&t.to);
-				}
+				Kind::Trashed(Trashed { items: items.iter().map(|t| pair(&t.from, &t.to)).collect() })
 			},
-			UndoRecord::Restored { paths } => {
-				self.u8(5);
-				self.paths(paths);
+			UndoRecord::Restored { paths: p } => Kind::Restored(Restored { paths: paths(p) }),
+		};
+		Self { kind: Some(kind) }
+	}
+}
+
+impl TryFrom<pb::UndoRecord> for UndoRecord {
+	type Error = DecodeError;
+
+	/// A record without a kind is malformed.
+	fn try_from(pb: pb::UndoRecord) -> Result<Self, DecodeError> {
+		use pb::undo_record::Kind;
+		Ok(match required(pb.kind)? {
+			Kind::Renamed(m) => Self::Renamed { from: bytes_path(m.from), to: bytes_path(m.to) },
+			Kind::Created(m) => Self::Created { paths: paths_of(m.paths) },
+			Kind::Moved(m) => Self::Moved {
+				pairs: m
+					.pairs
+					.into_iter()
+					.map(|p| (bytes_path(p.from), bytes_path(p.to)))
+					.collect(),
 			},
+			Kind::Copied(m) => Self::Copied { created: paths_of(m.created) },
+			Kind::Trashed(m) => Self::Trashed {
+				items: m
+					.items
+					.into_iter()
+					.map(|p| Trashed { from: bytes_path(p.from), to: bytes_path(p.to) })
+					.collect(),
+			},
+			Kind::Restored(m) => Self::Restored { paths: paths_of(m.paths) },
+		})
+	}
+}
+
+impl From<&Outcome> for pb::Outcome {
+	fn from(outcome: &Outcome) -> Self {
+		Self {
+			record:  outcome.record.as_ref().map(pb::UndoRecord::from),
+			done:    paths(&outcome.done),
+			errors:  outcome
+				.errors
+				.iter()
+				.map(|(p, message)| pb::outcome::Error { path: path(p), message: message.clone() })
+				.collect(),
+			touched: paths(&outcome.touched),
 		}
 	}
 }
 
-/// The decoder.
-struct Dec<'a>(&'a [u8]);
+impl TryFrom<pb::Outcome> for Outcome {
+	type Error = DecodeError;
 
-impl Dec<'_> {
-	const fn take(&mut self, n: usize) -> Result<&[u8], Malformed> {
-		if self.0.len() < n {
-			return Err(Malformed);
-		}
-		let (head, rest) = self.0.split_at(n);
-		self.0 = rest;
-		Ok(head)
-	}
-
-	fn u8(&mut self) -> Result<u8, Malformed> {
-		Ok(self.take(1)?[0])
-	}
-
-	fn u32(&mut self) -> Result<u32, Malformed> {
-		let b = self.take(4)?;
-		Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-	}
-
-	/// A count, bounded by the bytes left (each item takes at least one).
-	fn len(&mut self) -> Result<usize, Malformed> {
-		let n = self.u32()? as usize;
-		if n > self.0.len() {
-			return Err(Malformed);
-		}
-		Ok(n)
-	}
-
-	fn bytes(&mut self) -> Result<Vec<u8>, Malformed> {
-		let n = self.u32()? as usize;
-		Ok(self.take(n)?.to_vec())
-	}
-
-	fn string(&mut self) -> Result<String, Malformed> {
-		String::from_utf8(self.bytes()?).map_err(|_| Malformed)
-	}
-
-	fn path(&mut self) -> Result<PathBuf, Malformed> {
-		Ok(bytes_path(self.bytes()?))
-	}
-
-	fn paths(&mut self) -> Result<Vec<PathBuf>, Malformed> {
-		let n = self.len()?;
-		(0..n).map(|_| self.path()).collect()
-	}
-
-	fn opt<T>(
-		&mut self,
-		f: impl FnOnce(&mut Self) -> Result<T, Malformed>,
-	) -> Result<Option<T>, Malformed> {
-		match self.u8()? {
-			0 => Ok(None),
-			1 => f(self).map(Some),
-			_ => Err(Malformed),
-		}
-	}
-
-	fn opts(&mut self) -> Result<Opts, Malformed> {
-		let bits = self.u8()?;
-		Ok(Opts { hidden: bits & 1 != 0, search_ignored: bits & 2 != 0 })
-	}
-
-	fn summary(&mut self) -> Result<WorktreeSummary, Malformed> {
-		Ok(WorktreeSummary {
-			branch:     self.opt(Dec::string)?,
-			commit:     self.opt(Dec::string)?,
-			upstream:   self.opt(Dec::string)?,
-			ahead:      self.u32()?,
-			behind:     self.u32()?,
-			staged:     self.u32()?,
-			modified:   self.u32()?,
-			untracked:  self.u32()?,
-			conflicted: self.u32()?,
+	fn try_from(pb: pb::Outcome) -> Result<Self, DecodeError> {
+		Ok(Self {
+			record:  pb.record.map(UndoRecord::try_from).transpose()?,
+			done:    paths_of(pb.done),
+			errors:  pb
+				.errors
+				.into_iter()
+				.map(|e| (bytes_path(e.path), e.message))
+				.collect(),
+			touched: paths_of(pb.touched),
 		})
 	}
+}
 
-	fn listing(&mut self) -> Result<Listing, Malformed> {
-		let names = self.bytes()?;
-		let n = self.len()?;
-		let mut entries = Vec::with_capacity(n);
-		for _ in 0..n {
-			entries.push((self.u32()?, self.u8()?, self.u8()?));
+impl From<&StatusDelta> for pb::StatusDelta {
+	fn from(delta: &StatusDelta) -> Self {
+		let changed = |list: &[(Vec<u8>, Status)]| {
+			list
+				.iter()
+				.map(|(path, status)| pb::status_delta::Changed {
+					path:   path.clone(),
+					status: pb::Status::from(*status) as i32,
+				})
+				.collect()
+		};
+		Self {
+			changed:    changed(&delta.changed),
+			dirs:       delta
+				.dirs
+				.iter()
+				.map(|(path, on)| pb::status_delta::Dir { path: path.clone(), on: *on })
+				.collect(),
+			aggregates: changed(&delta.aggregates),
 		}
-		Listing::from_parts(names, entries).ok_or(Malformed)
 	}
+}
 
-	fn op(&mut self) -> Result<Op, Malformed> {
-		Ok(match self.u8()? {
-			0 => Op::Rename { from: self.path()?, to: self.path()? },
-			1 => Op::Create { path: self.path()?, dir: self.u8()? != 0 },
-			2 => Op::Move { items: self.paths()?, into: self.path()? },
-			3 => Op::Copy { items: self.paths()?, into: self.path()? },
-			4 => Op::Trash { items: self.paths()? },
-			5 => Op::Delete { items: self.paths()? },
-			_ => return Err(Malformed),
+impl TryFrom<pb::StatusDelta> for StatusDelta {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::StatusDelta) -> Result<Self, DecodeError> {
+		let changed = |list: Vec<pb::status_delta::Changed>| {
+			list
+				.into_iter()
+				.map(|c| Ok((c.path, Status::from(enum_of::<pb::Status>(c.status)?))))
+				.collect::<Result<_, DecodeError>>()
+		};
+		Ok(Self {
+			changed:    changed(pb.changed)?,
+			dirs:       pb.dirs.into_iter().map(|d| (d.path, d.on)).collect(),
+			aggregates: changed(pb.aggregates)?,
 		})
 	}
+}
 
-	fn record(&mut self) -> Result<UndoRecord, Malformed> {
-		Ok(match self.u8()? {
-			0 => UndoRecord::Renamed { from: self.path()?, to: self.path()? },
-			1 => UndoRecord::Created { paths: self.paths()? },
-			2 => {
-				let n = self.len()?;
-				let mut pairs = Vec::with_capacity(n);
-				for _ in 0..n {
-					pairs.push((self.path()?, self.path()?));
-				}
-				UndoRecord::Moved { pairs }
+impl From<&WorktreeSummary> for pb::WorktreeSummary {
+	fn from(summary: &WorktreeSummary) -> Self {
+		Self {
+			branch:     summary.branch.clone(),
+			commit:     summary.commit.clone(),
+			upstream:   summary.upstream.clone(),
+			ahead:      summary.ahead,
+			behind:     summary.behind,
+			staged:     summary.staged,
+			modified:   summary.modified,
+			untracked:  summary.untracked,
+			conflicted: summary.conflicted,
+		}
+	}
+}
+
+impl From<pb::WorktreeSummary> for WorktreeSummary {
+	fn from(pb: pb::WorktreeSummary) -> Self {
+		Self {
+			branch:     pb.branch,
+			commit:     pb.commit,
+			upstream:   pb.upstream,
+			ahead:      pb.ahead,
+			behind:     pb.behind,
+			staged:     pb.staged,
+			modified:   pb.modified,
+			untracked:  pb.untracked,
+			conflicted: pb.conflicted,
+		}
+	}
+}
+
+impl From<&Match> for pb::Match {
+	fn from(m: &Match) -> Self {
+		Self { path: m.path.clone(), dir: m.dir, score: m.score }
+	}
+}
+
+impl From<pb::Match> for Match {
+	fn from(pb: pb::Match) -> Self {
+		Self { path: pb.path, dir: pb.dir, score: pb.score }
+	}
+}
+
+impl From<&Request> for pb::Request {
+	fn from(request: &Request) -> Self {
+		use pb::request::{self, Kind};
+		let kind = match request {
+			Request::Resolve { dir } => Kind::Resolve(request::Resolve { dir: path(dir) }),
+			Request::Open { root, opts } => {
+				Kind::Open(request::Open { root: path(root), opts: Some(pb::Opts::from(*opts)) })
 			},
-			3 => UndoRecord::Copied { created: self.paths()? },
-			4 => {
-				let n = self.len()?;
-				let mut items = Vec::with_capacity(n);
-				for _ in 0..n {
-					items.push(Trashed { from: self.path()?, to: self.path()? });
-				}
-				UndoRecord::Trashed { items }
+			Request::List { dir, prio } => {
+				Kind::List(request::List { dir: dir.clone(), prio: pb::Prio::from(*prio) as i32 })
 			},
-			5 => UndoRecord::Restored { paths: self.paths()? },
-			_ => return Err(Malformed),
+			Request::Forget { dir } => Kind::Forget(request::Forget { dir: dir.clone() }),
+			Request::Filter { generation, query } => {
+				Kind::Filter(request::Filter { generation: *generation, query: query.clone() })
+			},
+			Request::Op { id, change } => Kind::Op(request::Change {
+				id:   *id,
+				kind: Some(match change {
+					Change::Run(op) => request::change::Kind::Run(pb::Op::from(op)),
+					Change::Revert(record) => {
+						request::change::Kind::Revert(pb::UndoRecord::from(record))
+					},
+				}),
+			}),
+			Request::SetOpts(opts) => Kind::SetOpts(pb::Opts::from(*opts)),
+			&Request::Shown(on) => Kind::Shown(request::Shown { on }),
+			Request::Refresh => Kind::Refresh(request::Refresh {}),
+			&Request::Watch(on) => Kind::Watch(request::Watch { on }),
+			Request::Close => Kind::Close(request::Close {}),
+		};
+		Self { kind: Some(kind) }
+	}
+}
+
+impl TryFrom<pb::Request> for Request {
+	type Error = DecodeError;
+
+	/// A request without a kind is a newer build's; a change without one
+	/// is malformed.
+	fn try_from(pb: pb::Request) -> Result<Self, DecodeError> {
+		use pb::request::{Kind, change};
+		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
+			Kind::Resolve(m) => Self::Resolve { dir: bytes_path(m.dir) },
+			Kind::Open(m) => Self::Open { root: bytes_path(m.root), opts: required(m.opts)?.into() },
+			Kind::List(m) => {
+				Self::List { dir: m.dir, prio: Prio::from(enum_of::<pb::Prio>(m.prio)?) }
+			},
+			Kind::Forget(m) => Self::Forget { dir: m.dir },
+			Kind::Filter(m) => Self::Filter { generation: m.generation, query: m.query },
+			Kind::Op(m) => Self::Op {
+				id:     m.id,
+				change: match required(m.kind)? {
+					change::Kind::Run(op) => Change::Run(op.try_into()?),
+					change::Kind::Revert(record) => Change::Revert(record.try_into()?),
+				},
+			},
+			Kind::SetOpts(m) => Self::SetOpts(m.into()),
+			Kind::Shown(m) => Self::Shown(m.on),
+			Kind::Refresh(_) => Self::Refresh,
+			Kind::Watch(m) => Self::Watch(m.on),
+			Kind::Close(_) => Self::Close,
 		})
 	}
+}
 
-	const fn end(&self) -> Result<(), Malformed> {
-		if self.0.is_empty() {
-			Ok(())
-		} else {
-			Err(Malformed)
-		}
+impl From<&Event> for pb::Event {
+	fn from(event: &Event) -> Self {
+		use pb::event::{self, Kind};
+		let kind = match event {
+			Event::Resolved { dir, root } => {
+				Kind::Resolved(event::Resolved { dir: path(dir), root: path(root) })
+			},
+			Event::Opened { root, repo, error } => Kind::Opened(event::Opened {
+				root:  path(root),
+				repo:  repo.as_deref().map(path),
+				error: error.clone(),
+			}),
+			Event::Listed { dir, listing } => Kind::Listed(event::Listed {
+				dir:     dir.clone(),
+				listing: Some(pb::Listing::from(listing)),
+			}),
+			Event::Delta { dir, added, removed } => Kind::Delta(event::Delta {
+				dir:     dir.clone(),
+				added:   Some(pb::Listing::from(added)),
+				removed: removed
+					.iter()
+					.map(|(name, dir)| event::delta::Removed { name: name.clone(), dir: *dir })
+					.collect(),
+			}),
+			Event::Failed { dir, error } => {
+				Kind::Failed(event::Failed { dir: dir.clone(), error: error.clone() })
+			},
+			Event::Status { delta, summary, ms } => Kind::Status(event::Status {
+				delta:   Some(pb::StatusDelta::from(delta)),
+				summary: Some(pb::WorktreeSummary::from(summary)),
+				ms:      *ms,
+			}),
+			Event::Matches { generation, items, total, indexed, done, ms } => {
+				Kind::Matches(event::Matches {
+					generation: *generation,
+					items:      items.iter().map(pb::Match::from).collect(),
+					total:      *total,
+					indexed:    *indexed,
+					done:       *done,
+					ms:         *ms,
+				})
+			},
+			Event::OpDone { id, outcome } => {
+				Kind::OpDone(event::OpDone { id: *id, outcome: Some(pb::Outcome::from(outcome)) })
+			},
+			&Event::Live(on) => Kind::Live(event::Live { on }),
+		};
+		Self { kind: Some(kind) }
+	}
+}
+
+impl TryFrom<pb::Event> for Event {
+	type Error = DecodeError;
+
+	/// An event without a kind is a newer build's; one missing a required
+	/// part (a listing, a delta, an outcome) is malformed.
+	fn try_from(pb: pb::Event) -> Result<Self, DecodeError> {
+		use pb::event::Kind;
+		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
+			Kind::Resolved(m) => Self::Resolved { dir: bytes_path(m.dir), root: bytes_path(m.root) },
+			Kind::Opened(m) => Self::Opened {
+				root:  bytes_path(m.root),
+				repo:  m.repo.map(bytes_path),
+				error: m.error,
+			},
+			Kind::Listed(m) => {
+				Self::Listed { dir: m.dir, listing: required(m.listing)?.try_into()? }
+			},
+			Kind::Delta(m) => Self::Delta {
+				dir:     m.dir,
+				added:   required(m.added)?.try_into()?,
+				removed: m.removed.into_iter().map(|r| (r.name, r.dir)).collect(),
+			},
+			Kind::Failed(m) => Self::Failed { dir: m.dir, error: m.error },
+			Kind::Status(m) => Self::Status {
+				delta:   required(m.delta)?.try_into()?,
+				summary: required(m.summary)?.into(),
+				ms:      m.ms,
+			},
+			Kind::Matches(m) => Self::Matches {
+				generation: m.generation,
+				items:      m.items.into_iter().map(Match::from).collect(),
+				total:      m.total,
+				indexed:    m.indexed,
+				done:       m.done,
+				ms:         m.ms,
+			},
+			Kind::OpDone(m) => {
+				Self::OpDone { id: m.id, outcome: required(m.outcome)?.try_into()? }
+			},
+			Kind::Live(m) => Self::Live(m.on),
+		})
 	}
 }
 
@@ -830,20 +862,37 @@ pub fn rel_of(root: &std::path::Path, path: &std::path::Path) -> Option<RelPath>
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::listing::{Flags, Kind};
 
-	#[test]
-	fn every_message_round_trips() {
+	/// A listing with a folder, a symlinked folder, a hidden ignored file
+	/// and an executable with a non-UTF-8 name.
+	fn listing() -> Listing {
 		let mut listing = Listing::default();
 		listing.push(b"src", Kind::Dir, Flags(0));
+		listing.push(b"link", Kind::SymlinkDir, Flags(0));
+		listing.push(b".env", Kind::File, Flags(Flags::HIDDEN | Flags::IGNORED));
 		listing.push(b"a\xff.rs", Kind::File, Flags(Flags::EXEC));
+		listing.push(b"sock", Kind::Other, Flags(0));
 		listing.sort();
+		listing
+	}
+
+	#[test]
+	fn every_request_round_trips() {
 		let requests = [
 			Request::Resolve { dir: "/w".into() },
 			Request::Open { root: "/w/p".into(), opts: Opts { hidden: false, search_ignored: true } },
 			Request::List { dir: b"src/x".to_vec(), prio: Prio::Prefetch },
+			Request::List { dir: Vec::new(), prio: Prio::Visible },
 			Request::Forget { dir: b"src".to_vec() },
 			Request::Filter { generation: 7, query: "carg".into() },
+			Request::Op {
+				id:     1,
+				change: Change::Run(Op::Rename { from: "/a".into(), to: "/b".into() }),
+			},
+			Request::Op {
+				id:     2,
+				change: Change::Run(Op::Create { path: "/a/d".into(), dir: true }),
+			},
 			Request::Op {
 				id:     3,
 				change: Change::Run(Op::Move {
@@ -853,50 +902,105 @@ mod tests {
 			},
 			Request::Op {
 				id:     4,
+				change: Change::Run(Op::Copy { items: vec!["/a".into()], into: "/c".into() }),
+			},
+			Request::Op { id: 5, change: Change::Run(Op::Trash { items: vec!["/a".into()] }) },
+			Request::Op { id: 6, change: Change::Run(Op::Delete { items: vec!["/a".into()] }) },
+			Request::Op {
+				id:     7,
+				change: Change::Revert(UndoRecord::Renamed { from: "/a".into(), to: "/b".into() }),
+			},
+			Request::Op {
+				id:     8,
+				change: Change::Revert(UndoRecord::Created { paths: vec!["/a".into(), "/b".into()] }),
+			},
+			Request::Op {
+				id:     9,
+				change: Change::Revert(UndoRecord::Moved {
+					pairs: vec![("/a".into(), "/c/a".into()), ("/b".into(), "/c/b".into())],
+				}),
+			},
+			Request::Op {
+				id:     10,
+				change: Change::Revert(UndoRecord::Copied { created: vec!["/a copy".into()] }),
+			},
+			Request::Op {
+				id:     11,
 				change: Change::Revert(UndoRecord::Trashed {
 					items: vec![Trashed { from: "/a".into(), to: "/t/a".into() }],
 				}),
 			},
+			Request::Op {
+				id:     12,
+				change: Change::Revert(UndoRecord::Restored { paths: vec!["/a".into()] }),
+			},
 			Request::SetOpts(Opts::default()),
 			Request::Shown(true),
+			Request::Shown(false),
 			Request::Refresh,
-			Request::Close,
 			Request::Watch(false),
+			Request::Close,
 		];
 		for r in requests {
 			let mut out = Vec::new();
 			r.encode(&mut out);
 			assert_eq!(Request::decode(&out), Ok(r));
-			out.push(0);
-			assert_eq!(Request::decode(&out), Err(Malformed));
 		}
+	}
+
+	#[test]
+	fn every_event_round_trips() {
 		let events = [
 			Event::Resolved { dir: "/w/p/src".into(), root: "/w/p".into() },
 			Event::Opened { root: "/w".into(), repo: Some("/w".into()), error: None },
-			Event::Listed { dir: Vec::new(), listing: listing.clone() },
+			Event::Opened { root: "/w".into(), repo: None, error: Some("No such file".into()) },
+			Event::Listed { dir: Vec::new(), listing: listing() },
+			Event::Listed { dir: b"empty".to_vec(), listing: Listing::default() },
 			Event::Delta {
 				dir:     b"src".to_vec(),
-				added:   listing,
-				removed: vec![(b"old".to_vec(), true)],
+				added:   listing(),
+				removed: vec![(b"old".to_vec(), true), (b"gone.rs".to_vec(), false)],
+			},
+			Event::Delta {
+				dir:     b"src".to_vec(),
+				added:   Listing::default(),
+				removed: Vec::new(),
 			},
 			Event::Failed { dir: b"x".to_vec(), error: "No permission".into() },
 			Event::Status {
 				delta:   StatusDelta {
-					changed:    vec![(b"a.rs".to_vec(), Status::Modified)],
-					dirs:       vec![(b"new".to_vec(), true)],
-					aggregates: vec![(Vec::new(), Status::Modified)],
+					changed:    vec![
+						(b"a.rs".to_vec(), Status::Modified),
+						(b"b.rs".to_vec(), Status::Clean),
+						(b"c.rs".to_vec(), Status::Conflicted),
+					],
+					dirs:       vec![(b"new".to_vec(), true), (b"old".to_vec(), false)],
+					aggregates: vec![(Vec::new(), Status::Modified), (b"src".to_vec(), Status::Staged)],
 				},
 				summary: WorktreeSummary {
-					branch: Some("main".into()),
-					ahead: 2,
-					modified: 1,
-					..WorktreeSummary::default()
+					branch:     Some("main".into()),
+					commit:     Some("abc".into()),
+					upstream:   Some("origin/main".into()),
+					ahead:      2,
+					behind:     1,
+					staged:     3,
+					modified:   1,
+					untracked:  4,
+					conflicted: 1,
 				},
 				ms:      12.5,
 			},
+			Event::Status {
+				delta:   StatusDelta::default(),
+				summary: WorktreeSummary::default(),
+				ms:      0.0,
+			},
 			Event::Matches {
 				generation: 2,
-				items:      vec![Match { path: b"Cargo.toml".to_vec(), dir: false, score: -3 }],
+				items:      vec![
+					Match { path: b"Cargo.toml".to_vec(), dir: false, score: -3 },
+					Match { path: b"src".to_vec(), dir: true, score: 40 },
+				],
 				total:      40,
 				indexed:    1000,
 				done:       false,
@@ -911,13 +1015,84 @@ mod tests {
 					touched: vec!["/".into(), "/b".into()],
 				},
 			},
+			Event::OpDone { id: 2, outcome: Outcome::default() },
 			Event::Live(false),
+			Event::Live(true),
 		];
 		for ev in events {
 			let mut out = Vec::new();
 			ev.encode(&mut out);
 			assert_eq!(Event::decode(&out), Ok(ev));
-			assert_eq!(Event::decode(&out[..out.len() - 1]), Err(Malformed));
 		}
+	}
+
+	#[test]
+	fn garbage_is_malformed_and_unknown_kinds_are_newer() {
+		assert_eq!(Request::decode(&[0xff]), Err(DecodeError::Malformed));
+		assert_eq!(Event::decode(&[0xff]), Err(DecodeError::Malformed));
+		// Field 1 (`resolve`) with a length past the end.
+		assert_eq!(Request::decode(&[0x0a, 0x10, 0x00]), Err(DecodeError::Malformed));
+
+		let empty = pb::Request { kind: None }.encode_to_vec();
+		assert_eq!(Request::decode(&empty), Err(DecodeError::Unknown));
+		let empty = pb::Event { kind: None }.encode_to_vec();
+		assert_eq!(Event::decode(&empty), Err(DecodeError::Unknown));
+
+		let newer_prio = pb::Request {
+			kind: Some(pb::request::Kind::List(pb::request::List { dir: Vec::new(), prio: 99 })),
+		}
+		.encode_to_vec();
+		assert_eq!(Request::decode(&newer_prio), Err(DecodeError::Unknown));
+	}
+
+	#[test]
+	fn required_parts_missing_are_malformed() {
+		let no_opts = pb::Request {
+			kind: Some(pb::request::Kind::Open(pb::request::Open {
+				root: b"/w".to_vec(),
+				opts: None,
+			})),
+		}
+		.encode_to_vec();
+		assert_eq!(Request::decode(&no_opts), Err(DecodeError::Malformed));
+
+		let no_change = pb::Request {
+			kind: Some(pb::request::Kind::Op(pb::request::Change { id: 1, kind: None })),
+		}
+		.encode_to_vec();
+		assert_eq!(Request::decode(&no_change), Err(DecodeError::Malformed));
+
+		let no_op_kind = pb::Request {
+			kind: Some(pb::request::Kind::Op(pb::request::Change {
+				id:   1,
+				kind: Some(pb::request::change::Kind::Run(pb::Op { kind: None })),
+			})),
+		}
+		.encode_to_vec();
+		assert_eq!(Request::decode(&no_op_kind), Err(DecodeError::Malformed));
+
+		let no_record_kind = pb::Request {
+			kind: Some(pb::request::Kind::Op(pb::request::Change {
+				id:   1,
+				kind: Some(pb::request::change::Kind::Revert(pb::UndoRecord { kind: None })),
+			})),
+		}
+		.encode_to_vec();
+		assert_eq!(Request::decode(&no_record_kind), Err(DecodeError::Malformed));
+
+		let no_listing = pb::Event {
+			kind: Some(pb::event::Kind::Listed(pb::event::Listed {
+				dir:     Vec::new(),
+				listing: None,
+			})),
+		}
+		.encode_to_vec();
+		assert_eq!(Event::decode(&no_listing), Err(DecodeError::Malformed));
+
+		let no_outcome = pb::Event {
+			kind: Some(pb::event::Kind::OpDone(pb::event::OpDone { id: 1, outcome: None })),
+		}
+		.encode_to_vec();
+		assert_eq!(Event::decode(&no_outcome), Err(DecodeError::Malformed));
 	}
 }

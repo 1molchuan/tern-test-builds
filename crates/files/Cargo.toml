@@ -9,6 +9,9 @@ authors.workspace = true
 [dependencies]
 kanal.workspace = true
 memchr.workspace = true
+# The engine protocol's messages (`src/pb.rs`, generated from
+# `proto/files.proto`).
+prost.workspace = true
 rustc-hash.workspace = true
 # `Trashed` in undo records (plain data on every target).
 stencil-platform.workspace = true
@@ -22,6 +25,12 @@ stencil-vcs.workspace = true
 libc.workspace = true
 parking_lot.workspace = true
 tracing.workspace = true
+
+# The engine protocol's messages from `proto/files.proto`: protox compiles
+# the schema in pure Rust (no `protoc`), prost-build writes the Rust.
+[build-dependencies]
+prost-build.workspace = true
+protox.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

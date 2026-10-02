@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 lz4_flex.workspace = true
 parking_lot.workspace = true
+prost.workspace = true
 stencil-color.workspace = true
 stencil-image.workspace = true
 tracing.workspace = true
@@ -42,6 +43,10 @@ libc.workspace = true
 libloading.workspace = true
 x11rb.workspace = true
 zbus.workspace = true
+
+[build-dependencies]
+prost-build.workspace = true
+protox.workspace = true
 
 [lints]
 workspace = true

@@ -21,7 +21,7 @@
 use std::{
 	fs::File,
 	os::{
-		fd::AsRawFd,
+		fd::{AsRawFd, FromRawFd, RawFd},
 		unix::{
 			fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _},
 			net::UnixListener,
@@ -75,7 +75,7 @@ pub(in crate::daemon) struct Claim {
 	file:   (u64, u64),
 	/// The lock file, locked.
 	#[cfg(unix)]
-	_lock:  File,
+	lock:   File,
 	/// Stops the listener.
 	#[cfg(windows)]
 	_stop:  pipe::Stop,
@@ -175,7 +175,7 @@ pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listen
 			return Err(error);
 		},
 	};
-	let claim = Claim { socket: socket.to_path_buf(), file, _lock: lock };
+	let claim = Claim { socket: socket.to_path_buf(), file, lock };
 	// SAFETY: geteuid has no preconditions.
 	let me = unsafe { libc::geteuid() };
 	Ok(Some((claim, Listener { socket: listener, me })))
@@ -191,6 +191,50 @@ pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listen
 pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listener)>> {
 	let _span = tracing::debug_span!("daemon_bind", path = %socket.display()).entered();
 	Ok(pipe::Server::bind(socket)?.map(|(stop, pipe)| (Claim { _stop: stop }, Listener { pipe })))
+}
+
+/// The descriptors behind `claim` and `listener` (the lock file, the
+/// listening socket), for a daemon handing them to the image it `exec`s
+/// ([`adopt`]).
+#[cfg(unix)]
+pub(in crate::daemon) fn descriptors(claim: &Claim, listener: &Listener) -> (RawFd, RawFd) {
+	(claim.lock.as_raw_fd(), listener.socket.as_raw_fd())
+}
+
+/// Claims `socket` again from the lock file `lock` and listening socket
+/// `listener` an image of this daemon before the `exec` that started this
+/// one held ([`descriptors`]); they close on `exec` again.
+///
+/// # Errors
+/// When either is not an open descriptor, or `listener` does not listen on
+/// `socket`.
+#[cfg(unix)]
+pub(in crate::daemon) fn adopt(
+	socket: &Path,
+	lock: RawFd,
+	listener: RawFd,
+) -> io::Result<(Claim, Listener)> {
+	for fd in [lock, listener] {
+		// SAFETY: F_SETFD only sets the close-on-exec flag of `fd`; an fd
+		// that is not open fails with EBADF.
+		if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+			return Err(io::Error::last_os_error());
+		}
+	}
+	// SAFETY: both are open (checked above) and nothing else in this image
+	// owns them: the image before `exec` handed them over, by number.
+	let (lock, listener) = unsafe { (File::from_raw_fd(lock), UnixListener::from_raw_fd(listener)) };
+	if listener.local_addr()?.as_pathname() != Some(socket) {
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			"the handed-over socket listens elsewhere",
+		));
+	}
+	let meta = std::fs::symlink_metadata(socket)?;
+	let claim = Claim { socket: socket.to_path_buf(), file: (meta.dev(), meta.ino()), lock };
+	// SAFETY: geteuid has no preconditions.
+	let me = unsafe { libc::geteuid() };
+	Ok((claim, Listener { socket: listener, me }))
 }
 
 /// Whether no daemon holds `socket` any more: a daemon keeps its lock until

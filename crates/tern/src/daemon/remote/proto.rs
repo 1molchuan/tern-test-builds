@@ -1,11 +1,12 @@
 //! The authentication handshake on the control stream, and framing for
 //! QUIC streams.
 //!
-//! Before authentication only [`ClientMsg`] and [`ServerMsg`] travel, as
-//! JSON in the daemon's frame format (`u32` length, payload) capped at
-//! [`MAX_AUTH_FRAME`]:
+//! Before authentication only [`ClientMsg`] and [`ServerMsg`] travel, each
+//! a `tern.remote` protobuf (`proto/remote.proto`, the schema between
+//! builds; `crate::pb::remote` is its generated code) in the daemon's frame
+//! format (`u32` length, payload) capped at [`MAX_AUTH_FRAME`]:
 //!
-//! 1. client → [`ClientMsg::Hello`]: protocol version, the user to act as,
+//! 1. client → [`ClientMsg::Hello`]: handshake version, the user to act as,
 //!    whether to try Tailscale, the SSH public keys it can sign with, and the
 //!    chain it already carries;
 //! 2. server → [`ServerMsg::Challenge`] (sign with key `key`), or straight
@@ -14,6 +15,10 @@
 //!    [`super::auth::transcript`];
 //! 4. server → `Accepted` with the identity chain, or `Denied`.
 //!
+//! The enums here are the API; each converts to and from its message, and a
+//! peer of another [`VERSION`] is served the same way, skipping what it does
+//! not know (the compatibility notes in `proto/remote.proto`).
+//!
 //! From then on the control stream carries [`wire`](crate::daemon::wire)
 //! frames; each server-opened unidirectional stream starts with the `u64`
 //! id of the pane or screen sharing session it carries
@@ -21,23 +26,34 @@
 
 use std::io;
 
-use serde::{Deserialize, Serialize};
+use prost::Message as _;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
-use crate::daemon::identity::{Hop, Identity};
+use crate::{
+	daemon::{
+		identity::{Hop, Identity},
+		wire::DecodeError,
+	},
+	pb::{
+		daemon as pbd, remote as pb,
+		remote::{client_msg, server_msg},
+	},
+};
 
-/// The handshake's version.
-pub(super) const VERSION: u32 = 1;
+/// The handshake's version (1: JSON messages; 2: protobuf messages).
+///
+/// Bumped when a message, a field or a value is added, never a gate: the
+/// server serves a client of any version, skipping what it does not know.
+pub(super) const VERSION: u32 = 2;
 /// The largest frame accepted before authentication completes.
 pub(super) const MAX_AUTH_FRAME: usize = 64 << 10;
 
 /// What a client says before it is authenticated.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", tag = "type")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ClientMsg {
 	/// The opening.
 	Hello {
-		/// [`VERSION`].
+		/// [`VERSION`] as the client knows it.
 		version:   u32,
 		/// The local user to act as; the policy's default when `None`.
 		user:      Option<String>,
@@ -56,8 +72,7 @@ pub(super) enum ClientMsg {
 }
 
 /// What the server answers before the client is authenticated.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", tag = "type")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ServerMsg {
 	/// Sign [`super::auth::transcript`] with offered key `key`.
 	Challenge {
@@ -79,6 +94,105 @@ pub(super) enum ServerMsg {
 		/// A reason safe to tell an unauthenticated peer.
 		reason: String,
 	},
+}
+
+/// A handshake message: either enum, as the bytes of its frame.
+pub(super) trait Msg {
+	/// The message's protobuf.
+	fn encode(&self) -> Vec<u8>;
+}
+
+impl Msg for ClientMsg {
+	fn encode(&self) -> Vec<u8> {
+		pb::ClientMsg::from(self).encode_to_vec()
+	}
+}
+
+impl Msg for ServerMsg {
+	fn encode(&self) -> Vec<u8> {
+		pb::ServerMsg::from(self).encode_to_vec()
+	}
+}
+
+impl From<&ClientMsg> for pb::ClientMsg {
+	fn from(msg: &ClientMsg) -> Self {
+		let kind = match msg {
+			ClientMsg::Hello { version, user, tailscale, keys, prior } => {
+				client_msg::Kind::Hello(client_msg::Hello {
+					version:   *version,
+					user:      user.clone(),
+					tailscale: *tailscale,
+					keys:      keys.clone(),
+					prior:     prior.iter().map(pbd::Hop::from).collect(),
+				})
+			},
+			ClientMsg::Proof { signature } => {
+				client_msg::Kind::Proof(client_msg::Proof { signature: signature.clone() })
+			},
+		};
+		Self { kind: Some(kind) }
+	}
+}
+
+impl TryFrom<pb::ClientMsg> for ClientMsg {
+	type Error = DecodeError;
+
+	fn try_from(msg: pb::ClientMsg) -> Result<Self, DecodeError> {
+		Ok(match msg.kind.ok_or(DecodeError::Unknown)? {
+			client_msg::Kind::Hello(m) => Self::Hello {
+				version:   m.version,
+				user:      m.user,
+				tailscale: m.tailscale,
+				keys:      m.keys,
+				prior:     m
+					.prior
+					.into_iter()
+					.map(Hop::try_from)
+					.collect::<Result<_, _>>()?,
+			},
+			client_msg::Kind::Proof(m) => Self::Proof { signature: m.signature },
+		})
+	}
+}
+
+impl From<&ServerMsg> for pb::ServerMsg {
+	fn from(msg: &ServerMsg) -> Self {
+		let kind = match msg {
+			ServerMsg::Challenge { nonce, key, user } => {
+				server_msg::Kind::Challenge(server_msg::Challenge {
+					nonce: nonce.to_vec().into(),
+					key:   *key,
+					user:  user.clone(),
+				})
+			},
+			ServerMsg::Accepted { identity } => {
+				server_msg::Kind::Accepted(server_msg::Accepted { identity: Some(identity.into()) })
+			},
+			ServerMsg::Denied { reason } => {
+				server_msg::Kind::Denied(server_msg::Denied { reason: reason.clone() })
+			},
+		};
+		Self { kind: Some(kind) }
+	}
+}
+
+impl TryFrom<pb::ServerMsg> for ServerMsg {
+	type Error = DecodeError;
+
+	/// A nonce not of 32 bytes or a missing chain is malformed.
+	fn try_from(msg: pb::ServerMsg) -> Result<Self, DecodeError> {
+		Ok(match msg.kind.ok_or(DecodeError::Unknown)? {
+			server_msg::Kind::Challenge(m) => Self::Challenge {
+				nonce: <[u8; 32]>::try_from(&m.nonce[..]).map_err(|_| DecodeError::Malformed)?,
+				key:   m.key,
+				user:  m.user,
+			},
+			server_msg::Kind::Accepted(m) => {
+				Self::Accepted { identity: m.identity.ok_or(DecodeError::Malformed)?.try_into()? }
+			},
+			server_msg::Kind::Denied(m) => Self::Denied { reason: m.reason },
+		})
+	}
 }
 
 /// Reads one frame of at most `max` bytes.
@@ -115,27 +229,44 @@ pub(super) async fn write_frame(
 	w.write_all(&frame).await
 }
 
-/// Reads one handshake message.
+/// Reads one client message.
 ///
 /// # Errors
-/// When the stream fails, or the frame is too large or not a message.
-pub(super) async fn read_msg<T: for<'de> Deserialize<'de>>(
-	r: &mut (impl AsyncRead + Unpin),
-) -> io::Result<T> {
+/// When the stream fails, or the frame is too large or not a message this
+/// build handles.
+pub(super) async fn read_client(r: &mut (impl AsyncRead + Unpin)) -> io::Result<ClientMsg> {
 	let payload = read_frame(r, MAX_AUTH_FRAME).await?;
-	serde_json::from_slice(&payload).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+	decode::<pb::ClientMsg, _>(&payload)
+}
+
+/// Reads one server message.
+///
+/// # Errors
+/// When the stream fails, or the frame is too large or not a message this
+/// build handles.
+pub(super) async fn read_server(r: &mut (impl AsyncRead + Unpin)) -> io::Result<ServerMsg> {
+	let payload = read_frame(r, MAX_AUTH_FRAME).await?;
+	decode::<pb::ServerMsg, _>(&payload)
+}
+
+/// A frame's payload as a handshake message: a message this build does not
+/// know is as much an error as a broken one, since every step expects a
+/// particular message.
+fn decode<P: prost::Message + Default, M: TryFrom<P, Error = DecodeError>>(
+	payload: &[u8],
+) -> io::Result<M> {
+	let invalid =
+		|e: &dyn std::fmt::Display| io::Error::new(io::ErrorKind::InvalidData, e.to_string());
+	let pb = P::decode(payload).map_err(|e| invalid(&e))?;
+	M::try_from(pb).map_err(|e| invalid(&e))
 }
 
 /// Writes one handshake message.
 ///
 /// # Errors
 /// When the stream fails.
-pub(super) async fn write_msg(
-	w: &mut (impl AsyncWrite + Unpin),
-	msg: &impl Serialize,
-) -> io::Result<()> {
-	let payload = serde_json::to_vec(msg).map_err(io::Error::other)?;
-	write_frame(w, &payload).await
+pub(super) async fn write_msg(w: &mut (impl AsyncWrite + Unpin), msg: &impl Msg) -> io::Result<()> {
+	write_frame(w, &msg.encode()).await
 }
 
 /// Reads the pane or screen sharing session id a reply stream starts with.
@@ -166,25 +297,60 @@ mod tests {
 		for message in messages {
 			let mut buf = Vec::new();
 			write_msg(&mut buf, &message).await.expect("write");
-			let back: ClientMsg = read_msg(&mut buf.as_slice()).await.expect("read");
+			let back = read_client(&mut buf.as_slice()).await.expect("read");
 			assert_eq!(back, message);
 		}
-		let challenge = ServerMsg::Challenge { nonce: [7; 32], key: 1, user: String::from("me") };
-		let mut buf = Vec::new();
-		write_msg(&mut buf, &challenge).await.expect("write");
-		assert_eq!(
-			read_msg::<ServerMsg>(&mut buf.as_slice())
-				.await
-				.expect("read"),
-			challenge
-		);
+		let answers = [
+			ServerMsg::Challenge { nonce: [7; 32], key: 1, user: String::from("me") },
+			ServerMsg::Accepted { identity: Identity::local() },
+			ServerMsg::Denied { reason: String::from("no") },
+		];
+		for answer in answers {
+			let mut buf = Vec::new();
+			write_msg(&mut buf, &answer).await.expect("write");
+			let back = read_server(&mut buf.as_slice()).await.expect("read");
+			assert_eq!(back, answer);
+		}
 		let mut huge = Vec::new();
 		write_frame(&mut huge, &vec![b' '; MAX_AUTH_FRAME + 1])
 			.await
 			.expect("write");
-		assert!(
-			read_msg::<ServerMsg>(&mut huge.as_slice()).await.is_err(),
-			"pre-auth frames are capped"
+		assert!(read_server(&mut huge.as_slice()).await.is_err(), "pre-auth frames are capped");
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn frames_that_are_not_messages_are_refused() {
+		let framed = |payload: &[u8]| {
+			let mut buf = Vec::new();
+			buf.extend_from_slice(&u32::try_from(payload.len()).expect("short").to_le_bytes());
+			buf.extend_from_slice(payload);
+			buf
+		};
+		// A kind this build does not know, and not protobuf at all.
+		let unknown = framed(&pb::ClientMsg { kind: None }.encode_to_vec());
+		assert!(read_client(&mut unknown.as_slice()).await.is_err());
+		assert!(read_server(&mut unknown.as_slice()).await.is_err());
+		let garbage = framed(&[0xff, 0xff, 0xff, 0xff]);
+		assert!(read_client(&mut garbage.as_slice()).await.is_err());
+		assert!(read_server(&mut garbage.as_slice()).await.is_err());
+		// A short nonce, and an acceptance without a chain.
+		let short = framed(
+			&pb::ServerMsg {
+				kind: Some(server_msg::Kind::Challenge(server_msg::Challenge {
+					nonce: vec![7; 31].into(),
+					key:   0,
+					user:  String::new(),
+				})),
+			}
+			.encode_to_vec(),
 		);
+		assert!(read_server(&mut short.as_slice()).await.is_err());
+		let nobody = framed(
+			&pb::ServerMsg {
+				kind: Some(server_msg::Kind::Accepted(server_msg::Accepted { identity: None })),
+			}
+			.encode_to_vec(),
+		);
+		assert!(read_server(&mut nobody.as_slice()).await.is_err());
 	}
 }

@@ -29,6 +29,7 @@ mod scrollback;
 mod selection;
 mod sgr;
 mod snapshot;
+mod snapshot_legacy;
 mod surface;
 mod url;
 

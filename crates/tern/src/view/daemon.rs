@@ -13,8 +13,10 @@
 //! window and keeps its programs running ([`Session::daemon_outdated`]), so
 //! nothing restarts it by itself: [`offer`] shows a toast once, and the
 //! palette's Restart session daemon runs [`restart`]
-//! ([`Session::restart_daemon`]). New Window stays shut beside it
-//! ([`refuse_window`] offers the restart instead).
+//! ([`Session::restart_daemon`]): from protocol 13 on Unix the daemon
+//! becomes this build in place and every program keeps running, an older
+//! one stops and this build's restores what it saved. New Window stays
+//! shut beside it ([`refuse_window`] offers the restart instead).
 //!
 //! [`Session::stale_daemon`]: crate::session::Session::stale_daemon
 //! [`Session::replace_daemon`]: crate::session::Session::replace_daemon
@@ -92,11 +94,16 @@ pub fn offer(app: &mut Tern) {
 	if std::mem::replace(&mut app.daemon_offered, outdated) || !outdated {
 		return;
 	}
+	let sub = if app.session.daemon_upgrades_in_place() {
+		"Restart it to finish updating: everything keeps running"
+	} else {
+		"Restart it to finish updating: omp sessions resume, other programs end"
+	};
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
 		"The session daemon runs an older Tern",
-		"Restart it to finish updating: omp sessions resume, other programs end",
+		sub,
 		"Restart",
 		"",
 		restart,

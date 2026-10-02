@@ -61,6 +61,8 @@ accesskit_windows = "0.35.1"
 # stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
 # keychain (Secret Service on Linux) holds.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+# stencil-term: portable-pty's trait results, for pseudoterminals it adopts.
+anyhow = "1.0.104"
 # stencil-term: kitty graphics/clipboard/notification payloads.
 base64 = "0.23.1"
 # stencil-platform (macOS): completion handlers of sheets, notifications.

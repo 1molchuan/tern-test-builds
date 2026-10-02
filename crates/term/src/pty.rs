@@ -13,6 +13,8 @@
 //!
 //! wasm32 has no pseudoterminals or processes: there every terminal is remote.
 
+#[cfg(unix)]
+mod adopted;
 #[cfg(any(windows, test))]
 mod conpty_input;
 #[cfg(any(windows, test))]
@@ -455,14 +457,7 @@ impl Terminal {
 		// travel to the program as OSC 877 instead.
 		#[cfg(windows)]
 		let writer: Box<dyn Write + Send> = Box::new(conpty_input::TspOverOsc::new(writer));
-		let (input, queued) = kanal::unbounded();
-		thread::Builder::new()
-			.name("stencil-pty-writer".into())
-			.spawn(move || write_loop(writer, &queued))
-			.map_err(|e| {
-				tracing::warn!(error = %e, "cannot start pty writer");
-				TermError::Io(e.to_string())
-			})?;
+		let input = start_writer(writer)?;
 		let term = Self {
 			backend:         Backend::Pty { master: pair.master, input, child, unread: None },
 			inbox:           Arc::new(Mutex::new(Vec::new())),
@@ -475,6 +470,53 @@ impl Terminal {
 			untold:          false,
 		};
 		Ok((term, reader))
+	}
+
+	/// A terminal for a program already running on a pseudoterminal this
+	/// process holds: `master` its controlling side, `pid` the program, a
+	/// child of this process (a session daemon that replaced its image
+	/// with `exec` keeps both), `screen` what it showed so far
+	/// ([`Screen::restore`]) and `status` its exit status when it already
+	/// exited. As with [`Terminal::spawn_unread`], the caller drives the
+	/// reads; `master` is closed on `exec` again.
+	///
+	/// # Errors
+	/// When `master` is not an open descriptor or cannot be duplicated, or
+	/// the writer thread cannot start.
+	#[cfg(unix)]
+	pub fn adopt(
+		master: std::os::fd::OwnedFd,
+		pid: u32,
+		status: Option<i32>,
+		screen: Screen,
+	) -> Result<Self, TermError> {
+		let pid = libc::pid_t::try_from(pid).map_err(|e| TermError::Io(e.to_string()))?;
+		let master: Box<dyn MasterPty + Send> =
+			Box::new(adopted::Master::new(master).map_err(|e| TermError::Io(e.to_string()))?);
+		let reader = master
+			.try_clone_reader()
+			.map_err(|e| TermError::Io(e.to_string()))?;
+		let writer = master
+			.take_writer()
+			.map_err(|e| TermError::Io(e.to_string()))?;
+		let input = start_writer(writer)?;
+		tracing::debug!(pid, "pty program adopted");
+		Ok(Self {
+			backend: Backend::Pty {
+				master,
+				input,
+				child: Box::new(adopted::Child(pid)),
+				unread: Some(reader),
+			},
+			inbox: Arc::new(Mutex::new(Vec::new())),
+			screen,
+			status,
+			last_mouse_cell: None,
+			held_button: None,
+			focus: None,
+			sync_started: None,
+			untold: false,
+		})
 	}
 
 	/// A terminal mirroring a program that runs elsewhere: `screen` is its
@@ -1012,6 +1054,21 @@ impl Drop for Terminal {
 			let _ = child.kill();
 		}
 	}
+}
+
+/// Starts the thread writing a terminal's input to `writer`
+/// ([`write_loop`]); the sender queues it.
+#[cfg(not(target_arch = "wasm32"))]
+fn start_writer(writer: Box<dyn Write + Send>) -> Result<kanal::Sender<Vec<u8>>, TermError> {
+	let (input, queued) = kanal::unbounded();
+	thread::Builder::new()
+		.name("stencil-pty-writer".into())
+		.spawn(move || write_loop(writer, &queued))
+		.map_err(|e| {
+			tracing::warn!(error = %e, "cannot start pty writer");
+			TermError::Io(e.to_string())
+		})?;
+	Ok(input)
 }
 
 /// Writes each queued input to `writer` in order until the terminal drops its

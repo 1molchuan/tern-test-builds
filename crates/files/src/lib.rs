@@ -27,6 +27,7 @@ pub mod listing;
 pub mod matcher;
 pub mod model;
 pub mod ops;
+mod pb;
 pub mod proto;
 pub mod sort;
 pub mod status;

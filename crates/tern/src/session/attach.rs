@@ -48,11 +48,14 @@ use super::{
 // A browser tab redials the address it came from (it cannot start a daemon).
 #[cfg(target_arch = "wasm32")]
 use crate::daemon::websocket::redial;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::daemon::{client::ConnectError, wire};
 use crate::daemon::{
 	client::{Client, EventFeed, Update, Welcome},
 	wire::{ClientInfo, Event, Events},
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::daemon::{
+	client::{ConnectError, Restart},
+	wire,
 };
 
 /// The smallest content size (points) the structure keeps for the window to
@@ -409,25 +412,37 @@ impl Session {
 		older && self.host(LOCAL).is_some_and(|h| h.client.is_some())
 	}
 
+	/// Whether restarting this machine's attached daemon keeps its programs
+	/// running ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub const fn daemon_upgrades_in_place(&self) -> bool {
+		crate::daemon::client::upgrades_in_place(self.daemon_version)
+	}
+
 	/// Restarts this machine's attached daemon as this build's
-	/// ([`Client::restart_local`]) and takes what it restored in place: its
-	/// programs end, agent panes resume their omp sessions, the rest come
-	/// back as shells under their scrollback. Other windows reconnect by
-	/// themselves.
+	/// ([`Client::restart_local`]) and takes its panes' screens afresh: one
+	/// that upgrades in place keeps every program running; an older one's
+	/// programs end, agent panes resume their omp sessions and the rest
+	/// come back as shells under their scrollback. Other windows reconnect
+	/// by themselves.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn restart_daemon(&mut self) {
 		let _span = tracing::debug_span!("daemon_restart").entered();
 		let Some(client) = self.host(LOCAL).and_then(|h| h.client.clone()) else {
 			return;
 		};
-		match client.restart_local(&self.window_key) {
-			Ok((client, welcome)) => {
+		match client.restart_local(&self.window_key, self.daemon_version) {
+			Ok((client, welcome, restart)) => {
 				self.drop_terminals(LOCAL, "The session daemon restarted");
 				self.join_host(LOCAL, client, welcome, true);
+				let sub = match restart {
+					Restart::HandedOver => "every program kept running",
+					Restart::Restored => "omp sessions resumed · other panes restarted as shells",
+				};
 				self.toasts.push(Toast {
 					level: ToastLevel::Success,
 					text:  String::from("Restarted the session daemon"),
-					sub:   String::from("omp sessions resumed · other panes restarted as shells"),
+					sub:   String::from(sub),
 					pane:  None,
 				});
 			},

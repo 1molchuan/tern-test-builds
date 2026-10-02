@@ -12,18 +12,19 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- Added preservation of inline surfaces across scrollback restoration
 - Added a Scrollback setting (Settings › Terminal › Scrolling; `scrollback_lines` in settings.json, 200,000 lines by default): how many lines each pane keeps. A change applies to running panes at once, so lowering it trims a long-running pane's scrollback without closing it
 
 ### Changed
-- omp's welcome is now a quiet splash instead of a colorful card: the omp mark beside its wordmark and version, then the greeting and a tip that fades away after a few seconds. The mark draws itself in omp's colors and settles in your theme's text color. Needs an omp that sends the new welcome; an older omp's card shows unstyled
 
+- omp's welcome is now a quiet splash instead of a colorful card: the omp mark beside its wordmark and version, then the greeting and a tip that fades away after a few seconds. The mark draws itself in omp's colors and settles in your theme's text color. Needs an omp that sends the new welcome; an older omp's card shows unstyled
 - Tern is about 20 MB smaller on disk: its builds no longer carry their symbol tables
 - Windows and session daemons of different Tern builds now work together: the daemon no longer has to be replaced after every update, Tern offers to restart it instead
+- Panes' saved screens and scrollback, Files panes, screen sharing and remote sign-in now keep working between Tern builds of different versions
+- Windows bring back a pane's long scrollback faster when they attach to the session daemon, and the daemon's own saves restore it faster too: only the scrollback pages with a shell prompt on them are unpacked now, so 100,000 lines of build output come back in about a tenth of a millisecond instead of 20 milliseconds
+- Restarting the session daemon to finish an update keeps every program running on macOS and Linux: the daemon becomes the new Tern in place and hands its panes over with their screens and scrollback, so omp sessions, builds and editors carry on instead of ending and coming back as shells. The daemon running when this update arrives predates it, so that one restart still restores panes the old way
 
 ### Fixed
 
-- Fixed daemon stop detection by checking socket release status
 - Fixed Korean, Chinese and Japanese characters drawn narrower than the two cells each takes with the default font, so a line of them ended early and the cursor sat far to the right of the text: every wide character is now centered in its two cells, decomposed Hangul (as macOS file names spell it) included
 - Fixed the session daemon's memory climbing by hundreds of megabytes during heavy output and staying there: its periodic crash-recovery save unpacked the whole scrollback only to keep its newest 2 MB. Find in scrollback no longer unpacks the whole scrollback and holds it in memory either, and Clear (⇧⌘K) and programs' clear-scrollback (`ESC[3J`) now give the scrollback's storage back instead of keeping it for reuse
 - Fixed resizing a pane with a long scrollback taking close to a gigabyte of memory at once, in the window and the session daemon alike: rewrapping the scrollback to the new width unpacked all of it. It now rewraps a page at a time, so a resize costs a few megabytes and is about a quarter faster. Making a pane narrower also no longer leaves it holding more lines than the Scrollback setting allows (twice as many and more, for good)

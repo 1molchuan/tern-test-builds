@@ -21,6 +21,7 @@ bytemuck.workspace = true
 lz4_flex.workspace = true
 miniz_oxide.workspace = true
 parking_lot.workspace = true
+prost.workspace = true
 regex.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -43,6 +44,16 @@ windows-sys.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libc.workspace = true
 portable-pty.workspace = true
+
+# Adopted pseudoterminals implement portable-pty's traits, whose results are
+# `anyhow`'s.
+[target.'cfg(unix)'.dependencies]
+anyhow.workspace = true
+
+# `proto/term.proto` → the snapshot messages (`src/pb.rs`), without `protoc`.
+[build-dependencies]
+prost-build.workspace = true
+protox.workspace = true
 
 [dev-dependencies]
 # Test PNGs in the color types and depths `stencil-image` never writes.

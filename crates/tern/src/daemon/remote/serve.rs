@@ -715,12 +715,16 @@ async fn authenticate(
 ) -> Result<Authed, String> {
 	let io = |e: io::Error| e.to_string();
 	let ClientMsg::Hello { version, user, tailscale, keys, prior } =
-		proto::read_msg(recv).await.map_err(io)?
+		proto::read_client(recv).await.map_err(io)?
 	else {
 		return Err(String::from("did not start with hello"));
 	};
 	if version != proto::VERSION {
-		return Err(format!("handshake version {version}"));
+		tracing::info!(
+			client = version,
+			ours = proto::VERSION,
+			"a client of another handshake version; serving what both know"
+		);
 	}
 	let policy = server.policy()?;
 	let from = peer.origin();
@@ -817,7 +821,7 @@ async fn authenticate(
 		user: account.name.clone(),
 	};
 	proto::write_msg(send, &challenge).await.map_err(io)?;
-	let ClientMsg::Proof { signature } = proto::read_msg(recv).await.map_err(io)? else {
+	let ClientMsg::Proof { signature } = proto::read_client(recv).await.map_err(io)? else {
 		return Err(String::from("answered the challenge with something else"));
 	};
 	let exporter = tls::exporter(conn).map_err(io)?;
@@ -1372,7 +1376,9 @@ mod tests {
 				config
 			};
 			let client = Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).expect("client");
-			let bad_hello = ClientMsg::Hello {
+			// Another handshake version is served all the same; with no
+			// key and no Tailscale it is denied.
+			let keyless_hello = ClientMsg::Hello {
 				version:   u32::MAX,
 				user:      None,
 				tailscale: false,
@@ -1387,7 +1393,7 @@ mod tests {
 				.await
 				.expect("handshake");
 			let (mut send, _recv) = stalled.open_bi().await.expect("stream");
-			proto::write_msg(&mut send, &bad_hello)
+			proto::write_msg(&mut send, &keyless_hello)
 				.await
 				.expect("hello");
 			tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1405,14 +1411,13 @@ mod tests {
 				.await
 				.expect("admitted to the handshake");
 			let (mut send, mut recv) = next.open_bi().await.expect("stream");
-			proto::write_msg(&mut send, &bad_hello)
+			proto::write_msg(&mut send, &keyless_hello)
 				.await
 				.expect("hello");
-			let answer: ServerMsg =
-				tokio::time::timeout(Duration::from_secs(5), proto::read_msg(&mut recv))
-					.await
-					.expect("in time")
-					.expect("an answer");
+			let answer = tokio::time::timeout(Duration::from_secs(5), proto::read_server(&mut recv))
+				.await
+				.expect("in time")
+				.expect("an answer");
 			assert!(matches!(answer, ServerMsg::Denied { .. }), "{answer:?}");
 			assert!(
 				tokio::time::timeout(Duration::from_secs(2), stalled.closed())

@@ -1,0 +1,225 @@
+//! Upgrading the daemon in place (Unix): a local window's
+//! [`Request::Upgrade`](super::Request::Upgrade) has `tern daemon` `exec`
+//! the newer build, which takes over every program with its
+//! pseudoterminal, screen and scrollback, and the socket itself, so nothing
+//! a pane runs ends.
+//!
+//! `exec` keeps the process, so the programs stay its children. The daemon
+//! keeps its lock file, its listening socket and each pane's controlling
+//! pseudoterminal open across it (everything else closes, windows'
+//! connections included: they reconnect to the same socket), and leaves
+//! the rest in a handoff file beside its state file ([`Handoff`]), which
+//! the new image's command line names (`tern daemon --handoff PATH`) and
+//! [`take`] reads back.
+
+use std::{
+	collections::HashMap,
+	os::{
+		fd::{FromRawFd as _, OwnedFd, RawFd},
+		unix::process::CommandExt as _,
+	},
+	path::{Path, PathBuf},
+	process::Command,
+	time::Instant,
+};
+
+use base64::Engine as _;
+use stencil_term::{Screen, Terminal};
+
+use super::{Daemon, Pane};
+use crate::{
+	daemon::{
+		state,
+		wire::{Handoff, HandoffPane, PaneState},
+	},
+	profile,
+};
+
+impl Daemon {
+	/// Becomes the build at `exe` ([module docs](self)). Returns only when
+	/// that failed, with why, everything as it was.
+	pub(super) fn hand_over(&mut self, exe: &str) -> String {
+		let Some((lock, listener)) = self.held else {
+			return String::from("this daemon runs inside another program");
+		};
+		let Some(path) = self.store.handoff() else {
+			return String::from("no directory for the daemon's state");
+		};
+		// What the programs wrote so far goes on their screens first.
+		let ids: Vec<u64> = self.panes.keys().copied().collect();
+		for id in ids {
+			self.output(id);
+		}
+		let panes: Vec<HandoffPane> = self
+			.panes
+			.iter()
+			.filter_map(|(&pane, p)| {
+				Some(HandoffPane {
+					pane,
+					master: p.term.pty_fd()?,
+					pid: p.term.child_pid()?,
+					window: p.window.clone(),
+				})
+			})
+			.collect();
+		let mut snapshot = self.snapshot(usize::MAX);
+		snapshot
+			.panes
+			.retain(|s| panes.iter().any(|h| h.pane == s.pane));
+		// A new image that cannot read the handoff restores this instead,
+		// as after a crash.
+		if let Some(saved) = self.state() {
+			self.store.save(saved);
+		}
+		self.store.close(false);
+		let handoff = Handoff {
+			state: snapshot,
+			panes,
+			listener,
+			lock,
+			scrollback: u64::try_from(self.scrollback).unwrap_or(u64::MAX),
+		};
+		if let Err(error) = state::write(&path, &handoff.encode()) {
+			return format!("cannot write the handoff: {error}");
+		}
+		let kept: Vec<RawFd> = [lock, listener]
+			.into_iter()
+			.chain(handoff.panes.iter().map(|p| p.master))
+			.collect();
+		let error = match set_fd_flags(&kept, 0) {
+			Ok(()) => {
+				tracing::info!(exe, count = handoff.panes.len(), "daemon handing over");
+				let error = Command::new(exe)
+					.arg("daemon")
+					.arg("--socket")
+					.arg(&self.socket)
+					.arg("--handoff")
+					.arg(&path)
+					.exec();
+				format!("cannot start {exe}: {error}")
+			},
+			Err(error) => format!("cannot keep the daemon's descriptors open: {error}"),
+		};
+		// Still this image: as it was.
+		let _ = set_fd_flags(&kept, libc::FD_CLOEXEC);
+		let _ = std::fs::remove_file(&path);
+		error
+	}
+
+	/// Takes over what the image before the `exec` that started this one
+	/// handed over ([`Daemon::hand_over`]): its structure and settings,
+	/// and every pane's program and pseudoterminal with its screen and
+	/// scrollback, running on.
+	pub(super) fn take_over(&mut self, handoff: Handoff) {
+		let Handoff { state, panes, scrollback, .. } = handoff;
+		tracing::info!(count = panes.len(), "taking over daemon panes");
+		self.next_block = self.next_block.max(state.next_block);
+		self.theme = state.theme;
+		if let Some(surfaces) = state.surfaces {
+			self.surfaces = surfaces;
+			self.told = true;
+		}
+		self.scrollback = usize::try_from(scrollback).unwrap_or(usize::MAX);
+		self.layouts = state.layouts;
+		let mut held: HashMap<u64, HandoffPane> = panes.into_iter().map(|p| (p.pane, p)).collect();
+		for saved in state.panes {
+			let Some(pane) = held.remove(&saved.pane) else {
+				continue;
+			};
+			// SAFETY: the image before handed this descriptor over, open;
+			// nothing else in this one owns it.
+			let master = unsafe { OwnedFd::from_raw_fd(pane.master) };
+			let screen = self.screen_of(&saved);
+			let term = match Terminal::adopt(master, pane.pid, saved.exited, screen) {
+				Ok(term) => term,
+				Err(error) => {
+					tracing::warn!(id = saved.pane, error = %error, "cannot take over daemon pane");
+					continue;
+				},
+			};
+			self.panes.insert(saved.pane, Pane {
+				term,
+				open: saved.exited.is_none(),
+				exited: saved.exited,
+				identity: saved.identity,
+				cwd: PathBuf::from(saved.cwd),
+				program: saved.program,
+				pixels: (saved.width, saved.height),
+				args: saved.args,
+				keep_open: saved.keep_open,
+				prompt: saved.prompt,
+				wrote_at: Instant::now(),
+				window: pane.window,
+			});
+		}
+		// A descriptor no saved pane names (none should) closes.
+		for pane in held.into_values() {
+			// SAFETY: as above.
+			drop(unsafe { OwnedFd::from_raw_fd(pane.master) });
+		}
+		self.tell_notes();
+	}
+
+	/// Pane `saved`'s screen and scrollback as they were, and the omp
+	/// session file its omp reported, which only the screen kept.
+	fn screen_of(&self, saved: &PaneState) -> Screen {
+		let config = profile::config(self.theme, self.scrollback);
+		let mut screen = Screen::restore(&saved.screen, config.clone()).unwrap_or_else(|_| {
+			tracing::warn!(id = saved.pane, "cannot read a handed-over screen");
+			Screen::with_config(saved.cols, saved.rows, config)
+		});
+		if !saved.history.is_empty()
+			&& let Err(error) = screen.restore_history(&saved.history)
+		{
+			tracing::warn!(id = saved.pane, error = %error, "cannot read a handed-over scrollback");
+		}
+		screen.set_surface_env(self.surfaces);
+		if let Some(file) = &saved.omp_session_file {
+			let file = base64::engine::general_purpose::STANDARD.encode(file);
+			let var = state::OMP_SESSION_VAR;
+			screen.feed(format!("\x1b]1337;SetUserVar={var}={file}\x07").as_bytes());
+		}
+		screen
+	}
+}
+
+/// Reads and removes the handoff file at `path` an image before this one
+/// left ([`Daemon::hand_over`]); `None` (logged) when it does not read.
+pub(super) fn take(path: &Path) -> Option<Handoff> {
+	let bytes = std::fs::read(path)
+		.inspect_err(|error| {
+			tracing::error!(path = %path.display(), error = %error, "cannot read the daemon handoff");
+		})
+		.ok()?;
+	let _ = std::fs::remove_file(path);
+	Handoff::decode(&bytes)
+		.inspect_err(|error| {
+			tracing::error!(path = %path.display(), error = %error, "cannot decode the daemon handoff");
+		})
+		.ok()
+}
+
+/// Closes every descriptor `handoff` holds (its programs hang up): this
+/// image could not take the socket over.
+pub(super) fn release(handoff: &Handoff) {
+	let fds = [handoff.lock, handoff.listener]
+		.into_iter()
+		.chain(handoff.panes.iter().map(|p| p.master));
+	for fd in fds {
+		// SAFETY: descriptors the image before handed over; nothing in this
+		// one took them.
+		drop(unsafe { OwnedFd::from_raw_fd(fd) });
+	}
+}
+
+/// Sets the descriptor flags of `fds`: 0 keeps them open across `exec`,
+/// `FD_CLOEXEC` closes them on it.
+fn set_fd_flags(fds: &[RawFd], flags: libc::c_int) -> std::io::Result<()> {
+	for &fd in fds {
+		// SAFETY: F_SETFD only sets the descriptor's close-on-exec flag.
+		if unsafe { libc::fcntl(fd, libc::F_SETFD, flags) } != 0 {
+			return Err(std::io::Error::last_os_error());
+		}
+	}
+	Ok(())
+}

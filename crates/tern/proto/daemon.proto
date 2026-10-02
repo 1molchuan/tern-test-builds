@@ -314,8 +314,8 @@ message Request {
   message Fs {
     // The session (the client allocates it).
     uint64 id = 1;
-    // What the engine is asked (`stencil_files::proto::Request`, its own
-    // encoding).
+    // What the engine is asked: a `stencil.files.Request` protobuf
+    // (`stencil_files::proto::Request`).
     bytes request = 2;
   }
   // A browser automation op for a window's browser block (from a CLI
@@ -345,14 +345,23 @@ message Request {
   message Screen {
     // The session (the client allocates it).
     uint64 id = 1;
-    // What the host is asked (`stencil_screen::proto::Request`, its own
-    // encoding).
+    // What the host is asked: a `stencil.screen.Request` protobuf
+    // (`stencil_screen::proto::Request`).
     bytes request = 2;
   }
   // Every pane keeps at most `lines` lines of scrollback, those started
   // later too.
   message Scrollback {
     uint64 lines = 1;
+  }
+  // Replace the daemon with the build at `exe` in place (Unix `exec`),
+  // handing it every running program with its screen and scrollback
+  // (`Handoff`): nothing ends. Only a local window may (protocol 13). When
+  // it cannot, `Reply.Error` answers with `id`; when it did, the
+  // connection closes and the socket answers as the new build.
+  message Upgrade {
+    uint64 id = 1;
+    string exe = 2;
   }
 
   oneof kind {
@@ -380,15 +389,19 @@ message Request {
     Paste paste = 20;
     Subscribe subscribe = 21;
     Wait wait = 22;
-    Fs fs = 23;
     tern.files.Request file = 24;
     Browser browser = 25;
     BrowserAnswer browser_answer = 26;
     Browsers browsers = 27;
     Stop stop = 28;
-    Screen screen = 29;
     Scrollback scrollback = 30;
+    Upgrade upgrade = 31;
+    // Protobuf payloads since level 13 (23 and 29 carried the previous
+    // encodings; a level-12 peer ignores these).
+    Fs fs = 32;
+    Screen screen = 33;
   }
+  reserved 23, 29;
 }
 
 // One client that said hello.
@@ -520,7 +533,7 @@ message Reply {
     // tells the user to restart the daemon.
     uint32 version = 7;
   }
-  // A pane's screen as escape sequences for a fresh `cols`×`rows` screen.
+  // A pane's screen for a fresh `cols`×`rows` screen.
   message Snapshot {
     uint64 pane = 1;
     uint32 cols = 2;
@@ -529,13 +542,19 @@ message Reply {
     optional sint32 exited = 4;
     // The pane stays after its program exits: windows keep showing it.
     bool keep_open = 5;
-    // The escape sequences.
+    // The screen: a `stencil.term.Screen` protobuf
+    // (`stencil_term::Screen::save`) since level 13; a level-12 daemon's
+    // `TSS5` bytes, which `stencil_term::Screen::restore` also reads.
     bytes screen = 6;
   }
   // A pane's scrollback at width `cols`.
   message History {
     uint64 pane = 1;
     uint32 cols = 2;
+    // A `stencil.term.History` protobuf
+    // (`stencil_term::Screen::save_history`) since level 13; a level-12
+    // daemon's `TSH3` bytes, which `stencil_term::Screen::restore_history`
+    // also reads.
     bytes bytes = 3;
   }
   // Program output of a pane, raw as the program wrote it.
@@ -620,8 +639,8 @@ message Reply {
   // What a Files tree session (`Request.Fs`) reports.
   message Fs {
     uint64 id = 1;
-    // The engine's event (`stencil_files::proto::Event`, its own
-    // encoding).
+    // The engine's event: a `stencil.files.Event` protobuf
+    // (`stencil_files::proto::Event`).
     bytes event = 2;
   }
   // The answer to `Request.Browser`.
@@ -640,7 +659,8 @@ message Reply {
   // What a screen sharing session (`Request.Screen`) reports.
   message Screen {
     uint64 id = 1;
-    // The host's event (`stencil_screen::proto::Event`, its own encoding).
+    // The host's event: a `stencil.screen.Event` protobuf
+    // (`stencil_screen::proto::Event`).
     bytes event = 2;
   }
 
@@ -662,12 +682,15 @@ message Reply {
     Waited waited = 14;
     Error error = 15;
     Event event = 16;
-    Fs fs = 17;
     tern.files.Reply file = 18;
     Browser browser = 19;
     BrowserCall browser_call = 20;
-    Screen screen = 21;
+    // Protobuf payloads since level 13 (17 and 21 carried the previous
+    // encodings; a level-12 peer ignores these).
+    Fs fs = 22;
+    Screen screen = 23;
   }
+  reserved 17, 21;
 }
 
 // One pane in the daemon's state file.
@@ -697,10 +720,13 @@ message PaneState {
   bool keep_open = 12;
   // Its native prompt style, kept when it restarts.
   optional string prompt = 13;
-  // Its screen (`stencil_term::Screen::save`).
+  // Its screen: a `stencil.term.Screen` protobuf
+  // (`stencil_term::Screen::save`); a level-12 daemon wrote `TSS5`, which
+  // `stencil_term::Screen::restore` also reads.
   bytes screen = 14;
-  // Its scrollback at `cols` (`stencil_term::Screen::save_history`;
-  // empty: none).
+  // Its scrollback at `cols` (empty: none): a `stencil.term.History`
+  // protobuf (`stencil_term::Screen::save_history`); a level-12 daemon
+  // wrote `TSH3`, which `stencil_term::Screen::restore_history` also reads.
   bytes history = 15;
 }
 
@@ -718,4 +744,30 @@ message State {
   // restored panes' environment. Unset: no window said.
   SurfaceEnv surfaces = 4;
   repeated PaneState panes = 5;
+}
+
+// What a daemon replacing itself in place (`Request.Upgrade`) leaves its
+// new image (a file, after the magic `TDH1`): its state with every
+// scrollback whole, and the descriptors it kept open across `exec`.
+message Handoff {
+  State state = 1;
+  // One per pane of `state`, by `pane`.
+  repeated HandoffPane panes = 2;
+  // The listening socket.
+  int32 listener = 3;
+  // The socket's lock file, still locked.
+  int32 lock = 4;
+  // The lines of scrollback each pane keeps.
+  uint64 scrollback = 5;
+}
+
+// A pane's program as it crosses an `exec`.
+message HandoffPane {
+  uint64 pane = 1;
+  // The pseudoterminal's controlling side.
+  int32 master = 2;
+  // The program's process, still the daemon's child.
+  uint32 pid = 3;
+  // The window key whose windows show it.
+  string window = 4;
 }

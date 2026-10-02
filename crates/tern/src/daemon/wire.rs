@@ -34,14 +34,27 @@ use crate::{
 	},
 };
 
-/// The protocol level (12: the protobuf encoding and [`Reply::Welcome`]'s
-/// `version`).
+/// The protocol level.
+///
+/// 12: the protobuf encoding and [`Reply::Welcome`]'s `version`. 13:
+/// [`Request::Upgrade`], and protobuf payloads for Files trees
+/// ([`Request::Fs`], [`Reply::Fs`]), screen sharing ([`Request::Screen`],
+/// [`Reply::Screen`]), screen and scrollback snapshots ([`Reply::Snapshot`],
+/// [`Reply::History`], [`PaneState`]) — the Files and screen sharing ones on
+/// new `oneof` numbers so that a level-12 peer ignores them instead of
+/// failing on them; the remote handshake's own version
+/// (`remote::proto::VERSION`) is separate.
 ///
 /// Bumped when a message, a field or a value is added, never a gate: peers
 /// of different levels serve each other, skipping what they do not know
 /// (the compatibility notes in `proto/daemon.proto`), and a window compares
 /// the daemon's to tell the user it is behind.
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
+
+/// The first protocol level whose daemons hand their running programs to
+/// the build replacing them ([`Request::Upgrade`]); older ones are stopped
+/// and restore what they saved.
+pub const HANDOFF: u32 = 13;
 
 /// The largest frame either side accepts (a snapshot of a huge scrollback
 /// fits well within it).
@@ -304,6 +317,17 @@ pub enum Request {
 	Scrollback {
 		/// The cap.
 		lines: u64,
+	},
+	/// Replace the daemon with the build at `exe` in place (Unix `exec`),
+	/// handing it every running program with its screen and scrollback
+	/// ([`Handoff`]): nothing ends. Only a local window may ([`HANDOFF`]).
+	/// [`Reply::Error`] answers `id` when it cannot; when it did, the
+	/// connection closes and the socket answers as the new build.
+	Upgrade {
+		/// The question's id.
+		id:  u64,
+		/// The executable to become.
+		exe: String,
 	},
 }
 
@@ -766,8 +790,8 @@ pub enum Reply {
 		/// tells the user to restart the daemon.
 		version:  u32,
 	},
-	/// Pane `pane`'s screen as escape sequences for a fresh `cols`×`rows`
-	/// screen (`stencil_term::Screen::snapshot`).
+	/// Pane `pane`'s screen for a fresh `cols`×`rows` screen
+	/// (`stencil_term::Screen::save`).
 	Snapshot {
 		/// The pane.
 		pane:      u64,
@@ -779,17 +803,17 @@ pub enum Reply {
 		exited:    Option<i32>,
 		/// The pane stays after its program exits: windows keep showing it.
 		keep_open: bool,
-		/// The escape sequences.
+		/// The screen (`stencil_term::Screen::restore` reads it).
 		screen:    Bytes,
 	},
-	/// Pane `pane`'s scrollback (`stencil_term::Screen::history_snapshot`)
-	/// at width `cols`.
+	/// Pane `pane`'s scrollback (`stencil_term::Screen::save_history`) at
+	/// width `cols`.
 	History {
 		/// The pane.
 		pane:  u64,
 		/// Width it was laid out at.
 		cols:  u16,
-		/// The escape sequences.
+		/// The scrollback (`stencil_term::Screen::restore_history` reads it).
 		bytes: Bytes,
 	},
 	/// Program output of pane `pane`.
@@ -910,6 +934,93 @@ pub enum Reply {
 /// The first bytes of a daemon state file ([`State::encode`]), with its
 /// format version.
 const STATE_MAGIC: &[u8; 4] = b"TDS8";
+
+/// The first bytes of a handoff file ([`Handoff::encode`]).
+const HANDOFF_MAGIC: &[u8; 4] = b"TDH1";
+
+/// What a daemon replacing itself in place ([`Request::Upgrade`]) leaves
+/// its new image: the file is the magic `TDH1`, then a
+/// `tern.daemon.Handoff`. The descriptors stay open across the `exec`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Handoff {
+	/// The daemon's state, every scrollback whole.
+	pub state:      State,
+	/// Each pane's program, by [`PaneState::pane`].
+	pub panes:      Vec<HandoffPane>,
+	/// The listening socket.
+	pub listener:   i32,
+	/// The socket's lock file, still locked.
+	pub lock:       i32,
+	/// The lines of scrollback each pane keeps.
+	pub scrollback: u64,
+}
+
+/// A pane's program as it crosses the `exec` of a [`Handoff`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandoffPane {
+	/// The pane.
+	pub pane:   u64,
+	/// The pseudoterminal's controlling side.
+	pub master: i32,
+	/// The program's process, still the daemon's child.
+	pub pid:    u32,
+	/// The window key whose windows show it.
+	pub window: String,
+}
+
+impl Handoff {
+	/// The handoff file's bytes.
+	pub fn encode(&self) -> Vec<u8> {
+		let mut out = Vec::with_capacity(self.state.size() + 64 * self.panes.len());
+		out.extend_from_slice(HANDOFF_MAGIC);
+		pb::Handoff {
+			state:      Some(pb::State::from(&self.state)),
+			panes:      self
+				.panes
+				.iter()
+				.map(|p| pb::HandoffPane {
+					pane:   p.pane,
+					master: p.master,
+					pid:    p.pid,
+					window: p.window.clone(),
+				})
+				.collect(),
+			listener:   self.listener,
+			lock:       self.lock,
+			scrollback: self.scrollback,
+		}
+		.encode(&mut out)
+		.expect("a Vec has room for any message");
+		out
+	}
+
+	/// Reads a handoff file's bytes.
+	///
+	/// # Errors
+	/// When they are not a handoff file.
+	pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+		let Some((HANDOFF_MAGIC, rest)) = bytes.split_first_chunk::<4>() else {
+			return Err(DecodeError::Malformed);
+		};
+		let pb = pb::Handoff::decode(rest).map_err(|_| DecodeError::Malformed)?;
+		Ok(Self {
+			state:      pb.state.ok_or(DecodeError::Malformed)?.try_into()?,
+			panes:      pb
+				.panes
+				.into_iter()
+				.map(|p| HandoffPane {
+					pane:   p.pane,
+					master: p.master,
+					pid:    p.pid,
+					window: p.window,
+				})
+				.collect(),
+			listener:   pb.listener,
+			lock:       pb.lock,
+			scrollback: pb.scrollback,
+		})
+	}
+}
 
 /// Bytes [`State::size`] allows per pane besides its strings, screen and
 /// scrollback (numbers, length prefixes, a short identity chain).
@@ -1088,6 +1199,23 @@ fn u16_of(v: u32) -> Result<u16, DecodeError> {
 	u16::try_from(v).map_err(|_| DecodeError::Malformed)
 }
 
+/// A Files tree payload's error as the frame's: a broken sender stays
+/// broken, a newer one's unknown message is ignored.
+const fn files_error(error: stencil_files::proto::DecodeError) -> DecodeError {
+	match error {
+		stencil_files::proto::DecodeError::Malformed => DecodeError::Malformed,
+		stencil_files::proto::DecodeError::Unknown => DecodeError::Unknown,
+	}
+}
+
+/// A screen sharing payload's error as the frame's, as [`files_error`].
+const fn screen_error(error: stencil_screen::proto::DecodeError) -> DecodeError {
+	match error {
+		stencil_screen::proto::DecodeError::Malformed => DecodeError::Malformed,
+		stencil_screen::proto::DecodeError::Unknown => DecodeError::Unknown,
+	}
+}
+
 /// A `u32` the schema carries for [`Mods`] bits.
 fn mods_of(v: u32) -> Result<Mods, DecodeError> {
 	u8::try_from(v)
@@ -1136,25 +1264,43 @@ fn nested(encode: impl FnOnce(&mut Vec<u8>)) -> Bytes {
 	Bytes::from(out)
 }
 
+impl From<&Hop> for pb::Hop {
+	fn from(hop: &Hop) -> Self {
+		Self {
+			principal: hop.principal.clone(),
+			method:    match hop.method {
+				Method::Local => pb::Method::Local,
+				Method::SshKey => pb::Method::SshKey,
+				Method::Tailscale => pb::Method::Tailscale,
+			} as i32,
+			from:      hop.from.clone(),
+			host:      hop.host.clone(),
+			user:      hop.user.clone(),
+		}
+	}
+}
+
+impl TryFrom<pb::Hop> for Hop {
+	type Error = DecodeError;
+
+	fn try_from(hop: pb::Hop) -> Result<Self, DecodeError> {
+		Ok(Self {
+			principal: hop.principal,
+			method:    match enum_of(hop.method, pb::Method::Unspecified)? {
+				pb::Method::Local => Method::Local,
+				pb::Method::SshKey => Method::SshKey,
+				pb::Method::Tailscale | pb::Method::Unspecified => Method::Tailscale,
+			},
+			from:      hop.from,
+			host:      hop.host,
+			user:      hop.user,
+		})
+	}
+}
+
 impl From<&Identity> for pb::Identity {
 	fn from(identity: &Identity) -> Self {
-		Self {
-			hops: identity
-				.hops
-				.iter()
-				.map(|hop| pb::Hop {
-					principal: hop.principal.clone(),
-					method:    match hop.method {
-						Method::Local => pb::Method::Local,
-						Method::SshKey => pb::Method::SshKey,
-						Method::Tailscale => pb::Method::Tailscale,
-					} as i32,
-					from:      hop.from.clone(),
-					host:      hop.host.clone(),
-					user:      hop.user.clone(),
-				})
-				.collect(),
-		}
+		Self { hops: identity.hops.iter().map(pb::Hop::from).collect() }
 	}
 }
 
@@ -1169,19 +1315,7 @@ impl TryFrom<pb::Identity> for Identity {
 		let hops = identity
 			.hops
 			.into_iter()
-			.map(|hop| {
-				Ok(Hop {
-					principal: hop.principal,
-					method:    match enum_of(hop.method, pb::Method::Unspecified)? {
-						pb::Method::Local => Method::Local,
-						pb::Method::SshKey => Method::SshKey,
-						pb::Method::Tailscale | pb::Method::Unspecified => Method::Tailscale,
-					},
-					from:      hop.from,
-					host:      hop.host,
-					user:      hop.user,
-				})
-			})
+			.map(Hop::try_from)
 			.collect::<Result<_, _>>()?;
 		Ok(Self { hops })
 	}
@@ -1593,6 +1727,9 @@ impl From<&Request> for pb::Request {
 				request: nested(|out| request.encode(out)),
 			}),
 			&Request::Scrollback { lines } => Kind::Scrollback(request::Scrollback { lines }),
+			Request::Upgrade { id, exe } => {
+				Kind::Upgrade(request::Upgrade { id: *id, exe: exe.clone() })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -1684,8 +1821,7 @@ impl TryFrom<pb::Request> for Request {
 			},
 			Kind::Fs(m) => Self::Fs {
 				id:      m.id,
-				request: stencil_files::proto::Request::decode(&m.request)
-					.map_err(|_| DecodeError::Malformed)?,
+				request: stencil_files::proto::Request::decode(&m.request).map_err(files_error)?,
 			},
 			Kind::File(m) => Self::File(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
@@ -1694,10 +1830,10 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Stop(_) => Self::Stop,
 			Kind::Screen(m) => Self::Screen {
 				id:      m.id,
-				request: stencil_screen::proto::Request::decode(&m.request)
-					.map_err(|_| DecodeError::Malformed)?,
+				request: stencil_screen::proto::Request::decode(&m.request).map_err(screen_error)?,
 			},
 			Kind::Scrollback(m) => Self::Scrollback { lines: m.lines },
+			Kind::Upgrade(m) => Self::Upgrade { id: m.id, exe: m.exe },
 		})
 	}
 }
@@ -1862,16 +1998,14 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Event(m) => Self::Event(m.try_into()?),
 			Kind::Fs(m) => Self::Fs {
 				id:    m.id,
-				event: stencil_files::proto::Event::decode(&m.event)
-					.map_err(|_| DecodeError::Malformed)?,
+				event: stencil_files::proto::Event::decode(&m.event).map_err(files_error)?,
 			},
 			Kind::File(m) => Self::File(m.try_into()?),
 			Kind::Browser(m) => Self::Browser { id: m.id, json: m.json },
 			Kind::BrowserCall(m) => Self::BrowserCall { call: m.call, json: m.json },
 			Kind::Screen(m) => Self::Screen {
 				id:    m.id,
-				event: stencil_screen::proto::Event::decode(&m.event)
-					.map_err(|_| DecodeError::Malformed)?,
+				event: stencil_screen::proto::Event::decode(&m.event).map_err(screen_error)?,
 			},
 		})
 	}
@@ -2111,6 +2245,10 @@ mod tests {
 			Request::Theme(Box::default()),
 			Request::Focus,
 			Request::Stop,
+			Request::Upgrade {
+				id:  4,
+				exe: String::from("/Applications/Tern.app/Contents/MacOS/tern"),
+			},
 			Request::ListDir {
 				id:        3,
 				path:      String::from("~/src"),
@@ -2723,6 +2861,26 @@ mod tests {
 		assert_eq!(State::decode(b"TDS6\0\0\0\0"), Err(DecodeError::Malformed));
 		assert_eq!(State::decode(b"TDS8\xff\xff"), Err(DecodeError::Malformed));
 		assert_eq!(State::decode(b""), Err(DecodeError::Malformed));
+	}
+
+	#[test]
+	fn a_handoff_file_round_trips() {
+		let handoff = Handoff {
+			state:      state(),
+			panes:      vec![
+				HandoffPane { pane: 1, master: 9, pid: 4242, window: String::new() },
+				HandoffPane { pane: 2, master: 12, pid: 4243, window: String::from("2") },
+			],
+			listener:   5,
+			lock:       4,
+			scrollback: 200_000,
+		};
+		let bytes = handoff.encode();
+		assert_eq!(&bytes[..4], b"TDH1");
+		assert_eq!(Handoff::decode(&bytes), Ok(handoff));
+		// A state file is no handoff.
+		assert_eq!(Handoff::decode(&state().encode()), Err(DecodeError::Malformed));
+		assert_eq!(Handoff::decode(b"TDH1\xff\xff"), Err(DecodeError::Malformed));
 	}
 
 	/// The hand-rolled encoding the pre-protobuf daemon wrote its state

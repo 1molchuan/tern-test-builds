@@ -60,9 +60,33 @@ const STARTUP: Duration = Duration::from_secs(2);
 /// after [`Request::Stop`] ([`Client::restart_local`]).
 #[cfg(not(target_arch = "wasm32"))]
 const STOP: Duration = Duration::from_secs(2);
+/// How long a daemon upgrading in place gets to hand everything over and
+/// its new image to take it ([`Client::restart_local`]): every scrollback
+/// goes through a file both ways.
+#[cfg(not(target_arch = "wasm32"))]
+const UPGRADE: Duration = Duration::from_secs(10);
 /// How long the daemon gets to answer a question ([`Client::inspect`],
 /// [`Client::process`], [`Client::capture`]).
 const QUERY: Duration = Duration::from_secs(10);
+
+/// Whether a daemon of protocol level `version` on this machine becomes
+/// another build in place, keeping every program running
+/// ([`Request::Upgrade`]; Unix only: Windows has no `exec`).
+#[cfg(not(target_arch = "wasm32"))]
+pub const fn upgrades_in_place(version: u32) -> bool {
+	cfg!(unix) && version >= wire::HANDOFF
+}
+
+/// How [`Client::restart_local`] restarted the daemon.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restart {
+	/// It became this build in place: every program runs on.
+	HandedOver,
+	/// It stopped and this build's daemon restored what it saved: the
+	/// programs started again (agent panes resuming their omp sessions).
+	Restored,
+}
 
 /// What the handshake says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -641,7 +665,7 @@ impl Client {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn connect_launched(window: &str) -> Result<(Self, Welcome), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
-		Self::await_daemon(&path, window)
+		Self::await_daemon(&path, window, STARTUP)
 	}
 
 	/// Stops the stale daemon `stale` names and starts `exe`'s daemon on
@@ -670,26 +694,59 @@ impl Client {
 		Self::succeed(exe, socket, window)
 	}
 
-	/// Restarts this machine's daemon, the one this client is attached to,
-	/// as this build's: asks it to stop ([`Request::Stop`]: its programs end
-	/// and it saves its state), waits for its socket to close, then starts
-	/// this executable's daemon, which restores what it saved, and attaches
-	/// to it as a window of key `window`. For a daemon of another build that
-	/// speaks this protocol ([`Welcome::build`]).
+	/// Restarts this machine's daemon, the one this client is attached to
+	/// (its protocol level `version`, from the welcome), as this build's,
+	/// and attaches to it as a window of key `window`.
+	///
+	/// A daemon that [`upgrades_in_place`] becomes this executable
+	/// ([`Request::Upgrade`]) and keeps every program running
+	/// ([`Restart::HandedOver`]). Else, or when that fails, it is
+	/// asked to stop ([`Request::Stop`]: its programs end and it saves its
+	/// state), and once its socket closed this executable's daemon starts
+	/// and restores what it saved ([`Restart::Restored`]).
 	///
 	/// # Errors
 	/// When the executable or the socket's directory is unknown, the old
 	/// daemon still accepts connections after [`STOP`], the new daemon
 	/// cannot start, or it never answers.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn restart_local(&self, window: &str) -> Result<(Self, Welcome), String> {
+	pub fn restart_local(
+		&self,
+		window: &str,
+		version: u32,
+	) -> Result<(Self, Welcome, Restart), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+		if upgrades_in_place(version) {
+			match self.upgrade(&exe) {
+				Ok(()) => {
+					let (client, welcome) = Self::await_daemon(&path, window, UPGRADE)?;
+					return Ok((client, welcome, Restart::HandedOver));
+				},
+				Err(error) => tracing::warn!(error = %error, "session daemon did not upgrade in place"),
+			}
+		}
 		self.shared.send(&Request::Stop);
 		if !gone_within(&path, STOP) {
 			return Err(String::from("the session daemon did not stop"));
 		}
-		Self::succeed(&exe, &path, window)
+		let (client, welcome) = Self::succeed(&exe, &path, window)?;
+		Ok((client, welcome, Restart::Restored))
+	}
+
+	/// Has the daemon become `exe` in place ([`Request::Upgrade`]): done
+	/// once it closes this connection without answering.
+	///
+	/// # Errors
+	/// When it answers why it cannot, or does not close within [`UPGRADE`].
+	#[cfg(not(target_arch = "wasm32"))]
+	fn upgrade(&self, exe: &Path) -> io::Result<()> {
+		let exe = exe.to_string_lossy().into_owned();
+		match self.ask(|id| Request::Upgrade { id, exe }, Some(UPGRADE)) {
+			Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => Ok(()),
+			Err(error) => Err(error),
+			Ok(_) => Err(io::Error::other("the session daemon answered the upgrade")),
+		}
 	}
 
 	/// Starts `exe`'s daemon on `socket`, whose old daemon is gone, and
@@ -700,7 +757,7 @@ impl Client {
 	#[cfg(not(target_arch = "wasm32"))]
 	fn succeed(exe: &Path, socket: &Path, window: &str) -> Result<(Self, Welcome), String> {
 		start_daemon(exe, socket).map_err(|e| format!("could not start the daemon: {e}"))?;
-		Self::await_daemon(socket, window)
+		Self::await_daemon(socket, window, STARTUP)
 	}
 
 	/// [`Client::replace`] with this executable and this machine's socket
@@ -717,13 +774,17 @@ impl Client {
 	}
 
 	/// Connects window key `window` to a daemon just started on `socket`,
-	/// giving it [`STARTUP`] to open it.
+	/// giving it `within` to answer.
 	///
 	/// # Errors
 	/// When it never answers.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn await_daemon(socket: &Path, window: &str) -> Result<(Self, Welcome), String> {
-		let deadline = Instant::now() + STARTUP;
+	fn await_daemon(
+		socket: &Path,
+		window: &str,
+		within: Duration,
+	) -> Result<(Self, Welcome), String> {
+		let deadline = Instant::now() + within;
 		loop {
 			match Self::connect_as(socket, ClientKind::Window, window) {
 				Ok(attached) => return Ok(attached),

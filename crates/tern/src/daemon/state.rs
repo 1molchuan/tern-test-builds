@@ -302,6 +302,15 @@ impl Store {
 		})
 	}
 
+	/// Where a daemon upgrading in place leaves the image after it its
+	/// handoff ([`wire::Handoff`](super::wire::Handoff)): `<state
+	/// file>.handoff`.
+	pub(super) fn handoff(&self) -> Option<PathBuf> {
+		let mut name = self.path.as_ref()?.as_os_str().to_owned();
+		name.push(".handoff");
+		Some(PathBuf::from(name))
+	}
+
 	/// The state a daemon before this one left, if it is readable.
 	pub(super) fn load(&self) -> Option<State> {
 		let path = self.path.as_ref()?;
@@ -398,7 +407,7 @@ fn write_all(path: &Path, rx: &Receiver<State>) {
 ///
 /// # Errors
 /// When the directory or the file cannot be written.
-fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
 		let mut dirs = std::fs::DirBuilder::new();
 		dirs.recursive(true);

@@ -53,6 +53,7 @@ use std::{fmt, sync::Arc};
 
 pub mod keys;
 mod mirror;
+mod pb;
 pub mod proto;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 mod scale;

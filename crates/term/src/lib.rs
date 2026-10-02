@@ -33,6 +33,7 @@ mod mods;
 mod mouse;
 mod notify;
 mod parser;
+mod pb;
 mod pointer;
 pub mod prompt_bar;
 mod pty;

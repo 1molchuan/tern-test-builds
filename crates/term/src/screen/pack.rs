@@ -55,23 +55,18 @@ const LINE_BAR: u8 = 1 << 4;
 /// Line flag: that prompt bar is the live one.
 const LINE_LIVE: u8 = 1 << 5;
 
-/// Bytes being written.
+/// Lines being packed ([`encode_lines`]).
 #[derive(Default)]
 pub(crate) struct Writer(pub(crate) Vec<u8>);
 
 impl Writer {
 	/// One byte.
-	pub(crate) fn u8(&mut self, v: u8) {
+	fn u8(&mut self, v: u8) {
 		self.0.push(v);
 	}
 
-	/// A boolean byte.
-	pub(crate) fn bool(&mut self, v: bool) {
-		self.0.push(u8::from(v));
-	}
-
 	/// An unsigned LEB128 varint.
-	pub(crate) fn uint(&mut self, mut v: u64) {
+	fn uint(&mut self, mut v: u64) {
 		loop {
 			let low = u8::try_from(v & 0x7f).unwrap_or_default();
 			v >>= 7;
@@ -84,23 +79,18 @@ impl Writer {
 	}
 
 	/// A `usize` as a varint.
-	pub(crate) fn size(&mut self, v: usize) {
+	fn size(&mut self, v: usize) {
 		self.uint(u64::try_from(v).unwrap_or(u64::MAX));
 	}
 
-	/// A signed value, zigzag-encoded.
-	pub(crate) fn int(&mut self, v: i64) {
-		self.uint((v.cast_unsigned() << 1) ^ (v >> 63).cast_unsigned());
-	}
-
 	/// A length-prefixed byte string.
-	pub(crate) fn bytes(&mut self, v: &[u8]) {
+	fn bytes(&mut self, v: &[u8]) {
 		self.size(v.len());
 		self.0.extend_from_slice(v);
 	}
 
 	/// A length-prefixed UTF-8 string.
-	pub(crate) fn str(&mut self, v: &str) {
+	fn str(&mut self, v: &str) {
 		self.bytes(v.as_bytes());
 	}
 
@@ -119,7 +109,7 @@ impl Writer {
 	}
 
 	/// A pen.
-	pub(crate) fn pen(&mut self, pen: &Pen) {
+	fn pen(&mut self, pen: &Pen) {
 		self.u8(pen.attrs.bits());
 		self.u8(pen.underline.code());
 		self.color(pen.fg);
@@ -128,7 +118,7 @@ impl Writer {
 	}
 
 	/// A line (see the module docs).
-	pub(crate) fn line(&mut self, line: &Line) {
+	fn line(&mut self, line: &Line) {
 		let prompt = match line.prompt {
 			Prompt::None => 0,
 			Prompt::Start => 1,
@@ -213,7 +203,8 @@ impl Writer {
 	}
 }
 
-/// Bytes being read.
+/// Packed lines being read ([`decode_lines`]), and the previous build's
+/// snapshots ([`super::snapshot_legacy`]).
 pub(crate) struct Reader<'a> {
 	/// The input.
 	buf: &'a [u8],
@@ -489,17 +480,17 @@ mod tests {
 		for v in [0, 1, 127, 128, u64::MAX] {
 			w.uint(v);
 		}
-		for v in [0, -1, 1, i64::MIN, i64::MAX] {
-			w.int(v);
-		}
 		let mut r = Reader::new(&w.0);
 		for v in [0, 1, 127, 128, u64::MAX] {
 			assert_eq!(r.uint(), Ok(v));
 		}
-		for v in [0, -1, 1, i64::MIN, i64::MAX] {
+		assert!(r.done());
+		assert_eq!(Reader::new(&[0x80]).uint(), Err(Corrupt));
+		// Zigzag: 0, -1, 1, -2 are 0, 1, 2, 3.
+		let mut r = Reader::new(&[0, 1, 2, 3]);
+		for v in [0, -1, 1, -2] {
 			assert_eq!(r.int(), Ok(v));
 		}
 		assert!(r.done());
-		assert_eq!(Reader::new(&[0x80]).uint(), Err(Corrupt));
 	}
 }

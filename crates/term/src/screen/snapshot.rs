@@ -1,19 +1,28 @@
 //! Whole-screen snapshots as compact bytes: what a session daemon keeps and
 //! what a window attaching to it restores to draw at once.
 //!
+//! The bytes are a `stencil.term.Screen` or `stencil.term.History` protobuf
+//! (`proto/term.proto`, the schema between builds; [`crate::pb`] is its
+//! generated code), so a build reads another build's snapshot, skipping
+//! fields it does not know. Snapshots the previous build wrote (`TSS5`,
+//! `TSH3`, told by their first four bytes) are still read through
+//! [`super::snapshot_legacy`]; a protobuf never starts with `T`.
+//!
 //! [`Screen::save`] covers everything on screen: both grids (main and, while
 //! a full-screen program runs, alternate), whether the main one was cleared
 //! since it last scrolled, the cursor and its saved copies,
 //! the scroll region, modes, keyboard flags, character sets, tab stops,
 //! titles, the working directory, shell-integration state and hyperlinks.
 //! [`Screen::save_history`] is the scrollback: its cold pages are copied as
-//! they are stored (already packed and deflated), so saving and restoring a
-//! long scrollback costs a copy, not a re-encode. A mirror restores the
+//! they are stored (already packed and deflated) with their landmarks, the
+//! lines anchoring surfaces or carrying prompt bars, so restoring a long
+//! scrollback costs a copy and unpacking the pages with a prompt bar, not a
+//! decode of every line. A mirror restores the
 //! screen first ([`Screen::restore`]) and adds the scrollback when it
 //! arrives ([`Screen::restore_history`]), above whatever arrived meanwhile.
 //!
 //! TSP surfaces ride along in [`Screen::save`], wherever their anchor row
-//! is: after the screen state come the TSP messages that rebuild every
+//! is: with the screen state come the TSP messages that rebuild every
 //! surface (`Screen::surfaces_snapshot`), which [`Screen::restore`] replays
 //! through the parser. An inline surface anchored in the scrollback waits
 //! for [`Screen::restore_history`] to bring its row. Lens blocks ride along
@@ -28,41 +37,24 @@
 
 use std::collections::VecDeque;
 
+use prost::{Message, encoding::encoded_len_varint};
+use stencil_color::Rgb8;
+
 use super::{
 	Charset, Cursor, CursorShape, Modes, Saved, Screen,
 	links::HyperlinkPool,
-	pack::{Corrupt, Reader, Writer},
-	scrollback::Scrollback,
+	pack::{self, Corrupt, Writer},
+	scrollback::{Landmark, Scrollback},
+	snapshot_legacy,
 };
 use crate::{
 	Config,
-	cell::{Line, Style},
+	cell::{Attrs, Color, Line, Pen, Style, Underline},
 	keys::KeyFlagStack,
 	mouse::{MouseEncoding, MouseTracking},
+	pb::term as pb,
 	surface::SurfaceId,
 };
-
-/// The first bytes of a screen snapshot (with its format version).
-const MAGIC: &[u8; 4] = b"TSS5";
-/// The first bytes of a screen snapshot from before it carried whether the
-/// screen was cleared (which it reads like [`MAGIC`]: not cleared).
-const MAGIC_V4: &[u8; 4] = b"TSS4";
-/// The first bytes of a screen snapshot from before prompt bars were live
-/// (which it reads like [`MAGIC`]: its bars are past ones).
-const MAGIC_V3: &[u8; 4] = b"TSS3";
-/// The first bytes of a screen snapshot from before lines carried prompt
-/// bars (which it reads like [`MAGIC`]: its lines have none).
-const MAGIC_V2: &[u8; 4] = b"TSS2";
-/// The first bytes of a screen snapshot from before surfaces were carried.
-const MAGIC_V1: &[u8; 4] = b"TSS1";
-/// The first bytes of a scrollback snapshot.
-const HISTORY_MAGIC: &[u8; 4] = b"TSH3";
-/// The first bytes of a scrollback snapshot from before prompt bars were
-/// live (which it reads like [`HISTORY_MAGIC`]: its bars are past ones).
-const HISTORY_MAGIC_V2: &[u8; 4] = b"TSH2";
-/// The first bytes of a scrollback snapshot from before lines carried
-/// prompt bars (which it reads like [`HISTORY_MAGIC`]).
-const HISTORY_MAGIC_V1: &[u8; 4] = b"TSH1";
 
 impl Screen {
 	/// The screen, without its scrollback, as bytes [`Screen::restore`]
@@ -71,60 +63,7 @@ impl Screen {
 	pub fn save(&self) -> Vec<u8> {
 		let _span =
 			tracing::trace_span!("screen_snapshot", cols = self.cols, rows = self.rows).entered();
-		let mut w = Writer(Vec::with_capacity(self.cols * self.rows + 256));
-		w.0.extend_from_slice(MAGIC);
-		w.size(self.cols);
-		w.size(self.rows);
-		lines(&mut w, &self.grid);
-		w.bool(self.main_stash.is_some());
-		if let Some(main) = &self.main_stash {
-			lines(&mut w, main);
-		}
-		cursor(&mut w, &self.cursor);
-		for saved in &self.saved {
-			w.bool(saved.is_some());
-			if let Some(s) = saved {
-				cursor(&mut w, &s.cursor);
-				w.u8(flags(&[s.origin, s.autowrap, s.reverse_video, s.shape_set, s.blink]));
-				w.u8(shape_code(s.shape));
-				w.u8(charset_code(s.charsets[0]));
-				w.u8(charset_code(s.charsets[1]));
-				w.size(s.shift);
-			}
-		}
-		w.size(self.top);
-		w.size(self.bottom);
-		modes(&mut w, &self.modes);
-		w.size(self.tabs.iter().filter(|t| **t).count());
-		for (col, _) in self.tabs.iter().enumerate().filter(|(_, t)| **t) {
-			w.size(col);
-		}
-		w.u8(charset_code(self.charsets[0]));
-		w.u8(charset_code(self.charsets[1]));
-		w.size(self.shift);
-		w.str(&self.title);
-		w.str(&self.icon_title);
-		w.bool(self.cwd.is_some());
-		if let Some(cwd) = &self.cwd {
-			w.str(&cwd.to_string_lossy());
-		}
-		for stack in &self.key_flags {
-			w.0.extend_from_slice(&stack.entries());
-		}
-		w.u8(shape_code(self.cursor_shape));
-		w.bool(self.cursor_shape_set);
-		w.int(i64::from(self.last_exit_status));
-		w.bool(self.command_running);
-		w.uint(u64::from(self.active_link));
-		let keys: Vec<&[u8]> = self.links.keys().collect();
-		w.size(keys.len());
-		for key in keys {
-			w.bytes(key);
-		}
-		w.uint(u64::from(self.surfaces.next));
-		w.bytes(&self.surfaces_snapshot());
-		w.bool(self.cleared);
-		w.0
+		pb::Screen::from(self).encode_to_vec()
 	}
 
 	/// A screen from [`Screen::save`] bytes, with `config` (the scrollback
@@ -134,110 +73,20 @@ impl Screen {
 	/// When the bytes are not a screen snapshot.
 	pub fn restore(bytes: &[u8], config: Config) -> Result<Self, Corrupt> {
 		let _span = tracing::debug_span!("screen_restore", bytes = bytes.len()).entered();
-		let mut r = Reader::new(bytes);
-		let magic = r.take(4)?;
-		let carries_surfaces =
-			magic == MAGIC || magic == MAGIC_V4 || magic == MAGIC_V3 || magic == MAGIC_V2;
-		if !carries_surfaces && magic != MAGIC_V1 {
-			return Err(Corrupt);
+		if bytes.starts_with(snapshot_legacy::SCREEN_MAGIC) {
+			return snapshot_legacy::screen_v5(bytes, config);
 		}
-		let cols = r.size()?;
-		let rows = r.size()?;
-		let (Ok(c), Ok(rw)) = (u16::try_from(cols), u16::try_from(rows)) else {
-			return Err(Corrupt);
-		};
-		if cols == 0 || rows == 0 {
-			return Err(Corrupt);
-		}
-		let mut s = Self::with_config(c, rw, config);
-		s.blocks = true;
-		s.grid = read_lines(&mut r, rows, cols)?;
-		if r.bool()? {
-			s.main_stash = Some(read_lines(&mut r, rows, cols)?);
-			s.graphics_alt_active = true;
-		}
-		s.cursor = read_cursor(&mut r, rows, cols)?;
-		for slot in &mut s.saved {
-			if r.bool()? {
-				let cursor = read_cursor(&mut r, rows, cols)?;
-				let [origin, autowrap, reverse_video, shape_set, blink] = read_flags(r.u8()?);
-				*slot = Some(Saved {
-					cursor,
-					origin,
-					autowrap,
-					reverse_video,
-					shape_set,
-					blink,
-					shape: shape_from(r.u8()?)?,
-					charsets: [charset_from(r.u8()?)?, charset_from(r.u8()?)?],
-					shift: r.size()?.min(1),
-				});
-			}
-		}
-		s.top = r.size()?;
-		s.bottom = r.size()?;
-		if s.top > s.bottom || s.bottom >= rows {
-			return Err(Corrupt);
-		}
-		s.modes = read_modes(&mut r)?;
-		s.tabs = vec![false; cols];
-		for _ in 0..r.size()? {
-			let col = r.size()?;
-			*s.tabs.get_mut(col).ok_or(Corrupt)? = true;
-		}
-		s.charsets = [charset_from(r.u8()?)?, charset_from(r.u8()?)?];
-		s.shift = r.size()?.min(1);
-		r.str()?.clone_into(&mut s.title);
-		r.str()?.clone_into(&mut s.icon_title);
-		if r.bool()? {
-			s.cwd = Some(r.str()?.into());
-		}
-		for stack in &mut s.key_flags {
-			let entries = r
-				.take(KeyFlagStack::DEPTH)?
-				.try_into()
-				.map_err(|_| Corrupt)?;
-			*stack = KeyFlagStack::from_entries(entries);
-		}
-		s.cursor_shape = shape_from(r.u8()?)?;
-		s.cursor_shape_set = r.bool()?;
-		s.last_exit_status = i32::try_from(r.int()?).map_err(|_| Corrupt)?;
-		s.command_running = r.bool()?;
-		s.active_link = r.u32()?;
-		let count = r.size()?;
-		let mut keys = Vec::with_capacity(count.min(1024));
-		for _ in 0..count {
-			keys.push(r.bytes()?.to_vec());
-		}
-		s.links = HyperlinkPool::from_keys(keys);
-		let surfaces = if carries_surfaces {
-			let next = u32::try_from(r.uint()?).map_err(|_| Corrupt)?;
-			Some((next, r.bytes()?))
-		} else {
-			None
-		};
-		if magic == MAGIC {
-			s.cleared = r.bool()?;
-		}
-		if !r.done() {
-			return Err(Corrupt);
-		}
-		match surfaces {
-			Some((next, messages)) => s.restore_surfaces(next, messages, true),
-			None => s.restore_surfaces(1, &[], true),
-		}
-		Ok(s)
+		let message = pb::Screen::decode(bytes).map_err(|_| Corrupt)?;
+		Self::from_message(message, config)
 	}
 
 	/// The scrollback as bytes [`Screen::restore_history`] reads back.
 	#[must_use]
 	pub fn save_history(&self) -> Vec<u8> {
 		let _span = tracing::trace_span!("history_snapshot").entered();
-		let mut w = Writer::default();
-		w.0.extend_from_slice(HISTORY_MAGIC);
-		w.size(self.cols);
-		self.history.save(&mut w);
-		w.0
+		let mut history = self.history.save();
+		history.cols = size_code(self.cols);
+		history.encode_to_vec()
 	}
 
 	/// [`Screen::save_history`] of the newest lines that fit in `max` bytes:
@@ -246,12 +95,11 @@ impl Screen {
 	#[must_use]
 	pub fn save_history_within(&self, max: usize) -> Vec<u8> {
 		let _span = tracing::trace_span!("history_snapshot", max).entered();
-		let mut w = Writer::default();
-		w.0.extend_from_slice(HISTORY_MAGIC);
-		w.size(self.cols);
-		let header = w.0.len();
-		self.history.save_within(&mut w, max.saturating_sub(header));
-		w.0
+		let cols = size_code(self.cols);
+		let header = 1 + encoded_len_varint(u64::from(cols));
+		let mut history = self.history.save_within(max.saturating_sub(header));
+		history.cols = cols;
+		history.encode_to_vec()
 	}
 
 	/// Puts the scrollback a [`Screen::save_history`] describes above this
@@ -263,16 +111,13 @@ impl Screen {
 	pub fn restore_history(&mut self, bytes: &[u8]) -> Result<(), Corrupt> {
 		let _span = tracing::debug_span!("history_restore", bytes = bytes.len()).entered();
 		self.touch();
-		let mut r = Reader::new(bytes);
-		let magic = r.take(4)?;
-		if magic != HISTORY_MAGIC && magic != HISTORY_MAGIC_V2 && magic != HISTORY_MAGIC_V1 {
-			return Err(Corrupt);
-		}
-		let cols = r.size()?;
-		let mut older = Scrollback::restore(&mut r)?;
-		if !r.done() {
-			return Err(Corrupt);
-		}
+		let message = if bytes.starts_with(snapshot_legacy::HISTORY_MAGIC) {
+			snapshot_legacy::history_v3(bytes)?
+		} else {
+			pb::History::decode(bytes).map_err(|_| Corrupt)?
+		};
+		let cols = usize::try_from(message.cols).map_err(|_| Corrupt)?;
+		let mut older = Scrollback::restore(message)?;
 		self.blocks = true;
 		if cols != self.cols
 			&& let Ok(c) = u16::try_from(cols)
@@ -285,34 +130,19 @@ impl Screen {
 			older = std::mem::replace(&mut scratch.history, Scrollback::new());
 		}
 		// Restored surfaces awaiting their anchor may find it here; any
-		// other anchor names a surface this screen never had. One pass over
-		// the lines, a page unpacked at a time, finds both and the bars.
+		// other anchor names a surface this screen never had. The pages'
+		// landmarks give both and the bars, unpacking only pages with a bar.
 		let awaiting = std::mem::take(&mut self.surfaces.awaiting);
 		let mut stray = false;
 		let mut found: Vec<(usize, SurfaceId)> = Vec::new();
 		let mut bars = VecDeque::new();
-		let mut index = 0;
-		older.scan(|line| {
-			if let Some(key) = line.surface {
-				if awaiting.contains(&key) {
-					found.push((index, key));
-				} else {
-					stray = true;
-				}
-			}
-			if let Some(bar) = &line.bar {
-				bars.push_back((index as u64, bar.clone()));
-			}
-			index += 1;
+		older.landmarks(|index, mark| match mark {
+			Landmark::Anchor(key) if awaiting.contains(&key) => found.push((index, key)),
+			Landmark::Anchor(_) => stray = true,
+			Landmark::Bar(bar) => bars.push_back((index as u64, bar.clone())),
 		});
 		if stray {
-			older.for_each_mut(|line| {
-				let stray = line.surface.is_some_and(|key| !awaiting.contains(&key));
-				if stray {
-					line.surface = None;
-				}
-				stray
-			});
+			older.drop_anchors(|key| !awaiting.contains(&key));
 		}
 		let added = u64::try_from(older.len()).unwrap_or(u64::MAX);
 		self.bar_history_prepending(added, bars);
@@ -336,199 +166,386 @@ impl Screen {
 		self.last_visited_prompt = None;
 		Ok(())
 	}
-}
 
-/// Writes `lines` with their count.
-fn lines(w: &mut Writer, lines: &VecDeque<Line>) {
-	w.size(lines.len());
-	for line in lines {
-		w.line(line);
+	/// The screen a `Screen` message describes, with `config`.
+	fn from_message(m: pb::Screen, config: Config) -> Result<Self, Corrupt> {
+		let (Ok(c), Ok(rw)) = (u16::try_from(m.cols), u16::try_from(m.rows)) else {
+			return Err(Corrupt);
+		};
+		if c == 0 || rw == 0 {
+			return Err(Corrupt);
+		}
+		let (cols, rows) = (usize::from(c), usize::from(rw));
+		let mut s = Self::with_config(c, rw, config);
+		s.blocks = true;
+		s.grid = grid_of(&m.grid, rows, cols)?;
+		if let Some(main) = &m.main_stash {
+			s.main_stash = Some(grid_of(main, rows, cols)?);
+			s.graphics_alt_active = true;
+		}
+		s.cursor = cursor_of(m.cursor.unwrap_or_default(), rows, cols)?;
+		s.saved = [
+			m.saved_main
+				.map(|saved| saved_of(saved, rows, cols))
+				.transpose()?,
+			m.saved_alt
+				.map(|saved| saved_of(saved, rows, cols))
+				.transpose()?,
+		];
+		s.top = size_of(m.top)?;
+		s.bottom = size_of(m.bottom)?;
+		if s.top > s.bottom || s.bottom >= rows {
+			return Err(Corrupt);
+		}
+		s.modes = m
+			.modes
+			.map_or_else(|| Ok(Modes::default()), Modes::try_from)?;
+		s.tabs = vec![false; cols];
+		for col in m.tabs {
+			*s.tabs.get_mut(size_of(col)?).ok_or(Corrupt)? = true;
+		}
+		s.charsets = [charset_of(m.g0)?, charset_of(m.g1)?];
+		s.shift = size_of(m.shift)?.min(1);
+		s.title = m.title;
+		s.icon_title = m.icon_title;
+		s.cwd = m.cwd.map(Into::into);
+		s.key_flags = [key_flags_of(&m.key_flags_main)?, key_flags_of(&m.key_flags_alt)?];
+		s.cursor_shape = shape_of(m.cursor_shape)?;
+		s.cursor_shape_set = m.cursor_shape_set;
+		s.last_exit_status = m.last_exit_status;
+		s.command_running = m.command_running;
+		s.active_link = m.active_link;
+		s.links = HyperlinkPool::from_keys(m.link_keys);
+		s.cleared = m.cleared;
+		s.restore_surfaces(m.surfaces_next, &m.surfaces, true);
+		Ok(s)
 	}
 }
 
-/// Reads `rows` lines, each fitted to `cols` cells.
-fn read_lines(r: &mut Reader<'_>, rows: usize, cols: usize) -> Result<VecDeque<Line>, Corrupt> {
-	if r.size()? != rows {
+impl From<&Screen> for pb::Screen {
+	fn from(s: &Screen) -> Self {
+		Self {
+			cols:             size_code(s.cols),
+			rows:             size_code(s.rows),
+			grid:             grid_code(&s.grid),
+			main_stash:       s.main_stash.as_ref().map(grid_code),
+			cursor:           Some(pb::Cursor::from(&s.cursor)),
+			saved_main:       s.saved[0].as_ref().map(pb::SavedCursor::from),
+			saved_alt:        s.saved[1].as_ref().map(pb::SavedCursor::from),
+			top:              size_code(s.top),
+			bottom:           size_code(s.bottom),
+			modes:            Some(pb::Modes::from(&s.modes)),
+			tabs:             s
+				.tabs
+				.iter()
+				.enumerate()
+				.filter(|(_, t)| **t)
+				.map(|(col, _)| size_code(col))
+				.collect(),
+			g0:               charset_code(s.charsets[0]),
+			g1:               charset_code(s.charsets[1]),
+			shift:            size_code(s.shift),
+			title:            s.title.clone(),
+			icon_title:       s.icon_title.clone(),
+			cwd:              s.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned()),
+			key_flags_main:   s.key_flags[0].entries().to_vec(),
+			key_flags_alt:    s.key_flags[1].entries().to_vec(),
+			cursor_shape:     shape_code(s.cursor_shape),
+			cursor_shape_set: s.cursor_shape_set,
+			last_exit_status: s.last_exit_status,
+			command_running:  s.command_running,
+			active_link:      s.active_link,
+			link_keys:        s.links.keys().map(<[u8]>::to_vec).collect(),
+			surfaces_next:    s.surfaces.next,
+			surfaces:         s.surfaces_snapshot(),
+			cleared:          s.cleared,
+		}
+	}
+}
+
+/// `lines` packed, uncompressed.
+fn grid_code(lines: &VecDeque<Line>) -> Vec<u8> {
+	let mut w = Writer::default();
+	pack::encode_lines(&mut w, lines);
+	w.0
+}
+
+/// The `rows` lines of a packed grid, each fitted to `cols` cells.
+fn grid_of(packed: &[u8], rows: usize, cols: usize) -> Result<VecDeque<Line>, Corrupt> {
+	let mut lines = pack::decode_lines(packed)?;
+	if lines.len() != rows {
 		return Err(Corrupt);
 	}
-	(0..rows)
-		.map(|_| {
-			let mut line = r.line()?;
-			line.fit(cols);
-			Ok(line)
-		})
-		.collect()
+	for line in &mut lines {
+		line.fit(cols);
+	}
+	Ok(lines.into())
 }
 
-/// Writes a cursor.
-fn cursor(w: &mut Writer, c: &Cursor) {
-	w.size(c.row);
-	w.size(c.col);
-	w.pen(&c.style.pen());
-	w.bool(c.wrap_pending);
+/// A `usize` on the wire.
+fn size_code(v: usize) -> u32 {
+	u32::try_from(v).unwrap_or(u32::MAX)
 }
 
-/// Reads a cursor inside a `rows`×`cols` grid.
-fn read_cursor(r: &mut Reader<'_>, rows: usize, cols: usize) -> Result<Cursor, Corrupt> {
-	let row = r.size()?;
-	let col = r.size()?;
+/// A `usize` the wire carries.
+fn size_of(v: u32) -> Result<usize, Corrupt> {
+	usize::try_from(v).map_err(|_| Corrupt)
+}
+
+impl From<&Cursor> for pb::Cursor {
+	fn from(c: &Cursor) -> Self {
+		Self {
+			row:          size_code(c.row),
+			col:          size_code(c.col),
+			pen:          Some(pb::Pen::from(&c.style.pen())),
+			wrap_pending: c.wrap_pending,
+		}
+	}
+}
+
+/// The cursor `c` describes, inside a `rows`×`cols` grid.
+fn cursor_of(c: pb::Cursor, rows: usize, cols: usize) -> Result<Cursor, Corrupt> {
+	let row = size_of(c.row)?;
+	let col = size_of(c.col)?;
 	if row >= rows || col >= cols {
 		return Err(Corrupt);
 	}
-	Ok(Cursor { row, col, style: Style::new(&r.pen()?), wrap_pending: r.bool()? })
+	let pen = c.pen.map_or_else(|| Ok(Pen::default()), Pen::try_from)?;
+	Ok(Cursor { row, col, style: Style::new(&pen), wrap_pending: c.wrap_pending })
 }
 
-/// Booleans as bits of one byte (at most eight).
-fn flags(bits: &[bool]) -> u8 {
-	bits
-		.iter()
-		.enumerate()
-		.fold(0, |acc, (i, &b)| acc | (u8::from(b) << i))
-}
-
-/// The first `N` bits of `byte`.
-fn read_flags<const N: usize>(byte: u8) -> [bool; N] {
-	std::array::from_fn(|i| byte & (1 << i) != 0)
-}
-
-/// Writes the modes.
-fn modes(w: &mut Writer, m: &Modes) {
-	w.u8(flags(&[
-		m.app_cursor,
-		m.show_cursor,
-		m.bracketed_paste,
-		m.autowrap,
-		m.origin,
-		m.insert,
-		m.newline,
-		m.reverse_video,
-	]));
-	w.u8(flags(&[
-		m.auto_repeat,
-		m.columns_132,
-		m.cursor_blink,
-		m.focus_events,
-		m.synchronized,
-		m.color_scheme,
-		m.visibility,
-		m.inband_resize,
-	]));
-	w.u8(flags(&[m.paste_events, m.termios_signals, m.decsace]));
-	w.u8(match m.mouse_tracking {
-		MouseTracking::Off => 0,
-		MouseTracking::Normal => 1,
-		MouseTracking::Button => 2,
-		MouseTracking::Any => 3,
-	});
-	w.u8(match m.mouse_encoding {
-		MouseEncoding::Legacy => 0,
-		MouseEncoding::Utf8 => 1,
-		MouseEncoding::Sgr => 2,
-		MouseEncoding::Urxvt => 3,
-		MouseEncoding::SgrPixel => 4,
-	});
-}
-
-/// Reads the modes.
-fn read_modes(r: &mut Reader<'_>) -> Result<Modes, Corrupt> {
-	let [app_cursor, show_cursor, bracketed_paste, autowrap, origin, insert, newline, reverse_video] =
-		read_flags(r.u8()?);
-	let [
-		auto_repeat,
-		columns_132,
-		cursor_blink,
-		focus_events,
-		synchronized,
-		color_scheme,
-		visibility,
-		inband_resize,
-	] = read_flags(r.u8()?);
-	let [paste_events, termios_signals, decsace] = read_flags(r.u8()?);
-	let mouse_tracking = match r.u8()? {
-		0 => MouseTracking::Off,
-		1 => MouseTracking::Normal,
-		2 => MouseTracking::Button,
-		3 => MouseTracking::Any,
-		_ => return Err(Corrupt),
-	};
-	let mouse_encoding = match r.u8()? {
-		0 => MouseEncoding::Legacy,
-		1 => MouseEncoding::Utf8,
-		2 => MouseEncoding::Sgr,
-		3 => MouseEncoding::Urxvt,
-		4 => MouseEncoding::SgrPixel,
-		_ => return Err(Corrupt),
-	};
-	Ok(Modes {
-		app_cursor,
-		show_cursor,
-		bracketed_paste,
-		autowrap,
-		origin,
-		insert,
-		newline,
-		reverse_video,
-		auto_repeat,
-		columns_132,
-		cursor_blink,
-		mouse_tracking,
-		mouse_encoding,
-		focus_events,
-		synchronized,
-		color_scheme,
-		visibility,
-		inband_resize,
-		paste_events,
-		termios_signals,
-		decsace,
-	})
-}
-
-/// The byte a cursor shape packs to.
-const fn shape_code(shape: CursorShape) -> u8 {
-	match shape {
-		CursorShape::Block => 0,
-		CursorShape::Underline => 1,
-		CursorShape::Beam => 2,
+impl From<&Saved> for pb::SavedCursor {
+	fn from(s: &Saved) -> Self {
+		Self {
+			cursor:        Some(pb::Cursor::from(&s.cursor)),
+			origin:        s.origin,
+			autowrap:      s.autowrap,
+			reverse_video: s.reverse_video,
+			shape:         shape_code(s.shape),
+			shape_set:     s.shape_set,
+			blink:         s.blink,
+			g0:            charset_code(s.charsets[0]),
+			g1:            charset_code(s.charsets[1]),
+			shift:         size_code(s.shift),
+		}
 	}
 }
 
-/// The cursor shape [`shape_code`] packed.
-const fn shape_from(code: u8) -> Result<CursorShape, Corrupt> {
-	Ok(match code {
-		0 => CursorShape::Block,
-		1 => CursorShape::Underline,
-		2 => CursorShape::Beam,
-		_ => return Err(Corrupt),
+/// The saved cursor `s` describes, inside a `rows`×`cols` grid.
+fn saved_of(s: pb::SavedCursor, rows: usize, cols: usize) -> Result<Saved, Corrupt> {
+	Ok(Saved {
+		cursor:        cursor_of(s.cursor.unwrap_or_default(), rows, cols)?,
+		origin:        s.origin,
+		autowrap:      s.autowrap,
+		reverse_video: s.reverse_video,
+		shape:         shape_of(s.shape)?,
+		shape_set:     s.shape_set,
+		blink:         s.blink,
+		charsets:      [charset_of(s.g0)?, charset_of(s.g1)?],
+		shift:         size_of(s.shift)?.min(1),
 	})
 }
 
-/// The byte a character set packs to.
-const fn charset_code(set: Charset) -> u8 {
-	match set {
-		Charset::Ascii => 0,
-		Charset::LineDrawing => 1,
-		Charset::Cp437 => 2,
-		Charset::Vax42 => 3,
-		Charset::Uk => 4,
+impl From<&Pen> for pb::Pen {
+	fn from(pen: &Pen) -> Self {
+		Self {
+			fg:              color_code(pen.fg),
+			bg:              color_code(pen.bg),
+			underline_color: color_code(pen.underline_color),
+			attrs:           u32::from(pen.attrs.bits()),
+			underline:       match pen.underline {
+				Underline::None => pb::Underline::None,
+				Underline::Straight => pb::Underline::Straight,
+				Underline::Double => pb::Underline::Double,
+				Underline::Curly => pb::Underline::Curly,
+				Underline::Dotted => pb::Underline::Dotted,
+				Underline::Dashed => pb::Underline::Dashed,
+			} as i32,
+		}
 	}
 }
 
-/// The character set [`charset_code`] packed.
-const fn charset_from(code: u8) -> Result<Charset, Corrupt> {
-	Ok(match code {
-		0 => Charset::Ascii,
-		1 => Charset::LineDrawing,
-		2 => Charset::Cp437,
-		3 => Charset::Vax42,
-		4 => Charset::Uk,
-		_ => return Err(Corrupt),
+impl TryFrom<pb::Pen> for Pen {
+	type Error = Corrupt;
+
+	fn try_from(pen: pb::Pen) -> Result<Self, Corrupt> {
+		Ok(Self {
+			fg:              color_of(pen.fg)?,
+			bg:              color_of(pen.bg)?,
+			underline_color: color_of(pen.underline_color)?,
+			attrs:           Attrs::from_bits(u8::try_from(pen.attrs).map_err(|_| Corrupt)?),
+			underline:       match pb::Underline::try_from(pen.underline).map_err(|_| Corrupt)? {
+				pb::Underline::None => Underline::None,
+				pb::Underline::Straight => Underline::Straight,
+				pb::Underline::Double => Underline::Double,
+				pb::Underline::Curly => Underline::Curly,
+				pb::Underline::Dotted => Underline::Dotted,
+				pb::Underline::Dashed => Underline::Dashed,
+			},
+		})
+	}
+}
+
+/// `color` on the wire: no message for the default.
+fn color_code(color: Color) -> Option<pb::Color> {
+	let kind = match color {
+		Color::Default => return None,
+		Color::Indexed(i) => pb::color::Kind::Indexed(u32::from(i)),
+		Color::Rgb(Rgb8([r, g, b])) => {
+			pb::color::Kind::Rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))
+		},
+	};
+	Some(pb::Color { kind: Some(kind) })
+}
+
+/// The color `color` names; none, or none of its kinds, is the default.
+fn color_of(color: Option<pb::Color>) -> Result<Color, Corrupt> {
+	Ok(match color.and_then(|c| c.kind) {
+		None => Color::Default,
+		Some(pb::color::Kind::Indexed(i)) => Color::Indexed(u8::try_from(i).map_err(|_| Corrupt)?),
+		Some(pb::color::Kind::Rgb(rgb)) => {
+			let [_, r, g, b] = rgb.to_be_bytes();
+			Color::Rgb(Rgb8([r, g, b]))
+		},
+	})
+}
+
+impl From<&Modes> for pb::Modes {
+	fn from(m: &Modes) -> Self {
+		Self {
+			app_cursor:      m.app_cursor,
+			show_cursor:     m.show_cursor,
+			bracketed_paste: m.bracketed_paste,
+			autowrap:        m.autowrap,
+			origin:          m.origin,
+			insert:          m.insert,
+			newline:         m.newline,
+			reverse_video:   m.reverse_video,
+			auto_repeat:     m.auto_repeat,
+			columns_132:     m.columns_132,
+			cursor_blink:    m.cursor_blink,
+			mouse_tracking:  match m.mouse_tracking {
+				MouseTracking::Off => pb::MouseTracking::Off,
+				MouseTracking::Normal => pb::MouseTracking::Normal,
+				MouseTracking::Button => pb::MouseTracking::Button,
+				MouseTracking::Any => pb::MouseTracking::Any,
+			} as i32,
+			mouse_encoding:  match m.mouse_encoding {
+				MouseEncoding::Legacy => pb::MouseEncoding::Legacy,
+				MouseEncoding::Utf8 => pb::MouseEncoding::Utf8,
+				MouseEncoding::Sgr => pb::MouseEncoding::Sgr,
+				MouseEncoding::Urxvt => pb::MouseEncoding::Urxvt,
+				MouseEncoding::SgrPixel => pb::MouseEncoding::SgrPixel,
+			} as i32,
+			focus_events:    m.focus_events,
+			synchronized:    m.synchronized,
+			color_scheme:    m.color_scheme,
+			visibility:      m.visibility,
+			inband_resize:   m.inband_resize,
+			paste_events:    m.paste_events,
+			termios_signals: m.termios_signals,
+			decsace:         m.decsace,
+		}
+	}
+}
+
+impl TryFrom<pb::Modes> for Modes {
+	type Error = Corrupt;
+
+	fn try_from(m: pb::Modes) -> Result<Self, Corrupt> {
+		Ok(Self {
+			app_cursor:      m.app_cursor,
+			show_cursor:     m.show_cursor,
+			bracketed_paste: m.bracketed_paste,
+			autowrap:        m.autowrap,
+			origin:          m.origin,
+			insert:          m.insert,
+			newline:         m.newline,
+			reverse_video:   m.reverse_video,
+			auto_repeat:     m.auto_repeat,
+			columns_132:     m.columns_132,
+			cursor_blink:    m.cursor_blink,
+			mouse_tracking:  match pb::MouseTracking::try_from(m.mouse_tracking)
+				.map_err(|_| Corrupt)?
+			{
+				pb::MouseTracking::Off => MouseTracking::Off,
+				pb::MouseTracking::Normal => MouseTracking::Normal,
+				pb::MouseTracking::Button => MouseTracking::Button,
+				pb::MouseTracking::Any => MouseTracking::Any,
+			},
+			mouse_encoding:  match pb::MouseEncoding::try_from(m.mouse_encoding)
+				.map_err(|_| Corrupt)?
+			{
+				pb::MouseEncoding::Legacy => MouseEncoding::Legacy,
+				pb::MouseEncoding::Utf8 => MouseEncoding::Utf8,
+				pb::MouseEncoding::Sgr => MouseEncoding::Sgr,
+				pb::MouseEncoding::Urxvt => MouseEncoding::Urxvt,
+				pb::MouseEncoding::SgrPixel => MouseEncoding::SgrPixel,
+			},
+			focus_events:    m.focus_events,
+			synchronized:    m.synchronized,
+			color_scheme:    m.color_scheme,
+			visibility:      m.visibility,
+			inband_resize:   m.inband_resize,
+			paste_events:    m.paste_events,
+			termios_signals: m.termios_signals,
+			decsace:         m.decsace,
+		})
+	}
+}
+
+/// A keyboard flag stack from its wire bytes (exactly
+/// [`KeyFlagStack::DEPTH`] of them).
+fn key_flags_of(bytes: &[u8]) -> Result<KeyFlagStack, Corrupt> {
+	let entries = bytes.try_into().map_err(|_| Corrupt)?;
+	Ok(KeyFlagStack::from_entries(entries))
+}
+
+/// `shape` on the wire.
+const fn shape_code(shape: CursorShape) -> i32 {
+	(match shape {
+		CursorShape::Block => pb::CursorShape::Block,
+		CursorShape::Underline => pb::CursorShape::Underline,
+		CursorShape::Beam => pb::CursorShape::Beam,
+	}) as i32
+}
+
+/// The cursor shape wire value `v` names.
+fn shape_of(v: i32) -> Result<CursorShape, Corrupt> {
+	Ok(match pb::CursorShape::try_from(v).map_err(|_| Corrupt)? {
+		pb::CursorShape::Block => CursorShape::Block,
+		pb::CursorShape::Underline => CursorShape::Underline,
+		pb::CursorShape::Beam => CursorShape::Beam,
+	})
+}
+
+/// `set` on the wire.
+const fn charset_code(set: Charset) -> i32 {
+	(match set {
+		Charset::Ascii => pb::Charset::Ascii,
+		Charset::LineDrawing => pb::Charset::LineDrawing,
+		Charset::Cp437 => pb::Charset::Cp437,
+		Charset::Vax42 => pb::Charset::Vax42,
+		Charset::Uk => pb::Charset::Uk,
+	}) as i32
+}
+
+/// The character set wire value `v` names.
+fn charset_of(v: i32) -> Result<Charset, Corrupt> {
+	Ok(match pb::Charset::try_from(v).map_err(|_| Corrupt)? {
+		pb::Charset::Ascii => Charset::Ascii,
+		pb::Charset::LineDrawing => Charset::LineDrawing,
+		pb::Charset::Cp437 => Charset::Cp437,
+		pb::Charset::Vax42 => Charset::Vax42,
+		pb::Charset::Uk => Charset::Uk,
 	})
 }
 
 #[cfg(test)]
 mod tests {
 	use std::time::Instant;
+
+	use prost::encoding::{WireType, encode_key, encode_varint};
 
 	use super::*;
 
@@ -596,6 +613,7 @@ mod tests {
 				.flat_map(|l| l.cells())
 				.any(|c| copy.hyperlink(c.link()) == Some("https://stencil.so"))
 		);
+		assert_eq!(copy.save(), s.save());
 	}
 
 	#[test]
@@ -627,21 +645,17 @@ mod tests {
 	}
 
 	#[test]
-	fn snapshots_from_before_prompt_bars_live_bars_and_clears_still_restore() {
+	fn a_history_within_a_cap_fits_it_and_keeps_the_newest_lines() {
 		let s = busy();
-		let old =
-			[(MAGIC_V2, HISTORY_MAGIC_V1), (MAGIC_V3, HISTORY_MAGIC_V2), (MAGIC_V4, HISTORY_MAGIC)];
-		for (magic, history_magic) in old {
-			let mut screen = s.save();
-			// Older snapshots end before the cleared flag.
-			screen.pop();
-			screen[..4].copy_from_slice(magic);
-			let mut history = s.save_history();
-			history[..4].copy_from_slice(history_magic);
-			let mut copy = Screen::restore(&screen, Config::default()).expect("restores");
-			copy.restore_history(&history).expect("restores history");
-			assert_eq!(seen(&copy), seen(&s));
-		}
+		let whole = s.save_history();
+		let max = whole.len() / 2;
+		let part = s.save_history_within(max);
+		assert!(part.len() <= max, "{} > {max}", part.len());
+		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+		copy.restore_history(&part).expect("restores history");
+		let kept = copy.history_len();
+		assert!(kept > 128 && kept < s.history_len());
+		assert!(s.scrollback_text().ends_with(&copy.scrollback_text()));
 	}
 
 	#[test]
@@ -650,6 +664,7 @@ mod tests {
 		let bytes = s.save();
 		assert!(Screen::restore(&bytes[..bytes.len() - 1], Config::default()).is_err());
 		assert!(Screen::restore(b"nope", Config::default()).is_err());
+		assert!(Screen::restore(b"TSS5", Config::default()).is_err());
 		let mut copy = Screen::new(80, 24);
 		assert!(copy.restore_history(&bytes).is_err());
 		assert_eq!(copy.history_len(), 0);
@@ -666,6 +681,39 @@ mod tests {
 		assert_eq!(copy.save(), screen_before);
 		assert_eq!(copy.save_history(), history_before);
 		assert!(!copy.blocks, "invalid history must not change block handling");
+	}
+
+	#[test]
+	fn a_cursor_outside_the_grid_or_an_inverted_region_is_corrupt() {
+		let s = busy();
+		let message = pb::Screen::from(&s);
+		assert!(Screen::from_message(message.clone(), Config::default()).is_ok());
+		let mut outside = message.clone();
+		outside.cursor = Some(pb::Cursor { row: 24, col: 0, ..Default::default() });
+		assert_eq!(Screen::from_message(outside, Config::default()).err(), Some(Corrupt));
+		let mut inverted = message.clone();
+		(inverted.top, inverted.bottom) = (19, 4);
+		assert_eq!(Screen::from_message(inverted, Config::default()).err(), Some(Corrupt));
+		let mut tab = message;
+		tab.tabs.push(80);
+		assert_eq!(Screen::from_message(tab, Config::default()).err(), Some(Corrupt));
+	}
+
+	#[test]
+	fn fields_a_newer_build_adds_are_skipped() {
+		let s = busy();
+		let mut bytes = s.save();
+		encode_key(1000, WireType::Varint, &mut bytes);
+		encode_varint(42, &mut bytes);
+		let copy = Screen::restore(&bytes, Config::default()).expect("restores");
+		assert_eq!(copy.save(), s.save());
+		let mut history = s.save_history();
+		encode_key(1000, WireType::LengthDelimited, &mut history);
+		encode_varint(3, &mut history);
+		history.extend_from_slice(b"new");
+		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+		copy.restore_history(&history).expect("restores history");
+		assert_eq!(copy.scrollback_text(), s.scrollback_text());
 	}
 
 	#[test]

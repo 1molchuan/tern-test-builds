@@ -1,0 +1,233 @@
+// Screen snapshots: what a session daemon keeps of a pane and what a window
+// attaching to it restores (`Screen`, without the scrollback) and the
+// scrollback that follows (`History`). `crates/term/src/screen/snapshot.rs`
+// is the Rust side: `Screen::save`/`restore` and
+// `Screen::save_history`/`restore_history` convert the screen to and from
+// these; the lines inside stay in the dense packing of
+// `crates/term/src/screen/pack.rs`.
+//
+// Compatibility. A build never refuses another build's snapshot for what it
+// does not know: fields it does not know are skipped, fields the writer did
+// not know read as their defaults. So:
+//
+// - Add a field: a new number, never a reused or renumbered one, and a
+//   default (0, empty, false, unset) that means what an older writer meant.
+// - Add a message kind: a new `oneof` number. An older reader ignores it.
+// - Add an enum value: an older reader refuses the snapshot (`Corrupt`), as
+//   it cannot show what it does not know.
+// - Never change a field's type or meaning; retire a field by reserving
+//   its number instead.
+//
+// Every enum here has a genuine default as its 0 value (what a fresh screen
+// has), so a writer that never set it is read right.
+syntax = "proto3";
+
+package stencil.term;
+
+// A designated character set (G0/G1).
+enum Charset {
+  // Plain ASCII.
+  CHARSET_ASCII = 0;
+  // DEC special graphics (line drawing).
+  CHARSET_LINE_DRAWING = 1;
+  // IBM code page 437.
+  CHARSET_CP437 = 2;
+  // The VAX 42 map.
+  CHARSET_VAX42 = 3;
+  // United Kingdom.
+  CHARSET_UK = 4;
+}
+
+// The text cursor's shape (DECSCUSR).
+enum CursorShape {
+  CURSOR_SHAPE_BLOCK = 0;
+  CURSOR_SHAPE_UNDERLINE = 1;
+  CURSOR_SHAPE_BEAM = 2;
+}
+
+// Which mouse events are reported (?1000/?1002/?1003).
+enum MouseTracking {
+  MOUSE_TRACKING_OFF = 0;
+  MOUSE_TRACKING_NORMAL = 1;
+  MOUSE_TRACKING_BUTTON = 2;
+  MOUSE_TRACKING_ANY = 3;
+}
+
+// How mouse events are encoded (?1005/?1006/?1015/?1016).
+enum MouseEncoding {
+  MOUSE_ENCODING_LEGACY = 0;
+  MOUSE_ENCODING_UTF8 = 1;
+  MOUSE_ENCODING_SGR = 2;
+  MOUSE_ENCODING_URXVT = 3;
+  MOUSE_ENCODING_SGR_PIXEL = 4;
+}
+
+// An underline style (SGR `4:n`).
+enum Underline {
+  UNDERLINE_NONE = 0;
+  UNDERLINE_STRAIGHT = 1;
+  UNDERLINE_DOUBLE = 2;
+  UNDERLINE_CURLY = 3;
+  UNDERLINE_DOTTED = 4;
+  UNDERLINE_DASHED = 5;
+}
+
+// A color as the program asked for it; neither kind set is the theme's
+// default.
+message Color {
+  oneof kind {
+    // An entry of the 256-color palette.
+    uint32 indexed = 1;
+    // A 24-bit color, `0x00RRGGBB`.
+    fixed32 rgb = 2;
+  }
+}
+
+// The pen: colors and attributes printed and erased cells take.
+message Pen {
+  Color fg = 1;
+  Color bg = 2;
+  // `Default` follows the foreground.
+  Color underline_color = 3;
+  // SGR attribute bits (`cell::Attrs`).
+  uint32 attrs = 4;
+  Underline underline = 5;
+}
+
+// The cursor and its pen.
+message Cursor {
+  uint32 row = 1;
+  uint32 col = 2;
+  Pen pen = 3;
+  // The last column was printed; the next character wraps first.
+  bool wrap_pending = 4;
+}
+
+// What DECSC saved: the cursor, the modes that travel with it and the
+// designated character sets.
+message SavedCursor {
+  Cursor cursor = 1;
+  bool origin = 2;
+  bool autowrap = 3;
+  bool reverse_video = 4;
+  CursorShape shape = 5;
+  // Whether `shape` was set explicitly.
+  bool shape_set = 6;
+  bool blink = 7;
+  Charset g0 = 8;
+  Charset g1 = 9;
+  // Which of G0 (0) and G1 (1) is shifted in.
+  uint32 shift = 10;
+}
+
+// The independent DEC/ANSI modes (`screen::Modes`), one field each.
+message Modes {
+  bool app_cursor = 1;
+  bool show_cursor = 2;
+  bool bracketed_paste = 3;
+  bool autowrap = 4;
+  bool origin = 5;
+  bool insert = 6;
+  bool newline = 7;
+  bool reverse_video = 8;
+  bool auto_repeat = 9;
+  bool columns_132 = 10;
+  bool cursor_blink = 11;
+  MouseTracking mouse_tracking = 12;
+  MouseEncoding mouse_encoding = 13;
+  bool focus_events = 14;
+  bool synchronized = 15;
+  bool color_scheme = 16;
+  bool visibility = 17;
+  bool inband_resize = 18;
+  bool paste_events = 19;
+  bool termios_signals = 20;
+  bool decsace = 21;
+}
+
+// A screen without its scrollback (`Screen::save`).
+message Screen {
+  uint32 cols = 1;
+  uint32 rows = 2;
+  // The `rows` lines on screen, packed (`pack::encode_lines`).
+  bytes grid = 3;
+  // While a full-screen program runs (`grid` is then the alternate
+  // screen): the main screen's lines, packed the same way.
+  optional bytes main_stash = 4;
+  Cursor cursor = 5;
+  // The cursor DECSC saved on the main screen, if any.
+  SavedCursor saved_main = 6;
+  // The cursor DECSC saved on the alternate screen, if any.
+  SavedCursor saved_alt = 7;
+  // The scroll region's first and last rows.
+  uint32 top = 8;
+  uint32 bottom = 9;
+  Modes modes = 10;
+  // The columns with a tab stop.
+  repeated uint32 tabs = 11;
+  Charset g0 = 12;
+  Charset g1 = 13;
+  // Which of G0 (0) and G1 (1) is shifted in.
+  uint32 shift = 14;
+  string title = 15;
+  string icon_title = 16;
+  // The working directory the shell reported, if it did.
+  optional string cwd = 17;
+  // The kitty keyboard flag stacks of the main and alternate screens
+  // (`KeyFlagStack::entries`, `KeyFlagStack::DEPTH` bytes each).
+  bytes key_flags_main = 18;
+  bytes key_flags_alt = 19;
+  CursorShape cursor_shape = 20;
+  // Whether `cursor_shape` was set explicitly (DECSCUSR).
+  bool cursor_shape_set = 21;
+  // The last finished shell command's exit status.
+  sint32 last_exit_status = 22;
+  // A shell command is running.
+  bool command_running = 23;
+  // The hyperlink the pen is writing with (0: none).
+  uint32 active_link = 24;
+  // The hyperlink pool: the key of each id from 1 (`HyperlinkPool::keys`).
+  repeated bytes link_keys = 25;
+  // The next surface handle.
+  uint32 surfaces_next = 26;
+  // The TSP messages that rebuild every surface
+  // (`Screen::surfaces_snapshot`).
+  bytes surfaces = 27;
+  // The main screen was cleared since it last scrolled.
+  bool cleared = 28;
+}
+
+// A scrollback (`Screen::save_history`): the cold pages as they are stored
+// and the hot tail as one more page.
+message History {
+  // The width the lines were wrapped at.
+  uint32 cols = 1;
+  // Lines of the first page lost to the scrollback limit.
+  uint32 skip = 2;
+  // The cold pages, oldest first, each packed (`pack::pack_lines`) and
+  // deflated.
+  repeated bytes pages = 3;
+  // How many lines `hot` holds.
+  uint32 hot_lines = 4;
+  // The hot tail, packed and deflated like a page.
+  bytes hot = 5;
+  // Each cold page's landmarks, in `pages` order, so a restore finds them
+  // without unpacking the pages. Empty from writers that predate it, which
+  // the reader then unpacks every page for.
+  repeated Landmarks landmarks = 6;
+}
+
+// The lines of a cold page that a restore indexes on the side, by index
+// within the page (lines before `History.skip` included), ascending.
+message Landmarks {
+  // A line anchoring a TSP surface.
+  message Anchor {
+    uint32 line = 1;
+    // The surface's handle (never 0).
+    uint32 surface = 2;
+  }
+  repeated Anchor anchors = 1;
+  // The lines with a prompt bar above them. A page with none is never
+  // unpacked to restore it.
+  repeated uint32 bars = 2;
+}
