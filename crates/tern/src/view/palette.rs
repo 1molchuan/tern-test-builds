@@ -247,7 +247,7 @@ pub fn close(app: &mut Tern) {
 
 /// Hides the palette and drops its focus without refocusing a pane: for
 /// actions that change the session first. Refocusing the old pane here
-/// would queue a FocusIn that, delivered after the switch, makes a file
+/// would queue a `FocusIn` that, delivered after the switch, makes a file
 /// block activate its own pane and revert the switch.
 fn dismiss(app: &mut Tern) {
 	if !app.palette.open {
@@ -723,13 +723,9 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		return;
 	}
 	let query = query(app).trim().to_owned();
-	// Session-changing rows focus once the session settled (see `dismiss`).
-	let switches = matches!(action, Action::Space(_) | Action::CreateSpace | Action::Pane(_));
-	if switches {
-		dismiss(app);
-	} else {
-		close(app);
-	}
+	// Any row may change the session or tab (spaces, panes, hosts, tab
+	// commands), so focus is decided once it settled (see `dismiss`).
+	dismiss(app);
 	match action {
 		Action::Space(id) => {
 			app.session.switch_space(id);
@@ -757,7 +753,8 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		Action::Run(command) => command.run(app),
 		Action::OpenFile(..) => {},
 	}
-	if switches {
+	// Rows that opened another overlay already focused it.
+	if app.ui.focused().is_none() {
 		super::stage::focus_grid(app);
 	}
 }

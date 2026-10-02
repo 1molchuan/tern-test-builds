@@ -411,8 +411,21 @@ pub fn cancel(app: &mut Tern) {
 	close(app);
 }
 
-/// Hides the picker and stops its walk.
+/// Hides the picker and stops its walk; focus returns to the focused pane.
 fn close(app: &mut Tern) {
+	if app.picker.mode.is_none() {
+		return;
+	}
+	dismiss(app);
+	app.render();
+	super::stage::focus_grid(app);
+}
+
+/// Hides the picker, stops its walk and drops its focus without
+/// refocusing a pane: for picks that change the tab first. Refocusing the
+/// old pane here would queue a `FocusIn` that, delivered after the change,
+/// makes a file block activate its own pane and revert it.
+fn dismiss(app: &mut Tern) {
 	if app.picker.mode.take().is_none() {
 		return;
 	}
@@ -422,8 +435,6 @@ fn close(app: &mut Tern) {
 	app.picker.walked.clear();
 	app.ui.set_attr(root, "hidden", true);
 	app.ui.blur();
-	app.render();
-	super::stage::focus_grid(app);
 }
 
 /// Types `query` into the open picker (automation): `/`-separated
@@ -1032,21 +1043,25 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 				},
 				_ => (dir.clone(), dir),
 			};
-			close(app);
+			dismiss(app);
 			match kind {
 				Browse::Goto => open_dir(app, folder, split),
 				Browse::Insert => insert(app, pane, &origin, target),
 			}
+			app.render();
+			super::stage::focus_grid(app);
 		},
 		(Mode::MoveTo(pane), Pick::Tab(index)) => {
-			close(app);
+			dismiss(app);
 			app.session.move_pane_to_tab(pane, index);
 			app.render();
+			super::stage::focus_grid(app);
 		},
 		(Mode::MoveTo(pane), Pick::NewTab) => {
-			close(app);
+			dismiss(app);
 			app.session.move_pane_to_new_tab(pane);
 			app.render();
+			super::stage::focus_grid(app);
 		},
 		(Mode::PipOver(pane), Pick::Block(owner)) => {
 			close(app);
