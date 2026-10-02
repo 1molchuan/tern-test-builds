@@ -1,0 +1,7 @@
+# The diff surface over the graph: the first changed working-tree file's unstaged change, unified,
+# highlighted.
+ready
+git open fixture
+zoom
+git diff
+shot git-diff

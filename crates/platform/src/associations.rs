@@ -45,20 +45,20 @@ pub struct Associations {
 	pub file_types: Vec<FileType>,
 }
 
-/// A URL scheme (`kraken://…`).
+/// A URL scheme (`example://…`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UrlScheme {
 	/// The scheme without `:` (lowercase ASCII letters, digits, `+`, `-`,
 	/// `.`; on the web it must start with `web+`).
 	pub scheme: String,
-	/// What it is (`Kraken link`).
+	/// What it is (`Example link`).
 	pub name:   String,
 }
 
 /// A file type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileType {
-	/// What it is (`Kraken workspace`).
+	/// What it is (`Example workspace`).
 	pub name:       String,
 	/// Extensions without dots.
 	pub extensions: Vec<String>,
@@ -186,14 +186,14 @@ mod tests {
 			"--repo",
 			"/r",
 			"--open-url",
-			"kraken://x",
+			"example://x",
 			"--open-file=/a b.txt",
 			"--open-file",
 			"/c",
 			"tail",
 		]));
 		assert_eq!(launch.args, strings(&["--repo", "/r", "tail"]));
-		assert_eq!(launch.urls, strings(&["kraken://x"]));
+		assert_eq!(launch.urls, strings(&["example://x"]));
 		assert_eq!(launch.files, vec![PathBuf::from("/a b.txt"), PathBuf::from("/c")]);
 	}
 

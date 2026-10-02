@@ -1,7 +1,7 @@
 //! Tern's state: tabs of split panes, each pane a program on a
 //! pseudoterminal, a web page (a browser block, [`Page`]), a file (a file
-//! block, [`FileBlock`]) or the machine's processes (a process block,
-//! [`ProcsBlock`]).
+//! block, [`FileBlock`]), the machine's processes (a process block,
+//! [`ProcsBlock`]) or a repository (a git block, [`GitBlock`]).
 //!
 //! The session owns every [`Pane`] (its [`Terminal`], what shell integration
 //! reported — working directory, running and last command — and unseen
@@ -98,8 +98,8 @@ pub enum Alert {
 	Waiting,
 }
 
-/// What a block shows: its own program, a web page, a file or the
-/// machine's processes.
+/// What a block shows: its own program, a web page, a file, the machine's
+/// processes or a repository.
 pub enum Body {
 	/// A program on a pseudoterminal (a shell or agent block).
 	Program,
@@ -109,6 +109,9 @@ pub enum Body {
 	File(Box<FileBlock>),
 	/// A process block ([`procs`]); such a pane runs no program.
 	Procs(ProcsBlock),
+	/// A git block ([`git`]); such a pane runs no program. Only desktop
+	/// windows show its repository; elsewhere it stands as a card.
+	Git(git::GitBlock),
 }
 
 impl Body {
@@ -125,6 +128,7 @@ impl Body {
 			Self::Browser(_) => stencil_icons::Icon::Globe,
 			Self::File(block) => block.glyph().icon(),
 			Self::Procs(_) => stencil_icons::Icon::Activity,
+			Self::Git(_) => stencil_icons::Icon::Branch,
 		}
 	}
 }
@@ -292,6 +296,7 @@ impl Pane {
 			Body::Browser(web) => return Some(web.title.trim()).filter(|t| !t.is_empty()),
 			Body::File(file) => return Some(file.name()),
 			Body::Procs(_) => return Some(procs::TITLE),
+			Body::Git(block) => return Some(block.name()),
 			Body::Program => {},
 		}
 		let title = self.title.trim();
@@ -642,6 +647,10 @@ pub struct Session {
 	pub git:            crate::gitinfo::GitInfo,
 	/// The Files pane's roots, engines and history ([`crate::filetree`]).
 	pub files:          crate::filetree::Files,
+	/// The repositories git blocks and the Files pane's git tabs show
+	/// ([`git`]).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub repos:          stencil_git::repos::Repos,
 	/// Where `tern open` in the panes this process runs reaches the window
 	/// (started with the first of them).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -662,6 +671,8 @@ impl Session {
 				.duration_since(UNIX_EPOCH)
 				.map_or(NAME_SEED, |d| d.as_nanos().try_into().unwrap_or(NAME_SEED))
 		};
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		let repos = git::repos(&settings.git, ephemeral);
 		let mut session = Self {
 			spaces: vec![Space {
 				id:     1,
@@ -722,6 +733,8 @@ impl Session {
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
 			files: crate::filetree::Files::new(ephemeral),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			repos,
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: None,
 		};
@@ -739,6 +752,11 @@ impl Session {
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.git.start(wake.clone());
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			let wake = wake.clone();
+			self.repos.waker().set(move || wake());
+		}
 		self.themes.watch(wake.clone());
 		self.wake = Some(wake);
 		#[cfg(not(target_arch = "wasm32"))]
@@ -2276,6 +2294,8 @@ impl Session {
 		if !self.ephemeral {
 			self.settings = Settings::load();
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.repos.configure(&self.settings.git);
 		self.touch();
 	}
 
@@ -2289,6 +2309,8 @@ impl Session {
 	/// an error toast.
 	pub fn save_settings(&mut self) {
 		self.touch();
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.repos.configure(&self.settings.git);
 		if self.ephemeral {
 			return;
 		}
@@ -2413,6 +2435,10 @@ impl Session {
 						#[cfg(not(target_arch = "wasm32"))]
 						if local {
 							self.git.refresh(&pane.cwd);
+							#[cfg(not(target_os = "ios"))]
+							if let Some(root) = crate::gitinfo::root_of(&pane.cwd) {
+								self.repos.refresh(&root);
+							}
 						}
 						let took = run.started.elapsed();
 						if took >= LONG_COMMAND && !seen {
@@ -2535,6 +2561,10 @@ impl Session {
 		{
 			changed |= self.git.poll();
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			changed |= self.poll_repos();
+		}
 		changed |= self.themes.poll();
 		if changed {
 			self.touch();
@@ -2598,12 +2628,14 @@ pub enum Polled {
 
 pub(crate) mod attach;
 pub mod file;
+pub mod git;
 pub mod hosts;
 pub mod pip;
 pub mod procs;
 mod web;
 
 pub use file::FileBlock;
+pub use git::GitBlock;
 pub use procs::ProcsBlock;
 pub use web::{BrowserCall, Caller, DRIVES_PAGES};
 

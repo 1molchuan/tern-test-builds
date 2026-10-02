@@ -1,10 +1,10 @@
 /**
- * GUI debugging tools for the native Stencil apps (`stencil-app`, Kraken, Tern,
+ * GUI debugging tools for the native Stencil apps (`stencil-app`, Tern,
  * Reel): one tool per control-channel command of `stencil-window`, sent over
  * the app's `--control` endpoint (a live window, or a headless `serve`).
  *
  * Start an app first: `just serve` (headless, /tmp/stencil-app.sock), `just live`
- * (window, /tmp/stencil-app-live.sock), or `just kraken . --control 0` /
+ * (window, /tmp/stencil-app-live.sock), or
  * `just tern . --control 0` (prints the TCP port). Commands are listed in
  * `commands.ts`; `gui_ctl` reaches app-defined ones.
  */

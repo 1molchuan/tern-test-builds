@@ -202,7 +202,7 @@ pub trait TermHost: HasUi + Sized + 'static {
 
 	/// Keys the app keeps while a grid has focus, beyond the ⌘ (on PCs the
 	/// Windows/Super key's) chords that stay with it unless the program
-	/// speaks the kitty keyboard protocol (Kraken's ⌃\` drawer toggle).
+	/// speaks the kitty keyboard protocol.
 	fn grid_keeps(&self, _press: &KeyPress) -> bool {
 		false
 	}

@@ -8,17 +8,29 @@
 //! terminals do. Nothing mounts, no thread starts and no file is read
 //! until it first shows.
 //!
+//! Tabs: **Files** (the tree), **Changes** (the working tree's staging
+//! lists and commit composer, [`crate::view::git::changes`]) and **Refs**
+//! (the ref digest, [`crate::view::git::refs`]). The strip shows only while
+//! the pane follows a git checkout ([`crate::view::git::focused_root`]);
+//! the chosen tab is kept ([`filetree::FilesTab`]). A git tab's body lies
+//! over the tree, which stays laid out (hidden, not removed), so coming
+//! back finds its rows and scroll as they were; the tree's keys apply on
+//! the Files tab only.
+//!
 //! DOM:
 //!
 //! ```text
-//! nav.ft[aria-label=Files]
+//! nav.ft[aria-label=Files]   (.t-changes / .t-refs: that tab shows)
 //!   header.ft-head  glyph · root name · host chip · pin · new file · collapse · more · hide
+//!   div.ft-tabs[role=tablist]  Files · Changes · Refs (shown in a git checkout)
 //!   div.ft-filter   funnel · input · count (shown on ⌘F or /)
 //!   div.ft-main
 //!     div.ft-body[role=tree]   the scroller: RowPool slots (rows.rs)
 //!     div.ft-sticky            the cursor's ancestors pinned over the top
 //!     div.ft-ta                the type-ahead chip
 //!     div.ft-state             loading, empty, error and nothing-to-follow cards
+//!     div.ft-tab.changes       the Changes tab's body (view/git/changes)
+//!     div.ft-tab.refs          the Refs tab's body (view/git/refs.rs)
 //!   footer.ft-foot  git part · meta (shown when either has something)
 //!   div.ft-grip               the resize edge
 //! ```
@@ -44,7 +56,7 @@ use stencil_ui::{Event, NodeId, PointerButton, ui};
 
 use super::{Tern, file, place};
 use crate::{
-	filetree::{self, Effect, RootKey},
+	filetree::{self, Effect, FilesTab, RootKey},
 	session::{file::FileRef, hosts},
 	settings::{DEFAULT_TREE_WIDTH, MAX_TREE_WIDTH, MIN_TREE_WIDTH},
 };
@@ -111,6 +123,16 @@ pub struct TreeView {
 	pub root:     NodeId,
 	/// The header's folder glyph.
 	glyph:        NodeId,
+	/// The tab strip.
+	tabs:         NodeId,
+	/// Its Files, Changes and Refs buttons.
+	tab_buttons:  [NodeId; 3],
+	/// The Changes tab's body.
+	changes:      NodeId,
+	/// The Refs tab's body.
+	refs:         NodeId,
+	/// The tab shown and whether the strip shows, as last drawn.
+	tab_shown:    Option<(FilesTab, bool)>,
 	/// The header (`.pinned` while the pin shows at rest).
 	header:       NodeId,
 	/// The root's name.
@@ -208,6 +230,94 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.session.settings.file_tree.open
 }
 
+/// The pane's tabs in strip order.
+const TABS: [FilesTab; 3] = [FilesTab::Files, FilesTab::Changes, FilesTab::Refs];
+
+/// Whether the pane follows a git checkout (its Changes and Refs tabs
+/// show).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn in_repo(app: &Tern) -> bool {
+	super::git::focused_root(app).is_some()
+}
+
+/// Git tabs are desktop only.
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+const fn in_repo(_app: &Tern) -> bool {
+	false
+}
+
+/// The tab the pane shows: the chosen one, the tree outside a git
+/// checkout.
+pub fn tab(app: &Tern) -> FilesTab {
+	let chosen = app.session.files.tab;
+	if chosen == FilesTab::Files || in_repo(app) {
+		chosen
+	} else {
+		FilesTab::Files
+	}
+}
+
+/// Where `tab`'s body mounts: the tree's scroller for Files, else the
+/// tab's host over it (`NodeId::default()` until the pane mounts).
+pub fn tab_body(app: &Tern, tab: FilesTab) -> NodeId {
+	match tab {
+		FilesTab::Files => app.tree.body,
+		FilesTab::Changes => app.tree.changes,
+		FilesTab::Refs => app.tree.refs,
+	}
+}
+
+/// Shows the pane on `tab`, keeping the choice.
+pub fn show_tab(app: &mut Tern, tab: FilesTab) {
+	set_open(app, true);
+	if app.session.files.tab != tab {
+		filetree::set_tab(&mut app.session, tab);
+		if !app.session.files.headless {
+			app.ui
+				.after(2100.0, |app: &mut Tern| app.session.files.store.flush_due(false));
+		}
+	}
+	app.render();
+}
+
+/// Brings the strip and the bodies to the tab shown.
+fn sync_tabs(app: &mut Tern) {
+	let repo = in_repo(app);
+	let shown = (tab(app), repo);
+	if app.tree.tab_shown == Some(shown) {
+		return;
+	}
+	let had_focus = has_focus(app);
+	app.tree.tab_shown = Some(shown);
+	let t = &app.tree;
+	let (root, tabs, buttons) = (t.root, t.tabs, t.tab_buttons);
+	let ui = &mut app.ui;
+	ui.toggle_class(tabs, "on", repo);
+	for (button, of) in buttons.into_iter().zip(TABS) {
+		let on = of == shown.0;
+		ui.toggle_class(button, "on", on);
+		ui.set_attr(button, "aria-selected", if on { "true" } else { "false" });
+	}
+	ui.toggle_class(root, "t-changes", shown.0 == FilesTab::Changes);
+	ui.toggle_class(root, "t-refs", shown.0 == FilesTab::Refs);
+	// Focus stays in the pane, on the tab now shown.
+	if had_focus {
+		focus_tab(app);
+	}
+}
+
+/// Gives the shown tab keyboard focus: the tree's rows, or a git tab's
+/// body.
+fn focus_tab(app: &mut Tern) {
+	match tab(app) {
+		FilesTab::Files => focus_rows(app),
+		other => {
+			let body = tab_body(app, other);
+			app.ui.focus(body);
+		},
+	}
+}
+
 /// Mounts the pane beside the stage (first show only).
 fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
@@ -233,6 +343,14 @@ fn mount(app: &mut Tern) {
 						on:click={|app: &mut Tern, _| toggle(app)}><i:sidebar/></button>
 				</div>
 			</header>
+			<div ref=tabs class="ft-tabs" role="tablist" aria-label="Files pane">
+				<button ref=t_files class="icon-btn ft-t" role="tab" aria-selected="true" title="Files" aria-label="Files"
+					on:click={|app: &mut Tern, _| show_tab(app, FilesTab::Files)}><i:files/></button>
+				<button ref=t_changes class="icon-btn ft-t" role="tab" aria-selected="false" title="Changes" aria-label="Changes"
+					on:click={|app: &mut Tern, _| show_tab(app, FilesTab::Changes)}><i:diff/></button>
+				<button ref=t_refs class="icon-btn ft-t" role="tab" aria-selected="false" title="Branches and tags" aria-label="Refs"
+					on:click={|app: &mut Tern, _| show_tab(app, FilesTab::Refs)}><i:branch/></button>
+			</div>
 			<div ref=filter class="ft-filter" hidden="true">
 				<i:funnel/>
 				<input ref=input type="text" placeholder="Filter files" spellcheck="false" aria-label="Filter files"/>
@@ -243,6 +361,8 @@ fn mount(app: &mut Tern) {
 				<div ref=sticky class="ft-sticky" aria-hidden="true"/>
 				<div ref=ta class="ft-ta" aria-hidden="true"/>
 				<div ref=state class="ft-state"/>
+				<div ref=changes class="ft-tab changes" role="tabpanel" aria-label="Changes" tabindex="-1"/>
+				<div ref=refs class="ft-tab refs" role="tabpanel" aria-label="Refs" tabindex="-1"/>
 			</div>
 			<footer ref=foot class="ft-foot">
 				<span ref=git class="tn-git" style="display:none"/>
@@ -260,6 +380,10 @@ fn mount(app: &mut Tern) {
 	t.root = r.root;
 	t.header = r.head;
 	t.glyph = r.glyph;
+	t.tabs = r.tabs;
+	t.tab_buttons = [r.t_files, r.t_changes, r.t_refs];
+	t.changes = r.changes;
+	t.refs = r.refs;
 	t.name = r.name;
 	t.host = r.host;
 	t.foot = r.foot;
@@ -276,6 +400,16 @@ fn mount(app: &mut Tern) {
 	t.pool = Some(pool);
 	input::attach(app);
 	drag::attach(app);
+	filetree::restore_tab(&mut app.session);
+	// The git tabs' bodies, filled at once (the git views synced before
+	// the pane mounted in this render).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	{
+		super::git::changes::mount(app);
+		super::git::refs::mount(app);
+		super::git::changes::sync(app);
+		super::git::refs::sync(app);
+	}
 }
 
 /// What the Files toggles do now: "Hide Files" while the pane shows.
@@ -334,7 +468,7 @@ pub fn focus(app: &mut Tern) {
 	}
 	set_open(app, true);
 	app.render();
-	focus_rows(app);
+	focus_tab(app);
 }
 
 /// Gives the cursor row (or the you-are-here folder, or the first row)
@@ -417,6 +551,7 @@ pub fn sync(app: &mut Tern) {
 	auto_reveal(app);
 	remember_scroll(app);
 	sync_head(app);
+	sync_tabs(app);
 	sync_filter(app);
 	// A pending scroll (a filter's best match, a reveal) goes first, over
 	// the new row count, so the rows fill once, where they land.
@@ -1026,6 +1161,7 @@ pub fn dialog(
 /// to `view::file::open`, Open folder…).
 pub fn open_dir(app: &mut Tern, dir: &FileRef) {
 	set_open(app, true);
+	filetree::set_tab(&mut app.session, FilesTab::Files);
 	let under = app
 		.session
 		.files
@@ -1064,6 +1200,9 @@ pub fn reveal_cwd(app: &mut Tern) {
 /// pinned root, says so.
 fn reveal_path(app: &mut Tern, host: hosts::HostId, path: &Path, focus: bool) {
 	set_open(app, true);
+	if focus {
+		filetree::set_tab(&mut app.session, FilesTab::Files);
+	}
 	app.render();
 	let under = app
 		.session

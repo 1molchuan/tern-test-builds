@@ -1,3 +1,0 @@
-# Kraken staged at the `dialog-discard` view.
-view dialog-discard
-shot dialog-discard

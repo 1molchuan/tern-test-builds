@@ -1,7 +1,8 @@
 //! What the Files pane remembers per root across restarts: open folders,
 //! the scroll anchor (the top row's path and offset) and the selection, in
 //! `files.json` beside `settings.json`, most recently used 64 roots, keyed
-//! by the host's identity and the root's path. Writes are debounced
+//! by the host's identity and the root's path; and the tab it showed
+//! ([`super::FilesTab`]). Writes are debounced
 //! ([`FLUSH_AFTER`]) and atomic (temp file, then rename), off the UI
 //! thread; headless sessions never read or write it.
 
@@ -9,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
+
+use super::FilesTab;
 
 /// The file's name in the configuration directory.
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,6 +58,9 @@ struct Doc {
 	v:     u32,
 	/// Roots, most recently used first.
 	roots: Vec<Entry>,
+	/// The tab shown.
+	#[serde(default)]
+	tab:   FilesTab,
 }
 
 /// The loaded store.
@@ -103,6 +109,21 @@ impl Store {
 			.iter()
 			.find(|e| e.host == host && e.root == root)
 			.map(|e| e.saved.clone())
+	}
+
+	/// The tab the pane showed.
+	pub fn tab(&mut self) -> FilesTab {
+		self.load();
+		self.doc.tab
+	}
+
+	/// Records the tab the pane shows.
+	pub fn set_tab(&mut self, tab: FilesTab) {
+		self.load();
+		if self.doc.tab != tab {
+			self.doc.tab = tab;
+			self.dirty.get_or_insert_with(Instant::now);
+		}
 	}
 
 	/// Records root `root`'s state on host `host` (most recent first).

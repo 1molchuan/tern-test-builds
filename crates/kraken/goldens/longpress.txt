@@ -1,8 +1,0 @@
-# A touch long-press on a commit row opens its context menu (the engine's
-# secondary press).
-view graph
-touch down 1 760 190
-wait 650
-touch up 1 760 190
-wait 300
-shot longpress

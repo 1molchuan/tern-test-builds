@@ -1,0 +1,6 @@
+# Three commits selected (Shift-click): the inspector shows the range's combined files.
+ready
+git open fixture
+zoom
+git select 0..2
+shot git-range

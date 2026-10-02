@@ -1,0 +1,7 @@
+# Three changed rows of the diff picked for line staging.
+ready
+git open fixture
+zoom
+git diff "src/graph.rs"
+git pick 3
+shot git-pick

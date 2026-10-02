@@ -1,0 +1,7 @@
+# The diff in hunk view: one hunk at a time.
+ready
+git open fixture
+zoom
+git set hunk on
+git diff
+shot git-hunk

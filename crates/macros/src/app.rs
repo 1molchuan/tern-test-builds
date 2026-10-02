@@ -11,7 +11,7 @@ use syn::{
 /// The attribute's `key = value` arguments.
 #[derive(Default)]
 struct Args {
-	/// `name = "kraken"`.
+	/// `name = "example"`.
 	name:          Option<LitStr>,
 	/// `world = World`.
 	world:         Option<Path>,
@@ -33,11 +33,11 @@ struct Args {
 	argv:          Option<Path>,
 	/// `companions = Card::companions` (a `fn(&mut App) -> Vec<Companion>`).
 	companions:    Option<Path>,
-	/// `state = Kraken::state` (a `fn(&mut App) -> serde_json::Value`).
+	/// `state = Example::state` (a `fn(&mut App) -> serde_json::Value`).
 	state:         Option<Path>,
-	/// `id = "so.stencil.kraken"`.
+	/// `id = "so.stencil.example"`.
 	id:            Option<LitStr>,
-	/// `display_name = "Kraken"`.
+	/// `display_name = "Example"`.
 	display_name:  Option<LitStr>,
 	/// `associations = crate::associations` (a `fn() -> Associations`).
 	associations:  Option<Path>,
@@ -366,13 +366,13 @@ mod tests {
 	#[test]
 	fn identity_options_and_the_single_instance_flag_parse() {
 		let args = Args::parse(quote! {
-			name = "kraken", id = "so.stencil.kraken", display_name = "Kraken",
+			name = "example", id = "so.stencil.example", display_name = "Example",
 			single_instance, associations = crate::associations
 		})
 		.expect("the options should parse");
-		assert_eq!(args.name.map(|s| s.value()).as_deref(), Some("kraken"));
-		assert_eq!(args.id.map(|s| s.value()).as_deref(), Some("so.stencil.kraken"));
-		assert_eq!(args.display_name.map(|s| s.value()).as_deref(), Some("Kraken"));
+		assert_eq!(args.name.map(|s| s.value()).as_deref(), Some("example"));
+		assert_eq!(args.id.map(|s| s.value()).as_deref(), Some("so.stencil.example"));
+		assert_eq!(args.display_name.map(|s| s.value()).as_deref(), Some("Example"));
 		assert!(args.single);
 		let associations = args.associations.expect("associations should be a path");
 		assert_eq!(quote!(#associations).to_string(), quote!(crate::associations).to_string());
@@ -384,7 +384,7 @@ mod tests {
 	#[test]
 	fn the_old_single_instance_id_and_other_flags_are_rejected() {
 		assert_eq!(
-			parse_error(quote!(single_instance = "so.stencil.kraken")),
+			parse_error(quote!(single_instance = "so.stencil.example")),
 			"`single_instance` is a flag (the lock uses `id`): write `single_instance`"
 		);
 		assert_eq!(

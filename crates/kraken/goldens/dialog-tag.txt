@@ -1,3 +1,0 @@
-# Kraken staged at the `dialog-tag` view.
-view dialog-tag
-shot dialog-tag

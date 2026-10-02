@@ -1,3 +1,0 @@
-# Kraken staged at the `file` view.
-view file
-shot file

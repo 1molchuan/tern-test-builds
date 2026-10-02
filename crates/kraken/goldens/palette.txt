@@ -1,3 +1,0 @@
-# Kraken staged at the `palette` view.
-view palette
-shot palette

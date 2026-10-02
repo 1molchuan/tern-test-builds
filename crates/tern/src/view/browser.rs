@@ -169,8 +169,21 @@ fn covered(app: &Tern) -> bool {
 		|| super::glass::is_open(app)
 		|| super::hosts::popover_open(app)
 		|| super::hosts::dialog_open(app)
+		|| git_covers(app)
 		|| app.pane_drag.dragging().is_some()
 		|| app.ui.effect_playing().is_some()
+}
+
+/// Whether a git form dialog or commit peek is open.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn git_covers(app: &Tern) -> bool {
+	super::git::dialog::is_open(app) || super::git::peek::root(app).is_some()
+}
+
+/// No git overlays where no git runs.
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+const fn git_covers(_app: &Tern) -> bool {
+	false
 }
 
 /// Applies Tern's policy to the browser blocks' web views before the window

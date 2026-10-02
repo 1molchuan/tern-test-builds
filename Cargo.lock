@@ -6198,6 +6198,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-git"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "jiff",
+ "kanal",
+ "parking_lot",
+ "regex",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "stencil-color",
+ "stencil-diff",
+ "stencil-image",
+ "stencil-textbuf",
+ "stencil-vcs",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
 name = "stencil-icons"
 version = "0.1.0"
 dependencies = [
@@ -6246,36 +6268,6 @@ dependencies = [
  "syntect",
  "tiny-skia",
  "usvg",
-]
-
-[[package]]
-name = "stencil-kraken"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "jiff",
- "kanal",
- "parking_lot",
- "regex",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "stencil-color",
- "stencil-diff",
- "stencil-editor",
- "stencil-icons",
- "stencil-image",
- "stencil-kit",
- "stencil-platform",
- "stencil-term",
- "stencil-termview",
- "stencil-textbuf",
- "stencil-ui",
- "stencil-vcs",
- "stencil-window",
- "thiserror 2.0.21",
- "ureq",
 ]
 
 [[package]]
@@ -6487,6 +6479,7 @@ dependencies = [
  "stencil-diff",
  "stencil-editor",
  "stencil-files",
+ "stencil-git",
  "stencil-icons",
  "stencil-image",
  "stencil-kit",

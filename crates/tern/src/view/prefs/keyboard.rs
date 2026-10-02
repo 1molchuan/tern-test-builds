@@ -33,13 +33,15 @@ use crate::{
 };
 
 /// The page's sections, in order.
-const TOPICS: [&str; 6] = [
+const TOPICS: &[&str] = &[
 	"Tabs and sessions",
 	"Blocks and splits",
 	"Scrollback, find and clipboard",
 	"Window",
 	"Typing",
 	"Editor",
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	"Git",
 ];
 
 /// What a row edits.
@@ -512,6 +514,8 @@ fn label(action: &Action) -> String {
 		},
 		Action::Code(chord) => words(chord.id()),
 		Action::Markdown(chord) => words(chord.id()),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Action::Git(key) => words(key.id()),
 	}
 }
 
@@ -524,6 +528,8 @@ fn hint(action: &Action) -> String {
 		Action::Edit(_) => "In editors and text fields.",
 		Action::Code(_) => "In code and hex views.",
 		Action::Markdown(_) => "In rendered Markdown.",
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Action::Git(_) => "In git blocks and the Files pane's Changes and Refs tabs.",
 		_ => "",
 	};
 	if when.is_empty() {
@@ -550,6 +556,8 @@ fn place(action: &Action) -> (usize, usize) {
 		Action::Edge(_) => (2, at(Command::ScrollTop)),
 		Action::Send(_) => (4, 0),
 		Action::Edit(_) | Action::Code(_) | Action::Markdown(_) => (5, 0),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Action::Git(_) => (6, 0),
 		Action::Run(command) => (topic(*command), at(*command)),
 	}
 }
@@ -584,6 +592,7 @@ const fn topic(command: Command) -> usize {
 		| Command::NewAgentBlock
 		| Command::NewBrowserBlock
 		| Command::NewProcessBlock
+		| Command::NewGitBlock
 		| Command::OpenUrlInSplit
 		| Command::FocusAddress
 		| Command::SplitRight

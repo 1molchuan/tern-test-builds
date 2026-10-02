@@ -8,7 +8,7 @@
 //! BOM dropped as the buffer drops it; LF blobs of a CRLF buffer given CRLF
 //! as git's `autocrlf` checks them out), so the editor diffs text against
 //! text. Staging applies the editor's hunk under the file's `diff --git`
-//! header with the applier Kraken's line staging uses
+//! header with the applier the git block's line staging uses
 //! (`GitRepo::apply_patch`, cached), which refuses a hunk whose context
 //! the index no longer holds. It is offered only where the index holds the
 //! buffer's bytes as they are.

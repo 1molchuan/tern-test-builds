@@ -828,8 +828,8 @@ mod tests {
 
 	fn app() -> AppIdentity {
 		AppIdentity {
-			id:    "so.stencil.kraken".to_owned(),
-			name:  "Kraken".to_owned(),
+			id:    "so.stencil.example".to_owned(),
+			name:  "Example".to_owned(),
 			icon:  None,
 			usage: &[],
 		}
@@ -838,8 +838,8 @@ mod tests {
 	#[test]
 	fn arguments_quote_for_command_line_to_argv() {
 		assert_eq!(
-			quote(r"C:\Program Files\Kraken\kraken.exe"),
-			r#""C:\Program Files\Kraken\kraken.exe""#
+			quote(r"C:\Program Files\Example\example.exe"),
+			r#""C:\Program Files\Example\example.exe""#
 		);
 		assert_eq!(quote(r#"say "hi""#), r#""say \"hi\"""#);
 		assert_eq!(quote(r#"a\"b"#), r#""a\\\"b""#);
@@ -849,33 +849,33 @@ mod tests {
 
 	#[test]
 	fn open_commands_pass_the_link_or_file_after_its_flag() {
-		let exe = Path::new(r"C:\Program Files\Kraken\kraken.exe");
+		let exe = Path::new(r"C:\Program Files\Example\example.exe");
 		assert_eq!(
 			command(exe, OPEN_URL_FLAG).unwrap(),
-			r#""C:\Program Files\Kraken\kraken.exe" --open-url "%1""#
+			r#""C:\Program Files\Example\example.exe" --open-url "%1""#
 		);
 		assert_eq!(
 			command(exe, OPEN_FILE_FLAG).unwrap(),
-			r#""C:\Program Files\Kraken\kraken.exe" --open-file "%1""#
+			r#""C:\Program Files\Example\example.exe" --open-file "%1""#
 		);
 	}
 
 	#[test]
 	fn verbatim_paths_become_launchable() {
 		assert_eq!(
-			shell_path(Path::new(r"\\?\C:\Apps\kraken.exe")).unwrap(),
-			PathBuf::from(r"C:\Apps\kraken.exe")
+			shell_path(Path::new(r"\\?\C:\Apps\example.exe")).unwrap(),
+			PathBuf::from(r"C:\Apps\example.exe")
 		);
 		assert_eq!(
-			shell_path(Path::new(r"\\?\UNC\server\share\kraken.exe")).unwrap(),
-			PathBuf::from(r"\\server\share\kraken.exe")
+			shell_path(Path::new(r"\\?\UNC\server\share\example.exe")).unwrap(),
+			PathBuf::from(r"\\server\share\example.exe")
 		);
 	}
 
 	#[test]
 	fn prog_ids_are_the_app_id_and_the_bare_lowercase_extension() {
 		let extension = extension_of(".MD").unwrap();
-		assert_eq!(prog_id(&app(), &extension), "so.stencil.kraken.md");
+		assert_eq!(prog_id(&app(), &extension), "so.stencil.example.md");
 		assert!(extension_of("").is_err());
 		assert!(extension_of("tar.gz").is_err());
 		assert!(extension_of(r"a\b").is_err());
@@ -890,18 +890,18 @@ mod tests {
 			};
 			assert!(plan(&app(), &associations, Path::new(r"C:\k.exe")).is_err(), "{scheme}");
 		}
-		for scheme in ["Kraken", "1kraken", "kra ken", ""] {
+		for scheme in ["Example", "1example", "kra ken", ""] {
 			assert!(check_scheme(scheme).is_err(), "{scheme:?}");
 		}
-		assert!(check_scheme("web+kraken").is_ok());
+		assert!(check_scheme("web+example").is_ok());
 	}
 
 	#[test]
 	fn plan_writes_the_scheme_and_file_type_keys() {
 		let associations = Associations {
 			schemes:    vec![UrlScheme {
-				scheme: "kraken".to_owned(),
-				name:   "Kraken link".to_owned(),
+				scheme: "example".to_owned(),
+				name:   "Example link".to_owned(),
 			}],
 			file_types: vec![FileType {
 				name:       "Markdown".to_owned(),
@@ -912,7 +912,7 @@ mod tests {
 				icon:       None,
 			}],
 		};
-		let plan = plan(&app(), &associations, Path::new(r"C:\K\kraken.exe")).unwrap();
+		let plan = plan(&app(), &associations, Path::new(r"C:\K\example.exe")).unwrap();
 		let value = |path: &str, name: &str| {
 			plan
 				.entries
@@ -920,14 +920,14 @@ mod tests {
 				.find(|entry| entry.path == path && entry.name == name)
 				.map(|entry| entry.value.clone())
 		};
-		assert_eq!(value(r"Software\Classes\kraken", ""), Some(Raw::sz("URL:Kraken link")));
-		assert_eq!(value(r"Software\Classes\kraken", "URL Protocol"), Some(Raw::sz("")));
+		assert_eq!(value(r"Software\Classes\example", ""), Some(Raw::sz("URL:Example link")));
+		assert_eq!(value(r"Software\Classes\example", "URL Protocol"), Some(Raw::sz("")));
 		assert_eq!(
-			value(r"Software\Classes\kraken\shell\open\command", ""),
-			Some(Raw::sz(r#""C:\K\kraken.exe" --open-url "%1""#))
+			value(r"Software\Classes\example\shell\open\command", ""),
+			Some(Raw::sz(r#""C:\K\example.exe" --open-url "%1""#))
 		);
 		assert_eq!(
-			value(r"Software\Classes\.md\OpenWithProgids", "so.stencil.kraken.md"),
+			value(r"Software\Classes\.md\OpenWithProgids", "so.stencil.example.md"),
 			Some(Raw::none())
 		);
 		// The system's media type stays authoritative: nothing else is set on
@@ -939,11 +939,11 @@ mod tests {
 				.all(|entry| entry.path != r"Software\Classes\.md")
 		);
 		assert_eq!(
-			value(r"Software\Classes\so.stencil.kraken.md\DefaultIcon", ""),
-			Some(Raw::sz(r#""C:\K\kraken.exe",0"#))
+			value(r"Software\Classes\so.stencil.example.md\DefaultIcon", ""),
+			Some(Raw::sz(r#""C:\K\example.exe",0"#))
 		);
 		assert_eq!(
-			value(r"Software\Classes\Applications\kraken.exe\SupportedTypes", ".md"),
+			value(r"Software\Classes\Applications\example.exe\SupportedTypes", ".md"),
 			Some(Raw::sz(""))
 		);
 		// The upper-case duplicate extension adds nothing.
@@ -956,7 +956,7 @@ mod tests {
 			1
 		);
 		let keys = |prefix: &str| plan.keys.iter().position(|key| key == prefix).unwrap();
-		assert!(keys(r"Software\Classes\kraken") < keys(r"Software\Classes\kraken\shell"));
-		assert!(keys(r"Software\Classes\kraken\shell") < keys(r"Software\Classes\kraken\shell\open"));
+		assert!(keys(r"Software\Classes\example") < keys(r"Software\Classes\example\shell"));
+		assert!(keys(r"Software\Classes\example\shell") < keys(r"Software\Classes\example\shell\open"));
 	}
 }

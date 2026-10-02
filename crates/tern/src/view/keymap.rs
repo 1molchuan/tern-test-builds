@@ -72,6 +72,9 @@
 //! - `editor.ID`: a code and hex view chord ([`CodeChord::id`]:
 //!   `editor.toggle_comment`, …); `markdown.ID`: a rendered Markdown chord
 //!   ([`MarkdownChord::id`]: `markdown.bold`, …);
+//! - `git.ID`: a git key ([`GitKey::id`]: `git.next_commit`, `git.stage`,
+//!   …), where focus is in a git block or the Files pane's Changes or Refs
+//!   tab (`keys::git`);
 //! - `unbind` (or `[]`): nothing, so the keys reach the view or program.
 //!
 //! The Keyboard preferences page writes these entries through [`bind`],
@@ -126,6 +129,132 @@ pub enum Action {
 	Code(CodeChord),
 	/// A rendered Markdown chord (the view runs it).
 	Markdown(MarkdownChord),
+	/// A git key (`keys::git` runs it).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Git(GitKey),
+}
+
+/// What a git key does, where focus is in a git block or the Files pane's
+/// Changes or Refs tab; the diff keys while the repository has a file open
+/// in the diff surface (`keys::git`).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitKey {
+	/// Find in the open diff, else search the graph.
+	Find,
+	/// The new-branch form.
+	NewBranch,
+	/// Undo the newest operation (outside text fields).
+	Undo,
+	/// Redo the newest undone operation (outside text fields).
+	Redo,
+	/// Back through selections and opened diffs (outside text fields).
+	Back,
+	/// Forward through selections and opened diffs (outside text fields).
+	Forward,
+	/// Select the next commit (no diff open).
+	NextCommit,
+	/// Select the previous commit (no diff open).
+	PrevCommit,
+	/// Peek at the selected commit, or close the peek.
+	Peek,
+	/// Select the working tree (no diff open).
+	SelectWip,
+	/// The commit composer's summary field.
+	Composer,
+	/// Re-read the repository.
+	Refresh,
+	/// The Refs tab's filter.
+	FilterRefs,
+	/// The next hunk (the whole file: change) of the open diff.
+	NextHunk,
+	/// The previous hunk of the open diff.
+	PrevHunk,
+	/// The next changed file.
+	NextFile,
+	/// The previous changed file.
+	PrevFile,
+	/// Wrap long diff lines.
+	Wrap,
+	/// Whitespace: exact → ignore whitespace → ignore formatting.
+	Whitespace,
+	/// One hunk at a time.
+	HunkView,
+	/// Edit the open working-tree file in a file block.
+	Edit,
+	/// Stage / unstage the picked lines, else the hunk in hunk view, else
+	/// the file.
+	Stage,
+	/// Discard the picked lines, else the hunk in hunk view (asks first).
+	DiscardLines,
+	/// Discard the open file's unstaged changes (asks first).
+	DiscardFile,
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+impl GitKey {
+	/// Every git key.
+	pub const ALL: [Self; 24] = [
+		Self::Find,
+		Self::NewBranch,
+		Self::Undo,
+		Self::Redo,
+		Self::Back,
+		Self::Forward,
+		Self::NextCommit,
+		Self::PrevCommit,
+		Self::Peek,
+		Self::SelectWip,
+		Self::Composer,
+		Self::Refresh,
+		Self::FilterRefs,
+		Self::NextHunk,
+		Self::PrevHunk,
+		Self::NextFile,
+		Self::PrevFile,
+		Self::Wrap,
+		Self::Whitespace,
+		Self::HunkView,
+		Self::Edit,
+		Self::Stage,
+		Self::DiscardLines,
+		Self::DiscardFile,
+	];
+
+	/// Its name in the keymap, after `git.`.
+	pub const fn id(self) -> &'static str {
+		match self {
+			Self::Find => "find",
+			Self::NewBranch => "new_branch",
+			Self::Undo => "undo",
+			Self::Redo => "redo",
+			Self::Back => "back",
+			Self::Forward => "forward",
+			Self::NextCommit => "next_commit",
+			Self::PrevCommit => "previous_commit",
+			Self::Peek => "peek",
+			Self::SelectWip => "select_working_tree",
+			Self::Composer => "commit_message",
+			Self::Refresh => "refresh",
+			Self::FilterRefs => "filter_refs",
+			Self::NextHunk => "next_hunk",
+			Self::PrevHunk => "previous_hunk",
+			Self::NextFile => "next_file",
+			Self::PrevFile => "previous_file",
+			Self::Wrap => "toggle_wrap",
+			Self::Whitespace => "cycle_whitespace",
+			Self::HunkView => "toggle_hunk_view",
+			Self::Edit => "edit_file",
+			Self::Stage => "stage",
+			Self::DiscardLines => "discard_lines",
+			Self::DiscardFile => "discard_file",
+		}
+	}
+
+	/// The git key named `id` ([`GitKey::id`]).
+	pub fn from_id(id: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|k| k.id() == id)
+	}
 }
 
 /// Why an action name does not parse.
@@ -203,6 +332,10 @@ impl FromStr for Action {
 				.map(Self::Markdown)
 				.ok_or_else(unknown);
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if let Some(id) = s.strip_prefix("git.") {
+			return GitKey::from_id(id).map(Self::Git).ok_or_else(unknown);
+		}
 		Ok(match s {
 			"palette" => Self::Palette,
 			"last_tab" => Self::LastTab,
@@ -238,6 +371,8 @@ impl fmt::Display for Action {
 			},
 			Self::Code(chord) => write!(f, "editor.{}", chord.id()),
 			Self::Markdown(chord) => write!(f, "markdown.{}", chord.id()),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Git(key) => write!(f, "git.{}", key.id()),
 		}
 	}
 }
@@ -316,6 +451,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("shift+cmd+a", "new_agent_block"),
 	("shift+cmd+b", "new_browser_block"),
 	("alt+shift+cmd+b", "new_browser_pip"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("alt+cmd+g", "new_git_block"),
 	("pc:ctrl+f2", "editor.select_all_occurrences"),
 	("cmd+l", "focus_address"),
 	("pc:ctrl+shift+enter", "split_right"),
@@ -433,6 +570,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+shift+c", "copy"),
 	("pc:ctrl+shift+v", "paste"),
 	("pc:ctrl+shift+s", "paste_selection"),
+	// In a git block ⌘F finds in the open diff or searches the graph.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("cmd+f", "git.find"),
 	("cmd+f", "find"),
 	("pc:f3", "find_older"),
 	("pc:f3", "editor.find_next"),
@@ -493,6 +633,74 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("alt+z", "toggle_wrap"),
 	("alt+f5", "next_change"),
 	("alt+shift+f5", "previous_change"),
+	// Git keys, in a git block or the Files pane's Changes and Refs tabs.
+	// Undo, redo, back and forward take the PC's own keys there (Ctrl
+	// chords reach no program in a git block); back and forward are VS
+	// Code's, as ⌘[ ⌘] step through panes.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("apple:cmd+b", "git.new_branch"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("pc:ctrl+b", "git.new_branch"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("apple:cmd+z", "git.undo"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("pc:ctrl+z", "git.undo"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("apple:shift+cmd+z", "git.redo"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("pc:ctrl+y", "git.redo"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("apple:ctrl+minus", "git.back"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("pc:alt+left", "git.back"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("apple:ctrl+shift+minus", "git.forward"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("pc:alt+right", "git.forward"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("j", "git.next_commit"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("down", "git.next_commit"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("k", "git.previous_commit"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("up", "git.previous_commit"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("space", "git.peek"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("w", "git.toggle_wrap"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("w", "git.select_working_tree"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("c", "git.commit_message"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("r", "git.refresh"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("/", "git.filter_refs"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("alt+down", "git.next_hunk"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("alt+up", "git.previous_hunk"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("]", "git.next_file"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("[", "git.previous_file"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("b", "git.cycle_whitespace"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("v", "git.toggle_hunk_view"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("e", "git.edit_file"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("s", "git.stage"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("u", "git.stage"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("x", "git.discard_lines"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("delete", "git.discard_file"),
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	("backspace", "git.discard_file"),
 ];
 
 /// Bindings in display order: keys (one chord, or a sequence) with their
@@ -1155,19 +1363,28 @@ mod tests {
 		first_of(&us_press(key, Modifiers { shift, ctrl, alt, meta, right_alt: false }))
 	}
 
-	/// The first Tern action (the editor's chords apply only in their views)
-	/// `map` runs for a US PC keyboard's press of `key` with physical ⇧,
-	/// Ctrl, Alt and Win held, which PC hosts report with Ctrl as `meta` and
-	/// Win as `ctrl`.
+	/// Whether `action` applies only in a view of its own: the editor's
+	/// chords, and the git keys (in git blocks and the Files pane's git
+	/// tabs).
+	const fn in_view(action: &Action) -> bool {
+		match action {
+			Action::Code(_) | Action::Markdown(_) => true,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Action::Git(_) => true,
+			_ => false,
+		}
+	}
+
+	/// The first Tern action that applies everywhere ([`in_view`]) `map`
+	/// runs for a US PC keyboard's press of `key` with physical ⇧, Ctrl, Alt
+	/// and Win held, which PC hosts report with Ctrl as `meta` and Win as
+	/// `ctrl`.
 	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
 	fn pc(map: &Keymap, key: Key, shift: bool, ctrl: bool, alt: bool, win: bool) -> Option<Action> {
 		let press = us_press(key, Modifiers { shift, ctrl: win, alt, meta: ctrl, right_alt: false });
 		Shortcut::pressed(&press).find_map(|chord| {
 			let actions = map.get(&[chord]);
-			actions
-				.iter()
-				.find(|a| !matches!(a, Action::Code(_) | Action::Markdown(_)))
-				.cloned()
+			actions.iter().find(|a| !in_view(a)).cloned()
 		})
 	}
 
@@ -1253,7 +1470,13 @@ mod tests {
 		assert_eq!(first(Key::Down, false, true, true, false), run(Command::Peek));
 		// ⇧↵ (but in a Markdown view), ⌃→, Home and ⌃↑ stay with the program
 		// (⌃↑ also with macOS's own Mission Control), ⌃L a form feed; plain
-		// typing is never bound.
+		// typing is bound only for git blocks (j, k, w, …), where no program
+		// reads it.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		assert_eq!(
+			first(Key::Char('j'), false, false, false, false),
+			Some(Action::Git(GitKey::NextCommit))
+		);
 		assert_eq!(
 			first(Key::Enter, true, false, false, false),
 			Some(Action::Markdown(MarkdownChord::HardBreak))
@@ -1340,9 +1563,11 @@ mod tests {
 			Action::Markdown(MarkdownChord::Duplicate),
 			Action::Run(Command::SplitRight),
 		]);
-		// Tern's scrollback find first; in files it does not apply and the
-		// editor's find bar opens.
+		// A git block's find first, then Tern's scrollback find; in files
+		// neither applies and the editor's find bar opens.
 		assert_eq!(map.get(&keys("cmd+f")), [
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Action::Git(GitKey::Find),
 			Action::Run(Command::Find),
 			Action::Code(CodeChord::Find(false))
 		]);
@@ -1437,6 +1662,8 @@ mod tests {
 		Code,
 		Markdown,
 		Browser,
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Git,
 	}
 
 	/// Where `action` applies, coarsely as `keys::applies` has it, and
@@ -1444,9 +1671,18 @@ mod tests {
 	/// open, reopening a note while its Undo toast is up), so that it never
 	/// keeps a later action on its keys from running.
 	fn applies(action: &Action) -> (&'static [Place], bool) {
-		const ALL: &[Place] = &[Place::Terminal, Place::Code, Place::Markdown, Place::Browser];
+		const ALL: &[Place] = &[
+			Place::Terminal,
+			Place::Code,
+			Place::Markdown,
+			Place::Browser,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Place::Git,
+		];
 		const TEXT: &[Place] = &[Place::Code, Place::Markdown];
 		let places: &[Place] = match action {
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Action::Git(_) => &[Place::Git],
 			Action::Code(_) | Action::Run(Command::ToggleWrap) => &[Place::Code],
 			Action::Markdown(_) | Action::Run(Command::ToggleSource) => &[Place::Markdown],
 			Action::FindStep(_) => return (&[Place::Terminal], true),

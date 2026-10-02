@@ -1,0 +1,7 @@
+# The working tree's row selected in the graph: the Files pane opens on its Changes tab (staged,
+# unstaged and untracked files, the commit composer).
+ready
+git open fixture
+zoom
+git select wip
+shot git-wip

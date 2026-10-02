@@ -1,0 +1,7 @@
+# The whole file at the working tree's revision in the read-only file view, its changes marked
+# against the index.
+ready
+git open fixture
+zoom
+git diff "src/graph.rs" file
+shot git-file

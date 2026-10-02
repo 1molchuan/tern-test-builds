@@ -64,6 +64,10 @@
 //! - `procs open|sort <column>|tree on|off|filter "<text>"|select
 //!   "<name>"|menu|quit [force]`: process blocks (see
 //!   [`super::procs::Script`]); `state.process_blocks` describes them.
+//! - `git open|select|search|loading|diff|find|pick|set|whitespace|ai|tab|
+//!   refs|dialog|menu|peek|wait …`: git blocks and the Files pane's Changes
+//!   and Refs tabs over a fixture repository or a directory (see
+//!   [`super::gitworld`]; desktop); `state.git_blocks` describes them.
 //! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
 //!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
 //!   [X Y] [to P] [hold]`).
@@ -182,6 +186,9 @@ pub enum World {
 	File(super::fileworld::File),
 	/// Process blocks: `procs …`.
 	Procs(super::procs::Script),
+	/// Git blocks: `git …`.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Git(super::gitworld::Git),
 	/// The closed-beta gate: `account …`.
 	Account(super::gate::Script),
 	/// Auto update: `update …`.
@@ -368,6 +375,8 @@ impl scenario::World for World {
 			"files" => super::filesworld::Files::parse(&words(a)).map(Self::Files),
 			"file" => super::fileworld::File::parse(&words(a), fixture).map(Self::File),
 			"procs" => super::procs::Script::parse(&words(a)).map(Self::Procs),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			"git" => super::gitworld::Git::parse(&words(a), fixture).map(Self::Git),
 			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
 			#[cfg(not(target_os = "ios"))]
 			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
@@ -499,6 +508,11 @@ impl scenario::World for World {
 				app.render();
 				return script.run(app);
 			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Git(command) => {
+				app.render();
+				return command.run(app);
+			},
 			Self::Account(script) => return script.run(app),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => return script.run(app),
@@ -574,6 +588,8 @@ impl fmt::Display for World {
 			Self::Files(command) => write!(f, "{command}"),
 			Self::File(command) => write!(f, "{command}"),
 			Self::Procs(script) => write!(f, "{script}"),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Git(command) => write!(f, "{command}"),
 			Self::Prefs(script) => write!(f, "{script}"),
 			Self::SurfacePlay(play) => write!(f, "{play}"),
 			Self::Feed(path) => write!(f, "feed {:?}", path.display().to_string()),
@@ -816,6 +832,11 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"file open|mode|goto|select|zoom|find|save|disk|delete-on-disk|fixture|scratch|menu|\
 			 choose|wait ...",
 			"file blocks",
+		),
+		(
+			"git open|select|search|loading|diff|find|pick|set|whitespace|ai|tab|refs|dialog|menu|\
+			 peek|wait ...",
+			"git blocks and the Files pane's Changes and Refs tabs (desktop)",
 		),
 		(
 			"account signed-out|waiting|waitlisted|failed|signed-in ...",
@@ -1184,6 +1205,10 @@ impl Tern {
 		state["term_link"] = super::termlinks::state(self);
 		state["gate"] = super::gate::state(self);
 		state["process_blocks"] = super::procs::state(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			state["git_blocks"] = super::gitworld::state(self);
+		}
 		state["font_family"] = json!(self.session.settings.font_family);
 		state["face"] = json!(face.used());
 		state["tabs_out"] = json!(super::sidebar::out(self));

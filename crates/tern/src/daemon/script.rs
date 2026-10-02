@@ -136,6 +136,9 @@ pub struct Block {
 	/// A process block.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub procs:     bool,
+	/// A git block's repository root.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub git:       Option<String>,
 	/// Columns.
 	pub cols:      u16,
 	/// Rows.
@@ -199,6 +202,9 @@ impl Block {
 		}
 		if self.procs {
 			return String::from(crate::session::procs::TITLE);
+		}
+		if let Some(root) = &self.git {
+			return basename(root);
 		}
 		basename(&self.program)
 	}
@@ -420,6 +426,9 @@ impl Script {
 			browser: saved.and_then(|p| p.browser.clone()),
 			file: saved.and_then(|p| p.file.as_ref()).map(|f| f.path.clone()),
 			procs: saved.is_some_and(|p| p.procs.is_some()),
+			git: saved
+				.and_then(|p| p.git.as_ref())
+				.map(|g| g.root.to_string_lossy().into_owned()),
 			cols: info.map_or(0, |p| p.cols),
 			rows: info.map_or(0, |p| p.rows),
 			exited: info.and_then(|p| p.exited),
@@ -521,6 +530,9 @@ impl Script {
 				if block.procs {
 					names.push(String::from("processes"));
 				}
+				if block.git.is_some() {
+					names.push(String::from("git"));
+				}
 				if processes
 					&& block.live
 					&& block.exited.is_none()
@@ -571,6 +583,7 @@ impl Script {
 			profile: None,
 			file: None,
 			procs: None,
+git: None,
 			restored: false,
 			note: None,
 		}
@@ -1009,6 +1022,7 @@ impl Script {
 				profile: None,
 				file: Some(saved),
 				procs: None,
+git: None,
 				restored: false,
 				note: None,
 			};
@@ -1692,6 +1706,7 @@ impl Structure {
 			Some(p) if p.browser.is_some() => BROWSER_SIZE,
 			Some(p) if p.file.is_some() => FILE_SIZE,
 			Some(p) if p.procs.is_some() => PROCS_SIZE,
+			Some(p) if p.git.is_some() => FILE_SIZE,
 			_ => TERMINAL_SIZE,
 		}
 	}
@@ -1808,6 +1823,7 @@ mod tests {
 			profile: None,
 			file: None,
 			procs: None,
+git: None,
 			restored: false,
 			note: None,
 		}

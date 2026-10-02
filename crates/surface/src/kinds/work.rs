@@ -38,7 +38,7 @@ use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui};
 use crate::{
 	clock::{Format, Timer},
 	icons,
-	kinds::{chips, layout},
+	kinds::{chips, layout, meter},
 	props::Props,
 	text::{self, Span},
 	view::{Cx, Mounted, Pass, State},
@@ -623,8 +623,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		if let Some(done) = st.num("done").filter(|_| status == "running") {
 			let pct = (done.clamp(0.0, 1.0) * 100.0).round();
 			let d = el(ui, stats_el, Tag::Span, "done");
-			let ring = el(ui, d, Tag::I, "ring");
-			ui.set_style_prop(ring, "--p", &format!("{pct}%"));
+			meter::inline_ring(ui, d, pct / 100.0);
 			ui.append_text(d, &format!("{pct}%"));
 			ui.set_attr(d, "title", format!("~{pct}% done (agent's own estimate)"));
 			ui.set_attr(d, "role", "meter");

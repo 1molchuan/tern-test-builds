@@ -208,6 +208,10 @@ pub struct SavedPane {
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) procs:    Option<super::ProcsBlock>,
+	/// A git block's repository (`None`: not a git block; older structures
+	/// have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) git:      Option<super::GitBlock>,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -626,6 +630,7 @@ impl Session {
 					profile:  p.page().and_then(|w| w.profile.clone()),
 					file:     p.file().map(super::file::FileBlock::saved),
 					procs:    p.procs().copied(),
+					git:      p.git().cloned(),
 					restored: false,
 					note:     p.note.clone(),
 				})
@@ -683,8 +688,8 @@ impl Session {
 		for saved in s.panes {
 			let id = tag(saved.id);
 			let found = old.iter().position(|p| p.id == id);
-			let mut pane = match (found, saved.browser, saved.file, saved.procs) {
-				(Some(at), browser, file, procs) => {
+			let mut pane = match (found, saved.browser, saved.file, saved.procs, saved.git) {
+				(Some(at), browser, file, procs, _) => {
 					let mut pane = old.swap_remove(at);
 					// Another window's browser block went elsewhere: this one
 					// follows.
@@ -706,11 +711,12 @@ impl Session {
 				(None, Some(url), ..) => {
 					Pane::browser(id, saved.cwd, Page { profile: saved.profile, ..Page::new(url) })
 				},
-				(None, None, Some(file), _) => {
+				(None, None, Some(file), ..) => {
 					Pane::file_block(id, super::file::FileBlock::restore(host, &file))
 				},
-				(None, None, None, Some(procs)) => Pane::procs_block(id, saved.cwd, procs),
-				(None, None, None, None) => Pane::new(id, saved.cwd, saved.command),
+				(None, None, None, Some(procs), _) => Pane::procs_block(id, saved.cwd, procs),
+				(None, None, None, None, Some(git)) => Pane::git_block(id, git),
+				(None, None, None, None, None) => Pane::new(id, saved.cwd, saved.command),
 			};
 			if saved.restored {
 				// Restored after the daemon crashed: a login shell runs

@@ -51,7 +51,7 @@ pub(super) fn watch_exit(child: &dyn Child, wake: impl Fn() + Send + 'static) ->
 	// SAFETY: a fresh handle nothing else owns.
 	let process = unsafe { OwnedHandle::from_raw_handle(copy) };
 	thread::Builder::new()
-		.name("kraken-pty-exit".into())
+		.name("term-pty-exit".into())
 		.spawn(move || {
 			// SAFETY: a live process handle this thread owns.
 			unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };

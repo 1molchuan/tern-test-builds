@@ -1,0 +1,6 @@
+# A changed working-tree file's context menu: stage, discard, open, history.
+ready
+git open fixture
+zoom
+git menu file
+shot git-menu-file

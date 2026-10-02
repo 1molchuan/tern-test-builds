@@ -1,3 +1,0 @@
-# Kraken staged at the `prefs-ssh` view.
-view prefs-ssh
-shot prefs-ssh

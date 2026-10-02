@@ -2066,7 +2066,7 @@ mod tests {
 		let src = "dialog open /a \"/b c\"\ndialog 3 save /tmp/x.txt\ndialog cancel\ndialog button \
 		           1 checked\ndialog 2 button 0\nnotification-click build done\nnotification-click \
 		           \"id 2\"\nglobal-shortcut CmdOrCtrl+Shift+K\nopen-files /a.txt /b.txt\nopen-url \
-		           kraken://open?repo=x\nsecond-instance --repo \"\" /tmp\nsecond-instance\npower \
+		           example://open?repo=x\nsecond-instance --repo \"\" /tmp\nsecond-instance\npower \
 		           lock\nshare-finish com.apple.share.Mail.compose\nshare-finish \
 		           cancel\nshare-finish\n";
 		let cmds: Vec<_> = parse::<Run>(src, "s.txt")
@@ -2094,7 +2094,7 @@ mod tests {
 			op(Op::NotificationClick { id: "id 2".to_owned(), action: None }),
 			op(Op::GlobalShortcut("CmdOrCtrl+Shift+K".parse().unwrap())),
 			op(Op::OpenFiles(vec!["/a.txt".into(), "/b.txt".into()])),
-			op(Op::OpenUrl("kraken://open?repo=x".to_owned())),
+			op(Op::OpenUrl("example://open?repo=x".to_owned())),
 			op(Op::SecondInstance(vec!["--repo".to_owned(), String::new(), "/tmp".to_owned()])),
 			op(Op::SecondInstance(Vec::new())),
 			op(Op::Power(PowerEvent::Lock)),

@@ -1,4 +1,4 @@
-//! The terminal core Kraken and Tern embed: the user's shell on a
+//! The terminal core Tern embeds: the user's shell on a
 //! pseudoterminal, parsed into a kitty-compatible screen model (grid,
 //! scrollback, selection, graphics, colors, shell integration) plus key and
 //! mouse encoding. UI-independent: the app renders the grid (see

@@ -1,3 +1,0 @@
-# Kraken staged at the `prefs-gitflow` view.
-view prefs-gitflow
-shot prefs-gitflow

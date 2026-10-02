@@ -125,7 +125,7 @@ impl<P> Group<P> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Form {
 	/// A full page over the app's panel: the page nav down the left, the
-	/// document beside it, Done at the top right (Kraken).
+	/// document beside it, Done at the top right.
 	#[default]
 	Page,
 	/// A sheet docked beside the main surface, which stays live (Tern): a

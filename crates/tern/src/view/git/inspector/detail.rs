@@ -1,0 +1,667 @@
+//! One commit (or stash entry) and ranges of commits.
+//!
+//! Commit: the message in a resizable box (drag the grip under it; double
+//! click resets; "Show more" expands a long body), author and committer,
+//! parents as jump chips, merge conflicts, the AI panel (explanation or a
+//! proposed message, applied with a reword when the commit is `HEAD`), and
+//! the files with the Path / Tree and All files toggles. Stash entries add
+//! Apply / Pop / Drop. Range: the selected commits and their combined
+//! files.
+
+use std::rc::Rc;
+
+use rustc_hash::FxHashSet;
+use stencil_git::{
+	model::{Commit, CommitDetail, Oid, RangeDetail, RefKind, RefLabel, Stash, short},
+	ops::Op,
+	repo::{AiAsk, AiPanel, AiState, RepoSession},
+};
+use stencil_icons::Icon;
+use stencil_kit::MarkdownView;
+use stencil_ui::{Component, Event, EventKind, NodeId, ui};
+
+use super::{
+	super::changes::files::{self, Entry, ListKind, Sheet},
+	Same,
+};
+use crate::view::{
+	Tern,
+	git::{self, Origin, avatar, dialog, dialog::Form, fmt, menus},
+};
+
+/// Shortest message box when dragged (px).
+const MSG_MIN: f32 = 36.0;
+/// Tallest message box when dragged (px).
+const MSG_MAX: f32 = 900.0;
+
+/// The commit message box: its nodes and the size the user gave it.
+#[derive(Debug, Default)]
+pub struct MessageBox {
+	/// `.ki-body` (the scrolling body text).
+	body:   Option<NodeId>,
+	/// The Show more / Show less toggle.
+	more:   Option<NodeId>,
+	/// Height set by dragging the grip (kept across commits).
+	height: Option<f32>,
+	/// Expanded to the full body.
+	open:   bool,
+	/// Grip drag: pointer y and box height at press.
+	drag:   Option<(f32, f32)>,
+}
+
+impl MessageBox {
+	/// Forgets the mounted nodes (the frame is rebuilding).
+	pub const fn unmount(&mut self) {
+		self.body = None;
+		self.more = None;
+		self.open = false;
+		self.drag = None;
+	}
+}
+
+/// Block `id`'s message box.
+fn msg(app: &mut Tern, id: u64) -> Option<&mut MessageBox> {
+	git::view_mut(app, id).map(|v| &mut v.inspector.msg)
+}
+
+/// What a commit frame shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommitFrame {
+	/// The commit.
+	pub id: Oid,
+	/// Its detail, once loaded.
+	detail: Option<Same<CommitDetail>>,
+	/// Its graph row (refs, unpushed), when loaded.
+	commit: Option<Commit>,
+	/// The stash entry it is.
+	stash:  Option<Stash>,
+	/// It is `HEAD`.
+	head:   bool,
+	/// The AI panel about it.
+	ai:     Option<AiPanel>,
+	/// Files as a tree.
+	tree:   bool,
+	/// "All files".
+	all:    bool,
+}
+
+/// The frame for commit `id`.
+pub fn frame(repo: &RepoSession, id: &str, tree: bool) -> CommitFrame {
+	CommitFrame {
+		id: id.to_owned(),
+		detail: repo
+			.detail
+			.as_ref()
+			.filter(|d| d.id == id)
+			.map(|d| Same(Rc::clone(d))),
+		commit: repo.snap.commits.iter().find(|c| c.id == id).cloned(),
+		stash: repo.snap.stashes.iter().find(|s| s.target == id).cloned(),
+		head: repo.snap.head.oid() == Some(id),
+		ai: repo
+			.ai
+			.clone()
+			.filter(|a| a.commit.as_deref() == Some(id) && a.task != AiAsk::Compose),
+		tree,
+		all: repo.all_files,
+	}
+}
+
+/// Mounts a commit's header and body into block `id`'s inspector.
+pub fn mount(app: &mut Tern, id: u64, c: &CommitFrame) {
+	let (Some(origin), Some(scroll)) =
+		(Origin::block(app, id), git::view(app, id).map(|v| v.inspector.lists.scroll))
+	else {
+		return;
+	};
+	let (icon, label, tag) = match &c.stash {
+		Some(s) => (Icon::Stash, "Stash", format!("stash@{{{}}}", s.index)),
+		None => (Icon::Commit, "Commit", short(&c.id).to_owned()),
+	};
+	let acts = super::mount_head(app, id, icon, label, &tag);
+	mount_head_actions(app, id, acts, c);
+	let detail = c.detail.as_ref().map(|d| Rc::clone(&d.0));
+
+	let (subject, body) = match (&detail, &c.commit, &c.stash) {
+		(Some(d), ..) => (d.subject.clone(), d.body.clone()),
+		(None, Some(commit), _) => (commit.subject.clone(), commit.summary.clone()),
+		(None, None, Some(s)) => (s.message.clone(), String::new()),
+		(None, None, None) => (String::new(), String::new()),
+	};
+	let sec = ui!(&mut app.ui, scroll => <section class="ki-sec ki-msg"/>).root;
+	if let Some(commit) = c.commit.as_ref().filter(|c| !c.refs.is_empty()) {
+		mount_refs(app, sec, &commit.refs);
+	}
+	if let Some(stash) = &c.stash {
+		mount_stash_actions(app, &origin, sec, stash.index);
+	}
+	ui!(&mut app.ui, sec => <h2 class="ki-subject">{subject}</h2>);
+	if c.commit.as_ref().is_some_and(|c| c.local) {
+		ui!(&mut app.ui, sec => <div class="ki-local"><i:push/>"Not pushed yet"</div>);
+	}
+	if !body.trim().is_empty() {
+		mount_body(app, id, sec, body.trim_end());
+	}
+
+	match &detail {
+		Some(d) => {
+			mount_people(app, scroll, d);
+			mount_meta(app, id, scroll, d, c.stash.is_some());
+			if !d.conflicts.is_empty() {
+				mount_conflicts(app, scroll, &d.conflicts);
+			}
+		},
+		None => {
+			if let Some(commit) = &c.commit {
+				let people = ui!(&mut app.ui, scroll => <section class="ki-sec ki-people"/>).root;
+				person(app, people, &commit.author, &commit.email, commit.time, "lg");
+			}
+		},
+	}
+	if let Some(ai) = &c.ai {
+		mount_ai(app, id, scroll, ai, c.head);
+	}
+	match &detail {
+		Some(d) => {
+			let mut entries: Vec<Entry> = d.files.iter().map(Entry::committed).collect();
+			if c.all
+				&& let Some(tree) = &d.tree
+			{
+				let changed: FxHashSet<&str> = d.files.iter().map(|f| f.path.as_str()).collect();
+				entries.extend(
+					tree
+						.iter()
+						.filter(|p| !changed.contains(p.as_str()))
+						.map(|p| Entry::unchanged(p)),
+				);
+			}
+			let loading_tree = c.all && d.tree.is_none();
+			mount_files_head(app, id, scroll, &entries, d.files.len(), Some((c.all, loading_tree)));
+			files::mount(app, Sheet::Block(id), scroll, ListKind::Commit(c.id.clone()), entries);
+		},
+		None => mount_skeleton(app, scroll),
+	}
+}
+
+/// The header's AI, jump-to-graph and copy actions.
+fn mount_head_actions(app: &mut Tern, id: u64, acts: NodeId, c: &CommitFrame) {
+	let loading = c.ai.as_ref().is_some_and(|a| a.state == AiState::Loading);
+	let local = c.commit.as_ref().is_some_and(|c| c.local);
+	let title = if local {
+		"Improve this message with AI"
+	} else {
+		"Explain this commit with AI"
+	};
+	let ui = &mut app.ui;
+	ui!(ui, acts =>
+		<button class="icon-btn ki-ai-btn" class:busy={loading} title={title} aria-label={title}
+			on:click={move |app: &mut Tern, _| {
+				if let Some(root) = git::root(app, id) {
+					app.session.repos.ask_ai_commit(&root);
+				}
+				app.render();
+			}}>
+			<i:sparkle/>
+			if loading { <span class="ki-spin"/> }
+		</button>
+	);
+	if c.stash.is_none() && c.commit.is_some() {
+		let commit = c.id.clone();
+		ui!(ui, acts =>
+			<button class="icon-btn" title="Show in graph" aria-label="Show in graph"
+				on:click={move |app: &mut Tern, _| {
+					git::with_repo(app, id, |repo, _| {
+						repo.close_file();
+						repo.jump(&commit);
+					});
+					app.render();
+				}}><i:commit/></button>
+		);
+	}
+	let commit = c.id.clone();
+	ui!(ui, acts =>
+		<button class="icon-btn" title="Copy commit SHA" aria-label="Copy commit SHA"
+			on:click={move |app: &mut Tern, _| menus::copy(app, &commit)}><i:copy/></button>
+	);
+}
+
+/// Branch, tag and worktree chips of the commit.
+fn mount_refs(app: &mut Tern, parent: NodeId, refs: &[RefLabel]) {
+	let row = ui!(&mut app.ui, parent => <div class="ki-refs"/>).root;
+	for label in refs {
+		let (icon, class) = match label.kind {
+			RefKind::Branch if label.head => (Icon::Check, "head"),
+			RefKind::Branch if label.local => (Icon::Branch, "branch"),
+			RefKind::Branch => (Icon::Globe, "remote"),
+			RefKind::Tag => (Icon::Tag, "tag"),
+			RefKind::Worktree => (Icon::Layers, "worktree"),
+			RefKind::Head => (Icon::Commit, "head"),
+		};
+		let text = match (&label.kind, label.local, label.remotes.as_slice()) {
+			(RefKind::Branch, true, [_, ..]) => {
+				format!("{} · {}", label.name, label.remotes.join(", "))
+			},
+			_ => label.name.clone(),
+		};
+		let chip =
+			ui!(&mut app.ui, row => <span class="ki-ref">{icon}<span>{text}</span></span>).root;
+		app.ui.add_class(chip, class);
+	}
+}
+
+/// Apply / Pop / Drop for stash `index`.
+fn mount_stash_actions(app: &mut Tern, origin: &Origin, parent: NodeId, index: usize) {
+	let (apply, pop, remove) = (origin.clone(), origin.clone(), origin.clone());
+	ui!(&mut app.ui, parent =>
+		<div class="ki-stash-acts">
+			<button class="btn sm" title="Apply the stash, keeping it"
+				on:click={move |app: &mut Tern, _| {
+					git::run(app, &apply, Op::StashApply(index));
+					app.render();
+				}}><i:download/>"Apply"</button>
+			<button class="btn sm" title="Apply the stash and drop it"
+				on:click={move |app: &mut Tern, _| {
+					git::run(app, &pop, Op::StashPop(index));
+					app.render();
+				}}><i:rewind/>"Pop"</button>
+			<button class="btn sm quiet danger" title="Delete the stash"
+				on:click={move |app: &mut Tern, _| {
+					dialog::open(app, &remove, Form::Confirm {
+						title:  format!("Drop stash@{{{index}}}?"),
+						body:   String::from("The stashed changes are deleted."),
+						action: String::from("Drop"),
+						danger: true,
+						op:     Op::StashDrop(index),
+					});
+				}}><i:trash/>"Drop…"</button>
+		</div>
+	);
+}
+
+/// The message body box with its expand toggle and resize grip.
+fn mount_body(app: &mut Tern, id: u64, parent: NodeId, body: &str) {
+	let r = ui!(&mut app.ui, parent =>
+		<div class="ki-bodybox">
+			<pre ref=body class="ki-body">{body.to_owned()}</pre>
+			<div class="ki-msg-foot">
+				<button ref=more class="ki-more" on:click={move |app: &mut Tern, _| {
+					let Some(m) = msg(app, id) else {
+						return;
+					};
+					m.open = !m.open;
+					if m.open {
+						m.height = None;
+					}
+					sync_message(app, id);
+				}}>"Show more"</button>
+				<div ref=grip class="ki-grip" title="Drag to resize · double-click to reset"><i/></div>
+			</div>
+		</div>
+	);
+	let grip = r.grip;
+	app.ui
+		.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+			let Some(body) = msg(app, id).and_then(|m| m.body) else {
+				return;
+			};
+			let h = app.ui.rect(body).h;
+			app.ui.set_pointer_capture(ev.current);
+			app.ui.add_class(ev.current, "dragging");
+			if let Some(m) = msg(app, id) {
+				m.drag = Some((ev.y, h));
+				m.open = false;
+			}
+			ev.prevent();
+		});
+	app.ui
+		.on(grip, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
+			let Some(m) = msg(app, id) else {
+				return;
+			};
+			let Some((y0, h0)) = m.drag else {
+				return;
+			};
+			m.height = Some((h0 + ev.y - y0).clamp(MSG_MIN, MSG_MAX).round());
+			sync_message(app, id);
+		});
+	app.ui
+		.on(grip, EventKind::PointerUp, move |app: &mut Tern, ev: &mut Event| {
+			if msg(app, id).and_then(|m| m.drag.take()).is_some() {
+				app.ui.remove_class(ev.current, "dragging");
+				files::refill(app, Sheet::Block(id));
+			}
+		});
+	app.ui.on(grip, EventKind::DblClick, move |app: &mut Tern, _| {
+		if let Some(m) = msg(app, id) {
+			m.height = None;
+			m.open = false;
+		}
+		sync_message(app, id);
+	});
+	if let Some(m) = msg(app, id) {
+		m.body = Some(r.body);
+		m.more = Some(r.more);
+	}
+}
+
+/// Applies block `id`'s message box size and shows the expand toggle
+/// when the body overflows (or is expanded).
+pub fn sync_message(app: &mut Tern, id: u64) {
+	let Some(m) = git::view(app, id).map(|v| &v.inspector.msg) else {
+		return;
+	};
+	let (Some(body), Some(more)) = (m.body, m.more) else {
+		return;
+	};
+	let (open, height) = (m.open, m.height);
+	let ui = &mut app.ui;
+	match (open, height) {
+		(true, _) => {
+			ui.set_style_prop(body, "max-height", "none");
+			ui.set_style_prop(body, "height", "auto");
+		},
+		(false, Some(h)) => {
+			ui.set_style_prop(body, "max-height", "none");
+			ui.set_style_prop(body, "height", &format!("{h}px"));
+		},
+		(false, None) => {
+			ui.set_style_prop(body, "max-height", "");
+			ui.set_style_prop(body, "height", "");
+		},
+	}
+	let _ = ui.rect(body);
+	let overflow = ui.max_scroll(body)[1] > 0.5;
+	ui.toggle_class(more, "show", open || overflow);
+	ui.set_text(more, if open { "Show less" } else { "Show more" });
+}
+
+/// A person line: avatar, name, email and date.
+fn person(app: &mut Tern, parent: NodeId, name: &str, email: &str, time: i64, size: &str) {
+	let row = ui!(&mut app.ui, parent => <div class="ki-person"/>).root;
+	avatar::mount(app, row, name, email, size);
+	let now = fmt::now();
+	ui!(&mut app.ui, row =>
+		<div class="who">
+			<div class="nm"><b>{name.to_owned()}</b><span class="em">{email.to_owned()}</span></div>
+			<div class="when" title={fmt::date(time)}>{format!("{} · {} ago", fmt::date(time), fmt::ago(time, now))}</div>
+		</div>
+	);
+}
+
+/// Author, and the committer when it differs.
+fn mount_people(app: &mut Tern, parent: NodeId, d: &CommitDetail) {
+	let sec = ui!(&mut app.ui, parent => <section class="ki-sec ki-people"/>).root;
+	person(app, sec, &d.author, &d.email, d.time, "lg");
+	if d.committer != d.author || d.committer_email != d.email {
+		let row = ui!(&mut app.ui, sec => <div class="ki-committer"><span class="k">"Committed by"</span></div>).root;
+		avatar::mount(app, row, &d.committer, &d.committer_email, "sm");
+		ui!(&mut app.ui, row =>
+			<span class="v" title={format!("{} <{}>", d.committer, d.committer_email)}>
+				<b>{d.committer.clone()}</b>{format!(" · {}", fmt::date(d.commit_time))}
+			</span>
+		);
+	} else if d.commit_time != d.time {
+		ui!(&mut app.ui, sec =>
+			<div class="ki-committer"><span class="k">"Committed"</span><span class="v">{fmt::date(d.commit_time)}</span></div>
+		);
+	}
+}
+
+/// The SHA and parents.
+fn mount_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, stash: bool) {
+	let sha = d.id.clone();
+	let r = ui!(&mut app.ui, parent =>
+		<section class="ki-sec ki-meta">
+			<div class="ki-kv">
+				<span class="k">"SHA"</span>
+				<span class="v mono sha">{d.id.clone()}</span>
+				<button class="ki-mini" title="Copy SHA" aria-label="Copy SHA"
+					on:click={move |app: &mut Tern, _| menus::copy(app, &sha)}><i:copy/></button>
+			</div>
+			<div class="ki-kv">
+				<span class="k">{if stash { "Base" } else if d.parents.len() > 1 { "Parents" } else { "Parent" }}</span>
+				<span ref=parents class="v chips"/>
+			</div>
+		</section>
+	);
+	if d.parents.is_empty() {
+		ui!(&mut app.ui, r.parents => <span class="ki-none">"None — root commit"</span>);
+	}
+	let shown = if stash {
+		&d.parents[..d.parents.len().min(1)]
+	} else {
+		&d.parents[..]
+	};
+	for p in shown {
+		let to = p.clone();
+		ui!(&mut app.ui, r.parents =>
+			<button class="ki-sha" title={format!("Jump to {p}")} on:click={move |app: &mut Tern, _| {
+				git::with_repo(app, id, |repo, _| {
+					repo.close_file();
+					repo.jump(&to);
+				});
+				app.render();
+			}}><i:commit/>{short(p).to_owned()}</button>
+		);
+	}
+}
+
+/// A merge's conflicted paths.
+fn mount_conflicts(app: &mut Tern, parent: NodeId, conflicts: &[String]) {
+	let r = ui!(&mut app.ui, parent =>
+		<section class="ki-sec ki-conf">
+			<div class="ttl"><i:warn/>{fmt::count(conflicts.len(), "conflict", "conflicts")}" resolved in this merge"</div>
+			<ul ref=list/>
+		</section>
+	);
+	for path in conflicts {
+		ui!(&mut app.ui, r.list => <li>{path.clone()}</li>);
+	}
+}
+
+/// The AI panel: spinner, explanation, proposed message or error.
+fn mount_ai(app: &mut Tern, id: u64, parent: NodeId, ai: &AiPanel, head: bool) {
+	let title = match ai.task {
+		AiAsk::Explain => "Explanation",
+		AiAsk::Recompose | AiAsk::Compose => "Suggested message",
+	};
+	let r = ui!(&mut app.ui, parent =>
+		<section class="ki-sec ki-ai">
+			<div class="ki-ai-head">
+				<i:sparkle/><span class="ttl">{title}</span>
+				<button class="ki-mini" title="Dismiss" aria-label="Dismiss" on:click={move |app: &mut Tern, _| {
+					git::with_repo(app, id, |repo, _| repo.dismiss_ai());
+					app.render();
+				}}><i:x/></button>
+			</div>
+			<div ref=body class="ki-ai-body"/>
+		</section>
+	);
+	let body = r.body;
+	match &ai.state {
+		AiState::Loading => {
+			ui!(&mut app.ui, body =>
+				<div class="ki-ai-wait">
+					<div class="row"><span class="ki-spin"/>"Reading the change…"</div>
+					<i class="bar w1"/><i class="bar w2"/><i class="bar w3"/>
+				</div>
+			);
+		},
+		AiState::Text(text) => {
+			let md = MarkdownView::<Tern>::default()
+				.source(text.clone())
+				.on_copy(|app: &mut Tern, code: &str| {
+					menus::copy(app, code);
+				});
+			let _ = md.mount(&mut app.ui, body);
+		},
+		AiState::Message { summary, body: text } => {
+			let full = if text.trim().is_empty() {
+				summary.clone()
+			} else {
+				format!("{summary}\n\n{text}")
+			};
+			let (summary, text) = (summary.clone(), text.clone());
+			let r = ui!(&mut app.ui, body =>
+				<div class="ki-ai-msg">
+					<div class="sum">{summary.clone()}</div>
+					if !text.trim().is_empty() { <pre class="bd">{text.clone()}</pre> }
+					<div ref=acts class="acts"/>
+				</div>
+			);
+			if head && let Some(origin) = Origin::block(app, id) {
+				ui!(&mut app.ui, r.acts =>
+					<button class="btn sm accent" title="Reword HEAD with this message" on:click={move |app: &mut Tern, _| {
+						git::run(app, &origin, Op::Reword { summary: summary.clone(), body: text.clone() });
+						app.render();
+					}}><i:check/>"Apply"</button>
+				);
+			}
+			ui!(&mut app.ui, r.acts =>
+				<button class="btn sm" on:click={move |app: &mut Tern, _| menus::copy(app, &full)}><i:copy/>"Copy"</button>
+			);
+			if !head {
+				ui!(&mut app.ui, r.acts => <span class="note">"Only HEAD can be reworded here"</span>);
+			}
+		},
+		AiState::Failed(error) => {
+			ui!(&mut app.ui, body => <div class="ki-ai-err"><i:warn/><span>{error.clone()}</span></div>);
+		},
+	}
+}
+
+/// The files header: title and count, the list toggles, then the counts
+/// by change kind. `all` is the All files toggle state and whether the tree
+/// is still loading (`None`: no toggle).
+fn mount_files_head(
+	app: &mut Tern,
+	id: u64,
+	parent: NodeId,
+	entries: &[Entry],
+	changed: usize,
+	all: Option<(bool, bool)>,
+) {
+	let r = ui!(&mut app.ui, parent =>
+		<section class="ki-sec ki-fsec">
+			<div class="ki-fhead">
+				<span class="ki-ftitle">"Files"</span>
+				<span class="ki-fn">{changed.to_string()}</span>
+				<span class="grow"/>
+				<span ref=tools class="ki-ftools"/>
+			</div>
+			<div ref=counts class="ki-counts"/>
+		</section>
+	);
+	if let Some((on, loading)) = all {
+		ui!(&mut app.ui, r.tools =>
+			<button class="ki-toggle" class:on={on} title="Show every file of the commit (unchanged dimmed)"
+				on:click={move |app: &mut Tern, _| {
+					git::with_repo(app, id, |repo, _| repo.toggle_all_files());
+					app.render();
+				}}>
+				<span class="ki-cb" class:on={on}><i:check/></span>"All files"
+				if loading { <span class="ki-spin"/> }
+			</button>
+		);
+	}
+	files::mount_mode(app, r.tools, false);
+	files::mount_counts(app, r.counts, entries);
+}
+
+/// Placeholder rows while the detail loads.
+fn mount_skeleton(app: &mut Tern, parent: NodeId) {
+	ui!(&mut app.ui, parent =>
+		<section class="ki-sec ki-skel">
+			<i class="bar w2"/><i class="bar w1"/><i class="bar w3"/><i class="bar w2"/>
+		</section>
+	);
+}
+
+// ------------------------------------------------------------------ range
+
+/// What a range frame shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RangeFrame {
+	/// Selected ids, newest first.
+	pub ids: Vec<Oid>,
+	/// The combined detail, once loaded.
+	range:   Option<Same<RangeDetail>>,
+	/// The selected commits' graph rows.
+	commits: Vec<Commit>,
+	/// Files as a tree.
+	tree:    bool,
+}
+
+/// The frame for the selected `ids`.
+pub fn range_frame(repo: &RepoSession, ids: &[Oid], tree: bool) -> RangeFrame {
+	let newest = ids.first().map(String::as_str);
+	let oldest = ids.last().map(String::as_str);
+	RangeFrame {
+		ids: ids.to_vec(),
+		range: repo
+			.range
+			.as_ref()
+			.filter(|r| Some(r.newest.as_str()) == newest && Some(r.oldest.as_str()) == oldest)
+			.map(|r| Same(Rc::clone(r))),
+		commits: ids
+			.iter()
+			.filter_map(|id| repo.snap.commits.iter().find(|c| &c.id == id).cloned())
+			.collect(),
+		tree,
+	}
+}
+
+/// Mounts a range's header and body into block `id`'s inspector.
+pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
+	let Some(scroll) = git::view(app, id).map(|v| v.inspector.lists.scroll) else {
+		return;
+	};
+	let n = f.ids.len();
+	let (newest, oldest) = (f.ids[0].clone(), f.ids[n - 1].clone());
+	let span = format!("{}..{}", short(&oldest), short(&newest));
+	super::mount_head(app, id, Icon::Layers, &format!("{n} commits"), &span);
+	let authors: FxHashSet<&str> = f.commits.iter().map(|c| c.email.as_str()).collect();
+	let (first, last) = (
+		f.commits.iter().map(|c| c.time).min().unwrap_or_default(),
+		f.commits.iter().map(|c| c.time).max().unwrap_or_default(),
+	);
+	let now = fmt::now();
+	let when = if fmt::short_date(first, now) == fmt::short_date(last, now) {
+		fmt::short_date(first, now)
+	} else {
+		format!("{} – {}", fmt::short_date(first, now), fmt::short_date(last, now))
+	};
+	let r = ui!(&mut app.ui, scroll =>
+		<section class="ki-sec ki-msg ki-range">
+			<h2 class="ki-subject">{format!("{n} commits selected")}</h2>
+			<div class="ki-range-meta">
+				<span class="mono">{span.clone()}</span>
+				<span class="dot">"·"</span>
+				<span>{fmt::count(authors.len(), "author", "authors")}</span>
+				<span class="dot">"·"</span>
+				<span>{when}</span>
+			</div>
+			<div ref=list class="ki-commits"/>
+		</section>
+	);
+	for c in &f.commits {
+		let row =
+			ui!(&mut app.ui, r.list => <button class="ki-crow" title={c.subject.clone()}/>).root;
+		avatar::mount(app, row, &c.author, &c.email, "sm");
+		ui!(&mut app.ui, row => <span class="s">{c.subject.clone()}</span>);
+		ui!(&mut app.ui, row => <span class="h">{short(&c.id).to_owned()}</span>);
+		let commit = c.id.clone();
+		app.ui
+			.on(row, EventKind::Click, move |app: &mut Tern, _| {
+				git::with_repo(app, id, |repo, _| repo.select_commit(&commit, false, false));
+				app.render();
+			});
+	}
+	match &f.range {
+		Some(range) => {
+			let entries: Vec<Entry> = range.0.files.iter().map(Entry::committed).collect();
+			mount_files_head(app, id, scroll, &entries, entries.len(), None);
+			files::mount(app, Sheet::Block(id), scroll, ListKind::Range { oldest, newest }, entries);
+		},
+		None => mount_skeleton(app, scroll),
+	}
+}

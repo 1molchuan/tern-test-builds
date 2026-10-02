@@ -1,0 +1,7 @@
+# The Files pane's Refs tab: the ref digest (branches, remotes, tags, stashes; the empty kinds
+# folded into one line) of the git block's repository.
+ready
+git open fixture
+zoom
+git tab refs
+shot git-refs

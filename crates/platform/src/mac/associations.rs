@@ -670,8 +670,8 @@ mod tests {
 
 	fn app() -> AppIdentity {
 		AppIdentity {
-			id:    String::from("so.stencil.kraken"),
-			name:  String::from("Kraken"),
+			id:    String::from("so.stencil.example"),
+			name:  String::from("Example"),
 			icon:  None,
 			usage: &[],
 		}
@@ -682,18 +682,18 @@ mod tests {
 		let home = Path::new("/Users/me");
 		assert_eq!(
 			launcher_path(home, &app()),
-			PathBuf::from("/Users/me/Library/Application Support/so.stencil.kraken/Kraken.app")
+			PathBuf::from("/Users/me/Library/Application Support/so.stencil.example/Example.app")
 		);
 		assert_eq!(
 			snapshot_path(home, &app()),
 			PathBuf::from(
-				"/Users/me/Library/Application Support/so.stencil.kraken/previous-url-handlers"
+				"/Users/me/Library/Application Support/so.stencil.example/previous-url-handlers"
 			)
 		);
-		let layout = LauncherLayout::new(&launcher_path(home, &app()), "kraken");
-		let root = "/Users/me/Library/Application Support/so.stencil.kraken/Kraken.app/Contents";
+		let layout = LauncherLayout::new(&launcher_path(home, &app()), "example");
+		let root = "/Users/me/Library/Application Support/so.stencil.example/Example.app/Contents";
 		assert_eq!(layout.info_plist, PathBuf::from(format!("{root}/Info.plist")));
-		assert_eq!(layout.executable, PathBuf::from(format!("{root}/MacOS/kraken")));
+		assert_eq!(layout.executable, PathBuf::from(format!("{root}/MacOS/example")));
 		assert_eq!(layout.resources, PathBuf::from(format!("{root}/Resources")));
 	}
 
@@ -720,13 +720,13 @@ mod tests {
 	fn previous_handlers_survive_the_file_format() {
 		let snapshot = vec![
 			(
-				String::from("kraken"),
+				String::from("example"),
 				Some(Previous {
 					bundle_id: String::from("com.example.git"),
 					path:      PathBuf::from("/Applications/Git Thing.app"),
 				}),
 			),
-			(String::from("web+kraken"), None),
+			(String::from("web+example"), None),
 		];
 		assert_eq!(parse_snapshot(&format_snapshot(&snapshot)), snapshot);
 		// A handler the format cannot hold is recorded as none, not
@@ -741,25 +741,25 @@ mod tests {
 	#[test]
 	fn foreign_or_damaged_snapshots_record_nothing() {
 		assert!(parse_snapshot("").is_empty());
-		assert!(parse_snapshot("something else\nkraken\t\t\n").is_empty());
-		let text = format!("{SNAPSHOT_HEADER}\nNot A Scheme\ta\t/b\nkraken\t\t\n");
-		assert_eq!(parse_snapshot(&text), vec![(String::from("kraken"), None)]);
+		assert!(parse_snapshot("something else\nexample\t\t\n").is_empty());
+		let text = format!("{SNAPSHOT_HEADER}\nNot A Scheme\ta\t/b\nexample\t\t\n");
+		assert_eq!(parse_snapshot(&text), vec![(String::from("example"), None)]);
 	}
 
 	#[test]
 	fn a_bundle_must_declare_every_scheme_and_type() {
 		let associations = Associations {
 			schemes:    vec![UrlScheme {
-				scheme: String::from("kraken"),
-				name:   String::from("Kraken link"),
+				scheme: String::from("example"),
+				name:   String::from("Example link"),
 			}],
 			file_types: vec![
 				FileType {
 					name:       String::from("Workspace"),
-					extensions: vec![String::from("kraken")],
+					extensions: vec![String::from("example")],
 					mime_types: Vec::new(),
 					role:       FileRole::Editor,
-					uti:        Some(String::from("so.stencil.kraken.workspace")),
+					uti:        Some(String::from("so.stencil.example.workspace")),
 					icon:       None,
 				},
 				FileType {
@@ -778,18 +778,18 @@ mod tests {
 				.map(|item| (*item).to_owned())
 				.collect::<Vec<_>>()
 		};
-		let types = strings(&["so.stencil.kraken.workspace", "MD", "markdown"]);
-		assert!(declares(&strings(&["Kraken"]), &types, &associations));
+		let types = strings(&["so.stencil.example.workspace", "MD", "markdown"]);
+		assert!(declares(&strings(&["Example"]), &types, &associations));
 		assert!(!declares(&strings(&["other"]), &types, &associations));
 		assert!(!declares(
-			&strings(&["kraken"]),
-			&strings(&["so.stencil.kraken.workspace", "md"]),
+			&strings(&["example"]),
+			&strings(&["so.stencil.example.workspace", "md"]),
 			&associations
 		));
 		// A defined type is declared by its UTI, not its extension.
 		assert!(!declares(
-			&strings(&["kraken"]),
-			&strings(&["kraken", "md", "markdown"]),
+			&strings(&["example"]),
+			&strings(&["example", "md", "markdown"]),
 			&associations
 		));
 		assert!(declares(&[], &[], &Associations::default()));
@@ -797,11 +797,11 @@ mod tests {
 
 	#[test]
 	fn schemes_follow_the_url_grammar() {
-		assert!(valid_scheme("kraken"));
-		assert!(valid_scheme("web+kraken-1.x"));
+		assert!(valid_scheme("example"));
+		assert!(valid_scheme("web+example-1.x"));
 		assert!(!valid_scheme(""));
-		assert!(!valid_scheme("1kraken"));
-		assert!(!valid_scheme("Kraken"));
+		assert!(!valid_scheme("1example"));
+		assert!(!valid_scheme("Example"));
 		assert!(!valid_scheme("kra ken"));
 	}
 }

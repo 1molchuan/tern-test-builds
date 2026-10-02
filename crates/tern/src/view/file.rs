@@ -2552,6 +2552,10 @@ impl EditorHost for Tern {
 		if id == super::quicklook::BLOCK {
 			return super::quicklook::editor(self);
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::git::editor::hosts(self, id) {
+			return super::git::editor::editor(self, id);
+		}
 		let Self { ui, stage, files, .. } = self;
 		let view = stage.file_mut(id)?;
 		let doc = files
@@ -2676,6 +2680,11 @@ impl EditorHost for Tern {
 			super::quicklook::action(self, what);
 			return;
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::git::editor::hosts(self, id) {
+			super::git::editor::action(self, id, what);
+			return;
+		}
 		action(self, id, what);
 	}
 
@@ -2748,6 +2757,11 @@ impl EditorHost for Tern {
 			}
 			return;
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::git::editor::hosts(self, id) {
+			super::git::editor::menu(self, id, x, y, at);
+			return;
+		}
 		menu(self, id, x, y, &at);
 	}
 
@@ -2764,6 +2778,10 @@ impl EditorHost for Tern {
 	}
 
 	fn keeps(&self, press: &KeyPress) -> bool {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::git::editor::keeps(self, press) {
+			return true;
+		}
 		super::lightbox::keeps(self, &press.key, press.mods) || super::keys::kept_in_file(self, press)
 	}
 
@@ -2775,18 +2793,41 @@ impl EditorHost for Tern {
 		super::keys::markdown_chord(self, press)
 	}
 
-	fn set_font_size(&mut self, _id: u64, px: u16) {
+	#[cfg_attr(
+		any(target_arch = "wasm32", target_os = "ios"),
+		expect(unused_variables, reason = "only git blocks size by their id")
+	)]
+	fn set_font_size(&mut self, id: u64, px: u16) {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::git::editor::hosts(self, id) {
+			super::git::diff::set_font_size(self, id, px);
+			return;
+		}
 		self.session.set_font(px);
 		self.render();
 	}
 
-	fn selection_changed(&mut self, _id: u64) {
+	#[cfg_attr(
+		any(target_arch = "wasm32", target_os = "ios"),
+		expect(unused_variables, reason = "only git blocks answer by their id")
+	)]
+	fn selection_changed(&mut self, id: u64) {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::git::editor::hosts(self, id) {
+			super::git::editor::selection_changed(self, id);
+			return;
+		}
 		super::stage::sync_heads(self);
 		super::tabbar::sync_line(self);
 		record_soon(self);
 	}
 
 	fn stage(&mut self, id: u64, hunk: String) {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::git::editor::hosts(self, id) {
+			super::git::editor::stage(self, id, hunk);
+			return;
+		}
 		let Some(doc) = self.files.blocks.iter().find(|s| s.id == id).map(|s| s.doc) else {
 			return;
 		};
@@ -2830,6 +2871,10 @@ impl EditorHost for Tern {
 		if id == super::lightbox::BLOCK {
 			return super::lightbox::image(self);
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::git::editor::hosts(self, id) {
+			return super::git::diff::media::image(self, id);
+		}
 		let EditorMut { ui, view, .. } = self.editor(id)?;
 		Some(stencil_editor::ImageMut { ui, view: view.image_mut()? })
 	}
@@ -2853,6 +2898,11 @@ impl EditorHost for Tern {
 	}
 
 	fn refused(&mut self, id: u64) {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if super::git::editor::hosts(self, id) {
+			super::git::editor::refused(self, id);
+			return;
+		}
 		if let Some(view) = self.stage.file(id) {
 			view.flash_lock(&mut self.ui);
 		}

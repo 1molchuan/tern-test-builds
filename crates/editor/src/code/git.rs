@@ -1161,7 +1161,7 @@ fn full_line(rope: &Rope, line: usize) -> std::borrow::Cow<'_, str> {
 /// The unified-diff hunk (`@@ … @@` and its lines, with [`CONTEXT`] lines
 /// of the index around it) that stages `hunk` of `text` into `index`: the
 /// host applies it to the index under the file's `diff --git` header
-/// ([`crate::EditorHost::stage`]), as Kraken's line staging applies its
+/// ([`crate::EditorHost::stage`]), as the git block's line staging applies its
 /// partial patches (`stencil_vcs::GitRepo::apply_patch`, cached). Lines
 /// keep their terminators (`\r\n` too); a last line without one gets git's
 /// `\ No newline at end of file`.

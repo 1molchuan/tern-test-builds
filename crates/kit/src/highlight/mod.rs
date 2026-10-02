@@ -15,7 +15,7 @@
 //! - [`Fill`] retains those spans across code-block edits and remounts, so
 //!   streaming Markdown keeps its colors between background batches.
 //! - A [`Job`] highlights streams of lines on a background thread for views
-//!   that manage their own rows (Kraken's diff surface).
+//!   that manage their own rows (the git block's diff surface).
 //! - [`language`] resolves a path (and [`lookup`] a language name) to a
 //!   [`Lang`]; a [`HighlightStream`] carries parser state across
 //!   [`HighlightStream::push`]es, so highlighting a text in chunks of whole

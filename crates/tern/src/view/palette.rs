@@ -25,6 +25,13 @@
 //! the pane's host, [`crate::browse`]), recently opened files on top;
 //! `path:line[:col]` opens at that line. ↵ opens it in the default place,
 //! ⌘↵ in a split, ⌥↵ in a tab of its own ([`super::file::open`]).
+//!
+//! In a git repository (the focused git block's, or the checkout holding
+//! the focused pane's directory) the All scope also lists the git rows
+//! ([`super::git::palette`]): the open diff's commands, git commands, a
+//! few branches, loaded commits and changed files, ranked by the query
+//! (groups that match better list first); the Branches and Commits scopes,
+//! shown only there, list every branch and loaded commit.
 
 use std::path::{Path, PathBuf};
 
@@ -42,10 +49,10 @@ use crate::session::display_path;
 /// Most rows the Files scope lists.
 const FILE_ROWS: usize = 80;
 
-/// What the palette lists; Tab and ⇧Tab cycle through them.
+/// What the palette lists; Tab and ⇧Tab cycle through the ones shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scope {
-	/// Panes, sessions and commands.
+	/// Panes, sessions and commands (and the git rows in a repository).
 	#[default]
 	All,
 	/// Sessions, with a row creating one named after the query.
@@ -54,11 +61,26 @@ pub enum Scope {
 	Hosts,
 	/// Files under the focused pane's directory, recent ones first.
 	Files,
+	/// The focused repository's branches to check out.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Branches,
+	/// The focused repository's loaded commits.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Commits,
 }
 
 impl Scope {
 	/// Every scope, in cycling order.
-	pub const ALL: [Self; 4] = [Self::All, Self::Files, Self::Sessions, Self::Hosts];
+	pub const ALL: &[Self] = &[
+		Self::All,
+		Self::Files,
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Self::Branches,
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Self::Commits,
+		Self::Sessions,
+		Self::Hosts,
+	];
 
 	/// The scope tab's label.
 	pub const fn label(self) -> &'static str {
@@ -67,6 +89,10 @@ impl Scope {
 			Self::Sessions => "Sessions",
 			Self::Hosts => "Hosts",
 			Self::Files => "Files",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Branches => "Branches",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Commits => "Commits",
 		}
 	}
 
@@ -77,16 +103,52 @@ impl Scope {
 			Self::Sessions => "Find or create a session…",
 			Self::Hosts => "Find a host…",
 			Self::Files => "Open a file…  (path:line)",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Branches => "Switch to a branch…",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Commits => "Find a commit by message, author or SHA…",
 		}
 	}
 
-	/// The scope `step` places along, wrapping.
-	fn cycle(self, step: isize) -> Self {
-		let n = Self::ALL.len();
-		let at = Self::ALL.iter().position(|&s| s == self).unwrap_or(0);
-		let to = (at + n).saturating_add_signed(step) % n;
-		Self::ALL[to]
+	/// Whether the scope lists a git repository's rows.
+	const fn git(self) -> bool {
+		match self {
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Branches | Self::Commits => true,
+			_ => false,
+		}
 	}
+
+	/// Whether the scope's tab shows (`repo`: the focused pane is in a git
+	/// repository, where the git scopes show).
+	const fn shown(self, repo: bool) -> bool {
+		repo || !self.git()
+	}
+
+	/// The shown scope `step` places along, wrapping.
+	fn cycle(self, step: isize, repo: bool) -> Self {
+		let n = Self::ALL.len();
+		let mut at = Self::ALL.iter().position(|&s| s == self).unwrap_or(0);
+		for _ in 0..n {
+			at = (at + n).saturating_add_signed(step) % n;
+			if Self::ALL[at].shown(repo) {
+				break;
+			}
+		}
+		Self::ALL[at]
+	}
+}
+
+/// Whether the focused pane is in a git repository (the git scopes show).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn in_repo(app: &Tern) -> bool {
+	super::git::focused_root(app).is_some()
+}
+
+/// The web client and iOS show no git repositories.
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+const fn in_repo(_: &Tern) -> bool {
+	false
 }
 
 /// What a row does.
@@ -108,6 +170,9 @@ enum Action {
 	OpenFile(usize, bool),
 	/// Run a command.
 	Run(Command),
+	/// Run git row `n` of [`Palette::git`].
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Git(usize),
 }
 
 /// One candidate row.
@@ -147,8 +212,8 @@ pub struct Palette {
 	actions: Vec<Action>,
 	/// `.ck-item` rows, parallel to `actions`.
 	rows:    Vec<NodeId>,
-	/// Session version last listed.
-	shown:   u64,
+	/// Session and repositories versions last listed ([`versions`]).
+	shown:   (u64, u64),
 	/// What it lists.
 	scope:   Scope,
 	/// The scope tabs, parallel to [`Scope::ALL`].
@@ -160,6 +225,10 @@ pub struct Palette {
 	/// The files the listed rows open: file, line, column (set while the
 	/// rows are listed, which only reads the app).
 	targets: std::cell::RefCell<Vec<(FileRef, Option<u32>, Option<u32>)>>,
+	/// The git rows listed (set while the rows are listed, which only
+	/// reads the app).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub(crate) git: std::cell::RefCell<super::git::palette::Listed>,
 }
 
 /// Mounts the hidden palette into `<body>`.
@@ -189,7 +258,7 @@ pub fn mount(app: &mut Tern) {
 		</div>
 	);
 	let mut tabs = Vec::new();
-	for scope in Scope::ALL {
+	for &scope in Scope::ALL {
 		let title = format!("{}  ⇥", scope.label());
 		let tab = ui!(ui, r.scopes =>
 			<button class="tn-pl-scope" role="tab" aria-selected="false" title={title}
@@ -222,9 +291,11 @@ pub fn set_scope(app: &mut Tern, scope: Scope) {
 	app.palette.scope = scope;
 	let input = app.palette.input;
 	app.ui.set_attr(input, "placeholder", scope.placeholder());
-	for (&tab, s) in app.palette.scopes.clone().iter().zip(Scope::ALL) {
+	let repo = in_repo(app);
+	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::ALL) {
 		app.ui
 			.set_attr(tab, "aria-selected", if s == scope { "true" } else { "false" });
+		app.ui.set_attr(tab, "hidden", !s.shown(repo));
 	}
 	set_hint(app, scope);
 	relist(app);
@@ -262,6 +333,8 @@ pub fn open(app: &mut Tern) {
 	let (root, input) = (p.root, p.input);
 	p.open = true;
 	app.hosts.pick = super::hosts::Pick::default();
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	super::git::palette::prepare(app);
 	app.ui.remove_attr(root, "hidden");
 	app.ui.set_input_value(input, "");
 	set_scope(app, Scope::All);
@@ -307,11 +380,22 @@ pub fn query(app: &Tern) -> String {
 	app.ui.input_value(app.palette.input).to_owned()
 }
 
-/// Re-lists an open palette when the session changed under it.
+/// Re-lists an open palette when the session or a git repository changed
+/// under it.
 pub fn sync(app: &mut Tern) {
-	if app.palette.open && app.palette.shown != app.session.version {
+	if app.palette.open && app.palette.shown != versions(app) {
 		render(app);
 	}
+}
+
+/// The session's version and the git repositories' (0 where there are
+/// none).
+const fn versions(app: &Tern) -> (u64, u64) {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	let git = super::git::palette::version(app);
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	let git = 0;
+	(app.session.version, git)
 }
 
 /// Every session, with its tab count; in the Sessions scope a row creating
@@ -403,14 +487,17 @@ fn host_items(app: &Tern) -> Vec<Item> {
 	out
 }
 
-/// Every candidate of the scope: the current session's panes, sessions and
-/// commands (All), sessions (Sessions) or hosts (Hosts).
+/// Every candidate of the scope: the current session's panes, sessions,
+/// git rows and commands (All), sessions (Sessions), hosts (Hosts) or a
+/// repository's branches or commits (Branches, Commits).
 fn items(app: &Tern, query: &str) -> Vec<Item> {
 	let s = &app.session;
 	match app.palette.scope {
 		Scope::Sessions => return space_items(app, query, true),
 		Scope::Hosts => return host_items(app),
 		Scope::Files => return file_items(app, query),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Scope::Branches | Scope::Commits => return git_items(app, query),
 		Scope::All => {},
 	}
 	let mut out = Vec::new();
@@ -465,6 +552,8 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		}
 	}
 	out.extend(space_items(app, query, false));
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	out.extend(git_items(app, query));
 	for command in Command::ALL.into_iter().filter(|c| c.available(app)) {
 		let sub = match command {
 			Command::Theme => s
@@ -557,6 +646,33 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 	out
 }
 
+/// The git rows of the scope ([`super::git::palette::rows`]), remembered
+/// for the render and the choice.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn git_items(app: &Tern, query: &str) -> Vec<Item> {
+	let sections = super::git::palette::rows(app, app.palette.scope, query);
+	let mut listed = super::git::palette::Listed::default();
+	let mut out = Vec::new();
+	for section in sections {
+		listed.more.push((section.group, section.more));
+		for hit in section.hits {
+			let item = &hit.item;
+			out.push(Item {
+				action: Action::Git(listed.hits.len()),
+				group:  section.group.title(),
+				icon:   item.icon(),
+				label:  item.label.clone(),
+				sub:    item.sub.clone().unwrap_or_default(),
+				keys:   super::git::palette::keys(&item.hint),
+				danger: item.danger,
+			});
+			listed.hits.push(hit);
+		}
+	}
+	app.palette.git.replace(listed);
+	out
+}
+
 /// Lists a new query or scope from its top, the first row selected.
 fn relist(app: &mut Tern) {
 	app.palette.sel = 0;
@@ -565,7 +681,8 @@ fn relist(app: &mut Tern) {
 	app.ui.set_scroll(list, 0.0, 0.0);
 }
 
-/// Rebuilds the list for the query: groups in order, rows ranked by match
+/// Rebuilds the list for the query: groups in order (the git groups and
+/// the commands by their best match while querying), rows ranked by match
 /// within their group (listing order without a query). The scroll offset
 /// stays: a re-list while the session or the Files walk changes must not
 /// pull a list the user scrolled back to its selection.
@@ -596,6 +713,20 @@ fn render(app: &mut Tern) {
 					.unwrap_or_default();
 				return Some((item, marks, score, i));
 			}
+			// Git rows were ranked by their own source (keywords, sub
+			// lines, commit subjects).
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			if let Action::Git(n) = item.action {
+				let (score, marks) = app
+					.palette
+					.git
+					.borrow()
+					.hits
+					.get(n)
+					.map(|h| (h.score, h.marks.clone()))
+					.unwrap_or_default();
+				return Some((item, marks, score, i));
+			}
 			fuzzy(&query, &item.label).map(|m| (item, m.hits, m.score, i))
 		})
 		.collect();
@@ -607,13 +738,34 @@ fn render(app: &mut Tern) {
 		"Create" => 2,
 		_ => 3,
 	};
+	// The git groups lead the commands without a query.
+	let group_order = |g: &str| match g {
+		"Diff" => 0,
+		"Git" => 1,
+		"Branches" => 2,
+		"Commits" => 3,
+		"Changed files" => 4,
+		_ => 5,
+	};
+	let mut best: Vec<(&'static str, f64)> = Vec::new();
+	if !query.is_empty() {
+		for (item, _, score, _) in &hits {
+			match best.iter_mut().find(|(g, _)| *g == item.group) {
+				Some((_, top)) => *top = top.max(*score),
+				None => best.push((item.group, *score)),
+			}
+		}
+	}
+	let best_of = |g: &str| best.iter().find(|(x, _)| *x == g).map_or(0.0, |&(_, s)| s);
 	hits.sort_by(|a, b| {
 		group_rank(a.0.group)
 			.cmp(&group_rank(b.0.group))
+			.then(best_of(b.0.group).total_cmp(&best_of(a.0.group)))
+			.then(group_order(a.0.group).cmp(&group_order(b.0.group)))
 			.then(b.2.total_cmp(&a.2))
 			.then(a.3.cmp(&b.3))
 	});
-	app.palette.shown = app.session.version;
+	app.palette.shown = versions(app);
 	let list = app.palette.list;
 	app.ui.clear_children(list);
 	let sel = app.palette.sel.min(hits.len().saturating_sub(1));
@@ -635,7 +787,15 @@ fn render(app: &mut Tern) {
 		if item.group != group {
 			group = item.group;
 			let ui = &mut app.ui;
-			ui!(ui, list => <div class="ck-group">{group}</div>);
+			#[cfg_attr(
+				any(target_arch = "wasm32", target_os = "ios"),
+				expect(unused_variables, reason = "only git groups add to their header")
+			)]
+			let head = ui!(ui, list => <div class="ck-group">{group}</div>).root;
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			if matches!(item.action, Action::Git(_)) {
+				super::git::palette::more(app, head, group);
+			}
 		}
 		let i = rows.len();
 		rows.push(row(app, list, &item, &marks, i == sel));
@@ -690,6 +850,10 @@ fn row(app: &mut Tern, list: NodeId, item: &Item, marks: &[usize], on: bool) -> 
 			choose(app, i);
 		}
 	});
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if let Action::Git(n) = item.action {
+		super::git::palette::decorate(app, root, n);
+	}
 	root
 }
 
@@ -753,6 +917,25 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		super::stage::focus_grid(app);
 		return;
 	}
+	// A git row: a scope row lists that scope, the rest run on the
+	// focused repository.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if let Action::Git(n) = action {
+		use super::git::palette::Action as Git;
+		let Some(git) = app.palette.git.borrow().hits.get(n).map(|h| h.item.action.clone()) else {
+			return;
+		};
+		if let Git::Scope(scope) = git {
+			set_scope(app, scope);
+			return;
+		}
+		dismiss(app);
+		super::git::palette::choose(app, git);
+		if app.ui.focused().is_none() {
+			super::stage::focus_grid(app);
+		}
+		return;
+	}
 	let query = query(app).trim().to_owned();
 	// Any row may change the session or tab (spaces, panes, hosts, tab
 	// commands), so focus is decided once it settled (see `dismiss`).
@@ -783,6 +966,8 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		},
 		Action::Run(command) => command.run(app),
 		Action::OpenFile(..) => {},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Action::Git(_) => {},
 	}
 	// Rows that opened another overlay already focused it.
 	if app.ui.focused().is_none() {
@@ -1008,11 +1193,30 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		},
 		Some(Key::Escape) => close(app),
 		Some(Key::Tab) => {
-			let scope = app.palette.scope.cycle(if ev.mods.shift { -1 } else { 1 });
+			let step = if ev.mods.shift { -1 } else { 1 };
+			let scope = app.palette.scope.cycle(step, in_repo(app));
 			set_scope(app, scope);
 		},
 		_ => return,
 	}
 	ev.prevent();
 	ev.stop();
+}
+
+#[cfg(test)]
+mod tests {
+	use super::Scope;
+
+	#[test]
+	fn tab_skips_the_git_scopes_outside_a_repository() {
+		assert_eq!(Scope::Files.cycle(1, false), Scope::Sessions);
+		assert_eq!(Scope::Sessions.cycle(-1, false), Scope::Files);
+		assert_eq!(Scope::All.cycle(-1, false), Scope::Hosts);
+		assert_eq!(Scope::Hosts.cycle(1, false), Scope::All);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			assert_eq!(Scope::Files.cycle(1, true), Scope::Branches);
+			assert_eq!(Scope::Sessions.cycle(-1, true), Scope::Commits);
+		}
+	}
 }

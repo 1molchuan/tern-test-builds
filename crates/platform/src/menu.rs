@@ -784,23 +784,23 @@ mod tests {
 	#[test]
 	fn standard_menu_keeps_only_each_platforms_roles() {
 		let menu = Menu::standard();
-		assert_eq!(outline(&resolve(&menu, Target::Mac, "Kraken")), [
-			"Kraken[About Kraken,-,Services[],-,Hide Kraken,Hide Others,Show All,-,Quit Kraken]",
+		assert_eq!(outline(&resolve(&menu, Target::Mac, "Example")), [
+			"Example[About Example,-,Services[],-,Hide Example,Hide Others,Show All,-,Quit Example]",
 			"File[Close Window]",
 			"Edit[Undo,Redo,-,Cut,Copy,Paste,Select All]",
 			"View[Enter Full Screen]",
 			"Window[Minimize,Zoom,-,Bring All to Front]",
 		]);
 		// Mac-only roles go, and so do the separators they leave behind.
-		assert_eq!(outline(&resolve(&menu, Target::Windows, "Kraken")), [
-			"Kraken[&About Kraken,-,E&xit]",
+		assert_eq!(outline(&resolve(&menu, Target::Windows, "Example")), [
+			"Example[&About Example,-,E&xit]",
 			"&File[&Close]",
 			"&Edit[&Undo,&Redo,-,Cu&t,&Copy,&Paste,Select &All]",
 			"&View[Toggle &Full Screen]",
 			"&Window[Mi&nimize]",
 		]);
 		// The web has no window roles: File and Window end up empty and go.
-		assert_eq!(outline(&resolve(&menu, Target::Web(Keymap::Pc), "Kraken")), [
+		assert_eq!(outline(&resolve(&menu, Target::Web(Keymap::Pc), "Example")), [
 			"Edit[Undo,Redo,-,Cut,Copy,Select All]",
 			"View[Toggle Full Screen]",
 		]);

@@ -1,0 +1,6 @@
+# Git form dialog: Clone, with a URL typed.
+ready
+git open fixture
+zoom
+git dialog clone
+shot git-dialog-clone

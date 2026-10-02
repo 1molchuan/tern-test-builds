@@ -9,10 +9,10 @@ use std::{fmt, sync::OnceLock};
 /// Who the app is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppIdentity {
-	/// Reverse-DNS id (`so.stencil.kraken`): ASCII letters, digits, `.` and
+	/// Reverse-DNS id (`so.stencil.example`): ASCII letters, digits, `.` and
 	/// `-`.
 	pub id:    String,
-	/// Name shown to people (`Kraken`).
+	/// Name shown to people (`Example`).
 	pub name:  String,
 	/// The app's icon (`None`: the system's generic one).
 	pub icon:  Option<&'static AppIcon>,

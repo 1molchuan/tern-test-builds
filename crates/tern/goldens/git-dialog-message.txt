@@ -1,0 +1,6 @@
+# Git form dialog: Edit the commit message.
+ready
+git open fixture
+zoom
+git dialog message
+shot git-dialog-message

@@ -1,0 +1,8 @@
+# A commit row's context menu (right click or a touch long-press): checkout, branch and tag here,
+# cherry-pick, revert, reset, copy.
+ready
+git open fixture
+zoom
+git select 0
+git menu commit
+shot git-menu-commit

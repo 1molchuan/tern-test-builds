@@ -37,6 +37,28 @@
    set_hint): one more legend entry, the keycaps a touch brighter */
 .ck-foot .tn-pl-hint[hidden]{display:none}
 .tn-pl-hint .kbd{color:var(--t2)}
+/* the git scopes' tabs show only in a repository (palette.rs set_scope) */
+.tn-pl-scope[hidden]{display:none}
+/* git rows (view/git/palette.rs): a group's "+N more" (a link to its
+   scope), the trailing text hint, a change-kind pill or an avatar for the
+   icon tile */
+.tn-pl-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.tn-pl-more{display:inline-flex;align-items:center;gap:2px;height:20px;padding:0 6px;border:0;border-radius:6px;background:none;
+  font:11px var(--mono);letter-spacing:0;color:var(--t4)}
+.tn-pl-more.link{cursor:pointer;color:var(--t3);transition:background .15s var(--ease),color .15s var(--ease)}
+.tn-pl-more.link:hover{color:var(--accent-ink);background:rgba(var(--accent-rgb),.09)}
+.tn-pl-more .ico{width:11px;height:11px}
+.tn-pl-item .ck-hint{flex:none;white-space:nowrap;font-size:11.5px;color:var(--t3)}
+.tn-pl-st{font:600 11px/1 var(--mono);color:var(--t3)}
+.tn-pl-st.modified{color:var(--warn);background:rgba(217,138,11,.11);box-shadow:inset 0 0 0 1px rgba(217,138,11,.18)}
+.tn-pl-st.added{color:var(--ok);background:rgba(47,174,116,.11);box-shadow:inset 0 0 0 1px rgba(47,174,116,.2)}
+.tn-pl-st.untracked{color:var(--ok);background:transparent;box-shadow:inset 0 0 0 1px rgba(47,174,116,.4)}
+.tn-pl-st.deleted{color:var(--bad);background:rgba(229,72,77,.1);box-shadow:inset 0 0 0 1px rgba(229,72,77,.18)}
+.tn-pl-st.renamed,.tn-pl-st.copied{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.18)}
+.tn-pl-st.typechange{color:var(--live);background:rgba(var(--live-rgb),.1)}
+.tn-pl-st.conflicted{color:#fff;background:var(--bad);box-shadow:none}
+.tn-pl-avatar{background:none;box-shadow:none}
+.tn-pl-avatar .av-img{width:22px;height:22px;font-size:9px;box-shadow:0 0 0 1px var(--l2)}
 
 /* ---------- find bar */
 .tn-find{position:absolute;z-index:40;display:flex;align-items:center;gap:4px;height:38px;padding:0 4px 0 11px;border-radius:12px;

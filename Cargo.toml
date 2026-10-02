@@ -26,6 +26,7 @@ stencil-editor = { path = "crates/editor" }
 stencil-engine = { path = "crates/engine" }
 stencil-files = { path = "crates/files" }
 stencil-gfx = { path = "crates/gfx" }
+stencil-git = { path = "crates/git" }
 stencil-icons = { path = "crates/icons" }
 stencil-image = { path = "crates/image" }
 stencil-kit = { path = "crates/kit" }
@@ -55,7 +56,7 @@ accesskit_windows = "0.35.1"
 # stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
 # keychain (Secret Service on Linux) holds.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
-# Kraken's terminal: kitty graphics/clipboard/notification payloads.
+# stencil-term: kitty graphics/clipboard/notification payloads.
 base64 = "0.23.1"
 # stencil-platform (macOS): completion handlers of sheets, notifications.
 block2 = "0.6.2"
@@ -81,8 +82,8 @@ fontconfig-parser = { version = "0.5.8", default-features = false }
 # stencil-image: first-frame GIF decoding (already in the tree through resvg).
 gif = "0.14.2"
 # stencil-vcs: in-process git reads, diffs and patch application. No
-# transport/credential features: Kraken runs every network op through the git
-# CLI.
+# transport/credential features: stencil-git runs every network op through the
+# git CLI.
 gix = { version = "0.85", default-features = false, features = [
 	"attributes",
 	"blob-diff",
@@ -110,16 +111,16 @@ iroh = { version = "1.3.0", default-features = false, features = ["tls-ring"] }
 # wasm32-unknown-unknown (inert on other targets).
 jiff = { version = "0.2.37", features = ["js"] }
 js-sys = "0.3"
-# Kraken's terminal: POSIX shared memory for kitty graphics (`t=s`).
+# stencil-term: POSIX shared memory for kitty graphics (`t=s`).
 libc = "0.2.189"
-# Kraken's terminal: scrollback pages compressed as fast as the screen fills
+# stencil-term: scrollback pages compressed as fast as the screen fills
 # them (unsafe codecs; decoding stays bounds-checked).
 lz4_flex = { version = "0.11.6", default-features = false, features = ["std", "checked-decode"] }
 # stencil-textbuf: SIMD line-break counting and literal search over rope leaves
 # (already in the tree).
 memchr = "2.8.3"
 merman = { version = "0.8.0-alpha.6", default-features = false, features = ["svg"] }
-# Kraken's terminal: zlib payloads of the kitty graphics and file transfer
+# stencil-term: zlib payloads of the kitty graphics and file transfer
 # protocols.
 miniz_oxide = "0.9.1"
 # stencil-gfx's tests: its shaders translated as wgpu's GL backend does (wgpu's
@@ -166,7 +167,7 @@ kanal = "0.1.1"
 parking_lot = "0.12.5"
 png = "0.18.1"
 pollster = "1.0.1"
-# Kraken's embedded terminal: the shell on a pseudoterminal (ConPTY on Windows).
+# stencil-term: the shell on a pseudoterminal (ConPTY on Windows).
 portable-pty = "0.9.0"
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
@@ -222,8 +223,8 @@ unicode-linebreak = "0.1.5"
 xutf = "1.6.0"
 # Tern: the theme omp's `config.yml` chooses (already in the tree through syntect).
 yaml-rust = "0.4.5"
-# Blocking HTTP/1.1 client: Reel's local AI endpoint, Kraken's AI provider and
-# avatars. TLS through rustls on ring (no OpenSSL, so Linux builds link no
+# Blocking HTTP/1.1 client: Reel's local AI endpoint, stencil-git's AI provider
+# and avatars. TLS through rustls on ring (no OpenSSL, so Linux builds link no
 # libssl/libcrypto) with the system trust store (agents select
 # `RootCerts::PlatformVerifier`); no compression. The `rustls` feature is what
 # selects the ring provider in 3.4 (its bundled webpki roots stay unused).
@@ -380,7 +381,7 @@ windows-sys = { version = "0.61.2", features = [
 # stencil-platform (Linux): keymaps, key symbols and compose sequences from the
 # system libxkbcommon, loaded at run time.
 xkbcommon-dl = "0.4.2"
-# Kraken's terminal: XXH3 hashes (strong block hash and file checksum) for the
+# stencil-term: XXH3 hashes (strong block hash and file checksum) for the
 # rsync delta mode of the kitty file transfer protocol.
 xxhash-rust = { version = "0.8.18", features = ["xxh3"] }
 # stencil-image: JPEG decoding (already in the tree through resvg).

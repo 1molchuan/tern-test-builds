@@ -8,6 +8,21 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
+## Unreleased
+
+### Added
+
+- Added swipe-to-travel navigation for git repositories
+- Added repository-aware Branches and Commits scopes to the command palette
+- Added drag-and-drop support for branches and tags in the Refs view
+- Added 'New Git Block' command for opening repository views
+- Added AI-powered commit message generation to the git inspector
+- Added git blocks (New git block, ⌥⌘G): a repository's commit graph, a commit inspector and diffs in a block, with staging and commits in the Files pane's Changes tab, branches and tags in its Refs tab, and a Git page in Preferences
+
+### Changed
+
+- Disabled browser overlays while git dialogs or peeks are active
+
 ## 0.2.8
 
 ### Added

@@ -1,3 +1,0 @@
-# Kraken staged at the `dialog-patch` view.
-view dialog-patch
-shot dialog-patch

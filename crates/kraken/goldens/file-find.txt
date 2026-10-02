@@ -1,3 +1,0 @@
-# Kraken staged at the `file-find` view.
-view file-find
-shot file-find

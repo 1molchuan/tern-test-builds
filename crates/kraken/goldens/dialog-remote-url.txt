@@ -1,3 +1,0 @@
-# Kraken staged at the `dialog-remote-url` view.
-view dialog-remote-url
-shot dialog-remote-url

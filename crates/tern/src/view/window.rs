@@ -324,8 +324,12 @@ impl Doc for Tern {
 				// The focused pane is in sight again: its inbox entries go.
 				self.session.seen();
 				crate::filetree::refresh_status(&self.session);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				super::git::window_focus(self, true);
 				self.render();
 			} else {
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				super::git::window_focus(self, false);
 				// ⌥'s release goes to whichever window has focus now.
 				tabbar::show_numbers(self, false);
 				super::termlinks::modifiers(self, stencil_ui::Modifiers::default());
@@ -360,7 +364,11 @@ impl Doc for Tern {
 		let pip = super::pip::tick(self);
 		let peek = peek::tick(self, now_ms);
 		let files = super::files::rows::tick(self);
-		stage || pip || peek || files || launching
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		let git = super::git::tick(self, now_ms);
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		let git = false;
+		stage || pip || peek || files || git || launching
 	}
 
 	fn sync(&mut self, host: &mut Host) {
@@ -398,6 +406,8 @@ impl Doc for Tern {
 		if let Some(to) = self.paste.take() {
 			paste(self, to, host.clipboard_text());
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		super::git::host_sync(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		super::daemon::ask(self);
 		// Before the window brings the web views in step.

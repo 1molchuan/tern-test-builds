@@ -185,8 +185,8 @@ mod tests {
 
 	fn app() -> AppIdentity {
 		AppIdentity {
-			id:    String::from("so.stencil.kraken"),
-			name:  String::from("Kraken & Co"),
+			id:    String::from("so.stencil.example"),
+			name:  String::from("Example & Co"),
 			icon:  None,
 			usage: &[],
 		}
@@ -196,7 +196,7 @@ mod tests {
 	fn usage_descriptions_are_escaped_string_entries() {
 		let app =
 			AppIdentity { usage: &[("NSMicrophoneUsageDescription", "Programs <run> here")], ..app() };
-		let plist = info_plist(&app, &Associations::default(), "kraken", "1", None);
+		let plist = info_plist(&app, &Associations::default(), "example", "1", None);
 		assert!(plist.contains(
 			"<key>NSMicrophoneUsageDescription</key>\n\t<string>Programs &lt;run&gt; here</string>"
 		));
@@ -206,16 +206,16 @@ mod tests {
 	fn declares_schemes_and_both_kinds_of_file_types() {
 		let associations = Associations {
 			schemes:    vec![UrlScheme {
-				scheme: String::from("kraken"),
-				name:   String::from("Kraken link"),
+				scheme: String::from("example"),
+				name:   String::from("Example link"),
 			}],
 			file_types: vec![
 				FileType {
-					name:       String::from("Kraken workspace"),
-					extensions: vec![String::from("kraken")],
+					name:       String::from("Example workspace"),
+					extensions: vec![String::from("example")],
 					mime_types: Vec::new(),
 					role:       FileRole::Editor,
-					uti:        Some(String::from("so.stencil.kraken.workspace")),
+					uti:        Some(String::from("so.stencil.example.workspace")),
 					icon:       Some("assets/doc.icns".into()),
 				},
 				FileType {
@@ -228,20 +228,20 @@ mod tests {
 				},
 			],
 		};
-		let plist = info_plist(&app(), &associations, "kraken", "0.1.0", Some("Kraken"));
-		assert!(plist.contains("<key>CFBundleIconFile</key>\n\t<string>Kraken</string>"));
-		assert!(plist.contains("<string>Kraken &amp; Co</string>"));
+		let plist = info_plist(&app(), &associations, "example", "0.1.0", Some("Example"));
+		assert!(plist.contains("<key>CFBundleIconFile</key>\n\t<string>Example</string>"));
+		assert!(plist.contains("<string>Example &amp; Co</string>"));
 		assert!(plist.contains(
-			"<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>kraken</string>"
+			"<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>example</string>"
 		));
 		// A type the app defines is owned, named by its UTI and exported.
 		assert!(plist.contains("<string>Owner</string>"));
 		assert!(plist.contains(
-			"<key>LSItemContentTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>so.stencil.kraken.\
+			"<key>LSItemContentTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>so.stencil.example.\
 			 workspace</string>"
 		));
 		assert!(plist.contains(
-			"<key>UTTypeIdentifier</key>\n\t\t\t<string>so.stencil.kraken.workspace</string>"
+			"<key>UTTypeIdentifier</key>\n\t\t\t<string>so.stencil.example.workspace</string>"
 		));
 		assert!(plist.contains("<key>UTTypeIconFile</key>\n\t\t\t<string>doc.icns</string>"));
 		// An existing type is an alternate handler found by extension.
@@ -254,7 +254,7 @@ mod tests {
 
 	#[test]
 	fn nothing_to_declare_leaves_the_keys_out() {
-		let plist = info_plist(&app(), &Associations::default(), "kraken", "1", None);
+		let plist = info_plist(&app(), &Associations::default(), "example", "1", None);
 		assert!(!plist.contains("CFBundleIconFile"));
 		assert!(!plist.contains("CFBundleURLTypes"));
 		assert!(!plist.contains("CFBundleDocumentTypes"));

@@ -1,3 +1,0 @@
-# Kraken staged at the `graph-search` view.
-view graph-search
-shot graph-search

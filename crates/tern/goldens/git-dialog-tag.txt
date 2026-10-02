@@ -1,0 +1,6 @@
+# Git form dialog: Create tag at HEAD.
+ready
+git open fixture
+zoom
+git dialog tag
+shot git-dialog-tag

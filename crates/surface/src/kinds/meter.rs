@@ -561,6 +561,25 @@ fn build_ring<A: 'static>(ui: &mut Ui<A>, el: NodeId, d: &Drawn) -> Vec<NodeId> 
 	fills
 }
 
+/// Appends a lone ring filled to `value` (0–1) to `parent`, for rows that
+/// draw a meter inline rather than mounting the kind (an agent row's `done`).
+pub(crate) fn inline_ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, value: f64) {
+	let value = value.clamp(0.0, 1.0);
+	let svg = ui.create(Tag::Svg);
+	ui.add_class(svg, "sf-mt-ring");
+	ui.set_attr(svg, "viewBox", "0 0 16 16");
+	ui.set_attr(svg, "aria-hidden", "true");
+	let track = circle(ui, "track");
+	ui.append(svg, track);
+	let arc = circle(ui, "arc");
+	ui.set_attr(arc, "pathLength", 1.0);
+	ui.set_attr(arc, "transform", "rotate(-90 8 8)");
+	ui.set_style_prop(arc, "stroke-dasharray", &format!("{value:.4} 1"));
+	ui.toggle_class(arc, "sf-hidden", value <= 0.0);
+	ui.append(svg, arc);
+	ui.append(parent, svg);
+}
+
 /// A ring circle of class `class`.
 fn circle<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
 	let c = ui.create(Tag::Circle);

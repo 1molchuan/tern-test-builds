@@ -1,0 +1,8 @@
+# The commit peek (Space, or a force click on a row): subject, author, date, full SHA and refs on
+# glass, anchored under the row.
+ready
+git open fixture
+zoom
+git select 0
+git peek
+shot git-peek

@@ -1,3 +1,0 @@
-# Kraken staged at the `prefs-profiles` view.
-view prefs-profiles
-shot prefs-profiles

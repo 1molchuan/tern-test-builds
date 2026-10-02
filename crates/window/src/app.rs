@@ -76,12 +76,12 @@ pub trait App: Doc + Sized {
 	/// Binary name: usage, error prefix, default socket
 	/// (`/tmp/<NAME>.sock`) and shot directory (`target/shots/<NAME>`).
 	const NAME: &'static str;
-	/// Reverse-DNS app id (`so.stencil.kraken`; see [`App::identity`]):
+	/// Reverse-DNS app id (`so.stencil.example`; see [`App::identity`]):
 	/// generated bundles, the Windows `AppUserModelID` and registry keys,
 	/// the keychain service of [`Secrets`](crate::Secrets), the
 	/// single-instance lock. `None`: `so.stencil.<NAME>`.
 	const ID: Option<&'static str> = None;
-	/// The name shown to people (`Kraken`): bundle and registry names.
+	/// The name shown to people (`Example`): bundle and registry names.
 	const DISPLAY_NAME: &'static str = Self::NAME;
 	/// The app icon (`#[app(icon = "…")]`): packaged by `<app> bundle`, the
 	/// Dock icon of unbundled macOS runs, the Windows executable, window and

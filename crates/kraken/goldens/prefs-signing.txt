@@ -1,3 +1,0 @@
-# Kraken staged at the `prefs-signing` view.
-view prefs-signing
-shot prefs-signing

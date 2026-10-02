@@ -1,0 +1,6 @@
+# The Changes tab's AI staging banner while a run judges the changes.
+ready
+git open fixture
+zoom
+git ai staging
+shot git-ai-staging

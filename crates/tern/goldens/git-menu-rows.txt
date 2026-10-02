@@ -1,0 +1,8 @@
+# The menu over picked diff rows: stage, unstage or discard them, copy.
+ready
+git open fixture
+zoom
+git diff "src/graph.rs"
+git pick 3
+git menu rows
+shot git-menu-rows

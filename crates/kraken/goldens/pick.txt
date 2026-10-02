@@ -1,3 +1,0 @@
-# Kraken staged at the `pick` view.
-view pick
-shot pick

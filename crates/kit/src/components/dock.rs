@@ -1,5 +1,5 @@
 //! The dock (`nav#dock`, `styles/dock.css`): the document switcher of a
-//! multi-document app (Kraken's open repositories), a 52px column at the
+//! multi-document app (open repositories), a 52px column at the
 //! window's left edge under the topbar.
 //!
 //! One 32px rounded-square mark per open document — initials on the
@@ -770,7 +770,7 @@ mod tests {
 				.detail("main · 3 changes")
 				.pip(DockPip::Attention("3".into())),
 			DockItem::new("b", "stencil")
-				.detail("kraken/density · 2 behind")
+				.detail("example/density · 2 behind")
 				.pip(DockPip::Accent("↓2".into())),
 			DockItem::new("c", "pi").detail("main"),
 			DockItem::new("d", "can.ac")
@@ -851,7 +851,7 @@ mod tests {
 		let kids = app.ui.children(dock.list).to_vec();
 		assert!(!kids.contains(&first), "the closed mark left");
 		assert_eq!(attr(&app.ui, kids[0], "title"), "pi · main  ⌘1");
-		assert_eq!(attr(&app.ui, kids[1], "title"), "stencil · kraken/density · 2 behind  ⌘2");
+		assert_eq!(attr(&app.ui, kids[1], "title"), "stencil · example/density · 2 behind  ⌘2");
 		assert_eq!(attr(&app.ui, kids[0], "aria-selected"), "true");
 		assert_eq!(attr(&app.ui, kids[1], "aria-selected"), "false");
 	}

@@ -1,0 +1,7 @@
+# Find in the diff: "layout" with its hits marked and counted.
+ready
+git open fixture
+zoom
+git diff "src/graph.rs"
+git find "layout"
+shot git-find

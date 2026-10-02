@@ -1,0 +1,424 @@
+//! The diff surface: one file's change, whole content or history, expanded
+//! over the graph inside a git block while the repository's
+//! `RepoSession::open` is set.
+//!
+//! - [`head`]: the header (path, stats, Diff / File / History, staged /
+//!   unstaged, split / unified, hunk navigation, find, stage, Edit, close),
+//!   the find bar and the floating bar for picked lines.
+//! - [`body`]: the virtualized rows (unified, split, or the provisional file
+//!   view of a diff still streaming in; the whole file is the read-only code
+//!   view, [`super::editor`]) with background syntax highlighting
+//!   ([`stencil_kit::highlight::Job`]), intraline marks, find hits, line
+//!   picking and the load / binary / error states; [`model`] maps visual rows
+//!   to diff rows.
+//! - [`media`]: old / new previews of images and the binary, too-large and
+//!   missing-LFS cards.
+//! - [`minimap`]: the change rail beside the rows.
+//! - [`history`]: the file's commits (History mode).
+//!
+//! Every part keeps a key of what it last rendered and rebuilds only when
+//! it changes, so [`sync`] is cheap on unrelated renders. The text size is
+//! the file blocks' (Tern's font size setting), so a diff and a file block
+//! read alike.
+
+mod body;
+mod head;
+mod history;
+pub mod media;
+mod minimap;
+mod model;
+
+use stencil_git::repo::{Open, OpenMode};
+use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
+
+pub use self::head::{cycle_whitespace, hunk, step_file, toggle_hunk_view, toggle_wrap};
+use super::editor;
+use crate::view::Tern;
+
+/// Mounted nodes of the surface.
+#[derive(Clone, Copy, Debug, Default)]
+struct Nodes {
+	/// `.kd`, the surface root.
+	root:   NodeId,
+	/// `.kd-head`.
+	head:   NodeId,
+	/// `.kd-find`, the find bar.
+	find:   NodeId,
+	/// The find input.
+	input:  NodeId,
+	/// The find hit count.
+	count:  NodeId,
+	/// `.kd-body`: history list, rows and minimap side by side.
+	body:   NodeId,
+	/// The history list scroller.
+	hscr:   NodeId,
+	/// The history list spacer.
+	hspace: NodeId,
+	/// `.kd-view`: the column header, rows and state card.
+	view:   NodeId,
+	/// `.kd-cols`: old / new labels.
+	cols:   NodeId,
+	/// `.kd-scroll`, the row scroller.
+	scroll: NodeId,
+	/// `.kd-space`, the full-height spacer holding the rows.
+	space:  NodeId,
+	/// `.kd-state`: loading, binary, error and empty cards.
+	state:  NodeId,
+	/// `.kd-mini`, the minimap rail.
+	mini:   NodeId,
+	/// `.kd-foot`: the picked-lines bar host.
+	foot:   NodeId,
+}
+
+/// A git block's mounted diff surface and what each part last rendered.
+#[derive(Default)]
+pub struct Diff {
+	/// Mounted nodes.
+	n:       Nodes,
+	/// Whether a file was open at the last sync (enter animation).
+	open:    bool,
+	/// Header state.
+	head:    head::Head,
+	/// Row state.
+	body:    body::Body,
+	/// History list state.
+	history: history::History,
+	/// Uploaded image previews.
+	media:   media::Media,
+	/// The unrounded text size (px) while a pinch is under way.
+	pinch:   Option<f32>,
+}
+
+/// A step of the diff text size (⌘+ / ⌘- / ⌘0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zoom {
+	/// One pixel larger.
+	In,
+	/// One pixel smaller.
+	Out,
+	/// The default size.
+	Reset,
+}
+
+/// Git block `id`'s diff surface.
+fn surface(app: &Tern, id: u64) -> Option<&Diff> {
+	super::view(app, id).map(|v| &v.diff)
+}
+
+/// Git block `id`'s diff surface, mutably.
+fn surface_mut(app: &mut Tern, id: u64) -> Option<&mut Diff> {
+	super::view_mut(app, id).map(|v| &mut v.diff)
+}
+
+/// The document and git block `id`'s diff surface, borrowed at once.
+fn split(app: &mut Tern, id: u64) -> Option<(&mut Ui<Tern>, &mut Diff)> {
+	let Tern { ui, stage, .. } = app;
+	Some((ui, &mut stage.git_mut(id)?.diff))
+}
+
+/// Git block `id`'s mounted surface nodes.
+fn nodes(app: &Tern, id: u64) -> Option<Nodes> {
+	surface(app, id).map(|d| d.n)
+}
+
+/// Mounts block `id`'s (hidden) surface into its surface region.
+pub fn mount(app: &mut Tern, id: u64) {
+	let Some(surface) = super::view(app, id).map(|v| v.regions.surface) else {
+		return;
+	};
+	let ui = &mut app.ui;
+	let r = ui!(ui, surface =>
+		<div class="kd">
+			<header ref=head class="kd-head"/>
+			<div ref=body class="kd-body">
+				<aside class="kd-hist">
+					<div class="kd-hist-h">"History"</div>
+					<div ref=hscr class="kd-hscr" on:scroll={move |app: &mut Tern, _| history::fill(app, id)}>
+						<div ref=hspace class="kd-hspace"/>
+					</div>
+				</aside>
+				<div ref=view class="kd-view">
+					<div ref=cols class="kd-cols"/>
+					<div ref=scroll class="kd-scroll"
+						on:scroll={move |app: &mut Tern, _| body::scrolled(app, id)}
+						on:wheel={move |app: &mut Tern, ev| body::wheel(app, id, ev)}
+						on:pointerdown={move |app: &mut Tern, ev| body::press(app, id, ev)}
+						on:pointermove={move |app: &mut Tern, ev| body::drag(app, id, ev)}
+						on:pointerup={move |app: &mut Tern, ev| body::release(app, id, ev)}>
+						<div ref=space class="kd-space"/>
+					</div>
+					<div ref=state class="kd-state"/>
+					<div ref=find class="kd-find">
+						<i:search/>
+						<input ref=input class="kd-q" placeholder="Find in diff" spellcheck="false"
+							on:input={move |app: &mut Tern, ev| head::find_input(app, id, ev)}
+							on:keydown={move |app: &mut Tern, ev| head::find_key(app, id, ev)}/>
+						<span ref=count class="kd-n"/>
+						<button class="icon-btn" title="Previous match  ⇧⏎"
+							on:click={move |app: &mut Tern, _| head::find_step(app, id, -1)}><i:chev-up/></button>
+						<button class="icon-btn" title="Next match  ⏎"
+							on:click={move |app: &mut Tern, _| head::find_step(app, id, 1)}><i:chev/></button>
+						<button class="icon-btn" title="Close  Esc"
+							on:click={move |app: &mut Tern, _| head::find_close(app, id)}><i:x/></button>
+					</div>
+				</div>
+				<div ref=mini class="kd-mini" title="Changes — click to jump"
+					on:pointerdown={move |app: &mut Tern, ev| minimap::press(app, id, ev)}
+					on:pointermove={move |app: &mut Tern, ev| minimap::drag(app, id, ev)}
+					on:pointerup={move |app: &mut Tern, ev| minimap::release(app, id, ev)}/>
+			</div>
+			<div ref=foot class="kd-foot"/>
+		</div>
+	);
+	let n = Nodes {
+		root:   r.root,
+		head:   r.head,
+		find:   r.find,
+		input:  r.input,
+		count:  r.count,
+		body:   r.body,
+		hscr:   r.hscr,
+		hspace: r.hspace,
+		view:   r.view,
+		cols:   r.cols,
+		scroll: r.scroll,
+		space:  r.space,
+		state:  r.state,
+		mini:   r.mini,
+		foot:   r.foot,
+	};
+	if let Some(diff) = surface_mut(app, id) {
+		diff.n = n;
+	}
+	app.ui.on(r.root, EventKind::Magnify, move |app: &mut Tern, ev: &mut Event| pinch(app, id, ev));
+	minimap::install(app, id);
+}
+
+/// The text size the diff and the whole file show (px): the file blocks'.
+pub fn font(app: &Tern) -> u16 {
+	let (min, max) = stencil_termview::FONT_RANGE;
+	app.session.settings.font_size.clamp(min, max)
+}
+
+/// ⌘+ / ⌘- / ⌘0 over block `id`'s open diff: steps the text size
+/// (persisted, shared with the file blocks), or zooms the images of a
+/// media change.
+pub fn zoom(app: &mut Tern, id: u64, step: Zoom) {
+	if media::zoom(app, id, step) {
+		return;
+	}
+	let size = font(app);
+	let size = match step {
+		Zoom::In => size.saturating_add(1),
+		Zoom::Out => size.saturating_sub(1),
+		Zoom::Reset => crate::settings::DEFAULT_FONT,
+	};
+	set_font(app, id, size, None);
+	app.session.save_settings();
+	app.render();
+}
+
+/// A pinch over block `id`'s diff scales its text about the fingers, saved
+/// when the fingers lift (a phaseless Ctrl+wheel pinch step moves at least
+/// 1 px).
+fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
+	// An image view zooms under its own pinch.
+	if open(app, id).is_none() || ev.is_prevented() {
+		return;
+	}
+	ev.prevent();
+	let now = font(app);
+	let base = surface(app, id)
+		.and_then(|d| d.pinch)
+		.unwrap_or_else(|| f32::from(now));
+	let (min, max) = stencil_termview::FONT_RANGE;
+	let size = (base * ev.scale).clamp(f32::from(min), f32::from(max));
+	let live = matches!(ev.phase, ScrollPhase::Began | ScrollPhase::Changed);
+	if let Some(diff) = surface_mut(app, id) {
+		diff.pinch = live.then_some(size);
+	}
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a clamped px size")]
+	let mut px = size.round() as u16;
+	if ev.phase == ScrollPhase::None && px == now && (ev.scale - 1.0).abs() > f32::EPSILON {
+		px = if ev.scale > 1.0 {
+			now.saturating_add(1)
+		} else {
+			now.saturating_sub(1)
+		};
+	}
+	set_font(app, id, px, Some(ev.y));
+	if !live {
+		app.session.save_settings();
+	}
+	app.render();
+}
+
+/// Block `id`'s code view asked for text size `px` (its pinch): the shared
+/// text size, persisted.
+pub fn set_font_size(app: &mut Tern, id: u64, px: u16) {
+	let before = app.session.settings.font_size;
+	set_font(app, id, px, None);
+	if app.session.settings.font_size != before {
+		app.session.save_settings();
+	}
+	app.render();
+}
+
+/// Sets the text size to `px` (clamped), keeping the row of block `id`'s
+/// diff at viewport `anchor` (else the top row) where it was.
+fn set_font(app: &mut Tern, id: u64, px: u16, anchor: Option<f32>) {
+	let (min, max) = stencil_termview::FONT_RANGE;
+	let px = px.clamp(min, max);
+	if px == app.session.settings.font_size {
+		return;
+	}
+	app.session.settings.font_size = px;
+	let Some(diff) = surface(app, id) else {
+		return;
+	};
+	let (scroll, old_rh) = (diff.n.scroll, diff.body.row_height());
+	let rect = app.ui.rect(scroll);
+	let [x, top] = app.ui.node(scroll).scroll;
+	let ay = anchor.map_or(0.0, |y| (y - rect.y).clamp(0.0, rect.h));
+	sync(app, id);
+	let rh = surface(app, id).map_or(0.0, |d| d.body.row_height());
+	if old_rh > 0.0 && rh > 0.0 {
+		let y = ((top + ay) * rh / old_rh - ay).max(0.0);
+		app.ui.scroll_to(scroll, x, y, ScrollBehavior::Instant);
+	}
+}
+
+/// Syncs block `id`'s surface with its repository's open file.
+pub fn sync(app: &mut Tern, id: u64) {
+	let Some(diff) = surface(app, id) else {
+		return;
+	};
+	let (was, root) = (diff.open, diff.n.root);
+	if open(app, id).is_none() {
+		if was {
+			if let Some(diff) = surface_mut(app, id) {
+				diff.open = false;
+			}
+			head::reset(app, id);
+			body::reset(app, id);
+			editor::hide(app, id);
+			history::reset(app, id);
+			media::clear(app, id);
+		}
+		return;
+	}
+	if !was {
+		if let Some(diff) = surface_mut(app, id) {
+			diff.open = true;
+		}
+		app.ui.add_class(root, "enter");
+		app.ui
+			.after(450.0, move |app: &mut Tern| app.ui.remove_class(root, "enter"));
+	}
+	head::sync(app, id);
+	history::sync(app, id);
+	body::sync(app, id);
+	head::sync_bar(app, id);
+}
+
+/// Block `id`'s `.kd-view`, where the whole file's code view mounts.
+pub fn view_node(app: &Tern, id: u64) -> Option<NodeId> {
+	nodes(app, id).map(|n| n.view)
+}
+
+/// Re-syncs block `id`'s header (the whole file's change position moved).
+pub fn sync_head(app: &mut Tern, id: u64) {
+	if surface(app, id).is_some_and(|d| d.open) {
+		head::sync(app, id);
+	}
+}
+
+/// Block `id`'s whole file's changes, caret change and viewport for the
+/// minimap.
+pub fn file_marks(
+	app: &mut Tern,
+	id: u64,
+	lines: usize,
+	hunks: &[(usize, usize, stencil_editor::code::git::Kind)],
+	cur: Option<usize>,
+	view: (f32, f32),
+) {
+	minimap::file_marks(app, id, lines, hunks, cur, view);
+}
+
+/// Block `id`'s whole file's counts in the column header.
+pub fn file_counts(app: &mut Tern, id: u64) {
+	body::file_counts(app, id);
+}
+
+/// Applies highlighting that landed in the background: re-renders the rows
+/// of block `id` in view that gained spans.
+pub fn poll(app: &mut Tern, id: u64) {
+	if surface(app, id).is_some_and(|d| d.open) {
+		body::poll(app, id);
+	}
+}
+
+/// Whether every row of block `id` in view shows its syntax highlighting
+/// (or gets none); `None` while no row shows.
+pub fn lit(app: &Tern, id: u64) -> Option<bool> {
+	body::lit(app, id)
+}
+
+/// Re-fills block `id`'s rows when the scroller changed size (window
+/// resize, inspector drag, pane resize); cheap when nothing changed.
+pub fn refit(app: &mut Tern, id: u64) {
+	if surface(app, id).is_some_and(|d| d.open) {
+		body::refit(app, id);
+		history::refit(app, id);
+	}
+}
+
+/// The picked rows' text of block `id`'s diff for copying: one line per
+/// picked change or context row (the new side, the old side for
+/// deletions).
+pub fn picked_text(app: &Tern, id: u64) -> String {
+	let Some(open) = open(app, id) else {
+		return String::new();
+	};
+	let Some(doc) = &open.doc else {
+		return String::new();
+	};
+	open
+		.rows
+		.iter()
+		.filter_map(|&i| doc.rows.get(i).and_then(model::row_text))
+		.collect::<Vec<_>>()
+		.join("\n")
+}
+
+/// Opens find-in-diff in block `id` (switching a whole-file view back to
+/// the diff unless the code view finds) and focuses its field.
+pub fn open_search(app: &mut Tern, id: u64) {
+	let Some(open) = open(app, id) else {
+		return;
+	};
+	let (mode, query) = (open.mode, open.search.as_ref().map(|s| s.query.clone()));
+	if mode == OpenMode::File && editor::open_find(app, id) {
+		return;
+	}
+	super::with_repo(app, id, |repo, _| {
+		if mode == OpenMode::File {
+			repo.set_mode(OpenMode::Diff);
+		}
+		repo.set_diff_search(Some(query.as_deref().unwrap_or("")));
+	});
+	app.render();
+	let Some(input) = nodes(app, id).map(|n| n.input) else {
+		return;
+	};
+	if let Some(query) = query {
+		app.ui.set_input_value(input, &query);
+	}
+	app.ui.focus(input);
+}
+
+/// The open file of block `id`'s repository.
+fn open(app: &Tern, id: u64) -> Option<&Open> {
+	super::repo(app, id).and_then(|r| r.open.as_ref())
+}

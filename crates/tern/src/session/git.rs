@@ -1,0 +1,148 @@
+//! Git blocks in the session: which repository each shows ([`GitBlock`],
+//! kept with the structure so every window and the next launch show it
+//! again) and, in desktop windows, the repositories the window has open
+//! (`stencil_git::repos::Repos`, `Session::repos`).
+//!
+//! The view is `crate::view::git`; a repository's state (snapshot,
+//! selection, open file) is one `stencil_git::repo::RepoSession` per root,
+//! shared by every block and Files tab showing that repository. A browser
+//! tab or iOS window keeps the blocks other windows opened but runs no
+//! git.
+
+use std::path::PathBuf;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+use stencil_git::{
+	notes::Level,
+	repos::{Polled, Repos},
+	settings::GitSettings,
+};
+
+use super::{Body, Pane};
+
+/// What a git block shows: the repository at `root`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitBlock {
+	/// The repository's worktree root.
+	pub root: PathBuf,
+}
+
+impl GitBlock {
+	/// The repository's name: its root directory's.
+	pub fn name(&self) -> &str {
+		self
+			.root
+			.file_name()
+			.and_then(|n| n.to_str())
+			.unwrap_or("Repository")
+	}
+}
+
+impl Pane {
+	/// A git block on `block`'s repository, in its root.
+	pub(super) fn git_block(id: u64, block: GitBlock) -> Self {
+		let cwd = block.root.clone();
+		Self { body: Body::Git(block), ..Self::new(id, cwd, None) }
+	}
+
+	/// A git block's repository.
+	pub const fn git(&self) -> Option<&GitBlock> {
+		match &self.body {
+			Body::Git(block) => Some(block),
+			_ => None,
+		}
+	}
+}
+
+/// The window's repositories over `settings`, caching snapshots under
+/// Tern's cache directory unless `ephemeral` (headless sessions cache
+/// nothing).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
+	let cache = if ephemeral {
+		None
+	} else {
+		stencil_platform::user::Env::current()
+			.cache_dir("Tern")
+			.map(|dir| dir.join("git"))
+	};
+	Repos::new(settings, stencil_git::Waker::default(), cache)
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+impl super::Session {
+	/// Opens a git block on the repository at `root` beside the focused pane
+	/// (no tab open: a tab of its own); it takes focus. Returns its id.
+	pub fn open_git(&mut self, root: PathBuf) -> u64 {
+		let focus = self.focus_id();
+		let id = self.id();
+		self.panes.push(Pane::git_block(id, GitBlock { root }));
+		self.open_beside(focus, id);
+		id
+	}
+
+	/// The git blocks of the active tab (in its splits or floating, zoomed
+	/// away or not) showing the repository at `root`, the focused one first.
+	pub fn git_blocks(&self, root: &Path) -> Vec<u64> {
+		let Some(tab) = self.tab() else {
+			return Vec::new();
+		};
+		let mut ids: Vec<u64> = tab
+			.blocks()
+			.into_iter()
+			.filter(|&id| self.pane(id).and_then(Pane::git).is_some_and(|g| g.root == root))
+			.collect();
+		ids.sort_by_key(|&id| id != tab.focus);
+		ids
+	}
+
+	/// Applies the repositories' background results: their notes become
+	/// toasts, and a clone or init that finished opens a git block on it.
+	/// Says whether anything changed.
+	pub(super) fn poll_repos(&mut self) -> bool {
+		let Polled { changed, created } = self.repos.poll();
+		let noted = self.toast_repo_notes();
+		let opened = !created.is_empty();
+		for root in created {
+			self.open_git(root);
+		}
+		changed || noted || opened
+	}
+
+	/// Queues the repositories' new notes as toasts (the view shows them at
+	/// its next render, so a handler's note shows at once); says whether
+	/// there were any.
+	pub fn toast_repo_notes(&mut self) -> bool {
+		use stencil_kit::ToastLevel;
+
+		let notes = self.repos.notes.take_fresh();
+		let noted = !notes.is_empty();
+		self.toasts.extend(notes.into_iter().map(|note| super::Toast {
+			level: match note.level {
+				Level::Success => ToastLevel::Success,
+				Level::Info => ToastLevel::Info,
+				Level::Error => ToastLevel::Error,
+			},
+			text:  note.text,
+			sub:   note.sub,
+			pane:  None,
+		}));
+		noted
+	}
+
+	/// Ends the repositories no git block shows any more, except those in
+	/// `keep` (the ones the Files pane's git tabs show).
+	pub fn retain_repos(&mut self, keep: &[PathBuf]) {
+		let shown: Vec<PathBuf> = self
+			.panes
+			.iter()
+			.filter_map(|p| p.git().map(|g| g.root.clone()))
+			.collect();
+		self
+			.repos
+			.retain(|root| shown.iter().chain(keep).any(|s| s == root));
+	}
+}

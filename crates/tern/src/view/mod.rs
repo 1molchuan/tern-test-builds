@@ -47,6 +47,10 @@ pub mod fileworld;
 pub mod find;
 pub mod fps;
 pub mod gate;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod git;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod gitworld;
 pub mod glass;
 pub mod guard;
 pub mod hosts;
@@ -133,6 +137,13 @@ const SHEETS: &[(&str, &str)] = &[
 	("complete.css", include_str!("../../styles/complete.css")),
 	("gate.css", include_str!("../../styles/gate.css")),
 	("update.css", include_str!("../../styles/update.css")),
+	("git.css", include_str!("../../styles/git.css")),
+	("git-graph.css", include_str!("../../styles/git-graph.css")),
+	("git-inspector.css", include_str!("../../styles/git-inspector.css")),
+	("git-diff.css", include_str!("../../styles/git-diff.css")),
+	("git-refs.css", include_str!("../../styles/git-refs.css")),
+	("git-dialog.css", include_str!("../../styles/git-dialog.css")),
+	("git-prefs.css", include_str!("../../styles/git-prefs.css")),
 ];
 
 /// Cascade order base for [`SHEETS`]: after every kit rule; each sheet gets
@@ -286,6 +297,9 @@ pub struct Tern {
 	/// Auto update: the updater, where it stands, the Restart pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub update:         update::View,
+	/// What the git blocks and the Files pane's git tabs share.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub git:            git::Git,
 }
 
 impl Tern {
@@ -305,6 +319,14 @@ impl Tern {
 			let errors = ui.add_sheet(name, css, base + SHEET_LINE * i as u32);
 			debug_assert!(errors.is_empty(), "{name}: {errors:?}");
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		let git = {
+			let cache = (!session.ephemeral())
+				.then(|| stencil_platform::user::Env::current().cache_dir("Tern"))
+				.flatten()
+				.map(|dir| dir.join("git"));
+			git::Git::new(session.repos.waker(), cache)
+		};
 		let mut app = Self {
 			ui,
 			session,
@@ -368,6 +390,8 @@ impl Tern {
 			windows: windows::Window::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			update: update::View::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			git,
 		};
 		shell::mount(&mut app);
 		picker::mount(&mut app);
@@ -386,6 +410,8 @@ impl Tern {
 		gate::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::mount(&mut app);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		git::mount(&mut app);
 		app.render();
 		app
 	}
@@ -420,6 +446,8 @@ impl Tern {
 		// sizes (the status line, the tabs' details) catch up in this same
 		// render rather than with whatever renders next.
 		tabbar::sync(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		git::sync(self);
 		prefs::sync(self);
 		files::sync(self);
 		peek::sync(self);
@@ -432,6 +460,8 @@ impl Tern {
 		update::sync(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		daemon::offer(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.session.toast_repo_notes();
 		for toast in std::mem::take(&mut self.session.toasts) {
 			match toast.pane {
 				Some(id) => stencil_kit::toast_click(
@@ -464,6 +494,8 @@ impl Tern {
 		palette::poll(self);
 		file::poll(self);
 		procs::poll(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		git::poll(self);
 		termlinks::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		hosts::poll(self);
@@ -557,6 +589,8 @@ impl Tern {
 		if theme != self.theme || Theme::current(&self.ui) != theme {
 			self.theme = theme;
 			theme.apply(&mut self.ui);
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			git::theme_changed(self);
 		}
 		theme_picker::contrast(self, self.session.settings.contrast.applies(theme == Theme::Dark));
 		if self.tint != Some(variant) {

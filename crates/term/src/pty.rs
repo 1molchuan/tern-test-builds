@@ -330,7 +330,7 @@ impl Terminal {
 			windows::watch_exit(child.as_ref(), move || wake())?;
 		}
 		thread::Builder::new()
-			.name("kraken-pty-reader".into())
+			.name("term-pty-reader".into())
 			.spawn(move || read_loop(reader, &queue, &*wake))?;
 		Ok(term)
 	}

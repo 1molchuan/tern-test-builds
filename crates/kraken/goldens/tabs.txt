@@ -1,5 +1,0 @@
-# The repository dock over several tabs: the loaded repository (active), then
-# scratch repositories with three changed files, two commits behind their
-# upstream, and a running fetch — one pip each.
-view tabs
-shot tabs

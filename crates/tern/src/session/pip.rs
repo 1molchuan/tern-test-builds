@@ -77,6 +77,8 @@ pub const fn default_size(pane: &Pane) -> (f32, f32) {
 		Body::Browser(_) => BROWSER_SIZE,
 		Body::File(_) => FILE_SIZE,
 		Body::Procs(_) => PROCS_SIZE,
+		// A graph wants a file's width.
+		Body::Git(_) => FILE_SIZE,
 	}
 }
 

@@ -1,0 +1,6 @@
+# A commit deep in the history selected: the graph scrolled to it, its detail in the inspector.
+ready
+git open fixture
+zoom
+git select 6
+shot git-graph-deep

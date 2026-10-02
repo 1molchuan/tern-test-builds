@@ -1,0 +1,6 @@
+# Git form dialog: Save HEAD as a patch.
+ready
+git open fixture
+zoom
+git dialog patch
+shot git-dialog-patch

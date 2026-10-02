@@ -64,6 +64,8 @@ toml.workspace = true
 # desktop windows only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
 ureq.workspace = true
+# Git blocks: the git client core (it runs the `git` executable).
+stencil-git.workspace = true
 
 # The session daemon's named pipe, its DACL and user checks on Windows.
 [target.'cfg(windows)'.dependencies]

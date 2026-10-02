@@ -1,0 +1,7 @@
+# The graph's search (⌘F in a git block) open and focused with "fix" typed: matching commits marked,
+# the first hit selected.
+ready
+git open fixture
+zoom
+git search "fix"
+shot git-graph-search

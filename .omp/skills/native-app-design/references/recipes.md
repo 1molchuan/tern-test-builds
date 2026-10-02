@@ -1,6 +1,6 @@
 # Recipes — copy-ready CSS in the house style
 
-All snippets are lifted from shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/kraken/styles`). Tokens only; add a `[data-theme=dark]` twin for any literal color.
+All snippets are lifted from shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/tern/styles`). Tokens only; add a `[data-theme=dark]` twin for any literal color.
 
 Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes · Dock
 
@@ -198,7 +198,7 @@ let dock = Dock::<App>::new("Repositories").keys("⌘").add("Add a repository", 
 let dock = Component::mount(dock, ui, body);                  // html.has-dock
 // sync (only when changed): one DockItem per document, status by priority
 dock.set_items(ui, &[DockItem::new("7", "kv-scratch").detail("main · 3 changes").pip(DockPip::Attention("3".into())),
-	DockItem::new("8", "New Tab").icon(Icon::Kraken)], Some("7"));
+	DockItem::new("8", "New Tab").icon(Icon::Branch)], Some("7"));
 ```
 ```css
 html.has-dock{--dock:52px}  html.has-dock #sidebar{left:var(--dock)}  html.has-dock #panel{left:calc(var(--dock) + var(--side))}

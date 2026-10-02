@@ -1,3 +1,0 @@
-# Kraken staged at the `prefs-editor` view.
-view prefs-editor
-shot prefs-editor

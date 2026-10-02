@@ -230,6 +230,12 @@ enum BodyView {
 	File(Box<FileView>),
 	/// A process block's table.
 	Procs(Box<super::procs::ProcsView>),
+	/// A git block's graph, inspector and diff surface.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Git(Box<super::git::GitView>),
+	/// A git block where no git runs (a browser tab, iOS): a card.
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	Git,
 }
 
 impl BodyView {
@@ -293,6 +299,24 @@ impl BodyView {
 	fn procs_mut(&mut self) -> Option<&mut super::procs::ProcsView> {
 		match self {
 			Self::Procs(procs) => Some(procs),
+			_ => None,
+		}
+	}
+
+	/// The git view.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn git(&self) -> Option<&super::git::GitView> {
+		match self {
+			Self::Git(git) => Some(git),
+			_ => None,
+		}
+	}
+
+	/// The git view, mutably.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn git_mut(&mut self) -> Option<&mut super::git::GitView> {
+		match self {
+			Self::Git(git) => Some(git),
 			_ => None,
 		}
 	}
@@ -437,6 +461,35 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.procs())
 	}
 
+	/// Git block `id`'s view.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn git(&self, id: u64) -> Option<&super::git::GitView> {
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.git())
+	}
+
+	/// Git block `id`'s view, mutably.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn git_mut(&mut self, id: u64) -> Option<&mut super::git::GitView> {
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.git_mut())
+	}
+
+	/// Every git block's view with its block's id, in mount order.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub fn gits(&self) -> impl Iterator<Item = (u64, &super::git::GitView)> {
+		self
+			.panes
+			.iter()
+			.filter_map(|v| Some((v.id, v.body.git()?)))
+	}
+
 	/// Pane `id`'s surface views.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
 		self.panes.iter().find(|v| v.id == id).map(|v| &v.surfaces)
@@ -498,6 +551,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let root = app.stage.root;
 	let page = app.session.pane(id).and_then(|p| p.page().cloned());
 	let procs = app.session.pane(id).and_then(|p| p.procs().copied());
+	let git = app.session.pane(id).and_then(|p| p.git().cloned());
 	let file = app
 		.session
 		.pane(id)
@@ -561,6 +615,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_icons::Icon::Activity, ui, r.glyph);
 		ui.add_class(r.root, "procs");
 		BodyView::Procs(Box::new(super::procs::mount(ui, r.body, id, block)))
+	} else if let Some(block) = git {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_icons::Icon::Branch, ui, r.glyph);
+		ui.add_class(r.root, "git");
+		mount_git(ui, r.body, id, block)
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
@@ -601,6 +660,36 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		shown: None,
 		prog: None,
 	});
+}
+
+/// Mounts git block `id`'s view into its pane `body`.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn mount_git(
+	ui: &mut stencil_ui::Ui<Tern>,
+	body: NodeId,
+	id: u64,
+	block: crate::session::GitBlock,
+) -> BodyView {
+	BodyView::Git(Box::new(super::git::mount_block(ui, body, id, block.root)))
+}
+
+/// A git block where no git runs (a browser tab, iOS): a card naming the
+/// repository.
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+fn mount_git(
+	ui: &mut stencil_ui::Ui<Tern>,
+	body: NodeId,
+	_id: u64,
+	block: crate::session::GitBlock,
+) -> BodyView {
+	let path = block.root.display().to_string();
+	ui!(ui, body =>
+		<div class="tn-git-away">
+			<div class="tn-git-away-t">"Git blocks show in Tern on the desktop"</div>
+			<div class="tn-git-away-s">{path}</div>
+		</div>
+	);
+	BodyView::Git
 }
 
 /// A double click on a pane header: pins a preview file block, else zooms
@@ -1273,8 +1362,11 @@ fn sync_head(
 	});
 	let head = Head {
 		title: if studio { pane.caption() } else { pane.label() },
-		// A note has no directory to name, nor has the process table.
-		cwd: if pane.file().is_some_and(crate::session::FileBlock::is_note) || pane.procs().is_some()
+		// A note has no directory to name, nor has the process table; a git
+		// block's toolbar names its branch.
+		cwd: if pane.file().is_some_and(crate::session::FileBlock::is_note)
+			|| pane.procs().is_some()
+			|| pane.git().is_some()
 		{
 			String::new()
 		} else {
@@ -1291,7 +1383,7 @@ fn sync_head(
 		float,
 		lone,
 		agent: pane.command.is_some(),
-		git: git.filter(|_| web.is_none() && file.is_none() && pane.procs().is_none()),
+		git: git.filter(|_| pane.body.is_program()),
 		file,
 	};
 	if view.head.as_ref() == Some(&head) {
@@ -1314,6 +1406,7 @@ fn sync_head(
 		Some(_) => format!("File block, {}", head.title),
 		None if web.is_some() => String::from("Browser block"),
 		None if pane.procs().is_some() => String::from("Process block"),
+		None if pane.git().is_some() => String::from("Git block"),
 		None if head.agent => String::from("Agent block"),
 		None => String::from("Shell block"),
 	};

@@ -1849,7 +1849,7 @@ fn every_css_cursor_keyword_reaches_the_host() {
 
 #[test]
 fn a_generated_grip_strip_shows_its_own_cursor() {
-	// Kraken's inspector edge: a zero-width host whose `::before` is the hit
+	// The git inspector's edge: a zero-width host whose `::before` is the hit
 	// strip either side of it.
 	let (mut app, grip) = grip_app(
 		".g{position:absolute;left:100px;top:0;width:0;height:100px;cursor:default}.\

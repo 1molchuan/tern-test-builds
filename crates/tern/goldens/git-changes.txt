@@ -1,0 +1,7 @@
+# The Files pane's Changes tab following the git block's repository: staged, unstaged and untracked
+# files and the commit composer.
+ready
+git open fixture
+zoom
+git tab changes
+shot git-changes

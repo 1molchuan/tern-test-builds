@@ -54,6 +54,9 @@ pub enum Command {
 	/// Open a process block (the machine's processes, Activity Monitor
 	/// style) beside the focused one.
 	NewProcessBlock,
+	/// Open a git block on the focused pane's checkout beside it
+	/// ([`super::git`]).
+	NewGitBlock,
 	/// Open the focused pane's selected address (else a blank page) in a
 	/// browser block beside it.
 	OpenUrlInSplit,
@@ -300,7 +303,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 147] = [
+	pub const ALL: [Self; 148] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -319,6 +322,7 @@ impl Command {
 		Self::NewBrowserPip,
 		Self::OpenUrlInPip,
 		Self::NewProcessBlock,
+		Self::NewGitBlock,
 		Self::FocusAddress,
 		Self::SplitRight,
 		Self::SplitDown,
@@ -464,6 +468,7 @@ impl Command {
 			Self::NewAgentBlock => "New agent block",
 			Self::NewBrowserBlock => "New browser block…",
 			Self::NewProcessBlock => "New process block",
+			Self::NewGitBlock => "New git block",
 			Self::OpenUrlInSplit => "Open URL in split",
 			Self::FocusAddress => "Focus address field",
 			Self::SplitRight => "Split right",
@@ -617,6 +622,7 @@ impl Command {
 			Self::NewAgentBlock => "new_agent_block",
 			Self::NewBrowserBlock => "new_browser_block",
 			Self::NewProcessBlock => "new_process_block",
+			Self::NewGitBlock => "new_git_block",
 			Self::OpenUrlInSplit => "open_url_in_split",
 			Self::FocusAddress => "focus_address",
 			Self::SplitRight => "split_right",
@@ -811,6 +817,7 @@ impl Command {
 			Self::NewAgentBlock => Icon::Sparkle,
 			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
 			Self::NewProcessBlock => Icon::Activity,
+			Self::NewGitBlock => Icon::Branch,
 			Self::OpenUrlInSplit | Self::OpenUrlInPip => Icon::Link,
 			Self::Pip | Self::PipOver | Self::NewBrowserPip | Self::PipCorner(Corner::BottomRight) => {
 				Icon::Pip
@@ -960,6 +967,9 @@ impl Command {
 			Self::RestartSessionDaemon => false,
 			// Only where this machine's processes can be read.
 			Self::NewProcessBlock => stencil_procs::SUPPORTED,
+			// The web client and iOS have no git blocks.
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::NewGitBlock => false,
 			Self::NewWindow => super::windows::can_open(app),
 			_ => true,
 		}
@@ -1027,6 +1037,11 @@ impl Command {
 			},
 			Self::NewProcessBlock => {
 				super::procs::open(app);
+				return;
+			},
+			Self::NewGitBlock => {
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				super::git::open(app);
 				return;
 			},
 			Self::OpenUrlInSplit => {

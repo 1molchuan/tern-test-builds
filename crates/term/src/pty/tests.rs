@@ -158,8 +158,8 @@ fn a_clear_reaches_mirrors_after_the_output_before_it() {
 fn written_input_runs_in_the_shell() {
 	let dir = std::env::temp_dir();
 	let mut term = Terminal::spawn_command("/bin/sh", &[], &dir, 60, 10, || {}).unwrap();
-	term.write(b"echo kraken-$((40 + 2))\n");
-	assert!(wait_for_text(&mut term, "kraken-42", Duration::from_secs(10)));
+	term.write(b"echo example-$((40 + 2))\n");
+	assert!(wait_for_text(&mut term, "example-42", Duration::from_secs(10)));
 	term.resize(30, 4);
 	assert_eq!((term.screen().cols(), term.screen().rows()), (30, 4));
 }

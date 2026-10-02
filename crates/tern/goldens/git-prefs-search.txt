@@ -1,0 +1,5 @@
+# Settings search across pages finds the Git page's signing rows.
+ready
+git open fixture
+prefs search "sign"
+shot git-prefs-search

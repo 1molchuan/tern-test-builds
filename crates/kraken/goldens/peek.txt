@@ -1,6 +1,0 @@
-# Force click on a commit row peeks at it: subject, author, date, full SHA
-# and refs on glass, anchored under the row (Space on the selected commit).
-view graph
-force-click .kg-row.sel
-wait 400
-shot peek

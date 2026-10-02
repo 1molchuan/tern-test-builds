@@ -1,4 +1,4 @@
-//! The generic Stencil app runtime: every app (`stencil-app`, `kraken`,
+//! The generic Stencil app runtime: every app (`stencil-app`, `tern`,
 //! `reel`) is a [`Doc`] plus an [`App`] impl, and gets the same window
 //! driver, headless session, command line and control protocol.
 //!
@@ -101,11 +101,11 @@
 //!
 //! ```ignore
 //! // The app crate:
-//! #[stencil_window::app(name = "kraken", world = World, window = options)]
-//! pub fn boot(args: &[String], mode: Mode) -> Result<Kraken, String> { … }
+//! #[stencil_window::app(name = "example", world = World, window = options)]
+//! pub fn boot(args: &[String], mode: Mode) -> Result<Example, String> { … }
 //!
 //! // Its src/main.rs:
-//! use stencil_kraken::main;
+//! use stencil_example::main;
 //! ```
 //!
 //! Menus live in the document and report back through its hooks:

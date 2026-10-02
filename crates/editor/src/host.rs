@@ -12,7 +12,7 @@
 //! [`EditorHost::editor`], [`EditorHost::edited`], [`EditorHost::save`],
 //! [`EditorHost::mode`], [`EditorHost::action`], [`EditorHost::waker`] and
 //! [`EditorHost::set_font_size`] are required, so a host without a file hub
-//! (Kraken saving with `std::fs`, Reel showing snippets) stays small.
+//! (Reel showing snippets) stays small.
 
 use std::{
 	cell::RefMut,
@@ -213,7 +213,7 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	}
 
 	/// The image view `id` (a file block's, by default). Hosts showing bare
-	/// [`ImageView`]s outside file views (Kraken's image compare) return
+	/// [`ImageView`]s outside file views (the git block's image compare) return
 	/// them here, keyed by the id each was mounted with.
 	fn image(&mut self, id: u64) -> Option<ImageMut<'_, Self>> {
 		let EditorMut { ui, view, .. } = self.editor(id)?;

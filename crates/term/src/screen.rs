@@ -2079,8 +2079,8 @@ mod tests {
 		s.feed(b"\x1b[?1l\x1b[?2004l\x1b[?25h\x1b[2;3H\x1b[6n\x1b[c");
 		assert!(!s.app_cursor() && !s.bracketed_paste());
 		assert_eq!(s.take_replies(), b"\x1b[2;3R\x1b[?62;52;c", "DA1 advertises the clipboard");
-		s.feed(b"\x1b]2;kraken \xe2\x9c\x93\x07");
-		assert_eq!(s.title(), "kraken ✓");
+		s.feed(b"\x1b]2;example \xe2\x9c\x93\x07");
+		assert_eq!(s.title(), "example ✓");
 		s.feed(b"\x1b]0;shell\x1b\\");
 		assert_eq!(s.title(), "shell");
 	}

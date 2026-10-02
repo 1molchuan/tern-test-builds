@@ -15,7 +15,7 @@
   --ed-caret:var(--accent);--ed-copied:rgba(var(--accent-rgb),.22);
   --ed-thumb:rgba(0,0,0,.28);--ed-tick:rgba(245,177,61,.9);
   --ed-git-add:var(--ok);--ed-git-mod:var(--warn);--ed-git-del:var(--bad);
-  /* Inline diff: Kraken's diff surface mixes (.kd-r.add/.del rows ~7.5%,
+  /* Inline diff: the git block's diff surface mixes (.kd-r.add/.del rows ~7.5%,
      .mk word marks ~25%) of the same --ok/--warn/--bad tokens */
   --ed-git-add-bg:color-mix(in srgb,var(--ed-git-add) 8%,transparent);
   --ed-git-mod-bg:color-mix(in srgb,var(--ed-git-mod) 8%,transparent);

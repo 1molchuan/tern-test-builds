@@ -1,3 +1,0 @@
-# Kraken staged at the `palette-tabs` view: ⌘⇧A, the palette scoped to tabs.
-view palette-tabs
-shot palette-tabs

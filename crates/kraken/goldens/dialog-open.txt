@@ -1,3 +1,0 @@
-# Kraken staged at the `dialog-open` view.
-view dialog-open
-shot dialog-open

@@ -1,0 +1,48 @@
+//! Notifications: operation results, fetch reports and errors, queued for
+//! the host to show (Tern turns each into a toast).
+
+/// How a notification reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+	/// Something finished (`Checked out main`).
+	Success,
+	/// Neutral information (`Fetched 3 remotes`).
+	Info,
+	/// Something failed.
+	Error,
+}
+
+/// One notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+	/// Severity.
+	pub level: Level,
+	/// Headline.
+	pub text:  String,
+	/// Detail (git's message, a path, …).
+	pub sub:   String,
+}
+
+/// The notifications not yet shown, oldest first.
+#[derive(Clone, Debug, Default)]
+pub struct Notes {
+	/// Waiting for [`Notes::take_fresh`].
+	fresh: Vec<Note>,
+}
+
+impl Notes {
+	/// Queues a note.
+	pub fn push(&mut self, level: Level, text: impl Into<String>, sub: impl Into<String>) {
+		self.fresh.push(Note { level, text: text.into(), sub: sub.into() });
+	}
+
+	/// How many notes wait to be shown.
+	pub const fn pending(&self) -> usize {
+		self.fresh.len()
+	}
+
+	/// Takes the notes waiting to be shown.
+	pub fn take_fresh(&mut self) -> Vec<Note> {
+		std::mem::take(&mut self.fresh)
+	}
+}

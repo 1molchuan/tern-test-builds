@@ -1,0 +1,6 @@
+# Comparing a changed SVG: both sides rasterized sharp at their zoom.
+ready
+git open media
+zoom
+git diff "icons/mark.svg"
+shot git-image-svg

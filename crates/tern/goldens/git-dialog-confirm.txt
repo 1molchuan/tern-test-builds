@@ -1,0 +1,6 @@
+# Git form dialog: A confirmation: delete the current branch.
+ready
+git open fixture
+zoom
+git dialog confirm
+shot git-dialog-confirm

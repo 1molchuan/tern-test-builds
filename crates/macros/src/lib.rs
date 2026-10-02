@@ -56,8 +56,8 @@ mod ui;
 /// `stencil_window::Help`: what `<app> help` says about the app),
 /// `value_flags`, `default_shots`, `appearances`, `timeout` (seconds),
 /// `goldens` (directory under the crate), `argv`, `companions` and `state`
-/// (functions) override the `App` defaults. `id = "so.stencil.kraken"`
-/// (default `so.stencil.<name>`) and `display_name = "Kraken"` (default
+/// (functions) override the `App` defaults. `id = "so.stencil.example"`
+/// (default `so.stencil.<name>`) and `display_name = "Example"` (default
 /// `name`) are the app's identity (`App::ID`, `App::DISPLAY_NAME`), set
 /// before anything else runs; `associations = crate::associations` (a
 /// `fn() -> Associations`) declares its URL schemes and file types
@@ -75,10 +75,10 @@ mod ui;
 /// requests) and exits 0; `shot`, `serve` and `ctl` never claim the lock.
 ///
 /// ```ignore
-/// #[stencil_window::app(name = "kraken", id = "so.stencil.kraken", display_name = "Kraken",
+/// #[stencil_window::app(name = "example", id = "so.stencil.example", display_name = "Example",
 /// 	world = World, window = window::options, value_flags = ["--repo"], goldens = "goldens",
-/// 	state = Kraken::state, single_instance, associations = crate::associations)]
-/// fn boot(args: &[String], mode: Mode) -> Result<Kraken, String> { … }
+/// 	state = Example::state, single_instance, associations = crate::associations)]
+/// fn boot(args: &[String], mode: Mode) -> Result<Example, String> { … }
 /// ```
 #[proc_macro_attribute]
 pub fn app(attr: TokenStream, item: TokenStream) -> TokenStream {

@@ -1,7 +1,0 @@
-# Pinching the open diff scales its text (Preferences › Editor's font size,
-# 9–24 px); ⌘+ / ⌘- / ⌘0 are the keys.
-view diff
-shot pinch-before
-pinch 760 420 1.5
-wait 400
-shot pinch-after

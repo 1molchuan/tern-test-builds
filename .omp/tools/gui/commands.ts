@@ -99,7 +99,7 @@ export function commands(z: Zod): Command[] {
          .string()
          .optional()
          .describe(
-            'Control endpoint: Unix socket path or loopback TCP port. Default: $STENCIL_GUI_CONTROL, else /tmp/stencil-app.sock (`just serve`). `just live` listens on /tmp/stencil-app-live.sock; kraken/tern started with `--control 0` print their port.'
+            'Control endpoint: Unix socket path or loopback TCP port. Default: $STENCIL_GUI_CONTROL, else /tmp/stencil-app.sock (`just serve`). `just live` listens on /tmp/stencil-app-live.sock; tern started with `--control 0` print their port.'
          ),
       timeoutMs: z.number().optional().describe('Give up after this many ms (default 30000).'),
    };
@@ -650,7 +650,7 @@ export function commands(z: Zod): Command[] {
          name: 'ctl',
          tier: 'exec',
          description:
-            'Send one raw command line, for the running app\'s own scenario commands that have no dedicated tool. stencil-app: theme, reset, stage, run, ff, hold, focus, open, close, bar, sidebar, review, camera, fit. kraken: `view <name>`, `sidebar …`. tern: ready, run "<cmd>" (types into a shell), split, tab, palette, find, layout, alert, inbox, prefs, … (`tern` crate docs). Quote text arguments with double quotes; `#` starts a comment.',
+            'Send one raw command line, for the running app\'s own scenario commands that have no dedicated tool. stencil-app: theme, reset, stage, run, ff, hold, focus, open, close, bar, sidebar, review, camera, fit. tern: ready, run "<cmd>" (types into a shell), split, tab, palette, find, layout, alert, inbox, prefs, … (`tern` crate docs). Quote text arguments with double quotes; `#` starts a comment.',
          params: params({ command: z.string().describe('The command line, e.g. `view graph`') }),
          line: p => p.command,
       }),

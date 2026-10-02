@@ -1,3 +1,0 @@
-# Kraken staged at the `history` view.
-view history
-shot history

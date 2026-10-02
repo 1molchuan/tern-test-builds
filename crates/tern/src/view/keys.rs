@@ -81,6 +81,37 @@
 //! | ⌘O | open a file (the palette's Files scope: fuzzy over the focused pane's directory) |
 //! | ⌥⌘N | new note: an empty Markdown block beside the focused one, rendered, kept with the session (no file to name; closing it offers Undo) |
 //! | ⌘Z | while a closed note's Undo toast is up: bring the note back (else ⌘Z is the focused view's own) |
+//! | ⌥⌘G | new git block (on the focused pane's checkout, beside it) |
+//!
+//! **Git blocks.** While focus is in a git block, or in the Files pane's
+//! Changes or Refs tab, the git keys act on its repository ([`git`]; text
+//! fields keep the plain keys, undo/redo and back/forward):
+//!
+//! | keys | action |
+//! |---|---|
+//! | ⌘F | find in the open diff (the whole file: its code view's find bar), else search the graph (in the block) |
+//! | ⌘B | new branch |
+//! | ⌘Z / ⇧⌘Z (PCs: Ctrl+Z / Ctrl+Y) | undo / redo the last git operation |
+//! | ⌃- / ⌃⇧- (PCs: Alt+← / Alt+→) | back / forward through selections and opened diffs (also a two-finger swipe right / left) |
+//! | J / K, ↓ / ↑ | next / previous commit (in the block, no diff open) |
+//! | Space | peek at the selected commit / close the peek (in the block) |
+//! | W | select the working tree (the Changes tab) |
+//! | C | the commit composer's summary field |
+//! | R | refresh the repository |
+//! | / | filter the Refs tab |
+//! | Esc | close the commit peek, else the diff's find, the diff, the graph's search, the selection |
+//!
+//! While the repository has a file open in the diff surface:
+//!
+//! | keys | action |
+//! |---|---|
+//! | ⌥↓ / ⌥↑ | next / previous hunk (the whole file: change), rolling into the adjacent file |
+//! | ] / [ | next / previous changed file |
+//! | W / B / V | wrap long lines / whitespace: exact → ignore whitespace → ignore formatting / one hunk at a time |
+//! | E | edit the working-tree file in a file block |
+//! | S / U | stage / unstage the picked lines, else the current hunk in hunk view, else the file |
+//! | X | discard the picked lines, else the current hunk in hunk view (asks first) |
+//! | ⌦ ⌫ | discard the whole file (asks first) |
 //!
 //! **File blocks.** While a file block has focus, its view owns the editing
 //! keys (the table in `stencil_editor::keys`): copy/paste/cut, find and its
@@ -102,6 +133,9 @@
 //! | ⌘W | close the block (asks first with unsaved changes) |
 //! | Esc | close the open menu, rename field, preferences, find bar or glass HUD |
 //! | ⌘Q | quit |
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod git;
 
 use stencil_editor::{Mode, keys::Chord as CodeChord, markdown::keys::Chord as MarkdownChord};
 use stencil_ui::{
@@ -269,14 +303,16 @@ const fn is_tern(action: &Action) -> bool {
 }
 
 /// Whether `action` applies where focus is: editor chords in their views,
-/// file commands in file blocks, the chords that act on a terminal's
-/// content outside browser pages and file views, text editing where text
-/// is focused, find steps while the find bar is open, and what programs
-/// read (`text:`, Home/End) in a terminal.
+/// file commands in file blocks, git keys in git blocks and the Files
+/// pane's git tabs, the chords that act on a terminal's content outside
+/// browser pages, file views and git, text editing where text is focused,
+/// find steps while the find bar is open, and what programs read (`text:`,
+/// Home/End) in a terminal.
 fn applies(app: &Tern, action: &Action) -> bool {
 	let browser = super::browser::focused(app);
 	let file = super::file::focused(app).and_then(|id| app.session.pane(id)?.file().map(|b| b.mode));
 	let procs = super::procs::focused(app);
+	let git = in_git(app);
 	let grid = app
 		.ui
 		.focused()
@@ -302,13 +338,13 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::ToggleSource) => matches!(file, Some(Mode::Rendered | Mode::Source)),
 		Action::Run(Command::ToggleWrap) => file.is_some_and(Mode::is_code),
 		Action::Run(Command::NextChange | Command::PrevChange) => file.is_some(),
-		Action::Run(Command::InsertPath) => file.is_none_or(Mode::is_text) && !browser,
+		Action::Run(Command::InsertPath) => file.is_none_or(Mode::is_text) && !browser && !git,
 		// Images zoom with the font size keys.
 		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => {
 			file != Some(Mode::Image)
 		},
 		// A process block copies its selected rows and finds with its filter.
-		Action::Run(Command::Copy | Command::Find) => !browser && file.is_none(),
+		Action::Run(Command::Copy | Command::Find) => !browser && file.is_none() && !git,
 		Action::Run(
 			Command::Paste
 			| Command::PasteSelection
@@ -323,7 +359,9 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			| Command::OpenScrollback
 			| Command::Clear
 			| Command::Restart,
-		) => !browser && file.is_none() && !procs,
+		) => !browser && file.is_none() && !procs && !git,
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Action::Git(key) => git::applies(app, *key),
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
 		Action::Send(_) => grid,
 		Action::Edge(_) => {
@@ -336,6 +374,21 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		},
 		_ => true,
 	}
+}
+
+/// Whether focus is in a git block or the Files pane's Changes or Refs tab
+/// (the terminal's chords don't apply there).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn in_git(app: &Tern) -> bool {
+	let block = app.session.focused().is_some_and(|p| p.git().is_some())
+		&& !super::files::has_focus(app);
+	block || super::git::changes::has_focus(app) || super::git::refs::has_focus(app)
+}
+
+/// The web client and iOS have no git blocks.
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+const fn in_git(_: &Tern) -> bool {
+	false
 }
 
 /// Whether a focused grid hands `press` to the app (`TermHost::grid_keeps`):
@@ -445,6 +498,11 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	{
 		return;
 	}
+	// A git form dialog keeps every key (its fields, Esc, ↵).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if super::git::dialog::is_open(app) {
+		return;
+	}
 	// The HUD's slider takes its own keys; Esc still dismisses it when a
 	// press inside the HUD left the slider unfocused.
 	if super::glass::is_open(app) {
@@ -478,6 +536,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 							Key::Escape => {
 								super::panedrag::cancel(app)
 									|| menus::close(app)
+									|| git_escape(app)
 									|| prefs::escape(app)
 									|| close_find(app)
 							},
@@ -572,7 +631,22 @@ fn run(app: &mut Tern, action: Action) {
 			}
 		},
 		Action::Code(_) | Action::Markdown(_) => {},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Action::Git(key) => git::run(app, key),
 	}
+}
+
+/// Esc for git: cancels a ref drag, else closes the git transients
+/// ([`git::escape`]).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn git_escape(app: &mut Tern) -> bool {
+	super::git::refdrag::cancel(app) || git::escape(app)
+}
+
+/// The web client and iOS have no git blocks.
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+const fn git_escape(_: &mut Tern) -> bool {
+	false
 }
 
 /// Esc with the find bar open (and its field unfocused): closes it.

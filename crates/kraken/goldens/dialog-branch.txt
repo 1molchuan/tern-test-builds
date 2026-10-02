@@ -1,3 +1,0 @@
-# Kraken staged at the `dialog-branch` view.
-view dialog-branch
-shot dialog-branch

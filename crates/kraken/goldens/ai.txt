@@ -1,3 +1,0 @@
-# Kraken staged at the `ai` view.
-view ai
-shot ai

@@ -249,10 +249,9 @@
 .sf-agent-stats .tools .ico{width:12px;height:12px}
 .sf-agent-stats .model{display:inline-flex;align-items:center;gap:5px;color:var(--t2)}
 .sf-agent-stats .model .dot{width:6px;height:6px;border-radius:50%}
-/* the agent's self-estimated completion: a conic ring filled to --p */
+/* the agent's self-estimated completion: a 12px ring (meter.rs inline_ring) and its percent */
 .sf-agent-stats .done{display:inline-flex;align-items:center;gap:4px;color:var(--t2)}
-.sf-agent-stats .done .ring{width:10px;height:10px;border-radius:50%;background:conic-gradient(var(--accent) var(--p,0%),var(--l3) 0);
-  -webkit-mask:radial-gradient(circle,transparent 2.5px,#000 3px);mask:radial-gradient(circle,transparent 2.5px,#000 3px);transition:--p .4s var(--out)}
+.sf-agent-stats .done .arc{stroke:var(--accent)}
 /* wait job rows: the completion estimate is a short fixed-width bar before the clock */
 [data-role="omp.wait.job"] .sf-progress{flex:0 0 112px;gap:6px}
 .sf-agent-stats .cost{color:var(--sf-p-statusLineCost,var(--t2))}

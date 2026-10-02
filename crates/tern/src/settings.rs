@@ -790,7 +790,7 @@ pub enum CrossSessionClick {
 }
 
 /// Everything Tern remembers between launches.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
 	/// Appearance: follow the system, or always light or dark; it picks
@@ -952,6 +952,10 @@ pub struct Settings {
 	pub files:                FileSettings,
 	/// The Files pane (the file tree): shown, width, what it lists.
 	pub file_tree:            FileTreeSettings,
+	/// Git blocks: identity, signing, fetching, the AI, the graph and diff
+	/// views (Settings › Git).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub git:                  stencil_git::settings::GitSettings,
 	/// Keys bound over the defaults, by shortcut (`ctrl+a`): each replaces
 	/// every default binding of its keys (`view::keymap` names the
 	/// actions). Edited in `settings.json` or on the Keyboard page.
@@ -1151,6 +1155,8 @@ impl Default for Settings {
 			frame_latency:        2,
 			files:                FileSettings::default(),
 			file_tree:            FileTreeSettings::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			git:                  stencil_git::settings::GitSettings::default(),
 			keybinds:             BTreeMap::new(),
 			keymap:               KeymapPreset::default(),
 			keymap_prefix:        String::from(DEFAULT_PREFIX),

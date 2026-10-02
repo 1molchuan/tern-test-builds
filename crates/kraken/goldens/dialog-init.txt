@@ -1,3 +1,0 @@
-# Kraken staged at the `dialog-init` view.
-view dialog-init
-shot dialog-init

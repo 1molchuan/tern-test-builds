@@ -1,3 +1,0 @@
-# Comparing a changed SVG: both sides rasterized sharp at their zoom.
-view image-svg
-shot image-svg

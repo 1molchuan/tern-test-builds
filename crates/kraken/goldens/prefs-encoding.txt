@@ -1,3 +1,0 @@
-# Kraken staged at the `prefs-encoding` view.
-view prefs-encoding
-shot prefs-encoding

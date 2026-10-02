@@ -123,7 +123,7 @@ next line, and inline <kbd>html</kbd> stays literal.
 "#;
 
 /// The app-side shell the shape windows borrow: the panel (an app's
-/// `shell.css`), Kraken's sidebar filter and hairline branch foot, and a
+/// `shell.css`), a git sidebar's filter and hairline branch foot, and a
 /// stand-in diff stage.
 const SHAPE_CSS: &str = include_str!("gallery-shapes.css");
 
@@ -339,7 +339,7 @@ fn window(ui: &mut Ui<App>) -> NodeId {
 	ui!(ui, body =>
 		<div id="topbar">
 			<button class="icon-btn side-t" aria-label="Toggle sidebar"><i:sidebar/></button>
-			<span class="logo"><i:kraken/></span>
+			<span class="logo"><i:branch/></span>
 			<span class="slash">"/"</span>
 			<button class="tb-btn"><span class="ws-av">"KS"</span>"kv-scratch"</button>
 			<span class="slash">"/"</span>
@@ -361,7 +361,7 @@ fn stage(ui: &mut Ui<App>, panel: NodeId) {
 		"# Notes",
 		"",
 		"- Sidebar shapes land in the kit: list, navigator, docked tree, floating card.",
-		"- Kraken adopts the navigator; the rail stays for collapse.",
+		"- Git sidebars adopt the navigator; the rail stays for collapse.",
 	];
 	for (i, text) in lines.into_iter().enumerate() {
 		ui!(ui, r.lines =>
@@ -370,7 +370,7 @@ fn stage(ui: &mut Ui<App>, panel: NodeId) {
 	}
 }
 
-/// Kraken's hairline branch foot (`main ↑0 ↓0` over `No upstream · 1 commit`).
+/// A git sidebar's hairline branch foot (`main ↑0 ↓0` over `No upstream · 1 commit`).
 fn branch_foot(ui: &mut Ui<App>, parent: NodeId) {
 	ui!(ui, parent =>
 		<div class="g-foot">
@@ -386,7 +386,7 @@ fn collapse(ui: &mut Ui<App>) {
 	ui.add_class(root, "side-collapsed");
 }
 
-/// Docked tree (`html.side-docked` + [`TreePane`]): a Kraken-like ref tree
+/// Docked tree (`html.side-docked` + [`TreePane`]): a git ref tree
 /// flush inside the panel, with a folder, a closed folder, the checked-out
 /// branch, an attention badge and empty kinds.
 fn docked_tree(ui: &mut Ui<App>) {
@@ -586,7 +586,7 @@ fn dock(ui: &mut Ui<App>, collapsed: bool) {
 			.detail("main · 3 changes")
 			.pip(DockPip::Attention("3".into())),
 		DockItem::new("st", "stencil")
-			.detail("kraken/density · 2 behind")
+			.detail("example/density · 2 behind")
 			.pip(DockPip::Accent("↓2".into())),
 		DockItem::new("pi", "pi").detail("main"),
 		DockItem::new("ca", "can.ac")

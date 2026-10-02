@@ -106,6 +106,9 @@ impl Program {
 		if pane.procs().is_some() {
 			return Self::Monitor;
 		}
+		if pane.git().is_some() {
+			return Self::Git;
+		}
 		let app = pane
 			.term
 			.as_ref()

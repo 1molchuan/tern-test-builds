@@ -910,7 +910,7 @@ mod tests {
 	#[test]
 	fn xtgettcap_spells_the_query_values_the_way_kitty_does() {
 		let info = QueryInfo {
-			name:               Some("Kraken".to_owned()),
+			name:               Some("Example".to_owned()),
 			version:            Some("0.48.2".to_owned()),
 			allow_hyperlinks:   Some("ask".to_owned()),
 			font_family:        Some("Fira Code".to_owned()),
@@ -927,7 +927,7 @@ mod tests {
 			os_name:            Some("Darwin".to_owned()),
 		};
 		for (name, value) in [
-			("kitty-query-name", "Kraken"),
+			("kitty-query-name", "Example"),
 			("kitty-query-version", "0.48.2"),
 			("kitty-query-allow_hyperlinks", "ask"),
 			("kitty-query-font_family", "Fira Code"),

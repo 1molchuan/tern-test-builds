@@ -1,3 +1,0 @@
-# Kraken staged at the `dialog-clone` view.
-view dialog-clone
-shot dialog-clone

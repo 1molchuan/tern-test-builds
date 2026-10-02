@@ -60,6 +60,22 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
 .ft.collapsing>:not(.ft-grip){opacity:.4;transition:opacity .12s var(--ease)}
 .ft.offline .ft-body{opacity:.72}
 
+/* ---------- tabs: Files · Changes · Refs (view/files/mod.rs), shown only in a git checkout. A git tab's body (.ft-tab, styled by
+   git-inspector.css and the Refs tab's sheet) lies over the tree, which stays laid out but hidden (rows and scroll survive the switch);
+   the tree's header tools and filter are the Files tab's */
+.ft-tabs{height:30px;flex:none;display:none;align-items:center;gap:2px;padding:0 8px;box-shadow:inset 0 -1px 0 var(--l1)}
+.ft-tabs.on{display:flex}
+.ft-t{width:28px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--t3);transition:background .15s,color .15s}
+.ft-t .ico{width:14px;height:14px}
+.ft-t:hover{color:var(--t1);background:var(--l1)}
+.ft-t.on{color:var(--t1);background:var(--l2)}
+.ft-t:focus-visible{outline:none;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45)}
+.ft-tab{position:absolute;z-index:7;top:0;right:0;bottom:0;left:0;display:none;flex-direction:column;min-height:0;outline:none}
+.ft.t-changes .ft-tab.changes,.ft.t-refs .ft-tab.refs{display:flex}
+.ft.t-changes .ft-body,.ft.t-changes .ft-sticky,.ft.t-changes .ft-ta,.ft.t-changes .ft-state,
+.ft.t-refs .ft-body,.ft.t-refs .ft-sticky,.ft.t-refs .ft-ta,.ft.t-refs .ft-state{visibility:hidden}
+.ft.t-changes .ft-filter,.ft.t-refs .ft-filter,.ft.t-changes .ft-rv,.ft.t-refs .ft-rv{display:none}
+
 /* ---------- footer: git part · meta, a status line under the tree (hidden when both are empty) */
 .ft-foot{height:28px;flex:none;display:none;align-items:center;gap:8px;padding:0 12px;box-shadow:inset 0 1px 0 var(--l1);min-width:0}
 .ft-foot.on{display:flex}

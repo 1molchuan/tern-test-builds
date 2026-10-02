@@ -517,10 +517,13 @@ pub fn open_filter(app: &mut Tern) {
 	app.ui.select_input(input);
 }
 
-/// Keys with focus in the pane (not in the filter field or rename).
+/// Keys with focus in the pane (not in the filter field or rename), on
+/// the Files tab (a git tab's body handles its own).
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else { return };
-	if app.ui.closest(ev.target, "input").is_some() {
+	if app.ui.closest(ev.target, "input").is_some()
+		|| super::tab(app) != crate::filetree::FilesTab::Files
+	{
 		return;
 	}
 	if tree_key(app, &key, ev.mods, ev.time) {

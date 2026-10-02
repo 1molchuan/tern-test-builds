@@ -1,3 +1,0 @@
-# Kraken staged at the `dialog-confirm` view.
-view dialog-confirm
-shot dialog-confirm

@@ -1,3 +1,0 @@
-# Kraken staged at the `prefs-experimental` view.
-view prefs-experimental
-shot prefs-experimental

@@ -17,7 +17,9 @@
 //! [`appearance`]), Terminal (native program surfaces, the native prompt and
 //! its style picker with rendered samples ([`prompt`]), the built-in profile),
 //! Keyboard (every command's shortcuts, to unbind, record or reset;
-//! [`keyboard`]), Sessions
+//! [`keyboard`]), Git (desktop: git blocks' fetching, history, diffs,
+//! identities, SSH, signing, AI, and the focused repository's git-flow, LFS
+//! and sparse checkout; `git`), Sessions
 //! (the daemon, what reconnects at launch), Hosts (remote hosts and pinned
 //! host keys; [`hosts`]) and Advanced (`settings.json`, the config
 //! directory, omp's folder). The nav's search finds settings
@@ -33,6 +35,8 @@
 //! pane every key is the terminal's, and commands leave the sheet open.
 
 mod appearance;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+mod git;
 mod hosts;
 mod keyboard;
 mod pages;
@@ -64,6 +68,9 @@ pub enum Page {
 	Terminal,
 	/// Every shortcut.
 	Keyboard,
+	/// Git blocks and the focused repository.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Git,
 	/// The session daemon and launch.
 	Sessions,
 	/// Remote hosts and their keys.
@@ -74,6 +81,19 @@ pub enum Page {
 
 impl Page {
 	/// Every page in nav order.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub const ALL: [Self; 8] = [
+		Self::General,
+		Self::Appearance,
+		Self::Terminal,
+		Self::Keyboard,
+		Self::Git,
+		Self::Sessions,
+		Self::Hosts,
+		Self::Advanced,
+	];
+	/// Every page in nav order.
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 	pub const ALL: [Self; 7] = [
 		Self::General,
 		Self::Appearance,
@@ -91,6 +111,8 @@ impl Page {
 			Self::Appearance => "appearance",
 			Self::Terminal => "terminal",
 			Self::Keyboard => "keyboard",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Git => "git",
 			Self::Sessions => "sessions",
 			Self::Hosts => "hosts",
 			Self::Advanced => "advanced",
@@ -110,6 +132,8 @@ impl kit::Page for Page {
 			Self::Appearance => "Appearance",
 			Self::Terminal => "Terminal",
 			Self::Keyboard => "Keyboard",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Git => "Git",
 			Self::Sessions => "Sessions",
 			Self::Hosts => "Hosts",
 			Self::Advanced => "Advanced",
@@ -122,6 +146,8 @@ impl kit::Page for Page {
 			Self::Appearance => Icon::Sun,
 			Self::Terminal => Icon::Terminal,
 			Self::Keyboard => Icon::Keyboard,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Git => Icon::Branch,
 			Self::Sessions => Icon::Layers,
 			Self::Hosts => Icon::Server,
 			Self::Advanced => Icon::File,
@@ -134,6 +160,8 @@ impl kit::Page for Page {
 			Self::Appearance => "Themes and interface style",
 			Self::Terminal => "The terminal itself",
 			Self::Keyboard => "Keyboard shortcuts",
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Git => "Git blocks and repositories",
 			Self::Sessions => "Sessions that outlive the window",
 			Self::Hosts => "Remote hosts",
 			Self::Advanced => "Rendering, files and first-run offers",
@@ -156,6 +184,12 @@ impl kit::Page for Page {
 				 prefix then a key), × on a chord removes it. Search finds a command by name or by its \
 				 keys."
 			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Git => {
+				"How git blocks talk to your remotes, how much history they read and how diffs show; \
+				 who commits are signed as; and the focused repository's git-flow, LFS and sparse \
+				 checkout."
+			},
 			Self::Sessions => {
 				"A session daemon owns every program, so closing a window only disconnects it. It \
 				 quits by itself once no window and no program is left."
@@ -171,10 +205,18 @@ impl kit::Page for Page {
 	}
 }
 
+/// What the Git page's structure depends on ([`git::Key`]).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+type GitShape = git::Key;
+/// What the Git page's structure depends on: nothing without git blocks.
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+type GitShape = ();
+
 /// What the pages' structure depends on besides the page: every host's
-/// id and connection, whether the daemon is attached, and the appearance
-/// whose theme the gallery chooses.
-type Shape = (Vec<(u8, String)>, bool, bool);
+/// id and connection, whether the daemon is attached, the appearance
+/// whose theme the gallery chooses, and the Git page's repository and
+/// profiles.
+type Shape = (Vec<(u8, String)>, bool, bool, GitShape);
 
 /// The mounted preferences.
 #[derive(Default)]
@@ -199,6 +241,9 @@ pub struct Prefs {
 	/// The adapter the window renders with, once the driver said
 	/// ([`set_gpu`]).
 	gpu:     Option<stencil_ui::gfx::GpuInfo>,
+	/// The Git page's path pickers and AI key field.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub(crate) git: git::GitPrefs,
 }
 
 /// `settings` without what changes without restructuring the page: the
@@ -208,6 +253,8 @@ fn discrete(settings: &Settings) -> Settings {
 		shell: String::new(),
 		agent_command: String::new(),
 		prefs_width: 0,
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		git: git::discrete(&settings.git),
 		..settings.clone()
 	}
 }
@@ -274,14 +321,17 @@ impl PrefsApp for Tern {
 			})
 			.collect();
 		let attached = self.session.attached();
-		(hosts, attached, self.dark_slot())
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		let git = git::key(self);
+		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		let git = ();
+		(hosts, attached, self.dark_slot(), git)
 	}
 
 	fn groups(&self) -> Vec<Group<Page>> {
-		vec![
-			Group::new("App", vec![Page::General, Page::Appearance, Page::Terminal, Page::Keyboard]),
-			Group::new("System", vec![Page::Sessions, Page::Hosts, Page::Advanced]),
-		]
+		// The last three pages are the system's: Sessions, Hosts, Advanced.
+		let (app, system) = Page::ALL.split_at(Page::ALL.len() - 3);
+		vec![Group::new("App", app.to_vec()), Group::new("System", system.to_vec())]
 	}
 
 	fn build(&mut self, page: Page) {
@@ -291,10 +341,24 @@ impl PrefsApp for Tern {
 			Page::Appearance => appearance::build(self),
 			Page::Terminal => pages::terminal(self),
 			Page::Keyboard => keyboard::build(self),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Page::Git => git::build(self),
 			Page::Sessions => pages::sessions(self),
 			Page::Hosts => hosts::build(self),
 			Page::Advanced => pages::advanced(self),
 		}
+	}
+
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn showing(&mut self, page: Page) {
+		if page == Page::Git {
+			git::showing(self);
+		}
+	}
+
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	fn clearing(&mut self) {
+		git::clearing(self);
 	}
 
 	fn closed(&mut self) {

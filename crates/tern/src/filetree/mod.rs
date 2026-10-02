@@ -1,9 +1,10 @@
-//! The Files pane's state (the view is [`crate::view::files`]): the roots
-//! shown recently, each an arena tree with its visible rows, selection and
-//! filter; which root the active tab shows (it follows the focused block's
-//! project unless the tab pins one); the engines that list, watch and
-//! change files (in-process for this machine, the host's daemon for a
-//! remote one); undo history; and what survives restarts
+//! The Files pane's state (the view is [`crate::view::files`]): which of
+//! its tabs shows ([`FilesTab`]); the roots shown recently, each an arena
+//! tree with its visible rows, selection and filter; which root the active
+//! tab shows (it follows the focused block's project unless the tab pins
+//! one); the engines that list, watch and change files (in-process for
+//! this machine, the host's daemon for a remote one); undo history; and
+//! what survives restarts
 //! ([`persist`]).
 //!
 //! Nothing here blocks: requests go to an engine
@@ -18,6 +19,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use serde::{Deserialize, Serialize};
 use stencil_files::{
 	listing::{Flags, Kind, Listing},
 	model::{Flat, Load, NodeIx, Row, Splice, Tree, View},
@@ -47,6 +49,21 @@ pub const MATCH_CAP: usize = 5_000;
 /// cascade, a watcher storm) merges all its listings and rebuilds the rows
 /// once ([`apply_run`]).
 const SPLICED_RUN: usize = 4;
+
+/// The Files pane's tabs: the file tree, the repository's working-tree
+/// changes and its refs (the last two only while the pane follows a git
+/// checkout, `crate::view::git`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FilesTab {
+	/// The file tree.
+	#[default]
+	Files,
+	/// Staging and the commit composer.
+	Changes,
+	/// Branches, remotes, tags, stashes, worktrees and submodules.
+	Refs,
+}
 
 /// A root: a folder on a host.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -365,6 +382,9 @@ pub struct Files {
 	pub hold:           bool,
 	/// Polling instead of watching (automation: the "Not live" state).
 	pub polling:        bool,
+	/// The tab chosen (kept in `files.json`; read when the pane first
+	/// shows, [`restore_tab`]).
+	pub tab:            FilesTab,
 }
 
 impl Files {
@@ -666,6 +686,17 @@ pub fn save_state(session: &mut Session) {
 	};
 	let identity = host_identity(session, host);
 	remember(&mut session.files, &identity, 0);
+}
+
+/// Picks the tab the pane last showed (the pane's first show).
+pub fn restore_tab(session: &mut Session) {
+	session.files.tab = session.files.store.tab();
+}
+
+/// Shows `tab` and keeps the choice.
+pub fn set_tab(session: &mut Session, tab: FilesTab) {
+	session.files.tab = tab;
+	session.files.store.set_tab(tab);
 }
 
 /// Pins (or unpins with `None`) the active tab's root.

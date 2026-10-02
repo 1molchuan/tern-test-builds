@@ -1,3 +1,0 @@
-# Kraken staged at the `prefs-general` view.
-view prefs-general
-shot prefs-general

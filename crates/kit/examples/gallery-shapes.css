@@ -1,4 +1,4 @@
-/* gallery: the app-side shell the sidebar-shape windows borrow — the panel (an app's shell.css), Kraken's sidebar filter and hairline branch foot, a stand-in diff stage */
+/* gallery: the app-side shell the sidebar-shape windows borrow — the panel (an app's shell.css), a git sidebar's filter and hairline branch foot, a stand-in diff stage */
 #panel{position:fixed;top:var(--top);left:var(--side);right:8px;bottom:8px;z-index:10;display:flex;border-radius:var(--r-panel);background:var(--panel);overflow:hidden;
   box-shadow:0 1px 2px rgba(0,0,0,.04),0 30px 80px -40px rgba(24,30,70,.28);transition:left .5s var(--out)}
 [data-theme=dark] #panel{box-shadow:0 40px 120px -40px rgba(0,0,0,.9)}

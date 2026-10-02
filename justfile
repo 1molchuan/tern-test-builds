@@ -178,24 +178,6 @@ reel-oracle:
     bun tools/reel/oracle.ts
 
 # ---------------------------------------------------------------------------
-# Kraken
-# ---------------------------------------------------------------------------
-
-# Extra flags pass through, e.g. `just kraken . --control 0` for the automation endpoint.
-# Open Kraken, the git client, on the repository containing `dir` (default: the cwd).
-[group('kraken')]
-kraken dir=invocation_directory() *flags:
-    cargo run -p stencil-kraken --release --locked -- {{ dir }} {{ flags }}
-
-# Views (crates/kraken/goldens/<view>.txt) default to a standard set; `KRAKEN_SHOT_REPO` (default: the cwd)
-# and `KRAKEN_SHOT_OUT` (default: target/shots/kraken) pick the repository and output, e.g.
-# `KRAKEN_SHOT_REPO=/work/kraken-rs just kraken-shots graph palette palette-query`.
-# Render Kraken's offscreen captures (`<view>/<view>.png` + `<view>-dark.png` with layout JSON).
-[group('kraken')]
-kraken-shots *views:
-    cargo run -p stencil-kraken --locked -- shot {{ views }} --repo {{ env("KRAKEN_SHOT_REPO", invocation_directory()) }} --out {{ absolute_path(env("KRAKEN_SHOT_OUT", "target/shots/kraken")) }}
-
-# ---------------------------------------------------------------------------
 # Tern
 # ---------------------------------------------------------------------------
 

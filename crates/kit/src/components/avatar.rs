@@ -74,7 +74,7 @@ impl Avatar {
 }
 
 /// Up to two uppercase initials of a name (`Grace Hopper` → `GH`,
-/// `kraken-rs` → `KR`, `x` → `X`, empty → `?`).
+/// `example-rs` → `ER`, `x` → `X`, empty → `?`).
 pub fn initials(name: &str) -> String {
 	let words: Vec<&str> = name
 		.split(|c: char| c.is_whitespace() || matches!(c, '-' | '_' | '.' | '/'))
@@ -153,7 +153,7 @@ mod tests {
 	#[test]
 	fn initials_take_first_and_last_words() {
 		assert_eq!(initials("Grace Brewster Hopper"), "GH");
-		assert_eq!(initials("kraken-rs"), "KR");
+		assert_eq!(initials("example-rs"), "ER");
 		assert_eq!(initials("ada"), "AD");
 		assert_eq!(initials(""), "?");
 	}
