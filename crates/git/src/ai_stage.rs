@@ -13,8 +13,8 @@
 //! `git apply --cached` semantics); accepted untracked and binary files
 //! are staged whole — together one [`Op::StageSelection`].
 //!
-//! The judge is the configured chat-completions endpoint ([`ai::chat`]) asked
-//! for level probabilities as JSON; [`parse_level`] reads them.
+//! The judge is omp ([`ai::chat`]) asked for level probabilities as JSON;
+//! [`parse_level`] reads them.
 
 use std::{
 	fmt::Write as _,
@@ -50,8 +50,6 @@ const VERIFY_CANDIDATES: usize = 8;
 const VERIFY_CHARS: usize = 600;
 /// "None of these" probability at or above which nothing is staged.
 pub const NONE_THRESHOLD: f64 = 0.5;
-/// Completion budget of one judgment.
-const JUDGE_TOKENS: u32 = 200;
 
 /// What one unit is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -498,9 +496,6 @@ fn run(
 	if tracked.is_empty() && untracked.is_empty() {
 		return Err(String::from("No unstaged changes to filter"));
 	}
-	if !config.is_configured() {
-		return Err(String::from("AI is not configured"));
-	}
 	report(String::from("Reading changes…"));
 	let hunks = lines::unstaged_hunks(repo, tracked).map_err(|e| e.to_string())?;
 	let heads = untracked
@@ -526,7 +521,7 @@ fn run(
 							break;
 						}
 						let prompt = unit_prompt(instruction, &paths, &units[at]);
-						let score = ai::chat(config, UNIT_SYSTEM, &prompt, JUDGE_TOKENS)
+						let score = ai::chat(config, UNIT_SYSTEM, &prompt)
 							.map_err(|e| e.to_string())
 							.and_then(|reply| {
 								parse_level(&reply, "part_of_it")
@@ -557,7 +552,7 @@ fn run(
 	} else {
 		report(String::from("Verifying…"));
 		let picked: Vec<&Unit> = ranked.iter().map(|&at| &units[at]).collect();
-		let reply = ai::chat(config, UNIT_SYSTEM, &verify_prompt(instruction, &picked), JUDGE_TOKENS)
+		let reply = ai::chat(config, UNIT_SYSTEM, &verify_prompt(instruction, &picked))
 			.map_err(|e| e.to_string())?;
 		// An unreadable verification keeps the per-unit decisions.
 		Some(parse_level(&reply, "none").unwrap_or(0.0))

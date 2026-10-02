@@ -1,5 +1,11 @@
-//! The AI assistant: an OpenAI-compatible chat-completions client and the
-//! background worker that runs its requests off the UI thread.
+//! The AI assistant: commit help asked of omp, and the background worker
+//! that runs its requests off the UI thread.
+//!
+//! Every request is one chat completion ([`chat`]: a system and a user
+//! message) posted to the window's omp inference server ([`Omp`]), which
+//! brings the user's sign-ins, model roles and fallbacks, so nothing here
+//! holds a key; [`AiConfig::model`] is an omp model selector
+//! ([`DEFAULT_MODEL`]: omp's `commit` role, else its `smol` one).
 //!
 //! Three tasks: [`AiTask::Explain`] (published commits: intent, impact and
 //! affected components as concise Markdown), [`AiTask::Recompose`] (local
@@ -10,13 +16,7 @@
 //! so its messages match `omp commit`. Summaries are conventional-commit
 //! subjects of at most [`SUMMARY_LIMIT`] characters and bodies are wrapped
 //! at the same width. [`chat`] runs any other prompt (AI staging's
-//! judgments). The reply text is read from `/choices/0/message/content`
-//! (`OpenAI`) or a top-level `content` (Anthropic-style), either a string or an
-//! array of text parts.
-//!
-//! Without an endpoint the assistant is unconfigured: [`Ai::submit`] queues
-//! [`AiEvent::Unconfigured`] at once instead of making a request. The bearer
-//! key is optional (local servers need none).
+//! judgments).
 
 use std::{
 	collections::VecDeque,
@@ -30,91 +30,33 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-/// The model used when neither the environment nor the settings name one.
-pub const DEFAULT_MODEL: &str = "claude-sonnet-4-6";
+use crate::omp::{Omp, OmpError};
+
+/// The omp model selector used when the settings name none: omp's
+/// `commit` role, else its `smol` (fast) role.
+pub const DEFAULT_MODEL: &str = "@commit,@smol";
 
 /// The longest commit summary (and the body's wrap width), in characters.
 pub const SUMMARY_LIMIT: usize = 72;
 
-/// Environment variable naming the chat-completions URL.
-pub const ENDPOINT_ENV: &str = "TERN_AI_ENDPOINT";
-
-/// Environment variable holding the bearer key.
-pub const KEY_ENV: &str = "TERN_AI_API_KEY";
-
-/// Environment variable naming the model.
-pub const MODEL_ENV: &str = "TERN_AI_MODEL";
+/// How long one request may take (omp's start included).
+pub const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The longest patch sent in a prompt, in bytes; longer patches are cut.
 const MAX_PATCH: usize = 96 * 1024;
 
-/// Completion budget for one reply.
-const MAX_TOKENS: u32 = 1024;
-
-/// `User-Agent` of every outbound HTTP request.
-pub(crate) const USER_AGENT: &str = concat!("Tern/", env!("CARGO_PKG_VERSION"));
-
-/// Where and how to ask.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How to ask, and whom.
+#[derive(Clone, Debug)]
 pub struct AiConfig {
-	/// Full chat-completions URL; empty means unconfigured.
-	pub endpoint: String,
-	/// Bearer key; empty sends no `Authorization` header.
-	pub key:      String,
-	/// Model id.
-	pub model:    String,
-	/// Whole-request deadline (connect, send, generate, receive).
-	pub timeout:  Duration,
-}
-
-impl Default for AiConfig {
-	fn default() -> Self {
-		Self {
-			endpoint: String::new(),
-			key:      String::new(),
-			model:    String::from(DEFAULT_MODEL),
-			timeout:  Duration::from_secs(120),
-		}
-	}
-}
-
-impl AiConfig {
-	/// The configuration from `TERN_AI_ENDPOINT`, `TERN_AI_API_KEY` and
-	/// `TERN_AI_MODEL` alone.
-	pub fn from_env() -> Self {
-		Self::resolve(|key| std::env::var(key).ok(), "", "", "")
-	}
-
-	/// Each field from the environment `var` when set and non-empty, else
-	/// the given preference, else the default (no endpoint, no key,
-	/// [`DEFAULT_MODEL`]).
-	pub fn resolve(
-		var: impl Fn(&str) -> Option<String>,
-		endpoint: &str,
-		key: &str,
-		model: &str,
-	) -> Self {
-		let pick = |name: &str, preference: &str, default: &str| {
-			var(name)
-				.map(|value| value.trim().to_owned())
-				.filter(|value| !value.is_empty())
-				.or_else(|| Some(preference.trim().to_owned()).filter(|value| !value.is_empty()))
-				.unwrap_or_else(|| String::from(default))
-		};
-		Self {
-			endpoint: pick(ENDPOINT_ENV, endpoint, ""),
-			key: pick(KEY_ENV, key, ""),
-			model: pick(MODEL_ENV, model, DEFAULT_MODEL),
-			..Self::default()
-		}
-	}
-
-	/// Whether requests can be made (an endpoint is set).
-	pub fn is_configured(&self) -> bool {
-		!self.endpoint.trim().is_empty()
-	}
+	/// omp `--model` selector: a model (`sonnet`,
+	/// `anthropic/claude-sonnet-4-6`), a role (`@smol`) or a
+	/// comma-separated list whose first available entry wins.
+	pub model:   String,
+	/// The window's omp inference server.
+	pub omp:     Omp,
+	/// Deadline of one request.
+	pub timeout: Duration,
 }
 
 /// What to ask for.
@@ -162,8 +104,6 @@ pub enum AiReply {
 /// One finished request, delivered by [`Ai::drain`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AiEvent {
-	/// No endpoint is configured; nothing was sent.
-	Unconfigured,
 	/// The answer.
 	Reply(AiReply),
 	/// The request or its answer failed (display text).
@@ -173,63 +113,15 @@ pub enum AiEvent {
 /// A failed AI request.
 #[derive(Debug, thiserror::Error)]
 pub enum AiError {
-	/// Transport failure or timeout.
-	#[error("AI request failed: {0}")]
-	Transport(#[from] ureq::Error),
-	/// A non-2xx response, with the provider's error message when it sent one.
-	#[error("AI endpoint answered HTTP {status}{}", if .message.is_empty() { String::new() } else { format!(": {}", .message) })]
-	Status {
-		/// HTTP status.
-		status:  u16,
-		/// The provider's error text.
-		message: String,
-	},
-	/// The response was not JSON.
-	#[error("AI response is not JSON: {0}")]
-	Json(#[from] serde_json::Error),
-	/// The response carried no text.
-	#[error("AI response has no text")]
+	/// omp could not be asked or answered with an error.
+	#[error(transparent)]
+	Omp(#[from] OmpError),
+	/// The reply carried no text.
+	#[error("omp replied with nothing")]
 	NoContent,
 	/// The reply held no usable commit summary.
 	#[error("AI reply has no commit summary")]
 	NoSummary,
-}
-
-/// The HTTP agent for outbound requests (AI, avatars): rustls with the
-/// platform's trust store, `timeout` for the whole request (connecting
-/// within at most 10 s), non-2xx statuses returned as responses.
-pub(crate) fn http_agent(timeout: Duration) -> ureq::Agent {
-	let tls = TlsConfig::builder()
-		.provider(TlsProvider::Rustls)
-		.root_certs(RootCerts::PlatformVerifier)
-		.build();
-	ureq::Agent::config_builder()
-		.tls_config(tls)
-		.timeout_global(Some(timeout))
-		.timeout_connect(Some(timeout.min(Duration::from_secs(10))))
-		.http_status_as_error(false)
-		.user_agent(USER_AGENT)
-		.build()
-		.into()
-}
-
-/// The chat-completions request body for `task`.
-pub fn request_body(model: &str, task: &AiTask) -> Value {
-	let (system, user) = prompt(task);
-	chat_body(model, system, &user, MAX_TOKENS)
-}
-
-/// A chat-completions request body: one system and one user message.
-pub fn chat_body(model: &str, system: &str, user: &str, max_tokens: u32) -> Value {
-	json!({
-		"model": model,
-		"max_tokens": max_tokens,
-		"temperature": 0.2,
-		"messages": [
-			{"role": "system", "content": system},
-			{"role": "user", "content": user},
-		],
-	})
 }
 
 /// The system and user messages for `task`.
@@ -493,141 +385,60 @@ fn cut_patch(patch: &str) -> String {
 	format!("{}\n… patch truncated ({} bytes omitted)", &patch[..end], patch.len() - end)
 }
 
-/// Runs `task` against `config.endpoint` and parses the answer.
+/// Asks omp for `task` and parses the answer.
 pub fn complete(config: &AiConfig, task: &AiTask) -> Result<AiReply, AiError> {
-	let content = send(config, &request_body(&config.model, task))?;
+	let (system, user) = prompt(task);
+	let content = chat(config, system, &user)?;
 	parse_reply(task, &content)
-		.inspect_err(|error| tracing::warn!(error = %error, "unusable chat reply"))
+		.inspect_err(|error| tracing::warn!(error = %error, "unusable AI reply"))
 }
 
-/// Runs one system + user prompt against `config.endpoint`; the reply text.
-pub fn chat(
-	config: &AiConfig,
-	system: &str,
-	user: &str,
-	max_tokens: u32,
-) -> Result<String, AiError> {
-	send(config, &chat_body(&config.model, system, user, max_tokens))
-}
-
-/// The host of `url` (without scheme, credentials, path or query), for logs;
-/// empty when there is none.
-pub(crate) fn url_host(url: &str) -> &str {
-	let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-	let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-	authority.rsplit('@').next().unwrap_or_default()
-}
-
-/// Posts a chat-completions `body`; the reply text. Logs the request's
-/// host, model, status, latency and token counts, never its content.
-fn send(config: &AiConfig, body: &Value) -> Result<String, AiError> {
-	let host = url_host(config.endpoint.trim());
-	let _span = tracing::debug_span!("ai_request", host, model = %config.model).entered();
+/// Asks omp one system + user prompt; the reply text.
+///
+/// Blocks until omp answers or [`AiConfig::timeout`] passes. Logs the model
+/// asked for, the one that answered and the latency, never the content.
+pub fn chat(config: &AiConfig, system: &str, user: &str) -> Result<String, AiError> {
+	let _span = tracing::debug_span!("ai_request", model = %config.model).entered();
 	let started = Instant::now();
-	let result = post(config, body);
-	match &result {
-		Ok(_) => {
+	let body = json!({
+		"model": config.model,
+		"stream": false,
+		"messages": [
+			{ "role": "system", "content": system },
+			{ "role": "user", "content": user },
+		],
+	});
+	let result = config
+		.omp
+		.post("/v1/chat/completions", &body, config.timeout)
+		.map_err(AiError::from)
+		.and_then(|reply| {
+			let answered_by = reply
+				.get("model")
+				.and_then(Value::as_str)
+				.unwrap_or_default();
 			tracing::debug!(
-				host,
 				model = %config.model,
+				answered_by,
 				elapsed = ?started.elapsed(),
-				"chat request answered"
+				"omp answered"
 			);
-		},
-		Err(AiError::Status { status, .. }) => {
-			tracing::warn!(
-				host,
-				model = %config.model,
-				status,
-				elapsed = ?started.elapsed(),
-				"chat request refused"
-			);
-		},
-		Err(error) => {
-			tracing::warn!(
-				host,
-				model = %config.model,
-				error = %error,
-				elapsed = ?started.elapsed(),
-				"chat request failed"
-			);
-		},
+			reply
+				.pointer("/choices/0/message/content")
+				.and_then(Value::as_str)
+				.filter(|text| !text.trim().is_empty())
+				.map(str::to_owned)
+				.ok_or(AiError::NoContent)
+		});
+	if let Err(error) = &result {
+		tracing::warn!(
+			model = %config.model,
+			error = %error,
+			elapsed = ?started.elapsed(),
+			"omp request failed"
+		);
 	}
 	result
-}
-
-/// [`send`] without the logging.
-fn post(config: &AiConfig, body: &Value) -> Result<String, AiError> {
-	let body = body.to_string();
-	let agent = http_agent(config.timeout);
-	let mut request = agent
-		.post(config.endpoint.trim())
-		.header("Content-Type", "application/json")
-		.header("Accept", "application/json");
-	let key = config.key.trim();
-	if !key.is_empty() {
-		request = request.header("Authorization", format!("Bearer {key}"));
-	}
-	let mut response = request.send(body)?;
-	let status = response.status().as_u16();
-	let bytes = response.body_mut().read_to_vec()?;
-	if !(200..300).contains(&status) {
-		return Err(AiError::Status { status, message: error_message(&bytes) });
-	}
-	let envelope: Value = serde_json::from_slice(&bytes)?;
-	tracing::debug!(
-		status,
-		response_bytes = bytes.len(),
-		prompt_tokens = envelope
-			.pointer("/usage/prompt_tokens")
-			.and_then(serde_json::Value::as_u64),
-		completion_tokens = envelope
-			.pointer("/usage/completion_tokens")
-			.and_then(serde_json::Value::as_u64),
-		"chat response"
-	);
-	reply_content(&envelope).ok_or(AiError::NoContent)
-}
-
-/// The provider's error text from a failed response body: `/error/message`,
-/// a top-level `message` or `error` string, else the start of the body.
-fn error_message(bytes: &[u8]) -> String {
-	let text = String::from_utf8_lossy(bytes);
-	let from_json = serde_json::from_str::<Value>(&text).ok().and_then(|value| {
-		[value.pointer("/error/message"), value.get("message"), value.get("error")]
-			.into_iter()
-			.flatten()
-			.find_map(Value::as_str)
-			.map(str::to_owned)
-	});
-	from_json.unwrap_or_else(|| text.trim().chars().take(200).collect())
-}
-
-/// The reply text of a chat-completions envelope: `/choices/0/message/content`
-/// or a top-level `content`, each a string or an array of text parts.
-pub fn reply_content(envelope: &Value) -> Option<String> {
-	envelope
-		.pointer("/choices/0/message/content")
-		.and_then(text_of)
-		.or_else(|| envelope.get("content").and_then(text_of))
-}
-
-/// A string, or the concatenated `text` of an array of parts; `None` when
-/// blank.
-fn text_of(value: &Value) -> Option<String> {
-	let text = match value {
-		Value::String(text) => text.clone(),
-		Value::Array(parts) => parts
-			.iter()
-			.filter_map(|part| {
-				part
-					.as_str()
-					.or_else(|| part.get("text").and_then(Value::as_str))
-			})
-			.collect(),
-		_ => return None,
-	};
-	(!text.trim().is_empty()).then_some(text)
 }
 
 /// Interprets the reply text for `task`.
@@ -814,7 +625,7 @@ pub struct Ai {
 
 impl Ai {
 	/// Starts the worker; `wake` runs (on the worker thread, or the caller's
-	/// for [`AiEvent::Unconfigured`]) after each event is queued.
+	/// when the worker is gone) after each event is queued.
 	///
 	/// # Panics
 	/// When the operating system cannot start a thread.
@@ -826,7 +637,7 @@ impl Ai {
 		std::thread::Builder::new()
 			.name(String::from("git-ai"))
 			.spawn(move || {
-				tracing::debug!("chat worker started");
+				tracing::debug!("AI worker started");
 				for job in receiver {
 					let event = match complete(&job.config, &job.task) {
 						Ok(reply) => AiEvent::Reply(reply),
@@ -835,7 +646,7 @@ impl Ai {
 					thread_inbox.lock().push_back((job.ticket, event));
 					thread_wake();
 				}
-				tracing::debug!("chat worker stopped");
+				tracing::debug!("AI worker stopped");
 			})
 			.expect("spawn the git-ai thread");
 		Self { jobs, inbox, wake, config, next: AtomicU64::new(1) }
@@ -851,20 +662,15 @@ impl Ai {
 		&self.config
 	}
 
-	/// Queues `task`; returns its ticket (monotonic). When unconfigured the
-	/// ticket's [`AiEvent::Unconfigured`] is queued immediately.
+	/// Queues `task`; returns its ticket (monotonic).
 	pub fn submit(&self, task: AiTask) -> u64 {
 		let ticket = self.next.fetch_add(1, Ordering::Relaxed);
 		let job = Job { ticket, config: self.config.clone(), task };
-		let event = if job.config.is_configured() {
-			if self.jobs.send(job).is_ok() {
-				return ticket;
-			}
-			tracing::warn!(ticket, "the AI worker stopped; dropping the request");
-			AiEvent::Failed(String::from("the AI worker stopped"))
-		} else {
-			AiEvent::Unconfigured
-		};
+		if self.jobs.send(job).is_ok() {
+			return ticket;
+		}
+		tracing::warn!(ticket, "the AI worker stopped; dropping the request");
+		let event = AiEvent::Failed(String::from("the AI worker stopped"));
 		self.inbox.lock().push_back((ticket, event));
 		(self.wake)();
 		ticket
@@ -878,81 +684,33 @@ impl Ai {
 
 #[cfg(test)]
 mod tests {
-	use std::{
-		io::{BufRead, BufReader, Read, Write},
-		net::TcpListener,
-		thread::JoinHandle,
-	};
-
 	use super::*;
 
-	/// Serves one HTTP request on a loopback port with `status` and `body`;
-	/// the handle yields the raw request (head and body).
-	fn serve(status: u16, body: &'static str) -> (String, JoinHandle<String>) {
-		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-		let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
-		let handle = std::thread::spawn(move || {
-			let (stream, _) = listener.accept().unwrap();
-			let mut reader = BufReader::new(stream);
-			let mut head = String::new();
-			let mut length = 0;
-			loop {
-				let mut line = String::new();
-				reader.read_line(&mut line).unwrap();
-				if let Some((name, value)) = line.split_once(':')
-					&& name.eq_ignore_ascii_case("content-length")
-				{
-					length = value.trim().parse().unwrap();
-				}
-				head.push_str(&line);
-				if line == "\r\n" || line.is_empty() {
-					break;
-				}
-			}
-			let mut request = vec![0; length];
-			reader.read_exact(&mut request).unwrap();
-			let response = format!(
-				"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: \
-				 {}\r\nConnection: close\r\n\r\n{body}",
-				body.len()
-			);
-			reader.get_mut().write_all(response.as_bytes()).unwrap();
-			head + &String::from_utf8(request).unwrap()
-		});
-		(url, handle)
-	}
-
-	/// A configuration pointing at `url`.
-	fn config(url: &str, key: &str) -> AiConfig {
+	/// Asks the stand-in omp server ([`crate::omp::tests::fake`]) for `model`.
+	#[cfg(unix)]
+	fn fake(model: &str) -> AiConfig {
 		AiConfig {
-			endpoint: url.to_owned(),
-			key:      key.to_owned(),
-			model:    String::from("test-model"),
-			timeout:  Duration::from_secs(10),
+			model:   model.to_owned(),
+			omp:     crate::omp::tests::fake(),
+			timeout: Duration::from_secs(10),
 		}
 	}
 
-	/// A Recompose task.
-	fn recompose() -> AiTask {
-		AiTask::Recompose {
-			subject: String::from("wip"),
+	/// An Explain task.
+	#[cfg(unix)]
+	fn explain() -> AiTask {
+		AiTask::Explain {
+			subject: String::from("Add main"),
 			body:    String::new(),
 			patch:   String::from("+fn main() {}"),
 		}
 	}
 
 	#[test]
-	fn request_body_has_model_and_system_user_messages() {
-		let body = request_body("m", &recompose());
-		assert_eq!(body["model"], "m");
-		let messages = body["messages"].as_array().unwrap();
-		assert_eq!(messages.len(), 2);
-		assert_eq!(messages[0]["role"], "system");
-		assert_eq!(messages[1]["role"], "user");
-		let user = messages[1]["content"].as_str().unwrap();
-		assert!(user.contains("Subject: wip"));
-		assert!(user.contains("+fn main() {}"));
-		assert!(user.contains("\"summary\""));
+	#[cfg(unix)]
+	fn complete_reads_the_chat_reply() {
+		let reply = complete(&fake("@smol"), &explain()).unwrap();
+		assert_eq!(reply, AiReply::Explanation(String::from("answer from @smol")));
 	}
 
 	#[test]
@@ -963,31 +721,6 @@ mod tests {
 		let (kept, marker) = cut.rsplit_once('\n').unwrap();
 		assert!(kept.ends_with("+line"));
 		assert!(marker.starts_with("… patch truncated"));
-	}
-
-	#[test]
-	fn resolve_prefers_environment_then_settings_then_default() {
-		let env = |key: &str| (key == MODEL_ENV).then(|| String::from("env-model"));
-		let config = AiConfig::resolve(env, " https://x/v1 ", "", "pref-model");
-		assert_eq!(config.endpoint, "https://x/v1");
-		assert_eq!(config.model, "env-model");
-		assert_eq!(config.key, "");
-		assert!(config.is_configured());
-		let config = AiConfig::resolve(|_| None, "", "", "");
-		assert_eq!(config.model, DEFAULT_MODEL);
-		assert!(!config.is_configured());
-	}
-
-	#[test]
-	fn reply_content_reads_openai_and_top_level_shapes() {
-		let openai = json!({"choices": [{"message": {"content": "hi"}}]});
-		assert_eq!(reply_content(&openai).as_deref(), Some("hi"));
-		let parts =
-			json!({"content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]});
-		assert_eq!(reply_content(&parts).as_deref(), Some("ab"));
-		let top = json!({"choices": [{"message": {"content": null}}], "content": "top"});
-		assert_eq!(reply_content(&top).as_deref(), Some("top"));
-		assert_eq!(reply_content(&json!({"choices": []})), None);
 	}
 
 	#[test]
@@ -1089,81 +822,22 @@ mod tests {
 	}
 
 	#[test]
-	fn complete_posts_json_with_bearer_and_parses_the_message() {
-		let (url, server) = serve(
-			200,
-			r#"{"choices":[{"message":{"role":"assistant","content":"```json\n{\"summary\":\"feat: add main\",\"body\":\"Adds an entry point.\"}\n```"}}]}"#,
-		);
-		let reply = complete(&config(&url, "sekret"), &recompose()).unwrap();
-		assert_eq!(reply, AiReply::Message {
-			summary: String::from("feat: add main"),
-			body:    String::from("Adds an entry point."),
-		});
-		let request = server.join().unwrap();
-		assert!(request.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"));
-		let lower = request.to_ascii_lowercase();
-		assert!(lower.contains("authorization: bearer sekret\r\n"));
-		assert!(lower.contains("content-type: application/json\r\n"));
-		let (_, body) = request.split_once("\r\n\r\n").unwrap();
-		let body: Value = serde_json::from_str(body).unwrap();
-		assert_eq!(body, request_body("test-model", &recompose()));
-	}
-
-	#[test]
-	fn complete_without_key_sends_no_authorization() {
-		let (url, server) = serve(200, r#"{"content":[{"type":"text","text":"**Intent** …"}]}"#);
-		let task = AiTask::Explain {
-			subject: String::from("s"),
-			body:    String::new(),
-			patch:   String::new(),
-		};
-		let reply = complete(&config(&url, ""), &task).unwrap();
-		assert_eq!(reply, AiReply::Explanation(String::from("**Intent** …")));
-		assert!(
-			!server
-				.join()
-				.unwrap()
-				.to_ascii_lowercase()
-				.contains("authorization:")
-		);
-	}
-
-	#[test]
-	fn complete_reports_status_with_provider_message() {
-		let (url, server) = serve(401, r#"{"error":{"message":"invalid key"}}"#);
-		let error = complete(&config(&url, "bad"), &recompose()).unwrap_err();
-		assert_eq!(error.to_string(), "AI endpoint answered HTTP 401: invalid key");
-		server.join().unwrap();
-	}
-
-	#[test]
-	fn unconfigured_submit_queues_an_immediate_event() {
-		let woken = Arc::new(AtomicU64::new(0));
-		let counter = Arc::clone(&woken);
-		let ai = Ai::spawn(AiConfig::default(), move || {
-			counter.fetch_add(1, Ordering::Relaxed);
-		});
-		let ticket = ai.submit(recompose());
-		assert_eq!(ai.drain(), vec![(ticket, AiEvent::Unconfigured)]);
-		assert_eq!(woken.load(Ordering::Relaxed), 1);
-		assert!(ai.drain().is_empty());
-	}
-
-	#[test]
-	fn worker_answers_in_order_and_wakes() {
-		let (url, server) = serve(200, r#"{"choices":[{"message":{"content":"Explained."}}]}"#);
+	#[cfg(unix)]
+	fn worker_answers_off_thread_and_wakes() {
 		let (sender, woken) = kanal::unbounded();
-		let ai = Ai::spawn(config(&url, ""), move || {
+		let ai = Ai::spawn(fake("@smol"), move || {
 			let _ = sender.send(());
 		});
-		let task =
-			AiTask::Explain { subject: String::new(), body: String::new(), patch: String::new() };
-		let ticket = ai.submit(task);
+		let ticket = ai.submit(explain());
 		woken.recv_timeout(Duration::from_secs(10)).unwrap();
-		assert_eq!(ai.drain(), vec![(
-			ticket,
-			AiEvent::Reply(AiReply::Explanation(String::from("Explained.")))
-		)]);
-		server.join().unwrap();
+		let events = ai.drain();
+		assert!(
+			matches!(
+				events.as_slice(),
+				[(t, AiEvent::Reply(AiReply::Explanation(text)))]
+					if *t == ticket && text == "answer from @smol"
+			),
+			"{events:?}"
+		);
 	}
 }

@@ -31,8 +31,10 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use stencil_color::{PremulRgba, PremulRgba8};
 use stencil_image::{Bitmap, Format, Limits};
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-use crate::ai::http_agent;
+/// `User-Agent` of every avatar and API request.
+const USER_AGENT: &str = concat!("Tern/", env!("CARGO_PKG_VERSION"));
 
 /// Avatar edge length in pixels.
 pub const SIZE: u32 = 64;
@@ -384,6 +386,32 @@ fn lookup_github(
 	}
 }
 
+/// The HTTP agent of one fetch thread: rustls with the platform's trust
+/// store, `timeout` for the whole request (connecting within at most
+/// 10 s), non-2xx statuses returned as responses.
+fn http_agent(timeout: Duration) -> ureq::Agent {
+	let tls = TlsConfig::builder()
+		.provider(TlsProvider::Rustls)
+		.root_certs(RootCerts::PlatformVerifier)
+		.build();
+	ureq::Agent::config_builder()
+		.tls_config(tls)
+		.timeout_global(Some(timeout))
+		.timeout_connect(Some(timeout.min(Duration::from_secs(10))))
+		.http_status_as_error(false)
+		.user_agent(USER_AGENT)
+		.build()
+		.into()
+}
+
+/// The host of `url` (without scheme, credentials, path or query), for logs;
+/// empty when there is none.
+fn url_host(url: &str) -> &str {
+	let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+	let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+	authority.rsplit('@').next().unwrap_or_default()
+}
+
 /// `GET url` with `headers`: `(status, body)`, or `None` on a transport
 /// failure (which pauses the network for [`OFFLINE_PAUSE`]).
 fn get(
@@ -393,7 +421,7 @@ fn get(
 	headers: &[(&str, &str)],
 ) -> Option<(u16, Vec<u8>)> {
 	let started = Instant::now();
-	let host = crate::ai::url_host(url);
+	let host = url_host(url);
 	let mut request = agent.get(url);
 	for (name, value) in headers {
 		request = request.header(*name, *value);

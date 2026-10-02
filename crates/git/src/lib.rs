@@ -33,6 +33,7 @@ pub mod graph;
 pub mod lines;
 pub mod model;
 pub mod notes;
+pub mod omp;
 pub mod ops;
 pub mod read;
 pub mod repo;

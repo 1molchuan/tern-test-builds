@@ -357,7 +357,7 @@ pub enum AiState {
 		/// Body.
 		body:    String,
 	},
-	/// It failed or is not configured.
+	/// It failed (why, for display).
 	Failed(String),
 }
 

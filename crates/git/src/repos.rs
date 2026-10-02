@@ -1,5 +1,5 @@
 //! Every open repository of a window, keyed by its root, with the
-//! notifications, the AI provider and clone/init jobs they share.
+//! notifications, the AI assistant and clone/init jobs they share.
 //!
 //! Views never mutate state from background results: workers, the AI thread
 //! and clone/init threads only queue results and wake the window;
@@ -25,13 +25,11 @@ use crate::{
 	ai::{Ai, AiEvent, AiReply, AiTask},
 	model::{PullMode, Scope, Whitespace},
 	notes::{Level, Notes},
+	omp::{self, Omp},
 	ops::Op,
 	repo::{AiAsk, AiState, Quiet, RepoSession},
 	settings::GitSettings,
 };
-
-/// The note detail shown when an AI action runs without a provider.
-const AI_UNCONFIGURED: &str = "set an endpoint in Settings › Git › AI or TERN_AI_ENDPOINT";
 
 /// One open repository.
 struct Entry {
@@ -93,7 +91,7 @@ pub struct Repos {
 	pub version:  u64,
 	/// Open repositories by root.
 	entries:      BTreeMap<PathBuf, Entry>,
-	/// The AI provider.
+	/// The AI assistant.
 	ai:           Ai,
 	/// AI tickets in flight: (ticket, repository root).
 	ai_tickets:   Vec<(u64, PathBuf)>,
@@ -116,14 +114,21 @@ pub struct Repos {
 
 impl Repos {
 	/// Starts with no repository open. `cache` is where snapshot caches
-	/// live; `None` caches nothing (ephemeral, headless sessions).
-	pub fn new(settings: &GitSettings, waker: Waker, cache: Option<PathBuf>) -> Self {
+	/// live; `None` caches nothing (ephemeral, headless sessions). The AI
+	/// assistant asks one omp inference server, found and run in the
+	/// environment `omp_env` resolves.
+	pub fn new(
+		settings: &GitSettings,
+		waker: Waker,
+		cache: Option<PathBuf>,
+		omp_env: omp::Env,
+	) -> Self {
 		Self {
 			notes: Notes::default(),
 			creating: None,
 			version: 1,
 			entries: BTreeMap::new(),
-			ai: Ai::spawn(settings.ai_config(), waker.callback()),
+			ai: Ai::spawn(settings.ai_config(&Omp::new(omp_env)), waker.callback()),
 			ai_tickets: Vec::new(),
 			created: Arc::new(Mutex::new(Vec::new())),
 			found: BTreeMap::new(),
@@ -145,7 +150,7 @@ impl Repos {
 		&self.settings
 	}
 
-	/// Applies changed settings: git configuration, the AI provider, the
+	/// Applies changed settings: git configuration, the AI model, the
 	/// history depth and diff whitespace, in every repository.
 	pub fn configure(&mut self, settings: &GitSettings) {
 		self.settings = settings.clone();
@@ -162,7 +167,7 @@ impl Repos {
 			entry.repo.limit = entry.repo.limit.max(settings.commit_limit());
 			entry.repo.set_whitespace(settings.diff_whitespace);
 		}
-		self.ai.configure(settings.ai_config());
+		self.ai.configure(settings.ai_config(&self.ai.config().omp));
 		// A directory git could not read may read with another executable.
 		self.found.retain(|_, found| found.is_ok());
 		self.touch();
@@ -415,41 +420,21 @@ impl Repos {
 
 	// ------------------------------------------------------------------ ai
 
-	/// Whether an AI provider is configured; notes how to configure one
-	/// when not.
-	fn ai_ready(&mut self) -> bool {
-		let ready = self.ai.config().is_configured();
-		if !ready {
-			tracing::debug!("an AI action needs a provider and none is configured");
-			self
-				.notes
-				.push(Level::Info, "AI is not configured", AI_UNCONFIGURED);
-		}
-		ready
-	}
-
 	/// Asks the AI about the selected commit of `root`.
 	pub fn ask_ai_commit(&mut self, root: &Path) {
-		if self.ai_ready()
-			&& let Some(repo) = self.get_mut(root)
-		{
+		if let Some(repo) = self.get_mut(root) {
 			repo.ask_ai_commit();
 		}
 	}
 
 	/// Asks the AI for a message for the staged changes of `root`.
 	pub fn ask_ai_compose(&mut self, root: &Path) {
-		if self.ai_ready() {
-			self.with(root, |repo, notes| repo.ask_ai_compose(notes));
-		}
+		self.with(root, |repo, notes| repo.ask_ai_compose(notes));
 	}
 
 	/// Starts AI-assisted staging of `root`'s unstaged changes against
 	/// `instruction` ([`crate::ai_stage`]).
 	pub fn ai_stage(&mut self, root: &Path, instruction: &str) {
-		if !self.ai_ready() {
-			return;
-		}
 		let (ai, git, wake) =
 			(self.ai.config().clone(), self.settings.git_config(), self.waker.callback());
 		self.with(root, |repo, notes| repo.ai_stage(instruction, ai, git, wake, notes));
@@ -485,7 +470,6 @@ impl Repos {
 			};
 			let (_, root) = self.ai_tickets.remove(at);
 			let state = match event {
-				AiEvent::Unconfigured => AiState::Failed(String::from("AI is not configured")),
 				AiEvent::Failed(error) => AiState::Failed(error),
 				AiEvent::Reply(AiReply::Explanation(text)) => AiState::Text(text),
 				AiEvent::Reply(AiReply::Message { summary, body }) => {

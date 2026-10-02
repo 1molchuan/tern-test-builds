@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	Encoding, GitConfig, Identity, Ssh,
-	ai::AiConfig,
+	ai::{self, AiConfig, DEFAULT_MODEL},
 	model::{PullMode, Whitespace},
+	omp::Omp,
 	ops::Gitflow,
 };
 
@@ -126,13 +127,10 @@ pub struct GitSettings {
 	/// File lists as a directory tree (else flat paths).
 	pub path_tree:            bool,
 
-	// AI (the `TERN_AI_*` environment variables take precedence).
-	/// Chat-completions URL; empty leaves AI unconfigured.
-	pub ai_endpoint: String,
-	/// Model id; empty uses the default model.
-	pub ai_model:    String,
-	/// Bearer key; empty sends no `Authorization` header.
-	pub ai_key:      String,
+	// AI.
+	/// omp model selector the AI help runs on; empty uses
+	/// [`DEFAULT_MODEL`].
+	pub ai_model: String,
 }
 
 impl Default for GitSettings {
@@ -174,9 +172,7 @@ impl Default for GitSettings {
 			diff_wrap:                false,
 			diff_whitespace:          Whitespace::Exact,
 			path_tree:                false,
-			ai_endpoint:              String::new(),
 			ai_model:                 String::new(),
-			ai_key:                   String::new(),
 		}
 	}
 }
@@ -222,15 +218,19 @@ impl GitSettings {
 			.filter(|identity| !identity.name.trim().is_empty() && !identity.email.trim().is_empty())
 	}
 
-	/// The AI provider settings: `TERN_AI_*` environment variables, then
-	/// these preferences, then the default model.
-	pub fn ai_config(&self) -> AiConfig {
-		AiConfig::resolve(
-			|key| std::env::var(key).ok(),
-			&self.ai_endpoint,
-			&self.ai_key,
-			&self.ai_model,
-		)
+	/// How the AI help asks `omp`: [`Self::ai_model`] (empty:
+	/// [`DEFAULT_MODEL`]).
+	pub fn ai_config(&self, omp: &Omp) -> AiConfig {
+		let model = self.ai_model.trim();
+		AiConfig {
+			model:   String::from(if model.is_empty() {
+				DEFAULT_MODEL
+			} else {
+				model
+			}),
+			omp:     omp.clone(),
+			timeout: ai::TIMEOUT,
+		}
 	}
 
 	/// The history depth to load first (a hand-edited depth below
