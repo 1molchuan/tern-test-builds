@@ -1705,7 +1705,7 @@ fn grip_down(app: &mut Tern, id: u64, ev: &mut Event, col: Col) {
 }
 
 /// Resizes the column under git block `id`'s held grip.
-fn grip_move(app: &mut Tern, id: u64, ev: &mut Event) {
+fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(r) = graph(&app.stage, id).and_then(|g| g.resize) else {
 		return;
 	};
@@ -1722,7 +1722,7 @@ fn grip_move(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// Ends git block `id`'s grip drag and persists the widths (every graph
 /// takes them at the render).
-fn grip_up(app: &mut Tern, id: u64, ev: &mut Event) {
+fn grip_up(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(g) = graph_mut(&mut app.stage, id) else {
 		return;
 	};

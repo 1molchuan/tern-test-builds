@@ -1,14 +1,20 @@
-//! Virtualized file lists: a commit's, a range's (the git block's
-//! inspector), and the working tree's unstaged and staged changes (the
-//! Changes tab), flat (dim directory + name) or as a folder tree
-//! (single-child folder chains compacted, folders collapsible).
+//! Virtualized file lists for commits, ranges and the working tree.
+//!
+//! They serve a commit's, a range's (the git block's inspector), and the
+//! working tree's unstaged and staged changes (the Changes tab), flat (dim
+//! directory + name) or as a folder tree (single-child folder chains
+//! compacted, folders collapsible).
 //!
 //! A list is a host of the full height inside its sheet's scroller; only
 //! the rows in (and near) the scroller's viewport are mounted, in chunks,
 //! re-filled when the viewport, the items or the marks (the open file,
 //! checked paths) change.
 
-use std::{collections::BTreeMap, path::PathBuf, rc::Rc};
+use std::{
+	collections::{BTreeMap, HashSet},
+	path::PathBuf,
+	rc::Rc,
+};
 
 use rustc_hash::FxHashSet;
 use stencil_git::{
@@ -91,7 +97,7 @@ pub struct Lists {
 	/// The scroller the lists are in.
 	pub scroll: NodeId,
 	/// The lists, top to bottom.
-	lists:      Vec<List>,
+	all:        Vec<List>,
 	/// Collapsed folder keys (list prefix + folder path).
 	closed:     FxHashSet<String>,
 }
@@ -99,7 +105,7 @@ pub struct Lists {
 impl Lists {
 	/// Forgets the mounted lists (the sheet is rebuilding).
 	pub fn clear(&mut self) {
-		self.lists.clear();
+		self.all.clear();
 	}
 }
 
@@ -260,15 +266,16 @@ struct Dir<'a> {
 	count: usize,
 }
 
-/// The rows of `entries`: in path order when flat, else a folder tree
-/// (folders first, each level sorted by name, single-child folder chains
-/// compacted) with the folders in `closed` (keys `prefix + path`) hiding
-/// their contents.
-pub fn flatten(
+/// The rows of `entries`: in path order when flat, else a folder tree.
+///
+/// The tree has folders first, each level sorted by name, single-child
+/// folder chains compacted, and the folders in `closed` (keys
+/// `prefix + path`) hiding their contents.
+pub fn flatten<S: std::hash::BuildHasher>(
 	entries: &[Entry],
 	tree: bool,
 	prefix: &str,
-	closed: &FxHashSet<String>,
+	closed: &HashSet<String, S>,
 ) -> Vec<Item> {
 	if !tree {
 		let mut order: Vec<usize> = (0..entries.len()).collect();
@@ -299,12 +306,12 @@ pub fn flatten(
 
 /// Appends `dir`'s rows (see [`flatten`]); `path` is its folder path with
 /// a trailing `/` (empty at the root).
-fn emit(
+fn emit<S: std::hash::BuildHasher>(
 	dir: &Dir<'_>,
 	path: &str,
 	depth: u16,
 	prefix: &str,
-	closed: &FxHashSet<String>,
+	closed: &HashSet<String, S>,
 	out: &mut Vec<Item>,
 ) {
 	for (name, sub) in &dir.dirs {
@@ -400,7 +407,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 	app.ui
 		.set_style_prop(host, "height", &format!("{}px", items.len() as f32 * ROW));
 	if let Some(lists) = sheet.lists_mut(app) {
-		lists.lists.push(List {
+		lists.all.push(List {
 			kind,
 			host,
 			entries: Rc::new(entries),
@@ -423,7 +430,7 @@ fn relayout(app: &mut Tern, sheet: Sheet) {
 		return;
 	};
 	let closed = &lists.closed;
-	for list in &mut lists.lists {
+	for list in &mut lists.all {
 		let items = flatten(&list.entries, tree, list.kind.prefix(), closed);
 		ui.set_style_prop(list.host, "height", &format!("{}px", items.len() as f32 * ROW));
 		ui.toggle_class(list.host, "tree", tree);
@@ -482,7 +489,7 @@ fn marks(app: &Tern, sheet: Sheet, kind: &ListKind) -> Marks {
 /// (when its window, items or marks changed).
 pub fn refill(app: &mut Tern, sheet: Sheet) {
 	let _span = tracing::trace_span!("git_files_fill").entered();
-	let Some((scroll, count)) = sheet.lists(app).map(|l| (l.scroll, l.lists.len())) else {
+	let Some((scroll, count)) = sheet.lists(app).map(|l| (l.scroll, l.all.len())) else {
 		return;
 	};
 	if count == 0 {
@@ -492,7 +499,7 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 	for i in 0..count {
 		let Some((host, len, kind)) = sheet
 			.lists(app)
-			.and_then(|l| l.lists.get(i))
+			.and_then(|l| l.all.get(i))
 			.map(|list| (list.host, list.items.len(), list.kind.clone()))
 		else {
 			return;
@@ -507,7 +514,7 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 			.min(len);
 		let start = (first.saturating_sub(OVERSCAN) / CHUNK * CHUNK).min(end);
 		let marks = marks(app, sheet, &kind);
-		let Some(list) = sheet.lists(app).and_then(|l| l.lists.get(i)) else {
+		let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
 			return;
 		};
 		if list.window == Some((start, end)) && list.marks == marks {
@@ -520,7 +527,7 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 		for (at, item) in items.iter().enumerate().take(end).skip(start) {
 			mount_row(app, sheet, host, &kind, &entries, item, at, &marks, tree);
 		}
-		if let Some(list) = sheet.lists_mut(app).and_then(|l| l.lists.get_mut(i)) {
+		if let Some(list) = sheet.lists_mut(app).and_then(|l| l.all.get_mut(i)) {
 			list.window = Some((start, end));
 			list.marks = marks;
 		}

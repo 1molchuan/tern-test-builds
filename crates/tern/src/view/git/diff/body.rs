@@ -1432,7 +1432,7 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// Extends block `id`'s gutter drag pick to the row under the pointer.
-pub fn drag(app: &mut Tern, id: u64, ev: &mut Event) {
+pub fn drag(app: &mut Tern, id: u64, ev: &Event) {
 	let Some((anchor, last)) = surface(app, id).and_then(|d| d.body.drag) else {
 		return;
 	};

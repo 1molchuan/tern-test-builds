@@ -16,6 +16,7 @@ use stencil_git::{
 	notes::Level,
 	ops::{Gitflow, Op},
 	read::RepoPrefs,
+	repos::Opening,
 	settings::{GitSettings, MIN_INITIAL_COMMITS, Profile},
 };
 use stencil_icons::Icon;
@@ -34,9 +35,11 @@ type Get<T> = kit::Get<Tern, T>;
 type Set<T> = kit::Set<Tern, T>;
 
 /// What the page's structure depends on besides the page: the focused
-/// repository's root with its git-flow / LFS / sparse state (once read),
-/// and the profiles with the selected one.
-pub(super) type Key = (Option<(PathBuf, Option<RepoPrefs>)>, (Vec<Profile>, Option<String>));
+/// checkout with its repository's git-flow / LFS / sparse state (`None`
+/// until the repository opens, then `Some(None)` until that is read), and
+/// the profiles with the selected one.
+pub(super) type Key =
+	(Option<(PathBuf, Option<Option<RepoPrefs>>)>, (Vec<Profile>, Option<String>));
 
 /// The page's own state.
 #[derive(Default)]
@@ -50,9 +53,9 @@ pub(crate) struct GitPrefs {
 /// The page's structure key ([`Key`]).
 pub(super) fn key(app: &Tern) -> Key {
 	let settings = &app.session.settings.git;
-	let repo = focused_root(app).map(|root| {
-		let prefs = app.session.repos.get(&root).and_then(|r| r.prefs.clone());
-		(root, prefs)
+	let repo = focused_root(app).map(|dir| {
+		let prefs = app.session.repos.holding(&dir).map(|r| r.prefs.clone());
+		(dir, prefs)
 	});
 	(repo, (settings.profiles.clone(), settings.profile.clone()))
 }
@@ -682,12 +685,19 @@ fn run(app: &mut Tern, op: Op) {
 }
 
 /// The focused repository's state for its sections: its name and
-/// git-flow / LFS / sparse state (`None` while it is read, which this
-/// starts); `None` without a repository. The page follows it, so it stays
-/// open until that state arrives.
+/// git-flow / LFS / sparse state (`None` while the repository is found or
+/// that is read, which this starts); `None` without a repository. The page
+/// follows it, so it stays open until that state arrives.
 fn repo_state(app: &mut Tern) -> Option<(String, Option<RepoPrefs>)> {
 	let dir = focused_root(app)?;
-	let root = app.session.repos.open(&dir).ok()?;
+	let root = match app.session.repos.open(&dir) {
+		Opening::Open(root) => root,
+		Opening::Finding => {
+			let name = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+			return Some((name.unwrap_or_else(|| dir.display().to_string()), None));
+		},
+		Opening::Failed(_) => return None,
+	};
 	follow(app, &root);
 	let repo = app.session.repos.get_mut(&root)?;
 	if repo.prefs.is_none() {

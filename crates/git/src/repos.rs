@@ -6,9 +6,13 @@
 //! [`Repos::poll`] applies them on the UI thread and the views re-render
 //! from the repositories. Every git block and Files tab showing one
 //! repository shares its [`RepoSession`] (selection, open file, …).
+//!
+//! Nothing here runs git on the UI thread: [`Repos::open`] finds a
+//! directory's worktree on a thread of its own and remembers the answer,
+//! so a directory asked about again resolves at once.
 
 use std::{
-	collections::BTreeMap,
+	collections::{BTreeMap, BTreeSet},
 	path::{Path, PathBuf},
 	sync::Arc,
 	time::Instant,
@@ -45,6 +49,31 @@ enum Created {
 	Err(String),
 }
 
+/// Where the repository holding a directory stands ([`Repos::open`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opening {
+	/// Open at this root (its worktree's toplevel).
+	Open(PathBuf),
+	/// Its worktree is being found off the UI thread; [`Repos::poll`] opens
+	/// it and reports the change.
+	Finding,
+	/// Not inside a git worktree, or git could not tell: why.
+	Failed(String),
+}
+
+impl Opening {
+	/// The root, once open.
+	pub fn root(self) -> Option<PathBuf> {
+		match self {
+			Self::Open(root) => Some(root),
+			Self::Finding | Self::Failed(_) => None,
+		}
+	}
+}
+
+/// What finding a directory's worktree gave: its root, or why not.
+type Found = Result<PathBuf, String>;
+
 /// What [`Repos::poll`] applied.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Polled {
@@ -70,6 +99,13 @@ pub struct Repos {
 	ai_tickets:   Vec<(u64, PathBuf)>,
 	/// Finished clones and inits.
 	created:      Arc<Mutex<Vec<Created>>>,
+	/// What finding each directory's worktree gave ([`Self::open`]);
+	/// failures are forgotten when the settings change.
+	found:        BTreeMap<PathBuf, Found>,
+	/// Directories whose worktree is being found.
+	finding:      BTreeSet<PathBuf>,
+	/// Finished finds, queued by their threads.
+	finds:        Arc<Mutex<Vec<(PathBuf, Found)>>>,
 	/// Wakes the window.
 	waker:        Waker,
 	/// Where snapshot caches live; `None` caches nothing.
@@ -90,6 +126,9 @@ impl Repos {
 			ai: Ai::spawn(settings.ai_config(), waker.callback()),
 			ai_tickets: Vec::new(),
 			created: Arc::new(Mutex::new(Vec::new())),
+			found: BTreeMap::new(),
+			finding: BTreeSet::new(),
+			finds: Arc::new(Mutex::new(Vec::new())),
 			waker,
 			cache,
 			settings: settings.clone(),
@@ -124,6 +163,8 @@ impl Repos {
 			entry.repo.set_whitespace(settings.diff_whitespace);
 		}
 		self.ai.configure(settings.ai_config());
+		// A directory git could not read may read with another executable.
+		self.found.retain(|_, found| found.is_ok());
 		self.touch();
 	}
 
@@ -132,34 +173,80 @@ impl Repos {
 		self.version += 1;
 	}
 
-	/// Opens the repository containing `dir` (once; later calls reuse it);
-	/// returns its root. An open repository's own root resolves without
-	/// running git (views call this on the UI thread as focus moves).
-	///
-	/// # Errors
-	/// `dir` is not inside a git worktree.
-	pub fn open(&mut self, dir: &Path) -> Result<PathBuf, String> {
+	/// Opens the repository holding `dir` (once; later calls reuse it)
+	/// without running git on the calling thread: the first call for a
+	/// directory finds its worktree on a thread of its own and says
+	/// [`Opening::Finding`]; once [`Self::poll`] took the answer, the
+	/// repository is open (reopened if it was closed since) or the failure
+	/// is kept.
+	pub fn open(&mut self, dir: &Path) -> Opening {
 		if self.entries.contains_key(dir) {
-			return Ok(dir.to_path_buf());
+			return Opening::Open(dir.to_path_buf());
+		}
+		match self.found.get(dir) {
+			Some(Ok(root)) => {
+				let root = root.clone();
+				self.start(&root);
+				Opening::Open(root)
+			},
+			Some(Err(error)) => Opening::Failed(error.clone()),
+			None => {
+				self.find(dir);
+				Opening::Finding
+			},
+		}
+	}
+
+	/// The open repository holding `dir`, as [`Self::open`] found it.
+	pub fn holding(&self, dir: &Path) -> Option<&RepoSession> {
+		let root = match self.found.get(dir) {
+			Some(Ok(root)) => root,
+			_ => dir,
+		};
+		self.get(root)
+	}
+
+	/// Finds the worktree holding `dir` on a thread of its own (once at a
+	/// time per directory); [`Self::poll`] takes the answer.
+	fn find(&mut self, dir: &Path) {
+		if !self.finding.insert(dir.to_path_buf()) {
+			return;
+		}
+		tracing::debug!(dir = %dir.display(), "finding the repository");
+		let (finds, wake) = (Arc::clone(&self.finds), self.waker.callback());
+		let (owned, config) = (dir.to_path_buf(), self.settings.git_config());
+		let spawned = std::thread::Builder::new()
+			.name(String::from("git-find"))
+			.spawn(move || {
+				let found = crate::discover(&owned, &config).ok_or_else(|| not_repo(&owned));
+				finds.lock().push((owned, found));
+				wake();
+			});
+		if let Err(error) = spawned {
+			tracing::error!(error = %error, "cannot start the repository finder");
+			self.finding.remove(dir);
+			self.found.insert(dir.to_path_buf(), Err(error.to_string()));
+		}
+	}
+
+	/// Opens the repository at worktree root `root` unless it is open.
+	fn start(&mut self, root: &Path) {
+		if self.entries.contains_key(root) {
+			return;
 		}
 		let config = self.settings.git_config();
-		let root = crate::discover(dir, &config)
-			.ok_or_else(|| format!("{} is not inside a git repository", dir.display()))?;
-		if !self.entries.contains_key(&root) {
-			let mut repo = RepoSession::open(root.clone(), config, self.cache.clone(), &self.waker);
-			repo.limit = self.settings.commit_limit();
-			repo.whitespace = self.settings.diff_whitespace;
-			self
-				.entries
-				.insert(root.clone(), Entry { repo, auto_fetch: Instant::now() });
-			tracing::info!(
-				root = %root.display(),
-				repositories = self.entries.len(),
-				"repository opened"
-			);
-			self.touch();
-		}
-		Ok(root)
+		let mut repo = RepoSession::open(root.to_path_buf(), config, self.cache.clone(), &self.waker);
+		repo.limit = self.settings.commit_limit();
+		repo.whitespace = self.settings.diff_whitespace;
+		self
+			.entries
+			.insert(root.to_path_buf(), Entry { repo, auto_fetch: Instant::now() });
+		tracing::info!(
+			root = %root.display(),
+			repositories = self.entries.len(),
+			"repository opened"
+		);
+		self.touch();
 	}
 
 	/// The repository at `root`, when open.
@@ -231,20 +318,24 @@ impl Repos {
 		self.spawn_create(move || crate::ops::clone(&config, &url, &dest));
 	}
 
-	/// Runs a clone or init on its own thread, queueing the result.
+	/// Runs a clone or init on its own thread, then finds the new worktree's
+	/// root there too, queueing the result.
 	fn spawn_create(
 		&mut self,
 		job: impl FnOnce() -> Result<PathBuf, crate::GitError> + Send + 'static,
 	) {
 		let (created, wake) = (Arc::clone(&self.created), self.waker.callback());
+		let config = self.settings.git_config();
 		std::thread::Builder::new()
 			.name(String::from("git-create"))
 			.spawn(move || {
 				let span = tracing::debug_span!("clone_or_init").entered();
-				let result = match job() {
+				let found = job().map_err(|error| error.to_string()).and_then(|dir| {
+					crate::discover(&dir, &config).ok_or_else(|| not_repo(&dir))
+				});
+				let result = match found {
 					Ok(root) => Created::Ok(root),
 					Err(error) => {
-						let error = error.to_string();
 						tracing::warn!(error = %crate::redact(&error), "clone or init failed");
 						Created::Err(error)
 					},
@@ -366,8 +457,8 @@ impl Repos {
 
 	// ---------------------------------------------------------------- poll
 
-	/// Applies every queued background result: worker events, AI replies and
-	/// finished clones/inits (opened here).
+	/// Applies every queued background result: worker events, AI replies,
+	/// found worktrees and finished clones/inits (both opened here).
 	pub fn poll(&mut self) -> Polled {
 		let _span = tracing::trace_span!("repos_poll", repositories = self.entries.len()).entered();
 		let quiet = Quiet {
@@ -407,22 +498,26 @@ impl Repos {
 				polled.changed = true;
 			}
 		}
+		let finds: Vec<(PathBuf, Found)> = std::mem::take(&mut *self.finds.lock());
+		for (dir, found) in finds {
+			self.finding.remove(&dir);
+			match &found {
+				Ok(root) => self.start(root),
+				Err(error) => {
+					tracing::debug!(dir = %dir.display(), error = %error, "no repository here");
+				},
+			}
+			self.found.insert(dir, found);
+			polled.changed = true;
+		}
 		let created: Vec<Created> = std::mem::take(&mut *self.created.lock());
 		for result in created {
 			self.creating = None;
 			match result {
-				Created::Ok(root) => match self.open(&root) {
-					Ok(root) => polled.created.push(root),
-					Err(error) => {
-						tracing::warn!(
-							root = %root.display(),
-							error = %error,
-							"cannot open the new repository"
-						);
-						self
-							.notes
-							.push(Level::Error, "Could not open the repository", error);
-					},
+				Created::Ok(root) => {
+					self.start(&root);
+					self.found.insert(root.clone(), Ok(root.clone()));
+					polled.created.push(root);
 				},
 				Created::Err(error) => {
 					self
@@ -438,6 +533,11 @@ impl Repos {
 		polled.changed |= self.notes.pending() != notes_before;
 		polled
 	}
+}
+
+/// Why `dir` has no repository.
+fn not_repo(dir: &Path) -> String {
+	format!("{} is not inside a git repository", dir.display())
 }
 
 /// The AI request for a patch the repository asked for: the selected

@@ -632,7 +632,7 @@ fn open(app: &mut Tern, repo: &Repo) -> Result<Settle<Tern>, CommandError> {
 		Repo::Dir { path, .. } => Ok(path.clone()),
 	}
 	.map_err(CommandError::Failed)?;
-	let root = app.session.repos.open(&dir).map_err(CommandError::Failed)?;
+	let root = git::block_root(app, &dir).map_err(CommandError::Failed)?;
 	match git::block_for(app, &root) {
 		Some(id) => app.session.focus(id),
 		None => {
@@ -908,11 +908,14 @@ fn menu(app: &mut Tern, id: u64, origin: &Origin, kind: MenuKind) -> Result<(), 
 
 /// Whether the git block commands act on has its repository read, the
 /// selection's detail and the open file loaded (highlighted, images on
-/// screen).
+/// screen), or failed to open it.
 fn settled(app: &Tern) -> bool {
 	let Some(id) = block(app) else {
 		return true;
 	};
+	if git::view(app, id).and_then(GitView::failed).is_some() {
+		return true;
+	}
 	let Some(repo) = git::repo(app, id) else {
 		return false;
 	};
@@ -961,7 +964,9 @@ fn scope_name(scope: &Scope) -> String {
 	}
 }
 
-/// Every git block for `state.git_blocks[]`: its repository (head,
+/// Every git block for `state.git_blocks[]`.
+///
+/// Each has its repository (head,
 /// counts, selection, open file, search, running operations, undo and
 /// travel), whether it has focus, its file view and image compare; then
 /// the window's dialog, peek, Files tab and Refs tab.

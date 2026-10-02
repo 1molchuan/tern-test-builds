@@ -29,7 +29,7 @@ mod wip;
 
 use std::path::{Path, PathBuf};
 
-use stencil_git::{ops::Op, repo::Selection};
+use stencil_git::{ops::Op, repo::Selection, repos::Opening};
 use stencil_ui::{NodeId, ScrollBehavior, ui};
 
 use super::{Origin, dialog::Form, fmt};
@@ -45,9 +45,6 @@ pub struct Changes {
 	mounted: bool,
 	/// The repository shown: the followed checkout's, once open.
 	pub(in crate::view::git) root: Option<PathBuf>,
-	/// The followed directory and what opening it gave (its repository's
-	/// root, or why not), so a failure is not retried every render.
-	resolved: Option<(PathBuf, Result<PathBuf, String>)>,
 	/// `.ki-head`: eyebrow and actions.
 	head: NodeId,
 	/// `.ki-foot`: the composer host.
@@ -103,25 +100,29 @@ pub fn sync(app: &mut Tern) {
 		app.git.changes.root = None;
 		return;
 	}
-	let next = git::focused_root(app).map(|followed| {
-		let resolved = resolve(app, &followed);
+	let followed = git::focused_root(app).map(|dir| {
+		let opening = app.session.repos.open(&dir);
+		(dir, opening)
+	});
+	app.git.changes.root = followed.as_ref().and_then(|(_, opening)| match opening {
+		Opening::Open(root) => Some(root.clone()),
+		Opening::Finding | Opening::Failed(_) => None,
+	});
+	let next = followed.map(|(dir, opening)| match opening {
 		// A provisional (cached) snapshot refuses changes: the lists show
 		// once the repository is read.
-		let view = match &resolved {
-			Ok(root) => match app.session.repos.get(root) {
+		Opening::Open(root) => {
+			let view = match app.session.repos.get(&root) {
 				Some(repo) if repo.ready => {
 					View::Wip(wip::frame(repo, app.session.settings.git.path_tree))
 				},
 				_ => View::Opening,
-			},
-			Err(error) => View::Failed(error.clone()),
-		};
-		(resolved.unwrap_or(followed), view)
+			};
+			(root, view)
+		},
+		Opening::Finding => (dir, View::Opening),
+		Opening::Failed(error) => (dir, View::Failed(error)),
 	});
-	app.git.changes.root = next
-		.as_ref()
-		.filter(|(_, v)| !matches!(v, View::Failed(_)))
-		.map(|(root, _)| root.clone());
 	if next != app.git.changes.shown {
 		let subject = |s: &Option<(PathBuf, View)>| {
 			s.as_ref()
@@ -134,23 +135,6 @@ pub fn sync(app: &mut Tern) {
 	composer::sync(app);
 	wip::sync_progress(app);
 	files::refill(app, files::Sheet::Changes);
-}
-
-/// Opens the repository holding `followed` (once; a failure is kept for
-/// that directory): its root, or why not.
-fn resolve(app: &mut Tern, followed: &Path) -> Result<PathBuf, String> {
-	if let Some((dir, resolved)) = &app.git.changes.resolved
-		&& dir == followed
-	{
-		match resolved {
-			Ok(root) if app.session.repos.get(root).is_some() => return Ok(root.clone()),
-			Ok(_) => {},
-			Err(error) => return Err(error.clone()),
-		}
-	}
-	let resolved = app.session.repos.open(followed);
-	app.git.changes.resolved = Some((followed.to_path_buf(), resolved.clone()));
-	resolved
 }
 
 /// Rebuilds the header and body for `next`; `moved` (another repository)
@@ -196,8 +180,9 @@ fn origin(app: &Tern) -> Option<Origin> {
 	app.git.changes.root.clone().map(Origin::repo)
 }
 
-/// Opens the Files pane on the Changes tab for `origin`'s repository: the
-/// tab follows the focused block or checkout, so another repository's
+/// Opens the Files pane on the Changes tab for `origin`'s repository.
+///
+/// The tab follows the focused block or checkout, so another repository's
 /// block (the origin's, else one drawn in the tab) takes focus first.
 pub fn show(app: &mut Tern, origin: &Origin) {
 	if git::focused_root(app).as_deref() != Some(origin.root.as_path())

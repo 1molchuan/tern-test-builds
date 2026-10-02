@@ -1142,7 +1142,7 @@ pub fn prepare(app: &mut Tern) {
 	if let Some(root) = super::focused_root(app)
 		&& app.session.repos.get(&root).is_none()
 	{
-		app.session.repos.open(&root).ok();
+		app.session.repos.open(&root);
 	}
 }
 

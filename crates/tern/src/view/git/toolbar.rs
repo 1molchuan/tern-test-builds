@@ -1,5 +1,7 @@
-//! A git block's toolbar, a row across the top of the block: the
-//! checked-out branch (with ahead / behind; a click switches branches),
+//! A git block's toolbar, a row across the top of the block.
+//!
+//! It shows the checked-out branch (with ahead / behind; a click switches
+//! branches),
 //! the sync group (fetch, pull with its mode menu, push), undo / redo and
 //! quick actions (new branch, stash, pop, more), as compact icon buttons in
 //! `.gb-tools`. Fetch, pull and push spin while they run.
@@ -229,7 +231,7 @@ pub fn new_branch(app: &mut Tern, origin: &Origin) {
 
 /// Git block `id`'s pull-mode menu: pulls with the picked mode and
 /// remembers it.
-fn pull_menu(app: &mut Tern, id: u64, ev: &mut Event) {
+fn pull_menu(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(origin) = Origin::block(app, id) else {
 		return;
 	};
@@ -257,7 +259,7 @@ fn pull_menu(app: &mut Tern, id: u64, ev: &mut Event) {
 /// Git block `id`'s more actions: fetch, new branch, stash, add remote,
 /// LFS operations, the repository in a terminal or an external editor, the
 /// staged changes.
-fn more_menu(app: &mut Tern, id: u64, ev: &mut Event) {
+fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(origin) = Origin::block(app, id) else {
 		return;
 	};

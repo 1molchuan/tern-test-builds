@@ -314,8 +314,9 @@ pub fn ready(app: &Tern, id: u64) -> bool {
 	})
 }
 
-/// Whether block `id`'s open change is fully presented as far as media
-/// go: its content is decided (no loading skeleton or streaming diff) and
+/// Whether block `id`'s open change is fully presented as far as media go.
+///
+/// Its content is decided (no loading skeleton or streaming diff) and
 /// any image sides are [`ready`]. Scenarios settle on it for text and
 /// image changes alike.
 pub fn settled(app: &Tern, id: u64) -> bool {

@@ -116,9 +116,6 @@ pub struct Refs {
 	nodes: Option<Nodes>,
 	/// The repository the tab last showed.
 	pub(in crate::view::git) root: Option<PathBuf>,
-	/// The root the tab last tried to open (a failed open is not retried
-	/// until the followed root changes).
-	tried: Option<PathBuf>,
 	/// Collapsed folder keys (`b:feature`, `b:feature/ui`) and remotes
 	/// (`r:origin`).
 	closed: FxHashSet<String>,
@@ -1020,17 +1017,10 @@ pub fn sync(app: &mut Tern) {
 		app.git.refs.root = None;
 		return;
 	}
-	let root = super::focused_root(app);
-	if let Some(root) = &root
-		&& app.session.repos.get(root).is_none()
-		&& app.git.refs.tried.as_ref() != Some(root)
-	{
-		app.git.refs.tried = Some(root.clone());
-		// A failed open leaves the tab empty; the Files pane hides the tab
-		// outside a checkout.
-		let _ = app.session.repos.open(root);
-	}
-	app.git.refs.root = root.filter(|r| app.session.repos.get(r).is_some());
+	// Empty while the repository is found, and after a failed open (the
+	// Files pane hides the tab outside a checkout).
+	app.git.refs.root =
+		super::focused_root(app).and_then(|dir| app.session.repos.open(&dir).root());
 	let repo = app.git.refs.root.is_some();
 	let chrome = chrome(app);
 	let filtering = !app.git.refs.query.trim().is_empty();
@@ -1287,12 +1277,11 @@ fn click(app: &mut Tern, item: &Item) {
 /// tab's git block on `from` goes there in place (its Back returns), else
 /// a block on it opens.
 fn go(app: &mut Tern, from: &Path, to: &Path) {
-	match super::block_for(app, from) {
-		Some(id) => super::navigate(app, id, to),
-		None => {
-			super::reveal(app, to);
-			app.render();
-		},
+	if let Some(id) = super::block_for(app, from) {
+		super::navigate(app, id, to);
+	} else {
+		super::reveal(app, to);
+		app.render();
 	}
 }
 

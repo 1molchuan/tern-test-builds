@@ -1,4 +1,6 @@
-//! Git blocks in the session: which repository each shows ([`GitBlock`],
+//! Git blocks in the session.
+//!
+//! Which repository each shows ([`GitBlock`],
 //! kept with the structure so every window and the next launch show it
 //! again) and, in desktop windows, the repositories the window has open
 //! (`stencil_git::repos::Repos`, `Session::repos`).
@@ -116,6 +118,25 @@ impl super::Session {
 		tracing::debug!(id, path = %root.display(), depth, "git block navigated");
 		let was = std::mem::replace(&mut block.root, root.clone());
 		block.back.push(was);
+		pane.cwd = root;
+		self.touch();
+	}
+
+	/// Puts git block `id`, opened on a directory before its worktree was
+	/// found, on that worktree's `root` (no Back step: it is the same
+	/// repository).
+	pub fn resolve_git(&mut self, id: u64, root: PathBuf) {
+		let Some(pane) = self.pane_mut(id) else {
+			return;
+		};
+		let Body::Git(block) = &mut pane.body else {
+			return;
+		};
+		if block.root == root {
+			return;
+		}
+		tracing::debug!(id, path = %root.display(), "git block moved to its worktree root");
+		block.root = root.clone();
 		pane.cwd = root;
 		self.touch();
 	}

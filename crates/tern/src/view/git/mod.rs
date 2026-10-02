@@ -48,6 +48,7 @@ use stencil_git::{
 	notes::Notes,
 	ops::Op,
 	repo::{RepoSession, Selection},
+	repos::Opening,
 	settings::GitSettings,
 };
 use stencil_kit::{Theme, ToastLevel};
@@ -167,6 +168,13 @@ pub struct GitView {
 	failed:        Option<String>,
 }
 
+impl GitView {
+	/// Why the repository could not open (the state card says so).
+	pub fn failed(&self) -> Option<&str> {
+		self.failed.as_deref()
+	}
+}
+
 /// Which repository an action concerns and the git block it came from, if
 /// any: menus, dialogs, palette rows and the Files tabs act on a
 /// repository; only some need a block.
@@ -261,7 +269,9 @@ pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: PathBuf) -> G
 	}
 }
 
-/// Mounts the window-level parts: the Changes and Refs tabs' hosts are the
+/// Mounts the window-level parts.
+///
+/// The Changes and Refs tabs' hosts are the
 /// Files pane's ([`changes::mount`], [`refs::mount`] run when it mounts),
 /// the dialog and peek overlays here; git context menus are Tern's popover
 /// menus ([`crate::view::menus`]).
@@ -365,7 +375,7 @@ fn retarget(app: &mut Tern, id: u64) {
 /// Takes git block `id` to the repository at `root` (a linked worktree),
 /// in place; its toolbar's Back returns.
 pub fn navigate(app: &mut Tern, id: u64, root: &Path) {
-	let Ok(root) = app.session.repos.open(root) else {
+	let Ok(root) = block_root(app, root) else {
 		return;
 	};
 	app.session.navigate_git(id, root);
@@ -380,8 +390,24 @@ pub fn back(app: &mut Tern, id: u64) {
 	app.render();
 }
 
+/// Where a block on `dir` goes: its repository's root once known, else
+/// `dir` itself while its worktree is found (the block moves to the root
+/// then, [`open_repo`]).
+///
+/// # Errors
+/// `dir` is known not to be in a repository: why.
+pub fn block_root(app: &mut Tern, dir: &Path) -> Result<PathBuf, String> {
+	match app.session.repos.open(dir) {
+		Opening::Open(root) => Ok(root),
+		Opening::Finding => Ok(dir.to_path_buf()),
+		Opening::Failed(error) => Err(error),
+	}
+}
+
 /// Opens block `id`'s repository in the session's repositories unless it
-/// is open (or failed to open before).
+/// is open (or failed to open before); a block opened on a directory
+/// inside a worktree, or spelled through a symlink, moves to the
+/// worktree's root once it is found.
 fn open_repo(app: &mut Tern, id: u64) {
 	let Some(view) = view(app, id) else {
 		return;
@@ -390,14 +416,21 @@ fn open_repo(app: &mut Tern, id: u64) {
 		return;
 	}
 	let root = view.root.clone();
-	let failed = app.session.repos.open(&root).err();
-	if let Some(error) = &failed {
-		tracing::warn!(id, path = %root.display(), error = %error, "cannot attach the repository");
-	} else {
-		tracing::debug!(id, path = %root.display(), "repository attached to the git block");
-	}
-	if let Some(view) = view_mut(app, id) {
-		view.failed = failed;
+	match app.session.repos.open(&root) {
+		Opening::Open(found) if found != root => {
+			app.session.resolve_git(id, found);
+			retarget(app, id);
+		},
+		Opening::Open(_) => {
+			tracing::debug!(id, path = %root.display(), "repository attached to the git block");
+		},
+		Opening::Finding => {},
+		Opening::Failed(error) => {
+			tracing::warn!(id, path = %root.display(), error = %error, "cannot attach the repository");
+			if let Some(view) = view_mut(app, id) {
+				view.failed = Some(error);
+			}
+		},
 	}
 }
 
@@ -563,8 +596,11 @@ pub fn open(app: &mut Tern) {
 	let Some(pane) = app.session.focused() else {
 		return;
 	};
-	let dir = pane.cwd.clone();
-	match app.session.repos.open(&dir) {
+	let cwd = pane.cwd.clone();
+	let found = focused_root(app)
+		.ok_or_else(|| format!("{} is not inside a git repository", cwd.display()))
+		.and_then(|dir| block_root(app, &dir));
+	match found {
 		Ok(root) => {
 			let id = block_for(app, &root).unwrap_or_else(|| app.session.open_git(root));
 			app.session.focus(id);
@@ -640,10 +676,10 @@ pub fn block_for(app: &Tern, root: &Path) -> Option<u64> {
 }
 
 /// A git block on `root` to show something in: the active tab's, else a
-/// new one beside the focused pane. `None` when `root` is not a
+/// new one beside the focused pane. `None` when `root` is known not to be a
 /// repository.
 pub fn reveal(app: &mut Tern, root: &Path) -> Option<u64> {
-	let root = app.session.repos.open(root).ok()?;
+	let root = block_root(app, root).ok()?;
 	if let Some(id) = block_for(app, &root) {
 		return Some(id);
 	}
