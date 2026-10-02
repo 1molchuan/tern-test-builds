@@ -400,7 +400,7 @@ impl Repos {
 			}
 			entry.auto_fetch = Instant::now();
 			tracing::debug!(root = %repo.root.display(), prune, "auto-fetching");
-			repo.run(Op::Fetch { prune }, &mut self.notes);
+			repo.auto_fetch(prune);
 		}
 	}
 
@@ -464,7 +464,6 @@ impl Repos {
 		let quiet = Quiet {
 			success: !self.settings.notify_operation_success,
 			failure: !self.settings.notify_operation_failure,
-			fetch:   !self.settings.notify_fetch_results,
 		};
 		let notes_before = self.notes.pending();
 		let mut polled = Polled::default();

@@ -79,8 +79,6 @@ pub struct GitSettings {
 	pub notify_operation_success: bool,
 	/// Note when an operation fails.
 	pub notify_operation_failure: bool,
-	/// Note when a background fetch finishes.
-	pub notify_fetch_results:     bool,
 
 	// Executable.
 	/// Run [`Self::git_executable`] instead of `git` from `PATH`.
@@ -158,7 +156,6 @@ impl Default for GitSettings {
 			sign_tags_by_default:     false,
 			notify_operation_success: true,
 			notify_operation_failure: true,
-			notify_fetch_results:     true,
 			use_git_executable:       false,
 			git_executable:           String::from("git"),
 			show_commit_author:       false,

@@ -391,6 +391,8 @@ struct Tickets {
 	head:     u64,
 	/// Repository preferences.
 	prefs:    u64,
+	/// The latest auto-fetch: notes only its failure.
+	fetch:    u64,
 }
 
 /// One open repository.
@@ -754,8 +756,7 @@ impl RepoSession {
 					},
 					_ => {},
 				}
-				let fetch = matches!(op, Op::Fetch { .. });
-				if (fetch && quiet.fetch) || (!fetch && quiet.success) {
+				if quiet.success || ticket == self.tickets.fetch {
 					return;
 				}
 				notes.push(Level::Success, outcome.message, "");
@@ -1817,10 +1818,23 @@ impl RepoSession {
 			notes.push(Level::Info, "Still loading the repository", "try again in a moment");
 			return;
 		}
+		self.submit(op);
+	}
+
+	/// Fetches every remote on its own (the auto-fetch clock): it spins like
+	/// [`Self::run`], but only a failure leaves a note. The caller checks
+	/// `ready`.
+	pub fn auto_fetch(&mut self, prune: bool) {
+		self.tickets.fetch = self.submit(Op::Fetch { prune });
+	}
+
+	/// Queues `op` behind a spinner; returns its ticket.
+	fn submit(&mut self, op: Op) -> u64 {
 		let label = format!("{}…", op_label(&op));
 		let ticket = self.worker.submit(Job::Op(op));
 		self.running.push(Pending { ticket, label });
 		self.touch();
+		ticket
 	}
 
 	/// Undoes the newest journal record.
@@ -1897,8 +1911,6 @@ pub struct Quiet {
 	pub success: bool,
 	/// No failure notes.
 	pub failure: bool,
-	/// No fetch-result notes.
-	pub fetch:   bool,
 }
 
 /// Where a hunk step lands.
@@ -2082,7 +2094,7 @@ mod tests {
 	use crate::{
 		GitConfig, Waker,
 		model::{Commit, DiffDoc, DiffRequest, DiffRow, Line, RowKind, Scope},
-		notes::Notes,
+		notes::{Level, Notes},
 		ops::Op,
 	};
 
@@ -2482,6 +2494,32 @@ mod tests {
 					.is_some_and(|d| d.request.scope == Scope::Unstaged)
 			})
 		});
+	}
+
+	#[test]
+	fn auto_fetch_notes_only_failure_while_a_requested_fetch_reports() {
+		let origin = TempRepo::new("fetch-origin", 1);
+		let repo = TempRepo::new("fetch", 1);
+		repo.git(&["remote", "add", "origin", &origin.path().to_string_lossy()]);
+		let (mut s, mut notes) = open(&repo);
+		notes.take_fresh();
+		let levels = |notes: &mut Notes| -> Vec<Level> {
+			notes.take_fresh().into_iter().map(|n| n.level).collect()
+		};
+
+		s.auto_fetch(false);
+		settle(&mut s, &mut notes, |s| s.running.is_empty());
+		assert!(s.last_fetch.is_some(), "the auto-fetch ran");
+		assert_eq!(levels(&mut notes), Vec::<Level>::new());
+
+		s.run(Op::Fetch { prune: false }, &mut notes);
+		settle(&mut s, &mut notes, |s| s.running.is_empty());
+		assert_eq!(levels(&mut notes), [Level::Success]);
+
+		repo.git(&["remote", "set-url", "origin", "/nonexistent/origin"]);
+		s.auto_fetch(false);
+		settle(&mut s, &mut notes, |s| s.running.is_empty());
+		assert_eq!(levels(&mut notes), [Level::Error]);
 	}
 
 	fn commit(id: &str, subject: &str, author: &str) -> Commit {

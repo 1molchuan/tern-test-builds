@@ -576,14 +576,6 @@ fn tools(app: &mut Tern) {
 		|s| s.git.notify_operation_failure,
 		|s, v| s.git.notify_operation_failure = v,
 	);
-	switch(
-		app,
-		sec,
-		"Fetch results",
-		"When a background fetch finishes.",
-		|s| s.git.notify_fetch_results,
-		|s, v| s.git.notify_fetch_results = v,
-	);
 }
 
 // --------------------------------------------------------------------- ai

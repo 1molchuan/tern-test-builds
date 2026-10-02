@@ -27,6 +27,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed the window looking on disk for the focused pane's git checkout at every redraw: the answer is reused for two seconds, and looked up again as soon as a command finishes or Tern clones or creates a repository
 - Fixed a Files pane on a git checkout that holds Tern's own folders (a dotfiles repository in the home folder) running `git status` about once a second as Tern wrote its log and saved its sessions
 - Fixed clicking the grip at the top of a split pane doing nothing: it now opens the pane's menu under it, with Close pane among its items (dragging the grip still moves the pane)
+- Fixed git blocks showing "Fetched all remotes" every few minutes as they fetched on their own: the background fetch now stays silent unless it fails, and only a Fetch you ask for reports. Settings › Git › Git notifications loses its Fetch results switch
 
 ## 0.2.8
 
