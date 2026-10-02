@@ -538,10 +538,11 @@ mod tests {
 
 	#[test]
 	fn run_lengths_fill_and_skip() {
-		// RLE8 2×2, bottom-up: a run of two (index 1), end of line, a
-		// literal pair (0, 1), end of bitmap.
+		// RLE8 2×2, bottom-up: a run of two (index 1), end of line, runs of
+		// one (index 0, then 1), end of bitmap. (An escape count of 2 is a
+		// delta, not a literal: literals hold three or more.)
 		let palette = [0, 0, 255, 0, 255, 0, 0, 0];
-		let data = [2, 1, 0, 0, 0, 2, 0, 1, 0, 1];
+		let data = [2, 1, 0, 0, 1, 0, 1, 1, 0, 1];
 		let file = bmp(2, 2, 8, 1, &palette, &data);
 		assert_eq!(pixels(&file), [RED, BLUE, BLUE, BLUE]);
 		// RLE4: three pixels alternating 0 and 1, then a delta past the rest.

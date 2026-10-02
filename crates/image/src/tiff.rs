@@ -151,7 +151,11 @@ fn image(bytes: &[u8]) -> Result<Image<'_>, Error> {
 	Ok(Image {
 		width,
 		height,
-		bits: uint(tag::BITS, 1),
+		// One value per sample: three or more don't fit in the entry and sit
+		// at an offset, which `uint` would read as the value.
+		bits: find(tag::BITS)
+			.and_then(|e| uints(&tiff, &e).first().copied())
+			.unwrap_or(1),
 		samples,
 		photometric: uint(tag::PHOTOMETRIC, BLACK_IS_ZERO),
 		compression: uint(tag::COMPRESSION, 1),

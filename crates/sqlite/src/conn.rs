@@ -1057,16 +1057,17 @@ impl Conn {
 				used.extend(index.columns.iter().filter_map(|c| c.collate.clone()));
 			}
 		}
-		if used.is_empty() {
-			return Ok(());
-		}
-		let mut stmt = db.prepare("PRAGMA collation_list;")?;
-		let known: Vec<String> = stmt
-			.query_map([], |row| row.get::<_, String>(1))?
-			.collect::<rusqlite::Result<_>>()?;
+		// `PRAGMA collation_list` can't tell: the schema's own parse leaves
+		// placeholders for collations it names. Compiling one is the test
+		// (the collation-needed callback skips UTF-16 databases, so a
+		// missing one is noted here as well).
 		for name in used {
 			let name = lexer::unquote(&name).into_owned();
-			if !known.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
+			// A comparison: a bare `COLLATE` isn't resolved until one needs it.
+			let probe = format!("SELECT '' = '' COLLATE {}", ident::quote(&name));
+			if let Err(error) = db.prepare(&probe)
+				&& needed_collation(&error.to_string()).is_some()
+			{
 				stand_in(db, &name)?;
 			}
 		}
@@ -2483,17 +2484,6 @@ mod tests {
 		let mut conn = Conn::new();
 		let options = OpenOptions { regex: false, ..OpenOptions::default() };
 		conn.open(Target::file(&path), &options).unwrap();
-		eprintln!(
-			"DEBUG fields={:?} key_entry={}",
-			conn.schema().table(&ObjectId::main("t")).map(|t| t
-				.fields
-				.iter()
-				.map(|f| f.collation().map(str::to_owned))
-				.collect::<Vec<_>>()),
-			super::NEEDED
-				.lock()
-				.contains_key(&super::handle_key(conn.raw().unwrap()))
-		);
 		assert_eq!(conn.pending_collations(), vec![String::from("mystery")]);
 		assert!(conn.auto_collations().is_empty());
 		let sorted = "SELECT a FROM t ORDER BY a";
