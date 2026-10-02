@@ -184,10 +184,12 @@ impl Feed {
 		let deadline = Instant::now() + Duration::from_secs(10);
 		loop {
 			let left = deadline.saturating_duration_since(Instant::now());
-			match self.lines.recv_timeout(left) {
-				Ok(event) if done(&event) => return event,
-				Ok(_) => {},
-				Err(_) => panic!("no event for {what}"),
+			let event = self
+				.lines
+				.recv_timeout(left)
+				.unwrap_or_else(|error| panic!("no event for {what}: {error}"));
+			if done(&event) {
+				return event;
 			}
 		}
 	}

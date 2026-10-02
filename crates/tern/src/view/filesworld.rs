@@ -408,7 +408,7 @@ fn model(app: &mut Tern, n: usize) -> Result<(), String> {
 /// paths stay the same run to run; the root keeps the name
 /// `tern-files-<name>` that shots show.
 fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
-	static HELD: std::sync::Mutex<Vec<std::fs::File>> = std::sync::Mutex::new(Vec::new());
+	static HELD: parking_lot::Mutex<Vec<std::fs::File>> = parking_lot::Mutex::new(Vec::new());
 	let base = std::env::temp_dir().join("tern-files");
 	std::fs::create_dir_all(&base)?;
 	let mut k = 0_usize;
@@ -416,10 +416,7 @@ fn fixture(name: &str, n: usize) -> std::io::Result<PathBuf> {
 		let lock = std::fs::File::create(base.join(format!("{k}.lock")))?;
 		match lock.try_lock() {
 			Ok(()) => {
-				HELD
-					.lock()
-					.unwrap_or_else(std::sync::PoisonError::into_inner)
-					.push(lock);
+				HELD.lock().push(lock);
 				break base.join(k.to_string());
 			},
 			Err(std::fs::TryLockError::WouldBlock) => k += 1,

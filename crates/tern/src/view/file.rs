@@ -1447,7 +1447,9 @@ fn link_hosts(app: &mut Tern) {
 /// tests) get a hub of their own that journals nothing.
 #[cfg(not(target_arch = "wasm32"))]
 fn local_hub(ephemeral: bool) -> Option<Arc<crate::files::hub::Hub>> {
-	use std::sync::{Mutex, Weak};
+	use std::sync::Weak;
+
+	use parking_lot::Mutex;
 
 	use crate::files::hub::Hub;
 	static SHARED: Mutex<Weak<Hub>> = Mutex::new(Weak::new());
@@ -1457,9 +1459,7 @@ fn local_hub(ephemeral: bool) -> Option<Arc<crate::files::hub::Hub>> {
 			.ok()
 			.map(Arc::new);
 	}
-	let mut shared = SHARED
-		.lock()
-		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	let mut shared = SHARED.lock();
 	if let Some(hub) = shared.upgrade() {
 		return Some(hub);
 	}

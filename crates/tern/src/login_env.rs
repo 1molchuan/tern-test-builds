@@ -24,7 +24,7 @@ use std::{
 	os::unix::process::CommandExt as _,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
-	sync::{LazyLock, mpsc},
+	sync::LazyLock,
 	thread,
 	time::{Duration, Instant},
 };
@@ -251,7 +251,7 @@ fn login_path(shell: &str, env: &[(String, String)]) -> Option<String> {
 		})
 		.ok()?;
 	let mut stdout = child.stdout.take()?;
-	let (tx, rx) = mpsc::channel();
+	let (tx, rx) = kanal::unbounded();
 	thread::Builder::new()
 		.name("tern-login-path".into())
 		.spawn(move || {

@@ -57,10 +57,10 @@
 use std::{
 	io::Write,
 	path::{Path, PathBuf},
-	sync::Mutex,
 	time::{Duration, Instant},
 };
 
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_editor::{CodeMut, EditorHost, EditorMut, HexMut, Load, MenuContext, Mode, Zoom};
 use stencil_textbuf::{Selection, Selections};
@@ -755,18 +755,13 @@ fn path_of(app: &Tern, id: u64) -> Result<PathBuf, CommandError> {
 
 /// Waits (real time) for a change on disk to reach the block.
 fn disk_wait() -> Settle<Tern> {
-	*UNTIL
-		.lock()
-		.unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now() + DISK_WAIT);
+	*UNTIL.lock() = Some(Instant::now() + DISK_WAIT);
 	Settle::Until { done: disk_done, then: SETTLED_MS }
 }
 
 /// Whether the disk change's wait ended.
 fn disk_done(_app: &Tern) -> bool {
-	UNTIL
-		.lock()
-		.unwrap_or_else(std::sync::PoisonError::into_inner)
-		.is_none_or(|t| Instant::now() >= t)
+	UNTIL.lock().is_none_or(|t| Instant::now() >= t)
 }
 
 /// The temp directory fixtures are generated into.

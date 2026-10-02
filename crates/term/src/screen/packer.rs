@@ -134,11 +134,9 @@ impl Packed {
 			.pending
 			.as_ref()
 			.expect("scrollback packer disconnected");
-		let (bytes, spares) = match answer.try_recv() {
-			Ok(Some(done)) => done,
-			Ok(None) => return None,
-			Err(_) => panic!("scrollback packer disconnected"),
-		};
+		let (bytes, spares) = answer
+			.try_recv()
+			.expect("scrollback packer disconnected")?;
 		self.pending = None;
 		let _ = self.bytes.set(bytes);
 		Some(spares)
