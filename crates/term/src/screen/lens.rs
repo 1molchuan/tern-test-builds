@@ -244,6 +244,7 @@ impl Screen {
 		let Some(lens) = lenses.open(&run) else {
 			return;
 		};
+		tracing::debug!("command lens opened");
 		let key = self.surfaces.allocate();
 		let id = format!("lens{}", key.get());
 		let anchored = self.anchor_inline(key);
@@ -372,6 +373,7 @@ impl Screen {
 		let Some(cap) = self.lens.as_deref_mut() else {
 			return;
 		};
+		let _span = tracing::trace_span!("lens_update").entered();
 		let mut ops = Vec::new();
 		cap.flush(&mut ops);
 		let due = cap
@@ -399,6 +401,7 @@ impl Screen {
 		let Some(mut cap) = self.lens.take() else {
 			return;
 		};
+		tracing::debug!(status, "command lens finished");
 		cap.drain_all();
 		cap.lens.finish(status);
 		let Some(view) = cap.lens.view() else {
@@ -423,6 +426,7 @@ impl Screen {
 	pub(super) fn lens_abort(&mut self) {
 		if let Some(cap) = self.lens.take() {
 			self.lens_unwind(*cap);
+			tracing::debug!(reason = "interactive output or capture limit", "command lens aborted");
 		}
 	}
 
@@ -430,6 +434,7 @@ impl Screen {
 	/// byte through a parser of its own, as if the output had never been
 	/// diverted.
 	fn lens_unwind(&mut self, cap: Capture) {
+		let _span = tracing::trace_span!("lens_replay").entered();
 		let Capture { key, pending, undo, .. } = cap;
 		let mut raw = self
 			.surfaces

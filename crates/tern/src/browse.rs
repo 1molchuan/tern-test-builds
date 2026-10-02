@@ -303,6 +303,9 @@ fn spawn(
 			let (root, stop, tx) = worker;
 			run(&root, dirs_only, &stop, &tx, wake.as_ref());
 		})
+		.inspect_err(|error| {
+			tracing::error!(error = %error, "cannot start directory walk worker");
+		})
 		.is_ok()
 }
 
@@ -323,6 +326,7 @@ fn spawn(
 /// folders unwalked.
 #[cfg(not(target_arch = "wasm32"))]
 fn run(root: &Path, dirs_only: bool, stop: &AtomicBool, tx: &Sender<Batch>, wake: Option<&Wake>) {
+	let _span = tracing::debug_span!("directory_walk", path = %root.display()).entered();
 	let send = |batch: Batch| {
 		let sent = tx.send(batch).is_ok();
 		if let Some(wake) = wake {
@@ -338,9 +342,12 @@ fn run(root: &Path, dirs_only: bool, stop: &AtomicBool, tx: &Sender<Batch>, wake
 		if stop.load(AtomicOrdering::Relaxed) {
 			return;
 		}
-		let Ok(listing) = read(&dir, &rel, &mut |path, is_dir| ignores.is_ignored(path, is_dir))
-		else {
-			continue;
+		let listing = match read(&dir, &rel, &mut |path, is_dir| ignores.is_ignored(path, is_dir)) {
+			Ok(listing) => listing,
+			Err(error) => {
+				tracing::debug!(path = %dir.display(), error = %error, "cannot walk directory");
+				continue;
+			},
 		};
 		for entry in listing.iter() {
 			let is_dir = entry.kind.is_dir();

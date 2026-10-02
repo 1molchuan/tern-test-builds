@@ -27,7 +27,7 @@ use crate::{
 		Snapshot, Working,
 	},
 	ops::{self, Op, Outcome},
-	read, stream,
+	read, redact, stream,
 };
 
 /// Commits a snapshot reads until the UI pages for more.
@@ -241,6 +241,8 @@ impl Worker {
 		std::thread::Builder::new()
 			.name(String::from("git-worker"))
 			.spawn(move || {
+				let _exit = ExitLog;
+				tracing::debug!(root = %runner.repo.root.display(), "git worker started");
 				while let Some((ticket, job)) = next_job(&jobs) {
 					runner.run(ticket, job);
 				}
@@ -261,6 +263,39 @@ impl Worker {
 	/// Takes every queued event, oldest first.
 	pub fn drain(&self) -> Vec<(u64, Event)> {
 		self.inbox.lock().drain(..).collect()
+	}
+}
+
+/// Logs the worker thread's end: a stop when its [`Worker`] was dropped, an
+/// error when a panic unwinds out of a job.
+struct ExitLog;
+
+impl Drop for ExitLog {
+	fn drop(&mut self) {
+		if std::thread::panicking() {
+			tracing::error!("git worker died from a panic; the repository stops updating");
+		} else {
+			tracing::debug!("git worker stopped");
+		}
+	}
+}
+
+/// The name of `job`'s kind, for logs (its fields hold paths and ids).
+const fn kind(job: &Job) -> &'static str {
+	match job {
+		Job::Open => "open",
+		Job::Snapshot { .. } => "snapshot",
+		Job::Refresh => "refresh",
+		Job::Detail { .. } => "detail",
+		Job::Range { .. } => "range",
+		Job::Diff(_) => "diff",
+		Job::File(_) => "file",
+		Job::FileHistory { .. } => "file_history",
+		Job::Patch { .. } => "patch",
+		Job::HeadMessage => "head_message",
+		Job::RepoPrefs => "repo_prefs",
+		Job::Op(_) => "op",
+		Job::Configure(_) => "configure",
 	}
 }
 
@@ -306,6 +341,12 @@ struct Runner {
 impl Runner {
 	/// Runs one job.
 	fn run(&mut self, ticket: u64, job: Job) {
+		let _span = tracing::debug_span!("git_job", kind = kind(&job), ticket).entered();
+		if let Job::Op(op) = &job {
+			tracing::debug!(kind = ops::kind(op), ticket, "git operation");
+		} else {
+			tracing::debug!(kind = kind(&job), ticket, "git job");
+		}
 		let repo = &self.repo;
 		let event = match job {
 			Job::Open => {
@@ -376,7 +417,9 @@ impl Runner {
 		self.emit(ticket, Event::Snapshot(Box::new(snapshot.clone())));
 		// Best effort: a failed cache write only costs the next launch its
 		// instant paint.
-		let _ = cache::store(&dir, &snapshot);
+		if let Err(error) = cache::store(&dir, &snapshot) {
+			tracing::warn!(dir = %dir.display(), error = %error, "cannot write the snapshot cache");
+		}
 	}
 
 	/// Status alone when no ref moved since the last snapshot, else a new
@@ -420,6 +463,20 @@ impl Runner {
 
 	/// Queues `event` for the UI and wakes it.
 	fn emit(&self, ticket: u64, event: Event) {
+		match &event {
+			Event::Failed { what, error } => {
+				tracing::warn!(what, ticket, error = %redact(error), "git read failed");
+			},
+			Event::Done { op, result: Err(error) } => {
+				tracing::warn!(
+					kind = ops::kind(op),
+					ticket,
+					error = %redact(error),
+					"git operation failed"
+				);
+			},
+			_ => {},
+		}
 		self.inbox.lock().push_back((ticket, event));
 		(self.wake)();
 	}

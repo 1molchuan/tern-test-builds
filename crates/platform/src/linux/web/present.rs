@@ -223,8 +223,14 @@ impl Presenter {
 	/// A hidden presenter for web view `view` of `window`, whose surface is
 	/// `parent`. `None` without subsurfaces or the viewporter.
 	pub fn new(shared: &Shared, parent: &WlSurface, window: u64, view: WebViewId) -> Option<Self> {
-		shared.globals.subcompositor.as_ref()?;
-		shared.globals.viewporter.as_ref()?;
+		if shared.globals.subcompositor.is_none() || shared.globals.viewporter.is_none() {
+			tracing::warn!(
+				subcompositor = shared.globals.subcompositor.is_some(),
+				viewporter = shared.globals.viewporter.is_some(),
+				"the compositor lacks what web views need"
+			);
+			return None;
+		}
 		let mut presenter = Self {
 			window,
 			view,
@@ -509,6 +515,7 @@ impl Presenter {
 
 	/// Shows a new frame of the page.
 	pub fn frame(&mut self, shared: &Shared, frame: Frame<'_>) -> Effects {
+		let _span = tracing::trace_span!("web_present").entered();
 		if let Some(aspect) = self.grab {
 			return self.grabbed(&frame, aspect);
 		}
@@ -629,6 +636,7 @@ impl Presenter {
 		if let Some(buffer) = buffer {
 			host.buffer = Some(buffer);
 		} else {
+			tracing::warn!("the compositor refused a GPU buffer, reading frames back instead");
 			host.failed = true;
 			self.read_back = true;
 		}
@@ -748,7 +756,10 @@ impl Presenter {
 
 	/// A shared-memory buffer of `width` × `height` for slot `index`.
 	fn make_slot(&self, shared: &Shared, index: usize, width: u32, height: u32) -> Option<ShmSlot> {
-		let shm = shared.globals.shm.as_ref()?;
+		let Some(shm) = shared.globals.shm.as_ref() else {
+			slot_failed("the compositor has no wl_shm", "");
+			return None;
+		};
 		let stride = width as usize * 4;
 		let len = stride * height as usize;
 		if len == 0 {
@@ -757,12 +768,16 @@ impl Presenter {
 		// SAFETY: a NUL-terminated name; the result is checked.
 		let fd = unsafe { libc::memfd_create(c"stencil-web".as_ptr(), libc::MFD_CLOEXEC) };
 		if fd < 0 {
+			slot_failed("memfd_create failed", std::io::Error::last_os_error());
 			return None;
 		}
 		// SAFETY: a new descriptor nobody else owns.
 		let fd = unsafe { OwnedFd::from_raw_fd(fd) };
 		let file = File::from(fd);
-		file.set_len(len as u64).ok()?;
+		if let Err(e) = file.set_len(len as u64) {
+			slot_failed("cannot size the frame memory", e);
+			return None;
+		}
 		// SAFETY: maps the whole new file, shared, for this slot only.
 		let map = unsafe {
 			libc::mmap(
@@ -775,6 +790,7 @@ impl Presenter {
 			)
 		};
 		if map == libc::MAP_FAILED {
+			slot_failed("mmap failed", std::io::Error::last_os_error());
 			return None;
 		}
 		let pool = shm.create_pool(file.as_fd(), len as i32, &shared.qh, ());
@@ -880,6 +896,15 @@ impl Presenter {
 			release.push(key);
 		}
 		release
+	}
+}
+
+/// Logs the first failure to make a frame buffer (they repeat per frame
+/// while the cause lasts).
+fn slot_failed(what: &'static str, error: impl std::fmt::Display) {
+	static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+	if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+		tracing::warn!(%error, "{what} (further failures are not logged)");
 	}
 }
 

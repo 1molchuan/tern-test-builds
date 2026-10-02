@@ -538,11 +538,17 @@ impl Data {
 		let Some(bytes) = payload.bytes(mime) else {
 			return;
 		};
-		let _ = std::thread::Builder::new()
+		tracing::debug!(mime, bytes = bytes.len(), "serving an offer");
+		let spawned = std::thread::Builder::new()
 			.name(String::from("stencil-clipboard"))
 			.spawn(move || {
-				let _ = File::from(fd).write_all(&bytes);
+				if let Err(err) = File::from(fd).write_all(&bytes) {
+					tracing::debug!(error = %err, bytes = bytes.len(), "cannot write an offer");
+				}
 			});
+		if let Err(err) = spawned {
+			tracing::warn!(error = %err, "cannot start the clipboard thread");
+		}
 	}
 }
 
@@ -570,24 +576,32 @@ fn receive(conn: &Connection, offer: &WlDataOffer, mime: &str) -> Option<Vec<u8>
 	let mut fds = [0; 2];
 	// SAFETY: `fds` has room for the two descriptors.
 	if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
+		tracing::warn!(error = %std::io::Error::last_os_error(), "cannot create an offer pipe");
 		return None;
 	}
 	// SAFETY: both descriptors were just created and are owned here.
 	let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
 	offer.receive(mime.to_owned(), write.as_fd());
 	drop(write);
-	conn.flush().ok()?;
+	if let Err(err) = conn.flush() {
+		tracing::warn!(error = %err, "cannot flush the offer request");
+		return None;
+	}
 	let deadline = Instant::now() + READ_TIMEOUT;
 	let mut file = File::from(read);
 	let mut bytes = Vec::new();
 	let mut chunk = [0u8; 8192];
 	loop {
 		match file.read(&mut chunk) {
-			Ok(0) => return Some(bytes),
+			Ok(0) => {
+				tracing::debug!(mime, bytes = bytes.len(), "received an offer");
+				return Some(bytes);
+			},
 			Ok(n) => bytes.extend_from_slice(&chunk[..n]),
 			Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
 				let left = deadline.saturating_duration_since(Instant::now());
 				if left.is_zero() {
+					tracing::warn!(mime, bytes = bytes.len(), "timed out receiving an offer");
 					return None;
 				}
 				let mut pollfd =
@@ -596,7 +610,10 @@ fn receive(conn: &Connection, offer: &WlDataOffer, mime: &str) -> Option<Vec<u8>
 				unsafe { libc::poll(&mut pollfd, 1, left.as_millis().min(i32::MAX as u128) as i32) };
 			},
 			Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {},
-			Err(_) => return None,
+			Err(err) => {
+				tracing::warn!(mime, error = %err, "cannot read an offer");
+				return None;
+			},
 		}
 	}
 }
@@ -671,14 +688,26 @@ fn percent_decode(text: &str) -> Vec<u8> {
 fn encode_png(image: &Image) -> Option<Vec<u8>> {
 	let len = image.width as usize * image.height as usize;
 	let mut png = Vec::new();
-	stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png).ok()?;
+	if let Err(err) =
+		stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png)
+	{
+		tracing::warn!(error = %err, "cannot encode the clipboard image");
+		return None;
+	}
 	Some(png)
 }
 
 /// A PNG as an image at scale 1.
 fn decode_png(bytes: &[u8]) -> Option<Image> {
-	let image =
-		stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE).ok()?;
+	let decoded =
+		stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE);
+	let image = match decoded {
+		Ok(image) => image,
+		Err(err) => {
+			tracing::warn!(error = %err, "cannot decode the clipboard image");
+			return None;
+		},
+	};
 	Some(Image {
 		width:    image.width,
 		height:   image.height,

@@ -41,9 +41,11 @@ pub fn store(name: &str, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> 
 					&NSString::from_str(&uuid_text(profile_id(name))),
 				);
 				if persistent && let Some(id) = id {
+					tracing::debug!(persistent = true, "website data store opened");
 					// SAFETY: the selector exists (checked above); a valid UUID.
 					unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm) }
 				} else {
+					tracing::debug!(persistent = false, "website data store opened");
 					// SAFETY: a plain class constructor on the main thread.
 					unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) }
 				}
@@ -84,6 +86,7 @@ pub fn all(cookies: &WKHTTPCookieStore, target: Target, call: u64) {
 	let done = RcBlock::new(move |list: std::ptr::NonNull<NSArray<NSHTTPCookie>>| {
 		// SAFETY: WebKit hands a valid array for the call's duration.
 		let list = unsafe { list.as_ref() };
+		tracing::debug!(count = list.len(), "cookies read");
 		let result = Ok(WebAnswer::Cookies(list.iter().map(|c| cookie(&c)).collect()));
 		target.report(WebViewEvent::Answer { call, result });
 	});
@@ -100,12 +103,14 @@ pub fn set(
 	call: u64,
 ) -> Option<Result<WebAnswer, String>> {
 	let Some(native) = native(cookie) else {
+		tracing::debug!("a cookie was not valid");
 		return Some(Err(format!(
 			"the cookie {:?} of {:?} is not valid",
 			cookie.name, cookie.domain
 		)));
 	};
 	let done = RcBlock::new(move || {
+		tracing::debug!("cookie stored");
 		target.report(WebViewEvent::Answer { call, result: Ok(WebAnswer::Done) });
 	});
 	// SAFETY: WebKit copies the block and calls it on the main thread.
@@ -133,7 +138,9 @@ pub fn delete(
 				&& c.path().to_string() == path
 		});
 		let target = target.clone();
+		let deleted = matching.is_some();
 		let done = RcBlock::new(move || {
+			tracing::debug!(deleted, "cookie delete finished");
 			target.report(WebViewEvent::Answer { call, result: Ok(WebAnswer::Done) });
 		});
 		match matching {

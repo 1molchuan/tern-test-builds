@@ -33,7 +33,11 @@ pub struct Notes {
 impl Notes {
 	/// Queues a note.
 	pub fn push(&mut self, level: Level, text: impl Into<String>, sub: impl Into<String>) {
-		self.fresh.push(Note { level, text: text.into(), sub: sub.into() });
+		// Only the level: headlines can carry the user's own text.
+		tracing::debug!(?level, pending = self.fresh.len() + 1, "note queued");
+		self
+			.fresh
+			.push(Note { level, text: text.into(), sub: sub.into() });
 	}
 
 	/// How many notes wait to be shown.

@@ -26,6 +26,7 @@ pub(super) fn at(
 	hit: Option<NodeId>,
 	pos: [f32; 2],
 ) -> Option<(NodeId, usize, Bar, [f32; 2])> {
+	let _span = tracing::trace_span!("scrollbar_hit").entered();
 	doc.inclusive_ancestors(hit?).find_map(|node| {
 		let bars = bars_local(doc, node);
 		if bars == [None; 2] {
@@ -93,13 +94,11 @@ pub(super) fn press(
 ) -> Drag {
 	let (start, len) = span(&bar.thumb, axis);
 	let along = local[axis];
-	let grab = if along >= start && along < start + len {
-		along - start
-	} else {
-		len * 0.5
-	};
+	let grabbed = along >= start && along < start + len;
+	let grab = if grabbed { along - start } else { len * 0.5 };
 	hold(doc, Some(node));
 	drag(doc, node, axis, grab, local);
+	tracing::debug!(id = ?node, axis, grabbed, "scrollbar drag started");
 	Drag::Thumb { node, axis, grab }
 }
 
@@ -118,6 +117,7 @@ fn drag(doc: &mut Document, node: NodeId, axis: usize, grab: f32, local: [f32; 2
 
 /// The pointer moved to viewport `pos` while dragging the thumb of `node`.
 pub(super) fn moved(doc: &mut Document, node: NodeId, axis: usize, grab: f32, pos: [f32; 2]) {
+	let _span = tracing::trace_span!("scrollbar_drag", id = ?node, axis).entered();
 	if !doc.contains(node) {
 		return;
 	}

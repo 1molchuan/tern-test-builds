@@ -482,6 +482,7 @@ impl Document {
 	/// activated) asks for the complete tree, as does the first call. Layout
 	/// must be current: call after the frame's [`Document::update`].
 	pub fn accessibility_update(&mut self, title: Option<&str>, full: bool) -> Option<TreeUpdate> {
+		let _span = tracing::trace_span!("a11y_update", full).entered();
 		let changes = std::mem::take(&mut self.a11y.changes);
 		let retitled = self.a11y.title.as_deref() != title;
 		let refocused = self.a11y.focus != self.focused();

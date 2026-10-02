@@ -14,6 +14,11 @@ impl Library {
 		names.iter().find_map(|name| {
 			// SAFETY: a NUL-terminated soname; the result is checked.
 			let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+			if handle.is_null() {
+				tracing::debug!(library = ?name, error = %last_error(), "cannot load the library");
+			} else {
+				tracing::debug!(library = ?name, "library loaded");
+			}
 			(!handle.is_null()).then_some(Self(handle))
 		})
 	}
@@ -24,6 +29,20 @@ impl Library {
 		let symbol = unsafe { libc::dlsym(self.0, name.as_ptr()) };
 		(!symbol.is_null()).then_some(symbol)
 	}
+}
+
+/// What the last failed `dlopen`/`dlsym` of this thread reported.
+fn last_error() -> String {
+	// SAFETY: null or a NUL-terminated message, valid until the next `dl*`
+	// call of this thread, and copied before.
+	let message = unsafe { libc::dlerror() };
+	if message.is_null() {
+		return String::new();
+	}
+	// SAFETY: as above, not null.
+	unsafe { CStr::from_ptr(message) }
+		.to_string_lossy()
+		.into_owned()
 }
 
 // SAFETY: a `dlopen` handle may be used from any thread.

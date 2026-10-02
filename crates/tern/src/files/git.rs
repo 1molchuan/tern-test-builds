@@ -47,6 +47,7 @@ pub struct Read {
 /// decodes), in order. The files of one repository share one discovery
 /// per directory and one load of its index and `HEAD`.
 pub fn read(files: &[(PathBuf, TextMeta)]) -> Vec<Read> {
+	let _span = tracing::debug_span!("file_git_bases", count = files.len()).entered();
 	// Each file's repository, found once per directory; a repository found
 	// again through another directory (same git dir) is the same one.
 	let mut repos: Vec<GitRepo> = Vec::new();
@@ -56,7 +57,12 @@ pub fn read(files: &[(PathBuf, TextMeta)]) -> Vec<Read> {
 		.map(|(path, _)| {
 			let dir = path.parent()?;
 			*dirs.entry(dir).or_insert_with(|| {
-				let repo = GitRepo::discover(dir).ok().flatten()?;
+				let repo = GitRepo::discover(dir)
+					.inspect_err(|error| {
+						tracing::warn!(path = %dir.display(), error = %error, "cannot discover file repository");
+					})
+					.ok()
+					.flatten()?;
 				let known = repos
 					.iter()
 					.position(|r| r.info().git_dir == repo.info().git_dir);
@@ -69,7 +75,16 @@ pub fn read(files: &[(PathBuf, TextMeta)]) -> Vec<Read> {
 		.collect();
 	let mut stored: Vec<(Vec<PathBuf>, Option<Stored<'_>>)> = repos
 		.iter()
-		.map(|repo| (watched(repo), repo.stored().ok()))
+		.map(|repo| {
+			let stored = repo
+				.stored()
+				.inspect_err(|error| {
+					tracing::warn!(path = %repo.info().git_dir.display(), error = %error,
+					"cannot read file repository bases");
+				})
+				.ok();
+			(watched(repo), stored)
+		})
 		.collect();
 	files
 		.iter()
@@ -93,6 +108,9 @@ fn bases(stored: &mut Stored<'_>, path: &Path, text: TextMeta) -> Option<GitBase
 	let mut blob = |rev| {
 		stored
 			.blob(path, rev)
+			.inspect_err(|error| {
+				tracing::warn!(path = %path.display(), error = %error, "cannot read file git version");
+			})
 			.ok()
 			.flatten()
 			.filter(|b: &Vec<u8>| b.len() <= MAX_BLOB)
@@ -112,8 +130,12 @@ fn watched(repo: &GitRepo) -> Vec<PathBuf> {
 	let info = repo.info();
 	let mut files =
 		vec![info.git_dir.join("index"), info.head_path.clone(), info.common_dir.join("packed-refs")];
-	if let Ok(head) = std::fs::read_to_string(&info.head_path)
-		&& let Some(name) = head.trim().strip_prefix("ref: ")
+	if let Ok(head) = std::fs::read_to_string(&info.head_path).inspect_err(|error| {
+		if error.kind() != std::io::ErrorKind::NotFound {
+			tracing::warn!(path = %info.head_path.display(), error = %error,
+				"cannot read repository head");
+		}
+	}) && let Some(name) = head.trim().strip_prefix("ref: ")
 		&& !name.split('/').any(|part| part == ".." || part.is_empty())
 	{
 		files.push(info.common_dir.join(name));
@@ -145,6 +167,8 @@ fn decode(bytes: Vec<u8>, text: TextMeta) -> (String, bool) {
 /// Stages `hunk` (a unified-diff hunk of the file at canonical `path`
 /// against the index) into its repository's index.
 pub fn stage(path: &Path, hunk: &str) -> Result<(), String> {
+	let _span =
+		tracing::debug_span!("file_git_stage", path = %path.display(), bytes = hunk.len()).entered();
 	let repo = path
 		.parent()
 		.and_then(|dir| GitRepo::discover(dir).ok().flatten())

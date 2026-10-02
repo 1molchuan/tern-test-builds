@@ -266,6 +266,11 @@ impl Record {
 
 /// See [`crate::associations::register`].
 pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
+	register_all(app, associations)
+}
+
+/// [`register`] without its logging.
+fn register_all(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	let plan = plan(app, associations, &executable()?)?;
 	for scheme in &associations.schemes {
 		refuse_user_choice(&scheme.scheme)?;
@@ -306,6 +311,12 @@ pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 			changed = true;
 		}
 	}
+	tracing::debug!(
+		changed,
+		keys = plan.keys.len(),
+		values = plan.entries.len(),
+		"associations registered"
+	);
 	if changed {
 		notify_changed();
 	}
@@ -314,7 +325,12 @@ pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 
 /// See [`crate::associations::unregister`]: undoes everything the record
 /// holds, whichever build registered it.
-pub fn unregister(app: &AppIdentity, _associations: &Associations) -> Result<(), HostError> {
+pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
+	unregister_all(app, associations)
+}
+
+/// [`unregister`] without its logging.
+fn unregister_all(app: &AppIdentity, _associations: &Associations) -> Result<(), HostError> {
 	check_app_id(&app.id)?;
 	let record = Record::of(app);
 	for name in value_names(&record.written)? {
@@ -328,6 +344,7 @@ pub fn unregister(app: &AppIdentity, _associations: &Associations) -> Result<(),
 		delete_key_if_empty(key)?;
 	}
 	delete_key_if_empty(root.rsplit_once('\\').map_or(&**root, |(parent, _)| parent))?;
+	tracing::debug!("associations unregistered");
 	notify_changed();
 	Ok(())
 }
@@ -335,8 +352,12 @@ pub fn unregister(app: &AppIdentity, _associations: &Associations) -> Result<(),
 /// See [`crate::associations::is_default_for_scheme`]: the command Windows
 /// runs for `scheme` (`AssocQueryStringW`) is this executable's.
 pub fn is_default_for_scheme(_app: &AppIdentity, scheme: &str) -> bool {
-	let Ok(exe) = executable() else {
-		return false;
+	let exe = match executable() {
+		Ok(exe) => exe,
+		Err(e) => {
+			tracing::debug!(error = %e, "cannot resolve the executable");
+			return false;
+		},
 	};
 	let Ok(ours) = command(&exe, OPEN_URL_FLAG) else {
 		return false;
@@ -812,6 +833,7 @@ fn effective_command(scheme: &str) -> Option<String> {
 		)
 	};
 	if result < 0 {
+		tracing::debug!(code = result, "no command registered for the scheme");
 		return None;
 	}
 	let end = output
@@ -957,6 +979,8 @@ mod tests {
 		);
 		let keys = |prefix: &str| plan.keys.iter().position(|key| key == prefix).unwrap();
 		assert!(keys(r"Software\Classes\example") < keys(r"Software\Classes\example\shell"));
-		assert!(keys(r"Software\Classes\example\shell") < keys(r"Software\Classes\example\shell\open"));
+		assert!(
+			keys(r"Software\Classes\example\shell") < keys(r"Software\Classes\example\shell\open")
+		);
 	}
 }

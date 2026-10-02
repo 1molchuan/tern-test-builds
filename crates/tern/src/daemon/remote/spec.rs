@@ -312,8 +312,14 @@ fn clean_name(name: &str) -> Option<String> {
 /// The hosts in the hosts file at `path`: a spec per line, optionally
 /// followed by whitespace and a display name (the rest of the line).
 fn read_hosts(path: &Path) -> Vec<SavedHost> {
+	let _span = tracing::debug_span!("remote_hosts_load", path = %path.display()).entered();
 	std::fs::read_to_string(path)
-		.unwrap_or_default()
+		.unwrap_or_else(|error| {
+			if error.kind() != io::ErrorKind::NotFound {
+				tracing::warn!(path = %path.display(), error = %error, "cannot read remote hosts");
+			}
+			String::new()
+		})
 		.lines()
 		.map(str::trim)
 		.filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -326,6 +332,12 @@ fn read_hosts(path: &Path) -> Vec<SavedHost> {
 
 /// Writes `hosts` to the hosts file at `path`, one per line, atomically.
 fn write_hosts(path: &Path, hosts: &[SavedHost]) -> io::Result<()> {
+	let _span = tracing::debug_span!(
+		"remote_hosts_save",
+		path = %path.display(),
+		count = hosts.len()
+	)
+	.entered();
 	if let Some(dir) = path.parent() {
 		std::fs::create_dir_all(dir)?;
 	}

@@ -121,6 +121,7 @@ pub fn myers_diff<T: PartialEq>(old: &[T], new: &[T]) -> Vec<Run> {
 /// from stalling the caller; the frontier is sized by the bound, not the
 /// inputs.
 pub fn myers_diff_bounded<T: PartialEq>(old: &[T], new: &[T], max_edit: usize) -> Option<Vec<Run>> {
+	let _diff = tracing::trace_span!("diff", old_lines = old.len(), new_lines = new.len()).entered();
 	let old_len = old.len() as isize;
 	let new_len = new.len() as isize;
 	let max_edit_len = old_len + new_len;

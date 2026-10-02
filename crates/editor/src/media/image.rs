@@ -436,6 +436,7 @@ impl ImageView {
 	/// decodes on the worker, anything else parses as SVG. `waker` wakes
 	/// the window as results land.
 	pub fn load<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Waker) {
+		let _span = tracing::debug_span!("image_load", name, bytes = bytes.len()).entered();
 		self.wake = Some(Arc::clone(waker));
 		self.name = name.to_owned();
 		self.failure = None;
@@ -925,7 +926,10 @@ impl ImageView {
 						p.level(n, tiles);
 					}
 				},
-				Decoded::Done { ms } => self.timings.pyramid_ms = Some(ms),
+				Decoded::Done { ms } => {
+					tracing::debug!(name = %self.name, ms, "image pyramid built");
+					self.timings.pyramid_ms = Some(ms);
+				},
 				Decoded::Failed(failure) => self.fail(ui, failure),
 			}
 		}
@@ -995,6 +999,12 @@ impl ImageView {
 
 	/// The image cannot be shown: the file view's card takes over.
 	fn fail<A: 'static>(&mut self, ui: &mut Ui<A>, failure: Failure) {
+		tracing::warn!(
+			name = %self.name,
+			kind = ?failure.kind,
+			detail = %failure.detail,
+			"cannot show an image"
+		);
 		self.failure = Some(failure);
 		self.opened = None;
 		ui.remove_class(self.root, "loading");

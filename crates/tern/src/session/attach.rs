@@ -244,6 +244,7 @@ impl Session {
 	/// Remote hosts the last session used reconnect once the wake exists.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn attach_daemon(&mut self) {
+		let _span = tracing::debug_span!("daemon_handshake").entered();
 		self.restore.get_or_insert_with(Restore::default);
 		match Client::connect_running(&self.window_key) {
 			Ok((client, welcome)) => self.attach(client, welcome),
@@ -308,6 +309,7 @@ impl Session {
 	/// Connects to the daemon [`Session::attach_daemon`] started, if it did.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn finish_attach(&mut self) {
+		let _span = tracing::debug_span!("daemon_launched_handshake").entered();
 		if !std::mem::take(&mut self.daemon_starting) {
 			return;
 		}
@@ -323,6 +325,7 @@ impl Session {
 	/// it may be gone.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn replace_daemon(&mut self) {
+		let _span = tracing::debug_span!("daemon_replace").entered();
 		if self.stale_daemon.take().is_none() {
 			return;
 		}
@@ -357,6 +360,7 @@ impl Session {
 	/// themselves.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn restart_daemon(&mut self) {
+		let _span = tracing::debug_span!("daemon_restart").entered();
 		let Some(client) = self.host(LOCAL).and_then(|h| h.client.clone()) else {
 			return;
 		};
@@ -371,12 +375,15 @@ impl Session {
 					pane:  None,
 				});
 			},
-			Err(error) => self.toasts.push(Toast {
-				level: ToastLevel::Error,
-				text:  String::from("Couldn't restart the session daemon"),
-				sub:   error,
-				pane:  None,
-			}),
+			Err(error) => {
+				tracing::warn!(error = %error, "cannot restart session daemon");
+				self.toasts.push(Toast {
+					level: ToastLevel::Error,
+					text:  String::from("Couldn't restart the session daemon"),
+					sub:   error,
+					pane:  None,
+				});
+			},
 		}
 		self.touch();
 	}
@@ -394,6 +401,7 @@ impl Session {
 	/// Says programs run in this window because the daemon is unavailable.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn no_daemon(&mut self, error: &str) {
+		tracing::warn!(error, "session daemon unavailable; running programs in window");
 		self.toasts.push(Toast {
 			level: ToastLevel::Info,
 			text:  String::from("Ephemeral:"),
@@ -444,10 +452,21 @@ impl Session {
 		if let Some(old) = h.client.replace(client) {
 			old.detach();
 		}
+		if reattach {
+			tracing::info!(host, "daemon reattached");
+		} else {
+			tracing::info!(host, "daemon attached");
+		}
 		let saved = welcome
 			.layout
 			.as_deref()
-			.and_then(|json| serde_json::from_str::<Structure>(json).ok())
+			.and_then(|json| {
+				serde_json::from_str::<Structure>(json)
+					.inspect_err(|error| {
+						tracing::warn!(host, error = %error, "cannot restore daemon layout");
+					})
+					.ok()
+			})
 			.filter(|s| !s.spaces.is_empty());
 		let mode = match show {
 			_ if rejoin => Adopt::Update,
@@ -648,6 +667,7 @@ impl Session {
 	/// Sends each attached host its structure when it changed since last
 	/// time.
 	pub fn publish(&mut self) {
+		let _span = tracing::trace_span!("session_publish").entered();
 		let ids: Vec<HostId> = self
 			.hosts
 			.iter()
@@ -655,8 +675,12 @@ impl Session {
 			.map(|h| h.id)
 			.collect();
 		for id in ids {
-			let Ok(json) = serde_json::to_string(&self.structure(id)) else {
-				continue;
+			let json = match serde_json::to_string(&self.structure(id)) {
+				Ok(json) => json,
+				Err(error) => {
+					tracing::warn!(host = id, error = %error, "cannot publish session layout");
+					continue;
+				},
 			};
 			let Some(host) = self.host_mut(id) else {
 				continue;
@@ -675,6 +699,10 @@ impl Session {
 	/// new ones take the screen the daemon sent. Other hosts' stay as they
 	/// are.
 	fn adopt(&mut self, host: HostId, s: Structure, mode: Adopt) {
+		let _span =
+			tracing::trace_span!("session_restore", host, tabs = s.tabs.len(), panes = s.panes.len())
+				.entered();
+		tracing::debug!(host, tabs = s.tabs.len(), panes = s.panes.len(), "session layout adopted");
 		let Some(daemon) = self.host(host).and_then(|h| h.client.clone()) else {
 			return;
 		};
@@ -834,6 +862,7 @@ impl Session {
 
 	/// Applies what host `host`'s daemon sent since the last call.
 	fn apply_host(&mut self, host: HostId) -> bool {
+		let _span = tracing::trace_span!("daemon_updates", host).entered();
 		let Some(daemon) = self.host(host).and_then(|h| h.client.clone()) else {
 			return false;
 		};
@@ -854,15 +883,32 @@ impl Session {
 			}
 		}
 		for update in updates {
+			tracing::trace!(
+				host,
+				kind = match &update {
+					Update::History { .. } => "history",
+					Update::Layout(_) => "layout",
+					Update::Failed { .. } => "failed",
+					Update::Resync { .. } => "resync",
+					Update::Link(_) => "link",
+					Update::Lost => "lost",
+					Update::BrowserCall { .. } => "browser_call",
+				},
+				"daemon message received"
+			);
 			match update {
 				Update::History { pane, bytes } => {
-					if let Some(term) = self.pane_mut(tag(pane)).and_then(|p| p.term.as_mut()) {
-						let _ = term.screen_mut().restore_history(&bytes);
+					if let Some(term) = self.pane_mut(tag(pane)).and_then(|p| p.term.as_mut())
+						&& let Err(error) = term.screen_mut().restore_history(&bytes)
+					{
+						tracing::warn!(host, id = pane, error = %error, "cannot restore pane history");
 					}
 				},
 				Update::Layout(json) => {
-					if let Ok(structure) = serde_json::from_str::<Structure>(&json)
-						&& !structure.spaces.is_empty()
+					if let Ok(structure) =
+						serde_json::from_str::<Structure>(&json).inspect_err(|error| {
+							tracing::warn!(host, error = %error, "cannot decode daemon layout");
+						}) && !structure.spaces.is_empty()
 					{
 						let reveal = structure.reveal;
 						self.note_changed_tabs(host, &structure);
@@ -875,13 +921,18 @@ impl Session {
 						// the sender's, and publishing that difference back
 						// would have the two clients re-adopt each other's
 						// structure on every frame.
-						let own = serde_json::to_string(&self.structure(host)).unwrap_or(json);
+						let own = serde_json::to_string(&self.structure(host))
+							.inspect_err(|error| {
+								tracing::warn!(host, error = %error, "cannot serialize adopted layout");
+							})
+							.unwrap_or(json);
 						if let Some(h) = self.host_mut(host) {
 							h.published = own;
 						}
 					}
 				},
 				Update::Failed { pane, error } => {
+					tracing::warn!(host, id = pane, error = %error, "daemon could not start pane");
 					if let Some(p) = self.pane_mut(tag(pane)) {
 						p.term = None;
 						p.error = Some(error.clone());
@@ -917,6 +968,7 @@ impl Session {
 	/// (↵ restarts one in this process) and new ones run locally. A remote
 	/// host's: its panes stay, marked, until a retry reattaches them.
 	fn lose_host(&mut self, host: HostId) {
+		tracing::info!(host, "daemon detached");
 		let Some(h) = self.host_mut(host) else {
 			return;
 		};
@@ -1015,13 +1067,17 @@ impl Session {
 		let spawned = thread::Builder::new()
 			.name(String::from("tern-presence"))
 			.spawn(move || {
-				if let Ok(inspect) = client.inspect()
-					&& tx.send(inspect.clients).is_ok()
+				if let Ok(inspect) = client.inspect().inspect_err(|error| {
+					tracing::warn!(host, error = %error, "cannot inspect daemon clients");
+				}) && tx.send(inspect.clients).is_ok()
 					&& let Some(wake) = wake
 				{
 					wake();
 				}
 			});
+		if let Err(error) = &spawned {
+			tracing::warn!(host, error = %error, "cannot start daemon presence worker");
+		}
 		self.attached.presence.insert(host, Presence {
 			feed: Some(feed),
 			listed: spawned.is_ok().then_some(rx),
@@ -1198,14 +1254,17 @@ fn seed(pane: &mut Pane) {
 #[cfg(not(target_arch = "wasm32"))]
 fn redial(wake: Option<Wake>, window: String) -> Receiver<(Client, Welcome)> {
 	let (tx, rx) = kanal::unbounded();
-	let _ = thread::Builder::new()
+	let spawned = thread::Builder::new()
 		.name(String::from("tern-daemon-redial"))
 		.spawn(move || {
 			let mut delay = REDIAL_FIRST;
 			let mut launched = false;
 			loop {
 				thread::sleep(delay);
-				match Client::connect_running(&window) {
+				let span = tracing::debug_span!("daemon_redial_handshake").entered();
+				let result = Client::connect_running(&window);
+				drop(span);
+				match result {
 					Ok(attached) => {
 						let mut unsent = Some(attached);
 						match tx.try_send_option(&mut unsent) {
@@ -1224,13 +1283,19 @@ fn redial(wake: Option<Wake>, window: String) -> Receiver<(Client, Welcome)> {
 					},
 					Err(_) if !launched => {
 						launched = true;
-						let _ = Client::launch();
+						if let Err(error) = Client::launch() {
+							tracing::warn!(error = %error, "cannot relaunch session daemon");
+						}
 					},
 					Err(_) => {},
 				}
+				tracing::debug!(elapsed = ?delay, "daemon reconnect retry scheduled");
 				delay = (delay * 2).min(REDIAL_MOST);
 			}
 		});
+	if let Err(error) = spawned {
+		tracing::warn!(error = %error, "cannot start daemon reconnect worker");
+	}
 	rx
 }
 

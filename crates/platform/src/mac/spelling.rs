@@ -34,9 +34,12 @@ static SPELLING_THREAD: LazyLock<Option<kanal::Sender<Job>>> = LazyLock::new(|| 
 			for job in receiver {
 				// A panicking job must not take the service down with it: its
 				// caller sees a dropped reply, later callers keep working.
-				let _ = catch_unwind(AssertUnwindSafe(|| job(speller.as_ref())));
+				if catch_unwind(AssertUnwindSafe(|| job(speller.as_ref()))).is_err() {
+					tracing::error!("a spelling job panicked");
+				}
 			}
 		})
+		.inspect_err(|error| tracing::warn!(error = %error, "cannot spawn the spelling thread"))
 		.ok()
 		.map(|_| sender)
 });
@@ -63,6 +66,7 @@ impl Speller {
 		// callable from any thread and is idempotent (a no-op when the app
 		// already runs an `NSApplication`).
 		if !unsafe { NSApplicationLoad() } {
+			tracing::warn!("AppKit is unusable, spell checking is unavailable");
 			return None;
 		}
 		let checker = NSSpellChecker::sharedSpellChecker();
@@ -296,6 +300,7 @@ pub fn check(text: &str, language: Option<&str>) -> Vec<Range<usize>> {
 	if text.is_empty() {
 		return Vec::new();
 	}
+	let _span = tracing::trace_span!("spellcheck", bytes = text.len()).entered();
 	let owned = text.to_owned();
 	let language = language.map(str::to_owned);
 	run(move |speller| speller.check(&owned, language.as_deref()))

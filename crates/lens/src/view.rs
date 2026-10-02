@@ -1381,8 +1381,13 @@ fn json_tables(all: &str) -> Option<Node> {
 	}
 	let tables: Vec<Node> = serde_json::Deserializer::from_str(&all[..end])
 		.into_iter::<Value>()
-		.filter_map(Result::ok)
-		.filter_map(|v| objects(&v))
+		.filter_map(|doc| match doc {
+			Ok(v) => objects(&v),
+			Err(e) => {
+				tracing::debug!(error = %e, "cannot read a json document");
+				None
+			},
+		})
 		.collect();
 	one(tables)
 }

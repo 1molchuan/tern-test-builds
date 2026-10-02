@@ -127,7 +127,11 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 	if is_head {
 		let o = origin.clone();
 		items.push(item("Edit commit message…", Icon::Pen, move |app| {
-			let detail = app.session.repos.get(&o.root).and_then(|r| r.detail.clone());
+			let detail = app
+				.session
+				.repos
+				.get(&o.root)
+				.and_then(|r| r.detail.clone());
 			let (summary, body) = detail.map_or_else(
 				|| (String::new(), String::new()),
 				|d| (d.subject.clone(), d.body.clone()),
@@ -152,7 +156,11 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 		item("Copy commit message", Icon::Message, {
 			let o = origin.clone();
 			move |app| {
-				let detail = app.session.repos.get(&o.root).and_then(|r| r.detail.clone());
+				let detail = app
+					.session
+					.repos
+					.get(&o.root)
+					.and_then(|r| r.detail.clone());
 				let text = detail.map_or_else(
 					|| subject.clone(),
 					|d| {
@@ -189,14 +197,7 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 
 /// The branch menu for local branch `name`, or remote-tracking
 /// `remote/name` when `remote` is set.
-pub fn branch(
-	app: &mut Tern,
-	origin: &Origin,
-	name: &str,
-	remote: Option<&str>,
-	x: f32,
-	y: f32,
-) {
+pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>, x: f32, y: f32) {
 	let current = current(app, origin);
 	let here = current.as_deref() == Some(name) && remote.is_none();
 	let cur = current.unwrap_or_else(|| String::from("HEAD"));
@@ -618,7 +619,10 @@ fn item(label: &str, icon: Icon, f: impl Fn(&mut Tern) + 'static) -> MenuItem<Te
 pub fn copy(app: &mut Tern, text: &str) {
 	app.ui.input.copied = Some(text.to_owned());
 	let shown: String = text.chars().take(48).collect();
-	app.session.repos.notes.push(Level::Success, "Copied", shown);
+	app.session
+		.repos
+		.notes
+		.push(Level::Success, "Copied", shown);
 	app.render();
 }
 
@@ -642,12 +646,19 @@ fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 	};
 	let mut command = std::process::Command::new(program);
 	command.args(parts).arg(arg);
-	if let Err(error) = command.spawn() {
-		app.session
-			.repos
-			.notes
-			.push(Level::Error, format!("Could not open the {what}"), error.to_string());
-		app.render();
+	match command.spawn() {
+		Ok(child) => {
+			tracing::debug!(program, pid = child.id(), kind = what, "started an external tool");
+		},
+		Err(error) => {
+			tracing::warn!(program, kind = what, error = %error, "cannot start an external tool");
+			app.session.repos.notes.push(
+				Level::Error,
+				format!("Could not open the {what}"),
+				error.to_string(),
+			);
+			app.render();
+		},
 	}
 }
 

@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 console_error_panic_hook.workspace = true
 stencil-platform.workspace = true
 stencil-tern.workspace = true
+stencil-trace.workspace = true
 stencil-ui.workspace = true
 stencil-window.workspace = true
 wasm-bindgen.workspace = true

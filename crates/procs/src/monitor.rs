@@ -80,8 +80,12 @@ impl Drop for Monitor {
 	fn drop(&mut self) {
 		self.shared.control.lock().stop = true;
 		self.shared.changed.notify_one();
-		if let Some(thread) = self.thread.take() {
-			let _ = thread.join();
+		if self
+			.thread
+			.take()
+			.is_some_and(|thread| thread.join().is_ok())
+		{
+			tracing::debug!("sampler thread done");
 		}
 	}
 }
@@ -98,6 +102,7 @@ impl std::fmt::Debug for Monitor {
 
 /// The thread: sample, publish, wait for the next turn or a stop.
 fn run(shared: &Shared, wake: &Wake) {
+	tracing::debug!("sampler thread started");
 	let mut sampler = Sampler::new();
 	loop {
 		if shared.control.lock().stop {

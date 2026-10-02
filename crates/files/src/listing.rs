@@ -323,6 +323,7 @@ pub fn read(
 	parent_ignored: bool,
 	ignored: &mut dyn FnMut(&[u8], bool) -> bool,
 ) -> std::io::Result<Listing> {
+	let _list = tracing::trace_span!("list_dir").entered();
 	let mut out = Listing::with_capacity(64);
 	let mut path = Vec::with_capacity(rel.len() + 64);
 	path.extend_from_slice(rel);

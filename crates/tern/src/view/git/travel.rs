@@ -95,6 +95,7 @@ pub fn can(app: &Tern, id: u64, way: Travel) -> bool {
 /// Steps git block `id` `way` (⌘[ / ⌘], the palette, a discrete swipe)
 /// with the arrival animation; false when there is nowhere to go.
 pub fn go(app: &mut Tern, id: u64, way: Travel) -> bool {
+	let _span = tracing::trace_span!("git_travel", id).entered();
 	if !can(app, id, way) {
 		return false;
 	}
@@ -108,6 +109,7 @@ pub fn go(app: &mut Tern, id: u64, way: Travel) -> bool {
 
 /// Git block `id`'s swipe listener.
 fn swipe(app: &mut Tern, id: u64, ev: &mut Event) {
+	let _span = tracing::trace_span!("git_swipe", id).entered();
 	let claimed = state(app, id).swipe.is_some();
 	match ev.phase {
 		ScrollPhase::Began => {

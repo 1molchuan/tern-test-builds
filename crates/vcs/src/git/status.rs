@@ -33,6 +33,7 @@ impl GitRepo {
 	/// Git could not run, timed out, failed (a corrupt repository), or listed
 	/// more than 64 MiB of changes ([`Error::OutputTooLarge`]).
 	pub fn status(&self) -> Result<WorktreeStatus> {
+		let _span = tracing::debug_span!("status").entered();
 		let out = self.run_status(STATUS_LIMIT_BYTES)?;
 		if out.truncated {
 			return Err(Error::OutputTooLarge {
@@ -58,6 +59,7 @@ impl GitRepo {
 	/// # Errors
 	/// Git could not run, timed out, or failed (a corrupt repository).
 	pub fn summary(&self) -> Result<WorktreeSummary> {
+		let _span = tracing::debug_span!("summary").entered();
 		let out = self.run_status(OUTPUT_LIMIT_BYTES)?;
 		// A cut listing ends mid-record: count only the complete ones.
 		let complete = if out.truncated {

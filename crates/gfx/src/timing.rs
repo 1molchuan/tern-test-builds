@@ -78,6 +78,7 @@ impl GpuTimer {
 			.features()
 			.contains(wgpu::Features::TIMESTAMP_QUERY)
 		{
+			tracing::debug!("the device has no timestamp queries: gpu frame timing unavailable");
 			return None;
 		}
 		#[expect(clippy::cast_possible_truncation, reason = "SLOTS is 4")]

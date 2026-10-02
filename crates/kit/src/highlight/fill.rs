@@ -169,6 +169,7 @@ fn step<A: HasUi>(ui: &mut Ui<A>, s: &mut State, epoch: u64) -> bool {
 	let Some(job) = s.job.as_mut() else {
 		return false;
 	};
+	let _span = tracing::trace_span!("fill_step", lines = s.lines.len()).entered();
 	// Read before syncing: batches published before a `false` are pulled.
 	let pending = job.pending();
 	job.sync();

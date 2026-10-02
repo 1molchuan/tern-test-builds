@@ -274,6 +274,7 @@ fn groups(s: &Session, query: &str) -> Vec<Group> {
 
 /// Syncs the orientation classes and, while vertical, the list.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("vertical_tabs").entered();
 	let vertical = vertical(app);
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "tabs-v", vertical);

@@ -270,15 +270,20 @@ pub fn play(
 	target: Target,
 	call: u64,
 ) -> Option<Result<WebAnswer, String>> {
+	let _span = tracing::trace_span!("web_input", steps = input.len(), call).entered();
 	let steps = match input
 		.into_iter()
 		.map(Step::new)
 		.collect::<Result<VecDeque<_>, _>>()
 	{
 		Ok(steps) => steps,
-		Err(message) => return Some(Err(format!("input: {message}"))),
+		Err(message) => {
+			tracing::debug!(call, "input refused: a step is not playable");
+			return Some(Err(format!("input: {message}")));
+		},
 	};
 	let Some(window) = web.window() else {
+		tracing::debug!(call, "input refused: the page is in no window");
 		return Some(Err(String::from("input: the page is in no window")));
 	};
 	set_playing(address(web), true);
@@ -332,6 +337,7 @@ impl Player {
 			};
 			let queue = step.queue();
 			if let Err(message) = self.send(step) {
+				tracing::debug!(call = self.call, "input stopped: a step could not be sent");
 				// What was played still settles.
 				after(&self.web, Queue::Mouse, self.settling(Queue::Mouse), || {});
 				after(&self.web, Queue::Key, self.settling(Queue::Key), || {});
@@ -675,6 +681,13 @@ fn after(web: &WKWebView, queue: Queue, settled: Box<dyn FnOnce()>, then: impl F
 				Queue::Page => msg_send![web, _doAfterNextPresentationUpdate: &*block],
 			}
 		}
+	}
+	if !hooked {
+		/// The missing hooks are reported once.
+		static MISSING: std::sync::Once = std::sync::Once::new();
+		MISSING.call_once(|| {
+			tracing::warn!("WebKit's input settling hooks are missing, input waits on timers");
+		});
 	}
 	let wait = if hooked { PATIENCE } else { FALLBACK };
 	let late = MainThreadBound::new((once, late_settled), web.mtm());

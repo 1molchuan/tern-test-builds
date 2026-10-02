@@ -263,6 +263,7 @@ impl Automation {
 
 /// Runs the ops the daemons relayed since the last poll ([`Tern::poll`]).
 pub fn run(app: &mut Tern) {
+	let _span = tracing::trace_span!("automation_batch").entered();
 	forget_gone(app);
 	for BrowserCall { caller, json } in app.session.take_browser_calls() {
 		if let Some(answer) = execute(app, &caller, &json) {
@@ -352,6 +353,11 @@ pub fn new_window(app: &mut Tern, block: u64, url: &str) -> bool {
 
 /// Sends `answer` where `to` says.
 fn reply(app: &Tern, to: &Caller, answer: Answer) {
+	tracing::debug!(
+		success = answer.is_ok(),
+		kind = answer.as_ref().err().map(|fail| fail.kind),
+		"automation operation answered"
+	);
 	let json = match answer {
 		Ok(value) => json!({ "ok": value }).to_string(),
 		Err(fail) => browser_error(fail.kind, &fail.message),
@@ -373,6 +379,8 @@ fn execute(app: &mut Tern, to: &Caller, json: &str) -> Option<Answer> {
 	let Some(name) = op.get("op").and_then(Json::as_str) else {
 		return Some(Err(Fail::invalid("`op` names the operation")));
 	};
+	let _span = tracing::debug_span!("automation_op", kind = name).entered();
+	tracing::debug!(kind = name, "automation operation received");
 	match name {
 		"open" => open(app, to, &op).err().map(Err),
 		"blocks" => Some(Ok(blocks(app))),
@@ -728,6 +736,7 @@ fn goto(app: &mut Tern, block: u64, op: &Json) -> Answer {
 		.and_then(Json::as_str)
 		.filter(|u| !u.is_empty())
 		.ok_or_else(|| Fail::invalid("goto: `url` is the address to load"))?;
+	super::browser::navigating(block, url);
 	app.session.navigate(block, url);
 	app.render();
 	Ok(json!({}))

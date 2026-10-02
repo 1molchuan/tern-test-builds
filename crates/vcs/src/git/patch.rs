@@ -97,6 +97,13 @@ impl GitRepo {
 		if patch_text.trim().is_empty() {
 			return Ok(());
 		}
+		let _span = tracing::debug_span!(
+			"apply_patch",
+			bytes = patch_text.len(),
+			cached = options.cached,
+			reverse = options.reverse
+		)
+		.entered();
 		let patches = parse_patch(patch_text).map_err(ApplyFailure::into_error)?;
 		let repo = self.gix()?;
 		let mut state = if options.cached {

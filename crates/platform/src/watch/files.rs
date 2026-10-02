@@ -147,6 +147,8 @@ impl<O: Os> FileSet<O> {
 						.entry(id)
 						.or_default()
 						.push(Owner::Dir(dir.to_path_buf()));
+				} else {
+					tracing::debug!(dir = %dir.display(), "cannot watch a folder, polling its files");
 				}
 				self.dirs.insert(dir.to_path_buf(), Folder { id, refs: 1 });
 			}
@@ -270,6 +272,7 @@ impl<O: Os> FileSet<O> {
 	pub fn rescan(&mut self) {
 		let mut todo = std::mem::take(&mut self.scratch);
 		todo.extend(self.files.keys().cloned());
+		tracing::debug!(count = todo.len(), "rechecking all watched files");
 		for path in &todo {
 			self.check(path, false);
 		}

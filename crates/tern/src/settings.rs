@@ -1101,68 +1101,68 @@ pub enum AutoSave {
 impl Default for Settings {
 	fn default() -> Self {
 		Self {
-			theme:                ThemePref::default(),
-			theme_dark:           None,
-			theme_light:          None,
-			copy_on_select:       false,
-			smooth_scroll:        true,
-			overscroll:           true,
-			reduce_motion:        ReduceMotion::System,
-			link_click:           LinkClick::default(),
-			link_target:          LinkTarget::default(),
-			clipboard_write:      Permission::default(),
-			hyperlinks:           Permission::default(),
-			notifications:        true,
+			theme: ThemePref::default(),
+			theme_dark: None,
+			theme_light: None,
+			copy_on_select: false,
+			smooth_scroll: true,
+			overscroll: true,
+			reduce_motion: ReduceMotion::System,
+			link_click: LinkClick::default(),
+			link_target: LinkTarget::default(),
+			clipboard_write: Permission::default(),
+			hyperlinks: Permission::default(),
+			notifications: true,
 			notification_filters: Vec::new(),
-			paste:                PasteSettings::default(),
-			confirm_close:        ConfirmClose::default(),
-			contrast:             Contrast::default(),
-			layout:               Layout::default(),
-			font_size:            DEFAULT_FONT,
-			font_family:          String::new(),
-			agent_command:        String::from(DEFAULT_AGENT),
-			tabs:                 TabOrientation::default(),
-			tabs_autohide:        false,
-			pane_headers:         PaneHeaders::default(),
-			status_bar:           false,
-			material:             Material::default(),
-			opacity:              DEFAULT_OPACITY,
-			blur:                 DEFAULT_BLUR,
-			density:              Density::default(),
-			native_surfaces:      true,
-			command_lenses:       true,
-			native_completion:    true,
-			native_editing:       true,
-			program_colors:       true,
-			surface_headings:     None,
-			surface_diffs:        DiffLayout::default(),
-			surface_fold:         false,
-			composer_text:        ComposerText::default(),
-			surface_chat:         Chat::default(),
-			shell:                String::new(),
-			native_prompt:        true,
-			prompt_style:         PromptStyle::default(),
-			new_tabs:             TabDir::default(),
-			new_blocks:           BlockKind::default(),
-			agent_placement:      AgentPlacement::default(),
-			cross_session_click:  CrossSessionClick::default(),
-			reconnect_hosts:      true,
-			auto_update:          true,
-			ask_to_move:          true,
-			prefs_width:          DEFAULT_PREFS_WIDTH,
-			antialias:            true,
-			msaa:                 Msaa::default(),
-			sync_to_display:      true,
-			frame_latency:        2,
-			files:                FileSettings::default(),
-			file_tree:            FileTreeSettings::default(),
+			paste: PasteSettings::default(),
+			confirm_close: ConfirmClose::default(),
+			contrast: Contrast::default(),
+			layout: Layout::default(),
+			font_size: DEFAULT_FONT,
+			font_family: String::new(),
+			agent_command: String::from(DEFAULT_AGENT),
+			tabs: TabOrientation::default(),
+			tabs_autohide: false,
+			pane_headers: PaneHeaders::default(),
+			status_bar: false,
+			material: Material::default(),
+			opacity: DEFAULT_OPACITY,
+			blur: DEFAULT_BLUR,
+			density: Density::default(),
+			native_surfaces: true,
+			command_lenses: true,
+			native_completion: true,
+			native_editing: true,
+			program_colors: true,
+			surface_headings: None,
+			surface_diffs: DiffLayout::default(),
+			surface_fold: false,
+			composer_text: ComposerText::default(),
+			surface_chat: Chat::default(),
+			shell: String::new(),
+			native_prompt: true,
+			prompt_style: PromptStyle::default(),
+			new_tabs: TabDir::default(),
+			new_blocks: BlockKind::default(),
+			agent_placement: AgentPlacement::default(),
+			cross_session_click: CrossSessionClick::default(),
+			reconnect_hosts: true,
+			auto_update: true,
+			ask_to_move: true,
+			prefs_width: DEFAULT_PREFS_WIDTH,
+			antialias: true,
+			msaa: Msaa::default(),
+			sync_to_display: true,
+			frame_latency: 2,
+			files: FileSettings::default(),
+			file_tree: FileTreeSettings::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			git:                  stencil_git::settings::GitSettings::default(),
-			keybinds:             BTreeMap::new(),
-			keymap:               KeymapPreset::default(),
-			keymap_prefix:        String::from(DEFAULT_PREFIX),
-			swap_ctrl_cmd:        false,
-			option_as_alt:        OptionKey::default(),
+			git: stencil_git::settings::GitSettings::default(),
+			keybinds: BTreeMap::new(),
+			keymap: KeymapPreset::default(),
+			keymap_prefix: String::from(DEFAULT_PREFIX),
+			swap_ctrl_cmd: false,
+			option_as_alt: OptionKey::default(),
 		}
 	}
 }
@@ -1230,13 +1230,32 @@ impl Settings {
 	/// The settings saved in `dir`, or the defaults; out-of-range values are
 	/// clamped.
 	pub fn load_from(dir: &Path) -> Self {
-		Self::parse(&std::fs::read(dir.join(FILE)).unwrap_or_default())
+		let _span = tracing::debug_span!("settings_load", path = %dir.display()).entered();
+		let path = dir.join(FILE);
+		let text = std::fs::read(&path).unwrap_or_else(|error| {
+			if error.kind() != io::ErrorKind::NotFound {
+				tracing::warn!(path = %path.display(), error = %error, "cannot read settings");
+			}
+			Vec::new()
+		});
+		let settings = Self::parse(&text);
+		tracing::info!(path = %path.display(), "settings loaded");
+		settings
 	}
 
 	/// Settings from their JSON, or the defaults; out-of-range values are
 	/// clamped.
 	fn parse(text: &[u8]) -> Self {
-		let mut settings = serde_json::from_slice::<Self>(text).unwrap_or_default();
+		let mut settings = serde_json::from_slice::<Self>(text).unwrap_or_else(|error| {
+			if !text.is_empty() {
+				tracing::warn!(
+					line = error.line(),
+					column = error.column(),
+					"cannot parse settings; using defaults"
+				);
+			}
+			Self::default()
+		});
 		settings.font_size = settings.font_size.clamp(FONT_RANGE.0, FONT_RANGE.1);
 		settings.opacity = settings.opacity.min(100);
 		settings.blur = settings.blur.min(MAX_BLUR);
@@ -1270,6 +1289,7 @@ impl Settings {
 
 	/// Writes the settings to `dir/settings.json` atomically.
 	pub fn save_to(&self, dir: &Path) -> io::Result<()> {
+		let _span = tracing::debug_span!("settings_save", path = %dir.display()).entered();
 		std::fs::create_dir_all(dir)?;
 		let text = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
 		let tmp = dir.join(format!("{FILE}.tmp"));

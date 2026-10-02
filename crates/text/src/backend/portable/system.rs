@@ -59,6 +59,8 @@ struct Index {
 impl Index {
 	/// Indexes the font files under `dirs` (recursively).
 	fn scan(dirs: &[PathBuf]) -> Self {
+		let _span = tracing::debug_span!("font_discovery", count = dirs.len()).entered();
+		let start = std::time::Instant::now();
 		let mut db = Database::new();
 		for dir in dirs {
 			db.load_fonts_dir(dir);
@@ -91,6 +93,7 @@ impl Index {
 			.iter()
 			.map(|face| (face.id, OnceLock::new()))
 			.collect();
+		tracing::info!(count = order.len(), elapsed = ?start.elapsed(), "font database loaded");
 		Self { db, names, scan }
 	}
 
@@ -230,9 +233,12 @@ impl Installed {
 		if PLATFORM_FONTS {
 			PREWARM.call_once(|| {
 				// Without a thread the first lookup scans instead.
-				let _ = thread::Builder::new()
+				if let Err(error) = thread::Builder::new()
 					.name("font index".to_owned())
-					.spawn(|| LazyLock::force(&PLATFORM));
+					.spawn(|| LazyLock::force(&PLATFORM))
+				{
+					tracing::warn!(error = %error, "cannot start font indexing worker");
+				}
 			});
 		}
 		Self {
@@ -275,9 +281,19 @@ fn load(fonts: &mut FontSystem, pick: Pick) -> Option<FaceId> {
 	if let Some(&id) = fonts.installed.loaded.get(&key) {
 		return Some(id);
 	}
-	let data = std::fs::read(&key.0).ok()?;
-	let face = Face::new(data, key.1, None, pick.italic, false, None, FaceHandle::default()).ok()?;
+	let _span = tracing::debug_span!("font_load", path = %key.0.display(), index = key.1).entered();
+	let data = std::fs::read(&key.0)
+		.map_err(|error| {
+			tracing::warn!(path = %key.0.display(), error = %error, "cannot read installed font");
+		})
+		.ok()?;
+	let face = Face::new(data, key.1, None, pick.italic, false, None, FaceHandle::default())
+		.map_err(|error| {
+			tracing::warn!(path = %key.0.display(), error = %error, "cannot parse installed font");
+		})
+		.ok()?;
 	let id = fonts.push_face(face);
+	tracing::debug!(id, path = %key.0.display(), "fallback font loaded");
 	fonts.installed.loaded.insert(key, id);
 	fonts.installed.faces.insert(id);
 	Some(id)
@@ -591,7 +607,9 @@ fn fontconfig_dirs(home: Option<&Path>) -> Vec<PathBuf> {
 		.filter(|file| !file.is_empty())
 		.map_or_else(|| PathBuf::from("/etc/fonts/fonts.conf"), PathBuf::from);
 	// A missing or broken configuration leaves the well-known directories.
-	let _ = config.merge_config(&file);
+	if let Err(error) = config.merge_config(&file) {
+		tracing::debug!(path = %file.display(), error = %error, "fontconfig directories unavailable");
+	}
 	config
 		.dirs
 		.into_iter()

@@ -30,9 +30,11 @@ impl GitRepo {
 		if let Some(repo) = self.gix.get() {
 			return Ok(repo.to_thread_local());
 		}
+		let span = tracing::debug_span!("gix_open", root = %self.root().display()).entered();
 		let opened = open_options()
 			.open(self.root())
 			.map_err(|err| Error::backend("git open", err))?;
+		drop(span);
 		// A concurrent open may have won the race; either handle is equivalent.
 		let repo = self.gix.get_or_init(move || opened);
 		Ok(repo.to_thread_local())

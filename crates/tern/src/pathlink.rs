@@ -291,9 +291,12 @@ impl Exists {
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-links"))
 			.spawn(move || work(&asks, &answers, &wake));
-		if spawned.is_ok() {
-			self.tx = Some(tx);
-			self.rx = Some(rx);
+		match spawned {
+			Ok(_) => {
+				self.tx = Some(tx);
+				self.rx = Some(rx);
+			},
+			Err(error) => tracing::error!(error = %error, "cannot start path link worker"),
 		}
 	}
 
@@ -355,6 +358,7 @@ fn work(asks: &Receiver<PathBuf>, answers: &Sender<(PathBuf, Kind)>, wake: &Wake
 		while let Ok(Some(path)) = asks.try_recv() {
 			batch.push(path);
 		}
+		let _span = tracing::trace_span!("path_link_batch", count = batch.len()).entered();
 		for path in batch {
 			let kind = match std::fs::metadata(&path) {
 				Ok(meta) if meta.is_dir() => Kind::Dir,

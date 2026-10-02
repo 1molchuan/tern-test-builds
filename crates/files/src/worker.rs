@@ -308,6 +308,7 @@ impl Queue {
 
 /// A lister thread: reads folders with its own exclude matcher.
 fn lister(queue: &Queue, tx: &kanal::Sender<Msg>) {
+	tracing::debug!("lister thread started");
 	let mut excludes: Option<(PathBuf, u64, stencil_vcs::git::Excludes)> = None;
 	let mut path_buf = Vec::new();
 	while let Some(job) = queue.pop() {
@@ -365,6 +366,7 @@ fn lister(queue: &Queue, tx: &kanal::Sender<Msg>) {
 			return;
 		}
 	}
+	tracing::debug!("lister thread done");
 }
 
 /// Whether symlinked folder `path` points at one of its own ancestors (or
@@ -571,11 +573,14 @@ impl Main {
 		if self.listers.is_empty() {
 			for i in 0..self.config.listers.max(1) {
 				let (queue, tx) = (Arc::clone(&self.queue), self.tx.clone());
-				if let Ok(handle) = std::thread::Builder::new()
+				match std::thread::Builder::new()
 					.name(format!("files-list-{i}"))
 					.spawn(move || lister(&queue, &tx))
 				{
-					self.listers.push(handle);
+					Ok(handle) => self.listers.push(handle),
+					Err(error) => {
+						tracing::warn!(error = %error, "cannot spawn a files-list thread");
+					},
 				}
 			}
 		}
@@ -776,7 +781,12 @@ impl Main {
 					self.emit(Event::Live(true));
 				}
 			},
-			Err(_) => {
+			Err(error) => {
+				tracing::warn!(
+					root = %root.path.display(),
+					error = %error,
+					"cannot watch the tree; polling instead"
+				);
 				if root.live {
 					root.live = false;
 					self.emit(Event::Live(false));
@@ -868,6 +878,7 @@ impl Main {
 	/// The watcher's batch: listed folders are re-read (rate-limited),
 	/// changes to the worktree or `.git` schedule status.
 	fn watched(&mut self, session: u64, events: Vec<watch::Event>) {
+		tracing::trace!(count = events.len(), "watcher batch");
 		let Some(root) = self.root.as_mut().filter(|r| r.session == session) else {
 			return;
 		};
@@ -991,6 +1002,7 @@ impl Main {
 			let spawned = std::thread::Builder::new()
 				.name(String::from("files-git"))
 				.spawn(move || {
+					tracing::debug!("git thread started");
 					while let Ok((session, git, prefix)) = rx.recv() {
 						let start = Instant::now();
 						let result = git
@@ -1002,8 +1014,10 @@ impl Main {
 							return;
 						}
 					}
+					tracing::debug!("git thread done");
 				});
-			if spawned.is_err() {
+			if let Err(error) = spawned {
+				tracing::warn!(error = %error, "cannot spawn the files-git thread");
 				return;
 			}
 			self.git = Some(tx);
@@ -1021,6 +1035,7 @@ impl Main {
 			let spawned = std::thread::Builder::new()
 				.name(String::from("files-op"))
 				.spawn(move || {
+					tracing::debug!("op thread started");
 					while let Ok(job) = rx.recv() {
 						let JobKind::Op { session, id, change } = job.kind else {
 							continue;
@@ -1033,8 +1048,10 @@ impl Main {
 							return;
 						}
 					}
+					tracing::debug!("op thread done");
 				});
-			if spawned.is_err() {
+			if let Err(error) = spawned {
+				tracing::error!(error = %error, "cannot spawn the files-op thread");
 				return;
 			}
 			self.ops = Some(tx);

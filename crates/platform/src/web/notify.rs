@@ -84,7 +84,10 @@ fn post(shared: &Shared, notification: &Notification) -> Result<(), HostError> {
 			wait(shared, notification);
 			Ok(())
 		},
-		_ => Err(HostError::Failed("notifications are blocked for this site".to_owned())),
+		_ => {
+			tracing::debug!("notifications are blocked for this site");
+			Err(HostError::Failed("notifications are blocked for this site".to_owned()))
+		},
 	}
 }
 
@@ -101,6 +104,7 @@ fn wait(shared: &Shared, notification: &Notification) {
 		return;
 	}
 	let Ok(request) = web_sys::Notification::request_permission() else {
+		tracing::debug!("cannot request the notification permission");
 		notifications.asking.set(false);
 		notifications.waiting.take();
 		return;
@@ -118,8 +122,12 @@ fn wait(shared: &Shared, notification: &Notification) {
 			answer.is_ok() && web_sys::Notification::permission() == NotificationPermission::Granted;
 		if granted {
 			for notification in &waiting {
-				let _ = show(&shared, notification);
+				if let Err(e) = show(&shared, notification) {
+					tracing::debug!(error = %e, "cannot show a notification");
+				}
 			}
+		} else {
+			tracing::debug!(dropped = waiting.len(), "notification permission denied");
 		}
 	});
 }

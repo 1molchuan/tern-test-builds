@@ -331,7 +331,10 @@ impl Terminal {
 		}
 		thread::Builder::new()
 			.name("term-pty-reader".into())
-			.spawn(move || read_loop(reader, &queue, &*wake))?;
+			.spawn(move || read_loop(reader, &queue, &*wake))
+			.inspect_err(|e| {
+				tracing::warn!(error = %e, "cannot start pty reader");
+			})?;
 		Ok(term)
 	}
 
@@ -374,7 +377,17 @@ impl Terminal {
 		let Backend::Pty { unread: Some(reader), .. } = &mut self.backend else {
 			return Ok(0);
 		};
-		let n = reader.read(buf)?;
+		let n = reader.read(buf).inspect_err(|e| {
+			if e.raw_os_error() == Some(libc::EIO) {
+				tracing::debug!(error = %e, "pty output closed");
+			} else {
+				tracing::warn!(error = %e, "cannot read pty output");
+			}
+		})?;
+		if n == 0 {
+			tracing::debug!("pty output closed");
+		}
+		let _span = tracing::trace_span!("pty_read", bytes = n).entered();
 		self.inbox.lock().extend_from_slice(&buf[..n]);
 		Ok(n)
 	}
@@ -397,7 +410,10 @@ impl Terminal {
 		let (cols, rows) = (cols.max(1), rows.max(1));
 		let pair = native_pty_system()
 			.openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
-			.map_err(|e| TermError::Open(e.to_string()))?;
+			.map_err(|e| {
+				tracing::warn!(error = %e, "cannot open the pty");
+				TermError::Open(e.to_string())
+			})?;
 
 		let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
 		let mut env = child_env(base_env, cwd, &shell_integration, config.term_program.as_ref());
@@ -417,10 +433,11 @@ impl Terminal {
 			command.env(key, value);
 		}
 
-		let child = pair
-			.slave
-			.spawn_command(command)
-			.map_err(|e| TermError::Spawn { program: program.to_owned(), reason: e.to_string() })?;
+		let child = pair.slave.spawn_command(command).map_err(|e| {
+			tracing::warn!(program, error = %e, "cannot spawn pty program");
+			TermError::Spawn { program: program.to_owned(), reason: e.to_string() }
+		})?;
+		tracing::debug!(program, pid = child.process_id(), cols, rows, "pty program spawned");
 		drop(pair.slave);
 		let reader = pair
 			.master
@@ -442,7 +459,10 @@ impl Terminal {
 		thread::Builder::new()
 			.name("stencil-pty-writer".into())
 			.spawn(move || write_loop(writer, &queued))
-			.map_err(|e| TermError::Io(e.to_string()))?;
+			.map_err(|e| {
+				tracing::warn!(error = %e, "cannot start pty writer");
+				TermError::Io(e.to_string())
+			})?;
 		let term = Self {
 			backend:         Backend::Pty { master: pair.master, input, child, unread: None },
 			inbox:           Arc::new(Mutex::new(Vec::new())),
@@ -517,6 +537,7 @@ impl Terminal {
 		let bytes = std::mem::take(&mut *self.inbox.lock());
 		let mut changed = !bytes.is_empty();
 		if changed {
+			let _span = tracing::trace_span!("pty_parse", bytes = bytes.len()).entered();
 			self.screen.feed(&bytes);
 			if let Some(tee) = tee {
 				tee.extend_from_slice(&bytes);
@@ -776,11 +797,27 @@ impl Terminal {
 			self.status = match &mut self.backend {
 				#[cfg(not(target_arch = "wasm32"))]
 				Backend::Pty { child, .. } => match child.try_wait() {
-					Ok(Some(status)) => Some(status.exit_code() as i32),
-					_ => None,
+					Ok(Some(status)) => {
+						tracing::debug!(
+							pid = child.process_id(),
+							status = status.exit_code(),
+							"pty program exited"
+						);
+						Some(status.exit_code() as i32)
+					},
+					Ok(None) => None,
+					Err(e) => {
+						tracing::debug!(error = %e, "cannot query pty program exit");
+						None
+					},
 				},
 				Backend::Remote(link) => link.exit_status(),
 			};
+			if let Some(status) = self.status
+				&& matches!(self.backend, Backend::Remote(_))
+			{
+				tracing::debug!(status, "remote terminal exited");
+			}
 		}
 		self.status
 	}
@@ -835,6 +872,7 @@ impl Terminal {
 	/// Resizes the pseudoterminal and the screen and tells the program in-band
 	/// when it asked for that (mode 2048).
 	fn apply_resize(&mut self, cols: u16, rows: u16) {
+		tracing::trace!(cols, rows, "resizing pty");
 		self.untold = false;
 		let cell = self.screen.cell_size();
 		let pixels = (
@@ -846,8 +884,11 @@ impl Terminal {
 		match &mut self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty { master, .. } => {
-				let _ =
-					master.resize(PtySize { rows, cols, pixel_width: pixels.0, pixel_height: pixels.1 });
+				if let Err(e) =
+					master.resize(PtySize { rows, cols, pixel_width: pixels.0, pixel_height: pixels.1 })
+				{
+					tracing::warn!(error = %e, cols, rows, "cannot resize the pty");
+				}
 			},
 			Backend::Remote(link) => link.resize(cols, rows, pixels.0, pixels.1),
 		}
@@ -977,15 +1018,21 @@ impl Drop for Terminal {
 /// sender or a write fails (the program is gone; the bytes are dropped).
 #[cfg(not(target_arch = "wasm32"))]
 fn write_loop(mut writer: Box<dyn Write + Send>, queued: &kanal::Receiver<Vec<u8>>) {
+	tracing::debug!("pty writer started");
 	while let Ok(bytes) = queued.recv() {
-		if writer
-			.write_all(&bytes)
-			.and_then(|()| writer.flush())
-			.is_err()
-		{
+		let _span = tracing::trace_span!("pty_write", bytes = bytes.len()).entered();
+		if let Err(e) = writer.write_all(&bytes).and_then(|()| writer.flush()) {
+			if matches!(e.kind(), std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset)
+				|| e.raw_os_error() == Some(libc::EIO)
+			{
+				tracing::debug!(error = %e, "pty input closed");
+			} else {
+				tracing::warn!(error = %e, "pty writer exited after a write failure");
+			}
 			return;
 		}
 	}
+	tracing::debug!("pty writer stopped");
 }
 
 /// Hangs up on a dropped terminal's program `pid` as portable-pty's `kill`
@@ -1020,7 +1067,8 @@ fn hang_up(pid: libc::pid_t) {
 				}
 			}
 		});
-	if reaper.is_err() {
+	if let Err(e) = reaper {
+		tracing::warn!(error = %e, pid, "cannot start pty reaper");
 		// SAFETY: as above.
 		unsafe { libc::kill(pid, libc::SIGKILL) };
 	}
@@ -1092,16 +1140,28 @@ fn set_env(env: &mut Vec<(String, String)>, key: &str, value: &str) {
 /// pseudoterminal closes.
 #[cfg(not(target_arch = "wasm32"))]
 fn read_loop(mut reader: Box<dyn Read + Send>, queue: &Mutex<Vec<u8>>, wake: &dyn Fn()) {
+	tracing::debug!("pty reader started");
 	let mut buf = vec![0; 64 * 1024];
 	loop {
 		match reader.read(&mut buf) {
-			Ok(0) => break,
+			Ok(0) => {
+				tracing::debug!("pty reader reached end of output");
+				break;
+			},
 			Ok(n) => {
+				let _span = tracing::trace_span!("pty_read", bytes = n).entered();
 				queue.lock().extend_from_slice(&buf[..n]);
 				wake();
 			},
 			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {},
-			Err(_) => break,
+			Err(e) => {
+				if e.raw_os_error() == Some(libc::EIO) {
+					tracing::debug!(error = %e, "pty reader reached end of output");
+				} else {
+					tracing::warn!(error = %e, "pty reader exited after a read failure");
+				}
+				break;
+			},
 		}
 	}
 	wake();
@@ -1148,7 +1208,11 @@ fn cache_dir() -> Option<PathBuf> {
 fn terminfo_dir() -> Option<&'static Path> {
 	static DIR: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
 		let dir = cache_dir()?.join("terminfo");
-		terminfo::install(&dir).ok()?;
+		terminfo::install(&dir)
+			.inspect_err(|e| {
+				tracing::warn!(path = %dir.display(), error = %e, "cannot install terminfo");
+			})
+			.ok()?;
 		Some(dir)
 	});
 	DIR.as_deref()
@@ -1160,7 +1224,11 @@ fn terminfo_dir() -> Option<&'static Path> {
 fn shell_dir() -> Option<&'static Path> {
 	static DIR: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
 		let dir = cache_dir()?.join("shell-integration");
-		shell::install(&dir).ok()?;
+		shell::install(&dir)
+			.inspect_err(|e| {
+				tracing::warn!(path = %dir.display(), error = %e, "cannot install shell integration");
+			})
+			.ok()?;
 		Some(dir)
 	});
 	DIR.as_deref()

@@ -171,7 +171,17 @@ impl Stored {
 	/// The secret store is unavailable or locked.
 	pub fn load(secrets: &Secrets) -> Result<Option<Self>, String> {
 		let bytes = secrets.get(SECRET_ACCOUNT).map_err(|e| e.to_string())?;
-		Ok(bytes.and_then(|b| serde_json::from_slice(&b).ok()))
+		Ok(bytes.and_then(|b| {
+			serde_json::from_slice(&b)
+				.inspect_err(|error| {
+					tracing::warn!(
+						line = error.line(),
+						column = error.column(),
+						"cannot decode stored account session"
+					);
+				})
+				.ok()
+		}))
 	}
 
 	/// Replaces the stored session with this one.
@@ -335,6 +345,7 @@ pub(crate) fn http_agent(total: Option<Duration>) -> ureq::Agent {
 
 /// Posts `form` to `{origin}{path}`: the status and body.
 fn post(origin: &str, path: &str, form: &[(&str, &str)]) -> Result<(u16, Vec<u8>), String> {
+	let _span = tracing::debug_span!("account_http").entered();
 	let body = form
 		.iter()
 		.map(|(k, v)| format!("{}={}", encode(k), encode(v)))
@@ -347,6 +358,7 @@ fn post(origin: &str, path: &str, form: &[(&str, &str)]) -> Result<(u16, Vec<u8>
 		.send(body)
 		.map_err(|e| format!("Could not reach {origin}: {e}"))?;
 	let status = response.status().as_u16();
+	tracing::debug!(status, "account request answered");
 	let bytes = response
 		.body_mut()
 		.read_to_vec()
@@ -409,7 +421,10 @@ pub fn refresh(origin: &str, refresh_token: &str) -> Result<Tokens, TokenError> 
 
 /// Revokes a refresh token (best effort: the answer is ignored).
 pub fn revoke(origin: &str, refresh_token: &str) {
-	let _ = post(origin, "/oauth/revoke", &[("token", refresh_token), ("client_id", CLIENT_ID)]);
+	if post(origin, "/oauth/revoke", &[("token", refresh_token), ("client_id", CLIENT_ID)]).is_err()
+	{
+		tracing::warn!("account revocation unavailable");
+	}
 }
 
 // ----------------------------------------------------------------- sign-in
@@ -478,6 +493,7 @@ impl Flow {
 	/// # Errors
 	/// No loopback port, or no randomness.
 	pub fn start(id: u64, origin: &str, prompt_login: bool) -> io::Result<Self> {
+		tracing::info!(id, "sign-in started");
 		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
 		listener.set_nonblocking(true)?;
 		let port = listener.local_addr()?.port();
@@ -510,6 +526,7 @@ impl Flow {
 	/// Waits for the browser's callback and finishes the sign-in: stores the
 	/// session in `secrets` and answers the browser.
 	fn run(&self, secrets: &Secrets) -> SignIn {
+		let _span = tracing::debug_span!("account_sign_in", id = self.id).entered();
 		let deadline = Instant::now() + SIGN_IN_TIMEOUT;
 		loop {
 			if self.cancel.load(Ordering::Relaxed) {
@@ -534,8 +551,12 @@ impl Flow {
 	/// Answers one request on the listener; `Some` when it ended the
 	/// sign-in.
 	fn answer(&self, mut stream: TcpStream, secrets: &Secrets) -> Option<SignIn> {
-		let _ = stream.set_nonblocking(false);
-		let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
+		if let Err(error) = stream.set_nonblocking(false) {
+			tracing::warn!(error = %error, "cannot configure sign-in callback socket");
+		}
+		if let Err(error) = stream.set_read_timeout(Some(REQUEST_TIMEOUT)) {
+			tracing::warn!(error = %error, "cannot set sign-in callback timeout");
+		}
 		let (method, target) = read_request(&mut stream)?;
 		match parse_callback(&method, &target, &self.state) {
 			Callback::Other => {
@@ -592,6 +613,9 @@ impl Flow {
 			let _lock = session_lock();
 			stored.save(secrets).err()
 		};
+		if let Some(error) = &saved {
+			tracing::warn!(error = %error, "cannot store signed-in account session");
+		}
 		respond_page(
 			stream,
 			"200 OK",
@@ -945,6 +969,7 @@ impl Worker {
 
 /// The worker loop; ends when the [`Worker`] goes.
 fn work(jobs: &Receiver<Job>, events: &Sender<Event>, secrets: &Secrets, wake: &Wake) {
+	tracing::debug!("account worker started");
 	while let Ok(job) = jobs.recv() {
 		let event = match job {
 			Job::Check => Event::Checked(check(&origin(), secrets, false).0),
@@ -953,7 +978,20 @@ fn work(jobs: &Receiver<Job>, events: &Sender<Event>, secrets: &Secrets, wake: &
 				let _ = reply.send(token.ok_or_else(|| no_token(&check)));
 				Event::Checked(check)
 			},
-			Job::SignIn(flow) => Event::SignIn { flow: flow.id, outcome: flow.run(secrets) },
+			Job::SignIn(flow) => {
+				let outcome = flow.run(secrets);
+				tracing::info!(
+					kind = match &outcome {
+						SignIn::SignedIn { .. } => "signed_in",
+						SignIn::Waitlisted => "waitlisted",
+						SignIn::Canceled => "canceled",
+						SignIn::TimedOut => "timed_out",
+						SignIn::Failed(_) => "failed",
+					},
+					"sign-in ended"
+				);
+				Event::SignIn { flow: flow.id, outcome }
+			},
 			Job::SignOut => {
 				sign_out(&origin(), secrets);
 				continue;
@@ -987,6 +1025,7 @@ fn session_lock() -> Option<File> {
 /// process refreshed within [`CHECK_EVERY`] is taken as it is. The access
 /// token comes with a refresh.
 fn check(origin: &str, secrets: &Secrets, token: bool) -> (Check, Option<String>) {
+	let _span = tracing::debug_span!("account_refresh").entered();
 	let _lock = session_lock();
 	// Another process may have rotated, dropped or replaced it meanwhile.
 	let stored = match Stored::load(secrets) {
@@ -1015,35 +1054,42 @@ fn check(origin: &str, secrets: &Secrets, token: bool) -> (Check, Option<String>
 				claims,
 			};
 			if let Err(e) = fresh.save(secrets) {
-				eprintln!("tern: cannot store the refreshed Stencil session: {e}");
+				tracing::warn!(error = %e, "cannot store refreshed account session");
 			}
+			tracing::debug!("account session refreshed");
 			return (Check::Refreshed(fresh.account), access);
 		},
 		Err(TokenError::Denied(_)) => {
 			let waitlisted = Stored { refresh_token: None, checked: now(), ..stored };
+			tracing::info!("account access denied");
 			if let Err(e) = waitlisted.save(secrets) {
-				eprintln!("tern: cannot store the Stencil session: {e}");
+				tracing::warn!(error = %e, "cannot store account session");
 			}
 			Check::Denied
 		},
 		Err(TokenError::Invalid(_)) => {
+			tracing::info!("account session expired");
 			if let Err(e) = Stored::delete(secrets) {
-				eprintln!("tern: cannot delete the Stencil session: {e}");
+				tracing::warn!(error = %e, "cannot delete account session");
 			}
 			Check::SignedOut
 		},
-		Err(TokenError::Transient(message)) => Check::Unreachable(message),
+		Err(TokenError::Transient(message)) => {
+			tracing::warn!("account refresh unavailable");
+			Check::Unreachable(message)
+		},
 	};
 	(check, None)
 }
 
 /// Deletes the stored session, then revokes its token at `origin`.
 fn sign_out(origin: &str, secrets: &Secrets) {
+	tracing::info!("sign-out started");
 	let stored = {
 		let _lock = session_lock();
 		let stored = Stored::load(secrets).ok().flatten();
 		if let Err(e) = Stored::delete(secrets) {
-			eprintln!("tern: cannot delete the Stencil session: {e}");
+			tracing::warn!(error = %e, "cannot delete account session");
 		}
 		stored
 	};

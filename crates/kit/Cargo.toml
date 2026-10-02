@@ -18,6 +18,7 @@ stencil-markdown.workspace = true
 stencil-math.workspace = true
 stencil-ui.workspace = true
 tiny-skia.workspace = true
+tracing.workspace = true
 usvg.workspace = true
 
 # Syntax highlighting (`highlight`): Oniguruma does not build for wasm32.

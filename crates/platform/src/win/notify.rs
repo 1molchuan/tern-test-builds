@@ -54,7 +54,10 @@ pub fn set_app_id() {
 	let id = wide(app_id());
 	// SAFETY: `id` is NUL-terminated and outlives the call. Failure leaves
 	// the system's default id; notifications then fail to post.
-	unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
+	let status = unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
+	if status < 0 {
+		tracing::warn!(code = status, "cannot set the app user model id");
+	}
 }
 
 /// Registers [`app_id`] for the current user with `name` as its display
@@ -76,8 +79,12 @@ fn icon_file() -> Option<PathBuf> {
 	let png = app_identity().icon?.png_for(256);
 	let dir = crate::user::Env::current().state_dir(app_id())?;
 	let path = dir.join("icon.png");
-	fs::create_dir_all(&dir).ok()?;
-	fs::write(&path, png).ok()?;
+	fs::create_dir_all(&dir)
+		.inspect_err(|e| tracing::warn!(error = %e, "cannot create the toast icon folder"))
+		.ok()?;
+	fs::write(&path, png)
+		.inspect_err(|e| tracing::warn!(error = %e, "cannot write the toast icon"))
+		.ok()?;
 	Some(path)
 }
 
@@ -100,7 +107,9 @@ fn set_value(name: &str, value: &str) -> Result<(), HostError> {
 	if status == 0 {
 		Ok(())
 	} else {
-		Err(HostError::Failed(std::io::Error::from_raw_os_error(status as i32).to_string()))
+		let error = std::io::Error::from_raw_os_error(status as i32);
+		tracing::warn!(status, value = name, error = %error, "cannot register the toast app id");
+		Err(HostError::Failed(error.to_string()))
 	}
 }
 
@@ -135,11 +144,21 @@ impl Toasts {
 		name: &str,
 		notification: &Notification,
 	) -> Result<(), HostError> {
+		let _span = tracing::debug_span!("toast_post").entered();
 		let notifier = self.notifier(name)?;
-		let toast = toast(hwnd, notification).map_err(|error| HostError::Failed(error.message()))?;
-		notifier
-			.Show(&toast)
-			.map_err(|error| HostError::Failed(error.message()))?;
+		let toast = toast(hwnd, notification).map_err(|error| {
+			tracing::warn!(code = error.code().0, error = %error, "cannot build the toast");
+			HostError::Failed(error.message())
+		})?;
+		notifier.Show(&toast).map_err(|error| {
+			tracing::warn!(code = error.code().0, error = %error, "cannot show the toast");
+			HostError::Failed(error.message())
+		})?;
+		tracing::debug!(
+			actions = notification.actions.len(),
+			silent = notification.silent,
+			"toast posted"
+		);
 		let mut posted = self.posted.borrow_mut();
 		posted.retain(|(id, _)| *id != notification.id);
 		posted.push((notification.id.clone(), toast));
@@ -153,7 +172,10 @@ impl Toasts {
 		}
 		register(name)?;
 		let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id()))
-			.map_err(|error| HostError::Failed(error.message()))?;
+			.map_err(|error| {
+				tracing::warn!(code = error.code().0, error = %error, "cannot create the notifier");
+				HostError::Failed(error.message())
+			})?;
 		self.notifier.replace(Some(notifier.clone()));
 		Ok(notifier)
 	}
@@ -166,12 +188,13 @@ impl Toasts {
 		if self.posted.borrow().len() == before {
 			return;
 		}
-		if let Ok(history) = ToastNotificationManager::History() {
-			let _ = history.RemoveGroupedTagWithId(
+		if let Ok(history) = ToastNotificationManager::History()
+			&& let Err(e) = history.RemoveGroupedTagWithId(
 				&HSTRING::from(tag(id)),
 				&HSTRING::from(group(hwnd)),
 				&HSTRING::from(app_id()),
-			);
+			) {
+			tracing::debug!(error = %e, "cannot remove the toast");
 		}
 	}
 
@@ -180,8 +203,11 @@ impl Toasts {
 		if self.posted.take().is_empty() {
 			return;
 		}
-		if let Ok(history) = ToastNotificationManager::History() {
-			let _ = history.RemoveGroupWithId(&HSTRING::from(group(hwnd)), &HSTRING::from(app_id()));
+		if let Ok(history) = ToastNotificationManager::History()
+			&& let Err(e) =
+				history.RemoveGroupWithId(&HSTRING::from(group(hwnd)), &HSTRING::from(app_id()))
+		{
+			tracing::debug!(error = %e, "cannot remove the window's toasts");
 		}
 	}
 }
@@ -210,6 +236,10 @@ fn toast(hwnd: HWND, notification: &Notification) -> windows_core::Result<ToastN
 			// back in `clicked`, or it is freed here when posting fails.
 			unsafe {
 				if PostMessageW(window as HWND, WM_TOAST, 0, clicked as LPARAM) == 0 {
+					tracing::warn!(
+						error = %std::io::Error::last_os_error(),
+						"cannot post the toast click to the window"
+					);
 					drop(Box::from_raw(clicked));
 				}
 			}

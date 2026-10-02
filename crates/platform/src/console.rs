@@ -148,8 +148,10 @@ pub fn attach_parent() {
 	// SAFETY: no pointers; fails when the parent has no console or this
 	// process already has one.
 	if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+		tracing::debug!(error = %std::io::Error::last_os_error(), "no parent console to attach");
 		return;
 	}
+	tracing::debug!("attached to the parent console");
 	for (id, device) in standard {
 		if usable(id) {
 			continue;

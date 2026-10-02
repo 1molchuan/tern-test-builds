@@ -204,6 +204,7 @@ define_class!(
 
 		#[unsafe(method(webView:didCommitNavigation:))]
 		fn did_commit(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+			tracing::debug!(id = self.ivars().target.id(), "web view navigation committed");
 			// The new document's frames are new.
 			self.ivars().drive.borrow_mut().frames.clear();
 			self.page(WebPageEvent::Committed(address(web)));
@@ -211,6 +212,7 @@ define_class!(
 
 		#[unsafe(method(webView:didFinishNavigation:))]
 		fn did_finish(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+			tracing::debug!(id = self.ivars().target.id(), "web view navigation finished");
 			self.page(WebPageEvent::Loaded(address(web)));
 		}
 
@@ -347,6 +349,12 @@ define_class!(
 
 		#[unsafe(method(download:didFailWithError:resumeData:))]
 		fn download_failed(&self, download: &WKDownload, error: &NSError, _resume: Option<&objc2_foundation::NSData>) {
+			tracing::debug!(
+				id = self.ivars().target.id(),
+				code = error.code(),
+				domain = %error.domain(),
+				"web view download failed"
+			);
 			self.download_ended(download, DownloadState::Failed(error.localizedDescription().to_string()));
 		}
 	}
@@ -356,6 +364,7 @@ impl Driver {
 	/// Starts driving `web`'s page, reporting to `target`: the driver
 	/// becomes its delegates and message handler.
 	pub fn drive(web: &Retained<WebView>, target: Target) -> Retained<Self> {
+		tracing::debug!(id = target.id(), "web view driven");
 		let this = web.mtm().alloc::<Self>().set_ivars(DriverIvars {
 			target,
 			web: Weak::from_retained(web),
@@ -391,6 +400,12 @@ impl Driver {
 			let mut drive = self.ivars().drive.borrow_mut();
 			(drive.dialog.take(), drive.chooser.take())
 		};
+		tracing::debug!(
+			id = self.ivars().target.id(),
+			dialog = dialog.is_some(),
+			chooser = chooser.is_some(),
+			"web view driver closed"
+		);
 		if let Some(dialog) = dialog {
 			dialog.default();
 		}
@@ -451,6 +466,7 @@ impl Driver {
 		let Some(web) = iv.web.load() else {
 			return Some(Err(String::from("the page is gone")));
 		};
+		let _span = tracing::trace_span!("web_call", id = iv.target.id(), call).entered();
 		let target = || iv.target.clone();
 		let done = Some(Ok(WebAnswer::Done));
 		// SAFETY (every block below): main-thread WebKit calls with valid
@@ -601,6 +617,12 @@ impl Driver {
 		frame: &WKFrameInfo,
 		held: Dialog,
 	) {
+		tracing::debug!(
+			id = self.ivars().target.id(),
+			kind = ?kind,
+			held = self.ivars().drive.borrow().dialogs,
+			"web page dialog opened"
+		);
 		let earlier = {
 			let mut drive = self.ivars().drive.borrow_mut();
 			if !drive.dialogs {
@@ -628,6 +650,7 @@ impl Driver {
 		let (name, body, frame, from) =
 			unsafe { (message.name(), message.body(), message.frameInfo(), message.world()) };
 		let Some(body) = body.downcast_ref::<NSString>().map(|b| b.to_string()) else {
+			tracing::debug!(id = self.ivars().target.id(), "script message body is not a string");
 			return;
 		};
 		// SAFETY: plain property reads.
@@ -644,6 +667,7 @@ impl Driver {
 		} else {
 			WebWorld::Page
 		};
+		tracing::trace!(bytes = body.len(), main, isolated, "script message");
 		if name.to_string() == FRAME {
 			self
 				.ivars()
@@ -677,6 +701,7 @@ impl Driver {
 			&& !host_allowed(host, allow)
 		{
 			drop(drive);
+			tracing::debug!(id = self.ivars().target.id(), "navigation blocked by the allow list");
 			self.page(WebPageEvent::Blocked(address));
 			return WKNavigationActionPolicy::Cancel;
 		}
@@ -684,6 +709,7 @@ impl Driver {
 			return if drive.downloads.is_some() {
 				WKNavigationActionPolicy::Download
 			} else {
+				tracing::debug!(id = self.ivars().target.id(), "download refused: downloads are off");
 				WKNavigationActionPolicy::Cancel
 			};
 		}
@@ -693,6 +719,11 @@ impl Driver {
 		if loadable {
 			WKNavigationActionPolicy::Allow
 		} else {
+			tracing::debug!(
+				id = self.ivars().target.id(),
+				scheme = ?url.as_ref().and_then(|u| u.scheme()),
+				"navigation dropped: the engine cannot load the scheme"
+			);
 			WKNavigationActionPolicy::Cancel
 		}
 	}
@@ -740,6 +771,7 @@ impl Driver {
 		} else if shows {
 			WKNavigationResponsePolicy::Allow
 		} else {
+			tracing::debug!(id = self.ivars().target.id(), main, "navigation response dropped");
 			WKNavigationResponsePolicy::Cancel
 		}
 	}
@@ -788,6 +820,10 @@ impl Driver {
 			};
 			return match credential {
 				Some(credential) => {
+					tracing::debug!(
+						id = self.ivars().target.id(),
+						"accepting the server's certificate (insecure)"
+					);
 					(NSURLSessionAuthChallengeDisposition::UseCredential, Some(credential))
 				},
 				None => default,
@@ -795,6 +831,7 @@ impl Driver {
 		}
 		match &drive.credentials {
 			Some((user, password)) if failures == 0 => {
+				tracing::debug!(id = self.ivars().target.id(), "answering an http authentication");
 				let credential = NSURLCredential::credentialWithUser_password_persistence(
 					&NSString::from_str(user),
 					&NSString::from_str(password),
@@ -811,6 +848,7 @@ impl Driver {
 	fn adopt(&self, download: &WKDownload) {
 		let mut drive = self.ivars().drive.borrow_mut();
 		if drive.downloads.is_none() {
+			tracing::debug!(id = self.ivars().target.id(), "download canceled: downloads are off");
 			// SAFETY: canceling a live download without resume data.
 			unsafe { download.cancel(None) };
 			return;
@@ -826,6 +864,7 @@ impl Driver {
 			.map(|u| u.to_string())
 			.unwrap_or_default();
 		let id = drive.last_load;
+		tracing::debug!(id = self.ivars().target.id(), download = id, "web view download adopted");
 		drive
 			.loads
 			.push(Download { engine: download.retain(), id, url, path: None });
@@ -836,12 +875,25 @@ impl Driver {
 		let mut drive = self.ivars().drive.borrow_mut();
 		let dir = drive.downloads.clone()?;
 		let path = unique_path(&dir, name);
-		std::fs::create_dir_all(&dir).ok()?;
+		if let Err(e) = std::fs::create_dir_all(&dir) {
+			tracing::warn!(
+				id = self.ivars().target.id(),
+				directory = %dir.display(),
+				error = %e,
+				"cannot create the downloads directory"
+			);
+			return None;
+		}
 		let load = drive
 			.loads
 			.iter_mut()
 			.find(|l| std::ptr::eq(&*l.engine, download))?;
 		load.path = Some(path.clone());
+		tracing::debug!(
+			id = self.ivars().target.id(),
+			download = load.id,
+			"web view download started"
+		);
 		let event = WebPageEvent::Download {
 			id:    load.id,
 			url:   load.url.clone(),
@@ -861,10 +913,17 @@ impl Driver {
 			.iter()
 			.position(|l| std::ptr::eq(&*l.engine, download))
 		else {
+			tracing::debug!(id = self.ivars().target.id(), "an unknown download ended");
 			return;
 		};
 		let load = drive.loads.swap_remove(at);
 		drop(drive);
+		tracing::debug!(
+			id = self.ivars().target.id(),
+			download = load.id,
+			failed = matches!(state, DownloadState::Failed(_)),
+			"web view download ended"
+		);
 		self.page(WebPageEvent::Download { id: load.id, url: load.url, path: load.path, state });
 	}
 
@@ -899,13 +958,23 @@ impl Driver {
 			return Some(Ok(WebAnswer::Done));
 		};
 		let dir = std::env::temp_dir().join("stencil-web-rules");
-		let Some(store) = std::fs::create_dir_all(&dir).ok().and_then(|()| {
+		let made = std::fs::create_dir_all(&dir);
+		if let Err(e) = &made {
+			tracing::warn!(
+				directory = %dir.display(),
+				error = %e,
+				"cannot create the rules directory"
+			);
+		}
+		let Some(store) = made.ok().and_then(|()| {
 			let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
 			// SAFETY: a store at a directory of ours.
 			unsafe { WKContentRuleListStore::storeWithURL(Some(&url), self.mtm()) }
 		}) else {
+			tracing::warn!("no content rule list store");
 			return Some(Err(String::from("allow: no content rule list store")));
 		};
+		let count = hosts.len();
 		let this = Weak::from(self);
 		let target = self.ivars().target.clone();
 		let done = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
@@ -922,6 +991,7 @@ impl Driver {
 						// SAFETY: adding a compiled list.
 						unsafe { content.addContentRuleList(list) };
 					}
+					tracing::debug!(hosts = count, "content rule list in force");
 					Ok(WebAnswer::Done)
 				},
 				(None, _) => Err(format!(
@@ -933,6 +1003,9 @@ impl Driver {
 				)),
 				(Some(_), None) => Err(String::from("allow: the page is gone")),
 			};
+			if list.is_none() {
+				tracing::warn!(code = error.map(|e| e.code()), "the content rule list did not compile");
+			}
 			target.report(WebViewEvent::Answer { call, result });
 		});
 		let rules = allow_rules(&hosts);
@@ -971,9 +1044,19 @@ fn eval(
 			.and_then(|r| r.downcast_ref::<NSString>())
 			.map(|t| t.to_string());
 		let result = match (text, error) {
-			(_, Some(error)) => Err(js_error(error)),
+			(_, Some(error)) => {
+				tracing::debug!(
+					code = error.code(),
+					domain = %error.domain(),
+					"page script evaluation failed"
+				);
+				Err(js_error(error))
+			},
 			(Some(text), None) => tagged(&text),
-			(None, None) => Err(String::from("eval: the page gave no result")),
+			(None, None) => {
+				tracing::debug!("page script evaluation gave no result");
+				Err(String::from("eval: the page gave no result"))
+			},
 		};
 		target.report(WebViewEvent::Answer { call, result });
 	});

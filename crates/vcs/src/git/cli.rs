@@ -149,6 +149,8 @@ pub fn run_sync_bytes(
 	timeout: Duration,
 	limit: usize,
 ) -> Result<CliBytes> {
+	let _span = tracing::debug_span!("git", cmd = subcommand(args)).entered();
+	let started = std::time::Instant::now();
 	let argv = hardened_args(args);
 	let mut cmd = Command::new("git");
 	cmd.args(&argv)
@@ -184,11 +186,39 @@ pub fn run_sync_bytes(
 	};
 	// The child has exited (or been killed), so the pipe reaches EOF and the
 	// reader terminates; join can only block briefly on the final drain.
-	let (stdout, truncated) = stdout.map_or_else(Default::default, |h| h.join().unwrap_or_default());
+	let (stdout, truncated) = stdout.map_or_else(Default::default, |h| {
+		h.join().unwrap_or_else(|_| {
+			tracing::warn!(cmd = subcommand(args), "the git output reader panicked");
+			Default::default()
+		})
+	});
 	let Some(status) = status else {
+		tracing::warn!(cmd = subcommand(args), timeout = ?timeout, "git timed out and was killed");
 		return Err(Error::CliTimeout { command: format!("git {}", argv.join(" ")) });
 	};
+	tracing::debug!(
+		cmd = subcommand(args),
+		status = ?status.code(),
+		bytes = stdout.len(),
+		truncated,
+		elapsed = ?started.elapsed(),
+		"git finished"
+	);
 	Ok(CliBytes { exit_code: status.code().unwrap_or(-1), stdout, truncated })
+}
+
+/// The git subcommand of `args`: the first word that is neither an option nor
+/// the value of `-c`/`-C`. Only for diagnostics.
+fn subcommand(args: &[String]) -> &str {
+	let mut args = args.iter();
+	while let Some(arg) = args.next() {
+		if arg == "-c" || arg == "-C" {
+			args.next();
+		} else if !arg.starts_with('-') {
+			return arg;
+		}
+	}
+	""
 }
 
 /// Drain a child stream on a helper thread with capped retention.
@@ -206,6 +236,7 @@ fn spawn_sync_reader(
 	std::thread::Builder::new()
 		.name(name.into())
 		.spawn(move || read_capped_sync(stream, limit))
+		.inspect_err(|err| tracing::warn!(error = %err, "cannot spawn the git output reader"))
 		.ok()
 }
 

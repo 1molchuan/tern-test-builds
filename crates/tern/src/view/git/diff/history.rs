@@ -76,8 +76,8 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let Some(n) = nodes(app, id) else {
 		return;
 	};
-	let (on, commits) = open(app, id)
-		.map_or((false, None), |o| (o.mode == OpenMode::History, o.history.clone()));
+	let (on, commits) =
+		open(app, id).map_or((false, None), |o| (o.mode == OpenMode::History, o.history.clone()));
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
@@ -126,6 +126,7 @@ pub fn refit(app: &mut Tern, id: u64) {
 
 /// Builds the commit rows of block `id`'s list in view, dropping the rest.
 pub fn fill(app: &mut Tern, id: u64) {
+	let _span = tracing::trace_span!("diff_history_fill", id).entered();
 	let Some(diff) = surface(app, id) else {
 		return;
 	};
@@ -171,7 +172,15 @@ pub fn fill(app: &mut Tern, id: u64) {
 }
 
 /// Builds the row of commit `c` at index `idx` in block `id`'s list.
-fn row(app: &mut Tern, id: u64, space: NodeId, c: &Commit, idx: usize, on: bool, now: i64) -> NodeId {
+fn row(
+	app: &mut Tern,
+	id: u64,
+	space: NodeId,
+	c: &Commit,
+	idx: usize,
+	on: bool,
+	now: i64,
+) -> NodeId {
 	let commit = c.id.clone();
 	let ui = &mut app.ui;
 	let node = ui.create(Tag::Div);

@@ -265,6 +265,7 @@ pub struct Outcome {
 /// The git error, with git's own message; validation failures (empty names,
 /// deleting the checked-out branch) are [`GitError::Invalid`].
 pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
+	let _span = tracing::debug_span!("git_op", kind = kind(op)).entered();
 	match op {
 		Op::Stage(paths) => stage(repo, paths),
 		Op::Unstage(paths) => unstage(repo, paths),
@@ -356,6 +357,65 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 	}
 }
 
+/// The name of `op`'s kind, for logs and profiles (its fields hold messages
+/// and paths).
+pub(crate) const fn kind(op: &Op) -> &'static str {
+	match op {
+		Op::Stage(_) => "stage",
+		Op::Unstage(_) => "unstage",
+		Op::StageAll => "stage_all",
+		Op::UnstageAll => "unstage_all",
+		Op::StageLines { .. } => "stage_lines",
+		Op::StageHunk { .. } => "stage_hunk",
+		Op::UnstageLines { .. } => "unstage_lines",
+		Op::DiscardLines { .. } => "discard_lines",
+		Op::StageSelection { .. } => "stage_selection",
+		Op::Discard(_) => "discard",
+		Op::DeleteFile(_) => "delete_file",
+		Op::StashFile(_) => "stash_file",
+		Op::Ignore(_) => "ignore",
+		Op::Commit { .. } => "commit",
+		Op::Reword { .. } => "reword",
+		Op::Checkout(_) => "checkout",
+		Op::CheckoutDetached(_) => "checkout_detached",
+		Op::CreateBranch { .. } => "create_branch",
+		Op::RenameBranch { .. } => "rename_branch",
+		Op::DeleteBranch(_) => "delete_branch",
+		Op::DeleteRemoteBranch { .. } => "delete_remote_branch",
+		Op::FastForward(_) => "fast_forward",
+		Op::FastForwardTo { .. } => "fast_forward_to",
+		Op::Merge(_) => "merge",
+		Op::Rebase(_) => "rebase",
+		Op::RebaseOnto { .. } => "rebase_onto",
+		Op::CherryPick(_) => "cherry_pick",
+		Op::Revert(_) => "revert",
+		Op::Reset { .. } => "reset",
+		Op::CreateTag { .. } => "create_tag",
+		Op::DeleteTag(_) => "delete_tag",
+		Op::PushTag { .. } => "push_tag",
+		Op::Stash(_) => "stash",
+		Op::StashPop(_) => "stash_pop",
+		Op::StashApply(_) => "stash_apply",
+		Op::StashDrop(_) => "stash_drop",
+		Op::Fetch { .. } => "fetch",
+		Op::Pull(_) => "pull",
+		Op::Push { .. } => "push",
+		Op::AddRemote { .. } => "add_remote",
+		Op::RemoveRemote(_) => "remove_remote",
+		Op::SavePatch { .. } => "save_patch",
+		Op::Continue => "continue",
+		Op::Abort => "abort",
+		Op::Lfs(_) => "lfs",
+		Op::LfsTrack(_) => "lfs_track",
+		Op::LfsUntrack(_) => "lfs_untrack",
+		Op::GitflowInit(_) => "gitflow_init",
+		Op::SparseSet(_) => "sparse_set",
+		Op::SparseDisable => "sparse_disable",
+		Op::Undo(_) => "undo",
+		Op::Redo(_) => "redo",
+	}
+}
+
 /// Creates a repository in `dir` (created when missing) on `default_branch`
 /// (git's default when empty); returns its worktree root.
 pub fn init(config: &GitConfig, dir: &Path, default_branch: &str) -> Result<PathBuf, GitError> {
@@ -410,6 +470,16 @@ pub(crate) fn head_ref(repo: &Repo) -> Result<String, GitError> {
 		return Ok(branch);
 	}
 	rev(repo, "HEAD")?.ok_or_else(|| GitError::Invalid(String::from("HEAD does not resolve")))
+}
+
+/// What `HEAD` named before a change, for its undo record; `None` (and no
+/// undo) when it cannot be read.
+fn previous_head(repo: &Repo) -> Option<String> {
+	head_ref(repo)
+		.inspect_err(|error| {
+			tracing::warn!(error = %error, "cannot read HEAD; this change cannot be undone");
+		})
+		.ok()
 }
 
 /// Whether local branch `name` exists.
@@ -737,7 +807,7 @@ fn signed_move(repo: &Repo, args: &[&str], rev: &str, label: &str) -> Result<Out
 /// `name` (created when missing).
 fn checkout(repo: &Repo, name: &str) -> Result<Outcome, GitError> {
 	let name = required(name, "branch name")?;
-	let previous = head_ref(repo).ok();
+	let previous = previous_head(repo);
 	let target = if local_exists(repo, name)? {
 		git(repo, &["switch", name])?;
 		name.to_owned()
@@ -775,7 +845,7 @@ fn remote_branch_local(repo: &Repo, name: &str) -> Result<Option<String>, GitErr
 /// Detaches `HEAD` at `rev`.
 fn checkout_detached(repo: &Repo, rev_spec: &str) -> Result<Outcome, GitError> {
 	let rev_spec = required(rev_spec, "commit")?;
-	let previous = head_ref(repo).ok();
+	let previous = previous_head(repo);
 	git(repo, &["switch", "--detach", rev_spec])?;
 	let target = head_ref(repo)?;
 	let message = format!("Checked out {} (detached)", short(&target));
@@ -786,7 +856,7 @@ fn checkout_detached(repo: &Repo, rev_spec: &str) -> Result<Outcome, GitError> {
 /// Creates branch `name` at `at` (or `HEAD`) and checks it out.
 fn create_branch(repo: &Repo, name: &str, at: Option<&str>) -> Result<Outcome, GitError> {
 	let name = ref_name(repo, name, "branch")?;
-	let previous = head_ref(repo).ok();
+	let previous = previous_head(repo);
 	let mut args = vec!["switch", "-c", name];
 	args.extend(at);
 	git(repo, &args)?;

@@ -96,6 +96,7 @@ fn install(prefix: &Path, file: &File) -> io::Result<bool> {
 
 /// `tern remote install [--prefix DIR]`.
 pub(super) fn main(args: &[String]) -> ExitCode {
+	let _span = tracing::debug_span!("remote_install").entered();
 	let prefix = match args {
 		[] => PathBuf::from("/"),
 		[flag, dir] if flag == "--prefix" => PathBuf::from(dir),

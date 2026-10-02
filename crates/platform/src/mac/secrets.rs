@@ -90,6 +90,7 @@ fn query(service: &str, account: &str, extra: &[(&CFString, &CFType)]) -> Query 
 
 /// `status` as an error, with the Security framework's message for it.
 fn failure(status: OSStatus) -> HostError {
+	tracing::warn!(status, "keychain operation failed");
 	// SAFETY: `reserved` must be null; the function accepts any status.
 	let message = unsafe { SecCopyErrorMessageString(status, ptr::null_mut()) };
 	HostError::Failed(

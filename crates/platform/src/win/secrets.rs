@@ -191,15 +191,27 @@ fn target(service: &str, account: &str) -> Result<Vec<u16>, HostError> {
 fn absent_or_failed<T>(absent: T) -> Result<T, HostError> {
 	let error = io::Error::last_os_error();
 	if error.raw_os_error() == Some(ERROR_NOT_FOUND.cast_signed()) {
+		tracing::debug!("no credential stored");
 		Ok(absent)
 	} else {
+		tracing::warn!(
+			status = ?error.raw_os_error(),
+			error = %error,
+			"credential manager call failed"
+		);
 		Err(HostError::Failed(error.to_string()))
 	}
 }
 
 /// The calling thread's last error.
 fn last_error() -> HostError {
-	HostError::Failed(io::Error::last_os_error().to_string())
+	let error = io::Error::last_os_error();
+	tracing::warn!(
+		status = ?error.raw_os_error(),
+		error = %error,
+		"credential manager or dpapi call failed"
+	);
+	HostError::Failed(error.to_string())
 }
 
 #[cfg(test)]

@@ -816,11 +816,17 @@ impl Notifications {
 	/// except that `4;…` is `ConEmu`'s progress report, which kitty treats as
 	/// progress and never as a notification.
 	pub(crate) fn osc9(&mut self, payload: &[u8]) -> Vec<NotifyAction> {
+		let _span =
+			tracing::trace_span!("notification", kind = "osc9", bytes = payload.len()).entered();
 		let Some(data) = payload.strip_prefix(b"9;") else {
 			return Vec::new();
 		};
 		if let Some(fields) = data.strip_prefix(b"4;") {
-			return self.progress_update(fields).into_iter().collect();
+			let update = self.progress_update(fields);
+			if update.is_none() {
+				tracing::debug!(kind = "osc9", bytes = fields.len(), "malformed progress report");
+			}
+			return update.into_iter().collect();
 		}
 		let mut pending = Pending::new();
 		pending.title = String::from_utf8_lossy(data).into_owned();
@@ -872,6 +878,8 @@ impl Notifications {
 	/// OSC 777: `notify;title;body`, the rxvt-unicode protocol. Other uses of
 	/// OSC 777 are ignored.
 	pub(crate) fn osc777(&mut self, payload: &[u8]) -> Vec<NotifyAction> {
+		let _span =
+			tracing::trace_span!("notification", kind = "osc777", bytes = payload.len()).entered();
 		let Some(data) = payload.strip_prefix(b"777;") else {
 			return Vec::new();
 		};
@@ -887,6 +895,8 @@ impl Notifications {
 
 	/// OSC 99: the full notification protocol, `metadata;payload`.
 	pub(crate) fn osc99(&mut self, payload: &[u8]) -> Vec<NotifyAction> {
+		let _span =
+			tracing::trace_span!("notification", kind = "osc99", bytes = payload.len()).entered();
 		let Some(data) = payload.strip_prefix(b"99;") else {
 			return Vec::new();
 		};
@@ -896,6 +906,7 @@ impl Notifications {
 		let Some((kind, encoded)) =
 			pending.parse_metadata(&String::from_utf8_lossy(metadata), prev.as_ref())
 		else {
+			tracing::debug!(kind = "osc99", bytes = metadata.len(), "malformed notification metadata");
 			return Vec::new();
 		};
 		match kind {

@@ -14,6 +14,7 @@ png.workspace = true
 resvg.workspace = true
 stencil-color.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 usvg.workspace = true
 zune-jpeg.workspace = true
 

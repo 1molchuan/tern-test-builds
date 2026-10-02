@@ -44,6 +44,26 @@ pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 	imp::trash(paths)
 }
 
+/// Runs `trash` (one platform's move of `paths`) inside a `trash` span and
+/// logs each outcome.
+#[cfg(not(target_arch = "wasm32"))]
+fn traced(
+	paths: &[PathBuf],
+	trash: impl FnOnce() -> Vec<io::Result<Trashed>>,
+) -> Vec<io::Result<Trashed>> {
+	let _span = tracing::debug_span!("trash", count = paths.len()).entered();
+	let results = trash();
+	for (path, result) in paths.iter().zip(&results) {
+		match result {
+			Ok(_) => tracing::debug!(path = %path.display(), "trashed"),
+			Err(error) => {
+				tracing::warn!(path = %path.display(), error = %error, "cannot trash");
+			},
+		}
+	}
+	results
+}
+
 /// Whether this machine has a trash for `path` (false e.g. on Linux with no
 /// writable trash directory on that volume, or a Windows network drive).
 #[cfg(not(target_arch = "wasm32"))]
@@ -75,11 +95,16 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 /// or its folder is gone.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn untrash(trashed: &Trashed) -> io::Result<()> {
+	let _span = tracing::debug_span!("untrash").entered();
 	if fs::symlink_metadata(&trashed.from).is_ok() {
 		return Err(occupied(&trashed.from));
 	}
-	imp::rename_new(&trashed.to, &trashed.from)?;
+	if let Err(error) = imp::rename_new(&trashed.to, &trashed.from) {
+		tracing::warn!(path = %trashed.from.display(), error = %error, "cannot put back");
+		return Err(error);
+	}
 	imp::forget(&trashed.to);
+	tracing::debug!(path = %trashed.from.display(), "put back");
 	Ok(())
 }
 

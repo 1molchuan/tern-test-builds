@@ -303,6 +303,7 @@ impl MarkdownEditor {
 
 	/// Builds chunk `i`'s DOM before `before`.
 	fn build<A: EditorHost>(&mut self, ui: &mut Ui<A>, i: usize, before: NodeId) {
+		let _span = tracing::trace_span!("md_mount_chunk", chunk = i).entered();
 		let key = self.chunks.list[i].key;
 		let mut highlights = Vec::new();
 		if let Some(mut old) = self.doms.remove(&key) {
@@ -470,6 +471,7 @@ impl MarkdownEditor {
 	/// spacers, measures, and holds the scroll anchor still.
 	pub(super) fn update_window<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
 		let n = self.chunks.list.len();
+		let _span = tracing::trace_span!("md_window", chunks = n).entered();
 		// An empty document is one empty block.
 		if n == 0 {
 			if self.empty.is_none() {

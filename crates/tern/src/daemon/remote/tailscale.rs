@@ -139,6 +139,7 @@ pub(super) struct Whois {
 /// When neither the `LocalAPI` nor the CLI answers, or the peer is unknown.
 #[cfg(all(unix, not(target_os = "ios")))]
 pub(super) fn whois(addr: SocketAddr) -> Result<Whois, String> {
+	let _span = tracing::debug_span!("tailscale_whois", address = %addr).entered();
 	let deadline = Instant::now() + TIMEOUT;
 	let addr = SocketAddr::new(addr.ip().to_canonical(), addr.port());
 	let json = local_api(
@@ -196,6 +197,7 @@ pub(super) struct Node {
 /// # Errors
 /// When neither the `LocalAPI` nor the CLI answers.
 pub(super) fn peers() -> Result<Vec<Node>, String> {
+	let _span = tracing::debug_span!("tailscale_peers").entered();
 	let deadline = Instant::now() + TIMEOUT;
 	#[cfg(unix)]
 	let json = local_api("/localapi/v0/status", deadline)

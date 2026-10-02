@@ -661,6 +661,7 @@ impl Screen {
 	/// Parses program output into the screen.
 	pub fn feed(&mut self, bytes: &[u8]) {
 		self.touch();
+		let _span = tracing::trace_span!("vt", bytes = bytes.len()).entered();
 		let mut parser = std::mem::take(&mut self.parser);
 		parser.advance(self, bytes);
 		self.parser = parser;

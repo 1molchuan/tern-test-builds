@@ -27,6 +27,12 @@
 //! State lives in the [`Session`]; handlers call session methods and then
 //! [`Tern::render`], which lets every module sync its DOM from the session
 //! (each keeps what it last rendered and rebuilds only what changed).
+//!
+//! Profiles use trace-level spans for view sync, pane drawing, input dispatch
+//! and overlay phases; coarse file, browser and relay operations use debug
+//! spans. These are disabled in the default log, which records rare failures
+//! without terminal text, typed keys, clipboard data or account details.
+//! Browser navigation diagnostics include only the scheme and host.
 
 pub mod ask;
 pub mod automation;
@@ -420,6 +426,7 @@ impl Tern {
 	/// clipboard writes; waits a frame while the melt captures the last
 	/// one ([`melt::hold`]).
 	pub fn render(&mut self) {
+		let _span = tracing::trace_span!("view_render").entered();
 		// Blocks closed since: what scripts did with them goes.
 		automation::forget_gone(self);
 		if melt::hold(self) {
@@ -489,6 +496,7 @@ impl Tern {
 	/// Applies terminal output and re-renders what changed: output alone
 	/// re-syncs only the views that show screens ([`Self::render_screens`]).
 	pub fn poll(&mut self) {
+		let _span = tracing::trace_span!("view_poll").entered();
 		picker::poll(self);
 		files::poll(self);
 		palette::poll(self);
@@ -538,6 +546,7 @@ impl Tern {
 	/// thumbnails and find's matches. The rest of the chrome, the theme and
 	/// the published structure depend on the session's state alone.
 	fn render_screens(&mut self) {
+		let _span = tracing::trace_span!("screens").entered();
 		if melt::hold(self) {
 			return;
 		}

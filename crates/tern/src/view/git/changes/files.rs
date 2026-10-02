@@ -481,6 +481,7 @@ fn marks(app: &Tern, sheet: Sheet, kind: &ListKind) -> Marks {
 /// Mounts the rows each list of `sheet` needs for its scroller's viewport
 /// (when its window, items or marks changed).
 pub fn refill(app: &mut Tern, sheet: Sheet) {
+	let _span = tracing::trace_span!("git_files_fill").entered();
 	let Some((scroll, count)) = sheet.lists(app).map(|l| (l.scroll, l.lists.len())) else {
 		return;
 	};
@@ -552,9 +553,10 @@ fn mount_row(
 			);
 			indent(app, r.root, *depth, tree);
 			let k = key.clone();
-			app.ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-				toggle_folder(app, sheet, &k);
-			});
+			app.ui
+				.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+					toggle_folder(app, sheet, &k);
+				});
 			if kind.wip() {
 				let prefix = format!("{path}/");
 				let under: Vec<String> = entries
@@ -619,7 +621,9 @@ fn mount_row(
 					.on(cb, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
 						ev.stop();
 						if let Some(root) = sheet.root(app) {
-							app.session.repos.with(&root, |repo, _| repo.toggle_checked(&p));
+							app.session
+								.repos
+								.with(&root, |repo, _| repo.toggle_checked(&p));
 						}
 						app.render();
 					});

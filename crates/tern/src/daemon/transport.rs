@@ -153,6 +153,7 @@ impl Iterator for Listener {
 /// socket cannot be set up.
 #[cfg(unix)]
 pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listener)>> {
+	let _span = tracing::debug_span!("daemon_bind", path = %socket.display()).entered();
 	if let Some(dir) = socket.parent().filter(|d| !d.as_os_str().is_empty()) {
 		prepare_dir(dir)?;
 	}
@@ -188,6 +189,7 @@ pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listen
 /// made.
 #[cfg(windows)]
 pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listener)>> {
+	let _span = tracing::debug_span!("daemon_bind", path = %socket.display()).entered();
 	Ok(pipe::Server::bind(socket)?.map(|(stop, pipe)| (Claim { _stop: stop }, Listener { pipe })))
 }
 

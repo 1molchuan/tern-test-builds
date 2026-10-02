@@ -16,6 +16,7 @@ impl JjWorkspace {
 	/// Discover the workspace containing `dir` by walking toward the root.
 	/// Returns `Ok(None)` when `dir` is not inside a Jujutsu workspace.
 	pub fn discover(dir: &Path) -> Result<Option<Self>> {
+		let _span = tracing::trace_span!("discover_jj", dir = %dir.display()).entered();
 		let start = std::path::absolute(dir)?;
 		let mut current = start.as_path();
 		loop {

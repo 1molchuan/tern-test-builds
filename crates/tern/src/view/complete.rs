@@ -151,6 +151,7 @@ pub const fn is_open(app: &Tern) -> bool {
 /// Applies the session's completion traffic, then closes a popover whose
 /// pane is gone or ended and dismisses one whose pane lost focus.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("completion_sync").entered();
 	for event in std::mem::take(&mut app.session.completions) {
 		match event {
 			Completing::Asked { pane, request } => open(app, pane, request),
@@ -297,6 +298,7 @@ fn accept(app: &mut Tern, i: usize) {
 
 /// Rebuilds the rows for the filter; the selection goes to the first.
 fn render(app: &mut Tern) {
+	let _span = tracing::trace_span!("completion_render").entered();
 	let filter = app.ui.input_value(app.complete.input).to_owned();
 	let c = &mut app.complete;
 	let (list, count) = (c.list, c.count);
@@ -557,6 +559,7 @@ fn listed(request: &Request) -> Vec<usize> {
 /// path part) starting with the filter, other fuzzy hits in words, hits in
 /// descriptions; by fuzzy score within a tier, then as listed.
 fn rank(request: &Request, filter: &str) -> Vec<Hit> {
+	let _span = tracing::trace_span!("completion_rank", count = request.items.len()).entered();
 	let place = listed(request);
 	let typed = format!("{}{filter}", request.prefix);
 	let skip = request.prefix.chars().count();

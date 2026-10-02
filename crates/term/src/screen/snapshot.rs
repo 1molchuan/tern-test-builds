@@ -69,6 +69,8 @@ impl Screen {
 	/// reads back (see the module docs).
 	#[must_use]
 	pub fn save(&self) -> Vec<u8> {
+		let _span =
+			tracing::trace_span!("screen_snapshot", cols = self.cols, rows = self.rows).entered();
 		let mut w = Writer(Vec::with_capacity(self.cols * self.rows + 256));
 		w.0.extend_from_slice(MAGIC);
 		w.size(self.cols);
@@ -131,6 +133,7 @@ impl Screen {
 	/// # Errors
 	/// When the bytes are not a screen snapshot.
 	pub fn restore(bytes: &[u8], config: Config) -> Result<Self, Corrupt> {
+		let _span = tracing::debug_span!("screen_restore", bytes = bytes.len()).entered();
 		let mut r = Reader::new(bytes);
 		let magic = r.take(4)?;
 		let carries_surfaces =
@@ -229,6 +232,7 @@ impl Screen {
 	/// The scrollback as bytes [`Screen::restore_history`] reads back.
 	#[must_use]
 	pub fn save_history(&self) -> Vec<u8> {
+		let _span = tracing::trace_span!("history_snapshot").entered();
 		let mut w = Writer::default();
 		w.0.extend_from_slice(HISTORY_MAGIC);
 		w.size(self.cols);
@@ -243,6 +247,7 @@ impl Screen {
 	/// # Errors
 	/// When the bytes are not a scrollback snapshot (nothing changes).
 	pub fn restore_history(&mut self, bytes: &[u8]) -> Result<(), Corrupt> {
+		let _span = tracing::debug_span!("history_restore", bytes = bytes.len()).entered();
 		self.touch();
 		let mut r = Reader::new(bytes);
 		let magic = r.take(4)?;

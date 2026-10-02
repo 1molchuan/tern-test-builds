@@ -360,6 +360,7 @@ fn pattern(tool: Tool, program: &str, args: &[String]) -> Option<Regex> {
 	RegexBuilder::new(&pats.join("|"))
 		.case_insensitive(icase || (smart && lower))
 		.build()
+		.map_err(|e| tracing::debug!(error = %e, "cannot compile the search pattern"))
 		.ok()
 }
 

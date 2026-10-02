@@ -1221,6 +1221,7 @@ impl StencilView {
 	fn appearance_changed(&self) {
 		let dark = self.is_dark();
 		if self.ivars().dark.replace(dark) != dark {
+			tracing::debug!(dark, "appearance changed");
 			self.dispatch(Event::Appearance { dark });
 			if self.ivars().keyboard.get() {
 				self.reload_input_views();
@@ -1251,6 +1252,7 @@ impl StencilView {
 	/// Display-link tick: one `frame`, then pause unless another was
 	/// requested.
 	fn tick(&self, link: &CADisplayLink) {
+		let _span = tracing::trace_span!("display_link").entered();
 		let iv = self.ivars();
 		if !iv.frame_requested.get() || !iv.attached.get() {
 			link.setPaused(true);
@@ -1274,7 +1276,8 @@ impl StencilView {
 			return;
 		}
 		let (size, scale) = (self.size(), self.scale());
-		if iv.reported.get() == Some((size, scale)) || size.width <= 0.0 || size.height <= 0.0 {
+		let previous = iv.reported.get();
+		if previous == Some((size, scale)) || size.width <= 0.0 || size.height <= 0.0 {
 			return;
 		}
 		let requested = iv.frame_requested.replace(false);
@@ -1289,6 +1292,18 @@ impl StencilView {
 			return;
 		}
 		iv.reported.set(Some((size, scale)));
+		match previous {
+			None => tracing::info!(
+				width = size.width,
+				height = size.height,
+				scale = scale,
+				"window created"
+			),
+			Some((_, old)) if old.to_bits() != scale.to_bits() => {
+				tracing::debug!(old, scale, "scale changed");
+			},
+			Some(_) => {},
+		}
 		if let Some(link) = iv.link.borrow().as_ref() {
 			link.setPaused(!iv.frame_requested.get());
 		}

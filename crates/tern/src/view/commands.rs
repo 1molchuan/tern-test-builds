@@ -999,6 +999,22 @@ impl Command {
 
 	/// Runs the command and re-renders.
 	pub fn run(self, app: &mut Tern) {
+		let _span = tracing::trace_span!("ui_command", kind = self.id()).entered();
+		if matches!(
+			self,
+			Self::NewTab
+				| Self::NewWindow
+				| Self::NewShellBlock
+				| Self::NewAgentBlock
+				| Self::SplitRight
+				| Self::SplitDown
+				| Self::ClosePane
+				| Self::CloseTab
+				| Self::NextLayout
+				| Self::Layout(_)
+		) {
+			tracing::debug!(kind = self.id(), "view operation requested");
+		}
 		menus::close(app);
 		let s = &mut app.session;
 		let font = s.settings.font_size;

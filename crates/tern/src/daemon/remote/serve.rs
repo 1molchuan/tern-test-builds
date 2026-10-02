@@ -194,6 +194,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
 /// [--no-iroh]`.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
+		tracing::error!(error = message, "remote server startup failed");
 		eprintln!("tern remote serve: {message}");
 		ExitCode::FAILURE
 	};
@@ -321,15 +322,23 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			"tern remote serve: clients need UDP {port} reachable here (e.g. over a tailnet); SSH \
 			 and TCP tunnels don't carry it"
 		);
-		let direct = tokio::spawn(accept_loop(Arc::clone(&server), endpoint.clone()));
+		tracing::info!(address = %local, "remote server started");
+		let direct = tokio::spawn(tracing::Instrument::instrument(
+			accept_loop(Arc::clone(&server), endpoint.clone()),
+			tracing::debug_span!("remote_accept"),
+		));
 		if let Some(overlay) = &overlay {
-			tokio::spawn(accept_iroh(Arc::clone(&server), overlay.clone()));
+			tokio::spawn(tracing::Instrument::instrument(
+				accept_iroh(Arc::clone(&server), overlay.clone()),
+				tracing::debug_span!("remote_iroh_accept"),
+			));
 		}
 		tokio::select! {
 			_ = term.recv() => {},
 			_ = int.recv() => {},
 			_ = direct => return ExitCode::FAILURE,
 		}
+		tracing::info!("remote server stopping");
 		eprintln!("tern remote serve: stopping");
 		stop(&server, &endpoint, overlay.as_ref()).await;
 		ExitCode::SUCCESS
@@ -338,6 +347,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 
 /// Closes every connection saying [`RESTARTING`] (clients reconnect at
 /// once) and waits up to [`STOP_GRACE`] for the closes to go out.
+#[tracing::instrument(level = "debug", skip_all, name = "remote_stop")]
 async fn stop(server: &Server, direct: &Endpoint, overlay: Option<&iroh::Endpoint>) {
 	let live: Vec<Conn> = server.live.lock().drain().map(|(_, conn)| conn).collect();
 	for conn in live {
@@ -368,7 +378,10 @@ async fn accept_loop(server: Arc<Server>, endpoint: Endpoint) {
 			incoming.refuse();
 			continue;
 		}
-		tokio::spawn(handle(Arc::clone(&server), Arriving::Direct(incoming)));
+		tokio::spawn(tracing::Instrument::instrument(
+			handle(Arc::clone(&server), Arriving::Direct(incoming)),
+			tracing::debug_span!("remote_session", peer = %peer),
+		));
 	}
 }
 
@@ -390,7 +403,10 @@ async fn accept_iroh(server: Arc<Server>, endpoint: iroh::Endpoint) {
 			incoming.refuse();
 			continue;
 		}
-		tokio::spawn(handle(Arc::clone(&server), Arriving::Iroh(incoming)));
+		tokio::spawn(tracing::Instrument::instrument(
+			handle(Arc::clone(&server), Arriving::Iroh(incoming)),
+			tracing::debug_span!("remote_session", kind = "iroh"),
+		));
 	}
 }
 
@@ -527,9 +543,12 @@ fn bind(config: noq::ServerConfig, listen: Option<SocketAddr>) -> io::Result<End
 		.or_else(|_| Endpoint::server(config, SocketAddr::from(([0u8; 4], DEFAULT_PORT))))
 }
 
-/// A log line about `peer`.
+/// A log line about `peer`: the operator's on standard error, as the
+/// server always printed it, and the same in the log file.
 fn log(peer: &Peer, message: &str) {
-	eprintln!("tern remote serve: {}: {}", sanitize(&peer.to_string()), sanitize(message));
+	let (peer, message) = (sanitize(&peer.to_string()), sanitize(message));
+	tracing::info!(peer, "{message}");
+	eprintln!("tern remote serve: {peer}: {message}");
 }
 
 /// Serves one connection from handshake to goodbye.
@@ -589,7 +608,14 @@ async fn handle(server: Arc<Server>, arriving: Arriving) {
 	if let Some(mut child) = login {
 		// Closing its input ends the login; reap it off the loop.
 		drop(child.stdin.take());
-		let _ = tokio::task::spawn_blocking(move || child.wait()).await;
+		let pid = child.id();
+		match tokio::task::spawn_blocking(move || child.wait()).await {
+			Ok(Ok(status)) => {
+				tracing::debug!(program = "tern", pid, status = %status, "login helper exited");
+			},
+			Ok(Err(error)) => tracing::warn!(pid, error = %error, "cannot reap login helper"),
+			Err(error) => tracing::error!(pid, error = %error, "login helper reaper failed"),
+		}
 	}
 }
 
@@ -611,6 +637,7 @@ struct Admitted {
 /// the handshake, the control stream, [`authenticate`], and on failure the
 /// delayed denial. `held` gets the connection as soon as there is one, so
 /// the caller can close it when the deadline cuts this short.
+#[tracing::instrument(level = "debug", skip_all, name = "remote_preauth")]
 async fn preauth(
 	server: &Server,
 	arriving: Arriving,
@@ -634,6 +661,7 @@ async fn preauth(
 			return None;
 		},
 	};
+	tracing::debug!(peer = %sanitize(&peer.to_string()), "remote connection accepted");
 	*held = Some((conn.clone(), peer.clone()));
 	// An iroh peer's endpoint id is known only now.
 	if let (Peer::Iroh(_), Some(source)) = (&peer, peer.source())
@@ -676,6 +704,7 @@ struct Authed {
 
 /// Runs the handshake on the control stream; `Err` says why (for the
 /// log only).
+#[tracing::instrument(level = "debug", skip_all, name = "remote_authenticate")]
 async fn authenticate(
 	server: &Server,
 	conn: &Conn,
@@ -920,6 +949,7 @@ fn owned_authorized_keys(home: &Path, uid: libc::uid_t) -> Option<String> {
 /// The authenticated client's session daemon: found or started (user
 /// mode), or through a real login (system mode; the helper stays until the
 /// connection ends).
+#[tracing::instrument(level = "debug", skip_all, name = "remote_attach")]
 async fn attach(
 	server: &Server,
 	authed: &Authed,
@@ -961,6 +991,7 @@ async fn attach(
 }
 
 /// Starts `tern remote login` for `user` and waits for its `ready SOCKET`.
+#[tracing::instrument(level = "debug", skip_all, name = "remote_login_helper")]
 fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<(PathBuf, Child)> {
 	use std::io::BufRead as _;
 	let pam = match pam {
@@ -984,6 +1015,7 @@ fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<
 		.stdout(Stdio::piped())
 		.stderr(Stdio::inherit())
 		.spawn()?;
+	tracing::debug!(program = "tern", pid = child.id(), "login helper spawned");
 	let mut line = String::new();
 	if let Some(stdout) = child.stdout.take() {
 		std::io::BufReader::new(stdout).read_line(&mut line)?;
@@ -1017,6 +1049,7 @@ async fn proxy(
 }
 
 /// Client requests to the daemon.
+#[tracing::instrument(level = "trace", skip_all, name = "remote_upstream")]
 async fn upstream(
 	mut recv: RecvStream,
 	mut to_daemon: OwnedWriteHalf,
@@ -1050,6 +1083,7 @@ fn stamp(payload: Vec<u8>, identity: &Identity, greeted: &mut bool) -> io::Resul
 }
 
 /// Daemon replies to the client's streams.
+#[tracing::instrument(level = "trace", skip_all, name = "remote_downstream")]
 async fn downstream(
 	conn: &Conn,
 	send: SendStream,
@@ -1088,17 +1122,25 @@ fn writer(
 	open: impl Future<Output = io::Result<SendStream>> + Send + 'static,
 ) -> mpsc::UnboundedSender<Vec<u8>> {
 	let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
-	tokio::spawn(async move {
-		let Ok(mut stream) = open.await else {
-			return;
-		};
-		while let Some(frame) = rx.recv().await {
-			if proto::write_frame(&mut stream, &frame).await.is_err() {
-				return;
+	tokio::spawn(tracing::Instrument::instrument(
+		async move {
+			let mut stream = match open.await {
+				Ok(stream) => stream,
+				Err(error) => {
+					tracing::debug!(kind = ?error.kind(), "cannot open remote reply stream");
+					return;
+				},
+			};
+			while let Some(frame) = rx.recv().await {
+				if let Err(error) = proto::write_frame(&mut stream, &frame).await {
+					tracing::debug!(kind = ?error.kind(), "remote reply writer ended");
+					return;
+				}
 			}
-		}
-		let _ = stream.finish();
-	});
+			let _ = stream.finish();
+		},
+		tracing::trace_span!("remote_writer"),
+	));
 	tx
 }
 

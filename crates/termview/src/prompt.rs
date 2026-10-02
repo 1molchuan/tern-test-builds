@@ -919,6 +919,7 @@ impl PromptSample {
 	/// first); nothing to do while the width holds the same columns. False
 	/// while the element has no size (not laid out yet).
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		let _span = tracing::trace_span!("prompt_fit").entered();
 		ui.flush();
 		let Some(m) = self.metrics(ui) else {
 			return false;

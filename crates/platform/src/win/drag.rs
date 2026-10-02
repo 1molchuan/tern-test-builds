@@ -96,7 +96,9 @@ const EFFECTS: [(DropOp, DROPEFFECT); 3] = [
 pub fn init() {
 	// SAFETY: initializes OLE for this thread, which runs the message loop
 	// for the life of the process (never uninitialized).
-	let _ = unsafe { OleInitialize(None) };
+	if let Err(e) = unsafe { OleInitialize(None) } {
+		tracing::warn!(code = e.code().0, error = %e, "cannot initialize OLE");
+	}
 }
 
 /// The drag over the window as last reported to the app.
@@ -178,13 +180,21 @@ impl Drag {
 		let helper = unsafe {
 			CoCreateInstance::<_, IDropTargetHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)
 		};
-		if let Ok(helper) = helper {
-			let _ = shared.drag.helper.set(helper);
+		match helper {
+			Ok(helper) => {
+				let _ = shared.drag.helper.set(helper);
+			},
+			Err(e) => tracing::debug!(error = %e, "no drag image helper for drops"),
 		}
 		let target: IDropTarget = Target { shared: Rc::downgrade(shared) }.into();
 		// SAFETY: this thread's window; OLE keeps its own reference to the
 		// target until `revoke`.
-		let _ = unsafe { RegisterDragDrop(HWND(shared.hwnd()), &target) };
+		match unsafe { RegisterDragDrop(HWND(shared.hwnd()), &target) } {
+			Ok(()) => tracing::debug!("drop target registered"),
+			Err(e) => {
+				tracing::warn!(code = e.code().0, error = %e, "cannot register the drop target");
+			},
+		}
 	}
 
 	/// Unregisters the destroyed window's drop target and forgets drags in
@@ -192,7 +202,9 @@ impl Drag {
 	pub fn revoke(&self, hwnd: windows_sys::Win32::Foundation::HWND) {
 		// SAFETY: the window registered in `register`; fails harmlessly when
 		// it never was.
-		let _ = unsafe { RevokeDragDrop(HWND(hwnd)) };
+		if let Err(e) = unsafe { RevokeDragDrop(HWND(hwnd)) } {
+			tracing::debug!(error = %e, "cannot revoke the drop target");
+		}
 		self.over.set(None);
 		self.answer.set(None);
 		self.pending.replace(None);
@@ -302,15 +314,24 @@ impl Outgoing {
 			.fold(0, |mask, (_, flag)| mask | flag.0);
 		let source: IDropSource = Source { buttons }.into();
 		let mut performed = DROPEFFECT_NONE;
+		let span = tracing::debug_span!("drag_source", buttons = self.buttons).entered();
 		// SAFETY: runs OLE's modal loop on this apartment thread; `data`,
 		// `source` and `performed` outlive the call.
 		let result = unsafe { DoDragDrop(&data, &source, self.allowed, &mut performed) };
+		drop(span);
 		if result != DRAGDROP_S_DROP {
+			if result == DRAGDROP_S_CANCEL {
+				tracing::debug!("drag canceled");
+			} else {
+				tracing::warn!(code = result.0, "the drag failed");
+			}
 			return None;
 		}
-		operation(performed)
+		let op = operation(performed)
 			.or_else(|| stored_effect(&data, self.formats.logical))
-			.or_else(|| stored_effect(&data, self.formats.performed))
+			.or_else(|| stored_effect(&data, self.formats.performed));
+		tracing::debug!(op = ?op, "drag dropped");
+		op
 	}
 }
 
@@ -366,13 +387,17 @@ impl IDropTarget_Impl for Target_Impl {
 			.unwrap_or_default();
 		drag.over.set(Some(over));
 		drag.answer.set(None);
+		tracing::debug!(files = kinds.files, text = kinds.text, urls = kinds.urls, "drag entered");
 		shared.dispatch(Event::DragEnter { pos: over.pos, kinds, allowed, mods: over.mods });
 		let reply = drag.reply(allowed);
 		// SAFETY: as above; out, the effect a drop here performs.
 		unsafe { *effect = reply };
 		if let (Some(helper), Some(data)) = (drag.helper.get(), data.as_ref()) {
 			// SAFETY: shows the source's drag image over this window.
-			let _ = unsafe { helper.DragEnter(HWND(shared.hwnd()), data, &screen(*pt), reply) };
+			let shown = unsafe { helper.DragEnter(HWND(shared.hwnd()), data, &screen(*pt), reply) };
+			if let Err(e) = shown {
+				tracing::debug!(error = %e, "cannot show the drag image");
+			}
 		}
 		Ok(())
 	}
@@ -411,10 +436,13 @@ impl IDropTarget_Impl for Target_Impl {
 		let drag = &shared.drag;
 		if let Some(helper) = drag.helper.get() {
 			// SAFETY: hides the source's drag image.
-			let _ = unsafe { helper.DragLeave() };
+			if let Err(e) = unsafe { helper.DragLeave() } {
+				tracing::debug!(error = %e, "cannot hide the drag image");
+			}
 		}
 		drag.answer.set(None);
 		if drag.over.take().is_some() {
+			tracing::debug!("drag left");
 			shared.dispatch(Event::DragLeave);
 		}
 		Ok(())
@@ -439,15 +467,26 @@ impl IDropTarget_Impl for Target_Impl {
 		unsafe { *effect = reply };
 		if let (Some(helper), Some(data)) = (drag.helper.get(), data.as_ref()) {
 			// SAFETY: ends the source's drag image over this window.
-			let _ = unsafe { helper.Drop(data, &screen(*pt), reply) };
+			if let Err(e) = unsafe { helper.Drop(data, &screen(*pt), reply) } {
+				tracing::debug!(error = %e, "cannot end the drag image");
+			}
 		}
 		let entered = drag.over.take().is_some();
 		match (op, data.as_ref()) {
 			(Some(op), Some(data)) => {
 				let pos = client_point(&shared, pt);
-				shared.dispatch(Event::Drop { pos, data: read(data, drag.formats), op });
+				let data = read(data, drag.formats);
+				tracing::debug!(
+					op = ?op,
+					files = data.files.len(),
+					text = data.text.is_some(),
+					urls = data.urls.len(),
+					"dropped"
+				);
+				shared.dispatch(Event::Drop { pos, data, op });
 			},
 			_ if entered => {
+				tracing::debug!("drop rejected");
 				shared.dispatch(Event::DragLeave);
 			},
 			_ => {},
@@ -627,7 +666,9 @@ fn stored_effect(data: &IDataObject, format_id: u16) -> Option<DropOp> {
 /// first URL as `CFSTR_INETURLW`. `None` when the shell cannot create one.
 fn data_object(data: &DragData, formats: Formats) -> Option<IDataObject> {
 	// SAFETY: no folder, items or inner object.
-	let object: IDataObject = unsafe { SHCreateDataObject(None, None, None) }.ok()?;
+	let object: IDataObject = unsafe { SHCreateDataObject(None, None, None) }
+		.inspect_err(|e| tracing::warn!(error = %e, "cannot create the drag data object"))
+		.ok()?;
 	if !data.files.is_empty() {
 		set_global(&object, CF_HDROP.0, &drop_files(&data.files));
 	}
@@ -661,7 +702,8 @@ fn set_global<T: Copy>(object: &IDataObject, format_id: u16, items: &[T]) {
 		pUnkForRelease: ManuallyDrop::new(None),
 	};
 	// SAFETY: with `fRelease` the object owns `memory` once it accepts it.
-	if unsafe { object.SetData(&format(format_id), &medium, true) }.is_err() {
+	if let Err(e) = unsafe { object.SetData(&format(format_id), &medium, true) } {
+		tracing::warn!(format = format_id, error = %e, "cannot store drag data");
 		// SAFETY: the object did not take `memory`.
 		unsafe { GlobalFree(memory) };
 	}
@@ -700,6 +742,7 @@ fn set_image(object: &IDataObject, image: Option<(&Image, Point)>, scale: f64) {
 		let rect = (0, 0, width, height);
 		let Some(pixels) = resample(image, width, height, rect, tint, PremulRgba::to_premul_rgba8)
 		else {
+			tracing::debug!("cannot resample the drag image");
 			return;
 		};
 		(width, height, pixels, POINT { x: px(at.x), y: px(at.y) })
@@ -711,6 +754,7 @@ fn set_image(object: &IDataObject, image: Option<(&Image, Point)>, scale: f64) {
 		(side, side, pixels, POINT { x: side / 2, y: side / 2 })
 	};
 	let Some(bitmap) = dib(width, height, &pixels) else {
+		tracing::debug!("cannot create the drag image bitmap");
 		return;
 	};
 	// SAFETY: creates the shell's in-process drag-and-drop helper.
@@ -723,10 +767,15 @@ fn set_image(object: &IDataObject, image: Option<(&Image, Point)>, scale: f64) {
 		hbmpDragImage: HBITMAP(bitmap),
 		crColorKey:    CLR_NONE,
 	};
-	// SAFETY: on success the helper owns `bitmap` and stores the image on
-	// `object`.
-	let attached =
-		helper.is_ok_and(|helper| unsafe { helper.InitializeFromBitmap(&info, object) }.is_ok());
+	let attached = helper
+		.inspect_err(|e| tracing::debug!(error = %e, "no drag image helper"))
+		.is_ok_and(|helper| {
+			// SAFETY: on success the helper owns `bitmap` and stores the image on
+			// `object`.
+			unsafe { helper.InitializeFromBitmap(&info, object) }
+				.inspect_err(|e| tracing::debug!(error = %e, "cannot set the drag image"))
+				.is_ok()
+		});
 	if !attached {
 		// SAFETY: the bitmap was not handed over.
 		unsafe { DeleteObject(bitmap) };

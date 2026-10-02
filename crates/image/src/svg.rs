@@ -35,6 +35,7 @@ impl Svg {
 
 	/// Parses `bytes` with `options` (fonts, resource directory, DPI).
 	pub fn parse_with(bytes: &[u8], options: &usvg::Options<'_>) -> Result<Self, Error> {
+		let _span = tracing::debug_span!("svg_parse", bytes = bytes.len()).entered();
 		let tree = usvg::Tree::from_data(bytes, options).map_err(malformed)?;
 		Ok(Self { tree })
 	}
@@ -45,6 +46,7 @@ impl Svg {
 		document: &usvg::roxmltree::Document<'_>,
 		options: &usvg::Options<'_>,
 	) -> Result<Self, Error> {
+		let _span = tracing::debug_span!("svg_from_xml").entered();
 		let tree = usvg::Tree::from_xmltree(document, options).map_err(malformed)?;
 		Ok(Self { tree })
 	}
@@ -118,6 +120,9 @@ impl Svg {
 		if region.is_empty() {
 			return Ok(Bitmap::default());
 		}
+		let _span =
+			tracing::debug_span!("svg_rasterize", scale, width = region.width, height = region.height)
+				.entered();
 		if !limits.allow(region.width, region.height) {
 			return Err(Error::TooLarge);
 		}

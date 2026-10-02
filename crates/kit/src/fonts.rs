@@ -28,10 +28,15 @@ pub fn files() -> impl Iterator<Item = io::Result<Cow<'static, [u8]>>> {
 /// # Errors
 /// The first font file that cannot be read or parsed.
 pub fn register(fonts: &mut FontSystem) -> Result<(), Error> {
+	let _span = tracing::debug_span!("register_fonts", faces = FACES.len()).entered();
 	for (family, file, weight) in FACES {
 		let path = format!("fonts/{file}");
-		let data = assets::read(&path).map_err(|source| Error::Io { path: path.into(), source })?;
-		fonts.add_face_data(family, data.into_owned(), weight, false)?;
+		let data = assets::read(&path)
+			.inspect_err(|e| tracing::warn!(%path, error = %e, "cannot read a font file"))
+			.map_err(|source| Error::Io { path: path.into(), source })?;
+		fonts
+			.add_face_data(family, data.into_owned(), weight, false)
+			.inspect_err(|e| tracing::warn!(file, error = %e, "cannot parse a font"))?;
 	}
 	fonts.alias(Family::SystemUi, "Geist");
 	fonts.alias(Family::Named("sans-serif".to_owned()), "Geist");

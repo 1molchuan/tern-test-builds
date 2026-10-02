@@ -55,12 +55,16 @@ struct Formats {
 /// matches).
 static FORMATS: LazyLock<Formats> = LazyLock::new(|| {
 	// SAFETY: registers (or looks up) named formats.
-	unsafe {
+	let formats = unsafe {
 		Formats {
 			html: RegisterClipboardFormatW(windows_sys::core::w!("HTML Format")),
 			png:  RegisterClipboardFormatW(windows_sys::core::w!("PNG")),
 		}
+	};
+	if formats.html == 0 || formats.png == 0 {
+		tracing::warn!(html = formats.html, png = formats.png, "cannot register clipboard formats");
 	}
+	formats
 });
 
 /// The open clipboard; closes it when dropped.
@@ -77,6 +81,12 @@ impl Open {
 			}
 			if attempt + 1 < OPEN_ATTEMPTS {
 				thread::sleep(Duration::from_millis(2));
+			} else {
+				tracing::warn!(
+					attempts = OPEN_ATTEMPTS,
+					error = %std::io::Error::last_os_error(),
+					"cannot open the clipboard"
+				);
 			}
 		}
 		None
@@ -93,6 +103,7 @@ impl Drop for Open {
 /// The clipboard's text with CRLF normalized to `\n`, or `None` when it
 /// holds no text or cannot be opened.
 pub fn text(owner: HWND) -> Option<String> {
+	let _span = tracing::debug_span!("clipboard_text").entered();
 	let _open = Open::new(owner)?;
 	// SAFETY: the clipboard is open; the handle stays owned by it.
 	let data = unsafe { GetClipboardData(u32::from(CF_UNICODETEXT)) };
@@ -102,6 +113,7 @@ pub fn text(owner: HWND) -> Option<String> {
 /// Replaces the clipboard's contents with `text` (`\n` written as CRLF).
 /// Does nothing when the clipboard cannot be opened.
 pub fn set_text(owner: HWND, text: &str) {
+	let _span = tracing::debug_span!("clipboard_set_text", bytes = text.len()).entered();
 	let wide = crlf_wide(text);
 	let Some(_open) = Open::new(owner) else {
 		return;
@@ -115,6 +127,7 @@ pub fn set_text(owner: HWND, text: &str) {
 		SetClipboardData(u32::from(CF_UNICODETEXT), memory as HANDLE)
 	};
 	if stored.is_null() {
+		tracing::warn!(error = %std::io::Error::last_os_error(), "cannot set the clipboard text");
 		// SAFETY: the clipboard did not take ownership of `memory`.
 		unsafe { GlobalFree(memory) };
 	}
@@ -124,6 +137,7 @@ pub fn set_text(owner: HWND, text: &str) {
 /// `PNG` when offered, else the `CF_DIBV5` bitmap the system provides for
 /// any bitmap) and files. Empty when the clipboard cannot be opened.
 pub fn read(owner: HWND) -> ClipboardData {
+	let _span = tracing::debug_span!("clipboard_read").entered();
 	let Some(_open) = Open::new(owner) else {
 		return ClipboardData::default();
 	};
@@ -141,7 +155,7 @@ pub fn read(owner: HWND) -> ClipboardData {
 			template: false,
 		});
 	let files = get(u32::from(CF_HDROP));
-	ClipboardData {
+	let data = ClipboardData {
 		text: global_text(get(u32::from(CF_UNICODETEXT))),
 		html: with_bytes(get(FORMATS.html), parse_html).flatten(),
 		image,
@@ -150,7 +164,15 @@ pub fn read(owner: HWND) -> ClipboardData {
 		} else {
 			drag::files(HDROP(files))
 		},
-	}
+	};
+	tracing::debug!(
+		text = data.text.is_some(),
+		html = data.html.is_some(),
+		image = data.image.is_some(),
+		files = data.files.len(),
+		"clipboard read"
+	);
+	data
 }
 
 /// Replaces the clipboard's contents with `data`'s flavors (empty data
@@ -158,6 +180,14 @@ pub fn read(owner: HWND) -> ClipboardData {
 /// `CF_DIB` (straight alpha; the system derives `CF_BITMAP`), files as
 /// `CF_HDROP`. Does nothing when the clipboard cannot be opened.
 pub fn write(owner: HWND, data: &ClipboardData) {
+	let _span = tracing::debug_span!(
+		"clipboard_write",
+		text = data.text.is_some(),
+		html = data.html.is_some(),
+		image = data.image.is_some(),
+		files = data.files.len()
+	)
+	.entered();
 	let Some(_open) = Open::new(owner) else {
 		return;
 	};
@@ -197,6 +227,11 @@ fn put<T: Copy>(format: u32, items: &[T]) {
 	// SAFETY: the caller opened the clipboard, which owns `memory` once it
 	// accepts it.
 	if unsafe { SetClipboardData(format, memory as HANDLE) }.is_null() {
+		tracing::warn!(
+			format,
+			error = %std::io::Error::last_os_error(),
+			"cannot put data on the clipboard"
+		);
 		// SAFETY: the clipboard did not take `memory`.
 		unsafe { GlobalFree(memory) };
 	}
@@ -211,6 +246,10 @@ fn with_bytes<R>(data: HANDLE, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
 	// SAFETY: the caller passes a global memory handle.
 	let locked = unsafe { GlobalLock(data) }.cast::<u8>();
 	if locked.is_null() {
+		tracing::warn!(
+			error = %std::io::Error::last_os_error(),
+			"cannot lock the clipboard memory"
+		);
 		return None;
 	}
 	// SAFETY: the handle is valid while its owner keeps it; the locked block
@@ -272,7 +311,9 @@ fn parse_html(bytes: &[u8]) -> Option<String> {
 /// A PNG's size and straight-alpha pixels.
 fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<Rgba8>)> {
 	let image =
-		stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE).ok()?;
+		stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE)
+			.inspect_err(|e| tracing::warn!(error = %e, "cannot decode the clipboard PNG"))
+			.ok()?;
 	Some((image.width, image.height, image.pixels))
 }
 
@@ -280,7 +321,9 @@ fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<Rgba8>)> {
 fn encode_png(image: &Image) -> Option<Vec<u8>> {
 	let len = image.width as usize * image.height as usize;
 	let mut png = Vec::new();
-	stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png).ok()?;
+	stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png)
+		.inspect_err(|e| tracing::warn!(error = %e, "cannot encode the clipboard PNG"))
+		.ok()?;
 	Some(png)
 }
 
@@ -419,6 +462,10 @@ pub fn global_text(data: HANDLE) -> Option<String> {
 	// SAFETY: the caller passes a global memory handle.
 	let locked = unsafe { GlobalLock(data) }.cast::<u16>();
 	if locked.is_null() {
+		tracing::warn!(
+			error = %std::io::Error::last_os_error(),
+			"cannot lock the text memory block"
+		);
 		return None;
 	}
 	// SAFETY: the handle is valid while its owner keeps it.
@@ -439,11 +486,13 @@ pub fn global<T: Copy>(items: &[T]) -> Option<HGLOBAL> {
 	// SAFETY: plain allocation; checked for null below.
 	let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.max(1)) };
 	if memory.is_null() {
+		tracing::warn!(bytes, error = %std::io::Error::last_os_error(), "cannot allocate memory");
 		return None;
 	}
 	// SAFETY: `memory` is a fresh movable block of at least `bytes` bytes.
 	let locked = unsafe { GlobalLock(memory) }.cast::<u8>();
 	if locked.is_null() {
+		tracing::warn!(bytes, error = %std::io::Error::last_os_error(), "cannot lock memory");
 		// SAFETY: `memory` was never handed out.
 		unsafe { GlobalFree(memory) };
 		return None;

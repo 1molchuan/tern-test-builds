@@ -45,11 +45,19 @@ impl Eq for Lang {}
 /// precompiled by `build.rs`; each grammar's contexts decompress on its
 /// first use.
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
-	syntect::dumps::from_uncompressed_data(include_bytes!(concat!(
+	let _span = tracing::debug_span!("load_syntaxes").entered();
+	let started = std::time::Instant::now();
+	let set: SyntaxSet = syntect::dumps::from_uncompressed_data(include_bytes!(concat!(
 		env!("OUT_DIR"),
 		"/syntaxes.packdump"
 	)))
-	.expect("the grammar dump build.rs wrote")
+	.expect("the grammar dump build.rs wrote");
+	tracing::info!(
+		grammars = set.syntaxes().len(),
+		elapsed = ?started.elapsed(),
+		"grammar set loaded"
+	);
+	set
 });
 
 /// The grammars.
@@ -278,44 +286,53 @@ impl HighlightStream {
 			return lines.map(|_| Vec::new()).collect();
 		};
 		let ss = syntax_set();
-		lines
-			.map(|line| highlight_line(line, ss, parse, stack))
-			.collect()
+		let mut failed = 0_usize;
+		let out: Vec<Spans> = lines
+			.map(|line| {
+				let (spans, parsed) = highlight_line(line, ss, parse, stack);
+				failed += usize::from(!parsed);
+				spans
+			})
+			.collect();
+		if failed > 0 {
+			tracing::debug!(failed, lines = out.len(), "syntect could not parse some lines");
+		}
+		out
 	}
 }
 
 /// Parses `line` (with its line break), advancing `parse` and `stack`, and
-/// returns its spans.
+/// returns its spans and whether it parsed.
 fn highlight_line(
 	line: &str,
 	ss: &SyntaxSet,
 	parse: &mut ParseState,
 	stack: &mut ScopeStack,
-) -> Spans {
+) -> (Spans, bool) {
 	let mut spans: Spans = Vec::new();
-	scan_line(
+	let parsed = scan_line(
 		line,
 		ss,
 		parse,
 		stack,
 		Some(&mut |token, range| push_merged(&mut spans, token, range)),
 	);
-	spans
+	(spans, parsed)
 }
 
 /// Parses `line` (with its line break), advancing `parse` and `stack`, and
 /// hands `emit` each categorized run in order (within the line's body,
 /// unmerged); without `emit` it only advances the state. A parse error
-/// leaves the line plain.
+/// leaves the line plain and returns `false`.
 pub(super) fn scan_line(
 	line: &str,
 	ss: &SyntaxSet,
 	parse: &mut ParseState,
 	stack: &mut ScopeStack,
 	mut emit: Option<&mut dyn FnMut(Token, Range<usize>)>,
-) {
+) -> bool {
 	let Ok(ops) = parse.parse_line(line, ss) else {
-		return;
+		return false;
 	};
 	let body = line.trim_end_matches(['\n', '\r']).len();
 	let mut run = |range: Range<usize>, stack: &ScopeStack| {
@@ -343,6 +360,7 @@ pub(super) fn scan_line(
 	if prev < line.len() {
 		run(prev..line.len(), stack);
 	}
+	true
 }
 
 /// Appends a run to a line's spans, merging it into the previous span when
@@ -486,17 +504,21 @@ pub fn warm() {
 	let spawned = std::thread::Builder::new()
 		.name(String::from("stencil-highlight-warm"))
 		.spawn(|| {
+			let _span = tracing::debug_span!("warm_highlighter").entered();
 			let ss = syntax_set();
 			LazyLock::force(&SCOPE_MATCHERS);
 			std::thread::scope(|scope| {
 				for &(lang, code) in WARM_SNIPPETS {
 					scope.spawn(move || {
+						let _span = tracing::debug_span!("warm_grammar", lang).entered();
 						let Some(syntax) = find_syntax(ss, lang) else {
+							tracing::debug!(lang, "no grammar to warm");
 							return;
 						};
 						let mut parse = ParseState::new(syntax);
 						for line in LinesWithEndings::from(code) {
-							if parse.parse_line(line, ss).is_err() {
+							if let Err(e) = parse.parse_line(line, ss) {
+								tracing::debug!(lang, error = %e, "warm snippet failed to parse");
 								break;
 							}
 						}
@@ -505,7 +527,9 @@ pub fn warm() {
 			});
 		});
 	// Without the thread the first highlight pays the compile cost instead.
-	drop(spawned);
+	if let Err(e) = spawned {
+		tracing::debug!(error = %e, "cannot start the highlighter warm-up thread");
+	}
 }
 
 #[cfg(test)]

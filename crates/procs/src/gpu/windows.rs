@@ -53,7 +53,11 @@ impl Drop for Query {
 
 impl Gpu {
 	pub fn new() -> Self {
-		Self { query: Query::open() }
+		let query = Query::open();
+		if query.is_none() {
+			tracing::debug!("the PDH GPU counters are unavailable; no GPU figures");
+		}
+		Self { query }
 	}
 
 	/// Collects the counters and reads them per process.
@@ -62,7 +66,9 @@ impl Gpu {
 			return Reading::default();
 		};
 		// SAFETY: `handle` is an open query.
-		if unsafe { PdhCollectQueryData(query.handle) } != 0 {
+		let status = unsafe { PdhCollectQueryData(query.handle) };
+		if status != 0 {
+			tracing::debug!(status, "cannot collect the PDH GPU counters");
 			return Reading::default();
 		}
 
@@ -168,6 +174,7 @@ fn items(
 		}
 		count = 0;
 		if status != PDH_MORE_DATA {
+			tracing::debug!(status, "cannot read the PDH GPU counter values");
 			return;
 		}
 		buf.resize((size as usize).div_ceil(size_of::<u64>()), 0);

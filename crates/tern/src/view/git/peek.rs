@@ -43,6 +43,7 @@ pub fn mount(app: &mut Tern) {
 /// left edge near viewport `x`; replaces any open peek or menu. False when
 /// the commit is not loaded.
 pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool {
+	let _span = tracing::trace_span!("git_peek", id).entered();
 	let Some(c) =
 		super::repo(app, id).and_then(|r| r.snap.commits.iter().find(|c| c.id == commit).cloned())
 	else {

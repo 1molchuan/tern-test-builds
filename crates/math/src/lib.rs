@@ -110,6 +110,7 @@ impl std::error::Error for Error {}
 /// braces or `\left` / `\right`, a mismatched or unterminated environment,
 /// a command missing a required argument, an invalid color specification.
 pub fn render(tex: &str, style: Style) -> Result<Math, Error> {
+	let _typeset = tracing::trace_span!("typeset", bytes = tex.len()).entered();
 	let nodes = parse::parse(tex)?;
 	Ok(layout::layout(&nodes, style))
 }

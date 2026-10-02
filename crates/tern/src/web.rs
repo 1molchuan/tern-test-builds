@@ -16,6 +16,7 @@ use crate::{daemon::websocket, session::Session, settings::Settings, view::Tern}
 /// When the daemon cannot be reached, refuses the tab or the handshake
 /// breaks.
 #[expect(clippy::future_not_send, reason = "the socket is a JS object of the page's thread")]
+#[tracing::instrument(level = "debug", skip_all, name = "web_boot")]
 pub async fn boot(url: &str) -> Result<Tern, String> {
 	let (client, welcome) = websocket::connect(url).await?;
 	let mut session = Session::new(Settings::load(), crate::session::home_dir(), false);

@@ -43,15 +43,15 @@ pub mod undo;
 mod waker;
 pub mod worker;
 
-pub use waker::Waker;
-
 use std::{
 	io::Write as _,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
+	time::Instant,
 };
 
 use serde::{Deserialize, Serialize};
+pub use waker::Waker;
 
 /// A failed git call or repository operation.
 #[derive(Debug, thiserror::Error)]
@@ -189,6 +189,7 @@ pub struct Repo {
 impl Repo {
 	/// The worktree containing `dir` (its toplevel).
 	pub fn open(dir: &Path, config: GitConfig) -> Result<Self, GitError> {
+		let _span = tracing::debug_span!("open_repo", dir = %dir.display()).entered();
 		if matches!(stencil_vcs::detect(dir), Ok(Some(stencil_vcs::Repo::Jj(_)))) {
 			return Err(GitError::PureJj(dir.to_path_buf()));
 		}
@@ -289,23 +290,34 @@ pub fn run(
 	args: &[&str],
 	input: Option<&[u8]>,
 ) -> Result<Vec<u8>, GitError> {
+	let _span = tracing::debug_span!("git", cmd = subcommand(args)).entered();
+	let started = Instant::now();
 	command.stdout(Stdio::piped()).stderr(Stdio::piped());
 	if input.is_some() {
 		command.stdin(Stdio::piped());
 	}
-	let mut child = command
-		.spawn()
-		.map_err(|source| GitError::Spawn { program: program.to_owned(), source })?;
+	let mut child = command.spawn().map_err(|source| {
+		tracing::warn!(program, cmd = subcommand(args), error = %source, "cannot start git");
+		GitError::Spawn { program: program.to_owned(), source }
+	})?;
 	if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
 		let input = input.to_vec();
 		// A writer thread keeps a large patch from deadlocking against output.
-		std::thread::spawn(move || {
-			let _ = stdin.write_all(&input);
-		});
+		std::thread::Builder::new()
+			.name(String::from("git-stdin"))
+			.spawn(move || {
+				// A git that exits before reading everything closes the pipe.
+				if let Err(error) = stdin.write_all(&input) {
+					tracing::debug!(error = %error, "git closed its input early");
+				}
+			})
+			.expect("spawn the git input writer");
 	}
-	let output = child
-		.wait_with_output()
-		.map_err(|source| GitError::Spawn { program: program.to_owned(), source })?;
+	let output = child.wait_with_output().map_err(|source| {
+		tracing::warn!(program, cmd = subcommand(args), error = %source, "cannot wait for git");
+		GitError::Spawn { program: program.to_owned(), source }
+	})?;
+	log_exit(args, output.status.code(), output.stdout.len(), started);
 	if output.status.success() {
 		return Ok(output.stdout);
 	}
@@ -316,6 +328,71 @@ pub fn run(
 		stderr.trim().to_owned()
 	};
 	Err(GitError::Failed { args: args.join(" "), code: output.status.code(), message })
+}
+
+/// Logs how a git call ended: its subcommand and our own flags (never
+/// values: they carry messages, paths and URLs), exit code, output size and
+/// duration.
+pub(crate) fn log_exit(args: &[&str], code: Option<i32>, bytes: usize, started: Instant) {
+	tracing::debug!(
+		cmd = subcommand(args),
+		flags = %flags(args),
+		status = ?code,
+		bytes,
+		elapsed = ?started.elapsed(),
+		"git finished"
+	);
+}
+
+/// The git subcommand of `args`: the first word that is neither an option nor
+/// the value of `-c`/`-C`. For logs only.
+pub(crate) fn subcommand<'a>(args: &[&'a str]) -> &'a str {
+	let mut args = args.iter();
+	while let Some(&arg) = args.next() {
+		if arg == "-c" || arg == "-C" {
+			args.next();
+		} else if !arg.starts_with('-') {
+			return arg;
+		}
+	}
+	""
+}
+
+/// The plain flags of `args` (`--amend`, `-f`), up to `--`: options without
+/// a value attached, which is where messages, paths and URLs would be. For
+/// logs only.
+fn flags(args: &[&str]) -> String {
+	let plain = |arg: &str| {
+		let long = arg.strip_prefix("--").is_some_and(|name| {
+			!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+		});
+		let short = arg.len() == 2 && arg.starts_with('-') && arg.as_bytes()[1].is_ascii_alphabetic();
+		long || short
+	};
+	args
+		.iter()
+		.copied()
+		.take_while(|arg| *arg != "--")
+		.filter(|arg| plain(arg))
+		.collect::<Vec<_>>()
+		.join(" ")
+}
+
+/// `text` with the credentials of any `scheme://user:password@host` URL
+/// removed, for error messages that echo a remote.
+pub(crate) fn redact(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	let mut rest = text;
+	while let Some(at) = rest.find("://") {
+		let (head, tail) = rest.split_at(at + 3);
+		out.push_str(head);
+		let end = tail
+			.find(|c: char| c.is_whitespace() || matches!(c, '/' | '\'' | '"'))
+			.unwrap_or(tail.len());
+		rest = tail[..end].rfind('@').map_or(tail, |at| &tail[at + 1..]);
+	}
+	out.push_str(rest);
+	out
 }
 
 /// The worktree containing `dir`, or `None` outside any repository.

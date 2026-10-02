@@ -563,6 +563,7 @@ pub fn draw<A: stencil_ui::HasUi>(
 	cx: &Cx,
 	asks: &mut Vec<Ask>,
 ) {
+	let _span = tracing::trace_span!("pane_draw", id = pane.id).entered();
 	sync(ui, grid, views, term, cx, pane);
 	grid.draw(ui, term);
 	// Blocks just laid out tell their views which part shows (their
@@ -604,6 +605,7 @@ pub fn tick<A: stencil_ui::HasUi>(
 	cx: &Cx,
 	asks: &mut Vec<Ask>,
 ) -> bool {
+	let _span = tracing::trace_span!("pane_surface_tick", id = pane.id).entered();
 	if sync(ui, grid, views, term, cx, pane) {
 		grid.draw(ui, term);
 		views.after_draw(ui, grid, term, pane.id, cx, asks);

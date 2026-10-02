@@ -8,6 +8,10 @@
 //! powerlevel10k (or draw a built-in [`PromptStyle`]) and send the prompt's
 //! information line as a [`PromptBar`] the app lays out itself, in a block
 //! above the prompt's input line.
+//!
+//! Profiling uses chunk-level `pty_read` → `pty_parse` → `vt` spans;
+//! scrollback packing and reflow have separate batch spans. Parser states,
+//! individual cells and terminal contents are never traced.
 
 // Modules are private and `pub(crate)` marks their crate-internal API; the
 // nursery lint would rather see a bare `pub` there.

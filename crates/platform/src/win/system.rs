@@ -82,6 +82,7 @@ impl SystemState {
 		if *self.displays.borrow() == current {
 			return false;
 		}
+		tracing::debug!(count = current.len(), "display changed");
 		self.displays.replace(current);
 		true
 	}
@@ -91,7 +92,9 @@ impl SystemState {
 pub fn attach(hwnd: HWND) {
 	// SAFETY: registers this thread's window; fails harmlessly (no lock
 	// events) when the session service is unavailable.
-	unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) };
+	if unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } == 0 {
+		tracing::warn!("cannot register for session notifications");
+	}
 }
 
 /// Stops the session notifications of the destroyed window.
@@ -162,6 +165,9 @@ pub fn accent_color() -> Option<Rgba> {
 	// SAFETY: both pointers are writable.
 	let status = unsafe { DwmGetColorizationColor(&mut color, &mut opaque) };
 	// `Rgb8::from_u32` reads the low `0xRRGGBB` and ignores the alpha byte.
+	if status < 0 {
+		tracing::debug!(status, "cannot read the colorization color");
+	}
 	(status >= 0).then(|| Rgb8::from_u32(color).into())
 }
 

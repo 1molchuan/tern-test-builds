@@ -839,6 +839,7 @@ fn wips(snap: &Snapshot, summary: &str) -> Vec<Wip> {
 /// Rebuilds git block `id`'s model when the snapshot or the working-tree
 /// rows changed: spacer height and footer.
 fn sync_model(app: &mut Tern, id: u64) {
+	let _span = tracing::trace_span!("graph_model", id).entered();
 	let Some(repo) = super::repo(app, id) else {
 		let dropped = graph_mut(&mut app.stage, id).is_some_and(|g| {
 			let dropped = g.model.take().is_some();
@@ -1023,6 +1024,7 @@ fn on_scroll(app: &mut Tern, id: u64) {
 /// Fills git block `id`'s pooled rows for the visible window and updates
 /// their state classes.
 fn refresh(app: &mut Tern, id: u64) {
+	let _span = tracing::trace_span!("graph_refresh", id).entered();
 	let Some(snap) = super::repo(app, id).map(|r| Rc::clone(&r.snap)) else {
 		let Some(g) = graph_mut(&mut app.stage, id) else {
 			return;
@@ -1312,7 +1314,9 @@ fn fill_commit(
 /// Mounts `chips` of commit `commit` into the Branch/Tag cell `cell` of git
 /// block `id`, collapsing what does not fit into a `+N` chip.
 fn mount_chips(app: &mut Tern, id: u64, cell: NodeId, chips: &[Chip], color: u8, commit: &str) {
-	let refs = graph(&app.stage, id).and_then(|g| g.cols).map_or(REFS_DEFAULT, |c| c.refs);
+	let refs = graph(&app.stage, id)
+		.and_then(|g| g.cols)
+		.map_or(REFS_DEFAULT, |c| c.refs);
 	let avail = refs - REFS_PAD;
 	let widths: Vec<f32> = chips.iter().map(Chip::width).collect();
 	let shown = fit_chips(&widths, avail, CHIP_GAP, MORE_W);

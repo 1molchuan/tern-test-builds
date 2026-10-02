@@ -51,9 +51,18 @@ pub fn tagged(text: &str) -> Result<WebAnswer, String> {
 	match tag {
 		"u" => Ok(WebAnswer::Value(None)),
 		"v" => Ok(WebAnswer::Value(Some(rest.to_owned()))),
-		"n" => Err(format!("eval: the result is not JSON: {rest}")),
-		"e" => Err(rest.to_owned()),
-		_ => Err(format!("eval: unexpected result {text:?}")),
+		"n" => {
+			tracing::debug!("an eval result is not JSON");
+			Err(format!("eval: the result is not JSON: {rest}"))
+		},
+		"e" => {
+			tracing::debug!("an eval threw");
+			Err(rest.to_owned())
+		},
+		_ => {
+			tracing::warn!(len = text.len(), "an eval returned an unexpected tagged result");
+			Err(format!("eval: unexpected result {text:?}"))
+		},
 	}
 }
 

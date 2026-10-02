@@ -32,7 +32,7 @@ use stencil_kit::fuzzy::fuzzy;
 use stencil_ui::{NodeId, Shortcut, ui};
 
 use super::{
-	Origin, changes, diff::Zoom, dialog, dialog::Form, editor, graph, menus, toolbar, travel,
+	Origin, changes, dialog, dialog::Form, diff::Zoom, editor, graph, menus, toolbar, travel,
 };
 use crate::view::{
 	Tern,
@@ -462,10 +462,13 @@ pub struct Context<'a> {
 
 /// The ranked sections for `query` in `scope`.
 pub fn search(ctx: &Context<'_>, scope: Scope, query: &str) -> Vec<Section> {
+	let _span = tracing::trace_span!("git_palette_search").entered();
 	let q = query.trim();
 	let querying = !q.is_empty();
 	let groups: &[Group] = match scope {
-		Scope::All => &[Group::Editor, Group::Commands, Group::Branches, Group::Commits, Group::Files],
+		Scope::All => {
+			&[Group::Editor, Group::Commands, Group::Branches, Group::Commits, Group::Files]
+		},
 		Scope::Branches => &[Group::Branches],
 		Scope::Commits => &[Group::Commits],
 		_ => &[],

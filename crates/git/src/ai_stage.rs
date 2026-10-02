@@ -444,6 +444,18 @@ impl Run {
 					wake();
 				};
 				let result = run(&repo, &config, &instruction, &tracked, &untracked, &report, &c);
+				match &result {
+					Ok(plan) => tracing::debug!(
+						matched_files = plan.outcome.matched_files,
+						staged_hunks = plan.outcome.staged_hunks,
+						whole_files = plan.outcome.whole_files,
+						"ai staging planned"
+					),
+					Err(error) if c.load(Ordering::Relaxed) => {
+						tracing::debug!(error = %error, "ai staging canceled");
+					},
+					Err(error) => tracing::warn!(error = %error, "ai staging failed"),
+				}
 				s.lock().result = Some(result);
 				wake();
 			})
@@ -497,6 +509,7 @@ fn run(
 		.collect();
 	let (units, paths) = units(hunks, heads);
 	let total = units.len();
+	let _span = tracing::debug_span!("ai_stage", units = total, files = paths.len()).entered();
 	report(format!("Judging 0/{total} changes…"));
 	let next = AtomicUsize::new(0);
 	let settled = AtomicUsize::new(0);
@@ -504,24 +517,27 @@ fn run(
 		(0..total).map(|_| Mutex::new(None)).collect();
 	std::thread::scope(|scope| {
 		for _ in 0..CONCURRENCY.min(total) {
-			scope.spawn(|| {
-				loop {
-					let at = next.fetch_add(1, Ordering::Relaxed);
-					if at >= total || cancel.load(Ordering::Relaxed) {
-						break;
+			std::thread::Builder::new()
+				.name(String::from("git-ai-judge"))
+				.spawn_scoped(scope, || {
+					loop {
+						let at = next.fetch_add(1, Ordering::Relaxed);
+						if at >= total || cancel.load(Ordering::Relaxed) {
+							break;
+						}
+						let prompt = unit_prompt(instruction, &paths, &units[at]);
+						let score = ai::chat(config, UNIT_SYSTEM, &prompt, JUDGE_TOKENS)
+							.map_err(|e| e.to_string())
+							.and_then(|reply| {
+								parse_level(&reply, "part_of_it")
+									.ok_or_else(|| String::from("unreadable judgment"))
+							});
+						*results[at].lock() = Some(score);
+						let done = settled.fetch_add(1, Ordering::Relaxed) + 1;
+						report(format!("Judging {done}/{total} changes…"));
 					}
-					let prompt = unit_prompt(instruction, &paths, &units[at]);
-					let score = ai::chat(config, UNIT_SYSTEM, &prompt, JUDGE_TOKENS)
-						.map_err(|e| e.to_string())
-						.and_then(|reply| {
-							parse_level(&reply, "part_of_it")
-								.ok_or_else(|| String::from("unreadable judgment"))
-						});
-					*results[at].lock() = Some(score);
-					let done = settled.fetch_add(1, Ordering::Relaxed) + 1;
-					report(format!("Judging {done}/{total} changes…"));
-				}
-			});
+				})
+				.expect("spawn a git-ai-judge thread");
 		}
 	});
 	if cancel.load(Ordering::Relaxed) {

@@ -507,6 +507,7 @@ impl Files {
 	/// The window changed `doc`'s replica by `changes` (against the text
 	/// before them): they go to the hub.
 	pub fn edit(&mut self, doc: u64, changes: &ChangeSet) {
+		let _span = tracing::trace_span!("file_client_edit", id = doc).entered();
 		let Some(d) = self.docs.get_mut(&doc) else {
 			return;
 		};
@@ -705,6 +706,7 @@ impl Files {
 
 	/// What the hubs said since the last call: apply them in order.
 	pub fn poll(&mut self) -> impl Iterator<Item = FileEvent> + '_ {
+		let _span = tracing::trace_span!("file_client_poll").entered();
 		let inbound = std::mem::take(&mut *self.inbox.lock());
 		for (host, inbound) in inbound {
 			match inbound {
@@ -734,6 +736,24 @@ impl Files {
 	/// Applies one reply of `host`'s hub.
 	#[expect(clippy::too_many_lines, reason = "one arm per reply, each short")]
 	fn reply(&mut self, host: HostId, reply: Reply) {
+		tracing::trace!(
+			host,
+			kind = match &reply {
+				Reply::Meta { .. } => "meta",
+				Reply::Chunk { .. } => "chunk",
+				Reply::Bytes { .. } => "bytes",
+				Reply::Stat { .. } => "stat",
+				Reply::Edited { .. } => "edited",
+				Reply::Saved { .. } => "saved",
+				Reply::SaveFailed { .. } => "save_failed",
+				Reply::Changed { .. } => "changed",
+				Reply::Refused { .. } => "refused",
+				Reply::Failed { .. } => "failed",
+				Reply::Git { .. } => "git",
+				Reply::Resumed { .. } => "resumed",
+			},
+			"file message received"
+		);
 		match reply {
 			Reply::Meta { id: 0, handle, replica: _, meta, version, size } => {
 				let Some(doc) = self.doc_of(host, handle) else {

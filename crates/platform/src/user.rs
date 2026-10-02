@@ -109,6 +109,20 @@ impl<'a> Env<'a> {
 		self.app_dir(&STATE, app)
 	}
 
+	/// Where `app` writes its logs: `~/Library/Logs/<app>` on Apple systems
+	/// (where Console.app looks), `%LOCALAPPDATA%\<app>\Logs` on Windows, else
+	/// `$XDG_STATE_HOME/<app lowercased>/logs` (`~/.local/state/tern/logs`).
+	pub fn log_dir(self, app: &str) -> Option<PathBuf> {
+		if cfg!(any(target_os = "macos", target_os = "ios")) {
+			return self
+				.home()
+				.map(|home| home.join("Library").join("Logs").join(app));
+		}
+		self
+			.state_dir(app)
+			.map(|dir| dir.join(if cfg!(windows) { "Logs" } else { "logs" }))
+	}
+
 	/// Where `app` keeps sockets and other files that last one login:
 	/// `$XDG_RUNTIME_DIR/<app lowercased>`, `None` when unset (always on
 	/// Apple systems and Windows).
@@ -190,6 +204,7 @@ pub fn host_name() -> Option<String> {
 	let mut buf = [0u8; 256];
 	// SAFETY: `buf` is writable for its whole length, which is passed.
 	if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+		tracing::warn!(error = %std::io::Error::last_os_error(), "cannot read the host name");
 		return None;
 	}
 	let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
@@ -270,19 +285,30 @@ mod tests {
 	fn app_dirs_follow_the_system() {
 		let var = env(&[("HOME", "/home/u"), ("USERPROFILE", r"C:\Users\u")]);
 		let env = Env::new(&var);
-		let dirs = [env.config_dir("Tern"), env.cache_dir("Tern"), env.state_dir("Tern")];
-		let expected: [&str; 3] = if cfg!(windows) {
+		let dirs = [
+			env.config_dir("Tern"),
+			env.cache_dir("Tern"),
+			env.state_dir("Tern"),
+			env.log_dir("Tern"),
+		];
+		let expected: [&str; 4] = if cfg!(windows) {
 			// No %APPDATA% or %LOCALAPPDATA% set: nothing to resolve.
-			assert_eq!(dirs, [None, None, None]);
+			assert_eq!(dirs, [None, None, None, None]);
 			return;
 		} else if cfg!(any(target_os = "macos", target_os = "ios")) {
 			[
 				"/home/u/Library/Application Support/Tern",
 				"/home/u/Library/Caches/Tern",
 				"/home/u/Library/Application Support/Tern",
+				"/home/u/Library/Logs/Tern",
 			]
 		} else {
-			["/home/u/.config/tern", "/home/u/.cache/tern", "/home/u/.local/state/tern"]
+			[
+				"/home/u/.config/tern",
+				"/home/u/.cache/tern",
+				"/home/u/.local/state/tern",
+				"/home/u/.local/state/tern/logs",
+			]
 		};
 		assert_eq!(dirs, expected.map(|dir| Some(PathBuf::from(dir))));
 	}

@@ -401,6 +401,11 @@ impl Shared {
 
 	/// Applies one message from the daemon.
 	pub(super) fn apply(&self, reply: Reply) {
+		let _span = tracing::trace_span!(
+			"daemon_reply",
+			kind = ?std::mem::discriminant(&reply)
+		)
+		.entered();
 		match reply {
 			Reply::Output { pane, bytes } => {
 				if let Some(inbox) = self.inboxes.lock().get(&pane) {
@@ -705,6 +710,12 @@ impl Client {
 	/// pipe), the daemon refuses this client or the handshake breaks.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn connect_as(socket: &Path, kind: ClientKind, window: &str) -> io::Result<(Self, Welcome)> {
+		let _span = tracing::debug_span!(
+			"daemon_connect",
+			path = %socket.display(),
+			kind = ?kind
+		)
+		.entered();
 		let mut stream = transport::connect(socket)?;
 		// Asked now: macOS no longer says once a refusing daemon hangs up.
 		let peer = transport::peer_pid(&stream).ok();
@@ -737,6 +748,7 @@ impl Client {
 		};
 		let shared = Arc::new(Shared::new(Box::new(Socket(Mutex::new(stream.try_clone()?)))));
 		shared.welcomed(conn);
+		tracing::debug!(id = conn, kind = ?kind, "daemon connection welcomed");
 		for _ in 0..panes {
 			let reply = Reply::decode(&wire::read_frame(&mut stream)?).map_err(malformed)?;
 			shared.apply(reply);
@@ -749,8 +761,11 @@ impl Client {
 				loop {
 					match wire::read_frame(&mut stream).map(|p| Reply::decode(&p)) {
 						Ok(Ok(reply)) => reader.apply(reply),
-						Ok(Err(_)) => {},
-						Err(_) => {
+						Ok(Err(error)) => {
+							tracing::warn!(error = %error, "malformed daemon reply");
+						},
+						Err(error) => {
+							tracing::debug!(error = %error, "daemon connection closed");
 							reader.end_pending("the session daemon stopped");
 							reader.end_feed();
 							reader.push(Update::Lost);
@@ -999,6 +1014,7 @@ impl Client {
 		request: impl FnOnce(u64) -> Request,
 		timeout: Option<Duration>,
 	) -> io::Result<Reply> {
+		let _span = tracing::debug_span!("daemon_round_trip").entered();
 		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
 		let (tx, rx) = kanal::unbounded();
 		self.shared.answers.lock().insert(id, tx);
@@ -1012,6 +1028,7 @@ impl Client {
 			Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
 			Ok(reply) => Ok(reply),
 			Err(ReceiveErrorTimeout::Timeout) => {
+				tracing::warn!("daemon request timed out");
 				Err(io::Error::new(io::ErrorKind::TimedOut, "the session daemon did not answer"))
 			},
 			Err(_) => {
@@ -1343,7 +1360,14 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 		};
 		command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
 	}
-	command.spawn().map(drop)
+	command
+		.spawn()
+		.map(|child| {
+			tracing::debug!(program = "tern", pid = child.id(), "daemon process spawned");
+		})
+		.inspect_err(|error| {
+			tracing::error!(error = %error, "cannot spawn daemon process");
+		})
 }
 
 /// A remote pane's link: input and sizes go to the daemon, the exit status

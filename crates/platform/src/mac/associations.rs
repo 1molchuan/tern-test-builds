@@ -174,10 +174,15 @@ pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), 
 	if launcher.exists() {
 		// Forgetting it first keeps Launch Services from offering a dangling
 		// registration; removing it matters more than the tool's verdict.
-		let _ = std::process::Command::new(LSREGISTER)
+		let unregistered = std::process::Command::new(LSREGISTER)
 			.arg("-u")
 			.arg(&launcher)
 			.status();
+		match unregistered {
+			Ok(status) if status.success() => {},
+			Ok(status) => tracing::warn!(%status, "lsregister -u failed"),
+			Err(error) => tracing::warn!(error = %error, "cannot run lsregister"),
+		}
 		if let Err(error) = fs::remove_dir_all(&launcher) {
 			let error = failed("removing the launcher", &error);
 			result = result.and(Err(error));
@@ -622,6 +627,9 @@ fn set_default_handler(app: &NSURL, scheme: &str) -> Result<(), HostError> {
 	let handler = RcBlock::new(move |error: *mut NSError| {
 		// SAFETY: the handler receives nil or a valid NSError.
 		let error = unsafe { error.as_ref() }.map(|error| error.localizedDescription().to_string());
+		if let Some(message) = &error {
+			tracing::warn!(error = %message, "setting the default handler failed");
+		}
 		let _ = sender.send(error);
 	});
 	NSWorkspace::sharedWorkspace()
@@ -654,7 +662,10 @@ fn set_default_handler(app: &NSURL, scheme: &str) -> Result<(), HostError> {
 		Some(Some(message)) => {
 			Err(HostError::Failed(format!("making the app the {scheme} handler: {message}")))
 		},
-		None => Err(HostError::Failed(format!("making the app the {scheme} handler timed out"))),
+		None => {
+			tracing::warn!("setting the default handler timed out");
+			Err(HostError::Failed(format!("making the app the {scheme} handler timed out")))
+		},
 	}
 }
 

@@ -290,8 +290,10 @@ impl Doc {
 /// when its host is not attached, or it is a directory, which the file
 /// tree shows instead).
 pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
+	let _span = tracing::debug_span!("file_open", path = %open.file.path.display()).entered();
 	open.file.path = resolve(app, &open.file);
 	let opened = app.session.open_file(&open)?;
+	tracing::debug!(id = opened.id, path = %open.file.path.display(), "file block opened");
 	app.files.note_recent(&open.file);
 	app.render();
 	if let Some((line, col)) = open.line.map(|l| (l, open.col.unwrap_or(1))) {
@@ -433,6 +435,7 @@ pub fn goto(app: &mut Tern, id: u64, line: u32, col: u32) {
 /// Links hubs, binds blocks to documents and shows each block's state.
 /// Runs at the end of every stage sync.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("file_sync").entered();
 	link_hosts(app);
 	bind_blocks(app);
 	name_notes(app);
@@ -593,6 +596,7 @@ pub fn seeded_note(app: &mut Tern, text: String) -> Result<u64, String> {
 /// Advances the visible file blocks' views (caret blink, highlighting,
 /// decoded frames, background work); returns whether frames are needed.
 pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
+	let _span = tracing::trace_span!("file_tick", count = visible.len()).entered();
 	let now = app.ui.now;
 	let Tern { ui, stage, files, .. } = app;
 	let mut frames = false;
@@ -708,6 +712,7 @@ fn view_state(
 /// Drains the file service's events into the documents; re-renders what
 /// changed.
 pub fn poll(app: &mut Tern) {
+	let _span = tracing::trace_span!("file_poll").entered();
 	let now = app.ui.now;
 	let events: Vec<FileEvent> = app.files.client.poll().collect();
 	if events.is_empty() {
@@ -788,6 +793,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				return false;
 			};
 			d.load = Load::Ready;
+			tracing::debug!(id = doc, path = %d.file.path.display(), "file loaded");
 			let seed = seeds
 				.iter()
 				.position(|(file, _)| *file == d.file)
@@ -823,6 +829,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				if let Fetching::Copy(doc, file, _) = &mut fetch.what {
 					let doc = *doc;
 					if let Err(error) = std::io::Write::write_all(file, &bytes) {
+						tracing::warn!(id = doc, error = %error, "cannot write fetched file");
 						app.files.fetches.remove(at);
 						if let Some(d) = app.files.doc_mut(doc) {
 							d.load = Load::Failed(failure(&wire::Error::Io(error.to_string())));
@@ -900,6 +907,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			};
 			d.saving = None;
 			d.save_failed = None;
+			tracing::debug!(id = doc, path = %d.file.path.display(), clean, "file saved");
 			d.disk = Some(disk);
 			d.mtime = Some(disk.mtime);
 			d.new_file = false;
@@ -957,6 +965,9 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 					}
 				},
 				wire::SaveFailure::Error(error) => {
+					tracing::warn!(
+						id = doc, path = %d.file.path.display(), error = %error, "cannot save file"
+					);
 					// The block shows the failure inline with the fix
 					// (Retry, Save As…, or Create folders).
 					d.save_failed = Some(SaveFailed {
@@ -1021,13 +1032,17 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			}
 			match staged {
 				Some(Ok(())) => stencil_kit::toast(&mut app.ui, "Staged change", &name),
-				Some(Err(why)) => stencil_kit::toast(&mut app.ui, "Couldn't stage the change", &why),
+				Some(Err(why)) => {
+					tracing::warn!(id = doc, error = %why, "cannot stage file change");
+					stencil_kit::toast(&mut app.ui, "Couldn't stage the change", &why);
+				},
 				None => {},
 			}
 			true
 		},
 		FileEvent::Failed { ticket, error } => {
 			if let Some(at) = app.files.fetches.iter().position(|f| f.ticket == ticket) {
+				tracing::warn!(id = ticket, error = %error, "cannot fetch file bytes");
 				let fetch = app.files.fetches.remove(at);
 				match fetch.what {
 					Fetching::Asset(block, path) => {
@@ -1092,7 +1107,12 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 								set_kind(app, &file, kind, rendered);
 							}
 						},
-						Err(error) => d.load = Load::Failed(failure(&wire::Error::Io(error.to_string()))),
+						Err(error) => {
+							tracing::warn!(
+								path = %file.path.display(), error = %error, "cannot open file pages"
+							);
+							d.load = Load::Failed(failure(&wire::Error::Io(error.to_string())));
+						},
 					}
 				},
 				wire::Error::TooLarge(size) if crate::session::hosts::on_this_machine(d.file.host) => {
@@ -1109,7 +1129,12 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 							d.load = Load::Ready;
 							set_kind(app, &file, Kind::Hex, rendered);
 						},
-						Err(error) => d.load = Load::Failed(failure(&wire::Error::Io(error.to_string()))),
+						Err(error) => {
+							tracing::warn!(
+								path = %file.path.display(), error = %error, "cannot open file pages"
+							);
+							d.load = Load::Failed(failure(&wire::Error::Io(error.to_string())));
+						},
 					}
 				},
 				wire::Error::Binary(size) => {
@@ -1124,6 +1149,9 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				},
 				error => {
 					d.fetch = None;
+					tracing::warn!(
+						id = d.id, path = %d.file.path.display(), error = %error, "cannot load file"
+					);
 					d.load = Load::Failed(failure(&error));
 				},
 			}
@@ -1411,7 +1439,10 @@ fn local_hub(ephemeral: bool) -> Option<Arc<crate::files::hub::Hub>> {
 	use crate::files::hub::Hub;
 	static SHARED: Mutex<Weak<Hub>> = Mutex::new(Weak::new());
 	if ephemeral {
-		return Hub::start(None).ok().map(Arc::new);
+		return Hub::start(None)
+			.inspect_err(|error| tracing::warn!(error = %error, "cannot start ephemeral file hub"))
+			.ok()
+			.map(Arc::new);
 	}
 	let mut shared = SHARED
 		.lock()
@@ -1419,7 +1450,11 @@ fn local_hub(ephemeral: bool) -> Option<Arc<crate::files::hub::Hub>> {
 	if let Some(hub) = shared.upgrade() {
 		return Some(hub);
 	}
-	let hub = Arc::new(Hub::start(crate::daemon::window_journals()).ok()?);
+	let hub = Arc::new(
+		Hub::start(crate::daemon::window_journals())
+			.inspect_err(|error| tracing::warn!(error = %error, "cannot start local file hub"))
+			.ok()?,
+	);
 	*shared = Arc::downgrade(&hub);
 	Some(hub)
 }
@@ -1739,6 +1774,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 /// Saves file block `id` (⌘S): writes its text, or asks where for a new
 /// file on this machine that has no name yet.
 pub fn save(app: &mut Tern, id: u64) {
+	let _span = tracing::debug_span!("file_save", id).entered();
 	let version = app
 		.files
 		.doc_of_block(id)

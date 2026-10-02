@@ -3,8 +3,8 @@
 //! `RepoSession::open` is set.
 //!
 //! - [`head`]: the header (path, stats, Diff / File / History, staged /
-//!   unstaged, split / unified, hunk navigation, find, stage, Edit, close),
-//!   the find bar and the floating bar for picked lines.
+//!   unstaged, split / unified, hunk navigation, find, stage, Edit, close), the
+//!   find bar and the floating bar for picked lines.
 //! - [`body`]: the virtualized rows (unified, split, or the provisional file
 //!   view of a diff still streaming in; the whole file is the read-only code
 //!   view, [`super::editor`]) with background syntax highlighting
@@ -190,7 +190,8 @@ pub fn mount(app: &mut Tern, id: u64) {
 	if let Some(diff) = surface_mut(app, id) {
 		diff.n = n;
 	}
-	app.ui.on(r.root, EventKind::Magnify, move |app: &mut Tern, ev: &mut Event| pinch(app, id, ev));
+	app.ui
+		.on(r.root, EventKind::Magnify, move |app: &mut Tern, ev: &mut Event| pinch(app, id, ev));
 	minimap::install(app, id);
 }
 
@@ -290,6 +291,7 @@ fn set_font(app: &mut Tern, id: u64, px: u16, anchor: Option<f32>) {
 
 /// Syncs block `id`'s surface with its repository's open file.
 pub fn sync(app: &mut Tern, id: u64) {
+	let _span = tracing::trace_span!("diff_sync", id).entered();
 	let Some(diff) = surface(app, id) else {
 		return;
 	};

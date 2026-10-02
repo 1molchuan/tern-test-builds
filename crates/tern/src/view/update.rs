@@ -114,7 +114,7 @@ pub fn start(app: &mut Tern, wake: Wake) {
 			app.update.auto = auto;
 			sync(app);
 		},
-		Err(e) => eprintln!("tern: cannot start the updater: {e}"),
+		Err(e) => tracing::warn!(error = %e, "cannot start updater"),
 	}
 }
 
@@ -184,6 +184,7 @@ fn answer(app: &mut Tern) {
 /// Check for Updates: asks the updater now and answers once it settles;
 /// a build already pending, or none that could be, answers at once.
 pub fn check(app: &mut Tern) {
+	tracing::info!("update check requested");
 	let busy = matches!(app.update.status, Some(Status::Checking | Status::Downloading { .. }));
 	let settled = matches!(
 		app.update.status,
@@ -202,6 +203,7 @@ pub fn check(app: &mut Tern) {
 
 /// Restart to Update: installs the ready build, starts it and quits.
 pub fn restart(app: &mut Tern) {
+	let _span = tracing::debug_span!("update_restart").entered();
 	if app.update.updater.is_none() {
 		// A scenario's status: nothing on disk to install.
 		stencil_kit::toast_level(
@@ -213,6 +215,7 @@ pub fn restart(app: &mut Tern) {
 		return;
 	}
 	if let Err(message) = update::install() {
+		tracing::error!(error = %message, "cannot install update");
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
@@ -240,12 +243,12 @@ pub fn relaunch(app: &mut Tern) {
 /// starts again (only now, so it finds everything this window kept).
 pub fn quitting(app: &Tern) {
 	if let Err(message) = update::install() {
-		eprintln!("tern: cannot install the update: {message}");
+		tracing::error!(error = %message, "cannot install update");
 	}
 	if let Some(why) = app.update.relaunch
 		&& let Err(message) = update::relaunch(why)
 	{
-		eprintln!("tern: {message}");
+		tracing::error!(error = %message, "cannot relaunch application");
 	}
 }
 
@@ -278,6 +281,7 @@ pub fn this_build() -> String {
 /// release, the updater with the Update automatically setting, and the
 /// open Updates section with the status.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("update_sync").entered();
 	let auto = app.session.settings.auto_update;
 	if app.update.auto != auto
 		&& let Some(updater) = &app.update.updater

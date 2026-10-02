@@ -62,8 +62,12 @@ pub const SHEETS: &[Sheet] = &[
 /// In debug builds, if a sheet has parse errors (the crates' parse tests
 /// catch them first).
 pub fn add_sheets<A: 'static>(ui: &mut stencil_ui::Ui<A>, sheets: &[Sheet]) {
+	let _span = tracing::debug_span!("add_sheets", count = sheets.len()).entered();
 	for sheet in sheets {
 		let errors = ui.add_sheet(sheet.name, sheet.css, sheet.line_offset());
+		if !errors.is_empty() {
+			tracing::warn!(sheet = sheet.name, count = errors.len(), "stylesheet has parse errors");
+		}
 		debug_assert!(errors.is_empty(), "stylesheet {} has errors: {errors:?}", sheet.name);
 	}
 }

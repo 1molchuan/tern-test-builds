@@ -120,7 +120,12 @@ impl Glib {
 		// main thread makes this thread its owner.
 		let context = unsafe { (api.g_main_context_default)() };
 		// SAFETY: as above.
-		unsafe { (api.g_main_context_acquire)(context) };
+		let acquired = unsafe { (api.g_main_context_acquire)(context) };
+		if acquired == 0 {
+			tracing::warn!("cannot acquire the glib main context for the main thread");
+		} else {
+			tracing::debug!("glib main context acquired");
+		}
 		Ok(Self { api, context, polled: RefCell::new((Vec::new(), 0)) })
 	}
 
@@ -181,6 +186,7 @@ impl Glib {
 			}
 		};
 		if ready {
+			let _span = tracing::trace_span!("glib_dispatch").entered();
 			// SAFETY: as above; callbacks may reenter `prepare` only through a
 			// nested loop, which they do not run.
 			unsafe { (self.api.g_main_context_dispatch)(self.context) };
@@ -303,13 +309,18 @@ impl Glib {
 			);
 		});
 		let idle = self.api.g_idle_add_full;
-		std::thread::spawn(move || {
-			let done: Box<Done> = Box::new((ticket, Box::new(work())));
-			// SAFETY: `g_idle_add_full` may be called from any thread; it
-			// wakes the default context, whose dispatch (the main thread)
-			// runs `deliver` once with the box.
-			unsafe { idle(PRIORITY_DEFAULT, deliver, Box::into_raw(done).cast(), None) };
-		});
+		std::thread::Builder::new()
+			.name("stencil-web-work".into())
+			.spawn(move || {
+				tracing::debug!(ticket, "web worker started");
+				let done: Box<Done> = Box::new((ticket, Box::new(work())));
+				// SAFETY: `g_idle_add_full` may be called from any thread; it
+				// wakes the default context, whose dispatch (the main thread)
+				// runs `deliver` once with the box.
+				unsafe { idle(PRIORITY_DEFAULT, deliver, Box::into_raw(done).cast(), None) };
+				tracing::debug!(ticket, "web worker finished");
+			})
+			.expect("cannot spawn the web worker thread");
 	}
 }
 

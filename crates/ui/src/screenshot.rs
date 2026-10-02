@@ -68,6 +68,7 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 	let Some(framing) = doc.screenshot.pending.take() else {
 		return;
 	};
+	let _span = tracing::debug_span!("screenshot").entered();
 	let ([w, h], scale) = (doc.viewport, doc.scale);
 	let px = |v: f32| (v * scale).round() as u32;
 	let canvas = crate::paint::canvas_color(doc);
@@ -100,5 +101,8 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 /// The browser cannot read the GPU back: requests are dropped.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn end_scene(doc: &mut Document, _gpu: &gfx::Gpu, _renderer: &mut gfx::Renderer) {
+	if doc.screenshot.pending.is_some() {
+		tracing::warn!("screenshot unavailable in the browser");
+	}
 	doc.screenshot.pending = None;
 }

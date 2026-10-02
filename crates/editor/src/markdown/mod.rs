@@ -373,6 +373,7 @@ impl MarkdownEditor {
 		if self.version == Some(doc.version) {
 			return;
 		}
+		let _span = tracing::trace_span!("md_show", version = doc.version).entered();
 		let eol = doc.meta.stored.newline.as_str();
 		self.chunks.style.eol = eol;
 		match self.version.map(|v| doc.since(v)) {
@@ -669,6 +670,7 @@ impl MarkdownEditor {
 	/// window, the measured heights and the scroll anchor current, ticks
 	/// inline code views. Returns whether more frames are needed.
 	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, now: f64) -> bool {
+		let _span = tracing::trace_span!("md_tick").entered();
 		let mut more = self.land_images(ui);
 		if let Some(t) = self.fade
 			&& now - t > 150.0
@@ -805,7 +807,8 @@ impl MarkdownEditor {
 						*asset = Asset::Ready(key, size);
 						landed = true;
 					},
-					Some(Err(_)) => {
+					Some(Err(e)) => {
+						tracing::warn!(error = %e, "cannot decode a Markdown image");
 						*asset = Asset::Missing;
 						landed = true;
 					},
@@ -991,6 +994,7 @@ impl work::Task for DecodeTask {
 /// [`IMAGE_MAX_PX`] wide, with its natural size in CSS px (`@2x` names and
 /// PNG densities count as dense).
 fn decode(bytes: &[u8], name: &str, scale: f32) -> Decoded {
+	let _span = tracing::debug_span!("md_decode_image", bytes = bytes.len()).entered();
 	let limits = stencil_image::Limits { side: 32_768, pixels: 100_000_000 };
 	if let Some(format) = stencil_image::Format::sniff(bytes) {
 		let bitmap = stencil_image::decode(format, bytes, limits).map_err(|e| e.to_string())?;

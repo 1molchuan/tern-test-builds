@@ -9,9 +9,9 @@
 //! tab or iOS window keeps the blocks other windows opened but runs no
 //! git.
 
-use std::path::PathBuf;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::path::Path;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -92,7 +92,10 @@ impl super::Session {
 	pub fn open_git(&mut self, root: PathBuf) -> u64 {
 		let focus = self.focus_id();
 		let id = self.id();
-		self.panes.push(Pane::git_block(id, GitBlock { root, back: Vec::new() }));
+		tracing::debug!(id, path = %root.display(), "git block opened");
+		self
+			.panes
+			.push(Pane::git_block(id, GitBlock { root, back: Vec::new() }));
 		self.open_beside(focus, id);
 		id
 	}
@@ -109,6 +112,7 @@ impl super::Session {
 		if block.root == root {
 			return;
 		}
+		tracing::debug!(id, path = %root.display(), depth = block.back.len() + 1, "git block navigated");
 		let was = std::mem::replace(&mut block.root, root.clone());
 		block.back.push(was);
 		pane.cwd = root;
@@ -126,6 +130,7 @@ impl super::Session {
 		let Some(root) = block.back.pop() else {
 			return;
 		};
+		tracing::debug!(id, path = %root.display(), depth = block.back.len(), "git block went back");
 		block.root = root.clone();
 		pane.cwd = root;
 		self.touch();
@@ -140,7 +145,12 @@ impl super::Session {
 		let mut ids: Vec<u64> = tab
 			.blocks()
 			.into_iter()
-			.filter(|&id| self.pane(id).and_then(Pane::git).is_some_and(|g| g.root == root))
+			.filter(|&id| {
+				self
+					.pane(id)
+					.and_then(Pane::git)
+					.is_some_and(|g| g.root == root)
+			})
 			.collect();
 		ids.sort_by_key(|&id| id != tab.focus);
 		ids
@@ -150,6 +160,7 @@ impl super::Session {
 	/// toasts, and a clone or init that finished opens a git block on it.
 	/// Says whether anything changed.
 	pub(super) fn poll_repos(&mut self) -> bool {
+		let _span = tracing::trace_span!("git_results").entered();
 		let Polled { changed, created } = self.repos.poll();
 		let noted = self.toast_repo_notes();
 		let opened = !created.is_empty();
@@ -167,16 +178,18 @@ impl super::Session {
 
 		let notes = self.repos.notes.take_fresh();
 		let noted = !notes.is_empty();
-		self.toasts.extend(notes.into_iter().map(|note| super::Toast {
-			level: match note.level {
-				Level::Success => ToastLevel::Success,
-				Level::Info => ToastLevel::Info,
-				Level::Error => ToastLevel::Error,
-			},
-			text:  note.text,
-			sub:   note.sub,
-			pane:  None,
-		}));
+		self
+			.toasts
+			.extend(notes.into_iter().map(|note| super::Toast {
+				level: match note.level {
+					Level::Success => ToastLevel::Success,
+					Level::Info => ToastLevel::Info,
+					Level::Error => ToastLevel::Error,
+				},
+				text:  note.text,
+				sub:   note.sub,
+				pane:  None,
+			}));
 		noted
 	}
 

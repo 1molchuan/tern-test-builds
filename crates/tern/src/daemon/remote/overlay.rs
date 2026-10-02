@@ -127,6 +127,7 @@ static OFFLINE: Mutex<Option<MemoryLookup>> = Mutex::new(None);
 /// # Errors
 /// When it cannot be made (tried again next time).
 pub(super) fn client() -> Result<Client, String> {
+	let _span = tracing::debug_span!("iroh_client").entered();
 	let mut slot = CLIENT.lock();
 	if let Some(client) = &*slot {
 		return Ok(client.clone());
@@ -140,6 +141,7 @@ pub(super) fn client() -> Result<Client, String> {
 				.enable_all()
 				.build()
 				.inspect_err(|error| {
+					tracing::error!(error = %error, "cannot start iroh runtime");
 					let _ = tx.send(Err(error.to_string()));
 				})
 			else {
@@ -163,6 +165,10 @@ pub(super) fn client() -> Result<Client, String> {
 					.await
 					.map(|endpoint| Client { runtime: tokio::runtime::Handle::current(), endpoint })
 					.map_err(|e| e.to_string());
+				match &made {
+					Ok(_) => tracing::info!("iroh endpoint started"),
+					Err(error) => tracing::warn!(error = %error, "cannot bind iroh endpoint"),
+				}
 				let serving = made.is_ok();
 				let _ = tx.send(made);
 				if serving {
@@ -210,13 +216,16 @@ pub(super) async fn connect(
 		iroh::endpoint::ConnectOptions::new().with_transport_config(transport(idle, 0, 1 << 16));
 	client
 		.runtime
-		.spawn(async move {
-			let connecting = endpoint
-				.connect_with_opts(id, ALPN, options)
-				.await
-				.map_err(|e| e.to_string())?;
-			connecting.await.map_err(|e| e.to_string())
-		})
+		.spawn(tracing::Instrument::instrument(
+			async move {
+				let connecting = endpoint
+					.connect_with_opts(id, ALPN, options)
+					.await
+					.map_err(|e| e.to_string())?;
+				connecting.await.map_err(|e| e.to_string())
+			},
+			tracing::debug_span!("iroh_connect"),
+		))
 		.await
 		.map_err(|e| e.to_string())?
 }

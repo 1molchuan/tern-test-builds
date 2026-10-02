@@ -519,6 +519,7 @@ impl FontSystem {
 		weight: (f32, f32),
 		italic: bool,
 	) -> Result<(), Error> {
+		let _span = tracing::debug_span!("font_load", path = %path.display()).entered();
 		let data =
 			std::fs::read(path).map_err(|source| Error::Io { path: path.to_owned(), source })?;
 		self.add_face_data(family, data, weight, italic)
@@ -533,6 +534,7 @@ impl FontSystem {
 		weight: (f32, f32),
 		italic: bool,
 	) -> Result<(), Error> {
+		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
 		let weight = (weight.0.min(weight.1), weight.0.max(weight.1));
 		let face = Face::new(data, 0, Some(weight), italic, false, None, Default::default())
 			.map_err(|message| Error::Parse { family: family.to_owned(), message })?;
@@ -609,14 +611,17 @@ impl FontSystem {
 		let instance = &self.fonts[font as usize];
 		let face = &self.faces[instance.face as usize];
 		let metrics = skrifa::FontRef::from_index(&face.data, face.index).map_or_else(
-			|_| FontMetrics {
-				ascent: (size * 0.8).round(),
-				descent: (size * 0.2).round(),
-				x_height: size * 0.5,
-				cap_height: size * 0.7,
-				underline_offset: size / 12.0,
-				underline_thickness: size / 16.0,
-				..FontMetrics::default()
+			|error| {
+				tracing::warn!(id = font, error = %error, "font metrics unavailable");
+				FontMetrics {
+					ascent: (size * 0.8).round(),
+					descent: (size * 0.2).round(),
+					x_height: size * 0.5,
+					cap_height: size * 0.7,
+					underline_offset: size / 12.0,
+					underline_thickness: size / 16.0,
+					..FontMetrics::default()
+				}
 			},
 			|font| {
 				let m = font.metrics(Size::new(size), LocationRef::new(&instance.coords));
@@ -834,6 +839,11 @@ impl FontSystem {
 			_ => {},
 		}
 		let found = backend::system(self, name, weight, italic);
+		if found.is_none() {
+			tracing::debug!(family = name, weight, italic, "font family did not match");
+		} else {
+			tracing::debug!(family = name, weight, italic, face = ?found, "font family matched");
+		}
 		self
 			.system
 			.entry(name.to_owned())
@@ -882,6 +892,9 @@ impl FontSystem {
 						.map(|&(tag, value)| Variation { tag, value }),
 				)
 			})
+			.inspect_err(|error| {
+				tracing::warn!(id = face, error = %error, "font shaping instance unavailable");
+			})
 			.unwrap_or_default();
 		let coords = skrifa::FontRef::from_index(&f.data, f.index)
 			.map(|font| {
@@ -890,6 +903,9 @@ impl FontSystem {
 					.location(variations.iter().copied())
 					.coords()
 					.to_vec()
+			})
+			.inspect_err(|error| {
+				tracing::warn!(id = face, error = %error, "font variation coordinates unavailable");
 			})
 			.unwrap_or_default();
 		let id = self.fonts.len() as u32;

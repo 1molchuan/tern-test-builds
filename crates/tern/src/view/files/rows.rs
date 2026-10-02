@@ -716,6 +716,7 @@ enum Step {
 /// Fills the rows inside the viewport (every one with `all`) and the
 /// sticky ancestors; the overscan rows follow a frame later ([`tick`]).
 pub fn fill(app: &mut Tern, all: bool, layout: bool) {
+	let _span = tracing::trace_span!("file_rows_fill", all, layout).entered();
 	run(app, Step::Sync { all, layout });
 	// The hover tooltip (and accessible description) names the entry its
 	// row shows now: an unchanged entry keeps it (so a refill during the
@@ -739,6 +740,7 @@ pub fn fill(app: &mut Tern, all: bool, layout: bool) {
 /// frame showed its visible rows ([`stencil_kit::RowPool::refill`]).
 /// Returns whether frames are needed for it.
 pub fn tick(app: &mut Tern) -> bool {
+	let _span = tracing::trace_span!("file_rows_tick").entered();
 	if !app
 		.tree
 		.pool

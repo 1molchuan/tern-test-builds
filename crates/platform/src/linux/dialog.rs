@@ -38,8 +38,8 @@ pub fn show(waker: &Arc<Waker>, window: u64, kind: Kind) -> DialogId {
 			let result = answer(&kind);
 			waker.send(Message::Event(window, Event::Dialog { id, result }));
 		});
-	if spawned.is_err() {
-		eprintln!("stencil-platform: cannot start a dialog thread");
+	if let Err(err) = spawned {
+		tracing::warn!(error = %err, "cannot start a dialog thread");
 	}
 	id
 }
@@ -102,7 +102,7 @@ impl Tool {
 		} else if runs("kdialog") {
 			Some(Self::Kdialog)
 		} else {
-			eprintln!("stencil-platform: no dialog tool (install zenity or kdialog)");
+			tracing::warn!("no dialog tool (install zenity or kdialog)");
 			None
 		}
 	}
@@ -117,12 +117,27 @@ impl Tool {
 
 	/// Runs the tool with `args`: its exit code and standard output.
 	fn run(self, args: &[String]) -> Option<(i32, String)> {
-		let output = Command::new(self.program())
+		let program = self.program();
+		let _span = tracing::debug_span!("dialog", program).entered();
+		let started = std::time::Instant::now();
+		let output = match Command::new(program)
 			.args(args)
 			.stdin(Stdio::null())
 			.stderr(Stdio::null())
 			.output()
-			.ok()?;
+		{
+			Ok(output) => output,
+			Err(err) => {
+				tracing::warn!(program, error = %err, "cannot run the dialog tool");
+				return None;
+			},
+		};
+		tracing::debug!(
+			program,
+			status = %output.status,
+			elapsed = ?started.elapsed(),
+			"dialog finished"
+		);
 		let code = output.status.code()?;
 		Some((
 			code,

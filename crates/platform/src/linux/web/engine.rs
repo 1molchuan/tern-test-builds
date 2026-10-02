@@ -208,7 +208,22 @@ impl Engine {
 	/// loads.
 	pub fn get(caps: Caps) -> Result<&'static Self, String> {
 		ENGINE
-			.get_or_init(|| Self::load(caps))
+			.get_or_init(|| {
+				let loaded = Self::load(caps);
+				match &loaded {
+					Ok(engine) => tracing::debug!(
+						engine = if matches!(engine, Self::Wpe(_)) {
+							"wpe"
+						} else {
+							"gtk"
+						},
+						dmabuf = caps.dmabuf,
+						"web engine loaded"
+					),
+					Err(e) => tracing::error!(error = %e, "no web engine is available"),
+				}
+				loaded
+			})
 			.as_ref()
 			.map_err(Clone::clone)
 	}
@@ -223,6 +238,7 @@ impl Engine {
 			"wpe" => wpe().map_err(|e| format!("WPE WebKit is unavailable ({e})")),
 			"gtk" => gtk().map_err(|e| format!("WebKitGTK is unavailable ({e})")),
 			_ => wpe().or_else(|wpe| {
+				tracing::warn!(error = %wpe, "WPE WebKit is unavailable, trying WebKitGTK");
 				gtk().map_err(|gtk| {
 					format!(
 						"Web pages need WPE WebKit or WebKitGTK 4.1: install wpewebkit with \

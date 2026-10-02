@@ -273,6 +273,7 @@ impl Task for LongRows {
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		let s = self.text.line(self.line);
+		let _span = tracing::trace_span!("wrap_long_line", bytes = s.len()).entered();
 		let mut starts = Vec::new();
 		wrap::rows(&s, self.width, self.tab, self.hang, |r| starts.push(r));
 		out.push((self.line, starts));
@@ -1359,6 +1360,7 @@ impl CodeView {
 		now: f64,
 		window: bool,
 	) -> bool {
+		let _span = tracing::trace_span!("code_tick").entered();
 		if self.waker.is_none() {
 			self.waker = Some(Arc::clone(doc.waker()));
 			self.restart_tracker(doc);
@@ -1645,6 +1647,7 @@ impl CodeView {
 		let Some(m) = self.metrics else {
 			return;
 		};
+		let _span = tracing::trace_span!("code_layout", rows = self.map.rows()).entered();
 		self.stale = false;
 		let h = f64::from(m.h);
 		if self.layout == Layout::Inline {
@@ -1799,6 +1802,7 @@ impl CodeView {
 	/// there (same line and row, not re-marked) and filling the rest from
 	/// the document into recycled buffers.
 	fn fill_rows(&mut self, doc: &Document, first: u64, last: u64) {
+		let _span = tracing::trace_span!("fill_rows", rows = last.saturating_sub(first)).entered();
 		let frame = Rc::clone(&self.frame);
 		let mut frame = frame.borrow_mut();
 		let mut old = std::mem::take(&mut self.spare);
@@ -2586,6 +2590,7 @@ impl CodeView {
 	/// transaction's `after`), the caret stays visible. The caller tells
 	/// the host ([`EditorHost::edited`]).
 	pub fn apply<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &mut Document, tx: &Transaction) {
+		let _span = tracing::trace_span!("code_edit").entered();
 		doc.apply(tx);
 		self.follow(doc);
 		self.sels = tx.after.clone();

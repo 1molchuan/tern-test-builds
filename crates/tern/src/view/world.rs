@@ -65,8 +65,8 @@
 //!   "<name>"|menu|quit [force]`: process blocks (see
 //!   [`super::procs::Script`]); `state.process_blocks` describes them.
 //! - `git open|select|search|loading|diff|find|pick|set|whitespace|ai|tab|
-//!   refs|dialog|menu|peek|wait …`: git blocks and the Files pane's Changes
-//!   and Refs tabs over a fixture repository or a directory (see
+//!   refs|dialog|menu|peek|wait …`: git blocks and the Files pane's Changes and
+//!   Refs tabs over a fixture repository or a directory (see
 //!   [`super::gitworld`]; desktop); `state.git_blocks` describes them.
 //! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
 //!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
@@ -386,6 +386,7 @@ impl scenario::World for World {
 	}
 
 	fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		let _span = tracing::trace_span!("world_command").entered();
 		let s = &mut app.session;
 		match self {
 			Self::Ready => return Ok(Settle::Until { done: ready, then: SETTLED_MS }),
@@ -463,7 +464,10 @@ impl scenario::World for World {
 				s.settings.font_family.clone_from(families);
 				s.save_settings();
 			},
-			Self::Layout(layout) => s.set_layout(*layout),
+			Self::Layout(layout) => {
+				tracing::debug!(kind = ?layout, "layout switching");
+				s.set_layout(*layout);
+			},
 			Self::Alert(seed) => seed.apply(s).map_err(CommandError::Failed)?,
 			Self::Inbox(op) => {
 				app.render();
@@ -1073,10 +1077,11 @@ fn ios_launch(app: &mut Tern) {
 			if let Some(dir) = crate::settings::config_dir()
 				&& let Err(error) = crate::device::publish(&key, &dir)
 			{
-				eprintln!("tern: cannot write this device's public key: {error}");
+				tracing::warn!(error = %error, "cannot write device public key");
 			}
 		},
 		Err(error) => {
+			tracing::error!(error = %error, "cannot load device key");
 			app.session.toasts.push(crate::session::Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  String::from("No key for this device"),

@@ -143,8 +143,10 @@ impl Pacer {
 	/// returning early (composition idle, or no DWM) is padded to a full
 	/// refresh so the window never ticks faster than the display.
 	fn run(&self) {
+		tracing::debug!("frame pacing started");
 		loop {
 			if self.stopped.load(Ordering::Acquire) {
+				tracing::debug!("frame pacing stopped");
 				return;
 			}
 			if !self.wanted.load(Ordering::Acquire) {
@@ -167,6 +169,7 @@ impl Pacer {
 				// SAFETY: posting to a window handle is thread-safe.
 				let posted = unsafe { PostMessageW(self.hwnd as HWND, self.message, 0, 0) } != 0;
 				if !posted {
+					tracing::debug!("frame pacing stopped, window gone");
 					return;
 				}
 			}

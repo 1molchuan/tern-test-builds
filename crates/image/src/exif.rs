@@ -63,6 +63,7 @@ pub fn parse(block: &[u8]) -> Exif {
 	let data = block.strip_prefix(b"Exif\0\0").unwrap_or(block);
 	let prefix = block.len() - data.len();
 	let Some(tiff) = Tiff::new(data) else {
+		tracing::debug!(bytes = block.len(), "EXIF block without a TIFF header");
 		return Exif::default();
 	};
 	let ifd0_at = tiff.u32(4);

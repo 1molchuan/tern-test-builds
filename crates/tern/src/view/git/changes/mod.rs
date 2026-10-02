@@ -42,26 +42,26 @@ use crate::{
 #[derive(Default)]
 pub struct Changes {
 	/// Mounted (the Files pane mounted its body).
-	mounted:                         bool,
+	mounted: bool,
 	/// The repository shown: the followed checkout's, once open.
-	pub(in crate::view::git) root:  Option<PathBuf>,
+	pub(in crate::view::git) root: Option<PathBuf>,
 	/// The followed directory and what opening it gave (its repository's
 	/// root, or why not), so a failure is not retried every render.
-	resolved:                        Option<(PathBuf, Result<PathBuf, String>)>,
+	resolved: Option<(PathBuf, Result<PathBuf, String>)>,
 	/// `.ki-head`: eyebrow and actions.
-	head:                            NodeId,
+	head: NodeId,
 	/// `.ki-foot`: the composer host.
-	foot:                            NodeId,
+	foot: NodeId,
 	/// The file lists (and the `.ki-scroll` they are in).
 	pub(in crate::view::git) lists: files::Lists,
 	/// What the frame last showed, for which repository.
-	shown:                           Option<(PathBuf, View)>,
+	shown: Option<(PathBuf, View)>,
 	/// The mounted composer.
-	composer:                        Option<composer::Refs>,
+	composer: Option<composer::Refs>,
 	/// The AI staging banner's progress line, while it runs.
-	stage_line:                      Option<NodeId>,
+	stage_line: Option<NodeId>,
 	/// The progress text it shows.
-	stage_text:                      String,
+	stage_text: String,
 }
 
 /// What the header and body show.
@@ -95,6 +95,7 @@ pub fn mount(app: &mut Tern) {
 
 /// Syncs the tab with the followed repository while it shows.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("git_changes_sync").entered();
 	if !app.git.changes.mounted
 		|| !crate::view::files::is_open(app)
 		|| crate::view::files::tab(app) != FilesTab::Changes
@@ -155,6 +156,7 @@ fn resolve(app: &mut Tern, followed: &Path) -> Result<PathBuf, String> {
 /// Rebuilds the header and body for `next`; `moved` (another repository)
 /// scrolls to the top, animates the body in and remounts the composer.
 fn rebuild(app: &mut Tern, next: Option<&(PathBuf, View)>, moved: bool) {
+	let _span = tracing::trace_span!("git_changes_rebuild").entered();
 	let c = &mut app.git.changes;
 	let (head, scroll) = (c.head, c.lists.scroll);
 	c.lists.clear();
@@ -199,9 +201,7 @@ fn origin(app: &Tern) -> Option<Origin> {
 /// block (the origin's, else one drawn in the tab) takes focus first.
 pub fn show(app: &mut Tern, origin: &Origin) {
 	if git::focused_root(app).as_deref() != Some(origin.root.as_path())
-		&& let Some(id) = origin
-			.block
-			.or_else(|| git::block_for(app, &origin.root))
+		&& let Some(id) = origin.block.or_else(|| git::block_for(app, &origin.root))
 	{
 		app.session.focus(id);
 	}
@@ -328,7 +328,12 @@ mod tests {
 	}
 
 	fn shown_repo(app: &Tern) -> &RepoSession {
-		let root = app.git.changes.root.as_ref().expect("the tab shows a repository");
+		let root = app
+			.git
+			.changes
+			.root
+			.as_ref()
+			.expect("the tab shows a repository");
 		app.session.repos.get(root).expect("the repository is open")
 	}
 
@@ -357,7 +362,9 @@ mod tests {
 		// The repository's value moving without a stamp change (a render
 		// racing the user's typing) leaves the field alone.
 		let root = app.git.changes.root.clone().expect("a repository");
-		app.session.repos.with(&root, |r, _| r.composer.summary = String::from("stale"));
+		app.session
+			.repos
+			.with(&root, |r, _| r.composer.summary = String::from("stale"));
 		app.render();
 		app.render();
 		assert_eq!(app.ui.input_value(field), "fix: typed");

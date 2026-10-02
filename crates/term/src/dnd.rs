@@ -499,7 +499,9 @@ impl Dnd {
 	/// Handles one OSC 72 escape code: the bytes that follow `ESC ] 72 ;`,
 	/// with the string terminator removed.
 	pub fn osc72(&mut self, buf: &[u8]) -> Vec<DndAction> {
+		let _span = tracing::trace_span!("osc72", bytes = buf.len()).entered();
 		let Some((header, payload)) = parse(buf) else {
+			tracing::debug!(kind = "osc72", bytes = buf.len(), "malformed drag and drop request");
 			return Vec::new();
 		};
 		let (header, payload) = if self.chunk.active {

@@ -173,7 +173,7 @@ impl KnownHosts {
 	/// cannot be trusted.
 	fn trusted_text(&self) -> String {
 		self.read().unwrap_or_else(|error| {
-			eprintln!("tern: ignoring known hosts: {error}");
+			tracing::warn!(error = %error, "ignoring unreadable known hosts");
 			String::new()
 		})
 	}
@@ -243,6 +243,7 @@ impl KnownHosts {
 	/// written. An existing file that cannot be trusted is replaced (its
 	/// pins were never honored).
 	fn rewrite(&self, authority: &str, fingerprint: Option<&str>) -> io::Result<bool> {
+		let _span = tracing::debug_span!("known_hosts_save", path = %self.path.display()).entered();
 		let dir = self
 			.path
 			.parent()

@@ -264,6 +264,7 @@ fn open(shared: &Shared, dialog: &OpenDialog) -> DialogId {
 		.and_then(|_| shared.document.create_element("input").ok())
 		.map(JsCast::unchecked_into::<HtmlInputElement>);
 	let (Some(body), Some(input)) = (body, input) else {
+		tracing::debug!(directories = dialog.pick == Pick::Directories, "no file chooser opened");
 		answer(shared, id, nothing_opened());
 		return id;
 	};
@@ -387,6 +388,8 @@ fn picked(shared: &Shared, _event: &web_sys::Event) {
 		for (file, read) in reads {
 			if let Ok(buffer) = wasm_bindgen_futures::JsFuture::from(read).await {
 				blobs.push(drag::blob(&file, &buffer));
+			} else {
+				tracing::debug!("cannot read a chosen file");
 			}
 		}
 		// Dispatching to an unmounted canvas does nothing.
@@ -434,6 +437,9 @@ fn save(shared: &Shared, dialog: &SaveDialog, contents: Contents) -> DialogId {
 	};
 	let Some(picking) = picking else {
 		let result = download(shared, name.as_deref(), &contents).map(|()| true);
+		if let Err(e) = &result {
+			tracing::debug!(error = %e, "download failed");
+		}
 		answer(shared, id, DialogResult::Written(result));
 		return id;
 	};
@@ -443,7 +449,10 @@ fn save(shared: &Shared, dialog: &SaveDialog, contents: Contents) -> DialogId {
 			Ok(handle) => write_file(&handle.unchecked_into(), &contents)
 				.await
 				.map(|()| true)
-				.map_err(|error| notify::message(&error)),
+				.map_err(|error| {
+					tracing::debug!(error = ?error, "cannot write the picked file");
+					notify::message(&error)
+				}),
 			Err(error) => match error_name(&error).as_deref() {
 				Some("AbortError") => Ok(false),
 				// Refused outside a user gesture: downloads need none.
@@ -581,6 +590,7 @@ fn download(shared: &Shared, name: Option<&str>, contents: &[u8]) -> Result<(), 
 	let _ = body.append_child(&anchor);
 	anchor.click();
 	anchor.remove();
+	tracing::debug!(bytes = contents.len(), "download started");
 	let revoke = Closure::once_into_js(move || {
 		let _ = web_sys::Url::revoke_object_url(&url);
 	});
@@ -612,6 +622,7 @@ fn show_next(shared: &Shared) {
 			.and_then(|active| active.dyn_into::<HtmlElement>().ok())
 	};
 	let Some(mut alert) = build_alert(&shared.document, id, &message, had_focus, previous) else {
+		tracing::debug!("cannot build the message box");
 		// Without a page to draw into, the box closes as if canceled.
 		let buttons = message.buttons.len().max(1);
 		let button = message

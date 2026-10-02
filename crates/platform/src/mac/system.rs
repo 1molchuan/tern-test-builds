@@ -88,21 +88,25 @@ define_class!(
 	impl SystemObserver {
 		#[unsafe(method(stencilWillSleep:))]
 		fn will_sleep(&self, _notification: &NSNotification) {
+			tracing::debug!("system will sleep");
 			broadcast(&Event::Power(PowerEvent::Suspend));
 		}
 
 		#[unsafe(method(stencilDidWake:))]
 		fn did_wake(&self, _notification: &NSNotification) {
+			tracing::debug!("system did wake");
 			broadcast(&Event::Power(PowerEvent::Resume));
 		}
 
 		#[unsafe(method(stencilScreenLocked:))]
 		fn screen_locked(&self, _notification: &NSNotification) {
+			tracing::debug!("screen locked");
 			broadcast(&Event::Power(PowerEvent::Lock));
 		}
 
 		#[unsafe(method(stencilScreenUnlocked:))]
 		fn screen_unlocked(&self, _notification: &NSNotification) {
+			tracing::debug!("screen unlocked");
 			broadcast(&Event::Power(PowerEvent::Unlock));
 		}
 
@@ -110,12 +114,14 @@ define_class!(
 		fn system_colors_changed(&self, _notification: &NSNotification) {
 			let Some(color) = accent_color() else { return };
 			if ACCENT.replace(Some(color)) != Some(color) {
+				tracing::debug!("accent color changed");
 				broadcast(&Event::AccentColor(color));
 			}
 		}
 
 		#[unsafe(method(stencilScreensChanged:))]
 		fn screens_changed(&self, _notification: &NSNotification) {
+			tracing::debug!("display changed");
 			broadcast(&Event::DisplaysChanged);
 		}
 	}
@@ -285,7 +291,11 @@ fn create(keep: KeepAwake) -> Option<AssertionId> {
 			&mut id,
 		)
 	};
-	(status == IO_RETURN_SUCCESS).then_some(id)
+	if status != IO_RETURN_SUCCESS {
+		tracing::warn!(status, "cannot create the power assertion");
+		return None;
+	}
+	Some(id)
 }
 
 /// Releases a power assertion.

@@ -25,6 +25,7 @@ impl GitRepo {
 	/// index or exclude configuration could not be read.
 	pub fn excludes(&self) -> Result<Excludes> {
 		const OP: &str = "git excludes";
+		let _span = tracing::debug_span!("excludes").entered();
 		let repo = self.gix()?;
 		let index = load_index_or_empty(&repo, OP)?;
 		let stack = repo

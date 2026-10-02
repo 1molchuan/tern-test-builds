@@ -99,6 +99,7 @@ impl std::fmt::Debug for Mount {
 /// accessibility mirror next to it, registers the listeners and attaches
 /// `app`.
 pub fn run(canvas: HtmlCanvasElement, options: &WindowOptions, app: Box<dyn App>) -> Mount {
+	tracing::info!("app launched");
 	let style = canvas.style();
 	// CSS hex notation, `#rrggbbaa`.
 	let background = options.background.to_rgba8().to_string();

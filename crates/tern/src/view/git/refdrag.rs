@@ -134,6 +134,7 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 	if drag.ghost.is_none() && (ev.x - x0).hypot(ev.y - y0) < THRESHOLD {
 		return;
 	}
+	let _span = tracing::trace_span!("git_ref_drag", id = drag.origin.block).entered();
 	if drag.ghost.is_none() {
 		let name = drag.source.name.clone();
 		let tag = drag.source.tag;
@@ -183,6 +184,7 @@ fn drag_end(app: &mut Tern, ev: &mut Event) {
 	let Some(RefDrag { origin, source, ghost: Some(ghost), over, .. }) = app.git.drag.take() else {
 		return;
 	};
+	let _span = tracing::trace_span!("git_ref_drop", id = origin.block).entered();
 	app.git.dragged = true;
 	unhighlight(app, over);
 	match target_at(app, &origin, ev.x, ev.y).filter(|(_, t)| *t != source) {

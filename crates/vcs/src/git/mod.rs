@@ -103,6 +103,7 @@ pub(crate) fn pin_index_mtime(repo: &GitRepo) {
 }
 /// Discover repository metadata for `dir` without opening gitoxide.
 pub fn discover_info(dir: &Path) -> Result<Option<GitRepoInfo>> {
+	let _span = tracing::trace_span!("discover_git", dir = %dir.display()).entered();
 	let mut current = std::path::absolute(dir)?;
 	loop {
 		let git_entry = current.join(".git");

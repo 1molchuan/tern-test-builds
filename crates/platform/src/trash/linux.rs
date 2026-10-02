@@ -31,7 +31,7 @@ struct Place {
 
 /// Moves each path into its volume's trash.
 pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
-	paths.iter().map(|path| trash_one(path)).collect()
+	super::traced(paths, || paths.iter().map(|path| trash_one(path)).collect())
 }
 
 /// Moves one item into its trash.
@@ -74,7 +74,7 @@ fn trash_one(path: &Path) -> io::Result<Trashed> {
 		};
 		if let Err(error) = file.write_all(record.as_bytes()) {
 			drop(file);
-			let _ = fs::remove_file(&info_path);
+			remove_record(&info_path);
 			return Err(error);
 		}
 		drop(file);
@@ -82,7 +82,7 @@ fn trash_one(path: &Path) -> io::Result<Trashed> {
 		match rename_new(&from, &to) {
 			Ok(()) => return Ok(Trashed { from, to }),
 			Err(error) => {
-				let _ = fs::remove_file(&info_path);
+				remove_record(&info_path);
 				if error.kind() != io::ErrorKind::AlreadyExists {
 					return Err(error);
 				}
@@ -147,7 +147,16 @@ pub fn forget(trashed: &Path) {
 	};
 	let mut info = dir.join("info").join(name);
 	info.as_mut_os_string().push(".trashinfo");
-	let _ = fs::remove_file(info);
+	remove_record(&info);
+}
+
+/// Deletes a `.trashinfo` record, logging a failure other than it being gone.
+fn remove_record(info: &Path) {
+	if let Err(error) = fs::remove_file(info)
+		&& error.kind() != io::ErrorKind::NotFound
+	{
+		tracing::warn!(path = %info.display(), error = %error, "cannot remove the trash record");
+	}
 }
 
 /// The trash for an item on `device` at `path`: the home trash when it is

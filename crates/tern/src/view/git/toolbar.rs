@@ -132,12 +132,17 @@ fn tools(app: &Tern, id: u64) -> Tools {
 		.session
 		.pane(id)
 		.and_then(|p| p.git()?.back.last())
-		.map(|root| root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned()));
+		.map(|root| {
+			root
+				.file_name()
+				.map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned())
+		});
 	Tools { back, head, ab, busy, undo }
 }
 
 /// Syncs git block `id`'s branch, counts and states.
 pub fn sync(app: &mut Tern, id: u64) {
+	let _span = tracing::trace_span!("git_toolbar_sync", id).entered();
 	let next = tools(app, id);
 	let Some(t) = view(app, id).map(|v| v.toolbar.clone()) else {
 		return;
@@ -198,13 +203,17 @@ fn set_count(ui: &mut Ui<Tern>, button: NodeId, n: u32) {
 
 /// Undoes the newest recorded operation in `origin`'s repository.
 pub fn undo(app: &mut Tern, origin: &Origin) {
-	app.session.repos.with(&origin.root, |repo, notes| repo.undo(notes));
+	app.session
+		.repos
+		.with(&origin.root, |repo, notes| repo.undo(notes));
 	app.render();
 }
 
 /// Redoes the newest undone operation in `origin`'s repository.
 pub fn redo(app: &mut Tern, origin: &Origin) {
-	app.session.repos.with(&origin.root, |repo, notes| repo.redo(notes));
+	app.session
+		.repos
+		.with(&origin.root, |repo, notes| repo.redo(notes));
 	app.render();
 }
 
@@ -318,7 +327,9 @@ fn more_menu(app: &mut Tern, id: u64, ev: &mut Event) {
 			MenuItem::new("View staged changes")
 				.lead(Icon::Diff)
 				.on_click(move |app: &mut Tern| {
-					app.session.repos.with(&origin.root, |repo, _| repo.select_wip());
+					app.session
+						.repos
+						.with(&origin.root, |repo, _| repo.select_wip());
 					super::changes::show(app, &origin);
 					app.render();
 				}),

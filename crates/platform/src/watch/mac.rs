@@ -272,6 +272,9 @@ unsafe extern "C" fn callback(
 			}
 			let root = Path::new(std::ffi::OsStr::from_bytes(&context.root));
 			if flag & (USER_DROPPED | KERNEL_DROPPED | ROOT_CHANGED) != 0 {
+				if flag & (USER_DROPPED | KERNEL_DROPPED) != 0 {
+					tracing::warn!(flags = flag, "fsevents dropped events, rescanning");
+				}
 				batch.push(root, Kind::Rescan);
 				continue;
 			}
@@ -330,9 +333,13 @@ impl Files {
 impl Drop for Files {
 	fn drop(&mut self) {
 		self.stop.store(true, Ordering::Release);
-		let _ = register(self.kq.as_raw_fd(), &user_event(0, libc::NOTE_TRIGGER));
-		if let Some(thread) = self.thread.take() {
-			let _ = thread.join();
+		if let Err(error) = register(self.kq.as_raw_fd(), &user_event(0, libc::NOTE_TRIGGER)) {
+			tracing::warn!(error = %error, "cannot wake the kqueue thread");
+		}
+		if let Some(thread) = self.thread.take()
+			&& thread.join().is_err()
+		{
+			tracing::error!("the kqueue watch thread panicked");
 		}
 	}
 }
@@ -342,6 +349,7 @@ impl Drop for Files {
 fn run(kq: RawFd, set: &Mutex<FileSet<Kq>>, stop: &AtomicBool) {
 	// SAFETY: plain data.
 	let mut events: [libc::kevent; 32] = unsafe { mem::zeroed() };
+	tracing::debug!("kqueue watch thread started");
 	let mut timeout = set.lock().service();
 	loop {
 		let spec = timeout.map(|wait| libc::timespec {
@@ -362,12 +370,15 @@ fn run(kq: RawFd, set: &Mutex<FileSet<Kq>>, stop: &AtomicBool) {
 			)
 		};
 		if stop.load(Ordering::Acquire) {
+			tracing::debug!("kqueue watch thread exiting");
 			return;
 		}
 		if count < 0 {
-			if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+			let error = io::Error::last_os_error();
+			if error.kind() == io::ErrorKind::Interrupted {
 				continue;
 			}
+			tracing::warn!(error = %error, "kevent failed, the kqueue watch thread exits");
 			return;
 		}
 		let mut set = set.lock();
@@ -399,7 +410,10 @@ impl Kq {
 		change.filter = libc::EVFILT_VNODE;
 		change.flags = libc::EV_ADD | libc::EV_CLEAR;
 		change.fflags = fflags;
-		register(self.kq, &change).ok()?;
+		if let Err(error) = register(self.kq, &change) {
+			tracing::warn!(error = %error, "cannot register a kqueue watch");
+			return None;
+		}
 		// The descriptor lives until `unwatch` closes it.
 		mem::forget(fd);
 		Some(raw as Id)
@@ -432,7 +446,9 @@ impl Os for Kq {
 	}
 
 	fn wake(&self) {
-		let _ = register(self.kq, &user_event(0, libc::NOTE_TRIGGER));
+		if let Err(error) = register(self.kq, &user_event(0, libc::NOTE_TRIGGER)) {
+			tracing::warn!(error = %error, "cannot wake the kqueue thread");
+		}
 	}
 }
 

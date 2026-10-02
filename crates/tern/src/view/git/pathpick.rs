@@ -292,6 +292,7 @@ fn fill(app: &mut Tern, picker: &mut Picker) {
 /// Re-lists the completions of the picker at `input` (after the host set
 /// its text).
 pub fn refresh(app: &mut Tern, input: NodeId) {
+	let _span = tracing::trace_span!("git_path_complete").entered();
 	let Some(mut picker) = find(app, input).cloned() else {
 		return;
 	};
@@ -420,8 +421,7 @@ mod tests {
 	impl Tree {
 		/// Creates `dirs` (with `repos` holding a `.git`) and `files`.
 		fn new(tag: &str, dirs: &[&str], repos: &[&str], files: &[&str]) -> Self {
-			let root =
-				std::env::temp_dir().join(format!("git-pathpick-{tag}-{}", std::process::id()));
+			let root = std::env::temp_dir().join(format!("git-pathpick-{tag}-{}", std::process::id()));
 			let _ = std::fs::remove_dir_all(&root);
 			for dir in dirs.iter().chain(repos) {
 				std::fs::create_dir_all(root.join(dir)).unwrap();

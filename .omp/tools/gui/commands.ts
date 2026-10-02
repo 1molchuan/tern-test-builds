@@ -212,6 +212,21 @@ export function commands(z: Zod): Command[] {
          line: p => words('perf', p.mode),
       }),
       def({
+         name: 'trace',
+         tier: 'write',
+         description:
+            "Profile the app as a Chrome trace (open the file in ui.perfetto.dev). `start` records the process's spans and events (default every stencil_* span; `directives` like `stencil_ui=trace,warn` choose), `stop` finishes the file and returns its path, entry count and size; no mode: the file being recorded, if any.",
+         params: params({
+            mode: z.enum(['start', 'stop']).optional(),
+            directives: z.string().optional().describe('Filter directives for `start`: target=level pairs, comma-separated, no spaces'),
+         }),
+         line(p) {
+            if (p.directives !== undefined && p.mode !== 'start') throw new Error('trace: directives need mode start');
+            if (p.directives !== undefined && /\s/.test(p.directives)) throw new Error('trace: no whitespace allowed in directives');
+            return words('trace', p.mode, p.directives);
+         },
+      }),
+      def({
          name: 'resize',
          tier: 'write',
          description: 'Resize the viewport (headless) or window content (live) without a settle. Sends `resize W H`.',

@@ -217,6 +217,11 @@ const CONTROL: &[(&str, &str)] = &[
 		"frame timing: the summary, start, stop or restart it; since: the frames after `perf mark` \
 		 (`settled`: those up to the first that asked for no other)",
 	),
+	(
+		"trace [start [DIRECTIVES]|stop]",
+		"a Chrome trace of the process's spans and events, for ui.perfetto.dev: start one (default \
+		 every stencil_* span), stop it (its path, entries and size), bare: the one recording",
+	),
 	("resize W H", "the viewport or window content, without a settle"),
 	("thaw", "undo `freeze-anims`"),
 	("quit", "stop `serve` or close the app"),
@@ -236,6 +241,16 @@ const ENVIRONMENT: &[(&str, &str)] = &[
 		"STENCIL_PERF_NODES=1",
 		"`perf since` names the elements each frame restyled, laid out and wrote (headless)",
 	),
+	(
+		"STENCIL_LOG=DIRECTIVES",
+		"what the log file and stderr show, e.g. debug or warn,stencil_term=trace (default \
+		 warn,stencil=info to the file, warnings to stderr)",
+	),
+	(
+		"STENCIL_TRACE=1|DIRECTIVES",
+		"record a Chrome trace from launch into the log directory (`trace start` at run time)",
+	),
+	("STENCIL_LOG_DIR=DIR", "where logs and traces go (default ~/Library/Logs/<App> on macOS)"),
 ];
 
 /// How [`Writer::wrap`] paints a text.

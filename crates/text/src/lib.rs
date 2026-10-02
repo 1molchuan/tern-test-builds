@@ -25,6 +25,11 @@
 //! and emoji-presentation characters prefer color faces, VS15 and
 //! text-default characters outline ones) on either backend.
 //!
+//! Trace-level spans cover paragraph layout and shaping runs;
+//! font registration, loading and discovery use debug-level spans.
+//! Font matching diagnostics use the existing caches, never glyph-level
+//! events. Raster timing belongs to the renderer's glyph batch.
+//!
 //! Bidirectional reordering is not implemented: every run is shaped
 //! left-to-right.
 

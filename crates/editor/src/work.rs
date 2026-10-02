@@ -133,9 +133,11 @@ impl<T: Task> Job for Queued<T> {
 		if self.cancel.load(Ordering::Relaxed) {
 			return true;
 		}
+		let span = tracing::trace_span!("work_slice", task = std::any::type_name::<T>()).entered();
 		let budget = Budget::slice(Arc::clone(&self.cancel));
 		let finished = self.task.run(&budget, &mut self.out);
 		let published = !self.out.is_empty();
+		drop(span);
 		for out in self.out.drain(..) {
 			if self.tx.send(out).is_err() {
 				return true;
@@ -153,6 +155,7 @@ impl<T: Task> Job for Queued<T> {
 
 /// Queues `task`; `wake` is called whenever results land.
 pub fn spawn<T: Task>(task: T, wake: Waker) -> Handle<T::Out> {
+	tracing::trace!(task = std::any::type_name::<T>(), "task queued");
 	let (tx, rx) = kanal::unbounded();
 	let cancel = Arc::new(AtomicBool::new(false));
 	let done = Arc::new(AtomicBool::new(false));
@@ -209,6 +212,7 @@ fn shared() -> &'static Shared {
 /// over.
 #[cfg(not(target_arch = "wasm32"))]
 fn worker(shared: &'static Shared) {
+	tracing::debug!("work thread started");
 	loop {
 		let mut job = {
 			let mut jobs = shared.jobs.lock();

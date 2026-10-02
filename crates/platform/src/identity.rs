@@ -66,7 +66,11 @@ static IDENTITY: OnceLock<AppIdentity> = OnceLock::new();
 /// Sets the process's identity; call before [`run`](crate::run). Later
 /// calls are ignored (returns `false`).
 pub fn set_app_identity(identity: AppIdentity) -> bool {
-	IDENTITY.set(identity).is_ok()
+	let set = IDENTITY.set(identity).is_ok();
+	if !set {
+		tracing::debug!("the app identity was already set");
+	}
+	set
 }
 
 /// The identity from [`set_app_identity`], else one derived from the
@@ -74,6 +78,7 @@ pub fn set_app_identity(identity: AppIdentity) -> bool {
 pub fn app_identity() -> &'static AppIdentity {
 	IDENTITY.get_or_init(|| {
 		let exe = std::env::current_exe()
+			.inspect_err(|error| tracing::warn!(error = %error, "cannot find the executable"))
 			.ok()
 			.and_then(|path| {
 				path

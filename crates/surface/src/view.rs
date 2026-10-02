@@ -1034,6 +1034,7 @@ impl View {
 	/// last sync left them and nothing local waits: then it only drops
 	/// evicted image uploads and keeps a pinned `reveal` in view.
 	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
+		let _span = tracing::trace_span!("surface_apply", nodes = surface.doc().len()).entered();
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;
@@ -2438,6 +2439,7 @@ impl Mounted {
 /// Draws node `id` (see the module docs) and returns its element.
 fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 	let Some(node) = cx.doc().get(id) else {
+		tracing::debug!(id = id, "unknown surface node");
 		drop_node(cx.ui, cx.st, id);
 		return None;
 	};

@@ -45,6 +45,7 @@ impl SvgPostprocessor for PageLabels {
 	) -> RenderResult<Cow<'a, str>> {
 		let edits = {
 			let Ok(doc) = roxmltree::Document::parse(&svg) else {
+				tracing::warn!("the diagram's SVG does not parse; labels keep merman's layout");
 				return Ok(svg);
 			};
 			let mut edits = Vec::new();

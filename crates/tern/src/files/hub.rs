@@ -272,11 +272,23 @@ impl Notes {
 /// Removes the note files (`<id>.md`) in `dir` whose id is not in `keep`
 /// and that were not written for `age`.
 fn remove_orphans(dir: &Path, keep: &[String], age: Duration) {
-	let Ok(entries) = std::fs::read_dir(dir) else {
-		return;
+	let entries = match std::fs::read_dir(dir) {
+		Ok(entries) => entries,
+		Err(error) => {
+			if error.kind() != io::ErrorKind::NotFound {
+				tracing::warn!(path = %dir.display(), error = %error, "cannot list orphan notes");
+			}
+			return;
+		},
 	};
 	let now = std::time::SystemTime::now();
-	for entry in entries.filter_map(Result::ok) {
+	for entry in entries.filter_map(|entry| {
+		entry
+			.inspect_err(|error| {
+				tracing::warn!(path = %dir.display(), error = %error, "cannot inspect orphan note");
+			})
+			.ok()
+	}) {
 		let path = entry.path();
 		let Some(id) = path
 			.file_name()
@@ -291,9 +303,13 @@ fn remove_orphans(dir: &Path, keep: &[String], age: Duration) {
 		let old = entry
 			.metadata()
 			.and_then(|m| m.modified())
+			.inspect_err(|error| {
+				tracing::warn!(path = %path.display(), error = %error,
+					"cannot read orphan note metadata");
+			})
 			.is_ok_and(|at| now.duration_since(at).is_ok_and(|d| d >= age));
-		if old {
-			let _ = std::fs::remove_file(&path);
+		if old && let Err(error) = std::fs::remove_file(&path) {
+			tracing::warn!(path = %path.display(), error = %error, "cannot remove orphan note");
 		}
 	}
 }
@@ -368,9 +384,11 @@ impl Hub {
 		let thread = thread::Builder::new()
 			.name("tern-files-hub".into())
 			.spawn(move || {
+				tracing::info!("file hub started");
 				let mut state = State::new(back, pool, watch, journals, notes);
 				state.restore();
 				state.run(&rx);
+				tracing::info!("file hub stopped");
 			})?;
 		Ok(Self { tx, thread: Some(thread), next_conn: AtomicU64::new(IN_PROCESS) })
 	}
@@ -380,8 +398,10 @@ impl Hub {
 	/// process quitting calls it so the last second of typing survives.
 	pub fn flush(&self) {
 		let (done, wait) = kanal::unbounded();
-		if self.tx.send(Msg::Flush(done)).is_ok() {
-			let _ = wait.recv_timeout(FLUSH_WAIT);
+		if self.tx.send(Msg::Flush(done)).is_ok()
+			&& let Err(error) = wait.recv_timeout(FLUSH_WAIT)
+		{
+			tracing::error!(error = %error, "file hub flush did not finish");
 		}
 	}
 
@@ -443,7 +463,11 @@ fn watcher(tx: &Sender<Msg>) -> Option<stencil_platform::watch::FileWatch> {
 			.collect();
 		let _ = tx.send(Msg::Watch(paths));
 	});
-	watch::files(WATCH_LATENCY, sink).ok()
+	watch::files(WATCH_LATENCY, sink)
+		.inspect_err(|error| {
+			tracing::warn!(error = %error, "cannot watch open files");
+		})
+		.ok()
 }
 
 /// No per-file watching on this platform (iOS hosts no daemon).
@@ -493,9 +517,11 @@ impl Pool {
 				thread::Builder::new()
 					.name("tern-files-disk".into())
 					.spawn(move || {
+						tracing::debug!("file disk worker started");
 						while let Ok(job) = rx.recv() {
 							job();
 						}
+						tracing::debug!("file disk worker stopped");
 					})
 			})
 			.collect::<io::Result<_>>()?;
@@ -504,8 +530,10 @@ impl Pool {
 
 	/// Runs `job` on a worker.
 	fn run(&self, job: impl FnOnce() + Send + 'static) {
-		if let Some(tx) = &self.tx {
-			let _ = tx.send(Box::new(job));
+		if let Some(tx) = &self.tx
+			&& let Err(error) = tx.send(Box::new(job))
+		{
+			tracing::error!(error = %error, "file disk worker queue closed");
 		}
 	}
 
@@ -513,7 +541,9 @@ impl Pool {
 	fn finish(&mut self) {
 		self.tx = None;
 		for thread in self.threads.drain(..) {
-			let _ = thread.join();
+			if thread.join().is_err() {
+				tracing::error!("file disk worker panicked");
+			}
 		}
 	}
 }
@@ -966,6 +996,7 @@ impl State {
 	/// Takes every journal as a dirty buffer, then compares each with its
 	/// file.
 	fn restore(&mut self) {
+		let _span = tracing::debug_span!("file_hub_restore").entered();
 		let Some(dir) = &self.journals else {
 			return;
 		};
@@ -1064,6 +1095,7 @@ impl State {
 
 	/// Applies one message.
 	fn handle(&mut self, msg: Msg) {
+		let _span = tracing::trace_span!("file_hub_message").entered();
 		match msg {
 			Msg::Join(conn, access, sink) => {
 				self.conns.insert(conn, Conn { access, sink });
@@ -1084,6 +1116,7 @@ impl State {
 				self.saved(handle, version, conn, to, result);
 			},
 			Msg::Watch(paths) => {
+				tracing::debug!(count = paths.len(), "file watcher batch received");
 				let mut git = false;
 				for path in &paths {
 					if let Some(&handle) = self.paths.get(path) {
@@ -1216,6 +1249,7 @@ impl State {
 							true
 						});
 					if let Err(error) = result {
+						tracing::warn!(path = %path.display(), error = %error, "cannot read file range");
 						sink.send(Reply::Failed { id, error: error.into() });
 					}
 				});
@@ -1281,6 +1315,9 @@ impl State {
 				let (path, text, tx) = (entry.path.clone(), entry.text, self.tx.clone());
 				self.pool.run(move || {
 					let result = super::git::stage(&path, &hunk);
+					if let Err(error) = &result {
+						tracing::warn!(path = %path.display(), error = %error, "cannot stage file hunk");
+					}
 					let read = super::git::read(&[(path, text)]).pop().unwrap_or_default();
 					let _ = tx.send(Msg::Staged { handle, read, conn, result });
 				});
@@ -1351,7 +1388,10 @@ impl State {
 		};
 		let (path, exists) = match result {
 			Ok(resolved) => resolved,
-			Err(error) => return self.send(conn, Reply::Failed { id, error }),
+			Err(error) => {
+				tracing::warn!(id, error = %error, "cannot resolve file to open");
+				return self.send(conn, Reply::Failed { id, error });
+			},
 		};
 		let replica = self.replica();
 		if let Some(&handle) = self.paths.get(&path) {
@@ -1426,6 +1466,8 @@ impl State {
 		let loaded = match result {
 			Ok(loaded) => loaded,
 			Err(error) => {
+				tracing::warn!(id = handle, path = %entry.path.display(), error = %error,
+					"cannot load file");
 				self.forget(handle);
 				for waiter in waiters {
 					self.send(waiter.conn, Reply::Failed { id: waiter.id, error: error.clone() });
@@ -1433,6 +1475,8 @@ impl State {
 				return;
 			},
 		};
+		tracing::debug!(id = handle, path = %entry.path.display(), bytes = loaded.disk.size,
+			"file loaded");
 		entry.server = Server::new(loaded.rope.len());
 		entry.rope = loaded.rope;
 		entry.text = loaded.text;
@@ -1646,6 +1690,7 @@ impl State {
 
 	/// Sequences connection `conn`'s change and relays it.
 	fn edit(&mut self, conn: u64, handle: u64, base: u64, seq: u64, changes: ChangeSet) {
+		let _span = tracing::trace_span!("file_edit", id = handle, base, seq).entered();
 		if !self.may_edit(conn, handle) {
 			return;
 		}
@@ -1669,6 +1714,7 @@ impl State {
 		let changes = match transformed {
 			Ok(changes) => changes,
 			Err(error) => {
+				tracing::warn!(id = handle, error = %error, "file change is out of step");
 				let reason = format!("change out of step with the file: {error}");
 				return self.send(conn, Reply::Refused { handle, reason });
 			},
@@ -1715,6 +1761,7 @@ impl State {
 		self.pool.run(move || {
 			// A journal that cannot be written is retried after the next
 			// edit; the buffer itself is unaffected.
+			tracing::debug!(id = handle, bytes = rope.len(), "hot-exit journal scheduled");
 			let version = journal::write(&dir, &meta, &rope)
 				.is_ok()
 				.then_some(version);
@@ -1771,7 +1818,19 @@ impl State {
 		self.pool.run(move || {
 			let (to, result) = match job.run() {
 				Ok((target, written)) => ((!job.same).then_some(target), Ok(written)),
-				Err(error) => (None, Err(error)),
+				Err(error) => {
+					match &error {
+						SaveFailure::Changed(disk) => {
+							tracing::debug!(id = handle, path = %job.path.display(),
+								bytes = disk.size, "file save blocked by outside change");
+						},
+						SaveFailure::Error(error) => {
+							tracing::error!(id = handle, path = %job.path.display(),
+								error = %error, "cannot save file");
+						},
+					}
+					(None, Err(error))
+				},
 			};
 			let _ = tx.send(Msg::Saved { handle, version, conn, to, result });
 		});
@@ -1793,6 +1852,8 @@ impl State {
 		entry.saving = false;
 		match result {
 			Ok(written) => {
+				tracing::debug!(id = handle, path = %to.as_ref().unwrap_or(&entry.path).display(),
+					bytes = written.disk.size, "file saved");
 				entry.disk = Some(written.disk);
 				entry.clean = Some(version);
 				entry.restored = false;
@@ -1812,7 +1873,12 @@ impl State {
 						entry.save_at = None;
 						let note = from.clone();
 						self.pool.run(move || {
-							let _ = std::fs::remove_file(note);
+							if let Err(error) = std::fs::remove_file(&note)
+								&& error.kind() != io::ErrorKind::NotFound
+							{
+								tracing::warn!(path = %note.display(), error = %error,
+									"cannot remove exported note");
+							}
 						});
 					}
 					if let Some(dir) = &self.journals
@@ -1934,6 +2000,8 @@ impl State {
 				}
 			},
 			Check::Failed(error) => {
+				tracing::warn!(id = handle, path = %entry.path.display(), error = %error,
+					"cannot check file changes");
 				let failure = SaveFailure::Error(error);
 				self.broadcast(handle, &Reply::SaveFailed { handle, failure });
 			},
@@ -1955,6 +2023,7 @@ impl State {
 		if entry.seen == Some(outside) {
 			return;
 		}
+		tracing::debug!(id = handle, path = %entry.path.display(), "file has an outside conflict");
 		entry.seen = Some(outside);
 		let reply = outside.reply(handle, entry.version());
 		self.broadcast(handle, &reply);
@@ -2040,7 +2109,11 @@ impl State {
 			None => {
 				let file = self.notes.file(id);
 				self.pool.run(move || {
-					let _ = std::fs::remove_file(file);
+					if let Err(error) = std::fs::remove_file(&file)
+						&& error.kind() != io::ErrorKind::NotFound
+					{
+						tracing::warn!(path = %file.display(), error = %error, "cannot delete note");
+					}
 				});
 			},
 		}
@@ -2069,7 +2142,11 @@ impl State {
 		self.broadcast(handle, &reply);
 		self.forget(handle);
 		self.pool.run(move || {
-			let _ = std::fs::remove_file(file);
+			if let Err(error) = std::fs::remove_file(&file)
+				&& error.kind() != io::ErrorKind::NotFound
+			{
+				tracing::warn!(path = %file.display(), error = %error, "cannot delete open note");
+			}
 		});
 	}
 
@@ -2109,8 +2186,12 @@ impl State {
 			}
 		}
 		self.flush();
-		if self.notes.temporary {
-			let _ = std::fs::remove_dir_all(&self.notes.dir);
+		if self.notes.temporary
+			&& let Err(error) = std::fs::remove_dir_all(&self.notes.dir)
+			&& error.kind() != io::ErrorKind::NotFound
+		{
+			tracing::warn!(path = %self.notes.dir.display(), error = %error,
+				"cannot remove temporary note directory");
 		}
 	}
 
@@ -2118,6 +2199,7 @@ impl State {
 	/// are saved, other unsaved buffers journaled (a process quitting, the
 	/// hub stopping).
 	fn flush(&mut self) {
+		let _span = tracing::debug_span!("file_hub_flush", count = self.files.len()).entered();
 		let handles: Vec<u64> = self
 			.files
 			.iter()
@@ -2128,7 +2210,11 @@ impl State {
 			let entry = &self.files[&handle];
 			if entry.note.is_some() {
 				let version = entry.version();
-				let written = disk::save(&entry.path, encoding::encode(&entry.rope, &entry.text));
+				let written = disk::save(&entry.path, encoding::encode(&entry.rope, &entry.text))
+					.inspect_err(|error| {
+						tracing::error!(path = %entry.path.display(), error = %error,
+							"cannot flush note");
+					});
 				if let (Ok(written), Some(entry)) = (written, self.files.get_mut(&handle)) {
 					entry.disk = Some(written.disk);
 					entry.clean = Some(version);
@@ -2195,7 +2281,11 @@ struct Opener {
 /// Loads `path` as `handle`, streaming it to `opener` as it decodes (the
 /// last chunk is left for the hub thread to send).
 fn load(path: &Path, public: &str, handle: u64, opener: &Opener) -> Result<Loaded, Error> {
+	let open = tracing::debug_span!("file_open", path = %path.display()).entered();
 	let (mut blocks, stat) = Blocks::open(path)?;
+	drop(open);
+	let _span =
+		tracing::debug_span!("file_load", path = %path.display(), bytes = stat.size).entered();
 	match stat.kind {
 		EntryKind::File => {},
 		EntryKind::Dir => return Err(Error::Directory),
@@ -2313,6 +2403,9 @@ impl SaveJob {
 	/// Checks the disk did not change unseen, then writes: the file
 	/// written and how.
 	fn run(&self) -> Result<(PathBuf, disk::Written), SaveFailure> {
+		let _span = tracing::debug_span!("file_save", path = %self.path.display(),
+			bytes = self.rope.len())
+		.entered();
 		let failed = |error: io::Error| SaveFailure::Error(error.into());
 		if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty())
 			&& !dir.exists()
@@ -2375,6 +2468,9 @@ struct CheckJob {
 impl CheckJob {
 	/// Compares.
 	fn run(&self) -> Check {
+		let _span = tracing::trace_span!("file_check", path = %self.path.display(),
+			bytes = self.rope.len())
+		.entered();
 		let stat = match disk::stat(&self.path) {
 			Ok(stat) => stat,
 			Err(e) if e.kind() == io::ErrorKind::NotFound => return Check::Deleted,
@@ -2383,8 +2479,13 @@ impl CheckJob {
 		match self.kind {
 			CheckKind::Revert(encoding) => self.reload(encoding.unwrap_or(self.text.encoding)),
 			CheckKind::Restore => {
-				let Ok((stat, hash)) = disk::hash(&self.path) else {
-					return Check::Unchanged;
+				let (stat, hash) = match disk::hash(&self.path) {
+					Ok(value) => value,
+					Err(error) => {
+						tracing::warn!(path = %self.path.display(), error = %error,
+							"cannot compare recovered journal with file");
+						return Check::Unchanged;
+					},
 				};
 				let (_, ours) = disk::hash_pieces(encoding::encode(&self.rope, &self.text));
 				if ours == hash {
@@ -2436,7 +2537,11 @@ fn read_text(
 	path: &Path,
 	encoding: &'static Encoding,
 ) -> Result<(Rope, TextMeta, bool, Disk), Error> {
+	let open = tracing::trace_span!("file_reload_open", path = %path.display()).entered();
 	let (mut blocks, stat) = Blocks::open(path)?;
+	drop(open);
+	let _span =
+		tracing::trace_span!("file_reload", path = %path.display(), bytes = stat.size).entered();
 	if stat.kind != EntryKind::File {
 		return Err(if stat.kind == EntryKind::Dir {
 			Error::Directory

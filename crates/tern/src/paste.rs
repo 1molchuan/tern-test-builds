@@ -52,6 +52,7 @@ pub enum Paste {
 /// then confirm danger before size. A Windows line ending (CRLF) is one
 /// newline, never a control code.
 pub fn prepare(text: &str, actions: &PasteSettings, target: Target) -> Paste {
+	let _span = tracing::trace_span!("paste_prepare", bytes = text.len()).entered();
 	let mut text = text.replace("\r\n", "\n");
 	if actions.quote_urls_at_prompt && target.at_prompt && is_url(&text) {
 		text = crate::browse::quote(&text);

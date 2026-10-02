@@ -75,7 +75,9 @@ define_class!(
 					DialogResult::Open { files, blobs: Vec::new() }
 				},
 				Purpose::Export(temp) => {
-					let _ = std::fs::remove_file(temp);
+					if let Err(e) = std::fs::remove_file(temp) {
+						tracing::debug!(error = %e, "cannot remove the export file");
+					}
 					DialogResult::Written(Ok(true))
 				},
 			};
@@ -87,7 +89,9 @@ define_class!(
 			let result = match &self.ivars().purpose {
 				Purpose::Open => DialogResult::Open { files: Vec::new(), blobs: Vec::new() },
 				Purpose::Export(temp) => {
-					let _ = std::fs::remove_file(temp);
+					if let Err(e) = std::fs::remove_file(temp) {
+						tracing::debug!(error = %e, "cannot remove the export file");
+					}
 					DialogResult::Written(Ok(false))
 				},
 			};
@@ -174,6 +178,7 @@ pub fn open(
 	};
 	// SAFETY: `setAllowsMultipleSelection:` takes a `BOOL`.
 	let _: () = unsafe { msg_send![&*picker, setAllowsMultipleSelection: dialog.multiple] };
+	tracing::debug!(id = id.0, folders, multiple = dialog.multiple, "open dialog shown");
 	let delegate = PickerDelegate::new(mtm, id, view, Purpose::Open);
 	present(controller, &picker, &delegate);
 	id
@@ -219,6 +224,7 @@ pub fn save_file(
 	let url = match url {
 		Ok(url) => url,
 		Err(error) => {
+			tracing::warn!(error = %error, "cannot prepare the export file");
 			view.dispatch(Event::Dialog { id, result: DialogResult::Written(Err(error)) });
 			return id;
 		},
@@ -230,6 +236,7 @@ pub fn save_file(
 	let picker: Retained<UIDocumentPickerViewController> = unsafe {
 		msg_send![UIDocumentPickerViewController::alloc(mtm), initForExportingURLs: &*urls, asCopy: true]
 	};
+	tracing::debug!(id = id.0, "export dialog shown");
 	let delegate = PickerDelegate::new(mtm, id, view, Purpose::Export(path));
 	present(controller, &picker, &delegate);
 	id
@@ -258,6 +265,7 @@ pub fn message(
 			preferredStyle: uikit::ALERT_STYLE_ALERT
 		]
 	};
+	tracing::debug!(id = id.0, buttons = buttons.len(), "message box shown");
 	let action_class = AnyClass::get(c"UIAlertAction").expect("UIKit defines UIAlertAction");
 	let mut preferred = None;
 	for (button, label) in buttons.iter().enumerate() {

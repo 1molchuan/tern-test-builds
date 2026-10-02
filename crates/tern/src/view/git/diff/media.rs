@@ -331,9 +331,10 @@ pub fn state(app: &Tern, id: u64) -> serde_json::Value {
 		v.as_ref()
 			.map(|v| serde_json::json!({ "zoom": v.view.facts().zoom, "rect": v.view.image_rect() }))
 	};
-	surface(app, id).map_or(serde_json::Value::Null, |d| {
-		serde_json::json!({ "old": side(&d.media.old), "new": side(&d.media.new) })
-	})
+	surface(app, id).map_or(
+		serde_json::Value::Null,
+		|d| serde_json::json!({ "old": side(&d.media.old), "new": side(&d.media.new) }),
+	)
 }
 
 /// Image view `image` (a side's id, see [`owner`]) for

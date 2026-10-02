@@ -74,6 +74,7 @@ use crate::{
 /// grid inconsistent. See `unit_width`.
 #[must_use]
 pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usize)]) -> Vec<Line> {
+	let _span = tracing::trace_span!("reflow", lines = lines.len(), cols).entered();
 	let cols = cols.max(1);
 	let mut content_end = content_rows(lines.iter());
 	// blank row that does not continue the row above keeps that row, so a

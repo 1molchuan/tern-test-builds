@@ -91,11 +91,23 @@ impl Store {
 		}
 		self.loaded = true;
 		#[cfg(not(target_arch = "wasm32"))]
-		if let Some(dir) = &self.dir
-			&& let Ok(bytes) = std::fs::read(dir.join(FILE))
-			&& let Ok(doc) = serde_json::from_slice::<Doc>(&bytes)
-		{
-			self.doc = doc;
+		if let Some(dir) = &self.dir {
+			let path = dir.join(FILE);
+			let _span = tracing::debug_span!("filetree_state_load", path = %path.display()).entered();
+			match std::fs::read(&path) {
+				Ok(bytes) => match serde_json::from_slice::<Doc>(&bytes) {
+					Ok(doc) => self.doc = doc,
+					Err(error) => {
+						tracing::warn!(path = %path.display(), error = %error,
+							"cannot decode filetree state");
+					},
+				},
+				Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+				Err(error) => {
+					tracing::warn!(path = %path.display(), error = %error,
+						"cannot load filetree state");
+				},
+			}
 		}
 	}
 
@@ -163,24 +175,44 @@ impl Store {
 		self.dirty = None;
 		let Some(dir) = self.dir.clone() else { return };
 		self.doc.v = 1;
-		let Ok(text) = serde_json::to_vec_pretty(&self.doc) else {
-			return;
+		let text = match serde_json::to_vec_pretty(&self.doc) {
+			Ok(text) => text,
+			Err(error) => {
+				tracing::warn!(error = %error, "cannot encode filetree state");
+				return;
+			},
 		};
 		#[cfg(not(target_arch = "wasm32"))]
 		{
 			let write = move || {
-				let _ = std::fs::create_dir_all(&dir);
+				let _span = tracing::debug_span!("filetree_state_save", path = %dir.display(),
+					bytes = text.len())
+				.entered();
+				if let Err(error) = std::fs::create_dir_all(&dir) {
+					tracing::warn!(path = %dir.display(), error = %error,
+						"cannot create filetree state directory");
+				}
 				let tmp = dir.join(format!("{FILE}.tmp"));
-				if std::fs::write(&tmp, &text).is_ok() {
-					let _ = std::fs::rename(&tmp, dir.join(FILE));
+				match std::fs::write(&tmp, &text) {
+					Ok(()) => {
+						if let Err(error) = std::fs::rename(&tmp, dir.join(FILE)) {
+							tracing::warn!(path = %dir.display(), error = %error,
+								"cannot replace filetree state");
+						}
+					},
+					Err(error) => {
+						tracing::warn!(path = %tmp.display(), error = %error,
+							"cannot write filetree state");
+					},
 				}
 			};
 			if now {
 				write();
-			} else {
-				let _ = std::thread::Builder::new()
-					.name(String::from("files-save"))
-					.spawn(write);
+			} else if let Err(error) = std::thread::Builder::new()
+				.name(String::from("files-save"))
+				.spawn(write)
+			{
+				tracing::warn!(error = %error, "cannot start filetree state writer");
 			}
 		}
 		#[cfg(target_arch = "wasm32")]

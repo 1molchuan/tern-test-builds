@@ -165,6 +165,7 @@ pub fn profile() -> (String, String) {
 /// Shows the gate for the phase, rebuilding its card when what it shows
 /// changed; takes focus when it appears and gives it back when it goes.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("gate_sync").entered();
 	let key = (app.gate.phase.clone(), app.gate.handle.clone(), app.gate.url.clone());
 	if app.gate.shown.as_ref() == Some(&key) {
 		return;
@@ -437,6 +438,8 @@ pub fn sign_in(app: &mut Tern, prompt_login: bool) {
 /// [`sign_in`] on the desktop.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn start(app: &mut Tern, prompt_login: bool) {
+	let _span = tracing::debug_span!("sign_in").entered();
+	tracing::debug!("account sign in starting");
 	stop_waiting(app);
 	if prompt_login {
 		app.gate.handle = None;
@@ -463,6 +466,7 @@ fn start(app: &mut Tern, prompt_login: bool) {
 			app.gate.phase = Phase::Waiting;
 		},
 		Err(e) => {
+			tracing::warn!(error = %e, "cannot listen for account sign in");
 			app.gate.phase =
 				Phase::Failed(format!("Tern couldn't listen for the browser on 127.0.0.1: {e}"));
 		},
@@ -498,6 +502,7 @@ fn reopen(app: &mut Tern) {
 /// Signs out: the worker deletes the stored session and revokes its token
 /// (best effort), and the gate shows.
 pub fn sign_out(app: &mut Tern) {
+	tracing::debug!("account sign out requested");
 	if !signed_in(app) {
 		return;
 	}
@@ -537,6 +542,7 @@ pub fn launch(app: &mut Tern) {
 			}
 		},
 		Err(e) => {
+			tracing::warn!(error = %e, "cannot read saved sign in");
 			gate.phase = Phase::Failed(format!("Tern couldn't read your saved sign-in: {e}"));
 		},
 	}
@@ -562,7 +568,7 @@ pub fn attach(app: &mut Tern, wake: stencil_window::Wake) {
 			}
 			gate.worker = Some(worker);
 		},
-		Err(e) => eprintln!("tern: cannot start the account worker: {e}"),
+		Err(e) => tracing::error!(error = %e, "cannot start account worker"),
 	}
 }
 
@@ -604,8 +610,8 @@ pub fn poll(app: &mut Tern) {
 					app.gate.picture = None;
 					app.gate.phase = Phase::SignedOut;
 				},
-				Check::Unreachable(message) => {
-					eprintln!("tern: cannot check the Stencil session (kept): {message}");
+				Check::Unreachable(_) => {
+					tracing::warn!("cannot check account session; kept");
 				},
 			},
 			account::Event::SignIn { flow, outcome } if flow == app.gate.flow => {
@@ -620,6 +626,16 @@ pub fn poll(app: &mut Tern) {
 /// Applies how the current sign-in ended.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn finished(app: &mut Tern, outcome: SignIn) {
+	tracing::debug!(
+		kind = match &outcome {
+			SignIn::Canceled => "canceled",
+			SignIn::SignedIn { .. } => "signed_in",
+			SignIn::Waitlisted => "waitlisted",
+			SignIn::Failed(_) => "failed",
+			SignIn::TimedOut => "timed_out",
+		},
+		"account sign in finished"
+	);
 	let phase = match outcome {
 		// Canceling already went back.
 		SignIn::Canceled => return,
@@ -630,6 +646,7 @@ fn finished(app: &mut Tern, outcome: SignIn) {
 			let who = app.gate.handle.clone().unwrap_or_default();
 			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Signed in to Stencil", &who);
 			if let Some(error) = saved {
+				tracing::warn!(error = %error, "cannot store account sign in");
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,

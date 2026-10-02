@@ -212,6 +212,7 @@ impl Atlas {
 
 	/// Forgets every glyph (a new key space, e.g. a new font system).
 	pub fn clear(&mut self) {
+		tracing::debug!(glyphs = self.glyphs.len(), "clearing the glyph atlas");
 		self.glyphs.clear();
 		self.epoch += 1;
 		for sheet in [&mut self.mono, &mut self.color] {
@@ -299,6 +300,14 @@ impl Atlas {
 			return None;
 		}
 		let Some((page, x, y, evicted)) = sheet.alloc(w, h, frame) else {
+			if self.unplaced == 0 {
+				tracing::warn!(
+					width = w,
+					height = h,
+					color,
+					"no room in the glyph atlas: every page is in use"
+				);
+			}
 			self.unplaced += 1;
 			return None;
 		};
@@ -322,6 +331,7 @@ impl Atlas {
 			},
 		);
 		if let Some(p) = evicted {
+			tracing::debug!(page = p, color, "evicting a glyph atlas page");
 			self
 				.glyphs
 				.retain(|_, s| s.is_none_or(|s| s.color != color || s.page != p));

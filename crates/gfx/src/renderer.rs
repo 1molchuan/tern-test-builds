@@ -234,6 +234,7 @@ impl Buf {
 		if bytes <= self.cap {
 			return false;
 		}
+		tracing::debug!(buffer = self.label, from = self.cap, bytes, "growing a gpu buffer");
 		*self = Self::new(device, self.label, bytes.next_power_of_two(), self.usage);
 		true
 	}
@@ -453,6 +454,7 @@ const fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 fn shader(device: &wgpu::Device, label: &str, src: Cow<'static, str>) -> wgpu::ShaderModule {
+	let _span = tracing::debug_span!("shader", label, bytes = src.len()).entered();
 	device.create_shader_module(wgpu::ShaderModuleDescriptor {
 		label:  Some(label),
 		source: wgpu::ShaderSource::Wgsl(src),
@@ -484,6 +486,7 @@ struct PipelineDesc<'a> {
 }
 
 fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline {
+	let _span = tracing::debug_span!("pipeline", label = d.label, samples = d.samples).entered();
 	device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 		label:          Some(d.label),
 		layout:         Some(d.layout),
@@ -528,6 +531,7 @@ fn tex_bind(
 
 impl Pipelines {
 	fn new(device: &wgpu::Device) -> Self {
+		let _span = tracing::debug_span!("pipelines").entered();
 		let main_g0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 			label:   Some("stencil main g0"),
 			entries: &[
@@ -617,6 +621,7 @@ impl Raster {
 		filter_module: &wgpu::ShaderModule,
 		samples: u32,
 	) -> Self {
+		let _span = tracing::debug_span!("raster_pipelines", samples).entered();
 		let prim_module = sampled_shader(
 			device,
 			"stencil prim",
@@ -890,6 +895,12 @@ impl Renderer {
 		if samples == self.samples() && edge == self.edge && pixel_edge == self.pixel_edge {
 			return;
 		}
+		tracing::debug!(
+			samples,
+			previous_samples = self.samples(),
+			antialias = options.antialias,
+			"render options changed"
+		);
 		if samples != self.samples() {
 			let p = &self.pipes;
 			self.pipes.msaa = (samples > 1).then(|| {
@@ -991,6 +1002,8 @@ impl Renderer {
 	/// freed by [`Self::remove_image`] with the same size and format lends
 	/// its texture, so replacing a raster only writes texels.
 	pub fn upload_image(&mut self, gpu: &Gpu, image: &ImageData) -> ImageId {
+		let _span =
+			tracing::trace_span!("upload_image", width = image.width, height = image.height).entered();
 		let (format, bpp) = match image.format {
 			ImageFormat::Rgba8Premul => (wgpu::TextureFormat::Rgba8Unorm, 4),
 			ImageFormat::A8 => (wgpu::TextureFormat::R8Unorm, 1),
@@ -1079,6 +1092,7 @@ impl Renderer {
 				}
 			},
 			_ => {
+				tracing::debug!(width = w, height = h, "frame target created");
 				let t = create_target(device, &self.pipes.tex_layout, w, h);
 				self.timings.created += 1;
 				self.frame_target = Some((t, key));
@@ -1094,6 +1108,11 @@ impl Renderer {
 	/// that producer is replaced, e.g. a fresh document with its own
 	/// `FontSystem`, so reused keys cannot pick up the old glyphs or rasters.
 	pub fn reset_caches(&mut self) {
+		tracing::debug!(
+			layers = self.cache.len(),
+			images = self.images.len(),
+			"resetting the caches"
+		);
 		self.atlas.clear();
 		self.drop_rasters();
 	}
@@ -1101,6 +1120,11 @@ impl Renderer {
 	/// Drops every cached layer raster and backdrop result and redraws the
 	/// next frame in full.
 	fn drop_rasters(&mut self) {
+		tracing::debug!(
+			layers = self.cache.len(),
+			backdrops = self.backdrops.len(),
+			"dropping the layer rasters"
+		);
 		let entries: Vec<CacheEntry> = self.cache.drain().map(|(_, e)| e).collect();
 		for e in entries {
 			self.give_back(e.target);
@@ -1133,7 +1157,9 @@ impl Renderer {
 		clear: Rgba,
 	) -> Result<Presented, Error> {
 		let start = web_time::Instant::now();
+		let span = tracing::trace_span!("acquire").entered();
 		let acquired = surface.acquire(gpu)?;
+		drop(span);
 		self.timings.acquire_ms = ms_since(start);
 		let frame = match acquired {
 			Acquired::Texture(frame) => frame,
@@ -1145,7 +1171,9 @@ impl Renderer {
 		let (w, h) = (surface.config.width, surface.config.height);
 		self.draw_frame(gpu, &view, surface.config.format, [w, h], scene, glyphs, scale, clear);
 		let start = web_time::Instant::now();
+		let span = tracing::trace_span!("present").entered();
 		gpu.queue.present(frame);
+		drop(span);
 		self.timings.present_ms = ms_since(start);
 		self.end_frame();
 		Ok(Presented::Shown)
@@ -1167,6 +1195,7 @@ impl Renderer {
 		clear: Rgba,
 	) {
 		let (w, h) = (width_px.clamp(1, self.max_dim), height_px.clamp(1, self.max_dim));
+		let _span = tracing::trace_span!("render_offscreen", width = w, height = h).entered();
 		let format = wgpu::TextureFormat::Bgra8Unorm;
 		let stale = self
 			.offscreen
@@ -1218,14 +1247,17 @@ impl Renderer {
 		let ms = ms_since;
 		self.timings.created = 0;
 		let start = web_time::Instant::now();
+		let span = tracing::trace_span!("plan").entered();
 		let root = self.plan_frame(gpu, scene, glyphs, w, h, scale, clear);
 		let blit_params = self.push_fparams(FParams::new(fmode::COPY));
 		let mut encoder = gpu
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil frame") });
 		self.upload(gpu, &mut encoder);
+		drop(span);
 		self.timings.plan_ms = ms(start);
 		let start = web_time::Instant::now();
+		let span = tracing::trace_span!("encode").entered();
 		if let Some(timer) = &mut self.gpu_timer {
 			timer.select();
 		}
@@ -1266,6 +1298,7 @@ impl Renderer {
 		if let Some(timer) = &mut self.gpu_timer {
 			timer.submitted(gpu);
 		}
+		drop(span);
 		self.timings.encode_ms = ms(start);
 	}
 
@@ -1286,6 +1319,7 @@ impl Renderer {
 	) -> ImageId {
 		let w = width_px.clamp(1, self.max_dim);
 		let h = height_px.clamp(1, self.max_dim);
+		let _span = tracing::trace_span!("render_to_texture", width = w, height = h).entered();
 		let root = self.plan_frame(gpu, scene, glyphs, w, h, scale, clear);
 		let mut encoder = gpu
 			.device
@@ -1358,6 +1392,7 @@ impl Renderer {
 	) -> crate::Image {
 		let w = width_px.clamp(1, self.max_dim);
 		let h = height_px.clamp(1, self.max_dim);
+		let _span = tracing::trace_span!("render_to_image", width = w, height = h).entered();
 		let root = self.plan_frame(gpu, scene, glyphs, w, h, scale, clear);
 		let mut encoder = gpu
 			.device
@@ -1402,7 +1437,11 @@ impl Renderer {
 		slice.map_async(wgpu::MapMode::Read, move |r| {
 			let _ = tx.send(r.is_ok());
 		});
-		let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+		let readback_span = tracing::trace_span!("readback").entered();
+		if let Err(e) = gpu.device.poll(wgpu::PollType::wait_indefinitely()) {
+			tracing::warn!(error = %e, "waiting for the offscreen readback failed");
+		}
+		drop(readback_span);
 		let mut out =
 			crate::Image { width: w, height: h, pixels: vec![Rgba8::TRANSPARENT; (w * h) as usize] };
 		if rx.recv().unwrap_or(false)
@@ -1417,6 +1456,8 @@ impl Renderer {
 			}
 			drop(mapped);
 			readback.unmap();
+		} else {
+			tracing::warn!(width = w, height = h, "cannot map the offscreen readback buffer");
 		}
 		out
 	}
@@ -1674,6 +1715,7 @@ impl Renderer {
 	/// growing buffers as needed. (`Queue::write_buffer` would allocate a
 	/// fresh staging buffer per call and frame.)
 	fn upload(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
+		let _span = tracing::trace_span!("upload", prims = self.prims.len()).entered();
 		let device = &gpu.device;
 		if self.prims.is_empty() {
 			self.prims.push(Prim::default());

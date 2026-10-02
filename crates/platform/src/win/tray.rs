@@ -80,7 +80,11 @@ impl TrayIcon {
 	/// restarted) and asks for version-4 callbacks.
 	pub fn add(&self) {
 		if self.notify(NIM_ADD) {
-			self.notify(NIM_SETVERSION);
+			if !self.notify(NIM_SETVERSION) {
+				tracing::debug!("cannot set the tray icon version");
+			}
+		} else {
+			tracing::warn!("cannot add the tray icon");
 		}
 	}
 

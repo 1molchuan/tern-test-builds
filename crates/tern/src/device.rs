@@ -22,6 +22,7 @@ pub const PUBLIC_FILE: &str = "device.pub";
 /// When the store cannot be read or written, or holds a key that does not
 /// parse.
 pub fn key(secrets: &Secrets) -> io::Result<PrivateKey> {
+	let _span = tracing::debug_span!("device_key").entered();
 	if let Some(pem) = secrets.get(ACCOUNT).map_err(io::Error::other)? {
 		return PrivateKey::from_openssh(pem).map_err(io::Error::other);
 	}
@@ -37,6 +38,7 @@ pub fn key(secrets: &Secrets) -> io::Result<PrivateKey> {
 /// # Errors
 /// When the file cannot be read, is encrypted, or the store refuses it.
 pub fn import(secrets: &Secrets, path: &Path) -> io::Result<PrivateKey> {
+	let _span = tracing::debug_span!("device_key_import", path = %path.display()).entered();
 	let key = PrivateKey::read_openssh_file(path)
 		.map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
 	if key.is_encrypted() {

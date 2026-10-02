@@ -331,6 +331,7 @@ pub enum Inline<'a> {
 	reason = "options are passed by reference so new non-Copy options do not change the signature"
 )]
 pub fn parse<'a>(src: &'a str, opts: &Options) -> Document<'a> {
+	let _parse = tracing::trace_span!("markdown_parse", bytes = src.len()).entered();
 	block::parse(src, opts.skip_title, &Definitions::default(), None)
 }
 
@@ -344,6 +345,7 @@ pub fn parse<'a>(src: &'a str, opts: &Options) -> Document<'a> {
 	reason = "options are passed by reference so new non-Copy options do not change the signature"
 )]
 pub fn parse_with<'a>(src: &'a str, opts: &Options, defs: &Definitions) -> Document<'a> {
+	let _parse = tracing::trace_span!("markdown_parse", bytes = src.len()).entered();
 	block::parse(src, opts.skip_title, defs, None)
 }
 
@@ -358,6 +360,7 @@ pub fn parse_mapped<'a>(
 	opts: &Options,
 	defs: &Definitions,
 ) -> (Document<'a>, SourceMap) {
+	let _parse = tracing::trace_span!("markdown_parse", bytes = src.len()).entered();
 	let mut map = SourceMap::default();
 	let doc = block::parse(src, opts.skip_title, defs, Some(&mut map));
 	(doc, map)

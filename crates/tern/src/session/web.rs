@@ -93,6 +93,7 @@ impl Session {
 	/// pane, in its directory (no tab open: a tab of its own); it takes
 	/// focus. Returns its id.
 	pub fn new_browser(&mut self, url: &str) -> u64 {
+		tracing::debug!(kind = "browser", "browser block requested");
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id();
@@ -141,6 +142,7 @@ impl Session {
 	/// Opens a tab holding one browser block on `url`, in the focused
 	/// pane's directory; it takes focus. Returns its id.
 	pub fn new_browser_tab(&mut self, url: &str) -> u64 {
+		tracing::debug!(kind = "browser", "browser tab requested");
 		let cwd = self.start_dir();
 		let id = self.id();
 		self

@@ -130,6 +130,7 @@ fn next(port: HANDLE, millis: u32) -> Result<Option<Completion>, ()> {
 		return if error == WAIT_TIMEOUT {
 			Ok(None)
 		} else {
+			tracing::warn!(code = error, "cannot wait on the completion port");
 			Err(())
 		};
 	}
@@ -334,8 +335,10 @@ impl Drop for Tree {
 	fn drop(&mut self) {
 		self.shared.stop.store(true, Ordering::Release);
 		self.shared.port.wake();
-		if let Some(thread) = self.thread.take() {
-			let _ = thread.join();
+		if let Some(thread) = self.thread.take()
+			&& thread.join().is_err()
+		{
+			tracing::error!("the tree watch thread panicked");
 		}
 	}
 }
@@ -344,6 +347,7 @@ impl Drop for Tree {
 /// overflow asks for a rescan; a dead root (removed, access lost) asks for
 /// one too and is re-opened once it is back.
 fn run_tree(shared: &TreeShared, root: &Path, feed: &Feed, watch: Watch) {
+	tracing::debug!("tree watch thread started");
 	let port = shared.port.0;
 	let mut watch = Some(watch);
 	let mut path = PathBuf::new();
@@ -362,6 +366,7 @@ fn run_tree(shared: &TreeShared, root: &Path, feed: &Feed, watch: Watch) {
 		let Some(completion) = completion else {
 			// Timed out: look for the lost root again.
 			if let Ok(found) = Watch::open(root, port, ROOT, true, TREE_FILTER, TREE_WORDS) {
+				tracing::debug!(root = %root.display(), "the lost root is back");
 				watch = Some(found);
 				shared.live.store(true, Ordering::Release);
 				feed.push(root, Kind::Rescan);
@@ -377,6 +382,7 @@ fn run_tree(shared: &TreeShared, root: &Path, feed: &Feed, watch: Watch) {
 		current.pending = false;
 		let alive = match completion.error {
 			0 if completion.bytes == 0 => {
+				tracing::warn!("directory changes overflowed the buffer, rescanning the tree");
 				feed.push(root, Kind::Rescan);
 				true
 			},
@@ -403,12 +409,20 @@ fn run_tree(shared: &TreeShared, root: &Path, feed: &Feed, watch: Watch) {
 				true
 			},
 			ERROR_NOTIFY_ENUM_DIR => {
+				tracing::warn!("directory changes overflowed the buffer, rescanning the tree");
 				feed.push(root, Kind::Rescan);
 				true
 			},
-			_ => false,
+			code => {
+				tracing::warn!(code, "the tree watch read failed");
+				false
+			},
 		};
-		if !alive || current.arm().is_err() {
+		let failed = alive.then(|| current.arm()).and_then(Result::err);
+		if let Some(error) = &failed {
+			tracing::warn!(error = %error, "cannot re-arm the tree watch");
+		}
+		if !alive || failed.is_some() {
 			// The root went (or can no longer be read): report it, drop the
 			// handle so it can really go, and look for it again.
 			watch = None;
@@ -426,6 +440,7 @@ fn run_tree(shared: &TreeShared, root: &Path, feed: &Feed, watch: Watch) {
 			}
 		}
 	}
+	tracing::debug!("tree watch thread exiting");
 }
 
 /// Folder watches of files.
@@ -466,8 +481,10 @@ impl Drop for Files {
 	fn drop(&mut self) {
 		self.stop.store(true, Ordering::Release);
 		self.port.wake();
-		if let Some(thread) = self.thread.take() {
-			let _ = thread.join();
+		if let Some(thread) = self.thread.take()
+			&& thread.join().is_err()
+		{
+			tracing::error!("the file watch thread panicked");
 		}
 	}
 }
@@ -475,6 +492,7 @@ impl Drop for Files {
 /// The files' event loop: folder records become entry changes for the
 /// files they name; overflows re-check the folder's files.
 fn run_files(port: HANDLE, set: &Mutex<FileSet<Rdcw>>, stop: &AtomicBool) {
+	tracing::debug!("file watch thread started");
 	let mut names: Vec<u16> = Vec::new();
 	let mut ends: Vec<usize> = Vec::new();
 	loop {
@@ -515,7 +533,10 @@ fn run_files(port: HANDLE, set: &Mutex<FileSet<Rdcw>>, stop: &AtomicBool) {
 				});
 				None
 			},
-			0 | ERROR_NOTIFY_ENUM_DIR => Some(Change::Changed),
+			0 | ERROR_NOTIFY_ENUM_DIR => {
+				tracing::warn!("directory changes overflowed the buffer, rechecking the files");
+				Some(Change::Changed)
+			},
 			ERROR_OPERATION_ABORTED => continue,
 			_ => Some(Change::Gone),
 		};
@@ -546,6 +567,7 @@ fn run_files(port: HANDLE, set: &Mutex<FileSet<Rdcw>>, stop: &AtomicBool) {
 			Err(()) => break,
 		}
 	}
+	tracing::debug!("file watch thread exiting");
 }
 
 /// The `ReadDirectoryChangesW` side of [`FileSet`]: folder watches only

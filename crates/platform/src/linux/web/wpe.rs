@@ -337,9 +337,13 @@ impl Engine {
 				&& !gpu_disabled()
 				&& egl::display(caps.display)
 					.is_some_and(|display| (fdo.wpe_fdo_initialize_for_egl_display)(display));
+			if !gpu && caps.dmabuf && !gpu_disabled() {
+				tracing::warn!("WPE WebKit has no EGL on the host's connection, frames use shm");
+			}
 			if !gpu && !(fdo.wpe_fdo_initialize_shm)() {
 				return Err(String::from("WPEBackend-fdo cannot start"));
 			}
+			tracing::debug!(gpu, dmabuf = caps.dmabuf, "WPE WebKit loaded");
 		}
 		let glib = Glib::load(lib)?;
 		Ok(Self { glib, webkit, wpe_kit, new, wpe, fdo, sessions: RefCell::default() })
@@ -420,6 +424,11 @@ impl Engine {
 			pairs
 				.push(PasteboardPair { kind: string("text/html;charset=utf-8"), value: string(html) });
 		}
+		tracing::debug!(
+			bytes = text.len(),
+			html_bytes = html.map_or(0, str::len),
+			"web paste staged"
+		);
 		let mut map = PasteboardMap { pairs: pairs.as_ptr(), length: pairs.len() as u64 };
 		// SAFETY: libwpe copies the strings, which outlive the call.
 		unsafe {
@@ -443,6 +452,7 @@ impl Engine {
 		let ptr = |s: &Option<std::ffi::CString>| s.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
 		// SAFETY: NUL-terminated directories (or null: WebKit's defaults).
 		let session = unsafe { (self.wpe_kit.webkit_network_session_new)(ptr(&data), ptr(&cache)) };
+		tracing::debug!("web network session created");
 		self.sessions.borrow_mut().insert(name, session as usize);
 		session
 	}
@@ -763,12 +773,20 @@ fn sandbox_starts() -> Result<(), String> {
 	if off || elsewhere {
 		return Ok(());
 	}
+	let _span = tracing::debug_span!("web_sandbox_probe").entered();
+	let started = std::time::Instant::now();
 	let ran = Command::new("bwrap")
 		.args(["--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--unshare-all", "true"])
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.stderr(Stdio::null())
 		.status();
+	tracing::debug!(
+		program = "bwrap",
+		status = ?ran,
+		elapsed = ?started.elapsed(),
+		"sandbox probe finished"
+	);
 	if ran.is_ok_and(|status| status.success()) {
 		Ok(())
 	} else {
@@ -811,6 +829,7 @@ const fn modifiers(held: Held, buttons: Buttons) -> u32 {
 unsafe extern "C" fn backend_destroyed(data: *mut c_void) {
 	// SAFETY: `data` is the reference `Engine::page` handed over.
 	let state = unsafe { Rc::from_raw(data.cast::<State>()) };
+	tracing::debug!("WPE view backend destroyed");
 	// SAFETY: the live exportable, destroyed once.
 	unsafe { (state.fdo.wpe_view_backend_exportable_fdo_destroy)(state.exportable.get()) };
 }
@@ -820,6 +839,10 @@ unsafe extern "C" fn backend_destroyed(data: *mut c_void) {
 unsafe extern "C" fn export_buffer_resource(data: *mut c_void, resource: *mut c_void) {
 	// SAFETY: `data` is the callbacks' state, alive while the exportable is.
 	let state = unsafe { &*data.cast::<State>() };
+	static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+	if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+		tracing::warn!("WPE WebKit exported a wl_drm buffer, which is not shown");
+	}
 	// SAFETY: the live exportable and the resource it exported.
 	unsafe {
 		(state

@@ -187,6 +187,7 @@ pub fn handles(name: &str) -> bool {
 pub fn main() -> ExitCode {
 	let mut raw = std::env::args().skip(1);
 	let name = raw.next().unwrap_or_default();
+	let _span = tracing::debug_span!("script_command", kind = %name).entered();
 	let outcome = Args::parse(raw).map_err(Fail::Usage).and_then(|args| {
 		if args.has("--help") || args.words.iter().any(|w| w == "-h") {
 			return out(&usage(&name));

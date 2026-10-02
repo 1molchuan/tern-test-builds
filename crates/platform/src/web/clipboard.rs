@@ -115,6 +115,9 @@ pub fn paste(shared: &Shared, transfer: Option<DataTransfer>) {
 	let (window, document) = (shared.window.clone(), shared.document.clone());
 	wasm_bindgen_futures::spawn_local(async move {
 		let image = decode(&window, &document, &file).await;
+		if image.is_none() {
+			tracing::debug!("cannot decode the pasted image");
+		}
 		let Some(shared) = weak.upgrade() else {
 			return;
 		};
@@ -215,6 +218,7 @@ pub fn write(shared: &Shared, data: &ClipboardData) {
 		.filter(|clipboard| !clipboard.is_undefined())
 		.map(JsCast::unchecked_into::<web_sys::Clipboard>)
 	else {
+		tracing::debug!("the clipboard API is unavailable");
 		return;
 	};
 	let text = data.text.as_deref().unwrap_or_default();
@@ -230,7 +234,9 @@ pub fn write(shared: &Shared, data: &ClipboardData) {
 	};
 	// Awaiting settles the promise quietly when the browser refuses.
 	wasm_bindgen_futures::spawn_local(async move {
-		let _ = wasm_bindgen_futures::JsFuture::from(written).await;
+		if wasm_bindgen_futures::JsFuture::from(written).await.is_err() {
+			tracing::debug!("the browser refused the clipboard write");
+		}
 	});
 }
 

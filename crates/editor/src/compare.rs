@@ -97,6 +97,7 @@ impl Task for Diff {
 	type Out = Vec<Hunk>;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
+		let _span = tracing::debug_span!("compare_diff").entered();
 		out.push(hunks(&self.disk, &self.mine));
 		true
 	}

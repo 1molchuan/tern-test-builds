@@ -469,9 +469,13 @@ pub fn mount(app: &mut Tern) {
 
 /// Syncs the tabs and the status line.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("tabbar_sync").entered();
 	let rows = tab_rows(&app.session);
 	if app.tabbar.shown.as_ref() != Some(&rows) {
 		let before = app.tabbar.shown.take();
+		if before.as_ref().is_none_or(|old| old.len() != rows.len()) {
+			tracing::debug!(count = rows.len(), "tab views changed");
+		}
 		sync_tabs(app, &rows, before.as_deref());
 		app.tabbar.shown = Some(rows);
 	}
@@ -481,6 +485,7 @@ pub fn sync(app: &mut Tern) {
 /// Shows `#statusline` while the status bar is on (`html.tn-status`) and
 /// fills it: the focused pane's status, or the focused image block's facts.
 pub fn sync_line(app: &mut Tern) {
+	let _span = tracing::trace_span!("status_line").entered();
 	let html = app.ui.root();
 	app.ui
 		.toggle_class(html, "tn-status", app.session.status_bar());
@@ -539,6 +544,7 @@ fn sync_image(app: &mut Tern, facts: &stencil_editor::ImageFacts) {
 /// Marks the strip `.over` while its tabs overflow it (the studio layout
 /// fades its far edge); every frame, as the window resizes.
 pub fn follow(app: &mut Tern) {
+	let _span = tracing::trace_span!("tabbar_follow").entered();
 	let host = app.tabbar.tabs;
 	let over = {
 		let ([sw, sh], [cw, ch]) = (app.ui.scroll_size(host), app.ui.client_size(host));

@@ -317,6 +317,7 @@ impl Listener {
 							let Ok(reader) = stream.try_clone() else {
 								return;
 							};
+							let _span = tracing::debug_span!("open_request").entered();
 							let mut line = String::new();
 							if BufReader::new(reader.take(MAX_REQUEST))
 								.read_line(&mut line)
@@ -334,6 +335,11 @@ impl Listener {
 								},
 								Err(error) => {
 									reply.send(&Reply::Failed { error: format!("not a request: {error}") });
+									tracing::warn!(
+										line = error.line(),
+										column = error.column(),
+										"malformed open request"
+									);
 								},
 							}
 						});
@@ -372,6 +378,7 @@ impl Drop for Listener {
 /// # Errors
 /// When no Tern answers and none can be started, or it cannot open them.
 pub fn open(files: &[Target], place: Place, wait: bool, window: &str) -> io::Result<Opened> {
+	let _span = tracing::debug_span!("open_files", count = files.len(), wait).entered();
 	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
 	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
 		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
@@ -493,7 +500,14 @@ fn launch_window(dir: &Path) -> io::Result<()> {
 		use std::os::unix::process::CommandExt as _;
 		command.process_group(0);
 	}
-	command.spawn().map(drop)
+	command
+		.spawn()
+		.map(|child| {
+			tracing::debug!(program = "tern", pid = child.id(), "window process spawned");
+		})
+		.inspect_err(|error| {
+			tracing::error!(error = %error, "cannot spawn window process");
+		})
 }
 
 #[cfg(test)]

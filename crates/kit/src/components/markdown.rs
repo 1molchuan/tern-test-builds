@@ -483,6 +483,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 
 	/// Re-renders the document from `source`.
 	pub fn set_source(&mut self, ui: &mut Ui<A>, source: &str) {
+		let _span = tracing::trace_span!("markdown_set_source", bytes = source.len()).entered();
 		ui.clear_children(self.root);
 		let opts = Options { skip_title: self.skip_title };
 		let doc = stencil_markdown::parse_with(source, &opts, &self.defs);
@@ -583,6 +584,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// Appends `doc`'s blocks to `parent`.
 	pub fn build(mut self, parent: NodeId, doc: &Document<'_>) -> Built {
+		let _span = tracing::trace_span!("markdown_build", blocks = doc.blocks.len()).entered();
 		for block in &doc.blocks {
 			let el = self.block(parent, block);
 			if let Block::Heading { id, .. } = block {

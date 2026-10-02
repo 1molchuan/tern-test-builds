@@ -146,7 +146,9 @@ fn present(
 					OPEN.with_borrow_mut(|open| *open = None);
 					if let (Some(view), Some(parent)) = (target.load(), parent.load()) {
 						let anchor = Rect { x: at.x, y: at.y, width: 1.0, height: 1.0 };
-						let _ = share::share(&view, &parent, &data, anchor);
+						if let Err(e) = share::share(&view, &parent, &data, anchor) {
+							tracing::warn!(error = %e, "cannot share from the menu");
+						}
 						view.dispatch(Event::MenuClosed);
 					}
 				});

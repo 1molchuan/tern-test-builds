@@ -84,6 +84,7 @@ pub(super) enum ServerMsg {
 ///
 /// # Errors
 /// When the stream fails or ends, or the frame is larger than `max`.
+#[tracing::instrument(level = "trace", skip_all, name = "quic_read")]
 pub(super) async fn read_frame(
 	r: &mut (impl AsyncRead + Unpin),
 	max: usize,
@@ -101,6 +102,7 @@ pub(super) async fn read_frame(
 ///
 /// # Errors
 /// When the stream fails.
+#[tracing::instrument(level = "trace", skip_all, name = "quic_write", fields(bytes = payload.len()))]
 pub(super) async fn write_frame(
 	w: &mut (impl AsyncWrite + Unpin),
 	payload: &[u8],

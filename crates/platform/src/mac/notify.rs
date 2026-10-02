@@ -251,8 +251,17 @@ fn authorize(
 		.zip(MainThreadMarker::new())
 		.map(|(request, mtm)| MainThreadBound::new(request, mtm));
 	let held = Mutex::new(request);
-	let handler = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
+	let handler = RcBlock::new(move |granted: Bool, error: *mut NSError| {
 		let granted = granted.as_bool();
+		// SAFETY: the handler receives nil or a valid NSError.
+		if let Some(error) = unsafe { error.as_ref() } {
+			tracing::warn!(
+				error = %error.localizedDescription(),
+				"notification authorization failed"
+			);
+		} else if !granted {
+			tracing::debug!("notification authorization denied");
+		}
 		DENIED.store(!granted, Ordering::Relaxed);
 		let Some(request) = held.lock().take() else {
 			return;
@@ -271,8 +280,17 @@ fn authorize(
 				}
 			});
 			if wanted == Some(true) {
+				let posted = RcBlock::new(|error: *mut NSError| {
+					// SAFETY: the handler receives nil or a valid NSError.
+					if let Some(error) = unsafe { error.as_ref() } {
+						tracing::warn!(
+							error = %error.localizedDescription(),
+							"cannot post the notification"
+						);
+					}
+				});
 				UNUserNotificationCenter::currentNotificationCenter()
-					.addNotificationRequest_withCompletionHandler(&request, None);
+					.addNotificationRequest_withCompletionHandler(&request, Some(&posted));
 			}
 		});
 	});

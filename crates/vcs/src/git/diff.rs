@@ -28,6 +28,13 @@ struct FileChange {
 impl GitRepo {
 	/// Render changes as a git patch.
 	pub fn diff_text(&self, options: &DiffOptions) -> Result<String> {
+		let _span = tracing::debug_span!(
+			"diff_text",
+			files = options.files.len(),
+			cached = options.cached,
+			ranged = options.base.is_some()
+		)
+		.entered();
 		let repo = self.gix()?;
 		let changes = collect_changes(&repo, options)?;
 		let rendered = render_changes(

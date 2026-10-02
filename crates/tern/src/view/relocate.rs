@@ -59,13 +59,16 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		app.session.save_settings();
 	}
 	if button == Some(0) {
+		let _span = tracing::debug_span!("app_relocate").entered();
 		match asked.from.run().and_then(|dest| firstrun::open(&dest)) {
 			Ok(()) => {
+				tracing::info!("application relocated");
 				app.quit = true;
 				app.render();
 				return true;
 			},
 			Err(message) => {
+				tracing::warn!(error = %message, "cannot relocate application");
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,

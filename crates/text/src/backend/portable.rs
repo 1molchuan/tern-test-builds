@@ -218,6 +218,9 @@ fn light_hinter(
 	});
 	let options = HintingOptions { engine: engine.clone(), target: LIGHT };
 	HintingInstance::new(outlines, Size::new(px), LocationRef::new(&font.coords), options)
+		.inspect_err(|error| {
+			tracing::warn!(error = %error, size = px, "font hinting unavailable");
+		})
 }
 
 /// skrifa outline commands collected into a tiny-skia path.

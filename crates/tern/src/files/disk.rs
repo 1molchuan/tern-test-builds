@@ -89,6 +89,10 @@ impl Stat {
 		};
 		let mtime = meta
 			.modified()
+			.inspect_err(|error| {
+				tracing::debug!(path = %path.display(), error = %error,
+					"file modification time unavailable");
+			})
 			.ok()
 			.map_or(0, |t| match t.duration_since(UNIX_EPOCH) {
 				Ok(d) => i64::try_from(d.as_nanos()).unwrap_or(i64::MAX),
@@ -237,6 +241,7 @@ impl Blocks {
 
 /// The stat and content hash of `path`.
 pub fn hash(path: &Path) -> io::Result<(Stat, u64)> {
+	let _span = tracing::trace_span!("file_hash", path = %path.display()).entered();
 	let (mut blocks, stat) = Blocks::open(path)?;
 	while !blocks.next()?.1 {}
 	Ok((stat, blocks.finish()))
@@ -252,6 +257,8 @@ pub fn read_range(
 	piece: usize,
 	mut each: impl FnMut(u64, Vec<u8>, u64, bool) -> bool,
 ) -> io::Result<()> {
+	let _span =
+		tracing::debug_span!("file_read_range", path = %path.display(), bytes = len).entered();
 	let mut file = File::open(path)?;
 	let size = file.metadata()?.len();
 	let start = offset.min(size);
@@ -425,6 +432,7 @@ pub fn save<'a>(
 	path: &Path,
 	pieces: impl IntoIterator<Item = Cow<'a, [u8]>>,
 ) -> io::Result<Written> {
+	let _span = tracing::debug_span!("disk_save", path = %path.display()).entered();
 	let target = target(path)?;
 	let how = how(&target)?;
 	let dir = target
@@ -437,8 +445,11 @@ pub fn save<'a>(
 	if how == How::Replaced && !carry_over(&target, &file) {
 		// The old file's owner, mode or attributes would not survive a
 		// replacement.
+		tracing::warn!(path = %target.display(), "cannot preserve file metadata; saving in place");
 		drop(file);
-		let _ = fs::remove_file(&temp);
+		if let Err(error) = fs::remove_file(&temp) {
+			tracing::warn!(path = %temp.display(), error = %error, "cannot remove temporary save file");
+		}
 		return in_place(&target, pieces);
 	}
 	let written = (|| {
@@ -454,7 +465,12 @@ pub fn save<'a>(
 			Ok(Written { disk: stat(&target)?.disk(hash), how })
 		},
 		Err(e) => {
-			let _ = fs::remove_file(&temp);
+			if let Err(error) = fs::remove_file(&temp)
+				&& error.kind() != io::ErrorKind::NotFound
+			{
+				tracing::warn!(path = %temp.display(), error = %error,
+					"cannot remove failed save file");
+			}
 			Err(e)
 		},
 	}
@@ -636,8 +652,17 @@ fn replace(temp: &Path, target: &Path, how: How) -> io::Result<()> {
 /// sync a directory).
 #[cfg(unix)]
 fn sync_dir(dir: &Path) {
-	if let Ok(dir) = File::open(dir) {
-		let _ = dir.sync_all();
+	match File::open(dir) {
+		Ok(file) => {
+			if let Err(error) = file.sync_all() {
+				tracing::debug!(path = %dir.display(), error = %error,
+					"cannot sync saved file directory");
+			}
+		},
+		Err(error) => {
+			tracing::warn!(path = %dir.display(), error = %error,
+				"cannot open saved file directory for syncing");
+		},
 	}
 }
 

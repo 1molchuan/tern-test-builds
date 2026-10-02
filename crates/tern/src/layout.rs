@@ -304,6 +304,7 @@ impl Node {
 	/// Every pane's rectangle within `area` and every divider, in reading
 	/// order.
 	pub fn layout(&self, area: Rect) -> (Vec<(u64, Rect)>, Vec<Divider>) {
+		let _span = tracing::trace_span!("split_layout").entered();
 		let mut panes = Vec::new();
 		let mut dividers = Vec::new();
 		self.place(area, &mut panes, &mut dividers);
@@ -356,6 +357,7 @@ impl Node {
 	/// Clamps every split's ratio so each pane keeps `floor` (after the
 	/// tab shrank or the floor grew); true when any ratio changed.
 	pub fn fit(&mut self, floor: Floor) -> bool {
+		let _span = tracing::trace_span!("split_fit").entered();
 		self.fit_in(Rect::FULL, floor)
 	}
 

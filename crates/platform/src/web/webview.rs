@@ -96,9 +96,13 @@ pub fn create(shared: &Shared, url: &str, rect: Rect) -> WebViewId {
 		.canvas
 		.parent_node()
 		.is_some_and(|parent| parent.insert_before(&element, next.as_ref()).is_ok());
-	if !inserted && let Some(body) = shared.document.body() {
-		let _ = body.append_child(&element);
+	if !inserted
+		&& let Some(body) = shared.document.body()
+		&& let Err(e) = body.append_child(&element)
+	{
+		tracing::debug!(error = ?e, "cannot insert the web view frame");
 	}
+	tracing::debug!(id = ?id, "web view created");
 	let rank = shared.webviews.0.borrow().len() + 1;
 	let _ = element.style().set_property("z-index", &rank.to_string());
 	let frame =
@@ -336,6 +340,7 @@ pub fn destroy(shared: &Shared, id: WebViewId) {
 		};
 		frames.swap_remove(at)
 	};
+	tracing::debug!(id = ?id, "web view destroyed");
 	remove(frame);
 }
 

@@ -278,6 +278,7 @@ impl Watcher {
 			}
 		}
 		if error.code() != CANCELED && !plugin {
+			tracing::debug!(code = error.code(), "web view navigation failed");
 			let message = error.localizedDescription().to_string();
 			self.ivars().target.report(WebViewEvent::Failed(message));
 		}
@@ -364,6 +365,7 @@ impl WebView {
 		let (Some(worlds), Some(scripts)) =
 			(AnyClass::get(c"WKContentWorld"), AnyClass::get(c"WKUserScript"))
 		else {
+			tracing::warn!("WebKit script classes are missing; scrollbars are unchanged");
 			return;
 		};
 		let no_handler: Option<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>> = None;
@@ -609,6 +611,7 @@ impl WebViews {
 		let mtm = view.mtm();
 		let container = plain_view(mtm, frame(rect));
 		let tilt = plain_view(mtm, frame(rect));
+		tracing::debug!(id = ?id, "web view created");
 		let (web, watcher) = WebView::open(view, id, url, rect);
 		// SAFETY: `setClipsToBounds:` takes a BOOL, `addSubview:` a view.
 		unsafe {
@@ -707,6 +710,7 @@ impl WebViews {
 				return;
 			};
 			if image.is_null() {
+				tracing::debug!("web view snapshot failed");
 				return;
 			}
 			// SAFETY: WebKit hands a live `UIImage`; `CGImage` returns its
@@ -782,6 +786,7 @@ impl WebViews {
 
 	/// Removes web view `id`.
 	pub fn destroy(&mut self, id: WebViewId) {
+		tracing::debug!(id = ?id, "web view destroyed");
 		if let Some(at) = self.0.iter().position(|e| e.web.ivars().id == id) {
 			self.0.swap_remove(at).close();
 		}

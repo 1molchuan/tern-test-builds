@@ -46,13 +46,15 @@ use webview2_com::{
 	Microsoft::Web::WebView2::Win32::{
 		COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
 		COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
-		COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, COREWEBVIEW2_WEB_ERROR_STATUS,
-		COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-		CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_2,
-		ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
+		COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, COREWEBVIEW2_PROCESS_FAILED_KIND,
+		COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+		COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions,
+		ICoreWebView2, ICoreWebView2_2, ICoreWebView2Controller, ICoreWebView2Environment,
+		ICoreWebView2EnvironmentOptions, ICoreWebView2ProcessFailedEventArgs2,
 	},
 	NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
-	SourceChangedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
+	ProcessFailedEventHandler, SourceChangedEventHandler, WebResourceRequestedEventHandler,
+	take_pwstr,
 };
 use windows::{
 	Win32::{
@@ -186,6 +188,7 @@ impl WebViews {
 			web: None,
 			file: Rc::default(),
 		});
+		tracing::debug!(id = id.0, count = self.views.borrow().len(), "web view created");
 		let env = std::mem::replace(&mut *self.env.borrow_mut(), Env::Creating);
 		match env {
 			Env::Idle => start_environment(shared),
@@ -302,36 +305,52 @@ impl WebViews {
 			return;
 		};
 		drop(views);
+		let _span = tracing::debug_span!("webview_snapshot", id = id.0).entered();
 		// SAFETY: a stream over memory it owns and frees on release.
-		let Ok(stream) = (unsafe { CreateStreamOnHGlobal(HGLOBAL::default(), true) }) else {
-			return;
+		let stream = match unsafe { CreateStreamOnHGlobal(HGLOBAL::default(), true) } {
+			Ok(stream) => stream,
+			Err(e) => {
+				tracing::warn!(code = e.code().0, error = %e, "cannot create the capture stream");
+				return;
+			},
 		};
 		let stills = Arc::clone(&self.stills);
 		let hwnd = shared.hwnd() as isize;
 		let kept = stream.clone();
 		let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
-			if result.is_err() {
+			if let Err(e) = result {
+				tracing::debug!(id = id.0, error = %e, "web view capture failed");
 				return Ok(());
 			}
 			let Some(png) = stream_bytes(&kept) else {
+				tracing::warn!(id = id.0, "cannot read the web view capture");
 				return Ok(());
 			};
 			let stills = Arc::clone(&stills);
-			std::thread::spawn(move || {
-				let Some(still) = decode(&png) else {
-					return;
-				};
-				stills.lock().push((id, still));
-				// SAFETY: posting to the app's window, which drains the queue.
-				unsafe { PostMessageW(hwnd as _, WM_WEBVIEW, 0, 0) };
-			});
+			std::thread::Builder::new()
+				.name("stencil-webview-still".into())
+				.spawn(move || {
+					let _span =
+						tracing::debug_span!("webview_still_decode", id = id.0, bytes = png.len())
+							.entered();
+					let Some(still) = decode(&png) else {
+						return;
+					};
+					stills.lock().push((id, still));
+					// SAFETY: posting to the app's window, which drains the queue.
+					unsafe { PostMessageW(hwnd as _, WM_WEBVIEW, 0, 0) };
+				})
+				.expect("cannot spawn the web view still thread");
 			Ok(())
 		}));
 		// SAFETY: a live web view on its own thread; the handler runs later
 		// on this thread.
-		let _ = unsafe {
+		let started = unsafe {
 			web.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler)
 		};
+		if let Err(e) = started {
+			tracing::debug!(id = id.0, error = %e, "cannot start the web view capture");
+		}
 	}
 
 	/// Delivers the stills decoded meanwhile (`WM_WEBVIEW`).
@@ -365,7 +384,7 @@ impl WebViews {
 			return;
 		};
 		// SAFETY: a live web view on its own thread.
-		let _ = unsafe {
+		let result = unsafe {
 			match nav {
 				WebNav::Back => web.GoBack(),
 				WebNav::Forward => web.GoForward(),
@@ -373,6 +392,9 @@ impl WebViews {
 				WebNav::Stop => web.Stop(),
 			}
 		};
+		if let Err(e) = result {
+			tracing::debug!(id = id.0, nav = ?nav, error = %e, "web view navigation command failed");
+		}
 	}
 
 	/// Gives web view `id` keyboard focus, or hands it back to the window.
@@ -415,7 +437,10 @@ impl WebViews {
 		};
 		// SAFETY: a live controller on its own thread, called with no borrow
 		// held: its focus event reaches the app from here.
-		let _ = unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+		let moved = unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+		if let Err(e) = moved {
+			tracing::debug!(id = id.0, error = %e, "cannot move focus into the web view");
+		}
 	}
 
 	/// Removes web view `id`: hidden at once (giving the window the focus it
@@ -430,6 +455,7 @@ impl WebViews {
 			};
 			views.swap_remove(at)
 		};
+		tracing::debug!(id = id.0, "web view destroyed");
 		if holds_focus(entry.frame) {
 			shared.take_focus_back();
 		}
@@ -457,6 +483,7 @@ impl WebViews {
 	/// accelerator key that closes its own block) or an app callback.
 	pub fn reap(&self) {
 		let retired = std::mem::take(&mut *self.retired.borrow_mut());
+		let _span = tracing::debug_span!("webview_reap", count = retired.len()).entered();
 		for retired in &retired {
 			close(retired.controller.as_ref(), retired.frame);
 		}
@@ -465,6 +492,7 @@ impl WebViews {
 	/// Removes every web view (the window is going).
 	pub fn close_all(&self) {
 		let views = std::mem::take(&mut *self.views.borrow_mut());
+		let _span = tracing::debug_span!("webview_close_all", count = views.len()).entered();
 		for entry in &views {
 			close(entry.controller.as_ref(), Some(entry.frame));
 		}
@@ -480,9 +508,12 @@ fn load(web: &ICoreWebView2, id: WebViewId, file: &RefCell<Option<Scope>>, url: 
 	let target = scope
 		.as_ref()
 		.map_or_else(|| HSTRING::from(url), Scope::start);
+	tracing::debug!(id = id.0, local_file = scope.is_some(), "web view load");
 	*file.borrow_mut() = scope;
 	// SAFETY: a live web view on its own thread.
-	let _ = unsafe { web.Navigate(&target) };
+	if let Err(e) = unsafe { web.Navigate(&target) } {
+		tracing::debug!(id = id.0, code = e.code().0, error = %e, "web view navigation failed");
+	}
 }
 
 /// Closes a web view's `controller`, if it has one, and destroys its
@@ -493,7 +524,9 @@ fn close(
 ) {
 	if let Some(controller) = controller {
 		// SAFETY: a live controller on its own thread; closing ends it.
-		let _ = unsafe { controller.Close() };
+		if let Err(e) = unsafe { controller.Close() } {
+			tracing::debug!(error = %e, "cannot close the web view controller");
+		}
 	}
 	if let Some(frame) = frame {
 		// SAFETY: this thread's own child window, destroyed once.
@@ -532,7 +565,7 @@ fn frame_window(
 			RegisterClassW(&raw const class);
 			REGISTERED.set(true);
 		}
-		CreateWindowExW(
+		let frame = CreateWindowExW(
 			0,
 			FRAME_CLASS.0,
 			std::ptr::null(),
@@ -545,7 +578,14 @@ fn frame_window(
 			std::ptr::null_mut(),
 			instance,
 			std::ptr::null(),
-		)
+		);
+		if frame.is_null() {
+			tracing::warn!(
+				error = %std::io::Error::last_os_error(),
+				"cannot create the web view container window"
+			);
+		}
+		frame
 	}
 }
 
@@ -698,8 +738,9 @@ fn stream_bytes(stream: &windows::Win32::System::Com::IStream) -> Option<Vec<u8>
 
 /// A PNG still as premultiplied RGBA.
 fn decode(png: &[u8]) -> Option<WebViewSnapshot> {
-	let image =
-		stencil_image::decode(stencil_image::Format::Png, png, stencil_image::Limits::NONE).ok()?;
+	let image = stencil_image::decode(stencil_image::Format::Png, png, stencil_image::Limits::NONE)
+		.inspect_err(|e| tracing::warn!(error = %e, "cannot decode the web view capture"))
+		.ok()?;
 	let mut rgba = Vec::with_capacity(image.pixels.len() * 4);
 	for p in &image.pixels {
 		rgba.extend_from_slice(&p.premultiply().0);
@@ -718,6 +759,7 @@ fn report(shared: &Weak<Shared>, id: WebViewId, event: WebViewEvent) {
 /// Starts creating the window's environment; every web view waiting then
 /// gets its controller (or the failure).
 fn start_environment(shared: &Rc<Shared>) {
+	tracing::debug!("starting the web view environment");
 	let weak = Rc::downgrade(shared);
 	let data = crate::user::Env::current()
 		.state_dir(&crate::app_identity().id)
@@ -761,12 +803,19 @@ fn environment_ready(shared: &Rc<Shared>, env: windows::core::Result<ICoreWebVie
 		.collect();
 	match env {
 		Ok(env) => {
+			tracing::debug!(waiting = waiting.len(), "web view environment ready");
 			for &id in &waiting {
 				create_controller(shared, &env, id);
 			}
 			*shared.webviews.env.borrow_mut() = Env::Ready(env);
 		},
 		Err(error) => {
+			tracing::error!(
+				code = error.code().0,
+				error = %error,
+				waiting = waiting.len(),
+				"cannot create the web view environment"
+			);
 			let message = format!("WebView2 is unavailable: {}", error.message());
 			*shared.webviews.env.borrow_mut() = Env::Failed(message.clone());
 			let weak = Rc::downgrade(shared);
@@ -787,7 +836,15 @@ fn create_controller(shared: &Rc<Shared>, env: &ICoreWebView2Environment, id: We
 			let controller = result.and_then(|()| controller.ok_or_else(windows::core::Error::empty));
 			match controller {
 				Ok(controller) => attach(weak, id, controller),
-				Err(error) => report(weak, id, WebViewEvent::Failed(error.message())),
+				Err(error) => {
+					tracing::error!(
+						id = id.0,
+						code = error.code().0,
+						error = %error,
+						"cannot create the web view controller"
+					);
+					report(weak, id, WebViewEvent::Failed(error.message()));
+				},
 			}
 			Ok(())
 		},
@@ -806,6 +863,12 @@ fn create_controller(shared: &Rc<Shared>, env: &ICoreWebView2Environment, id: We
 	// this thread.
 	let started = unsafe { env.CreateCoreWebView2Controller(HWND(parent), &handler) };
 	if let Err(error) = started {
+		tracing::error!(
+			id = id.0,
+			code = error.code().0,
+			error = %error,
+			"cannot start creating the web view controller"
+		);
 		report(&weak, id, WebViewEvent::Failed(error.message()));
 	}
 }
@@ -827,28 +890,41 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 			.retire(&shared, Retired { controller: Some(controller), frame: None });
 	};
 	// SAFETY: a live controller on its own thread.
-	let Ok(web) = (unsafe { controller.CoreWebView2() }) else {
-		return;
+	let web = match unsafe { controller.CoreWebView2() } {
+		Ok(web) => web,
+		Err(e) => {
+			tracing::error!(
+				id = id.0,
+				code = e.code().0,
+				error = %e,
+				"the controller has no web view"
+			);
+			return;
+		},
 	};
 	let file = {
 		let views = shared.webviews.views.borrow();
 		let Some(entry) = views.iter().find(|e| e.id == id) else {
 			drop(views);
+			tracing::debug!(id = id.0, "web view destroyed before its controller arrived");
 			orphan(controller);
 			return;
 		};
 		Rc::clone(&entry.file)
 	};
-	if subscribe(weak, id, &controller, &web, file).is_err() {
+	if let Err(e) = subscribe(weak, id, &controller, &web, file) {
+		tracing::warn!(id = id.0, code = e.code().0, error = %e, "WebView2 refused its handlers");
 		report(weak, id, WebViewEvent::Failed(String::from("WebView2 refused its handlers")));
 	}
 	{
 		let mut views = shared.webviews.views.borrow_mut();
 		let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
 			drop(views);
+			tracing::debug!(id = id.0, "web view destroyed while attaching");
 			orphan(controller);
 			return;
 		};
+		tracing::debug!(id = id.0, "web view controller attached");
 		entry.controller = Some(controller);
 		entry.web = Some(web.clone());
 		place(entry, shared.scale.get());
@@ -935,6 +1011,22 @@ fn subscribe(
 		}
 		Ok(())
 	}));
+	let failed = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+		if let Some(args) = args {
+			let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+			let mut exit_code = 0_i32;
+			// SAFETY: plain reads of the event's arguments; the exit code is
+			// on a second interface, which older runtimes lack.
+			unsafe {
+				args.ProcessFailedKind(&mut kind)?;
+				if let Ok(args) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+					let _ = args.ExitCode(&mut exit_code);
+				}
+			}
+			tracing::warn!(id = id.0, kind = kind.0, exit_code, "web view process failed");
+		}
+		Ok(())
+	}));
 	let w = weak.clone();
 	let starting = NavigationStartingEventHandler::create(Box::new(move |_, _| {
 		report(&w, id, WebViewEvent::Progress(0.1));
@@ -956,6 +1048,7 @@ fn subscribe(
 				args.WebErrorStatus(&mut status)?;
 			}
 			if !success.as_bool() && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+				tracing::debug!(id = id.0, status = status.0, "web view navigation failed to load");
 				report(
 					&w,
 					id,
@@ -988,6 +1081,7 @@ fn subscribe(
 				args.Uri(&mut uri)?;
 				args.SetHandled(true)?;
 			}
+			tracing::debug!(id = id.0, "web view new window requested");
 			report(&w, id, WebViewEvent::NewWindow(take_pwstr(uri)));
 		}
 		Ok(())
@@ -1048,6 +1142,7 @@ fn subscribe(
 		web.add_NavigationCompleted(&completed, &mut token)?;
 		web.add_HistoryChanged(&changed, &mut token)?;
 		web.add_NewWindowRequested(&new_window, &mut token)?;
+		web.add_ProcessFailed(&failed, &mut token)?;
 		web.AddWebResourceRequestedFilter(&Scope::filter(id), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
 		web.add_WebResourceRequested(&resource, &mut token)?;
 		controller.add_GotFocus(&got, &mut token)?;

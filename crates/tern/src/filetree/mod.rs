@@ -483,7 +483,10 @@ fn ensure_backend(session: &mut Session, host: HostId) -> bool {
 			let config = stencil_files::worker::Config { trash, ..Default::default() };
 			match stencil_files::worker::Worker::start(config, wake) {
 				Ok(worker) => Backend::Local(worker),
-				Err(_) => return false,
+				Err(error) => {
+					tracing::warn!(host, error = %error, "cannot start filetree worker");
+					return false;
+				},
 			}
 		}
 		#[cfg(target_arch = "wasm32")]
@@ -736,6 +739,9 @@ pub fn poll(session: &mut Session) -> Option<Vec<Effect>> {
 			.map(|b| std::iter::from_fn(|| b.try_recv()).collect())
 			.unwrap_or_default();
 		changed |= !events.is_empty();
+		if !events.is_empty() {
+			tracing::debug!(host, count = events.len(), "filetree event batch received");
+		}
 		session.files.counts.0 += events.len() as u64;
 		// Listings gather into runs; anything else applies alone, in order.
 		let mut run = Vec::new();
@@ -787,6 +793,7 @@ fn apply_run(
 	view: View,
 	effects: &mut Vec<Effect>,
 ) {
+	let _span = tracing::trace_span!("filetree_listing_batch", host, count = run.len()).entered();
 	if run.len() <= SPLICED_RUN {
 		for event in run.drain(..) {
 			apply(session, host, event, view, Rows::Now, effects);
@@ -917,6 +924,9 @@ fn apply(
 			}
 			root.opened = true;
 			root.repo = repo;
+			if let Some(error) = &error {
+				tracing::warn!(host, path = %path.display(), error = %error, "cannot open filetree root");
+			}
 			root.error = error;
 			root.tree.set_statuses(StatusMap::default());
 			if root.error.is_some() {
@@ -970,6 +980,8 @@ fn apply(
 			listed(files, &dir, &full, view, rows, effects);
 		},
 		Event::Failed { dir, error } => {
+			tracing::warn!(host, path = %root.abs(&dir).display(), error = %error,
+				"cannot list filetree folder");
 			let Some(node) = root.tree.resolve(&dir) else {
 				return;
 			};
@@ -1200,6 +1212,7 @@ fn matches(
 	ms: f32,
 	effects: &mut Vec<Effect>,
 ) {
+	let _span = tracing::trace_span!("filetree_matches", count = items.len(), total).entered();
 	filter.total = total;
 	filter.indexed = indexed;
 	filter.done = done;
@@ -1343,12 +1356,14 @@ fn open_to(session: &mut Session, rel: RelPath, focus: bool) {
 
 /// Runs a file operation; its outcome arrives through [`poll`].
 pub fn run_op(session: &mut Session, op: Op, label: String, open: bool, rename: bool) {
+	let _span = tracing::debug_span!("filetree_operation").entered();
 	let Some(host) = session.files.root().map(|r| r.key.host) else {
 		return;
 	};
 	let files = &mut session.files;
 	files.next_op += 1;
 	let id = files.next_op;
+	tracing::debug!(id, host, "filetree operation requested");
 	files
 		.pending
 		.insert(id, Pending { host, kind: Step::Do, label, open, rename });
@@ -1390,6 +1405,17 @@ fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<E
 	};
 	let host = pending.host;
 	let ok = outcome.errors.is_empty();
+	tracing::debug!(
+		id,
+		host,
+		count = outcome.done.len(),
+		errors = outcome.errors.len(),
+		"filetree operation finished"
+	);
+	if let Some((path, error)) = outcome.errors.first() {
+		tracing::warn!(id, host, path = %path.display(), error = %error,
+			count = outcome.errors.len(), failures = ?outcome.errors, "filetree operation failed");
+	}
 	if let Some(record) = outcome.record.clone() {
 		let step = Undoable { host, record: record.clone(), label: pending.label.clone() };
 		match pending.kind {
@@ -1509,6 +1535,8 @@ fn lower_first(text: &str) -> String {
 
 /// Rebuilds every root's rows (a view setting changed).
 pub fn rebuild_rows(session: &mut Session) {
+	let _span =
+		tracing::trace_span!("filetree_refresh", count = session.files.roots.len()).entered();
 	let view = view_of(&session.settings.file_tree);
 	let opts = Files::opts(&session.settings.file_tree);
 	let files = &mut session.files;

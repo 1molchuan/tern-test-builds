@@ -13,27 +13,32 @@ use crate::HostError;
 /// Opens `url` in its default app (browser, mail client, a custom scheme's
 /// handler).
 pub fn open_url(url: &str) -> Result<(), HostError> {
+	let _span = tracing::debug_span!("open_url").entered();
 	let parsed = NSURL::URLWithString(&NSString::from_str(url))
 		.ok_or_else(|| HostError::Failed(format!("not a valid URL: {url}")))?;
 	if NSWorkspace::sharedWorkspace().openURL(&parsed) {
 		Ok(())
 	} else {
+		tracing::debug!("no application could open the url");
 		Err(HostError::Failed(format!("no application could open {url}")))
 	}
 }
 
 /// Opens `path` with its default app.
 pub fn open_path(path: &Path) -> Result<(), HostError> {
+	let _span = tracing::debug_span!("open_path").entered();
 	let url = existing(path)?;
 	if NSWorkspace::sharedWorkspace().openURL(&url) {
 		Ok(())
 	} else {
+		tracing::debug!(path = %path.display(), "no application could open the path");
 		Err(HostError::Failed(format!("no application could open {}", path.display())))
 	}
 }
 
 /// Opens Finder windows showing `path` selected.
 pub fn reveal_path(path: &Path) -> Result<(), HostError> {
+	let _span = tracing::debug_span!("reveal_path").entered();
 	let url = existing(path)?;
 	NSWorkspace::sharedWorkspace()
 		.activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));

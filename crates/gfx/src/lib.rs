@@ -246,13 +246,23 @@ impl Gpu {
 			.request_adapter(&wgpu::RequestAdapterOptions { power_preference, ..Default::default() })
 			.await?;
 		let info = GpuInfo::of(&adapter.get_info());
+		tracing::info!(
+			adapter = %info.name,
+			backend = info.backend,
+			driver = %info.driver,
+			software = info.software,
+			power_preference = ?power_preference,
+			max_texture_dimension_2d = adapter.limits().max_texture_dimension_2d,
+			timestamp_query = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY),
+			"gpu adapter"
+		);
 		// Without a GPU driver wgpu silently settles on a CPU rasterizer
 		// (lavapipe or llvmpipe on Linux), which is easy to land on by
 		// accident and makes every frame slow, so say so.
 		if info.software {
-			eprintln!(
-				"stencil-gfx: software rendering on {info}: no usable GPU driver, so every frame is \
-				 drawn on the CPU (on Linux, install Mesa's Vulkan driver for the GPU)"
+			tracing::warn!(
+				"software rendering on {info}: no usable GPU driver, so every frame is drawn on the \
+				 CPU (on Linux, install Mesa's Vulkan driver for the GPU)"
 			);
 		}
 		// The GL fallback is slower than Vulkan on the same GPU and easy to
@@ -260,9 +270,9 @@ impl Gpu {
 		// on NixOS).
 		#[cfg(target_os = "linux")]
 		if !info.software && adapter.get_info().backend == wgpu::Backend::Gl {
-			eprintln!(
-				"stencil-gfx: no Vulkan device (is libvulkan.so.1 and a Vulkan driver installed?); \
-				 rendering with {info}"
+			tracing::warn!(
+				"no Vulkan device (is libvulkan.so.1 and a Vulkan driver installed?); rendering with \
+				 {info}"
 			);
 		}
 		let (device, queue) = adapter
@@ -277,6 +287,13 @@ impl Gpu {
 				..Default::default()
 			})
 			.await?;
+		device.set_device_lost_callback(|reason, message| {
+			if reason == wgpu::DeviceLostReason::Destroyed {
+				tracing::debug!(%message, "gpu device destroyed");
+			} else {
+				tracing::error!(?reason, %message, "gpu device lost");
+			}
+		});
 		Ok(Self { instance, adapter, device, queue, info })
 	}
 
@@ -291,7 +308,9 @@ impl Gpu {
 	/// GPU.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn wait_idle(&self) {
-		let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+		if let Err(e) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
+			tracing::warn!(error = %e, "waiting for the gpu to go idle failed");
+		}
 	}
 }
 

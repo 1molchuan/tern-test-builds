@@ -120,6 +120,7 @@ pub fn install_app_icon(mtm: MainThreadMarker) {
 	let Some(icon) = crate::app_identity().icon else {
 		return;
 	};
+	let _span = tracing::debug_span!("install_app_icon", bytes = icon.icns.len()).entered();
 	let bundle = NSBundle::mainBundle();
 	let declared = ["CFBundleIconFile", "CFBundleIconName"]
 		.into_iter()
@@ -141,6 +142,7 @@ pub fn install_app_icon(mtm: MainThreadMarker) {
 		)
 	};
 	let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+		tracing::warn!("cannot decode the app icon");
 		return;
 	};
 	// SAFETY: the image is non-nil.

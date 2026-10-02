@@ -40,7 +40,9 @@ pub fn capture(
 	target: Target,
 	call: u64,
 ) -> Option<Result<WebAnswer, String>> {
+	let _span = tracing::debug_span!("web_capture", full, scale).entered();
 	if !(scale.is_finite() && scale > 0.0) {
+		tracing::debug!(scale, "capture refused: the scale is not positive");
 		return Some(Err(format!("capture: the scale must be positive, not {scale}")));
 	}
 	if !full {
@@ -59,16 +61,20 @@ pub fn capture(
 		let web = &*view;
 		let parts: Option<Vec<f64>> =
 			text.and_then(|t| t.split(',').map(|p| p.parse().ok()).collect());
-		let answer = match parts.as_deref() {
-			Some(&[width, height]) => {
-				let area = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, height));
-				snapshot(web, area, true, scale, format, target.clone(), call)
-			},
+		let answer = if let Some(&[width, height]) = parts.as_deref() {
+			let area = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, height));
+			snapshot(web, area, true, scale, format, target.clone(), call)
+		} else {
 			// SAFETY: WebKit hands a valid error or null.
-			_ => Some(Err(unsafe { error.as_ref() }.map_or_else(
+			let error = unsafe { error.as_ref() };
+			tracing::debug!(
+				code = error.map(|error| error.code()),
+				"cannot measure the page for a full capture"
+			);
+			Some(Err(error.map_or_else(
 				|| String::from("capture: the page's size is unknown"),
 				|error| format!("capture: {}", js_error(error)),
-			))),
+			)))
 		};
 		if let Some(result) = answer {
 			target.report(WebViewEvent::Answer { call, result });
@@ -101,6 +107,7 @@ fn snapshot(
 	let width = (area.size.width * scale).round();
 	let height = (area.size.height * scale).round();
 	if width < 1.0 || height < 1.0 || width * height > MAX_PIXELS {
+		tracing::debug!(width, height, "capture refused: the image is out of range");
 		return Some(Err(format!("capture: a {width}×{height} px image is out of range")));
 	}
 	let mtm = web.mtm();
@@ -132,6 +139,9 @@ fn snapshot(
 			// SAFETY: WebKit calls the block on the main thread.
 			let mtm = unsafe { MainThreadMarker::new_unchecked() };
 			// SAFETY: WebKit hands a valid error or null.
+			let code = unsafe { error.as_ref() }.map(|error| error.code());
+			tracing::debug!(code, "the page gave no capture image");
+			// SAFETY: WebKit hands a valid error or null.
 			let message = unsafe { error.as_ref() }.map_or_else(
 				|| String::from("capture: the page gave no image"),
 				|error| format!("capture: {}", error.localizedDescription()),
@@ -145,8 +155,15 @@ fn snapshot(
 			DispatchQoS::UserInitiated,
 		))
 		.exec_async(move || {
+			let span = tracing::debug_span!("capture_encode", width, height).entered();
 			let result = encode(&cg, width as usize, height as usize, format)
 				.ok_or_else(|| String::from("capture: the image could not be encoded"));
+			drop(span);
+			if let Ok(WebAnswer::Image { data, .. }) = &result {
+				tracing::debug!(bytes = data.len(), width, height, "capture encoded");
+			} else {
+				tracing::warn!(width, height, "cannot encode the capture");
+			}
 			DispatchQueue::main().exec_async(move || {
 				// SAFETY: this closure runs on the main queue.
 				let mtm = unsafe { MainThreadMarker::new_unchecked() };
@@ -208,12 +225,22 @@ fn encode(
 /// The whole document of `web`'s page as a PDF, answered to `target` as
 /// call `call`.
 pub fn pdf(web: &WKWebView, target: Target, call: u64) {
+	let _span = tracing::debug_span!("web_pdf").entered();
 	let done = RcBlock::new(move |data: *mut NSData, error: *mut NSError| {
 		// SAFETY: WebKit hands valid data or null, and an error or null.
 		let result = match unsafe { (data.as_ref(), error.as_ref()) } {
-			(Some(data), _) => Ok(WebAnswer::Pdf(data.to_vec())),
-			(None, Some(error)) => Err(format!("pdf: {}", error.localizedDescription())),
-			(None, None) => Err(String::from("pdf: the page gave no document")),
+			(Some(data), _) => {
+				tracing::debug!(bytes = data.len(), "pdf created");
+				Ok(WebAnswer::Pdf(data.to_vec()))
+			},
+			(None, Some(error)) => {
+				tracing::debug!(code = error.code(), "cannot create the pdf");
+				Err(format!("pdf: {}", error.localizedDescription()))
+			},
+			(None, None) => {
+				tracing::debug!("the page gave no pdf");
+				Err(String::from("pdf: the page gave no document"))
+			},
 		};
 		target.report(WebViewEvent::Answer { call, result });
 	});

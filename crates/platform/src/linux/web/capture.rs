@@ -57,7 +57,9 @@ pub fn capture(
 	format: ImageEncoding,
 	call: u64,
 ) -> Option<Result<WebAnswer, String>> {
+	let _span = tracing::debug_span!("web_capture", full, scale).entered();
 	if !(scale.is_finite() && scale > 0.0) {
+		tracing::debug!(scale, "capture refused: the scale is not positive");
 		return Some(Err(format!("capture: the scale must be positive, not {scale}")));
 	}
 	let this = Rc::downgrade(inner);
@@ -68,6 +70,7 @@ pub fn capture(
 		let still = match still {
 			Ok(still) => still,
 			Err(why) => {
+				tracing::warn!(error = %why, full, "web capture failed");
 				inner.answer(call, Err(why));
 				return;
 			},
@@ -84,16 +87,26 @@ pub fn capture(
 		let width = (area.width * scale).round();
 		let height = (area.height * scale).round();
 		if width < 1.0 || height < 1.0 || width * height > MAX_PIXELS {
+			tracing::debug!(width, height, "capture refused: the image is out of range");
 			inner.answer(call, Err(format!("capture: a {width}×{height} px image is out of range")));
 			return;
 		}
 		let this = Rc::downgrade(&inner);
 		inner.glib.off_main(
 			move || {
+				let _span = tracing::debug_span!(
+					"web_capture_encode",
+					width = width as u32,
+					height = height as u32
+				)
+				.entered();
 				let pixels = resample(&still, area, width as u32, height as u32);
 				encode(&pixels, width as u32, height as u32, format)
 			},
 			move |result| {
+				if let Err(e) = &result {
+					tracing::warn!(error = %e, "web capture failed");
+				}
 				if let Some(inner) = this.upgrade() {
 					inner.answer(call, result);
 				}
@@ -105,7 +118,11 @@ pub fn capture(
 
 /// The whole document as a PDF, answered as call `call`.
 pub fn pdf(inner: &Rc<Inner>, call: u64) -> Option<Result<WebAnswer, String>> {
-	let gone = || Some(Err(String::from("pdf: the page is gone")));
+	let _span = tracing::debug_span!("web_pdf").entered();
+	let gone = || {
+		tracing::debug!("pdf refused: the page is gone");
+		Some(Err(String::from("pdf: the page is gone")))
+	};
 	let Some(web) = inner.web.upgrade() else {
 		return gone();
 	};
@@ -123,15 +140,24 @@ pub fn pdf(inner: &Rc<Inner>, call: u64) -> Option<Result<WebAnswer, String>> {
 				Ok(still) => {
 					let this = Rc::downgrade(&inner);
 					inner.glib.off_main(
-						move || raster_pdf(&still),
+						move || {
+							let _span = tracing::debug_span!("web_pdf_raster").entered();
+							raster_pdf(&still)
+						},
 						move |result| {
+							if let Err(e) = &result {
+								tracing::warn!(error = %e, "web pdf failed");
+							}
 							if let Some(inner) = this.upgrade() {
 								inner.answer(call, result);
 							}
 						},
 					);
 				},
-				Err(why) => inner.answer(call, Err(why.replacen("capture", "pdf", 1))),
+				Err(why) => {
+					tracing::warn!(error = %why, "web pdf failed");
+					inner.answer(call, Err(why.replacen("capture", "pdf", 1)));
+				},
 			}
 		});
 		return None;
@@ -143,9 +169,14 @@ pub fn pdf(inner: &Rc<Inner>, call: u64) -> Option<Result<WebAnswer, String>> {
 	page.print_pdf(&path, move |result| {
 		let result = result.and_then(|()| {
 			let data = std::fs::read(&file).map_err(|e| format!("pdf: {e}"));
-			let _ = std::fs::remove_file(&file);
+			if let Err(e) = std::fs::remove_file(&file) {
+				tracing::debug!(error = %e, "cannot remove the printed pdf");
+			}
 			data.map(WebAnswer::Pdf)
 		});
+		if let Err(e) = &result {
+			tracing::warn!(error = %e, "web pdf failed");
+		}
 		if let Some(inner) = this.upgrade() {
 			inner.answer(call, result);
 		}

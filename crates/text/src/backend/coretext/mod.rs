@@ -169,10 +169,16 @@ pub fn family_font(name: &str, weight: f32, italic: bool) -> Option<CFRetained<C
 /// The installed family whose [`family_key`] is `key`, spelled as CoreText
 /// lists it.
 fn installed_family(key: &str) -> Option<String> {
+	let _span = tracing::debug_span!("font_discovery").entered();
+	let start = std::time::Instant::now();
 	// SAFETY: plain CoreText query returning an array of CFStrings.
 	let names = unsafe { CTFontManagerCopyAvailableFontFamilyNames() };
 	// SAFETY: the array holds only CFStrings.
 	let names = unsafe { names.cast_unchecked::<CFString>() };
+	static LOGGED: std::sync::Once = std::sync::Once::new();
+	LOGGED.call_once(|| {
+		tracing::info!(count = names.len(), elapsed = ?start.elapsed(), "font database loaded");
+	});
 	names
 		.iter()
 		.map(|name| name.to_string())
@@ -356,13 +362,19 @@ fn system_face(fonts: &mut FontSystem, font: CFRetained<CTFont>) -> Option<FaceI
 	if let Some(&id) = fonts.by_postscript.get(&postscript) {
 		return Some(id);
 	}
+	let _span = tracing::debug_span!("font_load", family = %postscript).entered();
 	let data = sfnt_from_tables(&font);
 	let italic = is_italic(&font);
 	let color = is_color(&font);
 	let apple_ui = postscript.starts_with('.');
 	let handle = FaceHandle { ct: Some(Cf(font)), cg: None };
-	let face = Face::new(data, 0, None, italic, apple_ui, Some(color), handle).ok()?;
+	let face = Face::new(data, 0, None, italic, apple_ui, Some(color), handle)
+		.map_err(|error| {
+			tracing::warn!(family = %postscript, error = %error, "cannot parse CoreText font");
+		})
+		.ok()?;
 	let id = fonts.push_face(face);
+	tracing::debug!(id, family = %postscript, "fallback font loaded");
 	fonts.by_postscript.insert(postscript, id);
 	Some(id)
 }

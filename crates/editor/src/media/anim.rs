@@ -119,6 +119,7 @@ impl Task for AheadTask {
 	type Out = Ahead;
 
 	fn run(&mut self, budget: &Budget, out: &mut Vec<Ahead>) -> bool {
+		let _span = tracing::trace_span!("anim_decode_ahead", want = self.want).entered();
 		while self.want > 0 {
 			let frames = match &mut self.frames {
 				Some(frames) => frames,

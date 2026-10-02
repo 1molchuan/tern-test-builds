@@ -237,7 +237,7 @@ fn remember(spec: &HostSpec, known: &KnownHosts, pinned: Option<&str>, seen: Opt
 		&& pinned != Some(fingerprint.as_str())
 		&& let Err(error) = known.trust(&spec.authority(), &fingerprint)
 	{
-		eprintln!("tern: could not pin {spec}'s key: {error}");
+		tracing::warn!(error = %error, "cannot pin remote host key");
 	}
 }
 
@@ -336,6 +336,7 @@ fn backoff(attempt: u32) -> Duration {
 impl Link {
 	/// Connects, reports the first handshake on `first`, then pumps and
 	/// reconnects until the client is gone, detaches or the host refuses.
+	#[tracing::instrument(level = "debug", skip_all, name = "remote_client")]
 	async fn run(
 		self,
 		shared: Weak<Shared>,
@@ -352,6 +353,7 @@ impl Link {
 		let mut session = match self.establish(&dialer, &shared).await {
 			Ok((session, welcome)) => {
 				let _ = first.send(Ok(welcome));
+				tracing::info!("remote client connected");
 				session
 			},
 			Err(error) => {
@@ -361,8 +363,12 @@ impl Link {
 		};
 		loop {
 			let lost = match self.pump(&mut session, &shared, &mut requests).await {
-				Pumped::Lost(why) => why,
+				Pumped::Lost(why) => {
+					tracing::warn!("remote connection lost");
+					why
+				},
 				Pumped::Done => {
+					tracing::info!("remote client disconnected");
 					session.conn.close(0, b"bye");
 					// The shared iroh endpoint sends the close on its own.
 					if let Dialer::Direct { endpoint, .. } = &dialer {
@@ -385,8 +391,10 @@ impl Link {
 
 	/// How to reach the host: the process's iroh endpoint for an endpoint
 	/// id, else an endpoint of the link's own for the host's address family.
+	#[tracing::instrument(level = "debug", skip_all, name = "remote_dialer")]
 	async fn dialer(&self) -> Result<Dialer, ConnectError> {
 		if let Some(id) = self.spec.endpoint_id() {
+			tracing::debug!(kind = "iroh", "remote dialer selected");
 			let id = iroh::EndpointId::from_bytes(&id)
 				.map_err(|e| ConnectError::Protocol(format!("{}: {e}", self.spec.host)))?;
 			let client = tokio::task::spawn_blocking(overlay::client)
@@ -395,6 +403,7 @@ impl Link {
 				.map_err(|e| ConnectError::Unreachable(format!("iroh: {e}")))?;
 			return Ok(Dialer::Iroh { client, id });
 		}
+		tracing::debug!(kind = "quic", "remote dialer selected");
 		let v6 = self.spec.host.contains(':');
 		let endpoint = noq::Endpoint::client(if v6 {
 			SocketAddr::from(([0u16; 8], 0))
@@ -457,6 +466,7 @@ impl Link {
 	/// Tries again with backoff until it works, the host refuses for good
 	/// (`None` after [`LinkState::Failed`] and [`Update::Lost`]), or the
 	/// client is gone.
+	#[tracing::instrument(level = "debug", skip_all, name = "remote_reconnect")]
 	async fn reconnect(
 		&self,
 		dialer: &Dialer,
@@ -466,6 +476,7 @@ impl Link {
 	) -> Option<Session> {
 		self.rtt.store(0, Ordering::Relaxed);
 		for attempt in 1.. {
+			tracing::debug!(attempt, "reconnecting remote client");
 			{
 				let state = shared.upgrade()?;
 				state.push(Update::Link(LinkState::Reconnecting { attempt, error: error.clone() }));
@@ -496,12 +507,14 @@ impl Link {
 					}
 					state.resubscribe();
 					state.reopen_trees();
+					tracing::info!("remote client reconnected");
 					state.push(Update::Link(LinkState::Connected));
 					state.wake();
 					return Some(session);
 				},
 				Err(failure) if failure.fatal() => {
 					let state = shared.upgrade()?;
+					tracing::warn!(kind = ?std::mem::discriminant(&failure), "remote reconnect refused");
 					state.push(Update::Link(LinkState::Failed(failure.to_string())));
 					state.end_feed();
 					state.push(Update::Lost);
@@ -516,6 +529,7 @@ impl Link {
 
 	/// Connects and authenticates, says hello, and applies the welcome and
 	/// every pane's snapshot before returning.
+	#[tracing::instrument(level = "debug", skip_all, name = "remote_establish")]
 	async fn establish(
 		&self,
 		dialer: &Dialer,
@@ -725,35 +739,54 @@ async fn authenticate(
 fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Reply> {
 	let (tx, rx) = mpsc::unbounded_channel();
 	let tx_control = tx.clone();
-	tokio::spawn(async move {
-		while let Ok(payload) = proto::read_frame(&mut control, wire::MAX_FRAME).await {
-			if let Ok(reply) = Reply::decode(&payload)
-				&& tx_control.send(reply).is_err()
-			{
-				return;
+	tokio::spawn(tracing::Instrument::instrument(
+		async move {
+			while let Ok(payload) = proto::read_frame(&mut control, wire::MAX_FRAME).await {
+				match Reply::decode(&payload) {
+					Ok(reply) => {
+						if tx_control.send(reply).is_err() {
+							return;
+						}
+					},
+					Err(error) => {
+						tracing::warn!(error = %error, bytes = payload.len(), "malformed remote control reply");
+					},
+				}
 			}
-		}
-	});
+		},
+		tracing::trace_span!("remote_control_reader"),
+	));
 	let conn = conn.clone();
-	tokio::spawn(async move {
-		while let Ok(mut stream) = conn.accept_uni().await {
-			let tx = tx.clone();
-			tokio::spawn(async move {
-				if proto::read_pane_header(&mut stream).await.is_err() {
-					return;
-				}
-				while let Ok(payload) = proto::read_frame(&mut stream, wire::MAX_FRAME).await {
-					if let Ok(reply) = Reply::decode(&payload)
-						&& tx.send(reply).is_err()
-					{
-						return;
-					}
-				}
-			});
-		}
-		// The connection is gone: the readers' senders drop with it, which
-		// ends the pump.
-	});
+	tokio::spawn(tracing::Instrument::instrument(
+		async move {
+			while let Ok(mut stream) = conn.accept_uni().await {
+				let tx = tx.clone();
+				tokio::spawn(tracing::Instrument::instrument(
+					async move {
+						if proto::read_pane_header(&mut stream).await.is_err() {
+							return;
+						}
+						while let Ok(payload) = proto::read_frame(&mut stream, wire::MAX_FRAME).await {
+							match Reply::decode(&payload) {
+								Ok(reply) => {
+									if tx.send(reply).is_err() {
+										return;
+									}
+								},
+								Err(error) => {
+									tracing::warn!(error = %error, bytes = payload.len(), "malformed remote pane reply");
+								},
+							}
+						}
+					},
+					tracing::trace_span!("remote_pane_reader"),
+				));
+			}
+			// The connection is gone: the readers' senders drop with it, which
+			// ends the pump.
+		},
+		tracing::debug_span!("remote_stream_accept"),
+	));
 	rx
 }
 

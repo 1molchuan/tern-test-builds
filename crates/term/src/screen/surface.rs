@@ -258,10 +258,12 @@ impl Screen {
 
 	/// An `APC tsp;…` string: `inner` is what follows `tsp;`.
 	pub(super) fn surface_apc(&mut self, inner: &[u8]) {
+		let _span = tracing::trace_span!("surface_protocol", bytes = inner.len()).entered();
 		if !self.surfaces.env.enabled && !self.surfaces_restoring {
 			return;
 		}
 		let Some(message) = wire::split(inner) else {
+			tracing::debug!(kind = "tsp", bytes = inner.len(), "malformed surface message");
 			return;
 		};
 		let (joined, dropped) = self.surfaces.chunks.feed(message, self.surfaces.clock);
@@ -291,6 +293,7 @@ impl Screen {
 		let body: Value = match serde_json::from_slice(&message.body) {
 			Ok(body) => body,
 			Err(error) => {
+				tracing::debug!(kind = "tsp", bytes = message.body.len(), "malformed surface body");
 				self.surface_error(None, None, format!("malformed {verb} body: {error}"));
 				return;
 			},

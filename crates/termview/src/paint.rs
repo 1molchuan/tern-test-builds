@@ -173,6 +173,7 @@ pub fn painter(frame: Rc<RefCell<Frame>>) -> Painter {
 
 /// Paints `frame` into the content box of `cx`.
 fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
+	let _span = tracing::trace_span!("grid_paint").entered();
 	let Some(m) = frame.metrics else {
 		return;
 	};

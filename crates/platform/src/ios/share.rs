@@ -36,6 +36,7 @@ pub fn share(
 			items.push(Retained::into_super(Retained::into_super(url)));
 		}
 	}
+	tracing::debug!(items = items.len(), "share sheet shown");
 	let items = NSArray::from_retained_slice(&items);
 	let class = AnyClass::get(c"UIActivityViewController").expect("UIKit defines sharing");
 	let target = Weak::from(view);
@@ -46,6 +47,7 @@ pub fn share(
 		      _error: *mut AnyObject| {
 			// SAFETY: UIKit passes the chosen activity type or null.
 			let activity = unsafe { activity.as_ref() }.map(NSString::to_string);
+			tracing::debug!(completed = completed.as_bool(), "share sheet finished");
 			let service = completed.as_bool().then_some(activity).flatten();
 			if let Some(view) = target.load() {
 				view.dispatch(Event::ShareFinished(service));

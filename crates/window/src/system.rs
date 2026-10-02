@@ -637,6 +637,7 @@ impl System {
 					let Some((_, dialog)) = self.pending.iter().find(|(p, _)| *p == id) else {
 						continue;
 					};
+					tracing::debug!(id = id.0, "system request: dialog");
 					let shown = match dialog {
 						Dialog::Open(dialog) => host.open_dialog(dialog),
 						Dialog::Save(dialog) => host.save_dialog(dialog),
@@ -646,6 +647,7 @@ impl System {
 					self.host_dialogs.push((shown, id));
 				},
 				Request::Shell(call) => {
+					tracing::debug!(call = call_kind(&call), "system request: shell call");
 					let result = match &call {
 						Call::OpenUrl(url) => host.open_url(url),
 						Call::OpenPath(path) => host.open_path(path),
@@ -659,31 +661,57 @@ impl System {
 						| Call::UnregisterAssociations => Ok(()),
 					};
 					if let Err(error) = result {
+						tracing::warn!(call = call_kind(&call), %error, "the host failed a shell call");
 						self.events.push(SystemEvent::Failed { call, error });
 					}
 				},
 				Request::Notify(notification) => {
+					tracing::debug!("system request: notification");
 					if let Err(error) = host.notify(&notification) {
+						tracing::warn!(%error, "the host failed to post a notification");
 						self.posted.retain(|n| n.id != notification.id);
 						let call = Call::Notify(notification.id);
 						self.events.push(SystemEvent::Failed { call, error });
 					}
 				},
 				Request::Share(data, anchor) => {
+					tracing::debug!("system request: share");
 					if let Err(error) = host.share(&data, anchor) {
+						tracing::warn!(%error, "the host failed to share");
 						self.sharing = None;
 						self
 							.events
 							.push(SystemEvent::Failed { call: Call::Share(data), error });
 					}
 				},
-				Request::Associations(job) => self.spawn(host, job),
-				Request::RemoveNotification(id) => host.remove_notification(&id),
-				Request::Beep => host.beep(),
-				Request::Attention(critical) => host.request_attention(critical),
-				Request::Clipboard(data) => host.set_clipboard(&data),
-				Request::AddRecent(path) => host.add_recent_document(&path),
-				Request::ClearRecent => host.clear_recent_documents(),
+				Request::Associations(job) => {
+					tracing::debug!("system request: associations");
+					self.spawn(host, job);
+				},
+				Request::RemoveNotification(id) => {
+					tracing::debug!("system request: remove notification");
+					host.remove_notification(&id);
+				},
+				Request::Beep => {
+					tracing::debug!("system request: beep");
+					host.beep();
+				},
+				Request::Attention(critical) => {
+					tracing::debug!(critical, "system request: attention");
+					host.request_attention(critical);
+				},
+				Request::Clipboard(data) => {
+					tracing::debug!("system request: clipboard write");
+					host.set_clipboard(&data);
+				},
+				Request::AddRecent(path) => {
+					tracing::debug!("system request: add recent document");
+					host.add_recent_document(&path);
+				},
+				Request::ClearRecent => {
+					tracing::debug!("system request: clear recent documents");
+					host.clear_recent_documents();
+				},
 			}
 		}
 		if std::mem::take(&mut self.dirty) {
@@ -707,6 +735,9 @@ impl System {
 					inbox.lock().push(event);
 					proxy.wake();
 				});
+			if let Err(error) = &spawned {
+				tracing::warn!(%error, "cannot start the associations thread; running inline");
+			}
 			if spawned.is_err() {
 				self.events.push(fallback.run());
 			}
@@ -754,6 +785,7 @@ impl System {
 			match host.register_global_shortcut(accelerator) {
 				Ok(()) => true,
 				Err(error) => {
+					tracing::warn!(%error, "the host refused a global shortcut");
 					failures
 						.push(SystemEvent::Failed { call: Call::RegisterShortcut(accelerator), error });
 					false
@@ -1065,6 +1097,21 @@ fn filters_json(filters: &[platform::FileFilter]) -> Value {
 		.iter()
 		.map(|f| json!({ "name": f.name, "extensions": f.extensions }))
 		.collect()
+}
+
+/// The kind of `call` for log lines (never its URL, path or data).
+const fn call_kind(call: &Call) -> &'static str {
+	match call {
+		Call::OpenUrl(_) => "open_url",
+		Call::OpenPath(_) => "open_path",
+		Call::RevealPath(_) => "reveal_path",
+		Call::TrashPath(_) => "trash_path",
+		Call::Notify(_) => "notify",
+		Call::RegisterShortcut(_) => "register_shortcut",
+		Call::Share(_) => "share",
+		Call::RegisterAssociations => "register_associations",
+		Call::UnregisterAssociations => "unregister_associations",
+	}
 }
 
 /// A shell call's log entry.

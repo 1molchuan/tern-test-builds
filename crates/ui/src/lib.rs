@@ -13,6 +13,11 @@
 //! with the event handlers of an app type `A`, so handlers receive the whole
 //! app mutably.
 //!
+//! Profiling uses trace-level spans for style (with a restyled count),
+//! layout (with a laid-out count), display-list building, paint order,
+//! emission, hit testing, animation ticks, events and accessibility.
+//! Drivers provide the enclosing frame spans and install the subscriber.
+//!
 //! # Example
 //!
 //! ```ignore

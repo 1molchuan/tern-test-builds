@@ -47,6 +47,7 @@ thread_local! {
 pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	let _ =
 		MainThreadMarker::new().expect("stencil_platform::run must be called on the main thread");
+	tracing::info!("app launched");
 	PENDING.with_borrow_mut(|pending| *pending = Some((options, app)));
 	instance::set_waker(Box::new(|| DispatchQueue::main().exec_async(forward_launches)));
 	// The scene delegate's class must exist before UIKit looks it up.
@@ -146,9 +147,15 @@ define_class!(
 
 		#[unsafe(method(applicationWillTerminate:))]
 		fn will_terminate(&self, _app: &AnyObject) {
+			tracing::debug!("app terminating");
 			if let Some(view) = view() {
 				view.detach();
 			}
+		}
+
+		#[unsafe(method(applicationDidReceiveMemoryWarning:))]
+		fn did_receive_memory_warning(&self, _app: &AnyObject) {
+			tracing::warn!("memory warning");
 		}
 	}
 );
@@ -187,6 +194,7 @@ define_class!(
 
 		#[unsafe(method(sceneDidDisconnect:))]
 		fn did_disconnect(&self, _scene: &UIScene) {
+			tracing::info!("window closed");
 			if let Some(view) = view() {
 				view.detach();
 			}
@@ -194,12 +202,24 @@ define_class!(
 
 		#[unsafe(method(sceneDidBecomeActive:))]
 		fn did_become_active(&self, _scene: &UIScene) {
+			tracing::debug!("scene active");
 			deliver(Event::WindowFocus(true));
 		}
 
 		#[unsafe(method(sceneWillResignActive:))]
 		fn will_resign_active(&self, _scene: &UIScene) {
+			tracing::debug!("scene inactive");
 			deliver(Event::WindowFocus(false));
+		}
+
+		#[unsafe(method(sceneWillEnterForeground:))]
+		fn will_enter_foreground(&self, _scene: &UIScene) {
+			tracing::debug!("app entering foreground");
+		}
+
+		#[unsafe(method(sceneDidEnterBackground:))]
+		fn did_enter_background(&self, _scene: &UIScene) {
+			tracing::debug!("app entered background");
 		}
 
 		#[unsafe(method(scene:openURLContexts:))]

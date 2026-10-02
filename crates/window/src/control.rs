@@ -15,7 +15,9 @@
 //! file on disk, so a running app (or a headless session) can be restyled
 //! and shot without a rebuild. `webcall` ([`Control::WebCall`]) drives an
 //! element's page and `webreports` ([`Control::WebReports`]) shows what
-//! driven pages reported.
+//! driven pages reported. `trace` ([`Control::Trace`]) records a profile of
+//! the process ([`stencil_trace::profile`]) between `trace start` and
+//! `trace stop`.
 
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -205,23 +207,30 @@ impl Listener {
 	pub fn spawn(self, wake: impl Fn() + Send + Sync + 'static) -> kanal::Receiver<Request> {
 		let (tx, rx) = kanal::unbounded();
 		let wake = std::sync::Arc::new(wake);
-		thread::spawn(move || {
-			let next = || -> Option<io::Result<Conn>> {
-				Some(match &self.inner {
-					Inner::Unix(l) => l.accept().map(|(s, _)| Conn::Unix(s)),
-					Inner::Tcp(l) => l.accept().map(|(s, _)| Conn::Tcp(s)),
-				})
-			};
-			while let Some(conn) = next() {
-				match conn {
-					Ok(conn) => {
-						let (tx, wake) = (tx.clone(), std::sync::Arc::clone(&wake));
-						thread::spawn(move || client(conn, &tx, &*wake));
-					},
-					Err(err) => eprintln!("control: accept failed: {err}"),
+		tracing::info!(endpoint = %self.endpoint, "control endpoint listening");
+		thread::Builder::new()
+			.name("stencil-control".into())
+			.spawn(move || {
+				let next = || -> Option<io::Result<Conn>> {
+					Some(match &self.inner {
+						Inner::Unix(l) => l.accept().map(|(s, _)| Conn::Unix(s)),
+						Inner::Tcp(l) => l.accept().map(|(s, _)| Conn::Tcp(s)),
+					})
+				};
+				while let Some(conn) = next() {
+					match conn {
+						Ok(conn) => {
+							let (tx, wake) = (tx.clone(), std::sync::Arc::clone(&wake));
+							thread::Builder::new()
+								.name("stencil-control-client".into())
+								.spawn(move || client(conn, &tx, &*wake))
+								.expect("failed to spawn thread");
+						},
+						Err(err) => tracing::warn!(error = %err, "control accept failed"),
+					}
 				}
-			}
-		});
+			})
+			.expect("failed to spawn thread");
 		rx
 	}
 
@@ -266,9 +275,14 @@ pub struct Request {
 
 /// Forwards one client's lines, writing each reply before reading on.
 fn client(conn: Conn, tx: &kanal::Sender<Request>, wake: &(dyn Fn() + Send + Sync)) {
-	let Ok(read) = conn.try_clone() else {
-		return;
+	let read = match conn.try_clone() {
+		Ok(read) => read,
+		Err(err) => {
+			tracing::warn!(error = %err, "cannot clone the control connection");
+			return;
+		},
 	};
+	tracing::debug!("control client connected");
 	let mut write = conn;
 	for line in BufReader::new(read).lines() {
 		let Ok(line) = line else {
@@ -293,6 +307,7 @@ fn client(conn: Conn, tx: &kanal::Sender<Request>, wake: &(dyn Fn() + Send + Syn
 			break;
 		}
 	}
+	tracing::debug!("control client disconnected");
 }
 
 /// A reply line: `{"ok":true,…}` with an object result's fields (another
@@ -415,6 +430,18 @@ pub enum PerfCmd {
 	Since,
 }
 
+/// `trace` subcommands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TraceCmd {
+	/// The file the recording profile writes to, if one records.
+	Status,
+	/// Starts a profile of what the directives allow
+	/// ([`stencil_trace::profile::DEFAULT`] without any).
+	Start(Option<String>),
+	/// Stops the profile and finishes its file.
+	Stop,
+}
+
 /// An inspection or driver command (not a scenario command).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control {
@@ -463,6 +490,9 @@ pub enum Control {
 	Css(CssCmd),
 	/// `perf [on|off|reset|mark|since]`: frame timing.
 	Perf(PerfCmd),
+	/// `trace [start [DIRECTIVES]|stop]`: a Chrome trace of the process's
+	/// spans and events ([`trace_json`]).
+	Trace(TraceCmd),
 	/// `resize W H`: the viewport or window content, without a settle.
 	Resize(f32, f32),
 	/// `thaw`: undo `freeze-anims`.
@@ -567,8 +597,33 @@ impl Control {
 				"since" => Ok(Self::Perf(PerfCmd::Since)),
 				_ => Err("perf: expected [on|off|reset|mark|since]".to_owned()),
 			},
+			"trace" => match rest.split_once(char::is_whitespace).unwrap_or((rest, "")) {
+				("", _) => Ok(Self::Trace(TraceCmd::Status)),
+				("start", "") => Ok(Self::Trace(TraceCmd::Start(None))),
+				("start", directives) => {
+					Ok(Self::Trace(TraceCmd::Start(Some(directives.trim().to_owned()))))
+				},
+				("stop", "") => Ok(Self::Trace(TraceCmd::Stop)),
+				_ => Err("trace: expected [start [DIRECTIVES]|stop]".to_owned()),
+			},
 			_ => return None,
 		})
+	}
+}
+
+/// Runs a `trace` command: `{"recording": PATH|null}` for the status,
+/// `{"path"}` once a profile starts, `{"path", "events", "bytes"}` once it
+/// stops.
+pub fn trace_json(cmd: &TraceCmd) -> Result<Option<Value>, String> {
+	use stencil_trace::profile;
+	match cmd {
+		TraceCmd::Status => Ok(Some(json!({ "recording": profile::recording() }))),
+		TraceCmd::Start(directives) => profile::start(directives.as_deref())
+			.map(|path| Some(json!({ "path": path })))
+			.map_err(|why| format!("trace: {why}")),
+		TraceCmd::Stop => profile::stop()
+			.map(|done| Some(json!({ "path": done.path, "events": done.events, "bytes": done.bytes })))
+			.ok_or_else(|| "trace: no profile is recording (`trace start`)".to_owned()),
 	}
 }
 
@@ -851,6 +906,14 @@ mod tests {
 		);
 		assert_eq!(Control::parse("state now"), Some(Err("state: takes no arguments".to_owned())));
 		assert_eq!(Control::parse("perf reset"), Some(Ok(Control::Perf(PerfCmd::Reset))));
+		assert_eq!(
+			Control::parse("trace start stencil_ui=trace,warn"),
+			Some(Ok(Control::Trace(TraceCmd::Start(Some("stencil_ui=trace,warn".to_owned())))))
+		);
+		assert_eq!(
+			Control::parse("trace stop now"),
+			Some(Err("trace: expected [start [DIRECTIVES]|stop]".to_owned()))
+		);
 		assert_eq!(Control::parse("css"), Some(Ok(Control::Css(CssCmd::List))));
 		assert_eq!(
 			Control::parse("css shell.css"),

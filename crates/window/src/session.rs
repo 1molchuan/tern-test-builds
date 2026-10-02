@@ -683,6 +683,7 @@ impl<A: App> Session<A> {
 					.ok_or_else(|| format!("no document `{name}` (have {})", self.names()))?;
 			},
 			Op::Menu(id) => {
+				tracing::debug!(%id, "menu action");
 				let pane = self.target();
 				match pane.menus().and_then(|menus| menus.find(id)) {
 					Some(true) => {
@@ -1080,6 +1081,7 @@ impl<A: App> Session<A> {
 	/// then, when the window would draw it, paint and an offscreen render of
 	/// the window's frame (companions update untimed).
 	fn timed_frame(&mut self) {
+		let _frame = tracing::trace_span!("frame").entered();
 		self.settle_menus();
 		for i in 1..self.slots.len() {
 			let (now, doc_now) = (self.now, self.doc_now);
@@ -1104,10 +1106,14 @@ impl<A: App> Session<A> {
 		self.app.doc().set_time(self.doc_now);
 		let start = Instant::now();
 		// A tick asking for frames draws them, as in the window.
+		let span = tracing::trace_span!("tick").entered();
 		let ticking = Pane::tick(&mut self.app, self.now);
+		drop(span);
 		sample.tick = ms_since(start);
 		let start = Instant::now();
+		let span = tracing::trace_span!("update").entered();
 		let more = self.update_pane(0, self.doc_now) || ticking;
+		drop(span);
 		self.frames += 1;
 		sample.update = ms_since(start);
 		sample.flushed(std::mem::take(&mut self.app.doc().flush_times));
@@ -1139,11 +1145,15 @@ impl<A: App> Session<A> {
 			.set_options(&self.gpu, &Pane::render_options(&mut self.app));
 		let start = Instant::now();
 		let doc = self.app.doc();
+		let span = tracing::trace_span!("paint").entered();
 		let (scene, mut glyphs) = doc.frame(&self.gpu, &mut slot.renderer);
+		drop(span);
 		sample.paint = ms_since(start);
+		let span = tracing::trace_span!("render").entered();
 		slot
 			.renderer
 			.render_offscreen(&self.gpu, scene, &mut glyphs, w, h, scale, clear);
+		drop(span);
 		sample.gfx = slot.renderer.frame_timings();
 		sample.thread = perf::thread_cpu_ms() - cpu;
 		sample.why = perf::Why::of(self.app.doc(), ticking, more);
@@ -1169,6 +1179,7 @@ impl<A: App> Session<A> {
 	/// Feeds one input event to the target; returns whether it was handled.
 	fn input(&mut self, event: InputEvent) -> bool {
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
+		let _input = tracing::trace_span!("input").entered();
 		let target = self.target();
 		let handled = target.input(event);
 		// The headless clipboard holds text: a rich copy's HTML goes.
@@ -1286,6 +1297,7 @@ impl<A: App> Session<A> {
 	/// Runs one control-protocol line (a [`Control`] command or a scenario
 	/// line). Returns the reply result and whether it was `quit`.
 	pub fn control(&mut self, line: &str) -> (Result<Option<Value>, String>, bool) {
+		let _span = tracing::trace_span!("control", head = line.split_whitespace().next()).entered();
 		// The command keeps its own time; animations it starts run on after.
 		self.idle_at = None;
 		self.idle_more = true;
@@ -1375,6 +1387,7 @@ impl<A: App> Session<A> {
 				self.frame();
 				Ok(None)
 			},
+			Control::Trace(cmd) => control::trace_json(&cmd),
 			Control::Thaw => {
 				self.thaw();
 				Ok(None)
@@ -1492,9 +1505,11 @@ pub fn run_file_observed<A: App>(
 	seen: &mut dyn FnMut(&mut Session<A>, &str),
 ) -> Result<Vec<String>, RunError> {
 	let file = path.display().to_string();
+	let _span = tracing::debug_span!("scenario", file = %file).entered();
 	let source = fs::read_to_string(path)
 		.map_err(|source| RunError::Read { path: path.to_owned(), source })?;
 	let steps = scenario::parse::<A::World>(&source, &file)?;
+	tracing::debug!(steps = steps.len(), "running a scenario");
 	let name = path
 		.file_stem()
 		.map_or_else(|| "scenario".to_owned(), |s| s.to_string_lossy().into_owned());
@@ -1532,6 +1547,7 @@ pub fn run_file_observed<A: App>(
 		})?;
 	let mut shots = Vec::new();
 	for step in &steps[first..] {
+		let _step = tracing::trace_span!("step", line = step.line).entered();
 		match session.exec(&step.cmd) {
 			Ok(_) => {},
 			Err(ExecError::Unsupported(what)) => {

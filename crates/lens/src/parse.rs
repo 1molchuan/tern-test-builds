@@ -171,6 +171,7 @@ pub fn json_tree(text: &str) -> Option<Node> {
 	let docs: Vec<Value> = serde_json::Deserializer::from_str(text)
 		.into_iter::<Value>()
 		.collect::<Result<_, _>>()
+		.map_err(|e| tracing::debug!(error = %e, "output is not valid json"))
 		.ok()?;
 	if !docs.iter().any(|d| d.is_object() || d.is_array()) {
 		return None;

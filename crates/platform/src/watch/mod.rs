@@ -84,7 +84,14 @@ pub fn tree(root: &Path, latency: Duration, sink: Sink) -> io::Result<TreeWatch>
 	// Absolute, without a trailing separator.
 	let root: PathBuf = path::absolute(root)?.components().collect();
 	let (pump, feed) = Pump::start(latency, sink)?;
-	let inner = imp::Tree::new(&root, latency, feed)?;
+	let inner = match imp::Tree::new(&root, latency, feed) {
+		Ok(inner) => inner,
+		Err(error) => {
+			tracing::warn!(root = %root.display(), error = %error, "cannot watch the tree");
+			return Err(error);
+		},
+	};
+	tracing::debug!(root = %root.display(), "tree watch started");
 	Ok(TreeWatch { inner, _pump: pump })
 }
 
@@ -137,7 +144,14 @@ pub struct FileWatch {
 /// When the OS watch or its threads cannot start.
 pub fn files(latency: Duration, sink: Sink) -> io::Result<FileWatch> {
 	let (pump, feed) = Pump::start(latency, sink)?;
-	let inner = imp::Files::new(feed)?;
+	let inner = match imp::Files::new(feed) {
+		Ok(inner) => inner,
+		Err(error) => {
+			tracing::warn!(error = %error, "cannot start the file watch");
+			return Err(error);
+		},
+	};
+	tracing::debug!("file watch started");
 	Ok(FileWatch { inner, _pump: pump })
 }
 
@@ -247,6 +261,7 @@ impl Pump {
 	fn start(latency: Duration, sink: Sink) -> io::Result<(Self, Feed)> {
 		let queue = Arc::new(Queue::default());
 		let drained = Arc::clone(&queue);
+		tracing::debug!(latency = ?latency, "watch delivery thread starting");
 		let thread = thread::Builder::new()
 			.name(String::from("stencil-watch"))
 			.spawn(move || deliver(&drained, latency, sink))?;
@@ -273,6 +288,7 @@ fn deliver(queue: &Queue, latency: Duration, mut sink: Sink) {
 	let mut state = queue.state.lock();
 	loop {
 		if state.stop {
+			tracing::debug!("watch delivery thread exiting");
 			return;
 		}
 		let Some(since) = state.since else {
@@ -287,6 +303,7 @@ fn deliver(queue: &Queue, latency: Duration, mut sink: Sink) {
 		}
 		let batch = drain(&mut state.paths);
 		state.since = None;
+		tracing::trace!(count = batch.len(), "watch batch delivered");
 		MutexGuard::unlocked(&mut state, || sink(batch));
 	}
 }

@@ -350,7 +350,13 @@ impl Screen {
 
 	/// OSC 133: shell integration marks.
 	fn shell_mark(&mut self, payload: &[u8]) {
+		let _span = tracing::trace_span!("shell_integration", bytes = payload.len()).entered();
 		if payload.is_empty() || self.cursor.row >= self.rows {
+			tracing::debug!(
+				kind = "osc133",
+				bytes = payload.len(),
+				"malformed shell integration mark"
+			);
 			return;
 		}
 		let text = String::from_utf8_lossy(payload);
@@ -384,6 +390,7 @@ impl Screen {
 					.filter(|_| text.as_bytes().get(1) == Some(&b';'))
 					.filter(|rest| rest.starts_with("cmdline"))
 					.map_or_else(|| (String::new(), None), command_lines);
+				tracing::debug!("shell command started");
 				self.command_running = true;
 				self.lens_open(&cmdline, expanded.as_deref());
 				self.events.push(Event::CommandStarted { cmdline });
@@ -409,6 +416,7 @@ impl Screen {
 		}
 		self.command_running = false;
 		self.last_exit_status = exit_status;
+		tracing::debug!(status = exit_status, "shell command finished");
 		self.events.push(Event::CommandFinished { exit_status });
 	}
 

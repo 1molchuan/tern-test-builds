@@ -95,7 +95,17 @@ pub enum FileRole {
 /// The system refused, or the platform cannot register (the web: schemes
 /// without the `web+` prefix, all file types).
 pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
-	imp::register(app, associations)
+	let _span = tracing::debug_span!("register_associations").entered();
+	let result = imp::register(app, associations);
+	match &result {
+		Ok(()) => tracing::debug!(
+			schemes = associations.schemes.len(),
+			file_types = associations.file_types.len(),
+			"associations registered"
+		),
+		Err(error) => tracing::warn!(error = %error, "cannot register the associations"),
+	}
+	result
 }
 
 /// Undoes [`register`] (restoring the handlers the user had before where
@@ -104,7 +114,13 @@ pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 /// # Errors
 /// The system refused.
 pub fn unregister(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
-	imp::unregister(app, associations)
+	let _span = tracing::debug_span!("unregister_associations").entered();
+	let result = imp::unregister(app, associations);
+	match &result {
+		Ok(()) => tracing::debug!("associations unregistered"),
+		Err(error) => tracing::warn!(error = %error, "cannot unregister the associations"),
+	}
+	result
 }
 
 /// Whether this app is the default handler of `scheme` (Electron's

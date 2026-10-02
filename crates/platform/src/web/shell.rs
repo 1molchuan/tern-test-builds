@@ -35,7 +35,10 @@ impl Host {
 			.open_with_url_and_target("", "_blank")
 			.ok()
 			.flatten()
-			.ok_or_else(|| HostError::Failed("the browser blocked the new window".to_owned()))?;
+			.ok_or_else(|| {
+				tracing::debug!("the browser blocked the new window");
+				HostError::Failed("the browser blocked the new window".to_owned())
+			})?;
 		let _ = opened.set_opener(&JsValue::NULL);
 		opened
 			.location()

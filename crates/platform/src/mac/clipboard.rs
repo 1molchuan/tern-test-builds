@@ -28,6 +28,7 @@ pub fn read() -> ClipboardData {
 	// SAFETY: immutable AppKit pasteboard-type constants.
 	let (html, png, tiff) =
 		unsafe { (NSPasteboardTypeHTML, NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
+	let _span = tracing::debug_span!("clipboard_read").entered();
 	let dropped = drag::read(&pasteboard);
 	ClipboardData {
 		text:  dropped.text,
@@ -57,9 +58,24 @@ pub fn write(data: &ClipboardData) {
 	};
 	set(data.text.as_deref(), string);
 	set(data.html.as_deref(), html);
-	if let Some(encoded) = data.image.as_ref().and_then(encode) {
-		filled |= item.setData_forType(&encoded, png);
+	if let Some(image) = &data.image {
+		if let Some(encoded) = encode(image) {
+			filled |= item.setData_forType(&encoded, png);
+		} else {
+			tracing::warn!(
+				width = image.width,
+				height = image.height,
+				"cannot encode the clipboard image"
+			);
+		}
 	}
+	tracing::debug!(
+		text = data.text.as_ref().map(String::len),
+		html = data.html.as_ref().map(String::len),
+		image = data.image.is_some(),
+		files = data.files.len(),
+		"clipboard written"
+	);
 	let mut writers: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = Vec::new();
 	if filled {
 		writers.push(ProtocolObject::from_retained(item));

@@ -541,6 +541,22 @@ fn help<A: App>(args: &[String]) -> Result<ExitCode, Usage> {
 	Ok(ExitCode::SUCCESS)
 }
 
+/// Starts `A`'s diagnostics ([`stencil_trace`]) for `command`.
+///
+/// The window logs to `<NAME>.log`, `serve` and `shot` to `<NAME>-serve.log`
+/// and `<NAME>-shot.log`, and the short commands to standard error only.
+fn trace<A: App>(command: Option<&str>) {
+	let role = match command {
+		Some(command @ ("shot" | "serve")) => format!("{}-{command}", A::NAME),
+		Some("ctl" | "register" | "unregister" | "bundle" | "help" | "-h" | "--help") => {
+			let config = stencil_trace::Config::new(A::DISPLAY_NAME, A::NAME);
+			return stencil_trace::init(config.without_file());
+		},
+		_ => A::NAME.to_owned(),
+	};
+	stencil_trace::init(stencil_trace::Config::new(A::DISPLAY_NAME, &role));
+}
+
 /// Runs app `A`'s command line from `std::env::args`.
 pub fn run<A: App>() -> ExitCode {
 	crate::perf::launch_mark("main");
@@ -549,6 +565,7 @@ pub fn run<A: App>() -> ExitCode {
 	system::set_associations((A::ASSOCIATIONS)());
 	let mut args = A::argv(std::env::args().skip(1).collect()).into_iter();
 	let first = args.next();
+	trace::<A>(first.as_deref());
 	let rest: Vec<String> = args.collect();
 	// Where a usage error points: the developer tooling's own page for its
 	// commands.

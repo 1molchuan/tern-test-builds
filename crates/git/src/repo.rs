@@ -560,11 +560,19 @@ impl RepoSession {
 		notes: &mut Notes,
 		quiet: Quiet,
 	) -> Option<(Scope, String)> {
+		let _span = tracing::trace_span!("repo_event", ticket).entered();
 		match event {
 			Event::Snapshot(snap) => {
 				if ticket < self.tickets.snapshot && snap.provisional {
 					return None;
 				}
+				tracing::debug!(
+					ticket,
+					commits = snap.commits.len(),
+					has_more = snap.has_more,
+					provisional = snap.provisional,
+					"snapshot applied"
+				);
 				self.tickets.snapshot = self.tickets.snapshot.max(ticket);
 				self.ready |= !snap.provisional;
 				self.set_snapshot(Rc::from(snap));
@@ -1715,6 +1723,7 @@ impl RepoSession {
 			return;
 		}
 		let repo = Repo { root: self.root.clone(), config: git };
+		tracing::debug!(tracked = tracked.len(), untracked = untracked.len(), "ai staging started");
 		let run = ai_stage::Run::spawn(repo, ai, instruction.to_owned(), tracked, untracked, wake);
 		self.staging = Some(AiStaging {
 			instruction: instruction.to_owned(),
@@ -2082,8 +2091,7 @@ mod tests {
 	impl TempRepo {
 		/// `git init` with an identity and `commits` commits of `f<i>.txt`.
 		fn new(name: &str, commits: usize) -> Self {
-			let dir =
-				std::env::temp_dir().join(format!("git-session-{name}-{}", std::process::id()));
+			let dir = std::env::temp_dir().join(format!("git-session-{name}-{}", std::process::id()));
 			let _ = std::fs::remove_dir_all(&dir);
 			std::fs::create_dir_all(&dir).expect("temp dir");
 			let repo = Self(dir);
@@ -2388,10 +2396,7 @@ mod tests {
 			})
 		});
 		s.run(
-			Op::Reset {
-				to:   repo.git(&["rev-parse", "HEAD"]),
-				mode: crate::model::ResetMode::Hard,
-			},
+			Op::Reset { to: repo.git(&["rev-parse", "HEAD"]), mode: crate::model::ResetMode::Hard },
 			&mut notes,
 		);
 		settle(&mut s, &mut notes, |s| s.running.is_empty() && s.open.is_none());

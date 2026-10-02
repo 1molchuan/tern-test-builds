@@ -414,13 +414,21 @@ fn serve_with(socket: &Path, signals: bool) -> io::Result<Option<i32>> {
 	let Some((claim, listener)) = transport::bind(socket)? else {
 		return Ok(None);
 	};
+	tracing::info!(path = %socket.display(), "daemon started");
 	let (wakeup, notes) = channel()?;
 	if signals {
 		#[cfg(unix)]
 		stop::catch(&notes.poke)?;
 	}
 	if let Some(dir) = profile::blob_cache() {
-		std::thread::spawn(move || stencil_term::prune_blob_cache(&dir, profile::BLOB_CACHE_BYTES));
+		thread::Builder::new()
+			.name("tern-daemon-prune".into())
+			.spawn(move || {
+				if let Err(error) = stencil_term::prune_blob_cache(&dir, profile::BLOB_CACHE_BYTES) {
+					tracing::warn!(path = %dir.display(), error = %error, "cannot prune the blob cache");
+				}
+			})
+			.expect("cannot start daemon blob cache pruning");
 	}
 	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes.try_clone()?);
 	// Panes started before any window says (restored ones, scripts') follow
@@ -442,6 +450,15 @@ fn serve_with(socket: &Path, signals: bool) -> io::Result<Option<i32>> {
 	} else {
 		None
 	};
+	tracing::info!(
+		kind = match end {
+			End::Idle => "idle",
+			End::Failed => "failed",
+			End::Orphaned => "orphaned",
+			End::Stopped(_) => "stopped",
+		},
+		"daemon stopped"
+	);
 	daemon.store.close(end == End::Idle);
 	drop(claim);
 	Ok(signal)
@@ -454,34 +471,71 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 		.name("tern-daemon-accept".into())
 		.spawn(move || {
 			for (id, stream) in (1u64..).zip(listener) {
-				let Ok(stream) = stream else {
-					continue;
+				let stream = match stream {
+					Ok(stream) => stream,
+					Err(error) => {
+						tracing::warn!(error = %error, "cannot accept daemon client");
+						continue;
+					},
 				};
-				let (Ok(mut reader), Ok(reader_notes)) = (stream.try_clone(), notes.try_clone()) else {
-					continue;
+				let (mut reader, reader_notes) = match (stream.try_clone(), notes.try_clone()) {
+					(Ok(reader), Ok(notes)) => (reader, notes),
+					(Err(error), _) | (_, Err(error)) => {
+						tracing::warn!(id, error = %error, "cannot prepare daemon client");
+						continue;
+					},
 				};
 				let (frames, queue) = kanal::unbounded::<Arc<[u8]>>();
 				if !notes.send(Note::Joined(id, frames)) {
 					return;
 				}
 				let mut writer = stream;
-				let _ = thread::Builder::new()
+				let writer_thread = thread::Builder::new()
 					.name("tern-daemon-write".into())
 					.spawn(move || {
 						while let Ok(frame) = queue.recv() {
-							if wire::write_frame(&mut writer, &frame).is_err() {
+							if let Err(error) = wire::write_frame(&mut writer, &frame) {
+								tracing::debug!(id, error = %error, "daemon client writer ended");
 								break;
 							}
 						}
 						let _ = writer.shutdown(std::net::Shutdown::Both);
 					});
-				let _ = thread::Builder::new()
+				if let Err(error) = writer_thread {
+					tracing::error!(id, error = %error, "cannot start daemon client writer");
+				}
+				let reader_thread = thread::Builder::new()
 					.name("tern-daemon-read".into())
 					.spawn(move || {
 						loop {
-							let note = match wire::read_frame(&mut reader).map(|p| Request::decode(&p)) {
-								Ok(Ok(request)) => Note::Request(id, request),
-								_ => Note::Gone(id),
+							let note = match wire::read_frame(&mut reader) {
+								Ok(payload) => {
+									let _span = tracing::trace_span!(
+										"daemon_decode",
+										id,
+										kind = payload.first().copied(),
+										bytes = payload.len()
+									)
+									.entered();
+									match Request::decode(&payload) {
+										Ok(request) => Note::Request(id, request),
+										Err(error) => {
+											tracing::warn!(id, error = %error, "malformed daemon request");
+											Note::Gone(id)
+										},
+									}
+								},
+								Err(error) => {
+									if !matches!(
+										error.kind(),
+										io::ErrorKind::UnexpectedEof
+											| io::ErrorKind::ConnectionReset
+											| io::ErrorKind::BrokenPipe
+									) {
+										tracing::warn!(id, error = %error, "cannot read daemon request");
+									}
+									Note::Gone(id)
+								},
 							};
 							let gone = matches!(note, Note::Gone(_));
 							if !reader_notes.send(note) || gone {
@@ -489,6 +543,9 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 							}
 						}
 					});
+				if let Err(error) = reader_thread {
+					tracing::error!(id, error = %error, "cannot start daemon client reader");
+				}
 			}
 		})?;
 	Ok(())
@@ -499,7 +556,11 @@ impl Daemon {
 	/// `store`; Files tree engines (and on Windows panes) report through
 	/// `notes`.
 	fn new(socket: &Path, store: Store, notes: Notes) -> Self {
-		let files = Hub::start(store.journals()).ok();
+		let files = Hub::start(store.journals())
+			.inspect_err(|error| {
+				tracing::error!(error = %error, "cannot start daemon file hub");
+			})
+			.ok();
 		Self {
 			panes: BTreeMap::new(),
 			clients: HashMap::new(),
@@ -677,6 +738,7 @@ impl Daemon {
 		// outlives the call.
 		let ready = unsafe { libc::poll(fds.as_mut_ptr(), nfds, timeout) };
 		if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+			tracing::error!(error = %io::Error::last_os_error(), "daemon polling failed");
 			return false;
 		}
 		if fds[0].revents != 0 {
@@ -780,6 +842,7 @@ impl Daemon {
 	/// session file it reported (`None` until a window sent a structure:
 	/// panes without one are nobody's to restore).
 	fn state(&self) -> Option<State> {
+		let _span = tracing::debug_span!("daemon_snapshot", count = self.panes.len()).entered();
 		if self.layouts.is_empty() {
 			return None;
 		}
@@ -834,6 +897,8 @@ impl Daemon {
 	/// its native prompt style). The structure marks those restored so
 	/// windows drop the agent commands they named ([`mark_restored`]).
 	fn restore(&mut self, saved: State) {
+		let _span = tracing::debug_span!("daemon_restore", count = saved.panes.len()).entered();
+		tracing::info!(count = saved.panes.len(), "restoring daemon panes");
 		self.next_block = self.next_block.max(saved.next_block);
 		if let Some(theme) = wire::decode_theme(&saved.theme) {
 			self.theme = theme;
@@ -872,7 +937,8 @@ impl Daemon {
 				keep_open: pane.keep_open,
 				prompt:    pane.prompt,
 			};
-			if self.start(&spawn, pane.identity, window).is_err() {
+			if let Err(error) = self.start(&spawn, pane.identity, window) {
+				tracing::warn!(id = spawn.pane, error = %error, "cannot restore daemon pane");
 				continue;
 			}
 			if !relaunched {
@@ -883,7 +949,9 @@ impl Daemon {
 				if let Some(seed) = seed {
 					let screen = p.term.screen_mut();
 					screen.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);
-					let _ = screen.restore_history(&seed.history);
+					if let Err(error) = screen.restore_history(&seed.history) {
+						tracing::warn!(id = pane.pane, error = %error, "cannot restore pane history");
+					}
 					// The caption windows seed the pane's title from.
 					let title: String = seed.title.chars().filter(|c| !c.is_control()).collect();
 					if !title.is_empty() {
@@ -907,7 +975,11 @@ impl Daemon {
 			return;
 		};
 		match pane.term.read_pty(buf) {
-			Ok(0) | Err(_) => pane.open = false,
+			Ok(0) => pane.open = false,
+			Err(error) => {
+				tracing::debug!(id, error = %error, "pane pty reader ended");
+				pane.open = false;
+			},
 			Ok(_) => self.output(id),
 		}
 	}
@@ -915,6 +987,7 @@ impl Daemon {
 	/// Parses what pane `id`'s program wrote (queued in its terminal), tees
 	/// it to the windows and tells subscribers what it changed.
 	fn output(&mut self, id: u64) {
+		let _span = tracing::trace_span!("daemon_output", id).entered();
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
@@ -941,6 +1014,13 @@ impl Daemon {
 			if pane.exited.is_none()
 				&& let Some(status) = pane.term.exit_status()
 			{
+				tracing::debug!(
+					id,
+					program = %pane.program,
+					pid = pane.term.child_pid(),
+					status,
+					"pane process exited"
+				);
 				pane.exited = Some(status);
 				pane.open = false;
 				exits.push((id, status));
@@ -974,6 +1054,7 @@ impl Daemon {
 					hub.leave(id);
 				}
 				if let Some(mut client) = self.clients.remove(&id) {
+					tracing::info!(id, kind = ?client.kind, "daemon client detached");
 					retire(client.fs.drain().map(|(_, worker)| worker).collect());
 					if client.ready {
 						self.emit(&Event::ClientLeft(client.info(id)));
@@ -1003,10 +1084,25 @@ impl Daemon {
 
 	/// Applies client `from`'s request.
 	fn request(&mut self, from: u64, request: Request) {
+		let _span = tracing::trace_span!(
+			"daemon_request",
+			id = from,
+			kind = request_kind(&request),
+			bytes = match &request {
+				Request::Input { bytes, .. } | Request::Theme(bytes) => bytes.len(),
+				Request::Layout(json)
+				| Request::Browser { json, .. }
+				| Request::BrowserAnswer { json, .. } => json.len(),
+				Request::Paste { text, .. } => text.len(),
+				_ => 0,
+			}
+		)
+		.entered();
 		// Nothing but a hello (or `tern whoami`'s question) before the
 		// hello: a connection that skips it is dropped.
 		let greeted = self.clients.get(&from).is_some_and(|c| c.ready);
 		if !greeted && !matches!(request, Request::Hello { .. } | Request::Whoami { .. }) {
+			tracing::warn!(id = from, "daemon request before hello");
 			self.note(Note::Gone(from));
 			return;
 		}
@@ -1329,9 +1425,12 @@ impl Daemon {
 		self.listings.insert((from, id), Arc::clone(&stop));
 		let tx = client.tx.clone();
 		let root = expand_home(path);
-		let _ = thread::Builder::new()
+		if let Err(error) = thread::Builder::new()
 			.name("tern-daemon-list".into())
-			.spawn(move || list(id, &root, depth, dirs_only, &stop, &tx));
+			.spawn(move || list(id, &root, depth, dirs_only, &stop, &tx))
+		{
+			tracing::error!(id, error = %error, "cannot start daemon directory listing");
+		}
 	}
 
 	/// Welcomes client `id`: its id block and the structure of its window
@@ -1361,12 +1460,14 @@ impl Daemon {
 			client.identity = identity;
 		}
 		if version != wire::VERSION {
+			tracing::warn!(id, version, "daemon protocol version mismatch");
 			let reason = wire::version_refusal(wire::VERSION, version);
 			let _ = client.tx.send(Arc::from(Reply::Refused(reason).encode()));
 			self.clients.remove(&id);
 			return;
 		}
 		client.ready = true;
+		tracing::info!(id, kind = ?kind, "daemon client attached");
 		client.window = window;
 		if let Some(hub) = &self.files {
 			// Scripts only look; windows edit as the daemon's user could.
@@ -1450,6 +1551,7 @@ impl Daemon {
 				self.emit(&Event::PaneSpawned { pane: spawn.pane, by: from });
 			},
 			Err(error) => {
+				tracing::error!(id = spawn.pane, error = %error, "cannot spawn pane process");
 				if let Some(client) = self.clients.get(&from) {
 					let failed = Reply::Failed { pane: spawn.pane, error: error.to_string() };
 					let _ = client.tx.send(Arc::from(failed.encode()));
@@ -1465,6 +1567,7 @@ impl Daemon {
 	/// # Errors
 	/// When the pseudoterminal or the program cannot start.
 	fn start(&mut self, spawn: &Spawn, identity: Identity, window: String) -> Result<(), TermError> {
+		let _span = tracing::debug_span!("pane_spawn", id = spawn.pane).entered();
 		let (program, args) = if spawn.program.is_empty() {
 			login_shell(&spawn.args)
 		} else {
@@ -1511,6 +1614,12 @@ impl Daemon {
 				let _ = notes.send(Note::Pane(pane));
 			})?
 		};
+		tracing::debug!(
+			id = spawn.pane,
+			program = %program,
+			pid = term.child_pid(),
+			"pane process spawned"
+		);
 		term.screen_mut().set_surface_env(self.surfaces);
 		self.panes.insert(spawn.pane, Pane {
 			term,
@@ -1527,6 +1636,40 @@ impl Daemon {
 			window,
 		});
 		Ok(())
+	}
+}
+
+/// A request's kind, never its input or other payload.
+const fn request_kind(request: &Request) -> &'static str {
+	match request {
+		Request::Hello { .. } => "hello",
+		Request::Spawn(_) => "spawn",
+		Request::Input { .. } => "input",
+		Request::Resize { .. } => "resize",
+		Request::Kill { .. } => "kill",
+		Request::Clear { .. } => "clear",
+		Request::Layout(_) => "layout",
+		Request::Theme(_) => "theme",
+		Request::Focus => "focus",
+		Request::ListDir { .. } => "list_dir",
+		Request::CancelList { .. } => "cancel_list",
+		Request::Whoami { .. } => "whoami",
+		Request::Surfaces { .. } => "surfaces",
+		Request::SetKeepOpen { .. } => "set_keep_open",
+		Request::Inspect { .. } => "inspect",
+		Request::Process { .. } => "process",
+		Request::Capture { .. } => "capture",
+		Request::Key { .. } => "key",
+		Request::Mouse { .. } => "mouse",
+		Request::Paste { .. } => "paste",
+		Request::Subscribe { .. } => "subscribe",
+		Request::Wait { .. } => "wait",
+		Request::Fs { .. } => "fs",
+		Request::File(_) => "file",
+		Request::Browser { .. } => "browser",
+		Request::BrowserAnswer { .. } => "browser_answer",
+		Request::Browsers => "browsers",
+		Request::Stop => "stop",
 	}
 }
 

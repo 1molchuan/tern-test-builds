@@ -341,18 +341,26 @@ pub fn read_blob(
 	max_bytes: u64,
 	cancel: &AtomicBool,
 ) -> std::io::Result<()> {
+	let started = Instant::now();
 	let mut child = repo
 		.command(&["cat-file", "blob", spec])
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null())
-		.spawn()?;
+		.spawn()
+		.inspect_err(|error| tracing::warn!(error = %error, "cannot start git cat-file"))?;
 	let stdout = child.stdout.take().expect("piped stdout");
 	let read = read_chunks(stream, side, stdout, max_bytes, cancel);
 	// Stopped early (binary, too large, canceled): the rest is unwanted.
 	let _ = child.kill();
 	// A failed `cat-file` (no such blob) printed nothing: the side is empty.
-	child.wait()?;
+	let status = child.wait()?;
+	tracing::debug!(
+		cmd = "cat-file",
+		status = ?status.code(),
+		elapsed = ?started.elapsed(),
+		"git finished"
+	);
 	read?;
 	stream.finish_side(side);
 	Ok(())
@@ -426,6 +434,7 @@ pub fn diff(
 	canceled: &(dyn Fn() -> bool + Sync),
 	emit: &mut dyn FnMut(Update),
 ) -> Result<Option<DiffDoc>, GitError> {
+	let _span = tracing::debug_span!("diff_stream", path = %req.path).entered();
 	let (old_source, new_source) = asset::sources(repo, req)?;
 	let stream = DiffStream::new();
 	let cancel = AtomicBool::new(false);

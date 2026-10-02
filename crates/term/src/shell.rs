@@ -113,6 +113,7 @@ type Env = Vec<(String, String)>;
 /// # Errors
 /// When the directories cannot be created or a script cannot be written.
 pub(crate) fn install(dir: &Path) -> io::Result<()> {
+	let _span = tracing::debug_span!("shell_install", path = %dir.display()).entered();
 	for (relative, body) in SCRIPTS {
 		write_atomic(&dir.join(relative), body.as_bytes())?;
 	}

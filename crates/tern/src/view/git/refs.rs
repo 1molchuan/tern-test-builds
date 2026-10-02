@@ -113,21 +113,21 @@ impl Kind {
 #[derive(Default)]
 pub struct Refs {
 	/// The mounted digest ([`mount`]).
-	nodes:  Option<Nodes>,
+	nodes: Option<Nodes>,
 	/// The repository the tab last showed.
 	pub(in crate::view::git) root: Option<PathBuf>,
 	/// The root the tab last tried to open (a failed open is not retried
 	/// until the followed root changes).
-	tried:  Option<PathBuf>,
+	tried: Option<PathBuf>,
 	/// Collapsed folder keys (`b:feature`, `b:feature/ui`) and remotes
 	/// (`r:origin`).
 	closed: FxHashSet<String>,
 	/// The filter text.
-	query:  String,
+	query: String,
 	/// Sections folded while filtering (reset with the filter).
-	shut:   FxHashSet<Kind>,
+	shut: FxHashSet<Kind>,
 	/// What each section last showed.
-	shown:  [Option<Section>; 6],
+	shown: [Option<Section>; 6],
 	/// What the chrome (foot) last showed.
 	chrome: Option<Chrome>,
 }
@@ -1006,6 +1006,7 @@ fn fold_line(present: [bool; 6]) -> String {
 /// Follows the focused repository (opening it once) and brings the tab to
 /// it: sections and foot, each only when it changed.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("git_refs_sync").entered();
 	let Some(body) = app.git.refs.nodes.as_ref().map(|n| n.body) else {
 		return;
 	};
@@ -1125,11 +1126,10 @@ fn mount_remote(app: &mut Tern, items: NodeId, remote: &Remote) {
 	}
 	if remote.rows.len() > SUB_ROWS {
 		// The fade says “more below” until the sub-list reaches its end.
-		app.ui
-			.on(sub, EventKind::Scroll, move |app: &mut Tern, _| {
-				let end = app.ui.node(sub).scroll[1] >= app.ui.max_scroll(sub)[1] - 1.0;
-				app.ui.toggle_class(sub, "end", end);
-			});
+		app.ui.on(sub, EventKind::Scroll, move |app: &mut Tern, _| {
+			let end = app.ui.node(sub).scroll[1] >= app.ui.max_scroll(sub)[1] - 1.0;
+			app.ui.toggle_class(sub, "end", end);
+		});
 	}
 }
 
@@ -1266,7 +1266,9 @@ fn click(app: &mut Tern, item: &Item) {
 			if super::reveal(app, &root).is_none() {
 				return;
 			}
-			app.session.repos.with(&root, |repo, _| repo.inspect(target));
+			app.session
+				.repos
+				.with(&root, |repo, _| repo.inspect(target));
 			app.render();
 		},
 		Item::Worktree { path } => go(app, &root, path),

@@ -153,6 +153,7 @@ impl Scope {
 
 	/// The answer to a request for `uri` with the `Range` header `range`.
 	pub fn answer(&self, uri: &str, range: Option<&str>) -> Answer {
+		let _span = tracing::trace_span!("webfile_answer", ranged = range.is_some()).entered();
 		let Some(rest) = uri.strip_prefix(&self.origin) else {
 			return Answer::Refused;
 		};
@@ -164,8 +165,16 @@ impl Scope {
 			return Answer::Refused;
 		}
 		let mime = mime(&self.name);
-		let Ok(size) = std::fs::metadata(&self.path).map(|m| m.len()) else {
-			return Answer::Refused;
+		let size = match std::fs::metadata(&self.path) {
+			Ok(metadata) => metadata.len(),
+			Err(e) => {
+				tracing::debug!(
+					path = %self.path.display(),
+					error = %e,
+					"cannot stat the file shown in the web view"
+				);
+				return Answer::Refused;
+			},
 		};
 		match range.map(|r| parse_range(r, size)) {
 			None | Some(Range::Whole) => {
@@ -181,7 +190,15 @@ impl Scope {
 						None::<&IStream>,
 					)
 				};
-				stream.map_or(Answer::Refused, |stream| Answer::Whole { stream, size, mime })
+				stream
+					.inspect_err(|e| {
+						tracing::debug!(
+							path = %self.path.display(),
+							error = %e,
+							"cannot open the file shown in the web view"
+						);
+					})
+					.map_or(Answer::Refused, |stream| Answer::Whole { stream, size, mime })
 			},
 			Some(Range::Bytes(start, end)) => {
 				let len = (end - start + 1).min(PART);
@@ -197,10 +214,17 @@ impl Scope {
 
 /// `len` bytes of `path` from `start` (fewer at its end).
 fn read(path: &std::path::Path, start: u64, len: u64) -> Option<Vec<u8>> {
-	let mut file = File::open(path).ok()?;
-	file.seek(SeekFrom::Start(start)).ok()?;
+	let failed = |e: &std::io::Error| {
+		tracing::debug!(path = %path.display(), error = %e, "cannot read the file range");
+	};
+	let mut file = File::open(path).inspect_err(failed).ok()?;
+	file.seek(SeekFrom::Start(start)).inspect_err(failed).ok()?;
 	let mut bytes = Vec::with_capacity(usize::try_from(len).ok()?);
-	file.take(len).read_to_end(&mut bytes).ok()?;
+	file
+		.take(len)
+		.read_to_end(&mut bytes)
+		.inspect_err(failed)
+		.ok()?;
 	Some(bytes)
 }
 

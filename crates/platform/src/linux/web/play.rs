@@ -77,7 +77,9 @@ pub fn play(
 	input: Vec<WebInput>,
 	call: u64,
 ) -> Option<Result<WebAnswer, String>> {
+	let _span = tracing::debug_span!("web_play", steps = input.len()).entered();
 	let Some(web) = inner.web.upgrade() else {
+		tracing::debug!("input refused: the page is gone");
 		return Some(Err(String::from("input: the page is gone")));
 	};
 	let scale = web.layout.get().2;
@@ -113,7 +115,10 @@ pub fn play(
 			WebInput::Key { down, key, code, text, mods } => {
 				let stroke = match keys::stroke(&key, code.as_deref(), text.as_deref()) {
 					Ok(stroke) => stroke,
-					Err(why) => return Some(Err(format!("input: {why}"))),
+					Err(why) => {
+						tracing::debug!("input refused: a key has no keysym");
+						return Some(Err(format!("input: {why}")));
+					},
 				};
 				keys = true;
 				Step::Input(Input::Key {

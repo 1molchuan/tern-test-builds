@@ -98,6 +98,12 @@ impl Sharing {
 			return Err(HostError::Failed("nothing to share".to_owned()));
 		}
 		self.manager(hwnd)?;
+		tracing::debug!(
+			files = data.files.len(),
+			urls = data.urls.len(),
+			has_text = data.text.is_some(),
+			"share requested"
+		);
 		let (serial, replaced) = {
 			let mut state = self.state.lock();
 			let serial = state.next;
@@ -115,6 +121,7 @@ impl Sharing {
 		// integers.
 		if unsafe { PostMessageW(hwnd, WM_SHARE, SHOW, serial as LPARAM) } == 0 {
 			let error = std::io::Error::last_os_error();
+			tracing::warn!(error = %error, "cannot post the share request to the window");
 			self.state.lock().pending = replaced;
 			return Err(HostError::Failed(error.to_string()));
 		}
@@ -169,6 +176,7 @@ impl Sharing {
 					pending.target = Some(name);
 					pending.serial
 				};
+				tracing::debug!("share target chosen");
 				post_finish(window, serial);
 				Ok(())
 			}))
@@ -190,12 +198,15 @@ impl Sharing {
 					.filter(|pending| pending.serial == serial && !pending.shown)?;
 				pending.shown = true;
 			}
+			let span = tracing::debug_span!("share_sheet").entered();
 			let shown = interop().and_then(|interop| {
 				// SAFETY: `hwnd` is this thread's window, whose manager exists
 				// (created by `start`).
 				unsafe { interop.ShowShareUIForWindow(WinHwnd(hwnd)) }.map_err(failed)
 			});
+			drop(span);
 			if shown.is_ok() {
+				tracing::debug!("share sheet shown");
 				return None;
 			}
 		}
@@ -210,6 +221,7 @@ impl Sharing {
 			return None;
 		}
 		let pending = state.pending.take()?;
+		tracing::debug!(chosen = pending.target.is_some(), "share finished");
 		Some(Event::ShareFinished(pending.target))
 	}
 
@@ -246,7 +258,8 @@ impl Shared {
 	/// A share menu row was chosen: shares `data`; a share that cannot start
 	/// ends right away with [`Event::ShareFinished`] carrying `None`.
 	pub fn share_from_menu(&self, data: &ShareData) {
-		if self.share(data).is_err() {
+		if let Err(e) = self.share(data) {
+			tracing::debug!(error = %e, "cannot share from the menu");
 			self.dispatch(Event::ShareFinished(None));
 		}
 	}
@@ -255,7 +268,10 @@ impl Shared {
 /// The share sheet's activation factory; [`HostError::Unsupported`] where
 /// Windows lacks it (before Windows 10).
 fn interop() -> Result<IDataTransferManagerInterop, HostError> {
-	factory::<DataTransferManager, IDataTransferManagerInterop>().map_err(|_| HostError::Unsupported)
+	factory::<DataTransferManager, IDataTransferManagerInterop>().map_err(|e| {
+		tracing::debug!(error = %e, "the share sheet is not available");
+		HostError::Unsupported
+	})
 }
 
 /// Fills `request`'s package with `data` for share `serial` of `window`:
@@ -292,30 +308,43 @@ fn fill(
 		package.SetUri(&uri)?;
 	}
 	// Windows 11 only; older systems fall back to window activation.
-	let _ =
+	let canceled =
 		package.ShareCanceled(&TypedEventHandler::<DataPackage, IInspectable>::new(move |_, _| {
 			post_finish(window, serial);
 			Ok(())
 		}));
+	if let Err(e) = canceled {
+		tracing::debug!(error = %e, "no share cancel notification");
+	}
 	if !data.files.is_empty() {
 		let deferral = request.GetDeferral()?;
 		let paths = data.files.clone();
-		std::thread::spawn(move || {
-			let items = paths
-				.iter()
-				.filter_map(|path| {
-					StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))
-						.and_then(|operation| operation.join())
-						.and_then(|file| file.cast::<IStorageItem>())
-						.ok()
-				})
-				.map(Some)
-				.collect::<Vec<_>>();
-			if !items.is_empty() {
-				let _ = package.SetStorageItems(&IIterable::<IStorageItem>::from(items), true);
-			}
-			let _ = deferral.Complete();
-		});
+		std::thread::Builder::new()
+			.name("stencil-share-files".into())
+			.spawn(move || {
+				let _span = tracing::debug_span!("share_files", requested = paths.len()).entered();
+				let items = paths
+					.iter()
+					.filter_map(|path| {
+						StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))
+							.and_then(|operation| operation.join())
+							.and_then(|file| file.cast::<IStorageItem>())
+							.ok()
+					})
+					.map(Some)
+					.collect::<Vec<_>>();
+				tracing::debug!(resolved = items.len(), "share files resolved");
+				if !items.is_empty()
+					&& let Err(e) =
+						package.SetStorageItems(&IIterable::<IStorageItem>::from(items), true)
+				{
+					tracing::warn!(error = %e, "cannot attach the files to the share");
+				}
+				if let Err(e) = deferral.Complete() {
+					tracing::warn!(error = %e, "cannot complete the share deferral");
+				}
+			})
+			.expect("cannot spawn the share files thread");
 	}
 	Ok(())
 }
@@ -323,10 +352,16 @@ fn fill(
 /// Posts [`WM_SHARE`] ending share `serial` to `window` (from any thread).
 fn post_finish(window: isize, serial: usize) {
 	// SAFETY: posting is thread-safe; the message carries plain integers.
-	unsafe { PostMessageW(window as HWND, WM_SHARE, FINISH, serial as LPARAM) };
+	if unsafe { PostMessageW(window as HWND, WM_SHARE, FINISH, serial as LPARAM) } == 0 {
+		tracing::warn!(
+			error = %std::io::Error::last_os_error(),
+			"cannot post the share outcome to the window"
+		);
+	}
 }
 
 /// A `WinRT` error as [`HostError::Failed`].
 fn failed(error: windows_core::Error) -> HostError {
+	tracing::warn!(code = error.code().0, error = %error, "share sheet call failed");
 	HostError::Failed(error.message())
 }

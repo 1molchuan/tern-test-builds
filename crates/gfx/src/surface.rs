@@ -160,6 +160,12 @@ impl Surface {
 		caps: wgpu::SurfaceCapabilities,
 		#[cfg(any(target_os = "macos", target_os = "ios"))] layer: NonNull<c_void>,
 	) -> Self {
+		tracing::debug!(
+			format = ?config.format,
+			present_modes = ?caps.present_modes,
+			alpha_modes = ?caps.alpha_modes,
+			"surface created"
+		);
 		let translucent =
 			[wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied]
 				.into_iter()
@@ -253,6 +259,15 @@ impl Surface {
 	/// instead of until the display takes a frame (the hosts skip such
 	/// refreshes beforehand: `Host::can_present`).
 	fn reconfigure(&self, gpu: &Gpu) {
+		tracing::debug!(
+			width = self.config.width,
+			height = self.config.height,
+			format = ?self.config.format,
+			present_mode = ?self.config.present_mode,
+			alpha_mode = ?self.config.alpha_mode,
+			frame_latency = self.config.desired_maximum_frame_latency,
+			"configuring the surface"
+		);
 		self.inner.configure(&gpu.device, &self.config);
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
 		{
@@ -287,13 +302,24 @@ impl Surface {
 				wgpu::CurrentSurfaceTexture::Success(t)
 				| wgpu::CurrentSurfaceTexture::Suboptimal(t) => return Ok(Acquired::Texture(t)),
 				wgpu::CurrentSurfaceTexture::Occluded => return Ok(Acquired::Skip(Presented::Hidden)),
-				wgpu::CurrentSurfaceTexture::Timeout => return Ok(Acquired::Skip(Presented::Late)),
-				wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+				wgpu::CurrentSurfaceTexture::Timeout => {
+					tracing::trace!("no surface texture in time");
+					return Ok(Acquired::Skip(Presented::Late));
+				},
+				wgpu::CurrentSurfaceTexture::Outdated => {
+					tracing::debug!(attempt, "surface outdated");
+					if attempt == 0 {
+						self.reconfigure(gpu);
+					}
+				},
+				wgpu::CurrentSurfaceTexture::Lost => {
+					tracing::warn!(attempt, "surface lost");
 					if attempt == 0 {
 						self.reconfigure(gpu);
 					}
 				},
 				wgpu::CurrentSurfaceTexture::Validation => {
+					tracing::error!("surface texture acquisition failed validation");
 					return Err(Error::SurfaceTexture("validation error"));
 				},
 			}

@@ -17,6 +17,11 @@ use super::{Trashed, existing, occupied};
 
 /// Moves each path to the Trash with `trashItemAtURL:resultingItemURL:`.
 pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
+	super::traced(paths, || trash_all(paths))
+}
+
+/// [`trash`]'s operation.
+fn trash_all(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 	let manager = NSFileManager::defaultManager();
 	paths
 		.iter()

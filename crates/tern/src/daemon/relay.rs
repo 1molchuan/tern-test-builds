@@ -72,7 +72,9 @@ impl Relay {
 		json: String,
 		choose: impl FnOnce(Option<u64>) -> Option<u64>,
 	) -> Frame {
+		let _span = tracing::trace_span!("browser_relay", id, bytes = json.len()).entered();
 		let Ok(Json::Object(op)) = serde_json::from_str::<Json>(&json) else {
+			tracing::warn!(id, "malformed browser operation");
 			let error = browser_error("invalid", "a browser op is a JSON object");
 			return (script, Reply::Browser { id, json: error });
 		};
@@ -97,11 +99,21 @@ impl Relay {
 	/// (anything else is dropped). A successful `open` pins its block to
 	/// that window; a successful `close` unpins its block.
 	pub(super) fn answer(&mut self, from: u64, call: u64, json: String) -> Option<Frame> {
+		let _span = tracing::trace_span!("browser_reply", id = call, bytes = json.len()).entered();
 		if self.calls.get(&call)?.window != from {
 			return None;
 		}
 		let relayed = self.calls.remove(&call)?;
-		let answer = serde_json::from_str::<Json>(&json).ok();
+		let answer = serde_json::from_str::<Json>(&json)
+			.inspect_err(|error| {
+				tracing::warn!(
+					id = call,
+					line = error.line(),
+					column = error.column(),
+					"malformed browser reply"
+				);
+			})
+			.ok();
 		let ok = answer.as_ref().and_then(|a| a.get("ok"));
 		match (relayed.pin, ok) {
 			(Pin::Open, Some(ok)) => {

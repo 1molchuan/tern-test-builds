@@ -36,6 +36,7 @@ pub use theme::Theme;
 /// # Panics
 /// If a font file is missing or unreadable (see [`assets::read`]).
 pub fn install<A: 'static>(ui: &mut Ui<A>) {
+	let _span = tracing::debug_span!("install_kit").entered();
 	if let Err(err) = fonts::register(&mut ui.fonts) {
 		panic!("stencil-kit: cannot load the page fonts (set STENCIL_ASSETS): {err}");
 	}

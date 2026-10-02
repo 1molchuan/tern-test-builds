@@ -331,11 +331,22 @@ impl Script {
 	/// # Errors
 	/// When the daemon does not answer.
 	pub fn reload(&mut self) -> io::Result<()> {
+		let _span = tracing::debug_span!("script_reload").entered();
 		let inspect = self.client.inspect()?;
 		self.structure = inspect
 			.layout
 			.as_deref()
-			.and_then(|json| serde_json::from_str(json).ok())
+			.and_then(|json| {
+				serde_json::from_str(json)
+					.inspect_err(|error| {
+						tracing::warn!(
+							line = error.line(),
+							column = error.column(),
+							"cannot decode daemon layout"
+						);
+					})
+					.ok()
+			})
 			.unwrap_or_default();
 		// A focus asked for earlier is not asked for again.
 		self.structure.reveal = None;
@@ -346,6 +357,7 @@ impl Script {
 
 	/// Every session, tab and block.
 	pub fn tree(&self) -> Tree {
+		let _span = tracing::debug_span!("script_tree", count = self.panes.len()).entered();
 		let s = &self.structure;
 		let shown = s.shown_tab_of(s.space);
 		let sessions = s
@@ -583,7 +595,7 @@ impl Script {
 			profile: None,
 			file: None,
 			procs: None,
-git: None,
+			git: None,
 			restored: false,
 			note: None,
 		}
@@ -1022,7 +1034,7 @@ git: None,
 				profile: None,
 				file: Some(saved),
 				procs: None,
-git: None,
+				git: None,
 				restored: false,
 				note: None,
 			};
@@ -1823,7 +1835,7 @@ mod tests {
 			profile: None,
 			file: None,
 			procs: None,
-git: None,
+			git: None,
 			restored: false,
 			note: None,
 		}

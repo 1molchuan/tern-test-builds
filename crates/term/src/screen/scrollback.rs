@@ -67,11 +67,29 @@ impl Page {
 	/// unpack (a corrupt snapshot) reads as blank lines.
 	fn lines(&self) -> &[Line] {
 		self.lines.get_or_init(|| {
+			let _span = tracing::trace_span!("scrollback_unpack").entered();
 			self
 				.packed
 				.as_ref()
-				.and_then(|p| pack::decode_lines(&p.raw().ok()?).ok())
-				.filter(|lines| lines.len() == PAGE)
+				.and_then(|p| {
+					let raw = p
+						.raw()
+						.inspect_err(|e| {
+							tracing::warn!(error = %e, "cannot decompress scrollback page");
+						})
+						.ok()?;
+					pack::decode_lines(&raw)
+						.inspect_err(|e| {
+							tracing::warn!(error = %e, "cannot decode scrollback page");
+						})
+						.ok()
+				})
+				.filter(|lines| {
+					if lines.len() != PAGE {
+						tracing::warn!(lines = lines.len(), "invalid scrollback page length");
+					}
+					lines.len() == PAGE
+				})
 				.unwrap_or_else(|| vec![Line::default(); PAGE])
 		})
 	}

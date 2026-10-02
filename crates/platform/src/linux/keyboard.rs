@@ -86,13 +86,23 @@ impl Keyboard {
 	/// NUL included). `None` without libxkbcommon or for a keymap it
 	/// rejects.
 	pub fn from_keymap(fd: OwnedFd, size: u32) -> Option<Self> {
-		let lib = xkbcommon_option()?;
+		let Some(lib) = xkbcommon_option() else {
+			tracing::warn!("cannot load libxkbcommon, the keyboard is unavailable");
+			return None;
+		};
 		let mut text = vec![0; size.checked_sub(1)? as usize];
-		File::from(fd).read_exact_at(&mut text, 0).ok()?;
+		if let Err(err) = File::from(fd).read_exact_at(&mut text, 0) {
+			tracing::warn!(error = %err, size, "cannot read the keymap");
+			return None;
+		}
 		let text = CString::new(text).ok()?;
 		// SAFETY: plain constructor.
 		let context =
-			NonNull::new(unsafe { (lib.xkb_context_new)(xkb_context_flags::XKB_CONTEXT_NO_FLAGS) })?;
+			NonNull::new(unsafe { (lib.xkb_context_new)(xkb_context_flags::XKB_CONTEXT_NO_FLAGS) });
+		let Some(context) = context else {
+			tracing::warn!("cannot create the xkb context");
+			return None;
+		};
 		// SAFETY: `context` is live and `text` NUL-terminated.
 		let keymap = NonNull::new(unsafe {
 			(lib.xkb_keymap_new_from_string)(
@@ -103,6 +113,7 @@ impl Keyboard {
 			)
 		});
 		let Some(keymap) = keymap else {
+			tracing::warn!(size, "the xkb library rejected the keymap");
 			// SAFETY: created above, released once.
 			unsafe { (lib.xkb_context_unref)(context.as_ptr()) };
 			return None;
@@ -333,7 +344,10 @@ impl Keyboard {
 
 /// The locale's compose table and a fresh sequence state, if both load.
 fn compose(context: NonNull<xkb_context>) -> Option<Compose> {
-	let lib = xkbcommon_compose_option()?;
+	let Some(lib) = xkbcommon_compose_option() else {
+		tracing::debug!("cannot load the xkb compose library, dead keys are unavailable");
+		return None;
+	};
 	let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
 		.into_iter()
 		.find_map(|var| std::env::var(var).ok().filter(|v| !v.is_empty()))

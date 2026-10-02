@@ -97,7 +97,9 @@ pub fn write(data: &ClipboardData) {
 /// A PNG's size and straight-alpha pixels as an image at scale 1.
 fn decode(bytes: &[u8]) -> Option<Image> {
 	let image =
-		stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE).ok()?;
+		stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE)
+			.inspect_err(|e| tracing::debug!(error = %e, "cannot decode the pasteboard image"))
+			.ok()?;
 	Some(Image {
 		width:    image.width,
 		height:   image.height,
@@ -111,6 +113,8 @@ fn decode(bytes: &[u8]) -> Option<Image> {
 fn encode(image: &Image) -> Option<Vec<u8>> {
 	let len = image.width as usize * image.height as usize;
 	let mut png = Vec::new();
-	stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png).ok()?;
+	stencil_image::encode_png(image.width, image.height, image.pixels.get(..len)?, &mut png)
+		.inspect_err(|e| tracing::debug!(error = %e, "cannot encode the pasteboard image"))
+		.ok()?;
 	Some(png)
 }

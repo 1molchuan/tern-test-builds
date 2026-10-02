@@ -222,25 +222,25 @@ type Shape = (Vec<(u8, String)>, bool, bool, GitShape);
 #[derive(Default)]
 pub struct Prefs {
 	/// The kit page.
-	kit:     kit::Prefs<Tern>,
+	kit:            kit::Prefs<Tern>,
 	/// The theme the gallery previews (catalog index).
-	preview: Option<usize>,
+	preview:        Option<usize>,
 	/// The settings as the page last saw them (text fields aside): a
 	/// change from elsewhere rebuilds the page.
-	seen:    Option<Settings>,
+	seen:           Option<Settings>,
 	/// Where the Hosts page reads pinned keys instead of Tern's
 	/// `known_hosts` (automation: a fixture).
 	#[cfg(not(target_arch = "wasm32"))]
-	known:   Option<PathBuf>,
+	known:          Option<PathBuf>,
 	/// The edge grip being dragged: pointer x and width at the press.
-	grip:    Option<(f32, f32)>,
+	grip:           Option<(f32, f32)>,
 	/// The `--tn-sheet` width last set (px, 0 while closed).
-	width:   Option<u16>,
+	width:          Option<u16>,
 	/// The Terminal page's prompt style picker.
-	prompt:  prompt::Picker,
+	prompt:         prompt::Picker,
 	/// The adapter the window renders with, once the driver said
 	/// ([`set_gpu`]).
-	gpu:     Option<stencil_ui::gfx::GpuInfo>,
+	gpu:            Option<stencil_ui::gfx::GpuInfo>,
 	/// The Git page's path pickers and AI key field.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(crate) git: git::GitPrefs,
@@ -510,6 +510,7 @@ fn sync_width(app: &mut Tern) {
 /// Sizes the stage around the sheet, rebuilds the sheet when a setting
 /// changed elsewhere, then syncs it.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("prefs_sync").entered();
 	sync_width(app);
 	let open = is_open(app);
 	if open {

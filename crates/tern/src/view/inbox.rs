@@ -205,6 +205,7 @@ pub fn press_outside(app: &mut Tern, target: NodeId) {
 
 /// Syncs the badge's count and, while open, the list and placement.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("inbox_sync").entered();
 	let count = app.session.inbox.len();
 	if app.inbox.badged != Some(count) {
 		let grew = app.inbox.badged.is_some_and(|n| count > n);

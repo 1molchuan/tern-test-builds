@@ -51,11 +51,7 @@ pub(crate) struct GitPrefs {
 pub(super) fn key(app: &Tern) -> Key {
 	let settings = &app.session.settings.git;
 	let repo = focused_root(app).map(|root| {
-		let prefs = app
-			.session
-			.repos
-			.get(&root)
-			.and_then(|r| r.prefs.clone());
+		let prefs = app.session.repos.get(&root).and_then(|r| r.prefs.clone());
 		(root, prefs)
 	});
 	(repo, (settings.profiles.clone(), settings.profile.clone()))
@@ -260,12 +256,7 @@ fn views(app: &mut Tern) {
 		|s| s.git.encoding,
 		|s, v| s.git.encoding = v,
 	);
-	let ctl = actions(
-		app,
-		sec,
-		"Panel sizes",
-		"The graph's column widths and the inspector width.",
-	);
+	let ctl = actions(app, sec, "Panel sizes", "The graph's column widths and the inspector width.");
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
@@ -463,7 +454,10 @@ fn ssh(app: &mut Tern) {
 			let file = pathpick::expand(&text, stencil_platform::user::home().as_deref());
 			match std::fs::read_to_string(&file) {
 				Ok(key) if !text.trim().is_empty() => menus::copy(app, key.trim()),
-				_ => {
+				result => {
+					if !text.trim().is_empty() && let Err(error) = result {
+						tracing::warn!(path = %file.display(), error = %error, "cannot read the public key");
+					}
 					app.session.repos.notes.push(Level::Error, "No public key to copy", "choose the .pub file first");
 					app.render();
 				},

@@ -58,7 +58,11 @@ pub fn file(dir: &Path, path: &Path) -> PathBuf {
 /// Writes the journal of `rope`, the text of the file `meta` describes,
 /// into `dir` (created `0700` when missing), replacing the one before.
 pub fn write(dir: &Path, meta: &Meta, rope: &Rope) -> io::Result<()> {
-	create_dir(dir)?;
+	let _span =
+		tracing::debug_span!("journal_write", path = %meta.path, bytes = rope.len()).entered();
+	create_dir(dir).inspect_err(|error| {
+		tracing::error!(path = %dir.display(), error = %error, "cannot create journal directory");
+	})?;
 	let path = file(dir, Path::new(&meta.path));
 	let temp = path.with_extension("journal.tmp");
 	let result = (|| {
@@ -84,8 +88,15 @@ pub fn write(dir: &Path, meta: &Meta, rope: &Rope) -> io::Result<()> {
 		out.sync_all()?;
 		fs::rename(&temp, &path)
 	})();
-	if result.is_err() {
-		let _ = fs::remove_file(&temp);
+	if let Err(error) = &result {
+		tracing::error!(path = %meta.path, error = %error, "cannot write hot-exit journal");
+		if let Err(error) = fs::remove_file(&temp)
+			&& error.kind() != io::ErrorKind::NotFound
+		{
+			tracing::warn!(path = %temp.display(), error = %error, "cannot remove partial journal");
+		}
+	} else {
+		tracing::debug!(path = %meta.path, bytes = rope.len(), "hot-exit journal written");
 	}
 	result
 }
@@ -123,24 +134,50 @@ fn compress(
 
 /// Deletes the journal of `path` in `dir`, if there is one.
 pub fn remove(dir: &Path, path: &Path) {
-	let _ = fs::remove_file(file(dir, path));
+	if let Err(error) = fs::remove_file(file(dir, path))
+		&& error.kind() != io::ErrorKind::NotFound
+	{
+		tracing::warn!(path = %path.display(), error = %error, "cannot remove hot-exit journal");
+	}
 }
 
 /// Every readable journal in `dir`; unreadable ones stay where they are.
 pub fn load(dir: &Path) -> Vec<Journal> {
-	let Ok(entries) = fs::read_dir(dir) else {
-		return Vec::new();
+	let _span = tracing::debug_span!("journal_recovery", path = %dir.display()).entered();
+	let entries = match fs::read_dir(dir) {
+		Ok(entries) => entries,
+		Err(error) => {
+			if error.kind() != io::ErrorKind::NotFound {
+				tracing::warn!(path = %dir.display(), error = %error, "cannot list hot-exit journals");
+			}
+			return Vec::new();
+		},
 	};
-	entries
-		.filter_map(Result::ok)
+	let journals: Vec<Journal> = entries
+		.filter_map(|entry| {
+			entry
+				.inspect_err(|error| {
+					tracing::warn!(path = %dir.display(), error = %error, "cannot list journal entry");
+				})
+				.ok()
+		})
 		.map(|entry| entry.path())
 		.filter(|path| path.extension().is_some_and(|e| e == "journal"))
-		.filter_map(|path| read(&path).ok())
-		.collect()
+		.filter_map(|path| {
+			read(&path)
+				.inspect_err(|error| {
+					tracing::warn!(path = %path.display(), error = %error, "cannot recover hot-exit journal");
+				})
+				.ok()
+		})
+		.collect();
+	tracing::debug!(count = journals.len(), "hot-exit journals recovered");
+	journals
 }
 
 /// The journal in `path`.
 pub fn read(path: &Path) -> io::Result<Journal> {
+	let _span = tracing::debug_span!("journal_read", path = %path.display()).entered();
 	let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, what.to_owned());
 	let mut file = File::open(path)?;
 	let mut head = [0; 8];

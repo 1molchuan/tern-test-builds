@@ -161,6 +161,7 @@ impl Mini {
 	/// sizes the element to `total` lines; rows outside the window stay
 	/// blank.
 	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, first: usize, count: usize, total: usize) {
+		let _span = tracing::trace_span!("mini_update", count).entered();
 		let lines = self.lines();
 		let first = first.min(lines);
 		let count = count.min(lines - first);

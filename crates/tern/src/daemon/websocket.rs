@@ -134,9 +134,14 @@ impl Conn {
 
 	/// One frame arrived.
 	fn received(&self, frame: &[u8]) {
-		let reply = wire::read_frame(&mut &frame[..])
-			.ok()
-			.and_then(|payload| Reply::decode(&payload).ok());
+		let _span = tracing::trace_span!("websocket_message", bytes = frame.len()).entered();
+		let reply = wire::read_frame(&mut &frame[..]).ok().and_then(|payload| {
+			Reply::decode(&payload)
+				.inspect_err(|error| {
+					tracing::warn!(error = %error, bytes = payload.len(), "malformed websocket reply");
+				})
+				.ok()
+		});
 		let phase = std::mem::replace(&mut *self.phase.borrow_mut(), Phase::Over);
 		match (phase, reply) {
 			(Phase::Hello, Some(Reply::Welcome { ids, layout, panes, identity, conn, build })) => {
@@ -172,6 +177,7 @@ impl Conn {
 			*self.phase.borrow_mut() = Phase::Screens { left, shared, welcome };
 			return;
 		}
+		tracing::info!("websocket daemon connected");
 		*self.phase.borrow_mut() = Phase::Live(Arc::downgrade(&shared));
 		self.settle(Ok((Client::from_shared(shared), welcome)));
 	}
@@ -184,6 +190,7 @@ impl Conn {
 
 	/// The socket closed.
 	fn closed(&self) {
+		tracing::info!("websocket daemon disconnected");
 		let phase = std::mem::replace(&mut *self.phase.borrow_mut(), Phase::Over);
 		match phase {
 			Phase::Hello | Phase::Screens { .. } => {
@@ -210,6 +217,7 @@ impl Conn {
 /// When the address is malformed, nothing answers, the daemon refuses this
 /// window, or the handshake breaks or stalls.
 #[expect(clippy::future_not_send, reason = "the socket is a JS object of the page's thread")]
+#[tracing::instrument(level = "debug", skip_all, name = "websocket_connect")]
 pub async fn connect(url: &str) -> Result<(Client, Welcome), String> {
 	ADDRESS.with_borrow_mut(|address| *address = Some(url.to_owned()));
 	let socket = WebSocket::new(url).map_err(|e| describe(&e))?;
@@ -277,29 +285,32 @@ pub(crate) fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
 	let Some(url) = ADDRESS.with_borrow(Clone::clone) else {
 		return rx;
 	};
-	wasm_bindgen_futures::spawn_local(async move {
-		let mut delay = REDIAL_FIRST;
-		loop {
-			sleep(delay).await;
-			if let Ok(attached) = connect(&url).await {
-				let mut attached = Some(attached);
-				match tx.try_send_option(&mut attached) {
-					Ok(_) => {
-						if let Some(wake) = &wake {
-							wake();
-						}
-					},
-					Err(_) => {
-						if let Some((client, _)) = attached {
-							client.detach();
-						}
-					},
+	wasm_bindgen_futures::spawn_local(tracing::Instrument::instrument(
+		async move {
+			let mut delay = REDIAL_FIRST;
+			loop {
+				sleep(delay).await;
+				if let Ok(attached) = connect(&url).await {
+					let mut attached = Some(attached);
+					match tx.try_send_option(&mut attached) {
+						Ok(_) => {
+							if let Some(wake) = &wake {
+								wake();
+							}
+						},
+						Err(_) => {
+							if let Some((client, _)) = attached {
+								client.detach();
+							}
+						},
+					}
+					return;
 				}
-				return;
+				delay = (delay * 2).min(REDIAL_MOST);
 			}
-			delay = (delay * 2).min(REDIAL_MOST);
-		}
-	});
+		},
+		tracing::debug_span!("websocket_redial"),
+	));
 	rx
 }
 

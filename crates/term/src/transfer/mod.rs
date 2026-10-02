@@ -1556,12 +1556,19 @@ impl Transfers {
 
 	/// Handles one OSC 5113 payload, the bytes after `5113;`.
 	pub(crate) fn handle(&mut self, payload: &[u8]) -> Vec<TransferAction> {
+		let _span = tracing::trace_span!("kitty_transfer", bytes = payload.len()).entered();
 		let mut out = Out::default();
 		self.prune_expired(&mut out);
 		if let Some(cmd) = Ftc::parse(payload)
 			&& !cmd.id.is_empty()
 		{
 			self.dispatch(&cmd, &mut out);
+		} else {
+			tracing::debug!(
+				kind = "kitty_transfer",
+				bytes = payload.len(),
+				"malformed protocol input"
+			);
 		}
 		self.drain(&mut out);
 		out.actions
@@ -1569,6 +1576,12 @@ impl Transfers {
 
 	/// Answers a permission request, see [`TransferAction::Ask`].
 	pub(crate) fn permit(&mut self, id: &str, allowed: bool) -> Vec<TransferAction> {
+		tracing::debug!(
+			kind = "kitty_transfer",
+			allowed,
+			reason = "user permission",
+			"transfer permission resolved"
+		);
 		let mut out = Out::default();
 		if self.receives.contains_key(id) {
 			self.confirm_receive(id, allowed, &mut out);
@@ -1586,6 +1599,7 @@ impl Transfers {
 	/// batch, so that large files and signatures are streamed out in bounded
 	/// pieces.
 	pub(crate) fn poll(&mut self) -> Vec<TransferAction> {
+		let _span = tracing::trace_span!("kitty_transfer_poll").entered();
 		let mut out = Out::default();
 		self.drain(&mut out);
 		out.actions
@@ -1638,6 +1652,7 @@ impl Transfers {
 	/// Ends an incoming session, reporting it to the embedder.
 	fn drop_receive(&mut self, id: &str, ok: bool, out: &mut Out) {
 		if self.receives.remove(id).is_some() {
+			tracing::debug!(kind = "receive", status = ok, "file transfer ended");
 			out.done(id, ok);
 		}
 	}
@@ -1645,6 +1660,7 @@ impl Transfers {
 	/// Ends an outgoing session, reporting it to the embedder.
 	fn drop_send(&mut self, id: &str, ok: bool, out: &mut Out) {
 		if self.sends.remove(id).is_some() {
+			tracing::debug!(kind = "send", status = ok, "file transfer ended");
 			out.done(id, ok);
 		}
 	}

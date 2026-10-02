@@ -378,6 +378,9 @@ impl<D: crate::Doc> DocWindow<D> {
 				return;
 			};
 			let (result, wait) = self.run(host, &request.line);
+			if let Err(error) = &result {
+				tracing::debug!(%error, "control command failed");
+			}
 			self.reply(host, request.reply, result, wait);
 		}
 	}
@@ -476,6 +479,7 @@ impl<D: crate::Doc> DocWindow<D> {
 
 	/// Runs one request line.
 	fn run(&mut self, host: &mut Host, line: &str) -> Done<D> {
+		let _span = tracing::trace_span!("control", head = line.split_whitespace().next()).entered();
 		if let Some(control) = Control::parse(line) {
 			return match control {
 				Ok(control) => self.control(host, control),
@@ -577,6 +581,7 @@ impl<D: crate::Doc> DocWindow<D> {
 				host.set_content_size(Size { width: f64::from(w), height: f64::from(h) });
 				now(Ok(None))
 			},
+			Control::Trace(cmd) => now(control::trace_json(&cmd)),
 			Control::Thaw => {
 				if let Some(at) = self.frozen.take() {
 					self.lag += self.now - at;
@@ -585,6 +590,7 @@ impl<D: crate::Doc> DocWindow<D> {
 				now(Ok(None))
 			},
 			Control::Quit => {
+				tracing::info!(window = self.name, "quit requested over the control channel");
 				self.live.quit_at = Some(host.now() + QUIT_S);
 				host.request_frame_after(QUIT_S);
 				now(Ok(None))
@@ -1144,13 +1150,14 @@ impl<A: App> stencil_platform::App for Launch<A> {
 		let gpu = match gpu.join() {
 			Ok(Ok(gpu)) => gpu,
 			Ok(Err(err)) => {
-				eprintln!("{}: no GPU: {err}", A::NAME);
+				tracing::error!(app = A::NAME, error = %err, "no GPU");
 				stencil_platform::console::alert(A::DISPLAY_NAME, &format!("no GPU: {err}"));
 				std::process::exit(1);
 			},
 			Err(panic) => std::panic::resume_unwind(panic),
 		};
 		crate::perf::launch_mark("gpu_joined");
+		tracing::info!(app = A::NAME, "window opening");
 		self
 			.window
 			.insert(DocWindow::app(Rc::new(gpu), app).opening(opens))

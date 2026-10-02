@@ -57,6 +57,7 @@ pub fn check(text: &str, language: Option<&str>) -> Vec<Range<usize>> {
 	if text.is_empty() {
 		return Vec::new();
 	}
+	let _span = tracing::trace_span!("spell_check", bytes = text.len()).entered();
 	let wide = wide(text);
 	let language = language.map(str::to_owned);
 	let spans = run(move |service| service.misspellings(&wide, language.as_deref()));
@@ -69,6 +70,7 @@ pub fn guesses(text: &str, word: Range<usize>, language: Option<&str>) -> Vec<St
 	let Some(word) = text.get(word).filter(|word| !word.is_empty()) else {
 		return Vec::new();
 	};
+	let _span = tracing::debug_span!("spell_guesses").entered();
 	let wide = wide(word);
 	let language = language.map(str::to_owned);
 	let mut guesses =
@@ -81,6 +83,7 @@ pub fn guesses(text: &str, word: Range<usize>, language: Option<&str>) -> Vec<St
 /// The replacement the system's autocorrect list gives the word at `word`.
 pub fn correction(text: &str, word: Range<usize>, language: Option<&str>) -> Option<String> {
 	let word = text.get(word).filter(|word| !word.is_empty())?;
+	let _span = tracing::debug_span!("spell_correction").entered();
 	let wide = wide(word);
 	let language = language.map(str::to_owned);
 	run(move |service| service.replacement(&wide, language.as_deref())).flatten()
@@ -98,11 +101,14 @@ pub fn completions(_text: &str, _word: Range<usize>, _language: Option<&str>) ->
 
 /// Adds `word` to the user dictionaries (every app sees it).
 pub fn learn(word: &str) {
+	let _span = tracing::debug_span!("spell_learn").entered();
 	let wide = wide(word);
 	run(move |service| {
 		for checker in service.active() {
 			// SAFETY: `wide` is NUL-terminated and outlives the call.
-			let _ = unsafe { checker.Add(PCWSTR(wide.as_ptr())) };
+			if let Err(e) = unsafe { checker.Add(PCWSTR(wide.as_ptr())) } {
+				tracing::warn!(error = %e, "cannot add a word to the user dictionary");
+			}
 		}
 	});
 }
@@ -110,12 +116,15 @@ pub fn learn(word: &str) {
 /// Removes `word` from the user dictionaries (`ISpellChecker2`, Windows
 /// 10+).
 pub fn unlearn(word: &str) {
+	let _span = tracing::debug_span!("spell_unlearn").entered();
 	let wide = wide(word);
 	run(move |service| {
 		for checker in service.active() {
 			if let Ok(checker) = checker.cast::<ISpellChecker2>() {
 				// SAFETY: `wide` is NUL-terminated and outlives the call.
-				let _ = unsafe { checker.Remove(PCWSTR(wide.as_ptr())) };
+				if let Err(e) = unsafe { checker.Remove(PCWSTR(wide.as_ptr())) } {
+					tracing::warn!(error = %e, "cannot remove a word from the user dictionary");
+				}
 			}
 		}
 	});
@@ -141,7 +150,9 @@ fn start() -> Option<kanal::Sender<Job>> {
 		.spawn(move || {
 			// SAFETY: initializes COM for this thread, which never leaves the
 			// apartment while the service lives.
-			if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+			let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+			if com.is_err() {
+				tracing::warn!(code = com.0, "cannot initialize COM for the spelling thread");
 				let _ = ready.send(false);
 				return;
 			}
@@ -153,11 +164,14 @@ fn start() -> Option<kanal::Sender<Job>> {
 				return;
 			};
 			let _ = ready.send(true);
+			tracing::debug!("spelling thread started");
 			// The static sender never drops: the thread serves until exit.
 			for job in queue {
 				job(&mut service);
 			}
+			tracing::debug!("spelling thread stopped");
 		})
+		.inspect_err(|e| tracing::warn!(error = %e, "cannot start the spelling thread"))
 		.ok()?;
 	started.recv().unwrap_or(false).then_some(jobs)
 }
@@ -193,7 +207,9 @@ impl Service {
 	fn new() -> Option<Self> {
 		// SAFETY: COM is initialized on this thread.
 		let factory: ISpellCheckerFactory =
-			unsafe { CoCreateInstance(&SpellCheckerFactory, None, CLSCTX_INPROC_SERVER) }.ok()?;
+			unsafe { CoCreateInstance(&SpellCheckerFactory, None, CLSCTX_INPROC_SERVER) }
+				.inspect_err(|e| tracing::warn!(error = %e, "cannot create the spelling factory"))
+				.ok()?;
 		let preferred = preferred_language(&factory);
 		Some(Self { factory, checkers: HashMap::new(), preferred, ignored: Vec::new() })
 	}
@@ -227,6 +243,9 @@ impl Service {
 			self
 				.factory
 				.CreateSpellChecker(PCWSTR(wide.as_ptr()))
+				.inspect_err(|e| {
+					tracing::warn!(language = tag, error = %e, "cannot create a spell checker");
+				})
 				.ok()?
 		};
 		for word in &self.ignored {
@@ -248,8 +267,12 @@ impl Service {
 			return Vec::new();
 		};
 		// SAFETY: `text` is NUL-terminated and outlives the call.
-		let Ok(errors) = (unsafe { checker.ComprehensiveCheck(PCWSTR(text.as_ptr())) }) else {
-			return Vec::new();
+		let errors = match unsafe { checker.ComprehensiveCheck(PCWSTR(text.as_ptr())) } {
+			Ok(errors) => errors,
+			Err(e) => {
+				tracing::debug!(error = %e, "spell check failed");
+				return Vec::new();
+			},
 		};
 		iter::from_fn(|| next_error(&errors))
 			.filter(|error| action(error).is_some_and(is_misspelling))
@@ -306,7 +329,9 @@ fn next_error(errors: &IEnumSpellingError) -> Option<ISpellingError> {
 /// Makes `checker` ignore `word` (NUL-terminated).
 fn ignore_in(checker: &ISpellChecker, word: &[u16]) {
 	// SAFETY: `word` is NUL-terminated and outlives the call.
-	let _ = unsafe { checker.Ignore(PCWSTR(word.as_ptr())) };
+	if let Err(e) = unsafe { checker.Ignore(PCWSTR(word.as_ptr())) } {
+		tracing::warn!(error = %e, "cannot ignore a word");
+	}
 }
 
 /// Every string of `list`, freeing each.

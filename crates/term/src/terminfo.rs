@@ -697,6 +697,7 @@ fn hex_decode(s: &[u8]) -> Option<Vec<u8>> {
 /// When the directories cannot be created or the entry cannot be written.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn install(dir: &Path) -> io::Result<PathBuf> {
+	let _span = tracing::debug_span!("terminfo_install", path = %dir.display()).entered();
 	let entry = term_name();
 	let hashed = dir.join("78").join(entry);
 	write_atomic(&dir.join("x").join(entry), BLOB.as_slice())?;

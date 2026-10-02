@@ -214,6 +214,7 @@ pub fn register(owner: &StencilView, accelerator: Accelerator) -> Result<(), Hos
 				InstallEventHandler(target, hot_key_pressed, 1, &spec, ptr::null_mut(), ptr::null_mut())
 			};
 			if status != NO_ERR {
+				tracing::warn!(status, "cannot install the hot key handler");
 				return Err(HostError::Failed(format!("InstallEventHandler failed ({status})")));
 			}
 			registry.handler = true;
@@ -234,12 +235,15 @@ pub fn register(owner: &StencilView, accelerator: Accelerator) -> Result<(), Hos
 		let handle = match (status, NonNull::new(handle)) {
 			(NO_ERR, Some(handle)) => handle,
 			(EVENT_HOT_KEY_EXISTS_ERR, _) => {
+				tracing::debug!("hot key is taken by another app");
 				return Err(HostError::Failed(format!("`{accelerator}` is taken by another app")));
 			},
 			(status, _) => {
+				tracing::warn!(status, "cannot register the hot key");
 				return Err(HostError::Failed(format!("RegisterEventHotKey failed ({status})")));
 			},
 		};
+		tracing::debug!(id, "hot key registered");
 		registry.next_id += 1;
 		registry
 			.keys

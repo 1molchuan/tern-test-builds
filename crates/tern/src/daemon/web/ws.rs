@@ -126,6 +126,8 @@ impl Writer {
 	/// Writes one final frame of `opcode` whose payload is `prefix` then
 	/// `payload`.
 	fn send(&self, opcode: u8, prefix: &[u8], payload: &[u8]) -> io::Result<()> {
+		let _span =
+			tracing::trace_span!("websocket_write", kind = opcode, bytes = payload.len()).entered();
 		let len = prefix.len() + payload.len();
 		let mut head = [0; 10];
 		head[0] = 0x80 | opcode;
@@ -185,6 +187,7 @@ impl<R: Read> Reader<R> {
 	/// When the stream fails or ends, or the peer breaks the protocol or
 	/// sends more than the limit (closed with the matching code first).
 	pub(super) fn receive(&mut self) -> io::Result<Option<Message>> {
+		let _span = tracing::trace_span!("websocket_read").entered();
 		// The data message being assembled: its opcode and payload so far.
 		let mut message: Option<(u8, Vec<u8>)> = None;
 		loop {

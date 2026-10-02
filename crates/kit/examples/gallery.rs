@@ -370,7 +370,8 @@ fn stage(ui: &mut Ui<App>, panel: NodeId) {
 	}
 }
 
-/// A git sidebar's hairline branch foot (`main ↑0 ↓0` over `No upstream · 1 commit`).
+/// A git sidebar's hairline branch foot (`main ↑0 ↓0` over `No upstream · 1
+/// commit`).
 fn branch_foot(ui: &mut Ui<App>, parent: NodeId) {
 	ui!(ui, parent =>
 		<div class="g-foot">

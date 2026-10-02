@@ -67,6 +67,7 @@ fn inert(doc: &Document, node: NodeId, name: Atom) -> bool {
 
 /// Topmost element at viewport `(x, y)`.
 pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
+	let _span = tracing::trace_span!("hit_test").entered();
 	hit_in(doc, &plan(doc), x, y)
 }
 

@@ -198,6 +198,7 @@ addEventListener('__KIND__', (e) => {
 static TOKEN: LazyLock<String> = LazyLock::new(|| {
 	let mut bytes = [0u8; 16];
 	if getrandom::fill(&mut bytes).is_err() {
+		tracing::warn!("no system randomness for the web call token, using the clock");
 		let time = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
 			.unwrap_or_default()
@@ -364,7 +365,11 @@ impl Driver {
 			buttons: Cell::new(0),
 			drive: RefCell::new(Drive::default()),
 		});
-		inner.start();
+		{
+			let _span = tracing::debug_span!("web_drive_start").entered();
+			inner.start();
+		}
+		tracing::debug!(id = web.id.0, "web view driver started");
 		Some(Self { inner })
 	}
 
@@ -377,6 +382,31 @@ impl Driver {
 	/// the page.
 	pub fn close(&self) {
 		self.inner.close();
+	}
+}
+
+/// The name of what `op` asks, for the log (never its payload).
+const fn op_kind(op: &WebCall) -> &'static str {
+	match op {
+		WebCall::Eval { .. } => "eval",
+		WebCall::Capture { .. } => "capture",
+		WebCall::Pdf => "pdf",
+		WebCall::Input(_) => "input",
+		WebCall::Edit(_) => "edit",
+		WebCall::Cookies => "cookies",
+		WebCall::SetCookie(_) => "set_cookie",
+		WebCall::DeleteCookie { .. } => "delete_cookie",
+		WebCall::Scripts(_) => "scripts",
+		WebCall::Agent(_) => "agent",
+		WebCall::Appearance(_) => "appearance",
+		WebCall::Media(_) => "media",
+		WebCall::Dialogs(_) => "dialogs",
+		WebCall::Dialog { .. } => "dialog",
+		WebCall::Files(_) => "files",
+		WebCall::Downloads(_) => "downloads",
+		WebCall::Allow(_) => "allow",
+		WebCall::Credentials(_) => "credentials",
+		WebCall::Insecure(_) => "insecure",
 	}
 }
 
@@ -405,6 +435,7 @@ impl Inner {
 
 	/// Answers call `call`.
 	pub fn answer(&self, call: u64, result: Result<WebAnswer, String>) {
+		tracing::debug!(call, ok = result.is_ok(), "web call answered");
 		(self.report)(WebViewEvent::Answer { call, result });
 	}
 
@@ -583,6 +614,10 @@ impl Inner {
 					&raw mut error,
 				);
 				if value.is_null() {
+					tracing::debug!(
+						code = if error.is_null() { 0 } else { (*error).code },
+						"web script evaluation failed"
+					);
 					Err(glib::take_error(glib, error, "the script failed"))
 				} else {
 					let text = if (api.jsc_value_is_string)(value) != 0 {
@@ -653,6 +688,7 @@ impl Inner {
 		let id = self.glib.after(ms, move || {
 			fired.set(None);
 			if let Some(then) = on_time.take() {
+				tracing::debug!(ms, "web page did not answer in time");
 				then();
 			}
 		});
@@ -670,6 +706,8 @@ impl Inner {
 
 	/// Runs `op`.
 	fn call(self: &Rc<Self>, call: u64, op: WebCall) -> Option<Result<WebAnswer, String>> {
+		let _span = tracing::debug_span!("web_call", call, kind = op_kind(&op)).entered();
+		tracing::debug!(call, kind = op_kind(&op), "web call");
 		let done = Some(Ok(WebAnswer::Done));
 		match op {
 			WebCall::Eval { function, args, world, frame } => {
@@ -843,17 +881,21 @@ impl Inner {
 	/// A message a world's wrappers posted through its private handler.
 	fn wrapped(&self, text: &str, world: WebWorld) {
 		let Some(kind) = text.chars().next() else {
+			tracing::debug!("empty web script message");
 			return;
 		};
+		tracing::trace!(bytes = text.len(), %kind, "web script message");
 		let rest = &text[kind.len_utf8()..];
 		if kind == 'a' {
 			if world != WebWorld::Isolated {
 				return;
 			}
 			let Some((id, result)) = rest.split_once('\n') else {
+				tracing::debug!(bytes = text.len(), "malformed web script message");
 				return;
 			};
 			let Ok(call) = id.parse::<u64>() else {
+				tracing::debug!(bytes = text.len(), "malformed web script message");
 				return;
 			};
 			let pending = {
@@ -868,6 +910,7 @@ impl Inner {
 		}
 		let mut parts = rest.splitn(3, '\n');
 		let (Some(head), Some(url), Some(body)) = (parts.next(), parts.next(), parts.next()) else {
+			tracing::debug!(bytes = text.len(), "malformed web script message");
 			return;
 		};
 		let main = head.starts_with('1');
@@ -1013,6 +1056,11 @@ impl Inner {
 				};
 				let html = html.ok().flatten().filter(|h| !h.is_empty());
 				if let Some(shared) = this.shared.upgrade() {
+					tracing::debug!(
+						bytes = text.len(),
+						html_bytes = html.as_ref().map_or(0, String::len),
+						"web copy placed on the clipboard"
+					);
 					let data = ClipboardData { text: Some(text), html, ..ClipboardData::default() };
 					shared.data.set_clipboard(&shared, &data);
 				}
@@ -1023,6 +1071,7 @@ impl Inner {
 
 	/// Replaces the app's scripts.
 	fn set_scripts(&self, scripts: &[WebScript]) {
+		tracing::debug!(count = scripts.len(), "web scripts replaced");
 		let made: Vec<_> = scripts
 			.iter()
 			.map(|s| self.user_script(&s.source, s.world, s.all_frames, s.at_end))
@@ -1271,6 +1320,7 @@ impl Inner {
 		call: u64,
 		hosts: Option<Vec<String>>,
 	) -> Option<Result<WebAnswer, String>> {
+		tracing::debug!(hosts = hosts.as_ref().map(Vec::len), "web navigation limits set");
 		let (generation, old) = {
 			let mut drive = self.drive.borrow_mut();
 			drive.allow_calls += 1;
@@ -1411,6 +1461,7 @@ impl Inner {
 	/// Answers what it holds as the engine would, disconnects and removes
 	/// what it added.
 	fn close(&self) {
+		tracing::debug!("web view driver closed");
 		let (dialog, chooser, loads, frame_calls, filter, own, scripts) = {
 			let mut drive = self.drive.borrow_mut();
 			(
@@ -1555,6 +1606,7 @@ unsafe extern "C" fn on_dialog(
 		(api.webkit_script_dialog_ref)(dialog);
 		(kind, message, default)
 	};
+	tracing::debug!(kind, "web dialog held");
 	let earlier = inner.drive.borrow_mut().dialog.replace(dialog);
 	if let Some(earlier) = earlier {
 		inner.default_dialog(earlier);
@@ -1582,6 +1634,7 @@ unsafe extern "C" fn on_chooser(
 		(inner.glib.api.g_object_ref)(request);
 		(inner, (inner.api.webkit_file_chooser_request_get_select_multiple)(request) != 0)
 	};
+	tracing::debug!(multiple, "web file chooser held");
 	let earlier = inner.drive.borrow_mut().chooser.replace(request);
 	if let Some(earlier) = earlier {
 		inner.answer_chooser(earlier, None);
@@ -1612,6 +1665,12 @@ unsafe extern "C" fn on_authenticate(
 	// HTTP Basic, Digest, NTLM and Negotiate take a user name and password;
 	// server trust and client certificates do not.
 	let http = matches!(scheme, 2 | 3 | 5 | 6);
+	tracing::debug!(
+		retry,
+		scheme,
+		has_credentials = credentials.is_some(),
+		"web authentication requested"
+	);
 	match credentials {
 		Some((user, password)) if http && !retry => {
 			let (user, password) = (glib::c_string(&user), glib::c_string(&password));
@@ -1646,6 +1705,7 @@ unsafe extern "C" fn on_tls_error(
 	let Some(host) = host_of(&uri) else {
 		return 0;
 	};
+	tracing::debug!(%host, "accepting an invalid certificate");
 	let host = glib::c_string(&host);
 	inner.engine.allow_certificate(view, certificate, &host);
 	// This load ends without its document (no `load` event to report)…
@@ -1723,6 +1783,7 @@ impl Inner {
 		}
 		// SAFETY: per the caller.
 		unsafe { (api.webkit_policy_decision_ignore)(decision) };
+		tracing::debug!(host = ?host_of(&uri), "web navigation blocked");
 		self.page(WebPageEvent::Blocked(uri));
 		1
 	}
@@ -1799,6 +1860,7 @@ unsafe extern "C" fn on_load_changed(view: *mut c_void, event: c_uint, data: *mu
 		LOAD_COMMITTED if inner.drive.borrow().error_shown => {},
 		LOAD_FINISHED if std::mem::take(&mut inner.drive.borrow_mut().error_shown) => {},
 		LOAD_COMMITTED => {
+			tracing::debug!(host = ?host_of(&url), "web page committed");
 			let calls = {
 				let mut drive = inner.drive.borrow_mut();
 				drive.frames.clear();
@@ -1810,6 +1872,7 @@ unsafe extern "C" fn on_load_changed(view: *mut c_void, event: c_uint, data: *mu
 			inner.page(WebPageEvent::Committed(url));
 		},
 		LOAD_FINISHED if !std::mem::take(&mut inner.drive.borrow_mut().load_failed) => {
+			tracing::debug!(host = ?host_of(&url), "web page loaded");
 			inner.page(WebPageEvent::Loaded(url));
 		},
 		_ => {},
@@ -1856,6 +1919,7 @@ unsafe extern "C" fn on_download(_source: *mut c_void, download: *mut c_void, da
 	let mut drive = inner.drive.borrow_mut();
 	if drive.downloads.is_none() {
 		drop(drive);
+		tracing::debug!("web download canceled: downloads are not enabled");
 		// SAFETY: a live download.
 		unsafe { (api.webkit_download_cancel)(download) };
 		return;
@@ -1905,7 +1969,17 @@ unsafe extern "C" fn on_destination(
 		let dir = drive.downloads.clone();
 		let load = drive.loads.iter_mut().find(|l| l.engine == download);
 		match (dir, load) {
-			(Some(dir), Some(load)) if std::fs::create_dir_all(&dir).is_ok() => {
+			(Some(dir), Some(load))
+				if std::fs::create_dir_all(&dir)
+					.inspect_err(|e| {
+						tracing::warn!(
+							path = %dir.display(),
+							error = %e,
+							"cannot create the downloads directory"
+						);
+					})
+					.is_ok() =>
+			{
 				let path = unique_path(&dir, &name);
 				load.path = Some(path.clone());
 				Some((path, load.id, load.url.clone()))
@@ -1914,6 +1988,7 @@ unsafe extern "C" fn on_destination(
 		}
 	};
 	let Some((path, id, url)) = event else {
+		tracing::debug!("web download canceled: no destination");
 		// SAFETY: a live download.
 		unsafe { (inner.api.webkit_download_cancel)(download) };
 		return 1;
@@ -1921,6 +1996,7 @@ unsafe extern "C" fn on_destination(
 	let destination = glib::c_string(&path.to_string_lossy());
 	// SAFETY: a live download; WebKit copies the path.
 	unsafe { (inner.api.webkit_download_set_destination)(download, destination.as_ptr()) };
+	tracing::debug!(id, "web download started");
 	inner.page(WebPageEvent::Download { id, url, path: Some(path), state: DownloadState::Started });
 	1
 }
@@ -1942,6 +2018,11 @@ impl Inner {
 			self.glib.disconnect_data(download, self.data());
 			self.glib.unref(download);
 		}
+		tracing::debug!(
+			id = load.id,
+			failed = matches!(&state, DownloadState::Failed(_)),
+			"web download ended"
+		);
 		self.page(WebPageEvent::Download { id: load.id, url: load.url, path: load.path, state });
 	}
 }

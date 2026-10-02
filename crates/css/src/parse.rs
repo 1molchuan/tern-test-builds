@@ -66,6 +66,7 @@ pub fn parse_stylesheet(
 	source: &str,
 	line_offset: u32,
 ) -> (Stylesheet, Vec<ParseError>) {
+	let _span = tracing::trace_span!("parse_sheet", bytes = src.len()).entered();
 	let mut ctx = Ctx { file: source.to_owned(), line_offset, errors: Vec::new() };
 	let mut sheet = Stylesheet::default();
 	let mut input = Parser::new(src);

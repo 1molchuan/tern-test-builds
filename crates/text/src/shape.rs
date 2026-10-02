@@ -115,6 +115,7 @@ impl FontSystem {
 		text: &str,
 		out: &mut Vec<ShapedGlyph>,
 	) {
+		let _span = tracing::trace_span!("shape", id = font, bytes = text.len()).entered();
 		let key = (font, size.to_bits());
 		let mut advances = self.shaping.advances.remove(&key).or_else(|| {
 			let instance = &self.fonts[font as usize];
@@ -125,8 +126,13 @@ impl FontSystem {
 		let mut funcs = advances
 			.as_mut()
 			.map(|advances| advances.funcs(face, instance));
-		let Ok(font_ref) = harfrust::FontRef::from_index(&face.data, face.index) else {
-			return;
+		let font_ref = match harfrust::FontRef::from_index(&face.data, face.index) {
+			Ok(font_ref) => font_ref,
+			Err(error) => {
+				// Once per run shaped (results are cached): not a warning.
+				tracing::debug!(id = font, error = %error, "cannot parse font for shaping");
+				return;
+			},
 		};
 		let shaper = face
 			.shaper

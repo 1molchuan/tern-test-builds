@@ -373,6 +373,7 @@ impl Engine {
 		if !started {
 			return Err(String::from("GTK cannot open the Wayland display"));
 		}
+		tracing::debug!("WebKitGTK loaded");
 		Ok(Self {
 			glib,
 			webkit,
@@ -491,6 +492,7 @@ impl Engine {
 			});
 			let value = dark.map_or(before, c_int::from);
 			(self.set)(settings, PREFER_DARK.as_ptr(), value, std::ptr::null::<c_char>());
+			tracing::debug!(?dark, "web appearance set");
 		}
 	}
 
@@ -501,8 +503,11 @@ impl Engine {
 		// SAFETY: the predefined clipboard atom; GTK copies the text.
 		unsafe {
 			let clipboard = (self.gtk.gtk_clipboard_get)(SELECTION_CLIPBOARD as *mut c_void);
-			if !clipboard.is_null() {
+			if clipboard.is_null() {
+				tracing::warn!("GTK has no clipboard to stage a paste on");
+			} else {
 				(self.gtk.gtk_clipboard_set_text)(clipboard, text.as_ptr(), -1);
+				tracing::debug!(bytes = text.as_bytes().len(), "web paste staged");
 			}
 		}
 	}

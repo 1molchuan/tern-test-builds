@@ -112,6 +112,7 @@ impl Agent {
 
 	/// Sends one message and reads the answer.
 	fn request(&mut self, message: &[u8]) -> io::Result<Vec<u8>> {
+		let _span = tracing::debug_span!("ssh_agent_request", bytes = message.len()).entered();
 		let len = u32::try_from(message.len()).map_err(|_| io::Error::other("message too large"))?;
 		let mut frame = len.to_be_bytes().to_vec();
 		frame.extend_from_slice(message);

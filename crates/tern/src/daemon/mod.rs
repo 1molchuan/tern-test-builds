@@ -277,7 +277,7 @@ pub fn main() -> ExitCode {
 		Ok(None) => ExitCode::SUCCESS,
 		Ok(Some(signal)) => ExitCode::from(u8::try_from(128 + signal).unwrap_or(u8::MAX)),
 		Err(error) => {
-			eprintln!("tern daemon: {}: {error}", socket.display());
+			tracing::error!(path = %socket.display(), error = %error, "daemon failed");
 			ExitCode::FAILURE
 		},
 	}

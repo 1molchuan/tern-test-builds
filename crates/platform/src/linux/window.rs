@@ -324,6 +324,13 @@ pub fn open(shared: &Rc<Shared>, options: &WindowOptions, app: Box<dyn App>) -> 
 	win.client.replace(Some(Client { app, host }));
 	win.attached.set(true);
 	win.with_client(|app, host| app.attached(host));
+	tracing::info!(
+		id = win.id,
+		width = options.size.width,
+		height = options.size.height,
+		scale = win.scale(),
+		"window created"
+	);
 	win
 }
 
@@ -461,6 +468,7 @@ impl Win {
 		}
 		seat.touches.borrow_mut().retain(|t| t.window != self.id);
 		self.shared.windows.borrow_mut().retain(|w| w.id != self.id);
+		tracing::info!(id = self.id, remaining = self.shared.windows.borrow().len(), "window closed");
 	}
 
 	// --------------------------------------------------------- configure
@@ -612,14 +620,17 @@ impl Win {
 
 	/// The compositor chose server-side (`true`) or client-side decorations.
 	pub fn set_decorated(&self, mode: zxdg_toplevel_decoration_v1::Mode) {
-		self
-			.decorated
-			.set(mode == zxdg_toplevel_decoration_v1::Mode::ServerSide);
+		let server_side = mode == zxdg_toplevel_decoration_v1::Mode::ServerSide;
+		if self.decorated.get() != server_side {
+			tracing::debug!(id = self.id, server_side, "decoration mode changed");
+		}
+		self.decorated.set(server_side);
 	}
 
 	/// The compositor's fractional scale (`wp_fractional_scale_v1`).
 	pub fn set_fraction(&self, scale: f64) {
 		if self.fraction.replace(Some(scale)) != Some(scale) {
+			tracing::debug!(id = self.id, scale, "scale changed");
 			self.notify_resize();
 		}
 	}
@@ -627,6 +638,7 @@ impl Win {
 	/// The compositor's preferred integer scale (`wl_surface` v6).
 	pub fn set_preferred_scale(&self, scale: i32) {
 		if self.preferred.replace(Some(scale)) != Some(scale) {
+			tracing::debug!(id = self.id, scale, "scale changed");
 			self.notify_resize();
 		}
 	}

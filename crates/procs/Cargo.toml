@@ -13,6 +13,7 @@ authors.workspace = true
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
 parking_lot.workspace = true
 sysinfo.workspace = true
+tracing.workspace = true
 
 [target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
 libc.workspace = true

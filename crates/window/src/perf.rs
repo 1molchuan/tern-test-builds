@@ -57,7 +57,9 @@ pub fn launch_mark(name: &'static str) {
 		(Instant::now(), epoch, Vec::new())
 	});
 	if marks.iter().all(|(n, _)| *n != name) {
-		marks.push((name, origin.elapsed().as_secs_f64() * 1000.0));
+		let at = origin.elapsed().as_secs_f64() * 1000.0;
+		marks.push((name, at));
+		tracing::debug!(mark = name, at_ms = at, "launch mark");
 	}
 }
 

@@ -548,6 +548,8 @@ fn sync_face(app: &mut Tern) {
 /// Mounts pane `id`'s view: a terminal grid, a browser block's toolbar
 /// and page area, a file block's file view or a process block's table.
 fn mount_pane(app: &mut Tern, id: u64) {
+	let _span = tracing::trace_span!("pane_mount", id).entered();
+	tracing::debug!(id, "pane view opened");
 	let root = app.stage.root;
 	let page = app.session.pane(id).and_then(|p| p.page().cloned());
 	let procs = app.session.pane(id).and_then(|p| p.procs().copied());
@@ -754,6 +756,7 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 /// Syncs panes, layout, dividers, headers, cards and grids with the
 /// session, and gives the focused pane keyboard focus.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("stage_sync").entered();
 	sync_face(app);
 	app.session.fit(floor(app));
 	// The headers' git parts: read the directories now on screen.
@@ -839,6 +842,7 @@ pub fn sync(app: &mut Tern) {
 		let keep = alive.contains(&v.id);
 		if !keep {
 			// A closed pane's last frame stays to slide out.
+			tracing::debug!(id = v.id, "pane view closed");
 			if exits.iter().any(|(id, _)| *id == v.id) {
 				ghosts.push((v.id, v.root));
 			} else {
@@ -1315,6 +1319,7 @@ fn drag_end(app: &mut Tern, ev: &mut Event) {
 /// size) after a caret or selection moved: only the facts slot changes,
 /// so no full stage sync runs on the typing path.
 pub fn sync_heads(app: &mut Tern) {
+	let _span = tracing::trace_span!("pane_heads").entered();
 	let Tern { ui, stage, .. } = app;
 	for view in &mut stage.panes {
 		let Some(facts) = view.body.file().map(FileView::summary) else {
@@ -1629,6 +1634,7 @@ pub fn focus_grid(app: &mut Tern) {
 /// Follows pane resizes and blinks the focused cursor; returns whether
 /// frames are needed.
 pub fn tick(app: &mut Tern) -> bool {
+	let _span = tracing::trace_span!("stage_tick").entered();
 	// The stage shrank (or the font grew) under panes at their floor: the
 	// dividers make room before the grids follow.
 	if app.session.fit(floor(app)) {

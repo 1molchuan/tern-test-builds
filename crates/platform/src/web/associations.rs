@@ -83,13 +83,15 @@ pub fn deliver_launch_url(shared: &Shared) {
 		return;
 	};
 	params.delete(PARAMETER);
-	if let Ok(history) = shared.window.history() {
-		let _ = history.replace_state_with_url(
+	if let Ok(history) = shared.window.history()
+		&& let Err(e) = history.replace_state_with_url(
 			&history.state().unwrap_or(JsValue::NULL),
 			"",
 			Some(&url.href()),
-		);
+		) {
+		tracing::debug!(error = ?e, "cannot remove the launch url from the address");
 	}
+	tracing::debug!("launch url delivered");
 	shared.dispatch(Event::OpenUrl(opened));
 }
 

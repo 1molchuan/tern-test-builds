@@ -61,7 +61,18 @@ impl Lens for Collect {
 	}
 
 	fn view(&mut self) -> Option<Node> {
-		(self.f)(&self.lines, self.status, &self.ctx)
+		let _span =
+			tracing::trace_span!("lens_parse", lens = self.id, lines = self.lines.len()).entered();
+		let view = (self.f)(&self.lines, self.status, &self.ctx);
+		if view.is_none() && self.status.is_some() {
+			let reason = if self.lines.is_empty() {
+				"no output"
+			} else {
+				"output not recognized"
+			};
+			tracing::debug!(lens = self.id, program = self.ctx.program, reason, "lens fell back");
+		}
+		view
 	}
 }
 

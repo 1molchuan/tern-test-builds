@@ -228,6 +228,8 @@ fn local() -> Vec<(String, String)> {
 /// what it started in its process group.
 #[cfg(unix)]
 fn login_path(shell: &str, env: &[(String, String)]) -> Option<String> {
+	let _span = tracing::debug_span!("login_environment").entered();
+	let started = Instant::now();
 	let home = env
 		.iter()
 		.find(|(key, _)| key == "HOME")
@@ -244,6 +246,9 @@ fn login_path(shell: &str, env: &[(String, String)]) -> Option<String> {
 		.stderr(Stdio::null())
 		.process_group(0)
 		.spawn()
+		.inspect_err(|error| {
+			tracing::warn!(error = %error, "cannot start login environment capture");
+		})
 		.ok()?;
 	let mut stdout = child.stdout.take()?;
 	let (tx, rx) = mpsc::channel();
@@ -251,8 +256,13 @@ fn login_path(shell: &str, env: &[(String, String)]) -> Option<String> {
 		.name("tern-login-path".into())
 		.spawn(move || {
 			let mut out = Vec::new();
-			let _ = stdout.read_to_end(&mut out);
+			if let Err(error) = stdout.read_to_end(&mut out) {
+				tracing::warn!(error = %error, "cannot read login environment capture");
+			}
 			let _ = tx.send(out);
+		})
+		.inspect_err(|error| {
+			tracing::warn!(error = %error, "cannot start login environment reader");
 		})
 		.ok()?;
 	let deadline = Instant::now() + LOGIN_PATH_TIMEOUT;
@@ -274,7 +284,13 @@ fn login_path(shell: &str, env: &[(String, String)]) -> Option<String> {
 			},
 		}
 	};
+	tracing::debug!(
+		elapsed = ?started.elapsed(),
+		success = exited,
+		"login environment capture ended"
+	);
 	if !exited {
+		tracing::warn!("login environment capture failed or timed out");
 		return None;
 	}
 	let out = String::from_utf8(out?).ok()?;

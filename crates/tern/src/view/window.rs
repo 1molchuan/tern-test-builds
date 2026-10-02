@@ -340,6 +340,7 @@ impl Doc for Tern {
 	}
 
 	fn tick(&mut self, now_ms: f64) -> bool {
+		let _span = tracing::trace_span!("view_tick").entered();
 		let launching = self.launch.wake.is_some();
 		if launching {
 			// The first frame is this one's predecessor: start the shells.
@@ -372,6 +373,7 @@ impl Doc for Tern {
 	}
 
 	fn sync(&mut self, host: &mut Host) {
+		let _span = tracing::trace_span!("view_sync").entered();
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		if std::mem::take(&mut self.close_window) {
 			host.close();

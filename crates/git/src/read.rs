@@ -100,6 +100,7 @@ pub struct RepoPrefs {
 /// Reads everything the graph, sidebar and status views show, with history
 /// cut at `limit` commits.
 pub fn snapshot(repo: &Repo, limit: usize) -> Result<Snapshot, GitError> {
+	let _span = tracing::debug_span!("snapshot", limit).entered();
 	let dirs = Dirs::read(repo)?;
 	let head_ref = read_head(repo, &dirs.git)?;
 	let refs_out = repo.git(&["for-each-ref", REF_FORMAT])?;
@@ -156,6 +157,7 @@ pub fn snapshot(repo: &Repo, limit: usize) -> Result<Snapshot, GitError> {
 /// Reads the index and worktree status and the operation git is in the
 /// middle of (its unmerged paths as conflicts).
 pub fn status(repo: &Repo) -> Result<(Working, Option<Operation>), GitError> {
+	let _span = tracing::debug_span!("status").entered();
 	let git_dir = repo.git_dir()?;
 	let working = working(repo)?;
 	let operation = operation(&git_dir, &working);
@@ -166,6 +168,7 @@ pub fn status(repo: &Repo) -> Result<(Working, Option<Operation>), GitError> {
 /// [`Snapshot::refs_sig`] exactly when history has not moved (no history
 /// walk, two git calls).
 pub fn refs_signature(repo: &Repo) -> Result<u64, GitError> {
+	let _span = tracing::debug_span!("refs_signature").entered();
 	let dirs = Dirs::read(repo)?;
 	let head = read_head(repo, &dirs.git)?;
 	let out = repo.git(&["for-each-ref", SIG_FORMAT])?;
@@ -1047,7 +1050,14 @@ fn working(repo: &Repo) -> Result<Working, GitError> {
 			}
 			args.push("--");
 			args.extend(files.iter().map(String::as_str));
-			let out = repo.git(&args).unwrap_or_default();
+			let out = repo.git(&args).unwrap_or_else(|error| {
+				tracing::warn!(
+					cmd = "diff --numstat",
+					error = %crate::redact(&error.to_string()),
+					"cannot read the change stats"
+				);
+				String::new()
+			});
 			parse_numstat(&out)
 		};
 		let (staged, unstaged) = (stats(true), stats(false));
@@ -1360,8 +1370,7 @@ mod tests {
 		/// `git init -b main` with an identity and signing off.
 		fn new() -> Self {
 			let n = NEXT.fetch_add(1, Ordering::Relaxed);
-			let base =
-				std::env::temp_dir().join(format!("git-git-read-{}-{n}", std::process::id()));
+			let base = std::env::temp_dir().join(format!("git-git-read-{}-{n}", std::process::id()));
 			let _ = fs::remove_dir_all(&base);
 			let dir = base.join("repo dir ü");
 			fs::create_dir_all(&dir).unwrap();

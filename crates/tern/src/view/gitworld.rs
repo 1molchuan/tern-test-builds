@@ -5,24 +5,24 @@
 //! - `git open [fixture|media|"<dir>"]`: a git block on the repository
 //!   containing `<dir>` (a relative path resolves like other fixtures), on
 //!   [`fixture::repo`] (`orbit`, the default) or on [`fixture::media`]
-//!   (`brand-kit`, changed images); one already in the tab takes focus
-//!   instead. Settles once the repository was read.
-//! - `git select wip|none|<n>|<a>..<b>|"<rev>"`: the working tree (the
-//!   Files pane's Changes tab shows it), nothing, graph row `n` (0-based,
-//!   scrolled to), rows `a` through `b` (a range), or a revision: `HEAD`, a
-//!   branch, a tag, `stash@{n}` or a commit id prefix with a letter in it
-//!   (all-digit words are rows). Settles once the detail loaded.
+//!   (`brand-kit`, changed images); one already in the tab takes focus instead.
+//!   Settles once the repository was read.
+//! - `git select wip|none|<n>|<a>..<b>|"<rev>"`: the working tree (the Files
+//!   pane's Changes tab shows it), nothing, graph row `n` (0-based, scrolled
+//!   to), rows `a` through `b` (a range), or a revision: `HEAD`, a branch, a
+//!   tag, `stash@{n}` or a commit id prefix with a letter in it (all-digit
+//!   words are rows). Settles once the detail loaded.
 //! - `git search "<query>"`: the graph's search, focused, with `query`.
-//! - `git loading`: the repository as if not read yet (the snapshot
-//!   emptied, the selection cleared).
+//! - `git loading`: the repository as if not read yet (the snapshot emptied,
+//!   the selection cleared).
 //! - `git diff ["<path>"] [file|history]`: opens `path` on the diff surface
-//!   (default: the first changed working-tree file, else the selected
-//!   commit's first file) as its change, its whole file or its history; a
-//!   working-tree path selects the working tree. Settles once loaded.
+//!   (default: the first changed working-tree file, else the selected commit's
+//!   first file) as its change, its whole file or its history; a working-tree
+//!   path selects the working tree. Settles once loaded.
 //! - `git find "<query>"`: find in the open diff, or in the whole file.
 //! - `git pick <n>`: picks the open diff's first `n` changed rows.
-//! - `git set split|hunk|wrap|tree on|off`: side-by-side diffs, the hunk
-//!   view, wrapped lines, file lists as a tree (Preferences › Git).
+//! - `git set split|hunk|wrap|tree on|off`: side-by-side diffs, the hunk view,
+//!   wrapped lines, file lists as a tree (Preferences › Git).
 //! - `git whitespace exact|ignore-space|ignore-formatting`: how diffs treat
 //!   whitespace.
 //! - `git ai explain|message|staging|staged`: a canned AI answer on `HEAD`
@@ -32,17 +32,16 @@
 //! - `git refs fold <kind>|unfold <kind>|filter ["<text>"]`: the Refs tab's
 //!   sections (`branches`, `remotes`, `tags`, `stashes`, `worktrees`,
 //!   `submodules`) folded or unfolded, or its filter.
-//! - `git dialog <form>`: a partly filled form dialog
-//!   ([`git::dialog::demo`]: `branch`, `rename`, `tag`, `message`, `remote`,
-//!   `remote-url`, `open`, `init`, `clone`, `patch`, `stash`, `confirm`,
-//!   `discard`, `ai-stage`).
+//! - `git dialog <form>`: a partly filled form dialog ([`git::dialog::demo`]:
+//!   `branch`, `rename`, `tag`, `message`, `remote`, `remote-url`, `open`,
+//!   `init`, `clone`, `patch`, `stash`, `confirm`, `discard`, `ai-stage`).
 //! - `git menu commit|branch|tag|stash|file|rows`: the context menu of the
 //!   selected commit (else `HEAD`), the current branch, the first tag, the
 //!   newest stash, the first changed file, or the picked diff rows.
-//! - `git peek`: the peek of the selected commit (else `HEAD`), as Space
-//!   or a force click opens it.
-//! - `git wait`: settles once the repository was read, the selection's
-//!   detail and the open file loaded (highlighted, images shown).
+//! - `git peek`: the peek of the selected commit (else `HEAD`), as Space or a
+//!   force click opens it.
+//! - `git wait`: settles once the repository was read, the selection's detail
+//!   and the open file loaded (highlighted, images shown).
 //!
 //! `state.git_blocks[]` describes the blocks ([`state`]).
 
@@ -303,8 +302,8 @@ impl Git {
 	pub fn parse(words: &[&str], resolve: impl Fn(&str) -> PathBuf) -> Result<Self, String> {
 		let usage = || {
 			String::from(
-				"git takes open, select, search, loading, diff, find, pick, set, whitespace, ai, \
-				 tab, refs, dialog, menu, peek or wait",
+				"git takes open, select, search, loading, diff, find, pick, set, whitespace, ai, tab, \
+				 refs, dialog, menu, peek or wait",
 			)
 		};
 		let (head, rest) = words.split_first().ok_or_else(usage)?;
@@ -377,6 +376,7 @@ impl Git {
 	/// No git block (or repository) to act on, or nothing for the command
 	/// to show.
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
+		let _span = tracing::trace_span!("git_world_command").entered();
 		if let Self::Open(repo) = self {
 			return open(app, repo);
 		}
@@ -491,7 +491,9 @@ impl Git {
 				})?;
 				let r = app.ui.rect(row);
 				if !peek::open(app, id, &commit, row, r.x + r.w * 0.3) {
-					return Err(CommandError::Failed(String::from("git peek: the commit is not loaded")));
+					return Err(CommandError::Failed(String::from(
+						"git peek: the commit is not loaded",
+					)));
 				}
 				return Ok(Settle::After(SETTLED_MS));
 			},
@@ -630,11 +632,7 @@ fn open(app: &mut Tern, repo: &Repo) -> Result<Settle<Tern>, CommandError> {
 		Repo::Dir { path, .. } => Ok(path.clone()),
 	}
 	.map_err(CommandError::Failed)?;
-	let root = app
-		.session
-		.repos
-		.open(&dir)
-		.map_err(CommandError::Failed)?;
+	let root = app.session.repos.open(&dir).map_err(CommandError::Failed)?;
 	match git::block_for(app, &root) {
 		Some(id) => app.session.focus(id),
 		None => {
@@ -726,9 +724,19 @@ fn resolve(repo: &RepoSession, rev: &str) -> Option<(String, bool)> {
 		.iter()
 		.find(|b| b.name == rev)
 		.map(|b| b.target.clone())
-		.or_else(|| snap.tags.iter().find(|t| t.name == rev).map(|t| t.target.clone()));
+		.or_else(|| {
+			snap
+				.tags
+				.iter()
+				.find(|t| t.name == rev)
+				.map(|t| t.target.clone())
+		});
 	named
-		.or_else(|| rev.chars().all(|c| c.is_ascii_hexdigit()).then(|| rev.to_owned()))
+		.or_else(|| {
+			rev.chars()
+				.all(|c| c.is_ascii_hexdigit())
+				.then(|| rev.to_owned())
+		})
 		.map(|commit| (commit, false))
 }
 
@@ -769,8 +777,7 @@ fn request(repo: &RepoSession, path: Option<&str>) -> Result<DiffRequest, Comman
 
 /// The indices of `doc`'s first `n` changed rows.
 fn changed_rows(doc: &DiffDoc, n: usize) -> Vec<usize> {
-	doc
-		.rows
+	doc.rows
 		.iter()
 		.enumerate()
 		.filter(|(_, r)| matches!(r.kind, RowKind::Added | RowKind::Deleted | RowKind::Changed))
@@ -857,7 +864,10 @@ fn menu(app: &mut Tern, id: u64, origin: &Origin, kind: MenuKind) -> Result<(), 
 			menus::commit(app, origin, &commit, x, y);
 		},
 		MenuKind::Branch => {
-			let name = snap.head.branch().ok_or_else(|| missing("HEAD is detached"))?;
+			let name = snap
+				.head
+				.branch()
+				.ok_or_else(|| missing("HEAD is detached"))?;
 			menus::branch(app, origin, name, None, x, y);
 		},
 		MenuKind::Tag => {

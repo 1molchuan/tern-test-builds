@@ -48,6 +48,7 @@ impl Tern {
 #[expect(clippy::future_not_send, reason = "WebGPU handles are JS objects of the page's thread")]
 pub async fn mount(canvas: web_sys::HtmlCanvasElement, url: String) -> Result<Tern, JsError> {
 	console_error_panic_hook::set_once();
+	stencil_trace::init(stencil_trace::Config::new("Tern", "tern-web"));
 	let gpu = Gpu::open()
 		.await
 		.map_err(|err| JsError::new(&err.to_string()))?;

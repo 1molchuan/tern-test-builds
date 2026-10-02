@@ -46,6 +46,9 @@ impl BrowserHost for Tern {
 	/// The session's page takes it, and every window shows it (a driven
 	/// block's events record it too).
 	fn page_event(&mut self, id: u64, event: &WebEvent) {
+		if let WebEvent::Url(url) = event {
+			navigating(id, url);
+		}
 		// The peek's page is its own.
 		if id == super::quicklook::BLOCK {
 			if let Some(mut view) = self.browser(id) {
@@ -61,6 +64,7 @@ impl BrowserHost for Tern {
 
 	/// The session's page goes there, and every window's web view with it.
 	fn navigate(&mut self, id: u64, url: &str) {
+		navigating(id, url);
 		if id == super::quicklook::BLOCK {
 			if let Some(mut view) = self.browser(id) {
 				view.navigate(url);
@@ -107,6 +111,18 @@ impl BrowserHost for Tern {
 	}
 }
 
+/// Records only a web address's scheme and host, never credentials or its path.
+pub(super) fn navigating(id: u64, url: &str) {
+	if !tracing::enabled!(tracing::Level::DEBUG) {
+		return;
+	}
+	if let Some((scheme @ ("http" | "https"), rest)) = url.split_once("://") {
+		let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+		let host = authority.rsplit('@').next().unwrap_or("");
+		tracing::debug!(id, scheme, host, "browser navigating");
+	}
+}
+
 /// Mounts browser block `id`'s view showing `page` into its pane body.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, page: Page) -> BrowserView {
 	let view = BrowserView::mount(ui, body, id, page);
@@ -117,6 +133,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, page: Page) -> BrowserVie
 /// Opens a browser block on `url` (blank, with the address field focused,
 /// while empty) beside the focused pane.
 pub fn open(app: &mut Tern, url: &str) {
+	let _span = tracing::debug_span!("browser_open").entered();
+	tracing::debug!("browser block opening");
+	navigating(0, url);
 	app.session.new_browser(url);
 	app.render();
 	if url.is_empty() {
@@ -191,6 +210,7 @@ const fn git_covers(_app: &Tern) -> bool {
 /// the focused block's page unless its address field holds it, else back to
 /// the document.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("browser_sync").entered();
 	let covered = covered(app);
 	let focus = app.session.focus_id();
 	let Tern { ui, stage, .. } = app;

@@ -75,6 +75,7 @@ impl HostKey {
 	/// # Errors
 	/// When the files cannot be read or written, or hold no Ed25519 key.
 	pub(super) fn load_or_create(dir: &Path) -> io::Result<Self> {
+		let _span = tracing::debug_span!("host_key_load", path = %dir.display()).entered();
 		let key_path = dir.join("host_key");
 		let cert_path = dir.join("host_cert.der");
 		let bad = |e: rcgen::Error| io::Error::new(io::ErrorKind::InvalidData, e.to_string());

@@ -63,6 +63,7 @@ fn rgba(r: u8, g: u8, b: u8, a: f32) -> gfx::Paint {
 
 /// Paints the rail.
 fn paint(cx: &mut PaintCx<'_>, mini: &RefCell<Mini>) {
+	let _span = tracing::trace_span!("diff_minimap_paint").entered();
 	let m = mini.borrow();
 	if m.total == 0 {
 		return;

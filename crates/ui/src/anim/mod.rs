@@ -190,6 +190,7 @@ const fn next_id(counter: &mut u64) -> u64 {
 /// with [`crate::Dirty::ANIMATED`]. Returns whether any effect is still running
 /// (needs another frame).
 pub(crate) fn tick(doc: &mut Document) -> bool {
+	let _span = tracing::trace_span!("animation_tick", count = doc.anim.running.len()).entered();
 	let now = doc.now;
 	doc.anim.next = None;
 	if !doc.anim.moved.is_empty() {

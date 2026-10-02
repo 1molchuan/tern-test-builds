@@ -271,6 +271,9 @@ pub struct Raster {
 /// Renders mermaid `source` to SVG the way the page's `Mmd.render` does for
 /// `theme`.
 pub fn render(source: &str, theme: Theme) -> Result<Diagram, Error> {
+	let _render =
+		tracing::debug_span!("diagram", kind = source.split_whitespace().next().unwrap_or("diagram"))
+			.entered();
 	let source = config::themed_source(source, theme);
 	let engine =
 		Engine::new().with_site_config(MermaidConfig::from_value(config::site_config(theme)));

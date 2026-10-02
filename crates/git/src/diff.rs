@@ -515,9 +515,13 @@ pub(crate) fn unstaged_patch(
 
 /// Runs a `git diff --no-index`, which exits 1 when the files differ.
 fn no_index(mut command: Command, program: &str, args: &[&str]) -> Result<Vec<u8>, GitError> {
-	let output = command
-		.output()
-		.map_err(|source| GitError::Spawn { program: program.to_owned(), source })?;
+	let _span = tracing::debug_span!("git", cmd = "diff --no-index").entered();
+	let started = std::time::Instant::now();
+	let output = command.output().map_err(|source| {
+		tracing::warn!(program, error = %source, "cannot start git");
+		GitError::Spawn { program: program.to_owned(), source }
+	})?;
+	crate::log_exit(args, output.status.code(), output.stdout.len(), started);
 	match output.status.code() {
 		Some(0 | 1) => Ok(output.stdout),
 		code => Err(GitError::Failed {
@@ -568,6 +572,7 @@ fn base(
 /// `assets`); binary diffs, image paths and LFS pointer changes get their
 /// sides classified into `assets` (previews, resolved LFS objects).
 pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
+	let _span = tracing::debug_span!("diff_doc", path = %req.path).entered();
 	if let Some(assets) = asset::sizes_exceed(repo, req)? {
 		let (old_label, new_label) = match &req.scope {
 			Scope::Staged => (String::from("HEAD"), String::from("index")),

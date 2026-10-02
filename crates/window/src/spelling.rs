@@ -418,7 +418,7 @@ mod worker {
 				.name("stencil-spelling".to_owned())
 				.spawn(move || run(&thread, &*wake));
 			if let Err(err) = spawned {
-				eprintln!("stencil-window: no spelling thread: {err}");
+				tracing::error!(error = %err, "cannot start the spelling thread");
 			}
 			Self { shared }
 		}
@@ -474,8 +474,11 @@ mod worker {
 				},
 				Some((i, _)) => {
 					let job = queue.jobs.swap_remove(i);
-					let ranges =
-						MutexGuard::unlocked(&mut queue, || job.checker.check(&job.request.text));
+					let ranges = MutexGuard::unlocked(&mut queue, || {
+						let _span =
+							tracing::trace_span!("spell_check", bytes = job.request.text.len()).entered();
+						job.checker.check(&job.request.text)
+					});
 					queue.done.push(Done {
 						field: job.request.field,
 						generation: job.request.generation,

@@ -558,6 +558,7 @@ fn highlight(app: &mut Tern, id: u64, show: &Show, content_changed: bool) {
 /// Rebuilds block `id`'s layout, highlighting, header labels and state
 /// card.
 fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
+	let _span = tracing::trace_span!("diff_layout", id).entered();
 	let stream = match show {
 		Show::Stream(_) => super::open(app, id)
 			.and_then(|o| o.sides.as_ref())
@@ -969,6 +970,7 @@ struct Marks {
 
 /// Builds block `id`'s rows in view (plus overscan), dropping the rest.
 pub fn fill(app: &mut Tern, id: u64) {
+	let _span = tracing::trace_span!("diff_fill", id).entered();
 	if surface(app, id).is_none_or(|d| d.body.layout.len() == 0) {
 		return;
 	}
@@ -1171,14 +1173,7 @@ fn split_header(header: &str) -> (&str, &str) {
 }
 
 /// A unified row: two gutters, the marker, the line.
-fn unified_row(
-	ui: &mut Ui<Tern>,
-	b: &Body,
-	slot: &mut Slot,
-	row: usize,
-	side: Side,
-	query: &str,
-) {
+fn unified_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, row: usize, side: Side, query: &str) {
 	let Some(doc) = b.doc.clone() else {
 		return;
 	};

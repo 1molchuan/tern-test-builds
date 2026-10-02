@@ -204,7 +204,10 @@ impl Dispatch<ZwpLinuxBufferParamsV1, BufferData> for State {
 				}
 				Some(buffer)
 			},
-			zwp_linux_buffer_params_v1::Event::Failed => None,
+			zwp_linux_buffer_params_v1::Event::Failed => {
+				tracing::warn!("the compositor rejected a dmabuf import");
+				None
+			},
 			_ => return,
 		};
 		params.destroy();
@@ -253,6 +256,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
 				let mut outputs = state.shared.outputs.borrow_mut();
 				if let Some(at) = outputs.iter().position(|o| o.name == name) {
 					let output = outputs.remove(at);
+					tracing::debug!(remaining = outputs.len(), "display removed");
 					if output.proxy.version() >= 3 {
 						output.proxy.release();
 					}
@@ -300,9 +304,13 @@ impl Dispatch<WlOutput, u32> for State {
 					{
 						entry.size = (width, height);
 						entry.refresh = refresh;
+						tracing::debug!(width, height, refresh, "display changed");
 					}
 				},
-				wl_output::Event::Scale { factor } => entry.scale = factor.max(1),
+				wl_output::Event::Scale { factor } => {
+					entry.scale = factor.max(1);
+					tracing::debug!(scale = entry.scale, "scale changed");
+				},
 				wl_output::Event::Done => {},
 				_ => return,
 			}

@@ -408,6 +408,7 @@ fn block_done(block: u64) -> Value {
 /// Runs request `method` with params `raw` on `script`; `events` feeds
 /// `writer`.
 fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> Result<Value, Fail> {
+	let _span = tracing::trace_span!("web_api_request").entered();
 	match method {
 		"ls" => {
 			params::<NoParams>(raw)?;

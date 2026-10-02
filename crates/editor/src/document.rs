@@ -184,6 +184,25 @@ impl Document {
 	/// A document over `text` described by `meta`; `waker` wakes the window
 	/// when highlighting lands.
 	pub fn new(text: Rope, meta: FileMeta, waker: &Waker) -> Self {
+		let _span = tracing::debug_span!(
+			"open_document",
+			path = %meta.path,
+			kind = ?meta.kind,
+			bytes = meta.size
+		)
+		.entered();
+		let tier = meta.tier();
+		if tier != limits::Tier::Full {
+			// The file view logs it for people at `info`.
+			tracing::debug!(path = %meta.path, bytes = meta.size, ?tier, "document limits tier");
+		}
+		if meta.lossy {
+			tracing::debug!(
+				path = %meta.path,
+				encoding = ?meta.stored,
+				"invalid bytes replaced on decode"
+			);
+		}
 		let highlight = meta.tier().highlight().then(|| {
 			let wake = Arc::clone(waker);
 			Tracker::start(meta.grammar(), snapshot(&text), move || wake())
@@ -224,6 +243,7 @@ impl Document {
 	/// The caller tells its host ([`crate::EditorHost::edited`]), which
 	/// forwards it to its file service.
 	pub fn apply(&mut self, tx: &Transaction) {
+		let _span = tracing::trace_span!("edit_apply", version = self.version).entered();
 		let before = self.text.snapshot();
 		self.history.push(tx, &before);
 		self.change(&before, &tx.changes);
@@ -234,6 +254,7 @@ impl Document {
 	/// window's pending changes by the host's sync client. The history rebases
 	/// over it, so undo keeps undoing only this window's edits.
 	pub fn apply_remote(&mut self, changes: &ChangeSet) {
+		tracing::debug!(version = self.version, "remote change applied");
 		let before = self.text.snapshot();
 		self.history.transform_all(changes);
 		self.change(&before, changes);
@@ -243,6 +264,7 @@ impl Document {
 	/// the caller forwards it to its host. Returns it (its `after`
 	/// selections are the carets to restore).
 	pub fn undo(&mut self) -> Option<Transaction> {
+		let _span = tracing::trace_span!("undo").entered();
 		let before = self.text.snapshot();
 		let tx = self.history.undo(&mut self.text)?;
 		self.record(&before, &tx.changes);
@@ -251,6 +273,7 @@ impl Document {
 
 	/// Redoes the last undone group (see [`Self::undo`]).
 	pub fn redo(&mut self) -> Option<Transaction> {
+		let _span = tracing::trace_span!("redo").entered();
 		let before = self.text.snapshot();
 		let tx = self.history.redo(&mut self.text)?;
 		self.record(&before, &tx.changes);
@@ -263,6 +286,7 @@ impl Document {
 		if chunk.is_empty() {
 			return;
 		}
+		let _span = tracing::trace_span!("append_chunk", bytes = chunk.len()).entered();
 		let at = self.text.len();
 		let len = chunk.len();
 		let old_last = self.text.len_lines() - 1;
@@ -281,6 +305,7 @@ impl Document {
 	/// Replaces the whole text without a mapping (reopened with another
 	/// encoding); the history starts over.
 	pub fn reset(&mut self, text: Rope) {
+		tracing::debug!(bytes = text.len(), path = %self.meta.path, "document text replaced");
 		let (old, new) = (self.text.len_lines(), text.len_lines());
 		self.text = text;
 		self.history = History::new();

@@ -50,6 +50,7 @@ pub fn open_path(owner: HWND, path: &Path) -> Result<(), HostError> {
 
 /// `ShellExecuteW`'s `open` verb on `file` (NUL-terminated).
 fn execute(owner: HWND, file: &[u16]) -> Result<(), HostError> {
+	let _span = tracing::debug_span!("shell_execute").entered();
 	// SAFETY: every string is NUL-terminated and outlives the call; COM is
 	// initialized on this thread for shell extensions.
 	let code = unsafe {

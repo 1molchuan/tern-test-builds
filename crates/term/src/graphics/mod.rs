@@ -227,10 +227,16 @@ impl Graphics {
 	/// Handle one graphics command: the body of an `APC G … ST` code, that is
 	/// everything after the `G`.
 	pub fn handle_command(&mut self, body: &[u8], ctx: &Ctx) -> Outcome {
+		let _span = tracing::trace_span!("kitty_graphics", bytes = body.len()).entered();
 		let mut outcome = Outcome::default();
 		let mut cmd = match command::parse(body) {
 			Ok(cmd) => cmd,
 			Err(e) => {
+				tracing::debug!(
+					kind = "kitty_graphics",
+					bytes = body.len(),
+					"malformed protocol input"
+				);
 				outcome.error = Some(e);
 				return outcome;
 			},
@@ -241,6 +247,12 @@ impl Graphics {
 		let generation = self.generation;
 		let mut reply = Reply::new();
 		if cmd.id != 0 && cmd.image_number != 0 {
+			tracing::debug!(
+				kind = "kitty_graphics",
+				bytes = body.len(),
+				reason = "both image id and image number",
+				"graphics request rejected"
+			);
 			reply.fail(Code::EInval, "Must not specify both image id and image number");
 			outcome.reply = reply.finish(ReplyHeader::from_command(&cmd), false);
 			return outcome;
@@ -255,6 +267,14 @@ impl Graphics {
 			Action::Frame | Action::Animate | Action::Compose => {
 				self.handle_animation(&cmd, &payload, action, &mut reply, &mut outcome);
 			},
+		}
+		if !reply.is_ok() {
+			tracing::debug!(
+				kind = "kitty_graphics",
+				bytes = body.len(),
+				reason = "invalid image operation",
+				"graphics request rejected"
+			);
 		}
 		if cmd.unicode_placement {
 			outcome.placeholders_changed = true;
@@ -1556,6 +1576,7 @@ impl Graphics {
 	///
 	/// Frames with a zero gap are skipped, the animation loops or stops at the
 	pub fn animate(&mut self, now: Instant) -> Option<Instant> {
+		let _span = tracing::trace_span!("kitty_animation", count = self.images.len()).entered();
 		let mut next_deadline: Option<Instant> = None;
 		let mut dirtied = false;
 		let mut consider = |deadline: Instant| match next_deadline {

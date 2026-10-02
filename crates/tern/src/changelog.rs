@@ -37,7 +37,9 @@ pub fn launched(current: &str) -> Option<String> {
 	if seen.as_deref() == Some(current) {
 		return None;
 	}
-	let _ = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, current));
+	if let Err(error) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, current)) {
+		tracing::warn!(path = %path.display(), error = %error, "cannot save last launched version");
+	}
 	seen.filter(|s| !s.is_empty())
 }
 
@@ -48,6 +50,7 @@ pub fn launched(current: &str) -> Option<String> {
 /// `None` when no release falls in the range (a downgrade, an unparsable
 /// version, a build newer than its notes).
 pub fn since(changelog: &str, seen: &str, current: &str) -> Option<String> {
+	let _span = tracing::debug_span!("changelog_range", bytes = changelog.len()).entered();
 	let (from, to) = (Version::parse(seen)?, Version::parse(current)?);
 	// Kinds in first-seen order; `""` holds the ungrouped bullets.
 	let mut groups: Vec<(&str, Vec<&str>)> = vec![("", Vec::new())];

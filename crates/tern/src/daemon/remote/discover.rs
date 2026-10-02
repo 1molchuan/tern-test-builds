@@ -57,6 +57,7 @@ impl fmt::Display for PeerSource {
 /// The hosts the user added, then tailnet peers running Tern. Blocks for
 /// up to about a second (the probes run in parallel).
 pub fn discover() -> Vec<Peer> {
+	let _span = tracing::debug_span!("remote_discover").entered();
 	let configured = hosts().into_iter().map(|h| h.spec).collect();
 	merge(configured, tailscale::peers().unwrap_or_default(), probe_all)
 }
@@ -124,7 +125,12 @@ fn probe_all(addrs: &[SocketAddr]) -> Vec<bool> {
 	runtime.block_on(async {
 		let probes: Vec<_> = addrs
 			.iter()
-			.map(|&addr| tokio::spawn(probe(addr)))
+			.map(|&addr| {
+				tokio::spawn(tracing::Instrument::instrument(
+					probe(addr),
+					tracing::debug_span!("remote_probe", address = %addr),
+				))
+			})
 			.collect();
 		let mut out = Vec::with_capacity(probes.len());
 		for probe in probes {

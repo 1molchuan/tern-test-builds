@@ -42,6 +42,7 @@ stencil-termview = { path = "crates/termview" }
 stencil-tern = { path = "crates/tern" }
 stencil-text = { path = "crates/text" }
 stencil-textbuf = { path = "crates/textbuf" }
+stencil-trace = { path = "crates/trace" }
 stencil-ui = { path = "crates/ui" }
 stencil-vcs = { path = "crates/vcs" }
 stencil-window = { path = "crates/window" }
@@ -94,6 +95,7 @@ gix = { version = "0.85", default-features = false, features = [
 	"sha1",
 	"sha256",
 	"status",
+	"tracing",
 	"zlib-rs",
 ] }
 # Tern remoting: nonces and host-key material from the OS; stencil-platform
@@ -113,6 +115,9 @@ jiff = { version = "0.2.37", features = ["js"] }
 js-sys = "0.3"
 # stencil-term: POSIX shared memory for kitty graphics (`t=s`).
 libc = "0.2.189"
+# stencil-trace: what dependencies log through the `log` facade (wgpu, naga,
+# ureq, rustls) arrives as tracing events; its max level gates their callsites.
+log = "0.4.34"
 # stencil-term: scrollback pages compressed as fast as the screen fills
 # them (unsafe codecs; decoding stays bounds-checked).
 lz4_flex = { version = "0.11.6", default-features = false, features = ["std", "checked-decode"] }
@@ -211,6 +216,24 @@ taffy = { version = "0.14.0", default-features = false, features = ["std", "flex
 tempfile = "3"
 thiserror = "2.0.21"
 tiny-skia = "0.12.0"
+# Diagnostics: every crate logs and marks profiling spans through this facade
+# (conventions in `stencil-trace`'s crate docs); no compile-time level caps,
+# so a release build can still record a profile. A disabled callsite costs one
+# relaxed load.
+tracing = { version = "0.1.44", default-features = false, features = ["std", "attributes"] }
+# stencil-trace: `log` records as tracing events.
+tracing-log = { version = "0.2.0", default-features = false, features = ["log-tracer", "std"] }
+# stencil-trace: the subscriber: line formatting, per-layer target filters,
+# `log` records shown under their own target (`tracing-log`).
+tracing-subscriber = { version = "0.3.23", default-features = false, features = [
+	"ansi",
+	"fmt",
+	"parking_lot",
+	"registry",
+	"smallvec",
+	"std",
+	"tracing-log",
+] }
 # Tern remoting: the QUIC service and client tasks (`signal`: the service
 # closes its connections on SIGTERM).
 tokio = { version = "1.53.1", features = ["rt", "net", "io-util", "time", "sync", "macros", "signal"] }

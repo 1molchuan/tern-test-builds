@@ -93,9 +93,11 @@ impl Lens for History {
 	}
 
 	fn view(&mut self) -> Option<Node> {
+		let _span =
+			tracing::trace_span!("lens_parse", lens = self.id, lines = self.lines.len()).entered();
 		let now = now();
 		let cwd = self.cwd.as_deref();
-		match &self.view {
+		let view = match &self.view {
 			View::Log { oneline, graph, cards } => {
 				let log = history(&self.lines, *oneline, *graph);
 				if *cards {
@@ -107,9 +109,10 @@ impl Lens for History {
 			View::Show { oneline } => commit_cards(&history(&self.lines, *oneline, false), cwd, now),
 			View::File(path) => {
 				if self.status.is_some_and(|s| s != 0) {
-					return None;
+					None
+				} else {
+					blob(&self.lines, path, cwd)
 				}
-				blob(&self.lines, path, cwd)
 			},
 			View::Reflog => reflog(&self.lines),
 			View::StashList => stash_list(&self.lines),
@@ -119,7 +122,17 @@ impl Lens for History {
 			},
 			View::Blame => blame(&self.lines, now),
 			View::Shortlog => shortlog(&self.lines),
+		};
+		if view.is_none() && self.status.is_some() {
+			let failed = matches!(&self.view, View::File(_)) && self.status.is_some_and(|s| s != 0);
+			let reason = if failed {
+				"command failed"
+			} else {
+				"output not recognized"
+			};
+			tracing::debug!(lens = self.id, lines = self.lines.len(), reason, "lens fell back");
 		}
+		view
 	}
 }
 

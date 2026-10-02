@@ -56,6 +56,8 @@ impl Sampler {
 	/// Samples the process table and machine totals.
 	pub fn sample(&mut self) -> Snapshot {
 		let begin = Instant::now();
+		let span = tracing::trace_span!("sample");
+		let _sampling = span.enter();
 		self
 			.sys
 			.refresh_cpu_specifics(CpuRefreshKind::nothing().with_cpu_usage());
@@ -81,6 +83,7 @@ impl Sampler {
 		self.at = Some(now);
 
 		let processes = self.sys.processes();
+		span.record("processes", processes.len());
 		self.keys.clear();
 		self.keys.extend(
 			processes

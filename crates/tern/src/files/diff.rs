@@ -25,6 +25,8 @@ const MAX_LINES: usize = 100_000;
 
 /// The change that turns `old` into `new`, line by line.
 pub fn line_changes(old: &Rope, new: &Rope) -> ChangeSet {
+	let _span =
+		tracing::trace_span!("file_diff", old_bytes = old.len(), bytes = new.len()).entered();
 	let (old_len, new_len) = (old.len(), new.len());
 	let head = prefix(old, new);
 	let tail = suffix(old, new, old_len.min(new_len) - head);

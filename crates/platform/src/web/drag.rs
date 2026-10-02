@@ -413,6 +413,8 @@ pub fn drop(shared: &Shared, event: &web_sys::Event) {
 		for (file, read) in reads {
 			if let Ok(buffer) = JsFuture::from(read).await {
 				data.blobs.push(blob(&file, &buffer));
+			} else {
+				tracing::debug!("cannot read a dropped file");
 			}
 		}
 		// Dispatching to an unmounted canvas does nothing.

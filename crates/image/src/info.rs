@@ -164,10 +164,12 @@ fn png(bytes: &[u8]) -> Result<Info, Error> {
 		.pixel_dims
 		.filter(|d| d.unit == png::Unit::Meter && d.xppu > 0)
 		.map(|d| d.xppu as f32 * 0.0254);
-	info.icc = header
-		.icc_profile
-		.as_deref()
-		.map(|p| icc::name(p).unwrap_or_default());
+	info.icc = header.icc_profile.as_deref().map(|p| {
+		icc::name(p).unwrap_or_else(|| {
+			tracing::debug!(bytes = p.len(), "ICC profile without a readable name");
+			String::new()
+		})
+	});
 	if let Some(block) = header.exif_metadata.as_deref() {
 		apply_exif(&mut info, block);
 	}
@@ -282,7 +284,10 @@ fn jpeg(bytes: &[u8]) -> Result<Info, Error> {
 			.iter()
 			.flat_map(|(_, chunk)| chunk.iter().copied())
 			.collect();
-		info.icc = Some(icc::name(&profile).unwrap_or_default());
+		info.icc = Some(icc::name(&profile).unwrap_or_else(|| {
+			tracing::debug!(bytes = profile.len(), "ICC profile without a readable name");
+			String::new()
+		}));
 	}
 	Ok(info)
 }
@@ -442,7 +447,12 @@ pub fn webp(bytes: &[u8]) -> Result<(Info, Vec<WebpFrame>), Error> {
 			ColorType::Rgb
 		},
 	);
-	info.icc = icc.map(|p| icc::name(p).unwrap_or_default());
+	info.icc = icc.map(|p| {
+		icc::name(p).unwrap_or_else(|| {
+			tracing::debug!(bytes = p.len(), "ICC profile without a readable name");
+			String::new()
+		})
+	});
 	if let Some(block) = exif {
 		apply_exif(&mut info, block);
 	}

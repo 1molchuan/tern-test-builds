@@ -109,7 +109,9 @@ impl Channel {
 			if ready >= 0 {
 				break;
 			}
-			if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+			let error = io::Error::last_os_error();
+			if error.kind() != io::ErrorKind::Interrupted {
+				tracing::warn!(error = %error, "poll failed, the inotify thread exits");
 				return false;
 			}
 		}
@@ -231,8 +233,11 @@ impl TreeShared {
 		};
 		if wd < 0 {
 			let error = io::Error::last_os_error();
-			if !matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR | libc::EACCES)) {
-				self.live.store(false, Ordering::Release);
+			if !matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR | libc::EACCES))
+				&& self.live.swap(false, Ordering::AcqRel)
+			{
+				// Only the first failure: a full watch table fails every directory.
+				tracing::warn!(error = %error, "cannot add an inotify watch");
 			}
 			return false;
 		}
@@ -325,8 +330,10 @@ impl Drop for Tree {
 	fn drop(&mut self) {
 		self.shared.channel.stop.store(true, Ordering::Release);
 		self.shared.channel.wake();
-		if let Some(thread) = self.thread.take() {
-			let _ = thread.join();
+		if let Some(thread) = self.thread.take()
+			&& thread.join().is_err()
+		{
+			tracing::error!("the inotify tree watch thread panicked");
 		}
 	}
 }
@@ -335,6 +342,7 @@ impl Drop for Tree {
 /// the directory itself, its parent); an overflow asks for a rescan; a lost
 /// root is looked for every second.
 fn run_tree(shared: &TreeShared) {
+	tracing::debug!("inotify tree watch thread started");
 	let mut buf = vec![0u64; 8192];
 	let mut timeout = None;
 	while shared.channel.wait(timeout) {
@@ -349,6 +357,7 @@ fn run_tree(shared: &TreeShared) {
 			shared.feed.batch(|batch| {
 				parse(&buf, len, |event| {
 					if event.mask & libc::IN_Q_OVERFLOW != 0 {
+						tracing::warn!("inotify queue overflowed, rescanning the tree");
 						batch.push(&shared.root, Kind::Rescan);
 						return;
 					}
@@ -391,6 +400,7 @@ fn run_tree(shared: &TreeShared) {
 		}
 		timeout = shared.dirs.lock().root_lost.then_some(ROOT_RETRY);
 	}
+	tracing::debug!("inotify tree watch thread exiting");
 }
 
 /// inotify watches of files and their folders.
@@ -423,14 +433,17 @@ impl Drop for Files {
 	fn drop(&mut self) {
 		self.channel.stop.store(true, Ordering::Release);
 		self.channel.wake();
-		if let Some(thread) = self.thread.take() {
-			let _ = thread.join();
+		if let Some(thread) = self.thread.take()
+			&& thread.join().is_err()
+		{
+			tracing::error!("the inotify file watch thread panicked");
 		}
 	}
 }
 
 /// The files' event loop.
 fn run_files(channel: &Channel, set: &Mutex<FileSet<Inotify>>) {
+	tracing::debug!("inotify file watch thread started");
 	let mut buf = vec![0u64; 1024];
 	let mut timeout = set.lock().service();
 	while channel.wait(timeout) {
@@ -444,6 +457,7 @@ fn run_files(channel: &Channel, set: &Mutex<FileSet<Inotify>>) {
 			let mut last: Option<(i32, bool)> = None;
 			parse(&buf, len, |event| {
 				if event.mask & libc::IN_Q_OVERFLOW != 0 {
+					tracing::warn!("inotify queue overflowed, rescanning the files");
 					set.rescan();
 					last = None;
 					return;
@@ -465,6 +479,7 @@ fn run_files(channel: &Channel, set: &Mutex<FileSet<Inotify>>) {
 		}
 		timeout = set.lock().service();
 	}
+	tracing::debug!("inotify file watch thread exiting");
 }
 
 /// The inotify side of [`FileSet`].

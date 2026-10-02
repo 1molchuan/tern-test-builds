@@ -237,6 +237,7 @@ impl Matcher {
 		cancel: &AtomicBool,
 		mut on_batch: impl FnMut(&[Range<usize>]),
 	) -> Found {
+		let _search = tracing::trace_span!("search", bytes = text.len(), cap).entered();
 		let mut found = Found::default();
 		let mut batch = Vec::with_capacity(BATCH);
 		let mut it = self.matches_polled(text, 0..text.len(), Some(cancel));

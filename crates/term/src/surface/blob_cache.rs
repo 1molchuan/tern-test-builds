@@ -36,16 +36,24 @@ pub(crate) fn save(dir: &Path, id: &str, bytes: Arc<[u8]>) {
 	}
 	let dir = dir.to_owned();
 	#[cfg(not(target_arch = "wasm32"))]
-	std::thread::spawn(move || {
-		let _ = write(&dir, &path, &bytes);
-	});
+	std::thread::Builder::new()
+		.name("stencil-term-blob".into())
+		.spawn(move || {
+			if let Err(e) = write(&dir, &path, &bytes) {
+				tracing::warn!(path = %path.display(), error = %e, "cannot cache surface blob");
+			}
+		})
+		.expect("failed to spawn thread");
 	#[cfg(target_arch = "wasm32")]
-	let _ = write(&dir, &path, &bytes);
+	if let Err(e) = write(&dir, &path, &bytes) {
+		tracing::warn!(path = %path.display(), error = %e, "cannot cache surface blob");
+	}
 }
 
 /// Writes `bytes` to `path` through a temporary file in `dir`, so a reader
 /// never sees a partial blob.
 fn write(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+	let _span = tracing::debug_span!("blob_save", bytes = bytes.len()).entered();
 	fs::create_dir_all(dir)?;
 	let tmp = path.with_extension(format!("tmp{}", std::process::id()));
 	let mut file = fs::File::create(&tmp)?;
@@ -60,20 +68,39 @@ fn write(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// when the file is there, at most [`MAX_BLOB`] bytes and still hashes to
 /// `id`. Reading marks it used for [`prune`].
 pub(crate) fn load(dir: &Path, id: &str) -> Option<(String, Vec<u8>)> {
+	let _span = tracing::debug_span!("blob_load").entered();
 	if !is_id(id) {
 		return None;
 	}
 	let path = dir.join(id);
-	let file = fs::File::open(&path).ok()?;
-	let meta = file.metadata().ok()?;
+	let file = fs::File::open(&path)
+		.inspect_err(|e| {
+			if e.kind() != std::io::ErrorKind::NotFound {
+				tracing::warn!(path = %path.display(), error = %e, "cannot open cached surface blob");
+			}
+		})
+		.ok()?;
+	let meta = file
+		.metadata()
+		.inspect_err(|e| {
+			tracing::warn!(path = %path.display(), error = %e, "cannot inspect cached surface blob");
+		})
+		.ok()?;
 	if !meta.is_file() || usize::try_from(meta.len()).ok()? > MAX_BLOB {
 		return None;
 	}
-	let bytes = fs::read(&path).ok()?;
+	let bytes = fs::read(&path)
+		.inspect_err(|e| {
+			tracing::warn!(path = %path.display(), error = %e, "cannot read cached surface blob");
+		})
+		.ok()?;
 	if sha256_hex(&bytes) != id {
+		tracing::warn!(path = %path.display(), "cached surface blob checksum mismatch");
 		return None;
 	}
-	let _ = file.set_modified(SystemTime::now());
+	if let Err(e) = file.set_modified(SystemTime::now()) {
+		tracing::debug!(path = %path.display(), error = %e, "cannot refresh cached surface blob");
+	}
 	Some((sniff_mime(&bytes).to_owned(), bytes))
 }
 
@@ -87,6 +114,7 @@ pub(crate) fn load(dir: &Path, id: &str) -> Option<(String, Vec<u8>)> {
 /// # Errors
 /// `dir` can't be listed (a missing folder is not an error).
 pub fn prune(dir: &Path, max_bytes: u64) -> std::io::Result<()> {
+	let _span = tracing::debug_span!("blob_prune", path = %dir.display(), max_bytes).entered();
 	let entries = match fs::read_dir(dir) {
 		Ok(entries) => entries,
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),

@@ -123,7 +123,12 @@ impl ItemKind {
 impl Request {
 	/// Parses a message after the `cmp;` prefix; only `q` carries a request.
 	pub(crate) fn parse_message(inner: &[u8]) -> Option<Self> {
-		Self::parse_json(inner.strip_prefix(b"q;")?)
+		let _span = tracing::trace_span!("completion", bytes = inner.len()).entered();
+		let request = Self::parse_json(inner.strip_prefix(b"q;")?);
+		if request.is_none() {
+			tracing::debug!(kind = "completion", bytes = inner.len(), "malformed completion request");
+		}
+		request
 	}
 
 	fn parse_json(body: &[u8]) -> Option<Self> {

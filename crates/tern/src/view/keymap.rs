@@ -72,9 +72,9 @@
 //! - `editor.ID`: a code and hex view chord ([`CodeChord::id`]:
 //!   `editor.toggle_comment`, …); `markdown.ID`: a rendered Markdown chord
 //!   ([`MarkdownChord::id`]: `markdown.bold`, …);
-//! - `git.ID`: a git key ([`GitKey::id`]: `git.next_commit`, `git.stage`,
-//!   …), where focus is in a git block or the Files pane's Changes or Refs
-//!   tab (`keys::git`);
+//! - `git.ID`: a git key ([`GitKey::id`]: `git.next_commit`, `git.stage`, …),
+//!   where focus is in a git block or the Files pane's Changes or Refs tab
+//!   (`keys::git`);
 //! - `unbind` (or `[]`): nothing, so the keys reach the view or program.
 //!
 //! The Keyboard preferences page writes these entries through [`bind`],
@@ -743,6 +743,7 @@ impl Keymap {
 	/// message for each entry (or action name) that does not parse or was
 	/// left out.
 	pub fn new(settings: &Settings) -> (Self, Vec<String>) {
+		let _span = tracing::trace_span!("keymap_build").entered();
 		Self::on(settings.keyboard(), settings)
 	}
 

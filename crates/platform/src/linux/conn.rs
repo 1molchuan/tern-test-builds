@@ -29,6 +29,8 @@ pub fn connection() -> Result<Connection, HostError> {
 /// libwayland-client missing).
 pub fn wayland_display() -> Result<NonNull<c_void>, HostError> {
 	let conn = connection()?;
-	NonNull::new(conn.backend().display_ptr().cast::<c_void>())
-		.ok_or_else(|| HostError::Failed(String::from("the Wayland connection has no display")))
+	NonNull::new(conn.backend().display_ptr().cast::<c_void>()).ok_or_else(|| {
+		tracing::error!("the Wayland connection has no display");
+		HostError::Failed(String::from("the Wayland connection has no display"))
+	})
 }

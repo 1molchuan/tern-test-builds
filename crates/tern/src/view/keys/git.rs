@@ -18,7 +18,7 @@ use stencil_ui::Tag;
 
 use crate::view::{
 	Tern, files,
-	git::{self, Origin, changes, diff, dialog, editor, graph, peek, refs, toolbar, travel},
+	git::{self, Origin, changes, dialog, diff, editor, graph, peek, refs, toolbar, travel},
 	keymap::GitKey,
 	prefs,
 };
@@ -101,6 +101,7 @@ pub fn applies(app: &Tern, key: GitKey) -> bool {
 
 /// Runs git key `key` (where it [`applies`]).
 pub fn run(app: &mut Tern, key: GitKey) {
+	let _span = tracing::trace_span!("git_key", kind = ?key).entered();
 	let Some(origin) = origin(app) else {
 		return;
 	};
@@ -119,7 +120,9 @@ pub fn run(app: &mut Tern, key: GitKey) {
 		GitKey::PrevCommit => step(app, &origin, -1),
 		GitKey::Peek => peek_selected(app, &origin),
 		GitKey::SelectWip => {
-			app.session.repos.with(&origin.root, |repo, _| repo.select_wip());
+			app.session
+				.repos
+				.with(&origin.root, |repo, _| repo.select_wip());
 			changes::show(app, &origin);
 		},
 		GitKey::Composer => changes::focus_composer(app, &origin),

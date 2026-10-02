@@ -29,6 +29,7 @@ stencil-image.workspace = true
 # The user's home and cache directories.
 stencil-platform.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 web-time.workspace = true
 xutf.workspace = true
 xxhash-rust.workspace = true

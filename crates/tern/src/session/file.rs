@@ -655,6 +655,9 @@ impl Session {
 	/// file's host is not attached.
 	pub fn open_file(&mut self, open: &Open) -> Option<Opened> {
 		let file = &open.file;
+		let _span = tracing::debug_span!("file_block_open", host = file.host,
+			path = %file.path.display())
+		.entered();
 		self.host(file.host)?;
 		// Tabs hold one host's blocks: a file elsewhere opens among that
 		// host's sessions.
@@ -756,6 +759,7 @@ impl Session {
 		{
 			block.goto = goto;
 		}
+		tracing::debug!(id = opened.id, host = file.host, fresh = opened.fresh, "file block opened");
 		self.note_file_focus();
 		self.touch();
 		Some(opened)
@@ -959,7 +963,11 @@ impl Session {
 		if self.opens.is_none()
 			&& let Some(wake) = self.wake.clone()
 		{
-			self.opens = Listener::start(wake).ok();
+			self.opens = Listener::start(wake)
+				.inspect_err(|error| {
+					tracing::warn!(error = %error, "cannot start window file-open listener");
+				})
+				.ok();
 		}
 		self.opens.as_ref().map_or_else(Vec::new, |opens| {
 			vec![
@@ -1141,7 +1149,12 @@ impl Session {
 	fn new_note_id(&mut self) -> String {
 		let mut bytes = [0u8; 16];
 		#[cfg(not(target_arch = "wasm32"))]
-		let random = !self.ephemeral && getrandom::fill(&mut bytes).is_ok();
+		let random = !self.ephemeral
+			&& getrandom::fill(&mut bytes)
+				.inspect_err(|error| {
+					tracing::warn!(error = %error, "cannot randomize note identity; using session sequence");
+				})
+				.is_ok();
 		#[cfg(target_arch = "wasm32")]
 		let random = false;
 		if !random {

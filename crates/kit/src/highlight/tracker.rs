@@ -488,6 +488,7 @@ pub(super) fn settle() -> bool {
 		trackers.retain(|t| t.strong_count() > 0);
 		trackers.iter().filter_map(Weak::upgrade).collect()
 	});
+	let _span = tracing::trace_span!("settle_trackers", trackers = trackers.len()).entered();
 	let mut pending = false;
 	for shared in &trackers {
 		let mut g = shared.inner.lock();
@@ -557,8 +558,9 @@ impl Tracker {
 		let spawned = std::thread::Builder::new()
 			.name(String::from("stencil-tracker"))
 			.spawn(move || Worker::default().run(&worker));
-		if spawned.is_err() {
+		if let Err(e) = spawned {
 			// Without the thread every line stays plain.
+			tracing::warn!(error = %e, "cannot start the tracker thread");
 			shared.inner.lock().stop = true;
 		}
 		Self {
@@ -1132,7 +1134,12 @@ impl Worker {
 						let grammar = g.grammar.clone();
 						let version = g.grammars;
 						drop(g);
+						let span = tracing::debug_span!("resolve_grammar").entered();
 						let lang = grammar.resolve();
+						if lang.is_none() {
+							tracing::debug!(?grammar, "no grammar, the tracker stays plain");
+						}
+						drop(span);
 						g = shared.inner.lock();
 						if g.grammars == version {
 							g.lang = lang.map_or(Resolved::Plain, Resolved::Lang);
@@ -1162,9 +1169,19 @@ impl Worker {
 			};
 			g.serving = !matches!(task, Task::Pass);
 			match task {
-				Task::Pass => self.pass(shared, g, lang, epoch),
-				Task::Exact(id, lines) => self.relex(shared, g, lang, epoch, id, lines),
-				Task::Spec(id, lines) => self.speculate(shared, g, lang, epoch, id, lines),
+				Task::Pass => {
+					let _span = tracing::trace_span!("highlight_pass", known = g.known).entered();
+					self.pass(shared, g, lang, epoch);
+				},
+				Task::Exact(id, lines) => {
+					let _span = tracing::trace_span!("highlight_relex", lines = lines.len()).entered();
+					self.relex(shared, g, lang, epoch, id, lines);
+				},
+				Task::Spec(id, lines) => {
+					let _span =
+						tracing::trace_span!("highlight_speculate", lines = lines.len()).entered();
+					self.speculate(shared, g, lang, epoch, id, lines);
+				},
 			}
 		}
 	}
@@ -1471,13 +1488,16 @@ fn pre_start(shared: &Arc<Shared>, g: &mut Inner, lang: Lang) {
 		.name(String::from("stencil-tracker-pre"))
 		.spawn(move || pre_lex(&shared, id, epoch, &*text, target, lang));
 	// Without the helper the pass does it all.
-	drop(spawned);
+	if let Err(e) = spawned {
+		tracing::debug!(error = %e, "cannot start the pre-lex helper");
+	}
 }
 
 /// The helper: lexes from a fresh state at a safe line near `target` to the
 /// end of `text`, publishing a candidate state every [`CHECKPOINT`] lines
 /// in batches, until done or its chunk goes stale.
 fn pre_lex(shared: &Shared, id: u64, epoch: u64, text: &dyn Lines, target: usize, lang: Lang) {
+	let _span = tracing::trace_span!("pre_lex", target).entered();
 	let mut worker = Worker::default();
 	let from = safe_start(text, target, &mut worker.buf);
 	let len = text.len();

@@ -110,7 +110,15 @@ pub fn decode_frames<B: AsRef<[u8]>>(
 	bytes: B,
 	limits: Limits,
 ) -> Result<Frames<B>, Error> {
+	let span = tracing::debug_span!(
+		"decode_frames",
+		format = ?format,
+		bytes = bytes.as_ref().len(),
+		frames = tracing::field::Empty
+	)
+	.entered();
 	let header = info::read(format, bytes.as_ref())?;
+	span.record("frames", header.frames);
 	// The stored canvas: undoing the orientation's axis swap.
 	let canvas = header.orientation.display_size(header.width, header.height);
 	if !limits.allow(canvas.0, canvas.1) {
@@ -185,6 +193,7 @@ impl<B: AsRef<[u8]>> Frames<B> {
 			self.done = true;
 			return None;
 		}
+		let _span = tracing::trace_span!("decode_frame", index = self.produced).entered();
 		let (w, h) = self.canvas;
 		let still = self.count <= 1;
 		let step = match &mut self.source {
@@ -201,6 +210,7 @@ impl<B: AsRef<[u8]>> Frames<B> {
 		let meta = match step {
 			Ok(meta) => meta,
 			Err(error) => {
+				tracing::debug!(index = self.produced, error = %error, "cannot decode a frame");
 				self.done = true;
 				return Some(Err(error));
 			},

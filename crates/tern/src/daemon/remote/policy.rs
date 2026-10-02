@@ -155,6 +155,7 @@ impl Policy {
 	/// # Errors
 	/// When it exists but cannot be read or parsed.
 	pub(super) fn load(path: &Path) -> Result<Self, String> {
+		let _span = tracing::debug_span!("remote_policy_load", path = %path.display()).entered();
 		match std::fs::read_to_string(path) {
 			Ok(text) => Self::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),

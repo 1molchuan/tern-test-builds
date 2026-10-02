@@ -78,9 +78,14 @@ fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, St
 			TIMEOUT.as_secs()
 		))
 	};
+	let _span =
+		tracing::debug_span!("secret_tool", operation = args.first().copied().unwrap_or_default())
+			.entered();
 	if UNRESPONSIVE.load(Ordering::Relaxed) {
+		tracing::debug!("skipping secret-tool: the Secret Service did not answer before");
 		return Err(unresponsive());
 	}
+	let started = std::time::Instant::now();
 	let mut child = Command::new("secret-tool")
 		.args(args)
 		.stdin(if input.is_some() {
@@ -91,9 +96,14 @@ fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, St
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
 		.spawn()
-		.map_err(|err| match err.kind() {
-			std::io::ErrorKind::NotFound => HostError::Unsupported,
-			_ => HostError::Failed(format!("secret-tool: {err}")),
+		.map_err(|err| {
+			if err.kind() == std::io::ErrorKind::NotFound {
+				tracing::debug!("secret-tool is not installed");
+				HostError::Unsupported
+			} else {
+				tracing::warn!(error = %err, "cannot start secret-tool");
+				HostError::Failed(format!("secret-tool: {err}"))
+			}
 		})?;
 	// The pipes are fed and drained on a thread, so a tool that stops
 	// reading or writing never holds this one past the timeout.
@@ -114,19 +124,28 @@ fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, St
 			let _ = tx.send(read.map(|_| (out, err)));
 		});
 	if let Err(err) = piped {
+		tracing::warn!(error = %err, "cannot start the secret-tool pipe thread");
 		let _ = child.kill();
 		let _ = child.wait();
 		return Err(HostError::Failed(format!("secret-tool: {err}")));
 	}
 	let Ok(piped) = rx.recv_timeout(TIMEOUT) else {
+		tracing::warn!(timeout = ?TIMEOUT, "secret-tool timed out, the service is unresponsive");
 		UNRESPONSIVE.store(true, Ordering::Relaxed);
 		let _ = child.kill();
 		let _ = child.wait();
 		return Err(unresponsive());
 	};
 	let status = child.wait();
-	let (out, err) = piped.map_err(|err| HostError::Failed(format!("secret-tool: {err}")))?;
-	let status = status.map_err(|err| HostError::Failed(format!("secret-tool: {err}")))?;
+	let (out, err) = piped.map_err(|err| {
+		tracing::warn!(error = %err, "cannot talk to secret-tool");
+		HostError::Failed(format!("secret-tool: {err}"))
+	})?;
+	let status = status.map_err(|err| {
+		tracing::warn!(error = %err, "cannot wait for secret-tool");
+		HostError::Failed(format!("secret-tool: {err}"))
+	})?;
+	tracing::debug!(status = %status, elapsed = ?started.elapsed(), "secret-tool finished");
 	let error = String::from_utf8_lossy(&err).trim().to_owned();
 	Ok((status.success(), out, error))
 }

@@ -19,6 +19,7 @@ use crate::{Bitmap, PremulBitmap};
 /// Every mip level below `bitmap`, largest first, down to `1 × 1`; empty
 /// when `bitmap` is already `1 × 1`. The input itself is not copied in.
 pub fn mips(bitmap: &PremulBitmap) -> Vec<PremulBitmap> {
+	let _span = tracing::debug_span!("mips", width = bitmap.width, height = bitmap.height).entered();
 	let mut levels: Vec<PremulBitmap> = Vec::new();
 	loop {
 		let above = levels.last().unwrap_or(bitmap);

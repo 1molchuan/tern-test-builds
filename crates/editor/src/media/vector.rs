@@ -47,6 +47,7 @@ impl Task for Parse {
 	type Out = Result<Arc<Svg>, String>;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
+		let _span = tracing::debug_span!("svg_parse", bytes = self.bytes.len()).entered();
 		out.push(
 			Svg::parse(&self.bytes)
 				.map(Arc::new)
@@ -74,6 +75,7 @@ impl Task for RasterTask {
 	type Out = Rastered;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Rastered>) -> bool {
+		let _span = tracing::trace_span!("svg_raster", scale = self.scale).entered();
 		let whole = self
 			.svg
 			.pixel_size(self.scale)

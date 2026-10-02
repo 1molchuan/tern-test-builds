@@ -40,9 +40,11 @@ pub(super) const fn bubbles(kind: EventKind) -> bool {
 /// even when an earlier one stops (DOM `stopPropagation`). Nodes removed by an
 /// earlier handler are skipped. Returns whether any handler ran.
 pub fn dispatch<A: 'static>(app: &mut A, ui_of: UiOf<A>, event: &mut Event) -> bool {
+	let _span = tracing::trace_span!("event_dispatch", kind = ?event.kind).entered();
 	let path: SmallVec<[NodeId; 32]> = {
 		let doc: &Document = ui_of(app);
 		if !doc.contains(event.target) {
+			tracing::debug!(id = ?event.target, kind = ?event.kind, "event target was removed");
 			return false;
 		}
 		event.time = doc.input.time.unwrap_or(doc.now);

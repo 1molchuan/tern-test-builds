@@ -203,6 +203,7 @@ pub struct Parts<'a> {
 /// Mounts git block `id`'s skeleton into its pane `body`; the parts mount
 /// at the next [`sync`].
 pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: PathBuf) -> GitView {
+	let _span = tracing::trace_span!("git_mount", id).entered();
 	let r = ui!(ui, body =>
 		<div class="gb">
 			<div ref=toolbar class="gb-tools" role="toolbar" aria-label="Git"/>
@@ -232,13 +233,13 @@ pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: PathBuf) -> G
 		id,
 		root,
 		regions: Regions {
-			root: r.root,
-			center: r.center,
-			graph: r.graph,
-			surface: r.surface,
+			root:      r.root,
+			center:    r.center,
+			graph:     r.graph,
+			surface:   r.surface,
 			inspector: r.inspector,
-			toolbar: r.toolbar,
-			state: r.state,
+			toolbar:   r.toolbar,
+			state:     r.state,
 		},
 		toolbar: toolbar::Toolbar::default(),
 		graph: graph::Graph::default(),
@@ -272,6 +273,7 @@ fn blocks(app: &Tern) -> Vec<u64> {
 /// Opens every block's repository, mounts blocks new to the stage and
 /// syncs every part with its repository, then the window-level parts.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("git_sync").entered();
 	for id in blocks(app) {
 		retarget(app, id);
 		open_repo(app, id);
@@ -367,6 +369,11 @@ fn open_repo(app: &mut Tern, id: u64) {
 	}
 	let root = view.root.clone();
 	let failed = app.session.repos.open(&root).err();
+	if let Some(error) = &failed {
+		tracing::warn!(id, path = %root.display(), error = %error, "cannot attach the repository");
+	} else {
+		tracing::debug!(id, path = %root.display(), "repository attached to the git block");
+	}
 	if let Some(view) = view_mut(app, id) {
 		view.failed = failed;
 	}
@@ -375,6 +382,7 @@ fn open_repo(app: &mut Tern, id: u64) {
 /// Shows or hides the inspector, the diff surface and the state card of
 /// block `id`, and sizes the inspector.
 fn sync_layout(app: &mut Tern, id: u64) {
+	let _span = tracing::trace_span!("git_layout", id).entered();
 	let width = app.session.settings.git.inspector_width;
 	let Tern { ui, session, stage, .. } = app;
 	let Some(view) = stage.git(id) else {
@@ -389,7 +397,9 @@ fn sync_layout(app: &mut Tern, id: u64) {
 	ui.set_style_prop(root, "--insp", &format!("{width}px"));
 	let card = match (&view.failed, repo) {
 		(Some(error), _) => Some(("Not a git repository", error.clone())),
-		(None, Some(r)) if !r.ready => Some(("Reading the repository…", view.root.display().to_string())),
+		(None, Some(r)) if !r.ready => {
+			Some(("Reading the repository…", view.root.display().to_string()))
+		},
 		(None, None) => Some(("Opening the repository…", view.root.display().to_string())),
 		_ => None,
 	};
@@ -408,6 +418,7 @@ fn sync_layout(app: &mut Tern, id: u64) {
 /// Applies background results the views poll for (streamed diffs, author
 /// pictures).
 pub fn poll(app: &mut Tern) {
+	let _span = tracing::trace_span!("git_poll").entered();
 	for id in blocks(app) {
 		diff::poll(app, id);
 	}
@@ -419,6 +430,7 @@ pub fn poll(app: &mut Tern) {
 /// Advances per-frame work (the graph's scroll fill, file view caret
 /// blink, media playback); returns whether another frame is wanted.
 pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
+	let _span = tracing::trace_span!("git_tick").entered();
 	let mut more = false;
 	for id in blocks(app) {
 		graph::tick(app, id);
@@ -431,6 +443,7 @@ pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
 /// Before the window brings the native side in step: fits the diff
 /// surfaces to their size.
 pub fn host_sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("git_host_sync").entered();
 	for id in blocks(app) {
 		diff::refit(app, id);
 	}

@@ -197,34 +197,34 @@ struct Item {
 #[derive(Default)]
 pub struct Palette {
 	/// `#pal`, the backdrop; `[hidden]` while closed.
-	root:    NodeId,
+	root:           NodeId,
 	/// The query field.
-	input:   NodeId,
+	input:          NodeId,
 	/// The scrolling list.
-	list:    NodeId,
+	list:           NodeId,
 	/// The footer's scope hint (the Sessions scope's chord).
-	hint:    NodeId,
+	hint:           NodeId,
 	/// Showing.
-	open:    bool,
+	open:           bool,
 	/// Selected row.
-	sel:     usize,
+	sel:            usize,
 	/// Row actions in list order.
-	actions: Vec<Action>,
+	actions:        Vec<Action>,
 	/// `.ck-item` rows, parallel to `actions`.
-	rows:    Vec<NodeId>,
+	rows:           Vec<NodeId>,
 	/// Session and repositories versions last listed ([`versions`]).
-	shown:   (u64, u64),
+	shown:          (u64, u64),
 	/// What it lists.
-	scope:   Scope,
+	scope:          Scope,
 	/// The scope tabs, parallel to [`Scope::ALL`].
-	scopes:  Vec<NodeId>,
+	scopes:         Vec<NodeId>,
 	/// The Files scope's walk: its root, and the listing while it runs.
-	walk:    Option<(PathBuf, crate::browse::Listing)>,
+	walk:           Option<(PathBuf, crate::browse::Listing)>,
 	/// Files the walk found so far (relative to its root).
-	entries: Vec<crate::browse::Entry>,
+	entries:        Vec<crate::browse::Entry>,
 	/// The files the listed rows open: file, line, column (set while the
 	/// rows are listed, which only reads the app).
-	targets: std::cell::RefCell<Vec<(FileRef, Option<u32>, Option<u32>)>>,
+	targets:        std::cell::RefCell<Vec<(FileRef, Option<u32>, Option<u32>)>>,
 	/// The git rows listed (set while the rows are listed, which only
 	/// reads the app).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -687,6 +687,7 @@ fn relist(app: &mut Tern) {
 /// stays: a re-list while the session or the Files walk changes must not
 /// pull a list the user scrolled back to its selection.
 fn render(app: &mut Tern) {
+	let _span = tracing::trace_span!("palette_render").entered();
 	let query = app.ui.input_value(app.palette.input).trim().to_owned();
 	let mut hits: Vec<(Item, Vec<usize>, f64, usize)> = items(app, &query)
 		.into_iter()
@@ -922,7 +923,14 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if let Action::Git(n) = action {
 		use super::git::palette::Action as Git;
-		let Some(git) = app.palette.git.borrow().hits.get(n).map(|h| h.item.action.clone()) else {
+		let Some(git) = app
+			.palette
+			.git
+			.borrow()
+			.hits
+			.get(n)
+			.map(|h| h.item.action.clone())
+		else {
 			return;
 		};
 		if let Git::Scope(scope) = git {

@@ -251,6 +251,7 @@ pub fn sizes_exceed(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, Gi
 /// Both sides of `req` classified (LFS pointers resolved, images decoded),
 /// or `None` when both are diffable text.
 pub fn load(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> {
+	let _span = tracing::debug_span!("asset_load", path = %req.path).entered();
 	let (old, new) = sources(repo, req)?;
 	let store = lfs_store(repo);
 	let side = |source: &Source| {

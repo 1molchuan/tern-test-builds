@@ -150,7 +150,16 @@ mod imp {
 			launch.args.extend(crate::mac::associations::launch_opens());
 			launch
 		};
-		stream.write_all(&encode(launch)).is_ok()
+		match stream.write_all(&encode(launch)) {
+			Ok(()) => {
+				tracing::debug!(args = launch.args.len(), "launch forwarded to the running instance");
+				true
+			},
+			Err(error) => {
+				tracing::warn!(error = %error, "cannot forward the launch to the running instance");
+				false
+			},
+		}
 	}
 
 	/// See [`super::single_instance`].
@@ -166,20 +175,36 @@ mod imp {
 			// Another launch won the race to bind: hand over to it.
 			Err(_) if forward(&path, launch) => return false,
 			// No lock possible (unwritable temp dir): run unlocked.
-			Err(_) => return true,
+			Err(error) => {
+				tracing::warn!(error = %error, "cannot bind the instance socket, running unlocked");
+				return true;
+			},
 		};
+		tracing::debug!("single instance acquired");
 		// Without the thread later launches still find the socket and exit;
 		// they are just not delivered, like a primary busy forever.
-		let _ = std::thread::Builder::new()
+		let spawned = std::thread::Builder::new()
 			.name(String::from("stencil-instance"))
 			.spawn(move || {
+				tracing::debug!("instance listener started");
 				for mut stream in listener.incoming().flatten() {
 					let mut bytes = Vec::new();
-					if stream.read_to_end(&mut bytes).is_ok() {
-						deliver(decode(&bytes));
+					match stream.read_to_end(&mut bytes) {
+						Ok(_) => {
+							let launch = decode(&bytes);
+							tracing::debug!(args = launch.args.len(), "second instance launch received");
+							deliver(launch);
+						},
+						Err(error) => {
+							tracing::warn!(error = %error, "cannot read a forwarded launch");
+						},
 					}
 				}
+				tracing::debug!("instance listener exiting");
 			});
+		if let Err(error) = spawned {
+			tracing::warn!(error = %error, "cannot start the instance listener thread");
+		}
 		true
 	}
 }

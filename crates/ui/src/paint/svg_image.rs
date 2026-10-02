@@ -147,13 +147,21 @@ fn base64(input: &[u8]) -> Option<Vec<u8>> {
 /// Rasterizes SVG bytes at `scale` device px per CSS px into premultiplied
 /// RGBA, with the intrinsic CSS size.
 fn rasterize(bytes: &[u8], scale: f32) -> Option<(gfx::ImageData, [f32; 2])> {
-	let svg = stencil_image::svg::Svg::parse(bytes).ok()?;
+	let _span = tracing::trace_span!("svg_raster", bytes = bytes.len()).entered();
+	let svg = stencil_image::svg::Svg::parse(bytes)
+		.map_err(|_| {
+			tracing::debug!(bytes = bytes.len(), "cannot parse SVG background");
+		})
+		.ok()?;
 	let size = svg.size();
 	if let Some(data) = super::turbulence::rasterize(svg.tree(), scale) {
 		return Some((data, size));
 	}
 	let raster = svg
 		.rasterize(scale, None, stencil_image::Limits::NONE)
+		.map_err(|_| {
+			tracing::debug!(bytes = bytes.len(), scale, "cannot rasterize SVG background");
+		})
 		.ok()?;
 	let data = gfx::ImageData {
 		width:  raster.width,

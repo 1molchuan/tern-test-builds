@@ -380,8 +380,8 @@ fn applies(app: &Tern, action: &Action) -> bool {
 /// (the terminal's chords don't apply there).
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 fn in_git(app: &Tern) -> bool {
-	let block = app.session.focused().is_some_and(|p| p.git().is_some())
-		&& !super::files::has_focus(app);
+	let block =
+		app.session.focused().is_some_and(|p| p.git().is_some()) && !super::files::has_focus(app);
 	block || super::git::changes::has_focus(app) || super::git::refs::has_focus(app)
 }
 
@@ -477,6 +477,7 @@ fn pointerdown(app: &mut Tern, ev: &mut Event) {
 
 /// The document keydown listener.
 fn keydown(app: &mut Tern, ev: &mut Event) {
+	let _span = tracing::trace_span!("keymap_dispatch").entered();
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -536,8 +537,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 							Key::Escape => {
 								super::panedrag::cancel(app)
 									|| menus::close(app)
-									|| git_escape(app)
-									|| prefs::escape(app)
+									|| git_escape(app) || prefs::escape(app)
 									|| close_find(app)
 							},
 							Key::Enter => !prefs::has_focus(app) && restart_ended(app),
@@ -590,6 +590,7 @@ fn is_field(app: &Tern, node: NodeId) -> bool {
 
 /// Runs a shortcut's action.
 fn run(app: &mut Tern, action: Action) {
+	let _span = tracing::trace_span!("keymap_action").entered();
 	match action {
 		Action::Run(command) => command.run(app),
 		Action::Palette => palette::open(app),

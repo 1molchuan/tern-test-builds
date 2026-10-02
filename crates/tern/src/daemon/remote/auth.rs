@@ -140,6 +140,7 @@ impl Credential {
 /// # Errors
 /// When a named key file cannot be read or is encrypted, or `Agent` finds
 /// no agent.
+#[tracing::instrument(level = "debug", skip_all, name = "remote_credentials")]
 pub(super) fn credentials(
 	source: &KeySource,
 	agent: Option<&Path>,
@@ -263,6 +264,7 @@ fn honorable(entry: &Entry) -> bool {
 /// # Errors
 /// The first [`Reject`] that applies.
 #[cfg(all(unix, not(target_os = "ios")))]
+#[tracing::instrument(level = "debug", skip_all, name = "remote_proof")]
 pub(super) fn verify(
 	offered: &PublicKey,
 	authorized: &[PublicKey],

@@ -588,6 +588,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	let Some(m) = frame.metrics else {
 		return;
 	};
+	let _span = tracing::trace_span!("code_paint", rows = frame.rows.len()).entered();
 	if update_style(&mut frame.cache, cx, m) | frame.cache.inks.update(cx.style) {
 		frame.epoch += 1;
 	}

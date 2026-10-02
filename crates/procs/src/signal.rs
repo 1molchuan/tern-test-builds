@@ -29,17 +29,29 @@ pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
 	let pid = libc::pid_t::try_from(pid)
 		.ok()
 		.filter(|&p| p > 0)
-		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "pid out of range"))?;
+		.ok_or_else(|| {
+			tracing::warn!(
+				pid,
+				signal = ?signal,
+				error = "pid out of range",
+				"cannot signal the process"
+			);
+			io::Error::new(io::ErrorKind::InvalidInput, "pid out of range")
+		})?;
 	// SAFETY: plain syscall.
 	if unsafe { libc::kill(pid, number) } == 0 {
 		return Ok(());
 	}
 	let err = io::Error::last_os_error();
-	match err.raw_os_error() {
+	let result = match err.raw_os_error() {
 		Some(libc::ESRCH) => Err(io::Error::new(io::ErrorKind::NotFound, "no such process")),
 		Some(libc::EPERM) => Err(io::Error::new(io::ErrorKind::PermissionDenied, "not permitted")),
 		_ => Err(err),
+	};
+	if let Err(error) = &result {
+		tracing::warn!(pid, signal = ?signal, error = %error, "cannot signal the process");
 	}
+	result
 }
 
 /// Sends `signal` to process `pid`.
@@ -60,23 +72,34 @@ pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
 	};
 
 	if !matches!(signal, Signal::Terminate | Signal::Kill) {
+		tracing::warn!(
+			pid,
+			signal = ?signal,
+			error = "signal unsupported on Windows",
+			"cannot signal the process"
+		);
 		return Err(io::Error::new(io::ErrorKind::Unsupported, "signal unsupported on Windows"));
 	}
 	// SAFETY: plain call; the handle is closed below.
 	let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
 	if process.is_null() {
 		let err = io::Error::last_os_error();
-		return Err(if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+		let err = if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
 			io::Error::new(io::ErrorKind::NotFound, "no such process")
 		} else {
 			err
-		});
+		};
+		tracing::warn!(pid, signal = ?signal, error = %err, "cannot open the process");
+		return Err(err);
 	}
 	// SAFETY: `process` is a handle we own with PROCESS_TERMINATE access.
 	let ok = unsafe { TerminateProcess(process, 1) } != 0;
 	let err = (!ok).then(io::Error::last_os_error);
 	// SAFETY: as above.
 	unsafe { CloseHandle(process) };
+	if let Some(error) = &err {
+		tracing::warn!(pid, signal = ?signal, error = %error, "cannot terminate the process");
+	}
 	err.map_or(Ok(()), Err)
 }
 

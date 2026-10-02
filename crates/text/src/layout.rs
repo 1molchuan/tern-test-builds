@@ -381,6 +381,7 @@ pub fn layout(
 	max_width: Option<f32>,
 	para: &ParagraphStyle,
 ) -> Paragraph {
+	let _span = tracing::trace_span!("text_layout", count = items.len()).entered();
 	let prepared = Prepared::new(fonts, items, para);
 	let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
 	let available = max_width.filter(|w| wraps && w.is_finite());

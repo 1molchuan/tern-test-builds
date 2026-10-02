@@ -36,6 +36,7 @@ pub fn share(shared: &Shared, data: &ShareData) -> Result<(), HostError> {
 	let weak = shared.weak();
 	wasm_bindgen_futures::spawn_local(async move {
 		let outcome = wasm_bindgen_futures::JsFuture::from(promise).await;
+		tracing::debug!(completed = outcome.is_ok(), "share finished");
 		finish(&weak, outcome.ok().map(|_| SHARED.to_owned()));
 	});
 	Ok(())

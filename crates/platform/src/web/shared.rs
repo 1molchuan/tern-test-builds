@@ -305,9 +305,12 @@ impl Shared {
 				shared.resize(Size { width: content.width(), height: content.height() });
 			}
 		});
-		if let Ok(observer) = ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
-			observer.observe(&self.canvas);
-			self.resize_observer.replace(Some((observer, on_resize)));
+		match ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
+			Ok(observer) => {
+				observer.observe(&self.canvas);
+				self.resize_observer.replace(Some((observer, on_resize)));
+			},
+			Err(e) => tracing::warn!(error = ?e, "cannot observe the canvas size"),
 		}
 		self.watch_scale();
 		let rect = self.canvas.get_bounding_client_rect();
@@ -357,6 +360,7 @@ impl Shared {
 				callback.as_ref().unchecked_ref(),
 				&options,
 			)
+			.inspect_err(|e| tracing::warn!(kind, error = ?e, "cannot add an event listener"))
 			.ok()
 			.map(|()| Listener { target: target.clone(), kind, capture, callback })
 	}
@@ -419,6 +423,7 @@ impl Shared {
 				self
 					.window
 					.request_animation_frame(callback.as_ref().unchecked_ref())
+					.inspect_err(|e| tracing::warn!(error = ?e, "cannot request a frame"))
 					.ok()
 			});
 		self.animation_frame.set(id);
@@ -474,6 +479,7 @@ impl Shared {
 			return;
 		}
 		self.frame_requested.set(false);
+		let _span = tracing::trace_span!("animation_frame").entered();
 		let time =
 			FrameTime { now: self.now(), target: timestamp / 1000.0 + self.refresh_interval.get() };
 		if self
@@ -495,7 +501,8 @@ impl Shared {
 		let scale = self.window.device_pixel_ratio();
 		self.size.set(size);
 		self.scale.set(scale);
-		if self.delivered.get() == Some((size, scale)) {
+		let previous = self.delivered.get();
+		if previous == Some((size, scale)) {
 			return;
 		}
 		self.canvas.set_width((size.width * scale).round() as u32);
@@ -514,6 +521,18 @@ impl Shared {
 			return;
 		}
 		self.delivered.set(Some((size, scale)));
+		match previous {
+			None => tracing::info!(
+				width = size.width,
+				height = size.height,
+				scale = scale,
+				"window created"
+			),
+			Some((_, old)) if old.to_bits() != scale.to_bits() => {
+				tracing::debug!(old, scale, "scale changed");
+			},
+			Some(_) => {},
+		}
 	}
 
 	/// Runs `f` with the app and host, then performs queued work. Returns
@@ -760,6 +779,7 @@ impl Shared {
 		if !self.mounted.replace(false) {
 			return;
 		}
+		tracing::info!("window closed");
 		if let Some(id) = self.animation_frame.take() {
 			let _ = self.window.cancel_animation_frame(id);
 		}

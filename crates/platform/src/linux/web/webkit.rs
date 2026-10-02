@@ -328,6 +328,7 @@ unsafe extern "C" fn on_load_failed(
 		let canceled =
 			(*error).domain == (hooks.api.webkit_network_error_quark)() && (*error).code == CANCELED;
 		if !canceled {
+			tracing::debug!(code = (*error).code, "web page load failed");
 			let message = glib::text((*error).message).unwrap_or_default();
 			(hooks.report)(WebViewEvent::Failed(message));
 		}
@@ -346,6 +347,7 @@ unsafe extern "C" fn on_terminated(_view: *mut c_void, reason: c_uint, data: *mu
 		EXCEEDED_MEMORY_LIMIT => "The page's web process went over its memory limit",
 		_ => "The page's web process crashed",
 	};
+	tracing::warn!(reason, "the web process of a page terminated");
 	// SAFETY: GObject passes the data connected with the handler.
 	let hooks = unsafe { &*data.cast::<Hooks>() };
 	(hooks.report)(WebViewEvent::Failed(String::from(message)));
@@ -378,6 +380,7 @@ unsafe extern "C" fn on_decide_policy(
 			glib::text((api.webkit_uri_request_get_uri)(request))
 		};
 		(api.webkit_policy_decision_ignore)(decision);
+		tracing::debug!(has_uri = uri.is_some(), "new window request ignored");
 		if let Some(uri) = uri {
 			(hooks.report)(WebViewEvent::NewWindow(uri));
 		}

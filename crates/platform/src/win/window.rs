@@ -329,6 +329,7 @@ pub struct Shared {
 /// Sets up the process and window and runs the message loop; exits the
 /// process when the window is destroyed.
 pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
+	tracing::info!("app launched");
 	// SAFETY: process-wide setting, before any window exists; fails
 	// harmlessly when a manifest already chose the awareness.
 	unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -711,6 +712,7 @@ impl Shared {
 						SWP_NOZORDER | SWP_NOACTIVATE,
 					);
 				}
+				tracing::debug!(scale = self.scale.get(), "scale changed");
 				self.notify_resize();
 				self.icons.update(self.hwnd());
 				self.taskbar.dpi_changed(self.hwnd());
@@ -959,6 +961,12 @@ impl Shared {
 		system::attach(hwnd);
 		app_events::attach(hwnd);
 		self.measure();
+		tracing::info!(
+			width = self.size.get().width,
+			height = self.size.get().height,
+			scale = self.scale.get(),
+			"window created"
+		);
 		self
 			.client
 			.replace(Some(Client { app, host: Host::new(Rc::clone(self)) }));
@@ -971,6 +979,7 @@ impl Shared {
 	/// target, destroys the menu, unregisters the global shortcuts and
 	/// session notifications, releases the taskbar and ends the message loop.
 	fn detach(&self) {
+		tracing::info!("window closed");
 		self.attached.set(false);
 		self.drag.revoke(self.hwnd());
 		self.toasts.clear(self.hwnd());
@@ -1108,6 +1117,7 @@ impl Shared {
 	/// has drawn (a window with a material shows its backdrop instead), and
 	/// asks for a frame (the window was exposed or restored).
 	fn paint(&self) {
+		let _span = tracing::trace_span!("paint").entered();
 		// SAFETY: `PAINTSTRUCT` is plain data; all-zero is valid.
 		let mut paint: PAINTSTRUCT = unsafe { mem::zeroed() };
 		// SAFETY: paired Begin/EndPaint on this window; the brush lives for
@@ -2199,6 +2209,7 @@ impl Shared {
 		let dark = dark_theme();
 		if self.dark.replace(dark) != dark {
 			set_dark_title_bar(self.hwnd(), dark);
+			tracing::debug!(dark, "appearance changed");
 			self.dispatch(Event::Appearance { dark });
 		}
 		let reduce = reduce_motion();

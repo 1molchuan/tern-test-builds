@@ -102,6 +102,7 @@ fn split(app: &mut Tern, id: u64) -> Option<(&mut Ui<Tern>, &mut Editors)> {
 
 /// Shows `file` (File mode) in block `id`, mounting the view on first use.
 pub fn show_file(app: &mut Tern, id: u64, file: &Rc<FileDoc>) {
+	let _span = tracing::trace_span!("git_file_show", id, bytes = file.size).entered();
 	let Some(parent) = diff::view_node(app, id) else {
 		return;
 	};
@@ -131,7 +132,10 @@ pub fn show_file(app: &mut Tern, id: u64, file: &Rc<FileDoc>) {
 		if let Some(indent) = encoding::Indent::detect(&file.text) {
 			meta.indent = indent;
 		}
-		let same_path = editor.file.as_ref().is_some_and(|(f, _)| f.path == file.path);
+		let same_path = editor
+			.file
+			.as_ref()
+			.is_some_and(|(f, _)| f.path == file.path);
 		// A reload of the same file keeps its place.
 		let keep = if same_path && editor.shows {
 			position(app, id)
@@ -233,7 +237,11 @@ fn switch(app: &mut Tern, id: u64, keep: Option<Position>) {
 /// Block `id`'s shown view's position.
 fn position(app: &mut Tern, id: u64) -> Option<Position> {
 	let (ui, editor) = split(app, id)?;
-	let doc = editor.file.as_ref().filter(|_| editor.shows).map(|(_, d)| d)?;
+	let doc = editor
+		.file
+		.as_ref()
+		.filter(|_| editor.shows)
+		.map(|(_, d)| d)?;
 	editor.view.as_mut()?.position(ui, doc)
 }
 
@@ -245,7 +253,11 @@ fn restore(app: &mut Tern, id: u64, position: Option<Position>) {
 	let Some((ui, editor)) = split(app, id) else {
 		return;
 	};
-	let doc = editor.file.as_ref().filter(|_| editor.shows).map(|(_, d)| d);
+	let doc = editor
+		.file
+		.as_ref()
+		.filter(|_| editor.shows)
+		.map(|(_, d)| d);
 	if let Some(view) = editor.view.as_mut() {
 		view.restore(ui, doc, position);
 	}
@@ -325,6 +337,7 @@ fn status(app: &mut Tern, id: u64) {
 /// keeps the column header's counts and the minimap in step. True while
 /// frames are needed.
 pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
+	let _span = tracing::trace_span!("git_file_tick", id).entered();
 	let window = app.session.window_focused;
 	let more = {
 		let Some((ui, editor)) = split(app, id) else {
@@ -350,7 +363,12 @@ fn marks(app: &mut Tern, id: u64) {
 		let Some((ui, editor)) = split(app, id) else {
 			return;
 		};
-		let Some(doc) = editor.file.as_ref().filter(|_| editor.shows).map(|(_, d)| d) else {
+		let Some(doc) = editor
+			.file
+			.as_ref()
+			.filter(|_| editor.shows)
+			.map(|(_, d)| d)
+		else {
 			return;
 		};
 		let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut(0)) else {
@@ -427,7 +445,12 @@ pub fn step_change(app: &mut Tern, id: u64, delta: isize) -> bool {
 		let Some((ui, editor)) = split(app, id) else {
 			return false;
 		};
-		let Some(doc) = editor.file.as_ref().filter(|_| editor.shows).map(|(_, d)| d) else {
+		let Some(doc) = editor
+			.file
+			.as_ref()
+			.filter(|_| editor.shows)
+			.map(|(_, d)| d)
+		else {
 			return false;
 		};
 		let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut(0)) else {
@@ -467,7 +490,12 @@ pub fn scrub(app: &mut Tern, id: u64, frac: f32) {
 	let Some((ui, editor)) = split(app, id) else {
 		return;
 	};
-	let Some(doc) = editor.file.as_ref().filter(|_| editor.shows).map(|(_, d)| d) else {
+	let Some(doc) = editor
+		.file
+		.as_ref()
+		.filter(|_| editor.shows)
+		.map(|(_, d)| d)
+	else {
 		return;
 	};
 	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut(0)) else {
@@ -485,7 +513,12 @@ pub fn open_find(app: &mut Tern, id: u64) -> bool {
 	let Some((ui, editor)) = split(app, id) else {
 		return false;
 	};
-	let Some(doc) = editor.file.as_ref().filter(|_| editor.shows).map(|(_, d)| d) else {
+	let Some(doc) = editor
+		.file
+		.as_ref()
+		.filter(|_| editor.shows)
+		.map(|(_, d)| d)
+	else {
 		return false;
 	};
 	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut(0)) else {
@@ -500,7 +533,12 @@ pub fn search(app: &mut Tern, id: u64, query: &str) -> bool {
 	let Some((ui, editor)) = split(app, id) else {
 		return false;
 	};
-	let Some(doc) = editor.file.as_ref().filter(|_| editor.shows).map(|(_, d)| d) else {
+	let Some(doc) = editor
+		.file
+		.as_ref()
+		.filter(|_| editor.shows)
+		.map(|(_, d)| d)
+	else {
 		return false;
 	};
 	let Some(code) = editor.view.as_mut().and_then(|v| v.code_mut(0)) else {
@@ -667,7 +705,8 @@ pub fn keeps(app: &Tern, press: &KeyPress) -> bool {
 		&& matches!(key, Key::Up | Key::Down)
 		&& app.stage.gits().any(|(_, v)| {
 			v.editor.shows
-				&& v.editor
+				&& v
+					.editor
 					.view
 					.as_ref()
 					.is_some_and(|f| f.contains_focus(&app.ui))

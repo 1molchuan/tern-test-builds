@@ -112,6 +112,7 @@ impl Session {
 	/// goes to the owner. False, untouched, for the root leaf, a `PiP`, or an
 	/// owner that is not another leaf of its tab on its host.
 	pub fn float(&mut self, pane: u64, owner: Option<u64>, corner: Option<Corner>) -> bool {
+		tracing::debug!(id = pane, owner, "pane float requested");
 		if !self.can_float(pane) {
 			return false;
 		}
@@ -152,6 +153,7 @@ impl Session {
 	/// is (callers that want the new block focused focus it). Its id, or
 	/// `None` (the pane dropped) when `owner` is no leaf.
 	pub fn new_pip(&mut self, pane: Pane, owner: u64, corner: Option<Corner>) -> Option<u64> {
+		tracing::debug!(id = pane.id, owner, "floating pane requested");
 		let at = self
 			.tab_of(owner)
 			.filter(|&at| self.tabs[at].root.contains(owner))?;
@@ -258,6 +260,7 @@ impl Session {
 		if !layout::dock(&mut tab.root, &mut tab.pips, pip, target, dir, share, split) {
 			return false;
 		}
+		tracing::debug!(id = pip, "floating pane docked");
 		tab.focus = pip;
 		tab.zoomed = false;
 		self.touch();
@@ -267,6 +270,7 @@ impl Session {
 	/// Slides `PiP` `pip` off its frame's `side` edge (`None`: back into its
 	/// corner's slot).
 	pub fn stash_pip(&mut self, pip: u64, side: Option<Side>) {
+		tracing::debug!(id = pip, "floating pane stash toggled");
 		let raised = self.raise_stamp(pip);
 		let Some(at) = self.tab_of(pip) else {
 			return;
@@ -436,6 +440,7 @@ impl Session {
 			});
 		}
 		let n = orphans.len();
+		tracing::debug!(host, count = n, "orphan panes rescued as floating panes");
 		self.toasts.push(Toast {
 			level: stencil_kit::ToastLevel::Info,
 			text:  if n == 1 {

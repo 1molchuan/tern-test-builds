@@ -20,8 +20,13 @@ pub const CACHED_COMMITS: usize = 500;
 /// The cached snapshot of the repository at `root`, marked
 /// [`Snapshot::provisional`]; `None` when there is none or it is unreadable.
 pub fn load(dir: &Path, root: &Path) -> Option<Snapshot> {
+	let _span = tracing::debug_span!("cache_load").entered();
 	let bytes = fs::read(file(dir, root)).ok()?;
-	let mut snapshot: Snapshot = serde_json::from_slice(&bytes).ok()?;
+	let mut snapshot: Snapshot = serde_json::from_slice(&bytes)
+		.inspect_err(|error| {
+			tracing::warn!(root = %root.display(), error = %error, "unreadable snapshot cache");
+		})
+		.ok()?;
 	if snapshot.path != root {
 		return None;
 	}
@@ -32,6 +37,7 @@ pub fn load(dir: &Path, root: &Path) -> Option<Snapshot> {
 /// Caches `snapshot`, cut to its newest [`CACHED_COMMITS`] commits (lanes
 /// recomputed, `has_more` set when anything was cut).
 pub fn store(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
+	let _span = tracing::debug_span!("cache_store").entered();
 	let path = file(dir, &snapshot.path);
 	if let Some(parent) = path.parent() {
 		fs::create_dir_all(parent)?;
@@ -100,8 +106,7 @@ mod tests {
 	impl TempDir {
 		/// A fresh directory named after `tag`.
 		fn new(tag: &str) -> Self {
-			let dir =
-				std::env::temp_dir().join(format!("git-git-cache-{tag}-{}", std::process::id()));
+			let dir = std::env::temp_dir().join(format!("git-git-cache-{tag}-{}", std::process::id()));
 			let _ = fs::remove_dir_all(&dir);
 			Self(dir)
 		}

@@ -647,6 +647,7 @@ impl WriteState {
 			return;
 		}
 		let Some(decoded) = self.decoder.feed(chunk) else {
+			tracing::debug!(kind = "clipboard", bytes = chunk.len(), "malformed clipboard encoding");
 			return;
 		};
 		if decoded.is_empty() {
@@ -656,6 +657,12 @@ impl WriteState {
 		self.written += decoded.len();
 		if max_bytes > 0 && self.written > max_bytes {
 			self.truncated = true;
+			tracing::debug!(
+				kind = "clipboard",
+				bytes = self.written,
+				reason = "size limit",
+				"clipboard write truncated"
+			);
 		}
 	}
 
@@ -774,6 +781,7 @@ impl Clipboard {
 	/// is the parser's flag for a chunk of an oversized payload: the data is
 	/// appended to the in-flight write for the target instead of finishing it.
 	pub(crate) fn osc52(&mut self, payload: &[u8], more: bool) -> Vec<ClipboardAction> {
+		let _span = tracing::trace_span!("osc52", bytes = payload.len()).entered();
 		let Some(data) = payload.strip_prefix(b"52;") else {
 			return Vec::new();
 		};
@@ -821,6 +829,11 @@ impl Clipboard {
 	/// because OSC 52 has no way to report either.
 	fn finish_osc52_write(&self, state: WriteState) -> Vec<ClipboardAction> {
 		if !self.policy.allows_write(state.target) || !self.available(state.target) {
+			tracing::debug!(
+				kind = "osc52",
+				reason = "policy or unavailable target",
+				"clipboard write denied"
+			);
 			return Vec::new();
 		}
 		vec![ClipboardAction::Write { target: state.target, data: state.into_data() }]
@@ -828,11 +841,13 @@ impl Clipboard {
 
 	/// OSC 5522: `payload` is the complete escape code payload (`5522;…`).
 	pub(crate) fn osc5522(&mut self, payload: &[u8]) -> Vec<ClipboardAction> {
+		let _span = tracing::trace_span!("osc5522", bytes = payload.len()).entered();
 		let Some(data) = payload.strip_prefix(b"5522;") else {
 			return Vec::new();
 		};
 		let (metadata, payload) = split_once(data, b';');
 		let Some(meta) = Metadata::parse(metadata) else {
+			tracing::debug!(kind = "osc5522", bytes = metadata.len(), "malformed clipboard metadata");
 			return Vec::new();
 		};
 		match meta.get("type") {
@@ -847,9 +862,11 @@ impl Clipboard {
 	/// `type=read`: the program wants data out of a selection.
 	fn osc5522_read(&mut self, meta: &Metadata, payload: &[u8]) -> Vec<ClipboardAction> {
 		let Some(decoded) = decode_b64(payload) else {
+			tracing::debug!(kind = "osc5522", bytes = payload.len(), "malformed clipboard encoding");
 			return Vec::new();
 		};
 		let Ok(list) = String::from_utf8(decoded) else {
+			tracing::debug!(kind = "osc5522", bytes = payload.len(), "malformed clipboard mime list");
 			return Vec::new();
 		};
 		let request = ReadRequest {
@@ -931,6 +948,7 @@ impl Clipboard {
 
 	/// Refuses the in-flight write with `status`, dropping it.
 	fn deny_write(&mut self, status: ClipboardStatus) -> ClipboardAction {
+		tracing::debug!(kind = "osc5522", reason = ?status, "clipboard write denied");
 		let reply = self
 			.write
 			.take()
@@ -1006,6 +1024,7 @@ impl Clipboard {
 	fn read_request_actions(&mut self, request: ReadRequest) -> Vec<ClipboardAction> {
 		match self.policy.read_mode(request.target) {
 			ReadMode::Deny => {
+				tracing::debug!(reason = "policy", "clipboard read denied");
 				vec![ClipboardAction::Reply(request.error_reply(ClipboardStatus::Eperm))]
 			},
 			ReadMode::Ask if !request.is_mime_list_request() => {
@@ -1014,10 +1033,15 @@ impl Clipboard {
 						return self.fulfill_read(request, true);
 					}
 					if self.banned(&request.password, GrantKind::Read) {
+						tracing::debug!(reason = "permission banned", "clipboard read denied");
 						return vec![ClipboardAction::Reply(request.error_reply(ClipboardStatus::Eperm))];
 					}
 				}
 				if !self.asks.is_empty() {
+					tracing::debug!(
+						reason = "permission prompt already pending",
+						"clipboard read denied"
+					);
 					// One prompt at a time, like kitty.
 					return vec![ClipboardAction::Reply(request.error_reply(ClipboardStatus::Eperm))];
 				}
@@ -1039,9 +1063,11 @@ impl Clipboard {
 	/// Answers a read the policy allowed (or the user just granted).
 	fn fulfill_read(&self, request: ReadRequest, allowed: bool) -> Vec<ClipboardAction> {
 		if !self.available(request.target) {
+			tracing::debug!(reason = "unavailable target", "clipboard read denied");
 			return vec![ClipboardAction::Reply(request.error_reply(ClipboardStatus::Enosys))];
 		}
 		if !allowed {
+			tracing::debug!(reason = "user permission", "clipboard read denied");
 			return vec![ClipboardAction::Reply(request.error_reply(ClipboardStatus::Eperm))];
 		}
 		vec![ClipboardAction::Read(request)]

@@ -180,6 +180,7 @@ impl Face {
 	/// Resolves `typed` (the Font setting) and the built-in faces in
 	/// `fonts`, as the grid's text resolves its family list.
 	pub fn resolve(fonts: &mut FontSystem, typed: &str) -> Self {
+		let _span = tracing::debug_span!("grid_font_resolve").entered();
 		let mut resolve = |list: &str| {
 			let families: Vec<Family> = families(list)
 				.map(|(name, generic)| Family::Named(generic.unwrap_or(name).to_owned()))

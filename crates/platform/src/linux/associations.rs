@@ -85,8 +85,12 @@ fn remove_icons(app: &AppIdentity) -> Result<(), HostError> {
 /// desktop the icons changed. A failing or missing tool leaves the old
 /// cache, which GTK ignores once the theme directory is newer.
 fn refresh_icons(theme: &Path) {
-	let _ = tool("gtk-update-icon-cache", &["-f", "-t", &theme.to_string_lossy()]);
-	let _ = tool("xdg-icon-resource", &["forceupdate"]);
+	if let Err(err) = tool("gtk-update-icon-cache", &["-f", "-t", &theme.to_string_lossy()]) {
+		tracing::warn!(error = %err, "cannot refresh the GTK icon cache");
+	}
+	if let Err(err) = tool("xdg-icon-resource", &["forceupdate"]) {
+		tracing::warn!(error = %err, "cannot refresh the icon resources");
+	}
 }
 
 /// The desktop entry names of `app`: one for URLs and one for files, as a
@@ -133,19 +137,42 @@ fn desktop_entry(app: &AppIdentity, exec: &str, mime_types: &str, hidden: bool) 
 /// Runs `program` with `args`, ignoring a missing tool; the tool's
 /// complaint when it fails.
 fn tool(program: &str, args: &[&str]) -> Result<(), HostError> {
+	let started = std::time::Instant::now();
 	match Command::new(program)
 		.args(args)
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.output()
 	{
-		Ok(output) if output.status.success() => Ok(()),
-		Ok(output) => Err(HostError::Failed(format!(
-			"{program}: {}",
-			String::from_utf8_lossy(&output.stderr).trim()
-		))),
-		Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-		Err(err) => Err(HostError::Failed(format!("{program}: {err}"))),
+		Ok(output) if output.status.success() => {
+			tracing::debug!(
+				program,
+				status = %output.status,
+				elapsed = ?started.elapsed(),
+				"program finished"
+			);
+			Ok(())
+		},
+		Ok(output) => {
+			tracing::debug!(
+				program,
+				status = %output.status,
+				elapsed = ?started.elapsed(),
+				"program failed"
+			);
+			Err(HostError::Failed(format!(
+				"{program}: {}",
+				String::from_utf8_lossy(&output.stderr).trim()
+			)))
+		},
+		Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+			tracing::debug!(program, "program is not installed");
+			Ok(())
+		},
+		Err(err) => {
+			tracing::debug!(program, error = %err, "cannot run a program");
+			Err(HostError::Failed(format!("{program}: {err}")))
+		},
 	}
 }
 

@@ -74,10 +74,7 @@ impl Drop for Entry {
 		put(&mut self.record.ut_user, b"");
 		put(&mut self.record.ut_host, b"");
 		if !write(&mut self.record, libc::DEAD_PROCESS) {
-			eprintln!(
-				"tern remote login: could not mark the utmpx record of pid {} dead",
-				self.record.ut_pid
-			);
+			tracing::warn!(pid = self.record.ut_pid, "cannot mark login record dead");
 		}
 	}
 }

@@ -297,7 +297,9 @@ fn loopback(app: &mut Tern, address: &str) -> Result<(), String> {
 	std::thread::Builder::new()
 		.name(String::from("tern-loopback"))
 		.spawn(move || {
-			let _ = crate::daemon::serve(&path);
+			if let Err(error) = crate::daemon::serve(&path) {
+				tracing::error!(path = %path.display(), error = %error, "loopback daemon failed");
+			}
 		})
 		.map_err(|e| e.to_string())?;
 	let deadline = Instant::now() + Duration::from_secs(3);

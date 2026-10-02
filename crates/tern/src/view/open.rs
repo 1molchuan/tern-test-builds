@@ -40,6 +40,7 @@ pub fn poll(app: &mut Tern) {
 		let blocks = match open(app, &request) {
 			Ok(blocks) => blocks,
 			Err(error) => {
+				tracing::warn!(error = %error, "cannot open requested files");
 				reply.send(&Reply::Failed { error });
 				continue;
 			},
@@ -63,6 +64,7 @@ pub fn poll(app: &mut Tern) {
 /// the rest stacked after it; the first takes focus unless it is a
 /// preview.
 fn open(app: &mut Tern, request: &Request) -> Result<Vec<u64>, String> {
+	let _span = tracing::debug_span!("open_request", count = request.files.len()).entered();
 	if request.place == Place::Preview && request.files.len() > 1 {
 		return Err(String::from("a preview shows one file"));
 	}

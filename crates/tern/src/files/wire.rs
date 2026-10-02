@@ -481,6 +481,7 @@ pub enum Reply {
 impl Request {
 	/// Writes the message (its tag first) into `e`.
 	pub(crate) fn encode(&self, e: &mut Enc) {
+		let _span = tracing::trace_span!("file_request_encode").entered();
 		match self {
 			Self::Open { id, path, create } => {
 				e.u8(28);
@@ -550,6 +551,7 @@ impl Request {
 
 	/// Reads the message tagged `tag` (one of [`REQUEST_TAGS`]) from `d`.
 	pub(crate) fn decode(tag: u8, d: &mut Dec<'_>) -> Result<Self, Malformed> {
+		let _span = tracing::trace_span!("file_request_decode", kind = tag).entered();
 		Ok(match tag {
 			28 => Self::Open { id: d.u64()?, path: d.string()?, create: d.u8()? != 0 },
 			29 => Self::Resume {
@@ -592,6 +594,7 @@ impl Request {
 impl Reply {
 	/// Writes the message (its tag first) into `e`.
 	pub(crate) fn encode(&self, e: &mut Enc) {
+		let _span = tracing::trace_span!("file_reply_encode").entered();
 		match self {
 			Self::Meta { id, handle, replica, meta, version, size } => {
 				e.u8(18);
@@ -720,6 +723,7 @@ impl Reply {
 
 	/// Reads the message tagged `tag` (one of [`REPLY_TAGS`]) from `d`.
 	pub(crate) fn decode(tag: u8, d: &mut Dec<'_>) -> Result<Self, Malformed> {
+		let _span = tracing::trace_span!("file_reply_decode", kind = tag).entered();
 		Ok(match tag {
 			18 => Self::Meta {
 				id:      d.u64()?,

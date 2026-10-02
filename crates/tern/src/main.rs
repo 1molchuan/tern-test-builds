@@ -53,6 +53,8 @@ fn main() -> ExitCode {
 	let command = std::env::args().nth(1);
 	#[cfg(windows)]
 	stencil_tern::crashlog::install(!command.as_deref().is_some_and(is_command_line));
+	#[cfg(not(target_arch = "wasm32"))]
+	trace(command.as_deref());
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	stencil_tern::update::take_restart_marker();
 	#[cfg(windows)]
@@ -77,7 +79,7 @@ fn main() -> ExitCode {
 			 serve"
 		);
 	}
-	match command.as_deref() {
+	let outcome = match command.as_deref() {
 		#[cfg(not(target_arch = "wasm32"))]
 		Some("daemon") => stencil_tern::daemon::main(),
 		#[cfg(not(target_arch = "wasm32"))]
@@ -97,6 +99,37 @@ fn main() -> ExitCode {
 			}
 			stencil_tern::view::world::main()
 		},
+	};
+	#[cfg(not(target_arch = "wasm32"))]
+	stencil_trace::flush();
+	outcome
+}
+
+/// Starts diagnostics ([`stencil_trace`]) for the commands this `main`
+/// serves itself.
+///
+/// The daemon logs to `tern-daemon.log`, `tern remote serve` and
+/// `tern web serve` to `tern-remote.log` and `tern-web.log` (their
+/// operator's lines, which they print themselves, included), the PAM helper
+/// `tern remote login` to `tern-login.log`; the other remote tools and the
+/// scripting commands to standard error only. The window and the runtime's
+/// commands start theirs in `stencil_window::cli::run`.
+#[cfg(not(target_arch = "wasm32"))]
+fn trace(command: Option<&str>) {
+	use stencil_trace::{Config, init};
+	match command {
+		Some("daemon") => init(Config::new("Tern", "tern-daemon")),
+		// The servers print their operator's lines themselves.
+		Some("remote") => match std::env::args().nth(2).as_deref() {
+			Some("serve") => init(Config::new("Tern", "tern-remote")),
+			Some("login") => init(Config::new("Tern", "tern-login")),
+			_ => init(Config::new("Tern", "tern-remote").without_file()),
+		},
+		Some("web") => init(Config::new("Tern", "tern-web")),
+		Some(command) if command == "whoami" || stencil_tern::daemon::cli::handles(command) => {
+			init(Config::new("Tern", "tern").without_file());
+		},
+		_ => {},
 	}
 }
 

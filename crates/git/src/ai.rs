@@ -25,7 +25,7 @@ use std::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
 	},
-	time::Duration,
+	time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
@@ -497,6 +497,7 @@ fn cut_patch(patch: &str) -> String {
 pub fn complete(config: &AiConfig, task: &AiTask) -> Result<AiReply, AiError> {
 	let content = send(config, &request_body(&config.model, task))?;
 	parse_reply(task, &content)
+		.inspect_err(|error| tracing::warn!(error = %error, "unusable chat reply"))
 }
 
 /// Runs one system + user prompt against `config.endpoint`; the reply text.
@@ -509,8 +510,54 @@ pub fn chat(
 	send(config, &chat_body(&config.model, system, user, max_tokens))
 }
 
-/// Posts a chat-completions `body`; the reply text.
+/// The host of `url` (without scheme, credentials, path or query), for logs;
+/// empty when there is none.
+pub(crate) fn url_host(url: &str) -> &str {
+	let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+	let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+	authority.rsplit('@').next().unwrap_or_default()
+}
+
+/// Posts a chat-completions `body`; the reply text. Logs the request's
+/// host, model, status, latency and token counts, never its content.
 fn send(config: &AiConfig, body: &Value) -> Result<String, AiError> {
+	let host = url_host(config.endpoint.trim());
+	let _span = tracing::debug_span!("ai_request", host, model = %config.model).entered();
+	let started = Instant::now();
+	let result = post(config, body);
+	match &result {
+		Ok(_) => {
+			tracing::debug!(
+				host,
+				model = %config.model,
+				elapsed = ?started.elapsed(),
+				"chat request answered"
+			);
+		},
+		Err(AiError::Status { status, .. }) => {
+			tracing::warn!(
+				host,
+				model = %config.model,
+				status,
+				elapsed = ?started.elapsed(),
+				"chat request refused"
+			);
+		},
+		Err(error) => {
+			tracing::warn!(
+				host,
+				model = %config.model,
+				error = %error,
+				elapsed = ?started.elapsed(),
+				"chat request failed"
+			);
+		},
+	}
+	result
+}
+
+/// [`send`] without the logging.
+fn post(config: &AiConfig, body: &Value) -> Result<String, AiError> {
 	let body = body.to_string();
 	let agent = http_agent(config.timeout);
 	let mut request = agent
@@ -528,6 +575,17 @@ fn send(config: &AiConfig, body: &Value) -> Result<String, AiError> {
 		return Err(AiError::Status { status, message: error_message(&bytes) });
 	}
 	let envelope: Value = serde_json::from_slice(&bytes)?;
+	tracing::debug!(
+		status,
+		response_bytes = bytes.len(),
+		prompt_tokens = envelope
+			.pointer("/usage/prompt_tokens")
+			.and_then(serde_json::Value::as_u64),
+		completion_tokens = envelope
+			.pointer("/usage/completion_tokens")
+			.and_then(serde_json::Value::as_u64),
+		"chat response"
+	);
 	reply_content(&envelope).ok_or(AiError::NoContent)
 }
 
@@ -768,6 +826,7 @@ impl Ai {
 		std::thread::Builder::new()
 			.name(String::from("git-ai"))
 			.spawn(move || {
+				tracing::debug!("chat worker started");
 				for job in receiver {
 					let event = match complete(&job.config, &job.task) {
 						Ok(reply) => AiEvent::Reply(reply),
@@ -776,6 +835,7 @@ impl Ai {
 					thread_inbox.lock().push_back((job.ticket, event));
 					thread_wake();
 				}
+				tracing::debug!("chat worker stopped");
 			})
 			.expect("spawn the git-ai thread");
 		Self { jobs, inbox, wake, config, next: AtomicU64::new(1) }
@@ -797,10 +857,11 @@ impl Ai {
 		let ticket = self.next.fetch_add(1, Ordering::Relaxed);
 		let job = Job { ticket, config: self.config.clone(), task };
 		let event = if job.config.is_configured() {
-			match self.jobs.send(job) {
-				Ok(()) => return ticket,
-				Err(_) => AiEvent::Failed(String::from("the AI worker stopped")),
+			if self.jobs.send(job).is_ok() {
+				return ticket;
 			}
+			tracing::warn!(ticket, "the AI worker stopped; dropping the request");
+			AiEvent::Failed(String::from("the AI worker stopped"))
 		} else {
 			AiEvent::Unconfigured
 		};

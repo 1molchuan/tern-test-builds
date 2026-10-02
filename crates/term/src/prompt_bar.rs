@@ -174,6 +174,7 @@ pub(crate) enum Message {
 impl Message {
 	/// Parses an APC body after [`PREFIX`]; `None` when malformed.
 	pub(crate) fn parse(data: &[u8]) -> Option<Self> {
+		let _span = tracing::trace_span!("prompt_bar", bytes = data.len()).entered();
 		let (verb, json) = match data {
 			[verb, b';', json @ ..] => (*verb, json),
 			_ => return None,
@@ -471,7 +472,11 @@ impl StyledRun {
 impl PromptBar {
 	/// Parses a payload; `None` when it is not a JSON object.
 	pub fn from_json(json: &str) -> Option<Self> {
-		let value: Value = serde_json::from_str(json).ok()?;
+		let value: Value = serde_json::from_str(json)
+			.inspect_err(|_| {
+				tracing::debug!(kind = "prompt_bar", bytes = json.len(), "malformed prompt bar");
+			})
+			.ok()?;
 		let object = value.as_object()?;
 		let ephemeral = object
 			.get("ephemeral")

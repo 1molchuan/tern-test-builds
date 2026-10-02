@@ -32,9 +32,11 @@ stencil-surface.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
 stencil-textbuf.workspace = true
+stencil-trace.workspace = true
 stencil-ui.workspace = true
 stencil-vcs.workspace = true
 stencil-window.workspace = true
+tracing.workspace = true
 web-time.workspace = true
 yaml-rust.workspace = true
 

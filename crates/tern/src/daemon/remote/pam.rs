@@ -209,6 +209,7 @@ impl Session {
 	/// When PAM refuses: the account is expired or locked, logins are
 	/// disabled (`/etc/nologin`), or a required module fails.
 	pub(super) fn open(user: &str, rhost: &str, tty: &str) -> Result<Option<Self>, String> {
+		let _span = tracing::debug_span!("pam_open").entered();
 		let Some(lib) = Lib::load() else {
 			return Ok(None);
 		};
@@ -255,7 +256,7 @@ impl Session {
 	/// first once they were established); [`Drop`] then does nothing.
 	fn abort(&mut self, established: bool) {
 		for error in self.finish(false, established, SUCCESS + 1) {
-			eprintln!("tern remote login: {error}");
+			tracing::warn!(error = %error, "cannot close pam session");
 		}
 	}
 
@@ -307,11 +308,13 @@ impl Session {
 
 	/// Runs one PAM step on the handle.
 	fn step(&self, what: &str, f: FlagsFn, flags: c_int) -> Result<(), String> {
+		let _span = tracing::debug_span!("pam_step", kind = what).entered();
 		// SAFETY: a live handle.
 		let rc = unsafe { f(self.handle, flags) };
 		if rc == SUCCESS {
 			return Ok(());
 		}
+		tracing::warn!(kind = what, status = rc, "pam step failed");
 		Err(format!("PAM {what}: {}", self.strerror(rc)))
 	}
 
@@ -343,7 +346,7 @@ impl Session {
 impl Drop for Session {
 	fn drop(&mut self) {
 		for error in self.finish(true, true, SUCCESS) {
-			eprintln!("tern remote login: {error}");
+			tracing::warn!(error = %error, "cannot close pam session");
 		}
 	}
 }

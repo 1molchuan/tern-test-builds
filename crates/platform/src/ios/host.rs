@@ -413,6 +413,7 @@ impl Host {
 	/// (`idleTimerDisabled`); `None` lets it sleep again.
 	pub fn prevent_sleep(&mut self, keep: Option<KeepAwake>) {
 		let disabled = keep.is_some();
+		tracing::debug!(prevented = disabled, "display sleep prevention set");
 		// SAFETY: `setIdleTimerDisabled:` takes a `BOOL`.
 		let _: () = unsafe { msg_send![&*uikit::application(), setIdleTimerDisabled: disabled] };
 	}

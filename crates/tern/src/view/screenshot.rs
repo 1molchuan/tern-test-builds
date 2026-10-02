@@ -149,6 +149,7 @@ fn shade(hue: Oklch, tone: Tone) -> Rgba {
 
 /// Saves `image` (not headless), copies it to the clipboard and says where.
 fn taken(app: &mut Tern, image: gfx::Image) {
+	let _span = tracing::debug_span!("screenshot_store").entered();
 	let saved = (!app.session.ephemeral()).then(|| {
 		let path = folder().join(file_name());
 		image.save_png(&path).map(|()| path)
@@ -172,12 +173,15 @@ fn taken(app: &mut Tern, image: gfx::Image) {
 				.into_owned();
 			stencil_kit::toast(&mut app.ui, "Screenshot copied and saved", &name);
 		},
-		Some(Err(error)) => stencil_kit::toast_level(
-			&mut app.ui,
-			stencil_kit::ToastLevel::Error,
-			"Screenshot copied, but not saved",
-			&error.to_string(),
-		),
+		Some(Err(error)) => {
+			tracing::warn!(error = %error, "cannot save screenshot");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				"Screenshot copied, but not saved",
+				&error.to_string(),
+			);
+		},
 	}
 }
 

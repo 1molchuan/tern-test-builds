@@ -193,6 +193,7 @@ impl<D: Doc> DocWindow<D> {
 			}
 		});
 		let mut renderer = Renderer::new(&gpu);
+		tracing::info!(gpu = %gpu.info, "rendering");
 		let perf = perf::Perf::from_env();
 		if perf.printing() {
 			eprintln!("stencil-window: rendering on {}", gpu.info);
@@ -598,7 +599,9 @@ impl<D: Doc> DocWindow<D> {
 	/// next frame's sample reports.
 	fn timed(&mut self, host: &mut Host, event: Event, time: Option<f64>) -> bool {
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
+		let span = tracing::trace_span!("input").entered();
 		let handled = self.handle(host, event, time);
+		drop(span);
 		self.input_ms += start.elapsed().as_secs_f64() * 1000.0;
 		self.input_cpu += perf::thread_cpu_ms() - cpu;
 		handled
@@ -624,6 +627,9 @@ impl<D: Doc> DocWindow<D> {
 			self.synthetic_pointer = self.injecting;
 		}
 		self.catch_up(host);
+		if matches!(event, Event::CloseRequested) {
+			tracing::info!(window = self.name, "window close requested");
+		}
 		let event = match convert::system_event(event) {
 			Ok(SystemEvent::SecondInstance { args, cwd }) => {
 				let mut handled = false;
@@ -649,6 +655,7 @@ impl<D: Doc> DocWindow<D> {
 				self.doc.host_event(host, &event)
 			},
 			Event::Menu(id) => {
+				tracing::debug!(%id, "menu action");
 				self.doc.menu_action(&id);
 				true
 			},
@@ -709,7 +716,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				// An opaque swapchain ignores alpha: clearing it transparent
 				// would show black, so the background composites over white.
 				if self.transparent && !surface.set_opaque(&self.gpu, false) {
-					eprintln!("stencil-window: no transparent swapchain; the window stays opaque");
+					tracing::warn!("no transparent swapchain; the window stays opaque");
 					self.transparent = false;
 				}
 				self.surface = Some(surface);
@@ -774,6 +781,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			host.request_frame();
 			return;
 		}
+		let _frame = tracing::trace_span!("frame").entered();
 		self.flush_move(host);
 		self.perf.turn();
 		let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
@@ -786,11 +794,15 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// from there).
 		let now = self.doc_now();
 		self.doc.ui().set_time(now);
+		let span = tracing::trace_span!("tick").entered();
 		let ticking = self.doc.tick(self.now);
+		drop(span);
 		sample.tick = ms(start);
 		let start = Instant::now();
+		let span = tracing::trace_span!("update").entered();
 		let more = self.update_doc(now) || ticking;
 		self.spelling.pump(self.doc.ui());
+		drop(span);
 		sample.update = ms(start);
 		sample.flushed(std::mem::take(&mut self.doc.ui().flush_times));
 		let clear = clear_color(self.doc.background(), self.transparent);
@@ -813,6 +825,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			let scale = ui.scale;
 			if stale {
 				let start = Instant::now();
+				let _paint = tracing::trace_span!("paint").entered();
 				ui.scene(&self.gpu, &mut self.renderer);
 				sample.paint = ms(start);
 			}
@@ -836,13 +849,15 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			drawn = stale || web;
 			if drawn {
 				let (scene, mut glyphs) = self.doc.ui().painted();
+				let span = tracing::trace_span!("render").entered();
 				let presented = self
 					.renderer
 					.render(&self.gpu, surface, scene, &mut glyphs, scale, clear)
 					.unwrap_or_else(|err| {
-						eprintln!("stencil-window: frame skipped: {err}");
+						tracing::warn!(error = %err, "frame skipped");
 						Presented::Hidden
 					});
+				drop(span);
 				// Not on screen: the next frame renders again, changed or not.
 				self.stale = presented != Presented::Shown;
 				if presented == Presented::Late {
@@ -884,6 +899,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 					},
 				};
 			if send {
+				let _a11y = tracing::trace_span!("accessibility", full).entered();
 				self.a11y_sent = self.now;
 				if let Some(update) = ui.accessibility_update(title, full) {
 					host.update_accessibility(update);
@@ -930,6 +946,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn wake(&mut self, host: &mut Host) {
+		let _wake = tracing::trace_span!("wake").entered();
 		self.perf.turn();
 		self.perf.woke();
 		self.catch_up(host);

@@ -26,13 +26,13 @@ use crate::view::{Tern, git};
 #[derive(Default)]
 pub struct Inspector {
 	/// `.ki-head`: eyebrow and actions.
-	head:                            NodeId,
+	head: NodeId,
 	/// What the frame last showed (`None`: nothing mounted).
-	shown:                           Option<Frame>,
+	shown: Option<Frame>,
 	/// The frame's file lists (and the `.ki-scroll` they are in).
 	pub(in crate::view::git) lists: Lists,
 	/// The commit message box.
-	msg:                             detail::MessageBox,
+	msg: detail::MessageBox,
 }
 
 /// An `Rc` compared by identity: a new background result is a new frame.
@@ -91,6 +91,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 
 /// Syncs block `id`'s inspector with its repository.
 pub fn sync(app: &mut Tern, id: u64) {
+	let _span = tracing::trace_span!("git_inspector_sync", id).entered();
 	let next = frame(app, id);
 	let Some(shown) = git::view(app, id).map(|v| &v.inspector.shown) else {
 		return;
@@ -122,6 +123,7 @@ fn frame(app: &Tern, id: u64) -> Option<Frame> {
 /// Rebuilds block `id`'s header and body for `frame`; `moved` (a new
 /// subject) scrolls to the top and animates the body in.
 fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
+	let _span = tracing::trace_span!("git_inspector_rebuild", id).entered();
 	let Some(view) = git::view_mut(app, id) else {
 		return;
 	};

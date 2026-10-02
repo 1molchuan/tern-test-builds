@@ -661,6 +661,8 @@ impl Session {
 	/// A session with one tab starting in `dir` (its shell starts with
 	/// [`Self::set_wake`]). `ephemeral`: never save settings.
 	pub fn new(settings: Settings, dir: PathBuf, ephemeral: bool) -> Self {
+		let _span = tracing::debug_span!("session_create", ephemeral).entered();
+		tracing::info!(ephemeral, "session started");
 		let native_surfaces = settings.native_surfaces;
 		let command_lenses = settings.command_lenses;
 		let native_completion = settings.native_completion;
@@ -960,6 +962,7 @@ impl Session {
 	/// [`Self::add_block`] on host `host`.
 	fn add_block_on(&mut self, host: hosts::HostId, cwd: PathBuf, command: Option<String>) -> u64 {
 		let id = self.id_on(host);
+		tracing::debug!(id, host, path = %cwd.display(), "pane created");
 		self.panes.push(Pane::new(id, cwd, command));
 		if self.wake.is_some() {
 			self.start(id);
@@ -1049,6 +1052,7 @@ impl Session {
 	/// is unavailable).
 	#[cfg(not(target_arch = "wasm32"))]
 	fn spawn_here(&mut self, id: u64, program: &str, args: &[String], cwd: &Path) {
+		let _span = tracing::debug_span!("pane_spawn", id, program, path = %cwd.display()).entered();
 		let Some(wake) = self.wake.clone() else {
 			return;
 		};
@@ -1085,6 +1089,7 @@ impl Session {
 				pane.error = None;
 			},
 			Err(error) => {
+				tracing::error!(id, program, error = %error, "cannot start pane program");
 				let text = error.to_string();
 				pane.error = Some(text.clone());
 				self.toasts.push(Toast {
@@ -1120,6 +1125,7 @@ impl Session {
 		let command = self.command(self.settings.new_blocks);
 		let pane = self.add_block_on(host, cwd, command);
 		let id = self.id_on(host);
+		tracing::debug!(id, host, pane, "tab created");
 		self.tabs.push(Tab {
 			id,
 			space,
@@ -1167,6 +1173,7 @@ impl Session {
 		let Some(at) = self.tab_of(id) else {
 			return;
 		};
+		tracing::debug!(id, "pane closed");
 		let tab = &mut self.tabs[at];
 		if let Some(owner) = tab.pip(id).map(|p| p.owner) {
 			tab.pips.retain(|p| p.pane != id);
@@ -1287,6 +1294,7 @@ impl Session {
 			}
 		} else {
 			let space = self.space;
+			tracing::debug!(id, pane, space, "tab created");
 			self.tabs.push(Tab {
 				id,
 				space,
@@ -1304,6 +1312,7 @@ impl Session {
 
 	/// Drops panes `ids`, ending their programs (in the daemon too).
 	fn end(&mut self, ids: &[u64]) {
+		tracing::debug!(count = ids.len(), "panes closed");
 		for &id in ids {
 			if self.pane(id).is_some_and(|p| p.body.is_program()) {
 				self.kill(id);
@@ -1344,6 +1353,7 @@ impl Session {
 			return;
 		}
 		let tab = self.tabs.remove(index);
+		tracing::debug!(id = tab.id, "tab closed");
 		self.end(&tab.blocks());
 		if self.active > index {
 			self.active -= 1;
@@ -1364,6 +1374,7 @@ impl Session {
 
 	/// Restarts pane `id`'s program in its directory.
 	pub fn restart(&mut self, id: u64) {
+		tracing::debug!(id, "pane restart requested");
 		if self.pane(id).is_none_or(|p| !p.body.is_program()) {
 			return;
 		}
@@ -2315,6 +2326,7 @@ impl Session {
 			return;
 		}
 		if let Err(error) = self.settings.save() {
+			tracing::error!(error = %error, "cannot save session settings");
 			self.toasts.push(Toast {
 				level: ToastLevel::Error,
 				text:  String::from("Could not save settings"),
@@ -2342,6 +2354,7 @@ impl Session {
 	/// Parses queued output of every pane, handles what the programs asked
 	/// for and notices exits; says what changed.
 	pub fn poll(&mut self) -> Polled {
+		let _span = tracing::trace_span!("session_poll", panes = self.panes.len()).entered();
 		#[cfg(not(target_arch = "wasm32"))]
 		let daemon_changed = self.poll_attempts() | self.apply_daemon();
 		#[cfg(target_arch = "wasm32")]
@@ -2521,6 +2534,7 @@ impl Session {
 			}
 		}
 		for (id, status) in exits {
+			tracing::debug!(id, status, "pane program exited");
 			let kept = self.keeps_open(id);
 			if status == 0 && !kept {
 				self.close_pane(id);

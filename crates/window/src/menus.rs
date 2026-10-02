@@ -97,6 +97,7 @@ impl Menus {
 	/// viewport CSS px (= view points), once the current handler returns;
 	/// replaces an open one.
 	pub fn popup(&mut self, menu: Menu, x: f32, y: f32) {
+		tracing::debug!(x, y, items = menu.items.len(), "context menu requested");
 		self.pending = Some(Popup { menu, at: [x, y] });
 		self.close = false;
 	}

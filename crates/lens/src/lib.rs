@@ -81,8 +81,21 @@ pub struct Registry;
 
 impl Lenses for Registry {
 	fn open(&self, run: &Invocation<'_>) -> Option<Box<dyn Lens>> {
-		let cmd = Command::parse(run)?;
-		FAMILIES.iter().find_map(|open| open(&cmd))
+		let Some(cmd) = Command::parse(run) else {
+			tracing::debug!(
+				program = command::program_name(run.line).as_deref(),
+				reason = "not a simple command",
+				"no lens",
+			);
+			return None;
+		};
+		if let Some(lens) = FAMILIES.iter().find_map(|open| open(&cmd)) {
+			tracing::debug!(lens = lens.id(), program = cmd.program, "lens recognized");
+			Some(lens)
+		} else {
+			tracing::debug!(program = cmd.program, reason = "no family recognizes it", "no lens",);
+			None
+		}
 	}
 }
 

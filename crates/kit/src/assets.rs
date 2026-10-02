@@ -17,7 +17,9 @@ pub fn dir() -> std::path::PathBuf {
 	if let Some(dir) = std::env::var_os("STENCIL_ASSETS") {
 		return PathBuf::from(dir);
 	}
-	let exe = std::env::current_exe().unwrap_or_default();
+	let exe = std::env::current_exe()
+		.inspect_err(|e| tracing::warn!(error = %e, "cannot locate the executable for assets"))
+		.unwrap_or_default();
 	if let Some(bundled) = exe.parent().map(|dir| dir.join("../Resources/assets"))
 		&& bundled.is_dir()
 	{
@@ -37,6 +39,7 @@ pub fn dir() -> std::path::PathBuf {
 /// (wasm32, [`io::ErrorKind::NotFound`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read(path: &str) -> io::Result<Cow<'static, [u8]>> {
+	let _span = tracing::debug_span!("read_asset", path).entered();
 	std::fs::read(dir().join(path)).map(Cow::Owned)
 }
 

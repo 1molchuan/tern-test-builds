@@ -1449,6 +1449,7 @@ impl StencilView {
 	fn appearance_changed(&self) {
 		let dark = self.is_dark();
 		if self.ivars().dark.replace(dark) != dark {
+			tracing::debug!(dark, "appearance changed");
 			self.dispatch(Event::Appearance { dark });
 		}
 	}
@@ -1462,6 +1463,9 @@ impl StencilView {
 		layer.setOpaque(!config.translucent);
 		// SAFETY: immutable CoreGraphics color-space name constant.
 		let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+		if srgb.is_none() {
+			tracing::error!("cannot create the sRGB color space for the metal layer");
+		}
 		layer.setColorspace(srgb.as_deref());
 		let background = if config.translucent {
 			stencil_color::Rgba::TRANSPARENT
@@ -1481,7 +1485,9 @@ impl StencilView {
 	/// Keeps the layer's `contentsScale` equal to the window's backing scale.
 	fn update_contents_scale(&self) {
 		if let (Some(window), Some(layer)) = (self.window(), self.layer()) {
-			layer.setContentsScale(window.backingScaleFactor());
+			let scale = window.backingScaleFactor();
+			tracing::debug!(scale, "scale changed");
+			layer.setContentsScale(scale);
 		}
 	}
 
@@ -1519,6 +1525,7 @@ impl StencilView {
 	/// the stream ends, the first refresh past it draws. Pauses once nothing
 	/// is requested and the next refresh is past the stream.
 	fn tick(&self, link: &CADisplayLink) {
+		let _span = tracing::trace_span!("display_link").entered();
 		let iv = self.ivars();
 		let refresh = iv.refresh.get() + 1;
 		iv.refresh.set(refresh);

@@ -78,6 +78,7 @@ impl Packed {
 				spares:  Vec::new(),
 			},
 			Err(lines) => {
+				let _span = tracing::trace_span!("scrollback_pack", lines = lines.len()).entered();
 				let mut w = Writer::default();
 				pack::encode_lines(&mut w, &lines);
 				let mut packed = Self::new(Codec::Lz4.compress(&w.0), Codec::Lz4);
@@ -211,12 +212,14 @@ static PACKER: LazyLock<Option<Pool>> = LazyLock::new(|| {
 			.name(String::from("stencil-term packer"))
 			.spawn(move || {
 				// The packed bytes before compression, reused page to page.
+				tracing::debug!("scrollback packer started");
 				let mut raw = Writer::default();
 				work(&queue, |job: Job| {
 					// Declared first so unwinding drops job-owned data before
 					// publishing completion too.
 					let completion = job.completion;
 					let lines = job.lines;
+					let _span = tracing::trace_span!("scrollback_pack", lines = lines.len()).entered();
 					let answer = job.answer;
 					raw.0.clear();
 					pack::encode_lines(&mut raw, &lines);
@@ -227,6 +230,10 @@ static PACKER: LazyLock<Option<Pool>> = LazyLock::new(|| {
 					drop(answer);
 					drop(completion);
 				});
+				tracing::debug!("scrollback packer exited");
+			})
+			.inspect_err(|e| {
+				tracing::warn!(error = %e, "cannot start scrollback packer");
 			})
 			.is_ok()
 	};

@@ -111,6 +111,13 @@ impl Repos {
 	pub fn configure(&mut self, settings: &GitSettings) {
 		self.settings = settings.clone();
 		let config = settings.git_config();
+		tracing::debug!(
+			repositories = self.entries.len(),
+			profile_selected = settings.profile.is_some(),
+			identity_complete = settings.identity().is_some(),
+			custom_git = settings.use_git_executable,
+			"git settings applied"
+		);
 		for entry in self.entries.values_mut() {
 			entry.repo.configure(config.clone());
 			entry.repo.limit = entry.repo.limit.max(settings.commit_limit());
@@ -141,6 +148,11 @@ impl Repos {
 			self
 				.entries
 				.insert(root.clone(), Entry { repo, auto_fetch: Instant::now() });
+			tracing::info!(
+				root = %root.display(),
+				repositories = self.entries.len(),
+				"repository opened"
+			);
 			self.touch();
 		}
 		Ok(root)
@@ -179,10 +191,18 @@ impl Repos {
 	/// AI requests.
 	pub fn retain(&mut self, keep: impl Fn(&Path) -> bool) {
 		let before = self.entries.len();
-		self.entries.retain(|root, _| keep(root));
+		self.entries.retain(|root, _| {
+			let kept = keep(root);
+			if !kept {
+				tracing::info!(root = %root.display(), "repository closed");
+			}
+			kept
+		});
 		if self.entries.len() != before {
 			let entries = &self.entries;
-			self.ai_tickets.retain(|(_, root)| entries.contains_key(root));
+			self
+				.ai_tickets
+				.retain(|(_, root)| entries.contains_key(root));
 			self.touch();
 		}
 	}
@@ -194,6 +214,7 @@ impl Repos {
 	pub fn init(&mut self, dir: PathBuf) {
 		let config = self.settings.git_config();
 		let branch = self.settings.default_branch_name.clone();
+		tracing::debug!(dir = %dir.display(), "creating a repository");
 		self.creating = Some(format!("Creating {}", dir.display()));
 		self.spawn_create(move || crate::ops::init(&config, &dir, &branch));
 	}
@@ -201,6 +222,7 @@ impl Repos {
 	/// Clones `url` into `dest`; [`Self::poll`] opens it.
 	pub fn clone_repo(&mut self, url: String, dest: PathBuf) {
 		let config = self.settings.git_config();
+		tracing::debug!(dest = %dest.display(), "cloning a repository");
 		self.creating = Some(format!("Cloning {url}"));
 		self.spawn_create(move || crate::ops::clone(&config, &url, &dest));
 	}
@@ -214,15 +236,22 @@ impl Repos {
 		std::thread::Builder::new()
 			.name(String::from("git-create"))
 			.spawn(move || {
+				let span = tracing::debug_span!("clone_or_init").entered();
 				let result = match job() {
 					Ok(root) => Created::Ok(root),
-					Err(error) => Created::Err(error.to_string()),
+					Err(error) => {
+						let error = error.to_string();
+						tracing::warn!(error = %crate::redact(&error), "clone or init failed");
+						Created::Err(error)
+					},
 				};
+				drop(span);
 				created.lock().push(result);
 				wake();
 			})
 			.map_or_else(
 				|error| {
+					tracing::error!(error = %error, "cannot start the clone thread");
 					self.creating = None;
 					self
 						.notes
@@ -275,6 +304,7 @@ impl Repos {
 				continue;
 			}
 			entry.auto_fetch = Instant::now();
+			tracing::debug!(root = %repo.root.display(), prune, "auto-fetching");
 			repo.run(Op::Fetch { prune }, &mut self.notes);
 		}
 	}
@@ -295,6 +325,7 @@ impl Repos {
 	fn ai_ready(&mut self) -> bool {
 		let ready = self.ai.config().is_configured();
 		if !ready {
+			tracing::debug!("an AI action needs a provider and none is configured");
 			self
 				.notes
 				.push(Level::Info, "AI is not configured", AI_UNCONFIGURED);
@@ -334,6 +365,7 @@ impl Repos {
 	/// Applies every queued background result: worker events, AI replies and
 	/// finished clones/inits (opened here).
 	pub fn poll(&mut self) -> Polled {
+		let _span = tracing::trace_span!("repos_poll", repositories = self.entries.len()).entered();
 		let quiet = Quiet {
 			success: !self.settings.notify_operation_success,
 			failure: !self.settings.notify_operation_failure,
@@ -378,6 +410,11 @@ impl Repos {
 				Created::Ok(root) => match self.open(&root) {
 					Ok(root) => polled.created.push(root),
 					Err(error) => {
+						tracing::warn!(
+							root = %root.display(),
+							error = %error,
+							"cannot open the new repository"
+						);
 						self
 							.notes
 							.push(Level::Error, "Could not open the repository", error);

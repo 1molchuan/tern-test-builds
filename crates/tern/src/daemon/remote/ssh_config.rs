@@ -62,6 +62,7 @@ struct Context<'a> {
 /// none), from `~/.ssh/config` then `/etc/ssh/ssh_config`; missing files
 /// say nothing.
 pub(super) fn lookup(host: &str, user: Option<&str>) -> HostConfig {
+	let _span = tracing::debug_span!("ssh_config_load").entered();
 	let home = crate::session::home_dir();
 	let local = std::env::var("USER")
 		.or_else(|_| std::env::var("USERNAME"))

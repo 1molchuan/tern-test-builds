@@ -148,6 +148,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		MainThreadMarker::new().expect("stencil_platform::run must be called on the main thread");
 	let ns_app = NSApplication::sharedApplication(mtm);
 	ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+	tracing::info!("app launched");
 	crate::launch_mark("appkit");
 	NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
 	menu::install_standard(mtm);
@@ -328,6 +329,7 @@ define_class!(
 
 		#[unsafe(method(windowWillClose:))]
 		fn window_will_close(&self, _notification: &NSNotification) {
+			tracing::info!("window closed");
 			self.ivars().detach();
 			// Released once AppKit is done closing, never inside the
 			// delegate's own callback.
@@ -449,6 +451,12 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 			.push(OpenWindow { window: window.clone(), delegate });
 	});
 	let handle = Window::new(window.clone(), view.clone());
+	tracing::info!(
+		width = options.size.width,
+		height = options.size.height,
+		scale = window.backingScaleFactor(),
+		"window created"
+	);
 	crate::launch_mark("window");
 	view.attach(app, Host::new(window, view.clone(), layer, effect));
 	if options.visible {

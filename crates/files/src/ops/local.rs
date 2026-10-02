@@ -16,6 +16,7 @@ use super::{Op, Outcome, Trash, UndoRecord};
 impl Outcome {
 	/// Records a failed item.
 	fn fail(&mut self, path: &Path, message: String) {
+		tracing::warn!(path = %path.display(), error = %message, "file operation failed");
 		self.errors.push((path.to_path_buf(), message));
 	}
 
@@ -108,6 +109,7 @@ fn taken(path: &Path) -> bool {
 /// Runs `op`, trashing into `trash`.
 #[must_use]
 pub fn run(op: &Op, trash: &Trash) -> Outcome {
+	tracing::debug!(op = ?op, "file operation started");
 	let mut out = Outcome::default();
 	match op {
 		Op::Rename { from, to } => {
@@ -143,6 +145,7 @@ pub fn run(op: &Op, trash: &Trash) -> Outcome {
 /// the inverse, so reverting that redoes the operation.
 #[must_use]
 pub fn revert(record: &UndoRecord, trash: &Trash) -> Outcome {
+	tracing::debug!(op = ?record, "undo started");
 	let mut out = Outcome::default();
 	match record {
 		UndoRecord::Renamed { from, to } => {
@@ -446,7 +449,13 @@ fn rename_via_temp(from: &Path, to: &Path) -> io::Result<()> {
 	rename_new(&temp, to).inspect_err(|_| {
 		// Best effort: the temporary name is ours, so nothing can take
 		// `from` back except a concurrent writer.
-		let _ = rename_new(&temp, from);
+		if let Err(e) = rename_new(&temp, from) {
+			tracing::warn!(
+				path = %temp.display(),
+				error = %e,
+				"cannot put the renamed entry back"
+			);
+		}
 	})
 }
 
@@ -517,8 +526,11 @@ fn copy_tree(src: &Path, dst: &Path, meta: &fs::Metadata) -> io::Result<()> {
 	let (mut s, mut d) = (src.to_path_buf(), dst.to_path_buf());
 	let mut made = false;
 	let result = copy_entry(&mut s, &mut d, meta, &mut made);
-	if result.is_err() && made {
-		let _ = remove_tree(dst);
+	if result.is_err()
+		&& made
+		&& let Err(e) = remove_tree(dst)
+	{
+		tracing::debug!(path = %dst.display(), error = %e, "cannot remove the partial copy");
 	}
 	result
 }

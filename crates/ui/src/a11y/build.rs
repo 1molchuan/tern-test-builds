@@ -756,6 +756,7 @@ pub(super) fn update(
 /// The complete tree of `doc` for a window titled `title`, built from
 /// scratch without keeping anything.
 pub(super) fn tree(doc: &Document, title: Option<&str>) -> TreeUpdate {
+	let _span = tracing::trace_span!("a11y_tree").entered();
 	let names = Names::new();
 	let mut cache = Cache { refs: Refs::collect(doc, &names, doc.nodes.keys()), ..Cache::default() };
 	let mut w =

@@ -1,0 +1,31 @@
+[package]
+name = "stencil-trace"
+description = "Diagnostics for every Stencil process: the tracing subscriber behind the `tracing` facade every crate logs through. A rotating log file written off the logging thread, standard error, panics with backtraces, `log` records, and Chrome/Perfetto profiles recorded on demand."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+jiff.workspace = true
+libc.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+stencil-platform.workspace = true
+tracing-log.workspace = true
+
+# The browser console, and `localStorage.STENCIL_LOG` for directives.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+web-sys.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -826,6 +826,7 @@ impl FileView {
 	/// current mode. Cheap when nothing changed: views replay only the
 	/// document's changes since the version they show.
 	pub fn show<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>) {
+		let _span = tracing::trace_span!("file_show", mode = ?self.mode).entered();
 		self.apply_chrome(ui);
 		self.sync_views(ui);
 		let Some(doc) = doc else {
@@ -894,9 +895,11 @@ impl FileView {
 			},
 			Mode::Hex if self.hex_seen != Some(doc.version) => {
 				// Text viewed as hex: its bytes as they would be saved.
+				let span = tracing::debug_span!("encode_for_hex", bytes = doc.text.len()).entered();
 				let bytes: Vec<u8> = stencil_textbuf::encoding::encode(&doc.text, &doc.meta.stored)
 					.flat_map(|chunk| chunk.into_owned())
 					.collect();
+				drop(span);
 				self.hex_seen = Some(doc.version);
 				self.hex_source = None;
 				let waker = self.waker.clone();
@@ -979,6 +982,7 @@ impl FileView {
 
 	/// Redraws the SVG drawing from `doc`'s source.
 	fn redraw_svg<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let _span = tracing::trace_span!("redraw_svg", bytes = doc.text.len()).entered();
 		self.svg_seen = Some(doc.version);
 		self.svg_since = None;
 		let text = doc.text.text(0..doc.text.len());
@@ -1260,6 +1264,7 @@ impl FileView {
 		if self.kind == kind && self.mode == mode {
 			return;
 		}
+		tracing::debug!(?kind, ?mode, "file kind changed");
 		self.kind = kind;
 		self.mode = mode;
 		self.apply_chrome(ui);
@@ -1274,6 +1279,7 @@ impl FileView {
 		if self.mode == mode {
 			return;
 		}
+		tracing::debug!(from = ?self.mode, to = ?mode, "view mode changed");
 		self.pending_anchor = match (self.mode, doc) {
 			(Mode::Rendered, Some(_)) => self.markdown.as_mut().map(|md| {
 				let a = md.anchor(ui);
@@ -1439,6 +1445,7 @@ impl FileView {
 			self.updated = Some((now, chip));
 		}
 		ui.toggle_class(self.root, "read-only", status.read_only.is_some());
+		log_status(&old, status);
 		self.shown = Some(status.clone());
 	}
 
@@ -1453,6 +1460,7 @@ impl FileView {
 		now: f64,
 		window: bool,
 	) -> bool {
+		let _span = tracing::trace_span!("file_tick").entered();
 		let mut more = false;
 		let text = matches!(self.mode, Mode::Text | Mode::Source);
 		if let Some(doc) = doc {
@@ -1957,6 +1965,48 @@ fn failure_text(failure: &Failure) -> (String, Vec<(&'static str, FileAction, bo
 	}
 }
 
+/// Logs what changed between two statuses of a block's file: the load
+/// state, the disk bar, saves, reloads and the limits that apply.
+fn log_status(old: &Status, new: &Status) {
+	let path = new.path.as_str();
+	if std::mem::discriminant(&old.load) != std::mem::discriminant(&new.load) {
+		match &new.load {
+			Load::Failed(failure) => tracing::warn!(
+				path,
+				kind = ?failure.kind,
+				detail = %failure.detail,
+				"the file cannot be shown"
+			),
+			load => tracing::debug!(path, ?load, "load state changed"),
+		}
+	}
+	if old.bar != new.bar {
+		tracing::debug!(path, bar = ?new.bar, "disk bar changed");
+	}
+	if old.saving != new.saving {
+		tracing::debug!(path, saving = new.saving, "save state changed");
+	}
+	if let Some(failed) = &new.save_failed
+		&& old.save_failed.as_ref() != Some(failed)
+	{
+		tracing::error!(
+			path,
+			error = %failed.message,
+			missing_parent = failed.missing_parent,
+			"save failed"
+		);
+	}
+	if new.updated && !old.updated {
+		tracing::debug!(path, "reloaded after a change on disk");
+	}
+	if new.fallback.is_some() && old.fallback != new.fallback {
+		tracing::debug!(path, encoding = ?new.fallback, "decoded with a fallback encoding");
+	}
+	if new.large.is_some() && old.large != new.large {
+		tracing::info!(path, reason = ?new.large, size = ?new.size, "large file limits engaged");
+	}
+}
+
 /// `bytes` as people read sizes: `812 B`, `2.4 KB`, `18 MB`, `1.2 GB`
 /// (decimal units, as Finder shows them).
 pub fn human_size(bytes: u64) -> String {
@@ -2273,6 +2323,7 @@ pub const ENCODINGS: &[(&str, &str)] = &[
 /// ([`FileAction::LineEndings`]).
 pub fn convert_eol<A: EditorHost>(app: &mut A, id: u64, eol: stencil_textbuf::encoding::Eol) {
 	use stencil_textbuf::{ChangeSet, EditKind, encoding::Eol};
+	let _span = tracing::debug_span!("convert_eol", id, crlf = eol == Eol::CrLf).entered();
 	let Some(mut e) = app.editor(id) else {
 		return;
 	};

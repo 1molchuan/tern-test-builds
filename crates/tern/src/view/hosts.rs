@@ -888,8 +888,12 @@ fn show_device_key(app: &mut Tern) {
 	if app.hosts.dialog.device.is_some() {
 		return;
 	}
-	let Ok(key) = crate::device::key(&stencil_window::secrets()) else {
-		return;
+	let key = match crate::device::key(&stencil_window::secrets()) {
+		Ok(key) => key,
+		Err(error) => {
+			tracing::warn!(error = %error, "cannot load device key");
+			return;
+		},
 	};
 	let line = crate::device::public_line(&key);
 	let (address, user) = (app.hosts.dialog.address, app.hosts.dialog.user);
@@ -933,6 +937,8 @@ fn discover(app: &mut Tern) {
 	let spawned = std::thread::Builder::new()
 		.name(String::from("tern-discover"))
 		.spawn(move || {
+			let _span = tracing::debug_span!("host_discovery").entered();
+			tracing::debug!("host discovery started");
 			let peers = crate::daemon::remote::discover()
 				.into_iter()
 				.map(|p| {
@@ -951,8 +957,9 @@ fn discover(app: &mut Tern) {
 				wake();
 			}
 		});
-	if spawned.is_ok() {
-		app.hosts.dialog.discover = Some(rx);
+	match spawned {
+		Ok(_) => app.hosts.dialog.discover = Some(rx),
+		Err(error) => tracing::warn!(error = %error, "cannot spawn host discovery worker"),
 	}
 }
 

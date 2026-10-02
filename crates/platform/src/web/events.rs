@@ -673,6 +673,7 @@ fn appearance_change(shared: &Shared, event: &web_sys::Event) {
 	};
 	let dark = list.unchecked_into::<MediaQueryList>().matches();
 	if shared.dark.replace(dark) != dark {
+		tracing::debug!(dark, "appearance changed");
 		shared.dispatch(Event::Appearance { dark });
 	}
 }

@@ -35,20 +35,49 @@ fn spawn(program: &str, args: &[&str]) -> Result<(), HostError> {
 		.stdout(Stdio::null())
 		.stderr(Stdio::null())
 		.spawn()
-		.map_err(|err| HostError::Failed(format!("{program}: {err}")))?;
-	let _ = std::thread::Builder::new()
+		.map_err(|err| {
+			tracing::warn!(program, error = %err, "cannot start a program");
+			HostError::Failed(format!("{program}: {err}"))
+		})?;
+	let reaped = std::thread::Builder::new()
 		.name(String::from("stencil-reap"))
-		.spawn(move || child.wait());
+		.spawn(move || {
+			let started = std::time::Instant::now();
+			match child.wait() {
+				Ok(status) => {
+					tracing::debug!(
+						status = %status,
+						elapsed = ?started.elapsed(),
+						"detached program finished"
+					);
+				},
+				Err(err) => tracing::warn!(error = %err, "cannot wait for a detached program"),
+			}
+		});
+	match reaped {
+		Ok(_) => tracing::debug!(program, "detached program started"),
+		Err(err) => tracing::warn!(program, error = %err, "cannot start the reaper thread"),
+	}
 	Ok(())
 }
 
 /// Runs `program` with `args` to completion; its standard output.
 fn run(program: &str, args: &[&str]) -> Result<String, HostError> {
+	let started = std::time::Instant::now();
 	let output = Command::new(program)
 		.args(args)
 		.stdin(Stdio::null())
 		.output()
-		.map_err(|err| HostError::Failed(format!("{program}: {err}")))?;
+		.map_err(|err| {
+			tracing::warn!(program, error = %err, "cannot run a program");
+			HostError::Failed(format!("{program}: {err}"))
+		})?;
+	tracing::debug!(
+		program,
+		status = %output.status,
+		elapsed = ?started.elapsed(),
+		"program finished"
+	);
 	if output.status.success() {
 		Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 	} else {
@@ -105,7 +134,10 @@ pub fn reveal_path(path: &Path) -> Result<(), HostError> {
 	]);
 	match shown {
 		Ok(_) => Ok(()),
-		Err(_) => spawn("xdg-open", &[&path.parent().unwrap_or(path).to_string_lossy()]),
+		Err(err) => {
+			tracing::debug!(error = %err, "cannot show the item, opening its folder");
+			spawn("xdg-open", &[&path.parent().unwrap_or(path).to_string_lossy()])
+		},
 	}
 }
 
@@ -147,14 +179,18 @@ pub fn notify(
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null())
 		.spawn()
-		.map_err(|err| HostError::Failed(format!("notify-send: {err}")))?;
+		.map_err(|err| {
+			tracing::warn!(program = "notify-send", error = %err, "cannot start a program");
+			HostError::Failed(format!("notify-send: {err}"))
+		})?;
 	let Some(stdout) = child.stdout.take() else {
 		return Err(HostError::Failed(String::from("notify-send: no output")));
 	};
 	let (waker, id) = (Arc::clone(waker), notification.id.clone());
-	let _ = std::thread::Builder::new()
+	let spawned = std::thread::Builder::new()
 		.name(String::from("stencil-notification"))
 		.spawn(move || {
+			let started = std::time::Instant::now();
 			let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
 			if let Some(server) = lines
 				.next()
@@ -163,12 +199,25 @@ pub fn notify(
 				NOTIFICATIONS.lock().insert(id.clone(), server);
 			}
 			let action = lines.next().map(|line| line.trim().to_owned());
-			let _ = child.wait();
+			match child.wait() {
+				Ok(status) => tracing::debug!(
+					program = "notify-send",
+					status = %status,
+					elapsed = ?started.elapsed(),
+					"program finished"
+				),
+				Err(err) => {
+					tracing::warn!(error = %err, "cannot wait for notify-send");
+				},
+			}
 			if let Some(action) = action.filter(|a| !a.is_empty()) {
 				let action = (action != "default").then_some(action);
 				waker.send(Message::Event(window, Event::NotificationClicked { id, action }));
 			}
 		});
+	if let Err(err) = spawned {
+		tracing::warn!(error = %err, "cannot start the notification thread");
+	}
 	Ok(())
 }
 
@@ -177,7 +226,7 @@ pub fn remove_notification(id: &str) {
 	let Some(server) = NOTIFICATIONS.lock().remove(id) else {
 		return;
 	};
-	let _ = spawn("gdbus", &[
+	if let Err(err) = spawn("gdbus", &[
 		"call",
 		"--session",
 		"--dest",
@@ -187,7 +236,9 @@ pub fn remove_notification(id: &str) {
 		"--method",
 		"org.freedesktop.Notifications.CloseNotification",
 		&server.to_string(),
-	]);
+	]) {
+		tracing::debug!(error = %err, "cannot close a notification");
+	}
 }
 
 /// Reads the settings portal's appearance (color scheme, accent color, and
@@ -195,7 +246,7 @@ pub fn remove_notification(id: &str) {
 /// its changes; each change reaches the windows as [`Message::Appearance`].
 pub fn watch_appearance(shared: &Rc<Shared>) {
 	let waker = Arc::clone(&shared.waker);
-	let _ = std::thread::Builder::new()
+	let spawned = std::thread::Builder::new()
 		.name(String::from("stencil-appearance"))
 		.spawn(move || {
 			let mut appearance = Appearance::default();
@@ -207,23 +258,29 @@ pub fn watch_appearance(shared: &Rc<Shared>) {
 				let mut args = vec!["call", "--session"];
 				args.extend(PORTAL);
 				args.extend(["--method", "org.freedesktop.portal.Settings.Read", namespace, key]);
-				if let Ok(value) = run("gdbus", &args) {
-					apply_setting(&mut appearance, namespace, key, &value);
+				match run("gdbus", &args) {
+					Ok(value) => apply_setting(&mut appearance, namespace, key, &value),
+					Err(err) => tracing::debug!(key, error = %err, "cannot read a portal setting"),
 				}
 			}
 			if appearance != Appearance::default() {
+				tracing::debug!("appearance read from the settings portal");
 				waker.send(Message::Appearance(appearance));
 			}
 			let mut args = vec!["monitor", "--session"];
 			args.extend(PORTAL);
-			let Ok(mut monitor) = Command::new("gdbus")
+			let mut monitor = match Command::new("gdbus")
 				.args(&args)
 				.stdin(Stdio::null())
 				.stdout(Stdio::piped())
 				.stderr(Stdio::null())
 				.spawn()
-			else {
-				return;
+			{
+				Ok(monitor) => monitor,
+				Err(err) => {
+					tracing::warn!(error = %err, "cannot watch the settings portal");
+					return;
+				},
 			};
 			let Some(stdout) = monitor.stdout.take() else {
 				return;
@@ -246,10 +303,15 @@ pub fn watch_appearance(shared: &Rc<Shared>) {
 					value,
 				);
 				if appearance != before {
+					tracing::debug!(key, "appearance changed");
 					waker.send(Message::Appearance(appearance));
 				}
 			}
+			tracing::debug!("the settings portal monitor ended");
 		});
+	if let Err(err) = spawned {
+		tracing::warn!(error = %err, "cannot start the appearance thread");
+	}
 }
 
 /// Applies one portal setting's printed `value` (GVariant text) to

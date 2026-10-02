@@ -347,6 +347,7 @@ impl Task for ReadPages {
 	type Out = PageRead;
 
 	fn run(&mut self, budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
+		let _span = tracing::trace_span!("read_pages", pages = self.pages.len()).entered();
 		while let Some(&page) = self.pages.get(self.next) {
 			self.next += 1;
 			let start = page * limits::HEX_PAGE as u64;
@@ -356,6 +357,9 @@ impl Task for ReadPages {
 				buf.truncate(n);
 				Arc::from(buf)
 			});
+			if let Err(e) = &read {
+				tracing::debug!(page, error = %e, "cannot read a hex page");
+			}
 			out.push((page, read.map_err(|e| e.to_string())));
 			if budget.over() {
 				return self.next >= self.pages.len();
@@ -531,13 +535,29 @@ impl Task for CountPaged {
 	type Out = (Vec<usize>, bool);
 
 	fn run(&mut self, budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
+		let span =
+			tracing::trace_span!("find_count_paged", from = self.at, found = tracing::field::Empty)
+				.entered();
+		let done = self.pass(budget, out);
+		span.record("found", self.found);
+		done
+	}
+}
+
+impl CountPaged {
+	/// One slice of the count; whether the file is done.
+	fn pass(&mut self, budget: &Budget, out: &mut Vec<<Self as Task>::Out>) -> bool {
 		let n = self.pattern.bytes.len();
 		let mut batch = Vec::new();
 		while self.at < self.len {
 			let want = (limits::HEX_SCAN + n - 1).min(self.len - self.at);
 			self.buf.resize(want, 0);
-			let Ok(read) = self.source.read_at(self.at as u64, &mut self.buf) else {
-				break;
+			let read = match self.source.read_at(self.at as u64, &mut self.buf) {
+				Ok(read) => read,
+				Err(e) => {
+					tracing::debug!(at = self.at, error = %e, "cannot read bytes for a find");
+					break;
+				},
 			};
 			self.buf.truncate(read);
 			let mut from = 0;
@@ -586,6 +606,17 @@ impl Task for Count {
 	type Out = (Vec<usize>, bool);
 
 	fn run(&mut self, budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
+		let span = tracing::trace_span!("find_count", from = self.at, found = tracing::field::Empty)
+			.entered();
+		let done = self.pass(budget, out);
+		span.record("found", self.found);
+		done
+	}
+}
+
+impl Count {
+	/// One slice of the count; whether the bytes are done.
+	fn pass(&mut self, budget: &Budget, out: &mut Vec<<Self as Task>::Out>) -> bool {
 		let mut batch = Vec::with_capacity(1_000);
 		while let Some(s) = self.pattern.find(&self.bytes, self.at) {
 			batch.push(s);
@@ -790,6 +821,12 @@ impl HexView {
 
 	/// Shows `bytes` instead of what showed.
 	fn replace<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Bytes, waker: crate::Waker) {
+		let _span = tracing::debug_span!(
+			"hex_open",
+			bytes = bytes.len(),
+			paged = matches!(bytes, Bytes::Paged(_))
+		)
+		.entered();
 		self.cols = Columns::for_len(bytes.len() as u64);
 		self.bytes = bytes;
 		self.waker = Some(waker);
@@ -864,6 +901,7 @@ impl HexView {
 	/// changed) and the box, pulls the find count, fades the scrollbar.
 	/// `window`: the window has key focus.
 	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, now: f64, window: bool) -> bool {
+		let _span = tracing::trace_span!("hex_tick").entered();
 		let mut relayout = false;
 		ui.flush();
 		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
@@ -970,6 +1008,7 @@ impl HexView {
 		let Some(m) = self.metrics else {
 			return;
 		};
+		let _span = tracing::trace_span!("hex_layout").entered();
 		let h = f64::from(m.h);
 		self.offset = self.offset.clamp(0.0, self.max_offset());
 		let max_x =
@@ -1202,6 +1241,7 @@ impl HexView {
 		self.counting = None;
 		self.seek = None;
 		let q = self.find.query(ui).to_owned();
+		let _span = tracing::trace_span!("hex_find_changed", query_len = q.len()).entered();
 		self.pattern = Pattern::parse(&q, self.find.opts.case);
 		if let (Some(p), Some(waker)) = (&self.pattern, &self.waker) {
 			match &self.bytes {

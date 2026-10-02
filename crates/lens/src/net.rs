@@ -350,7 +350,13 @@ impl Lens for Ping {
 	}
 
 	fn view(&mut self) -> Option<Node> {
-		let host = self.host.as_deref()?;
+		let _span = tracing::trace_span!("lens_parse", lens = self.id()).entered();
+		let Some(host) = self.host.as_deref() else {
+			if self.done {
+				tracing::debug!(lens = self.id(), "lens fell back");
+			}
+			return None;
+		};
 		let mut head = vec![(label("Host"), vec![span(host, "strong")])];
 		if let Some(ip) = self.ip.as_deref().filter(|ip| *ip != host) {
 			head.push((label("Address"), vec![span(ip, "code")]));

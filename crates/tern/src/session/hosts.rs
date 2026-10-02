@@ -620,6 +620,7 @@ impl Session {
 			self.name_by_identity(id);
 		}
 		if !ephemeral && let Err(error) = remote::rename_host(&spec, Some(name)) {
+			tracing::warn!(host = id, error = %error, "cannot save remote host name");
 			self.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  String::from("Could not save the host's name"),
@@ -690,6 +691,7 @@ impl Session {
 			return;
 		};
 		if let Err(error) = remote::trust(spec, fingerprint) {
+			tracing::warn!(host = id, error = %error, "cannot pin remote host key");
 			let name = host.name.clone();
 			if let Some(host) = self.host_mut(id) {
 				host.state = HostState::Failed(format!("could not pin its key: {error}"));
@@ -718,6 +720,7 @@ impl Session {
 
 	/// Starts connecting to remote host `id` on a worker thread.
 	fn connect_host(&mut self, id: HostId) {
+		tracing::debug!(host = id, "remote daemon connection requested");
 		let Some(host) = self.host_mut(id) else {
 			return;
 		};
@@ -732,6 +735,7 @@ impl Session {
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-connect"))
 			.spawn(move || {
+				let _span = tracing::debug_span!("remote_handshake", host = id).entered();
 				let result = remote::connect_with(&spec, &options);
 				let _ = tx.send(Attempt { host: id, result });
 				if let Some(wake) = wake {
@@ -755,6 +759,7 @@ impl Session {
 			return;
 		};
 		let host = self.hosts.remove(at);
+		tracing::info!(host = id, "remote daemon detached");
 		if let Some(client) = host.client {
 			client.detach();
 		}
@@ -762,6 +767,7 @@ impl Session {
 			&& !self.ephemeral
 			&& let Err(error) = remote::remove_host(spec)
 		{
+			tracing::warn!(host = id, error = %error, "cannot forget remote host");
 			self.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  format!("Could not forget {}", host.name),
@@ -792,8 +798,12 @@ impl Session {
 			// iOS keeps no local structure naming the session shown: the
 			// first host shows its own saved one.
 			let show = show.or((cfg!(target_os = "ios") && i == 0).then_some(Show::Saved));
-			let Ok(id) = self.register_host(spec, name, show) else {
-				return;
+			let id = match self.register_host(spec, name, show) {
+				Ok(id) => id,
+				Err(error) => {
+					tracing::warn!(error = %error, "cannot restore remote host");
+					return;
+				},
 			};
 			self.connect_host(id);
 		}
@@ -831,6 +841,7 @@ impl Session {
 						&& let Some(spec) = self.host(host).and_then(|h| h.spec.clone())
 						&& let Err(error) = remote::add_host(&spec)
 					{
+						tracing::warn!(host, error = %error, "cannot remember remote host");
 						self.toasts.push(Toast {
 							level: stencil_kit::ToastLevel::Error,
 							text:  String::from("Could not remember the host"),
@@ -863,6 +874,7 @@ fn parse(address: &str) -> Result<HostSpec, String> {
 /// Marks host `id` failed with `error` and says so.
 #[cfg(not(target_arch = "wasm32"))]
 fn host_failed(session: &mut Session, id: HostId, error: String) {
+	tracing::warn!(host = id, error = %error, "remote daemon connection failed");
 	let Some(host) = session.host_mut(id) else {
 		return;
 	};

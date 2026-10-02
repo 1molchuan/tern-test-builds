@@ -80,6 +80,11 @@ pub struct Target {
 }
 
 impl Target {
+	/// The web view's id, as a number for logs.
+	pub(super) const fn id(&self) -> u64 {
+		self.id.0
+	}
+
 	/// Delivers `event` to the app, if its view is still open.
 	pub(super) fn report(&self, event: WebViewEvent) {
 		if let Some(view) = self.view.load() {
@@ -90,6 +95,12 @@ impl Target {
 	/// Reports a failed navigation (not one another replaced).
 	fn failed(&self, error: &NSError) {
 		if error.code() != CANCELED {
+			tracing::debug!(
+				id = self.id.0,
+				code = error.code(),
+				domain = %error.domain(),
+				"web view navigation failed"
+			);
 			self.report(WebViewEvent::Failed(error.localizedDescription().to_string()));
 		}
 	}
@@ -100,6 +111,7 @@ impl Target {
 		let plugin =
 			error.code() == PLUGIN_HANDLES && error.domain().to_string() == "WebKitErrorDomain";
 		if plugin {
+			tracing::debug!(id = self.id.0, "a media document went to the system player");
 			// A local video or audio file went to WebKit's player, which
 			// sizes itself once: our page's player fits the view instead.
 			// The file's load already gave the page's process read access
@@ -384,6 +396,7 @@ impl WebView {
 			return;
 		}
 		let Some(address) = NSURL::URLWithString(&NSString::from_str(url)) else {
+			tracing::debug!(id = self.ivars().id.0, "web view address is not a web address");
 			self
 				.ivars()
 				.report(WebViewEvent::Failed(format!("Not a web address: {url}")));
@@ -851,6 +864,13 @@ impl WebViews {
 		};
 		entry.arrange();
 		self.0.push(entry);
+		tracing::debug!(
+			id = id.0,
+			count = self.0.len(),
+			profile = profile.is_some(),
+			loading = !url.is_empty(),
+			"web view created"
+		);
 		id
 	}
 
@@ -913,6 +933,7 @@ impl WebViews {
 		let Some(web) = self.get(id) else {
 			return;
 		};
+		let _span = tracing::trace_span!("web_snapshot", id = id.0).entered();
 		let mtm = web.mtm();
 		// SAFETY: a fresh configuration on the main thread.
 		let configuration = unsafe { WKSnapshotConfiguration::new(mtm) };
@@ -921,12 +942,15 @@ impl WebViews {
 		unsafe { configuration.setAfterScreenUpdates(false) };
 		let target = MainThreadBound::new(web.ivars().view.clone(), mtm);
 		let target = std::cell::Cell::new(Some(target));
-		let done = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+		let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
 			let Some(target) = target.take() else {
 				return;
 			};
 			// SAFETY: WebKit hands a valid image or null.
 			let Some(image) = (unsafe { image.as_ref() }) else {
+				// SAFETY: WebKit hands a valid error or null.
+				let code = unsafe { error.as_ref() }.map(|error| error.code());
+				tracing::debug!(id = id.0, code, "web view snapshot gave no image");
 				return;
 			};
 			// SAFETY: a null proposed rect and no context or hints ask for
@@ -934,13 +958,16 @@ impl WebViews {
 			let Some(cg) = (unsafe {
 				image.CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None)
 			}) else {
+				tracing::warn!(id = id.0, "web view snapshot image has no backing");
 				return;
 			};
 			DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
 				DispatchQoS::UserInitiated,
 			))
 			.exec_async(move || {
+				let _span = tracing::trace_span!("snapshot_pixels", id = id.0).entered();
 				let Some(still) = pixels(&cg) else {
+					tracing::warn!(id = id.0, "cannot read the web view snapshot's pixels");
 					return;
 				};
 				DispatchQueue::main().exec_async(move || {
@@ -1007,6 +1034,7 @@ impl WebViews {
 	pub fn destroy(&mut self, id: WebViewId) {
 		if let Some(at) = self.0.iter().position(|e| e.web.ivars().id == id) {
 			self.0.swap_remove(at).close();
+			tracing::debug!(id = id.0, count = self.0.len(), "web view destroyed");
 		}
 	}
 }

@@ -643,10 +643,14 @@ impl Renderer {
 		});
 		let mut cx = Cx { gpu, scene, glyphs, scale };
 		let mut cursor = 0;
+		let span = tracing::trace_span!("plan_cmds", commands = scene.cmds.len()).entered();
 		self.plan_cmds(&mut cx, &mut cursor, &mut surf, true);
 		self.flush_backdrops(gpu, &mut surf);
 		self.emit(surf);
+		drop(span);
+		let span = tracing::trace_span!("damage").entered();
 		self.damage([w, h], scale);
+		drop(span);
 		self.plan_msaa(&gpu.device);
 		root
 	}
@@ -1114,6 +1118,7 @@ impl Renderer {
 		let unplaced = self.atlas.unplaced();
 		let mut pages = Some(0);
 		let mut bounds: Option<Rect> = None;
+		let span = tracing::trace_span!("rasterize_glyphs", count = range.len()).entered();
 		for g in &cx.scene.glyphs[range] {
 			let Some(slot) = self
 				.atlas
@@ -1146,6 +1151,7 @@ impl Renderer {
 			bounds = Some(bounds.map_or(quad, |r| r.union(&quad)));
 			self.prims.push(p);
 		}
+		drop(span);
 		// Every glyph uses the same pipeline, texture and clip. Publish the
 		// run once, retaining only the bounds of glyphs actually emitted.
 		let end = self.prims.len() as u32;

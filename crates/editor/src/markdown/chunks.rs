@@ -239,6 +239,7 @@ impl Chunks {
 			return (None, false);
 		};
 		let (lo, hi) = (first.range.start, last.range.end);
+		let _span = tracing::trace_span!("md_rechunk", edits = edits.len()).entered();
 		let delta: isize = edits
 			.iter()
 			.map(|e| e.text.len() as isize - e.range.len() as isize)
@@ -372,6 +373,7 @@ impl Chunks {
 			return Rc::clone(map);
 		}
 		let range = self.list[i].range();
+		let _span = tracing::trace_span!("md_parse_chunk", bytes = range.len()).entered();
 		let (_, map) = parse_mapped(
 			&parsed_text(&self.src[range.clone()], range.start),
 			&Options::default(),

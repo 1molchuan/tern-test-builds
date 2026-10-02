@@ -980,6 +980,7 @@ fn other_spaces(app: &Tern, pane: u64) -> Vec<&crate::session::Space> {
 
 /// Rebuilds the list.
 fn render(app: &mut Tern) {
+	let _span = tracing::trace_span!("picker_render").entered();
 	let query = app.ui.input_value(app.picker.input).trim().to_owned();
 	let rows = rows(app, &query);
 	let list = app.picker.list;

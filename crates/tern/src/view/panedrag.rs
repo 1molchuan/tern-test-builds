@@ -196,6 +196,7 @@ pub fn arm(app: &mut Tern, pane: u64, ev: &Event) {
 
 /// Past the threshold, an armed press starts the system drag.
 fn pointermove(app: &mut Tern, ev: &mut Event) {
+	let _span = tracing::trace_span!("pane_drag").entered();
 	let Some((pane, x, y)) = app.pane_drag.press else {
 		return;
 	};

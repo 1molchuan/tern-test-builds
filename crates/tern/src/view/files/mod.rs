@@ -523,6 +523,7 @@ pub fn here(app: &Tern) -> Option<NodeIx> {
 /// Brings the pane up to date: shown/hidden, width, the followed root,
 /// header, rows and cards.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("files_sync").entered();
 	let open = is_open(app);
 	if app.tree.toggles != Some(open) {
 		sync_toggles(app, open);
@@ -854,6 +855,7 @@ fn compact_count(n: u32) -> String {
 
 /// Refills the rows when anything they show changed (`all`: every slot).
 pub fn sync_rows(app: &mut Tern, all: bool) {
+	let _span = tracing::trace_span!("file_rows", all).entered();
 	// How the rows moved plays with the fill that shows it or not at all.
 	let moved = app
 		.session
@@ -1271,6 +1273,7 @@ fn auto_reveal(app: &mut Tern) {
 /// Applies the engines' answers; re-syncs only the pane (and the blocks
 /// that follow a moved or trashed file).
 pub fn poll(app: &mut Tern) {
+	let _span = tracing::trace_span!("files_poll").entered();
 	let start = stencil_window::perf::thread_cpu_ms();
 	let answer = |app: &Tern| {
 		let filter = app.session.files.root().and_then(|r| r.filter.as_ref());

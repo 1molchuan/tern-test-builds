@@ -112,12 +112,18 @@ impl Document {
 	pub fn flush(&mut self) {
 		if self.styles.dirty {
 			let start = Instant::now();
+			let span = tracing::trace_span!("style", restyled = tracing::field::Empty).entered();
+			let before = self.flush_times.restyled;
 			style::restyle(self);
+			span.record("restyled", self.flush_times.restyled - before);
 			self.flush_times.style_ms += ms_since(start);
 		}
 		if self.layout.dirty {
 			let start = Instant::now();
+			let span = tracing::trace_span!("layout", laid_out = tracing::field::Empty).entered();
+			let before = self.flush_times.laid_out;
 			layout::layout(self);
+			span.record("laid_out", self.flush_times.laid_out - before);
 			self.flush_times.layout_ms += ms_since(start);
 		}
 	}

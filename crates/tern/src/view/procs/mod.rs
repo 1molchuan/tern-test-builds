@@ -547,6 +547,7 @@ pub fn fit(app: &mut Tern) {
 /// Opens a process block beside the focused pane; its table takes the
 /// keys.
 pub fn open(app: &mut Tern) {
+	tracing::debug!("process block opening");
 	app.session.new_procs();
 	app.render();
 }
@@ -565,6 +566,7 @@ const fn interval(app: &Tern) -> Duration {
 /// sampling isn't paused, takes what it sampled, and brings every process
 /// block's view up to date.
 pub fn sync(app: &mut Tern) {
+	let _span = tracing::trace_span!("procs_sync").entered();
 	let shown = app.session.tab().is_some_and(|t| {
 		t.visible()
 			.iter()
@@ -1304,6 +1306,7 @@ fn pause_selected(app: &mut Tern, id: u64) {
 /// toast for what succeeded, one for each failure kind. The sampler
 /// samples again at once.
 pub fn signal(app: &mut Tern, targets: &[(u32, String)], sig: Signal) {
+	let _span = tracing::debug_span!("process_signal", count = targets.len(), kind = ?sig).entered();
 	let mut done = Vec::new();
 	let mut failed = Vec::new();
 	for (pid, name) in targets {
@@ -1333,6 +1336,9 @@ pub fn signal(app: &mut Tern, targets: &[(u32, String)], sig: Signal) {
 		),
 	}
 	for (name, pid, err) in failed {
+		if err.kind() != std::io::ErrorKind::NotFound {
+			tracing::warn!(pid, error = %err, "cannot signal process");
+		}
 		let why = match err.kind() {
 			std::io::ErrorKind::NotFound => String::from("It already exited."),
 			std::io::ErrorKind::PermissionDenied => {

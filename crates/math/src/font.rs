@@ -83,6 +83,7 @@ pub struct Font {
 
 impl Font {
 	fn load() -> Self {
+		let _load = tracing::debug_span!("font_load").entered();
 		let font = FontRef::new(DATA).expect("the bundled math font is a valid OpenType font");
 		let unit = 1.0 / f32::from(font.head().map_or(1000, |head| head.units_per_em()));
 		let math = MathTable::new(

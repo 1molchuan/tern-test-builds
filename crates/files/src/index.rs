@@ -293,6 +293,8 @@ pub fn build(
 	cancel: &AtomicBool,
 	progress: &mut dyn FnMut(&PathIndex),
 ) -> io::Result<Built> {
+	let _build = tracing::debug_span!("index_build", root = %root.display()).entered();
+	let started = Instant::now();
 	drop(std::fs::read_dir(root)?);
 	let threads = thread::available_parallelism()
 		.map_or(1, |n| n.get())
@@ -370,6 +372,7 @@ pub fn build(
 	} else if index.len() > shown {
 		progress(&index);
 	}
+	tracing::debug!(paths = index.len(), elapsed = ?started.elapsed(), "index built");
 	Ok(Built { index, end })
 }
 
@@ -468,6 +471,7 @@ impl<'a, 's> Walker<'a, 's> {
 
 	/// Lists folders until the queue drains or the walk stops.
 	fn run(mut self) {
+		tracing::debug!("index walker started");
 		while let Some(dir) = self.next_dir() {
 			self.list(&dir);
 			if self.pool.len() < 64 {
@@ -486,6 +490,7 @@ impl<'a, 's> Walker<'a, 's> {
 				self.flush();
 			}
 		}
+		tracing::debug!("index walker done");
 	}
 
 	/// The next folder to list, or `None` when the walk is over.
@@ -562,6 +567,7 @@ impl<'a, 's> Walker<'a, 's> {
 	fn list(&mut self, dir: &[u8]) {
 		use std::os::unix::ffi::OsStrExt;
 
+		let _list = tracing::trace_span!("list_dir").entered();
 		self.abs.clear();
 		self.abs.extend_from_slice(self.root.as_os_str().as_bytes());
 		if !dir.is_empty() {
@@ -614,6 +620,7 @@ impl<'a, 's> Walker<'a, 's> {
 	/// entries carry their kind (`FindFirstFileEx` data on Windows).
 	#[cfg(not(unix))]
 	fn list(&mut self, dir: &[u8]) {
+		let _list = tracing::trace_span!("list_dir").entered();
 		let Ok(entries) = std::fs::read_dir(crate::proto::join(&self.root, dir)) else {
 			return;
 		};
@@ -1166,10 +1173,13 @@ impl Indexer {
 		let (tx, rx) = kanal::unbounded();
 		let stats = Arc::new(Stats::default());
 		let shared = Arc::clone(&stats);
-		let thread = thread::Builder::new()
+		let spawned = thread::Builder::new()
 			.name("files-index".into())
-			.spawn(move || Service::new(emit, rx, shared).serve(&root, walk, &*ignore))
-			.ok();
+			.spawn(move || Service::new(emit, rx, shared).serve(&root, walk, &*ignore));
+		if let Err(error) = &spawned {
+			tracing::error!(error = %error, "cannot spawn the index thread");
+		}
+		let thread = spawned.ok();
 		if thread.is_none() {
 			// No thread, no index: say so at once rather than never.
 			*stats.built_at.lock() = Some(Instant::now());
@@ -1295,6 +1305,7 @@ impl Service {
 
 	/// Builds the index, then answers commands until the owner hangs up.
 	fn serve(mut self, root: &Path, walk: WalkOpts, ignore: &IgnoreFactory) {
+		tracing::debug!(root = %root.display(), "index thread started");
 		let cancel = &Arc::clone(&self.stats);
 		let built = build(root, walk, Some(ignore), &cancel.cancel, &mut |index| {
 			self.publish(index);
@@ -1309,6 +1320,7 @@ impl Service {
 			}
 		});
 		if self.stats.cancel.load(Relaxed) {
+			tracing::debug!("index thread done");
 			return;
 		}
 		let mut index = match built {
@@ -1319,7 +1331,10 @@ impl Service {
 					.store(built.end == BuildEnd::Capped, Relaxed);
 				built.index
 			},
-			Err(_) => PathIndex::new(),
+			Err(error) => {
+				tracing::warn!(root = %root.display(), error = %error, "cannot index the root");
+				PathIndex::new()
+			},
 		};
 		for patch in mem::take(&mut self.pending) {
 			self.apply(&mut index, patch);
@@ -1332,6 +1347,7 @@ impl Service {
 				self.answer(&index, true);
 			}
 			let Ok(command) = self.rx.recv() else {
+				tracing::debug!("index thread done");
 				return;
 			};
 			self.apply(&mut index, command);

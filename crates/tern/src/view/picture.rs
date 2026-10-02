@@ -126,16 +126,27 @@ pub fn sync(app: &mut Tern) {
 		app.picture.loading = wanted.clone().map(|source| {
 			let (tx, rx) = kanal::unbounded();
 			let wake = app.picture.wake.clone();
-			std::thread::spawn(move || {
-				let levels = load(&source)
-					.inspect_err(|e| eprintln!("tern: cannot show the account's picture: {e}"))
-					.ok();
-				if tx.send(levels).is_ok()
-					&& let Some(wake) = wake
-				{
-					wake();
-				}
-			});
+			std::thread::Builder::new()
+				.name(String::from("stencil-account-picture"))
+				.spawn(move || {
+					let _span = tracing::debug_span!("account_picture").entered();
+					let levels = load(&source)
+						.inspect_err(|e| match &source {
+							Source::File(path) => tracing::warn!(
+								path = %path.display(), error = %e, "cannot load account picture"
+							),
+							Source::Url(url) => tracing::warn!(
+								error = %e.replace(url, "[picture URL]"), "cannot load account picture"
+							),
+						})
+						.ok();
+					if tx.send(levels).is_ok()
+						&& let Some(wake) = wake
+					{
+						wake();
+					}
+				})
+				.expect("failed to spawn thread");
 			rx
 		});
 	}
@@ -151,7 +162,10 @@ pub fn poll(app: &mut Tern) {
 	let levels = match rx.try_recv() {
 		Ok(Some(levels)) => levels,
 		Ok(None) => return,
-		Err(_) => None,
+		Err(error) => {
+			tracing::warn!(error = %error, "account picture worker disconnected");
+			None
+		},
 	};
 	app.picture.loading = None;
 	let Some(levels) = levels else {
@@ -200,9 +214,22 @@ fn fetch(url: &str) -> Result<Vec<PremulBitmap>, String> {
 	});
 	if let Some(levels) = cached
 		.as_deref()
-		.and_then(|path| read(path).ok())
-		.and_then(|bytes| levels(&bytes).ok())
-	{
+		.and_then(|path| {
+			read(path)
+				.inspect_err(|error| {
+					if error.kind() != std::io::ErrorKind::NotFound {
+						tracing::warn!(
+							path = %path.display(), error = %error, "cannot read picture cache"
+						);
+					}
+				})
+				.ok()
+		})
+		.and_then(|bytes| {
+			levels(&bytes)
+				.inspect_err(|error| tracing::warn!(error = %error, "cannot decode cached picture"))
+				.ok()
+		}) {
 		return Ok(levels);
 	}
 	// The issuer's own origin may be plain HTTP in development.
@@ -255,7 +282,7 @@ fn store(path: &Path, bytes: &[u8]) {
 		.and_then(|()| std::fs::rename(&tmp, path));
 	if let Err(e) = stored {
 		let _ = std::fs::remove_file(&tmp);
-		eprintln!("tern: cannot cache the account's picture at {}: {e}", path.display());
+		tracing::warn!(path = %path.display(), error = %e, "cannot cache account picture");
 	}
 }
 
@@ -264,6 +291,7 @@ fn store(path: &Path, bytes: &[u8]) {
 /// then halved again down to [`MIN_SIDE`].
 #[cfg(not(target_arch = "wasm32"))]
 fn levels(bytes: &[u8]) -> Result<Vec<PremulBitmap>, String> {
+	let _span = tracing::debug_span!("picture_decode", bytes = bytes.len()).entered();
 	let format = Format::sniff(bytes).ok_or("not a PNG, JPEG, GIF or WebP image")?;
 	let limits = Limits { pixels: MAX_PIXELS, ..Limits::NONE };
 	let bitmap = stencil_image::decode(format, bytes, limits).map_err(|e| e.to_string())?;

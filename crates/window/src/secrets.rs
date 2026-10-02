@@ -397,10 +397,10 @@ impl Files {
 		result
 			.inspect_err(|e| {
 				SAID.call_once(|| {
-					eprintln!(
-						"stencil-window: the system's secret store failed ({e}); keeping secrets in \
-						 owner-only files under {}",
-						self.0.display()
+					tracing::warn!(
+						error = %e,
+						path = %self.0.display(),
+						"the system's secret store failed; keeping secrets in owner-only files"
 					);
 				});
 			})

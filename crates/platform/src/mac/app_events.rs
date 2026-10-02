@@ -36,6 +36,7 @@ fn forward_launches() {
 	let Some(mtm) = MainThreadMarker::new() else {
 		return;
 	};
+	tracing::debug!("forwarded launch delivered");
 	for launch in instance::take() {
 		deliver(mtm, Event::SecondInstance { args: launch.args, cwd: launch.cwd });
 	}
@@ -53,6 +54,7 @@ pub fn open_urls(mtm: MainThreadMarker, urls: &NSArray<NSURL>) {
 			others.push(text.to_string());
 		}
 	}
+	tracing::debug!(files = files.len(), urls = others.len(), "open request");
 	if !files.is_empty() {
 		deliver(mtm, Event::OpenFiles(files));
 	}

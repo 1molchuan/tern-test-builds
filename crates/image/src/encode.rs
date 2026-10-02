@@ -11,6 +11,7 @@ use crate::jpeg::ZIGZAG;
 ///
 /// Fails when `out` fails or `pixels` has the wrong length.
 pub fn encode_png(width: u32, height: u32, pixels: &[Rgba8], out: impl Write) -> io::Result<()> {
+	let _span = tracing::debug_span!("encode_png", width, height).entered();
 	let mut encoder = png::Encoder::new(out, width, height);
 	encoder.set_color(png::ColorType::Rgba);
 	encoder.set_depth(png::BitDepth::Eight);
@@ -87,6 +88,7 @@ pub fn encode_jpeg(
 	quality: u8,
 	mut out: impl Write,
 ) -> io::Result<()> {
+	let _span = tracing::debug_span!("encode_jpeg", width, height, quality).entered();
 	let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, why.to_owned());
 	let (Ok(w16), Ok(h16)) = (u16::try_from(width), u16::try_from(height)) else {
 		return Err(invalid("a JPEG side is at most 65535 px"));

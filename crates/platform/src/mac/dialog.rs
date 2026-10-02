@@ -210,7 +210,10 @@ fn present(view: &StencilView, show: impl FnOnce(&StencilView, &NSWindow) + 'sta
 			&& view.is_attached()
 			&& let Some(window) = view.window()
 		{
+			tracing::debug!("dialog presented");
 			show(&view, &window);
+		} else {
+			tracing::debug!("dialog dropped, its window is gone");
 		}
 	});
 }
@@ -218,7 +221,10 @@ fn present(view: &StencilView, show: impl FnOnce(&StencilView, &NSWindow) + 'sta
 /// Delivers a dialog's answer to its window's app, if the window is open.
 fn deliver(view: &Weak<StencilView>, id: DialogId, result: DialogResult) {
 	if let Some(view) = view.load() {
+		tracing::debug!("dialog answered");
 		view.dispatch(Event::Dialog { id, result });
+	} else {
+		tracing::debug!("dialog answer dropped, its window is gone");
 	}
 }
 
@@ -229,16 +235,24 @@ fn write_file(view: Weak<StencilView>, id: DialogId, path: PathBuf, contents: Co
 		return;
 	};
 	let view = MainThreadBound::new(view, mtm);
-	thread::spawn(move || {
-		let result = std::fs::write(&path, &contents)
-			.map(|()| true)
-			.map_err(|error| error.to_string());
-		DispatchQueue::main().exec_async(move || {
-			if let Some(mtm) = MainThreadMarker::new() {
-				deliver(&view.into_inner(mtm), id, DialogResult::Written(result));
+	thread::Builder::new()
+		.name("stencil-dialog-write".into())
+		.spawn(move || {
+			let span = tracing::debug_span!("dialog_write", bytes = contents.len()).entered();
+			let result = std::fs::write(&path, &contents)
+				.map(|()| true)
+				.map_err(|error| error.to_string());
+			if let Err(error) = &result {
+				tracing::warn!(error = %error, "cannot write the saved file");
 			}
-		});
-	});
+			drop(span);
+			DispatchQueue::main().exec_async(move || {
+				if let Some(mtm) = MainThreadMarker::new() {
+					deliver(&view.into_inner(mtm), id, DialogResult::Written(result));
+				}
+			});
+		})
+		.expect("cannot spawn the dialog write thread");
 }
 
 /// Sets the settings shared by open and save panels.

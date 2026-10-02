@@ -146,6 +146,17 @@ impl Task for Count {
 	type Out = (Vec<usize>, bool);
 
 	fn run(&mut self, budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
+		let span = tracing::trace_span!("find_count", from = self.at, found = tracing::field::Empty)
+			.entered();
+		let done = self.pass(budget, out);
+		span.record("found", self.found);
+		done
+	}
+}
+
+impl Count {
+	/// One slice of the count; whether the text is done.
+	fn pass(&mut self, budget: &Budget, out: &mut Vec<<Self as Task>::Out>) -> bool {
 		let mut batch = Vec::with_capacity(1_000);
 		let mut done = true;
 		for r in self.matcher.matches(&self.text, self.at..self.end) {
@@ -749,6 +760,12 @@ impl CodeView {
 		self.find.counting = None;
 		self.find.stale = false;
 		let pattern = self.find.query(ui).to_owned();
+		let _span = tracing::trace_span!(
+			"find_changed",
+			query_len = pattern.len(),
+			regex = self.find.opts.regex
+		)
+		.entered();
 		let o = self.find.opts;
 		let within = if o.within {
 			self.find.within.clone()

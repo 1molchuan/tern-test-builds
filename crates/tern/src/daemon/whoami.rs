@@ -17,6 +17,7 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 /// Asks the pane's daemon ([`PANE_SOCKET_ENV`], [`PANE_ENV`]) who started
 /// the pane and prints the chain (one line, or JSON with `--json`).
 pub fn main() -> ExitCode {
+	let _span = tracing::debug_span!("whoami_query").entered();
 	let json = match std::env::args().nth(2).as_deref() {
 		None => false,
 		Some("--json") => true,

@@ -9,6 +9,7 @@ use super::wire::Proc;
 /// Process `pid`: its name, arguments and working directory as far as
 /// they are readable; `None` when it does not exist (any more).
 pub(super) fn describe(pid: u32) -> Option<Proc> {
+	let _span = tracing::debug_span!("process_snapshot", pid).entered();
 	let name = name(pid)?;
 	Some(Proc { pid, name, argv: argv(pid).unwrap_or_default(), cwd: cwd(pid) })
 }

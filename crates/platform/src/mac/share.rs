@@ -68,6 +68,7 @@ pub fn share(view: &StencilView, data: &ShareData, anchor: Rect) -> Result<(), H
 			NSPoint::new(anchor.x, anchor.y),
 			NSSize::new(anchor.width.max(1.0), anchor.height.max(1.0)),
 		);
+		tracing::debug!("share picker shown");
 		// The view is flipped: the maximum-y edge is the bottom one.
 		picker.showRelativeToRect_ofView_preferredEdge(rect, &view, NSRectEdge::MaxY);
 	});
@@ -216,7 +217,8 @@ define_class!(
 		}
 
 		#[unsafe(method(sharingService:didFailToShareItems:error:))]
-		fn did_fail(&self, _service: &NSSharingService, _items: &NSArray, _error: &NSError) {
+		fn did_fail(&self, _service: &NSSharingService, _items: &NSArray, error: &NSError) {
+			tracing::warn!(error = %error.localizedDescription(), "sharing failed");
 			self.finish(None);
 		}
 	}
@@ -262,6 +264,7 @@ impl ShareDelegate {
 			service.setSubject(Some(subject));
 		}
 		service.setDelegate(Some(ProtocolObject::from_ref(self)));
+		tracing::debug!("share service chosen");
 		iv.chosen.replace(Some(service.title().to_string()));
 		self.keep_alive();
 		self.end_popup();

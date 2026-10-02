@@ -45,6 +45,11 @@ pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 /// (`FOF_WANTNUKEWARNING`, owned by `owner`); declining fails that item,
 /// accepting deletes it and reports that it cannot be put back.
 pub fn trash_owned(owner: Option<HWND>, paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
+	super::traced(paths, || recycle(owner, paths))
+}
+
+/// [`trash_owned`]'s operation.
+fn recycle(owner: Option<HWND>, paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 	let _com = Com::enter();
 	let mut results: Vec<Option<io::Result<Trashed>>> = Vec::with_capacity(paths.len());
 	let mut pending: Vec<(usize, PathBuf, Slot)> = Vec::with_capacity(paths.len());
@@ -69,6 +74,7 @@ pub fn trash_owned(owner: Option<HWND>, paths: &[PathBuf]) -> Vec<io::Result<Tra
 	let operation = match operation {
 		Ok(operation) => operation,
 		Err(error) => {
+			tracing::warn!(code = error.code().0, "cannot create the file operation");
 			let message = error.message();
 			return paths
 				.iter()
@@ -161,7 +167,12 @@ pub fn forget(trashed: &Path) {
 		return;
 	}
 	units[1] = u16::from(b'I');
-	let _ = fs::remove_file(trashed.with_file_name(OsString::from_wide(&units)));
+	let record = trashed.with_file_name(OsString::from_wide(&units));
+	if let Err(error) = fs::remove_file(&record)
+		&& error.kind() != io::ErrorKind::NotFound
+	{
+		tracing::warn!(path = %record.display(), error = %error, "cannot remove the trash record");
+	}
 }
 
 /// `path` as NUL-terminated UTF-16.

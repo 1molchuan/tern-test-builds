@@ -295,8 +295,27 @@ impl Store {
 
 	/// The state a daemon before this one left, if it is readable.
 	pub(super) fn load(&self) -> Option<State> {
-		let bytes = std::fs::read(self.path.as_ref()?).ok()?;
-		State::decode(&bytes).ok()
+		let path = self.path.as_ref()?;
+		let _span = tracing::debug_span!("daemon_state_load", path = %path.display()).entered();
+		let bytes = match std::fs::read(path) {
+			Ok(bytes) => bytes,
+			Err(error) => {
+				if error.kind() != io::ErrorKind::NotFound {
+					tracing::warn!(path = %path.display(), error = %error, "cannot read daemon state");
+				}
+				return None;
+			},
+		};
+		match State::decode(&bytes) {
+			Ok(state) => {
+				tracing::info!(bytes = bytes.len(), count = state.panes.len(), "daemon state loaded");
+				Some(state)
+			},
+			Err(error) => {
+				tracing::warn!(path = %path.display(), error = %error, "cannot decode daemon state");
+				None
+			},
+		}
 	}
 
 	/// Hands `state` to the writing thread.
@@ -307,17 +326,23 @@ impl Store {
 		if self.tx.is_none() {
 			let (tx, rx) = kanal::unbounded();
 			let path = path.clone();
-			let Ok(thread) = thread::Builder::new()
+			let thread = match thread::Builder::new()
 				.name("tern-daemon-state".into())
 				.spawn(move || write_all(&path, &rx))
-			else {
-				return;
+			{
+				Ok(thread) => thread,
+				Err(error) => {
+					tracing::error!(error = %error, "cannot start daemon state writer");
+					return;
+				},
 			};
 			self.tx = Some(tx);
 			self.thread = Some(thread);
 		}
-		if let Some(tx) = &self.tx {
-			let _ = tx.send(state);
+		if let Some(tx) = &self.tx
+			&& tx.send(state).is_err()
+		{
+			tracing::error!("daemon state writer stopped");
 		}
 	}
 
@@ -325,11 +350,17 @@ impl Store {
 	/// as nothing is left to restore.
 	pub(super) fn close(&mut self, clean: bool) {
 		self.tx = None;
-		if let Some(thread) = self.thread.take() {
-			let _ = thread.join();
+		if let Some(thread) = self.thread.take()
+			&& thread.join().is_err()
+		{
+			tracing::error!("daemon state writer panicked");
 		}
-		if clean && let Some(path) = &self.path {
-			let _ = std::fs::remove_file(path);
+		if clean
+			&& let Some(path) = &self.path
+			&& let Err(error) = std::fs::remove_file(path)
+			&& error.kind() != io::ErrorKind::NotFound
+		{
+			tracing::warn!(path = %path.display(), error = %error, "cannot remove daemon state");
 		}
 	}
 }
@@ -341,8 +372,15 @@ fn write_all(path: &Path, rx: &Receiver<State>) {
 		while let Ok(Some(newer)) = rx.try_recv() {
 			state = newer;
 		}
+		let _span = tracing::debug_span!("daemon_state_save", count = state.panes.len()).entered();
 		fit(&mut state, PANE_HISTORY_CAP, STATE_CAP);
-		let _ = write(path, &state.encode());
+		let bytes = state.encode();
+		match write(path, &bytes) {
+			Ok(()) => tracing::debug!(bytes = bytes.len(), "daemon state saved"),
+			Err(error) => {
+				tracing::error!(path = %path.display(), error = %error, "cannot save daemon state");
+			},
+		}
 	}
 }
 

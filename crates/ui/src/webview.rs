@@ -212,6 +212,7 @@ impl Document {
 		if !url.is_empty() && slot.url != url {
 			url.clone_into(&mut slot.url);
 			slot.load = true;
+			tracing::debug!(id = ?node, "web view navigation requested");
 		}
 	}
 
@@ -247,6 +248,7 @@ impl Document {
 				focus: None,
 				snapshot: false,
 			});
+			tracing::debug!(id = ?node, "web view slot created");
 			self.web.len() - 1
 		};
 		&mut self.web[at]
@@ -255,6 +257,7 @@ impl Document {
 	/// Removes element `node`'s web view (removing the element does too).
 	pub fn unembed_web(&mut self, node: NodeId) {
 		self.release_web_still(node);
+		tracing::debug!(id = ?node, "web view slot removed");
 		self.web.retain(|s| s.node != node);
 	}
 
@@ -367,6 +370,7 @@ impl Document {
 		if self.web.iter().all(|s| self.nodes.contains_key(s.node)) {
 			return;
 		}
+		tracing::debug!("removed elements' web view slots pruned");
 		let mut stills = Vec::new();
 		self.web.retain(|s| {
 			let kept = self.nodes.contains_key(s.node);
@@ -394,6 +398,7 @@ impl<A: 'static> Ui<A> {
 	) -> bool {
 		let doc: &mut Document = ui_of(app);
 		let Some(slot) = doc.web_slot_mut(node) else {
+			tracing::debug!(id = ?node, "web view event has no slot");
 			return false;
 		};
 		let mut replaced = None;

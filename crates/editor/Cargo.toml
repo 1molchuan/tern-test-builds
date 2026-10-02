@@ -24,6 +24,7 @@ stencil-math.workspace = true
 stencil-text.workspace = true
 stencil-textbuf.workspace = true
 stencil-ui.workspace = true
+tracing.workspace = true
 web-time.workspace = true
 xutf.workspace = true
 

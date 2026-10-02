@@ -7,6 +7,9 @@
 //! [`DeclValue::Unresolved`] (tagged with the shorthand property) until the
 //! cascade substitutes custom properties ([`substitute_vars`],
 //! [`resolve_unresolved`]).
+//!
+//! Stylesheet parsing emits a trace-level `parse_sheet` span with its byte
+//! count. Invalid rules remain caller-reported errors, not log events.
 
 mod interpolate;
 mod keywords;

@@ -207,13 +207,20 @@ pub fn pixels(image: &CGImage) -> Option<WebViewSnapshot> {
 	}
 	let mut rgba = vec![0_u8; row.checked_mul(height)?];
 	// SAFETY: immutable CoreGraphics color-space name constant.
-	let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+	let Some(space) = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })) else {
+		tracing::warn!("cannot make the sRGB color space for a snapshot");
+		return None;
+	};
 	let info = CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0;
 	// SAFETY: `rgba` holds `height` rows of `row` bytes and outlives the
 	// context, which is dropped before `rgba` is read.
 	let context = unsafe {
 		CGBitmapContextCreate(rgba.as_mut_ptr().cast(), width, height, 8, row, Some(&space), info)
-	}?;
+	};
+	let Some(context) = context else {
+		tracing::warn!(width, height, "cannot make a bitmap context for a snapshot");
+		return None;
+	};
 	CGContext::set_interpolation_quality(Some(&context), CGInterpolationQuality::None);
 	#[expect(clippy::cast_precision_loss, reason = "image sides are far below 2^52")]
 	let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width as f64, height as f64));

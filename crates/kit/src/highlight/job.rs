@@ -150,6 +150,7 @@ pub(super) fn wait_all() -> bool {
 		jobs.retain(|job| job.strong_count() > 0);
 		jobs.iter().filter_map(Weak::upgrade).collect()
 	});
+	let _span = tracing::trace_span!("settle_jobs", jobs = jobs.len()).entered();
 	let mut held = false;
 	for job in &jobs {
 		job.wait_idle();
@@ -198,8 +199,9 @@ impl Job {
 		let spawned = std::thread::Builder::new()
 			.name(String::from("stencil-highlight"))
 			.spawn(move || run(&weak, &grammar, &wake));
-		if spawned.is_err() {
+		if let Err(e) = spawned {
 			// Without the thread the rows just stay plain.
+			tracing::warn!(error = %e, "cannot start the highlight thread");
 			shared.state.lock().exited = true;
 		}
 		Self { shared, seen: Default::default() }
@@ -269,6 +271,7 @@ impl Drop for Job {
 fn run(weak: &Weak<Shared>, grammar: &Grammar, wake: &dyn Fn()) {
 	let _exit = Exit(weak.clone());
 	let Some(lang) = grammar.resolve() else {
+		tracing::debug!(?grammar, "no grammar, the job leaves its lines plain");
 		return;
 	};
 	let mut parsers: [HighlightStream; STREAMS] =
@@ -297,6 +300,19 @@ fn run(weak: &Weak<Shared>, grammar: &Grammar, wake: &dyn Fn()) {
 			}
 		};
 		turn = (stream + 1) % STREAMS;
+		let span = tracing::trace_span!(
+			"highlight_batch",
+			stream,
+			start,
+			lines = parts
+				.iter()
+				.map(|p| match p {
+					Part::Lines(_, range) => range.len(),
+					Part::Reset => 0,
+				})
+				.sum::<usize>()
+		)
+		.entered();
 		let mut spans: Vec<Spans> = Vec::new();
 		for part in parts {
 			match part {
@@ -315,6 +331,7 @@ fn run(weak: &Weak<Shared>, grammar: &Grammar, wake: &dyn Fn()) {
 				},
 			}
 		}
+		drop(span);
 		let mut state = shared.state.lock();
 		state.busy = false;
 		if state.canceled {

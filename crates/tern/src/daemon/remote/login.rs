@@ -202,7 +202,14 @@ fn start_daemon_as(
 			Ok(())
 		});
 	}
-	command.spawn().map(drop)
+	command
+		.spawn()
+		.map(|child| {
+			tracing::debug!(program = "tern", pid = child.id(), "login daemon process spawned");
+		})
+		.inspect_err(|error| {
+			tracing::error!(error = %error, "cannot spawn login daemon process");
+		})
 }
 
 /// Marks every descriptor above the standard three close-on-exec, so
@@ -319,8 +326,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
 /// `tern remote login …` (run by the system service as root, one per
 /// connection; see the [module docs](self)).
 pub(super) fn main(args: &[String]) -> ExitCode {
+	let _span = tracing::debug_span!("remote_login").entered();
+	tracing::info!("remote login started");
 	let fail = |message: &str| {
 		println!("error {}", crate::daemon::identity::sanitize(message));
+		tracing::error!("remote login failed");
 		ExitCode::FAILURE
 	};
 	let args = match parse(args) {
@@ -343,11 +353,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let session = match pam::Session::open(&account.name, &args.from, &line) {
 		Ok(Some(session)) => Some(session),
 		Ok(None) if args.pam == Pam::Optional => {
-			eprintln!(
-				"tern remote login: no libpam; logging {} in without a PAM session (pam = \
-				 \"optional\")",
-				account.name
-			);
+			tracing::warn!("libpam unavailable; continuing without a pam session");
 			None
 		},
 		Ok(None) => return fail("this host has no libpam and the policy requires PAM"),
@@ -356,10 +362,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let pam_env = session.as_ref().map(pam::Session::env).unwrap_or_default();
 	let record = utmp::Entry::login(&account.name, &line, &args.from, pid);
 	if record.is_none() && utmp::SUPPORTED {
-		eprintln!(
-			"tern remote login: could not write the utmpx record for {} on {line}",
-			account.name
-		);
+		tracing::warn!(pid, "cannot write login record");
 	}
 	let env = login_env(&account, &pam_env, &args.identity, |k| std::env::var(k).ok());
 	let lookup = |key: &str| {
@@ -391,6 +394,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	}
 	drop(record);
 	drop(session);
+	tracing::info!("remote login ended");
 	ExitCode::SUCCESS
 }
 

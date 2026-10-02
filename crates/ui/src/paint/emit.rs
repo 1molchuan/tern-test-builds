@@ -166,6 +166,7 @@ impl<'a> Emitter<'a> {
 
 	/// Paints every item of `plan`.
 	pub fn run(&mut self, plan: &Plan) {
+		let _span = tracing::trace_span!("emit").entered();
 		self.clips.active.clear();
 		self.clips.layers.clear();
 		let mut at = 0;

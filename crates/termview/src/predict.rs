@@ -427,6 +427,7 @@ impl Predictor {
 	/// Judges the guesses against `screen` at `now` (ms), after output or
 	/// on a frame; true when what shows may have changed.
 	pub fn cull(&mut self, screen: &Screen, now: f64) -> bool {
+		let _span = tracing::trace_span!("prediction_update").entered();
 		let Some(echo) = self.echo else {
 			return false;
 		};

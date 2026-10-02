@@ -33,6 +33,7 @@ impl Gpu {
 	/// Reads GPU time per process and the device utilization.
 	pub fn sample(&mut self, _procs: &[(u32, u64)]) -> Reading {
 		let Some(registry) = read() else {
+			tracing::debug!("the IOKit registry has no IOAccelerator services; no GPU figures");
 			self.prev.clear();
 			self.at = None;
 			return Reading::default();

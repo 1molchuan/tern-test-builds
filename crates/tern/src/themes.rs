@@ -366,8 +366,9 @@ impl Themes {
 					}
 				}
 			});
-		if spawned.is_ok() {
-			self.changed = Some(changed);
+		match spawned {
+			Ok(_) => self.changed = Some(changed),
+			Err(error) => tracing::error!(error = %error, "cannot start theme watcher"),
 		}
 	}
 
@@ -522,6 +523,7 @@ impl<'a> IntoIterator for &'a Themes {
 /// present but unparsable, default when absent. User themes that share a
 /// built-in's name are skipped, as omp does; unreadable ones are left out.
 fn read(dir: &Path) -> (Vec<Theme>, Option<Choice>) {
+	let _span = tracing::debug_span!("themes_load", path = %dir.display()).entered();
 	let mut list = BUILTIN.clone();
 	let files = std::fs::read_dir(dir.join("themes"))
 		.into_iter()
@@ -540,8 +542,22 @@ fn read(dir: &Path) -> (Vec<Theme>, Option<Choice>) {
 			continue;
 		}
 		let Some(json) = std::fs::read(&path)
+			.inspect_err(|error| {
+				tracing::warn!(path = %path.display(), error = %error, "cannot read theme");
+			})
 			.ok()
-			.and_then(|text| serde_json::from_slice::<Json>(&text).ok())
+			.and_then(|text| {
+				serde_json::from_slice::<Json>(&text)
+					.inspect_err(|error| {
+						tracing::warn!(
+							path = %path.display(),
+							line = error.line(),
+							column = error.column(),
+							"cannot parse theme"
+						);
+					})
+					.ok()
+			})
 		else {
 			continue;
 		};

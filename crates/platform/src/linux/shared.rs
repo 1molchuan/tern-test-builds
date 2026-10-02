@@ -459,6 +459,7 @@ impl Shared {
 		// SAFETY: the name is NUL-terminated; the result is checked.
 		let fd = unsafe { libc::memfd_create(c"stencil-shm".as_ptr(), libc::MFD_CLOEXEC) };
 		if fd < 0 {
+			tracing::warn!(error = %io::Error::last_os_error(), "cannot create a shm memfd");
 			return None;
 		}
 		// SAFETY: a new descriptor owned by nobody else.
@@ -470,7 +471,10 @@ impl Shared {
 			bytes.extend_from_slice(&[premul(b), premul(g), premul(r), a]);
 		}
 		let mut file = File::from(fd);
-		file.write_all(&bytes).ok()?;
+		if let Err(err) = file.write_all(&bytes) {
+			tracing::warn!(error = %err, "cannot fill a shm buffer");
+			return None;
+		}
 		let pool = shm.create_pool(file.as_fd(), size as i32, &self.qh, ());
 		let buffer = pool.create_buffer(
 			0,
@@ -650,10 +654,12 @@ impl Shared {
 	fn run_loop(&self, queue: &mut EventQueue<State>, state: &mut State) -> ! {
 		let mut fds = Vec::new();
 		loop {
+			let span = tracing::trace_span!("dispatch").entered();
 			if let Err(err) = queue.dispatch_pending(state) {
 				fail(&format!("Wayland dispatch failed: {err}"));
 			}
 			self.service();
+			drop(span);
 			if self.windows.borrow().is_empty() || self.quitting.get() {
 				break;
 			}
@@ -710,6 +716,7 @@ impl Shared {
 				glib.dispatch(&fds[2..]);
 			}
 		}
+		tracing::info!(quitting = self.quitting.get(), "event loop ended");
 		for win in self.all_windows() {
 			win.destroy();
 		}
@@ -720,13 +727,15 @@ impl Shared {
 
 /// Reports a fatal host error and exits.
 fn fail(message: &str) -> ! {
-	eprintln!("stencil-platform: {message}");
+	tracing::error!("{message}");
 	std::process::exit(1)
 }
 
 /// See [`crate::run`].
 pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
+	tracing::info!("app launched");
 	let conn = conn::connection().unwrap_or_else(|err| fail(&err.to_string()));
+	tracing::info!("compositor connection established");
 	let (list, mut queue) = registry_queue_init::<State>(&conn)
 		.unwrap_or_else(|err| fail(&format!("cannot read the Wayland globals: {err}")));
 	let shared = Rc::new(Shared::new(conn, queue.handle(), &list).unwrap_or_else(|err| fail(&err)));

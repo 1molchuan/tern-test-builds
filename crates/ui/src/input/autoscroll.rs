@@ -26,8 +26,13 @@ const EDGE: f32 = 16.0;
 /// returns whether the pointer is past an edge that can still scroll (it
 /// needs another frame).
 pub(super) fn tick(doc: &mut Document) -> bool {
+	let _span = tracing::trace_span!("autoscroll_tick").entered();
+	let was = doc.input.autoscroll_at.is_some();
 	let (Some(Drag::Text { unit, origin }), Some(pos)) = (doc.input.drag, doc.input.pointer) else {
 		doc.input.autoscroll_at = None;
+		if was {
+			tracing::debug!("autoscroll stopped");
+		}
 		return false;
 	};
 	let now = doc.now;
@@ -35,6 +40,9 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 	let anchor = origin.0.node;
 	if !doc.contains(anchor) {
 		doc.input.autoscroll_at = None;
+		if was {
+			tracing::debug!("autoscroll stopped");
+		}
 		return false;
 	}
 	let chain: smallvec::SmallVec<[NodeId; 16]> = doc
@@ -89,6 +97,11 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 		}
 	}
 	doc.input.autoscroll_at = active.then_some(now);
+	if active && !was {
+		tracing::debug!("autoscroll started");
+	} else if was && !active {
+		tracing::debug!("autoscroll stopped");
+	}
 	if moved && let Some(hit) = hit_test(doc, pos[0], pos[1]) {
 		select::drag(doc, hit, unit, origin, pos);
 	}

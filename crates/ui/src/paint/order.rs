@@ -580,6 +580,7 @@ fn index(len: usize) -> u32 {
 impl Plan {
 	/// Rebuilds the paint order for `doc` from scratch.
 	pub fn build(&mut self, doc: &Document) {
+		let _span = tracing::trace_span!("order_build").entered();
 		#[cfg(test)]
 		{
 			self.builds += 1;
@@ -753,6 +754,7 @@ impl Plan {
 	/// translation or an identity, a scrollbar came or went); the plan then
 	/// needs a [patch](Plan::patch), which walks the nodes that decided again.
 	pub fn replay(&mut self, doc: &Document) -> bool {
+		let _span = tracing::trace_span!("order_replay").entered();
 		self.misfits.clear();
 		let steps = std::mem::take(&mut self.steps);
 		for &step in &steps {
@@ -987,6 +989,7 @@ impl Plan {
 	/// Rebuilds instead when there were too many changes or the arenas hold
 	/// too much garbage.
 	pub fn patch(&mut self, doc: &Document, changed: impl IntoIterator<Item = NodeId>) {
+		let _span = tracing::trace_span!("order_patch").entered();
 		let arenas = self.geos.len() + self.clips.len() + self.spaces.len() + self.transforms.len();
 		if self.overflowed || arenas > 2 * self.live as usize + GARBAGE_SLACK {
 			self.build(doc);

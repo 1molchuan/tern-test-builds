@@ -150,6 +150,7 @@ impl Session {
 	/// Opens a process block beside the focused pane, in its directory (no
 	/// tab open: a tab of its own); it takes focus. Returns its id.
 	pub fn new_procs(&mut self) -> u64 {
+		tracing::debug!(kind = "procs", "process block requested");
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id();

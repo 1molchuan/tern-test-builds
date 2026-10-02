@@ -262,6 +262,7 @@ fn place(app: &mut Tern, pop: NodeId, at: Rect, page: bool) {
 /// Reads the peek's file: the window's own text when it has the file open,
 /// else its bytes through the host's hub.
 fn load(app: &mut Tern, n: u64, file: &FileRef) {
+	let _span = tracing::debug_span!("quicklook_load", path = %file.path.display()).entered();
 	if let Some((text, meta)) = file::open_text(app, file) {
 		let size = meta.size;
 		show_text(app, text, meta, size, false);
@@ -434,6 +435,7 @@ fn status(app: &mut Tern, load: Load, note: Option<String>) {
 /// Advances the peek's view (highlighting, the line flash, decoded
 /// frames); whether frames are needed.
 pub fn tick(app: &mut Tern, window: bool) -> bool {
+	let _span = tracing::trace_span!("quicklook_tick").entered();
 	let now = app.ui.now;
 	let Tern { ui, quicklook, .. } = app;
 	let Some(pop) = quicklook.pop.as_mut() else {

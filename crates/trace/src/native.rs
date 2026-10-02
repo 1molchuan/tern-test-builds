@@ -1,0 +1,157 @@
+//! The subscriber on native systems: log file, standard error, profile
+//! recorder, `log` bridge, panic hook and exit flush.
+
+use std::{io::IsTerminal, path::PathBuf, sync::OnceLock};
+
+use stencil_platform::user::Env;
+use tracing::level_filters::LevelFilter;
+use tracing_log::AsLog;
+use tracing_subscriber::{Layer, filter::Targets, fmt, layer::SubscriberExt};
+
+use crate::{Config, LOG_DEFAULT, STDERR_DEFAULT, custom, dependency_level, file, profile};
+
+/// Where this process writes its log and profiles, and the name its files
+/// take ([`Config`]'s role); set once [`install`] ran.
+pub struct Home {
+	/// The log directory (`None` without one: no home, no `STENCIL_LOG_DIR`).
+	pub dir:      Option<PathBuf>,
+	/// The role.
+	pub role:     String,
+	/// The most verbose level the log file and standard error let through
+	/// for dependencies; a recording profile may raise `log`'s past it.
+	dependencies: LevelFilter,
+}
+
+#[cfg(test)]
+impl Home {
+	/// A home in `dir` for tests, role `test`.
+	pub fn scratch(dir: &std::path::Path) -> Self {
+		Self {
+			dir:          Some(dir.to_owned()),
+			role:         "test".to_owned(),
+			dependencies: LevelFilter::OFF,
+		}
+	}
+}
+
+/// Set by [`install`].
+pub static HOME: OnceLock<Home> = OnceLock::new();
+
+/// Builds and installs the subscriber for `config`.
+pub fn install(config: Config<'_>) {
+	let custom = custom(std::env::var("STENCIL_LOG").ok().as_deref());
+	let (directives, bad) = match custom {
+		Some(Ok(directives)) => (Some(directives), None),
+		Some(Err(why)) => (None, Some(why)),
+		None => (None, None),
+	};
+	let log_filter = directives
+		.clone()
+		.unwrap_or_else(|| LOG_DEFAULT.parse().expect("the default directives parse"));
+	let stderr_filter = directives.unwrap_or_else(|| Targets::new().with_default(STDERR_DEFAULT));
+	let dir = std::env::var_os("STENCIL_LOG_DIR")
+		.filter(|dir| !dir.is_empty())
+		.map(PathBuf::from)
+		.or_else(|| Env::current().log_dir(config.app));
+	let opened = match (&dir, config.file) {
+		(Some(dir), true) => Some(file::LogFile::open(dir, config.role)),
+		_ => None,
+	};
+	let (log, unopened) = match opened {
+		Some(Ok(log)) => (Some(log), None),
+		Some(Err(e)) => (None, Some(e)),
+		None => (None, None),
+	};
+	let dependencies = dependency_level(&stderr_filter).max(if log.is_some() {
+		dependency_level(&log_filter)
+	} else {
+		LevelFilter::OFF
+	});
+	let log_layer = log.map(|log| {
+		fmt::layer()
+			.with_writer(log)
+			.with_ansi(false)
+			.with_timer(file::Stamp::new())
+			.with_thread_names(true)
+			.with_filter(log_filter)
+	});
+	let stderr_layer = fmt::layer()
+		.with_writer(std::io::stderr)
+		.with_ansi(std::io::stderr().is_terminal())
+		.without_time()
+		.with_filter(stderr_filter);
+	let subscriber = tracing_subscriber::registry()
+		.with(log_layer)
+		.with(stderr_layer)
+		.with(profile::layer());
+	if tracing::subscriber::set_global_default(subscriber).is_err() {
+		return;
+	}
+	let _ = HOME.set(Home { dir, role: config.role.to_owned(), dependencies });
+	// Another `log` logger (none in this workspace) keeps its records.
+	let _ = tracing_log::LogTracer::builder()
+		.with_max_level(dependencies.as_log())
+		.init();
+	hook_panics();
+	// SAFETY: `at_exit` is an `extern "C" fn()` that never unwinds (it only
+	// writes buffered bytes).
+	unsafe { libc::atexit(at_exit) };
+	tracing::info!(
+		app = config.app,
+		role = config.role,
+		pid = std::process::id(),
+		os = std::env::consts::OS,
+		arch = std::env::consts::ARCH,
+		"started"
+	);
+	if let Some(why) = bad {
+		tracing::warn!("{why}; using the default filter");
+	}
+	if let Some(e) = unopened {
+		tracing::warn!(error = %e, "no log file");
+	}
+	let trace = std::env::var("STENCIL_TRACE")
+		.ok()
+		.filter(|v| !v.trim().is_empty());
+	if let Some(trace) = trace {
+		let directives = (trace.trim() != "1").then_some(trace.trim());
+		match profile::start(directives) {
+			Ok(path) => eprintln!("{}: recording a profile to {}", config.role, path.display()),
+			Err(why) => eprintln!("{}: STENCIL_TRACE: {why}", config.role),
+		}
+	}
+}
+
+/// Lets dependencies' `log` records through from `level` while a profile
+/// records (back to the log's own with `None`).
+pub fn set_profile_dependencies(level: Option<LevelFilter>) {
+	let Some(home) = HOME.get() else { return };
+	let base = home.dependencies;
+	log::set_max_level(level.map_or(base, |level| level.max(base)).as_log());
+}
+
+/// Logs every panic as an error with its backtrace and writes the log out
+/// before the previous hook runs (which may abort).
+fn hook_panics() {
+	let previous = std::panic::take_hook();
+	std::panic::set_hook(Box::new(move |info| {
+		let message = info.payload_as_str().unwrap_or("(not a string)");
+		let thread = std::thread::current();
+		let location = info.location().map(ToString::to_string);
+		let backtrace = std::backtrace::Backtrace::force_capture();
+		tracing::error!(
+			thread = thread.name().unwrap_or("(unnamed)"),
+			location = location.as_deref().unwrap_or("(unknown)"),
+			"panicked: {message}\n{backtrace}"
+		);
+		crate::flush();
+		previous(info);
+	}));
+}
+
+/// Writes the buffered log out and finishes a recording profile as the
+/// process exits.
+extern "C" fn at_exit() {
+	profile::close();
+	file::flush();
+}

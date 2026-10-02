@@ -719,7 +719,19 @@ impl Task for Diff {
 	type Out = Outcome;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
-		out.push(self.outcome());
+		let span = tracing::trace_span!(
+			"git_diff",
+			hunks = tracing::field::Empty,
+			capped = tracing::field::Empty
+		)
+		.entered();
+		let outcome = self.outcome();
+		span.record("hunks", outcome.hunks.len());
+		span.record("capped", outcome.capped);
+		if outcome.capped {
+			tracing::debug!(hunks = outcome.hunks.len(), "inline git diff capped by the limits");
+		}
+		out.push(outcome);
 		true
 	}
 }
@@ -1041,6 +1053,7 @@ impl Changes {
 	/// here (a whole diff on a worker then; once the hashes are patched to
 	/// `doc` it hashes nothing again).
 	fn redo(&mut self, doc: &Document) -> bool {
+		let _span = tracing::trace_span!("git_redo", dirty = self.dirty.len()).entered();
 		let (Some(bases), Some(text), (Some(index), Some(head))) =
 			(&self.bases, &mut self.text, &self.base_hashes)
 		else {

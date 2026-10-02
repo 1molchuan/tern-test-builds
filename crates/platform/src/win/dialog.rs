@@ -114,18 +114,52 @@ impl Request {
 	/// dispatching the window's messages), and returns the event carrying
 	/// its answer.
 	pub fn run(self, owner: HWND) -> Event {
+		let _span = tracing::debug_span!(
+			"dialog",
+			kind = match &self.kind {
+				Kind::Open(_) => "open",
+				Kind::Save(_) => "save",
+				Kind::SaveFile(..) => "save_file",
+				Kind::Message(_) => "message",
+			}
+		)
+		.entered();
 		let result = match self.kind {
-			Kind::Open(dialog) => DialogResult::Open {
-				files: open(owner, &dialog).unwrap_or_default(),
-				blobs: Vec::new(),
+			Kind::Open(dialog) => {
+				let files = open(owner, &dialog).unwrap_or_else(|e| {
+					tracing::warn!(code = e.code().0, error = %e, "the open dialog failed");
+					Vec::new()
+				});
+				tracing::debug!(count = files.len(), "open dialog closed");
+				DialogResult::Open { files, blobs: Vec::new() }
 			},
-			Kind::Save(dialog) => DialogResult::Save(save(owner, &dialog).ok().flatten()),
+			Kind::Save(dialog) => {
+				let path = save(owner, &dialog)
+					.inspect_err(|e| {
+						tracing::warn!(code = e.code().0, error = %e, "the save dialog failed");
+					})
+					.ok()
+					.flatten();
+				tracing::debug!(chosen = path.is_some(), "save dialog closed");
+				DialogResult::Save(path)
+			},
 			Kind::SaveFile(dialog, contents) => DialogResult::Written(match save(owner, &dialog) {
 				Ok(Some(path)) => fs::write(&path, &*contents)
 					.map(|()| true)
-					.map_err(|error| error.to_string()),
+					.map_err(|error| {
+						tracing::warn!(
+							path = %path.display(),
+							bytes = contents.len(),
+							error = %error,
+							"cannot write the file chosen in the save dialog"
+						);
+						error.to_string()
+					}),
 				Ok(None) => Ok(false),
-				Err(error) => Err(error.message()),
+				Err(error) => {
+					tracing::warn!(code = error.code().0, error = %error, "save dialog failed");
+					Err(error.message())
+				},
 			}),
 			Kind::Message(message) => message_box(owner, &message),
 		};
@@ -293,7 +327,10 @@ fn show(picker: &IFileDialog, owner: HWND) -> windows::core::Result<bool> {
 	// SAFETY: `owner` is the window's handle, on its thread.
 	match unsafe { picker.Show(Some(WinHwnd(owner))) } {
 		Ok(()) => Ok(true),
-		Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => Ok(false),
+		Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => {
+			tracing::debug!("file dialog canceled by the user");
+			Ok(false)
+		},
 		Err(error) => Err(error),
 	}
 }
@@ -356,7 +393,9 @@ impl Comctl6 {
 	/// `comctl32.dll` under it.
 	fn load() -> Option<Self> {
 		let manifest = env::temp_dir().join(format!("stencil-comctl6-{}.manifest", process::id()));
-		fs::write(&manifest, MANIFEST).ok()?;
+		fs::write(&manifest, MANIFEST)
+			.inspect_err(|e| tracing::warn!(error = %e, "cannot write the comctl6 manifest"))
+			.ok()?;
 		let source = wide_path(&manifest);
 		let request = ACTCTXW {
 			cbSize: mem::size_of::<ACTCTXW>() as u32,
@@ -366,8 +405,12 @@ impl Comctl6 {
 		// SAFETY: `request` points at the NUL-terminated manifest path, which
 		// is read before the call returns.
 		let context = unsafe { CreateActCtxW(&request) };
+		let created = (context != INVALID_HANDLE_VALUE)
+			.then_some(())
+			.ok_or_else(std::io::Error::last_os_error);
 		let _ = fs::remove_file(&manifest);
-		if context == INVALID_HANDLE_VALUE {
+		if let Err(e) = created {
+			tracing::warn!(error = %e, "cannot create the comctl6 activation context");
 			return None;
 		}
 		let module = {
@@ -381,10 +424,12 @@ impl Comctl6 {
 			.then(|| unsafe { GetProcAddress(module, s!("TaskDialogIndirect")) })
 			.flatten();
 		let Some(found) = found else {
+			tracing::warn!(loaded = !module.is_null(), "cannot find TaskDialogIndirect");
 			// SAFETY: the context is unused.
 			unsafe { ReleaseActCtx(context) };
 			return None;
 		};
+		tracing::debug!("comctl6 task dialogs available");
 		Some(Self {
 			context:     context as usize,
 			// SAFETY: the export has `TaskDialogIndirect`'s documented
@@ -405,6 +450,12 @@ impl Activation {
 		let mut cookie = 0;
 		// SAFETY: `context` is a live activation context.
 		let activated = unsafe { ActivateActCtx(context, &mut cookie) } != 0;
+		if !activated {
+			tracing::warn!(
+				error = %std::io::Error::last_os_error(),
+				"cannot activate the comctl6 context"
+			);
+		}
 		Self(activated.then_some(cookie))
 	}
 }
@@ -423,7 +474,10 @@ impl Drop for Activation {
 fn message_box(owner: HWND, message: &MessageBox) -> DialogResult {
 	Comctl6::get()
 		.and_then(|comctl6| task_dialog(comctl6, owner, message))
-		.unwrap_or_else(|| fallback(owner, message))
+		.unwrap_or_else(|| {
+			tracing::debug!("showing the message box with MessageBoxW");
+			fallback(owner, message)
+		})
 }
 
 /// The dialog title: the message's, else the owner window's.
@@ -514,6 +568,9 @@ fn task_dialog(comctl6: &Comctl6, owner: HWND, message: &MessageBox) -> Option<D
 		// the call; the outputs are writable locals.
 		unsafe { (comctl6.task_dialog)(&config, &mut chosen, ptr::null_mut(), &mut checked) }
 	};
+	if result < 0 {
+		tracing::warn!(code = result, "TaskDialogIndirect failed");
+	}
 	(result >= 0).then(|| DialogResult::Message {
 		button:  task_dialog_answer(chosen, buttons.len(), message.cancel),
 		checked: checked != 0,

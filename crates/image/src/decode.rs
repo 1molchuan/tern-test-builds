@@ -20,6 +20,14 @@ use crate::{Bitmap, Error, Format, Limits, Orientation, exif, jpeg, malformed, o
 /// (before any pixel is decoded), and with [`Error::Malformed`] for invalid
 /// or empty images.
 pub fn decode(format: Format, bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
+	let span = tracing::debug_span!(
+		"decode",
+		format = ?format,
+		bytes = bytes.len(),
+		width = tracing::field::Empty,
+		height = tracing::field::Empty
+	)
+	.entered();
 	let (bitmap, orientation) = match format {
 		Format::Png => png(bytes, limits),
 		Format::Jpeg => jpeg(bytes, limits),
@@ -30,7 +38,11 @@ pub fn decode(format: Format, bytes: &[u8], limits: Limits) -> Result<Bitmap, Er
 	if bitmap.pixels.len() as u64 != len {
 		return Err(malformed("decoded pixels do not match the image size"));
 	}
-	Ok(orient(bitmap, orientation))
+	let bitmap = orient(bitmap, orientation);
+	span
+		.record("width", bitmap.width)
+		.record("height", bitmap.height);
+	Ok(bitmap)
 }
 
 /// The orientation an EXIF block states (normal when it states none).
@@ -164,7 +176,12 @@ fn jpeg_in(
 			std::thread::scope(|scope| {
 				let spawned: Vec<_> = jobs
 					.into_iter()
-					.map(|job| scope.spawn(|| band(job)))
+					.map(|job| {
+						std::thread::Builder::new()
+							.name("stencil-jpeg-band".into())
+							.spawn_scoped(scope, || band(job))
+							.expect("failed to spawn thread")
+					})
 					.collect();
 				let mut result = band(head);
 				for handle in spawned {

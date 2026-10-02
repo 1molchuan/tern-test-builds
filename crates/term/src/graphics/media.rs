@@ -110,6 +110,7 @@ pub fn inflate_zlib(data: &[u8], expected: usize) -> Result<Vec<u8>, (Code, Stri
 /// images just as kitty's libpng setup does. Failures are the code and
 /// message kitty replies with.
 pub fn decode_png(data: &[u8]) -> Result<Bitmap, (Code, String)> {
+	let _span = tracing::debug_span!("kitty_image_decode", bytes = data.len()).entered();
 	let limits = Limits { side: MAX_IMAGE_DIMENSION, ..Limits::NONE };
 	stencil_image::decode(Format::Png, data, limits).map_err(|e| match e {
 		stencil_image::Error::TooLarge => (Code::ENoMem, "PNG image is too large".to_string()),
@@ -140,8 +141,9 @@ pub fn read_medium(
 			if kind == Transmission::TempFile
 				&& name.contains(TEMP_FILE_MARKER)
 				&& is_path_in_temp_dir(Path::new(name))
+				&& let Err(e) = std::fs::remove_file(name)
 			{
-				let _ = std::fs::remove_file(name);
+				tracing::debug!(error = %e, "cannot remove temporary image file");
 			}
 			data
 		},
@@ -155,9 +157,15 @@ fn read_file(name: &str, offset: u32, size: u32) -> Result<Vec<u8>, (Code, Strin
 	// Check without opening so that a FIFO or device file cannot block us.
 	let meta = std::fs::metadata(path).map_err(|e| open_error(&e))?;
 	if !meta.is_file() {
+		tracing::debug!(kind = "kitty_graphics", reason = "not a regular file", "image read denied");
 		return Err((Code::EPerm, "Permission denied to read image file".to_string()));
 	}
 	if !readable_path(path) {
+		tracing::debug!(
+			kind = "kitty_graphics",
+			reason = "path outside allowed directories",
+			"image read denied"
+		);
 		return Err((Code::EPerm, "Permission denied to read image file".to_string()));
 	}
 	let mut file = std::fs::File::open(path).map_err(|e| open_error(&e))?;

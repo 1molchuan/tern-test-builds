@@ -665,6 +665,7 @@ pub fn sync(app: &mut Tern) {
 /// Rebuilds what changed: the strip always, Mission Control once the
 /// position reaches it; then redraws the thumbnails' grids.
 fn sync_views(app: &mut Tern) {
+	let _span = tracing::trace_span!("peek_views").entered();
 	sync_geometry(app);
 	sync_strip(app);
 	if app.peek.level == Level::Mission || app.peek.pos > 1.0 {
@@ -1016,6 +1017,7 @@ fn mark_selected(app: &mut Tern) {
 /// not, at most every [`THUMB_MS`]; schedules a catch-up when output came
 /// sooner.
 fn draw_thumbnails(app: &mut Tern) {
+	let _span = tracing::trace_span!("peek_thumbnails").entered();
 	let now = app.ui.now;
 	let wait = app.peek.drawn + THUMB_MS - now;
 	if wait > 0.0 {
@@ -1064,6 +1066,7 @@ fn draw_thumbnails(app: &mut Tern) {
 
 /// Advances the motion; returns whether frames are needed.
 pub fn tick(app: &mut Tern, now: f64) -> bool {
+	let _span = tracing::trace_span!("peek_tick").entered();
 	let target = app.peek.level.at();
 	match app.peek.motion {
 		Motion::Still | Motion::Held => return false,

@@ -211,6 +211,7 @@ impl WebViews {
 		let engine = match Engine::get(caps) {
 			Ok(engine) => engine,
 			Err(why) => {
+				tracing::debug!("web view created without an engine");
 				self.report(id, WebViewEvent::Failed(why));
 				return id;
 			},
@@ -221,10 +222,12 @@ impl WebViews {
 		let page = match engine.page(profile, report, sink(&web, shared)) {
 			Ok(page) => page,
 			Err(why) => {
+				tracing::warn!(error = %why, "cannot create a web page");
 				self.report(id, WebViewEvent::Failed(why));
 				return id;
 			},
 		};
+		tracing::debug!(id = id.0, wpe = matches!(page, Page::Wpe(_)), "web view created");
 		web.page.replace(Some(page));
 		self.place(win, id, rect, None);
 		if !url.is_empty() {
@@ -303,15 +306,18 @@ impl WebViews {
 		op: WebCall,
 	) -> Option<Result<WebAnswer, String>> {
 		let Some(web) = self.find(id) else {
+			tracing::debug!(id = id.0, call, "web call refused: no such web view");
 			return Some(Err(format!("no web view {}", id.0)));
 		};
 		let Some(engine) = Engine::loaded() else {
+			tracing::debug!(id = id.0, call, "web call refused: no web engine");
 			return Some(Err(String::from("the page did not load: no web engine")));
 		};
 		if web.driver.borrow().is_none() {
 			let events = Rc::clone(&self.events);
 			let report = Box::new(move |event| events.borrow_mut().push((id, event)));
 			let Some(driver) = drive::Driver::new(engine, &web, &win.shared, report) else {
+				tracing::warn!(id = id.0, "cannot start driving a web view");
 				return Some(Err(String::from("the page did not load")));
 			};
 			web.driver.replace(Some(driver));
@@ -320,7 +326,11 @@ impl WebViews {
 			}
 		}
 		let driver = web.driver.borrow();
-		driver.as_ref().and_then(|driver| driver.call(call, op))
+		let result = driver.as_ref().and_then(|driver| driver.call(call, op));
+		if let Some(Err(why)) = &result {
+			tracing::debug!(id = id.0, call, error = %why, "web call refused");
+		}
+		result
 	}
 
 	/// Gives web view `id` the keyboard (`on`) or hands it back to the app.
@@ -379,12 +389,16 @@ impl WebViews {
 		if self.over.get().is_some_and(|o| o.view == id) {
 			self.over.set(None);
 		}
+		tracing::debug!(id = id.0, "web view closed");
 		close(&web);
 	}
 
 	/// Removes every web view (the window is going).
 	pub fn close_all(&self) {
 		let views = std::mem::take(&mut *self.views.borrow_mut());
+		if !views.is_empty() {
+			tracing::debug!(count = views.len(), "web views closed with their window");
+		}
 		for web in &views {
 			close(web);
 		}
@@ -450,6 +464,10 @@ impl WebViews {
 			}
 		}
 		let events = std::mem::take(&mut *self.events.borrow_mut());
+		if events.is_empty() {
+			return;
+		}
+		let _span = tracing::trace_span!("web_events", count = events.len()).entered();
 		for (id, event) in events {
 			win.dispatch(Event::WebView { id, event });
 		}

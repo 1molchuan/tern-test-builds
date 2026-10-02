@@ -33,6 +33,7 @@ impl Waker {
 			std::mem::take(&mut target.missed)
 		};
 		if missed {
+			tracing::debug!("delivering a wake that arrived before the window was wired");
 			f();
 		}
 	}

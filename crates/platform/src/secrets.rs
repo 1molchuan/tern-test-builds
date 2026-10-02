@@ -39,6 +39,7 @@ use crate::win::secrets as imp;
 /// The store is unavailable, locked and the user refused to unlock it, or
 /// the platform has none.
 pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
+	let _span = tracing::debug_span!("secret_get").entered();
 	imp::get(service, account)
 }
 
@@ -48,6 +49,7 @@ pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 /// As [`get`], or the secret is too large for the store (Windows: 2560
 /// bytes).
 pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), HostError> {
+	let _span = tracing::debug_span!("secret_set", bytes = secret.len()).entered();
 	imp::set(service, account, secret)
 }
 
@@ -56,6 +58,7 @@ pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), HostError>
 /// # Errors
 /// As [`get`].
 pub fn delete(service: &str, account: &str) -> Result<bool, HostError> {
+	let _span = tracing::debug_span!("secret_delete").entered();
 	imp::delete(service, account)
 }
 
@@ -83,6 +86,7 @@ pub fn stable_identity() -> bool {
 /// # Errors
 /// As [`get`].
 pub fn encrypt(service: &str, plain: &[u8]) -> Result<Vec<u8>, HostError> {
+	let _span = tracing::debug_span!("secret_encrypt", bytes = plain.len()).entered();
 	imp::encrypt(service, plain)
 }
 
@@ -92,5 +96,6 @@ pub fn encrypt(service: &str, plain: &[u8]) -> Result<Vec<u8>, HostError> {
 /// As [`get`], or `cipher` was not produced by [`encrypt`] for this
 /// service and user (tampered, another user or machine).
 pub fn decrypt(service: &str, cipher: &[u8]) -> Result<Vec<u8>, HostError> {
+	let _span = tracing::debug_span!("secret_decrypt", bytes = cipher.len()).entered();
 	imp::decrypt(service, cipher)
 }

@@ -572,9 +572,13 @@ fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
 	let mut done: Vec<(&Path, Option<PathBuf>)> = Vec::new();
 	let undo = |done: &[(&Path, Option<PathBuf>)]| {
 		for (installed, aside) in done.iter().rev() {
-			let _ = remove(installed);
-			if let Some(aside) = aside {
-				let _ = fs::rename(aside, installed);
+			if let Err(error) = remove(installed) {
+				tracing::error!(path = %installed.display(), error = %error, "cannot remove failed update");
+			}
+			if let Some(aside) = aside
+				&& let Err(error) = fs::rename(aside, installed)
+			{
+				tracing::error!(path = %installed.display(), error = %error, "cannot roll back update");
 			}
 		}
 	};
@@ -590,8 +594,10 @@ fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
 			return Err(format!("Couldn't move {} aside: {e}", installed.display()));
 		}
 		if let Err(e) = place(staged, installed, stamp) {
-			if let Some(aside) = &aside {
-				let _ = fs::rename(aside, installed);
+			if let Some(aside) = &aside
+				&& let Err(error) = fs::rename(aside, installed)
+			{
+				tracing::error!(path = %installed.display(), error = %error, "cannot restore installed entry");
 			}
 			undo(&done);
 			return Err(format!("Couldn't install {}: {e}", installed.display()));
@@ -603,6 +609,7 @@ fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
 
 /// Unpacks `archive` into the empty folder `root` with the platform's tool.
 fn unpack(archive: &Path, root: &Path) -> Result<(), String> {
+	let _span = tracing::debug_span!("update_unpack", path = %archive.display()).entered();
 	let mut command = if cfg!(target_os = "macos") {
 		// ditto keeps the bundle's symlinks, modes and signature intact.
 		let mut c = Command::new("/usr/bin/ditto");
@@ -624,6 +631,11 @@ fn unpack(archive: &Path, root: &Path) -> Result<(), String> {
 		.stdin(Stdio::null())
 		.output()
 		.map_err(|e| format!("Couldn't unpack the update: {e}"))?;
+	tracing::debug!(
+		program = %command.get_program().to_string_lossy(),
+		status = %output.status,
+		"update unpacker exited"
+	);
 	if output.status.success() {
 		Ok(())
 	} else {
@@ -700,8 +712,23 @@ impl Store {
 	/// The shared state; a missing or unreadable file is none.
 	fn load(&self) -> Shared {
 		fs::read(self.dir.join("state.json"))
+			.inspect_err(|error| {
+				if error.kind() != io::ErrorKind::NotFound {
+					tracing::warn!(error = %error, "cannot read update state");
+				}
+			})
 			.ok()
-			.and_then(|b| serde_json::from_slice(&b).ok())
+			.and_then(|b| {
+				serde_json::from_slice(&b)
+					.inspect_err(|error| {
+						tracing::warn!(
+							line = error.line(),
+							column = error.column(),
+							"cannot decode update state"
+						);
+					})
+					.ok()
+			})
 			.unwrap_or_default()
 	}
 
@@ -948,6 +975,8 @@ fn check(
 	store: &Store,
 	emit: &mut impl FnMut(Status),
 ) -> Status {
+	let _span = tracing::debug_span!("update_check").entered();
+	tracing::info!("update check started");
 	emit(Status::Checking);
 	let before = store.load().checked;
 	// Another window is checking (or a process forked meanwhile holds the
@@ -964,9 +993,13 @@ fn check(
 		lock
 	};
 	match fetch(base, access, install, store, emit) {
-		Ok(()) => settled(store, install, &store.load()),
+		Ok(()) => {
+			tracing::info!("update check completed");
+			settled(store, install, &store.load())
+		},
 		Err(why) => {
 			let shared = store.load();
+			tracing::warn!("update check failed");
 			match settled(store, install, &shared) {
 				Status::Idle { .. } => Status::Failed(why),
 				pending => pending,
@@ -1019,6 +1052,7 @@ fn stage(
 	store: &Store,
 	emit: &mut impl FnMut(Status),
 ) -> Result<(), String> {
+	let _span = tracing::debug_span!("update_stage").entered();
 	let dir = store.build_dir(&offer.release.id);
 	let _ = fs::remove_dir_all(&dir);
 	fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -1035,18 +1069,26 @@ fn stage(
 	if unpacked.is_err() {
 		let _ = fs::remove_dir_all(&dir);
 	}
+	if unpacked.is_ok() {
+		tracing::info!("update staged and verified");
+	} else {
+		tracing::warn!("cannot unpack or verify update");
+	}
 	unpacked
 }
 
 /// Downloads `offer`'s archive to `to`, reporting bytes received, and
 /// checks its size and SHA-256.
 fn download(offer: &Offer, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
+	let _span = tracing::debug_span!("update_download", bytes = offer.size).entered();
+	tracing::info!(bytes = offer.size, "update download started");
 	let mut response = account::http_agent(None)
 		.get(&offer.download)
 		.call()
 		.map_err(|e| format!("Couldn't download the update: {e}"))?;
 	let status = response.status().as_u16();
 	if status != 200 {
+		tracing::warn!(status, "update download rejected");
 		return Err(format!("The update's download answered {status}."));
 	}
 	let mut reader = response
@@ -1080,8 +1122,10 @@ fn download(offer: &Offer, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<(
 		.map_err(|e| format!("{}: {e}", to.display()))?;
 	progress(received);
 	if received != offer.size || hex(&hasher.finalize()) != offer.sha256 {
+		tracing::warn!(bytes = received, "update checksum verification failed");
 		return Err(String::from("The downloaded update doesn't match its checksum."));
 	}
+	tracing::info!(bytes = received, "update download verified");
 	Ok(())
 }
 
@@ -1106,18 +1150,23 @@ pub fn install() -> Result<Option<Release>, String> {
 	let Ok(install) = &*INSTALLATION else {
 		return Ok(None);
 	};
-	install_ready(install, &Store::open()?)
+	install_ready(install, &Store::open()?).inspect_err(|error| {
+		tracing::error!(error = %error, "cannot install update");
+	})
 }
 
 /// [`install`] into `install` from `store`.
 fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, String> {
+	let _span = tracing::debug_span!("update_install").entered();
 	let _lock = store.state_lock().map_err(|e| e.to_string())?;
 	let mut shared = store.load();
 	let Some(release) = shared.ready.clone() else {
 		return Ok(None);
 	};
+	tracing::info!("update install started");
 	let root = store.root(&release.id);
 	let Ok(pairs) = install.entries(&root) else {
+		tracing::warn!(path = %root.display(), "staged update is missing or damaged");
 		// Gone or damaged: the next check downloads it again.
 		shared.ready = None;
 		store.save(&shared).map_err(|e| e.to_string())?;
@@ -1129,6 +1178,7 @@ fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, St
 	shared.installed = Some(Installed { release: release.clone(), stamp });
 	store.prune(None);
 	store.save(&shared).map_err(|e| e.to_string())?;
+	tracing::info!("update installed");
 	Ok(Some(release))
 }
 

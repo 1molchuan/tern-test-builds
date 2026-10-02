@@ -96,7 +96,8 @@ impl GitInfo {
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-git"))
 			.spawn(move || work(&asks, &results, &wake));
-		if spawned.is_err() {
+		if let Err(error) = spawned {
+			tracing::error!(error = %error, "cannot start git summary worker");
 			return;
 		}
 		if !self.watched.is_empty() {
@@ -232,10 +233,20 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 /// read failed.
 #[cfg(not(target_arch = "wasm32"))]
 fn read(dir: &Path) -> Option<Option<Summary>> {
+	let _span = tracing::debug_span!("git_summary", path = %dir.display()).entered();
 	match stencil_vcs::detect(dir) {
-		Ok(Some(stencil_vcs::Repo::Git(repo))) => repo.summary().ok().map(Some),
+		Ok(Some(stencil_vcs::Repo::Git(repo))) => repo
+			.summary()
+			.inspect_err(|error| {
+				tracing::debug!(path = %dir.display(), error = %error, "cannot read git summary");
+			})
+			.ok()
+			.map(Some),
 		Ok(_) => Some(None),
-		Err(_) => None,
+		Err(error) => {
+			tracing::debug!(path = %dir.display(), error = %error, "cannot detect repository");
+			None
+		},
 	}
 }
 

@@ -51,6 +51,7 @@ static SMOOTH_BEHAVIOR: LazyLock<SmoothBehavior> = LazyLock::new(|| {
 	// SAFETY: plain constructor; `None` selects the current system language.
 	let font = unsafe { CTFont::new_ui_font_for_language(CTFontUIFontType::System, 16.0, None) };
 	let Some(font) = font else {
+		tracing::warn!("cannot load CoreText font for smoothing probe");
 		return SmoothBehavior::None;
 	};
 	let mut glyph = 0u16;
@@ -59,9 +60,11 @@ static SMOOTH_BEHAVIOR: LazyLock<SmoothBehavior> = LazyLock::new(|| {
 	let found =
 		unsafe { font.glyphs_for_characters(NonNull::from(&ch), NonNull::from(&mut glyph), 1) };
 	if !found {
+		tracing::warn!("CoreText smoothing probe glyph is missing");
 		return SmoothBehavior::None;
 	}
 	let (Some(plain), Some(smooth)) = (probe(&font, glyph, false), probe(&font, glyph, true)) else {
+		tracing::warn!("cannot create CoreGraphics smoothing probe");
 		return SmoothBehavior::None;
 	};
 	let mut behavior = SmoothBehavior::None;

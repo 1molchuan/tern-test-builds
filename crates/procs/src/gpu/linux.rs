@@ -58,6 +58,9 @@ enum Kind {
 impl Gpu {
 	pub fn new() -> Self {
 		let busy_files = fs::read_dir("/sys/class/drm")
+			.inspect_err(|error| {
+				tracing::debug!(error = %error, "cannot list the DRM cards; no GPU busy figures");
+			})
 			.into_iter()
 			.flatten()
 			.flatten()
@@ -85,7 +88,17 @@ impl Gpu {
 		let device = self
 			.busy_files
 			.iter()
-			.filter_map(|p| fs::read_to_string(p).ok()?.trim().parse::<f32>().ok())
+			.filter_map(|p| match fs::read_to_string(p) {
+				Ok(text) => text.trim().parse::<f32>().ok(),
+				Err(error) => {
+					tracing::debug!(
+						path = %p.display(),
+						error = %error,
+						"cannot read gpu_busy_percent"
+					);
+					None
+				},
+			})
 			.reduce(f32::max);
 		if !self.devices {
 			return Reading { device, ..Reading::default() };

@@ -209,6 +209,7 @@ impl WebViews {
 		self.live.retain(|live| {
 			let kept = slots.iter().any(|s| s.node == live.node);
 			if !kept {
+				tracing::debug!(id = live.id.0, "destroying a web view");
 				host.destroy_webview(live.id);
 				awaited.retain(|&(id, node, call)| {
 					let gone = id == live.id;
@@ -251,6 +252,7 @@ impl WebViews {
 					let rect = place(doc, node).unwrap_or_default();
 					let slot = &doc.web_slots()[at];
 					let id = host.create_webview(&slot.url, host_rect(rect), slot.profile.as_deref());
+					tracing::debug!(id = id.0, profile = slot.profile.is_some(), "created a web view");
 					host.set_webview_visible(id, false);
 					self.opened.push(node);
 					// It loads fresh (history commands were for no page), with

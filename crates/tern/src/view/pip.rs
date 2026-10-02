@@ -805,6 +805,7 @@ fn mode_of(app: &Tern, pane: u64) -> Mode {
 /// shown `PiP`'s box, deck state and z-order, and the stash tabs. Stored for
 /// [`sync`]; the stage asks [`Pips::shows`] meanwhile.
 pub fn plan(app: &mut Tern) {
+	let _span = tracing::trace_span!("pip_layout").entered();
 	let size = app.ui.box_size(app.stage.root());
 	app.pip.stage = size;
 	let (placed, tabs) = compute(app, size);
@@ -1150,6 +1151,7 @@ pub fn docked(app: &Tern) -> Vec<u64> {
 /// (`motion`: the stage's own rearrangement runs this many ms, which `PiPs`
 /// follow), the stash tabs and the deck chips.
 pub fn sync(app: &mut Tern, motion: Option<f64>) {
+	let _span = tracing::trace_span!("pip_sync").entered();
 	let placed = std::mem::take(&mut app.pip.next);
 	let tabs = std::mem::take(&mut app.pip.next_tabs);
 	let prev = std::mem::take(&mut app.pip.laid);
@@ -2270,6 +2272,7 @@ fn lifted(app: &mut Tern, root: NodeId) {
 
 /// The pointer moves over `PiP` `id` (captured while dragging).
 fn drag_move(app: &mut Tern, id: u64, ev: &mut Event) {
+	let _span = tracing::trace_span!("pip_drag", id).entered();
 	let Some(d) = app.pip.drag.as_mut().filter(|d| d.pane == id) else {
 		aim(app, id, ev.x, ev.y);
 		return;
@@ -2938,6 +2941,7 @@ pub fn toggle(app: &mut Tern) {
 		return;
 	}
 	app.session.float(id, None, None);
+	tracing::debug!(id, "picture in picture floated");
 	app.render();
 }
 
@@ -2958,6 +2962,7 @@ pub fn dock_focused(app: &mut Tern, dir: Option<Dir>) {
 	});
 	app.pip.expanded = None;
 	if app.session.dock_pip(id, None, dir, share) {
+		tracing::debug!(id, "picture in picture docked");
 		app.render();
 	}
 }
@@ -2972,6 +2977,7 @@ pub fn toggle_expand(app: &mut Tern) {
 	} else {
 		Some(id)
 	};
+	tracing::debug!(id, expanded = app.pip.expanded.is_some(), "picture in picture resized");
 	app.render();
 }
 
@@ -3069,10 +3075,13 @@ pub fn stash_all(app: &mut Tern) {
 /// ⌥⇧⌘B: a blank browser block born floating over the focused block
 /// (bottom right), focused with its address field ready.
 pub fn new_browser(app: &mut Tern, url: &str) {
+	let _span = tracing::debug_span!("pip_browser_open").entered();
+	super::browser::navigating(0, url);
 	if app.session.new_browser_pip(url).is_none() {
 		stencil_kit::toast(&mut app.ui, "No block to float over", "Open a tab first (⌘T)");
 		return;
 	}
+	tracing::debug!("browser picture in picture opened");
 	app.render();
 	if url.is_empty() {
 		super::browser::focus_field(app);
@@ -3111,6 +3120,7 @@ fn tidy(app: &mut Tern) {
 /// and decks depend on it; positions follow in CSS). True while a dwell or
 /// fold is pending.
 pub fn tick(app: &mut Tern) -> bool {
+	let _span = tracing::trace_span!("pip_tick").entered();
 	tidy(app);
 	let leaning = step_leans(app);
 	let size = app.ui.box_size(app.stage.root());

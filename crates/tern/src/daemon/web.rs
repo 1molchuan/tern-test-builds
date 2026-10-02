@@ -163,6 +163,7 @@ struct Server {
 /// `tern web serve …`.
 fn serve_main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
+		tracing::error!(error = message, "web server startup failed");
 		eprintln!("tern web serve: {message}");
 		ExitCode::FAILURE
 	};
@@ -200,6 +201,7 @@ fn serve_main(args: &[String]) -> ExitCode {
 	println!("{}", serde_json::json!({ "listening": local, "url": url }));
 	let _ = io::stdout().flush();
 	eprintln!("tern web serve: open {url} (web client from {})", assets.display());
+	tracing::info!(address = %local, path = %assets.display(), "web server started");
 	let server = Arc::new(Server {
 		socket,
 		token,
@@ -209,21 +211,31 @@ fn serve_main(args: &[String]) -> ExitCode {
 		pending: AtomicUsize::new(0),
 	});
 	for stream in listener.incoming() {
-		let Ok(stream) = stream else {
-			continue;
+		let stream = match stream {
+			Ok(stream) => stream,
+			Err(error) => {
+				tracing::warn!(error = %error, "cannot accept web connection");
+				continue;
+			},
 		};
 		let Some(pending) = Pending::take(&server) else {
 			continue;
 		};
 		let server = Arc::clone(&server);
-		let _ = thread::Builder::new()
+		let worker = thread::Builder::new()
 			.name("tern-web".into())
 			.spawn(move || {
 				let peer = stream.peer_addr().ok();
+				let _span = tracing::debug_span!("web_connection", peer = ?peer).entered();
+				tracing::debug!("web connection accepted");
 				if let Err(error) = handle(&server, stream, pending) {
 					log(peer, &error.to_string());
 				}
+				tracing::debug!("web connection closed");
 			});
+		if let Err(error) = worker {
+			tracing::error!(error = %error, "cannot start web connection worker");
+		}
 	}
 	ExitCode::SUCCESS
 }
@@ -237,8 +249,11 @@ fn default_assets() -> PathBuf {
 		.unwrap_or_else(|| PathBuf::from("tern-web"))
 }
 
-/// Logs `message` about the connection from `peer`.
+/// Logs `message` about the connection from `peer`: the operator's line on
+/// standard error, as the server always printed it, and the same in the log
+/// file.
 fn log(peer: Option<SocketAddr>, message: &str) {
+	tracing::info!(peer = ?peer, "{message}");
 	match peer {
 		Some(peer) => eprintln!("tern web serve: {peer}: {message}"),
 		None => eprintln!("tern web serve: {message}"),
@@ -252,6 +267,7 @@ fn log(peer: Option<SocketAddr>, message: &str) {
 /// # Errors
 /// When the file cannot be read or written, others may read it (Unix), or
 /// its token is too short or not URL-safe.
+#[tracing::instrument(level = "debug", skip_all, name = "web_token", fields(path = %path.display()))]
 fn load_or_create_token(path: &Path) -> io::Result<String> {
 	let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
 	match File::open(path) {
@@ -617,6 +633,11 @@ fn upgrade(
 			return respond(&mut out, "401 Unauthorized", "", "a token is needed (?token=…)\n");
 		},
 	};
+	tracing::info!(
+		peer = %peer,
+		kind = if identity.is_some() { "tailscale" } else { "token" },
+		"web authentication accepted"
+	);
 	let socket = &server.socket;
 	// The daemon is there before the browser hears the upgrade succeed.
 	let upstream = if head.path == "/wire" {
@@ -715,7 +736,9 @@ fn proxy(
 	}
 	let _ = daemon.shutdown(Shutdown::Both);
 	writer.shutdown();
-	let _ = down.join();
+	if down.join().is_err() {
+		tracing::error!("web daemon relay panicked");
+	}
 	result
 }
 
@@ -729,6 +752,7 @@ fn forward(
 	let broken = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
 	let mut greeted = false;
 	while let Some(message) = browser.receive()? {
+		let _span = tracing::trace_span!("web_forward").entered();
 		let ws::Message::Binary(frame) = message else {
 			return Err(broken("the wire carries binary messages"));
 		};

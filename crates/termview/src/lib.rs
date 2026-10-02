@@ -30,6 +30,10 @@
 //! it), a tap clicks in a mouse-tracking program, a long press opens the
 //! menu.
 //!
+//! Profiling separates `grid_fit`, `grid_update`, `grid_paint` and
+//! `grid_images`; image uploads and evictions are debug diagnostics. No
+//! per-cell or per-row tracing is performed.
+//!
 //! [`Options::smooth_scroll`] enables pixel scrolling: trackpads and touch
 //! follow their deltas directly, while discrete wheel steps ease over
 //! successive frames. Off, or under Reduce Motion, deltas add up to whole
@@ -1097,6 +1101,7 @@ impl Grid {
 	/// would pile them up. A program on the screen (a command, a
 	/// full-screen app) is told every size as it comes.
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
+		let _span = tracing::trace_span!("grid_fit", id = self.id).entered();
 		let font = self.font;
 		if self.metrics.is_some_and(|m| m.font == font)
 			&& !term.size_untold()
@@ -1175,6 +1180,7 @@ impl Grid {
 	/// cursor and the back-to-live pill from `term`. It moves `term`'s
 	/// display offset to the rows the viewport needs.
 	pub fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+		let _span = tracing::trace_span!("grid_update", id = self.id).entered();
 		let Some(m) = self.metrics else {
 			return;
 		};
@@ -2038,6 +2044,7 @@ impl Grid {
 		term: Option<&mut Terminal>,
 		window: bool,
 	) -> bool {
+		let _span = tracing::trace_span!("grid_tick", id = self.id).entered();
 		self.window = window;
 		if let Some(term) = term {
 			// An overdue echo is judged on a frame, output or not.

@@ -82,6 +82,7 @@ impl Relocation {
 	/// Something that isn't this app holds the name, or the copy or a
 	/// rename failed (nothing changed then).
 	pub fn run(&self) -> Result<PathBuf, String> {
+		let _span = tracing::debug_span!("bundle_relocation").entered();
 		let home = stencil_platform::user::home().ok_or("Tern can't find your home folder.")?;
 		let dir = applications(Path::new("/Applications"), &home, writable)
 			.map_err(|e| format!("Can't create {}: {e}", home.join("Applications").display()))?;
@@ -113,8 +114,9 @@ impl Relocation {
 		if self.origin == Origin::Downloads
 			&& let Some(Err(error)) = stencil_platform::trash(std::slice::from_ref(&self.bundle)).pop()
 		{
-			eprintln!("tern: cannot move {} to the Trash: {error}", self.bundle.display());
+			tracing::warn!(path = %self.bundle.display(), error = %error, "cannot trash old bundle");
 		}
+		tracing::info!(path = %dest.display(), "bundle relocated");
 		Ok(dest)
 	}
 }
@@ -125,6 +127,7 @@ impl Relocation {
 /// `open` failed.
 #[cfg(target_os = "macos")]
 pub fn open(bundle: &Path) -> Result<(), String> {
+	let _span = tracing::debug_span!("bundle_open", path = %bundle.display()).entered();
 	let status = Command::new("/usr/bin/open")
 		.arg("-n")
 		.arg(bundle)
@@ -133,6 +136,7 @@ pub fn open(bundle: &Path) -> Result<(), String> {
 		.stderr(Stdio::null())
 		.status()
 		.map_err(|e| format!("Couldn't start {}: {e}", bundle.display()))?;
+	tracing::debug!(program = "open", status = %status, "bundle launcher exited");
 	if !status.success() {
 		return Err(format!("Couldn't start {} ({status}).", bundle.display()));
 	}
@@ -236,6 +240,7 @@ fn bundle_id(bundle: &Path) -> Option<String> {
 /// otherwise translocate the moved copy again.
 #[cfg(target_os = "macos")]
 fn ditto(from: &Path, to: &Path) -> Result<(), String> {
+	let _span = tracing::debug_span!("bundle_copy").entered();
 	let output = Command::new("/usr/bin/ditto")
 		.arg("--noqtn")
 		.arg(from)
@@ -244,6 +249,7 @@ fn ditto(from: &Path, to: &Path) -> Result<(), String> {
 		.stdout(Stdio::null())
 		.output()
 		.map_err(|e| format!("Couldn't copy Tern: {e}"))?;
+	tracing::debug!(program = "ditto", status = %output.status, "bundle copy exited");
 	if output.status.success() {
 		Ok(())
 	} else {
@@ -290,11 +296,13 @@ pub fn integrate() {
 	let spawned = std::thread::Builder::new()
 		.name(String::from("tern-integrate"))
 		.spawn(move || {
+			let _span = tracing::debug_span!("desktop_integration").entered();
 			register(&exe);
 			link(&exe);
+			tracing::info!("desktop integration ended");
 		});
 	if let Err(error) = spawned {
-		eprintln!("tern: cannot integrate with the desktop: {error}");
+		tracing::warn!(error = %error, "cannot start desktop integration");
 	}
 }
 
@@ -308,15 +316,17 @@ pub fn integrate() {
 	let spawned = std::thread::Builder::new()
 		.name(String::from("tern-integrate"))
 		.spawn(|| {
+			let _span = tracing::debug_span!("desktop_shell_integration").entered();
 			let app = stencil_platform::app_identity();
 			if let Err(error) =
 				stencil_platform::register_associations(app, stencil_window::associations())
 			{
-				eprintln!("tern: cannot register with the shell: {error}");
+				tracing::warn!(error = %error, "cannot register with the shell");
 			}
+			tracing::info!("shell integration ended");
 		});
 	if let Err(error) = spawned {
-		eprintln!("tern: cannot integrate with the shell: {error}");
+		tracing::warn!(error = %error, "cannot start shell integration");
 	}
 }
 
@@ -340,7 +350,7 @@ fn register(exe: &Path) {
 	}
 	if let Err(error) = stencil_platform::register_associations(app, stencil_window::associations())
 	{
-		eprintln!("tern: cannot register with the desktop: {error}");
+		tracing::warn!(error = %error, "cannot register with the desktop");
 	}
 }
 
@@ -365,7 +375,7 @@ fn link(exe: &Path) {
 		},
 	};
 	if let Err(error) = result {
-		eprintln!("tern: cannot link {} to {}: {error}", link.display(), exe.display());
+		tracing::warn!(path = %link.display(), error = %error, "cannot link desktop executable");
 	}
 }
 

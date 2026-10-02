@@ -317,6 +317,7 @@ impl Task for Decode {
 					return false;
 				},
 				Stage::Preview => {
+					let _span = tracing::debug_span!("image_preview_decode").entered();
 					self.stage = Stage::Decode;
 					let shift = preview_shift(self.size, self.target);
 					let at = Instant::now();
@@ -347,6 +348,8 @@ impl Task for Decode {
 					return false;
 				},
 				Stage::Decode => {
+					let _span =
+						tracing::debug_span!("image_full_decode", bytes = self.bytes.len()).entered();
 					let (format, at) = (self.format, Instant::now());
 					let full = match decode(format, &self.bytes, LIMITS) {
 						Ok(full) => full,

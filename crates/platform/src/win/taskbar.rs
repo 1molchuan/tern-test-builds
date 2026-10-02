@@ -118,8 +118,20 @@ impl Taskbar {
 			let list = unsafe {
 				CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
 			};
-			// SAFETY: `HrInit` is the documented first call on the object.
-			let list = list.ok().filter(|list| unsafe { list.HrInit() }.is_ok());
+			let list = match list {
+				// SAFETY: `HrInit` is the documented first call on the object.
+				Ok(list) => match unsafe { list.HrInit() } {
+					Ok(()) => Some(list),
+					Err(e) => {
+						tracing::warn!(error = %e, "cannot initialize the taskbar list");
+						None
+					},
+				},
+				Err(e) => {
+					tracing::warn!(error = %e, "cannot create the taskbar list");
+					None
+				},
+			};
 			self.list.replace(list);
 		}
 		self.show_progress(hwnd);
@@ -176,9 +188,13 @@ impl Taskbar {
 		unsafe {
 			if let Some(fraction) = fraction {
 				let done = (fraction.clamp(0.0, 1.0) * PROGRESS_TOTAL as f64).round() as u64;
-				let _ = list.SetProgressValue(ComHwnd(hwnd), done, PROGRESS_TOTAL);
+				if let Err(e) = list.SetProgressValue(ComHwnd(hwnd), done, PROGRESS_TOTAL) {
+					tracing::warn!(error = %e, "cannot set the taskbar progress value");
+				}
 			}
-			let _ = list.SetProgressState(ComHwnd(hwnd), state);
+			if let Err(e) = list.SetProgressState(ComHwnd(hwnd), state) {
+				tracing::warn!(error = %e, "cannot set the taskbar progress state");
+			}
 		}
 	}
 
@@ -202,7 +218,9 @@ impl Taskbar {
 			.map_or_else(ComPcwstr::null, |text| ComPcwstr(text.as_ptr()));
 		// SAFETY: `icon` is null or live, `description` is null or a
 		// NUL-terminated string outliving the call; the taskbar copies both.
-		let _ = unsafe { list.SetOverlayIcon(ComHwnd(hwnd), ComIcon(icon), description) };
+		if let Err(e) = unsafe { list.SetOverlayIcon(ComHwnd(hwnd), ComIcon(icon), description) } {
+			tracing::warn!(error = %e, "cannot set the taskbar overlay icon");
+		}
 		release(self.overlay.replace(icon));
 	}
 }
@@ -268,10 +286,15 @@ pub fn clear_recent_documents() {
 			CLSCTX_INPROC_SERVER,
 		)
 	};
-	if let Ok(destinations) = destinations {
-		// SAFETY: plain call on the object created above (the process's app
-		// id names the Jump List).
-		let _ = unsafe { destinations.RemoveAllDestinations() };
+	match destinations {
+		Ok(destinations) => {
+			// SAFETY: plain call on the object created above (the process's app
+			// id names the Jump List).
+			if let Err(e) = unsafe { destinations.RemoveAllDestinations() } {
+				tracing::debug!(error = %e, "cannot clear the jump list");
+			}
+		},
+		Err(e) => tracing::debug!(error = %e, "cannot create the jump list destinations"),
 	}
 }
 

@@ -22,6 +22,7 @@ stencil-text.workspace = true
 stencil-textbuf.workspace = true
 taffy.workspace = true
 tiny-skia.workspace = true
+tracing.workspace = true
 usvg.workspace = true
 web-time.workspace = true
 

@@ -330,13 +330,14 @@ fn mount_body(app: &mut Tern, id: u64, parent: NodeId, body: &str) {
 				files::refill(app, Sheet::Block(id));
 			}
 		});
-	app.ui.on(grip, EventKind::DblClick, move |app: &mut Tern, _| {
-		if let Some(m) = msg(app, id) {
-			m.height = None;
-			m.open = false;
-		}
-		sync_message(app, id);
-	});
+	app.ui
+		.on(grip, EventKind::DblClick, move |app: &mut Tern, _| {
+			if let Some(m) = msg(app, id) {
+				m.height = None;
+				m.open = false;
+			}
+			sync_message(app, id);
+		});
 	if let Some(m) = msg(app, id) {
 		m.body = Some(r.body);
 		m.more = Some(r.more);
@@ -650,11 +651,10 @@ pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
 		ui!(&mut app.ui, row => <span class="s">{c.subject.clone()}</span>);
 		ui!(&mut app.ui, row => <span class="h">{short(&c.id).to_owned()}</span>);
 		let commit = c.id.clone();
-		app.ui
-			.on(row, EventKind::Click, move |app: &mut Tern, _| {
-				git::with_repo(app, id, |repo, _| repo.select_commit(&commit, false, false));
-				app.render();
-			});
+		app.ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
+			git::with_repo(app, id, |repo, _| repo.select_commit(&commit, false, false));
+			app.render();
+		});
 	}
 	match &f.range {
 		Some(range) => {

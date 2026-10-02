@@ -18,6 +18,7 @@
 #[cfg(target_arch = "wasm32")]
 use std::collections::VecDeque;
 use std::{
+	borrow::Cow,
 	cell::RefCell,
 	hash::{Hash, Hasher},
 	rc::Rc,
@@ -184,7 +185,16 @@ thread_local! {
 	static RASTERS: RefCell<Rasterizer> = RefCell::new(Rasterizer::new());
 	/// The page fonts for diagrams drawn on this thread ([`diagram_raster`],
 	/// [`diagram_svg`]).
-	static FONTS: Fonts = Fonts::from_data(fonts::files().filter_map(Result::ok));
+	static FONTS: Fonts = Fonts::from_data(page_fonts());
+}
+
+/// The page fonts' bytes, skipping (and logging) unreadable files.
+fn page_fonts() -> impl Iterator<Item = Cow<'static, [u8]>> {
+	fonts::files().filter_map(|font| {
+		font
+			.inspect_err(|e| tracing::warn!(error = %e, "cannot read a page font for diagrams"))
+			.ok()
+	})
 }
 
 /// Largest copied raster, in pixels ([`diagram_raster`]).
@@ -336,21 +346,21 @@ struct Jobs {
 impl Jobs {
 	/// Loads the page fonts (unreadable files are skipped).
 	fn new() -> Self {
-		Self {
-			fonts:  Fonts::from_data(fonts::files().filter_map(Result::ok)),
-			parsed: FxHashMap::default(),
-		}
+		Self { fonts: Fonts::from_data(page_fonts()), parsed: FxHashMap::default() }
 	}
 
 	/// Runs `job`.
 	fn run(&mut self, job: Job) -> Done {
 		match job {
 			Job::Raster { key, source, diagram, scale, size } => {
+				let _span =
+					tracing::trace_span!("diagram_raster", width = size[0], height = size[1]).entered();
 				let fonts = &self.fonts;
-				let tree = self
-					.parsed
-					.entry(source)
-					.or_insert_with(|| Parsed::new(&diagram, fonts).ok());
+				let tree = self.parsed.entry(source).or_insert_with(|| {
+					Parsed::new(&diagram, fonts)
+						.inspect_err(|e| tracing::debug!(error = %e, "cannot parse a diagram"))
+						.ok()
+				});
 				let pixels = tree.as_ref().and_then(|tree| draw(tree, scale, size));
 				Done::Raster { key, size, pixels }
 			},
@@ -377,7 +387,7 @@ impl Worker {
 		let (jobs, requests) = kanal::unbounded::<Job>();
 		let (finished, done) = kanal::unbounded();
 		thread::Builder::new()
-			.name("diagram raster".to_owned())
+			.name("stencil-diagram-raster".to_owned())
 			.spawn(move || work(&requests, &finished))
 			.expect("the OS starts the diagram raster thread");
 		Self { jobs, done }
@@ -475,15 +485,21 @@ fn prefetch(source: &Arc<str>, theme: Theme) {
 	}
 	RASTERS.with_borrow_mut(|r| {
 		// A gone worker only loses the head start.
-		let _ = r
+		if !r
 			.worker
-			.send(Job::Render { source: Arc::clone(source), theme: other });
+			.send(Job::Render { source: Arc::clone(source), theme: other })
+		{
+			tracing::debug!("the diagram worker is gone, no prefetch");
+		}
 	});
 }
 
 /// Rasterizes `tree` at `scale` into `size` premultiplied pixels.
 fn draw(tree: &Parsed, scale: f32, size: [u32; 2]) -> Option<Vec<PremulRgba8>> {
-	let raster = tree.rasterize(scale).ok()?;
+	let raster = tree
+		.rasterize(scale)
+		.inspect_err(|e| tracing::debug!(error = %e, "cannot rasterize a diagram"))
+		.ok()?;
 	if [raster.width, raster.height] == size {
 		return Some(raster.pixels);
 	}
@@ -537,7 +553,13 @@ fn diagram(source: &str, theme: Theme) -> Option<Arc<Diagram>> {
 
 /// Renders `source` with merman for `theme`.
 fn render(source: &str, theme: Theme) -> Option<Diagram> {
-	stencil_diagram::render(source, diagram_theme(theme)).ok()
+	let _span = tracing::trace_span!("diagram_render", bytes = source.len()).entered();
+	let rendered = stencil_diagram::render(source, diagram_theme(theme)).ok();
+	if rendered.is_none() {
+		// The error may quote the user's source: only its size is logged.
+		tracing::debug!(bytes = source.len(), "a diagram does not render");
+	}
+	rendered
 }
 
 /// Pixel extent of `len` CSS px at `scale` (as [`Parsed::rasterize`] sizes

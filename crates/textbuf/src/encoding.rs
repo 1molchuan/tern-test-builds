@@ -523,12 +523,16 @@ pub struct Decoded {
 /// Decodes a whole file, detecting its encoding.
 #[must_use]
 pub fn decode(bytes: &[u8]) -> Decoded {
+	let _decode = tracing::debug_span!("decode", bytes = bytes.len()).entered();
 	let mut dec = Decoder::new();
 	let mut b = Builder::new();
-	match dec.feed(bytes, true) {
-		Ok(text) => b.push(text),
-		Err(Restart) => return decode_as(bytes, WINDOWS_1252),
+	if let Ok(text) = dec.feed(bytes, true) {
+		b.push(text);
+	} else {
+		tracing::debug!(encoding = WINDOWS_1252.name(), "not UTF-8; decoding again");
+		return decode_as(bytes, WINDOWS_1252);
 	}
+	tracing::debug!(encoding = dec.encoding().name(), lossy = dec.lossy(), "file decoded");
 	let lossy = dec.lossy();
 	Decoded { rope: b.finish(), meta: dec.finish(), lossy }
 }
@@ -536,12 +540,14 @@ pub fn decode(bytes: &[u8]) -> Decoded {
 /// Decodes a whole file as `encoding` ("Reopen with Encoding").
 #[must_use]
 pub fn decode_as(bytes: &[u8], encoding: &'static Encoding) -> Decoded {
+	let _decode = tracing::debug_span!("decode", bytes = bytes.len()).entered();
 	let mut dec = Decoder::with_encoding(encoding);
 	let mut b = Builder::new();
 	b.push(
 		dec.feed(bytes, true)
 			.expect("a fixed encoding never restarts"),
 	);
+	tracing::debug!(encoding = encoding.name(), lossy = dec.lossy(), "file decoded");
 	let lossy = dec.lossy();
 	Decoded { rope: b.finish(), meta: dec.finish(), lossy }
 }

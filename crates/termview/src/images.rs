@@ -54,6 +54,7 @@ impl Uploads {
 		m: Metrics,
 		tops: &[f32],
 	) -> Vec<Picture> {
+		let _span = tracing::trace_span!("grid_images", count = layers.len()).entered();
 		let mut kept = Vec::with_capacity(layers.len());
 		let mut pictures = Vec::with_capacity(layers.len());
 		for view in layers {
@@ -79,6 +80,16 @@ impl Uploads {
 			}
 			pictures.push(picture(view, key, cell, m, tops));
 		}
+		if tracing::enabled!(tracing::Level::DEBUG) {
+			let count = self
+				.0
+				.iter()
+				.filter(|old| !kept.iter().any(|u| u.key == old.key))
+				.count();
+			if count != 0 {
+				tracing::debug!(count, "terminal image uploads evicted");
+			}
+		}
 		for old in self.0.drain(..) {
 			if !kept.iter().any(|u| u.key == old.key) {
 				ui.remove_image(old.key);
@@ -91,6 +102,14 @@ impl Uploads {
 
 /// Uploads the current frame of `view`'s image, premultiplied.
 fn upload<A: 'static>(ui: &mut Ui<A>, view: &PlacementView) -> ImageKey {
+	let _span = tracing::debug_span!("grid_image_upload", bytes = view.pixels.len()).entered();
+	tracing::debug!(
+		id = view.image_internal_id,
+		bytes = view.pixels.len(),
+		width = view.image_width,
+		height = view.image_height,
+		"uploading terminal image"
+	);
 	let pixels: Vec<PremulRgba8> = view
 		.pixels
 		.as_chunks::<4>()

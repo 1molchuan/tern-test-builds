@@ -260,6 +260,7 @@ fn acquire(shared: &Shared) {
 		};
 		shared.system.requesting.set(false);
 		let Some(sentinel) = sentinel else {
+			tracing::debug!("the browser refused the screen wake lock");
 			return;
 		};
 		if shared.system.keep.get() {
@@ -298,7 +299,9 @@ fn accent_change(shared: &Shared, _event: &web_sys::Event) {
 /// `screen` reported a change (Window Management API):
 /// [`Event::DisplaysChanged`].
 fn screen_change(shared: &Shared, _event: &web_sys::Event) {
-	shared.system.scale.set(shared.window.device_pixel_ratio());
+	let scale = shared.window.device_pixel_ratio();
+	shared.system.scale.set(scale);
+	tracing::debug!(scale, "display changed");
 	shared.dispatch(Event::DisplaysChanged);
 }
 
@@ -309,6 +312,7 @@ fn window_resize(shared: &Shared, _event: &web_sys::Event) {
 	#[expect(clippy::float_cmp, reason = "exact change detection of the same source value")]
 	let changed = shared.system.scale.replace(scale) != scale;
 	if changed {
+		tracing::debug!(scale, "display changed");
 		shared.dispatch(Event::DisplaysChanged);
 	}
 }

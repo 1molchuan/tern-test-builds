@@ -334,8 +334,9 @@ pub fn bands(
 
 #[cfg(test)]
 mod tests {
-	use super::*;
 	use stencil_git::model::{DiffRequest, Hunk, Line, Scope};
+
+	use super::*;
 
 	/// A line numbered `no` reading `text`.
 	fn line(no: u32, text: &str) -> Line {

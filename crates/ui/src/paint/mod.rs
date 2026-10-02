@@ -366,6 +366,7 @@ fn update(
 	changed: &[NodeId],
 ) -> Option<Key> {
 	let key = plan_key(doc);
+	let _span = tracing::trace_span!("paint_order", count = changed.len()).entered();
 	match (built, key) {
 		(Some(built), Some(key)) if built == key => {},
 		(Some(built), Some(key))
@@ -514,6 +515,7 @@ fn invalidate(doc: &mut Document, frame: u64) {
 /// Rebuilds [`PaintState::scene`], rasterizing and uploading images on first
 /// use.
 pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
+	let _span = tracing::trace_span!("display_list").entered();
 	doc.paint.frame += 1;
 	let frame = doc.paint.frame;
 	invalidate(doc, frame);

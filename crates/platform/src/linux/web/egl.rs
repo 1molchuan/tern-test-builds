@@ -31,6 +31,7 @@ api! {
 		fn eglGetCurrentContext() -> *mut c_void;
 		fn eglGetCurrentDisplay() -> *mut c_void;
 		fn eglGetCurrentSurface(Int) -> *mut c_void;
+		fn eglGetError() -> Int;
 	}
 }
 
@@ -150,23 +151,41 @@ pub fn display(wl_display: *mut c_void) -> Option<*mut c_void> {
 
 /// Opens EGL on `wl_display`.
 fn open(wl_display: *mut c_void) -> Option<State> {
-	let lib = Library::open(&[c"libEGL.so.1", c"libEGL.so"])?;
-	let egl = Egl::load(lib).ok()?;
+	let Some(lib) = Library::open(&[c"libEGL.so.1", c"libEGL.so"]) else {
+		tracing::warn!("libEGL is not installed, GPU frames are not available");
+		return None;
+	};
+	let egl = match Egl::load(lib) {
+		Ok(egl) => egl,
+		Err(e) => {
+			tracing::warn!(error = %e, "libEGL lacks functions, GPU frames are not available");
+			return None;
+		},
+	};
 	let proc = |name: &CStr| {
 		// SAFETY: a NUL-terminated name.
 		let f = unsafe { (egl.eglGetProcAddress)(name.as_ptr()) };
 		(!f.is_null()).then_some(f)
 	};
-	let get_display = proc(c"eglGetPlatformDisplayEXT")?;
+	let Some(get_display) = proc(c"eglGetPlatformDisplayEXT") else {
+		tracing::warn!("EGL has no eglGetPlatformDisplayEXT, GPU frames are not available");
+		return None;
+	};
 	// SAFETY: the function `eglGetProcAddress` returned for this name.
 	let get_display: GetPlatformDisplay = unsafe { std::mem::transmute(get_display) };
 	// SAFETY: a live `wl_display`; no attributes.
 	let display = unsafe { get_display(PLATFORM_WAYLAND, wl_display, std::ptr::null()) };
 	if display.is_null() {
+		// SAFETY: `eglGetError` takes no arguments.
+		let code = unsafe { (egl.eglGetError)() };
+		tracing::error!(code = %format_args!("{code:#x}"), "cannot get an EGL display on Wayland");
 		return None;
 	}
 	// SAFETY: a display EGL returned.
 	if unsafe { (egl.eglInitialize)(display, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
+		// SAFETY: as above.
+		let code = unsafe { (egl.eglGetError)() };
+		tracing::error!(code = %format_args!("{code:#x}"), "cannot initialize EGL");
 		return None;
 	}
 	// SAFETY: an initialized display; the string is NUL-terminated.
@@ -175,8 +194,10 @@ fn open(wl_display: *mut c_void) -> Option<State> {
 		.into_owned();
 	let has = |name: &str| extensions.split(' ').any(|e| e == name);
 	if !has("EGL_EXT_image_dma_buf_import") || !has("EGL_EXT_image_dma_buf_import_modifiers") {
+		tracing::warn!("EGL cannot import GPU buffers with modifiers, no GPU frames");
 		return None;
 	}
+	tracing::debug!("EGL opened on the Wayland display");
 	Some(State { egl, display, reader: OnceCell::new() })
 }
 
@@ -188,15 +209,33 @@ fn reader(state: &State) -> Option<Reader> {
 		let f = unsafe { (egl.eglGetProcAddress)(name.as_ptr()) };
 		(!f.is_null()).then_some(f)
 	};
+	let (Some(create), Some(destroy), Some(target)) = (
+		proc(c"eglCreateImageKHR"),
+		proc(c"eglDestroyImageKHR"),
+		proc(c"glEGLImageTargetTexture2DOES"),
+	) else {
+		tracing::warn!("EGL lacks the image functions, GPU frames cannot be read back");
+		return None;
+	};
 	// SAFETY: functions `eglGetProcAddress` returned for these names.
 	let (create, destroy, target) = unsafe {
 		(
-			std::mem::transmute::<*mut c_void, CreateImage>(proc(c"eglCreateImageKHR")?),
-			std::mem::transmute::<*mut c_void, DestroyImage>(proc(c"eglDestroyImageKHR")?),
-			std::mem::transmute::<*mut c_void, ImageTarget>(proc(c"glEGLImageTargetTexture2DOES")?),
+			std::mem::transmute::<*mut c_void, CreateImage>(create),
+			std::mem::transmute::<*mut c_void, DestroyImage>(destroy),
+			std::mem::transmute::<*mut c_void, ImageTarget>(target),
 		)
 	};
-	let gl = Gl::load(Library::open(&[c"libGLESv2.so.2", c"libGLESv2.so"])?).ok()?;
+	let Some(gles) = Library::open(&[c"libGLESv2.so.2", c"libGLESv2.so"]) else {
+		tracing::warn!("libGLESv2 is not installed, GPU frames cannot be read back");
+		return None;
+	};
+	let gl = match Gl::load(gles) {
+		Ok(gl) => gl,
+		Err(e) => {
+			tracing::warn!(error = %e, "libGLESv2 lacks functions, GPU frames cannot be read back");
+			return None;
+		},
+	};
 	let attributes = [CONTEXT_CLIENT_VERSION, 2, NONE];
 	// SAFETY: an initialized display; no config (`EGL_KHR_no_config_context`,
 	// surfaceless), no sharing.
@@ -209,12 +248,36 @@ fn reader(state: &State) -> Option<Reader> {
 			attributes.as_ptr(),
 		)
 	};
-	(!context.is_null()).then_some(Reader { gl, context, create, destroy, target })
+	if context.is_null() {
+		// SAFETY: `eglGetError` takes no arguments.
+		let code = unsafe { (egl.eglGetError)() };
+		tracing::error!(code = %format_args!("{code:#x}"), "cannot create the GLES context");
+		return None;
+	}
+	Some(Reader { gl, context, create, destroy, target })
+}
+
+/// Logs the first failure to read a GPU frame back (they repeat per frame
+/// while the cause lasts).
+fn read_failed(egl: &Egl, step: &'static str) {
+	static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+	if LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+		return;
+	}
+	// SAFETY: `eglGetError` takes no arguments.
+	let code = unsafe { (egl.eglGetError)() };
+	tracing::error!(
+		code = %format_args!("{code:#x}"),
+		step,
+		"cannot read a GPU frame back (further failures are not logged)"
+	);
 }
 
 /// `frame`'s pixels as premultiplied RGBA, read back on the GPU; `None`
 /// without EGL or when the driver cannot import it.
 pub fn read_back(frame: &Dmabuf) -> Option<WebViewSnapshot> {
+	let _span =
+		tracing::trace_span!("egl_read_back", width = frame.width, height = frame.height).entered();
 	STATE.with(|cell| {
 		let state = cell.get()?.as_ref()?;
 		let reader = state.reader.get_or_init(|| reader(state)).as_ref()?;
@@ -266,6 +329,7 @@ fn read(state: &State, reader: &Reader, frame: &Dmabuf) -> Option<WebViewSnapsho
 			reader.context,
 		) == 0
 		{
+			read_failed(egl, "make current");
 			return None;
 		}
 		let image = (reader.create)(
@@ -276,6 +340,9 @@ fn read(state: &State, reader: &Reader, frame: &Dmabuf) -> Option<WebViewSnapsho
 			attributes.as_ptr(),
 		);
 		let mut ok = !image.is_null();
+		if !ok {
+			read_failed(egl, "create image");
+		}
 		if ok {
 			let (mut texture, mut framebuffer) = (0, 0);
 			(gl.glGenTextures)(1, &mut texture);
@@ -285,6 +352,9 @@ fn read(state: &State, reader: &Reader, frame: &Dmabuf) -> Option<WebViewSnapsho
 			(gl.glBindFramebuffer)(FRAMEBUFFER, framebuffer);
 			(gl.glFramebufferTexture2D)(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, texture, 0);
 			ok = (gl.glCheckFramebufferStatus)(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE;
+			if !ok {
+				read_failed(egl, "framebuffer incomplete");
+			}
 			if ok {
 				(gl.glPixelStorei)(PACK_ALIGNMENT, 1);
 				(gl.glReadPixels)(

@@ -92,6 +92,7 @@ struct Lane<'a> {
 /// `head` is the checked-out commit id, whose first-parent chain is pinned
 /// to lane 0 even when other branches have newer commits.
 pub fn layout(commits: &[Commit], head: Option<&str>) -> Layout {
+	let _span = tracing::debug_span!("graph_layout", commits = commits.len()).entered();
 	let trunk = trunk(commits, head);
 	let trunk_end = trunk.iter().rposition(|&on| on);
 	let mut lanes: Vec<Option<Lane<'_>>> = Vec::new();

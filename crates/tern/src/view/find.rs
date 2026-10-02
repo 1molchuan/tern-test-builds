@@ -253,6 +253,7 @@ fn unmark(app: &mut Tern, id: u64) {
 /// Marks the query in pane `id` and collects its matches; false without a
 /// running program.
 fn search(app: &mut Tern, id: u64) -> bool {
+	let _span = tracing::trace_span!("pane_find", id).entered();
 	let query = app.ui.input_value(app.find.input).to_owned();
 	let marker = (!query.is_empty())
 		.then(|| Marker::itext(&query, 1).ok())

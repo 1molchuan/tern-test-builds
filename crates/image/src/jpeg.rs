@@ -76,6 +76,7 @@ pub fn decode_reduced(
 	if format != Format::Jpeg {
 		return Ok(None);
 	}
+	let _span = tracing::debug_span!("decode_reduced", bytes = bytes.len(), shift).entered();
 	reduced(bytes, limits, shift, true)
 }
 
@@ -114,8 +115,11 @@ fn reduced(
 	};
 	let orientation = walk.orientation();
 	#[cfg(target_vendor = "apple")]
-	if hardware && let Some(bitmap) = imageio(bytes, &frame, shift) {
-		return Ok(Some(Reduced { bitmap: orient(bitmap, orientation), shift }));
+	if hardware {
+		if let Some(bitmap) = imageio(bytes, &frame, shift) {
+			return Ok(Some(Reduced { bitmap: orient(bitmap, orientation), shift }));
+		}
+		tracing::debug!(shift, "ImageIO cannot decode this JPEG reduced: decoding in software");
 	}
 	#[cfg(not(target_vendor = "apple"))]
 	let _ = hardware;
@@ -201,7 +205,9 @@ pub fn thumbnail(format: Format, bytes: &[u8]) -> Option<Bitmap> {
 	let exif = exif::parse(block);
 	let thumb = block.get(exif.thumbnail?)?;
 	let limits = Limits { side: 2048, pixels: 2048 * 2048 };
-	let small = crate::decode(Format::Jpeg, thumb, limits).ok()?;
+	let small = crate::decode(Format::Jpeg, thumb, limits)
+		.inspect_err(|e| tracing::debug!(error = %e, "cannot decode the EXIF thumbnail"))
+		.ok()?;
 	let orientation = exif.orientation.unwrap_or_default();
 	let small = orient(small, orientation);
 	let (w, h) = orientation.display_size(frame.width as u32, frame.height as u32);
@@ -1042,7 +1048,12 @@ fn sequential(
 		std::thread::scope(|scope| {
 			let spawned: Vec<_> = jobs
 				.into_iter()
-				.map(|job| scope.spawn(move || run(job)))
+				.map(|job| {
+					std::thread::Builder::new()
+						.name("stencil-jpeg-band".into())
+						.spawn_scoped(scope, move || run(job))
+						.expect("failed to spawn thread")
+				})
 				.collect();
 			let mut result = run(head);
 			for handle in spawned {
@@ -1335,7 +1346,10 @@ fn to_rgba(frame: &Frame, planes: &[Plane], shift: u32, rgb: bool) -> Bitmap {
 			if i + 1 == threads {
 				convert(planes, rgb, w, y0, out);
 			} else {
-				scope.spawn(move || convert(planes, rgb, w, y0, out));
+				std::thread::Builder::new()
+					.name("stencil-jpeg-convert".into())
+					.spawn_scoped(scope, move || convert(planes, rgb, w, y0, out))
+					.expect("failed to spawn thread");
 			}
 		}
 	});

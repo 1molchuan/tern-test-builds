@@ -15,6 +15,7 @@ pub fn open_url(url: &str) -> Result<(), HostError> {
 	let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) else {
 		return Err(HostError::Failed(format!("not a URL: {url}")));
 	};
+	tracing::debug!("opening a url with another app");
 	let options = NSDictionary::<NSString, AnyObject>::new();
 	// SAFETY: `openURL:options:completionHandler:` takes a URL, an options
 	// dictionary and an optional completion block.

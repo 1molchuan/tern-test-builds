@@ -176,11 +176,13 @@ impl Drop for Avatars {
 fn fetch_loop(shared: &Shared) {
 	// One agent per thread keeps connections to the few avatar hosts alive.
 	let agent = http_agent(TIMEOUT);
+	tracing::debug!("avatar fetcher started");
 	loop {
 		let request = {
 			let mut queue = shared.queue.lock();
 			loop {
 				if *shared.closed.lock() {
+					tracing::debug!("avatar fetcher stopped");
 					return;
 				}
 				if let Some(request) = queue.pop_front() {
@@ -247,16 +249,21 @@ fn resolve(shared: &Shared, agent: &ureq::Agent, request: &Request) -> Option<Av
 	};
 	match lookup {
 		Lookup::Found(bytes) => {
-			let avatar = decode(&bytes)?;
+			let Some(avatar) = decode(&bytes) else {
+				tracing::warn!(bytes = bytes.len(), "cannot decode a downloaded avatar");
+				return None;
+			};
 			if let Some(dir) = &shared.dir {
 				store_cached(dir, &key, &avatar);
 			}
 			Some(avatar)
 		},
 		Lookup::Missing => {
-			if let Some(dir) = &shared.dir {
-				let _ = std::fs::create_dir_all(dir)
-					.and_then(|()| std::fs::write(dir.join(format!("{miss_key}.none")), b""));
+			if let Some(dir) = &shared.dir
+				&& let Err(error) = std::fs::create_dir_all(dir)
+					.and_then(|()| std::fs::write(dir.join(format!("{miss_key}.none")), b""))
+			{
+				tracing::warn!(dir = %dir.display(), error = %error, "cannot write a miss marker");
 			}
 			None
 		},
@@ -362,7 +369,11 @@ fn lookup_github(
 			lookup_image(shared, agent, &format!("{avatar}{separator}s={SIZE}"))
 		},
 		403 | 429 => {
-			shared.session.lock().github_blocked = true;
+			let mut session = shared.session.lock();
+			if !session.github_blocked {
+				tracing::warn!(status, "github refused avatar lookups; stopping them this session");
+			}
+			session.github_blocked = true;
 			Lookup::Failed
 		},
 		404 | 409 | 422 | 451 => {
@@ -381,6 +392,8 @@ fn get(
 	url: &str,
 	headers: &[(&str, &str)],
 ) -> Option<(u16, Vec<u8>)> {
+	let started = Instant::now();
+	let host = crate::ai::url_host(url);
 	let mut request = agent.get(url);
 	for (name, value) in headers {
 		request = request.header(*name, *value);
@@ -395,7 +408,22 @@ fn get(
 		Ok((status, body))
 	});
 	result
-		.inspect_err(|_| {
+		.inspect(|(status, body)| {
+			tracing::debug!(
+				host,
+				status,
+				bytes = body.len(),
+				elapsed = ?started.elapsed(),
+				"avatar request answered"
+			);
+		})
+		.inspect_err(|error| {
+			tracing::debug!(
+				host,
+				error = %error,
+				pause = ?OFFLINE_PAUSE,
+				"avatar request failed; pausing the network"
+			);
 			shared.session.lock().offline_until = Some(Instant::now() + OFFLINE_PAUSE);
 		})
 		.ok()
@@ -463,9 +491,12 @@ fn load_cached(dir: &Path, key: &str) -> Option<Avatar> {
 /// refetch.
 fn store_cached(dir: &Path, key: &str, avatar: &Avatar) {
 	let tmp = dir.join(format!("{key}.rgba.tmp"));
-	let _ = std::fs::create_dir_all(dir)
+	if let Err(error) = std::fs::create_dir_all(dir)
 		.and_then(|()| std::fs::write(&tmp, bytemuck::cast_slice(&avatar.pixels)))
-		.and_then(|()| std::fs::rename(&tmp, dir.join(format!("{key}.rgba"))));
+		.and_then(|()| std::fs::rename(&tmp, dir.join(format!("{key}.rgba"))))
+	{
+		tracing::warn!(dir = %dir.display(), error = %error, "cannot cache an avatar");
+	}
 }
 
 /// Whether the miss marker at `path` exists and is younger than
@@ -586,8 +617,8 @@ mod tests {
 		/// Creates `git-avatars-<tag>-<pid>-<nanos>`.
 		fn new(tag: &str) -> Self {
 			let nanos = jiff::Timestamp::now().as_nanosecond();
-			let dir = std::env::temp_dir()
-				.join(format!("git-avatars-{tag}-{}-{nanos}", std::process::id()));
+			let dir =
+				std::env::temp_dir().join(format!("git-avatars-{tag}-{}-{nanos}", std::process::id()));
 			std::fs::create_dir_all(&dir).unwrap();
 			Self(dir)
 		}

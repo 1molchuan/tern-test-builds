@@ -10,7 +10,9 @@ use std::{
 
 use portable_pty::Child;
 use windows_sys::Win32::{
-	Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE},
+	Foundation::{
+		DUPLICATE_SAME_ACCESS, DuplicateHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_FAILED,
+	},
 	System::{
 		Diagnostics::ToolHelp::{
 			CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -54,7 +56,12 @@ pub(super) fn watch_exit(child: &dyn Child, wake: impl Fn() + Send + 'static) ->
 		.name("term-pty-exit".into())
 		.spawn(move || {
 			// SAFETY: a live process handle this thread owns.
-			unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
+			let result = unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
+			if result == WAIT_FAILED {
+				tracing::warn!(error = %io::Error::last_os_error(), "pty exit watcher failed");
+			} else {
+				tracing::debug!("pty exit watcher observed program exit");
+			}
 			wake();
 		})?;
 	Ok(())

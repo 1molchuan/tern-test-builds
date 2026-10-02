@@ -956,6 +956,7 @@ pub struct PaneState {
 impl State {
 	/// The state file's bytes.
 	pub fn encode(&self) -> Vec<u8> {
+		let _span = tracing::debug_span!("daemon_state_encode", count = self.panes.len()).entered();
 		let mut e = Enc(Vec::with_capacity(self.size()));
 		e.0.extend_from_slice(STATE_MAGIC);
 		e.u64(self.next_block);
@@ -988,6 +989,7 @@ impl State {
 	/// When they are not a state file of this format version or the four
 	/// before (whose one structure becomes the first window's).
 	pub fn decode(bytes: &[u8]) -> Result<Self, Malformed> {
+		let _span = tracing::debug_span!("daemon_state_decode", bytes = bytes.len()).entered();
 		let mut d = Dec { buf: bytes, at: 0 };
 		let (windows, surfaces, prompts, args) = match d.take(4)? {
 			magic if magic == STATE_MAGIC => (true, true, true, true),
@@ -1131,6 +1133,7 @@ impl std::error::Error for Malformed {}
 impl Request {
 	/// The message as a frame payload.
 	pub fn encode(&self) -> Vec<u8> {
+		let _span = tracing::trace_span!("daemon_wire_encode").entered();
 		let mut e = Enc::default();
 		match self {
 			Self::Hello { version, identity, kind, window } => {
@@ -1310,6 +1313,7 @@ impl Request {
 	/// # Errors
 	/// When the payload is truncated, has trailing bytes or an unknown tag.
 	pub fn decode(payload: &[u8]) -> Result<Self, Malformed> {
+		let _span = tracing::trace_span!("daemon_wire_decode", bytes = payload.len()).entered();
 		let mut d = Dec { buf: payload, at: 0 };
 		let message = match d.u8()? {
 			// A version-1 window's hello ends after the version, a version-2
@@ -1452,6 +1456,7 @@ impl Request {
 impl Reply {
 	/// The message as a frame payload.
 	pub fn encode(&self) -> Vec<u8> {
+		let _span = tracing::trace_span!("daemon_wire_encode").entered();
 		let mut e = Enc::default();
 		match self {
 			Self::Welcome { ids, layout, panes, identity, conn, build } => {
@@ -1635,6 +1640,7 @@ impl Reply {
 	/// # Errors
 	/// When the payload is truncated, has trailing bytes or an unknown tag.
 	pub fn decode(payload: &[u8]) -> Result<Self, Malformed> {
+		let _span = tracing::trace_span!("daemon_wire_decode", bytes = payload.len()).entered();
 		let mut d = Dec { buf: payload, at: 0 };
 		let message = match d.u8()? {
 			0 => Self::Welcome {
