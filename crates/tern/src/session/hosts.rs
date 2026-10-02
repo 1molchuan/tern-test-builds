@@ -718,10 +718,11 @@ impl Session {
 		host.state = HostState::Connecting;
 		let tx = self.attempts.tx.clone();
 		let wake = self.wake.clone();
+		let options = remote::Options { window: self.window_key.clone(), ..remote::Options::default() };
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-connect"))
 			.spawn(move || {
-				let result = remote::connect(&spec);
+				let result = remote::connect_with(&spec, &options);
 				let _ = tx.send(Attempt { host: id, result });
 				if let Some(wake) = wake {
 					wake();

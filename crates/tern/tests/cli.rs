@@ -87,7 +87,8 @@ fn command(socket: &Path, args: &[&str]) -> Command {
 		.args(args)
 		.env("TERN_DAEMON_SOCKET", socket)
 		.env_remove("TERN_PANE_SOCKET")
-		.env_remove("TERN_WINDOW_SOCKET");
+		.env_remove("TERN_WINDOW_SOCKET")
+		.env_remove("TERN_WINDOW_KEY");
 	command
 }
 
@@ -161,6 +162,7 @@ impl Feed {
 			.env("TERN_DAEMON_SOCKET", socket)
 			.env_remove("TERN_PANE_SOCKET")
 			.env_remove("TERN_WINDOW_SOCKET")
+			.env_remove("TERN_WINDOW_KEY")
 			.stdout(Stdio::piped())
 			.spawn()
 			.expect("tern events runs");

@@ -30,6 +30,9 @@ const FONT_STEP: u16 = 1;
 pub enum Command {
 	/// Open a tab in the focused pane's directory.
 	NewTab,
+	/// Open another window with sessions of its own, kept apart from this
+	/// window's by the session daemon ([`super::windows`]).
+	NewWindow,
 	/// Open the palette's session switcher.
 	SwitchSession,
 	/// Create a session with a random name and switch to it.
@@ -297,8 +300,9 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 146] = [
+	pub const ALL: [Self; 147] = [
 		Self::NewTab,
+		Self::NewWindow,
 		Self::SwitchSession,
 		Self::NewSession,
 		Self::RenameSession,
@@ -450,6 +454,7 @@ impl Command {
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::NewTab => "New tab",
+			Self::NewWindow => "New window",
 			Self::SwitchSession => "Switch session…",
 			Self::NewSession => "New session",
 			Self::RenameSession => "Rename session…",
@@ -602,6 +607,7 @@ impl Command {
 	pub const fn id(self) -> &'static str {
 		match self {
 			Self::NewTab => "new_tab",
+			Self::NewWindow => "new_window",
 			Self::SwitchSession => "switch_session",
 			Self::NewSession => "new_session",
 			Self::RenameSession => "rename_session",
@@ -795,7 +801,7 @@ impl Command {
 	/// Palette icon.
 	pub const fn icon(self) -> Icon {
 		match self {
-			Self::NewTab => Icon::Plus,
+			Self::NewTab | Self::NewWindow => Icon::Plus,
 			Self::SwitchSession => Icon::Layers,
 			Self::NewSession => Icon::Plus,
 			Self::RenameSession => Icon::Pen,
@@ -954,6 +960,7 @@ impl Command {
 			Self::RestartSessionDaemon => false,
 			// Only where this machine's processes can be read.
 			Self::NewProcessBlock => stencil_procs::SUPPORTED,
+			Self::NewWindow => super::windows::can_open(app),
 			_ => true,
 		}
 	}
@@ -987,6 +994,10 @@ impl Command {
 		let font = s.settings.font_size;
 		match self {
 			Self::NewTab => s.new_tab(),
+			Self::NewWindow => {
+				palette::close(app);
+				super::windows::request(app);
+			},
 			Self::SwitchSession => {
 				palette::open_scope(app, palette::Scope::Sessions);
 				return;

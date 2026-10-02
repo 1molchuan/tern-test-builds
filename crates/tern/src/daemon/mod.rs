@@ -17,6 +17,19 @@
 //! structure a window sent (sessions, tabs, splits, the session and tab
 //! each showed), opaque JSON it hands to the next window.
 //!
+//! # Windows
+//!
+//! Each window says hello with its window key (empty for the first; a
+//! process's other windows are numbered from 2), and each key has a
+//! structure and panes of its own: a pane belongs to the key of the client
+//! that started it (else of the structure naming it), and its screens,
+//! output and exits reach only that key's windows. Two windows of one key
+//! (two processes, a browser tab) mirror each other as before. The first
+//! window's welcome lists the keys whose structures no window shows
+//! (`"windows"` in its structure) for it to open again at launch; a key
+//! whose structure lost its last pane is forgotten. Panes learn their key
+//! (`TERN_WINDOW_KEY`), so scripts run in them work on their window.
+//!
 //! # Crash recovery
 //!
 //! The daemon also keeps that structure, every pane's program and
@@ -30,8 +43,8 @@
 //! directory, under its saved screen and scrollback (without the prompt a
 //! shell sat at): an agent pane whose session file is still there runs its
 //! command again with `--resume` that file, every other pane a login shell.
-//! It offers the saved structure to the next window, the login shells
-//! marked restored.
+//! It offers each saved structure to the next window of its key, the login
+//! shells marked restored.
 //!
 //! # Protocol
 //!
@@ -53,11 +66,11 @@
 //! end programs (`Spawn`, `Kill`: closing a tab or session kills its
 //! programs; closing a window only disconnects), clear a pane (`Clear`: the
 //! daemon's screen and every window's, through the pane's output), publish
-//! the structure (`Layout`, relayed to the other windows so they stay live)
-//! and the theme.
-//! Sizes follow the window focused last: a window that gains focus says
-//! [`Request::Focus`](wire::Request::Focus) and resends its sizes, and the
-//! daemon ignores resizes from any other window.
+//! the structure (`Layout`, relayed to the other windows of its key so they
+//! stay live) and the theme.
+//! Sizes follow the window of each key focused last: a window that gains
+//! focus says [`Request::Focus`](wire::Request::Focus) and resends its
+//! sizes, and the daemon ignores resizes from any other window of its key.
 //!
 //! Windows also list directories on the daemon's machine
 //! ([`Request::ListDir`](wire::Request::ListDir), answered in

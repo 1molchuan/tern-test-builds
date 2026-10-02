@@ -23,6 +23,10 @@
 //!
 //! Every operation has taken effect in the daemon when it returns, so the
 //! next script (or the next command line) sees it.
+//!
+//! A script works on one window's structure and blocks: the window key it
+//! connects with ([`window`]: the window of the pane it runs in, else the
+//! first window), each window having its own.
 
 use std::{
 	io,
@@ -35,7 +39,7 @@ use stencil_term::{CaptureFormat, Mods, MouseAction, MouseButton};
 
 use super::{
 	client::{Client, EventFeed, Update},
-	identity::PANE_SOCKET_ENV,
+	identity::{PANE_SOCKET_ENV, WINDOW_KEY_ENV},
 	open::{self, Target, Watch},
 	wire::{self, ClientInfo, ClientKind, Events, PaneInfo, ProcessInfo, Spawn, Until},
 };
@@ -63,6 +67,12 @@ pub fn socket() -> Option<PathBuf> {
 	set(super::SOCKET_ENV)
 		.or_else(|| set(PANE_SOCKET_ENV))
 		.or_else(super::socket_path)
+}
+
+/// The window key scripts work on by default: the window of the pane this
+/// runs in (`$TERN_WINDOW_KEY`), else the first window's (empty).
+pub fn window() -> String {
+	std::env::var(WINDOW_KEY_ENV).unwrap_or_default()
 }
 
 /// A new block: what it runs and where.
@@ -264,23 +274,34 @@ pub struct Script {
 }
 
 impl Script {
-	/// Connects to the daemon [`socket`] names and loads what runs.
+	/// Connects to the daemon [`socket`] names for window key `window` and
+	/// loads what runs in that window.
 	///
 	/// # Errors
 	/// When no daemon answers there.
-	pub fn connect() -> io::Result<Self> {
+	pub fn connect(window: &str) -> io::Result<Self> {
 		let socket = socket().ok_or_else(|| {
 			io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
 		})?;
-		Self::connect_to(&socket)
+		Self::connect_in(&socket, window)
 	}
 
-	/// Connects to the daemon on `socket` and loads what runs.
+	/// Connects to the daemon on `socket` for the [`window`] key and loads
+	/// what runs.
 	///
 	/// # Errors
 	/// When no daemon answers there.
 	pub fn connect_to(socket: &Path) -> io::Result<Self> {
-		let (client, welcome) = Client::connect_as(socket, ClientKind::Cli).map_err(|e| {
+		Self::connect_in(socket, &window())
+	}
+
+	/// Connects to the daemon on `socket` for window key `window` (empty:
+	/// the first window) and loads what runs in that window.
+	///
+	/// # Errors
+	/// When no daemon answers there.
+	pub fn connect_in(socket: &Path, window: &str) -> io::Result<Self> {
+		let (client, welcome) = Client::connect_as(socket, ClientKind::Cli, window).map_err(|e| {
 			let socket = socket.display();
 			let why = format!(
 				"no Tern is running (no session daemon on {socket}: {e}); start Tern, or run this \

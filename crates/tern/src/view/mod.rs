@@ -92,6 +92,7 @@ pub mod theme_picker;
 pub mod update;
 pub mod vtabs;
 pub mod window;
+pub mod windows;
 // The app's command line, scenarios and world commands: native binaries only.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod world;
@@ -276,6 +277,8 @@ pub struct Tern {
 	pub gate:           gate::Gate,
 	/// The signed-in account's profile picture on its avatars.
 	pub picture:        picture::Picture,
+	/// This window among the process's windows.
+	pub windows:        windows::Window,
 	/// Auto update: the updater, where it stands, the Restart pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub update:         update::View,
@@ -357,6 +360,7 @@ impl Tern {
 			relocate: None,
 			gate: gate::Gate::default(),
 			picture: picture::Picture::default(),
+			windows: windows::Window::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			update: update::View::default(),
 		};

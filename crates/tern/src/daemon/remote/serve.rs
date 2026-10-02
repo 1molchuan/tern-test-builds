@@ -1038,9 +1038,9 @@ async fn upstream(
 /// When a request comes before the hello.
 fn stamp(payload: Vec<u8>, identity: &Identity, greeted: &mut bool) -> io::Result<Vec<u8>> {
 	match Request::decode(&payload) {
-		Ok(Request::Hello { version, kind, .. }) => {
+		Ok(Request::Hello { version, kind, window, .. }) => {
 			*greeted = true;
-			Ok(Request::Hello { version, identity: Some(identity.clone()), kind }.encode())
+			Ok(Request::Hello { version, identity: Some(identity.clone()), kind, window }.encode())
 		},
 		_ if !*greeted => {
 			Err(io::Error::new(io::ErrorKind::InvalidData, "a request before the hello"))
@@ -1222,6 +1222,7 @@ mod tests {
 			version:  wire::VERSION,
 			identity: Some(Identity::local()),
 			kind:     cli,
+			window:   String::from("2"),
 		}
 		.encode();
 		let heard = stamp(claimed, &identity, &mut greeted).expect("hello passes");
@@ -1231,6 +1232,7 @@ mod tests {
 				version:  wire::VERSION,
 				identity: Some(identity.clone()),
 				kind:     cli,
+				window:   String::from("2"),
 			})
 		);
 		assert_eq!(stamp(whoami.clone(), &identity, &mut greeted).expect("after the hello"), whoami);

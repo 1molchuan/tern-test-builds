@@ -574,6 +574,9 @@ pub struct Session {
 	pub version:        u64,
 	/// Settings stay in memory (headless sessions).
 	ephemeral:          bool,
+	/// The window key this window attaches to its hosts' daemons as
+	/// (empty: the first window; [`Self::set_window_key`]).
+	window_key:         String,
 	/// The machines the spaces run on, this one first ([`hosts`]): each
 	/// with its daemon client and id block.
 	hosts:              Vec<hosts::Host>,
@@ -675,6 +678,7 @@ impl Session {
 			colors: stencil_term::Theme::default(),
 			version: 0,
 			ephemeral,
+			window_key: String::new(),
 			hosts: vec![hosts::Host::local(2)],
 			#[cfg(not(target_arch = "wasm32"))]
 			attempts: hosts::Attempts::default(),

@@ -57,7 +57,7 @@ fn daemon(name: &str) -> Daemon {
 fn connect(socket: &Path, kind: ClientKind) -> (Client, Welcome) {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
-		match Client::connect_as(socket, kind) {
+		match Client::connect_as(socket, kind, "") {
 			Ok(attached) => return attached,
 			Err(error) if Instant::now() >= deadline => {
 				panic!("no daemon on {}: {error}", socket.display())
@@ -73,6 +73,7 @@ fn browser(socket: &Path, op: &Value) -> Child {
 		.args(["browser", &op.to_string(), "--timeout", "15"])
 		.env("TERN_DAEMON_SOCKET", socket)
 		.env_remove("TERN_PANE_SOCKET")
+		.env_remove("TERN_WINDOW_KEY")
 		.env_remove("TERN_WINDOW_SOCKET")
 		.stdout(std::process::Stdio::piped())
 		.stderr(std::process::Stdio::piped())
@@ -247,6 +248,7 @@ fn blocks(socket: &Path) -> Vec<Value> {
 		.args(["ls", "--json"])
 		.env("TERN_DAEMON_SOCKET", socket)
 		.env_remove("TERN_PANE_SOCKET")
+		.env_remove("TERN_WINDOW_KEY")
 		.output()
 		.expect("tern ls runs");
 	let ls: Value = serde_json::from_slice(&output.stdout).expect("tern ls --json prints JSON");

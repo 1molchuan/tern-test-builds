@@ -1,0 +1,285 @@
+//! Tern's windows in one process. The session daemon keeps each window's
+//! sessions apart by its window key ([`crate::daemon`]): New Window (⌘N)
+//! opens one with sessions of its own, the first window reopens at launch
+//! the windows whose sessions the daemon still keeps, and ⌘Q in any window
+//! has every window run its quit before the app quits.
+//!
+//! The first window has the empty key; the others are numbered from 2,
+//! never reusing a key this process opened or the daemon reported: a
+//! closed window's sessions stay in the daemon (as any window's do) and
+//! come back with it at the next launch, unless all its blocks were closed
+//! first. Only the first window carries the closed-beta gate and the
+//! updater. Each window's title is its session's name, so Mission Control
+//! and the Window menu tell them apart.
+
+use std::{cell::RefCell, collections::BTreeSet};
+
+use stencil_kit::ToastLevel;
+use stencil_platform::Host;
+use stencil_window::Wake;
+
+use super::Tern;
+
+/// The control protocol's `target` name of the windows after the first
+/// (`main`): it reaches the earliest of them still open.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const TARGET: &str = "window";
+
+/// The process's windows.
+#[derive(Default)]
+struct Registry {
+	/// Every window key this process opened or the daemon reported, so a
+	/// new window never takes one.
+	keys:     BTreeSet<String>,
+	/// The open windows' slots and wakes.
+	open:     Vec<(u64, Wake)>,
+	/// The last slot given.
+	next:     u64,
+	/// A quit under way.
+	quitting: Option<Quitting>,
+}
+
+/// A quit under way: the window that asked runs its quit (and the
+/// update's install or relaunch) last, after every other window ran its
+/// own.
+struct Quitting {
+	/// The window that asked (`None` once it ran its quit, or closed).
+	asker:    Option<u64>,
+	/// The other windows that have not run their quit yet.
+	due:      Vec<u64>,
+	/// The last quit ran: the app quits.
+	finished: bool,
+}
+
+thread_local! {
+	/// This process's windows (they all run on the main thread).
+	static REGISTRY: RefCell<Registry> = RefCell::new(Registry::default());
+}
+
+/// This window among the process's windows (a [`Tern`] field).
+#[derive(Default)]
+pub struct Window {
+	/// ⌘N asked for a new window; [`sync`] opens it.
+	new:  bool,
+	/// Its entry among the open windows, once it can be woken.
+	slot: Option<Slot>,
+}
+
+/// A window's entry among the open windows, gone with the window.
+struct Slot(u64);
+
+impl Drop for Slot {
+	fn drop(&mut self) {
+		let id = self.0;
+		// The registry may already be gone as the process exits.
+		let wakes = REGISTRY
+			.try_with(|registry| {
+				let mut r = registry.borrow_mut();
+				r.open.retain(|(slot, _)| *slot != id);
+				let Some(q) = &mut r.quitting else {
+					return Vec::new();
+				};
+				q.due.retain(|&slot| slot != id);
+				if q.asker == Some(id) {
+					q.asker = None;
+				}
+				if !q.due.is_empty() || q.finished {
+					return Vec::new();
+				}
+				// It was the one left to quit: whoever is left finishes.
+				r.open.iter().map(|(_, wake)| wake.clone()).collect()
+			})
+			.unwrap_or_default();
+		for wake in wakes {
+			wake();
+		}
+	}
+}
+
+/// What a window does about quitting as it syncs ([`quitting`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quit {
+	/// Nothing.
+	No,
+	/// Runs its own quit; another window quits the app later.
+	Own,
+	/// Runs its own quit, then quits the app.
+	Last,
+	/// Quits the app (its own quit ran already).
+	App,
+}
+
+/// Registers the window `app`, woken by `wake`, among the open windows
+/// (once it can be woken): its key is taken from now on.
+pub fn attach(app: &mut Tern, wake: Wake) {
+	let key = app.session.window_key().to_owned();
+	let id = REGISTRY.with_borrow_mut(|r| {
+		r.keys.insert(key);
+		r.next += 1;
+		r.open.push((r.next, wake));
+		r.next
+	});
+	app.windows.slot = Some(Slot(id));
+}
+
+/// Whether window `app` can open another: on the desktop, attached to this
+/// machine's daemon of this build (it keeps the windows' sessions apart;
+/// another build's would not read the new window's hello), past the gate.
+pub fn can_open(app: &Tern) -> bool {
+	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	{
+		app.session.attached() && !app.session.daemon_outdated() && !super::gate::is_shown(app)
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	{
+		let _ = app;
+		false
+	}
+}
+
+/// New Window (⌘N): [`sync`] opens it, or a toast says why it can't.
+pub fn request(app: &mut Tern) {
+	if can_open(app) {
+		app.windows.new = true;
+		return;
+	}
+	let why = if app.session.attached() {
+		"This machine's session daemon runs another build: restart it first"
+	} else {
+		"A window's sessions need this machine's session daemon"
+	};
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Couldn't open a new window", why);
+}
+
+/// The lowest window key from 2 up that `taken` lacks.
+fn lowest_free(taken: &BTreeSet<String>) -> String {
+	(2u64..)
+		.map(|n| n.to_string())
+		.find(|key| !taken.contains(key))
+		.unwrap_or_default()
+}
+
+/// Opens what window `app` queued: the windows the daemon keeps sessions
+/// for that no window shows (the first window, once it attached at
+/// launch), then the one ⌘N asked for. Titles the window after its
+/// session.
+pub fn sync(app: &mut Tern, host: &mut Host) {
+	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	{
+		for key in app.session.take_reopen() {
+			REGISTRY.with_borrow_mut(|r| {
+				r.keys.insert(key.clone());
+			});
+			open(host, key, crate::session::home_dir());
+		}
+		if std::mem::take(&mut app.windows.new) {
+			let key = REGISTRY.with_borrow_mut(|r| {
+				let key = lowest_free(&r.keys);
+				r.keys.insert(key.clone());
+				key
+			});
+			// Where the focused block is (on this machine), as a new tab
+			// would start.
+			let dir = app
+				.session
+				.focused()
+				.filter(|p| p.cwd_host.is_none())
+				.map(|p| p.cwd.clone())
+				.filter(|dir| dir.is_dir())
+				.unwrap_or_else(crate::session::home_dir);
+			open(host, key, dir);
+		}
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	let _ = host;
+	let session = &app.session;
+	let name = session
+		.spaces
+		.iter()
+		.find(|s| s.id == session.space)
+		.map_or("Tern", |s| s.name.as_str());
+	app.system.set_title(name);
+}
+
+/// Opens a window of key `key` whose first tab starts in `dir`, attached
+/// to this machine's daemon: the sessions it keeps for that key, else a
+/// fresh one.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn open(host: &mut Host, key: String, dir: std::path::PathBuf) {
+	let mut session =
+		crate::session::Session::new(crate::settings::Settings::load(), dir, false);
+	session.set_window_key(key);
+	session.attach_daemon();
+	let mut app = Tern::new(session);
+	stencil_kit::set_glass(&mut app.ui);
+	let _ = stencil_window::open(host, app, &super::window::options(), TARGET);
+}
+
+/// What window `app` does about quitting now; `asked`: ⌘Q (or a restart)
+/// asked here, which begins it: every other window is woken to run its
+/// quit, and this one runs its own last.
+pub fn quitting(app: &Tern, asked: bool) -> Quit {
+	let Some(id) = app.windows.slot.as_ref().map(|slot| slot.0) else {
+		// A window that can't be woken is on its own.
+		return if asked { Quit::Last } else { Quit::No };
+	};
+	let (quit, wakes) = REGISTRY.with_borrow_mut(|r| {
+		let mut wakes: Vec<Wake> = Vec::new();
+		if asked && r.quitting.is_none() {
+			let others = r.open.iter().filter(|(slot, _)| *slot != id);
+			wakes.extend(others.clone().map(|(_, wake)| wake.clone()));
+			let due = others.map(|(slot, _)| *slot).collect();
+			r.quitting = Some(Quitting { asker: Some(id), due, finished: false });
+		}
+		let Registry { open, quitting, .. } = r;
+		let Some(q) = quitting else {
+			return (Quit::No, wakes);
+		};
+		if q.finished {
+			return (Quit::App, wakes);
+		}
+		if let Some(at) = q.due.iter().position(|&slot| slot == id) {
+			q.due.remove(at);
+			if q.due.is_empty() {
+				match q.asker {
+					// The window that asked finishes.
+					Some(asker) => wakes.extend(
+						open
+							.iter()
+							.filter(|(slot, _)| *slot == asker)
+							.map(|(_, wake)| wake.clone()),
+					),
+					None => {
+						q.finished = true;
+						return (Quit::Last, wakes);
+					},
+				}
+			}
+			return (Quit::Own, wakes);
+		}
+		if q.due.is_empty() && q.asker.is_none_or(|asker| asker == id) {
+			q.asker = None;
+			q.finished = true;
+			return (Quit::Last, wakes);
+		}
+		(Quit::No, wakes)
+	});
+	for wake in wakes {
+		wake();
+	}
+	quit
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_new_window_takes_the_lowest_key_no_window_took() {
+		let taken = |keys: &[&str]| keys.iter().map(|&k| k.to_owned()).collect::<BTreeSet<_>>();
+		assert_eq!(lowest_free(&taken(&[""])), "2", "the first window's key is empty");
+		assert_eq!(lowest_free(&taken(&["", "2", "3"])), "4");
+		// A closed or reported window keeps its key: the gap below it fills.
+		assert_eq!(lowest_free(&taken(&["", "3"])), "2");
+	}
+}

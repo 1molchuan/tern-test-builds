@@ -113,6 +113,7 @@ fn web(socket: &Path) -> Web {
 		.arg(&assets)
 		.env("TERN_DAEMON_SOCKET", socket)
 		.env_remove("TERN_PANE_SOCKET")
+		.env_remove("TERN_WINDOW_KEY")
 		.stdout(Stdio::piped())
 		.spawn()
 		.expect("tern web serve runs");
@@ -465,6 +466,7 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 		version:  wire::VERSION,
 		identity: Some(claimed),
 		kind:     ClientKind::Window,
+		window:   String::new(),
 	});
 	let Reply::Welcome { ids, panes, identity, .. } = browser.next_reply() else {
 		panic!("the daemon welcomes the browser first");

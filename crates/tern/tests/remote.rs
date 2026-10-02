@@ -215,6 +215,7 @@ fn options(dir: &Path, key: &Path) -> Options {
 		auth:        Auth::KeyFile(key.to_path_buf()),
 		known_hosts: dir.join("known_hosts"),
 		timeout:     Duration::from_secs(3),
+		window:      String::new(),
 	}
 }
 

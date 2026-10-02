@@ -9,7 +9,10 @@
 //! ([`State`]) uses the same encoding and nests the reply payloads a
 //! welcome sends.
 
-use std::io::{self, Read, Write};
+use std::{
+	collections::BTreeMap,
+	io::{self, Read, Write},
+};
 
 use serde::{Serialize, Serializer};
 use stencil_color::Rgb8;
@@ -61,6 +64,14 @@ pub enum Request {
 		identity: Option<Identity>,
 		/// What is connecting.
 		kind:     ClientKind,
+		/// The window whose structure and panes it shows or scripts (empty:
+		/// the first window). Each window key has a structure of its own,
+		/// and its panes' screens and output reach only that key's windows.
+		/// A hello with a key encodes it after an explicit kind byte, so a
+		/// daemon from before window keys reads it as malformed: only the
+		/// first window's hello stays the version-2 layout older daemons
+		/// refuse by version.
+		window:   String,
 	},
 	/// Start a program in a new pane.
 	Spawn(Spawn),
@@ -97,7 +108,8 @@ pub enum Request {
 		pane: u64,
 	},
 	/// The sessions, tabs and splits as the window now has them (opaque to
-	/// the daemon, JSON).
+	/// the daemon but for its `panes` ids, JSON): kept as the structure of
+	/// the sender's window key and relayed to that key's other windows.
 	Layout(String),
 	/// Programs should get these colors ([`encode_theme`]).
 	Theme(Vec<u8>),
@@ -694,13 +706,14 @@ pub struct Spawn {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
 	/// The answer to [`Request::Hello`]: ids from `ids` on are the window's
-	/// to allocate; `layout` is the last structure any window sent; a
-	/// [`Reply::Snapshot`] follows for each of `panes` panes, then their
+	/// to allocate; `layout` is the last structure a window of its key
+	/// ([`Request::Hello`]'s `window`) sent; a [`Reply::Snapshot`] follows
+	/// for each of `panes` panes (that key's), then their
 	/// [`Reply::History`].
 	Welcome {
 		/// First id of the window's block.
 		ids:      u64,
-		/// The saved structure (JSON), if any.
+		/// The saved structure (JSON) of the window's key, if any.
 		layout:   Option<String>,
 		/// How many snapshots follow.
 		panes:    u32,
@@ -852,9 +865,13 @@ pub enum Reply {
 
 /// The first bytes of a daemon state file ([`State::encode`]), with its
 /// format version.
-const STATE_MAGIC: &[u8; 4] = b"TDS6";
+const STATE_MAGIC: &[u8; 4] = b"TDS7";
 
-/// The previous format's magic: the same file without the surface
+/// The previous format's magic: one structure (the first window's) in
+/// place of one per window key.
+const STATE_MAGIC_V6: &[u8; 4] = b"TDS6";
+
+/// The format before that: the same file without the surface
 /// settings, still read so a restart across the upgrade restores its panes.
 const STATE_MAGIC_V5: &[u8; 4] = b"TDS5";
 
@@ -872,7 +889,8 @@ const PANE_FRAMING: usize = 256;
 /// What the daemon keeps on disk so that a daemon started after it crashed
 /// can offer its sessions again.
 ///
-/// The file is the magic `TDS6`, the next id block, the structure, the
+/// The file is the magic `TDS7`, the next id block, the count of window
+/// structures and each one's window key and structure, the
 /// theme ([`encode_theme`]), the surface settings (optional, the
 /// [`Request::Surfaces`] flags byte) and the pane count; then per pane its
 /// program, directory, pixel size, identity, prompt style, arguments and
@@ -883,8 +901,9 @@ const PANE_FRAMING: usize = 256;
 pub struct State {
 	/// The next window's id block (past every saved id).
 	pub next_block: u64,
-	/// The structure the last window sent (JSON).
-	pub layout:     String,
+	/// The structure the last window of each window key sent (JSON), by
+	/// key (empty: the first window).
+	pub layouts:    BTreeMap<String, String>,
 	/// The colors programs had ([`encode_theme`]).
 	pub theme:      Vec<u8>,
 	/// What the last window said about surfaces, lenses and completion
@@ -940,7 +959,11 @@ impl State {
 		let mut e = Enc(Vec::with_capacity(self.size()));
 		e.0.extend_from_slice(STATE_MAGIC);
 		e.u64(self.next_block);
-		e.str(&self.layout);
+		e.u32(u32::try_from(self.layouts.len()).unwrap_or(u32::MAX));
+		for (window, layout) in &self.layouts {
+			e.str(window);
+			e.str(layout);
+		}
 		e.bytes(&self.theme);
 		e.opt(self.surfaces, Enc::surfaces);
 		e.u32(u32::try_from(self.panes.len()).unwrap_or(u32::MAX));
@@ -962,19 +985,27 @@ impl State {
 	/// Reads a state file's bytes.
 	///
 	/// # Errors
-	/// When they are not a state file of this format version or the three
-	/// before.
+	/// When they are not a state file of this format version or the four
+	/// before (whose one structure becomes the first window's).
 	pub fn decode(bytes: &[u8]) -> Result<Self, Malformed> {
 		let mut d = Dec { buf: bytes, at: 0 };
-		let (surfaces, prompts, args) = match d.take(4)? {
-			magic if magic == STATE_MAGIC => (true, true, true),
-			magic if magic == STATE_MAGIC_V5 => (false, true, true),
-			magic if magic == STATE_MAGIC_V4 => (false, true, false),
-			magic if magic == STATE_MAGIC_V2 => (false, false, false),
+		let (windows, surfaces, prompts, args) = match d.take(4)? {
+			magic if magic == STATE_MAGIC => (true, true, true, true),
+			magic if magic == STATE_MAGIC_V6 => (false, true, true, true),
+			magic if magic == STATE_MAGIC_V5 => (false, false, true, true),
+			magic if magic == STATE_MAGIC_V4 => (false, false, true, false),
+			magic if magic == STATE_MAGIC_V2 => (false, false, false, false),
 			_ => return Err(Malformed),
 		};
 		let next_block = d.u64()?;
-		let layout = d.string()?;
+		let layouts = if windows {
+			let count = d.u32()?;
+			(0..count)
+				.map(|_| Ok((d.string()?, d.string()?)))
+				.collect::<Result<_, _>>()?
+		} else {
+			BTreeMap::from([(String::new(), d.string()?)])
+		};
 		let theme = d.bytes()?;
 		let surfaces = if surfaces {
 			d.opt(Dec::surfaces)?
@@ -1024,7 +1055,7 @@ impl State {
 			})
 			.collect::<Result<_, _>>()?;
 		d.end()?;
-		Ok(Self { next_block, layout, theme, surfaces, panes })
+		Ok(Self { next_block, layouts, theme, surfaces, panes })
 	}
 
 	/// About how many bytes [`State::encode`] writes (for caps and
@@ -1044,7 +1075,8 @@ impl State {
 					+ p.history.len()
 			})
 			.sum();
-		PANE_FRAMING + self.layout.len() + self.theme.len() + panes
+		let layouts: usize = self.layouts.iter().map(|(k, v)| k.len() + v.len()).sum();
+		PANE_FRAMING + layouts + self.theme.len() + panes
 	}
 }
 
@@ -1101,16 +1133,20 @@ impl Request {
 	pub fn encode(&self) -> Vec<u8> {
 		let mut e = Enc::default();
 		match self {
-			Self::Hello { version, identity, kind } => {
+			Self::Hello { version, identity, kind, window } => {
 				e.u8(0);
 				e.u32(*version);
 				e.opt(identity.as_ref(), Enc::identity);
-				// A window's hello ends here as a version-2 one did, so a
-				// daemon of that version can still refuse it by version.
+				// The first window's hello ends here as a version-2 one did,
+				// so a daemon of that version can still refuse it by version.
 				match kind {
-					ClientKind::Window => {},
+					ClientKind::Window if window.is_empty() => {},
+					ClientKind::Window => e.u8(0),
 					ClientKind::Cli => e.u8(1),
 					ClientKind::Remote => e.u8(2),
+				}
+				if !window.is_empty() {
+					e.str(window);
 				}
 			},
 			Self::Spawn(s) => {
@@ -1296,7 +1332,12 @@ impl Request {
 						_ => return Err(Malformed),
 					}
 				};
-				Self::Hello { version, identity, kind }
+				let window = if d.at == d.buf.len() {
+					String::new()
+				} else {
+					d.string()?
+				};
+				Self::Hello { version, identity, kind, window }
 			},
 			1 => {
 				let pane = d.u64()?;
@@ -2131,14 +2172,19 @@ mod tests {
 			vec![Hop::new("me", Method::Local, "", "laptop", "me")],
 			Hop::new("me@github", Method::Tailscale, "100.64.0.2", "server", "root"),
 		);
+		let hello = |identity, kind, window: &str| Request::Hello {
+			version: VERSION,
+			identity,
+			kind,
+			window: window.to_owned(),
+		};
 		let requests = [
-			Request::Hello { version: VERSION, identity: None, kind: ClientKind::Window },
-			Request::Hello {
-				version:  VERSION,
-				identity: Some(chain.clone()),
-				kind:     ClientKind::Cli,
-			},
-			Request::Hello { version: VERSION, identity: None, kind: ClientKind::Remote },
+			hello(None, ClientKind::Window, ""),
+			hello(None, ClientKind::Window, "2"),
+			hello(Some(chain.clone()), ClientKind::Cli, ""),
+			hello(Some(chain.clone()), ClientKind::Cli, "3"),
+			hello(None, ClientKind::Remote, ""),
+			hello(None, ClientKind::Remote, "ü"),
 			Request::Spawn(Spawn {
 				pane:      7,
 				cwd:       String::from("/tmp/ü"),
@@ -2519,8 +2565,10 @@ mod tests {
 		let mut hello = vec![0];
 		hello.extend_from_slice(&9u32.to_le_bytes());
 		hello.extend_from_slice(&[0, 1]);
+		let cli = ClientKind::Cli;
 		assert_eq!(
-			Request::Hello { version: VERSION, identity: None, kind: ClientKind::Cli }.encode(),
+			Request::Hello { version: VERSION, identity: None, kind: cli, window: String::new() }
+				.encode(),
 			hello
 		);
 		let json = String::from("{\"op\":\"state\",\"block\":7,\"ü\":1}");
@@ -2552,9 +2600,10 @@ mod tests {
 		let mut v1 = vec![0];
 		v1.extend_from_slice(&1u32.to_le_bytes());
 		let window = ClientKind::Window;
+		let first = String::new;
 		assert_eq!(
 			Request::decode(&v1),
-			Ok(Request::Hello { version: 1, identity: None, kind: window })
+			Ok(Request::Hello { version: 1, identity: None, kind: window, window: first() })
 		);
 		// Version 2 added the identity, not the kind.
 		let mut v2 = vec![0];
@@ -2562,14 +2611,51 @@ mod tests {
 		v2.push(0);
 		assert_eq!(
 			Request::decode(&v2),
-			Ok(Request::Hello { version: 2, identity: None, kind: window })
+			Ok(Request::Hello { version: 2, identity: None, kind: window, window: first() })
 		);
-		// And a window's hello is laid out as version 2's, so an older
-		// daemon decodes it and refuses it rather than dropping it.
+		// And the first window's hello is laid out as version 2's, so an
+		// older daemon decodes it and refuses it rather than dropping it.
 		let mut v3 = vec![0];
 		v3.extend_from_slice(&VERSION.to_le_bytes());
 		v3.push(0);
-		assert_eq!(Request::Hello { version: VERSION, identity: None, kind: window }.encode(), v3);
+		assert_eq!(
+			Request::Hello { version: VERSION, identity: None, kind: window, window: first() }
+				.encode(),
+			v3
+		);
+	}
+
+	#[test]
+	fn a_state_file_from_before_window_keys_gives_its_structure_to_the_first_window() {
+		let state = State {
+			next_block: 1 << 32,
+			layouts:    BTreeMap::from([
+				(String::new(), String::from("{\"spaces\":[1]}")),
+				(String::from("2"), String::from("{\"spaces\":[2]}")),
+			]),
+			theme:      Vec::new(),
+			surfaces:   None,
+			panes:      Vec::new(),
+		};
+		assert_eq!(State::decode(&state.encode()), Ok(state.clone()));
+		// The same file as `TDS6` wrote it: one structure where the window
+		// structures are.
+		let mut v6 = STATE_MAGIC_V6.to_vec();
+		v6.extend_from_slice(&state.next_block.to_le_bytes());
+		let layout = "{\"spaces\":[1]}";
+		v6.extend_from_slice(&u32::try_from(layout.len()).unwrap().to_le_bytes());
+		v6.extend_from_slice(layout.as_bytes());
+		let current = state.encode();
+		// Theme, surfaces and the pane count, as both versions write them.
+		let windows: usize = state.layouts.iter().map(|(k, v)| 8 + k.len() + v.len()).sum();
+		let at = STATE_MAGIC.len() + 8 + 4 + windows;
+		v6.extend_from_slice(&current[at..]);
+		let old = State::decode(&v6).expect("a TDS6 file reads");
+		assert_eq!(
+			old.layouts,
+			BTreeMap::from([(String::new(), String::from(layout))]),
+			"its one structure is the first window's"
+		);
 	}
 
 	#[test]
@@ -2593,7 +2679,7 @@ mod tests {
 		};
 		let state = State {
 			next_block: 3 << 32,
-			layout:     String::from("{}"),
+			layouts:    BTreeMap::from([(String::new(), String::from("{}"))]),
 			theme:      Vec::new(),
 			surfaces:   Some(SurfaceEnv { lenses: true, dark: true, ..SurfaceEnv::default() }),
 			panes:      vec![

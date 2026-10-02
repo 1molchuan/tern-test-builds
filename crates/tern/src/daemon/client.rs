@@ -67,7 +67,8 @@ const QUERY: Duration = Duration::from_secs(10);
 pub struct Welcome {
 	/// The first id of the window's block (ids from here on are its own).
 	pub ids:      u64,
-	/// The structure the last window published (JSON), if any.
+	/// The structure the last window of this window's key published
+	/// (JSON), if any.
 	pub layout:   Option<String>,
 	/// Who the daemon takes this window for (`tern whoami` in its panes).
 	pub identity: Identity,
@@ -554,17 +555,18 @@ impl Client {
 		Self { shared }
 	}
 
-	/// Connects to the user's daemon ([`super::socket_path`]) if one runs.
+	/// Connects window key `window` to the user's daemon
+	/// ([`super::socket_path`]) if one runs.
 	///
 	/// # Errors
 	/// [`ConnectError::Stale`] when another build's daemon refuses this
 	/// window's protocol; [`ConnectError::Failed`] when none answers, it
 	/// refuses for another reason or the handshake breaks.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn connect_running() -> Result<(Self, Welcome), ConnectError> {
+	pub fn connect_running(window: &str) -> Result<(Self, Welcome), ConnectError> {
 		let path = super::socket_path()
 			.ok_or_else(|| ConnectError::Failed("no directory for the daemon's socket".into()))?;
-		Self::connect_to(&path).map_err(ConnectError::from)
+		Self::connect_as(&path, ClientKind::Window, window).map_err(ConnectError::from)
 	}
 
 	/// Starts the user's daemon detached (it outlives this window); connect
@@ -580,20 +582,21 @@ impl Client {
 		start_daemon(&exe, &path).map_err(|e| format!("could not start the daemon: {e}"))
 	}
 
-	/// Connects to a daemon [`Client::launch`] started, giving it a moment
-	/// to open its socket.
+	/// Connects window key `window` to a daemon [`Client::launch`] started,
+	/// giving it a moment to open its socket.
 	///
 	/// # Errors
 	/// When it never answers.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn connect_launched() -> Result<(Self, Welcome), String> {
+	pub fn connect_launched(window: &str) -> Result<(Self, Welcome), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
-		Self::await_daemon(&path)
+		Self::await_daemon(&path, window)
 	}
 
 	/// Stops the stale daemon `stale` names and starts `exe`'s daemon on
-	/// `socket` in its place, then attaches as a window. The old daemon's
-	/// programs end; the new one restores what it saved: agent panes resume
+	/// `socket` in its place, then attaches as a window of key `window`. The
+	/// old daemon's programs end; the new one restores what it saved: agent
+	/// panes resume
 	/// their omp sessions, the rest come back as shells under their
 	/// scrollback. On Unix the old daemon saves once more as SIGTERM stops
 	/// it; on Windows `TerminateProcess` leaves its last periodic save.
@@ -603,45 +606,50 @@ impl Client {
 	/// stopped (SIGTERM, then SIGKILL, or `TerminateProcess`, each given
 	/// [`STOP`]), the new daemon cannot start, or it never answers.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn replace(exe: &Path, socket: &Path, stale: &Stale) -> Result<(Self, Welcome), String> {
+	pub fn replace(
+		exe: &Path,
+		socket: &Path,
+		stale: &Stale,
+		window: &str,
+	) -> Result<(Self, Welcome), String> {
 		let pid = stale
 			.pid
 			.ok_or("the old session daemon's process is unknown")?;
 		stop(pid, socket)?;
-		Self::succeed(exe, socket)
+		Self::succeed(exe, socket, window)
 	}
 
 	/// Restarts this machine's daemon, the one this client is attached to,
 	/// as this build's: asks it to stop ([`Request::Stop`]: its programs end
 	/// and it saves its state), waits for its socket to close, then starts
 	/// this executable's daemon, which restores what it saved, and attaches
-	/// to it as a window. For a daemon of another build that speaks this
-	/// protocol ([`Welcome::build`]).
+	/// to it as a window of key `window`. For a daemon of another build that
+	/// speaks this protocol ([`Welcome::build`]).
 	///
 	/// # Errors
 	/// When the executable or the socket's directory is unknown, the old
 	/// daemon still accepts connections after [`STOP`], the new daemon
 	/// cannot start, or it never answers.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn restart_local(&self) -> Result<(Self, Welcome), String> {
+	pub fn restart_local(&self, window: &str) -> Result<(Self, Welcome), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
 		self.shared.send(&Request::Stop);
 		if !closed_within(&path, STOP) {
 			return Err(String::from("the session daemon did not stop"));
 		}
-		Self::succeed(&exe, &path)
+		Self::succeed(&exe, &path, window)
 	}
 
 	/// Starts `exe`'s daemon on `socket`, whose old daemon is gone, and
-	/// attaches to it.
+	/// attaches to it as a window of key `window`.
 	///
 	/// # Errors
 	/// When the daemon cannot start or never answers.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn succeed(exe: &Path, socket: &Path) -> Result<(Self, Welcome), String> {
+	fn succeed(exe: &Path, socket: &Path, window: &str) -> Result<(Self, Welcome), String> {
 		start_daemon(exe, socket).map_err(|e| format!("could not start the daemon: {e}"))?;
-		Self::await_daemon(socket)
+		Self::await_daemon(socket, window)
 	}
 
 	/// [`Client::replace`] with this executable and this machine's socket
@@ -651,22 +659,22 @@ impl Client {
 	/// As [`Client::replace`], and when the executable or the socket's
 	/// directory is unknown.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn replace_local(stale: &Stale) -> Result<(Self, Welcome), String> {
+	pub fn replace_local(stale: &Stale, window: &str) -> Result<(Self, Welcome), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-		Self::replace(&exe, &path, stale)
+		Self::replace(&exe, &path, stale, window)
 	}
 
-	/// Connects to a daemon just started on `socket`, giving it
-	/// [`STARTUP`] to open it.
+	/// Connects window key `window` to a daemon just started on `socket`,
+	/// giving it [`STARTUP`] to open it.
 	///
 	/// # Errors
 	/// When it never answers.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn await_daemon(socket: &Path) -> Result<(Self, Welcome), String> {
+	fn await_daemon(socket: &Path, window: &str) -> Result<(Self, Welcome), String> {
 		let deadline = Instant::now() + STARTUP;
 		loop {
-			match Self::connect_to(socket) {
+			match Self::connect_as(socket, ClientKind::Window, window) {
 				Ok(attached) => return Ok(attached),
 				Err(error) if Instant::now() >= deadline => return Err(error.to_string()),
 				Err(_) => thread::sleep(Duration::from_millis(5)),
@@ -674,34 +682,37 @@ impl Client {
 		}
 	}
 
-	/// Connects a window to the daemon on `socket` and shakes hands: the
-	/// welcome and every pane's screen arrive before this returns;
-	/// scrollback and output follow on the reader thread.
+	/// Connects the first window (window key empty) to the daemon on
+	/// `socket` and shakes hands: the welcome and every pane's screen
+	/// arrive before this returns; scrollback and output follow on the
+	/// reader thread.
 	///
 	/// # Errors
 	/// When nothing listens there, the daemon refuses this window or the
 	/// handshake breaks.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn connect_to(socket: &Path) -> io::Result<(Self, Welcome)> {
-		Self::connect_as(socket, ClientKind::Window)
+		Self::connect_as(socket, ClientKind::Window, "")
 	}
 
-	/// Connects to the daemon on `socket` as `kind`: a window as
-	/// [`Client::connect_to`] does, a script ([`ClientKind::Cli`]) without
-	/// screens or output, for questions, input and events.
+	/// Connects to the daemon on `socket` as `kind` for window key `window`
+	/// (empty: the first window): a window as [`Client::connect_to`] does,
+	/// a script ([`ClientKind::Cli`]) without screens or output, for
+	/// questions, input and events about that window's structure.
 	///
 	/// # Errors
 	/// When nothing listens there (or, on Windows, another user serves the
 	/// pipe), the daemon refuses this client or the handshake breaks.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn connect_as(socket: &Path, kind: ClientKind) -> io::Result<(Self, Welcome)> {
+	pub fn connect_as(socket: &Path, kind: ClientKind, window: &str) -> io::Result<(Self, Welcome)> {
 		let mut stream = transport::connect(socket)?;
 		// Asked now: macOS no longer says once a refusing daemon hangs up.
 		let peer = transport::peer_pid(&stream).ok();
 		stream.set_read_timeout(Some(HANDSHAKE))?;
 		wire::write_frame(
 			&mut stream,
-			&Request::Hello { version: wire::VERSION, identity: None, kind }.encode(),
+			&Request::Hello { version: wire::VERSION, identity: None, kind, window: window.to_owned() }
+				.encode(),
 		)?;
 		let malformed = |_| io::Error::new(io::ErrorKind::InvalidData, "malformed daemon message");
 		let first = Reply::decode(&wire::read_frame(&mut stream)?).map_err(malformed)?;

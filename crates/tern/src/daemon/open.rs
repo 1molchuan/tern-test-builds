@@ -371,14 +371,14 @@ impl Drop for Listener {
 ///
 /// # Errors
 /// When no Tern answers and none can be started, or it cannot open them.
-pub fn open(files: &[Target], place: Place, wait: bool) -> io::Result<Opened> {
+pub fn open(files: &[Target], place: Place, wait: bool, window: &str) -> io::Result<Opened> {
 	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
 	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
 		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
 		let request = Request { files: files.to_vec(), place, pane, wait };
 		return in_window(Path::new(&socket), &request);
 	}
-	in_daemon(files, place, wait)
+	in_daemon(files, place, wait, window)
 }
 
 /// Asks the window listening on `socket`.
@@ -419,12 +419,13 @@ fn in_window(socket: &Path, request: &Request) -> io::Result<Opened> {
 	}
 }
 
-/// Opens the files through the session daemon.
-fn in_daemon(files: &[Target], place: Place, wait: bool) -> io::Result<Opened> {
+/// Opens the files through the session daemon, in window key `window`'s
+/// structure.
+fn in_daemon(files: &[Target], place: Place, wait: bool, window: &str) -> io::Result<Opened> {
 	let socket = script::socket().ok_or_else(|| {
 		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
 	})?;
-	let mut script = match Script::connect_to(&socket) {
+	let mut script = match Script::connect_in(&socket, window) {
 		Ok(script) => script,
 		// The user's daemon is not running: start it (a pane's daemon, or
 		// one named on purpose, is not ours to start).
@@ -433,7 +434,7 @@ fn in_daemon(files: &[Target], place: Place, wait: bool) -> io::Result<Opened> {
 				&& std::env::var_os(super::SOCKET_ENV).is_none_or(|v| v.is_empty())
 				&& std::env::var_os(PANE_SOCKET_ENV).is_none_or(|v| v.is_empty()) =>
 		{
-			start_daemon(&socket)?
+			start_daemon(&socket, window)?
 		},
 		Err(error) => return Err(error),
 	};
@@ -463,12 +464,13 @@ fn in_daemon(files: &[Target], place: Place, wait: bool) -> io::Result<Opened> {
 	Ok(Opened { blocks, discarded })
 }
 
-/// Starts the user's daemon on `socket` and connects once it listens.
-fn start_daemon(socket: &Path) -> io::Result<Script> {
+/// Starts the user's daemon on `socket` and connects for window key
+/// `window` once it listens.
+fn start_daemon(socket: &Path, window: &str) -> io::Result<Script> {
 	super::client::start_daemon(&std::env::current_exe()?, socket)?;
 	let deadline = Instant::now() + DAEMON_STARTUP;
 	loop {
-		match Script::connect_to(socket) {
+		match Script::connect_in(socket, window) {
 			Ok(script) => return Ok(script),
 			Err(error) if Instant::now() >= deadline => return Err(error),
 			Err(_) => thread::sleep(Duration::from_millis(10)),

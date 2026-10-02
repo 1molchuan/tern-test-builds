@@ -14,6 +14,13 @@
 //! right after a structure arrives and, while panes write, every few
 //! seconds, and as `tern daemon` stops on a signal ([`serve_process`]); a
 //! crashed or stopped daemon's state is restored before the first window.
+//!
+//! Each window key ([`Request::Hello`]'s `window`) has a structure of its
+//! own, and each pane belongs to one key: the key of the client that
+//! started it, else of the structure that names it. A pane's screens,
+//! output and exits reach only its key's windows, a structure only its
+//! key's other windows, and among a key's windows sizes follow the one
+//! focused last.
 
 use std::{
 	collections::{BTreeMap, HashMap},
@@ -45,7 +52,7 @@ use stencil_term::{
 };
 
 use super::{
-	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV},
+	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
 	process,
 	relay::Relay,
 	state::{self, Store},
@@ -199,6 +206,8 @@ struct Pane {
 	prompt:    Option<PromptStyle>,
 	/// When its program last wrote (or started).
 	wrote_at:  Instant,
+	/// The window key whose windows show it.
+	window:    String,
 }
 
 impl Pane {
@@ -279,6 +288,8 @@ struct Client {
 	fs:       HashMap<u64, Worker>,
 	/// A local window that runs browser ops ([`Request::Browsers`]).
 	browsers: bool,
+	/// The window key it shows or scripts (empty: the first window).
+	window:   String,
 }
 
 impl Client {
@@ -310,14 +321,16 @@ struct Daemon {
 	clients:    HashMap<u64, Client>,
 	/// Waits not answered yet, oldest first.
 	waits:      Vec<Waiter>,
-	/// The structure the last window sent.
-	layout:     Option<String>,
+	/// The structure the last window of each key sent, by window key.
+	layouts:    BTreeMap<String, String>,
 	/// The next window's id block.
 	next_block: u64,
 	/// The colors programs get.
 	theme:      Theme,
-	/// The window whose sizes apply.
+	/// The window focused last (browser ops go to it).
 	focused:    Option<u64>,
+	/// The window whose sizes apply, by window key.
+	sizing:     HashMap<String, u64>,
 	/// The socket the daemon listens on (panes learn it to ask back).
 	socket:     PathBuf,
 	/// Stop flags of running listings by window and listing id.
@@ -491,10 +504,11 @@ impl Daemon {
 			panes: BTreeMap::new(),
 			clients: HashMap::new(),
 			waits: Vec::new(),
-			layout: None,
+			layouts: BTreeMap::new(),
 			next_block: 1,
 			theme: Theme::default(),
 			focused: None,
+			sizing: HashMap::new(),
 			socket: socket.to_path_buf(),
 			listings: HashMap::new(),
 			local: Identity::local(),
@@ -520,9 +534,71 @@ impl Daemon {
 		if self.notes_told {
 			return;
 		}
-		if let (Some(hub), Some(layout)) = (&self.files, &self.layout) {
-			hub.reconcile_notes(files::hub::note_ids_in(layout));
-			self.notes_told = true;
+		let Some(hub) = &self.files else {
+			return;
+		};
+		if self.layouts.is_empty() {
+			return;
+		}
+		let named = self
+			.layouts
+			.values()
+			.flat_map(|layout| files::hub::note_ids_in(layout))
+			.collect();
+		hub.reconcile_notes(named);
+		self.notes_told = true;
+	}
+
+	/// The structure of window key `window` a window of that key is
+	/// welcomed with; the first window's (empty key) for a local window
+	/// also lists the other keys whose structure still holds panes but no
+	/// window shows ([`with_windows`]), for it to open their windows.
+	fn welcome_layout(&self, window: &str, kind: ClientKind) -> Option<String> {
+		let layout = self.layouts.get(window)?;
+		if !window.is_empty() || kind != ClientKind::Window {
+			return Some(layout.clone());
+		}
+		let shown = |key: &str| {
+			self
+				.clients
+				.values()
+				.any(|c| c.ready && c.kind != ClientKind::Cli && c.window == key)
+		};
+		let detached: Vec<&str> = self
+			.layouts
+			.keys()
+			.map(String::as_str)
+			.filter(|&key| !key.is_empty() && !shown(key))
+			.collect();
+		Some(with_windows(layout, &detached))
+	}
+
+	/// Sends `reply` to every welcomed window (not scripts) of window key
+	/// `window` except `skip`.
+	fn broadcast(&self, reply: &Reply, skip: Option<u64>, window: &str) {
+		let mut frame: Option<Arc<[u8]>> = None;
+		for (&id, client) in &self.clients {
+			if client.ready && client.kind != ClientKind::Cli && client.window == window && Some(id) != skip
+			{
+				let frame = frame.get_or_insert_with(|| Arc::from(reply.encode()));
+				let _ = client.tx.send(Arc::clone(frame));
+			}
+		}
+	}
+
+	/// The window key of client `id` (empty when it is gone).
+	fn window_of(&self, id: u64) -> String {
+		self
+			.clients
+			.get(&id)
+			.map(|c| c.window.clone())
+			.unwrap_or_default()
+	}
+
+	/// Pane `pane`'s pane-scoped `reply` to its window key's windows.
+	fn tell_pane(&self, pane: u64, reply: &Reply) {
+		if let Some(p) = self.panes.get(&pane) {
+			self.broadcast(reply, None, &p.window);
 		}
 	}
 
@@ -701,7 +777,9 @@ impl Daemon {
 	/// session file it reported (`None` until a window sent a structure:
 	/// panes without one are nobody's to restore).
 	fn state(&self) -> Option<State> {
-		let layout = self.layout.clone()?;
+		if self.layouts.is_empty() {
+			return None;
+		}
 		let panes = self
 			.panes
 			.iter()
@@ -738,7 +816,7 @@ impl Daemon {
 			.collect();
 		Some(State {
 			next_block: self.next_block,
-			layout,
+			layouts: self.layouts.clone(),
 			theme: wire::encode_theme(&self.theme),
 			surfaces: self.told.then_some(self.surfaces),
 			panes,
@@ -764,7 +842,14 @@ impl Daemon {
 		}
 		let login: Vec<String> = profile::shell().1.iter().map(|a| (*a).to_owned()).collect();
 		let mut restored = Vec::new();
+		// Each pane goes back to the window key whose structure names it.
+		let owners: HashMap<u64, &str> = saved
+			.layouts
+			.iter()
+			.flat_map(|(window, layout)| pane_ids(layout).into_iter().map(|id| (id, window.as_str())))
+			.collect();
 		for pane in saved.panes {
+			let window = owners.get(&pane.pane).copied().unwrap_or_default().to_owned();
 			let seed = state::seed(&pane, profile::config(self.theme));
 			let relaunch =
 				state::relaunch(&pane.program, &pane.args, pane.omp_session_file.as_deref());
@@ -780,7 +865,7 @@ impl Daemon {
 				keep_open: pane.keep_open,
 				prompt:    pane.prompt,
 			};
-			if self.start(&spawn, pane.identity).is_err() {
+			if self.start(&spawn, pane.identity, window).is_err() {
 				continue;
 			}
 			if !relaunched {
@@ -800,7 +885,11 @@ impl Daemon {
 				}
 			}
 		}
-		self.layout = Some(mark_restored(&saved.layout, &restored));
+		self.layouts = saved
+			.layouts
+			.iter()
+			.map(|(window, layout)| (window.clone(), mark_restored(layout, &restored)))
+			.collect();
 		self.tell_notes();
 	}
 
@@ -832,7 +921,7 @@ impl Daemon {
 		self.dirty = true;
 		pane.wrote_at = Instant::now();
 		let events = answer(id, &mut pane.term);
-		self.broadcast(&Reply::Output { pane: id, bytes: out }, None);
+		self.tell_pane(id, &Reply::Output { pane: id, bytes: out });
 		for event in events {
 			self.emit(&event);
 		}
@@ -852,7 +941,7 @@ impl Daemon {
 		}
 		self.dirty |= !exits.is_empty();
 		for (pane, status) in exits {
-			self.broadcast(&Reply::Exited { pane, status }, None);
+			self.tell_pane(pane, &Reply::Exited { pane, status });
 			self.emit(&Event::PaneExited { pane, status });
 		}
 	}
@@ -870,6 +959,7 @@ impl Daemon {
 					events: Events::NONE,
 					fs: HashMap::new(),
 					browsers: false,
+					window: String::new(),
 				});
 			},
 			Note::Gone(id) => {
@@ -886,6 +976,7 @@ impl Daemon {
 				if self.focused == Some(id) {
 					self.focused = None;
 				}
+				self.sizing.retain(|_, &mut client| client != id);
 				for (to, reply) in self.relay.left(id) {
 					self.send(to, &reply);
 				}
@@ -913,7 +1004,9 @@ impl Daemon {
 			return;
 		}
 		match request {
-			Request::Hello { version, identity, kind } => self.hello(from, version, identity, kind),
+			Request::Hello { version, identity, kind, window } => {
+				self.hello(from, version, identity, kind, window);
+			},
 			Request::Spawn(spawn) => self.spawn(from, &spawn),
 			Request::Input { pane, bytes } => {
 				if let Some(p) = self.panes.get_mut(&pane) {
@@ -921,7 +1014,8 @@ impl Daemon {
 				}
 			},
 			Request::Resize { pane, cols, rows, width, height } => {
-				if self.focused.is_some_and(|f| f != from) {
+				let window = self.window_of(from);
+				if self.sizing.get(&window).is_some_and(|&f| f != from) {
 					return;
 				}
 				let Some(p) = self.panes.get_mut(&pane) else {
@@ -946,8 +1040,21 @@ impl Daemon {
 				}
 			},
 			Request::Layout(json) => {
-				self.broadcast(&Reply::Layout(json.clone()), Some(from));
-				self.layout = Some(json);
+				let window = self.window_of(from);
+				self.broadcast(&Reply::Layout(json.clone()), Some(from), &window);
+				let named = pane_ids(&json);
+				for id in &named {
+					if let Some(p) = self.panes.get_mut(id) {
+						p.window.clone_from(&window);
+					}
+				}
+				// Another window whose blocks are all closed is forgotten
+				// (no launch reopens it); the first window's stays.
+				if named.is_empty() && !window.is_empty() {
+					self.layouts.remove(&window);
+				} else {
+					self.layouts.insert(window, json);
+				}
 				self.relaid = true;
 				self.tell_notes();
 				self.emit(&Event::LayoutChanged { by: from });
@@ -970,7 +1077,11 @@ impl Daemon {
 					pane.term.screen_mut().set_surface_env(self.surfaces);
 				}
 			},
-			Request::Focus => self.focused = Some(from),
+			Request::Focus => {
+				self.focused = Some(from);
+				let window = self.window_of(from);
+				self.sizing.insert(window, from);
+			},
 			Request::Stop => {
 				self.stopping |= self
 					.clients
@@ -1001,12 +1112,18 @@ impl Daemon {
 				};
 				p.keep_open = on;
 				self.dirty = true;
-				self.broadcast(&Reply::KeepOpen { pane, on }, None);
+				self.tell_pane(pane, &Reply::KeepOpen { pane, on });
 			},
 			Request::Inspect { id } => {
+				let window = self.window_of(from);
 				let inspect = Inspect {
-					layout:  self.layout.clone(),
-					panes:   self.panes.iter().map(|(&pane, p)| p.info(pane)).collect(),
+					layout:  self.layouts.get(&window).cloned(),
+					panes:   self
+						.panes
+						.iter()
+						.filter(|(_, p)| p.window == window)
+						.map(|(&pane, p)| p.info(pane))
+						.collect(),
 					clients: self
 						.clients
 						.iter()
@@ -1077,9 +1194,11 @@ impl Daemon {
 					.get(&from)
 					.is_some_and(|c| c.kind == ClientKind::Cli)
 				{
+					let window = self.window_of(from);
 					let Self { relay, clients, focused, .. } = self;
-					let (to, reply) =
-						relay.ask(from, id, json, |pinned| browser_window(clients, *focused, pinned));
+					let (to, reply) = relay.ask(from, id, json, |pinned| {
+						browser_window(clients, &window, *focused, pinned)
+					});
 					self.send(to, &reply);
 				}
 			},
@@ -1209,19 +1328,29 @@ impl Daemon {
 			.spawn(move || list(id, &root, depth, dirs_only, &stop, &tx));
 	}
 
-	/// Welcomes client `id`: its id block and the structure, then for a
-	/// window every pane's screen and every pane's scrollback.
-	fn hello(&mut self, id: u64, version: u32, identity: Option<Identity>, kind: ClientKind) {
-		let Some(client) = self.clients.get_mut(&id) else {
-			return;
-		};
+	/// Welcomes client `id`: its id block and the structure of its window
+	/// key `window`, then for a window every screen and every scrollback of
+	/// that key's panes.
+	fn hello(
+		&mut self,
+		id: u64,
+		version: u32,
+		identity: Option<Identity>,
+		kind: ClientKind,
+		window: String,
+	) {
 		// Only the network service says who connects; a local connection
 		// cannot pass for a remote one.
-		client.kind = match (identity.is_some(), kind) {
+		let kind = match (identity.is_some(), kind) {
 			(true, _) => ClientKind::Remote,
 			(false, ClientKind::Remote) => ClientKind::Window,
 			(false, kind) => kind,
 		};
+		let layout = self.welcome_layout(&window, kind);
+		let Some(client) = self.clients.get_mut(&id) else {
+			return;
+		};
+		client.kind = kind;
 		if let Some(identity) = identity {
 			client.identity = identity;
 		}
@@ -1232,6 +1361,7 @@ impl Daemon {
 			return;
 		}
 		client.ready = true;
+		client.window = window;
 		if let Some(hub) = &self.files {
 			// Scripts only look; windows edit as the daemon's user could.
 			let access = if client.kind == ClientKind::Cli {
@@ -1248,21 +1378,23 @@ impl Daemon {
 		self.next_block += ID_BLOCK;
 		// A script gets no screens: it asks for what it needs.
 		let screens = client.kind != ClientKind::Cli;
-		let count = if screens {
-			u32::try_from(self.panes.len()).unwrap_or(u32::MAX)
-		} else {
-			0
-		};
+		let shown: Vec<(u64, &Pane)> = self
+			.panes
+			.iter()
+			.filter(|(_, p)| screens && p.window == client.window)
+			.map(|(&pane, p)| (pane, p))
+			.collect();
+		let count = u32::try_from(shown.len()).unwrap_or(u32::MAX);
 		let mut frames = vec![Reply::Welcome {
 			ids,
-			layout: self.layout.clone(),
+			layout,
 			panes: count,
 			identity: client.identity.clone(),
 			conn: id,
 			build: crate::commit().map(str::to_owned),
 		}];
 		if screens {
-			for (&pane, p) in &self.panes {
+			for &(pane, p) in &shown {
 				let screen = p.term.screen();
 				frames.push(Reply::Snapshot {
 					pane,
@@ -1273,7 +1405,7 @@ impl Daemon {
 					screen: screen.save(),
 				});
 			}
-			for (&pane, p) in &self.panes {
+			for &(pane, p) in &shown {
 				let screen = p.term.screen();
 				frames.push(Reply::History { pane, cols: screen.cols(), bytes: screen.save_history() });
 			}
@@ -1285,14 +1417,15 @@ impl Daemon {
 		self.emit(&Event::ClientConnected(joined));
 	}
 
-	/// Starts client `from`'s new pane; the other windows get its blank
-	/// screen so its output has somewhere to go.
+	/// Starts client `from`'s new pane in its window key; that key's other
+	/// windows get its blank screen so its output has somewhere to go.
 	fn spawn(&mut self, from: u64, spawn: &Spawn) {
 		let identity = self
 			.clients
 			.get(&from)
 			.map_or_else(|| self.local.clone(), |c| c.identity.clone());
-		match self.start(spawn, identity) {
+		let window = self.window_of(from);
+		match self.start(spawn, identity, window) {
 			Ok(()) => {
 				self.dirty = true;
 				let Some(screen) = self.panes.get(&spawn.pane).map(|p| p.term.screen()) else {
@@ -1306,7 +1439,8 @@ impl Daemon {
 					keep_open: spawn.keep_open,
 					screen:    screen.save(),
 				};
-				self.broadcast(&blank, Some(from));
+				let window = self.window_of(from);
+				self.broadcast(&blank, Some(from), &window);
 				self.emit(&Event::PaneSpawned { pane: spawn.pane, by: from });
 			},
 			Err(error) => {
@@ -1318,12 +1452,13 @@ impl Daemon {
 		}
 	}
 
-	/// Starts `spawn`'s program as pane `spawn.pane`, on behalf of
-	/// `identity`; no program means the daemon user's login shell.
+	/// Starts `spawn`'s program as pane `spawn.pane` of window key
+	/// `window`, on behalf of `identity`; no program means the daemon
+	/// user's login shell.
 	///
 	/// # Errors
 	/// When the pseudoterminal or the program cannot start.
-	fn start(&mut self, spawn: &Spawn, identity: Identity) -> Result<(), TermError> {
+	fn start(&mut self, spawn: &Spawn, identity: Identity, window: String) -> Result<(), TermError> {
 		let (program, args) = if spawn.program.is_empty() {
 			login_shell(&spawn.args)
 		} else {
@@ -1339,6 +1474,8 @@ impl Daemon {
 			(String::from(IDENTITY_ENV), identity.to_env()),
 			(String::from(PANE_ENV), spawn.pane.to_string()),
 			(String::from(PANE_SOCKET_ENV), self.socket.to_string_lossy().into_owned()),
+			// Scripts run in the pane edit its window's structure.
+			(String::from(WINDOW_KEY_ENV), window.clone()),
 			// `tern open` here goes to this daemon, never to a window the
 			// daemon's own environment came from.
 			(String::from(super::open::WINDOW_SOCKET_ENV), String::new()),
@@ -1381,36 +1518,28 @@ impl Daemon {
 			keep_open: spawn.keep_open,
 			prompt: spawn.prompt,
 			wrote_at: Instant::now(),
+			window,
 		});
 		Ok(())
 	}
-
-	/// Sends `reply` to every welcomed window (not scripts) except `skip`.
-	fn broadcast(&self, reply: &Reply, skip: Option<u64>) {
-		let mut frame: Option<Arc<[u8]>> = None;
-		for (&id, client) in &self.clients {
-			if client.ready && client.kind != ClientKind::Cli && Some(id) != skip {
-				let frame = frame.get_or_insert_with(|| Arc::from(reply.encode()));
-				let _ = client.tx.send(Arc::clone(frame));
-			}
-		}
-	}
 }
 
-/// The window a browser op goes to among `clients`: `pinned` (the window
-/// its block lives in) while it is connected, else `focused`, else the one
-/// that said hello last; only local windows that run browser ops
-/// ([`Request::Browsers`]: not a remote client, whose pages are not this
-/// machine's, nor a browser tab of `tern web serve`, which drives none).
+/// The window a browser op of window key `window`'s script goes to among
+/// `clients`: `pinned` (the window its block lives in) while it is
+/// connected, else `focused`, else the one that said hello last; only
+/// local windows of that key that run browser ops ([`Request::Browsers`]:
+/// not a remote client, whose pages are not this machine's, nor a browser
+/// tab of `tern web serve`, which drives none).
 fn browser_window(
 	clients: &HashMap<u64, Client>,
+	window: &str,
 	focused: Option<u64>,
 	pinned: Option<u64>,
 ) -> Option<u64> {
 	let local = |id: &u64| {
-		clients
-			.get(id)
-			.is_some_and(|c| c.ready && c.kind == ClientKind::Window && c.browsers)
+		clients.get(id).is_some_and(|c| {
+			c.ready && c.kind == ClientKind::Window && c.browsers && c.window == window
+		})
 	};
 	pinned
 		.filter(local)
@@ -1443,6 +1572,42 @@ fn process_info(pane: u64, p: &Pane) -> ProcessInfo {
 		group,
 		foreground: group.and_then(process::describe),
 	}
+}
+
+/// The `id` of each entry of structure `layout`'s `panes` list (none when
+/// it does not read).
+fn pane_ids(layout: &str) -> Vec<u64> {
+	let Ok(value) = serde_json::from_str::<serde_json::Value>(layout) else {
+		return Vec::new();
+	};
+	value
+		.get("panes")
+		.and_then(serde_json::Value::as_array)
+		.map(|list| {
+			list
+				.iter()
+				.filter_map(|entry| entry.get("id")?.as_u64())
+				.collect()
+		})
+		.unwrap_or_default()
+}
+
+/// The first window's structure `layout` with `"windows"`: the keys of
+/// the other windows whose structures no window shows, for it to open
+/// (`crate::session::attach::Structure::windows`). Without any, or when
+/// it does not read, `layout` as it is.
+fn with_windows(layout: &str, windows: &[&str]) -> String {
+	if windows.is_empty() {
+		return layout.to_owned();
+	}
+	let Ok(mut value) = serde_json::from_str::<serde_json::Value>(layout) else {
+		return layout.to_owned();
+	};
+	let Some(object) = value.as_object_mut() else {
+		return layout.to_owned();
+	};
+	object.insert(String::from("windows"), serde_json::json!(windows));
+	value.to_string()
 }
 
 /// The structure `layout` (opaque to the daemon but for this) with
@@ -1795,7 +1960,8 @@ mod tests {
 	fn hellos_are_checked_and_only_the_network_service_names_a_remote_client() {
 		let (_wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
-		let hello = |version, identity, kind| Request::Hello { version, identity, kind };
+		let hello =
+			|version, identity, kind| Request::Hello { version, identity, kind, window: String::new() };
 		// Another protocol version is refused and forgotten.
 		let old = join(&mut daemon, 1);
 		daemon.note(Note::Request(1, hello(wire::VERSION + 1, None, ClientKind::Window)));
@@ -1826,13 +1992,68 @@ mod tests {
 	}
 
 	#[test]
+	fn each_window_key_keeps_and_relays_its_own_structure() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |window: &str| Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   window.to_owned(),
+		};
+		let layout_of = |replies: &[Reply]| match replies {
+			[Reply::Welcome { layout, .. }] => layout.clone(),
+			other => panic!("no welcome: {other:?}"),
+		};
+		let first = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello("")));
+		let second = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello("2")));
+		let mirror = join(&mut daemon, 3);
+		daemon.note(Note::Request(3, hello("2")));
+		heard(&first);
+		heard(&second);
+		heard(&mirror);
+		// A structure reaches only the other windows of its key.
+		let mine = String::from(r#"{"panes":[{"id":7}],"spaces":[1]}"#);
+		daemon.note(Note::Request(2, Request::Layout(mine.clone())));
+		assert_eq!(heard(&mirror), [Reply::Layout(mine.clone())]);
+		assert!(heard(&first).is_empty());
+		daemon.note(Note::Request(1, Request::Layout(String::from(r#"{"panes":[]}"#))));
+		assert!(heard(&second).is_empty());
+		// Window 2 closes: the first window's next welcome names it to
+		// reopen, and window 2's own welcome is its structure.
+		daemon.note(Note::Gone(2));
+		daemon.note(Note::Gone(3));
+		let relaunch = join(&mut daemon, 4);
+		daemon.note(Note::Request(4, hello("")));
+		let offered = layout_of(&heard(&relaunch)).expect("the first window's structure");
+		let offered: serde_json::Value = serde_json::from_str(&offered).expect("JSON");
+		assert_eq!(offered["windows"], serde_json::json!(["2"]));
+		let back = join(&mut daemon, 5);
+		daemon.note(Note::Request(5, hello("2")));
+		assert_eq!(layout_of(&heard(&back)), Some(mine));
+		// Shown again, it is no longer offered; once its blocks are all
+		// closed it is forgotten.
+		daemon.note(Note::Request(5, Request::Layout(String::from(r#"{"panes":[]}"#))));
+		assert!(!daemon.layouts.contains_key("2"));
+		let later = join(&mut daemon, 6);
+		daemon.note(Note::Request(6, hello("")));
+		assert_eq!(layout_of(&heard(&later)).as_deref(), Some(r#"{"panes":[]}"#));
+	}
+
+	#[test]
 	fn a_client_keeps_at_most_eight_file_trees_until_it_closes_them_or_leaves() {
 		let tmp = tempfile::tempdir().expect("tmp");
 		let (wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
 		let rx = join(&mut daemon, 1);
-		let hello =
-			Request::Hello { version: wire::VERSION, identity: None, kind: ClientKind::Window };
+		let hello = Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+		};
 		daemon.note(Note::Request(1, hello));
 		heard(&rx);
 		let root = tmp.path().to_path_buf();
@@ -1910,8 +2131,13 @@ mod tests {
 		let mut window = connect(&socket);
 		wire::write_frame(
 			&mut window,
-			&Request::Hello { version: wire::VERSION, identity: None, kind: ClientKind::Window }
-				.encode(),
+			&Request::Hello {
+				version:  wire::VERSION,
+				identity: None,
+				kind:     ClientKind::Window,
+				window:   String::new(),
+			}
+			.encode(),
 		)
 		.expect("write");
 		let welcome =

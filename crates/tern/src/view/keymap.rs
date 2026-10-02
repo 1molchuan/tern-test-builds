@@ -303,6 +303,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("shift+cmd+p", "palette"),
 	("pc:ctrl+shift+t", "new_tab"),
 	("cmd+t", "new_tab"),
+	("cmd+n", "new_window"),
 	("apple:ctrl+cmd+k", "switch_session"),
 	("pc:ctrl+shift+space", "switch_session"),
 	("pc:ctrl+shift+h", "open_scrollback"),
@@ -1638,9 +1639,10 @@ mod tests {
 			Action::Markdown(MarkdownChord::Duplicate),
 			Action::Run(Command::SplitRight),
 		]);
-		// cmux over Ghostty: ⌘N is a workspace (tab), ⌘K still clears.
+		// cmux over Ghostty: ⌘N is a workspace (tab) before Tern's own New
+		// Window, ⌘K still clears.
 		let cmux = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Cmux, DEFAULT_PREFIX)).0;
-		assert_eq!(cmux.get(&keys("cmd+n")), [Action::Run(Command::NewTab)]);
+		assert_eq!(cmux.get(&keys("cmd+n")).first(), Some(&Action::Run(Command::NewTab)));
 		assert_eq!(cmux.get(&keys("cmd+k")), [Action::Run(Command::Clear)]);
 		// Ghostty's Linux keys on PCs, not its macOS ones moved to Ctrl+Shift.
 		let linux = Keymap::on(Keyboard::Linux, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX)).0;

@@ -33,6 +33,10 @@ pub const PANE_ENV: &str = "TERN_PANE";
 /// Pane environment variable holding its daemon's socket (`tern whoami`
 /// asks there).
 pub const PANE_SOCKET_ENV: &str = "TERN_PANE_SOCKET";
+/// Pane environment variable holding the window key of the window that
+/// shows the pane (empty: the first window): scripts run there edit that
+/// window's structure.
+pub const WINDOW_KEY_ENV: &str = "TERN_WINDOW_KEY";
 
 /// Longest identity string kept (principals, hosts, users, addresses).
 const MAX_LEN: usize = 128;

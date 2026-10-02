@@ -20,7 +20,7 @@ use stencil_window::{
 	Call, Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport,
 };
 
-use super::{Tern, commands::Command, fps, peek, stage, tabbar};
+use super::{Tern, commands::Command, fps, peek, stage, tabbar, windows::Quit};
 use crate::{session::attach::MIN_WINDOW, settings};
 
 /// The menu bar's Settings… item.
@@ -33,6 +33,8 @@ const FILES_ITEM: &str = "view.files";
 const REVEAL_ITEM: &str = "view.reveal-active-file";
 /// The File menu's New Note item (⌥⌘N).
 const NEW_NOTE_ITEM: &str = "file.new-note";
+/// The File menu's New Window item (⌘N).
+const NEW_WINDOW_ITEM: &str = "file.new-window";
 
 /// The window's wake, held until the first frame is up.
 #[derive(Default)]
@@ -113,6 +115,10 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 			.submenu(
 				"&File",
 				Menu::new()
+					.item(
+						with_keys(Action::new(NEW_WINDOW_ITEM, "New Window"), Command::NewWindow)
+							.enabled(super::windows::can_open(app)),
+					)
 					.item(with_keys(Action::new(NEW_NOTE_ITEM, "New Note"), Command::NewNote))
 					.separator()
 					.role(Role::Close),
@@ -169,6 +175,23 @@ fn with_keys(item: Action, command: Command) -> Action {
 		Some(accelerator) => item.accelerator(accelerator),
 		None => item,
 	}
+}
+
+/// Window `app`'s side of quitting: closed notes go, open files and the
+/// Files pane's state are kept; `last` (the app quits after it) also
+/// installs a downloaded build and relaunches when asked.
+fn quit(app: &mut Tern, last: bool) {
+	super::file::quit(app);
+	crate::filetree::save_state(&mut app.session);
+	if !app.session.files.headless {
+		app.session.files.store.flush_due(true);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		if last {
+			super::update::quitting(app);
+		}
+	}
+	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	let _ = last;
 }
 
 /// Pastes the clipboard's `text` where `to` says. A pane still gets an
@@ -236,6 +259,8 @@ impl Doc for Tern {
 			Command::RevealActiveFile.run(self);
 		} else if id == NEW_NOTE_ITEM {
 			Command::NewNote.run(self);
+		} else if id == NEW_WINDOW_ITEM {
+			Command::NewWindow.run(self);
 		} else if id.starts_with("files.") {
 			super::files::menu::action(self, id);
 		} else {
@@ -262,6 +287,7 @@ impl Doc for Tern {
 			super::gate::attach(self, wake.clone());
 			super::update::start(self, wake.clone());
 		}
+		super::windows::attach(self, wake.clone());
 		self.launch = Launch { wake: Some(wake), frames: 0 };
 	}
 
@@ -370,21 +396,24 @@ impl Doc for Tern {
 		// Before the window brings the web views in step.
 		super::browser::sync(self);
 		super::automation::sync(self, host);
+		super::windows::sync(self, host);
 		#[cfg(any(target_os = "linux", windows))]
 		if super::csd::apply(self, host) {
 			return;
 		}
-		// Once: the host may still deliver events (each syncing again) while
-		// its window goes away, and a second pass would relaunch twice.
-		if std::mem::take(&mut self.quit) {
-			super::file::quit(self);
-			crate::filetree::save_state(&mut self.session);
-			if !self.session.files.headless {
-				self.session.files.store.flush_due(true);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-				super::update::quitting(self);
-			}
-			host.quit();
+		// Each window quits once: the host may still deliver events (each
+		// syncing again) while its window goes away, and a second pass would
+		// relaunch twice. The window that asked quits last, the update's
+		// install or relaunch with it.
+		let asked = std::mem::take(&mut self.quit);
+		match super::windows::quitting(self, asked) {
+			Quit::No => {},
+			Quit::Own => quit(self, false),
+			Quit::Last => {
+				quit(self, true);
+				host.quit();
+			},
+			Quit::App => host.quit(),
 		}
 	}
 

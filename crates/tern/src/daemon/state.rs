@@ -676,7 +676,7 @@ mod tests {
 	fn scrollback_past_the_caps_loses_its_oldest_lines_first() {
 		let mut state = State {
 			next_block: 1,
-			layout:     String::from("{}"),
+			layouts:    [(String::new(), String::from("{}"))].into(),
 			theme:      Vec::new(),
 			surfaces:   None,
 			panes:      vec![pane(1, 20_000), pane(2, 50)],

@@ -61,6 +61,9 @@ pub struct Options {
 	/// How long connecting may take, and how long a silent connection is
 	/// given before it counts as lost.
 	pub timeout:     Duration,
+	/// The window key the window attaches as (empty: the first window):
+	/// the host keeps a structure per window key.
+	pub window:      String,
 }
 
 impl Default for Options {
@@ -69,6 +72,7 @@ impl Default for Options {
 			auth:        Auth::Auto,
 			known_hosts: KnownHosts::default_path().unwrap_or_else(|| PathBuf::from("known_hosts")),
 			timeout:     Duration::from_secs(10),
+			window:      String::new(),
 		}
 	}
 }
@@ -557,6 +561,7 @@ impl Link {
 				version:  wire::VERSION,
 				identity: None,
 				kind:     ClientKind::Window,
+				window:   self.options.window.clone(),
 			};
 			proto::write_frame(&mut send, &hello.encode())
 				.await

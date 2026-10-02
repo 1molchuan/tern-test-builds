@@ -3,7 +3,9 @@
 //! applying what they send later (scrollback, other windows' changes, a
 //! link going down and coming back, a lost connection).
 //!
-//! The structure travels as JSON ([`Structure`]), one per host, in that
+//! The structure travels as JSON ([`Structure`]), one per host and window
+//! key ([`Session::set_window_key`]: each window of a process keeps
+//! sessions of its own), in that
 //! daemon's own ids ([`super::hosts`]): the host's sessions, tabs with their
 //! split trees, panes with their directory and agent command, and the
 //! session and tab this window showed there, so the next launch (or another
@@ -83,6 +85,10 @@ pub(super) struct Attached {
 	presence: HashMap<HostId, Presence>,
 	/// How often another client changed each tab (tagged id).
 	changed:  HashMap<u64, u32>,
+	/// The keys of the other windows this machine's daemon keeps sessions
+	/// for that no window shows, for the view to open (the first window,
+	/// as it attaches at launch).
+	reopen:   Vec<String>,
 }
 
 /// Who else is attached to one host's daemon.
@@ -129,6 +135,11 @@ pub struct Structure {
 	/// next launch opens at it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) window: Option<(u32, u32)>,
+	/// The keys of the other windows whose sessions the daemon keeps but no
+	/// window shows (the first window's welcome only; windows never
+	/// publish it): the first window opens them.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	windows:           Vec<String>,
 }
 
 /// A saved [`Space`].
@@ -230,7 +241,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn attach_daemon(&mut self) {
 		self.restore.get_or_insert_with(Restore::default);
-		match Client::connect_running() {
+		match Client::connect_running(&self.window_key) {
 			Ok((client, welcome)) => self.attach(client, welcome),
 			// Only an older daemon is offered for replacement: replacing a
 			// newer one would downgrade every other window.
@@ -288,7 +299,7 @@ impl Session {
 		if !std::mem::take(&mut self.daemon_starting) {
 			return;
 		}
-		match Client::connect_launched() {
+		match Client::connect_launched(&self.window_key) {
 			Ok((client, welcome)) => self.attach(client, welcome),
 			Err(error) => self.no_daemon(&error),
 		}
@@ -303,10 +314,13 @@ impl Session {
 		if self.stale_daemon.take().is_none() {
 			return;
 		}
-		let attached = match Client::connect_running() {
+		let window = self.window_key.as_str();
+		let attached = match Client::connect_running(window) {
 			Ok(attached) => Ok(attached),
-			Err(ConnectError::Stale(stale)) => Client::replace_local(&stale),
-			Err(ConnectError::Failed(_)) => Client::launch().and_then(|()| Client::connect_launched()),
+			Err(ConnectError::Stale(stale)) => Client::replace_local(&stale, window),
+			Err(ConnectError::Failed(_)) => {
+				Client::launch().and_then(|()| Client::connect_launched(window))
+			},
 		};
 		match attached {
 			Ok((client, welcome)) => self.attach(client, welcome),
@@ -334,7 +348,7 @@ impl Session {
 		let Some(client) = self.host(LOCAL).and_then(|h| h.client.clone()) else {
 			return;
 		};
-		match client.restart_local() {
+		match client.restart_local(&self.window_key) {
 			Ok((client, welcome)) => {
 				self.drop_terminals(LOCAL, "The session daemon restarted");
 				self.join_host(LOCAL, client, welcome, true);
@@ -431,11 +445,10 @@ impl Session {
 			None => Adopt::Join,
 		};
 		match saved {
-			Some(structure) => {
-				// Only a native window reconnects the remote hosts it showed.
-				#[cfg(not(target_arch = "wasm32"))]
-				let mut structure = structure;
+			Some(mut structure) => {
 				if host == LOCAL && !rejoin {
+					// Only a native window reconnects the remote hosts it
+					// showed.
 					#[cfg(not(target_arch = "wasm32"))]
 					{
 						self.restore = self
@@ -444,6 +457,7 @@ impl Session {
 							.map(|_| Restore { shown: structure.shown.take() });
 					}
 					self.attached.open_at = structure.window;
+					self.attached.reopen = std::mem::take(&mut structure.windows);
 				}
 				self.adopt(host, structure, mode);
 				if let Some(h) = self.host_mut(host) {
@@ -489,6 +503,25 @@ impl Session {
 				.unwrap_or(0);
 			self.touch();
 		}
+	}
+
+	/// Makes this the window of key `key` (empty: the first window), before
+	/// [`Session::attach_daemon`]: its hosts' daemons keep its sessions apart
+	/// from every other window's, and show it only its own panes.
+	pub fn set_window_key(&mut self, key: String) {
+		self.window_key = key;
+	}
+
+	/// The window key this window attaches as ([`Session::set_window_key`]).
+	pub fn window_key(&self) -> &str {
+		&self.window_key
+	}
+
+	/// The keys of the other windows whose sessions this machine's daemon
+	/// keeps but no window shows, as the first window learned them at
+	/// launch: once, for the view to open each.
+	pub fn take_reopen(&mut self) -> Vec<String> {
+		std::mem::take(&mut self.attached.reopen)
 	}
 
 	/// Whether this machine's programs run in its daemon.
@@ -595,6 +628,7 @@ impl Session {
 			window: (host == LOCAL)
 				.then(|| self.attached.open_at.or(self.attached.size))
 				.flatten(),
+			windows: Vec::new(),
 		}
 	}
 
@@ -875,7 +909,7 @@ impl Session {
 		self.melt |= local;
 		self.attached.presence.remove(&host);
 		if local {
-			self.attached.redial = Some(redial(self.wake.clone()));
+			self.attached.redial = Some(redial(self.wake.clone(), self.window_key.clone()));
 		}
 		let error = if local {
 			String::from("The session daemon stopped")
@@ -1140,9 +1174,9 @@ fn seed(pane: &mut Pane) {
 /// Redials this machine's daemon on a worker, from [`REDIAL_FIRST`] apart
 /// doubling to [`REDIAL_MOST`], until one answers; after the first miss it
 /// starts one (which restores the state the lost one saved). The client
-/// and welcome arrive on the receiver, with `wake`.
+/// (window key `window`) and welcome arrive on the receiver, with `wake`.
 #[cfg(not(target_arch = "wasm32"))]
-fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
+fn redial(wake: Option<Wake>, window: String) -> Receiver<(Client, Welcome)> {
 	let (tx, rx) = kanal::unbounded();
 	let _ = thread::Builder::new()
 		.name(String::from("tern-daemon-redial"))
@@ -1151,7 +1185,7 @@ fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
 			let mut launched = false;
 			loop {
 				thread::sleep(delay);
-				match Client::connect_running() {
+				match Client::connect_running(&window) {
 					Ok(attached) => {
 						let mut unsent = Some(attached);
 						match tx.try_send_option(&mut unsent) {
