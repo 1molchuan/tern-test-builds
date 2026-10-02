@@ -3,10 +3,21 @@
    the terminal, with #tabbar and #statusline (view/tabbar.rs) placed and
    styled here (studio, which restyles the pane headers, lives in
    studio.css). Pane headers follow Preferences › Panes (stage.css). The window's
-   traffic lights follow each bar (tabbar::titlebar_height). */
+   traffic lights follow each bar (tabbar::titlebar_height).
+
+   The frame follows the font size (view/zoom.rs): #tabbar, #sidebar and
+   #statusline carry `zoom:var(--tn-zoom)`, their px drawn for the default
+   size, so what places the unzoomed panel and stage beside them multiplies
+   its px by the zoom. --tn-bar is a layout's top bar in window px: its px at
+   the zoom, never under 28px (a standard macOS title bar, so the traffic
+   lights fit at the smallest font; tabbar::MIN_TITLEBAR); the bar takes it
+   over the zoom, the stage starts under it. */
 
 /* ---------- shared */
-#tabbar,#statusline,#sidebar{display:none}
+#tabbar,#statusline,#sidebar{display:none;zoom:var(--tn-zoom,1)}
+html.lay-float{--tn-bar:max(28px,calc(44px * var(--tn-zoom,1)))}
+html.lay-tiles{--tn-bar:max(28px,calc(46px * var(--tn-zoom,1)))}
+html.lay-studio{--tn-bar:max(28px,calc(38px * var(--tn-zoom,1)))}
 #tabbar{position:fixed;z-index:30;display:flex;align-items:center;gap:2px;-webkit-app-region:drag}
 #tabbar button{-webkit-app-region:no-drag}
 
@@ -58,7 +69,7 @@ html[class] .tb-tabs.flying .tt.on{background:transparent;box-shadow:none}
 #tabbar .tb-tabs.dragging .tt.lifted::before,#tabbar .tb-tabs.dragging .tt.lifted::after{display:none}
 
 /* ---------- status line: under the panes while the status bar shows */
-html.tn-status .tn-stage{bottom:26px}
+html.tn-status .tn-stage{bottom:calc(26px * var(--tn-zoom,1))}
 html.tn-status #statusline{position:fixed;z-index:30;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;gap:14px;padding:0 16px;
   font:11.5px var(--mono);color:var(--t4);white-space:nowrap;font-variant-numeric:tabular-nums}
 .sl-cwd{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--t3)}
@@ -68,8 +79,12 @@ html.tn-status #statusline{position:fixed;z-index:30;left:0;right:0;bottom:0;hei
 .sl-n{flex:none}
 
 /* ---------- rail: two-line tabs down the left edge on the glass, the
-   traffic lights above them; the active tab runs into the terminal */
-html.lay-rail #tabbar{top:0;left:0;bottom:0;width:212px;flex-direction:column;align-items:stretch;gap:0;padding:52px 0 10px 10px}
+   traffic lights above them (--tn-rail-top: their room in window px,
+   tabs.css keeps window controls' there); the active tab runs into the
+   terminal */
+html.lay-rail{--tn-rail-top:calc(52px * var(--tn-zoom,1))}
+html.lay-rail #tabbar{top:0;left:0;bottom:0;width:212px;flex-direction:column;align-items:stretch;gap:0;
+  padding:calc(var(--tn-rail-top) / var(--tn-zoom,1)) 0 10px 10px}
 html.lay-rail .tb-in{flex-direction:column;align-items:stretch;gap:0;min-height:0}
 html.lay-rail .tb-tabs{flex-direction:column;align-items:stretch;gap:2px;min-height:0;margin:-10px 0;padding:10px 0;overflow-y:auto;scrollbar-width:none}
 html.lay-rail .tt{flex:none;height:46px;padding:0 12px;gap:10px;border-radius:10px 0 0 10px;color:var(--t2)}
@@ -88,11 +103,11 @@ html.lay-rail #tabbar .tb-add .ico{width:14px;height:14px}
 html.lay-rail .tb-add .lbl{display:inline;flex:1;text-align:left}
 html.lay-rail .tb-add .kbds{display:inline-flex}
 html.lay-rail .tb-add .kbd{height:17px;min-width:17px;padding:0 4px;font-size:10px}
-html.lay-rail #panel{left:212px}
+html.lay-rail #panel{left:calc(212px * var(--tn-zoom,1))}
 
 /* ---------- float: the terminal fills the window; a glass pill holds the
    tabs and fades while you type */
-html.lay-float #tabbar{top:0;left:0;right:0;height:44px;justify-content:center}
+html.lay-float #tabbar{top:0;left:0;right:0;height:calc(var(--tn-bar) / var(--tn-zoom,1));justify-content:center}
 html.lay-float .tb-in{flex:none;align-self:center;height:32px;padding:0 4px;border-radius:11px;
   background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),0 14px 40px -14px rgba(0,0,0,.5),inset 0 1px 0 var(--glass-hi);
@@ -105,14 +120,16 @@ html.lay-float .tb-sp{display:none}
 html.lay-float .tb-tools{display:flex;margin-left:4px;padding-left:4px;box-shadow:inset 1px 0 0 var(--l2)}
 html.lay-float #tabbar .icon-btn{width:24px;height:24px;border-radius:7px}
 html.lay-float #tabbar .icon-btn .ico{width:14px;height:14px}
-html.lay-float .tn-stage{top:44px}
+html.lay-float .tn-stage{top:var(--tn-bar)}
 
 /* ---------- tiles: every pane its own card on the glass, 6px apart;
-   tabs as text in a 46px bar with the pane tools */
-html.lay-tiles #tabbar{top:0;left:0;right:0;height:46px;padding:0 12px 0 max(12px,var(--tl-inset,0px))}
+   tabs as text in a 46px bar with the pane tools; the tabs clear the
+   traffic lights (--tl-inset, window px) */
+html.lay-tiles #tabbar{top:0;left:0;right:0;height:calc(var(--tn-bar) / var(--tn-zoom,1));
+  padding:0 12px 0 max(12px,calc(var(--tl-inset,0px) / var(--tn-zoom,1)))}
 html.lay-tiles .tb-add{margin-left:2px}
 html.lay-tiles .tb-tools{display:flex}
-html.lay-tiles #panel{top:43px;left:3px;right:3px;bottom:3px;background:transparent}
+html.lay-tiles #panel{top:calc(var(--tn-bar) - 3px);left:3px;right:3px;bottom:3px;background:transparent}
 html.lay-tiles .tn-pane{padding:3px}
 html.lay-tiles .tn-body{overflow:hidden;border-radius:11px;background:var(--panel)}
 html.lay-tiles .tn-div::before{display:none}

@@ -33,16 +33,18 @@ html.tn-retint #statusline,html.tn-retint .tt,html.tn-retint .nav-row,html.tn-re
 html.tn-retint .cmdk{transition:background-color .4s var(--ease),color .4s var(--ease),box-shadow .4s var(--ease)}
 
 /* ---------- the picker: the palette's glass without the dimmed backdrop,
-   so the preview is seen across the whole window */
+   so the preview is seen across the whole window; the card follows the font
+   size as the palette does (overlays.css) */
 #thm{position:fixed;inset:0;z-index:92}
 #thm[hidden]{display:none}
-.tn-thm{top:10vh;width:min(440px,calc(100vw - 48px))}
+.tn-thm{top:10vh;width:min(440px,calc(100vw - 48px));zoom:var(--tn-zoom,1)}
 .tn-thm .ck-top{height:50px;gap:10px}
 .tn-thm .ck-top>.ico{width:16px;height:16px}
 .tn-thm .ck-top input{font-size:14.5px}
 .tn-thm-mode{flex:none;height:20px;padding:0 7px;border-radius:999px;display:inline-flex;align-items:center;font:500 11px/1 var(--mono);
   color:var(--t3);background:var(--l1)}
-.tn-thm-list{max-height:min(430px,56vh);padding:6px 6px 8px}
+/* stops where the zoomed card would leave the window (as the palette's list: overlays.css), chrome 92px */
+.tn-thm-list{max-height:min(430px,56vh,calc(90vh - 116px + 24px / var(--tn-zoom,1)));padding:6px 6px 8px}
 .tn-thm-row{height:36px;gap:10px;padding:0 10px 0 6px;font-size:13.5px}
 /* fuzzy hits change color only, never weight, so the name keeps its width */
 .tn-thm-row .ck-label mark{font-weight:inherit;color:var(--accent-ink)}

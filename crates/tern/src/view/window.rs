@@ -1,9 +1,9 @@
 //! Tern as a `stencil-window` [`Doc`]: its window options and hooks.
 //!
 //! The traffic lights sit in the tab bar, re-centered for each layout's bar
-//! ([`tabbar::titlebar_height`]); the theme follows the system
-//! appearance (unless pinned); terminal output wakes the window, which
-//! parses it on the UI thread ([`Tern::poll`]).
+//! as the font size zooms it ([`tabbar::titlebar_height`]); the theme
+//! follows the system appearance (unless pinned); terminal output wakes the
+//! window, which parses it on the UI thread ([`Tern::poll`]).
 //!
 //! Launch stays off the shells' clock: the window's wake is held
 //! ([`Launch`]) until the first frame is drawn, and only then does the
@@ -436,10 +436,10 @@ impl Doc for Tern {
 			host.close();
 			return;
 		}
-		let layout = self.session.settings.layout;
-		if self.lights != Some(layout) {
-			self.lights = Some(layout);
-			host.set_titlebar_height(tabbar::titlebar_height(layout));
+		let lights = tabbar::titlebar_height(self.session.settings.layout, super::zoom::factor(self));
+		if self.lights != Some(lights) {
+			self.lights = Some(lights);
+			host.set_titlebar_height(lights);
 		}
 		let backdrop = backdrop(&self.session.settings);
 		if self.backdrop != Some(backdrop) {

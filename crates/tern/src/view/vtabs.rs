@@ -350,6 +350,8 @@ fn lift(app: &mut Tern, next: &Shown) -> Option<Was> {
 	let was = Was { rows: rect(app, &rows), heads: rect(app, &heads) };
 	let layer = app.vtabs.ghosts;
 	let origin = app.ui.rect(layer);
+	// The ghosts are placed in the layer's px, at the frame's zoom.
+	let zoom = app.ui.current_zoom(layer);
 	let stays = |tab: u64| {
 		next
 			.groups
@@ -365,10 +367,10 @@ fn lift(app: &mut Tern, next: &Shown) -> Option<Was> {
 		ui.append(layer, node);
 		let style = format!(
 			"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px",
-			r.x - origin.x,
-			r.y - origin.y,
-			r.w,
-			r.h
+			(r.x - origin.x) / zoom,
+			(r.y - origin.y) / zoom,
+			r.w / zoom,
+			r.h / zoom
 		);
 		ui.set_style(node, style.as_str());
 		let keys = frames([
@@ -387,15 +389,23 @@ fn settle(app: &mut Tern, was: &Was) {
 	let slide = timing(SETTLE_MS, OUT, Fill::Backwards);
 	let rows = app.vtabs.rows.clone();
 	let heads = app.vtabs.heads.clone();
+	// The slides are in the list's px, at the frame's zoom.
+	let zoom = app.ui.current_zoom(app.vtabs.list);
 	for (nodes, before) in [(&rows, &was.rows), (&heads, &was.heads)] {
 		for &(id, node) in nodes {
-			let to = app.ui.rect(node);
+			let to = scaled(app.ui.rect(node), zoom);
 			match before.iter().find(|(old, _)| *old == id) {
-				Some(&(_, from)) => flip(&mut app.ui, node, from, to, 1.0, slide),
+				Some(&(_, from)) => flip(&mut app.ui, node, scaled(from, zoom), to, 1.0, slide),
 				None => flip(&mut app.ui, node, to, to, 0.0, timing(FADE_IN_MS, OUT, Fill::Backwards)),
 			};
 		}
 	}
+}
+
+/// Window-px rect `r` in the px of an element at zoom `zoom` (what its
+/// styles and animations write).
+fn scaled(r: Rect, zoom: f32) -> Rect {
+	Rect::new(r.x / zoom, r.y / zoom, r.w / zoom, r.h / zoom)
 }
 
 /// Rebuilds the groups and rows.
@@ -622,10 +632,14 @@ pub fn toggle(app: &mut Tern) {
 		if to.w <= 0.0 || to.h <= 0.0 {
 			continue;
 		}
+		// The travel is in the tab's px, at the frame's zoom.
+		let zoom = app.ui.current_zoom(node);
 		let (dx, dy, fade) = from
 			.iter()
 			.find(|(t, _)| *t == tab)
-			.map_or((-16.0, 0.0, "0"), |(_, r)| (f64::from(r.x - to.x), f64::from(r.y - to.y), ".55"));
+			.map_or((-16.0, 0.0, "0"), |(_, r)| {
+				(f64::from((r.x - to.x) / zoom), f64::from((r.y - to.y) / zoom), ".55")
+			});
 		let keys = frames([
 			Frame::new()
 				.set(Property::Transform, format!("translate({dx:.1}px,{dy:.1}px)"))

@@ -6,12 +6,13 @@
    blocks moved by their strip. Per-layout lengths: --pip-inset (from the
    frame edge), --pip-r (radius), --pip-head-top (an owner header the frame
    starts below: its px at the font size's zoom, at least --pip-head-min window
-   px, as studio.css sizes it). The strip follows the font size with the
+   px, as studio.css sizes it: vertical tabs' head is the zoomed titlebar,
+   --tn-bar, layouts.css). The strip follows the font size with the
    header it is (stage.css); pip.rs scales its STRIP and the browser bar alike. */
 
 .tn-stage{--pip-inset:12px;--pip-r:12px;--pip-head-top:30px}
-html.lay-studio.tabs-v .tn-stage{--pip-head-top:26px;--pip-head-min:38px}
-html.lay-studio.tabs-v.dense-islands .tn-stage{--pip-head-min:32px}
+html.lay-studio.tabs-v .tn-stage{--pip-head-top:38px;--pip-head-min:28px}
+html.lay-studio.tabs-v.dense-islands .tn-stage{--pip-head-top:32px;--pip-head-min:0px}
 html.lay-tiles .tn-stage{--pip-inset:10px;--pip-r:11px}
 html.dense-islands .tn-stage{--pip-inset:10px}
 

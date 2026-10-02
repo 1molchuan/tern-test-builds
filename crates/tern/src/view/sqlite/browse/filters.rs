@@ -591,8 +591,11 @@ pub fn help(app: &mut Tern, id: u64, x: f32, y: f32) {
 			},
 		}
 	}
-	let left = (x - r.x).clamp(8.0, (r.w - 340.0).max(8.0));
-	let top = (y - r.y + 8.0).clamp(8.0, (r.h - 300.0).max(8.0));
+	// In the popover's px: it follows the font size, so window px over its
+	// zoom.
+	let z = ui.current_zoom(pop.root);
+	let left = ((x - r.x) / z).clamp(8.0, (r.w / z - 340.0).max(8.0));
+	let top = ((y - r.y) / z + 8.0).clamp(8.0, (r.h / z - 300.0).max(8.0));
 	ui.set_style_prop(pop.root, "left", &format!("{left}px"));
 	ui.set_style_prop(pop.root, "top", &format!("{top}px"));
 	ui.focus(pop.root);

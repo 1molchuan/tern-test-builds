@@ -2,7 +2,13 @@
    the panel. The stage, the strip and the grid move by transforms the view
    sets per frame; this sheet lays out the cards: a live thumbnail (the
    stage's panes as scaled termview mirrors, split like the tab) over a
-   label row (Deck icon, title, alert or live dot). */
+   label row (Deck icon, title, alert or live dot).
+
+   The cards' chrome follows the font size (view/zoom.rs): the label rows
+   and the group headings carry `zoom:var(--tn-zoom)` (peek.rs counts the
+   zoomed label in the strip's height); the thumbnails, sized in window px
+   from the stage, never do, and the scene's pane headers mirror the stage's
+   zoomed ones. */
 
 .tp{position:absolute;inset:0;z-index:30;display:none;outline:none;pointer-events:none}
 .tp.open,.tp.zoom{display:block}
@@ -19,7 +25,7 @@
 /* ---------- Mission Control: every tab, grouped by session */
 .tp-mc{position:absolute;inset:0;overflow-y:auto;scrollbar-width:thin;padding:22px 16px 28px;opacity:0;transform-origin:50% 0}
 .tp-group{max-width:var(--tp-grid-max);margin:0 auto 22px}
-.tp-gh{display:flex;align-items:center;gap:8px;height:34px;margin:0;font-size:13.5px;font-weight:550;letter-spacing:-.01em;color:var(--t1)}
+.tp-gh{display:flex;align-items:center;gap:8px;height:34px;margin:0;font-size:13.5px;font-weight:550;letter-spacing:-.01em;color:var(--t1);zoom:var(--tn-zoom,1)}
 .tp-gn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .tp-gc{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;
   color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
@@ -44,12 +50,12 @@
 .tp-pane{position:absolute;overflow:hidden}
 .tp-pane.multi{box-shadow:inset 0 0 0 3px var(--l2)}
 .tp-body{position:absolute;inset:0}
-.tp-pane.multi .tp-body{top:30px}
-.tp-pane.multi::before{content:"";position:absolute;left:0;right:0;top:0;height:30px;background:var(--l1)}
-.tp-pane.multi.on::before{height:12px;background:var(--grad);opacity:.85}
+.tp-pane.multi .tp-body{top:calc(30px * var(--tn-zoom,1))}
+.tp-pane.multi::before{content:"";position:absolute;left:0;right:0;top:0;height:calc(30px * var(--tn-zoom,1));background:var(--l1)}
+.tp-pane.multi.on::before{height:calc(12px * var(--tn-zoom,1));background:var(--grad);opacity:.85}
 
 /* label: Deck icon · title · alert or live dot */
-.tp-label{display:flex;align-items:center;gap:7px;height:30px;padding:0 2px;font-size:12.5px;color:var(--t2)}
+.tp-label{display:flex;align-items:center;gap:7px;height:30px;padding:0 2px;font-size:12.5px;color:var(--t2);zoom:var(--tn-zoom,1)}
 .tp-dk{display:inline-flex;flex:none}
 .tp-dk .tn-dk{--dk:16px}
 .tp-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500;letter-spacing:-.003em}

@@ -73,6 +73,9 @@ struct Press {
 	at:       [f32; 2],
 	/// The list runs down rather than across.
 	vertical: bool,
+	/// The list's zoom (the frame's, `layouts.css`): slots and shifts are
+	/// in its px, the pointer's travel is divided by it.
+	zoom:     f32,
 	/// Past the threshold: the tab follows the pointer.
 	lifted:   bool,
 	/// The session's tabs in the list, as laid out (measured on lifting
@@ -85,7 +88,7 @@ struct Press {
 }
 
 /// One tab's place in its list along the list's axis, in the host's
-/// layout px.
+/// layout px at its zoom (what its tabs' transforms write).
 #[derive(Clone, Copy, Debug)]
 struct Slot {
 	/// The tab's id.
@@ -141,6 +144,7 @@ pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
 	let vertical = list == List::Vertical || app.session.settings.layout == Layout::Rail;
 	let host = host(app, list);
 	app.ui.set_pointer_capture(host);
+	let zoom = app.ui.current_zoom(host);
 	app.tab_drag.press = Some(Press {
 		list,
 		tab,
@@ -148,6 +152,7 @@ pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
 		start: [ev.x, ev.y],
 		at: [ev.x, ev.y],
 		vertical,
+		zoom,
 		lifted: false,
 		slots: Vec::new(),
 		from: 0,
@@ -155,9 +160,11 @@ pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
 	});
 }
 
-/// Where element `node` showed relative to its place while a drag that
-/// just dropped re-renders the tab bar (`[x, y]` px; zero for any other):
-/// the bar's motion carries its tabs on from there.
+/// Where element `node` showed relative to its place while a drop
+/// re-renders the tab bar.
+///
+/// `[x, y]` px at the bar's zoom; zero for any other element. The bar's
+/// motion carries its tabs on from there.
 pub fn shift(app: &Tern, node: NodeId) -> [f32; 2] {
 	app
 		.tab_drag
@@ -259,8 +266,8 @@ fn place(app: &mut Tern) {
 			.map(|&(tab, node)| Slot {
 				tab,
 				node,
-				start: app.ui.offset_in(node, host)[axis],
-				size: app.ui.box_size(node)[axis],
+				start: app.ui.offset_in(node, host)[axis] / p.zoom,
+				size: app.ui.box_size(node)[axis] / p.zoom,
 				shift: 0.0,
 			})
 			.collect();
@@ -271,11 +278,8 @@ fn place(app: &mut Tern) {
 		p.from = from;
 		app.ui.add_class(p.slots[from].node, "lifted");
 	}
-	let travel = if p.vertical {
-		p.at[1] - p.start[1]
-	} else {
-		p.at[0] - p.start[0]
-	};
+	let along = usize::from(p.vertical);
+	let travel = (p.at[along] - p.start[along]) / p.zoom;
 	let (from, held) = (p.from, p.slots[p.from]);
 	let (first, last) = (p.slots[0], p.slots[p.slots.len() - 1]);
 	let offset = travel.clamp(

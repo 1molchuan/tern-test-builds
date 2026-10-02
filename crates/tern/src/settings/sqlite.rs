@@ -254,7 +254,10 @@ pub struct SqliteSettings {
 	pub rows_limit:         usize,
 	/// The type new fields get in Edit Table.
 	pub default_field_type: String,
-	/// The structure's font size (pt).
+	/// The structure's font size (pt). Every SQLite text size is points
+	/// read at 96 dpi (10pt: 13.3px, beside the 13px default font size)
+	/// and is the size at the default font size: the block follows the
+	/// font size beyond it.
 	pub structure_font:     u8,
 	/// A read-only database refreshes when its file changes on disk.
 	pub watch_read_only:    bool,
@@ -267,7 +270,7 @@ pub struct SqliteSettings {
 	// Data browser
 	/// The grid's font family; empty: the monospace face.
 	pub browse_font:        String,
-	/// The grid's font size (pt).
+	/// The grid's and Edit Cell's font size (pt).
 	pub browse_font_size:   u8,
 	/// Characters a cell shows before it truncates.
 	pub symbol_limit:       u32,
@@ -489,8 +492,11 @@ impl Default for SqliteSettings {
 			editor_word_wrap:   true,
 			drop:               DropSettings::default(),
 			editor_font:        String::new(),
-			editor_font_size:   if cfg!(target_os = "macos") { 12 } else { 9 },
-			results_font_size:  if cfg!(target_os = "macos") { 12 } else { 9 },
+			// DB4S's own are 12 on macOS (where Qt draws a point as a
+			// pixel), else 9; read at 96 dpi like every size here, 10pt
+			// matches the other SQLite text.
+			editor_font_size:   10,
+			results_font_size:  10,
 			tab_size:           4,
 			indent_tabs:        true,
 			wrap:               Wrap::Never,

@@ -622,7 +622,7 @@ pub fn tick(app: &mut Tern, id: u64) -> bool {
 	if !ui.has_class(view.plot.root, "on") || view.plot.data.is_none() {
 		return false;
 	}
-	let size = ui.box_size(view.plot.chart);
+	let size = chart_size(ui, view.plot.chart);
 	if (size[0] - view.plot.size[0]).abs() >= 1.0 || (size[1] - view.plot.size[1]).abs() >= 1.0 {
 		draw(ui, &mut view.plot);
 		return true;
@@ -771,11 +771,21 @@ const fn type_code(ty: ColumnType) -> &'static str {
 	}
 }
 
+/// The chart's size in its own px: the sheet follows the font size
+/// (`--tn-zoom`), so window px over the chart's zoom. The chart lays out in
+/// these px and the `<svg>`'s `viewBox` maps them onto the box, so its
+/// ticks, titles and marks scale with the sheet.
+fn chart_size(ui: &mut Ui<Tern>, chart: NodeId) -> [f32; 2] {
+	let [w, h] = ui.box_size(chart);
+	let z = ui.current_zoom(chart);
+	[w / z, h / z]
+}
+
 /// Lays the chart out and puts it in the `<svg>` when anything it shows
 /// changed.
 fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	let _span = tracing::trace_span!("plot_draw").entered();
-	let size = ui.box_size(plot.chart);
+	let size = chart_size(ui, plot.chart);
 	plot.size = size;
 	let options = options(&plot.settings);
 	let key = Drawn {
@@ -966,10 +976,12 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			ui.set_style(plot.readout, "left:4px;top:4px");
 			ui.toggle_class(plot.readout, "on", true);
 			let r = ui.rect(plot.readout);
-			let left = (px + 12.0).min(size[0] - r.w - 4.0).max(4.0);
-			let above = py - r.h - 10.0;
+			let z = ui.current_zoom(plot.readout);
+			let (rw, rh) = (r.w / z, r.h / z);
+			let left = (px + 12.0).min(size[0] - rw - 4.0).max(4.0);
+			let above = py - rh - 10.0;
 			let top = if above >= fy { above } else { py + 12.0 };
-			let top = top.min(size[1] - r.h - 4.0).max(4.0);
+			let top = top.min(size[1] - rh - 4.0).max(4.0);
 			ui.set_style(plot.readout, format!("left:{left:.0}px;top:{top:.0}px").as_str());
 		}
 	}
@@ -1341,11 +1353,12 @@ pub fn follow_selection(app: &mut Tern, id: u64, rows: Span<usize>) {
 	}
 }
 
-/// The pointer in chart px.
+/// The pointer in chart px ([`chart_size`]'s: window px over its zoom).
 fn local(app: &mut Tern, id: u64, ev: &Event) -> Option<[f32; 2]> {
 	let chart = app.stage.sqlite(id)?.plot.chart;
 	let r = app.ui.rect(chart);
-	Some([ev.x - r.x, ev.y - r.y])
+	let z = app.ui.current_zoom(chart);
+	Some([(ev.x - r.x) / z, (ev.y - r.y) / z])
 }
 
 /// Press on the chart: a drag starts (⇧: a span to select).

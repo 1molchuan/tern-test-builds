@@ -25,7 +25,10 @@
 //! elements (row `r` in slot `r mod P`), each holding a ring of cells over
 //! the shown columns in view (`p mod Q`); slots are rewritten only when
 //! what they show changes. Past 2²⁴ px of rows the scroll range maps onto
-//! virtual pixels ([`geom::Rows`]).
+//! virtual pixels ([`geom::Rows`]). Under a CSS `zoom` the grid's px
+//! (widths, row pitch, [`GridEvent::Resized`]) stay its own: measured
+//! window px (pointer, scroll offsets, the client size) are divided by the
+//! zoom.
 //!
 //! **Keys** (grid focused; the inline editor has its own):
 //!

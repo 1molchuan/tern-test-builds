@@ -211,9 +211,12 @@ impl<A: HasUi> Component<A> for Split<A> {
 		let min = self.min;
 		let on_resize = self.on_resize;
 		let dragging = Rc::new(Cell::new(false));
+		// Where the split starts and how long it is in window px, and that
+		// length in its own px (the minimums'): window px over its zoom.
 		let along = move |ui: &mut Ui<A>| {
 			let r = ui.rect(root);
-			if col { (r.y, r.h) } else { (r.x, r.w) }
+			let z = ui.current_zoom(root);
+			if col { (r.y, r.h, r.h / z) } else { (r.x, r.w, r.w / z) }
 		};
 		let report = move |app: &mut A, f: f32, cb: &Option<OnResize<A>>| {
 			handle.set_fraction(app.ui(), f);
@@ -240,9 +243,9 @@ impl<A: HasUi> Component<A> for Split<A> {
 				return;
 			}
 			let ui = app.ui();
-			let (start, size) = along(ui);
+			let (start, size, own) = along(ui);
 			let at = if col { ev.y } else { ev.x };
-			let f = clamp_fraction((at - start) / size.max(1.0), size, min);
+			let f = clamp_fraction((at - start) / size.max(1.0), own, min);
 			handle.set_fraction(ui, f);
 		});
 		let d = Rc::clone(&dragging);
@@ -263,8 +266,8 @@ impl<A: HasUi> Component<A> for Split<A> {
 		let cb = on_resize.clone();
 		ui.on(grip, EventKind::DblClick, move |app: &mut A, ev: &mut Event| {
 			ev.prevent();
-			let (_, size) = along(app.ui());
-			report(app, clamp_fraction(default, size, min), &cb);
+			let (.., own) = along(app.ui());
+			report(app, clamp_fraction(default, own, min), &cb);
 		});
 		let cb = on_resize;
 		ui.on(grip, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
@@ -274,7 +277,7 @@ impl<A: HasUi> Component<A> for Split<A> {
 			let step = if ev.mods.shift { 0.1 } else { 0.02 };
 			let ui = app.ui();
 			let f = handle.fraction(ui);
-			let (_, size) = along(ui);
+			let (.., own) = along(ui);
 			let next = match (ev.key.clone(), col) {
 				(Some(Key::Left), false) | (Some(Key::Up), true) => f - step,
 				(Some(Key::Right), false) | (Some(Key::Down), true) => f + step,
@@ -285,7 +288,7 @@ impl<A: HasUi> Component<A> for Split<A> {
 			};
 			ev.prevent();
 			ev.stop();
-			report(app, clamp_fraction(next, size, min), &cb);
+			report(app, clamp_fraction(next, own, min), &cb);
 		});
 		handle
 	}

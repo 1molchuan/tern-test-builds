@@ -89,7 +89,8 @@ use crate::{
 	settings::sqlite::{self as prefs, SqliteSettings},
 };
 
-/// Below this width (px) the header drops its labels (`narrow`).
+/// Below this width (px at the default font size: the toolbar follows the
+/// font size) the header drops its labels (`narrow`).
 const NARROW: f32 = 720.0;
 
 /// The window's side of every SQLite block: the wake new connections
@@ -1529,9 +1530,10 @@ fn sync_state(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, phase: 
 /// Fits each SQLite block's header to its width (`narrow` drops labels);
 /// every frame, cheap while widths stay.
 pub fn fit(app: &mut Tern) {
+	let zoom = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
 	for view in stage.sqlite_views() {
-		let width = ui.box_size(view.root)[0];
+		let width = ui.box_size(view.root)[0] / zoom;
 		if width <= 0.0 || (width - view.width).abs() < 1.0 {
 			continue;
 		}
@@ -1642,15 +1644,18 @@ fn grip_down(app: &mut Tern, id: u64, ev: &mut Event) {
 /// Follows the pointer with block `id`'s sheet edge (dragging left widens
 /// the sheet), within the block.
 fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
+	// The width, like the 240px the areas keep, is px at the default font
+	// size (the sheet follows the font size): window px over the zoom.
+	let zoom = super::zoom::factor(app);
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return;
 	};
 	let Some((x0, w0)) = view.grip else {
 		return;
 	};
-	let room = (app.ui.box_size(view.root)[0] - 240.0).max(f32::from(MIN_SHEET_WIDTH));
-	let raw =
-		(w0 + x0 - ev.x).clamp(f32::from(MIN_SHEET_WIDTH), room.min(f32::from(MAX_SHEET_WIDTH)));
+	let room = (app.ui.box_size(view.root)[0] / zoom - 240.0).max(f32::from(MIN_SHEET_WIDTH));
+	let raw = (w0 + (x0 - ev.x) / zoom)
+		.clamp(f32::from(MIN_SHEET_WIDTH), room.min(f32::from(MAX_SHEET_WIDTH)));
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
@@ -2362,7 +2367,8 @@ pub fn open_recent(app: &mut Tern) {
 	app.session.settings.sqlite.forget_missing();
 	let items = recent_items(app);
 	let stage = app.ui.rect(app.stage.root());
-	menus::open_at(app, stage.x + stage.w / 2.0 - 140.0, stage.y + 60.0, items);
+	let z = super::zoom::factor(app);
+	menus::open_at(app, stage.x + stage.w / 2.0 - 140.0 * z, stage.y + 60.0 * z, items);
 }
 
 /// Whether `path` (a local file) is a database or project Tern opens.
@@ -2953,6 +2959,25 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_editor:
 		}
 		execute::menu(app, block, slot, x, y, at);
 	}
+}
+
+/// CSS px of a SQLite text size in points (DB4S's settings; 0: the
+/// default 10pt), read at 96 dpi. Sizes at the default font size: the
+/// block follows the font size (`--tn-zoom`) beyond them.
+pub fn font_px(points: u8) -> f32 {
+	let points = if points == 0 { 10 } else { points };
+	f32::from(points) * 4.0 / 3.0
+}
+
+/// [`font_px`] in whole px, for code views (their font is whole px).
+pub fn code_font_px(points: u8) -> u16 {
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "at most 255pt: 340px"
+	)]
+	let px = font_px(points).round() as u16;
+	px
 }
 
 /// SQLite editor `id` asked for text size `px` (pinch, the editor's own

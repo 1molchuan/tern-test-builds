@@ -372,8 +372,8 @@ const fn wrap_mode(wrap: crate::settings::sqlite::Wrap) -> stencil_editor::WrapM
 /// tab and the tiling to the split.
 fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSettings) {
 	let x = &mut view.execute;
-	let base = i32::from(settings.editor_font_size.max(6));
-	let size = u16::try_from((base + i32::from(x.zoom)).clamp(6, 40)).unwrap_or(12);
+	let base = i32::from(super::code_font_px(settings.editor_font_size.max(6)));
+	let size = u16::try_from((base + i32::from(x.zoom)).clamp(6, 40)).unwrap_or(13);
 	let want = Applied {
 		font: settings.editor_font.clone(),
 		size,
@@ -408,7 +408,7 @@ fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSet
 	} else {
 		ui.set_style_prop(x.eds, "--sq-ed-font", &format!("\"{}\", var(--mono)", want.font));
 	}
-	ui.set_style_prop(x.root, "--sq-res-fs", &format!("{}px", want.res_size.max(6)));
+	ui.set_style_prop(x.root, "--sq-res-fs", &format!("{}px", super::font_px(want.res_size.max(6))));
 	ui.toggle_class(x.root, "tiled", want.tiling);
 	ui.toggle_class(x.root, "plain-errors", !want.errors);
 	for tab in &mut x.tabs {
@@ -776,7 +776,7 @@ pub fn refused(app: &mut Tern, block: u64, slot: u32) {
 /// The editor's text size keys and pinch in SQL tab `slot`: the area's
 /// zoom (DB4S's editor zoom), not Tern's font size.
 pub fn set_font_size(app: &mut Tern, block: u64, px: u16) {
-	let base = i32::from(app.session.settings.sqlite.editor_font_size.max(6));
+	let base = i32::from(super::code_font_px(app.session.settings.sqlite.editor_font_size.max(6)));
 	if let Some(view) = app.stage.sqlite_mut(block) {
 		view.execute.zoom = i16::try_from(i32::from(px) - base)
 			.unwrap_or(0)

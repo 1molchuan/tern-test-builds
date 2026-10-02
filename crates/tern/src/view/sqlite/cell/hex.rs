@@ -26,7 +26,7 @@ use stencil_ui::{
 
 use crate::view::Tern;
 
-/// Row height (px).
+/// Row height (px, the sheet's: on screen times its zoom).
 pub const ROW_H: f32 = 20.0;
 /// Rows kept beyond the visible ones.
 const SPARE: usize = 2;
@@ -247,8 +247,8 @@ impl HexEditor {
 	pub fn render(&mut self, ui: &mut Ui<Tern>) {
 		let count = self.row_count();
 		ui.set_style_prop(self.spacer, "height", &format!("{}px", count as f32 * ROW_H));
-		let height = ui.box_size(self.scroller)[1].max(ROW_H * 8.0);
-		let top = ui.node(self.scroller).scroll[1];
+		let [top, height] = self.viewport(ui);
+		let height = height.max(ROW_H * 8.0);
 		let first = (top / ROW_H).floor().max(0.0) as usize;
 		let visible = (height / ROW_H).ceil() as usize + SPARE;
 		while self.rows.len() < visible {
@@ -305,11 +305,17 @@ impl HexEditor {
 		ui.toggle_class(self.root, "ovr", self.overwrite);
 	}
 
+	/// The scroller's scroll top and height in the view's px (window px
+	/// over its zoom: the sheet follows the font size).
+	fn viewport(&self, ui: &mut Ui<Tern>) -> [f32; 2] {
+		let z = ui.current_zoom(self.scroller);
+		[ui.node(self.scroller).scroll[1] / z, ui.box_size(self.scroller)[1] / z]
+	}
+
 	/// Scrolls so the caret's row shows.
 	fn reveal(&self, ui: &mut Ui<Tern>) {
 		let row = self.caret / 16;
-		let top = ui.node(self.scroller).scroll[1];
-		let height = ui.box_size(self.scroller)[1];
+		let [top, height] = self.viewport(ui);
 		let y = row as f32 * ROW_H;
 		let new = if y < top {
 			y
@@ -319,7 +325,8 @@ impl HexEditor {
 			top
 		};
 		if (new - top).abs() > 0.5 {
-			ui.set_scroll(self.scroller, 0.0, new);
+			let z = ui.current_zoom(self.scroller);
+			ui.set_scroll(self.scroller, 0.0, new * z);
 		}
 	}
 
@@ -657,7 +664,7 @@ fn key(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some((ui, hex)) = editor(app, id) else {
 		return;
 	};
-	let page = ((ui.box_size(hex.scroller)[1] / ROW_H) as usize).max(1) * 16;
+	let page = ((hex.viewport(ui)[1] / ROW_H) as usize).max(1) * 16;
 	match ev.key {
 		Some(Key::PageUp) => hex.move_to(hex.caret.saturating_sub(page), ev.mods.shift),
 		Some(Key::PageDown) => hex.move_to(hex.caret + page, ev.mods.shift),

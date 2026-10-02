@@ -1,12 +1,20 @@
 /* Preferences (src/view/prefs): the kit's sheet (kit styles/prefs.css,
    .pf.sheet) docked at the stage's right edge; the theme gallery (tn-pg),
    the prompt style picker (tn-ps), host rows (tn-ph), pinned keys (tn-pk)
-   and copyable values (tn-pf-val). */
+   and copyable values (tn-pf-val). The sheet's content (nav strip, search,
+   document) follows the font size (--tn-zoom); the sheet itself, its width
+   (--tn-sheet) and its edge grip stay window px. */
 
 /* ---------- the sheet: --tn-sheet (set from Rust, 0 while closed) is taken off the stage's right (stage.css) and the sheet
    hangs just outside it (left:100%), so it keeps the stage's top and bottom under every layout's tab bar and status line */
 :root{--tn-sheet:0px}
 .tn-stage>.pf{position:absolute;top:0;bottom:0;left:100%;width:var(--tn-sheet);z-index:30}
+.tn-stage>.pf>.pf-nav,.tn-stage>.pf>.pf-scroll{zoom:var(--tn-zoom,1)}
+/* a larger font outgrows the strip of page icons: it wraps onto a second line rather than clipping */
+.tn-stage>.pf .pf-groups{flex-wrap:wrap;row-gap:4px;height:auto;min-height:36px}
+/* likewise a control wider than the row: a wide field takes the row, a segmented control wraps its options */
+.tn-stage>.pf .pf-ctl{max-width:100%}
+.tn-stage>.pf .pf-seg{flex-wrap:wrap;max-width:100%}
 html.tn-themed .pf.sheet{background:rgba(var(--tn-ink-rgb),.03)}
 /* islands and tiles: the sheet is one more card, a gutter from the panes and the window */
 html.dense-islands .tn-stage>.pf{top:4px;bottom:4px;margin-left:4px;width:calc(var(--tn-sheet) - 8px)}
@@ -33,7 +41,7 @@ html.dense-islands[data-theme=dark] .tn-stage>.pf,html.lay-tiles[data-theme=dark
 .tn-ps-sw{display:block;padding:7px 9px;border-radius:7px;background:var(--tv-bg);box-shadow:inset 0 0 0 1px var(--l2)}
 
 /* ---------- theme gallery: each theme's background, text and hues */
-.tn-pg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px;max-height:392px;overflow-y:auto;scrollbar-width:thin}
+.tn-pg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px;max-height:392px;overflow-y:auto;scrollbar-width:thin}
 .tn-pg-t{display:flex;flex-direction:column;gap:7px;padding:4px 4px 7px;border-radius:10px;text-align:left;box-shadow:0 0 0 1px var(--l1);
   transition:box-shadow .2s var(--out),transform .2s var(--out)}
 .tn-pg-t:hover{box-shadow:0 0 0 1px var(--l4)}

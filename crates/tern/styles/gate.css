@@ -2,7 +2,10 @@
    the window) and one glass card in the middle: the mark, a pill naming the
    state, title, lead, the actions (the accent button is the hero), an
    alternative link line and where the account lives. Waiting rings the mark
-   in --accent; waitlisted is --ink-pen (a person's turn), failed --bad. */
+   in --accent; waitlisted is --ink-pen (a person's turn), failed --bad.
+   The card follows the font size (view/zoom.rs); the veil and its padding
+   (clear of the window controls) keep window px, and the veil scrolls a
+   card taller than the window. */
 
 .tn-gate{position:fixed;inset:0;z-index:98;display:flex;flex-direction:column;align-items:center;padding:56px 16px 32px;
   box-sizing:border-box;overflow-y:auto;scrollbar-width:none;
@@ -16,7 +19,7 @@ html.gated .csd-ctl{z-index:99}
 @keyframes tnGateFade{from{opacity:0}}
 
 .tn-gate-card{position:relative;flex:none;margin:auto 0;width:100%;max-width:384px;box-sizing:border-box;padding:28px 28px 16px;border-radius:22px;
-  display:flex;flex-direction:column;align-items:center;text-align:center;-webkit-app-region:no-drag;
+  display:flex;flex-direction:column;align-items:center;text-align:center;-webkit-app-region:no-drag;zoom:var(--tn-zoom,1);
   background:var(--pop-bg);-webkit-backdrop-filter:blur(28px) saturate(185%);backdrop-filter:blur(28px) saturate(185%);
   box-shadow:0 0 0 1px var(--l2),0 30px 80px -24px rgba(24,30,70,.35),inset 0 1px 0 var(--glass-hi);
   animation:tnGateIn .45s var(--out)}

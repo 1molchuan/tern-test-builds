@@ -6,11 +6,20 @@
    the SQL Log drawer; a state card covers them while the database opens, is
    closed or failed. A PiP's strip names the database, so the toolbar steps
    aside. Areas style themselves under their own .sq-<area> roots
-   (sqlite-*.css may follow). */
+   (sqlite-*.css may follow).
+   Everything follows the font size (view/zoom.rs): the toolbar, the areas,
+   the sheet's head and panes, the log drawer, the state card and the
+   dialogs carry zoom:var(--tn-zoom), so their px (and the settings' text
+   sizes, view/sqlite font_px) read as drawn at the default size. The block
+   root does not: the sheet's width (--sq-sheet-w, dragged and saved as px
+   at the default size) is multiplied by --tn-zoom instead, its grip stays
+   window px, and Edit Cell zooms its parts around the image view, which
+   sizes itself in window px (sqlite-cell.css). */
 
 .tn-pane.sqlite .tn-body{background:var(--tv-bg)}
 .tn-stage .tn-pane.pip.sqlite .sq-bar{display:none}
 
+.sq-bar,.sq-areas,.sq-sheet-head,.sq-sheet-pane.sq-plot,.sq-sheet-pane.sq-schema,.sq-drawer,.sq-card,.tn-sql>.mdl-layer>.mdl{zoom:var(--tn-zoom,1)}
 .sq-bar{flex:none;display:flex;align-items:center;gap:6px;height:34px;min-width:0;padding:0 6px 0 10px;font-size:12.5px;letter-spacing:-.003em;
   overflow:hidden;box-shadow:inset 0 -1px 0 var(--l1)}
 .sq-ic{display:inline-flex;flex:none;color:var(--t3)}
@@ -51,7 +60,7 @@
 .sq-areas{position:relative;flex:1;min-width:0;display:flex}
 .sq-area{display:none;flex:1;min-width:0;min-height:0;flex-direction:column}
 .sq-area.on{display:flex}
-.sq-sheet{display:none;position:relative;flex:none;width:var(--sq-sheet-w,340px);max-width:70%;min-height:0;flex-direction:column;
+.sq-sheet{display:none;position:relative;flex:none;width:calc(var(--sq-sheet-w,340px) * var(--tn-zoom,1));max-width:70%;min-height:0;flex-direction:column;
   background:color-mix(in srgb,var(--t1) 2.5%,transparent);box-shadow:inset 1px 0 0 var(--l1)}
 .tn-sql.sheeted .sq-sheet{display:flex}
 .sq-grip{position:absolute;left:-3px;top:0;bottom:0;width:7px;z-index:3;cursor:col-resize}
@@ -71,8 +80,8 @@
 .sq-log-head{flex:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 6px 0 12px}
 .sq-log-t{font:500 12.5px var(--sans);color:var(--t1)}
 
-/* the state card: opening, closed, failed */
-.sq-state{display:none;position:absolute;left:0;top:34px;right:0;bottom:0;z-index:5;align-items:center;justify-content:center;padding:24px;background:var(--tv-bg)}
+/* the state card: opening, closed, failed; under the toolbar, which follows the font size */
+.sq-state{display:none;position:absolute;left:0;top:calc(34px * var(--tn-zoom,1));right:0;bottom:0;z-index:5;align-items:center;justify-content:center;padding:24px;background:var(--tv-bg)}
 .tn-sql.noted .sq-state{display:flex}
 .tn-pane.pip .sq-state,.tn-sql>.sq-state:first-child{top:0}
 .sq-card{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:440px;min-width:0;text-align:center;animation:sqIn .35s var(--out)}

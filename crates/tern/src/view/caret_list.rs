@@ -107,8 +107,8 @@ impl CaretList {
 		if rows.len() > LIMIT {
 			ui!(ui, r.list => <div class="tn-cmp-more">{format!("{} more · type to narrow", rows.len() - LIMIT)}</div>);
 		}
-		// Window px, in the popover's own px: a flavor may zoom it (the
-		// notebook's follows the font size, notebook.css).
+		// Window px, in the popover's own px: it follows the font size
+		// (complete.css).
 		let z = ui.current_zoom(r.root);
 		let [vw, vh] = ui.viewport;
 		let left = caret.x.min(WIDTH.mul_add(-z, vw)).max(8.0) / z;

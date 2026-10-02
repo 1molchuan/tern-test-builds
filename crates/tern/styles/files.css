@@ -207,8 +207,8 @@ html.ft-over .ft-grip{display:none}
 
 /* studio: the pane gets a studio head aligned with the pane heads */
 html.lay-studio .ft-head{height:30px;padding-left:10px}
-/* vertical tabs: level with the titlebar row (38 window px) until the zoomed head's content outgrows it, as .tn-head (studio.css) */
-html.lay-studio.tabs-v .ft-head{height:max(26px,calc(38px / var(--tn-zoom,1)))}
+/* vertical tabs: level with the titlebar row (--tn-bar, window px, over the head's zoom), as .tn-head (studio.css) */
+html.lay-studio.tabs-v .ft-head{height:calc(var(--tn-bar) / var(--tn-zoom,1))}
 
 /* the Files toggles (tab bar tools; rail gets its own beside New tab) */
 .tn-files-t[aria-pressed=true]{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1)}

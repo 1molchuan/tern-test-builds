@@ -256,10 +256,9 @@ impl<A: HasUi> ColorPicker<A> {
 		ui.set_attr(root, "role", "dialog");
 		ui.set_attr(root, "aria-label", "Color");
 		ui.set_attr(root, "tabindex", "-1");
-		ui.set_style_prop(root, "left", &format!("{x}px"));
-		ui.set_style_prop(root, "top", &format!("{y}px"));
 		let body = ui.body();
 		ui.append(body, root);
+		put(ui, root, x, y);
 		let handle = ColorPickerHandle { root, restore };
 		let current = self.value.as_deref().and_then(parse_hex);
 		let mut rows: Vec<Vec<NodeId>> = Vec::new();
@@ -447,10 +446,17 @@ impl<A: HasUi> ColorPicker<A> {
 		} else {
 			below
 		};
-		ui.set_style_prop(handle.root, "left", &format!("{left}px"));
-		ui.set_style_prop(handle.root, "top", &format!("{top}px"));
+		put(ui, handle.root, left, top);
 		handle
 	}
+}
+
+/// Moves `pop` to viewport (`left`, `top`): its own px, which an app's
+/// `zoom` on popovers multiplies, are those over the zoom.
+fn put<A: 'static>(ui: &mut Ui<A>, pop: NodeId, left: f32, top: f32) {
+	let z = ui.current_zoom(pop);
+	ui.set_style_prop(pop, "left", &format!("{}px", left / z));
+	ui.set_style_prop(pop, "top", &format!("{}px", top / z));
 }
 
 /// Appends a swatch button for `hex` to `parent` (`.on` when current).

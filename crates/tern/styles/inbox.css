@@ -1,5 +1,7 @@
 /* The needs-attention inbox: the bell badge with its count pip in the tab
-   bar and the glass popover under it. */
+   bar and the glass popover under it. Both follow the font size: the badge
+   with the frame (layouts.css), the popover by its own zoom (inbox.rs
+   places it in its zoomed px). */
 
 /* ---------- badge */
 .tn-ib-badge{position:relative}
@@ -22,7 +24,7 @@ html.lay-rail #tabbar .tn-ib-badge{align-self:flex-start;margin:6px 0 0 2px}
 .tn-ib{position:fixed;z-index:95;left:0;top:0;width:420px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;
   border-radius:14px;overflow:hidden;background:var(--pop-bg);-webkit-backdrop-filter:blur(28px) saturate(185%);backdrop-filter:blur(28px) saturate(185%);
   box-shadow:0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.32),inset 0 1px 0 var(--glass-hi);
-  animation:tnIbIn .26s var(--out);transform-origin:100% 0}
+  animation:tnIbIn .26s var(--out);transform-origin:100% 0;zoom:var(--tn-zoom,1)}
 [data-theme=dark] .tn-ib{background:rgba(20,20,22,.9);box-shadow:0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
 .tn-ib[hidden]{display:none}
 @keyframes tnIbIn{from{opacity:0;transform:scale(.97) translateY(-4px)}}

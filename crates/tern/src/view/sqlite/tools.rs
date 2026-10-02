@@ -904,7 +904,8 @@ fn detach_menu(app: &mut Tern, id: u64) {
 						.on_click(move |app: &mut Tern| detach(app, id, &alias))
 				})
 				.collect();
-			let handle = crate::view::menus::open_at(app, r.x + 24.0, r.y + 24.0, items);
+			let z = crate::view::zoom::factor(app);
+			let handle = crate::view::menus::open_at(app, r.x + 24.0 * z, r.y + 24.0 * z, items);
 			let _ = handle;
 		},
 	}

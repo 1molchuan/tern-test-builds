@@ -741,7 +741,9 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 }
 
 /// Places the Insert path card under the focused pane's cursor (kept on
-/// screen); without a visible cursor it stays centered.
+/// screen); without a visible cursor it stays centered. The card follows
+/// the font size: its corner, measured in window px, is written over its
+/// zoom.
 fn place_at_cursor(app: &mut Tern) {
 	let cursor = app
 		.ui
@@ -765,6 +767,8 @@ fn place_at_cursor(app: &mut Tern) {
 	} else {
 		below
 	};
+	let zoom = app.ui.current_zoom(card);
+	let (left, top) = (left / zoom, top / zoom);
 	app.ui
 		.set_style(card, format!("left:{left}px;top:{top}px;transform:none").as_str());
 }

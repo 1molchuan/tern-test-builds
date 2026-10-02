@@ -121,10 +121,12 @@ enum Zone {
 }
 
 impl Grid {
-	/// Grid-local coordinates of viewport point (`x`, `y`).
+	/// Grid-local coordinates of viewport point (`x`, `y`), in the grid's
+	/// px (window px over its zoom).
 	fn local<A: 'static>(&self, ui: &mut Ui<A>, x: f32, y: f32) -> [f32; 2] {
 		let r = ui.rect(self.scroller);
-		[x - r.x, y - r.y]
+		let z = self.zoom(ui);
+		[(x - r.x) / z, (y - r.y) / z]
 	}
 
 	/// What grid-local point `[lx, ly]` hits.
@@ -274,7 +276,7 @@ impl Grid {
 		};
 		self.pointer = [ev.x, ev.y];
 		if let super::Drag::Resize { cols, x0, w0, .. } = drag {
-			let w = (w0 + ev.x - x0).max(MIN_WIDTH);
+			let w = (w0 + (ev.x - x0) / self.zoom(ui)).max(MIN_WIDTH);
 			for c in cols.clone() {
 				self.set_width(c, w);
 			}
@@ -371,10 +373,11 @@ impl Grid {
 		}
 		let ([left, top], _) = self.viewport(ui);
 		let step = |d: f32| (d * 0.5).clamp(-TICK_MAX, TICK_MAX);
+		let z = self.zoom(ui);
 		ui.scroll_to(
 			self.scroller,
-			left + step(dx),
-			top + step(dy),
+			(left + step(dx)) * z,
+			(top + step(dy)) * z,
 			stencil_ui::ScrollBehavior::Auto,
 		);
 		self.update(ui, model, false);

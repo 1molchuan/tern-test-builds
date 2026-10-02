@@ -1159,13 +1159,9 @@ pub fn sync(
 	let key = (settings.editor_word_wrap, settings.browse_font_size);
 	if cv.applied != Some(key) {
 		cv.applied = Some(key);
-		cv.code
-			.set_font(ui, u16::from(settings.browse_font_size.max(8)));
-		ui.set_style_prop(
-			cv.main,
-			"--sq-ce-font",
-			&format!("{}px", settings.browse_font_size.max(8)),
-		);
+		let points = settings.browse_font_size.max(8);
+		cv.code.set_font(ui, super::code_font_px(points));
+		ui.set_style_prop(cv.main, "--sq-ce-font", &format!("{}px", super::font_px(points)));
 		ui.toggle_class(cv.main, "wrap", settings.editor_word_wrap);
 		if let Some(doc) = cv.doc.as_ref() {
 			let wrap = if settings.editor_word_wrap {

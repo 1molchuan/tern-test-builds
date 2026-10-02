@@ -22,9 +22,10 @@ use super::{Tern, hosts, menus, vtabs};
 use crate::settings::Layout;
 
 /// Width of the strip an auto-hidden column leaves at the window's edge
-/// (px; `--vt-strip` in `tabs.css`).
+/// (px at the frame's zoom; `--vt-strip` in `tabs.css`).
 const STRIP: f32 = 8.0;
-/// Width of the vertical tab column (px; `--vt-w` in `tabs.css`).
+/// Width of the vertical tab column (px at the frame's zoom; `--vt-w` in
+/// `tabs.css`).
 const COLUMN: f32 = 236.0;
 /// How long the pointer rests on the strip before the column slides out
 /// (ms): crossing the edge on the way elsewhere reveals nothing.
@@ -98,7 +99,7 @@ fn pointer(app: &mut Tern, x: Option<f32>) {
 	if !autohide(app) {
 		return;
 	}
-	let room = if out(app) { COLUMN } else { STRIP };
+	let room = (if out(app) { COLUMN } else { STRIP }) * super::zoom::factor(app);
 	app.sidebar.over = x.is_some_and(|x| x <= room);
 	settle(app);
 }

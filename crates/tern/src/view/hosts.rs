@@ -527,8 +527,10 @@ pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
 	let [vw, vh] = app.ui.viewport;
 	let left = x.min(vw - r.w - EDGE).max(EDGE);
 	let top = y.min(vh - r.h - EDGE).max(EDGE);
-	app.ui
-		.set_style(card, format!("left:{left}px;top:{top}px").as_str());
+	// The card follows the font size: its px are at its zoom.
+	let zoom = app.ui.current_zoom(card);
+	let style = format!("left:{}px;top:{}px", left / zoom, top / zoom);
+	app.ui.set_style(card, style.as_str());
 	let first = app
 		.ui
 		.query_all(".tn-hp .tn-hp-act")

@@ -581,8 +581,16 @@ impl Grid {
 		Rows { count: self.rows, stride: self.stride, head }
 	}
 
+	/// The grid's effective CSS `zoom`: its px (widths, row pitch, the
+	/// header) are multiplied by it on screen, while measurements (rects,
+	/// scroll offsets, pointer positions) are window px.
+	pub(super) fn zoom<A: 'static>(&self, ui: &Ui<A>) -> f32 {
+		ui.node(self.scroller).style.computed.zoom()
+	}
+
 	/// The scroller's `[left, top]` offset and client `[width, height]`
-	/// as laid out (the window's size before the first layout).
+	/// as laid out (the window's size before the first layout), in the
+	/// grid's px (window px over its zoom).
 	pub(super) fn viewport<A: 'static>(&self, ui: &Ui<A>) -> ([f32; 2], [f32; 2]) {
 		let [w, h] = ui.client_size(self.scroller);
 		let client = if w > 0.0 && h > 0.0 {
@@ -590,7 +598,9 @@ impl Grid {
 		} else {
 			ui.viewport
 		};
-		(ui.node(self.scroller).scroll, client)
+		let z = self.zoom(ui);
+		let [left, top] = ui.node(self.scroller).scroll;
+		([left / z, top / z], [client[0] / z, client[1] / z])
 	}
 
 	/// Re-reads the model (counts, every mounted cell and header) and
@@ -1049,7 +1059,8 @@ impl Grid {
 			.pos(p.col)
 			.map_or(left, |at| self.columns.reveal(at, left, cw));
 		if [x, top] != [left, offset] {
-			ui.scroll_to(self.scroller, x, top, ScrollBehavior::Auto);
+			let z = self.zoom(ui);
+			ui.scroll_to(self.scroller, x * z, top * z, ScrollBehavior::Auto);
 		}
 		self.update(ui, model, false);
 	}
@@ -1233,8 +1244,9 @@ impl Grid {
 			MIN_WIDTH_FIT
 		};
 		let mut out: Vec<(usize, f32)> = cols.iter().map(|&c| (c, floor)).collect();
+		let z = self.zoom(ui);
 		for (col, node) in items {
-			let w = ui.rect(node).w.ceil() + 1.0;
+			let w = (ui.rect(node).w / z).ceil() + 1.0;
 			if let Some(slot) = out.iter_mut().find(|(c, _)| *c == col) {
 				slot.1 = slot.1.max(w);
 			}

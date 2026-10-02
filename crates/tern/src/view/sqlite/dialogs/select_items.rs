@@ -96,15 +96,17 @@ pub(super) struct Fk {
 }
 
 /// Positions popover `root` in `card` under `anchor` (kept inside the
-/// card).
+/// card), in the card's px: it follows the font size, so window px over
+/// its zoom.
 fn place(ui: &mut Ui<Tern>, card: NodeId, anchor: NodeId, root: NodeId) {
-	let c = ui.rect(card);
-	let a = ui.rect(anchor);
-	let size = ui.box_size(root);
-	let left = (a.x - c.x).clamp(12.0, (c.w - size[0] - 12.0).max(12.0));
-	let below = a.y - c.y + a.h + 6.0;
-	let top = if below + size[1] > c.h - 8.0 {
-		(a.y - c.y - size[1] - 6.0).max(8.0)
+	let z = ui.current_zoom(root);
+	let (c, a) = (ui.rect(card), ui.rect(anchor));
+	let [w, h] = ui.box_size(root).map(|v| v / z);
+	let (dx, dy, ch) = ((a.x - c.x) / z, (a.y - c.y) / z, c.h / z);
+	let left = dx.clamp(12.0, (c.w / z - w - 12.0).max(12.0));
+	let below = dy + a.h / z + 6.0;
+	let top = if below + h > ch - 8.0 {
+		(dy - h - 6.0).max(8.0)
 	} else {
 		below
 	};

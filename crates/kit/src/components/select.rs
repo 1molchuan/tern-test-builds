@@ -685,15 +685,19 @@ fn show_list<A: HasUi>(ui: &mut Ui<A>, s: &Rc<ComboState<A>>, all: bool) {
 	s.sel.set(None);
 	ui.set_attr(s.field.input, "aria-expanded", "true");
 	ui.add_class(s.field.root, "open");
+	// Window px into the list's style: over its zoom (an app may zoom
+	// popovers); the gaps are the list's own px.
 	let r = ui.rect(s.field.root);
-	ui.set_style_prop(list, "left", &format!("{}px", r.x));
-	ui.set_style_prop(list, "top", &format!("{}px", r.y + r.h + 4.0));
-	ui.set_style_prop(list, "min-width", &format!("{}px", r.w));
+	let z = ui.current_zoom(list);
+	let gap = 4.0 * z;
+	ui.set_style_prop(list, "left", &format!("{}px", r.x / z));
+	ui.set_style_prop(list, "top", &format!("{}px", (r.y + r.h + gap) / z));
+	ui.set_style_prop(list, "min-width", &format!("{}px", r.w / z));
 	ui.rect(list);
 	let [_, h] = ui.box_size(list);
 	let vh = ui.viewport[1];
-	if r.y + r.h + 4.0 + h > vh - 8.0 && r.y - 4.0 - h >= 8.0 {
-		ui.set_style_prop(list, "top", &format!("{}px", r.y - 4.0 - h));
+	if r.y + r.h + gap + h > vh - 8.0 * z && r.y - gap - h >= 8.0 * z {
+		ui.set_style_prop(list, "top", &format!("{}px", (r.y - gap - h) / z));
 	}
 }
 

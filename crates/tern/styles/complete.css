@@ -39,8 +39,9 @@
 /* A completion list at an editor's caret (view/caret_list.rs: the SQLite and
    notebook blocks): the same rows on a fixed 380px glass card, the typed
    start of each word in accent ink, the selected row's documentation in a
-   line under the list. */
-.tn-clist{position:fixed;z-index:94;width:380px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;border-radius:var(--r-card);overflow:hidden;
+   line under the list. It follows the font size; caret_list.rs places it in
+   its own px. */
+.tn-clist{position:fixed;z-index:94;zoom:var(--tn-zoom,1);width:380px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;border-radius:var(--r-card);overflow:hidden;
   background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);animation:clistIn .16s var(--out)}
 [data-theme=dark] .tn-clist{box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.72),inset 0 1px 0 var(--glass-hi)}

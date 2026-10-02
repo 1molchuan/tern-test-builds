@@ -239,7 +239,7 @@ pub fn sync_log(
 	let SqliteView { db, log, .. } = view;
 	let font = (settings.results_font_size.max(6), settings.editor_font.clone());
 	if log.applied.as_ref() != Some(&font) {
-		log.code.set_font(ui, u16::from(font.0));
+		log.code.set_font(ui, super::super::code_font_px(font.0));
 		if font.1.is_empty() {
 			ui.set_style_prop(log.root, "--sq-ed-font", "var(--tv-font, var(--mono))");
 		} else {

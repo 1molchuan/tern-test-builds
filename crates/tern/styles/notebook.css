@@ -313,10 +313,6 @@ pre.nb-raw{margin:0;padding:4px 0;font:12.5px/1.5 var(--mono);white-space:pre-wr
 .nb-skel>i:nth-child(3){width:60%}
 @keyframes nbSk{from{background-position:100% 0}to{background-position:-100% 0}}
 
-/* kernel completions (view/caret_list.rs, flavor nb-cmp): they follow the font size as the
-   terminal's do (complete.css #cmp); caret_list.rs places them in their own px */
-.tn-clist.nb-cmp{zoom:var(--tn-zoom,1)}
-
 /* ---------- the ⇧⇥ inspection tooltip (view/notebook/inspect.rs): the kernel's
    help on glass under the caret, ANSI headings kept (.nbo-text spans), 420
    wide, scrolling past 320 (560 expanded); it follows the font size and

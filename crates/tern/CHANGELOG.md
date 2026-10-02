@@ -16,6 +16,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added board blocks (New board block, ⌥⌘K): a project's TODO.md, an Obsidian Kanban board or any Markdown checklist as a kanban board or a todo list beside your terminals. `##` headings are lanes and `- [ ]` items cards, with #tags, due dates (📅 2026-10-05), subtask progress and notes; drag cards between lanes or move them with ⌥ and the arrows, Space marks one done (into the Done lane when there is one), ⏎ edits, N adds, ⌘I opens its details, / filters, V switches board and list. Every change is written to the file at once and edits from other programs (an agent ticking boxes) show up as they happen; Open board… and Open as board open any Markdown file this way
 - Added screen blocks (New screen block): the display of the machine a session runs on, live in a block, this Mac's or a remote host's, through Tern's own links (the session daemon there shares it). Pick the display, fit it to the block or show it at actual size, and with Control on the pointer, wheel, keys and typed text go to it (Tern's own shortcuts stay Tern's); ⌘C and ⌘V copy and paste there, the clipboard following both ways. Missing Screen Recording or Accessibility permission shows a card that opens the right System Settings pane
 
+### Changed
+
+- Changed the font size to scale the whole window, not only the panes: the tab bar and tab list, the status line, Settings, SQLite blocks, the palette and pickers, peek, toasts and tooltips now grow and shrink with the terminal text. SQLite's text sizes are sizes at the default font, and its SQL editor and results now default to 10pt like the rest of the block
+
 ### Fixed
 
 - Fixed Tern on Windows lagging and taking keys and clicks late while anything animated or output streamed: with VSync on (the default since 0.2.7) a frame no longer waits for the display on the window's thread, and input waiting in the queue now goes ahead of the next frame and of background wakes

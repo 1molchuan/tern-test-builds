@@ -1,16 +1,24 @@
 /* Overlays: the ⌘K palette (the kit's .cmdk glass over the dimmed shell),
    the find bar over a pane, the opacity HUD, the rename field and menu
-   tweaks. */
+   tweaks, toasts and tooltips.
+
+   They follow the font size (view/zoom.rs): each card carries
+   `zoom:var(--tn-zoom)`, its px drawn for the default size, while the dims
+   and layers under it keep the window (`inset:0`), and vw/vh (window px
+   under a zoom) keep the cards inside it at any size. */
 
 /* ---------- palette */
 #pal.tn-pal{z-index:95}
-.tn-cmdk{top:12vh;width:min(640px,calc(100vw - 48px));background:rgba(255,255,255,.88)}
+.tn-cmdk{top:12vh;width:min(640px,calc(100vw - 48px));background:rgba(255,255,255,.88);zoom:var(--tn-zoom,1)}
 [data-theme=dark] .tn-cmdk{background:rgba(17,17,19,.93)}
 .tn-cmdk .ck-top{height:54px;gap:12px}
 .tn-cmdk .ck-top>.ico{width:17px;height:17px}
 .tn-cmdk .ck-top input{font-size:15.5px}
 .tn-cmdk .ck-top .kbd{flex:none}
-.tn-pl-list{max-height:min(460px,58vh);padding:4px 8px 8px}
+/* the list also stops where the zoomed card would leave the window: 88vh under its 12vh top less the zoomed
+   chrome (127px: field, scopes, footer) and a margin that grows with the zoom; never binding at the default
+   size in a window Tern allows (≥ 440px) */
+.tn-pl-list{max-height:min(460px,58vh,calc(88vh - 151px + 24px / var(--tn-zoom,1)));padding:4px 8px 8px}
 .tn-cmdk .ck-group{padding:12px 10px 6px;font-size:11.5px;font-weight:500;color:var(--t3)}
 .tn-pl-item{height:40px;gap:11px;padding:0 10px 0 8px}
 .tn-pl-item .ck-ic>.ico{width:14px;height:14px}
@@ -80,7 +88,7 @@
 
 /* ---------- FPS meter (view/fps.rs): a small pill in the bottom-right
    corner over everything, never in the pointer's way */
-.tn-fps{position:fixed;right:12px;bottom:12px;z-index:99;height:22px;padding:0 9px;border-radius:999px;pointer-events:none;
+.tn-fps{position:fixed;right:12px;bottom:12px;z-index:99;height:22px;padding:0 9px;border-radius:999px;pointer-events:none;zoom:var(--tn-zoom,1);
   display:flex;align-items:center;font:550 11.5px var(--mono);color:var(--t1);font-variant-numeric:tabular-nums;white-space:nowrap;
   background:var(--pop-bg);box-shadow:0 0 0 1px var(--l2)}
 .tn-fps[hidden]{display:none}
@@ -91,7 +99,7 @@
    whole window */
 #glass{position:fixed;inset:0;z-index:93}
 #glass[hidden]{display:none}
-.tn-op{position:absolute;top:64px;left:0;right:0;margin:0 auto;width:min(380px,calc(100vw - 32px));padding:14px 18px 10px;border-radius:22px;
+.tn-op{position:absolute;top:64px;left:0;right:0;margin:0 auto;width:min(380px,calc(100vw - 32px));padding:14px 18px 10px;border-radius:22px;zoom:var(--tn-zoom,1);
   background:var(--pop-bg);-webkit-backdrop-filter:blur(28px) saturate(185%);backdrop-filter:blur(28px) saturate(185%);
   box-shadow:0 0 0 1px var(--l2),0 24px 60px -18px rgba(0,0,0,.45),inset 0 1px 0 var(--glass-hi);animation:tnOpIn .32s var(--out)}
 @keyframes tnOpIn{from{opacity:0;transform:translateY(-8px) scale(.98)}}
@@ -126,7 +134,7 @@
 .tn-op-note{margin:0 0 4px;font-size:11.5px;line-height:1.4;color:var(--t3)}
 .tn-op-note[hidden]{display:none}
 
-/* ---------- rename */
+/* ---------- rename: a popover under <body> (menus.rs), zoomed with the menus below */
 .tn-rename{width:300px;padding:10px 10px 8px;display:flex;flex-direction:column;gap:7px}
 .tn-rename-t{padding:0 2px;font-size:12px;font-weight:500;color:var(--t3)}
 .tn-rename-in{height:32px;padding:0 10px;border-radius:8px;border:0;font-size:13.5px;color:var(--t1);background:var(--well);
@@ -181,6 +189,10 @@ body>.pop{zoom:var(--tn-zoom,1)}
 .pop .mi{height:32px;font-size:13px;white-space:nowrap}
 .pop .mi .ico,.pop .mi-row .ico{width:15px;height:15px;flex:none}
 .pop .mi-row{height:32px;padding-right:6px;font-size:13px;white-space:nowrap}
+
+/* ---------- toasts and tooltips (the kit's, under <body>): toasts center on the window by `left:50%`
+   and their own width; the tooltip layer places tooltips in window px over their zoom */
+body>.toast,body>.tooltip{zoom:var(--tn-zoom,1)}
 
 /* ---------- force-click peek (quicklook.rs): a glass card under the path or link, the file's
    own view (read-only, its toolbar hidden) or the page inside */

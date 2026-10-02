@@ -397,15 +397,22 @@ pub fn anchor(app: &Tern) -> NodeId {
 		.unwrap_or(app.tabbar.tabs)
 }
 
-/// The traffic lights' center line, as the height the platform centers them
-/// in: each layout's top bar (the rail: above its first tab).
-pub const fn titlebar_height(layout: Layout) -> f64 {
-	match layout {
+/// The shortest top bar (window px): a standard macOS title bar, so the
+/// traffic lights fit at the smallest font (`--tn-bar` in `layouts.css`).
+const MIN_TITLEBAR: f64 = 28.0;
+
+/// The height the platform centers the traffic lights in (window px).
+///
+/// Each layout's top bar (the rail: above its first tab) at the frame's
+/// zoom `zoom` ([`super::zoom::factor`]), at least [`MIN_TITLEBAR`].
+pub fn titlebar_height(layout: Layout, zoom: f32) -> f64 {
+	let px = match layout {
 		Layout::Rail => 48.0,
 		Layout::Float => 44.0,
 		Layout::Tiles => 46.0,
 		Layout::Studio => 38.0,
-	}
+	};
+	(px * f64::from(zoom)).max(MIN_TITLEBAR)
 }
 
 /// Mounts the tab bar and the status line (hidden until a layout shows
@@ -782,11 +789,12 @@ fn fill(
 }
 
 /// Every shown tab's box in the strip's content coordinates (what an
-/// absolutely placed child of `.tb-tabs` uses), by tab id: its place, or
+/// absolutely placed child of `.tb-tabs` uses, in its px at the frame's
+/// zoom: what its styles and animations write), by tab id: its place, or
 /// where a drag that just dropped left it ([`tabdrag::shift`]).
 fn placed(app: &mut Tern, rows: &[TabRow]) -> Vec<(u64, Rect)> {
 	let host = app.tabbar.tabs;
-	app.ui.flush();
+	let zoom = app.ui.current_zoom(host);
 	rows
 		.iter()
 		.zip(&app.tabbar.items)
@@ -794,7 +802,7 @@ fn placed(app: &mut Tern, rows: &[TabRow]) -> Vec<(u64, Rect)> {
 			let [x, y] = app.ui.offset_in(item.root, host);
 			let [w, h] = app.ui.box_size(item.root);
 			let [dx, dy] = tabdrag::shift(app, item.root);
-			(row.id, Rect::new(x + dx, y + dy, w, h))
+			(row.id, Rect::new(x / zoom + dx, y / zoom + dy, w / zoom, h / zoom))
 		})
 		.collect()
 }

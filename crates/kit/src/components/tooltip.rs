@@ -167,7 +167,8 @@ fn place(tip: &Tooltip, side: Side, size: [f32; 2], viewport: [f32; 2]) -> ([f32
 /// class="kbd">⌘</span><span class="kbd">B</span></span></div>`; a
 /// multi-line title adds `rows` and wraps each line's parts in a
 /// `<div class="tt-row">`. It sits last under
-/// `<body>`, `position:fixed` at the placed corner (`left`/`top`). It arrives
+/// `<body>`, `position:fixed` at the placed corner (`left`/`top`, written
+/// over the overlay's `zoom` when an app's sheet gives it one). It arrives
 /// with `popIn` (none with reduced motion) and, while warm, moves to the next
 /// anchor in place; it is `aria-hidden` because the anchor already carries
 /// the text as its accessible description.
@@ -221,6 +222,10 @@ impl TooltipLayer {
 		let size = [layout.width, layout.height];
 		let side = Side::of(doc, tip.anchor);
 		let ([x, y], above) = place(&tip, side, size, doc.viewport);
+		// Placed in window px; an app's sheet may zoom the overlay, which
+		// multiplies the px written into its style.
+		let zoom = doc.current_zoom(node);
+		let (x, y) = (x / zoom, y / zoom);
 		doc.set_style_prop(node, "left", &format!("{x}px"));
 		doc.set_style_prop(node, "top", &format!("{y}px"));
 		doc.toggle_class(node, "above", above);

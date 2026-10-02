@@ -62,7 +62,8 @@ pub const THUMB_MS: f64 = 100.0;
 const PAD: f32 = 16.0;
 /// Gap between cards (px).
 const GAP: f32 = 12.0;
-/// Label row under a thumbnail (px).
+/// Label row under a thumbnail (px at the default font size: the row
+/// follows the font size, `peek.css`).
 const LABEL: f32 = 30.0;
 /// Narrowest and widest strip thumbnails (px).
 const STRIP_W: (f32, f32) = (150.0, 232.0);
@@ -695,7 +696,7 @@ fn sync_geometry(app: &mut Tern) {
 	let nf = n as f32;
 	let strip = ((w - 2.0 * PAD - GAP * (nf - 1.0)) / nf).clamp(STRIP_W.0, STRIP_W.1);
 	let aspect = if w > 0.0 { h / w } else { 0.625 };
-	let push = PAD + strip * aspect + LABEL + PAD * 0.5;
+	let push = PAD + strip * aspect + LABEL * super::zoom::factor(app) + PAD * 0.5;
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,

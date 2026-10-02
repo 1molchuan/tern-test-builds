@@ -339,6 +339,41 @@ fn header_clicks_go_to_the_app_and_edges_resize_selected_columns() {
 }
 
 #[test]
+fn under_a_zoom_hits_resizes_and_reveals_work_in_the_grids_own_px() {
+	let mut app = mount(50, 8, 0..50);
+	// Half the px, twice the zoom: the same 600×300 window px.
+	let root = app.grid().root();
+	app.ui
+		.set_style(root, "position:absolute;left:0;top:0;width:300px;height:150px;zoom:2");
+	app.ui.update(0.0);
+	app.refresh();
+	for p in [Pos::new(1, 1), Pos::new(3, 0)] {
+		let at = app.center(p);
+		app.click(at, NONE);
+		assert_eq!(app.grid().current(), Some(p), "the cell under the pointer");
+	}
+	// Dragging an edge 30 window px widens the column 15 of its px.
+	let edge = app.grid().columns().x[2] * 2.0;
+	let (x, y) = (edge - 1.0, 15.0);
+	let (pointer, button, mods) = (Pointer::MOUSE, PointerButton::Primary, NONE);
+	app.input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	app.input(InputEvent::PointerMove { x: x + 30.0, y, pointer, mods });
+	app.input(InputEvent::PointerUp { x: x + 30.0, y, button, pointer, mods });
+	assert_eq!(app.log.last(), Some(&GridEvent::Resized(vec![(1, 135.0)])));
+	// A far row scrolls whole into the window.
+	let App { ui, grid, model, .. } = &mut app;
+	grid
+		.as_mut()
+		.expect("mounted")
+		.scroll_to(ui, model, Pos::new(40, 6), false);
+	ui.update(0.0);
+	let [x, y] = app.center(Pos::new(40, 6));
+	assert!((0.0..600.0).contains(&x) && (0.0..300.0).contains(&y), "shown at {x},{y}");
+	app.click([x, y], NONE);
+	assert_eq!(app.grid().current(), Some(Pos::new(40, 6)));
+}
+
+#[test]
 fn frozen_columns_stay_under_the_pointer_while_the_rest_scrolls() {
 	let mut app = mount(10, 30, 0..10);
 	app.grid().set_frozen(1);

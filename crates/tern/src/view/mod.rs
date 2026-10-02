@@ -124,7 +124,7 @@ use stencil_ui::{HasUi, NodeId, Ui};
 
 use crate::{
 	session::{Polled, Session},
-	settings::{Layout, LinkClick, LinkTarget, ThemePref},
+	settings::{LinkClick, LinkTarget, ThemePref},
 };
 
 /// The app's stylesheets in cascade order, loaded after every kit rule.
@@ -211,8 +211,9 @@ pub struct Tern {
 	pub regions:        Regions,
 	/// Tab bar and status line refs.
 	pub tabbar:         tabbar::Tabbar,
-	/// The layout the window's traffic lights were last placed for.
-	pub lights:         Option<Layout>,
+	/// The top bar height the window's traffic lights were last centered
+	/// in (window px, [`tabbar::titlebar_height`]).
+	pub lights:         Option<f64>,
 	/// What the window was last told to show behind its content.
 	pub backdrop:       Option<Backdrop>,
 	/// The panes.

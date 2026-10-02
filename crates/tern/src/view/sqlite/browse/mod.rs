@@ -59,7 +59,7 @@ use stencil_window::{CommandError, Settle};
 
 use self::model::{Display, QueryModel, RowCount, Source};
 use super::{
-	SqliteView, cell, dialogs,
+	SqliteView, cell, dialogs, font_px,
 	grid::{GridArea, key},
 	plot,
 };
@@ -1012,12 +1012,6 @@ fn apply_font(ui: &mut Ui<Tern>, grid: &Grid, family: &str, points: u8) {
 		ui.set_style_prop(grid.root(), "--sq-cell-font", &format!("\"{family}\""));
 	}
 	ui.set_style_prop(grid.root(), "--sq-cell-size", &format!("{}px", font_px(points)));
-}
-
-/// CSS px of a font size in points (0: the default 10pt).
-fn font_px(points: u8) -> f32 {
-	let points = if points == 0 { 10 } else { points };
-	f32::from(points) * 4.0 / 3.0
 }
 
 /// The grid's row height for a cell font of `points`: the kit's, or
@@ -2411,7 +2405,8 @@ impl Script {
 					.sqlite(id)
 					.and_then(tab)
 					.map(|t| app.ui.rect(t.grid.root()));
-				let (x, y) = at.map_or((200.0, 200.0), |r| (r.x + 160.0, r.y + 80.0));
+				let z = crate::view::zoom::factor(app);
+				let (x, y) = at.map_or((200.0, 200.0), |r| (r.x + 160.0 * z, r.y + 80.0 * z));
 				// As a secondary click does: the grid takes focus and selects.
 				with_current(app, id, &mut |ctx| {
 					ctx.grid.focus(ctx.ui);

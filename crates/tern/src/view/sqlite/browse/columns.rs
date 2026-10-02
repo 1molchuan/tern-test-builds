@@ -1470,9 +1470,11 @@ impl Script {
 						.and_then(|p| t.grid.columns().x.get(p).copied())
 				})
 				.unwrap_or(0.0);
+			// The grid's px are window px over the block's zoom.
+			let z = crate::view::zoom::factor(app);
 			root
 				.map(|root| app.ui.rect(root))
-				.map_or((0.0, 0.0), |r| (r.x + x + 40.0, r.y + 24.0))
+				.map_or((0.0, 0.0), |r| (r.x + (x + 40.0) * z, r.y + 24.0 * z))
 		};
 		match self {
 			Self::Filter(c, text) => {

@@ -1494,7 +1494,8 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 				.map(|r| r.node);
 			if let Some(node) = at {
 				let r = app.ui.rect(node);
-				open_menu(app, id, sheet, r.x + 24.0, r.y + r.h);
+				let z = crate::view::zoom::factor(app);
+				open_menu(app, id, sheet, r.x + 24.0 * z, r.y + r.h);
 			}
 		},
 		Chord::RowCounts => toggle_counts(app, id),
@@ -2183,7 +2184,8 @@ impl Script {
 					.map(|r| r.node)
 					.ok_or_else(|| CommandError::Failed(String::from("nothing is selected")))?;
 				let r = app.ui.rect(node);
-				open_menu(app, id, *sheet, r.x + 120.0, r.y + r.h);
+				let z = crate::view::zoom::factor(app);
+				open_menu(app, id, *sheet, r.x + 120.0 * z, r.y + r.h);
 			},
 			Self::Chord(chord, sheet) => {
 				if *sheet && let Some(list) = listing(app, id, true).map(|l| l.list) {

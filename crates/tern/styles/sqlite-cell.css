@@ -2,7 +2,14 @@
    cell is, a quiet bar of text toggles and icon actions, the editor of the
    mode (code view, right-to-left text, hex editor, image; SVG shows the
    preview over its source), the external-app banner, and a foot with the
-   info line and Apply ⌘⏎. */
+   info line and Apply ⌘⏎.
+   Its parts follow the font size (view/zoom.rs) one by one: the image view
+   sizes and places its picture in window px, so only its own chrome over
+   the picture zooms, as in a file block (stage.css). The hex editor's rows
+   (hex.rs ROW_H) are its zoomed px. */
+
+.sq-cell>.sq-empty,.sq-ce-head,.sq-ce-bar,.sq-ce-code,.sq-ce-rtl,.sq-hex,.sq-ce-note,.sq-ce-null,.sq-ce-ext,.sq-ce-foot,
+.sq-ce-image :is(.ed-anim,.ed-info,.ed-img-err){zoom:var(--tn-zoom,1)}
 
 .sq-cell .sq-empty.off{display:none}
 .sq-ce{display:none;flex:1;min-height:0;flex-direction:column}
@@ -64,19 +71,19 @@
 .sq-ce-apply .kbds{opacity:.7}
 .sq-ce-apply.dirty{color:var(--accent-ink);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.3)}
 
-/* the hex editor */
+/* the hex editor: rows of 20px (hex.rs ROW_H), bytes as wide as the Data Browser font needs (em) */
 .sq-hex{display:none;position:relative;flex:1;min-height:0;outline:none;font:var(--sq-ce-font,12px)/20px var(--mono);color:var(--t1);font-variant-numeric:tabular-nums}
 .sq-hex.on{display:flex}
 .sq-hex-scroll{flex:1;min-width:0;min-height:0;overflow:auto;scrollbar-width:thin;padding:6px 0}
-.sq-hex-space{position:relative;min-width:470px}
+.sq-hex-space{position:relative;min-width:calc(98px + 40em)}
 .sq-hex-row{position:absolute;left:0;right:0;height:20px;display:flex;align-items:center;padding:0 12px;white-space:pre}
 .sq-hex-row.off{display:none}
 .sq-hex-off{flex:none;min-width:40px;margin-right:12px;color:var(--t4)}
 .sq-hex-h{flex:none;display:flex}
-.sq-hex-h .b{width:20px;height:18px;line-height:18px;text-align:center;border-radius:4px}
-.sq-hex-h .b.gap{margin-right:8px}
+.sq-hex-h .b{width:1.8em;height:18px;line-height:18px;text-align:center;border-radius:4px}
+.sq-hex-h .b.gap{margin-right:.6em}
 .sq-hex-a{flex:none;display:flex;margin-left:12px;padding-left:10px;box-shadow:inset 1px 0 0 var(--l1)}
-.sq-hex-a .b{width:8px;height:18px;line-height:18px;text-align:center;border-radius:2px}
+.sq-hex-a .b{width:.66em;height:18px;line-height:18px;text-align:center;border-radius:2px}
 .sq-hex .b.zero,.sq-hex .b.np{color:var(--t4)}
 .sq-hex .b.sel{background:rgba(var(--accent-rgb),.16)}
 .sq-hex .b.cur{box-shadow:inset 2px 0 0 var(--accent)}

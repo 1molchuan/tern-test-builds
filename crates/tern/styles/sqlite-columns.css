@@ -27,8 +27,8 @@
 .sq-findcol-case{display:flex;align-items:center;margin-left:6px;font-size:12.5px;color:var(--t2)}
 .sq-findcol-n{min-width:64px;margin-left:6px;font:12px var(--mono);font-variant-numeric:tabular-nums;color:var(--t3)}
 
-/* Filter grammar popover (What's this?). */
-.sq-help{position:absolute;z-index:40;width:320px;padding:12px 14px;border-radius:var(--r-card);
+/* Filter grammar popover (What's this?): over the block, following the font size (filters.rs places it in its zoomed px). */
+.sq-help{position:absolute;z-index:40;zoom:var(--tn-zoom,1);width:320px;padding:12px 14px;border-radius:var(--r-card);
 	background:var(--pop-bg);backdrop-filter:blur(24px) saturate(180%);
 	box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);
 	animation:sq-help-in .22s var(--out);outline:none}

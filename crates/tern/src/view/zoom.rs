@@ -1,25 +1,27 @@
 //! The font size beyond the grid, and pinching it.
 //!
-//! What reads like terminal content follows the font size: the panes'
-//! content (file, git, notebook, process and browser blocks' views and
-//! bars, pane headers, cards) and what pops up over it (menus, find,
-//! completions, quick look). The sheets give those roots
-//! `zoom:var(--tn-zoom)`, the font size over [`DEFAULT_FONT`] ([`sync`]),
-//! so a sheet's px read as drawn at the default size. Surfaces
+//! The whole window follows the font size: the frame (tab bar, tab column,
+//! status line; the traffic lights are re-centered in the zoomed bar,
+//! `tabbar::titlebar_height`), every block's views and bars (SQLite's own
+//! point sizes too: they are sizes at the default font), the settings
+//! sheet, and what pops up over them (the palette and pickers, menus, find,
+//! completions, quick look, peek labels, toasts, tooltips). The sheets give
+//! those roots `zoom:var(--tn-zoom)`, the font size over [`DEFAULT_FONT`]
+//! ([`sync`]), so a sheet's px read as drawn at the default size. Surfaces
 //! (`stencil_surface::View`) zoom their regions by the same ratio (their
 //! sheets are drawn for the same default), so equal px read equal in a
 //! surface and in a block beside it. A notebook's cells follow the
 //! notebook's text size instead (`--nb-zoom`: the font size until ⌘+ ⌘−
-//! change it in that block). The window's frame (tab bar, tab column,
-//! status line), the settings sheet and SQLite blocks (sized by their own
-//! settings) keep their size.
+//! change it in that block). Dims and backdrops, dragged widths (the
+//! Files pane, the settings sheet) and live thumbnails stay window px.
 //!
 //! Under a zoom, measured lengths (rects, box sizes, scroll offsets) are
 //! window px, while a px length written into a zoomed element's style is
 //! multiplied by its zoom: writers divide window px by it
 //! (`Ui::current_zoom`, or [`factor`] where a root is known to carry
 //! `--tn-zoom`), and a sheet's px constant mirrored in code is multiplied
-//! by it.
+//! by it. A frame length the stage must clear is a window-px variable
+//! (`--tn-bar`, layouts.css) rather than a mirror in code.
 //!
 //! Two fingers on a touch screen (a trackpad pinch too) scale the grid's font
 //! from its size when the pinch began, in whole pixels within `FONT_RANGE`,

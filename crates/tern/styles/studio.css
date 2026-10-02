@@ -1,6 +1,7 @@
 /* Studio (html.lay-studio, Layout::Studio).
    The whole window is one surface: #panel runs under a 38px titlebar
-   holding the session button, the tabs as
+   (its px at the font size's zoom, at least 28 window px: --tn-bar,
+   layouts.css) holding the session button, the tabs as
    pills (the active one softly filled, the rest plain text between
    hairlines, shrinking evenly and scrolling past their minimum) and a
    `+` at the far right. Every pane has a slim header, even alone: a
@@ -28,10 +29,11 @@
 
 /* ---------- the window: one surface under the titlebar */
 html.lay-studio #panel{top:0}
-html.lay-studio .tn-stage{top:38px}
+html.lay-studio .tn-stage{top:var(--tn-bar)}
 
-/* ---------- titlebar */
-html.lay-studio #tabbar{top:0;left:0;right:0;height:38px;padding:0 6px 0 max(78px,var(--tl-inset,0px))}
+/* ---------- titlebar: clear of the traffic lights (--tl-inset, window px) */
+html.lay-studio #tabbar{top:0;left:0;right:0;height:calc(var(--tn-bar) / var(--tn-zoom,1));
+  padding:0 6px 0 calc(max(78px,var(--tl-inset,0px)) / var(--tn-zoom,1))}
 html.lay-studio .tb-in{gap:0}
 html.lay-studio .tb-tabs{flex:1;align-self:stretch;gap:0;padding:0 6px;overflow-x:auto;scrollbar-width:none}
 html.lay-studio .tb-sp,html.lay-studio .tb-tools{display:none}
@@ -95,8 +97,8 @@ html.lay-studio.dense-compact .tn-head{box-shadow:inset 0 -1px 0 var(--l1)}
 /* ---------- islands: every pane a rounded card on the tint, 8px apart;
    the card is one shape behind the header and the grid (::before), so
    they read as one surface with one hairline */
-html.lay-studio.dense-islands .tn-stage{top:34px;left:4px;right:calc(var(--tn-sheet) + 4px);bottom:4px}
-html.lay-studio.dense-islands.tn-status .tn-stage{bottom:30px}
+html.lay-studio.dense-islands .tn-stage{top:calc(var(--tn-bar) - 4px);left:4px;right:calc(var(--tn-sheet) + 4px);bottom:4px}
+html.lay-studio.dense-islands.tn-status .tn-stage{bottom:calc(26px * var(--tn-zoom,1) + 4px)}
 html.lay-studio.dense-islands .tn-pane{padding:4px}
 html.lay-studio.dense-islands .tn-pane::before{content:"";position:absolute;inset:4px;border-radius:12px;pointer-events:none;background:var(--panel);
   box-shadow:0 0 0 1px var(--l1),0 16px 36px -24px rgba(0,0,0,.45)}
@@ -110,22 +112,21 @@ html.lay-studio.dense-islands .tn-pane.headed .tn-body{border-radius:0 0 12px 12
 html.lay-studio.tabs-v #tabbar{right:auto;width:var(--vt-w);padding-right:10px}
 html.lay-studio.tabs-v .tb-add{margin-left:auto}
 html.lay-studio.tabs-v #panel{left:0}
-html.lay-studio.tabs-v #sidebar{padding:42px 6px 8px 10px}
-html.lay-studio.tabs-v .tn-stage{top:0;left:var(--vt-room)}
-/* the head lines up with the titlebar row beside it (#tabbar over the column, which keeps its size): 38 window px
-   (its px over the zoom, view/zoom.rs) until its zoomed content (26px: the 24px buttons and a hair) outgrows it;
-   the find bar under it and pip.css's --pip-head-* alike */
-html.lay-studio.tabs-v .tn-head{height:max(26px,calc(38px / var(--tn-zoom,1)))}
-html.lay-studio.tabs-v .tn-find.below-head{margin-top:max(26px,calc(38px / var(--tn-zoom,1)))}
-html.lay-studio.tabs-v.dense-islands .tn-stage{top:4px;left:calc(var(--vt-room) - 4px)}
-html.lay-studio.tabs-v.dense-islands .tn-head{height:max(26px,calc(32px / var(--tn-zoom,1)))}
-html.lay-studio.tabs-v.dense-islands .tn-find.below-head{margin-top:max(26px,calc(32px / var(--tn-zoom,1)))}
+html.lay-studio.tabs-v #sidebar{padding:calc(var(--tn-bar) / var(--tn-zoom,1) + 4px) 6px 8px 10px}
+html.lay-studio.tabs-v .tn-stage{top:0;left:calc(var(--vt-room) * var(--tn-zoom,1))}
+/* the head is level with the titlebar row beside it (#tabbar over the column): --tn-bar, over the head's zoom
+   (view/zoom.rs); the find bar under it and pip.css's --pip-head-* alike. Islands' head is the card's own 32px */
+html.lay-studio.tabs-v .tn-head{height:calc(var(--tn-bar) / var(--tn-zoom,1))}
+html.lay-studio.tabs-v .tn-find.below-head{margin-top:calc(var(--tn-bar) / var(--tn-zoom,1))}
+html.lay-studio.tabs-v.dense-islands .tn-stage{top:4px;left:calc(var(--vt-room) * var(--tn-zoom,1) - 4px)}
+html.lay-studio.tabs-v.dense-islands .tn-head{height:32px}
+html.lay-studio.tabs-v.dense-islands .tn-find.below-head{margin-top:32px}
 /* auto-hidden (tabs.css): the column takes its head along, so the panes
-   sit under studio's 38px titlebar row (#tn-band) headed as in horizontal */
-html.lay-studio.tabs-v.tabs-auto .tn-stage{top:38px;--pip-head-top:30px;--pip-head-min:0px}
+   sit under studio's titlebar row (#tn-band) headed as in horizontal */
+html.lay-studio.tabs-v.tabs-auto .tn-stage{top:var(--tn-bar);--pip-head-top:30px;--pip-head-min:0px}
 html.lay-studio.tabs-v.tabs-auto .tn-head,html.lay-studio.tabs-v.tabs-auto .ft-head{height:30px}
 html.lay-studio.tabs-v.tabs-auto .tn-find.below-head{margin-top:30px}
-html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-stage{top:34px;--pip-head-top:30px;--pip-head-min:0px}
+html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-stage{top:calc(var(--tn-bar) - 4px);--pip-head-top:30px;--pip-head-min:0px}
 html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-head{height:30px}
 html.lay-studio.tabs-v.tabs-auto.dense-islands .tn-find.below-head{margin-top:30px}
 

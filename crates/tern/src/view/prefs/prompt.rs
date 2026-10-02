@@ -13,13 +13,15 @@
 use stencil_kit::prefs::{row, stack};
 use stencil_term::PromptStyle;
 use stencil_termview::PromptSample;
-use stencil_ui::{Event, Key, NodeId, ScrollBlock, ui};
+use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
 
 use super::Tern;
-use crate::{profile, settings::prompt_style_label};
+use crate::{profile, settings::prompt_style_label, view::zoom};
 
-/// Font size of the samples (px): a little under the grid's, so a prompt's
-/// usual width fits the sheet.
+/// Font size of the samples (px) at the default font: a little under the
+/// grid's, so a prompt's usual width fits the sheet. Like the sheet they
+/// scale with the font size ([`zoom::factor`]), drawn by the renderer at
+/// that size under a counter-zoom (the grid sizes itself in window px).
 const FONT: u16 = 11;
 
 /// The mounted picker.
@@ -32,6 +34,8 @@ pub struct Picker {
 	samples: Vec<PromptSample>,
 	/// The sheet width the samples were laid out for.
 	fitted:  Option<u16>,
+	/// The font zoom the samples were mounted at.
+	zoom:    f32,
 }
 
 /// The vendored sample of `style`.
@@ -60,6 +64,7 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 	let ctl = row(app, sec, "Prompt style", HINT);
 	stack(app, ctl);
 	let chosen = app.session.settings.prompt_style;
+	let zoom = zoom::factor(app);
 	let ui = &mut app.ui;
 	let holder = ui.parent(ctl);
 	if let Some(holder) = holder {
@@ -87,22 +92,57 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 			ui!(ui, r.head => <span class="cap">"as your ~/.p10k.zsh draws it"</span>);
 		}
 		ui!(ui, r.head => <i:check/>);
-		let line = profile::GRID.line_height;
-		if let Some(sample) = PromptSample::mount(ui, r.sw, sample(style), FONT, line) {
-			samples.push(sample);
-		}
+		samples.extend(mount_sample(ui, r.sw, style, zoom));
 	}
-	app.prefs.prompt = Picker { row: holder, samples, fitted: None };
+	app.prefs.prompt = Picker { row: holder, samples, fitted: None, zoom };
 	sync(app);
+}
+
+/// Mounts `style`'s sample into its swatch `sw` for font zoom `zoom`: at
+/// [`FONT`] × `zoom` px, its root zoomed by 1 / `zoom` so the grid lays out
+/// in window px under the zoomed sheet.
+fn mount_sample(
+	ui: &mut Ui<Tern>,
+	sw: NodeId,
+	style: PromptStyle,
+	zoom: f32,
+) -> Option<PromptSample> {
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "a small positive font size"
+	)]
+	let font = (f32::from(FONT) * zoom).round().max(1.0) as u16;
+	let sample = PromptSample::mount(ui, sw, sample(style), font, profile::GRID.line_height)?;
+	if let Some(&root) = ui.children(sw).last() {
+		ui.set_style_prop(root, "zoom", &(1.0 / zoom).to_string());
+	}
+	Some(sample)
 }
 
 /// Lays the samples out for the sheet's width and dims the options while
 /// the native prompt is off.
 pub fn sync(app: &mut Tern) {
+	let zoom = zoom::factor(app);
+	let options = options(app);
 	let picker = &mut app.prefs.prompt;
 	let Some(row) = picker.row else { return };
 	let ui = &mut app.ui;
 	ui.toggle_class(row, "off", !app.session.settings.native_prompt);
+	if (picker.zoom - zoom).abs() > f32::EPSILON {
+		// The font size changed under the open sheet: draw the samples at the new size.
+		let sws: Vec<NodeId> = options
+			.iter()
+			.filter_map(|&o| ui.children(o).iter().copied().find(|&n| ui.has_class(n, "tn-ps-sw")))
+			.collect();
+		picker.samples.clear();
+		for (sw, style) in sws.into_iter().zip(PromptStyle::ALL) {
+			ui.clear_children(sw);
+			picker.samples.extend(mount_sample(ui, sw, style, zoom));
+		}
+		picker.zoom = zoom;
+		picker.fitted = None;
+	}
 	if picker.fitted.is_some() && picker.fitted == app.prefs.width {
 		return;
 	}

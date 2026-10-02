@@ -6,7 +6,9 @@
 //! `<html>`) and its panes stay live beside it, so a theme hovered in the
 //! gallery previews on the real terminals. The sheet's left edge is a grip:
 //! drag to resize (kept in [`Settings::prefs_width`]), double-click for the
-//! default width.
+//! default width. The sheet's width and grip are window px; its content
+//! follows the font size (`--tn-zoom`, [`zoom`]), keeping its scroll
+//! position when the size changes under it.
 //!
 //! Pages: General (shell, agent command, what new tabs and splits open and
 //! where new tabs start, copy on select, the Files pane, auto-save,
@@ -53,12 +55,12 @@ use std::{fmt, path::PathBuf};
 use serde_json::{Value, json};
 use stencil_icons::Icon;
 use stencil_kit::prefs::{self as kit, Form, Group, PrefsApp};
-use stencil_ui::{Event, Key, Modifiers, PointerButton, ui};
+use stencil_ui::{Event, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
 pub use self::databases::dialog;
-use super::{Tern, menus, palette, stage};
+use super::{Tern, menus, palette, stage, zoom};
 use crate::settings::{DEFAULT_PREFS_WIDTH, MIN_PREFS_WIDTH, Settings};
 
 /// The widest sheet, as a fraction of the panel.
@@ -273,6 +275,9 @@ pub struct Prefs {
 	grip:           Option<(f32, f32)>,
 	/// The `--tn-sheet` width last set (px, 0 while closed).
 	width:          Option<u16>,
+	/// The font zoom the sheet's content was last laid out at (0 before
+	/// the first sync).
+	zoom:           f32,
 	/// The Terminal page's prompt style picker.
 	prompt:         prompt::Picker,
 	/// The adapter the window renders with, once the driver said
@@ -561,6 +566,13 @@ pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("prefs_sync").entered();
 	sync_width(app);
 	let open = is_open(app);
+	// The font size changed: the document's scroll offset (window px)
+	// scales with its content, so the same rows stay in view.
+	let zoom = zoom::factor(app);
+	let rescroll = (open && app.prefs.zoom > 0.0 && (app.prefs.zoom - zoom).abs() > f32::EPSILON)
+		.then(|| scroller(app).map(|s| (s, app.ui.node(s).scroll[1] * zoom / app.prefs.zoom)))
+		.flatten();
+	app.prefs.zoom = zoom;
 	if open {
 		let now = discrete(&app.session.settings);
 		if app.prefs.seen.as_ref() != Some(&now) {
@@ -574,6 +586,19 @@ pub fn sync(app: &mut Tern) {
 	if open {
 		prompt::sync(app);
 	}
+	if let Some((scroll, top)) = rescroll {
+		app.ui.scroll_to(scroll, 0.0, top, ScrollBehavior::Instant);
+		let focused = app.ui.focused().filter(|&f| app.ui.ancestors(f).any(|a| a == scroll));
+		if let Some(focused) = focused {
+			app.ui.scroll_into_view(focused, ScrollBlock::Nearest);
+		}
+	}
+}
+
+/// The sheet's scrolling document (`.pf-scroll`).
+fn scroller(app: &Tern) -> Option<NodeId> {
+	let root = app.prefs.kit.root();
+	app.ui.children(root).iter().copied().find(|&n| app.ui.has_class(n, "pf-scroll"))
 }
 
 /// omp's themes changed ([`super::theme_picker::catalog`]): the
