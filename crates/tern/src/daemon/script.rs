@@ -139,7 +139,7 @@ pub struct Block {
 	/// A file block's path.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub file:      Option<String>,
-	/// A process block.
+	/// A task-manager block.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub procs:     bool,
 	/// A git block's repository root.

@@ -35,7 +35,7 @@
 //! | ⇧⌘T / ⇧⌘A | new shell block / agent block (a split of the focused pane) |
 //! | ⇧⌘B | new browser block (a split of the focused pane, its address field focused); ⌥⌘-click on a link opens it in one |
 //! | ⌘L | a browser block's address field (↵ loads an address or searches, Esc restores) |
-//! | With a process block focused: ↑↓ ⇧↑↓ ←→, letters / ⌘F, ⌫ / ⌘⌫, ⌘C | move, extend, fold; filter; quit / force quit (asks first); copy rows (`view::procs`) |
+//! | With a task-manager block focused: ↑↓ ⇧↑↓ ←→, letters / ⌘F, ⌫ / ⌘⌫, ⌘C | move, extend, fold; filter; quit / force quit (asks first); copy rows (`view::procs`) |
 //! | With a SQLite block focused: ⌘S, ⌘Z, ⌥⌘1…4, ⌘E ⌥⌘D ⌘I, ⌘L; ⌘C ⌘V ⌘F go to its area | write, undo, areas, sheets, log (`keymap::sqlite`; `view::sqlite`) |
 //! | With a notebook block focused: Jupyter's command- and edit-mode keys (⇧↵ ⌃↵ ⌥↵ run, A B X C V D,D Z Y M R 1–6 J K L O I,I 0,0 …), ⌘S; ⌘C ⌘V ⌘F go to its cells | cells, runs, kernel (`keymap::notebook`; `view::notebook`) |
 //! | ⌃⌘K | switch session (the palette's Sessions scope) |
@@ -379,7 +379,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => {
 			file != Some(Mode::Image) && !sql_editor && !cell_editor
 		},
-		// A process block copies its selected rows and finds with its filter.
+		// A task-manager block copies its selected rows and finds with its filter.
 		Action::Run(Command::Copy | Command::Find) => !browser && file.is_none() && !git,
 		Action::Run(
 			Command::Paste

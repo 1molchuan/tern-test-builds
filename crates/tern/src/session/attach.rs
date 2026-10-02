@@ -204,7 +204,7 @@ pub struct SavedPane {
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) file:     Option<super::file::SavedFile>,
-	/// A process block's arrangement (`None`: not a process block; older
+	/// A task-manager block's arrangement (`None`: not a task-manager block; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) procs:    Option<super::ProcsBlock>,

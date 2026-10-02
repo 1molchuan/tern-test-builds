@@ -5,7 +5,7 @@
 //! (omp), else the running command line (OSC 133;C), else the title the
 //! program set (OSC 0/2): `nvim`, `btop` and `lazygit` by their names,
 //! Claude Code by its `✳ Claude Code` title; [`Program::of_process`] names
-//! a process block's rows the same way from their name and arguments.
+//! a task-manager block's rows the same way from their name and arguments.
 //! Common tools have their own entry and glyph ([`Program::icon`]: the Deck
 //! icon, `view::deck`, draws it on its own tile; process rows beside their
 //! names); the rest fall into a family (editor, monitor, agent,

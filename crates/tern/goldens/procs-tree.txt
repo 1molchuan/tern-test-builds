@@ -1,4 +1,4 @@
-# Process block zoomed to the whole tab, as a tree sorted by memory: every
+# Task-manager block zoomed to the whole tab, as a tree sorted by memory: every
 # column, parents with their children nested under them. The processes are
 # the machine's, live.
 ready

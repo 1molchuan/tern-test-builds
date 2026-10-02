@@ -1,5 +1,5 @@
-# Process block: a terminal split with a process block (palette: New process
-# block) once its first samples land: the meters, the table sorted by CPU,
+# Task-manager block: a terminal split with a task-manager block (palette: New
+# task-manager block) once its first samples land: the meters, the table sorted by CPU,
 # and the selected process's details at the foot. The processes are the
 # machine's, live.
 ready

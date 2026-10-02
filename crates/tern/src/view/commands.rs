@@ -51,9 +51,9 @@ pub enum Command {
 	/// Open a blank browser block beside the focused one, its address field
 	/// focused.
 	NewBrowserBlock,
-	/// Open a process block (the machine's processes, Activity Monitor
+	/// Open a task-manager block (the machine's processes, Activity Monitor
 	/// style) beside the focused one.
-	NewProcessBlock,
+	NewTaskManagerBlock,
 	/// Open a git block on the focused pane's checkout beside it
 	/// ([`super::git`]).
 	NewGitBlock,
@@ -343,7 +343,7 @@ impl Command {
 		Self::OpenUrlInSplit,
 		Self::NewBrowserPip,
 		Self::OpenUrlInPip,
-		Self::NewProcessBlock,
+		Self::NewTaskManagerBlock,
 		Self::NewGitBlock,
 		Self::NewDatabase,
 		Self::NewMemoryDatabase,
@@ -498,7 +498,7 @@ impl Command {
 			Self::NewShellBlock => "New shell block",
 			Self::NewAgentBlock => "New agent block",
 			Self::NewBrowserBlock => "New browser block…",
-			Self::NewProcessBlock => "New process block",
+			Self::NewTaskManagerBlock => "New task-manager block",
 			Self::NewGitBlock => "New git block",
 			Self::NewDatabase => "New database…",
 			Self::NewMemoryDatabase => "New in-memory database",
@@ -661,7 +661,7 @@ impl Command {
 			Self::NewShellBlock => "new_shell_block",
 			Self::NewAgentBlock => "new_agent_block",
 			Self::NewBrowserBlock => "new_browser_block",
-			Self::NewProcessBlock => "new_process_block",
+			Self::NewTaskManagerBlock => "new_task_manager_block",
 			Self::NewGitBlock => "new_git_block",
 			Self::NewDatabase => "new_database",
 			Self::NewMemoryDatabase => "new_memory_database",
@@ -865,7 +865,7 @@ impl Command {
 			Self::NewShellBlock => Icon::Terminal,
 			Self::NewAgentBlock => Icon::Sparkle,
 			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
-			Self::NewProcessBlock => Icon::Activity,
+			Self::NewTaskManagerBlock => Icon::Activity,
 			Self::NewGitBlock => Icon::Branch,
 			Self::NewDatabase
 			| Self::NewMemoryDatabase
@@ -1023,7 +1023,7 @@ impl Command {
 			#[cfg(target_arch = "wasm32")]
 			Self::RestartSessionDaemon => false,
 			// Only where this machine's processes can be read.
-			Self::NewProcessBlock => stencil_procs::SUPPORTED,
+			Self::NewTaskManagerBlock => stencil_procs::SUPPORTED,
 			// The web client and iOS have no git blocks.
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::NewGitBlock => false,
@@ -1169,7 +1169,7 @@ impl Command {
 			},
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::NewNotebook | Self::OpenNotebook => return,
-			Self::NewProcessBlock => {
+			Self::NewTaskManagerBlock => {
 				super::procs::open(app);
 				return;
 			},

@@ -2,7 +2,7 @@
 //!
 //! A clipboard write under [`Settings::clipboard_write`] Ask, an OSC 8
 //! hyperlink under [`Settings::hyperlinks`] Ask, a paste [`crate::paste`]
-//! holds back, and quitting processes from a process block
+//! holds back, and quitting processes from a task-manager block
 //! ([`super::procs`]), and closing what [`super::guard`] asks about.
 //! Answers come back through [`dialog`].
 //!

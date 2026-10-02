@@ -283,7 +283,7 @@ pub struct Tern {
 	pub pip:            pip::Pips,
 	/// Open files: their documents and the file service.
 	pub files:          file::Files,
-	/// The process blocks' sampler and samples.
+	/// The task-manager blocks' sampler and samples.
 	pub procs:          procs::Procs,
 	/// The SQLite blocks' wake, native dialogs and pending projects.
 	#[cfg(not(target_arch = "wasm32"))]

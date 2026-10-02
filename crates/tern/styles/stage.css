@@ -48,7 +48,7 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .tn-veil{position:absolute;inset:0;z-index:5;pointer-events:none;background:var(--tv-bg);opacity:0;transition:opacity .2s var(--ease)}
 .tn-pane.dim .tn-veil{opacity:.2}
 /* the focused pane of a split without headers: a 1px line along its body's top edge, as a header's stripe; the veil
-   alone hardly shows over a process block and not at all over a browser block's page */
+   alone hardly shows over a task-manager block and not at all over a browser block's page */
 .tn-stage .tn-pane.multi:is(.on,.was):not(.headed) .tn-body::before{content:"";position:absolute;left:0;right:0;top:0;z-index:7;height:1px;
   pointer-events:none;background:var(--grad);opacity:.85}
 /* focus handoff (stage.rs hand_off_focus): the stripe leaving (.was) drains toward the pane taking focus while

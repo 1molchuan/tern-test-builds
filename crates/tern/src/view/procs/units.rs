@@ -1,4 +1,4 @@
-//! How a process block writes its amounts: sizes, rates, shares and ages,
+//! How a task-manager block writes its amounts: sizes, rates, shares and ages,
 //! short enough for a table cell.
 
 /// Binary size steps and their names.

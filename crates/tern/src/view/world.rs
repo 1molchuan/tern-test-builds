@@ -62,8 +62,8 @@
 //!   fixture|scratch|menu|choose|wait …`: file blocks (see
 //!   [`super::fileworld`]); `state.file_blocks[]` describes them.
 //! - `procs open|sort <column>|tree on|off|filter "<text>"|select
-//!   "<name>"|menu|quit [force]`: process blocks (see
-//!   [`super::procs::Script`]); `state.process_blocks` describes them.
+//!   "<name>"|menu|quit [force]`: task-manager blocks (see
+//!   [`super::procs::Script`]); `state.task_manager_blocks` describes them.
 //! - `git open|select|search|loading|diff|find|pick|set|whitespace|ai|tab|
 //!   refs|dialog|menu|peek|wait …`: git blocks and the Files pane's Changes and
 //!   Refs tabs over a fixture repository or a directory (see
@@ -194,7 +194,7 @@ pub enum World {
 	Files(super::filesworld::Files),
 	/// File blocks: `file …`.
 	File(super::fileworld::File),
-	/// Process blocks: `procs …`.
+	/// Task-manager blocks: `procs …`.
 	Procs(super::procs::Script),
 	/// Git blocks: `git …`.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -1258,7 +1258,7 @@ impl Tern {
 		state["lightbox"] = super::lightbox::state(self);
 		state["term_link"] = super::termlinks::state(self);
 		state["gate"] = super::gate::state(self);
-		state["process_blocks"] = super::procs::state(self);
+		state["task_manager_blocks"] = super::procs::state(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		{
 			state["git_blocks"] = super::gitworld::state(self);

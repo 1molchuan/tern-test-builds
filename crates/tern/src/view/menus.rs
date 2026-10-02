@@ -129,8 +129,8 @@ fn item(command: Command) -> MenuItem<Tern> {
 /// Also splits, zoom, find, clear, restart and close. It acts on pane `id`,
 /// which the press focused.
 ///
-/// A browser or process block gets only the splits, zoom and close (a
-/// process block also its filter).
+/// A browser or task-manager block gets only the splits, zoom and close (a
+/// task-manager block also its filter).
 pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	let GridMenu { x, y, selected, link, hyperlink } = menu;
 	// A picture in picture has its own menu (return to split, dock, corners).
@@ -230,7 +230,7 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 		items.push(item(Command::Restart));
 		items.push(MenuItem::separator());
 	} else if procs {
-		// Find in a process block focuses its filter.
+		// Find in a task-manager block focuses its filter.
 		items.push(
 			MenuItem::new("Filter processes")
 				.lead(Icon::Search)

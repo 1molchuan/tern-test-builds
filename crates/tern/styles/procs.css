@@ -1,4 +1,4 @@
-/* Process blocks (view/procs): the machine's meters and the table's controls
+/* Task-manager blocks (view/procs): the machine's meters and the table's controls
    in one bar, the column headers, the virtualized table (kit .tree-row slots)
    and the selection's details at the foot. Columns keep fixed widths shared by
    the headers and the cells, so they line up from the right edge. The block

@@ -1,4 +1,4 @@
-//! Process blocks: panes listing the processes of the machine the window
+//! Task-manager blocks: panes listing the processes of the machine the window
 //! runs on, with their CPU, memory and GPU use (Activity Monitor or Task
 //! Manager as a block among the terminals).
 //!
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Body, Pane, Session};
 
-/// What a process block calls itself (its header, tab and palette rows).
+/// What a task-manager block calls itself (its header, tab and palette rows).
 pub const TITLE: &str = "Processes";
 
 /// A column of the process table, the one it sorts by.
@@ -90,7 +90,7 @@ impl Column {
 	}
 }
 
-/// How a process block arranges its table.
+/// How a task-manager block arranges its table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcsBlock {
 	/// The column it sorts by.
@@ -123,13 +123,13 @@ impl ProcsBlock {
 }
 
 impl Pane {
-	/// A process block in `cwd` (the directory of the pane it opened
+	/// A task-manager block in `cwd` (the directory of the pane it opened
 	/// beside).
 	pub(super) fn procs_block(id: u64, cwd: std::path::PathBuf, block: ProcsBlock) -> Self {
 		Self { body: Body::Procs(block), ..Self::new(id, cwd, None) }
 	}
 
-	/// A process block's arrangement.
+	/// A task-manager block's arrangement.
 	pub const fn procs(&self) -> Option<&ProcsBlock> {
 		match &self.body {
 			Body::Procs(block) => Some(block),
@@ -137,7 +137,7 @@ impl Pane {
 		}
 	}
 
-	/// A process block's arrangement, mutably.
+	/// A task-manager block's arrangement, mutably.
 	pub const fn procs_mut(&mut self) -> Option<&mut ProcsBlock> {
 		match &mut self.body {
 			Body::Procs(block) => Some(block),
@@ -147,10 +147,10 @@ impl Pane {
 }
 
 impl Session {
-	/// Opens a process block beside the focused pane, in its directory (no
+	/// Opens a task-manager block beside the focused pane, in its directory (no
 	/// tab open: a tab of its own); it takes focus. Returns its id.
 	pub fn new_procs(&mut self) -> u64 {
-		tracing::debug!(kind = "procs", "process block requested");
+		tracing::debug!(kind = "procs", "task-manager block requested");
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id();
@@ -161,7 +161,7 @@ impl Session {
 		id
 	}
 
-	/// Sorts process block `id` by `column` ([`ProcsBlock::sort_by`]).
+	/// Sorts task-manager block `id` by `column` ([`ProcsBlock::sort_by`]).
 	pub fn sort_procs(&mut self, id: u64, column: Column) {
 		if let Some(block) = self.pane_mut(id).and_then(Pane::procs_mut) {
 			block.sort_by(column);
@@ -169,7 +169,7 @@ impl Session {
 		}
 	}
 
-	/// Shows process block `id`'s processes as a tree or a flat list.
+	/// Shows task-manager block `id`'s processes as a tree or a flat list.
 	pub fn set_procs_tree(&mut self, id: u64, tree: bool) {
 		if let Some(block) = self.pane_mut(id).and_then(Pane::procs_mut)
 			&& block.tree != tree

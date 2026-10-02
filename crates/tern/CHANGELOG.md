@@ -34,8 +34,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Changed "New process block" to "New task-manager block" (the palette command, its keymap action `new_task_manager_block` and `state.task_manager_blocks`)
 - Changed git graph rendering to correctly display merge commit rings and adjust connector lines
-- Changed the font size to scale everything in and over panes, not just terminal text: context menus, file blocks' bars and rendered Markdown, the Files pane, git blocks, process blocks, browser toolbars, pane headers, find, completions and quick look. The tab bar, status line, palette and settings keep their size; SQLite blocks keep their own font settings
+- Changed the font size to scale everything in and over panes, not just terminal text: context menus, file blocks' bars and rendered Markdown, the Files pane, git blocks, task-manager blocks, browser toolbars, pane headers, find, completions and quick look. The tab bar, status line, palette and settings keep their size; SQLite blocks keep their own font settings
 - Changed lightbox to close when clicking on empty space of the top bar or on the frame surrounding a fitted image
 - Changed eval tool UI layout: adjusted cell margins, gutter mark positioning, and prompt styling
 - Changed SQLite browse default font to system font when no custom font is set
@@ -84,7 +85,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added copying tables as TSV and formulas as TeX, from a selection or the agent pane menu (Copy table, Copy TeX)
 - Added a Renderer row in Preferences › Advanced showing the GPU adapter, with a warning when rendering falls back to software
 - Added kinetic touchpad scrolling on Linux: scrolls coast on after the fingers lift
-- Added right-click on process blocks to open the pane menu, and a filter item in their menu
+- Added right-click on task-manager blocks to open the pane menu, and a filter item in their menu
 - Added a focus mark on the focused pane in headerless splits
 - Added Settings… to the account popover, and the session switcher chord to the palette's Sessions footer
 - Added a What's new note after an update: the first launch of a new version opens the release notes since the version you ran before
@@ -183,7 +184,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- Added process blocks (New process block): a live process table with CPU, memory and GPU usage, sorting, tree view, filter, row copy and quit/force-quit with confirmation
+- Added task-manager blocks (New task-manager block): a live process table with CPU, memory and GPU usage, sorting, tree view, filter, row copy and quit/force-quit with confirmation
 - Added Bun, Deno, Ruby and Java icons for blocks running those runtimes
 - Added Security and Pasting settings: Allow/Ask/Never for programs copying to the clipboard and for program (OSC 8) links, a Program notifications toggle, and confirmation or sanitizing of risky and large pastes
 - Added `notification_filters` in settings.json to drop matching program notifications

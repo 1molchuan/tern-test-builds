@@ -237,7 +237,7 @@ enum BodyView {
 	Web(Box<BrowserView>),
 	/// A file block's file.
 	File(Box<FileView>),
-	/// A process block's table.
+	/// A task-manager block's table.
 	Procs(Box<super::procs::ProcsView>),
 	/// A git block's graph, inspector and diff surface.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -496,7 +496,7 @@ impl Stage {
 			.filter_map(|v| Some((v.id, v.body.file()?)))
 	}
 
-	/// Process block `id`'s view.
+	/// Task-manager block `id`'s view.
 	pub fn procs(&self, id: u64) -> Option<&super::procs::ProcsView> {
 		self
 			.panes
@@ -505,7 +505,7 @@ impl Stage {
 			.and_then(|v| v.body.procs())
 	}
 
-	/// Process block `id`'s view.
+	/// Task-manager block `id`'s view.
 	pub fn procs_mut(&mut self, id: u64) -> Option<&mut super::procs::ProcsView> {
 		self
 			.panes
@@ -514,12 +514,12 @@ impl Stage {
 			.and_then(|v| v.body.procs_mut())
 	}
 
-	/// Every process block's view.
+	/// Every task-manager block's view.
 	pub fn procs_views(&mut self) -> impl Iterator<Item = &mut super::procs::ProcsView> {
 		self.panes.iter_mut().filter_map(|v| v.body.procs_mut())
 	}
 
-	/// Every process block's view.
+	/// Every task-manager block's view.
 	pub fn procs_views_ref(&self) -> impl Iterator<Item = &super::procs::ProcsView> {
 		self.panes.iter().filter_map(|v| v.body.procs())
 	}
@@ -673,7 +673,7 @@ fn sync_face(app: &mut Tern) {
 }
 
 /// Mounts pane `id`'s view: a terminal grid, a browser block's toolbar
-/// and page area, a file block's file view or a process block's table.
+/// and page area, a file block's file view or a task-manager block's table.
 fn mount_pane(app: &mut Tern, id: u64) {
 	let _span = tracing::trace_span!("pane_mount", id).entered();
 	tracing::debug!(id, "pane view opened");
@@ -882,7 +882,7 @@ fn head_double_click(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// A press on a process block's body: the secondary button opens the pane
+/// A press on a task-manager block's body: the secondary button opens the pane
 /// menu there, as on a terminal grid. A process row's press opens the row
 /// menu and stops before reaching it; the filter field keeps the press.
 fn procs_press(app: &mut Tern, id: u64, ev: &mut Event) {
@@ -1635,7 +1635,7 @@ fn sync_head(
 		Some(f) if f.dirty => format!("File block, {}, edited", head.title),
 		Some(_) => format!("File block, {}", head.title),
 		None if web.is_some() => String::from("Browser block"),
-		None if pane.procs().is_some() => String::from("Process block"),
+		None if pane.procs().is_some() => String::from("Task-manager block"),
 		None if pane.git().is_some() => String::from("Git block"),
 		None if pane.sqlite().is_some() => format!("SQLite block, {}", head.title),
 		None if pane.notebook().is_some() => format!("Notebook block, {}", head.title),
@@ -1820,7 +1820,7 @@ pub fn focus_grid(app: &mut Tern) {
 		return;
 	};
 	// A field outside the panes (the find bar, a sheet), or in the focused
-	// block, keeps the keys; one left in another block (a process block's
+	// block, keeps the keys; one left in another block (a task-manager block's
 	// filter) gives them up when focus moves to this block.
 	let mine = app.stage.pane_root(id);
 	let typing_elsewhere = app.ui.focused().is_some_and(|f| {
@@ -1843,7 +1843,7 @@ pub fn focus_grid(app: &mut Tern) {
 		return;
 	}
 	if let Some(view) = stage.procs(id) {
-		// A process block: its table takes the keys unless its filter
+		// A task-manager block: its table takes the keys unless its filter
 		// (or anything else in it) holds them.
 		if !view.holds_focus(ui) {
 			view.focus(ui);

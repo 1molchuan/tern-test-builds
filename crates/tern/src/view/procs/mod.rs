@@ -1,8 +1,8 @@
-//! Process blocks: a pane listing the processes of the machine the window
+//! Task-manager blocks: a pane listing the processes of the machine the window
 //! runs on, as Activity Monitor or Task Manager does, among the terminals.
 //!
 //! One sampler per window ([`Procs`], `stencil_procs::Monitor` on its own
-//! thread) runs while a process block shows in the current tab, and every
+//! thread) runs while a task-manager block shows in the current tab, and every
 //! block draws its latest snapshot: the machine's meters (CPU and GPU with
 //! their last minute, memory, load), a list or tree of the
 //! processes sorted by any column (the block's [`ProcsBlock`], which the
@@ -265,7 +265,7 @@ struct Foot {
 	pause: NodeId,
 }
 
-/// One process block's mounted view.
+/// One task-manager block's mounted view.
 pub struct ProcsView {
 	/// The block.
 	id:       u64,
@@ -387,7 +387,7 @@ impl ProcsView {
 	}
 }
 
-/// Mounts process block `id`'s view into its pane body.
+/// Mounts task-manager block `id`'s view into its pane body.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> ProcsView {
 	let meter = |ui: &mut Ui<Tern>, parent: NodeId, label: &str, class: &str, trace: bool| {
 		let r = ui!(ui, parent =>
@@ -530,7 +530,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 	}
 }
 
-/// Drops columns that don't fit each process block's width (`narrow`,
+/// Drops columns that don't fit each task-manager block's width (`narrow`,
 /// `tiny`) as panes resize or the font size changes; every frame, cheap
 /// while widths stay.
 pub fn fit(app: &mut Tern) {
@@ -548,15 +548,15 @@ pub fn fit(app: &mut Tern) {
 	}
 }
 
-/// Opens a process block beside the focused pane; its table takes the
+/// Opens a task-manager block beside the focused pane; its table takes the
 /// keys.
 pub fn open(app: &mut Tern) {
-	tracing::debug!("process block opening");
+	tracing::debug!("task-manager block opening");
 	app.session.new_procs();
 	app.render();
 }
 
-/// Whether the focused pane is a process block.
+/// Whether the focused pane is a task-manager block.
 pub fn focused(app: &Tern) -> bool {
 	app.session.focused().is_some_and(|p| p.procs().is_some())
 }
@@ -566,7 +566,7 @@ const fn interval(app: &Tern) -> Duration {
 	Duration::from_millis(INTERVALS[app.procs.interval])
 }
 
-/// Runs the sampler while a process block shows in the current tab and
+/// Runs the sampler while a task-manager block shows in the current tab and
 /// sampling isn't paused, takes what it sampled, and brings every process
 /// block's view up to date.
 pub fn sync(app: &mut Tern) {
@@ -1222,7 +1222,7 @@ fn filter_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 }
 
-/// Gives the focused process block's filter keyboard focus (⌘F); whether
+/// Gives the focused task-manager block's filter keyboard focus (⌘F); whether
 /// one was focused.
 pub fn focus_filter(app: &mut Tern) -> bool {
 	let Some(view) = app.session.focus_id().and_then(|id| app.stage.procs(id)) else {
@@ -1234,7 +1234,7 @@ pub fn focus_filter(app: &mut Tern) -> bool {
 	true
 }
 
-/// Copies process block `id`'s selected rows (id, name, command line, one
+/// Copies task-manager block `id`'s selected rows (id, name, command line, one
 /// per line); false when it has none selected or its filter holds focus.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
 	let Some(filter) = app.stage.procs(id).map(|v| v.filter) else {
@@ -1486,7 +1486,7 @@ fn toggle_paused(app: &mut Tern) {
 /// A `procs` world command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Script {
-	/// `procs open`: a process block beside the focused pane, once its
+	/// `procs open`: a task-manager block beside the focused pane, once its
 	/// first sample shows.
 	Open,
 	/// `procs sort <column>`: sort the focused block (again: the other way).
@@ -1529,7 +1529,7 @@ impl Script {
 		}
 	}
 
-	/// Runs it on the focused process block (`open`: a new one).
+	/// Runs it on the focused task-manager block (`open`: a new one).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		const SETTLED_MS: f64 = 450.0;
@@ -1541,7 +1541,7 @@ impl Script {
 			.session
 			.focus_id()
 			.filter(|_| focused(app))
-			.ok_or_else(|| CommandError::Failed(String::from("no process block has focus")))?;
+			.ok_or_else(|| CommandError::Failed(String::from("no task-manager block has focus")))?;
 		match self {
 			Self::Open => {},
 			Self::Sort(column) => app.session.sort_procs(id, *column),
@@ -1581,7 +1581,7 @@ impl Script {
 	}
 }
 
-/// Whether the focused process block shows a sample.
+/// Whether the focused task-manager block shows a sample.
 #[cfg(not(target_arch = "wasm32"))]
 fn sampled(app: &Tern) -> bool {
 	app.session
@@ -1606,7 +1606,7 @@ impl fmt::Display for Script {
 	}
 }
 
-/// Every process block's view for `state.process_blocks[]`: arrangement,
+/// Every task-manager block's view for `state.task_manager_blocks[]`: arrangement,
 /// filter, rows shown and the selection.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let blocks: Vec<serde_json::Value> = app

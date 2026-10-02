@@ -2,7 +2,7 @@
 //!
 //! Each pane is a program on a
 //! pseudoterminal, a web page (a browser block, [`Page`]), a file (a file
-//! block, [`FileBlock`]), the machine's processes (a process block,
+//! block, [`FileBlock`]), the machine's processes (a task-manager block,
 //! [`ProcsBlock`]) or a repository (a git block, [`GitBlock`]).
 //!
 //! The session owns every [`Pane`] (its [`Terminal`], what shell integration
@@ -109,7 +109,7 @@ pub enum Body {
 	Browser(Page),
 	/// A file block ([`file`]); such a pane runs no program.
 	File(Box<FileBlock>),
-	/// A process block ([`procs`]); such a pane runs no program.
+	/// A task-manager block ([`procs`]); such a pane runs no program.
 	Procs(ProcsBlock),
 	/// A git block ([`git`]); such a pane runs no program. Only desktop
 	/// windows show its repository; elsewhere it stands as a card.
@@ -143,7 +143,7 @@ impl Body {
 }
 
 /// One block: a program on a pseudoterminal, a web page (a browser block),
-/// a file (a file block) or the processes (a process block): its [`Body`].
+/// a file (a file block) or the processes (a task-manager block): its [`Body`].
 pub struct Pane {
 	/// Stable id (the view's grid key).
 	pub id:           u64,

@@ -612,7 +612,7 @@ const fn topic(command: Command) -> usize {
 		Command::NewShellBlock
 		| Command::NewAgentBlock
 		| Command::NewBrowserBlock
-		| Command::NewProcessBlock
+		| Command::NewTaskManagerBlock
 		| Command::NewGitBlock
 		| Command::NewDatabase
 		| Command::NewMemoryDatabase
