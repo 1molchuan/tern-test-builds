@@ -1893,6 +1893,34 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 }
 
 #[test]
+fn a_reveal_in_a_sheet_scrolls_the_sheet_to_the_node() {
+	let mut pane = Pane::new();
+	let prose = "A step of the plan, long enough to wrap across the sheet.\n\n".repeat(12);
+	let sections: Vec<Value> = (1..=4)
+		.map(|i| {
+			json!({"id": format!("0.split/body/s{i}"), "k": "md", "p": {"text": format!("## Section {i}\n\n{prose}")}})
+		})
+		.collect();
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "ov", "layer", null, {"id": "ov", "k": "overlay", "p": {
+			"anchor": "center", "size": "lg", "modal": true, "role": "omp.overlay.planReview", "head": "Plan",
+		}, "c": [{"id": "0", "k": "col", "p": {"gap": "md"}, "c": [
+			{"id": "0.split", "k": "row", "p": {"gap": "lg", "align": "start"}, "c": [
+				{"id": "0.split/body", "k": "col", "p": {"role": "omp.plan.body", "grow": 1, "gap": "md"}, "c": sections},
+			]},
+		]}]}]]));
+	pane.sync(None);
+	let body = pane.el("0.split/body").expect("the body is drawn");
+	let s3 = pane.el("0.split/body/s3").expect("the section is drawn");
+	assert!(pane.app.ui.max_scroll(body)[1] > 0.0, "the plan overflows its body");
+	assert_eq!(pane.app.ui.node(body).scroll[1], 0.0);
+	pane.frame(json!([["reveal", "0.split/body/s3", "start"]]));
+	pane.sync(None);
+	let (top, scroll) = (pane.app.ui.offset_in(s3, body)[1], pane.app.ui.node(body).scroll[1]);
+	assert!(top > 0.0 && (scroll - top).abs() < 1.0, "the section's top at the body's: {scroll} vs {top}");
+}
+
+#[test]
 fn a_picker_update_does_not_regrow_its_bars() {
 	let mut pane = Pane::new();
 	let item = |ctx: f64| json!([{"id": "a", "label": "Agent", "facts": {"ctx": ctx}}]);

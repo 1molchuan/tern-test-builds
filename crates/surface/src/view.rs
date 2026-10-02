@@ -2814,8 +2814,10 @@ fn refocus<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	true
 }
 
-/// Handles a new `reveal` request: lists scroll their own item; a screen
-/// surface scrolls its own `main`; the host scrolls the pane.
+/// Handles a new `reveal` request: lists scroll their own item; for a
+/// node in `main`, a screen surface scrolls its own `main` and the host
+/// scrolls the pane; a node in `dock` or `layer` (a sheet's section)
+/// scrolls the containers it sits in, the pane staying put.
 fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let surface = cx.surface;
 	let Some(r) = surface.reveal() else { return };
@@ -2824,24 +2826,33 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 	}
 	cx.st.reveal = r.serial;
 	let doc = cx.doc();
+	let (mut listed, mut in_main) = (false, false);
 	let mut at = doc.get(&r.id).and_then(Node::parent);
 	while let Some(parent) = at {
 		let Some(node) = doc.get(parent) else { break };
-		if node.kind() == Kind::List
+		if !listed
+			&& node.kind() == Kind::List
 			&& let Some(mut m) = cx.st.nodes.remove(parent)
 		{
 			kinds::list::reveal(cx, node, &mut m, &r.id, r.at);
 			cx.st.nodes.insert(parent.to_owned(), m);
-			break;
+			listed = true;
 		}
+		in_main |= parent == "main";
 		at = node.parent();
 	}
+	let block = match r.at {
+		RevealAt::Start => ScrollBlock::Start,
+		RevealAt::End => ScrollBlock::End,
+		RevealAt::Nearest => ScrollBlock::Nearest,
+	};
+	if !in_main {
+		if let Some(el) = cx.st.nodes.get(&r.id).map(|m| m.el) {
+			cx.ui.scroll_into_view(el, block);
+		}
+		return;
+	}
 	if surface.mode() == SurfaceMode::Screen {
-		let block = match r.at {
-			RevealAt::Start => ScrollBlock::Start,
-			RevealAt::End => ScrollBlock::End,
-			RevealAt::Nearest => ScrollBlock::Nearest,
-		};
 		cx.st.pin = Some((r.id.clone(), block, None));
 		return;
 	}
