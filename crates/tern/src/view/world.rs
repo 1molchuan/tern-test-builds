@@ -1097,8 +1097,9 @@ fn ios_launch(app: &mut Tern) {
 
 impl Tern {
 	/// What Tern shows: tabs, the focused pane, visible grid sizes, overlays,
-	/// settings, viewport and the focused element.
-	fn state(&mut self) -> Value {
+	/// settings, viewport and the focused element (the control protocol's
+	/// `state`, and Open logs and app state's snapshot).
+	pub(super) fn state(&mut self) -> Value {
 		let file_blocks = super::fileworld::state(self);
 		let s = &self.session;
 		let alert = |a: Option<Alert>| match a {

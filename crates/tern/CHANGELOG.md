@@ -12,6 +12,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added logs: every Tern process (windows, the session daemon, remote and web servers) keeps a log in ~/Library/Logs/Tern (%LOCALAPPDATA%\Tern\Logs on Windows, ~/.local/state/tern/logs on Linux), with crashes and their backtraces; STENCIL_LOG sets how much it records and STENCIL_TRACE records a profile to open in ui.perfetto.dev
+- Added Open logs and app state and Open app data folder (palette, and Settings › Advanced › Diagnostics): the first opens the logs folder in the Files pane with a fresh snapshot of what Tern shows beside it, the second Tern's state folder
 - Added animated focus stripe handoff between panes
 - Added swipe-to-travel navigation for git repositories
 - Added repository-aware Branches and Commits scopes to the command palette

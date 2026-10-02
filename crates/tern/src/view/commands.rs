@@ -164,6 +164,12 @@ pub enum Command {
 	OpenConfig,
 	/// Re-read `settings.json`.
 	ReloadConfig,
+	/// Write a snapshot of Tern's live state into the log folder, then open
+	/// the folder in Files and the snapshot in a block.
+	OpenLogs,
+	/// Open Tern's state folder (session daemon state, hot-exit journals,
+	/// crash log) in Files.
+	OpenAppData,
 	/// Quit Tern.
 	Quit,
 	/// Quit and start Tern again; panes keep running in the session daemon.
@@ -303,7 +309,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 148] = [
+	pub const ALL: [Self; 150] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -384,6 +390,8 @@ impl Command {
 		Self::Preferences,
 		Self::OpenConfig,
 		Self::ReloadConfig,
+		Self::OpenLogs,
+		Self::OpenAppData,
 		Self::ClosePane,
 		Self::CloseTab,
 		Self::Quit,
@@ -531,6 +539,8 @@ impl Command {
 			Self::Preferences => "Settings…",
 			Self::OpenConfig => "Open settings.json",
 			Self::ReloadConfig => "Reload settings",
+			Self::OpenLogs => "Open logs and app state",
+			Self::OpenAppData => "Open app data folder",
 			Self::Quit => "Quit Tern",
 			Self::RestartTern => "Restart Tern",
 			Self::Inbox => "Show needs-attention inbox",
@@ -684,6 +694,8 @@ impl Command {
 			Self::Layout(Layout::Studio) => "layout:studio",
 			Self::OpenConfig => "open_config",
 			Self::ReloadConfig => "reload_config",
+			Self::OpenLogs => "open_logs",
+			Self::OpenAppData => "open_app_data",
 			Self::Quit => "quit",
 			Self::RestartTern => "restart_tern",
 			Self::Inbox => "inbox",
@@ -878,6 +890,8 @@ impl Command {
 			Self::PromptStyle => Icon::Ink,
 			Self::NextLayout | Self::Layout(_) => Icon::Layers,
 			Self::Preferences | Self::OpenConfig | Self::ReloadConfig => Icon::Sliders,
+			Self::OpenLogs => Icon::Bug,
+			Self::OpenAppData => Icon::Database,
 			Self::ToggleTabOrientation | Self::Tabs(TabOrientation::Vertical) => Icon::TabsV,
 			Self::Tabs(TabOrientation::Horizontal) => Icon::TabsH,
 			Self::ShowPreviousTab => Icon::History,
@@ -1222,6 +1236,16 @@ impl Command {
 				super::keys::apply(app);
 				stencil_kit::toast(&mut app.ui, "Reloaded settings", "settings.json");
 			},
+			Self::OpenLogs => {
+				palette::close(app);
+				open_logs(app);
+				return;
+			},
+			Self::OpenAppData => {
+				palette::close(app);
+				open_app_data(app);
+				return;
+			},
 			Self::Quit => app.quit = true,
 			Self::Inbox => {
 				super::inbox::toggle(app);
@@ -1520,6 +1544,104 @@ fn open_config(app: &mut Tern) {
 	if let Some(dir) = settings::config_dir() {
 		app.system.open_path(dir.join("settings.json"));
 	}
+}
+
+/// The live state snapshot's name in the log folder ([`open_logs`]).
+#[cfg(not(target_arch = "wasm32"))]
+const STATE_SNAPSHOT: &str = "tern-state.json";
+
+/// Open logs and app state: writes the log's buffered lines out and a
+/// snapshot of what Tern shows (`Tern::state`, the control protocol's
+/// `state`) with the folders Tern keeps its files in to `tern-state.json`
+/// in the log folder, then opens the folder in Files and the snapshot in a
+/// preview block. The snapshot holds the running command line and the
+/// selection: it is written only when asked for.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_logs(app: &mut Tern) {
+	use stencil_platform::user::Env;
+
+	use super::file::{FileRef, Open, Where};
+
+	let Some(dir) = stencil_trace::log_dir().map(std::path::Path::to_path_buf) else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Info,
+			"Tern keeps no logs here",
+			"There is no home folder to keep them in",
+		);
+		return;
+	};
+	stencil_trace::flush();
+	let shown = |dir: Option<std::path::PathBuf>| dir.map(|d| d.display().to_string());
+	let snapshot = serde_json::json!({
+		"written": jiff::Zoned::now().to_string(),
+		"pid": std::process::id(),
+		"folders": {
+			"logs": dir.display().to_string(),
+			"state": shown(crate::daemon::state_dir()),
+			"settings": shown(settings::config_dir()),
+			"cache": shown(Env::current().cache_dir("Tern")),
+		},
+		"state": app.state(),
+	});
+	let path = dir.join(STATE_SNAPSHOT);
+	let written = std::fs::create_dir_all(&dir).and_then(|()| {
+		let text = serde_json::to_string_pretty(&snapshot).map_err(std::io::Error::other)?;
+		std::fs::write(&path, text)
+	});
+	super::files::open_dir(app, &FileRef::local(dir));
+	match written {
+		Ok(()) => {
+			super::file::open(app, Open::new(FileRef::local(path), Where::Preview));
+		},
+		Err(error) => {
+			tracing::warn!(path = %path.display(), error = %error, "cannot write the state snapshot");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				"Could not write the app state",
+				&error.to_string(),
+			);
+		},
+	}
+}
+
+/// A browser tab keeps its log in the browser's console: says so.
+#[cfg(target_arch = "wasm32")]
+fn open_logs(app: &mut Tern) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Info,
+		"The log is in the browser's console",
+		"localStorage.STENCIL_LOG sets what it shows",
+	);
+}
+
+/// Open app data folder: Tern's state folder in Files (the session
+/// daemon's state, hot-exit journals, the crash log; settings.json too on
+/// macOS).
+#[cfg(not(target_arch = "wasm32"))]
+fn open_app_data(app: &mut Tern) {
+	match crate::daemon::state_dir() {
+		Some(dir) => super::files::open_dir(app, &super::file::FileRef::local(dir)),
+		None => stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Info,
+			"Tern keeps no app data here",
+			"There is no home folder to keep it in",
+		),
+	}
+}
+
+/// A browser tab keeps no files.
+#[cfg(target_arch = "wasm32")]
+fn open_app_data(app: &mut Tern) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Info,
+		"App data needs the Tern app",
+		"A browser tab keeps no files",
+	);
 }
 
 /// Moves focus to the pane in direction `dir`.

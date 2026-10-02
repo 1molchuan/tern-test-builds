@@ -600,6 +600,34 @@ pub fn advanced(app: &mut Tern) {
 		);
 	}
 
+	let sec = section(app, "Diagnostics");
+	let ctl = actions(
+		app,
+		sec,
+		"Logs and app state",
+		"Each Tern process's log, a snapshot of what Tern shows now (the running command and the \
+		 selection included), and the state Tern keeps between runs.",
+	);
+	let ui = &mut app.ui;
+	ui!(ui, ctl =>
+		<div class="pf-btns">
+			<button class="btn sm" title={Command::OpenLogs.title()}
+				on:click={|app: &mut Tern, _| Command::OpenLogs.run(app)}><i:bug/>"Open logs"</button>
+			<button class="btn sm" title={Command::OpenAppData.title()}
+				on:click={|app: &mut Tern, _| Command::OpenAppData.run(app)}><i:database/>"Open app data"</button>
+		</div>
+	);
+	#[cfg(not(target_arch = "wasm32"))]
+	if let Some(dir) = stencil_trace::log_dir() {
+		value(
+			app,
+			sec,
+			"Logs folder",
+			"STENCIL_LOG sets what the logs record, STENCIL_TRACE records a profile.",
+			&dir.display().to_string(),
+		);
+	}
+
 	if let Some(source) = crate::themes::Source::find() {
 		let profile = source
 			.profile

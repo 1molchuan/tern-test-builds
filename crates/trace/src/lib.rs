@@ -150,6 +150,14 @@ pub fn init(config: Config<'_>) {
 	});
 }
 
+/// The folder this process writes its log file and profiles to (`None`
+/// before [`init`], and without a home directory or `STENCIL_LOG_DIR`).
+/// Apps show it to people: Tern's Open logs and app state.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn log_dir() -> Option<&'static std::path::Path> {
+	native::HOME.get().and_then(|home| home.dir.as_deref())
+}
+
 /// Writes what the log file and a recording profile hold in memory, from
 /// the calling thread.
 ///
