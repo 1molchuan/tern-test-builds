@@ -10,7 +10,7 @@
 //! pane lifts out of the tree and back into exactly the split it left
 //! ([`Node::lift`], [`Node::restore`]).
 
-use super::{Axis, Dir, Node, Rect, Split};
+use super::{Axis, Dir, Floor, Node, Rect, Split};
 
 /// A corner of a `PiP`'s frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -287,7 +287,8 @@ pub fn dock(
 		} else {
 			share
 		};
-		root.set_ratio(split, ratio);
+		// The view fits the tab to its floor at the next sync.
+		root.set_ratio(split, ratio, Floor::NONE);
 	}
 	true
 }
@@ -451,7 +452,7 @@ mod tests {
 		// Pane 1's sibling is the 2 / 3 column: its right neighbor with the
 		// most overlap. Equal halves tie: the first in reading order.
 		assert_eq!(root.heir(1), Some(2));
-		root.set_ratio(11, 0.3);
+		root.set_ratio(11, 0.3, Floor::NONE);
 		assert_eq!(root.heir(1), Some(3));
 		// Pane 3's sibling is pane 2, above it.
 		assert_eq!(root.heir(3), Some(2));
@@ -498,8 +499,8 @@ mod tests {
 	fn lifting_then_restoring_gives_back_the_identical_tree() {
 		for pane in [1, 2, 3] {
 			let mut root = tree();
-			root.set_ratio(10, 0.3);
-			root.set_ratio(11, 0.7);
+			root.set_ratio(10, 0.3, Floor::NONE);
+			root.set_ratio(11, 0.7, Floor::NONE);
 			let before = root.clone();
 			let home = root.lift(pane).expect("a split pane lifts");
 			assert!(!root.contains(pane));

@@ -474,7 +474,7 @@ mod tests {
 
 	use super::*;
 	use crate::{
-		layout::{Axis, Rect},
+		layout::{Axis, Floor, Rect},
 		settings::Settings,
 	};
 
@@ -500,8 +500,8 @@ mod tests {
 			let (_, d) = s.tab().expect("tab").root.layout(Rect::FULL);
 			d.iter().map(|d| d.split).collect()
 		};
-		s.set_ratio(splits[0], 0.3);
-		s.set_ratio(splits[1], 0.65);
+		s.set_ratio(splits[0], 0.3, Floor::NONE);
+		s.set_ratio(splits[1], 0.65, Floor::NONE);
 		let before = s.tab().expect("tab").root.clone();
 		assert!(s.float(b, None, None));
 		let tab = s.tab().expect("tab");

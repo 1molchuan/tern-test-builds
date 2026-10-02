@@ -1906,8 +1906,8 @@ mod tests {
 	fn three() -> Structure {
 		let mut s = structure();
 		assert!(s.split(3, pane(7), 21, Axis::Column));
-		s.tabs[0].root.set_ratio(20, 0.4);
-		s.tabs[0].root.set_ratio(21, 0.7);
+		s.tabs[0].root.set_ratio(20, 0.4, layout::Floor::NONE);
+		s.tabs[0].root.set_ratio(21, 0.7, layout::Floor::NONE);
 		s
 	}
 

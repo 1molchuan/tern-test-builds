@@ -37,7 +37,7 @@ use stencil_window::Wake;
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{
-	layout::{Axis, Dir, Node, Place},
+	layout::{Axis, Dir, Floor, Node, Place},
 	profile, program,
 	settings::{
 		AgentPlacement, BlockKind, Headings, Layout, PaneHeaders, Permission, Settings, TabDir, TabOrientation,
@@ -1423,33 +1423,47 @@ impl Session {
 	}
 
 	/// Moves the focused pane's nearest divider in direction `dir` (a
-	/// focused `PiP`'s size is the view's to change: it knows the frame).
-	pub fn resize(&mut self, dir: Dir) {
+	/// focused `PiP`'s size is the view's to change: it knows the frame),
+	/// every pane keeping `floor`.
+	pub fn resize(&mut self, dir: Dir, floor: Floor) {
 		if let Some(tab) = self.tab_mut() {
 			let focus = tab.focus;
-			tab.root.resize(focus, dir, RESIZE_STEP);
+			tab.root.resize(focus, dir, RESIZE_STEP, floor);
 		}
 		self.touch();
 	}
 
-	/// Sets split `split`'s ratio in the active tab.
-	pub fn set_ratio(&mut self, split: u64, ratio: f32) {
+	/// Sets split `split`'s ratio in the active tab, every pane keeping
+	/// `floor`.
+	pub fn set_ratio(&mut self, split: u64, ratio: f32, floor: Floor) {
 		if let Some(tab) = self.tab_mut() {
-			tab.root.set_ratio(split, ratio);
+			tab.root.set_ratio(split, ratio, floor);
 		}
 		self.touch();
 	}
 
-	/// Gives the active tab's panes equal shares.
-	pub fn equalize(&mut self) {
+	/// Gives the active tab's panes equal shares, as far as `floor` lets
+	/// them.
+	pub fn equalize(&mut self, floor: Floor) {
 		if let Some(tab) = self.tab_mut() {
-			tab.root.equalize();
+			tab.root.equalize(floor);
 		}
 		self.touch();
 	}
 
 	/// Zooms the focused pane to fill its tab, or back (a focused `PiP`
 	/// expands in its window instead: view state).
+	/// Moves the active tab's dividers so every pane keeps `floor` (the
+	/// window shrank, the font grew, panes were added); true when any
+	/// moved.
+	pub fn fit(&mut self, floor: Floor) -> bool {
+		let moved = self.tab_mut().is_some_and(|tab| tab.root.fit(floor));
+		if moved {
+			self.touch();
+		}
+		moved
+	}
+
 	pub fn toggle_zoom(&mut self) {
 		if let Some(tab) = self.tab_mut()
 			&& tab.pip(tab.focus).is_none()

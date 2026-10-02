@@ -97,10 +97,53 @@ impl Rect {
 	fn center(self) -> (f32, f32) {
 		(self.x + self.w / 2.0, self.y + self.h / 2.0)
 	}
+
+	/// The size along `axis` (width for `Row`, height for `Column`).
+	const fn extent(self, axis: Axis) -> f32 {
+		match axis {
+			Axis::Row => self.w,
+			Axis::Column => self.h,
+		}
+	}
 }
 
-/// Smallest share a split gives either side.
+/// Smallest share a split gives either side; a [`Floor`] can raise it
+/// (and, deep in nested splits, lower it).
 pub const MIN_RATIO: f32 = 0.1;
+
+/// The smallest pane, in fractions of the tab's width and height: the
+/// absolute minimum every split keeps for the panes on both its sides,
+/// however deeply they nest.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Floor {
+	/// Width.
+	pub w: f32,
+	/// Height.
+	pub h: f32,
+}
+
+impl Floor {
+	/// No absolute minimum: only [`MIN_RATIO`] holds (a tab not yet
+	/// measured).
+	pub const NONE: Self = Self { w: 0.0, h: 0.0 };
+
+	/// The floor for panes at least `min` (width, height) px in a tab
+	/// `tab` px; [`Self::NONE`] for an empty tab.
+	pub fn new(min: (f32, f32), tab: (f32, f32)) -> Self {
+		if tab.0 <= 0.0 || tab.1 <= 0.0 {
+			return Self::NONE;
+		}
+		Self { w: min.0 / tab.0, h: min.1 / tab.1 }
+	}
+
+	/// The minimum along `axis`.
+	const fn along(self, axis: Axis) -> f32 {
+		match axis {
+			Axis::Row => self.w,
+			Axis::Column => self.h,
+		}
+	}
+}
 /// Geometry tolerance when comparing edges.
 const EPS: f32 = 1e-4;
 
@@ -111,12 +154,44 @@ pub struct Split {
 	pub id:    u64,
 	/// How the area is divided.
 	pub axis:  Axis,
-	/// The first child's share, `MIN_RATIO..=1 - MIN_RATIO`.
+	/// The first child's share, `MIN_RATIO..=1 - MIN_RATIO` unless a
+	/// [`Floor`] moved the bounds.
 	pub ratio: f32,
 	/// Left or top child.
 	pub a:     Box<Node>,
 	/// Right or bottom child.
 	pub b:     Box<Node>,
+}
+
+impl Split {
+	/// The ratios this split may take over an `extent` (fractions of the
+	/// tab along its axis) so that both sides keep their [`Node::least`]:
+	/// within `MIN_RATIO..=1 - MIN_RATIO` where the floor allows. When the
+	/// two minimums do not fit (the window shrank too far) it shares the
+	/// area in proportion to them, so every pane gives way alike.
+	fn bounds(&self, extent: f32, floor: Floor) -> (f32, f32) {
+		let (a, b) = (self.a.least(self.axis, floor), self.b.least(self.axis, floor));
+		let (lo, hi) = (a / extent, 1.0 - b / extent);
+		if extent <= 0.0 || lo >= hi {
+			let r = if a + b > 0.0 { a / (a + b) } else { 0.5 };
+			return (r, r);
+		}
+		let (mlo, mhi) = (lo.max(MIN_RATIO), hi.min(1.0 - MIN_RATIO));
+		if mlo <= mhi { (mlo, mhi) } else { (lo, hi) }
+	}
+
+	/// Clamps the ratio into [`Self::bounds`] over `area`, then its
+	/// children into theirs; true when any ratio changed.
+	fn fit(&mut self, area: Rect, floor: Floor) -> bool {
+		let (lo, hi) = self.bounds(area.extent(self.axis), floor);
+		let ratio = self.ratio.clamp(lo, hi);
+		let changed = ratio != self.ratio;
+		self.ratio = ratio;
+		let (a, b) = area.cut(self.axis, ratio);
+		let a = self.a.fit_in(a, floor);
+		let b = self.b.fit_in(b, floor);
+		changed || a || b
+	}
 }
 
 /// A pane or a split.
@@ -257,29 +332,62 @@ impl Node {
 		}
 	}
 
-	/// Sets split `split`'s ratio (clamped); false when there is no such
-	/// split.
-	pub fn set_ratio(&mut self, split: u64, ratio: f32) -> bool {
+	/// Sets split `split`'s ratio, clamped so every pane on both sides
+	/// keeps `floor` (the splits beneath give way, the nearest panes first
+	/// in proportion); false when there is no such split.
+	pub fn set_ratio(&mut self, split: u64, ratio: f32, floor: Floor) -> bool {
+		self.set_ratio_in(Rect::FULL, split, ratio, floor)
+	}
+
+	/// [`Self::set_ratio`] for this node laid out over `area`.
+	fn set_ratio_in(&mut self, area: Rect, split: u64, ratio: f32, floor: Floor) -> bool {
+		let Self::Split(s) = self else {
+			return false;
+		};
+		if s.id == split {
+			s.ratio = ratio;
+			s.fit(area, floor);
+			return true;
+		}
+		let (a, b) = area.cut(s.axis, s.ratio);
+		s.a.set_ratio_in(a, split, ratio, floor) || s.b.set_ratio_in(b, split, ratio, floor)
+	}
+
+	/// Clamps every split's ratio so each pane keeps `floor` (after the
+	/// tab shrank or the floor grew); true when any ratio changed.
+	pub fn fit(&mut self, floor: Floor) -> bool {
+		self.fit_in(Rect::FULL, floor)
+	}
+
+	/// [`Self::fit`] for this node laid out over `area`.
+	fn fit_in(&mut self, area: Rect, floor: Floor) -> bool {
 		match self {
 			Self::Leaf(_) => false,
-			Self::Split(s) if s.id == split => {
-				s.ratio = ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO);
-				true
-			},
-			Self::Split(s) => s.a.set_ratio(split, ratio) || s.b.set_ratio(split, ratio),
+			Self::Split(s) => s.fit(area, floor),
+		}
+	}
+
+	/// The least this node can take along `axis` (fractions of the tab)
+	/// with every pane under it keeping `floor`: side by side minimums add
+	/// up, across the axis the largest counts.
+	fn least(&self, axis: Axis, floor: Floor) -> f32 {
+		match self {
+			Self::Leaf(_) => floor.along(axis),
+			Self::Split(s) if s.axis == axis => s.a.least(axis, floor) + s.b.least(axis, floor),
+			Self::Split(s) => s.a.least(axis, floor).max(s.b.least(axis, floor)),
 		}
 	}
 
 	/// Moves the divider nearest to pane `pane` that `dir` crosses by
-	/// `step` (a fraction of that split's area); false when no split on the
-	/// pane's path runs that way.
-	pub fn resize(&mut self, pane: u64, dir: Dir, step: f32) -> bool {
+	/// `step` (a fraction of that split's area), keeping `floor`; false
+	/// when no split on the pane's path runs that way.
+	pub fn resize(&mut self, pane: u64, dir: Dir, step: f32, floor: Floor) -> bool {
 		let Some(split) = self.nearest_split(pane, dir.axis()) else {
 			return false;
 		};
 		let ratio = self.ratio(split).unwrap_or(0.5);
 		let delta = if dir.forward() { step } else { -step };
-		self.set_ratio(split, ratio + delta)
+		self.set_ratio(split, ratio + delta, floor)
 	}
 
 	/// The deepest split along `axis` on the path from here to pane `pane`.
@@ -299,15 +407,23 @@ impl Node {
 			.or_else(|| (s.axis == axis).then_some(s.id))
 	}
 
-	/// Gives every pane in a run of same-axis splits an equal share.
-	pub fn equalize(&mut self) {
+	/// Gives every pane in a run of same-axis splits an equal share, as far
+	/// as `floor` lets it.
+	pub fn equalize(&mut self, floor: Floor) {
+		self.equalize_in(Rect::FULL, floor);
+	}
+
+	/// [`Self::equalize`] for this node laid out over `area`.
+	fn equalize_in(&mut self, area: Rect, floor: Floor) {
 		if let Self::Split(s) = self {
 			let (a, b) = (s.a.weight(s.axis), s.b.weight(s.axis));
 			#[expect(clippy::cast_precision_loss, reason = "pane counts are small")]
 			let ratio = a as f32 / (a + b) as f32;
-			s.ratio = ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO);
-			s.a.equalize();
-			s.b.equalize();
+			let (lo, hi) = s.bounds(area.extent(s.axis), floor);
+			s.ratio = ratio.clamp(lo, hi);
+			let (ra, rb) = area.cut(s.axis, s.ratio);
+			s.a.equalize_in(ra, floor);
+			s.b.equalize_in(rb, floor);
 		}
 	}
 
@@ -511,10 +627,10 @@ mod tests {
 	#[test]
 	fn neighbor_prefers_the_largest_overlap() {
 		let mut root = tree();
-		root.set_ratio(11, 0.8);
+		root.set_ratio(11, 0.8, Floor::NONE);
 		// Pane 2 covers 80% of pane 1's right edge.
 		assert_eq!(root.neighbor(1, Dir::Right), Some(2));
-		root.set_ratio(11, 0.2);
+		root.set_ratio(11, 0.2, Floor::NONE);
 		assert_eq!(root.neighbor(1, Dir::Right), Some(3));
 	}
 
@@ -522,15 +638,102 @@ mod tests {
 	fn resize_moves_the_nearest_divider_on_that_axis() {
 		let mut root = tree();
 		let near = |r: Option<f32>, want: f32| r.is_some_and(|r| (r - want).abs() < EPS);
-		assert!(root.resize(3, Dir::Up, 0.1));
+		assert!(root.resize(3, Dir::Up, 0.1, Floor::NONE));
 		assert!(near(root.ratio(11), 0.4));
-		assert!(root.resize(3, Dir::Left, 0.1));
+		assert!(root.resize(3, Dir::Left, 0.1, Floor::NONE));
 		assert!(near(root.ratio(10), 0.4));
 		assert!(near(root.ratio(11), 0.4));
 		// Clamped at the minimum share.
-		assert!(root.resize(1, Dir::Left, 5.0));
+		assert!(root.resize(1, Dir::Left, 5.0, Floor::NONE));
 		assert_eq!(root.ratio(10), Some(MIN_RATIO));
-		assert!(!Node::Leaf(1).resize(1, Dir::Left, 0.1));
+		assert!(!Node::Leaf(1).resize(1, Dir::Left, 0.1, Floor::NONE));
+	}
+
+	/// 1 / (2 / (3 / 4)): four panes stacked by three nested splits.
+	fn stacked() -> Node {
+		let mut root = Node::Leaf(1);
+		assert!(root.split(1, 2, 10, Axis::Column));
+		assert!(root.split(2, 3, 11, Axis::Column));
+		assert!(root.split(3, 4, 12, Axis::Column));
+		root
+	}
+
+	/// Every pane's height in `root`, in reading order.
+	fn heights(root: &Node) -> Vec<f32> {
+		root.layout(Rect::FULL).0.iter().map(|(_, r)| r.h).collect()
+	}
+
+	/// A floor of a tenth of the tab each way.
+	const TENTH: Floor = Floor { w: 0.1, h: 0.1 };
+
+	#[test]
+	fn nested_splits_keep_every_pane_above_the_floor() {
+		let mut root = stacked();
+		// The deepest divider pushed down: pane 4 stops at the floor, not at
+		// a tenth of its split's eighth of the tab.
+		assert!(root.set_ratio(12, 1.0, TENTH));
+		assert!((heights(&root)[3] - 0.1).abs() < EPS);
+		// The outer divider pushed down: the panes beneath shrink until each
+		// sits at the floor, and no further.
+		assert!(root.set_ratio(10, 1.0, TENTH));
+		let h = heights(&root);
+		assert!((h[0] - 0.7).abs() < EPS, "{h:?}");
+		assert!(h[1..].iter().all(|&h| (h - 0.1).abs() < EPS), "{h:?}");
+		// And up: pane 1 keeps its floor, the run below keeps theirs.
+		assert!(root.set_ratio(10, 0.0, TENTH));
+		let h = heights(&root);
+		assert!((h[0] - 0.1).abs() < EPS, "{h:?}");
+		assert!(h.iter().all(|&h| h >= 0.1 - EPS), "{h:?}");
+		// Without a floor the per-split share compounds down the tree.
+		let mut bare = stacked();
+		for split in [10, 11, 12] {
+			bare.set_ratio(split, 1.0, Floor::NONE);
+		}
+		assert!(heights(&bare)[3] < 0.01);
+	}
+
+	#[test]
+	fn keyboard_resizing_stops_at_the_floor_across_the_axis() {
+		// 1 | (2 / 3): the divider stops where pane 1, or the stack on the
+		// right (one floor wide: 2 and 3 sit across the axis), keeps its
+		// width.
+		let mut root = tree();
+		let floor = Floor { w: 0.3, h: 0.1 };
+		assert!(root.resize(2, Dir::Right, 5.0, floor));
+		assert!((root.ratio(10).unwrap_or_default() - 0.7).abs() < EPS);
+		assert!(root.resize(1, Dir::Left, 5.0, floor));
+		assert!((root.ratio(10).unwrap_or_default() - 0.3).abs() < EPS);
+	}
+
+	#[test]
+	fn a_grown_floor_fits_the_tree_and_an_impossible_one_shares_alike() {
+		let mut root = stacked();
+		for split in [10, 11, 12] {
+			root.set_ratio(split, 0.9, Floor::NONE);
+		}
+		assert!(heights(&root)[3] < 0.1);
+		// The window shrank: the dividers make room for every pane.
+		assert!(root.fit(TENTH));
+		assert!(heights(&root).iter().all(|&h| h >= 0.1 - EPS));
+		assert!(!root.fit(TENTH), "fitting twice moves nothing");
+		// Too small for four floors: all four panes give way alike.
+		assert!(root.fit(Floor { w: 0.5, h: 0.5 }));
+		assert!(heights(&root).iter().all(|&h| (h - 0.25).abs() < EPS));
+	}
+
+	#[test]
+	fn equalize_stays_above_the_floor() {
+		// 1 | 5 | (2 / (3 | 4)): equal columns would leave 3 and 4 a sixth
+		// each; a fifth-wide floor takes their room from 1 and 5.
+		let mut root = tree();
+		root.split(3, 4, 12, Axis::Row);
+		root.split(1, 5, 13, Axis::Row);
+		root.equalize(Floor { w: 0.2, h: 0.1 });
+		let widths: Vec<f32> = root.layout(Rect::FULL).0.iter().map(|(_, r)| r.w).collect();
+		// Reading order: 1, 5, 2, 3, 4.
+		for (w, want) in widths.iter().zip([0.3, 0.3, 0.4, 0.2, 0.2]) {
+			assert!((w - want).abs() < EPS, "{widths:?}");
+		}
 	}
 
 	#[test]
@@ -538,8 +741,8 @@ mod tests {
 		let mut root = tree();
 		root.split(3, 4, 12, Axis::Row);
 		root.split(1, 5, 13, Axis::Row);
-		root.set_ratio(10, 0.9);
-		root.equalize();
+		root.set_ratio(10, 0.9, Floor::NONE);
+		root.equalize(Floor::NONE);
 		// 1 | 5 | (2 / (3 | 4)): three columns at the top level.
 		let (panes, _) = root.layout(Rect::FULL);
 		let width = |id| {

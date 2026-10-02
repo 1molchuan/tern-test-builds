@@ -1054,7 +1054,10 @@ impl Command {
 				super::pip::new_browser(app, &url);
 				return;
 			},
-			Self::Equalize => s.equalize(),
+			Self::Equalize => {
+				let floor = super::stage::floor(app);
+				app.session.equalize(floor);
+			},
 			Self::NextPane => s.focus_cycle(1),
 			Self::PrevPane => s.focus_cycle(-1),
 			Self::NextTab => s.cycle_tab(1),
@@ -1449,6 +1452,7 @@ pub fn resize(app: &mut Tern, dir: Dir) {
 		super::pip::key_resize(app, dir);
 		return;
 	}
-	app.session.resize(dir);
+	let floor = super::stage::floor(app);
+	app.session.resize(dir, floor);
 	app.render();
 }

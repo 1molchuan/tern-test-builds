@@ -43,7 +43,7 @@ use stencil_ui::{
 use super::{Tern, commands::Command, find, menus, palette};
 use crate::{
 	gitinfo::Summary,
-	layout::{Axis, Rect},
+	layout::{Axis, Floor, Rect},
 	profile,
 	session::{Pane, display_path},
 };
@@ -61,6 +61,11 @@ pub const ZOOM_MS: f64 = 310.0;
 
 /// Slack when comparing pane edges (fractions of the stage).
 const EDGE_EPS: f32 = 0.001;
+
+/// Columns every split pane keeps at least ([`floor`]).
+const MIN_COLS: f32 = 12.0;
+/// Rows every split pane keeps at least below its header ([`floor`]).
+const MIN_ROWS: f32 = 3.0;
 
 /// What the stage laid out last: the tab and its panes' and dividers'
 /// places (fractions of the stage).
@@ -640,6 +645,7 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 /// session, and gives the focused pane keyboard focus.
 pub fn sync(app: &mut Tern) {
 	sync_face(app);
+	app.session.fit(floor(app));
 	// The headers' git parts: read the directories now on screen.
 	app.session.watch_git();
 	let alive: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
@@ -1107,7 +1113,7 @@ fn sync_dividers(
 					on:pointerdown={move |app: &mut Tern, ev| drag_start(app, split, ev)}
 					on:pointermove={drag_move}
 					on:pointerup={drag_end}
-					on:dblclick={move |app: &mut Tern, _| { app.session.set_ratio(split, 0.5); sync(app); }}/>
+					on:dblclick={move |app: &mut Tern, _| { app.session.set_ratio(split, 0.5, floor(app)); sync(app); }}/>
 			);
 			ui.add_class(r.root, if d.axis == Axis::Row { "row" } else { "col" });
 			app.stage.dividers.push((split, r.root));
@@ -1125,6 +1131,33 @@ fn sync_dividers(
 		};
 		ui.set_style(node, style.as_str());
 	}
+}
+
+/// The smallest pane as a [`Floor`] of the stage at its last layout.
+///
+/// [`MIN_COLS`] by [`MIN_ROWS`] cells of the focused grid's measure (else
+/// any grid's) plus the tallest header the active tab's panes show; none
+/// before a grid measured its cell or the stage was laid out.
+pub fn floor(app: &Tern) -> Floor {
+	let cell = app
+		.session
+		.focus_id()
+		.and_then(|id| app.stage.grid(id))
+		.and_then(Grid::cell)
+		.or_else(|| app.stage.panes.iter().find_map(|v| v.body.grid()?.cell()));
+	let Some((cw, ch)) = cell.map(stencil_termview::Cell::size) else {
+		return Floor::NONE;
+	};
+	let tab = app.session.tab();
+	let head = app
+		.stage
+		.panes
+		.iter()
+		.filter(|v| tab.is_some_and(|t| t.root.contains(v.id)))
+		.map(|v| app.ui.box_size(v.bar)[1])
+		.fold(0.0, f32::max);
+	let [w, h] = app.ui.box_size(app.stage.root);
+	Floor::new((MIN_COLS * cw, MIN_ROWS.mul_add(ch, head)), (w, h))
 }
 
 /// Starts dragging split `split`'s divider.
@@ -1156,7 +1189,7 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 		Axis::Row => ((ev.x - r.x) / r.w - d.area.x) / d.area.w,
 		Axis::Column => ((ev.y - r.y) / r.h - d.area.y) / d.area.h,
 	};
-	app.session.set_ratio(d.split, ratio);
+	app.session.set_ratio(d.split, ratio, floor(app));
 	sync(app);
 }
 
@@ -1482,6 +1515,11 @@ pub fn focus_grid(app: &mut Tern) {
 /// Follows pane resizes and blinks the focused cursor; returns whether
 /// frames are needed.
 pub fn tick(app: &mut Tern) -> bool {
+	// The stage shrank (or the font grew) under panes at their floor: the
+	// dividers make room before the grids follow.
+	if app.session.fit(floor(app)) {
+		sync(app);
+	}
 	let visible = app.session.tab().map(|t| t.visible()).unwrap_or_default();
 	let focus = app.session.tab().map(|t| t.focus);
 	let window = app.session.window_focused;

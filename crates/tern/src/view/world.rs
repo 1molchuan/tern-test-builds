@@ -400,12 +400,18 @@ impl scenario::World for World {
 			Self::Split(axis) => s.split(*axis),
 			Self::Close => s.close_focused(),
 			Self::Zoom => s.toggle_zoom(),
-			Self::Equalize => s.equalize(),
+			Self::Equalize => {
+				let floor = super::stage::floor(app);
+				app.session.equalize(floor);
+			},
 			Self::Focus(Step::Dir(d)) => {
 				s.focus_dir(*d);
 			},
 			Self::Focus(Step::Cycle(n)) => s.focus_cycle(*n),
-			Self::Resize(d) => s.resize(*d),
+			Self::Resize(d) => {
+				let floor = super::stage::floor(app);
+				app.session.resize(*d, floor);
+			},
 			Self::Tab(TabOp::New) => s.new_tab(),
 			Self::Tab(TabOp::Cycle(n)) => s.cycle_tab(*n),
 			Self::Tab(TabOp::Close) => {
