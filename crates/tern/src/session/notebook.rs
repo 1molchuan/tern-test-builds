@@ -6,9 +6,9 @@
 //! ([`NotebookBlock`]: the notebook file, the interpreter chosen for it and
 //! the right sheet), which every window shows the same and the published
 //! structure restores. The loaded cells, unsaved edits and the kernel are
-//! each window's (`crate::view::notebook`). A new notebook is written to
-//! disk by the view before its block exists, so a block always names a
-//! file to load.
+//! each window's (`crate::view::notebook`). A new notebook is
+//! [`NotebookBlock::untitled`]: its path is only where Save would suggest
+//! writing it, and nothing exists on disk until it is saved.
 
 use std::path::{Path, PathBuf};
 
@@ -77,8 +77,13 @@ pub const MAX_SHEET_WIDTH: u16 = 720;
 /// A notebook block: its file and how it is arranged.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotebookBlock {
-	/// The `.ipynb` file.
+	/// The `.ipynb` file; for an [`untitled`](Self::untitled) block, the
+	/// name and folder a save starts from.
 	pub path:        PathBuf,
+	/// A new notebook that was never saved: it lives in memory only and
+	/// Save asks where to put it.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub untitled:    bool,
 	/// The interpreter its kernel runs, when one was chosen for this
 	/// notebook (otherwise the setting's, else the automatic choice).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -99,7 +104,7 @@ const fn default_sheet_width() -> u16 {
 impl NotebookBlock {
 	/// A block holding the notebook at `path`.
 	pub const fn new(path: PathBuf) -> Self {
-		Self { path, python: None, sheet: None, sheet_width: SHEET_WIDTH }
+		Self { path, untitled: false, python: None, sheet: None, sheet_width: SHEET_WIDTH }
 	}
 
 	/// What it calls itself: the notebook file's name.
@@ -141,24 +146,43 @@ impl Session {
 	/// open in a block of this host is focused instead ([`Where::Default`]).
 	/// Returns the block's id.
 	pub fn new_notebook(&mut self, path: PathBuf, how: Where) -> u64 {
-		if self.current_host() != hosts::LOCAL {
-			self.switch_host(hosts::LOCAL);
-		}
 		if how == Where::Default
 			&& let Some(id) = self.notebook_showing(&path)
 		{
+			if self.current_host() != hosts::LOCAL {
+				self.switch_host(hosts::LOCAL);
+			}
 			self.focus(id);
 			return id;
 		}
-		let cwd = path
+		self.open_notebook(NotebookBlock::new(path), how)
+	}
+
+	/// Opens a new, unsaved notebook beside the focused pane that Save
+	/// suggests writing to `path`; returns the block's id.
+	pub fn new_untitled_notebook(&mut self, path: PathBuf) -> u64 {
+		let block = NotebookBlock { untitled: true, ..NotebookBlock::new(path) };
+		self.open_notebook(block, Where::Beside)
+	}
+
+	/// Whether a notebook block of this host is already named `path`.
+	pub fn notebook_named(&self, path: &Path) -> bool {
+		self.local_notebook(path, true).is_some()
+	}
+
+	/// Puts `block` where `how` says and focuses it.
+	fn open_notebook(&mut self, block: NotebookBlock, how: Where) -> u64 {
+		if self.current_host() != hosts::LOCAL {
+			self.switch_host(hosts::LOCAL);
+		}
+		let cwd = block
+			.path
 			.parent()
 			.filter(|p| !p.as_os_str().is_empty())
 			.map_or_else(|| self.start_dir(), Path::to_path_buf);
 		let focus = self.focus_id();
 		let id = self.id();
-		self
-			.panes
-			.push(Pane::notebook_block(id, cwd, NotebookBlock::new(path)));
+		self.panes.push(Pane::notebook_block(id, cwd, block));
 		match how {
 			Where::Tab => self.open_beside(None, id),
 			Where::Below => self.open_split(focus, id, super::Axis::Column),
@@ -170,8 +194,14 @@ impl Session {
 		id
 	}
 
-	/// The local notebook block in a tab holding `path`, if any.
+	/// The local notebook block in a tab holding the saved file `path`.
 	fn notebook_showing(&self, path: &Path) -> Option<u64> {
+		self.local_notebook(path, false)
+	}
+
+	/// The local notebook block in a tab named `path` (`untitled` blocks
+	/// count when asked: they hold no file).
+	fn local_notebook(&self, path: &Path, untitled: bool) -> Option<u64> {
 		self
 			.tabs
 			.iter()
@@ -181,7 +211,7 @@ impl Session {
 				self
 					.pane(id)
 					.and_then(Pane::notebook)
-					.is_some_and(|b| b.path == path)
+					.is_some_and(|b| b.path == path && (untitled || !b.untitled))
 			})
 	}
 
@@ -214,9 +244,13 @@ impl Session {
 		self.edit_notebook(id, |b| b.sheet_width = width.clamp(MIN_SHEET_WIDTH, MAX_SHEET_WIDTH));
 	}
 
-	/// Points notebook block `id` at another file (Save As, Rename).
+	/// Points notebook block `id` at the file it was just saved to (Save
+	/// As, Rename); it is no longer untitled.
 	pub fn set_notebook_path(&mut self, id: u64, path: PathBuf) {
-		self.edit_notebook(id, |b| b.path = path);
+		self.edit_notebook(id, |b| {
+			b.path = path;
+			b.untitled = false;
+		});
 	}
 }
 

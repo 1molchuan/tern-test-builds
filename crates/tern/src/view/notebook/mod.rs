@@ -585,8 +585,14 @@ fn schedule_autosaves(app: &mut Tern) {
 	let secs = app.session.settings.notebook.autosave_secs;
 	let now = app.ui.now;
 	let mut armed = Vec::new();
-	for view in app.stage.notebook_views() {
-		let dirty = view.dirty();
+	let Tern { session, stage, .. } = app;
+	for view in stage.notebook_views() {
+		// An untitled notebook has no file to autosave to.
+		let untitled = session
+			.pane(view.id)
+			.and_then(Pane::notebook)
+			.is_some_and(|b| b.untitled);
+		let dirty = view.dirty() && !untitled;
 		if !dirty || secs == 0 {
 			view.autosave_at = None;
 		} else if view.autosave_at.is_none() {

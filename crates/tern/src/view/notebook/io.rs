@@ -135,17 +135,17 @@ fn read(path: &Path) -> Result<Notebook, String> {
 
 /// Loads block `id`'s notebook from disk into its view (or the error card).
 pub fn load(app: &mut Tern, id: u64) {
-	let Some(path) = app
+	let Some((path, untitled)) = app
 		.session
 		.pane(id)
 		.and_then(Pane::notebook)
-		.map(|b| b.path.clone())
+		.map(|b| (b.path.clone(), b.untitled))
 	else {
 		return;
 	};
 	let waker = <Tern as stencil_editor::EditorHost>::waker(app);
 	let _span = tracing::debug_span!("notebook_load", id, path = %path.display()).entered();
-	let result = read(&path);
+	let result = if untitled { Ok(Notebook::new()) } else { read(&path) };
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};
@@ -154,7 +154,7 @@ pub fn load(app: &mut Tern, id: u64) {
 			tracing::info!(id, path = %path.display(), cells = nb.cells.len(), "notebook opened");
 			view.model = Some(Model::new(nb, &waker));
 			view.phase = Phase::Ready;
-			view.stamp = Stamp::of(&path);
+			view.stamp = if untitled { None } else { Stamp::of(&path) };
 			view.refocus = Some(super::Focus::List);
 		},
 		Err(message) => {
@@ -205,16 +205,20 @@ fn notebook_of(app: &Tern, id: u64) -> Option<Notebook> {
 
 /// Saves block `id` (`checkpoint`: an explicit save, which also writes
 /// the Jupyter checkpoint; autosave doesn't). A file changed on disk since
-/// asks first.
+/// asks first; an untitled notebook asks where to put it.
 pub fn save(app: &mut Tern, id: u64, checkpoint_too: bool) {
-	let Some(path) = app
+	let Some((path, untitled)) = app
 		.session
 		.pane(id)
 		.and_then(Pane::notebook)
-		.map(|b| b.path.clone())
+		.map(|b| (b.path.clone(), b.untitled))
 	else {
 		return;
 	};
+	if untitled {
+		ask_save_as(app, id, false);
+		return;
+	}
 	let Some(view) = app.stage.notebook(id) else {
 		return;
 	};
@@ -345,11 +349,11 @@ pub fn ask_save_as(app: &mut Tern, id: u64, rename: bool) {
 /// Saves block `id` to `path` and goes on there; `rename` moves the old
 /// file (and its checkpoint) instead of leaving it.
 fn save_as(app: &mut Tern, id: u64, path: &Path, rename: bool) {
-	let Some(old) = app
+	let Some((old, untitled)) = app
 		.session
 		.pane(id)
 		.and_then(Pane::notebook)
-		.map(|b| b.path.clone())
+		.map(|b| (b.path.clone(), b.untitled))
 	else {
 		return;
 	};
@@ -361,7 +365,7 @@ fn save_as(app: &mut Tern, id: u64, path: &Path, rename: bool) {
 	if !write(app, id, &path, true) {
 		return;
 	}
-	if rename && old != path {
+	if rename && !untitled && old != path {
 		let _ = std::fs::remove_file(&old);
 		let _ = std::fs::remove_file(checkpoint(&old));
 	}
@@ -373,7 +377,7 @@ fn save_as(app: &mut Tern, id: u64, path: &Path, rename: bool) {
 			view.watch = None;
 		}
 	}
-	let verb = if rename { "Renamed to" } else { "Saved as" };
+	let verb = if rename && !untitled { "Renamed to" } else { "Saved as" };
 	let shown = path
 		.file_name()
 		.map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -561,8 +565,9 @@ fn export(app: &mut Tern, id: u64, what: Export, path: &Path) {
 	}
 }
 
-/// New notebook: `Untitled.ipynb` (`Untitled1.ipynb`, … when taken) in the
-/// focused pane's folder, opened beside it.
+/// New notebook: an unsaved `Untitled.ipynb` (`Untitled1.ipynb`, … when
+/// taken) in the focused pane's folder, opened beside it; nothing is
+/// written until it is saved.
 pub fn new_notebook(app: &mut Tern) {
 	let dir = app
 		.session
@@ -573,8 +578,8 @@ pub fn new_notebook(app: &mut Tern) {
 	create_in(app, &dir);
 }
 
-/// Creates the next free `Untitled.ipynb` in `dir` and opens it beside the
-/// focused pane.
+/// Opens an unsaved notebook beside the focused pane, named for the next
+/// `Untitled.ipynb` free in `dir` and among the open notebooks.
 pub fn create_in(app: &mut Tern, dir: &Path) {
 	let path = (0..10_000)
 		.map(|n| {
@@ -584,20 +589,10 @@ pub fn create_in(app: &mut Tern, dir: &Path) {
 				dir.join(format!("Untitled{n}.ipynb"))
 			}
 		})
-		.find(|p| !p.exists())
+		.find(|p| !p.exists() && !app.session.notebook_named(p))
 		.unwrap_or_else(|| dir.join("Untitled.ipynb"));
-	if let Err(e) = write_atomic(&path, &Notebook::new().to_json()) {
-		stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			"Couldn't create the notebook",
-			&e.to_string(),
-		);
-		app.render();
-		return;
-	}
 	tracing::info!(path = %path.display(), "new notebook");
-	app.session.new_notebook(path, Where::Beside);
+	app.session.new_untitled_notebook(path);
 	app.render();
 }
 
@@ -625,6 +620,7 @@ pub fn sync_watches(app: &mut Tern) {
 		let Some(path) = session
 			.pane(view.id)
 			.and_then(Pane::notebook)
+			.filter(|b| !b.untitled)
 			.map(|b| b.path.clone())
 		else {
 			continue;
@@ -790,16 +786,24 @@ fn answer_close(app: &mut Tern, blocks: &[u64], then: Then, button: usize) {
 		return;
 	}
 	for &id in blocks {
-		let saved = button == 0
-			&& app
-				.session
-				.pane(id)
-				.and_then(Pane::notebook)
-				.map(|b| b.path.clone())
-				.is_some_and(|path| write(app, id, &path, true));
-		if button == 0 && !saved {
-			// A failed save keeps the block open.
-			return;
+		if button == 0 {
+			let Some(block) = app.session.pane(id).and_then(Pane::notebook) else {
+				return;
+			};
+			if block.untitled {
+				// Where to save is a dialog of its own: the block stays open
+				// until it is answered and closing is asked for again.
+				ask_save_as(app, id, false);
+				if let Some(view) = app.stage.notebook_mut(id) {
+					view.closing = None;
+				}
+				return;
+			}
+			let path = block.path.clone();
+			if !write(app, id, &path, true) {
+				// A failed save keeps the block open.
+				return;
+			}
 		}
 		if let Some(view) = app.stage.notebook_mut(id) {
 			view.settled = true;

@@ -68,8 +68,8 @@ pub enum Command {
 	OpenDatabaseReadOnly,
 	/// The recently opened databases, to open one.
 	OpenRecentDatabase,
-	/// Create a Jupyter notebook (`Untitled.ipynb`, … in the focused pane's
-	/// folder) and open it in a notebook block.
+	/// Open a new, unsaved Jupyter notebook (`Untitled.ipynb`, … in the
+	/// focused pane's folder) in a notebook block; Save asks where to write it.
 	NewNotebook,
 	/// Open a Jupyter notebook (`.ipynb`) in a notebook block.
 	OpenNotebook,
