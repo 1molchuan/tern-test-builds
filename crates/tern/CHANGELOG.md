@@ -61,10 +61,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed a file block showing an image or other binary as garbled UTF-8 text when the file was empty or missing as it opened and was written afterwards (a screenshot a tool is about to save): the block now shows the image, or hex for other binary content
 - Fixed a crash when the Files pane switched folders (closing a block, focusing a note, pinning a folder) right after the pointer rested on a closed folder
 - Fixed the Files pane giving up its folder while a note was focused: it now keeps the folder it showed
-
-## 0.2.8
 - Fixed a picture in picture stuttering as it grows into focus (and shrinks back, pops out or docks): the motion now starts once its reflowed content is on screen instead of jumping past the time that took, focusing a long omp chat restyles a fraction of it, and re-wrapping text at a new width no longer shapes it again
 - Fixed animations dropping every other frame on macOS when the display reports a shown frame a moment late: the frame now draws as soon as a buffer comes back instead of a refresh later
+
+## 0.2.8
 
 ### Added
 
