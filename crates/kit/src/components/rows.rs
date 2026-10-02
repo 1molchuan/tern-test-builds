@@ -43,6 +43,12 @@
 //! the plane moves with each scroll so the rows show at their virtual
 //! offset: one extra `top` write per scroll step. Below the limit the plane
 //! never moves.
+//!
+//! **Zoom:** strides, `top`s and the spacer are the pool's own CSS px, which
+//! a `zoom` on the scroller (or above it) multiplies; scroll offsets and the
+//! viewport are window px, so the pool reads them over the spacer's
+//! effective zoom (as computed by the last style pass) and scrolls by its
+//! own px times it.
 
 use std::ops::Range;
 
@@ -308,12 +314,19 @@ impl<S> RowPool<S> {
 		}
 	}
 
-	/// The scroller's `[offset, viewport height]`: its layout as it stands
-	/// (the window's height before the first layout).
+	/// The scroller's `[offset, viewport height]` in the pool's px: its
+	/// layout as it stands (the window's height before the first layout),
+	/// over the zoom ([`Self::zoom`]).
 	fn viewport<A>(&self, ui: &Ui<A>) -> (f32, f32) {
 		let view = ui.client_size(self.scroller)[1];
 		let view = if view > 0.0 { view } else { ui.viewport[1] };
-		(ui.node(self.scroller).scroll[1], view)
+		let zoom = self.zoom(ui);
+		(ui.node(self.scroller).scroll[1] / zoom, view / zoom)
+	}
+
+	/// The spacer's effective `zoom` as last styled: window px per pool px.
+	fn zoom<A>(&self, ui: &Ui<A>) -> f32 {
+		ui.node(self.spacer).style.computed.zoom()
 	}
 
 	/// Scrolls so `row` is in view: as little as possible, or centered.
@@ -337,7 +350,8 @@ impl<S> RowPool<S> {
 			return;
 		};
 		let left = ui.node(self.scroller).scroll[0];
-		ui.scroll_to(self.scroller, left, px(target / scale), ScrollBehavior::Auto);
+		let target = px(target / scale) * self.zoom(ui);
+		ui.scroll_to(self.scroller, left, target, ScrollBehavior::Auto);
 	}
 
 	/// Brings slots up to date with the scroller's offset and viewport (its

@@ -347,7 +347,8 @@ impl<A: HasUi> Menu<A> {
 	}
 
 	/// Mounts the menu under `<body>` with its top-left corner at viewport
-	/// (`x`, `y`) px and focuses it. Pressing an item keeps the document
+	/// (`x`, `y`) px (whatever `zoom` the app's sheets give `.pop`) and
+	/// focuses it. Pressing an item keeps the document
 	/// selection; any click inside stops propagation, runs the clicked
 	/// item's action and closes the menu (except on a submenu's, title's or
 	/// disabled item).
@@ -361,8 +362,6 @@ impl<A: HasUi> Menu<A> {
 				ui.add_class(root, c);
 			}
 		}
-		ui.set_style_prop(root, "left", &format!("{x}px"));
-		ui.set_style_prop(root, "top", &format!("{y}px"));
 		let body = ui.body();
 		ui.append(body, root);
 		let top = Rc::new(Top { handle, on_close: self.on_close });
@@ -375,6 +374,7 @@ impl<A: HasUi> Menu<A> {
 		if let Some(label) = self.label {
 			ui.set_attr(root, "aria-label", label);
 		}
+		put(ui, root, x, y);
 		let t = Rc::clone(&top);
 		ui.on(root, EventKind::Click, move |app: &mut A, ev| {
 			ev.stop();
@@ -409,7 +409,8 @@ impl<A: HasUi> Menu<A> {
 	pub fn open_below(self, ui: &mut Ui<A>, anchor: NodeId) -> MenuHandle {
 		let r = ui.rect(anchor);
 		let handle = self.open(ui, r.x, r.y + r.h + 4.0);
-		ui.set_style_prop(handle.root, "min-width", &format!("{}px", r.w.max(0.0)));
+		let z = ui.current_zoom(handle.root);
+		ui.set_style_prop(handle.root, "min-width", &format!("{}px", r.w.max(0.0) / z));
 		ui.rect(handle.root);
 		// Its box, not its rect: the rect is still scaled by the opening
 		// animation.
@@ -422,10 +423,17 @@ impl<A: HasUi> Menu<A> {
 		} else {
 			below.min(vh - h - EDGE).max(EDGE)
 		};
-		ui.set_style_prop(handle.root, "left", &format!("{left}px"));
-		ui.set_style_prop(handle.root, "top", &format!("{top}px"));
+		put(ui, handle.root, left, top);
 		handle
 	}
+}
+
+/// Moves `pop` to (`left`, `top`) window px from its containing block: its
+/// own px, which its `zoom` multiplies, are those over the zoom.
+fn put<A: 'static>(ui: &mut Ui<A>, pop: NodeId, left: f32, top: f32) {
+	let z = ui.current_zoom(pop);
+	ui.set_style_prop(pop, "left", &format!("{}px", left / z));
+	ui.set_style_prop(pop, "top", &format!("{}px", top / z));
 }
 
 /// Mounts `items` into `root` (a `.pop`) as one level, submenus nested
@@ -786,20 +794,21 @@ fn place_sub<A: 'static>(ui: &mut Ui<A>, parent: NodeId, opener: NodeId, pop: No
 	let [pw, _] = ui.box_size(parent);
 	let [w, h] = ui.box_size(pop);
 	let [vw, vh] = ui.viewport;
+	// The sheet's px (padding, the first item's offset) in window px.
+	let z = ui.current_zoom(pop);
 	// Overlap the parent's padding so the pointer crosses no gap.
-	let right = pw - 4.0;
-	let left = if p.x + right + w > vw - EDGE && p.x - w + 4.0 >= EDGE {
-		4.0 - w
+	let right = pw - 4.0 * z;
+	let left = if p.x + right + w > vw - EDGE && p.x - w + 4.0 * z >= EDGE {
+		4.0 * z - w
 	} else {
 		right
 	};
-	let mut top = o.y - p.y - 6.0;
+	let mut top = o.y - p.y - 6.0 * z;
 	if p.y + top + h > vh - EDGE {
 		top = vh - EDGE - h - p.y;
 	}
 	top = top.max(EDGE - p.y);
-	ui.set_style_prop(pop, "left", &format!("{left}px"));
-	ui.set_style_prop(pop, "top", &format!("{top}px"));
+	put(ui, pop, left, top);
 }
 
 /// Closes `level`'s open submenu (and its own, recursively).
@@ -1004,5 +1013,40 @@ mod tests {
 		assert!(!handle.is_open(&app.ui));
 		assert_eq!(*app.log.borrow(), ["closed"]);
 		assert_eq!(app.ui.focused(), Some(opener));
+	}
+
+	/// Opens a menu with a submenu at (100, 50) under `zoom`, then its
+	/// submenu: the menu's top-left and the submenu's offset from it.
+	fn zoomed(zoom: f32) -> ([f32; 2], [f32; 2]) {
+		let mut app = App { ui: Ui::new(), log: Rc::default() };
+		crate::install(&mut app.ui);
+		app.ui.add_sheet("zoom", &format!("body>.pop{{zoom:{zoom}}}"), u32::MAX / 2);
+		app.ui.set_viewport(1600.0, 1200.0, 1.0);
+		let menu = Menu::default()
+			.item(item("Open"))
+			.item(MenuItem::submenu("Export", vec![item("CSV")]));
+		let handle = menu.open(&mut app.ui, 100.0, 50.0);
+		for key in [Key::Down, Key::Down, Key::Right] {
+			press(&mut app, key);
+		}
+		// Past the opening animations (they start on the first frame):
+		// rects without their scale.
+		app.ui.update(0.0);
+		app.ui.update(10_000.0);
+		let r = app.ui.rect(handle.root);
+		let sub = app.ui.focused().and_then(|f| app.ui.parent(f)).expect("submenu");
+		let s = app.ui.rect(sub);
+		([r.x, r.y], [s.x - r.x, s.y - r.y])
+	}
+
+	#[test]
+	fn a_zoomed_menu_opens_at_the_point_and_scales_its_submenu_offset() {
+		let (at, plain) = zoomed(1.0);
+		assert_eq!(at, [100.0, 50.0]);
+		let (at, double) = zoomed(2.0);
+		assert_eq!(at, [100.0, 50.0], "window px, not multiplied by the zoom");
+		for (d, p) in double.into_iter().zip(plain) {
+			assert!((d - 2.0 * p).abs() < 0.5, "the submenu sits as at zoom 1, scaled: {double:?} {plain:?}");
+		}
 	}
 }
