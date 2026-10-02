@@ -1811,6 +1811,11 @@ pub fn focus_grid(app: &mut Tern) {
 	{
 		return;
 	}
+	// A popover a control opened under `<body>` (a select's options, a
+	// color picker) keeps the keys: taking them closes it.
+	if app.ui.focused().is_some_and(|f| app.ui.closest(f, ".pop").is_some()) {
+		return;
+	}
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
@@ -1957,4 +1962,48 @@ pub fn sizes(app: &Tern) -> Vec<(u64, u16, u16)> {
 			Some((id, t.screen().cols(), t.screen().rows()))
 		})
 		.collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use std::sync::Arc;
+
+	use stencil_kit::Select;
+	use stencil_ui::{Component, Ui};
+
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// Delivers the Focus/Blur events focus moves queued, as a frame does.
+	fn deliver(app: &mut Tern) {
+		Ui::dispatch_pending(app, |app: &mut Tern| &mut app.ui);
+	}
+
+	#[test]
+	fn a_sync_leaves_the_keys_in_an_open_popover() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(Arc::new(|| {}));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let pane = app.session.focus_id().expect("the first tab's pane");
+		let Tern { ui, stage, .. } = &mut app;
+		assert!(stage.grid_mut(pane).is_some_and(|g| g.focused(ui)), "the grid takes the keys");
+
+		// A select's options open under `<body>`, outside every pane; a sync
+		// (pane output re-renders the stage) must not take the keys back,
+		// which would close them.
+		let body = app.ui.body();
+		let select = Select::<Tern, u8>::default()
+			.option(0, "Code")
+			.option(1, "Markdown")
+			.value(0)
+			.mount(&mut app.ui, body);
+		app.ui.focus(select.root());
+		select.open(&mut app.ui);
+		deliver(&mut app);
+		app.render();
+		deliver(&mut app);
+		assert!(select.is_open(&app.ui), "the options stay open");
+	}
 }
