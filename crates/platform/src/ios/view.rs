@@ -11,6 +11,7 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 
+use dispatch2::DispatchQueue;
 use objc2::{
 	ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
 	rc::{Allocated, Retained, Weak},
@@ -76,59 +77,78 @@ enum Phase {
 	Canceled,
 }
 
+thread_local! {
+	/// Views whose skipped frame waits for a drawable
+	/// ([`StencilView::request_frame_when_presentable`]).
+	static WAITING: RefCell<Vec<Weak<StencilView>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Draws the frames [`WAITING`] views skipped, now that their layer has a
+/// drawable (on the main queue, from a presented handler).
+fn draw_waiting() {
+	for view in WAITING.take() {
+		if let Some(view) = view.load() {
+			view.draw_skipped();
+		}
+	}
+}
+
 /// Instance variables of [`StencilView`].
 pub struct ViewIvars {
 	/// The app and host; `None` before attach and while a callback runs.
-	client:           RefCell<Option<Client>>,
+	client:            RefCell<Option<Client>>,
 	/// `attach` ran and `detach` did not; before that events are dropped.
-	attached:         Cell<bool>,
+	attached:          Cell<bool>,
 	/// Events, resizes and wakes that arrived re-entrantly.
-	queued:           RefCell<Vec<Queued>>,
+	queued:            RefCell<Vec<Queued>>,
 	/// The vsync clock; paused while no frame is requested.
-	link:             RefCell<Option<Retained<CADisplayLink>>>,
+	link:              RefCell<Option<Retained<CADisplayLink>>>,
 	/// The app asked for another frame.
-	frame_requested:  Cell<bool>,
+	frame_requested:   Cell<bool>,
+	/// A frame skipped for want of a drawable draws when one comes back
+	/// ([`StencilView::request_frame_when_presentable`]).
+	awaiting_drawable: Cell<bool>,
 	/// Pending `request_frame_after` timer.
-	timer:            RefCell<Option<Retained<NSTimer>>>,
+	timer:             RefCell<Option<Retained<NSTimer>>>,
 	/// `CACurrentMediaTime` at which `timer` fires.
-	timer_deadline:   Cell<f64>,
+	timer_deadline:    Cell<f64>,
 	/// The size and scale last reported through `resized`.
-	reported:         Cell<Option<(Size, f64)>>,
+	reported:          Cell<Option<(Size, f64)>>,
 	/// Caret rect of the focused text field; `Some` enables text input.
-	caret:            Cell<Option<Rect>>,
+	caret:             Cell<Option<Rect>>,
 	/// The software keyboard is wanted (a field is focused and the user
 	/// touched the view since).
-	keyboard:         Cell<bool>,
+	keyboard:          Cell<bool>,
 	/// A touch is being dispatched.
-	touching:         Cell<bool>,
+	touching:          Cell<bool>,
 	/// Current IME marked text.
-	marked:           RefCell<String>,
+	marked:            RefCell<String>,
 	/// IME selection inside `marked` (UTF-16 start, end).
-	marked_selection: Cell<(usize, usize)>,
+	marked_selection:  Cell<(usize, usize)>,
 	/// The marked-text style UIKit set.
-	marked_style:     RefCell<Option<Retained<AnyObject>>>,
+	marked_style:      RefCell<Option<Retained<AnyObject>>>,
 	/// The input system's delegate (`inputDelegate`, weak).
-	input_delegate:   RefCell<Option<Weak<AnyObject>>>,
+	input_delegate:    RefCell<Option<Weak<AnyObject>>>,
 	/// `UITextInputStringTokenizer` over the document.
-	tokenizer:        OnceCell<Retained<AnyObject>>,
+	tokenizer:         OnceCell<Retained<AnyObject>>,
 	/// An empty `inputView`: no software keyboard.
-	no_keyboard:      OnceCell<Retained<UIView>>,
+	no_keyboard:       OnceCell<Retained<UIView>>,
 	/// Last reported dark appearance.
-	dark:             Cell<bool>,
+	dark:              Cell<bool>,
 	/// Last reported Reduce Motion setting.
-	reduce_motion:    Cell<bool>,
+	reduce_motion:     Cell<bool>,
 	/// The fingers on the view.
-	fingers:          RefCell<Fingers>,
+	fingers:           RefCell<Fingers>,
 	/// The key row's Control is held for the next key.
-	control:          Cell<bool>,
+	control:           Cell<bool>,
 	/// The right Option key is down.
-	right_alt:        Cell<bool>,
+	right_alt:         Cell<bool>,
 	/// The latest `UITouch.timestamp` of the touches being delivered.
-	event_time:       Cell<Option<f64>>,
+	event_time:        Cell<Option<f64>>,
 	/// The row above the software keyboard.
-	key_row:          RefCell<Option<Retained<KeyRowView>>>,
+	key_row:           RefCell<Option<Retained<KeyRowView>>>,
 	/// The window menu, resolved: its accelerators apply to hardware keys.
-	menu:             RefCell<Vec<Entry>>,
+	menu:              RefCell<Vec<Entry>>,
 }
 
 define_class!(
@@ -676,31 +696,32 @@ impl StencilView {
 	/// until the first frame.
 	pub(crate) fn new(mtm: MainThreadMarker, background: stencil_color::Rgba) -> Retained<Self> {
 		let this = Self::alloc(mtm).set_ivars(ViewIvars {
-			client:           RefCell::new(None),
-			attached:         Cell::new(false),
-			queued:           RefCell::new(Vec::new()),
-			link:             RefCell::new(None),
-			frame_requested:  Cell::new(false),
-			timer:            RefCell::new(None),
-			timer_deadline:   Cell::new(0.0),
-			reported:         Cell::new(None),
-			caret:            Cell::new(None),
-			keyboard:         Cell::new(false),
-			touching:         Cell::new(false),
-			marked:           RefCell::new(String::new()),
-			marked_selection: Cell::new((0, 0)),
-			marked_style:     RefCell::new(None),
-			input_delegate:   RefCell::new(None),
-			tokenizer:        OnceCell::new(),
-			no_keyboard:      OnceCell::new(),
-			dark:             Cell::new(false),
-			reduce_motion:    Cell::new(false),
-			fingers:          RefCell::new(Fingers::default()),
-			control:          Cell::new(false),
-			right_alt:        Cell::new(false),
-			event_time:       Cell::new(None),
-			key_row:          RefCell::new(None),
-			menu:             RefCell::new(Vec::new()),
+			client:            RefCell::new(None),
+			attached:          Cell::new(false),
+			queued:            RefCell::new(Vec::new()),
+			link:              RefCell::new(None),
+			frame_requested:   Cell::new(false),
+			awaiting_drawable: Cell::new(false),
+			timer:             RefCell::new(None),
+			timer_deadline:    Cell::new(0.0),
+			reported:          Cell::new(None),
+			caret:             Cell::new(None),
+			keyboard:          Cell::new(false),
+			touching:          Cell::new(false),
+			marked:            RefCell::new(String::new()),
+			marked_selection:  Cell::new((0, 0)),
+			marked_style:      RefCell::new(None),
+			input_delegate:    RefCell::new(None),
+			tokenizer:         OnceCell::new(),
+			no_keyboard:       OnceCell::new(),
+			dark:              Cell::new(false),
+			reduce_motion:     Cell::new(false),
+			fingers:           RefCell::new(Fingers::default()),
+			control:           Cell::new(false),
+			right_alt:         Cell::new(false),
+			event_time:        Cell::new(None),
+			key_row:           RefCell::new(None),
+			menu:              RefCell::new(Vec::new()),
 		});
 		let frame = uikit::rect(0.0, 0.0, 0.0, 0.0);
 		// SAFETY: `initWithFrame:` is UIView's designated initializer.
@@ -1258,7 +1279,16 @@ impl StencilView {
 			link.setPaused(true);
 			return;
 		}
-		iv.frame_requested.set(false);
+		self.draw_requested(link);
+		link.setPaused(!iv.frame_requested.get());
+	}
+
+	/// Runs the requested frame in the current refresh of `link`.
+	fn draw_requested(&self, link: &CADisplayLink) {
+		let iv = self.ivars();
+		if !iv.frame_requested.replace(false) {
+			return;
+		}
 		let time = FrameTime { now: CACurrentMediaTime(), target: link.targetTimestamp() };
 		if self
 			.with_client(|app, host| app.frame(host, time))
@@ -1266,7 +1296,33 @@ impl StencilView {
 		{
 			iv.frame_requested.set(true);
 		}
-		link.setPaused(!iv.frame_requested.get());
+	}
+
+	/// Requests the frame a refresh skipped while Core Animation held every
+	/// drawable, and draws it as soon as one comes back, in time for the
+	/// next refresh, instead of a refresh later ([`crate::drawables`]).
+	pub(crate) fn request_frame_when_presentable(&self) {
+		self.request_frame();
+		let iv = self.ivars();
+		if !iv.awaiting_drawable.replace(true) {
+			WAITING.with_borrow_mut(|views| views.push(Weak::from(self)));
+		}
+		crate::drawables::when_presentable(&self.metal_layer(), || {
+			DispatchQueue::main().exec_async(draw_waiting);
+		});
+	}
+
+	/// A drawable came back for [`Self::request_frame_when_presentable`]:
+	/// draws the requested frame in the current refresh.
+	fn draw_skipped(&self) {
+		let iv = self.ivars();
+		if !iv.awaiting_drawable.replace(false) || !iv.attached.get() {
+			return;
+		}
+		let link = iv.link.borrow().clone();
+		if let Some(link) = link {
+			self.draw_requested(&link);
+		}
 	}
 
 	/// Size or scale changed: `resized` then a synchronous `frame`.

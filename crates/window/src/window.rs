@@ -774,11 +774,13 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	fn frame(&mut self, host: &mut Host, time: FrameTime) {
 		// The display has not taken the frames already presented: asking for
 		// a drawable would block the main thread, and input with it, until it
-		// does. This refresh waits for the next.
+		// does. The frame runs once one comes back (often within the
+		// millisecond: the display showed it at this refresh and reports it
+		// just after this callback), or else at the next refresh.
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
 		if self.surface.is_some() && !host.can_present() {
 			self.perf.deferred();
-			host.request_frame();
+			host.request_frame_when_presentable();
 			return;
 		}
 		let _frame = tracing::trace_span!("frame").entered();

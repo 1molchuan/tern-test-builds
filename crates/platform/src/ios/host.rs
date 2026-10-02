@@ -77,6 +77,14 @@ impl Host {
 		self.view.request_frame();
 	}
 
+	/// Requests the frame this refresh skipped because
+	/// [`Self::can_present`] said no: it runs as soon as Core Animation
+	/// hands a drawable back, in time for the next refresh, or else at that
+	/// refresh.
+	pub fn request_frame_when_presentable(&mut self) {
+		self.view.request_frame_when_presentable();
+	}
+
 	/// Requests a frame after `seconds` (an earlier pending request wins).
 	pub fn request_frame_after(&mut self, seconds: f64) {
 		self.view.request_frame_after(seconds);

@@ -10,6 +10,14 @@
 //! timeout off. Whenever the display takes frames slower than the display link
 //! asks for them, input then queues behind those waits with no CPU in use.
 //! [`MetalLayer::can_present`] says whether a drawable is free.
+//!
+//! A drawable shown at a refresh is reported (its presented handler runs)
+//! a fraction of a millisecond after that refresh's display-link callback,
+//! so a callback often still counts it and finds the queue full while the
+//! drawable is already free. Skipping to the next refresh then drops a frame
+//! for nothing: [`MetalLayer::when_presentable`] instead runs a callback as
+//! soon as a drawable comes back, and the host draws the skipped frame then,
+//! in time for the same refresh.
 
 use std::{
 	ptr::NonNull,
@@ -39,17 +47,32 @@ const STALL: Duration = Duration::from_secs(1);
 pub struct Drawables(Mutex<Held>);
 
 /// [`Drawables`]' count.
-#[derive(Debug)]
 struct Held {
 	/// Drawables handed out whose presented handler has not run.
 	queued:   usize,
 	/// When the count last changed.
 	progress: Instant,
+	/// Runs once `queued` drops below the limit it came with
+	/// ([`MetalLayer::when_presentable`]).
+	waiter:   Option<(usize, Waiter)>,
+}
+
+/// A callback waiting for a free drawable, run on a Metal thread.
+type Waiter = Box<dyn FnOnce() + Send>;
+
+impl std::fmt::Debug for Held {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Held")
+			.field("queued", &self.queued)
+			.field("progress", &self.progress)
+			.field("waiting", &self.waiter.is_some())
+			.finish()
+	}
 }
 
 impl Default for Drawables {
 	fn default() -> Self {
-		Self(Mutex::new(Held { queued: 0, progress: Instant::now() }))
+		Self(Mutex::new(Held { queued: 0, progress: Instant::now(), waiter: None }))
 	}
 }
 
@@ -64,9 +87,19 @@ impl Drawables {
 		}
 		let drawables = Arc::clone(self);
 		let handler = RcBlock::new(move |_: NonNull<AnyObject>| {
-			let mut held = drawables.0.lock();
-			held.queued = held.queued.saturating_sub(1);
-			held.progress = Instant::now();
+			let waiter = {
+				let mut held = drawables.0.lock();
+				held.queued = held.queued.saturating_sub(1);
+				held.progress = Instant::now();
+				let queued = held.queued;
+				held
+					.waiter
+					.take_if(|(limit, _)| queued + 1 < *limit)
+					.map(|(_, waiter)| waiter)
+			};
+			if let Some(waiter) = waiter {
+				waiter();
+			}
 		});
 		// SAFETY: `drawable` is the `id<MTLDrawable>` `nextDrawable` returned;
 		// `addPresentedHandler:` takes an `MTLDrawablePresentedHandler`
@@ -137,6 +170,21 @@ impl MetalLayer {
 		let held = self.ivars().0.lock();
 		held.queued + 1 < self.maximumDrawableCount() || held.progress.elapsed() >= STALL
 	}
+
+	/// Runs `waiter` once [`Self::can_present`] would say yes: at once when
+	/// it does now, else from the presented handler that frees a drawable
+	/// (on a Metal thread). A later call replaces a waiter still waiting.
+	pub fn when_presentable(&self, waiter: impl FnOnce() + Send + 'static) {
+		let limit = self.maximumDrawableCount();
+		{
+			let mut held = self.ivars().0.lock();
+			if held.queued + 1 >= limit {
+				held.waiter = Some((limit, Box::new(waiter)));
+				return;
+			}
+		}
+		waiter();
+	}
 }
 
 /// [`MetalLayer::can_present`] of `layer`, true for a layer of another class.
@@ -144,4 +192,13 @@ pub fn can_present(layer: &CAMetalLayer) -> bool {
 	layer
 		.downcast_ref::<MetalLayer>()
 		.is_none_or(MetalLayer::can_present)
+}
+
+/// [`MetalLayer::when_presentable`] of `layer`; a layer of another class
+/// counts nothing, so `waiter` never runs (its frame waits for the next
+/// refresh).
+pub fn when_presentable(layer: &CAMetalLayer, waiter: impl FnOnce() + Send + 'static) {
+	if let Some(layer) = layer.downcast_ref::<MetalLayer>() {
+		layer.when_presentable(waiter);
+	}
 }

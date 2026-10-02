@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{
 	AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send,
-	rc::Retained,
+	rc::{Retained, Weak},
 	runtime::{AnyObject, Bool, ProtocolObject, Sel},
 	sel,
 };
@@ -54,6 +54,22 @@ use crate::{
 
 /// `NSNotFound` (`NSIntegerMax`) as an `NSUInteger` range location.
 const NOT_FOUND: NSUInteger = isize::MAX as NSUInteger;
+
+thread_local! {
+	/// Views whose skipped frame waits for a drawable
+	/// ([`StencilView::request_frame_when_presentable`]).
+	static WAITING: RefCell<Vec<Weak<StencilView>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Draws the frames [`WAITING`] views skipped, now that their layer has a
+/// drawable (on the main queue, from a presented handler).
+fn draw_waiting() {
+	for view in WAITING.take() {
+		if let Some(view) = view.load() {
+			view.draw_skipped();
+		}
+	}
+}
 
 /// Window options the view needs after creation.
 pub struct ViewConfig {
@@ -131,6 +147,9 @@ pub struct ViewIvars {
 	link:                  RefCell<Option<Retained<CADisplayLink>>>,
 	/// The app asked for another frame.
 	frame_requested:       Cell<bool>,
+	/// A frame skipped for want of a drawable draws when one comes back
+	/// ([`StencilView::request_frame_when_presentable`]).
+	awaiting_drawable:     Cell<bool>,
 	/// Display-link callbacks so far: numbers the refresh interval running
 	/// now (it only advances while the link runs).
 	refresh:               Cell<u64>,
@@ -208,6 +227,7 @@ impl ViewIvars {
 			queued: RefCell::new(Vec::new()),
 			link: RefCell::new(None),
 			frame_requested: Cell::new(false),
+			awaiting_drawable: Cell::new(false),
 			refresh: Cell::new(0),
 			resized_in: Cell::new(None),
 			resize_deferred: Cell::new(false),
@@ -1529,16 +1549,30 @@ impl StencilView {
 		let iv = self.ivars();
 		let refresh = iv.refresh.get() + 1;
 		iv.refresh.set(refresh);
-		let streaming = |refresh: u64| {
-			iv.resized_in
-				.get()
-				.is_some_and(|resized| refresh - resized <= RESIZE_STREAM)
-		};
 		if !iv.attached.get() {
 			link.setPaused(true);
 			return;
 		}
-		if iv.frame_requested.get() && (iv.resize_deferred.get() || !streaming(refresh)) {
+		self.draw_requested(link, refresh);
+		link.setPaused(!iv.frame_requested.get() && !self.streaming(refresh + 1));
+	}
+
+	/// Whether resizes stream at refresh `refresh`: a synchronous resize
+	/// frame ran within [`RESIZE_STREAM`] refreshes before it.
+	fn streaming(&self, refresh: u64) -> bool {
+		self
+			.ivars()
+			.resized_in
+			.get()
+			.is_some_and(|resized| refresh - resized <= RESIZE_STREAM)
+	}
+
+	/// Runs the requested frame in refresh `refresh` of `link`, unless
+	/// resizes stream and the next resize's frame draws it
+	/// ([`Self::tick`]).
+	fn draw_requested(&self, link: &CADisplayLink, refresh: u64) {
+		let iv = self.ivars();
+		if iv.frame_requested.get() && (iv.resize_deferred.get() || !self.streaming(refresh)) {
 			iv.frame_requested.set(false);
 			let time = FrameTime { now: CACurrentMediaTime(), target: link.targetTimestamp() };
 			if self
@@ -1550,7 +1584,36 @@ impl StencilView {
 				iv.resize_deferred.set(false);
 			}
 		}
-		link.setPaused(!iv.frame_requested.get() && !streaming(refresh + 1));
+	}
+
+	/// Requests the frame a refresh skipped while Core Animation held every
+	/// drawable, and draws it as soon as one comes back, in time for the
+	/// next refresh, instead of a refresh later ([`crate::drawables`]).
+	pub(crate) fn request_frame_when_presentable(&self) {
+		self.request_frame();
+		let iv = self.ivars();
+		let Some(layer) = self.metal_layer() else {
+			return;
+		};
+		if !iv.awaiting_drawable.replace(true) {
+			WAITING.with_borrow_mut(|views| views.push(Weak::from(self)));
+		}
+		crate::drawables::when_presentable(&layer, || {
+			DispatchQueue::main().exec_async(draw_waiting);
+		});
+	}
+
+	/// A drawable came back for [`Self::request_frame_when_presentable`]:
+	/// draws the requested frame in the current refresh.
+	fn draw_skipped(&self) {
+		let iv = self.ivars();
+		if !iv.awaiting_drawable.replace(false) || !iv.attached.get() {
+			return;
+		}
+		let link = iv.link.borrow().clone();
+		if let Some(link) = link {
+			self.draw_requested(&link, iv.refresh.get());
+		}
 	}
 
 	/// Size or scale changed: `resized`, then a synchronous `frame` so the
