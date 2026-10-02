@@ -138,6 +138,8 @@ pub const fn finish(program: Program) -> &'static str {
 		Program::Database => "a-database",
 		Program::Other => "a-other",
 		Program::File(glyph) => file_finish(glyph),
+		// A display is pictures.
+		Program::Screen => "a-image",
 		// A board is its Markdown file.
 		Program::Board => "a-md",
 	}

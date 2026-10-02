@@ -5,8 +5,8 @@
 //! block, [`FileBlock`]), the machine's processes (a task-manager block,
 //! [`ProcsBlock`]), a repository (a git block, [`GitBlock`]), a database (a
 //! SQLite block, [`SqliteBlock`]), a Jupyter notebook (a notebook block,
-//! [`NotebookBlock`]) or a Markdown task file (a board block,
-//! [`BoardBlock`]).
+//! [`NotebookBlock`]), a Markdown task file (a board block,
+//! [`BoardBlock`]) or its host's display (a screen block, [`ScreenBlock`]).
 //!
 //! The session owns every [`Pane`] (its [`Terminal`], what shell integration
 //! reported — working directory, running and last command — and unseen
@@ -104,7 +104,8 @@ pub enum Alert {
 }
 
 /// What a block shows: its own program, a web page, a file, the machine's
-/// processes, a repository, a database, a notebook or a task board.
+/// processes, a repository, a database, a notebook, a task board or a
+/// host's display.
 pub enum Body {
 	/// A program on a pseudoterminal (a shell or agent block).
 	Program,
@@ -125,6 +126,9 @@ pub enum Body {
 	/// A board block ([`board`]); such a pane runs no program (the loaded
 	/// board and its file watch are each window's).
 	Board(Box<BoardBlock>),
+	/// A screen block ([`screen`]); such a pane runs no program (the
+	/// session with its host is each window's).
+	Screen(ScreenBlock),
 }
 
 impl Body {
@@ -145,6 +149,7 @@ impl Body {
 			Self::Sqlite(_) => stencil_icons::Icon::Database,
 			Self::Notebook(_) => stencil_icons::Icon::AppPython,
 			Self::Board(_) => stencil_icons::Icon::Kanban,
+			Self::Screen(_) => stencil_icons::Icon::Monitor,
 		}
 	}
 }
@@ -317,6 +322,7 @@ impl Pane {
 			Body::Sqlite(block) => return Some(block.name()),
 			Body::Notebook(block) => return Some(block.name()),
 			Body::Board(block) => return Some(block.name()),
+			Body::Screen(_) => return Some(screen::TITLE),
 			Body::Program => {},
 		}
 		let title = self.title.trim();
@@ -2707,6 +2713,7 @@ pub mod hosts;
 pub mod notebook;
 pub mod pip;
 pub mod procs;
+pub mod screen;
 pub mod sqlite;
 mod web;
 
@@ -2715,6 +2722,7 @@ pub use file::FileBlock;
 pub use git::GitBlock;
 pub use notebook::NotebookBlock;
 pub use procs::ProcsBlock;
+pub use screen::ScreenBlock;
 pub use sqlite::SqliteBlock;
 pub use web::{BrowserCall, Caller, DRIVES_PAGES};
 

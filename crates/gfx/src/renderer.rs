@@ -13,7 +13,7 @@ use crate::{
 	Error, Gpu, Presented, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry},
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
-	image::{ImageData, ImageFormat},
+	image::{ImageData, ImageFormat, ImageRegion},
 	scene::{BlendMode, GlyphSource, ImageId, Scene},
 	surface::Acquired,
 };
@@ -160,6 +160,10 @@ pub struct ImageEntry {
 	/// Texel size.
 	pub size:    [u32; 2],
 	pub format:  wgpu::TextureFormat,
+	/// Bumped by [`Renderer::update_image`] each time it rewrites texels:
+	/// content hashes name an image by id and version
+	/// ([`crate::damage::image_hash`]).
+	pub version: u64,
 }
 
 impl ImageEntry {
@@ -1004,9 +1008,10 @@ impl Renderer {
 	pub fn upload_image(&mut self, gpu: &Gpu, image: &ImageData) -> ImageId {
 		let _span =
 			tracing::trace_span!("upload_image", width = image.width, height = image.height).entered();
-		let (format, bpp) = match image.format {
-			ImageFormat::Rgba8Premul => (wgpu::TextureFormat::Rgba8Unorm, 4),
-			ImageFormat::A8 => (wgpu::TextureFormat::R8Unorm, 1),
+		let bpp = image.format.bytes_per_pixel();
+		let format = match image.format {
+			ImageFormat::Rgba8Premul => wgpu::TextureFormat::Rgba8Unorm,
+			ImageFormat::A8 => wgpu::TextureFormat::R8Unorm,
 		};
 		let w = image.width.clamp(1, self.max_dim);
 		let h = image.height.clamp(1, self.max_dim);
@@ -1027,7 +1032,7 @@ impl Renderer {
 			});
 			let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 			let bind = tex_bind(&gpu.device, &self.pipes.tex_layout, &view);
-			ImageEntry { texture, view, bind, a8: false, size: [w, h], format }
+			ImageEntry { texture, view, bind, a8: false, size: [w, h], format, version: 0 }
 		});
 		entry.a8 = image.format == ImageFormat::A8;
 		let row = w as usize * bpp;
@@ -1072,6 +1077,62 @@ impl Renderer {
 		self.next_image += 1;
 		self.images.insert(id, entry);
 		ImageId(id)
+	}
+
+	/// Rewrites `region` of uploaded image `id` in place from `pixels`: rows
+	/// of `region.width` texels in the image's format (4 bytes of
+	/// premultiplied RGBA, or 1 of A8 coverage), `stride` bytes apart. A
+	/// raster that changes a little at a time (a shared screen) then costs
+	/// only its changed texels instead of a new upload. The next frame
+	/// redraws wherever the image shows and re-rasters the cached layers
+	/// that draw it.
+	///
+	/// The region is clipped to the image's texture (an upload beyond the
+	/// GPU's size limit was cropped) and to the rows `pixels` holds in full
+	/// ([`ImageRegion::clip_to`]). Nothing happens when `id` was removed,
+	/// nothing of the region is left, or `stride` is shorter than a row.
+	pub fn update_image(
+		&mut self,
+		gpu: &Gpu,
+		id: ImageId,
+		region: ImageRegion,
+		pixels: &[u8],
+		stride: usize,
+	) {
+		let Some(entry) = self.images.get_mut(&id.0) else {
+			return;
+		};
+		let bpp = entry.format.block_copy_size(None).unwrap_or(4) as usize;
+		let r = region.clip_to(entry.size, bpp, pixels.len(), stride);
+		let Ok(bytes_per_row) = u32::try_from(stride) else {
+			return;
+		};
+		if r.is_empty() {
+			return;
+		}
+		let _span =
+			tracing::trace_span!("update_image", width = r.width, height = r.height).entered();
+		let len = (r.height as usize - 1) * stride + r.width as usize * bpp;
+		gpu.queue.write_texture(
+			wgpu::TexelCopyTextureInfo {
+				texture:   &entry.texture,
+				mip_level: 0,
+				origin:    wgpu::Origin3d { x: r.x, y: r.y, z: 0 },
+				aspect:    wgpu::TextureAspect::All,
+			},
+			&pixels[..len],
+			wgpu::TexelCopyBufferLayout {
+				offset:         0,
+				bytes_per_row:  Some(bytes_per_row),
+				rows_per_image: Some(r.height),
+			},
+			wgpu::Extent3d {
+				width:                 r.width,
+				height:                r.height,
+				depth_or_array_layers: 1,
+			},
+		);
+		entry.version += 1;
 	}
 
 	/// Makes the persistent frame a `size` target and marks it for a full
@@ -1372,6 +1433,7 @@ impl Renderer {
 			a8: false,
 			size: [w, h],
 			format: TARGET_FORMAT,
+			version: 0,
 		});
 		ImageId(id)
 	}

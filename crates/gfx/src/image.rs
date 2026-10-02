@@ -1,4 +1,5 @@
-//! CPU-side pixel buffers: uploads ([`ImageData`]) and readbacks ([`Image`]).
+//! CPU-side pixel buffers: uploads ([`ImageData`]), in-place updates of
+//! their regions ([`ImageRegion`]) and readbacks ([`Image`]).
 
 use std::{fs::File, io::BufWriter, path::Path};
 
@@ -11,6 +12,16 @@ pub enum ImageFormat {
 	Rgba8Premul,
 	/// 1 byte of coverage per pixel (vector masks, icons).
 	A8,
+}
+
+impl ImageFormat {
+	/// Bytes of one pixel.
+	pub const fn bytes_per_pixel(self) -> usize {
+		match self {
+			Self::Rgba8Premul => 4,
+			Self::A8 => 1,
+		}
+	}
 }
 
 /// Pixels to upload with
@@ -29,6 +40,47 @@ pub struct ImageData {
 	pub format: ImageFormat,
 	/// Tightly packed rows, top to bottom.
 	pub bytes:  Vec<u8>,
+}
+
+/// A rectangle of an image's pixels, for rewriting them in place
+/// ([`Renderer::update_image`](crate::Renderer::update_image)).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ImageRegion {
+	/// Left edge, px from the image's left.
+	pub x:      u32,
+	/// Top edge, px from the image's top.
+	pub y:      u32,
+	/// Width in px.
+	pub width:  u32,
+	/// Height in px.
+	pub height: u32,
+}
+
+impl ImageRegion {
+	/// Whether the region holds no pixel.
+	pub const fn is_empty(&self) -> bool {
+		self.width == 0 || self.height == 0
+	}
+
+	/// The part of the region an update can write: inside a `size` image,
+	/// and only the rows that `len` bytes of pixels hold in full when the
+	/// rows, of `bpp`-byte pixels, start `stride` bytes apart. Clipping keeps
+	/// the top-left corner, so the clipped region's pixels start where the
+	/// region's did. Empty when nothing is left, including when `stride` is
+	/// shorter than a row of the clipped region.
+	pub fn clip_to(self, size: [u32; 2], bpp: usize, len: usize, stride: usize) -> Self {
+		let width = self.width.min(size[0].saturating_sub(self.x));
+		let height = self.height.min(size[1].saturating_sub(self.y));
+		let row = width as usize * bpp;
+		let rows = if row == 0 || stride < row || len < row {
+			0
+		} else {
+			(len - row) / stride + 1
+		};
+		let height = height.min(u32::try_from(rows).unwrap_or(u32::MAX));
+		let width = if height == 0 { 0 } else { width };
+		Self { width, height, ..self }
+	}
 }
 
 /// A rendered frame read back from the GPU: straight-alpha sRGB pixels.

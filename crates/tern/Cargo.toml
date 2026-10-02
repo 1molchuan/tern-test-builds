@@ -29,6 +29,9 @@ stencil-kit.workspace = true
 stencil-platform.workspace = true
 stencil-lens.workspace = true
 stencil-procs.workspace = true
+# Screen blocks: the screen sharing protocol and the viewer's mirror (every
+# target); the daemon hosts sessions where the platform can capture.
+stencil-screen.workspace = true
 stencil-surface.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true

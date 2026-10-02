@@ -15,7 +15,7 @@ use stencil_color::{PremulRgba, Rgba};
 use crate::{
 	Gpu,
 	atlas::PageSet,
-	damage::{Feed, composite_params, hash_of, mix},
+	damage::{Feed, composite_params, filters_hash, hash_of, mix},
 	gpu_types::{Comp, FParams, Globals, NONE, Prim, fmode, kind},
 	raster::{axis_aligned, transform_scale},
 	renderer::{
@@ -623,7 +623,7 @@ impl Renderer {
 		fill.v[0] = clear.clamp().premultiply().0;
 		self.clear_params = self.push_fparams(fill);
 		let mut surf = self.new_surf(root, [0.0, 0.0], [w, h], scale, c, 0);
-		self.hashes.compute(scene);
+		self.hashes.compute(scene, &self.images);
 		self.root_reads.clear();
 		self.read_mid.clear();
 		self.read_mid.push(false);
@@ -1585,7 +1585,7 @@ impl Renderer {
 		// not just in the raster cache key, so parents redraw those pixels.
 		let how = hash_of(&(
 			(rect.map(|v| v as f32), [scale, fx, fy, factor]),
-			(m, (composite_params(layer), hash_of(&layer.filters[..]))),
+			(m, (composite_params(layer, &self.images), filters_hash(&layer.filters, &self.images))),
 		));
 		let spread = margin + factor / scale;
 		let clip = parent.clip_hash();
@@ -1722,7 +1722,7 @@ impl Renderer {
 		// the backdrop sees (up to its backdrop root).
 		let (root, maps) = self.chain_maps();
 		let mut h = rustc_hash::FxHasher::default();
-		layer.backdrop.feed(&mut h);
+		filters_hash(&layer.backdrop, &self.images).feed(&mut h);
 		(shape, radii).feed(&mut h);
 		(m, layer.clip).feed(&mut h);
 		(parent.origin, parent.scale).feed(&mut h);
@@ -1861,7 +1861,8 @@ impl Renderer {
 		{
 			batch.late.push(bounds);
 		}
-		self.finish_item(parent, mix(key, composite_params(layer)));
+		let how = composite_params(layer, &self.images);
+		self.finish_item(parent, mix(key, how));
 	}
 
 	/// Composite `src` rect and texel scale (`Comp::src`, `Comp::extra.xy`)

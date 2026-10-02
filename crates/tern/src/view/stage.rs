@@ -239,6 +239,8 @@ enum BodyView {
 	File(Box<FileView>),
 	/// A task-manager block's table.
 	Procs(Box<super::procs::ProcsView>),
+	/// A screen block's toolbar and display.
+	Screen(Box<super::screen::ScreenView>),
 	/// A git block's graph, inspector and diff surface.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Git(Box<super::git::GitView>),
@@ -324,6 +326,22 @@ impl BodyView {
 	fn procs_mut(&mut self) -> Option<&mut super::procs::ProcsView> {
 		match self {
 			Self::Procs(procs) => Some(procs),
+			_ => None,
+		}
+	}
+
+	/// The screen view.
+	fn screen(&self) -> Option<&super::screen::ScreenView> {
+		match self {
+			Self::Screen(screen) => Some(screen),
+			_ => None,
+		}
+	}
+
+	/// The screen view, mutably.
+	fn screen_mut(&mut self) -> Option<&mut super::screen::ScreenView> {
+		match self {
+			Self::Screen(screen) => Some(screen),
 			_ => None,
 		}
 	}
@@ -542,6 +560,34 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.procs())
 	}
 
+	/// Screen block `id`'s view.
+	pub fn screen(&self, id: u64) -> Option<&super::screen::ScreenView> {
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.screen())
+	}
+
+	/// Screen block `id`'s view, mutably.
+	pub fn screen_mut(&mut self, id: u64) -> Option<&mut super::screen::ScreenView> {
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.screen_mut())
+	}
+
+	/// Every screen block's view.
+	pub fn screen_views(&mut self) -> impl Iterator<Item = &mut super::screen::ScreenView> {
+		self.panes.iter_mut().filter_map(|v| v.body.screen_mut())
+	}
+
+	/// Every screen block's view.
+	pub fn screen_views_ref(&self) -> impl Iterator<Item = &super::screen::ScreenView> {
+		self.panes.iter().filter_map(|v| v.body.screen())
+	}
+
 	/// Git block `id`'s view.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub fn git(&self, id: u64) -> Option<&super::git::GitView> {
@@ -726,6 +772,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let root = app.stage.root;
 	let page = app.session.pane(id).and_then(|p| p.page().cloned());
 	let procs = app.session.pane(id).and_then(|p| p.procs().copied());
+	let screen = app.session.pane(id).and_then(|p| p.screen().cloned());
 	let git = app.session.pane(id).and_then(|p| p.git().cloned());
 	let sqlite = app.session.pane(id).and_then(|p| p.sqlite().cloned());
 	let notebook = app.session.pane(id).and_then(|p| p.notebook().cloned());
@@ -788,6 +835,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_icons::Icon::Activity, ui, r.glyph);
 		ui.add_class(r.root, "procs");
 		BodyView::Procs(Box::new(super::procs::mount(ui, r.body, id, block)))
+	} else if let Some(block) = screen {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_icons::Icon::Monitor, ui, r.glyph);
+		ui.add_class(r.root, "screen");
+		BodyView::Screen(Box::new(super::screen::mount(ui, r.body, id, &block)))
 	} else if let Some(block) = git {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_icons::Icon::Branch, ui, r.glyph);
@@ -852,7 +904,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	// In the body, so the bar spans and clips to the content's rounded box
 	// in every layout.
 	let progress = ui!(ui, r.body => <div class="tn-prog"/>).root;
-	if matches!(body, BodyView::Procs(_)) {
+	if matches!(body, BodyView::Procs(_) | BodyView::Screen(_)) {
 		ui.on(r.body, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev| {
 			procs_press(app, id, ev);
 		});
@@ -934,9 +986,10 @@ fn head_double_click(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// A press on a task-manager block's body: the secondary button opens the pane
-/// menu there, as on a terminal grid. A process row's press opens the row
-/// menu and stops before reaching it; the filter field keeps the press.
+/// A press on a task-manager or screen block's body: the secondary button
+/// opens the pane menu there, as on a terminal grid. A process row's press
+/// opens the row menu and stops before reaching it, as does a press a screen
+/// sends to its host; the filter field keeps the press.
 fn procs_press(app: &mut Tern, id: u64, ev: &mut Event) {
 	let secondary = ev.button == stencil_ui::PointerButton::Secondary
 		|| (cfg!(target_os = "macos") && ev.mods.ctrl);
@@ -1062,6 +1115,9 @@ pub fn sync(app: &mut Tern) {
 		if !keep {
 			// A closed pane's last frame stays to slide out.
 			tracing::debug!(id = v.id, "pane view closed");
+			if let Some(screen) = v.body.screen() {
+				screen.release(ui);
+			}
 			if exits.iter().any(|(id, _)| *id == v.id) {
 				ghosts.push((v.id, v.root));
 			} else {
@@ -1196,6 +1252,7 @@ pub fn sync(app: &mut Tern) {
 	super::surface::answer(app, asks);
 	super::file::sync(app);
 	super::procs::sync(app);
+	super::screen::sync(app);
 	#[cfg(not(target_arch = "wasm32"))]
 	super::sqlite::sync(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -1647,6 +1704,7 @@ fn sync_head(
 		// block's its database.
 		cwd: if pane.file().is_some()
 			|| pane.procs().is_some()
+			|| pane.screen().is_some()
 			|| pane.git().is_some()
 			|| pane.sqlite().is_some()
 			|| pane.notebook().is_some()
@@ -1689,6 +1747,7 @@ fn sync_head(
 		Some(_) => format!("File block, {}", head.title),
 		None if web.is_some() => String::from("Browser block"),
 		None if pane.procs().is_some() => String::from("Task-manager block"),
+		None if pane.screen().is_some() => String::from("Screen block"),
 		None if pane.git().is_some() => String::from("Git block"),
 		None if pane.sqlite().is_some() => format!("SQLite block, {}", head.title),
 		None if pane.notebook().is_some() => format!("Notebook block, {}", head.title),
@@ -1847,6 +1906,26 @@ fn sync_progress(
 	ui.set_style_prop(bar, "width", &format!("{width}%"));
 }
 
+/// Gives the keyboard back after a transient surface (overlay, popover,
+/// dialog, sheet) closes: to `prev` (what held focus when it opened) while
+/// it is still mounted and shown, else to the focused pane's grid
+/// ([`focus_grid`]). A pane's own input always goes through [`focus_grid`]:
+/// the focused pane may have changed.
+pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
+	let back = prev.filter(|&n| {
+		app.ui.contains(n)
+			&& n != app.ui.body()
+			&& app.ui.is_attached(n)
+			&& !app.ui.has_class(n, "tv-input")
+			&& app.ui.closest(n, "[hidden]").is_none()
+			&& app.ui.rect(n).w > 0.0
+	});
+	match back {
+		Some(n) => stencil_kit::focus::focus(&mut app.ui, n),
+		None => focus_grid(app),
+	}
+}
+
 /// Gives the focused pane's grid keyboard focus unless an overlay or
 /// another text field holds it.
 pub fn focus_grid(app: &mut Tern) {
@@ -1881,8 +1960,16 @@ pub fn focus_grid(app: &mut Tern) {
 		app.ui.closest(f, "input,textarea").is_some()
 			&& !app.ui.has_class(f, "tv-input")
 			&& (pane.is_none() || pane == mine)
+			&& app.ui.rect(f).w > 0.0
 	});
 	if typing_elsewhere {
+		return;
+	}
+	// A git block: its commit list takes the keys unless something in the
+	// block holds them.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	if app.stage.git(id).is_some() {
+		super::git::focus(app, id);
 		return;
 	}
 	let Tern { ui, stage, .. } = app;
@@ -1903,29 +1990,17 @@ pub fn focus_grid(app: &mut Tern) {
 		}
 		return;
 	}
+	if let Some(view) = stage.screen(id) {
+		// A screen block: its display takes the keys (for its host, or
+		// Tern's own chords) unless its toolbar holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
 	#[cfg(not(target_arch = "wasm32"))]
 	if let Some(view) = stage.sqlite(id) {
 		// A SQLite block: its area takes the keys unless something in the
-/// Gives the keyboard back after a transient surface (overlay, popover,
-/// dialog, sheet) closes: to `prev` (what held focus when it opened) while
-/// it is still mounted and shown, else to the focused pane's grid
-/// ([`focus_grid`]). A pane's own input always goes through [`focus_grid`]:
-/// the focused pane may have changed.
-pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
-	let back = prev.filter(|&n| {
-		app.ui.contains(n)
-			&& n != app.ui.body()
-			&& app.ui.is_attached(n)
-			&& !app.ui.has_class(n, "tv-input")
-			&& app.ui.closest(n, "[hidden]").is_none()
-			&& app.ui.rect(n).w > 0.0
-	});
-	match back {
-		Some(n) => stencil_kit::focus::focus(&mut app.ui, n),
-		None => focus_grid(app),
-	}
-}
-
 		// block (a field, the grid, its bar) holds them.
 		if !view.holds_focus(ui) {
 			view.focus(ui);
@@ -1960,18 +2035,10 @@ pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
 				ui.blur();
 			}
 		},
-			&& app.ui.rect(f).w > 0.0
 	}
 }
 
 /// Follows pane resizes and blinks the focused cursor; returns whether
-	// A git block: its commit list takes the keys unless something in the
-	// block holds them.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	if app.stage.git(id).is_some() {
-		super::git::focus(app, id);
-		return;
-	}
 /// frames are needed.
 pub fn tick(app: &mut Tern) -> bool {
 	let _span = tracing::trace_span!("stage_tick").entered();
@@ -2026,6 +2093,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	frames |= super::file::tick(app, &visible, window);
 	super::procs::fit(app);
 	super::board::fit(app);
+	frames |= super::screen::tick(app);
 	#[cfg(not(target_arch = "wasm32"))]
 	super::sqlite::fit(app);
 	#[cfg(not(target_arch = "wasm32"))]

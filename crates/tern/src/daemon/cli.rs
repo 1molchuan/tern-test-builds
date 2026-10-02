@@ -883,6 +883,7 @@ fn block_line(block: &Block, detail: bool) -> String {
 		&& block.sqlite.is_none()
 		&& block.notebook.is_none()
 		&& block.board.is_none()
+		&& block.screen.is_none()
 	{
 		line.push_str("  gone");
 	}

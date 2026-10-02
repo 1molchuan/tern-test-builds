@@ -51,7 +51,8 @@ use crate::{
 		file::SavedFile,
 		notebook::NotebookBlock,
 		pip::{
-			BOARD_SIZE, BROWSER_SIZE, FILE_SIZE, NOTEBOOK_SIZE, PROCS_SIZE, SQLITE_SIZE, TERMINAL_SIZE,
+			BOARD_SIZE, BROWSER_SIZE, FILE_SIZE, NOTEBOOK_SIZE, PROCS_SIZE, SCREEN_SIZE, SQLITE_SIZE,
+			TERMINAL_SIZE,
 		},
 		sqlite::{SqliteBlock, Start, Startup, Target as SqliteTarget},
 	},
@@ -156,6 +157,9 @@ pub struct Block {
 	/// A board block's Markdown file.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub board:     Option<String>,
+	/// A screen block: the display it shows (empty: its host's main one).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub screen:    Option<String>,
 	/// Columns.
 	pub cols:      u16,
 	/// Rows.
@@ -230,6 +234,9 @@ impl Block {
 		}
 		if let Some(path) = self.notebook.as_ref().or(self.board.as_ref()) {
 			return basename(path);
+		}
+		if self.screen.is_some() {
+			return String::from(crate::session::screen::TITLE);
 		}
 		basename(&self.program)
 	}
@@ -477,6 +484,9 @@ impl Script {
 			board: saved
 				.and_then(|p| p.board.as_ref())
 				.map(|b| b.path.to_string_lossy().into_owned()),
+			screen: saved
+				.and_then(|p| p.screen.as_ref())
+				.map(|s| s.display.clone().unwrap_or_default()),
 			cols: info.map_or(0, |p| p.cols),
 			rows: info.map_or(0, |p| p.rows),
 			exited: info.and_then(|p| p.exited),
@@ -590,6 +600,9 @@ impl Script {
 				if block.board.is_some() {
 					names.push(String::from("board"));
 				}
+				if block.screen.is_some() {
+					names.push(String::from("screen"));
+				}
 				if processes
 					&& block.live
 					&& block.exited.is_none()
@@ -644,6 +657,7 @@ impl Script {
 			sqlite: None,
 			notebook: None,
 			board: None,
+			screen: None,
 			restored: false,
 			note: None,
 		}
@@ -1109,6 +1123,7 @@ impl Script {
 				sqlite: None,
 				notebook: None,
 				board: None,
+				screen: None,
 				restored: false,
 				note: None,
 			};
@@ -1196,6 +1211,7 @@ impl Script {
 			sqlite: Some(block),
 			notebook: None,
 			board: None,
+			screen: None,
 			restored: false,
 			note: None,
 		};
@@ -1243,6 +1259,7 @@ impl Script {
 			sqlite: None,
 			notebook: Some(block),
 			board: None,
+			screen: None,
 			restored: false,
 			note: None,
 		};
@@ -1975,6 +1992,7 @@ impl Structure {
 			Some(p) if p.sqlite.is_some() => SQLITE_SIZE,
 			Some(p) if p.notebook.is_some() => NOTEBOOK_SIZE,
 			Some(p) if p.board.is_some() => BOARD_SIZE,
+			Some(p) if p.screen.is_some() => SCREEN_SIZE,
 			_ => TERMINAL_SIZE,
 		}
 	}
@@ -2125,6 +2143,7 @@ mod tests {
 			sqlite: None,
 			notebook: None,
 			board: None,
+			screen: None,
 			restored: false,
 			note: None,
 		}

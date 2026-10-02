@@ -15,7 +15,7 @@
 //! clients reconnect at once instead of waiting out their idle timeout.
 
 use std::{
-	collections::HashMap,
+	collections::{HashMap, HashSet},
 	ffi::CStr,
 	fmt,
 	fs::File,
@@ -58,7 +58,7 @@ use super::{
 use crate::{
 	daemon::{
 		identity::{self, Hop, Identity, Method, sanitize},
-		wire::{self, Request},
+		wire::{self, Request, Route},
 	},
 	login_env::Account,
 };
@@ -1031,9 +1031,21 @@ fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<
 	}
 }
 
+/// The reply streams of one connection besides control.
+#[derive(Default)]
+struct Lanes {
+	/// Each stream's writer, by what it carries.
+	open:   HashMap<Route, mpsc::UnboundedSender<Vec<u8>>>,
+	/// Screen sharing sessions the client closed: what they still report is
+	/// dropped rather than opening their stream again (a client never reuses
+	/// a session id).
+	closed: HashSet<u64>,
+}
+
 /// Relays between the client and its daemon until either leaves: requests
 /// up the control stream (the hello stamped with the verified identity),
-/// replies down — each pane's on its own stream, the rest on control.
+/// replies down — each pane's and each screen sharing session's on its own
+/// stream, the rest on control.
 async fn proxy(
 	conn: &Conn,
 	send: SendStream,
@@ -1042,23 +1054,32 @@ async fn proxy(
 	identity: Identity,
 ) -> io::Result<()> {
 	let (from_daemon, to_daemon) = daemon.into_split();
+	let lanes = Mutex::new(Lanes::default());
 	tokio::select! {
-		result = upstream(recv, to_daemon, identity) => result,
-		result = downstream(conn, send, from_daemon) => result,
+		result = upstream(recv, to_daemon, identity, &lanes) => result,
+		result = downstream(conn, send, from_daemon, &lanes) => result,
 	}
 }
 
-/// Client requests to the daemon.
+/// Client requests to the daemon; a screen sharing session's close also
+/// finishes its stream (once what is queued on it went out).
 #[tracing::instrument(level = "trace", skip_all, name = "remote_upstream")]
 async fn upstream(
 	mut recv: RecvStream,
 	mut to_daemon: OwnedWriteHalf,
 	identity: Identity,
+	lanes: &Mutex<Lanes>,
 ) -> io::Result<()> {
 	let mut greeted = false;
 	loop {
 		let payload = proto::read_frame(&mut recv, wire::MAX_FRAME).await?;
 		let payload = stamp(payload, &identity, &mut greeted)?;
+		if let Some(id) = wire::screen_closed(&payload) {
+			let mut lanes = lanes.lock();
+			lanes.closed.insert(id);
+			// The writer finishes the stream when its sender drops.
+			lanes.open.remove(&Route::Screen(id));
+		}
 		proto::write_frame(&mut to_daemon, &payload).await?;
 	}
 }
@@ -1088,31 +1109,34 @@ async fn downstream(
 	conn: &Conn,
 	send: SendStream,
 	mut from_daemon: OwnedReadHalf,
+	lanes: &Mutex<Lanes>,
 ) -> io::Result<()> {
 	let control = writer(async move { Ok(send) });
-	let mut panes: HashMap<u64, mpsc::UnboundedSender<Vec<u8>>> = HashMap::new();
 	loop {
 		let payload = proto::read_frame(&mut from_daemon, wire::MAX_FRAME).await?;
-		match wire::pane_of(&payload) {
-			None => control
+		let Some(route) = wire::route_of(&payload) else {
+			control
 				.send(payload)
-				.map_err(|_| io::Error::other("the control stream closed"))?,
-			Some(pane) => {
-				let stream = panes.entry(pane).or_insert_with(|| {
-					let conn = conn.clone();
-					writer(async move {
-						let mut stream = conn.open_uni().await.map_err(io::Error::other)?;
-						stream
-							.write_all(&pane.to_le_bytes())
-							.await
-							.map_err(io::Error::other)?;
-						Ok(stream)
-					})
-				});
-				// A pane stream the client stopped only loses that pane.
-				let _ = stream.send(payload);
-			},
+				.map_err(|_| io::Error::other("the control stream closed"))?;
+			continue;
+		};
+		let mut lanes = lanes.lock();
+		if let Route::Screen(id) = route
+			&& lanes.closed.contains(&id)
+		{
+			continue;
 		}
+		let stream = lanes.open.entry(route).or_insert_with(|| {
+			let (Route::Pane(id) | Route::Screen(id)) = route;
+			let conn = conn.clone();
+			writer(async move {
+				let mut stream = conn.open_uni().await.map_err(io::Error::other)?;
+				stream.write_all(&id.to_le_bytes()).await.map_err(io::Error::other)?;
+				Ok(stream)
+			})
+		});
+		// A stream the client stopped only loses that pane or screen.
+		let _ = stream.send(payload);
 	}
 }
 

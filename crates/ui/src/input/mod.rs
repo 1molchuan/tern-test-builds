@@ -562,8 +562,8 @@ pub enum InputEvent {
 	},
 	/// Key pressed (`repeat` for auto-repeat) at `physical`.
 	KeyDown { key: Key, mods: Modifiers, repeat: bool, physical: Physical },
-	/// Key released.
-	KeyUp { key: Key, mods: Modifiers },
+	/// Key released at `physical`.
+	KeyUp { key: Key, mods: Modifiers, physical: Physical },
 	/// Committed text for the focused field.
 	Text(String),
 	/// IME marked text for the focused field (`cursor` = selected range as
@@ -635,7 +635,7 @@ pub struct Event {
 	pub mods:         Modifiers,
 	/// Key for key events.
 	pub key:          Option<Key>,
-	/// The physical key of a `KeyDown`.
+	/// The physical key of a `KeyDown` or `KeyUp`.
 	pub physical:     Physical,
 	/// What the drag carries (drag events).
 	pub kinds:        DragKinds,
@@ -1463,7 +1463,7 @@ fn handle<A: 'static>(
 		InputEvent::KeyDown { key, mods, physical, .. } => {
 			keys::down(app, ui_of, key, mods, physical)
 		},
-		InputEvent::KeyUp { key, mods } => keys::up(app, ui_of, key, mods),
+		InputEvent::KeyUp { key, mods, physical } => keys::up(app, ui_of, key, mods, physical),
 		InputEvent::Text(text) => keys::text(app, ui_of, text, false),
 		InputEvent::Paste(text) => keys::text(app, ui_of, text, true),
 		InputEvent::Preedit { text, cursor } => keys::preedit(app, ui_of, Preedit { text, cursor }),

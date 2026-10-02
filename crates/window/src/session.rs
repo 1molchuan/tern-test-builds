@@ -1245,12 +1245,9 @@ impl<A: App> Session<A> {
 	fn press(&mut self, key: platform::Key, mods: platform::Modifiers, typed: Option<char>) {
 		let (ui_key, ui_mods) = (crate::key(key), crate::modifiers(mods));
 		let (code, unshifted) = platform::us_physical(key);
-		let down = InputEvent::KeyDown {
-			key:      ui_key.clone(),
-			mods:     ui_mods,
-			repeat:   false,
-			physical: stencil_ui::Physical { code, unshifted },
-		};
+		let physical = stencil_ui::Physical { code, unshifted };
+		let down =
+			InputEvent::KeyDown { key: ui_key.clone(), mods: ui_mods, repeat: false, physical };
 		let handled = self.input(down);
 		if !handled && self.target().doc().input.caret.is_some() {
 			match synth::edit_command(key, mods) {
@@ -1275,7 +1272,7 @@ impl<A: App> Session<A> {
 		if typed.is_some() {
 			self.advance(TYPE_DELAY_MS);
 		}
-		self.input(InputEvent::KeyUp { key: ui_key, mods: ui_mods });
+		self.input(InputEvent::KeyUp { key: ui_key, mods: ui_mods, physical });
 	}
 
 	/// Renders the target and writes `<name><suffix>.png` plus its layout

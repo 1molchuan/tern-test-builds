@@ -137,6 +137,38 @@
 //! over the block `owner` names (as `TERN_PANE` does) without taking focus,
 //! the rest drive its page.
 //!
+//! # Screen sharing
+//!
+//! The daemon shares its machine's display with any client it admits (a
+//! local window, one over `tern remote serve`, a `tern web serve` tab): view
+//! and control, with no setting to turn on. A Screen block opens a session
+//! ([`client::Client::screen_session`]); each
+//! [`Request::Screen`](wire::Request::Screen) session (at most four per
+//! client) gets its own `stencil_screen` host engine whose events come back
+//! as [`Reply::Screen`](wire::Reply::Screen) to that client only. The
+//! engine captures nothing before the session's `Open`; `Close`, or the
+//! client leaving, ends it and releases every key and button it pressed.
+//! The window decodes frames on its connection's thread into the session's
+//! mirror, so its UI thread only uploads the regions that changed.
+//!
+//! Frames flow under credit: the window acknowledges each frame it showed
+//! and the host keeps at most `stencil_screen::proto::WINDOW` frames
+//! unacknowledged, merging what changes meanwhile, so a slow link gets
+//! fewer, newer frames instead of a queue (frame tiles are compressed
+//! already: nothing compresses them again). Over the network each session
+//! has a QUIC stream of its own, so frames never hold up a pane's output.
+//!
+//! Each host asks its own permission once: macOS for Screen Recording (to
+//! capture) and Accessibility (to inject input) for the daemon's app; on
+//! Wayland the desktop portal's dialog picks the display and allows remote
+//! control, every session; Windows refuses input into windows of a higher
+//! integrity level (UIPI: an elevated program's window stays view only);
+//! X11 asks nothing. A refusal arrives as the session's `Failed` (capture)
+//! or `Input` (control) event. `STENCIL_SCREEN_SOURCE=synthetic` in the
+//! daemon's environment (`stencil_screen::source::force_synthetic` in
+//! process) shares a deterministic test pattern instead, so tests and
+//! headless goldens never capture or drive the real desktop.
+//!
 //! # Browsers
 //!
 //! `tern web serve` ([`web`]) puts both on a WebSocket: the wire protocol

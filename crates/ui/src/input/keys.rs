@@ -85,8 +85,15 @@ pub(super) fn down<A: 'static>(
 }
 
 /// Key released; Space activates a focused button.
-pub(super) fn up<A: 'static>(app: &mut A, ui_of: UiOf<A>, key: Key, mods: Modifiers) -> bool {
+pub(super) fn up<A: 'static>(
+	app: &mut A,
+	ui_of: UiOf<A>,
+	key: Key,
+	mods: Modifiers,
+	physical: Physical,
+) -> bool {
 	let mut event = key_event(ui_of(app), EventKind::KeyUp, &key, mods);
+	event.physical = physical;
 	let ran = dispatch(app, ui_of, &mut event);
 	if event.is_prevented() {
 		return true;

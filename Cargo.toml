@@ -38,6 +38,7 @@ stencil-math = { path = "crates/math" }
 stencil-notebook = { path = "crates/notebook" }
 stencil-platform = { path = "crates/platform" }
 stencil-procs = { path = "crates/procs" }
+stencil-screen = { path = "crates/screen" }
 stencil-sqlite = { path = "crates/sqlite" }
 stencil-surface = { path = "crates/surface" }
 stencil-term = { path = "crates/term" }
@@ -118,6 +119,9 @@ jiff = { version = "0.2.37", features = ["js"] }
 js-sys = "0.3"
 # stencil-term: POSIX shared memory for kitty graphics (`t=s`).
 libc = "0.2.189"
+# stencil-screen (Linux): libpipewire for Wayland screen capture, loaded at
+# run time so hosts without PipeWire still start (already in the tree).
+libloading = "0.8.9"
 # stencil-trace: what dependencies log through the `log` facade (wgpu, naga,
 # ureq, rustls) arrives as tracing events; its max level gates their callsites.
 log = "0.4.34"
@@ -138,7 +142,24 @@ objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
 objc2-core-foundation = "0.3.2"
 objc2-core-graphics = "0.3.2"
+# stencil-screen (macOS): the sample buffers ScreenCaptureKit delivers frames in.
+objc2-core-media = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"CMSampleBuffer",
+	"CMTime",
+	"objc2",
+	"objc2-core-video",
+] }
 objc2-core-text = "0.3.2"
+# stencil-screen (macOS): the pixel buffers of captured frames.
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"CVBase",
+	"CVBuffer",
+	"CVImageBuffer",
+	"CVPixelBuffer",
+	"CVReturn",
+] }
 objc2-foundation = "0.3.2"
 # stencil-image (Apple): reduced JPEG decodes on the hardware decoder.
 objc2-image-io = { version = "0.3.2", default-features = false, features = [
@@ -150,6 +171,18 @@ objc2-image-io = { version = "0.3.2", default-features = false, features = [
 # IOAccelerator registry entries.
 objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "libc"] }
 objc2-quartz-core = "0.3.2"
+# stencil-screen (macOS): display capture (ScreenCaptureKit).
+objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"SCError",
+	"SCShareableContent",
+	"SCStream",
+	"block2",
+	"dispatch2",
+	"objc2-core-foundation",
+	"objc2-core-graphics",
+	"objc2-core-media",
+] }
 # stencil-platform (macOS): keychain items, random bytes and the executable's
 # own code signature.
 objc2-security = { version = "0.3.2", default-features = false, features = [
@@ -364,7 +397,8 @@ webview2-com = "0.39.1"
 wgpu = { version = "30.0.1", default-features = false, features = ["dx12", "metal", "parking_lot", "std", "webgpu", "wgsl"] }
 # The Win32 host's OLE drag and drop (COM objects via `#[implement]`, whose
 # expansion names `windows_core`), file dialogs, spell checking (`ISpellChecker`),
-# toast notifications and the share sheet (WinRT);
+# toast notifications and the share sheet (WinRT); stencil-screen's Windows
+# host (DXGI desktop duplication on Direct3D 11, SendInput, the clipboard);
 # the version accesskit_windows already uses.
 windows = { version = "0.62.2", default-features = false, features = [
 	"ApplicationModel_DataTransfer",
@@ -373,13 +407,24 @@ windows = { version = "0.62.2", default-features = false, features = [
 	"Storage",
 	"Storage_Streams",
 	"UI_Notifications",
+	"Win32_Devices_Display",
 	"Win32_Foundation",
 	"Win32_Globalization",
+	"Win32_Graphics_Direct3D",
+	"Win32_Graphics_Direct3D11",
+	"Win32_Graphics_Dxgi",
+	"Win32_Graphics_Dxgi_Common",
 	"Win32_Graphics_Gdi",
 	"Win32_System_Com",
 	"Win32_System_Com_StructuredStorage",
+	"Win32_System_DataExchange",
+	"Win32_System_Memory",
 	"Win32_System_Ole",
+	"Win32_System_StationsAndDesktops",
 	"Win32_System_SystemServices",
+	"Win32_System_Threading",
+	"Win32_UI_HiDpi",
+	"Win32_UI_Input_KeyboardAndMouse",
 	"Win32_UI_Shell",
 	"Win32_UI_Shell_Common",
 	"Win32_UI_WindowsAndMessaging",
@@ -429,12 +474,18 @@ windows-sys = { version = "0.61.2", features = [
 	"Win32_UI_Shell",
 	"Win32_UI_WindowsAndMessaging",
 ] }
+# stencil-screen (Linux): X11 screen sharing (SHM capture, damage, cursors,
+# monitors, XTEST input) over the pure-Rust connection: no libxcb to link.
+x11rb = { version = "0.14.0", features = ["damage", "randr", "resource_manager", "shm", "xfixes", "xtest"] }
 # stencil-platform (Linux): keymaps, key symbols and compose sequences from the
 # system libxkbcommon, loaded at run time.
 xkbcommon-dl = "0.4.2"
 # stencil-term: XXH3 hashes (strong block hash and file checksum) for the
 # rsync delta mode of the kitty file transfer protocol.
 xxhash-rust = { version = "0.8.18", features = ["xxh3"] }
+# stencil-screen (Linux): the desktop portal's ScreenCast, RemoteDesktop and
+# Clipboard sessions over the D-Bus session bus (pure Rust, blocking API).
+zbus = "5.19.0"
 # stencil-image: JPEG decoding (already in the tree through resvg).
 zune-jpeg = "0.5.15"
 

@@ -155,7 +155,7 @@ impl App {
 			repeat: false,
 			physical: Default::default(),
 		});
-		self.send(InputEvent::KeyUp { key, mods });
+		self.send(InputEvent::KeyUp { key, mods, physical: Default::default() });
 	}
 }
 

@@ -54,6 +54,10 @@ pub enum Command {
 	/// Open a task-manager block (the machine's processes, Activity Monitor
 	/// style) beside the focused one.
 	NewTaskManagerBlock,
+	/// Open a screen block beside the focused one: the display of the
+	/// machine the current session runs on, live, with control
+	/// ([`super::screen`]).
+	NewScreenBlock,
 	/// Open a git block on the focused pane's checkout beside it
 	/// ([`super::git`]).
 	NewGitBlock,
@@ -214,12 +218,12 @@ pub enum Command {
 	ShowPreviousTab,
 	/// Name the active tab after its panes' programs.
 	TidyTabTitle,
+	/// Move keyboard focus to the tab list (its active tab).
+	FocusTabs,
 	/// When panes wear their headers.
 	PaneHeaders(PaneHeaders),
 	/// Show or hide the status line.
 	StatusBar,
-	/// Move keyboard focus to the tab list (its active tab).
-	FocusTabs,
 	/// Pick the layout, material and density with a live preview.
 	InterfaceStyle,
 	/// Open a tab in a directory browsed from the focused pane's.
@@ -338,7 +342,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 162] = [
+	pub const ALL: [Self; 163] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -357,6 +361,7 @@ impl Command {
 		Self::NewBrowserPip,
 		Self::OpenUrlInPip,
 		Self::NewTaskManagerBlock,
+		Self::NewScreenBlock,
 		Self::NewGitBlock,
 		Self::NewDatabase,
 		Self::NewMemoryDatabase,
@@ -439,12 +444,12 @@ impl Command {
 		Self::ClearInbox,
 		Self::ShowPreviousTab,
 		Self::TidyTabTitle,
+		Self::FocusTabs,
 		Self::GotoDirectory,
 		Self::InsertPath,
 		Self::Files,
 		Self::FocusFiles,
 		Self::RevealActiveFile,
-		Self::FocusTabs,
 		Self::RevealCwd,
 		Self::FilesPin,
 		Self::OpenFolder,
@@ -517,6 +522,7 @@ impl Command {
 			Self::NewAgentBlock => "New agent block",
 			Self::NewBrowserBlock => "New browser block…",
 			Self::NewTaskManagerBlock => "New task-manager block",
+			Self::NewScreenBlock => "New screen block",
 			Self::NewGitBlock => "New git block",
 			Self::NewDatabase => "New database…",
 			Self::NewMemoryDatabase => "New in-memory database",
@@ -603,13 +609,13 @@ impl Command {
 			Self::Tabs(TabOrientation::Vertical) => "Vertical tabs",
 			Self::ShowPreviousTab => "Show previous tab",
 			Self::TidyTabTitle => "Tidy tab title",
+			Self::FocusTabs => "Focus tab list",
 			Self::PaneHeaders(PaneHeaders::Never) => "Pane headers: Never",
 			Self::PaneHeaders(PaneHeaders::Split) => "Pane headers: When split",
 			Self::PaneHeaders(PaneHeaders::Always) => "Pane headers: Always",
 			Self::StatusBar => "Show status line",
 			Self::InterfaceStyle => "Change interface style…",
 			Self::GotoDirectory => "Go to directory…",
-			Self::FocusTabs => "Focus tab list",
 			Self::InsertPath => "Insert path…",
 			Self::Files => "Show/hide files",
 			Self::FocusFiles => "Focus Files",
@@ -685,6 +691,7 @@ impl Command {
 			Self::NewAgentBlock => "new_agent_block",
 			Self::NewBrowserBlock => "new_browser_block",
 			Self::NewTaskManagerBlock => "new_task_manager_block",
+			Self::NewScreenBlock => "new_screen_block",
 			Self::NewGitBlock => "new_git_block",
 			Self::NewDatabase => "new_database",
 			Self::NewMemoryDatabase => "new_memory_database",
@@ -770,6 +777,7 @@ impl Command {
 			Self::Tabs(TabOrientation::Vertical) => "tabs:vertical",
 			Self::ShowPreviousTab => "show_previous_tab",
 			Self::TidyTabTitle => "tidy_tab_title",
+			Self::FocusTabs => "focus_tabs",
 			Self::PaneHeaders(PaneHeaders::Never) => "pane_headers:never",
 			Self::PaneHeaders(PaneHeaders::Split) => "pane_headers:split",
 			Self::PaneHeaders(PaneHeaders::Always) => "pane_headers:always",
@@ -777,7 +785,6 @@ impl Command {
 			Self::InterfaceStyle => "interface_style",
 			Self::GotoDirectory => "goto_directory",
 			Self::InsertPath => "insert_path",
-			Self::FocusTabs => "focus_tabs",
 			Self::Files => "files",
 			Self::FocusFiles => "focus_files",
 			Self::RevealActiveFile => "reveal_active_file",
@@ -865,6 +872,17 @@ impl Command {
 		(!keymap::keyboard().is_pc()).then(|| spelled.parse().expect("native chords parse"))
 	}
 
+	/// The command whose native chord `press` is ([`Command::native`]: ⌘C
+	/// and ⌘V on Apple keyboards, which the menu bar runs outside the
+	/// keymap); views that take every other key run these themselves.
+	pub fn native_pressed(press: &stencil_ui::KeyPress) -> Option<Self> {
+		[Self::Copy, Self::Paste].into_iter().find(|command| {
+			command
+				.native()
+				.is_some_and(|chord| Shortcut::pressed(press).any(|s| s == chord))
+		})
+	}
+
 	/// Tooltip: the label and its shortcut (`Split right  ⌘D`).
 	pub fn title(self) -> String {
 		let keys = self.shortcut();
@@ -894,6 +912,7 @@ impl Command {
 			Self::NewAgentBlock => Icon::Sparkle,
 			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
 			Self::NewTaskManagerBlock => Icon::Activity,
+			Self::NewScreenBlock => Icon::Monitor,
 			Self::NewGitBlock => Icon::Branch,
 			Self::NewDatabase
 			| Self::NewMemoryDatabase
@@ -968,6 +987,7 @@ impl Command {
 			Self::Tabs(TabOrientation::Horizontal) => Icon::TabsH,
 			Self::ShowPreviousTab => Icon::History,
 			Self::TidyTabTitle => Icon::Wand,
+			Self::FocusTabs => Icon::TabsH,
 			Self::PaneHeaders(_) => Icon::Layers,
 			Self::StatusBar => Icon::Minus,
 			Self::InterfaceStyle => Icon::Layers,
@@ -987,7 +1007,6 @@ impl Command {
 			Self::MovePane(Dir::Down) => Icon::Chev,
 			Self::MovePaneToTab => Icon::Split,
 			Self::MovePaneToSession => Icon::Layers,
-			Self::FocusTabs => Icon::TabsH,
 			Self::SwitchHost => Icon::Server,
 			Self::AddRemoteHost | Self::NewSessionOnHost => Icon::Plus,
 			Self::DisconnectHost => Icon::X,
@@ -1219,6 +1238,10 @@ impl Command {
 			},
 			Self::NewTaskManagerBlock => {
 				super::procs::open(app);
+				return;
+			},
+			Self::NewScreenBlock => {
+				super::screen::open(app);
 				return;
 			},
 			Self::NewGitBlock => {
@@ -1471,6 +1494,11 @@ impl Command {
 				super::files::focus(app);
 				return;
 			},
+			Self::FocusTabs => {
+				palette::close(app);
+				super::tabbar::focus_tabs(app);
+				return;
+			},
 			Self::RevealActiveFile => {
 				palette::close(app);
 				super::files::reveal_active(app, true);
@@ -1494,11 +1522,6 @@ impl Command {
 			},
 			Self::FilesFilter => {
 				palette::close(app);
-			Self::FocusTabs => {
-				palette::close(app);
-				super::tabbar::focus_tabs(app);
-				return;
-			},
 				super::files::set_open(app, true);
 				app.render();
 				super::files::input::open_filter(app);

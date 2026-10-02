@@ -380,8 +380,10 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			repeat,
 			physical: Physical { code, unshifted },
 		},
-		Event::Key { key: k, mods, down: false, .. } => {
-			InputEvent::KeyUp { key: key(k), mods: modifiers(mods) }
+		Event::Key { key: k, code, unshifted, mods, down: false, .. } => InputEvent::KeyUp {
+			key:      key(k),
+			mods:     modifiers(mods),
+			physical: Physical { code, unshifted },
 		},
 		Event::Text(text) => InputEvent::Text(text),
 		Event::Preedit { cursor, text } => InputEvent::Preedit { text, cursor },

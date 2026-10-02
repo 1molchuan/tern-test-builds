@@ -31,6 +31,7 @@ use std::{path::Path, thread, time::Instant};
 use kanal::{ReceiveErrorTimeout, Receiver, Sender};
 use parking_lot::Mutex;
 use stencil_files::proto as fs;
+use stencil_screen::{Mirror, proto as screen};
 use stencil_term::{
 	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, Screen, Terminal,
 };
@@ -260,6 +261,18 @@ struct Tree {
 	open:   Mutex<Option<fs::Request>>,
 }
 
+/// What a [`ScreenSession`] shares with the reader.
+#[derive(Debug, Default)]
+struct Shown {
+	/// Frames decode into it on the connection's thread.
+	mirror: Mirror,
+	/// Events but frames, not taken yet.
+	events: Mutex<VecDeque<screen::Event>>,
+	/// The last [`screen::Request::Open`] sent, its fit updated by every
+	/// [`screen::Request::Fit`] since: sent again after a reconnect.
+	open:   Mutex<Option<screen::Open>>,
+}
+
 /// State shared by the client, its reader and every link.
 pub(super) struct Shared {
 	/// Where requests go.
@@ -296,6 +309,10 @@ pub(super) struct Shared {
 	trees:        Mutex<HashMap<u64, Arc<Tree>>>,
 	/// The next Files tree session id.
 	next_tree:    AtomicU64,
+	/// Screen sharing sessions by id.
+	screens:      Mutex<HashMap<u64, Arc<Shown>>>,
+	/// The next screen sharing session id.
+	next_screen:  AtomicU64,
 	/// Where file hub replies and link news go (`crate::files::client`).
 	files:        Mutex<Option<crate::files::client::LinkSink>>,
 	/// What the window last told the daemon's screens ([`Client::surfaces`]):
@@ -330,6 +347,8 @@ impl Shared {
 			conn: AtomicU64::new(0),
 			trees: Mutex::new(HashMap::new()),
 			next_tree: AtomicU64::new(1),
+			screens: Mutex::new(HashMap::new()),
+			next_screen: AtomicU64::new(1),
 			files: Mutex::new(None),
 			surfaces: Mutex::new(stencil_term::SurfaceEnv::default()),
 		}
@@ -462,6 +481,14 @@ impl Shared {
 					tree.events.lock().push_back(event);
 				}
 			},
+			Reply::Screen { id, event } => {
+				let shown = self.screens.lock().get(&id).cloned();
+				if let Some(shown) = shown
+					&& let Some(event) = shown.mirror.apply(event)
+				{
+					shown.events.lock().push_back(event);
+				}
+			},
 			Reply::File(reply) => self.file(crate::files::client::Inbound::Reply(reply)),
 			Reply::BrowserCall { call, json } => {
 				let conn = self.conn.load(Ordering::Relaxed);
@@ -523,6 +550,23 @@ impl Shared {
 			.collect();
 		for (id, request) in opens {
 			self.send(&Request::Fs { id, request });
+		}
+	}
+
+	/// Opens every screen sharing session again (a reconnected link reaches
+	/// a daemon connection without them): each re-sends its last
+	/// [`screen::Request::Open`] with the fit it last asked for, answered by
+	/// [`screen::Event::Host`], [`screen::Event::Started`] and a full frame.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn reopen_screens(&self) {
+		let opens: Vec<(u64, screen::Open)> = self
+			.screens
+			.lock()
+			.iter()
+			.filter_map(|(&id, shown)| Some((id, shown.open.lock().clone()?)))
+			.collect();
+		for (id, open) in opens {
+			self.send(&Request::Screen { id, request: screen::Request::Open(open) });
 		}
 	}
 
@@ -1103,6 +1147,18 @@ impl Client {
 		FsSession { id, tree, shared: Arc::clone(&self.shared) }
 	}
 
+	/// A screen sharing session with the daemon's machine: it shares
+	/// nothing until [`ScreenSession::send`] sends
+	/// [`screen::Request::Open`]; frames decode into its
+	/// [`ScreenSession::mirror`] in the background and every reply wakes the
+	/// window; dropping it ends the session.
+	pub fn screen_session(&self) -> ScreenSession {
+		let id = self.shared.next_screen.fetch_add(1, Ordering::Relaxed);
+		let shown = Arc::new(Shown::default());
+		self.shared.screens.lock().insert(id, Arc::clone(&shown));
+		ScreenSession { id, shown, shared: Arc::clone(&self.shared) }
+	}
+
 	/// Routes the daemon's file hub replies, and news of the link dropping,
 	/// coming back or going for good, to `sink` (`None`: nobody listens).
 	pub fn set_files(&self, sink: Option<crate::files::client::LinkSink>) {
@@ -1259,6 +1315,91 @@ impl Drop for FsSession {
 		self
 			.shared
 			.send(&Request::Fs { id: self.id, request: fs::Request::Close });
+	}
+}
+
+/// A screen sharing session with the daemon's machine
+/// ([`Client::screen_session`]).
+///
+/// [`screen::Request`]s go to the host, [`screen::Event::Frame`]s decode
+/// into the [`ScreenSession::mirror`] on the connection's thread and every
+/// other event waits for [`ScreenSession::try_recv`]. The daemon hosts at
+/// most four sessions per connection (another open fails with
+/// [`screen::Event::Failed`]). A network link that reconnects re-sends the
+/// last [`screen::Request::Open`] (with the last fit asked since), so the
+/// host answers as after the first; once the connection is gone for good
+/// requests go nowhere and nothing arrives ([`ScreenSession::reattach`]
+/// moves the session to the next connection). Dropping it ends the session
+/// on the host, which releases every key and button it holds.
+#[derive(Debug)]
+pub struct ScreenSession {
+	/// Its id on the connection.
+	id:     u64,
+	/// Its mirror, events and last open.
+	shown:  Arc<Shown>,
+	/// The connection.
+	shared: Arc<Shared>,
+}
+
+impl ScreenSession {
+	/// Sends `request` to the host (an [`screen::Request::Open`], and a
+	/// [`screen::Request::Fit`] after it, are remembered for reconnects).
+	pub fn send(&self, request: screen::Request) {
+		match &request {
+			screen::Request::Open(open) => *self.shown.open.lock() = Some(open.clone()),
+			screen::Request::Fit(fit) => {
+				if let Some(open) = self.shown.open.lock().as_mut() {
+					open.fit = *fit;
+				}
+			},
+			screen::Request::Close => *self.shown.open.lock() = None,
+			_ => {},
+		}
+		self.shared.send(&Request::Screen { id: self.id, request });
+	}
+
+	/// The host's screen as the frames received so far drew it.
+	pub fn mirror(&self) -> &Mirror {
+		&self.shown.mirror
+	}
+
+	/// The next event but frames that arrived, if any (frames go to the
+	/// [`ScreenSession::mirror`]; [`screen::Event::Started`] comes here too).
+	pub fn try_recv(&self) -> Option<screen::Event> {
+		self.shown.events.lock().pop_front()
+	}
+
+	/// Moves the session to `client`, a new connection to the same daemon
+	/// (after [`Update::Lost`], a redial reached it again): the last
+	/// [`screen::Request::Open`] goes out again (fitted as last asked), so
+	/// the host answers as after the first.
+	pub fn reattach(&mut self, client: &Client) {
+		if Arc::ptr_eq(&self.shared, &client.shared) {
+			return;
+		}
+		self.shared.screens.lock().remove(&self.id);
+		self.id = client.shared.next_screen.fetch_add(1, Ordering::Relaxed);
+		self.shared = Arc::clone(&client.shared);
+		self
+			.shared
+			.screens
+			.lock()
+			.insert(self.id, Arc::clone(&self.shown));
+		let open = self.shown.open.lock().clone();
+		if let Some(open) = open {
+			self
+				.shared
+				.send(&Request::Screen { id: self.id, request: screen::Request::Open(open) });
+		}
+	}
+}
+
+impl Drop for ScreenSession {
+	fn drop(&mut self) {
+		self.shared.screens.lock().remove(&self.id);
+		self
+			.shared
+			.send(&Request::Screen { id: self.id, request: screen::Request::Close });
 	}
 }
 

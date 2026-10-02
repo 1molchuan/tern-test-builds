@@ -5,15 +5,21 @@
 //! Layer filters participate in both raster-cache keys and propagated item
 //! damage: a new shadow direction or color can leave the raster extent
 //! unchanged.
+//! Images are named by id and content version ([`image_hash`]), so texels
+//! rewritten in place damage what draws them too.
 
 use std::hash::Hasher;
 
 use glam::Mat4;
-use rustc_hash::FxHasher;
+use rustc_hash::{FxHashMap, FxHasher};
 use stencil_color::Rgba;
 
-use crate::scene::{
-	BlendMode, Cmd, Dash, Filter, Layer, Mask, Paint, Radii, Rect, Scene, Shadow, Stop, Tile,
+use crate::{
+	renderer::ImageEntry,
+	scene::{
+		BlendMode, Cmd, Dash, Filter, ImageId, Layer, Mask, Paint, Radii, Rect, Scene, Shadow, Stop,
+		Tile,
+	},
 };
 
 /// Edge of a damage tile, device px.
@@ -243,25 +249,47 @@ pub fn hash_of<T: Feed + ?Sized>(v: &T) -> u64 {
 	h.finish()
 }
 
+/// Hash naming uploaded image `id` (of `images`) at its current content: id
+/// and version, which
+/// [`Renderer::update_image`](crate::Renderer::update_image) bumps, so what
+/// draws an image rewritten in place reads as changed and misses the layer
+/// rasters cached from the old texels. A removed image hashes at version 0.
+pub fn image_hash(images: &FxHashMap<u64, ImageEntry>, id: ImageId) -> u64 {
+	mix(id.0, images.get(&id.0).map_or(0, |e| e.version))
+}
+
+/// Hash of a filter chain, the content of the displacement maps it samples
+/// ([`image_hash`]) included.
+pub fn filters_hash(filters: &[Filter], images: &FxHashMap<u64, ImageEntry>) -> u64 {
+	let mut h = FxHasher::default();
+	filters.feed(&mut h);
+	for f in filters {
+		if let Filter::Displacement { map, .. } = f {
+			h.write_u64(image_hash(images, *map));
+		}
+	}
+	h.finish()
+}
+
 /// Hash of what `layer`'s own raster depends on besides its content (how it
 /// composites — transform, opacity, blend, mask, backdrop — is excluded).
-fn raster_params(layer: &Layer, h: &mut FxHasher) {
+fn raster_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>, h: &mut FxHasher) {
 	layer.bounds.feed(h);
 	layer.clip.feed(h);
-	layer.filters.feed(h);
+	h.write_u64(filters_hash(&layer.filters, images));
 	layer.raster_scale.feed(h);
 	layer.raster_offset.feed(h);
 }
 
 /// Hash of everything about `layer` that affects its composite into the
 /// parent (besides the raster itself).
-pub fn composite_params(layer: &Layer) -> u64 {
+pub fn composite_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>) -> u64 {
 	let mut h = FxHasher::default();
 	layer.transform.feed(&mut h);
 	layer.opacity.feed(&mut h);
 	layer.blend.feed(&mut h);
 	layer.mask.feed(&mut h);
-	layer.backdrop.feed(&mut h);
+	h.write_u64(filters_hash(&layer.backdrop, images));
 	layer.backdrop_shape.feed(&mut h);
 	h.finish()
 }
@@ -281,8 +309,8 @@ pub struct SceneHashes {
 }
 
 impl SceneHashes {
-	/// Recomputes the hashes of `scene`.
-	pub fn compute(&mut self, scene: &Scene) {
+	/// Recomputes the hashes of `scene`, whose images are `images`.
+	pub fn compute(&mut self, scene: &Scene, images: &FxHashMap<u64, ImageEntry>) {
 		let n = scene.cmds.len();
 		self.cmd.clear();
 		self.cmd.resize(n, 0);
@@ -302,7 +330,7 @@ impl SceneHashes {
 			let own = match cmd {
 				Cmd::PushLayer(layer) => {
 					let mut h = FxHasher::default();
-					raster_params(layer, &mut h);
+					raster_params(layer, images, &mut h);
 					backdrops += usize::from(!layer.backdrop.is_empty());
 					open.push((i, h, backdrops));
 					continue;
@@ -318,9 +346,9 @@ impl SceneHashes {
 					let Cmd::PushLayer(layer) = &scene.cmds[at] else {
 						continue;
 					};
-					mix(composite_params(layer), content)
+					mix(composite_params(layer, images), content)
 				},
-				_ => cmd_hash(scene, cmd),
+				_ => cmd_hash(scene, cmd, images),
 			};
 			self.cmd[i] = own;
 			let h = open.last_mut().map_or(&mut top, |o| &mut o.1);
@@ -335,7 +363,7 @@ impl SceneHashes {
 }
 
 /// Hash of one non-layer command's content.
-fn cmd_hash(scene: &Scene, cmd: &Cmd) -> u64 {
+fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>) -> u64 {
 	let mut h = FxHasher::default();
 	match cmd {
 		Cmd::PushLayer(_) | Cmd::PopLayer => {},
@@ -387,14 +415,14 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd) -> u64 {
 			h.write_u8(8);
 			rect.feed(&mut h);
 			radii.feed(&mut h);
-			h.write_u64(image.0);
+			h.write_u64(image_hash(images, *image));
 			opacity.feed(&mut h);
 			h.write_u8(*sampling as u8);
 		},
 		Cmd::Mask { rect, mask, paint } => {
 			h.write_u8(9);
 			rect.feed(&mut h);
-			h.write_u64(mask.0);
+			h.write_u64(image_hash(images, *mask));
 			paint.feed(&mut h);
 		},
 		Cmd::Stroke { points, width, paint, dash, round_caps } => {
@@ -585,14 +613,14 @@ mod tests {
 		scene.push_layer(plain); // 9: unclosed ancestors still see descendants.
 		scene.push_layer(glass); // 10
 		let mut hashes = SceneHashes::default();
-		hashes.compute(&scene);
+		hashes.compute(&scene, &FxHashMap::default());
 		for (at, end, backdrop) in
 			[(1, 9, true), (2, 6, true), (3, 5, false), (6, 8, false), (9, 11, true), (10, 11, false)]
 		{
 			assert_eq!(hashes.end[at], end, "layer {at}");
 			assert_eq!(hashes.backdrop_below[at], backdrop, "layer {at}");
 		}
-		hashes.compute(&Scene::new());
+		hashes.compute(&Scene::new(), &FxHashMap::default());
 		assert!(hashes.end.is_empty());
 		assert!(hashes.backdrop_below.is_empty());
 	}
@@ -607,7 +635,7 @@ mod tests {
 			s.fill(Rect::new(x, 0.0, 5.0, 5.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
 			s.pop_layer();
 			let mut h = SceneHashes::default();
-			h.compute(&s);
+			h.compute(&s, &FxHashMap::default());
 			(h.layer[0], h.cmd[2])
 		};
 		let (a, a_item) = build(0.0, 1.0);

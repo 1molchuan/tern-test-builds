@@ -507,6 +507,7 @@ impl Link {
 					}
 					state.resubscribe();
 					state.reopen_trees();
+					state.reopen_screens();
 					tracing::info!("remote client reconnected");
 					state.push(Update::Link(LinkState::Connected));
 					state.wake();
@@ -734,8 +735,9 @@ async fn authenticate(
 	}
 }
 
-/// Starts the readers: the control stream's frames, and every pane stream
-/// the server opens, into one channel (each stream's order kept).
+/// Starts the readers: the control stream's frames, and every pane and
+/// screen stream the server opens, into one channel (each stream's order
+/// kept).
 fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Reply> {
 	let (tx, rx) = mpsc::unbounded_channel();
 	let tx_control = tx.clone();
@@ -763,7 +765,7 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 				let tx = tx.clone();
 				tokio::spawn(tracing::Instrument::instrument(
 					async move {
-						if proto::read_pane_header(&mut stream).await.is_err() {
+						if proto::read_stream_header(&mut stream).await.is_err() {
 							return;
 						}
 						while let Ok(payload) = proto::read_frame(&mut stream, wire::MAX_FRAME).await {
@@ -774,12 +776,12 @@ fn receive(conn: &Conn, mut control: RecvStream) -> mpsc::UnboundedReceiver<Repl
 									}
 								},
 								Err(error) => {
-									tracing::warn!(error = %error, bytes = payload.len(), "malformed remote pane reply");
+									tracing::warn!(error = %error, bytes = payload.len(), "malformed remote stream reply");
 								},
 							}
 						}
 					},
-					tracing::trace_span!("remote_pane_reader"),
+					tracing::trace_span!("remote_stream_reader"),
 				));
 			}
 			// The connection is gone: the readers' senders drop with it, which

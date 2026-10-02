@@ -23,10 +23,10 @@ use stencil_term::{
 use super::identity::{Hop, Identity, Method};
 use crate::browse::Entry;
 
-/// The protocol version a window and the daemon must share (9: the
-/// daemon's build in [`Reply::Welcome`] and [`Request::Stop`], which an
+/// The protocol version a window and the daemon must share (10: screen
+/// sharing sessions, [`Request::Screen`] and [`Reply::Screen`], which an
 /// older window or daemon reads as malformed).
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 
 /// The prefix of every [`version_refusal`].
 const REFUSAL: &str = "the session daemon speaks protocol ";
@@ -52,8 +52,9 @@ pub fn refused_protocol(reason: &str) -> Option<u32> {
 /// fits well within it).
 pub const MAX_FRAME: usize = 256 << 20;
 
-/// What a window asks the daemon.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a window asks the daemon (not `Eq`: [`Request::Screen`] input
+/// carries coordinates as floats).
+#[derive(Clone, Debug, PartialEq)]
 pub enum Request {
 	/// The first message: the window's protocol version.
 	Hello {
@@ -273,6 +274,16 @@ pub enum Request {
 	/// and the state stays for the next daemon to restore. Only a local
 	/// window may: a window restarting an older build's daemon.
 	Stop,
+	/// A message for screen sharing session `id` of this client (tag 45):
+	/// [`Open`](stencil_screen::proto::Request::Open) starts sharing the
+	/// daemon machine's display, [`Close`](stencil_screen::proto::Request::Close)
+	/// ends the session; anything else for a session not open is dropped.
+	Screen {
+		/// The session (the client allocates it).
+		id:      u64,
+		/// What the host is asked.
+		request: stencil_screen::proto::Request,
+	},
 }
 
 /// What connects to the daemon.
@@ -863,6 +874,14 @@ pub enum Reply {
 		/// The op (JSON), as the script sent it.
 		json: String,
 	},
+	/// What screen sharing session `id` ([`Request::Screen`]) reports
+	/// (tag 32).
+	Screen {
+		/// The session.
+		id:    u64,
+		/// The host's event.
+		event: stencil_screen::proto::Event,
+	},
 }
 
 /// The first bytes of a daemon state file ([`State::encode`]), with its
@@ -1084,16 +1103,46 @@ impl State {
 	}
 }
 
-/// The pane a reply payload concerns, read without decoding it.
+/// A stream of its own for some replies, so that they never wait behind
+/// others on a network link ([`route_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Route {
+	/// A pane's snapshot, history, output, exit, failure and keep-open.
+	Pane(u64),
+	/// Everything a screen sharing session reports ([`Reply::Screen`]).
+	Screen(u64),
+}
+
+/// The stream a reply payload travels on, read without decoding it; `None`
+/// for control traffic.
 ///
 /// Every pane-scoped reply (snapshot, history, output, exit, failure,
-/// keep-open) starts with its tag and the pane id; the network service
-/// routes each pane's frames to that pane's stream with it.
-pub fn pane_of(payload: &[u8]) -> Option<u64> {
+/// keep-open) starts with its tag and the pane id, and every screen reply
+/// with its tag and the session id; the network service routes each
+/// pane's and each screen session's frames to a stream of their own with
+/// it, so a flood of output or frames never delays the rest.
+pub fn route_of(payload: &[u8]) -> Option<Route> {
+	let id = || Some(u64::from_le_bytes(payload.get(1..9)?.try_into().ok()?));
 	match payload.first()? {
-		2..=5 | 7 | 10 => Some(u64::from_le_bytes(payload.get(1..9)?.try_into().ok()?)),
+		2..=5 | 7 | 10 => id().map(Route::Pane),
+		32 => id().map(Route::Screen),
 		_ => None,
 	}
+}
+
+/// The screen sharing session a request payload ends
+/// ([`Request::Screen`] carrying
+/// [`Close`](stencil_screen::proto::Request::Close)), read without decoding
+/// the rest: the network service then finishes that session's stream.
+pub fn screen_closed(payload: &[u8]) -> Option<u64> {
+	if *payload.first()? != 45 {
+		return None;
+	}
+	let id = u64::from_le_bytes(payload.get(1..9)?.try_into().ok()?);
+	let len = usize::try_from(u32::from_le_bytes(payload.get(9..13)?.try_into().ok()?)).ok()?;
+	let inner = payload.get(13..13usize.checked_add(len)?)?;
+	(stencil_screen::proto::Request::decode(inner) == Ok(stencil_screen::proto::Request::Close))
+		.then_some(id)
 }
 
 /// Mouse buttons by their code on the wire.
@@ -1306,6 +1355,11 @@ impl Request {
 				e.u8(43);
 				e.u64(*pane);
 			},
+			Self::Screen { id, request } => {
+				e.u8(45);
+				e.u64(*id);
+				e.nested(|e| request.encode(&mut e.0));
+			},
 		}
 		e.0
 	}
@@ -1448,6 +1502,10 @@ impl Request {
 			42 => Self::Browsers,
 			43 => Self::Clear { pane: d.u64()? },
 			44 => Self::Stop,
+			45 => Self::Screen {
+				id:      d.u64()?,
+				request: stencil_screen::proto::Request::decode(d.blob()?).map_err(|_| Malformed)?,
+			},
 			_ => return Err(Malformed),
 		};
 		d.end()?;
@@ -1633,6 +1691,11 @@ impl Reply {
 				e.u64(*call);
 				e.str(json);
 			},
+			Self::Screen { id, event } => {
+				e.u8(32);
+				e.u64(*id);
+				e.nested(|e| event.encode(&mut e.0));
+			},
 		}
 		e.0
 	}
@@ -1756,6 +1819,10 @@ impl Reply {
 			},
 			30 => Self::Browser { id: d.u64()?, json: d.string()? },
 			31 => Self::BrowserCall { call: d.u64()?, json: d.string()? },
+			32 => Self::Screen {
+				id:    d.u64()?,
+				event: stencil_screen::proto::Event::decode(d.blob()?).map_err(|_| Malformed)?,
+			},
 			_ => return Err(Malformed),
 		};
 		d.end()?;
@@ -2484,7 +2551,7 @@ mod tests {
 				| Reply::KeepOpen { pane, .. } => Some(*pane),
 				_ => None,
 			};
-			assert_eq!(pane_of(&payload), pane, "routing {message:?}");
+			assert_eq!(route_of(&payload), pane.map(Route::Pane), "routing {message:?}");
 			assert_eq!(Reply::decode(&payload), Ok(message));
 		}
 	}
@@ -2556,7 +2623,7 @@ mod tests {
 		for (id, event) in (1..).zip(events) {
 			let message = Reply::Fs { id, event };
 			let payload = message.encode();
-			assert_eq!(pane_of(&payload), None, "control traffic: {message:?}");
+			assert_eq!(route_of(&payload), None, "control traffic: {message:?}");
 			assert_eq!(Reply::decode(&payload), Ok(message));
 		}
 		// An inner message that doesn't decode spoils the frame.
@@ -2567,11 +2634,83 @@ mod tests {
 	}
 
 	#[test]
+	fn screen_messages_round_trip_with_their_session_on_a_stream_of_their_own() {
+		use stencil_screen::{
+			Buttons, Display, Failure, FailureKind, Mods as ScreenMods, Os, Rect,
+			keys::Code,
+			proto::{self as screen, Cursor, Open, Tile, TileData},
+		};
+		let requests = [
+			screen::Request::Open(Open { display: Some(String::from("DP-1")), fit: Some([800, 600]), lossy: true }),
+			screen::Request::Open(Open::default()),
+			screen::Request::Fit(None),
+			screen::Request::Ack(u64::MAX),
+			screen::Request::Pointer { x: 1.5, y: -2.0, buttons: Buttons(5), mods: ScreenMods::SHIFT },
+			screen::Request::Wheel { x: 3.0, y: 4.0, dx: 0.0, dy: -1.0, lines: true, mods: ScreenMods::NONE },
+			screen::Request::Key { code: Code::LEFT_META, down: true, mods: ScreenMods::META },
+			screen::Request::Text(String::from("ü")),
+			screen::Request::Clipboard(String::new()),
+			screen::Request::Release,
+			screen::Request::Close,
+		];
+		for (id, request) in (u64::MAX - 20..).zip(requests) {
+			let closes = request == screen::Request::Close;
+			let message = Request::Screen { id, request };
+			let payload = message.encode();
+			assert_eq!(payload[0], 45);
+			assert_eq!(payload[1..9], id.to_le_bytes());
+			assert_eq!(screen_closed(&payload), closes.then_some(id), "{message:?}");
+			assert_eq!(Request::decode(&payload), Ok(message));
+		}
+		assert_eq!(screen_closed(&Request::Stop.encode()), None);
+		let display = Display {
+			id:      String::from("1"),
+			name:    String::from("Built-in"),
+			width:   3024,
+			height:  1964,
+			scale:   2.0,
+			primary: true,
+		};
+		let events = [
+			screen::Event::Host { os: Os::Linux, displays: vec![display.clone(), Display::default()] },
+			screen::Event::Started { display, width: 1512, height: 982 },
+			screen::Event::Frame {
+				seq:   1,
+				tiles: vec![
+					Tile { rect: Rect { x: 0, y: 0, width: 64, height: 64 }, data: TileData::Solid(Rgb8([1, 2, 3])) },
+					Tile { rect: Rect { x: 64, y: 0, width: 2, height: 1 }, data: TileData::Lz4(vec![0, 1, 2]) },
+					Tile { rect: Rect { x: 0, y: 64, width: 8, height: 8 }, data: TileData::Jpeg(vec![0xff, 0xd8]) },
+				],
+			},
+			screen::Event::Cursor(Some(Cursor { width: 1, height: 1, hotspot: [0, 0], rgba: vec![0, 0, 0, 255] })),
+			screen::Event::Cursor(None),
+			screen::Event::CursorAt { x: 10.25, y: 0.0 },
+			screen::Event::Clipboard(String::from("ü")),
+			screen::Event::Input(Some(Failure::new(FailureKind::InputPermission, "Accessibility"))),
+			screen::Event::Input(None),
+			screen::Event::Failed(Failure::new(FailureKind::Other, "Too many screens open")),
+		];
+		for (id, event) in (1..).zip(events) {
+			let message = Reply::Screen { id, event };
+			let payload = message.encode();
+			assert_eq!(payload[0], 32);
+			assert_eq!(route_of(&payload), Some(Route::Screen(id)), "{message:?}");
+			assert_eq!(Reply::decode(&payload), Ok(message));
+		}
+		// An inner message that doesn't decode spoils the frame.
+		let mut payload = Reply::Screen { id: 1, event: screen::Event::Cursor(None) }.encode();
+		payload.push(0);
+		let inner = u32::try_from(payload.len() - 13).expect("small");
+		payload[9..13].copy_from_slice(&inner.to_le_bytes());
+		assert_eq!(Reply::decode(&payload), Err(Malformed));
+	}
+
+	#[test]
 	fn browser_messages_round_trip_in_the_layout_scripts_write_by_hand() {
 		// A script (omp) writes its hello and ops without this crate: pin the
 		// exact bytes of both, and that the relay frames are not pane-scoped.
 		let mut hello = vec![0];
-		hello.extend_from_slice(&9u32.to_le_bytes());
+		hello.extend_from_slice(&10u32.to_le_bytes());
 		hello.extend_from_slice(&[0, 1]);
 		let cli = ClientKind::Cli;
 		assert_eq!(
@@ -2603,7 +2742,7 @@ mod tests {
 		] {
 			let payload = reply.encode();
 			assert_eq!(payload[0], tag);
-			assert_eq!(pane_of(&payload), None, "control traffic: {reply:?}");
+			assert_eq!(route_of(&payload), None, "control traffic: {reply:?}");
 			assert_eq!(Reply::decode(&payload), Ok(reply));
 		}
 	}

@@ -1,0 +1,13 @@
+# Screen block input: a click sent straight to the host inside its editor
+# window, then one in the middle of the shared display (the synthetic host
+# marks where each button went down) and "hello" typed by key and "!" as
+# text (its editor lights a block per character). The host's pointer draws
+# under the local one.
+ready
+screen open
+screen click 300 200
+click .sc-canvas
+type hello
+screen type "!"
+screen wait
+shot screen-input

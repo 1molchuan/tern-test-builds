@@ -390,11 +390,113 @@ pub struct ImageKey(u64);
 #[derive(Debug)]
 pub struct ImageEntry {
 	/// Pixels awaiting upload (taken by [`Document::prepare_images`]).
-	pub pending:  Option<gfx::ImageData>,
+	pub pending:        Option<gfx::ImageData>,
 	/// Renderer handle once uploaded.
-	pub uploaded: Option<gfx::ImageId>,
+	pub uploaded:       Option<gfx::ImageId>,
 	/// Pixel size.
-	pub size:     [u32; 2],
+	pub size:           [u32; 2],
+	/// Pixel layout.
+	pub format:         gfx::ImageFormat,
+	/// Regions [`Document::update_image`] rewrote since the last
+	/// [`Document::prepare_images`].
+	pub(crate) patches: Patches,
+}
+
+/// Rewritten regions of an uploaded image awaiting
+/// [`Document::prepare_images`]: each region's rows packed into one arena
+/// that is reused frame after frame.
+#[derive(Default)]
+pub struct Patches {
+	/// The packed rows of every region, back to back.
+	bytes:   Vec<u8>,
+	/// Each region (clipped to the image) with the offset of its rows in
+	/// `bytes`, oldest first.
+	regions: Vec<(gfx::ImageRegion, usize)>,
+}
+
+impl std::fmt::Debug for Patches {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Patches")
+			.field("regions", &self.regions.len())
+			.field("bytes", &self.bytes.len())
+			.finish()
+	}
+}
+
+impl Patches {
+	/// Queues `region` (clipped, non-empty) of `bpp`-byte pixels whose rows
+	/// start `stride` bytes apart in `pixels`. Earlier regions it covers are
+	/// dropped and the arena compacted once dropped bytes outweigh the live
+	/// ones, so updates arriving while no frame takes them (a hidden window)
+	/// stay bounded by what is still to write.
+	fn push(&mut self, region: gfx::ImageRegion, bpp: usize, pixels: &[u8], stride: usize) {
+		let len = |r: &gfx::ImageRegion| r.width as usize * r.height as usize * bpp;
+		self.regions.retain(|(old, _)| !covers(&region, old));
+		let live: usize = self.regions.iter().map(|(r, _)| len(r)).sum();
+		if self.bytes.len() > 2 * live {
+			let mut to = 0;
+			for (r, at) in &mut self.regions {
+				let n = len(r);
+				self.bytes.copy_within(*at..*at + n, to);
+				*at = to;
+				to += n;
+			}
+			self.bytes.truncate(to);
+		}
+		let at = self.bytes.len();
+		let row = region.width as usize * bpp;
+		self.bytes.reserve(len(&region));
+		for src in pixels.chunks(stride).take(region.height as usize) {
+			self.bytes.extend_from_slice(&src[..row]);
+		}
+		self.regions.push((region, at));
+	}
+
+	/// Writes the queued regions of `bpp`-byte pixels into renderer image
+	/// `id` and empties the queue, keeping its memory for the next ones.
+	pub(crate) fn apply(
+		&mut self,
+		renderer: &mut gfx::Renderer,
+		gpu: &gfx::Gpu,
+		id: gfx::ImageId,
+		bpp: usize,
+	) {
+		for &(region, at) in &self.regions {
+			let row = region.width as usize * bpp;
+			let rows = &self.bytes[at..at + row * region.height as usize];
+			renderer.update_image(gpu, id, region, rows, row);
+		}
+		self.regions.clear();
+		self.bytes.clear();
+	}
+}
+
+/// Whether region `a` holds every pixel of region `b`.
+const fn covers(a: &gfx::ImageRegion, b: &gfx::ImageRegion) -> bool {
+	a.x <= b.x && a.y <= b.y && a.x + a.width >= b.x + b.width && a.y + a.height >= b.y + b.height
+}
+
+/// Writes `region` (clipped to the image, non-empty) of rows `stride` bytes
+/// apart in `pixels` into `data`, which the image uploads later. Pixels the
+/// upload would zero-pad are zeroed first.
+fn patch_pending(
+	data: &mut gfx::ImageData,
+	region: gfx::ImageRegion,
+	pixels: &[u8],
+	stride: usize,
+) {
+	let bpp = data.format.bytes_per_pixel();
+	let width = data.width as usize * bpp;
+	let len = width * data.height as usize;
+	if data.bytes.len() < len {
+		data.bytes.resize(len, 0);
+	}
+	let row = region.width as usize * bpp;
+	let lines = pixels.chunks(stride).take(region.height as usize);
+	for (y, src) in lines.enumerate() {
+		let at = (region.y as usize + y) * width + region.x as usize * bpp;
+		data.bytes[at..at + row].copy_from_slice(&src[..row]);
+	}
 }
 
 /// One node of the document.
@@ -1196,11 +1298,52 @@ impl Document {
 	pub fn add_image(&mut self, data: gfx::ImageData) -> ImageKey {
 		let key = ImageKey(self.next_image);
 		self.next_image += 1;
-		let size = [data.width, data.height];
-		self
-			.images
-			.insert(key, ImageEntry { pending: Some(data), uploaded: None, size });
+		let (size, format) = ([data.width, data.height], data.format);
+		self.images.insert(key, ImageEntry {
+			pending: Some(data),
+			uploaded: None,
+			size,
+			format,
+			patches: Patches::default(),
+		});
 		key
+	}
+
+	/// Rewrites `region` of image `key` in place from `pixels`: rows of
+	/// `region.width` pixels in the image's format (4 bytes of premultiplied
+	/// RGBA, or 1 of A8 coverage), `stride` bytes apart. The rows are copied
+	/// now: into the pixels awaiting upload while the image has none on the
+	/// GPU yet, else for the next [`Document::prepare_images`] to write into
+	/// its texture. The next frame paints, without restyle or layout, and
+	/// redraws wherever the image shows.
+	///
+	/// The region is clipped to the image and to the rows `pixels` holds in
+	/// full ([`gfx::ImageRegion::clip_to`]); what falls outside is dropped.
+	/// Nothing happens for a removed image, a region left empty or a
+	/// `stride` shorter than a row.
+	pub fn update_image(
+		&mut self,
+		key: ImageKey,
+		region: gfx::ImageRegion,
+		pixels: &[u8],
+		stride: usize,
+	) {
+		let Some(entry) = self.images.get_mut(&key) else {
+			return;
+		};
+		let bpp = entry.format.bytes_per_pixel();
+		let region = region.clip_to(entry.size, bpp, pixels.len(), stride);
+		if region.is_empty() {
+			return;
+		}
+		if let Some(data) = &mut entry.pending {
+			patch_pending(data, region, pixels, stride);
+		} else if entry.uploaded.is_some() {
+			entry.patches.push(region, bpp, pixels, stride);
+		} else {
+			return;
+		}
+		self.paint.dirty = true;
 	}
 
 	/// Unregisters an image (the renderer copy is released on the next prepare).

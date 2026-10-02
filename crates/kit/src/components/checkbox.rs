@@ -267,7 +267,7 @@ mod tests {
 	fn key(app: &mut App, key: Key, up: bool) {
 		let mods = Modifiers::default();
 		let event = if up {
-			InputEvent::KeyUp { key, mods }
+			InputEvent::KeyUp { key, mods, physical: Default::default() }
 		} else {
 			InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() }
 		};

@@ -16,7 +16,8 @@
 //!
 //! From then on the control stream carries [`wire`](crate::daemon::wire)
 //! frames; each server-opened unidirectional stream starts with the `u64`
-//! pane id it carries ([`read_pane_header`]).
+//! id of the pane or screen sharing session it carries
+//! ([`read_stream_header`]).
 
 use std::io;
 
@@ -137,11 +138,11 @@ pub(super) async fn write_msg(
 	write_frame(w, &payload).await
 }
 
-/// Reads the pane id a pane stream starts with.
+/// Reads the pane or screen sharing session id a reply stream starts with.
 ///
 /// # Errors
 /// When the stream ends first.
-pub(super) async fn read_pane_header(r: &mut (impl AsyncRead + Unpin)) -> io::Result<u64> {
+pub(super) async fn read_stream_header(r: &mut (impl AsyncRead + Unpin)) -> io::Result<u64> {
 	r.read_u64_le().await
 }
 

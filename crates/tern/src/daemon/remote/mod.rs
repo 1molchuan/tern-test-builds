@@ -43,7 +43,10 @@
 //! concern no single pane (welcome, structure, listings) down. The server
 //! opens one unidirectional **pane stream** per pane (a `u64` pane id, then
 //! that pane's snapshot, history, output and exit frames in order), so a
-//! pane flooding output never delays another pane's keystroke echo. A client
+//! pane flooding output never delays another pane's keystroke echo, and one
+//! **screen stream** per screen sharing session (its `u64` session id, then
+//! everything the session reports), finished when the client closes the
+//! session, so frames never delay output or control replies. A client
 //! that loses the network keeps its window, reconnects with backoff
 //! (resuming TLS; the handshake's first flight carries its hello as 0-RTT
 //! when it can), re-authenticates, and resyncs from fresh snapshots

@@ -156,7 +156,9 @@ impl Document {
 		&self.paint.scene
 	}
 
-	/// Uploads newly registered images and releases removed ones.
+	/// Uploads newly registered images, writes the regions
+	/// [`Self::update_image`] rewrote into uploaded ones and releases
+	/// removed ones.
 	pub fn prepare_images(&mut self, renderer: &mut gfx::Renderer, gpu: &gfx::Gpu) {
 		self.images.retain(|_, entry| {
 			if entry.size == [0, 0] {
@@ -167,6 +169,11 @@ impl Document {
 			}
 			if let Some(data) = entry.pending.take() {
 				entry.uploaded = Some(renderer.upload_image(gpu, &data));
+			}
+			if let Some(id) = entry.uploaded {
+				entry
+					.patches
+					.apply(renderer, gpu, id, entry.format.bytes_per_pixel());
 			}
 			true
 		});

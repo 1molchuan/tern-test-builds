@@ -224,6 +224,10 @@ pub struct SavedPane {
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) board:    Option<super::BoardBlock>,
+	/// A screen block's display and modes (`None`: not a screen block;
+	/// older structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) screen:   Option<super::ScreenBlock>,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -665,6 +669,7 @@ impl Session {
 					sqlite:   p.sqlite().cloned(),
 					notebook: p.notebook().cloned(),
 					board:    p.board().cloned(),
+					screen:   p.screen().cloned(),
 					restored: false,
 					note:     p.note.clone(),
 				})
@@ -740,8 +745,9 @@ impl Session {
 				saved.sqlite,
 				saved.notebook,
 				saved.board,
+				saved.screen,
 			) {
-				(Some(at), browser, file, procs, git, sqlite, notebook, board) => {
+				(Some(at), browser, file, procs, git, sqlite, notebook, board, screen) => {
 					let mut pane = old.swap_remove(at);
 					// Another window's browser block went elsewhere: this one
 					// follows.
@@ -779,6 +785,10 @@ impl Session {
 					if let (Some(block), Some(board)) = (pane.board_mut(), board) {
 						*block = board;
 					}
+					// Another window chose another display or mode.
+					if let (Some(block), Some(screen)) = (pane.screen_mut(), screen) {
+						*block = screen;
+					}
 					pane
 				},
 				(None, Some(url), ..) => {
@@ -792,13 +802,16 @@ impl Session {
 				(None, None, None, None, None, Some(sqlite), ..) => {
 					Pane::sqlite_block(id, saved.cwd, sqlite)
 				},
-				(None, None, None, None, None, None, Some(notebook), _) => {
+				(None, None, None, None, None, None, Some(notebook), ..) => {
 					Pane::notebook_block(id, saved.cwd, notebook)
 				},
-				(None, None, None, None, None, None, None, Some(board)) => {
+				(None, None, None, None, None, None, None, Some(board), _) => {
 					Pane::board_block(id, saved.cwd, board)
 				},
-				(None, None, None, None, None, None, None, None) => {
+				(None, None, None, None, None, None, None, None, Some(screen)) => {
+					Pane::screen_block(id, saved.cwd, screen)
+				},
+				(None, None, None, None, None, None, None, None, None) => {
 					Pane::new(id, saved.cwd, saved.command)
 				},
 			};

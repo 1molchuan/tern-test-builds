@@ -7,7 +7,8 @@
 //! session live; a window's shells there are the account's login shell,
 //! and every split of the window rides its one connection. A Files tree
 //! runs on the host: it lists, follows changes, renames and opens again
-//! after the link comes back.
+//! after the link comes back, and so does a screen session sharing the
+//! host's (synthetic) display.
 //!
 //! Over iroh (no relay or pkarr server: the client is told the service's
 //! address), a host named by its endpoint id logs in without a trust
@@ -37,11 +38,15 @@ use stencil_files::{
 	ops::{Op, UndoRecord},
 	proto::{Change, Event as FsEvent, Opts, Prio, Request as FsRequest},
 };
+use stencil_screen::{
+	Button, Buttons, Mods as ScreenMods,
+	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
+};
 use stencil_term::{Config, SurfaceEnv, SurfaceMode, Terminal, Theme};
 use stencil_tern::{
 	browse::{Listing, Source},
 	daemon::{
-		client::{Client, Depth, FsSession, LinkState, Update},
+		client::{Client, Depth, FsSession, LinkState, ScreenSession, Update},
 		identity::Method,
 		remote::{Auth, ConnectError, HostSpec, KnownHosts, Options, connect_with, iroh_hint},
 		wire::{Spawn, encode_theme},
@@ -166,6 +171,8 @@ fn serve_with(dir: &Path, port: u16, extra: &[&str]) -> Server {
 			.arg(dir.join("authorized_keys"))
 			.env("TERN_CONFIG_DIR", dir.join("server"))
 			.env("TERN_DAEMON_SOCKET", dir.join("daemon.sock"))
+			// Its daemon shares a test pattern, never the real display.
+			.env("STENCIL_SCREEN_SOURCE", "synthetic")
 			.env("SHELL", ACCOUNT_SHELL),
 	)
 }
@@ -333,6 +340,38 @@ fn wait_fs(tree: &FsSession, what: &str, want: impl Fn(&FsEvent) -> bool) -> FsE
 			seen.push(event);
 		}
 		assert!(Instant::now() < deadline, "waited for {what}; got {seen:?}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Takes `session`'s events until one satisfies `want`, and returns it.
+fn wait_screen(
+	session: &ScreenSession,
+	what: &str,
+	want: impl Fn(&ScreenEvent) -> bool,
+) -> ScreenEvent {
+	let deadline = Instant::now() + Duration::from_secs(20);
+	let mut seen = Vec::new();
+	loop {
+		while let Some(event) = session.try_recv() {
+			if want(&event) {
+				return event;
+			}
+			seen.push(event);
+		}
+		assert!(Instant::now() < deadline, "waited for {what}; got {seen:?}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// Waits for frames to change `session`'s mirror, and returns the newest.
+fn wait_frame(session: &ScreenSession, what: &str) -> u64 {
+	let deadline = Instant::now() + Duration::from_secs(20);
+	loop {
+		if let Some(seq) = session.mirror().drain(|_, _| {}) {
+			return seq;
+		}
+		assert!(Instant::now() < deadline, "waited for {what}");
 		thread::sleep(Duration::from_millis(20));
 	}
 }
@@ -808,6 +847,58 @@ fn a_remote_files_tree_lists_follows_changes_runs_operations_and_reopens_after_a
 	assert!(listing.iter().any(|e| e.name == b"b.txt"), "the listing is current");
 
 	drop(tree);
+	client.detach();
+	drop(server);
+}
+
+#[test]
+fn a_remote_screen_session_mirrors_the_host_takes_input_and_reopens_after_a_reconnect() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+	let (client, _) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
+
+	// Frames come down the session's own stream into the mirror.
+	let session = client.screen_session();
+	session.send(ScreenRequest::Open(Open { fit: Some([320, 200]), ..Open::default() }));
+	let started = wait_screen(&session, "the start", |e| matches!(e, ScreenEvent::Started { .. }));
+	let ScreenEvent::Started { display, width, height } = started else {
+		unreachable!()
+	};
+	assert!(width <= 320 && height <= 200, "fitted: {width}×{height}");
+	let first = wait_frame(&session, "the first frame");
+
+	// Input goes up and is drawn into a later frame.
+	session.send(ScreenRequest::Ack(first));
+	let (x, y) = (f32::from(u16::try_from(display.width / 2).unwrap_or(1)), 2.0);
+	for buttons in [Button::Left.bit(), Buttons::default()] {
+		session.send(ScreenRequest::Pointer { x, y, buttons, mods: ScreenMods::NONE });
+	}
+	let later = wait_frame(&session, "a frame drawing the input");
+	assert!(later > first);
+	session.send(ScreenRequest::Ack(later));
+
+	// The link drops and comes back: the session opens again by itself,
+	// fitted as before.
+	session.send(ScreenRequest::Fit(Some([160, 100])));
+	wait_screen(&session, "the refit", |e| matches!(e, ScreenEvent::Started { width, .. } if *width <= 160));
+	let port = server.port;
+	drop(server);
+	wait_update(&client, "the link noticing", |u| {
+		matches!(u, Update::Link(LinkState::Reconnecting { .. }))
+	});
+	let server = serve(&dir, port);
+	wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
+	let again = wait_screen(&session, "the start again", |e| matches!(e, ScreenEvent::Started { .. }));
+	assert!(
+		matches!(again, ScreenEvent::Started { width, height, .. } if width <= 160 && height <= 100),
+		"{again:?}"
+	);
+	wait_frame(&session, "a frame after the reconnect");
+
+	drop(session);
 	client.detach();
 	drop(server);
 }

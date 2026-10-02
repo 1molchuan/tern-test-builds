@@ -411,6 +411,12 @@ impl Session {
 			.flatten()
 	}
 
+	/// Host `host`'s daemon client while attached, this machine's too: a
+	/// screen block's display is shared by the daemon of its pane's host.
+	pub fn screen_client(&self, host: HostId) -> Option<&Client> {
+		self.host(host).and_then(|h| h.client.as_ref())
+	}
+
 	/// A fresh id on host `host` (from its daemon's block).
 	pub(super) fn id_on(&mut self, host: HostId) -> u64 {
 		let Some(h) = self.host_mut(host) else {

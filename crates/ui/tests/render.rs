@@ -1,9 +1,9 @@
 //! Headless render smoke test: page CSS rules, real fonts, GPU readback.
 
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use stencil_color::{Rgba, Rgba8};
-use stencil_ui::{Document, Tag, gfx};
+use stencil_ui::{Document, ImageKey, PaintCx, Tag, gfx};
 
 const CSS: &str = r#"
 :root{
@@ -450,4 +450,162 @@ fn renders_dashed_and_dotted_outlines() {
 	assert_eq!(px(126, 18), blue);
 	assert_eq!(px(130, 18), white);
 	assert_eq!(px(122, 18), white);
+}
+
+/// Size of the image the update tests rewrite, and of their page.
+const IMG: [u32; 2] = [16, 12];
+
+/// The pixel the update tests' image starts with.
+const RED8: [u8; 4] = [255, 0, 0, 255];
+
+/// Pixel `(x, y)` of an update, relative to its region: opaque, distinct per
+/// position.
+const fn texel(x: u32, y: u32) -> [u8; 4] {
+	[(x * 20 + 10) as u8, (y * 30 + 5) as u8, 200, 255]
+}
+
+/// `region`'s pixels as rows `stride` bytes apart, padded with bytes no
+/// pixel has.
+fn rows(region: gfx::ImageRegion, stride: usize) -> Vec<u8> {
+	let mut bytes = vec![0x7f; stride * region.height as usize];
+	for y in 0..region.height {
+		for x in 0..region.width {
+			let at = y as usize * stride + x as usize * 4;
+			bytes[at..at + 4].copy_from_slice(&texel(x, y));
+		}
+	}
+	bytes
+}
+
+/// Writes `region`'s pixels into `model`, an [`IMG`]-sized image.
+fn patched(model: &mut [[u8; 4]], region: gfx::ImageRegion) {
+	for y in region.y..region.y + region.height {
+		for x in region.x..region.x + region.width {
+			model[(y * IMG[0] + x) as usize] = texel(x - region.x, y - region.y);
+		}
+	}
+}
+
+/// A page showing a red [`IMG`]-sized image pixel for pixel, and the image.
+fn image_page() -> (Document, ImageKey) {
+	let mut doc = Document::new();
+	let css = "body{margin:0} div{width:16px;height:12px}";
+	assert!(doc.add_sheet("image.css", css, 0).is_empty());
+	let key = doc.add_image(gfx::ImageData {
+		width:  IMG[0],
+		height: IMG[1],
+		format: gfx::ImageFormat::Rgba8Premul,
+		bytes:  [RED8; (IMG[0] * IMG[1]) as usize].concat(),
+	});
+	let node = doc.create(Tag::Div);
+	doc.append(doc.body(), node);
+	doc.set_painter(
+		node,
+		Some(Rc::new(move |cx: &mut PaintCx<'_>| {
+			if let Some(image) = cx.image(key) {
+				cx.scene
+					.image(cx.content, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Nearest);
+			}
+		})),
+	);
+	doc.set_viewport(IMG[0] as f32, IMG[1] as f32, 1.0);
+	(doc, key)
+}
+
+/// Updates, paints and renders `doc` at `now`.
+fn image_frame(
+	doc: &mut Document,
+	gpu: &gfx::Gpu,
+	renderer: &mut gfx::Renderer,
+	now: f64,
+) -> gfx::Image {
+	doc.update(now);
+	let scene = doc.scene(gpu, renderer).clone();
+	renderer.render_to_image(gpu, &scene, &mut doc.glyph_source(), IMG[0], IMG[1], 1.0, Rgba::BLACK)
+}
+
+/// Asserts `img` shows `model` pixel for pixel.
+fn assert_shows(img: &gfx::Image, model: &[[u8; 4]], what: &str) {
+	for y in 0..img.height {
+		for x in 0..img.width {
+			let want = Rgba8(model[(y * img.width + x) as usize]);
+			assert_eq!(img.pixel(x, y), want, "{what}: ({x}, {y})");
+		}
+	}
+}
+
+#[test]
+fn image_updates_repaint_in_order_without_layout() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let (mut doc, key) = image_page();
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
+	assert_shows(&image_frame(&mut doc, &gpu, &mut renderer, 0.0), &model, "uploaded");
+	assert!(!doc.needs_paint());
+	// Three updates before the next frame land in order: the second
+	// overlaps the first, the third covers it.
+	for region in [
+		gfx::ImageRegion { x: 3, y: 2, width: 5, height: 4 },
+		gfx::ImageRegion { x: 6, y: 4, width: 6, height: 5 },
+		gfx::ImageRegion { x: 2, y: 1, width: 7, height: 6 },
+	] {
+		let stride = (region.width as usize + 3) * 4;
+		doc.update_image(key, region, &rows(region, stride), stride);
+		patched(&mut model, region);
+	}
+	assert!(doc.needs_paint(), "an update asks for a paint");
+	doc.flush_times = stencil_ui::FlushTimes::default();
+	let img = image_frame(&mut doc, &gpu, &mut renderer, 16.0);
+	assert_eq!((doc.flush_times.restyled, doc.flush_times.laid_out), (0, 0), "no restyle or layout");
+	assert_shows(&img, &model, "updated");
+}
+
+#[test]
+fn image_updates_before_the_upload_patch_the_pending_pixels() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let (mut doc, key) = image_page();
+	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
+	let region = gfx::ImageRegion { x: 10, y: 6, width: 4, height: 3 };
+	let stride = region.width as usize * 4 + 8;
+	doc.update_image(key, region, &rows(region, stride), stride);
+	patched(&mut model, region);
+	let pending = &doc.images[&key].pending;
+	assert_eq!(pending.as_ref().map(|data| &data.bytes), Some(&model.concat()), "patched");
+	let mut renderer = gfx::Renderer::new(&gpu);
+	assert_shows(&image_frame(&mut doc, &gpu, &mut renderer, 0.0), &model, "uploaded");
+}
+
+#[test]
+fn image_updates_clip_to_the_image() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let (mut doc, key) = image_page();
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
+	// Past the bottom-right corner, before the upload: the 4 × 3 inside.
+	let region = gfx::ImageRegion { x: 12, y: 9, width: 8, height: 8 };
+	doc.update_image(key, region, &rows(region, 32), 32);
+	patched(&mut model, gfx::ImageRegion { width: 4, height: 3, ..region });
+	assert_shows(&image_frame(&mut doc, &gpu, &mut renderer, 0.0), &model, "pending");
+	// Past the top-right corner, once uploaded: the 2 × 2 inside.
+	let region = gfx::ImageRegion { x: 14, y: 0, width: 5, height: 2 };
+	doc.update_image(key, region, &rows(region, 20), 20);
+	patched(&mut model, gfx::ImageRegion { width: 2, ..region });
+	assert_shows(&image_frame(&mut doc, &gpu, &mut renderer, 16.0), &model, "uploaded");
+	// Wholly outside, or a removed image: nothing to paint.
+	let region = gfx::ImageRegion { x: 0, y: IMG[1], width: 4, height: 4 };
+	doc.update_image(key, region, &rows(region, 16), 16);
+	assert!(!doc.needs_paint(), "nothing of the region is inside");
+	doc.remove_image(key);
+	let region = gfx::ImageRegion { x: 0, y: 0, width: 4, height: 4 };
+	doc.update_image(key, region, &rows(region, 16), 16);
+	assert!(!doc.needs_paint(), "the image is gone");
 }

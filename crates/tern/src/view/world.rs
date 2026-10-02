@@ -64,6 +64,11 @@
 //! - `procs open|sort <column>|tree on|off|filter "<text>"|select
 //!   "<name>"|menu|quit [force]`: task-manager blocks (see
 //!   [`super::procs::Script`]); `state.task_manager_blocks` describes them.
+//! - `screen open|display ID|main|fit|actual|control on|off|click X Y|key
+//!   NAME|type "<text>"|wait`: screen blocks (see
+//!   [`super::screen::world::Script`]); headless runs share the synthetic
+//!   test pattern, never the real screen; `state.screen_blocks` describes
+//!   them.
 //! - `git open|select|search|loading|diff|find|pick|set|whitespace|ai|tab|
 //!   refs|dialog|menu|peek|wait …`: git blocks and the Files pane's Changes and
 //!   Refs tabs over a fixture repository or a directory (see
@@ -201,6 +206,8 @@ pub enum World {
 	File(super::fileworld::File),
 	/// Task-manager blocks: `procs …`.
 	Procs(super::procs::Script),
+	/// Screen blocks: `screen …`.
+	Screen(super::screen::world::Script),
 	/// Git blocks: `git …`.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Git(super::gitworld::Git),
@@ -397,6 +404,7 @@ impl scenario::World for World {
 			"files" => super::filesworld::Files::parse(&words(a)).map(Self::Files),
 			"file" => super::fileworld::File::parse(&words(a), fixture).map(Self::File),
 			"procs" => super::procs::Script::parse(&words(a)).map(Self::Procs),
+			"screen" => super::screen::world::Script::parse(&words(a)).map(Self::Screen),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			"git" => super::gitworld::Git::parse(&words(a), fixture).map(Self::Git),
 			"sqlite" => super::sqlite::world::Script::parse(&words(a)).map(Self::Sqlite),
@@ -542,6 +550,10 @@ impl scenario::World for World {
 				app.render();
 				return script.run(app);
 			},
+			Self::Screen(script) => {
+				app.render();
+				return script.run(app);
+			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git(command) => {
 				app.render();
@@ -635,6 +647,7 @@ impl fmt::Display for World {
 			Self::Files(command) => write!(f, "{command}"),
 			Self::File(command) => write!(f, "{command}"),
 			Self::Procs(script) => write!(f, "{script}"),
+			Self::Screen(script) => write!(f, "{script}"),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Git(command) => write!(f, "{command}"),
 			Self::Sqlite(script) => write!(f, "{script}"),
@@ -885,6 +898,11 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"file blocks",
 		),
 		(
+			"screen open|display|fit|actual|control|click|key|type|wait ...",
+			"screen blocks: open one, pick its display and modes, send its host input (headless \
+			 runs share the synthetic test pattern, never the real screen)",
+		),
+		(
 			"git open|select|search|loading|diff|find|pick|set|whitespace|ai|tab|refs|dialog|menu|\
 			 peek|wait ...",
 			"git blocks and the Files pane's Changes and Refs tabs (desktop)",
@@ -1044,6 +1062,13 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let relocation = (!headless && settings.ask_to_move)
 		.then(crate::firstrun::Relocation::current)
 		.flatten();
+	// Screen blocks in shots and `serve` share the synthetic test pattern,
+	// in this process or through an in-process daemon: never the screen
+	// these runs happen on.
+	#[cfg(not(target_os = "ios"))]
+	if headless {
+		stencil_screen::source::force_synthetic();
+	}
 	let mut session = Session::new(settings, dir, headless);
 	// Windows keep their programs in the session daemon; headless runs
 	// never touch it. iOS runs none: its panes are remote hosts'. While
@@ -1278,6 +1303,7 @@ impl Tern {
 		state["term_link"] = super::termlinks::state(self);
 		state["gate"] = super::gate::state(self);
 		state["task_manager_blocks"] = super::procs::state(self);
+		state["screen_blocks"] = super::screen::state(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		{
 			state["git_blocks"] = super::gitworld::state(self);

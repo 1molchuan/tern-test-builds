@@ -24,6 +24,8 @@ pub const SQLITE_SIZE: (f32, f32) = (480.0, 320.0);
 pub const NOTEBOOK_SIZE: (f32, f32) = (480.0, 320.0);
 /// A board `PiP`'s default outer size (a lane or two of a few cards).
 pub const BOARD_SIZE: (f32, f32) = (480.0, 340.0);
+/// A screen `PiP`'s default outer size (a 16:10 display under the toolbar).
+pub const SCREEN_SIZE: (f32, f32) = (480.0, 330.0);
 /// How many `PiPs` one owner takes before a gentle warning.
 const MANY: usize = 8;
 
@@ -88,6 +90,7 @@ pub const fn default_size(pane: &Pane) -> (f32, f32) {
 		Body::Sqlite(_) => SQLITE_SIZE,
 		Body::Notebook(_) => NOTEBOOK_SIZE,
 		Body::Board(_) => BOARD_SIZE,
+		Body::Screen(_) => SCREEN_SIZE,
 	}
 }
 

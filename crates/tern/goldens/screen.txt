@@ -1,0 +1,8 @@
+# Screen block: a terminal split with a screen block (palette: New screen
+# block) once its first frame shows: the toolbar (display, Fit, Control,
+# host · display · frame size) over the host's display, fitted and
+# letterboxed. Headless runs share the synthetic test pattern (menu bar,
+# editor, scroller and photo windows, the key strip), never the real screen.
+ready
+screen open
+shot screen

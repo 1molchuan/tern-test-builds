@@ -22,7 +22,7 @@ mod surface;
 mod timing;
 
 pub use atlas::AtlasGeometry;
-pub use image::{Image, ImageData, ImageFormat};
+pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use options::RenderOptions;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;

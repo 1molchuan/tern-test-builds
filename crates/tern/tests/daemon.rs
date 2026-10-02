@@ -2,20 +2,29 @@
 //! socket keeps a program running while no window is attached, and a window
 //! attaching again gets its screen, its scrollback and its live output; a
 //! daemon killed hard comes back from its state file. Scripts ask it what
-//! runs, read screens, type keys, follow events and wait for programs.
+//! runs, read screens, type keys, follow events and wait for programs. A
+//! window mirrors the daemon's (synthetic) display and drives it.
 #![cfg(unix)]
 
 use std::{
 	os::unix::fs::PermissionsExt as _,
 	path::{Path, PathBuf},
 	process::{Child, Command},
+	sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	},
 	thread,
 	time::{Duration, Instant},
 };
 
+use stencil_screen::{
+	Button, Buttons, FailureKind, Mods as ScreenMods,
+	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
+};
 use stencil_term::{CaptureFormat, Config, SurfaceEnv, Terminal, Theme};
 use stencil_tern::daemon::{
-	client::{Client, ConnectError, Update, Welcome},
+	client::{Client, ConnectError, ScreenSession, Update, Welcome},
 	wire::{self, ClientKind, Event, Events, Reply, Spawn, Until, encode_theme},
 };
 
@@ -139,6 +148,51 @@ fn pane(pane: u64, program: &str, args: &[&str]) -> Spawn {
 		keep_open: false,
 		prompt: None,
 	}
+}
+
+/// A screen session's mirror as a front end keeps it: one RGBA image.
+#[derive(Default)]
+struct Image {
+	/// Frame width and height.
+	size: [u32; 2],
+	/// Premultiplied RGBA rows.
+	rgba: Vec<u8>,
+}
+
+impl Image {
+	/// Takes what changed in `session`'s mirror; the newest frame it
+	/// includes, if anything changed.
+	fn update(&mut self, session: &ScreenSession) -> Option<u64> {
+		session.mirror().drain(|size, region| {
+			let width = size[0] as usize * 4;
+			if size != self.size {
+				self.size = size;
+				self.rgba = vec![0; width * size[1] as usize];
+			}
+			let row = region.rect.width as usize * 4;
+			for y in 0..region.rect.height as usize {
+				let to = (region.rect.y as usize + y) * width + region.rect.x as usize * 4;
+				let from = y * region.stride;
+				self.rgba[to..to + row].copy_from_slice(&region.pixels[from..from + row]);
+			}
+		})
+	}
+}
+
+/// Every event `session` received so far, besides `seen`, until one
+/// satisfies `want`.
+fn screen_event(
+	session: &ScreenSession,
+	seen: &mut Vec<ScreenEvent>,
+	what: &str,
+	want: impl Fn(&ScreenEvent) -> bool,
+) -> ScreenEvent {
+	eventually(what, || {
+		while let Some(event) = session.try_recv() {
+			seen.push(event);
+		}
+		seen.iter().find(|e| want(e)).cloned()
+	})
 }
 
 /// Asks `probe` until it has an answer.
@@ -465,6 +519,78 @@ fn a_second_window_sees_the_same_pane_live_and_its_input_reaches_the_program() {
 	// Each window scrolls on its own.
 	mine.scroll(3);
 	assert_eq!(theirs.screen().display_offset(), 0);
+}
+
+#[test]
+fn a_window_mirrors_the_daemons_display_drives_it_and_opens_at_most_four() {
+	let d = daemon_with("screen", &[("STENCIL_SCREEN_SOURCE", "synthetic")]);
+	let (client, _) = connect(&d.socket);
+	let wakes = Arc::new(AtomicUsize::new(0));
+	let counter = Arc::clone(&wakes);
+	client.set_wake(Arc::new(move || {
+		counter.fetch_add(1, Ordering::SeqCst);
+	}));
+	let woken = wakes.load(Ordering::SeqCst);
+
+	// The host says what it is, starts, and its frames fill the mirror off
+	// the window's thread.
+	let session = client.screen_session();
+	session.send(ScreenRequest::Open(Open::default()));
+	let mut seen = Vec::new();
+	let started = screen_event(&session, &mut seen, "the start", |e| {
+		matches!(e, ScreenEvent::Started { .. })
+	});
+	let ScreenEvent::Started { width, height, .. } = started else {
+		unreachable!()
+	};
+	assert!(
+		matches!(seen.first(), Some(ScreenEvent::Host { displays, .. }) if !displays.is_empty()),
+		"the host comes first: {seen:?}"
+	);
+	let mut image = Image::default();
+	let first = eventually("the first frame", || image.update(&session));
+	assert_eq!(image.size, [width, height]);
+	assert_eq!(session.mirror().size(), Some([width, height]));
+	assert!(image.rgba.chunks(4).any(|px| px != [0, 0, 0, 0]), "the frame drew");
+	assert!(wakes.load(Ordering::SeqCst) > woken, "screen replies wake the window");
+
+	// Input reaches the host, whose pattern draws it into a later frame.
+	let before = image.rgba.clone();
+	session.send(ScreenRequest::Ack(first));
+	let (x, y) = (f32::from(u16::try_from(width / 2).unwrap_or(1)), 2.0);
+	for buttons in [Button::Left.bit(), Buttons::default()] {
+		session.send(ScreenRequest::Pointer { x, y, buttons, mods: ScreenMods::NONE });
+	}
+	session.send(ScreenRequest::Text(String::from("tern")));
+	let later = eventually("a frame drawing the input", || {
+		image.update(&session).filter(|_| image.rgba != before)
+	});
+	assert!(later > first);
+	session.send(ScreenRequest::Ack(later));
+
+	// Dropping the session closes it: four more open, the fifth is refused.
+	drop(session);
+	let sessions: Vec<ScreenSession> = (0..5)
+		.map(|_| {
+			let session = client.screen_session();
+			session.send(ScreenRequest::Open(Open::default()));
+			session
+		})
+		.collect();
+	let refused = screen_event(&sessions[4], &mut Vec::new(), "the refusal", |e| {
+		matches!(e, ScreenEvent::Failed(_))
+	});
+	assert!(
+		matches!(&refused, ScreenEvent::Failed(f) if f.kind == FailureKind::Other),
+		"{refused:?}"
+	);
+	for session in &sessions[..4] {
+		screen_event(session, &mut Vec::new(), "another start", |e| {
+			matches!(e, ScreenEvent::Started { .. })
+		});
+	}
+	drop(sessions);
+	client.detach();
 }
 
 #[test]

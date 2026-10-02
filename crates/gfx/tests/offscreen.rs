@@ -4,8 +4,8 @@ use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
 	AtlasGeometry, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image, ImageData,
-	ImageFormat, ImageId, Layer, Paint, Radii, Rect, RenderOptions, Renderer, Sampling, Scene,
-	Shadow,
+	ImageFormat, ImageId, ImageRegion, Layer, Paint, Radii, Rect, RenderOptions, Renderer, Sampling,
+	Scene, Shadow,
 };
 
 /// Every key rasterizes to an opaque 3x3 block whose top sits 3 px above the
@@ -853,4 +853,142 @@ fn nearest_sampling_magnifies_texels_into_exact_blocks() {
 		Rgba::BLACK,
 	);
 	assert_eq!(again, img);
+}
+
+/// Size of the images the update tests rewrite.
+const IMG: [u32; 2] = [16, 12];
+
+/// The texel every update test image starts with.
+const RED8: [u8; 4] = [255, 0, 0, 255];
+
+/// Texel `(x, y)` of an update, relative to its region: opaque, distinct
+/// per position.
+const fn texel(x: u32, y: u32) -> [u8; 4] {
+	[(x * 20 + 10) as u8, (y * 30 + 5) as u8, 200, 255]
+}
+
+/// `region`'s texels as rows `stride` bytes apart, padded with bytes no
+/// texel has.
+fn rows(region: ImageRegion, stride: usize) -> Vec<u8> {
+	let mut bytes = vec![0x7f; stride * region.height as usize];
+	for y in 0..region.height {
+		for x in 0..region.width {
+			let at = y as usize * stride + x as usize * 4;
+			bytes[at..at + 4].copy_from_slice(&texel(x, y));
+		}
+	}
+	bytes
+}
+
+/// Writes `region`'s texels into `model`, an [`IMG`]-sized image.
+fn patched(model: &mut [[u8; 4]], region: ImageRegion) {
+	for y in region.y..region.y + region.height {
+		for x in region.x..region.x + region.width {
+			model[(y * IMG[0] + x) as usize] = texel(x - region.x, y - region.y);
+		}
+	}
+}
+
+/// Uploads `model`, an [`IMG`]-sized image.
+fn upload(gpu: &Gpu, renderer: &mut Renderer, model: &[[u8; 4]]) -> ImageId {
+	renderer.upload_image(gpu, &ImageData {
+		width:  IMG[0],
+		height: IMG[1],
+		format: ImageFormat::Rgba8Premul,
+		bytes:  model.concat(),
+	})
+}
+
+/// `image` drawn texel for pixel over an [`IMG`]-sized frame, inside a
+/// half-transparent layer (a cached raster) when `layered`.
+fn one_to_one(image: ImageId, layered: bool) -> Scene {
+	let rect = Rect::new(0.0, 0.0, IMG[0] as f32, IMG[1] as f32);
+	let mut scene = Scene::new();
+	if layered {
+		let mut layer = Layer::new(rect);
+		layer.opacity = 0.5;
+		scene.push_layer(layer);
+	}
+	scene.image(rect, Radii::ZERO, image, 1.0, Sampling::Nearest);
+	if layered {
+		scene.pop_layer();
+	}
+	scene
+}
+
+/// Renders `scene` into an [`IMG`]-sized frame over black.
+fn render_image(gpu: &Gpu, renderer: &mut Renderer, scene: &Scene) -> Image {
+	renderer.render_to_image(gpu, scene, &mut Blocks, IMG[0], IMG[1], 1.0, Rgba::BLACK)
+}
+
+/// Asserts `img` shows `model` pixel for pixel.
+fn assert_shows(img: &Image, model: &[[u8; 4]], what: &str) {
+	for y in 0..img.height {
+		for x in 0..img.width {
+			let want = Rgba8(model[(y * img.width + x) as usize]);
+			assert_eq!(img.pixel(x, y), want, "{what}: ({x}, {y})");
+		}
+	}
+}
+
+#[test]
+fn updating_an_image_region_redraws_exactly_its_texels() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
+	let image = upload(&gpu, &mut renderer, &model);
+	let scene = one_to_one(image, false);
+	assert_shows(&render_image(&gpu, &mut renderer, &scene), &model, "uploaded");
+	// Rows padded past the region; the same scene draws the new texels.
+	let region = ImageRegion { x: 3, y: 2, width: 5, height: 4 };
+	let stride = (region.width as usize + 3) * 4;
+	renderer.update_image(&gpu, image, region, &rows(region, stride), stride);
+	patched(&mut model, region);
+	assert_shows(&render_image(&gpu, &mut renderer, &scene), &model, "updated");
+}
+
+#[test]
+fn an_updated_image_inside_a_cached_layer_matches_a_fresh_render() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
+	let image = upload(&gpu, &mut renderer, &model);
+	let scene = one_to_one(image, true);
+	render_image(&gpu, &mut renderer, &scene);
+	let before = render_image(&gpu, &mut renderer, &scene);
+	let region = ImageRegion { x: 0, y: 4, width: 9, height: 5 };
+	let stride = region.width as usize * 4;
+	renderer.update_image(&gpu, image, region, &rows(region, stride), stride);
+	patched(&mut model, region);
+	let after = render_image(&gpu, &mut renderer, &scene);
+	assert_ne!(after, before, "the layer's raster is redrawn");
+	let mut fresh = Renderer::new(&gpu);
+	let image = upload(&gpu, &mut fresh, &model);
+	assert_eq!(after, render_image(&gpu, &mut fresh, &one_to_one(image, true)));
+}
+
+#[test]
+fn image_updates_clip_to_the_image_and_the_rows_given() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
+	let image = upload(&gpu, &mut renderer, &model);
+	let scene = one_to_one(image, false);
+	render_image(&gpu, &mut renderer, &scene);
+	// Past the bottom-right corner: the 4 × 3 texels inside.
+	let region = ImageRegion { x: 12, y: 9, width: 8, height: 8 };
+	renderer.update_image(&gpu, image, region, &rows(region, 32), 32);
+	patched(&mut model, ImageRegion { x: 12, y: 9, width: 4, height: 3 });
+	// Pixels a byte short of a third row: the two full rows.
+	let region = ImageRegion { x: 0, y: 0, width: 2, height: 5 };
+	let mut pixels = rows(region, 8);
+	pixels.truncate(3 * 8 - 1);
+	renderer.update_image(&gpu, image, region, &pixels, 8);
+	patched(&mut model, ImageRegion { height: 2, ..region });
+	// Right of the image, and a stride shorter than a row: nothing.
+	let region = ImageRegion { x: IMG[0], y: 0, width: 4, height: 4 };
+	renderer.update_image(&gpu, image, region, &rows(region, 16), 16);
+	let region = ImageRegion { x: 4, y: 4, width: 4, height: 2 };
+	renderer.update_image(&gpu, image, region, &rows(region, 16), 8);
+	assert_shows(&render_image(&gpu, &mut renderer, &scene), &model, "clipped");
 }

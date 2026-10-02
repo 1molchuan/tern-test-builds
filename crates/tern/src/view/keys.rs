@@ -40,6 +40,7 @@
 //! | With a SQLite block focused: ⌘S, ⌘Z, ⌥⌘1…4, ⌘E ⌥⌘D ⌘I, ⌘L; ⌘C ⌘V ⌘F go to its area | write, undo, areas, sheets, log (`keymap::sqlite`; `view::sqlite`) |
 //! | With a notebook block focused: Jupyter's command- and edit-mode keys (⇧↵ ⌃↵ ⌥↵ run, A B X C V D,D Z Y M R 1–6 J K L O I,I 0,0 …), ⌘S; ⌘C ⌘V ⌘F go to its cells | cells, runs, kernel (`keymap::notebook`; `view::notebook`) |
 //! | With a board block focused (outside its fields): ↑↓←→ / K J H L, ⌥ or ⇧ with them, Space X, ↵ F2, N O ⇧N ⇧O, ⌫, ⌘Z ⇧⌘Z, ⌘I I, /, V, ⇧X, Esc | select, move, mark done, edit, new, delete, undo, details, filter, view, hide done (`keymap::board`; `view::board`) |
+//! | With a screen block focused (Control on): every key Tern doesn't bind, ⌃ and ⌥ chords and unbound ⌘ ones too; ⌘C / ⌘V | goes to its host by position (`view::screen`); copy / paste on the host with its chord (⌘ on a Mac, else Ctrl), this clipboard's text going first |
 //! | ⌃⌘K | switch session (the palette's Sessions scope) |
 //! | ⌃⌘H / ⌃⌘N | switch host (the palette's Hosts scope) / add a remote host |
 //! | ⌘D / ⇧⌘D | split right / split down |
@@ -338,6 +339,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 	let cell_editor = false;
 	let board = super::board::focused(app).is_some();
+	let screen = super::screen::focused(app);
 	let grid = app
 		.ui
 		.focused()
@@ -362,7 +364,8 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Board(chord) => super::board::applies(app, *chord),
 		Action::Edit(command) => {
 			(!browser
-				&& !grid && app
+				&& !grid && !screen
+				&& app
 				.ui
 				.focused()
 				.is_some_and(|n| is_field(app, n) || app.ui.edit_context(n).is_some()))
@@ -378,16 +381,23 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::ToggleSource) => matches!(file, Some(Mode::Rendered | Mode::Source)),
 		Action::Run(Command::ToggleWrap) => file.is_some_and(Mode::is_code),
 		Action::Run(Command::NextChange | Command::PrevChange) => file.is_some(),
-		Action::Run(Command::InsertPath) => file.is_none_or(Mode::is_text) && !browser && !git,
-		// Images zoom with the font size keys.
-		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => {
-			file != Some(Mode::Image) && !sql_editor && !cell_editor
+		Action::Run(Command::InsertPath) => {
+			file.is_none_or(Mode::is_text) && !browser && !git && !screen
 		},
-		// A task-manager block copies its selected rows and finds with its filter.
-		Action::Run(Command::Copy | Command::Find) => !browser && file.is_none() && !git,
+		// Images zoom with the font size keys; a screen's host gets them.
+		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => {
+			file != Some(Mode::Image) && !sql_editor && !cell_editor && !screen
+		},
+		// A task-manager block copies its selected rows and finds with its
+		// filter; a screen block copies on its host.
+		Action::Run(Command::Copy) => !browser && file.is_none() && !git,
+		Action::Run(Command::Find) => !browser && file.is_none() && !git && !screen,
+		// A screen block pastes on its host.
+		Action::Run(Command::Paste) => {
+			!browser && file.is_none() && !procs && !git && !sqlite && !notebook && !board
+		},
 		Action::Run(
-			Command::Paste
-			| Command::PasteSelection
+			Command::PasteSelection
 			| Command::LineUp
 			| Command::LineDown
 			| Command::PageUp
@@ -399,7 +409,9 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			| Command::OpenScrollback
 			| Command::Clear
 			| Command::Restart,
-		) => !browser && file.is_none() && !procs && !git && !sqlite && !notebook && !board,
+		) => {
+			!browser && file.is_none() && !procs && !git && !sqlite && !notebook && !board && !screen
+		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(key) => git::applies(app, *key),
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
@@ -580,6 +592,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 									|| menus::close(app)
 									|| git_escape(app) || prefs::escape(app)
 									|| close_find(app)
+									|| super::tabbar::escape_chrome(app)
 							},
 							Key::Enter => !prefs::has_focus(app) && restart_ended(app),
 							_ => false,
@@ -592,7 +605,6 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		ev.prevent();
 		ev.stop();
 	}
-									|| super::tabbar::escape_chrome(app)
 }
 
 /// The document keyup listener: tracks ⌥ for the tabs' numbers and the
@@ -623,11 +635,13 @@ const fn numbers(shown: bool, key: &Key, m: Modifiers, down: bool) -> bool {
 	}
 }
 
-/// Whether `node` is a text field (a terminal's input is not one here).
+/// Whether `node` is a text field (a terminal's or a screen's input is not
+/// one here).
 fn is_field(app: &Tern, node: NodeId) -> bool {
 	app.ui.contains(node)
 		&& matches!(app.ui.node(node).tag(), Some(Tag::Input | Tag::Textarea))
 		&& !app.ui.has_class(node, "tv-input")
+		&& !app.ui.has_class(node, super::screen::INPUT_CLASS)
 }
 
 /// Runs a shortcut's action.
@@ -724,7 +738,7 @@ fn restart_ended(app: &mut Tern) -> bool {
 /// Copies pane `id`'s selection; the grid flashes it and raises its
 /// "Copied" chip. False when nothing is selected.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	if super::procs::copy(app, id) || super::board::copy(app, id) {
+	if super::procs::copy(app, id) || super::screen::copy(app, id) || super::board::copy(app, id) {
 		return true;
 	}
 	#[cfg(not(target_arch = "wasm32"))]

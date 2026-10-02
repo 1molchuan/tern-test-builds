@@ -46,6 +46,7 @@ use std::{
 use kanal::ReceiveErrorTimeout;
 use kanal::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
+use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
 	CellSize, Key, KeyAction, KeyEvent, Mods, MouseEvent, PromptStyle, ShellIntegration,
 	SpawnOptions, SurfaceEnv, TermError, Terminal, Theme,
@@ -96,6 +97,35 @@ const ID_BLOCK: u64 = 1 << 32;
 const READ_CHUNK: usize = 64 * 1024;
 /// Most Files tree sessions one client may keep open.
 const MAX_TREES: usize = 8;
+/// Most screen sharing sessions one client may keep open.
+const MAX_SCREENS: usize = 4;
+
+/// A screen sharing session the daemon hosts.
+#[cfg(not(target_os = "ios"))]
+type Screen = stencil_screen::Server;
+
+/// A screen sharing session the daemon hosts: never one on a target that
+/// cannot host ([`stencil_screen::SUPPORTED`]).
+#[cfg(target_os = "ios")]
+enum Screen {}
+
+#[cfg(target_os = "ios")]
+impl Screen {
+	/// Never starts.
+	fn start(_: stencil_screen::Wake) -> io::Result<Self> {
+		Err(io::ErrorKind::Unsupported.into())
+	}
+
+	/// Never called: there is no session.
+	fn send(&self, _: screen::Request) {
+		match *self {}
+	}
+
+	/// Never called: there is no session.
+	const fn try_recv(&self) -> Option<screen::Event> {
+		match *self {}
+	}
+}
 
 /// What the other threads tell the loop.
 enum Note {
@@ -107,6 +137,13 @@ enum Note {
 	Gone(u64),
 	/// A client's Files tree session has events ready.
 	Fs {
+		/// The client.
+		client: u64,
+		/// The session.
+		id:     u64,
+	},
+	/// A client's screen sharing session has events ready.
+	Screen {
 		/// The client.
 		client: u64,
 		/// The session.
@@ -286,6 +323,8 @@ struct Client {
 	events:   Events,
 	/// Its Files tree sessions' engines by session id.
 	fs:       HashMap<u64, Worker>,
+	/// Its screen sharing sessions by session id.
+	screens:  HashMap<u64, Screen>,
 	/// A local window that runs browser ops ([`Request::Browsers`]).
 	browsers: bool,
 	/// The window key it shows or scripts (empty: the first window).
@@ -1045,6 +1084,7 @@ impl Daemon {
 					since: 0,
 					events: Events::NONE,
 					fs: HashMap::new(),
+					screens: HashMap::new(),
 					browsers: false,
 					window: String::new(),
 				});
@@ -1056,6 +1096,7 @@ impl Daemon {
 				if let Some(mut client) = self.clients.remove(&id) {
 					tracing::info!(id, kind = ?client.kind, "daemon client detached");
 					retire(client.fs.drain().map(|(_, worker)| worker).collect());
+					retire(client.screens.drain().map(|(_, screen)| screen).collect());
 					if client.ready {
 						self.emit(&Event::ClientLeft(client.info(id)));
 					}
@@ -1077,6 +1118,7 @@ impl Daemon {
 			},
 			Note::Request(id, request) => self.request(id, request),
 			Note::Fs { client, id } => self.fs_events(client, id),
+			Note::Screen { client, id } => self.screen_events(client, id),
 			#[cfg(windows)]
 			Note::Pane(id) => self.output(id),
 		}
@@ -1289,6 +1331,7 @@ impl Daemon {
 				}
 			},
 			Request::Fs { id, request } => self.fs_request(from, id, request),
+			Request::Screen { id, request } => self.screen_request(from, id, request),
 			Request::File(request) => self.file(from, request),
 			// Scripts drive browsers; windows and remote clients do not.
 			Request::Browser { id, json } => {
@@ -1414,6 +1457,66 @@ impl Daemon {
 		};
 		while let Some(event) = worker.try_recv() {
 			let _ = c.tx.send(Arc::from(Reply::Fs { id, event }.encode()));
+		}
+	}
+
+	/// Hands client `from`'s screen sharing session `id` a request:
+	/// [`screen::Request::Open`] starts the session where this machine can
+	/// host one (at most [`MAX_SCREENS`] per client: more are refused with
+	/// [`screen::Event::Failed`]), [`screen::Request::Close`] ends it, and
+	/// anything else for a session that is not open is dropped.
+	fn screen_request(&mut self, from: u64, id: u64, request: screen::Request) {
+		let Some(client) = self.clients.get_mut(&from) else {
+			return;
+		};
+		if matches!(request, screen::Request::Close) {
+			retire(client.screens.remove(&id).into_iter().collect());
+			return;
+		}
+		if !client.screens.contains_key(&id) {
+			if !matches!(request, screen::Request::Open(_)) {
+				return;
+			}
+			let started = if client.screens.len() >= MAX_SCREENS {
+				Err(Failure::new(FailureKind::Other, "Too many screens open"))
+			} else if stencil_screen::SUPPORTED {
+				// The session's threads only nudge the loop, which forwards
+				// what they queued ([`Daemon::screen_events`]).
+				let notes = Arc::clone(&self.notes);
+				let wake = Arc::new(move || {
+					let _ = notes.send(Note::Screen { client: from, id });
+				});
+				Screen::start(wake).map_err(|e| Failure::new(FailureKind::Other, e.to_string()))
+			} else {
+				Err(Failure::new(FailureKind::Unsupported, "This machine cannot share its screen"))
+			};
+			match started {
+				Ok(session) => {
+					tracing::debug!(client = from, "daemon screen session opened");
+					client.screens.insert(id, session);
+				},
+				Err(failure) => {
+					let event = screen::Event::Failed(failure);
+					let _ = client.tx.send(Arc::from(Reply::Screen { id, event }.encode()));
+					return;
+				},
+			}
+		}
+		if let Some(session) = client.screens.get(&id) {
+			session.send(request);
+		}
+	}
+
+	/// Sends client `client` what its screen sharing session `id` queued.
+	fn screen_events(&self, client: u64, id: u64) {
+		let Some(c) = self.clients.get(&client) else {
+			return;
+		};
+		let Some(session) = c.screens.get(&id) else {
+			return;
+		};
+		while let Some(event) = session.try_recv() {
+			let _ = c.tx.send(Arc::from(Reply::Screen { id, event }.encode()));
 		}
 	}
 
@@ -1669,6 +1772,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Subscribe { .. } => "subscribe",
 		Request::Wait { .. } => "wait",
 		Request::Fs { .. } => "fs",
+		Request::Screen { .. } => "screen",
 		Request::File(_) => "file",
 		Request::Browser { .. } => "browser",
 		Request::BrowserAnswer { .. } => "browser_answer",
@@ -1932,16 +2036,17 @@ fn list(
 	}
 }
 
-/// Drops Files tree engines on a thread of their own: each joins its
-/// threads, and a folder read in progress must not hold up the loop (whose
-/// notes the engines' wakes feed).
-fn retire(workers: Vec<Worker>) {
-	if workers.is_empty() {
+/// Drops session engines (Files tree workers, screen sharing sessions) on
+/// a thread of their own: each joins its threads, and a folder read or a
+/// capture stopping must not hold up the loop (whose notes the engines'
+/// wakes feed).
+fn retire<T: Send + 'static>(engines: Vec<T>) {
+	if engines.is_empty() {
 		return;
 	}
 	let _ = thread::Builder::new()
-		.name("tern-daemon-fs-close".into())
-		.spawn(move || drop(workers));
+		.name("tern-daemon-close".into())
+		.spawn(move || drop(engines));
 }
 
 /// A poll entry waiting for input on `fd`.
@@ -2248,6 +2353,92 @@ mod tests {
 		assert_eq!(daemon.clients[&1].fs.len(), MAX_TREES - 1, "closing ends the engine");
 		daemon.note(open(9));
 		assert!(daemon.clients[&1].fs.contains_key(&9), "a closed tree frees its place");
+		daemon.note(Note::Gone(1));
+		assert!(daemon.clients.is_empty());
+	}
+
+	#[test]
+	fn a_client_keeps_at_most_four_screens_until_it_closes_them_or_leaves() {
+		stencil_screen::source::force_synthetic();
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let rx = join(&mut daemon, 1);
+		let hello = Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+		};
+		daemon.note(Note::Request(1, hello));
+		heard(&rx);
+		let ask = |id, request| Note::Request(1, Request::Screen { id, request });
+		let open = |id| ask(id, screen::Request::Open(screen::Open::default()));
+		// What `id` reports once its engine nudges the loop, until `done`.
+		let events = |daemon: &mut Daemon, id: u64, done: &dyn Fn(&screen::Event) -> bool| {
+			let mut got = Vec::new();
+			let deadline = Instant::now() + Duration::from_secs(10);
+			while !got.iter().any(done) {
+				assert!(Instant::now() < deadline, "screen {id} reported only {got:?}");
+				if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+					daemon.note(note);
+				}
+				got.extend(heard(&rx).into_iter().filter_map(|reply| match reply {
+					Reply::Screen { id: from, event } if from == id => Some(event),
+					_ => None,
+				}));
+			}
+			got
+		};
+
+		// Nothing but an open starts a session.
+		daemon.note(ask(1, screen::Request::Ack(1)));
+		assert!(daemon.clients[&1].screens.is_empty(), "an ack opens nothing");
+		for id in 1..=5 {
+			daemon.note(open(id));
+		}
+		assert_eq!(daemon.clients[&1].screens.len(), MAX_SCREENS);
+		let refused = heard(&rx);
+		assert!(
+			matches!(&refused[..], [Reply::Screen {
+				id:    5,
+				event: screen::Event::Failed(Failure { kind: FailureKind::Other, .. }),
+			}]),
+			"the fifth is refused at once: {refused:?}"
+		);
+
+		// A session answers with the host, the start and a whole frame.
+		let first = events(&mut daemon, 1, &|e| matches!(e, screen::Event::Frame { .. }));
+		let host = first.iter().position(|e| matches!(e, screen::Event::Host { .. }));
+		let started = first.iter().position(|e| matches!(e, screen::Event::Started { .. }));
+		let Some(screen::Event::Started { width, height, .. }) = started.map(|at| &first[at]) else {
+			panic!("no start before the frame: {first:?}");
+		};
+		assert!(host < started, "the host comes first: {first:?}");
+		let Some(screen::Event::Frame { seq: 1, tiles }) = first.last() else {
+			panic!("the first frame is 1: {first:?}");
+		};
+		let covered: u64 = tiles
+			.iter()
+			.map(|t| u64::from(t.rect.width) * u64::from(t.rect.height))
+			.sum();
+		assert_eq!(covered, u64::from(*width) * u64::from(*height), "the first frame covers all");
+
+		// Input reaches the host, whose pattern draws it into another frame.
+		daemon.note(ask(1, screen::Request::Ack(1)));
+		let (x, y) = (f32::from(u16::try_from(*width / 2).unwrap_or(1)), 2.0);
+		for buttons in [stencil_screen::Button::Left.bit(), stencil_screen::Buttons::default()] {
+			let mods = stencil_screen::Mods::NONE;
+			daemon.note(ask(1, screen::Request::Pointer { x, y, buttons, mods }));
+		}
+		events(&mut daemon, 1, &|e| matches!(e, screen::Event::Frame { seq: 2.., .. }));
+
+		// Closing ends the session and frees its place; leaving ends the rest.
+		daemon.note(ask(1, screen::Request::Close));
+		assert_eq!(daemon.clients[&1].screens.len(), MAX_SCREENS - 1, "closing ends it");
+		daemon.note(ask(1, screen::Request::Ack(2)));
+		assert!(!daemon.clients[&1].screens.contains_key(&1), "a closed session stays closed");
+		daemon.note(open(5));
+		assert!(daemon.clients[&1].screens.contains_key(&5), "a closed screen frees its place");
 		daemon.note(Note::Gone(1));
 		assert!(daemon.clients.is_empty());
 	}

@@ -236,6 +236,10 @@ fn paste(app: &mut Tern, to: super::Paste, text: Option<String>) {
 	let text = text.filter(|t| !t.is_empty());
 	match (to, text) {
 		(super::Paste::Pane, Some(text)) => {
+			if super::screen::paste(app, &text) {
+				app.render();
+				return;
+			}
 			#[cfg(not(target_arch = "wasm32"))]
 			if super::sqlite::paste(app, &text) {
 				app.render();
@@ -253,7 +257,10 @@ fn paste(app: &mut Tern, to: super::Paste, text: Option<String>) {
 			}
 		},
 		(super::Paste::Pane, None) => {
-			if let Some(pane) = app.session.focus_id() {
+			// A screen's host pastes what its own clipboard holds.
+			if !super::screen::paste(app, "")
+				&& let Some(pane) = app.session.focus_id()
+			{
 				super::ask::paste(app, pane, "");
 			}
 		},
@@ -387,6 +394,8 @@ impl Doc for Tern {
 			} else {
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				super::git::window_focus(self, false);
+				// Keys and buttons held on screens' hosts let go.
+				super::screen::window_blurred(self);
 				// ⌥'s release goes to whichever window has focus now.
 				tabbar::show_numbers(self, false);
 				super::termlinks::modifiers(self, stencil_ui::Modifiers::default());

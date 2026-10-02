@@ -92,6 +92,7 @@ pub mod quicklook;
 pub mod relocate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod remoteworld;
+pub mod screen;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod screenshot;
 pub mod sessions;
@@ -147,6 +148,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("prefs.css", include_str!("../../styles/prefs.css")),
 	("files.css", include_str!("../../styles/files.css")),
 	("procs.css", include_str!("../../styles/procs.css")),
+	("screen.css", include_str!("../../styles/screen.css")),
 	("sqlite.css", include_str!("../../styles/sqlite.css")),
 	("sqlite-browse.css", include_str!("../../styles/sqlite-browse.css")),
 	("sqlite-cell.css", include_str!("../../styles/sqlite-cell.css")),
@@ -541,6 +543,7 @@ impl Tern {
 		palette::poll(self);
 		file::poll(self);
 		procs::poll(self);
+		screen::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
