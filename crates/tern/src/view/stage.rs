@@ -1566,7 +1566,10 @@ pub fn tick(app: &mut Tern) -> bool {
 		// nothing to sync.
 		if let Some(pane) = session.pane_mut(view.id)
 			&& !(view.surfaces.is_empty()
-				&& pane.term.as_ref().is_none_or(|t| t.screen().surfaces().iter().len() == 0))
+				&& pane
+					.term
+					.as_ref()
+					.is_none_or(|t| t.screen().surfaces().iter().len() == 0))
 		{
 			let caption = pane.label();
 			let me = super::surface::PaneCx {

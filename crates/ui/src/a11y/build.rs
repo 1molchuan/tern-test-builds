@@ -195,7 +195,10 @@ fn spaced(n: &DomNode, tag: Tag) -> bool {
 /// Whether element `n` sets a `perspective`: it places its transformed
 /// children by its size, so its own move or resize moves them.
 fn perspective(n: &DomNode) -> bool {
-	n.style.computed.px_opt(Property::Perspective, 0.0).is_some()
+	n.style
+		.computed
+		.px_opt(Property::Perspective, 0.0)
+		.is_some()
 }
 
 /// Whether exposed node `node` says nothing of its own to an assistive
@@ -235,7 +238,11 @@ impl Moved {
 
 	/// Whether child `c` refreshes.
 	const fn child(self, c: &DomNode) -> bool {
-		if c.layout.has_box { self.boxes } else { self.inline }
+		if c.layout.has_box {
+			self.boxes
+		} else {
+			self.inline
+		}
 	}
 }
 

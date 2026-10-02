@@ -187,7 +187,9 @@ fn fit_menu<A: HasUi>(cx: &mut Cx<'_, A>, pf: &mut Pf) {
 	let ui = &mut *cx.ui;
 	let open = editing_row(&pf.editing)
 		.and_then(|id| pf.rows.get(id))
-		.and_then(|&(row, _)| Some((find_class(ui, row, "pf-menu")?, find_class(ui, row, "pf-lbl")?)));
+		.and_then(|&(row, _)| {
+			Some((find_class(ui, row, "pf-menu")?, find_class(ui, row, "pf-lbl")?))
+		});
 	let Some((menu, lbl)) = open else {
 		pf.menu = None;
 		return;
@@ -195,7 +197,10 @@ fn fit_menu<A: HasUi>(cx: &mut Cx<'_, A>, pf: &mut Pf) {
 	let Some(pop) = ui.parent(menu) else { return };
 	let (pop, lbl) = (ui.rect(pop), ui.rect(lbl));
 	let room = cx.st.css(pop.x + pop.w - lbl.x).floor();
-	if pf.menu.is_some_and(|(m, r)| m == menu && (r - room).abs() < 0.5) {
+	if pf
+		.menu
+		.is_some_and(|(m, r)| m == menu && (r - room).abs() < 0.5)
+	{
 		return;
 	}
 	pf.menu = Some((menu, room));

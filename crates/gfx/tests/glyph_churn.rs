@@ -3,8 +3,8 @@
 use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	AtlasGeometry, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image, Layer, Paint,
-	Rect, Renderer, Scene,
+	AtlasGeometry, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, Image, Layer, Paint, Rect,
+	Renderer, Scene,
 };
 
 struct Glyphs;
@@ -116,8 +116,7 @@ fn reused_glyph_runs_follow_their_evicted_glyphs() {
 			if !churn_first {
 				row(&mut scene, 1, frame + 1);
 			}
-			let image =
-				renderer.render_to_image(&gpu, &scene, &mut Glyphs, 112, 56, 1.0, Rgba::WHITE);
+			let image = renderer.render_to_image(&gpu, &scene, &mut Glyphs, 112, 56, 1.0, Rgba::WHITE);
 			assert_row(&image, frame, 0, 0, 0);
 			assert_row(&image, frame, 1, frame + 1, 0);
 		}

@@ -723,10 +723,9 @@ impl Plan {
 						Item::Box { node: na, geo: ga, run: ra },
 						Item::Box { node: nb, geo: gb, run: rb },
 					) => na == nb && ra == rb && geo(&mut iso, self, other, ga, gb),
-					(
-						Item::Scrollbar { node: na, geo: ga },
-						Item::Scrollbar { node: nb, geo: gb },
-					) => na == nb && geo(&mut iso, self, other, ga, gb),
+					(Item::Scrollbar { node: na, geo: ga }, Item::Scrollbar { node: nb, geo: gb }) => {
+						na == nb && geo(&mut iso, self, other, ga, gb)
+					},
 					_ => false,
 				})
 	}
@@ -1120,12 +1119,18 @@ impl Plan {
 	/// Emits stacking context `node` whose untransformed geometry is `outer`,
 	/// copying its part of the last order when `reuse` and it is unmarked.
 	fn context(&mut self, doc: &Document, node: NodeId, outer: u32, reuse: bool) {
-		let mut rec = *self.recs.get(node).expect("the walk recorded the context it placed");
+		let mut rec = *self
+			.recs
+			.get(node)
+			.expect("the walk recorded the context it placed");
 		let items = index(self.items.len());
 		let steps = index(self.steps.len());
 		let esc = index(self.escapes.len());
 		let old = if reuse {
-			self.ctx.old.map(|[i, s, e]| [i + rec.items, s + rec.steps, e + rec.esc])
+			self
+				.ctx
+				.old
+				.map(|[i, s, e]| [i + rec.items, s + rec.steps, e + rec.esc])
 		} else {
 			None
 		};
@@ -1331,7 +1336,11 @@ impl Plan {
 		if !n.layout.has_box {
 			rec.by_node = NONE;
 			self.recs.insert(node, rec);
-			let base = if reuse { base } else { Base { old: None, ..base } };
+			let base = if reuse {
+				base
+			} else {
+				Base { old: None, ..base }
+			};
 			for &c in doc.children(node) {
 				self.collect(doc, c, parent, clip, lists, target, base);
 			}
@@ -1441,7 +1450,9 @@ impl Plan {
 				let mut part = self.vecs.pop().unwrap_or_default();
 				part.clear();
 				part.extend_from_slice(&self.old_items[start as usize..(start + len) as usize]);
-				lists.zero.push(Entry::Positioned { node: esc.node, items: part });
+				lists
+					.zero
+					.push(Entry::Positioned { node: esc.node, items: part });
 			}
 		}
 	}
@@ -1700,8 +1711,11 @@ mod tests {
 				},
 				5 => doc.set_style_prop(pick(&mut rng), "z-index", Z[rng.below(Z.len())]),
 				_ => {
-					let scrollers: Vec<_> =
-						nodes.iter().copied().filter(|&n| doc.has_class(n, "scroll")).collect();
+					let scrollers: Vec<_> = nodes
+						.iter()
+						.copied()
+						.filter(|&n| doc.has_class(n, "scroll"))
+						.collect();
 					if let Some(&s) = scrollers.get(rng.below(scrollers.len().max(1))) {
 						doc.set_scroll(s, 0.0, rng.below(80) as f32);
 					}

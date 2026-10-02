@@ -300,7 +300,11 @@ fn unquote(name: &str) -> String {
 		let mut out = String::with_capacity(name.len());
 		let mut chars = name.chars();
 		while let Some(c) = chars.next() {
-			out.push(if c == '\\' { chars.next().unwrap_or(c) } else { c });
+			out.push(if c == '\\' {
+				chars.next().unwrap_or(c)
+			} else {
+				c
+			});
 		}
 		out
 	} else {
@@ -324,7 +328,11 @@ fn shell_word(word: &str) -> Option<String> {
 			'"' => loop {
 				match chars.next()? {
 					'"' => break,
-					'\\' if chars.peek().is_some_and(|n| matches!(n, '"' | '\\' | '$' | '`')) => {
+					'\\'
+						if chars
+							.peek()
+							.is_some_and(|n| matches!(n, '"' | '\\' | '$' | '`')) =>
+					{
 						out.extend(chars.next());
 					},
 					c => out.push(c),
@@ -611,8 +619,12 @@ fn cell_start(row: &[Glyph], c: usize, quoted: bool) -> Option<(usize, usize)> {
 fn grid<'l>(lines: &[&'l OutputLine], across: bool) -> Option<Vec<(&'l OutputLine, Range<usize>)>> {
 	let rows: Vec<_> = lines.iter().map(|l| layout(&l.text)).collect();
 	let quoted = lines.iter().zip(&rows).any(|(l, r)| {
-		r.iter()
-			.any(|x| x.start && ["'", "\"", "$'"].iter().any(|q| l.text[x.byte..].starts_with(q)))
+		r.iter().any(|x| {
+			x.start
+				&& ["'", "\"", "$'"]
+					.iter()
+					.any(|q| l.text[x.byte..].starts_with(q))
+		})
 	});
 	let ended = |row: &[Glyph], c: usize| row.last().is_none_or(|x| x.col < c);
 	let mut candidates: Vec<usize> = rows.iter().flat_map(|r| r.iter().map(|x| x.col)).collect();
@@ -654,7 +666,10 @@ fn grid<'l>(lines: &[&'l OutputLine], across: bool) -> Option<Vec<(&'l OutputLin
 				.unwrap_or(line.text.len());
 			let cell = line.text[start..end].trim_end();
 			let run_together = row.windows(3).any(|w| {
-				w[2].start && w[0].blank && w[1].blank && (start + 1..start + cell.len()).contains(&w[2].byte)
+				w[2].start
+					&& w[0].blank
+					&& w[1].blank
+					&& (start + 1..start + cell.len()).contains(&w[2].byte)
 			});
 			if run_together {
 				return None;
@@ -1902,22 +1917,33 @@ mod tests {
 			names.sort();
 			names
 		};
-		assert_eq!(
-			names(include_str!("../tests/fixtures/files/gls_short_quoted.txt")),
-			["Paradox Interactive", "docs", "package.json", "readme-link", "src"]
-		);
-		assert_eq!(
-			names(include_str!("../tests/fixtures/files/gls_short_quoted_rows.txt")),
-			["Paradox Interactive", "big.bin", "docs", "my notes.txt", "readme-link", "src"]
-		);
-		assert_eq!(
-			names(include_str!("../tests/fixtures/files/gls_short_escape.txt")),
-			["Paradox Interactive", "docs", "package.json", "src"]
-		);
-		assert_eq!(
-			names(include_str!("../tests/fixtures/files/gls_short_apostrophe.txt")),
-			["Bob's notes", "a\"b'c", "docs", "tab\there"]
-		);
+		assert_eq!(names(include_str!("../tests/fixtures/files/gls_short_quoted.txt")), [
+			"Paradox Interactive",
+			"docs",
+			"package.json",
+			"readme-link",
+			"src"
+		]);
+		assert_eq!(names(include_str!("../tests/fixtures/files/gls_short_quoted_rows.txt")), [
+			"Paradox Interactive",
+			"big.bin",
+			"docs",
+			"my notes.txt",
+			"readme-link",
+			"src"
+		]);
+		assert_eq!(names(include_str!("../tests/fixtures/files/gls_short_escape.txt")), [
+			"Paradox Interactive",
+			"docs",
+			"package.json",
+			"src"
+		]);
+		assert_eq!(names(include_str!("../tests/fixtures/files/gls_short_apostrophe.txt")), [
+			"Bob's notes",
+			"a\"b'c",
+			"docs",
+			"tab\there"
+		]);
 	}
 
 	#[test]

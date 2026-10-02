@@ -393,10 +393,7 @@ fn sync_stack(app: &mut Tern) {
 	let title = match (&me, names.is_empty()) {
 		(Some(me), true) => format!("Signed in to Stencil as {me}"),
 		(Some(me), false) => {
-			format!(
-				"Signed in to Stencil as {me} · Also attached to this host: {}",
-				names.join(", ")
-			)
+			format!("Signed in to Stencil as {me} · Also attached to this host: {}", names.join(", "))
 		},
 		(None, _) => format!("Also attached to this host: {}", names.join(", ")),
 	};

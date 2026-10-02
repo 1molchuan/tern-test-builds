@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use stencil_surface::{Chat, EditOp, Env, Hosts, Output, View};
 use stencil_term::{Config, Screen};
 use stencil_ui::{
-	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior,
-	Tag, Ui,
+	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
+	Ui,
 	css::{Keyword, Property},
 };
 
@@ -558,15 +558,19 @@ fn blocks_scrolled_back_into_the_window_skip_their_arrival() {
 		 .sf-main>[data-role=probe]{animation:arrive 1s both}",
 		stencil_surface::END_LINE + 1,
 	);
-	let block = |i: usize| {
-		json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}"), "role": "probe"}})
-	};
+	let block = |i: usize| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}"), "role": "probe"}});
 	let blocks: Vec<Value> = (0..200).map(block).collect();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
 	let opacity = |pane: &mut Pane, id: &str| {
 		pane.app.ui.flush();
 		let el = pane.el(id).expect("mounted");
-		pane.app.ui.node(el).style.computed.number(Property::Opacity)
+		pane
+			.app
+			.ui
+			.node(el)
+			.style
+			.computed
+			.number(Property::Opacity)
 	};
 	pane.sync(Some((0.0, 300.0)));
 	assert_eq!(opacity(&mut pane, "t0"), Some(0.0), "a first mount arrives");
@@ -1756,7 +1760,9 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 	let mut pane = Pane::new();
 	let items = |cost: f64| -> Vec<Value> {
 		(0..60)
-			.map(|i| json!({"id": format!("a{i}"), "label": format!("Agent {i}"), "facts": {"cost": cost}}))
+			.map(
+				|i| json!({"id": format!("a{i}"), "label": format!("Agent {i}"), "facts": {"cost": cost}}),
+			)
 			.collect()
 	};
 	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
@@ -1773,7 +1779,10 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 			.find(|id| ui.is_attached(*id) && ui.has_class(*id, "pk-scroll"))
 			.expect("the list is drawn")
 	};
-	pane.app.ui.scroll_to(list, 0.0, 600.0, ScrollBehavior::Instant);
+	pane
+		.app
+		.ui
+		.scroll_to(list, 0.0, 600.0, ScrollBehavior::Instant);
 	pane.sync(None);
 	let top = pane.app.ui.node(list).scroll[1];
 	assert!(top > 0.0, "the list scrolls");

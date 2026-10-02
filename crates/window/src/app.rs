@@ -88,10 +88,10 @@ pub trait App: Doc + Sized {
 	/// file-type icon, the Linux window and desktop-entry icon. `None`: the
 	/// system's generic one.
 	const ICON: Option<&'static AppIcon> = None;
-	/// Privacy usage descriptions (`#[app(usage = [("NSMicrophoneUsageDescription",
-	/// "…")])]`): `(Info.plist key, reason)` pairs `<app> bundle` writes so
-	/// macOS can prompt for the resource on behalf of the app and its child
-	/// processes. None by default.
+	/// Privacy usage descriptions (`#[app(usage =
+	/// [("NSMicrophoneUsageDescription", "…")])]`): `(Info.plist key, reason)`
+	/// pairs `<app> bundle` writes so macOS can prompt for the resource on
+	/// behalf of the app and its child processes. None by default.
 	const USAGE: &'static [(&'static str, &'static str)] = &[];
 	/// The URL schemes and file types the app handles: registered by
 	/// `<app> register` and
@@ -140,8 +140,8 @@ pub trait App: Doc + Sized {
 
 	/// The app's identity: [`App::ID`] (else `so.stencil.<NAME>` with
 	/// characters other than ASCII letters, digits and `-` as `-`) and
-	/// [`App::DISPLAY_NAME`], [`App::ICON`] and [`App::USAGE`]. The command line sets it
-	/// ([`stencil_platform::set_app_identity`]) before anything else.
+	/// [`App::DISPLAY_NAME`], [`App::ICON`] and [`App::USAGE`]. The command line
+	/// sets it ([`stencil_platform::set_app_identity`]) before anything else.
 	fn identity() -> AppIdentity {
 		let id = Self::ID.map_or_else(
 			|| {

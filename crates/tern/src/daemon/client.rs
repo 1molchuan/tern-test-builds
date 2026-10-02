@@ -711,8 +711,13 @@ impl Client {
 		stream.set_read_timeout(Some(HANDSHAKE))?;
 		wire::write_frame(
 			&mut stream,
-			&Request::Hello { version: wire::VERSION, identity: None, kind, window: window.to_owned() }
-				.encode(),
+			&Request::Hello {
+				version: wire::VERSION,
+				identity: None,
+				kind,
+				window: window.to_owned(),
+			}
+			.encode(),
 		)?;
 		let malformed = |_| io::Error::new(io::ErrorKind::InvalidData, "malformed daemon message");
 		let first = Reply::decode(&wire::read_frame(&mut stream)?).map_err(malformed)?;

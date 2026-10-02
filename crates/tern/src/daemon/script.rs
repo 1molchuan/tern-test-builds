@@ -632,10 +632,12 @@ impl Script {
 		let tab = self.id();
 		let pane = self.start(launch, String::from("~"));
 		let block = pane.id;
-		self
-			.structure
-			.spaces
-			.push(SavedSpace { id: session, name: name.to_owned(), locked: false, note: None });
+		self.structure.spaces.push(SavedSpace {
+			id:     session,
+			name:   name.to_owned(),
+			locked: false,
+			note:   None,
+		});
 		self.structure.open_tab(session, tab, pane);
 		self.commit(true, &[])?;
 		Ok(Created { session, tab, block })
@@ -1050,10 +1052,12 @@ impl Script {
 			return space;
 		}
 		let id = self.id();
-		self
-			.structure
-			.spaces
-			.push(SavedSpace { id, name: String::from(DEFAULT_SPACE), locked: false, note: None });
+		self.structure.spaces.push(SavedSpace {
+			id,
+			name: String::from(DEFAULT_SPACE),
+			locked: false,
+			note: None,
+		});
 		id
 	}
 

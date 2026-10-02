@@ -251,8 +251,8 @@ impl Gpu {
 		// accident and makes every frame slow, so say so.
 		if info.software {
 			eprintln!(
-				"stencil-gfx: software rendering on {info}: no usable GPU driver, so every frame \
-				 is drawn on the CPU (on Linux, install Mesa's Vulkan driver for the GPU)"
+				"stencil-gfx: software rendering on {info}: no usable GPU driver, so every frame is \
+				 drawn on the CPU (on Linux, install Mesa's Vulkan driver for the GPU)"
 			);
 		}
 		// The GL fallback is slower than Vulkan on the same GPU and easy to

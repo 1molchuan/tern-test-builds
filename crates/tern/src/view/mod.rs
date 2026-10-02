@@ -400,7 +400,11 @@ impl Tern {
 			return;
 		}
 		self.ui.rubber_band = self.session.settings.overscroll;
-		let reduce = self.session.settings.reduce_motion.applies(self.system_motion);
+		let reduce = self
+			.session
+			.settings
+			.reduce_motion
+			.applies(self.system_motion);
 		self.ui.set_reduced_motion(reduce);
 		self.apply_theme();
 		shell::sync(self);

@@ -9,9 +9,8 @@ use crate::{
 	profile,
 	session::hosts,
 	settings::{
-		self, AgentPlacement, AutoSave, BlockKind, ConfirmClose, CrossSessionClick, DEFAULT_AGENT, LinkClick,
-		LinkTarget, Msaa,
-		Permission, TabDir,
+		self, AgentPlacement, AutoSave, BlockKind, ConfirmClose, CrossSessionClick, DEFAULT_AGENT,
+		LinkClick, LinkTarget, Msaa, Permission, TabDir,
 	},
 	view::{
 		commands::Command,
@@ -68,7 +67,8 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Agent opens",
-		"Where a new agent block goes. Replace takes the tab's only pane when it is a shell idle at its prompt, and splits otherwise.",
+		"Where a new agent block goes. Replace takes the tab's only pane when it is a shell idle at \
+		 its prompt, and splits otherwise.",
 		&[
 			(AgentPlacement::Split, "Split"),
 			(AgentPlacement::ReplaceIfAlone, "Replace"),
@@ -547,9 +547,9 @@ pub fn sessions(app: &mut Tern) {
 		app,
 		sec,
 		"Confirm before closing",
-		"Closing a block, tab or session ends its programs. Running programs asks only when one \
-		 is busy (a command, an agent mid-turn, an editor); idle shells and agents close at \
-		 once. A locked session refuses to close either way.",
+		"Closing a block, tab or session ends its programs. Running programs asks only when one is \
+		 busy (a command, an agent mid-turn, an editor); idle shells and agents close at once. A \
+		 locked session refuses to close either way.",
 		&[
 			(ConfirmClose::Never, "Never"),
 			(ConfirmClose::RunningPrograms, "Running programs"),
@@ -626,8 +626,8 @@ fn rendering(app: &mut Tern) {
 			);
 		}
 		let hint = if gpu.software {
-			"Glass, blurs and animation cost CPU time. On Linux, install Mesa's Vulkan driver for \
-			 the GPU; the Solid material spares the window's blur."
+			"Glass, blurs and animation cost CPU time. On Linux, install Mesa's Vulkan driver for the \
+			 GPU; the Solid material spares the window's blur."
 		} else {
 			"The GPU and graphics API the window draws with."
 		};

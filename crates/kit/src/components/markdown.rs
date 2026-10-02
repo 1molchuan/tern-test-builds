@@ -1076,8 +1076,14 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			.set_style(svg, format!("width:{}em;height:{total}em", math.width));
 		self.ui.set_attr(svg, "role", "img");
 		self.ui.set_attr(svg, "aria-label", tex.to_owned());
-		let fence = if matches!(style, Style::Display) { "$$" } else { "$" };
-		self.ui.set_attr(svg, "data-copy", format!("{fence}{tex}{fence}"));
+		let fence = if matches!(style, Style::Display) {
+			"$$"
+		} else {
+			"$"
+		};
+		self
+			.ui
+			.set_attr(svg, "data-copy", format!("{fence}{tex}{fence}"));
 		for shape in &math.shapes {
 			let path = self.el(svg, Tag::Path, &[]);
 			self.ui.set_attr(path, "d", shape.d.clone());

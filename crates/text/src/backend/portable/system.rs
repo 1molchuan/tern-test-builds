@@ -19,8 +19,8 @@ use smallvec::SmallVec;
 
 use super::FaceHandle;
 use crate::fonts::{
-	Face, FaceId, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI, emoji_presentation,
-	family_key, has_color_tables, weight_distance,
+	Face, FaceId, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI, emoji_presentation, family_key,
+	has_color_tables, weight_distance,
 };
 
 /// Whether the target has platform font directories to scan: Windows, Linux

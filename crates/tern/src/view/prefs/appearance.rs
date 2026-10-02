@@ -78,7 +78,8 @@ pub fn build(app: &mut Tern) {
 		app,
 		sec,
 		"Reduce motion",
-		"Stills animations, the effort fire and the running pulses; programs drop their own motion too.",
+		"Stills animations, the effort fire and the running pulses; programs drop their own motion \
+		 too.",
 		&[(ReduceMotion::System, "System"), (ReduceMotion::On, "On"), (ReduceMotion::Off, "Off")],
 		|s| s.reduce_motion,
 		|s, v| s.reduce_motion = v,

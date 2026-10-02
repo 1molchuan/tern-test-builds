@@ -494,7 +494,12 @@ mod tests {
 		let deadline = Instant::now() + Duration::from_secs(10);
 		loop {
 			let _ = app.session.poll();
-			if app.session.focused().and_then(|p| p.term.as_ref()).is_some_and(&done) {
+			if app
+				.session
+				.focused()
+				.and_then(|p| p.term.as_ref())
+				.is_some_and(&done)
+			{
 				return;
 			}
 			assert!(Instant::now() < deadline, "never: {what}");
@@ -520,6 +525,8 @@ mod tests {
 			t.screen().scrollback_text().contains("^[[200~^[[201~")
 		});
 		paste(&mut app, super::super::Paste::Pane, Some(String::from("hi")));
-		until(&mut app, "the text pasted", |t| t.screen().scrollback_text().contains("^[[200~hi^[[201~"));
+		until(&mut app, "the text pasted", |t| {
+			t.screen().scrollback_text().contains("^[[200~hi^[[201~")
+		});
 	}
 }

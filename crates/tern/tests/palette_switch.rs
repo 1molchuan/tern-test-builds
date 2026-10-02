@@ -30,7 +30,13 @@ fn switching_sessions_from_a_file_block_sticks() {
 	let mut session = hermetic::session("palette-switch");
 	let viewport = Viewport { width: 1200.0, height: 800.0, scale: 1.0 };
 	session
-		.open("palette-switch", std::env::temp_dir().join("stencil-palette-switch"), viewport, false, "")
+		.open(
+			"palette-switch",
+			std::env::temp_dir().join("stencil-palette-switch"),
+			viewport,
+			false,
+			"",
+		)
 		.expect("tern boots");
 	for line in [
 		"window-focus on",

@@ -970,7 +970,10 @@ fn apply_mask(
 		let Some(mut lum) = tiny_skia::PixmapMut::from_bytes(lum, w, h) else {
 			return;
 		};
-		if clip.as_ref().is_some_and(|c| c.width() == w && c.height() == h) {
+		if clip
+			.as_ref()
+			.is_some_and(|c| c.width() == w && c.height() == h)
+		{
 			if let Some(c) = clip.as_mut() {
 				c.clear();
 			}
@@ -983,7 +986,12 @@ fn apply_mask(
 			sc.path.rect(0.0, 0.0, 1.0, 1.0, 0.0, 0.0);
 			sc.path.transform(&(dev * mask.region));
 			if let Some(sp) = skia_path(&sc.path) {
-				clip.fill_path(&sp, tiny_skia::FillRule::Winding, true, tiny_skia::Transform::identity());
+				clip.fill_path(
+					&sp,
+					tiny_skia::FillRule::Winding,
+					true,
+					tiny_skia::Transform::identity(),
+				);
 			}
 		}
 		let content = dev * mask.content;
@@ -993,7 +1001,8 @@ fn apply_mask(
 		let lum = bytemuck::cast_slice::<u8, PremulRgba8>(lum.data_mut());
 		let pixels = bytemuck::cast_slice_mut::<u8, PremulRgba8>(pix.data_mut());
 		for (px, &PremulRgba8([r, g, b, _])) in pixels.iter_mut().zip(lum) {
-			// SVG `luminanceToAlpha` of premultiplied sRGB (alpha already applied).
+			// SVG `luminanceToAlpha` of premultiplied sRGB (alpha already
+			// applied).
 			let y = 0.2125 * f32::from(r) + 0.7154 * f32::from(g) + 0.0721 * f32::from(b);
 			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=255")]
 			let v = (f32::from(px.0[3]) * y / 255.0).round().clamp(0.0, 255.0) as u8;

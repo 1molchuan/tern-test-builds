@@ -578,7 +578,10 @@ impl Daemon {
 	fn broadcast(&self, reply: &Reply, skip: Option<u64>, window: &str) {
 		let mut frame: Option<Arc<[u8]>> = None;
 		for (&id, client) in &self.clients {
-			if client.ready && client.kind != ClientKind::Cli && client.window == window && Some(id) != skip
+			if client.ready
+				&& client.kind != ClientKind::Cli
+				&& client.window == window
+				&& Some(id) != skip
 			{
 				let frame = frame.get_or_insert_with(|| Arc::from(reply.encode()));
 				let _ = client.tx.send(Arc::clone(frame));
@@ -849,7 +852,11 @@ impl Daemon {
 			.flat_map(|(window, layout)| pane_ids(layout).into_iter().map(|id| (id, window.as_str())))
 			.collect();
 		for pane in saved.panes {
-			let window = owners.get(&pane.pane).copied().unwrap_or_default().to_owned();
+			let window = owners
+				.get(&pane.pane)
+				.copied()
+				.unwrap_or_default()
+				.to_owned();
 			let seed = state::seed(&pane, profile::config(self.theme));
 			let relaunch =
 				state::relaunch(&pane.program, &pane.args, pane.omp_session_file.as_deref());
@@ -1196,9 +1203,8 @@ impl Daemon {
 				{
 					let window = self.window_of(from);
 					let Self { relay, clients, focused, .. } = self;
-					let (to, reply) = relay.ask(from, id, json, |pinned| {
-						browser_window(clients, &window, *focused, pinned)
-					});
+					let (to, reply) = relay
+						.ask(from, id, json, |pinned| browser_window(clients, &window, *focused, pinned));
 					self.send(to, &reply);
 				}
 			},
@@ -1960,8 +1966,12 @@ mod tests {
 	fn hellos_are_checked_and_only_the_network_service_names_a_remote_client() {
 		let (_wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
-		let hello =
-			|version, identity, kind| Request::Hello { version, identity, kind, window: String::new() };
+		let hello = |version, identity, kind| Request::Hello {
+			version,
+			identity,
+			kind,
+			window: String::new(),
+		};
 		// Another protocol version is refused and forgotten.
 		let old = join(&mut daemon, 1);
 		daemon.note(Note::Request(1, hello(wire::VERSION + 1, None, ClientKind::Window)));

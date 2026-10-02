@@ -225,8 +225,8 @@ mod tests {
 	fn entries_name_the_themed_icon_and_window_class() {
 		static ICON: crate::AppIcon = crate::AppIcon { png: &[], icns: &[], ico: &[] };
 		let mut app = AppIdentity {
-			id:   String::from("so.stencil.tern"),
-			name: String::from("Tern"),
+			id:    String::from("so.stencil.tern"),
+			name:  String::from("Tern"),
 			icon:  Some(&ICON),
 			usage: &[],
 		};

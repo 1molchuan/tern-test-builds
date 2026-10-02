@@ -52,14 +52,17 @@ pub fn mount(app: &mut Tern) {
 	vtabs::mount_list(app, side);
 	vtabs::mount_filter(app, side);
 	let body = app.ui.body();
-	app.ui.on(body, EventKind::PointerMove, |app: &mut Tern, ev: &mut Event| {
-		pointer(app, Some(ev.x));
-	});
-	app.ui.on(body, EventKind::PointerLeave, |app: &mut Tern, _: &mut Event| {
-		pointer(app, None);
-	});
+	app.ui
+		.on(body, EventKind::PointerMove, |app: &mut Tern, ev: &mut Event| {
+			pointer(app, Some(ev.x));
+		});
+	app.ui
+		.on(body, EventKind::PointerLeave, |app: &mut Tern, _: &mut Event| {
+			pointer(app, None);
+		});
 	for kind in [EventKind::FocusIn, EventKind::FocusOut] {
-		app.ui.on(body, kind, |app: &mut Tern, _: &mut Event| sync(app));
+		app.ui
+			.on(body, kind, |app: &mut Tern, _: &mut Event| sync(app));
 	}
 }
 

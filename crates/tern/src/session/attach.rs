@@ -738,10 +738,12 @@ impl Session {
 			.unwrap_or(self.spaces.len());
 		self.spaces.retain(|x| host_of(x.id) != host);
 		let at = at.min(self.spaces.len());
-		let spaces = s
-			.spaces
-			.into_iter()
-			.map(|x| Space { id: tag(x.id), name: x.name, locked: x.locked, note: x.note });
+		let spaces = s.spaces.into_iter().map(|x| Space {
+			id:     tag(x.id),
+			name:   x.name,
+			locked: x.locked,
+			note:   x.note,
+		});
 		self.spaces.splice(at..at, spaces);
 		self.tabs.retain(|t| host_of(t.id) != host);
 		self.files.pins.retain(|&id, _| host_of(id) != host);
@@ -1301,15 +1303,27 @@ mod tests {
 		ids.dedup();
 		let mut want: Vec<String> = [&session, &shown(&s, block).expect("note")]
 			.iter()
-			.map(|f| crate::files::wire::note_id(f.path.to_str().unwrap()).unwrap().to_owned())
+			.map(|f| {
+				crate::files::wire::note_id(f.path.to_str().unwrap())
+					.unwrap()
+					.to_owned()
+			})
 			.collect();
 		want.sort();
 		assert_eq!(ids, want, "reconcile keeps both notes");
 
 		let back: Structure = serde_json::from_str(&json).expect("structure parses");
-		let space = back.spaces.iter().find(|x| x.id == native(s.space)).and_then(|x| x.note.as_deref());
+		let space = back
+			.spaces
+			.iter()
+			.find(|x| x.id == native(s.space))
+			.and_then(|x| x.note.as_deref());
 		assert_eq!(space, session.path.to_str());
-		let pane = back.panes.iter().find(|p| p.id == native(shell)).and_then(|p| p.note.clone());
+		let pane = back
+			.panes
+			.iter()
+			.find(|p| p.id == native(shell))
+			.and_then(|p| p.note.clone());
 		assert!(pane.is_some());
 		assert_eq!(pane, s.pane(shell).and_then(|p| p.note.clone()));
 		let old = r#"{"id":1,"name":"work"}"#;

@@ -290,8 +290,8 @@ pub(super) fn tailnet_identity(
 		return Err(String::from("not a Tailscale connection the policy lets in"));
 	}
 	let who = tailscale::whois(peer)?;
-	let account = crate::login_env::Account::current()
-		.ok_or("this user has no password database entry")?;
+	let account =
+		crate::login_env::Account::current().ok_or("this user has no password database entry")?;
 	if !policy.allows(Method::Tailscale, &who.principal, &account.name, account.uid) {
 		return Err(format!("tailscale identity {} may not act as {}", who.principal, account.name));
 	}

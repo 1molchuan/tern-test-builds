@@ -1,7 +1,7 @@
 //! Hosts: this Mac and the remote hosts whose sessions join the window
 //! (connection, who acts there, rename / trust / retry / disconnect), saved
-//! hosts not connected now (rename / connect), and the host keys Tern pinned (trust on first use,
-//! `daemon::remote::KnownHosts`), each forgettable.
+//! hosts not connected now (rename / connect), and the host keys Tern pinned
+//! (trust on first use, `daemon::remote::KnownHosts`), each forgettable.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;

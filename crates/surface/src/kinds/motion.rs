@@ -260,7 +260,11 @@ fn paint_spindle(start: &Cell<Option<f64>>, cx: &mut PaintCx<'_>) {
 	if r.w <= 0.0 || r.h <= 0.0 || s <= 0.0 {
 		return;
 	}
-	let frame = if cx.style.var("--sf-spindle").is_some_and(|v| v.trim() == "still") {
+	let frame = if cx
+		.style
+		.var("--sf-spindle")
+		.is_some_and(|v| v.trim() == "still")
+	{
 		start.set(None);
 		0
 	} else {
@@ -293,7 +297,11 @@ fn paint_spindle(start: &Cell<Option<f64>>, cx: &mut PaintCx<'_>) {
 	let (x0, fx) = snap(r.x.mul_add(s, (r.w * s - vw * k) * 0.5));
 	let (y0, fy) = snap(r.y.mul_add(s, (r.h * s - vh * k) * 0.5));
 	// A pixel of margin around the view box for antialiasing.
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "small positive sizes")]
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "small positive sizes"
+	)]
 	let size = [vw.mul_add(k, fx).ceil() as u32 + 2, vh.mul_add(k, fy).ceil() as u32 + 2];
 	let color = cx.style.color(Property::Color).0;
 	let mut h = FxHasher::default();
@@ -345,7 +353,13 @@ fn diamond(cy: f32, a: f32) -> [(f32, f32); 4] {
 /// the layer's unturned mask, so the 26-unit pen gap holds still while the
 /// layer turns through it, which also knocks out every layer above, 8 units
 /// clear, turned with it; the nib.
-fn draw_spindle(pix: &mut tiny_skia::PixmapMut<'_>, t: f64, ink: [f32; 4], k: f32, origin: [f32; 2]) {
+fn draw_spindle(
+	pix: &mut tiny_skia::PixmapMut<'_>,
+	t: f64,
+	ink: [f32; 4],
+	k: f32,
+	origin: [f32; 2],
+) {
 	let px = |(x, y): (f32, f32)| {
 		((x - SPINDLE_VIEW[0]).mul_add(k, origin[0]), (y - SPINDLE_VIEW[1]).mul_add(k, origin[1]))
 	};
@@ -391,7 +405,8 @@ fn draw_spindle(pix: &mut tiny_skia::PixmapMut<'_>, t: f64, ink: [f32; 4], k: f3
 		..tiny_skia::Stroke::default()
 	};
 	let ((gap_l, gap_t), (gap_r, gap_b)) = (px((87.0, 0.0)), px((113.0, 200.0)));
-	let gap = tiny_skia::Rect::from_ltrb(gap_l, gap_t, gap_r, gap_b).map(tiny_skia::PathBuilder::from_rect);
+	let gap =
+		tiny_skia::Rect::from_ltrb(gap_l, gap_t, gap_r, gap_b).map(tiny_skia::PathBuilder::from_rect);
 	for (i, (shape, ink_op, tint_op)) in layers.iter().enumerate() {
 		let Some(shape) = shape else {
 			continue;
@@ -410,7 +425,13 @@ fn draw_spindle(pix: &mut tiny_skia::PixmapMut<'_>, t: f64, ink: [f32; 4], k: f3
 		let mask = tiny_skia::Mask::from_pixmap(lum.as_ref(), tiny_skia::MaskType::Luminance);
 		let tint = LAYER_TINT[i].map(|c| f32::from(c) / 255.0);
 		pix.fill_path(shape, &solid(tint, *tint_op), tiny_skia::FillRule::Winding, id, Some(&mask));
-		pix.fill_path(shape, &solid(rgb, ink[3] * ink_op), tiny_skia::FillRule::Winding, id, Some(&mask));
+		pix.fill_path(
+			shape,
+			&solid(rgb, ink[3] * ink_op),
+			tiny_skia::FillRule::Winding,
+			id,
+			Some(&mask),
+		);
 	}
 	let (nx, ny) = px((100.0, 26.0));
 	if let Some(nib) = tiny_skia::PathBuilder::from_circle(nx, ny, 14.0 * k) {

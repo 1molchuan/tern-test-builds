@@ -451,7 +451,9 @@ impl Session {
 			.filter(|n| !n.is_empty())
 			.unwrap_or_else(|| self.random_name());
 		let id = self.id_on(host);
-		self.spaces.push(Space { id, name, locked: false, note: None });
+		self
+			.spaces
+			.push(Space { id, name, locked: false, note: None });
 		self.switch_space(id);
 		let cwd = if host == LOCAL {
 			self.start_dir()
@@ -483,9 +485,12 @@ impl Session {
 		self.recent.retain(|&s, _| host_of(s) != id);
 		if self.spaces.is_empty() {
 			let space = self.id_on(LOCAL);
-			self
-				.spaces
-				.push(Space { id: space, name: String::from(DEFAULT_SPACE), locked: false, note: None });
+			self.spaces.push(Space {
+				id:     space,
+				name:   String::from(DEFAULT_SPACE),
+				locked: false,
+				note:   None,
+			});
 			self.space = space;
 			self.open_tab(space, self.home.clone());
 		}
@@ -606,7 +611,11 @@ impl Session {
 		};
 		let name = name.trim();
 		host.named = !name.is_empty();
-		host.name = if host.named { name.to_owned() } else { spec.name() };
+		host.name = if host.named {
+			name.to_owned()
+		} else {
+			spec.name()
+		};
 		if !host.named {
 			self.name_by_identity(id);
 		}
@@ -718,7 +727,8 @@ impl Session {
 		host.state = HostState::Connecting;
 		let tx = self.attempts.tx.clone();
 		let wake = self.wake.clone();
-		let options = remote::Options { window: self.window_key.clone(), ..remote::Options::default() };
+		let options =
+			remote::Options { window: self.window_key.clone(), ..remote::Options::default() };
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-connect"))
 			.spawn(move || {

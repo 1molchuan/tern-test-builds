@@ -258,7 +258,10 @@ pub fn hosts() -> Vec<SavedHost> {
 
 /// The display name the hosts file gives `spec`, if any.
 pub fn saved_name(spec: &HostSpec) -> Option<String> {
-	hosts().into_iter().find(|h| &h.spec == spec).and_then(|h| h.name)
+	hosts()
+		.into_iter()
+		.find(|h| &h.spec == spec)
+		.and_then(|h| h.name)
 }
 
 /// Remembers `spec` (once) at the end of the hosts file.
@@ -417,15 +420,13 @@ mod tests {
 	fn the_hosts_file_keeps_order_skips_junk_dedups_and_keeps_names() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let path = dir.path().join("hosts");
-		std::fs::write(&path, "# mine\nb\n\nserver:ssh Bad port\na@c:9\tWork  box \n").expect("write");
+		std::fs::write(&path, "# mine\nb\n\nserver:ssh Bad port\na@c:9\tWork  box \n")
+			.expect("write");
 		let saved = |spec, name: Option<&str>| SavedHost { spec, name: name.map(str::to_owned) };
-		assert_eq!(
-			read_hosts(&path),
-			vec![
-				saved(spec(None, "b", DEFAULT_PORT), None),
-				saved(spec(Some("a"), "c", 9), Some("Work box")),
-			]
-		);
+		assert_eq!(read_hosts(&path), vec![
+			saved(spec(None, "b", DEFAULT_PORT), None),
+			saved(spec(Some("a"), "c", 9), Some("Work box")),
+		]);
 		let mut hosts = read_hosts(&path);
 		hosts.push(saved(spec(None, "d", DEFAULT_PORT), Some("Dee")));
 		write_hosts(&path, &hosts).expect("write");

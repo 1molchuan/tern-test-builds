@@ -578,7 +578,12 @@ pub fn seeded_note(app: &mut Tern, text: String) -> Result<u64, String> {
 	let Some(id) = app.session.new_note() else {
 		return Err(text);
 	};
-	if let Some(file) = app.session.pane(id).and_then(Pane::file).map(|b| b.file.clone()) {
+	if let Some(file) = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| b.file.clone())
+	{
 		app.files.seeds.push((file, text));
 	}
 	app.render();

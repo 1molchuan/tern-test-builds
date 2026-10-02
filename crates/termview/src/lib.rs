@@ -1626,7 +1626,11 @@ impl Grid {
 			for i in 0..ui.children(node).len() {
 				let child = ui.children(node)[i];
 				let r = ui.rect(child);
-				let excluded = ui.node(child).style.computed.keyword(Property::OverflowAnchor)
+				let excluded = ui
+					.node(child)
+					.style
+					.computed
+					.keyword(Property::OverflowAnchor)
 					== Some(Keyword::None);
 				if r.h > 0.0 && r.y + r.h > edge && !excluded {
 					next = Some(child);

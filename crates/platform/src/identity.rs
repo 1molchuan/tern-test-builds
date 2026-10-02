@@ -11,11 +11,11 @@ use std::{fmt, sync::OnceLock};
 pub struct AppIdentity {
 	/// Reverse-DNS id (`so.stencil.kraken`): ASCII letters, digits, `.` and
 	/// `-`.
-	pub id:   String,
+	pub id:    String,
 	/// Name shown to people (`Kraken`).
-	pub name: String,
+	pub name:  String,
 	/// The app's icon (`None`: the system's generic one).
-	pub icon: Option<&'static AppIcon>,
+	pub icon:  Option<&'static AppIcon>,
 	/// Privacy usage descriptions as `(Info.plist key, reason)` pairs
 	/// (`("NSMicrophoneUsageDescription", "…")`): written into generated
 	/// macOS bundles so the system can ask for the protected resource for

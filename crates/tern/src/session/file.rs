@@ -1122,12 +1122,18 @@ impl Session {
 	/// Focuses the current tab's block showing note `file`, else opens it
 	/// beside the focused block; its block id.
 	fn show_note(&mut self, file: FileRef) -> Option<u64> {
-		if let Some(id) = self.tab_blocks().into_iter().find(|&id| self.shows(id, &file)) {
+		if let Some(id) = self
+			.tab_blocks()
+			.into_iter()
+			.find(|&id| self.shows(id, &file))
+		{
 			self.focus(id);
 			self.touch();
 			return Some(id);
 		}
-		self.open_file(&Open::new(file, Where::Beside)).map(|o| o.id)
+		self
+			.open_file(&Open::new(file, Where::Beside))
+			.map(|o| o.id)
 	}
 
 	/// A fresh note id: 128 random bits in hex (a fixed sequence in

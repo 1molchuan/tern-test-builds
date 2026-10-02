@@ -403,7 +403,11 @@ pub(super) fn apply(
 			new[0] = (old[0] + d).clamp(0.0, scroller.max[0]);
 			let rest = d - (new[0] - old[0]);
 			let contained = scroller.contain[0] || scroller.contain[1];
-			delta[1] = if rest * d > 0.0 && !contained { rest } else { 0.0 };
+			delta[1] = if rest * d > 0.0 && !contained {
+				rest
+			} else {
+				0.0
+			};
 		} else {
 			for axis in 0..2 {
 				let d = delta[axis];

@@ -206,8 +206,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 /// fresh one.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn open(host: &mut Host, key: String, dir: std::path::PathBuf) {
-	let mut session =
-		crate::session::Session::new(crate::settings::Settings::load(), dir, false);
+	let mut session = crate::session::Session::new(crate::settings::Settings::load(), dir, false);
 	session.set_window_key(key);
 	session.attach_daemon();
 	let mut app = Tern::new(session);

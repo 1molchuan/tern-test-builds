@@ -52,8 +52,10 @@ use std::{
 use rustc_hash::FxHashMap;
 use stencil_color::{PremulRgba8, Rgba};
 
-pub(crate) use self::geometry::{has_transform, map_rect, to_parent, to_parent_content, to_viewport};
-pub(crate) use self::hit::shows_moves;
+pub(crate) use self::{
+	geometry::{has_transform, map_rect, to_parent, to_parent_content, to_viewport},
+	hit::shows_moves,
+};
 pub use self::{
 	hit::{client_rect, hit_test, to_local},
 	masks::MaskCache,
@@ -346,10 +348,8 @@ struct Key {
 /// layout work is pending: the flush applying it changes what the order
 /// reads after the generation that announced it.
 fn plan_key(doc: &Document) -> Option<Key> {
-	(!doc.styles.dirty && !doc.layout.dirty).then(|| Key {
-		structure:  doc.structure_generation(),
-		generation: doc.generation(),
-	})
+	(!doc.styles.dirty && !doc.layout.dirty)
+		.then(|| Key { structure: doc.structure_generation(), generation: doc.generation() })
 }
 
 /// Brings `plan`, up to date at `built`, up to date with `doc`: kept while

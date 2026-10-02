@@ -1188,9 +1188,7 @@ impl View {
 					let covered = cx.st.nodes.values().any(|m| {
 						let sheet = match m.kind {
 							Kind::Picker => true,
-							Kind::Overlay => {
-								ui.has_class(m.el, "modal") || ui.has_class(m.el, "sz-full")
-							},
+							Kind::Overlay => ui.has_class(m.el, "modal") || ui.has_class(m.el, "sz-full"),
 							_ => false,
 						};
 						sheet && in_layer(m)
@@ -2077,7 +2075,11 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 		cx.st.window.first = 0;
 		decor |= stale;
 		reconcile(cx, node, &mut m, el);
-		order.extend(m.kids.iter().filter_map(|kid| cx.st.nodes.get(kid).map(|k| k.el)));
+		order.extend(
+			m.kids
+				.iter()
+				.filter_map(|kid| cx.st.nodes.get(kid).map(|k| k.el)),
+		);
 	}
 	m.version = node.version();
 	m.subtree = node.subtree();
@@ -2157,7 +2159,8 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 	};
 	// A new child list (or a redraw of everything) takes every mark again;
 	// a reflow keeps the blocks' signatures to compare.
-	let fresh = st.force || st.window.version != node.version() || st.window.extents.len() != ids.len();
+	let fresh =
+		st.force || st.window.version != node.version() || st.window.extents.len() != ids.len();
 	if rebuild || fresh {
 		// Measured blocks drop their guess: what is left past the block
 		// count belongs to blocks gone from `main`.

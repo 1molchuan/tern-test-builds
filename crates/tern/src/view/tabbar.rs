@@ -373,7 +373,8 @@ fn flash(app: &mut Tern, node: NodeId) {
 		Frame::new().set(Property::BackgroundColor, "rgba(var(--accent-rgb),.24)"),
 		Frame::new().set(Property::BackgroundColor, "rgba(var(--accent-rgb),0)"),
 	]);
-	app.ui.animate(node, keys, timing(FLASH_MS, OUT, Fill::None));
+	app.ui
+		.animate(node, keys, timing(FLASH_MS, OUT, Fill::None));
 }
 
 /// Where popovers about the active tab open: the active tab, in the

@@ -487,7 +487,9 @@ impl PickerState {
 	/// Whether the selected row overlaps the scroller's visible part, by the
 	/// current tops. `zoom` is the region's ([`State::zoom`]).
 	fn selection_in_view<A: 'static>(&self, ui: &Ui<A>, zoom: f32) -> bool {
-		let (Some(dom), Some(i)) = (self.dom, self.selected_index()) else { return false };
+		let (Some(dom), Some(i)) = (self.dom, self.selected_index()) else {
+			return false;
+		};
 		let top = ui.node(dom.scroll).scroll[1] / zoom;
 		let h = ui.client_size(dom.scroll)[1] / zoom;
 		let y = self.tops[i];

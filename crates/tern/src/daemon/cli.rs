@@ -69,11 +69,11 @@ const SYNTAX: [(&str, &str); 23] = [
 	("capture", "tern capture BLOCK [--html|--ansi] [--scrollback]"),
 	("process", "tern process BLOCK [--json]"),
 	("events", "tern events [--filter KIND,...]           JSON lines until interrupted"),
+	("open", "tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]..."),
 	(
-		"open",
-		"tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]...",
+		"browser",
+		"tern browser JSON [--timeout SECONDS]     a browser automation op, its JSON answer",
 	),
-	("browser", "tern browser JSON [--timeout SECONDS]     a browser automation op, its JSON answer"),
 ];
 
 /// Which window's sessions a command works on.
@@ -131,7 +131,11 @@ block.",
 /// then where every command is listed. An unknown `name` gets the commands'
 /// names instead of a syntax.
 fn usage(name: &str) -> String {
-	let lines: Vec<&str> = SYNTAX.iter().filter(|(n, _)| *n == name).map(|(_, l)| *l).collect();
+	let lines: Vec<&str> = SYNTAX
+		.iter()
+		.filter(|(n, _)| *n == name)
+		.map(|(_, l)| *l)
+		.collect();
 	let mut text = if lines.is_empty() {
 		format!("tern COMMAND, a COMMAND of {}", COMMANDS.join(", "))
 	} else {
@@ -141,7 +145,10 @@ fn usage(name: &str) -> String {
 		text.push_str("\n\n");
 		text.push_str(LAUNCH_NOTE);
 	}
-	if lines.iter().any(|l| l.contains("BLOCK") || l.contains("SESSION")) {
+	if lines
+		.iter()
+		.any(|l| l.contains("BLOCK") || l.contains("SESSION"))
+	{
 		text.push_str("\n\n");
 		text.push_str(BLOCK_NOTE);
 	}
@@ -890,7 +897,6 @@ mod tests {
 		assert!(usage("split").contains("LAUNCH is"));
 		assert!(usage("nope").starts_with("tern COMMAND, a COMMAND of ls, inspect"));
 	}
-
 
 	#[test]
 	fn flags_values_and_the_command_after_the_separator_are_told_apart() {

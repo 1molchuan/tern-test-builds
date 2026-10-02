@@ -58,11 +58,13 @@ fn inlines(out: &mut String, nodes: &[Inline<'_>]) {
 /// Appends `text` with its tabs and line breaks as spaces, so it stays one
 /// cell.
 fn text_into(out: &mut String, text: &str) {
-	out.extend(
-		text
-			.chars()
-			.map(|c| if matches!(c, '\t' | '\n' | '\r') { ' ' } else { c }),
-	);
+	out.extend(text.chars().map(|c| {
+		if matches!(c, '\t' | '\n' | '\r') {
+			' '
+		} else {
+			c
+		}
+	}));
 }
 
 #[cfg(test)]
@@ -80,8 +82,10 @@ mod tests {
 	#[test]
 	fn tables_copy_as_tab_separated_rows_of_plain_cells() {
 		assert_eq!(
-			tsv("| **name** | `x` | sev |\n|---|:-:|---|\n| [a](http://x) | $x^2$ | high |\n| | $$y$$ \
-			     | |"),
+			tsv(
+				"| **name** | `x` | sev |\n|---|:-:|---|\n| [a](http://x) | $x^2$ | high |\n| | $$y$$ \
+				 | |"
+			),
 			"name\tx\tsev\na\t$x^2$\thigh\n\t$$y$$\t"
 		);
 	}

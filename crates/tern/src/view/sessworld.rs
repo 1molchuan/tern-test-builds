@@ -4,10 +4,9 @@
 //!   switch to it and open its first tab.
 //! - `session switch "<name>"`, `session rename "<name>"` (the current one),
 //!   `session close` (the current one, through [`super::guard`]: a locked
-//!   session refuses, and Confirm before closing may ask),
-//!   `session lock` (locks or unlocks the current one).
-//! - `confirm-close never|running|always`: the Confirm before closing
-//!   setting.
+//!   session refuses, and Confirm before closing may ask), `session lock`
+//!   (locks or unlocks the current one).
+//! - `confirm-close never|running|always`: the Confirm before closing setting.
 //! - `sessions ["<query>"]`: the palette's Sessions scope (the session
 //!   switcher) with that query typed.
 //! - `block shell|agent`: a shell block or an agent block beside the focused

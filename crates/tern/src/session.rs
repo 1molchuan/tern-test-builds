@@ -40,8 +40,8 @@ use crate::{
 	layout::{Axis, Dir, Floor, Node, Place},
 	profile, program,
 	settings::{
-		AgentPlacement, BlockKind, CrossSessionClick, Headings, Layout, PaneHeaders, Permission, Settings, TabDir,
-		TabOrientation, ThemePref,
+		AgentPlacement, BlockKind, CrossSessionClick, Headings, Layout, PaneHeaders, Permission,
+		Settings, TabDir, TabOrientation, ThemePref,
 	},
 };
 
@@ -663,7 +663,12 @@ impl Session {
 				.map_or(NAME_SEED, |d| d.as_nanos().try_into().unwrap_or(NAME_SEED))
 		};
 		let mut session = Self {
-			spaces: vec![Space { id: 1, name: String::from(DEFAULT_SPACE), locked: false, note: None }],
+			spaces: vec![Space {
+				id:     1,
+				name:   String::from(DEFAULT_SPACE),
+				locked: false,
+				note:   None,
+			}],
 			space: 1,
 			tabs: Vec::new(),
 			active: 0,
@@ -864,7 +869,11 @@ impl Session {
 
 	/// Locks (or unlocks) space `id` against closing.
 	pub fn set_locked(&mut self, id: u64, locked: bool) {
-		if let Some(space) = self.spaces.iter_mut().find(|s| s.id == id && s.locked != locked) {
+		if let Some(space) = self
+			.spaces
+			.iter_mut()
+			.find(|s| s.id == id && s.locked != locked)
+		{
 			space.locked = locked;
 			self.touch();
 		}
@@ -1196,7 +1205,7 @@ impl Session {
 			AgentPlacement::NewTab if focus.is_some() => {
 				let pane = self.add_block(cwd, command);
 				self.open_beside(None, pane);
-			}
+			},
 			AgentPlacement::ReplaceIfAlone if let Some(alone) = self.idle_lone_shell() => {
 				let pane = self.add_block(cwd, command);
 				if let Some(tab) = self.tab_mut() {
@@ -1211,11 +1220,11 @@ impl Session {
 				}
 				self.end(&[alone]);
 				self.touch();
-			}
+			},
 			_ => {
 				let pane = self.add_block(cwd, command);
 				self.open_beside(focus, pane);
-			}
+			},
 		}
 	}
 
@@ -1639,7 +1648,9 @@ impl Session {
 			.filter(|n| !n.is_empty())
 			.unwrap_or_else(|| self.random_name());
 		let id = self.id();
-		self.spaces.push(Space { id, name, locked: false, note: None });
+		self
+			.spaces
+			.push(Space { id, name, locked: false, note: None });
 		self.switch_space(id);
 		self.new_tab();
 		id
@@ -1968,7 +1979,8 @@ impl Session {
 			self.focus(pane);
 			// Switching back to a space shows one of its own tabs.
 			let tabs = &self.tabs;
-			self.recent
+			self
+				.recent
 				.retain(|&sp, &mut id| tabs.iter().any(|t| t.id == id && t.space == sp));
 			return true;
 		}
@@ -1996,7 +2008,11 @@ impl Session {
 		if from == to {
 			return false;
 		}
-		let name = |host| self.host(host).map_or_else(|| String::from("?"), |h| h.name.clone());
+		let name = |host| {
+			self
+				.host(host)
+				.map_or_else(|| String::from("?"), |h| h.name.clone())
+		};
 		let sub = format!("{} → {}", name(from), name(to));
 		self.toasts.push(Toast {
 			level: ToastLevel::Info,
@@ -2972,7 +2988,12 @@ mod tests {
 		assert_eq!(s.focus_id(), Some(theirs));
 		// Another host's session and tabs refuse it, with a toast.
 		let remote = hosts::tagged(1, 50);
-		s.spaces.push(Space { id: remote, name: String::from("far"), locked: false, note: None });
+		s.spaces.push(Space {
+			id:     remote,
+			name:   String::from("far"),
+			locked: false,
+			note:   None,
+		});
 		s.tabs.push(Tab {
 			id:     hosts::tagged(1, 51),
 			space:  remote,

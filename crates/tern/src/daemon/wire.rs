@@ -2567,8 +2567,13 @@ mod tests {
 		hello.extend_from_slice(&[0, 1]);
 		let cli = ClientKind::Cli;
 		assert_eq!(
-			Request::Hello { version: VERSION, identity: None, kind: cli, window: String::new() }
-				.encode(),
+			Request::Hello {
+				version:  VERSION,
+				identity: None,
+				kind:     cli,
+				window:   String::new(),
+			}
+			.encode(),
 			hello
 		);
 		let json = String::from("{\"op\":\"state\",\"block\":7,\"ü\":1}");
@@ -2647,7 +2652,11 @@ mod tests {
 		v6.extend_from_slice(layout.as_bytes());
 		let current = state.encode();
 		// Theme, surfaces and the pane count, as both versions write them.
-		let windows: usize = state.layouts.iter().map(|(k, v)| 8 + k.len() + v.len()).sum();
+		let windows: usize = state
+			.layouts
+			.iter()
+			.map(|(k, v)| 8 + k.len() + v.len())
+			.sum();
 		let at = STATE_MAGIC.len() + 8 + 4 + windows;
 		v6.extend_from_slice(&current[at..]);
 		let old = State::decode(&v6).expect("a TDS6 file reads");

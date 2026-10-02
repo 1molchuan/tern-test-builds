@@ -219,13 +219,13 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 		"They end at once, without saving anything."
 	};
 	let id = app.system.message_box(MessageBox {
-		kind:     MessageKind::Warning,
-		title:    Some(format!("Close {what}?")),
+		kind: MessageKind::Warning,
+		title: Some(format!("Close {what}?")),
 		message,
-		detail:   Some(detail.to_owned()),
-		buttons:  vec![String::from("Close"), String::from("Cancel")],
-		default:  0,
-		cancel:   Some(1),
+		detail: Some(detail.to_owned()),
+		buttons: vec![String::from("Close"), String::from("Cancel")],
+		default: 0,
+		cancel: Some(1),
 		checkbox: None,
 	});
 	app.asks.open.push((id, Ask::Close(target)));

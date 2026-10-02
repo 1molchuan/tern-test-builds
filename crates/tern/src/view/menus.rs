@@ -367,7 +367,11 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 		items.push(item(Command::MoveTabRight));
 	}
 	items.push(MenuItem::separator());
-	let lock = if locked { "Unlock session" } else { "Lock session" };
+	let lock = if locked {
+		"Unlock session"
+	} else {
+		"Lock session"
+	};
 	items.push(
 		MenuItem::new(lock)
 			.lead(Icon::Lock)

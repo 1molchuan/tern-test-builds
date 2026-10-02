@@ -664,7 +664,8 @@ const COPY_TEXT: &str = "data-copy";
 /// between its endpoints, which are text).
 fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<Cow<'a, str>> {
 	let shown = |n: NodeId| {
-		!doc.node(n)
+		!doc
+			.node(n)
 			.style
 			.computed
 			.is(Property::Display, Keyword::None)
@@ -690,12 +691,8 @@ fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<
 /// its index among the row's cells.
 fn cell_of(doc: &Document, node: NodeId) -> Option<(NodeId, NodeId, usize)> {
 	let is = |n: NodeId, display: Keyword| doc.node(n).style.computed.is(Property::Display, display);
-	let cell = doc
-		.ancestors(node)
-		.find(|&n| is(n, Keyword::TableCell))?;
-	let row = doc
-		.ancestors(cell)
-		.find(|&n| is(n, Keyword::TableRow))?;
+	let cell = doc.ancestors(node).find(|&n| is(n, Keyword::TableCell))?;
+	let row = doc.ancestors(cell).find(|&n| is(n, Keyword::TableRow))?;
 	let index = doc
 		.children(row)
 		.iter()

@@ -142,8 +142,7 @@ impl Frame {
 	/// their runs and shaping; true when rows moved.
 	pub fn align(&mut self, version: u64, offset: i64) -> bool {
 		let Some((at, range)) = self.rows.iter().enumerate().find_map(|(at, row)| {
-			row
-				.source
+			row.source
 				.filter(|s| s.version == version)
 				.map(|s| (at, s.range))
 		}) else {

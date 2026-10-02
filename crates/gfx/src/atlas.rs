@@ -190,7 +190,13 @@ impl Atlas {
 		let edge = geo.page.clamp(16, device.limits().max_texture_dimension_2d);
 		let layers = |n: u32| n.clamp(1, device.limits().max_texture_array_layers);
 		Self {
-			mono:     Sheet::new(device, wgpu::TextureFormat::R8Unorm, edge, layers(geo.mono_pages), 1),
+			mono:     Sheet::new(
+				device,
+				wgpu::TextureFormat::R8Unorm,
+				edge,
+				layers(geo.mono_pages),
+				1,
+			),
 			color:    Sheet::new(
 				device,
 				wgpu::TextureFormat::Rgba8Unorm,

@@ -17,13 +17,12 @@
 //!   relative to the pane's directory when it is inside it. In a pane on a
 //!   remote host both browse that host's files through its daemon
 //!   ([`browse::Source`]) and name the host in the field and the path line.
-//! - **Move pane to tab…**: the session's other tabs, a new tab, then the
-//!   other sessions' tabs on the focused pane's host (`Session › tab`); ↵
-//!   moves the focused pane there (the keyboard twin of dropping a pane on a
-//!   tab).
-//! - **Move pane to session…**: the other sessions on the focused pane's
-//!   host; ↵ moves the pane into a new tab there (the keyboard twin of
-//!   dropping a pane on a session).
+//! - **Move pane to tab…**: the session's other tabs, a new tab, then the other
+//!   sessions' tabs on the focused pane's host (`Session › tab`); ↵ moves the
+//!   focused pane there (the keyboard twin of dropping a pane on a tab).
+//! - **Move pane to session…**: the other sessions on the focused pane's host;
+//!   ↵ moves the pane into a new tab there (the keyboard twin of dropping a
+//!   pane on a session).
 //! - **Picture in picture over…**: every split block of every tab on the
 //!   focused block's host; ↵ floats the focused block over it (bottom right).
 //!

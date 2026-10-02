@@ -38,11 +38,11 @@
 //!   `freeze-anims` after it holds the frame mid-melt.
 //! - `tabs …`, `filter …`, `status-bar …`, `pane-headers …`, `style …`,
 //!   `interface-style`, `picker …`, `goto …`, `insert-path …`, `running …`,
-//!   `drag-pane …`, `move-pane …`, `tidy`, `previous-tab`,
-//!   `cross-session-click …`: see [`super::navworld`].
-//! - `session new|switch|rename|close|lock …`, `sessions ["<query>"]`,
-//!   `block shell|agent`, `agent-command "<command>"`, `confirm-close …`:
-//!   see [`super::sessworld`].
+//!   `drag-pane …`, `move-pane …`, `tidy`, `previous-tab`, `cross-session-click
+//!   …`: see [`super::navworld`].
+//! - `session new|switch|rename|close|lock …`, `sessions ["<query>"]`, `block
+//!   shell|agent`, `agent-command "<command>"`, `confirm-close …`: see
+//!   [`super::sessworld`].
 //! - `surface-play "<file.jsonl>" [from <frame>] [until <frame>]`: replay a
 //!   recording of a program's surface protocol output into the focused pane,
 //!   which it restarts as a stand-in `omp` first (see [`super::surface`]).
@@ -332,14 +332,27 @@ impl scenario::World for World {
 			head @ ("theme" | "themes" | "scroll" | "copy") => {
 				return super::qol::Qol::parse(head, &words(a)).map(|q| q.map(Self::Qol));
 			},
-			head @ ("tabs" | "filter" | "status-bar" | "pane-headers" | "style"
-			| "interface-style" | "picker" | "goto" | "insert-path" | "running"
-			| "drag-pane" | "move-pane" | "tidy" | "previous-tab" | "cross-session-click") => {
+			head @ ("tabs"
+			| "filter"
+			| "status-bar"
+			| "pane-headers"
+			| "style"
+			| "interface-style"
+			| "picker"
+			| "goto"
+			| "insert-path"
+			| "running"
+			| "drag-pane"
+			| "move-pane"
+			| "tidy"
+			| "previous-tab"
+			| "cross-session-click") => {
 				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
 				return super::navworld::Nav::parse(head, Some(text.join(" ")))
 					.map(|n| n.map(Self::Nav));
 			},
-			head @ ("session" | "sessions" | "block" | "agent-command" | "new-blocks" | "confirm-close") => {
+			head @ ("session" | "sessions" | "block" | "agent-command" | "new-blocks"
+			| "confirm-close") => {
 				let text: Vec<&str> = a.args.iter().map(|t| t.text.as_str()).collect();
 				return super::sessworld::Sess::parse(head, Some(text.join(" ")))
 					.map(|n| n.map(Self::Sess));

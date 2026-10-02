@@ -244,9 +244,9 @@ impl Nav {
 				[w] => dir(w).map(Self::MovePane).ok_or_else(|| {
 					String::from("move-pane takes a direction, tab <n>, new-tab or session <name>")
 				}),
-				_ => Err(String::from(
-					"move-pane takes a direction, tab <n>, new-tab or session <name>",
-				)),
+				_ => {
+					Err(String::from("move-pane takes a direction, tab <n>, new-tab or session <name>"))
+				},
 			},
 			"tidy" => Ok(Self::Tidy),
 			"previous-tab" => Ok(Self::PreviousTab),
@@ -432,7 +432,9 @@ impl fmt::Display for Nav {
 			Self::MovePaneToSession(session) => write!(f, "move-pane session {session:?}"),
 			Self::Tidy => write!(f, "tidy"),
 			Self::PreviousTab => write!(f, "previous-tab"),
-			Self::CrossSessionClick(CrossSessionClick::Switch) => write!(f, "cross-session-click switch"),
+			Self::CrossSessionClick(CrossSessionClick::Switch) => {
+				write!(f, "cross-session-click switch")
+			},
 			Self::CrossSessionClick(CrossSessionClick::Stay) => write!(f, "cross-session-click stay"),
 		}
 	}

@@ -416,7 +416,8 @@ fn math_typesets_to_an_em_sized_svg_or_shows_its_source() {
 #[test]
 fn selected_tables_and_formulas_copy_as_text() {
 	let (mut app, md) = mount(
-		"Area $\\pi r^2$ here.\n\n| a | b |\n|---|---|\n| 1 | $x$ |\n|  | z |\n\n$$e^{i\\pi}$$\n\nafter",
+		"Area $\\pi r^2$ here.\n\n| a | b |\n|---|---|\n| 1 | $x$ |\n|  | z \
+		 |\n\n$$e^{i\\pi}$$\n\nafter",
 	);
 	let errors = app.ui.add_sheet("select.css", ".md{user-select:text}", 0);
 	assert!(errors.is_empty(), "{errors:?}");

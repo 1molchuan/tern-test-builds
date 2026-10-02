@@ -17,10 +17,10 @@
 //!   (`presentation` / `none` hide the element but keep its content, unless it
 //!   is focusable). Generic elements that are clickable (a `Click` handler) or
 //!   focusable become groups, generic scroll containers scroll views; other
-//!   generic elements are left out (their content joins their nearest
-//!   exposed ancestor's, as platform adapters would flatten them) unless
-//!   they are space roots (below) or carry a name, a description, a live
-//!   region or a busy state.
+//!   generic elements are left out (their content joins their nearest exposed
+//!   ancestor's, as platform adapters would flatten them) unless they are space
+//!   roots (below) or carry a name, a description, a live region or a busy
+//!   state.
 //! - Names follow accname: `aria-labelledby` > `aria-label` > native
 //!   (`<label>`, `alt`, a field's `title` then `placeholder`) > content (for
 //!   name-from-content roles: buttons, links, headings, cells, menu items,
@@ -46,10 +46,10 @@
 //!   container) or moved as a layer (`position: absolute` / `fixed`, or
 //!   transformed) whose place is a translation and axis-aligned scale carries
 //!   its position and scroll offset as its `transform`, and its own bounds and
-//!   those below it are in its unscrolled content space, so moving or
-//!   scrolling it changes its node alone. Scroll containers report their
-//!   scroll position and range and clip their children (AccessKit drops
-//!   children scrolled far out of view).
+//!   those below it are in its unscrolled content space, so moving or scrolling
+//!   it changes its node alone. Scroll containers report their scroll position
+//!   and range and clip their children (AccessKit drops children scrolled far
+//!   out of view).
 //!
 //! Text fields expose their value (masked for `type="password"`), their
 //! caret and selection as a `text_selection`, and one `TextRun` child per

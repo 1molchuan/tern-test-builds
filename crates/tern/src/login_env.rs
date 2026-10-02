@@ -181,7 +181,11 @@ pub fn pane(program: &str, args: &[&str]) -> Option<&'static [(String, String)]>
 		&& args
 			.first()
 			.is_some_and(|flag| matches!(*flag, "-l" | "--login"));
-	Some(if login { LOGIN.as_slice() } else { DIRECT.as_slice() })
+	Some(if login {
+		LOGIN.as_slice()
+	} else {
+		DIRECT.as_slice()
+	})
 }
 
 /// The environment a local pane running `program` with `args` starts from;
@@ -201,7 +205,8 @@ fn local() -> Vec<(String, String)> {
 			let told = ["HOME", "USER", "LOGNAME"]
 				.into_iter()
 				.filter_map(|key| Some((key.to_owned(), std::env::var(key).ok()?)));
-			told.chain([(String::from("PATH"), String::from(DEFAULT_PATH))])
+			told
+				.chain([(String::from("PATH"), String::from(DEFAULT_PATH))])
 				.collect()
 		},
 		|account| basics(&account),
