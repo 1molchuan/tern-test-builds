@@ -192,6 +192,7 @@ mod ios_gesture;
 mod ios_keys;
 #[cfg(target_os = "linux")]
 mod linux;
+mod locale;
 #[cfg(target_os = "macos")]
 mod mac;
 mod menu;
@@ -244,6 +245,7 @@ pub use ios::{Host, Proxy, RowKey};
 pub use linux::{Host, Proxy, Window, wayland_display};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};
+pub use locale::{NumberFormat, number_format};
 pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind, Tray};
 pub use share::{ShareData, ShareMenu};
 pub use system::{
