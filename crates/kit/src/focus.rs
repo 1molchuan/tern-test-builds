@@ -149,7 +149,9 @@ fn choices<A: 'static>(ui: &Ui<A>, root: NodeId) -> Vec<NodeId> {
 	let mut out = Vec::new();
 	let mut stack: Vec<NodeId> = ui.children(root).iter().rev().copied().collect();
 	while let Some(n) = stack.pop() {
-		let role = ui.attr(n, "role").and_then(|v| v.text().map(|t| t.into_owned()));
+		let role = ui
+			.attr(n, "role")
+			.and_then(|v| v.text().map(|t| t.into_owned()));
 		if matches!(role.as_deref(), Some("radio" | "tab")) {
 			if ui.attr(n, "disabled").is_none() && !ui.has_class(n, "off") {
 				out.push(n);
@@ -250,7 +252,10 @@ fn wire<A: HasUi>(ui: &mut Ui<A>, root: NodeId, axis: Axis, activation: Activati
 	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 		let ui = app.ui();
 		let items = choices(ui, root);
-		let Some(at) = ui.focused().and_then(|f| items.iter().position(|&n| n == f)) else {
+		let Some(at) = ui
+			.focused()
+			.and_then(|f| items.iter().position(|&n| n == f))
+		else {
 			return;
 		};
 		let Some(next) = stepped(ev, axis, items.len(), at) else {

@@ -516,7 +516,11 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 	}
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 	let _ = (here, wake);
-	let Some(applied) = view.applied.clone().filter(|_| view.opened && view.link.is_some()) else {
+	let Some(applied) = view
+		.applied
+		.clone()
+		.filter(|_| view.opened && view.link.is_some())
+	else {
 		return;
 	};
 	if applied.display != block.display
@@ -593,7 +597,11 @@ pub fn tick(app: &mut Tern) -> bool {
 			}
 			continue;
 		}
-		let want = if block.actual { None } else { canvas.or(view.fit) };
+		let want = if block.actual {
+			None
+		} else {
+			canvas.or(view.fit)
+		};
 		if want == view.fit {
 			continue;
 		}
@@ -755,7 +763,8 @@ fn upload(
 			key
 		},
 	};
-	let at = gfx::ImageRegion { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+	let at =
+		gfx::ImageRegion { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
 	ui.update_image(key, at, region.pixels, region.stride);
 }
 
@@ -799,11 +808,7 @@ fn set_shape(ui: &mut Ui<Tern>, view: &ScreenView, cursor: Option<Cursor>) {
 		format: gfx::ImageFormat::Rgba8Premul,
 		bytes:  rgba,
 	});
-	scene.shape = Some(Shape {
-		key,
-		size: [cursor.width, cursor.height],
-		hotspot: cursor.hotspot,
-	});
+	scene.shape = Some(Shape { key, size: [cursor.width, cursor.height], hotspot: cursor.hotspot });
 }
 
 /// What block `id`'s chrome shows now.
@@ -846,9 +851,8 @@ fn face(app: &Tern, id: u64, block: &ScreenBlock, reach: &Reach) -> Option<Face>
 		.as_ref()
 		.filter(|_| block.control && view.phase == Phase::Live)
 		.map(|refusal| {
-			let fixable = here
-				&& cfg!(target_os = "macos")
-				&& refusal.kind == FailureKind::InputPermission;
+			let fixable =
+				here && cfg!(target_os = "macos") && refusal.kind == FailureKind::InputPermission;
 			(refusal.message.clone(), fixable)
 		});
 	Some(Face {
@@ -1015,18 +1019,21 @@ fn failure_text(failure: &Failure, host: &str, os: Option<Os>, here: bool) -> (S
 	match failure.kind {
 		FailureKind::CapturePermission if mac => (
 			String::from("Screen Recording is off for Tern"),
-			fix("allow Tern in System Settings › Privacy & Security › Screen & System Audio \
-			     Recording, then try again."),
+			fix(
+				"allow Tern in System Settings › Privacy & Security › Screen & System Audio \
+				 Recording, then try again.",
+			),
 		),
 		FailureKind::CapturePermission => (
 			format!("{host} declined to share its screen"),
-			fix("accept the screen sharing request (or allow screen capture in its privacy \
-			     settings), then try again."),
+			fix(
+				"accept the screen sharing request (or allow screen capture in its privacy settings), \
+				 then try again.",
+			),
 		),
 		FailureKind::InputPermission if mac => (
 			String::from("Tern can't control this screen"),
-			fix("allow Tern in System Settings › Privacy & Security › Accessibility, then try \
-			     again."),
+			fix("allow Tern in System Settings › Privacy & Security › Accessibility, then try again."),
 		),
 		FailureKind::InputPermission => (
 			String::from("Tern can't control this screen"),

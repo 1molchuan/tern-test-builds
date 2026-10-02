@@ -1608,8 +1608,8 @@ impl fmt::Display for Script {
 	}
 }
 
-/// Every task-manager block's view for `state.task_manager_blocks[]`: arrangement,
-/// filter, rows shown and the selection.
+/// Every task-manager block's view for `state.task_manager_blocks[]`:
+/// arrangement, filter, rows shown and the selection.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let blocks: Vec<serde_json::Value> = app
 		.stage

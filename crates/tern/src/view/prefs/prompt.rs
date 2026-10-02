@@ -135,10 +135,16 @@ pub fn sync(app: &mut Tern) {
 	let ui = &mut app.ui;
 	ui.toggle_class(row, "off", !app.session.settings.native_prompt);
 	if (picker.zoom - zoom).abs() > f32::EPSILON {
-		// The font size changed under the open sheet: draw the samples at the new size.
+		// The font size changed under the open sheet: draw the samples at the new
+		// size.
 		let sws: Vec<NodeId> = options
 			.iter()
-			.filter_map(|&o| ui.children(o).iter().copied().find(|&n| ui.has_class(n, "tn-ps-sw")))
+			.filter_map(|&o| {
+				ui.children(o)
+					.iter()
+					.copied()
+					.find(|&n| ui.has_class(n, "tn-ps-sw"))
+			})
 			.collect();
 		picker.samples.clear();
 		for (sw, style) in sws.into_iter().zip(PromptStyle::ALL) {

@@ -397,9 +397,12 @@ fn wire_filter(app: &mut Tern, input: NodeId, clear: NodeId) {
 		Some(Key::Escape) => {
 			if app.git.refs.query.is_empty() {
 				// Out of the filter: to the list's row, else the focused pane.
-				let stop = focusables(app)
-					.into_iter()
-					.find(|&n| app.ui.attr(n, "tabindex").and_then(|v| v.text().map(|t| t == "0")) == Some(true));
+				let stop = focusables(app).into_iter().find(|&n| {
+					app.ui
+						.attr(n, "tabindex")
+						.and_then(|v| v.text().map(|t| t == "0"))
+						== Some(true)
+				});
 				match stop {
 					Some(row) => focus(app, row),
 					None => crate::view::stage::focus_grid(app),
@@ -506,7 +509,12 @@ fn rove(app: &mut Tern, stop: Option<NodeId>) {
 		.or_else(|| all.first().copied());
 	for n in all {
 		let index = if Some(n) == stop { "0" } else { "-1" };
-		if app.ui.attr(n, "tabindex").and_then(|v| v.text().map(|t| t == index)) != Some(true) {
+		if app
+			.ui
+			.attr(n, "tabindex")
+			.and_then(|v| v.text().map(|t| t == index))
+			!= Some(true)
+		{
 			app.ui.set_attr(n, "tabindex", index);
 		}
 	}

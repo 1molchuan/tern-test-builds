@@ -5,6 +5,8 @@
 use std::{rc::Rc, sync::Arc};
 
 use stencil_kit::TooltipLayer;
+#[cfg(target_os = "linux")]
+use stencil_platform::menu::{self, Target};
 use stencil_platform::{
 	App as PlatformApp, Chrome, EditCommand, Event, FrameTime, Host, MouseButton, Size,
 	WebViewEvent, WebViewId, WindowOptions,
@@ -14,17 +16,15 @@ use stencil_ui::{
 	gfx::{Gpu, Presented, Renderer, Surface},
 };
 #[cfg(target_os = "linux")]
-use stencil_platform::menu::{self, Target};
-#[cfg(target_os = "linux")]
 use stencil_ui::{WindowCorners, color::Rgba};
 use web_time::Instant;
 
 #[cfg(target_os = "linux")]
 use crate::drawn_menu::{DrawnMenu, Route};
-#[cfg(target_os = "linux")]
-use crate::menus::Request;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::live::Live;
+#[cfg(target_os = "linux")]
+use crate::menus::Request;
 use crate::{
 	Doc, HostSync, SystemEvent, WebReport, clear_color,
 	convert::{self, host_drop_op},

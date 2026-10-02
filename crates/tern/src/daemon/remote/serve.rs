@@ -1131,7 +1131,10 @@ async fn downstream(
 			let conn = conn.clone();
 			writer(async move {
 				let mut stream = conn.open_uni().await.map_err(io::Error::other)?;
-				stream.write_all(&id.to_le_bytes()).await.map_err(io::Error::other)?;
+				stream
+					.write_all(&id.to_le_bytes())
+					.await
+					.map_err(io::Error::other)?;
 				Ok(stream)
 			})
 		});

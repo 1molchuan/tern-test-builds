@@ -605,7 +605,11 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 				} else {
 					app.peek.cards.len()
 				};
-				app.peek.selected = if key == Key::Home { 0 } else { n.saturating_sub(1) };
+				app.peek.selected = if key == Key::Home {
+					0
+				} else {
+					n.saturating_sub(1)
+				};
 				mark_selected(app);
 				reveal_selected(app);
 				true

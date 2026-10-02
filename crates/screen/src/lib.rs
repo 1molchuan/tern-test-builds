@@ -133,16 +133,16 @@ pub struct Display {
 pub struct Mods(pub u8);
 
 impl Mods {
+	/// Option / Alt.
+	pub const ALT: Self = Self(4);
+	/// Control.
+	pub const CONTROL: Self = Self(2);
+	/// Command / Windows / Super.
+	pub const META: Self = Self(8);
 	/// No modifier.
 	pub const NONE: Self = Self(0);
 	/// Shift.
 	pub const SHIFT: Self = Self(1);
-	/// Control.
-	pub const CONTROL: Self = Self(2);
-	/// Option / Alt.
-	pub const ALT: Self = Self(4);
-	/// Command / Windows / Super.
-	pub const META: Self = Self(8);
 
 	/// Whether every modifier of `other` is held.
 	pub const fn contains(self, other: Self) -> bool {

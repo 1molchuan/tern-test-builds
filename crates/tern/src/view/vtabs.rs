@@ -171,7 +171,8 @@ pub struct Vtabs {
 /// Mounts the list host into the sidebar.
 pub fn mount_list(app: &mut Tern, side: NodeId) {
 	let ui = &mut app.ui;
-	let list = ui!(ui, side => <nav class="tn-vt" aria-label="Tabs by session" on:keydown={list_key}/>).root;
+	let list =
+		ui!(ui, side => <nav class="tn-vt" aria-label="Tabs by session" on:keydown={list_key}/>).root;
 	let ghosts = ui!(ui, side => <div class="tn-vt tn-vt-ghosts" aria-hidden="true"/>).root;
 	tabdrag::attach(ui, list, List::Vertical);
 	app.vtabs.list = list;
@@ -206,8 +207,7 @@ pub const fn list(app: &Tern) -> NodeId {
 /// Session `space`'s rows in the vertical list, in order, by tab id.
 pub fn rows_of(app: &Tern, space: u64) -> Vec<(u64, NodeId)> {
 	let s = &app.session;
-	app
-		.vtabs
+	app.vtabs
 		.rows
 		.iter()
 		.copied()
@@ -417,7 +417,13 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		.ui
 		.focused()
 		.filter(|&f| app.ui.inclusive_ancestors(f).any(|n| n == list));
-	let held_tab = held.and_then(|f| app.vtabs.rows.iter().find(|&&(_, n)| n == f).map(|&(t, _)| t));
+	let held_tab = held.and_then(|f| {
+		app.vtabs
+			.rows
+			.iter()
+			.find(|&&(_, n)| n == f)
+			.map(|&(t, _)| t)
+	});
 	let decks = |tab: u64| {
 		before.and_then(|b| {
 			b.groups
@@ -540,15 +546,19 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		.rows
 		.iter()
 		.map(|&(_, n)| n)
-		.find(|&n| app.ui.attr(n, "tabindex").and_then(|v| v.text().map(|t| t == "0")).unwrap_or(false))
+		.find(|&n| {
+			app.ui
+				.attr(n, "tabindex")
+				.and_then(|v| v.text().map(|t| t == "0"))
+				.unwrap_or(false)
+		})
 		.or_else(|| items.first().copied());
 	for &n in &items {
-		app.ui.set_attr(n, "tabindex", if Some(n) == active { "0" } else { "-1" });
+		app.ui
+			.set_attr(n, "tabindex", if Some(n) == active { "0" } else { "-1" });
 	}
 	if held.is_some() {
-		let to = held_tab
-			.and_then(|t| row(app, t))
-			.or(active);
+		let to = held_tab.and_then(|t| row(app, t)).or(active);
 		if let Some(to) = to {
 			stencil_kit::focus::focus(&mut app.ui, to);
 		}
@@ -561,12 +571,16 @@ fn list_items(ui: &mut stencil_ui::Ui<Tern>, list: NodeId) -> Vec<NodeId> {
 	let mut out = Vec::new();
 	let mut stack: Vec<NodeId> = ui.children(list).iter().rev().copied().collect();
 	while let Some(n) = stack.pop() {
-		if ui.has_class(n, "nav-row") || ui.has_class(n, "nav-head") || ui.has_class(n, "tn-vt-host-name") {
+		if ui.has_class(n, "nav-row")
+			|| ui.has_class(n, "nav-head")
+			|| ui.has_class(n, "tn-vt-host-name")
+		{
 			out.push(n);
 			continue;
 		}
 		// A folded group's rows are not shown.
-		if ui.has_class(n, "nav-items") && ui.parent(n).is_some_and(|g| ui.has_class(g, "collapsed")) {
+		if ui.has_class(n, "nav-items") && ui.parent(n).is_some_and(|g| ui.has_class(g, "collapsed"))
+		{
 			continue;
 		}
 		stack.extend(ui.children(n).iter().rev().copied());
@@ -608,7 +622,11 @@ fn list_key(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let items = list_items(&mut app.ui, list);
-	let Some(at) = app.ui.focused().and_then(|f| items.iter().position(|&n| n == f)) else {
+	let Some(at) = app
+		.ui
+		.focused()
+		.and_then(|f| items.iter().position(|&n| n == f))
+	else {
 		return;
 	};
 	let n = items.len();
@@ -622,7 +640,8 @@ fn list_key(app: &mut Tern, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	for &i in &items {
-		app.ui.set_attr(i, "tabindex", if i == items[next] { "0" } else { "-1" });
+		app.ui
+			.set_attr(i, "tabindex", if i == items[next] { "0" } else { "-1" });
 	}
 	stencil_kit::focus::focus(&mut app.ui, items[next]);
 }

@@ -276,7 +276,11 @@ impl Menus {
 						Some(list) if ui.node(*el).tag() == Some(Tag::Li) => ui.rect(list).x,
 						_ => rect.x,
 					};
-					ui.set_style_prop(self.handle, "top", &format!("{}px", (rect.y - col.y).round() / z));
+					ui.set_style_prop(
+						self.handle,
+						"top",
+						&format!("{}px", (rect.y - col.y).round() / z),
+					);
 					ui.set_style_prop(self.handle, "left", &format!("{}px", (left - col.x).round() / z));
 				}
 				ui.add_class(self.handle, "on");
@@ -381,7 +385,11 @@ impl Menus {
 		ui.add_class(pop, "mde-card");
 		ui.set_attr(pop, "role", "dialog");
 		ui.set_attr(pop, "aria-label", "Link");
-		ui.set_style_prop(pop, "top", &format!("{}px", ((rect.y + rect.h - col.y) / z + 6.0).round()));
+		ui.set_style_prop(
+			pop,
+			"top",
+			&format!("{}px", ((rect.y + rect.h - col.y) / z + 6.0).round()),
+		);
 		ui.set_style_prop(pop, "left", &format!("{}px", ((rect.x - col.x) / z).round()));
 		ui.append(self.col, pop);
 		let input = if editing {
@@ -487,7 +495,11 @@ impl Menus {
 				<div ref=error class="mde-src-err" role="status"/>
 			</div>
 		);
-		ui.set_style_prop(r.root, "top", &format!("{}px", ((rect.y + rect.h - col.y) / z + 8.0).round()));
+		ui.set_style_prop(
+			r.root,
+			"top",
+			&format!("{}px", ((rect.y + rect.h - col.y) / z + 8.0).round()),
+		);
 		ui.set_style_prop(r.root, "left", &format!("{}px", ((rect.x - col.x) / z).round().max(0.0)));
 		ui.set_input_value(r.input, &source);
 		ui.focus(r.input);
@@ -686,7 +698,11 @@ fn grip_move<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 		let col = ui.rect(ed.col);
 		let z = ui.current_zoom(ed.col);
 		if let Some((_, edge, at)) = best {
-			ui.set_style_prop(ed.menus.drop, "top", &format!("{}px", ((edge - col.y) / z - 1.0).round()));
+			ui.set_style_prop(
+				ed.menus.drop,
+				"top",
+				&format!("{}px", ((edge - col.y) / z - 1.0).round()),
+			);
 			ui.add_class(ed.menus.drop, "on");
 			if let Some(p) = &mut ed.menus.press {
 				p.to = Some(at);

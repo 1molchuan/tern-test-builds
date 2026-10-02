@@ -145,7 +145,11 @@ pub fn load(app: &mut Tern, id: u64) {
 	};
 	let waker = <Tern as stencil_editor::EditorHost>::waker(app);
 	let _span = tracing::debug_span!("notebook_load", id, path = %path.display()).entered();
-	let result = if untitled { Ok(Notebook::new()) } else { read(&path) };
+	let result = if untitled {
+		Ok(Notebook::new())
+	} else {
+		read(&path)
+	};
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};
@@ -377,7 +381,11 @@ fn save_as(app: &mut Tern, id: u64, path: &Path, rename: bool) {
 			view.watch = None;
 		}
 	}
-	let verb = if rename && !untitled { "Renamed to" } else { "Saved as" };
+	let verb = if rename && !untitled {
+		"Renamed to"
+	} else {
+		"Saved as"
+	};
 	let shown = path
 		.file_name()
 		.map_or_else(String::new, |n| n.to_string_lossy().into_owned());

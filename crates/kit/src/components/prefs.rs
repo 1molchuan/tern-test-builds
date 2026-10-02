@@ -728,7 +728,11 @@ fn section_step<A: 'static>(ui: &Ui<A>, stops: &[NodeId], at: usize, back: bool)
 	let sec = |i: usize| ui.closest(stops[i], ".pf-sec");
 	let first_of = |i: usize| {
 		let s = sec(i);
-		(0..=i).rev().take_while(|&j| sec(j) == s).last().unwrap_or(i)
+		(0..=i)
+			.rev()
+			.take_while(|&j| sec(j) == s)
+			.last()
+			.unwrap_or(i)
 	};
 	if back {
 		let start = first_of(at);
@@ -1748,7 +1752,8 @@ mod tests {
 		}
 
 		fn open() -> (App, NodeId) {
-			let mut app = App { ui: Ui::new(), prefs: Prefs::default(), settings: Settings::default() };
+			let mut app =
+				App { ui: Ui::new(), prefs: Prefs::default(), settings: Settings::default() };
 			crate::install(&mut app.ui);
 			app.ui.set_viewport(500.0, 700.0, 1.0);
 			let body = app.ui.body();

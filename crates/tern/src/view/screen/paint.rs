@@ -92,8 +92,8 @@ pub fn painter(scene: Rc<RefCell<Scene>>) -> Painter {
 			(None, None) => return,
 		};
 		#[expect(clippy::cast_precision_loss, reason = "cursor images are small")]
-		let [w, h, hx, hy] = [shape.size[0], shape.size[1], shape.hotspot[0], shape.hotspot[1]]
-			.map(|v| v as f32 * per);
+		let [w, h, hx, hy] =
+			[shape.size[0], shape.size[1], shape.hotspot[0], shape.hotspot[1]].map(|v| v as f32 * per);
 		let pointer = Rect::new(at[0] - hx, at[1] - hy, w, h);
 		cx.scene
 			.image(pointer, Radii::ZERO, cursor, 1.0, Sampling::Linear);

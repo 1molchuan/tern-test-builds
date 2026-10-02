@@ -76,8 +76,8 @@ impl Script {
 			Some("key") => match words.get(1) {
 				Some(name) if hid(name).is_some() => Ok(Self::Key((*name).to_owned())),
 				_ => Err(String::from(
-					"screen key takes a-z, 0-9, enter, escape, backspace, tab, space, left, right, \
-					 up or down",
+					"screen key takes a-z, 0-9, enter, escape, backspace, tab, space, left, right, up \
+					 or down",
 				)),
 			},
 			Some("type") => Ok(Self::Type(rest())),
@@ -144,7 +144,9 @@ fn driven(app: &mut Tern, id: u64) -> Result<&mut ScreenView, CommandError> {
 	app.stage
 		.screen_mut(id)
 		.filter(|v| v.live(control))
-		.ok_or_else(|| CommandError::Failed(String::from("the screen block isn't sharing with control")))
+		.ok_or_else(|| {
+			CommandError::Failed(String::from("the screen block isn't sharing with control"))
+		})
 }
 
 /// The USB HID usage of key `name`.

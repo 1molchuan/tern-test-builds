@@ -276,8 +276,9 @@ pub enum Request {
 	Stop,
 	/// A message for screen sharing session `id` of this client (tag 45):
 	/// [`Open`](stencil_screen::proto::Request::Open) starts sharing the
-	/// daemon machine's display, [`Close`](stencil_screen::proto::Request::Close)
-	/// ends the session; anything else for a session not open is dropped.
+	/// daemon machine's display,
+	/// [`Close`](stencil_screen::proto::Request::Close) ends the session;
+	/// anything else for a session not open is dropped.
 	Screen {
 		/// The session (the client allocates it).
 		id:      u64,
@@ -2654,12 +2655,28 @@ mod tests {
 			proto::{self as screen, Cursor, Open, Tile, TileData},
 		};
 		let requests = [
-			screen::Request::Open(Open { display: Some(String::from("DP-1")), fit: Some([800, 600]), lossy: true }),
+			screen::Request::Open(Open {
+				display: Some(String::from("DP-1")),
+				fit:     Some([800, 600]),
+				lossy:   true,
+			}),
 			screen::Request::Open(Open::default()),
 			screen::Request::Fit(None),
 			screen::Request::Ack(u64::MAX),
-			screen::Request::Pointer { x: 1.5, y: -2.0, buttons: Buttons(5), mods: ScreenMods::SHIFT },
-			screen::Request::Wheel { x: 3.0, y: 4.0, dx: 0.0, dy: -1.0, lines: true, mods: ScreenMods::NONE },
+			screen::Request::Pointer {
+				x:       1.5,
+				y:       -2.0,
+				buttons: Buttons(5),
+				mods:    ScreenMods::SHIFT,
+			},
+			screen::Request::Wheel {
+				x:     3.0,
+				y:     4.0,
+				dx:    0.0,
+				dy:    -1.0,
+				lines: true,
+				mods:  ScreenMods::NONE,
+			},
 			screen::Request::Key { code: Code::LEFT_META, down: true, mods: ScreenMods::META },
 			screen::Request::Text(String::from("ü")),
 			screen::Request::Clipboard(String::new()),
@@ -2685,17 +2702,34 @@ mod tests {
 			primary: true,
 		};
 		let events = [
-			screen::Event::Host { os: Os::Linux, displays: vec![display.clone(), Display::default()] },
+			screen::Event::Host {
+				os:       Os::Linux,
+				displays: vec![display.clone(), Display::default()],
+			},
 			screen::Event::Started { display, width: 1512, height: 982 },
 			screen::Event::Frame {
 				seq:   1,
 				tiles: vec![
-					Tile { rect: Rect { x: 0, y: 0, width: 64, height: 64 }, data: TileData::Solid(Rgb8([1, 2, 3])) },
-					Tile { rect: Rect { x: 64, y: 0, width: 2, height: 1 }, data: TileData::Lz4(vec![0, 1, 2]) },
-					Tile { rect: Rect { x: 0, y: 64, width: 8, height: 8 }, data: TileData::Jpeg(vec![0xff, 0xd8]) },
+					Tile {
+						rect: Rect { x: 0, y: 0, width: 64, height: 64 },
+						data: TileData::Solid(Rgb8([1, 2, 3])),
+					},
+					Tile {
+						rect: Rect { x: 64, y: 0, width: 2, height: 1 },
+						data: TileData::Lz4(vec![0, 1, 2]),
+					},
+					Tile {
+						rect: Rect { x: 0, y: 64, width: 8, height: 8 },
+						data: TileData::Jpeg(vec![0xff, 0xd8]),
+					},
 				],
 			},
-			screen::Event::Cursor(Some(Cursor { width: 1, height: 1, hotspot: [0, 0], rgba: vec![0, 0, 0, 255] })),
+			screen::Event::Cursor(Some(Cursor {
+				width:   1,
+				height:  1,
+				hotspot: [0, 0],
+				rgba:    vec![0, 0, 0, 255],
+			})),
 			screen::Event::Cursor(None),
 			screen::Event::CursorAt { x: 10.25, y: 0.0 },
 			screen::Event::Clipboard(String::from("ü")),

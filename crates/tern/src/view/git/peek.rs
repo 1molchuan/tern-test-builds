@@ -111,7 +111,8 @@ fn place(app: &mut Tern, pop: NodeId, row: NodeId, x: f32) {
 	app.ui.toggle_class(pop, "above", top < anchor.y);
 	// Window px, in the card's zoomed px (`--tn-zoom`).
 	let z = app.ui.current_zoom(pop);
-	app.ui.set_style_prop(pop, "left", &format!("{}px", left / z));
+	app.ui
+		.set_style_prop(pop, "left", &format!("{}px", left / z));
 	app.ui.set_style_prop(pop, "top", &format!("{}px", top / z));
 }
 

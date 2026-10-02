@@ -709,7 +709,8 @@ fn is_error(text: &str, program: &str) -> bool {
 fn error_lines(errs: &[&str]) -> Option<Node> {
 	(!errs.is_empty()).then(|| {
 		build::lines(
-			errs.iter()
+			errs
+				.iter()
 				.map(|e| build::text(vec![span(*e, "error")]))
 				.collect(),
 		)

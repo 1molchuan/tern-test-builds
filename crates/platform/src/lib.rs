@@ -97,13 +97,12 @@
 //!   protocol or the cursor theme. There is no menu bar (its accelerators
 //!   apply), no native context menu (`Host::popup_menu` closes at once; apps
 //!   draw them and end them with `Host::end_drawn_menu`), no Dock, tray, badge
-//!   or global shortcuts, and no accessibility adapter. The
-//!   clipboard and drag and drop are the data device's (text, HTML, PNG images,
-//!   files as URI lists); dialogs, notifications, opening and revealing files,
-//!   secrets and the desktop's appearance go through the freedesktop tools
-//!   (`zenity` or `kdialog`, `notify-send`, `xdg-open`, `gdbus`,
-//!   `secret-tool`); the trash is the freedesktop.org trash specification's,
-//!   implemented directly.
+//!   or global shortcuts, and no accessibility adapter. The clipboard and drag
+//!   and drop are the data device's (text, HTML, PNG images, files as URI
+//!   lists); dialogs, notifications, opening and revealing files, secrets and
+//!   the desktop's appearance go through the freedesktop tools (`zenity` or
+//!   `kdialog`, `notify-send`, `xdg-open`, `gdbus`, `secret-tool`); the trash
+//!   is the freedesktop.org trash specification's, implemented directly.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
 //!   browser's event loop drives the [`App`] until it is unmounted. The window
 //!   menu has no visible bar (its accelerators apply), context menus are an
@@ -221,7 +220,6 @@ mod win;
 mod win_alt_code;
 
 pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
-pub use conventions::Keymap;
 /// The accessibility tree vocabulary of [`Host::update_accessibility`] and
 /// [`Event::AccessibilityAction`].
 pub use accesskit;
@@ -230,6 +228,7 @@ pub use associations::{
 	is_default_for_scheme, register as register_associations, split_launch,
 	unregister as unregister_associations,
 };
+pub use conventions::Keymap;
 pub use dialog::{
 	Contents, DialogId, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick,
 	SaveDialog,

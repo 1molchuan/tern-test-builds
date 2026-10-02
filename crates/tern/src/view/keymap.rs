@@ -83,8 +83,7 @@
 //! - `notebook.ID`: a notebook block action ([`NotebookChord::id`]), in the
 //!   focused notebook block;
 //! - `board.ID`: a board block action ([`BoardChord::id`]: `board.toggle`,
-//!   `board.move_left`, …), in the focused board block outside its text
-//!   fields;
+//!   `board.move_left`, …), in the focused board block outside its text fields;
 //! - `unbind` (or `[]`): nothing, so the keys reach the view or program.
 //!
 //! The Keyboard preferences page writes these entries through [`bind`],
@@ -110,9 +109,7 @@ use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
 
 pub use self::{
-	board::Chord as BoardChord,
-	notebook::Chord as NotebookChord,
-	sqlite::Chord as SqliteChord,
+	board::Chord as BoardChord, notebook::Chord as NotebookChord, sqlite::Chord as SqliteChord,
 };
 use super::commands::Command;
 use crate::{

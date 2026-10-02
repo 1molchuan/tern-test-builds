@@ -160,7 +160,12 @@ pub fn pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
 	view.held.buttons = Buttons(view.held.buttons.0 | button(ev.button).bit().0);
 	view.held.at = Some(at);
 	view.held.mods = mods(ev.mods);
-	let pointer = Request::Pointer { x: at[0], y: at[1], buttons: view.held.buttons, mods: view.held.mods };
+	let pointer = Request::Pointer {
+		x:       at[0],
+		y:       at[1],
+		buttons: view.held.buttons,
+		mods:    view.held.mods,
+	};
 	send(view, pointer);
 	ui.set_pointer_capture(view.canvas);
 	ev.prevent();
@@ -191,7 +196,12 @@ pub fn pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 	view.held.at = Some(at);
 	view.held.mods = held;
-	let pointer = Request::Pointer { x: at[0], y: at[1], buttons: view.held.buttons, mods: held };
+	let pointer = Request::Pointer {
+		x:       at[0],
+		y:       at[1],
+		buttons: view.held.buttons,
+		mods:    held,
+	};
 	send(view, pointer);
 	if dragging {
 		ev.prevent();
@@ -216,7 +226,12 @@ pub fn pointer_up(app: &mut Tern, id: u64, ev: &mut Event) {
 		.unwrap_or_default();
 	view.held.at = Some(at);
 	view.held.mods = mods(ev.mods);
-	let pointer = Request::Pointer { x: at[0], y: at[1], buttons: view.held.buttons, mods: view.held.mods };
+	let pointer = Request::Pointer {
+		x:       at[0],
+		y:       at[1],
+		buttons: view.held.buttons,
+		mods:    view.held.mods,
+	};
 	send(view, pointer);
 	if view.held.buttons.0 == 0 {
 		ui.release_pointer_capture();
@@ -245,7 +260,12 @@ pub fn lost(app: &mut Tern, id: u64) {
 	}
 	view.held.buttons = Buttons(0);
 	let at = view.held.at.unwrap_or_default();
-	let pointer = Request::Pointer { x: at[0], y: at[1], buttons: Buttons(0), mods: view.held.mods };
+	let pointer = Request::Pointer {
+		x:       at[0],
+		y:       at[1],
+		buttons: Buttons(0),
+		mods:    view.held.mods,
+	};
 	send(view, pointer);
 }
 

@@ -439,16 +439,8 @@ pub(super) fn open_fk(
 	if let Some(&first) = stencil_kit::focus::focusables(ui, r.root).first() {
 		stencil_kit::focus::focus(ui, first);
 	}
-	let fk = Fk {
-		root: r.root,
-		anchor,
-		tables,
-		table,
-		column,
-		columns,
-		clauses: clauses_field,
-		target,
-	};
+	let fk =
+		Fk { root: r.root, anchor, tables, table, column, columns, clauses: clauses_field, target };
 	super::set_popover(app, id, Popover::Fk(fk));
 	app.render();
 }

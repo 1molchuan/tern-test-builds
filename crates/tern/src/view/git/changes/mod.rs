@@ -142,7 +142,11 @@ pub fn sync(app: &mut Tern) {
 fn rebuild(app: &mut Tern, next: Option<&(PathBuf, View)>, moved: bool) {
 	let _span = tracing::trace_span!("git_changes_rebuild").entered();
 	let host = tab_body(app, FilesTab::Changes);
-	let kept = if moved { None } else { git::keep(&mut app.ui, host) };
+	let kept = if moved {
+		None
+	} else {
+		git::keep(&mut app.ui, host)
+	};
 	let c = &mut app.git.changes;
 	let (head, scroll) = (c.head, c.lists.scroll);
 	c.lists.clear();

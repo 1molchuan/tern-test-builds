@@ -1945,7 +1945,11 @@ pub fn focus_grid(app: &mut Tern) {
 	}
 	// A popover a control opened under `<body>` (a select's options, a
 	// color picker) keeps the keys: taking them closes it.
-	if app.ui.focused().is_some_and(|f| app.ui.closest(f, ".pop").is_some()) {
+	if app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.closest(f, ".pop").is_some())
+	{
 		return;
 	}
 	let Some(id) = app.session.focus_id() else {

@@ -27,9 +27,7 @@ use stencil_platform::{
 	Check, Event, Image, Keymap, MouseButton, Point,
 	menu::{Command, Entry, Item},
 };
-use stencil_ui::{
-	HasUi, ImageKey, NodeId, PaintCx, Tag, Ui, css::Property, gfx, paint::hit_test,
-};
+use stencil_ui::{HasUi, ImageKey, NodeId, PaintCx, Tag, Ui, css::Property, gfx, paint::hit_test};
 
 /// Largest icon edge in CSS px: the kit's `.ico`.
 const ICON: f32 = 16.0;
@@ -235,11 +233,16 @@ fn icon_node<A: 'static>(ui: &mut Ui<A>, image: &Image, icons: &mut Vec<ImageKey
 		(image.pixels.iter().map(|p| p.0[3]).collect(), gfx::ImageFormat::A8)
 	} else {
 		(
-			image.pixels.iter().flat_map(|p| p.premultiply().0).collect(),
+			image
+				.pixels
+				.iter()
+				.flat_map(|p| p.premultiply().0)
+				.collect(),
 			gfx::ImageFormat::Rgba8Premul,
 		)
 	};
-	let key = ui.add_image(gfx::ImageData { width: image.width, height: image.height, format, bytes });
+	let key =
+		ui.add_image(gfx::ImageData { width: image.width, height: image.height, format, bytes });
 	icons.push(key);
 	let points = [image.width, image.height].map(|px| (f64::from(px) / image.scale) as f32);
 	let fit = (ICON / points[0].max(points[1])).min(1.0);
@@ -294,7 +297,11 @@ mod tests {
 		Menu::new()
 			.role(Role::Cut)
 			.separator()
-			.item(Action::new("wrap", "Wrap").keys("CmdOrCtrl+Shift+W").checked(true))
+			.item(
+				Action::new("wrap", "Wrap")
+					.keys("CmdOrCtrl+Shift+W")
+					.checked(true),
+			)
 			.item(Action::new("off", "Off").enabled(false))
 			.item(Submenu::new("More", Menu::new().item(Action::new("deep", "Deep"))))
 	}

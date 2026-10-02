@@ -319,7 +319,11 @@ fn keydown(app: &mut Tern, ev: &mut Event, knob: Knob) {
 			return;
 		},
 		Key::Tab if !ev.mods.alt => {
-			let other = if knob == Knob::Opacity { Knob::Blur } else { Knob::Opacity };
+			let other = if knob == Knob::Opacity {
+				Knob::Blur
+			} else {
+				Knob::Opacity
+			};
 			focus(app, other);
 			ev.prevent();
 			ev.stop();

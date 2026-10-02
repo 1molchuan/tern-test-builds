@@ -1576,12 +1576,9 @@ mod tests {
 	/// columns top down, and leaves spaces in paths unquoted.
 	#[test]
 	fn columned_untracked_paths_split_at_column_starts_only() {
-		let v = view(
-			lens("git status"),
-			include_str!("../tests/fixtures/git_tree/status_columns.txt"),
-			0,
-		)
-		.unwrap();
+		let v =
+			view(lens("git status"), include_str!("../tests/fixtures/git_tree/status_columns.txt"), 0)
+				.unwrap();
 		assert_eq!(labels(section_of(&v, "untracked")), [
 			"crates/lens/tests/fixtures/rust/just_install.txt",
 			"crates/tern/goldens/fixtures/lens-just.just",

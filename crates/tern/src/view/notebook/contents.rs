@@ -309,7 +309,10 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 	let was = ui
 		.focused()
 		.and_then(|f| ui.closest(f, ".nb-toc-row"))
-		.and_then(|r| ui.attr(r, "data-i").and_then(|v| v.text().map(String::from)));
+		.and_then(|r| {
+			ui.attr(r, "data-i")
+				.and_then(|v| v.text().map(String::from))
+		});
 	let mut refocus = None;
 	ui.clear_children(pane.list);
 	let n = entries.len();

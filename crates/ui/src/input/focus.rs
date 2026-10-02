@@ -154,9 +154,7 @@ fn tab_order(doc: &Document, from: Option<NodeId>) -> (Vec<NodeId>, Option<usize
 			continue;
 		};
 		let style = &n.style.computed;
-		if n.pseudo.is_some()
-			|| style.is(Property::Display, Keyword::None)
-			|| n.attr(inert).is_some()
+		if n.pseudo.is_some() || style.is(Property::Display, Keyword::None) || n.attr(inert).is_some()
 		{
 			continue;
 		}

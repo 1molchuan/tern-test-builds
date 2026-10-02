@@ -537,9 +537,8 @@ fn a_window_mirrors_the_daemons_display_drives_it_and_opens_at_most_four() {
 	let session = client.screen_session();
 	session.send(ScreenRequest::Open(Open::default()));
 	let mut seen = Vec::new();
-	let started = screen_event(&session, &mut seen, "the start", |e| {
-		matches!(e, ScreenEvent::Started { .. })
-	});
+	let started =
+		screen_event(&session, &mut seen, "the start", |e| matches!(e, ScreenEvent::Started { .. }));
 	let ScreenEvent::Started { width, height, .. } = started else {
 		unreachable!()
 	};

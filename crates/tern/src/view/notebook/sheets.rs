@@ -88,7 +88,11 @@ pub fn key(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// Whether focus is inside block `id`'s sheet.
 pub fn holds_focus(app: &Tern, id: u64) -> bool {
-	let Some(sheet) = app.stage.notebook(id).and_then(|v| app.ui.parent(v.sheet_body)) else {
+	let Some(sheet) = app
+		.stage
+		.notebook(id)
+		.and_then(|v| app.ui.parent(v.sheet_body))
+	else {
 		return false;
 	};
 	app.ui

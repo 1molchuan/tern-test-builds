@@ -741,13 +741,18 @@ pub fn focus(app: &mut Tern, id: u64) {
 /// End select the newest / oldest loaded commit, PgUp / PgDn move a page,
 /// ⏎ moves focus into the inspector.
 fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.mods.meta || ev.mods.ctrl || ev.mods.alt || Some(ev.target) != graph(&app.stage, id).map(|g| g.scroller) {
+	if ev.mods.meta
+		|| ev.mods.ctrl
+		|| ev.mods.alt
+		|| Some(ev.target) != graph(&app.stage, id).map(|g| g.scroller)
+	{
 		return;
 	}
 	let Some(scroller) = graph(&app.stage, id).map(|g| g.scroller) else {
 		return;
 	};
-	let page = ((app.ui.rect(scroller).h / app.ui.current_zoom(scroller) / ROW_H) as isize - 1).max(1);
+	let page =
+		((app.ui.rect(scroller).h / app.ui.current_zoom(scroller) / ROW_H) as isize - 1).max(1);
 	let delta = match ev.key {
 		Some(Key::Home) => -isize::MAX,
 		Some(Key::End) => isize::MAX,

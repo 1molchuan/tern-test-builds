@@ -85,7 +85,11 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 	if shots.is_empty() {
 		return;
 	}
-	let prev = if app.lightbox.open.is_some() { app.lightbox.prev } else { app.ui.focused() };
+	let prev = if app.lightbox.open.is_some() {
+		app.lightbox.prev
+	} else {
+		app.ui.focused()
+	};
 	close(app);
 	app.lightbox.prev = prev;
 	super::menus::close(app);

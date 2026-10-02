@@ -325,7 +325,10 @@ fn sync_tabs(app: &mut Tern) {
 	ui.toggle_class(root, "t-refs", shown.0 == FilesTab::Refs);
 	// Focus stays in the pane, on the tab now shown (on the strip while
 	// its arrows move through it).
-	let on_strip = app.ui.focused().is_some_and(|f| app.ui.ancestors(f).any(|a| a == tabs));
+	let on_strip = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.ancestors(f).any(|a| a == tabs));
 	if had_focus && !on_strip {
 		focus_tab(app);
 	}

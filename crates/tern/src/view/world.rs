@@ -66,9 +66,8 @@
 //!   [`super::procs::Script`]); `state.task_manager_blocks` describes them.
 //! - `screen open|display ID|main|fit|actual|control on|off|click X Y|key
 //!   NAME|type "<text>"|wait`: screen blocks (see
-//!   [`super::screen::world::Script`]); headless runs share the synthetic
-//!   test pattern, never the real screen; `state.screen_blocks` describes
-//!   them.
+//!   [`super::screen::world::Script`]); headless runs share the synthetic test
+//!   pattern, never the real screen; `state.screen_blocks` describes them.
 //! - `git open|select|search|loading|diff|find|pick|set|whitespace|ai|tab|
 //!   refs|dialog|menu|peek|wait …`: git blocks and the Files pane's Changes and
 //!   Refs tabs over a fixture repository or a directory (see

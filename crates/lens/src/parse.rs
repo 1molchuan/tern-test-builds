@@ -113,7 +113,8 @@ pub fn packed(lines: &[&str]) -> Vec<String> {
 	for (j, &from) in starts.iter().enumerate() {
 		let to = starts.get(j + 1).copied().unwrap_or(usize::MAX);
 		out.extend(
-			laid.iter()
+			laid
+				.iter()
 				.map(|l| l.slice(from, to).trim())
 				.filter(|cell| !cell.is_empty())
 				.map(str::to_owned),

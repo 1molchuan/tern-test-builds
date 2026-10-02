@@ -1510,7 +1510,9 @@ impl Daemon {
 				},
 				Err(failure) => {
 					let event = screen::Event::Failed(failure);
-					let _ = client.tx.send(Arc::from(Reply::Screen { id, event }.encode()));
+					let _ = client
+						.tx
+						.send(Arc::from(Reply::Screen { id, event }.encode()));
 					return;
 				},
 			}
@@ -2425,8 +2427,12 @@ mod tests {
 
 		// A session answers with the host, the start and a whole frame.
 		let first = events(&mut daemon, 1, &|e| matches!(e, screen::Event::Frame { .. }));
-		let host = first.iter().position(|e| matches!(e, screen::Event::Host { .. }));
-		let started = first.iter().position(|e| matches!(e, screen::Event::Started { .. }));
+		let host = first
+			.iter()
+			.position(|e| matches!(e, screen::Event::Host { .. }));
+		let started = first
+			.iter()
+			.position(|e| matches!(e, screen::Event::Started { .. }));
 		let Some(screen::Event::Started { width, height, .. }) = started.map(|at| &first[at]) else {
 			panic!("no start before the frame: {first:?}");
 		};

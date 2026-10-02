@@ -502,7 +502,9 @@ fn grow(app: &mut Tern, id: u64, show: &Show) {
 		.fold(b.wide, usize::max);
 	b.layout = model::file(new.len());
 	b.stream = Some(new);
-	let gw = (b.layout_digits() as f32).mul_add(b.cw, 14.0 * b.pad).round();
+	let gw = (b.layout_digits() as f32)
+		.mul_add(b.cw, 14.0 * b.pad)
+		.round();
 	let height = b.layout.len() as f32 * b.rh;
 	ui.set_style_prop(n.root, "--kd-gw", &format!("{gw}px"));
 	ui.set_style_prop(n.space, "height", &format!("{height}px"));
@@ -693,7 +695,9 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 		clippy::cast_sign_loss,
 		reason = "clamped to at least 8"
 	)]
-	let cols = (24.0f32.mul_add(-b.pad, text - gutters) / b.cw.max(1.0)).floor().max(8.0) as usize;
+	let cols = (24.0f32.mul_add(-b.pad, text - gutters) / b.cw.max(1.0))
+		.floor()
+		.max(8.0) as usize;
 	let Show::Diff(doc) = show else {
 		return;
 	};

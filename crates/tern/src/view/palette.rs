@@ -366,7 +366,11 @@ pub const fn scope(app: &Tern) -> Scope {
 /// Opens the palette with an empty query.
 pub fn open(app: &mut Tern) {
 	super::menus::close(app);
-	let restore = if app.palette.open { app.palette.restore } else { app.ui.focused() };
+	let restore = if app.palette.open {
+		app.palette.restore
+	} else {
+		app.ui.focused()
+	};
 	let p = &mut app.palette;
 	let (root, input) = (p.root, p.input);
 	p.open = true;
@@ -447,7 +451,12 @@ pub fn set_query(app: &mut Tern, query: &str) {
 /// remembering the scope it left for ⌫.
 fn typed(app: &mut Tern) {
 	let input = app.palette.input;
-	if let Some(rest) = app.ui.input_value(input).strip_prefix('>').map(str::to_owned) {
+	if let Some(rest) = app
+		.ui
+		.input_value(input)
+		.strip_prefix('>')
+		.map(str::to_owned)
+	{
 		app.ui.set_input_value(input, &rest);
 		let from = app.palette.scope;
 		if from != Scope::Commands {

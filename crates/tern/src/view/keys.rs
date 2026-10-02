@@ -369,9 +369,9 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			(!browser
 				&& !grid && !screen
 				&& app
-				.ui
-				.focused()
-				.is_some_and(|n| is_field(app, n) || app.ui.edit_context(n).is_some()))
+					.ui
+					.focused()
+					.is_some_and(|n| is_field(app, n) || app.ui.edit_context(n).is_some()))
 				|| super::composer::accepts(app, stencil_surface::EditOp::Command(*command))
 		},
 		// Only while a closed note's Undo toast is up; else ⌘Z stays the
@@ -412,9 +412,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			| Command::OpenScrollback
 			| Command::Clear
 			| Command::Restart,
-		) => {
-			!browser && file.is_none() && !procs && !git && !sqlite && !notebook && !board && !screen
-		},
+		) => !browser && file.is_none() && !procs && !git && !sqlite && !notebook && !board && !screen,
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(key) => git::applies(app, *key),
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
@@ -594,8 +592,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 									|| super::panedrag::cancel(app)
 									|| menus::close(app)
 									|| git_escape(app) || prefs::escape(app)
-									|| close_find(app)
-									|| super::tabbar::escape_chrome(app)
+									|| close_find(app) || super::tabbar::escape_chrome(app)
 							},
 							Key::Enter => !prefs::has_focus(app) && restart_ended(app),
 							_ => false,

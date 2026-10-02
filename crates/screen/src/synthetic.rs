@@ -290,8 +290,7 @@ impl Scene {
 			height: 14,
 		};
 		let c = c as u32;
-		let color =
-			[(c * 53 % 200 + 55) as u8, (c * 97 % 200 + 55) as u8, (c * 31 % 200 + 55) as u8];
+		let color = [(c * 53 % 200 + 55) as u8, (c * 97 % 200 + 55) as u8, (c * 31 % 200 + 55) as u8];
 		self.fill(block, |_, _| color);
 	}
 

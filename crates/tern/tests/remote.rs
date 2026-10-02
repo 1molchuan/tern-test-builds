@@ -883,7 +883,11 @@ fn a_remote_screen_session_mirrors_the_host_takes_input_and_reopens_after_a_reco
 	// The link drops and comes back: the session opens again by itself,
 	// fitted as before.
 	session.send(ScreenRequest::Fit(Some([160, 100])));
-	wait_screen(&session, "the refit", |e| matches!(e, ScreenEvent::Started { width, .. } if *width <= 160));
+	wait_screen(
+		&session,
+		"the refit",
+		|e| matches!(e, ScreenEvent::Started { width, .. } if *width <= 160),
+	);
 	let port = server.port;
 	drop(server);
 	wait_update(&client, "the link noticing", |u| {
@@ -891,7 +895,8 @@ fn a_remote_screen_session_mirrors_the_host_takes_input_and_reopens_after_a_reco
 	});
 	let server = serve(&dir, port);
 	wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
-	let again = wait_screen(&session, "the start again", |e| matches!(e, ScreenEvent::Started { .. }));
+	let again =
+		wait_screen(&session, "the start again", |e| matches!(e, ScreenEvent::Started { .. }));
 	assert!(
 		matches!(again, ScreenEvent::Started { width, height, .. } if width <= 160 && height <= 100),
 		"{again:?}"

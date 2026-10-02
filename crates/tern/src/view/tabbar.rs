@@ -493,7 +493,12 @@ pub fn focus_tabs(app: &mut Tern) {
 	}
 	let tabs = app.tabbar.tabs;
 	stencil_kit::focus::rove(&mut app.ui, tabs);
-	let on = app.tabbar.items.iter().map(|i| i.root).find(|&n| app.ui.has_class(n, "on"));
+	let on = app
+		.tabbar
+		.items
+		.iter()
+		.map(|i| i.root)
+		.find(|&n| app.ui.has_class(n, "on"));
 	if let Some(on) = on {
 		stencil_kit::focus::focus(&mut app.ui, on);
 	}
@@ -503,10 +508,11 @@ pub fn focus_tabs(app: &mut Tern) {
 /// line, tab column, a pane header, the window controls): back to the
 /// focused pane. False when focus is elsewhere.
 pub fn escape_chrome(app: &mut Tern) -> bool {
-	let on_chrome = app
-		.ui
-		.focused()
-		.is_some_and(|f| app.ui.closest(f, "#tabbar,#statusline,#sidebar,.tn-head,.csd-ctl").is_some());
+	let on_chrome = app.ui.focused().is_some_and(|f| {
+		app.ui
+			.closest(f, "#tabbar,#statusline,#sidebar,.tn-head,.csd-ctl")
+			.is_some()
+	});
 	if on_chrome {
 		app.ui.blur();
 		super::stage::focus_grid(app);
@@ -522,7 +528,10 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	// Other buttons in the strip (the session and host tabs) keep theirs.
-	let Some(at) = app.ui.focused().and_then(|f| app.tabbar.items.iter().position(|i| i.root == f))
+	let Some(at) = app
+		.ui
+		.focused()
+		.and_then(|f| app.tabbar.items.iter().position(|i| i.root == f))
 	else {
 		return;
 	};

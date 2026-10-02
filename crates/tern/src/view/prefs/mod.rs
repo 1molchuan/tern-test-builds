@@ -616,7 +616,10 @@ pub fn sync(app: &mut Tern) {
 	}
 	if let Some((scroll, top)) = rescroll {
 		app.ui.scroll_to(scroll, 0.0, top, ScrollBehavior::Instant);
-		let focused = app.ui.focused().filter(|&f| app.ui.ancestors(f).any(|a| a == scroll));
+		let focused = app
+			.ui
+			.focused()
+			.filter(|&f| app.ui.ancestors(f).any(|a| a == scroll));
 		if let Some(focused) = focused {
 			app.ui.scroll_into_view(focused, ScrollBlock::Nearest);
 		}
@@ -626,7 +629,11 @@ pub fn sync(app: &mut Tern) {
 /// The sheet's scrolling document (`.pf-scroll`).
 fn scroller(app: &Tern) -> Option<NodeId> {
 	let root = app.prefs.kit.root();
-	app.ui.children(root).iter().copied().find(|&n| app.ui.has_class(n, "pf-scroll"))
+	app.ui
+		.children(root)
+		.iter()
+		.copied()
+		.find(|&n| app.ui.has_class(n, "pf-scroll"))
 }
 
 /// omp's themes changed ([`super::theme_picker::catalog`]): the

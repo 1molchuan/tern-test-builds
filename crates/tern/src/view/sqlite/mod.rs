@@ -1705,7 +1705,10 @@ pub fn toggle_sheet(app: &mut Tern, id: u64, sheet: Sheet) {
 
 /// Hides block `id`'s sheet; focus inside it goes back to where it was.
 fn close_sheet(app: &mut Tern, id: u64) {
-	let inside = app.stage.sqlite(id).is_some_and(|v| within(&app.ui, v.sheet));
+	let inside = app
+		.stage
+		.sqlite(id)
+		.is_some_and(|v| within(&app.ui, v.sheet));
 	set_sheet(app, id, None);
 	if inside {
 		focus_back(app, id);
@@ -1780,7 +1783,9 @@ fn focus_back(app: &mut Tern, id: u64) {
 	let (sheet, drawer, root) = (view.sheet, view.drawer, view.root);
 	let ui = &mut app.ui;
 	match back {
-		Some(n) if ui.contains(n) && !ui.inclusive_ancestors(n).any(|a| a == sheet || a == drawer) => {
+		Some(n)
+			if ui.contains(n) && !ui.inclusive_ancestors(n).any(|a| a == sheet || a == drawer) =>
+		{
 			stencil_kit::focus::focus(ui, n);
 		},
 		_ => ui.focus(root),

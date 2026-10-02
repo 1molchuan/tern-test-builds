@@ -128,7 +128,11 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 		return;
 	};
 	let had_focus = holds(&app.ui, region);
-	let kept = if moved { None } else { git::keep(&mut app.ui, region) };
+	let kept = if moved {
+		None
+	} else {
+		git::keep(&mut app.ui, region)
+	};
 	let Some(view) = git::view_mut(app, id) else {
 		return;
 	};
@@ -169,7 +173,10 @@ pub fn focus(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	let targets = stencil_kit::focus::focusables(&mut app.ui, region);
-	let list = targets.iter().copied().find(|&n| app.ui.has_class(n, "ki-list"));
+	let list = targets
+		.iter()
+		.copied()
+		.find(|&n| app.ui.has_class(n, "ki-list"));
 	match list.or_else(|| targets.first().copied()) {
 		Some(node) => {
 			stencil_kit::focus::focus(&mut app.ui, node);

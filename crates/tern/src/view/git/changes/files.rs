@@ -542,7 +542,8 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 			Item::File { entry, .. } => vec![list.entries[*entry].path.clone()],
 			Item::Folder { path, .. } => {
 				let prefix = format!("{path}/");
-				list.entries
+				list
+					.entries
 					.iter()
 					.filter(|e| e.path.starts_with(&prefix))
 					.map(|e| e.path.clone())
@@ -551,8 +552,7 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 		}
 	};
 	let scroll = sheet.lists(app).map_or(ev.current, |l| l.scroll);
-	let page = ((app.ui.rect(scroll).h
-		/ (ROW * app.ui.current_zoom(ev.current))) as usize)
+	let page = ((app.ui.rect(scroll).h / (ROW * app.ui.current_zoom(ev.current))) as usize)
 		.saturating_sub(1)
 		.max(1);
 	let moved = match ev.key {
@@ -583,7 +583,10 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 				app.render();
 			},
 			(Some(Key::Enter | Key::Space), Item::File { entry, .. }) => {
-				let Some(e) = sheet.lists(app).and_then(|l| l.all.get(i)).map(|l| l.entries[*entry].clone())
+				let Some(e) = sheet
+					.lists(app)
+					.and_then(|l| l.all.get(i))
+					.map(|l| l.entries[*entry].clone())
 				else {
 					return;
 				};
@@ -714,7 +717,8 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 			return;
 		};
 		let r = app.ui.rect(host);
-		// Rows are `ROW` px at the sheet's zoom (`--tn-zoom`); rects are window px.
+		// Rows are `ROW` px at the sheet's zoom (`--tn-zoom`); rects are window
+		// px.
 		let row = ROW * app.ui.current_zoom(host);
 		let top = (view.y - r.y).max(0.0);
 		let bottom = (view.y + view.h - r.y).max(0.0);

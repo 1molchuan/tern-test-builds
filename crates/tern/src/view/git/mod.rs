@@ -347,12 +347,20 @@ pub fn refocus(ui: &mut Ui<Tern>, region: NodeId, kept: Option<Kept>) {
 	let Some(kept) = kept else {
 		return;
 	};
-	if ui.focused().is_some_and(|f| ui.contains(f) && ui.is_attached(f)) {
+	if ui
+		.focused()
+		.is_some_and(|f| ui.contains(f) && ui.is_attached(f))
+	{
 		return;
 	}
 	let all = stencil_kit::focus::focusables(ui, region);
-	let same = all.iter().copied().find(|&n| control_name(ui, n) == kept.name);
-	let near = all.get(kept.index.min(all.len().saturating_sub(1))).copied();
+	let same = all
+		.iter()
+		.copied()
+		.find(|&n| control_name(ui, n) == kept.name);
+	let near = all
+		.get(kept.index.min(all.len().saturating_sub(1)))
+		.copied();
 	if let Some(node) = same.or(near) {
 		stencil_kit::focus::focus(ui, node);
 	}

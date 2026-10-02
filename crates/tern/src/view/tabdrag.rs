@@ -166,8 +166,7 @@ pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
 /// `[x, y]` px at the bar's zoom; zero for any other element. The bar's
 /// motion carries its tabs on from there.
 pub fn shift(app: &Tern, node: NodeId) -> [f32; 2] {
-	app
-		.tab_drag
+	app.tab_drag
 		.landing
 		.iter()
 		.find(|&&(n, _)| n == node)
@@ -304,7 +303,11 @@ fn place(app: &mut Tern) {
 	};
 	let step = held.size + gap;
 	let to = p.to;
-	let axis = if p.vertical { "translateY" } else { "translateX" };
+	let axis = if p.vertical {
+		"translateY"
+	} else {
+		"translateX"
+	};
 	for (j, slot) in p.slots.iter_mut().enumerate() {
 		let shift = if j == from {
 			offset
@@ -322,8 +325,7 @@ fn place(app: &mut Tern) {
 		if shift.abs() < 0.01 {
 			app.ui.clear_style_value(slot.node, Property::Transform);
 		} else {
-			app
-				.ui
+			app.ui
 				.set_style_prop(slot.node, "transform", &format!("{axis}({shift:.2}px)"));
 		}
 	}

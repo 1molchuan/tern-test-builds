@@ -216,7 +216,11 @@ impl<A: HasUi> Component<A> for Split<A> {
 		let along = move |ui: &mut Ui<A>| {
 			let r = ui.rect(root);
 			let z = ui.current_zoom(root);
-			if col { (r.y, r.h, r.h / z) } else { (r.x, r.w, r.w / z) }
+			if col {
+				(r.y, r.h, r.h / z)
+			} else {
+				(r.x, r.w, r.w / z)
+			}
 		};
 		let report = move |app: &mut A, f: f32, cb: &Option<OnResize<A>>| {
 			handle.set_fraction(app.ui(), f);

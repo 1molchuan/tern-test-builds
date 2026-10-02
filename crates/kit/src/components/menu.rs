@@ -1047,7 +1047,8 @@ mod tests {
 	fn zoomed(zoom: f32) -> ([f32; 2], [f32; 2]) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
 		crate::install(&mut app.ui);
-		app.ui.add_sheet("zoom", &format!("body>.pop{{zoom:{zoom}}}"), u32::MAX / 2);
+		app.ui
+			.add_sheet("zoom", &format!("body>.pop{{zoom:{zoom}}}"), u32::MAX / 2);
 		app.ui.set_viewport(1600.0, 1200.0, 1.0);
 		let menu = Menu::default()
 			.item(item("Open"))
@@ -1061,7 +1062,11 @@ mod tests {
 		app.ui.update(0.0);
 		app.ui.update(10_000.0);
 		let r = app.ui.rect(handle.root);
-		let sub = app.ui.focused().and_then(|f| app.ui.parent(f)).expect("submenu");
+		let sub = app
+			.ui
+			.focused()
+			.and_then(|f| app.ui.parent(f))
+			.expect("submenu");
 		let s = app.ui.rect(sub);
 		([r.x, r.y], [s.x - r.x, s.y - r.y])
 	}
@@ -1073,7 +1078,10 @@ mod tests {
 		let (at, double) = zoomed(2.0);
 		assert_eq!(at, [100.0, 50.0], "window px, not multiplied by the zoom");
 		for (d, p) in double.into_iter().zip(plain) {
-			assert!((d - 2.0 * p).abs() < 0.5, "the submenu sits as at zoom 1, scaled: {double:?} {plain:?}");
+			assert!(
+				(d - 2.0 * p).abs() < 0.5,
+				"the submenu sits as at zoom 1, scaled: {double:?} {plain:?}"
+			);
 		}
 	}
 }

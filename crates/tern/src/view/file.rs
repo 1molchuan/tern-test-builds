@@ -3149,7 +3149,8 @@ mod tests {
 	fn a_daemon_attaching_after_the_first_frames_serves_its_notes() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let socket = crate::daemon::private_socket(dir.path());
-		// The daemon's notes: `<socket>.state` → `<socket>.buffers` → `<socket>.notes`.
+		// The daemon's notes: `<socket>.state` → `<socket>.buffers` →
+		// `<socket>.notes`.
 		let mut journals = socket.clone().into_os_string();
 		journals.push(".buffers");
 		let notes = crate::files::hub::notes_dir(Path::new(&journals));
@@ -3181,7 +3182,10 @@ mod tests {
 			poll(&mut app);
 			app.render();
 			let doc = app.files.doc_of_block(block);
-			if let Some(text) = doc.filter(|d| d.load == Load::Ready).and_then(|d| d.text.clone()) {
+			if let Some(text) = doc
+				.filter(|d| d.load == Load::Ready)
+				.and_then(|d| d.text.clone())
+			{
 				break text.borrow().text.to_string();
 			}
 			assert!(Instant::now() < deadline, "the note never loaded");

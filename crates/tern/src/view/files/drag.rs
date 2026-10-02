@@ -404,13 +404,14 @@ fn edge_scroll(app: &mut Tern, y: f32) {
 	let r = app.ui.rect(app.tree.body);
 	let z = super::zoom::factor(app);
 	let (top, bottom) = ((y - r.y) / z, (r.y + r.h - y) / z);
-	let speed = z * if top < EDGE {
-		-SCROLL_MAX * ((EDGE - top) / EDGE).min(1.0)
-	} else if bottom < EDGE {
-		SCROLL_MAX * ((EDGE - bottom) / EDGE).min(1.0)
-	} else {
-		0.0
-	};
+	let speed = z
+		* if top < EDGE {
+			-SCROLL_MAX * ((EDGE - top) / EDGE).min(1.0)
+		} else if bottom < EDGE {
+			SCROLL_MAX * ((EDGE - bottom) / EDGE).min(1.0)
+		} else {
+			0.0
+		};
 	let d = &mut app.tree.drag;
 	d.speed = speed;
 	if speed != 0.0 && !d.ticking {

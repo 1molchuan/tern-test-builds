@@ -508,7 +508,10 @@ fn toggle_popover(app: &mut Tern) {
 
 /// Opens host `host`'s popover with its top-left at viewport (`x`, `y`).
 pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
-	let prev = app.hosts.popover.map_or_else(|| app.ui.focused(), |_| app.hosts.prev);
+	let prev = app
+		.hosts
+		.popover
+		.map_or_else(|| app.ui.focused(), |_| app.hosts.prev);
 	close_popover(app);
 	app.hosts.prev = prev;
 	super::menus::close(app);
@@ -582,9 +585,21 @@ fn popover_key(app: &mut Tern, ev: &mut Event) {
 	};
 	let at = acts.iter().position(|&a| a == ev.target);
 	let to = match (ev.key.clone(), at) {
-		(Some(Key::Down), Some(at)) => if at == last { 0 } else { at + 1 },
+		(Some(Key::Down), Some(at)) => {
+			if at == last {
+				0
+			} else {
+				at + 1
+			}
+		},
 		(Some(Key::Down), None) => 0,
-		(Some(Key::Up), Some(at)) => if at == 0 { last } else { at - 1 },
+		(Some(Key::Up), Some(at)) => {
+			if at == 0 {
+				last
+			} else {
+				at - 1
+			}
+		},
 		(Some(Key::Up), None) => last,
 		(Some(Key::Home), _) => 0,
 		(Some(Key::End), _) => last,
@@ -1173,14 +1188,27 @@ fn peer_key(app: &mut Tern, ev: &Event) -> bool {
 	};
 	let last = peers.len() - 1;
 	let to = match ev.key {
-		Some(Key::Down) => if at == last { 0 } else { at + 1 },
-		Some(Key::Up) => if at == 0 { last } else { at - 1 },
+		Some(Key::Down) => {
+			if at == last {
+				0
+			} else {
+				at + 1
+			}
+		},
+		Some(Key::Up) => {
+			if at == 0 {
+				last
+			} else {
+				at - 1
+			}
+		},
 		Some(Key::Home) => 0,
 		Some(Key::End) => last,
 		_ => return false,
 	};
 	for (i, &p) in peers.iter().enumerate() {
-		app.ui.set_attr(p, "tabindex", if i == to { "0" } else { "-1" });
+		app.ui
+			.set_attr(p, "tabindex", if i == to { "0" } else { "-1" });
 	}
 	stencil_kit::focus::focus(&mut app.ui, peers[to]);
 	true

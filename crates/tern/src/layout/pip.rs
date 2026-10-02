@@ -556,7 +556,10 @@ mod tests {
 	fn an_undirected_dock_returns_home_only_while_the_pip_sits_where_it_popped_out() {
 		let left = |root: &Node, pane: u64| {
 			let (panes, _) = root.layout(Rect::FULL);
-			panes.into_iter().find(|(p, _)| *p == pane).map(|(_, r)| r.x)
+			panes
+				.into_iter()
+				.find(|(p, _)| *p == pane)
+				.map(|(_, r)| r.x)
 		};
 		// Pane 1 pops out of 1 | (2 / 3) over pane 2's bottom-left corner,
 		// nearest where it sat, and docks straight back.
@@ -583,7 +586,9 @@ mod tests {
 
 		// Dropped straight into a right corner, it never had a way home.
 		let mut root = before;
-		let (_, corner, home) = root.pop(1, Some(2), Some(Corner::BottomRight)).expect("pops");
+		let (_, corner, home) = root
+			.pop(1, Some(2), Some(Corner::BottomRight))
+			.expect("pops");
 		assert_eq!(home, None);
 		let mut pips = vec![Pip { home, ..pip(1, 2, corner, 4) }];
 		assert!(dock(&mut root, &mut pips, 1, None, None, None, 12));

@@ -173,7 +173,10 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 	let was = ui
 		.focused()
 		.and_then(|f| ui.closest(f, ".nb-vars-row"))
-		.and_then(|r| ui.attr(r, "data-name").and_then(|v| v.text().map(String::from)));
+		.and_then(|r| {
+			ui.attr(r, "data-name")
+				.and_then(|v| v.text().map(String::from))
+		});
 	let mut refocus = None;
 	ui.clear_children(pane.table);
 	let vars: Vec<&Variable> = listing
@@ -244,7 +247,11 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 		(Some(row), _) => sheets::focus_row(ui, pane.table, ROW, row),
 		// The focused variable is gone: the first row takes focus.
 		(None, Some(_)) => {
-			if let Some(&row) = ui.children(pane.table).iter().find(|&&n| ui.has_class(n, ROW) && !ui.has_class(n, "head")) {
+			if let Some(&row) = ui
+				.children(pane.table)
+				.iter()
+				.find(|&&n| ui.has_class(n, ROW) && !ui.has_class(n, "head"))
+			{
 				sheets::focus_row(ui, pane.table, ROW, row);
 			}
 		},

@@ -326,7 +326,9 @@ fn a_margin_click_in_an_empty_document_picks_nothing() {
 	frame(&mut app, 0.0);
 	let ed = app.ed.as_mut().expect("mounted");
 	let col = app.ui.rect(ed.col);
-	let at = ed.offset_at(&mut app.ui, col.x + 2.0, col.y + 10.0).expect("the empty stop");
+	let at = ed
+		.offset_at(&mut app.ui, col.x + 2.0, col.y + 10.0)
+		.expect("the empty stop");
 	ed.pick_at(&mut app.ui, at);
 	assert!(ed.picked.is_empty());
 }
