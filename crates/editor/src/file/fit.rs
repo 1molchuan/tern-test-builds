@@ -70,7 +70,8 @@ pub struct Parts {
 	pub more:   NodeId,
 }
 
-/// The toolbar's natural widths in CSS px, each part with the gap after it.
+/// The toolbar's natural widths in the bar's CSS px (unzoomed), each part
+/// with the gap after it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Widths {
 	/// What never gives way: the padding, the location without its
@@ -227,14 +228,16 @@ pub fn measure<A: 'static>(ui: &mut Ui<A>, p: &Parts, dir: &str) -> Option<Width
 	widths
 }
 
-/// Reads the widths off the measuring layout.
+/// Reads the widths off the measuring layout, in the bar's CSS px (window
+/// px over its `zoom`, so they hold at any zoom).
 fn read<A: 'static>(ui: &Ui<A>, p: &Parts, dir: &str) -> Option<Widths> {
 	let has = |n: NodeId| ui.node(n).layout.has_box;
 	if !has(p.bar) || !has(p.loc) || !has(p.more) {
 		return None;
 	}
-	let x = |n: NodeId| ui.offset_in(n, p.bar)[0];
-	let w = |n: NodeId| if has(n) { ui.box_size(n)[0] } else { 0.0 };
+	let z = ui.node(p.bar).style.computed.zoom();
+	let x = |n: NodeId| ui.offset_in(n, p.bar)[0] / z;
+	let w = |n: NodeId| if has(n) { ui.box_size(n)[0] / z } else { 0.0 };
 	// A part runs from its left edge to the next shown part's (the gap
 	// between them goes with it).
 	let span = |part: NodeId, next: &[NodeId]| {
@@ -256,7 +259,7 @@ fn read<A: 'static>(ui: &Ui<A>, p: &Parts, dir: &str) -> Option<Widths> {
 	let modes = span(p.modes, &[p.toggle, p.more]);
 	let compact = span(p.toggle, &[p.more]);
 	let l = &ui.node(p.bar).layout;
-	let whole = x(p.more) + w(p.more) + l.padding[1] + l.border[1];
+	let whole = x(p.more) + w(p.more) + (l.padding[1] + l.border[1]) / z;
 	Some(Widths {
 		rest: whole - nav - facts - modes - compact - w(p.dir),
 		tail: tail(dir),

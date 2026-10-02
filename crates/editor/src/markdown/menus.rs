@@ -260,10 +260,11 @@ impl Menus {
 		link: Option<(OpenTarget, usize)>,
 	) {
 		let col = ui.rect(self.col);
+		let z = ui.current_zoom(self.col);
 		// The innermost unit whose box holds the pointer's line.
 		let unit = units
 			.iter()
-			.filter(|(_, _, r)| r.y <= y && y < r.y + r.h && x >= col.x - 40.0)
+			.filter(|(_, _, r)| r.y <= y && y < r.y + r.h && x >= 40.0f32.mul_add(-z, col.x))
 			.min_by(|a, b| a.2.h.total_cmp(&b.2.h));
 		match unit {
 			Some((el, range, rect)) => {
@@ -275,8 +276,8 @@ impl Menus {
 						Some(list) if ui.node(*el).tag() == Some(Tag::Li) => ui.rect(list).x,
 						_ => rect.x,
 					};
-					ui.set_style_prop(self.handle, "top", &format!("{}px", (rect.y - col.y).round()));
-					ui.set_style_prop(self.handle, "left", &format!("{}px", (left - col.x).round()));
+					ui.set_style_prop(self.handle, "top", &format!("{}px", (rect.y - col.y).round() / z));
+					ui.set_style_prop(self.handle, "left", &format!("{}px", (left - col.x).round() / z));
 				}
 				ui.add_class(self.handle, "on");
 			},
@@ -373,14 +374,15 @@ impl Menus {
 	) {
 		self.close_card(ui);
 		let col = ui.rect(self.col);
+		let z = ui.current_zoom(self.col);
 		let pop = ui.create(Tag::Div);
 		ui.add_class(pop, "pop");
 		ui.add_class(pop, "mde-pop");
 		ui.add_class(pop, "mde-card");
 		ui.set_attr(pop, "role", "dialog");
 		ui.set_attr(pop, "aria-label", "Link");
-		ui.set_style_prop(pop, "top", &format!("{}px", (rect.y + rect.h - col.y + 6.0).round()));
-		ui.set_style_prop(pop, "left", &format!("{}px", (rect.x - col.x).round()));
+		ui.set_style_prop(pop, "top", &format!("{}px", ((rect.y + rect.h - col.y) / z + 6.0).round()));
+		ui.set_style_prop(pop, "left", &format!("{}px", ((rect.x - col.x) / z).round()));
 		ui.append(self.col, pop);
 		let input = if editing {
 			let input = ui.create(Tag::Input);
@@ -461,6 +463,7 @@ impl Menus {
 	) {
 		self.close_source(ui);
 		let col = ui.rect(self.col);
+		let z = ui.current_zoom(self.col);
 		let (label, math) = match kind {
 			Some(RunKind::Atom(AtomKind::Math)) => {
 				let display = source.contains('\n');
@@ -484,8 +487,8 @@ impl Menus {
 				<div ref=error class="mde-src-err" role="status"/>
 			</div>
 		);
-		ui.set_style_prop(r.root, "top", &format!("{}px", (rect.y + rect.h - col.y + 8.0).round()));
-		ui.set_style_prop(r.root, "left", &format!("{}px", (rect.x - col.x).round().max(0.0)));
+		ui.set_style_prop(r.root, "top", &format!("{}px", ((rect.y + rect.h - col.y) / z + 8.0).round()));
+		ui.set_style_prop(r.root, "left", &format!("{}px", ((rect.x - col.x) / z).round().max(0.0)));
 		ui.set_input_value(r.input, &source);
 		ui.focus(r.input);
 		ui.on(r.input, EventKind::Input, move |app: &mut A, _ev| source_input(app, id));
@@ -598,8 +601,11 @@ fn card_button<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let card = ed.menus.card.as_ref()?;
 		let (url, at) = (card.url.clone(), card.at);
 		if class == "edit" {
+			// The card's rect, back to the link's above it (the card's
+			// 6 px gap and a 24 px line, in the column's CSS px).
 			let rect = ui.rect(card.pop);
-			let rect = gfx::Rect::new(rect.x, rect.y - 30.0, rect.w, 24.0);
+			let z = ui.current_zoom(card.pop);
+			let rect = gfx::Rect::new(rect.x, 30.0f32.mul_add(-z, rect.y), rect.w, 24.0 * z);
 			ed.menus.show_card(ui, rect, url, at, true);
 			ed.menus.wire_card(ui, id);
 			return None;
@@ -678,8 +684,9 @@ fn grip_move<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 			}
 		}
 		let col = ui.rect(ed.col);
+		let z = ui.current_zoom(ed.col);
 		if let Some((_, edge, at)) = best {
-			ui.set_style_prop(ed.menus.drop, "top", &format!("{}px", (edge - col.y - 1.0).round()));
+			ui.set_style_prop(ed.menus.drop, "top", &format!("{}px", ((edge - col.y) / z - 1.0).round()));
 			ui.add_class(ed.menus.drop, "on");
 			if let Some(p) = &mut ed.menus.press {
 				p.to = Some(at);
@@ -997,12 +1004,13 @@ impl MarkdownEditor {
 		}
 		let rect = self.caret_rect(ui, at);
 		let col = ui.rect(self.col);
+		let z = ui.current_zoom(self.col);
 		let Some(s) = &mut self.menus.slash else {
 			return;
 		};
 		if let Some(r) = rect {
-			ui.set_style_prop(s.pop, "top", &format!("{}px", (r.y + r.h - col.y + 6.0).round()));
-			ui.set_style_prop(s.pop, "left", &format!("{}px", (r.x - col.x).round().max(0.0)));
+			ui.set_style_prop(s.pop, "top", &format!("{}px", ((r.y + r.h - col.y) / z + 6.0).round()));
+			ui.set_style_prop(s.pop, "left", &format!("{}px", ((r.x - col.x) / z).round().max(0.0)));
 		}
 		s.shown = scored.into_iter().map(|(_, k)| k).collect();
 		s.index = 0;

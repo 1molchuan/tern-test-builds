@@ -39,8 +39,8 @@ use super::cells::{Clusters, advance, control_picture, is_blank};
 /// The mono cell at the current font size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
-	/// Font size (px).
-	pub font: u16,
+	/// Font size as painted (window px: the view's size times its zoom).
+	pub font: f32,
 	/// Cell width (px).
 	pub w:    f32,
 	/// Row height (px).
@@ -572,12 +572,12 @@ fn update_style(cache: &mut Cache, cx: &mut PaintCx<'_>, m: Metrics) -> bool {
 	let family = cx.style.get(Property::FontFamily);
 	if let Some((_, f, size)) = &cache.style
 		&& f == family
-		&& *size == f32::from(m.font)
+		&& *size == m.font
 	{
 		return false;
 	}
 	let mut style = text_style(cx.style);
-	style.size = f32::from(m.font);
+	style.size = m.font;
 	style.line_height = LineHeight::Px(m.h);
 	style.letter_spacing = 0.0;
 	style.weight = 400.0;
@@ -588,7 +588,7 @@ fn update_style(cache: &mut Cache, cx: &mut PaintCx<'_>, m: Metrics) -> bool {
 		.lines
 		.first()
 		.map_or(m.h * 0.75, |l| l.baseline);
-	cache.style = Some((style, family.clone(), f32::from(m.font)));
+	cache.style = Some((style, family.clone(), m.font));
 	cache.clusters.clear();
 	true
 }

@@ -358,8 +358,12 @@ pub struct CodeView {
 	metrics:         Option<Metrics>,
 	/// The computed `font-family` the cell was measured in.
 	face:            Option<Value>,
-	/// Font size (px).
+	/// Font size (CSS px).
 	font:            u16,
+	/// The view's effective CSS `zoom` when last measured: the font paints
+	/// at `font` times it, and a length written into its style is divided
+	/// by it (the metrics, the box and scroll offsets are window px).
+	zoom:            f32,
 	/// Row height as a multiple of the font size.
 	line_height:     f32,
 	/// The box size lines are laid out for.
@@ -506,6 +510,7 @@ impl CodeView {
 			metrics: None,
 			face: None,
 			font: 12,
+			zoom: 1.0,
 			line_height: 1.42,
 			size: [0.0, 0.0],
 			pending: None,
@@ -672,8 +677,10 @@ impl CodeView {
 		let gutter = f64::from(self.gutter_cols(doc) as f32 * m.w);
 		let x = f64::from(col as f32 * m.w) + gutter - self.scroll_x;
 		let x = x.min(view_w - note_w - 4.0).max(gutter);
-		ui.set_style_prop(node, "top", &format!("{y}px"));
-		ui.set_style_prop(node, "left", &format!("{x}px"));
+		// Window px into the note's style: over its zoom.
+		let z = f64::from(ui.current_zoom(node));
+		ui.set_style_prop(node, "top", &format!("{}px", y / z));
+		ui.set_style_prop(node, "left", &format!("{}px", x / z));
 	}
 
 	/// Sets the stored versions git markers compare against (the index and
@@ -950,11 +957,14 @@ impl CodeView {
 		};
 		let end_line = h.new.end.max(h.new.start + 1).min(last + 1) - 1;
 		let end = self.map.row_of(end_line) + u64::from(self.map.line_rows(end_line));
+		// The bar's px are its own CSS px: window px are those times its zoom.
+		let z = f64::from(ui.current_zoom(node));
+		let bar_h = BAR_H * z;
 		let row_h = f64::from(m.h);
-		let first = (top as f64).mul_add(row_h, -self.offset()) + (row_h - BAR_H) * 0.5;
-		let floor = (end as f64).mul_add(row_h, -self.offset()) - BAR_H;
+		let first = (top as f64).mul_add(row_h, -self.offset()) + (row_h - bar_h) * 0.5;
+		let floor = (end as f64).mul_add(row_h, -self.offset()) - bar_h;
 		let y = first.max(floor.min(2.0));
-		ui.set_style_prop(node, "top", &format!("{y}px"));
+		ui.set_style_prop(node, "top", &format!("{}px", y / z));
 	}
 
 	/// The hunks against the git base (for the host's status or navigation).
@@ -1038,7 +1048,8 @@ impl CodeView {
 				let edge = if deleted { top } else { bottom };
 				edge - root.y
 			});
-		ui.set_style_prop(node, "top", &format!("{y}px"));
+		let z = ui.current_zoom(node);
+		ui.set_style_prop(node, "top", &format!("{}px", y / z));
 	}
 
 	/// Reverts the peeked hunk to the base's lines (one undoable edit);
@@ -1753,15 +1764,17 @@ impl CodeView {
 	/// true when the layout must be redone.
 	fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) -> bool {
 		let mut changed = false;
-		ui.flush();
+		self.zoom = ui.current_zoom(self.root);
+		let px = f32::from(self.font) * self.zoom;
 		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
-		let resized = self.metrics.is_none_or(|m| m.font != self.font);
+		let resized = self.metrics.is_none_or(|m| m.font != px);
 		if refaced || resized {
-			let h = (f32::from(self.font) * self.line_height).round();
+			let h = (px * self.line_height).round();
 			if resized {
+				// Both are multiplied by the zoom: the row is `h` window px.
 				ui.set_style_prop(self.root, "--ed-fs", &format!("{}px", self.font));
-				ui.set_style_prop(self.root, "--ed-lh", &format!("{h}px"));
+				ui.set_style_prop(self.root, "--ed-lh", &format!("{}px", h / self.zoom));
 				ui.flush();
 			}
 			let w = ui.box_size(self.probe)[0] / PROBE as f32;
@@ -1770,7 +1783,7 @@ impl CodeView {
 			}
 			let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
 			self.face = Some(face.clone());
-			self.metrics = Some(Metrics { font: self.font, w, h });
+			self.metrics = Some(Metrics { font: px, w, h });
 			{
 				let mut frame = self.frame.borrow_mut();
 				frame.metrics = self.metrics;
@@ -1839,7 +1852,7 @@ impl CodeView {
 			self.size[1] = (self.map.rows() as f64 * h) as f32;
 			if self.size[1] != self.height {
 				self.height = self.size[1];
-				ui.set_style_prop(self.root, "height", &format!("{}px", self.size[1]));
+				ui.set_style_prop(self.root, "height", &format!("{}px", self.size[1] / self.zoom));
 			}
 		}
 		// Measure what shows (wrap), then settle the anchor's row.

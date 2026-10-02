@@ -99,7 +99,9 @@ button.ed-chip.git:hover{background:var(--l2);color:var(--t1)}
 .ed-bar-ic{display:grid;place-items:center;color:var(--warn)}
 .ed-conflict.deleted .ed-bar-ic{color:var(--bad)}
 .ed-bar-ic .ico{width:14px;height:14px}
-.ed-conflict .btn.sm{height:24px}
+.ed-conflict .btn.sm{height:24px;flex:none}
+/* a narrow block (or a large font size) shortens the message, never wraps it out of the bar */
+.ed-bar-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---------- body and cards */
 .ed-body{position:relative;flex:1;min-height:0;min-width:0;display:flex;overflow:hidden}

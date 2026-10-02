@@ -470,11 +470,20 @@ impl MarkdownEditor {
 		}
 	}
 
-	/// The document y of the viewport's top (px), and the viewport height.
+	/// The column's effective CSS `zoom`. The chunks' heights and the
+	/// spacers are the column's CSS px; rects, offsets and scroll offsets
+	/// are window px, those times the zoom.
+	pub(super) fn zoom<A: 'static>(&self, ui: &Ui<A>) -> f64 {
+		f64::from(ui.node(self.col).style.computed.zoom())
+	}
+
+	/// The document y of the viewport's top, and the viewport height (the
+	/// column's CSS px).
 	fn viewport<A: 'static>(&self, ui: &Ui<A>) -> (f64, f64) {
+		let z = self.zoom(ui);
 		let scroll = f64::from(ui.node(self.root).scroll[1]);
 		let pad = f64::from(ui.offset_in(self.col, self.root)[1]);
-		(scroll - pad, f64::from(ui.box_size(self.root)[1]))
+		((scroll - pad) / z, f64::from(ui.box_size(self.root)[1]) / z)
 	}
 
 	/// Keeps the mounted window (see the module docs of the editor):
@@ -574,6 +583,8 @@ impl MarkdownEditor {
 		// Measure the mounted chunks: the gap from one section to the next
 		// (collapsed margins included).
 		ui.flush();
+		#[expect(clippy::cast_possible_truncation, reason = "a zoom")]
+		let z = self.zoom(ui) as f32;
 		let mut changed = false;
 		for i in want.clone() {
 			let key = self.chunks.list[i].key;
@@ -584,7 +595,7 @@ impl MarkdownEditor {
 				self.bottom
 			};
 			let bottom_i = ui.offset_in(next, self.col)[1];
-			changed |= self.chunks.measure(i, (bottom_i - top_i).max(0.0));
+			changed |= self.chunks.measure(i, ((bottom_i - top_i) / z).max(0.0));
 		}
 		if changed {
 			self.size_spacers(ui, &want);
@@ -595,8 +606,9 @@ impl MarkdownEditor {
 			&& let Some(dom) = self.doms.get(&key)
 		{
 			let pad = ui.offset_in(self.col, self.root)[1];
-			let want_scroll =
-				(f64::from(ui.offset_in(dom.section, self.col)[1] + pad) + px).max(0.0) as f32;
+			let want_scroll = (f64::from(ui.offset_in(dom.section, self.col)[1] + pad)
+				+ px * self.zoom(ui))
+			.max(0.0) as f32;
 			let now = ui.node(self.root).scroll;
 			if (now[1] - want_scroll).abs() > 0.5 {
 				ui.set_scroll(self.root, now[0], want_scroll);
@@ -604,9 +616,10 @@ impl MarkdownEditor {
 		}
 	}
 
-	/// The chunk at document y `top` and how far into it: from the DOM
-	/// when it is mounted, else from the heights.
+	/// The chunk at document y `top` and how far into it (the column's CSS
+	/// px): from the DOM when it is mounted, else from the heights.
 	fn anchor_at<A: 'static>(&mut self, ui: &Ui<A>, top: f64) -> Option<(u64, f64)> {
+		let z = self.zoom(ui);
 		for i in self.mounted.clone() {
 			let Some(c) = self.chunks.list.get(i) else {
 				break;
@@ -614,7 +627,7 @@ impl MarkdownEditor {
 			let Some(dom) = self.doms.get(&c.key) else {
 				continue;
 			};
-			let y = f64::from(ui.offset_in(dom.section, self.col)[1]);
+			let y = f64::from(ui.offset_in(dom.section, self.col)[1]) / z;
 			let h = f64::from(c.height);
 			if y <= top && top < y + h {
 				return Some((c.key, top - y));
@@ -1047,7 +1060,7 @@ impl MarkdownEditor {
 		if self.doms.contains_key(&key) && !self.chunks.list[i].stale {
 			return;
 		}
-		let y = self.chunks.y_of(i);
+		let y = self.chunks.y_of(i) * self.zoom(ui);
 		let pad = f64::from(ui.offset_in(self.col, self.root)[1]);
 		let x = ui.node(self.root).scroll[0];
 		ui.set_scroll(self.root, x, (y + pad) as f32);

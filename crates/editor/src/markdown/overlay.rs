@@ -186,13 +186,14 @@ pub fn update_marks<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &sten
 	let hunks = ed.git.hunks();
 	if !hunks.is_empty() {
 		let col = ui.rect(ed.col);
+		let mark_gap = MARK_GAP * ui.current_zoom(ed.col);
 		let mut gap = 0;
 		let end = ed.mounted.end.min(ed.chunks.list.len());
 		for c in &ed.chunks.list[ed.mounted.start.min(end)..end] {
 			let Some(dom) = ed.doms.get(&c.key) else {
 				continue;
 			};
-			let x = ui.rect(dom.section).x - col.x - MARK_GAP;
+			let x = ui.rect(dom.section).x - col.x - mark_gap;
 			for &(el, b) in &dom.blocks {
 				let span = &dom.map.blocks[b as usize];
 				let unit = span.parent == stencil_markdown::BlockSpan::ROOT

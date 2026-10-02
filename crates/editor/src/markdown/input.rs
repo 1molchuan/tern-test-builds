@@ -972,7 +972,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			let target = link_target(ui, ev.target);
 			// The unit under the pointer (beside the column: its line's).
 			let col = ui.rect(ed.col);
-			let x = x.max(col.x + super::MARGIN_PX + 2.0);
+			let x = x.max(super::MARGIN_PX.mul_add(ui.current_zoom(ed.col), col.x) + 2.0);
 			let atom = ed.atom_of(ui, ev.target);
 			ed.menu_unit = ed
 				.offset_at(ui, x, y)
@@ -1025,7 +1025,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			return Some((Did::Moved, None));
 		}
 		let col = ui.rect(ed.col);
-		let content_left = col.x + super::MARGIN_PX;
+		let content_left = super::MARGIN_PX.mul_add(ui.current_zoom(ed.col), col.x);
 		if x < content_left {
 			// The margin: select whole blocks.
 			let at = ed.offset_at(ui, content_left + 2.0, y)?;

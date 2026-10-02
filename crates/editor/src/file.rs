@@ -731,7 +731,8 @@ impl FileView {
 		let Some(widths) = f.widths else {
 			return;
 		};
-		let seen = (ui.box_size(bar)[0], f.facts);
+		// The room in the bar's CSS px, as the widths are.
+		let seen = (ui.box_size(bar)[0] / ui.node(bar).style.computed.zoom(), f.facts);
 		if f.seen == Some(seen) {
 			return;
 		}

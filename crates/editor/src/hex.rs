@@ -911,7 +911,7 @@ impl HexView {
 		ui.flush();
 		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
-		let resized = self.metrics.is_none_or(|m| m.font != self.font);
+		let resized = self.metrics.is_none_or(|m| m.font != f32::from(self.font));
 		if refaced || resized {
 			let h = (f32::from(self.font) * 1.42).round();
 			if resized {
@@ -923,7 +923,7 @@ impl HexView {
 			if w > 0.0 {
 				let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
 				self.face = Some(face.clone());
-				self.metrics = Some(Metrics { font: self.font, w, h });
+				self.metrics = Some(Metrics { font: f32::from(self.font), w, h });
 				let mut frame = self.frame.borrow_mut();
 				frame.metrics = self.metrics;
 				frame.invalidate();
