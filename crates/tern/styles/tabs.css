@@ -9,72 +9,214 @@
    three are px at the frame's zoom (layouts.css): the zoomed #sidebar and
    #tabbar take them as they are, the unzoomed panel and stage multiply
    them by --tn-zoom */
-:root{--vt-w:236px;--vt-strip:8px}
-html.tabs-v{--vt-room:var(--vt-w);
-  &.tabs-auto{--vt-room:var(--vt-strip)}
+:root {
+	--vt-w: 236px;
+	--vt-strip: 8px;
+}
+html.tabs-v {
+	--vt-room: var(--vt-w);
+	&.tabs-auto {
+		--vt-room: var(--vt-strip);
+	}
 }
 
 /* ---------- the vertical list: sessions as sidebar groups */
-html.tabs-h .tn-vt,html.tabs-h .tn-vt-find,html.tabs-h .tn-vt-ghosts{display:none}
-.tn-vt{flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none;display:flex;flex-direction:column;gap:6px;
-  html.tabs-v &{animation:vtIn .38s var(--out)}
-  /* rows that go fade out here, where they were (vtabs.rs); a .tn-vt too,
-     so they keep the list's row styles */
-  html &.tn-vt-ghosts{position:absolute;inset:0;z-index:3;overflow:visible;pointer-events:none;animation:none}
+html.tabs-h .tn-vt,
+html.tabs-h .tn-vt-find,
+html.tabs-h .tn-vt-ghosts {
+	display: none;
 }
-@keyframes vtIn{from{opacity:0;transform:translateX(-10px)}}
-.tn-vt{
-  .nav-row{gap:9px;
-    .tn-dk{--dk:18px}
-    /* hits are tinted, never heavier, so matched text keeps its width */
-    .lbl mark{background:rgb(from var(--accent) r g b/16%);color:var(--accent-ink);font-weight:inherit;border-radius:3px}
-  }
-  .g-sp-cur .nav-head{color:var(--t2)}
+.tn-vt {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	scrollbar-width: none;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	html.tabs-v & {
+		animation: vtIn 0.38s var(--out);
+	}
+	/* rows that go fade out here, where they were (vtabs.rs); a .tn-vt too,
+     so they keep the list's row styles */
+	html &.tn-vt-ghosts {
+		position: absolute;
+		inset: 0;
+		z-index: 3;
+		overflow: visible;
+		pointer-events: none;
+		animation: none;
+	}
+}
+@keyframes vtIn {
+	from {
+		opacity: 0;
+		transform: translateX(-10px);
+	}
+}
+.tn-vt {
+	.nav-row {
+		gap: 9px;
+		.tn-dk {
+			--dk: 18px;
+		}
+		/* hits are tinted, never heavier, so matched text keeps its width */
+		.lbl mark {
+			background: rgb(from var(--accent) r g b/16%);
+			color: var(--accent-ink);
+			font-weight: inherit;
+			border-radius: 3px;
+		}
+	}
+	.g-sp-cur .nav-head {
+		color: var(--t2);
+	}
 }
 /* dragging a tab (tabdrag.rs): the held row follows the pointer as a card,
    the rows it passes slide out of its way without lighting up */
-#sidebar .tn-vt.dragging .nav-row{pointer-events:none;transition:transform .32s var(--out);
-  &.lifted{z-index:2;transition:none;color:var(--t1);background:var(--pop-bg);
-    box-shadow:0 0 0 1px var(--l2),0 4px 14px -4px rgba(0,0,0,.28)}
+#sidebar .tn-vt.dragging .nav-row {
+	pointer-events: none;
+	transition: transform 0.32s var(--out);
+	&.lifted {
+		z-index: 2;
+		transition: none;
+		color: var(--t1);
+		background: var(--pop-bg);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 4px 14px -4px rgba(0, 0, 0, 0.28);
+	}
 }
-.tn-vt-none{padding:2px 10px 8px 30px;font-size:12.5px;color:var(--t4)}
-.tn-vt-find{flex:none;display:flex;align-items:center;gap:8px;height:30px;margin:2px 4px 4px;padding:0 10px;border-radius:8px;
-  background:var(--l1);color:var(--t3);
-  .ico{width:13px;height:13px;flex:none}
-  input{all:unset;flex:1;min-width:0;height:100%;font-size:12.5px;color:var(--t1);cursor:text;
-    &::placeholder{color:var(--t4)}
-  }
+.tn-vt-none {
+	padding: 2px 10px 8px 30px;
+	font-size: 12.5px;
+	color: var(--t4);
+}
+.tn-vt-find {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 30px;
+	margin: 2px 4px 4px;
+	padding: 0 10px;
+	border-radius: 8px;
+	background: var(--l1);
+	color: var(--t3);
+	.ico {
+		width: 13px;
+		height: 13px;
+		flex: none;
+	}
+	input {
+		all: unset;
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		font-size: 12.5px;
+		color: var(--t1);
+		cursor: text;
+		&::placeholder {
+			color: var(--t4);
+		}
+	}
 }
 
 /* ---------- vertical: #sidebar is a tab column at the left edge (list and
    filter only); the bar keeps its tools, the rail's bar (already a column
    of tabs) becomes the column's head */
-html.tabs-v{
-  #sidebar{display:flex;position:fixed;z-index:25;top:0;left:0;bottom:0;width:var(--vt-w);padding:52px 6px 10px 10px}
-  #panel{left:calc(var(--vt-room) * var(--tn-zoom,1))}
-  .tb-tabs{display:none}
+html.tabs-v {
+	#sidebar {
+		display: flex;
+		position: fixed;
+		z-index: 25;
+		top: 0;
+		left: 0;
+		bottom: 0;
+		width: var(--vt-w);
+		padding: 52px 6px 10px 10px;
+	}
+	#panel {
+		left: calc(var(--vt-room) * var(--tn-zoom, 1));
+	}
+	.tb-tabs {
+		display: none;
+	}
 }
-html.lay-float.tabs-v #tabbar,html.lay-tiles.tabs-v #tabbar{left:var(--vt-room)}
-html.tabs-v.tn-status #statusline{left:var(--vt-room)}
-html.lay-rail.tabs-h.tn-status #statusline{left:212px}
+html.lay-float.tabs-v #tabbar,
+html.lay-tiles.tabs-v #tabbar {
+	left: var(--vt-room);
+}
+html.tabs-v.tn-status #statusline {
+	left: var(--vt-room);
+}
+html.lay-rail.tabs-h.tn-status #statusline {
+	left: 212px;
+}
 
 /* rail: the head is one row under the traffic lights, where rail's own
    column starts: the host, the account, the session button with its name
    (taking the room), then +, Files and the bell as bare icons */
-html.lay-rail.tabs-v{
-  #tabbar{bottom:auto;width:var(--vt-w);height:calc(var(--tn-rail-top) / var(--tn-zoom,1) + 34px);flex-direction:row;align-items:flex-end;
-    padding:calc(var(--tn-rail-top) / var(--tn-zoom,1)) 6px 2px 10px}
-  .tb-in{flex-direction:row;align-items:center;gap:2px;height:32px}
-  .tn-host-tab{width:auto;max-width:96px;margin:0 2px 0 0}
-  .tn-peers{margin:0 2px 0 0}
-  .tn-session-tab{flex:1 1 auto;width:auto;min-width:0;height:28px;margin:0;padding:0 8px}
-  #tabbar{
-    .tb-add,.tb-files{flex:none;width:28px;height:28px;margin:0;padding:0;justify-content:center}
-    .tb-add .ico,.tb-files .ico{width:15px;height:15px}
-  }
-  .tb-add .lbl,.tb-add .kbds,.tb-files .lbl,.tb-files .kbds{display:none}
-  #tabbar .tn-ib-badge{align-self:center;margin:0}
-  #sidebar{padding-top:calc(var(--tn-rail-top) / var(--tn-zoom,1) + 40px)}
+html.lay-rail.tabs-v {
+	#tabbar {
+		bottom: auto;
+		width: var(--vt-w);
+		height: calc(var(--tn-rail-top) / var(--tn-zoom, 1) + 34px);
+		flex-direction: row;
+		align-items: flex-end;
+		padding: calc(var(--tn-rail-top) / var(--tn-zoom, 1)) 6px 2px 10px;
+	}
+	.tb-in {
+		flex-direction: row;
+		align-items: center;
+		gap: 2px;
+		height: 32px;
+	}
+	.tn-host-tab {
+		width: auto;
+		max-width: 96px;
+		margin: 0 2px 0 0;
+	}
+	.tn-peers {
+		margin: 0 2px 0 0;
+	}
+	.tn-session-tab {
+		flex: 1 1 auto;
+		width: auto;
+		min-width: 0;
+		height: 28px;
+		margin: 0;
+		padding: 0 8px;
+	}
+	#tabbar {
+		.tb-add,
+		.tb-files {
+			flex: none;
+			width: 28px;
+			height: 28px;
+			margin: 0;
+			padding: 0;
+			justify-content: center;
+		}
+		.tb-add .ico,
+		.tb-files .ico {
+			width: 15px;
+			height: 15px;
+		}
+	}
+	.tb-add .lbl,
+	.tb-add .kbds,
+	.tb-files .lbl,
+	.tb-files .kbds {
+		display: none;
+	}
+	#tabbar .tn-ib-badge {
+		align-self: center;
+		margin: 0;
+	}
+	#sidebar {
+		padding-top: calc(var(--tn-rail-top) / var(--tn-zoom, 1) + 40px);
+	}
 }
 
 /* ---------- auto-hide (sidebar.rs): the column tucks into a strip at the
@@ -82,129 +224,376 @@ html.lay-rail.tabs-v{
    on the strip slides it out over them as a glass drawer, with the bar
    that heads it in rail and studio; leaving slides it back. Reduced
    motion makes it instant (kit motion.css). */
-html.tabs-v.tabs-auto{
-  #sidebar{transform:translateX(calc(var(--vt-strip) - var(--vt-w)));
-    transition:transform .3s var(--out),background-color .2s var(--ease),box-shadow .2s var(--ease);
-    >*{opacity:0;transition:opacity .16s var(--ease)}
-    &::after{content:"";position:absolute;top:50%;right:2px;width:3px;height:40px;margin-top:-20px;border-radius:2px;
-      background:var(--l3);transition:opacity .16s var(--ease)}
-  }
-  &.tn-vt-out #sidebar{transform:none;background:var(--pop-bg);
-    -webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
-    box-shadow:1px 0 0 var(--l2),18px 0 50px -18px rgba(0,0,0,.45);
-    >*{opacity:1}
-    &::after{opacity:0}
-  }
+html.tabs-v.tabs-auto {
+	#sidebar {
+		transform: translateX(calc(var(--vt-strip) - var(--vt-w)));
+		transition:
+			transform 0.3s var(--out),
+			background-color 0.2s var(--ease),
+			box-shadow 0.2s var(--ease);
+		> * {
+			opacity: 0;
+			transition: opacity 0.16s var(--ease);
+		}
+		&::after {
+			content: '';
+			position: absolute;
+			top: 50%;
+			right: 2px;
+			width: 3px;
+			height: 40px;
+			margin-top: -20px;
+			border-radius: 2px;
+			background: var(--l3);
+			transition: opacity 0.16s var(--ease);
+		}
+	}
+	&.tn-vt-out #sidebar {
+		transform: none;
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow:
+			1px 0 0 var(--l2),
+			18px 0 50px -18px rgba(0, 0, 0, 0.45);
+		> * {
+			opacity: 1;
+		}
+		&::after {
+			opacity: 0;
+		}
+	}
 }
-html.lay-rail.tabs-v.tabs-auto #tabbar,html.lay-studio.tabs-v.tabs-auto #tabbar{transform:translateX(calc(0px - var(--vt-w)));opacity:0;pointer-events:none;
-  transition:transform .3s var(--out),opacity .16s var(--ease)}
-html.lay-rail.tabs-v.tabs-auto.tn-vt-out #tabbar,html.lay-studio.tabs-v.tabs-auto.tn-vt-out #tabbar{transform:none;opacity:1;pointer-events:auto}
+html.lay-rail.tabs-v.tabs-auto #tabbar,
+html.lay-studio.tabs-v.tabs-auto #tabbar {
+	transform: translateX(calc(0px - var(--vt-w)));
+	opacity: 0;
+	pointer-events: none;
+	transition:
+		transform 0.3s var(--out),
+		opacity 0.16s var(--ease);
+}
+html.lay-rail.tabs-v.tabs-auto.tn-vt-out #tabbar,
+html.lay-studio.tabs-v.tabs-auto.tn-vt-out #tabbar {
+	transform: none;
+	opacity: 1;
+	pointer-events: auto;
+}
 /* rail and studio lose their top bar with it: a band keeps the traffic
    lights' place and a window drag region (--tn-band: window px, the bar's
    px at the zoom, layouts.css) */
-#tn-band{display:none;
-  html.lay-rail.tabs-v.tabs-auto &,html.lay-studio.tabs-v.tabs-auto &{display:block;position:fixed;z-index:11;top:0;left:0;right:0;
-    height:var(--tn-band);-webkit-app-region:drag}
+#tn-band {
+	display: none;
+	html.lay-rail.tabs-v.tabs-auto &,
+	html.lay-studio.tabs-v.tabs-auto & {
+		display: block;
+		position: fixed;
+		z-index: 11;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: var(--tn-band);
+		-webkit-app-region: drag;
+	}
 }
-html.lay-rail.tabs-v.tabs-auto{--tn-band:max(28px,calc(40px * var(--tn-zoom,1)))}
-html.lay-studio.tabs-v.tabs-auto{--tn-band:var(--tn-bar)}
-html.lay-rail.tabs-v.tabs-auto #panel{top:var(--tn-band)}
+html.lay-rail.tabs-v.tabs-auto {
+	--tn-band: max(28px, calc(40px * var(--tn-zoom, 1)));
+}
+html.lay-studio.tabs-v.tabs-auto {
+	--tn-band: var(--tn-bar);
+}
+html.lay-rail.tabs-v.tabs-auto #panel {
+	top: var(--tn-band);
+}
 
 /* ---------- split drag and drop */
 /* the grip and the drop's label sit on pane content: they follow the font size (view/zoom.rs) */
-.tn-grip{position:absolute;z-index:12;top:6px;left:50%;width:34px;height:16px;margin-left:-17px;border-radius:6px;display:none;place-items:center;zoom:var(--tn-zoom,1);
-  color:var(--t3);background:var(--pop-bg);box-shadow:0 0 0 1px var(--l2);cursor:grab;opacity:0;transition:opacity .15s var(--ease);
-  .ico{width:16px;height:16px}
-  &:hover{color:var(--t1)}
-  /* a headed pane is dragged by its header (stage.rs head_press), so no grip */
-  .tn-pane.multi &{display:grid}
-  .tn-pane.multi.headed &{display:none}
-  .tn-stage .tn-pane.multi:hover &,html.tn-dragging .tn-pane.lifted &{opacity:1}
+.tn-grip {
+	position: absolute;
+	z-index: 12;
+	top: 6px;
+	left: 50%;
+	width: 34px;
+	height: 16px;
+	margin-left: -17px;
+	border-radius: 6px;
+	display: none;
+	place-items: center;
+	zoom: var(--tn-zoom, 1);
+	color: var(--t3);
+	background: var(--pop-bg);
+	box-shadow: 0 0 0 1px var(--l2);
+	cursor: grab;
+	opacity: 0;
+	transition: opacity 0.15s var(--ease);
+	.ico {
+		width: 16px;
+		height: 16px;
+	}
+	&:hover {
+		color: var(--t1);
+	}
+	/* a headed pane is dragged by its header (stage.rs head_press), so no grip */
+	.tn-pane.multi & {
+		display: grid;
+	}
+	.tn-pane.multi.headed & {
+		display: none;
+	}
+	.tn-stage .tn-pane.multi:hover &,
+	html.tn-dragging .tn-pane.lifted & {
+		opacity: 1;
+	}
 }
-.tn-pane.lifted .tn-body{opacity:.5;transition:opacity .2s var(--ease)}
+.tn-pane.lifted .tn-body {
+	opacity: 0.5;
+	transition: opacity 0.2s var(--ease);
+}
 
 /* where the pane (or dropped files, files/drag.rs) will land: a half (a
    split on that side) or the center (swap; files: typed at the prompt), a
    translucent accent card over the target; it glides between zones
    (~140 ms, no overshoot), and the drop itself flies
    the panes to their slots (stage.rs, MOVE_MS) */
-.tn-drop{position:absolute;z-index:30;display:none;pointer-events:none;
-  transition:left .14s var(--out),top .14s var(--out),width .14s var(--out),height .14s var(--out);
-  &.on{display:block}
-  &::before{content:"";position:absolute;left:6px;top:6px;right:6px;bottom:6px;border-radius:12px;
-    background:rgb(from var(--accent) r g b/16%);box-shadow:inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%),0 0 0 4px rgb(from var(--accent) r g b/8%);
-    animation:dropIn .22s var(--out)}
-  &.swap::before{left:18%;top:18%;right:18%;bottom:18%;border-radius:16px}
+.tn-drop {
+	position: absolute;
+	z-index: 30;
+	display: none;
+	pointer-events: none;
+	transition:
+		left 0.14s var(--out),
+		top 0.14s var(--out),
+		width 0.14s var(--out),
+		height 0.14s var(--out);
+	&.on {
+		display: block;
+	}
+	&::before {
+		content: '';
+		position: absolute;
+		left: 6px;
+		top: 6px;
+		right: 6px;
+		bottom: 6px;
+		border-radius: 12px;
+		background: rgb(from var(--accent) r g b/16%);
+		box-shadow:
+			inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%),
+			0 0 0 4px rgb(from var(--accent) r g b/8%);
+		animation: dropIn 0.22s var(--out);
+	}
+	&.swap::before {
+		left: 18%;
+		top: 18%;
+		right: 18%;
+		bottom: 18%;
+		border-radius: 16px;
+	}
 }
-@keyframes dropIn{from{opacity:0;transform:scale(.97)}}
-.tn-drop-l{position:absolute;left:50%;top:50%;height:24px;transform:translate(-50%,-50%);min-width:60px;padding:0 10px;border-radius:999px;zoom:var(--tn-zoom,1);
-  display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:500;color:#fff;background:var(--accent);
-  box-shadow:0 6px 18px -6px rgb(from var(--accent) r g b/70%)}
+@keyframes dropIn {
+	from {
+		opacity: 0;
+		transform: scale(0.97);
+	}
+}
+.tn-drop-l {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	height: 24px;
+	transform: translate(-50%, -50%);
+	min-width: 60px;
+	padding: 0 10px;
+	border-radius: 999px;
+	zoom: var(--tn-zoom, 1);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 12px;
+	font-weight: 500;
+	color: #fff;
+	background: var(--accent);
+	box-shadow: 0 6px 18px -6px rgb(from var(--accent) r g b/70%);
+}
 
 /* window controls the app draws in place of a system title bar (Linux,
    Windows; view/csd.rs): top right, the top bar keeps clear of them. Like
    the traffic lights they keep their size (28px tall) at any font, centered
    in the zoomed bar (--tn-bar) */
-.csd-ctl{display:none;
-  html.csd &{position:fixed;top:calc((var(--tn-bar) - 28px) / 2);right:8px;z-index:70;display:flex;align-items:center;gap:2px;-webkit-app-region:no-drag}
+.csd-ctl {
+	display: none;
+	html.csd & {
+		position: fixed;
+		top: calc((var(--tn-bar) - 28px) / 2);
+		right: 8px;
+		z-index: 70;
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		-webkit-app-region: no-drag;
+	}
 }
-html.csd{
-  .csd-ctl .csd-close:hover{background:var(--bad);color:#fff}
-  #tabbar{padding-right:calc(112px / var(--tn-zoom,1))}
-  /* the rail has no top bar: the controls take the top of its tab column, the
+html.csd {
+	.csd-ctl .csd-close:hover {
+		background: var(--bad);
+		color: #fff;
+	}
+	#tabbar {
+		padding-right: calc(112px / var(--tn-zoom, 1));
+	}
+	/* the rail has no top bar: the controls take the top of its tab column, the
      room it keeps above the tabs (at least the controls' 52 window px), never
      the terminal's */
-  &.lay-rail{
-    #tabbar{padding-right:0}
-    .csd-ctl{top:12px;left:10px;right:auto}
-  }
-  &.lay-rail{--tn-rail-top:max(52px,calc(52px * var(--tn-zoom,1)))}
+	&.lay-rail {
+		#tabbar {
+			padding-right: 0;
+		}
+		.csd-ctl {
+			top: 12px;
+			left: 10px;
+			right: auto;
+		}
+	}
+	&.lay-rail {
+		--tn-rail-top: max(52px, calc(52px * var(--tn-zoom, 1)));
+	}
 }
 
 /* tab numbers: while ⌥ alone is held (view/keys.rs) .tn-nums sits on each
    tab list's host (#tabbar's tabs, #sidebar; tabbar.rs show_numbers) and
    the current session's first nine tabs show the digit ⌥N picks them
    with, a kit keycap in place of their alert, dot or shortcut */
-.kbd.tn-num{display:none;
-  .tn-nums &{display:inline-flex;flex:none;height:17px;min-width:17px;padding:0 4px;font-size:10px}
+.kbd.tn-num {
+	display: none;
+	.tn-nums & {
+		display: inline-flex;
+		flex: none;
+		height: 17px;
+		min-width: 17px;
+		padding: 0 4px;
+		font-size: 10px;
+	}
 }
-.tn-nums .tn-num+.mk,.tn-nums .tn-num+.meta,.tn-nums .tn-num+.dot{display:none}
+.tn-nums .tn-num + .mk,
+.tn-nums .tn-num + .meta,
+.tn-nums .tn-num + .dot {
+	display: none;
+}
 
 /* tab color labels (session.rs TabColor, picked in the tab menu,
    menus.rs): data-tc on a tab (tabbar.rs color) or a swatch sets --tc; a
    labeled tab shows a dot before its title, and where the active tab is a
    floating fill (float, tiles, studio) the fill takes the color. Rail's
    active tab is joined to the terminal, so it keeps its fill. */
-[data-tc=red]{--tc:light-dark(#ff3b30,#ff453a)}
-[data-tc=orange]{--tc:light-dark(#ff9500,#ff9f0a)}
-[data-tc=yellow]{--tc:light-dark(#e6ac00,#ffd60a)}
-[data-tc=green]{--tc:light-dark(#28b450,#30d158)}
-[data-tc=teal]{--tc:light-dark(#1ea0be,#40c8e0)}
-[data-tc=blue]{--tc:light-dark(#007aff,#0a84ff)}
-[data-tc=purple]{--tc:light-dark(#af52de,#bf5af2)}
-[data-tc=pink]{--tc:light-dark(#ff2d55,#ff375f)}
-.tn-tc{display:none;flex:none;width:7px;height:7px;border-radius:999px;background:var(--tc);
-  [data-tc] &{display:block}
+[data-tc='red'] {
+	--tc: light-dark(#ff3b30, #ff453a);
 }
-html.lay-float .tt.on[data-tc],html.lay-tiles .tt.on[data-tc],html.lay-studio .tt.on[data-tc]{
-  background:rgb(from var(--tc) r g b/18%);box-shadow:inset 0 0 0 1px rgb(from var(--tc) r g b/28%)}
-html.lay-studio.tn-themed .tt.on[data-tc]{background-image:none}
+[data-tc='orange'] {
+	--tc: light-dark(#ff9500, #ff9f0a);
+}
+[data-tc='yellow'] {
+	--tc: light-dark(#e6ac00, #ffd60a);
+}
+[data-tc='green'] {
+	--tc: light-dark(#28b450, #30d158);
+}
+[data-tc='teal'] {
+	--tc: light-dark(#1ea0be, #40c8e0);
+}
+[data-tc='blue'] {
+	--tc: light-dark(#007aff, #0a84ff);
+}
+[data-tc='purple'] {
+	--tc: light-dark(#af52de, #bf5af2);
+}
+[data-tc='pink'] {
+	--tc: light-dark(#ff2d55, #ff375f);
+}
+.tn-tc {
+	display: none;
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+	background: var(--tc);
+	[data-tc] & {
+		display: block;
+	}
+}
+html.lay-float .tt.on[data-tc],
+html.lay-tiles .tt.on[data-tc],
+html.lay-studio .tt.on[data-tc] {
+	background: rgb(from var(--tc) r g b/18%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/28%);
+}
+html.lay-studio.tn-themed .tt.on[data-tc] {
+	background-image: none;
+}
 
 /* the tab menu's swatches: none (a slashed ring), then the colors; the
    current one ringed over a gap */
-.tn-tc-sws{display:flex;align-items:center;gap:3px}
-.tn-tc-sw{position:relative;width:20px;height:20px;border-radius:999px;display:grid;place-items:center;transition:transform .12s var(--ease);
-  &::after{content:"";width:12px;height:12px;border-radius:999px;background:var(--tc);box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
-  &[data-tc=none]{
-    &::after{background:none;box-shadow:inset 0 0 0 1.25px var(--l4)}
-    &::before{content:"";position:absolute;left:9.4px;top:4px;width:1.25px;height:12px;background:var(--l4);transform:rotate(-45deg)}
-  }
-  &:hover{transform:scale(1.15)}
-  &:active{transform:scale(.95)}
-  &.on{box-shadow:0 0 0 1.5px rgb(from var(--tc) r g b/90%)}
-  &[data-tc=none].on{box-shadow:0 0 0 1.5px var(--l4)}
-  &:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgb(from var(--accent) r g b/18%)}
+.tn-tc-sws {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+}
+.tn-tc-sw {
+	position: relative;
+	width: 20px;
+	height: 20px;
+	border-radius: 999px;
+	display: grid;
+	place-items: center;
+	transition: transform 0.12s var(--ease);
+	&::after {
+		content: '';
+		width: 12px;
+		height: 12px;
+		border-radius: 999px;
+		background: var(--tc);
+		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+	}
+	&[data-tc='none'] {
+		&::after {
+			background: none;
+			box-shadow: inset 0 0 0 1.25px var(--l4);
+		}
+		&::before {
+			content: '';
+			position: absolute;
+			left: 9.4px;
+			top: 4px;
+			width: 1.25px;
+			height: 12px;
+			background: var(--l4);
+			transform: rotate(-45deg);
+		}
+	}
+	&:hover {
+		transform: scale(1.15);
+	}
+	&:active {
+		transform: scale(0.95);
+	}
+	&.on {
+		box-shadow: 0 0 0 1.5px rgb(from var(--tc) r g b/90%);
+	}
+	&[data-tc='none'].on {
+		box-shadow: 0 0 0 1.5px var(--l4);
+	}
+	&:focus-visible {
+		outline: none;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
 }
 
 /* tabs take dropped panes */
-.tt.drop,.nav-row.drop,.tn-session-tab.drop,.tn-vt .nav-head.drop{background:rgb(from var(--accent) r g b/12%);box-shadow:inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%)}
+.tt.drop,
+.nav-row.drop,
+.tn-session-tab.drop,
+.tn-vt .nav-head.drop {
+	background: rgb(from var(--accent) r g b/12%);
+	box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%);
+}

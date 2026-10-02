@@ -3,34 +3,89 @@
    behind the gate). One pill per chrome: #tabbar (before the inbox
    bell), and the vertical tab column where rail has no tab bar. */
 
-.tn-up{display:none;flex:none;align-items:center;gap:6px;height:24px;padding:0 10px 0 8px;border-radius:999px;
-  font-size:12px;font-weight:500;letter-spacing:-.003em;white-space:nowrap;color:var(--accent-ink);
-  background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
-  -webkit-app-region:no-drag;transition:background .15s var(--ease),transform .15s var(--ease);
-  .ico{width:13px;height:13px}
-  &:hover{background:rgb(from var(--accent) r g b/16%)}
-  &:active{transform:scale(.97)}
-  &:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgb(from var(--accent) r g b/18%)}
-  html.tn-update &{display:inline-flex;animation:tnUpIn .4s var(--out)}
+.tn-up {
+	display: none;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	height: 24px;
+	padding: 0 10px 0 8px;
+	border-radius: 999px;
+	font-size: 12px;
+	font-weight: 500;
+	letter-spacing: -0.003em;
+	white-space: nowrap;
+	color: var(--accent-ink);
+	background: rgb(from var(--accent) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+	-webkit-app-region: no-drag;
+	transition:
+		background 0.15s var(--ease),
+		transform 0.15s var(--ease);
+	.ico {
+		width: 13px;
+		height: 13px;
+	}
+	&:hover {
+		background: rgb(from var(--accent) r g b/16%);
+	}
+	&:active {
+		transform: scale(0.97);
+	}
+	&:focus-visible {
+		outline: none;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
+	html.tn-update & {
+		display: inline-flex;
+		animation: tnUpIn 0.4s var(--out);
+	}
 }
-@keyframes tnUpIn{from{opacity:0;transform:translateY(-4px)}}
+@keyframes tnUpIn {
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
+}
 
 /* ---------- where each chrome keeps it */
-#tabbar .tn-up{margin:0 4px;
-  html.lay-rail &{align-self:flex-start;margin:10px 0 0 2px}
-  html.lay-float &{height:22px;margin:0 2px 0 6px}
-  html.lay-studio &{margin:0 2px 0 6px}
+#tabbar .tn-up {
+	margin: 0 4px;
+	html.lay-rail & {
+		align-self: flex-start;
+		margin: 10px 0 0 2px;
+	}
+	html.lay-float & {
+		height: 22px;
+		margin: 0 2px 0 6px;
+	}
+	html.lay-studio & {
+		margin: 0 2px 0 6px;
+	}
 }
 /* the vertical tab column's foot: only rail, whose tab bar shrinks to the
    column's head row with vertical tabs */
-html.tn-update{
-  #sidebar .tn-up{display:none}
-  &.lay-rail.tabs-v{
-    #tabbar .tn-up{display:none}
-    #sidebar .tn-up{display:inline-flex;align-self:flex-start;margin:8px 0 0 4px}
-  }
+html.tn-update {
+	#sidebar .tn-up {
+		display: none;
+	}
+	&.lay-rail.tabs-v {
+		#tabbar .tn-up {
+			display: none;
+		}
+		#sidebar .tn-up {
+			display: inline-flex;
+			align-self: flex-start;
+			margin: 8px 0 0 4px;
+		}
+	}
 }
 
 /* ---------- Settings › General › Updates: the status line; an error
    stays whole and copyable */
-.tn-up-line .tn-up-say{min-width:0;user-select:text}
+.tn-up-line .tn-up-say {
+	min-width: 0;
+	user-select: text;
+}

@@ -30,6 +30,8 @@
     "!apps/**/*.tsx",
     "!packages/**/*.ts",
     "!packages/**/*.tsx",
+    "!crates/**/styles/*.css",
+    "!crates/ui/src/style/ua.css",
     "**/gen/**",
     "**/dist/**",
     "**/.output/**",

@@ -7,36 +7,135 @@
    turn's time and cost sit under its answer (omp-transcript.css). */
 
 /* ---------- composer: the pane's one hero glass bar */
-.sf-col[data-role="omp.editor"],.sf-col[data-role^="omp.editor."]{position:relative;isolation:isolate;margin:0 12px 8px;min-height:44px;padding:11px 14px;gap:8px;
-  border-radius:16px;background:light-dark(var(--pop-bg),var(--raise));-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
-  box-shadow:0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi);
-  transform-origin:50% 100%;animation:omp-droplet .56s var(--out) both}
+.sf-col[data-role='omp.editor'],
+.sf-col[data-role^='omp.editor.'] {
+	position: relative;
+	isolation: isolate;
+	margin: 0 12px 8px;
+	min-height: 44px;
+	padding: 11px 14px;
+	gap: 8px;
+	border-radius: 16px;
+	background: light-dark(var(--pop-bg), var(--raise));
+	-webkit-backdrop-filter: blur(24px) saturate(180%);
+	backdrop-filter: blur(24px) saturate(180%);
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 18px 50px -14px rgba(0, 0, 0, 0.28),
+		inset 0 1px 0 var(--glass-hi);
+	transform-origin: 50% 100%;
+	animation: omp-droplet 0.56s var(--out) both;
+}
 /* the dark is flat: an opaque raised bar edged by its hairline, no blur */
-[data-theme=dark] .sf-col[data-role="omp.editor"],[data-theme=dark] .sf-col[data-role^="omp.editor."]{-webkit-backdrop-filter:none;backdrop-filter:none;
-  box-shadow:0 0 0 1px var(--l2),0 12px 30px -16px rgba(0,0,0,.6),inset 0 1px 0 var(--glass-hi)}
+[data-theme='dark'] .sf-col[data-role='omp.editor'],
+[data-theme='dark'] .sf-col[data-role^='omp.editor.'] {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 12px 30px -16px rgba(0, 0, 0, 0.6),
+		inset 0 1px 0 var(--glass-hi);
+}
 /* specular: a soft highlight across the top, chromatic fringes at the ends in the brand gradient's stops (the theme's);
    none in the flat dark */
-.sf-col[data-role="omp.editor"]::before,.sf-col[data-role^="omp.editor."]::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
-  background:radial-gradient(120% 90% at 22% -30%,rgba(255,255,255,.55),transparent 55%),
-    linear-gradient(90deg,color-mix(in srgb,var(--a1) 6%,transparent),transparent 9%,transparent 91%,color-mix(in srgb,var(--a2) 6%,transparent))}
-[data-theme=dark] .sf-col[data-role="omp.editor"]::before,[data-theme=dark] .sf-col[data-role^="omp.editor."]::before{background:none}
+.sf-col[data-role='omp.editor']::before,
+.sf-col[data-role^='omp.editor.']::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	z-index: -1;
+	background:
+		radial-gradient(120% 90% at 22% -30%, rgba(255, 255, 255, 0.55), transparent 55%),
+		linear-gradient(
+			90deg,
+			color-mix(in srgb, var(--a1) 6%, transparent),
+			transparent 9%,
+			transparent 91%,
+			color-mix(in srgb, var(--a2) 6%, transparent)
+		);
+}
+[data-theme='dark'] .sf-col[data-role='omp.editor']::before,
+[data-theme='dark'] .sf-col[data-role^='omp.editor.']::before {
+	background: none;
+}
 /* rim: the edge catches light */
-.sf-col[data-role="omp.editor"]::after,.sf-col[data-role^="omp.editor."]::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:2;
-  background:linear-gradient(180deg,rgba(255,255,255,.95),var(--l1) 36px,var(--l2));
-  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
-[data-theme=dark] .sf-col[data-role="omp.editor"]::after,[data-theme=dark] .sf-col[data-role^="omp.editor."]::after{background:var(--l2)}
-@keyframes omp-droplet{0%{opacity:0;transform:translateY(12px) scale(.9,.72);border-radius:28px}
-  55%{opacity:1;transform:translateY(-2px) scale(1.012,1.04)}78%{transform:translateY(0) scale(.996,.99)}100%{transform:none;border-radius:16px}}
+.sf-col[data-role='omp.editor']::after,
+.sf-col[data-role^='omp.editor.']::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	padding: 1px;
+	pointer-events: none;
+	z-index: 2;
+	background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), var(--l1) 36px, var(--l2));
+	-webkit-mask:
+		linear-gradient(#000 0 0) content-box,
+		linear-gradient(#000 0 0);
+	-webkit-mask-composite: xor;
+	mask-composite: exclude;
+}
+[data-theme='dark'] .sf-col[data-role='omp.editor']::after,
+[data-theme='dark'] .sf-col[data-role^='omp.editor.']::after {
+	background: var(--l2);
+}
+@keyframes omp-droplet {
+	0% {
+		opacity: 0;
+		transform: translateY(12px) scale(0.9, 0.72);
+		border-radius: 28px;
+	}
+	55% {
+		opacity: 1;
+		transform: translateY(-2px) scale(1.012, 1.04);
+	}
+	78% {
+		transform: translateY(0) scale(0.996, 0.99);
+	}
+	100% {
+		transform: none;
+		border-radius: 16px;
+	}
+}
 
 /* mode cues: a 2px stripe in the mode's color at the bar's leading edge */
-.sf-col[data-role="omp.editor.bash"]{box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
-.sf-col[data-role="omp.editor.python"]{box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,var(--sf-info)),0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
-[data-theme=dark] .sf-col[data-role="omp.editor.bash"]{box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
-[data-theme=dark] .sf-col[data-role="omp.editor.python"]{box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,var(--sf-info)),0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
+.sf-col[data-role='omp.editor.bash'] {
+	box-shadow:
+		inset 2px 0 0 var(--sf-p-bashMode, var(--warn)),
+		0 0 0 1px var(--l2),
+		0 18px 50px -14px rgba(0, 0, 0, 0.28),
+		inset 0 1px 0 var(--glass-hi);
+}
+.sf-col[data-role='omp.editor.python'] {
+	box-shadow:
+		inset 2px 0 0 var(--sf-p-pythonMode, var(--sf-info)),
+		0 0 0 1px var(--l2),
+		0 18px 50px -14px rgba(0, 0, 0, 0.28),
+		inset 0 1px 0 var(--glass-hi);
+}
+[data-theme='dark'] .sf-col[data-role='omp.editor.bash'] {
+	box-shadow:
+		inset 2px 0 0 var(--sf-p-bashMode, var(--warn)),
+		0 0 0 1px var(--l2),
+		0 24px 60px -16px rgba(0, 0, 0, 0.75),
+		inset 0 1px 0 var(--glass-hi);
+}
+[data-theme='dark'] .sf-col[data-role='omp.editor.python'] {
+	box-shadow:
+		inset 2px 0 0 var(--sf-p-pythonMode, var(--sf-info)),
+		0 0 0 1px var(--l2),
+		0 24px 60px -16px rgba(0, 0, 0, 0.75),
+		inset 0 1px 0 var(--glass-hi);
+}
 /* a running turn (the bar's `tone:"pending"`): the bar keeps its idle ring;
    a comet in the theme's accent runs along the context line on its top edge
    (below), so motion says "working" in every theme, light or dark */
-.sf-col[data-role="omp.editor"],.sf-col[data-role^="omp.editor."]{transition:box-shadow .3s var(--ease)}
+.sf-col[data-role='omp.editor'],
+.sf-col[data-role^='omp.editor.'] {
+	transition: box-shadow 0.3s var(--ease);
+}
 
 /* context: a 1px line along the bar's top edge, the whole window wide, that
    fills with usage (the share past the speculation point in its part's
@@ -45,139 +144,581 @@
    own ring, which can't break for them, so it runs unbroken. Hovering the
    22px box thickens the line, lifts the icons over ticks and shows the
    share at the fill's end and the window at the line's end. */
-.sf-meter[data-role="omp.composer.context"]{position:absolute;left:18px;right:18px;top:-12px;z-index:3;display:block;height:22px;gap:0;--sf-mt-gap:0px}
-[data-role="omp.composer.context"] .sf-mt-track{position:absolute;left:0;right:0;top:11.5px;min-width:0;height:1px;border-radius:1px;background:none;transition:height .18s var(--ease),top .18s var(--ease)}
-[data-role="omp.composer.context"] .sf-mt-rail{background:color-mix(in srgb,var(--t1) 9%,transparent)}
-[data-role="omp.composer.context"] :is(.sf-mt-fill,.sf-mt-part){border-radius:1px;background-color:color-mix(in srgb,var(--t1) 42%,transparent)}
-[data-role="omp.composer.context"][data-level=bad] :is(.sf-mt-fill,.sf-mt-part){background-color:var(--bad)!important}
-.sf-meter[data-role="omp.composer.context"] .sf-mt-mark{top:-2px;bottom:-2px;width:1px;margin-left:0;border-radius:0;background:transparent;box-shadow:none;color:var(--t3);transition:background-color .18s var(--ease)}
-.sf-meter[data-role="omp.composer.context"] .sf-mt-mark[data-tone]{color:var(--tc);background:transparent}
-[data-role="omp.composer.context"] .sf-mt-mark>svg{opacity:.75;transition:transform .22s var(--out),opacity .18s var(--ease)}
-.sf-meter[data-role="omp.composer.context"] .sf-mt-mark.icon>svg{top:auto;bottom:calc(50% + 2px);left:-4.5px;width:10px;height:10px;margin-top:0}
-[data-role="omp.composer.context"] :is(.sf-mt-lbl,.sf-mt-total){position:absolute;top:-1px;font:500 9.5px/11px var(--mono);opacity:0;transition:opacity .18s var(--ease)}
-[data-role="omp.composer.context"] .sf-mt-lbl{left:calc(var(--sf-meter) * 100%);width:32px;margin-left:-16px;text-align:center;color:var(--t1)}
-[data-role="omp.composer.context"][data-level=bad] .sf-mt-lbl{color:var(--bad)}
-[data-role="omp.composer.context"] .sf-mt-total{right:0;color:var(--t3)}
-[data-role="omp.composer.context"]:hover .sf-mt-track{top:11px;height:2px}
-[data-role="omp.composer.context"]:hover .sf-mt-rail{background:color-mix(in srgb,var(--t1) 13%,transparent)}
-[data-role="omp.composer.context"]:hover :is(.sf-mt-fill,.sf-mt-part){border-radius:2px}
-[data-role="omp.composer.context"]:hover .sf-mt-mark{top:-3px;bottom:-3px;background:color-mix(in srgb,var(--t1) 40%,transparent)}
-[data-role="omp.composer.context"]:hover .sf-mt-mark[data-tone]{background:var(--tc)}
-[data-role="omp.composer.context"]:hover .sf-mt-mark>svg{transform:translateY(-3px);opacity:1}
-[data-role="omp.composer.context"]:hover :is(.sf-mt-lbl,.sf-mt-total){opacity:1}
+.sf-meter[data-role='omp.composer.context'] {
+	position: absolute;
+	left: 18px;
+	right: 18px;
+	top: -12px;
+	z-index: 3;
+	display: block;
+	height: 22px;
+	gap: 0;
+	--sf-mt-gap: 0px;
+}
+[data-role='omp.composer.context'] .sf-mt-track {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 11.5px;
+	min-width: 0;
+	height: 1px;
+	border-radius: 1px;
+	background: none;
+	transition:
+		height 0.18s var(--ease),
+		top 0.18s var(--ease);
+}
+[data-role='omp.composer.context'] .sf-mt-rail {
+	background: color-mix(in srgb, var(--t1) 9%, transparent);
+}
+[data-role='omp.composer.context'] :is(.sf-mt-fill, .sf-mt-part) {
+	border-radius: 1px;
+	background-color: color-mix(in srgb, var(--t1) 42%, transparent);
+}
+[data-role='omp.composer.context'][data-level='bad'] :is(.sf-mt-fill, .sf-mt-part) {
+	background-color: var(--bad) !important;
+}
+.sf-meter[data-role='omp.composer.context'] .sf-mt-mark {
+	top: -2px;
+	bottom: -2px;
+	width: 1px;
+	margin-left: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--t3);
+	transition: background-color 0.18s var(--ease);
+}
+.sf-meter[data-role='omp.composer.context'] .sf-mt-mark[data-tone] {
+	color: var(--tc);
+	background: transparent;
+}
+[data-role='omp.composer.context'] .sf-mt-mark > svg {
+	opacity: 0.75;
+	transition:
+		transform 0.22s var(--out),
+		opacity 0.18s var(--ease);
+}
+.sf-meter[data-role='omp.composer.context'] .sf-mt-mark.icon > svg {
+	top: auto;
+	bottom: calc(50% + 2px);
+	left: -4.5px;
+	width: 10px;
+	height: 10px;
+	margin-top: 0;
+}
+[data-role='omp.composer.context'] :is(.sf-mt-lbl, .sf-mt-total) {
+	position: absolute;
+	top: -1px;
+	font: 500 9.5px/11px var(--mono);
+	opacity: 0;
+	transition: opacity 0.18s var(--ease);
+}
+[data-role='omp.composer.context'] .sf-mt-lbl {
+	left: calc(var(--sf-meter) * 100%);
+	width: 32px;
+	margin-left: -16px;
+	text-align: center;
+	color: var(--t1);
+}
+[data-role='omp.composer.context'][data-level='bad'] .sf-mt-lbl {
+	color: var(--bad);
+}
+[data-role='omp.composer.context'] .sf-mt-total {
+	right: 0;
+	color: var(--t3);
+}
+[data-role='omp.composer.context']:hover .sf-mt-track {
+	top: 11px;
+	height: 2px;
+}
+[data-role='omp.composer.context']:hover .sf-mt-rail {
+	background: color-mix(in srgb, var(--t1) 13%, transparent);
+}
+[data-role='omp.composer.context']:hover :is(.sf-mt-fill, .sf-mt-part) {
+	border-radius: 2px;
+}
+[data-role='omp.composer.context']:hover .sf-mt-mark {
+	top: -3px;
+	bottom: -3px;
+	background: color-mix(in srgb, var(--t1) 40%, transparent);
+}
+[data-role='omp.composer.context']:hover .sf-mt-mark[data-tone] {
+	background: var(--tc);
+}
+[data-role='omp.composer.context']:hover .sf-mt-mark > svg {
+	transform: translateY(-3px);
+	opacity: 1;
+}
+[data-role='omp.composer.context']:hover :is(.sf-mt-lbl, .sf-mt-total) {
+	opacity: 1;
+}
 /* the running turn's comet: a short ink stretch sweeping the line, light on dark and dark on light; ink, not
    the accent, so it adds motion without adding color to a bar whose chips already carry the theme's
    (hidden under reduced motion) */
-.sf-col[data-role^="omp.editor"][data-tone=pending] [data-role="omp.composer.context"] .sf-mt-track{overflow:hidden}
-.sf-col[data-role^="omp.editor"][data-tone=pending] [data-role="omp.composer.context"] .sf-mt-track::after{content:"";position:absolute;top:0;bottom:0;left:0;width:24%;z-index:2;
-  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--t1) 85%,transparent) 70%,transparent);animation:omp-comet 2.2s var(--ease) infinite}
-@keyframes omp-comet{from{transform:translateX(-100%)}to{transform:translateX(420%)}}
+.sf-col[data-role^='omp.editor'][data-tone='pending']
+	[data-role='omp.composer.context']
+	.sf-mt-track {
+	overflow: hidden;
+}
+.sf-col[data-role^='omp.editor'][data-tone='pending']
+	[data-role='omp.composer.context']
+	.sf-mt-track::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 24%;
+	z-index: 2;
+	background: linear-gradient(
+		90deg,
+		transparent,
+		color-mix(in srgb, var(--t1) 85%, transparent) 70%,
+		transparent
+	);
+	animation: omp-comet 2.2s var(--ease) infinite;
+}
+@keyframes omp-comet {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(420%);
+	}
+}
 
-[data-role="omp.composer.mode"]{flex:none;gap:4px;height:20px;margin-top:calc((var(--sf-lh) - 20px) / 2);padding:0 8px;border-radius:999px;
-  font:500 11.5px/1 var(--mono);color:var(--warn);background:rgb(from var(--sf-warn) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-warn) r g b/22%)}
-.sf-col[data-role="omp.editor.python"] [data-role="omp.composer.mode"]{color:var(--sf-info);background:rgb(from var(--sf-info) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-info) r g b/22%)}
-[data-role="omp.composer.mode"] .sf-icon{width:12px;height:12px}
-[data-role="omp.composer.mode"] .sf-icon .ico{width:12px;height:12px}
+[data-role='omp.composer.mode'] {
+	flex: none;
+	gap: 4px;
+	height: 20px;
+	margin-top: calc((var(--sf-lh) - 20px) / 2);
+	padding: 0 8px;
+	border-radius: 999px;
+	font: 500 11.5px/1 var(--mono);
+	color: var(--warn);
+	background: rgb(from var(--sf-warn) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b/22%);
+}
+.sf-col[data-role='omp.editor.python'] [data-role='omp.composer.mode'] {
+	color: var(--sf-info);
+	background: rgb(from var(--sf-info) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--sf-info) r g b/22%);
+}
+[data-role='omp.composer.mode'] .sf-icon {
+	width: 12px;
+	height: 12px;
+}
+[data-role='omp.composer.mode'] .sf-icon .ico {
+	width: 12px;
+	height: 12px;
+}
 
 /* viewing a subagent (omp.composer.focus): the glass's title while what you
    send goes to another agent's session. An eye, the agent's ancestors as
    quiet mono links joined by chevrons, the agent itself as a warm pill (the
    mode chip's recipe), and the way back at the far end (esc · main); a
    hairline sets it off the draft. omp dims the bar's facts meanwhile. */
-.sf-row[data-role="omp.composer.focus"]{box-sizing:border-box;gap:6px;height:32px;margin:-3px -6px 0;padding:0 0 8px 6px;box-shadow:inset 0 -1px 0 var(--l1);
-  font:500 12px/1 var(--sans);letter-spacing:-.003em;color:var(--t3);white-space:nowrap;animation:omp-rise .24s var(--out) both}
-[data-role="omp.composer.focus"]>.sf-icon,[data-role="omp.composer.focus"]>.sf-icon .ico{width:14px;height:14px;color:var(--warn)}
-[data-role="omp.composer.focus"]>.sf-text{flex:none}
-[data-role="omp.composer.crumb"]{min-width:0;overflow:hidden;text-overflow:ellipsis;font:500 11.5px/1 var(--mono);color:var(--t2);cursor:pointer;
-  transition:color .15s var(--ease)}
-[data-role="omp.composer.crumb"]:hover{color:var(--t1)}
-[data-role="omp.composer.crumb"]::after{content:"›";margin-left:6px;font-family:var(--sans);color:var(--t4)}
-.sf-text[data-role="omp.composer.agent"]{flex:0 1 auto;min-width:0;height:20px;padding:0 8px;overflow:hidden;text-overflow:ellipsis;border-radius:999px;
-  font:550 11.5px/20px var(--mono);color:var(--warn);background:rgb(from var(--sf-warn) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-warn) r g b/22%)}
-.sf-row[data-role="omp.composer.exit"]{flex:none;gap:5px;height:20px;margin-left:auto;padding:0 8px 0 3px;border-radius:999px;color:var(--t3);cursor:pointer;
-  transition:background-color .15s var(--ease),color .15s var(--ease),transform .1s var(--ease)}
-.sf-row[data-role="omp.composer.exit"]:hover{background:var(--l2);color:var(--t1)}
-.sf-row[data-role="omp.composer.exit"]:active{transform:scale(.97)}
-[data-role="omp.composer.exit"] .kbd{height:15px;min-width:22px;font-size:10px}
+.sf-row[data-role='omp.composer.focus'] {
+	box-sizing: border-box;
+	gap: 6px;
+	height: 32px;
+	margin: -3px -6px 0;
+	padding: 0 0 8px 6px;
+	box-shadow: inset 0 -1px 0 var(--l1);
+	font: 500 12px/1 var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t3);
+	white-space: nowrap;
+	animation: omp-rise 0.24s var(--out) both;
+}
+[data-role='omp.composer.focus'] > .sf-icon,
+[data-role='omp.composer.focus'] > .sf-icon .ico {
+	width: 14px;
+	height: 14px;
+	color: var(--warn);
+}
+[data-role='omp.composer.focus'] > .sf-text {
+	flex: none;
+}
+[data-role='omp.composer.crumb'] {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font: 500 11.5px/1 var(--mono);
+	color: var(--t2);
+	cursor: pointer;
+	transition: color 0.15s var(--ease);
+}
+[data-role='omp.composer.crumb']:hover {
+	color: var(--t1);
+}
+[data-role='omp.composer.crumb']::after {
+	content: '›';
+	margin-left: 6px;
+	font-family: var(--sans);
+	color: var(--t4);
+}
+.sf-text[data-role='omp.composer.agent'] {
+	flex: 0 1 auto;
+	min-width: 0;
+	height: 20px;
+	padding: 0 8px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	border-radius: 999px;
+	font: 550 11.5px/20px var(--mono);
+	color: var(--warn);
+	background: rgb(from var(--sf-warn) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b/22%);
+}
+.sf-row[data-role='omp.composer.exit'] {
+	flex: none;
+	gap: 5px;
+	height: 20px;
+	margin-left: auto;
+	padding: 0 8px 0 3px;
+	border-radius: 999px;
+	color: var(--t3);
+	cursor: pointer;
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.1s var(--ease);
+}
+.sf-row[data-role='omp.composer.exit']:hover {
+	background: var(--l2);
+	color: var(--t1);
+}
+.sf-row[data-role='omp.composer.exit']:active {
+	transform: scale(0.97);
+}
+[data-role='omp.composer.exit'] .kbd {
+	height: 15px;
+	min-width: 22px;
+	font-size: 10px;
+}
 
 /* the text line: mode chip · editor; preserve its wrapped height in the composer column */
-[data-role="omp.composer.line"]{flex:none;align-items:flex-start;gap:10px}
-.sf-col[data-role^="omp.editor"] .sf-editor{padding:0;border-radius:0;background:none;box-shadow:none}
+[data-role='omp.composer.line'] {
+	flex: none;
+	align-items: flex-start;
+	gap: 10px;
+}
+.sf-col[data-role^='omp.editor'] .sf-editor {
+	padding: 0;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+}
 /* Flex across a row only; directly in the column, keep the wrapped text's intrinsic height. */
-[data-role="omp.composer.line"]>.sf-editor{flex:1}
-.sf-col[data-role^="omp.editor"] .sf-editor.focused{box-shadow:none}
-.sf-col[data-role^="omp.editor"] .sf-ed-ph{color:var(--t4)}
+[data-role='omp.composer.line'] > .sf-editor {
+	flex: 1;
+}
+.sf-col[data-role^='omp.editor'] .sf-editor.focused {
+	box-shadow: none;
+}
+.sf-col[data-role^='omp.editor'] .sf-ed-ph {
+	color: var(--t4);
+}
 /* vim: NORMAL in accent, VISUAL in warning, INSERT hidden; block caret outside insert */
-.sf-col[data-role^="omp.editor"] .sf-ed-mode{height:20px;margin-top:calc((var(--sf-lh) - 20px) / 2);font:550 10.5px/1 var(--mono);letter-spacing:.02em}
-.sf-ed-mode[data-mode=insert]{display:none}
-.sf-ed-mode[data-mode=normal]{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/24%)}
-.sf-ed-mode[data-mode=visual]{color:var(--warn);background:rgb(from var(--sf-warn) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-warn) r g b/24%)}
-.sf-editor[data-mode=normal] .sf-caret,.sf-editor[data-mode=visual] .sf-caret{width:var(--sf-cw,.6em);margin-right:calc(0px - var(--sf-cw,.6em));border-radius:2px;opacity:.5}
-.sf-editor[data-mode=visual] .sf-caret{background:var(--warn)}
-.sf-editor.focused[data-mode=normal] .sf-caret,.sf-editor.focused[data-mode=visual] .sf-caret{opacity:.55;animation:none}
+.sf-col[data-role^='omp.editor'] .sf-ed-mode {
+	height: 20px;
+	margin-top: calc((var(--sf-lh) - 20px) / 2);
+	font: 550 10.5px/1 var(--mono);
+	letter-spacing: 0.02em;
+}
+.sf-ed-mode[data-mode='insert'] {
+	display: none;
+}
+.sf-ed-mode[data-mode='normal'] {
+	color: var(--accent-ink);
+	background: rgb(from var(--accent) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/24%);
+}
+.sf-ed-mode[data-mode='visual'] {
+	color: var(--warn);
+	background: rgb(from var(--sf-warn) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b/24%);
+}
+.sf-editor[data-mode='normal'] .sf-caret,
+.sf-editor[data-mode='visual'] .sf-caret {
+	width: var(--sf-cw, 0.6em);
+	margin-right: calc(0px - var(--sf-cw, 0.6em));
+	border-radius: 2px;
+	opacity: 0.5;
+}
+.sf-editor[data-mode='visual'] .sf-caret {
+	background: var(--warn);
+}
+.sf-editor.focused[data-mode='normal'] .sf-caret,
+.sf-editor.focused[data-mode='visual'] .sf-caret {
+	opacity: 0.55;
+	animation: none;
+}
 /* magic keywords: omp's rainbow drifting through the word */
-.sf-editor .sf-fx-shimmer{font-weight:550;color:transparent;-webkit-background-clip:text;background-clip:text;background-size:220% 100%;
-  background-image:linear-gradient(90deg,light-dark(#d6259f,#ed4abf),light-dark(#7a3fe6,#9b4dff),light-dark(#0f9fb5,#5ad8e6),light-dark(var(--warn),#ffb347),light-dark(#d6259f,#ed4abf));animation:omp-rainbow 2.6s steps(32) infinite}
-.sf-editor .sf-fx-shimmer .sf-sh{color:transparent;animation:none}
-@keyframes omp-rainbow{from{background-position:0% 0}to{background-position:220% 0}}
+.sf-editor .sf-fx-shimmer {
+	font-weight: 550;
+	color: transparent;
+	-webkit-background-clip: text;
+	background-clip: text;
+	background-size: 220% 100%;
+	background-image: linear-gradient(
+		90deg,
+		light-dark(#d6259f, #ed4abf),
+		light-dark(#7a3fe6, #9b4dff),
+		light-dark(#0f9fb5, #5ad8e6),
+		light-dark(var(--warn), #ffb347),
+		light-dark(#d6259f, #ed4abf)
+	);
+	animation: omp-rainbow 2.6s steps(32) infinite;
+}
+.sf-editor .sf-fx-shimmer .sf-sh {
+	color: transparent;
+	animation: none;
+}
+@keyframes omp-rainbow {
+	from {
+		background-position: 0% 0;
+	}
+	to {
+		background-position: 220% 0;
+	}
+}
 
 /* ---------- bottom bar: model chip · effort chip · facts · usage · send */
-.sf-row[data-role="omp.composer.bar"]{gap:6px;min-height:24px;margin:0 -6px -4px}
+.sf-row[data-role='omp.composer.bar'] {
+	gap: 6px;
+	min-height: 24px;
+	margin: 0 -6px -4px;
+}
 /* chips: 24px, radius 8, a whisper of fill; hover lifts, a press gives */
-.sf-row[data-role="omp.composer.model"],.sf-row[data-role="omp.composer.effort"]{flex:none;gap:6px;height:24px;padding:0 8px;border-radius:8px;
-  background:var(--l1);font:500 11.5px/1 var(--sans);letter-spacing:-.003em;color:var(--t2);white-space:nowrap;cursor:pointer;
-  transition:background-color .15s var(--ease),color .15s var(--ease),transform .1s var(--ease)}
-.sf-row[data-role="omp.composer.model"]:hover,.sf-row[data-role="omp.composer.effort"]:hover{background:var(--l2);color:var(--t1)}
-.sf-row[data-role="omp.composer.model"]:active,.sf-row[data-role="omp.composer.effort"]:active{transform:scale(.97)}
+.sf-row[data-role='omp.composer.model'],
+.sf-row[data-role='omp.composer.effort'] {
+	flex: none;
+	gap: 6px;
+	height: 24px;
+	padding: 0 8px;
+	border-radius: 8px;
+	background: var(--l1);
+	font: 500 11.5px/1 var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t2);
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.1s var(--ease);
+}
+.sf-row[data-role='omp.composer.model']:hover,
+.sf-row[data-role='omp.composer.effort']:hover {
+	background: var(--l2);
+	color: var(--t1);
+}
+.sf-row[data-role='omp.composer.model']:active,
+.sf-row[data-role='omp.composer.effort']:active {
+	transform: scale(0.97);
+}
 /* model: ✦ name ⌄, the name in full ink, truncating before anything else */
-.sf-row[data-role="omp.composer.model"]{flex:0 1 auto;gap:5px;padding:0 5px 0 7px;color:var(--t1)}
-[data-role="omp.composer.model"]>.sf-icon,[data-role="omp.composer.model"]>.sf-icon .ico{width:13px;height:13px}
-[data-role="omp.composer.model"]>.sf-icon:first-child{color:var(--t3)}
-[data-role="omp.composer.model"]>.sf-icon:last-child{width:12px;height:12px;color:var(--t3)}
-[data-role="omp.composer.model"]>.sf-icon:last-child .ico{width:12px;height:12px}
-[data-role="omp.composer.model"]>.sf-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.sf-row[data-role='omp.composer.model'] {
+	flex: 0 1 auto;
+	gap: 5px;
+	padding: 0 5px 0 7px;
+	color: var(--t1);
+}
+[data-role='omp.composer.model'] > .sf-icon,
+[data-role='omp.composer.model'] > .sf-icon .ico {
+	width: 13px;
+	height: 13px;
+}
+[data-role='omp.composer.model'] > .sf-icon:first-child {
+	color: var(--t3);
+}
+[data-role='omp.composer.model'] > .sf-icon:last-child {
+	width: 12px;
+	height: 12px;
+	color: var(--t3);
+}
+[data-role='omp.composer.model'] > .sf-icon:last-child .ico {
+	width: 12px;
+	height: 12px;
+}
+[data-role='omp.composer.model'] > .sf-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: pre;
+}
 /* effort: the `effort` glyph (surface.css) and the level; an omp without that kind sends a 4-step meter (▮▮▮▯) */
-[data-role="omp.composer.effort"] .sf-meter{--mt:var(--sf-info);gap:0}
-[data-role="omp.composer.effort"]>.sf-text{white-space:pre}
+[data-role='omp.composer.effort'] .sf-meter {
+	--mt: var(--sf-info);
+	gap: 0;
+}
+[data-role='omp.composer.effort'] > .sf-text {
+	white-space: pre;
+}
 /* facts: the rarer status-line segments as small mono facts, right-aligned
    in the bar's flexible space; lowest priority drops first */
-.sf-status[data-role="omp.composer.extras"]{flex:1 1 0;height:24px;padding:0;background:none;box-shadow:none;font:11px/1 var(--tv-font,var(--mono));color:var(--t3)}
-.sf-status[data-role="omp.composer.extras"] .sf-st-row{justify-content:flex-end}
-.sf-status[data-role="omp.composer.extras"] .sf-st-l,.sf-status[data-role="omp.composer.extras"] .sf-st-r{gap:1px}
-.sf-status[data-role="omp.composer.extras"] .sf-seg{height:22px;gap:4px;padding:0 5px;border-radius:6px;color:var(--t3)}
-.sf-status[data-role="omp.composer.extras"] .sf-seg-t,.sf-status[data-role="omp.composer.extras"] .sf-seg[data-tone] .sf-seg-t{
-  font:11px/1 var(--tv-font,var(--mono));font-variant-numeric:tabular-nums;letter-spacing:0;color:inherit}
-.sf-status[data-role="omp.composer.extras"] .sf-seg-ic{color:var(--t4)}
-.sf-status[data-role="omp.composer.extras"] .sf-seg.sf-act{cursor:pointer}
-.sf-status[data-role="omp.composer.extras"] .sf-seg.sf-act:hover{background:var(--l1);color:var(--t1)}
+.sf-status[data-role='omp.composer.extras'] {
+	flex: 1 1 0;
+	height: 24px;
+	padding: 0;
+	background: none;
+	box-shadow: none;
+	font: 11px/1 var(--tv-font, var(--mono));
+	color: var(--t3);
+}
+.sf-status[data-role='omp.composer.extras'] .sf-st-row {
+	justify-content: flex-end;
+}
+.sf-status[data-role='omp.composer.extras'] .sf-st-l,
+.sf-status[data-role='omp.composer.extras'] .sf-st-r {
+	gap: 1px;
+}
+.sf-status[data-role='omp.composer.extras'] .sf-seg {
+	height: 22px;
+	gap: 4px;
+	padding: 0 5px;
+	border-radius: 6px;
+	color: var(--t3);
+}
+.sf-status[data-role='omp.composer.extras'] .sf-seg-t,
+.sf-status[data-role='omp.composer.extras'] .sf-seg[data-tone] .sf-seg-t {
+	font: 11px/1 var(--tv-font, var(--mono));
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0;
+	color: inherit;
+}
+.sf-status[data-role='omp.composer.extras'] .sf-seg-ic {
+	color: var(--t4);
+}
+.sf-status[data-role='omp.composer.extras'] .sf-seg.sf-act {
+	cursor: pointer;
+}
+.sf-status[data-role='omp.composer.extras'] .sf-seg.sf-act:hover {
+	background: var(--l1);
+	color: var(--t1);
+}
 /* usage: `9% of 200K · $0.13`, the session so far */
-[data-role="omp.composer.usage"]{flex:none;padding:0 4px;font:11px/1 var(--tv-font,var(--mono));font-variant-numeric:tabular-nums;letter-spacing:0;color:var(--t4);white-space:pre}
-[data-role="omp.composer.usage"][data-tone=warning]{color:var(--warn)}
-[data-role="omp.composer.usage"][data-tone=error]{color:var(--bad)}
+[data-role='omp.composer.usage'] {
+	flex: none;
+	padding: 0 4px;
+	font: 11px/1 var(--tv-font, var(--mono));
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0;
+	color: var(--t4);
+	white-space: pre;
+}
+[data-role='omp.composer.usage'][data-tone='warning'] {
+	color: var(--warn);
+}
+[data-role='omp.composer.usage'][data-tone='error'] {
+	color: var(--bad);
+}
 /* send keycap, or Stop while a turn runs */
-[data-role="omp.composer.send"]{cursor:pointer}
-[data-role="omp.composer.send"] .kbd{height:24px;min-width:28px;border-radius:8px;font-size:12px;color:var(--t3);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2)}
-[data-role="omp.composer.send"]:hover .kbd{color:var(--t1);background:var(--l2)}
-[data-role="omp.composer.stop"]{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:8px;white-space:pre;cursor:pointer;
-  font:550 12px/1 var(--sans);color:var(--bad);background:rgb(from var(--sf-bad) r g b/8%);box-shadow:inset 0 0 0 1px rgb(from var(--sf-bad) r g b/22%);animation:omp-rise .2s var(--out)}
-[data-role="omp.composer.stop"]:hover{background:rgb(from var(--sf-bad) r g b/14%)}
+[data-role='omp.composer.send'] {
+	cursor: pointer;
+}
+[data-role='omp.composer.send'] .kbd {
+	height: 24px;
+	min-width: 28px;
+	border-radius: 8px;
+	font-size: 12px;
+	color: var(--t3);
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+[data-role='omp.composer.send']:hover .kbd {
+	color: var(--t1);
+	background: var(--l2);
+}
+[data-role='omp.composer.stop'] {
+	display: inline-flex;
+	align-items: center;
+	height: 24px;
+	padding: 0 10px;
+	border-radius: 8px;
+	white-space: pre;
+	cursor: pointer;
+	font: 550 12px/1 var(--sans);
+	color: var(--bad);
+	background: rgb(from var(--sf-bad) r g b/8%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/22%);
+	animation: omp-rise 0.2s var(--out);
+}
+[data-role='omp.composer.stop']:hover {
+	background: rgb(from var(--sf-bad) r g b/14%);
+}
 /* attachments: a row of 44px tiles above the text, each a preview (the image,
    or a pasted text's leading lines as a tiny page) beside its `#N` token and
    caption (pixel size, line count). omp's card body folds into the tile's grid. */
-[data-role="omp.composer.chips"]{gap:6px}
-.sf-card[data-role="omp.composer.chip"]{display:grid;grid-template-columns:auto auto;grid-template-rows:1fr 1fr;column-gap:9px;align-items:center;
-  height:44px;max-width:220px;padding:4px 12px 4px 4px;border-radius:10px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2)}
-.sf-card[data-role="omp.composer.chip"]>.sf-card-head{grid-column:2;grid-row:1;align-self:end;min-height:0;padding:0;gap:0;
-  font:600 12px/15px var(--sans),"Berkeley Mono";letter-spacing:-.003em;white-space:nowrap}
-.sf-card[data-role="omp.composer.chip"]>.sf-card-body{display:contents}
-.sf-card[data-role="omp.composer.chip"]>.sf-card-body>:first-child{grid-column:1;grid-row:1 / 3;display:grid;place-items:center;width:36px;height:36px;
-  overflow:hidden;border-radius:7px;background:var(--l1)}
-.sf-card[data-role="omp.composer.chip"]>.sf-card-body>:nth-child(2){grid-column:2;grid-row:2;align-self:start;font:11px/15px var(--tv-font,var(--mono));color:var(--t4)}
+[data-role='omp.composer.chips'] {
+	gap: 6px;
+}
+.sf-card[data-role='omp.composer.chip'] {
+	display: grid;
+	grid-template-columns: auto auto;
+	grid-template-rows: 1fr 1fr;
+	column-gap: 9px;
+	align-items: center;
+	height: 44px;
+	max-width: 220px;
+	padding: 4px 12px 4px 4px;
+	border-radius: 10px;
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.sf-card[data-role='omp.composer.chip'] > .sf-card-head {
+	grid-column: 2;
+	grid-row: 1;
+	align-self: end;
+	min-height: 0;
+	padding: 0;
+	gap: 0;
+	font:
+		600 12px/15px var(--sans),
+		'Berkeley Mono';
+	letter-spacing: -0.003em;
+	white-space: nowrap;
+}
+.sf-card[data-role='omp.composer.chip'] > .sf-card-body {
+	display: contents;
+}
+.sf-card[data-role='omp.composer.chip'] > .sf-card-body > :first-child {
+	grid-column: 1;
+	grid-row: 1 / 3;
+	display: grid;
+	place-items: center;
+	width: 36px;
+	height: 36px;
+	overflow: hidden;
+	border-radius: 7px;
+	background: var(--l1);
+}
+.sf-card[data-role='omp.composer.chip'] > .sf-card-body > :nth-child(2) {
+	grid-column: 2;
+	grid-row: 2;
+	align-self: start;
+	font: 11px/15px var(--tv-font, var(--mono));
+	color: var(--t4);
+}
 /* the image: whole, fitted into the 36px square */
-.sf-card[data-role="omp.composer.chip"] .sf-img-frame{width:auto;height:auto;max-width:36px;max-height:36px!important;box-shadow:none}
+.sf-card[data-role='omp.composer.chip'] .sf-img-frame {
+	width: auto;
+	height: auto;
+	max-width: 36px;
+	max-height: 36px !important;
+	box-shadow: none;
+}
 /* a pasted text: its leading lines as a miniature page */
-.sf-card[data-role="omp.composer.chip"]>.sf-card-body>.sf-text:first-child{place-items:start;padding:5px 4px;font:5px/7px var(--tv-font,var(--mono));
-  color:var(--t3);white-space:pre}
+.sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-text:first-child {
+	place-items: start;
+	padding: 5px 4px;
+	font: 5px/7px var(--tv-font, var(--mono));
+	color: var(--t3);
+	white-space: pre;
+}
 
 /* ---------- folded (.sf-unfocused: the pane isn't the one being typed in):
    the composer gives its room to the transcript and keeps its bar as one
@@ -193,153 +734,653 @@
    header) names the pane. A draft the pane holds unsent follows the name
    as a dim mono preview behind a pen (`.sf-caption-draft`), so folding
    never hides what waits to be sent. */
-.sf-col[data-role^="omp.editor"]{transition:box-shadow .3s var(--ease),padding .32s var(--ease),gap .32s var(--ease)}
-.sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.focus"],[data-role="omp.composer.line"],[data-role="omp.composer.chips"],.sf-editor){min-height:0;overflow:hidden;
-  transition:max-height .32s var(--ease),opacity .18s var(--ease),margin .32s var(--ease)}
-.sf-unfocused .sf-col[data-role^="omp.editor"]{padding-top:6px;padding-bottom:6px;gap:0}
-.sf-unfocused .sf-col[data-role^="omp.editor"]>:is([data-role="omp.composer.focus"],[data-role="omp.composer.line"],[data-role="omp.composer.chips"],.sf-editor){opacity:0;pointer-events:none;margin-bottom:0}
+.sf-col[data-role^='omp.editor'] {
+	transition:
+		box-shadow 0.3s var(--ease),
+		padding 0.32s var(--ease),
+		gap 0.32s var(--ease);
+}
+.sf-col[data-role^='omp.editor']
+	> :is(
+		[data-role='omp.composer.focus'],
+		[data-role='omp.composer.line'],
+		[data-role='omp.composer.chips'],
+		.sf-editor
+	) {
+	min-height: 0;
+	overflow: hidden;
+	transition:
+		max-height 0.32s var(--ease),
+		opacity 0.18s var(--ease),
+		margin 0.32s var(--ease);
+}
+.sf-unfocused .sf-col[data-role^='omp.editor'] {
+	padding-top: 6px;
+	padding-bottom: 6px;
+	gap: 0;
+}
+.sf-unfocused
+	.sf-col[data-role^='omp.editor']
+	> :is(
+		[data-role='omp.composer.focus'],
+		[data-role='omp.composer.line'],
+		[data-role='omp.composer.chips'],
+		.sf-editor
+	) {
+	opacity: 0;
+	pointer-events: none;
+	margin-bottom: 0;
+}
 /* the viewing header's hairline gap is padding, which a zero max-height keeps: it closes too */
-.sf-col[data-role^="omp.editor"]>[data-role="omp.composer.focus"]{
-  transition:max-height .32s var(--ease),opacity .18s var(--ease),margin .32s var(--ease),padding .32s var(--ease),box-shadow .18s var(--ease)}
-.sf-unfocused .sf-col[data-role^="omp.editor"]>[data-role="omp.composer.focus"]{margin-top:0;padding-bottom:0;box-shadow:none}
-.sf-row[data-role="omp.composer.bar"]{position:relative;transition:gap .32s var(--ease),margin .32s var(--ease),min-height .32s var(--ease),height .32s var(--ease)}
+.sf-col[data-role^='omp.editor'] > [data-role='omp.composer.focus'] {
+	transition:
+		max-height 0.32s var(--ease),
+		opacity 0.18s var(--ease),
+		margin 0.32s var(--ease),
+		padding 0.32s var(--ease),
+		box-shadow 0.18s var(--ease);
+}
+.sf-unfocused .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.focus'] {
+	margin-top: 0;
+	padding-bottom: 0;
+	box-shadow: none;
+}
+.sf-row[data-role='omp.composer.bar'] {
+	position: relative;
+	transition:
+		gap 0.32s var(--ease),
+		margin 0.32s var(--ease),
+		min-height 0.32s var(--ease),
+		height 0.32s var(--ease);
+}
 /* omp's mark (the view's deco): only a chat style that leads its bar with it shows it */
-.sf-brand{display:none}
-.sf-caption{position:absolute;left:0;top:50%;right:40%;margin-top:-8px;display:flex;align-items:center;gap:10px;overflow:hidden;opacity:0;
-  font:500 12px/16px var(--sans);letter-spacing:-.003em;color:var(--t2);pointer-events:none;transform:translateY(-3px);
-  transition:opacity .14s var(--ease),transform .32s var(--ease)}
-.sf-caption-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
-.sf-drafted>.sf-caption-name{flex:none;max-width:60%}
-.sf-caption-draft{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:5px;font:400 11.5px/16px var(--tv-font,var(--mono));letter-spacing:0;color:var(--t3)}
-.sf-caption-draft>.ico{flex:none;width:12px;height:12px;color:var(--accent-ink)}
-.sf-caption-draft>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
-.sf-unfocused .sf-caption{opacity:1;transform:none;transition:opacity .22s var(--ease) .1s,transform .32s var(--ease)}
+.sf-brand {
+	display: none;
+}
+.sf-caption {
+	position: absolute;
+	left: 0;
+	top: 50%;
+	right: 40%;
+	margin-top: -8px;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	overflow: hidden;
+	opacity: 0;
+	font: 500 12px/16px var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t2);
+	pointer-events: none;
+	transform: translateY(-3px);
+	transition:
+		opacity 0.14s var(--ease),
+		transform 0.32s var(--ease);
+}
+.sf-caption-name {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: pre;
+}
+.sf-drafted > .sf-caption-name {
+	flex: none;
+	max-width: 60%;
+}
+.sf-caption-draft {
+	flex: 0 1 auto;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	font: 400 11.5px/16px var(--tv-font, var(--mono));
+	letter-spacing: 0;
+	color: var(--t3);
+}
+.sf-caption-draft > .ico {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	color: var(--accent-ink);
+}
+.sf-caption-draft > span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: pre;
+}
+.sf-unfocused .sf-caption {
+	opacity: 1;
+	transform: none;
+	transition:
+		opacity 0.22s var(--ease) 0.1s,
+		transform 0.32s var(--ease);
+}
 /* the chips, facts and send fade and sink; their boxes, and so the usage, stay put */
-.sf-row[data-role="omp.composer.bar"]>:is([data-role="omp.composer.model"],[data-role="omp.composer.effort"],[data-role="omp.composer.extras"],[data-role="omp.composer.send"],[data-role="omp.composer.stop"]){
-  transition:opacity .16s var(--ease),transform .32s var(--ease),height .32s var(--ease),background-color .15s var(--ease),color .15s var(--ease)}
-.sf-unfocused .sf-row[data-role="omp.composer.bar"]>:is([data-role="omp.composer.model"],[data-role="omp.composer.effort"],[data-role="omp.composer.extras"],[data-role="omp.composer.send"],[data-role="omp.composer.stop"]){
-  opacity:0;transform:translateY(3px);pointer-events:none}
-.sf-unfocused [data-role="omp.composer.usage"]{color:var(--t3)}
+.sf-row[data-role='omp.composer.bar']
+	> :is(
+		[data-role='omp.composer.model'],
+		[data-role='omp.composer.effort'],
+		[data-role='omp.composer.extras'],
+		[data-role='omp.composer.send'],
+		[data-role='omp.composer.stop']
+	) {
+	transition:
+		opacity 0.16s var(--ease),
+		transform 0.32s var(--ease),
+		height 0.32s var(--ease),
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
+}
+.sf-unfocused
+	.sf-row[data-role='omp.composer.bar']
+	> :is(
+		[data-role='omp.composer.model'],
+		[data-role='omp.composer.effort'],
+		[data-role='omp.composer.extras'],
+		[data-role='omp.composer.send'],
+		[data-role='omp.composer.stop']
+	) {
+	opacity: 0;
+	transform: translateY(3px);
+	pointer-events: none;
+}
+.sf-unfocused [data-role='omp.composer.usage'] {
+	color: var(--t3);
+}
 
 /* ---------- working row: starburst · intent · elapsed, tok/s at the right
    as quiet as the intent. omp shows the row
    exactly while the composer's Stop is up, so the row's own stop button
    (`omp.working.stop`, the same `interrupt`) stays hidden */
-.sf-row[data-role="omp.working"]{height:26px;margin:0 12px 6px;padding:0 6px 0 16px;gap:8px;font:400 13px/1 var(--sans);color:var(--t2);animation:omp-rise .28s var(--out) both}
-[data-role="omp.working"] .sf-spinner{color:currentColor}
-[data-role="omp.working"] .sf-shimmer,[data-role="omp.working.label"]{font:400 13px/1 var(--sans);letter-spacing:-.003em}
-[data-role="omp.working.sep"]{color:var(--t4)}
-[data-role="omp.working"] .sf-elapsed{font:12px/1 var(--mono);color:var(--t3)}
-[data-role="omp.working"] .sf-rate{color:var(--t3)}
-[data-role="omp.working"] .sf-progress{flex:0 1 120px}
-[data-role="omp.working.stop"]{display:none}
-[data-role="omp.working.idle"]{color:var(--t3)}
-@keyframes omp-rise{from{opacity:0;transform:translateY(6px)}}
+.sf-row[data-role='omp.working'] {
+	height: 26px;
+	margin: 0 12px 6px;
+	padding: 0 6px 0 16px;
+	gap: 8px;
+	font: 400 13px/1 var(--sans);
+	color: var(--t2);
+	animation: omp-rise 0.28s var(--out) both;
+}
+[data-role='omp.working'] .sf-spinner {
+	color: currentColor;
+}
+[data-role='omp.working'] .sf-shimmer,
+[data-role='omp.working.label'] {
+	font: 400 13px/1 var(--sans);
+	letter-spacing: -0.003em;
+}
+[data-role='omp.working.sep'] {
+	color: var(--t4);
+}
+[data-role='omp.working'] .sf-elapsed {
+	font: 12px/1 var(--mono);
+	color: var(--t3);
+}
+[data-role='omp.working'] .sf-rate {
+	color: var(--t3);
+}
+[data-role='omp.working'] .sf-progress {
+	flex: 0 1 120px;
+}
+[data-role='omp.working.stop'] {
+	display: none;
+}
+[data-role='omp.working.idle'] {
+	color: var(--t3);
+}
+@keyframes omp-rise {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
 
 /* ---------- steering / queued: stacked 26px pills */
-.sf-col[data-role="omp.queue"]{margin:0 12px 6px;gap:4px}
-.sf-row[data-role="omp.queue.item"]{height:26px;gap:8px;padding:0 5px 0 10px;border-radius:999px;background:var(--l1);font:12.5px/1 var(--sans);color:var(--t2);animation:omp-rise .22s var(--out) both}
-[data-role="omp.queue.item"]>.sf-icon{width:14px;height:14px;color:var(--t3)}
-[data-role="omp.queue.item"] .sf-text{flex:1;min-width:0;white-space:pre;overflow:hidden;text-overflow:ellipsis}
-[data-role="omp.queue.count"]{height:16px;padding:0 6px;font:550 10.5px/1 var(--mono)}
-[data-role="omp.queue.edit"]{flex:none;gap:5px;height:20px;padding:0 8px 0 4px;border-radius:999px;font:500 11.5px/1 var(--sans);color:var(--t3);cursor:pointer}
-[data-role="omp.queue.edit"]:hover{background:var(--l2);color:var(--t1)}
-[data-role="omp.queue.edit"] .kbd{height:15px;min-width:18px;font-size:10px}
+.sf-col[data-role='omp.queue'] {
+	margin: 0 12px 6px;
+	gap: 4px;
+}
+.sf-row[data-role='omp.queue.item'] {
+	height: 26px;
+	gap: 8px;
+	padding: 0 5px 0 10px;
+	border-radius: 999px;
+	background: var(--l1);
+	font: 12.5px/1 var(--sans);
+	color: var(--t2);
+	animation: omp-rise 0.22s var(--out) both;
+}
+[data-role='omp.queue.item'] > .sf-icon {
+	width: 14px;
+	height: 14px;
+	color: var(--t3);
+}
+[data-role='omp.queue.item'] .sf-text {
+	flex: 1;
+	min-width: 0;
+	white-space: pre;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+[data-role='omp.queue.count'] {
+	height: 16px;
+	padding: 0 6px;
+	font: 550 10.5px/1 var(--mono);
+}
+[data-role='omp.queue.edit'] {
+	flex: none;
+	gap: 5px;
+	height: 20px;
+	padding: 0 8px 0 4px;
+	border-radius: 999px;
+	font: 500 11.5px/1 var(--sans);
+	color: var(--t3);
+	cursor: pointer;
+}
+[data-role='omp.queue.edit']:hover {
+	background: var(--l2);
+	color: var(--t1);
+}
+[data-role='omp.queue.edit'] .kbd {
+	height: 15px;
+	min-width: 18px;
+	font-size: 10px;
+}
 
 /* ---------- HUD pills: right-aligned, glass-less */
-.sf-row[data-role="omp.hud"]{justify-content:flex-end;flex-wrap:wrap;gap:6px;margin:0 12px 6px}
-.sf-row[data-role="omp.hud.pill"]{flex:none;height:26px;gap:6px;padding:0 11px 0 9px;border-radius:999px;background:var(--l1);font:500 12px/1 var(--sans);color:var(--t2);
-  cursor:pointer;animation:omp-rise .28s var(--out) both;transition:background-color .15s var(--ease),color .15s var(--ease)}
-.sf-row[data-role="omp.hud.pill"]:hover{background:var(--l2);color:var(--t1)}
-[data-role="omp.hud.pill"]>.sf-icon{width:14px;height:14px;color:var(--t3)}
-[data-role="omp.hud.pill"] .sf-spinner{color:var(--live,var(--accent))}
+.sf-row[data-role='omp.hud'] {
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0 12px 6px;
+}
+.sf-row[data-role='omp.hud.pill'] {
+	flex: none;
+	height: 26px;
+	gap: 6px;
+	padding: 0 11px 0 9px;
+	border-radius: 999px;
+	background: var(--l1);
+	font: 500 12px/1 var(--sans);
+	color: var(--t2);
+	cursor: pointer;
+	animation: omp-rise 0.28s var(--out) both;
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
+}
+.sf-row[data-role='omp.hud.pill']:hover {
+	background: var(--l2);
+	color: var(--t1);
+}
+[data-role='omp.hud.pill'] > .sf-icon {
+	width: 14px;
+	height: 14px;
+	color: var(--t3);
+}
+[data-role='omp.hud.pill'] .sf-spinner {
+	color: var(--live, var(--accent));
+}
 
 /* ---------- ctrl+p role track: position-colored labels joined by thin
    chevrons; the active role a chip filled with its own color, its label in
    the surface color (the span's color is only known as currentColor, so
    the fill is an inset shadow and the glyphs a text-clipped background) */
-.sf-row[data-role="omp.track"]{margin:0 12px 6px;gap:0}
-[data-role="omp.track.item"]+[data-role="omp.track.item"]::before{content:"›";margin:0 .6em;color:var(--t4)}
-[data-role="omp.track.item"] .sf-t-code{padding:0;background:none;box-shadow:none}
-[data-role="omp.track.active"]{margin:0 .5em}
-[data-role="omp.track.active"]>span{display:inline-block;padding:0 .6em;border-radius:999px;font-weight:600;
-  box-shadow:inset 0 0 0 2em currentColor;background:linear-gradient(var(--tv-bg),var(--tv-bg));-webkit-background-clip:text;background-clip:text}
+.sf-row[data-role='omp.track'] {
+	margin: 0 12px 6px;
+	gap: 0;
+}
+[data-role='omp.track.item'] + [data-role='omp.track.item']::before {
+	content: '›';
+	margin: 0 0.6em;
+	color: var(--t4);
+}
+[data-role='omp.track.item'] .sf-t-code {
+	padding: 0;
+	background: none;
+	box-shadow: none;
+}
+[data-role='omp.track.active'] {
+	margin: 0 0.5em;
+}
+[data-role='omp.track.active'] > span {
+	display: inline-block;
+	padding: 0 0.6em;
+	border-radius: 999px;
+	font-weight: 600;
+	box-shadow: inset 0 0 0 2em currentColor;
+	background: linear-gradient(var(--tv-bg), var(--tv-bg));
+	-webkit-background-clip: text;
+	background-clip: text;
+}
 
 /* ---------- autocomplete: a glass popover at the caret, above the bar */
-.sf-overlay[data-role="omp.autocomplete"] .sf-ov-card{width:auto;min-width:min(420px,100%);max-width:min(600px,100%);border-radius:12px;animation:omp-ac-in .16s var(--out)}
-@keyframes omp-ac-in{from{opacity:0;transform:translateY(4px)}}
-.sf-overlay[data-role="omp.autocomplete"] .sf-ov-body{padding:6px}
-.sf-overlay[data-role="omp.autocomplete"] .sf-item{height:32px;min-height:32px;gap:10px;padding:0 10px 0 11px;border-radius:7px}
-.sf-overlay[data-role="omp.autocomplete"] .sf-item-ic{color:var(--t3)}
-.sf-overlay[data-role="omp.autocomplete"] .sf-item-ic .ico{width:15px;height:15px}
-.sf-overlay[data-role="omp.autocomplete"] .sf-item.sel .sf-item-ic{color:var(--t1)}
-.sf-overlay[data-role="omp.autocomplete"] .sf-item-label{flex:none;max-width:45%;font-family:var(--mono);color:var(--t1)}
-.sf-overlay[data-role="omp.autocomplete"] .sf-item-detail{font:12.5px/1.3 var(--sans);color:var(--t3);white-space:pre}
-.sf-overlay[data-role="omp.autocomplete"] .sf-item-value{font:11.5px/1 var(--mono);color:var(--t4)}
-.sf-overlay[data-role="omp.autocomplete"] .sf-item.sel .sf-item-value{color:var(--t3)}
-.sf-overlay[data-role="omp.autocomplete"] mark.sf-mark{color:var(--t1);font-weight:600;background:none;box-shadow:none}
+.sf-overlay[data-role='omp.autocomplete'] .sf-ov-card {
+	width: auto;
+	min-width: min(420px, 100%);
+	max-width: min(600px, 100%);
+	border-radius: 12px;
+	animation: omp-ac-in 0.16s var(--out);
+}
+@keyframes omp-ac-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+}
+.sf-overlay[data-role='omp.autocomplete'] .sf-ov-body {
+	padding: 6px;
+}
+.sf-overlay[data-role='omp.autocomplete'] .sf-item {
+	height: 32px;
+	min-height: 32px;
+	gap: 10px;
+	padding: 0 10px 0 11px;
+	border-radius: 7px;
+}
+.sf-overlay[data-role='omp.autocomplete'] .sf-item-ic {
+	color: var(--t3);
+}
+.sf-overlay[data-role='omp.autocomplete'] .sf-item-ic .ico {
+	width: 15px;
+	height: 15px;
+}
+.sf-overlay[data-role='omp.autocomplete'] .sf-item.sel .sf-item-ic {
+	color: var(--t1);
+}
+.sf-overlay[data-role='omp.autocomplete'] .sf-item-label {
+	flex: none;
+	max-width: 45%;
+	font-family: var(--mono);
+	color: var(--t1);
+}
+.sf-overlay[data-role='omp.autocomplete'] .sf-item-detail {
+	font: 12.5px/1.3 var(--sans);
+	color: var(--t3);
+	white-space: pre;
+}
+.sf-overlay[data-role='omp.autocomplete'] .sf-item-value {
+	font: 11.5px/1 var(--mono);
+	color: var(--t4);
+}
+.sf-overlay[data-role='omp.autocomplete'] .sf-item.sel .sf-item-value {
+	color: var(--t3);
+}
+.sf-overlay[data-role='omp.autocomplete'] mark.sf-mark {
+	color: var(--t1);
+	font-weight: 600;
+	background: none;
+	box-shadow: none;
+}
 
 /* ---------- meter: bar, ring, blocks */
-.sf-meter{display:inline-flex;align-items:center;gap:8px;flex:none;min-width:0;--mt:var(--accent)}
-.sf-meter[data-style=bar]{flex:1 1 60px}
+.sf-meter {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	min-width: 0;
+	--mt: var(--accent);
+}
+.sf-meter[data-style='bar'] {
+	flex: 1 1 60px;
+}
 /* in a column the basis would be a 60px height: stretch across instead */
-:is(.sf-col,.sf-card-body,.sf-section-body,.sf-main,.sf-block-body)>.sf-meter[data-style=bar]{flex:none}
-.sf-meter[data-level=warn]{--mt:var(--warn)}
-.sf-meter[data-level=bad]{--mt:var(--bad)}
-.sf-meter[data-tone]:not([data-tone=neutral]){--mt:var(--tc)}
-.sf-mt-track{position:relative;flex:1;min-width:40px;height:4px;border-radius:999px;background:var(--l2)}
-.sf-meter[data-size=md] .sf-mt-track{height:6px}
-.sf-meter[data-size=lg] .sf-mt-track{height:10px}
-.sf-meter.unknown .sf-mt-track{background:repeating-linear-gradient(90deg,var(--l2) 0 4px,transparent 4px 7px)}
-.sf-mt-fill,.sf-mt-part{position:absolute;top:0;bottom:0;left:0;border-radius:inherit;background-color:var(--mt);
-  transition:width .4s var(--out),left .4s var(--out),background-color .3s var(--ease)}
-.sf-mt-part{border-radius:0}
-.sf-mt-part.first{border-radius:999px 0 0 999px}
-.sf-mt-part.last{border-radius:0 999px 999px 0}
-.sf-mt-part.first.last{border-radius:999px}
-.sf-mt-part.gap{background:none}
-.sf-mt-ring .arc.gap{stroke-opacity:0}
-.hatch.sf-mt-part,.sf-mt-blocks i.hatch{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.45) 0 1.5px,transparent 1.5px 4px)}
-.sf-mt-mark{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--t2);box-shadow:0 0 0 1px var(--panel)}
-.sf-mt-mark[data-tone]{background:var(--tc)}
+:is(.sf-col, .sf-card-body, .sf-section-body, .sf-main, .sf-block-body)
+	> .sf-meter[data-style='bar'] {
+	flex: none;
+}
+.sf-meter[data-level='warn'] {
+	--mt: var(--warn);
+}
+.sf-meter[data-level='bad'] {
+	--mt: var(--bad);
+}
+.sf-meter[data-tone]:not([data-tone='neutral']) {
+	--mt: var(--tc);
+}
+.sf-mt-track {
+	position: relative;
+	flex: 1;
+	min-width: 40px;
+	height: 4px;
+	border-radius: 999px;
+	background: var(--l2);
+}
+.sf-meter[data-size='md'] .sf-mt-track {
+	height: 6px;
+}
+.sf-meter[data-size='lg'] .sf-mt-track {
+	height: 10px;
+}
+.sf-meter.unknown .sf-mt-track {
+	background: repeating-linear-gradient(90deg, var(--l2) 0 4px, transparent 4px 7px);
+}
+.sf-mt-fill,
+.sf-mt-part {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	border-radius: inherit;
+	background-color: var(--mt);
+	transition:
+		width 0.4s var(--out),
+		left 0.4s var(--out),
+		background-color 0.3s var(--ease);
+}
+.sf-mt-part {
+	border-radius: 0;
+}
+.sf-mt-part.first {
+	border-radius: 999px 0 0 999px;
+}
+.sf-mt-part.last {
+	border-radius: 0 999px 999px 0;
+}
+.sf-mt-part.first.last {
+	border-radius: 999px;
+}
+.sf-mt-part.gap {
+	background: none;
+}
+.sf-mt-ring .arc.gap {
+	stroke-opacity: 0;
+}
+.hatch.sf-mt-part,
+.sf-mt-blocks i.hatch {
+	background-image: repeating-linear-gradient(
+		135deg,
+		rgba(255, 255, 255, 0.45) 0 1.5px,
+		transparent 1.5px 4px
+	);
+}
+.sf-mt-mark {
+	position: absolute;
+	top: -3px;
+	bottom: -3px;
+	width: 2px;
+	margin-left: -1px;
+	border-radius: 1px;
+	background: var(--t2);
+	box-shadow: 0 0 0 1px var(--panel);
+}
+.sf-mt-mark[data-tone] {
+	background: var(--tc);
+}
 /* a mark with an icon: the icon centered on the track, which breaks for it (`--sf-mt-gap`) */
-.sf-mt-track.gapped{background:none}
-.sf-mt-rail{position:absolute;top:0;right:0;bottom:0;left:0;border-radius:inherit;background:var(--l2)}
-.sf-mt-mark.icon{width:1px;margin-left:0;background:none;box-shadow:none;color:var(--t2)}
-.sf-mt-mark.icon[data-tone]{background:none;color:var(--tc)}
-.sf-mt-mark.icon>svg{position:absolute;left:-5px;top:50%;width:11px;height:11px;margin-top:-5.5px}
-.sf-mt-ring{flex:none;width:12px;height:12px;overflow:visible}
-.sf-meter[data-size=md] .sf-mt-ring{width:16px;height:16px}
-.sf-meter[data-size=lg] .sf-mt-ring{width:24px;height:24px}
-.sf-mt-ring .track{fill:none;stroke:var(--l3);stroke-width:2.6}
-.sf-mt-ring .arc{fill:none;stroke:var(--mt);stroke-width:2.6;transition:stroke-dasharray .4s var(--out),stroke .3s var(--ease)}
-.sf-meter[data-size=md] .sf-mt-ring .track,.sf-meter[data-size=md] .sf-mt-ring .arc{stroke-width:2}
-.sf-meter[data-size=lg] .sf-mt-ring .track,.sf-meter[data-size=lg] .sf-mt-ring .arc{stroke-width:1.4}
-.sf-mt-ring .arc.sf-hidden{stroke-opacity:0}
-.sf-mt-ring .mark{stroke:var(--t2);stroke-width:1.3;stroke-linecap:round}
-.sf-mt-ring .mark[data-tone]{stroke:var(--tc)}
-.sf-mt-blocks{display:flex;flex-wrap:wrap;flex:none;width:98px;gap:2px}
-.sf-mt-blocks i{display:block;width:8px;height:8px;border-radius:2px;background-color:var(--l2);transition:background-color .3s var(--ease)}
-.sf-mt-blocks i.on{background-color:var(--mt)}
+.sf-mt-track.gapped {
+	background: none;
+}
+.sf-mt-rail {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	border-radius: inherit;
+	background: var(--l2);
+}
+.sf-mt-mark.icon {
+	width: 1px;
+	margin-left: 0;
+	background: none;
+	box-shadow: none;
+	color: var(--t2);
+}
+.sf-mt-mark.icon[data-tone] {
+	background: none;
+	color: var(--tc);
+}
+.sf-mt-mark.icon > svg {
+	position: absolute;
+	left: -5px;
+	top: 50%;
+	width: 11px;
+	height: 11px;
+	margin-top: -5.5px;
+}
+.sf-mt-ring {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	overflow: visible;
+}
+.sf-meter[data-size='md'] .sf-mt-ring {
+	width: 16px;
+	height: 16px;
+}
+.sf-meter[data-size='lg'] .sf-mt-ring {
+	width: 24px;
+	height: 24px;
+}
+.sf-mt-ring .track {
+	fill: none;
+	stroke: var(--l3);
+	stroke-width: 2.6;
+}
+.sf-mt-ring .arc {
+	fill: none;
+	stroke: var(--mt);
+	stroke-width: 2.6;
+	transition:
+		stroke-dasharray 0.4s var(--out),
+		stroke 0.3s var(--ease);
+}
+.sf-meter[data-size='md'] .sf-mt-ring .track,
+.sf-meter[data-size='md'] .sf-mt-ring .arc {
+	stroke-width: 2;
+}
+.sf-meter[data-size='lg'] .sf-mt-ring .track,
+.sf-meter[data-size='lg'] .sf-mt-ring .arc {
+	stroke-width: 1.4;
+}
+.sf-mt-ring .arc.sf-hidden {
+	stroke-opacity: 0;
+}
+.sf-mt-ring .mark {
+	stroke: var(--t2);
+	stroke-width: 1.3;
+	stroke-linecap: round;
+}
+.sf-mt-ring .mark[data-tone] {
+	stroke: var(--tc);
+}
+.sf-mt-blocks {
+	display: flex;
+	flex-wrap: wrap;
+	flex: none;
+	width: 98px;
+	gap: 2px;
+}
+.sf-mt-blocks i {
+	display: block;
+	width: 8px;
+	height: 8px;
+	border-radius: 2px;
+	background-color: var(--l2);
+	transition: background-color 0.3s var(--ease);
+}
+.sf-mt-blocks i.on {
+	background-color: var(--mt);
+}
 /* stepped (`steps`): one row of slim bars, as omp's effort meter */
-.sf-meter[data-steps] .sf-mt-blocks{width:auto;flex-wrap:nowrap;gap:2px}
-.sf-meter[data-steps] .sf-mt-blocks i{width:3px;height:10px;border-radius:1.5px;background-color:var(--l3)}
-.sf-meter[data-steps] .sf-mt-blocks i.on{background-color:var(--mt)}
-.sf-mt-lbl{flex:none;font:11.5px/1 var(--mono);font-variant-numeric:tabular-nums;color:var(--t3)}
-.sf-mt-total{flex:none;font:11.5px/1 var(--mono);font-variant-numeric:tabular-nums;color:var(--t4)}
+.sf-meter[data-steps] .sf-mt-blocks {
+	width: auto;
+	flex-wrap: nowrap;
+	gap: 2px;
+}
+.sf-meter[data-steps] .sf-mt-blocks i {
+	width: 3px;
+	height: 10px;
+	border-radius: 1.5px;
+	background-color: var(--l3);
+}
+.sf-meter[data-steps] .sf-mt-blocks i.on {
+	background-color: var(--mt);
+}
+.sf-mt-lbl {
+	flex: none;
+	font: 11.5px/1 var(--mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--t3);
+}
+.sf-mt-total {
+	flex: none;
+	font: 11.5px/1 var(--mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--t4);
+}
 
 /* ---------- reduced motion: no droplet, no rainbow drift, no rises */
-.sf-still .sf-col[data-role^="omp.editor"],.sf-still [data-role="omp.working"],.sf-still [data-role="omp.queue.item"],.sf-still [data-role="omp.hud.pill"],
-.sf-still [data-role="omp.composer.stop"],.sf-still [data-role="omp.composer.focus"],.sf-still .sf-editor .sf-fx-shimmer,.sf-still .sf-overlay[data-role="omp.autocomplete"] .sf-ov-card{animation:none}
-.sf-still .sf-mt-fill,.sf-still .sf-mt-part,.sf-still .sf-mt-ring .arc,.sf-still .sf-mt-mark>svg{transition:none}
-.sf-still [data-role="omp.composer.context"] .sf-mt-track::after{display:none}
+.sf-still .sf-col[data-role^='omp.editor'],
+.sf-still [data-role='omp.working'],
+.sf-still [data-role='omp.queue.item'],
+.sf-still [data-role='omp.hud.pill'],
+.sf-still [data-role='omp.composer.stop'],
+.sf-still [data-role='omp.composer.focus'],
+.sf-still .sf-editor .sf-fx-shimmer,
+.sf-still .sf-overlay[data-role='omp.autocomplete'] .sf-ov-card {
+	animation: none;
+}
+.sf-still .sf-mt-fill,
+.sf-still .sf-mt-part,
+.sf-still .sf-mt-ring .arc,
+.sf-still .sf-mt-mark > svg {
+	transition: none;
+}
+.sf-still [data-role='omp.composer.context'] .sf-mt-track::after {
+	display: none;
+}
 /* the fold jumps: no glide on the composer, its rows, its bar or the bar's children */
-.sf-still .sf-col[data-role^="omp.editor"],.sf-still .sf-col[data-role^="omp.editor"]>*,.sf-still .sf-row[data-role="omp.composer.bar"],
-.sf-still .sf-row[data-role="omp.composer.bar"]>*,.sf-still .sf-row[data-role="omp.composer.bar"]::before,.sf-still .sf-caption,
-.sf-still.sf-dock>.sf-col:not([data-role]){transition:none!important}
-@media (prefers-reduced-motion:reduce){
-  .sf-col[data-role^="omp.editor"],[data-role="omp.working"],[data-role="omp.queue.item"],[data-role="omp.hud.pill"],[data-role="omp.composer.stop"],
-  .sf-editor .sf-fx-shimmer,.sf-overlay[data-role="omp.autocomplete"] .sf-ov-card{animation:none!important}
-  .sf-mt-fill,.sf-mt-part,.sf-mt-ring .arc,.sf-mt-mark>svg{transition:none!important}
-  [data-role="omp.composer.context"] .sf-mt-track::after{display:none}
+.sf-still .sf-col[data-role^='omp.editor'],
+.sf-still .sf-col[data-role^='omp.editor'] > *,
+.sf-still .sf-row[data-role='omp.composer.bar'],
+.sf-still .sf-row[data-role='omp.composer.bar'] > *,
+.sf-still .sf-row[data-role='omp.composer.bar']::before,
+.sf-still .sf-caption,
+.sf-still.sf-dock > .sf-col:not([data-role]) {
+	transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+	.sf-col[data-role^='omp.editor'],
+	[data-role='omp.working'],
+	[data-role='omp.queue.item'],
+	[data-role='omp.hud.pill'],
+	[data-role='omp.composer.stop'],
+	.sf-editor .sf-fx-shimmer,
+	.sf-overlay[data-role='omp.autocomplete'] .sf-ov-card {
+		animation: none !important;
+	}
+	.sf-mt-fill,
+	.sf-mt-part,
+	.sf-mt-ring .arc,
+	.sf-mt-mark > svg {
+		transition: none !important;
+	}
+	[data-role='omp.composer.context'] .sf-mt-track::after {
+		display: none;
+	}
 }

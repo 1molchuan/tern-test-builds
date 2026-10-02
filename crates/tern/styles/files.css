@@ -3,287 +3,959 @@
    so it keeps the stage's top and bottom under every layout's bars (the settings sheet's mirror, prefs.css). Rows are
    the kit's pooled .tree-row (kit tree.css: 24px, --d indent, guides from --d, chevrons). */
 
-.ft{position:absolute;z-index:31;top:0;bottom:0;right:100%;width:var(--ft-w,256px);display:none;flex-direction:column;min-height:0;
-  background:var(--panel);box-shadow:inset -1px 0 0 var(--l2);color:var(--t2);
-  &.on{display:flex}
+.ft {
+	position: absolute;
+	z-index: 31;
+	top: 0;
+	bottom: 0;
+	right: 100%;
+	width: var(--ft-w, 256px);
+	display: none;
+	flex-direction: column;
+	min-height: 0;
+	background: var(--panel);
+	box-shadow: inset -1px 0 0 var(--l2);
+	color: var(--t2);
+	&.on {
+		display: flex;
+	}
 }
 /* the content follows the font size (view/zoom.rs); the pane's width (--ft-w, the stage's margin) and its grip stay window px */
-.ft-head,.ft-tabs,.ft-filter,.ft-main,.ft-foot{zoom:var(--tn-zoom,1)}
-.ft{
-  html.tn-themed &{background:rgb(from var(--ink) r g b/2.5%)}
-  html.glass &{background:rgb(from var(--ink) r g b/2.5%)}
-  /* islands: one more card with the gutters of the settings sheet; tiles: one more tile, inset like the panes' cards */
-  html.dense-islands &{top:4px;bottom:4px;margin-right:4px;width:calc(var(--ft-w,256px) - 4px)}
-  html.lay-tiles &{top:3px;bottom:3px;margin-right:3px;width:calc(var(--ft-w,256px) - 6px)}
-  html.dense-islands &,html.lay-tiles &{border-radius:11px;background:var(--panel);box-shadow:0 0 0 1px light-dark(var(--l1),var(--l2));overflow:hidden}
-  /* narrow windows: the pane floats over the stage (glass) instead of pushing it */
-  html.ft-over &{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-filter:blur(24px) saturate(180%);
-    box-shadow:0 0 0 1px var(--l2),18px 0 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi)}
-  /* show/hide: the pane slides within the room the stage's margin makes: the stage narrows, then the pane slides in; it
-     slides out, then the stage widens. A leaving pane is [inert], so hits pass through it (view/files/mod.rs) */
-  &.enter{animation:ft-in .28s var(--out) both}
-  &.leave{display:flex;animation:ft-out .22s var(--ease) both}
+.ft-head,
+.ft-tabs,
+.ft-filter,
+.ft-main,
+.ft-foot {
+	zoom: var(--tn-zoom, 1);
 }
-@keyframes ft-in{from{transform:translateX(-14px);opacity:0;clip-path:inset(0 100% 0 0)}to{transform:none;opacity:1;clip-path:inset(0 0 0 0)}}
-@keyframes ft-out{from{transform:none;opacity:1}to{transform:translateX(-14px);opacity:0}}
+.ft {
+	html.tn-themed & {
+		background: rgb(from var(--ink) r g b/2.5%);
+	}
+	html.glass & {
+		background: rgb(from var(--ink) r g b/2.5%);
+	}
+	/* islands: one more card with the gutters of the settings sheet; tiles: one more tile, inset like the panes' cards */
+	html.dense-islands & {
+		top: 4px;
+		bottom: 4px;
+		margin-right: 4px;
+		width: calc(var(--ft-w, 256px) - 4px);
+	}
+	html.lay-tiles & {
+		top: 3px;
+		bottom: 3px;
+		margin-right: 3px;
+		width: calc(var(--ft-w, 256px) - 6px);
+	}
+	html.dense-islands &,
+	html.lay-tiles & {
+		border-radius: 11px;
+		background: var(--panel);
+		box-shadow: 0 0 0 1px light-dark(var(--l1), var(--l2));
+		overflow: hidden;
+	}
+	/* narrow windows: the pane floats over the stage (glass) instead of pushing it */
+	html.ft-over & {
+		right: auto;
+		left: 0;
+		z-index: 40;
+		background: var(--pop-bg);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			18px 0 50px -12px rgba(0, 0, 0, 0.3),
+			inset 0 1px 0 var(--glass-hi);
+	}
+	/* show/hide: the pane slides within the room the stage's margin makes: the stage narrows, then the pane slides in; it
+     slides out, then the stage widens. A leaving pane is [inert], so hits pass through it (view/files/mod.rs) */
+	&.enter {
+		animation: ft-in 0.28s var(--out) both;
+	}
+	&.leave {
+		display: flex;
+		animation: ft-out 0.22s var(--ease) both;
+	}
+}
+@keyframes ft-in {
+	from {
+		transform: translateX(-14px);
+		opacity: 0;
+		clip-path: inset(0 100% 0 0);
+	}
+	to {
+		transform: none;
+		opacity: 1;
+		clip-path: inset(0 0 0 0);
+	}
+}
+@keyframes ft-out {
+	from {
+		transform: none;
+		opacity: 1;
+	}
+	to {
+		transform: translateX(-14px);
+		opacity: 0;
+	}
+}
 
 /* ---------- header: root · host · tools (shown on hover, so keyboard use keeps the whole name) */
 /* the tools overlay the header's right end (.ft-tools): at rest the name keeps all but the Hide button's room (and a
    pressed pin's, .pinned); on hover the rest fade in over the name's tail with opacity alone, so nothing reflows.
    The name's tail fades out under them with a mask (a painted fade would show as a patch on glass): --ft-tl is how
    far before the title's end the tools start (their 18px lead-in, then the first button) */
-.ft-head{position:relative;height:40px;flex:none;display:flex;align-items:center;gap:7px;padding:0 39px 0 12px;
-  box-shadow:inset 0 -1px 0 var(--l1);min-width:0;--ft-tl:143px;
-  &.pinned{padding-right:72px;--ft-tl:110px}
-  .ft.narrow &{--ft-tl:44px}
+.ft-head {
+	position: relative;
+	height: 40px;
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 0 39px 0 12px;
+	box-shadow: inset 0 -1px 0 var(--l1);
+	min-width: 0;
+	--ft-tl: 143px;
+	&.pinned {
+		padding-right: 72px;
+		--ft-tl: 110px;
+	}
+	.ft.narrow & {
+		--ft-tl: 44px;
+	}
 }
-.ft-gl{display:flex;flex:none;color:var(--t3);
-  .ico,svg{width:14px;height:14px}
+.ft-gl {
+	display: flex;
+	flex: none;
+	color: var(--t3);
+	.ico,
+	svg {
+		width: 14px;
+		height: 14px;
+	}
 }
-.ft-name{font-size:13px;font-weight:550;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto;
-  transition:opacity .18s var(--ease)}
-.ft-host{display:none;flex:none;height:18px;padding:0 7px;border-radius:999px;font:11px/18px var(--mono);color:var(--t2);
-  background:rgb(from var(--accent) r g b/8%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/20%);
-  &.on{display:inline-block}
-  &.off{color:var(--t3);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2)}
+.ft-name {
+	font-size: 13px;
+	font-weight: 550;
+	color: var(--t1);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+	flex: 0 1 auto;
+	transition: opacity 0.18s var(--ease);
 }
-.ft-sp{flex:1}
-.ft-title{flex:1;min-width:0;display:flex;align-items:center;gap:7px;
-  .ft:hover &,.ft-head:focus-within &{
-    mask-image:linear-gradient(90deg,#000 calc(100% - var(--ft-tl)),transparent calc(100% - var(--ft-tl) + 18px))}
+.ft-host {
+	display: none;
+	flex: none;
+	height: 18px;
+	padding: 0 7px;
+	border-radius: 999px;
+	font: 11px/18px var(--mono);
+	color: var(--t2);
+	background: rgb(from var(--accent) r g b/8%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/20%);
+	&.on {
+		display: inline-block;
+	}
+	&.off {
+		color: var(--t3);
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l2);
+	}
 }
-.ft-tools{position:absolute;z-index:1;top:0;bottom:0;right:6px;display:flex;align-items:center;gap:7px;padding-left:18px}
+.ft-sp {
+	flex: 1;
+}
+.ft-title {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	.ft:hover &,
+	.ft-head:focus-within & {
+		mask-image: linear-gradient(
+			90deg,
+			#000 calc(100% - var(--ft-tl)),
+			transparent calc(100% - var(--ft-tl) + 18px)
+		);
+	}
+}
+.ft-tools {
+	position: absolute;
+	z-index: 1;
+	top: 0;
+	bottom: 0;
+	right: 6px;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding-left: 18px;
+}
 /* a hidden tool is also scaled to nothing (no hits over the name), once its fade out ends */
-.ft-hb{width:26px;height:26px;flex:none;color:var(--t3);opacity:0;transform:scale(0);
-  transition:opacity .15s var(--ease),transform 0s .15s,background .15s,color .15s}
-.ft:hover .ft-rv,.ft-hb.on,.ft-hb:focus-visible,.ft-hb.ft-hide{opacity:1;transform:none;
-  transition:opacity .15s var(--ease),transform 0s,background .15s,color .15s}
-.ft-hb{
-  &.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
-  /* a pressed pin stays shown at rest, beside Hide (in the room .pinned keeps) */
-  &.on{order:1}
+.ft-hb {
+	width: 26px;
+	height: 26px;
+	flex: none;
+	color: var(--t3);
+	opacity: 0;
+	transform: scale(0);
+	transition:
+		opacity 0.15s var(--ease),
+		transform 0s 0.15s,
+		background 0.15s,
+		color 0.15s;
 }
-.ft-hide{order:2}
+.ft:hover .ft-rv,
+.ft-hb.on,
+.ft-hb:focus-visible,
+.ft-hb.ft-hide {
+	opacity: 1;
+	transform: none;
+	transition:
+		opacity 0.15s var(--ease),
+		transform 0s,
+		background 0.15s,
+		color 0.15s;
+}
+.ft-hb {
+	&.on {
+		color: var(--accent-ink);
+		background: rgb(from var(--accent) r g b/10%);
+	}
+	/* a pressed pin stays shown at rest, beside Hide (in the room .pinned keeps) */
+	&.on {
+		order: 1;
+	}
+}
+.ft-hide {
+	order: 2;
+}
 /* a narrow pane (.narrow, set with --ft-w) keeps only More and Hide (and a pressed pin); More holds the rest */
-.ft{
-  &.narrow .ft-opt{display:none;
-    &.on{display:grid}
-  }
-  &.collapsing>:not(.ft-grip){opacity:.4;transition:opacity .12s var(--ease)}
-  &.offline .ft-body{opacity:.72}
+.ft {
+	&.narrow .ft-opt {
+		display: none;
+		&.on {
+			display: grid;
+		}
+	}
+	&.collapsing > :not(.ft-grip) {
+		opacity: 0.4;
+		transition: opacity 0.12s var(--ease);
+	}
+	&.offline .ft-body {
+		opacity: 0.72;
+	}
 }
 
 /* ---------- tabs: Files · Changes · Refs (view/files/mod.rs), shown only in a git checkout. A git tab's body (.ft-tab, styled by
    git-inspector.css and the Refs tab's sheet) lies over the tree, which stays laid out but hidden (rows and scroll survive the switch);
    the tree's header tools and filter are the Files tab's */
-.ft-tabs{height:30px;flex:none;display:none;align-items:center;gap:2px;padding:0 8px;box-shadow:inset 0 -1px 0 var(--l1);
-  &.on{display:flex}
+.ft-tabs {
+	height: 30px;
+	flex: none;
+	display: none;
+	align-items: center;
+	gap: 2px;
+	padding: 0 8px;
+	box-shadow: inset 0 -1px 0 var(--l1);
+	&.on {
+		display: flex;
+	}
 }
-.ft-t{width:28px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--t3);transition:background .15s,color .15s;
-  .ico{width:14px;height:14px}
-  &:hover{color:var(--t1);background:var(--l1)}
-  &.on{color:var(--t1);background:var(--l2)}
-  &:focus-visible{outline:none;box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/45%)}
+.ft-t {
+	width: 28px;
+	height: 22px;
+	border-radius: 6px;
+	display: grid;
+	place-items: center;
+	color: var(--t3);
+	transition:
+		background 0.15s,
+		color 0.15s;
+	.ico {
+		width: 14px;
+		height: 14px;
+	}
+	&:hover {
+		color: var(--t1);
+		background: var(--l1);
+	}
+	&.on {
+		color: var(--t1);
+		background: var(--l2);
+	}
+	&:focus-visible {
+		outline: none;
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+	}
 }
-.ft-tab{position:absolute;z-index:7;top:0;right:0;bottom:0;left:0;display:none;flex-direction:column;min-height:0;outline:none;
-  .ft.t-changes &.changes,.ft.t-refs &.refs{display:flex}
+.ft-tab {
+	position: absolute;
+	z-index: 7;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	display: none;
+	flex-direction: column;
+	min-height: 0;
+	outline: none;
+	.ft.t-changes &.changes,
+	.ft.t-refs &.refs {
+		display: flex;
+	}
 }
 /* opacity as well: rows set their twisties visible, which visibility alone would let through */
-.ft{
-  &.t-changes .ft-body,&.t-changes .ft-sticky,&.t-changes .ft-ta,&.t-changes .ft-state,&.t-refs .ft-body,&.t-refs .ft-sticky,&.t-refs .ft-ta,&.t-refs .ft-state{visibility:hidden;opacity:0;pointer-events:none}
-  &.t-changes .ft-filter,&.t-refs .ft-filter,&.t-changes .ft-rv,&.t-refs .ft-rv{display:none}
+.ft {
+	&.t-changes .ft-body,
+	&.t-changes .ft-sticky,
+	&.t-changes .ft-ta,
+	&.t-changes .ft-state,
+	&.t-refs .ft-body,
+	&.t-refs .ft-sticky,
+	&.t-refs .ft-ta,
+	&.t-refs .ft-state {
+		visibility: hidden;
+		opacity: 0;
+		pointer-events: none;
+	}
+	&.t-changes .ft-filter,
+	&.t-refs .ft-filter,
+	&.t-changes .ft-rv,
+	&.t-refs .ft-rv {
+		display: none;
+	}
 }
 
 /* ---------- footer: git part · meta, a status line under the tree (hidden when both are empty) */
-.ft-foot{height:28px;flex:none;display:none;align-items:center;gap:8px;padding:0 12px;box-shadow:inset 0 1px 0 var(--l1);min-width:0;
-  &.on{display:flex}
-  .ft-meta{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ft-foot {
+	height: 28px;
+	flex: none;
+	display: none;
+	align-items: center;
+	gap: 8px;
+	padding: 0 12px;
+	box-shadow: inset 0 1px 0 var(--l1);
+	min-width: 0;
+	&.on {
+		display: flex;
+	}
+	.ft-meta {
+		flex: none;
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
 }
 
 /* ---------- filter (kit TreePane's look) */
-.ft-filter{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px 0 13px;color:var(--t4);box-shadow:inset 0 -1px 0 var(--l1);
-  &[hidden]{display:none}
-  svg{width:13px;height:13px;flex:none}
-  input{all:unset;flex:1;min-width:0;font-size:12.5px;color:var(--t1);cursor:text;
-    &::placeholder{color:var(--t4)}
-  }
+.ft-filter {
+	height: 32px;
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 12px 0 13px;
+	color: var(--t4);
+	box-shadow: inset 0 -1px 0 var(--l1);
+	&[hidden] {
+		display: none;
+	}
+	svg {
+		width: 13px;
+		height: 13px;
+		flex: none;
+	}
+	input {
+		all: unset;
+		flex: 1;
+		min-width: 0;
+		font-size: 12.5px;
+		color: var(--t1);
+		cursor: text;
+		&::placeholder {
+			color: var(--t4);
+		}
+	}
 }
-.ft-count{flex:none;font:11px var(--mono);color:var(--t4);font-variant-numeric:tabular-nums}
+.ft-count {
+	flex: none;
+	font: 11px var(--mono);
+	color: var(--t4);
+	font-variant-numeric: tabular-nums;
+}
 
 /* ---------- body: the pool's scroller, the sticky ancestors over it, the type-ahead chip and state cards */
-.ft-main{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
-.ft-body{position:relative;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;outline:none;padding-bottom:6px;
-  .row-pool{position:relative}
+.ft-main {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+.ft-body {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	scrollbar-width: thin;
+	outline: none;
+	padding-bottom: 6px;
+	.row-pool {
+		position: relative;
+	}
 }
 /* the selection's label color changes at once (macOS source lists), only the background fades: a color transition
    would restyle the label on every frame of it; the indent is the chevron's margin (rows.rs), not kit's `--d` padding */
-.ft-row{cursor:default;padding-left:10px;padding-right:8px;transition:background-color .12s;
-  &:focus-visible{outline:none}
-  /* every part of a row declares a display blockification keeps (flex items are blocks anyway): showing a spare slot
+.ft-row {
+	cursor: default;
+	padding-left: 10px;
+	padding-right: 8px;
+	transition: background-color 0.12s;
+	&:focus-visible {
+		outline: none;
+	}
+	/* every part of a row declares a display blockification keeps (flex items are blocks anyway): showing a spare slot
      (kit's [hidden] off) then restyles the row alone, not each part */
-  .tw{display:block;visibility:visible}
-  &.leaf .tw{visibility:hidden}
+	.tw {
+		display: block;
+		visibility: visible;
+	}
+	&.leaf .tw {
+		visibility: hidden;
+	}
 }
-.ft-ic{position:relative;display:flex;flex:none;color:var(--t3);
-  svg{width:14px;height:14px}
-  .ft-row.link &::after{content:"";position:absolute;right:-2px;bottom:-2px;width:6px;height:6px;border-radius:2px;background:var(--panel);
-    box-shadow:inset 0 0 0 1.4px var(--t3)}
+.ft-ic {
+	position: relative;
+	display: flex;
+	flex: none;
+	color: var(--t3);
+	svg {
+		width: 14px;
+		height: 14px;
+	}
+	.ft-row.link &::after {
+		content: '';
+		position: absolute;
+		right: -2px;
+		bottom: -2px;
+		width: 6px;
+		height: 6px;
+		border-radius: 2px;
+		background: var(--panel);
+		box-shadow: inset 0 0 0 1.4px var(--t3);
+	}
 }
 /* the label fills the row's height (its line centered as align-items would): a definite cross size spares the flex
    layout measuring it before laying it out, so a new name lays out the row, the label and its text once */
-.ft-row .lbl{display:block;color:inherit;height:100%;line-height:24px;
-  .sep{padding:0 3px;color:var(--t4)}
-  .seg:hover{color:var(--t1);text-decoration:underline;text-decoration-color:var(--l3)}
-  mark{background:none;color:var(--accent-ink);font-weight:inherit}
+.ft-row .lbl {
+	display: block;
+	color: inherit;
+	height: 100%;
+	line-height: 24px;
+	.sep {
+		padding: 0 3px;
+		color: var(--t4);
+	}
+	.seg:hover {
+		color: var(--t1);
+		text-decoration: underline;
+		text-decoration-color: var(--l3);
+	}
+	mark {
+		background: none;
+		color: var(--accent-ink);
+		font-weight: inherit;
+	}
 }
-.ft-meta,.ft-row .ft-meta{font:11px var(--mono);color:var(--t4)}
-.ft-row{
-  .ft-meta{display:block;flex:none;margin-left:4px}
-  &.failed .ft-meta{color:var(--bad)}
+.ft-meta,
+.ft-row .ft-meta {
+	font: 11px var(--mono);
+	color: var(--t4);
 }
-.ft-here{display:none;flex:none;color:var(--t3);
-  svg{width:12px;height:12px}
-  .ft-row.here &{display:flex}
-  .ft-row.here-in &{display:flex;width:5px;height:5px;border-radius:50%;background:var(--t4)}
+.ft-row {
+	.ft-meta {
+		display: block;
+		flex: none;
+		margin-left: 4px;
+	}
+	&.failed .ft-meta {
+		color: var(--bad);
+	}
 }
-.ft-row.here-in .ft-here svg{display:none}
-.ft-st{display:block;flex:none;min-width:8px;text-align:center;font:11px var(--mono)}
-.ft-dot{display:none;flex:none;width:5px;height:5px;border-radius:50%;color:var(--t3);background:currentColor;
-  .ft-row.opened &{display:block}
-  .ft-row.dirty &{color:var(--t1)}
+.ft-here {
+	display: none;
+	flex: none;
+	color: var(--t3);
+	svg {
+		width: 12px;
+		height: 12px;
+	}
+	.ft-row.here & {
+		display: flex;
+	}
+	.ft-row.here-in & {
+		display: flex;
+		width: 5px;
+		height: 5px;
+		border-radius: 50%;
+		background: var(--t4);
+	}
+}
+.ft-row.here-in .ft-here svg {
+	display: none;
+}
+.ft-st {
+	display: block;
+	flex: none;
+	min-width: 8px;
+	text-align: center;
+	font: 11px var(--mono);
+}
+.ft-dot {
+	display: none;
+	flex: none;
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	color: var(--t3);
+	background: currentColor;
+	.ft-row.opened & {
+		display: block;
+	}
+	.ft-row.dirty & {
+		color: var(--t1);
+	}
 }
 /* git: files tint the label and carry the glyph; folders a 6px dot in the strongest descendant tone */
-.ft-row{
-  &.s-mod{--st:var(--warn)}
-  &.s-stg{--st:var(--ok)}
-  &.s-new{--st:var(--t3)}
-  &.s-bad{--st:var(--bad)}
-  &.leaf.s-mod .lbl,&.leaf.s-stg .lbl,&.leaf.s-bad .lbl{color:var(--st)}
-  .ft-st{color:var(--st,var(--t4))}
-  &.dir.s-mod .ft-st,&.dir.s-stg .ft-st,&.dir.s-new .ft-st,&.dir.s-bad .ft-st{min-width:6px;width:6px;height:6px;border-radius:50%;
-    background:var(--st);margin:0 1px}
-  /* ignored and cut */
-  &.ign{color:var(--t4);
-    .ft-ic{opacity:.6;
-      >.ico{color:var(--t4)}
-    }
-  }
-  &.cut{opacity:.5}
-  &.denied .ft-ic::after{content:"";position:absolute;right:-3px;bottom:-2px;width:6px;height:5px;border-radius:1.5px;background:var(--t3)}
-  /* loading: the chevron pulses (after 120 ms, so fast listings never flash) */
-  &.loading .tw{animation:ft-pulse 1.2s .12s steps(6) infinite}
+.ft-row {
+	&.s-mod {
+		--st: var(--warn);
+	}
+	&.s-stg {
+		--st: var(--ok);
+	}
+	&.s-new {
+		--st: var(--t3);
+	}
+	&.s-bad {
+		--st: var(--bad);
+	}
+	&.leaf.s-mod .lbl,
+	&.leaf.s-stg .lbl,
+	&.leaf.s-bad .lbl {
+		color: var(--st);
+	}
+	.ft-st {
+		color: var(--st, var(--t4));
+	}
+	&.dir.s-mod .ft-st,
+	&.dir.s-stg .ft-st,
+	&.dir.s-new .ft-st,
+	&.dir.s-bad .ft-st {
+		min-width: 6px;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--st);
+		margin: 0 1px;
+	}
+	/* ignored and cut */
+	&.ign {
+		color: var(--t4);
+		.ft-ic {
+			opacity: 0.6;
+			> .ico {
+				color: var(--t4);
+			}
+		}
+	}
+	&.cut {
+		opacity: 0.5;
+	}
+	&.denied .ft-ic::after {
+		content: '';
+		position: absolute;
+		right: -3px;
+		bottom: -2px;
+		width: 6px;
+		height: 5px;
+		border-radius: 1.5px;
+		background: var(--t3);
+	}
+	/* loading: the chevron pulses (after 120 ms, so fast listings never flash) */
+	&.loading .tw {
+		animation: ft-pulse 1.2s 0.12s steps(6) infinite;
+	}
 }
-@keyframes ft-pulse{0%,100%{opacity:1}50%{opacity:.5}}
+@keyframes ft-pulse {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.5;
+	}
+}
 /* the editor block's file; filter: dim non-matching ancestors */
-.ft-row{
-  &.cur .lbl{color:var(--t1);font-weight:550}
-  &.dim .lbl{color:var(--t3)}
-  /* selection: accent while the tree has focus, gray otherwise (macOS source lists). A selection change restyles the
+.ft-row {
+	&.cur .lbl {
+		color: var(--t1);
+		font-weight: 550;
+	}
+	&.dim .lbl {
+		color: var(--t3);
+	}
+	/* selection: accent while the tree has focus, gray otherwise (macOS source lists). A selection change restyles the
      row, its label (inherits the row's color) and its icon, nothing else: every other part of the row sets its own
      color, and no other rule tests .on (the engine restyles only what a changed class can reach). */
-  .ft &.on{background-color:var(--l2);box-shadow:none;color:var(--t1)}
+	.ft &.on {
+		background-color: var(--l2);
+		box-shadow: none;
+		color: var(--t1);
+	}
 }
-.ft{
-  .ft-row.on .ft-ic>.ico{color:var(--t2)}
-  &.focus .ft-row{
-    &.on{background-color:rgb(from var(--accent) r g b/10%);box-shadow:inset 2px 0 0 var(--accent);
-      .ft-ic>.ico{color:var(--accent)}
-    }
-    &.cursor:focus-visible{box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 1px rgb(from var(--accent) r g b/45%)}
-  }
+.ft {
+	.ft-row.on .ft-ic > .ico {
+		color: var(--t2);
+	}
+	&.focus .ft-row {
+		&.on {
+			background-color: rgb(from var(--accent) r g b/10%);
+			box-shadow: inset 2px 0 0 var(--accent);
+			.ft-ic > .ico {
+				color: var(--accent);
+			}
+		}
+		&.cursor:focus-visible {
+			box-shadow:
+				inset 2px 0 0 var(--accent),
+				inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+		}
+	}
 }
 /* drop targets */
-.ft-row.drop{background-color:rgb(from var(--accent) r g b/14%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/50%);color:var(--t1)}
-.ft-body.drop{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/45%)}
+.ft-row.drop {
+	background-color: rgb(from var(--accent) r g b/14%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/50%);
+	color: var(--t1);
+}
+.ft-body.drop {
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+}
 
 /* sticky ancestors: the same rows, pinned over the top of the body */
-.ft-sticky{position:absolute;z-index:3;top:0;left:0;right:0;pointer-events:none}
-.ft-stuck{position:absolute;left:0;right:0;pointer-events:auto;cursor:default;
-  /* an unused sticky row stays styled and laid out, scaled to nothing (no paint, no hits): showing it restyles it
+.ft-sticky {
+	position: absolute;
+	z-index: 3;
+	top: 0;
+	left: 0;
+	right: 0;
+	pointer-events: none;
+}
+.ft-stuck {
+	position: absolute;
+	left: 0;
+	right: 0;
+	pointer-events: auto;
+	cursor: default;
+	/* an unused sticky row stays styled and laid out, scaled to nothing (no paint, no hits): showing it restyles it
      alone (transform is neither inherited nor layout) */
-  &.parked{transform:scale(0)}
-  &.last{box-shadow:0 1px 0 var(--l2),0 6px 10px -6px rgba(0,0,0,.28)}
+	&.parked {
+		transform: scale(0);
+	}
+	&.last {
+		box-shadow:
+			0 1px 0 var(--l2),
+			0 6px 10px -6px rgba(0, 0, 0, 0.28);
+	}
 }
 
 /* type-ahead chip */
-.ft-ta{position:absolute;z-index:4;top:6px;right:8px;display:none;height:22px;padding:0 8px;border-radius:7px;font:11.5px/22px var(--mono);
-  color:var(--t1);background:var(--pop-bg);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 0 0 1px var(--l2),0 8px 24px -10px rgba(0,0,0,.3);
-  &.on{display:block;animation:ft-ta .16s var(--out) both}
-  &.miss{color:var(--bad);box-shadow:0 0 0 1px rgba(255,80,80,.35)}
+.ft-ta {
+	position: absolute;
+	z-index: 4;
+	top: 6px;
+	right: 8px;
+	display: none;
+	height: 22px;
+	padding: 0 8px;
+	border-radius: 7px;
+	font: 11.5px/22px var(--mono);
+	color: var(--t1);
+	background: var(--pop-bg);
+	backdrop-filter: blur(24px) saturate(180%);
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 8px 24px -10px rgba(0, 0, 0, 0.3);
+	&.on {
+		display: block;
+		animation: ft-ta 0.16s var(--out) both;
+	}
+	&.miss {
+		color: var(--bad);
+		box-shadow: 0 0 0 1px rgba(255, 80, 80, 0.35);
+	}
 }
-@keyframes ft-ta{from{opacity:0;transform:translateY(-2px)}}
+@keyframes ft-ta {
+	from {
+		opacity: 0;
+		transform: translateY(-2px);
+	}
+}
 
 /* state cards: loading skeleton (after 120 ms), empty, nothing to follow, no match; a folder it can't show slides the
    pane away instead (view/files/mod.rs) */
-.ft-state{position:absolute;top:0;right:0;bottom:0;left:0;display:none;flex-direction:column;pointer-events:none;
-  &.on{display:flex}
-  button{pointer-events:auto}
+.ft-state {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	display: none;
+	flex-direction: column;
+	pointer-events: none;
+	&.on {
+		display: flex;
+	}
+	button {
+		pointer-events: auto;
+	}
 }
-.ft-skel{height:24px;display:flex;align-items:center;gap:7px;padding:0 10px 0 27px;opacity:0;animation:ft-appear .2s .12s var(--ease) forwards;
-  .sk-ic{width:14px;height:14px;border-radius:4px;background:var(--l2)}
-  .sk-l{height:9px;border-radius:5px;width:calc(40% + var(--i) * 7%);background:linear-gradient(90deg,var(--l1),var(--l2),var(--l1));
-    background-size:200% 100%;animation:ft-shimmer 1.6s steps(16) infinite}
+.ft-skel {
+	height: 24px;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 0 10px 0 27px;
+	opacity: 0;
+	animation: ft-appear 0.2s 0.12s var(--ease) forwards;
+	.sk-ic {
+		width: 14px;
+		height: 14px;
+		border-radius: 4px;
+		background: var(--l2);
+	}
+	.sk-l {
+		height: 9px;
+		border-radius: 5px;
+		width: calc(40% + var(--i) * 7%);
+		background: linear-gradient(90deg, var(--l1), var(--l2), var(--l1));
+		background-size: 200% 100%;
+		animation: ft-shimmer 1.6s steps(16) infinite;
+	}
 }
-@keyframes ft-appear{to{opacity:1}}
-@keyframes ft-shimmer{from{background-position:100% 0}to{background-position:-100% 0}}
-.ft-calm{margin:auto;display:flex;flex-direction:column;align-items:center;gap:12px;padding:24px;text-align:center}
-.ft-calm-t{font-size:13px;color:var(--t3)}
-.ft-nomatch{padding:12px 14px;font-size:12.5px;color:var(--t3);
-  em{font-style:normal;color:var(--t1)}
+@keyframes ft-appear {
+	to {
+		opacity: 1;
+	}
+}
+@keyframes ft-shimmer {
+	from {
+		background-position: 100% 0;
+	}
+	to {
+		background-position: -100% 0;
+	}
+}
+.ft-calm {
+	margin: auto;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+	padding: 24px;
+	text-align: center;
+}
+.ft-calm-t {
+	font-size: 13px;
+	color: var(--t3);
+}
+.ft-nomatch {
+	padding: 12px 14px;
+	font-size: 12.5px;
+	color: var(--t3);
+	em {
+		font-style: normal;
+		color: var(--t1);
+	}
 }
 
 /* the resize edge */
-.ft-grip{position:absolute;z-index:6;top:0;bottom:0;right:-4px;width:7px;cursor:col-resize;transition:background .15s;
-  &:hover,&.dragging{background:linear-gradient(90deg,transparent 3px,rgb(from var(--accent) r g b/45%) 3px 4px,transparent 4px)}
-  html.ft-over &{display:none}
+.ft-grip {
+	position: absolute;
+	z-index: 6;
+	top: 0;
+	bottom: 0;
+	right: -4px;
+	width: 7px;
+	cursor: col-resize;
+	transition: background 0.15s;
+	&:hover,
+	&.dragging {
+		background: linear-gradient(
+			90deg,
+			transparent 3px,
+			rgb(from var(--accent) r g b/45%) 3px 4px,
+			transparent 4px
+		);
+	}
+	html.ft-over & {
+		display: none;
+	}
 }
 
 /* the inline rename field and the phantom new entry (view/files/ops.rs) */
 /* over the row's label: the row's indent (10 + --d × 14) + chevron (10 + 7) + icon (14 + 7), less the field's padding */
-.ft-rename{position:absolute;z-index:5;left:calc(42px + var(--d,0) * 14px);right:8px;height:24px;margin-top:0;padding:0 6px;border-radius:6px;
-  font-size:12.5px;color:var(--t1);background:var(--panel);box-shadow:0 0 0 1px var(--accent),0 0 0 4px rgb(from var(--accent) r g b/18%);outline:none;
-  &.phantom{left:calc(10px + var(--d,0) * 14px);padding-left:38px;background-color:var(--panel);
-    background-image:none}
+.ft-rename {
+	position: absolute;
+	z-index: 5;
+	left: calc(42px + var(--d, 0) * 14px);
+	right: 8px;
+	height: 24px;
+	margin-top: 0;
+	padding: 0 6px;
+	border-radius: 6px;
+	font-size: 12.5px;
+	color: var(--t1);
+	background: var(--panel);
+	box-shadow:
+		0 0 0 1px var(--accent),
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	outline: none;
+	&.phantom {
+		left: calc(10px + var(--d, 0) * 14px);
+		padding-left: 38px;
+		background-color: var(--panel);
+		background-image: none;
+	}
 }
-.ft-rename-msg{position:absolute;z-index:6;left:calc(42px + var(--d,0) * 14px);right:8px;margin-top:2px;padding:3px 7px;border-radius:6px;
-  font-size:11.5px;color:var(--bad);background:var(--pop-bg);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 0 0 1px rgba(255,80,80,.3);
-  &[hidden]{display:none}
+.ft-rename-msg {
+	position: absolute;
+	z-index: 6;
+	left: calc(42px + var(--d, 0) * 14px);
+	right: 8px;
+	margin-top: 2px;
+	padding: 3px 7px;
+	border-radius: 6px;
+	font-size: 11.5px;
+	color: var(--bad);
+	background: var(--pop-bg);
+	backdrop-filter: blur(24px) saturate(180%);
+	box-shadow: 0 0 0 1px rgba(255, 80, 80, 0.3);
+	&[hidden] {
+		display: none;
+	}
 }
 
 /* studio: the pane gets a studio head aligned with the pane heads */
-html.lay-studio{
-  .ft-head{height:30px;padding-left:10px}
-  /* vertical tabs: level with the titlebar row (--tn-bar, window px, over the head's zoom), as .tn-head (studio.css) */
-  &.tabs-v .ft-head{height:calc(var(--tn-bar) / var(--tn-zoom,1))}
+html.lay-studio {
+	.ft-head {
+		height: 30px;
+		padding-left: 10px;
+	}
+	/* vertical tabs: level with the titlebar row (--tn-bar, window px, over the head's zoom), as .tn-head (studio.css) */
+	&.tabs-v .ft-head {
+		height: calc(var(--tn-bar) / var(--tn-zoom, 1));
+	}
 }
 
 /* the Files toggles (tab bar tools; rail gets its own beside New tab) */
-.tn-files-t[aria-pressed=true]{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
-.tb-files{display:none;
-  .lbl,.kbds{display:none}
+.tn-files-t[aria-pressed='true'] {
+	color: var(--accent-ink);
+	background: rgb(from var(--accent) r g b/10%);
 }
-html.lay-rail{
-  .tb-tools .tn-files-t{display:none}
-  #tabbar .tb-files{flex:none;width:auto;height:30px;display:flex;align-items:center;gap:9px;margin:2px 10px 0 0;padding:0 12px;font-size:12.5px;
-    .ico{width:14px;height:14px}
-  }
-  .tb-files{
-    .lbl{display:inline;flex:1;text-align:left}
-    .kbds{display:inline-flex}
-    .kbd{height:17px;min-width:17px;padding:0 4px;font-size:10px}
-  }
+.tb-files {
+	display: none;
+	.lbl,
+	.kbds {
+		display: none;
+	}
+}
+html.lay-rail {
+	.tb-tools .tn-files-t {
+		display: none;
+	}
+	#tabbar .tb-files {
+		flex: none;
+		width: auto;
+		height: 30px;
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		margin: 2px 10px 0 0;
+		padding: 0 12px;
+		font-size: 12.5px;
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+	}
+	.tb-files {
+		.lbl {
+			display: inline;
+			flex: 1;
+			text-align: left;
+		}
+		.kbds {
+			display: inline-flex;
+		}
+		.kbd {
+			height: 17px;
+			min-width: 17px;
+			padding: 0 4px;
+			font-size: 10px;
+		}
+	}
 }
 /* studio hides .tb-tools: the toggle sits first in the titlebar, by the traffic lights, drawn like the session button */
-html.lay-studio .tb-files{display:inline-flex;order:-1;flex:none;width:28px;height:28px;margin-right:2px;padding:0;justify-content:center;
-  border-radius:8px;color:var(--t3);
-  .ico{width:15px;height:15px}
-  &:hover{color:var(--t1)}
-  &[aria-pressed=true]{color:var(--accent-ink);background:rgb(from var(--accent) r g b/10%)}
+html.lay-studio .tb-files {
+	display: inline-flex;
+	order: -1;
+	flex: none;
+	width: 28px;
+	height: 28px;
+	margin-right: 2px;
+	padding: 0;
+	justify-content: center;
+	border-radius: 8px;
+	color: var(--t3);
+	.ico {
+		width: 15px;
+		height: 15px;
+	}
+	&:hover {
+		color: var(--t1);
+	}
+	&[aria-pressed='true'] {
+		color: var(--accent-ink);
+		background: rgb(from var(--accent) r g b/10%);
+	}
 }
 
 /* pane drops (drag.rs): where dropped files land shows on panedrag's .tn-drop (tabs.css); a local file over a remote pane shows why not */
-.tn-nodrop{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:20;display:none;padding:6px 12px;border-radius:999px;
-  font-size:12px;color:var(--t1);white-space:nowrap;pointer-events:none;background:var(--pop-bg);backdrop-filter:blur(24px) saturate(180%);
-  box-shadow:0 0 0 1px var(--l2),0 12px 30px -12px rgba(0,0,0,.3);zoom:var(--tn-zoom,1);
-  .tn-pane.no-drop &{display:block}
+.tn-nodrop {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	transform: translate(-50%, -50%);
+	z-index: 20;
+	display: none;
+	padding: 6px 12px;
+	border-radius: 999px;
+	font-size: 12px;
+	color: var(--t1);
+	white-space: nowrap;
+	pointer-events: none;
+	background: var(--pop-bg);
+	backdrop-filter: blur(24px) saturate(180%);
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 12px 30px -12px rgba(0, 0, 0, 0.3);
+	zoom: var(--tn-zoom, 1);
+	.tn-pane.no-drop & {
+		display: block;
+	}
 }

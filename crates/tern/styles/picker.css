@@ -5,34 +5,96 @@
    palette's .tn-cmdk and follows the font size with it (overlays.css);
    picker.rs places Insert path's over its zoom. */
 
-#pick{position:fixed;inset:0;z-index:95;background:var(--dim);animation:fadeIn .18s var(--ease);
-  &[hidden]{display:none}
-  &.at-cursor{background:transparent;animation:none;
-    .tn-pk{width:min(540px,calc(100vw - 24px));
-      .ck-list{max-height:min(320px,44vh)}
-    }
-  }
+#pick {
+	position: fixed;
+	inset: 0;
+	z-index: 95;
+	background: var(--dim);
+	animation: fadeIn 0.18s var(--ease);
+	&[hidden] {
+		display: none;
+	}
+	&.at-cursor {
+		background: transparent;
+		animation: none;
+		.tn-pk {
+			width: min(540px, calc(100vw - 24px));
+			.ck-list {
+				max-height: min(320px, 44vh);
+			}
+		}
+	}
 }
-.tn-pk-ic{display:grid;place-items:center;flex:none;color:var(--t3);
-  .ico{width:17px;height:17px}
+.tn-pk-ic {
+	display: grid;
+	place-items: center;
+	flex: none;
+	color: var(--t3);
+	.ico {
+		width: 17px;
+		height: 17px;
+	}
 }
-.tn-pk-path{display:flex;align-items:baseline;min-width:0;padding:9px 18px 1px;font:12px var(--mono);white-space:nowrap;overflow:hidden;
-  &[hidden]{display:none}
-  .dim{color:var(--t4);overflow:hidden;text-overflow:ellipsis}
-  .nm{flex:none;color:var(--t1);font-weight:500}
+.tn-pk-path {
+	display: flex;
+	align-items: baseline;
+	min-width: 0;
+	padding: 9px 18px 1px;
+	font: 12px var(--mono);
+	white-space: nowrap;
+	overflow: hidden;
+	&[hidden] {
+		display: none;
+	}
+	.dim {
+		color: var(--t4);
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.nm {
+		flex: none;
+		color: var(--t1);
+		font-weight: 500;
+	}
 }
-.tn-pk-item .ck-label{
-  &.path{font:12.5px var(--mono);color:var(--t1)}
-  .dim{color:var(--t4)}
+.tn-pk-item .ck-label {
+	&.path {
+		font: 12.5px var(--mono);
+		color: var(--t1);
+	}
+	.dim {
+		color: var(--t4);
+	}
 }
-.tn-pk{
-  .ck-label mark{background:rgb(from var(--accent) r g b/16%);color:var(--accent-ink);font-weight:inherit;border-radius:3px}
-  .ck-ic{
-    >.ico{width:14px;height:14px}
-    .tn-dk{--dk:18px}
-  }
+.tn-pk {
+	.ck-label mark {
+		background: rgb(from var(--accent) r g b/16%);
+		color: var(--accent-ink);
+		font-weight: inherit;
+		border-radius: 3px;
+	}
+	.ck-ic {
+		> .ico {
+			width: 14px;
+			height: 14px;
+		}
+		.tn-dk {
+			--dk: 18px;
+		}
+	}
 }
-.tn-pk-check{flex:none;display:grid;place-items:center;color:var(--accent-ink);
-  .ico{width:14px;height:14px}
+.tn-pk-check {
+	flex: none;
+	display: grid;
+	place-items: center;
+	color: var(--accent-ink);
+	.ico {
+		width: 14px;
+		height: 14px;
+	}
 }
-.tn-pk-empty{padding:30px 16px;font-size:13px;color:var(--t3)}
+.tn-pk-empty {
+	padding: 30px 16px;
+	font-size: 13px;
+	color: var(--t3);
+}

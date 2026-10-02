@@ -6,28 +6,96 @@
    --tv-sel and pick the face with --tv-font (the next fit measures the cell
    again when the font size or the face changes). */
 
-:root{
-  --tv-font:var(--mono);
-  --tv-bg:light-dark(#fcfcfb,#0b0b0c);--tv-fg:light-dark(#1f2126,#e4e4e7);--tv-cur:light-dark(#2b2d33,#e4e4e7);--tv-cur-ink:light-dark(#fcfcfb,#0b0b0c);--tv-sel:light-dark(rgb(from var(--accent) r g b/20%),rgb(from var(--accent) r g b/32%));
-  --tv-m1:light-dark(rgba(245,177,61,.42),rgba(245,177,61,.34));--tv-m2:light-dark(rgb(from var(--accent) r g b/26%),rgb(from var(--accent) r g b/34%));--tv-m3:light-dark(rgb(from var(--live) r g b/24%),rgb(from var(--live) r g b/32%));
-  --ansi0:light-dark(#1f2126,#50525a);--ansi1:light-dark(#cf3a3f,#ff6166);--ansi2:light-dark(#1d8a5a,#3ecf8e);--ansi3:light-dark(#a86a00,#f5b13d);--ansi4:light-dark(#2f5fe0,#5b8dff);--ansi5:light-dark(#8a4fd8,#b98cff);--ansi6:light-dark(#0f7f93,#35c7e6);--ansi7:light-dark(#6f727b,#c9cad0);
-  --ansi8:light-dark(#80838c,#7a7c85);--ansi9:light-dark(#e5484d,#ff8a8e);--ansi10:light-dark(#2fae74,#6fe3b0);--ansi11:light-dark(#c98a0b,#ffd27a);--ansi12:light-dark(#3d6fff,#8fb6ff);--ansi13:light-dark(#a86af4,#d2b3ff);--ansi14:light-dark(#16a3c4,#7fdcf0);--ansi15:light-dark(#9ea1a8,#f7f7f8)}
+:root {
+	--tv-font: var(--mono);
+	--tv-bg: light-dark(#fcfcfb, #0b0b0c);
+	--tv-fg: light-dark(#1f2126, #e4e4e7);
+	--tv-cur: light-dark(#2b2d33, #e4e4e7);
+	--tv-cur-ink: light-dark(#fcfcfb, #0b0b0c);
+	--tv-sel: light-dark(rgb(from var(--accent) r g b/20%), rgb(from var(--accent) r g b/32%));
+	--tv-m1: light-dark(rgba(245, 177, 61, 0.42), rgba(245, 177, 61, 0.34));
+	--tv-m2: light-dark(rgb(from var(--accent) r g b/26%), rgb(from var(--accent) r g b/34%));
+	--tv-m3: light-dark(rgb(from var(--live) r g b/24%), rgb(from var(--live) r g b/32%));
+	--ansi0: light-dark(#1f2126, #50525a);
+	--ansi1: light-dark(#cf3a3f, #ff6166);
+	--ansi2: light-dark(#1d8a5a, #3ecf8e);
+	--ansi3: light-dark(#a86a00, #f5b13d);
+	--ansi4: light-dark(#2f5fe0, #5b8dff);
+	--ansi5: light-dark(#8a4fd8, #b98cff);
+	--ansi6: light-dark(#0f7f93, #35c7e6);
+	--ansi7: light-dark(#6f727b, #c9cad0);
+	--ansi8: light-dark(#80838c, #7a7c85);
+	--ansi9: light-dark(#e5484d, #ff8a8e);
+	--ansi10: light-dark(#2fae74, #6fe3b0);
+	--ansi11: light-dark(#c98a0b, #ffd27a);
+	--ansi12: light-dark(#3d6fff, #8fb6ff);
+	--ansi13: light-dark(#a86af4, #d2b3ff);
+	--ansi14: light-dark(#16a3c4, #7fdcf0);
+	--ansi15: light-dark(#9ea1a8, #f7f7f8);
+}
 
 /* ---------- grid */
-.tv{position:relative;flex:1;min-height:0;min-width:0;overflow:hidden;cursor:text;user-select:none;color:var(--tv-fg);
-  font-family:var(--tv-font);font-size:var(--tv-fs,12px);line-height:var(--tv-lh,17px);
-  /* the pointer on a URL a click opens (termview `url_hover`) */
-  &.url{cursor:pointer}
+.tv {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+	cursor: text;
+	user-select: none;
+	color: var(--tv-fg);
+	font-family: var(--tv-font);
+	font-size: var(--tv-fs, 12px);
+	line-height: var(--tv-lh, 17px);
+	/* the pointer on a URL a click opens (termview `url_hover`) */
+	&.url {
+		cursor: pointer;
+	}
 }
 /* --tv-aside: the pane's right edge reserved for a sheet in the layer (Grid::set_aside) */
-.tv-grid{position:absolute;left:var(--tv-px);top:var(--tv-py);right:var(--tv-aside,0px);bottom:0}
-.tv-rows{position:absolute;inset:0}
-.tv-probe{position:absolute;left:0;top:0;visibility:hidden;white-space:pre;pointer-events:none}
+.tv-grid {
+	position: absolute;
+	left: var(--tv-px);
+	top: var(--tv-py);
+	right: var(--tv-aside, 0px);
+	bottom: 0;
+}
+.tv-rows {
+	position: absolute;
+	inset: 0;
+}
+.tv-probe {
+	position: absolute;
+	left: 0;
+	top: 0;
+	visibility: hidden;
+	white-space: pre;
+	pointer-events: none;
+}
 /* a mirror of the cells (Grid::mirror): live thumbnails, inset by the grid's padding */
-.tv-mirror{position:absolute;right:0;bottom:0;overflow:hidden;pointer-events:none;color:var(--tv-fg);font-family:var(--tv-font)}
+.tv-mirror {
+	position: absolute;
+	right: 0;
+	bottom: 0;
+	overflow: hidden;
+	pointer-events: none;
+	color: var(--tv-fg);
+	font-family: var(--tv-font);
+}
 /* a mini terminal (mini::Mini): output inline in other content, as tall as its lines; only the shown window paints */
-.tv-mini{position:relative;overflow:hidden;color:var(--tv-fg);font-family:var(--tv-font);font-size:var(--tv-fs,12px);line-height:var(--tv-lh,17px)}
-.tv-mini-rows{position:absolute;left:0;right:0}
+.tv-mini {
+	position: relative;
+	overflow: hidden;
+	color: var(--tv-fg);
+	font-family: var(--tv-font);
+	font-size: var(--tv-fs, 12px);
+	line-height: var(--tv-lh, 17px);
+}
+.tv-mini-rows {
+	position: absolute;
+	left: 0;
+	right: 0;
+}
 
 /* ---------- surface hosts (Tern Surface Protocol): blocks drawn in their
    anchor rows' place (the grid sets top; height is the content's), the live
@@ -36,113 +104,447 @@
    fading band into it (Grid::set_underlap: bottom and mask-image): the grid
    sets them inline (and --tv-dock-h on the back pill), never a custom
    property on .tv, which every block would inherit */
-.tv-blocks{position:absolute;left:0;right:0;top:0;bottom:var(--tv-py,0px);z-index:1;overflow:hidden;pointer-events:none}
-.tv-block{position:absolute;left:0;right:var(--tv-px,0px);pointer-events:auto;cursor:auto;
-  &.gone{visibility:hidden;pointer-events:none}
-  .tv-mirror &{right:0}
+.tv-blocks {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: var(--tv-py, 0px);
+	z-index: 1;
+	overflow: hidden;
+	pointer-events: none;
 }
-.tv-mirror .tv-dock{left:0;right:0;bottom:0}
-.tv-dock{position:absolute;left:var(--tv-px);right:calc(var(--tv-px) + var(--tv-aside,0px));bottom:var(--tv-py);z-index:3;cursor:auto}
-.tv-layer{position:absolute;inset:0;z-index:6;pointer-events:none}
-.tv-cover{position:absolute;inset:var(--tv-py) var(--tv-px);z-index:3;display:none;overflow:hidden;cursor:auto;
-  .tv.covered &{display:flex;flex-direction:column}
+.tv-block {
+	position: absolute;
+	left: 0;
+	right: var(--tv-px, 0px);
+	pointer-events: auto;
+	cursor: auto;
+	&.gone {
+		visibility: hidden;
+		pointer-events: none;
+	}
+	.tv-mirror & {
+		right: 0;
+	}
 }
-.tv{
-  &.covered .tv-rows,&.covered .tv-blocks,&.covered .tv-cursor,&.covered .tv-dock,&.covered .tv-layer,&.covered .tv-back{visibility:hidden}
-  &.scrolled .tv-back{bottom:calc(12px + var(--tv-dock-h,0px))}
+.tv-mirror .tv-dock {
+	left: 0;
+	right: 0;
+	bottom: 0;
+}
+.tv-dock {
+	position: absolute;
+	left: var(--tv-px);
+	right: calc(var(--tv-px) + var(--tv-aside, 0px));
+	bottom: var(--tv-py);
+	z-index: 3;
+	cursor: auto;
+}
+.tv-layer {
+	position: absolute;
+	inset: 0;
+	z-index: 6;
+	pointer-events: none;
+}
+.tv-cover {
+	position: absolute;
+	inset: var(--tv-py) var(--tv-px);
+	z-index: 3;
+	display: none;
+	overflow: hidden;
+	cursor: auto;
+	.tv.covered & {
+		display: flex;
+		flex-direction: column;
+	}
+}
+.tv {
+	&.covered .tv-rows,
+	&.covered .tv-blocks,
+	&.covered .tv-cursor,
+	&.covered .tv-dock,
+	&.covered .tv-layer,
+	&.covered .tv-back {
+		visibility: hidden;
+	}
+	&.scrolled .tv-back {
+		bottom: calc(12px + var(--tv-dock-h, 0px));
+	}
 }
 
 /* ---------- cursor and input */
-.tv-cursor{position:absolute;z-index:2;border-radius:2px;background:var(--tv-cur);color:var(--tv-cur-ink);
-  white-space:pre;text-align:center;pointer-events:none;
-  &.thin{border-radius:1px}
-  &.off{background:transparent;color:transparent}
-  &.hollow{background:transparent;color:transparent;box-shadow:inset 0 0 0 1px var(--tv-cur);opacity:.7}
-  &.thin.hollow{background:var(--tv-cur);box-shadow:none;opacity:.4}
-  &.gone{display:none}
+.tv-cursor {
+	position: absolute;
+	z-index: 2;
+	border-radius: 2px;
+	background: var(--tv-cur);
+	color: var(--tv-cur-ink);
+	white-space: pre;
+	text-align: center;
+	pointer-events: none;
+	&.thin {
+		border-radius: 1px;
+	}
+	&.off {
+		background: transparent;
+		color: transparent;
+	}
+	&.hollow {
+		background: transparent;
+		color: transparent;
+		box-shadow: inset 0 0 0 1px var(--tv-cur);
+		opacity: 0.7;
+	}
+	&.thin.hollow {
+		background: var(--tv-cur);
+		box-shadow: none;
+		opacity: 0.4;
+	}
+	&.gone {
+		display: none;
+	}
 }
-.tv-input{position:absolute;z-index:3;width:2px;height:var(--tv-lh,17px);margin:0;padding:0;border:0;outline:none;overflow:hidden;
-  font:inherit;color:transparent;caret-color:transparent;background:transparent;box-shadow:none;opacity:0;pointer-events:none;
-  &:focus,&:focus-visible{outline:none;box-shadow:none}
-  /* IME composition: at the terminal cursor the cells draw the marked text inline (underlined, cell-aligned) and
+.tv-input {
+	position: absolute;
+	z-index: 3;
+	width: 2px;
+	height: var(--tv-lh, 17px);
+	margin: 0;
+	padding: 0;
+	border: 0;
+	outline: none;
+	overflow: hidden;
+	font: inherit;
+	color: transparent;
+	caret-color: transparent;
+	background: transparent;
+	box-shadow: none;
+	opacity: 0;
+	pointer-events: none;
+	&:focus,
+	&:focus-visible {
+		outline: none;
+		box-shadow: none;
+	}
+	/* IME composition: at the terminal cursor the cells draw the marked text inline (underlined, cell-aligned) and
      the hidden field sits at its caret, where the system anchors its candidate window; at a surface editor's
      caret (Grid::set_caret) the field shows it itself, as wide as the text (set inline), underlined by the field */
-  &.ime{opacity:1;white-space:pre;color:var(--tv-fg);background:var(--tv-bg)}
+	&.ime {
+		opacity: 1;
+		white-space: pre;
+		color: var(--tv-fg);
+		background: var(--tv-bg);
+	}
 }
 
 /* ---------- back to live: a faint round arrow button that unfolds into a
    glass pill (arrow · "N lines below") only under the pointer */
-.tv-back{position:absolute;right:calc(12px + var(--tv-aside,0px));bottom:12px;z-index:4;display:none;align-items:center;height:30px;padding:0 8px;
-  border-radius:999px;font:500 12px/1 var(--sans);letter-spacing:-.003em;font-variant-numeric:tabular-nums;color:var(--t2);cursor:default;opacity:.45;
-  background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
-  box-shadow:0 0 0 1px var(--l2),0 12px 30px -14px rgba(0,0,0,.4),inset 0 1px 0 var(--glass-hi);
-  transition:color .15s var(--ease),opacity .3s var(--ease),transform .15s var(--ease);animation:tvBack .3s var(--out);
-  &:hover{color:var(--t1);opacity:1}
-  &:active{transform:scale(.97)}
-  .ico{flex:none;width:14px;height:14px}
-  .lbl{max-width:0;padding:0;opacity:0;overflow:hidden;white-space:nowrap;
-    transition:max-width .4s var(--out),padding .4s var(--out),opacity .25s var(--ease)}
-  &:hover .lbl{max-width:160px;padding:0 4px 0 6px;opacity:1}
-  .tv.scrolled &{display:inline-flex}
+.tv-back {
+	position: absolute;
+	right: calc(12px + var(--tv-aside, 0px));
+	bottom: 12px;
+	z-index: 4;
+	display: none;
+	align-items: center;
+	height: 30px;
+	padding: 0 8px;
+	border-radius: 999px;
+	font: 500 12px/1 var(--sans);
+	letter-spacing: -0.003em;
+	font-variant-numeric: tabular-nums;
+	color: var(--t2);
+	cursor: default;
+	opacity: 0.45;
+	background: var(--pop-bg);
+	-webkit-backdrop-filter: blur(24px) saturate(180%);
+	backdrop-filter: blur(24px) saturate(180%);
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 12px 30px -14px rgba(0, 0, 0, 0.4),
+		inset 0 1px 0 var(--glass-hi);
+	transition:
+		color 0.15s var(--ease),
+		opacity 0.3s var(--ease),
+		transform 0.15s var(--ease);
+	animation: tvBack 0.3s var(--out);
+	&:hover {
+		color: var(--t1);
+		opacity: 1;
+	}
+	&:active {
+		transform: scale(0.97);
+	}
+	.ico {
+		flex: none;
+		width: 14px;
+		height: 14px;
+	}
+	.lbl {
+		max-width: 0;
+		padding: 0;
+		opacity: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		transition:
+			max-width 0.4s var(--out),
+			padding 0.4s var(--out),
+			opacity 0.25s var(--ease);
+	}
+	&:hover .lbl {
+		max-width: 160px;
+		padding: 0 4px 0 6px;
+		opacity: 1;
+	}
+	.tv.scrolled & {
+		display: inline-flex;
+	}
 }
-@keyframes tvBack{from{opacity:0;transform:translateY(6px) scale(.96)}}
+@keyframes tvBack {
+	from {
+		opacity: 0;
+		transform: translateY(6px) scale(0.96);
+	}
+}
 
 /* ---------- overlay scrollbar: appears while scrolling (.on) or when the
    pointer nears the right edge, fades after; the thumb widens under the
    pointer and while dragged. The bar is the thumb's track (2px short of
    each end); its hover backdrop (::before) runs the pane's full height so
    the pane's rounded corners shape it */
-.tv-bar{position:absolute;top:2px;right:var(--tv-aside,0px);bottom:2px;z-index:4;width:14px;display:none;opacity:0;cursor:default;
-  transition:opacity .35s var(--ease);
-  &::before{content:"";position:absolute;top:-2px;right:0;bottom:-2px;left:0;transition:background .15s var(--ease)}
-  &.has{display:block}
-  &.on,&:hover,&.drag{opacity:1;transition:opacity .12s var(--ease)}
-  &:hover::before,&.drag::before{background:var(--l1);box-shadow:inset 1px 0 0 var(--l1)}
+.tv-bar {
+	position: absolute;
+	top: 2px;
+	right: var(--tv-aside, 0px);
+	bottom: 2px;
+	z-index: 4;
+	width: 14px;
+	display: none;
+	opacity: 0;
+	cursor: default;
+	transition: opacity 0.35s var(--ease);
+	&::before {
+		content: '';
+		position: absolute;
+		top: -2px;
+		right: 0;
+		bottom: -2px;
+		left: 0;
+		transition: background 0.15s var(--ease);
+	}
+	&.has {
+		display: block;
+	}
+	&.on,
+	&:hover,
+	&.drag {
+		opacity: 1;
+		transition: opacity 0.12s var(--ease);
+	}
+	&:hover::before,
+	&.drag::before {
+		background: var(--l1);
+		box-shadow: inset 1px 0 0 var(--l1);
+	}
 }
-.tv-thumb{position:absolute;right:3px;width:6px;min-height:28px;border-radius:999px;background:var(--ink3);
-  transition:width .15s var(--ease),right .15s var(--ease),background .15s var(--ease);
-  .tv-bar:hover &,.tv-bar.drag &{right:3px;width:8px;background:var(--ink2)}
+.tv-thumb {
+	position: absolute;
+	right: 3px;
+	width: 6px;
+	min-height: 28px;
+	border-radius: 999px;
+	background: var(--ink3);
+	transition:
+		width 0.15s var(--ease),
+		right 0.15s var(--ease),
+		background 0.15s var(--ease);
+	.tv-bar:hover &,
+	.tv-bar.drag & {
+		right: 3px;
+		width: 8px;
+		background: var(--ink2);
+	}
 }
 /* marks (Grid::set_marks): a chat's prompts as a minimap of dashes that
    stays on the track while the content scrolls; the one being read (.on)
    is lit and longer, the hovered one longest and names itself (title).
    The thumb becomes a soft lens over them, fading as the bar does */
-.tv-bar.marked{opacity:1;
-  .tv-thumb{right:2px;width:10px;border-radius:4px;background:var(--l2);opacity:0;
-    transition:opacity .35s var(--ease),width .15s var(--ease),right .15s var(--ease),background .15s var(--ease)}
-  &.on .tv-thumb,&:hover .tv-thumb,&.drag .tv-thumb{opacity:1;transition:opacity .12s var(--ease)}
-  &:hover .tv-thumb,&.drag .tv-thumb{right:2px;width:10px;background:var(--l3)}
+.tv-bar.marked {
+	opacity: 1;
+	.tv-thumb {
+		right: 2px;
+		width: 10px;
+		border-radius: 4px;
+		background: var(--l2);
+		opacity: 0;
+		transition:
+			opacity 0.35s var(--ease),
+			width 0.15s var(--ease),
+			right 0.15s var(--ease),
+			background 0.15s var(--ease);
+	}
+	&.on .tv-thumb,
+	&:hover .tv-thumb,
+	&.drag .tv-thumb {
+		opacity: 1;
+		transition: opacity 0.12s var(--ease);
+	}
+	&:hover .tv-thumb,
+	&.drag .tv-thumb {
+		right: 2px;
+		width: 10px;
+		background: var(--l3);
+	}
 }
-.tv-mark{position:absolute;left:0;right:0;height:9px;margin-top:-4.5px;cursor:pointer;
-  &::before{content:"";position:absolute;top:3.5px;right:4px;width:6px;height:2px;border-radius:1px;background:var(--ink3);
-    transition:width .18s var(--out),background .15s var(--ease)}
-  &.on::before{width:9px;background:var(--accent)}
-  &:hover::before{width:12px;background:var(--t1)}
-  &.on:hover::before{background:var(--accent)}
+.tv-mark {
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 9px;
+	margin-top: -4.5px;
+	cursor: pointer;
+	&::before {
+		content: '';
+		position: absolute;
+		top: 3.5px;
+		right: 4px;
+		width: 6px;
+		height: 2px;
+		border-radius: 1px;
+		background: var(--ink3);
+		transition:
+			width 0.18s var(--out),
+			background 0.15s var(--ease);
+	}
+	&.on::before {
+		width: 9px;
+		background: var(--accent);
+	}
+	&:hover::before {
+		width: 12px;
+		background: var(--t1);
+	}
+	&.on:hover::before {
+		background: var(--accent);
+	}
 }
 /* rubber band: the cells spring back to rest after an overscroll */
-.tv-grid.settle{transition:transform .45s var(--out)}
+.tv-grid.settle {
+	transition: transform 0.45s var(--out);
+}
 
 /* ---------- copy feedback: the copied cells flash and a chip rises from
    them, both from the frame of the copy (.a/.b alternate to restart) */
-.tv-flashes{position:absolute;inset:0;z-index:1;pointer-events:none}
-.tv-flash{position:absolute;border-radius:3px;opacity:0;
-  .tv-flashes.on.a &{animation:tvFlashA .7s var(--out) forwards}
-  .tv-flashes.on.b &{animation:tvFlashB .7s var(--out) forwards}
+.tv-flashes {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	pointer-events: none;
 }
-@keyframes tvFlashA{0%{opacity:1;background:rgb(from var(--accent) r g b/42%);box-shadow:0 0 0 2px rgb(from var(--accent) r g b/55%)}100%{opacity:0;background:rgb(from var(--accent) r g b/0%);box-shadow:0 0 0 6px rgb(from var(--accent) r g b/0%)}}
-@keyframes tvFlashB{0%{opacity:1;background:rgb(from var(--accent) r g b/42%);box-shadow:0 0 0 2px rgb(from var(--accent) r g b/55%)}100%{opacity:0;background:rgb(from var(--accent) r g b/0%);box-shadow:0 0 0 6px rgb(from var(--accent) r g b/0%)}}
-.tv-copied{position:absolute;z-index:5;display:none;align-items:center;gap:5px;height:22px;padding:0 9px 0 7px;border-radius:999px;
-  font:500 11.5px/1 var(--sans);letter-spacing:-.003em;white-space:nowrap;color:#fff;background:var(--accent);pointer-events:none;
-  box-shadow:0 6px 18px -6px rgb(from var(--accent) r g b/60%),inset 0 1px 0 rgba(255,255,255,.25);
-  .ico{width:12px;height:12px;stroke-width:1.8}
-  &.on{display:inline-flex;
-    &.a{animation:tvCopiedA .95s var(--out) forwards}
-    &.b{animation:tvCopiedB .95s var(--out) forwards}
-  }
+.tv-flash {
+	position: absolute;
+	border-radius: 3px;
+	opacity: 0;
+	.tv-flashes.on.a & {
+		animation: tvFlashA 0.7s var(--out) forwards;
+	}
+	.tv-flashes.on.b & {
+		animation: tvFlashB 0.7s var(--out) forwards;
+	}
 }
-@keyframes tvCopiedA{0%{opacity:.7;transform:translateY(5px) scale(.92)}14%{opacity:1;transform:translateY(0) scale(1)}72%{opacity:1;transform:translateY(-3px)}100%{opacity:0;transform:translateY(-9px)}}
-@keyframes tvCopiedB{0%{opacity:.7;transform:translateY(5px) scale(.92)}14%{opacity:1;transform:translateY(0) scale(1)}72%{opacity:1;transform:translateY(-3px)}100%{opacity:0;transform:translateY(-9px)}}
+@keyframes tvFlashA {
+	0% {
+		opacity: 1;
+		background: rgb(from var(--accent) r g b/42%);
+		box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/55%);
+	}
+	100% {
+		opacity: 0;
+		background: rgb(from var(--accent) r g b/0%);
+		box-shadow: 0 0 0 6px rgb(from var(--accent) r g b/0%);
+	}
+}
+@keyframes tvFlashB {
+	0% {
+		opacity: 1;
+		background: rgb(from var(--accent) r g b/42%);
+		box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/55%);
+	}
+	100% {
+		opacity: 0;
+		background: rgb(from var(--accent) r g b/0%);
+		box-shadow: 0 0 0 6px rgb(from var(--accent) r g b/0%);
+	}
+}
+.tv-copied {
+	position: absolute;
+	z-index: 5;
+	display: none;
+	align-items: center;
+	gap: 5px;
+	height: 22px;
+	padding: 0 9px 0 7px;
+	border-radius: 999px;
+	font: 500 11.5px/1 var(--sans);
+	letter-spacing: -0.003em;
+	white-space: nowrap;
+	color: #fff;
+	background: var(--accent);
+	pointer-events: none;
+	box-shadow:
+		0 6px 18px -6px rgb(from var(--accent) r g b/60%),
+		inset 0 1px 0 rgba(255, 255, 255, 0.25);
+	.ico {
+		width: 12px;
+		height: 12px;
+		stroke-width: 1.8;
+	}
+	&.on {
+		display: inline-flex;
+		&.a {
+			animation: tvCopiedA 0.95s var(--out) forwards;
+		}
+		&.b {
+			animation: tvCopiedB 0.95s var(--out) forwards;
+		}
+	}
+}
+@keyframes tvCopiedA {
+	0% {
+		opacity: 0.7;
+		transform: translateY(5px) scale(0.92);
+	}
+	14% {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+	72% {
+		opacity: 1;
+		transform: translateY(-3px);
+	}
+	100% {
+		opacity: 0;
+		transform: translateY(-9px);
+	}
+}
+@keyframes tvCopiedB {
+	0% {
+		opacity: 0.7;
+		transform: translateY(5px) scale(0.92);
+	}
+	14% {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+	72% {
+		opacity: 1;
+		transform: translateY(-3px);
+	}
+	100% {
+		opacity: 0;
+		transform: translateY(-9px);
+	}
+}
 
 /* ---------- native prompt bars (prompt.rs): a shell prompt's information
    line as chips over its row, left and right sides; a past prompt's bar is a
@@ -150,71 +552,246 @@
    size: the fit counts a shortened directory's characters at the cell width.
    .measure lays a bar out whole while the grid measures it; .cut drops a
    right-hand segment that doesn't fit. Tones set --pb-tone */
-.tv-pbars{position:absolute;inset:0;overflow:hidden;pointer-events:none}
-.tv-pb{position:absolute;left:0;display:flex;align-items:center;height:var(--tv-lh,17px);overflow:hidden;white-space:pre;
-  &.gone{display:none}
+.tv-pbars {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
 }
-.tv.covered .tv-pbars{visibility:hidden}
-.tv-pb-l,.tv-pb-r{display:flex;align-items:center;gap:6px}
-.tv-pb-l{flex:0 1 auto;min-width:0;overflow:hidden}
-.tv-pb-r{flex:none}
+.tv-pb {
+	position: absolute;
+	left: 0;
+	display: flex;
+	align-items: center;
+	height: var(--tv-lh, 17px);
+	overflow: hidden;
+	white-space: pre;
+	&.gone {
+		display: none;
+	}
+}
+.tv.covered .tv-pbars {
+	visibility: hidden;
+}
+.tv-pb-l,
+.tv-pb-r {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.tv-pb-l {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+}
+.tv-pb-r {
+	flex: none;
+}
 /* the air between the sides: at most the three cells prompt.rs keeps */
-.tv-pb-rule{flex:1 1 0;min-width:16px}
-.tv-pb.measure .tv-pb-l,.tv-pb.measure .tv-pb-chip{flex:none;overflow:visible}
-.tv-pb-chip{position:relative;display:flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;height:calc(var(--tv-lh,17px) - 2px);padding:0 7px;
-  border-radius:6px;overflow:hidden;color:var(--t2);background:var(--l1);--pb-tone:var(--t3);
-  &.cut{display:none}
-  .ico{flex:none;width:12px;height:12px;color:var(--pb-tone);
-    &.lock{width:11px;height:11px;margin-left:-1px;color:var(--t3)}
-  }
+.tv-pb-rule {
+	flex: 1 1 0;
+	min-width: 16px;
 }
-.tv-pb-t{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tv-pb.measure .tv-pb-l,
+.tv-pb.measure .tv-pb-chip {
+	flex: none;
+	overflow: visible;
+}
+.tv-pb-chip {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	flex: 0 1 auto;
+	min-width: 0;
+	height: calc(var(--tv-lh, 17px) - 2px);
+	padding: 0 7px;
+	border-radius: 6px;
+	overflow: hidden;
+	color: var(--t2);
+	background: var(--l1);
+	--pb-tone: var(--t3);
+	&.cut {
+		display: none;
+	}
+	.ico {
+		flex: none;
+		width: 12px;
+		height: 12px;
+		color: var(--pb-tone);
+		&.lock {
+			width: 11px;
+			height: 11px;
+			margin-left: -1px;
+			color: var(--t3);
+		}
+	}
+}
+.tv-pb-t {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 /* a row too narrow even for the shortened directory clips git first */
-.tv-pb-chip.k-dir{flex-shrink:0}
-.tv-pb-t .sp{margin-left:.6em}
-.tv-pb-chip{
-  &.t-accent,&.t-info{--pb-tone:var(--accent)}
-  &.t-success{--pb-tone:var(--ok)}
-  &.t-warning{--pb-tone:var(--warn)}
-  &.t-error{--pb-tone:var(--bad)}
-  &.t-pending,&.t-muted{--pb-tone:var(--t4);color:var(--t3)}
-  &.t-accent,&.t-info,&.t-success,&.t-warning,&.t-error{color:var(--pb-tone);background:none}
-  &.t-accent::before,&.t-info::before,&.t-success::before,&.t-warning::before,&.t-error::before{
-    content:"";position:absolute;inset:0;border-radius:inherit;background:var(--pb-tone);opacity:.1}
-  &.t-pending .tv-pb-t{animation:tvPbWait 1.4s steps(7) infinite}
+.tv-pb-chip.k-dir {
+	flex-shrink: 0;
 }
-@keyframes tvPbWait{50%{opacity:.45}}
+.tv-pb-t .sp {
+	margin-left: 0.6em;
+}
+.tv-pb-chip {
+	&.t-accent,
+	&.t-info {
+		--pb-tone: var(--accent);
+	}
+	&.t-success {
+		--pb-tone: var(--ok);
+	}
+	&.t-warning {
+		--pb-tone: var(--warn);
+	}
+	&.t-error {
+		--pb-tone: var(--bad);
+	}
+	&.t-pending,
+	&.t-muted {
+		--pb-tone: var(--t4);
+		color: var(--t3);
+	}
+	&.t-accent,
+	&.t-info,
+	&.t-success,
+	&.t-warning,
+	&.t-error {
+		color: var(--pb-tone);
+		background: none;
+	}
+	&.t-accent::before,
+	&.t-info::before,
+	&.t-success::before,
+	&.t-warning::before,
+	&.t-error::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		background: var(--pb-tone);
+		opacity: 0.1;
+	}
+	&.t-pending .tv-pb-t {
+		animation: tvPbWait 1.4s steps(7) infinite;
+	}
+}
+@keyframes tvPbWait {
+	50% {
+		opacity: 0.45;
+	}
+}
 /* the time of day is a fact, not a chip */
-.tv-pb-chip.k-time{padding:0 2px;background:none;color:var(--t3)}
+.tv-pb-chip.k-time {
+	padding: 0 2px;
+	background: none;
+	color: var(--t3);
+}
 /* spans: a directory reads dim up to its anchor; git counts carry their meaning */
-.tv-pb{
-  .s-path{color:var(--t3)}
-  .s-anchor,.s-branch{color:var(--t1)}
-  .s-strong{font-weight:700}
-  .s-tag,.s-commit,.s-ahead,.s-behind{color:var(--t2)}
-  .s-stash,.s-untracked,.s-muted{color:var(--t3)}
-  .s-staged{color:var(--ok)}
-  .s-modified{color:var(--warn)}
-  .s-conflicted,.s-action,.s-error{color:var(--bad)}
-  .s-num{font-variant-numeric:tabular-nums}
-  /* a past prompt: a hairline divider carrying the facts, dim, no fills */
-  &.past{
-    .tv-pb-l,.tv-pb-r{gap:12px}
-    .tv-pb-rule{min-width:0;height:1px;margin:0 10px;background:var(--l2)}
-    .tv-pb-chip{padding:0;gap:4px;background:none;color:var(--t4);--pb-tone:var(--t4);
-      &::before{display:none}
-      .ico{width:11px;height:11px}
-    }
-    .s-path,.s-branch,.s-tag,.s-commit,.s-ahead,.s-behind,.s-stash,.s-untracked,.s-staged,.s-modified{color:var(--t4)}
-    .s-anchor{color:var(--t3);font-weight:400}
-    .tv-pb-chip.t-error{color:var(--bad);--pb-tone:var(--bad)}
-  }
+.tv-pb {
+	.s-path {
+		color: var(--t3);
+	}
+	.s-anchor,
+	.s-branch {
+		color: var(--t1);
+	}
+	.s-strong {
+		font-weight: 700;
+	}
+	.s-tag,
+	.s-commit,
+	.s-ahead,
+	.s-behind {
+		color: var(--t2);
+	}
+	.s-stash,
+	.s-untracked,
+	.s-muted {
+		color: var(--t3);
+	}
+	.s-staged {
+		color: var(--ok);
+	}
+	.s-modified {
+		color: var(--warn);
+	}
+	.s-conflicted,
+	.s-action,
+	.s-error {
+		color: var(--bad);
+	}
+	.s-num {
+		font-variant-numeric: tabular-nums;
+	}
+	/* a past prompt: a hairline divider carrying the facts, dim, no fills */
+	&.past {
+		.tv-pb-l,
+		.tv-pb-r {
+			gap: 12px;
+		}
+		.tv-pb-rule {
+			min-width: 0;
+			height: 1px;
+			margin: 0 10px;
+			background: var(--l2);
+		}
+		.tv-pb-chip {
+			padding: 0;
+			gap: 4px;
+			background: none;
+			color: var(--t4);
+			--pb-tone: var(--t4);
+			&::before {
+				display: none;
+			}
+			.ico {
+				width: 11px;
+				height: 11px;
+			}
+		}
+		.s-path,
+		.s-branch,
+		.s-tag,
+		.s-commit,
+		.s-ahead,
+		.s-behind,
+		.s-stash,
+		.s-untracked,
+		.s-staged,
+		.s-modified {
+			color: var(--t4);
+		}
+		.s-anchor {
+			color: var(--t3);
+			font-weight: 400;
+		}
+		.tv-pb-chip.t-error {
+			color: var(--bad);
+			--pb-tone: var(--bad);
+		}
+	}
 }
 
 /* ---------- the find's current match, over the other marks */
-:root{--tv-hit:light-dark(rgba(245,177,61,.78),rgba(245,177,61,.6))}
+:root {
+	--tv-hit: light-dark(rgba(245, 177, 61, 0.78), rgba(245, 177, 61, 0.6));
+}
 /* reduced motion: the copy feedback holds still for its moment instead */
-@media (prefers-reduced-motion:reduce){
-  .tv-copied.on{animation:none!important;opacity:1}
-  .tv-flashes.on .tv-flash{animation:none!important;opacity:1;background:rgb(from var(--accent) r g b/28%)}
-  }
+@media (prefers-reduced-motion: reduce) {
+	.tv-copied.on {
+		animation: none !important;
+		opacity: 1;
+	}
+	.tv-flashes.on .tv-flash {
+		animation: none !important;
+		opacity: 1;
+		background: rgb(from var(--accent) r g b/28%);
+	}
+}

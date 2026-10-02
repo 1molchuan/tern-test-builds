@@ -1,24 +1,78 @@
 /* toast levels (ToastLevel), kit-only, after the page's sections */
-.toast{
-  &.info .ico{color:var(--accent)}
-  &.err .ico{color:var(--bad)}
-  &.err{box-shadow:0 0 0 1px light-dark(rgb(from var(--bad) r g b/35%),rgb(from var(--bad) r g b/40%)),0 18px 40px -14px light-dark(rgba(0,0,0,.3),rgba(0,0,0,.6))}
+.toast {
+	&.info .ico {
+		color: var(--accent);
+	}
+	&.err .ico {
+		color: var(--bad);
+	}
+	&.err {
+		box-shadow:
+			0 0 0 1px light-dark(rgb(from var(--bad) r g b/35%), rgb(from var(--bad) r g b/40%)),
+			0 18px 40px -14px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.6));
+	}
 }
 /* sized to its text: one 40px line, wrapping past 560px or the window (the
    page's fixed height clipped long notices and `left:50%` halved the room) */
-.toast{box-sizing:border-box;width:max-content;max-width:min(560px,calc(100vw - 32px));height:auto;min-height:40px;padding:10px 16px 10px 12px;line-height:20px;
-  .ico{flex:none;align-self:flex-start;margin-top:2px}
-  .mono{max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-    &:empty{display:none}
-  }
-  /* toast_click: the whole toast is the target */
-  &.click{cursor:pointer;
-    &:hover{box-shadow:0 0 0 1px var(--l3),0 18px 40px -14px rgba(0,0,0,.3)}
-  }
-  /* toast_action: one action button (Undo ⌘Z) */
-  .toast-act{display:inline-flex;align-items:center;gap:6px;height:26px;margin:-3px 0 -3px 4px;padding:0 10px;border:0;border-radius:8px;background:var(--l1);color:var(--accent);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;
-    &:hover{background:var(--l2)}
-    &:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-    kbd{font:inherit;font-size:11.5px;font-weight:500;color:var(--t3)}
-  }
+.toast {
+	box-sizing: border-box;
+	width: max-content;
+	max-width: min(560px, calc(100vw - 32px));
+	height: auto;
+	min-height: 40px;
+	padding: 10px 16px 10px 12px;
+	line-height: 20px;
+	.ico {
+		flex: none;
+		align-self: flex-start;
+		margin-top: 2px;
+	}
+	.mono {
+		max-width: 520px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		&:empty {
+			display: none;
+		}
+	}
+	/* toast_click: the whole toast is the target */
+	&.click {
+		cursor: pointer;
+		&:hover {
+			box-shadow:
+				0 0 0 1px var(--l3),
+				0 18px 40px -14px rgba(0, 0, 0, 0.3);
+		}
+	}
+	/* toast_action: one action button (Undo ⌘Z) */
+	.toast-act {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 26px;
+		margin: -3px 0 -3px 4px;
+		padding: 0 10px;
+		border: 0;
+		border-radius: 8px;
+		background: var(--l1);
+		color: var(--accent);
+		font: inherit;
+		font-size: 12.5px;
+		font-weight: 600;
+		cursor: pointer;
+		&:hover {
+			background: var(--l2);
+		}
+		&:focus-visible {
+			outline: 2px solid var(--accent);
+			outline-offset: 1px;
+		}
+		kbd {
+			font: inherit;
+			font-size: 11.5px;
+			font-weight: 500;
+			color: var(--t3);
+		}
+	}
 }
