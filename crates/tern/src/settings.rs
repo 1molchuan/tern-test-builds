@@ -686,8 +686,9 @@ pub enum ConfirmClose {
 	/// Never: closing is immediate.
 	Never,
 	/// When a program other than an idle shell would end (a command running,
-	/// an agent, an editor), as Terminal.app and iTerm2 do by default: idle
-	/// shells close at once, so only a stray ⌘W over real work asks.
+	/// an agent mid-turn, an editor), as Terminal.app and iTerm2 do by
+	/// default: idle shells and agents between turns close at once, so only a
+	/// stray ⌘W over real work asks.
 	#[default]
 	RunningPrograms,
 	/// Every time.

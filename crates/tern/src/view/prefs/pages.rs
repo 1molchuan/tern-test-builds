@@ -548,8 +548,8 @@ pub fn sessions(app: &mut Tern) {
 		sec,
 		"Confirm before closing",
 		"Closing a block, tab or session ends its programs. Running programs asks only when one \
-		 is busy (a command, an agent, an editor); idle shells close at once. A locked session \
-		 refuses to close either way.",
+		 is busy (a command, an agent mid-turn, an editor); idle shells and agents close at \
+		 once. A locked session refuses to close either way.",
 		&[
 			(ConfirmClose::Never, "Never"),
 			(ConfirmClose::RunningPrograms, "Running programs"),

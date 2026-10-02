@@ -232,15 +232,21 @@ impl Pane {
 	}
 
 	/// Whether closing it ends more than an idle shell: its program is alive
-	/// and runs a command, is an agent, or names itself something other
-	/// than a shell (an editor that set its title).
+	/// and runs a command or names itself something other than a shell (an
+	/// editor that set its title). A program that reports progress, and omp
+	/// (which clears it between turns, also before this window saw a
+	/// report), counts only while its progress is up: an agent that
+	/// finished its turn is idle.
 	pub fn runs_program(&self) -> bool {
-		self.body.is_program()
-			&& self.exited.is_none()
-			&& self.error.is_none()
-			&& (self.running.is_some()
-				|| self.command.is_some()
-				|| crate::program::Program::of(self) != crate::program::Program::Shell)
+		use program::Program;
+		if !self.body.is_program() || self.exited.is_some() || self.error.is_some() {
+			return false;
+		}
+		let program = Program::of(self);
+		if self.reports || program == Program::Omp {
+			return self.progress.is_some();
+		}
+		self.running.is_some() || self.command.is_some() || program != Program::Shell
 	}
 
 	/// A browser block's page.
@@ -2707,6 +2713,22 @@ mod tests {
 	/// A session whose shells never start (no wake).
 	fn session() -> Session {
 		Session::new(Settings::default(), PathBuf::from("/tmp"), true)
+	}
+
+	#[test]
+	fn an_agent_guards_closing_only_mid_turn() {
+		let running = |line: &str| Some(Running { line: line.into(), started: Instant::now() });
+		let mut omp = Pane::new(1, PathBuf::from("/tmp"), Some(String::from("omp")));
+		omp.running = running("omp");
+		assert!(!omp.runs_program(), "omp between turns, before any report");
+		omp.progress = Some((ProgressState::Indeterminate, 0));
+		assert!(omp.runs_program(), "omp mid-turn");
+
+		let mut build = Pane::new(2, PathBuf::from("/tmp"), None);
+		build.running = running("sleep 100");
+		assert!(build.runs_program(), "a command that never reports");
+		build.reports = true;
+		assert!(!build.runs_program(), "a reporting command with its progress cleared");
 	}
 
 	#[test]
