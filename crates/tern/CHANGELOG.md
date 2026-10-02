@@ -27,6 +27,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Fixed clicking a screen block's toolbar or the card over it (connecting, a missing permission, an error) not focusing the block: it stayed unhighlighted and the keys went nowhere. A press anywhere in a screen block now focuses it and sends the keys to its host, the toolbar's buttons included
 - Fixed Tern on Windows lagging and taking keys and clicks late while anything animated or output streamed: with VSync on (the default since 0.2.7) a frame no longer waits for the display on the window's thread, and input waiting in the queue now goes ahead of the next frame and of background wakes
 - Fixed changing a setting holding up the window while settings.json was written (slowest on Windows, where a virus scanner checks every new file): the file is now written in the background, and a write that fails still shows as a toast
 - Fixed Tern on Windows flashing a console window for every git command it ran in the background, a burst of them when the palette or the session switcher opened in a git checkout and whenever a git block refreshed

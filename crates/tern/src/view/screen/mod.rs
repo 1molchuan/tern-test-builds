@@ -49,7 +49,7 @@ use stencil_screen::{
 	Display, Failure, FailureKind, Mirror, Os, Region,
 	proto::{Cursor, Event, Open, Request},
 };
-use stencil_ui::{Component, EventKind, ImageKey, NodeId, Ui, gfx, ui};
+use stencil_ui::{Component, Event as UiEvent, EventKind, ImageKey, NodeId, Ui, gfx, ui};
 use web_time::Instant;
 
 use self::paint::{Scene, Shape};
@@ -288,7 +288,8 @@ impl ScreenView {
 /// Mounts screen block `id`'s view into its pane body.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> ScreenView {
 	let r = ui!(ui, body =>
-		<div class="tn-screen" role="region" aria-label="Screen">
+		<div class="tn-screen" role="region" aria-label="Screen"
+			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}>
 			<div class="sc-bar">
 				<button ref=pick class="btn sm quiet sc-pick" aria-haspopup="menu" title="Display"
 					on:click={move |app: &mut Tern, ev| display_menu(app, id, ev.current)}>
@@ -368,6 +369,20 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 		fit_at: f64::NEG_INFINITY,
 		held: input::Held::default(),
 		face: None,
+	}
+}
+
+/// A press anywhere in block `id` (the canvas, its toolbar, a card): the
+/// block takes focus and its input keeps the keys, so they go on to the
+/// host whatever was pressed (the toolbar's buttons still click).
+fn pressed(app: &mut Tern, id: u64, ev: &mut UiEvent) {
+	if app.session.focus_id() != Some(id) {
+		app.session.focus(id);
+		app.render();
+	}
+	if let Some(view) = app.stage.screen(id) {
+		app.ui.focus(view.input);
+		ev.keep_focus();
 	}
 }
 

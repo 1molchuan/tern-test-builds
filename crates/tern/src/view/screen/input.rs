@@ -139,21 +139,17 @@ fn follow(ui: &mut Ui<Tern>, view: &ScreenView, local: Option<[f32; 2]>) {
 	ui.mark_paint(view.canvas);
 }
 
-/// A press on block `id`'s canvas: the block takes the keys; with control
-/// on, a press over the frame goes to the host (captured until every
-/// button is up) and stays from the pane's own handlers.
+/// A press on block `id`'s canvas: the block takes the keys
+/// ([`super::pressed`]); with control on, a press over the frame goes to
+/// the host (captured until every button is up) and stays from the pane's
+/// own handlers.
 pub fn pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
-	if app.session.focus_id() != Some(id) {
-		app.session.focus(id);
-		app.render();
-	}
+	super::pressed(app, id, ev);
 	let control = block_of(app, id).control;
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
 	};
-	ui.focus(view.input);
-	ev.keep_focus();
 	if !view.live(control) {
 		return;
 	}
