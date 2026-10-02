@@ -56,9 +56,8 @@ impl Pane {
 		let ui = &mut app.ui;
 		stencil_kit::install(ui);
 		// As the hosts do: the grid's sheet lays out the mini terminals.
-		let (name, css) = stencil_termview::SHEET;
-		assert!(ui.add_sheet(name, css, 10_100).is_empty());
-		stencil_surface::add_sheets(ui);
+		stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
+		stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
 		ui.set_viewport(800.0, 600.0, 1.0);
 		let body = ui.body();
 		let host = |ui: &mut Ui<App>| {
@@ -208,7 +207,10 @@ fn apc(verb: &str, body: &Value) -> Vec<u8> {
 
 #[test]
 fn stylesheets_parse() {
-	stencil_surface::add_sheets(&mut Ui::<()>::new());
+	for &(name, css) in stencil_surface::SHEETS {
+		let (_, errors) = stencil_ui::css::parse_stylesheet(css, name);
+		assert!(errors.is_empty(), "{name}: {errors:?}");
+	}
 }
 
 #[test]
@@ -557,7 +559,6 @@ fn blocks_scrolled_back_into_the_window_skip_their_arrival() {
 		"arrival.css",
 		"@keyframes arrive{from{opacity:0}}
 		 .sf-main>[data-role=probe]{animation:arrive 1s both}",
-		stencil_surface::END_LINE + 1,
 	);
 	let block = |i: usize| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}"), "role": "probe"}});
 	let blocks: Vec<Value> = (0..200).map(block).collect();
@@ -596,7 +597,6 @@ fn a_moved_node_keeps_its_element_and_its_arrival_does_not_replay() {
 		"arrival.css",
 		"@keyframes arrive{from{opacity:0}}
 		 [data-role=probe]{animation:arrive 1s both}",
-		stencil_surface::END_LINE + 1,
 	);
 	let opacity = |pane: &mut Pane, el: NodeId| {
 		pane.app.ui.flush();
@@ -684,7 +684,6 @@ fn windowing_preserves_transcript_extent_and_settles_at_the_tail() {
 			"windowing.css",
 			".sf-main>[data-role=probe]{height:52px;margin:3px 0 5px}
 			 .sf-main>[data-role=probe]:first-child{margin-top:0}",
-			stencil_surface::END_LINE + 1,
 		);
 		let blocks: Vec<Value> = (0..80)
 			.map(|i| {

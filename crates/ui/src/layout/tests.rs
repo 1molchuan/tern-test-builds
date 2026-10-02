@@ -5,9 +5,9 @@ use crate::{Document, NodeId, Tag};
 /// A document with `css` registered, `html,body` margin-free.
 fn doc(css: &str) -> Document {
 	let mut doc = Document::new();
-	let errors = doc.add_sheet("base.css", "html,body{margin:0} *{box-sizing:border-box}", 0);
+	let errors = doc.add_sheet("base.css", "html,body{margin:0} *{box-sizing:border-box}");
 	assert!(errors.is_empty(), "{errors:?}");
-	let errors = doc.add_sheet("test.css", css, 100);
+	let errors = doc.add_sheet("test.css", css);
 	assert!(errors.is_empty(), "{errors:?}");
 	doc
 }
@@ -113,7 +113,7 @@ fn zero_fr_rows_collapse_accordion() {
 	assert_eq!(rect(&d, wrap)[3], 0.0);
 	assert_eq!(d.scroll_size(wrap)[1], 100.0);
 	d.add_class(acc, "open");
-	d.add_sheet("open.css", ".acc.open{grid-template-rows:1fr}", 200);
+	d.add_sheet("open.css", ".acc.open{grid-template-rows:1fr}");
 	d.flush();
 	assert_eq!(rect(&d, acc)[3], 100.0);
 }

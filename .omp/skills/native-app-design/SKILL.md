@@ -121,8 +121,8 @@ Design both; verify both. Light is default in the canvas app; Reel and Tern foll
 
 - Views are retained: mount once with `ui!`, keep refs, and on `sync` rebuild only what changed (keep a `shown` key per region; compare, early-return). Big lists (graphs, diffs, file trees, terminals) are virtualized: spacer + a pool of absolutely positioned rows refilled on scroll/resize.
 - State lives outside the DOM (an app/session struct); handlers mutate state then call `render()`; background threads only queue results and wake the window.
-- One stylesheet per region in the app's `styles/`, loaded after kit sheets (order key ≥ 10 000) so equal specificity wins; prefix classes per region (`kg-`, `ki-`…) and reuse kit class names where the kit already styles them.
-- The CSS engine is a subset: no `:disabled`/`:checked`, no sibling combinators (`+`, `~`), no `resize` — use classes and `[attr]`. A stylesheet parse test per app catches unsupported syntax (`stylesheets_parse`).
+- One stylesheet per region in the app's `styles/`, added after kit's sheets (`stencil_kit::add_sheets`): the cascade orders sheets as they are added, so equal specificity wins for the later one; prefix classes per region (`kg-`, `ki-`…) and reuse kit class names where the kit already styles them.
+- The CSS engine is a subset: no `:disabled`/`:checked`, no `~` combinator, no `resize` — use classes and `[attr]`. CSS Nesting works (`&`, relative `> .x`, nested `@media`) and flattens at parse time; write the region's prefix once instead of on every rule. A stylesheet parse test per app catches unsupported syntax (`stylesheets_parse`).
 - Icons come from `crates/icons/svg/*.svg` (16×16, stroke `currentColor` 1.45, round caps/joins); add missing ones there (kebab-case file → `<i:name/>`), don't inline SVG in views.
 
 ## 10. App entrypoint: one macro, one runtime

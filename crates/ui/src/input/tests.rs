@@ -257,11 +257,7 @@ fn hover_restyles_only_elements_a_hover_rule_can_match() {
 	let mut app = app();
 	assert!(
 		app.ui
-			.add_sheet(
-				"hover.css",
-				".btn:hover { opacity: .5 } [data-role=go]:hover { opacity: .25 }",
-				0
-			)
+			.add_sheet("hover.css", ".btn:hover { opacity: .5 } [data-role=go]:hover { opacity: .25 }",)
 			.is_empty()
 	);
 	let body = app.ui.body();
@@ -354,7 +350,6 @@ fn hover_hit_tests_only_where_content_moved() {
 		.pane{position:absolute;top:0;width:100px;height:100px;overflow:hidden}
 		.far{left:200px;overflow:auto}
 		.row{height:30px}",
-		0,
 	);
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
@@ -1018,7 +1013,7 @@ fn tab_moves_focus_in_tree_order() {
 fn textarea_app(css: &str) -> (App, NodeId) {
 	let mut app = app();
 	let sheet = format!("html,body{{margin:0}}textarea{{padding:0;border:0;{css}}}");
-	let errors = app.ui.add_sheet("textarea.css", &sheet, 0);
+	let errors = app.ui.add_sheet("textarea.css", &sheet);
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let area = el(&mut app, body, Tag::Textarea);
@@ -1349,7 +1344,7 @@ fn scroller_app(css: &str) -> (App, NodeId, Vec<NodeId>) {
 	let mut app = app();
 	let sheet =
 		format!("html,body{{margin:0}}.s{{height:100px;overflow-y:auto}}.i{{height:100px}}{css}");
-	let errors = app.ui.add_sheet("scroll.css", &sheet, 0);
+	let errors = app.ui.add_sheet("scroll.css", &sheet);
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let s = el(&mut app, body, Tag::Div);
@@ -1609,7 +1604,7 @@ fn a_vertical_wheel_scrolls_the_page_past_a_wide_box() {
 #[test]
 fn double_click_on_an_inline_element_selects_its_word() {
 	let mut app = app();
-	let errors = app.ui.add_sheet("select.css", "html,body{margin:0}", 0);
+	let errors = app.ui.add_sheet("select.css", "html,body{margin:0}");
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let block = el(&mut app, body, Tag::Div);
@@ -1714,7 +1709,6 @@ fn a_drag_beside_nested_blocks_selects_up_to_the_line_level_with_it() {
 	let errors = app.ui.add_sheet(
 		"select.css",
 		"html,body{margin:0;font:16px/20px sans-serif}p{margin:0}.nested{margin-left:40px}",
-		0,
 	);
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
@@ -1817,7 +1811,7 @@ fn a_copied_table_is_tab_separated_rows() {
 #[test]
 fn a_copied_formula_is_its_source() {
 	let mut app = app();
-	let errors = app.ui.add_sheet("math.css", ".block{display:block}", 0);
+	let errors = app.ui.add_sheet("math.css", ".block{display:block}");
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let p = el(&mut app, body, Tag::P);
@@ -1843,7 +1837,7 @@ fn grip_app(css: &str) -> (App, NodeId) {
 	let mut app = app();
 	let errors = app
 		.ui
-		.add_sheet("grip.css", &format!("html,body{{margin:0}}{css}"), 0);
+		.add_sheet("grip.css", &format!("html,body{{margin:0}}{css}"));
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let grip = el(&mut app, body, Tag::Div);
@@ -2805,11 +2799,9 @@ fn a_press_on_an_overlay_scrollbar_drags_its_thumb() {
 #[test]
 fn a_selection_drag_past_a_scroller_edge_autoscrolls_it() {
 	let mut app = app();
-	let errors = app.ui.add_sheet(
-		"auto.css",
-		"html,body{margin:0}.p{width:100px;overflow-x:auto;white-space:pre}",
-		0,
-	);
+	let errors = app
+		.ui
+		.add_sheet("auto.css", "html,body{margin:0}.p{width:100px;overflow-x:auto;white-space:pre}");
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let p = el(&mut app, body, Tag::Div);

@@ -25,7 +25,7 @@ fn ui_of(app: &mut App) -> &mut Ui<App> {
 fn app() -> App {
 	let mut ui = Ui::new();
 	let css = "html, body { margin: 0 } .scroll { height: 40px; overflow: auto }";
-	let errors = ui.add_sheet("base.css", css, 0);
+	let errors = ui.add_sheet("base.css", css);
 	assert!(errors.is_empty(), "{errors:?}");
 	App { ui, log: Vec::new() }
 }

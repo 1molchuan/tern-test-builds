@@ -21,7 +21,7 @@ use crate::{
 /// A document with one author sheet (asserting it parses cleanly).
 fn doc_with(css: &str) -> Document {
 	let mut doc = Document::new();
-	let errors = doc.add_sheet("test.css", css, 0);
+	let errors = doc.add_sheet("test.css", css);
 	assert!(errors.is_empty(), "{errors:?}");
 	doc
 }
@@ -97,8 +97,8 @@ fn specificity_order_inline_and_important() {
 #[test]
 fn sheets_replace_and_drop() {
 	let mut doc = Document::new();
-	doc.add_sheet("base.css", ".a{color:rgb(1,0,0)}", 0);
-	doc.add_sheet("patch.css", ".a{color:rgb(2,0,0)}", 0);
+	doc.add_sheet("base.css", ".a{color:rgb(1,0,0)}");
+	doc.add_sheet("patch.css", ".a{color:rgb(2,0,0)}");
 	let body = doc.body();
 	let a = el(&mut doc, body, Tag::Div, "a");
 	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 2, "patch registered last");
@@ -111,19 +111,66 @@ fn sheets_replace_and_drop() {
 
 	// Replacing swaps the rules under the same name.
 	assert!(
-		doc.replace_sheet("patch.css", ".a{color:rgb(3,0,0)}", 0)
+		doc.replace_sheet("patch.css", ".a{color:rgb(3,0,0)}")
 			.is_empty()
 	);
 	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 3);
 
 	// A replacement that no longer matches drops the old rule entirely.
-	doc.replace_sheet("patch.css", ".b{color:rgb(4,0,0)}", 0);
+	doc.replace_sheet("patch.css", ".b{color:rgb(4,0,0)}");
 	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 1, "back to base");
 
 	// Dropping the patch leaves the base sheet's rule, and is idempotent.
 	assert_eq!(doc.remove_sheet("patch.css"), 1);
 	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 1);
 	assert_eq!(doc.remove_sheet("patch.css"), 0);
+}
+
+#[test]
+fn later_sheets_win_ties_wherever_their_rules_sit() {
+	let mut doc = Document::new();
+	doc.add_sheet("first.css", "\n\n\n\n.a{color:rgb(1,0,0)}");
+	doc.add_sheet("second.css", ".a{color:rgb(2,0,0)}");
+	doc.add_sheet("third.css", ".x{color:rgb(9,0,0)}");
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "a");
+	assert_eq!(
+		rgba(style(&mut doc, a).color(Property::Color))[0],
+		2,
+		"the later sheet wins although its rule is on an earlier line"
+	);
+
+	// Restyling a sheet keeps its place: the first sheet still loses.
+	doc.replace_sheet("first.css", ".a{color:rgb(3,0,0)}");
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 2);
+	let names: Vec<_> = doc.sheets().into_iter().map(|(name, _)| name).collect();
+	assert_eq!(names, ["ua.css", "first.css", "second.css", "third.css"]);
+
+	// A new name goes after every sheet, and specificity still comes first.
+	doc.replace_sheet("patch.css", ".a{color:rgb(4,0,0)}");
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 4);
+	doc.replace_sheet("first.css", "div.a{color:rgb(5,0,0)}");
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 5);
+}
+
+#[test]
+fn nested_rules_cascade_like_their_flat_selectors() {
+	let mut doc = Document::new();
+	doc.add_sheet(
+		"t.css",
+		".card{color:rgb(1,0,0);&.on{color:rgb(2,0,0)}.title{color:rgb(3,0,0)}color:rgb(4,0,0)}",
+	);
+	let body = doc.body();
+	let card = el(&mut doc, body, Tag::Div, "card");
+	let title = el(&mut doc, card, Tag::Span, "title");
+	assert_eq!(rgba(style(&mut doc, title).color(Property::Color))[0], 3);
+	assert_eq!(
+		rgba(style(&mut doc, card).color(Property::Color))[0],
+		4,
+		"the trailing declaration comes after the first"
+	);
+	doc.add_class(card, "on");
+	assert_eq!(rgba(style(&mut doc, card).color(Property::Color))[0], 2, "`&.on` outranks `.card`");
 }
 
 #[test]
@@ -212,7 +259,7 @@ fn font_smoothing_inherits_and_maps() {
 	);
 	assert_eq!(smoothing(&mut doc, under_none), text::FontSmoothing::None);
 	assert_eq!(smoothing(&mut doc, sub), text::FontSmoothing::Auto, "no LCD text on macOS");
-	let errors = doc.add_sheet("bad.css", ".sub{-webkit-font-smoothing:grayscale}", 0);
+	let errors = doc.add_sheet("bad.css", ".sub{-webkit-font-smoothing:grayscale}");
 	assert_eq!(errors.len(), 1, "grayscale is not a -webkit-font-smoothing value");
 	assert_eq!(smoothing(&mut doc, sub), text::FontSmoothing::Auto);
 }
@@ -497,7 +544,7 @@ fn first_child_follows_removal() {
 #[test]
 fn page_stylesheet_styles_nav_row() {
 	let mut doc = Document::new();
-	let errors = doc.add_sheet("page.css", include_str!("../../../css/tests/fixtures/page.css"), 0);
+	let errors = doc.add_sheet("page.css", include_str!("../../../css/tests/fixtures/page.css"));
 	assert!(errors.is_empty(), "{errors:?}");
 	assert!(doc.styles.keyframes("segIn").is_some());
 	let body = doc.body();

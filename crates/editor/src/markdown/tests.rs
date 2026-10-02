@@ -91,7 +91,7 @@ fn app(text: &str) -> App {
 	let mut app = App { ui: Ui::new(), ed: None, doc };
 	stencil_kit::install(&mut app.ui);
 	for (name, css) in crate::SHEETS {
-		let errors = app.ui.add_sheet(name, css, 0);
+		let errors = app.ui.add_sheet(name, css);
 		assert!(errors.is_empty(), "{name}: {errors:?}");
 	}
 	app.ui.set_viewport(1280.0, 800.0, 2.0);

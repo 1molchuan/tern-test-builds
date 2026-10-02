@@ -1,4 +1,4 @@
-/* @kit L800: docked tree (Tree, TreePane) and html.side-docked, kit-only */
+/* docked tree (Tree, TreePane) and html.side-docked, kit-only */
 /* tree: 24px rows, 14px per level; --d is the node depth (inherited by its row and its children group) */
 .tree{display:flex;flex-direction:column;padding:6px 0}
 .tree-node{--d:0;display:flex;flex-direction:column;flex:none}

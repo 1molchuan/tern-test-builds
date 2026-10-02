@@ -1,4 +1,4 @@
-/* @kit L1500: browser views (BrowserView), kit-only: a slim toolbar (back, forward, reload, the address field, open in the default browser) over the page area, where the window's web view sits; the card under it shows the page's title and address (all a headless shot has), and a loading bar runs under the toolbar */
+/* browser views (BrowserView), kit-only: a slim toolbar (back, forward, reload, the address field, open in the default browser) over the page area, where the window's web view sits; the card under it shows the page's title and address (all a headless shot has), and a loading bar runs under the toolbar */
 .kit-web{position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--panel)}
 .kit-web-bar{flex:none;display:flex;align-items:center;gap:4px;height:34px;padding:0 6px;box-shadow:inset 0 -1px 0 var(--l1)}
 .kit-web-btn{width:26px;height:26px;border-radius:7px;flex:none}

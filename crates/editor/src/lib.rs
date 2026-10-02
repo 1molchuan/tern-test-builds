@@ -28,8 +28,8 @@ pub use host::{
 pub use kind::{Kind, Mode, SNIFF_LEN};
 pub use media::{ImageFacts, ImageView, Zoom};
 
-/// The views' stylesheets `(name, css)`, in cascade order; hosts load them
-/// after the kit's (Tern: with its own sheets).
+/// The views' stylesheets `(name, css)`, in cascade order; hosts add them
+/// after kit's (Tern: after its own).
 pub const SHEETS: &[(&str, &str)] = &[
 	("file.css", include_str!("../styles/file.css")),
 	("media.css", include_str!("../styles/media.css")),

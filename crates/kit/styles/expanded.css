@@ -1,4 +1,3 @@
-/* @source L452 */
 /* ============ expanded surface (in place) ============ */
 #xp-dim{position:absolute;inset:0;z-index:55;background:var(--dim);-webkit-backdrop-filter:blur(3px) saturate(1.1);backdrop-filter:blur(3px) saturate(1.1);opacity:0;pointer-events:none;transition:opacity .55s var(--out)}
 #v-canvas.xp-open #xp-dim{opacity:1;pointer-events:auto}

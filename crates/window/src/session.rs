@@ -1729,7 +1729,7 @@ mod tests {
 
 		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
 			let mut ui = Ui::new();
-			ui.add_sheet("board.css", "div{height:50px}", 0);
+			ui.add_sheet("board.css", "div{height:50px}");
 			let body = ui.body();
 			let mut div = |class: &str| {
 				let node = ui.create(stencil_ui::Tag::Div);
@@ -1830,7 +1830,7 @@ mod tests {
 
 		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
 			let mut ui = Ui::new();
-			ui.add_sheet("page.css", "body{margin:0}.page{height:80px}", 0);
+			ui.add_sheet("page.css", "body{margin:0}.page{height:80px}");
 			let body = ui.body();
 			let mut div = |parent, class: &str| {
 				let node = ui.create(stencil_ui::Tag::Div);
@@ -1923,7 +1923,7 @@ mod tests {
 
 		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
 			let mut ui = Ui::new();
-			ui.add_sheet("pad.css", "body{margin:0}div{height:80px}", 0);
+			ui.add_sheet("pad.css", "body{margin:0}div{height:80px}");
 			let pad = ui.create(stencil_ui::Tag::Div);
 			let body = ui.body();
 			ui.append(body, pad);
@@ -2016,7 +2016,7 @@ mod tests {
 
 		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
 			let mut ui = Ui::new();
-			ui.add_sheet("desk.css", "div{height:50px}", 0);
+			ui.add_sheet("desk.css", "div{height:50px}");
 			let body = ui.body();
 			let mut div = |class: &str| {
 				let node = ui.create(stencil_ui::Tag::Div);
@@ -2155,7 +2155,7 @@ mod tests {
 
 		fn boot(args: &[String], _: Mode) -> Result<Self, String> {
 			let mut ui = Ui::new();
-			ui.add_sheet("launcher.css", "div{height:50px}", 0);
+			ui.add_sheet("launcher.css", "div{height:50px}");
 			let body = ui.body();
 			let mut div = |class: &str| {
 				let node = ui.create(stencil_ui::Tag::Div);

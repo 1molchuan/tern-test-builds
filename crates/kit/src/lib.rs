@@ -2,9 +2,9 @@
 //! built on `stencil-ui`, and code syntax highlighting ([`highlight`]).
 //!
 //! [`install`] prepares a [`Ui`] with the design system: the `@font-face`
-//! fonts, the theme tokens and component stylesheet sections in source order,
-//! and the light theme on `:root`. Apps add their own sections on top with
-//! [`add_sheets`].
+//! fonts, the theme tokens and component stylesheets in cascade order, and
+//! the light theme on `:root`. Apps add their own sheets after it with
+//! [`add_sheets`]; the cascade orders sheets as they are added.
 //!
 //! [`browser::BrowserView`] embeds web pages: a toolbar over an element the
 //! window's native web view fills (`stencil-window` drives the view; apps
@@ -27,7 +27,7 @@ mod theme;
 
 pub use components::*;
 pub use fonts::register as register_fonts;
-pub use sheets::{SHEETS, Sheet, add_sheets};
+pub use sheets::{SHEETS, add_sheets};
 use stencil_ui::Ui;
 pub use theme::Theme;
 
@@ -37,11 +37,20 @@ pub use theme::Theme;
 /// # Panics
 /// If a font file is missing or unreadable (see [`assets::read`]).
 pub fn install<A: 'static>(ui: &mut Ui<A>) {
+	install_with(ui, SHEETS);
+}
+
+/// [`install`] with `sheets` in place of [`SHEETS`], for a page whose own
+/// sheets sit between kit's in the cascade; `sheets` holds kit's too.
+///
+/// # Panics
+/// If a font file is missing or unreadable (see [`assets::read`]).
+pub fn install_with<A: 'static>(ui: &mut Ui<A>, sheets: &[(&str, &str)]) {
 	let _span = tracing::debug_span!("install_kit").entered();
 	if let Err(err) = fonts::register(&mut ui.fonts) {
 		panic!("stencil-kit: cannot load the page fonts (set STENCIL_ASSETS): {err}");
 	}
-	add_sheets(ui, SHEETS);
+	add_sheets(ui, sheets);
 	Theme::Light.apply(ui);
 }
 

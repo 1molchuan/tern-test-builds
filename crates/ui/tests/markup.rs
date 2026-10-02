@@ -97,7 +97,6 @@ fn footer_and_kbd_tags_with_ua_styles_and_text_transform() {
 	let _ = ui.add_sheet(
 		"t.css",
 		"body{margin:0;font:12px sans-serif} .up{text-transform:uppercase} kbd{border:1px solid}",
-		0,
 	);
 	let body = ui.body();
 	let r = ui!(&mut ui, body =>

@@ -143,12 +143,12 @@ fn mount(rows: usize, cols: usize, loaded: Range<usize>) -> App {
 	};
 	let errors = app
 		.ui
-		.add_sheet("grid.css", include_str!("../../../styles/grid.css"), 0);
+		.add_sheet("grid.css", include_str!("../../../styles/grid.css"));
 	assert!(errors.is_empty(), "{errors:?}");
 	// kit's theme.css reset.
 	let errors = app
 		.ui
-		.add_sheet("reset.css", "*,*::before,*::after{box-sizing:border-box}", 0);
+		.add_sheet("reset.css", "*,*::before,*::after{box-sizing:border-box}");
 	assert!(errors.is_empty(), "{errors:?}");
 	app.ui.set_viewport(600.0, 300.0, 1.0);
 	let body = app.ui.body();

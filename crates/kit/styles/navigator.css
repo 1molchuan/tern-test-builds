@@ -1,4 +1,4 @@
-/* @kit L900: navigator sidebar (Navigator) and its rail morph, kit-only */
+/* navigator sidebar (Navigator) and its rail morph, kit-only */
 /* host: the shell's #sidebar; the navigator clips to it while the host's width springs */
 #sidebar.nv-host{padding:0;gap:0;overflow:hidden;transition:none}
 html.nv-rail{--side:56px}

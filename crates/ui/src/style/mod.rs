@@ -399,8 +399,8 @@ pub struct Styles {
 	index:            RuleIndex,
 	/// `@keyframes` by name (later definitions win).
 	keyframes:        FxHashMap<String, css::Keyframes>,
-	/// Author sheets in registration order (the user-agent sheet first),
-	/// each with the rules and keyframes it filed so it can be dropped.
+	/// Sheets in cascade order (the user-agent sheet first), each with the
+	/// rules and keyframes it filed so it can be dropped.
 	sheets:           Vec<SheetRecord>,
 	/// What selectors test, for invalidation.
 	deps:             AncestorDeps,
@@ -412,7 +412,7 @@ pub struct Styles {
 	uses_siblings:    bool,
 	/// Some selector uses `:empty`.
 	uses_empty:       bool,
-	/// Sheets registered so far (UA included).
+	/// Cascade slots handed out so far (UA included).
 	sheet_count:      u32,
 	/// The next restyle re-matches and recomputes everything.
 	full:             bool,

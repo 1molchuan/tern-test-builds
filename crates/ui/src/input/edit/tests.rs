@@ -28,9 +28,9 @@ const EDITOR: EditContext = EditContext { multiline: true, read_only: false };
 /// handling what reaches it); the div is focused.
 fn editor(context: EditContext) -> (App, NodeId, NodeId) {
 	let mut app = App { ui: Ui::new(), got: Vec::new(), keys: Vec::new() };
-	let errors =
-		app.ui
-			.add_sheet("t.css", "html, body { margin: 0 } div { width: 200px; height: 100px }", 0);
+	let errors = app
+		.ui
+		.add_sheet("t.css", "html, body { margin: 0 } div { width: 200px; height: 100px }");
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let field = app.ui.create(Tag::Input);
@@ -370,7 +370,7 @@ fn prose() -> (App, NodeId, NodeId) {
 	let mut app = App { ui: Ui::new(), got: Vec::new(), keys: Vec::new() };
 	let css =
 		"html, body { margin: 0 } p { margin: 0 0 10px 20px; font-size: 16px; line-height: 20px }";
-	let errors = app.ui.add_sheet("t.css", css, 0);
+	let errors = app.ui.add_sheet("t.css", css);
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = app.ui.body();
 	let mut texts = [body; 2];

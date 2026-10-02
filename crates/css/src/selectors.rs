@@ -1,6 +1,10 @@
 //! Selector model: compound selectors joined by descendant/child/sibling
 //! combinators, an optional trailing pseudo-element, and Selectors 4
 //! specificity.
+//!
+//! Selectors of nested rules ([`nested_selector_list`]) resolve `&` against
+//! the enclosing rule's selectors here, so everything downstream sees plain
+//! complex selectors.
 
 use cssparser::{Parser, Token};
 
@@ -230,6 +234,16 @@ impl Compound {
 	}
 }
 
+/// Adds two `(ids, classes, types)` specificities.
+const fn add((a, b, c): (u32, u32, u32), (x, y, z): (u32, u32, u32)) -> (u32, u32, u32) {
+	(a + x, b + y, c + z)
+}
+
+/// Unpacks [`pack_specificity`].
+const fn unpack(packed: u32) -> (u32, u32, u32) {
+	(packed >> 20, (packed >> 10) & 1023, packed & 1023)
+}
+
 /// Saturating `usize` to `u32`.
 fn count(n: usize) -> u32 {
 	u32::try_from(n).unwrap_or(u32::MAX)
@@ -277,18 +291,185 @@ pub fn parse_selectors(src: &str) -> Result<Vec<Selector>, ParseError> {
 
 /// Parses a comma-separated selector list.
 pub fn selector_list(input: &mut Parser<'_>) -> PResult<Vec<Selector>> {
-	input.parse_comma_separated(complex)
+	input.parse_comma_separated(|i| {
+		let draft = draft(i, false)?;
+		let specificity = pack_specificity(draft.own_specificity());
+		let parts = draft
+			.parts
+			.into_iter()
+			.map(|(c, compound, _)| (c, compound))
+			.collect();
+		Ok(Selector { parts, pseudo_element: draft.pseudo_element, specificity })
+	})
 }
 
-/// Parses one complex selector.
-fn complex(input: &mut Parser<'_>) -> PResult<Selector> {
+/// Parses a nested rule's selector list against `parents`, the enclosing
+/// rule's selectors, as CSS Nesting reads it: `&` is the parent (`&.on`,
+/// `.ctx &`, `& + &`), a selector without one is relative to it (`.x` is
+/// `& .x`, `> .x` is `& > .x`).
+///
+/// Each `&` expands to every parent selector in turn (a selector with two
+/// `&` under two parents yields four). Specificity follows the spec rather
+/// than the expansion: each `&` counts as the most specific parent, as
+/// `:is(<parents>)` would. Matching follows the expansion, which differs from
+/// `:is()` only when `&` stands after a combinator for a parent of several
+/// compounds (`.ctx &` under `.a .b` requires `.ctx` above `.a`).
+///
+/// # Errors
+/// Syntax errors; a parent with a pseudo-element (`&` cannot stand for one);
+/// a selector that starts with a combinator and also holds `&`.
+pub fn nested_selector_list(
+	input: &mut Parser<'_>,
+	parents: &[Selector],
+) -> PResult<Vec<Selector>> {
+	if parents.iter().any(|p| p.pseudo_element.is_some()) {
+		return invalid("rules cannot nest inside a pseudo-element's rule");
+	}
+	let drafts = input.parse_comma_separated(|i| draft(i, true))?;
+	let amp = unpack(parents.iter().map(|p| p.specificity).max().unwrap_or(0));
+	let mut out = Vec::new();
+	for draft in drafts {
+		draft.nest(parents, amp, &mut out)?;
+	}
+	Ok(out)
+}
+
+/// A complex selector as written, before `&` is resolved: compounds with the
+/// combinator before each and whether it holds `&`, a leading combinator
+/// (`> .x` in a nested rule) and the trailing pseudo-element.
+struct Draft {
+	/// Combinator before the first compound (relative nested selectors).
+	leading:        Option<Combinator>,
+	/// Compounds left to right as in [`Selector::parts`], each flagged when
+	/// it holds `&`.
+	parts:          Vec<(Combinator, Compound, bool)>,
+	/// Pseudo-element applying to the last compound.
+	pseudo_element: Option<PseudoElement>,
+}
+
+impl Draft {
+	/// Specificity of what is written, `&` counting for nothing.
+	fn own_specificity(&self) -> (u32, u32, u32) {
+		let own = self
+			.parts
+			.iter()
+			.fold((0, 0, 0), |sum, (_, compound, _)| add(sum, compound.specificity()));
+		add(own, (0, 0, u32::from(self.pseudo_element.is_some())))
+	}
+
+	/// Pushes this selector resolved against `parents` (`amp`: what one `&`
+	/// counts) onto `out`.
+	fn nest(
+		self,
+		parents: &[Selector],
+		amp: (u32, u32, u32),
+		out: &mut Vec<Selector>,
+	) -> PResult<()> {
+		let amps = count(self.parts.iter().filter(|(_, _, has_amp)| *has_amp).count());
+		if amps > 0 && self.leading.is_some() {
+			return invalid("a nested selector starting with a combinator cannot also hold `&`");
+		}
+		let mut specificity = self.own_specificity();
+		for _ in 0..amps.max(1) {
+			specificity = add(specificity, amp);
+		}
+		let specificity = pack_specificity(specificity);
+		let mut partial: Vec<Vec<(Combinator, Compound)>> = if amps == 0 {
+			// No `&`: the selector is relative to the parent.
+			parents.iter().map(|p| p.parts.clone()).collect()
+		} else {
+			vec![Vec::new()]
+		};
+		for (i, (combinator, compound, has_amp)) in self.parts.into_iter().enumerate() {
+			let combinator = match self.leading {
+				Some(leading) if i == 0 => leading,
+				_ => combinator,
+			};
+			if !has_amp {
+				for parts in &mut partial {
+					parts.push((combinator, compound.clone()));
+				}
+				continue;
+			}
+			let mut next = Vec::with_capacity(partial.len() * parents.len());
+			for parts in &partial {
+				for parent in parents {
+					if let Some(spliced) = splice(parts, combinator, &parent.parts, &compound) {
+						next.push(spliced);
+					}
+				}
+			}
+			partial = next;
+		}
+		out.extend(partial.into_iter().map(|parts| Selector {
+			parts,
+			pseudo_element: self.pseudo_element,
+			specificity,
+		}));
+		Ok(())
+	}
+}
+
+/// `parts` followed by a parent selector standing for `&`: the parent's
+/// first compound takes `combinator`, its subject also gets `extra` (what is
+/// written next to `&`). `None` when the subject and `extra` exclude each
+/// other (two different types or ids): that expansion never matches.
+fn splice(
+	parts: &[(Combinator, Compound)],
+	combinator: Combinator,
+	parent: &[(Combinator, Compound)],
+	extra: &Compound,
+) -> Option<Vec<(Combinator, Compound)>> {
+	let mut out = Vec::with_capacity(parts.len() + parent.len());
+	out.extend_from_slice(parts);
+	for (i, (c, compound)) in parent.iter().enumerate() {
+		let c = if i == 0 { combinator } else { *c };
+		if i + 1 < parent.len() {
+			out.push((c, compound.clone()));
+			continue;
+		}
+		let mut subject = compound.clone();
+		for (mine, theirs) in [(&mut subject.tag, &extra.tag), (&mut subject.id, &extra.id)] {
+			match (&*mine, theirs) {
+				(Some(a), Some(b)) if a != b => return None,
+				(None, Some(b)) => *mine = Some(b.clone()),
+				_ => {},
+			}
+		}
+		subject.classes.extend(extra.classes.iter().cloned());
+		subject.attrs.extend(extra.attrs.iter().cloned());
+		subject.pseudo.extend(extra.pseudo.iter().cloned());
+		out.push((c, subject));
+	}
+	Some(out)
+}
+
+/// Parses one complex selector; `nested` allows `&` and a leading
+/// combinator.
+fn draft(input: &mut Parser<'_>, nested: bool) -> PResult<Draft> {
+	input.skip_whitespace();
+	let leading = if nested {
+		input
+			.try_parse(|i| {
+				let token = i.next()?.clone();
+				match token {
+					Token::Delim('>') => Ok(Combinator::Child),
+					Token::Delim('+') => Ok(Combinator::NextSibling),
+					t => unexpected(&t),
+				}
+			})
+			.ok()
+	} else {
+		None
+	};
 	input.skip_whitespace();
 	let mut parts = Vec::new();
 	let mut combinator = Combinator::Descendant;
 	let mut pseudo_element = None;
 	loop {
-		let (compound, pe) = compound(input)?;
-		parts.push((combinator, compound));
+		let mut amp = false;
+		let (compound, pe) = compound(input, nested.then_some(&mut amp))?;
+		parts.push((combinator, compound, amp));
 		if pe.is_some() {
 			pseudo_element = pe;
 			input.skip_whitespace();
@@ -336,17 +517,7 @@ fn complex(input: &mut Parser<'_>) -> PResult<Selector> {
 			},
 		}
 	}
-	let (mut a, mut b, mut c) = (0, 0, 0);
-	for (_, part) in &parts {
-		let (pa, pb, pc) = part.specificity();
-		a += pa;
-		b += pb;
-		c += pc;
-	}
-	if pseudo_element.is_some() {
-		c += 1;
-	}
-	Ok(Selector { parts, pseudo_element, specificity: pack_specificity((a, b, c)) })
+	Ok(Draft { leading, parts, pseudo_element })
 }
 
 /// Maps a pseudo-element name.
@@ -362,8 +533,12 @@ fn pseudo_element_named(name: &str) -> Option<PseudoElement> {
 	})
 }
 
-/// Parses a compound selector and an optional trailing pseudo-element.
-fn compound(input: &mut Parser<'_>) -> PResult<(Compound, Option<PseudoElement>)> {
+/// Parses a compound selector and an optional trailing pseudo-element. With
+/// `amp`, `&` may stand in it (and sets the flag); without, it is an error.
+fn compound(
+	input: &mut Parser<'_>,
+	mut amp: Option<&mut bool>,
+) -> PResult<(Compound, Option<PseudoElement>)> {
 	let mut out = Compound::default();
 	let mut any = false;
 	let mut pseudo_element = None;
@@ -375,6 +550,14 @@ fn compound(input: &mut Parser<'_>) -> PResult<(Compound, Option<PseudoElement>)
 		match token {
 			Token::Ident(name) if !any => out.tag = Some(name.to_ascii_lowercase()),
 			Token::Delim('*') if !any => {},
+			Token::Delim('&') => match amp.as_deref_mut() {
+				Some(flag) => *flag = true,
+				None => {
+					return invalid(
+						"`&` only stands in a nested rule's selector, outside `:is()`/`:not()`",
+					);
+				},
+			},
 			Token::IDHash(id) => out.id = Some(id.to_string()),
 			Token::Delim('.') => {
 				let class = input.next_including_whitespace()?.clone();
@@ -453,7 +636,7 @@ fn compound(input: &mut Parser<'_>) -> PResult<(Compound, Option<PseudoElement>)
 fn compound_list(input: &mut Parser<'_>) -> PResult<Vec<Compound>> {
 	input.parse_comma_separated(|i| {
 		i.skip_whitespace();
-		let (c, pe) = compound(i)?;
+		let (c, pe) = compound(i, None)?;
 		if pe.is_some() {
 			return invalid("pseudo-elements are not allowed in a selector argument");
 		}

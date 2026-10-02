@@ -62,13 +62,9 @@ fn main() {
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
 	stencil_kit::install(ui);
-	let (name, css) = stencil_termview::SHEET;
-	assert!(ui.add_sheet(name, css, 10_100).is_empty());
-	stencil_surface::add_sheets(ui);
-	assert!(
-		ui.add_sheet("gallery.css", PAGE_CSS, stencil_surface::END_LINE)
-			.is_empty()
-	);
+	stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
+	stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
+	stencil_kit::add_sheets(ui, &[("gallery.css", PAGE_CSS)]);
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 	ui.set_viewport(WIDTH as f32, 2400.0, SCALE);
 	let body = ui.body();

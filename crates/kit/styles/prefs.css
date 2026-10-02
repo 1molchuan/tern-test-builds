@@ -1,4 +1,4 @@
-/* @kit L1400: preferences page (prefs) — a full page over the panel: page nav, search, document of sections and rows, the controls, kit-only */
+/* preferences page (prefs) — a full page over the panel: page nav, search, document of sections and rows, the controls, kit-only */
 /* page: the app places .pf (a flex child of its page region, or absolutely over its panel); .on shows it */
 .pf{display:none;flex:1;min-width:0;min-height:0;position:relative}
 .pf.on{display:flex}

@@ -1,4 +1,4 @@
-/* @kit L1800: scoped modal dialogs (mdl-) and form layout (fm-) for their bodies and sheets, kit-only */
+/* scoped modal dialogs (mdl-) and form layout (fm-) for their bodies and sheets, kit-only */
 
 /* the layer covers only its scope (a positioned pane), dims and lightly blurs it, and takes its input */
 .mdl-layer{position:absolute;inset:0;z-index:90;display:flex;align-items:flex-start;justify-content:center;padding:48px 24px 24px;

@@ -22,7 +22,7 @@
 //!
 //! ```ignore
 //! let mut ui = Ui::<App>::new();
-//! ui.add_sheet("nav.css", NAV_CSS, 156);
+//! ui.add_sheet("nav.css", NAV_CSS);
 //! let r = ui!(ui, ui.body() =>
 //!     <nav class="nav-group">
 //!         <button ref=canvas class="nav-row on" on:click={|app: &mut App, _| app.show_canvas()}>"Canvas"</button>

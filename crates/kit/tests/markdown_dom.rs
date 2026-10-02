@@ -419,7 +419,7 @@ fn selected_tables_and_formulas_copy_as_text() {
 		"Area $\\pi r^2$ here.\n\n| a | b |\n|---|---|\n| 1 | $x$ |\n|  | z \
 		 |\n\n$$e^{i\\pi}$$\n\nafter",
 	);
-	let errors = app.ui.add_sheet("select.css", ".md{user-select:text}", 0);
+	let errors = app.ui.add_sheet("select.css", ".md{user-select:text}");
 	assert!(errors.is_empty(), "{errors:?}");
 	app.ui.update(0.0);
 	let blocks = elements(&app.ui, md);

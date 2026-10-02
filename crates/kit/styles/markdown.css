@@ -1,4 +1,4 @@
-/* @kit L1300: markdown beyond the prototype (MarkdownView): math, h5/h6, breaks, loose items, swatches, images, raw html, kit-only */
+/* markdown beyond the prototype (MarkdownView): math, h5/h6, breaks, loose items, swatches, images, raw html, kit-only */
 .md h4.h5{font-size:13px;letter-spacing:-.005em;margin:22px 0 4px}
 .md h4.h6{font-size:12px;font-weight:500;letter-spacing:.01em;margin:20px 0 4px;color:var(--t3)}
 .md .br{display:block}

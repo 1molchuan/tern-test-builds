@@ -684,7 +684,7 @@ mod tests {
 
 	impl Page {
 		fn new(doc: &mut Document) -> Self {
-			let errors = doc.add_sheet("t.css", CSS, 0);
+			let errors = doc.add_sheet("t.css", CSS);
 			assert!(errors.is_empty(), "{errors:?}");
 			let mut elements = Vec::new();
 			let mut el = |doc: &mut Document, parent: NodeId, class: &str| {

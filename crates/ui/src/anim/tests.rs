@@ -21,7 +21,7 @@ impl Harness {
 		let node = doc.create(Tag::Div);
 		let body = doc.body();
 		doc.append(body, node);
-		let errors = doc.add_sheet("test.css", sheet, 0);
+		let errors = doc.add_sheet("test.css", sheet);
 		assert!(errors.is_empty(), "{errors:?}");
 		Self { doc, node, styled: false }
 	}
@@ -523,7 +523,7 @@ fn keyframe_px_follow_the_zoom_but_the_underlying_value_does_not_twice() {
 fn update_requests_frames_for_transitions_its_own_restyle_starts() {
 	let mut doc = Document::new();
 	let errors =
-		doc.add_sheet("test.css", ".a{opacity:0;transition:opacity 100ms linear}.a.on{opacity:1}", 0);
+		doc.add_sheet("test.css", ".a{opacity:0;transition:opacity 100ms linear}.a.on{opacity:1}");
 	assert!(errors.is_empty(), "{errors:?}");
 	let node = doc.create(Tag::Div);
 	doc.add_class(node, "a");
@@ -545,7 +545,6 @@ fn flat_keyframe_stretches_wake_at_their_next_change_instead_of_ticking() {
 		 tick{from{opacity:1}to{opacity:0}}.blink{animation:blink 1s linear \
 		 infinite}.fade{animation:fade 1s linear infinite}.steps{animation:tick 1s steps(2) \
 		 infinite}",
-		0,
 	);
 	assert!(errors.is_empty(), "{errors:?}");
 	let node = doc.create(Tag::Div);

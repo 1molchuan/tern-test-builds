@@ -53,7 +53,7 @@ fn renders_page_components() {
 			false,
 		)
 		.unwrap();
-	let errors = doc.add_sheet("page.css", CSS, 0);
+	let errors = doc.add_sheet("page.css", CSS);
 	assert!(errors.is_empty(), "{errors:?}");
 	doc.set_viewport(600.0, 400.0, 2.0);
 
@@ -114,7 +114,7 @@ fn inline_hits_discard_obsolete_anonymous_paragraphs() {
 		.add_face("Geist", &fonts.join("GeistVariable.ttf"), (100.0, 900.0), false)
 		.unwrap();
 	assert!(
-		doc.add_sheet("inline.css", "body{margin:0;font:14px/20px Geist}", 0)
+		doc.add_sheet("inline.css", "body{margin:0;font:14px/20px Geist}")
 			.is_empty()
 	);
 	let block = doc.create(Tag::Div);
@@ -156,7 +156,7 @@ fn nested_transforms_compose_with_origins() {
 		#label{position:absolute;left:10px;top:20px;width:50px;height:10px}
 	";
 	let mut doc = Document::new();
-	assert!(doc.add_sheet("t.css", SHEET, 0).is_empty());
+	assert!(doc.add_sheet("t.css", SHEET).is_empty());
 	doc.set_viewport(1440.0, 900.0, 1.0);
 	let mut parent = doc.body();
 	let mut ids = Vec::new();
@@ -193,7 +193,6 @@ fn wrapped_inline_client_rect_unions_fragments() {
 			"t.css",
 			"body{margin:0;font:14px/20px Geist} p{width:120px;margin:0} \
 			 .tk{filter:blur(0);opacity:1}",
-			0
 		)
 		.is_empty()
 	);
@@ -222,7 +221,6 @@ fn pointer_events_none_is_inherited_by_hit_testing() {
 			.hud{position:absolute;right:16px;bottom:16px;z-index:70;display:flex;height:34px;padding:0 3px}
 			.icon-btn{width:28px;height:28px;display:grid}
 			#cv.reviewing .hud{opacity:0;pointer-events:none}",
-			0
 		)
 		.is_empty()
 	);
@@ -263,7 +261,6 @@ fn renders_textarea_lines_clipped_to_the_box() {
 		"body{margin:0;background:#fff}
 		textarea{display:block;font:20px/30px \
 		 monospace;color:#000;padding:0;border:0;width:200px;height:60px}",
-		0,
 	);
 	assert!(errors.is_empty(), "{errors:?}");
 	doc.set_viewport(240.0, 100.0, 1.0);
@@ -300,7 +297,6 @@ fn hidden_elements_paint_no_backdrop() {
 		#line{position:absolute;left:0;top:40px;width:200px;height:4px;background:#000}
 		#glass{position:absolute;left:20px;top:10px;width:160px;height:60px;backdrop-filter:blur(12px)}
 		.off{visibility:hidden}",
-		0,
 	);
 	assert!(errors.is_empty(), "{errors:?}");
 	doc.set_viewport(200.0, 80.0, 1.0);
@@ -339,7 +335,6 @@ fn resizing_an_opacity_layer_updates_its_ink_bounds() {
 			"resize.css",
 			"body{margin:0;background:#fff}
 			div{position:absolute;inset:0;background:#000;opacity:.5}",
-			0,
 		)
 		.is_empty()
 	);
@@ -375,7 +370,6 @@ fn renders_outlines_with_offsets() {
 		.inset{left:20px;outline:2px solid #f00;outline-offset:-2px}
 		.outset{left:100px;outline:3px solid #00f;outline-offset:2px}
 		.none{left:180px;outline:3px none #0f0}",
-		0,
 	);
 	assert!(errors.is_empty(), "{errors:?}");
 	doc.set_viewport(240.0, 60.0, 1.0);
@@ -416,7 +410,6 @@ fn renders_dashed_and_dotted_outlines() {
 		div{position:absolute;top:20px;width:60px;height:20px}
 		.dashed{left:20px;outline:2px dashed #f00}
 		.dotted{left:120px;outline:4px dotted #00f}",
-		0,
 	);
 	assert!(errors.is_empty(), "{errors:?}");
 	doc.set_viewport(240.0, 60.0, 1.0);
@@ -490,7 +483,7 @@ fn patched(model: &mut [[u8; 4]], region: gfx::ImageRegion) {
 fn image_page() -> (Document, ImageKey) {
 	let mut doc = Document::new();
 	let css = "body{margin:0} div{width:16px;height:12px}";
-	assert!(doc.add_sheet("image.css", css, 0).is_empty());
+	assert!(doc.add_sheet("image.css", css).is_empty());
 	let key = doc.add_image(gfx::ImageData {
 		width:  IMG[0],
 		height: IMG[1],

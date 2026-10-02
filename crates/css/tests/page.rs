@@ -11,12 +11,10 @@ use stencil_css::{
 
 /// The page's stylesheet, verbatim.
 const PAGE: &str = include_str!("fixtures/page.css");
-/// The stylesheet starts on this line of `index.html` minus one.
-const LINE_OFFSET: u32 = 7;
 
 /// Parses the fixture, failing on any error.
 fn sheet() -> Stylesheet {
-	let (sheet, errors) = parse_stylesheet(PAGE, "page.css", LINE_OFFSET);
+	let (sheet, errors) = parse_stylesheet(PAGE, "page.css");
 	let report: Vec<String> = errors.iter().map(ToString::to_string).collect();
 	assert!(report.is_empty(), "{} parse errors:\n{}", report.len(), report.join("\n"));
 	sheet
@@ -109,7 +107,7 @@ fn page_parses_without_errors() {
 	assert_eq!(sheet.font_faces[0].weight, (100.0, 900.0));
 	assert_eq!(sheet.font_faces[3].weight, (400.0, 400.0));
 	// `:root{` is on line 7 of the fixture.
-	assert_eq!(sheet.rules[0].order, 7 + LINE_OFFSET);
+	assert_eq!(sheet.rules[0].line, 7);
 }
 
 #[test]

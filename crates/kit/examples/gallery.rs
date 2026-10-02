@@ -193,7 +193,7 @@ fn main() {
 			let mut renderer = gfx::Renderer::new(&gpu);
 			let mut app = App { ui: Ui::new() };
 			stencil_kit::install(&mut app.ui);
-			let errors = app.ui.add_sheet("gallery.css", CONTROLS_CSS, 10_000);
+			let errors = app.ui.add_sheet("gallery.css", CONTROLS_CSS);
 			assert!(errors.is_empty(), "{errors:?}");
 			#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 			app.ui.set_viewport(size.0 as f32, size.1 as f32, SCALE);
@@ -212,7 +212,7 @@ fn main() {
 		let mut app = App { ui: Ui::new() };
 		let ui = &mut app.ui;
 		stencil_kit::install(ui);
-		let errors = ui.add_sheet("gallery.css", SHAPE_CSS, 10_000);
+		let errors = ui.add_sheet("gallery.css", SHAPE_CSS);
 		assert!(errors.is_empty(), "{errors:?}");
 		#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 		ui.set_viewport(SHAPE_SIZE.0 as f32, SHAPE_SIZE.1 as f32, SCALE);
@@ -230,7 +230,7 @@ fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
 	stencil_kit::install(ui);
-	let errors = ui.add_sheet("gallery.css", TILE_PREVIEW_CSS, 10_000);
+	let errors = ui.add_sheet("gallery.css", TILE_PREVIEW_CSS);
 	assert!(errors.is_empty(), "{errors:?}");
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 	ui.set_viewport(WIDTH as f32, HEIGHT as f32, SCALE);

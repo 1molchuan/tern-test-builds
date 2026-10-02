@@ -128,10 +128,12 @@ use crate::{
 	settings::{LinkClick, LinkTarget, ThemePref},
 };
 
-/// The app's stylesheets in cascade order, loaded after every kit rule.
+/// The app's own stylesheets in cascade order: after kit's, termview's and
+/// the surfaces', before the file views'. `shell.css` and `prefs.css` are
+/// registered as `tern-*` so a `css` control command names one sheet, not
+/// kit's namesake too.
 const SHEETS: &[(&str, &str)] = &[
-	stencil_termview::SHEET,
-	("shell.css", include_str!("../../styles/shell.css")),
+	("tern-shell.css", include_str!("../../styles/shell.css")),
 	("stage.css", include_str!("../../styles/stage.css")),
 	("place.css", include_str!("../../styles/place.css")),
 	("overlays.css", include_str!("../../styles/overlays.css")),
@@ -145,7 +147,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("sessions.css", include_str!("../../styles/sessions.css")),
 	("hosts.css", include_str!("../../styles/hosts.css")),
 	("style.css", include_str!("../../styles/style.css")),
-	("prefs.css", include_str!("../../styles/prefs.css")),
+	("tern-prefs.css", include_str!("../../styles/prefs.css")),
 	("files.css", include_str!("../../styles/files.css")),
 	("procs.css", include_str!("../../styles/procs.css")),
 	("screen.css", include_str!("../../styles/screen.css")),
@@ -173,10 +175,6 @@ const SHEETS: &[(&str, &str)] = &[
 	("git-dialog.css", include_str!("../../styles/git-dialog.css")),
 	("git-prefs.css", include_str!("../../styles/git-prefs.css")),
 ];
-
-/// Cascade order base for [`SHEETS`]: after every kit rule; each sheet gets
-/// its own 10 000-line band.
-const SHEET_LINE: u32 = 10_000;
 
 /// Where a clipboard paste waiting for the host goes ([`Tern::paste`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,17 +345,10 @@ impl Tern {
 	pub fn new(session: Session) -> Self {
 		let mut ui = Ui::<Self>::new();
 		stencil_kit::install(&mut ui);
-		for (i, (name, css)) in SHEETS.iter().enumerate() {
-			let errors = ui.add_sheet(name, css, SHEET_LINE * (i as u32 + 1));
-			debug_assert!(errors.is_empty(), "{name}: {errors:?}");
-		}
-		stencil_surface::add_sheets(&mut ui);
-		// The file views' sheets, after Tern's own bands.
-		let base = SHEET_LINE * (SHEETS.len() as u32 + 1);
-		for (i, (name, css)) in stencil_editor::SHEETS.iter().enumerate() {
-			let errors = ui.add_sheet(name, css, base + SHEET_LINE * i as u32);
-			debug_assert!(errors.is_empty(), "{name}: {errors:?}");
-		}
+		stencil_kit::add_sheets(&mut ui, &[stencil_termview::SHEET]);
+		stencil_kit::add_sheets(&mut ui, stencil_surface::SHEETS);
+		stencil_kit::add_sheets(&mut ui, SHEETS);
+		stencil_kit::add_sheets(&mut ui, stencil_editor::SHEETS);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		let git = {
 			let cache = (!session.ephemeral())
@@ -806,7 +797,7 @@ mod tests {
 	#[test]
 	fn stylesheets_parse() {
 		for (name, css) in super::SHEETS.iter().chain(stencil_editor::SHEETS) {
-			let (_, errors) = stencil_ui::css::parse_stylesheet(css, name, 0);
+			let (_, errors) = stencil_ui::css::parse_stylesheet(css, name);
 			assert!(errors.is_empty(), "{name}: {errors:?}");
 		}
 	}

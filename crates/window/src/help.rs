@@ -208,9 +208,9 @@ const CONTROL: &[(&str, &str)] = &[
 		 secret accounts (answered by dialog, notification-click, global-shortcut, share-finish, …)",
 	),
 	(
-		"css [NAME [PATH [LINE]]]",
-		"restyle without a rebuild: PATH's CSS replaces sheet NAME, NAME alone drops it, bare lists \
-		 the sheets",
+		"css [NAME [PATH]]",
+		"restyle without a rebuild: PATH's CSS replaces sheet NAME in place (a new NAME goes last), \
+		 NAME alone drops it, bare lists the sheets",
 	),
 	(
 		"perf [on|off|reset|mark|since]",

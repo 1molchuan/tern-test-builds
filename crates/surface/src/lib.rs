@@ -11,7 +11,7 @@
 //! ([`View::tick`]) and hands pointer actions back as [`Output`]s.
 //!
 //! ```ignore
-//! stencil_surface::add_sheets(ui);
+//! stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
 //! let mut view = View::mount(ui, Hosts { main, dock, layer });
 //! // every frame:
 //! let env = Env { surfaces: screen.surfaces(), dark, reduce_motion, program_colors: false,
@@ -59,8 +59,6 @@ pub mod thoughts;
 pub mod tokens;
 pub mod view;
 
-use stencil_ui::Ui;
-
 pub use self::{
 	kinds::{
 		editing::Op as EditOp,
@@ -69,8 +67,8 @@ pub use self::{
 	view::{Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, View, Zoomed},
 };
 
-/// The stylesheets (`name`, source) hosts load once, after kit's and
-/// termview's, in cascade order.
+/// The stylesheets (`name`, source) in cascade order, which hosts add once
+/// ([`stencil_kit::add_sheets`]) after kit's and termview's, before their own.
 ///
 /// The kinds in both themes come first, then the `omp.*` role sheets, then
 /// one sheet per [`Chat`] style (each scoped to its region class), so a later
@@ -94,46 +92,3 @@ pub const SHEETS: &[(&str, &str)] = &[
 	("omp-chat-spine.css", include_str!("../styles/omp-chat-spine.css")),
 	("omp-chat-console.css", include_str!("../styles/omp-chat-console.css")),
 ];
-
-/// Cascade line of the first [`SHEETS`] rule: after termview's sheet, which
-/// hosts add at line 10 000.
-const FIRST_LINE: u32 = 10_500;
-
-/// Cascade line a host's sheets start at to follow every [`SHEETS`] rule.
-pub const END_LINE: u32 = 20_000;
-
-/// Each of [`SHEETS`] with its `line_offset`: the sheets laid end to end from
-/// [`FIRST_LINE`], so every rule's cascade order is its place in the list.
-fn placed() -> impl Iterator<Item = (&'static str, &'static str, u32)> {
-	SHEETS.iter().scan(FIRST_LINE, |line, &(name, css)| {
-		let offset = *line;
-		*line += u32::try_from(css.lines().count()).expect("a sheet under 4G lines");
-		Some((name, css, offset))
-	})
-}
-
-/// Adds [`SHEETS`] to `ui`.
-///
-/// # Panics
-/// When a sheet does not parse (a bug in this crate; the
-/// `stylesheets_parse` test catches it).
-pub fn add_sheets<A: 'static>(ui: &mut Ui<A>) {
-	for (name, css, offset) in placed() {
-		let errors = ui.add_sheet(name, css, offset);
-		assert!(errors.is_empty(), "{name}: {errors:?}");
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::{END_LINE, placed};
-
-	/// Growing a sheet into the hosts' band would let their rules lose ties
-	/// to surface rules and interleave with them.
-	#[test]
-	fn sheets_end_before_the_hosts_band() {
-		let (name, css, offset) = placed().last().expect("sheets");
-		let end = offset + u32::try_from(css.lines().count()).expect("small sheet");
-		assert!(end < END_LINE, "{name} ends at line {end}, past {END_LINE}");
-	}
-}

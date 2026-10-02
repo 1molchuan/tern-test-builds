@@ -392,26 +392,19 @@ pub fn ctl_file(endpoint: &Endpoint, path: &Path) -> io::Result<bool> {
 /// `css` subcommands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CssCmd {
-	/// `css NAME PATH [LINE]`: replace the author sheet `name` with the CSS
-	/// read from `path`, its rules ordered from `line`.
+	/// `css NAME PATH`: replace the author sheet `name` with the CSS read
+	/// from `path`.
 	Load {
-		/// The sheet to replace (a built-in's name re-styles it).
+		/// The sheet to replace (a built-in's name re-styles it in place).
 		name: String,
 		/// The CSS file, read at command time (relative to the app's cwd).
 		path: PathBuf,
-		/// The sheet's cascade line offset.
-		line: u32,
 	},
 	/// `css NAME`: drop every sheet named `name` (a built-in counts).
 	Drop(String),
 	/// `css`: list the registered sheets.
 	List,
 }
-
-/// The line offset `css NAME PATH` uses without one: past any page's own
-/// lines, so the patch's rules sort after them and equal-order rules
-/// register later.
-pub const CSS_PATCH_LINE: u32 = 1_000_000;
 
 /// `perf` subcommands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -480,13 +473,13 @@ pub enum Control {
 	/// `accent` and `displays` snapshots, and a `log` of the latest one-shot
 	/// requests (dialogs, shell calls, notifications, clipboard writes, …).
 	System,
-	/// `css [NAME [PATH [LINE]]]`: restyles a running app without
-	/// rebuilding. With a `PATH`, the file's CSS replaces the author sheet
-	/// `NAME` (a built-in's name re-styles it; an earlier `css` swaps the
-	/// patch), its rules ordered from `LINE` ([`CSS_PATCH_LINE`] without
-	/// one, so the patch overrides the page's own rules of equal
-	/// specificity). `NAME` alone drops the sheet. Bare, lists the sheets
-	/// (name and rule count). Parse errors are dropped and reported.
+	/// `css [NAME [PATH]]`: restyles a running app without rebuilding. With
+	/// a `PATH`, the file's CSS replaces the author sheet `NAME` in its place
+	/// in the cascade (a built-in's name re-styles it; an earlier `css` swaps
+	/// the patch); a new `NAME` goes after every sheet, so the patch overrides
+	/// the page's own rules of equal specificity. `NAME` alone drops the
+	/// sheet. Bare, lists the sheets (name and rule count) in cascade order.
+	/// Parse errors are dropped and reported.
 	Css(CssCmd),
 	/// `perf [on|off|reset|mark|since]`: frame timing.
 	Perf(PerfCmd),
@@ -560,17 +553,8 @@ impl Control {
 					[name, path] => Ok(Self::Css(CssCmd::Load {
 						name: (*name).to_owned(),
 						path: PathBuf::from(path),
-						line: CSS_PATCH_LINE,
 					})),
-					[name, path, line] => match line.parse() {
-						Ok(line) => Ok(Self::Css(CssCmd::Load {
-							name: (*name).to_owned(),
-							path: PathBuf::from(path),
-							line,
-						})),
-						Err(_) => Err(format!("css: bad line offset {line:?}")),
-					},
-					_ => Err("css: expected [NAME [PATH [LINE]]]".to_owned()),
+					_ => Err("css: expected [NAME [PATH]]".to_owned()),
 				}
 			},
 			"thaw" => bare(Self::Thaw),
@@ -838,9 +822,9 @@ pub fn drag_json(doc: &stencil_ui::Document) -> Value {
 /// Reading `path` failed.
 pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, String> {
 	match cmd {
-		CssCmd::Load { name, path, line } => {
+		CssCmd::Load { name, path } => {
 			let src = fs::read_to_string(path).map_err(|e| format!("css: {}: {e}", path.display()))?;
-			let errors = doc.replace_sheet(name, &src, *line);
+			let errors = doc.replace_sheet(name, &src);
 			let rules = doc
 				.sheets()
 				.into_iter()
@@ -924,20 +908,11 @@ mod tests {
 			Some(Ok(Control::Css(CssCmd::Load {
 				name: "patch".to_owned(),
 				path: PathBuf::from("/tmp/p.css"),
-				line: CSS_PATCH_LINE,
 			})))
 		);
 		assert_eq!(
 			Control::parse("css patch /tmp/p.css 900"),
-			Some(Ok(Control::Css(CssCmd::Load {
-				name: "patch".to_owned(),
-				path: PathBuf::from("/tmp/p.css"),
-				line: 900,
-			})))
-		);
-		assert_eq!(
-			Control::parse("css a b c d"),
-			Some(Err("css: expected [NAME [PATH [LINE]]]".to_owned()))
+			Some(Err("css: expected [NAME [PATH]]".to_owned()))
 		);
 		assert_eq!(Control::parse("click .x"), None);
 		// Bare `a11y` inspects; with arguments it is the scenario command.

@@ -1048,7 +1048,7 @@ mod tests {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
 		crate::install(&mut app.ui);
 		app.ui
-			.add_sheet("zoom", &format!("body>.pop{{zoom:{zoom}}}"), u32::MAX / 2);
+			.add_sheet("zoom", &format!("body>.pop{{zoom:{zoom}}}"));
 		app.ui.set_viewport(1600.0, 1200.0, 1.0);
 		let menu = Menu::default()
 			.item(item("Open"))

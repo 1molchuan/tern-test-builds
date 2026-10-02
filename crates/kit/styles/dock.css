@@ -1,4 +1,4 @@
-/* @kit L1100: dock (Dock) — the document column at the window's left edge, and html.has-dock, kit-only */
+/* dock (Dock) — the document column at the window's left edge, and html.has-dock, kit-only */
 /* layout: --dock is the column's width; the sidebar and the panel move right by it (--side keeps meaning the sidebar's width: 244/224, rail 56, collapsed 0) */
 :root{--dock:0px}
 html.has-dock{--dock:52px}

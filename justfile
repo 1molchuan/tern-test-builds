@@ -129,7 +129,7 @@ ctl *args:
 # `STENCIL_PERF=1 just live` also prints frame timings (p50/p95/max per phase) every 120 frames.
 # Scenario commands inject input through the app's own event path (never the OS cursor/keyboard);
 # extra: `dump [sel]`, `tree [sel]`, `pick x y`, `state`, `stats`, `layers`, `perf [reset]`, `resize W H`, `thaw`, `quit`.
-# `css NAME PATH [LINE]` swaps a stylesheet from disk (`css NAME` drops it, `css` lists); iterate styles without a rebuild.
+# `css NAME PATH` swaps a stylesheet from disk in place, a new NAME goes last (`css NAME` drops it, `css` lists); iterate styles without a rebuild.
 [group('fidelity')]
 live *args:
     cargo run -p stencil-app --release --locked -- --control /tmp/stencil-app-live.sock {{ args }}

@@ -155,8 +155,8 @@ pub use self::{
 };
 
 /// The grid stylesheet (`name`, source): palette tokens for both themes,
-/// rows, runs, cursor, IME field and the back-to-live pill. Apps load it with
-/// their own sheets.
+/// rows, runs, cursor, IME field and the back-to-live pill. Apps add it after
+/// kit's sheets.
 pub const SHEET: (&str, &str) = ("termview.css", include_str!("../styles/termview.css"));
 
 /// Cursor blink half-period (ms).
@@ -3242,7 +3242,7 @@ mod tests {
 	#[test]
 	fn stylesheet_parses() {
 		let (name, css) = SHEET;
-		let (_, errors) = stencil_ui::css::parse_stylesheet(css, name, 0);
+		let (_, errors) = stencil_ui::css::parse_stylesheet(css, name);
 		assert!(errors.is_empty(), "{name}: {errors:?}");
 	}
 
@@ -3252,7 +3252,7 @@ mod tests {
 		let mut ui = Ui::<()>::new();
 		let css =
 			".pop{height:50px;overflow-y:auto}.i{height:100px}.short{height:200px;overflow-y:auto}";
-		assert!(ui.add_sheet("t.css", css, 0).is_empty());
+		assert!(ui.add_sheet("t.css", css).is_empty());
 		let body = ui.body();
 		let dock = ui.create(Tag::Div);
 		ui.add_class(dock, "tv-dock");

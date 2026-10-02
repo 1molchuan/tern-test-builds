@@ -283,7 +283,6 @@ mod tests {
 			.w{position:absolute;left:0;top:200px}
 			img{display:block}
 			.w div{width:100px;height:100px}",
-			0,
 		);
 		let body = doc.body();
 		let [a, b] = [(); 2].map(|()| {
@@ -380,7 +379,6 @@ mod tests {
 			.inner{height:60px;overflow:hidden}
 			.tall{height:1000px}
 			.pinned{position:fixed;right:0;bottom:0;width:10px;height:10px}",
-			0,
 		);
 		let div = |doc: &mut Document, parent: NodeId, class: &str| {
 			let n = doc.create(Tag::Div);
@@ -427,7 +425,6 @@ mod tests {
 			"body{margin:0;font:14px/18px sans-serif}
 			.s{position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto}
 			.m{white-space:nowrap;font-size:30px;line-height:4px}",
-			0,
 		);
 		let body = doc.body();
 		let s = doc.create(Tag::Div);
@@ -466,7 +463,6 @@ mod tests {
 			.close span{display:block;width:4px;height:4px}
 			.label{width:30px;height:10px}
 			.body{height:40px}",
-			0,
 		);
 		let body = doc.body();
 		let bar = doc.create(Tag::Div);

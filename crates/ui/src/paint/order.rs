@@ -1506,7 +1506,6 @@ mod tests {
 			.sheet{position:absolute;left:50px;top:50px;width:100px;height:100px;transform:rotateY(10deg);\
 			 background:#fff}
 			.threads{position:absolute;inset:0;z-index:300}",
-			0,
 		);
 		let body = doc.body();
 		let cluster = doc.create(Tag::Div);
@@ -1571,7 +1570,6 @@ mod tests {
 			.card.fade{opacity:.5}
 			.tools{position:absolute;right:4px;top:4px;width:10px;height:10px;z-index:1}
 			.line{height:18px}",
-			0,
 		);
 		let body = doc.body();
 		let el = |doc: &mut Document, parent: NodeId, class: &str| {
@@ -1669,7 +1667,6 @@ mod tests {
 			.sticky{position:sticky;top:0}
 			.cp{clip-path:inset(2px round 3px)}
 			.tall{height:120px}",
-			0,
 		);
 		let body = doc.body();
 		let mut nodes = vec![body];
@@ -1742,7 +1739,6 @@ mod tests {
 			.shell.iso{isolation:isolate}
 			.shell::after{content:'';position:absolute;inset:-4px;z-index:-1;background:#456}
 			.content{height:20px;background:#789}",
-			0,
 		);
 		let body = doc.body();
 		let shell = doc.create(Tag::Div);

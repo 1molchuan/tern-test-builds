@@ -66,7 +66,7 @@ fn app(kind: Kind, reduced: bool) -> App {
 	let mut ui = Ui::<App>::new();
 	stencil_kit::add_sheets(&mut ui, stencil_kit::SHEETS);
 	for (name, css) in crate::SHEETS {
-		let errors = ui.add_sheet(name, css, 0);
+		let errors = ui.add_sheet(name, css);
 		assert!(errors.is_empty(), "{name}: {errors:?}");
 	}
 	ui.set_viewport(800.0, 600.0, 2.0);

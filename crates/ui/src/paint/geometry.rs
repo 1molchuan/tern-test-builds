@@ -531,7 +531,6 @@ mod tests {
 			.sec{height:150px;padding-top:4px}
 			.head{position:sticky;top:10px;height:20px}
 			.tail{height:300px}",
-			0,
 		);
 		let body = doc.body();
 		let sc = doc.create(crate::Tag::Div);

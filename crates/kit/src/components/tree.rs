@@ -905,7 +905,7 @@ mod tests {
 		let mut app = App { ui: Ui::new(), log: Vec::new() };
 		let errors = app
 			.ui
-			.add_sheet("tree.css", include_str!("../../styles/tree.css"), 0);
+			.add_sheet("tree.css", include_str!("../../styles/tree.css"));
 		assert!(errors.is_empty(), "{errors:?}");
 		app.ui.set_viewport(240.0, 400.0, 1.0);
 		let body = app.ui.body();

@@ -1,4 +1,3 @@
-/* @source L549 */
 /* mermaid instrument look */
 .mmd svg{font-family:var(--mono)!important}
 .mmd svg .node rect,.mmd svg .node polygon,.mmd svg .node path,.mmd svg .node circle{stroke-width:1px!important}

@@ -2,7 +2,9 @@
 //! and interpolation for the retained UI.
 //!
 //! The subset is exactly what the Stencil page's stylesheet uses. Stylesheets
-//! parse verbatim ([`parse_stylesheet`]); shorthands expand to longhands at
+//! parse verbatim ([`parse_stylesheet`]), CSS Nesting included: nested style
+//! rules (`&`, relative selectors) and nested `@media` flatten into plain
+//! [`StyleRule`]s at parse time. Shorthands expand to longhands at
 //! parse time unless they contain `var()`, in which case they stay
 //! [`DeclValue::Unresolved`] (tagged with the shorthand property) until the
 //! cascade substitutes custom properties ([`substitute_vars`],
@@ -49,7 +51,7 @@ pub use crate::{
 pub struct ParseError {
 	/// Source name (`parse_stylesheet`'s `source`, `<inline>` or `<value>`).
 	pub file:    String,
-	/// 1-based line (plus the stylesheet's `line_offset`).
+	/// 1-based line.
 	pub line:    u32,
 	/// 1-based column.
 	pub column:  u32,
@@ -89,17 +91,23 @@ impl Stylesheet {
 }
 
 /// One style rule.
+///
+/// Nesting is flattened: a nested rule is a rule of its own on its resolved
+/// selectors, after its parent, and declarations that follow a nested rule
+/// are another rule on the parent's selectors at their place. A rule with no
+/// declarations files nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyleRule {
 	/// The selector list.
 	pub selectors:    Vec<Selector>,
 	/// Declarations in source order, shorthands expanded where possible.
 	pub declarations: Vec<Declaration>,
-	/// Enclosing `@media` condition.
+	/// Enclosing `@media` conditions, combined.
 	pub media:        Option<MediaQuery>,
-	/// Cascade order key: the rule's 1-based source line plus `line_offset`.
-	pub order:        u32,
-	/// Column of the rule start; breaks `order` ties between rules on one line.
+	/// 1-based source line of the rule's start (for declarations after a
+	/// nested rule, the first one's): its order within the sheet.
+	pub line:         u32,
+	/// Column of that start; breaks `line` ties between rules on one line.
 	pub column:       u32,
 }
 
@@ -148,6 +156,20 @@ impl MediaQuery {
 		self.max_width.is_none_or(|w| viewport_width <= w)
 			&& self.max_height.is_none_or(|h| viewport_height <= h)
 			&& (!self.reduced_motion || reduced_motion)
+	}
+
+	/// Both conditions at once (an `@media` nested in another).
+	#[must_use]
+	pub fn and(self, other: Self) -> Self {
+		let min = |a: Option<f32>, b: Option<f32>| match (a, b) {
+			(Some(a), Some(b)) => Some(a.min(b)),
+			(a, b) => a.or(b),
+		};
+		Self {
+			max_width:      min(self.max_width, other.max_width),
+			max_height:     min(self.max_height, other.max_height),
+			reduced_motion: self.reduced_motion || other.reduced_motion,
+		}
 	}
 }
 

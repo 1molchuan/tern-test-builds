@@ -99,7 +99,7 @@ fn steady_scroll_frames_allocate_nothing() {
 			false,
 		)
 		.unwrap();
-	let errors = doc.add_sheet("page.css", CSS, 0);
+	let errors = doc.add_sheet("page.css", CSS);
 	assert!(errors.is_empty(), "{errors:?}");
 	doc.set_viewport(800.0, 600.0, 2.0);
 

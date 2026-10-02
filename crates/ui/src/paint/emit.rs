@@ -1011,7 +1011,7 @@ mod tests {
 	/// Builds the [`SCROLL_CSS`] page into `doc`; returns the pane and the
 	/// prose scroller.
 	fn scroll_page(doc: &mut Document) -> [NodeId; 2] {
-		let errors = doc.add_sheet("t.css", SCROLL_CSS, 0);
+		let errors = doc.add_sheet("t.css", SCROLL_CSS);
 		assert!(errors.is_empty(), "{errors:?}");
 		doc.set_viewport(360.0, 360.0, 2.0);
 		let body = doc.body();
@@ -1338,7 +1338,7 @@ mod tests {
 		};
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut doc = Document::new();
-		let errors = doc.add_sheet("t.css", SPILL_CSS, 0);
+		let errors = doc.add_sheet("t.css", SPILL_CSS);
 		assert!(errors.is_empty(), "{errors:?}");
 		doc.set_viewport(300.0, 450.0, 2.0);
 		let body = doc.body();
@@ -1434,7 +1434,7 @@ mod tests {
 		};
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut doc = Document::new();
-		let errors = doc.add_sheet("t.css", SUBTREE_CSS, 0);
+		let errors = doc.add_sheet("t.css", SUBTREE_CSS);
 		assert!(errors.is_empty(), "{errors:?}");
 		doc.set_viewport(320.0, 240.0, 2.0);
 		let body = doc.body();

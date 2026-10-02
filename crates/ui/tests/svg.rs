@@ -43,7 +43,7 @@ fn tag(name: &str) -> Tag {
 fn build(doc: &mut Document, parent: NodeId, el: usvg::roxmltree::Node<'_, '_>) -> Option<NodeId> {
 	let name = el.tag_name().name();
 	if name == "style" {
-		let errors = doc.add_sheet("case.css", el.text().unwrap_or_default(), 0);
+		let errors = doc.add_sheet("case.css", el.text().unwrap_or_default());
 		assert!(errors.is_empty(), "{errors:?}");
 		return None;
 	}
@@ -78,7 +78,7 @@ fn document(svg: &str) -> (Document, NodeId) {
 	doc.fonts
 		.add_face("Geist", &fonts_dir().join("GeistVariable.ttf"), (100.0, 900.0), false)
 		.unwrap();
-	let errors = doc.add_sheet("base.css", "body{margin:0}svg{display:block}", 0);
+	let errors = doc.add_sheet("base.css", "body{margin:0}svg{display:block}");
 	assert!(errors.is_empty(), "{errors:?}");
 	let xml = usvg::roxmltree::Document::parse(svg).unwrap();
 	let body = doc.body();

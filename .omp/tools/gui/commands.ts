@@ -188,19 +188,17 @@ export function commands(z: Zod): Command[] {
          name: 'css',
          tier: 'write',
          description:
-            'Restyle the running app without a rebuild. No arguments: list author sheets with rule counts. `name` alone: drop that sheet. `name` + `path`: replace sheet `name` (a built-in name re-styles it) with the CSS file (read relative to the app cwd; no whitespace in name/path); rules sort from `line` (default 1000000, so the patch overrides equal-specificity rules). Parse errors are reported and dropped.',
+            'Restyle the running app without a rebuild. No arguments: list sheets in cascade order with rule counts. `name` alone: drop that sheet. `name` + `path`: replace sheet `name` with the CSS file (read relative to the app cwd; no whitespace in name/path) in its place in the cascade (a built-in name re-styles it); a new `name` goes after every sheet, so the patch overrides equal-specificity rules. Parse errors are reported and dropped.',
          params: params({
             name: z.string().optional().describe('Sheet name'),
             path: z.string().optional().describe('CSS file to load'),
-            line: z.number().optional().describe('Cascade line offset'),
          }),
          line(p) {
             if (p.path !== undefined && p.name === undefined) throw new Error('css: path needs a sheet name');
-            if (p.line !== undefined && p.path === undefined) throw new Error('css: line needs a path');
             for (const part of [p.name, p.path]) {
                if (part !== undefined && /\s/.test(part)) throw new Error(`css: no whitespace allowed in ${JSON.stringify(part)}`);
             }
-            return words('css', p.name, p.path, p.line);
+            return words('css', p.name, p.path);
          },
       }),
       def({

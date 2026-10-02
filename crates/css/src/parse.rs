@@ -26,17 +26,15 @@ const MAX_VAR_DEPTH: u32 = 32;
 /// Error sink shared by the nested rule parsers.
 struct Ctx {
 	/// Source name for messages.
-	file:        String,
-	/// Added to every reported line.
-	line_offset: u32,
+	file:   String,
 	/// Collected errors.
-	errors:      Vec<ParseError>,
+	errors: Vec<ParseError>,
 }
 
 impl Ctx {
-	/// 1-based line including the offset.
-	const fn line(&self, loc: SourceLocation) -> u32 {
-		loc.line + 1 + self.line_offset
+	/// 1-based line.
+	const fn line(loc: SourceLocation) -> u32 {
+		loc.line + 1
 	}
 
 	/// Records an error at `loc` quoting `snippet`.
@@ -50,7 +48,7 @@ impl Ctx {
 		};
 		self.errors.push(ParseError {
 			file:    self.file.clone(),
-			line:    self.line(loc),
+			line:    Self::line(loc),
 			column:  loc.column,
 			message: format!("{error} in `{excerpt}{ellipsis}`"),
 		});
@@ -58,16 +56,12 @@ impl Ctx {
 }
 
 /// Parses a stylesheet. Never panics; invalid rules and declarations are
-/// dropped and reported with their line (1-based plus `line_offset`) and
-/// column.
+/// dropped and reported with their 1-based line and column. Nested rules
+/// arrive flattened ([`StyleRule`]).
 #[must_use]
-pub fn parse_stylesheet(
-	src: &str,
-	source: &str,
-	line_offset: u32,
-) -> (Stylesheet, Vec<ParseError>) {
+pub fn parse_stylesheet(src: &str, source: &str) -> (Stylesheet, Vec<ParseError>) {
 	let _span = tracing::trace_span!("parse_sheet", bytes = src.len()).entered();
-	let mut ctx = Ctx { file: source.to_owned(), line_offset, errors: Vec::new() };
+	let mut ctx = Ctx { file: source.to_owned(), errors: Vec::new() };
 	let mut sheet = Stylesheet::default();
 	let mut input = Parser::new(src);
 	let failures: Vec<_> = {
@@ -85,8 +79,7 @@ pub fn parse_stylesheet(
 /// Parses a `style="..."` attribute body.
 #[must_use]
 pub fn parse_inline(src: &str) -> (Vec<Declaration>, Vec<ParseError>) {
-	let mut ctx =
-		Ctx { file: "<inline>".to_owned(), line_offset: 0, errors: Vec::new() };
+	let mut ctx = Ctx { file: "<inline>".to_owned(), errors: Vec::new() };
 	let mut input = Parser::new(src);
 	let declarations = declaration_block(&mut input, &mut ctx);
 	(declarations, ctx.errors)
@@ -189,15 +182,8 @@ impl<'i> QualifiedRuleParser<'i> for TopLevel<'_> {
 		start: &ParserState,
 		input: &mut Parser<'i>,
 	) -> Result<(), CssError<String>> {
-		let loc = start.source_location();
-		let declarations = declaration_block(input, self.ctx);
-		self.sheet.rules.push(StyleRule {
-			selectors: prelude,
-			declarations,
-			media: self.media,
-			order: self.ctx.line(loc),
-			column: loc.column,
-		});
+		let at = Some(start.source_location());
+		style_body(self.ctx, self.sheet, &prelude, self.media, at, input);
 		Ok(())
 	}
 }
@@ -234,12 +220,9 @@ impl<'i> AtRuleParser<'i> for TopLevel<'_> {
 	) -> Result<(), CssError<String>> {
 		match prelude {
 			AtPrelude::Media(query) => {
-				if self.media.is_some() {
-					return invalid("nested @media is not supported");
-				}
+				let media = Some(self.media.map_or(query, |outer| outer.and(query)));
 				let failures: Vec<_> = {
-					let mut nested =
-						TopLevel { ctx: &mut *self.ctx, sheet: &mut *self.sheet, media: Some(query) };
+					let mut nested = TopLevel { ctx: &mut *self.ctx, sheet: &mut *self.sheet, media };
 					let rules = StyleSheetParser::new(input, &mut nested);
 					rules.filter_map(Result::err).collect()
 				};
@@ -284,6 +267,148 @@ impl<'i> AtRuleParser<'i> for TopLevel<'_> {
 			},
 		}
 		Ok(())
+	}
+}
+
+/// A style rule's body: declarations, nested style rules and nested `@media`
+/// blocks, flattened into [`Stylesheet::rules`] in source order.
+///
+/// Declarations after a nested rule form a rule of their own at their place
+/// (CSS Nesting's nested declarations rules), so they still beat that nested
+/// rule at equal specificity.
+struct StyleBody<'a> {
+	/// Error sink.
+	ctx:       &'a mut Ctx,
+	/// Output.
+	sheet:     &'a mut Stylesheet,
+	/// The rule's selectors: what its declarations style and `&` stands for.
+	selectors: &'a [Selector],
+	/// Enclosing `@media` conditions, combined.
+	media:     Option<MediaQuery>,
+	/// Declarations since the body began or since the last nested rule.
+	run:       Vec<Declaration>,
+	/// Where `run` sits in the cascade: the rule's start for its leading
+	/// declarations, else the first declaration after a nested rule.
+	at:        Option<SourceLocation>,
+}
+
+/// Parses a block's contents as the body of a rule on `selectors`, reporting
+/// what is invalid.
+fn style_body(
+	ctx: &mut Ctx,
+	sheet: &mut Stylesheet,
+	selectors: &[Selector],
+	media: Option<MediaQuery>,
+	at: Option<SourceLocation>,
+	input: &mut Parser<'_>,
+) {
+	let mut body = StyleBody { ctx, sheet, selectors, media, run: Vec::new(), at };
+	let failures: Vec<_> = {
+		let iter: RuleBodyParser<'_, '_, StyleBody<'_>, (), String> =
+			RuleBodyParser::new(input, &mut body);
+		iter.filter_map(Result::err).collect()
+	};
+	for (error, snippet, loc) in failures {
+		body.ctx.error(loc, &error, snippet);
+	}
+	body.flush();
+}
+
+impl StyleBody<'_> {
+	/// Emits the pending declarations as a rule; the next run starts at its
+	/// first declaration.
+	fn flush(&mut self) {
+		let at = self.at.take();
+		if self.run.is_empty() {
+			return;
+		}
+		let at = at.expect("a run of declarations has a position");
+		self.sheet.rules.push(StyleRule {
+			selectors:    self.selectors.to_vec(),
+			declarations: std::mem::take(&mut self.run),
+			media:        self.media,
+			line:         Ctx::line(at),
+			column:       at.column,
+		});
+	}
+}
+
+impl<'i> DeclarationParser<'i> for StyleBody<'_> {
+	type Declaration = ();
+	type Error = String;
+
+	fn parse_value(
+		&mut self,
+		name: CowRcStr<'i>,
+		input: &mut Parser<'i>,
+		start: &ParserState,
+	) -> Result<(), CssError<String>> {
+		let (raw, important) = raw_value(input)?;
+		let declarations = declarations(&name, raw, important)?;
+		self.at.get_or_insert_with(|| start.source_location());
+		self.run.extend(declarations);
+		Ok(())
+	}
+}
+
+impl<'i> QualifiedRuleParser<'i> for StyleBody<'_> {
+	type Error = String;
+	type Prelude = Vec<Selector>;
+	type QualifiedRule = ();
+
+	fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Vec<Selector>, CssError<String>> {
+		selectors::nested_selector_list(input, self.selectors)
+	}
+
+	fn parse_block(
+		&mut self,
+		prelude: Vec<Selector>,
+		start: &ParserState,
+		input: &mut Parser<'i>,
+	) -> Result<(), CssError<String>> {
+		self.flush();
+		let at = Some(start.source_location());
+		style_body(self.ctx, self.sheet, &prelude, self.media, at, input);
+		Ok(())
+	}
+}
+
+impl<'i> AtRuleParser<'i> for StyleBody<'_> {
+	type AtRule = ();
+	type Error = String;
+	type Prelude = MediaQuery;
+
+	fn parse_prelude(
+		&mut self,
+		name: CowRcStr<'i>,
+		input: &mut Parser<'i>,
+	) -> Result<MediaQuery, CssError<String>> {
+		match name.to_ascii_lowercase().as_str() {
+			"media" => media_query(input),
+			other => invalid(format!("`@{other}` cannot nest inside a style rule")),
+		}
+	}
+
+	fn parse_block(
+		&mut self,
+		query: MediaQuery,
+		_start: &ParserState,
+		input: &mut Parser<'i>,
+	) -> Result<(), CssError<String>> {
+		self.flush();
+		let media = Some(self.media.map_or(query, |outer| outer.and(query)));
+		style_body(self.ctx, self.sheet, self.selectors, media, None, input);
+		Ok(())
+	}
+}
+
+impl RuleBodyItemParser<'_, (), String> for StyleBody<'_> {
+	fn parse_declarations(&self) -> bool {
+		true
+	}
+
+	fn parse_qualified(&self) -> bool {
+		true
 	}
 }
 
