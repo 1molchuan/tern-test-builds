@@ -24,8 +24,8 @@ html:is(.mat-clear,.mat-solid)[data-theme=dark] .dlg-card.danger{box-shadow:0 0 
 /* the composer: no .sf-col, so the Spine and Console chat styles' bare bars still win */
 html:is(.mat-clear,.mat-solid)[data-theme=dark] [data-role^="omp.editor"]{
   background:var(--raise);-webkit-backdrop-filter:none;backdrop-filter:none}
-html:is(.mat-clear,.mat-solid)[data-theme=dark] [data-role^="omp.editor"]::before,
-html:is(.mat-clear,.mat-solid)[data-theme=dark] [data-role^="omp.editor"]::after{background:none}
+html:is(.mat-clear,.mat-solid)[data-theme=dark] [data-role^="omp.editor"]::before{background:none}
+html:is(.mat-clear,.mat-solid)[data-theme=dark] [data-role^="omp.editor"]::after{background:var(--l2)}
 
 /* ---------- islands */
 html.dense-islands #panel{background:transparent}

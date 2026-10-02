@@ -112,7 +112,8 @@ impl super::Session {
 		if block.root == root {
 			return;
 		}
-		tracing::debug!(id, path = %root.display(), depth = block.back.len() + 1, "git block navigated");
+		let depth = block.back.len() + 1;
+		tracing::debug!(id, path = %root.display(), depth, "git block navigated");
 		let was = std::mem::replace(&mut block.root, root.clone());
 		block.back.push(was);
 		pane.cwd = root;

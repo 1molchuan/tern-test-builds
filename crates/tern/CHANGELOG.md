@@ -21,6 +21,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Updated dark‑theme editor background to use var(--l2) for ::after pseudo‑element
 - Changed git block to focus on pointer down, bringing it to front
 - Changed worktree opening to navigate the current git block in place, preserving back history
 - Changed toolbar Back button visibility to reflect navigation history and show target repository name
