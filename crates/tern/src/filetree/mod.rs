@@ -471,6 +471,25 @@ pub const fn view_of(settings: &crate::settings::FileTreeSettings) -> View {
 	View { hidden: settings.hidden, ignored: settings.ignored, compact: settings.compact }
 }
 
+/// Tern's own background-written folders (logs, state, cache) for
+/// [`stencil_files::worker::Config::quiet`]: a Files pane on a git checkout
+/// holding them (a dotfiles repo at home) runs no `git status` per log line
+/// or autosave.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn quiet_dirs() -> Vec<PathBuf> {
+	let mut dirs: Vec<PathBuf> = [
+		stencil_trace::log_dir().map(Path::to_path_buf),
+		crate::daemon::state_dir(),
+		stencil_platform::user::Env::current().cache_dir("Tern"),
+	]
+	.into_iter()
+	.flatten()
+	.collect();
+	dirs.sort();
+	dirs.dedup();
+	dirs
+}
+
 /// Starts host `host`'s engine when it has none.
 fn ensure_backend(session: &mut Session, host: HostId) -> bool {
 	if session.files.backends.iter().any(|(h, _)| *h == host) {
@@ -488,7 +507,8 @@ fn ensure_backend(session: &mut Session, host: HostId) -> bool {
 			} else {
 				stencil_files::ops::Trash::System
 			};
-			let config = stencil_files::worker::Config { trash, ..Default::default() };
+			let config =
+				stencil_files::worker::Config { trash, quiet: quiet_dirs(), ..Default::default() };
 			match stencil_files::worker::Worker::start(config, wake) {
 				Ok(worker) => Backend::Local(worker),
 				Err(error) => {

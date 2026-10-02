@@ -1378,7 +1378,11 @@ impl Daemon {
 				let wake = Arc::new(move || {
 					let _ = notes.send(Note::Fs { client: from, id });
 				});
-				Worker::start(stencil_files::worker::Config::default(), wake).map_err(|e| e.to_string())
+				let config = stencil_files::worker::Config {
+					quiet: crate::filetree::quiet_dirs(),
+					..Default::default()
+				};
+				Worker::start(config, wake).map_err(|e| e.to_string())
 			};
 			match started {
 				Ok(worker) => {

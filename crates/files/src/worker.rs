@@ -86,11 +86,20 @@ pub struct Config {
 	pub listers: usize,
 	/// Watcher coalescing.
 	pub latency: Duration,
+	/// Folders whose changes never schedule a git status or re-read ignore
+	/// rules: an app's own background writes, like its logs, inside a
+	/// watched tree. Those listed in the tree are still re-read.
+	pub quiet:   Vec<PathBuf>,
 }
 
 impl Default for Config {
 	fn default() -> Self {
-		Self { trash: Trash::System, listers: 2, latency: Duration::from_millis(100) }
+		Self {
+			trash:   Trash::System,
+			listers: 2,
+			latency: Duration::from_millis(100),
+			quiet:   Vec::new(),
+		}
 	}
 }
 
@@ -421,6 +430,8 @@ struct Root {
 	repo:                Option<RepoCtx>,
 	/// Exclude matcher for watcher filtering (main thread).
 	excludes:            Option<stencil_vcs::git::Excludes>,
+	/// The configured quiet folders strictly inside the root, relative to it.
+	quiet:               Vec<RelPath>,
 	/// What the front end last saw of each listed folder.
 	cache:               FxHashMap<RelPath, Listing>,
 	/// Folders being read, and whether the front end asked (a full listing
@@ -719,12 +730,14 @@ impl Main {
 			_ => None,
 		};
 		let excludes = repo.as_ref().and_then(|r| r.git.excludes().ok());
+		let quiet = quiet_in(&path, &self.config.quiet);
 		let now = Instant::now();
 		self.root = Some(Root {
 			session,
 			path: path.clone(),
 			repo: repo.clone(),
 			excludes,
+			quiet,
 			cache: FxHashMap::default(),
 			reading: FxHashMap::default(),
 			due: FxHashMap::default(),
@@ -922,6 +935,9 @@ impl Main {
 					.get(&rel)
 					.map_or(now, |t| (*t + RELIST_GAP).max(now));
 				root.due.entry(rel.clone()).or_insert(at);
+			}
+			if root.quiet.iter().any(|q| under(&rel, q)) {
+				continue;
 			}
 			rules |= touches_gitignore(root.cache.get(&rel));
 			if let (Some(ex), Some(repo)) = (root.excludes.as_mut(), root.repo.as_ref()) {
@@ -1248,6 +1264,30 @@ fn under(dir: &[u8], top: &[u8]) -> bool {
 	top.is_empty() || dir == top || (dir.starts_with(top) && dir.get(top.len()) == Some(&b'/'))
 }
 
+/// The folders of `quiet` strictly inside `root`, relative to it. Both sides
+/// are resolved on disk so different spellings (`/var` and `/private/var`, a
+/// `\\?\` prefix, letter case) still meet; a folder not made yet resolves
+/// through its parent.
+fn quiet_in(root: &Path, quiet: &[PathBuf]) -> Vec<RelPath> {
+	if quiet.is_empty() {
+		return Vec::new();
+	}
+	let Ok(root) = std::fs::canonicalize(root) else {
+		return Vec::new();
+	};
+	let resolve = |path: &Path| {
+		std::fs::canonicalize(path).ok().or_else(|| {
+			let parent = std::fs::canonicalize(path.parent()?).ok()?;
+			Some(parent.join(path.file_name()?))
+		})
+	};
+	quiet
+		.iter()
+		.filter_map(|q| rel_of(&root, &resolve(q)?))
+		.filter(|rel| !rel.is_empty())
+		.collect()
+}
+
 /// `dir/name`.
 fn child_rel(dir: &[u8], name: &[u8]) -> RelPath {
 	let mut out = Vec::with_capacity(dir.len() + 1 + name.len());
@@ -1468,5 +1508,70 @@ mod tests {
 				let _ = woke.recv_timeout(Duration::from_millis(50));
 			}
 		}
+	}
+
+	#[test]
+	fn changes_in_a_quiet_folder_refresh_it_without_a_status_run() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = std::fs::canonicalize(dir.path()).unwrap();
+		let init = Command::new("git")
+			.current_dir(&root)
+			.args(["init", "-q"])
+			.output()
+			.unwrap();
+		assert!(init.status.success());
+		std::fs::create_dir(root.join("logs")).unwrap();
+		let (tx, woke) = kanal::unbounded();
+		// Spelled as given (`/var/…` on macOS, not the root's `/private/var/…`);
+		// the root itself and its parent are quiet too, which silences nothing.
+		let config = Config {
+			latency: Duration::from_millis(5),
+			quiet: vec![
+				dir.path().join("logs"),
+				dir.path().to_path_buf(),
+				dir.path().parent().unwrap().to_path_buf(),
+			],
+			..Config::default()
+		};
+		let w = Worker::start(
+			config,
+			Arc::new(move || {
+				let _ = tx.send(());
+			}),
+		)
+		.unwrap();
+		// Whether a status run reports within `wait`; folders whose deltas
+		// arrive meanwhile go to `deltas`.
+		let status_within = |wait: Duration, deltas: &mut Vec<RelPath>| {
+			let end = Instant::now() + wait;
+			while Instant::now() < end {
+				while let Some(ev) = w.try_recv() {
+					match ev {
+						Event::Status { .. } => return true,
+						Event::Delta { dir, .. } => deltas.push(dir),
+						_ => {},
+					}
+				}
+				let _ = woke.recv_timeout(Duration::from_millis(50));
+			}
+			false
+		};
+		w.send(Request::Open { root: root.clone(), opts: Opts::default() });
+		w.send(Request::List { dir: Vec::new(), prio: Prio::Visible });
+		w.send(Request::List { dir: b"logs".to_vec(), prio: Prio::Visible });
+		wait_for(&w, &woke, |e| matches!(e, Event::Listed { dir, .. } if dir == b"logs"));
+		// The opening run (and any its own `.git` writes cause) passes.
+		let mut deltas = Vec::new();
+		let mut runs = 0;
+		while status_within(Duration::from_secs(2), &mut deltas) {
+			runs += 1;
+			assert!(runs < 5, "status never settled");
+		}
+		std::fs::write(root.join("logs/tern.log"), "line").unwrap();
+		deltas.clear();
+		assert!(!status_within(Duration::from_secs(2), &mut deltas), "a quiet write ran status");
+		assert!(deltas.iter().any(|d| d == b"logs"), "the listed quiet folder was not re-read");
+		std::fs::write(root.join("new.txt"), "").unwrap();
+		assert!(status_within(Duration::from_secs(5), &mut deltas), "a worktree write ran no status");
 	}
 }
