@@ -18,9 +18,9 @@ use objc2_core_foundation::{
 };
 use objc2_core_graphics::{CGDataProvider, CGFont};
 use objc2_core_text::{
-	CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, CTFontTableOptions,
-	CTFontUIFontType, kCTFontFamilyNameAttribute, kCTFontSymbolicTrait, kCTFontTraitsAttribute,
-	kCTFontVariationAttribute, kCTFontWeightTrait,
+	CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames, CTFontOrientation,
+	CTFontSymbolicTraits, CTFontTableOptions, CTFontUIFontType, kCTFontFamilyNameAttribute,
+	kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontVariationAttribute, kCTFontWeightTrait,
 };
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -28,7 +28,7 @@ use smallvec::SmallVec;
 pub use self::raster::{glyph_mask, rasterize};
 use crate::fonts::{
 	Face, FaceId, FontInstance, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI,
-	emoji_presentation, interpolate,
+	emoji_presentation, family_key, interpolate,
 };
 
 /// Point size used for size-independent CoreText handles (matching, fallback).
@@ -147,12 +147,45 @@ fn ns_weight(css: f32) -> f64 {
 }
 
 /// An installed family by name at a CSS weight and style, or `None` when
-/// CoreText only finds a substitute from another family.
+/// CoreText only finds a substitute from another family. Names match by
+/// [`family_key`], so `JetBrains Mono Nerd Font` finds the installed
+/// `JetBrainsMono Nerd Font`.
 pub fn family_font(name: &str, weight: f32, italic: bool) -> Option<CFRetained<CTFont>> {
+	let key = family_key(name);
+	let accepts = |font: &CTFont| {
+		// SAFETY: plain getters on a live font.
+		let (found, postscript) = unsafe { (font.family_name(), font.post_script_name()) };
+		family_key(&found.to_string()) == key || family_key(&postscript.to_string()) == key
+	};
+	let font = descriptor_font(name, weight, italic);
+	if accepts(&font) {
+		return Some(font);
+	}
+	let installed = installed_family(&key)?;
+	let font = descriptor_font(&installed, weight, italic);
+	accepts(&font).then_some(font)
+}
+
+/// The installed family whose [`family_key`] is `key`, spelled as CoreText
+/// lists it.
+fn installed_family(key: &str) -> Option<String> {
+	// SAFETY: plain CoreText query returning an array of CFStrings.
+	let names = unsafe { CTFontManagerCopyAvailableFontFamilyNames() };
+	// SAFETY: the array holds only CFStrings.
+	let names = unsafe { names.cast_unchecked::<CFString>() };
+	names
+		.iter()
+		.map(|name| name.to_string())
+		.find(|name| family_key(name) == key)
+}
+
+/// CoreText's best match for family `name` at a CSS weight and style, which
+/// may be a substitute from another family.
+fn descriptor_font(name: &str, weight: f32, italic: bool) -> CFRetained<CTFont> {
 	let weight_value = CFNumber::new_f64(ns_weight(weight));
 	let italic_value = CFNumber::new_i64(i64::from(CTFontSymbolicTraits::TraitItalic.0));
 	// SAFETY: reading immutable CoreText constants.
-	let (weight_key, symbolic_key, traits_key, family_key) = unsafe {
+	let (weight_key, symbolic_key, traits_key, family_attr) = unsafe {
 		(kCTFontWeightTrait, kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontFamilyNameAttribute)
 	};
 	let traits = if italic {
@@ -166,19 +199,14 @@ pub fn family_font(name: &str, weight: f32, italic: bool) -> Option<CFRetained<C
 	let family = CFString::from_str(name);
 	let traits_value: &CFType = &traits;
 	let family_value: &CFType = &family;
-	let attributes = CFDictionary::<CFString, CFType>::from_slices(&[traits_key, family_key], &[
+	let attributes = CFDictionary::<CFString, CFType>::from_slices(&[traits_key, family_attr], &[
 		traits_value,
 		family_value,
 	]);
 	// SAFETY: the dictionary maps CFString attribute names to CF values.
 	let descriptor = unsafe { CTFontDescriptor::with_attributes(attributes.as_opaque()) };
 	// SAFETY: a null matrix selects the identity transform.
-	let font = unsafe { CTFont::with_font_descriptor(&descriptor, BASE_SIZE, ptr::null()) };
-	// SAFETY: plain getters on a live font.
-	let (found, postscript) = unsafe { (font.family_name(), font.post_script_name()) };
-	let matches = found.to_string().eq_ignore_ascii_case(name)
-		|| postscript.to_string().eq_ignore_ascii_case(name);
-	matches.then_some(font)
+	unsafe { CTFont::with_font_descriptor(&descriptor, BASE_SIZE, ptr::null()) }
 }
 
 /// Whether the font is an italic/oblique face.

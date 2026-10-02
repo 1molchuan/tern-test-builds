@@ -20,7 +20,7 @@ use smallvec::SmallVec;
 use super::FaceHandle;
 use crate::fonts::{
 	Face, FaceId, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI, emoji_presentation,
-	has_color_tables, weight_distance,
+	family_key, has_color_tables, weight_distance,
 };
 
 /// Whether the target has platform font directories to scan: Windows, Linux
@@ -176,19 +176,6 @@ fn width_distance(face: &FaceInfo) -> u16 {
 		.stretch
 		.to_number()
 		.abs_diff(fontdb::Stretch::Normal.to_number())
-}
-
-/// Family lookup key: lowercase without spaces, hyphens or underscores, so
-/// `Fira Code Nerd Font` finds the installed `FiraCode Nerd Font` and
-/// PostScript names match too.
-fn family_key(name: &str) -> String {
-	name
-		.trim()
-		.trim_matches(['"', '\''])
-		.chars()
-		.filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_'))
-		.flat_map(char::to_lowercase)
-		.collect()
 }
 
 /// A face picked from an [`Index`], to be loaded into the [`FontSystem`].

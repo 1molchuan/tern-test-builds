@@ -2,7 +2,10 @@
 //! generic-family aliases, cascade fallback, interned font instances and line
 //! metrics.
 
-use std::path::{Path, PathBuf};
+use std::{
+	path::{Path, PathBuf},
+	time::{Duration, Instant},
+};
 
 use harfrust::{ShaperData, ShaperInstance, Tag, Variation};
 use rustc_hash::FxHashMap;
@@ -425,8 +428,25 @@ pub struct SizedFont {
 }
 
 /// Resolution of one system family per (rounded weight, italic): face and
-/// synthetic italic.
-type WeightCache = FxHashMap<(u16, bool), Option<(FaceId, bool)>>;
+/// synthetic italic, or the time of a miss.
+type WeightCache = FxHashMap<(u16, bool), Result<(FaceId, bool), Instant>>;
+
+/// How long a failed system lookup stays cached before it is retried, so a
+/// font installed while the app runs resolves without a restart.
+const MISS_RETRY: Duration = Duration::from_secs(5);
+
+/// Family lookup key: lowercase without spaces, hyphens or underscores, so
+/// `Fira Code Nerd Font` finds the installed `FiraCode Nerd Font` and
+/// PostScript names match too.
+pub fn family_key(name: &str) -> String {
+	name
+		.trim()
+		.trim_matches(['"', '\''])
+		.chars()
+		.filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_'))
+		.flat_map(char::to_lowercase)
+		.collect()
+}
 
 /// Registry of faces plus every cache of the text stack (matching, fallback,
 /// instances, metrics, shaping).
@@ -808,15 +828,17 @@ impl FontSystem {
 	/// backend, cached.
 	fn system(&mut self, name: &str, weight: f32, italic: bool) -> Option<(FaceId, bool)> {
 		let key = (weight.round().clamp(0.0, 1000.0) as u16, italic);
-		if let Some(found) = self.system.get(name).and_then(|entries| entries.get(&key)) {
-			return *found;
+		match self.system.get(name).and_then(|entries| entries.get(&key)) {
+			Some(Ok(found)) => return Some(*found),
+			Some(Err(missed)) if missed.elapsed() < MISS_RETRY => return None,
+			_ => {},
 		}
 		let found = backend::system(self, name, weight, italic);
 		self
 			.system
 			.entry(name.to_owned())
 			.or_default()
-			.insert(key, found);
+			.insert(key, found.ok_or_else(Instant::now));
 		found
 	}
 
@@ -967,5 +989,20 @@ pub fn weight_distance((lo, hi): (f32, f32), desired: f32) -> (u8, f32) {
 		(1, lo - desired)
 	} else {
 		(2, desired - hi)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::family_key;
+
+	#[test]
+	fn family_key_ignores_case_spacing_and_separators() {
+		let key = family_key("JetBrainsMono Nerd Font");
+		assert_eq!(family_key("JetBrains Mono Nerd Font"), key);
+		assert_eq!(family_key("\"jetbrains-mono_nerd font\""), key);
+		assert_eq!(family_key("JetBrainsMonoNerdFont"), key);
+		assert_ne!(family_key("JetBrains Mono NL Nerd Font"), key);
+		assert_eq!(family_key("ÉCOLE Mono"), family_key("école mono"));
 	}
 }
