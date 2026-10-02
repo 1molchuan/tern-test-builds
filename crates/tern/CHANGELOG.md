@@ -32,6 +32,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Changed git graph rendering to correctly display merge commit rings and adjust connector lines
 - Changed the font size to scale everything in and over panes, not just terminal text: context menus, file blocks' bars and rendered Markdown, the Files pane, git blocks, process blocks, browser toolbars, pane headers, find, completions and quick look. The tab bar, status line, palette and settings keep their size; SQLite blocks keep their own font settings
 - Changed lightbox to close when clicking on empty space of the top bar or on the frame surrounding a fitted image
 - Changed eval tool UI layout: adjusted cell margins, gutter mark positioning, and prompt styling

@@ -59,6 +59,9 @@ const LINE_W: f32 = 2.0;
 const ELBOW_R: f32 = 6.0;
 /// Commit dot radius (px).
 const DOT_R: f32 = 5.0;
+/// Stroke width of a merge commit's ring (px; its outer radius is
+/// [`DOT_R`]).
+const RING_W: f32 = 2.0;
 /// Lane avatar radius (px; the `.kg-av` disc is twice this).
 const AVATAR_R: f32 = 8.0;
 /// Width of the lane-colored ring around a lane avatar (px; `.kg-av`'s
@@ -1994,7 +1997,14 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 		let (y, h) = (top + BAND_INSET * z, (ROW_H - 2.0 * BAND_INSET) * z);
 		let right = rect.x + rect.w;
 		let band = gfx::Paint::Solid(color.fade(if dark { 0.08 } else { 0.07 }));
-		scene.fill(gfx::Rect::new(c[0], y, (right - c[0]).max(0.0), h), gfx::Radii::ZERO, &band);
+		// From the center, or a merge ring's inner rim so its hole is tinted
+		// whole.
+		let left = if n.kind == NodeKind::Merge {
+			c[0] - (DOT_R - RING_W) * z
+		} else {
+			c[0]
+		};
+		scene.fill(gfx::Rect::new(left, y, (right - left).max(0.0), h), gfx::Radii::ZERO, &band);
 		let bar = gfx::Rect::new(right - BAR_W * z, y, BAR_W * z, h);
 		scene.fill(bar, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 	}
@@ -2032,20 +2042,24 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 			scene.stroke(&points, LINE_W * z, &paint, None, true);
 		}
 	}
-	// Working-tree connectors.
+	// Working-tree connectors (top to bottom), broken around a node on their
+	// lane: one passing a hollow merge ring would show through it.
+	let pattern = DASH.map(|d| d * z);
+	let period = pattern[0] + pattern[1];
 	for d in &paint.dashed {
 		let (a, b) = (at(d.lane, d.from), at(d.lane, d.to));
-		let mut points = vec![a, b];
-		if let Some(c) = center.filter(|c| (c[0] - a[0]).abs() < 0.01) {
-			trim(&mut points, c, clearance.max(WIP_R * z) + z);
-		}
-		if points.len() >= 2 {
-			let pattern = DASH.map(|d| d * z);
-			let period = pattern[0] + pattern[1];
-			let dash =
-				gfx::Dash { pattern: pattern.to_vec(), offset: (points[0][1] - top).rem_euclid(period) };
-			let color = lane_color(d.color, dark).fade(0.8);
-			scene.stroke(&points, 1.5 * z, &gfx::Paint::Solid(color), Some(dash), false);
+		let (cut, resume) = center
+			.filter(|c| (c[0] - a[0]).abs() < 0.01)
+			.map_or((b[1], b[1]), |c| {
+				let r = clearance.max(WIP_R * z) + z;
+				(c[1] - r, c[1] + r)
+			});
+		let color = gfx::Paint::Solid(lane_color(d.color, dark).fade(0.8));
+		for (y0, y1) in [(a[1], cut.min(b[1])), (resume.max(a[1]), b[1])] {
+			if y1 - y0 > 0.01 {
+				let dash = gfx::Dash { pattern: pattern.to_vec(), offset: (y0 - top).rem_euclid(period) };
+				scene.stroke(&[[a[0], y0], [a[0], y1]], 1.5 * z, &color, Some(dash), false);
+			}
 		}
 	}
 	// The node.
@@ -2058,7 +2072,7 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 				scene.ring(
 					gfx::Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r),
 					gfx::Radii::all(r),
-					2.0 * z,
+					RING_W * z,
 					&gfx::Paint::Solid(color),
 				);
 			},

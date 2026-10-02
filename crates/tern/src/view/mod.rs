@@ -485,8 +485,8 @@ impl Tern {
 		// sizes (the status line, the tabs' details) catch up in this same
 		// render rather than with whatever renders next.
 		tabbar::sync(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		tabdrag::sync(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git::sync(self);
 		prefs::sync(self);
 		files::sync(self);
@@ -589,8 +589,8 @@ impl Tern {
 		}
 		stage::sync(self);
 		tabbar::sync(self);
-		peek::sync(self);
 		tabdrag::sync(self);
+		peek::sync(self);
 		find::sync(self);
 	}
 

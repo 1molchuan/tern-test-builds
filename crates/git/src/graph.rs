@@ -51,8 +51,9 @@ pub struct Row {
 	pub merge:    bool,
 }
 
-/// A line within a row band from one lane point to another; different
-/// lanes draw a smooth curve with vertical tangents.
+/// A line within a row band from one lane point to another; between
+/// different lanes it runs level at the node's height ([`Y::Mid`]) and turns
+/// into the other lane with a rounded corner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Segment {
 	/// Start lane.
