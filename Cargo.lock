@@ -6140,6 +6140,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-board"
+version = "0.1.0"
+
+[[package]]
 name = "stencil-color"
 version = "0.1.0"
 dependencies = [
@@ -6583,6 +6587,7 @@ dependencies = [
  "sha1",
  "sha2 0.10.9",
  "ssh-key",
+ "stencil-board",
  "stencil-color",
  "stencil-diff",
  "stencil-editor",

@@ -37,6 +37,7 @@
 
 pub mod ask;
 pub mod automation;
+pub mod board;
 pub mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod caret_list;
@@ -156,6 +157,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("sqlite-structure.css", include_str!("../../styles/sqlite-structure.css")),
 	("notebook.css", include_str!("../../styles/notebook.css")),
 	("notebook-output.css", include_str!("../../styles/notebook-output.css")),
+	("board.css", include_str!("../../styles/board.css")),
 	("studio.css", include_str!("../../styles/studio.css")),
 	("pip.css", include_str!("../../styles/pip.css")),
 	("complete.css", include_str!("../../styles/complete.css")),
@@ -291,6 +293,8 @@ pub struct Tern {
 	/// The notebook blocks' wake, native dialogs and image cache.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub notebooks:      notebook::Notebooks,
+	/// The board blocks' wake and Open board… dialog.
+	pub boards:         board::Boards,
 	/// The force-click peek over a file block.
 	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
@@ -407,6 +411,7 @@ impl Tern {
 			sqlite: sqlite::Sqlite::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			notebooks: notebook::Notebooks::default(),
+			boards: board::Boards::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
 			automation: automation::Automation::default(),
@@ -541,6 +546,7 @@ impl Tern {
 		sqlite::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		notebook::poll(self);
+		board::poll(self);
 		termlinks::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		hosts::poll(self);

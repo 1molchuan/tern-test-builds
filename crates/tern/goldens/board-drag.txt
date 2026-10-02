@@ -1,0 +1,7 @@
+# Board block mid-drag: the pricing card lifted out of Backlog and held
+# over Doing, a slot open between its two cards.
+ready
+board fixture launch
+zoom
+board drag 2 1 hold "Pricing page"
+shot board-drag

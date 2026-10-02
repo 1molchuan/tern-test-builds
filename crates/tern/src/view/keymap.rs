@@ -79,12 +79,16 @@
 //!   `sqlite.area.browse`, `sqlite.browse.…`), in the focused SQLite block;
 //! - `notebook.ID`: a notebook block action ([`NotebookChord::id`]), in the
 //!   focused notebook block;
+//! - `board.ID`: a board block action ([`BoardChord::id`]: `board.toggle`,
+//!   `board.move_left`, …), in the focused board block outside its text
+//!   fields;
 //! - `unbind` (or `[]`): nothing, so the keys reach the view or program.
 //!
 //! The Keyboard preferences page writes these entries through [`bind`],
 //! [`unbind`] and [`reset`], each keeping only what differs from the
 //! defaults and the preset.
 
+pub mod board;
 pub mod notebook;
 mod presets;
 pub mod sqlite;
@@ -102,7 +106,11 @@ use stencil_kit::Kbds;
 use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
 
-pub use self::{notebook::Chord as NotebookChord, sqlite::Chord as SqliteChord};
+pub use self::{
+	board::Chord as BoardChord,
+	notebook::Chord as NotebookChord,
+	sqlite::Chord as SqliteChord,
+};
 use super::commands::Command;
 use crate::{
 	layout::Dir,
@@ -143,6 +151,8 @@ pub enum Action {
 	Sqlite(SqliteChord),
 	/// A notebook block action (the focused block runs it).
 	Notebook(NotebookChord),
+	/// A board block action (the focused block runs it).
+	Board(BoardChord),
 }
 
 /// What a git key does, where focus is in a git block or the Files pane's
@@ -357,6 +367,9 @@ impl FromStr for Action {
 				.map(Self::Notebook)
 				.ok_or_else(unknown);
 		}
+		if let Some(id) = s.strip_prefix("board.") {
+			return BoardChord::from_id(id).map(Self::Board).ok_or_else(unknown);
+		}
 		Ok(match s {
 			"palette" => Self::Palette,
 			"last_tab" => Self::LastTab,
@@ -396,6 +409,7 @@ impl fmt::Display for Action {
 			Self::Git(key) => write!(f, "git.{}", key.id()),
 			Self::Sqlite(chord) => write!(f, "sqlite.{}", chord.id()),
 			Self::Notebook(chord) => write!(f, "notebook.{}", chord.id()),
+			Self::Board(chord) => write!(f, "board.{}", chord.id()),
 		}
 	}
 }
@@ -480,6 +494,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("alt+shift+cmd+b", "new_browser_pip"),
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	("alt+cmd+g", "new_git_block"),
+	#[cfg(not(target_arch = "wasm32"))]
+	("alt+cmd+k", "new_board_block"),
 	("pc:ctrl+f2", "editor.select_all_occurrences"),
 	("cmd+l", "focus_address"),
 	("pc:ctrl+shift+enter", "split_right"),
@@ -812,14 +828,20 @@ impl Keymap {
 		let notebook = notebook::defaults().filter_map(|(keys, chord)| {
 			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Notebook(chord)))
 		});
+		let board = board::defaults().filter_map(|(keys, chord)| {
+			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Board(chord)))
+		});
 		let mut map = Self { keyboard, ..Self::default() };
-		// A key's first action that applies runs: the notebook's chords apply
-		// only in notebook blocks (in their mode), so they go before the
-		// editor's on the keys both bind (⇥ completes, ⇧⇥ inspects, ⌘⏎
-		// runs in a cell's editor, as in Jupyter).
+		// A key's first action that applies runs: the board's chords apply
+		// only in a board block outside its fields, so they go first (⌘Z
+		// undoes a board change there before reopening a note); the
+		// notebook's apply only in notebook blocks (in their mode), so they go
+		// before the editor's on the keys both bind (⇥ completes, ⇧⇥
+		// inspects, ⌘⏎ runs in a cell's editor, as in Jupyter).
 		map.over(
 			layer(
-				defaults
+				board
+					.chain(defaults)
 					.chain(notebook)
 					.chain(editor)
 					.chain(markdown)
@@ -860,6 +882,7 @@ impl Keymap {
 								| Action::Markdown(_)
 								| Action::Sqlite(_)
 								| Action::Notebook(_)
+								| Action::Board(_)
 						) && !actions.contains(a)
 					})
 					.cloned()
@@ -1406,21 +1429,37 @@ mod tests {
 		}
 	}
 
+	#[test]
+	fn board_chords_come_first_on_the_keys_they_share() {
+		// They apply only in a board block outside its fields, so ⌘Z undoes
+		// a board change there and reopens a note or undoes text elsewhere.
+		for keyboard in [Keyboard::Apple, Keyboard::Windows] {
+			let (map, _) = Keymap::on(keyboard, &Settings::default());
+			let undo = if keyboard.is_pc() { "ctrl+z" } else { "cmd+z" };
+			let undo = keybind_keys(keyboard, undo).expect("parses");
+			assert_eq!(map.get(&undo).first(), Some(&Action::Board(BoardChord::Undo)));
+		}
+		let (map, _) = Keymap::on(Keyboard::Apple, &Settings::default());
+		let actions = map.get(&keys("cmd+z"));
+		assert!(actions.contains(&Action::Run(Command::ReopenNote)), "{actions:?}");
+		assert_eq!(map.get(&keys("j")).first(), Some(&Action::Board(BoardChord::Down)));
+	}
+
 	/// The first default action of `press` on an Apple keyboard, through
 	/// its chords in order.
 	fn first_of(press: &KeyPress) -> Option<Action> {
 		first_on(Keyboard::Apple, press)
 	}
 
-	/// [`first_of`] on `keyboard`, past the SQLite and notebook blocks'
-	/// chords (they apply only inside such a block, never where a program
-	/// runs).
+	/// [`first_of`] on `keyboard`, past the SQLite, notebook and board
+	/// blocks' chords (they apply only inside such a block, never where a
+	/// program runs).
 	fn first_on(keyboard: Keyboard, press: &KeyPress) -> Option<Action> {
 		let (map, _) = Keymap::on(keyboard, &Settings::default());
 		Shortcut::pressed(press).find_map(|chord| {
 			map.get(&[chord])
 				.iter()
-				.find(|a| !matches!(a, Action::Sqlite(_) | Action::Notebook(_)))
+				.find(|a| !matches!(a, Action::Sqlite(_) | Action::Notebook(_) | Action::Board(_)))
 				.cloned()
 		})
 	}
@@ -1447,10 +1486,14 @@ mod tests {
 
 	/// Whether `action` applies only in a view of its own: the editor's
 	/// chords, the git keys (in git blocks and the Files pane's git tabs)
-	/// and the SQLite and notebook blocks' chords.
+	/// and the SQLite, notebook and board blocks' chords.
 	const fn in_view(action: &Action) -> bool {
 		match action {
-			Action::Code(_) | Action::Markdown(_) | Action::Sqlite(_) | Action::Notebook(_) => true,
+			Action::Code(_)
+			| Action::Markdown(_)
+			| Action::Sqlite(_)
+			| Action::Notebook(_)
+			| Action::Board(_) => true,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Action::Git(_) => true,
 			_ => false,
@@ -1750,6 +1793,7 @@ mod tests {
 		Git,
 		Sqlite,
 		Notebook,
+		Board,
 	}
 
 	/// Where `action` applies, coarsely as `keys::applies` has it, and
@@ -1766,6 +1810,7 @@ mod tests {
 			Place::Git,
 			Place::Sqlite,
 			Place::Notebook,
+			Place::Board,
 		];
 		const TEXT: &[Place] = &[Place::Code, Place::Markdown];
 		let places: &[Place] = match action {
@@ -1775,6 +1820,7 @@ mod tests {
 			Action::Markdown(_) | Action::Run(Command::ToggleSource) => &[Place::Markdown],
 			Action::Sqlite(_) => &[Place::Sqlite],
 			Action::Notebook(_) => &[Place::Notebook],
+			Action::Board(_) => &[Place::Board],
 			Action::FindStep(_) => return (&[Place::Terminal], true),
 			Action::Run(Command::ReopenNote) => return (ALL, true),
 			Action::Run(Command::FocusAddress) => &[Place::Code, Place::Markdown, Place::Browser],

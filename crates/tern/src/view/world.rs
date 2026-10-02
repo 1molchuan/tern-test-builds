@@ -78,6 +78,11 @@
 //!   restart|save|wait|sheet NAME|none`: notebook blocks with the real kernel
 //!   (see [`super::notebook::world::Script`]; desktop); `state.notebook_blocks`
 //!   describes them.
+//! - `board fixture NAME|new|open PATH|view board|list|hide-done on|off|select
+//!   "<text>"|lane N|key CHORD|type "<text>"|commit|filter "<text>"|fold N|
+//!   menu [lane]|drag LANE SLOT [hold] "<card>"|write "<markdown>"|wait`: board
+//!   blocks (see [`super::board::world::Script`]); `state.board_blocks`
+//!   describes them.
 //! - `peek [strip|mission|close]`: tab peek (default) or Mission Control at
 //!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
 //!   [X Y] [to P] [hold]`).
@@ -204,6 +209,8 @@ pub enum World {
 	/// Notebook blocks: `notebook …`.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	Notebook(super::notebook::world::Script),
+	/// Board blocks: `board …`.
+	Board(super::board::world::Script),
 	/// The closed-beta gate: `account …`.
 	Account(super::gate::Script),
 	/// Auto update: `update …`.
@@ -395,6 +402,7 @@ impl scenario::World for World {
 			"sqlite" => super::sqlite::world::Script::parse(&words(a)).map(Self::Sqlite),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			"notebook" => super::notebook::world::Script::parse(&words(a)).map(Self::Notebook),
+			"board" => super::board::world::Script::parse(&words(a)).map(Self::Board),
 			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
 			#[cfg(not(target_os = "ios"))]
 			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
@@ -548,6 +556,10 @@ impl scenario::World for World {
 				app.render();
 				return script.run(app);
 			},
+			Self::Board(script) => {
+				app.render();
+				return script.run(app);
+			},
 			Self::Account(script) => return script.run(app),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => return script.run(app),
@@ -628,6 +640,7 @@ impl fmt::Display for World {
 			Self::Sqlite(script) => write!(f, "{script}"),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			Self::Notebook(script) => write!(f, "{script}"),
+			Self::Board(script) => write!(f, "{script}"),
 			Self::Prefs(script) => write!(f, "{script}"),
 			Self::SurfacePlay(play) => write!(f, "{play}"),
 			Self::Feed(path) => write!(f, "feed {:?}", path.display().to_string()),
@@ -887,6 +900,12 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			 move|merge|split|collapse|clear|interrupt|restart|save|wait|sheet ...",
 			"notebook blocks: open notebooks (fixtures from goldens/fixtures/notebook), edit and \
 			 run cells with the real kernel (desktop)",
+		),
+		(
+			"board fixture|new|open|view|hide-done|select|lane|key|type|commit|filter|fold|menu|\
+			 drag|write|wait ...",
+			"board blocks: open task files (fixtures from goldens/fixtures/board), select, edit, \
+			 move and drag cards",
 		),
 		(
 			"account signed-out|waiting|waitlisted|failed|signed-in ...",
@@ -1268,6 +1287,7 @@ impl Tern {
 		{
 			state["notebook_blocks"] = super::notebook::state(self);
 		}
+		state["board_blocks"] = super::board::state(self);
 		state["font_family"] = json!(self.session.settings.font_family);
 		state["face"] = json!(face.used());
 		state["tabs_out"] = json!(super::sidebar::out(self));

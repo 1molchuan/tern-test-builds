@@ -336,6 +336,7 @@ impl Doc for Tern {
 		self.sqlite.set_wake(wake.clone());
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.notebooks.set_wake(wake.clone());
+		self.boards.set_wake(wake.clone());
 		#[cfg(not(target_arch = "wasm32"))]
 		self.picture.set_wake(wake.clone());
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -543,6 +544,9 @@ impl Doc for Tern {
 				}
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				if super::notebook::dialog(self, *id, result) {
+					return;
+				}
+				if super::board::dialog(self, *id, result) {
 					return;
 				}
 				#[cfg(target_os = "macos")]

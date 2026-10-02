@@ -1,0 +1,11 @@
+# Board block on a project without a task file (New board block): the
+# Todo · Doing · Done template, "New file" in the toolbar; the first card
+# typed and kept writes TODO.md (the toast says so).
+ready
+board new
+zoom
+shot board-new
+board key new_below
+board type "Sketch the onboarding flow"
+board commit
+shot board-new-created

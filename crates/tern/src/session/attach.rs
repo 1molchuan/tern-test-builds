@@ -220,6 +220,10 @@ pub struct SavedPane {
 	/// block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) notebook: Option<super::NotebookBlock>,
+	/// A board block's file and view (`None`: not a board block; older
+	/// structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) board:    Option<super::BoardBlock>,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -660,6 +664,7 @@ impl Session {
 					git:      p.git().cloned(),
 					sqlite:   p.sqlite().cloned(),
 					notebook: p.notebook().cloned(),
+					board:    p.board().cloned(),
 					restored: false,
 					note:     p.note.clone(),
 				})
@@ -734,8 +739,9 @@ impl Session {
 				saved.git,
 				saved.sqlite,
 				saved.notebook,
+				saved.board,
 			) {
-				(Some(at), browser, file, procs, git, sqlite, notebook) => {
+				(Some(at), browser, file, procs, git, sqlite, notebook, board) => {
 					let mut pane = old.swap_remove(at);
 					// Another window's browser block went elsewhere: this one
 					// follows.
@@ -768,6 +774,11 @@ impl Session {
 					if let (Some(block), Some(notebook)) = (pane.notebook_mut(), notebook) {
 						*block = notebook;
 					}
+					// Another window switched its view, hid done cards or
+					// pointed it at another file.
+					if let (Some(block), Some(board)) = (pane.board_mut(), board) {
+						*block = board;
+					}
 					pane
 				},
 				(None, Some(url), ..) => {
@@ -778,13 +789,18 @@ impl Session {
 				},
 				(None, None, None, Some(procs), ..) => Pane::procs_block(id, saved.cwd, procs),
 				(None, None, None, None, Some(git), ..) => Pane::git_block(id, git),
-				(None, None, None, None, None, Some(sqlite), _) => {
+				(None, None, None, None, None, Some(sqlite), ..) => {
 					Pane::sqlite_block(id, saved.cwd, sqlite)
 				},
-				(None, None, None, None, None, None, Some(notebook)) => {
+				(None, None, None, None, None, None, Some(notebook), _) => {
 					Pane::notebook_block(id, saved.cwd, notebook)
 				},
-				(None, None, None, None, None, None, None) => Pane::new(id, saved.cwd, saved.command),
+				(None, None, None, None, None, None, None, Some(board)) => {
+					Pane::board_block(id, saved.cwd, board)
+				},
+				(None, None, None, None, None, None, None, None) => {
+					Pane::new(id, saved.cwd, saved.command)
+				},
 			};
 			if saved.restored {
 				// Restored after the daemon crashed: a login shell runs
@@ -1382,6 +1398,29 @@ mod tests {
 				.iter()
 				.filter(|p| p.id != native(id))
 				.all(|p| p.notebook.is_none())
+		);
+	}
+
+	#[test]
+	fn board_blocks_round_trip_through_the_structure() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let id = s.new_board(PathBuf::from("/work/TODO.md"), super::super::file::Where::Default);
+		s.set_board_view(id, super::super::board::View::List);
+		s.set_board_hide_done(id, true);
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let saved = back
+			.panes
+			.iter()
+			.find(|p| p.id == native(id))
+			.expect("the block is saved");
+		assert_eq!(saved.board.as_ref(), s.pane(id).and_then(Pane::board));
+		assert!(
+			back
+				.panes
+				.iter()
+				.filter(|p| p.id != native(id))
+				.all(|p| p.board.is_none())
 		);
 	}
 

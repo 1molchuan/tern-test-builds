@@ -39,6 +39,7 @@
 //! | With a task-manager block focused: ↑↓ ⇧↑↓ ←→, letters / ⌘F, ⌫ / ⌘⌫, ⌘C | move, extend, fold; filter; quit / force quit (asks first); copy rows (`view::procs`) |
 //! | With a SQLite block focused: ⌘S, ⌘Z, ⌥⌘1…4, ⌘E ⌥⌘D ⌘I, ⌘L; ⌘C ⌘V ⌘F go to its area | write, undo, areas, sheets, log (`keymap::sqlite`; `view::sqlite`) |
 //! | With a notebook block focused: Jupyter's command- and edit-mode keys (⇧↵ ⌃↵ ⌥↵ run, A B X C V D,D Z Y M R 1–6 J K L O I,I 0,0 …), ⌘S; ⌘C ⌘V ⌘F go to its cells | cells, runs, kernel (`keymap::notebook`; `view::notebook`) |
+//! | With a board block focused (outside its fields): ↑↓←→ / K J H L, ⌥ or ⇧ with them, Space X, ↵ F2, N O ⇧N ⇧O, ⌫, ⌘Z ⇧⌘Z, ⌘I I, /, V, ⇧X, Esc | select, move, mark done, edit, new, delete, undo, details, filter, view, hide done (`keymap::board`; `view::board`) |
 //! | ⌃⌘K | switch session (the palette's Sessions scope) |
 //! | ⌃⌘H / ⌃⌘N | switch host (the palette's Hosts scope) / add a remote host |
 //! | ⌘D / ⇧⌘D | split right / split down |
@@ -336,6 +337,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	let cell_editor = notebook && super::notebook::editor_focused(app);
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 	let cell_editor = false;
+	let board = super::board::focused(app).is_some();
 	let grid = app
 		.ui
 		.focused()
@@ -357,6 +359,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Notebook(chord) => super::notebook::applies(app, *chord),
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		Action::Notebook(_) => false,
+		Action::Board(chord) => super::board::applies(app, *chord),
 		Action::Edit(command) => {
 			(!browser
 				&& !grid && app
@@ -396,7 +399,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			| Command::OpenScrollback
 			| Command::Clear
 			| Command::Restart,
-		) => !browser && file.is_none() && !procs && !git && !sqlite && !notebook,
+		) => !browser && file.is_none() && !procs && !git && !sqlite && !notebook && !board,
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(key) => git::applies(app, *key),
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
@@ -680,6 +683,7 @@ fn run(app: &mut Tern, action: Action) {
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		Action::Notebook(_) => {},
+		Action::Board(chord) => super::board::run_chord(app, chord),
 	}
 }
 
@@ -719,7 +723,7 @@ fn restart_ended(app: &mut Tern) -> bool {
 /// Copies pane `id`'s selection; the grid flashes it and raises its
 /// "Copied" chip. False when nothing is selected.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	if super::procs::copy(app, id) {
+	if super::procs::copy(app, id) || super::board::copy(app, id) {
 		return true;
 	}
 	#[cfg(not(target_arch = "wasm32"))]

@@ -259,6 +259,8 @@ enum BodyView {
 	/// note.
 	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 	Notebook(NodeId),
+	/// A board block's lanes and cards.
+	Board(Box<super::board::BoardView>),
 }
 
 impl BodyView {
@@ -376,6 +378,22 @@ impl BodyView {
 	fn notebook_mut(&mut self) -> Option<&mut super::notebook::NotebookView> {
 		match self {
 			Self::Notebook(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The board view.
+	fn board(&self) -> Option<&super::board::BoardView> {
+		match self {
+			Self::Board(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The board view, mutably.
+	fn board_mut(&mut self) -> Option<&mut super::board::BoardView> {
+		match self {
+			Self::Board(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -617,6 +635,34 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.notebook())
 	}
 
+	/// Board block `id`'s view.
+	pub fn board(&self, id: u64) -> Option<&super::board::BoardView> {
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.board())
+	}
+
+	/// Board block `id`'s view, mutably.
+	pub fn board_mut(&mut self, id: u64) -> Option<&mut super::board::BoardView> {
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.board_mut())
+	}
+
+	/// Every board block's view.
+	pub fn board_views(&mut self) -> impl Iterator<Item = &mut super::board::BoardView> {
+		self.panes.iter_mut().filter_map(|v| v.body.board_mut())
+	}
+
+	/// Every board block's view.
+	pub fn board_views_ref(&self) -> impl Iterator<Item = &super::board::BoardView> {
+		self.panes.iter().filter_map(|v| v.body.board())
+	}
+
 	/// Pane `id`'s surface views.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
 		self.panes.iter().find(|v| v.id == id).map(|v| &v.surfaces)
@@ -683,6 +729,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let git = app.session.pane(id).and_then(|p| p.git().cloned());
 	let sqlite = app.session.pane(id).and_then(|p| p.sqlite().cloned());
 	let notebook = app.session.pane(id).and_then(|p| p.notebook().cloned());
+	let board = app.session.pane(id).and_then(|p| p.board().cloned());
 	let file = app
 		.session
 		.pane(id)
@@ -789,6 +836,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 			);
 			BodyView::Notebook(note.root)
 		}
+	} else if let Some(block) = board {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_icons::Icon::Kanban, ui, r.glyph);
+		ui.add_class(r.root, "board");
+		BodyView::Board(Box::new(super::board::mount(ui, r.body, id, &block)))
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
@@ -1148,6 +1200,7 @@ pub fn sync(app: &mut Tern) {
 	super::sqlite::sync(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	super::notebook::sync(app);
+	super::board::sync(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
 		super::pip::unfloat(app, root, id);
@@ -1869,6 +1922,14 @@ pub fn focus_grid(app: &mut Tern) {
 		}
 		return;
 	}
+	if let Some(view) = stage.board(id) {
+		// A board block: its cards take the keys unless something in the
+		// block (the inline editor, the filter, the details) holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
 	match stage.grid_mut(id) {
 		Some(grid) if !grid.focused(ui) => grid.focus(ui),
 		Some(_) => {},
@@ -1936,6 +1997,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	super::surface::answer(app, asks);
 	frames |= super::file::tick(app, &visible, window);
 	super::procs::fit(app);
+	super::board::fit(app);
 	#[cfg(not(target_arch = "wasm32"))]
 	super::sqlite::fit(app);
 	#[cfg(not(target_arch = "wasm32"))]

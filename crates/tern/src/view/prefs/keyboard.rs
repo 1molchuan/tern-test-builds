@@ -43,6 +43,8 @@ const TOPICS: &[&str] = &[
 	"Databases",
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	"Notebooks",
+	#[cfg(not(target_arch = "wasm32"))]
+	"Boards",
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	"Git",
 ];
@@ -226,12 +228,14 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 				.into_iter()
 				.map(Action::Notebook),
 		)
+		.chain(keymap::BoardChord::all().into_iter().map(Action::Board))
 		.collect();
 	let bound = keymap.binds().iter().chain(defaults.binds());
 	for action in bound.flat_map(|(_, actions)| actions).chain(&commands) {
-		// Only where notebooks open do their keys show.
-		let unsupported =
-			!crate::session::notebook::SUPPORTED && matches!(action, Action::Notebook(_));
+		// Only where notebooks and boards open do their keys show.
+		let unsupported = (!crate::session::notebook::SUPPORTED
+			&& matches!(action, Action::Notebook(_)))
+			|| (!crate::session::board::SUPPORTED && matches!(action, Action::Board(_)));
 		if !unsupported && !all.contains(&action) {
 			all.push(action);
 		}
@@ -533,6 +537,7 @@ fn label(action: &Action) -> String {
 		Action::Git(key) => words(key.id()),
 		Action::Sqlite(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Notebook(chord) => chord.label().trim_end_matches('…').to_owned(),
+		Action::Board(chord) => chord.label().trim_end_matches('…').to_owned(),
 	}
 }
 
@@ -549,6 +554,7 @@ fn hint(action: &Action) -> String {
 		Action::Git(_) => "In git blocks and the Files pane's Changes and Refs tabs.",
 		Action::Sqlite(_) => "In SQLite blocks.",
 		Action::Notebook(_) => "In notebook blocks.",
+		Action::Board(_) => "In board blocks.",
 		_ => "",
 	};
 	if when.is_empty() {
@@ -577,8 +583,10 @@ fn place(action: &Action) -> (usize, usize) {
 		Action::Edit(_) | Action::Code(_) | Action::Markdown(_) => (5, 0),
 		Action::Sqlite(_) => (6, 0),
 		Action::Notebook(_) => (7, 0),
+		// After Notebooks where they open (not on iOS, where boards do).
+		Action::Board(_) => (TOPICS.iter().position(|&t| t == "Boards").unwrap_or(7), 0),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-		Action::Git(_) => (8, 0),
+		Action::Git(_) => (9, 0),
 		Action::Run(command) => (topic(*command), at(*command)),
 	}
 }
@@ -613,6 +621,9 @@ const fn topic(command: Command) -> usize {
 		| Command::NewAgentBlock
 		| Command::NewBrowserBlock
 		| Command::NewTaskManagerBlock
+		| Command::NewBoardBlock
+		| Command::OpenBoard
+		| Command::OpenAsBoard
 		| Command::NewGitBlock
 		| Command::NewDatabase
 		| Command::NewMemoryDatabase

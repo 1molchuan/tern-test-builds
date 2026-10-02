@@ -18,7 +18,7 @@
 pub mod client;
 pub mod diff;
 #[cfg(not(target_arch = "wasm32"))]
-mod disk;
+pub(crate) mod disk;
 #[cfg(not(target_arch = "wasm32"))]
 mod git;
 #[cfg(not(target_arch = "wasm32"))]

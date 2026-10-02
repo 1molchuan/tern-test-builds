@@ -73,6 +73,14 @@ pub enum Command {
 	NewNotebook,
 	/// Open a Jupyter notebook (`.ipynb`) in a notebook block.
 	OpenNotebook,
+	/// Open the focused pane's project's task file (`TODO.md`, …; created
+	/// with the first change) in a board block beside it ([`super::board`]).
+	NewBoardBlock,
+	/// Open a Markdown file in a board block.
+	OpenBoard,
+	/// Open the focused Markdown file block's file in a board block beside
+	/// it.
+	OpenAsBoard,
 	/// Open the focused pane's selected address (else a blank page) in a
 	/// browser block beside it.
 	OpenUrlInSplit,
@@ -328,7 +336,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 158] = [
+	pub const ALL: [Self; 161] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -355,6 +363,9 @@ impl Command {
 		Self::OpenRecentDatabase,
 		Self::NewNotebook,
 		Self::OpenNotebook,
+		Self::NewBoardBlock,
+		Self::OpenBoard,
+		Self::OpenAsBoard,
 		Self::FocusAddress,
 		Self::SplitRight,
 		Self::SplitDown,
@@ -511,6 +522,9 @@ impl Command {
 			Self::OpenRecentDatabase => "Open recent database",
 			Self::NewNotebook => "New notebook",
 			Self::OpenNotebook => "Open notebook…",
+			Self::NewBoardBlock => "New board block",
+			Self::OpenBoard => "Open board…",
+			Self::OpenAsBoard => "Open as board",
 			Self::OpenUrlInSplit => "Open URL in split",
 			Self::FocusAddress => "Focus address field",
 			Self::SplitRight => "Split right",
@@ -675,6 +689,9 @@ impl Command {
 			Self::OpenRecentDatabase => "open_recent_database",
 			Self::NewNotebook => "new_notebook",
 			Self::OpenNotebook => "open_notebook",
+			Self::NewBoardBlock => "new_board_block",
+			Self::OpenBoard => "open_board",
+			Self::OpenAsBoard => "open_as_board",
 			Self::OpenUrlInSplit => "open_url_in_split",
 			Self::FocusAddress => "focus_address",
 			Self::SplitRight => "split_right",
@@ -879,6 +896,7 @@ impl Command {
 			| Self::OpenDatabaseReadOnly
 			| Self::OpenRecentDatabase => Icon::Database,
 			Self::NewNotebook | Self::OpenNotebook => Icon::AppPython,
+			Self::NewBoardBlock | Self::OpenBoard | Self::OpenAsBoard => Icon::Kanban,
 			Self::OpenUrlInSplit | Self::OpenUrlInPip => Icon::Link,
 			Self::Pip | Self::PipOver | Self::NewBrowserPip | Self::PipCorner(Corner::BottomRight) => {
 				Icon::Pip
@@ -1042,6 +1060,10 @@ impl Command {
 			| Self::OpenRecentDatabase => crate::session::sqlite::SUPPORTED,
 			// Only where kernels run (not the web client or iOS).
 			Self::NewNotebook | Self::OpenNotebook => crate::session::notebook::SUPPORTED,
+			// Only where local files can be read (not the web client).
+			Self::NewBoardBlock | Self::OpenBoard => crate::session::board::SUPPORTED,
+			// A Markdown file on this machine has focus.
+			Self::OpenAsBoard => super::board::markdown_file(app).is_some(),
 			Self::NewWindow => super::windows::can_open(app),
 			_ => true,
 		}
@@ -1176,6 +1198,19 @@ impl Command {
 			},
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::NewNotebook | Self::OpenNotebook => return,
+			Self::NewBoardBlock => {
+				super::board::open(app);
+				return;
+			},
+			Self::OpenBoard => {
+				palette::close(app);
+				super::board::open_dialog(app);
+				return;
+			},
+			Self::OpenAsBoard => {
+				super::board::open_focused_file(app);
+				return;
+			},
 			Self::NewTaskManagerBlock => {
 				super::procs::open(app);
 				return;
@@ -1287,6 +1322,7 @@ impl Command {
 				let block = false;
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				let block = block || super::notebook::find(app);
+				let block = block || super::board::find(app);
 				if !block && !super::procs::focus_filter(app) {
 					find::open(app);
 				}

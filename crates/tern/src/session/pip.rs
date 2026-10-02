@@ -22,6 +22,8 @@ pub const PROCS_SIZE: (f32, f32) = (460.0, 300.0);
 pub const SQLITE_SIZE: (f32, f32) = (480.0, 320.0);
 /// A notebook `PiP`'s default outer size (the toolbar and a cell or two).
 pub const NOTEBOOK_SIZE: (f32, f32) = (480.0, 320.0);
+/// A board `PiP`'s default outer size (a lane or two of a few cards).
+pub const BOARD_SIZE: (f32, f32) = (480.0, 340.0);
 /// How many `PiPs` one owner takes before a gentle warning.
 const MANY: usize = 8;
 
@@ -85,6 +87,7 @@ pub const fn default_size(pane: &Pane) -> (f32, f32) {
 		Body::Git(_) => FILE_SIZE,
 		Body::Sqlite(_) => SQLITE_SIZE,
 		Body::Notebook(_) => NOTEBOOK_SIZE,
+		Body::Board(_) => BOARD_SIZE,
 	}
 }
 

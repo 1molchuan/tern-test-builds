@@ -50,7 +50,9 @@ use crate::{
 		attach::{SavedPane, SavedSpace, SavedTab, Structure},
 		file::SavedFile,
 		notebook::NotebookBlock,
-		pip::{BROWSER_SIZE, FILE_SIZE, NOTEBOOK_SIZE, PROCS_SIZE, SQLITE_SIZE, TERMINAL_SIZE},
+		pip::{
+			BOARD_SIZE, BROWSER_SIZE, FILE_SIZE, NOTEBOOK_SIZE, PROCS_SIZE, SQLITE_SIZE, TERMINAL_SIZE,
+		},
 		sqlite::{SqliteBlock, Start, Startup, Target as SqliteTarget},
 	},
 };
@@ -151,6 +153,9 @@ pub struct Block {
 	/// A notebook block's `.ipynb` file.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub notebook:  Option<String>,
+	/// A board block's Markdown file.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub board:     Option<String>,
 	/// Columns.
 	pub cols:      u16,
 	/// Rows.
@@ -223,7 +228,7 @@ impl Block {
 			Some(path) => return basename(path),
 			None => {},
 		}
-		if let Some(path) = &self.notebook {
+		if let Some(path) = self.notebook.as_ref().or(self.board.as_ref()) {
 			return basename(path);
 		}
 		basename(&self.program)
@@ -469,6 +474,9 @@ impl Script {
 			notebook: saved
 				.and_then(|p| p.notebook.as_ref())
 				.map(|b| b.path.to_string_lossy().into_owned()),
+			board: saved
+				.and_then(|p| p.board.as_ref())
+				.map(|b| b.path.to_string_lossy().into_owned()),
 			cols: info.map_or(0, |p| p.cols),
 			rows: info.map_or(0, |p| p.rows),
 			exited: info.and_then(|p| p.exited),
@@ -579,6 +587,9 @@ impl Script {
 				if block.notebook.is_some() {
 					names.push(String::from("notebook"));
 				}
+				if block.board.is_some() {
+					names.push(String::from("board"));
+				}
 				if processes
 					&& block.live
 					&& block.exited.is_none()
@@ -632,6 +643,7 @@ impl Script {
 			git: None,
 			sqlite: None,
 			notebook: None,
+			board: None,
 			restored: false,
 			note: None,
 		}
@@ -1096,6 +1108,7 @@ impl Script {
 				git: None,
 				sqlite: None,
 				notebook: None,
+				board: None,
 				restored: false,
 				note: None,
 			};
@@ -1182,6 +1195,7 @@ impl Script {
 			git: None,
 			sqlite: Some(block),
 			notebook: None,
+			board: None,
 			restored: false,
 			note: None,
 		};
@@ -1228,6 +1242,7 @@ impl Script {
 			git: None,
 			sqlite: None,
 			notebook: Some(block),
+			board: None,
 			restored: false,
 			note: None,
 		};
@@ -1959,6 +1974,7 @@ impl Structure {
 			Some(p) if p.git.is_some() => FILE_SIZE,
 			Some(p) if p.sqlite.is_some() => SQLITE_SIZE,
 			Some(p) if p.notebook.is_some() => NOTEBOOK_SIZE,
+			Some(p) if p.board.is_some() => BOARD_SIZE,
 			_ => TERMINAL_SIZE,
 		}
 	}
@@ -2108,6 +2124,7 @@ mod tests {
 			git: None,
 			sqlite: None,
 			notebook: None,
+			board: None,
 			restored: false,
 			note: None,
 		}

@@ -12,8 +12,8 @@
 //! (the keymap's, `⌃⌘K` by default) for those who came by the button.
 //!
 //! The Commands scope (⇧⌘P, VS Code's Show All Commands) lists only what
-//! runs something: commands, the focused SQLite or notebook block's actions
-//! and, in a git repository, the open diff's and git commands. A query
+//! runs something: commands, the focused SQLite, notebook or board block's
+//! actions and, in a git repository, the open diff's and git commands. A query
 //! starting with `>` in any other scope switches to it, the rest staying
 //! the query; ⌫ on its empty query goes back to the scope `>` left, or to
 //! Files after ⇧⌘P, as deleting VS Code's `>` turns its box into Go to File.
@@ -192,6 +192,8 @@ enum Action {
 	Sqlite(super::keymap::SqliteChord),
 	/// Run a notebook block action in the focused block.
 	Notebook(super::keymap::NotebookChord),
+	/// Run a board block action in the focused block.
+	Board(super::keymap::BoardChord),
 }
 
 /// One candidate row.
@@ -610,7 +612,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 
 /// The rows that run something (All and Commands): the focused
 /// repository's git rows (in All also a few branches, commits and changed
-/// files), the focused SQLite or notebook block's actions and every
+/// files), the focused SQLite, notebook or board block's actions and every
 /// available command.
 #[cfg_attr(
 	any(target_arch = "wasm32", target_os = "ios"),
@@ -647,6 +649,22 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			sub:    String::new(),
 			keys:   super::keymap::shown_caps(&action),
 			danger: false,
+		});
+	}
+	// The focused board block's actions (cards, lanes, the view).
+	for chord in super::board::palette_chords(app) {
+		let action = super::keymap::Action::Board(chord);
+		out.push(Item {
+			action: Action::Board(chord),
+			group:  "Board",
+			icon:   Icon::Kanban,
+			label:  chord.label().to_owned(),
+			sub:    String::new(),
+			keys:   super::keymap::shown_caps(&action),
+			danger: matches!(
+				chord,
+				super::keymap::BoardChord::Delete | super::keymap::BoardChord::DeleteLane
+			),
 		});
 	}
 	for command in Command::ALL.into_iter().filter(|c| c.available(app)) {
@@ -1076,6 +1094,7 @@ fn choose_how(app: &mut Tern, i: usize, how: Option<Where>) {
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
 		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 		Action::Notebook(_) => {},
+		Action::Board(chord) => super::board::run_chord(app, chord),
 		Action::OpenFile(..) => {},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(_) => {},

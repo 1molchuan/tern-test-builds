@@ -1,0 +1,10 @@
+# Board block on a plain checklist (fixture `checklist`: a heading, a line
+# of prose and `- [ ]` items, no `##` lanes) shown as a list: one section
+# without a header, the prose kept in the file; Lemons marked done.
+ready
+board fixture checklist
+zoom
+board view list
+board select "Lemons"
+board key toggle
+shot board-checklist

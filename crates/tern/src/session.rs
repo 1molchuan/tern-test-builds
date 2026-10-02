@@ -3,7 +3,10 @@
 //! Each pane is a program on a
 //! pseudoterminal, a web page (a browser block, [`Page`]), a file (a file
 //! block, [`FileBlock`]), the machine's processes (a task-manager block,
-//! [`ProcsBlock`]) or a repository (a git block, [`GitBlock`]).
+//! [`ProcsBlock`]), a repository (a git block, [`GitBlock`]), a database (a
+//! SQLite block, [`SqliteBlock`]), a Jupyter notebook (a notebook block,
+//! [`NotebookBlock`]) or a Markdown task file (a board block,
+//! [`BoardBlock`]).
 //!
 //! The session owns every [`Pane`] (its [`Terminal`], what shell integration
 //! reported — working directory, running and last command — and unseen
@@ -101,7 +104,7 @@ pub enum Alert {
 }
 
 /// What a block shows: its own program, a web page, a file, the machine's
-/// processes or a repository.
+/// processes, a repository, a database, a notebook or a task board.
 pub enum Body {
 	/// A program on a pseudoterminal (a shell or agent block).
 	Program,
@@ -119,6 +122,9 @@ pub enum Body {
 	/// A notebook block ([`notebook`]); such a pane runs no program (its
 	/// kernel is each window's).
 	Notebook(Box<NotebookBlock>),
+	/// A board block ([`board`]); such a pane runs no program (the loaded
+	/// board and its file watch are each window's).
+	Board(Box<BoardBlock>),
 }
 
 impl Body {
@@ -138,12 +144,14 @@ impl Body {
 			Self::Git(_) => stencil_icons::Icon::Branch,
 			Self::Sqlite(_) => stencil_icons::Icon::Database,
 			Self::Notebook(_) => stencil_icons::Icon::AppPython,
+			Self::Board(_) => stencil_icons::Icon::Kanban,
 		}
 	}
 }
 
 /// One block: a program on a pseudoterminal, a web page (a browser block),
-/// a file (a file block) or the processes (a task-manager block): its [`Body`].
+/// a file (a file block), the processes (a task-manager block) or another
+/// block kind (git, SQLite, notebook, board): its [`Body`].
 pub struct Pane {
 	/// Stable id (the view's grid key).
 	pub id:           u64,
@@ -308,6 +316,7 @@ impl Pane {
 			Body::Git(block) => return Some(block.name()),
 			Body::Sqlite(block) => return Some(block.name()),
 			Body::Notebook(block) => return Some(block.name()),
+			Body::Board(block) => return Some(block.name()),
 			Body::Program => {},
 		}
 		let title = self.title.trim();
@@ -2691,6 +2700,7 @@ pub enum Polled {
 }
 
 pub(crate) mod attach;
+pub mod board;
 pub mod file;
 pub mod git;
 pub mod hosts;
@@ -2700,6 +2710,7 @@ pub mod procs;
 pub mod sqlite;
 mod web;
 
+pub use board::BoardBlock;
 pub use file::FileBlock;
 pub use git::GitBlock;
 pub use notebook::NotebookBlock;

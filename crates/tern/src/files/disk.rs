@@ -1,5 +1,6 @@
 //! The hub's disk access: stats, block reads and writes that hash what they
-//! move, and how a save replaces a file.
+//! move, and how a save replaces a file (board blocks save through
+//! [`save`] too).
 //!
 //! # Content identity
 //!

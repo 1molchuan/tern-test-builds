@@ -10,7 +10,8 @@
 //! icon, `view::deck`, draws it on its own tile; process rows beside their
 //! names); the rest fall into a family (editor, monitor, agent,
 //! build) or [`Program::Other`]. A file block "runs" its file
-//! ([`Program::File`], by the file's type). [`tidy`] is Tidy tab title's label
+//! ([`Program::File`], by the file's type), a board block its task file
+//! ([`Program::Board`]). [`tidy`] is Tidy tab title's label
 //! (`user@host:` gone, paths down to their last component, the program and
 //! its first argument).
 
@@ -91,6 +92,8 @@ pub enum Program {
 	Other,
 	/// A file block, by what its file is.
 	File(FileGlyph),
+	/// A board block: its task file as a board or a list.
+	Board,
 }
 
 impl Program {
@@ -114,6 +117,9 @@ impl Program {
 		}
 		if pane.notebook().is_some() {
 			return Self::Python;
+		}
+		if pane.board().is_some() {
+			return Self::Board;
 		}
 		let app = pane
 			.term
@@ -200,6 +206,7 @@ impl Program {
 			Self::Database => Icon::Database,
 			Self::Other => Icon::Terminal,
 			Self::File(glyph) => glyph.icon(),
+			Self::Board => Icon::Kanban,
 		}
 	}
 
@@ -294,6 +301,7 @@ impl Program {
 			Self::Database => "Database",
 			Self::Other => "Program",
 			Self::File(glyph) => glyph.label(),
+			Self::Board => "Board",
 		}
 	}
 }
