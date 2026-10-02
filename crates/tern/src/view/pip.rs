@@ -1858,6 +1858,7 @@ fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 	let anim = app
 		.ui
 		.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
+	app.ui.anim_defer_start(anim);
 	if !grows {
 		// Held at its old size until it lands, then laid out once smaller.
 		write_held(app, root, p, layout);
@@ -1865,7 +1866,6 @@ fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 	freeze(app, p.pane, true);
 	let pane = p.pane;
 	app.ui.on_finish(anim, move |app: &mut Tern| {
-	app.ui.anim_defer_start(anim);
 		app.pip.morphs.retain(|m| m.pane != pane);
 		freeze(app, pane, false);
 		// A shrink lays the card out at its new size now.
@@ -1927,6 +1927,7 @@ fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 	let anim = app
 		.ui
 		.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards));
+	app.ui.anim_defer_start(anim);
 	freeze(app, p.pane, true);
 	let pane = p.pane;
 	app.ui.on_finish(anim, move |app: &mut Tern| {
@@ -1934,7 +1935,6 @@ fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 			let m = app.pip.morphs.remove(at);
 			app.ui.anim_cancel(m.anim);
 		}
-	app.ui.anim_defer_start(anim);
 		if let Some(root) = app.stage.pane_root(pane) {
 			app.ui.set_style_prop(root, "transform-origin", "50% 50%");
 			// Laid out at PiP size now: the tilt comes in from flat.
@@ -1963,6 +1963,7 @@ fn tilt_in(app: &mut Tern, root: NodeId, p: &Placed) {
 	let anim = app
 		.ui
 		.animate(root, keys, timing(220.0, stencil_kit::motion::OUT, Fill::Backwards));
+	app.ui.anim_defer_start(anim);
 }
 
 /// Dock: the pane, now a split pane, is shown growing from where it
@@ -1970,7 +1971,6 @@ fn tilt_in(app: &mut Tern, root: NodeId, p: &Placed) {
 /// as it goes.
 fn dock_reveal(app: &mut Tern, b: &Placed) {
 	let Some(root) = app.stage.pane_root(b.pane) else {
-	app.ui.anim_defer_start(anim);
 		return;
 	};
 	let from = visual(app, b);
@@ -2015,6 +2015,7 @@ fn dock_reveal(app: &mut Tern, b: &Placed) {
 	let anim = app
 		.ui
 		.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
+	app.ui.anim_defer_start(anim);
 	freeze(app, b.pane, true);
 	let pane = b.pane;
 	app.ui.on_finish(anim, move |app: &mut Tern| {
@@ -2022,7 +2023,6 @@ fn dock_reveal(app: &mut Tern, b: &Placed) {
 		app.render();
 	});
 }
-	app.ui.anim_defer_start(anim);
 
 /// Shows (`on`) a still of `PiP` `pane`'s page in place of its native web
 /// view while a morph scales or crops it; back to the live page after.
