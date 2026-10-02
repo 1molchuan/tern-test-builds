@@ -266,6 +266,11 @@ impl Doc for Tern {
 		self.render();
 	}
 
+	fn reduce_motion(&mut self, on: bool) {
+		self.system_motion = on;
+		self.render();
+	}
+
 	fn refresh(&mut self) {
 		self.poll();
 	}

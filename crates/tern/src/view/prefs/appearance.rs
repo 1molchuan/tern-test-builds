@@ -21,7 +21,7 @@ use crate::{
 	profile::Face,
 	settings::{
 		ComposerText, Contrast, DEFAULT_BLUR, Density, DiffLayout, FIXED_BLUR, Headings, Layout,
-		MAX_BLUR, Material, PaneHeaders, TabOrientation, ThemePref,
+		MAX_BLUR, Material, PaneHeaders, ReduceMotion, TabOrientation, ThemePref,
 	},
 	view::{commands::Command, keymap},
 };
@@ -73,6 +73,15 @@ pub fn build(app: &mut Tern) {
 		&[(Contrast::Light, "Light themes"), (Contrast::Always, "Always"), (Contrast::Off, "Off")],
 		|s| s.contrast,
 		|s, v| s.contrast = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Reduce motion",
+		"Stills animations, the effort fire and the running pulses; programs drop their own motion too.",
+		&[(ReduceMotion::System, "System"), (ReduceMotion::On, "On"), (ReduceMotion::Off, "Off")],
+		|s| s.reduce_motion,
+		|s, v| s.reduce_motion = v,
 	);
 
 	let sec = section(app, "Interface style");

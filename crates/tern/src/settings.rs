@@ -397,6 +397,32 @@ impl Contrast {
 	}
 }
 
+/// Whether Tern's motion is reduced: animations and transitions jump to
+/// their end, the fire and the running pulses hold still, and programs are
+/// told to drop their own motion.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReduceMotion {
+	/// As the system's Reduce Motion setting says.
+	#[default]
+	System,
+	/// Always reduced.
+	On,
+	/// Never reduced, whatever the system says.
+	Off,
+}
+
+impl ReduceMotion {
+	/// Whether motion is reduced while the system's setting is `system`.
+	pub const fn applies(self, system: bool) -> bool {
+		match self {
+			Self::System => system,
+			Self::On => true,
+			Self::Off => false,
+		}
+	}
+}
+
 /// A prompt style's label for the picker and the palette.
 pub const fn prompt_style_label(style: PromptStyle) -> &'static str {
 	match style {
@@ -752,6 +778,8 @@ pub struct Settings {
 	/// Scrolling rubber-bands past the ends (terminal grids, file blocks,
 	/// editors, lists); off, it stops dead there.
 	pub overscroll:           bool,
+	/// Whether motion is reduced: following the system, always, or never.
+	pub reduce_motion:        ReduceMotion,
 	/// Which click opens a link.
 	pub link_click:           LinkClick,
 	/// Where web links open.
@@ -1034,6 +1062,7 @@ impl Default for Settings {
 			copy_on_select:       false,
 			smooth_scroll:        true,
 			overscroll:           true,
+			reduce_motion:        ReduceMotion::System,
 			link_click:           LinkClick::default(),
 			link_target:          LinkTarget::default(),
 			clipboard_write:      Permission::default(),
@@ -1237,6 +1266,7 @@ mod tests {
 			keymap: KeymapPreset::Tmux,
 			keymap_prefix: String::from("ctrl+a"),
 			agent_placement: AgentPlacement::ReplaceIfAlone,
+			reduce_motion: ReduceMotion::On,
 			..Settings::default()
 		};
 		settings.save_to(&dir).expect("save");
@@ -1246,6 +1276,7 @@ mod tests {
 		assert!(saved.contains(r#""msaa": "4x""#), "{saved}");
 		assert!(saved.contains(r#""keymap": "tmux""#), "{saved}");
 		assert!(saved.contains(r#""agent_placement": "replace_if_alone""#), "{saved}");
+		assert!(saved.contains(r#""reduce_motion": "on""#), "{saved}");
 		assert_eq!(settings.prompt(), None);
 		assert_eq!(settings.render_options().msaa, 4);
 		std::fs::write(

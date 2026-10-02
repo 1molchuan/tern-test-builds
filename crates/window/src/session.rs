@@ -658,7 +658,7 @@ impl<A: App> Session<A> {
 			},
 			Op::ReduceMotion(on) => {
 				for i in 0..self.slots.len() {
-					self.pane(i).doc().set_reduced_motion(*on);
+					self.pane(i).reduce_motion(*on);
 				}
 				self.wants = true;
 				self.frame();

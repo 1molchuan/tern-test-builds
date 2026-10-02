@@ -290,6 +290,16 @@ pub trait Doc: HasUi + 'static {
 	/// every change (the `appearance` scenario command headless).
 	fn appearance(&mut self, _dark: bool) {}
 
+	/// The system Reduce Motion setting is (now) on or off; called at start
+	/// and on every change (the `reduce-motion` scenario command headless).
+	/// By default the document follows it (`prefers-reduced-motion`); a
+	/// document with its own motion setting overrides this and sets
+	/// [`Document::set_reduced_motion`](stencil_ui::Document::set_reduced_motion)
+	/// itself.
+	fn reduce_motion(&mut self, on: bool) {
+		self.ui().set_reduced_motion(on);
+	}
+
 	/// The color behind the document: its canvas background (CSS root
 	/// background propagation). Opaque drivers composite it over white.
 	fn background(&mut self) -> Rgba {

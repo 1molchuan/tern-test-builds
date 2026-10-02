@@ -634,7 +634,7 @@ impl<D: Doc> DocWindow<D> {
 		};
 		match event {
 			Event::ReduceMotion(on) => {
-				self.doc.ui().set_reduced_motion(on);
+				self.doc.reduce_motion(on);
 				false
 			},
 			Event::Appearance { dark } => {
@@ -714,7 +714,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			Err(err) => panic!("stencil-window: cannot create the window surface: {err}"),
 		}
 		self.start = host.now();
-		self.doc.ui().set_reduced_motion(host.reduce_motion());
+		self.doc.reduce_motion(host.reduce_motion());
 		self.sync_inset(host);
 		#[cfg(not(target_arch = "wasm32"))]
 		{

@@ -12,6 +12,7 @@
 //! where new tabs start, copy on select, the Files pane, auto-save,
 //! updates), Appearance (the theme
 //! gallery with live preview, appearance, font size, contrast correction,
+//! reduce motion,
 //! interface style, program colors;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt and
 //! its style picker with rendered samples ([`prompt`]), the built-in profile),

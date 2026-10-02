@@ -165,6 +165,9 @@ pub struct Tern {
 	pub theme:          Theme,
 	/// The system appearance is dark (for [`ThemePref::System`]).
 	pub dark:           bool,
+	/// The system's Reduce Motion setting is on (for
+	/// [`ReduceMotion::System`](crate::settings::ReduceMotion::System)).
+	pub system_motion:  bool,
 	/// Mount points.
 	pub regions:        Regions,
 	/// Tab bar and status line refs.
@@ -295,6 +298,7 @@ impl Tern {
 			session,
 			theme: Theme::Light,
 			dark: false,
+			system_motion: false,
 			regions: Regions::default(),
 			tabbar: tabbar::Tabbar::default(),
 			lights: None,
@@ -380,6 +384,8 @@ impl Tern {
 			return;
 		}
 		self.ui.rubber_band = self.session.settings.overscroll;
+		let reduce = self.session.settings.reduce_motion.applies(self.system_motion);
+		self.ui.set_reduced_motion(reduce);
 		self.apply_theme();
 		shell::sync(self);
 		picker::sync_style(self);

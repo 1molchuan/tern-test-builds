@@ -32,6 +32,8 @@ pub trait Pane {
 	fn refresh(&mut self);
 	/// [`Doc::appearance`].
 	fn appearance(&mut self, dark: bool);
+	/// [`Doc::reduce_motion`].
+	fn reduce_motion(&mut self, on: bool);
 	/// [`Doc::background`].
 	fn background(&mut self) -> Rgba;
 	/// [`Doc::render_options`].
@@ -90,6 +92,10 @@ impl<D: Doc> Pane for D {
 
 	fn appearance(&mut self, dark: bool) {
 		Doc::appearance(self, dark);
+	}
+
+	fn reduce_motion(&mut self, on: bool) {
+		Doc::reduce_motion(self, on);
 	}
 
 	fn background(&mut self) -> Rgba {
