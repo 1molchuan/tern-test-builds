@@ -793,6 +793,9 @@ pub struct NodeInput {
 	history:         Option<Box<field::History>>,
 	/// Paragraph x a textarea's caret keeps across consecutive Up/Down moves.
 	goal_x:          Option<f32>,
+	/// Typing replaces the grapheme after the caret
+	/// ([`Document::set_input_overwrite`]).
+	overwrite:       bool,
 	/// Counts value changes (spelling results carry the generation they were
 	/// computed for).
 	generation:      u64,

@@ -522,6 +522,10 @@ impl Tree<'_> {
 			text::WhiteSpace::Pre
 		};
 		para.ellipsis = false;
+		// `dir`: right-to-left and mixed values lay out bidirectionally, and
+		// `text-align: start` follows the direction.
+		let direction = style::direction(self.doc, n);
+		style::set_direction(&mut para, &node.style.computed, direction, &content);
 		let items =
 			[text::InlineItem::Text { text: content, style: style::text_style(&style), span: 0 }];
 		let paragraph = text::layout(&mut self.doc.fonts, &items, wrap, &para);

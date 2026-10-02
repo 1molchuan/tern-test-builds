@@ -73,7 +73,7 @@
 //! [`Document::set_attr`]: crate::Document::set_attr
 
 mod attrs;
-mod path;
+pub mod path;
 
 use std::{
 	cell::RefCell,
@@ -166,6 +166,9 @@ struct Cx<'c, 'a> {
 	limit:  Option<gfx::Rect>,
 	/// Outline scratch.
 	path:   Path,
+	/// The user-space outline kept for the stroke while the fill maps
+	/// `path` to scene and device space.
+	user:   Path,
 	/// Flattening scratch.
 	lines:  Polylines,
 	/// Stroke point scratch.
@@ -224,6 +227,7 @@ pub(super) fn paint(e: &mut Emitter<'_>, node: NodeId, g: &geometry::BoxGeom) {
 		vp,
 		limit: Some(limit),
 		path: Path::default(),
+		user: Path::default(),
 		lines: Polylines::default(),
 		points: Vec::new(),
 		sc: Scratch::default(),
@@ -1212,10 +1216,19 @@ fn paint_shape(
 		cx.vp,
 	)
 	.filter(|_| stroke_width(style, cx.vp) > 0.0);
+	// The fill maps an `Outline` in `cx.path` to scene and device space in
+	// place; the stroke needs the user-space outline again.
+	let keep = fill.is_some() && stroke.is_some() && matches!(s, Shape::Outline);
 	if let Some(paint) = fill {
+		if keep {
+			cx.user.segs.clone_from(&cx.path.segs);
+		}
 		fill_shape(cx, node, s, &m, &paint, mask);
 	}
 	if let Some(paint) = stroke {
+		if keep {
+			std::mem::swap(&mut cx.path, &mut cx.user);
+		}
 		stroke_shape(cx, node, style, s, &m, &paint, mask);
 	}
 }

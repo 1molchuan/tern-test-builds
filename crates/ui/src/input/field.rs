@@ -8,7 +8,13 @@
 //! via `scroll_x`. A textarea's value keeps its line breaks and wraps at the
 //! content width; the textarea is a scroll container whose offset this
 //! module moves to keep the caret in view, and whose caret moves by visual
-//! line (Up/Down keep a goal x, Home/End go to visual line ends).
+//! line (Up/Down keep a goal x, Home/End go to the logical ends of the
+//! visual line).
+//!
+//! The `dir` attribute (`rtl`, `ltr`, `auto`) sets the base direction. A
+//! bidirectional value (right-to-left base or right-to-left text) lays out
+//! by UAX #9; Left/Right then move the caret visually and word moves follow
+//! the reading direction.
 
 use std::borrow::Cow;
 
@@ -193,6 +199,28 @@ pub(super) fn insert(doc: &mut Document, node: NodeId, text: &str, group: Group)
 	}
 }
 
+/// Typed text in overwrite mode: at a collapsed caret it replaces as many
+/// graphemes after the caret as `text` holds, stopping at a line break
+/// (an editor's Insert-key mode); a selection or composition is replaced
+/// as by [`insert`].
+pub(super) fn overwrite(doc: &mut Document, node: NodeId, text: &str) {
+	let input = &doc.node(node).input;
+	let (from, to) = range(input);
+	if from != to || input.preedit.is_some() {
+		insert(doc, node, text, Group::Typing);
+		return;
+	}
+	let text = clean(is_textarea(doc, node), text);
+	let value = &input.value;
+	let mut end = from;
+	let mut at = 0;
+	while at < text.len() && end < value.len() && !value[end..].starts_with(['\n', '\r']) {
+		at = segment::next_grapheme(&*text, at);
+		end = segment::next_grapheme(value, end);
+	}
+	splice(doc, node, from, end, &text, Group::Typing);
+}
+
 /// Updates IME marked text (`cursor` = selected byte range inside it); an
 /// empty `text` ends the composition.
 pub(super) fn compose(
@@ -297,10 +325,25 @@ fn line_at(para: &Paragraph, y: f32) -> usize {
 		.unwrap_or_else(|| para.lines.len().saturating_sub(1))
 }
 
-/// First value offset on line `line` of `para`.
+/// First value offset on line `line` of `para` (its logical start).
 fn line_start(para: &Paragraph, value: &str, line: usize) -> usize {
+	if para.is_bidi() {
+		// The logical start is not at a visual end.
+		let start = para.line_bounds(line).map_or(0, |(start, _)| start.1);
+		return segment::snap(value, start);
+	}
 	let l = &para.lines[line];
 	segment::snap(value, para.hit(f32::NEG_INFINITY, l.y + l.height * 0.5).1)
+}
+
+/// Last caret offset on line `line` of `para` (its logical end, kept on the
+/// line).
+fn line_end(para: &Paragraph, value: &str, line: usize) -> usize {
+	if para.is_bidi() {
+		let end = para.line_bounds(line).map_or(value.len(), |(_, end)| end.1);
+		return keep_on_line(para, value, line, segment::snap(value, end));
+	}
+	hit_line(para, value, line, f32::INFINITY)
 }
 
 /// `offset`, hit on line `line`, kept on that line: the end of a soft-wrapped
@@ -339,7 +382,31 @@ fn visual_line(doc: &Document, node: NodeId, at: usize) -> (usize, usize) {
 		return (0, value.len());
 	};
 	let line = line_at(para, para.caret(0, at).1);
-	(line_start(para, value, line), hit_line(para, value, line, f32::INFINITY))
+	(line_start(para, value, line), line_end(para, value, line))
+}
+
+/// Whether field `node` shows a bidirectional value (a right-to-left `dir`
+/// or right-to-left text), its layout brought up to date first: `Some` with
+/// whether its base direction is right to left. Plain values skip the
+/// flush.
+fn bidi_layout(doc: &mut Document, node: NodeId) -> Option<bool> {
+	if !value_paragraph(doc, node).is_some_and(Paragraph::is_bidi) {
+		return None;
+	}
+	doc.flush();
+	value_paragraph(doc, node)
+		.filter(|para| para.is_bidi())
+		.map(Paragraph::is_rtl)
+}
+
+/// The value offset visually next to `from` in bidirectional field `node`
+/// (`right`: to its right, across lines in reading order); `from` at the
+/// value's visual ends.
+fn visual_step(doc: &Document, node: NodeId, from: usize, right: bool) -> usize {
+	let value = doc.node(node).input.value.as_str();
+	value_paragraph(doc, node)
+		.and_then(|para| para.visual_step(0, from, right))
+		.map_or(from, |(_, to)| segment::snap(value, to))
 }
 
 /// Where Up (`down == false`) / Down moves the caret of textarea `node` from
@@ -381,6 +448,16 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 		// Visual lines come from the current layout.
 		doc.flush();
 	}
+	// Bidirectional values move the caret visually: Left / Right by what is
+	// on screen, words in reading order.
+	let bidi = if matches!(
+		command,
+		MoveLeft { .. } | MoveRight { .. } | MoveWordLeft { .. } | MoveWordRight { .. }
+	) {
+		bidi_layout(doc, node)
+	} else {
+		None
+	};
 	let input = &doc.node(node).input;
 	if input.preedit.is_some() {
 		return false;
@@ -391,6 +468,26 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 	let caret = input.caret;
 	let len = value.len();
 	match command {
+		MoveLeft { extend } | MoveRight { extend } if bidi.is_some() => {
+			let (right, rtl) = (matches!(command, MoveRight { .. }), bidi == Some(true));
+			let to = if extend || collapsed {
+				visual_step(doc, node, caret, right)
+			} else if right == rtl {
+				// The selection's visually left / right end, by base direction.
+				start
+			} else {
+				end
+			};
+			move_to(doc, node, to, extend)
+		},
+		MoveWordLeft { extend } if bidi == Some(true) => {
+			let to = segment::word_right(value, if extend || collapsed { caret } else { end });
+			move_to(doc, node, to, extend)
+		},
+		MoveWordRight { extend } if bidi == Some(true) => {
+			let to = segment::word_left(value, if extend || collapsed { caret } else { start });
+			move_to(doc, node, to, extend)
+		},
 		MoveLeft { extend } => {
 			let to = if extend || collapsed {
 				segment::prev_grapheme(value, caret)
@@ -758,6 +855,20 @@ impl Document {
 		spelling::replaced(self, node);
 		self.mark_layout(node);
 		self.input.reveal = true;
+	}
+
+	/// Makes typing in text field `node` replace the grapheme after the
+	/// caret, never a line break (an editor's overwrite mode, which apps
+	/// toggle with Insert), or insert (the default). Pastes and
+	/// compositions still insert.
+	pub fn set_input_overwrite(&mut self, node: NodeId, on: bool) {
+		self.node_mut(node).input.overwrite = on;
+	}
+
+	/// Whether typing in text field `node` overwrites
+	/// ([`Self::set_input_overwrite`]).
+	pub fn input_overwrite(&self, node: NodeId) -> bool {
+		self.node(node).input.overwrite
 	}
 
 	/// Selects the whole value of text field `node` (DOM `input.select()`).

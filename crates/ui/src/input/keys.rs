@@ -118,6 +118,10 @@ pub(super) fn text<A: 'static>(app: &mut A, ui_of: UiOf<A>, text: String, paste:
 	let Some(node) = focus::focused_field(doc) else {
 		return false;
 	};
+	if !paste && doc.node(node).input.overwrite {
+		field::overwrite(doc, node, &text);
+		return true;
+	}
 	let group = if paste {
 		field::Group::None
 	} else {

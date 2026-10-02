@@ -311,6 +311,29 @@ fn group_clip_inset() {
 	assert_eq!(image.pixel(140, 40), Rgba8([255, 255, 255, 255]), "right half clipped");
 }
 
+/// A path both filled and stroked (the plot's bars): the stroke outlines
+/// the fill where it is, though the fill rasterizes the outline in device
+/// space first.
+#[test]
+fn filled_path_stroke_coincides_with_fill() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60" viewBox="0 0 200 120">
+<g transform="translate(10,0)"><path d="M10 20h60v80h-60Z M110 40h60v60h-60Z" fill="#000" stroke="#f00" stroke-width="2"/></g>
+</svg>"##;
+	check(&gpu, "fill-stroke", svg, svg, 0.0, 0.3, 6.0);
+	let (mut doc, _) = document(svg);
+	let image = ours(&gpu, &mut doc, 100, 60, 0.0);
+	// User x 20 (CSS 10, device 20) is the first bar's left edge; device
+	// y 60 is halfway down it.
+	let Rgba8([r, g, _, _]) = image.pixel(20, 60);
+	assert!(r > 200 && g < 60, "stroke on the left edge, got {:?}", image.pixel(20, 60));
+	assert_eq!(image.pixel(50, 60), Rgba8([0, 0, 0, 255]), "fill inside");
+	// The second bar's top edge: user y 40 → device 40, x 140 → device 140.
+	let Rgba8([r, g, _, _]) = image.pixel(140, 40);
+	assert!(r > 200 && g < 60, "stroke on the top edge, got {:?}", image.pixel(140, 40));
+	assert_eq!(image.pixel(140, 10), Rgba8([255, 255, 255, 255]), "nothing above the bar");
+}
+
 /// `.threads .end{transition:opacity .4s}`: the dot fades with document
 /// time.
 #[test]

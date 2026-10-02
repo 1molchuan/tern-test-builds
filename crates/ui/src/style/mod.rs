@@ -1858,11 +1858,7 @@ pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 				style.keyword(Property::WordBreak),
 				Some(Keyword::BreakWord | Keyword::BreakAll)
 			);
-	let align = match style.keyword(Property::TextAlign) {
-		Some(Keyword::Center) => text::Align::Center,
-		Some(Keyword::Right | Keyword::End) => text::Align::Right,
-		_ => text::Align::Left,
-	};
+	let align = text_align(style, false);
 	let tab_size = match style.get(Property::TabSize) {
 		Value::Number(n) => *n,
 		// A length tab size in multiples of an approximate space advance.
@@ -1887,7 +1883,63 @@ pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 		},
 		align,
 		tab_size,
+		direction: text::Direction::Ltr,
 	}
+}
+
+/// Physical `text-align` of `style` in a paragraph whose base direction is
+/// right to left when `rtl`: `start` (the initial value) and `end` follow
+/// the direction.
+pub fn text_align(style: &ComputedStyle, rtl: bool) -> text::Align {
+	match style.keyword(Property::TextAlign) {
+		Some(Keyword::Center) => text::Align::Center,
+		Some(Keyword::Right) => text::Align::Right,
+		Some(Keyword::Left) => text::Align::Left,
+		Some(Keyword::End) if rtl => text::Align::Left,
+		Some(Keyword::End) => text::Align::Right,
+		_ if rtl => text::Align::Right,
+		_ => text::Align::Left,
+	}
+}
+
+/// Base direction of node `node`'s text: the `dir` attribute (`ltr`, `rtl`,
+/// `auto`) of it or its nearest ancestor element with one (HTML
+/// directionality), left to right without.
+pub fn direction(doc: &Document, node: NodeId) -> text::Direction {
+	let name = Atom::new("dir");
+	let mut at = Some(node);
+	while let Some(id) = at {
+		let n = &doc.nodes[id];
+		if let Some(value) = n.attr(name).and_then(AttrValue::text) {
+			if value.eq_ignore_ascii_case("rtl") {
+				return text::Direction::Rtl;
+			}
+			if value.eq_ignore_ascii_case("auto") {
+				return text::Direction::Auto;
+			}
+			if value.eq_ignore_ascii_case("ltr") {
+				return text::Direction::Ltr;
+			}
+		}
+		at = n.parent;
+	}
+	text::Direction::Ltr
+}
+
+/// `para` laid out in direction `direction` (from [`direction`]) with
+/// `style`'s `text-align` mapped by the direction `text` resolves to; a
+/// left-to-right `direction` leaves it as [`paragraph_style`] made it.
+pub fn set_direction(
+	para: &mut text::ParagraphStyle,
+	style: &ComputedStyle,
+	direction: text::Direction,
+	text: &str,
+) {
+	if direction == text::Direction::Ltr {
+		return;
+	}
+	para.direction = direction;
+	para.align = text_align(style, direction.resolves_rtl(text));
 }
 
 /// The reduced-motion preference changed: re-evaluate `@media`.

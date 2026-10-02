@@ -1129,6 +1129,58 @@ fn textarea_moves_by_soft_wrapped_lines() {
 }
 
 #[test]
+fn rtl_textarea_moves_the_caret_visually() {
+	let (mut app, area) = textarea_app("width:300px");
+	app.ui.set_attr(area, "dir", "rtl");
+	// Hebrew alef 0..2, bet 2..4, a space, then "ab" 5..7: on screen
+	// "ab", the space, bet, alef from the left.
+	app.ui.set_input_value(area, "אב ab");
+	app.ui.update(16.0);
+	let para = &app.ui.node(area).layout.inline.as_ref().expect("laid out").paragraph;
+	assert!(para.is_bidi() && para.is_rtl(), "dir=rtl lays the value out right to left");
+	assert!(para.caret(0, 0).0 > para.caret(0, 2).0, "the value starts on the right");
+	assert!(para.caret(0, 0).0 > 200.0, "text-align: start is the right edge in a 300px box");
+	command(&mut app, EditCommand::MoveDocStart { extend: false });
+	let mut seen = Vec::new();
+	for _ in 0..6 {
+		command(&mut app, EditCommand::MoveLeft { extend: false });
+		seen.push(caret(&app, area).1);
+	}
+	// Left walks the screen leftwards: through the Hebrew in reading order,
+	// then the Latin word from its end; it stops at the left end.
+	assert_eq!(seen, [2, 4, 7, 6, 5, 5]);
+	command(&mut app, EditCommand::MoveRight { extend: true });
+	assert_eq!(caret(&app, area), (5, 6), "Shift extends visually");
+	command(&mut app, EditCommand::MoveLineStart { extend: false });
+	assert_eq!(caret(&app, area), (0, 0), "Home goes to the logical start (the right)");
+	command(&mut app, EditCommand::MoveLineEnd { extend: false });
+	assert_eq!(caret(&app, area), (7, 7));
+}
+
+#[test]
+fn overwrite_mode_types_over_graphemes_up_to_the_line_break() {
+	let (mut app, area) = textarea_app("");
+	app.ui.set_input_value(area, "abc\ndef");
+	app.ui.set_input_overwrite(area, true);
+	assert!(app.ui.input_overwrite(area));
+	app.ui.select_input_range(area, 1, 1);
+	send(&mut app, InputEvent::Text("X".into()), None);
+	assert_eq!(app.ui.input_value(area), "aXc\ndef");
+	send(&mut app, InputEvent::Text("YZ".into()), None);
+	assert_eq!(app.ui.input_value(area), "aXYZ\ndef", "a line break is never typed over");
+	send(&mut app, InputEvent::Paste("p".into()), None);
+	assert_eq!(app.ui.input_value(area), "aXYZp\ndef", "a paste inserts");
+
+	app.ui.set_input_value(area, "e\u{301}f");
+	app.ui.select_input_range(area, 0, 0);
+	send(&mut app, InputEvent::Text("x".into()), None);
+	assert_eq!(app.ui.input_value(area), "xf", "a grapheme cluster goes whole");
+	app.ui.set_input_overwrite(area, false);
+	send(&mut app, InputEvent::Text("y".into()), None);
+	assert_eq!(app.ui.input_value(area), "xyf", "insertion again");
+}
+
+#[test]
 fn textarea_scrolls_to_keep_the_caret_visible() {
 	let (mut app, area) = textarea_app("");
 	let height = app.ui.client_size(area)[1];

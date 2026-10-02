@@ -95,7 +95,14 @@ pub fn runs(doc: &Document, field: NodeId, out: &mut Vec<Run>) {
 	let mut start = 0;
 	for line in 0..para.lines.len() {
 		let end = para.lines.get(line + 1).map_or(value.len(), |next| {
-			let at = para.hit(f32::NEG_INFINITY, next.y + next.height * 0.5).1;
+			// A bidi line's logical start is not at its left end.
+			let at = if para.is_bidi() {
+				para
+					.line_bounds(line + 1)
+					.map_or(value.len(), |(first, _)| first.1)
+			} else {
+				para.hit(f32::NEG_INFINITY, next.y + next.height * 0.5).1
+			};
 			segment::snap(value, at).clamp(start, value.len())
 		});
 		split(value, start, end, Some(line), out);
