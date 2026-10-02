@@ -834,14 +834,59 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	goldens = "goldens",
 	state = Tern::state,
 	associations = super::file::associations,
+	// Every program in a pane asks macOS as Tern (its responsible process), so
+	// each protected resource needs a reason here or the request fails without
+	// a prompt.
 	usage = [
 		(
 			"NSMicrophoneUsageDescription",
-			"Programs running in Tern, such as voice input, use the microphone."
+			"A program running in Tern would like to use your microphone."
+		),
+		("NSCameraUsageDescription", "A program running in Tern would like to use the camera."),
+		(
+			"NSAudioCaptureUsageDescription",
+			"A program running in Tern would like to access your system's audio."
 		),
 		(
-			"NSCameraUsageDescription",
-			"Programs running in Tern, such as video tools, use the camera."
+			"NSSpeechRecognitionUsageDescription",
+			"A program running in Tern would like to use speech recognition."
+		),
+		(
+			"NSAppleEventsUsageDescription",
+			"A program running in Tern would like to use AppleScript."
+		),
+		(
+			"NSLocalNetworkUsageDescription",
+			"A program running in Tern would like to access the local network."
+		),
+		(
+			"NSBluetoothAlwaysUsageDescription",
+			"A program running in Tern would like to use Bluetooth."
+		),
+		(
+			"NSLocationUsageDescription",
+			"A program running in Tern would like to access your location information."
+		),
+		(
+			"NSContactsUsageDescription",
+			"A program running in Tern would like to access your Contacts."
+		),
+		(
+			"NSCalendarsUsageDescription",
+			"A program running in Tern would like to access your Calendar."
+		),
+		(
+			"NSRemindersUsageDescription",
+			"A program running in Tern would like to access your reminders."
+		),
+		(
+			"NSPhotoLibraryUsageDescription",
+			"A program running in Tern would like to access your Photo Library."
+		),
+		("NSMotionUsageDescription", "A program running in Tern would like to access motion data."),
+		(
+			"NSSystemAdministrationUsageDescription",
+			"A program running in Tern requires elevated privileges."
 		)
 	]
 )]
