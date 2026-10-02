@@ -290,16 +290,89 @@ const fn is_pua(c: char) -> bool {
 	matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
 }
 
-/// `name` without GNU/eza shell quoting (`'my notes.txt'`, `'it'\''s'`).
+/// `name` without GNU/eza shell quoting: `'my notes.txt'`, `'it'\''s'`,
+/// `"it's"`, `$'tab\there'` and backslash escapes (`my\ notes.txt`). A name
+/// whose quotes don't close is returned as printed.
 fn unquote(name: &str) -> String {
-	let quoted = |q: char| name.len() >= 2 && name.starts_with(q) && name.ends_with(q);
-	if quoted('\'') {
-		name[1..name.len() - 1].replace("'\\''", "'")
-	} else if quoted('"') {
-		name[1..name.len() - 1].to_owned()
+	if name.starts_with(['\'', '"']) || name.starts_with("$'") {
+		shell_word(name).unwrap_or_else(|| name.to_owned())
+	} else if name.contains('\\') {
+		let mut out = String::with_capacity(name.len());
+		let mut chars = name.chars();
+		while let Some(c) = chars.next() {
+			out.push(if c == '\\' { chars.next().unwrap_or(c) } else { c });
+		}
+		out
 	} else {
 		name.to_owned()
 	}
+}
+
+/// The value of the shell word `word` (quoted segments, `$'…'` and backslash
+/// escapes concatenated), or `None` when a quote doesn't close.
+fn shell_word(word: &str) -> Option<String> {
+	let mut out = String::with_capacity(word.len());
+	let mut chars = word.chars().peekable();
+	while let Some(c) = chars.next() {
+		match c {
+			'\'' => loop {
+				match chars.next()? {
+					'\'' => break,
+					c => out.push(c),
+				}
+			},
+			'"' => loop {
+				match chars.next()? {
+					'"' => break,
+					'\\' if chars.peek().is_some_and(|n| matches!(n, '"' | '\\' | '$' | '`')) => {
+						out.extend(chars.next());
+					},
+					c => out.push(c),
+				}
+			},
+			'$' if chars.peek() == Some(&'\'') => {
+				chars.next();
+				loop {
+					match chars.next()? {
+						'\'' => break,
+						'\\' => out.push(c_escape(&mut chars)?),
+						c => out.push(c),
+					}
+				}
+			},
+			'\\' => out.push(chars.next().unwrap_or(c)),
+			c => out.push(c),
+		}
+	}
+	Some(out)
+}
+
+/// The character of an ANSI-C escape (`\n`, `\t`, `\'`, `\033`, `\x1b`) whose
+/// backslash was just read from `chars`.
+fn c_escape(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<char> {
+	let digits = |chars: &mut std::iter::Peekable<std::str::Chars>, mut v: u32, radix, max| {
+		for _ in 0..max {
+			let Some(d) = chars.peek().and_then(|c| c.to_digit(radix)) else {
+				break;
+			};
+			v = v * radix + d;
+			chars.next();
+		}
+		char::from_u32(v)
+	};
+	Some(match chars.next()? {
+		'n' => '\n',
+		't' => '\t',
+		'r' => '\r',
+		'a' => '\x07',
+		'b' => '\x08',
+		'e' | 'E' => '\x1b',
+		'f' => '\x0c',
+		'v' => '\x0b',
+		'x' => digits(chars, 0, 16, 2)?,
+		c @ '0'..='7' => digits(chars, c.to_digit(8)?, 8, 2)?,
+		c => c,
+	})
 }
 
 /// An entry from a listed `raw` name: icon, quotes and (with `classify`) the
@@ -445,8 +518,24 @@ fn bytes(s: &str) -> Option<u64> {
 	})
 }
 
-/// Characters of `text` that take cells: `(column, byte, char)`.
-fn layout(text: &str) -> Vec<(usize, usize, char)> {
+/// A character of a listing row that takes cells.
+#[derive(Clone, Copy)]
+struct Glyph {
+	/// Its first column.
+	col:   usize,
+	/// Its byte offset in the row.
+	byte:  usize,
+	/// Whitespace between names (not a quoted or escaped space).
+	blank: bool,
+	/// The first character of a shell word (a name).
+	start: bool,
+}
+
+/// Characters of `text` that take cells, grouped into shell words: a word
+/// starting with a quote (`'my notes.txt'`, `"it's"`, `$'a\tb'`) runs over
+/// spaces until its quotes close, and `\ ` escapes a space. A row whose
+/// quotes don't close is read with quotes as plain characters.
+fn layout(text: &str) -> Vec<Glyph> {
 	let mut col = 0;
 	let mut out = Vec::with_capacity(text.len());
 	for (b, c) in text.char_indices() {
@@ -456,23 +545,60 @@ fn layout(text: &str) -> Vec<(usize, usize, char)> {
 			col += w;
 		}
 	}
-	out
+	words_of(&out, true).unwrap_or_else(|| words_of(&out, false).unwrap_or_default())
+}
+
+/// `chars` (`(column, byte, char)`) as glyphs, honoring shell quoting when
+/// `quotes`; `None` when a quote doesn't close.
+fn words_of(chars: &[(usize, usize, char)], quotes: bool) -> Option<Vec<Glyph>> {
+	let mut out = Vec::with_capacity(chars.len());
+	// `quoting`: the current word started with a quote, so quotes in it pair up.
+	let (mut word, mut quoting, mut escape, mut ansi) = (false, false, false, false);
+	let mut quote: Option<char> = None;
+	for (i, &(col, byte, c)) in chars.iter().enumerate() {
+		let start = !word && !c.is_whitespace();
+		if start {
+			word = true;
+			let next = chars.get(i + 1).map(|x| x.2);
+			quoting = quotes && (matches!(c, '\'' | '"') || (c == '$' && next == Some('\'')));
+		}
+		if !word {
+			// Whitespace between words.
+		} else if escape {
+			escape = false;
+		} else if let Some(q) = quote {
+			if c == '\\' && (q == '"' || ansi) {
+				escape = true;
+			} else if c == q {
+				quote = None;
+			}
+		} else if c == '\\' {
+			escape = true;
+		} else if quoting && matches!(c, '\'' | '"') {
+			ansi = c == '\'' && i > 0 && chars[i - 1].2 == '$';
+			quote = Some(c);
+		} else if c.is_whitespace() {
+			word = false;
+		}
+		out.push(Glyph { col, byte, blank: !word, start });
+	}
+	quote.is_none().then_some(out)
 }
 
 /// Where a cell starting at column `c` begins in `row`: its byte and the
 /// blank columns before it. With `quoted` a cell may start one column later
 /// (GNU pads unquoted names by one to align them with quoted ones).
-fn cell_start(row: &[(usize, usize, char)], c: usize, quoted: bool) -> Option<(usize, usize)> {
+fn cell_start(row: &[Glyph], c: usize, quoted: bool) -> Option<(usize, usize)> {
 	let at = |c: usize| {
-		let i = row.partition_point(|x| x.0 < c);
-		let x = row.get(i).filter(|x| x.0 == c && x.2 != ' ')?;
-		let gap = row[..i].iter().rev().take_while(|x| x.2 == ' ').count();
-		(i == 0 || gap > 0).then_some((x.1, gap))
+		let i = row.partition_point(|x| x.col < c);
+		let x = row.get(i).filter(|x| x.col == c && x.start)?;
+		let gap = row[..i].iter().rev().take_while(|x| x.blank).count();
+		Some((x.byte, gap))
 	};
 	at(c).or_else(|| {
 		let blank = row
-			.get(row.partition_point(|x| x.0 < c))
-			.is_some_and(|x| x.0 == c && x.2 == ' ');
+			.get(row.partition_point(|x| x.col < c))
+			.is_some_and(|x| x.col == c && x.blank);
 		(quoted && blank)
 			.then(|| at(c + 1).map(|(b, g)| (b, g + 1)))
 			.flatten()
@@ -484,9 +610,12 @@ fn cell_start(row: &[(usize, usize, char)], c: usize, quoted: bool) -> Option<(u
 /// looks like two names run together.
 fn grid<'l>(lines: &[&'l OutputLine], across: bool) -> Option<Vec<(&'l OutputLine, Range<usize>)>> {
 	let rows: Vec<_> = lines.iter().map(|l| layout(&l.text)).collect();
-	let quoted = lines.iter().any(|l| l.text.contains('\''));
-	let ended = |row: &[(usize, usize, char)], c: usize| row.last().is_none_or(|x| x.0 < c);
-	let mut candidates: Vec<usize> = rows.iter().flat_map(|r| r.iter().map(|x| x.0)).collect();
+	let quoted = lines.iter().zip(&rows).any(|(l, r)| {
+		r.iter()
+			.any(|x| x.start && ["'", "\"", "$'"].iter().any(|q| l.text[x.byte..].starts_with(q)))
+	});
+	let ended = |row: &[Glyph], c: usize| row.last().is_none_or(|x| x.col < c);
+	let mut candidates: Vec<usize> = rows.iter().flat_map(|r| r.iter().map(|x| x.col)).collect();
 	candidates.sort_unstable();
 	candidates.dedup();
 	let starts: Vec<usize> = candidates
@@ -524,7 +653,10 @@ fn grid<'l>(lines: &[&'l OutputLine], across: bool) -> Option<Vec<(&'l OutputLin
 				.copied()
 				.unwrap_or(line.text.len());
 			let cell = line.text[start..end].trim_end();
-			if cell.contains("  ") {
+			let run_together = row.windows(3).any(|w| {
+				w[2].start && w[0].blank && w[1].blank && (start + 1..start + cell.len()).contains(&w[2].byte)
+			});
+			if run_together {
 				return None;
 			}
 			cells.push((!cell.is_empty()).then(|| start..start + cell.len()));
@@ -1761,6 +1893,31 @@ mod tests {
 		assert!(icons.contains(&("run.sh".into(), "terminal".into())));
 		assert!(icons.contains(&("readme-link".into(), "link".into())));
 		assert!(icons.contains(&("photo.png".into(), "file-image".into())));
+	}
+
+	#[test]
+	fn shell_quoted_names_stay_whole() {
+		let names = |fixture: &str| {
+			let mut names = texts(&run("gls --color=always", fixture).expect("view"));
+			names.sort();
+			names
+		};
+		assert_eq!(
+			names(include_str!("../tests/fixtures/files/gls_short_quoted.txt")),
+			["Paradox Interactive", "docs", "package.json", "readme-link", "src"]
+		);
+		assert_eq!(
+			names(include_str!("../tests/fixtures/files/gls_short_quoted_rows.txt")),
+			["Paradox Interactive", "big.bin", "docs", "my notes.txt", "readme-link", "src"]
+		);
+		assert_eq!(
+			names(include_str!("../tests/fixtures/files/gls_short_escape.txt")),
+			["Paradox Interactive", "docs", "package.json", "src"]
+		);
+		assert_eq!(
+			names(include_str!("../tests/fixtures/files/gls_short_apostrophe.txt")),
+			["Bob's notes", "a\"b'c", "docs", "tab\there"]
+		);
 	}
 
 	#[test]
