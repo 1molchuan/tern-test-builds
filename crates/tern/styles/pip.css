@@ -56,7 +56,7 @@ html.dense-islands .tn-stage .tn-pane.pip::before{display:none}
 .tn-stage .tn-pane.pip .tn-hb{width:20px;height:20px;border-radius:6px}
 .tn-stage .tn-pane.pip .tn-hb .ico{width:12px;height:12px}
 .tn-stage .tn-pane.pip-glance .tn-zoomb{display:none}
-.tn-stage .tn-pane.pip-focus .tn-head::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--grad);opacity:.85}
+.tn-stage .tn-pane.pip-focus .tn-head::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:var(--grad);opacity:.85}
 .tn-stage .tn-pane.pip.on .tn-head{color:var(--t2)}
 .tn-stage .tn-pane.pip.pip-typing .tn-head{opacity:0}
 

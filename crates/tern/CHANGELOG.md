@@ -12,6 +12,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added animated focus stripe handoff between panes
 - Added swipe-to-travel navigation for git repositories
 - Added repository-aware Branches and Commits scopes to the command palette
 - Added drag-and-drop support for branches and tags in the Refs view

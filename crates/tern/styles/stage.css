@@ -18,7 +18,7 @@
   font-size:12.5px;color:var(--t3);cursor:default;box-shadow:inset 0 -1px 0 var(--l1)}
 .tn-pane.headed .tn-head{display:flex}
 .tn-pane.multi .tn-head{cursor:grab}
-.tn-stage .tn-pane.headed.multi.on .tn-head::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--grad);opacity:.85}
+.tn-stage .tn-pane.headed.multi:is(.on,.was) .tn-head::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:var(--grad);opacity:.85}
 html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 .tn-pane.on .tn-head{color:var(--t2)}
 .tn-title{font-weight:500;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
@@ -42,10 +42,22 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 /* unfocused panes recede to 80% (the profile's unfocused-split-opacity) */
 .tn-veil{position:absolute;inset:0;z-index:5;pointer-events:none;background:var(--tv-bg);opacity:0;transition:opacity .2s var(--ease)}
 .tn-pane.dim .tn-veil{opacity:.2}
-/* the focused pane of a split without headers: a 2px line along its body's top edge, as a header's stripe; the veil
+/* the focused pane of a split without headers: a 1px line along its body's top edge, as a header's stripe; the veil
    alone hardly shows over a process block and not at all over a browser block's page */
-.tn-stage .tn-pane.multi.on:not(.headed) .tn-body::before{content:"";position:absolute;left:0;right:0;top:0;z-index:7;height:2px;
+.tn-stage .tn-pane.multi:is(.on,.was):not(.headed) .tn-body::before{content:"";position:absolute;left:0;right:0;top:0;z-index:7;height:1px;
   pointer-events:none;background:var(--grad);opacity:.85}
+/* focus handoff (stage.rs hand_off_focus): the stripe leaving (.was) drains toward the pane taking focus while
+   that pane's fills in from the near side; go-l/go-r is the way focus moved sideways, go-c a move up or down (both
+   stripes from their middles) */
+.tn-pane.go-r>:is(.tn-head,.tn-body)::before{transform-origin:0 0}
+.tn-pane.go-l>:is(.tn-head,.tn-body)::before{transform-origin:100% 0}
+.tn-pane.go-c>:is(.tn-head,.tn-body)::before{transform-origin:50% 0}
+.tn-pane.was.go-r>:is(.tn-head,.tn-body)::before{transform-origin:100% 0}
+.tn-pane.was.go-l>:is(.tn-head,.tn-body)::before{transform-origin:0 0}
+.tn-pane.on:is(.go-l,.go-r,.go-c)>:is(.tn-head,.tn-body)::before{animation:tnFocusIn .26s var(--out) both}
+.tn-pane.was>:is(.tn-head,.tn-body)::before{animation:tnFocusOut .26s var(--out) both}
+@keyframes tnFocusIn{from{transform:scaleX(0)}to{transform:none}}
+@keyframes tnFocusOut{from{transform:none}to{transform:scaleX(0)}}
 
 /* bell */
 .tn-pane.bell .tn-body::after{content:"";position:absolute;inset:0;z-index:6;pointer-events:none;

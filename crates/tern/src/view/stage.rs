@@ -53,6 +53,12 @@ use crate::{
 /// How long the bell flash stays on a pane (ms).
 const BELL_MS: f64 = 650.0;
 
+/// How long the focus stripe takes to pass from one pane to another (ms;
+/// the `tnFocus*` animations in stage.css run as long).
+const HANDOFF_MS: f64 = 260.0;
+/// The classes of a focus handoff ([`hand_off_focus`]).
+const HANDOFF: [&str; 4] = ["was", "go-l", "go-r", "go-c"];
+
 /// How long a split or a closed pane takes to settle (ms).
 pub const SPLIT_MS: f64 = 180.0;
 /// How long moved, swapped or dropped panes take to reach their new slots
@@ -350,6 +356,10 @@ pub struct Stage {
 	motion:   Option<Motion>,
 	/// The Font setting `--tv-font` was last set from ([`sync_face`]).
 	face:     Option<String>,
+	/// The tab and pane focused at the last sync ([`hand_off_focus`]).
+	focus:    Option<(u64, u64)>,
+	/// Counts focus handoffs, so a finished one leaves a newer one's classes.
+	handoffs: u64,
 }
 
 impl Stage {
@@ -874,6 +884,7 @@ pub fn sync(app: &mut Tern) {
 	}
 	let focus = tab.as_ref().map(|t| t.focus);
 	let zoomed = tab.as_ref().is_some_and(|t| t.zoomed);
+	hand_off_focus(app, tab.as_ref().map(|t| (t.id, t.focus)), &rects);
 	sync_dividers(app, &dividers, tab.as_ref().map(|t| &t.root));
 	let held = app
 		.stage
@@ -986,6 +997,57 @@ pub fn sync(app: &mut Tern) {
 	}
 	super::pip::sync(app, (!paths.is_empty()).then_some(ms));
 	focus_grid(app);
+}
+
+/// Passes the focus stripe along when focus moves between two panes of the
+/// split on screen (`now`: the tab and its focused pane): the old pane's
+/// stripe drains toward the new pane as the new one's fills in from the
+/// old one's side (`.was` on the old pane, `go-l`/`go-r`/`go-c` on both,
+/// stage.css). A move mostly up or down shrinks the old stripe to its
+/// middle as the new one grows from its own.
+fn hand_off_focus(app: &mut Tern, now: Option<(u64, u64)>, rects: &[(u64, Rect)]) {
+	let was = std::mem::replace(&mut app.stage.focus, now);
+	let (Some((tab_was, from)), Some((tab, to))) = (was, now) else {
+		return;
+	};
+	if tab != tab_was || from == to || app.ui.reduced_motion {
+		return;
+	}
+	let at = |id: u64| rects.iter().find(|(p, _)| *p == id).map(|&(_, r)| r);
+	let (Some(a), Some(b)) = (at(from), at(to)) else {
+		return;
+	};
+	let (Some(old), Some(new)) = (app.stage.pane_root(from), app.stage.pane_root(to)) else {
+		return;
+	};
+	let dx = (b.x + b.w / 2.0) - (a.x + a.w / 2.0);
+	let dy = (b.y + b.h / 2.0) - (a.y + a.h / 2.0);
+	let go = if dx.abs() <= dy.abs() {
+		"go-c"
+	} else if dx > 0.0 {
+		"go-r"
+	} else {
+		"go-l"
+	};
+	for view in &app.stage.panes {
+		for class in HANDOFF {
+			app.ui.remove_class(view.root, class);
+		}
+	}
+	app.ui.add_class(old, "was");
+	app.ui.add_class(old, go);
+	app.ui.add_class(new, go);
+	app.stage.handoffs += 1;
+	let handoff = app.stage.handoffs;
+	app.ui.after(HANDOFF_MS, move |app: &mut Tern| {
+		if app.stage.handoffs == handoff {
+			for root in [old, new] {
+				for class in HANDOFF {
+					app.ui.remove_class(root, class);
+				}
+			}
+		}
+	});
 }
 
 /// How each pane of a tab rearranged from `old` to `new` gets there

@@ -67,7 +67,7 @@ html.lay-studio #tabbar .tn-ib-badge{display:none}
    place (directory unless the caption says it, git part: place.css), split
    buttons */
 html.lay-studio .tn-head{height:30px;gap:7px;padding:0 5px 0 10px;box-shadow:none;cursor:grab}
-html.lay-studio .tn-stage .tn-pane.headed.multi.on .tn-head::before{display:none}
+html.lay-studio .tn-stage .tn-pane.headed.multi:is(.on,.was) .tn-head::before{display:none}
 html.lay-studio .tn-glyph{display:inline-flex;flex:none;color:var(--t3)}
 html.lay-studio .tn-glyph .ico{width:15px;height:15px}
 html.lay-studio .tn-title{font-weight:550;letter-spacing:-.006em}
