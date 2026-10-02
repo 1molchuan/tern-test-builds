@@ -13,7 +13,8 @@
 //! the host popover and the Add remote host dialog ([`hosts`]), the shell's
 //! Tab completions under the cursor ([`complete`]), a program's image shown
 //! large ([`lightbox`]), and the FPS meter ([`fps`]). Tabs lie along the top or
-//! down the side ([`vtabs`], ⇧⌘S), each with its Deck icon ([`deck`]); panes
+//! down the side ([`vtabs`], ⇧⌘S), each with its Deck icon ([`deck`]), and are
+//! dragged to new places in either list ([`tabdrag`]); panes
 //! are dragged onto each other or onto tabs ([`panedrag`]); the status line
 //! shows in every layout on request ([`tabbar::sync_line`]); tab peek and
 //! Mission Control float over the panel ([`peek`]). Settings… (⌘,) docks the
@@ -102,6 +103,7 @@ pub mod termlinks;
 pub mod theme_picker;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod update;
+pub mod tabdrag;
 pub mod vtabs;
 pub mod window;
 pub mod windows;
@@ -242,6 +244,8 @@ pub struct Tern {
 	pub glass:          glass::Hud,
 	/// The FPS meter.
 	pub fps:            fps::Meter,
+	/// A tab being dragged to a new place in its list.
+	pub tab_drag:       tabdrag::TabDrag,
 	/// The colors the window is tinted with (compared, not the catalog
 	/// index: omp's themes reload while Tern runs).
 	pub tint:           Option<crate::themes::Variant>,
@@ -380,6 +384,7 @@ impl Tern {
 			launch: window::Launch::default(),
 			sync_wake: None,
 			sessions: sessions::Sessions::default(),
+			tab_drag: tabdrag::TabDrag::default(),
 			hosts: hosts::Hosts::default(),
 			prefs: prefs::Prefs::default(),
 			tree: files::TreeView::default(),
@@ -480,6 +485,7 @@ impl Tern {
 		gate::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::sync(self);
+		tabdrag::sync(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		daemon::offer(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -583,6 +589,7 @@ impl Tern {
 				if self.dark {
 					Theme::Dark
 				} else {
+		tabdrag::sync(self);
 					Theme::Light
 				}
 			},

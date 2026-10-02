@@ -28,6 +28,8 @@
 //! A press on another session's row switches to it, unless
 //! [`crate::settings::CrossSessionClick::Stay`] holds it: then the row
 //! flashes and the current session stays; a double click still switches.
+//! Dragging a row moves its tab within its session's group
+//! ([`super::tabdrag`]).
 //!
 //! Switching animates FLIP-style: every tab measures where it was, the
 //! chrome switches, and each tab travels from its old place into its new
@@ -56,6 +58,7 @@ use super::{
 	palette::mark_hits,
 	panedrag,
 	tabbar::{self, hint, meta, number, tab_press},
+	tabdrag::{self, List},
 };
 use crate::{
 	session::{
@@ -170,6 +173,7 @@ pub fn mount_list(app: &mut Tern, side: NodeId) {
 	let ui = &mut app.ui;
 	let list = ui!(ui, side => <nav class="tn-vt" aria-label="Tabs by session"/>).root;
 	let ghosts = ui!(ui, side => <div class="tn-vt tn-vt-ghosts" aria-hidden="true"/>).root;
+	tabdrag::attach(ui, list, List::Vertical);
 	app.vtabs.list = list;
 	app.vtabs.ghosts = ghosts;
 }
@@ -192,6 +196,23 @@ pub fn mount_filter(app: &mut Tern, side: NodeId) {
 	);
 	app.vtabs.find = r.root;
 	app.vtabs.input = r.input;
+}
+
+/// `.tn-vt`, the list host.
+pub const fn list(app: &Tern) -> NodeId {
+	app.vtabs.list
+}
+
+/// Session `space`'s rows in the vertical list, in order, by tab id.
+pub fn rows_of(app: &Tern, space: u64) -> Vec<(u64, NodeId)> {
+	let s = &app.session;
+	app
+		.vtabs
+		.rows
+		.iter()
+		.copied()
+		.filter(|&(tab, _)| s.tabs.iter().any(|t| t.id == tab && t.space == space))
+		.collect()
 }
 
 /// Tab `tab`'s row in the vertical list, while it is listed.
@@ -464,9 +485,10 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			};
 			ui.set_attr(r.root, "title", title);
 			ui.set_attr(r.root, "aria-label", row.title.clone());
-			let index = row.index;
+			let (index, tab) = (row.index, row.tab);
 			ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 				tab_press(app, index, ev);
+				tabdrag::arm(app, List::Vertical, tab, ev);
 			});
 			panedrag::attach_tab(ui, r.root, index);
 			app.vtabs.rows.push((row.tab, r.root));

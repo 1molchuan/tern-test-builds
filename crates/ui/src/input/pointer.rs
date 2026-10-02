@@ -280,7 +280,7 @@ fn common_ancestor(doc: &Document, a: NodeId, b: NodeId) -> Option<NodeId> {
 /// (and `DblClick` on a second click) at the common ancestor of the press and
 /// release targets, unless the press started a drag out of the window or was
 /// denied its click (a prevented [`EventKind::ForceClick`], a touch that
-/// moved past the slop or long-pressed).
+/// moved past the slop or long-pressed, [`Document::deny_click`]).
 pub(super) fn up<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
@@ -459,6 +459,16 @@ impl Document {
 			press.capture = node;
 			press.explicit = true;
 			press.lost = false;
+		}
+	}
+
+	/// Keeps the press under way from ending in a click: a handler that
+	/// turned it into a drag (reordering, moving) calls this once the drag
+	/// starts, so the release does not also activate what was pressed. No-op
+	/// when no button is down.
+	pub const fn deny_click(&mut self) {
+		if let Some(press) = &mut self.input.press {
+			press.no_click = true;
 		}
 	}
 

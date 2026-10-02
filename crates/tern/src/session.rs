@@ -1611,13 +1611,40 @@ impl Session {
 		};
 		let from = isize::try_from(at).unwrap_or(0);
 		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
-		let mut members: Vec<Tab> = slots.iter().map(|&i| self.tabs[i].clone()).collect();
-		let tab = members.remove(at);
-		members.insert(to, tab);
-		for (&slot, tab) in slots.iter().zip(members) {
-			self.tabs[slot] = tab;
+		let id = self.tabs[self.active].id;
+		self.move_tab_to(id, to);
+	}
+
+	/// Moves tab `id` to place `nth` (clamped to the last) among its
+	/// space's tabs, the others keeping their order and the active tab
+	/// staying active (a tab dragged in a tab list).
+	pub fn move_tab_to(&mut self, id: u64, nth: usize) {
+		let Some(space) = self.tabs.iter().find(|t| t.id == id).map(|t| t.space) else {
+			return;
+		};
+		let slots = self.space_tabs(space);
+		let Some(from) = slots.iter().position(|&i| self.tabs[i].id == id) else {
+			return;
+		};
+		let to = nth.min(slots.len() - 1);
+		if from == to {
+			return;
 		}
-		self.active = slots[to];
+		let active = self.tabs.get(self.active).map(|t| t.id);
+		// The space's tabs may sit between other spaces' in `tabs`: the
+		// moved one steps along its own slots only.
+		if from < to {
+			for k in from..to {
+				self.tabs.swap(slots[k], slots[k + 1]);
+			}
+		} else {
+			for k in (to..from).rev() {
+				self.tabs.swap(slots[k], slots[k + 1]);
+			}
+		}
+		if let Some(at) = active.and_then(|a| self.tabs.iter().position(|t| t.id == a)) {
+			self.active = at;
+		}
 		self.touch();
 	}
 
@@ -3103,6 +3130,38 @@ mod tests {
 		let title = |s: &Session| s.tab().map(|t| s.tab_title(t)).unwrap_or_default();
 		assert_eq!(title(&s), "tmp");
 		if let Some(p) = s.pane_mut(id) {
+	#[test]
+	fn moving_a_tab_to_a_place_steps_over_its_own_session_only_and_keeps_the_active_tab() {
+		let mut s = session();
+		let first = s.space;
+		s.new_tab();
+		let second = s.new_space(Some(String::from("api")));
+		s.new_tab();
+		s.switch_space(first);
+		// Its third tab comes after the other session's in `tabs`.
+		s.new_tab();
+		let ids = |s: &Session, space: u64| {
+			s.space_tabs(space)
+				.iter()
+				.map(|&i| s.tabs[i].id)
+				.collect::<Vec<_>>()
+		};
+		let (a, b) = (ids(&s, first), ids(&s, second));
+		let others: Vec<usize> = s.space_tabs(second);
+		s.select_space_tab(1);
+		s.move_tab_to(a[0], 2);
+		assert_eq!(ids(&s, first), [a[1], a[2], a[0]]);
+		assert_eq!(ids(&s, second), b);
+		assert_eq!(s.space_tabs(second), others);
+		assert_eq!(s.tab().map(|t| t.id), Some(a[1]));
+		s.move_tab_to(a[0], 0);
+		assert_eq!(ids(&s, first), a);
+		// Past the end lands last.
+		s.move_tab_to(a[1], 9);
+		assert_eq!(ids(&s, first), [a[0], a[2], a[1]]);
+		assert_eq!(s.tab().map(|t| t.id), Some(a[1]));
+	}
+
 			p.title = String::from("vim notes.md");
 		}
 		assert_eq!(title(&s), "vim notes.md");

@@ -286,19 +286,17 @@ struct Press {
 #[derive(Debug, Default)]
 struct State {
 	/// Marks in order.
-	marks:   Vec<Mark>,
+	marks:  Vec<Mark>,
 	/// The active mark's id.
-	active:  Option<String>,
+	active: Option<String>,
 	/// Title shortcut prefix.
-	keys:    String,
+	keys:   String,
 	/// Marks were set at least once (later ones arrive animated).
-	filled:  bool,
+	filled: bool,
 	/// The press or drag in progress.
-	press:   Option<Press>,
-	/// A drag just ended: the click that follows is not a selection.
-	dragged: bool,
+	press:  Option<Press>,
 	/// The dropped mark's settle spring.
-	settle:  Option<(NodeId, AnimId)>,
+	settle: Option<(NodeId, AnimId)>,
 }
 
 /// A mounted [`Dock`]. Cheap to clone (shared state).
@@ -433,7 +431,6 @@ impl DockHandle {
 	fn wire<A: HasUi>(&self, ui: &mut Ui<A>, calls: &Rc<Calls<A>>) {
 		let (h, c) = (self.clone(), Rc::clone(calls));
 		ui.on(self.list, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {
-			h.state.borrow_mut().dragged = false;
 			let Some((from, id, button)) = h.mark_at(app.ui(), ev.target) else {
 				return;
 			};
@@ -471,7 +468,6 @@ impl DockHandle {
 			if !press.lifted {
 				return;
 			}
-			h.state.borrow_mut().dragged = true;
 			if let Some((id, to)) = h.drop_mark(app.ui(), &press)
 				&& let Some(f) = &c.moved
 			{
@@ -480,9 +476,6 @@ impl DockHandle {
 		});
 		let (h, c) = (self.clone(), Rc::clone(calls));
 		ui.on(self.list, EventKind::Click, move |app: &mut A, ev: &mut Event| {
-			if std::mem::take(&mut h.state.borrow_mut().dragged) {
-				return;
-			}
 			if let Some((_, id, _)) = h.mark_at(app.ui(), ev.target)
 				&& let Some(f) = &c.select
 			{
@@ -573,6 +566,8 @@ impl DockHandle {
 				return false;
 			}
 			p.lifted = true;
+			// A drag, so the release is no selection.
+			ui.deny_click();
 			if let Some((node, anim)) = s.settle.take()
 				&& ui.contains(node)
 			{

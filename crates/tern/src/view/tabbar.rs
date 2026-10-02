@@ -12,7 +12,8 @@
 //! which `layouts.css` (studio: `studio.css`) places and styles per layout
 //! (`html.lay-*`) and hides where a layout leaves them out. Tabs take
 //! dropped panes
-//! (`panedrag::attach_tab`). `#statusline` holds the focused pane's
+//! (`panedrag::attach_tab`) and are dragged to new places
+//! ([`tabdrag`]). `#statusline` holds the focused pane's
 //! directory, last run, scrollback and size while the status bar shows
 //! ([`Session::status_bar`], `html.tn-status`). Both rebuild only when what
 //! they show changes.
@@ -21,7 +22,8 @@
 //! ([`typed`]) and returns when the pointer moves.
 //!
 //! **Motion** (none under reduced motion). When
-//! tabs open, close or move, each tab that stays slides from where it was
+//! tabs open, close or move, each tab that stays slides from where it shows
+//! (a dragged tab: where it was let go)
 //! to its new place (FLIP on `transform`) and, where the active tab is a
 //! floating fill (float, tiles, studio), the fill glides from the tab
 //! that was active to the new one as a `.tb-pill`, changing width on the
@@ -51,6 +53,7 @@ use super::{
 	commands::Command,
 	deck::{self, Deck},
 	keymap, menus, palette, panedrag,
+	tabdrag::{self, List},
 };
 use crate::{
 	session::{Alert, Session, TabColor, display_path, duration},
@@ -60,7 +63,7 @@ use crate::{
 /// The tabs' and the active fill's slides: a critically damped spring,
 /// ω ≈ 23 rad/s (stiffness ω², damping 2ω), τ ≈ 43 ms: 90 % in ~170 ms,
 /// 98 % in 250 ms, no overshoot.
-const TAB_SPRING: (f64, f64) = (529.0, 46.0);
+pub(super) const TAB_SPRING: (f64, f64) = (529.0, 46.0);
 /// How long a new tab's contents take to come in (ms; opaque at 60 %).
 const ARRIVE_MS: f64 = 250.0;
 /// How far right of its place a new tab's contents start (px).
@@ -453,6 +456,7 @@ pub fn mount(app: &mut Tern) {
 			<span ref=size class="sl-n" title="Columns × rows"/>
 		</footer>
 	);
+	tabdrag::attach(ui, r.tabs, List::Bar);
 	ui.on(body, EventKind::PointerMove, |app: &mut Tern, _| set_typing(app, false));
 	app.tabbar = Tabbar {
 		bar: r.root,
@@ -695,7 +699,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 	let ui = &mut app.ui;
 	app.tabbar.items.clear();
 	for (i, row) in rows.iter().enumerate() {
-		let index = row.index;
+		let (index, id) = (row.index, row.id);
 		let r = ui!(ui, host =>
 			<button class="tt" role="tab"
 				on:click={move |app: &mut Tern, _| { app.session.select_tab(index); app.render(); }}>
@@ -707,9 +711,12 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		number(ui, r.root, Some(r.mk), i);
 		panedrag::attach_tab(ui, r.root, index);
 		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			// A plain primary press is left to `on:click` (and pane drags).
+			// A plain primary press selects on `on:click`, unless it drags
+			// the tab to another place.
 			if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
 				tab_press(app, index, ev);
+			} else {
+				tabdrag::arm(app, List::Bar, id, ev);
 			}
 		});
 		let mut item = Item { root: r.root, nm: r.nm, sub: r.sub, mk: r.mk, dk: None };
@@ -775,7 +782,8 @@ fn fill(
 }
 
 /// Every shown tab's box in the strip's content coordinates (what an
-/// absolutely placed child of `.tb-tabs` uses), by tab id.
+/// absolutely placed child of `.tb-tabs` uses), by tab id: its place, or
+/// where a drag that just dropped left it ([`tabdrag::shift`]).
 fn placed(app: &mut Tern, rows: &[TabRow]) -> Vec<(u64, Rect)> {
 	let host = app.tabbar.tabs;
 	app.ui.flush();
@@ -785,7 +793,8 @@ fn placed(app: &mut Tern, rows: &[TabRow]) -> Vec<(u64, Rect)> {
 		.map(|(row, item)| {
 			let [x, y] = app.ui.offset_in(item.root, host);
 			let [w, h] = app.ui.box_size(item.root);
-			(row.id, Rect::new(x, y, w, h))
+			let [dx, dy] = tabdrag::shift(app, item.root);
+			(row.id, Rect::new(x + dx, y + dy, w, h))
 		})
 		.collect()
 }
@@ -929,7 +938,7 @@ fn fade(from: f32, to: f32) -> Vec<KeyframeSpec> {
 
 /// Ends the strip's motion: the fill hands back to the active tab, closed
 /// tabs' last frames go.
-fn end_motion(app: &mut Tern) {
+pub(super) fn end_motion(app: &mut Tern) {
 	let Some(motion) = app.tabbar.motion.take() else {
 		return;
 	};

@@ -49,6 +49,13 @@
 html.lay-float .tb-pill,html.lay-tiles .tb-pill,html.lay-studio .tb-pill{display:block}
 html[class] .tb-tabs.flying .tt.on{background:transparent;box-shadow:none}
 .tt.leaving{pointer-events:none}
+/* dragging a tab (tabdrag.rs): the held tab follows the pointer as a card
+   over its neighbors (inline transform), which slide out of its way
+   without lighting up as it passes */
+#tabbar .tb-tabs.dragging .tt{pointer-events:none;transition:transform .32s var(--out)}
+#tabbar .tb-tabs.dragging .tt.lifted{z-index:2;transition:none;color:var(--t1);background:var(--pop-bg);
+  box-shadow:0 0 0 1px var(--l2),0 4px 14px -4px rgba(0,0,0,.28)}
+#tabbar .tb-tabs.dragging .tt.lifted::before,#tabbar .tb-tabs.dragging .tt.lifted::after{display:none}
 
 /* ---------- status line: under the panes while the status bar shows */
 html.tn-status .tn-stage{bottom:26px}

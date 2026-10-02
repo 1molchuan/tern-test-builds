@@ -12,6 +12,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added rearranging tabs by dragging them, in the tab bar and the vertical tab list: the held tab follows the pointer, the others slide out of its way, and Esc puts it back
 - Added left and right arrow SVG icons
 - Added SQLite blocks, everything DB Browser for SQLite does in a block: open a database (New database…, New in-memory database, Open database… and its read-only and recent variants, or any .db/.sqlite/.sqlite3/.db3 file or DB4S .sqbpro project from Finder, the Files pane or `tern open`); browse tables with per-column filters, sorting, display and conditional formats, inline editing with undo, foreign-key jumps, find and replace and the clipboard; run SQL in tabs with completion, error squiggles and results; edit pragmas, tables, indices and records; import and export CSV, JSON and SQL; Edit Cell (text, JSON, XML, hex, images including BMP, ICO and TIFF; Insert switches every editor to overwriting) and Plot sheets; SQL Log; Write Changes ⌘S, Revert and Undo; and a Databases page in Preferences
 - Added `tern db PATH` (DB Browser for SQLite's command line): open a database or .sqbpro project read-only with --read-only, run --sql files against it, browse a --table and import --import-csv files; plus Save database as…, ⌃1–9 for recent databases (⌃⇧ inverts read-only, as Shift does when choosing one), DB4S settings files to import and export on the Databases page, and refreshing read-only databases when their file changes

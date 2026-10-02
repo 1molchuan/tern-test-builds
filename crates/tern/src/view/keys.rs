@@ -551,7 +551,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 						_ if m.meta || m.ctrl => false,
 						_ => match key {
 							Key::Escape => {
-								super::panedrag::cancel(app)
+								super::tabdrag::cancel(app)
+									|| super::panedrag::cancel(app)
 									|| menus::close(app)
 									|| git_escape(app) || prefs::escape(app)
 									|| close_find(app)
