@@ -12,6 +12,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added SQLite blocks, everything DB Browser for SQLite does in a block: open a database (New database…, New in-memory database, Open database… and its read-only and recent variants, or any .db/.sqlite/.sqlite3/.db3 file or DB4S .sqbpro project from Finder, the Files pane or `tern open`); browse tables with per-column filters, sorting, display and conditional formats, inline editing with undo, foreign-key jumps, find and replace and the clipboard; run SQL in tabs with completion, error squiggles and results; edit pragmas, tables, indices and records; import and export CSV, JSON and SQL; Edit Cell (text, JSON, XML, hex, images) and Plot sheets; SQL Log; Write Changes ⌘S, Revert and Undo; and a Databases page in Preferences
 - Offloaded git repository discovery to background threads to prevent UI hangs
 - Added support for asynchronous git block migration to worktree roots once discovery finishes
 - Added repository-keep cache: keeps up to 4 repositories open across pane switches to eliminate repeated worker initialization and file watching

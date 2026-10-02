@@ -6459,6 +6459,7 @@ dependencies = [
  "base64 0.23.1",
  "encoding_rs",
  "kanal",
+ "onig",
  "parking_lot",
  "quick-xml 0.42.0",
  "regex",
@@ -6468,6 +6469,7 @@ dependencies = [
  "stencil-image",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -6636,6 +6638,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tiny-skia",
  "tracing",
+ "unicode-bidi",
  "unicode-linebreak",
  "xutf",
 ]
