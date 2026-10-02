@@ -671,8 +671,9 @@ mod tests {
 	fn app() -> AppIdentity {
 		AppIdentity {
 			id:   String::from("so.stencil.kraken"),
-			name: String::from("Kraken"),
-			icon: None,
+			name:  String::from("Kraken"),
+			icon:  None,
+			usage: &[],
 		}
 	}
 
@@ -701,8 +702,9 @@ mod tests {
 		let home = Path::new("/h");
 		let named = |name: &str| AppIdentity {
 			id:   String::from("so.stencil.x"),
-			name: name.to_owned(),
-			icon: None,
+			name:  name.to_owned(),
+			icon:  None,
+			usage: &[],
 		};
 		let bundle = |name: &str| {
 			launcher_path(home, &named(name))

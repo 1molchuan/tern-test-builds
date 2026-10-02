@@ -827,7 +827,12 @@ mod tests {
 	use crate::{FileRole, FileType, UrlScheme};
 
 	fn app() -> AppIdentity {
-		AppIdentity { id: "so.stencil.kraken".to_owned(), name: "Kraken".to_owned(), icon: None }
+		AppIdentity {
+			id:    "so.stencil.kraken".to_owned(),
+			name:  "Kraken".to_owned(),
+			icon:  None,
+			usage: &[],
+		}
 	}
 
 	#[test]

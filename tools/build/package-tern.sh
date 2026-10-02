@@ -294,11 +294,15 @@ macos-*)
 	archive=$out/$name.zip
 	image=$out/$name.dmg
 	rm -f "$archive" "$image"
+	# The hardened runtime lets the bundle (the responsible process of every
+	# program run in Tern) use the microphone and camera only when entitled.
+	entitlements=crates/tern/assets/macos-entitlements.plist
 	if [[ -n ${MACOS_SIGN_P12:-} ]]; then
-		sign_macos --code-signature-flags runtime --for-notarization "$app"
+		sign_macos --code-signature-flags runtime --for-notarization \
+			--entitlements-xml-file "$entitlements" "$app"
 		notarize "$app"
 	else
-		sign_macos "$app"
+		sign_macos --entitlements-xml-file "$entitlements" "$app"
 	fi
 	# The stapled bundle: installed Terns update from this.
 	(cd "$stage/bundle" && zip -qry -X "$archive" Tern.app)

@@ -227,7 +227,8 @@ mod tests {
 		let mut app = AppIdentity {
 			id:   String::from("so.stencil.tern"),
 			name: String::from("Tern"),
-			icon: Some(&ICON),
+			icon:  Some(&ICON),
+			usage: &[],
 		};
 		assert_eq!(
 			desktop_entry(&app, "\"/bin/tern\" --open-url %u", "x-scheme-handler/tern;", true),

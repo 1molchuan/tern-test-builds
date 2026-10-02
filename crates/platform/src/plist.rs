@@ -186,9 +186,23 @@ mod tests {
 	fn app() -> AppIdentity {
 		AppIdentity {
 			id:   String::from("so.stencil.kraken"),
-			name: String::from("Kraken & Co"),
-			icon: None,
+			name:  String::from("Kraken & Co"),
+			icon:  None,
+			usage: &[],
 		}
+	}
+
+	#[test]
+	fn usage_descriptions_are_escaped_string_entries() {
+		let app = AppIdentity {
+			usage: &[("NSMicrophoneUsageDescription", "Programs <run> here")],
+			..app()
+		};
+		let plist = info_plist(&app, &Associations::default(), "kraken", "1", None);
+		assert!(plist.contains(
+			"<key>NSMicrophoneUsageDescription</key>\n\t<string>Programs &lt;run&gt; \
+			 here</string>"
+		));
 	}
 
 	#[test]

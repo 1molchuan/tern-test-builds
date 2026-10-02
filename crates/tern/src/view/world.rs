@@ -821,7 +821,17 @@ const HELP: stencil_window::Help = stencil_window::Help {
 	appearances = [false, true],
 	goldens = "goldens",
 	state = Tern::state,
-	associations = super::file::associations
+	associations = super::file::associations,
+	usage = [
+		(
+			"NSMicrophoneUsageDescription",
+			"Programs running in Tern, such as voice input, use the microphone."
+		),
+		(
+			"NSCameraUsageDescription",
+			"Programs running in Tern, such as video tools, use the camera."
+		)
+	]
 )]
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let headless = mode == Mode::Headless;
