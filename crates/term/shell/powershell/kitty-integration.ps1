@@ -34,6 +34,8 @@ $global:__ksi = @{
 	host    = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { [System.Net.Dns]::GetHostName() }
 	prompt  = $function:prompt
 	readline = $null
+	# The LocationChangedAction there was before ours, which ours runs first.
+	location = $null
 }
 foreach ($flag in -split "$env:KITTY_SHELL_INTEGRATION") {
 	switch ($flag) {
@@ -69,6 +71,18 @@ function global:__ksi_cwd {
 	}
 	$url = [Uri]::EscapeDataString($path).Replace('%2F', '/')
 	__ksi_osc "7;file://$($global:__ksi.host)$url"
+}
+
+# PowerShell 7 calls LocationChangedAction the moment the location changes, so
+# `cd dir; program` reports `dir` before the program starts rather than once it
+# is done. Windows PowerShell 5.1 has no such hook and reports at the prompt.
+if ($ExecutionContext.InvokeCommand.PSObject.Properties['LocationChangedAction']) {
+	$global:__ksi.location = $ExecutionContext.InvokeCommand.LocationChangedAction
+	$ExecutionContext.InvokeCommand.LocationChangedAction = {
+		param($source, $change)
+		if ($global:__ksi.location) { $global:__ksi.location.Invoke($source, $change) }
+		[Console]::Write((__ksi_cwd))
+	}
 }
 
 function global:prompt {

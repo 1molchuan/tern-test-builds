@@ -234,9 +234,19 @@ _ksi_preexec() {
 	_ksi_set_cursor $'\e[2 q'
 }
 
-'builtin' 'typeset' -ga precmd_functions preexec_functions
+# Runs whenever the directory changes, which in `cd dir && program` is before
+# the program starts: the prompt would report it only once the program is done.
+# A subshell's directory is not the shell's, and the next prompt would put the
+# report right again, so a subshell keeps quiet.
+_ksi_chpwd() {
+	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
+	(( ZSH_SUBSHELL )) || _ksi_report_cwd
+}
+
+'builtin' 'typeset' -ga precmd_functions preexec_functions chpwd_functions
 precmd_functions=(_ksi_unhint_hook ${${precmd_functions:#_ksi_precmd}:#_ksi_unhint_hook} _ksi_precmd)
 preexec_functions=(${preexec_functions:#_ksi_preexec} _ksi_preexec)
+chpwd_functions=(${chpwd_functions:#_ksi_chpwd} _ksi_chpwd)
 
 if [[ -n $_ksi_native_prompt ]]; then
 	# `${(%):-%x}` is this file; the script sits next to it.

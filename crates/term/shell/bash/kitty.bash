@@ -126,7 +126,11 @@ _ksi_set_title() {
 	_ksi_osc "2;${1//[[:cntrl:]]/}"
 }
 
+# The directory last reported, which `_ksi_preexec` compares with.
+_ksi_pwd=''
+
 _ksi_report_cwd() {
+	_ksi_pwd=$PWD
 	(( _ksi_cwd )) || return 0
 	_ksi_osc "7;file://${HOSTNAME:-localhost}$(_ksi_url "$PWD")"
 }
@@ -251,8 +255,12 @@ _ksi_command_start() {
 }
 
 # Runs before each command of the command line, which is the only hook bash has
-# that runs before its output does.
+# that runs before its output does. bash has no hook for a change of directory
+# either, so every command compares the directory with the one last reported:
+# in `cd dir && program` the program's turn reports `dir` before it starts,
+# where the prompt would only once it is done.
 _ksi_preexec() {
+	[[ $PWD == "$_ksi_pwd" ]] || _ksi_report_cwd
 	[[ $_ksi_state == 0 ]] || return 0
 	_ksi_state=1
 	if [[ -n $_ksi_prev_debug ]]; then

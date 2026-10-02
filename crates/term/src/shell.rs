@@ -602,24 +602,16 @@ mod tests {
 		String::from_utf8_lossy(&out).into_owned()
 	}
 
-	/// Asserts the shell wrote the whole mark vocabulary and reported `cwd`.
-	fn assert_marks(shell: &str, output: &str, cwd: &Path, marker: &str, command: &str) {
-		// The shell reports the directory it got from the system, not the name
-		// it was started under, which may go through a symbolic link.
-		let cwd = &cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-		for (mark, what) in [
-			("\x1b]133;A\x07", "the start of the prompt"),
-			("\x1b]133;B\x07", "the end of the prompt"),
-			(command, "the start of a command's output, with the command line"),
-			("\x1b]133;D;1\x07", "the end of a command that failed"),
-		] {
-			assert!(output.contains(mark), "{shell} did not report {what}:\n{output:?}");
-		}
+	/// The OSC 7 a shell writes for `dir`. The shell reports the directory it
+	/// got from the system, not the name it was started under, which may go
+	/// through a symbolic link.
+	fn osc7(dir: &Path) -> String {
+		let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
 		let host = std::process::Command::new("hostname")
 			.output()
 			.map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 			.unwrap_or_default();
-		let encoded = cwd
+		let encoded = dir
 			.display()
 			.to_string()
 			.bytes()
@@ -631,7 +623,20 @@ mod tests {
 				}
 			})
 			.collect::<String>();
-		let expected = format!("\x1b]7;file://{host}{encoded}\x07");
+		format!("\x1b]7;file://{host}{encoded}\x07")
+	}
+
+	/// Asserts the shell wrote the whole mark vocabulary and reported `cwd`.
+	fn assert_marks(shell: &str, output: &str, cwd: &Path, marker: &str, command: &str) {
+		for (mark, what) in [
+			("\x1b]133;A\x07", "the start of the prompt"),
+			("\x1b]133;B\x07", "the end of the prompt"),
+			(command, "the start of a command's output, with the command line"),
+			("\x1b]133;D;1\x07", "the end of a command that failed"),
+		] {
+			assert!(output.contains(mark), "{shell} did not report {what}:\n{output:?}");
+		}
+		let expected = osc7(cwd);
 		assert!(output.contains(&expected), "{shell} did not report {expected:?}:\n{output:?}");
 		assert!(output.contains(marker), "{shell} did not read the user's {marker}");
 		assert!(output.contains("\x1b]2;"), "{shell} did not set the title");
@@ -1040,6 +1045,52 @@ mod tests {
 		// An empty line ran nothing, so nothing ended.
 		assert_eq!(output.matches("\x1b]133;D;").count(), 1, "{output:?}");
 		assert!(!output.contains("\x1b]133;D;0"), "the first prompt ended no command");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn every_shell_reports_a_cd_before_the_command_after_it() {
+		// `cd dir && program` reaches no prompt until the program is done, so
+		// the directory has to be reported when the `cd` happens. The command
+		// prints `CD_DONE` without the typed line containing it.
+		let integration = scratch("cd-run");
+		install(&integration).expect("install");
+		let home = home("cd-run-home", ".bashrc");
+		let cwd = scratch("cd-run-cwd");
+		let sub = cwd.join("sub dir");
+		fs::create_dir_all(&sub).expect("create cwd");
+		let line = "cd 'sub dir' && printf 'CD_%s\\n' DONE\nexit\n";
+		let mut runs = Vec::new();
+		if Path::new("/bin/zsh").exists() {
+			runs.push(("zsh", run_shell("/bin/zsh", &[], &home, &cwd, &integration, line, "enabled")));
+		}
+		if Path::new("/bin/bash").exists() {
+			runs.push((
+				"bash",
+				run_shell("/bin/bash", &[], &home, &cwd, &integration, line, "enabled"),
+			));
+		}
+		if let Some(fish) = which_fish() {
+			fs::create_dir_all(home.join(".config/fish")).expect("create");
+			runs.push(("fish", run_shell(&fish, &[], &home, &cwd, &integration, line, "enabled")));
+		}
+		if let Some(pwsh) = which("pwsh") {
+			let lines = ["cd 'sub dir'; Write-Output ('CD_' + 'DONE')", "exit"];
+			runs.push(("pwsh", run_powershell(&pwsh, &home, &cwd, &integration, &lines)));
+		}
+		let expected = osc7(&sub);
+		for (shell, output) in runs {
+			let done = output
+				.find("CD_DONE")
+				.unwrap_or_else(|| panic!("{shell} ran nothing:\n{output:?}"));
+			let reported = output.find(&expected);
+			assert!(
+				reported.is_some_and(|at| at < done),
+				"{shell} did not report {expected:?} before the command ran:\n{output:?}"
+			);
+		}
 		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&cwd);
 		let _ = fs::remove_dir_all(&integration);

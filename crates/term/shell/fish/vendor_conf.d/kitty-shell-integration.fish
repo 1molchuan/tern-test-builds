@@ -62,6 +62,12 @@ function __ksi_report_cwd --description "Reports the working directory"
 	__ksi_printf '\e]7;file://%s%s\a' $hostname (__ksi_url "$PWD")
 end
 
+# fish sets PWD the moment a `cd` succeeds, so `cd dir; and program` reports
+# `dir` before the program starts rather than once it is done.
+function __ksi_cwd_changed --on-variable PWD --description "Reports a change of the working directory"
+	__ksi_report_cwd
+end
+
 function __ksi_prompt_start --description "The marks and reports that belong at the start of a prompt"
 	test "$__ksi_marks_on" = 1; and __ksi_printf '\e]133;A\a'
 	__ksi_report_cwd
