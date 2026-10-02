@@ -99,7 +99,10 @@ pub struct Chrome {
 	/// `--code-bg` and `--tbl-head`: code blocks, source cards and table
 	/// heads, a step off the background.
 	pub code:       Rgb8,
-	/// Glass popovers, the palette and the picker (`--pop-bg`, translucent).
+	/// Popovers, the palette and the picker (`--pop-bg`): in the dark a
+	/// lightness step over the background in its own hue, since a theme's
+	/// card may be another hue (a slate card over near-black reads as a
+	/// light-blue palette); in the light the card.
 	pub pop:        Rgb8,
 	/// `--t1`: primary chrome text; the `--l*` lines derive from it.
 	pub ink:        Rgb8,
@@ -823,6 +826,16 @@ fn hue_gap(a: f64, b: f64) -> f64 {
 	((a - b + 540.0).rem_euclid(360.0) - 180.0).abs()
 }
 
+/// The most chroma a chrome text tier keeps (Oklch): gruvbox's warm grays
+/// pass, a saturated purple turns into a tinted gray.
+const TIER_CHROMA: f64 = 0.03;
+
+/// `c` with its chroma capped at [`TIER_CHROMA`].
+fn tame(c: Rgb8) -> Rgb8 {
+	let Oklch([l, ch, h]) = c.to_oklch();
+	lch(l, ch.min(TIER_CHROMA), h)
+}
+
 /// `c` with its Oklch lightness moved by `dl`.
 fn relit(c: Rgb8, dl: f64) -> Rgb8 {
 	let Oklch([l, ch, h]) = c.to_oklch();
@@ -863,12 +876,15 @@ fn derive(json: &Json) -> (bool, Variant) {
 		.unwrap_or(accent_raw);
 	let status = ["success", "error", "warning"]
 		.map(|name| token(name).map_or(foreground, |c| readable(c, 3.0)));
-	let muted = token("muted").unwrap_or_else(|| mix(ink, background, 0.5));
-	let dim = token("dim").unwrap_or_else(|| mix(ink, background, 0.7));
+	// The meta and faint tiers keep the theme's lightness and a hint of its
+	// hue, never a saturated color: synthwave's #5c2c6d `dim` as placeholder
+	// text is dark purple on black.
+	let muted = token("muted").map_or_else(|| mix(ink, background, 0.5), tame);
+	let dim = token("dim").map_or_else(|| mix(ink, background, 0.7), tame);
 	let tones = [
 		mix(ink, background, if dark { 0.25 } else { 0.32 }),
 		readable(muted, 2.8),
-		readable(dim, 1.8),
+		readable(dim, 2.3),
 	];
 
 	let mut ansi = json.ansi().unwrap_or_else(|| {
@@ -887,7 +903,10 @@ fn derive(json: &Json) -> (bool, Variant) {
 
 	// omp's export card when it is a surface of the background's family (a
 	// card far from it, like light-poimandres' slate blue, is an export
-	// accent, not a lift).
+	// accent, not a lift): its lift, in the background's own hue. A card's
+	// hue is the theme's decoration for omp's boxes; as chrome (icon tiles,
+	// cards) it reads as a stray color: dark-synthwave's purple,
+	// dark-celestial's blue over near-black.
 	let card = json
 		.terminal(term.widget.as_ref())
 		.or_else(|| {
@@ -895,13 +914,17 @@ fn derive(json: &Json) -> (bool, Variant) {
 				.export("cardBg")
 				.filter(|c| (c.to_oklch().0[0] - bg_l).abs() <= 0.2)
 		})
-		.unwrap_or_else(|| mix(background, ink, 0.04));
+		.map_or_else(|| mix(background, ink, 0.04), |c| lch(c.to_oklch().0[0], bg_c, bg_h));
 	let chrome = Chrome {
 		page,
 		card,
 		raise: mix(background, ink, 0.07),
 		code: mix(background, ink, if dark { 0.035 } else { 0.025 }),
-		pop: card,
+		pop: if dark {
+			mix(background, ink, 0.06)
+		} else {
+			card
+		},
 		ink,
 		tones,
 		accent,

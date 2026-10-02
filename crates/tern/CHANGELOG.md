@@ -34,8 +34,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Removed ambient radial background in dark mode for the shell layer
 - Disabled browser overlays while git dialogs or peeks are active
 - Calmed the dark appearance: the palette, dialogs and omp's composer lost their accent glow and tinted edges, and surfaces step lighter as they rise
-- Made the dark appearance's floating chrome flat under the Clear (default) and Solid materials: the palette, dialogs and composer turn opaque, edged by hairlines, without blur; Liquid Glass keeps them frosted
-- Replaced the orange ring and glow around omp's composer while a turn runs with a comet in the theme's accent that sweeps the composer's context line, in light and dark
+- Made the dark appearance's floating chrome flat in every material: the palette, dialogs and omp's composer are opaque, edged by hairlines, without blur
+- Replaced the orange ring and glow around omp's composer while a turn runs with a comet that sweeps the composer's context line, in light and dark
+- Made themed chrome stay in the theme's background family: the palette, popovers and cards are lighter steps of the background's own hue instead of the theme's card color (dark-celestial's blue, dark-synthwave's purple), and secondary text keeps only a hint of the theme's hue and reads more clearly
 
 ### Fixed
 

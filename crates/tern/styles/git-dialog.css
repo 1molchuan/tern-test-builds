@@ -9,10 +9,11 @@
   box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.45),0 0 120px -40px rgba(var(--accent-rgb),.35);
   animation:dlgIn .34s var(--out)}
 .dlg-card:focus,.dlg-card:focus-visible{outline:none;box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.45),0 0 120px -40px rgba(var(--accent-rgb),.35)}
-[data-theme=dark] .dlg-card,[data-theme=dark] .dlg-card:focus,[data-theme=dark] .dlg-card:focus-visible{box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.6)}
+[data-theme=dark] .dlg-card{-webkit-backdrop-filter:none;backdrop-filter:none}
+[data-theme=dark] .dlg-card,[data-theme=dark] .dlg-card:focus,[data-theme=dark] .dlg-card:focus-visible{box-shadow:0 0 0 1px var(--l3),inset 0 1px 0 var(--glass-hi),0 24px 60px -20px rgba(0,0,0,.65)}
 .dlg-card.wide{width:min(510px,calc(100vw - 48px));top:10vh}
 .dlg-card.danger{box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.45),0 0 120px -40px rgba(229,72,77,.35)}
-[data-theme=dark] .dlg-card.danger,[data-theme=dark] .dlg-card.danger:focus,[data-theme=dark] .dlg-card.danger:focus-visible{box-shadow:0 0 0 1px rgba(255,97,102,.3),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.6)}
+[data-theme=dark] .dlg-card.danger,[data-theme=dark] .dlg-card.danger:focus,[data-theme=dark] .dlg-card.danger:focus-visible{box-shadow:0 0 0 1px rgba(255,97,102,.34),inset 0 1px 0 var(--glass-hi),0 24px 60px -20px rgba(0,0,0,.65)}
 @keyframes dlgIn{from{opacity:0;transform:translateX(-50%) translateY(10px) scale(.97)}}
 .dlg-card.shake{animation:dlgShake .4s var(--ease)}
 @keyframes dlgShake{0%{transform:translateX(-50%)}20%{transform:translateX(-50%) translateX(-8px)}40%{transform:translateX(-50%) translateX(7px)}60%{transform:translateX(-50%) translateX(-4px)}80%{transform:translateX(-50%) translateX(2px)}100%{transform:translateX(-50%)}}

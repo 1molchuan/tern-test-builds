@@ -16,12 +16,13 @@ html.tn-themed{
   --tv-sel:rgba(var(--tn-sel-rgb),.22);
   --tv-m2:rgba(var(--accent-rgb),.26);--tv-m3:rgba(var(--accent-rgb),.24)
 }
-html.tn-themed[data-theme=dark]{--topbar-bg:rgba(var(--tn-page-rgb),.56);--tv-sel:rgba(var(--tn-sel-rgb),.34);--tv-m2:rgba(var(--accent-rgb),.34);--tv-m3:rgba(var(--accent-rgb),.32)}
+html.tn-themed[data-theme=dark]{--pop-bg:rgba(var(--tn-pop-rgb),.98);--topbar-bg:rgba(var(--tn-page-rgb),.56);--tv-sel:rgba(var(--tn-sel-rgb),.34);--tv-m2:rgba(var(--accent-rgb),.34);--tv-m3:rgba(var(--accent-rgb),.32)}
 /* glass windows: the page and the panel let the blurred desktop through,
    as much as the opacity setting says (view/picker.rs sets the alphas for
    the appearance) */
 html.tn-themed.glass{--page:rgba(var(--tn-page-rgb),var(--tn-page-a));--topbar-bg:transparent;--panel:rgba(var(--tn-panel-rgb),var(--tn-panel-a))}
 html.tn-themed .tn-cmdk{background:rgba(var(--tn-pop-rgb),.9)}
+html.tn-themed[data-theme=dark] .tn-cmdk{background:var(--pop-bg)}
 /* the kit's blue ambient glow is its own brand, not the theme's */
 html.tn-themed #ambient{display:none}
 

@@ -11,21 +11,20 @@
   border-radius:16px;background:var(--pop-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi);
   transform-origin:50% 100%;animation:omp-droplet .56s var(--out) both}
-[data-theme=dark] .sf-col[data-role="omp.editor"],[data-theme=dark] .sf-col[data-role^="omp.editor."]{background:rgba(18,18,20,.72);
-  box-shadow:0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
+/* the dark is flat: an opaque raised bar edged by its hairline, no blur */
+[data-theme=dark] .sf-col[data-role="omp.editor"],[data-theme=dark] .sf-col[data-role^="omp.editor."]{background:var(--raise);-webkit-backdrop-filter:none;backdrop-filter:none;
+  box-shadow:0 0 0 1px var(--l2),0 12px 30px -16px rgba(0,0,0,.6),inset 0 1px 0 var(--glass-hi)}
 /* specular: a soft highlight across the top, chromatic fringes at the ends in the brand gradient's stops (the theme's);
-   the dark keeps only a faint highlight, since tinted light on a dark surface reads as haze */
+   none in the flat dark */
 .sf-col[data-role="omp.editor"]::before,.sf-col[data-role^="omp.editor."]::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
   background:radial-gradient(120% 90% at 22% -30%,rgba(255,255,255,.55),transparent 55%),
     linear-gradient(90deg,color-mix(in srgb,var(--a1) 6%,transparent),transparent 9%,transparent 91%,color-mix(in srgb,var(--a2) 6%,transparent))}
-[data-theme=dark] .sf-col[data-role="omp.editor"]::before,[data-theme=dark] .sf-col[data-role^="omp.editor."]::before{
-  background:radial-gradient(120% 90% at 22% -30%,rgba(255,255,255,.06),transparent 55%)}
+[data-theme=dark] .sf-col[data-role="omp.editor"]::before,[data-theme=dark] .sf-col[data-role^="omp.editor."]::before{background:none}
 /* rim: the edge catches light */
 .sf-col[data-role="omp.editor"]::after,.sf-col[data-role^="omp.editor."]::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:2;
   background:linear-gradient(180deg,rgba(255,255,255,.95),var(--l1) 36px,var(--l2));
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
-[data-theme=dark] .sf-col[data-role="omp.editor"]::after,[data-theme=dark] .sf-col[data-role^="omp.editor."]::after{
-  background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.06) 36px,rgba(255,255,255,.05))}
+[data-theme=dark] .sf-col[data-role="omp.editor"]::after,[data-theme=dark] .sf-col[data-role^="omp.editor."]::after{background:var(--l2)}
 @keyframes omp-droplet{0%{opacity:0;transform:translateY(12px) scale(.9,.72);border-radius:28px}
   55%{opacity:1;transform:translateY(-2px) scale(1.012,1.04)}78%{transform:translateY(0) scale(.996,.99)}100%{transform:none;border-radius:16px}}
 
@@ -66,10 +65,12 @@
 [data-role="omp.composer.context"]:hover .sf-mt-mark[data-tone]{background:rgb(var(--tc))}
 [data-role="omp.composer.context"]:hover .sf-mt-mark>svg{transform:translateY(-3px);opacity:1}
 [data-role="omp.composer.context"]:hover :is(.sf-mt-lbl,.sf-mt-total){opacity:1}
-/* the running turn's comet: a short accent stretch sweeping the line (still under reduced motion: hidden) */
-.sf-col[data-role^="omp.editor"][data-tone=pending] [data-role="omp.composer.context"] .sf-mt-track{overflow:hidden;top:11px;height:2px}
+/* the running turn's comet: a short ink stretch sweeping the line, light on dark and dark on light; ink, not
+   the accent, so it adds motion without adding color to a bar whose chips already carry the theme's
+   (hidden under reduced motion) */
+.sf-col[data-role^="omp.editor"][data-tone=pending] [data-role="omp.composer.context"] .sf-mt-track{overflow:hidden}
 .sf-col[data-role^="omp.editor"][data-tone=pending] [data-role="omp.composer.context"] .sf-mt-track::after{content:"";position:absolute;top:0;bottom:0;left:0;width:24%;z-index:2;
-  background:linear-gradient(90deg,transparent,rgb(var(--sf-accent-rgb,var(--accent-rgb))) 70%,transparent);animation:omp-comet 2.2s var(--ease) infinite}
+  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--t1) 85%,transparent) 70%,transparent);animation:omp-comet 2.2s var(--ease) infinite}
 @keyframes omp-comet{from{transform:translateX(-100%)}to{transform:translateX(420%)}}
 
 [data-role="omp.composer.mode"]{flex:none;gap:4px;height:20px;margin-top:calc((var(--sf-lh) - 20px) / 2);padding:0 8px;border-radius:999px;
@@ -132,7 +133,7 @@
 /* model: ✦ name ⌄, the name in full ink, truncating before anything else */
 .sf-row[data-role="omp.composer.model"]{flex:0 1 auto;gap:5px;padding:0 5px 0 7px;color:var(--t1)}
 [data-role="omp.composer.model"]>.sf-icon,[data-role="omp.composer.model"]>.sf-icon .ico{width:13px;height:13px}
-[data-role="omp.composer.model"]>.sf-icon:first-child{color:var(--accent-ink)}
+[data-role="omp.composer.model"]>.sf-icon:first-child{color:var(--t3)}
 [data-role="omp.composer.model"]>.sf-icon:last-child{width:12px;height:12px;color:var(--t3)}
 [data-role="omp.composer.model"]>.sf-icon:last-child .ico{width:12px;height:12px}
 [data-role="omp.composer.model"]>.sf-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}

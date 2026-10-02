@@ -45,13 +45,14 @@
   --ok:#3ecf8e; --warn:#f5a524; --bad:#ff6166;
   --ink-pen:#ff7040; --ink-pen-rgb:255,112,64;
   --topbar-bg:rgba(0,0,0,.56);
-  --sheet-a:rgba(30,30,34,.72); --sheet-b:rgba(20,20,23,.66);
-  --sheet-rim:linear-gradient(175deg,rgba(255,255,255,.18),rgba(255,255,255,.06) 30%,rgba(255,255,255,.04) 70%,rgba(255,255,255,.08));
-  --sheet-in:inset 0 1px 0 rgba(255,255,255,.08);
-  --sheet-drop:0 1px 2px rgba(0,0,0,.45),0 24px 60px -24px rgba(0,0,0,.8);
+  /* flat: floating surfaces are opaque and edged by hairlines; depth is lightness, not blur or glow */
+  --sheet-a:var(--card); --sheet-b:var(--card);
+  --sheet-rim:linear-gradient(rgba(255,255,255,.09),rgba(255,255,255,.09));
+  --sheet-in:inset 0 1px 0 rgba(255,255,255,.05);
+  --sheet-drop:0 1px 2px rgba(0,0,0,.5),0 16px 40px -18px rgba(0,0,0,.7);
   --fog:#0f0f12;
   --well:rgba(255,255,255,.035); --well-line:rgba(255,255,255,.075); --chip-bg:rgba(255,255,255,.07);
-  --pop-bg:rgba(22,22,25,.86); --glass-hi:rgba(255,255,255,.10);
+  --pop-bg:rgba(24,24,27,.98); --glass-hi:rgba(255,255,255,.05);
   --rail:rgb(110,150,255);
   --cv-base:#0f0f12;
   /* depth in the dark comes from lighter surfaces and hairlines: no colored glow behind the canvas */

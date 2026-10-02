@@ -4,28 +4,9 @@
    keeps it over a plain blur instead (the window's backdrop, view/window.rs);
    the Opacity setting sets both alphas (themes.css); html.mat-solid
    takes html.glass off, so the kit's opaque system surfaces paint over
-   it. In the dark, clear and solid make the floating chrome flat (opaque
-   palette, dialogs and composer edged by hairlines, no blur); Liquid Glass
-   keeps it frosted. Density: html.dense-compact is flush panes with hairline dividers
+   it. Density: html.dense-compact is flush panes with hairline dividers
    (the default look); html.dense-islands makes every pane a padded card
    with a gutter, the panel behind them clear. Tiles is islands by nature. */
-
-/* ---------- clear and solid, dark: flat floating chrome */
-html:is(.mat-clear,.mat-solid)[data-theme=dark]{
-  --sheet-a:var(--card);--sheet-b:var(--card);
-  --sheet-rim:linear-gradient(rgba(255,255,255,.09),rgba(255,255,255,.09));
-  --sheet-in:inset 0 1px 0 rgba(255,255,255,.05);
-  --sheet-drop:0 1px 2px rgba(0,0,0,.5),0 16px 40px -18px rgba(0,0,0,.7);
-  --glass-hi:rgba(255,255,255,.05);--pop-bg:rgba(var(--tn-pop-rgb),.98)}
-html:is(.mat-clear,.mat-solid)[data-theme=dark] :is(.cmdk,.dlg-card,.dlg-card:focus,.dlg-card:focus-visible){
-  background:var(--pop-bg);-webkit-backdrop-filter:none;backdrop-filter:none;
-  box-shadow:0 0 0 1px var(--l3),inset 0 1px 0 var(--glass-hi),0 24px 60px -20px rgba(0,0,0,.65)}
-html:is(.mat-clear,.mat-solid)[data-theme=dark] .dlg-card.danger{box-shadow:0 0 0 1px rgba(255,97,102,.34),inset 0 1px 0 var(--glass-hi),0 24px 60px -20px rgba(0,0,0,.65)}
-/* the composer: no .sf-col, so the Spine and Console chat styles' bare bars still win */
-html:is(.mat-clear,.mat-solid)[data-theme=dark] [data-role^="omp.editor"]{
-  background:var(--raise);-webkit-backdrop-filter:none;backdrop-filter:none}
-html:is(.mat-clear,.mat-solid)[data-theme=dark] [data-role^="omp.editor"]::before{background:none}
-html:is(.mat-clear,.mat-solid)[data-theme=dark] [data-role^="omp.editor"]::after{background:var(--l2)}
 
 /* ---------- islands */
 html.dense-islands #panel{background:transparent}
