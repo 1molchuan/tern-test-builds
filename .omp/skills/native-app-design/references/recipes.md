@@ -1,6 +1,6 @@
 # Recipes — copy-ready CSS in the house style
 
-All snippets are lifted from shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/tern/styles`). Tokens only; add a `[data-theme=dark]` twin for any literal color.
+All snippets are lifted from shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/tern/styles`). Tokens only; a literal color carries both themes as `light-dark(light, dark)`, a tint is a relative color on its token (`rgb(from var(--accent) r g b/10%)`).
 
 Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes · Dock
 
@@ -8,9 +8,8 @@ Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip /
 ```css
 .surface{position:relative;isolation:isolate;border-radius:var(--r-panel)}
 .surface::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:20;
-  background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(24,26,44,.06) 140px,rgba(24,26,44,.08));
+  background:linear-gradient(180deg,light-dark(rgba(255,255,255,.95),rgba(255,255,255,.2)),light-dark(rgba(24,26,44,.06),rgba(255,255,255,.07)) 140px,light-dark(rgba(24,26,44,.08),rgba(255,255,255,.05)));
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
-[data-theme=dark] .surface::after{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.07) 120px,rgba(255,255,255,.05))}
 ```
 
 ## Glass popover (menus, palette, dialogs, ghosts)
@@ -19,7 +18,7 @@ Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip /
   box-shadow:0 0 0 1px var(--l2),0 18px 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi);animation:popIn .22s var(--out)}
 @keyframes popIn{from{opacity:0;transform:scale(.97) translateY(-3px)}}
 ```
-Palette scale: radius 16, `blur(32px) saturate(190%)`, extra `0 0 120px -40px rgba(var(--accent-rgb),.35)` bloom.
+Palette scale: radius 16, `blur(32px) saturate(190%)`, extra `0 0 120px -40px rgb(from var(--accent) r g b/35%)` bloom.
 
 ## Liquid glass bar (one hero per screen)
 See `crates/app/styles/glass.css` (`.glass`, `.glass::before` rim, `.glass::after` inner light + chromatic fringes `inset 2px 0 2px -1px rgba(255,90,130,.22), inset -2px 0 2px -1px rgba(60,140,255,.28)`, `.spec` pointer highlight at `var(--mx)`), `.glass.refract{backdrop-filter:url(#lens) saturate(1.8) brightness(1.05)}` with the lens from `crates/app/src/lens.rs`, and the droplet open/close from `stencil_kit::motion::droplet`. Height 58, radius 29, `blur(6px) saturate(1.9)`.
@@ -35,16 +34,16 @@ See `crates/app/styles/glass.css` (`.glass`, `.glass::before` rim, `.glass::afte
 ```css
 .nav-row{height:32px;display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;border-radius:8px;color:var(--t2);font-size:14px;white-space:nowrap;transition:background .15s,color .15s,transform .1s}
 .nav-row:hover{background:var(--l1);color:var(--t1)}
-.nav-row.on{background:var(--card);color:var(--t1);box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.05)}
-[data-theme=dark] .nav-row.on{background:rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.nav-row.on{background:light-dark(var(--card),rgba(255,255,255,.08));color:var(--t1);box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.05)}
+[data-theme=dark] .nav-row.on{box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}   /* a shadow that changes shape stays a twin */
 .nav-row .meta{margin-left:auto;font:11.5px var(--mono);color:var(--t4)}
 ```
 
-## Chip / tier badge (tone via one rgb var)
+## Chip / tier badge (tone via one color var)
 ```css
-.tier-focus{--tc:var(--ink-pen-rgb)} .tier-review{--tc:var(--accent-rgb)} .tier-ezpz{--tc:138,140,148}
+.tier-focus{--tc:var(--ink-pen)} .tier-review{--tc:var(--accent)} .tier-ezpz{--tc:light-dark(#8a8c94,#a1a1a1)}
 .tb{height:18px;padding:0 6px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;font:500 11px/1 var(--sans);
-  color:rgb(var(--tc));background:rgba(var(--tc),.1);box-shadow:inset 0 0 0 1px rgba(var(--tc),.22)}
+  color:var(--tc);background:rgb(from var(--tc) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--tc) r g b/22%)}
 ```
 
 ## Keycap
@@ -65,9 +64,8 @@ Inside buttons: `.btn.sm .kbd{height:17px;min-width:17px;font-size:10.5px;margin
 ```css
 .dl{display:flex;white-space:pre;font:12px/20px var(--mono)}
 .dl .gut{width:44px;flex:none;text-align:right;padding-right:12px;color:var(--t4);font-size:11px;user-select:none}
-.dl.add{background:rgba(47,174,116,.07)} .dl.add .gut{box-shadow:inset 2px 0 0 rgba(47,174,116,.6)}
-.dl.del{background:rgba(229,72,77,.07)} .dl.del .gut{box-shadow:inset 2px 0 0 rgba(229,72,77,.6)}
-[data-theme=dark] .dl.add{background:rgba(62,207,142,.07)} [data-theme=dark] .dl.del{background:rgba(255,97,102,.08)}
+.dl.add{background:rgb(from var(--ok) r g b/7%)} .dl.add .gut{box-shadow:inset 2px 0 0 rgb(from var(--ok) r g b/60%)}
+.dl.del{background:rgb(from var(--bad) r g b/8%)} .dl.del .gut{box-shadow:inset 2px 0 0 rgb(from var(--bad) r g b/60%)}
 ```
 Empty side of a split pair: diagonal hatch `repeating-linear-gradient(135deg,var(--l1) 0 1px,transparent 1px 7px)`.
 
@@ -91,8 +89,8 @@ Kit `stencil_kit::toast(ui, text, sub)`: bottom-center, 40px, radius 12, glass, 
 
 ## Empty-state ring
 ```css
-.ring{width:44px;height:44px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22);position:relative}
-.ring::before,.ring::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.35);animation:hintRing 2.8s var(--ease) infinite}
+.ring{width:44px;height:44px;border-radius:50%;box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%);position:relative}
+.ring::before,.ring::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/35%);animation:hintRing 2.8s var(--ease) infinite}
 .ring::after{animation-delay:.35s}
 @keyframes hintRing{0%{transform:scale(.3);opacity:0}30%{opacity:1}100%{transform:scale(1.5);opacity:0}}
 ```
@@ -106,10 +104,10 @@ Kit `stencil_kit::toast(ui, text, sub)`: bottom-center, 40px, radius 12, glass, 
 ```
 
 ## Resize grip (sheets, drawers)
-A 7px invisible hit strip on the edge; on hover/drag a 1px `rgba(var(--accent-rgb),.45)` line; `set_pointer_capture` on press; persist the size on release; double-click resets.
+A 7px invisible hit strip on the edge; on hover/drag a 1px `rgb(from var(--accent) r g b/45%)` line; `set_pointer_capture` on press; persist the size on release; double-click resets.
 ```css
 .grip{position:absolute;top:0;bottom:0;left:-3px;width:7px;cursor:col-resize}
-.grip:hover,.grip.dragging{background:linear-gradient(90deg,transparent 3px,rgba(var(--accent-rgb),.45) 3px 4px,transparent 4px)}
+.grip:hover,.grip.dragging{background:linear-gradient(90deg,transparent 3px,rgb(from var(--accent) r g b/45%) 3px 4px,transparent 4px)}
 ```
 
 ## Sidebar shapes
@@ -137,7 +135,7 @@ let nav = Component::mount(nav, ui, sidebar);         // #sidebar becomes .nv-ho
 ```
 ```css
 .nv-tg{flex:1 1 0;height:30px;gap:6px;font-size:12.5px;color:var(--t2)}  .nv-tg .bg{position:absolute;inset:0;border-radius:8px;box-shadow:inset 0 0 0 1px var(--l2)} /* fill is its own layer */
-.nv-tg.on{color:var(--accent-ink)}  .nv-tg.on .bg{background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.22)}
+.nv-tg.on{color:var(--accent-ink)}  .nv-tg.on .bg{background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%)}
 .nv-kind.on{color:var(--accent)}  .nv-kind .bar{left:8px;right:8px;bottom:-2px;height:2px;background:var(--accent)}  .nv-kind.none{color:var(--t4);opacity:.6}
 .nv.rail .nv-tgs{flex-direction:column}  .nv.rail .nv-tg,.nv.rail .nv-kind{width:36px;height:32px}  .nv.rail .nv-tg .lbl{position:absolute;opacity:0}
 .nv.rail .nv-body{position:absolute;width:calc(var(--nv-w) - 24px);opacity:0;visibility:hidden}  /* fixed width: no reflow */
@@ -166,11 +164,11 @@ let pane = Component::mount(TreePane::default().placeholder("Filter").tree(tree)
 ```
 ```css
 .tree-row{height:24px;gap:7px;padding:0 10px 0 calc(10px + var(--d) * 14px);font-size:12.5px;color:var(--t2)}
-.tree-row.on{background-color:rgba(var(--accent-rgb),.1);color:var(--t1);box-shadow:inset 2px 0 0 var(--accent)}
+.tree-row.on{background-color:rgb(from var(--accent) r g b/10%);color:var(--t1);box-shadow:inset 2px 0 0 var(--accent)}
 .tree-kids{display:grid;grid-template-rows:1fr;transition:grid-template-rows .3s var(--out)}      /* fold */
 .tree-node.shut>.tree-kids{grid-template-rows:0fr}
 .tree-kids>div::before{content:"";position:absolute;top:0;bottom:0;left:calc(15px + var(--d) * 14px);width:1px;background:var(--l2)} /* guide at the parent's chevron */
-.tree-pane{width:232px;background:var(--raise);box-shadow:inset -1px 0 0 var(--l2)}  [data-theme=dark] .tree-pane{background:#0d0d0f}
+.tree-pane{width:232px;background:light-dark(var(--raise),#0d0d0f);box-shadow:inset -1px 0 0 var(--l2)}
 ```
 Virtualized: `flatten(&items, &|i| open.contains(&i.id))`, pool `div`s absolutely positioned at `i * TREE_ROW`, `row.sync(ui, node)` paints content, `--d`, `.shut` and the guides as per-row background lines.
 
@@ -202,7 +200,7 @@ dock.set_items(ui, &[DockItem::new("7", "kv-scratch").detail("main · 3 changes"
 ```
 ```css
 html.has-dock{--dock:52px}  html.has-dock #sidebar{left:var(--dock)}  html.has-dock #panel{left:calc(var(--dock) + var(--side))}
-.dk .sq{width:32px;height:32px;border-radius:10px;background:var(--mk);opacity:.62}  .dk.on .sq{opacity:1;border-radius:12px;box-shadow:0 0 0 2px var(--page),0 0 0 3.5px rgba(var(--accent-rgb),.55)}
+.dk .sq{width:32px;height:32px;border-radius:10px;background:var(--mk);opacity:.62}  .dk.on .sq{opacity:1;border-radius:12px;box-shadow:0 0 0 2px var(--page),0 0 0 3.5px rgb(from var(--accent) r g b/55%)}
 .dk::before{left:-10px;top:8px;bottom:8px;width:4px;border-radius:0 3px 3px 0;background:var(--t1);opacity:0;transform:scaleY(.4)}  .dk.on::before{opacity:1;transform:none}
 .dk-pip{position:absolute;top:-2px;right:-3px;height:15px;min-width:15px;border-radius:999px;font:500 9.5px/15px var(--mono);color:#fff;box-shadow:0 0 0 2px var(--page)}  .dk-pip.att{background:var(--ink-pen)}  .dk-pip.acc{background:var(--accent)}
 .dk-list.dragging .dk{transition:transform .32s var(--out)}  .dk.lifted .sq{transform:scale(1.08)}   /* the held mark: inline translateY, springs home on drop */
