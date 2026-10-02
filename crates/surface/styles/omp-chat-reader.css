@@ -121,6 +121,12 @@
 .sf-chat-reader .sf-tool-body>.sf-code>.sf-code-body{padding:8px 12px}
 .sf-chat-reader .sf-tool-body>.sf-diff>.sf-diff-body{padding:4px 0}
 .sf-chat-reader .sf-tool-body>.sf-ansi{padding:8px 12px}
+/* eval: the In/Out prompts hang left of the body, right-aligned to the head's icon, so the input well
+   lines up with every other tool's body; the body reaches out under them so a clamp never clips them */
+.sf-chat-reader .sf-tool[data-role="omp.tool.eval"]>.sf-tool-body{margin-left:calc(14px - 7 * var(--sf-cw));padding-left:calc(7 * var(--sf-cw) + 8px)}
+.sf-chat-reader .sf-tool [data-role="omp.tool.eval.cell"]>:is([data-role="omp.tool.eval.input"],[data-role="omp.tool.eval.result"]){gap:8px;margin-left:calc(-7 * var(--sf-cw) - 8px)}
+.sf-chat-reader .sf-tool [data-role="omp.tool.eval.caption"]{padding-left:0}
+.sf-chat-reader .sf-tool[data-role="omp.tool.eval"]>.sf-tool-body>.sf-image{margin-left:10px}
 
 /* web search sources: cards in a wrapping row — chip + host on top, the title (2 lines) below */
 .sf-chat-reader .sf-tool-body [data-role="omp.tool.sources"]{flex-direction:row;flex-wrap:wrap;gap:8px}
