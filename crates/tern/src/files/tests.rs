@@ -302,6 +302,35 @@ fn binary_content_is_refused_as_text_and_read_by_range() {
 	assert_eq!(got, bytes[1000..(2 << 20) + 5]);
 }
 
+#[test]
+fn a_clean_buffer_whose_file_turns_binary_is_let_go_not_decoded() {
+	// Opened empty (a tool about to write it), then written as a PNG.
+	let (_dir, path) = fixture("shot.png", "");
+	let hub = hub();
+	let mut a = Window::open(&hub, &path);
+	let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0";
+	std::fs::write(&path, png).unwrap();
+	a.until(|w| w.heard(|e| matches!(e, FileEvent::Changed { kind: DiskChange::Binary, .. })));
+	assert!(
+		!a.heard(|e| matches!(e, FileEvent::Edited { origin: Origin::Disk, .. })),
+		"{:?}",
+		a.heard
+	);
+	// The buffer is gone: opening the file again reads it as a binary.
+	let doc = a.files.open(&FileRef::local(&path), false);
+	let mut heard = Vec::new();
+	wait(
+		&mut a.files,
+		&mut heard,
+		|e| matches!(e, FileEvent::Failed { ticket, .. } if *ticket == doc),
+	);
+	let size = png.len() as u64;
+	assert!(
+		matches!(heard[..], [FileEvent::Failed { error: Error::Binary(n), .. }] if n == size),
+		"{heard:?}"
+	);
+}
+
 /// Polls `files` into `heard` until an event `done` accepts arrives.
 fn wait(files: &mut Files, heard: &mut Vec<FileEvent>, done: impl Fn(&FileEvent) -> bool) {
 	let start = Instant::now();

@@ -978,6 +978,17 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			}
 			true
 		},
+		FileEvent::Changed { doc, kind: wire::DiskChange::Binary, .. } => {
+			// The hub let go of the text: the blocks start over on the file
+			// as a binary opens (an image decodes, the rest shows as hex).
+			let Some(file) = app.files.doc_mut(doc).map(|d| d.file.clone()) else {
+				return false;
+			};
+			tracing::debug!(id = doc, path = %file.path.display(), "file turned binary");
+			app.session.reset_file(&file);
+			app.files.reopen(doc);
+			true
+		},
 		FileEvent::Changed { doc, disk, kind, clean } => {
 			let Some(d) = app.files.doc_mut(doc) else {
 				return false;
@@ -987,7 +998,9 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			d.bar = match kind {
 				wire::DiskChange::Deleted => Bar::Deleted { dirty: !clean },
 				wire::DiskChange::Modified if !clean => Bar::Conflict,
-				wire::DiskChange::Modified | wire::DiskChange::Reloaded => Bar::None,
+				wire::DiskChange::Modified
+				| wire::DiskChange::Reloaded
+				| wire::DiskChange::Binary => Bar::None,
 			};
 			if kind == wire::DiskChange::Reloaded {
 				d.updated = Some(now);
@@ -1527,6 +1540,14 @@ impl Files {
 	/// Document `id`, mutably.
 	fn doc_mut(&mut self, id: u64) -> Option<&mut Doc> {
 		self.docs.iter_mut().find(|d| d.id == id)
+	}
+
+	/// Closes document `doc` and unbinds its blocks: the next sync opens
+	/// their file afresh ([`bind_blocks`]).
+	fn reopen(&mut self, doc: u64) {
+		self.docs.retain(|d| d.id != doc);
+		self.client.close(doc);
+		self.blocks.retain(|s| s.doc != doc);
 	}
 
 	/// The document block `id` shows.
@@ -2101,9 +2122,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 		},
 		FileAction::Retry => {
 			if let Some(doc) = doc {
-				app.files.docs.retain(|d| d.id != doc);
-				app.files.client.close(doc);
-				app.files.blocks.retain(|s| s.doc != doc);
+				app.files.reopen(doc);
 			}
 		},
 		FileAction::ReopenWith(label) => {

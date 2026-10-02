@@ -172,7 +172,8 @@ pub enum FileEvent {
 	},
 	/// `doc`'s file changed outside: `Reloaded` after the `Edited` that
 	/// brought the replica to the disk's text, `Modified` for the conflict
-	/// bar, `Deleted` for the deleted bar.
+	/// bar, `Deleted` for the deleted bar, `Binary` when it holds binary
+	/// content now (`doc` is closed: the file opens afresh, by range).
 	Changed {
 		/// The document.
 		doc:   u64,
@@ -889,6 +890,10 @@ impl Files {
 					d.clean = Some(version);
 				}
 				let clean = !d.dirty();
+				if kind == DiskChange::Binary {
+					// The hub let go of the buffer.
+					self.let_go(doc);
+				}
 				self
 					.events
 					.push(FileEvent::Changed { doc, disk, kind, clean });

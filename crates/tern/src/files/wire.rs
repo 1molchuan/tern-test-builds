@@ -30,7 +30,8 @@
 //! - The watcher reports outside changes as [`Reply::Changed`]: a clean buffer
 //!   follows the disk as an [`Reply::Edited`] with origin [`DISK`] and then
 //!   `Changed { kind: Reloaded }`; a dirty one gets `Modified` (the conflict
-//!   bar); a removed file `Deleted`.
+//!   bar); a removed file `Deleted`; a file that now holds binary content
+//!   `Binary`, and the hub keeps no buffer for it any more.
 //! - After a dropped link, [`Request::Resume`] asks for the changes since the
 //!   version the window last saw ([`Reply::Edited`]s, then [`Reply::Resumed`]);
 //!   a hub that no longer holds that history answers as it answers an open,
@@ -105,6 +106,10 @@ pub enum DiskChange {
 	/// [`Reply::Edited`] from [`DISK`] carrying the difference): an outside
 	/// change, a revert, or a reopen in another encoding.
 	Reloaded,
+	/// A reload (an outside change to a clean buffer, a revert, a reopen)
+	/// found binary content: the hub let go of the buffer, and the file is
+	/// read by range ([`Request::Bytes`]) as a binary that opens.
+	Binary,
 }
 
 /// What the hub tells a window about a file it opened.
@@ -424,7 +429,7 @@ pub enum Reply {
 		handle:  u64,
 		/// The buffer's version when it happened.
 		version: u64,
-		/// The file now (`None` when deleted).
+		/// The file now (`None` when deleted or binary).
 		disk:    Option<Disk>,
 		/// What happened.
 		kind:    DiskChange,
@@ -661,6 +666,7 @@ impl Reply {
 					DiskChange::Modified => 0,
 					DiskChange::Deleted => 1,
 					DiskChange::Reloaded => 2,
+					DiskChange::Binary => 3,
 				});
 			},
 			Self::Stat { id, path, stat } => {
@@ -774,6 +780,7 @@ impl Reply {
 					0 => DiskChange::Modified,
 					1 => DiskChange::Deleted,
 					2 => DiskChange::Reloaded,
+					3 => DiskChange::Binary,
 					_ => return Err(Malformed),
 				},
 			},
@@ -1070,6 +1077,7 @@ mod tests {
 			Reply::SaveFailed { handle: 16, failure: SaveFailure::Changed(disk) },
 			Reply::SaveFailed { handle: 16, failure: SaveFailure::Error(Error::MissingParent) },
 			Reply::Changed { handle: 17, version: 18, disk: None, kind: DiskChange::Deleted },
+			Reply::Changed { handle: 17, version: 18, disk: None, kind: DiskChange::Binary },
 			Reply::Changed {
 				handle:  17,
 				version: 18,

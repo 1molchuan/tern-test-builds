@@ -35,7 +35,11 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Disabled browser overlays while git dialogs or peeks are active
 - Calmed the dark appearance: the palette, dialogs and omp's composer lost their accent glow and tinted edges, and surfaces step lighter as they rise
 - Made the dark appearance's floating chrome flat under the Clear (default) and Solid materials: the palette, dialogs and composer turn opaque, edged by hairlines, without blur; Liquid Glass keeps them frosted
-- Dropped the glow around omp's composer while a turn runs in the dark: the tinted ring stays
+- Replaced the orange ring and glow around omp's composer while a turn runs with a comet in the theme's accent that sweeps the composer's context line, in light and dark
+
+### Fixed
+
+- Fixed a file block showing an image or other binary as garbled UTF-8 text when the file was empty or missing as it opened and was written afterwards (a screenshot a tool is about to save): the block now shows the image, or hex for other binary content
 
 ## 0.2.8
 

@@ -43,7 +43,9 @@
 //! stats the file, and only a changed stat reads and hashes it. A clean
 //! buffer then follows the disk *as an edit* ([`diff::line_changes`], origin
 //! [`DISK`]); a dirty one reports [`DiskChange::Modified`] once per disk
-//! state; a removed file [`DiskChange::Deleted`].
+//! state; a removed file [`DiskChange::Deleted`]. A file that now holds
+//! binary content is not decoded: the hub lets go of the buffer and its
+//! windows read the file by range ([`DiskChange::Binary`]).
 //!
 //! # Git
 //!
@@ -667,6 +669,8 @@ enum Check {
 	Holds(Disk),
 	/// The file is gone.
 	Deleted,
+	/// The content to follow is binary: there is no text to follow.
+	Binary,
 	/// Different content (the buffer is dirty, or a reload was not asked).
 	Modified(Disk),
 	/// The content to follow: the change from the compared version, the
@@ -1990,6 +1994,15 @@ impl State {
 				}
 			},
 			Check::Deleted => self.report(handle, Outside::Deleted),
+			Check::Binary => {
+				if entry.version() == version {
+					self.let_go_binary(handle);
+				} else {
+					// Typed meanwhile: compared again as the dirty buffer it is
+					// now (a conflict).
+					entry.recheck = true;
+				}
+			},
 			Check::Modified(disk) => self.report(handle, Outside::Modified(disk)),
 			Check::Reload { changes, disk, text, lossy } => {
 				if entry.version() == version {
@@ -2027,6 +2040,23 @@ impl State {
 		entry.seen = Some(outside);
 		let reply = outside.reply(handle, entry.version());
 		self.broadcast(handle, &reply);
+	}
+
+	/// `handle`'s file holds binary content now: its windows are told, and
+	/// the buffer goes (they read the file by range, as a binary opens).
+	fn let_go_binary(&mut self, handle: u64) {
+		let Some(entry) = self.files.get(&handle) else {
+			return;
+		};
+		tracing::debug!(id = handle, path = %entry.path.display(), "file turned binary");
+		let reply = Reply::Changed {
+			handle,
+			version: entry.version(),
+			disk: None,
+			kind: DiskChange::Binary,
+		};
+		self.broadcast(handle, &reply);
+		self.drop_entry(handle);
 	}
 
 	/// The buffer takes the disk's content as an edit from [`DISK`] and is
@@ -2526,13 +2556,15 @@ impl CheckJob {
 				Check::Reload { changes: diff::line_changes(&self.rope, &rope), disk, text, lossy }
 			},
 			Err(Error::NotFound) => Check::Deleted,
+			Err(Error::Binary(_)) => Check::Binary,
 			Err(error) => Check::Failed(error),
 		}
 	}
 }
 
 /// `path`'s text in `encoding`: the rope, how it decoded, whether with
-/// replacements, and the file as read.
+/// replacements, and the file as read; [`Error::Binary`] when its first
+/// bytes look binary, as for an open.
 fn read_text(
 	path: &Path,
 	encoding: &'static Encoding,
@@ -2554,8 +2586,12 @@ fn read_text(
 	}
 	let mut decoder = Decoder::with_encoding(encoding);
 	let mut builder = Builder::new();
+	let mut first = true;
 	loop {
 		let (block, last) = blocks.next()?;
+		if std::mem::take(&mut first) && encoding::sniff_binary(block) {
+			return Err(Error::Binary(stat.size));
+		}
 		// An explicit encoding never asks to restart.
 		if let Ok(text) = decoder.feed(block, last) {
 			builder.push(text);

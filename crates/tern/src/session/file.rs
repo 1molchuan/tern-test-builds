@@ -880,6 +880,23 @@ impl Session {
 		}
 	}
 
+	/// Every block showing `file` starts over on it as a fresh open does:
+	/// kind and mode from its name, view at the top (its file now holds
+	/// other content than the block knew, as a text turned binary).
+	pub fn reset_file(&mut self, file: &FileRef) {
+		let rendered = self.settings.files.markdown_rendered;
+		let mut any = false;
+		for block in self.panes.iter_mut().filter_map(Pane::file_mut) {
+			if &block.file == file {
+				block.reset(rendered);
+				any = true;
+			}
+		}
+		if any {
+			self.touch();
+		}
+	}
+
 	/// Remembers where file block `id`'s view stands; a change is
 	/// published with the structure (the caller debounces).
 	pub fn set_file_view(&mut self, id: u64, view: ViewState) {
