@@ -479,48 +479,38 @@
 	color: var(--sf-p-customMessageLabel, var(--t2));
 }
 
-/* ---------- welcome: the hero card */
+/* ---------- welcome: a splash, no card. omp's lockup (the mark beside the `omp`
+   wordmark, the version under it), the greeting, and the tip of the session,
+   which passes. The mark draws on in omp's colors and settles in the ink, so it
+   suits every theme at rest. */
 .sf-card[data-role='omp.welcome'] {
-	max-width: 880px;
-	overflow: hidden;
-	background:
-		linear-gradient(180deg, rgb(from var(--accent) r g b/6%), transparent 70%), var(--sf-card-bg);
-	box-shadow:
-		inset 0 0 0 1px rgb(from var(--accent) r g b/20%),
-		0 12px 40px -24px rgb(from var(--accent) r g b/50%);
-}
-[data-theme='light'] .sf-card[data-role='omp.welcome'] {
-	background: rgb(from var(--accent) r g b/4%);
-	box-shadow: inset 0 0 0 1px var(--l2);
+	overflow: visible;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
 }
 .sf-card[data-role='omp.welcome'] > .sf-card-body {
+	align-items: center;
 	gap: 0;
-	padding: 0;
+	padding: 28px 16px 12px;
 }
-/* The grid wraps below 560px: the brand then takes the whole first row and the info the next.
-   The divider follows the wrap with no query: the brand draws it to its right, the info above
-   itself, and whichever lands on the card's edge is clipped by the card. The info's grow wins
-   every spare pixel side by side; the brand's only fills a row of its own. */
-[data-role='omp.welcome.grid'] {
-	align-items: stretch;
-}
-/* brand: display greeting, omp's gradient mark (traced, filled, hue sweep settling once) */
-[data-role='omp.welcome.brand'] {
-	flex: 1 1 300px;
-	min-width: 200px;
+/* The mark wraps under the logo when the pane is too narrow for both; the
+   lockup's fixed height clips that line, leaving the logo alone. */
+[data-role='omp.welcome.lockup'] {
+	flex-wrap: wrap;
 	justify-content: center;
-	gap: 4px;
-	padding: 14px 24px 16px;
-	box-shadow: 1px 0 0 var(--l2);
-}
-[data-role='omp.welcome.greeting'] {
-	font: 600 17px/1.3 var(--sans);
-	letter-spacing: -0.012em;
-	color: var(--t1);
+	align-items: center;
+	gap: 0 14px;
+	height: 52px;
+	overflow: hidden;
 }
 [data-role='omp.welcome.logo'] {
-	margin: 14px 0 16px;
+	margin: 0;
 	animation: omp-welcome-rise 0.7s var(--out) both;
+}
+[data-role='omp.welcome.logo'] .sf-img-svg {
+	width: 52px !important;
+	height: 45px !important;
 }
 [data-role='omp.welcome.logo'] .trace {
 	stroke-dasharray: 1 1;
@@ -529,26 +519,68 @@
 [data-role='omp.welcome.logo'] .mark {
 	animation: omp-welcome-fill 1.3s var(--out) both;
 }
+[data-role='omp.welcome.logo'] :is(.s0, .s1, .s2) {
+	stop-color: var(--t1);
+}
 [data-role='omp.welcome.logo'] .s0 {
-	stop-color: light-dark(#d6259f, #ed4abf);
-	animation: omp-welcome-s0 1.8s var(--out) both;
+	animation: omp-welcome-s0 2.4s var(--ease) both;
 }
 [data-role='omp.welcome.logo'] .s1 {
-	stop-color: light-dark(#7a3fe6, #9b4dff);
-	animation: omp-welcome-s1 1.8s var(--out) both;
+	animation: omp-welcome-s1 2.4s var(--ease) both;
 }
 [data-role='omp.welcome.logo'] .s2 {
-	stop-color: light-dark(#0f9fb5, #5ad8e6);
-	animation: omp-welcome-s2 1.8s var(--out) both;
+	animation: omp-welcome-s2 2.4s var(--ease) both;
 }
-[data-theme='dark'] [data-role='omp.welcome.logo'] .s0 {
-	animation-name: omp-welcome-s0d;
+[data-role='omp.welcome.mark'] {
+	align-items: flex-start;
+	gap: 3px;
+	animation: omp-welcome-slide 0.6s var(--out) 0.25s both;
 }
-[data-theme='dark'] [data-role='omp.welcome.logo'] .s1 {
-	animation-name: omp-welcome-s1d;
+[data-role='omp.welcome.wordmark'] {
+	font: 600 40px/0.9 var(--mono);
+	letter-spacing: -0.045em;
+	color: var(--t1);
 }
-[data-theme='dark'] [data-role='omp.welcome.logo'] .s2 {
-	animation-name: omp-welcome-s2d;
+[data-role='omp.welcome.version'] {
+	font: 11px/1.2 var(--mono);
+	color: var(--t4);
+}
+[data-role='omp.welcome.greeting'] {
+	margin-top: 14px;
+	font: 550 15px/1.4 var(--sans);
+	letter-spacing: -0.01em;
+	color: var(--t2);
+	animation: omp-welcome-up 0.6s var(--out) 0.45s both;
+}
+/* The tip fades in once the mark settles and out a few seconds later; its line
+   stays, so nothing below moves. Reduced motion keeps it. */
+[data-role='omp.welcome.tip'] {
+	justify-content: center;
+	width: 100%;
+	max-width: 560px;
+	margin-top: 12px;
+	font: 12.5px/1.45 var(--sans);
+	color: var(--t3);
+	animation: omp-welcome-tip 9s var(--ease) both;
+}
+[data-role='omp.welcome.tip-icon'] {
+	flex: none;
+	width: 14px;
+	height: 14px;
+	margin-top: 2px;
+	color: var(--sf-warn);
+}
+[data-role='omp.welcome.tip-text'] {
+	flex: 0 1 auto;
+	text-align: center;
+}
+[data-role='omp.welcome.new'] {
+	flex: none;
+	height: 18px;
+	padding: 0 7px;
+	border-radius: 999px;
+	font: 600 11px/18px var(--sans);
+	background: rgb(from var(--accent) r g b/12%);
 }
 @keyframes omp-welcome-rise {
 	from {
@@ -557,6 +589,42 @@
 	}
 	to {
 		opacity: 1;
+		transform: none;
+	}
+}
+@keyframes omp-welcome-slide {
+	from {
+		opacity: 0;
+		transform: translateX(-8px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+@keyframes omp-welcome-up {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+@keyframes omp-welcome-tip {
+	0%,
+	12% {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+	18%,
+	82% {
+		opacity: 1;
+		transform: none;
+	}
+	100% {
+		opacity: 0;
 		transform: none;
 	}
 }
@@ -583,173 +651,48 @@
 		fill-opacity: 1;
 	}
 }
+/* omp's three colors sweep through the stops, then each settles in the ink */
 @keyframes omp-welcome-s0 {
 	0% {
-		stop-color: #0f9fb5;
+		stop-color: light-dark(#0f9fb5, #5ad8e6);
 	}
-	50% {
-		stop-color: #7a3fe6;
+	35% {
+		stop-color: light-dark(#7a3fe6, #9b4dff);
+	}
+	65% {
+		stop-color: light-dark(#d6259f, #ed4abf);
 	}
 	100% {
-		stop-color: #d6259f;
+		stop-color: var(--t1);
 	}
 }
 @keyframes omp-welcome-s1 {
 	0% {
-		stop-color: #d6259f;
+		stop-color: light-dark(#d6259f, #ed4abf);
 	}
-	50% {
-		stop-color: #0f9fb5;
+	35% {
+		stop-color: light-dark(#0f9fb5, #5ad8e6);
+	}
+	65% {
+		stop-color: light-dark(#7a3fe6, #9b4dff);
 	}
 	100% {
-		stop-color: #7a3fe6;
+		stop-color: var(--t1);
 	}
 }
 @keyframes omp-welcome-s2 {
 	0% {
-		stop-color: #7a3fe6;
+		stop-color: light-dark(#7a3fe6, #9b4dff);
 	}
-	50% {
-		stop-color: #d6259f;
+	35% {
+		stop-color: light-dark(#d6259f, #ed4abf);
 	}
-	100% {
-		stop-color: #0f9fb5;
-	}
-}
-@keyframes omp-welcome-s0d {
-	0% {
-		stop-color: #5ad8e6;
-	}
-	50% {
-		stop-color: #9b4dff;
+	65% {
+		stop-color: light-dark(#0f9fb5, #5ad8e6);
 	}
 	100% {
-		stop-color: #ed4abf;
+		stop-color: var(--t1);
 	}
-}
-@keyframes omp-welcome-s1d {
-	0% {
-		stop-color: #ed4abf;
-	}
-	50% {
-		stop-color: #5ad8e6;
-	}
-	100% {
-		stop-color: #9b4dff;
-	}
-}
-@keyframes omp-welcome-s2d {
-	0% {
-		stop-color: #9b4dff;
-	}
-	50% {
-		stop-color: #ed4abf;
-	}
-	100% {
-		stop-color: #5ad8e6;
-	}
-}
-/* info: sentence-case sections past the divider; version top-right */
-[data-role='omp.welcome.info'] {
-	position: relative;
-	flex: 1000 1 260px;
-	gap: 14px;
-	padding: 16px 20px 16px 22px;
-	box-shadow: 0 -1px 0 var(--l2);
-}
-[data-role='omp.welcome.version'] {
-	position: absolute;
-	top: 12px;
-	right: 16px;
-	font: 11px var(--mono);
-	color: var(--t4);
-}
-[data-role='omp.welcome.heading'] {
-	font: 550 12px/1.5 var(--sans);
-	color: var(--sf-p-mdHeading, var(--accent-ink));
-}
-[data-role='omp.welcome.heading'] * {
-	color: inherit;
-}
-/* tips: four across when the column fits four --wt-tip cells, else two by two, else one per line —
-   never three and one. Each cell's width steps between 25%, 50% and 100% on the column's width
-   (a clamp that flips at 4 and 2 cells: `(n * cell - 100%) * 999` is hugely negative or positive),
-   capped at 1.5 cells so a wide column keeps them close: three capped cells still overflow four. */
-[data-role='omp.welcome.tips'] {
-	--wt-tip: 156px;
-	flex-direction: row;
-	flex-wrap: wrap;
-	column-gap: 0;
-}
-[data-role='omp.welcome.tips'] > [data-role='omp.welcome.heading'] {
-	flex: 1 1 100%;
-}
-[data-role='omp.welcome.tips'] > .sf-row {
-	flex: none;
-	min-width: 0;
-	gap: 8px;
-	width: min(
-		1.5 * var(--wt-tip),
-		clamp(
-			25%,
-			(4 * var(--wt-tip) - 100%) * 999,
-			clamp(50%, (2 * var(--wt-tip) - 100%) * 999, 100%)
-		)
-	);
-}
-[data-role='omp.welcome.recent'] {
-	margin: 0 -6px;
-	padding: 2px 6px;
-	border-radius: 6px;
-	cursor: pointer;
-	transition: background 0.12s;
-}
-[data-role='omp.welcome.recent']:hover {
-	background: var(--l1);
-}
-[data-role='omp.welcome.recent'] > [data-role='omp.welcome.session'] {
-	flex: 1;
-	color: var(--t1);
-}
-[data-role='omp.welcome.age'] {
-	flex: none;
-	font-family: var(--mono);
-	font-variant-numeric: tabular-nums;
-	color: var(--t4);
-}
-[data-role='omp.welcome.lsp-dot'] {
-	font-size: 8px;
-}
-[data-role='omp.welcome.lsp-type'] {
-	height: 16px;
-	padding: 0 5px;
-	font: 10.5px var(--mono);
-}
-/* tip strip: the card's footer */
-[data-role='omp.welcome.tip'] {
-	padding: 9px 16px;
-	background: var(--sf-shade);
-	box-shadow: inset 0 1px 0 var(--l1);
-	font: 12.5px/1.45 var(--sans);
-	color: var(--t2);
-}
-[data-role='omp.welcome.tip-icon'] {
-	flex: none;
-	width: 14px;
-	height: 14px;
-	margin-top: 1px;
-	color: var(--sf-warn);
-}
-[data-role='omp.welcome.tip-text'] {
-	flex: 1;
-}
-[data-role='omp.welcome.new'] {
-	flex: none;
-	height: 18px;
-	padding: 0 7px;
-	border-radius: 999px;
-	font: 600 11px/18px var(--sans);
-	background: rgb(from var(--accent) r g b/12%);
 }
 
 /* ---------- the rewind page (esc esc): omp's replayed transcript as a screen surface (`o` role omp.rewind),
@@ -858,6 +801,7 @@
 @media (prefers-reduced-motion: reduce) {
 	[data-role='omp.welcome.logo'],
 	[data-role='omp.welcome.logo'] *,
+	[data-role^='omp.welcome.'],
 	.sf-main > * {
 		animation: none;
 	}

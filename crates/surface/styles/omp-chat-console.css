@@ -4191,13 +4191,13 @@
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 
-/* ---------- welcome: a terminal banner; hairline frame, the gradient mark,
-   `## tips`, keys as text, the tip on the strip's shade */
-.sf-chat-console .sf-card[data-role='omp.welcome'],
-[data-theme] .sf-chat-console .sf-card[data-role='omp.welcome'] {
-	border-radius: 6px;
-	background: var(--cn-box);
-	box-shadow: inset 0 0 0 1px var(--l3);
+/* ---------- welcome: omp's terminal banner, centered and unframed, in the pane's
+   face; the wordmark is its one large line */
+.sf-chat-console .sf-card[data-role='omp.welcome'] [data-role='omp.welcome.wordmark'],
+.sf-chat-console .sf-card[data-role='omp.welcome'] [data-role='omp.welcome.wordmark'] * {
+	font-size: calc(var(--sf-fs) * 3) !important;
+	font-weight: 600;
+	line-height: 0.9;
 }
 .sf-chat-console [data-role='omp.welcome.greeting'] {
 	font-weight: 600;
@@ -4207,32 +4207,8 @@
 .sf-chat-console [data-role='omp.welcome.version'] {
 	color: var(--t4);
 }
-.sf-chat-console [data-role='omp.welcome.heading'] {
-	font-weight: 600;
-	line-height: var(--sf-lh);
-	color: var(--cn-head);
-}
-.sf-chat-console [data-role='omp.welcome.heading']::before {
-	content: '## ';
-	white-space: pre;
-	font-weight: 400;
-	color: var(--t4);
-}
-.sf-chat-console [data-role='omp.welcome.tips'] .sf-row {
-	gap: var(--sf-cw);
-}
-.sf-chat-console [data-role='omp.welcome.recent'] {
-	border-radius: 0;
-}
-.sf-chat-console [data-role='omp.welcome.lsp-type'] {
-	height: auto;
-	padding: 0;
-}
 .sf-chat-console [data-role='omp.welcome.tip'] {
 	--cn-fs: 12px;
-	padding: 5px 16px;
-	background: var(--cn-strip);
-	box-shadow: inset 0 1px 0 var(--l2);
 	line-height: var(--sf-lh);
 	color: var(--t3);
 }

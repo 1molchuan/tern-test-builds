@@ -16,6 +16,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added a Scrollback setting (Settings › Terminal › Scrolling; `scrollback_lines` in settings.json, 200,000 lines by default): how many lines each pane keeps. A change applies to running panes at once, so lowering it trims a long-running pane's scrollback without closing it
 
 ### Changed
+- omp's welcome is now a quiet splash instead of a colorful card: the omp mark beside its wordmark and version, then the greeting and a tip that fades away after a few seconds. The mark draws itself in omp's colors and settles in your theme's text color. Needs an omp that sends the new welcome; an older omp's card shows unstyled
 
 - Tern is about 20 MB smaller on disk: its builds no longer carry their symbol tables
 - Windows and session daemons of different Tern builds now work together: the daemon no longer has to be replaced after every update, Tern offers to restart it instead

@@ -1,4 +1,6 @@
-# The welcome hero card: the gradient logo as an image (never text-clipped), no head row or chevron, the version top-right in mono, sentence-case headings, keycap tips, the lightbulb tip strip.
+# The welcome splash 3 s in: omp's mark (settled in the ink) beside the wordmark with the version under it, the greeting, and the passing tip while it shows.
 ready
+freeze-anims
 surface-play "goldens/fixtures/omp-transcript-welcome.jsonl" until 2
+motion-at 3000
 shot omp-transcript-welcome

@@ -281,17 +281,25 @@ fn transcript(blob: &str) -> Value {
 	            total = width(spans);\n\tif total <= max {\n\t\treturn \
 	            spans.to_vec();\n\t}\n\tcut(spans, max, mode)\n}";
 	n("main", "col", &json!({}), &[
-		n(
-			"welcome",
-			"card",
-			&json!({"role": "omp.welcome", "head": [s("omp", "strong"), s("  v14.2.0 · native surfaces", "muted")]}),
-			&[n(
-				"w1",
-				"text",
-				&json!({"spans": [s("Every block below is a TSP node Tern lays out, draws and animates. ", ""), s("crates/tern/SURFACE_PROTOCOL.md", "path")]}),
-				&[],
-			)],
-		),
+		n("welcome", "card", &json!({"role": "omp.welcome"}), &[
+			n("wl", "row", &json!({"align": "center", "gap": "md", "role": "omp.welcome.lockup"}), &[
+				n("wlogo", "image", &json!({"builtin": "omp", "alt": "omp", "w": 128, "role": "omp.welcome.logo"}), &[]),
+				n("wmark", "col", &json!({"role": "omp.welcome.mark"}), &[
+					n("wword", "text", &json!({"wrap": "none", "role": "omp.welcome.wordmark", "spans": [s("omp", "strong")]}), &[]),
+					n("wver", "text", &json!({"wrap": "none", "role": "omp.welcome.version", "spans": [s("v14.2.0", "dim mono")]}), &[]),
+				]),
+			]),
+			n("wgreet", "text", &json!({"wrap": "none", "role": "omp.welcome.greeting", "spans": [s("Welcome back!", "strong")]}), &[]),
+			n("wtip", "row", &json!({"gap": "sm", "align": "start", "role": "omp.welcome.tip"}), &[
+				n("wtipi", "icon", &json!({"name": "lightbulb", "role": "omp.welcome.tip-icon"}), &[]),
+				n(
+					"wtipt",
+					"text",
+					&json!({"wrap": "word", "role": "omp.welcome.tip-text", "spans": [s("Every block below is a TSP node Tern lays out, draws and animates. ", ""), s("crates/tern/SURFACE_PROTOCOL.md", "path")]}),
+					&[],
+				),
+			]),
+		]),
 		n("u1", "card", &json!({"role": "omp.user", "tone": "user", "key": "u1"}), &[n(
 			"u1md",
 			"md",

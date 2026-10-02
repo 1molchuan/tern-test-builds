@@ -19,9 +19,6 @@
 	width: 100%;
 	max-width: 720px;
 }
-.sf-chat-reader.sf-main > .sf-card[data-role='omp.welcome'] {
-	max-width: 736px;
-}
 /* the pane cover (prefs, full-screen apps, screen pickers) is a page of its own: no measure, edge to edge */
 .tv-cover .sf-chat-reader.sf-main:not([data-surface='omp.rewind']) {
 	align-items: stretch;
@@ -1487,64 +1484,6 @@
 }
 .sf-chat-reader .sf-overlay[data-role='omp.autocomplete'] .sf-item-detail {
 	font: 13px/1.3 var(--sans);
-}
-
-/* ---------- welcome: the hero in the composer's card — 22px, a hairline divider */
-.sf-chat-reader .sf-card[data-role='omp.welcome'] {
-	border-radius: 22px;
-	background:
-		linear-gradient(
-			180deg,
-			light-dark(rgb(from var(--accent) r g b/4%), rgb(from var(--accent) r g b/5%)),
-			transparent 65%
-		),
-		light-dark(#fff, rgba(255, 255, 255, 0.035));
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 24px 60px -32px rgba(0, 0, 0, 0.7),
-		inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-[data-theme='light'] .sf-chat-reader .sf-card[data-role='omp.welcome'] {
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 16px 40px -24px rgba(0, 0, 0, 0.18);
-}
-.sf-chat-reader [data-role='omp.welcome.brand'] {
-	padding: 20px 24px 20px 26px;
-	box-shadow: 1px 0 0 var(--l1);
-}
-.sf-chat-reader [data-role='omp.welcome.greeting'] {
-	font: 600 18px/1.3 var(--sans);
-	letter-spacing: -0.016em;
-}
-.sf-chat-reader [data-role='omp.welcome.info'] {
-	gap: 14px;
-	padding: 20px 24px 20px 24px;
-	box-shadow: 0 -1px 0 var(--l1);
-}
-.sf-chat-reader [data-role='omp.welcome.version'] {
-	top: 16px;
-	right: 20px;
-	font-size: 11.5px;
-}
-.sf-chat-reader [data-role='omp.welcome.heading'] {
-	font: 500 12.5px/1.5 var(--sans);
-	color: var(--t3);
-}
-.sf-chat-reader [data-role='omp.welcome.recent'] {
-	border-radius: 8px;
-}
-.sf-chat-reader [data-role='omp.welcome.tip'] {
-	padding: 11px 24px 12px 26px;
-	background: none;
-	box-shadow: inset 0 1px 0 var(--l1);
-	font: 13px/1.5 var(--sans);
-	color: var(--t3);
-}
-.sf-chat-reader [data-role='omp.welcome.new'] {
-	color: var(--t2);
-	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
 }
 
 /* ---------- prefs: the kit page on a quiet sidebar and a Reader document — Geist
