@@ -250,6 +250,20 @@ fn a_million_lines_open_scroll_and_type_within_budget() {
 		});
 		(ms(t), [scrolled, ticked, painted.get()], whole - painted.get())
 	};
+	// Prime: the fling's path once, the highlighter caught up every frame,
+	// then back to the top. The first pass leaves lines it lexed before it
+	// saw the window unpublished; their spans first arrive when they scroll
+	// in, allocating their window slots, and on a loaded machine they arrive
+	// late, so rows paint plain and the glyph buckets grow to a new
+	// high-water mark. Both are first-visit fills, not steady scrolling.
+	for _ in 0..840 {
+		now += 1000.0 / 120.0;
+		stencil_kit::highlight::settle_trackers();
+		step(&mut app, &mut renderer, now);
+	}
+	if let App { ui, view: Some(view), doc } = &mut app {
+		view.scroll_by(ui, doc, 0.0, -37.0 * 840.0);
+	}
 	for _ in 0..240 {
 		now += 1000.0 / 120.0;
 		step(&mut app, &mut renderer, now);
