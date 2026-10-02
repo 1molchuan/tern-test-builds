@@ -1170,14 +1170,22 @@ impl Session {
 	}
 
 	/// The active tab's only pane when it is a shell (no command) whose
-	/// program is alive and runs nothing: safe to replace.
+	/// program is alive, runs nothing and waits at a prompt shell
+	/// integration marked: safe to replace. A shell without integration
+	/// never reports its commands, so it never counts as idle.
 	fn idle_lone_shell(&self) -> Option<u64> {
 		let Node::Leaf(id) = self.tab()?.root else {
 			return None;
 		};
 		self
 			.pane(id)
-			.filter(|p| p.body.is_program() && p.command.is_none() && p.alive() && p.running.is_none())
+			.filter(|p| {
+				p.body.is_program()
+					&& p.command.is_none()
+					&& p.alive()
+					&& p.running.is_none()
+					&& p.term.as_ref().is_some_and(|t| t.screen().at_prompt())
+			})
 			.map(|p| p.id)
 	}
 
@@ -2652,32 +2660,59 @@ mod tests {
 		assert_eq!(s.tabs.len(), 2);
 	}
 
+	/// Gives pane `id` a terminal that has shown `output` (its far end
+	/// discards input).
+	fn showing(s: &mut Session, id: u64, output: &str) {
+		let inbox = stencil_term::Inbox::new();
+		let screen =
+			stencil_term::Screen::with_config(80, 24, profile::config(stencil_term::Theme::default()));
+		s.pane_mut(id).expect("the pane").term =
+			Some(Terminal::remote(screen, Box::new(Played), &inbox));
+		inbox.push(output.as_bytes());
+		s.poll();
+	}
+
 	#[test]
 	fn replace_placement_takes_an_idle_lone_shells_place_and_splits_otherwise() {
-		let mut s = placing(AgentPlacement::ReplaceIfAlone);
-		let shell = s.focus_id().expect("a pane");
-		s.new_block(BlockKind::Agent);
-		let agent = s.focus_id().expect("a pane");
-		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![agent]));
-		assert!(s.pane(shell).is_none(), "the idle shell ended");
-		assert_eq!(s.panes.len(), 1);
+		/// A prompt shell integration marked.
+		const PROMPT: &str = "\x1b]133;A\x07$ ";
+		// After an agent opens in a session whose lone shell showed
+		// `output`: the tab's panes, the shell, the agent, and whether the
+		// shell is gone.
+		let open = |output: &str| {
+			let mut s = placing(AgentPlacement::ReplaceIfAlone);
+			let shell = s.focus_id().expect("a pane");
+			showing(&mut s, shell, output);
+			s.new_block(BlockKind::Agent);
+			let agent = s.focus_id().expect("a pane");
+			assert!(s.focused().is_some_and(|p| p.command.is_some()), "the agent has focus");
+			(s.tab().map(|t| t.root.leaves()), shell, agent, s.pane(shell).is_none())
+		};
 
-		// A busy lone shell is never replaced.
-		let mut s = placing(AgentPlacement::ReplaceIfAlone);
-		let shell = s.focus_id().expect("a pane");
-		if let Some(p) = s.panes.iter_mut().find(|p| p.id == shell) {
-			p.running = Some(Running { line: String::from("vim"), started: Instant::now() });
-		}
-		s.new_block(BlockKind::Agent);
-		let agent = s.focus_id().expect("a pane");
-		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![shell, agent]));
+		let (leaves, _, agent, ended) = open(PROMPT);
+		assert_eq!(leaves, Some(vec![agent]));
+		assert!(ended, "the idle shell ended");
 
-		// Nor is a shell sharing its tab.
+		// A shell running a command is never replaced…
+		let (leaves, shell, agent, ended) = open(&format!("{PROMPT}\x1b]133;C;cmdline=vim\x07"));
+		assert_eq!(leaves, Some(vec![shell, agent]));
+		assert!(!ended);
+		// …nor one without shell integration, which never says it runs one.
+		let (leaves, shell, agent, ended) = open("$ ");
+		assert_eq!(leaves, Some(vec![shell, agent]));
+		assert!(!ended);
+
+		// Nor is an idle shell sharing its tab.
 		let mut s = placing(AgentPlacement::ReplaceIfAlone);
 		s.split(Axis::Row);
 		let before = s.tab().map(|t| t.root.leaves()).unwrap_or_default();
+		for &id in &before {
+			showing(&mut s, id, PROMPT);
+		}
 		s.new_block(BlockKind::Agent);
-		assert_eq!(s.tab().map(|t| t.root.leaves().len()), Some(before.len() + 1));
+		let after = s.tab().map(|t| t.root.leaves()).unwrap_or_default();
+		assert_eq!(after.len(), before.len() + 1);
+		assert!(before.iter().all(|id| after.contains(id)));
 	}
 
 	#[test]
