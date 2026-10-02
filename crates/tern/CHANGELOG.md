@@ -8,6 +8,13 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
+## 0.2.8
+
+### Added
+
+- Added scrollbars you can grab: a box's scrollbar shows briefly when the pointer enters it and stays while the pointer is near its edge, and its thumb drags
+- Added scrolling while selecting: dragging a selection past the edge of a code block, table or list scrolls it and keeps selecting
+
 ## 0.2.7
 
 ### Added

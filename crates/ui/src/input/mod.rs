@@ -45,6 +45,10 @@
 //! platform ends trackpad scrolls without momentum
 //! ([`Document::kinetic_wheel`]), the engine coasts them on itself as
 //! momentum-phase Wheel events, sent from [`crate::run_callbacks`].
+//! Overlay scrollbars flash when the pointer enters their container, stay
+//! shown while it is over one, and drag by their thumb ([`scrollbar`]); a
+//! text selection dragged past a scroll container's edge scrolls it
+//! ([`autoscroll`]).
 //!
 //! Handlers receive the whole app (`&mut A`); the UI is reached through the
 //! `ui_of` accessor between handler calls, so handlers may mutate the tree
@@ -53,6 +57,7 @@
 //! at the end of [`Ui::handle_input`] (or by [`Ui::dispatch_pending`]).
 
 mod assist;
+mod autoscroll;
 pub(crate) mod dispatch;
 mod drag;
 pub mod edit;
@@ -64,6 +69,7 @@ mod kinetic;
 mod momentum;
 mod pointer;
 mod scroll;
+mod scrollbar;
 mod select;
 mod shortcut;
 mod smooth;
@@ -858,8 +864,15 @@ pub struct InputState {
 	focus_chain:        Vec<NodeId>,
 	/// The pressed button, while down.
 	press:              Option<Press>,
-	/// The selection drag in progress, while the primary button is down.
+	/// The selection or scrollbar drag in progress, while the primary
+	/// button is down.
 	drag:               Option<Drag>,
+	/// Document time of the last selection drag autoscroll step, while the
+	/// pointer is past a scrollable edge ([`autoscroll`]).
+	autoscroll_at:      Option<f64>,
+	/// The scroll container whose overlay scrollbar the pointer is over or
+	/// drags ([`scrollbar`]).
+	bar:                Option<NodeId>,
 	/// Last pointer position in the window.
 	pointer:            Option<[f32; 2]>,
 	/// Nodes whose box or subtree moved or restyled (`false`), or whose
@@ -945,6 +958,12 @@ impl InputState {
 		self.pointer
 	}
 
+	/// The scroll container whose overlay scrollbar the pointer is over or
+	/// drags; paint shows it fully meanwhile.
+	pub const fn bar(&self) -> Option<NodeId> {
+		self.bar
+	}
+
 	/// Document time (ms) the tooltip the pointer rests on shows at, while
 	/// one is pending (drivers wake for it).
 	pub const fn tooltip_due(&self) -> Option<f64> {
@@ -991,7 +1010,8 @@ enum Unit {
 	Paragraph,
 }
 
-/// A pointer drag extending a selection.
+/// A primary-button pointer drag: extending a selection or moving a
+/// scrollbar thumb.
 #[derive(Clone, Copy, Debug)]
 enum Drag {
 	/// Selecting inside text field `node`; `origin` is the initially selected
@@ -1010,6 +1030,16 @@ enum Drag {
 		unit:   Unit,
 		/// Initial range.
 		origin: (TextPos, TextPos),
+	},
+	/// Moving the overlay scrollbar thumb of scroll container `node` along
+	/// `axis` (0 horizontal, 1 vertical), held `grab` CSS px from its start.
+	Thumb {
+		/// The scroll container.
+		node: NodeId,
+		/// The bar's axis.
+		axis: usize,
+		/// Where along the thumb the pointer holds it.
+		grab: f32,
 	},
 }
 
@@ -1181,8 +1211,9 @@ pub(crate) fn caret_due(doc: &Document) -> Option<f64> {
 }
 
 /// Advances time-based input state (touch momentum and overscroll springs,
-/// scroll-snap settles, smooth scrolls, caret blink, overlay scrollbar fade,
-/// the tooltip delay). Returns whether another frame is needed for it (the
+/// scroll-snap settles, smooth scrolls, selection drag autoscroll, caret
+/// blink, overlay scrollbar fade, the tooltip delay). Returns whether
+/// another frame is needed for it (the
 /// caret blink, the tooltip delay and the long press are timers instead:
 /// [`caret_due`], [`InputState::tooltip_due`], [`InputState::long_press_due`]).
 pub(crate) fn tick(doc: &mut crate::Document) -> bool {
@@ -1195,6 +1226,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 	let moving = momentum::tick(doc) || kinetic::running(doc);
 	let settling = snap::tick(doc);
 	let smoothing = smooth::tick(doc);
+	let autoscrolling = autoscroll::tick(doc);
 	let fading = scroll::tick(doc);
 	if let Some(node) = focus::focused_field(doc) {
 		// A caret move or value change outside `handle_input` (script value,
@@ -1216,7 +1248,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 		// A focused edit context keeps the caret its app reported.
 		doc.input.caret = None;
 	}
-	moving || settling || smoothing || fading
+	moving || settling || smoothing || autoscrolling || fading
 }
 
 /// Runs the document's due input timers — the long press of a held touch —

@@ -510,9 +510,7 @@ pub(super) fn pan(
 		snap::forget(doc, node);
 	}
 	let old = doc.node(node).scroll;
-	let alone =
-		|doc: &Document, n: NodeId| scroller(doc, n).map(|s| Scroller { contain: [true; 2], ..s });
-	apply(doc, &[node], delta, false, &alone);
+	scroll_alone(doc, node, delta);
 	let new = doc.node(node).scroll;
 	snap::set_wait(doc, &[node], snap_wait(phase, momentum), momentum != ScrollPhase::None);
 	// Rounding leaves crumbs when the whole delta was taken.
@@ -520,6 +518,14 @@ pub(super) fn pan(
 		let rest = delta[axis] - (new[axis] - old[axis]);
 		if rest.abs() < 1e-3 { 0.0 } else { rest }
 	})
+}
+
+/// Scrolls `node` alone by `delta`, clamped to its range: no chaining, no
+/// wheel axis swap (see [`apply`]). Returns whether it moved.
+pub(super) fn scroll_alone(doc: &mut Document, node: NodeId, delta: [f32; 2]) -> bool {
+	let alone =
+		|doc: &Document, n: NodeId| scroller(doc, n).map(|s| Scroller { contain: [true; 2], ..s });
+	apply(doc, &[node], delta, false, &alone).0.is_some()
 }
 
 /// A mouse-wheel tick of `delta` over `path` (innermost first): when the box

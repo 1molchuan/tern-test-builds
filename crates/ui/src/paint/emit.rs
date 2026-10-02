@@ -23,6 +23,7 @@ use super::{
 	geometry::{self, BoxGeom},
 	look::Look,
 	order::{Item, NO_CLIP, Plan},
+	scrollbar::{self, SCROLLBAR_FADE, SCROLLBAR_HOLD, THUMB},
 	svg_image::SvgCache,
 	text,
 };
@@ -32,14 +33,6 @@ use crate::{
 	gfx, text as txt,
 };
 
-/// Width of the overlay scrollbar thumb, CSS px.
-const THUMB: f32 = 6.0;
-/// Gap between the thumb and the container edge.
-const THUMB_INSET: f32 = 2.0;
-/// Scrollbar stays fully visible this long after a scroll (ms).
-const SCROLLBAR_HOLD: f64 = 1000.0;
-/// Then fades out over this long (ms).
-const SCROLLBAR_FADE: f64 = 300.0;
 /// Margin around the clip bounds culling tests against, CSS px, plus as
 /// many texels of the current layer's raster: covers pixel snapping (box
 /// edges move up to half a CSS px), anti-aliased edges of shapes and clips
@@ -589,60 +582,41 @@ impl<'a> Emitter<'a> {
 		}
 	}
 
-	/// Paints the overlay scrollbar thumbs of a scroll container.
+	/// Paints the overlay scrollbar thumbs of a scroll container: fully while
+	/// the pointer holds its scrollbar ([`crate::input::InputState::bar`]),
+	/// else for a while after its last scroll, fading out.
 	fn scrollbar(&mut self, node: NodeId, origin: [f32; 2]) {
 		let doc = self.doc;
 		let n = doc.node(node);
-		let style = &*n.style.computed;
-		let last = n.input.last_scroll;
-		if last <= 0.0 {
-			return;
-		}
-		let age = self.now - last;
-		let alpha = if age < SCROLLBAR_HOLD {
+		let alpha = if doc.input.bar() == Some(node) {
 			1.0
-		} else if age < SCROLLBAR_HOLD + SCROLLBAR_FADE {
-			1.0 - ((age - SCROLLBAR_HOLD) / SCROLLBAR_FADE) as f32
 		} else {
-			return;
+			let last = n.input.last_scroll;
+			if last <= 0.0 {
+				return;
+			}
+			let age = self.now - last;
+			let alpha = if age < SCROLLBAR_HOLD {
+				1.0
+			} else if age < SCROLLBAR_HOLD + SCROLLBAR_FADE {
+				1.0 - ((age - SCROLLBAR_HOLD) / SCROLLBAR_FADE) as f32
+			} else {
+				return;
+			};
+			self.timed.push(node);
+			self.animating = true;
+			alpha
 		};
-		self.timed.push(node);
-		self.animating = true;
-		let color = match style.get(Property::ScrollbarColor) {
+		let color = match n.style.computed.get(Property::ScrollbarColor) {
 			Value::Colors(c) if !c.is_empty() => c[0],
 			_ => Rgba::new(0.0, 0.0, 0.0, 0.42),
 		}
 		.fade(alpha);
-		let g = BoxGeom::of(doc, node, origin, self.snap);
-		let pb = g.padding_box();
-		let l = &n.layout;
-		let [sx, sy] = convert::overflow_scroll(style);
 		let paint = gfx::Paint::Solid(color);
 		let radii = gfx::Radii::all(THUMB * 0.5);
-		let corners = g.padding_radii();
-		let v = sy && l.scroll_height > pb.h + 0.5;
-		let hz = sx && l.scroll_width > pb.w + 0.5;
-		let cross = THUMB + THUMB_INSET;
-		if v {
-			let start = THUMB_INSET + corner_clearance(corners.tr[0], corners.tr[1]);
-			let end = THUMB_INSET
-				+ corner_clearance(corners.br[0], corners.br[1]).max(if hz { cross } else { 0.0 });
-			let len = (pb.h - start - end).max(0.0);
-			let thumb = (len * pb.h / l.scroll_height).max(24.0).min(len);
-			let t = (n.scroll[1] / (l.scroll_height - pb.h)).clamp(0.0, 1.0);
-			let r = gfx::Rect::new(pb.right() - cross, pb.y + start + t * (len - thumb), THUMB, thumb);
-			self.scene.fill(r, radii, &paint);
-		}
-		if hz {
-			let start = THUMB_INSET + corner_clearance(corners.bl[1], corners.bl[0]);
-			let end = THUMB_INSET
-				+ corner_clearance(corners.br[1], corners.br[0]).max(if v { cross } else { 0.0 });
-			let len = (pb.w - start - end).max(0.0);
-			let thumb = (len * pb.w / l.scroll_width).max(24.0).min(len);
-			let t = (n.scroll[0] / (l.scroll_width - pb.w)).clamp(0.0, 1.0);
-			let r =
-				gfx::Rect::new(pb.x + start + t * (len - thumb), pb.bottom() - cross, thumb, THUMB);
-			self.scene.fill(r, radii, &paint);
+		let g = BoxGeom::of(doc, node, origin, self.snap);
+		for bar in scrollbar::bars(doc, node, &g).into_iter().flatten() {
+			self.scene.fill(bar.thumb, radii, &paint);
 		}
 	}
 }
@@ -807,17 +781,6 @@ fn clip_bounds(plan: &Plan, chain: &[u32], slack: f32) -> Option<(gfx::Rect, u32
 /// Whether `ink` lies wholly outside `view` (never for NaN edges).
 pub(super) fn outside(ink: &gfx::Rect, view: &gfx::Rect) -> bool {
 	ink.right() < view.x || view.right() < ink.x || ink.bottom() < view.y || view.bottom() < ink.y
-}
-
-/// How far a scrollbar thumb running along an edge must stay from a rounded
-/// corner so its outer side (`THUMB_INSET` off that edge) clears the curve.
-/// `across` is the corner radius across the thumb, `along` the one along it.
-fn corner_clearance(across: f32, along: f32) -> f32 {
-	if across <= THUMB_INSET || along <= 0.0 {
-		return 0.0;
-	}
-	let k = (across - THUMB_INSET) / across;
-	along * (1.0 - (1.0 - k * k).sqrt())
 }
 
 /// Paints box decorations of `style` over `g`: outer shadows, background (or

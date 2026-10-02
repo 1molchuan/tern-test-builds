@@ -38,6 +38,7 @@ mod hit;
 mod look;
 mod masks;
 mod order;
+pub(crate) mod scrollbar;
 pub mod svg;
 mod svg_image;
 mod text;

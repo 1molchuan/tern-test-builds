@@ -2725,3 +2725,91 @@ fn two_fingers_pinch_and_rotate_about_their_centroid() {
 		"rotate b Ended 0.0 @100,200",
 	]);
 }
+
+/// A primary press at viewport `(x, y)`.
+fn press_at(x: f32, y: f32) -> InputEvent {
+	InputEvent::PointerDown {
+		x,
+		y,
+		button: PointerButton::Primary,
+		clicks: 1,
+		pointer: Pointer::MOUSE,
+		mods: Modifiers::default(),
+	}
+}
+
+/// A primary release at viewport `(x, y)`.
+fn release_at(x: f32, y: f32) -> InputEvent {
+	InputEvent::PointerUp {
+		x,
+		y,
+		button: PointerButton::Primary,
+		pointer: Pointer::MOUSE,
+		mods: Modifiers::default(),
+	}
+}
+
+/// The overlay scrollbar is held while the pointer is over its edge band; a
+/// press there centers the thumb under the pointer and drags it, even past
+/// the container, and reaches no element (no press, no click).
+#[test]
+fn a_press_on_an_overlay_scrollbar_drags_its_thumb() {
+	// 200×100 over 1000px of content: the thumb runs 96px (2px insets) and
+	// is 24px long, so 72px of travel maps onto 900px of scroll.
+	let (mut app, s, _) = scroller_app(".s{width:200px}");
+	log(&mut app, s, EventKind::PointerDown, "down");
+	log(&mut app, s, EventKind::Click, "click");
+	send_real(&mut app, move_at(100.0, 50.0));
+	assert_eq!(app.ui.input.bar(), None, "away from the edge");
+	send_real(&mut app, move_at(195.0, 50.0));
+	assert_eq!(app.ui.input.bar(), Some(s), "over the edge band");
+	assert_eq!(app.ui.input.cursor, Cursor::Default);
+
+	send_real(&mut app, press_at(195.0, 50.0));
+	assert_eq!(scroll_top(&app, s), 450.0, "the track press centers the thumb at the pointer");
+	send_real(&mut app, move_at(400.0, 74.0));
+	assert_eq!(scroll_top(&app, s), 750.0, "the thumb follows the pointer off the container");
+	send_real(&mut app, move_at(400.0, 500.0));
+	assert_eq!(scroll_top(&app, s), 900.0, "clamped to the end");
+	send_real(&mut app, release_at(400.0, 500.0));
+	assert!(app.log.is_empty(), "the page saw no press or click: {:?}", app.log);
+	assert_eq!(app.ui.input.bar(), None, "released off the band");
+}
+
+/// Dragging a selection past the edge of a horizontal scroller scrolls it
+/// on every frame, and the selection follows into the text scrolled in;
+/// back inside, it stops.
+#[test]
+fn a_selection_drag_past_a_scroller_edge_autoscrolls_it() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"auto.css",
+		"html,body{margin:0}.p{width:100px;overflow-x:auto;white-space:pre}",
+		0,
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::Div);
+	app.ui.add_class(p, "p");
+	app.ui.append_text(p, &"0123456789".repeat(20));
+	app.ui.update(0.0);
+	send_real(&mut app, press_at(2.0, 5.0));
+	send_real(&mut app, move_at(140.0, 5.0));
+	let first = selection_text(&app.ui).len();
+	let mut t = 0.0;
+	for _ in 0..10 {
+		t += 16.0;
+		assert!(app.ui.update(t), "frames keep coming while past the edge");
+	}
+	let x = app.ui.node(p).scroll[0];
+	assert!(x > 0.0, "scrolled right");
+	assert!(selection_text(&app.ui).len() > first, "the selection grew into the scrolled-in text");
+
+	send_real(&mut app, move_at(50.0, 5.0));
+	t += 16.0;
+	app.ui.update(t);
+	t += 16.0;
+	app.ui.update(t);
+	assert_eq!(app.ui.node(p).scroll[0], x, "inside the edge it stops");
+	send_real(&mut app, release_at(50.0, 5.0));
+}

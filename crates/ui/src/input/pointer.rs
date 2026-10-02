@@ -9,7 +9,7 @@ use super::{
 	ChainKind, Cursor, Drag, Event, EventKind, Modifiers, Pointer, PointerButton, PointerType,
 	Press, UiOf,
 	dispatch::{dispatch, element_of},
-	field, focus, select, set_chain,
+	field, focus, scrollbar, select, set_chain,
 };
 use crate::{Document, NodeId, Tag, css::Property};
 
@@ -80,6 +80,7 @@ pub(super) fn hover<A: 'static>(
 	let Some((left, entered)) = set_chain(doc, ChainKind::Hover, hit) else {
 		return false;
 	};
+	scrollbar::entered(doc, &entered);
 	let mut ran = false;
 	for node in left {
 		ran |= dispatch(app, ui_of, &mut event(EventKind::PointerLeave, node, p));
@@ -147,6 +148,18 @@ pub(super) fn down<A: 'static>(
 	});
 	doc.input.drag = None;
 	let primary = p.button == PointerButton::Primary;
+	// A press on an overlay scrollbar moves it and reaches no element.
+	if primary
+		&& !touch
+		&& let Some((node, axis, bar, local)) = scrollbar::at(doc, hit, p.pos)
+	{
+		if let Some(press) = &mut doc.input.press {
+			press.no_click = true;
+		}
+		doc.input.drag = Some(scrollbar::press(doc, node, axis, bar, local));
+		update_cursor(doc, p.pos);
+		return true;
+	}
 	if primary {
 		set_chain(doc, ChainKind::Active, hit);
 	}
@@ -216,6 +229,16 @@ pub(super) fn moved<A: 'static>(
 	if !touch {
 		doc.input.pointer = Some(p.pos);
 		ran = hover(app, ui_of, hit, &p);
+		let doc: &mut Document = ui_of(app);
+		if let Some(Drag::Thumb { node, axis, grab }) = doc.input.drag {
+			scrollbar::moved(doc, node, axis, grab, p.pos);
+			update_cursor(doc, p.pos);
+			return true;
+		}
+		if doc.input.press.is_none() {
+			let bar = scrollbar::at(doc, hit, p.pos).map(|(node, ..)| node);
+			scrollbar::hold(doc, bar);
+		}
 	}
 	let (capture, lost) = captured(app, ui_of, &p);
 	ran |= lost;
@@ -237,7 +260,7 @@ pub(super) fn moved<A: 'static>(
 					select::drag(doc, hit, unit, origin, p.pos);
 				}
 			},
-			None => {},
+			Some(Drag::Thumb { .. }) | None => {},
 		}
 	}
 	if !touch {
@@ -270,6 +293,20 @@ pub(super) fn up<A: 'static>(
 	let touch = p.touch();
 	if !touch {
 		ui_of(app).input.pointer = Some(p.pos);
+	}
+	let doc: &mut Document = ui_of(app);
+	if let Some(Drag::Thumb { .. }) = doc.input.drag
+		&& doc
+			.input
+			.press
+			.is_some_and(|press| press.button == p.button)
+	{
+		doc.input.press = None;
+		doc.input.drag = None;
+		let bar = scrollbar::at(doc, hit, p.pos).map(|(node, ..)| node);
+		scrollbar::hold(doc, bar);
+		update_cursor(doc, p.pos);
+		return true;
 	}
 	let (capture, lost) = captured(app, ui_of, &p);
 	let doc: &mut Document = ui_of(app);
@@ -317,7 +354,9 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 		return false;
 	};
 	doc.input.press = None;
-	doc.input.drag = None;
+	if let Some(Drag::Thumb { .. }) = doc.input.drag.take() {
+		scrollbar::hold(doc, None);
+	}
 	if press.button == PointerButton::Primary {
 		set_chain(doc, ChainKind::Active, None);
 	}
@@ -347,6 +386,9 @@ pub(super) fn leave<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 	let pos = ui_of(app).input.pointer.unwrap_or([0.0, 0.0]);
 	let ran = hover(app, ui_of, None, &PointerInput::at(pos, Modifiers::default()));
 	let doc: &mut Document = ui_of(app);
+	if !matches!(doc.input.drag, Some(Drag::Thumb { .. })) {
+		scrollbar::hold(doc, None);
+	}
 	doc.input.hovered_pseudo = None;
 	doc.input.cursor =
 		explicit_capture(doc).map_or(Cursor::Default, |n| cursor_for(doc, n, None, pos));
@@ -390,6 +432,10 @@ fn cursor_for(doc: &Document, node: NodeId, pseudo: Option<NodeId>, pos: [f32; 2
 /// Recomputes [`super::InputState::cursor`] for the pointer at `pos` (the
 /// explicit capture target decides while it holds the pointer).
 pub(super) fn update_cursor(doc: &mut Document, pos: [f32; 2]) {
+	if doc.input.bar.is_some() {
+		doc.input.cursor = Cursor::Default;
+		return;
+	}
 	let (node, pseudo) = if let Some(capture) = explicit_capture(doc) {
 		(Some(capture), None)
 	} else {
