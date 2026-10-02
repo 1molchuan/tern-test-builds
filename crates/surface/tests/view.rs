@@ -550,6 +550,41 @@ fn a_long_main_mounts_only_the_blocks_near_the_viewport() {
 }
 
 #[test]
+fn blocks_scrolled_back_into_the_window_skip_their_arrival() {
+	let mut pane = Pane::new();
+	pane.app.ui.add_sheet(
+		"arrival.css",
+		"@keyframes arrive{from{opacity:0}}
+		 .sf-main>[data-role=probe]{animation:arrive 1s both}",
+		stencil_surface::END_LINE + 1,
+	);
+	let block = |i: usize| {
+		json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}"), "role": "probe"}})
+	};
+	let blocks: Vec<Value> = (0..200).map(block).collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	let opacity = |pane: &mut Pane, id: &str| {
+		pane.app.ui.flush();
+		let el = pane.el(id).expect("mounted");
+		pane.app.ui.node(el).style.computed.number(Property::Opacity)
+	};
+	pane.sync(Some((0.0, 300.0)));
+	assert_eq!(opacity(&mut pane, "t0"), Some(0.0), "a first mount arrives");
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync(Some((height - 300.0, height)));
+	pane.sync(Some((height - 300.0, height)));
+	assert!(pane.el("t0").is_none(), "t0 leaves the window");
+	pane.sync(Some((0.0, 300.0)));
+	assert_eq!(opacity(&mut pane, "t0"), Some(1.0), "a block scrolled back shows at once");
+	// A block added to `main` arrives wherever the window is.
+	pane.frame(json!([["add", "t200", "main", null, block(200)]]));
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync(Some((height - 300.0, height)));
+	pane.sync(Some((height - 300.0, height)));
+	assert_eq!(opacity(&mut pane, "t200"), Some(0.0), "a new block arrives");
+}
+
+#[test]
 fn a_few_huge_blocks_virtualize_and_a_few_small_ones_do_not() {
 	let body = "a line\n".repeat(120);
 	let mut huge = Pane::new();

@@ -38,13 +38,22 @@ struct Fitting {
 impl Fitting {
 	/// The fitting `p` asks for; `None` when CSS wrapping is all it needs.
 	fn of(p: Props<'_>) -> Option<Self> {
-		let wrap = Wrap::parse(p.str("wrap"));
+		let wrap = wrap_of(p);
 		let lines = p.count("lines").filter(|&n| n > 0);
 		(wrap == Wrap::None || lines.is_some() || p.str("truncate").is_some()).then(|| Self {
 			wrap,
 			truncate: Truncate::parse(p.str("truncate")),
 			lines,
 		})
+	}
+}
+
+/// How `p` wraps: a `truncate` without `wrap` or `lines` keeps one line (a
+/// wrapping text never overflows its width, so it would never be cut).
+fn wrap_of(p: Props<'_>) -> Wrap {
+	match p.str("wrap") {
+		None if p.str("truncate").is_some() && p.count("lines").is_none_or(|n| n == 0) => Wrap::None,
+		wrap => Wrap::parse(wrap),
 	}
 }
 
@@ -55,7 +64,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let p = Props(node.props());
 	let spans = p.spans_or_text();
-	let wrap = Wrap::parse(p.str("wrap"));
+	let wrap = wrap_of(p);
 	let el = m.el;
 	cx.ui
 		.toggle_class(el, "nowrap", wrap == Wrap::None || p.count("lines") == Some(1));
@@ -144,5 +153,30 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			}
 		}
 		s.shown = cut;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use serde_json::{Value, json};
+
+	use super::*;
+
+	fn wrap(props: &Value) -> Wrap {
+		wrap_of(Props(props.as_object().expect("props are an object")))
+	}
+
+	#[test]
+	fn truncate_alone_keeps_one_line() {
+		assert_eq!(wrap(&json!({"truncate": "end"})), Wrap::None);
+		assert_eq!(wrap(&json!({"truncate": "middle", "lines": 0})), Wrap::None);
+		assert_eq!(wrap(&json!({})), Wrap::Word);
+	}
+
+	#[test]
+	fn explicit_wrap_or_lines_keep_wrapping_under_truncate() {
+		assert_eq!(wrap(&json!({"truncate": "end", "wrap": "word"})), Wrap::Word);
+		assert_eq!(wrap(&json!({"truncate": "end", "wrap": "char"})), Wrap::Char);
+		assert_eq!(wrap(&json!({"truncate": "end", "lines": 3})), Wrap::Word);
 	}
 }
