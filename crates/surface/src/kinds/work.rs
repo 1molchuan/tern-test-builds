@@ -620,6 +620,16 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 			let r = el(ui, stats_el, Tag::Span, "req");
 			ui.append_text(r, &format!("{req} req"));
 		}
+		if let Some(done) = st.num("done").filter(|_| status == "running") {
+			let pct = (done.clamp(0.0, 1.0) * 100.0).round();
+			let d = el(ui, stats_el, Tag::Span, "done");
+			let ring = el(ui, d, Tag::I, "ring");
+			ui.set_style_prop(ring, "--p", &format!("{pct}%"));
+			ui.append_text(d, &format!("{pct}%"));
+			ui.set_attr(d, "title", format!("~{pct}% done (agent's own estimate)"));
+			ui.set_attr(d, "role", "meter");
+			ui.set_attr(d, "aria-valuenow", format!("{pct}"));
+		}
 		if let Some(ctx) = st.num("context") {
 			let frac = if ctx > 1.0 { ctx / 100.0 } else { ctx }.clamp(0.0, 1.0);
 			let meter = el(ui, stats_el, Tag::Span, "sf-agent-meter");
