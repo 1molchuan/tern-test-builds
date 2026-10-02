@@ -331,12 +331,7 @@ impl Screen {
 				self.surfaces.remove(key);
 			}
 		}
-		while self.history.len() > self.history_cap {
-			if let Some(key) = self.history.drop_front() {
-				self.surface_evicted(key);
-			}
-		}
-		self.bar_index_trim();
+		self.trim_history();
 		self.selection = None;
 		self.last_visited_prompt = None;
 		Ok(())

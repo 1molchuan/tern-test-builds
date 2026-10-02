@@ -201,17 +201,28 @@ impl Screen {
 		let _span =
 			tracing::debug_span!("scrollback_trim", from = self.history.len(), to = self.history_cap)
 				.entered();
-		while self.history.len() > self.history_cap {
-			if let Some(key) = self.history.drop_front() {
-				self.surface_evicted(key);
-			}
-		}
-		self.history.shrink_to_fit();
-		self.bar_index_trim();
+		self.trim_history();
 		self.offset = self.offset.min(self.history.len());
 		self.last_visited_prompt = None;
 		self.forget_evicted_selection();
 		self.touch();
+	}
+
+	/// Drops the oldest lines past `history_cap` at once, with the surfaces
+	/// they anchored and their bars, giving back their storage: what a lower
+	/// cap, a restore prepending history or a resize rewrapping it narrower
+	/// leave over the cap. Unlike a line scrolling off, they skip the pager
+	/// history.
+	pub(super) fn trim_history(&mut self) {
+		if self.history.len() > self.history_cap {
+			while self.history.len() > self.history_cap {
+				if let Some(key) = self.history.drop_front() {
+					self.surface_evicted(key);
+				}
+			}
+			self.history.shrink_to_fit();
+		}
+		self.bar_index_trim();
 	}
 
 	/// Clears the scrollback and the pager history (CSI 3 J), keeping the

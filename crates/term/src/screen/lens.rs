@@ -91,7 +91,7 @@ impl Capture {
 		if self.scratch.history.len() == 0 {
 			return;
 		}
-		for row in self.scratch.history.take_all() {
+		for row in std::mem::take(&mut self.scratch.history).into_lines() {
 			self.push_row(&row);
 		}
 	}

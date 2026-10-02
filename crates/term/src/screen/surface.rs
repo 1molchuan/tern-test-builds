@@ -834,18 +834,14 @@ impl Screen {
 		}
 	}
 
-	/// The scrollback was rebuilt from `lines` (a resize): re-index it.
-	pub(super) fn surface_history_rebuilt(&mut self, lines: &[Line]) {
-		let base = self.pushed - lines.len() as u64;
-		self.surface_anchors = lines
-			.iter()
-			.enumerate()
-			.filter_map(|(i, line)| {
-				let key = line
-					.surface
-					.filter(|key| self.surfaces.get(*key).is_some())?;
-				Some((base + i as u64, key))
-			})
+	/// The scrollback was rebuilt (a resize) with surfaces anchored at
+	/// `anchors` (index among its lines, surface): re-index it.
+	pub(super) fn surface_history_rebuilt(&mut self, anchors: Vec<(usize, SurfaceId)>) {
+		let base = self.pushed - self.history.len() as u64;
+		self.surface_anchors = anchors
+			.into_iter()
+			.filter(|(_, key)| self.surfaces.get(*key).is_some())
+			.map(|(i, key)| (base + i as u64, key))
 			.collect();
 	}
 

@@ -147,10 +147,11 @@ impl Screen {
 		self.bar_index.clear();
 	}
 
-	/// The scrollback now holds `lines` (a resize): re-index it.
-	pub(super) fn bar_history_rebuilt(&mut self, lines: &[Line]) {
-		let base = self.pushed - lines.len() as u64;
-		self.bar_index = index_bars(base, lines.iter());
+	/// The scrollback was rebuilt (a resize) with `bars` (index among its
+	/// lines, bar): re-index it.
+	pub(super) fn bar_history_rebuilt(&mut self, bars: Vec<(usize, RowBar)>) {
+		let base = self.pushed - self.history.len() as u64;
+		self.bar_index = bars.into_iter().map(|(i, bar)| (base + i as u64, bar)).collect();
 	}
 
 	/// `added` older lines are about to go before the scrollback, whose
@@ -167,14 +168,6 @@ impl Screen {
 		older.append(&mut self.bar_index);
 		self.bar_index = older;
 	}
-}
-
-/// The bars of `lines`, the first of which is absolute line `base`.
-fn index_bars<'a>(base: u64, lines: impl Iterator<Item = &'a Line>) -> VecDeque<(u64, RowBar)> {
-	lines
-		.enumerate()
-		.filter_map(|(i, line)| Some((base + i as u64, line.bar.clone()?)))
-		.collect()
 }
 
 #[cfg(test)]
@@ -446,6 +439,35 @@ mod tests {
 				assert_eq!(first, "❯ ls -la src", "at {cols}x{rows}");
 			}
 		}
+	}
+
+	#[test]
+	fn a_bar_continuing_a_long_line_goes_to_its_first_row_in_the_scrollback() {
+		let mut s = screen(
+			10,
+			3,
+			&format!(
+				"{}\r\n{}ls\r\n{C}out\r\n{}vim",
+				"x".repeat(25),
+				prompt(&bar("~/a")),
+				prompt(&bar("~/b"))
+			),
+		);
+		// The `ls` prompt's row continues the long line: rewrapped five wide
+		// and three high, that line's first row has gone to the new
+		// scrollback by the time the bar's row is reached.
+		s.history.get_mut(2).expect("the long line's last row").wrapped = true;
+		s.resize(5, 3);
+		let bars = all(&s);
+		let seen: Vec<(&str, bool)> = bars
+			.iter()
+			.map(|(_, dir, live)| (dir.as_str(), *live))
+			.collect();
+		assert_eq!(seen, [("~/a", false), ("~/b", true)]);
+		let first = bars[0].0;
+		assert_eq!(first, -(s.history_len() as i64), "the oldest line");
+		assert_eq!(line_text(&s, first), "xxxxx");
+		assert!(s.line_at_range(first).is_some_and(|line| line.bar.is_some()));
 	}
 
 	#[test]

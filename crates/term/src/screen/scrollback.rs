@@ -10,7 +10,10 @@
 //! marking, renumbering hyperlinks, restoring) take a page at a time
 //! ([`Scrollback::visit`], [`Scrollback::scan`],
 //! [`Scrollback::for_each_mut`]), so they never hold the scrollback
-//! unpacked; [`Scrollback::clear`] gives all of its storage back. Every
+//! unpacked, and moving every line elsewhere (a resize rewrapping them, a
+//! restore prepending to them) drains a page at a time
+//! ([`Scrollback::into_lines`]); [`Scrollback::clear`] gives all of its
+//! storage back. Every
 //! page holds [`PAGE`] lines; the first may have
 //! lost its oldest ones to the scrollback limit (`skip`). A page also notes
 //! which of its lines anchor surfaces, so lines leave through
@@ -100,6 +103,11 @@ impl Page {
 				lines.len() == PAGE
 			})
 			.unwrap_or_else(|| vec![Line::default(); PAGE])
+	}
+
+	/// The lines, unpacked unless they already are.
+	fn into_lines(mut self) -> Vec<Line> {
+		self.lines.take().unwrap_or_else(|| self.unpack())
 	}
 
 	/// The lines, unpacked for changing.
@@ -361,28 +369,39 @@ impl Scrollback {
 		self.hot.iter().for_each(f);
 	}
 
-	/// Takes every line out, oldest first.
-	pub(crate) fn take_all(&mut self) -> Vec<Line> {
-		let mut out = Vec::with_capacity(self.len());
-		let skip = std::mem::take(&mut self.skip);
-		self.base += self.pages.len() as u64;
-		self.pending.clear();
-		self.open.get_mut().clear();
-		for (i, mut page) in std::mem::take(&mut self.pages).into_iter().enumerate() {
-			let lines = std::mem::take(page.lines_mut());
-			out.extend(lines.into_iter().skip(if i == 0 { skip } else { 0 }));
-		}
-		out.extend(self.hot.drain(..));
-		out
+	/// Every line, oldest first, each cold page unpacked only when the
+	/// iterator reaches it and freed when it moves on: moving a long
+	/// scrollback elsewhere (a resize rewrapping it, a restore prepending to
+	/// it) never holds it all unpacked.
+	pub(crate) fn into_lines(self) -> impl Iterator<Item = Line> {
+		let skip = self.skip;
+		self
+			.pages
+			.into_iter()
+			.enumerate()
+			.flat_map(move |(i, page)| page.into_lines().into_iter().skip(if i == 0 { skip } else { 0 }))
+			.chain(self.hot)
 	}
 
-	/// A scrollback holding `lines`, oldest first.
-	pub(crate) fn from_lines(lines: Vec<Line>) -> Self {
-		let mut out = Self::new();
-		for line in lines {
-			out.push_back(line);
+	/// The index of the newest line matching `pred`. Like
+	/// [`Scrollback::visit`] it decodes a cold page not unpacked already for
+	/// the search only, and it stops at the first match, so a match near the
+	/// end costs a page at most.
+	pub(crate) fn rposition(&self, mut pred: impl FnMut(&Line) -> bool) -> Option<usize> {
+		if let Some(at) = self.hot.iter().rposition(&mut pred) {
+			return Some(self.cold() + at);
 		}
-		out
+		for (i, page) in self.pages.iter().enumerate().rev() {
+			let from = if i == 0 { self.skip } else { 0 };
+			let found = match page.lines.get() {
+				Some(lines) => lines[from..].iter().rposition(&mut pred),
+				None => page.unpack()[from..].iter().rposition(&mut pred),
+			};
+			if let Some(at) = found {
+				return Some(i * PAGE + from + at - self.skip);
+			}
+		}
+		None
 	}
 
 	/// Runs `f` on every line, oldest first; `f` says whether it changed the
@@ -504,7 +523,7 @@ impl Scrollback {
 
 	/// Puts `older` before these lines.
 	pub(crate) fn prepend(&mut self, mut older: Self) {
-		for line in self.take_all() {
+		for line in std::mem::take(self).into_lines() {
 			older.push_back(line);
 		}
 		*self = older;
@@ -522,6 +541,20 @@ mod tests {
 		l.cells_mut()[0].set_ch(char::from(b'0' + u8::try_from(n % 10).unwrap_or(0)));
 		l.wrapped = n.is_multiple_of(3);
 		l
+	}
+
+	/// Every line of `sb`, oldest first.
+	fn lines(sb: Scrollback) -> Vec<Line> {
+		sb.into_lines().collect()
+	}
+
+	/// A scrollback holding `lines`, oldest first.
+	fn of(lines: Vec<Line>) -> Scrollback {
+		let mut sb = Scrollback::new();
+		for line in lines {
+			sb.push_back(line);
+		}
+		sb
 	}
 
 	#[test]
@@ -561,9 +594,9 @@ mod tests {
 		}
 		let mut w = Writer::default();
 		sb.save(&mut w);
-		let mut restored = Scrollback::restore(&mut Reader::new(&w.0)).expect("restores");
-		assert_eq!(restored.take_all(), Vec::from(model.clone()));
-		assert_eq!(sb.take_all(), Vec::from(model));
+		let restored = Scrollback::restore(&mut Reader::new(&w.0)).expect("restores");
+		assert_eq!(lines(restored), Vec::from(model.clone()));
+		assert_eq!(lines(sb), Vec::from(model));
 	}
 
 	#[test]
@@ -595,7 +628,7 @@ mod tests {
 			let dropped: Vec<_> = (0..total).map(|_| s.drop_front()).collect();
 			assert_eq!(dropped, expected);
 			let remaining: Vec<_> = (0..(HOT + 2 * PAGE)).map(line).collect();
-			assert_eq!(s.take_all(), remaining);
+			assert_eq!(lines(std::mem::take(s)), remaining);
 		}
 	}
 
@@ -613,7 +646,7 @@ mod tests {
 		let packed = |s: &Scrollback| s.pages.iter().all(|p| p.lines.get().is_none());
 		let mut seen = Vec::new();
 		restored.scan(|l| seen.push(l.clone()));
-		let all = sb.take_all();
+		let all = lines(sb);
 		assert_eq!(seen, all);
 		assert!(packed(&restored));
 		assert!(restored.pages.iter().all(|p| p.anchors.is_some()), "scanning learns anchors");
@@ -629,7 +662,7 @@ mod tests {
 		assert!(packed(&restored), "anchors are known without unpacking");
 		assert_eq!(dropped[PAGE + 3], SurfaceId::new(5));
 		let flipped: Vec<bool> = all[PAGE + 4..].iter().map(|l| !l.wrapped).collect();
-		let wrapped: Vec<bool> = restored.take_all().iter().map(|l| l.wrapped).collect();
+		let wrapped: Vec<bool> = restored.into_lines().map(|l| l.wrapped).collect();
 		assert_eq!(wrapped, flipped);
 	}
 
@@ -648,7 +681,32 @@ mod tests {
 			(0, 0, 0, 0)
 		);
 		sb.push_back(line(1));
-		assert_eq!(sb.take_all(), vec![line(1)]);
+		assert_eq!(lines(sb), vec![line(1)]);
+	}
+
+	#[test]
+	fn rposition_finds_the_newest_match_past_dropped_lines() {
+		let tag = |n: usize| SurfaceId::new(u32::try_from(n + 1).unwrap_or(1));
+		let total = PAGE * 4 + 9;
+		let mut sb = Scrollback::new();
+		for n in 0..total {
+			let mut l = line(n);
+			l.surface = tag(n);
+			sb.push_back(l);
+		}
+		for _ in 0..5 {
+			sb.drop_front();
+		}
+		let kept: Vec<usize> = (5..total).collect();
+		// The first page past its dropped lines, a later cold page, the
+		// first and last lines of the hot tail.
+		for want in [5, 6, PAGE + 1, PAGE * 3, total - 1] {
+			let at = sb.rposition(|l| l.surface == tag(want));
+			assert_eq!(at, kept.iter().position(|&n| n == want), "line {want}");
+		}
+		assert_eq!(sb.rposition(|l| l.surface == tag(2)), None, "dropped lines are gone");
+		let tenth = |l: &Line| l.surface.is_some_and(|s| s.get().is_multiple_of(10));
+		assert_eq!(sb.rposition(tenth), kept.iter().rposition(|&n| (n + 1).is_multiple_of(10)));
 	}
 
 	#[test]
@@ -667,16 +725,16 @@ mod tests {
 		let mut w = Writer::default();
 		sb.save_within(&mut w, whole.0.len() / 2);
 		assert!(w.0.len() <= whole.0.len() / 2);
-		let mut kept = Scrollback::restore(&mut Reader::new(&w.0)).expect("restores");
-		let all = sb.take_all();
+		let kept = Scrollback::restore(&mut Reader::new(&w.0)).expect("restores");
+		let all = lines(sb);
 		let n = kept.len();
 		assert!(n > HOT + PAGE && n < all.len(), "kept {n} of {}", all.len());
 		assert_eq!((all.len() - n) % PAGE, 0, "whole pages go");
-		assert_eq!(kept.take_all(), all[all.len() - n..].to_vec());
+		assert_eq!(lines(kept), all[all.len() - n..].to_vec());
 		let mut everything = Writer::default();
-		Scrollback::from_lines(all.clone()).save_within(&mut everything, usize::MAX);
-		let mut restored = Scrollback::restore(&mut Reader::new(&everything.0)).expect("restores");
-		assert_eq!(restored.take_all(), all);
+		of(all.clone()).save_within(&mut everything, usize::MAX);
+		let restored = Scrollback::restore(&mut Reader::new(&everything.0)).expect("restores");
+		assert_eq!(lines(restored), all);
 	}
 
 	#[test]
@@ -685,9 +743,9 @@ mod tests {
 		for n in 0..=(PAGE * 2) {
 			older.push_back(line(n));
 		}
-		let mut newer = Scrollback::from_lines(vec![line(7), line(8)]);
+		let mut newer = of(vec![line(7), line(8)]);
 		newer.prepend(older);
-		let all = newer.take_all();
+		let all = lines(newer);
 		assert_eq!(all.len(), PAGE * 2 + 3);
 		assert_eq!(all[0], line(0));
 		assert_eq!(all[all.len() - 1], line(8));

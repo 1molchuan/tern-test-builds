@@ -12,13 +12,15 @@
 //! background color of the old content, and widening extends the last cell's
 //! background to the edge.
 //!
-//! # What the screen integrator must do around [`reflow`]
+//! # What the screen integrator must do around [`Reflow`]
 //!
-//! * Pass the scrollback (oldest first) followed by the grid rows, and split
-//!   the result the same way: the last `height` rows are the new grid, the rest
-//!   is the new scrollback, and if fewer than `height` rows come back the grid
+//! * Push the scrollback (oldest first) followed by the grid rows, a row at a
+//!   time, so a long scrollback is never held unpacked whole, and split the
+//!   output the same way: the last `height` rows are the new grid, the rest
+//!   is the new scrollback, and if fewer than `height` rows come out the grid
 //!   is padded with blank rows at the bottom (the reflow drops the blank rows
-//!   below the content). The rows come back always `cols` cells wide.
+//!   below the content, [`content_end`]). The rows come out always `cols`
+//!   cells wide.
 //! * Then clamp every tracked point: rows to the new height (a row equal to the
 //!   result length means the point was below the content), columns to `cols -
 //!   1`.
@@ -44,17 +46,32 @@ use crate::{
 	surface::SurfaceId,
 };
 
-/// Rewraps `lines` to `cols` columns, returning the reflowed rows.
+/// Where a [`Reflow`] writes its rows, oldest first, as each is finished: the
+/// screen sends all but the newest straight into its new scrollback.
+pub(crate) trait Output {
+	/// Rows written so far.
+	fn len(&self) -> usize;
+	/// Appends a finished row.
+	fn push(&mut self, line: Line);
+	/// Gives the written row `index` the prompt bar `bar` unless it has one: a
+	/// bar arriving on a continuation row goes to the first row of its logical
+	/// line, which may have been written already.
+	fn put_bar(&mut self, index: usize, bar: RowBar);
+}
+
+/// Rewraps source rows to `cols` columns as they are pushed, writing the
+/// result to an [`Output`].
 ///
-/// `lines` is the scrollback (oldest first) followed by the grid rows. Each
-/// tracked point in `track` is a `(row, column)` index into `lines` and is
-/// rewritten to its index into the result:
+/// The source rows are the scrollback (oldest first) followed by the grid
+/// rows; only the first `end` of them are copied ([`content_end`]). Each
+/// tracked point in `track` is a `(row, column)` index into the source rows
+/// and is rewritten by [`Reflow::finish`] to its index into the output:
 ///
 /// * points in the reflowed rows land on the cell they were on (a point in the
 ///   trailing blanks of its row lands past that row's last cell, clamped to the
 ///   last column);
 /// * points in the blank rows *below* the content — which are dropped — are
-///   rewritten to row `result.len()`, one past the end, so the caller can put
+///   rewritten to the row one past the output's end, so the caller can put
 ///   the cursor right after the reflowed content (or scroll it into view when
 ///   the grid is full);
 /// * if there is no content at all, a point keeps its row and only the column
@@ -72,48 +89,50 @@ use crate::{
 /// block spanning rows is dropped — this crate reflows a row at a time and has
 /// no scratch buffer for blocks, and keeping a fragment of one would leave the
 /// grid inconsistent. See `unit_width`.
-#[must_use]
-pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usize)]) -> Vec<Line> {
-	let _span = tracing::trace_span!("reflow", lines = lines.len(), cols).entered();
-	let cols = cols.max(1);
-	let mut content_end = content_rows(lines.iter());
-	// blank row that does not continue the row above keeps that row, so a
-	// cursor waiting on a line the shell is about to draw on is not swallowed
-	// by the reflow.
-	for &(row, col) in track.iter() {
-		if col == 0
-			&& row < lines.len()
-			&& (row == 0 || !lines[row - 1].wrapped)
-			&& lines[row]
-				.cells()
-				.first()
-				.is_none_or(|cell| cell.is_blank())
-		{
-			content_end = content_end.max(row + 1);
-		}
+pub(crate) struct Reflow<'a, O: Output> {
+	/// The rows being written.
+	rewrap:       Rewrap<'a, O>,
+	/// Source rows pushed so far.
+	row:          usize,
+	/// Source rows copied; the rest are the blank rows below the content.
+	end:          usize,
+	/// Whether the previous source row continues on the next.
+	prev_wrapped: bool,
+}
+
+impl<'a, O: Output> Reflow<'a, O> {
+	/// A reflow writing `cols`-wide rows to `out`, copying the first `end`
+	/// source rows ([`content_end`]) and tracking every point in `track`.
+	pub(crate) fn new(out: O, cols: usize, track: &'a mut [(usize, usize)], end: usize) -> Self {
+		Self { rewrap: Rewrap::new(out, cols.max(1), track), row: 0, end, prev_wrapped: false }
 	}
 
-	let mut rewrap = Rewrap::new(cols, track);
-	let mut prev_wrapped = false;
-	for (row, line) in lines.iter_mut().enumerate().take(content_end) {
-		if line.surface.is_some() {
+	/// Rewraps the next source row (dropping it past `end`).
+	pub(crate) fn push(&mut self, mut source: Line) {
+		let row = self.row;
+		self.row += 1;
+		if row >= self.end {
+			return;
+		}
+		let rewrap = &mut self.rewrap;
+		let cols = rewrap.cols;
+		if source.surface.is_some() {
 			// A surface anchor ends the row before it and stands alone,
 			// without text; the next source row starts afresh.
-			rewrap.pending = line.prompt;
-			rewrap.pending_surface = line.surface;
+			rewrap.pending = source.prompt;
+			rewrap.pending_surface = source.surface;
 			rewrap.next_row(false);
 			let anchor = (rewrap.out.len(), 0);
 			rewrap.assign_rest(row, anchor);
 			rewrap.pending = Prompt::None;
-			prev_wrapped = false;
-			continue;
+			self.prev_wrapped = false;
+			return;
 		}
 		// A row that continues the one above carries on in the row being
 		// filled; otherwise this row starts a fresh one.
-		let newline = !prev_wrapped;
-		prev_wrapped = line.wrapped;
-		let x_limit = limit(line);
-		let mut source = std::mem::take(line);
+		let newline = !self.prev_wrapped;
+		self.prev_wrapped = source.wrapped;
+		let x_limit = limit(&source);
 		rewrap.pending = source.prompt;
 		if newline {
 			rewrap.next_row(false);
@@ -161,27 +180,51 @@ pub(crate) fn reflow(mut lines: Vec<Line>, cols: usize, track: &mut [(usize, usi
 		rewrap.assign_rest(row, anchor);
 		rewrap.pending = Prompt::None;
 	}
-	rewrap.finish(content_end)
+
+	/// Completes the last row and rewrites the tracked points (see
+	/// [`Reflow`]), handing the output back.
+	pub(crate) fn finish(self) -> O {
+		self.rewrap.finish(self.end)
+	}
 }
 
-/// The number of leading rows of `lines` that hold content.
-///
-/// Everything after the last row that has a cell with a character is blank and
-/// row as empty when every cell has no character, whatever its background, so
-/// a row of colored blanks is empty too).
+/// How many leading source rows a [`Reflow`] copies: the first `content`
+/// (through the last row holding content, see [`content_rows`]), and through
+/// any blank row a tracked point waits at column 0 of when that row does not
+/// cursor waiting on a line the shell is about to draw on is not swallowed by
 #[must_use]
-pub(crate) fn content_rows<'a>(
-	lines: impl DoubleEndedIterator<Item = &'a Line> + ExactSizeIterator,
+pub(crate) fn content_end<'l>(
+	content: usize,
+	track: &[(usize, usize)],
+	row: impl Fn(usize) -> Option<&'l Line>,
 ) -> usize {
-	for (row, line) in lines.enumerate().rev() {
-		if line.surface.is_some()
-			|| line.bar.is_some()
-			|| line.cells().iter().any(|cell| !cell.is_blank())
+	let mut end = content;
+	for &(at, col) in track {
+		if col == 0
+			&& let Some(line) = row(at)
+			&& (at == 0 || row(at - 1).is_some_and(|above| !above.wrapped))
+			&& line.cells().first().is_none_or(|cell| cell.is_blank())
 		{
-			return row + 1;
+			end = end.max(at + 1);
 		}
 	}
-	0
+	end
+}
+
+/// Whether `line` holds content: a cell with a character, a surface anchor
+/// background).
+#[must_use]
+pub(crate) fn has_content(line: &Line) -> bool {
+	line.surface.is_some() || line.bar.is_some() || line.cells().iter().any(|cell| !cell.is_blank())
+}
+
+/// The number of leading rows of `lines` that hold content ([`has_content`]):
+/// everything after is blank and dropped by a [`Reflow`].
+#[must_use]
+pub(crate) fn content_rows<'a>(
+	mut lines: impl DoubleEndedIterator<Item = &'a Line> + ExactSizeIterator,
+) -> usize {
+	lines.rposition(has_content).map_or(0, |row| row + 1)
 }
 
 /// How many cells of `line` take part in the reflow.
@@ -234,11 +277,11 @@ fn unit_width(cells: &[Cell], at: usize) -> usize {
 }
 
 /// A reflow in progress, writing fresh `cols`-wide rows.
-struct Rewrap<'a> {
+struct Rewrap<'a, O: Output> {
 	/// Columns of every row produced.
 	cols:            usize,
 	/// Destination rows completed so far, oldest first.
-	out:             Vec<Line>,
+	out:             O,
 	/// The destination row being filled (its cells and their continuation
 	/// text; the row's other fields are set when it is taken).
 	row:             Line,
@@ -262,13 +305,14 @@ struct Rewrap<'a> {
 	dest:            Vec<Option<(usize, usize)>>,
 }
 
-impl<'a> Rewrap<'a> {
-	/// A reflow writing `cols`-wide rows, tracking every point in `track`.
-	fn new(cols: usize, track: &'a mut [(usize, usize)]) -> Self {
+impl<'a, O: Output> Rewrap<'a, O> {
+	/// A reflow writing `cols`-wide rows to `out`, tracking every point in
+	/// `track`.
+	fn new(out: O, cols: usize, track: &'a mut [(usize, usize)]) -> Self {
 		let dest = vec![None; track.len()];
 		Self {
 			cols,
-			out: Vec::new(),
+			out,
 			row: Line::from_cells(Vec::with_capacity(cols)),
 			started: false,
 			mark: Prompt::None,
@@ -298,12 +342,11 @@ impl<'a> Rewrap<'a> {
 	/// Puts a source row's prompt bar on the first row of its logical line,
 	/// unless that row has one already.
 	fn put_bar(&mut self, bar: Option<RowBar>) {
-		let slot = match self.out.get_mut(self.first) {
-			Some(line) => &mut line.bar,
-			None => &mut self.bar,
-		};
-		if slot.is_none() {
-			*slot = bar;
+		let Some(bar) = bar else { return };
+		if self.first < self.out.len() {
+			self.out.put_bar(self.first, bar);
+		} else if self.bar.is_none() {
+			self.bar = Some(bar);
 		}
 	}
 
@@ -321,7 +364,7 @@ impl<'a> Rewrap<'a> {
 	}
 
 	/// Completes the last row and rewrites `track` with the new positions.
-	fn finish(mut self, content_end: usize) -> Vec<Line> {
+	fn finish(mut self, content_end: usize) -> O {
 		if self.started {
 			let done = self.take_row(false);
 			self.out.push(done);
@@ -374,6 +417,30 @@ impl<'a> Rewrap<'a> {
 mod tests {
 	use super::*;
 	use crate::cell::{Attrs, Color, Multicell};
+
+	impl Output for Vec<Line> {
+		fn len(&self) -> usize {
+			Self::len(self)
+		}
+
+		fn push(&mut self, line: Line) {
+			Self::push(self, line);
+		}
+
+		fn put_bar(&mut self, index: usize, bar: RowBar) {
+			self[index].bar.get_or_insert(bar);
+		}
+	}
+
+	/// `lines` rewrapped whole.
+	fn reflow(lines: Vec<Line>, cols: usize, track: &mut [(usize, usize)]) -> Vec<Line> {
+		let end = content_end(content_rows(lines.iter()), track, |row| lines.get(row));
+		let mut reflow = Reflow::new(Vec::new(), cols, track, end);
+		for line in lines {
+			reflow.push(line);
+		}
+		reflow.finish()
+	}
 
 	/// The cells of `text`; `世` is two columns wide like any CJK ideograph.
 	fn cells(text: &str) -> Vec<Cell> {

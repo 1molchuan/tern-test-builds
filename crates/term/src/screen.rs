@@ -65,7 +65,8 @@ use crate::{
 	notify::{Notifications, NotifySupport},
 	parser::Parser,
 	pointer::PointerStack,
-	reflow,
+	prompt_bar::RowBar,
+	reflow::{self, Output as _},
 	surface::{SurfaceId, Surfaces},
 	transfer::Transfers,
 };
@@ -867,13 +868,15 @@ impl Screen {
 			(Vec::new(), 0)
 		};
 
-		// The main buffer: scrollback and grid, rewrapped together.
+		// The main buffer: scrollback and grid, rewrapped together, the
+		// scrollback a page at a time so it is never all unpacked.
 		let history_len = self.history.len();
 		let main_grid = self
 			.main_stash
 			.take()
 			.unwrap_or_else(|| std::mem::take(&mut self.grid));
-		let content_before = history_len + reflow::content_rows(main_grid.iter());
+		let grid_content = reflow::content_rows(main_grid.iter());
+		let content_before = history_len + grid_content;
 		let mut track = [
 			// The main savepoint, then the cursor (which is only tracked on
 			// the main screen), then where the source grid begins: kitty keeps
@@ -886,10 +889,25 @@ impl Screen {
 			(history_len + cursor.0, cursor.1),
 			(history_len, 0),
 		];
-		let mut source: Vec<Line> = self.history.take_all();
-		source.extend(main_grid);
-		let mut reflowed = reflow::reflow(source, cols, &mut track);
-		let main_len = reflowed.len();
+		let content = if grid_content > 0 {
+			content_before
+		} else {
+			self.history.rposition(reflow::has_content).map_or(0, |row| row + 1)
+		};
+		let end = reflow::content_end(content, &track, |row| match row.checked_sub(history_len) {
+			Some(row) => main_grid.get(row),
+			None => self.history.get(row),
+		});
+		let mut rewrap = reflow::Reflow::new(Rewrapped::new(rows), cols, &mut track, end);
+		{
+			let _span =
+				tracing::trace_span!("reflow", lines = history_len + main_grid.len(), cols).entered();
+			for line in std::mem::take(&mut self.history).into_lines().chain(main_grid) {
+				rewrap.push(line);
+			}
+		}
+		let mut out = rewrap.finish();
+		let main_len = out.len();
 		// With no scrollback the reflowed rows all belong to the grid; with
 		// one, the row its first cell landed in belongs to the scrollback too
 		// when it already holds scrollback text.
@@ -907,14 +925,17 @@ impl Screen {
 			content_after: main_len.saturating_sub(grid_start).min(rows),
 		};
 		let split = main_len.saturating_sub(rows).max(grid_start).min(main_len);
-		let mut main_grid = reflowed.split_off(split);
+		let mut main_grid = out.grid_from(split);
+		let Rewrapped { history, surfaces, bars, .. } = out;
 		// The rewrap changes how many lines the scrollback holds, not how
 		// many left it before: absolute numbers keep counting from there, so
 		// `pushed` never falls below the scrollback's length.
-		self.pushed = self.pushed - history_len as u64 + reflowed.len() as u64;
-		self.surface_history_rebuilt(&reflowed);
-		self.bar_history_rebuilt(&reflowed);
-		self.history = scrollback::Scrollback::from_lines(reflowed);
+		self.pushed = self.pushed - history_len as u64 + history.len() as u64;
+		self.history = history;
+		self.surface_history_rebuilt(surfaces);
+		self.bar_history_rebuilt(bars);
+		// Rewrapped narrower, the scrollback can hold more rows than its cap.
+		self.trim_history();
 		main_grid.resize_with(rows, || Line::blank(cols, Color::Default));
 		// A tracked row of the reflow is a row of the whole stream: the grid's
 		// rows start at `grid_start`.
@@ -963,10 +984,10 @@ impl Screen {
 		self.cols = cols;
 		self.rows = rows;
 		if main_active {
-			self.grid = main_grid.into();
+			self.grid = main_grid;
 			self.main_stash = None;
 		} else {
-			self.main_stash = Some(main_grid.into());
+			self.main_stash = Some(main_grid);
 		}
 		self.cursor.row = cursor_row;
 		self.cursor.col = cursor_col;
@@ -1700,7 +1721,7 @@ impl Screen {
 
 /// rows past the new height are dropped from the bottom, blank rows pad the
 /// bottom, and the caller clamps the cursors. Only the alternate screen is
-/// resized this way; the main screen is rewrapped with [`reflow::reflow`].
+/// resized this way; the main screen is rewrapped with [`reflow::Reflow`].
 fn fit_grid(lines: &mut VecDeque<Line>, cols: usize, rows: usize) -> Fitted {
 	for line in lines.iter_mut() {
 		line.fit(cols);
@@ -1717,6 +1738,93 @@ struct Fitted {
 	content_before: usize,
 	/// Rows holding content after the resize.
 	content_after:  usize,
+}
+
+/// The main screen's rows as a resize rewraps them ([`reflow::Reflow`]):
+/// the newest `keep` (the new height) wait in `grid`, which takes its rows
+/// from the end once the rewrap is done; older ones go straight into the new
+/// scrollback, trimmed like any row scrolling off ([`Screen::push_history`]),
+/// so the rewrapped scrollback is packed as it grows rather than held whole.
+struct Rewrapped {
+	/// The new scrollback.
+	history:  scrollback::Scrollback,
+	/// The newest rows, at most `keep`.
+	grid:     VecDeque<Line>,
+	/// Rows `grid` holds at most: the new height.
+	keep:     usize,
+	/// Surfaces anchored in `history`: (index, surface), oldest first.
+	surfaces: Vec<(usize, SurfaceId)>,
+	/// Prompt bars in `history`: (index, bar), oldest first.
+	bars:     Vec<(usize, RowBar)>,
+}
+
+impl Rewrapped {
+	/// No rows yet, the newest `keep` to be kept for the grid.
+	fn new(keep: usize) -> Self {
+		Self {
+			history: scrollback::Scrollback::new(),
+			grid: VecDeque::with_capacity(keep + 1),
+			keep,
+			surfaces: Vec::new(),
+			bars: Vec::new(),
+		}
+	}
+
+	/// Moves a row into the scrollback, noting its surface and bar.
+	fn retire(&mut self, mut line: Line) {
+		line.truncate(line.content_len());
+		let at = self.history.len();
+		if let Some(key) = line.surface {
+			self.surfaces.push((at, key));
+		}
+		if let Some(bar) = &line.bar {
+			self.bars.push((at, bar.clone()));
+		}
+		self.history.push_back(line);
+	}
+
+	/// The grid: the rows from `at` on, those before it joining the
+	/// scrollback.
+	fn grid_from(&mut self, at: usize) -> VecDeque<Line> {
+		while self.history.len() < at
+			&& let Some(line) = self.grid.pop_front()
+		{
+			self.retire(line);
+		}
+		std::mem::take(&mut self.grid)
+	}
+}
+
+impl reflow::Output for Rewrapped {
+	fn len(&self) -> usize {
+		self.history.len() + self.grid.len()
+	}
+
+	fn push(&mut self, line: Line) {
+		self.grid.push_back(line);
+		if self.grid.len() > self.keep
+			&& let Some(oldest) = self.grid.pop_front()
+		{
+			self.retire(oldest);
+		}
+	}
+
+	fn put_bar(&mut self, index: usize, bar: RowBar) {
+		if let Some(at) = index.checked_sub(self.history.len()) {
+			if let Some(line) = self.grid.get_mut(at) {
+				line.bar.get_or_insert(bar);
+			}
+			return;
+		}
+		// Only the first row of a logical line takes a bar, and the rows
+		// retired after it continue that line: `bars` stays in order.
+		if let Some(line) = self.history.get_mut(index)
+			&& line.bar.is_none()
+		{
+			line.bar = Some(bar.clone());
+			self.bars.push((index, bar));
+		}
+	}
 }
 
 /// `rows` blank lines of `cols` cells.
@@ -2021,6 +2129,22 @@ mod tests {
 		assert_eq!(s.history_len(), 50);
 		s.scroll_display(i32::MAX);
 		assert_eq!(text(&s, 0), "49");
+	}
+
+	#[test]
+	fn rewrapping_narrower_keeps_the_scrollback_within_its_cap() {
+		let config = Config { scrollback_lines: 50, ..Config::default() };
+		let mut s = Screen::with_config(8, 2, config);
+		for i in 0..100 {
+			s.feed(format!("line {i}\r\n").as_bytes());
+		}
+		assert_eq!(s.history_len(), 50);
+		// Every line takes two rows four columns wide: the newest rows stay.
+		s.resize(4, 2);
+		assert_eq!(s.history_len(), 50);
+		assert_eq!(rows(&s), [" 99", ""]);
+		s.scroll_display(i32::MAX);
+		assert_eq!(rows(&s), [" 74", "line"]);
 	}
 
 	#[test]
