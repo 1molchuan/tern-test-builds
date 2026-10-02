@@ -215,7 +215,10 @@ impl TabOrientation {
 	}
 }
 
-/// What the window's surfaces are made of (Change interface style).
+/// What the window's surfaces are made of (Change interface style). In the
+/// dark, Clear and Solid also make the floating chrome (palette, dialogs,
+/// omp's composer) flat, and Liquid Glass keeps it frosted
+/// (`styles/style.css`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Material {
 	/// Liquid Glass: translucent page and panel over the window's
@@ -226,8 +229,7 @@ pub enum Material {
 	/// the default.
 	#[default]
 	Clear,
-	/// Solid system colors: opaque kit surfaces paint over the material, and
-	/// in the dark the floating chrome is flat (`styles/style.css`).
+	/// Solid system colors: opaque kit surfaces paint over the material.
 	Solid,
 }
 

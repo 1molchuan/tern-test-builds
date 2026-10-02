@@ -403,8 +403,6 @@ struct Edit {
 ///   `specialStateColor` design.
 /// - merman's root `background-color:white` is dropped; the page's card shows
 ///   through.
-/// - Dark accent nodes get the page's permanent glow (L565) as a `filter`
-///   attribute; usvg ignores `filter` in stylesheets.
 /// - Fallback label lines move onto Chrome's HTML baseline
 ///   ([`labels::snap_fallback_baseline`]).
 fn restyle(mut svg: String, theme: Theme) -> Result<Diagram, Error> {
@@ -435,14 +433,6 @@ fn restyle(mut svg: String, theme: Theme) -> Result<Diagram, Error> {
 					if let Some(radius) = corner_radius(node) {
 						set_attribute(&svg, node, "rx", radius, &mut edits);
 						set_attribute(&svg, node, "ry", radius, &mut edits);
-					}
-					if let Some(glow) = config::accent_glow(theme)
-						&& node
-							.ancestors()
-							.skip(1)
-							.any(|g| has_class(g, "node") && has_class(g, "accent"))
-					{
-						set_attribute(&svg, node, "filter", glow, &mut edits);
 					}
 				},
 				"path" if has_class(node, "flowchart-link") => {

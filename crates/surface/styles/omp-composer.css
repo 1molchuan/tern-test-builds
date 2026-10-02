@@ -35,7 +35,8 @@
 [data-theme=dark] .sf-col[data-role="omp.editor.bash"]{box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
 [data-theme=dark] .sf-col[data-role="omp.editor.python"]{box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
 /* a running turn (the bar's `tone:"pending"`): the ring brightens toward the
-   live tint and a soft halo comes up; mode stripes keep their edge */
+   live tint and a soft halo comes up (the dark keeps only the ring: a tinted
+   bloom on a dark surface reads as haze); mode stripes keep their edge */
 .sf-col[data-role="omp.editor"],.sf-col[data-role^="omp.editor."]{transition:box-shadow .3s var(--ease)}
 .sf-col[data-role^="omp.editor"][data-tone=pending]{
   box-shadow:0 0 0 1px rgba(var(--tc),.38),0 0 0 4px rgba(var(--tc),.06),0 18px 50px -14px rgba(0,0,0,.28),0 0 32px -12px rgba(var(--tc),.4),inset 0 1px 0 var(--glass-hi)}
@@ -44,11 +45,11 @@
 .sf-col[data-role="omp.editor.python"][data-tone=pending]{
   box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px rgba(var(--tc),.38),0 0 0 4px rgba(var(--tc),.06),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
 [data-theme=dark] .sf-col[data-role^="omp.editor"][data-tone=pending]{
-  box-shadow:0 0 0 1px rgba(var(--tc),.46),0 0 0 4px rgba(var(--tc),.07),0 24px 60px -16px rgba(0,0,0,.75),0 0 90px -34px rgba(var(--tc),.55),inset 0 1px 0 var(--glass-hi)}
+  box-shadow:0 0 0 1px rgba(var(--tc),.42),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
 [data-theme=dark] .sf-col[data-role="omp.editor.bash"][data-tone=pending]{
-  box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px rgba(var(--tc),.46),0 0 0 4px rgba(var(--tc),.07),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
+  box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px rgba(var(--tc),.42),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
 [data-theme=dark] .sf-col[data-role="omp.editor.python"][data-tone=pending]{
-  box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px rgba(var(--tc),.46),0 0 0 4px rgba(var(--tc),.07),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
+  box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px rgba(var(--tc),.42),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
 
 /* context: a 1px line along the bar's top edge, the whole window wide, that
    fills with usage (the share past the speculation point in its part's

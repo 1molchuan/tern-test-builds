@@ -30,7 +30,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Removed ambient radial background in dark mode for the shell layer
 - Disabled browser overlays while git dialogs or peeks are active
 - Calmed the dark appearance: the palette, dialogs and omp's composer lost their accent glow and tinted edges, and surfaces step lighter as they rise
-- Made the Solid material flatten the dark appearance's floating chrome: the palette, dialogs and composer turn opaque, edged by hairlines, without blur
+- Made the dark appearance's floating chrome flat under the Clear (default) and Solid materials: the palette, dialogs and composer turn opaque, edged by hairlines, without blur; Liquid Glass keeps them frosted
+- Dropped the glow around omp's composer while a turn runs in the dark: the tinted ring stays
 
 ## 0.2.8
 

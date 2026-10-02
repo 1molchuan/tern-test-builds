@@ -80,64 +80,66 @@ const LIGHT: &[(&str, &str)] = &[
 	("altBackground", "#f7f8fa"),
 ];
 
-/// `THEMES.dark` (L1226-1238), minus `fontFamily`/`darkMode`.
+/// `THEMES.dark` (L1226-1238), minus `fontFamily`/`darkMode`, with the
+/// surfaces lifted onto the kit's dark card (`crates/kit/styles/theme.css`):
+/// nodes a step above it, clusters a step below.
 const DARK: &[(&str, &str)] = &[
 	("fontSize", FONT_SIZE),
-	("background", "#0f0f10"),
-	("primaryColor", "#131315"),
+	("background", "#161619"),
+	("primaryColor", "#1b1b1f"),
 	("primaryTextColor", "#ededed"),
 	("primaryBorderColor", "#3a3b40"),
-	("secondaryColor", "#17181b"),
+	("secondaryColor", "#1e1f22"),
 	("secondaryBorderColor", "#34353a"),
 	("secondaryTextColor", "#ededed"),
-	("tertiaryColor", "#111113"),
+	("tertiaryColor", "#18181b"),
 	("tertiaryBorderColor", "#2c2d31"),
 	("tertiaryTextColor", "#ededed"),
 	("lineColor", "#6b6e77"),
 	("textColor", "#b8b9bd"),
-	("mainBkg", "#131315"),
+	("mainBkg", "#1b1b1f"),
 	("nodeBorder", "#3a3b40"),
-	("clusterBkg", "#0c0c0d"),
+	("clusterBkg", "#121214"),
 	("clusterBorder", "#2a2b2f"),
 	("titleColor", "#8f9097"),
-	("edgeLabelBackground", "#0f0f10"),
-	("actorBkg", "#131315"),
+	("edgeLabelBackground", "#161619"),
+	("actorBkg", "#1b1b1f"),
 	("actorBorder", "#3a3b40"),
 	("actorTextColor", "#ededed"),
 	("actorLineColor", "#2e2f33"),
 	("signalColor", "#8a8c94"),
 	("signalTextColor", "#ededed"),
-	("labelBoxBkgColor", "#17181b"),
+	("labelBoxBkgColor", "#1e1f22"),
 	("labelBoxBorderColor", "#34353a"),
 	("labelTextColor", "#b8b9bd"),
 	("loopTextColor", "#8f9097"),
-	("noteBkgColor", "#17181b"),
+	("noteBkgColor", "#1e1f22"),
 	("noteBorderColor", "#34353a"),
 	("noteTextColor", "#b8b9bd"),
 	("activationBkgColor", "#10203f"),
 	("activationBorderColor", "#3b6cff"),
-	("sequenceNumberColor", "#0a0a0a"),
-	("stateBkg", "#131315"),
+	("sequenceNumberColor", "#08080a"),
+	("stateBkg", "#1b1b1f"),
 	("stateBorder", "#3a3b40"),
 	("transitionColor", "#6b6e77"),
 	("transitionLabelColor", "#8f9097"),
 	("specialStateColor", "#b8b9bd"),
-	("compositeBackground", "#0c0c0d"),
-	("altBackground", "#111113"),
+	("compositeBackground", "#121214"),
+	("altBackground", "#18181b"),
 ];
 
 /// Page tokens the `.mmd svg` overrides read through `var(...)`.
 struct Tokens {
-	/// `--t3` (light L18, dark L53): tertiary text.
+	/// `--t3` (light L18; dark: the kit's): tertiary text.
 	t3:   &'static str,
-	/// `--card` (light L16, dark L51): the surface diagrams sit on.
+	/// `--card` (light L16; dark: the kit's): the surface diagrams sit on.
 	card: &'static str,
 }
 
 const fn tokens(theme: Theme) -> Tokens {
 	match theme {
 		Theme::Light => Tokens { t3: "#8a8c94", card: "#ffffff" },
-		Theme::Dark => Tokens { t3: "#757575", card: "#0f0f10" },
+		Theme::Dark => Tokens { t3: "#7c7c84", card: "#161619" },
 	}
 }
 
@@ -250,16 +252,6 @@ pub fn page_css() -> String {
 		 rect{{rx:8px;ry:8px}}marker path{{stroke:none}}.loopLine{{stroke-dasharray:2 \
 		 3}}.transition{{stroke-dasharray:2 3}}text{{letter-spacing:{LETTER_SPACING_PX}px}}"
 	)
-}
-
-/// L565: the permanent glow on accent nodes in the dark theme. The light
-/// theme's `nodeGlow` animation (L564, L566) ends at `filter:none`, so the
-/// settled frame has none.
-pub const fn accent_glow(theme: Theme) -> Option<&'static str> {
-	match theme {
-		Theme::Light => None,
-		Theme::Dark => Some("drop-shadow(0 0 8px rgba(68,150,255,.45))"),
-	}
 }
 
 /// `themed()` (L1241): agent-written sources declare a light-tinted

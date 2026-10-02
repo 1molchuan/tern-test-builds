@@ -811,7 +811,7 @@ const fn style_detail(option: StyleOption) -> &'static str {
 		StyleOption::Layout(Layout::Tiles) => "every pane its own card",
 		StyleOption::Layout(Layout::Studio) => "tab pills in the titlebar, a header on every pane",
 		StyleOption::Material(Material::Glass) => "translucent, the desktop shows through",
-		StyleOption::Material(Material::Clear) => "the desktop blurred, without the system tint",
+		StyleOption::Material(Material::Clear) => "the desktop blurred, flat chrome in the dark",
 		StyleOption::Material(Material::Solid) => "opaque system colors, flat chrome in the dark",
 		StyleOption::Density(Density::Islands) => "padded pane cards with a gutter",
 		StyleOption::Density(Density::Compact) => "flush panes, hairline dividers",
