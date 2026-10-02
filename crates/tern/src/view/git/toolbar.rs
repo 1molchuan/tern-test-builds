@@ -18,6 +18,8 @@ use crate::view::Tern;
 /// Mounted toolbar refs.
 #[derive(Clone, Debug, Default)]
 pub struct Toolbar {
+	/// Back to the repository the block showed before (hidden when none).
+	back:    NodeId,
 	/// The branch button.
 	branch:  NodeId,
 	/// Fetch.
@@ -39,6 +41,8 @@ pub struct Toolbar {
 /// What the branch button and the counts show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Tools {
+	/// The repository Back returns to (its name).
+	back: Option<String>,
 	/// HEAD's label and whether detached.
 	head: Option<(String, bool)>,
 	/// Ahead / behind the upstream.
@@ -64,6 +68,8 @@ pub fn mount(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, host =>
 		<div class="gb-tb-root" style="display:contents">
+			<button ref=back class="icon-btn gb-tb gone" aria-label="Back"
+				on:click={move |app: &mut Tern, _| super::back(app, id)}><i:back/></button>
 			<button ref=branch class="gb-tb-branch" title="Switch branch"
 				on:click={move |app: &mut Tern, _| act(app, id, super::palette::branches)}/>
 			<div class="gb-grp" role="group" aria-label="Sync">
@@ -95,6 +101,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 		</div>
 	);
 	let toolbar = Toolbar {
+		back:    r.back,
 		branch:  r.branch,
 		fetch:   r.fetch,
 		pull:    r.pull,
@@ -121,7 +128,12 @@ fn tools(app: &Tern, id: u64) -> Tools {
 		.map_or((0, 0), |b| (b.ahead, b.behind));
 	let busy = repo.map_or_else(Vec::new, |r| r.running.iter().map(|p| p.label.clone()).collect());
 	let undo = repo.map_or((false, false), |r| (!r.undo.is_empty(), !r.redo.is_empty()));
-	Tools { head, ab, busy, undo }
+	let back = app
+		.session
+		.pane(id)
+		.and_then(|p| p.git()?.back.last())
+		.map(|root| root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned()));
+	Tools { back, head, ab, busy, undo }
 }
 
 /// Syncs git block `id`'s branch, counts and states.
@@ -134,6 +146,10 @@ pub fn sync(app: &mut Tern, id: u64) {
 		return;
 	}
 	let ui = &mut app.ui;
+	ui.toggle_class(t.back, "gone", next.back.is_none());
+	if let Some(name) = &next.back {
+		ui.set_attr(t.back, "title", format!("Back to {name}"));
+	}
 	ui.clear_children(t.branch);
 	ui.toggle_class(t.branch, "gone", next.head.is_none());
 	if let Some((head, detached)) = &next.head {

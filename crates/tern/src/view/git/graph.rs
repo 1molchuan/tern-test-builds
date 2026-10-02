@@ -1424,7 +1424,7 @@ fn chip_open(app: &mut Tern, id: u64, chip: &Chip) {
 		ChipKind::Tag => Op::CheckoutDetached(chip.name.clone()),
 		ChipKind::Worktree => {
 			if let Some(path) = worktree_path(app, id, &chip.name) {
-				open_worktree(app, &path);
+				open_worktree(app, id, &path);
 			}
 			return;
 		},
@@ -1447,11 +1447,10 @@ fn worktree_path(app: &Tern, id: u64, name: &str) -> Option<PathBuf> {
 	})
 }
 
-/// Opens a git block on the linked worktree at `path` (or shows the one
-/// open on it).
-fn open_worktree(app: &mut Tern, path: &Path) {
-	super::reveal(app, path);
-	app.render();
+/// Takes git block `id` to the linked worktree at `path`, in place (its
+/// toolbar's Back returns).
+fn open_worktree(app: &mut Tern, id: u64, path: &Path) {
+	super::navigate(app, id, path);
 }
 
 /// Right-click on a chip in git block `id`: the ref's menu.
@@ -1474,7 +1473,7 @@ fn chip_menu(app: &mut Tern, id: u64, chip: &Chip, x: f32, y: f32) {
 			let items = vec![
 				MenuItem::new("Open worktree")
 					.lead(Icon::Open)
-					.on_click(move |app: &mut Tern| open_worktree(app, &open)),
+					.on_click(move |app: &mut Tern| open_worktree(app, id, &open)),
 				MenuItem::new("Copy path")
 					.lead(Icon::Copy)
 					.on_click(move |app: &mut Tern| {
@@ -1549,7 +1548,7 @@ fn row_click(app: &mut Tern, id: u64, slot: usize, ev: &Event) {
 			app.render();
 		},
 		Some(Target::Wip(None)) => select_wip(app, id),
-		Some(Target::Wip(Some(path))) => open_worktree(app, &path),
+		Some(Target::Wip(Some(path))) => open_worktree(app, id, &path),
 		None => {},
 	}
 }

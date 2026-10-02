@@ -23,11 +23,16 @@ use stencil_git::{
 
 use super::{Body, Pane};
 
-/// What a git block shows: the repository at `root`.
+/// What a git block shows: the repository at `root`, and the ones it
+/// showed before it went there (a linked worktree opened from its graph),
+/// for its Back button.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitBlock {
 	/// The repository's worktree root.
 	pub root: PathBuf,
+	/// Roots shown before, newest last.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub back: Vec<PathBuf>,
 }
 
 impl GitBlock {
@@ -51,6 +56,14 @@ impl Pane {
 	/// A git block's repository.
 	pub const fn git(&self) -> Option<&GitBlock> {
 		match &self.body {
+			Body::Git(block) => Some(block),
+			_ => None,
+		}
+	}
+
+	/// A git block's repository, mutably.
+	pub const fn git_mut(&mut self) -> Option<&mut GitBlock> {
+		match &mut self.body {
 			Body::Git(block) => Some(block),
 			_ => None,
 		}
@@ -79,9 +92,43 @@ impl super::Session {
 	pub fn open_git(&mut self, root: PathBuf) -> u64 {
 		let focus = self.focus_id();
 		let id = self.id();
-		self.panes.push(Pane::git_block(id, GitBlock { root }));
+		self.panes.push(Pane::git_block(id, GitBlock { root, back: Vec::new() }));
 		self.open_beside(focus, id);
 		id
+	}
+
+	/// Takes git block `id` to the repository at `root`, remembering where
+	/// it was for [`Self::git_back`].
+	pub fn navigate_git(&mut self, id: u64, root: PathBuf) {
+		let Some(pane) = self.pane_mut(id) else {
+			return;
+		};
+		let Body::Git(block) = &mut pane.body else {
+			return;
+		};
+		if block.root == root {
+			return;
+		}
+		let was = std::mem::replace(&mut block.root, root.clone());
+		block.back.push(was);
+		pane.cwd = root;
+		self.touch();
+	}
+
+	/// Takes git block `id` back to the repository it showed before.
+	pub fn git_back(&mut self, id: u64) {
+		let Some(pane) = self.pane_mut(id) else {
+			return;
+		};
+		let Body::Git(block) = &mut pane.body else {
+			return;
+		};
+		let Some(root) = block.back.pop() else {
+			return;
+		};
+		block.root = root.clone();
+		pane.cwd = root;
+		self.touch();
 	}
 
 	/// The git blocks of the active tab (in its splits or floating, zoomed

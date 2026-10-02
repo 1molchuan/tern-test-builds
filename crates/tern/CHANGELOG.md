@@ -21,6 +21,9 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Changed git block to focus on pointer down, bringing it to front
+- Changed worktree opening to navigate the current git block in place, preserving back history
+- Changed toolbar Back button visibility to reflect navigation history and show target repository name
 - Updated dark theme visuals by reducing accent glows and tinting across palette, dialogs, and composer
 - Updated Material::Solid description in the style picker to mention flat chrome in dark
 - Added CSS rule to hide toolbar buttons with class 'gone' in the git graph view

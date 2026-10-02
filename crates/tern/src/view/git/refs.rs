@@ -21,7 +21,10 @@
 //! ([`super::refdrag`]); ↑↓ move between them, ⏎ activates. Each section
 //! rebuilds only when its content changes.
 
-use std::{cmp::Ordering, path::PathBuf};
+use std::{
+	cmp::Ordering,
+	path::{Path, PathBuf},
+};
 
 use rustc_hash::FxHashSet;
 use stencil_git::{
@@ -1266,12 +1269,19 @@ fn click(app: &mut Tern, item: &Item) {
 			app.session.repos.with(&root, |repo, _| repo.inspect(target));
 			app.render();
 		},
-		Item::Worktree { path } => {
-			super::reveal(app, path);
-			app.render();
-		},
-		Item::Submodule { path } => {
-			super::reveal(app, &root.join(path));
+		Item::Worktree { path } => go(app, &root, path),
+		Item::Submodule { path } => go(app, &root, &root.join(path)),
+	}
+}
+
+/// Shows the repository at `to` (a worktree or submodule of `from`'s): the
+/// tab's git block on `from` goes there in place (its Back returns), else
+/// a block on it opens.
+fn go(app: &mut Tern, from: &Path, to: &Path) {
+	match super::block_for(app, from) {
+		Some(id) => super::navigate(app, id, to),
+		None => {
+			super::reveal(app, to);
 			app.render();
 		},
 	}

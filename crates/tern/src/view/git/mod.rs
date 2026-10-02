@@ -220,6 +220,14 @@ pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: PathBuf) -> G
 			<div ref=state class="gb-state"/>
 		</div>
 	);
+	// A press anywhere in the block focuses it, as a press on a terminal
+	// grid does (its keys, ⌘W and the focus ring follow).
+	ui.on(r.root, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, _| {
+		if app.session.focus_id() != Some(id) {
+			app.session.focus(id);
+			app.render();
+		}
+	});
 	GitView {
 		id,
 		root,
@@ -265,6 +273,7 @@ fn blocks(app: &Tern) -> Vec<u64> {
 /// syncs every part with its repository, then the window-level parts.
 pub fn sync(app: &mut Tern) {
 	for id in blocks(app) {
+		retarget(app, id);
 		open_repo(app, id);
 		let Some(view) = view(app, id) else {
 			continue;
@@ -304,6 +313,47 @@ fn tab_roots(app: &Tern) -> Vec<PathBuf> {
 		.flatten()
 		.cloned()
 		.collect()
+}
+
+/// Mounts block `id`'s view afresh when its block went to another
+/// repository ([`navigate`], [`back`], another window) since it mounted.
+fn retarget(app: &mut Tern, id: u64) {
+	let (Some(want), Some(view)) = (root(app, id), view(app, id)) else {
+		return;
+	};
+	if view.root == want {
+		return;
+	}
+	let old = view.regions.root;
+	let Some(body) = app.ui.parent(old) else {
+		return;
+	};
+	app.ui.remove(old);
+	let fresh = mount_block(&mut app.ui, body, id, want);
+	// First in the body: the cards and the veil stack over it.
+	let first = app.ui.children(body).first().copied();
+	app.ui.insert_before(body, fresh.regions.root, first);
+	if let Some(view) = view_mut(app, id) {
+		*view = fresh;
+	}
+}
+
+/// Takes git block `id` to the repository at `root` (a linked worktree),
+/// in place; its toolbar's Back returns.
+pub fn navigate(app: &mut Tern, id: u64, root: &Path) {
+	let Ok(root) = app.session.repos.open(root) else {
+		return;
+	};
+	app.session.navigate_git(id, root);
+	app.session.focus(id);
+	app.render();
+}
+
+/// Takes git block `id` back to the repository it showed before
+/// [`navigate`].
+pub fn back(app: &mut Tern, id: u64) {
+	app.session.git_back(id);
+	app.render();
 }
 
 /// Opens block `id`'s repository in the session's repositories unless it

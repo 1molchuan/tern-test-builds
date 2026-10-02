@@ -689,7 +689,7 @@ impl Session {
 			let id = tag(saved.id);
 			let found = old.iter().position(|p| p.id == id);
 			let mut pane = match (found, saved.browser, saved.file, saved.procs, saved.git) {
-				(Some(at), browser, file, procs, _) => {
+				(Some(at), browser, file, procs, git) => {
 					let mut pane = old.swap_remove(at);
 					// Another window's browser block went elsewhere: this one
 					// follows.
@@ -705,6 +705,10 @@ impl Session {
 					// Another window sorted it differently.
 					if let (Some(block), Some(procs)) = (pane.procs_mut(), procs) {
 						*block = procs;
+					}
+					// Another window's git block went to another repository.
+					if let (Some(block), Some(git)) = (pane.git_mut(), git) {
+						*block = git;
 					}
 					pane
 				},
