@@ -21,7 +21,13 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Updated dark theme visuals by reducing accent glows and tinting across palette, dialogs, and composer
+- Updated Material::Solid description in the style picker to mention flat chrome in dark
+- Added CSS rule to hide toolbar buttons with class 'gone' in the git graph view
+- Removed ambient radial background in dark mode for the shell layer
 - Disabled browser overlays while git dialogs or peeks are active
+- Calmed the dark appearance: the palette, dialogs and omp's composer lost their accent glow and tinted edges, and surfaces step lighter as they rise
+- Made the Solid material flatten the dark appearance's floating chrome: the palette, dialogs and composer turn opaque, edged by hairlines, without blur
 
 ## 0.2.8
 

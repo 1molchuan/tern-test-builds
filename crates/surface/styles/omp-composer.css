@@ -12,20 +12,20 @@
   box-shadow:0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi);
   transform-origin:50% 100%;animation:omp-droplet .56s var(--out) both}
 [data-theme=dark] .sf-col[data-role="omp.editor"],[data-theme=dark] .sf-col[data-role^="omp.editor."]{background:rgba(18,18,20,.72);
-  box-shadow:0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),0 0 90px -40px rgba(var(--accent-rgb),.35),inset 0 1px 0 var(--glass-hi)}
-/* specular: a soft highlight across the top, chromatic fringes at the ends in the brand gradient's stops (the theme's) */
+  box-shadow:0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
+/* specular: a soft highlight across the top, chromatic fringes at the ends in the brand gradient's stops (the theme's);
+   the dark keeps only a faint highlight, since tinted light on a dark surface reads as haze */
 .sf-col[data-role="omp.editor"]::before,.sf-col[data-role^="omp.editor."]::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
   background:radial-gradient(120% 90% at 22% -30%,rgba(255,255,255,.55),transparent 55%),
     linear-gradient(90deg,color-mix(in srgb,var(--a1) 6%,transparent),transparent 9%,transparent 91%,color-mix(in srgb,var(--a2) 6%,transparent))}
 [data-theme=dark] .sf-col[data-role="omp.editor"]::before,[data-theme=dark] .sf-col[data-role^="omp.editor."]::before{
-  background:radial-gradient(120% 90% at 22% -30%,rgba(255,255,255,.09),transparent 55%),
-    linear-gradient(90deg,color-mix(in srgb,var(--a1) 8%,transparent),transparent 9%,transparent 91%,color-mix(in srgb,var(--a2) 8%,transparent))}
+  background:radial-gradient(120% 90% at 22% -30%,rgba(255,255,255,.06),transparent 55%)}
 /* rim: the edge catches light */
 .sf-col[data-role="omp.editor"]::after,.sf-col[data-role^="omp.editor."]::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:2;
   background:linear-gradient(180deg,rgba(255,255,255,.95),var(--l1) 36px,var(--l2));
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
 [data-theme=dark] .sf-col[data-role="omp.editor"]::after,[data-theme=dark] .sf-col[data-role^="omp.editor."]::after{
-  background:linear-gradient(180deg,rgba(255,255,255,.24),rgba(255,255,255,.07) 36px,rgba(255,255,255,.05))}
+  background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.06) 36px,rgba(255,255,255,.05))}
 @keyframes omp-droplet{0%{opacity:0;transform:translateY(12px) scale(.9,.72);border-radius:28px}
   55%{opacity:1;transform:translateY(-2px) scale(1.012,1.04)}78%{transform:translateY(0) scale(.996,.99)}100%{transform:none;border-radius:16px}}
 

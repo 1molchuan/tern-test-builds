@@ -72,8 +72,9 @@ html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-
 .ft-t:focus-visible{outline:none;box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb),.45)}
 .ft-tab{position:absolute;z-index:7;top:0;right:0;bottom:0;left:0;display:none;flex-direction:column;min-height:0;outline:none}
 .ft.t-changes .ft-tab.changes,.ft.t-refs .ft-tab.refs{display:flex}
+/* opacity as well: rows set their twisties visible, which visibility alone would let through */
 .ft.t-changes .ft-body,.ft.t-changes .ft-sticky,.ft.t-changes .ft-ta,.ft.t-changes .ft-state,
-.ft.t-refs .ft-body,.ft.t-refs .ft-sticky,.ft.t-refs .ft-ta,.ft.t-refs .ft-state{visibility:hidden}
+.ft.t-refs .ft-body,.ft.t-refs .ft-sticky,.ft.t-refs .ft-ta,.ft.t-refs .ft-state{visibility:hidden;opacity:0;pointer-events:none}
 .ft.t-changes .ft-filter,.ft.t-refs .ft-filter,.ft.t-changes .ft-rv,.ft.t-refs .ft-rv{display:none}
 
 /* ---------- footer: git part · meta, a status line under the tree (hidden when both are empty) */

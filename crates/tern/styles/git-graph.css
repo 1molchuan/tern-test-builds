@@ -258,6 +258,7 @@ html.glass .gb.gb-swiping .kd{background:var(--panel)}
 .gb-tb .ico{width:13px;height:13px}
 .gb-tb:hover{background:var(--l1);color:var(--t1)}
 .gb-tb[disabled]{opacity:.35;pointer-events:none}
+.gb-tb.gone{display:none}
 .gb-tb.sy{width:auto;min-width:22px;padding:0 4px;display:inline-flex;align-items:center;gap:3px;font:500 10.5px/1 var(--mono)}
 .gb-tb.sy .n{color:var(--accent-ink)}
 .gb-tb.sy.chev{width:12px;min-width:0;padding:0;margin-left:-4px}

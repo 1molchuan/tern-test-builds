@@ -4,6 +4,7 @@
 #pal[hidden]{display:none}
 @keyframes fadeIn{from{opacity:0}}
 .cmdk{position:absolute;left:50%;top:13vh;width:min(640px,calc(100vw - 48px));transform:translateX(-50%);border-radius:16px;overflow:hidden;background:var(--pop-bg);-webkit-backdrop-filter:blur(32px) saturate(190%);backdrop-filter:blur(32px) saturate(190%);box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.45),0 0 120px -40px rgba(var(--accent-rgb),.35);animation:cmdkIn .28s var(--out)}
+[data-theme=dark] .cmdk{box-shadow:0 0 0 1px var(--l2),inset 0 1px 0 var(--glass-hi),0 40px 100px -24px rgba(0,0,0,.6)}
 @keyframes cmdkIn{from{opacity:0;transform:translateX(-50%) scale(.97)}}
 .ck-top{display:flex;align-items:center;gap:10px;padding:0 16px;height:56px;border-bottom:1px solid var(--l1)}
 .ck-top .ico{color:var(--t3)}

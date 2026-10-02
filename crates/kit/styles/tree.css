@@ -36,7 +36,7 @@
 
 /* docked pane: the tree as a flush pane inside #panel */
 .tree-pane{width:232px;flex:none;display:flex;flex-direction:column;min-height:0;background:var(--raise);box-shadow:inset -1px 0 0 var(--l2);transition:margin-left .45s var(--out)}
-[data-theme=dark] .tree-pane{background:#0d0d0f}
+[data-theme=dark] .tree-pane{background:var(--panel)}
 .tree-filter{height:40px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px 0 13px;color:var(--t4);box-shadow:inset 0 -1px 0 var(--l1)}
 .tree-filter .ico{width:13px;height:13px}
 .tree-filter input{all:unset;flex:1;min-width:0;font-size:12.5px;color:var(--t1);cursor:text}

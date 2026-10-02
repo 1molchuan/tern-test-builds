@@ -226,7 +226,8 @@ pub enum Material {
 	/// the default.
 	#[default]
 	Clear,
-	/// Solid system colors: opaque kit surfaces paint over the material.
+	/// Solid system colors: opaque kit surfaces paint over the material, and
+	/// in the dark the floating chrome is flat (`styles/style.css`).
 	Solid,
 }
 
