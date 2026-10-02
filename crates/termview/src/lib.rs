@@ -7,7 +7,11 @@
 //! 256-color and truecolor exact), and rows are reshaped only when their
 //! runs change. Over it sit a cursor in the program's shape (block, beam,
 //! underline) that blinks while focused and turns hollow when not, and a
-//! visually hidden `<textarea>` at the cursor that owns keyboard focus.
+//! visually hidden `<textarea>` at the cursor that owns keyboard focus. An
+//! IME composition is drawn inline (`compose.rs`): the marked text in the
+//! cells from the cursor, underlined, in the grid's face and colors, the
+//! cursor and the textarea (where the system anchors its candidate window)
+//! at the IME's caret in it.
 //! Kitty graphics placements paint with the cells (`images.rs`: under the
 //! text for a negative z-index, over it otherwise; Unicode placeholder cells
 //! blank, their image showing through), animations stepped by
@@ -107,6 +111,7 @@
 //! input; hosts scale them with a CSS `transform`.
 
 mod boxdraw;
+mod compose;
 pub mod contrast;
 mod images;
 mod keys;
@@ -131,19 +136,22 @@ use stencil_term::{
 use stencil_ui::{
 	Event, EventKind, HasUi, KeyPress, Modifiers, NodeId, PointerButton, PointerType, TimerId, Ui,
 	css::{Keyword, Property, Value},
-	gfx, ui,
+	gfx,
+	input::Preedit,
+	ui,
 };
 use web_time::{Duration, Instant};
 
-pub use self::{
-	keys::{Keyboard, OptionAsAlt},
-	prompt::PromptSample,
-};
 use self::{
+	compose::Composition,
 	keys::{Press, press, send_key, term_mods},
 	look::cell_text,
 	paint::{Frame, Row, Source, painter},
 	segments::{Layout, Pos, Span},
+};
+pub use self::{
+	keys::{Keyboard, OptionAsAlt},
+	prompt::PromptSample,
 };
 
 /// The grid stylesheet (`name`, source): palette tokens for both themes,
@@ -376,6 +384,10 @@ struct Caret {
 	shape: CursorShape,
 	/// Its top (px below the cells' origin, as `f32` bits).
 	y:     u32,
+	/// The (row, column) the IME field sits at: the caret of the
+	/// composition drawn inline, else the cursor's cell, shown or hidden
+	/// (full-screen programs park a hidden cursor at their input caret).
+	field: Option<(u16, u16)>,
 }
 
 /// One mounted terminal grid (see the crate docs).
@@ -535,6 +547,9 @@ pub struct Grid {
 	/// The focused surface editor sits in the dock (the program's
 	/// composer): a plain Return in it sends, so it re-locks the tail.
 	composer:      bool,
+	/// The IME composition as last drawn: inline at the terminal cursor
+	/// ([`compose`]), or by the IME field itself at a surface caret.
+	preedit:       Option<Preedit>,
 	/// Predictive local echo for a far-away program ([`predict`]).
 	predict:       predict::Predictor,
 	/// Width reserved at the right edge for a sheet in the layer (px,
@@ -987,16 +1002,31 @@ impl Grid {
 			return;
 		}
 		self.caret_at = caret;
+		// A composition under way moves between the cells and the field:
+		// the next tick draws it again.
+		self.preedit = None;
 		self.place_input(ui);
 	}
 
-	/// Moves the IME field to the surface caret, else the terminal cursor.
+	/// Moves the IME field to the surface caret (as wide as the composition
+	/// it shows there), else the terminal cursor's cell or the caret of the
+	/// composition drawn inline.
 	fn place_input<A: 'static>(&self, ui: &mut Ui<A>) {
 		if let Some([x, y]) = self.caret_at {
-			ui.set_style(self.input, format!("left:{x}px;top:{y}px").as_str());
+			let width = self
+				.preedit
+				.as_ref()
+				.zip(self.metrics)
+				.and_then(|(p, m)| {
+					let cells = Composition::lay_out(p, (0, 0), u16::MAX)?.end;
+					Some(format!(";width:{}px", f32::from(cells).mul_add(m.w, THIN).ceil()))
+				})
+				.unwrap_or_default();
+			ui.set_style(self.input, format!("left:{x}px;top:{y}px{width}").as_str());
 			return;
 		}
-		let (Some(m), Some((r, c))) = (self.metrics, self.caret.as_ref().and_then(|c| c.at)) else {
+		let (Some(m), Some((r, c))) = (self.metrics, self.caret.as_ref().and_then(|c| c.field))
+		else {
 			return;
 		};
 		let (x, y) = (f32::from(c) * m.w, self.row_top(r));
@@ -1192,6 +1222,9 @@ impl Grid {
 			return;
 		};
 		self.lay_out(ui, term, m);
+		let preedit = ui.node(self.input).input.preedit.clone();
+		let recomposed = preedit != self.preedit;
+		self.preedit = preedit;
 		let screen = term.screen();
 		self.predict.cull(screen, ui.now);
 		let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
@@ -1263,6 +1296,38 @@ impl Grid {
 			changed |= row.set(runs);
 			tops.push(top);
 		}
+		// Rows the cursor shows on: whole, in the viewport.
+		let on_view = |tops: &[f32], r: u16| {
+			let top = tops.get(usize::from(r)).copied().unwrap_or(f32::MAX);
+			self.shows(i64::from(r) - offset, top, m.h)
+				&& top >= 0.0
+				&& top + m.h <= px(self.view_h) + 0.5
+		};
+		// An IME composition at the terminal cursor paints over its row's
+		// cells as a row of its own, last: (row, end column, caret column).
+		let guessed = self.predict.cursor().filter(|_| offset == 0);
+		let composition = self
+			.preedit
+			.as_ref()
+			.filter(|_| self.caret_at.is_none())
+			.and_then(|p| {
+				let (r, c) = guessed.or_else(|| screen.cursor_cell())?;
+				Composition::lay_out(p, (r, c), screen.cols())
+			})
+			.filter(|c| on_view(&tops, c.row));
+		let cursor = guessed
+			.or_else(|| screen.cursor())
+			.filter(|&(r, _)| on_view(&tops, r));
+		frame.composed = None;
+		let composed = composition.map(|c| {
+			frame.composed = Some(frame.rows.len());
+			let mut row = Row::default();
+			row.set(c.runs);
+			frame.rows.push(row);
+			tops.push(tops[usize::from(c.row)]);
+			changed = true;
+			(c.row, c.end, c.caret)
+		});
 		if frame.tops != tops {
 			frame.tops = tops;
 			changed = true;
@@ -1287,19 +1352,25 @@ impl Grid {
 			.flatten()
 			.any(|run| run.pen.attrs.contains(stencil_term::Attrs::BLINK));
 		self.blinks = screen.cursor_blink();
-		let guessed = self.predict.cursor().filter(|_| offset == 0);
-		let at = guessed.or_else(|| screen.cursor()).filter(|&(r, _)| {
-			let top = frame.tops.get(usize::from(r)).copied().unwrap_or(f32::MAX);
-			self.shows(i64::from(r) - offset, top, m.h)
-				&& top >= 0.0
-				&& top + m.h <= px(self.view_h) + 0.5
-		});
+		// While composing the cursor sits at the IME's caret in the
+		// composition (after it, as typing would leave it).
+		let at = match composed {
+			Some((r, _, caret)) => screen.cursor().map(|_| (r, caret)),
+			None => cursor,
+		};
 		let (ch, cols) = at
 			.and_then(|(r, c)| {
-				let runs = frame.rows.get(usize::from(r))?.runs.as_deref()?;
+				let row = match composed {
+					Some((_, end, _)) if c < end => frame.composed?,
+					_ => usize::from(r),
+				};
+				let runs = frame.rows.get(row)?.runs.as_deref()?;
 				Some(cell_text(runs, c))
 			})
 			.unwrap_or_default();
+		let field = composed
+			.map(|(r, _, caret)| (r, caret))
+			.or_else(|| guessed.or_else(|| screen.cursor_cell()));
 		let y = at
 			.and_then(|(r, _)| frame.tops.get(usize::from(r)).copied())
 			.unwrap_or(0.0);
@@ -1308,8 +1379,10 @@ impl Grid {
 		self
 			.bars
 			.sync(ui, &bars, f32::from(screen.cols()) * m.w, m.w);
-		let caret = Caret { at, ch, cols: cols.max(1), shape: screen.cursor_shape(), y: y.to_bits() };
-		if self.caret.as_ref() != Some(&caret) {
+		let caret =
+			Caret { at, ch, cols: cols.max(1), shape: screen.cursor_shape(), y: y.to_bits(), field };
+		let moved = self.caret.as_ref() != Some(&caret);
+		if moved {
 			self.epoch = ui.now;
 			if let Some((_, c)) = caret.at {
 				let x = f32::from(c) * m.w;
@@ -1335,6 +1408,8 @@ impl Grid {
 				ui.add_class(self.cursor, "gone");
 			}
 			self.caret = Some(caret);
+		}
+		if moved || recomposed {
 			self.place_input(ui);
 		}
 		let up = if self.layout.segmented() {
@@ -2061,8 +2136,10 @@ impl Grid {
 	}
 
 	/// A frame: follows element resizes (redrawing after one), moves a
-	/// glide on, shows IME composition, reports focus changes to the
-	/// program and blinks the cursor. `window`: the window has key focus.
+	/// glide on, shows IME composition (inline in the cells at the terminal
+	/// cursor, in the IME field at a surface caret), reports focus changes
+	/// to the program and blinks the cursor. `window`: the window has key
+	/// focus.
 	/// Returns whether frames are needed (a glide, or an echo prediction
 	/// awaiting judging); the cursor's next blink and the bar's and the
 	/// chip's timeouts are wake-ups instead
@@ -2075,10 +2152,11 @@ impl Grid {
 	) -> bool {
 		let _span = tracing::trace_span!("grid_tick", id = self.id).entered();
 		self.window = window;
+		let recomposed = ui.node(self.input).input.preedit != self.preedit;
 		if let Some(term) = term {
 			// An overdue echo is judged on a frame, output or not.
 			let judged = self.predict.pending() && self.predict.cull(term.screen(), ui.now);
-			if self.fit(ui, term) || judged {
+			if self.fit(ui, term) || judged || recomposed {
 				self.draw(ui, term);
 			}
 			self.animate(ui, term);
@@ -2087,9 +2165,13 @@ impl Grid {
 			let _ = term.focus(window && self.focused(ui));
 		} else {
 			self.motion.clear();
+			if recomposed {
+				self.preedit.clone_from(&ui.node(self.input).input.preedit);
+				self.place_input(ui);
+			}
 		}
-		let composing = ui.node(self.input).input.preedit.is_some();
-		ui.toggle_class(self.input, "ime", composing);
+		let at_surface = self.preedit.is_some() && self.caret_at.is_some();
+		ui.toggle_class(self.input, "ime", at_surface);
 		let now = ui.now;
 		if self.bar_until > 0.0 && now >= self.bar_until && self.grab.is_none() {
 			self.bar_until = 0.0;

@@ -65,6 +65,10 @@ pub struct Frame {
 	pub hit:         Option<(u16, u16, u16)>,
 	/// Kitty graphics placements, in stacking order.
 	pub pictures:    Vec<Picture>,
+	/// The row in `rows` holding an IME composition, drawn over the cursor
+	/// row ([`crate::compose`]): the cells it covers are cleared to the
+	/// background first, the rest of the row showing around it.
+	pub composed:    Option<usize>,
 }
 
 /// One visible row.
@@ -211,6 +215,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		corrector,
 		hit,
 		pictures,
+		composed,
 		..
 	} = frame;
 	draw_pictures(cx, pictures.iter().filter(|p| p.below), (ox, oy));
@@ -236,6 +241,18 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		};
 		#[expect(clippy::cast_precision_loss, reason = "row index of a visible grid")]
 		let top = oy + frame_tops.get(r).copied().unwrap_or(r as f32 * m.h);
+		if *composed == Some(r) {
+			let bg = gfx::Paint::Solid(inks.tone(crate::look::Tone::Bg));
+			for run in runs {
+				let (x0, x1) = (
+					snap(ox + f32::from(run.col) * m.w),
+					snap(ox + f32::from(run.col + run.cols) * m.w),
+				);
+				let (y0, y1) = (snap(top), snap(top + m.h));
+				cx.scene
+					.fill(gfx::Rect::new(x0, y0, x1 - x0, y1 - y0), gfx::Radii::ZERO, &bg);
+			}
+		}
 		let looks: Vec<Look> = runs
 			.iter()
 			.map(|run| look(run, palette, *bold_bright))

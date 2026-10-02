@@ -65,8 +65,10 @@
 .tv-input{position:absolute;z-index:3;width:2px;height:var(--tv-lh,17px);margin:0;padding:0;border:0;outline:none;overflow:hidden;
   font:inherit;color:transparent;caret-color:transparent;background:transparent;box-shadow:none;opacity:0;pointer-events:none}
 .tv-input:focus,.tv-input:focus-visible{outline:none;box-shadow:none}
-.tv-input.ime{opacity:1;width:240px;padding:0 4px;color:var(--tv-fg);background:var(--tv-bg);border-radius:4px;
-  box-shadow:0 0 0 1px rgba(var(--accent-rgb),.5),0 8px 24px -10px rgba(0,0,0,.35)}
+/* IME composition: at the terminal cursor the cells draw the marked text inline (underlined, cell-aligned) and
+   the hidden field sits at its caret, where the system anchors its candidate window; at a surface editor's
+   caret (Grid::set_caret) the field shows it itself, as wide as the text (set inline), underlined by the field */
+.tv-input.ime{opacity:1;white-space:pre;color:var(--tv-fg);background:var(--tv-bg)}
 
 /* ---------- back to live: a faint round arrow button that unfolds into a
    glass pill (arrow · "N lines below") only under the pointer */
