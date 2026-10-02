@@ -29,6 +29,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Changed SQLite browse default font to system font when no custom font is set
 - Changed PC keybindings for recent switches to require Ctrl+Alt+Shift
 - Updated git block toolbar and pane focus to support dynamic repository resolution
 - Changed Files pane Refs tab to follow the active repository only while visible

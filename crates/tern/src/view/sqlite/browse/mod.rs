@@ -1002,16 +1002,15 @@ pub fn sync(
 }
 
 /// Gives `grid`'s cells (text, numbers, blobs alike) the Data Browser font
-/// (DB4S `databrowser/font` and `fontsize`): `family` (empty: the
-/// monospace face) at `points`.
+/// (DB4S `databrowser/font` and `fontsize`): `family` (empty: the kit's
+/// own faces, text in the sans and numbers mono) at `points`.
 fn apply_font(ui: &mut Ui<Tern>, grid: &Grid, family: &str, points: u8) {
 	let family = family.replace(['"', ';', '\\'], "");
-	let family = if family.trim().is_empty() {
-		String::from("var(--mono)")
-	} else {
-		format!("\"{family}\"")
-	};
-	ui.set_style_prop(grid.root(), "--sq-cell-font", &family);
+	let chosen = !family.trim().is_empty();
+	ui.toggle_class(grid.root(), "sq-own-font", chosen);
+	if chosen {
+		ui.set_style_prop(grid.root(), "--sq-cell-font", &format!("\"{family}\""));
+	}
 	ui.set_style_prop(grid.root(), "--sq-cell-size", &format!("{}px", font_px(points)));
 }
 

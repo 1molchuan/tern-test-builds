@@ -59,7 +59,8 @@
 .sq-br-grid{--gr-bg:var(--card)}
 /* The Data Browser font (settings: browse_font, browse_font_size) on every
    cell kind; per-cell format fonts stay inline over it. */
-.sq-br-grid .gr-c,.sq-br-grid .gr-c.num,.sq-br-grid .gr-c.blob,.sq-br-grid .gr-ed{font-family:var(--sq-cell-font);font-size:var(--sq-cell-size)}
+.sq-br-grid .gr-c,.sq-br-grid .gr-c.num,.sq-br-grid .gr-c.blob,.sq-br-grid .gr-ed{font-size:var(--sq-cell-size)}
+.sq-own-font .gr-c,.sq-own-font .gr-c.num,.sq-own-font .gr-c.blob,.sq-own-font .gr-ed{font-family:var(--sq-cell-font)}
 .sq-br-grid[hidden]{display:none}
 .sq-br-state{display:none;position:absolute;inset:30px 0 0;z-index:5;align-items:center;justify-content:center;pointer-events:none}
 .sq-br-state.on{display:flex}
