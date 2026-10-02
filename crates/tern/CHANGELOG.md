@@ -30,6 +30,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Changed lightbox to close when clicking on empty space of the top bar or on the frame surrounding a fitted image
 - Changed eval tool UI layout: adjusted cell margins, gutter mark positioning, and prompt styling
 - Changed SQLite browse default font to system font when no custom font is set
 - Changed PC keybindings for recent switches to require Ctrl+Alt+Shift

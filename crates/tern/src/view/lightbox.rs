@@ -10,9 +10,9 @@
 //! and the side buttons step through them, the bar counting `2 / 3`. The
 //! bar names the image and carries the view's zoom menu, Open (when the
 //! program named the image's file or page) and Close. Esc, Close or a
-//! press on the dimmed margin closes it. Right-click: Copy image, Copy
-//! color, Fit, Actual size, Open. The overlay is always dark (its own
-//! `data-theme`), as photo viewers are.
+//! press anywhere off the image (the margin, beside a fitted image) closes
+//! it. Right-click: Copy image, Copy color, Fit, Actual size, Open. The
+//! overlay is always dark (its own `data-theme`), as photo viewers are.
 //!
 //! DOM: `.tn-lb[role=dialog]` > `.tn-lb-bar` (`.tn-lb-name`, `.tn-lb-count`,
 //! the view's tools, Open, Close), `.tn-lb-frame` (the view, or
@@ -93,7 +93,7 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 		<div class="tn-lb" data-theme="dark" role="dialog" aria-label="Image" tabindex="-1"
 			on:keydown={key}
 			on:pointerdown={backdrop}>
-			<div class="tn-lb-bar" on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}>
+			<div class="tn-lb-bar" on:pointerdown={bar_press}>
 				<span ref=name class="tn-lb-name"/>
 				<span ref=count class="tn-lb-count"/>
 				<span ref=tools class="tn-lb-tools"/>
@@ -235,15 +235,29 @@ pub fn keeps(app: &Tern, key: &Key, mods: Modifiers) -> bool {
 			.is_some_and(|lb| lb.shots.len() > 1)
 }
 
-/// A press on the dimmed margin (the overlay itself, not the bar, the
-/// image or a button) closes it.
+/// A press on the bar's own empty space closes the lightbox like the margin;
+/// one on its name or buttons stays.
+fn bar_press(app: &mut Tern, ev: &mut Event) {
+	if ev.target == ev.current {
+		close(app);
+	}
+	ev.stop();
+}
+
+/// A press anywhere that is not the image (the dimmed margin, the frame
+/// around a fitted image, the stage beside it) closes the lightbox; the
+/// bar, buttons and popovers stop their own presses or are not bare.
 fn backdrop(app: &mut Tern, ev: &mut Event) {
-	if app
-		.lightbox
-		.open
-		.as_ref()
-		.is_some_and(|lb| ev.target == lb.root)
-	{
+	let Some(lb) = app.lightbox.open.as_ref() else {
+		return;
+	};
+	let bare = ev.target == lb.root
+		|| ev.target == lb.frame
+		|| lb
+			.view
+			.as_ref()
+			.is_some_and(|v| v.bare_at(&app.ui, ev.target, ev.x, ev.y));
+	if bare {
 		close(app);
 		ev.stop();
 	}
