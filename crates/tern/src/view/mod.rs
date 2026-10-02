@@ -103,11 +103,11 @@ pub mod sqlite;
 pub mod stage;
 pub mod surface;
 pub mod tabbar;
+pub mod tabdrag;
 pub mod termlinks;
 pub mod theme_picker;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod update;
-pub mod tabdrag;
 pub mod vtabs;
 pub mod window;
 pub mod windows;
@@ -244,14 +244,14 @@ pub struct Tern {
 	pub sidebar:        sidebar::Sidebar,
 	/// A pane being dragged to a new place.
 	pub pane_drag:      panedrag::PaneDrag,
+	/// A tab being dragged to a new place in its list.
+	pub tab_drag:       tabdrag::TabDrag,
 	/// The theme picker.
 	pub theme_picker:   theme_picker::ThemePicker,
 	/// The glass HUD.
 	pub glass:          glass::Hud,
 	/// The FPS meter.
 	pub fps:            fps::Meter,
-	/// A tab being dragged to a new place in its list.
-	pub tab_drag:       tabdrag::TabDrag,
 	/// The colors the window is tinted with (compared, not the catalog
 	/// index: omp's themes reload while Tern runs).
 	pub tint:           Option<crate::themes::Variant>,
@@ -384,6 +384,7 @@ impl Tern {
 			vtabs: vtabs::Vtabs::default(),
 			sidebar: sidebar::Sidebar::default(),
 			pane_drag: panedrag::PaneDrag::default(),
+			tab_drag: tabdrag::TabDrag::default(),
 			theme_picker: theme_picker::ThemePicker::default(),
 			glass: glass::Hud::default(),
 			fps: fps::Meter::default(),
@@ -393,7 +394,6 @@ impl Tern {
 			launch: window::Launch::default(),
 			sync_wake: None,
 			sessions: sessions::Sessions::default(),
-			tab_drag: tabdrag::TabDrag::default(),
 			hosts: hosts::Hosts::default(),
 			prefs: prefs::Prefs::default(),
 			tree: files::TreeView::default(),
@@ -485,6 +485,7 @@ impl Tern {
 		// render rather than with whatever renders next.
 		tabbar::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		tabdrag::sync(self);
 		git::sync(self);
 		prefs::sync(self);
 		files::sync(self);
@@ -496,7 +497,6 @@ impl Tern {
 		gate::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::sync(self);
-		tabdrag::sync(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		daemon::offer(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -589,6 +589,7 @@ impl Tern {
 		stage::sync(self);
 		tabbar::sync(self);
 		peek::sync(self);
+		tabdrag::sync(self);
 		find::sync(self);
 	}
 
@@ -602,7 +603,6 @@ impl Tern {
 				if self.dark {
 					Theme::Dark
 				} else {
-		tabdrag::sync(self);
 					Theme::Light
 				}
 			},

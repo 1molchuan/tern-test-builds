@@ -3131,13 +3131,6 @@ mod tests {
 	}
 
 	#[test]
-	fn tab_titles_prefer_the_name_then_the_pane() {
-		let mut s = session();
-		let id = s.focus_id().expect("a pane");
-		let title = |s: &Session| s.tab().map(|t| s.tab_title(t)).unwrap_or_default();
-		assert_eq!(title(&s), "tmp");
-		if let Some(p) = s.pane_mut(id) {
-	#[test]
 	fn moving_a_tab_to_a_place_steps_over_its_own_session_only_and_keeps_the_active_tab() {
 		let mut s = session();
 		let first = s.space;
@@ -3169,6 +3162,13 @@ mod tests {
 		assert_eq!(s.tab().map(|t| t.id), Some(a[1]));
 	}
 
+	#[test]
+	fn tab_titles_prefer_the_name_then_the_pane() {
+		let mut s = session();
+		let id = s.focus_id().expect("a pane");
+		let title = |s: &Session| s.tab().map(|t| s.tab_title(t)).unwrap_or_default();
+		assert_eq!(title(&s), "tmp");
+		if let Some(p) = s.pane_mut(id) {
 			p.title = String::from("vim notes.md");
 		}
 		assert_eq!(title(&s), "vim notes.md");
