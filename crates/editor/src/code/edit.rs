@@ -199,10 +199,11 @@ fn pairs_here(cx: &Ctx<'_>, at: usize, open: char) -> bool {
 	next_ok && !(quote && cx.char_before(at).is_some_and(|c| is_word(c) || c == open))
 }
 
-/// Types `s` in overwrite mode: each caret replaces as many graphemes
-/// after it as `s` holds, stopping at the line's end (a line break is
-/// never typed over, so text past it doesn't move up); a selection is
-/// replaced as by [`insert`]. Nothing auto-closes.
+/// Types `s` in overwrite mode; nothing auto-closes.
+///
+/// Each caret replaces as many graphemes after it as `s` holds, stopping at
+/// the line's end (a line break is never typed over, so text past it doesn't
+/// move up); a selection is replaced as by [`insert`].
 pub fn overwrite(cx: &Ctx<'_>, s: &str) -> Outcome {
 	let count = graphemes(s);
 	let mut b = ChangeSet::builder(cx.text.len());

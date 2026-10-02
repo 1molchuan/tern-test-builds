@@ -79,10 +79,10 @@ use self::{
 };
 pub use self::{
 	diag::{Diagnostic, Severity},
-	wrap::WrapMode,
 	display::{DisplayMap, Slot},
 	input::{command, run_chord},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
+	wrap::WrapMode,
 };
 use crate::{
 	document::{Change, Document, Since, Splice},

@@ -14,9 +14,7 @@ pub mod markdown;
 pub mod media;
 pub mod work;
 
-pub use code::{
-	Anchor, CodeView, Diagnostic, Exit, Facts, Layout, Severity, WrapMode, apply_edit,
-};
+pub use code::{Anchor, CodeView, Diagnostic, Exit, Facts, Layout, Severity, WrapMode, apply_edit};
 pub use document::{Document, FileMeta};
 pub use file::{
 	Bar, Failure, FailureKind, FileView, Load, Position, Prefs, SaveFailed, Status, human_size,

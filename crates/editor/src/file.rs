@@ -1839,7 +1839,15 @@ fn apply_prefs<A: 'static>(
 			1.0
 		},
 	);
-	code.set_wrap(ui, doc, if prefs.wrap { WrapMode::Whitespace } else { WrapMode::Never });
+	code.set_wrap(
+		ui,
+		doc,
+		if prefs.wrap {
+			WrapMode::Whitespace
+		} else {
+			WrapMode::Never
+		},
+	);
 }
 
 /// How the toolbar fits its room ([`FileView::fit_bar`]).

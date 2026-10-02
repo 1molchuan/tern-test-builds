@@ -1136,7 +1136,14 @@ fn rtl_textarea_moves_the_caret_visually() {
 	// "ab", the space, bet, alef from the left.
 	app.ui.set_input_value(area, "אב ab");
 	app.ui.update(16.0);
-	let para = &app.ui.node(area).layout.inline.as_ref().expect("laid out").paragraph;
+	let para = &app
+		.ui
+		.node(area)
+		.layout
+		.inline
+		.as_ref()
+		.expect("laid out")
+		.paragraph;
 	assert!(para.is_bidi() && para.is_rtl(), "dir=rtl lays the value out right to left");
 	assert!(para.caret(0, 0).0 > para.caret(0, 2).0, "the value starts on the right");
 	assert!(para.caret(0, 0).0 > 200.0, "text-align: start is the right edge in a 300px box");

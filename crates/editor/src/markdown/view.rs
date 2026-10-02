@@ -287,7 +287,15 @@ impl MarkdownEditor {
 			// Properties wrap, long values hanging under their value column
 			// (a narrow block never clips them); code keeps its lines.
 			code.view.set_hang(ui, doc, f.meta);
-			code.view.set_wrap(ui, doc, if f.meta { WrapMode::Whitespace } else { WrapMode::Never });
+			code.view.set_wrap(
+				ui,
+				doc,
+				if f.meta {
+					WrapMode::Whitespace
+				} else {
+					WrapMode::Never
+				},
+			);
 			code.view.show(ui, doc);
 			if !f.meta {
 				super::menus::lang_chip(ui, f.host, self.id, code.slot, &code.lang, self.editable);
