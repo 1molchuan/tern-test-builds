@@ -28,8 +28,8 @@ pub const DEFAULT_ESCAPE: char = '\\';
 
 /// The SQL condition (without the column) a filter text stands for.
 ///
-/// `None` when it filters nothing (empty, `%`, `%%`). `escape` is the LIKE escape
-/// character from the settings (`None`: no `ESCAPE` clause). Rules, in
+/// `None` when it filters nothing (empty, `%`, `%%`). `escape` is the LIKE
+/// escape character from the settings (`None`: no `ESCAPE` clause). Rules, in
 /// DB4S's order:
 ///
 /// - `x~y` where both are numbers and `x < y`: `BETWEEN x AND y`;
@@ -412,10 +412,7 @@ mod tests {
 			Some("LIKE '%a%' ESCAPE ''''")
 		);
 		let latin = Some(encoding_rs::WINDOWS_1252);
-		assert_eq!(
-			to_sql_condition("=é", None, latin).as_deref(),
-			Some("= CAST(X'E9' AS TEXT)")
-		);
+		assert_eq!(to_sql_condition("=é", None, latin).as_deref(), Some("= CAST(X'E9' AS TEXT)"));
 		assert_eq!(to_sql_condition("=e", None, latin).as_deref(), Some("= 'e'"));
 		assert_eq!(to_sql_condition(">5", None, latin).as_deref(), Some("> 5"));
 		assert_eq!(sql(">inf").as_deref(), Some("> 'inf'"));

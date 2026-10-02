@@ -146,16 +146,16 @@ pub enum Place {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
 	/// The files.
-	pub files: Vec<Target>,
+	pub files:    Vec<Target>,
 	/// Where they open.
 	#[serde(default)]
-	pub place: Place,
+	pub place:    Place,
 	/// The pane `tern open` runs in (they open beside it).
 	#[serde(default)]
-	pub pane:  Option<u64>,
+	pub pane:     Option<u64>,
 	/// Answer again once every block closed.
 	#[serde(default)]
-	pub wait:  bool,
+	pub wait:     bool,
 	/// A database `tern db` opens (`files` is empty then).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub database: Option<Database>,

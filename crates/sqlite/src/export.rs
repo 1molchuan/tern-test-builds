@@ -110,10 +110,10 @@ pub fn export_csv(
 
 /// Writes the result of `sql` as JSON (DB4S `exportQueryJson`).
 ///
-/// The output is an array of objects keyed by column name (keys sorted, a repeated name keeps
-/// its last column, as DB4S's JSON library does); integers and reals as
-/// numbers, text as strings, blobs as Base64, `NULL` as null. Pretty
-/// printing indents by four. A result without rows is written `null`,
+/// The output is an array of objects keyed by column name (keys sorted, a
+/// repeated name keeps its last column, as DB4S's JSON library does); integers
+/// and reals as numbers, text as strings, blobs as Base64, `NULL` as null.
+/// Pretty printing indents by four. A result without rows is written `null`,
 /// like DB4S. Returns the rows written.
 pub fn export_json(
 	conn: &Conn,
@@ -451,8 +451,8 @@ pub fn dump(
 	out: &mut dyn Write,
 	progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<()> {
-	let _span = tracing::debug_span!("sqlite.export", kind = "sql", tables = options.tables.len())
-		.entered();
+	let _span =
+		tracing::debug_span!("sqlite.export", kind = "sql", tables = options.tables.len()).entered();
 	let db = conn.raw()?;
 	let empty = crate::schema::Objects::default();
 	let objects = conn.schema().objects("main").unwrap_or(&empty);
@@ -851,10 +851,11 @@ break', 1e300 * 1e300, 'text blob');
 			.unwrap()
 			.map(Result::unwrap)
 			.collect();
-		for options in [
-			CsvOptions::default(),
-			CsvOptions { header: false, separator: Some(';'), ..CsvOptions::default() },
-		] {
+		for options in [CsvOptions::default(), CsvOptions {
+			header: false,
+			separator: Some(';'),
+			..CsvOptions::default()
+		}] {
 			let mut out = Vec::new();
 			export_rows_csv(&conn, &columns, &rows, &mut out, &options, &mut |_| true).unwrap();
 			assert_eq!(String::from_utf8(out).unwrap(), csv(&conn, sql, &options));

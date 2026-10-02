@@ -243,9 +243,9 @@ pub use instance::single_instance;
 pub use ios::{Host, Proxy, RowKey};
 #[cfg(target_os = "linux")]
 pub use linux::{Host, Proxy, Window, wayland_display};
+pub use locale::{NumberFormat, number_format};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};
-pub use locale::{NumberFormat, number_format};
 pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind, Tray};
 pub use share::{ShareData, ShareMenu};
 pub use system::{

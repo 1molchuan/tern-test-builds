@@ -1,10 +1,10 @@
 //! The Database Structure area (DB4S's first tab) and the Schema sheet.
 //!
-//! The sheet is DB4S's DB Schema dock: every table, index, view and trigger of each schema the
-//! connection sees (`main` at the top, then `temp` and each attached
-//! database as a node of its own), with their `CREATE` statements; tables
-//! and views unfold into their fields (key and link marks on primary- and
-//! foreign-key columns), indices into their columns with their order.
+//! The sheet is DB4S's DB Schema dock: every table, index, view and trigger of
+//! each schema the connection sees (`main` at the top, then `temp` and each
+//! attached database as a node of its own), with their `CREATE` statements;
+//! tables and views unfold into their fields (key and link marks on primary-
+//! and foreign-key columns), indices into their columns with their order.
 //!
 //! ```text
 //! .sq-area.sq-structure
@@ -785,9 +785,9 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 /// What a listing shows beside the schema.
 struct Facts<'a> {
 	/// Row counts, when shown.
-	counts: Option<&'a Counts>,
+	counts:  Option<&'a Counts>,
 	/// Each schema's file.
-	files:  &'a HashMap<String, String>,
+	files:   &'a HashMap<String, String>,
 	/// Their sequence.
 	version: u64,
 }

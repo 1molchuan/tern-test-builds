@@ -189,7 +189,9 @@ pub fn save_all(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// Whether saving block `id`'s project now would write something other
+/// Whether saving block `id`'s project now would change its file.
+///
+/// That is something other
 /// than its file holds (the file read back through the same writer, so
 /// only what a project stores counts): its browse settings, tabs and
 /// layout, and the connection's read-only state, project pragmas and
@@ -228,8 +230,10 @@ pub fn modified(app: &Tern, id: u64) -> bool {
 	sqbpro::write(&now, &path, columns) != sqbpro::write(&disk, &path, columns)
 }
 
-/// The close sequence's project question (DB4S "Do you want to save the
-/// changes made to the project file?"): Save / Don't Save / Cancel; the
+/// The close sequence's project question.
+///
+/// DB4S "Do you want to save the
+/// changes made to the project file?": Save / Don't Save / Cancel; the
 /// caller routes the answer. `None` when the block has no project file.
 pub fn ask_close(app: &mut Tern, id: u64) -> Option<stencil_window::DialogId> {
 	let file = app
@@ -256,8 +260,9 @@ pub fn ask_close(app: &mut Tern, id: u64) -> Option<stencil_window::DialogId> {
 	}))
 }
 
-/// Close Project: closes the block — its project and its database —
-/// through the close sequence, which asks about a pending cell edit,
+/// Close Project: closes the block — its project and its database.
+///
+/// It goes through the close sequence, which asks about a pending cell edit,
 /// unsaved SQL tabs, a changed project and unwritten changes first;
 /// cancelling any of them keeps everything open, the project association
 /// included.

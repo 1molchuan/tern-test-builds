@@ -75,7 +75,8 @@ const SYNTAX: [(&str, &str); 24] = [
 	("open", "tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]..."),
 	(
 		"db",
-		"tern db PATH|--project FILE [--read-only] [--sql FILE]... [--table T] [--import-csv FILE]...",
+		"tern db PATH|--project FILE [--read-only] [--sql FILE]... [--table T] [--import-csv \
+		 FILE]...",
 	),
 	(
 		"browser",
@@ -675,7 +676,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				dunce::canonicalize(&path).unwrap_or(path)
 			};
 			let path = match (words, args.value("--project")) {
-				([path], None) => absolute(*path),
+				([path], None) => absolute(path),
 				([], Some(project)) => absolute(project),
 				([], None) => return Err(Fail::Usage(String::from("db takes a database file"))),
 				_ => {
@@ -684,9 +685,8 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 					)));
 				},
 			};
-			let files = |flag: &str| -> Vec<std::path::PathBuf> {
-				args.values(flag).map(|p| absolute(p)).collect()
-			};
+			let files =
+				|flag: &str| -> Vec<std::path::PathBuf> { args.values(flag).map(&absolute).collect() };
 			let db = open::Database {
 				path:      path.to_string_lossy().into_owned(),
 				read_only: args.has("--read-only"),

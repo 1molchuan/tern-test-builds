@@ -353,11 +353,7 @@ pub(super) fn rows_text(n: u64) -> String {
 
 /// What held rows show where a query would: their count and columns.
 fn held_text(columns: &[String], rows: usize) -> String {
-	format!(
-		"{rows} row{} as fetched · {}",
-		if rows == 1 { "" } else { "s" },
-		columns.join(", ")
-	)
+	format!("{rows} row{} as fetched · {}", if rows == 1 { "" } else { "s" }, columns.join(", "))
 }
 
 /// The destination line under the options for `names` (the files the

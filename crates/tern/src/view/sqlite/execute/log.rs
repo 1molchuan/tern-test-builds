@@ -419,10 +419,10 @@ mod tests {
 
 	#[test]
 	fn entries_read_one_after_another_like_db4s() {
-		let entries = [
-			Entry { source: Source::User, sql: String::from("SELECT 1;") },
-			Entry { source: Source::User, sql: String::from("-- EXECUTING ALL\nSELECT 2;") },
-		];
+		let entries = [Entry { source: Source::User, sql: String::from("SELECT 1;") }, Entry {
+			source: Source::User,
+			sql:    String::from("-- EXECUTING ALL\nSELECT 2;"),
+		}];
 		assert_eq!(text_of(&entries), "SELECT 1;\n-- EXECUTING ALL\nSELECT 2;\n");
 		assert_eq!(text_of(&entries[1..]), "-- EXECUTING ALL\nSELECT 2;\n", "an appended tail");
 		assert_eq!(text_of(&[]), "");

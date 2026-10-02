@@ -1422,10 +1422,8 @@ fn database_block(path: &Path, read_only: bool, mut startup: Startup) -> io::Res
 		block.startup = Some(startup);
 		return Ok(block);
 	}
-	let mut block = SqliteBlock::new(
-		SqliteTarget::File { path: path.to_path_buf(), read_only },
-		Start::Open,
-	);
+	let mut block =
+		SqliteBlock::new(SqliteTarget::File { path: path.to_path_buf(), read_only }, Start::Open);
 	block.startup = Some(startup);
 	Ok(block)
 }

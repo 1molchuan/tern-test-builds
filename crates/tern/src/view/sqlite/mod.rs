@@ -238,20 +238,20 @@ pub enum Phase {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
 	/// Edits wait for Write Changes.
-	pub dirty:     bool,
+	pub dirty:      bool,
 	/// Undo has a change to go back.
-	pub can_undo:  bool,
+	pub can_undo:   bool,
 	/// Opened read-only (asked for, or a file Tern can't write).
-	pub read_only: bool,
+	pub read_only:  bool,
 	/// An in-memory database.
-	pub memory:    bool,
+	pub memory:     bool,
 	/// The database's text encoding (`UTF-8`, …).
-	pub encoding:  String,
+	pub encoding:   String,
 	/// The live values of the pragmas a project stores (DB4S counts a
 	/// change to them as a project change).
-	pub pragmas:   stencil_sqlite::project::Pragmas,
+	pub pragmas:    stencil_sqlite::project::Pragmas,
 	/// The attached databases, as a project stores them.
-	pub attached:  Vec<stencil_sqlite::project::Attached>,
+	pub attached:   Vec<stencil_sqlite::project::Attached>,
 	/// Collations the database asked for that SQLite doesn't know and the
 	/// user hasn't allowed yet (DB4S's "Collation needed! Proceed?").
 	pub collations: Vec<String>,
@@ -322,114 +322,114 @@ struct Opened {
 /// One SQLite block's mounted view.
 pub struct SqliteView {
 	/// The block.
-	pub id:          u64,
+	pub id:           u64,
 	/// `.tn-sql`, in the pane body.
-	pub root:        NodeId,
+	pub root:         NodeId,
 	/// `.sq-bar`, the block's toolbar (its body's top row).
-	pub bar:         NodeId,
+	pub bar:          NodeId,
 	/// The location (`dir/` + name).
-	loc:             NodeId,
+	loc:              NodeId,
 	/// The directory part.
-	dir:             NodeId,
+	dir:              NodeId,
 	/// The name part.
-	name:            NodeId,
+	name:             NodeId,
 	/// The unwritten-changes dot.
-	dirty_dot:       NodeId,
+	dirty_dot:        NodeId,
 	/// The read-only chip.
-	ro_chip:         NodeId,
+	ro_chip:          NodeId,
 	/// The in-memory chip.
-	mem_chip:        NodeId,
+	mem_chip:         NodeId,
 	/// The area switch.
-	modes:           SegmentedHandle,
+	modes:            SegmentedHandle,
 	/// Undo, Revert, Write Changes.
-	undo:            NodeId,
+	undo:             NodeId,
 	/// Revert.
-	revert:          NodeId,
+	revert:           NodeId,
 	/// Write Changes.
-	write:           NodeId,
+	write:            NodeId,
 	/// The sheet toggles, by [`Sheet::ALL`].
-	sheet_toggles:   [NodeId; 3],
+	sheet_toggles:    [NodeId; 3],
 	/// The log toggle.
-	log_toggle:      NodeId,
+	log_toggle:       NodeId,
 	/// The areas' container.
-	pub areas:       NodeId,
+	pub areas:        NodeId,
 	/// `.sq-sheet`.
-	pub sheet:       NodeId,
+	pub sheet:        NodeId,
 	/// The sheet's switch.
-	sheet_modes:     SegmentedHandle,
+	sheet_modes:      SegmentedHandle,
 	/// The sheet's body.
-	pub sheet_body:  NodeId,
+	pub sheet_body:   NodeId,
 	/// `.sq-drawer`.
-	pub drawer:      NodeId,
+	pub drawer:       NodeId,
 	/// The drawer's body (the log).
-	pub drawer_body: NodeId,
+	pub drawer_body:  NodeId,
 	/// The state card.
-	state_card:      NodeId,
+	state_card:       NodeId,
 	/// The connection, once a database opened (or is opening).
-	pub db:          Option<Db>,
+	pub db:           Option<Db>,
 	/// Where the database stands.
-	pub phase:       Phase,
+	pub phase:        Phase,
 	/// The connection's last status.
-	pub status:      Status,
+	pub status:       Status,
 	/// The schema last read.
-	pub schema:      Arc<Schema>,
+	pub schema:       Arc<Schema>,
 	/// Bumped whenever the schema was read again.
-	pub schema_seq:  u64,
+	pub schema_seq:   u64,
 	/// Bumped whenever a job changed data (edits, revert, undo, scripts):
 	/// shown rows fetch again.
-	pub data_seq:    u64,
+	pub data_seq:     u64,
 	/// The open job.
-	opening:         Option<Pending<Result<Opened, String>>>,
+	opening:          Option<Pending<Result<Opened, String>>>,
 	/// Jobs in flight.
-	jobs:            Vec<Job>,
+	jobs:             Vec<Job>,
 	/// The project to apply once the database opened (a `.sqbpro`): its
 	/// path and XML.
-	project:         Option<(PathBuf, String)>,
+	project:          Option<(PathBuf, String)>,
 	/// Closing it was settled (written, or its loss accepted): the guard
 	/// lets it go.
-	settled:         bool,
+	settled:          bool,
 	/// Close questions waiting for this block's write to land.
-	then:            Option<Then>,
+	then:             Option<Then>,
 	/// The close its sequence waits on while a step's question is open.
-	closing:         Option<Then>,
+	closing:          Option<Then>,
 	/// The close sequence's steps settled since the close began.
-	cleared:         Cleared,
+	cleared:          Cleared,
 	/// A collation question is open.
 	asking_collation: bool,
 	/// Collations the user refused (asked no more on this connection).
-	refused:         Vec<String>,
+	refused:          Vec<String>,
 	/// The watch on a read-only database's file (the Databases preference
 	/// "Refresh read-only databases").
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	watch:           Option<stencil_platform::watch::FileWatch>,
+	watch:            Option<stencil_platform::watch::FileWatch>,
 	/// Set by the watch when the file changed; the next poll refreshes.
-	file_changed:    Arc<std::sync::atomic::AtomicBool>,
+	file_changed:     Arc<std::sync::atomic::AtomicBool>,
 	/// The database's path as the log names it, once it opened.
-	log_path:        Option<String>,
+	log_path:         Option<String>,
 	/// The Database Structure area.
-	pub structure:   structure::StructureView,
+	pub structure:    structure::StructureView,
 	/// The Browse Data area.
-	pub browse:      browse::BrowseView,
+	pub browse:       browse::BrowseView,
 	/// The Execute SQL area.
-	pub execute:     execute::ExecuteView,
+	pub execute:      execute::ExecuteView,
 	/// The Edit Pragmas area.
-	pub pragmas:     pragmas::PragmasView,
+	pub pragmas:      pragmas::PragmasView,
 	/// The Edit Cell sheet.
-	pub cell:        cell::CellView,
+	pub cell:         cell::CellView,
 	/// The Plot sheet.
-	pub plot:        plot::PlotView,
+	pub plot:         plot::PlotView,
 	/// The Schema sheet.
-	pub schema_tree: structure::SchemaSheet,
+	pub schema_tree:  structure::SchemaSheet,
 	/// The SQL Log drawer.
-	pub log:         execute::LogView,
+	pub log:          execute::LogView,
 	/// The block's dialogs.
-	pub dialogs:     dialogs::DialogsView,
+	pub dialogs:      dialogs::DialogsView,
 	/// What the chrome last showed.
-	shown:           Option<Shown>,
+	shown:            Option<Shown>,
 	/// The width the header last fitted (px).
-	width:           f32,
+	width:            f32,
 	/// The sheet grip's drag: pointer x and width at the press.
-	grip:            Option<(f32, f32)>,
+	grip:             Option<(f32, f32)>,
 }
 
 /// What the chrome shows, to skip unchanged syncs.
@@ -537,18 +537,17 @@ impl SqliteView {
 /// The connection settings `settings` ask for (DB4S's preferences).
 pub fn open_options(settings: &SqliteSettings) -> OpenOptions {
 	OpenOptions {
-		foreign_keys: settings.foreign_keys,
-		regex: !settings.disable_regex,
+		foreign_keys:            settings.foreign_keys,
+		regex:                   !settings.disable_regex,
 		load_extension_from_sql: settings.load_extension,
-		extensions: settings.extensions.iter().map(PathBuf::from).collect(),
-		startup_sql: settings.startup_sql.clone(),
-		encoding: encoding(&settings.encoding),
-		collations: if settings.dont_ask_collation {
+		extensions:              settings.extensions.iter().map(PathBuf::from).collect(),
+		startup_sql:             settings.startup_sql.clone(),
+		encoding:                encoding(&settings.encoding),
+		collations:              if settings.dont_ask_collation {
 			stencil_sqlite::conn::Collations::Fallback
 		} else {
 			stencil_sqlite::conn::Collations::Ask
 		},
-		..OpenOptions::default()
 	}
 }
 
@@ -761,7 +760,9 @@ fn chord_title(chord: SqliteChord) -> String {
 	}
 }
 
-/// Starts block `id`'s database as its block says: a new or opened block,
+/// Starts block `id`'s database as its block says.
+///
+/// A new or opened block,
 /// or one the command line opened ([`SqliteBlock::startup`]), opens at
 /// once; a restored one when the settings reopen restored blocks (else it
 /// waits for Open). Called once the view mounted.
@@ -811,7 +812,12 @@ fn begin_open(app: &mut Tern, id: u64) {
 	};
 	let target = conn_target(&block);
 	let project = view.project.clone();
-	tracing::debug!(id, read_only = block.target.read_only(), project = project.is_some(), "opening database");
+	tracing::debug!(
+		id,
+		read_only = block.target.read_only(),
+		project = project.is_some(),
+		"opening database"
+	);
 	let db = view.db.get_or_insert_with(|| Db::spawn(wake));
 	view.opening = Some(db.call(move |c| {
 		let _span = tracing::debug_span!("open_database", id).entered();
@@ -919,7 +925,11 @@ fn poll_file(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
 	};
-	if !view.file_changed.swap(false, std::sync::atomic::Ordering::Relaxed) || !view.is_open() {
+	if !view
+		.file_changed
+		.swap(false, std::sync::atomic::Ordering::Relaxed)
+		|| !view.is_open()
+	{
 		return false;
 	}
 	tracing::debug!(id, "database file changed on disk, refreshing");
@@ -1016,11 +1026,7 @@ fn ask_collation(app: &mut Tern, id: u64) {
 			"If you choose to proceed, be aware bad things can happen to your database. Create a \
 			 backup!",
 		)),
-		buttons:  vec![
-			String::from("Yes. Don't ask again"),
-			String::from("Yes"),
-			String::from("No"),
-		],
+		buttons:  vec![String::from("Yes. Don't ask again"), String::from("Yes"), String::from("No")],
 		default:  2,
 		cancel:   Some(2),
 		checkbox: None,
@@ -1069,7 +1075,9 @@ fn run_startup(app: &mut Tern, id: u64) {
 	let Some(startup) = app.session.take_sqlite_startup(id) else {
 		return;
 	};
-	let _span = tracing::debug_span!("startup", id, sql = startup.sql.len(), csv = startup.import_csv.len()).entered();
+	let _span =
+		tracing::debug_span!("startup", id, sql = startup.sql.len(), csv = startup.import_csv.len())
+			.entered();
 	for path in &startup.sql {
 		let name = path
 			.file_name()
@@ -1577,12 +1585,11 @@ pub fn set_main_tab(project: &mut Project, area: Area) {
 		project.main_tabs = Area::ALL.iter().map(|a| a.db4s().to_owned()).collect();
 	}
 	let name = area.db4s();
-	let at = match project.main_tabs.iter().position(|t| t == name) {
-		Some(at) => at,
-		None => {
-			project.main_tabs.push(name.to_owned());
-			project.main_tabs.len() - 1
-		},
+	let at = if let Some(at) = project.main_tabs.iter().position(|t| t == name) {
+		at
+	} else {
+		project.main_tabs.push(name.to_owned());
+		project.main_tabs.len() - 1
 	};
 	project.current_main_tab = at;
 }
@@ -1690,7 +1697,9 @@ pub fn write(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// Save Database As… on block `id` (DB4S `fileSaveAs`): asks where, then
+/// Save Database As… on block `id` (DB4S `fileSaveAs`).
+///
+/// Asks where, then
 /// copies the database there through SQLite's backup and goes on with
 /// the copy. Refused while changes wait for Write Changes, as DB4S
 /// disables it then.
@@ -2252,9 +2261,10 @@ pub fn open_dialog(app: &mut Tern, read_only: bool) {
 	app.sqlite.asks.push((dialog, Ask::Open { read_only }));
 }
 
-/// The recent databases as menu items (newest first; DB4S's Open Recent:
-/// missing files left out, read-only ones marked, the first nine with
-/// their keys; Shift held while choosing one inverts its read-only
+/// The recent databases as menu items (newest first).
+///
+/// DB4S's Open Recent: missing files left out, read-only ones marked, the first
+/// nine with their keys; Shift held while choosing one inverts its read-only
 /// mode), then Clear.
 pub fn recent_items(app: &Tern) -> Vec<MenuItem<Tern>> {
 	let mut items: Vec<MenuItem<Tern>> = app
@@ -2355,7 +2365,9 @@ pub fn open_recent(app: &mut Tern) {
 	menus::open_at(app, stage.x + stage.w / 2.0 - 140.0, stage.y + 60.0, items);
 }
 
-/// Whether `path` (a local file) is a database or project Tern opens in a
+/// Whether `path` (a local file) is a database or project Tern opens.
+///
+/// It opens in a
 /// SQLite block: by extension (the settings' file types), by SQLite's
 /// header, or a `.sqbpro` ([`SqliteSettings::opens`], which the daemon's
 /// `tern open` asks too).
@@ -2381,7 +2393,8 @@ pub fn open_with(
 	how: Where,
 ) -> Option<u64> {
 	let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-	let _span = tracing::debug_span!("open_database_path", read_only, startup = startup.is_some()).entered();
+	let _span =
+		tracing::debug_span!("open_database_path", read_only, startup = startup.is_some()).entered();
 	let id = if prefs::is_project(&path) {
 		open_project(app, &path, read_only, how)?
 	} else {
@@ -2620,10 +2633,7 @@ pub fn palette_chords(app: &Tern) -> Vec<SqliteChord> {
 		.into_iter()
 		.filter(|c| c.area().is_none_or(|a| a == area))
 		.filter(|c| {
-			!matches!(
-				c,
-				SqliteChord::Tools(ToolsKey::Recent(_) | ToolsKey::RecentFlipped(_))
-			)
+			!matches!(c, SqliteChord::Tools(ToolsKey::Recent(_) | ToolsKey::RecentFlipped(_)))
 		})
 		.filter(|c| ready(app, *c))
 		.collect()

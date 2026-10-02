@@ -286,7 +286,8 @@ impl ExportSql {
 
 	/// The checked tables' names (views are dumped regardless).
 	fn tables(&self) -> Vec<String> {
-		self.picked()
+		self
+			.picked()
 			.into_iter()
 			.filter(|n| self.columns.iter().any(|(t, _)| t == n))
 			.collect()
@@ -812,7 +813,9 @@ mod tests {
 	fn a_view_only_database_dumps_its_views() {
 		let mut conn = Conn::new();
 		conn.open(Target::Memory, &OpenOptions::default()).unwrap();
-		conn.execute_clean("CREATE VIEW v AS SELECT 1;", Source::App).unwrap();
+		conn
+			.execute_clean("CREATE VIEW v AS SELECT 1;", Source::App)
+			.unwrap();
 		conn.reload_schema().unwrap();
 		assert_eq!(listed(conn.schema()), [(stencil_sqlite::ident::ObjectId::main("v"), true)]);
 		let c = DumpChoices::remembered(&DialogMemory::default());

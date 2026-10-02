@@ -236,10 +236,7 @@ impl BrowseView {
 		!self.jobs.is_empty()
 			|| self.find.busy()
 			|| self.columns.busy()
-			|| self
-				.tabs
-				.iter()
-				.any(|t| t.model.busy() || t.styles.busy())
+			|| self.tabs.iter().any(|t| t.model.busy() || t.styles.busy())
 	}
 
 	/// The current tab.

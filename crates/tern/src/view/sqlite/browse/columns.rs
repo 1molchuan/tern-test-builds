@@ -261,9 +261,9 @@ pub fn rowid_allowed(query: &Query) -> bool {
 
 /// Applies `settings`' column layout to `grid`.
 ///
-/// This is DB4S's `TableBrowser::refresh` part: the rowid column 0 hidden unless shown
-/// and allowed, hidden columns, frozen columns, stored widths, and the
-/// filter row. The grid calls it before `Grid::refresh`.
+/// This is DB4S's `TableBrowser::refresh` part: the rowid column 0 hidden
+/// unless shown and allowed, hidden columns, frozen columns, stored widths, and
+/// the filter row. The grid calls it before `Grid::refresh`.
 pub fn configure(
 	_ui: &mut Ui<Tern>,
 	grid: &mut stencil_kit::Grid,

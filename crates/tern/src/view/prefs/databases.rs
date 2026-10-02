@@ -888,7 +888,12 @@ fn import_ini(app: &mut Tern, path: &std::path::Path) {
 		},
 		Err(e) => {
 			tracing::warn!(path = %path.display(), "not a DB4S settings file");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't import the settings", &e);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't import the settings",
+				&e,
+			);
 		},
 	}
 }
@@ -1065,12 +1070,7 @@ type ColorField = (Get<Tern, Option<String>>, Set<Tern, Option<String>>);
 
 /// A cell kind's text and background colors, each a `#rrggbb` field with
 /// its swatch; empty keeps the theme's.
-fn colors(
-	app: &mut Tern,
-	sec: NodeId,
-	label: &str,
-	fields: [ColorField; 2],
-) {
+fn colors(app: &mut Tern, sec: NodeId, label: &str, fields: [ColorField; 2]) {
 	let ctl = row(app, sec, label, "Text and background, as #rrggbb. Empty keeps the theme's.");
 	stack(app, ctl);
 	for ((get, set), what) in fields.into_iter().zip(["Text", "Background"]) {

@@ -1,4 +1,6 @@
-//! DB4S's settings files (Preferences › Export/Import Settings): Qt INI
+//! DB4S's settings files (Preferences › Export/Import Settings).
+//!
+//! Qt INI
 //! files of every DB4S group, of which the keys a [`SqliteSettings`] field
 //! stands for are read and written here (the rest — toolbar styles,
 //! language, window geometry, proxy, syntax colors — Tern has no use for).
@@ -103,7 +105,7 @@ pub fn export(s: &SqliteSettings) -> String {
 		("exportsql", "insertcolnames", b(s.dialogs.sql_column_names)),
 		("exportsql", "insertmultiple", b(s.dialogs.sql_multi_row)),
 		("exportsql", "keeporiginal", b(s.dialogs.sql_keep_original)),
-		("exportsql", "oldschema", i(if s.dialogs.sql_keep_old_schema { 0 } else { 1 })),
+		("exportsql", "oldschema", i(i64::from(!s.dialogs.sql_keep_old_schema))),
 	];
 	if !s.browse_font.is_empty() {
 		entries.push(("databrowser", "font", t(&s.browse_font)));
@@ -183,7 +185,7 @@ impl Kind {
 	}
 
 	/// Its colors in `s`.
-	fn colors(self, s: &mut SqliteSettings) -> &mut CellColors {
+	const fn colors(self, s: &mut SqliteSettings) -> &mut CellColors {
 		match self {
 			Self::Null => &mut s.null_colors,
 			Self::Bin => &mut s.blob_colors,
@@ -193,8 +195,9 @@ impl Kind {
 	}
 }
 
-/// Applies DB4S settings file `text` to `s`; how many keys it took. Fails
-/// when `text` isn't a DB4S settings file (its first line must be
+/// Applies DB4S settings file `text` to `s`; how many keys it took.
+///
+/// Fails when `text` isn't a DB4S settings file (its first line must be
 /// `[%General]`, as DB4S checks); keys Tern has no setting for, and values
 /// it can't read, are left out.
 pub fn import(s: &mut SqliteSettings, text: &str) -> Result<usize, String> {
@@ -229,7 +232,12 @@ fn apply(s: &mut SqliteSettings, group: &str, key: &str, items: &[String]) -> bo
 	};
 	let int = one.trim().parse::<i64>().ok();
 	let at_least = |lo: i64| int.filter(|v| *v >= lo);
-	let char_code = int.map(|c| u32::try_from(c).ok().filter(|c| *c != 0).and_then(char::from_u32));
+	let char_code = int.map(|c| {
+		u32::try_from(c)
+			.ok()
+			.filter(|c| *c != 0)
+			.and_then(char::from_u32)
+	});
 	let d = &mut s.dialogs;
 	match (group, key) {
 		("General", "maxRecentFiles") => {
@@ -250,8 +258,7 @@ fn apply(s: &mut SqliteSettings, group: &str, key: &str, items: &[String]) -> bo
 		},
 		("db", "defaultfieldtype") => put(
 			&mut s.default_field_type,
-			int
-				.and_then(|v| usize::try_from(v).ok())
+			int.and_then(|v| usize::try_from(v).ok())
 				.and_then(|v| FIELD_TYPES.get(v))
 				.map(|t| (*t).to_owned()),
 		),
@@ -296,35 +303,42 @@ fn apply(s: &mut SqliteSettings, group: &str, key: &str, items: &[String]) -> bo
 		},
 		("editor", "font") => put(&mut s.editor_font, text()),
 		("editor", "fontsize") => put(&mut s.editor_font_size, font(int)),
-		("editor", "tabsize") => {
-			put(&mut s.tab_size, at_least(1).and_then(|v| u8::try_from(v).ok()))
-		},
+		("editor", "tabsize") => put(&mut s.tab_size, at_least(1).and_then(|v| u8::try_from(v).ok())),
 		("editor", "indentation_use_tabs") => put(&mut s.indent_tabs, flag),
 		("editor", "wrap_lines") => put(&mut s.wrap, int.and_then(wrap_of)),
 		("editor", "identifier_quotes") => put(&mut s.quotes, int.and_then(quotes_of)),
 		("editor", "auto_completion") => put(&mut s.completion, flag),
 		("editor", "upper_keywords") => put(
 			&mut s.keyword_case,
-			flag.map(|up| if up { KeywordCase::Upper } else { KeywordCase::Lower }),
+			flag.map(|up| {
+				if up {
+					KeywordCase::Upper
+				} else {
+					KeywordCase::Lower
+				}
+			}),
 		),
 		("editor", "error_indicators") => put(&mut s.error_indicators, flag),
 		("editor", "horizontal_tiling") => put(&mut s.horizontal_tiling, flag),
 		("editor", "close_button_on_tabs") => put(&mut s.close_buttons, flag),
 		("log", "fontsize") => put(&mut s.results_font_size, font(int)),
-		("extensions", "list") => put(
-			&mut s.extensions,
-			Some(items.iter().filter(|p| !p.is_empty()).cloned().collect()),
-		),
+		("extensions", "list") => {
+			put(&mut s.extensions, Some(items.iter().filter(|p| !p.is_empty()).cloned().collect()))
+		},
 		("extension", "disableregex") => put(&mut s.disable_regex, flag),
 		("extension", "enable_load_extension") => put(&mut s.load_extension, flag),
 		// DB4S's combo indexes: 6 line types, 15 point shapes.
 		("PlotDock", "lineType") => put(
 			&mut s.plot_line_type,
-			at_least(0).and_then(|v| u8::try_from(v).ok()).filter(|v| *v < 6),
+			at_least(0)
+				.and_then(|v| u8::try_from(v).ok())
+				.filter(|v| *v < 6),
 		),
 		("PlotDock", "pointShape") => put(
 			&mut s.plot_point_shape,
-			at_least(0).and_then(|v| u8::try_from(v).ok()).filter(|v| *v < 15),
+			at_least(0)
+				.and_then(|v| u8::try_from(v).ok())
+				.filter(|v| *v < 15),
 		),
 		("SchemaDock", "dropSelectQuery") => put(&mut s.drop.select_query, flag),
 		("SchemaDock", "dropInsert") => put(&mut s.drop.insert, flag),
@@ -369,9 +383,7 @@ const fn location_index(l: Location) -> i64 {
 
 /// The policy DB4S's `savedefaultlocation` index `v` names.
 fn location_of(v: i64) -> Option<Location> {
-	Location::ALL
-		.into_iter()
-		.find(|l| location_index(*l) == v)
+	Location::ALL.into_iter().find(|l| location_index(*l) == v)
 }
 
 /// DB4S's `wrap_lines` index of `w` (`QsciScintilla::WrapMode`).
@@ -400,9 +412,7 @@ const fn quotes_index(q: IdentQuotes) -> i64 {
 
 /// The quotes DB4S's `identifier_quotes` index `v` names.
 fn quotes_of(v: i64) -> Option<IdentQuotes> {
-	IdentQuotes::ALL
-		.into_iter()
-		.find(|q| quotes_index(*q) == v)
+	IdentQuotes::ALL.into_iter().find(|q| quotes_index(*q) == v)
 }
 
 /// DB4S's `DBFileExtensions`: `description (*.a *.b);;…`.
@@ -542,7 +552,10 @@ fn parse(text: &str) -> HashMap<(String, String), Vec<String>> {
 			continue;
 		}
 		if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-			group = name.strip_prefix('%').unwrap_or(name).to_owned();
+			name
+				.strip_prefix('%')
+				.unwrap_or(name)
+				.clone_into(&mut group);
 			continue;
 		}
 		let Some((key, value)) = line.split_once('=') else {
@@ -571,7 +584,11 @@ fn split(value: &str) -> Vec<String> {
 	let mut chars = value.chars();
 	let mut finish = |cur: &mut String, was_quoted: &mut bool| {
 		let item = std::mem::take(cur);
-		items.push(if *was_quoted { item } else { item.trim().to_owned() });
+		items.push(if *was_quoted {
+			item
+		} else {
+			item.trim().to_owned()
+		});
 		*was_quoted = false;
 	};
 	while let Some(c) = chars.next() {
@@ -637,9 +654,9 @@ mod tests {
 	#[test]
 	fn db4s_files_are_read_and_others_refused() {
 		let mut s = SqliteSettings::default();
-		let text = "[%General]\nlanguage=de_DE\nmaxRecentFiles=7\n\n[databrowser]\n\
-		            null_bg_colour=@Variant(\\0\\0\\0\\x43\\x1\\xff\\xff\\x12\\x12\\x34\\x34\\xab\\xab\\0\\0)\n\
-		            [exportcsv]\nseparator=59\n[editor]\nupper_keywords=false\n";
+		let text = "[%General]\nlanguage=de_DE\nmaxRecentFiles=7\n\n[databrowser]\nnull_bg_colour=@\
+		            Variant(\\0\\0\\0\\x43\\x1\\xff\\xff\\x12\\x12\\x34\\x34\\xab\\xab\\0\\0)\\
+		            n[exportcsv]\nseparator=59\n[editor]\nupper_keywords=false\n";
 		assert_eq!(import(&mut s, text), Ok(4));
 		assert_eq!(s.max_recent, 7);
 		assert_eq!(s.null_colors.bg.as_deref(), Some("#1234ab"));

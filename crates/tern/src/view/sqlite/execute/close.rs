@@ -81,7 +81,9 @@ fn steps(tabs: &[TabFacts], buffers: bool, running: bool) -> VecDeque<Step> {
 }
 
 /// Before block `id` closes: asks about unsaved SQL tabs and running
-/// statements, then runs `then` unless a question was cancelled. Nothing
+/// statements.
+///
+/// Then runs `then` unless a question was cancelled. Nothing
 /// to ask: runs `then` at once and returns false; else returns true (the
 /// last answer runs it).
 pub fn guard_close(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern) + 'static) -> bool {
@@ -175,9 +177,9 @@ fn next(app: &mut Tern, id: u64) {
 					"Do you want to save the changes made to SQL tabs in the project file '{}'?",
 					file_name(path)
 				),
-				None => {
-					String::from("Do you want to save the changes made to SQL tabs in a new project file?")
-				},
+				None => String::from(
+					"Do you want to save the changes made to SQL tabs in a new project file?",
+				),
 			};
 			super::ask(
 				app,
@@ -231,7 +233,8 @@ fn answers() -> Vec<String> {
 
 /// `path`'s file name for a question.
 fn file_name(path: &Path) -> String {
-	path.file_name()
+	path
+		.file_name()
 		.map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 

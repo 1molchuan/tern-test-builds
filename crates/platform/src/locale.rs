@@ -57,7 +57,7 @@ mod imp {
 		fn CFRelease(object: CFTypeRef);
 	}
 
-	/// The text of a CFString (UTF-16, lossily).
+	/// The text of a `CFString` (UTF-16, lossily).
 	fn text(string: CFStringRef) -> String {
 		if string.is_null() {
 			return String::new();

@@ -344,7 +344,8 @@ pub struct SqliteSettings {
 	pub load_extension:     bool,
 	// Plot
 	/// The Plot sheet's line type, as DB4S's combo index (`PlotDock/lineType`:
-	/// None, Line, StepLeft, StepRight, StepCenter, Impulse; default Line).
+	/// `None`, `Line`, `StepLeft`, `StepRight`, `StepCenter`, `Impulse`;
+	/// default `Line`).
 	pub plot_line_type:     u8,
 	/// The Plot sheet's point shape, as DB4S's combo index
 	/// (`PlotDock/pointShape`: None, Cross, Plus, Circle, Disc, …; default
@@ -681,5 +682,19 @@ mod tests {
 		assert!(!s.is_database_name(std::path::Path::new("/x/app.txt")));
 		assert!(super::is_database_header(b"SQLite format 3\0\x10\0"));
 		assert!(!super::is_database_header(b"SQLite format 2"));
+	}
+
+	#[test]
+	fn files_open_as_databases_by_project_extension_name_or_header() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let s = SqliteSettings::default();
+		let sniffed = dir.path().join("data.bin");
+		std::fs::write(&sniffed, b"SQLite format 3\0and the rest").expect("write");
+		let text = dir.path().join("notes.bin");
+		std::fs::write(&text, b"just some text here").expect("write");
+		assert!(s.opens(&sniffed), "SQLite's header opens whatever the name");
+		assert!(!s.opens(&text));
+		assert!(s.opens(&dir.path().join("shop.SQBPRO")), "projects open by name");
+		assert!(!s.opens(dir.path()), "a folder never does");
 	}
 }

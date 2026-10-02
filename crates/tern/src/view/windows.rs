@@ -1,5 +1,5 @@
-//! Tern's windows in one process. The session daemon keeps each window's sessions
-//! apart by its window key ([`crate::daemon`]).
+//! Tern's windows in one process. The session daemon keeps each window's
+//! sessions apart by its window key ([`crate::daemon`]).
 //!
 //! New Window (⌘N) opens one with sessions of its own, the first window reopens
 //! at launch the windows whose sessions the daemon still keeps, and ⌘Q in any
@@ -125,8 +125,8 @@ pub fn attach(app: &mut Tern, wake: Wake) {
 
 /// Whether window `app` can open another.
 ///
-/// On the desktop, attached to this machine's daemon of this build (it keeps the
-/// windows' sessions apart; another build's would not read the new window's
+/// On the desktop, attached to this machine's daemon of this build (it keeps
+/// the windows' sessions apart; another build's would not read the new window's
 /// hello), past the gate.
 pub fn can_open(app: &Tern) -> bool {
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -166,9 +166,9 @@ fn lowest_free(taken: &BTreeSet<String>) -> String {
 	}
 }
 
-/// Opens what window `app` queued: the windows the daemon keeps sessions for that
-/// no window shows (the first window, once it attached at launch), then the one
-/// ⌘N asked for.
+/// Opens what window `app` queued: the windows the daemon keeps sessions for
+/// that no window shows (the first window, once it attached at launch), then
+/// the one ⌘N asked for.
 ///
 /// Titles the window after its session.
 pub fn sync(app: &mut Tern, host: &mut Host) {
