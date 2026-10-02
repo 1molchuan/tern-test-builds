@@ -238,9 +238,14 @@ jobs:
          # hold a dash (linux-musl), the arch does not. Disk images and
          # setup programs are installers; zips and tarballs the archives
          # installed Terns update from.
+         # The version's crates/tern/CHANGELOG.md section rides along as the
+         # build's release notes (shown on the Discord build card).
          - name: Upload
            run: |
               version="${{ needs.version.outputs.version }}"
+              awk -v head="## $version" '$0 == head { on = 1; next } on && /^## / { exit } on' \
+                 crates/tern/CHANGELOG.md >dist/notes.md
+              export BUILD_NOTES=dist/notes.md
               specs=()
               for file in dist/Tern-"$version"-*; do
                  target=${file#dist/Tern-"$version"-}

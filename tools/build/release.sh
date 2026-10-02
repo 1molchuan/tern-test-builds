@@ -35,7 +35,7 @@ product=${args[0]}
 request=${args[1]:-patch}
 
 case $product in
-tern) crate=stencil-tern ;;
+tern) crate=stencil-tern changelog=crates/tern/CHANGELOG.md ;;
 *)
 	echo "$0: unknown product $product (known: tern)" >&2
 	exit 2
@@ -100,6 +100,12 @@ if [[ -n $latest ]]; then
 	}
 fi
 
+# The release notes CI publishes with the build are the version's changelog
+# section at HEAD.
+if ! grep -qxF "## $version" "$changelog"; then
+	echo "$0: $changelog has no '## $version' section; add the release notes and push them first" >&2
+	exit 1
+fi
 echo "Releasing $product $version${latest:+ (after $latest)} from $(git log -1 --format='%h %s' HEAD)"
 if [[ -z $yes ]]; then
 	read -r -p "Tag $tag and push it? [y/N] " answer

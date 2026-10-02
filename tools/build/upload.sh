@@ -15,7 +15,8 @@
 # windows; ARCH is arm64, x86_64 or universal; KIND is archive (the default:
 # the portable package the app updates itself from) or installer (what people
 # download and run). $BUILD_URL (default https://build.stencil.so) selects the
-# service.
+# service. $BUILD_NOTES, when set, names a Markdown file published as the
+# build's release notes (the version's CHANGELOG.md section).
 set -euo pipefail
 
 if (($# < 3)); then
@@ -75,7 +76,12 @@ for spec in "$@"; do
 		'. + [{name: $name, platform: $platform, arch: $arch, kind: $kind, size: $size, sha256: $sha256}]' <<<"$files")
 done
 
-created=$(jq -n --arg version "$version" --argjson files "$files" '{version: $version, files: $files}' |
+notes=
+if [[ -n ${BUILD_NOTES:-} ]]; then
+	notes=$(<"$BUILD_NOTES")
+fi
+created=$(jq -n --arg version "$version" --arg notes "$notes" --argjson files "$files" \
+	'{version: $version, files: $files} + (if $notes == "" then {} else {notes: $notes} end)' |
 	request --header "Authorization: Bearer $token" \
 		--header "Content-Type: application/json" \
 		--data-binary @- \
