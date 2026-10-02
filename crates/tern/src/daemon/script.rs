@@ -281,7 +281,12 @@ impl Script {
 	/// When no daemon answers there.
 	pub fn connect_to(socket: &Path) -> io::Result<Self> {
 		let (client, welcome) = Client::connect_as(socket, ClientKind::Cli).map_err(|e| {
-			io::Error::new(e.kind(), format!("no session daemon on {}: {e}", socket.display()))
+			let socket = socket.display();
+			let why = format!(
+				"no Tern is running (no session daemon on {socket}: {e}); start Tern, or run this \
+				 inside a Tern pane"
+			);
+			io::Error::new(e.kind(), why)
 		})?;
 		let mut script = Self {
 			client,

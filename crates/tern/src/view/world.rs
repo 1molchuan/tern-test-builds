@@ -663,8 +663,8 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		(
 			"tern ls|inspect|new|split|run|move|pip|dock|rename|focus|close|kill|wait|keep-open|send|\
 			 capture|process|events|browser ...",
-			"script sessions from the command line, every window following live (`tern ls --help` \
-			 details each)",
+			"script sessions from the command line, every window following live, with Tern \
+			 running or inside a Tern pane (`tern COMMAND --help` shows a command's arguments)",
 		),
 		("tern whoami [--json]", "the identity chain of the pane it runs in"),
 		(

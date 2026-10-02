@@ -1,6 +1,6 @@
 //! `tern ls`, `tern split`, `tern wait`, `tern open` …: the session daemon
 //! from the command line, over [`super::script`] and [`super::open`]
-//! ([`USAGE`] lists them). Blocks are
+//! ([`SYNTAX`] lists them). Blocks are
 //! named by id, `@focused`, title or program name, as `session/block` to
 //! look in one session. Output is short and plain; `--json` prints what any
 //! command found or did as JSON instead.
@@ -45,41 +45,61 @@ const COMMANDS: [&str; 20] = [
 	"browser",
 ];
 
-/// Every command's usage.
-pub const USAGE: &str = "\
-tern ls [--json]                          sessions, tabs and blocks
-tern inspect [--json]                     that, every pane and every client
-tern new session NAME [LAUNCH]            a session with one tab
-tern new tab [SESSION] [LAUNCH]           a tab (default: in the session shown)
-tern split BLOCK right|down [LAUNCH]      a block beside BLOCK
-tern run BLOCK COMMAND...                 types COMMAND and Enter
-tern move BLOCK below|above|left-of|right-of BLOCK
-tern move BLOCK tab N|new-tab
-tern pip BLOCK [--over BLOCK] [--corner tl|tr|bl|br]
-tern dock BLOCK [left|right|up|down]      a picture in picture back into the split
-tern rename SESSION|BLOCK NAME            a session, or a block's tab
-tern focus BLOCK                          every window shows it
-tern close BLOCK
-tern kill session SESSION
-tern wait BLOCK [--until exit|prompt|idle=MS] [--timeout SECONDS]
-tern keep-open BLOCK on|off
-tern send BLOCK keys COMBO... | text TEXT | paste TEXT
-tern send BLOCK mouse press|release|move COL ROW [--button B] [--mods M]
-tern capture BLOCK [--html|--ansi] [--scrollback]
-tern process BLOCK [--json]
-tern events [--filter KIND,...]           JSON lines until interrupted
-tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]...
-tern browser JSON [--timeout SECONDS]     a browser automation op, its JSON answer
+/// Every command's syntax, a line each (some take two), as `tern <command>
+/// --help` and a wrong call show them.
+const SYNTAX: [(&str, &str); 23] = [
+	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
+	("inspect", "tern inspect [--json]                     that, every pane and every client"),
+	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
+	("new", "tern new tab [SESSION] [LAUNCH]           a tab (default: in the session shown)"),
+	("split", "tern split BLOCK right|down [LAUNCH]      a block beside BLOCK"),
+	("run", "tern run BLOCK COMMAND...                 types COMMAND and Enter"),
+	("move", "tern move BLOCK below|above|left-of|right-of BLOCK"),
+	("move", "tern move BLOCK tab N|new-tab"),
+	("pip", "tern pip BLOCK [--over BLOCK] [--corner tl|tr|bl|br]"),
+	("dock", "tern dock BLOCK [left|right|up|down]      a picture in picture back into the split"),
+	("rename", "tern rename SESSION|BLOCK NAME            a session, or a block's tab"),
+	("focus", "tern focus BLOCK                          every window shows it"),
+	("close", "tern close BLOCK"),
+	("kill", "tern kill session SESSION"),
+	("wait", "tern wait BLOCK [--until exit|prompt|idle=MS] [--timeout SECONDS]"),
+	("keep-open", "tern keep-open BLOCK on|off"),
+	("send", "tern send BLOCK keys COMBO... | text TEXT | paste TEXT"),
+	("send", "tern send BLOCK mouse press|release|move COL ROW [--button B] [--mods M]"),
+	("capture", "tern capture BLOCK [--html|--ansi] [--scrollback]"),
+	("process", "tern process BLOCK [--json]"),
+	("events", "tern events [--filter KIND,...]           JSON lines until interrupted"),
+	(
+		"open",
+		"tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]...",
+	),
+	("browser", "tern browser JSON [--timeout SECONDS]     a browser automation op, its JSON answer"),
+];
 
+/// What LAUNCH means, for commands that start a block.
+const LAUNCH_NOTE: &str = "\
 LAUNCH is [--cwd DIR] [--keep-open] [-- COMMAND...]; as in a window, a
-block whose program succeeds closes unless kept open. BLOCK is an id,
-@focused, a title or a program name, as SESSION/BLOCK to look in one
-session. --json prints what a command found or did as JSON. `tern wait`
-exits with the program's status (124: out of time). `tern pip` floats a
-block of a split as a picture in picture over another (by default the one
-taking its place, in its corner nearest it), or places one again; `tern
-dock` with no side puts it back where it floated from.
+block whose program succeeds closes unless kept open.";
 
+/// What BLOCK means, for commands that name one.
+const BLOCK_NOTE: &str = "\
+BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
+look in one session. --json prints what a command found or did as JSON.";
+
+/// Details of the commands that have more to say than their syntax.
+const DETAILS: [(&str, &str); 5] = [
+	("wait", "`tern wait` exits with the program's status (124: out of time)."),
+	(
+		"pip",
+		"\
+`tern pip` floats a block of a split as a picture in picture over another
+(by default the one taking its place, in its corner nearest it), or places
+one again.",
+	),
+	("dock", "`tern dock` with no side puts it back where it floated from."),
+	(
+		"open",
+		"\
 `tern open` shows files in file blocks beside the block it runs in (else
 the focused one), the caret at LINE and COL; a file already open is
 focused instead, unless --split or --tab asks for a new block. --preview
@@ -87,14 +107,45 @@ puts one file in the tab's preview block and keeps the focus. With no
 Tern running it starts one. --wait returns once every block it opened
 closes (or the last window does): 0 when each was saved or clean, 1 when
 unsaved changes were discarded; so EDITOR='tern open --wait' edits a git
-commit message beside the shell.
-
+commit message beside the shell.",
+	),
+	(
+		"browser",
+		"\
 `tern browser` hands an op to a Tern window's browser automation and
 prints its answer: {\"ok\": …}, or {\"error\": {\"kind\", \"message\"}} and exit
 1; 124 when --timeout runs out. '{\"op\":\"open\",\"owner\":BLOCK,\"url\":URL}'
 opens a browser picture in picture over BLOCK and answers its block;
 state, goto, nav, events, close, eval, capture, input … take that
-block.";
+block.",
+	),
+];
+
+/// `tern <name>`'s usage: its syntax, what its words mean and its details,
+/// then where every command is listed. An unknown `name` gets the commands'
+/// names instead of a syntax.
+fn usage(name: &str) -> String {
+	let lines: Vec<&str> = SYNTAX.iter().filter(|(n, _)| *n == name).map(|(_, l)| *l).collect();
+	let mut text = if lines.is_empty() {
+		format!("tern COMMAND, a COMMAND of {}", COMMANDS.join(", "))
+	} else {
+		lines.join("\n")
+	};
+	if lines.iter().any(|l| l.contains("LAUNCH")) {
+		text.push_str("\n\n");
+		text.push_str(LAUNCH_NOTE);
+	}
+	if lines.iter().any(|l| l.contains("BLOCK") || l.contains("SESSION")) {
+		text.push_str("\n\n");
+		text.push_str(BLOCK_NOTE);
+	}
+	if let Some((_, details)) = DETAILS.iter().find(|(n, _)| *n == name) {
+		text.push_str("\n\n");
+		text.push_str(details);
+	}
+	text.push_str("\n\n`tern help` lists every command; `tern COMMAND --help` shows one.");
+	text
+}
 
 /// Flags that take a value.
 const VALUED: [&str; 9] = [
@@ -122,14 +173,14 @@ pub fn main() -> ExitCode {
 	let name = raw.next().unwrap_or_default();
 	let outcome = Args::parse(raw).map_err(Fail::Usage).and_then(|args| {
 		if args.has("--help") || args.words.iter().any(|w| w == "-h") {
-			return out(USAGE);
+			return out(&usage(&name));
 		}
 		run(&name, &args)
 	});
 	match outcome {
 		Ok(code) => code,
 		Err(Fail::Usage(why)) => {
-			eprintln!("tern {name}: {why}\n\n{USAGE}");
+			eprintln!("tern {name}: {why}\n\n{}", usage(&name));
 			ExitCode::from(2)
 		},
 		Err(Fail::Io(error)) => {
@@ -809,6 +860,18 @@ mod tests {
 	fn strings(words: &[&str]) -> Vec<String> {
 		words.iter().map(|w| (*w).to_owned()).collect()
 	}
+	#[test]
+	fn usage_shows_only_the_command() {
+		for name in COMMANDS {
+			assert!(SYNTAX.iter().any(|(n, _)| *n == name), "{name} has no syntax");
+		}
+		let send = usage("send");
+		assert!(send.contains("tern send BLOCK keys") && send.contains("tern send BLOCK mouse"));
+		assert!(!send.contains("tern split") && !send.contains("LAUNCH is"));
+		assert!(usage("split").contains("LAUNCH is"));
+		assert!(usage("nope").starts_with("tern COMMAND, a COMMAND of ls, inspect"));
+	}
+
 
 	#[test]
 	fn flags_values_and_the_command_after_the_separator_are_told_apart() {
