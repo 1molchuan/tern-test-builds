@@ -163,22 +163,22 @@ enum Content {
 	Vector(Box<Vector>),
 }
 
-/// When the image appeared (ms since [`ImageView::load`]).
+/// When the image appeared (every field: ms since [`ImageView::load`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Timings {
 	/// Full decode time on the worker.
-	pub decode_ms:      Option<f64>,
+	pub decode:      Option<f64>,
 	/// Reduced (preview) decode time on the worker.
-	pub preview_ms:     Option<f64>,
+	pub preview:     Option<f64>,
 	/// From `load` to the whole pyramid built.
-	pub pyramid_ms:     Option<f64>,
+	pub pyramid:     Option<f64>,
 	/// From `load` to the EXIF thumbnail on screen.
-	pub placeholder_ms: Option<f64>,
+	pub placeholder: Option<f64>,
 	/// From `load` to the fitted picture (the cover level) on screen.
-	pub visible_ms:     Option<f64>,
+	pub visible:     Option<f64>,
 	/// From `load` to the level the zoom needs on screen wherever the view
 	/// looks.
-	pub sharp_ms:       Option<f64>,
+	pub sharp:       Option<f64>,
 }
 
 /// The image view (see the module docs).
@@ -438,7 +438,7 @@ impl ImageView {
 	pub fn load<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Waker) {
 		let _span = tracing::debug_span!("image_load", name, bytes = bytes.len()).entered();
 		self.wake = Some(Arc::clone(waker));
-		self.name = name.to_owned();
+		name.clone_into(&mut self.name);
 		self.failure = None;
 		self.pending = None;
 		self.opened = Some(ui.now);
@@ -766,21 +766,21 @@ impl ImageView {
 		if let Content::Raster(p) = &self.content
 			&& let Some(at) = self.loaded
 		{
-			if self.timings.placeholder_ms.is_none() && p.placeholder() {
-				self.timings.placeholder_ms = Some(now - at);
+			if self.timings.placeholder.is_none() && p.placeholder() {
+				self.timings.placeholder = Some(now - at);
 				// The thumbnail stands in for the loading placeholder.
 				ui.remove_class(self.ph, "on");
 			}
-			if self.timings.sharp_ms.is_none() && p.sharp() {
-				self.timings.sharp_ms = Some(now - at);
+			if self.timings.sharp.is_none() && p.sharp() {
+				self.timings.sharp = Some(now - at);
 			}
 		}
 		if visible && let Some(at) = self.opened.take() {
-			self.timings.visible_ms = Some(now - at);
+			self.timings.visible = Some(now - at);
 			ui.remove_class(self.root, "loading");
 			ui.remove_class(self.ph, "on");
 		} else if let Some(at) = self.opened {
-			if self.timings.placeholder_ms.is_some() {
+			if self.timings.placeholder.is_some() {
 				// The thumbnail shows meanwhile.
 			} else if now - at >= PLACEHOLDER_MS {
 				self.place_placeholder(ui);
@@ -913,13 +913,13 @@ impl ImageView {
 				},
 				Decoded::Preview { ms } => {
 					self.raster(ui);
-					self.timings.preview_ms = Some(ms);
+					self.timings.preview = Some(ms);
 				},
 				Decoded::Full { full, opaque, ms } => {
 					if let Some(p) = self.raster(ui) {
 						p.set_full(full, opaque);
 					}
-					self.timings.decode_ms = Some(ms);
+					self.timings.decode = Some(ms);
 				},
 				Decoded::Level { n, tiles } => {
 					if let Some(p) = self.raster(ui) {
@@ -928,7 +928,7 @@ impl ImageView {
 				},
 				Decoded::Done { ms } => {
 					tracing::debug!(name = %self.name, ms, "image pyramid built");
-					self.timings.pyramid_ms = Some(ms);
+					self.timings.pyramid = Some(ms);
 				},
 				Decoded::Failed(failure) => self.fail(ui, failure),
 			}
@@ -943,7 +943,7 @@ impl ImageView {
 			Some(Ok(svg)) => {
 				let size = svg.size();
 				if let Content::Vector(v) = &mut self.content {
-					v.replace(svg)
+					v.replace(svg);
 				} else {
 					self.release(ui);
 					self.content = Content::Vector(Box::new(Vector::new(svg)));
@@ -1227,7 +1227,7 @@ fn nudge<A: 'static>(ui: &mut Ui<A>, v: &mut ImageView, delta: [f32; 2]) {
 }
 
 /// Space released: a tap (no pan) plays or pauses an animation.
-fn key_up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn key_up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	if ev.key != Some(Key::Space) {
 		return;
 	}
@@ -1285,7 +1285,7 @@ fn down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// The pointer moved: pans while dragging, else reads the pixel under it.
-fn moved<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn moved<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let (x, y, time) = (ev.x, ev.y, ev.time);
 	let changed = with(app, id, |ui, v| {
 		let at = v.local(ui, x, y)?;
@@ -1311,7 +1311,7 @@ fn moved<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 
 /// The pointer lifted: a drag flings or settles; a touch tap raises the
 /// animation strip.
-fn up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let (time, touch) = (ev.time, ev.pointer.kind == PointerType::Touch);
 	with(app, id, |ui, v| {
 		let instant = ui.reduced_motion;
@@ -1463,7 +1463,7 @@ fn info<A: EditorHost>(app: &mut A, id: u64) {
 }
 
 /// The zoom menu under its button: Fit, 100%, Actual pixels, the steps.
-fn zoom_menu<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn zoom_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let current = ev.current;
 	let Some(state) = with(app, id, |ui, v| {
 		let cam = v.camera.as_ref()?;

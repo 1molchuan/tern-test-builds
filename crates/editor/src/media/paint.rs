@@ -147,10 +147,12 @@ fn checkerboard(cx: &mut PaintCx<'_>, image: Rect, shown: Rect) {
 	};
 	let step = side as f32 / scale;
 	let first = |from: f32, at: f32| from + ((at - from) / step).floor().max(0.0) * step;
-	let mut ty = first(image.y, shown.y);
-	while ty < shown.bottom() {
-		let mut tx = first(image.x, shown.x);
-		while tx < shown.right() {
+	let count = |from: f32, to: f32| ((to - from) / step).ceil().max(0.0) as u32;
+	let (x0, y0) = (first(image.x, shown.x), first(image.y, shown.y));
+	for j in 0..count(y0, shown.bottom()) {
+		let ty = y0 + j as f32 * step;
+		for i in 0..count(x0, shown.right()) {
+			let tx = x0 + i as f32 * step;
 			cx.scene.image(
 				Rect { x: tx, y: ty, w: step, h: step },
 				Radii::ZERO,
@@ -158,9 +160,7 @@ fn checkerboard(cx: &mut PaintCx<'_>, image: Rect, shown: Rect) {
 				1.0,
 				Sampling::Nearest,
 			);
-			tx += step;
 		}
-		ty += step;
 	}
 }
 

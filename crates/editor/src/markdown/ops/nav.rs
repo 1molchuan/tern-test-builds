@@ -1,5 +1,6 @@
-//! Caret motion over visible characters (plan §4.7.1 "caret model"):
-//! hidden syntax is never a stop, escapes and entities are one character,
+//! Caret motion over visible characters (plan §4.7.1 "caret model").
+//!
+//! Hidden syntax is never a stop, escapes and entities are one character,
 //! an atom is one stop, empty blocks (gaps, hollow list items and quotes)
 //! are stops of their own, and grapheme and word motion follow the
 //! rendered text, not the source.
@@ -85,7 +86,7 @@ impl Visible {
 					return self
 						.segs
 						.get(k + 1)
-						.map_or(ix(run.src.end), |&(_, n)| ix(ctx.map.runs[ix(n)].src.start));
+						.map_or_else(|| ix(run.src.end), |&(_, n)| ix(ctx.map.runs[ix(n)].src.start));
 				},
 				_ if v == start => return ix(run.src.start),
 				_ => return ix(run.src.end),

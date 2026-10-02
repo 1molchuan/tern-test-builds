@@ -43,11 +43,11 @@ pub(super) type Key =
 
 /// The page's own state.
 #[derive(Default)]
-pub(crate) struct GitPrefs {
+pub struct GitPrefs {
 	/// The AI key field is being edited.
-	edit_key:           bool,
+	edit_key:    bool,
 	/// Path pickers on the page ([`pathpick`] finds them by input).
-	pub(crate) pickers: Vec<pathpick::Picker>,
+	pub pickers: Vec<pathpick::Picker>,
 }
 
 /// The page's structure key ([`Key`]).

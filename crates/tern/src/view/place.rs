@@ -1,8 +1,9 @@
-//! Where a pane is: its directory (dim parents, strong leaf) and the git
-//! part after it (branch icon, branch, change counts, upstream distance),
-//! shared by the pane headers ([`super::stage`]) and the status line
-//! ([`super::tabbar`]). The summaries come from [`crate::gitinfo`]; outside
-//! a git checkout there is no git part. Styles: `styles/place.css`.
+//! Where a pane is: its directory (dim parents, strong leaf) and the git part
+//! after it (branch icon, branch, change counts, upstream distance).
+//!
+//! Shared by the pane headers ([`super::stage`]) and the status line
+//! ([`super::tabbar`]). The summaries come from [`crate::gitinfo`]; outside a
+//! git checkout there is no git part. Styles: `styles/place.css`.
 //!
 //! DOM: `span.tn-git[title] > [svg (branch), span.br[.det], span.n.bad
 //! (!conflicted), span.n.mod (●modified), span.n.stg (+staged), span.n.new

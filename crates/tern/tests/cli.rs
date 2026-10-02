@@ -359,8 +359,7 @@ fn listed(socket: &Path) -> Vec<u64> {
 fn a_real_window_shows_a_scripted_split_and_keeps_it_when_it_publishes() {
 	let d = daemon("window");
 	let (client, welcome) = connect(&d.socket);
-	let mut settings = Settings::default();
-	settings.shell = String::from("/bin/sh");
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 	let mut session = Session::new(settings, std::env::temp_dir(), true);
 	session.attach(client, welcome);
 	session.set_wake(Arc::new(|| {}));
@@ -436,8 +435,7 @@ fn a_real_window_shows_a_scripted_split_and_keeps_it_when_it_publishes() {
 /// block (returned).
 fn window(socket: &Path) -> (Session, u64) {
 	let (client, welcome) = connect(socket);
-	let mut settings = Settings::default();
-	settings.shell = String::from("/bin/sh");
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 	let mut session = Session::new(settings, std::env::temp_dir(), true);
 	session.attach(client, welcome);
 	session.set_wake(Arc::new(|| {}));

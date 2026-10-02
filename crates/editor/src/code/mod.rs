@@ -1206,7 +1206,7 @@ impl CodeView {
 	}
 
 	/// The widest line (cells), for horizontal scrolling.
-	fn content_cols(&self, doc: &Document) -> f64 {
+	fn content_cols(doc: &Document) -> f64 {
 		let (_, chars) = doc.text.longest_line();
 		f64::from(chars) + 2.0
 	}
@@ -1220,7 +1220,7 @@ impl CodeView {
 			return 0.0;
 		}
 		let text_w = f64::from(self.size[0] - self.gutter_cols(doc) as f32 * m.w);
-		(self.content_cols(doc) * f64::from(m.w) - text_w).max(0.0)
+		(Self::content_cols(doc) * f64::from(m.w) - text_w).max(0.0)
 	}
 
 	/// Gutter width in cells (numbers plus padding; 0 without numbers).
@@ -1367,10 +1367,11 @@ impl CodeView {
 		}
 		self.window = window;
 		let mut relayout = self.fit(ui, doc, now);
-		if self.seen != Some(doc.version) {
+		let changed = self.seen != Some(doc.version);
+		if changed {
 			self.follow(doc);
-			relayout = true;
 		}
+		relayout |= changed;
 		// PiP: glance hides the gutter; a morph defers work that repaints.
 		let glance = within(ui, self.root, "pip-glance");
 		let moving = within(ui, self.root, "pip-moving");
@@ -1839,8 +1840,7 @@ impl CodeView {
 				self.pool.push(r);
 			}
 		}
-		let mut row = first;
-		for i in 0..self.sources.len() {
+		for (i, row) in (first..first + self.sources.len() as u64).enumerate() {
 			let src = self.sources[i];
 			let slot = self.map.slot(row);
 			let mut r = if src == u32::MAX {
@@ -1855,7 +1855,6 @@ impl CodeView {
 				}
 			}
 			frame.rows.push(r);
-			row += 1;
 		}
 		old.clear();
 		self.spare = old;
@@ -1987,7 +1986,7 @@ impl CodeView {
 
 	/// Indent guides for the rows (blank lines take the smaller indentation
 	/// of their neighbors).
-	fn guides(&mut self, doc: &Document) {
+	fn guides(&self, doc: &Document) {
 		// An inline view (a Markdown code block) is a snippet in a card: no
 		// guides (an indented code block would show its indent as one).
 		if self.layout == Layout::Inline {
@@ -2067,7 +2066,7 @@ impl CodeView {
 
 	/// Selections, carets, current lines, find marks and bracket boxes for
 	/// the rows.
-	fn marks(&mut self, doc: &Document) {
+	fn marks(&self, doc: &Document) {
 		let text = &doc.text;
 		let tab = self.map.tab();
 		let mut frame = self.frame.borrow_mut();
@@ -2252,7 +2251,7 @@ impl CodeView {
 	}
 
 	/// Sizes the scrollbar's thumb and match ticks.
-	fn sync_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn sync_bar<A: 'static>(&self, ui: &mut Ui<A>) {
 		if self.layout == Layout::Inline {
 			return;
 		}
@@ -2267,7 +2266,7 @@ impl CodeView {
 	}
 
 	/// Puts the find matches on the scrollbar as ticks (visual rows).
-	fn sync_ticks<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	fn sync_ticks<A: 'static>(&self, ui: &mut Ui<A>, doc: &Document) {
 		let text = &doc.text;
 		let map = &self.map;
 		self.bar.borrow_mut().set_ticks(
@@ -2312,7 +2311,7 @@ impl CodeView {
 
 	/// Blinks the carets: solid right after a keystroke, then on the
 	/// terminal's period while focused; steady under reduced motion.
-	fn blink<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+	fn blink<A: 'static>(&self, ui: &mut Ui<A>, now: f64) {
 		let phases = ((now - self.epoch).max(0.0) / BLINK_MS).floor();
 		let off = self.focused && !ui.reduced_motion && phases as u64 % 2 == 1;
 		let mut frame = self.frame.borrow_mut();
@@ -2692,10 +2691,11 @@ fn language_name(grammar: &Grammar) -> Option<&'static str> {
 	}
 }
 
-/// Applies `changes` (made by the host or the file view: line-ending
-/// conversion, trimming at save, a hunk revert, "Take disk") to block
-/// `id`'s document as one undo group: the block's code view's selections
-/// map through it, the views follow, and the host is told.
+/// Applies `changes` to block `id`'s document as one undo group.
+///
+/// The changes are made by the host or the file view (line-ending
+/// conversion, trimming at save, a hunk revert, "Take disk"): the block's code
+/// view's selections map through it, the views follow, and the host is told.
 pub fn apply_edit<A: EditorHost>(app: &mut A, id: u64, changes: ChangeSet, kind: EditKind) {
 	let tx = {
 		let Some(crate::EditorMut { ui, view, doc: Some(mut doc) }) = app.editor(id) else {

@@ -206,9 +206,10 @@ const fn git_covers(_app: &Tern) -> bool {
 }
 
 /// Applies Tern's policy to the browser blocks' web views before the window
-/// syncs them: hidden while an overlay covers the stage; keyboard focus on
-/// the focused block's page unless its address field holds it, else back to
-/// the document.
+/// syncs them.
+///
+/// Hidden while an overlay covers the stage; keyboard focus on the focused
+/// block's page unless its address field holds it, else back to the document.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("browser_sync").entered();
 	let covered = covered(app);

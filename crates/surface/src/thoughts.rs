@@ -1,5 +1,7 @@
-//! Thought chains ([`sync`]): finished thoughts that follow one another in
-//! `main` read as one. omp sends every thinking block as its own
+//! Thought chains ([`sync`]): finished thoughts that follow one another read as
+//! one.
+//!
+//! In `main`, omp sends every thinking block as its own
 //! `omp.thinking` section, so a model that thinks, calls a quiet tool (a
 //! `todo` whose card a later one displaces) and thinks again leaves two
 //! "Thought for 1s" disclosures in a row. Sections chain when they are
@@ -145,18 +147,17 @@ fn draw_sum<A: 'static>(ui: &mut Ui<A>, st: &State, lead: &str, chain: &mut Chai
 		chain.sum = None;
 		return;
 	};
-	let sum = match chain
+	let sum = if let Some(sum) = chain
 		.sum
 		.filter(|&s| ui.contains(s) && ui.parent(s) == Some(title))
 	{
-		Some(sum) => sum,
-		None => {
-			let sum = ui.create(Tag::Span);
-			ui.add_class(sum, "sf-deco");
-			ui.add_class(sum, "sf-thought-sum");
-			ui.append(title, sum);
-			sum
-		},
+		sum
+	} else {
+		let sum = ui.create(Tag::Span);
+		ui.add_class(sum, "sf-deco");
+		ui.add_class(sum, "sf-thought-sum");
+		ui.append(title, sum);
+		sum
 	};
 	ui.set_text(sum, &chain.label);
 	chain.sum = Some(sum);

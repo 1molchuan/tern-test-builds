@@ -585,8 +585,10 @@ pub fn key_named(name: &str) -> Option<Key> {
 	Some(key)
 }
 
-/// A Playwright-style combo (`Ctrl+c`, `Shift+Up`, `Meta+k`, `A`, `+`) as
-/// the key name and modifiers a [`Request::Key`] carries; an uppercase
+/// A Playwright-style combo (`Ctrl+c`, `Shift+Up`, `Meta+k`, `A`, `+`) as a key
+/// and modifiers.
+///
+/// The key name and modifiers a [`Request::Key`] carries; an uppercase
 /// letter is its lowercase key with Shift. `None` when a modifier or the key
 /// is unknown.
 pub fn parse_combo(combo: &str) -> Option<(String, Mods)> {

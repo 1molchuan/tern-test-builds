@@ -96,7 +96,10 @@ fn by_name(name: &str) -> Option<FileKind> {
 		_ if name.starts_with("dockerfile.") || name.ends_with(".dockerfile") => FileKind::Docker,
 		_ if name.starts_with(".env.") => FileKind::Data,
 		_ if name.starts_with("readme.") || name.starts_with("license.") => {
-			if name.ends_with(".md") {
+			if std::path::Path::new(name)
+				.extension()
+				.is_some_and(|e| e.eq_ignore_ascii_case("md"))
+			{
 				FileKind::Markdown
 			} else {
 				FileKind::Text

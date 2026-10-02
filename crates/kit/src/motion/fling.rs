@@ -1,6 +1,7 @@
-//! Fluid-gesture math for things you throw (WWDC18 *Designing Fluid
-//! Interfaces*): release velocity from a pointer's recent samples
-//! ([`VelocityTracker`], a recency-weighted least-squares line),
+//! Fluid-gesture math for things you throw.
+//!
+//! From WWDC18 *Designing Fluid Interfaces*: release velocity from a pointer's
+//! recent samples ([`VelocityTracker`], a recency-weighted least-squares line),
 //! where a throw would coast to ([`project`], `UIScrollView`'s normal
 //! deceleration), resistance past an edge ([`rubber_band`]), and the
 //! interruptible spring a thrown thing lands on ([`SpringParams`]: analytic
@@ -63,11 +64,12 @@ struct Sample {
 	y: f64,
 }
 
-/// A pointer's release velocity from its last few samples: a fixed ring of
-/// [`SAMPLES`] within [`HORIZON_MS`] of the newest, fit per axis by a
-/// least-squares line weighted toward the newest. A line, not a curve: a
-/// quadratic's slope at the end swings wildly when samples bunch in time
-/// (coalesced or frame-stamped events), sending throws the wrong way.
+/// A pointer's release velocity from its last few samples.
+///
+/// A fixed ring of [`SAMPLES`] within [`HORIZON_MS`] of the newest, fit per
+/// axis by a least-squares line weighted toward the newest. A line, not a
+/// curve: a quadratic's slope at the end swings wildly when samples bunch in
+/// time (coalesced or frame-stamped events), sending throws the wrong way.
 /// Samples within [`COALESCE_MS`] merge. Zero after a pause of
 /// [`PAUSE_MS`]; clamped to [`MAX_SPEED`].
 #[derive(Clone, Debug, Default)]
@@ -227,23 +229,27 @@ impl SpringParams {
 	/// target is invisible), in s (at most 2).
 	pub fn settle_time(self, x0: f64, v0: f64, hz: f64) -> f64 {
 		let dt = 1.0 / hz;
-		let mut t = 0.0;
-		while t < 2.0 {
+		let mut step = 0.0_f64;
+		loop {
+			let t = step * dt;
+			if t >= 2.0 {
+				return t;
+			}
 			let (x, v) = self.eval(x0, v0, t);
 			if t > 0.05 && x.abs() < 0.5 && v.abs() < 10.0 {
-				break;
+				return t;
 			}
-			t += dt;
+			step += 1.0;
 		}
-		t
 	}
 }
 
-/// Samples a two-axis spring from offset `x0` (px, relative to its target)
-/// with velocity `v0` (px/s) into linear keyframes at `hz` (the display
-/// rate) until both axes settle; `frame_at` builds each frame from the
-/// offset. The last frame is exactly the target (0, 0). Returns the frames
-/// and the duration in ms. Reduced motion should skip it.
+/// Samples a two-axis spring into linear keyframes at `hz`.
+///
+/// From offset `x0` (px, relative to its target) with velocity `v0` (px/s),
+/// at `hz` (the display rate), until both axes settle; `frame_at` builds each
+/// frame from the offset. The last frame is exactly the target (0, 0). Returns
+/// the frames and the duration in ms. Reduced motion should skip it.
 pub fn spring_frames_from(
 	params: SpringParams,
 	x0: [f64; 2],

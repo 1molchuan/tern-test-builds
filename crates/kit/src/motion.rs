@@ -317,10 +317,11 @@ pub fn center(r: Rect) -> (f64, f64) {
 /// overshoot.
 pub const OUT: TimingFunction = TimingFunction::CubicBezier(0.16, 1.0, 0.3, 1.0);
 
-/// FLIP: `node`, already laid out at `to`, travels from `from` (where it
-/// was) back into place on `transform` alone, starting at opacity `fade`
-/// (1: no fade). Its box keeps its new size throughout. `None` (nothing
-/// started) when it neither moved nor fades.
+/// FLIP: `node`, already laid out at `to`, travels from `from` back into place.
+///
+/// Only `transform` animates, starting at opacity `fade` (1: no fade). Its box
+/// keeps its new size throughout. `None` (nothing started) when it neither
+/// moved nor fades.
 pub fn flip<A: 'static>(
 	ui: &mut Ui<A>,
 	node: NodeId,
@@ -377,8 +378,9 @@ pub enum Pin {
 	End,
 }
 
-/// Shows `node` as exactly the rectangle `from`, moving to `to`, while its
-/// box stays laid out at `layout`: a `transform` places the content and a
+/// Shows `node` as exactly the rectangle `from`, moving to `to`.
+///
+/// Its box stays laid out at `layout`: a `transform` places the content and a
 /// `clip-path: inset()` crops it to the rectangle. All three rectangles are
 /// in one coordinate space (CSS px; only differences matter).
 ///
@@ -412,9 +414,10 @@ pub fn reveal<A: 'static>(
 	ui.animate(node, keys, timing)
 }
 
-/// [`reveal`] on a spring (stiffness `k`, damping `c`, sampled by
-/// [`spring_frames`]) rather than an eased curve, for a shape the eye
-/// follows as it settles: a tab's fill gliding to a new tab (critically
+/// [`reveal`] on a spring rather than an eased curve.
+///
+/// Stiffness `k`, damping `c`, sampled by [`spring_frames`], for a shape the
+/// eye follows as it settles: a tab's fill gliding to a new tab (critically
 /// damped, `c = 2√k`, lands without overshoot). Returns the animation and
 /// its duration in ms.
 pub fn reveal_spring<A: 'static>(
@@ -440,8 +443,9 @@ pub fn reveal_spring<A: 'static>(
 	(ui.animate(node, keys, timing(ms, TimingFunction::Linear, fill)), ms)
 }
 
-/// How [`reveal`] shows rectangle `v` of a box laid out at `l`: the
-/// content's offset (`dx`, `dy`) and the crop `[top, right, bottom, left]`
+/// How [`reveal`] shows rectangle `v` of a box laid out at `l`.
+///
+/// The content's offset (`dx`, `dy`) and the crop `[top, right, bottom, left]`
 /// in the box's own px, the content keeping to the `pin` edges. For
 /// callers composing the reveal with more of their own transform.
 pub fn reveal_geometry(l: Rect, v: Rect, (pin_x, pin_y): (Pin, Pin)) -> ((f64, f64), [f64; 4]) {

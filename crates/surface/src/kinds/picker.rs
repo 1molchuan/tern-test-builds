@@ -1319,7 +1319,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(root, "no-title", untitled);
 		ui.toggle_class(dom.title, "sf-hidden", untitled);
 		if untitled {
-			let name = p.str("placeholder").or(p.str("noun")).unwrap_or_default();
+			let name = p
+				.str("placeholder")
+				.or_else(|| p.str("noun"))
+				.unwrap_or_default();
 			ui.set_attr(dom.sheet, "aria-label", name.trim_end_matches('…').to_owned());
 		} else {
 			let t = el(ui, dom.title, Tag::Span, "t");
@@ -1388,8 +1391,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 
 	// Columns.
-	let mut regrow = false;
-	if changed(&mut ps.drawn, "columns", get("columns")) {
+	let mut regrow = changed(&mut ps.drawn, "columns", get("columns"));
+	if regrow {
 		ps.columns = p
 			.arr("columns")
 			.iter()
@@ -1413,7 +1416,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		draw_heads(ui, dom.colhead, &ps.columns);
 		ps.heads = ps.columns.iter().any(|c| !c.head.is_empty());
 		ps.hidden = u32::MAX;
-		regrow = true;
 	}
 
 	// Catalog.
@@ -1916,15 +1918,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let w = ui.box_size(dom.sheet)[0] / zoom;
 	let ps = m.state::<PickerState>();
 	let widths = (w < SCOPES_MIN, ps.pv_side && w < PREVIEW_SIDE_MIN, w < PREVIEW_MIN);
-	let mut relayout = false;
 	if widths != ps.widths {
 		ps.widths = widths;
 		ui.toggle_class(root, "narrow", widths.0);
 		ui.toggle_class(root, "pv-below-auto", widths.1);
 		ui.toggle_class(root, "pv-hide", widths.2);
-		relayout = true;
-	}
-	if relayout {
 		ui.flush();
 	}
 	// Fold the action bar while its buttons overflow; unfold once the width
@@ -2005,11 +2003,16 @@ mod tests {
 		assert_eq!(compact(0.5), "0.5");
 	}
 
+	/// A range list as `(start, end)` pairs.
+	fn pairs(v: &[Range<usize>]) -> Vec<(usize, usize)> {
+		v.iter().map(|r| (r.start, r.end)).collect()
+	}
+
 	#[test]
 	fn utf16_hits_map_to_chars() {
 		// "é" is one UTF-16 unit, "𝄞" two.
-		assert_eq!(utf16_to_chars("a𝄞bc", &[(3, 5)]), [2..4]);
-		assert_eq!(utf16_to_chars("sonnet", &[(0, 2), (2, 4)]), [0..4]);
+		assert_eq!(pairs(&utf16_to_chars("a𝄞bc", &[(3, 5)])), [(2, 4)]);
+		assert_eq!(pairs(&utf16_to_chars("sonnet", &[(0, 2), (2, 4)])), [(0, 4)]);
 		assert!(utf16_to_chars("abc", &[(5, 9)]).is_empty());
 	}
 
@@ -2043,9 +2046,10 @@ mod tests {
 	#[test]
 	fn hits_split_across_the_path_parts() {
 		// "openai/gpt" with hits on "ai/g": the dir keeps "ai/", the name "g".
-		let marks = [4..8];
-		assert_eq!(marks_in(&marks, 0..7), vec![4..7]);
-		assert_eq!(marks_in(&marks, 7..usize::MAX), vec![0..1]);
-		assert!(marks_in(&[0..2], 7..usize::MAX).is_empty());
+		let marks = std::iter::once(4..8).collect::<Vec<_>>();
+		assert_eq!(pairs(&marks_in(&marks, 0..7)), [(4, 7)]);
+		assert_eq!(pairs(&marks_in(&marks, 7..usize::MAX)), [(0, 1)]);
+		let early = std::iter::once(0..2).collect::<Vec<_>>();
+		assert!(marks_in(&early, 7..usize::MAX).is_empty());
 	}
 }

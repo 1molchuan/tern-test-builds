@@ -157,11 +157,11 @@ impl Screen {
 			s.graphics_alt_active = true;
 		}
 		s.cursor = read_cursor(&mut r, rows, cols)?;
-		for slot in 0..2 {
+		for slot in &mut s.saved {
 			if r.bool()? {
 				let cursor = read_cursor(&mut r, rows, cols)?;
 				let [origin, autowrap, reverse_video, shape_set, blink] = read_flags(r.u8()?);
-				s.saved[slot] = Some(Saved {
+				*slot = Some(Saved {
 					cursor,
 					origin,
 					autowrap,

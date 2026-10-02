@@ -188,7 +188,7 @@ impl Screen {
 		// Without blocks, and unless the last cell's state depends on what
 		// writing the one before it clears, the edges settle everything.
 		let edges =
-			!self.blocks && !(tail_wide && last > col && cells[last - 1].width() != Width::Narrow);
+			!(self.blocks || (tail_wide && last > col && cells[last - 1].width() != Width::Narrow));
 		let written = if edges {
 			if cells[col].is_occupied() {
 				self.clear_under(row, col);
@@ -382,7 +382,7 @@ impl Screen {
 		let (width, block) = (cell.width(), cell.multicell());
 		// The last two characters decide whether a variation selector changes
 		// the cell's width.
-		let base = extra.chars().next_back().unwrap_or(cell.ch());
+		let base = extra.chars().next_back().unwrap_or_else(|| cell.ch());
 		let selector = Some(c);
 		let mut rest = String::with_capacity(extra.len() + c.len_utf8());
 		rest.push_str(extra);
@@ -977,7 +977,7 @@ fn next_char(bytes: &[u8]) -> (char, usize) {
 
 /// The second column of `cell` widened to two: the base's colors, link and
 /// mark, no text.
-fn spacer_for(cell: Cell) -> Cell {
+const fn spacer_for(cell: Cell) -> Cell {
 	let mut spacer = Cell::erased(cell.style());
 	spacer.set_link(cell.link());
 	spacer.set_mark(cell.mark());

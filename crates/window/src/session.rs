@@ -985,7 +985,7 @@ impl<A: App> Session<A> {
 		let at = *self.idle_at.get_or_insert(now);
 		let elapsed = (now - at).as_secs_f64() * 1000.0;
 		let mut woke = false;
-		while let Ok(Some(())) = self.wakes.try_recv() {
+		while self.wakes.try_recv() == Ok(Some(())) {
 			woke = true;
 		}
 		let due = self
@@ -1011,7 +1011,7 @@ impl<A: App> Session<A> {
 
 	/// Refreshes every document.
 	fn refresh(&mut self) {
-		while let Ok(Some(())) = self.wakes.try_recv() {}
+		while self.wakes.try_recv() == Ok(Some(())) {}
 		if let Some(perf) = &mut self.perf {
 			perf.woke();
 		}

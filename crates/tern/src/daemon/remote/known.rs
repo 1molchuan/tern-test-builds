@@ -147,7 +147,7 @@ impl KnownHosts {
 			.path
 			.parent()
 			.filter(|d| !d.as_os_str().is_empty())
-			.unwrap_or(Path::new("."));
+			.unwrap_or_else(|| Path::new("."));
 		let file = match no_follow().read(true).open(&self.path) {
 			Ok(file) => file,
 			Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
@@ -248,7 +248,7 @@ impl KnownHosts {
 			.path
 			.parent()
 			.filter(|d| !d.as_os_str().is_empty())
-			.unwrap_or(Path::new("."));
+			.unwrap_or_else(|| Path::new("."));
 		let mut dirs = std::fs::DirBuilder::new();
 		dirs.recursive(true);
 		#[cfg(unix)]

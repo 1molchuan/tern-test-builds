@@ -96,7 +96,7 @@ enum Shell {
 	Fish,
 	/// `pwsh` (PowerShell 7) or `powershell` (Windows PowerShell 5.1), through
 	/// `-NoExit -Command`.
-	PowerShell,
+	Pwsh,
 }
 
 /// The environment of a spawn, as the caller passes it in.
@@ -152,7 +152,7 @@ pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: 
 		Shell::Zsh => inject_zsh(env, dir),
 		Shell::Bash => inject_bash(args, env, dir, program.starts_with('-')),
 		Shell::Fish => inject_fish(env, dir),
-		Shell::PowerShell => inject_powershell(args, env, dir),
+		Shell::Pwsh => inject_powershell(args, env, dir),
 	};
 	if applied {
 		set_env(env, FLAGS, &flags);
@@ -173,7 +173,7 @@ fn shell_name(program: &str) -> Option<Shell> {
 		"zsh" => Some(Shell::Zsh),
 		"bash" => Some(Shell::Bash),
 		"fish" => Some(Shell::Fish),
-		"pwsh" | "powershell" => Some(Shell::PowerShell),
+		"pwsh" | "powershell" => Some(Shell::Pwsh),
 		_ => None,
 	}
 }
@@ -545,7 +545,7 @@ mod tests {
 	}
 
 	/// Runs PowerShell like [`run_shell`], but as a terminal would have to:
-	/// PSReadLine asks where the cursor is and drops what was typed before its
+	/// `PSReadLine` asks where the cursor is and drops what was typed before its
 	/// first prompt, so each line is typed once a prompt has ended and every
 	/// cursor query is answered.
 	fn run_powershell(
@@ -584,18 +584,20 @@ mod tests {
 			};
 			out.extend_from_slice(&chunk);
 			let text = String::from_utf8_lossy(&out);
-			for _ in queries..text.matches("\x1b[6n").count() {
+			let asked = text.matches("\x1b[6n").count();
+			for _ in queries..asked {
 				writer.write_all(b"\x1b[1;1R").expect("answer");
-				queries += 1;
 			}
-			for _ in prompts..text.matches("\x1b]133;B\x07").count() {
+			queries = asked;
+			let ended = text.matches("\x1b]133;B\x07").count();
+			for _ in prompts..ended {
 				if let Some(line) = lines.next() {
 					writer
 						.write_all(format!("{line}\r").as_bytes())
 						.expect("type");
 				}
-				prompts += 1;
 			}
+			prompts = ended;
 			if child.try_wait().ok().flatten().is_some() {
 				break;
 			}

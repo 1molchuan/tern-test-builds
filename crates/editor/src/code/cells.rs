@@ -99,9 +99,11 @@ pub fn col_from(line: &str, from: (usize, u32), byte: usize, tab: u32) -> u32 {
 	col
 }
 
-/// The cluster boundary of `line` nearest to logical column `x` (fractional
-/// cells), walking from `(from_byte, from_col)`: its byte and column. Past
-/// the end: the end. A point inside a wide cluster or a tab snaps to the
+/// The cluster boundary of `line` nearest to logical column `x`, as byte and
+/// column.
+///
+/// `x` is in fractional cells; the walk starts from `(from_byte, from_col)`.
+/// Past the end: the end. A point inside a wide cluster or a tab snaps to the
 /// nearer edge.
 pub fn byte_from(line: &str, from: (usize, u32), x: f64, tab: u32) -> (usize, u32) {
 	let mut col = from.1;

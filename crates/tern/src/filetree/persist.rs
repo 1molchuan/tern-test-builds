@@ -1,4 +1,6 @@
-//! What the Files pane remembers per root across restarts: open folders,
+//! What the Files pane remembers per root across restarts.
+//!
+//! Open folders,
 //! the scroll anchor (the top row's path and offset) and the selection, in
 //! `files.json` beside `settings.json`, most recently used 64 roots, keyed
 //! by the host's identity and the root's path; and the tab it showed

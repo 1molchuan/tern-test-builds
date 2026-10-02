@@ -274,7 +274,7 @@ impl<'a> Ctx<'a> {
 		self.map.runs[ix(b.runs.start)..ix(b.runs.end)]
 			.iter()
 			.find(|r| r.kind != RunKind::Marker)
-			.map_or(ix(b.span.end), |r| ix(r.src.start))
+			.map_or_else(|| ix(b.span.end), |r| ix(r.src.start))
 	}
 
 	/// The local offset of leaf `leaf`'s last caret stop.
@@ -284,13 +284,16 @@ impl<'a> Ctx<'a> {
 			.iter()
 			.rev()
 			.find(|r| r.kind != RunKind::Marker)
-			.map_or(ix(b.span.end), |r| {
-				if r.kind == RunKind::Break {
-					ix(r.src.start)
-				} else {
-					ix(r.src.end)
-				}
-			})
+			.map_or_else(
+				|| ix(b.span.end),
+				|r| {
+					if r.kind == RunKind::Break {
+						ix(r.src.start)
+					} else {
+						ix(r.src.end)
+					}
+				},
+			)
 	}
 
 	/// The leaves in document order.
@@ -464,8 +467,9 @@ pub(crate) fn blank_line(src: &str, start: usize) -> bool {
 	src[start..line_end(src, start)].trim().is_empty()
 }
 
-/// Whether `at` is an empty block (a *gap*, plan §4.3.3's "Type / for
-/// blocks"): an empty line outside every top-level block whose previous
+/// Whether `at` is an empty block (a *gap*, plan §4.3.3's "Type / for blocks").
+///
+/// An empty line outside every top-level block whose previous
 /// line is blank (or the document start) and which is followed by a blank
 /// line or the end. Markdown has no empty paragraph; a run of three or more
 /// line endings between blocks is how the editor stores one.
@@ -496,10 +500,11 @@ pub fn is_gap(ctx: &Ctx, at: usize) -> bool {
 	prev_blank && next_blank
 }
 
-/// Whether block `b` is hollow: a list item or quote holding no block (`- `,
-/// `- [ ] `, `> `). No leaf gives it a caret stop, so it is a stop of its
-/// own at its marker line's end ([`hollow_stop`]), where typed text becomes
-/// its content.
+/// Whether block `b` is hollow: a list item or quote holding no block.
+///
+/// Such as `- `, `- [ ] ` or `> `. No leaf gives it a caret stop, so it is a
+/// stop of its own at its marker line's end ([`hollow_stop`]), where typed text
+/// becomes its content.
 pub fn is_hollow(ctx: &Ctx, b: u32) -> bool {
 	matches!(ctx.block(b).kind, BlockKind::ListItem { .. } | BlockKind::Quote)
 		&& ctx.map.blocks.get(ix(b) + 1).is_none_or(|n| n.parent != b)
@@ -594,9 +599,10 @@ pub fn insert(ctx: &Ctx, sel: Selection, text: &str, pending: Pending) -> Option
 	Some(ctx.tx(edits, sel, Selection::caret(caret), EditKind::Insert))
 }
 
-/// Inserts pasted Markdown source at the selection, replacing it: the text
-/// goes in as written (pasting Markdown renders it), except that inside a
-/// table cell line breaks become spaces and pipes are escaped.
+/// Inserts pasted Markdown source at the selection, replacing it.
+///
+/// The text goes in as written (pasting Markdown renders it), except that
+/// inside a table cell line breaks become spaces and pipes are escaped.
 pub fn paste(ctx: &Ctx, sel: Selection, text: &str) -> Option<Transaction> {
 	let (edits, caret) = replace(ctx, sel.range(), text, Pending::default(), false)?;
 	Some(ctx.tx(edits, sel, Selection::caret(caret), EditKind::Paste))
@@ -666,7 +672,9 @@ fn in_text(ctx: &Ctx, at: usize) -> bool {
 	})
 }
 
-/// Replaces document range `range` with `text`; returns the local edits
+/// Replaces document range `range` with `text`.
+///
+/// Returns the local edits
 /// and the caret after them (local). Visible content in the range goes and
 /// hidden syntax stays, except that constructs left empty lose their
 /// delimiters; a range across blocks joins the last block's rest onto the
@@ -1005,13 +1013,12 @@ fn join(
 	} else {
 		String::new()
 	};
-	let caret;
-	if let Some(e) = e1 {
+	let caret = if let Some(e) = e1 {
 		edits.push(e.0);
-		caret = e.1;
+		e.1
 	} else {
-		caret = first_end;
-	}
+		first_end
+	};
 	edits.push((first_end.min(second_start)..second_start, format!("{sep}{text}")));
 	if let Some(e) = e2 {
 		edits.push(e.0);
@@ -1082,9 +1089,11 @@ fn head(ctx: &Ctx, l: u32, b: usize) -> (Option<(LocalEdit, usize)>, bool) {
 	}
 }
 
-/// Adds `mark` to the selection's visible text, or removes it when all of
-/// it has the mark already (⌘B, ⌘I, ⇧⌘X, typing `` ` ``/`*`/`_`/`~` over
-/// a selection). Unwrapping removes exactly the covering construct's
+/// Adds `mark` to the selection's visible text, or removes it when all of it
+/// has it already.
+///
+/// Bound to ⌘B, ⌘I, ⇧⌘X and typing `` ` ``/`*`/`_`/`~` over
+/// a selection. Unwrapping removes exactly the covering construct's
 /// delimiters (a partly unmarked construct splits, reusing its
 /// delimiters); code takes the text as written and holds no other marks.
 pub fn toggle(ctx: &Ctx, sel: Selection, mark: Marks) -> Option<Transaction> {
@@ -1447,7 +1456,9 @@ pub fn atom_body(ctx: &Ctx, src_range: Range<usize>) -> Range<usize> {
 	src_range
 }
 
-/// The Markdown of the selection, for Copy: fully covered blocks as
+/// The Markdown of the selection, for Copy.
+///
+/// Fully covered blocks as
 /// written; a partly covered block's selected inline content with the
 /// constructs around it kept whole (`**bo**` when copying "bo" out of
 /// "bold"), without its block syntax.

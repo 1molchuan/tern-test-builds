@@ -774,18 +774,18 @@ fn place_at_cursor(app: &mut Tern) {
 /// The rows of Change interface style: every layout, material and
 /// density, the current ones checked.
 fn style_rows(current: Style, query: &str) -> Vec<Row> {
-	let mut options: Vec<(StyleOption, &'static str, &'static str, Icon)> = Layout::ALL
+	let layouts = Layout::ALL
 		.into_iter()
-		.map(|l| (StyleOption::Layout(l), "Layout", l.label(), Icon::Layers))
-		.collect();
-	for m in Material::ALL {
-		options.push((StyleOption::Material(m), "Material", m.label(), Icon::Sparkle));
-	}
-	for d in Density::ALL {
-		options.push((StyleOption::Density(d), "Density", d.label(), Icon::Split));
-	}
-	options
+		.map(|l| (StyleOption::Layout(l), "Layout", l.label(), Icon::Layers));
+	let materials = Material::ALL
 		.into_iter()
+		.map(|m| (StyleOption::Material(m), "Material", m.label(), Icon::Sparkle));
+	let densities = Density::ALL
+		.into_iter()
+		.map(|d| (StyleOption::Density(d), "Density", d.label(), Icon::Split));
+	layouts
+		.chain(materials)
+		.chain(densities)
 		.filter_map(|(option, group, label, icon)| {
 			let hits = fuzzy(query, label)?.hits;
 			Some(Row {

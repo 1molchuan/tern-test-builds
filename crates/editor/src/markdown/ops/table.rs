@@ -414,8 +414,10 @@ pub fn set_align(
 	))
 }
 
-/// Types `text` in a table cell (or, with empty `text`, deletes the
-/// selection there): escaped for the cell, and in an aligned
+/// Types `text` in a table cell (or, with empty `text`, deletes the selection
+/// there).
+///
+/// The text is escaped for the cell, and in an aligned
 /// table the cell's padding shrinks or grows so the row's pipes stay where
 /// they are (while there is padding to give).
 pub fn typed(ctx: &Ctx, sel: Selection, text: &str, pending: Pending) -> Option<Transaction> {

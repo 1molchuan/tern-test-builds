@@ -1,7 +1,8 @@
-//! File operations from the tree (plan §4.11): the inline rename field and
-//! the phantom new entry, trash, copy / cut / paste, undo, the path and
-//! terminal helpers and Quick Look, plus the toasts the engines' outcomes
-//! become.
+//! File operations from the tree (plan §4.11).
+//!
+//! The inline rename field and the phantom new entry, trash, copy / cut /
+//! paste, undo, the path and terminal helpers and Quick Look, plus the toasts
+//! the engines' outcomes become.
 //!
 //! The rename field is one `input.ft-rename` floating over the row's label
 //! inside `.ft-main` (never in the row pool, so recycling can't destroy
@@ -194,10 +195,14 @@ fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
 	if !taken(base) {
 		return base.to_owned();
 	}
-	(2..)
-		.map(|n| format!("{base} {n}"))
-		.find(|n| !taken(n))
-		.unwrap_or_default()
+	let mut n = 2u32;
+	loop {
+		let name = format!("{base} {n}");
+		if !taken(&name) {
+			return name;
+		}
+		n += 1;
+	}
 }
 
 /// F2: renames the cursor row.
@@ -626,8 +631,9 @@ pub const fn paste(app: &mut Tern) {
 	app.tree.ops.paste_pending = true;
 }
 
-/// Pastes into the selected folder (or the selected file's folder): the
-/// tree's cut rows move, its copied rows copy (when the pasteboard still
+/// Pastes into the selected folder (or the selected file's folder).
+///
+/// The tree's cut rows move, its copied rows copy (when the pasteboard still
 /// holds them), else the pasteboard's files (Finder) copy in on a local root.
 pub fn paste_clipboard(app: &mut Tern, data: ClipboardData) {
 	let Some((_, into)) = target_dir(app) else {

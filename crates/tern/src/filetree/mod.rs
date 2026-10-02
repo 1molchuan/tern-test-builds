@@ -1,8 +1,9 @@
-//! The Files pane's state (the view is [`crate::view::files`]): which of
-//! its tabs shows ([`FilesTab`]); the roots shown recently, each an arena
-//! tree with its visible rows, selection and filter; which root the active
-//! tab shows (it follows the focused block's project unless the tab pins
-//! one); the engines that list, watch and change files (in-process for
+//! The Files pane's state (the view is [`crate::view::files`]).
+//!
+//! Covers which of its tabs shows ([`FilesTab`]); the roots shown recently,
+//! each an arena tree with its visible rows, selection and filter; which root
+//! the active tab shows (it follows the focused block's project unless the tab
+//! pins one); the engines that list, watch and change files (in-process for
 //! this machine, the host's daemon for a remote one); undo history; and
 //! what survives restarts
 //! ([`persist`]).

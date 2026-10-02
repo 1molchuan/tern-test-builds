@@ -1045,12 +1045,10 @@ fn number<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>, label: &str) {
 			},
 			None => ui.set_attr(b, "disabled", "true"),
 		}
+		ui.append(st, b);
 		if dir < 0.0 {
-			ui.append(st, b);
 			let v = span(ui, st, "v mono");
 			ui.append_text(v, &number_label(c, value));
-		} else {
-			ui.append(st, b);
 		}
 	}
 }
@@ -1423,7 +1421,7 @@ fn collect_multi<A: 'static>(ui: &Ui<A>, el: NodeId, out: &mut Vec<(String, bool
 }
 
 /// Pointer over a menu option: preview it once per option.
-fn on_hover<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &mut Event, id: &str) {
+fn on_hover<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &Event, id: &str) {
 	let Some(mi) = ui
 		.inclusive_ancestors(e.target)
 		.find(|&n| ui.has_class(n, "mi"))

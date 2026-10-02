@@ -439,9 +439,10 @@ pub fn web_target(doc: &mut Document, selector: &str) -> Result<NodeId, String> 
 		.ok_or_else(|| format!("no element matching `{selector}` has a web view"))
 }
 
-/// The document's web views, in the order they were embedded, as a window
-/// would show them (headless, which has none, reports the same): the
-/// element (class path), the address, the title the page reported, whether
+/// The document's web views, in the order they were embedded.
+///
+/// As a window would show them (headless, which has none, reports the same):
+/// the element (class path), the address, the title the page reported, whether
 /// the app hides it, whether it has keyboard focus, where it shows (`box`,
 /// CSS px; `null` while out of sight), its place in the stacking order
 /// (`order`, 0 at the back; `null` while out of sight), its corner
@@ -458,9 +459,9 @@ pub fn webviews_json(doc: &mut Document) -> Json {
 	let mut layers: Vec<stencil_ui::WebLayer> = Vec::new();
 	let mut holes: Vec<stencil_ui::WebHole> = Vec::new();
 	doc.web_layers(&mut layers, &mut holes);
-	let nodes: Vec<NodeId> = doc.web_slots().iter().map(|s| s.node).collect();
-	nodes
-		.into_iter()
+	doc.web_slots()
+		.iter()
+		.map(|s| s.node)
 		.map(|node| {
 			let slot = doc.web_slot(node).cloned();
 			let layer = layers.iter().find(|l| l.node == node);

@@ -42,8 +42,11 @@ use web_time::Instant;
 
 /// Launch marks: `main`'s instant and wall-clock time (ms since the Unix
 /// epoch), then each named mark (ms since `main`) in order.
-static LAUNCH: parking_lot::Mutex<Option<(Instant, f64, Vec<(&'static str, f64)>)>> =
-	parking_lot::Mutex::new(None);
+static LAUNCH: parking_lot::Mutex<Option<Launch>> = parking_lot::Mutex::new(None);
+
+/// `main`'s instant, its wall-clock time (ms since the Unix epoch) and the
+/// named marks.
+type Launch = (Instant, f64, Vec<(&'static str, f64)>);
 
 /// Records launch mark `name` (the first one, `main`, starts the clock);
 /// later marks of the same name are ignored, so a second window's first
@@ -134,10 +137,11 @@ pub struct Sample {
 	pub why:      Why,
 }
 
-/// Why a frame asked for the next one; the collector adds what reached the
-/// driver since the previous frame ([`Perf::event`], [`Perf::woke`]). The
-/// summary counts frames by each, so an idle document that keeps drawing
-/// shows what keeps it going.
+/// Why a frame asked for the next one.
+///
+/// The collector adds what reached the driver since the previous frame
+/// ([`Perf::event`], [`Perf::woke`]). The summary counts frames by each, so an
+/// idle document that keeps drawing shows what keeps it going.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Why {
 	/// Input events since the previous frame.

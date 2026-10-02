@@ -1326,7 +1326,7 @@ pub fn signal(app: &mut Tern, targets: &[(u32, String)], sig: Signal) {
 	match done.as_slice() {
 		[] => {},
 		[one] => {
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &format!("{verb} “{one}”"), "")
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &format!("{verb} “{one}”"), "");
 		},
 		many => stencil_kit::toast_level(
 			&mut app.ui,

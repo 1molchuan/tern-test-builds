@@ -790,8 +790,9 @@ pub fn word_changes(old: &str, new: &str) -> Vec<Change<String>> {
 	changes
 }
 
-/// The changed byte ranges of two versions of one line, word by word, for
-/// intra-line highlights: both sides split into word runs, whitespace runs
+/// The changed byte ranges of two versions of one line, word by word.
+///
+/// For intra-line highlights: both sides split into word runs, whitespace runs
 /// and single other characters (jsdiff's `tokenizeIncludingWhitespace`),
 /// diffed exactly, and each side's removed (old) or added (new) tokens
 /// merged into ranges; changed tokens separated only by whitespace join
@@ -954,7 +955,9 @@ mod tests {
 		assert_eq!(old, [12..17, 20..21]);
 		assert_eq!(new, [12..16, 19..20]);
 		// Changed words separated by whitespace only form one range.
-		assert_eq!(word_ranges("a b c", "a x y"), (vec![2..5], vec![2..5]));
+		let (old, new) = word_ranges("a b c", "a x y");
+		assert_eq!((old.len(), new.len()), (1, 1));
+		assert_eq!((old[0].clone(), new[0].clone()), (2..5, 2..5));
 		assert_eq!(word_ranges("same", "same"), (vec![], vec![]));
 	}
 

@@ -247,7 +247,7 @@ pub fn press(
 /// Whether ⌘ chord `key` with physical `mods` belongs to macOS's menus
 /// whatever the app binds: paste (⌘V), hide (⌘H, ⌥⌘H), minimize (⌘M),
 /// quit (⌘Q), close window (⌘W), cycle windows (⌘\`), full screen (⌃⌘F).
-fn is_system_chord(key: &Key, mods: Modifiers) -> bool {
+const fn is_system_chord(key: &Key, mods: Modifiers) -> bool {
 	match key {
 		Key::Char(c) => match c.to_ascii_lowercase() {
 			'v' | 'h' | 'm' | 'q' | 'w' | '`' => true,

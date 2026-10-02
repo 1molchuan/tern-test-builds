@@ -48,8 +48,9 @@ pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub:
 	show(ui, level, text, sub, None);
 }
 
-/// Shows a toast with one action button (e.g. **Undo ⌘Z**) that stays 6 s:
-/// [`toast_level`]'s toast plus `<button class="toast-act">label<kbd>keys
+/// Shows a toast with one action button (e.g. **Undo ⌘Z**) that stays 6 s.
+///
+/// It is [`toast_level`]'s toast plus `<button class="toast-act">label<kbd>keys
 /// </kbd></button>` (no `kbd` when `keys` is empty). Clicking the button
 /// removes the toast and runs `on_click`.
 pub fn toast_action<A: HasUi>(

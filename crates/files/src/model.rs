@@ -899,7 +899,7 @@ impl Flat {
 			push_kids(tree, view, row.tail, row.depth + 1, &mut rows);
 		}
 		let n = rows.len();
-		self.rows.splice((i + 1)..=i, rows.drain(..));
+		self.rows.splice((i + 1)..=i, rows.iter().copied());
 		self.scratch = rows;
 		self.changed(i + 1, 0, n);
 		n
@@ -954,7 +954,7 @@ impl Flat {
 			rows.clear();
 			push_row(tree, view, row.node, row.depth, &mut rows);
 			let n = rows.len();
-			self.rows.splice(i..end, rows.drain(..));
+			self.rows.splice(i..end, rows.iter().copied());
 			self.scratch = rows;
 			self.changed(i, end - i, n);
 		} else if at != dir || dir != row.tail {
@@ -1020,7 +1020,7 @@ impl Flat {
 		}
 		splice(rows.len(), range.end - at, 0);
 		if rows[..] != self.rows[range.clone()] {
-			self.rows.splice(range, rows.drain(..));
+			self.rows.splice(range, rows.iter().copied());
 			self.generation = next_generation();
 			self.splices.append(&mut splices);
 		}
@@ -1279,8 +1279,8 @@ mod tests {
 					1 => {
 						if let Some(i) = flat.find(&tree, dir) {
 							let row = flat.rows()[i];
+							let mut at = row.tail;
 							if tree.is_open(row.tail) {
-								let mut at = row.tail;
 								loop {
 									tree.set_open(at, false);
 									if at == row.node {
@@ -1290,7 +1290,6 @@ mod tests {
 								}
 								flat.collapse(i);
 							} else {
-								let mut at = row.tail;
 								loop {
 									tree.set_open(at, true);
 									if at == row.node {

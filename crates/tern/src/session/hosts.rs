@@ -85,22 +85,28 @@ pub const THIS_MACHINE_LABEL: &str = if cfg!(target_os = "macos") {
 	"This computer"
 };
 
-/// Whether host `host`'s programs run on this machine: this machine's own,
+/// Whether host `host`'s programs run on this machine.
+///
+/// This machine's own,
 /// except in a browser tab, whose one host is the machine serving the page
 /// (a directory, shell or home there is its daemon's to resolve).
 pub const fn on_this_machine(host: HostId) -> bool {
 	host == LOCAL && !cfg!(target_arch = "wasm32")
 }
 
-/// Whether `host` (a shell's OSC 7 host) names this machine: its host name,
+/// Whether `host` (a shell's OSC 7 host) names this machine.
+///
+/// Its host name,
 /// compared case-insensitively, with either side's short name (before the
 /// first `.`) accepted too. A browser tab has no machine of its own.
 pub fn names_this_machine(host: &str) -> bool {
 	stencil_platform::user::host_name().is_some_and(|me| same_host(host, &me))
 }
 
-/// Whether `name` (a shell's OSC 7 host) names the machine host `host`'s
-/// shells run on: this machine for a window's own daemon, else the machine
+/// Whether `name` (a shell's OSC 7 host) names the machine host `host`'s shells
+/// run on.
+///
+/// This machine for a window's own daemon, else the machine
 /// its daemon's connection reached (the identity chain's last hop) — a
 /// browser tab's one host, a remote host.
 pub fn names_machine_of(hosts: &[Host], host: HostId, name: &str) -> bool {
@@ -797,7 +803,7 @@ impl Session {
 				.map(|shown| Show::At(shown.space, shown.tab));
 			// iOS keeps no local structure naming the session shown: the
 			// first host shows its own saved one.
-			let show = show.or((cfg!(target_os = "ios") && i == 0).then_some(Show::Saved));
+			let show = show.or_else(|| (cfg!(target_os = "ios") && i == 0).then_some(Show::Saved));
 			let id = match self.register_host(spec, name, show) {
 				Ok(id) => id,
 				Err(error) => {

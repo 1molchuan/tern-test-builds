@@ -1,8 +1,9 @@
-//! The theme picker (Change theme, ⌃⌘T): every omp theme with a swatch
-//! strip of its colors, filtered by a fuzzy query, the current
-//! appearance's first. The selected row previews live across the whole
-//! window; ↵ (or a click) keeps it as the theme of the current appearance,
-//! Esc (or a press outside) restores the theme it opened on.
+//! The theme picker (Change theme, ⌃⌘T): every omp theme with a swatch strip of
+//! its colors, filtered by a fuzzy query, the current appearance's first.
+//!
+//! The selected row previews live across the whole window; ↵ (or a click) keeps
+//! it as the theme of the current appearance, Esc (or a press outside) restores
+//! the theme it opened on.
 //!
 //! [`tint`] applies a theme variant: its tokens go on the root element and
 //! `html.tn-retint` cross-fades the chrome for a moment (instant under
@@ -173,10 +174,11 @@ pub fn state(app: &Tern) -> Option<String> {
 }
 
 /// Catches up with omp's themes changing while Tern runs
-/// ([`crate::themes::Themes::generation`]). The picker's rows and preview
-/// name catalog indices, which may have moved: an open picker redraws,
-/// previewing the saved theme again; the preferences gallery drops its
-/// preview and rebuilds.
+/// ([`crate::themes::Themes::generation`]).
+///
+/// The picker's rows and preview name catalog indices, which may have moved: an
+/// open picker redraws, previewing the saved theme again; the preferences
+/// gallery drops its preview and rebuilds.
 pub fn catalog(app: &mut Tern) {
 	let now = app.session.themes.generation();
 	if std::mem::replace(&mut app.theme_picker.generation, now) == now {

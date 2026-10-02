@@ -1,9 +1,12 @@
-//! File blocks in the window: the one way to open a file ([`open`]; every
-//! entry point goes through it), what follows a file the tree renamed or
-//! trashed ([`moved`], [`removed`]), and the window side of the file
-//! service: which document each block shows, loading it from its host's
-//! file hub ([`crate::files`]), forwarding edits, saves and closes, and the
-//! states the blocks show (loading, failures, disk conflicts, read-only).
+//! File blocks in the window: opening files and the window side of the file
+//! service.
+//!
+//! The one way to open a file is [`open`] (every entry point goes through it),
+//! then what follows a file the tree renamed or trashed ([`moved`],
+//! [`removed`]). The file service side: which document each block shows,
+//! loading it from its host's file hub
+//! ([`crate::files`]), forwarding edits, saves and closes, and the states the
+//! blocks show (loading, failures, disk conflicts, read-only).
 //!
 //! Which block shows a file is the session's policy
 //! ([`Session::open_file`](crate::session::Session::open_file), [`Where`]);
@@ -757,7 +760,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			d.kind = kind;
 			if first || d.text.is_none() {
 				let mut file_meta = FileMeta::new(meta.path.clone(), kind, size, meta.text, meta.lossy);
-				file_meta.read_only = d.read_only.clone();
+				file_meta.read_only.clone_from(&d.read_only);
 				let waker = waker.unwrap_or_else(|| Arc::new(|| {}));
 				d.text = Some(Rc::new(RefCell::new(Document::new(Rope::new(), file_meta, &waker))));
 				d.load = Load::Loading { done: 0, total: size };
@@ -765,7 +768,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				let mut text = text.borrow_mut();
 				text.meta.stored = meta.text;
 				text.meta.lossy = meta.lossy;
-				text.meta.read_only = d.read_only.clone();
+				text.meta.read_only.clone_from(&d.read_only);
 				text.meta.size = size;
 			}
 			let (file, kind) = (d.file.clone(), d.kind);
@@ -1026,7 +1029,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 				head:  b.head.map(|s| Rope::from(s.as_str())),
 				stage: b.stage,
 			});
-			d.git = bases.clone();
+			d.git.clone_from(&bases);
 			d.git_known = true;
 			if staged.is_some() {
 				d.staging = d.staging.saturating_sub(1);
@@ -2003,10 +2006,11 @@ pub fn bar_name(app: &Tern, id: u64) -> &'static str {
 	}
 }
 
-/// Whether file block `id` finished loading (or failed), its image or hex
-/// view finished its background work and, for text, its highlighter knows
-/// every line and its git changes are current: what the `file wait` world
-/// command waits for.
+/// Whether file block `id` finished loading (or failed), its image or hex view
+/// finished its background work and, for text, its highlighter knows every line
+/// and its git changes are current.
+///
+/// What the `file wait` world command waits for.
 pub fn settled(app: &Tern, id: u64) -> bool {
 	let Some(doc) = app.files.doc_of_block(id) else {
 		return false;
@@ -2165,11 +2169,12 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 }
 
 /// Block `id`'s native menu at viewport (`x`, `y`) for what was under the
-/// pointer (`at`): the `⋯` menu, the encoding and line-ending menus, or
-/// the context menu (the edit actions that apply there, then the file's).
-/// The platform places, clamps and dismisses it (Esc, a click outside, a
-/// choice, the window losing focus); a choice comes back through
-/// [`menu_action`].
+/// pointer (`at`).
+///
+/// The `⋯` menu, the encoding and line-ending menus, or the context menu (the
+/// edit actions that apply there, then the file's). The platform places, clamps
+/// and dismisses it (Esc, a click outside, a choice, the window losing focus);
+/// a choice comes back through [`menu_action`].
 pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	use stencil_editor::{ContextCommand as C, MenuEntry, encoding_entries, line_ending_entries};
 	use stencil_window::{Action, Menu};
@@ -2513,10 +2518,11 @@ fn note_file_name(title: &str) -> String {
 	format!("{}.md", if name.is_empty() { "Note" } else { name })
 }
 
-/// The path (percent-decoded) and line/column a `file://host/path` URL
-/// names (`#L12`, `#L12C4` or `#12` fragments give the line); `None` for
-/// other URLs. The host part is ignored: the link resolves on the host of
-/// the pane that printed it.
+/// The path (percent-decoded) and line/column a `file://host/path` URL names
+/// (`#L12`, `#L12C4` or `#12` fragments give the line); `None` for other URLs.
+///
+/// The host part is ignored: the link resolves on the host of the pane that
+/// printed it.
 pub fn file_url(url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 	let rest = url.strip_prefix("file://")?;
 	let (rest, fragment) = rest
@@ -2533,9 +2539,10 @@ pub fn file_url(url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 	Some((PathBuf::from(path), line, col))
 }
 
-/// The path, line and column the link `url` clicked in pane `id` names when
-/// it is a path rather than a URL (see [`crate::pathlink::linked`]): `~` is
-/// home, a relative path is under the pane's directory (the home folder
+/// The path, line and column the link `url` clicked in pane `id` names when it
+/// is a path rather than a URL (see [`crate::pathlink::linked`]).
+///
+/// `~` is home, a relative path is under the pane's directory (the home folder
 /// before the shell reports one).
 pub fn link_path(app: &Tern, id: u64, url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 	let (written, line, col) = crate::pathlink::linked(url)?;

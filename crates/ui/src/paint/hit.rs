@@ -142,7 +142,7 @@ fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
 /// `seen` is scratch: chains that meet a visited node end there, since the
 /// verdict for the rest of that chain is in already (no change shows where
 /// it leads).
-pub(crate) fn shows_moves(
+pub fn shows_moves(
 	doc: &Document,
 	moved: &[(NodeId, bool)],
 	[x, y]: [f32; 2],

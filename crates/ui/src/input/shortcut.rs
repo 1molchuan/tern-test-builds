@@ -134,7 +134,9 @@ const NAMED: [(Key, &str, &[&str], &str); 14] = [
 	(Key::Space, "space", &[], "Space"),
 ];
 
-/// A key with exactly these modifiers held: a character (the layout's
+/// A key with exactly these modifiers held.
+///
+/// A character (the layout's
 /// character, case-folded: [`Key::Char`]), a named key, or a physical key
 /// ([`Key::Other`] with its `kVK_*` code: function keys and the main
 /// block's `digit_1`, `key_a`, `bracket_left`, …).

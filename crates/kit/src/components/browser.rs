@@ -1,5 +1,7 @@
-//! Browser views (`.kit-web`, `styles/browser.css`): a web page with a slim
-//! toolbar — back, forward, reload (stop while loading), the address field,
+//! Browser views (`.kit-web`, `styles/browser.css`).
+//!
+//! A web page with a slim toolbar — back, forward, reload (stop while
+//! loading), the address field,
 //! open in the default browser — over the page area, a loading bar under
 //! the toolbar and a failure note.
 //!
@@ -62,7 +64,7 @@
 //! }
 //! ```
 
-use std::rc::Rc;
+use std::{fmt::Write as _, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_ui::{
@@ -163,8 +165,10 @@ impl Page {
 	}
 }
 
-/// `input` as a web address when it reads as one: kept when it names its
-/// scheme, `http://` for this machine (`localhost`, IP addresses), else
+/// `input` as a web address when it reads as one, else `None`.
+///
+/// Kept when it names its scheme, `http://` for this machine (`localhost`,
+/// IP addresses), else
 /// `https://` for a dotted host name. `None` for anything else (words,
 /// spaces).
 pub fn address(input: &str) -> Option<String> {
@@ -212,7 +216,9 @@ pub fn target(input: &str) -> Option<String> {
 				b if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') => {
 					url.push(char::from(b));
 				},
-				b => url.push_str(&format!("%{b:02X}")),
+				b => {
+					write!(url, "%{b:02X}").ok();
+				},
 			}
 		}
 		url
@@ -572,10 +578,12 @@ fn go<A: BrowserHost>(app: &mut A, id: u64, nav: Option<WebNav>) {
 		return;
 	};
 	app.browser_pressed(id);
-	let nav = nav.unwrap_or(if page.loading.is_some() {
-		WebNav::Stop
-	} else {
-		WebNav::Reload
+	let nav = nav.unwrap_or_else(|| {
+		if page.loading.is_some() {
+			WebNav::Stop
+		} else {
+			WebNav::Reload
+		}
 	});
 	app.ui().web_nav(node, nav);
 }
@@ -620,7 +628,7 @@ fn field_key<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// What view `id`'s page reported (`WebView` on its element).
-fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 	let Some(event) = ev.web.as_ref() else {
 		return;
 	};

@@ -892,10 +892,10 @@ impl Parser {
 pub(crate) fn printable_ascii_prefix(bytes: &[u8]) -> usize {
 	const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
 	const HIGH: u64 = u64::from_ne_bytes([0x80; 8]);
-	let mut chunks = bytes.chunks_exact(8);
+	let (chunks, remainder) = bytes.as_chunks::<8>();
 	let mut at = 0;
-	for chunk in &mut chunks {
-		let x = u64::from_le_bytes(chunk.try_into().unwrap_or_default());
+	for chunk in chunks {
+		let x = u64::from_le_bytes(*chunk);
 		// A byte below 0x20 borrows into its high bit; one at 0x7f or above
 		// has it set after adding one. The lowest flagged byte is exact.
 		let flagged = ((x.wrapping_sub(ONES * 0x20) & !x) | (x.wrapping_add(ONES) | x)) & HIGH;
@@ -904,8 +904,7 @@ pub(crate) fn printable_ascii_prefix(bytes: &[u8]) -> usize {
 		}
 		at += 8;
 	}
-	at + chunks
-		.remainder()
+	at + remainder
 		.iter()
 		.take_while(|&&byte| matches!(byte, 0x20..=0x7e))
 		.count()
@@ -916,10 +915,10 @@ pub(crate) fn printable_ascii_prefix(bytes: &[u8]) -> usize {
 fn text_prefix(bytes: &[u8]) -> usize {
 	const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
 	const HIGH: u64 = u64::from_ne_bytes([0x80; 8]);
-	let mut chunks = bytes.chunks_exact(8);
+	let (chunks, remainder) = bytes.as_chunks::<8>();
 	let mut at = 0;
-	for chunk in &mut chunks {
-		let x = u64::from_le_bytes(chunk.try_into().unwrap_or_default());
+	for chunk in chunks {
+		let x = u64::from_le_bytes(*chunk);
 		// Bytes below 0x20, and DEL as the zero byte of `x ^ 0x7f…`.
 		let del = x ^ (ONES * 0x7f);
 		let flagged = ((x.wrapping_sub(ONES * 0x20) & !x) | (del.wrapping_sub(ONES) & !del)) & HIGH;
@@ -928,8 +927,7 @@ fn text_prefix(bytes: &[u8]) -> usize {
 		}
 		at += 8;
 	}
-	at + chunks
-		.remainder()
+	at + remainder
 		.iter()
 		.take_while(|&&byte| byte >= 0x20 && byte != 0x7f)
 		.count()

@@ -118,11 +118,12 @@ fn item(command: Command) -> MenuItem<Tern> {
 		.on_click(move |app: &mut Tern| command.run(app))
 }
 
-/// The pane menu: spelling guesses for a misspelled word under the press
-/// (in a program's composer), the link under it, copy (a rendered table as
-/// TSV with its HTML, a formula's TeX) and paste, splits,
-/// zoom, find, clear, restart, close. It acts on pane `id`, which the press
-/// focused.
+/// The pane menu: spelling guesses for a misspelled word under the press (in a
+/// program's composer), the link under it, copy (a rendered table as TSV with
+/// its HTML, a formula's TeX) and paste.
+///
+/// Also splits, zoom, find, clear, restart and close. It acts on pane `id`,
+/// which the press focused.
 ///
 /// A browser or process block gets only the splits, zoom and close (a
 /// process block also its filter).

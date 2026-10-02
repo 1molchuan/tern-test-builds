@@ -1,7 +1,8 @@
 //! The ⌘K palette: one fuzzy finder over the current session's panes (every
-//! tab's, in tab order: the program's tile, its title, a dot while it needs
-//! attention; ↵ goes there), the sessions and every command (with its
-//! shortcut).
+//! tab's, in tab order), the sessions and every command.
+//!
+//! A pane row shows the program's tile, its title and a dot while it needs
+//! attention (↵ goes there); a command row shows its shortcut.
 //!
 //! ↑/↓ (⌃P/⌃N) move, ↵ runs, Esc or a press outside closes, Tab and ⇧Tab
 //! cycle the scopes ([`Scope`]). The Sessions scope (⌃⌘K, the session
@@ -224,12 +225,15 @@ pub struct Palette {
 	entries:        Vec<crate::browse::Entry>,
 	/// The files the listed rows open: file, line, column (set while the
 	/// rows are listed, which only reads the app).
-	targets:        std::cell::RefCell<Vec<(FileRef, Option<u32>, Option<u32>)>>,
+	targets:        std::cell::RefCell<Vec<FileTarget>>,
 	/// The git rows listed (set while the rows are listed, which only
 	/// reads the app).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub(crate) git: std::cell::RefCell<super::git::palette::Listed>,
 }
+
+/// A file row's target: file, line, column.
+type FileTarget = (FileRef, Option<u32>, Option<u32>);
 
 /// Mounts the hidden palette into `<body>`.
 pub fn mount(app: &mut Tern) {

@@ -1,5 +1,6 @@
-//! Caret motion and multi-cursor operations on selections, as pure
-//! functions over the text and the display map (visual rows: wrapped
+//! Caret motion and multi-cursor operations on selections, as pure functions.
+//!
+//! They work over the text and the display map (visual rows: wrapped
 //! lines move by row, and vertical motion keeps each caret's goal display
 //! column).
 //!
@@ -191,9 +192,10 @@ fn query(needle: &str, word: bool) -> Option<Matcher> {
 		.ok()
 }
 
-/// ⌘D: selects the word under the primary caret, or adds the next
-/// occurrence of the primary selection after the last one (wrapping) and
-/// makes it primary. `word`: the first ⌘D expanded a caret (matches whole
+/// ⌘D: selects the word under the primary caret, or adds the next occurrence.
+///
+/// The occurrence of the primary selection after the last one (wrapping)
+/// becomes primary. `word`: the first ⌘D expanded a caret (matches whole
 /// words, case-sensitively); returns it for the next press.
 pub fn add_next(text: &Rope, sels: &Selections, word: bool) -> (Selections, bool) {
 	let primary = sels.primary();

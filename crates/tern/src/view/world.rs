@@ -405,6 +405,10 @@ impl scenario::World for World {
 					.ok_or_else(|| CommandError::Failed(String::from("no running shell has focus")))?;
 				let fixtures =
 					std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(super::fileworld::FIXTURES);
+				#[allow(
+					clippy::literal_string_with_formatting_args,
+					reason = "`{fixtures}` is the scenario command's own placeholder"
+				)]
 				let line = line.replace("{fixtures}", &fixtures.to_string_lossy());
 				term.write(format!("{line}\r").as_bytes());
 				app.script.until = Some(Instant::now() + RUN_OUTPUT);
@@ -1057,9 +1061,11 @@ fn launch_dir(headless: bool) -> PathBuf {
 		.unwrap_or_else(crate::session::home_dir)
 }
 
-/// Environment variable naming an OpenSSH private key file the iOS app takes
-/// as its device key at launch (automation: a key a test host already
-/// trusts; `SIMCTL_CHILD_TERN_DEVICE_KEY` through `simctl launch`).
+/// Environment variable naming an OpenSSH private key file the iOS app takes as
+/// its device key at launch.
+///
+/// For automation: a key a test host already trusts;
+/// `SIMCTL_CHILD_TERN_DEVICE_KEY` through `simctl launch`.
 pub const DEVICE_KEY_ENV: &str = "TERN_DEVICE_KEY";
 
 /// iOS launch: takes the device key from [`DEVICE_KEY_ENV`] when set (else

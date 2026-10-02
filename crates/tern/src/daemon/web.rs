@@ -643,7 +643,7 @@ fn upgrade(
 	let upstream = if head.path == "/wire" {
 		daemon_stream(socket).map(Upstream::Wire)
 	} else {
-		Script::connect_to(socket).map(Upstream::Api)
+		Script::connect_to(socket).map(|script| Upstream::Api(Box::new(script)))
 	};
 	let upstream = match upstream {
 		Ok(upstream) => upstream,
@@ -669,7 +669,7 @@ fn upgrade(
 		},
 		Upstream::Api(script) => {
 			let reader = ws::Reader::new(reader, Arc::clone(&writer), MAX_API_MESSAGE);
-			api::serve(reader, &writer, script, socket)
+			api::serve(reader, &writer, *script, socket)
 		},
 	};
 	if let Err(error) = &result {
@@ -684,7 +684,7 @@ enum Upstream {
 	/// `/wire`: the daemon's socket.
 	Wire(Stream),
 	/// `/api`: a script.
-	Api(Script),
+	Api(Box<Script>),
 }
 
 /// The user's daemon's socket, starting the daemon when none answers.

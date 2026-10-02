@@ -1,7 +1,9 @@
-//! Editing operations as pure functions: each takes the text, the
-//! selections and what it needs about the file ([`Ctx`]) and returns the
-//! [`Transaction`] to apply (one change set for every caret, the carets
-//! after it), or a caret move when nothing changes (typing over a closer).
+//! Editing operations as pure functions over the text, the selections and the
+//! file's [`Ctx`].
+//!
+//! Each returns the [`Transaction`] to apply (one change set for every
+//! caret, the carets after it), or a caret move when nothing changes
+//! (typing over a closer).
 //! The view applies the result to its document; these functions never touch
 //! the UI, so they are tested directly.
 //!
@@ -707,8 +709,9 @@ pub fn cut(cx: &Ctx<'_>) -> Outcome {
 	cx.tx(changes, after, EditKind::Delete)
 }
 
-/// The save-time fixes `.editorconfig` asks for, as one undoable edit
-/// applied before writing (plan §4.4.5): `trim` deletes trailing blanks on
+/// The save-time fixes `.editorconfig` asks for, as one undoable edit.
+///
+/// Applied before writing (plan §4.4.5): `trim` deletes trailing blanks on
 /// every line (`trim_trailing_whitespace`); `final_newline` makes the text
 /// end with one line break (`Some(true)`, inserting `eol` when missing) or
 /// with none (`Some(false)`, removing the trailing breaks)

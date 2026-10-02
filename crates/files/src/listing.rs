@@ -1,8 +1,9 @@
-//! One folder's entries in a compact, sorted form: a names buffer plus a
-//! small record per entry, in [`crate::sort::order`]. The engine reads it
-//! with [`read`] (no `stat` per entry: the kind comes from the directory
-//! entry itself), sends it to the front end whole or as a delta, and the
-//! model merges it ([`crate::model::Tree::merge`]).
+//! One folder's entries in a compact, sorted form.
+//!
+//! A names buffer plus a small record per entry, in [`crate::sort::order`]. The
+//! engine reads it with [`read`] (no `stat` per entry: the kind comes from the
+//! directory entry itself), sends it to the front end whole or as a delta, and
+//! the model merges it ([`crate::model::Tree::merge`]).
 
 use std::cmp::Ordering;
 
@@ -307,8 +308,10 @@ pub const fn never_shown(name: &[u8]) -> bool {
 	matches!(name, b".git" | b".DS_Store" | b".tern-trash")
 }
 
-/// Reads folder `dir` (`rel` below the root, `/`-separated, empty for the
-/// root) into a sorted listing: kinds from the directory entries, a `stat`
+/// Reads folder `dir` into a sorted listing.
+///
+/// `rel` is below the root, `/`-separated, empty for the
+/// root. Kinds come from the directory entries, a `stat`
 /// only for symlinks (to tell folders) and for extension-less files (their
 /// executable bit picks the icon). `ignored` answers git's excludes for a
 /// root-relative path; a folder that is itself ignored (`parent_ignored`)

@@ -11,8 +11,9 @@
 
 use std::process::Command;
 
-/// `command` set to start a console program without a console window
-/// (`CREATE_NO_WINDOW` on Windows; nothing elsewhere): for helpers run in
+/// Sets `command` to start a console program without a console window.
+///
+/// `CREATE_NO_WINDOW` on Windows; nothing elsewhere. For helpers run in
 /// the background (`git`, `tar`, `tailscale`) whose output is piped or
 /// discarded. It replaces the command's creation flags, so it suits
 /// commands that set none of their own.

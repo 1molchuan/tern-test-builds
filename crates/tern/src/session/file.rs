@@ -101,7 +101,9 @@ const TITLE_MAX: usize = 80;
 /// How many non-empty lines a note's title looks through for a heading.
 const TITLE_LINES: usize = 64;
 
-/// A note's title from its lines: its first ATX heading among the first
+/// A note's title from its lines.
+///
+/// Its first ATX heading among the first
 /// few non-empty lines, else its first non-empty line, with the Markdown
 /// markers (heading, list, quote and task markers, emphasis, code, links)
 /// taken out; `None` for a note without words.
@@ -232,8 +234,10 @@ impl Open {
 	}
 }
 
-/// Where a file block's view stood (persisted, restored when the block
-/// shows its text again: a reopen, a restart, a note's Undo). Positions
+/// Where a file block's view stood.
+///
+/// Persisted, restored when the block
+/// shows its text again: a reopen, a restart, a note's Undo. Positions
 /// are lines and character columns, so they survive the file changing
 /// elsewhere better than byte offsets.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1111,13 +1115,12 @@ impl Session {
 		let host = self.current_host();
 		self.host(host)?;
 		let space = self.space;
-		let path = match self.space_of(space).and_then(|s| s.note.clone()) {
-			Some(path) => path,
-			None => {
-				let path = format!("{NOTE_PREFIX}{}", self.new_note_id());
-				self.spaces.iter_mut().find(|s| s.id == space)?.note = Some(path.clone());
-				path
-			},
+		let path = if let Some(path) = self.space_of(space).and_then(|s| s.note.clone()) {
+			path
+		} else {
+			let path = format!("{NOTE_PREFIX}{}", self.new_note_id());
+			self.spaces.iter_mut().find(|s| s.id == space)?.note = Some(path.clone());
+			path
 		};
 		self.show_note(FileRef { host, path: PathBuf::from(path) })
 	}
@@ -1133,13 +1136,12 @@ impl Session {
 		if pane.file().is_some_and(FileBlock::is_note) {
 			return None;
 		}
-		let path = match pane.note.clone() {
-			Some(path) => path,
-			None => {
-				let path = format!("{NOTE_PREFIX}{}", self.new_note_id());
-				self.pane_mut(owner)?.note = Some(path.clone());
-				path
-			},
+		let path = if let Some(path) = pane.note.clone() {
+			path
+		} else {
+			let path = format!("{NOTE_PREFIX}{}", self.new_note_id());
+			self.pane_mut(owner)?.note = Some(path.clone());
+			path
 		};
 		self.show_note(FileRef { host, path: PathBuf::from(path) })
 	}

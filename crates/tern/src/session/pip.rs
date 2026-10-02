@@ -469,7 +469,8 @@ impl Session {
 				.copied()
 				.chain(tab.pips.iter().map(|p| p.pane))
 			{
-				debug_assert!(seen.insert(id), "pane {id} is in two places");
+				let fresh = seen.insert(id);
+				debug_assert!(fresh, "pane {id} is in two places");
 			}
 		}
 	}

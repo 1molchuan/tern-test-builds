@@ -231,7 +231,7 @@ pub fn stack(pips: &[Pip], owner: u64, corner: Corner) -> Vec<u64> {
 		.iter()
 		.filter(|p| p.owner == owner && p.corner == corner && p.stashed.is_none())
 		.collect();
-	on.sort_by(|a, b| b.raised.cmp(&a.raised));
+	on.sort_by_key(|p| std::cmp::Reverse(p.raised));
 	on.into_iter().map(|p| p.pane).collect()
 }
 
@@ -250,7 +250,9 @@ pub fn owned(pips: &[Pip], owner: u64) -> Vec<u64> {
 		.collect()
 }
 
-/// Docks `PiP` `pip` (one of `pips`) back into `root`: with no `dir`, exactly
+/// Docks `PiP` `pip` (one of `pips`) back into `root`.
+///
+/// With no `dir`, exactly
 /// where it floated from when those siblings are still together, else
 /// beside `target` (default its owner) on the side its corner faces (or on
 /// `dir`), as split `split` taking `share` of the target's area (clamped to
@@ -275,10 +277,12 @@ pub fn dock(
 	let p = pips.remove(at);
 	let restored = dir.is_none() && p.home.as_ref().is_some_and(|h| root.restore(pip, h));
 	if !restored {
-		let dir = dir.unwrap_or(if p.corner.right() {
-			Dir::Right
-		} else {
-			Dir::Left
+		let dir = dir.unwrap_or_else(|| {
+			if p.corner.right() {
+				Dir::Right
+			} else {
+				Dir::Left
+			}
 		});
 		root.insert(target, pip, split, dir);
 		let share = share.unwrap_or(0.5).clamp(0.25, 0.5);

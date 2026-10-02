@@ -177,10 +177,14 @@ impl Name {
 	}
 }
 
-/// `ls` and `inspect`: nothing.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NoParams {}
+/// `ls` and `inspect` take no params: `raw` must be null or an empty object.
+fn no_params(raw: Value) -> Result<(), Fail> {
+	let fields = params::<serde_json::Map<String, Value>>(raw)?;
+	match fields.keys().next() {
+		Some(key) => Err(Fail::Params(format!("unknown field `{key}`, there are no fields"))),
+		None => Ok(()),
+	}
+}
 
 /// A block alone.
 #[derive(Deserialize)]
@@ -411,11 +415,11 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 	let _span = tracing::trace_span!("web_api_request").entered();
 	match method {
 		"ls" => {
-			params::<NoParams>(raw)?;
+			no_params(raw)?;
 			to_json(&script.tree())
 		},
 		"inspect" => {
-			params::<NoParams>(raw)?;
+			no_params(raw)?;
 			to_json(&script.inspect())
 		},
 		"new_session" => {

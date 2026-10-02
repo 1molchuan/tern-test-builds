@@ -330,9 +330,9 @@ impl Repos {
 			.name(String::from("git-create"))
 			.spawn(move || {
 				let span = tracing::debug_span!("clone_or_init").entered();
-				let found = job().map_err(|error| error.to_string()).and_then(|dir| {
-					crate::discover(&dir, &config).ok_or_else(|| not_repo(&dir))
-				});
+				let found = job()
+					.map_err(|error| error.to_string())
+					.and_then(|dir| crate::discover(&dir, &config).ok_or_else(|| not_repo(&dir)));
 				let result = match found {
 					Ok(root) => Created::Ok(root),
 					Err(error) => {

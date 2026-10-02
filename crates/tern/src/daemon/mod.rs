@@ -230,8 +230,9 @@ pub fn browser_error(kind: &str, message: &str) -> String {
 	serde_json::json!({ "error": { "kind": kind, "message": message } }).to_string()
 }
 
-/// A socket for a daemon of its own (an in-process stand-in, a test)
-/// named after the private directory `dir`: `daemon.sock` in it on Unix,
+/// A socket for a daemon of its own (an in-process stand-in, a test).
+///
+/// Named after the private directory `dir`: `daemon.sock` in it on Unix,
 /// on Windows (where pipes live apart from the filesystem) a pipe named
 /// after `dir`'s whole path, its separators dashes.
 pub fn private_socket(dir: &std::path::Path) -> PathBuf {
@@ -252,8 +253,10 @@ pub fn private_socket(dir: &std::path::Path) -> PathBuf {
 	dir.join("daemon.sock")
 }
 
-/// `tern daemon [--socket PATH]`: serves until no window is attached and no
-/// program runs, until a window asks it to stop, or (on Unix) until
+/// `tern daemon [--socket PATH]`: serves until nothing needs it.
+///
+/// Exits when no window is attached and no
+/// program runs, when a window asks it to stop, or (on Unix) on
 /// SIGTERM, SIGHUP or SIGINT, which exit with 128 plus the signal after the
 /// state is written.
 #[cfg(not(target_arch = "wasm32"))]

@@ -79,7 +79,7 @@ impl Task for RasterTask {
 		let whole = self
 			.svg
 			.pixel_size(self.scale)
-			.map_or(PixelRect::default(), |[w, h]| PixelRect::new(0, 0, w, h));
+			.map_or_else(PixelRect::default, |[w, h]| PixelRect::new(0, 0, w, h));
 		let clip = self.clip.map_or(whole, |c| c.intersect(whole));
 		let bitmap = self
 			.svg

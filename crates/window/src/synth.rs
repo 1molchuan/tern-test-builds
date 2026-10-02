@@ -78,8 +78,9 @@ pub fn swipe(pos: Point, direction: SwipeDirection, width: f64) -> Script {
 	script
 }
 
-/// Three fingers moving together on the trackpad over `pos` (the
-/// scenario's `swipe up|down`): `Began`, [`SWIPE_STEPS`] `Changed` steps
+/// Three fingers moving together on the trackpad over `pos`.
+///
+/// The scenario's `swipe up|down`: `Began`, [`SWIPE_STEPS`] `Changed` steps
 /// travelling `to` of `stencil_ui`'s swipe distance in `direction`, then
 /// `Ended` unless `hold`.
 pub fn finger_swipe(pos: Point, direction: SwipeDirection, to: f32, hold: bool) -> Script {

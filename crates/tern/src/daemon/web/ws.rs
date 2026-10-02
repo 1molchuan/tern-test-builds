@@ -303,9 +303,9 @@ mod tests {
 		let mask = [0x12, 0x34, 0x56, 0x78];
 		let mut frame = vec![(u8::from(fin) << 7) | opcode];
 		match payload.len() {
-			n if n < 126 => frame.push(0x80 | n as u8),
+			n if n < 126 => frame.push(0b1000_0000 | n as u8),
 			n => {
-				frame.push(0x80 | 126);
+				frame.push(0b1000_0000 | 126);
 				frame.extend_from_slice(&(n as u16).to_be_bytes());
 			},
 		}

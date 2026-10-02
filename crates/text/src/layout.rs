@@ -1527,7 +1527,7 @@ impl Paragraph {
 			}
 		}
 		trailing
-			.or(before.map(|(_, caret)| caret))
+			.or_else(|| before.map(|(_, caret)| caret))
 			.or_else(|| self.line_start(0))
 	}
 

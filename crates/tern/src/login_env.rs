@@ -161,8 +161,9 @@ pub(crate) fn basics(account: &Account) -> Vec<(String, String)> {
 	]
 }
 
-/// The environment a local pane running `program` with `args` starts from
-/// (see the [module docs](self)); `None` inherits this process's (Windows).
+/// The environment a local pane running `program` with `args` starts from.
+///
+/// See the [module docs](self); `None` inherits this process's (Windows).
 /// The first program that is not a login shell named by path waits once
 /// for [`login_path`].
 #[cfg(unix)]

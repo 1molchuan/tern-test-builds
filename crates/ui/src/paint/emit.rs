@@ -677,11 +677,12 @@ fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 	// What paints under the box's own overflow clip: inline and `svg`
 	// content and in-flow descendants.
 	let scroll = n.painted_scroll()[1];
-	let mut content = [f32::INFINITY, f32::NEG_INFINITY];
-	if l.inline.is_some() || !l.anonymous.is_empty() {
+	let mut content = if l.inline.is_some() || !l.anonymous.is_empty() {
 		let [top, bottom] = text::extent(doc, node);
-		content = [top - scroll, bottom - scroll];
-	}
+		[top - scroll, bottom - scroll]
+	} else {
+		[f32::INFINITY, f32::NEG_INFINITY]
+	};
 	let svg = n.tag() == Some(crate::Tag::Svg);
 	if svg && !n.children.is_empty() {
 		// Its content's ink (text measured while painting included) is not

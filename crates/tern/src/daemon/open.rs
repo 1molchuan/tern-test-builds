@@ -194,9 +194,10 @@ fn stamp(path: &Path) -> Stamp {
 	Some((meta.len(), meta.modified().ok()?))
 }
 
-/// A block `--wait` waits on, and what tells a discard from a save: the
-/// block's dirty state as last seen, and the file's stamp when it last
-/// turned dirty. A block that closes while it was dirty discarded its
+/// A block `--wait` waits on, and what tells a discard from a save.
+///
+/// Holds the block's dirty state as last seen, and the file's stamp when it
+/// last turned dirty. A block that closes while it was dirty discarded its
 /// changes unless the file changed since (a Save and a close land
 /// together).
 #[derive(Clone, Debug, PartialEq, Eq)]

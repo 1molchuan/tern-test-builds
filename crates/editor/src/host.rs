@@ -372,10 +372,11 @@ pub enum MenuContext {
 	LineEndings,
 }
 
-/// One row of a file menu the host shows natively (the `⋯` menu, the
-/// encoding and line-ending menus): the host builds its platform menu from
-/// these and hands a chosen row's [`FileAction`] back to
-/// [`EditorHost::action`] (native menus identify rows by
+/// One row of a file menu the host shows natively.
+///
+/// Those are the `⋯` menu and the encoding and line-ending menus: the host
+/// builds its platform menu from these and hands a chosen row's [`FileAction`]
+/// back to [`EditorHost::action`] (native menus identify rows by
 /// [`FileAction::menu_id`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuEntry {

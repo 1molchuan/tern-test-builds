@@ -27,7 +27,7 @@
 //! line's rows from its first phantom, which is what the scroll anchor
 //! names.
 
-use std::{borrow::Cow, ops::Range};
+use std::ops::Range;
 
 use stencil_textbuf::Rope;
 
@@ -286,7 +286,7 @@ impl DisplayMap {
 		self
 			.wrap
 			.as_ref()
-			.map_or(self.lines.len() as u64, WrapMap::rows)
+			.map_or_else(|| self.lines.len() as u64, WrapMap::rows)
 	}
 
 	/// `line` clamped into the range.
@@ -650,7 +650,7 @@ fn floor_char(text: &Rope, mut at: usize) -> usize {
 }
 
 /// The cluster boundary before `at` in `line`.
-fn prev_boundary(line: &Cow<'_, str>, at: usize) -> usize {
+fn prev_boundary(line: &str, at: usize) -> usize {
 	let mut prev = 0;
 	for (b, c) in cells::Clusters::from(line, 0) {
 		if b + c.len() >= at {

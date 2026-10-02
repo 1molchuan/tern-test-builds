@@ -182,39 +182,29 @@ mod tests {
 
 	use super::*;
 
-	fn m(shift: bool, ctrl: bool, alt: bool, meta: bool) -> Modifiers {
-		Modifiers { shift, ctrl, alt, meta, right_alt: false }
+	/// Modifiers named by letters: `s`hift, `c`trl, `a`lt, `m`eta.
+	fn m(held: &str) -> Modifiers {
+		let has = |c| held.contains(c);
+		Modifiers {
+			shift:     has('s'),
+			ctrl:      has('c'),
+			alt:       has('a'),
+			meta:      has('m'),
+			right_alt: false,
+		}
 	}
 
 	#[test]
 	fn arrow_chords_differ_only_by_modifiers() {
-		assert_eq!(
-			chord(&KeyPress::new(Key::Up, m(false, false, true, false))),
-			Some(Chord::MoveLines(false))
-		);
-		assert_eq!(
-			chord(&KeyPress::new(Key::Down, m(true, false, true, false))),
-			Some(Chord::DuplicateLines(true))
-		);
-		assert_eq!(
-			chord(&KeyPress::new(Key::Up, m(true, true, false, false))),
-			Some(Chord::AddCaret(false))
-		);
+		assert_eq!(chord(&KeyPress::new(Key::Up, m("a"))), Some(Chord::MoveLines(false)));
+		assert_eq!(chord(&KeyPress::new(Key::Down, m("sa"))), Some(Chord::DuplicateLines(true)));
+		assert_eq!(chord(&KeyPress::new(Key::Up, m("sc"))), Some(Chord::AddCaret(false)));
 		// Plain and ⇧ arrows are the text system's.
-		assert_eq!(chord(&KeyPress::new(Key::Up, m(false, false, false, false))), None);
-		assert_eq!(chord(&KeyPress::new(Key::Down, m(true, false, false, false))), None);
-		assert_eq!(
-			chord(&KeyPress::new(Key::Char('d'), m(false, false, true, true))),
-			Some(Chord::SkipNext)
-		);
-		assert_eq!(
-			chord(&KeyPress::new(Key::Char('z'), m(true, false, false, true))),
-			Some(Chord::Redo)
-		);
-		assert_eq!(
-			chord(&KeyPress::new(Key::Char('z'), m(false, false, true, false))),
-			Some(Chord::Wrap)
-		);
+		assert_eq!(chord(&KeyPress::new(Key::Up, m(""))), None);
+		assert_eq!(chord(&KeyPress::new(Key::Down, m("s"))), None);
+		assert_eq!(chord(&KeyPress::new(Key::Char('d'), m("am"))), Some(Chord::SkipNext));
+		assert_eq!(chord(&KeyPress::new(Key::Char('z'), m("sm"))), Some(Chord::Redo));
+		assert_eq!(chord(&KeyPress::new(Key::Char('z'), m("a"))), Some(Chord::Wrap));
 	}
 
 	#[test]

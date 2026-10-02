@@ -1,7 +1,7 @@
 //! Git changes (plan §4.4.4): the text against the version of the file the
 //! host read from its repository ([`Bases`], [`CodeView::set_git_bases`]).
 //!
-//! **Baseline.** [`pick_first`]`(unstaged, staged)`: text that differs from
+//! **Baseline.** [`pick_first`] of `(unstaged, staged)`: text that differs from
 //! the index shows its changes against the index ("vs index"); text equal
 //! to the index whose index differs from `HEAD` shows the staged changes
 //! against `HEAD` ("vs HEAD"); a clean file shows nothing. "Unstaged" is
@@ -658,6 +658,15 @@ struct Outcome {
 	head:       Arc<Vec<u64>>,
 }
 
+/// Line hashes of a document: shared, so a re-diff reuses them.
+type Hashes = Arc<Vec<u64>>;
+
+/// The hashes kept from an earlier diff.
+type KeptHashes = (Option<(Hashes, Vec<Dirty>)>, Option<Hashes>, Option<Hashes>);
+
+/// The index's and `HEAD`'s line hashes.
+type BaseHashes = (Option<Hashes>, Option<Hashes>);
+
 /// The diff on a worker.
 struct Diff {
 	/// See [`Outcome::generation`].
@@ -670,7 +679,7 @@ struct Diff {
 	text:       Rope,
 	/// Hashes kept from an earlier diff: the text's (with the dirty ranges
 	/// that lead from them to `text`), the index's and `HEAD`'s.
-	kept:       (Option<(Arc<Vec<u64>>, Vec<Dirty>)>, Option<Arc<Vec<u64>>>, Option<Arc<Vec<u64>>>),
+	kept:       KeptHashes,
 }
 
 impl Diff {
@@ -835,7 +844,7 @@ pub struct Changes {
 	/// Scratch for re-diffs: the hunks and word marks built.
 	spare:       (Vec<Hunk>, Vec<Words>),
 	/// The index's and `HEAD`'s line hashes.
-	base_hashes: (Option<Arc<Vec<u64>>>, Option<Arc<Vec<u64>>>),
+	base_hashes: BaseHashes,
 	/// The diff running.
 	task:        Option<Handle<Outcome>>,
 	/// The document version the running or last diff snapshotted.
@@ -1171,9 +1180,10 @@ fn full_line(rope: &Rope, line: usize) -> std::borrow::Cow<'_, str> {
 	rope.text(line_byte(rope, line)..line_byte(rope, line + 1))
 }
 
-/// The unified-diff hunk (`@@ … @@` and its lines, with [`CONTEXT`] lines
-/// of the index around it) that stages `hunk` of `text` into `index`: the
-/// host applies it to the index under the file's `diff --git` header
+/// The unified-diff hunk that stages `hunk` of `text` into `index`.
+///
+/// It is `@@ … @@` and its lines, with [`CONTEXT`] lines of the index around
+/// it. The host applies it to the index under the file's `diff --git` header
 /// ([`crate::EditorHost::stage`]), as the git block's line staging applies its
 /// partial patches (`stencil_vcs::GitRepo::apply_patch`, cached). Lines
 /// keep their terminators (`\r\n` too); a last line without one gets git's
@@ -1344,9 +1354,11 @@ mod tests {
 			("", "new\n"),
 		] {
 			let (base, mut text) = (rope(base), rope(text));
-			let mut changes = Changes::default();
-			changes.bases = Some(Bases { index: Some(base.clone()), head: None, stage: false });
-			changes.baseline = Some(Baseline::Index);
+			let changes = Changes {
+				bases: Some(Bases { index: Some(base.clone()), head: None, stage: false }),
+				baseline: Some(Baseline::Index),
+				..Changes::default()
+			};
 			// Last hunk first, so the earlier ones keep their lines.
 			for h in hunks(&base, &text).iter().rev() {
 				if let Some(edit) = changes.revert(&text, h) {
@@ -1385,9 +1397,11 @@ mod tests {
 		let h = hunks(&index, &text);
 		assert_eq!(stage_patch(&index, &text, &h[0]), "@@ -0,0 +1,1 @@\n+x\n");
 		// Staging needs the index as the baseline and a host that stages.
-		let mut changes = Changes::default();
-		changes.bases = Some(Bases { index: Some(index), head: None, stage: false });
-		changes.baseline = Some(Baseline::Index);
+		let changes = Changes {
+			bases: Some(Bases { index: Some(index), head: None, stage: false }),
+			baseline: Some(Baseline::Index),
+			..Changes::default()
+		};
 		assert_eq!(changes.stage_patch(&text, &h[0]), None);
 	}
 

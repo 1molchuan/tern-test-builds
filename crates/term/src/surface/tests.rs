@@ -914,7 +914,8 @@ fn nothing_reaches_the_pty_once_the_program_is_gone() {
 			json!({"ev": "error", "sf": sf, "s": seq, "msg": format!("unknown surface {sf}")}),
 		)
 	};
-	let ends: [(&str, fn(&mut Screen)); 5] = [
+	type End = (&'static str, fn(&mut Screen));
+	let ends: [End; 5] = [
 		("shell prompt", |s| s.feed(b"\x1b]133;A\x07")),
 		("process exit", Screen::close_live_surfaces),
 		("RIS", |s| s.feed(b"\x1bc")),

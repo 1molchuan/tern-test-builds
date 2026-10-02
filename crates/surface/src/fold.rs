@@ -1,4 +1,6 @@
-//! The work fold ([`Env::fold_work`]): consecutive `main` blocks that are the
+//! The work fold ([`Env::fold_work`]).
+//!
+//! Consecutive `main` blocks that are the
 //! agent's work — tool calls and thinking-only assistant messages — under one
 //! "Worked for 12.3s · Web search ×2 · Read · 2 thoughts" disclosure, so the
 //! answer reads as a conversation. The duration sums the blocks' `took` (a
@@ -16,6 +18,8 @@
 //! toward the run's first block, so a virtualized `main` stays in step.
 //!
 //! [`Env::fold_work`]: crate::Env::fold_work
+
+use std::fmt::Write as _;
 
 use rustc_hash::FxHashSet;
 use stencil_icons::Icon;
@@ -284,13 +288,15 @@ fn label<'a>(works: impl Iterator<Item = &'a Work>) -> String {
 		s.push_str(" · ");
 		s.push_str(title);
 		if n > 1 {
-			s.push_str(&format!(" ×{n}"));
+			let _ = write!(s, " ×{n}");
 		}
 	}
 	match thoughts {
 		0 => {},
 		1 => s.push_str(" · 1 thought"),
-		n => s.push_str(&format!(" · {n} thoughts")),
+		n => {
+			let _ = write!(s, " · {n} thoughts");
+		},
 	}
 	s
 }

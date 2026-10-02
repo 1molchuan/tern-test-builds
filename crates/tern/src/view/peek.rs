@@ -154,10 +154,11 @@ pub fn position(from: Level, way: Way, progress: f32) -> f32 {
 }
 
 /// Where a gesture from `from` going `way` settles when the fingers lift at
-/// `progress`: every level it traveled at least [`COMMIT_LEVEL`] of is
-/// taken. `committed` is the engine's verdict (past half the swipe or
-/// flicked on): a commit takes at least one level; a gesture it canceled
-/// past half the swipe was flicked back and returns to `from`.
+/// `progress`: every level it traveled at least [`COMMIT_LEVEL`] of is taken.
+///
+/// `committed` is the engine's verdict (past half the swipe or flicked on): a
+/// commit takes at least one level; a gesture it canceled past half the swipe
+/// was flicked back and returns to `from`.
 pub fn settle(from: Level, way: Way, progress: f32, committed: bool) -> Level {
 	if !committed && progress >= stencil_ui::input::SWIPE_COMMIT {
 		return from;
@@ -185,9 +186,10 @@ pub enum Arrow {
 }
 
 /// The card an arrow selects from card `at`, in cards laid out as `groups`
-/// (each group's card count, in order) of `cols` columns: ← → move through
-/// every card in order; ↑ ↓ keep the column across rows and groups
-/// (clamped to a shorter row). Stays put at the edges.
+/// (each group's card count, in order) of `cols` columns.
+///
+/// ← → move through every card in order; ↑ ↓ keep the column across rows and
+/// groups (clamped to a shorter row). Stays put at the edges.
 pub fn step(groups: &[usize], cols: usize, at: usize, arrow: Arrow) -> usize {
 	let total: usize = groups.iter().sum();
 	if total == 0 {

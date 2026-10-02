@@ -234,8 +234,10 @@ pub fn resolve(into: &mut PathBuf, path: &str, cwd: &Path, home: &Path) {
 	}
 }
 
-/// The path (as written, `%XX`-decoded) and position a link target names
-/// when it is a path rather than a URL: an OSC 8 or Markdown link such as
+/// The path and position a link target names when it is a path rather than a
+/// URL.
+///
+/// The path is as written, `%XX`-decoded: an OSC 8 or Markdown link such as
 /// `./README.md`, `../b.md#L3`, `docs/x.md:12`, `~/notes.md` or
 /// `C:\x\y.md`. `None` for a target with a URL scheme (`https:`, `file:`,
 /// `mailto:`), an in-document `#anchor` or nothing; resolve the path with

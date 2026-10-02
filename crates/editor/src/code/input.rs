@@ -988,7 +988,7 @@ pub fn link_at(
 
 /// Motion: over a git change, its hover bar; extends a drag; past the
 /// text's edge it auto-scrolls.
-fn pointermove<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+fn pointermove<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};

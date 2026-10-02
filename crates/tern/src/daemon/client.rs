@@ -442,7 +442,8 @@ impl Shared {
 			| Reply::Waited { id, .. }
 			| Reply::Error { id, .. }
 			| Reply::Browser { id, .. } => {
-				if let Some(answer) = self.answers.lock().remove(&id) {
+				let answer = self.answers.lock().remove(&id);
+				if let Some(answer) = answer {
 					let _ = answer.send(reply);
 				}
 			},
@@ -1196,7 +1197,8 @@ impl Drop for Listing {
 	}
 }
 
-/// A Files tree session on the daemon's machine ([`Client::fs_session`]):
+/// A Files tree session on the daemon's machine ([`Client::fs_session`]).
+///
 /// [`fs::Request`]s go to its engine there, [`fs::Event`]s come back. A
 /// network link that reconnects re-sends the last [`fs::Request::Open`], so
 /// [`fs::Event::Opened`] arrives again; once the connection is gone for good

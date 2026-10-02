@@ -225,13 +225,12 @@ pub fn block_counts(parts: &[Part], cells: usize) -> Vec<usize> {
 			.fract()
 			.total_cmp(&(parts[a].value * total).fract())
 	});
-	let mut have: usize = counts.iter().sum();
-	for i in order.iter().cycle().take(parts.len() * 2) {
+	let start: usize = counts.iter().sum();
+	for (have, i) in (start..).zip(order.iter().cycle().take(parts.len() * 2)) {
 		if have >= want {
 			break;
 		}
 		counts[*i] += 1;
-		have += 1;
 	}
 	counts
 }

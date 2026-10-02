@@ -1,6 +1,8 @@
-//! Force-click peek: Force Touch on a path or a link in a file block's
-//! code view shows what it names in a glass card anchored under its text,
-//! Quick Look style, without leaving the block.
+//! Force-click peek.
+//!
+//! Force Touch on a path or a link in a file block's code view shows what it
+//! names in a glass card anchored under its text, Quick Look style, without
+//! leaving the block.
 //!
 //! A path peeks at its file, resolved as ⌘-click resolves it (against the
 //! block's folder, on the block's host): text in a read-only code view with
@@ -148,9 +150,10 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 	let (icon, dir, name, at_text, kind) = match &target {
 		Target::File(file, line, col) => {
 			let path = file.path.to_string_lossy();
-			let (dir, name) = path
-				.rsplit_once('/')
-				.map_or((String::new(), path.to_string()), |(d, n)| (format!("{d}/"), n.to_owned()));
+			let (dir, name) = path.rsplit_once('/').map_or_else(
+				|| (String::new(), path.to_string()),
+				|(d, n)| (format!("{d}/"), n.to_owned()),
+			);
 			let at_text = match (line, col) {
 				(Some(l), Some(c)) => format!(":{l}:{c}"),
 				(Some(l), None) => format!(":{l}"),
@@ -444,14 +447,16 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 	let Some(view) = pop.view.as_mut() else {
 		return false;
 	};
-	let mut frames = view.tick(ui, pop.doc.as_mut(), now, window);
-	if let (Some((line, col)), Some(doc)) = (pop.goto, pop.doc.as_ref())
+	let ticked = view.tick(ui, pop.doc.as_mut(), now, window);
+	let frames = if let (Some((line, col)), Some(doc)) = (pop.goto, pop.doc.as_ref())
 		&& ui.rect(view.body()).h > 0.0
 	{
 		pop.goto = None;
 		view.goto(ui, doc, line, col);
-		frames = true;
-	}
+		true
+	} else {
+		ticked
+	};
 	frames || pop.goto.is_some()
 }
 

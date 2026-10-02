@@ -185,11 +185,10 @@ fn jpeg_in(
 					.collect();
 				let mut result = band(head);
 				for handle in spawned {
-					result = result.and(
-						handle
-							.join()
-							.unwrap_or_else(|_| Err(malformed("JPEG band panicked"))),
-					);
+					let joined = handle
+						.join()
+						.unwrap_or_else(|_| Err(malformed("JPEG band panicked")));
+					result = result.and(joined);
 				}
 				result
 			})?;

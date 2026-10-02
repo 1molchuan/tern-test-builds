@@ -140,8 +140,10 @@ pub enum Plan {
 	Copy(String),
 }
 
-/// What `op` does to an editor showing `text` with the program's caret at
-/// `cursor` and the terminal's selection `sel`; `None`: nothing here, the
+/// What `op` does to an editor showing `text`, or `None` to pass the key on.
+///
+/// The program's caret is at
+/// `cursor` and the terminal's selection is `sel`; `None`: nothing here, the
 /// key goes on to the program. `drawn(at, m)` resolves a motion that
 /// depends on wrapping ([`Motion::is_drawn`]) from `at` through layout:
 /// `None` for ↑/↓ past the first or last drawn line.
@@ -184,7 +186,8 @@ pub fn plan(
 	if let Some((m, extend)) = Motion::of(cmd) {
 		return match (extend, sel) {
 			(true, _) => {
-				let from = sel.unwrap_or(Sel { anchor: cursor.min(len), head: cursor.min(len) });
+				let from =
+					sel.unwrap_or_else(|| Sel { anchor: cursor.min(len), head: cursor.min(len) });
 				Some(Plan::Select(Sel { anchor: from.anchor, head: go(from.head, m) }))
 			},
 			(false, Some(s)) => {
@@ -304,8 +307,8 @@ mod tests {
 		})
 	}
 
-	const fn sel(anchor: usize, head: usize) -> Option<Sel> {
-		Some(Sel { anchor, head })
+	const fn sel(anchor: usize, head: usize) -> Sel {
+		Sel { anchor, head }
 	}
 
 	fn cmd(c: EditCommand) -> Op<'static> {
@@ -351,17 +354,17 @@ mod tests {
 		assert_eq!(run("", 0, None, cmd(EditCommand::MoveUp { extend: true })), None);
 		assert_eq!(run("", 0, None, cmd(EditCommand::SelectAll)), None);
 		// An empty selection is none.
-		assert_eq!(run(t, 5, sel(3, 3), cmd(EditCommand::DeleteBackward)), None);
+		assert_eq!(run(t, 5, Some(sel(3, 3)), cmd(EditCommand::DeleteBackward)), None);
 	}
 
 	#[test]
 	fn extending_keeps_the_anchor() {
 		let t = "one two\nthree";
-		let s = run(t, 4, sel(4, 7), cmd(EditCommand::MoveWordLeft { extend: true }));
+		let s = run(t, 4, Some(sel(4, 7)), cmd(EditCommand::MoveWordLeft { extend: true }));
 		assert_eq!(s, Some(Plan::Select(Sel { anchor: 4, head: 4 })));
-		let s = run(t, 0, sel(2, 5), cmd(EditCommand::MoveDown { extend: true }));
+		let s = run(t, 0, Some(sel(2, 5)), cmd(EditCommand::MoveDown { extend: true }));
 		assert_eq!(s, Some(Plan::Select(Sel { anchor: 2, head: 13 })));
-		let s = run(t, 0, sel(2, 10), cmd(EditCommand::MoveUp { extend: true }));
+		let s = run(t, 0, Some(sel(2, 10)), cmd(EditCommand::MoveUp { extend: true }));
 		assert_eq!(s, Some(Plan::Select(Sel { anchor: 2, head: 2 })));
 		// With none, the program's caret anchors it.
 		let s = run(t, 9, None, cmd(EditCommand::MoveDocStart { extend: true }));
@@ -371,7 +374,7 @@ mod tests {
 	#[test]
 	fn plain_moves_collapse_to_the_edge_they_head_for() {
 		let t = "one two three";
-		let backward = sel(8, 4);
+		let backward = Some(sel(8, 4));
 		assert_eq!(
 			run(t, 0, backward, cmd(EditCommand::MoveLeft { extend: false })),
 			Some(Plan::Caret(4))
@@ -395,20 +398,23 @@ mod tests {
 	fn edits_replace_the_selection() {
 		let t = "say hello";
 		assert_eq!(
-			run(t, 0, sel(9, 4), cmd(EditCommand::Cut)),
+			run(t, 0, Some(sel(9, 4)), cmd(EditCommand::Cut)),
 			Some(Plan::Replace { from: 4, to: 9, text: String::new(), copy: Some("hello".into()) })
 		);
-		assert_eq!(run(t, 0, sel(4, 9), cmd(EditCommand::Copy)), Some(Plan::Copy("hello".into())));
 		assert_eq!(
-			run(t, 0, sel(4, 9), cmd(EditCommand::DeleteWordBackward)),
+			run(t, 0, Some(sel(4, 9)), cmd(EditCommand::Copy)),
+			Some(Plan::Copy("hello".into()))
+		);
+		assert_eq!(
+			run(t, 0, Some(sel(4, 9)), cmd(EditCommand::DeleteWordBackward)),
 			Some(Plan::Replace { from: 4, to: 9, text: String::new(), copy: None })
 		);
 		assert_eq!(
-			run(t, 0, sel(0, 3), Op::Insert("shout")),
+			run(t, 0, Some(sel(0, 3)), Op::Insert("shout")),
 			Some(Plan::Replace { from: 0, to: 3, text: "shout".into(), copy: None })
 		);
 		// Enter, Tab, Escape stay the program's.
-		assert_eq!(run(t, 0, sel(0, 3), cmd(EditCommand::InsertNewline)), None);
+		assert_eq!(run(t, 0, Some(sel(0, 3)), cmd(EditCommand::InsertNewline)), None);
 	}
 
 	#[test]
@@ -420,7 +426,7 @@ mod tests {
 		assert_eq!(step(t, 1, Motion::Right), 3);
 		assert_eq!(step(t, 3, Motion::Left), 1);
 		assert_eq!(step(t, 4, Motion::Right), 8);
-		assert_eq!(run(t, 0, sel(1, 3), cmd(EditCommand::Copy)), Some(Plan::Copy("😀".into())));
+		assert_eq!(run(t, 0, Some(sel(1, 3)), cmd(EditCommand::Copy)), Some(Plan::Copy("😀".into())));
 		assert_eq!(byte_to_utf16(t, 3), 1);
 	}
 

@@ -621,7 +621,7 @@ impl Plan {
 
 	/// Whether every element kept its element children since the order was
 	/// last brought up to date (text nodes may have come and gone).
-	pub fn same_tree(&self) -> bool {
+	pub const fn same_tree(&self) -> bool {
 		self.moves.is_empty() && !self.overflowed
 	}
 
@@ -1106,7 +1106,7 @@ impl Plan {
 		let sig = Sig::new(doc, root, n, look);
 		let prev = self.recs.get(root).copied();
 		let reuse = reuse && prev.is_some() && self.mark_of(root) != Some(true);
-		let mut rec = prev.unwrap_or(Rec::new(sig));
+		let mut rec = prev.unwrap_or_else(|| Rec::new(sig));
 		rec.sig = sig;
 		if look.none {
 			rec.by_node = NONE;
@@ -1329,7 +1329,7 @@ impl Plan {
 		// The last order's part of the node is where `base` says (the node
 		// kept its place in the tree and reads the same).
 		let reuse = base.old.is_some() && prev.is_some() && mark != Some(true);
-		let mut rec = prev.unwrap_or(Rec::new(sig));
+		let mut rec = prev.unwrap_or_else(|| Rec::new(sig));
 		rec.sig = sig;
 		if look.none {
 			rec.by_node = NONE;

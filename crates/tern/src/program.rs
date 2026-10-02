@@ -326,7 +326,9 @@ fn last_component(word: &str) -> String {
 		.map_or_else(|| trimmed.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
-/// A short clean name for pane `pane` (Tidy tab title): its command line
+/// A short clean name for pane `pane` (Tidy tab title).
+///
+/// Its command line
 /// or title without `user@host:`, paths down to their last component, the
 /// program and its first argument (`nvim notes.md`, `cargo run`,
 /// `Claude Code`); a shell or a bare path names the directory.

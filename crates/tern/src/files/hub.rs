@@ -225,7 +225,9 @@ pub(crate) fn expand_home(path: &str) -> PathBuf {
 	}
 }
 
-/// Where a hub journaling into `journals` keeps its notes: beside them,
+/// Where a hub journaling into `journals` keeps its notes.
+///
+/// Beside them,
 /// `buffers` → `notes` (the daemon's state directory), `window-buffers` →
 /// `window-notes` (a window without a daemon), else `<journals>-notes`.
 /// A hub without journals keeps its notes in a temporary directory of its
@@ -372,8 +374,8 @@ impl std::fmt::Debug for Hub {
 
 impl Hub {
 	/// Starts a hub journaling into `journals` (`None`: no hot exit) and
-	/// restoring the journals found there; its notes live in
-	/// [`notes_dir`]`(journals)`.
+	/// restoring the journals found there; its notes live in the
+	/// [`notes_dir`] of `journals`.
 	///
 	/// # Errors
 	/// When its threads cannot start.

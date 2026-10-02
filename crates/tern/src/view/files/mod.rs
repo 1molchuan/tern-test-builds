@@ -259,7 +259,7 @@ pub fn tab(app: &Tern) -> FilesTab {
 
 /// Where `tab`'s body mounts: the tree's scroller for Files, else the
 /// tab's host over it (`NodeId::default()` until the pane mounts).
-pub fn tab_body(app: &Tern, tab: FilesTab) -> NodeId {
+pub const fn tab_body(app: &Tern, tab: FilesTab) -> NodeId {
 	match tab {
 		FilesTab::Files => app.tree.body,
 		FilesTab::Changes => app.tree.changes,
@@ -486,7 +486,7 @@ pub fn focus_rows(app: &mut Tern) {
 		let (tree, flat, sel) = root.shown();
 		sel.cursor()
 			.or_else(|| here(app).and_then(|n| flat.find(tree, n)))
-			.or((!flat.is_empty()).then_some(0))
+			.or_else(|| (!flat.is_empty()).then_some(0))
 	};
 	if let Some(i) = cursor {
 		if let Some(root) = app.session.files.root_mut() {

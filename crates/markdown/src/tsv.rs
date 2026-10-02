@@ -4,7 +4,9 @@
 
 use crate::{Cell, Inline};
 
-/// Table `head` and `rows` ([`crate::Block::Table`]) as TSV: cells
+/// Table `head` and `rows` ([`crate::Block::Table`]) as TSV.
+///
+/// Cells are
 /// tab-separated, a line per row (no trailing line break). A cell's text
 /// is its plain text as the view shows it (math keeps its `$` / `$$`
 /// delimiters, raw HTML its source), its tabs and line breaks spaces.

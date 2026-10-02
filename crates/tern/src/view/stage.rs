@@ -103,6 +103,9 @@ struct Motion {
 	timer:  Option<TimerId>,
 }
 
+/// Panes with their [`Path`]s.
+type Paths = Vec<(u64, Path)>;
+
 /// How one pane moves: from which rectangle to which, and how its box
 /// gets there.
 #[derive(Clone, Copy, Debug)]
@@ -229,7 +232,7 @@ struct PaneView {
 /// The view of a pane's body, by its [`Body`](crate::session::Body).
 enum BodyView {
 	/// A program's terminal grid.
-	Grid(Grid),
+	Grid(Box<Grid>),
 	/// A browser block's page.
 	Web(BrowserView),
 	/// A file block's file.
@@ -246,7 +249,7 @@ enum BodyView {
 
 impl BodyView {
 	/// The terminal grid.
-	const fn grid(&self) -> Option<&Grid> {
+	fn grid(&self) -> Option<&Grid> {
 		match self {
 			Self::Grid(grid) => Some(grid),
 			_ => None,
@@ -254,7 +257,7 @@ impl BodyView {
 	}
 
 	/// The terminal grid, mutably.
-	const fn grid_mut(&mut self) -> Option<&mut Grid> {
+	fn grid_mut(&mut self) -> Option<&mut Grid> {
 		match self {
 			Self::Grid(grid) => Some(grid),
 			_ => None,
@@ -631,7 +634,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
 		super::termlinks::attach(ui, r.body, id);
-		BodyView::Grid(grid)
+		BodyView::Grid(Box::new(grid))
 	};
 	let card = ui!(ui, r.body => <div class="tn-card-host"/>).root;
 	ui!(ui, r.body => <div class="tn-veil"/>);
@@ -1062,7 +1065,7 @@ fn plan(
 	new: &[(u64, Rect)],
 	alive: &[u64],
 	zoom: Option<(Rect, bool)>,
-) -> (Vec<(u64, Path)>, Vec<(u64, Path)>) {
+) -> (Paths, Paths) {
 	let near = |a: f32, b: f32| (a - b).abs() < EDGE_EPS;
 	let same =
 		|a: Rect, b: Rect| near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
@@ -1425,10 +1428,7 @@ fn sync_head(
 		title: if studio { pane.caption() } else { pane.label() },
 		// The process table has no directory to name; a file block's
 		// toolbar names its location, a git block's its branch.
-		cwd: if pane.file().is_some()
-			|| pane.procs().is_some()
-			|| pane.git().is_some()
-		{
+		cwd: if pane.file().is_some() || pane.procs().is_some() || pane.git().is_some() {
 			String::new()
 		} else {
 			web.map_or_else(|| display_path(&pane.cwd), Page::site)

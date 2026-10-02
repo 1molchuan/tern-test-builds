@@ -120,10 +120,12 @@ pub const fn settle() -> bool {
 	false
 }
 
-/// Waits until this thread's [`Tracker`](super::Tracker)s have their
-/// viewport's lines exact; whether a view still has to pull them. The views
-/// sync in their frame: tick and update the document, then call again until
-/// this is `false` (a sync can ask for lines the worker passed unpublished).
+/// Waits until this thread's trackers have their viewport's lines exact.
+///
+/// Whether a view still has to pull them ([`Tracker`](super::Tracker)s). The
+/// views sync in their frame: tick and update the document, then call again
+/// until this is `false` (a sync can ask for lines the worker passed
+/// unpublished).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn settle_trackers() -> bool {
 	super::tracker::settle()

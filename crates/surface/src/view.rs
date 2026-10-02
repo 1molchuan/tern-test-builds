@@ -1726,8 +1726,9 @@ fn find<'d>(doc: &'d Document, root: &'d Node, want: impl Fn(&Node) -> bool) -> 
 		if want(node) {
 			return Some(node);
 		}
-		let kids: Vec<&Node> = doc.children(node).collect();
-		stack.extend(kids.into_iter().rev());
+		let at = stack.len();
+		stack.extend(doc.children(node));
+		stack[at..].reverse();
 	}
 	None
 }

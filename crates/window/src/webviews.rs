@@ -44,7 +44,7 @@ pub struct Caps {
 
 impl Caps {
 	/// `host`'s.
-	pub fn of(host: &Host) -> Self {
+	pub const fn of(host: &Host) -> Self {
 		Self { transforms: host.webview_transforms(), alpha: host.webview_alpha() }
 	}
 }

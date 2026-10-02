@@ -211,7 +211,7 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 		let mut sent = false;
 		for dir in due {
 			// A failed read (git missing, timed out) keeps the last result.
-			let Some(summary) = read(&dir) else {
+			let Ok(summary) = read(&dir) else {
 				continue;
 			};
 			if last.get(&dir) == Some(&summary) {
@@ -229,10 +229,10 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 	}
 }
 
-/// What `dir` shows: `Some(None)` outside a git checkout, `None` when the
-/// read failed.
+/// What `dir` shows: `Ok(None)` outside a git checkout, `Err` (already
+/// logged) when the read failed.
 #[cfg(not(target_arch = "wasm32"))]
-fn read(dir: &Path) -> Option<Option<Summary>> {
+fn read(dir: &Path) -> Result<Option<Summary>, ()> {
 	let _span = tracing::debug_span!("git_summary", path = %dir.display()).entered();
 	match stencil_vcs::detect(dir) {
 		Ok(Some(stencil_vcs::Repo::Git(repo))) => repo
@@ -240,12 +240,12 @@ fn read(dir: &Path) -> Option<Option<Summary>> {
 			.inspect_err(|error| {
 				tracing::debug!(path = %dir.display(), error = %error, "cannot read git summary");
 			})
-			.ok()
-			.map(Some),
-		Ok(_) => Some(None),
+			.map(Some)
+			.map_err(drop),
+		Ok(_) => Ok(None),
 		Err(error) => {
 			tracing::debug!(path = %dir.display(), error = %error, "cannot detect repository");
-			None
+			Err(())
 		},
 	}
 }

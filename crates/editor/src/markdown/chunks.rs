@@ -568,9 +568,10 @@ mod tests {
 
 	#[test]
 	fn heights_stay_put_for_chunks_an_edit_does_not_touch() {
-		let src: String = (0..300)
+		let src = (0..300)
 			.map(|i| format!("Paragraph {i} with some words.\n\n"))
-			.collect();
+			.collect::<Vec<_>>()
+			.concat();
 		let mut chunks = Chunks::new(src, "\n");
 		for i in 0..chunks.list.len() {
 			chunks.measure(i, 40.0 + (i % 7) as f32);
@@ -602,7 +603,10 @@ mod tests {
 
 	#[test]
 	fn estimates_learn_from_measurements() {
-		let src: String = (0..100).map(|i| format!("line {i}\nline\n\n")).collect();
+		let src = (0..100)
+			.map(|i| format!("line {i}\nline\n\n"))
+			.collect::<Vec<_>>()
+			.concat();
 		let mut chunks = Chunks::new(src, "\n");
 		let est = chunks.list[50].height;
 		for i in 0..10 {

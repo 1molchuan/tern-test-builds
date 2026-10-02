@@ -48,7 +48,9 @@ pub enum Paste {
 	Large(String),
 }
 
-/// order: quote a URL at the prompt, replace control codes and newlines,
+/// What pasting `text` into `target` takes under `actions`, in kitty's order.
+///
+/// Quote a URL at the prompt, replace control codes and newlines,
 /// then confirm danger before size. A Windows line ending (CRLF) is one
 /// newline, never a control code.
 pub fn prepare(text: &str, actions: &PasteSettings, target: Target) -> Paste {

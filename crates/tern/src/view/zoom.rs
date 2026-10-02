@@ -1,7 +1,8 @@
-//! Pinch to size the terminal font: two fingers on a touch screen (a
-//! trackpad pinch too) scale the grid's font from its size when the pinch
-//! began, in whole pixels within `FONT_RANGE`, saved as the setting.
-//! Phaseless steps (Ctrl+wheel) are left to the page.
+//! Pinch to size the terminal font.
+//!
+//! Two fingers on a touch screen (a trackpad pinch too) scale the grid's font
+//! from its size when the pinch began, in whole pixels within `FONT_RANGE`,
+//! saved as the setting. Phaseless steps (Ctrl+wheel) are left to the page.
 
 use stencil_ui::{Event, EventKind, ScrollPhase};
 

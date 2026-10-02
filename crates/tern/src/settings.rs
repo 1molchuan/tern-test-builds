@@ -104,8 +104,9 @@ impl ThemePref {
 	}
 }
 
-/// How much chrome frames the terminals, switched at runtime (palette,
-/// ⌃⌘L). Every layout is terminal-first (the window is the terminal, a
+/// How much chrome frames the terminals, switched at runtime (palette, ⌃⌘L).
+///
+/// Every layout is terminal-first (the window is the terminal, a
 /// tab bar above it) and shows the same tabs and panes. A layout name a
 /// settings file no longer knows loads as the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -574,6 +575,7 @@ mod prompt_style_serde {
 	use serde::{Deserialize, Deserializer, Serializer};
 	use stencil_term::PromptStyle;
 
+	#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's `with` passes a reference")]
 	pub fn serialize<S: Serializer>(style: &PromptStyle, s: S) -> Result<S::Ok, S::Error> {
 		s.serialize_str(style.name())
 	}

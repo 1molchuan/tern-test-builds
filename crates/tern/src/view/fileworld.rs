@@ -788,7 +788,10 @@ fn make_writable(dir: &Path) -> std::io::Result<()> {
 	for entry in std::fs::read_dir(dir)? {
 		let path = entry?.path();
 		let mut perms = std::fs::metadata(&path)?.permissions();
-		#[allow(clippy::permissions_set_readonly_false)]
+		#[allow(
+			clippy::permissions_set_readonly_false,
+			reason = "fixtures are made writable on purpose; they are throwaway scratch files"
+		)]
 		perms.set_readonly(false);
 		std::fs::set_permissions(&path, perms)?;
 	}
@@ -993,6 +996,10 @@ fn large(out: &mut dyn Write) -> std::io::Result<()> {
 			continue;
 		}
 		let shape = SHAPES[(i as usize * 7 + (i as usize / 40)) % SHAPES.len()];
+		#[allow(
+			clippy::literal_string_with_formatting_args,
+			reason = "`{i}` and `{i:x}` are the shape templates' own placeholders"
+		)]
 		writeln!(
 			out,
 			"{}",

@@ -571,7 +571,7 @@ fn read(dir: &Path) -> (Vec<Theme>, Option<Choice>) {
 	let config = CONFIGS
 		.iter()
 		.find_map(|name| std::fs::read_to_string(dir.join(name)).ok())
-		.map_or(Some(Choice::default()), |text| choice(&text, &list));
+		.map_or_else(|| Some(Choice::default()), |text| choice(&text, &list));
 	(list, config)
 }
 

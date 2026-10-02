@@ -60,8 +60,9 @@ pub struct Reduced {
 	pub shift:  u32,
 }
 
-/// Decodes an image at `1 / 2^shift` of its size (`shift` 1 to 3) by DCT
-/// scaling, upright (see the module docs). `Ok(None)` when `shift` is out
+/// Decodes an image at `1 / 2^shift` of its size by DCT scaling, upright.
+///
+/// `shift` is 1 to 3 (see the module docs). `Ok(None)` when `shift` is out
 /// of range, the format is not JPEG or the file's coding has no reduced
 /// decode: decode it in full with [`decode`](crate::decode).
 ///
@@ -190,7 +191,9 @@ fn to_size(bitmap: Bitmap, w: usize, h: usize) -> Option<Bitmap> {
 	Some(Bitmap { width: w as u32, height: h as u32, pixels })
 }
 
-/// The EXIF thumbnail a JPEG carries (IFD1), upright under the image's
+/// The EXIF thumbnail a JPEG carries (IFD1), upright and aspect-cropped.
+///
+/// Upright under the image's
 /// orientation and cropped to the image's aspect ratio (cameras letterbox
 /// 3:2 pictures in 4:3 thumbnails); `None` for other formats, or when there
 /// is none or it does not decode.
@@ -1019,7 +1022,7 @@ fn sequential(
 			.collect::<Result<_, Error>>()?;
 		// Each unit's plane cut into the bands' rows.
 		let bands = bands(&layout, walk.restart, starts.len(), threads())
-			.unwrap_or_else(|| vec![0..layout.rows]);
+			.unwrap_or_else(|| std::iter::once(0..layout.rows).collect());
 		let mut cuts: Vec<Vec<&mut [u8]>> = bands.iter().map(|_| Vec::new()).collect();
 		let mut by_comp: Vec<Option<&mut Plane>> = planes.iter_mut().map(Some).collect();
 		for &(c, _, bv) in &layout.units {
@@ -1669,6 +1672,7 @@ pub mod tests {
 				wr.put(code, len);
 			}
 		};
+		type ScanBody<'a> = dyn FnMut(&mut Writer, usize, &[i32; 64], &mut i32) + 'a;
 		// A scan over `units` (component list) in MCU order when several,
 		// else the component's own block grid.
 		let scan = |out: &mut Vec<u8>,
@@ -1677,7 +1681,7 @@ pub mod tests {
 		            se: u8,
 		            ah: u8,
 		            al: u8,
-		            f: &mut dyn FnMut(&mut Writer, usize, &[i32; 64], &mut i32)| {
+		            f: &mut ScanBody<'_>| {
 			let mut sos = vec![units.len() as u8];
 			for &c in units {
 				sos.extend_from_slice(&[c as u8 + 1, 0x00]);

@@ -644,7 +644,7 @@ pub(crate) fn fill_ascii(cells: &mut [Cell], bytes: &[u8], style: Style, link: u
 		if (cell[0] & occupied[0]) | (cell[2] & occupied[2]) != 0 {
 			return written;
 		}
-		*cell = [template[0] | byte_one[0] * u64::from(byte), template[1], template[2]];
+		*cell = [template[0] | (byte_one[0] * u64::from(byte)), template[1], template[2]];
 	}
 	words.len().min(bytes.len())
 }
@@ -658,7 +658,7 @@ pub(crate) fn overwrite_ascii(cells: &mut [Cell], bytes: &[u8], style: Style, li
 	let template: [u64; 3] = bytemuck::cast(Cell::text('\0', style, link));
 	let byte_one: [u64; 3] = bytemuck::cast(Cell { bits: 1, ..Cell::BLANK });
 	for (cell, &byte) in words.iter_mut().zip(bytes) {
-		*cell = [template[0] | byte_one[0] * u64::from(byte), template[1], template[2]];
+		*cell = [template[0] | (byte_one[0] * u64::from(byte)), template[1], template[2]];
 	}
 }
 
@@ -792,8 +792,8 @@ impl PartialEq for Line {
 			&& self.bar == other.bar
 			&& self.cells().len() == other.cells().len()
 			&& self.cells().iter().zip(other.cells()).all(|(a, b)| {
-				Cell { extra: 0, ..*a } == Cell { extra: 0, ..*b }
-					&& self.extra_of(*a) == other.extra_of(*b)
+				let (extra_a, extra_b) = (self.extra_of(*a), other.extra_of(*b));
+				Cell { extra: 0, ..*a } == Cell { extra: 0, ..*b } && extra_a == extra_b
 			})
 	}
 }

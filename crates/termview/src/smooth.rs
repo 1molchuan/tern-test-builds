@@ -3,7 +3,7 @@
 
 /// Wheel travel still to apply, relative to the content currently in view.
 #[derive(Default)]
-pub(super) struct Scroll {
+pub struct Scroll {
 	left: f64,
 	at:   f64,
 }
@@ -43,7 +43,7 @@ impl Scroll {
 	}
 
 	/// Drops pending travel when another interaction takes over.
-	pub fn clear(&mut self) {
+	pub const fn clear(&mut self) {
 		self.left = 0.0;
 	}
 

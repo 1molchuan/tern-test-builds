@@ -1,7 +1,9 @@
-//! The static skeleton (ambient glow, the vertical tab column's `#sidebar`,
-//! the panel, the drag band an auto-hidden column leaves in rail and studio,
-//! the tab bar and status line) and the layout and pane-header classes the
-//! session drives.
+//! The static skeleton and the layout and pane-header classes the session
+//! drives.
+//!
+//! The skeleton is the ambient glow, the vertical tab column's `#sidebar`, the
+//! panel, the drag band an auto-hidden column leaves in rail and studio, the
+//! tab bar and the status line.
 
 use stencil_ui::ui;
 

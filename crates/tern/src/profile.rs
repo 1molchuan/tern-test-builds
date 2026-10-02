@@ -141,7 +141,9 @@ fn families(list: &str) -> impl Iterator<Item = (&str, Option<&'static str>)> {
 	})
 }
 
-/// The grid's CSS family list (`--tv-font`): the families `typed` names
+/// The grid's CSS family list (`--tv-font`).
+///
+/// The families `typed` names
 /// (the Font setting, [`crate::settings::Settings::font_family`]) quoted,
 /// then the built-in [`FONT_FAMILY`], so a face that isn't installed falls
 /// back to the default one.
@@ -217,11 +219,13 @@ pub const SCROLLBACK_LINES: usize = 200_000;
 /// reports) for a theme variant: its 16 ANSI colors over the xterm cube,
 /// its foreground, background and cursor.
 pub fn theme(variant: &Variant) -> Theme {
-	let mut theme = Theme::default();
-	theme.background = variant.background;
-	theme.foreground = variant.foreground;
-	theme.cursor = Some(variant.cursor);
-	theme.cursor_text = Some(variant.cursor_text);
+	let mut theme = Theme {
+		background: variant.background,
+		foreground: variant.foreground,
+		cursor: Some(variant.cursor),
+		cursor_text: Some(variant.cursor_text),
+		..Theme::default()
+	};
 	theme.palette[..variant.ansi.len()].copy_from_slice(&variant.ansi);
 	theme
 }
@@ -231,7 +235,9 @@ pub fn theme(variant: &Variant) -> Theme {
 pub const BLOB_CACHE_BYTES: u64 = 1 << 30;
 
 /// Where panes keep the images programs send their surfaces (Tern's cache
-/// folder, `blobs/`), so a window restarted over its daemon, or a pane
+/// folder, `blobs/`).
+///
+/// A window restarted over its daemon, or a pane
 /// restored after a crash, shows them again; `None` without a cache folder.
 pub fn blob_cache() -> Option<PathBuf> {
 	static DIR: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
@@ -242,7 +248,9 @@ pub fn blob_cache() -> Option<PathBuf> {
 	DIR.clone()
 }
 
-/// A pane's screen settings with the colors `theme`: programs learn they
+/// A pane's screen settings with the colors `theme`.
+///
+/// Programs learn they
 /// run in Tern (`TERM_PROGRAM`, the surface `hello`), surfaces are
 /// modeled (the "Native program surfaces" setting turns the answer off at
 /// runtime through [`stencil_term::SurfaceEnv`]) and their images kept in

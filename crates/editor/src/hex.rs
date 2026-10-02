@@ -260,6 +260,11 @@ pub trait ByteSource: Send + Sync + 'static {
 	/// The size in bytes.
 	fn len(&self) -> u64;
 
+	/// Whether the source holds no bytes.
+	fn is_empty(&self) -> bool {
+		self.len() == 0
+	}
+
 	/// Reads from `offset` into `buf`, filling it unless the end comes
 	/// first; how many bytes it read. Blocking: workers call it (and a
 	/// bounded copy).
@@ -985,10 +990,12 @@ impl HexView {
 		if let (Some(from), Some(p)) = (self.seek, &self.pattern) {
 			let starts = &self.find.hits.starts;
 			let at = starts.partition_point(|&s| s < from);
-			let pick = starts.get(at).or(if self.find.hits.done {
-				starts.first()
-			} else {
-				None
+			let pick = starts.get(at).or_else(|| {
+				if self.find.hits.done {
+					starts.first()
+				} else {
+					None
+				}
 			});
 			if let Some(&s) = pick {
 				let n = p.bytes.len();
@@ -1466,7 +1473,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// Drag: extends the selection.
-fn pointermove<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn pointermove<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
 		return;
 	};

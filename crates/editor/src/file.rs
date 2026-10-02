@@ -1,4 +1,6 @@
-//! The file view: one file block's body (`.ed`), hosting whichever view
+//! The file view: one file block's body (`.ed`).
+//!
+//! It hosts whichever view
 //! shows its file — the code view for text and source, the hex view for
 //! binaries, the image view, the editorial Markdown editor — under a slim
 //! toolbar, with the block's bars, chips and cards.
@@ -138,12 +140,13 @@ pub enum Bar {
 	},
 }
 
-/// Where a text view stands, in source offsets (so it holds across
-/// Rendered ↔ Source and across windows): its primary selection, and the
-/// scroll anchor, an offset shown `y` px below the viewport's top (the
-/// caret when it is on screen, else the top of the first visible line or
-/// block). [`FileView::position`] reads it, [`FileView::restore`] puts
-/// the view back there.
+/// Where a text view stands, in source offsets.
+///
+/// Offsets hold across Rendered ↔ Source and across windows: its primary
+/// selection, and the scroll anchor, an offset shown `y` px below the
+/// viewport's top (the caret when it is on screen, else the top of the first
+/// visible line or block). [`FileView::position`] reads it,
+/// [`FileView::restore`] puts the view back there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Position {
 	/// The primary selection (`anchor == head`: a caret).
@@ -2191,7 +2194,7 @@ pub fn drive_path(path: &str) -> &str {
 
 /// The `⋯` button: the host shows [`FileView::more_entries`] as a native
 /// menu under it (the platform places, clamps and dismisses it).
-fn more_menu<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn more_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let rect = app.ui().rect(ev.current);
 	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::More);
 }
@@ -2362,7 +2365,7 @@ pub fn convert_eol<A: EditorHost>(app: &mut A, id: u64, eol: stencil_textbuf::en
 }
 
 /// The encoding chip: the host's native reopen menu under it.
-fn encoding_menu<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn encoding_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let rect = app.ui().rect(ev.current);
 	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::Encoding);
 }

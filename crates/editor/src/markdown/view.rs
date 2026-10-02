@@ -125,7 +125,7 @@ pub fn kind_name(ctx: &Ctx, block: u32) -> &'static str {
 }
 
 /// The document offset of the heading whose slug is `slug`.
-pub fn find_heading(chunks: &mut Chunks, slug: &str) -> Option<usize> {
+pub fn find_heading(chunks: &Chunks, slug: &str) -> Option<usize> {
 	for i in 0..chunks.list.len() {
 		let range = chunks.list[i].range();
 		let src = &chunks.src[range.clone()];
@@ -278,7 +278,7 @@ impl MarkdownEditor {
 			code.body = f.body.clone();
 			if code.lang != f.lang {
 				code.view.set_grammar(doc, Grammar::Name(f.lang.clone()));
-				code.lang = f.lang.clone();
+				code.lang.clone_from(&f.lang);
 			}
 			code.view.set_range(ui, doc, f.body);
 			// Properties wrap, long values hanging under their value column
@@ -595,7 +595,7 @@ impl MarkdownEditor {
 
 	/// The chunk at document y `top` and how far into it: from the DOM
 	/// when it is mounted, else from the heights.
-	fn anchor_at<A: 'static>(&mut self, ui: &mut Ui<A>, top: f64) -> Option<(u64, f64)> {
+	fn anchor_at<A: 'static>(&mut self, ui: &Ui<A>, top: f64) -> Option<(u64, f64)> {
 		for i in self.mounted.clone() {
 			let Some(c) = self.chunks.list.get(i) else {
 				break;

@@ -1192,7 +1192,9 @@ pub enum Relaunch {
 	Update,
 }
 
-/// Starts Tern again, detached from this process (which then quits): its
+/// Starts Tern again, detached from this process (which then quits).
+///
+/// Its
 /// window attaches to the session daemon and shows what it keeps. A
 /// packaged Tern starts from where it is installed (the path an update
 /// takes), a development build from its own executable.

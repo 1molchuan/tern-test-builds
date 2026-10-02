@@ -1,4 +1,6 @@
-//! `effort`: the thinking-effort glyph of omp's composer chip. A ring fills
+//! `effort`: the thinking-effort glyph of omp's composer chip.
+//!
+//! A ring fills
 //! clockwise one rung per level (`off` empty … `xhigh` five sixths), in the
 //! level's `thinking<Level>` color; at `max` it closes and catches fire, a
 //! crown of flames rising off the ring with an ember inside, both flickering.

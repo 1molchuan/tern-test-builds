@@ -546,6 +546,9 @@ fn styled(src: &str, map: &SourceMap, leaf: u32) -> Vec<(char, u8)> {
 	out
 }
 
+/// A check of a result's styled text.
+type Want = Box<dyn Fn(&[(char, u8)]) -> bool>;
+
 /// Whether a leaf's drawn characters are `want`, up to whitespace at its
 /// ends (a block's edge whitespace is not content).
 fn same_text(after: &[(char, u8)], want: &[char]) -> bool {
@@ -616,7 +619,7 @@ fn random_inline_edits_keep_other_bytes_and_the_intended_structure() {
 			let (c1, c2) = (vis_chars(v1), vis_chars(v2));
 			let op = rng.below(4);
 			let mark = [Marks::STRONG, Marks::EM, Marks::DEL][rng.below(3)];
-			let (tx, want): (Option<Transaction>, Box<dyn Fn(&[(char, u8)]) -> bool>) = match op {
+			let (tx, want): (Option<Transaction>, Want) = match op {
 				0 => {
 					let t = super::insert(&ctx, Selection::caret(a), "x", Pending::default());
 					let mut want: Vec<char> = before.iter().map(|c| c.0).collect();

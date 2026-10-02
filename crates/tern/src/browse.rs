@@ -1,6 +1,7 @@
-//! The file browser behind Go to directory and Insert path: a directory's
-//! children for classic `/` navigation, and a bounded background walk of
-//! the tree under it for instant fuzzy matching. Both read folders with
+//! The file browser behind Go to directory and Insert path.
+//!
+//! A directory's children for classic `/` navigation, and a bounded background
+//! walk of the tree under it for instant fuzzy matching. Both read folders with
 //! [`stencil_files::listing::read`] (no `stat` per entry; a symlink to a
 //! folder counts as a folder) and list them in Files' order
 //! ([`sort_entries`]).

@@ -127,6 +127,10 @@ struct Relaxed {
 	attrs:   SmallVec<[Atom; 1]>,
 }
 
+/// A relaxed selector prefix with whether its position-testing compound is an
+/// ancestor's.
+type SiblingPrefix = (Box<[(Combinator, CompiledCompound)]>, bool);
+
 impl Relaxed {
 	/// These requirements and `compound`'s (tested on the same element).
 	fn with(&self, compound: &CompiledCompound) -> Self {
@@ -265,7 +269,7 @@ pub(super) struct AncestorDeps {
 	/// relaxed ([`relaxed_prefix`]) so they match a superset of the elements
 	/// the prefix can match whatever the siblings; with whether the compound
 	/// is an ancestor's ([`AncestorDeps::sibling_change`]).
-	sibling_prefixes:    Vec<(Box<[(Combinator, CompiledCompound)]>, bool)>,
+	sibling_prefixes:    Vec<SiblingPrefix>,
 	/// Some selector's subject follows a `+` step: an element whose previous
 	/// sibling changed may match differently.
 	adjacent_subject:    bool,

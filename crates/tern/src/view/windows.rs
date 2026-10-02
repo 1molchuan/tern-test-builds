@@ -1,8 +1,9 @@
-//! Tern's windows in one process. The session daemon keeps each window's
-//! sessions apart by its window key ([`crate::daemon`]): New Window (⌘N)
-//! opens one with sessions of its own, the first window reopens at launch
-//! the windows whose sessions the daemon still keeps, and ⌘Q in any window
-//! has every window run its quit before the app quits.
+//! Tern's windows in one process. The session daemon keeps each window's sessions
+//! apart by its window key ([`crate::daemon`]).
+//!
+//! New Window (⌘N) opens one with sessions of its own, the first window reopens
+//! at launch the windows whose sessions the daemon still keeps, and ⌘Q in any
+//! window has every window run its quit before the app quits.
 //!
 //! The first window has the empty key; the others are numbered from 2,
 //! never reusing a key this process opened or the daemon reported: a
@@ -122,9 +123,11 @@ pub fn attach(app: &mut Tern, wake: Wake) {
 	app.windows.slot = Some(Slot(id));
 }
 
-/// Whether window `app` can open another: on the desktop, attached to this
-/// machine's daemon of this build (it keeps the windows' sessions apart;
-/// another build's would not read the new window's hello), past the gate.
+/// Whether window `app` can open another.
+///
+/// On the desktop, attached to this machine's daemon of this build (it keeps the
+/// windows' sessions apart; another build's would not read the new window's
+/// hello), past the gate.
 pub fn can_open(app: &Tern) -> bool {
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
 	{
@@ -153,16 +156,21 @@ pub fn request(app: &mut Tern) {
 
 /// The lowest window key from 2 up that `taken` lacks.
 fn lowest_free(taken: &BTreeSet<String>) -> String {
-	(2u64..)
-		.map(|n| n.to_string())
-		.find(|key| !taken.contains(key))
-		.unwrap_or_default()
+	let mut n = 2u64;
+	loop {
+		let key = n.to_string();
+		if !taken.contains(&key) {
+			return key;
+		}
+		n += 1;
+	}
 }
 
-/// Opens what window `app` queued: the windows the daemon keeps sessions
-/// for that no window shows (the first window, once it attached at
-/// launch), then the one ⌘N asked for. Titles the window after its
-/// session.
+/// Opens what window `app` queued: the windows the daemon keeps sessions for that
+/// no window shows (the first window, once it attached at launch), then the one
+/// ⌘N asked for.
+///
+/// Titles the window after its session.
 pub fn sync(app: &mut Tern, host: &mut Host) {
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
 	{
@@ -240,18 +248,17 @@ pub fn quitting(app: &Tern, asked: bool) -> Quit {
 		if let Some(at) = q.due.iter().position(|&slot| slot == id) {
 			q.due.remove(at);
 			if q.due.is_empty() {
-				match q.asker {
+				if let Some(asker) = q.asker {
 					// The window that asked finishes.
-					Some(asker) => wakes.extend(
+					wakes.extend(
 						open
 							.iter()
 							.filter(|(slot, _)| *slot == asker)
 							.map(|(_, wake)| wake.clone()),
-					),
-					None => {
-						q.finished = true;
-						return (Quit::Last, wakes);
-					},
+					);
+				} else {
+					q.finished = true;
+					return (Quit::Last, wakes);
 				}
 			}
 			return (Quit::Own, wakes);

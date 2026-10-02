@@ -310,7 +310,7 @@ pub fn ready(app: &Tern, id: u64) -> bool {
 			&& [&media.old, &media.new]
 				.into_iter()
 				.flatten()
-				.all(|v| v.view.timings().visible_ms.is_some())
+				.all(|v| v.view.timings().visible.is_some())
 	})
 }
 

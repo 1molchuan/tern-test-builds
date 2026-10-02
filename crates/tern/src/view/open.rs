@@ -1,9 +1,10 @@
-//! `tern open` from the programs this window runs itself (a headless
-//! session, a window without its daemon; see [`crate::daemon::open`]): the
-//! window opens the files as its own open would ([`file::open`]) and, for
-//! `--wait`, answers again once every block closed, telling the command
-//! about unsaved changes on the way (so a window closing mid-wait still
-//! says whether they were discarded).
+//! `tern open` from the programs this window runs itself (a headless session, a
+//! window without its daemon; see [`crate::daemon::open`]).
+//!
+//! The window opens the files as its own open would ([`file::open`]) and, for
+//! `--wait`, answers again once every block closed, telling the command about
+//! unsaved changes on the way (so a window closing mid-wait still says whether
+//! they were discarded).
 
 use super::{Tern, file};
 use crate::{

@@ -1019,8 +1019,7 @@ pub fn sync(app: &mut Tern) {
 	}
 	// Empty while the repository is found, and after a failed open (the
 	// Files pane hides the tab outside a checkout).
-	app.git.refs.root =
-		super::focused_root(app).and_then(|dir| app.session.repos.open(&dir).root());
+	app.git.refs.root = super::focused_root(app).and_then(|dir| app.session.repos.open(&dir).root());
 	let repo = app.git.refs.root.is_some();
 	let chrome = chrome(app);
 	let filtering = !app.git.refs.query.trim().is_empty();

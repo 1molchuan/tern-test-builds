@@ -398,11 +398,10 @@ impl FindBar {
 
 	/// Ends the fade when due, updates the count label.
 	pub fn tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> bool {
-		let mut repaint = false;
-		if self.fade > 0.0 && now >= self.fade {
+		let faded = self.fade > 0.0 && now >= self.fade;
+		if faded {
 			self.fade = 0.0;
 			self.hits.clear();
-			repaint = true;
 		}
 		if self.open && self.mode == Mode::Find {
 			let label = self.hits.label();
@@ -412,7 +411,7 @@ impl FindBar {
 				self.shown = label;
 			}
 		}
-		repaint
+		faded
 	}
 
 	/// The document changed: the count restarts on the next search.

@@ -154,7 +154,7 @@ fn overlay(runs: &mut Vec<Run>, text: &StyledText, start: usize, stop: usize) {
 		if col < start {
 			let n = start - col;
 			let text = run.text.chars().take(n).collect();
-			kept.push(Run { text, cols: u16::try_from(n).unwrap_or(u16::MAX), ..run.clone() });
+			kept.push(Run { text, cols: u16::try_from(n).unwrap_or(u16::MAX), ..run });
 		}
 		if end > stop {
 			let n = end - stop;

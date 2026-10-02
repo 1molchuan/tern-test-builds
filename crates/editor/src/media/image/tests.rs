@@ -178,12 +178,14 @@ fn gif(w: u16, h: u16, frames: usize, delay_cs: u16) -> Vec<u8> {
 		let mut enc = gif::Encoder::new(&mut out, w, h, &palette).expect("gif");
 		enc.set_repeat(gif::Repeat::Infinite).expect("repeat");
 		for i in 0..frames {
-			let mut frame = gif::Frame::default();
-			frame.width = w;
-			frame.height = h;
-			frame.delay = delay_cs;
 			let fill = (i % 4) as u8;
-			frame.buffer = std::borrow::Cow::Owned(vec![fill; usize::from(w) * usize::from(h)]);
+			let frame = gif::Frame {
+				width: w,
+				height: h,
+				delay: delay_cs,
+				buffer: std::borrow::Cow::Owned(vec![fill; usize::from(w) * usize::from(h)]),
+				..gif::Frame::default()
+			};
 			enc.write_frame(&frame).expect("frame");
 		}
 	}
@@ -216,7 +218,7 @@ const NONE: Modifiers = Modifiers {
 fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	let mut app = app(Kind::Image, false);
 	app.load(png(300, 200), "shot@2x.png");
-	let now = app.until(0.0, "the cover", |a| a.image().timings().visible_ms.is_some());
+	let now = app.until(0.0, "the cover", |a| a.image().timings().visible.is_some());
 	let facts = app.image().facts();
 	assert_eq!((facts.width, facts.height, facts.format), (300, 200, "PNG"));
 	assert_eq!(facts.kind(), "PNG · 8-bit RGBA");
@@ -264,7 +266,7 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 fn a_gif_plays_within_the_ring_and_steps_frames() {
 	let mut app = app(Kind::Image, false);
 	app.load(gif(16, 16, 30, 2), "spin.gif");
-	let mut now = app.until(0.0, "the first frame", |a| a.image().timings().visible_ms.is_some());
+	let mut now = app.until(0.0, "the first frame", |a| a.image().timings().visible.is_some());
 	assert_eq!(app.image().facts().frame, Some((1, 30)));
 	// It plays (20 ms a frame) and never holds more than the ring.
 	let mut seen = std::collections::BTreeSet::new();
@@ -308,7 +310,7 @@ fn a_gif_plays_within_the_ring_and_steps_frames() {
 fn reduced_motion_starts_an_animation_paused_on_its_first_frame() {
 	let mut app = app(Kind::Image, true);
 	app.load(gif(8, 8, 5, 2), "a.gif");
-	let now = app.until(0.0, "the first frame", |a| a.image().timings().visible_ms.is_some());
+	let now = app.until(0.0, "the first frame", |a| a.image().timings().visible.is_some());
 	app.until(now, "a while", |_| true);
 	let now = now + 500.0;
 	app.frame(now);
@@ -322,7 +324,7 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	let mut app = app(Kind::Vector, false);
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="100" height="50" fill="#ff0000"/></svg>"##;
 	app.load(svg.as_bytes().to_vec(), "logo.svg");
-	let now = app.until(0.0, "the cover raster", |a| a.image().timings().visible_ms.is_some());
+	let now = app.until(0.0, "the cover raster", |a| a.image().timings().visible.is_some());
 	let facts = app.image().facts();
 	assert_eq!((facts.width, facts.height, facts.format), (100, 50, "SVG"));
 	assert_eq!(app.image().intrinsic(), Some((100.0, 50.0)));
@@ -439,7 +441,7 @@ fn perf() {
 			let now = ms(clock);
 			app.frame(now);
 			let t = app.image().timings();
-			if t.pyramid_ms.is_some() && t.visible_ms.is_some() && t.sharp_ms.is_some() {
+			if t.pyramid.is_some() && t.visible.is_some() && t.sharp.is_some() {
 				break;
 			}
 			std::thread::sleep(Duration::from_micros(500));
@@ -452,12 +454,12 @@ fn perf() {
 			 {}), needed level everywhere {}, full decode {} (worker), pyramid {}, GPU {} MB",
 			facts.width,
 			facts.height,
-			at(t.placeholder_ms),
-			at(t.visible_ms),
-			at(t.preview_ms),
-			at(t.sharp_ms),
-			at(t.decode_ms),
-			at(t.pyramid_ms),
+			at(t.placeholder),
+			at(t.visible),
+			at(t.preview),
+			at(t.sharp),
+			at(t.decode),
+			at(t.pyramid),
 			app.image().gpu_bytes() >> 20
 		);
 		// Pan/zoom frames at 100%: the UI cost of one camera frame.
@@ -487,7 +489,7 @@ fn perf() {
 	}
 	let mut app = app(Kind::Image, false);
 	app.load(gif(480, 270, 500, 2), "long.gif");
-	let mut now = app.until(0.0, "the first frame", |a| a.image().timings().visible_ms.is_some());
+	let mut now = app.until(0.0, "the first frame", |a| a.image().timings().visible.is_some());
 	let (mut shown, mut worst, mut total, mut max_ring) = (0, 0.0f64, 0.0, 0);
 	let mut last = app.image().facts().frame;
 	while shown < 300 {

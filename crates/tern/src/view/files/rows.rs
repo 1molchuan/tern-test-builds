@@ -37,11 +37,12 @@ use stencil_ui::{
 
 use super::Tern;
 
-/// Rows' `aria-posinset` / `aria-setsize`: each shown node's 1-based
-/// place among its shown siblings and their count. Built per parent on
-/// first use (one pass over its kids) and kept until the tree, the view
-/// settings or the shown tree (filter results) change, so scrolling a
-/// 10 000-entry folder costs one lookup per row.
+/// Rows' `aria-posinset` / `aria-setsize`: each shown node's 1-based place
+/// among its shown siblings and their count.
+///
+/// Built per parent on first use (one pass over its kids) and kept until the
+/// tree, the view settings or the shown tree (filter results) change, so
+/// scrolling a 10 000-entry folder costs one lookup per row.
 #[derive(Default)]
 pub struct Sets {
 	/// What the entries were computed for: tree generation, settings,
@@ -728,7 +729,7 @@ pub fn fill(app: &mut Tern, all: bool, layout: bool) {
 			.as_ref()
 			.and_then(|p| p.row_at(&app.ui, titled))
 		{
-			super::input::set_title(app, titled, i)
+			super::input::set_title(app, titled, i);
 		} else {
 			app.tree.titled = None;
 			app.ui.remove_attr(titled, "title");
@@ -945,10 +946,11 @@ fn sticky(
 	}
 }
 
-/// The pinned stack at scroll offset `scroll` (px, rows `row_h` tall):
-/// the rows of the folders enclosing the first row fully visible below
-/// the stack, outermost first, and each one's top (px from the body's
-/// top; a folder whose subtree ends under the stack is pushed up).
+/// The pinned stack at scroll offset `scroll` (px, rows `row_h` tall).
+///
+/// The rows of the folders enclosing the first row fully visible below the
+/// stack, outermost first, and each one's top (px from the body's top; a folder
+/// whose subtree ends under the stack is pushed up).
 pub fn stack(flat: &Flat, scroll: f32, row_h: f32) -> (Vec<usize>, Vec<f32>) {
 	let first = |n: usize| ((scroll / row_h).ceil() as usize + n).min(flat.len().saturating_sub(1));
 	// The stack's height decides which row is first under it: settle on

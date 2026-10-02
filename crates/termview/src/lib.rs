@@ -1004,7 +1004,7 @@ impl Grid {
 			.tops
 			.get(usize::from(row))
 			.copied()
-			.unwrap_or(f32::from(row) * h)
+			.unwrap_or_else(|| f32::from(row) * h)
 	}
 
 	/// The measured cell, `None` before the first [`Grid::fit`] (mirrors
@@ -1696,7 +1696,7 @@ impl Grid {
 	}
 
 	/// Tail-locks the view from the next layout on.
-	fn follow(&mut self) {
+	const fn follow(&mut self) {
 		self.motion.clear();
 		self.glide = None;
 		self.pos.follow = true;
@@ -1903,8 +1903,11 @@ impl Grid {
 		if !self.layout.segmented()
 			&& let Some((was_offset, was_history)) = self.scrolled
 			&& offset != was_offset
-			&& offset.wrapping_sub(was_offset) != history.wrapping_sub(was_history)
-		{
+			&& {
+				let (moved, grew) =
+					(offset.wrapping_sub(was_offset), history.wrapping_sub(was_history));
+				moved != grew
+			} {
 			self.show_bar(ui);
 		}
 		self.scrolled = Some((offset, history));
@@ -2241,7 +2244,7 @@ impl Grid {
 
 	/// Whether `target` is surface content (a block, the dock, an overlay
 	/// or a covering surface) rather than the cells.
-	fn on_surface<A: 'static>(&self, ui: &Ui<A>, target: NodeId) -> bool {
+	fn on_surface<A: 'static>(ui: &Ui<A>, target: NodeId) -> bool {
 		ui.closest(target, ".tv-block,.tv-dock,.tv-layer,.tv-cover")
 			.is_some()
 	}
@@ -2485,7 +2488,7 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		// keys still go to the program, so the press's default action must
 		// not move focus off the grid (it would blur: surface content has
 		// no text field of its own).
-		if grid.on_surface(ui, ev.target) {
+		if Grid::on_surface(ui, ev.target) {
 			grid.focus(ui);
 			ev.keep_focus();
 			if let Some(term) = term {
@@ -2758,7 +2761,7 @@ fn url_hover<A: 'static>(
 	let on = opens
 		&& grid.press.is_none()
 		&& grid.touch.is_none()
-		&& !grid.on_surface(ui, ev.target)
+		&& !Grid::on_surface(ui, ev.target)
 		&& grid
 			.cell_at(ui, term, ev.x, ev.y)
 			.is_some_and(|(at, _)| screen.url_at(at.0, at.1).is_some());

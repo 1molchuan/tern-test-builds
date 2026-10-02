@@ -744,8 +744,9 @@ pub fn find_hits(term: &Terminal, query: &str) -> Vec<NodeHit> {
 			if node_text(node).to_lowercase().contains(&query) {
 				hits.push(NodeHit { key, row, id: node.id().to_owned() });
 			}
-			let children: Vec<_> = doc.children(node).collect();
-			stack.extend(children.into_iter().rev());
+			let mark = stack.len();
+			stack.extend(doc.children(node));
+			stack[mark..].reverse();
 		}
 	}
 	hits

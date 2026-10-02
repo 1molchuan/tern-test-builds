@@ -195,6 +195,9 @@ impl Task for PrepTask {
 	}
 }
 
+/// The frame decoder, parked between tasks.
+type Decoder = Frames<Arc<[u8]>>;
+
 /// What the shown frame is on the GPU.
 #[derive(Default)]
 struct Shown {
@@ -229,7 +232,7 @@ pub struct Player {
 	/// The decode-ahead task.
 	task:        Option<Handle<Ahead>>,
 	/// The decoder between tasks: `Some(None)` means restart the loop.
-	idle:        Option<(Option<Frames<Arc<[u8]>>>, u32)>,
+	idle:        Option<(Option<Decoder>, u32)>,
 	/// The next sequence number the decoder produces.
 	next:        u64,
 	/// A re-preparation in flight: the frame's sequence number and the task.

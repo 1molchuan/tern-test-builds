@@ -623,7 +623,9 @@ fn in_composer(doc: &Document, node: &Node) -> bool {
 	false
 }
 
-/// Whether native editing applies `op` to editor `m` now, read from the
+/// Whether native editing applies `op` to editor `m` now.
+///
+/// Read from the
 /// layout last flushed (↑/↓ apply only while there is a drawn line to
 /// reach). While that layout is stale (the text redrawn since) ↑/↓ read
 /// logical lines: a logical line past the caret is a drawn one too, so
@@ -644,7 +646,9 @@ pub fn accepts<A: 'static>(ui: &Ui<A>, m: &Mounted, op: Op<'_>) -> bool {
 	.is_some()
 }
 
-/// Applies `op` to editor `id` natively ([`super::editing::plan`]): moves
+/// Applies `op` to editor `id` natively ([`super::editing::plan`]).
+///
+/// Moves
 /// its selection, or returns the `edit` event and clipboard text the host
 /// passes on. `None` when native editing does not apply (the key goes on to
 /// the program).

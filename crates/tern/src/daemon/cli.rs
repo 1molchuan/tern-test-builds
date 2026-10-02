@@ -1,11 +1,13 @@
-//! `tern ls`, `tern split`, `tern wait`, `tern open` …: the session daemon
-//! from the command line, over [`super::script`] and [`super::open`]
-//! ([`SYNTAX`] lists them). Blocks are
-//! named by id, `@focused`, title or program name, as `session/block` to
-//! look in one session. Output is short and plain; `--json` prints what any
-//! command found or did as JSON instead.
+//! `tern ls`, `tern split`, `tern wait`, `tern open` …: the session daemon from
+//! the command line.
+//!
+//! Built over [`super::script`] and [`super::open`] ([`SYNTAX`] lists them).
+//! Blocks are named by id, `@focused`, title or program name, as
+//! `session/block` to look in one session. Output is short and plain; `--json`
+//! prints what any command found or did as JSON instead.
 
 use std::{
+	fmt::Write as _,
 	io::{self, Write as _},
 	process::ExitCode,
 	time::{Duration, SystemTime},
@@ -190,7 +192,7 @@ pub fn main() -> ExitCode {
 	let _span = tracing::debug_span!("script_command", kind = %name).entered();
 	let outcome = Args::parse(raw).map_err(Fail::Usage).and_then(|args| {
 		if args.has("--help") || args.words.iter().any(|w| w == "-h") {
-			return out(&usage(&name));
+			return Ok(out(&usage(&name)));
 		}
 		run(&name, &args)
 	});
@@ -359,7 +361,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if json {
 				print_json(&tree)
 			} else {
-				out(&tree_text(&tree, false))
+				Ok(out(&tree_text(&tree, false)))
 			}
 		},
 		("inspect", []) => {
@@ -368,7 +370,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if json {
 				print_json(&inspection)
 			} else {
-				out(&inspection_text(&inspection))
+				Ok(out(&inspection_text(&inspection)))
 			}
 		},
 		("new", ["session", session]) => {
@@ -538,7 +540,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&["--timeout"])?;
 			let timeout = args.timeout()?;
 			let answer = Script::connect(&args.window())?.browser(op, timeout)?;
-			out(&answer)?;
+			out(&answer);
 			let ok =
 				serde_json::from_str::<serde_json::Value>(&answer).is_ok_and(|a| a.get("ok").is_some());
 			Ok(if ok {
@@ -633,7 +635,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if json {
 				print_json(&serde_json::json!({ "block": block, "text": text }))
 			} else {
-				out(&text)
+				Ok(out(&text))
 			}
 		},
 		("process", [block]) => {
@@ -644,7 +646,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if json {
 				print_json(&process)
 			} else {
-				out(&process_text(&process))
+				Ok(out(&process_text(&process)))
 			}
 		},
 		("events", []) => {
@@ -689,14 +691,13 @@ fn until(word: &str) -> Result<Until, Fail> {
 		.ok_or_else(|| Fail::Usage(format!("--until is exit, prompt or idle=MS, not {word}")))
 }
 
+/// A mouse request's action, button, cell and modifiers.
+type MouseArgs = (MouseAction, Option<MouseButton>, (u16, u16), Mods);
+
 /// The pointer event `tern send BLOCK mouse ACTION COL ROW` describes: a
 /// press or release of `--button` (default left), or a move holding it
 /// (default none), with `--mods`.
-fn mouse(
-	args: &Args,
-	action: &str,
-	(col, row): (&str, &str),
-) -> Result<(MouseAction, Option<MouseButton>, (u16, u16), Mods), Fail> {
+fn mouse(args: &Args, action: &str, (col, row): (&str, &str)) -> Result<MouseArgs, Fail> {
 	let action = wire::mouse_action_named(action)
 		.ok_or_else(|| Fail::Usage(format!("a mouse can press, release or move, not {action}")))?;
 	let button = match args.value("--button") {
@@ -717,7 +718,7 @@ fn mouse(
 }
 
 /// Writes `text` to standard output (a reader that went away is fine).
-fn out(text: &str) -> Result<ExitCode, Fail> {
+fn out(text: &str) -> ExitCode {
 	let mut stdout = io::stdout().lock();
 	let newline = if text.is_empty() || text.ends_with('\n') {
 		""
@@ -725,12 +726,12 @@ fn out(text: &str) -> Result<ExitCode, Fail> {
 		"\n"
 	};
 	let _ = write!(stdout, "{text}{newline}").and_then(|()| stdout.flush());
-	Ok(ExitCode::SUCCESS)
+	ExitCode::SUCCESS
 }
 
 /// Prints `value` as JSON.
 fn print_json(value: &impl Serialize) -> Result<ExitCode, Fail> {
-	out(&serde_json::to_string_pretty(value).map_err(io::Error::other)?)
+	Ok(out(&serde_json::to_string_pretty(value).map_err(io::Error::other)?))
 }
 
 /// What a new session, tab or split made: the new block's id, or all of
@@ -739,7 +740,7 @@ fn print_created(created: Created, json: bool) -> Result<ExitCode, Fail> {
 	if json {
 		print_json(&created)
 	} else {
-		out(&created.block.to_string())
+		Ok(out(&created.block.to_string()))
 	}
 }
 
@@ -776,19 +777,19 @@ fn block_line(block: &Block, detail: bool) -> String {
 		line.push_str(&command_line(&argv).unwrap_or_default());
 	}
 	if block.cols > 0 {
-		line.push_str(&format!("  {}×{}", block.cols, block.rows));
+		write!(line, "  {}×{}", block.cols, block.rows).ok();
 	}
 	if let Some(pip) = &block.pip {
-		line.push_str(&format!("  pip {} over {}", pip.corner, pip.owner));
+		write!(line, "  pip {} over {}", pip.corner, pip.owner).ok();
 		if let Some(side) = pip.stashed {
-			line.push_str(&format!("  stashed {side}"));
+			write!(line, "  stashed {side}").ok();
 		}
 	}
 	if block.focused {
 		line.push_str("  focused");
 	}
 	if let Some(status) = block.exited {
-		line.push_str(&format!("  exited {status}"));
+		write!(line, "  exited {status}").ok();
 	}
 	if block.keep_open {
 		line.push_str("  keep-open");
@@ -847,7 +848,7 @@ fn inspection_text(inspection: &Inspection) -> String {
 			60..3600 => format!("{}m{}s", secs / 60, secs % 60),
 			_ => format!("{}h{}m", secs / 3600, secs / 60 % 60),
 		};
-		text.push_str(&format!("\n    {:>4}  {kind}  {}  for {age}", client.conn, client.identity));
+		write!(text, "\n    {:>4}  {kind}  {}  for {age}", client.conn, client.identity).ok();
 	}
 	text
 }

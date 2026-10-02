@@ -1326,12 +1326,12 @@ impl Daemon {
 			hub.request(from, request);
 			return;
 		}
-		let id = match request {
-			files::wire::Request::Open { id, .. }
-			| files::wire::Request::Resume { id, .. }
-			| files::wire::Request::Bytes { id, .. }
-			| files::wire::Request::Stat { id, .. } => id,
-			_ => return,
+		let (files::wire::Request::Open { id, .. }
+		| files::wire::Request::Resume { id, .. }
+		| files::wire::Request::Bytes { id, .. }
+		| files::wire::Request::Stat { id, .. }) = request
+		else {
+			return;
 		};
 		let error = files::wire::Error::Io(String::from("the file hub is not running"));
 		self.send(from, &Reply::File(files::wire::Reply::Failed { id, error }));

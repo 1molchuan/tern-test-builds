@@ -201,9 +201,9 @@ impl Socket {
 		let mask = [0x9a, 0x0b, 0x7c, 0x3d];
 		let mut frame = vec![0x80 | opcode];
 		match payload.len() {
-			n if n < 126 => frame.push(0x80 | n as u8),
+			n if n < 126 => frame.push(0b1000_0000 | n as u8),
 			n if n <= 0xffff => {
-				frame.push(0x80 | 126);
+				frame.push(0b1000_0000 | 126);
 				frame.extend_from_slice(&(n as u16).to_be_bytes());
 			},
 			n => {

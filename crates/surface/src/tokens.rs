@@ -129,8 +129,9 @@ pub fn program_color(style: &str) -> Option<String> {
 	Some(program_var(token, "inherit"))
 }
 
-/// The color a span styled `style` draws its text in, as a fill value
-/// (`background-color`, `stroke`, a chart's `--chart-c`): a meter part or a
+/// The color a span styled `style` draws its text in, as a fill value.
+///
+/// For `background-color`, `stroke`, a chart's `--chart-c`: a meter part or a
 /// chart then reads as the legend swatch that names it. A program token wins
 /// as it does for text ([`program_color`], the text color behind it when
 /// Tern maps it to none), then a semantic color token's `--sf-c-<token>`.

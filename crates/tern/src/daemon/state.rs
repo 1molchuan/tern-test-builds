@@ -245,7 +245,9 @@ pub(super) fn path(socket: &Path) -> Option<PathBuf> {
 	Some(PathBuf::from(name))
 }
 
-/// The user's state directory: the settings directory when
+/// The user's state directory.
+///
+/// The settings directory when
 /// `$TERN_CONFIG_DIR` relocates it, else the platform's state directory
 /// for Tern ([`Env::state_dir`]; it stays on this machine, unlike roaming
 /// settings on Windows).
@@ -258,7 +260,9 @@ pub fn state_dir() -> Option<PathBuf> {
 }
 
 /// Where a window with no daemon keeps its in-process file hub's hot-exit
-/// journals: `window-buffers/` in the user's state directory, apart from
+/// journals.
+///
+/// `window-buffers/` in the user's state directory, apart from
 /// the daemon's `buffers/` so the two hubs never journal one file twice.
 pub fn window_journals() -> Option<PathBuf> {
 	state_dir().map(|dir| dir.join("window-buffers"))

@@ -33,10 +33,12 @@ pub fn hold(app: &mut Tern) -> bool {
 	app.ui.effect_capture_pending()
 }
 
-/// World command `melt [progress]`: closes the current session through the
-/// real path and lets `progress` (0–1, default 1) of the melt play, so a
-/// following `freeze-anims` holds it there. Under Reduce Motion the engine
-/// plays a fade instead, so `progress` is of the fade's shorter run.
+/// World command `melt [progress]`: closes the current session through the real
+/// path and lets `progress` (0–1, default 1) of the melt play, so a following
+/// `freeze-anims` holds it there.
+///
+/// Under Reduce Motion the engine plays a fade instead, so `progress` is of the
+/// fade's shorter run.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run(app: &mut Tern, progress: Progress) -> Settle<Tern> {
 	let space = app.session.space;

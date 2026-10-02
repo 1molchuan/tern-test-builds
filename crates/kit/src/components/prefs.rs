@@ -408,7 +408,7 @@ pub fn focus_search<A: PrefsApp>(app: &mut A) -> bool {
 /// Searches for `query` (automation types it; the field calls this).
 pub fn set_query<A: PrefsApp>(app: &mut A, query: &str) {
 	let p = app.prefs();
-	p.query = query.trim().to_owned();
+	query.trim().clone_into(&mut p.query);
 	if let Some(input) = p.search
 		&& app.ui().input_value(input) != query
 	{

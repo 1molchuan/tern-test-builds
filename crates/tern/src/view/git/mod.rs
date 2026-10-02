@@ -553,7 +553,7 @@ fn schedule_auto_fetch(app: &mut Tern) {
 }
 
 /// Starts dragging block `id`'s inspector grip.
-fn grip_start(app: &mut Tern, id: u64, ev: &mut Event) {
+fn grip_start(app: &mut Tern, id: u64, ev: &Event) {
 	let w0 = app.session.settings.git.inspector_width;
 	let Some(view) = view_mut(app, id) else {
 		return;

@@ -1,8 +1,9 @@
 //! The Deck icon: a tab's icon as a small stack of app-icon cards, one per
-//! pane, each wearing its program's icon on its own tile. Reusable: the tab
-//! bar, the vertical tab list, the palette's
-//! pane rows (one tile each, [`Deck::pane`]) and the peek thumbnails all
-//! mount decks through [`mount`].
+//! pane, each wearing its program's icon on its own tile.
+//!
+//! Reusable: the tab bar, the vertical tab list, the palette's pane rows (one
+//! tile each, [`Deck::pane`]) and the peek thumbnails all mount decks through
+//! [`mount`].
 //!
 //! **Catalog.** [`glyph`] and [`finish`] give every [`Program`] its icon
 //! (`crates/icons/svg`, `app-*` for the tools with a mark of their own) and
@@ -195,9 +196,10 @@ fn tile(ui: &mut Ui<Tern>, root: NodeId, card: &Card, depth: usize) -> NodeId {
 }
 
 /// Appends deck `deck` to `parent` as a decorative `span.tn-dk` (18 px; CSS
-/// `--dk` resizes it) and returns it. With `before`, the deck last shown
-/// for the same tab, new cards slide in, gone ones slide out and moved ones
-/// glide.
+/// `--dk` resizes it) and returns it.
+///
+/// With `before`, the deck last shown for the same tab, new cards slide in,
+/// gone ones slide out and moved ones glide.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, deck: &Deck, before: Option<&Deck>) -> NodeId {
 	let root = ui!(ui, parent => <span class="tn-dk" aria-hidden="true"/>).root;
 	let shown = deck.cards.len().min(MAX_CARDS);

@@ -134,9 +134,7 @@ impl Packed {
 			.pending
 			.as_ref()
 			.expect("scrollback packer disconnected");
-		let (bytes, spares) = answer
-			.try_recv()
-			.expect("scrollback packer disconnected")?;
+		let (bytes, spares) = answer.try_recv().expect("scrollback packer disconnected")?;
 		self.pending = None;
 		let _ = self.bytes.set(bytes);
 		Some(spares)
@@ -267,7 +265,7 @@ fn send(lines: Vec<Line>) -> Result<Receiver<Done>, Vec<Line>> {
 	let (answer, receiver) = kanal::bounded(1);
 	let completion = packer.progress.begin();
 	let mut job = Some(Job { lines, answer, completion });
-	if let Ok(true) = packer.sender.try_send_option(&mut job) {
+	if packer.sender.try_send_option(&mut job) == Ok(true) {
 		return Ok(receiver);
 	}
 	let Job { lines, answer, completion } = job.take().expect("an unsent job");

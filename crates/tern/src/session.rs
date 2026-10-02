@@ -1,4 +1,6 @@
-//! Tern's state: tabs of split panes, each pane a program on a
+//! Tern's state: tabs of split panes.
+//!
+//! Each pane is a program on a
 //! pseudoterminal, a web page (a browser block, [`Page`]), a file (a file
 //! block, [`FileBlock`]), the machine's processes (a process block,
 //! [`ProcsBlock`]) or a repository (a git block, [`GitBlock`]).
@@ -367,7 +369,7 @@ impl Pane {
 			.command
 			.as_deref()
 			.and_then(|c| c.split_whitespace().next())
-			.unwrap_or(profile::shell().0);
+			.unwrap_or_else(|| profile::shell().0);
 		if program.is_empty() {
 			return dir;
 		}

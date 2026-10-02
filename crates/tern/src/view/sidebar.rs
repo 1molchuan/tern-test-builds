@@ -1,7 +1,8 @@
 //! The sidebar: the vertical tab column (`vtabs`, while tabs are vertical):
 //! every session's tabs grouped by session, and the tab filter at its foot.
-//! `#sidebar` shows only with vertical tabs (`html.tabs-v`, `tabs.css`);
-//! the rows and the filter are `vtabs`'s.
+//!
+//! `#sidebar` shows only with vertical tabs (`html.tabs-v`, `tabs.css`); the
+//! rows and the filter are `vtabs`'s.
 //!
 //! **Auto-hide** ([`Settings::tabs_autohide`](crate::settings::Settings),
 //! `html.tabs-auto`): the column tucks into an [`STRIP`]-wide strip at the

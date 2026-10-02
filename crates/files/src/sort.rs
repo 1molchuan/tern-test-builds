@@ -1,4 +1,6 @@
-//! The one order of a folder's entries: folders first, then names compared
+//! The one order of a folder's entries.
+//!
+//! Folders first, then names compared
 //! case-insensitively and naturally (`file2` < `file10`), ties broken by the
 //! raw bytes so the order is total. Files and the pickers share it.
 
@@ -80,7 +82,7 @@ fn decode(s: &[u8], at: usize) -> (u32, usize) {
 		Some(text) => text
 			.chars()
 			.next()
-			.map_or((u32::from(s[at]), 1), |c| (c as u32, len)),
+			.map_or_else(|| (u32::from(s[at]), 1), |c| (c as u32, len)),
 		None => (0x11_0000 + u32::from(s[at]), 1),
 	}
 }

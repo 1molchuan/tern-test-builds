@@ -1,4 +1,6 @@
-//! The HTML flavor of copied Markdown: the copied source rendered as plain
+//! The HTML flavor of copied Markdown.
+//!
+//! The copied source rendered as plain
 //! semantic HTML, so pasting into mail or a document keeps headings,
 //! emphasis, lists, links, tables and code. Math keeps its TeX (in a `code`
 //! element with the delimiters), diagrams their source; raw HTML stays

@@ -78,10 +78,12 @@ impl<A: 'static> Default for MdState<A> {
 	}
 }
 
-/// Mounts a markdown view of `src` (a chunk of a document with `defs`) into
-/// `parent`, its prose drawn with `marks`, `streaming` while `src` is still
-/// arriving; its Copy buttons queue [`Output::Copy`] and its figures' Open
-/// buttons [`Output::Diagram`] on the view state.
+/// Mounts a markdown view of `src` into `parent`.
+///
+/// `src` is a chunk of a document with `defs`, its prose drawn with `marks`,
+/// `streaming` while `src` is still arriving; its Copy buttons queue
+/// [`Output::Copy`] and its figures' Open buttons [`Output::Diagram`] on the
+/// view state.
 pub fn mount_view<A: HasUi>(
 	ui: &mut Ui<A>,
 	parent: NodeId,

@@ -592,10 +592,11 @@ fn place(app: &mut Tern) {
 	app.ui.set_style_prop(root, "top", &format!("{top}px"));
 }
 
-/// The `alert` world command: an entry on the focused pane, as if it
-/// happened out of sight (headless scenarios have no clocks or real
-/// agents). `alert bell ["<detail>"]`, `alert done <status> "<command>"
-/// [<seconds>]`, `alert exited <status>`, `alert waiting "<message>"`.
+/// The `alert` world command: an entry on the focused pane, as if it happened
+/// out of sight (headless scenarios have no clocks or real agents).
+///
+/// `alert bell ["<detail>"]`, `alert done <status> "<command>" [<seconds>]`,
+/// `alert exited <status>`, `alert waiting "<message>"`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seed {
 	/// What happened.

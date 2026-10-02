@@ -4,10 +4,10 @@
 //! `checklist` DOM, by `mode`:
 //! - `full` (default): `div.sf-checklist.full > div.sf-ck-phase[.done]
 //!   [.folded] > [div.sf-ck-ph(role=button when done) > svg.sf-ring + span.t +
-//!   span.n] + div.sf-ck-items > div.sf-ck-item.st-<status>[.fresh]
-//!   > [span.sf-ck-g, span.sf-ck-t, div.sf-ck-note]`. A lone untitled phase
-//!   > drops its phase row. Completed phases fold to their row; a click on
-//!   > the row unfolds it (local state by phase id).
+//!   span.n] + div.sf-ck-items > div.sf-ck-item.st-<status>[.fresh] >
+//!   [span.sf-ck-g, span.sf-ck-t, div.sf-ck-note]`. A lone untitled phase drops
+//!   its phase row. Completed phases fold to their row; a click on the row
+//!   unfolds it (local state by phase id).
 //! - `hud`: `button.sf-ck-pill > svg.sf-ring + span.t (the active item) +
 //!   span.n` over a glass `div.sf-ck-pop` holding the `full` list; a click
 //!   opens or closes the popover and tells the program (`activate`, item
@@ -608,8 +608,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		ui.append_text(mc, model.rsplit('/').next().unwrap_or(model));
 		ui.set_attr(mc, "title", model.to_owned());
 	}
-	let mut timer = None;
-	if let Some(st) = stats {
+	let timer = if let Some(st) = stats {
 		if let Some(tools) = st.count("tools").filter(|&n| n > 0) {
 			let t = el(ui, stats_el, Tag::Span, "tools");
 			chips::append_icon(ui, t, Icon::Wrench);
@@ -659,14 +658,16 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 			);
 		}
 		let live = matches!(status, "running" | "pending");
-		timer = match (live, st.num("age"), st.num("took")) {
+		match (live, st.num("age"), st.num("took")) {
 			(true, Some(age), _) => Some(Timer::new(now, age, None, Format::Short)),
 			(false, _, Some(took)) | (false, Some(took), None) => {
 				Some(Timer::new(now, took, Some(took), Format::Short))
 			},
 			_ => None,
-		};
-	}
+		}
+	} else {
+		None
+	};
 	cx.st.timers.remove(&id);
 	if let Some(t) = timer {
 		let time = el(cx.ui, stats_el, Tag::Span, "time");

@@ -200,10 +200,11 @@ fn page_fonts() -> impl Iterator<Item = Cow<'static, [u8]>> {
 /// Largest copied raster, in pixels ([`diagram_raster`]).
 const COPY_PIXELS: f32 = 16e6;
 
-/// Mermaid `source` drawn for `theme` at `scale` device px per CSS px
-/// (capped at 16 Mpx) over the theme's page background, on this thread:
-/// a raster that stands on its own (Copy Image). `None` when the source
-/// does not render.
+/// Mermaid `source` drawn for `theme` as a standalone raster, or `None`.
+///
+/// Drawn at `scale` device px per CSS px (capped at 16 Mpx) over the theme's
+/// page background, on this thread: a raster that stands on its own (Copy
+/// Image). `None` when the source does not render.
 pub fn diagram_raster(source: &str, theme: Theme, scale: f32) -> Option<stencil_diagram::Raster> {
 	let diagram = diagram(source, theme)?;
 	let cap = (COPY_PIXELS / (diagram.width * diagram.height).max(1.0)).sqrt();

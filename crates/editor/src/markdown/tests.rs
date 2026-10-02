@@ -327,17 +327,13 @@ fn front_matter_shows_as_properties_not_prose() {
 	frame(&mut app, 0.0);
 	let ed = app.ed.as_mut().expect("mounted");
 	let map = ed.chunks.map(0);
-	let kinds: Vec<_> = map
-		.blocks
-		.iter()
-		.map(|b| std::mem::discriminant(&b.kind))
-		.collect();
+	let kinds = map.blocks.iter().map(|b| std::mem::discriminant(&b.kind));
 	assert!(
 		matches!(map.blocks[0].kind, stencil_markdown::BlockKind::Code { .. }),
 		"{:?}",
 		map.blocks
 	);
-	assert_eq!(kinds.len(), 1, "the front matter is one block of its own chunk");
+	assert_eq!(kinds.count(), 1, "the front matter is one block of its own chunk");
 	assert_eq!(ed.codes.len(), 1, "shown in a code view");
 	let host = ed.codes[0].host.expect("attached");
 	assert!(app.ui.has_class(host, "mde-meta"));

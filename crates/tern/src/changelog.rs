@@ -22,11 +22,12 @@ pub const CHANGELOG: &str = include_str!("../CHANGELOG.md");
 #[cfg(not(target_arch = "wasm32"))]
 const LAST_VERSION: &str = "last-version";
 
-/// Records `current` as the version launched last; the version launched
-/// before it when that was another one. `None` on a first launch (nothing
-/// recorded yet), a relaunch of the same version, or when the state
-/// directory can't be read; a failed write is ignored (the next launch asks
-/// again).
+/// Records `current` as the version launched last.
+///
+/// Returns the version launched before it when that was another one. `None` on
+/// a first launch (nothing recorded yet), a relaunch of the same version, or
+/// when the state directory can't be read; a failed write is ignored (the next
+/// launch asks again).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn launched(current: &str) -> Option<String> {
 	let dir = crate::daemon::state_dir()?;
@@ -43,8 +44,9 @@ pub fn launched(current: &str) -> Option<String> {
 	seen.filter(|s| !s.is_empty())
 }
 
-/// The notes of every release in `changelog` above `seen`, up to and
-/// including `current`, as one Markdown note: a `# Tern v<seen> – v<current>`
+/// The notes of every release in `changelog` above `seen`, up to `current`.
+///
+/// One Markdown note: a `# Tern v<seen> – v<current>`
 /// title, then each `### <kind>` group's bullets (newest release first)
 /// under a `## <kind>` heading, and bullets outside any group first.
 /// `None` when no release falls in the range (a downgrade, an unparsable

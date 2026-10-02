@@ -431,7 +431,7 @@ impl Menus {
 	}
 
 	/// Wires the card's buttons and field.
-	fn wire_card<A: EditorHost>(&mut self, ui: &mut Ui<A>, id: u64) {
+	fn wire_card<A: EditorHost>(&self, ui: &mut Ui<A>, id: u64) {
 		let Some(card) = &self.card else {
 			return;
 		};
@@ -495,7 +495,7 @@ impl Menus {
 	}
 
 	/// Shows the source's error inline (math that does not typeset).
-	fn check_source<A: 'static>(&mut self, ui: &mut Ui<A>, text: &str) {
+	fn check_source<A: 'static>(&self, ui: &mut Ui<A>, text: &str) {
 		let Some(s) = &self.source else {
 			return;
 		};
@@ -648,7 +648,7 @@ fn grip_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// Dragging a block: the drop line follows the pointer between siblings.
-fn grip_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn grip_move<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let (x, y) = (ev.x, ev.y);
 	let _ = with(app, id, |ed, ui, _| {
 		let Some(press) = &mut ed.menus.press else {
@@ -1165,7 +1165,7 @@ impl MarkdownEditor {
 	}
 
 	/// The slug of the heading starting at `at`, if it is one.
-	fn heading_slug(&mut self, at: usize) -> Option<String> {
+	fn heading_slug(&self, at: usize) -> Option<String> {
 		let line_end = self.chunks.src[at..]
 			.find('\n')
 			.map_or(self.chunks.src.len(), |k| at + k);

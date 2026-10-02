@@ -244,10 +244,11 @@ pub fn hint(index: usize) -> String {
 	keymap::shown_label(&keymap::Action::Tab(index))
 }
 
-/// Mounts the number badge of the current session's `nth` tab into `tab`
-/// before `before` (appended without one): a kit keycap with the digit ⌥N
-/// picks it by (`1`…`9`; none past nine), shown while the tab lists show
-/// their numbers ([`show_numbers`]).
+/// Mounts the number badge of the current session's `nth` tab into `tab` before
+/// `before` (appended without one).
+///
+/// A kit keycap with the digit ⌥N picks it by (`1`…`9`; none past nine), shown
+/// while the tab lists show their numbers ([`show_numbers`]).
 pub fn number(ui: &mut stencil_ui::Ui<Tern>, tab: NodeId, before: Option<NodeId>, nth: usize) {
 	if nth >= 9 {
 		return;
@@ -263,10 +264,10 @@ pub const fn numbers(app: &Tern) -> bool {
 	app.tabbar.nums
 }
 
-/// Shows or hides the tabs' numbers (`keys`: while ⌥ alone is held) with
-/// `.tn-nums` on each tab list's host — the tab bar's tabs and `#sidebar`
-/// (the vertical list) — set only when it changes, so only those lists
-/// restyle.
+/// Shows or hides the tabs' numbers (`keys`: while ⌥ alone is held).
+///
+/// Sets `.tn-nums` on each tab list's host — the tab bar's tabs and `#sidebar`
+/// (the vertical list) — only when it changes, so only those lists restyle.
 pub fn show_numbers(app: &mut Tern, on: bool) {
 	if app.tabbar.nums == on {
 		return;

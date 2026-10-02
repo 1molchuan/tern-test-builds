@@ -308,14 +308,14 @@ impl Doc for Tern {
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
 		// ⌘V (Edit › Paste) into a grid with no text on the clipboard: the
 		// window's own paste would drop it, but the program still gets one.
-		if let Event::Command(EditCommand::Paste) = event
+		if matches!(event, Event::Command(EditCommand::Paste))
 			&& super::composer::focused_grid(self).is_some()
 			&& host.clipboard_text().is_none_or(|t| t.is_empty())
 		{
 			paste(self, super::Paste::Text, None);
 			return true;
 		}
-		if let Event::CloseRequested = event {
+		if matches!(event, Event::CloseRequested) {
 			return super::guard::window_requested(self);
 		}
 		if let Event::WindowFocus(focused) = event {

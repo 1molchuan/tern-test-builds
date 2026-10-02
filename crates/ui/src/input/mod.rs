@@ -1152,8 +1152,9 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 	select::Bounds::new(doc)?.range_in(doc, text)
 }
 
-/// The document selection as text (DOM `getSelection().toString()`): text
-/// nodes in tree order, a line break between paragraphs, a list item's
+/// The document selection as text (DOM `getSelection().toString()`).
+///
+/// Text nodes in tree order, a line break between paragraphs, a list item's
 /// marker on its first line, table cells tab-separated with a row per line,
 /// and the `data-copy` text of a spanned `img` or `svg` (a formula's TeX);
 /// empty when nothing is selected.

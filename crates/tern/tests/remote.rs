@@ -668,12 +668,16 @@ fn a_remote_shell_starting_as_its_window_attaches_gets_the_windows_lens_and_comp
 		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
 
 	// The window's first shell starts as soon as its wake is set.
-	let mut session = Session::new(Settings::default(), dir.clone(), true);
+	let mut session = Session::new(Settings::default(), dir, true);
 	session
 		.attach_client(&spec.to_string(), client, welcome)
 		.expect("the host attaches");
 	session.set_wake(Arc::new(|| {}));
 	let pane = session.tab().map(Tab::visible).unwrap_or_default()[0];
+	#[allow(
+		clippy::literal_string_with_formatting_args,
+		reason = "shell parameter expansions, not format arguments"
+	)]
 	let print = "printf 'vars[%s %s]\\n' \"${TERN_LENSES:-off}\" \"${TERN_COMPLETE:-off}\"\r";
 	type_into(&mut session, pane, print);
 	wait_pane(&mut session, pane, "the shell's variables", |t| t.contains("vars[1 1]"));
@@ -1105,9 +1109,15 @@ mod system {
 		let public = me.public_key();
 		let fingerprint = public.fingerprint(HashAlg::Sha256).to_string();
 		let mut policy = std::fs::read_to_string(&access).expect("the installed policy");
-		policy.push_str(&format!(
-			"\n[[allow]]\nmethod = \"ssh-key\"\nidentity = \"{fingerprint}\"\nusers = [\"{user}\"]\n"
-		));
+		{
+			use std::fmt::Write as _;
+			write!(
+				policy,
+				"\n[[allow]]\nmethod = \"ssh-key\"\nidentity = \"{fingerprint}\"\nusers = \
+				 [\"{user}\"]\n"
+			)
+			.ok();
+		}
 		std::fs::write(&access, policy).expect("policy");
 		let line = format!("{} tern-system-test\n", public.to_openssh().expect("openssh"));
 		authorize_for_real(&account, &line, &mut undo);

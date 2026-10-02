@@ -7,6 +7,8 @@
 //! values are selectable. `i`, the button, Esc or a press on the image
 //! close it.
 
+use std::fmt::Write as _;
+
 use stencil_image::{Info, Orientation};
 use stencil_ui::{NodeId, Ui, ui};
 
@@ -36,7 +38,7 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(&'static str, String)> {
 			let mut dims = format!("{} × {} px", info.width, info.height);
 			if density > 1.0 {
 				let pt = |v: u32| (v as f32 / density).round() as u32;
-				dims.push_str(&format!(" · {} × {} pt", pt(info.width), pt(info.height)));
+				write!(dims, " · {} × {} pt", pt(info.width), pt(info.height)).ok();
 			}
 			rows.push(("Dimensions", dims));
 			rows.push(("Format", info.format.label().to_owned()));

@@ -245,7 +245,7 @@ fn read<A: 'static>(ui: &Ui<A>, p: &Parts, dir: &str) -> Option<Widths> {
 			.iter()
 			.copied()
 			.find(|&n| has(n))
-			.map_or(w(part), |n| x(n) - x(part))
+			.map_or_else(|| w(part), |n| x(n) - x(part))
 	};
 	let nav = if has(p.back) {
 		x(p.loc) - x(p.back)

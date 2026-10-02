@@ -838,10 +838,12 @@ fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
 				return (f.px.w, f.px.h);
 			}
 			let live = app.pip.sizing.filter(|s| s.pane == pip.pane).map(|s| s.now);
-			let want = live.unwrap_or(if mode == Mode::Glance {
-				pip.size
-			} else {
-				pip.focused_size()
+			let want = live.unwrap_or_else(|| {
+				if mode == Mode::Glance {
+					pip.size
+				} else {
+					pip.focused_size()
+				}
 			});
 			clamp_size(want, &f, mode, aspect(app, pip.pane, mode))
 		};
@@ -1146,10 +1148,11 @@ pub fn docked(app: &Tern) -> Vec<u64> {
 		.collect()
 }
 
-/// Applies [`plan`]'s layout after the stage laid out its panes: styles and
-/// classes, then the motion from where each card showed to where it rests
-/// (`motion`: the stage's own rearrangement runs this many ms, which `PiPs`
-/// follow), the stash tabs and the deck chips.
+/// Applies [`plan`]'s layout after the stage laid out its panes.
+///
+/// Styles and classes, then the motion from where each card showed to where it
+/// rests (`motion`: the stage's own rearrangement runs this many ms, which
+/// `PiPs` follow), the stash tabs and the deck chips.
 pub fn sync(app: &mut Tern, motion: Option<f64>) {
 	let _span = tracing::trace_span!("pip_sync").entered();
 	let placed = std::mem::take(&mut app.pip.next);
@@ -2725,10 +2728,10 @@ fn set_see(app: &mut Tern, see: Option<u64>) {
 	app.pip.see = see;
 }
 
-/// Typing in block `id`: the float layout's `PiP` strips fade with its pill,
-/// and a glance `PiP` over the owner's cursor fades aside (28 %,
-/// click-through) until typing pauses or the cursor leaves it. It never
-/// moves on its own.
+/// Typing in block `id`: the float layout's `PiP` strips fade with its pill.
+///
+/// A glance `PiP` over the owner's cursor fades aside (28 %, click-through)
+/// until typing pauses or the cursor leaves it. It never moves on its own.
 pub fn typed(app: &mut Tern, id: u64) {
 	if app.session.settings.layout == Layout::Float {
 		set_typing(app, true);
@@ -2920,10 +2923,11 @@ fn relayout(app: &mut Tern) {
 
 // ------------------------------------------------------------ keyboard
 
-/// ⌃⌘P: pops the focused split pane out (over the block taking its place,
-/// in the corner nearest it), or docks the focused `PiP` back (where it came
-/// from when that split is still there, else beside its owner). A tab of
-/// one block has nothing to float over: a toast says so.
+/// ⌃⌘P: pops the focused split pane out, or docks the focused `PiP` back.
+///
+/// A pane pops out over the block taking its place, in the corner nearest it. A
+/// `PiP` docks where it came from when that split is still there, else beside
+/// its owner. A tab of one block has nothing to float over: a toast says so.
 pub fn toggle(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;
@@ -3116,9 +3120,10 @@ fn tidy(app: &mut Tern) {
 }
 
 /// Per frame: folds a fanned deck back once the pointer left it, ends the
-/// typing dodge, and re-lays `PiPs` when the stage changed size (their sizes
-/// and decks depend on it; positions follow in CSS). True while a dwell or
-/// fold is pending.
+/// typing dodge, and re-lays `PiPs` when the stage changed size.
+///
+/// Their sizes and decks depend on it; positions follow in CSS. True while a
+/// dwell or fold is pending.
 pub fn tick(app: &mut Tern) -> bool {
 	let _span = tracing::trace_span!("pip_tick").entered();
 	tidy(app);

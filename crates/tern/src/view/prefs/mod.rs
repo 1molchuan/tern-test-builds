@@ -396,7 +396,9 @@ pub fn has_focus(app: &Tern) -> bool {
 pub fn open(app: &mut Tern, page: Option<Page>) {
 	menus::close(app);
 	palette::close(app);
-	let page = page.or(app.prefs.kit.page()).unwrap_or(Page::General);
+	let page = page
+		.or_else(|| app.prefs.kit.page())
+		.unwrap_or(Page::General);
 	app.ui.blur();
 	kit::show(app, page);
 	kit::focus_search(app);

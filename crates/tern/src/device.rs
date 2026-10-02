@@ -1,4 +1,6 @@
-//! This device's own SSH key: how a client without `ssh-agent` or `~/.ssh`
+//! This device's own SSH key.
+//!
+//! How a client without `ssh-agent` or `~/.ssh`
 //! (iOS) proves who it is to `tern remote serve`. The key is Ed25519,
 //! generated on first use and kept in the app's secure store (the Keychain)
 //! as OpenSSH PEM; its public half goes into the host's `authorized_keys`

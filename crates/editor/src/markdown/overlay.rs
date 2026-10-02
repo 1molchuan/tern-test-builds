@@ -73,12 +73,9 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 		for (k, name) in VARS.iter().enumerate() {
 			let now = cx.style.var(name);
 			if o.colors[k].0.as_deref() != now {
-				let c = now.and_then(parse).unwrap_or(Rgba::new(
-					0.23,
-					0.42,
-					1.0,
-					if k == 0 { 1.0 } else { 0.2 },
-				));
+				let c = now
+					.and_then(parse)
+					.unwrap_or_else(|| Rgba::new(0.23, 0.42, 1.0, if k == 0 { 1.0 } else { 0.2 }));
 				o.colors[k] = (now.map(Box::from), c);
 			}
 		}
@@ -182,11 +179,7 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 /// whose lines a hunk touches gets a bar (added, or modified when any of
 /// its lines changed or lost lines), and one with lines deleted just above
 /// it (in the gap before it, or at its first line) a wedge.
-pub fn update_marks<A: 'static>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	text: &stencil_textbuf::Rope,
-) {
+pub fn update_marks<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &stencil_textbuf::Rope) {
 	let mut marks = std::mem::take(&mut ed.overlay.borrow_mut().marks);
 	let had = !marks.is_empty();
 	marks.clear();
@@ -304,7 +297,7 @@ pub fn show_preedit<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 }
 
 /// Ends the composition display: the chunk that showed it rebuilds.
-pub fn hide_preedit<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub fn hide_preedit<A: 'static>(ed: &mut MarkdownEditor, ui: &Ui<A>) {
 	ed.preedit_el = None;
 	if let Some(at) = ed.preedit_chunk.take() {
 		ed.restale(at);

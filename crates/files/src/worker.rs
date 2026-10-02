@@ -54,6 +54,12 @@ use crate::{
 /// Wakes the front end after events were queued.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// A git status request: generation, repo and the paths to look up.
+type GitJob = (u64, Arc<GitRepo>, Vec<u8>);
+
+/// Builds a fresh `(root-relative path, is_dir) -> ignored` predicate.
+type IgnoreFactory = Arc<dyn Fn() -> Box<dyn FnMut(&[u8], bool) -> bool + Send> + Send + Sync>;
+
 /// Most paths a filter index holds.
 const INDEX_CAP: usize = 2_000_000;
 /// Most paths indexed under a home directory.
@@ -481,7 +487,7 @@ struct Main {
 	/// Resolved projects.
 	projects:   FxHashMap<PathBuf, PathBuf>,
 	/// Into `files-git`.
-	git:        Option<kanal::Sender<(u64, Arc<GitRepo>, Vec<u8>)>>,
+	git:        Option<kanal::Sender<GitJob>>,
 	/// Into `files-op`.
 	ops:        Option<kanal::Sender<Job>>,
 	/// Shared exclude generation.
@@ -672,13 +678,11 @@ impl Main {
 			Request::Watch(on) => {
 				self.polling = !on;
 				if let Some(root) = self.root.as_mut() {
-					if on {
-						root.polled = Instant::now();
-					} else {
+					if !on {
 						root.watch = None;
 						root.live = false;
-						root.polled = Instant::now();
 					}
+					root.polled = Instant::now();
 				}
 				if on {
 					if self.shown {
@@ -1097,24 +1101,23 @@ impl Main {
 				INDEX_CAP
 			};
 			let repo = root.repo.clone();
-			let ignore: Arc<dyn Fn() -> Box<dyn FnMut(&[u8], bool) -> bool + Send> + Send + Sync> =
-				Arc::new(move || {
-					match repo
-						.as_ref()
-						.and_then(|r| r.git.excludes().ok().map(|e| (e, r.prefix.clone())))
-					{
-						Some((mut ex, prefix)) => {
-							let mut buf = Vec::new();
-							Box::new(move |rel: &[u8], is_dir: bool| {
-								buf.clear();
-								buf.extend_from_slice(&prefix);
-								buf.extend_from_slice(rel);
-								ex.is_ignored(&buf, is_dir)
-							})
-						},
-						None => Box::new(|_: &[u8], _: bool| false),
-					}
-				});
+			let ignore: IgnoreFactory = Arc::new(move || {
+				match repo
+					.as_ref()
+					.and_then(|r| r.git.excludes().ok().map(|e| (e, r.prefix.clone())))
+				{
+					Some((mut ex, prefix)) => {
+						let mut buf = Vec::new();
+						Box::new(move |rel: &[u8], is_dir: bool| {
+							buf.clear();
+							buf.extend_from_slice(&prefix);
+							buf.extend_from_slice(rel);
+							ex.is_ignored(&buf, is_dir)
+						})
+					},
+					None => Box::new(|_: &[u8], _: bool| false),
+				}
+			});
 			let (tx, session) = (self.tx.clone(), root.session);
 			let walk = WalkOpts { hidden: opts.hidden, search_ignored: opts.search_ignored, cap };
 			root.index = Some(Indexer::start(

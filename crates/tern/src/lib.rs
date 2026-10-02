@@ -62,17 +62,21 @@ pub mod view;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
-/// The release this build is (`TERN_VERSION`, baked in by
-/// `tools/build/package-tern.sh` from the release tag), else the crate's
-/// version: what Preferences, the update toast, `TERM_PROGRAM_VERSION` and
-/// the `User-Agent` name.
+/// The release this build is, else the crate's version.
+///
+/// `TERN_VERSION` is baked in by
+/// `tools/build/package-tern.sh` from the release tag. It is what Preferences,
+/// the update toast, `TERM_PROGRAM_VERSION` and the `User-Agent` name.
 pub const VERSION: &str = match option_env!("TERN_VERSION") {
 	Some(version) if !version.is_empty() => version,
 	_ => env!("CARGO_PKG_VERSION"),
 };
 
-/// The commit this build was made from (`TERN_BUILD_COMMIT`, baked in by
-/// `tools/build/package-tern.sh`); `None` for a development build. The
+/// The commit this build was made from (`TERN_BUILD_COMMIT`); `None` for a
+/// development build.
+///
+/// Baked in by
+/// `tools/build/package-tern.sh`. The
 /// updater asks for other commits' builds, and the session daemon tells
 /// windows its own ([`daemon::wire::Reply::Welcome`]).
 pub fn commit() -> Option<&'static str> {

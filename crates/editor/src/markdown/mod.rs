@@ -88,8 +88,9 @@ pub const MARGIN_PX: f32 = 56.0;
 /// frame at 120 Hz, per px beyond the edge).
 const AUTOSCROLL: f32 = 0.35;
 
-/// Where the rendered and source views line up across the ⌘E toggle: a
-/// source offset and its distance from the viewport's top (px). Both views
+/// Where the rendered and source views line up across the ⌘E toggle.
+///
+/// A source offset and its distance from the viewport's top (px). Both views
 /// address the text by source offset, so the caret maps exactly.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Anchor {
@@ -469,7 +470,7 @@ impl MarkdownEditor {
 		slug: &str,
 	) -> bool {
 		self.show(ui, doc);
-		let Some(at) = view::find_heading(&mut self.chunks, slug) else {
+		let Some(at) = view::find_heading(&self.chunks, slug) else {
 			return false;
 		};
 		let at = self.snap(at);
@@ -552,7 +553,7 @@ impl MarkdownEditor {
 		let kind = self.block_name(at);
 		let src = &self.chunks.src;
 		if self.sel.is_empty() {
-			let line = src.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count() + 1;
+			let line = src.as_bytes()[..at].split(|&b| b == b'\n').count();
 			let line_start = src[..at].rfind('\n').map_or(0, |k| k + 1);
 			let col = src[line_start..at].chars().count() + 1;
 			let _ = write!(self.summary, "{kind} · Ln {line}, Col {col}");
@@ -765,7 +766,7 @@ impl MarkdownEditor {
 	}
 
 	/// Blinks the caret; true while it blinks.
-	fn blink<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> bool {
+	fn blink<A: 'static>(&self, ui: &mut Ui<A>, now: f64) -> bool {
 		let focused = ui.focused() == Some(self.root);
 		let blinking = focused
 			&& self.editable
@@ -1010,7 +1011,7 @@ fn decode(bytes: &[u8], name: &str, scale: f32) -> Decoded {
 		};
 		let size = [bitmap.width as f32 / density, bitmap.height as f32 / density];
 		let mut bitmap = bitmap.premultiply();
-		while bitmap.width > IMAGE_MAX_PX && bitmap.width > 1 {
+		while bitmap.width > IMAGE_MAX_PX {
 			bitmap = stencil_image::halve(&bitmap);
 		}
 		return Ok((bitmap, size));

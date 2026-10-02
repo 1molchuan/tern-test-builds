@@ -456,7 +456,9 @@ mod tests {
 			assert_eq!(sb.get(i), Some(expected));
 		}
 		sb.for_each_mut(|l| l.wrapped = true);
-		model.iter_mut().for_each(|l| l.wrapped = true);
+		for l in &mut model {
+			l.wrapped = true;
+		}
 		let mut w = Writer::default();
 		sb.save(&mut w);
 		let mut restored = Scrollback::restore(&mut Reader::new(&w.0)).expect("restores");

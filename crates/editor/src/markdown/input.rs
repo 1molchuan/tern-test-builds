@@ -360,7 +360,7 @@ impl MarkdownEditor {
 	}
 
 	/// The visual line's start or end at the caret (⌘← / ⌘→).
-	fn line_edge<A: EditorHost>(&mut self, ui: &mut Ui<A>, end: bool) -> Option<usize> {
+	fn line_edge<A: EditorHost>(&self, ui: &mut Ui<A>, end: bool) -> Option<usize> {
 		let rect = self.caret_rect(ui, self.sel.head)?;
 		let col = ui.rect(self.col);
 		let x = if end {
@@ -376,7 +376,7 @@ impl MarkdownEditor {
 	fn vertical<A: EditorHost>(
 		&mut self,
 		ui: &mut Ui<A>,
-		doc: &mut Document,
+		doc: &Document,
 		down: bool,
 		extend: bool,
 	) -> Did {
@@ -1082,7 +1082,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 
 /// Pointer moves: extends a drag; otherwise hover affordances (the block
 /// handle, the link card).
-fn pointermove<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn pointermove<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let (x, y, target) = (ev.x, ev.y, ev.target);
 	let did = with(app, id, |ed, ui, _doc| {
 		let Some(drag) = ed.drag else {
@@ -1295,7 +1295,7 @@ impl MarkdownEditor {
 	}
 
 	/// Ends the composition display (its chunk shows the document again).
-	fn end_preedit<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn end_preedit<A: EditorHost>(&mut self, ui: &Ui<A>) {
 		super::overlay::hide_preedit(self, ui);
 	}
 

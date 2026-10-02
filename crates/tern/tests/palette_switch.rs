@@ -1,7 +1,7 @@
 //! Choosing another session in the session switcher sticks while a file
 //! block has focus, end to end on a headless Tern through the real key
 //! path: the palette must not hand focus back to the old file block before
-//! the switch, whose late FocusIn would activate it and switch back.
+//! the switch, whose late `FocusIn` would activate it and switch back.
 
 mod hermetic;
 

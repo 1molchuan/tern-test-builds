@@ -1,5 +1,6 @@
-//! What a front end and the engine say to each other: [`Request`]s in,
-//! [`Event`]s out, the same whether the engine runs in-process
+//! What a front end and the engine say to each other.
+//!
+//! [`Request`]s in, [`Event`]s out, the same whether the engine runs in-process
 //! ([`crate::worker::Worker`]) or in a daemon on another host. Both encode
 //! to compact little-endian bytes ([`Request::encode`], [`Event::encode`])
 //! for the daemon's wire.
@@ -7,7 +8,7 @@
 //! Paths below the root ([`RelPath`]) are raw bytes, `/`-separated, empty
 //! for the root; paths in operations are absolute on the engine's host.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use stencil_platform::Trashed;
 use stencil_vcs::WorktreeSummary;
@@ -336,7 +337,7 @@ impl Event {
 			Self::Opened { root, repo, error } => {
 				e.u8(1);
 				e.path(root);
-				e.opt(repo.as_ref(), Enc::path);
+				e.opt(repo.as_ref(), |e, p| e.path(p));
 				e.opt(error.as_ref(), |e, s| e.bytes(s.as_bytes()));
 			},
 			Self::Listed { dir, listing } => {
@@ -503,7 +504,7 @@ impl Enc<'_> {
 		self.0.extend_from_slice(v);
 	}
 
-	fn path(&mut self, p: &PathBuf) {
+	fn path(&mut self, p: &Path) {
 		self.bytes(&path_bytes(p));
 	}
 

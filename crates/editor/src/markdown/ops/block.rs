@@ -108,7 +108,9 @@ pub fn siblings(ctx: &Ctx, b: u32) -> Vec<u32> {
 		.collect()
 }
 
-/// ⏎: splits the block at the caret (see plan §4.7.1). A paragraph gets a
+/// ⏎: splits the block at the caret (see plan §4.7.1).
+///
+/// A paragraph gets a
 /// blank line; a list item continues with the same marker, indentation and
 /// task box (numbers increment only in a sequentially numbered list, which
 /// stays sequential); an empty item outdents, or at the top level ends the
@@ -151,7 +153,9 @@ pub fn split(ctx: &Ctx, sel: Selection) -> Option<Transaction> {
 		let tight = matches!(ctx.block(list).kind, BlockKind::List { tight: true, .. });
 		let indent = ctx.cont_prefix(item);
 		let marker_text = ctx.text(ix(marker.start)..ix(marker.end));
-		let spacing_end = task.as_ref().map_or(ix(span.start), |t| ix(t.start));
+		let spacing_end = task
+			.as_ref()
+			.map_or_else(|| ix(span.start), |t| ix(t.start));
 		let spacing = ctx.text(ix(marker.end)..spacing_end);
 		let (next_marker, renumber) = next_marker(ctx, list, item, marker_text);
 		let task_text = if task.is_some() {
@@ -391,7 +395,9 @@ pub fn hard_break(ctx: &Ctx, sel: Selection) -> Option<Transaction> {
 	Some(tx(ctx, edits, sel, caret, EditKind::Insert))
 }
 
-/// ⌫ with a collapsed caret (`unit`: how much). At a block's start: a
+/// ⌫ with a collapsed caret (`unit`: how much).
+///
+/// At a block's start: a
 /// heading, list item or quote loses its marker first (it becomes a
 /// paragraph); a paragraph joins the text block before it. An empty
 /// block goes. `None` where nothing applies (the document's start, or the
@@ -454,7 +460,7 @@ pub fn backspace(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transaction> {
 		&& matches!(ctx.block(parent).kind, BlockKind::Quote | BlockKind::Callout)
 		&& parent + 1 == leaf
 	{
-		return unquote(ctx, sel, parent, leaf);
+		return Some(unquote(ctx, sel, parent, leaf));
 	}
 	let prev = ctx.prev_leaf(leaf)?;
 	let from = ctx.last_stop(prev);
@@ -472,7 +478,7 @@ pub fn backspace(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transaction> {
 
 /// Takes the first leaf of a quote or callout out of it: its lines lose
 /// the innermost `>`, and a callout loses its `[!KIND]` line.
-fn unquote(ctx: &Ctx, sel: Selection, quote: u32, leaf: u32) -> Option<Transaction> {
+fn unquote(ctx: &Ctx, sel: Selection, quote: u32, leaf: u32) -> Transaction {
 	let span = ctx.block(leaf).span.clone();
 	let mut edits = Vec::new();
 	if ctx.block(quote).kind == BlockKind::Callout {
@@ -513,7 +519,7 @@ fn unquote(ctx: &Ctx, sel: Selection, quote: u32, leaf: u32) -> Option<Transacti
 		at = next;
 	}
 	let _ = removed;
-	Some(tx(ctx, edits, sel, caret, EditKind::Delete))
+	tx(ctx, edits, sel, caret, EditKind::Delete)
 }
 
 /// ⌦ with a collapsed caret: the next character (word, line end); at a
@@ -559,7 +565,9 @@ pub fn delete_forward(ctx: &Ctx, sel: Selection, unit: Unit) -> Option<Transacti
 }
 
 /// Tab (`out` false) / ⇧Tab (`out` true) on the list items the selection
-/// touches: an item nests under the item before it, or moves out to its
+/// touches.
+///
+/// An item nests under the item before it, or moves out to its
 /// parent's level (the items after it become its children, as their
 /// indentation now says). `None` outside lists, for a first item (Tab) or
 /// a top-level item (⇧Tab).
@@ -742,9 +750,10 @@ fn opener(ctx: &Ctx, turn: Turn) -> String {
 	}
 }
 
-/// "Turn into…": the text block at the caret becomes `turn`, keeping its
-/// inline content (code and math take its visible text, one line per
-/// line). A list item turned into another list kind keeps its place in the
+/// "Turn into…": the text block at the caret becomes `turn`.
+///
+/// Its inline content is kept (code and math take its visible text, one line
+/// per line). A list item turned into another list kind keeps its place in the
 /// list; anything else leaves the list or quote it started.
 pub fn turn(ctx: &Ctx, sel: Selection, turn: Turn) -> Option<Transaction> {
 	let a = ctx.local(sel.head)?;
@@ -935,8 +944,10 @@ fn new_block(ctx: &Ctx, what: &Insert) -> (String, usize) {
 	}
 }
 
-/// The slash menu's choice: `query` (document range of the typed `/…`,
-/// possibly empty for the `+` handle) goes, and the block becomes `what`
+/// The slash menu's choice: `query` goes and the block becomes `what`.
+///
+/// `query` is the document range of the typed `/…`,
+/// possibly empty for the `+` handle. The block becomes `what`
 /// when nothing else is left in it, else `what` is inserted after it as a
 /// new block. A divider leaves the caret in an empty block after it.
 pub fn insert_block(
@@ -1050,8 +1061,10 @@ pub fn set_info(ctx: &Ctx, sel: Selection, code: u32, info: &str) -> Option<Tran
 	Some(ctx.tx(vec![(range, info.to_owned())], sel, after, EditKind::Replace))
 }
 
-/// Moves `unit` (a top-level block or a list item) before or after its
-/// neighboring sibling (⌥↑ / ⌥↓). The moved bytes are the block's lines
+/// Moves `unit` (a top-level block or a list item) past its neighboring sibling
+/// (⌥↑ / ⌥↓).
+///
+/// The moved bytes are the block's lines
 /// verbatim; separators stay where they were, and a numbered list keeps
 /// its numbers in place.
 pub fn move_by(ctx: &Ctx, sel: Selection, unit: u32, down: bool) -> Option<Transaction> {
@@ -1103,9 +1116,11 @@ fn swap(ctx: &Ctx, sel: Selection, first: u32, second: u32, moved: u32) -> Optio
 	Some(ctx.tx(vec![(l1..e2, new)], sel, after, EditKind::Replace))
 }
 
-/// Moves `unit` so it lands before sibling-level position `to` (the local
-/// line start of the block it goes before, or the region's end): a block
-/// handle drop. Top-level blocks move among top-level positions, list
+/// Moves `unit` so it lands before sibling-level position `to`: a block handle
+/// drop.
+///
+/// `to` is the local line start of the block it goes before, or the region's
+/// end. Top-level blocks move among top-level positions, list
 /// items among their list's items. Seams are normalized at the two cut
 /// points only: one blank line between top-level blocks.
 pub fn move_to(ctx: &Ctx, sel: Selection, unit: u32, to: usize) -> Option<Transaction> {

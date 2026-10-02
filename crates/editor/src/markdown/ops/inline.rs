@@ -109,6 +109,11 @@ impl<'a> Piece<'a> {
 	pub fn len(&self) -> usize {
 		self.text.len()
 	}
+
+	/// Whether the piece has no bytes.
+	pub fn is_empty(&self) -> bool {
+		self.text.is_empty()
+	}
 }
 
 /// A link's delimiters.
@@ -760,8 +765,10 @@ struct Event<'s> {
 	text:  Cow<'s, str>,
 }
 
-/// Writes `pieces` (with `links`, delimiters from `map`/`src` or `style`)
-/// to `out`; returns the output offset of each model position in `carets`
+/// Writes `pieces` (with `links`, delimiters from `map`/`src` or `style`) to
+/// `out`.
+///
+/// Returns the output offset of each model position in `carets`
 /// (left affinity: before delimiters closing or opening there), relative to
 /// where writing started.
 pub fn write(

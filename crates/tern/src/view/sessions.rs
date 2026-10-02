@@ -1,5 +1,6 @@
-//! The session button: the current session's name first in the tab bar. A
-//! press opens the palette's Sessions scope, the session switcher (⌃⌘K); a
+//! The session button: the current session's name first in the tab bar.
+//!
+//! A press opens the palette's Sessions scope, the session switcher (⌃⌘K); a
 //! pane dropped on it breaks out into a new tab of the session.
 
 use stencil_ui::{NodeId, ui};
