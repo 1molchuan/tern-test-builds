@@ -988,7 +988,10 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			let above = py - rh - 10.0;
 			let top = if above >= fy { above } else { py + 12.0 };
 			let top = top.min(size[1] - rh - 4.0).max(4.0);
-			ui.set_style(plot.readout, InlineStyle::new().with(P::Left, left).with(P::Top, top));
+			let style = InlineStyle::new()
+				.with(P::Left, left.round())
+				.with(P::Top, top.round());
+			ui.set_style(plot.readout, style);
 		}
 	}
 	let hovering = !cursor.is_empty();
@@ -1423,10 +1426,10 @@ fn moved(app: &mut Tern, id: u64, ev: &Event) {
 			ui.set_style(
 				plot.band,
 				InlineStyle::new()
-					.with(P::Left, a)
-					.with(P::Top, fy)
-					.with(P::Width, (b - a).max(1.0))
-					.with(P::Height, fh),
+					.with(P::Left, a.round())
+					.with(P::Top, fy.round())
+					.with(P::Width, (b - a).max(1.0).round())
+					.with(P::Height, fh.round()),
 			);
 			ui.toggle_class(plot.band, "on", true);
 		} else {
