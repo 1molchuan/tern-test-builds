@@ -69,3 +69,19 @@ pub fn now() -> f64 {
 	unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
 	time.tv_sec as f64 + time.tv_nsec as f64 / 1e9
 }
+
+/// The host time ([`now`]) of a compositor timestamp `ms` (`CLOCK_MONOTONIC`
+/// in wrapping 32-bit milliseconds), or `None` when it is not within 10 s
+/// of now (a compositor on another clock).
+pub fn event_time(ms: u32) -> Option<f64> {
+	let now = now();
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "the compositor's wrapping milliseconds"
+	)]
+	let low = (now * 1000.0) as u64 as u32;
+	#[expect(clippy::cast_possible_wrap, reason = "signed distance on the wrapping clock")]
+	let behind = low.wrapping_sub(ms) as i32;
+	(behind.abs() <= 10_000).then(|| now - f64::from(behind) / 1000.0)
+}

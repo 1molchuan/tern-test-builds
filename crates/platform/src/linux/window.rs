@@ -26,6 +26,7 @@ use wayland_protocols::{
 };
 
 use super::{
+	event_time,
 	frame::{self, Frame, Look},
 	host::Host,
 	now,
@@ -1362,9 +1363,18 @@ impl Win {
 		}
 	}
 
-	/// The end of a pointer frame: the scroll it carried (none over the
-	/// frame).
+	/// The end of a pointer frame: the scroll it carried, stamped with the
+	/// compositor's time of its axis events ([`Host::event_time`]), which a
+	/// client's kinetic scrolling measures the fingers' velocity by.
 	pub fn pointer_frame(&self, axes: Axes) {
+		let seat = &self.shared.seat;
+		seat.event_time.set(axes.time.and_then(event_time));
+		self.scroll_frame(axes);
+		seat.event_time.set(None);
+	}
+
+	/// Dispatches the scroll of a pointer frame (none over the frame).
+	fn scroll_frame(&self, axes: Axes) {
 		if self.on_frame.get().is_some() {
 			return;
 		}

@@ -45,10 +45,6 @@ pub const TOUCH_SLOP: f32 = 10.0;
 /// context menu.
 pub const LONG_PRESS_MS: f64 = 500.0;
 
-/// Moves this recent (ms) before the lift give a pan its velocity; a finger
-/// that rested longer lifts without momentum.
-const VELOCITY_WINDOW_MS: f64 = 100.0;
-
 /// A finger on the screen.
 #[derive(Clone, Copy, Debug)]
 struct Contact {
@@ -69,33 +65,16 @@ struct Pan {
 	last:    [f32; 2],
 	/// Finger travel past the edges ([`momentum::drag`]).
 	stretch: [f32; 2],
-	/// Recent positions with their document times, oldest first.
-	samples: SmallVec<[(f64, [f32; 2]); 8]>,
+	/// Recent finger positions with their document times (moves within one
+	/// frame share a sample).
+	samples: momentum::Tracker,
 }
 
 impl Pan {
-	/// Records the finger at `pos` at time `now`, forgetting samples older
-	/// than the velocity window (moves within one frame share a sample).
-	fn sample(&mut self, now: f64, pos: [f32; 2]) {
-		match self.samples.last_mut() {
-			Some((t, p)) if *t == now => *p = pos,
-			_ => self.samples.push((now, pos)),
-		}
-		self.samples.retain(|(t, _)| now - *t <= VELOCITY_WINDOW_MS);
-	}
-
-	/// Scroll velocity over the window (CSS px per ms, scroll-delta
+	/// Scroll velocity when the finger lifts (CSS px per ms, scroll-delta
 	/// convention: the opposite of the finger's).
 	fn velocity(&self) -> [f32; 2] {
-		let (Some(&(t0, p0)), Some(&(t1, p1))) = (self.samples.first(), self.samples.last()) else {
-			return [0.0; 2];
-		};
-		#[expect(clippy::cast_possible_truncation, reason = "a window of ms")]
-		let dt = (t1 - t0) as f32;
-		if dt < 1.0 {
-			return [0.0; 2];
-		}
-		[(p0[0] - p1[0]) / dt, (p0[1] - p1[1]) / dt]
+		self.samples.velocity().map(|v| -v)
 	}
 }
 
@@ -316,8 +295,9 @@ pub(super) fn moved<A: 'static>(
 			pointer::cancel(app, ui_of, id);
 			let doc: &mut Document = ui_of(app);
 			let stretch = momentum::grab(doc, node);
-			let mut pan = Pan { id, node, last: start, stretch, samples: SmallVec::new() };
-			pan.sample(doc.now, start);
+			let mut pan =
+				Pan { id, node, last: start, stretch, samples: momentum::Tracker::default() };
+			pan.samples.sample(doc.now, start);
 			pan_to(doc, &mut pan, p.pos, ScrollPhase::Began);
 			doc.input.touch.mode = Mode::Pan(pan);
 			true
@@ -351,7 +331,7 @@ pub(super) fn moved<A: 'static>(
 fn pan_to(doc: &mut Document, pan: &mut Pan, pos: [f32; 2], phase: ScrollPhase) {
 	let delta = [pan.last[0] - pos[0], pan.last[1] - pos[1]];
 	pan.last = pos;
-	pan.sample(doc.now, pos);
+	pan.samples.sample(doc.now, pos);
 	momentum::drag(doc, pan.node, delta, &mut pan.stretch, phase);
 }
 

@@ -179,6 +179,8 @@ pub struct Axes {
 	pub stopped: bool,
 	/// Anything arrived this frame.
 	pub any:     bool,
+	/// The compositor's timestamp (ms) of its latest axis event.
+	pub time:    Option<u32>,
 }
 
 /// A touch point down on a window.
@@ -251,6 +253,9 @@ pub struct Seat {
 	pub axes:           Cell<Axes>,
 	/// A touchpad scroll gesture is in progress (its next step continues it).
 	pub scrolling:      Cell<bool>,
+	/// Host time of the pointer frame being dispatched, when the compositor
+	/// stamped it ([`crate::Host::event_time`]).
+	pub event_time:     Cell<Option<f64>>,
 	/// Characters per second and delay (ms) of key repeat.
 	pub repeat_info:    Cell<(i32, i32)>,
 	/// The repeating key.

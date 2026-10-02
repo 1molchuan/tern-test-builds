@@ -609,6 +609,12 @@ pub struct Document {
 	/// pans here; trackpad views like terminal grids and code views consult
 	/// it too). On by default.
 	pub rubber_band:       bool,
+	/// Whether the engine coasts trackpad scrolls on after the fingers lift
+	/// (momentum-phase Wheel events): for hosts whose platform ends them
+	/// without momentum, where kinetic scrolling is the client's job
+	/// (Wayland's `axis_stop`). Off by default: AppKit, Windows and browsers
+	/// supply the momentum themselves.
+	pub kinetic_wheel:     bool,
 	/// Document timeline time in ms (set by [`Document::set_time`] and
 	/// [`Document::update`]).
 	pub now:               f64,
@@ -674,6 +680,7 @@ impl Document {
 			scale: 1.0,
 			reduced_motion: false,
 			rubber_band: true,
+			kinetic_wheel: false,
 			now: 0.0,
 			wake: None,
 			fonts: text::FontSystem::new(),

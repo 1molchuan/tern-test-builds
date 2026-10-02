@@ -2410,6 +2410,79 @@ fn momentum_carries_a_flung_pan_on_and_decays_to_rest() {
 	assert_eq!(app.ui.node(s).input.overscroll, [0.0; 2]);
 }
 
+/// A scroller app (kinetic wheel as given) whose scroller logs the deltas
+/// of the Wheels reaching it, after a trackpad scroll of 6 px per 8 ms
+/// lifted at 48 ms; returns the app, the scroller, an item and the time.
+fn lifted_pad(kinetic: bool) -> (App, NodeId, NodeId, f64) {
+	use ScrollPhase::{Began, Changed, Ended};
+	let (mut app, s, items) = scroller_app("");
+	app.ui.kinetic_wheel = kinetic;
+	log_with(&mut app, s, EventKind::Wheel, "wheel", |e| format!("{:.1}", e.delta[1]));
+	let mut t = 0.0;
+	for (dy, phase) in
+		[(6.0, Began), (6.0, Changed), (6.0, Changed), (6.0, Changed), (6.0, Changed), (0.0, Ended)]
+	{
+		t += 8.0;
+		app.ui.update(t);
+		send(&mut app, pad(0.0, dy, phase, ScrollPhase::None), Some(items[0]));
+	}
+	assert_eq!(scroll_top(&app, s), 30.0);
+	app.log.clear();
+	(app, s, items[0], t)
+}
+
+#[test]
+fn kinetic_wheel_coasts_a_lifted_trackpad_scroll_on_as_momentum_wheels() {
+	let (mut app, s, _, mut t) = lifted_pad(true);
+	let mut tops = vec![scroll_top(&app, s)];
+	while app.ui.update(t + 16.0) {
+		t += 16.0;
+		crate::run_callbacks(&mut app);
+		tops.push(scroll_top(&app, s));
+		assert!(t < 10_000.0, "never settles");
+	}
+	let end = *tops.last().unwrap();
+	// 0.6 px/ms coasts (0.6 − FLING_STOP) / −ln FLING_DECAY ≈ 290 px.
+	assert!((300.0..340.0).contains(&end), "coasted on: {end}");
+	let delta = |l: &String| l["wheel ".len()..].parse::<f32>().unwrap();
+	let deltas: Vec<f32> = app.log.iter().map(delta).collect();
+	assert!(deltas.len() > 50, "Wheel handlers see the momentum: {}", deltas.len());
+	assert!((deltas[0] - 9.4).abs() < 0.2, "at the lift velocity at once: {deltas:?}");
+	assert!(deltas.windows(2).all(|w| w[1] <= w[0]), "decays: {deltas:?}");
+	assert_eq!(deltas.last(), Some(&0.0), "ends with a still Ended");
+
+	// Off (the platform supplies momentum): the scroll stops at the lift.
+	let (mut app, s, _, t) = lifted_pad(false);
+	run_frames(&mut app, t);
+	crate::run_callbacks(&mut app);
+	assert_eq!((scroll_top(&app, s), app.log.len()), (30.0, 0));
+}
+
+#[test]
+fn new_wheel_input_or_a_press_stops_the_kinetic_coast() {
+	for interrupt in [pad(0.0, 2.0, ScrollPhase::Began, ScrollPhase::None), down(1)] {
+		let (mut app, s, item, mut t) = lifted_pad(true);
+		for _ in 0..3 {
+			t += 16.0;
+			app.ui.update(t);
+			crate::run_callbacks(&mut app);
+		}
+		let coasting = scroll_top(&app, s);
+		assert!(coasting > 50.0, "{coasting}");
+		app.log.clear();
+		send(&mut app, interrupt, Some(item));
+		assert_eq!(app.log[0], "wheel 0.0", "its momentum is canceled first: {:?}", app.log);
+		let stopped = scroll_top(&app, s);
+		app.log.clear();
+		while app.ui.update(t + 16.0) {
+			t += 16.0;
+			crate::run_callbacks(&mut app);
+			assert!(t < 10_000.0, "never settles");
+		}
+		assert_eq!((scroll_top(&app, s), app.log.len()), (stopped, 0), "no coast after it");
+	}
+}
+
 #[test]
 fn overscroll_stretches_with_resistance_and_springs_back() {
 	let (mut app, s, items) = scroller_app("");

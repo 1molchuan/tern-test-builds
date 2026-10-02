@@ -20,6 +20,8 @@
 //! container removed mid-gesture (an app re-render) is ignored: grabbing,
 //! dragging or releasing it does nothing.
 
+use smallvec::SmallVec;
+
 use super::{ScrollPhase, scroll};
 use crate::{Document, NodeId};
 
@@ -43,6 +45,42 @@ pub const SPRING_RATE: f32 = 0.016;
 /// Overscroll (px) and spring velocity (px per ms) under which the spring
 /// is at rest.
 const REST: [f32; 2] = [0.25, 0.005];
+
+/// Moves this recent (ms) before a lift give it its velocity ([`Tracker`]);
+/// fingers that rested longer lift without momentum.
+const VELOCITY_WINDOW_MS: f64 = 100.0;
+
+/// Recent positions of a pan or a trackpad scroll with their times, oldest
+/// first: its velocity when the fingers lift.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Tracker {
+	samples: SmallVec<[(f64, [f32; 2]); 8]>,
+}
+
+impl Tracker {
+	/// Records position `pos` at time `now` (ms), forgetting samples older
+	/// than the velocity window (moves at one time share a sample).
+	pub(super) fn sample(&mut self, now: f64, pos: [f32; 2]) {
+		match self.samples.last_mut() {
+			Some((t, p)) if *t == now => *p = pos,
+			_ => self.samples.push((now, pos)),
+		}
+		self.samples.retain(|(t, _)| now - *t <= VELOCITY_WINDOW_MS);
+	}
+
+	/// Velocity over the window, px per ms (zero under 1 ms of samples).
+	pub(super) fn velocity(&self) -> [f32; 2] {
+		let (Some(&(t0, p0)), Some(&(t1, p1))) = (self.samples.first(), self.samples.last()) else {
+			return [0.0; 2];
+		};
+		#[expect(clippy::cast_possible_truncation, reason = "a window of ms")]
+		let dt = (t1 - t0) as f32;
+		if dt < 1.0 {
+			return [0.0; 2];
+		}
+		[(p1[0] - p0[0]) / dt, (p1[1] - p0[1]) / dt]
+	}
+}
 
 /// The engine motion of one scroll container.
 #[derive(Clone, Copy, Debug)]

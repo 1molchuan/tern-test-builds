@@ -629,10 +629,11 @@ impl Host {
 		self.win.shared.globals.alpha_modifier.is_some()
 	}
 
-	/// `None`: input carries the document clock (the compositor's
-	/// millisecond timestamps are not kept).
-	pub const fn event_time(&self) -> Option<f64> {
-		None
+	/// Host time ([`now`](Self::now)'s clock) of the scroll being
+	/// dispatched, from the compositor's timestamp; `None` for other input,
+	/// which carries the document clock.
+	pub fn event_time(&self) -> Option<f64> {
+		self.win.shared.seat.event_time.get()
 	}
 }
 

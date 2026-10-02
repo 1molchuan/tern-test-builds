@@ -41,7 +41,10 @@
 //! [`LONG_PRESS_MS`] opens the context menu (a secondary press, no click),
 //! and two fingers pinch and rotate. Momentum and springs keep
 //! [`Document::update`] asking for frames; the long-press timer is part of
-//! [`Ui::next_timer_due`] and fires from [`crate::run_callbacks`].
+//! [`Ui::next_timer_due`] and fires from [`crate::run_callbacks`]. Where the
+//! platform ends trackpad scrolls without momentum
+//! ([`Document::kinetic_wheel`]), the engine coasts them on itself as
+//! momentum-phase Wheel events, sent from [`crate::run_callbacks`].
 //!
 //! Handlers receive the whole app (`&mut A`); the UI is reached through the
 //! `ui_of` accessor between handler calls, so handlers may mutate the tree
@@ -57,6 +60,7 @@ mod field;
 mod focus;
 mod gesture;
 mod keys;
+mod kinetic;
 mod momentum;
 mod pointer;
 mod scroll;
@@ -894,6 +898,8 @@ pub struct InputState {
 	snaps:              SmallVec<[snap::Pending; 2]>,
 	/// Engine-driven momentum and overscroll springs of touch pans.
 	motions:            SmallVec<[momentum::Motion; 1]>,
+	/// Engine-driven momentum of trackpad scrolls.
+	kinetic:            kinetic::Kinetic,
 	/// The elements holding the phased magnify and rotate gestures.
 	gestures:           gesture::Latches,
 	/// The navigation swipe the trackpad scroll gesture may turn into.
@@ -1181,7 +1187,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 		focus::set_focus(doc, None, focus::FocusType::Script);
 	}
 	tooltip::tick(doc);
-	let moving = momentum::tick(doc);
+	let moving = momentum::tick(doc) || kinetic::running(doc);
 	let settling = snap::tick(doc);
 	let smoothing = smooth::tick(doc);
 	let fading = scroll::tick(doc);
@@ -1209,12 +1215,13 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 }
 
 /// Runs the document's due input timers — the long press of a held touch —
-/// and delivers events queued outside input handling (Scroll events of
-/// momentum, snap and smooth scrolls; Focus/Blur from document calls).
-/// Returns whether a handler ran. Called by [`crate::run_callbacks`].
+/// steps the engine's trackpad momentum ([`kinetic`]) and delivers events
+/// queued outside input handling (Scroll events of momentum, snap and smooth
+/// scrolls; Focus/Blur from document calls). Returns whether a handler ran.
+/// Called by [`crate::run_callbacks`].
 pub(crate) fn run_due<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
+	let mut ran = kinetic::run(app, ui_of, &crate::paint::hit_test);
 	let doc: &mut Document = ui_of(app);
-	let mut ran = false;
 	if doc
 		.input
 		.touch
@@ -1323,6 +1330,12 @@ fn handle<A: 'static>(
 		let doc: &mut Document = ui_of(app);
 		pointer::target(doc, hit_test(doc, x, y))
 	};
+	if matches!(event, InputEvent::PointerDown { .. } | InputEvent::Wheel { .. })
+		&& kinetic::stop(app, ui_of, hit_test)
+	{
+		// The handlers of its end may have changed the DOM.
+		ui_of(app).flush();
+	}
 	match &event {
 		InputEvent::PointerDown { .. }
 		| InputEvent::Wheel { .. }
@@ -1401,14 +1414,10 @@ fn handle<A: 'static>(
 		},
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
 			let target = hit(app, x, y);
-			scroll::wheel(app, ui_of, target, scroll::Wheel {
-				pos: [x, y],
-				delta: [dx, dy],
-				precise,
-				phase,
-				momentum,
-				mods,
-			})
+			let wheel = scroll::Wheel { pos: [x, y], delta: [dx, dy], precise, phase, momentum, mods };
+			let ran = scroll::wheel(app, ui_of, target, wheel);
+			kinetic::track(ui_of(app), &wheel);
+			ran
 		},
 		InputEvent::KeyDown { key, mods, physical, .. } => {
 			keys::down(app, ui_of, key, mods, physical)

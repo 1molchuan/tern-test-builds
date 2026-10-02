@@ -715,6 +715,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		self.start = host.now();
 		self.doc.reduce_motion(host.reduce_motion());
+		// Wayland ends touchpad scrolls at `axis_stop` without momentum: the
+		// document coasts them on.
+		self.doc.ui().kinetic_wheel = cfg!(target_os = "linux");
 		self.sync_inset(host);
 		#[cfg(not(target_arch = "wasm32"))]
 		{

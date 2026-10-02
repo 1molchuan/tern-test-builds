@@ -622,7 +622,7 @@ impl Dispatch<WlPointer, ()> for State {
 					}
 				}
 			},
-			wl_pointer::Event::Axis { axis: WEnum::Value(axis), value, .. } => {
+			wl_pointer::Event::Axis { time, axis: WEnum::Value(axis), value } => {
 				let mut axes = seat.axes.get();
 				match axis {
 					wl_pointer::Axis::HorizontalScroll => axes.dx += value,
@@ -630,6 +630,7 @@ impl Dispatch<WlPointer, ()> for State {
 					_ => {},
 				}
 				axes.any = true;
+				axes.time = Some(time);
 				seat.axes.set(axes);
 			},
 			wl_pointer::Event::AxisValue120 { axis: WEnum::Value(axis), value120 } => {
@@ -649,9 +650,10 @@ impl Dispatch<WlPointer, ()> for State {
 				axes.finger = source == wl_pointer::AxisSource::Finger;
 				seat.axes.set(axes);
 			},
-			wl_pointer::Event::AxisStop { .. } => {
+			wl_pointer::Event::AxisStop { time, .. } => {
 				let mut axes = seat.axes.get();
 				axes.stopped = true;
+				axes.time = Some(time);
 				axes.any = true;
 				axes.finger = true;
 				seat.axes.set(axes);
