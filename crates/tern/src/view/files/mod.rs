@@ -183,7 +183,8 @@ pub struct TreeView {
 	card:         Option<(u8, String)>,
 	/// The stage's `margin-left` set (px) and whether overlaid.
 	width:        Option<(u16, bool)>,
-	/// Shown (after the slide-in lands, the stage narrows).
+	/// Shown (the stage narrows at once on show, widens once the slide-out
+	/// ends on hide).
 	open:         bool,
 	/// The grip being dragged: pointer x and width at the press.
 	grip:         Option<(f32, f32)>,
@@ -638,20 +639,19 @@ fn remember_scroll(app: &mut Tern) {
 }
 
 /// Sets the stage's `margin-left`: the pane's width while shown (0 when it
-/// overlays a narrow stage, or hidden). Showing slides the pane in over the
-/// stage and narrows the stage once it lands (one resize); hiding widens the
-/// stage first and slides the pane out over it.
+/// overlays a narrow stage, or hidden). The pane hangs outside the stage, so
+/// it slides inside the room the margin makes: showing narrows the stage
+/// first and slides the pane into the room; hiding slides it out and widens
+/// the stage once it is gone (one resize each way).
 fn sync_width(app: &mut Tern, open: bool) {
 	let width = clamp_width(app, app.session.settings.file_tree.width);
 	let panel = app.ui.viewport[0];
 	let over = open && panel - f32::from(width) < NARROW;
 	let want = (if open && !over { width } else { 0 }, over);
-	let html = app.ui.root();
 	app.ui
 		.set_style_prop(app.tree.root, "--ft-w", &format!("{width}px"));
 	app.ui
 		.toggle_class(app.tree.root, "narrow", width < NARROW_HEAD);
-	app.ui.toggle_class(html, "ft-over", over);
 	if app.tree.width == Some(want) && app.tree.open == open {
 		return;
 	}
@@ -666,27 +666,33 @@ fn sync_width(app: &mut Tern, open: bool) {
 		let stage = app.stage.root();
 		app.ui
 			.set_style_prop(stage, "margin-left", &format!("{}px", want.0));
+		let html = app.ui.root();
+		app.ui.toggle_class(html, "ft-over", want.1);
 	};
+	let node = app.tree.root;
 	if open && !was_open && !first && !app.ui.reduced_motion {
-		// Slide in over the stage, then narrow it once.
-		let node = app.tree.root;
-		app.ui.add_class(node, "enter");
-		app.ui.after(SLIDE_MS, move |app: &mut Tern| {
-			app.ui.remove_class(node, "enter");
-			if app.tree.open {
-				set(app);
-			}
-		});
-	} else if !open && was_open && !app.ui.reduced_motion {
+		// Make room (or float over a narrow stage), then slide into it; a
+		// pane still leaving turns around.
+		app.ui.remove_class(node, "leave");
+		app.ui.remove_attr(node, "inert");
 		set(app);
-		// Hits pass through the leaving pane: `inert`, not `pointer-events`,
+		app.ui.add_class(node, "enter");
+		app.ui
+			.after(SLIDE_MS, move |app: &mut Tern| app.ui.remove_class(node, "enter"));
+	} else if !open && was_open && !app.ui.reduced_motion {
+		// Slide out of the room, then give it back to the stage once. Hits
+		// pass through the leaving pane: `inert`, not `pointer-events`,
 		// which every element under it inherits (restyling them all twice).
-		let node = app.tree.root;
+		app.ui.remove_class(node, "enter");
 		app.ui.add_class(node, "leave");
 		app.ui.set_attr(node, "inert", true);
 		app.ui.after(SLIDE_MS, move |app: &mut Tern| {
+			if app.tree.open {
+				return;
+			}
 			app.ui.remove_class(node, "leave");
 			app.ui.remove_attr(node, "inert");
+			set(app);
 		});
 	} else {
 		set(app);

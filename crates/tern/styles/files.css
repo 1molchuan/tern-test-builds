@@ -16,8 +16,8 @@ html.dense-islands[data-theme=dark] .ft,html.lay-tiles[data-theme=dark] .ft{box-
 /* narrow windows: the pane floats over the stage (glass) instead of pushing it */
 html.ft-over .ft{right:auto;left:0;z-index:40;background:var(--pop-bg);backdrop-filter:blur(24px) saturate(180%);
   box-shadow:0 0 0 1px var(--l2),18px 0 50px -12px rgba(0,0,0,.3),inset 0 1px 0 var(--glass-hi)}
-/* show/hide: the pane slides over the stage; the stage narrows once it lands; a leaving pane is [inert], so hits pass
-   through it (view/files/mod.rs) */
+/* show/hide: the pane slides within the room the stage's margin makes: the stage narrows, then the pane slides in; it
+   slides out, then the stage widens. A leaving pane is [inert], so hits pass through it (view/files/mod.rs) */
 .ft.enter{animation:ft-in .28s var(--out) both}
 .ft.leave{display:flex;animation:ft-out .22s var(--ease) both}
 @keyframes ft-in{from{transform:translateX(-14px);opacity:0;clip-path:inset(0 100% 0 0)}to{transform:none;opacity:1;clip-path:inset(0 0 0 0)}}
