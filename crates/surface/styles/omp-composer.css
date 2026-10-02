@@ -34,22 +34,10 @@
 .sf-col[data-role="omp.editor.python"]{box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px var(--l2),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
 [data-theme=dark] .sf-col[data-role="omp.editor.bash"]{box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
 [data-theme=dark] .sf-col[data-role="omp.editor.python"]{box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px var(--l2),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
-/* a running turn (the bar's `tone:"pending"`): the ring brightens toward the
-   live tint and a soft halo comes up (the dark keeps only the ring: a tinted
-   bloom on a dark surface reads as haze); mode stripes keep their edge */
+/* a running turn (the bar's `tone:"pending"`): the bar keeps its idle ring;
+   a comet in the theme's accent runs along the context line on its top edge
+   (below), so motion says "working" in every theme, light or dark */
 .sf-col[data-role="omp.editor"],.sf-col[data-role^="omp.editor."]{transition:box-shadow .3s var(--ease)}
-.sf-col[data-role^="omp.editor"][data-tone=pending]{
-  box-shadow:0 0 0 1px rgba(var(--tc),.38),0 0 0 4px rgba(var(--tc),.06),0 18px 50px -14px rgba(0,0,0,.28),0 0 32px -12px rgba(var(--tc),.4),inset 0 1px 0 var(--glass-hi)}
-.sf-col[data-role="omp.editor.bash"][data-tone=pending]{
-  box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px rgba(var(--tc),.38),0 0 0 4px rgba(var(--tc),.06),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
-.sf-col[data-role="omp.editor.python"][data-tone=pending]{
-  box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px rgba(var(--tc),.38),0 0 0 4px rgba(var(--tc),.06),0 18px 50px -14px rgba(0,0,0,.28),inset 0 1px 0 var(--glass-hi)}
-[data-theme=dark] .sf-col[data-role^="omp.editor"][data-tone=pending]{
-  box-shadow:0 0 0 1px rgba(var(--tc),.42),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
-[data-theme=dark] .sf-col[data-role="omp.editor.bash"][data-tone=pending]{
-  box-shadow:inset 2px 0 0 var(--sf-p-bashMode,var(--warn)),0 0 0 1px rgba(var(--tc),.42),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
-[data-theme=dark] .sf-col[data-role="omp.editor.python"][data-tone=pending]{
-  box-shadow:inset 2px 0 0 var(--sf-p-pythonMode,rgb(var(--sf-info-rgb))),0 0 0 1px rgba(var(--tc),.42),0 24px 60px -16px rgba(0,0,0,.75),inset 0 1px 0 var(--glass-hi)}
 
 /* context: a 1px line along the bar's top edge, the whole window wide, that
    fills with usage (the share past the speculation point in its part's
@@ -78,6 +66,11 @@
 [data-role="omp.composer.context"]:hover .sf-mt-mark[data-tone]{background:rgb(var(--tc))}
 [data-role="omp.composer.context"]:hover .sf-mt-mark>svg{transform:translateY(-3px);opacity:1}
 [data-role="omp.composer.context"]:hover :is(.sf-mt-lbl,.sf-mt-total){opacity:1}
+/* the running turn's comet: a short accent stretch sweeping the line (still under reduced motion: hidden) */
+.sf-col[data-role^="omp.editor"][data-tone=pending] [data-role="omp.composer.context"] .sf-mt-track{overflow:hidden;top:11px;height:2px}
+.sf-col[data-role^="omp.editor"][data-tone=pending] [data-role="omp.composer.context"] .sf-mt-track::after{content:"";position:absolute;top:0;bottom:0;left:0;width:24%;z-index:2;
+  background:linear-gradient(90deg,transparent,rgb(var(--sf-accent-rgb,var(--accent-rgb))) 70%,transparent);animation:omp-comet 2.2s var(--ease) infinite}
+@keyframes omp-comet{from{transform:translateX(-100%)}to{transform:translateX(420%)}}
 
 [data-role="omp.composer.mode"]{flex:none;gap:4px;height:20px;margin-top:calc((var(--sf-lh) - 20px) / 2);padding:0 8px;border-radius:999px;
   font:500 11.5px/1 var(--mono);color:var(--warn);background:rgba(var(--sf-warn-rgb),.1);box-shadow:inset 0 0 0 1px rgba(var(--sf-warn-rgb),.22)}
@@ -339,6 +332,7 @@
 .sf-still .sf-col[data-role^="omp.editor"],.sf-still [data-role="omp.working"],.sf-still [data-role="omp.queue.item"],.sf-still [data-role="omp.hud.pill"],
 .sf-still [data-role="omp.composer.stop"],.sf-still [data-role="omp.composer.focus"],.sf-still .sf-editor .sf-fx-shimmer,.sf-still .sf-overlay[data-role="omp.autocomplete"] .sf-ov-card{animation:none}
 .sf-still .sf-mt-fill,.sf-still .sf-mt-part,.sf-still .sf-mt-ring .arc,.sf-still .sf-mt-mark>svg{transition:none}
+.sf-still [data-role="omp.composer.context"] .sf-mt-track::after{display:none}
 /* the fold jumps: no glide on the composer, its rows, its bar or the bar's children */
 .sf-still .sf-col[data-role^="omp.editor"],.sf-still .sf-col[data-role^="omp.editor"]>*,.sf-still .sf-row[data-role="omp.composer.bar"],
 .sf-still .sf-row[data-role="omp.composer.bar"]>*,.sf-still .sf-row[data-role="omp.composer.bar"]::before,.sf-still .sf-caption,
@@ -347,4 +341,5 @@
   .sf-col[data-role^="omp.editor"],[data-role="omp.working"],[data-role="omp.queue.item"],[data-role="omp.hud.pill"],[data-role="omp.composer.stop"],
   .sf-editor .sf-fx-shimmer,.sf-overlay[data-role="omp.autocomplete"] .sf-ov-card{animation:none!important}
   .sf-mt-fill,.sf-mt-part,.sf-mt-ring .arc,.sf-mt-mark>svg{transition:none!important}
+  [data-role="omp.composer.context"] .sf-mt-track::after{display:none}
 }
