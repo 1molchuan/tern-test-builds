@@ -220,7 +220,8 @@ tern-install:
     "${CARGO_TARGET_DIR:-target}/release/tern" bundle --out "$stage"
     mkdir -p "$stage/Tern.app/Contents/Resources/assets"
     cp -R assets/fonts "$stage/Tern.app/Contents/Resources/assets/fonts"
-    codesign --force --deep --sign "${MACOS_SIGN_IDENTITY:--}" "$stage/Tern.app"
+    codesign --force --deep --sign "${MACOS_SIGN_IDENTITY:--}" \
+        --entitlements crates/tern/assets/macos-entitlements.plist "$stage/Tern.app"
     rm -rf /Applications/Tern.app
     ditto "$stage/Tern.app" /Applications/Tern.app
     echo "installed /Applications/Tern.app"
