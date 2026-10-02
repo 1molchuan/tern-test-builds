@@ -27,7 +27,8 @@
 //! Click selects (⌘ toggles, ⇧ extends), the chevron or a double click
 //! folds, a header sorts (again: the other way), the secondary button opens
 //! the row menu (quit, stop and continue, copy, reveal the executable, filter
-//! to the name).
+//! to the name); off the rows (meters, column headers, the foot) it opens the
+//! pane menu (`stage::procs_press`).
 
 mod table;
 mod units;

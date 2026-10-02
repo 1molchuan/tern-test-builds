@@ -6,8 +6,10 @@
 //! panes outside the active tab are hidden. Panes sit at percentages of the
 //! stage, so the panel's resizes need no layout pass here; dividers are
 //! 7 px grips over the split lines, dragged to change a split's ratio
-//! (double-click: back to even). Unfocused panes are veiled; the zoomed
-//! pane fills the stage. With no tab open the stage shows the empty state.
+//! (double-click: back to even). Unfocused panes are veiled, and a
+//! headerless split marks its focused pane with a line along the top; the
+//! zoomed pane fills the stage. With no tab open the stage shows the empty
+//! state.
 //!
 //! **Motion.** When the active tab's arrangement changes (a split, a closed
 //! pane, a moved or swapped pane, zoom, evening out; not a divider drag,
@@ -570,6 +572,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	// In the body, so the bar spans and clips to the content's rounded box
 	// in every layout.
 	let progress = ui!(ui, r.body => <div class="tn-prog"/>).root;
+	if matches!(body, BodyView::Procs(_)) {
+		ui.on(r.body, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev| {
+			procs_press(app, id, ev);
+		});
+	}
 	super::files::drag::attach_pane_body(ui, r.body, id);
 	super::panedrag::attach_pane(ui, r.root, id);
 	super::pip::attach(ui, r.root, id);
@@ -615,6 +622,20 @@ fn head_double_click(app: &mut Tern, id: u64) {
 		app.session.toggle_zoom();
 	}
 	app.render();
+}
+
+/// A press on a process block's body: the secondary button opens the pane
+/// menu there, as on a terminal grid. A process row's press opens the row
+/// menu and stops before reaching it; the filter field keeps the press.
+fn procs_press(app: &mut Tern, id: u64, ev: &mut Event) {
+	let secondary = ev.button == stencil_ui::PointerButton::Secondary
+		|| (cfg!(target_os = "macos") && ev.mods.ctrl);
+	if !secondary || app.ui.closest(ev.target, "input").is_some() {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	menus::pane_menu(app, id, GridMenu { x: ev.x, y: ev.y, ..GridMenu::default() });
 }
 
 /// A press on a pane header: focus, or its menu on the secondary button.

@@ -42,6 +42,10 @@ html.tn-status .tn-head .tn-cwd,html.tn-status .tn-head .tn-git{display:none}
 /* unfocused panes recede to 80% (the profile's unfocused-split-opacity) */
 .tn-veil{position:absolute;inset:0;z-index:5;pointer-events:none;background:var(--tv-bg);opacity:0;transition:opacity .2s var(--ease)}
 .tn-pane.dim .tn-veil{opacity:.2}
+/* the focused pane of a split without headers: a 2px line along its body's top edge, as a header's stripe; the veil
+   alone hardly shows over a process block and not at all over a browser block's page */
+.tn-stage .tn-pane.multi.on:not(.headed) .tn-body::before{content:"";position:absolute;left:0;right:0;top:0;z-index:7;height:2px;
+  pointer-events:none;background:var(--grad);opacity:.85}
 
 /* bell */
 .tn-pane.bell .tn-body::after{content:"";position:absolute;inset:0;z-index:6;pointer-events:none;

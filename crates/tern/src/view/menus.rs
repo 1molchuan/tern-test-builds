@@ -123,6 +123,9 @@ fn item(command: Command) -> MenuItem<Tern> {
 /// TSV with its HTML, a formula's TeX) and paste, splits,
 /// zoom, find, clear, restart, close. It acts on pane `id`, which the press
 /// focused.
+///
+/// A browser or process block gets only the splits, zoom and close (a
+/// process block also its filter).
 pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	let GridMenu { x, y, selected, link, hyperlink } = menu;
 	// A picture in picture has its own menu (return to split, dock, corners).
@@ -140,6 +143,9 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	}
 	let multi = app.session.tab().is_some_and(|t| t.root.leaves().len() > 1);
 	let zoomed = app.session.tab().is_some_and(|t| t.zoomed);
+	let pane = app.session.pane(id);
+	let shell = pane.is_some_and(|p| p.term.is_some() || p.ended.is_some());
+	let procs = pane.is_some_and(|p| p.procs().is_some());
 	let target = app.session.settings.link_target;
 	let mut items = spelling_items(app, id, x, y);
 	if let Some(url) = link {
@@ -180,8 +186,10 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 			items.push(copy_item("Copy Mermaid Source", diagram));
 		}
 	}
-	items.push(item(Command::Paste));
-	items.push(MenuItem::separator());
+	if shell {
+		items.push(item(Command::Paste));
+		items.push(MenuItem::separator());
+	}
 	items.push(item(Command::SplitRight));
 	items.push(item(Command::SplitDown));
 	if multi {
@@ -203,11 +211,22 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 		items.push(item(Command::MovePaneToSession));
 	}
 	items.push(MenuItem::separator());
-	items.push(item(Command::Find));
-	items.push(item(Command::OpenScrollback));
-	items.push(item(Command::Clear));
-	items.push(item(Command::Restart));
-	items.push(MenuItem::separator());
+	if shell {
+		items.push(item(Command::Find));
+		items.push(item(Command::OpenScrollback));
+		items.push(item(Command::Clear));
+		items.push(item(Command::Restart));
+		items.push(MenuItem::separator());
+	} else if procs {
+		// Find in a process block focuses its filter.
+		items.push(
+			MenuItem::new("Filter processes")
+				.lead(Icon::Search)
+				.sub(Command::Find.shortcut())
+				.on_click(|app: &mut Tern| Command::Find.run(app)),
+		);
+		items.push(MenuItem::separator());
+	}
 	items.push(item(Command::ClosePane));
 	open_at(app, x, y, items);
 }
