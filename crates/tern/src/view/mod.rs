@@ -273,6 +273,10 @@ pub struct Tern {
 	/// ([`relocate::ask`]).
 	#[cfg(target_os = "macos")]
 	pub relocate:       Option<relocate::Asked>,
+	/// The release notes since the version launched before this one
+	/// ([`crate::changelog`]), waiting to open as a note once the window
+	/// has settled.
+	pub whats_new:      Option<String>,
 	/// The closed-beta gate and the Stencil account behind it.
 	pub gate:           gate::Gate,
 	/// The signed-in account's profile picture on its avatars.
@@ -358,6 +362,7 @@ impl Tern {
 			daemon_offered: false,
 			#[cfg(target_os = "macos")]
 			relocate: None,
+			whats_new: None,
 			gate: gate::Gate::default(),
 			picture: picture::Picture::default(),
 			windows: windows::Window::default(),

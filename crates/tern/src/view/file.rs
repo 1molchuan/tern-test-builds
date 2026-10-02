@@ -28,7 +28,7 @@ use stencil_editor::{
 	Load, MenuContext, Mode, OpenTarget, SaveFailed, SaveRequest, Status, Waker,
 };
 use stencil_kit::{MenuHandle, MenuItem};
-use stencil_textbuf::{Rope, Transaction};
+use stencil_textbuf::{ChangeSet, Rope, Transaction};
 use stencil_ui::{KeyPress, Modifiers};
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
 
@@ -76,6 +76,9 @@ pub struct Files {
 	menu_target: Option<OpenTarget>,
 	/// Notes closed whose Undo has not run out: deleted when it does.
 	closing:     Vec<ClosedNote>,
+	/// New notes waiting for their (empty) text to load, and what they
+	/// start out holding ([`seeded_note`]).
+	seeds:       Vec<(FileRef, String)>,
 	/// A recording of where the views stand is due ([`record_soon`]).
 	recording:   bool,
 	/// The auto-save delay's timer is set ([`arm_auto_save`]).
@@ -563,6 +566,25 @@ pub fn new_note(app: &mut Tern) {
 	}
 }
 
+/// Opens a new note as [`new_note`] does, holding `text` once it loads
+/// (the launch's What's new); its block id. Like any note's text, the hub
+/// keeps it and closing the note deletes it.
+///
+/// # Errors
+///
+/// Hands `text` back when the current host is not attached (nothing
+/// opened).
+pub fn seeded_note(app: &mut Tern, text: String) -> Result<u64, String> {
+	let Some(id) = app.session.new_note() else {
+		return Err(text);
+	};
+	if let Some(file) = app.session.pane(id).and_then(Pane::file).map(|b| b.file.clone()) {
+		app.files.seeds.push((file, text));
+	}
+	app.render();
+	Ok(id)
+}
+
 /// Advances the visible file blocks' views (caret blink, highlighting,
 /// decoded frames, background work); returns whether frames are needed.
 pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
@@ -756,12 +778,23 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64, rendered: bool) -> bool {
 			true
 		},
 		FileEvent::Loaded { doc } => {
-			let Some(d) = app.files.doc_mut(doc) else {
+			let Files { docs, seeds, client: files, .. } = &mut app.files;
+			let Some(d) = docs.iter_mut().find(|d| d.id == doc) else {
 				return false;
 			};
 			d.load = Load::Ready;
+			let seed = seeds
+				.iter()
+				.position(|(file, _)| *file == d.file)
+				.map(|at| seeds.swap_remove(at).1);
 			if let Some(text) = &d.text {
 				let mut text = text.borrow_mut();
+				// The seed is not the user's edit: undo never takes it out.
+				if let Some(seed) = seed.filter(|_| text.text.is_empty()) {
+					let changes = ChangeSet::insert(0, 0, seed);
+					text.apply_remote(&changes);
+					files.edit(doc, &changes);
+				}
 				let detected = stencil_textbuf::encoding::Indent::detect(&text.text);
 				if let Some(indent) = detected {
 					text.meta.indent = indent;

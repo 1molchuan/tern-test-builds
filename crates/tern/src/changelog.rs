@@ -1,0 +1,197 @@
+//! What's new: the release notes of the versions a launch skipped.
+//!
+//! [`CHANGELOG`] is `crates/tern/CHANGELOG.md`, baked into the binary: one
+//! `## <version>` section per release, its bullets optionally grouped under
+//! `### <kind>` headings. [`launched`] records the version each launch runs
+//! (`last-version` in the state directory) and hands back the one before;
+//! [`since`] turns the sections after it, up to this build's, into one
+//! Markdown note, which `view::window` opens once the window is up.
+//!
+//! ```ignore
+//! if let Some(seen) = changelog::launched(VERSION) {
+//!     let note = changelog::since(changelog::CHANGELOG, &seen, VERSION);
+//! }
+//! ```
+
+use std::cmp::Ordering;
+
+/// Tern's release notes ([module docs](self)).
+pub const CHANGELOG: &str = include_str!("../CHANGELOG.md");
+
+/// The file in the state directory naming the last version launched.
+#[cfg(not(target_arch = "wasm32"))]
+const LAST_VERSION: &str = "last-version";
+
+/// Records `current` as the version launched last; the version launched
+/// before it when that was another one. `None` on a first launch (nothing
+/// recorded yet), a relaunch of the same version, or when the state
+/// directory can't be read; a failed write is ignored (the next launch asks
+/// again).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn launched(current: &str) -> Option<String> {
+	let dir = crate::daemon::state_dir()?;
+	let path = dir.join(LAST_VERSION);
+	let seen = std::fs::read_to_string(&path)
+		.ok()
+		.map(|s| s.trim().to_owned());
+	if seen.as_deref() == Some(current) {
+		return None;
+	}
+	let _ = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, current));
+	seen.filter(|s| !s.is_empty())
+}
+
+/// The notes of every release in `changelog` above `seen`, up to and
+/// including `current`, as one Markdown note: a `# Tern v<seen> – v<current>`
+/// title, then each `### <kind>` group's bullets (newest release first)
+/// under a `## <kind>` heading, and bullets outside any group first.
+/// `None` when no release falls in the range (a downgrade, an unparsable
+/// version, a build newer than its notes).
+pub fn since(changelog: &str, seen: &str, current: &str) -> Option<String> {
+	let (from, to) = (Version::parse(seen)?, Version::parse(current)?);
+	// Kinds in first-seen order; `""` holds the ungrouped bullets.
+	let mut groups: Vec<(&str, Vec<&str>)> = vec![("", Vec::new())];
+	let mut any = false;
+	let mut take = false;
+	let mut kind = "";
+	for line in changelog.lines() {
+		if let Some(heading) = line.strip_prefix("## ") {
+			take = Version::parse(heading.trim()).is_some_and(|v| v > from && v <= to);
+			any |= take;
+			kind = "";
+			continue;
+		}
+		if !take {
+			continue;
+		}
+		if let Some(heading) = line.strip_prefix("### ") {
+			kind = heading.trim();
+			continue;
+		}
+		if line.trim().is_empty() {
+			continue;
+		}
+		let at = groups.iter().position(|(k, _)| *k == kind).unwrap_or_else(|| {
+			groups.push((kind, Vec::new()));
+			groups.len() - 1
+		});
+		groups[at].1.push(line);
+	}
+	if !any {
+		return None;
+	}
+	let mut note = format!("# Tern v{seen} – v{current}\n");
+	for (kind, lines) in groups.iter().filter(|(_, lines)| !lines.is_empty()) {
+		note.push('\n');
+		if !kind.is_empty() {
+			note.push_str("## ");
+			note.push_str(kind);
+			note.push_str("\n\n");
+		}
+		for line in lines {
+			note.push_str(line);
+			note.push('\n');
+		}
+	}
+	Some(note)
+}
+
+/// A release version, `MAJOR.MINOR.PATCH[-PRE][+BUILD]`, ordered as SemVer
+/// orders them (the build suffix ignored).
+#[derive(Debug, PartialEq, Eq)]
+struct Version<'a> {
+	/// Major, minor, patch.
+	core: [u64; 3],
+	/// The pre-release identifiers (`rc.1`); a pre-release sorts before
+	/// its release.
+	pre:  Option<&'a str>,
+}
+
+impl<'a> Version<'a> {
+	/// `text` as a version, a leading `v` allowed.
+	fn parse(text: &'a str) -> Option<Self> {
+		let text = text.strip_prefix('v').unwrap_or(text);
+		let text = text.split_once('+').map_or(text, |(v, _)| v);
+		let (core, pre) = match text.split_once('-') {
+			Some((_, "")) => return None,
+			Some((core, pre)) => (core, Some(pre)),
+			None => (text, None),
+		};
+		let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+		let core = [parts.next()??, parts.next()??, parts.next()??];
+		parts.next().is_none().then_some(Self { core, pre })
+	}
+}
+
+impl Ord for Version<'_> {
+	fn cmp(&self, other: &Self) -> Ordering {
+		self.core.cmp(&other.core).then_with(|| match (self.pre, other.pre) {
+			(None, None) => Ordering::Equal,
+			(None, Some(_)) => Ordering::Greater,
+			(Some(_), None) => Ordering::Less,
+			(Some(a), Some(b)) => pre_cmp(a, b),
+		})
+	}
+}
+
+impl PartialOrd for Version<'_> {
+	fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+		Some(self.cmp(other))
+	}
+}
+
+/// SemVer's pre-release order: identifier by identifier, numbers below
+/// words and by value, a prefix before what extends it.
+fn pre_cmp(a: &str, b: &str) -> Ordering {
+	let (mut a, mut b) = (a.split('.'), b.split('.'));
+	loop {
+		match (a.next(), b.next()) {
+			(None, None) => return Ordering::Equal,
+			(None, Some(_)) => return Ordering::Less,
+			(Some(_), None) => return Ordering::Greater,
+			(Some(x), Some(y)) => {
+				let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+					(Ok(x), Ok(y)) => x.cmp(&y),
+					(Ok(_), Err(_)) => Ordering::Less,
+					(Err(_), Ok(_)) => Ordering::Greater,
+					(Err(_), Err(_)) => x.cmp(y),
+				};
+				if order != Ordering::Equal {
+					return order;
+				}
+			},
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::since;
+
+	const LOG: &str = "# Tern changelog\n\nIntro.\n\n## 0.3.0\n\n### Features\n\n- C feature.\n\n### Fixes\n\n- C fix.\n\n## 0.3.0-rc.1\n\n- RC note.\n\n## 0.2.1\n\n- B note\n  continued.\n\n## 0.2.0\n\n- A note.\n";
+
+	#[test]
+	fn takes_releases_above_seen_up_to_current_newest_first() {
+		assert_eq!(
+			since(LOG, "0.2.0", "0.3.0").as_deref(),
+			Some(
+				"# Tern v0.2.0 – v0.3.0\n\n- RC note.\n- B note\n  continued.\n\n## Features\n\n- C feature.\n\n## Fixes\n\n- C fix.\n"
+			)
+		);
+	}
+
+	#[test]
+	fn a_pre_release_sits_below_its_release() {
+		let note = since(LOG, "0.3.0-rc.1", "0.3.0").expect("0.3.0 is above its rc");
+		assert!(!note.contains("RC note") && note.contains("C fix"), "{note}");
+		let note = since(LOG, "0.2.1", "0.3.0-rc.1").expect("the rc is above 0.2.1");
+		assert!(note.contains("RC note") && !note.contains("C fix"), "{note}");
+	}
+
+	#[test]
+	fn nothing_for_downgrades_unknown_ranges_or_garbage() {
+		assert_eq!(since(LOG, "0.3.0", "0.2.0"), None, "a downgrade");
+		assert_eq!(since(LOG, "0.3.0", "0.4.0"), None, "a build newer than its notes");
+		assert_eq!(since(LOG, "dev", "0.3.0"), None, "an unparsable last version");
+	}
+}

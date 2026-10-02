@@ -347,6 +347,13 @@ impl Doc for Tern {
 				self.render();
 			}
 		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if self.whats_new.is_some()
+			&& self.session.local_settled()
+			&& let Some(text) = self.whats_new.take()
+		{
+			self.whats_new = super::file::seeded_note(self, text).err();
+		}
 		fps::tick(self);
 		tabbar::follow(self);
 		let stage = stage::tick(self);

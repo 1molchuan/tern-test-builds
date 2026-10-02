@@ -19,7 +19,8 @@
 //! Tern on the newest build.stencil.so build (`view::update` shows it);
 //! `firstrun` moves a downloaded macOS bundle to Applications
 //! (`view::relocate` asks) and integrates a Linux tarball with the desktop;
-//! `crashlog` writes a Windows panic where the user can find it.
+//! `crashlog` writes a Windows panic where the user can find it;
+//! [`changelog`] the release notes a launch shows after an update.
 //! [`layout`] is the split tree, [`session`] the tabs, panes and their
 //! programs, [`profile`] the baked-in setup (font, glass, shell),
 //! [`themes`] omp's themes that tint the terminal and the chrome,
@@ -33,6 +34,7 @@
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 pub mod account;
 pub mod browse;
+pub mod changelog;
 #[cfg(windows)]
 pub mod crashlog;
 pub mod daemon;

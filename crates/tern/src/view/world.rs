@@ -990,6 +990,14 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 			how: super::file::Where::Tab,
 		});
 	}
+	// After an update, the release notes since the version launched before
+	// open as a note once the window settles (`Doc::tick`). Development
+	// builds carry the crate's version, not a release's: they never record.
+	if !headless && crate::commit().is_some() {
+		app.whats_new = crate::changelog::launched(crate::VERSION).and_then(|seen| {
+			crate::changelog::since(crate::changelog::CHANGELOG, &seen, crate::VERSION)
+		});
+	}
 	// The closed beta: a desktop window needs a Stencil account with Tern
 	// access (shots, goldens and `serve` render ungated).
 	#[cfg(not(target_os = "ios"))]

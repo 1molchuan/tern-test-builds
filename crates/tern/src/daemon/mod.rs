@@ -190,7 +190,7 @@ use std::process::ExitCode;
 #[cfg(not(target_arch = "wasm32"))]
 pub use server::serve;
 #[cfg(not(target_arch = "wasm32"))]
-pub use state::window_journals;
+pub use state::{state_dir, window_journals};
 use stencil_platform::user::Env;
 #[cfg(not(target_arch = "wasm32"))]
 pub use whoami::main as whoami;

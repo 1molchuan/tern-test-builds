@@ -249,7 +249,7 @@ pub(super) fn path(socket: &Path) -> Option<PathBuf> {
 /// `$TERN_CONFIG_DIR` relocates it, else the platform's state directory
 /// for Tern ([`Env::state_dir`]; it stays on this machine, unlike roaming
 /// settings on Windows).
-fn state_dir() -> Option<PathBuf> {
+pub fn state_dir() -> Option<PathBuf> {
 	let env = Env::current();
 	if env.path(crate::settings::CONFIG_DIR_ENV).is_some() {
 		return crate::settings::config_dir_in(env);
