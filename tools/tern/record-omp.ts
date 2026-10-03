@@ -5,34 +5,24 @@
 //
 // NAMEs (default: all): omp-tools, omp-picker-tree, omp-app-git, omp-chat (see `recipes`).
 //
-// omp speaks TSP only when its terminal does, so every recipe runs it in a headless Tern
-// (`tern serve`, --bin, default target/debug/tern) with `PI_TUI_TSP_RECORD`, typing into the
-// pane over the control socket the way a user would. Nothing of the user's leaks in: the pane's
-// shell gets a fresh HOME (so omp's agent dir, settings, themes, sessions and auth are empty,
-// and git and zsh read no user config), Tern a fresh config dir, and the environment only
-// PATH and locale. Scripted turns talk to a local fake model, provider `demo`, model
-// `demo` "Demo Model" (OpenAI-compatible streaming chat completions served here; each recipe
-// scripts its replies per prompt: thinking, text, tool calls). Workspaces are rebuilt at fixed
-// paths under /tmp (the paths show in the transcript) and, like the scratch state in
-// /tmp/omp-rec/<name> (Tern's control socket, the raw recording, the model's request log),
-// removed afterwards unless --keep.
+// Every recipe runs omp in a headless Tern (--bin, default target/debug/tern) with a fresh HOME
+// and a scripted fake model (tools/tern/omp-rig.ts). Workspaces are rebuilt at fixed paths under
+// /tmp (the paths show in the transcript) and removed afterwards unless --keep.
 //
 // omp-chat resumes a real session instead: --session (or OMP_CHAT_SESSION) names its file;
 // its first turn (up to the first answer without tool calls) is resumed in the repo root with
-// no model call (a placeholder Anthropic key only lets omp restore the session's model).
+// no model call (a placeholder Anthropic key only lets omp restore the session's model), with
+// the images it names copied from the user's omp blob store.
 //
 // Each recipe ends idle and quits omp, so the fixture's last frames are omp closing; the
 // goldens' `until` frames pick the states they show.
 //
 // --omp is the omp command line run in the pane (default `omp`, which must be the pi checkout).
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import type { Server, Subprocess } from 'bun';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { copyBlobs, fresh, type Recipe, record, ROOT, SCRATCH, TERN_DIR } from './omp-rig';
 
-const ROOT = join(import.meta.dir, '..', '..');
-const TERN_DIR = join(ROOT, 'crates', 'tern');
 const FIXTURES = join(TERN_DIR, 'goldens', 'fixtures');
-const SCRATCH = '/tmp/omp-rec';
 
 const args = process.argv.slice(2);
 const option = (flag: string, fallback: string) => {
@@ -46,321 +36,6 @@ const keep = args.includes('--keep');
 const valued = ['--bin', '--omp', '--session'];
 const names = args.filter((arg, i) => !arg.startsWith('--') && !valued.includes(args[i - 1] ?? ''));
 if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build -p stencil-tern) or pass --bin`);
-
-// ---------------------------------------------------------------------------------------------
-// The fake model
-
-/** One scripted model reply: optional thinking, then text, then tool calls. */
-interface Reply {
-   thinking?: string;
-   text?: string;
-   tools?: { name: string; args: Record<string, unknown> }[];
-}
-
-/** Replies per prompt: the nth reply answers the nth request after that user message. */
-type Script = Record<string, Reply[]>;
-
-/** One chat-completions message as omp sends it. */
-interface Message {
-   role: string;
-   content?: unknown;
-}
-
-const TITLE_PROMPT = 'word title';
-
-/** A message's text (string content or its text parts). */
-function textOf(message: Message) {
-   if (typeof message.content === 'string') return message.content;
-   if (!Array.isArray(message.content)) return '';
-   return message.content.map(part => (typeof part?.text === 'string' ? part.text : '')).join('');
-}
-
-/** Splits `text` into the pieces a model streams: a few words each, whitespace kept. */
-function pieces(text: string) {
-   const words = text.match(/\S+\s*|\s+/g) ?? [];
-   const out: string[] = [];
-   for (let i = 0; i < words.length; i += 3) out.push(words.slice(i, i + 3).join(''));
-   return out;
-}
-
-/**
- * An OpenAI-compatible `POST /v1/chat/completions` server answering from a script. A
- * session-title request gets `title`; any other request is matched to the last user message
- * holding one of the script's prompts and answered with the reply for the number of assistant
- * turns since it. Streams a piece every `pace` ms. Every request is appended to `log`.
- */
-class Model {
-   readonly #script: Script;
-   readonly #title: string;
-   readonly #log: string;
-   readonly #pace: number;
-   readonly #server: Server<undefined>;
-   /** Replies streamed to the end, per prompt. */
-   readonly #served = new Map<string, number>();
-   #calls = 0;
-
-   constructor(script: Script, title: string, log: string, pace = 35) {
-      this.#script = script;
-      this.#title = title;
-      this.#log = log;
-      this.#pace = pace;
-      this.#server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => this.#fetch(request) });
-   }
-
-   get url() {
-      return `http://127.0.0.1:${this.#server.port}/v1`;
-   }
-
-   stop() {
-      this.#server.stop(true);
-   }
-
-   /** Waits until every reply scripted for `prompt` has been streamed. */
-   async finished(prompt: string, ms = 60_000) {
-      const want = this.#script[prompt]?.length ?? 0;
-      for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) {
-         if ((this.#served.get(prompt) ?? 0) >= want) return;
-      }
-      throw new Error(`model: "${prompt}" got ${this.#served.get(prompt) ?? 0} of ${want} replies`);
-   }
-
-   async #fetch(request: Request) {
-      const url = new URL(request.url);
-      if (request.method === 'GET' && url.pathname.endsWith('/models')) {
-         return Response.json({ object: 'list', data: [{ id: 'demo', object: 'model', owned_by: 'demo' }] });
-      }
-      if (request.method !== 'POST' || !url.pathname.endsWith('/chat/completions')) {
-         return new Response('not found', { status: 404 });
-      }
-      const body = (await request.json()) as { messages: Message[] };
-      appendFileSync(this.#log, `${JSON.stringify(body)}\n`);
-      const messages = body.messages ?? [];
-      const system = messages.filter(m => m.role === 'system' || m.role === 'developer').map(textOf).join('\n');
-      if (system.includes(TITLE_PROMPT)) return this.#stream({ text: `<title>${this.#title}</title>` }, messages);
-
-      let prompt: string | undefined;
-      let at = -1;
-      for (let i = messages.length - 1; i >= 0 && prompt === undefined; i--) {
-         const message = messages[i];
-         if (message?.role !== 'user') continue;
-         const text = textOf(message);
-         prompt = Object.keys(this.#script)
-            .filter(key => text.includes(key))
-            .sort((a, b) => b.length - a.length)[0];
-         at = i;
-      }
-      if (prompt === undefined) {
-         const last = textOf(messages.at(-1) ?? { role: '' }).slice(0, 80);
-         console.error(`model: unscripted request (last message: ${JSON.stringify(last)})`);
-         return this.#stream({ text: 'Done.' }, messages);
-      }
-      const turn = messages.slice(at + 1).filter(m => m.role === 'assistant').length;
-      const reply = this.#script[prompt]?.[turn];
-      if (!reply) {
-         console.error(`model: "${prompt}" has no reply ${turn + 1}`);
-         return this.#stream({ text: 'Done.' }, messages);
-      }
-      return this.#stream(reply, messages, () => this.#served.set(prompt, turn + 1));
-   }
-
-   #stream(reply: Reply, messages: Message[], done?: () => void) {
-      const id = `chatcmpl-demo-${++this.#calls}`;
-      const pace = this.#pace;
-      const chunk = (delta: Record<string, unknown>, finish: string | null = null, usage?: Record<string, number>) =>
-         `data: ${JSON.stringify({
-            id,
-            object: 'chat.completion.chunk',
-            created: 1_790_000_000,
-            model: 'demo',
-            choices: [{ index: 0, delta, finish_reason: finish }],
-            ...(usage ? { usage } : {}),
-         })}\n\n`;
-      const tools = reply.tools ?? [];
-      const output = (reply.thinking ?? '') + (reply.text ?? '') + JSON.stringify(tools);
-      const usage = {
-         prompt_tokens: 1200 + 150 * messages.filter(m => m.role !== 'system' && m.role !== 'developer').length,
-         completion_tokens: Math.ceil(output.length / 4),
-      };
-      const stream = new ReadableStream<string>({
-         async start(controller) {
-            controller.enqueue(chunk({ role: 'assistant', content: '' }));
-            for (const piece of pieces(reply.thinking ?? '')) {
-               await Bun.sleep(pace);
-               controller.enqueue(chunk({ reasoning_content: piece }));
-            }
-            for (const piece of pieces(reply.text ?? '')) {
-               await Bun.sleep(pace);
-               controller.enqueue(chunk({ content: piece }));
-            }
-            for (const [index, tool] of tools.entries()) {
-               await Bun.sleep(pace);
-               const call = {
-                  index,
-                  id: `call_${id.slice(-4)}_${index}`,
-                  type: 'function',
-                  function: { name: tool.name, arguments: JSON.stringify(tool.args) },
-               };
-               controller.enqueue(chunk({ tool_calls: [call] }));
-            }
-            controller.enqueue(chunk({}, tools.length > 0 ? 'tool_calls' : 'stop'));
-            const total = usage.prompt_tokens + usage.completion_tokens;
-            controller.enqueue(chunk({}, null, { ...usage, total_tokens: total }));
-            controller.enqueue('data: [DONE]\n\n');
-            controller.close();
-            done?.();
-         },
-      });
-      return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
-   }
-}
-
-// ---------------------------------------------------------------------------------------------
-// The headless Tern and the recording
-
-/** `text` as a quoted scenario argument. */
-function quote(text: string) {
-   return `"${text.replace(/[\\"]/g, m => `\\${m}`).replace(/\n/g, '\\n')}"`;
-}
-
-/** A headless Tern (`tern serve`) whose pane runs omp, and omp's TSP recording. */
-class Rig {
-   readonly #control: string;
-   readonly #record: string;
-   readonly #serve: Subprocess;
-
-   constructor(dir: string, home: string, env: Record<string, string>) {
-      this.#control = join(dir, 'control.sock');
-      this.#record = join(dir, 'tsp.jsonl');
-      this.#serve = Bun.spawn([bin, 'serve', '--control', this.#control, '--out', join(dir, 'shots'), '--dir', home], {
-         cwd: TERN_DIR,
-         env: { ...env, PI_TUI_TSP_RECORD: this.#record },
-         stdout: 'ignore',
-         stderr: 'ignore',
-      });
-   }
-
-   get recording() {
-      return this.#record;
-   }
-
-   async start() {
-      for (let i = 0; i < 300 && !existsSync(this.#control); i++) await Bun.sleep(100);
-      await this.ctl('ready');
-   }
-
-   /** Sends one control command; its reply. */
-   async ctl(...command: string[]) {
-      const run = Bun.spawn([bin, 'ctl', '--control', this.#control, ...command], { stdout: 'pipe', stderr: 'pipe' });
-      const reply = await new Response(run.stdout).text();
-      if ((await run.exited) !== 0 || reply.includes('"ok":false')) {
-         throw new Error(`ctl ${command.join(' ')}: ${reply.trim()} ${(await new Response(run.stderr).text()).trim()}`);
-      }
-      return reply;
-   }
-
-   /** Presses `combo` (`Enter`, `Control+d`, `Shift+l`, …), then waits `ms`. */
-   async key(combo: string, ms = 150) {
-      await this.ctl('key', combo);
-      await Bun.sleep(ms);
-   }
-
-   /** Types `text` a character at a time, `gap` ms apart. */
-   async type(text: string, gap = 45) {
-      for (const ch of text) {
-         await this.ctl('type', quote(ch));
-         await Bun.sleep(gap);
-      }
-   }
-
-   /** The recording's last frame so far as a `surface-play` frame (`<sf>#<seq>`). */
-   lastFrame() {
-      const lines = this.text().trimEnd().split('\n');
-      for (let i = lines.length - 1; i >= 0; i--) {
-         const entry = JSON.parse(lines[i] ?? '{}') as { dir?: string; verb?: string; body?: { sf?: string; s?: number } };
-         if (entry.dir === 'out' && entry.verb === 'f') return `${entry.body?.sf}#${entry.body?.s}`;
-      }
-      return 'none';
-   }
-
-   /** The recording so far. */
-   text() {
-      return existsSync(this.#record) ? readFileSync(this.#record, 'utf8') : '';
-   }
-
-   /** Waits until the recording holds `needle` at or after index `from`; throws after `ms`. */
-   async waitFor(needle: string, ms = 30_000, from = 0) {
-      for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) {
-         if (this.text().indexOf(needle, from) >= 0) return;
-      }
-      throw new Error(`recording never showed ${JSON.stringify(needle)}`);
-   }
-
-   /** Waits until omp has sent nothing for `quiet` ms. */
-   async settle(quiet = 1500, ms = 60_000) {
-      let size = -1;
-      let since = Date.now();
-      for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) {
-         const now = existsSync(this.#record) ? statSync(this.#record).size : 0;
-         if (now !== size) {
-            size = now;
-            since = Date.now();
-         } else if (Date.now() - since >= quiet) {
-            return;
-         }
-      }
-      throw new Error('omp never went quiet');
-   }
-
-   async stop() {
-      try {
-         await this.ctl('quit');
-      } catch {
-         this.#serve.kill();
-      }
-      await this.#serve.exited;
-   }
-}
-
-/** What a recipe's `drive` gets. */
-interface Run {
-   rig: Rig;
-   /** Types `text` into omp's composer and sends it. */
-   send(text: string): Promise<void>;
-   /** Waits for the scripted turn for `text` to finish and omp to settle. */
-   finish(text: string): Promise<void>;
-   /** `send`, then `finish`. */
-   prompt(text: string): Promise<void>;
-   /** Types a slash command, lets its completion list catch up, runs it and waits for omp to settle. */
-   slash(command: string): Promise<void>;
-   /** Notes the last frame as the state `label`, a golden's `until` (printed at the end). */
-   mark(label: string): void;
-}
-
-interface Recipe {
-   /** Where omp runs. */
-   cwd: string;
-   /** The scratch directory `setup` builds `cwd` in, removed afterwards (unless --keep). */
-   workspace?: string;
-   /** Pane viewport in points (default: the `tern serve` default, as the goldens). */
-   size?: [number, number];
-   /**
-    * The model's replies per prompt, built after `setup`. `tag(path)` is the snapshot tag
-    * omp's read gives a workspace file now, which a hashline edit must name.
-    */
-   script?(tag: (path: string) => string): Script;
-   /** Session title the model gives. */
-   title?: string;
-   /** Extra environment for omp. */
-   env?: Record<string, string>;
-   /** Rebuilds the workspace (`cwd`); `scratch` is this run's private directory. */
-   setup(cwd: string, scratch: string): void;
-   /** The omp command line (arguments after the omp command). */
-   command(scratch: string): string;
-   /** Drives omp once its first frame is drawn; omp is quit afterwards. */
-   drive(run: Run): Promise<void>;
-   /** Quits omp (default: Ctrl+D in the empty composer). */
-   quit?(rig: Rig): Promise<void>;
-}
 
 /** `files` (relative path → content) written under `dir`. */
 function writeTree(dir: string, files: Record<string, string>) {
@@ -379,12 +54,6 @@ function git(cwd: string, ...command: string[]) {
       env: { PATH: process.env.PATH ?? '', HOME: cwd, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
    });
    if (run.exitCode !== 0) throw new Error(`git ${command.join(' ')}: ${run.stderr.toString()}`);
-}
-
-/** Recreates `dir` empty. */
-function fresh(dir: string) {
-   rmSync(dir, { recursive: true, force: true });
-   mkdirSync(dir, { recursive: true });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -632,9 +301,11 @@ const recipes: Record<string, Recipe> = {
       size: [1315, 912],
       // So omp restores the session's model (Opus 5.5) instead of falling back; nothing is sent.
       env: { ANTHROPIC_API_KEY: 'placeholder-no-requests' },
-      setup(_cwd, scratch) {
+      setup(_cwd, scratch, home) {
          if (!session) throw new Error('omp-chat resumes a session: pass --session FILE or set OMP_CHAT_SESSION');
-         writeFileSync(join(scratch, 'session.jsonl'), firstTurn(readFileSync(session, 'utf8')));
+         const turn = firstTurn(readFileSync(session, 'utf8'));
+         writeFileSync(join(scratch, 'session.jsonl'), turn);
+         copyBlobs(turn, home);
       },
       command: scratch => `--resume ${join(scratch, 'session.jsonl')}`,
       async drive({ rig, mark }) {
@@ -664,107 +335,6 @@ function firstTurn(text: string) {
    throw new Error(`${session}: no finished first turn`);
 }
 
-// ---------------------------------------------------------------------------------------------
-
-/** The environment the pane's shell (and so omp) gets: no user config, no credentials. */
-function paneEnv(home: string): Record<string, string> {
-   const env: Record<string, string> = { HOME: home, TERN_CONFIG_DIR: join(home, '..', 'tern'), SHELL: '/bin/zsh', LANG: 'en_US.UTF-8' };
-   for (const name of ['PATH', 'USER', 'LOGNAME', 'TMPDIR']) {
-      const value = process.env[name];
-      if (value) env[name] = value;
-   }
-   return env;
-}
-
-async function record(name: string, recipe: Recipe) {
-   const dir = join(SCRATCH, name);
-   fresh(dir);
-   const home = join(dir, 'home');
-   mkdirSync(join(home, '.omp', 'agent'), { recursive: true });
-   writeFileSync(join(home, '.zshrc'), '');
-   mkdirSync(join(dir, 'tern'), { recursive: true });
-   // No onboarding wizard or update banner: the transcript starts like a configured omp's. No
-   // ghost-text word completion or typo marks either: they arrive at timing-dependent frames.
-   writeFileSync(
-      join(home, '.omp', 'agent', 'config.yml'),
-      'startup:\n  setupWizard: false\n  checkUpdate: false\nspelling:\n  typoDetection: false\n  autocomplete: "off"\n',
-   );
-   recipe.setup(recipe.cwd, dir);
-
-   const env = { ...paneEnv(home), ...recipe.env };
-   const tag = (path: string) => {
-      const read = Bun.spawnSync([...omp.split(' '), 'read', path], { cwd: recipe.cwd, env });
-      const head = /^\[[^\]\n]+#[0-9A-F]{4}\]/m.exec(read.stdout.toString());
-      if (!head) throw new Error(`omp read ${path}: no snapshot tag in ${read.stdout.toString().slice(0, 200)}`);
-      return head[0];
-   };
-   const model = new Model(recipe.script?.(tag) ?? {}, recipe.title ?? 'Demo', join(dir, 'requests.jsonl'));
-   writeFileSync(
-      join(home, '.omp', 'agent', 'models.yml'),
-      [
-         'providers:',
-         '  demo:',
-         `    baseUrl: ${model.url}`,
-         '    api: openai-completions',
-         '    auth: none',
-         '    models:',
-         '      - id: demo',
-         '        name: Demo Model',
-         '        reasoning: false',
-         '        input: [text]',
-         '        contextWindow: 200000',
-         '        maxTokens: 16384',
-         '        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }',
-         '',
-      ].join('\n'),
-   );
-
-   const rig = new Rig(dir, home, env);
-   try {
-      await rig.start();
-      if (recipe.size) await rig.ctl('size', String(recipe.size[0]), String(recipe.size[1]));
-      await rig.ctl('run', quote(`cd ${recipe.cwd} && clear && ${omp} ${recipe.command(dir)}`));
-      await rig.waitFor('"verb":"f"', 60_000);
-      await rig.settle();
-      const send = async (text: string) => {
-         await rig.type(text);
-         await rig.key('Enter');
-      };
-      const finish = async (text: string) => {
-         await model.finished(text);
-         await rig.settle();
-      };
-      const prompt = async (text: string) => {
-         await send(text);
-         await finish(text);
-      };
-      const slash = async (command: string) => {
-         await rig.type(command);
-         await rig.settle(400);
-         await rig.key('Enter');
-         await rig.settle(800);
-      };
-      const marks: string[] = [];
-      const mark = (label: string) => marks.push(`${label} ${rig.lastFrame()}`);
-      await recipe.drive({ rig, send, finish, prompt, slash, mark });
-      const before = rig.text().length;
-      await (recipe.quit ? recipe.quit(rig) : rig.key('Control+d', 300));
-      await rig.waitFor('"verb":"x"', 15_000, before);
-      await rig.settle(800);
-      const out = join(FIXTURES, `${name}.jsonl`);
-      cpSync(rig.recording, out);
-      const frames = rig.text().split('\n').filter(line => line.includes('"verb":"f"')).length;
-      console.log(`${name}: ${frames} frames → ${out}${marks.length > 0 ? `\n   ${marks.join(', ')}` : ''}`);
-   } finally {
-      await rig.stop();
-      model.stop();
-      if (!keep) {
-         rmSync(dir, { recursive: true, force: true });
-         if (recipe.workspace) rmSync(recipe.workspace, { recursive: true, force: true });
-      }
-   }
-}
-
 const version = Bun.spawnSync([...omp.split(' '), '--version']).stdout.toString().trim();
 console.log(`${omp}: ${version || 'not found'}`);
 for (const name of names.length > 0 ? names : Object.keys(recipes)) {
@@ -774,6 +344,11 @@ for (const name of names.length > 0 ? names : Object.keys(recipes)) {
    }
    const recipe = recipes[name];
    if (!recipe) throw new Error(`no recipe ${name} (have ${Object.keys(recipes).join(', ')})`);
-   await record(name, recipe);
+   const { text, marks } = await record(name, recipe, { bin, omp, keep });
+   const out = join(FIXTURES, `${name}.jsonl`);
+   writeFileSync(out, text);
+   const frames = text.split('\n').filter(line => line.includes('"verb":"f"')).length;
+   const noted = marks.map(([label, frame]) => `${label} ${frame}`).join(', ');
+   console.log(`${name}: ${frames} frames → ${out}${noted ? `\n   ${noted}` : ''}`);
 }
 if (!keep) rmSync(SCRATCH, { recursive: true, force: true });
