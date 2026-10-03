@@ -80,7 +80,7 @@ match = ["kubectl get *", "k get *"]
 - **Plugins folder**: `<config>/plugins/` (`tern plugin dir`; honors `TERN_CONFIG_DIR`). On iOS: the app's `Documents/Plugins`, visible in the Files app as On My iPad › Tern › Plugins; copy a plugin folder there (iOS has no CLI or `git`).
 - **Entries**: each subdirectory holding a `plugin.toml` (symlinks followed), and each `<name>.path` file whose trimmed content is an absolute package directory (`tern plugin link` writes these). Names starting with `.` are skipped. Plugins load sorted by id.
 - **Data**: `<state>/plugin-data/<id>/`, created on load. Lua sees it as `tern.plugin.data`; programs run through `tern.process.run` get it as `TERN_PLUGIN_DATA`. `tern.kv` keeps `kv.json` there (shared by both halves and every window; see `tern.kv`).
-- **Settings** (`settings.json`): `plugins` (default `true`) turns every plugin off; `plugins_disabled` (default `[]`) lists ids that stay unloaded. Each machine reads its own settings; nothing syncs between hosts.
+- **Settings** (`settings.json`): `plugins` (default `true`) turns every plugin off; `plugins_disabled` (default `[]`) lists ids that stay unloaded. Each machine reads its own settings; nothing syncs between hosts. Both halves re-read these two keys from `settings.json` at every load and reload; a headless session (no `settings.json` otherwise) reads them when `plugins fixtures` loads the fixtures.
 - **Watching**: the plugins folder, every plugin folder and every `.path` target are watched (300 ms debounce; a 2 s poll where no live watch is possible). Any change reloads the context that watches it.
 
 ## 3. Two contexts
