@@ -76,10 +76,6 @@ const INSPECTOR_MAX: f32 = 0.6;
 const POLL_MS: f64 = 2500.0;
 /// How often the auto-fetch clocks are checked (ms).
 const AUTO_FETCH_CHECK_MS: f64 = 30_000.0;
-/// Repositories kept open after the views stop following them ([`follow`]):
-/// moving focus between tabs in a few checkouts finds them open instead of
-/// starting each one's worker, watcher and first read again.
-const KEPT: usize = 4;
 /// How long a [`focused_root`] lookup is reused: bounds how late a `git
 /// init` or clone made outside Tern, or a `.git` removed outside it, shows.
 const ROOT_TTL: Duration = Duration::from_secs(2);
@@ -100,9 +96,6 @@ pub struct Git {
 	pub changes: changes::Changes,
 	/// The Files pane's Refs tab.
 	pub refs:    refs::Refs,
-	/// The repositories the Files pane's git tabs and the Git settings page
-	/// followed last, newest first (at most [`KEPT`]): they stay open.
-	followed:    Vec<PathBuf>,
 	/// The last [`focused_root`] lookup in a local pane's directory.
 	root:        RefCell<Option<RootLookup>>,
 }
@@ -125,15 +118,14 @@ impl Git {
 	/// under `cache` (`None`: headless, nothing cached).
 	pub fn new(waker: &stencil_git::Waker, cache: Option<PathBuf>) -> Self {
 		Self {
-			avatars:  avatar::Avatars::new(waker, cache),
-			dialog:   dialog::Dialog::default(),
-			peek:     peek::PeekView::default(),
-			drag:     None,
-			dragged:  false,
-			changes:  changes::Changes::default(),
-			refs:     refs::Refs::default(),
-			followed: Vec::new(),
-			root:     RefCell::new(None),
+			avatars: avatar::Avatars::new(waker, cache),
+			dialog:  dialog::Dialog::default(),
+			peek:    peek::PeekView::default(),
+			drag:    None,
+			dragged: false,
+			changes: changes::Changes::default(),
+			refs:    refs::Refs::default(),
+			root:    RefCell::new(None),
 		}
 	}
 }
@@ -372,9 +364,18 @@ pub fn mount(app: &mut Tern) {
 	schedule_auto_fetch(app);
 }
 
-/// The ids of the git blocks in the stage, in mount order.
+/// The visible git blocks, in mount order. Hidden tab views retain their
+/// mounted state but perform no sync, layout or periodic work.
 fn blocks(app: &Tern) -> Vec<u64> {
-	app.stage.gits().map(|(id, _)| id).collect()
+	let visible = app
+		.session
+		.tab()
+		.map(|tab| tab.visible())
+		.unwrap_or_default();
+	app.stage
+		.gits()
+		.filter_map(|(id, _)| visible.contains(&id).then_some(id))
+		.collect()
 }
 
 /// Opens every block's repository, mounts blocks new to the stage and
@@ -409,22 +410,18 @@ pub fn sync(app: &mut Tern) {
 	refs::sync(app);
 	dialog::sync(app);
 	avatar::sync(app);
-	for root in tab_roots(app) {
-		follow(app, &root);
-	}
-	app.session.retain_repos(&app.git.followed);
+	let mut active = tab_roots(app);
+	active.extend(blocks(app).into_iter().filter_map(|id| root(app, id)));
+	active.sort();
+	active.dedup();
+	app.session.repos.set_active(&active);
+	let tabs = tab_roots(app);
+	app.session.retain_repos(&tabs);
 }
 
-/// Notes that a view follows the repository at `root` now: it stays open
-/// while among the [`KEPT`] followed last, even once no view shows it.
+/// Keeps the Git settings page's repository warm while it is used.
 pub fn follow(app: &mut Tern, root: &Path) {
-	let followed = &mut app.git.followed;
-	if followed.first().is_some_and(|r| r == root) {
-		return;
-	}
-	followed.retain(|r| r != root);
-	followed.insert(0, root.to_path_buf());
-	followed.truncate(KEPT);
+	app.session.repos.keep_warm(root);
 }
 
 /// The repositories the Files pane's Changes and Refs tabs opened (roots as
@@ -595,7 +592,8 @@ pub fn host_sync(app: &mut Tern) {
 
 /// The theme changed: the graphs repaint their lanes.
 pub fn theme_changed(app: &mut Tern) {
-	for id in blocks(app) {
+	let ids: Vec<_> = app.stage.gits().map(|(id, _)| id).collect();
+	for id in ids {
 		graph::theme_changed(app, id);
 	}
 }
@@ -612,7 +610,10 @@ pub fn window_focus(app: &mut Tern, focused: bool) {
 
 /// Re-reads the repositories the blocks and the Files tabs show.
 fn refresh_shown(app: &mut Tern) {
-	let mut roots: Vec<PathBuf> = app.stage.gits().map(|(_, v)| v.root.clone()).collect();
+	let mut roots: Vec<PathBuf> = blocks(app)
+		.into_iter()
+		.filter_map(|id| root(app, id))
+		.collect();
 	roots.extend(tab_roots(app));
 	roots.sort();
 	roots.dedup();

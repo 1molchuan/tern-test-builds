@@ -21,7 +21,9 @@
 //!   listed one is re-read at most four times a second. Without a live watcher,
 //!   listed folders are re-read every 5 s while shown. Hidden for 10 s, the
 //!   watcher and status stop; shown again, listed folders are re-read (as
-//!   deltas) and status runs once.
+//!   deltas) and status runs once. Root switches keep up to four inactive roots
+//!   and their watchers for the same grace period, without listing or running
+//!   status while inactive; rapid switches replay cached results.
 //!
 //! Nothing here touches the front end's thread.
 
@@ -39,7 +41,7 @@ use std::{
 
 use kanal::ReceiveErrorTimeout;
 use parking_lot::{Condvar, Mutex};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_vcs::{FileStatus, Repo, git::GitRepo};
 
 use crate::{
@@ -66,6 +68,8 @@ const INDEX_CAP: usize = 2_000_000;
 const HOME_CAP: usize = 300_000;
 /// How long a hidden pane keeps its watcher.
 const HIDDEN_GRACE: Duration = Duration::from_secs(10);
+/// Most recently shown inactive roots kept warm.
+const WARM_ROOTS: usize = 4;
 /// A listed folder is re-read at most this often on watcher changes.
 const RELIST_GAP: Duration = Duration::from_millis(250);
 /// Without a live watcher, listed folders are re-read this often.
@@ -218,6 +222,18 @@ struct RepoCtx {
 	git:    Arc<GitRepo>,
 	/// The root's path inside the repository (`a/b/`, or empty).
 	prefix: Vec<u8>,
+}
+
+/// Finds the root's repository and its path within that repository.
+fn repo_context(path: &Path) -> Option<RepoCtx> {
+	let Ok(Some(Repo::Git(git))) = stencil_vcs::detect(path) else {
+		return None;
+	};
+	let mut prefix = rel_of(git.root(), path)?;
+	if !prefix.is_empty() {
+		prefix.push(b'/');
+	}
+	Some(RepoCtx { git, prefix })
 }
 
 /// A folder-reading job.
@@ -426,14 +442,24 @@ struct Root {
 	session:             u64,
 	/// The root folder.
 	path:                PathBuf,
+	/// Opening failure, replayed when reactivated.
+	error:               Option<String>,
+	/// Index options when this root was last active.
+	opts:                Opts,
+	/// Last successful summary, replayed without another status run.
+	summary:             Option<stencil_vcs::WorktreeSummary>,
 	/// Its repository, if any.
 	repo:                Option<RepoCtx>,
+	/// Watcher changes may have created, removed or retargeted its checkout.
+	repo_dirty:          bool,
 	/// Exclude matcher for watcher filtering (main thread).
 	excludes:            Option<stencil_vcs::git::Excludes>,
 	/// The configured quiet folders strictly inside the root, relative to it.
 	quiet:               Vec<RelPath>,
 	/// What the front end last saw of each listed folder.
 	cache:               FxHashMap<RelPath, Listing>,
+	/// Cached folders replayable once after a warm activation.
+	replay:              FxHashSet<RelPath>,
 	/// Folders being read, and whether the front end asked (a full listing
 	/// goes out) or the watcher did (a delta).
 	reading:             FxHashMap<RelPath, bool>,
@@ -467,6 +493,13 @@ struct Root {
 	polled:              Instant,
 }
 
+/// An inactive root. Its watcher only records invalidations; no timer runs
+/// its reads, status or index work.
+struct WarmRoot {
+	at:   Instant,
+	root: Root,
+}
+
 /// `files-main`.
 struct Main {
 	/// Configuration.
@@ -489,6 +522,10 @@ struct Main {
 	sessions:   u64,
 	/// The open root.
 	root:       Option<Root>,
+	/// Recently active roots, oldest first.
+	warm:       Vec<WarmRoot>,
+	/// Applying an inactive root's background result: don't publish its events.
+	silent:     bool,
 	/// Options.
 	opts:       Opts,
 	/// The pane shows.
@@ -524,6 +561,8 @@ impl Main {
 			seq: 0,
 			sessions: 0,
 			root: None,
+			warm: Vec::new(),
+			silent: false,
 			opts: Opts::default(),
 			shown: true,
 			hidden_at: None,
@@ -574,6 +613,7 @@ impl Main {
 		self.queue.quit.store(true, Ordering::Relaxed);
 		self.queue.ready.notify_all();
 		self.root = None;
+		self.warm.clear();
 		for lister in self.listers.drain(..) {
 			let _ = lister.join();
 		}
@@ -581,6 +621,9 @@ impl Main {
 
 	/// Sends an event.
 	fn emit(&mut self, event: Event) {
+		if self.silent && !matches!(event, Event::OpDone { .. }) {
+			return;
+		}
 		let _ = self.out.send(event);
 		self.dirty = true;
 	}
@@ -606,6 +649,30 @@ impl Main {
 	}
 
 	fn handle(&mut self, msg: Msg) {
+		let session = match &msg {
+			Msg::Listed { session, .. }
+			| Msg::Watch { session, .. }
+			| Msg::Status { session, .. }
+			| Msg::Found { session, .. }
+			| Msg::OpDone { session, .. } => Some(*session),
+			_ => None,
+		};
+		if let Some(session) = session
+			&& !self.root.as_ref().is_some_and(|r| r.session == session)
+			&& let Some(i) = self.warm.iter().position(|r| r.root.session == session)
+		{
+			// Existing handlers maintain the same invalidation and in-flight
+			// bookkeeping for warm roots, but only the active root emits UI data.
+			let WarmRoot { at, root } = self.warm.remove(i);
+			let active = self.root.replace(root);
+			self.silent = true;
+			self.handle(msg);
+			self.silent = false;
+			let root = self.root.take().expect("warm result keeps its root");
+			self.warm.insert(i, WarmRoot { at, root });
+			self.root = active;
+			return;
+		}
 		match msg {
 			Msg::Req(request) => self.request(request),
 			Msg::Listed { session, dir, result } => self.listed(session, dir, result),
@@ -688,6 +755,12 @@ impl Main {
 			Request::Refresh => self.status_soon(Duration::ZERO),
 			Request::Watch(on) => {
 				self.polling = !on;
+				if !on {
+					for warm in &mut self.warm {
+						warm.root.watch = None;
+						warm.root.live = false;
+					}
+				}
 				if let Some(root) = self.root.as_mut() {
 					if !on {
 						root.watch = None;
@@ -703,13 +776,87 @@ impl Main {
 					self.emit(Event::Live(false));
 				}
 			},
-			Request::Close => self.root = None,
+			Request::Close => {
+				self.root = None;
+				self.warm.clear();
+			},
 		}
 	}
 
 	/// Opens `path` as the root.
 	fn open(&mut self, path: PathBuf, opts: Opts) {
+		let old_opts = self.opts;
 		self.opts = opts;
+		let now = Instant::now();
+		self.evict_warm(now);
+		if let Some(mut old) = self.root.take()
+			&& old.error.is_none()
+		{
+			old.opts = old_opts;
+			self.warm.push(WarmRoot { at: now, root: old });
+		}
+		if let Some(i) = self.warm.iter().position(|r| r.root.path == path) {
+			let mut root = self.warm.remove(i).root;
+			if root.opts != opts {
+				root.index = None;
+				root.opts = opts;
+			}
+			root.replay = root.cache.keys().cloned().collect();
+			let watched = root.watch.as_ref().is_some_and(|w| w.live());
+			let stale = !watched && now >= root.polled + POLL;
+			if stale {
+				for dir in root.cache.keys() {
+					root.due.entry(dir.clone()).or_insert(now);
+				}
+				root.index_dirty = true;
+			}
+			let status_stale = root.repo_dirty
+				|| root.summary.is_none()
+				|| (!watched && root.status_end.is_none_or(|(at, _)| now >= at + POLL));
+			if stale || root.repo_dirty {
+				let repo = repo_context(&root.path);
+				if root.repo.as_ref().map(|r| r.git.root()) != repo.as_ref().map(|r| r.git.root()) {
+					// A different checkout needs a new generation: pending reads
+					// from the old repository must not populate the replacement.
+					drop(root);
+					self.open(path, opts);
+					return;
+				}
+				root.repo = repo;
+				root.excludes = root.repo.as_ref().and_then(|r| r.git.excludes().ok());
+				root.repo_dirty = false;
+				root.excludes_generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+				root.index = None;
+				for dir in root.cache.keys() {
+					root.due.entry(dir.clone()).or_insert(now);
+				}
+			}
+			let repo = root.repo.as_ref().map(|r| r.git.root().to_path_buf());
+			let error = root.error.clone();
+			let status = root.summary.clone().map(|summary| Event::Status {
+				delta: StatusMap::default().diff(&root.status),
+				summary,
+				ms: root
+					.status_end
+					.map_or(0.0, |(_, took)| took.as_secs_f32() * 1000.0),
+			});
+			let needs_status = status_stale && !root.status_run;
+			self.root = Some(root);
+			self.emit(Event::Opened { root: path, repo, error });
+			if let Some(status) = status {
+				self.emit(status);
+			}
+			self.emit(Event::Live(self.root.as_ref().is_some_and(|r| r.live)));
+			if self.shown {
+				self.start_watch();
+			}
+			if needs_status {
+				self.status_soon(Duration::ZERO);
+			}
+			self.evict_warm(now);
+			return;
+		}
+		self.evict_warm(now);
 		self.sessions += 1;
 		let session = self.sessions;
 		let error = match std::fs::metadata(&path) {
@@ -717,28 +864,22 @@ impl Main {
 			Ok(_) => Some(String::from("Not a folder")),
 			Err(e) => Some(io_message(&e)),
 		};
-		let repo = match stencil_vcs::detect(&path) {
-			Ok(Some(Repo::Git(git))) => {
-				let prefix = rel_of(git.root(), &path).map(|mut p| {
-					if !p.is_empty() {
-						p.push(b'/');
-					}
-					p
-				});
-				prefix.map(|prefix| RepoCtx { git, prefix })
-			},
-			_ => None,
-		};
+		let repo = repo_context(&path);
 		let excludes = repo.as_ref().and_then(|r| r.git.excludes().ok());
 		let quiet = quiet_in(&path, &self.config.quiet);
 		let now = Instant::now();
 		self.root = Some(Root {
 			session,
 			path: path.clone(),
+			error: error.clone(),
+			opts,
+			summary: None,
 			repo: repo.clone(),
+			repo_dirty: false,
 			excludes,
 			quiet,
 			cache: FxHashMap::default(),
+			replay: FxHashSet::default(),
 			reading: FxHashMap::default(),
 			due: FxHashMap::default(),
 			last_read: FxHashMap::default(),
@@ -771,6 +912,13 @@ impl Main {
 			}
 			self.status_soon(Duration::ZERO);
 		}
+	}
+
+	/// Evicts idle roots without waiting for another tab switch.
+	fn evict_warm(&mut self, now: Instant) {
+		self.warm.retain(|r| now < r.at + HIDDEN_GRACE);
+		let excess = self.warm.len().saturating_sub(WARM_ROOTS);
+		self.warm.drain(..excess);
 	}
 
 	/// Starts the root's watcher.
@@ -817,6 +965,22 @@ impl Main {
 		let Some(root) = self.root.as_mut() else {
 			return;
 		};
+		// Opened asks the front end to refill its kept rows. A live, unchanged
+		// recent listing needs only replay, not filesystem I/O.
+		let replay = asked && root.replay.remove(&dir);
+		if replay
+			&& !root.due.contains_key(&dir)
+			&& !root.reading.contains_key(&dir)
+			&& (root.watch.as_ref().is_some_and(|w| w.live())
+				|| root
+					.last_read
+					.get(&dir)
+					.is_some_and(|at| Instant::now() < *at + POLL))
+			&& let Some(listing) = root.cache.get(&dir).cloned()
+		{
+			self.emit(Event::Listed { dir, listing });
+			return;
+		}
 		if let Some(wants) = root.reading.get_mut(&dir) {
 			*wants |= asked;
 			return;
@@ -915,6 +1079,7 @@ impl Main {
 				}
 				continue;
 			};
+			root.repo_dirty |= rel.is_empty() || rel == b".git" || rescan;
 			if rel == b".git" || rel.starts_with(b".git/") {
 				status |= git_state_changed(&rel);
 				continue;
@@ -1001,6 +1166,7 @@ impl Main {
 		if let Ok((map, summary)) = result {
 			let delta = root.status.diff(&map);
 			root.status = map;
+			root.summary = Some(summary.clone());
 			self.emit(Event::Status { delta, summary, ms: took.as_secs_f32() * 1000.0 });
 		}
 	}
@@ -1158,15 +1324,27 @@ impl Main {
 		self.shown = on;
 		if on {
 			self.hidden_at = None;
-			let had_watch = self.root.as_ref().is_some_and(|r| r.watch.is_some());
+			let had_watch = self
+				.root
+				.as_ref()
+				.is_some_and(|r| r.watch.as_ref().is_some_and(|w| w.live()));
 			self.start_watch();
-			if !had_watch && let Some(root) = self.root.as_mut() {
-				let now = Instant::now();
+			let now = Instant::now();
+			if !had_watch
+				&& let Some(root) = self.root.as_mut()
+				&& now >= root.polled + POLL
+			{
 				for dir in root.cache.keys() {
 					root.due.insert(dir.clone(), now);
 				}
 			}
-			self.status_soon(Duration::ZERO);
+			if !had_watch
+				&& self.root.as_ref().is_some_and(|r| {
+					!r.status_run
+						&& (r.summary.is_none() || r.status_end.is_none_or(|(at, _)| now >= at + POLL))
+				}) {
+				self.status_soon(Duration::ZERO);
+			}
 		} else {
 			self.hidden_at = Some(Instant::now());
 		}
@@ -1174,18 +1352,26 @@ impl Main {
 
 	/// The next timer.
 	fn next_deadline(&self) -> Option<Instant> {
-		let root = self.root.as_ref()?;
-		let mut next = root
-			.due
-			.iter()
-			.filter(|(d, _)| !root.reading.contains_key(*d))
-			.map(|(_, at)| *at)
-			.min();
+		let expiry = self.warm.iter().map(|r| r.at + HIDDEN_GRACE).min();
+		let Some(root) = self.root.as_ref() else {
+			return expiry;
+		};
+		let mut next = if self.shown {
+			root
+				.due
+				.iter()
+				.filter(|(d, _)| !root.reading.contains_key(*d))
+				.map(|(_, at)| *at)
+				.min()
+		} else {
+			None
+		};
 		let mut take = |at: Option<Instant>| {
 			if let Some(at) = at {
 				next = Some(next.map_or(at, |n| n.min(at)));
 			}
 		};
+		take(expiry);
 		if self.shown && !root.status_run {
 			take(root.status_due);
 		}
@@ -1205,6 +1391,7 @@ impl Main {
 	/// Fires due timers.
 	fn timers(&mut self) {
 		let now = Instant::now();
+		self.evict_warm(now);
 		if let (Some(at), Some(root)) = (self.hidden_at, self.root.as_mut())
 			&& now >= at + HIDDEN_GRACE
 		{
@@ -1221,7 +1408,8 @@ impl Main {
 		let Some(root) = self.root.as_mut() else {
 			return;
 		};
-		if self.shown && !root.live && now >= root.polled + POLL {
+		let poll = self.shown && !root.live && now >= root.polled + POLL;
+		if poll {
 			root.polled = now;
 			for dir in root.cache.keys() {
 				root.due.entry(dir.clone()).or_insert(now);
@@ -1229,6 +1417,9 @@ impl Main {
 		}
 		if root.index.is_some() && now >= root.index_used + INDEX_DROP {
 			root.index = None;
+		}
+		if !self.shown {
+			return;
 		}
 		// A folder being read stays due: what changed after the read began
 		// may be missing from it.
@@ -1238,6 +1429,9 @@ impl Main {
 			.filter(|(d, at)| **at <= now && !root.reading.contains_key(*d))
 			.map(|(d, _)| d.clone())
 			.collect();
+		if poll {
+			self.status_soon(Duration::ZERO);
+		}
 		for dir in due {
 			let known = self
 				.root
@@ -1355,6 +1549,168 @@ mod tests {
 	use std::process::Command;
 
 	use super::*;
+
+	fn state() -> (Main, kanal::Receiver<Event>) {
+		let (tx, _) = kanal::unbounded();
+		let (out, rx) = kanal::unbounded();
+		(Main::new(Config::default(), tx, out, Arc::new(|| {})), rx)
+	}
+
+	#[test]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn rapid_root_switch_reuses_watch_listings_and_status() {
+		let a = tempfile::tempdir().unwrap();
+		let b = tempfile::tempdir().unwrap();
+		let a_path = std::fs::canonicalize(a.path()).unwrap();
+		let b_path = std::fs::canonicalize(b.path()).unwrap();
+		assert!(
+			Command::new("git")
+				.current_dir(&a_path)
+				.args(["init", "-q"])
+				.status()
+				.unwrap()
+				.success()
+		);
+		let (mut main, events) = state();
+		main.open(a_path.clone(), Opts::default());
+		let session = main.root.as_ref().unwrap().session;
+		assert!(main.root.as_ref().unwrap().watch.is_some());
+		let mut listing = Listing::default();
+		listing.push(b"kept.txt", Kind::File, Flags::default());
+		main.listed(session, Vec::new(), Ok(listing.clone()));
+		let summary =
+			stencil_vcs::WorktreeSummary { branch: Some(String::from("main")), ..Default::default() };
+		main.status_done(session, Ok((StatusMap::default(), summary.clone())), Duration::ZERO);
+		main.root.as_mut().unwrap().status_due = None;
+		main.root.as_mut().unwrap().status_end = Some((Instant::now() - POLL * 2, Duration::ZERO));
+		main
+			.root
+			.as_mut()
+			.unwrap()
+			.last_read
+			.insert(Vec::new(), Instant::now() - POLL * 2);
+		main.open(b_path.clone(), Opts::default());
+		while events.try_recv().unwrap().is_some() {}
+		main.open(a_path.clone(), Opts::default());
+		let root = main.root.as_ref().unwrap();
+		assert_eq!(root.session, session, "a warm root must not reopen");
+		assert!(root.watch.is_some());
+		assert!(root.status_due.is_none(), "unchanged reactivation must not run status");
+		main.list(Vec::new(), Prio::Visible, true);
+		assert!(main.queue.jobs.lock().is_empty(), "cached replay must not list on disk");
+		main.shown(false);
+		main.shown(true);
+		assert!(
+			main.root.as_ref().unwrap().status_due.is_none(),
+			"a live watcher stays fresh while hidden"
+		);
+		let heard: Vec<_> = std::iter::from_fn(|| events.try_recv().unwrap()).collect();
+		assert!(
+			heard
+				.iter()
+				.any(|e| matches!(e, Event::Status { summary: s, .. } if *s == summary))
+		);
+		assert!(
+			heard
+				.iter()
+				.any(|e| matches!(e, Event::Listed { listing: l, .. } if *l == listing))
+		);
+
+		// A first status still running follows its retained root; returning
+		// must not enqueue a second initial status.
+		main.root.as_mut().unwrap().summary = None;
+		main.root.as_mut().unwrap().status_end = None;
+		main.root.as_mut().unwrap().status_run = true;
+		main.open(b_path.clone(), Opts::default());
+		main.open(a_path.clone(), Opts::default());
+		assert!(main.root.as_ref().unwrap().status_due.is_none());
+		main.status_done(session, Ok((StatusMap::default(), summary)), Duration::ZERO);
+
+		main.open(b_path, Opts::default());
+		while events.try_recv().unwrap().is_some() {}
+		main.handle(Msg::Watch { session, events: vec![watch::Event::Dir(a_path.clone())] });
+		main.timers();
+		assert!(main.queue.jobs.lock().is_empty(), "inactive roots must not list");
+		assert!(main.git.is_none(), "inactive roots must not run git status");
+		assert!(events.try_recv().unwrap().is_none(), "inactive roots must not publish data");
+		main.open(a_path, Opts::default());
+		let root = main.root.as_ref().unwrap();
+		assert_eq!(root.session, session);
+		assert!(root.due.contains_key(&Vec::new()), "hidden changes must survive reactivation");
+		assert!(root.status_due.is_some(), "hidden changes must refresh status");
+		main.stop();
+	}
+
+	#[test]
+	fn checkout_creation_while_inactive_is_detected_on_return() {
+		let a = tempfile::tempdir().unwrap();
+		let b = tempfile::tempdir().unwrap();
+		let a_path = std::fs::canonicalize(a.path()).unwrap();
+		let (mut main, _) = state();
+		main.open(a_path.clone(), Opts::default());
+		let session = main.root.as_ref().unwrap().session;
+		assert!(main.root.as_ref().unwrap().repo.is_none());
+		main.open(b.path().to_path_buf(), Opts::default());
+		assert!(
+			Command::new("git")
+				.current_dir(&a_path)
+				.args(["init", "-q"])
+				.status()
+				.unwrap()
+				.success()
+		);
+		main.handle(Msg::Watch { session, events: vec![watch::Event::Dir(a_path.clone())] });
+		main.open(a_path, Opts::default());
+		let root = main.root.as_ref().unwrap();
+		assert_ne!(root.session, session, "a new checkout must reject old in-flight results");
+		assert!(root.repo.is_some());
+		assert!(root.status_due.is_some());
+		main.stop();
+	}
+
+	#[test]
+	fn warm_roots_expire_are_bounded_and_close_releases_them() {
+		let dirs: Vec<_> = (0..WARM_ROOTS + 3)
+			.map(|_| tempfile::tempdir().unwrap())
+			.collect();
+		let (mut main, _) = state();
+		for dir in &dirs {
+			main.open(dir.path().to_path_buf(), Opts::default());
+		}
+		assert_eq!(main.warm.len(), WARM_ROOTS);
+		assert!(!main.warm.iter().any(|r| r.root.path == dirs[0].path()));
+		let active = main.root.as_ref().unwrap().session;
+		main.evict_warm(Instant::now() + HIDDEN_GRACE);
+		assert!(main.warm.is_empty());
+		assert_eq!(main.root.as_ref().unwrap().session, active);
+		main.open(dirs[0].path().to_path_buf(), Opts::default());
+		assert!(main.root.as_ref().unwrap().session > active, "expired roots must open afresh");
+		main.request(Request::Close);
+		assert!(main.root.is_none());
+		assert!(main.warm.is_empty());
+		main.stop();
+	}
+
+	#[test]
+	fn hidden_pane_does_not_relist_pending_changes() {
+		let dir = tempfile::tempdir().unwrap();
+		let (mut main, _) = state();
+		main.open(dir.path().to_path_buf(), Opts::default());
+		main
+			.root
+			.as_mut()
+			.unwrap()
+			.due
+			.insert(Vec::new(), Instant::now());
+		main.shown(false);
+		main.timers();
+		assert!(main.queue.jobs.lock().is_empty());
+		assert!(main.root.as_ref().unwrap().due.contains_key(&Vec::new()));
+		main.hidden_at = Some(Instant::now() - HIDDEN_GRACE);
+		main.timers();
+		assert!(main.root.as_ref().unwrap().watch.is_none());
+		main.stop();
+	}
 
 	/// Waits up to 5 s for an event `want` accepts.
 	fn wait_for(

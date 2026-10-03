@@ -23,7 +23,7 @@ mod waapi;
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use self::effect::{Effect, Kind};
 pub use self::timing::{Direction, Fill, Timing};
@@ -67,6 +67,10 @@ pub struct NodeAnim {
 	overlay: Vec<(Property, Value)>,
 	/// Listed in [`AnimState::running`].
 	queued:  bool,
+	/// Listed in [`AnimState::effect_nodes`].
+	indexed: bool,
+	/// CSS animations configured while unrendered, awaiting reveal.
+	pending_css: bool,
 	/// The element did not render at its last style change (`display: none`
 	/// on it or an ancestor).
 	hidden:  bool,
@@ -103,29 +107,33 @@ impl NodeAnim {
 #[derive(Default)]
 pub struct AnimState {
 	/// Last issued effect id.
-	next_id:  u64,
+	next_id:      u64,
 	/// Live WAAPI animations → their node.
-	waapi:    FxHashMap<AnimId, NodeId>,
+	waapi:        FxHashMap<AnimId, NodeId>,
 	/// Nodes with effects that advance with time.
-	running:  Vec<NodeId>,
+	running:      Vec<NodeId>,
+	/// Nodes with attached effects (paused/filling included) or CSS effects
+	/// awaiting reveal. Hidden boundaries manage them through this sparse
+	/// index without traversing their clean descendants.
+	effect_nodes: FxHashSet<NodeId>,
 	/// Earliest [`Effect::next_change`] of the running effects, gathered
 	/// since the last [`tick`] (an effect started or restyled after it
 	/// included).
-	next:     Option<f64>,
+	next:         Option<f64>,
 	/// WAAPI animations finished since the last [`Document::take_finished`].
-	finished: Vec<AnimId>,
+	finished:     Vec<AnimId>,
 	/// Reused overlay buffer.
-	scratch:  Vec<(Property, Value)>,
+	scratch:      Vec<(Property, Value)>,
 	/// `waapi` size that triggers the next stale-entry sweep.
-	sweep_at: usize,
+	sweep_at:     usize,
 	/// Roots of disconnected subtrees: `false` while awaiting re-insertion,
 	/// `true` once their CSS animations restarted (their `fresh` flags clear
 	/// on the following tick).
-	moved:    Vec<(NodeId, bool)>,
+	moved:        Vec<(NodeId, bool)>,
 	/// Roots of subtrees [`Document::lift`] detached since the last tick.
-	lifted:   Vec<NodeId>,
+	lifted:       Vec<NodeId>,
 	/// Reused subtree walk stack.
-	stack:    Vec<NodeId>,
+	stack:        Vec<NodeId>,
 }
 
 impl AnimState {
@@ -382,6 +390,7 @@ fn update<'k>(
 	};
 	let settings = transition::Settings::new(new);
 	if n.anim.effects.is_empty()
+		&& !n.anim.pending_css
 		&& keyframes::no_animations(new)
 		&& (old.is_none() || !settings.any_positive())
 	{
@@ -393,6 +402,7 @@ fn update<'k>(
 	};
 	let anim = &mut n.anim;
 	let was_hidden = std::mem::replace(&mut anim.hidden, !rendered);
+	anim.pending_css = !rendered && !keyframes::no_animations(new);
 	if rendered {
 		let old = old.filter(|o| !was_hidden && !o.is(Property::Display, Keyword::None));
 		if let Some(old) = old {
@@ -406,6 +416,57 @@ fn update<'k>(
 		anim.effects.retain(|e| matches!(e.kind, Kind::Waapi));
 	}
 	refresh(nodes, state, now, node, Some(new)).changed
+}
+
+/// Drops the sparse effect entry when a node is freed.
+pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
+	if anim.indexed {
+		state.effect_nodes.remove(&node);
+	}
+}
+
+/// Cancel CSS effects below opted-in hidden boundaries, including paused
+/// and filling ones; preserve WAAPI playback. Run once per restyle, over
+/// only nodes with effects, not once per hidden pane or clean descendant.
+pub(crate) fn hide_deferred(doc: &mut Document) {
+	let mut stack = std::mem::take(&mut doc.anim.stack);
+	stack.extend(doc.anim.effect_nodes.iter().copied());
+	let mut canceled = false;
+	while let Some(node) = stack.pop() {
+		if !doc.nodes.contains_key(node) {
+			doc.anim.effect_nodes.remove(&node);
+			continue;
+		}
+		if !crate::style::hidden_boundary(doc, node) {
+			continue;
+		}
+		let n = &mut doc.nodes[node];
+		n.anim.hidden = true;
+		n.anim.pending_css = !keyframes::no_animations(&n.style.base);
+		let pending_css = n.anim.pending_css;
+		let before = n.anim.effects.len();
+		n.anim.effects.retain(|e| matches!(e.kind, Kind::Waapi));
+		if n.anim.effects.len() == before {
+			if pending_css {
+				crate::style::deferred_animation(doc, node);
+			}
+			continue;
+		}
+		canceled = true;
+		crate::style::deferred_animation(doc, node);
+		let result = refresh(&mut doc.nodes, &mut doc.anim, doc.now, node, None);
+		if !result.running {
+			doc.nodes[node].anim.queued = false;
+		}
+		// deferred_animation retained the sparse dirty path even when a
+		// filling effect happened to match the base value.
+	}
+	doc.anim.stack = stack;
+	if canceled {
+		doc.anim
+			.running
+			.retain(|node| doc.nodes.get(*node).is_some_and(|n| n.anim.queued));
+	}
 }
 
 /// Whether an ancestor's computed style is `display: none`.
@@ -483,6 +544,14 @@ fn refresh(
 		i += 1;
 	}
 	remove_replaced(anim, state);
+	if anim.effects.is_empty() && !anim.pending_css {
+		if std::mem::take(&mut anim.indexed) {
+			state.effect_nodes.remove(&node);
+		}
+	} else if !anim.indexed {
+		anim.indexed = true;
+		state.effect_nodes.insert(node);
+	}
 
 	let next = anim
 		.effects

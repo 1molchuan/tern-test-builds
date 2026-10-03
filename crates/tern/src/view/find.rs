@@ -10,10 +10,15 @@
 //! while the pointer rests on the bar it stays put (its buttons never move
 //! under the cursor) and settles when the pointer leaves. Esc or closing
 //! clears the marks; the query is kept for the next ⌘F. Program surfaces
-//! (`super::surface`) are searched too: every node whose text holds the
-//! query is a match, in place among the cells' (at its surface's anchor
-//! row), revealed in the pane and ringed by its view when current.
+//! (`super::surface`) are searched too: every occurrence of the query in a
+//! node's text is a match, in place among the cells' (at its surface's
+//! anchor row). The current one is opened by its view when folded away
+//! (a collapsed tool card, a folded work run) and marked there
+//! ([`stencil_surface::find`]); once the view has measured it, the pane
+//! scrolls it into view, a node not drawn yet first brought near by its
+//! estimated place.
 
+use stencil_surface::find::{self as surface_find, Query};
 use stencil_term::Marker;
 use stencil_termview::{Align, Target};
 use stencil_ui::{
@@ -59,10 +64,15 @@ pub struct Find {
 	count:   NodeId,
 	/// The pane searched, while open.
 	pane:    Option<u64>,
+	/// The query searched, when not empty.
+	query:   Option<Query>,
 	/// Every match of the query, oldest first.
 	hits:    Vec<Hit>,
 	/// The current match.
 	current: Option<usize>,
+	/// The current match is in a surface whose view has yet to measure it:
+	/// [`follow`] scrolls to it once it has.
+	pending: bool,
 	/// The pointer rests on the bar.
 	hovered: bool,
 	/// How far the bar is moved down, out of the current match's way (px).
@@ -229,15 +239,27 @@ pub fn follow(app: &mut Tern) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
+	let current = app.find.current.and_then(|i| app.find.hits.get(i)).cloned();
+	if app.find.pending
+		&& let Some(Hit::Node(n)) = &current
+	{
+		let Tern { ui, session, stage, find, .. } = &mut *app;
+		if let (Some(term), Some((grid, views))) =
+			(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.surfaces_mut(id))
+			&& let Some((top, h)) = views.hit_offset(n.key)
+		{
+			grid.reveal(ui, term, Target::Block { key: n.key, top, h }, Align::Third);
+			find.pending = false;
+		}
+	}
 	if app.find.hovered {
 		return;
 	}
-	let current = app.find.current.and_then(|i| app.find.hits.get(i)).cloned();
 	let Tern { ui, stage, find, .. } = app;
 	let hit: Option<gfx::Rect> = match current {
 		Some(Hit::Node(n)) => stage
 			.surfaces_mut(id)
-			.and_then(|(_, views)| views.rect(ui, n.key, &n.id)),
+			.and_then(|(_, views)| views.hit_rect(ui, n.key)),
 		_ => stage.grid(id).and_then(|g| g.hit_rect(ui)),
 	};
 	let bar = ui.rect(find.root);
@@ -263,6 +285,7 @@ pub fn follow(app: &mut Tern) {
 fn unmark(app: &mut Tern, id: u64) {
 	app.find.hits.clear();
 	app.find.current = None;
+	app.find.pending = false;
 	app.find.nudge = 0.0;
 	app.ui.remove_class(app.find.root, "dodged");
 	let Tern { ui, session, stage, .. } = app;
@@ -279,10 +302,11 @@ fn unmark(app: &mut Tern, id: u64) {
 /// running program.
 fn search(app: &mut Tern, id: u64) -> bool {
 	let _span = tracing::trace_span!("pane_find", id).entered();
-	let query = app.ui.input_value(app.find.input).to_owned();
-	let marker = (!query.is_empty())
-		.then(|| Marker::itext(&query, 1).ok())
+	let text = app.ui.input_value(app.find.input).to_owned();
+	let marker = (!text.is_empty())
+		.then(|| Marker::itext(&text, 1).ok())
 		.flatten();
+	let query = Query::new(&text);
 	let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
 		return false;
 	};
@@ -293,14 +317,17 @@ fn search(app: &mut Tern, id: u64) -> bool {
 		.into_iter()
 		.map(|(r, c, n)| Hit::Cells(r, c, n))
 		.collect();
-	hits.extend(
-		super::surface::find_hits(term, &query)
-			.into_iter()
-			.map(Hit::Node),
-	);
+	if let Some(query) = &query {
+		hits.extend(
+			super::surface::find_hits(term, query)
+				.into_iter()
+				.map(Hit::Node),
+		);
+	}
 	// Stable: nodes keep document order at their anchor row.
 	hits.sort_by_key(Hit::row);
 	app.find.hits = hits;
+	app.find.query = query;
 	true
 }
 
@@ -354,12 +381,13 @@ fn show(app: &mut Tern, id: u64) {
 	app.ui.set_text(count, &text);
 	app.ui.toggle_class(root, "none", !query_empty && n == 0);
 	let hit = current.and_then(|i| app.find.hits.get(i).cloned());
-	let Tern { ui, session, stage, .. } = app;
+	let Tern { ui, session, stage, find, .. } = app;
 	let (Some(term), Some((grid, views))) =
 		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.surfaces_mut(id))
 	else {
 		return;
 	};
+	find.pending = false;
 	match hit {
 		Some(Hit::Cells(row, col, cols)) => {
 			views.set_hit(ui, None);
@@ -368,12 +396,22 @@ fn show(app: &mut Tern, id: u64) {
 		},
 		Some(Hit::Node(n)) => {
 			grid.set_hit(ui, term, None);
-			views.set_hit(ui, Some((n.key, &n.id)));
-			let target = match views.offset(ui, term, n.key, &n.id) {
-				Some((top, h)) => Target::Block { key: n.key, top, h },
-				None => Target::Row(n.row),
+			let hit = surface_find::Hit {
+				id:         n.id.clone(),
+				occurrence: n.nth.zip(find.query.clone()).map(|(nth, query)| (query, nth)),
 			};
-			grid.reveal(ui, term, target, Align::Third);
+			views.set_hit(ui, Some((n.key, &hit)));
+			// Drawn, the view measures the match in its next fit and
+			// `follow` scrolls to it; virtualized away, its node's
+			// estimated place brings it near first.
+			if views.rect(ui, n.key, &n.id).is_none() {
+				let target = match views.offset(ui, term, n.key, &n.id) {
+					Some((top, h)) => Target::Block { key: n.key, top, h },
+					None => Target::Row(n.row),
+				};
+				grid.reveal(ui, term, target, Align::Third);
+			}
+			find.pending = true;
 		},
 		None => {
 			views.set_hit(ui, None);

@@ -33,6 +33,12 @@ pub enum Command {
 	/// Open another window with sessions of its own, kept apart from this
 	/// window's by the session daemon ([`super::windows`]).
 	NewWindow,
+	/// Show Carly, the assistant, with the keys in her field; hide her when
+	/// she shows ([`super::carly`]).
+	Carly,
+	/// Start a new conversation with Carly (she saves what matters from the
+	/// last one first).
+	CarlyNewConversation,
 	/// Open the palette's session switcher.
 	SwitchSession,
 	/// Create a session with a random name and switch to it.
@@ -348,9 +354,11 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 165] = [
+	pub const ALL: [Self; 167] = [
 		Self::NewTab,
 		Self::NewWindow,
+		Self::Carly,
+		Self::CarlyNewConversation,
 		Self::SwitchSession,
 		Self::NewSession,
 		Self::RenameSession,
@@ -521,6 +529,8 @@ impl Command {
 		match self {
 			Self::NewTab => "New tab",
 			Self::NewWindow => "New window",
+			Self::Carly => "Ask Carly…",
+			Self::CarlyNewConversation => "Carly: New conversation",
 			Self::SwitchSession => "Switch session…",
 			Self::NewSession => "New session",
 			Self::RenameSession => "Rename session…",
@@ -692,6 +702,8 @@ impl Command {
 		match self {
 			Self::NewTab => "new_tab",
 			Self::NewWindow => "new_window",
+			Self::Carly => "carly",
+			Self::CarlyNewConversation => "carly_new_conversation",
 			Self::SwitchSession => "switch_session",
 			Self::NewSession => "new_session",
 			Self::RenameSession => "rename_session",
@@ -915,6 +927,7 @@ impl Command {
 	pub const fn icon(self) -> Icon {
 		match self {
 			Self::NewTab | Self::NewWindow => Icon::Plus,
+			Self::Carly | Self::CarlyNewConversation => Icon::Sparkle,
 			Self::SwitchSession => Icon::Layers,
 			Self::NewSession => Icon::Plus,
 			Self::RenameSession => Icon::Pen,
@@ -1106,6 +1119,10 @@ impl Command {
 			// A Markdown file on this machine has focus.
 			Self::OpenAsBoard => super::board::markdown_file(app).is_some(),
 			Self::NewWindow => super::windows::can_open(app),
+			// Carly runs omp: desktop windows only.
+			Self::Carly | Self::CarlyNewConversation => {
+				cfg!(not(any(target_arch = "wasm32", target_os = "ios")))
+			},
 			_ => true,
 		}
 	}
@@ -1170,6 +1187,19 @@ impl Command {
 		let font = s.settings.font_size;
 		match self {
 			Self::NewTab => s.new_tab(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Carly => {
+				super::carly::toggle(app);
+				return;
+			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::CarlyNewConversation => {
+				super::carly::new_conversation(app);
+				super::carly::open(app);
+				return;
+			},
+			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			Self::Carly | Self::CarlyNewConversation => return,
 			Self::NewWindow => {
 				palette::close(app);
 				super::windows::request(app);

@@ -7,7 +7,7 @@ use gix::{
 	worktree::{Stack, stack::state::ignore::Source},
 };
 
-use super::{GitRepo, open::load_index_or_empty};
+use super::{GitRepo, open::load_index_unverified};
 use crate::error::{Error, Result};
 
 impl GitRepo {
@@ -27,7 +27,8 @@ impl GitRepo {
 		const OP: &str = "git excludes";
 		let _span = tracing::debug_span!("excludes").entered();
 		let repo = self.gix()?;
-		let index = load_index_or_empty(&repo, OP)?;
+		// Read-only: the checksum pass is most of loading a large index.
+		let index = load_index_unverified(&repo, OP)?;
 		let stack = repo
 			.excludes(&index, None, Source::WorktreeThenIdMappingIfNotSkipped)
 			.map_err(|err| Error::backend(OP, err))?

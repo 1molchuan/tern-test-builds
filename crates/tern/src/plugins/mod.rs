@@ -237,8 +237,6 @@ pub enum Origin {
 	System,
 	/// `tern open` in a pane.
 	Cli,
-	/// A menu.
-	Menu,
 }
 
 impl Origin {
@@ -251,7 +249,6 @@ impl Origin {
 			Self::Link => "link",
 			Self::System => "system",
 			Self::Cli => "cli",
-			Self::Menu => "menu",
 		}
 	}
 }

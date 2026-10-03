@@ -476,45 +476,45 @@ fn patch_pending(
 /// One node of the document.
 pub struct Node {
 	/// Element or text.
-	pub kind:         NodeKind,
+	pub kind:      NodeKind,
 	/// Parent node (`None` for the root and detached subtrees).
-	pub parent:       Option<NodeId>,
+	pub parent:    Option<NodeId>,
 	/// Children in document order, including generated pseudo-element nodes
 	/// (`::before` first, `::marker` before it, `::after` last).
-	pub children:     Vec<NodeId>,
+	pub children:  Vec<NodeId>,
 	/// Set on nodes the style stage generates for `::before`, `::after` and
 	/// `::marker`. They are styled from the pseudo-element rules, laid out and
 	/// painted like elements, skipped by DOM text/child APIs, and
 	/// created/removed only by [`crate::style`].
-	pub pseudo:       Option<css::PseudoElement>,
+	pub pseudo:    Option<css::PseudoElement>,
 	/// Class list in insertion order, without duplicates.
-	pub classes:      SmallVec<[Atom; 4]>,
+	pub classes:   SmallVec<[Atom; 4]>,
 	/// Attributes in insertion order.
-	pub attrs:        SmallVec<[(Atom, AttrValue); 2]>,
+	pub attrs:     SmallVec<[(Atom, AttrValue); 2]>,
 	/// Inline style (highest-priority normal declarations); `None` when empty.
-	pub inline:       Option<Box<InlineStyle>>,
+	pub inline:    Option<Box<InlineStyle>>,
 	/// Interaction state for pseudo-classes.
-	pub state:        ElementState,
+	pub state:     ElementState,
 	/// Pending pipeline work.
-	pub dirty:        Dirty,
+	pub dirty:     Dirty,
 	/// Scroll offset `[left, top]` in CSS px (scroll containers only).
-	pub scroll:       [f32; 2],
+	pub scroll:    [f32; 2],
 	/// Custom content painter (icons, diagrams, strokes), drawn in the content
 	/// box above the background and borders and below children.
-	pub painter:      Option<Painter>,
+	pub painter:   Option<Painter>,
 	/// Natural size of replaced content (`svg`, `img`, painters), used when CSS
 	/// leaves the size `auto`.
-	pub intrinsic:    Option<[f32; 2]>,
+	pub intrinsic: Option<[f32; 2]>,
 	/// Cascade output.
-	pub style:        style::NodeStyle,
+	pub style:     style::NodeStyle,
 	/// Running transitions and animations.
-	pub anim:         anim::NodeAnim,
+	pub anim:      anim::NodeAnim,
 	/// Box geometry.
-	pub layout:       layout::NodeLayout,
+	pub layout:    layout::NodeLayout,
 	/// Paint caches and layer bookkeeping.
-	pub paint:        paint::NodePaint,
+	pub paint:     paint::NodePaint,
 	/// Text-field and pointer bookkeeping.
-	pub input:        input::NodeInput,
+	pub input:     input::NodeInput,
 }
 
 impl Node {
@@ -812,8 +812,11 @@ impl Document {
 	/// Bumps [`Document::generation`] for a change the accessibility tree
 	/// does not show (or records elsewhere).
 	pub(crate) const fn bump(&mut self) {
-		self.generation = self.generation.wrapping_add(1);
-		self.structure = self.generation;
+		// Demand resolution realizes an earlier mutation, not a new DOM change.
+		if !self.styles.demand_resolution {
+			self.generation = self.generation.wrapping_add(1);
+			self.structure = self.generation;
+		}
 	}
 
 	/// Bumps [`Document::generation`] for a change to `id` (its content,
@@ -991,6 +994,7 @@ impl Document {
 	/// Detaches `id` from its parent, keeping the subtree alive for
 	/// re-insertion.
 	pub fn detach(&mut self, id: NodeId) {
+		style::moving(self, id);
 		if self.unlink(id) {
 			anim::disconnected(self, id);
 		}
@@ -1002,6 +1006,7 @@ impl Document {
 	/// where a re-inserted one ([`Self::detach`]) restarts them; still
 	/// detached then, it is disconnected as by `detach`.
 	pub fn lift(&mut self, id: NodeId) {
+		style::moving(self, id);
 		if self.unlink(id) {
 			anim::lifted(self, id);
 		}
@@ -1047,6 +1052,7 @@ impl Document {
 			};
 			stack.append(&mut n.children);
 			self.layout.freed(&n.layout);
+			anim::freed(&mut self.anim, node, &n.anim);
 			self.nodes.remove(node);
 		}
 		self.prune_web();

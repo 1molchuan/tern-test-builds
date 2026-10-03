@@ -15,7 +15,7 @@ use std::{
 	collections::{BTreeMap, BTreeSet},
 	path::{Path, PathBuf},
 	sync::Arc,
-	time::Instant,
+	time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
@@ -31,12 +31,23 @@ use crate::{
 	settings::GitSettings,
 };
 
+/// Warm repositories do no periodic work and expire even if no view renders.
+const WARM_GRACE: Duration = Duration::from_secs(30);
+const WARM_KEEP: usize = 4;
+const REACTIVATE_STALE: Duration = Duration::from_millis(2500);
+
 /// One open repository.
 struct Entry {
 	/// Its session.
 	repo:       RepoSession,
 	/// Auto-fetch clock: when this repository last fetched on its own.
 	auto_fetch: Instant,
+	/// Since when no view or pane needs this repository.
+	idle_since: Option<Instant>,
+	/// A visible view currently follows it.
+	active:     bool,
+	/// The last requested status/snapshot read.
+	refreshed:  Instant,
 }
 
 /// A finished clone or init.
@@ -186,6 +197,7 @@ impl Repos {
 	/// is kept.
 	pub fn open(&mut self, dir: &Path) -> Opening {
 		if self.entries.contains_key(dir) {
+			self.activate(dir);
 			return Opening::Open(dir.to_path_buf());
 		}
 		match self.found.get(dir) {
@@ -237,21 +249,60 @@ impl Repos {
 	/// Opens the repository at worktree root `root` unless it is open.
 	fn start(&mut self, root: &Path) {
 		if self.entries.contains_key(root) {
+			self.activate(root);
 			return;
 		}
 		let config = self.settings.git_config();
 		let mut repo = RepoSession::open(root.to_path_buf(), config, self.cache.clone(), &self.waker);
 		repo.limit = self.settings.commit_limit();
 		repo.whitespace = self.settings.diff_whitespace;
-		self
-			.entries
-			.insert(root.to_path_buf(), Entry { repo, auto_fetch: Instant::now() });
+		self.entries.insert(root.to_path_buf(), Entry {
+			repo,
+			auto_fetch: Instant::now(),
+			idle_since: None,
+			active: false,
+			refreshed: Instant::now(),
+		});
 		tracing::info!(
 			root = %root.display(),
 			repositories = self.entries.len(),
 			"repository opened"
 		);
 		self.touch();
+	}
+
+	/// Reuses a warm repository, refreshing only after it has been hidden
+	/// long enough to miss the normal visible polling interval.
+	fn activate(&mut self, root: &Path) {
+		if let Some(entry) = self.entries.get_mut(root)
+			&& let Some(at) = entry.idle_since.take()
+			&& at.elapsed() >= REACTIVATE_STALE
+		{
+			entry.repo.refresh();
+			entry.refreshed = Instant::now();
+		}
+	}
+
+	/// Names the repositories visible now. A recent reactivation needs no
+	/// status job; older state refreshes once. Only these auto-fetch.
+	pub fn set_active(&mut self, roots: &[PathBuf]) {
+		self.set_active_at(roots, Instant::now());
+	}
+
+	fn set_active_at(&mut self, roots: &[PathBuf], now: Instant) {
+		for (root, entry) in &mut self.entries {
+			let active = roots.contains(root);
+			if active && !entry.active && now >= entry.refreshed + REACTIVATE_STALE {
+				entry.repo.refresh();
+				entry.refreshed = now;
+			}
+			entry.active = active;
+		}
+	}
+
+	/// Keeps a repository used by a transient view (Git settings) warm.
+	pub fn keep_warm(&mut self, root: &Path) {
+		self.activate(root);
 	}
 
 	/// The repository at `root`, when open.
@@ -283,17 +334,49 @@ impl Repos {
 		self.entries.keys().map(PathBuf::as_path)
 	}
 
-	/// Ends every repository `keep` rejects (its worker stops), with its
-	/// AI requests.
+	/// Keeps used repositories and a bounded, short-lived warm set.
+	/// Hidden repositories are not auto-fetched; polling evicts them even
+	/// when no view renders again.
 	pub fn retain(&mut self, keep: impl Fn(&Path) -> bool) {
+		self.retain_at(keep, Instant::now());
+	}
+
+	fn retain_at(&mut self, keep: impl Fn(&Path) -> bool, now: Instant) {
+		for (root, entry) in &mut self.entries {
+			if keep(root) {
+				entry.idle_since = None;
+			} else {
+				entry.idle_since.get_or_insert(now);
+			}
+		}
+		self.evict(now);
+	}
+
+	fn evict(&mut self, now: Instant) {
 		let before = self.entries.len();
-		self.entries.retain(|root, _| {
-			let kept = keep(root);
+		self.entries.retain(|root, entry| {
+			let kept = entry.idle_since.is_none_or(|at| now < at + WARM_GRACE);
 			if !kept {
 				tracing::info!(root = %root.display(), "repository closed");
 			}
 			kept
 		});
+		let idle = self
+			.entries
+			.values()
+			.filter(|entry| entry.idle_since.is_some())
+			.count();
+		for _ in WARM_KEEP..idle {
+			let root = self
+				.entries
+				.iter()
+				.filter_map(|(root, entry)| entry.idle_since.map(|at| (at, root)))
+				.min()
+				.map(|(_, root)| root.clone())
+				.expect("an excess warm repository");
+			self.entries.remove(&root);
+			tracing::info!(root = %root.display(), "repository closed");
+		}
 		if self.entries.len() != before {
 			let entries = &self.entries;
 			self
@@ -383,8 +466,9 @@ impl Repos {
 
 	/// Re-reads the repository at `root` (window focus, periodic poll).
 	pub fn refresh(&mut self, root: &Path) {
-		if let Some(repo) = self.get_mut(root) {
-			repo.refresh();
+		if let Some(entry) = self.entries.get_mut(root) {
+			entry.repo.refresh();
+			entry.refreshed = Instant::now();
 		}
 	}
 
@@ -397,7 +481,9 @@ impl Repos {
 		let prune = self.settings.auto_prune;
 		for entry in self.entries.values_mut() {
 			let repo = &mut entry.repo;
-			if entry.auto_fetch.elapsed().as_secs() < minutes * 60
+			if !entry.active
+				|| entry.idle_since.is_some()
+				|| entry.auto_fetch.elapsed().as_secs() < minutes * 60
 				|| !repo.ready
 				|| repo.running.iter().any(|p| p.label.starts_with("Fetch"))
 			{
@@ -450,6 +536,7 @@ impl Repos {
 			success: !self.settings.notify_operation_success,
 			failure: !self.settings.notify_operation_failure,
 		};
+		self.evict(Instant::now());
 		let notes_before = self.notes.pending();
 		let mut polled = Polled::default();
 		for (root, entry) in &mut self.entries {
@@ -515,6 +602,101 @@ impl Repos {
 		}
 		polled.changed |= self.notes.pending() != notes_before;
 		polled
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{
+		process::Command,
+		sync::atomic::{AtomicU64, Ordering},
+	};
+
+	use super::*;
+
+	struct Checkouts(PathBuf);
+
+	impl Checkouts {
+		fn new() -> Self {
+			static NEXT: AtomicU64 = AtomicU64::new(0);
+			let path = std::env::temp_dir().join(format!(
+				"stencil-repos-warm-{}-{}",
+				std::process::id(),
+				NEXT.fetch_add(1, Ordering::Relaxed)
+			));
+			std::fs::create_dir_all(&path).unwrap();
+			Self(path)
+		}
+
+		fn add(&self, name: &str) -> PathBuf {
+			let path = self.0.join(name);
+			std::fs::create_dir_all(&path).unwrap();
+			assert!(
+				Command::new("git")
+					.current_dir(&path)
+					.args(["init", "-q"])
+					.status()
+					.unwrap()
+					.success()
+			);
+			path
+		}
+	}
+
+	impl Drop for Checkouts {
+		fn drop(&mut self) {
+			let _ = std::fs::remove_dir_all(&self.0);
+		}
+	}
+
+	fn repos() -> Repos {
+		Repos::new(&GitSettings::default(), Waker::default(), None, || None)
+	}
+
+	#[test]
+	fn warm_repository_reuses_session_then_expires() {
+		let checkouts = Checkouts::new();
+		let root = checkouts.add("a");
+		let mut repos = repos();
+		repos.start(&root);
+		repos.found.insert(root.clone(), Ok(root.clone()));
+		repos.get_mut(&root).unwrap().limit = 12345;
+		let now = Instant::now();
+		repos.retain_at(|_| false, now);
+		assert_eq!(repos.open(&root), Opening::Open(root.clone()));
+		assert_eq!(repos.get(&root).unwrap().limit, 12345, "the existing session must be reused");
+		repos.retain_at(|_| false, now);
+		repos.evict(now + WARM_GRACE);
+		assert!(repos.get(&root).is_none());
+		repos.open(&root);
+		assert_ne!(repos.get(&root).unwrap().limit, 12345, "eviction must close the session");
+	}
+
+	#[test]
+	fn warm_repository_set_is_bounded_and_visible_polling_stays_active_only() {
+		let checkouts = Checkouts::new();
+		let roots: Vec<_> = (0..WARM_KEEP + 2)
+			.map(|i| checkouts.add(&i.to_string()))
+			.collect();
+		let mut repos = repos();
+		let now = Instant::now();
+		for (i, root) in roots.iter().enumerate() {
+			repos.start(root);
+			repos.retain_at(|_| false, now + Duration::from_millis(i as u64));
+		}
+		assert_eq!(repos.entries.len(), WARM_KEEP);
+		assert!(repos.get(&roots[0]).is_none());
+		let root = roots.last().unwrap();
+		let refreshed = repos.entries[root].refreshed;
+		repos.set_active_at(std::slice::from_ref(root), refreshed + Duration::from_millis(1));
+		assert_eq!(repos.entries[root].refreshed, refreshed, "rapid activation must not refresh");
+		repos.set_active_at(&[], refreshed + Duration::from_millis(2));
+		assert!(repos.entries.values().all(|entry| !entry.active));
+		let stale = refreshed + REACTIVATE_STALE;
+		repos.set_active_at(std::slice::from_ref(root), stale);
+		assert_eq!(repos.entries[root].refreshed, stale, "stale reactivation must request status");
+		repos.set_active_at(std::slice::from_ref(root), stale + Duration::from_millis(1));
+		assert_eq!(repos.entries[root].refreshed, stale, "unchanged visibility must not refresh");
 	}
 }
 

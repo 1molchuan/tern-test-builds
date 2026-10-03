@@ -13,7 +13,7 @@ export type ToastLevel = "success" | "info" | "error"
 export type How = "default" | "beside" | "below" | "split" | "tab" | "replace" | "preview"
 
 --- What asked Tern to open a file.
-export type Origin = "palette" | "files" | "drop" | "link" | "system" | "cli" | "menu"
+export type Origin = "palette" | "files" | "drop" | "link" | "system" | "cli"
 
 --- Side of a pane to split or move toward.
 export type Dir = "right" | "down" | "left" | "up"
@@ -66,7 +66,7 @@ export type ProcessResult = {
 export type Span = {
 	--- The text.
 	t: string,
-	--- Space-separated style tokens (`"muted"`, `"strong error"`); absent for plain text.
+	--- Space-separated style tokens (`"muted"`, `"strong error"`; `"key"` renders a keycap chip); absent for plain text.
 	s: string?,
 	--- Link target.
 	href: string?,
@@ -79,7 +79,7 @@ export type Spans = { Span | string } | string
 export type Node = {
 	--- Node kind (`"text"`, `"col"`, `"table"`, …).
 	k: string,
-	--- Props; any node also takes `key`, `tone`, `role` and `collapsed`.
+	--- Props; any node also takes `key`, `tone`, `role` and `collapsed`. A `list` keeps its selected row in view only with `max = {lines = N}`.
 	p: { [string]: any }?,
 	--- Children.
 	c: { Node }?,
@@ -184,7 +184,9 @@ export type Columns = {
 	rows: { { string } },
 }
 
---- An event from a node of a block or lens view (`{ev = "action", act = …, …}`).
+--- An event from a node of a block or lens view (`{ev = "action", act = …, …}`). Blocks get only
+--- action/select/activate/toggle/focus/edit/undo; lens events are not filtered. An action name containing `=`
+--- is split into `act` and `value`; `mods` lists `shift`/`ctrl`/`alt`/`meta`, present only when a modifier was held.
 export type UiEvent = {
 	--- Event name.
 	ev: string,
@@ -192,7 +194,7 @@ export type UiEvent = {
 	[string]: any,
 }
 
---- A key press in a plugin block (pasted text arrives as `name = "paste"` with the text).
+--- A key press in a plugin block (paste arrives as `{name = "paste", text = …}`).
 export type Key = {
 	--- Key name (`"a"`, `"+"`, `"enter"`, `"up"`, `"f5"`, `"space"`, …).
 	name: string,
@@ -208,7 +210,9 @@ export type Key = {
 	meta: boolean,
 }
 
---- What a block's `view` returns: the node tree of each region.
+--- What a block's `view` returns: the node tree of each region. A region's root node is never drawn, only its
+--- `role` (as the region's data-role) and its children: wrap content in `tern.ui.col` (a bare `text` shows nothing,
+--- a bare `list` loses `selected`, `max` and its events).
 export type BlockView = {
 	--- The block's main area.
 	main: Node?,
@@ -226,11 +230,11 @@ export type BlockDef<S> = {
 	view: (state: S, cx: BlockCx) -> BlockView,
 	--- The pane title for `state`.
 	title: ((state: S) -> string?)?,
-	--- Handles a key press; returns true when handled.
+	--- Handles a key press; the return value is ignored and a render follows every key.
 	key: ((state: S, key: Key, cx: BlockCx) -> boolean?)?,
 	--- Handles an event from the view's nodes.
 	event: ((state: S, ev: UiEvent, cx: BlockCx) -> ())?,
-	--- Called when the pane resizes to `cols` × `rows` cells.
+	--- Called when the pane resizes to `cols` × `rows` cells; without it the block isn't re-rendered on resize.
 	resize: ((state: S, cols: number, rows: number, cx: BlockCx) -> ())?,
 	--- What to persist (JSON values); it is passed back to `init` after a restart.
 	save: ((state: S) -> any)?,
@@ -250,7 +254,7 @@ export type LensRun = {
 	args: { string },
 }
 
---- Host only: a link in a lens output line (1-based byte offsets into `text`).
+--- Host only: an OSC 8 hyperlink the program printed on a lens output line (1-based inclusive byte offsets into `text`).
 export type LensLink = {
 	--- First byte.
 	from: number,
@@ -260,11 +264,12 @@ export type LensLink = {
 	href: string,
 }
 
---- Host only: one output line fed to a lens.
+--- Host only: one output line fed to a lens, when its row scrolls off an 8-row scratch screen (the last rows arrive
+--- at finish); soft-wrapped rows joined, escapes applied, trailing blanks trimmed.
 export type LensLine = {
 	--- The line's text.
 	text: string,
-	--- Links the terminal found on it.
+	--- OSC 8 hyperlinks the program printed on it.
 	links: { LensLink },
 }
 
@@ -274,8 +279,8 @@ export type LensDef<S> = {
 	open: (run: LensRun, cx: EffectCx) -> S,
 	--- Feeds one output line.
 	line: (state: S, l: LensLine) -> (),
-	--- The command finished with exit `status` (nil when unknown).
-	finish: (state: S, status: number?) -> (),
+	--- The command finished with exit `status` (always a number).
+	finish: (state: S, status: number) -> (),
 	--- The view; nil leaves the block showing raw output.
 	view: (state: S) -> Node?,
 	--- Handles an event from the view's nodes; `view` runs again after it.
@@ -288,9 +293,11 @@ export type SpawnSpec = {
 	program: string,
 	--- Its arguments.
 	args: { string },
-	--- Working directory.
-	cwd: string?,
-	--- Environment variables to set.
+	--- Working directory (always set; only the daemon expands a leading `~` in a returned one).
+	cwd: string,
+	--- Only the variables the daemon sets for the pane (`TERN_IDENTITY`, `TERN_PANE`, `TERN_PANE_SOCKET`,
+	--- `TERN_WINDOW_KEY`, `TERN_WINDOW_SOCKET`, `TERN_LENSES`, `TERN_COMPLETE`); the pane's base environment is the
+	--- login environment, not the daemon's (`tern.getenv` here reads the daemon's).
 	env: { [string]: string },
 }
 
@@ -298,7 +305,7 @@ export type SpawnSpec = {
 export type PaneInfo = {
 	--- Pane id.
 	pane: number,
-	--- Working directory, when known.
+	--- Working directory; in the window always a string (`""` when unknown), only `tern.pane.list` may give nil.
 	cwd: string?,
 	--- Running program.
 	program: string,
@@ -312,7 +319,7 @@ export type TabInfo = {
 	id: number,
 	--- Name the user gave it.
 	name: string?,
-	--- Focused pane's working directory.
+	--- Focused pane's working directory (`""` when unknown).
 	cwd: string?,
 	--- Focused pane's program.
 	program: string,
@@ -385,7 +392,7 @@ export type LinkRequest = {
 
 --- Window only: a route's answer, with one of `block`, `url`, `path` or `handled` set; returning nil runs the built-in.
 export type RouteDecision = {
-	--- Opens a plugin block of this kind (`"plugin.kind"`) instead.
+	--- Opens a plugin block of this kind (`"plugin.kind"`) instead, on the window's current host (dropped with a log warning when that host lacks it).
 	block: string?,
 	--- Launch arguments of that block.
 	args: { string }?,
@@ -429,13 +436,13 @@ export type TabSpec = {
 export type CommandStartedEvent = {
 	--- Pane id.
 	pane: number,
-	--- The command line.
+	--- The command line as the shell's OSC 133;C reports it (typed, not alias-expanded).
 	line: string,
 	--- Host only: the shell's working directory, when known.
 	cwd: string?,
 }
 
---- `command_finished` payload: the command line ended.
+--- `command_finished` payload: the command line ended (fires only when its start was seen).
 export type CommandFinishedEvent = {
 	--- Pane id.
 	pane: number,
@@ -455,7 +462,7 @@ export type CwdEvent = {
 	path: string,
 }
 
---- Host only: `title` payload: a pane's title changed.
+--- `title` payload: a pane's title changed.
 export type TitleEvent = {
 	--- Pane id.
 	pane: number,
@@ -504,7 +511,7 @@ end
 declare extern type EffectCx with
 	--- Shows a toast; `sub` is a secondary line.
 	function toast(self, level: ToastLevel, text: string, sub: string?): ()
-	--- Opens a file path or URL (window routes apply).
+	--- Opens a file path or URL through the window's `route.link`, then `route.open` with origin `link`.
 	function open(self, target: string): ()
 	--- Copies `text` to the clipboard.
 	function copy(self, text: string): ()
@@ -558,7 +565,8 @@ declare extern type LayoutCx with
 	function move(self, pane: number, target: number, dir: Dir): ()
 	--- Grows (or, negative, shrinks) `pane` toward `dir` by `cells`.
 	function resize(self, pane: number, dir: Dir, cells: number): ()
-	--- Builds a workspace tab from `spec`; returns the tab id.
+	--- Builds a workspace tab from `spec`; returns the tab id. A failed split (unknown block kind) drops the rest of
+	--- that split silently; the tab is named only when it is the active tab.
 	function tab(self, spec: TabSpec): number?
 end
 
@@ -574,7 +582,7 @@ declare extern type WindowCx with
 	function open(self, target: string, how: How?): ()
 	--- Opens a plugin block of `kind` (`"plugin.kind"`); returns its pane.
 	function new_block(self, kind: string, args: { string }?, how: How?): number?
-	--- Runs a built-in command by id (`"new_tab"`); overrides don't re-run.
+	--- Runs a built-in command by id (`"new_tab"`; built-in ids only, else ``unknown command `<id>` ``); overrides don't re-run.
 	function command(self, id: string): ()
 	--- Shows a toast; `sub` is a secondary line.
 	function toast(self, level: ToastLevel, text: string, sub: string?): ()
@@ -590,7 +598,8 @@ declare tern: {
 	--- The machine and VM.
 	runtime: RuntimeInfo,
 
-	--- Logging to Tern's log; arguments are joined with tabs via `tostring` (global `print` is `info`).
+	--- Logging to Tern's log (target `tern::plugin`); arguments are joined with tabs via `tostring` (global `print` is `info`).
+	--- The default filter drops info/debug: set e.g. `STENCIL_LOG=warn,stencil=info,tern::plugin=debug`.
 	log: {
 		--- Logs at debug level.
 		debug: (...any) -> (),
@@ -606,7 +615,8 @@ declare tern: {
 	json: {
 		--- Encodes `value` as JSON, indented when `pretty`; tables with keys 1..n become arrays.
 		encode: (value: any, pretty: boolean?) -> string,
-		--- Decodes JSON `text`; arrays come back array-tagged, null object members are dropped.
+		--- Decodes JSON `text`; arrays come back array-tagged, null object members are dropped, member order is lost,
+		--- numbers outside i64 become floats.
 		decode: (text: string) -> any,
 		--- Tags `t` (or a new empty table) as a JSON array, so an empty one encodes as `[]`.
 		array: (<T>(t: T) -> T) & (() -> { any }),
@@ -623,7 +633,8 @@ declare tern: {
 	--- Calls `fn` once after `ms` milliseconds; in the window context it receives a fresh `cx`.
 	timer: (ms: number, fn: (cx: WindowCx?) -> ()) -> TimerHandle,
 
-	--- Persistent key/value store of JSON values in `<data>/kv.json`.
+	--- Persistent key/value store of JSON values in `<data>/kv.json`. Each VM caches the file after its first read:
+	--- the halves and other windows don't see each other's later writes, and the last writer wins.
 	kv: {
 		--- The value stored under `key`, or nil.
 		get: (key: string) -> any,
@@ -633,7 +644,7 @@ declare tern: {
 
 	--- Synchronous file access on this context's machine; relative paths resolve against the plugin dir, failures raise.
 	fs: {
-		--- Reads a UTF-8 file.
+		--- Reads a file's raw bytes (no UTF-8 check).
 		read: (path: string) -> string,
 		--- Writes `text` to a file, replacing it.
 		write: (path: string, text: string) -> (),
@@ -753,16 +764,19 @@ declare tern: {
 	--- Subscribes `fn` to lifecycle event `name`; annotate its parameters with the payload types.
 	--- Host: `spawn(spec: SpawnSpec) -> SpawnSpec?` (sync filter) and `(ev, cx: EffectCx)` for `command_started`,
 	--- `command_finished`, `cwd`, `title`, `pane_exited`. Window: `window_start(cx: WindowCx)` and `(ev, cx: WindowCx)`
-	--- for `focus`, `pane_created`, `pane_closed`, `tab_created`, `tab_closed`, `command_started`, `command_finished`, `cwd`.
+	--- for `focus`, `pane_created`, `pane_closed`, `tab_created`, `tab_closed`, `command_started`, `command_finished`, `cwd`,
+	--- `title`. `window_start` runs once per plugin per window. The `spawn` wait (50 ms) counts from when the request is queued.
 	on: (name: string, fn: (...any) -> ...any) -> (),
 
 	--- Window only: adds a palette command, also bindable as action `plugin.<plugin>.<id>`.
 	command: (def: CommandDef) -> (),
 
-	--- Window only: binds `chord` to an action name (`"new_tab"`, `"plugin.*"`) or a function.
+	--- Window only: binds `chord` to an action name (`"new_tab"`, `"plugin.*"`; not `"unbind"`) or a function; binds whose
+	--- chord or action doesn't parse, or whose chord the preset takes, are left out.
 	bind: (chord: string, action: string | ((cx: WindowCx) -> ())) -> (),
 
-	--- Window only: runs `fn` before built-in command `command_id`; returning true skips the built-in.
+	--- Window only: runs `fn` before built-in command `command_id` (built-in ids only, else ``unknown command `<id>` ``);
+	--- any truthy return skips the built-in.
 	override: (command_id: string, fn: (cx: WindowCx) -> boolean?) -> (),
 
 	--- Window only: routing of file opens and link clicks.
@@ -773,7 +787,8 @@ declare tern: {
 		link: (fn: (link: LinkRequest, cx: WindowCx) -> RouteDecision?) -> (),
 	},
 
-	--- Window only: pure formatters for window chrome, re-run only when their input changes.
+	--- Window only: pure formatters for window chrome, cached per input (cleared only on reload or a registration).
+	--- The status line redraws only on session changes or pane output, so segments can't tick with time.
 	chrome: {
 		--- Window only: a tab's title; nil keeps the default.
 		tab_title: (fn: (tab: TabInfo) -> string?) -> (),
@@ -783,6 +798,8 @@ declare tern: {
 		status: (fn: (pane: PaneInfo) -> { StatusSegment }?) -> (),
 	},
 
-	--- Window only: installs global CSS as sheet `plugin:<plugin>:<name>`, replacing an earlier one of that name.
+	--- Window only: installs global CSS as sheet `plugin:local:<id>:<name>`, replacing an earlier one of that name.
+	--- Plugin blocks carry `data-surface="plugin.<plugin>.<block>"` on `.sf-main`/`.sf-dock`/`.sf-layer`; lens blocks
+	--- are `.sf-block[data-role='lens.plugin.<plugin>.<lens>']`. The web tab applies no plugin CSS.
 	css: (name: string, source: string) -> (),
 }

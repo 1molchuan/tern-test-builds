@@ -460,6 +460,70 @@ fn hover_hit_tests_only_where_content_moved() {
 	assert_eq!(frame(&mut app, 96.0), 2, "key again");
 }
 
+/// Crossing the scrollbar threshold changes the content of a stationary
+/// port, not the area where the port itself may have moved.
+#[test]
+fn scroll_extent_changes_keep_hover_invalidation_inside_the_port() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"t.css",
+		"body{margin:0}
+		.pane{position:absolute;top:0;width:100px;height:100px;overflow:auto}
+		.far{left:200px}
+		.row{height:20px}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let near = el(&mut app, body, Tag::Div);
+	app.ui.add_class(near, "pane");
+	let a = el(&mut app, near, Tag::Div);
+	app.ui.add_class(a, "row");
+	let far = el(&mut app, body, Tag::Div);
+	app.ui.add_class(far, "pane");
+	app.ui.add_class(far, "far");
+	let b = el(&mut app, far, Tag::Div);
+	app.ui.add_class(b, "row");
+	send_real(&mut app, move_to());
+	assert_eq!(app.ui.input.hovered, Some(a));
+	let size = [app.ui.node(far).layout.width, app.ui.node(far).layout.height];
+	let hits = std::cell::Cell::new(0);
+	let counting = |doc: &Document, x: f32, y: f32| {
+		hits.set(hits.get() + 1);
+		crate::paint::hit_test(doc, x, y)
+	};
+	let frame = |app: &mut App, now: f64| {
+		app.ui.update(now);
+		update_hover(app, ui_of, &counting);
+		hits.get()
+	};
+
+	app.ui.set_style(b, "height:240px");
+	assert_eq!(frame(&mut app, 16.0), 0, "overflow appearing away from the pointer");
+	assert_eq!([app.ui.node(far).layout.width, app.ui.node(far).layout.height], size);
+	assert_eq!(crate::paint::hit_test(&app.ui, 201.0, 50.0), Some(b));
+	app.ui.set_scroll(far, 0.0, 120.0);
+	assert_eq!(frame(&mut app, 32.0), 0, "the far port scrolling");
+	app.ui.set_style(b, "height:20px");
+	assert_eq!(frame(&mut app, 48.0), 0, "overflow disappearing away from the pointer");
+	assert_eq!(app.ui.node(far).scroll, [0.0, 0.0], "shrinking clamps the scroll offset");
+	assert_eq!(crate::paint::hit_test(&app.ui, 201.0, 50.0), Some(far));
+
+	send_real(&mut app, move_at(201.0, 50.0));
+	assert_eq!(app.ui.input.hovered, Some(far));
+	app.ui.set_style(b, "height:240px");
+	assert_eq!(frame(&mut app, 64.0), 1, "overflow appearing under the pointer");
+	assert_eq!(app.ui.input.hovered, Some(b), "content now covers the pointer");
+	app.ui.set_scroll(far, 0.0, 120.0);
+	assert_eq!(frame(&mut app, 80.0), 2, "the port under the pointer scrolling");
+	app.ui.set_style(b, "height:20px");
+	assert_eq!(frame(&mut app, 96.0), 3, "overflow disappearing under the pointer");
+	assert_eq!(app.ui.input.hovered, Some(far), "the content no longer covers the pointer");
+
+	app.ui.set_style(far, "left:0px");
+	assert_eq!(frame(&mut app, 112.0), 4, "the port itself moving still invalidates its old area");
+	assert_ne!(app.ui.input.hovered, Some(far));
+}
+
 /// A drag carrying one file entering at the injected hit.
 fn drag_enter(allowed: DragOps) -> InputEvent {
 	let kinds = DragKinds { files: 1, ..DragKinds::default() };

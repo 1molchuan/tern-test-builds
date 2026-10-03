@@ -11,8 +11,8 @@
 //! fold into origins.
 //!
 //! Items point into a geometry arena. [`Plan::build`] records every
-//! geometry computation in the order it ran, so [`Plan::replay`] can redo
-//! them for new scroll offsets and layout without re-deciding the order:
+//! geometry computation and its inputs, so [`Plan::replay`] can redo only
+//! changed computations and their users without re-deciding the order:
 //! scrolling, resizing and moving boxes changes where boxes, sticky boxes,
 //! clips and transformed spaces are, not what paints in what order, as long
 //! as no node reads differently to the order ([`Plan::holds`]).
@@ -25,7 +25,11 @@
 //! every unchanged stacking context and box it meets, redoing the copied
 //! steps for the current layout.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+	cmp::Reverse,
+	collections::BinaryHeap,
+	sync::atomic::{AtomicU64, Ordering},
+};
 
 use glam::Mat4;
 use slotmap::SecondaryMap;
@@ -182,7 +186,7 @@ impl Transform {
 
 /// One geometry computation or order check of [`Plan::build`]. Kept in the
 /// order it ran (every input before its users), so [`Plan::replay`] can
-/// redo them all.
+/// update affected steps in dependency order.
 #[derive(Clone, Copy, Debug)]
 enum Step {
 	/// The origin of box `node` in geometry `geo`: `base`'s origin (its
@@ -478,66 +482,143 @@ impl<T> NodeMap<T> {
 	}
 }
 
+/// One user of a document node, geometry or coordinate space, linked from
+/// the input's head in [`Dependencies`].
+#[derive(Clone, Copy, Debug)]
+struct User {
+	step: u32,
+	next: u32,
+}
+
+/// Reverse dependencies, rebuilt only when the order is walked. Sparse
+/// replay visits the changed inputs' users, not the full step list.
+#[derive(Default)]
+struct Dependencies {
+	nodes:     NodeMap<u32>,
+	geos:      Vec<u32>,
+	spaces:    Vec<u32>,
+	users:     Vec<User>,
+	/// A step enters `ready` at most once per replay, without clearing a
+	/// plan-sized bitmap each time.
+	scheduled: Vec<u32>,
+	epoch:     u32,
+	/// Step indices are topological: the smallest ready step runs first.
+	ready:     BinaryHeap<Reverse<u32>>,
+}
+
+impl Dependencies {
+	/// Links `step` to the list starting at `head`.
+	fn link(users: &mut Vec<User>, head: &mut u32, step: u32) {
+		users.push(User { step, next: *head });
+		*head = index(users.len() - 1);
+	}
+
+	/// Records a document input.
+	fn node(&mut self, node: NodeId, step: u32) {
+		let mut head = self.nodes.get(node).copied().unwrap_or(NONE);
+		Self::link(&mut self.users, &mut head, step);
+		self.nodes.insert(node, head);
+	}
+
+	/// Records a geometry input.
+	fn geo(&mut self, geo: u32, step: u32) {
+		Self::link(&mut self.users, &mut self.geos[geo as usize], step);
+	}
+
+	/// Records a coordinate-space input.
+	fn space(&mut self, space: u32, step: u32) {
+		Self::link(&mut self.users, &mut self.spaces[space as usize], step);
+	}
+
+	/// Starts a sparse update, retaining its queue and all index storage.
+	fn begin(&mut self) {
+		self.ready.clear();
+		self.epoch = self.epoch.wrapping_add(1);
+		if self.epoch == 0 {
+			self.scheduled.fill(0);
+			self.epoch = 1;
+		}
+	}
+
+	/// Queues the users of an input once each.
+	fn schedule(&mut self, mut head: u32) {
+		while head != NONE {
+			let user = self.users[head as usize];
+			let scheduled = &mut self.scheduled[user.step as usize];
+			if *scheduled != self.epoch {
+				*scheduled = self.epoch;
+				self.ready.push(Reverse(user.step));
+			}
+			head = user.next;
+		}
+	}
+}
+
 /// The flattened paint order with its geometry, clip and space arenas.
 /// Reused across builds.
 #[derive(Default)]
 pub struct Plan {
 	/// Paint items in order.
-	pub items:          Vec<Item>,
+	pub items:           Vec<Item>,
 	/// Names [`Plan::items`]: every walk takes a fresh value, unique across
 	/// plans, so equal values mean equal items (`0`: never walked, empty).
-	pub items_id:       u64,
+	pub items_id:        u64,
 	/// Geometry arena.
-	pub geos:           Vec<Geo>,
+	pub geos:            Vec<Geo>,
 	/// Clip arena.
-	pub clips:          Vec<Clip>,
+	pub clips:           Vec<Clip>,
 	/// Space arena (`0` is the viewport).
-	pub spaces:         Vec<Space>,
+	pub spaces:          Vec<Space>,
 	/// How the arenas were computed and which geometry-dependent decisions
 	/// the order made, in order ([`Plan::replay`]).
-	steps:              Vec<Step>,
+	steps:               Vec<Step>,
+	/// Reverse input dependencies for sparse geometry updates.
+	dependencies:        Dependencies,
 	/// Inputs of [`Step::Transform`].
-	transforms:         Vec<Transform>,
+	transforms:          Vec<Transform>,
 	/// What the walks recorded of each node.
-	recs:               NodeMap<Rec>,
+	recs:                NodeMap<Rec>,
 	/// Every positioned box and stacking context the walk deferred, in walk
 	/// order: each box's and context's are a run of it ([`Rec::esc`]).
-	escapes:            Vec<Esc>,
+	escapes:             Vec<Esc>,
 	/// The last order's items, steps and deferred entries while a walk
 	/// builds the next (recycled buffers otherwise).
-	old_items:          Vec<Item>,
-	old_steps:          Vec<Step>,
-	old_escapes:        Vec<Esc>,
+	old_items:           Vec<Item>,
+	old_steps:           Vec<Step>,
+	old_escapes:         Vec<Esc>,
 	/// Child list changes since the order was last brought up to date.
-	moves:              Vec<Moved>,
+	moves:               Vec<Moved>,
 	/// More than [`MAX_MOVES`] came: the next update rebuilds.
-	overflowed:         bool,
+	overflowed:          bool,
 	/// Nodes whose geometry-dependent decision the last [`Plan::replay`] or
 	/// walk found no longer fitting (a walk that found any is void).
-	misfits:            Vec<NodeId>,
+	misfits:             Vec<NodeId>,
 	/// [`Plan::patch`] marks by node: `(epoch, fresh)`, walked afresh when
 	/// `fresh`, otherwise on the path to a change.
-	marks:              NodeMap<(u32, bool)>,
+	marks:               NodeMap<(u32, bool)>,
 	/// The current marking ([`Plan::patch`] runs).
-	epoch:              u32,
+	epoch:               u32,
 	/// The stacking context being walked.
-	ctx:                Ctx,
+	ctx:                 Ctx,
 	/// Arena entries the last walk used (the rest is garbage).
-	live:               u32,
+	live:                u32,
 	/// Recycled lists.
-	lists:              Vec<Lists>,
+	lists:               Vec<Lists>,
 	/// Recycled item vectors.
-	vecs:               Vec<Vec<Item>>,
+	vecs:                Vec<Vec<Item>>,
 	/// [`Plan::build`] runs, for tests pinning when an order is reused.
 	#[cfg(test)]
-	pub(crate) builds:  usize,
+	pub(crate) builds:   usize,
 	/// [`Plan::patch`] runs that kept their walk, for the same tests.
 	#[cfg(test)]
-	pub(crate) patches: usize,
+	pub(crate) patches:  usize,
 	/// Boxes the last walk walked and parts it copied, for tests pinning
 	/// how much a patch reuses.
 	#[cfg(test)]
-	pub(crate) visits:  [usize; 2],
+	pub(crate) visits:   [usize; 2],
+	/// Geometry steps the last replay executed.
+	#[cfg(test)]
+	pub(crate) replayed: usize,
 }
 
 /// Whether `node`, whose style looks like `look`, establishes a stacking
@@ -751,25 +832,128 @@ impl Plan {
 		})
 	}
 
-	/// Brings the geometry of the order up to date with `doc`'s layout and
-	/// scroll offsets (overscroll included) by redoing the computations of
-	/// the last walk: the plan a rebuild would make while the order
-	/// [holds](Plan::holds). `false` when a decision the order made from
-	/// geometry no longer does (a transform turned into or out of a pure
-	/// translation or an identity, a scrollbar came or went); the plan then
-	/// needs a [patch](Plan::patch), which walks the nodes that decided again.
-	pub fn replay(&mut self, doc: &Document) -> bool {
+	/// Brings geometry up to date by running only steps reading `changed`
+	/// document nodes, then users of geometry or spaces whose values changed.
+	/// Every changed layout, style or scroll input must be listed. Steps run
+	/// once, in the last walk's dependency order; untouched branches retain
+	/// their arenas in place, without scanning or copying the step list.
+	///
+	/// `false` when a geometry-dependent order decision changed (transform
+	/// kind or scrollbar presence): [`Plan::patch`] must walk its decider.
+	pub fn replay(&mut self, doc: &Document, changed: impl IntoIterator<Item = NodeId>) -> bool {
 		let _span = tracing::trace_span!("order_replay").entered();
 		self.misfits.clear();
-		let steps = std::mem::take(&mut self.steps);
-		for &step in &steps {
+		self.dependencies.begin();
+		#[cfg(test)]
+		{
+			self.replayed = 0;
+		}
+		for node in changed {
+			if let Some(&head) = self.dependencies.nodes.get(node) {
+				self.dependencies.schedule(head);
+			}
+		}
+		while let Some(Reverse(at)) = self.dependencies.ready.pop() {
+			let step = self.steps[at as usize];
+			#[cfg(test)]
+			{
+				self.replayed += 1;
+			}
+			let output = match step {
+				Step::Place { geo, .. } | Step::Follow { geo, .. } => Some(geo),
+				Step::Transform { outcome: Outcome::Folded(geo), .. } => Some(geo),
+				_ => None,
+			};
+			let old_geo = output.map(|geo| self.geos[geo as usize]);
+			let space = match step {
+				Step::Transform { outcome: Outcome::Space(space), .. } => Some(space),
+				_ => None,
+			};
+			let old_space = space.map(|space| self.spaces[space as usize]);
 			if !self.run(doc, step) {
 				let node = self.decider(step);
 				self.misfits.push(node);
 			}
+			if let Some(geo) = output
+				&& old_geo != Some(self.geos[geo as usize])
+			{
+				self
+					.dependencies
+					.schedule(self.dependencies.geos[geo as usize]);
+			}
+			if let Some(space) = space
+				&& old_space != Some(self.spaces[space as usize])
+			{
+				self
+					.dependencies
+					.schedule(self.dependencies.spaces[space as usize]);
+			}
 		}
-		self.steps = steps;
 		self.misfits.is_empty()
+	}
+
+	/// Indexes the current walk's document and arena inputs. This full pass
+	/// belongs to structural/order changes, never to geometry-only updates.
+	fn index_steps(&mut self, doc: &Document) {
+		let d = &mut self.dependencies;
+		d.nodes.clear();
+		d.users.clear();
+		d.geos.clear();
+		d.geos.resize(self.geos.len(), NONE);
+		d.spaces.clear();
+		d.spaces.resize(self.spaces.len(), NONE);
+		d.scheduled.clear();
+		d.scheduled.resize(self.steps.len(), 0);
+		d.epoch = 0;
+		d.ready.clear();
+		d.ready.reserve(self.steps.len());
+		for (at, &step) in self.steps.iter().enumerate() {
+			let at = index(at);
+			match step {
+				Step::Place { node, base, parent, scroll, sticky, .. } => {
+					d.node(node, at);
+					d.geo(base, at);
+					if parent != base {
+						d.geo(parent, at);
+					}
+					if let Some(scroll) = scroll {
+						d.node(scroll, at);
+					}
+					if sticky {
+						// sticky_offset reads the containing block and every
+						// layout position up to the nearest scrollport, even
+						// when those boxes' paint origins did not change.
+						let scroller = geometry::sticky_scroller(doc, node);
+						let mut ancestor = layout::layout_parent(doc, node);
+						while let Some(parent) = ancestor {
+							if Some(parent) != scroll {
+								d.node(parent, at);
+							}
+							if Some(parent) == scroller {
+								break;
+							}
+							ancestor = layout::layout_parent(doc, parent);
+						}
+					}
+				},
+				Step::Transform { transform, .. } => {
+					let t = self.transforms[transform as usize];
+					d.node(t.node, at);
+					d.geo(t.outer, at);
+					d.space(self.geos[t.outer as usize].space, at);
+					if let Some((node, geo, _)) = t.persp {
+						d.node(node, at);
+						d.geo(geo, at);
+					}
+				},
+				Step::Clip { node, geo, .. } => {
+					d.node(node, at);
+					d.geo(geo, at);
+				},
+				Step::Follow { from, .. } => d.geo(from, at),
+				Step::Untransformed { node } | Step::Scrollbar { node, .. } => d.node(node, at),
+			}
+		}
 	}
 
 	/// The node whose decision fallible `step` checks.
@@ -1119,12 +1303,14 @@ impl Plan {
 		if look.none {
 			rec.by_node = NONE;
 			self.recs.insert(root, rec);
+			self.index_steps(doc);
 			return;
 		}
 		self.ctx = Ctx { items: 0, steps: 0, esc: 0, old: reuse.then_some([0; 3]) };
 		let geo = self.place(doc, root, &look, 0, NO_CLIP, &mut rec.slots);
 		self.recs.insert(root, rec);
 		self.context(doc, root, geo, reuse);
+		self.index_steps(doc);
 	}
 
 	/// Emits stacking context `node` whose untransformed geometry is `outer`,
@@ -1563,6 +1749,230 @@ mod tests {
 		([plan.builds, plan.patches], plan.visits)
 	}
 
+	/// Compares the actual property trees used by rendering and hit testing
+	/// with a rebuild, including points on either side of fractional edges.
+	fn same_geometry_and_hits(doc: &Document) {
+		let plan = crate::paint::plan(doc);
+		let mut fresh = Plan::default();
+		fresh.build(doc);
+		assert!(plan.same(&fresh), "incremental geometry differs from rebuilding");
+		for y in (0..240).step_by(7) {
+			for x in (0..280).step_by(9) {
+				let (x, y) = (x as f32 + 0.25, y as f32 + 0.5);
+				assert_eq!(
+					crate::paint::hit::hit_in(doc, &plan, x, y),
+					crate::paint::hit::hit_in(doc, &fresh, x, y),
+					"hit at ({x}, {y})",
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn sparse_layout_and_scroll_replay_only_their_geometry_users() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.island{position:absolute;left:0;top:0;width:100px;height:80px;overflow:auto}
+			.content{height:160px}
+			.leaf{height:20px}
+			.moving{position:absolute;left:2px;top:3px;width:20px;height:20px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let el = |doc: &mut Document, parent: NodeId, class: &str| {
+			let n = doc.create(Tag::Div);
+			doc.add_class(n, class);
+			doc.append(parent, n);
+			n
+		};
+		let body = doc.body();
+		let mut islands = Vec::new();
+		let mut moving = Vec::new();
+		for i in 0..200 {
+			let island = el(&mut doc, body, "island");
+			doc.style(island).set(P::Left, (i * 110) as f32);
+			let content = el(&mut doc, island, "content");
+			el(&mut doc, content, "leaf");
+			el(&mut doc, content, "leaf");
+			moving.push(el(&mut doc, island, "moving"));
+			islands.push(island);
+		}
+		doc.update(0.0);
+		let (initial, _) = cached(&doc);
+		let items_id = doc.paint.order.plan.borrow().items_id;
+		assert!(doc.paint.order.plan.borrow().steps.len() > 1000);
+
+		doc.style(moving[0]).set(P::Left, 9.5);
+		doc.update(1.0);
+		assert_eq!(cached(&doc).0, initial);
+		assert!(doc.paint.order.plan.borrow().replayed <= 3, "only the moved box");
+		same_geometry_and_hits(&doc);
+
+		// Queries consume order changes independently of the display list's
+		// still-flagged paint nodes. Repeated scrolls must not replay old work.
+		for (i, scroll) in [20.5, 40.25, 3.75].into_iter().enumerate() {
+			doc.set_scroll(islands[0], 0.0, scroll);
+			doc.update(2.0 + i as f64);
+			assert_eq!(cached(&doc).0, initial);
+			let plan = doc.paint.order.plan.borrow();
+			assert!(plan.replayed <= 12, "scroll ran {} steps", plan.replayed);
+			assert_eq!(plan.items_id, items_id, "geometry does not rewrite paint order");
+			drop(plan);
+			assert!(doc.paint.order.changed.borrow().is_empty(), "queries drain order inputs");
+			same_geometry_and_hits(&doc);
+		}
+
+		// A paint-only change leaves its origins equal; it must not fan out
+		// into descendants just because the container was listed.
+		doc.style(islands[0]).text(P::BackgroundColor, "#123");
+		doc.update(6.0);
+		assert_eq!(cached(&doc).0, initial);
+		assert!(doc.paint.order.plan.borrow().replayed <= 5);
+	}
+
+	#[test]
+	fn replay_tracks_sticky_perspective_nested_spaces_clips_and_snap() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.port{position:absolute;left:7.25px;top:9.5px;width:220px;height:160px;overflow:auto;border:1px \
+			 solid;border-radius:8px;transform:translate(.25px,.5px)}
+			.stage{position:relative;width:180px;height:450px;perspective:500px}
+			.holder{position:relative;width:160px;height:110px}
+			.sticky{position:sticky;top:2.5px;bottom:5px;width:90px;height:30px}
+			.rot{position:relative;left:13.25px;width:80px;height:80px;overflow:hidden;transform:\
+			 rotateY(8deg);clip-path:inset(3% round 4px)}
+			.nested{position:absolute;left:9.25px;top:10.5px;width:40px;height:25px;transform:rotate(3deg)}
+			.fold{width:70px;height:30px;transform:translate(4.25px,2.5px)}
+			.fixed{position:fixed;left:3px;top:4px;width:12px;height:12px}
+			.zero{width:30px;height:20px;transform:translateX(0%)}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let el = |doc: &mut Document, parent: NodeId, class: &str| {
+			let n = doc.create(Tag::Div);
+			doc.add_class(n, class);
+			doc.append(parent, n);
+			n
+		};
+		let body = doc.body();
+		let port = el(&mut doc, body, "port");
+		let stage = el(&mut doc, port, "stage");
+		let holder = el(&mut doc, stage, "holder");
+		let sticky = el(&mut doc, holder, "sticky");
+		let rot = el(&mut doc, stage, "rot");
+		el(&mut doc, rot, "nested");
+		let fold = el(&mut doc, stage, "fold");
+		el(&mut doc, stage, "fixed");
+		let zero = el(&mut doc, stage, "zero");
+		doc.update(0.0);
+		same_geometry_and_hits(&doc);
+
+		for (i, top) in [25.5, 90.25, 260.0, 2.0].into_iter().enumerate() {
+			doc.set_scroll(port, 0.0, top);
+			doc.update(1.0 + i as f64);
+			same_geometry_and_hits(&doc);
+		}
+		// Overscroll changes painted placement but not sticky's in-range
+		// scroll input.
+		doc.node_mut(port).input.overscroll = [0.0, 4.75];
+		doc.mark_scrolled(port);
+		same_geometry_and_hits(&doc);
+
+		// A containing block's size constrains sticky even when its origin
+		// stays the same. Perspective also reads its parent's dimensions.
+		doc.set_scroll(port, 0.0, 90.25);
+		let sticky_before = crate::paint::hit::client_rect(&doc, sticky);
+		doc.style(holder).set(P::Height, 60.0);
+		doc.style(stage).set(P::Height, 260.0);
+		doc.style(stage).set(P::Width, 200.0);
+		doc.update(6.0);
+		same_geometry_and_hits(&doc);
+		assert_ne!(
+			crate::paint::hit::client_rect(&doc, sticky).y,
+			sticky_before.y,
+			"resizing only the containing block changes sticky's clamp",
+		);
+		doc.style(stage).text(P::PerspectiveOrigin, "20% 70%");
+		doc.style(rot).set(P::Width, 100.0);
+		doc.style(rot).text(P::ClipPath, "inset(10% round 6px)");
+		doc.update(7.0);
+		same_geometry_and_hits(&doc);
+		// Moving the outer space must refresh nested spaces even though
+		// their local origins and transforms remain identical.
+		doc.style(port).text(P::Transform, "rotate(4deg)");
+		doc.update(8.0);
+		same_geometry_and_hits(&doc);
+		doc.style(port).text(P::Transform, "rotate(9deg)");
+		doc.update(9.0);
+		same_geometry_and_hits(&doc);
+		doc.style(port).text(P::Zoom, "1.25");
+		doc.update(10.0);
+		same_geometry_and_hits(&doc);
+		doc.style(fold).text(P::Transform, "rotate(2deg)");
+		doc.style(zero).text(P::Transform, "translateX(10%)");
+		doc.update(11.0);
+		same_geometry_and_hits(&doc);
+		doc.style(fold)
+			.text(P::Transform, "translate(4.25px,2.5px)");
+		doc.style(zero).text(P::Transform, "translateX(0%)");
+		doc.update(12.0);
+		same_geometry_and_hits(&doc);
+	}
+
+	#[test]
+	fn changed_scroll_extent_reconsiders_scrollbars_without_resizing_the_port() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.port{position:absolute;width:160px;height:100px;overflow:auto}
+			.content{height:20px}
+			.hide::-webkit-scrollbar{display:none}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let port = doc.create(Tag::Div);
+		doc.add_class(port, "port");
+		doc.append(body, port);
+		let content = doc.create(Tag::Div);
+		doc.add_class(content, "content");
+		doc.append(port, content);
+		doc.update(0.0);
+		cached(&doc);
+		let size = [doc.node(port).layout.width, doc.node(port).layout.height];
+		let shown = |doc: &Document| {
+			crate::paint::plan(doc)
+				.items
+				.iter()
+				.any(|item| matches!(item, Item::Scrollbar { node, .. } if *node == port))
+		};
+		assert!(!shown(&doc));
+
+		doc.style(content).set(P::Height, 240.0);
+		doc.update(1.0);
+		assert_eq!([doc.node(port).layout.width, doc.node(port).layout.height], size);
+		assert!(shown(&doc), "overflow alone introduces the scrollbar");
+		same_geometry_and_hits(&doc);
+		// The host computed style is unchanged by this pseudo-only rule.
+		doc.toggle_class(port, "hide", true);
+		doc.update(2.0);
+		assert!(!shown(&doc), "the scrollbar pseudo style hides its item");
+		same_geometry_and_hits(&doc);
+		doc.toggle_class(port, "hide", false);
+		doc.update(3.0);
+		assert!(shown(&doc), "removing the pseudo-only class restores its item");
+		same_geometry_and_hits(&doc);
+		doc.set_scroll(port, 0.0, 120.0);
+		same_geometry_and_hits(&doc);
+		doc.style(content).set(P::Height, 20.0);
+		doc.update(4.0);
+		assert!(!shown(&doc), "shrinking content removes the scrollbar");
+		assert_eq!(doc.node(port).scroll[1], 0.0, "scroll is clamped");
+		same_geometry_and_hits(&doc);
+	}
+
 	/// A transcript streaming in: appending cards (positioned boxes, some
 	/// stacking contexts) to a long scrolling list walks the paths to the
 	/// change and copies every other card and the rest of the page.
@@ -1718,7 +2128,8 @@ mod tests {
 					doc.toggle_class(n, class, on);
 				},
 				5 => {
-					doc.style(pick(&mut rng)).text(P::ZIndex, Z[rng.below(Z.len())]);
+					doc.style(pick(&mut rng))
+						.text(P::ZIndex, Z[rng.below(Z.len())]);
 				},
 				_ => {
 					let scrollers: Vec<_> = nodes

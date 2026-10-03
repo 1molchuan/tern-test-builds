@@ -181,6 +181,21 @@ fn flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 	st.dirty = true;
 }
 
+/// Opens the folded run holding block `id` (the host's find shows a match
+/// in it, [`crate::find`]); true when it was folded.
+pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bool {
+	let Some(key) = st
+		.folds
+		.iter()
+		.find(|(_, head)| !head.open() && head.ids.iter().any(|b| b == id))
+		.map(|(key, _)| key.clone())
+	else {
+		return false;
+	};
+	flip(ui, st, &key);
+	true
+}
+
 /// Shows the run starting at `key` open or folded.
 fn apply<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str) {
 	let Some(head) = st.folds.get(key) else {

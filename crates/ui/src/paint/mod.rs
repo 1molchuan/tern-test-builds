@@ -207,6 +207,9 @@ pub struct NodePaint {
 	pub generation: u64,
 	/// The paint that last bumped `generation` ([`PaintState::frame`]).
 	bumped:         u64,
+	/// Listed for a paint-order update, independently of display-list paint
+	/// invalidation: hit testing and web placement can consume it first.
+	order_pending:  Cell<bool>,
 	/// The computed style `look` was derived from (held, so its address
 	/// cannot name another style while cached).
 	style:          Option<Rc<ComputedStyle>>,
@@ -307,6 +310,9 @@ impl Document {
 	/// listing it for the next build unless it already is.
 	pub(crate) fn flag_paint(&mut self, id: NodeId, flags: Dirty) {
 		let n = &mut self.nodes[id];
+		if !n.paint.order_pending.replace(true) {
+			self.paint.order.changed.get_mut().push(id);
+		}
 		if !n.dirty.contains(Dirty::PAINT) {
 			self.paint.flagged.push(id);
 		}
@@ -328,10 +334,13 @@ impl Document {
 #[derive(Default)]
 struct Order {
 	/// The last built order.
-	plan:  RefCell<order::Plan>,
+	plan:    RefCell<order::Plan>,
 	/// The [`plan_key`] `plan` is up to date at: `None` before the first
 	/// build and after one over pending style or layout work.
-	built: Cell<Option<Key>>,
+	built:   Cell<Option<Key>>,
+	/// Nodes whose paint-order inputs changed since its last update, each
+	/// listed once, consumed even when no display list is built.
+	changed: RefCell<Vec<NodeId>>,
 }
 
 /// A document state a paint order is up to date at (see [`plan_key`]).
@@ -356,15 +365,10 @@ fn plan_key(doc: &Document) -> Option<Key> {
 /// Brings `plan`, up to date at `built`, up to date with `doc`: kept while
 /// the key holds, replayed while the order holds, otherwise patched (rebuilt
 /// without a plan up to date at a key).
-/// `changed` lists every node flagged [`Dirty::PAINT`] since the last build
-/// of the display list (at or before `built`). Returns the key the plan is
-/// now up to date at.
-fn update(
-	doc: &Document,
-	plan: &mut order::Plan,
-	built: Option<Key>,
-	changed: &[NodeId],
-) -> Option<Key> {
+/// Consumes every node whose paint-order inputs changed since its last
+/// update. Returns the key the plan is now up to date at.
+fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<Key> {
+	let mut changed = doc.paint.order.changed.borrow_mut();
 	let key = plan_key(doc);
 	let _span = tracing::trace_span!("paint_order", count = changed.len()).entered();
 	match (built, key) {
@@ -372,7 +376,7 @@ fn update(
 		(Some(built), Some(key))
 			if plan.same_tree()
 				&& (built.structure == key.structure || plan.holds(doc, changed.iter().copied()))
-				&& plan.replay(doc) =>
+				&& plan.replay(doc, changed.iter().copied()) =>
 		{
 			#[cfg(test)]
 			{
@@ -392,6 +396,12 @@ fn update(
 		},
 		_ => plan.build(doc),
 	}
+	for &node in changed.iter() {
+		if doc.contains(node) {
+			doc.node(node).paint.order_pending.set(false);
+		}
+	}
+	changed.clear();
 	key
 }
 
@@ -403,7 +413,7 @@ fn plan(doc: &Document) -> Ref<'_, order::Plan> {
 	if built.is_none() || built != plan_key(doc) {
 		order
 			.built
-			.set(update(doc, &mut order.plan.borrow_mut(), built, &doc.paint.flagged));
+			.set(update(doc, &mut order.plan.borrow_mut(), built));
 	}
 	order.plan.borrow()
 }
@@ -536,7 +546,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		scene.fill(rect, radii, &gfx::Paint::Solid(fill));
 		scene.push_clip(rect, radii);
 	}
-	let key = update(doc, &mut plan, built, &doc.paint.dirty_nodes);
+	let key = update(doc, &mut plan, built);
 	let animating = {
 		let mut e = emit::Emitter::new(
 			doc,
@@ -776,7 +786,8 @@ mod tests {
 				},
 				Edit::Width(i) => {
 					if let Some(n) = self.pick(doc, i) {
-						doc.style(n).set(Property::Width, Length::Percent((10 + i) as f32));
+						doc.style(n)
+							.set(Property::Width, Length::Percent((10 + i) as f32));
 					}
 				},
 				Edit::Transform(i, t) => {

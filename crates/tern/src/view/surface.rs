@@ -27,9 +27,10 @@
 //! Thumbnails (tab peek, Mission Control) mount views of the same surfaces
 //! into the grid's mirrors ([`mirror`]), so they show the transcript live.
 //!
-//! Find searches surface text too ([`find_hits`]): each node whose text
-//! holds the query is a hit, revealed in the pane and ringed by its view. A
-//! command block is one hit when its raw output's plain text holds it.
+//! Find searches surface text too ([`find_hits`]): each occurrence of the
+//! query in a node's text is a hit, which its view opens if folded away and
+//! marks ([`stencil_surface::find`]), and the pane scrolls to. A command
+//! block is one hit when its raw output's plain text holds it, ringed whole.
 //!
 //! World command (`surface-play`, see `world`): `surface-play
 //! "<file.jsonl>" [from <frame>] [until <frame>] [paced [<times>]]` feeds a
@@ -56,7 +57,10 @@ use std::collections::VecDeque;
 use std::{fmt, path::PathBuf};
 
 use serde_json::{Value, json};
-use stencil_surface::{Chat, Env, Hosts, Output, View};
+use stencil_surface::{
+	Chat, Env, Hosts, Output, View,
+	find::{Hit, Query},
+};
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
 use stencil_termview::{Align, Grid, Target, TermHost};
 use stencil_ui::{Modifiers, NodeId, Ui, ui};
@@ -344,6 +348,9 @@ impl Views {
 				continue;
 			};
 			let drawn = m.view.sync(ui, surface, &env);
+			if !cover {
+				grid.set_ruler(key, &m.view.ruler());
+			}
 			m.remark |= drawn;
 			changed |= drawn;
 			for (_, copy) in &mut m.copies {
@@ -385,6 +392,9 @@ impl Views {
 			}
 			let env = env(surfaces, cx, pane, cell, ui.now, viewport);
 			m.remark |= m.view.fit(ui, surface, &env);
+			if !m.cover {
+				grid.set_ruler(m.key, &m.view.ruler());
+			}
 			for (_, copy) in &mut m.copies {
 				copy.fit(ui, surface, &env);
 			}
@@ -608,13 +618,42 @@ impl Views {
 		self.mounted.is_empty()
 	}
 
-	/// Rings node `id` of surface `key` as the find's current hit, or
-	/// clears every ring with `None`.
-	pub fn set_hit<A: 'static>(&mut self, ui: &mut Ui<A>, hit: Option<(SurfaceId, &str)>) {
+	/// Shows `hit` in surface `key`'s view as the find's current match
+	/// ([`View::set_hit`]), clearing it from every other view; `None` clears
+	/// them all.
+	pub fn set_hit<A: 'static>(&mut self, ui: &mut Ui<A>, hit: Option<(SurfaceId, &Hit)>) {
 		for m in &mut self.mounted {
-			let id = hit.filter(|(key, _)| *key == m.key).map(|(_, id)| id);
-			m.view.set_hit(ui, id);
+			let mine = hit
+				.filter(|(key, _)| *key == m.key)
+				.map(|(_, hit)| hit.clone());
+			m.view.set_hit(ui, mine);
 		}
+	}
+
+	/// Where the find's current match is in surface `key`'s block (top and
+	/// height, px), once its view measured it ([`View::hit_offset`]).
+	pub fn hit_offset(&self, key: SurfaceId) -> Option<(f32, f32)> {
+		self
+			.mounted
+			.iter()
+			.find(|m| m.key == key && !m.cover)?
+			.view
+			.hit_offset()
+	}
+
+	/// The viewport rectangle of the find's current match in surface `key`,
+	/// once its view measured it.
+	pub fn hit_rect<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		key: SurfaceId,
+	) -> Option<stencil_ui::gfx::Rect> {
+		self
+			.mounted
+			.iter()
+			.find(|m| m.key == key && !m.cover)?
+			.view
+			.hit_rect(ui)
 	}
 
 	/// The viewport rectangle of node `id` of surface `key`, when mounted.
@@ -813,7 +852,7 @@ pub fn unmirror(app: &mut Tern, pane: u64, mirror: NodeId) {
 
 // ---------------------------------------------------------------- find
 
-/// A find hit inside a surface: the node whose text holds the query.
+/// A find hit inside a surface: an occurrence of the query in a node's text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeHit {
 	/// The surface.
@@ -822,15 +861,14 @@ pub struct NodeHit {
 	pub row: i64,
 	/// The node.
 	pub id:  String,
+	/// Which occurrence in the node's own text, from 0; `None`: the whole
+	/// node (a command block).
+	pub nth: Option<usize>,
 }
 
-/// Every node of `term`'s inline surfaces whose text holds `query`
-/// (case-insensitive), by anchor row then document order.
-pub fn find_hits(term: &Terminal, query: &str) -> Vec<NodeHit> {
-	let query = query.to_lowercase();
-	if query.is_empty() {
-		return Vec::new();
-	}
+/// Every occurrence of `query` in the nodes of `term`'s inline surfaces,
+/// by anchor row, then document order, then place in the node.
+pub fn find_hits(term: &Terminal, query: &Query) -> Vec<NodeHit> {
 	let screen = term.screen();
 	let mut hits = Vec::new();
 	for (row, key) in screen.anchors() {
@@ -847,17 +885,16 @@ pub fn find_hits(term: &Terminal, query: &str) -> Vec<NodeHit> {
 			if let Some(block) = main.children().first()
 				&& surface
 					.block_text()
-					.is_some_and(|text| text.to_lowercase().contains(&query))
+					.is_some_and(|text| query.find_in(&text).next().is_some())
 			{
-				hits.push(NodeHit { key, row, id: block.to_string() });
+				hits.push(NodeHit { key, row, id: block.to_string(), nth: None });
 			}
 			continue;
 		}
 		let mut stack = vec![main];
 		while let Some(node) = stack.pop() {
-			if node_text(node).to_lowercase().contains(&query) {
-				hits.push(NodeHit { key, row, id: node.id().to_owned() });
-			}
+			let n = query.find_in(&node_text(node)).count();
+			hits.extend((0..n).map(|nth| NodeHit { key, row, id: node.id().to_owned(), nth: Some(nth) }));
 			let mark = stack.len();
 			stack.extend(doc.children(node));
 			stack[mark..].reverse();

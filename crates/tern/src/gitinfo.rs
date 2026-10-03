@@ -6,20 +6,19 @@
 //! no git part) and summarizes it (`GitRepo::summary`: one `git status`).
 //! One worker thread does the reading. The session tells it which
 //! directories are on screen once per poll ([`GitInfo::watch`]); one coming
-//! into sight is read then (a pane that changed directory included). A
+//! into sight reuses a recent read, otherwise it is read then. A
 //! command finishing marks its directory to read again
 //! ([`GitInfo::refresh`]), and the mark travels with the next watch, so one
 //! poll's reasons for reading a directory cost one `git status`. The worker
 //! also reads every watched directory each [`POLL`] (edits from an editor
-//! or another window). A directory coming into sight is always sent, after
+//! or another window). Recent hidden directories are retained without polling
+//! for [`GRACE`]. A directory coming into sight is always sent, after
 //! that only a result that differs from the last one; a send wakes the
 //! window, and [`GitInfo::poll`] takes it on the UI thread.
 //!
 //! A browser tab reads nothing: its panes' directories are on the daemon's
 //! machine, and it has no worker threads.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::Instant;
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
@@ -31,6 +30,7 @@ use kanal::{ReceiveErrorTimeout, Receiver, Sender};
 pub use stencil_vcs::WorktreeSummary as Summary;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::Wake;
+use web_time::Instant;
 
 /// How often the worker reads the watched directories again.
 pub const POLL: Duration = Duration::from_secs(10);
@@ -38,6 +38,86 @@ pub const POLL: Duration = Duration::from_secs(10);
 /// Past this many remembered directories, the ones out of sight are
 /// forgotten.
 const KEEP: usize = 64;
+
+/// How long an off-screen directory's summary stays warm.
+const GRACE: Duration = Duration::from_secs(30);
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Cached {
+	summary:   Option<Summary>,
+	read_at:   Instant,
+	hidden_at: Option<Instant>,
+	stale:     bool,
+}
+
+/// Scheduling state, separate from I/O so transitions can be tested with
+/// a deterministic clock.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Reads {
+	watched: Vec<PathBuf>,
+	last:    HashMap<PathBuf, Cached>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Reads {
+	fn watch(&mut self, ask: Ask, now: Instant) -> (Vec<PathBuf>, Vec<Found>) {
+		for (dir, entry) in &mut self.last {
+			if ask.watched.contains(dir) {
+				entry.hidden_at = None;
+			} else {
+				entry.hidden_at.get_or_insert(now);
+			}
+			entry.stale |= ask.stale.contains(dir);
+		}
+		self.prune(now);
+		let mut due = Vec::new();
+		let mut cached = Vec::new();
+		for dir in &ask.watched {
+			let new = !self.watched.contains(dir);
+			if new && let Some(entry) = self.last.get(dir) {
+				cached.push((dir.clone(), entry.summary.clone()));
+			}
+			match self.last.get(dir) {
+				Some(entry) if !entry.stale && now < entry.read_at + POLL => {},
+				_ if new || ask.stale.contains(dir) => due.push(dir.clone()),
+				_ => {},
+			}
+		}
+		self.watched = ask.watched;
+		(due, cached)
+	}
+
+	fn prune(&mut self, now: Instant) {
+		self
+			.last
+			.retain(|_, entry| entry.hidden_at.is_none_or(|at| now < at + GRACE));
+		while self.last.len() > KEEP {
+			let oldest = self
+				.last
+				.iter()
+				.filter_map(|(dir, entry)| entry.hidden_at.map(|at| (at, dir)))
+				.min()
+				.map(|(_, dir)| dir.clone());
+			let Some(dir) = oldest else {
+				break;
+			};
+			self.last.remove(&dir);
+		}
+	}
+
+	fn record(&mut self, dir: PathBuf, summary: Option<Summary>, now: Instant) -> bool {
+		let changed = self
+			.last
+			.get(&dir)
+			.is_none_or(|entry| entry.summary != summary);
+		let hidden_at = (!self.watched.contains(&dir)).then_some(now);
+		self
+			.last
+			.insert(dir, Cached { summary, read_at: now, hidden_at, stale: false });
+		changed
+	}
+}
 
 /// The root of the checkout holding `path` on this machine (the nearest
 /// ancestor with a `.git` entry: a directory, or a worktree's file);
@@ -65,6 +145,11 @@ struct Ask {
 #[cfg(not(target_arch = "wasm32"))]
 type Found = (PathBuf, Option<Summary>);
 
+struct Known {
+	summary: Option<Summary>,
+	seen:    Instant,
+}
+
 /// What the view knows, and the line to the worker.
 #[derive(Default)]
 pub struct GitInfo {
@@ -75,7 +160,7 @@ pub struct GitInfo {
 	#[cfg(not(target_arch = "wasm32"))]
 	rx:      Option<Receiver<Found>>,
 	/// The latest result per directory.
-	known:   HashMap<PathBuf, Option<Summary>>,
+	known:   HashMap<PathBuf, Known>,
 	/// The directories on screen, as last told.
 	watched: Vec<PathBuf>,
 	/// Watched directories to read again, sent with the next watch.
@@ -109,7 +194,7 @@ impl GitInfo {
 
 	/// The summary of `dir`'s checkout: `None` while unknown or outside one.
 	pub fn get(&self, dir: &Path) -> Option<&Summary> {
-		self.known.get(dir).and_then(Option::as_ref)
+		self.known.get(dir).and_then(|entry| entry.summary.as_ref())
 	}
 
 	/// Whether `dir` has been read (a checkout or not).
@@ -117,19 +202,16 @@ impl GitInfo {
 		self.known.contains_key(dir)
 	}
 
-	/// Names the directories on screen: a new one is read now, those
-	/// [`Self::refresh`] marked since the last call too, and all of them
-	/// every [`POLL`].
+	/// Names the directories on screen: recent summaries are reused; new,
+	/// expired or [`Self::refresh`]-marked directories are read now. Only
+	/// those on screen are read every [`POLL`].
 	pub fn watch(&mut self, mut dirs: Vec<PathBuf>) {
 		dirs.sort();
 		dirs.dedup();
 		let moved = dirs != self.watched;
+		self.prune_known(&dirs);
 		if moved {
 			self.watched = dirs;
-			if self.known.len() > KEEP {
-				let watched = &self.watched;
-				self.known.retain(|dir, _| watched.contains(dir));
-			}
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		if moved || !self.stale.is_empty() {
@@ -138,11 +220,45 @@ impl GitInfo {
 		}
 	}
 
-	/// Marks `dir` to read again with the next [`Self::watch`]; a directory
-	/// out of sight is left alone (it is read when it comes into sight).
+	/// Bounds both the UI cache and worker cache: closed panes leave no
+	/// indefinitely remembered summaries.
+	fn prune_known(&mut self, dirs: &[PathBuf]) {
+		if self.known.is_empty() {
+			return;
+		}
+		let now = Instant::now();
+		self.known.retain(|dir, entry| {
+			if self.watched.contains(dir) {
+				entry.seen = now;
+				true
+			} else if now >= entry.seen + GRACE {
+				false
+			} else {
+				if dirs.contains(dir) {
+					entry.seen = now;
+				}
+				true
+			}
+		});
+		while self.known.len() > KEEP {
+			let oldest = self
+				.known
+				.iter()
+				.filter(|(dir, _)| !dirs.contains(dir))
+				.min_by_key(|(_, entry)| entry.seen)
+				.map(|(dir, _)| dir.clone());
+			let Some(dir) = oldest else {
+				break;
+			};
+			self.known.remove(&dir);
+		}
+	}
+
+	/// Marks `dir` to read again with the next [`Self::watch`]. Hidden
+	/// directories remember the invalidation but are read only on return.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn refresh(&mut self, dir: &Path) {
-		if self.watched.iter().any(|d| d == dir) && !self.stale.iter().any(|d| d == dir) {
+		if !self.stale.iter().any(|d| d == dir) {
 			self.stale.push(dir.to_path_buf());
 		}
 	}
@@ -163,8 +279,10 @@ impl GitInfo {
 		};
 		let mut changed = false;
 		while let Ok(Some((dir, summary))) = rx.try_recv() {
-			changed |= self.known.get(&dir) != Some(&summary);
-			self.known.insert(dir, summary);
+			changed |= self.known.get(&dir).map(|entry| &entry.summary) != Some(&summary);
+			self
+				.known
+				.insert(dir, Known { summary, seen: Instant::now() });
 		}
 		changed
 	}
@@ -174,8 +292,7 @@ impl GitInfo {
 /// [`POLL`], sending what changed; stops when the view goes.
 #[cfg(not(target_arch = "wasm32"))]
 fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
-	let mut watched: Vec<PathBuf> = Vec::new();
-	let mut last: HashMap<PathBuf, Option<Summary>> = HashMap::new();
+	let mut reads = Reads::default();
 	let mut next = Instant::now() + POLL;
 	loop {
 		let mut due: Vec<PathBuf> = Vec::new();
@@ -185,7 +302,7 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 			Err(ReceiveErrorTimeout::Closed | ReceiveErrorTimeout::SendClosed) => return,
 		};
 		if first.is_none() {
-			due.clone_from(&watched);
+			due.clone_from(&reads.watched);
 			next = Instant::now() + POLL;
 		}
 		// Whatever queued up meanwhile joins this round.
@@ -193,36 +310,35 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 		while let Ok(Some(ask)) = asks.try_recv() {
 			queued.push(ask);
 		}
-		for Ask { watched: dirs, stale } in queued {
-			// What comes into sight is read and sent afresh; what leaves it
-			// is forgotten.
-			let fresh: Vec<PathBuf> = dirs
-				.iter()
-				.filter(|d| !watched.contains(*d))
-				.cloned()
-				.collect();
-			last.retain(|dir, _| dirs.contains(dir) && !fresh.contains(dir));
+		let mut sent = false;
+		for ask in queued {
+			let (fresh, cached) = reads.watch(ask, Instant::now());
 			due.extend(fresh);
-			due.extend(stale.into_iter().filter(|d| dirs.contains(d)));
-			watched = dirs;
+			for found in cached {
+				if results.send(found).is_err() {
+					return;
+				}
+				sent = true;
+			}
 		}
+		reads.prune(Instant::now());
+		due.retain(|dir| reads.watched.contains(dir));
 		due.sort();
 		due.dedup();
-		let mut sent = false;
 		for dir in due {
 			// A failed read (git missing, timed out) keeps the last result.
 			let Ok(summary) = read(&dir) else {
 				continue;
 			};
-			if last.get(&dir) == Some(&summary) {
+			if !reads.record(dir.clone(), summary.clone(), Instant::now()) {
 				continue;
 			}
-			last.insert(dir.clone(), summary.clone());
 			if results.send((dir, summary)).is_err() {
 				return;
 			}
 			sent = true;
 		}
+		reads.prune(Instant::now());
 		if sent {
 			wake();
 		}
@@ -250,11 +366,66 @@ fn read(dir: &Path) -> Result<Option<Summary>, ()> {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
 	use std::{process::Command, sync::Arc};
 
 	use super::*;
+
+	#[test]
+	fn rapid_switch_reuses_summaries_but_stale_and_expired_reads_refresh() {
+		let now = Instant::now();
+		let a = PathBuf::from("/a");
+		let b = PathBuf::from("/b");
+		let mut reads = Reads::default();
+		let ask = |dir: &PathBuf| Ask { watched: vec![dir.clone()], stale: Vec::new() };
+		assert_eq!(reads.watch(ask(&a), now).0, vec![a.clone()]);
+		reads.record(a.clone(), None, now);
+		reads.watch(ask(&b), now + Duration::from_secs(1));
+		let (due, cached) = reads.watch(ask(&a), now + Duration::from_secs(2));
+		assert!(due.is_empty());
+		assert_eq!(cached, vec![(a.clone(), None)]);
+		reads.watch(ask(&b), now + Duration::from_secs(3));
+		reads.watch(
+			Ask { watched: vec![b.clone()], stale: vec![a.clone()] },
+			now + Duration::from_secs(3),
+		);
+		assert_eq!(reads.watch(ask(&a), now + Duration::from_secs(4)).0, vec![a.clone()]);
+		reads.record(a.clone(), None, now + Duration::from_secs(4));
+		reads.watch(ask(&b), now + Duration::from_secs(5));
+		assert_eq!(reads.watch(ask(&a), now + POLL + Duration::from_secs(4)).0, vec![a.clone()]);
+		reads.watch(ask(&b), now + POLL + Duration::from_secs(5));
+		reads.prune(now + POLL + Duration::from_secs(5) + GRACE);
+		assert!(!reads.last.contains_key(&a));
+		assert_eq!(reads.watched, vec![b]);
+	}
+
+	#[test]
+	fn closed_panes_leave_no_indefinite_ui_summary_cache() {
+		let a = PathBuf::from("/a");
+		let b = PathBuf::from("/b");
+		let mut info = GitInfo::default();
+		info
+			.known
+			.insert(a.clone(), Known { summary: None, seen: Instant::now() - GRACE });
+		info.watch(vec![b]);
+		assert!(!info.has_read(&a));
+	}
+
+	#[test]
+	fn hidden_summary_cache_is_bounded() {
+		let now = Instant::now();
+		let mut reads = Reads::default();
+		for i in 0..KEEP + 2 {
+			let dir = PathBuf::from(format!("/{i}"));
+			let at = now + Duration::from_millis(i as u64);
+			reads.watch(Ask { watched: vec![dir.clone()], stale: Vec::new() }, at);
+			reads.record(dir, None, at);
+			reads.prune(at);
+		}
+		assert_eq!(reads.last.len(), KEEP);
+		assert!(!reads.last.contains_key(Path::new("/0")));
+	}
 
 	#[test]
 	fn watched_directories_are_read_and_a_plain_one_has_no_git_part() {

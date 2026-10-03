@@ -763,13 +763,14 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, procs: &Pro
 }
 
 /// Draws `meter`'s trace of `shares` (0–1, oldest first) right-aligned in
-/// its box, a line over a faint area.
+/// its box, a line over a faint area once two samples give it width.
 fn trace(ui: &mut Ui<Tern>, meter: &Meter, shares: impl ExactSizeIterator<Item = f32>) {
 	let (w, h) = TRACE;
+	let n = shares.len();
 	#[expect(clippy::cast_precision_loss, reason = "at most HISTORY points")]
 	let step = w / (HISTORY - 1) as f32;
 	#[expect(clippy::cast_precision_loss, reason = "at most HISTORY points")]
-	let start = w - step * (shares.len().max(1) - 1) as f32;
+	let start = w - step * (n.max(1) - 1) as f32;
 	let mut line = String::new();
 	let mut last = start;
 	for (i, s) in shares.enumerate() {
@@ -782,7 +783,12 @@ fn trace(ui: &mut Ui<Tern>, meter: &Meter, shares: impl ExactSizeIterator<Item =
 	if line.is_empty() {
 		return;
 	}
-	let area = format!("{line} L{last:.1} {h} L{start:.1} {h} Z");
+	// A lone sample's area is a vertical line: nothing to fill.
+	let area = if n < 2 {
+		String::new()
+	} else {
+		format!("{line} L{last:.1} {h} L{start:.1} {h} Z")
+	};
 	ui.set_attr(meter.paint[0], "d", area);
 	ui.set_attr(meter.paint[1], "d", line);
 }

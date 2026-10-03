@@ -53,6 +53,7 @@ use stencil_term::{Kind, Node};
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
 	css::{Length, Property},
+	paint::client_rect,
 };
 
 use super::{
@@ -157,9 +158,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let height = host.map_or(0.0, |h| cx.ui.client_size(h)[1]);
 	if height > 0.0 && (height - pf.height).abs() > 0.5 {
 		pf.height = height;
-		cx.ui
-			.style(el)
-			.set(Property::Height, cx.st.css(height));
+		cx.ui.style(el).set(Property::Height, cx.st.css(height));
 	}
 	let sheet = region.is_some_and(|r| cx.ui.has_class(r, "sf-layer"));
 	if cx.ui.has_class(root, "sheet") != sheet {
@@ -199,7 +198,7 @@ fn fit_menu<A: HasUi>(cx: &mut Cx<'_, A>, pf: &mut Pf) {
 		return;
 	};
 	let Some(pop) = ui.parent(menu) else { return };
-	let (pop, lbl) = (ui.rect(pop), ui.rect(lbl));
+	let (pop, lbl) = (client_rect(ui, pop), client_rect(ui, lbl));
 	let room = cx.st.css(pop.x + pop.w - lbl.x).floor();
 	if pf
 		.menu

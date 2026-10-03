@@ -200,9 +200,9 @@ pub struct ViewIvars {
 	popup_next:            RefCell<Option<(Retained<NSMenu>, NSPoint)>>,
 	/// The row chosen in the tracked context menu.
 	popup_choice:          RefCell<Option<Retained<NSMenuItem>>>,
-	/// A context menu closed with a choice whose action AppKit has not sent
-	/// yet: it delivers the choice and then `MenuClosed`.
-	popup_late:            Cell<bool>,
+	/// A chosen context menu retained until AppKit sends its delayed action;
+	/// dropping it earlier discards the action along with its rows.
+	popup_late:            RefCell<Option<Retained<NSMenu>>>,
 	/// The window's status item.
 	tray:                  RefCell<Option<Retained<NSStatusItem>>>,
 	/// The AccessKit adapter exposing the app's accessibility tree.
@@ -251,7 +251,7 @@ impl ViewIvars {
 			popup: RefCell::new(None),
 			popup_next: RefCell::new(None),
 			popup_choice: RefCell::new(None),
-			popup_late: Cell::new(false),
+			popup_late: RefCell::new(None),
 			tray: RefCell::new(None),
 			accessibility: Accessibility::new(),
 			drop_target: DropTarget::new(),
@@ -660,7 +660,7 @@ define_class!(
 			let iv = self.ivars();
 			if iv.popup.borrow().is_some() {
 				iv.popup_choice.replace(Some(item.retain()));
-			} else if iv.popup_late.replace(false) {
+			} else if let Some(_menu) = iv.popup_late.take() {
 				self.finish_popup(Some(item));
 			}
 		}
@@ -1351,14 +1351,14 @@ impl StencilView {
 				return;
 			}
 			iv.popup_choice.replace(None);
-			iv.popup_late.set(false);
+			iv.popup_late.replace(None);
 			iv.popup.replace(Some(menu.clone()));
 			let chosen = menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(self));
 			iv.popup.replace(None);
 			let item = iv.popup_choice.take();
 			if chosen && item.is_none() {
-				// The action comes later; `stencilPopupItem:` finishes.
-				iv.popup_late.set(true);
+				// AppKit sends the mouse action after tracking returns.
+				iv.popup_late.replace(Some(menu));
 				continue;
 			}
 			self.finish_popup(item.as_deref());

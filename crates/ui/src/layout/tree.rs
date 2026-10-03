@@ -669,8 +669,11 @@ impl Tree<'_> {
 		{
 			scroll_height = scroll_height.max(self.flow_end(n) - border[0] + padding[2]);
 		}
+		let scroll_width = quantize(scroll_width);
+		let scroll_height = quantize(scroll_height);
 		let nl = &mut self.doc.nodes[n].layout;
 		let had_box = nl.has_box;
+		let old_scroll_extent = [nl.scroll_width, nl.scroll_height];
 		let changed = !had_box
 			|| nl.x != x
 			|| nl.y != y
@@ -685,8 +688,8 @@ impl Tree<'_> {
 		nl.height = height;
 		nl.border = border;
 		nl.padding = padding;
-		nl.scroll_width = quantize(scroll_width);
-		nl.scroll_height = quantize(scroll_height);
+		nl.scroll_width = scroll_width;
+		nl.scroll_height = scroll_height;
 		nl.has_box = true;
 		nl.parent = parent;
 		nl.data.visible = true;
@@ -696,6 +699,16 @@ impl Tree<'_> {
 
 		if kind == Kind::Input {
 			self.emit_input(n);
+		}
+		// Textareas replace the generic overflow with their paragraph extent.
+		// Compare the final value: scrollbar presence can change while the
+		// port's position and size stay identical. Replay its geometry, but
+		// invalidate hover inside its clip, not as if the port itself moved.
+		let nl = &self.doc.nodes[n].layout;
+		if !changed && old_scroll_extent != [nl.scroll_width, nl.scroll_height] {
+			self.doc.moved(n);
+			self.doc.input.moved_inside(n);
+			self.doc.mark_repaint(n);
 		}
 		self.doc.clamp_scroll_offset(n);
 		self.doc.flush_times.emitted += 1;

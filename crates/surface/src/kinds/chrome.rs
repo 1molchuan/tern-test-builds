@@ -310,6 +310,19 @@ fn take_down<A: HasUi>(ui: &mut Ui<A>, el: NodeId, still: bool) {
 	});
 }
 
+/// Restores all segments before the level's shared natural-width measurement.
+pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, m: &Mounted) {
+	let Some(strip) = m.get::<Strip>() else {
+		return;
+	};
+	for id in strip.lefts.iter().chain(&strip.rights) {
+		if let Some(child) = cx.st.nodes.get(id) {
+			cx.ui.remove_class(child.el, "sf-drop");
+			cx.ui.remove_class(child.el, "shrinks");
+		}
+	}
+}
+
 /// Fits a status strip: drops and truncates segments to its width.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if node.kind() != Kind::Status {
@@ -341,11 +354,6 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.filter_map(|(_, _, id)| cx.st.nodes.get(id).map(|k| (id.clone(), k.el)))
 		.collect();
 	let ui = &mut *cx.ui;
-	for &(_, el) in &segs {
-		ui.remove_class(el, "sf-drop");
-		ui.remove_class(el, "shrinks");
-	}
-	ui.flush();
 	let available = ui.box_size(row)[0];
 	let widths: Vec<f32> = segs.iter().map(|&(_, el)| ui.box_size(el)[0]).collect();
 	let cell = cx.env.cell.0;

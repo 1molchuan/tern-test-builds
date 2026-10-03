@@ -666,6 +666,9 @@ pub struct Session {
 	/// the view to run ([`Self::take_relayed_opens`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	relayed_opens:      Vec<(hosts::HostId, crate::daemon::open::Incoming)>,
+	/// The owning view consumes relayed opens ([`Self::enable_open_routes`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	open_routes:        bool,
 	/// The window has key focus.
 	pub window_focused: bool,
 	/// The colors programs see ([`Session::set_colors`]).
@@ -826,6 +829,8 @@ impl Session {
 			browser_calls: Vec::new(),
 			#[cfg(not(target_arch = "wasm32"))]
 			relayed_opens: Vec::new(),
+			#[cfg(not(target_arch = "wasm32"))]
+			open_routes: false,
 			window_focused: true,
 			colors: stencil_term::Theme::default(),
 			scrollback,

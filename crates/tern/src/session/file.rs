@@ -1008,6 +1008,21 @@ impl Session {
 			.map_or_else(Vec::new, crate::daemon::open::Listener::take)
 	}
 
+	/// Enables relay routing once a view owns this session and consumes
+	/// its opens. Existing and subsequently attached hosts then route
+	/// `tern open` through that view's plugins; session-only clients leave
+	/// the requests to the daemon's structure-edit path.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn enable_open_routes(&mut self) {
+		if self.open_routes {
+			return;
+		}
+		self.open_routes = true;
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.take_opens();
+		}
+	}
+
 	/// Queues the `tern open` host `host`'s daemon relayed through `client`
 	/// as call `call` (`request`: `open::Request` JSON, its pane the
 	/// daemon's id) for the view, and wakes the window; a request that does

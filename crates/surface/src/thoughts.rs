@@ -107,6 +107,15 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 	}
 }
 
+/// The lead of the chain section `id` follows, whose disclosure opens it;
+/// `None` when it follows none ([`crate::find`] opens a match's section).
+pub fn lead_of<'a>(st: &'a State, id: &str) -> Option<&'a str> {
+	st.thoughts
+		.iter()
+		.find(|(_, chain)| chain.more.iter().any(|m| m == id))
+		.map(|(lead, _)| lead.as_str())
+}
+
 /// Opens or folds the followers of the chain led by `lead` with it (now
 /// `collapsed`), and shows the chain's messages accordingly. A no-op for
 /// sections that lead no chain.

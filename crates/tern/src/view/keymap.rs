@@ -491,6 +491,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+shift+t", "new_tab"),
 	("cmd+t", "new_tab"),
 	("cmd+n", "new_window"),
+	// Carly: Spotlight's key with Shift on a Mac; Alt+Shift+Space on PCs,
+	// where Ctrl+Shift+Space switches sessions.
+	("apple:shift+cmd+space", "carly"),
+	("pc:alt+shift+space", "carly"),
 	("apple:ctrl+cmd+k", "switch_session"),
 	("pc:ctrl+shift+space", "switch_session"),
 	("pc:ctrl+shift+h", "open_scrollback"),

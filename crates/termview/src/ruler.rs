@@ -1,0 +1,172 @@
+//! A surface block's [`Ruler`]: where each child of the block's view (a
+//! transcript's messages) sits, measured or estimated. The grid holds its
+//! scroll position inside a block as a [`Spot`] on the ruler, a child and
+//! how far into it, not as px into the block: those move whenever a child
+//! above settles to its height (an estimate measured as the view mounts
+//! it), the pane narrows or the view remounts its window, while the spot
+//! stays on the content it shows.
+
+/// Where each child of a surface block's view sits in the block, as the
+/// view last laid them out ([`crate::Grid::set_ruler`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ruler {
+	/// Where the first child starts (block px).
+	pub top:      f32,
+	/// The children, in order.
+	pub children: Vec<Child>,
+}
+
+/// One child of the view on a [`Ruler`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Child {
+	/// The px it takes, its margins and the gap after it included.
+	pub px:       f32,
+	/// The part of `px` after its box: its bottom margin and the gap. A
+	/// spot there is the next child's, as the content below it is.
+	pub after:    f32,
+	/// The layout it was measured in (a count the view raises whenever its
+	/// width or look changes); 0: estimated.
+	pub measured: u32,
+}
+
+/// A place on a [`Ruler`]: a child and how far into it, or how far above
+/// it inside the gap before it.
+///
+/// It stays on the same content as the children change height: those
+/// above it carry it along, and its own child's new extent keeps the px
+/// into it when the extent was measured again in the same layout (text
+/// streamed in below the spot, a card opened), or scales them with it
+/// otherwise (an estimate measured, the child rewrapped at a new width).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+	/// The child's index.
+	pub index: usize,
+	/// How far into the child (px; negative above it).
+	into:      f64,
+	/// The child as the spot was taken.
+	child:     Child,
+}
+
+impl Ruler {
+	/// The spot at block y `y`: on the first child whose box reaches below
+	/// it; `None` above the first child or past the last.
+	pub fn spot(&self, y: f64) -> Option<Spot> {
+		let mut top = f64::from(self.top);
+		if y < top {
+			return None;
+		}
+		// Past a child's box: the next child that takes room has the spot.
+		let mut after = None;
+		for (index, &child) in self.children.iter().enumerate() {
+			if child.px <= 0.0 {
+				continue;
+			}
+			let end = top + f64::from(child.px);
+			if after.is_some() || y < end - f64::from(child.after) {
+				return Some(Spot { index, into: y - top, child });
+			}
+			if y < end {
+				after = Some(Spot { index, into: y - top, child });
+			}
+			top = end;
+		}
+		after
+	}
+
+	/// Block y of `spot` with the children as they are now; `None` when its
+	/// child is gone.
+	pub fn y(&self, spot: Spot) -> Option<f64> {
+		let now = *self.children.get(spot.index)?;
+		let above: f64 = self.children[..spot.index]
+			.iter()
+			.map(|c| f64::from(c.px))
+			.sum();
+		let px = f64::from(now.px);
+		let into = if spot.into < 0.0 {
+			spot.into
+		} else if now.measured != 0 && now.measured == spot.child.measured {
+			spot.into.min(px)
+		} else if spot.child.px > 0.0 {
+			spot.into * px / f64::from(spot.child.px)
+		} else {
+			0.0
+		};
+		Some(f64::from(self.top) + above + into)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A child of `px` (10 of them after its box) measured in `layout`.
+	const fn measured(px: f32, layout: u32) -> Child {
+		Child { px, after: 10.0, measured: layout }
+	}
+
+	/// A child of `px` (10 of them after its box) estimated.
+	const fn guessed(px: f32) -> Child {
+		Child { px, after: 10.0, measured: 0 }
+	}
+
+	/// Children of 100, 0 (hidden) and 300 px from y 10, the last guessed.
+	fn ruler() -> Ruler {
+		Ruler { top: 10.0, children: vec![measured(100.0, 1), measured(0.0, 1), guessed(300.0)] }
+	}
+
+	#[test]
+	fn spots_fall_on_the_first_box_reaching_below_them() {
+		let r = ruler();
+		let at = |y: f64| r.spot(y).map(|s| (s.index, s.into));
+		assert_eq!(at(9.9), None, "above the first child");
+		assert_eq!(at(10.0), Some((0, 0.0)));
+		assert_eq!(at(99.0), Some((0, 89.0)));
+		// The gap after a box goes to the next child taking room.
+		assert_eq!(at(105.0), Some((2, -5.0)));
+		assert_eq!(at(110.0), Some((2, 0.0)));
+		// The last child keeps the gap after it.
+		assert_eq!(at(405.0), Some((2, 295.0)));
+		assert_eq!(at(410.0), None, "past the last child");
+	}
+
+	#[test]
+	fn a_spot_rides_on_children_above_it_settling() {
+		let mut r = ruler();
+		let on_guess = r.spot(160.0).expect("on the guessed child");
+		let in_gap = r.spot(105.0).expect("in the gap above it");
+		r.children[0] = measured(40.0, 1);
+		r.children[1] = measured(25.0, 1);
+		assert_eq!(r.y(on_guess), Some(10.0 + 65.0 + 50.0));
+		assert_eq!(r.y(in_gap), Some(10.0 + 65.0 - 5.0));
+	}
+
+	#[test]
+	fn its_own_child_scales_it_unless_measured_again_in_the_same_layout() {
+		let r = ruler();
+		let on_guess = r.spot(160.0).expect("50 px into the guessed child");
+		let on_measured = r.spot(60.0).expect("50 px into the first child");
+		// The estimate measured: the same share of the child.
+		let mut settled = r.clone();
+		settled.children[2] = measured(30.0, 1);
+		assert_eq!(settled.y(on_guess), Some(110.0 + 5.0));
+		// Text streamed in below the spot: the px into the child hold, and a
+		// child that shrank past the spot ends it.
+		let mut grown = r.clone();
+		grown.children[0] = measured(180.0, 1);
+		assert_eq!(grown.y(on_measured), Some(60.0));
+		grown.children[0] = measured(20.0, 1);
+		assert_eq!(grown.y(on_measured), Some(30.0));
+		// Rewrapped at a new width: the same share again.
+		let mut rewrapped = r.clone();
+		rewrapped.children[0] = measured(200.0, 2);
+		assert_eq!(rewrapped.y(on_measured), Some(110.0));
+	}
+
+	#[test]
+	fn a_spot_on_a_child_gone_places_nothing() {
+		let mut r = ruler();
+		let spot = r.spot(160.0).expect("on the last child");
+		r.children.pop();
+		assert_eq!(r.y(spot), None);
+	}
+}

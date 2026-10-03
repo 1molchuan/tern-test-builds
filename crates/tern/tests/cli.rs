@@ -22,10 +22,12 @@ use stencil_term::Config;
 use stencil_tern::{
 	daemon::{
 		client::{Client, Update, Welcome},
+		script::Script,
 		wire::Spawn,
 	},
 	session::{Session, Tab},
 	settings::Settings,
+	view::Tern,
 };
 
 /// A daemon on its own socket, killed when dropped.
@@ -540,6 +542,112 @@ fn open_wait_shows_files_beside_the_block_and_returns_once_they_close() {
 	std::fs::write(&message, "Fix the frobnicator\n").expect("the save");
 	session.close_pane(saved);
 	assert_eq!(frames_until_exit(&mut session, &mut wait), Some(0), "saved, then closed");
+}
+
+/// Frames the real view until `probe` finds the requested state.
+fn view_until<T>(
+	app: &mut Tern,
+	what: &str,
+	mut probe: impl FnMut(&Tern) -> Option<T>,
+) -> T {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		app.poll();
+		app.render();
+		if let Some(found) = probe(app) {
+			return found;
+		}
+		assert!(Instant::now() < deadline, "waited for {what}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+#[test]
+fn a_view_answers_waiting_opens_with_a_daemon_attached_before_or_after_it() {
+	for name in ["open-before-view", "open-after-view"] {
+		let d = daemon(name);
+		let mut app = if name == "open-before-view" {
+			let (session, _) = window(&d.socket);
+			Tern::new(session)
+		} else {
+			let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+			let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+			let (client, welcome) = connect(&d.socket);
+			app.session.attach(client, welcome);
+			app
+		};
+		app.session.set_wake(Arc::new(|| {}));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let shell = app.session.focus_id().expect("the first block");
+		view_until(&mut app, "the shell", |app| {
+			(app.session.tab()?.visible() == [shell]).then_some(())
+		});
+		eventually("the view's structure", || (listed(&d.socket) == [shell]).then_some(()));
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let dir = std::fs::canonicalize(dir.path()).expect("canonical");
+		let first_path = dir.join("message.txt");
+		let second_path = dir.join("new.txt");
+		std::fs::write(&first_path, "a message\n").expect("write");
+		// Use the real relay directly, without the CLI's structure-edit
+		// fallback: the view must advertise and consume this capability.
+		let script = Script::connect_in(&d.socket, "").expect("the CLI connects");
+		let call = script.relay_open(
+			json!({
+				"files": [
+					{ "path": first_path },
+					{ "path": second_path },
+				],
+				"pane": shell,
+				"wait": true,
+			})
+			.to_string(),
+		);
+		let (send, replies) = kanal::unbounded();
+		let reader = thread::spawn(move || {
+			while let Some(reply) = call.recv() {
+				let reply: Value = serde_json::from_str(&reply).expect("an open reply is JSON");
+				let done = matches!(reply["reply"].as_str(), Some("closed" | "failed"))
+					|| reply["unrouted"] == true;
+				if send.send(reply).is_err() || done {
+					break;
+				}
+			}
+		});
+		let shown = view_until(&mut app, "both relayed files", |app| {
+			let shown = app.session.tab()?.visible();
+			(shown.len() == 3).then_some(shown)
+		});
+		let (first, second) = (shown[1], shown[2]);
+		assert_eq!(shown[0], shell);
+		assert_eq!(
+			app.session.pane(first).and_then(|p| p.file()).expect("first file").file.path,
+			first_path,
+		);
+		assert_eq!(
+			app.session.pane(second).and_then(|p| p.file()).expect("second file").file.path,
+			second_path,
+		);
+		assert_eq!(app.session.focus_id(), Some(first));
+		assert_eq!(
+			replies.recv_timeout(Duration::from_secs(10)).expect("the opened reply"),
+			json!({"reply": "opened", "blocks": [first, second]}),
+		);
+		app.session.close_pane(second);
+		let until = Instant::now() + Duration::from_millis(300);
+		while Instant::now() < until {
+			app.poll();
+			app.render();
+			thread::sleep(Duration::from_millis(20));
+		}
+		assert!(replies.try_recv().expect("the relay is listening").is_none(), "one file is open");
+		app.session.close_pane(first);
+		let closed = view_until(&mut app, "the closed reply", |_| {
+			replies.try_recv().expect("the relay answers")
+		});
+		assert_eq!(closed, json!({"reply": "closed", "discarded": false}));
+		reader.join().expect("the relay reader finished");
+	}
 }
 
 /// `tern plugin ARGS…` with Tern's config (and so its plugins directory)

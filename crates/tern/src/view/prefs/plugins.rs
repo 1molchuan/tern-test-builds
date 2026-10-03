@@ -16,7 +16,7 @@ pub struct Install {
 	/// What the Install… field holds.
 	source:  String,
 	/// The running install's outcome, once it ends.
-	running: Option<std::sync::mpsc::Receiver<Result<crate::plugins::cli::Added, String>>>,
+	running: Option<kanal::Receiver<Result<crate::plugins::cli::Added, String>>>,
 }
 
 /// How bad `status` is: Ready < Disabled < Failed.
@@ -234,7 +234,7 @@ fn install(app: &mut Tern) {
 	if source.is_empty() || app.prefs.install.running.is_some() {
 		return;
 	}
-	let (tx, rx) = std::sync::mpsc::channel();
+	let (tx, rx) = kanal::bounded(1);
 	let wake = app.session.waker();
 	std::thread::spawn(move || {
 		let result = crate::plugins::cli::install(&source, false).map_err(|e| e.to_string());
@@ -256,9 +256,9 @@ pub fn poll(app: &mut Tern) {
 		return;
 	};
 	let result = match rx.try_recv() {
-		Ok(result) => result,
-		Err(std::sync::mpsc::TryRecvError::Empty) => return,
-		Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(String::from("the install stopped")),
+		Ok(Some(result)) => result,
+		Ok(None) => return,
+		Err(_) => Err(String::from("the install stopped")),
 	};
 	app.prefs.install.running = None;
 	match result {

@@ -92,6 +92,20 @@ fn is_scroll_container(style: &ComputedStyle) -> bool {
 		})
 }
 
+/// The nearest layout ancestor whose scrollport constrains a sticky box.
+/// Also used when recording the paint geometry's document dependencies.
+pub(super) fn sticky_scroller(doc: &Document, node: NodeId) -> Option<NodeId> {
+	let mut at = layout::layout_parent(doc, node);
+	while let Some(s) = at {
+		let n = doc.node(s);
+		if n.layout.has_box && is_scroll_container(&n.style.computed) {
+			return Some(s);
+		}
+		at = layout::layout_parent(doc, s);
+	}
+	None
+}
+
 /// The `position: sticky` offset of `node` (zero for other boxes), CSS
 /// Positioned Layout 3 §3.4 as Blink computes it: the border box is shifted
 /// to stay inside the nearest ancestor scroll container's scrollport inset
@@ -107,15 +121,7 @@ pub fn sticky_offset(doc: &Document, node: NodeId) -> [f32; 2] {
 	let Some(parent) = layout::layout_parent(doc, node) else {
 		return [0.0; 2];
 	};
-	let mut scroller = Some(parent);
-	while let Some(s) = scroller {
-		let sn = doc.node(s);
-		if sn.layout.has_box && is_scroll_container(&sn.style.computed) {
-			break;
-		}
-		scroller = layout::layout_parent(doc, s);
-	}
-	let Some(scroller) = scroller else {
+	let Some(scroller) = sticky_scroller(doc, node) else {
 		return [0.0; 2];
 	};
 	let sl = &doc.node(scroller).layout;

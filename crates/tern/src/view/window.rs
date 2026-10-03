@@ -35,6 +35,8 @@ const REVEAL_ITEM: &str = "view.reveal-active-file";
 const NEW_NOTE_ITEM: &str = "file.new-note";
 /// The File menu's New Window item (⌘N).
 const NEW_WINDOW_ITEM: &str = "file.new-window";
+/// The View menu's Ask Carly… item (⇧⌘Space).
+const CARLY_ITEM: &str = "view.carly";
 
 /// The window's wake, held until the first frame is up.
 #[derive(Default)]
@@ -104,7 +106,7 @@ fn backdrop(s: &settings::Settings) -> Backdrop {
 /// The platform's standard one with Check for Updates… (Restart to Update
 /// while a build is pending) and Settings… in the app menu. Items show
 /// their command's chord in the keymap. The View menu's Files item reads
-/// Hide Files, checked, while the pane shows.
+/// Hide Files, checked, while the pane shows; Ask Carly… follows it.
 pub fn menu_bar(app: &Tern) -> Option<Menu> {
 	let files = super::files::is_open(app);
 	cfg!(target_os = "macos").then(|| {
@@ -142,6 +144,8 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 						.checked(files),
 					)
 					.item(Action::new(REVEAL_ITEM, "Reveal Active File"))
+					.separator()
+					.item(with_keys(Action::new(CARLY_ITEM, Command::Carly.label()), Command::Carly))
 					.separator()
 					.role(Role::ToggleFullScreen),
 			)
@@ -313,6 +317,8 @@ impl Doc for Tern {
 			Command::NewNote.run(self);
 		} else if id == NEW_WINDOW_ITEM {
 			Command::NewWindow.run(self);
+		} else if id == CARLY_ITEM {
+			Command::Carly.run(self);
 		} else if id.starts_with("files.") {
 			super::files::menu::action(self, id);
 		} else if cfg!(not(target_arch = "wasm32")) && id.starts_with("sqlite.") {
@@ -359,6 +365,7 @@ impl Doc for Tern {
 		{
 			super::gate::attach(self, wake.clone());
 			super::update::start(self, wake.clone());
+			super::carly::set_wake(self, wake.clone());
 		}
 		super::windows::attach(self, wake.clone());
 		crate::plugins::set_wake(self, wake.clone());
@@ -595,6 +602,12 @@ impl Doc for Tern {
 			},
 			SystemEvent::OpenFiles(paths) => {
 				super::file::open_files(self, paths);
+				return;
+			},
+			// A heartbeat alert's notification: Carly shows what she found.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			SystemEvent::NotificationClicked { id, .. } if id == super::carly::NOTIFICATION => {
+				super::carly::open(self);
 				return;
 			},
 			// A registered link: as a link in the focused pane would open.

@@ -14,16 +14,26 @@
 //!   card instead: `div.sf-img.missing > div.sf-img-card > (image icon + alt)`.
 //!   DOM when shown: `div.sf-img > div.sf-img-frame[role=img]`. The upload is
 //!   shared by blob id within the view; [`unmount`] returns it to a bounded
-//!   idle cache so scrolling an image away and back does not decode it again. A
-//!   blob arriving after its image drew shows on the node's next change.
-//!   `builtin` names an image Tern ships ([`BUILTIN_IMAGES`]), drawn instead of
-//!   any blob. A click on a drawn blob image (`.sf-zoom`, a zoom-in cursor)
-//!   zooms it (§11.2 `zoom`: [`crate::Output::Zoom`]) unless the node has a
-//!   click action of its own.
+//!   idle cache so scrolling an image away and back does not decode it again.
+//!   Raster misses decode on a bounded native worker pool, showing a loading
+//!   card until a weak-view callback installs the pixels. wasm defers decoding
+//!   to a `ui.after(0)` callback. A blob arriving after its image drew shows on
+//!   the node's next change. `builtin` names an image Tern ships
+//!   ([`BUILTIN_IMAGES`]), drawn instead of any blob. A click on a drawn blob
+//!   image (`.sf-zoom`, a zoom-in cursor) zooms it (§11.2 `zoom`:
+//!   [`crate::Output::Zoom`]) unless the node has a click action of its own.
 
-use std::{collections::VecDeque, rc::Rc};
+use std::{
+	cell::RefCell,
+	collections::VecDeque,
+	rc::{Rc, Weak},
+	sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering},
+	},
+};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_icons::Icon;
 use stencil_image::{Format, Limits};
 use stencil_kit::MarkdownHandle;
@@ -39,6 +49,10 @@ use crate::{
 	props::{Extent, Props},
 	view::{Cx, Mounted, Pass, State},
 };
+
+mod decode_job;
+
+use decode_job::Job;
 
 /// The longest image side decoded, in px.
 pub const MAX_SIDE: u32 = 4096;
@@ -154,13 +168,17 @@ struct Shown {
 #[derive(Default)]
 struct ImageState {
 	/// What is drawn (`None` before the first draw).
-	shown:  Option<Shown>,
+	shown:   Option<Shown>,
 	/// The upload.
-	key:    Option<ImageKey>,
+	key:     Option<ImageKey>,
+	/// Holds a reference to a raster cache entry, including loading/errors.
+	raster:  bool,
+	/// The pending decode's generation.
+	loading: Option<u64>,
 	/// Decoded pixel size (an SVG's `viewBox` size).
-	pixels: (u32, u32),
+	pixels:  (u32, u32),
 	/// The blob is SVG, mounted as inline `svg` DOM (see [`mount_svg`]).
-	vector: bool,
+	vector:  bool,
 }
 
 /// Most decoded bytes retained after their last mounted image leaves.
@@ -168,13 +186,50 @@ const IDLE_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 /// Bound the bookkeeping for very small images too.
 const IDLE_IMAGES: usize = 256;
 
-/// One shared raster upload. Active images are never evicted.
-struct CachedImage {
+/// One shared raster upload.
+#[derive(Clone, Copy)]
+struct Upload {
 	key:    ImageKey,
 	pixels: (u32, u32),
 	bytes:  usize,
-	users:  usize,
 }
+
+/// An entry may have mounted references before its pixels arrive.
+enum CachedData {
+	Loading(Job),
+	Ready(Upload),
+	Missing(Missing),
+}
+
+/// One shared raster decode/upload. Active images are never evicted.
+struct CachedImage {
+	data:  CachedData,
+	users: FxHashSet<String>,
+	epoch: u64,
+}
+
+impl CachedImage {
+	/// Resident upload bytes; pending/error bookkeeping is bounded by count.
+	const fn bytes(&self) -> usize {
+		match &self.data {
+			CachedData::Ready(upload) => upload.bytes,
+			_ => 0,
+		}
+	}
+}
+
+/// Cache generations: an old callback never drives a replacement decode.
+static IMAGE_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// A mounted image's cache reference.
+enum Acquired {
+	Ready(Upload),
+	Loading { epoch: u64, start: bool },
+	Missing(Missing),
+}
+
+/// A finished decode and the mounted nodes waiting for it.
+type Completed = (Result<Upload, Missing>, Vec<String>);
 
 /// Raster uploads owned by one view, with a bounded least-recently-used
 /// idle queue. Keys cannot cross UI documents. Blob ids are content hashes;
@@ -184,45 +239,113 @@ pub(crate) struct ImageCache {
 	entries:    FxHashMap<String, CachedImage>,
 	idle:       VecDeque<String>,
 	idle_bytes: usize,
+	/// Skip the active-entry eviction walk once every decoder has finished.
+	decoding:   usize,
 }
 
 impl ImageCache {
-	/// Acquires one mounted image's reference, decoding only on a miss.
-	fn acquire<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		id: &str,
-		bytes: &[u8],
-	) -> Option<(ImageKey, (u32, u32))> {
-		if let Some(image) = self.entries.get_mut(id) {
-			if image.users == 0 {
-				self.idle.retain(|old| old != id);
-				self.idle_bytes -= image.bytes;
-			}
-			image.users += 1;
-			return Some((image.key, image.pixels));
+	/// Acquires a mounted reference. A miss only queues shared bytes; no
+	/// raster decoding or upload happens on the native UI thread.
+	fn acquire(&mut self, id: &str, node: &str, bytes: Arc<[u8]>) -> Acquired {
+		if self.entries.get(id).is_some_and(|image| {
+			image.users.is_empty() && matches!(image.data, CachedData::Missing(Missing::Absent))
+		}) {
+			self.entries.remove(id);
+			self.idle.retain(|old| old != id);
 		}
-		let (width, height, bytes) = decode(bytes)?;
-		let len = bytes.len();
-		let key = ui.add_image(ImageData { width, height, format: ImageFormat::Rgba8Premul, bytes });
-		let pixels = (width, height);
+		if let Some(image) = self.entries.get_mut(id) {
+			if image.users.is_empty() {
+				self.idle.retain(|old| old != id);
+				self.idle_bytes -= image.bytes();
+			}
+			if matches!(image.data, CachedData::Missing(Missing::Absent)) {
+				// The source returned before the old poll installed its absent
+				// card. Reuse that pending generation and all its subscribers.
+				image.data = CachedData::Loading(Job::start(bytes));
+				self.decoding += 1;
+			}
+			image.users.insert(node.to_owned());
+			return match &image.data {
+				CachedData::Ready(upload) => Acquired::Ready(*upload),
+				CachedData::Loading(_) => Acquired::Loading { epoch: image.epoch, start: false },
+				CachedData::Missing(why) => Acquired::Missing(*why),
+			};
+		}
+		let epoch = IMAGE_GENERATION.fetch_add(1, Ordering::Relaxed);
+		self.decoding += 1;
+		self.entries.insert(id.to_owned(), CachedImage {
+			data: CachedData::Loading(Job::start(bytes)),
+			users: FxHashSet::from_iter([node.to_owned()]),
+			epoch,
+		});
+		Acquired::Loading { epoch, start: true }
+	}
+
+	/// Publishes a result once, only for this live generation. References
+	/// disappeared in the meantime cannot create an orphan upload.
+	fn complete<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str, epoch: u64) -> Option<Completed> {
+		let image = self
+			.entries
+			.get_mut(id)
+			.filter(|image| image.epoch == epoch)?;
+		if let CachedData::Loading(job) = &image.data {
+			let decoded = job.take()?;
+			self.decoding -= 1;
+			image.data = match decoded {
+				Some((width, height, bytes)) => {
+					let len = bytes.len();
+					let key = ui.add_image(ImageData {
+						width,
+						height,
+						format: ImageFormat::Rgba8Premul,
+						bytes,
+					});
+					CachedData::Ready(Upload { key, pixels: (width, height), bytes: len })
+				},
+				None => CachedData::Missing(Missing::Undecodable),
+			};
+		}
+		let result = match &image.data {
+			CachedData::Ready(upload) => Ok(*upload),
+			CachedData::Missing(why) => Err(*why),
+			CachedData::Loading(_) => unreachable!("a pending decode returned above"),
+		};
+		Some((result, image.users.iter().cloned().collect()))
+	}
+
+	/// Whether any raster still awaits its completion callback.
+	pub(crate) fn pending_images(&self) -> bool {
+		self.decoding != 0
+			|| self.entries.values().any(|image| {
+				!image.users.is_empty() && matches!(image.data, CachedData::Missing(Missing::Absent))
+			})
+	}
+
+	/// Whether this callback still has a live decode to drive.
+	fn pending(&self, id: &str, epoch: u64) -> bool {
 		self
 			.entries
-			.insert(id.to_owned(), CachedImage { key, pixels, bytes: len, users: 1 });
-		Some((key, pixels))
+			.get(id)
+			.is_some_and(|image| image.epoch == epoch && matches!(image.data, CachedData::Loading(_)))
 	}
 
 	/// Returns a mounted reference; keep recent unused uploads for remounts.
-	fn release<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str) {
+	fn release<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str, node: &str) {
 		let Some(image) = self.entries.get_mut(id) else {
 			return;
 		};
-		image.users -= 1;
-		if image.users == 0 {
-			self.idle_bytes += image.bytes;
-			self.idle.push_back(id.to_owned());
-			self.trim(ui, IDLE_IMAGE_BYTES);
+		if !image.users.remove(node) || !image.users.is_empty() {
+			return;
 		}
+		if matches!(image.data, CachedData::Loading(_)) {
+			// Dropping the job cancels it. Do not cache work nobody needs.
+			self.decoding -= 1;
+			self.entries.remove(id);
+			return;
+		}
+		self.idle_bytes += image.bytes();
+		self.idle.push_back(id.to_owned());
+		self.trim(ui, IDLE_IMAGE_BYTES);
 	}
 
 	/// Evicts only unused uploads, oldest first.
@@ -232,8 +355,10 @@ impl ImageCache {
 				break;
 			};
 			if let Some(image) = self.entries.remove(&id) {
-				self.idle_bytes -= image.bytes;
-				ui.remove_image(image.key);
+				self.idle_bytes -= image.bytes();
+				if let CachedData::Ready(upload) = image.data {
+					ui.remove_image(upload.key);
+				}
 			}
 		}
 	}
@@ -246,20 +371,35 @@ impl ImageCache {
 				return true;
 			}
 			if let Some(image) = self.entries.remove(id) {
-				self.idle_bytes -= image.bytes;
-				ui.remove_image(image.key);
+				self.idle_bytes -= image.bytes();
+				if let CachedData::Ready(upload) = image.data {
+					ui.remove_image(upload.key);
+				}
 			}
 			false
 		});
+		if self.decoding != 0 {
+			for (id, image) in &mut self.entries {
+				if matches!(image.data, CachedData::Loading(_)) && surfaces.blob(id).is_none() {
+					// The existing poll installs an absent card, not pixels whose
+					// source vanished before decoding completed.
+					image.data = CachedData::Missing(Missing::Absent);
+					self.decoding -= 1;
+				}
+			}
+		}
 	}
 
 	/// Releases active and idle uploads when their whole view is removed.
 	pub(crate) fn clear<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		for (_, image) in self.entries.drain() {
-			ui.remove_image(image.key);
+			if let CachedData::Ready(upload) = image.data {
+				ui.remove_image(upload.key);
+			}
 		}
 		self.idle.clear();
 		self.idle_bytes = 0;
+		self.decoding = 0;
 	}
 }
 
@@ -268,6 +408,8 @@ impl ImageCache {
 enum Missing {
 	/// The blob is not in the store.
 	Absent,
+	/// Validity is not known yet: the queued decoder has not finished.
+	Loading,
 	/// The bytes are no image this decodes (or too large).
 	Undecodable,
 }
@@ -322,17 +464,21 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.shown
 		.as_ref()
 		.is_none_or(|old| (&old.builtin, &old.blob) != (&shown.builtin, &shown.blob));
-	if !blob_changed && s.shown.as_ref() == Some(&shown) && (s.key.is_some() || s.vector) {
+	if !blob_changed && s.shown.as_ref() == Some(&shown) && (s.raster || s.vector) {
 		return;
 	}
 	let ui = &mut *cx.ui;
-	// A missing image retries on every change: its blob may have arrived.
-	if blob_changed || (s.key.is_none() && !s.vector) {
-		if s.key.take().is_some()
+	// Only an absent image retries on a change. Pending and invalid blobs
+	// retain their shared reference instead of restarting the decoder.
+	if blob_changed || (!s.raster && !s.vector) {
+		if s.raster
 			&& let Some(old) = &s.shown
 		{
-			cx.st.images.release(ui, &old.blob);
+			cx.st.images.release(ui, &old.blob, node.id());
 		}
+		s.key = None;
+		s.raster = false;
+		s.loading = None;
 		s.vector = false;
 		ui.clear_children(el);
 		let builtin = BUILTIN_IMAGES
@@ -355,13 +501,23 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				},
 			},
 			(None, None) => Some(Missing::Absent),
-			(None, Some(blob)) => match cx.st.images.acquire(ui, &shown.blob, blob.bytes()) {
-				None => Some(Missing::Undecodable),
-				Some((key, pixels)) => {
-					s.key = Some(key);
-					s.pixels = pixels;
-					None
-				},
+			(None, Some(blob)) => {
+				s.raster = true;
+				match cx.st.images.acquire(&shown.blob, node.id(), blob.shared()) {
+					Acquired::Ready(upload) => {
+						s.key = Some(upload.key);
+						s.pixels = upload.pixels;
+						None
+					},
+					Acquired::Loading { epoch, start } => {
+						s.loading = Some(epoch);
+						if start {
+							poll_image(ui, Rc::downgrade(cx.rc), shown.blob.clone(), epoch);
+						}
+						Some(Missing::Loading)
+					},
+					Acquired::Missing(why) => Some(why),
+				}
 			},
 		};
 		match (s.key, missing) {
@@ -371,7 +527,21 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		}
 		ui.toggle_class(el, "missing", s.key.is_none() && !s.vector);
 		ui.toggle_class(el, "sf-zoom", builtin.is_none() && (s.key.is_some() || s.vector));
+	} else if s.key.is_none() && !s.vector {
+		ui.clear_children(el);
+		let why = if s.loading.is_some() {
+			Missing::Loading
+		} else {
+			Missing::Undecodable
+		};
+		placeholder(ui, el, &shown.alt, why);
 	}
+	size_image(ui, el, s, &shown);
+	s.shown = Some(shown);
+}
+
+/// Applies the latest sizing/name props, whether rendered or completed.
+fn size_image<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState, shown: &Shown) {
 	if s.vector
 		&& let Some(&svg) = ui.children(el).first()
 	{
@@ -408,7 +578,102 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		};
 		ui.set_attr(frame, "alt", name.to_owned());
 	}
-	s.shown = Some(shown);
+}
+
+/// Polls once per frame only while this blob's generation is pending.
+/// A weak view and per-blob generation keep unmount/replacement callbacks
+/// from reviving DOM or uploads.
+fn poll_image<A: HasUi>(ui: &mut Ui<A>, rc: Weak<RefCell<State>>, id: String, epoch: u64) {
+	let delay = if cfg!(target_arch = "wasm32") {
+		0.0
+	} else {
+		16.0
+	};
+	ui.after(delay, move |app: &mut A| {
+		let Some(strong) = rc.upgrade() else { return };
+		let ui = app.ui();
+		let again = match strong.try_borrow_mut() {
+			Err(_) => true,
+			Ok(mut st) => match st.images.complete(ui, &id, epoch) {
+				None => st.images.pending(&id, epoch),
+				Some((result, nodes)) => {
+					land_images(ui, &mut st, &id, epoch, result, nodes);
+					false
+				},
+			},
+		};
+		if again {
+			poll_image(ui, rc, id, epoch);
+		}
+	});
+}
+
+/// Patches only mounted subscribers; no document/subtree replay is needed.
+fn land_images<A: 'static>(
+	ui: &mut Ui<A>,
+	st: &mut State,
+	id: &str,
+	epoch: u64,
+	result: Result<Upload, Missing>,
+	nodes: Vec<String>,
+) {
+	let mut landed = false;
+	for node in nodes {
+		let Some(m) = st.nodes.get_mut(&node) else {
+			st.images.release(ui, id, &node);
+			continue;
+		};
+		let el = m.el;
+		let Some(s) = m
+			.state
+			.as_mut()
+			.and_then(|state| state.downcast_mut::<ImageState>())
+		else {
+			st.images.release(ui, id, &node);
+			continue;
+		};
+		if s.loading != Some(epoch) || s.shown.as_ref().is_none_or(|shown| shown.blob != id) {
+			st.images.release(ui, id, &node);
+			continue;
+		}
+		s.loading = None;
+		ui.clear_children(el);
+		match result {
+			Ok(upload) => {
+				s.key = Some(upload.key);
+				s.pixels = upload.pixels;
+				frame(ui, el, upload.key);
+			},
+			Err(why) => {
+				if why == Missing::Absent {
+					s.raster = false;
+					st.images.release(ui, id, &node);
+				}
+				placeholder(ui, el, &s.shown.as_ref().expect("a pending image is shown").alt, why);
+			},
+		}
+		ui.toggle_class(el, "missing", s.key.is_none());
+		ui.toggle_class(el, "sf-zoom", s.key.is_some());
+		size_image(ui, el, s, s.shown.as_ref().expect("a pending image is shown"));
+		// Fits above an image may depend on its now-known natural height.
+		for ancestor in ui.ancestors(el) {
+			if let Some(id) = ui
+				.node(ancestor)
+				.attr("data-id".into())
+				.and_then(|v| v.text())
+			{
+				st.refit.push(id.into_owned());
+			}
+		}
+		st.dirty = true;
+		landed = true;
+	}
+	if landed {
+		// The host's sync/fit precedes app callbacks. Give its queued
+		// ancestor fits a frame even when this was the final decode.
+		let now = ui.now;
+		ui.wake_at(now);
+	}
 }
 
 /// A wire number as CSS px.
@@ -664,8 +929,18 @@ fn placeholder<A: 'static>(ui: &mut Ui<A>, el: NodeId, alt: &str, why: Missing) 
 	let card = ui.create(Tag::Div);
 	ui.add_class(card, "sf-img-card");
 	ui.set_attr(card, "role", "img");
+	ui.set_attr(
+		card,
+		"aria-busy",
+		if why == Missing::Loading {
+			"true"
+		} else {
+			"false"
+		},
+	);
 	ui.set_attr(card, "title", match why {
 		Missing::Absent => "The image data has not arrived",
+		Missing::Loading => "The image is loading",
 		Missing::Undecodable => "Not an image format Tern can show",
 	});
 	let icon = ui.create(Tag::Span);
@@ -674,24 +949,40 @@ fn placeholder<A: 'static>(ui: &mut Ui<A>, el: NodeId, alt: &str, why: Missing) 
 	ui.append(card, icon);
 	let text = ui.create(Tag::Span);
 	ui.add_class(text, "sf-img-alt");
+	let status = if why == Missing::Loading {
+		"image loading"
+	} else {
+		"image unavailable"
+	};
 	let label = if alt.is_empty() {
-		"Image unavailable"
+		if why == Missing::Loading {
+			"Image loading"
+		} else {
+			"Image unavailable"
+		}
 	} else {
 		alt
 	};
 	ui.append_text(text, label);
 	ui.append(card, text);
 	ui.append(el, card);
-	ui.set_attr(card, "aria-label", format!("{label} (image unavailable)"));
+	ui.set_attr(card, "aria-label", format!("{label} ({status})"));
 }
 
 /// Returns the image's upload reference to the view's idle cache.
 pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
 	if let Some(s) = m.get::<ImageState>()
-		&& s.key.is_some()
+		&& s.raster
 		&& let Some(shown) = &s.shown
 	{
-		st.images.release(ui, &shown.blob);
+		let id = ui
+			.node(m.el)
+			.attr("data-id".into())
+			.and_then(|v| v.text())
+			.map(|id| id.into_owned());
+		if let Some(id) = id {
+			st.images.release(ui, &shown.blob, &id);
+		}
 	}
 }
 
@@ -699,49 +990,195 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
 mod tests {
 	use super::*;
 
-	#[test]
-	fn raster_cache_keeps_shared_images_alive_and_evicts_only_idle_uploads() {
-		let mut png = Vec::new();
-		stencil_image::encode_png(1, 1, &[stencil_ui::color::Rgba8::new(120, 80, 40, 128)], &mut png)
-			.expect("PNG");
-		let decoded = decode(&png).expect("decode");
-		assert_eq!((decoded.0, decoded.1), (1, 1));
-		assert_eq!(decoded.2, [60, 40, 20, 128], "in-place conversion keeps premultiplied alpha");
+	/// Real straight-alpha pixels shared by the cache/job regressions.
+	fn png(width: u32, height: u32) -> Arc<[u8]> {
+		let mut bytes = Vec::new();
+		stencil_image::encode_png(
+			width,
+			height,
+			&vec![stencil_ui::color::Rgba8::new(120, 80, 40, 128); (width * height) as usize],
+			&mut bytes,
+		)
+		.expect("PNG");
+		bytes.into()
+	}
 
+	/// Acquiring a miss never installs an upload, even if its worker finishes.
+	fn queued(cache: &mut ImageCache, id: &str, node: &str, bytes: Arc<[u8]>) -> u64 {
+		let Acquired::Loading { epoch, start: true } = cache.acquire(id, node, bytes) else {
+			panic!("a cache miss queues one job")
+		};
+		epoch
+	}
+
+	/// Waits only in the regression: production callbacks never block.
+	fn complete(cache: &mut ImageCache, ui: &mut Ui<()>, id: &str, epoch: u64) -> Completed {
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		loop {
+			if let Some(completed) = cache.complete(ui, id, epoch) {
+				return completed;
+			}
+			assert!(std::time::Instant::now() < deadline, "decode timed out");
+			std::thread::sleep(std::time::Duration::from_millis(1));
+		}
+	}
+
+	#[test]
+	fn raster_cache_queues_once_shares_pixels_and_evicts_only_idle_uploads() {
+		let png = png(1, 1);
 		let mut ui = Ui::<()>::new();
 		let mut cache = ImageCache::default();
-		let first = cache.acquire(&mut ui, "first", &png).expect("first upload");
-		assert_eq!(cache.acquire(&mut ui, "first", &png), Some(first));
-		cache.release(&mut ui, "first");
-		cache.trim(&mut ui, 0);
+		let epoch = queued(&mut cache, "first", "a", Arc::clone(&png));
+		assert!(ui.images.is_empty(), "a miss does not decode/upload synchronously");
+		assert!(matches!(
+			cache.acquire("first", "b", Arc::clone(&png)),
+			Acquired::Loading { epoch: shared, start: false } if shared == epoch
+		));
+		let (first, users) = complete(&mut cache, &mut ui, "first", epoch);
+		let first = first.expect("first upload");
+		assert_eq!(users.len(), 2);
+		assert_eq!(first.pixels, (1, 1));
 		assert_eq!(
-			cache.acquire(&mut ui, "first", &png),
-			Some(first),
-			"removing one occurrence never invalidates another mounted image"
+			ui.images[&first.key]
+				.pending
+				.as_ref()
+				.expect("pixels")
+				.bytes,
+			[60, 40, 20, 128],
+			"workers preserve premultiplied RGBA8"
 		);
-		cache.release(&mut ui, "first");
-		cache.release(&mut ui, "first");
-		assert_eq!(
-			cache.acquire(&mut ui, "first", &png),
-			Some(first),
-			"scrolling away and back reuses the upload"
-		);
-		cache.release(&mut ui, "first");
+		cache.release(&mut ui, "first", "a");
 		cache.trim(&mut ui, 0);
-		let next = cache
-			.acquire(&mut ui, "first", &png)
-			.expect("evicted image decodes again");
-		assert_ne!(next.0, first.0);
-		cache.release(&mut ui, "first");
+		assert!(matches!(
+			cache.acquire("first", "c", Arc::clone(&png)),
+			Acquired::Ready(upload) if upload.key == first.key
+		));
+		cache.release(&mut ui, "first", "b");
+		cache.release(&mut ui, "first", "c");
+		assert!(matches!(
+			cache.acquire("first", "d", Arc::clone(&png)),
+			Acquired::Ready(upload) if upload.key == first.key
+		));
+		cache.release(&mut ui, "first", "d");
+		cache.trim(&mut ui, 0);
+		assert_eq!(ui.images[&first.key].size, [0, 0]);
+		let epoch = queued(&mut cache, "first", "e", png);
+		let next = complete(&mut cache, &mut ui, "first", epoch)
+			.0
+			.expect("new upload");
+		assert_ne!(next.key, first.key);
+		cache.release(&mut ui, "first", "e");
 		cache.prune(&mut ui, &Surfaces::default());
-		assert_ne!(
-			cache
-				.acquire(&mut ui, "first", &png)
-				.expect("source eviction clears idle upload")
-				.0,
-			next.0
+		assert_eq!(ui.images[&next.key].size, [0, 0]);
+		cache.clear(&mut ui);
+		assert!(cache.entries.is_empty());
+	}
+
+	#[test]
+	fn raster_failures_resolve_once_without_uploading_and_obey_limits() {
+		let mut ui = Ui::<()>::new();
+		let mut cache = ImageCache::default();
+		for (id, bytes) in [
+			("invalid", Arc::<[u8]>::from(&b"\x89PNG\r\n\x1a\ninvalid"[..])),
+			("oversized", png(MAX_SIDE + 1, 1)),
+		] {
+			let epoch = queued(&mut cache, id, "node", Arc::clone(&bytes));
+			assert!(matches!(complete(&mut cache, &mut ui, id, epoch).0, Err(Missing::Undecodable)));
+			assert!(matches!(
+				cache.acquire(id, "node", bytes),
+				Acquired::Missing(Missing::Undecodable)
+			));
+			cache.release(&mut ui, id, "node");
+		}
+		assert!(ui.images.is_empty(), "errors never allocate uploads");
+	}
+
+	#[test]
+	fn raster_unmount_replacement_and_clear_discard_stale_completions() {
+		let mut ui = Ui::<()>::new();
+		let mut cache = ImageCache::default();
+		let bytes = png(2, 1);
+		let old = queued(&mut cache, "same", "node", Arc::clone(&bytes));
+		cache.release(&mut ui, "same", "node");
+		assert!(cache.complete(&mut ui, "same", old).is_none());
+		assert!(!cache.pending("same", old));
+		let new = queued(&mut cache, "same", "node", bytes);
+		assert_ne!(old, new);
+		assert!(cache.complete(&mut ui, "same", old).is_none());
+		let upload = complete(&mut cache, &mut ui, "same", new)
+			.0
+			.expect("replacement");
+		assert_eq!(
+			ui.images
+				.values()
+				.filter(|entry| entry.size != [0, 0])
+				.count(),
+			1
 		);
 		cache.clear(&mut ui);
+		assert_eq!(ui.images[&upload.key].size, [0, 0]);
+		assert!(cache.complete(&mut ui, "same", new).is_none());
+		let pending = queued(&mut cache, "pending", "node", png(1, 1));
+		cache.clear(&mut ui);
+		assert!(cache.complete(&mut ui, "pending", pending).is_none());
+		assert!(cache.entries.is_empty());
+	}
+
+	#[test]
+	fn raster_source_eviction_cancels_pending_pixels_and_can_retry_on_arrival() {
+		let mut ui = Ui::<()>::new();
+		let mut cache = ImageCache::default();
+		let bytes = png(2, 1);
+		let epoch = queued(&mut cache, "source", "node", Arc::clone(&bytes));
+		cache.prune(&mut ui, &Surfaces::default());
+		assert!(matches!(cache.complete(&mut ui, "source", epoch), Some((Err(Missing::Absent), _))));
+		assert!(ui.images.is_empty());
+		cache.release(&mut ui, "source", "node");
+		let replacement = queued(&mut cache, "source", "node", bytes);
+		assert_ne!(replacement, epoch);
+		assert!(
+			complete(&mut cache, &mut ui, "source", replacement)
+				.0
+				.is_ok()
+		);
+
+		// Arrival before the absent callback runs preserves the old pending
+		// subscribers and its already-scheduled generation.
+		let bytes = png(1, 2);
+		let epoch = queued(&mut cache, "race", "old", Arc::clone(&bytes));
+		cache.prune(&mut ui, &Surfaces::default());
+		assert!(matches!(
+			cache.acquire("race", "new", bytes),
+			Acquired::Loading { epoch: same, start: false } if same == epoch
+		));
+		let (upload, users) = complete(&mut cache, &mut ui, "race", epoch);
+		assert!(upload.is_ok());
+		assert_eq!(users.len(), 2);
+		assert_eq!(cache.decoding, 0);
+	}
+
+	#[test]
+	fn raster_idle_cache_bounds_small_image_bookkeeping_too() {
+		let mut ui = Ui::<()>::new();
+		let mut cache = ImageCache::default();
+		for i in 0..=IDLE_IMAGES {
+			let id = format!("image{i}");
+			let epoch = queued(&mut cache, &id, "node", png(u32::try_from(i + 1).expect("small"), 1));
+			assert!(complete(&mut cache, &mut ui, &id, epoch).0.is_ok());
+			cache.release(&mut ui, &id, "node");
+		}
+		assert_eq!(cache.entries.len(), IDLE_IMAGES);
+		assert_eq!(cache.idle.len(), IDLE_IMAGES);
+		assert!(cache.idle_bytes <= IDLE_IMAGE_BYTES);
+		assert_eq!(
+			ui.images
+				.values()
+				.filter(|entry| entry.size != [0, 0])
+				.count(),
+			IDLE_IMAGES
+		);
+		cache.clear(&mut ui);
+		assert!(ui.images.values().all(|entry| entry.size == [0, 0]));
 	}
 
 	#[test]

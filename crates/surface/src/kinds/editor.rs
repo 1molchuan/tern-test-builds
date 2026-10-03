@@ -57,6 +57,7 @@ use stencil_ui::{
 	css::{Property as P, TransformFn},
 	gfx,
 	input::selection_range,
+	paint::client_rect,
 };
 
 use self::markdown::{Look, Preview};
@@ -1076,14 +1077,16 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 	}
 }
 
-/// Keeps the caret in view after layout: the caret line in an `editor`
-/// capped by `maxLines`, the caret column (with a cell of air) in an
-/// `input`.
+/// Nudges a soft-wrapped editor caret before the level's shared layout.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
-	let multi = node.kind() == Kind::Editor;
-	if multi {
+	if node.kind() == Kind::Editor {
 		place_caret(cx.ui, m.state::<Ed>(), cx.st.zoom);
 	}
+}
+
+/// Keeps the laid-out caret in an editor's or input's scroll viewport.
+pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let multi = node.kind() == Kind::Editor;
 	let Some(ed) = m.get::<Ed>() else { return };
 	let (Some(scroll), Some(caret)) = (ed.scroll, ed.caret) else {
 		return;
@@ -1095,7 +1098,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if ui.parent(caret).is_none() {
 		return;
 	}
-	let (c, s) = (ui.rect(caret), ui.rect(scroll));
+	let (c, s) = (client_rect(ui, caret), client_rect(ui, scroll));
 	let at = ui.node(scroll).scroll;
 	let view = ui.client_size(scroll);
 	let content = ui.scroll_size(scroll);
@@ -1124,7 +1127,7 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 	if ui.parent(caret).is_none() {
 		return;
 	}
-	let drawn = ui.rect(caret);
+	let drawn = client_rect(ui, caret);
 	let laid = [drawn.x - ed.nudge[0], drawn.y - ed.nudge[1]];
 	let b = utf16_to_byte(&d.text, ed.selection().0);
 	let nudge = runs(ui, flow, d.text.len())

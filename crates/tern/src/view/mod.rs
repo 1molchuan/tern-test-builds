@@ -23,7 +23,9 @@
 //! closed-beta gate ([`gate`]): signed out, waiting for the browser,
 //! waitlisted or failed, until a Stencil account with Tern access signs in.
 //! Behind it, a desktop window updates itself ([`update`]): a Restart to
-//! update pill in the chrome once a new build is ready.
+//! update pill in the chrome once a new build is ready. At the top right,
+//! a desktop window's assistant ([`carly`], ⇧⌘Space): a glass pill over
+//! the conversation, running on the user's omp.
 //!
 //! State lives in the [`Session`]; handlers call session methods and then
 //! [`Tern::render`], which lets every module sync its DOM from the session
@@ -41,6 +43,8 @@ pub mod board;
 pub mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod caret_list;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod carly;
 pub mod commands;
 pub mod complete;
 mod composer;
@@ -177,6 +181,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("git-refs.css", include_str!("../../styles/git-refs.css")),
 	("git-dialog.css", include_str!("../../styles/git-dialog.css")),
 	("git-prefs.css", include_str!("../../styles/git-prefs.css")),
+	("carly.css", include_str!("../../styles/carly.css")),
 ];
 
 /// Where a clipboard paste waiting for the host goes ([`Tern::paste`]).
@@ -345,6 +350,9 @@ pub struct Tern {
 	/// What the git blocks and the Files pane's git tabs share.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub git:            git::Git,
+	/// Carly, the assistant: her pill, conversation and agent.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub carly:          carly::Carly,
 	/// The window half of this machine's plugins ([`crate::plugins`]).
 	pub plugins:        crate::plugins::Window,
 	/// When the timer re-polling for the plugins' next timer fires
@@ -446,10 +454,14 @@ impl Tern {
 			update: update::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			git,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			carly: carly::Carly::default(),
 			plugins: crate::plugins::Window::default(),
 			plugin_wake: None,
 			plugin_sheets: plugins::Sheets::default(),
 		};
+		#[cfg(not(target_arch = "wasm32"))]
+		app.session.enable_open_routes();
 		// After the app's sheets (plugin CSS cascades over them), before the
 		// keymap is first applied (it layers the plugins' binds).
 		crate::plugins::load(&mut app);
@@ -472,6 +484,8 @@ impl Tern {
 		update::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		git::mount(&mut app);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		carly::mount(&mut app);
 		app.render();
 		app
 	}
@@ -522,6 +536,8 @@ impl Tern {
 		gate::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::sync(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		carly::configure(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		daemon::offer(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -589,6 +605,8 @@ impl Tern {
 		picture::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		update::poll(self);
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		carly::poll(self);
 		match self.session.poll() {
 			Polled::State => self.render(),
 			Polled::Screens => self.render_screens(),

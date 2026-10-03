@@ -97,6 +97,10 @@ use crate::{
 const TOLERANCE_PX: f32 = 0.2;
 /// Largest side of a CPU-rasterized fill or mask, device px.
 const MAX_RASTER_PX: f32 = 4096.0;
+/// Width or height at or below which a path has no area to fill, device px:
+/// tiny-skia's `SCALAR_NEARLY_ZERO`, below which its `fill_path` refuses the
+/// path with a warning.
+const NEARLY_ZERO_PX: f32 = 1.0 / 4096.0;
 
 thread_local! {
 	/// [`apply_mask`]'s buffers, reused across rasters (painting never
@@ -1066,6 +1070,7 @@ fn raster_node(
 		tiny_skia::Color::from_rgba(c.r(), c.g(), c.b(), c.a())
 	};
 	if tag != Tag::Line
+		&& has_area(&sp)
 		&& let Some(c) = solid(Property::Fill, Property::FillOpacity)
 	{
 		let mut paint = tiny_skia::Paint::default();
@@ -1089,6 +1094,14 @@ fn fill_rule(n: &Node) -> tiny_skia::FillRule {
 	} else {
 		tiny_skia::FillRule::Winding
 	}
+}
+
+/// Whether filling `p` (device px) can cover anything: a path nearly zero
+/// wide or tall (a horizontal or vertical line, a point) fills nothing, as in
+/// Chrome and resvg, and tiny-skia refuses it with a warning.
+fn has_area(p: &tiny_skia::Path) -> bool {
+	let b = p.bounds();
+	b.width() > NEARLY_ZERO_PX && b.height() > NEARLY_ZERO_PX
 }
 
 /// The tiny-skia path of `p` (already in device px).
@@ -1278,7 +1291,8 @@ fn slot(node: NodeId, role: u64) -> u64 {
 /// Rasterizes `cx.path` (scene space) as coverage — filled with `rule`, or
 /// stroked with `stroke` (device units, its parameters hashed into
 /// `stroke_key`) — times `mask`, and paints it with `paint`. The raster is
-/// cached per drawing site `slot` and replaced when its content changes.
+/// cached per drawing site `slot` and replaced when its content changes. A
+/// fill without area ([`has_area`]) paints nothing.
 fn raster(
 	cx: &mut Cx<'_, '_>,
 	slot: u64,
@@ -1318,6 +1332,12 @@ fn raster(
 	// Device-space outline relative to the raster origin.
 	let dev = Affine2::from_scale(Vec2::splat(scale)) * Affine2::from_translation(-origin);
 	cx.path.transform(&dev);
+	let Some(sp) = skia_path(&cx.path) else {
+		return;
+	};
+	if stroke.is_none() && !has_area(&sp) {
+		return;
+	}
 	let mut h = FxHasher::default();
 	for seg in &cx.path.segs {
 		std::mem::discriminant(seg).hash(&mut h);
@@ -1341,9 +1361,6 @@ fn raster(
 		origin.y.to_bits().hash(&mut h);
 	}
 	let key = h.finish();
-	let Some(sp) = skia_path(&cx.path) else {
-		return;
-	};
 	let doc = cx.e.doc;
 	let vp = cx.vp;
 	let draw = |pix: &mut tiny_skia::PixmapMut<'_>| {

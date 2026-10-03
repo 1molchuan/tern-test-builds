@@ -517,9 +517,12 @@ impl Session {
 		if host == LOCAL && super::web::DRIVES_PAGES {
 			client.offer_browsers();
 		}
-		// `tern open` in its panes reaches this window's plugin routes.
+		// Only a view that consumes opens takes them away from the daemon's
+		// structure-edit path; a session alone cannot answer relayed calls.
 		#[cfg(not(target_arch = "wasm32"))]
-		client.take_opens();
+		if self.open_routes {
+			client.take_opens();
+		}
 		#[cfg(not(target_arch = "wasm32"))]
 		if host == LOCAL {
 			self.daemon_build = welcome.build;

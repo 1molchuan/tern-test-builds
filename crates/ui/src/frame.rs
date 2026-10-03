@@ -228,6 +228,7 @@ impl Document {
 	/// this, so writers divide window px by it.
 	pub fn current_zoom(&mut self, node: NodeId) -> f32 {
 		self.flush();
+		style::resolve_deferred(self, node);
 		self.nodes[node].style.computed.zoom()
 	}
 }

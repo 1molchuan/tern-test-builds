@@ -72,7 +72,7 @@ pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 }
 
 /// [`hit_test`] over paint order `plan`.
-fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
+pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
 	let name = Atom::new("inert");
 	for item in plan.items.iter().rev() {
 		let Item::Box { node, geo, .. } = *item else {
@@ -343,7 +343,8 @@ mod tests {
 		hit(&doc, 50.0, 50.0);
 		doc.flush();
 		assert_eq!(hit(&doc, 50.0, 50.0), Some(a));
-		doc.style(a).set(P::Transform, TransformFn::translate_x(300.0));
+		doc.style(a)
+			.set(P::Transform, TransformFn::translate_x(300.0));
 		hit(&doc, 50.0, 50.0);
 		doc.flush();
 		assert_eq!(hit(&doc, 50.0, 50.0), Some(b));
@@ -425,7 +426,8 @@ mod tests {
 		up_to_date(&doc);
 		assert_eq!(builds(&doc), built, "scrolling reuses the order");
 
-		doc.style(moved).set(P::Transform, TransformFn::rotate(45.0));
+		doc.style(moved)
+			.set(P::Transform, TransformFn::rotate(45.0));
 		doc.flush();
 		hit(&doc, 30.0, 30.0);
 		up_to_date(&doc);

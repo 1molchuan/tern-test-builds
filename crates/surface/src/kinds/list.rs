@@ -36,6 +36,7 @@ use stencil_term::{Document, Kind, Node, RevealAt};
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui,
 	css::{Length, Property as P},
+	paint::client_rect,
 };
 
 use crate::{
@@ -839,7 +840,6 @@ fn refill<A: HasUi>(cx: &mut Cx<'_, A>, ls: &mut ListState) {
 	let Some(dom) = ls.dom.filter(|_| ls.virt) else {
 		return;
 	};
-	cx.ui.flush();
 	let off = cx.ui.offset_in(dom.spacer, dom.scroller)[1];
 	let (top, bottom) = if ls.own {
 		let top = cx.ui.node(dom.scroller).scroll[1];
@@ -848,7 +848,7 @@ fn refill<A: HasUi>(cx: &mut Cx<'_, A>, ls: &mut ListState) {
 		part
 	} else {
 		// Not in `main`: what of it is inside the window.
-		let r = cx.ui.rect(dom.scroller);
+		let r = client_rect(cx.ui, dom.scroller);
 		let vh = cx.ui.viewport[1];
 		((-r.y).clamp(0.0, r.h), (vh - r.y).clamp(0.0, r.h))
 	};

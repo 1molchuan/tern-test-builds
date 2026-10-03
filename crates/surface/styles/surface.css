@@ -91,7 +91,6 @@
 }
 .sf-pad {
 	flex: none;
-	overflow-anchor: none;
 }
 .sf-hidden {
 	display: none !important;
@@ -113,6 +112,26 @@
 		0 0 0 1px rgba(245, 177, 61, 0.9),
 		0 0 0 4px rgba(245, 177, 61, 0.22);
 	border-radius: 6px;
+}
+/* the host find's current match in text (find.rs): boxes over its lines in an overlay at
+   `main`'s origin, above the blocks; never in the way of the pointer or the chat skins'
+   rules for `main`'s children */
+.sf-region.sf-main > .sf-find {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 0;
+	height: 0;
+	max-width: none;
+	margin: 0;
+	z-index: 1;
+	pointer-events: none;
+}
+.sf-find-mark {
+	position: absolute;
+	border-radius: 3px;
+	background: rgba(245, 177, 61, 0.35);
+	box-shadow: 0 0 0 1px rgba(245, 177, 61, 0.9);
 }
 
 /* ---------- tones */

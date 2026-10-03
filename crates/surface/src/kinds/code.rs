@@ -46,6 +46,7 @@ use stencil_term::Node;
 use stencil_ui::{
 	HasUi, InlineStyle, NodeId, Tag, Ui,
 	css::{Length, Property as P},
+	paint::client_rect,
 };
 
 use crate::{
@@ -630,7 +631,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		None => 0..n,
 		Some((top, bottom)) => {
 			let line = cx.st.line.max(1.0);
-			let off = cx.ui.rect(dom.lines).y - cx.ui.rect(el).y;
+			let off = client_rect(cx.ui, dom.lines).y - client_rect(cx.ui, el).y;
 			#[expect(
 				clippy::cast_possible_truncation,
 				clippy::cast_sign_loss,

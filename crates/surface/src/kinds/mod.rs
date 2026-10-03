@@ -124,11 +124,23 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 }
 
-/// Undoes `node`'s last fit so the next layout measures its whole content;
-/// only text truncation needs it ([`text::unfit`]).
+/// Whether a collapsible node (card, section, tool, agent) is drawn
+/// collapsed; `None` for anything that does not collapse.
+pub fn collapsed(m: &Mounted) -> Option<bool> {
+	match m.kind {
+		Kind::Tool => tool::collapsed(m),
+		Kind::Agent | Kind::Checklist => work::collapsed(m),
+		_ => layout::collapsed(m),
+	}
+}
+
+/// Restores natural text and status widths before the level's shared
+/// measurement.
 pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
-	if node.kind() == Kind::Text {
-		text::unfit(cx, node, m);
+	match node.kind() {
+		Kind::Text => text::unfit(cx, node, m),
+		Kind::Status => chrome::unfit(cx, m),
+		_ => {},
 	}
 }
 
@@ -137,17 +149,27 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	match node.kind() {
 		Kind::Card => layout::fit(cx, node, m),
 		Kind::Text => text::fit(cx, node, m),
-		Kind::Code => code::fit(cx, node, m),
 		Kind::Diff => diff::fit(cx, node, m),
 		Kind::Ansi | Kind::Rows => term::fit(cx, node, m),
 		Kind::Table => data::fit(cx, node, m),
 		Kind::Editor | Kind::Input => editor::fit(cx, node, m),
-		Kind::List => list::fit(cx, node, m),
 		Kind::Status | Kind::Seg => chrome::fit(cx, node, m),
 		Kind::Overlay => overlay::fit(cx, node, m),
 		Kind::Picker => picker::fit(cx, node, m),
 		Kind::Prefs => prefs::fit(cx, node, m),
 		Kind::Tool => tool::fit(cx, node, m),
+		_ => {},
+	}
+}
+
+/// Updates output windows and caret scrolling after the level's fits are laid
+/// out.
+pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	match node.kind() {
+		Kind::Ansi | Kind::Rows => term::settle(cx, m),
+		Kind::Editor | Kind::Input => editor::settle(cx, node, m),
+		Kind::Code => code::fit(cx, node, m),
+		Kind::List => list::fit(cx, node, m),
 		_ => {},
 	}
 }

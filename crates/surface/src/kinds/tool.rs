@@ -592,6 +592,14 @@ fn apply_collapsed<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, collapsed: bool)
 	}
 }
 
+/// Whether a collapsible tool is drawn collapsed; `None` when it does not
+/// collapse.
+pub fn collapsed(m: &Mounted) -> Option<bool> {
+	m.get::<Tool>()
+		.filter(|s| s.collapsible)
+		.map(|s| s.collapsed)
+}
+
 /// Flips the local collapse state (the `toggle` action); `None` when the
 /// tool does not collapse.
 pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<layout::Toggle> {

@@ -23,7 +23,7 @@
 use serde_json::Value;
 use stencil_icons::Icon;
 use stencil_term::Node;
-use stencil_ui::{HasUi, InlineStyle, NodeId, Tag, css::Property as P, gfx};
+use stencil_ui::{HasUi, InlineStyle, NodeId, Tag, css::Property as P, gfx, paint::client_rect};
 
 use crate::{
 	icons,
@@ -323,7 +323,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	// Placed in the layer's CSS px (window px over its zoom), where the card's
 	// `left`/`top` and the constants are.
 	let css = |v: f32| cx.st.css(v);
-	let (lr, ar) = (ui.rect(layer), ui.rect(target));
+	let (lr, ar) = (client_rect(ui, layer), client_rect(ui, target));
 	let mut ar = gfx::Rect { x: css(ar.x - lr.x), y: css(ar.y - lr.y), w: css(ar.w), h: css(ar.h) };
 	if matches!(o.anchor, Some(Anchor::Caret(_))) {
 		ar.x -= CARET_INSET;

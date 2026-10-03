@@ -30,6 +30,7 @@ use stencil_termview::mini::Mini;
 use stencil_ui::{
 	EventKind, HasUi, NodeId, Tag, Ui,
 	css::{Length, Property as P},
+	paint::client_rect,
 };
 
 use crate::{
@@ -90,9 +91,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let Some(mini) = t.mini.as_mut() else { return };
 	mini.set_cell(cx.ui, font, w, h);
 	// The grid is the terminal's, in window px: it undoes the region's zoom.
-	cx.ui
-		.style(mini.root())
-		.set(P::Zoom, cx.st.zoom.recip());
+	cx.ui.style(mini.root()).set(P::Zoom, cx.st.zoom.recip());
 	if rows {
 		let lines: Vec<&str> = p.arr("lines").iter().filter_map(|v| v.as_str()).collect();
 		let cols = p
@@ -250,10 +249,8 @@ const fn font_px(font: f32) -> u16 {
 	px
 }
 
-/// Fits the block: columns from the width, the preview clamp, the tail of a
-/// following block, and the painted window.
+/// Fits columns and preview height; [`settle`] paints the resulting viewport.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
-	let el = m.el;
 	let rows = m.kind == Kind::Rows;
 	let opened = cx.opened(node);
 	let t = m.state::<Term>();
@@ -303,14 +300,27 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			more_note(cx.ui, more, note);
 		}
 	}
-	cx.ui.flush();
+}
+
+/// Paints the output window after all sibling blocks applied their geometry.
+pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
+	let el = m.el;
+	let t = m.state::<Term>();
+	let (Some(mini), Some(clip)) = (t.mini.as_mut(), t.clip) else {
+		return;
+	};
+	let (lines, h) = (mini.lines(), mini.line_height());
+	if h <= 0.0 {
+		return;
+	}
+	let root = mini.root();
 	if t.follow && !t.unpinned && cx.ui.has_class(el, "scroll") {
 		let (client, total) = (cx.ui.client_size(el)[1], cx.ui.scroll_size(el)[1]);
 		cx.ui.set_scroll(el, 0.0, (total - client).max(0.0));
 	}
 	// The visible part of the output, in viewport px: inside the clip, the
 	// block (when it scrolls itself) and the host viewport.
-	let (r, c, e) = (cx.ui.rect(root), cx.ui.rect(clip), cx.ui.rect(el));
+	let (r, c, e) = (client_rect(cx.ui, root), client_rect(cx.ui, clip), client_rect(cx.ui, el));
 	let (mut lo, mut hi) = (r.y.max(c.y).max(e.y), (r.y + r.h).min(c.y + c.h).min(e.y + e.h));
 	if let Some((top, bottom)) = cx.visible_part(el) {
 		lo = lo.max(e.y + top);

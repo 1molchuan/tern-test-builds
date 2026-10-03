@@ -750,7 +750,6 @@
 	min-height: 0;
 	overflow: hidden;
 	transition:
-		max-height 0.32s var(--ease),
 		opacity 0.18s var(--ease),
 		margin 0.32s var(--ease);
 }
@@ -774,7 +773,6 @@
 /* the viewing header's hairline gap is padding, which a zero max-height keeps: it closes too */
 .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.focus'] {
 	transition:
-		max-height 0.32s var(--ease),
 		opacity 0.18s var(--ease),
 		margin 0.32s var(--ease),
 		padding 0.32s var(--ease),

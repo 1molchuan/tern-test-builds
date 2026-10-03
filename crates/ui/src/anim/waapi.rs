@@ -22,6 +22,7 @@ impl Document {
 	/// node's custom properties, and shorthands expand. Composites above CSS
 	/// transitions and animations and above earlier `animate()` calls.
 	pub fn animate(&mut self, node: NodeId, keyframes: Vec<KeyframeSpec>, timing: Timing) -> AnimId {
+		crate::style::resolve_deferred(self, node);
 		let id = AnimId(next_id(&mut self.anim.next_id));
 		let Some(n) = self.nodes.get_mut(node) else {
 			return id;

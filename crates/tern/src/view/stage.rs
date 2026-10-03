@@ -36,9 +36,8 @@ use stencil_kit::{
 use stencil_term::ProgressState;
 use stencil_termview::{Grid, GridMenu, Options};
 use stencil_ui::{
-	Component, Event, EventKind, NodeId, TimerId, WebEvent,
+	Component, Event, EventKind, HiddenStyles, InlineStyle, NodeId, TimerId, WebEvent,
 	anim::{AnimId, Fill, Timing},
-	InlineStyle,
 	css::{Length, Property},
 	gfx, ui,
 };
@@ -866,6 +865,8 @@ fn mount_pane(app: &mut Tern, id: u64) {
 			<div ref=body class="tn-body"/>
 		</section>
 	);
+	// Retained tabs need no descendant style work until they are shown.
+	ui.set_hidden_styles(r.root, HiddenStyles::Deferred);
 	// The grid (or page, or file) first: the card and the veil stack over
 	// it.
 	let body = if let Some(page) = page {
@@ -966,7 +967,14 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		menus::close(app);
 		claim(app, id);
 	});
-	ui.on_capture(r.body, EventKind::FocusIn, move |app: &mut Tern, _| claim(app, id));
+	// Only focus still there claims: a FocusIn queued before a later focus
+	// change (stage::sync following the session) would claim back a pane
+	// focus already left, and the two would trade focus forever.
+	ui.on_capture(r.body, EventKind::FocusIn, move |app: &mut Tern, ev| {
+		if app.ui.focused() == Some(ev.target) {
+			claim(app, id);
+		}
+	});
 	ui.on_capture(r.body, EventKind::WebView, move |app: &mut Tern, ev| {
 		if matches!(ev.web, Some(WebEvent::Focus(true))) {
 			claim(app, id);
@@ -1305,7 +1313,7 @@ pub fn sync(app: &mut Tern) {
 		// ([`fit`]).
 		if let Some(grid) = view.body.grid_mut() {
 			grid.set_options(ui, grid_options);
-			grid.set_font(font);
+			grid.set_font(ui, font);
 			let caption = pane.label();
 			let me = super::surface::PaneCx { id: view.id, focused: on, caption: &caption };
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
@@ -1991,7 +1999,8 @@ fn sync_progress(
 		Some((_, percent)) => percent.min(100),
 		None => 0,
 	};
-	ui.style(bar).set(Property::Width, Length::Percent(f32::from(width)));
+	ui.style(bar)
+		.set(Property::Width, Length::Percent(f32::from(width)));
 }
 
 /// Gives the keyboard back after a transient surface (overlay, popover,
@@ -2262,7 +2271,7 @@ mod tests {
 	use std::sync::Arc;
 
 	use stencil_kit::Select;
-	use stencil_ui::{Component, Ui};
+	use stencil_ui::{Component, InputEvent, Modifiers, Pointer, PointerButton, Ui};
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
@@ -2298,5 +2307,38 @@ mod tests {
 		app.render();
 		deliver(&mut app);
 		assert!(select.is_open(&app.ui), "the options stay open");
+	}
+
+	#[test]
+	fn a_render_while_new_tab_is_pressed_keeps_the_new_tab() {
+		fn ui_of(app: &mut Tern) -> &mut Ui<Tern> {
+			&mut app.ui
+		}
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(Arc::new(|| {}));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		app.ui.update(0.0);
+		deliver(&mut app);
+		let add = app.ui.query_all(".tb-add").expect("parses")[0];
+		let r = app.ui.rect(add);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+
+		// The press focuses ＋; pane output re-renders before the release (a
+		// wake: no frame delivers its events), handing the keys back to the
+		// first tab's grid; the click then opens a tab whose grid takes them.
+		let press = InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods };
+		Ui::handle_input(&mut app, ui_of, press);
+		app.render();
+		Ui::handle_input(&mut app, ui_of, InputEvent::PointerUp { x, y, button, pointer, mods });
+		assert_eq!(app.session.active, 1, "the new tab shows");
+		let pane = app.session.focus_id().expect("the new tab's pane");
+		let Tern { ui, stage, .. } = &mut app;
+		assert!(stage.grid_mut(pane).is_some_and(|g| g.focused(ui)), "its grid has the keys");
+		// The first tab's stale Focus took nothing back: no refocus queued the
+		// next one, the two tabs trading focus every frame.
+		assert!(!Ui::dispatch_pending(&mut app, ui_of), "focus settled");
 	}
 }

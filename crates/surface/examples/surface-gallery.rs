@@ -121,6 +121,13 @@ fn main() {
 			view.sync(&mut app.ui, surface, &env);
 			app.ui.update(now);
 			view.fit(&mut app.ui, surface, &env);
+			if view.pending_images() {
+				settle_images(&mut app, view);
+				// Natural image dimensions can change ancestors' preview fits
+				// and the page height; measure only after the real pixels land.
+				view.sync(&mut app.ui, surface, &env);
+				view.fit(&mut app.ui, surface, &env);
+			}
 			view.tick(&mut app.ui, now + 1_500.0);
 			height = height.max(view.height(&mut app.ui));
 		}
@@ -141,6 +148,16 @@ fn main() {
 		let path = out.join(format!("surface-gallery-{}.png", theme.name()));
 		shoot(&mut app, &gpu, &mut renderer, (WIDTH, h), now, &path);
 		println!("{} (main {height:.0}px): {}", theme.name(), path.display());
+	}
+}
+
+/// Drives actual image completion callbacks before a headless capture.
+fn settle_images(app: &mut App, view: &View) {
+	while view.pending_images() {
+		let now = app.ui.now + 16.0;
+		app.ui.update(now);
+		stencil_ui::run_callbacks(app);
+		std::thread::sleep(std::time::Duration::from_millis(1));
 	}
 }
 

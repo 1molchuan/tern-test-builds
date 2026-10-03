@@ -1291,7 +1291,10 @@ fn typed_inline_writes_compute_with_their_units() {
 	assert_eq!(s.get(Property::Width), &Value::Length(Length::Percent(50.0)));
 	assert_eq!(s.get(Property::LineHeight), &Value::Number(1.5), "unitless stays a number");
 	assert_eq!(s.get(Property::ZIndex), &Value::Integer(3));
-	assert_eq!((s.var("--w"), s.var("--d"), s.var("--name")), (Some("224px"), Some("3"), Some("a b")));
+	assert_eq!(
+		(s.var("--w"), s.var("--d"), s.var("--name")),
+		(Some("224px"), Some("3"), Some("a b"))
+	);
 	doc.style(n).var("--w", Length::Px(9.6));
 	assert_eq!(style(&mut doc, n).var("--w"), Some("9.6px"), "rewritten in place");
 }
@@ -1301,7 +1304,9 @@ fn the_later_inline_declaration_wins() {
 	let mut doc = doc_with("");
 	let body = doc.body();
 	let n = el(&mut doc, body, Tag::Div, "");
-	doc.style(n).set(Property::Top, 3.0).text(Property::Inset, "0");
+	doc.style(n)
+		.set(Property::Top, 3.0)
+		.text(Property::Inset, "0");
 	assert_eq!(px(&style(&mut doc, n), Property::Top), 0.0, "a shorthand replaces the slot");
 
 	doc.set_style(n, "");
@@ -1310,7 +1315,11 @@ fn the_later_inline_declaration_wins() {
 		.text(Property::Inset, "var(--x)")
 		.set(Property::Top, 3.0);
 	let s = style(&mut doc, n);
-	assert_eq!((px(&s, Property::Top), px(&s, Property::Left)), (3.0, 5.0), "a typed longhand beats earlier shorthand text");
+	assert_eq!(
+		(px(&s, Property::Top), px(&s, Property::Left)),
+		(3.0, 5.0),
+		"a typed longhand beats earlier shorthand text"
+	);
 
 	doc.set_style(n, "top: 7px !important");
 	doc.style(n).set(Property::Top, 3.0);
@@ -1341,7 +1350,9 @@ fn unchanged_inline_writes_restyle_nothing() {
 	let body = doc.body();
 	let n = el(&mut doc, body, Tag::Div, "");
 	let writes = |doc: &mut Document, top: f32| {
-		doc.style(n).set(Property::Top, top).var("--x", Length::Px(top));
+		doc.style(n)
+			.set(Property::Top, top)
+			.var("--x", Length::Px(top));
 	};
 	writes(&mut doc, 4.0);
 	restyle(&mut doc);
@@ -1368,6 +1379,426 @@ fn inline_slots_spare_and_recascade_like_text() {
 	assert_eq!(style(&mut doc, plain).font_size(), 30.0);
 	doc.style(own).clear(Property::FontSize);
 	assert_eq!(style(&mut doc, own).font_size(), 30.0);
+}
+
+/// Revealed deferred styles and layout must agree with an eager document,
+/// including generated children and inherited text styles.
+fn assert_same_subtree(a: &Document, an: NodeId, b: &Document, bn: NodeId) {
+	let (a_node, b_node) = (a.node(an), b.node(bn));
+	assert_eq!(a_node.style.computed, b_node.style.computed);
+	assert_eq!(a_node.pseudo, b_node.pseudo);
+	assert_eq!(a.box_size(an), b.box_size(bn));
+	assert_eq!(a_node.layout.has_box, b_node.layout.has_box);
+	assert_eq!(a.children(an).len(), b.children(bn).len());
+	for (&ac, &bc) in a.children(an).iter().zip(b.children(bn)) {
+		assert_same_subtree(a, ac, b, bc);
+	}
+}
+
+#[test]
+fn deferred_warm_hide_show_keeps_clean_descendants_warm() {
+	let mut doc = doc_with(
+		".pane{display:flex}.pane.off{display:none}.changed{padding-left:7px}
+		 .animated{animation:fade 1ms linear both}
+		 @keyframes fade{from{opacity:0}to{opacity:1}}",
+	);
+	let body = doc.body();
+	let pane = el(&mut doc, body, Tag::Div, "pane");
+	let branch = el(&mut doc, pane, Tag::Div, "");
+	let leaves: Vec<_> = (0..128).map(|_| el(&mut doc, branch, Tag::Div, "")).collect();
+	let animated = el(&mut doc, branch, Tag::Div, "animated");
+	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	restyle(&mut doc);
+	doc.now = 2.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+
+	for _ in 0..3 {
+		doc.work_trace = Some(crate::WorkTrace::default());
+		doc.add_class(pane, "off");
+		restyle(&mut doc);
+		assert!(!doc.node(pane).style.cache.deferred_full);
+		doc.remove_class(pane, "off");
+		restyle(&mut doc);
+		let trace = doc.work_trace.take().expect("trace");
+		assert!(leaves.iter().all(|n| !trace.restyled.contains(n)));
+		assert!(!trace.restyled.contains(&branch));
+		assert!(!trace.restyled.contains(&animated), "effect restart needs no selector/cascade replay");
+		assert!(!doc.node(animated).anim.is_empty(), "only the CSS effect restarts");
+		doc.now += 2.0;
+		crate::anim::tick(&mut doc);
+		restyle(&mut doc);
+	}
+
+	// Dirty descendants retain their sparse ancestor path across multiple
+	// hidden passes, without promoting unrelated siblings into a full replay.
+	doc.add_class(pane, "off");
+	restyle(&mut doc);
+	doc.add_class(leaves[3], "changed");
+	restyle(&mut doc);
+	doc.add_class(leaves[7], "changed");
+	restyle(&mut doc);
+	doc.work_trace = Some(crate::WorkTrace::default());
+	doc.remove_class(pane, "off");
+	restyle(&mut doc);
+	let trace = doc.work_trace.take().expect("trace");
+	assert!(trace.restyled.contains(&leaves[3]) && trace.restyled.contains(&leaves[7]));
+	assert!(
+		leaves.iter().enumerate().all(|(i, n)| i == 3 || i == 7 || !trace.restyled.contains(n))
+	);
+	assert_eq!(px(&doc.node(leaves[3]).style.computed, Property::PaddingLeft), 7.0);
+	assert_eq!(px(&doc.node(leaves[7]).style.computed, Property::PaddingLeft), 7.0);
+}
+
+#[test]
+fn deferred_display_demand_and_changed_display_publish_blockification() {
+	let mut doc = doc_with(".pane{display:flex}.pane.off{display:none}.pane.block{display:block}");
+	let body = doc.body();
+	let pane = el(&mut doc, body, Tag::Div, "pane");
+	let inline = el(&mut doc, pane, Tag::Span, "");
+	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	restyle(&mut doc);
+	assert!(doc.node(inline).style.computed.is(Property::Display, Keyword::Block));
+	doc.add_class(pane, "off");
+	restyle(&mut doc);
+	let generation = doc.generation();
+	doc.resolve_styles(inline);
+	assert_eq!(doc.generation(), generation);
+	assert!(doc.node(inline).style.computed.is(Property::Display, Keyword::Inline));
+	doc.remove_class(pane, "off");
+	restyle(&mut doc);
+	assert!(doc.node(inline).style.computed.is(Property::Display, Keyword::Block));
+
+	doc.add_class(pane, "off");
+	restyle(&mut doc);
+	doc.add_class(pane, "block");
+	doc.remove_class(pane, "off");
+	restyle(&mut doc);
+	assert!(doc.node(inline).style.computed.is(Property::Display, Keyword::Inline));
+}
+
+#[test]
+fn deferred_hidden_subtrees_replay_all_invalidation_on_show() {
+	const CSS: &str = ".pane{display:flex;--gap:3px;font-size:10px}
+		.pane.off{display:none}
+		.theme .leaf{padding-left:var(--gap)}
+		.theme [data-k=x]::before{content:'x';margin-left:2px}
+		.row>.leaf:nth-child(even){margin-left:4px}
+		.lead+.leaf{padding-right:5px}
+		.foreign .leaf{margin-top:7px}
+		.leaf{display:block;width:2em;height:10px;min-width:5vw}";
+	let fixture = |defer| {
+		let mut doc = doc_with(CSS);
+		doc.set_viewport(320.0, 240.0, 1.0);
+		let body = doc.body();
+		let scope = el(&mut doc, body, Tag::Div, "");
+		let pane = el(&mut doc, scope, Tag::Div, "pane");
+		let row = el(&mut doc, pane, Tag::Div, "row");
+		let a = el(&mut doc, row, Tag::Div, "leaf");
+		let b = el(&mut doc, row, Tag::Div, "leaf");
+		doc.append_text(b, "inherited");
+		let foreign = el(&mut doc, pane, Tag::Div, "foreign");
+		fillers(&mut doc, pane, 40);
+		doc.set_hidden_styles(pane, if defer { HiddenStyles::Deferred } else { HiddenStyles::Eager });
+		doc.flush();
+		(doc, [scope, pane, row, a, b, foreign])
+	};
+	let (mut eager, e) = fixture(false);
+	let (mut deferred, d) = fixture(true);
+	for (doc, ids) in [(&mut eager, e), (&mut deferred, d)] {
+		doc.add_class(ids[1], "off");
+		doc.flush();
+	}
+	let old = Rc::clone(&deferred.node(d[4]).style.computed);
+	deferred.work_trace = Some(crate::WorkTrace::default());
+	for (doc, ids) in [(&mut eager, e), (&mut deferred, d)] {
+		doc.add_class(ids[0], "theme");
+		doc.set_style(ids[1], "--gap:9px;color:rgb(4,5,6);font-size:20px");
+		doc.add_class(ids[3], "lead");
+		doc.set_attr(ids[4], "data-k", "x");
+		doc.flush();
+	}
+	let trace = deferred.work_trace.take().expect("trace");
+	assert!(!trace.restyled.contains(&d[3]) && !trace.restyled.contains(&d[4]));
+	assert!(Rc::ptr_eq(&old, &deferred.node(d[4]).style.computed));
+	assert!(deferred.node(d[1]).style.cache.deferred);
+	assert!(!deferred.styles.dirty, "hidden work must not keep requesting style passes");
+
+	// More hidden passes: existing descendant flags must not lose later
+	// new nodes, sibling changes, moves, viewport units or sheet replacement.
+	for (doc, ids) in [(&mut eager, e), (&mut deferred, d)] {
+		let added = el(doc, ids[2], Tag::Div, "leaf");
+		doc.append_text(added, "new");
+		doc.append(ids[5], ids[4]);
+		doc.flush();
+		doc.replace_sheet("test.css", &format!("{CSS}.leaf{{margin-bottom:11px}}"));
+		doc.set_viewport(640.0, 480.0, 1.0);
+		doc.flush();
+		doc.set_style(ids[4], "height:17px");
+		doc.flush();
+		assert!(!doc.styles.dirty);
+		doc.remove_class(ids[1], "off");
+		doc.flush();
+	}
+	assert_same_subtree(&eager, e[0], &deferred, d[0]);
+	assert_eq!(px(&deferred.node(d[4]).style.computed, Property::PaddingLeft), 9.0);
+	assert_eq!(px(&deferred.node(d[4]).style.computed, Property::Width), 40.0);
+	assert!(generated(&deferred, d[4], PseudoElement::Before).is_some());
+}
+
+#[test]
+fn deferred_reads_resolve_nested_roots_and_resume_deferral() {
+	let mut doc = doc_with(".off{display:none}.leaf{width:var(--w);height:10px}");
+	doc.set_viewport(300.0, 200.0, 1.0);
+	let body = doc.body();
+	let outer = el(&mut doc, body, Tag::Div, "off");
+	let inner = el(&mut doc, outer, Tag::Div, "off");
+	let leaf = el(&mut doc, inner, Tag::Div, "leaf");
+	doc.set_style(outer, "--w:10px;zoom:2");
+	doc.set_style(inner, "zoom:3");
+	doc.set_hidden_styles(outer, HiddenStyles::Deferred);
+	doc.set_hidden_styles(inner, HiddenStyles::Deferred);
+	doc.flush();
+	assert!(!doc.node(leaf).style.cache.styled);
+	let generation = doc.generation();
+	doc.resolve_styles(leaf);
+	assert_eq!(doc.generation(), generation, "a demand read is not a DOM change");
+	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 60.0);
+	assert!(!doc.node(outer).style.cache.deferred);
+	assert!(!doc.node(inner).style.cache.deferred);
+
+	doc.set_style(outer, "--w:20px;zoom:4");
+	doc.flush();
+	assert!(doc.node(outer).style.cache.deferred);
+	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 60.0);
+	assert_eq!(doc.current_zoom(leaf), 12.0, "measurement samples current hidden inheritance");
+	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 240.0);
+	doc.set_style(outer, "--w:30px;zoom:4");
+	doc.flush();
+	assert!(doc.node(outer).style.cache.deferred, "demand resolution is not a permanent opt-out");
+
+	// A root-wide inspection resolves nested hidden boundaries too.
+	doc.resolve_styles(doc.body());
+	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 360.0);
+}
+
+#[test]
+fn hidden_styles_remain_eager_by_default_and_opt_out_catches_up() {
+	let mut doc = doc_with(".off{display:none}.leaf{width:var(--w)}");
+	let body = doc.body();
+	let pane = el(&mut doc, body, Tag::Div, "off");
+	let leaf = el(&mut doc, pane, Tag::Div, "leaf");
+	doc.set_style(pane, "--w:10px");
+	restyle(&mut doc);
+	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 10.0);
+	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	doc.set_style(pane, "--w:20px");
+	restyle(&mut doc);
+	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 10.0);
+	doc.set_hidden_styles(pane, HiddenStyles::Eager);
+	restyle(&mut doc);
+	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 20.0);
+	assert!(!doc.node(pane).style.cache.deferred);
+	assert!(!doc.styles.dirty);
+}
+
+#[test]
+fn deferred_replay_observes_sibling_ancestors_and_hidden_root_display_changes() {
+	let mut doc = doc_with(
+		".pane.off{display:none}.trigger+.pane .leaf{margin-left:8px}
+		 .empty:empty{display:none}.leaf{width:10px;height:10px}",
+	);
+	let body = doc.body();
+	let sibling = el(&mut doc, body, Tag::Div, "");
+	let pane = el(&mut doc, body, Tag::Div, "pane");
+	let wrap = el(&mut doc, pane, Tag::Div, "");
+	let leaf = el(&mut doc, wrap, Tag::Div, "leaf");
+	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	restyle(&mut doc);
+	doc.add_class(pane, "off");
+	restyle(&mut doc);
+	doc.add_class(sibling, "trigger");
+	restyle(&mut doc);
+	assert_eq!(px(&doc.node(leaf).style.computed, Property::MarginLeft), 0.0);
+	doc.remove_class(pane, "off");
+	restyle(&mut doc);
+	assert_eq!(px(&doc.node(leaf).style.computed, Property::MarginLeft), 8.0);
+
+	let empty = el(&mut doc, body, Tag::Div, "empty");
+	doc.set_hidden_styles(empty, HiddenStyles::Deferred);
+	restyle(&mut doc);
+	assert!(
+		doc.node(empty)
+			.style
+			.computed
+			.is(Property::Display, Keyword::None)
+	);
+	let child = el(&mut doc, empty, Tag::Div, "leaf");
+	restyle(&mut doc);
+	assert!(
+		!doc
+			.node(empty)
+			.style
+			.computed
+			.is(Property::Display, Keyword::None)
+	);
+	assert_eq!(px(&doc.node(child).style.computed, Property::Width), 10.0);
+	doc.remove(child);
+	restyle(&mut doc);
+	assert!(
+		doc.node(empty)
+			.style
+			.computed
+			.is(Property::Display, Keyword::None)
+	);
+}
+
+#[test]
+fn moving_out_of_a_deferred_boundary_replays_ancestors_and_inheritance() {
+	let fixture = |defer| {
+		let mut doc = doc_with(
+			".off{display:none}.source.hot .leaf{margin-left:9px}
+			 .leaf{padding-left:var(--gap);width:2em;height:10px}",
+		);
+		doc.set_viewport(300.0, 200.0, 1.0);
+		let body = doc.body();
+		let source = el(&mut doc, body, Tag::Div, "source");
+		let branch = el(&mut doc, source, Tag::Div, "");
+		let leaf = el(&mut doc, branch, Tag::Div, "leaf");
+		let dest = el(&mut doc, body, Tag::Div, "");
+		doc.set_style(source, "--gap:3px;font-size:10px");
+		doc.set_style(dest, "--gap:13px;font-size:30px");
+		doc.set_hidden_styles(source, if defer { HiddenStyles::Deferred } else { HiddenStyles::Eager });
+		doc.flush();
+		(doc, [source, branch, leaf, dest])
+	};
+	let (mut eager, e) = fixture(false);
+	let (mut deferred, d) = fixture(true);
+	for (doc, ids) in [(&mut eager, e), (&mut deferred, d)] {
+		doc.add_class(ids[0], "off");
+		doc.flush();
+		doc.add_class(ids[0], "hot");
+		doc.set_style(ids[0], "--gap:7px;font-size:20px");
+		doc.flush();
+		doc.lift(ids[1]);
+		doc.append(ids[3], ids[1]);
+		doc.flush();
+	}
+	assert_same_subtree(&eager, e[3], &deferred, d[3]);
+	assert_eq!(px(&deferred.node(d[2]).style.computed, Property::MarginLeft), 0.0);
+	assert_eq!(px(&deferred.node(d[2]).style.computed, Property::PaddingLeft), 13.0);
+	assert_eq!(px(&deferred.node(d[2]).style.computed, Property::Width), 60.0);
+}
+
+#[test]
+fn deferred_hidden_css_fills_and_paused_effects_do_not_block_pruning() {
+	let mut doc = doc_with(
+		".off{display:none}
+		 .leaf{opacity:1;color:rgb(0,0,0);transition:color 1s linear;
+		 animation:fade 100ms linear both}
+		 .leaf.paused{animation-play-state:paused}.leaf.on{color:rgb(255,0,0)}
+		 @keyframes fade{from{opacity:0}to{opacity:1}}",
+	);
+	let body = doc.body();
+	let pane = el(&mut doc, body, Tag::Div, "");
+	let leaf = el(&mut doc, pane, Tag::Div, "leaf");
+	let paused = el(&mut doc, pane, Tag::Div, "leaf paused");
+	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	restyle(&mut doc);
+	doc.now = 150.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	assert!(!doc.node(leaf).anim.is_empty(), "finished CSS fill is still attached");
+	assert!(!doc.node(paused).anim.is_empty(), "paused CSS effect is still attached");
+	doc.add_class(pane, "off");
+	restyle(&mut doc);
+	assert!(doc.node(leaf).anim.is_empty());
+	assert!(doc.node(paused).anim.is_empty());
+	assert!(doc.node(pane).style.cache.deferred);
+	assert!(!doc.styles.dirty);
+
+	doc.work_trace = Some(crate::WorkTrace::default());
+	doc.add_class(leaf, "on");
+	restyle(&mut doc);
+	assert!(
+		!doc
+			.work_trace
+			.take()
+			.expect("trace")
+			.restyled
+			.contains(&leaf),
+		"completed transcript entrance effects must not defeat hidden pruning"
+	);
+	doc.now = 500.0;
+	doc.remove_class(pane, "off");
+	restyle(&mut doc);
+	assert_eq!(doc.node(leaf).style.computed.number(Property::Opacity), Some(0.0));
+	assert_eq!(rgba(doc.node(leaf).style.computed.color(Property::Color))[0], 255);
+	assert!(!doc.node(leaf).anim.animates(Property::Color), "hidden changes do not transition");
+	doc.now = 550.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	assert_eq!(doc.node(leaf).style.computed.number(Property::Opacity), Some(0.5));
+	assert_eq!(doc.node(paused).style.computed.number(Property::Opacity), Some(0.0));
+}
+
+#[test]
+fn deferred_waapi_keeps_time_and_new_keyframes_read_current_hidden_vars() {
+	use crate::anim::{AnimPlayState, Fill, KeyframeSpec, Timing};
+	let mut doc = doc_with(".off{display:none}");
+	let body = doc.body();
+	let pane = el(&mut doc, body, Tag::Div, "");
+	let leaf = el(&mut doc, pane, Tag::Div, "");
+	doc.set_style(pane, "--end:1");
+	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	restyle(&mut doc);
+	let frames = |end: &str| {
+		vec![
+			KeyframeSpec {
+				offset: Some(0.0),
+				props: vec![(Property::Opacity, "0".into())],
+				..KeyframeSpec::default()
+			},
+			KeyframeSpec {
+				offset: Some(1.0),
+				props: vec![(Property::Opacity, end.into())],
+				..KeyframeSpec::default()
+			},
+		]
+	};
+	let timing = Timing { duration: 1000.0, fill: Fill::Forwards, ..Timing::default() };
+	let first = doc.animate(leaf, frames("1"), timing);
+	doc.add_class(pane, "off");
+	restyle(&mut doc);
+	doc.now = 200.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	assert_eq!(doc.anim_state(first), Some(AnimPlayState::Running));
+	doc.set_style(pane, "--end:.8");
+	restyle(&mut doc);
+	let second = doc.animate(leaf, frames("var(--end)"), timing);
+	assert_eq!(doc.node(leaf).style.computed.var("--end"), Some(".8"));
+	doc.now = 700.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	doc.remove_class(pane, "off");
+	restyle(&mut doc);
+	assert_eq!(doc.anim_current_time(first), Some(700.0));
+	assert_eq!(doc.anim_current_time(second), Some(500.0));
+	assert_eq!(doc.anim_state(second), Some(AnimPlayState::Running));
+	assert_eq!(doc.node(leaf).style.computed.number(Property::Opacity), Some(0.4));
+
+	doc.now = 1300.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	assert_eq!(doc.anim_state(second), Some(AnimPlayState::Finished));
+	doc.add_class(pane, "off");
+	restyle(&mut doc);
+	assert!(doc.node(pane).style.cache.deferred, "finished WAAPI fill does not block pruning");
+	assert_eq!(doc.anim_state(second), Some(AnimPlayState::Finished));
+	doc.remove_class(pane, "off");
+	restyle(&mut doc);
+	assert_eq!(doc.node(leaf).style.computed.number(Property::Opacity), Some(0.8));
 }
 
 #[test]

@@ -352,6 +352,9 @@ pub struct Files {
 	pub roots:          Vec<Root>,
 	/// One engine per host in use.
 	backends:           Vec<(HostId, Backend)>,
+	/// The last Opened root in each engine's ordered event stream. Root-relative
+	/// results queued before a switch must not be applied to the new tree.
+	stream_roots:       HashMap<HostId, PathBuf>,
 	/// Tabs pinned to a root (tab id → root).
 	pub pins:           HashMap<u64, RootKey>,
 	/// Resolved projects: a block's directory → its workspace root.
@@ -525,7 +528,7 @@ fn ensure_backend(session: &mut Session, host: HostId) -> bool {
 		};
 		Backend::Remote(client.fs_session())
 	};
-	let shown = session.files.shown;
+	let shown = session.files.backend_shown(host);
 	backend.send(Request::Shown(shown));
 	if session.files.polling {
 		backend.send(Request::Watch(false));
@@ -542,9 +545,7 @@ pub fn set_shown(session: &mut Session, shown: bool) {
 		return;
 	}
 	files.shown = shown;
-	for (_, b) in &files.backends {
-		b.send(Request::Shown(shown));
-	}
+	files.send_visibility();
 }
 
 /// Watches for changes (`true`) or polls shown folders instead.
@@ -654,6 +655,7 @@ pub fn show_root(session: &mut Session, key: RootKey) {
 	files.roots.insert(0, root);
 	files.roots.truncate(KEPT_ROOTS);
 	files.send(key.host, Request::Open { root: key.path, opts });
+	files.send_visibility();
 	files.generation += 1;
 }
 
@@ -764,6 +766,7 @@ pub fn poll(session: &mut Session) -> Option<Vec<Effect>> {
 			.iter()
 			.find(|(h, _)| *h == host)
 			.map(|(_, b)| b);
+		// Opened delimits each root's results, including a warm replay.
 		let events: Vec<Event> = backend
 			.map(|b| std::iter::from_fn(|| b.try_recv()).collect())
 			.unwrap_or_default();
@@ -794,6 +797,25 @@ pub fn poll(session: &mut Session) -> Option<Vec<Effect>> {
 }
 
 impl Files {
+	/// Only the current root's host is visible; other hosts keep their
+	/// watcher briefly but must not poll or run git status in the background.
+	fn send_visibility(&self) {
+		for (host, backend) in &self.backends {
+			backend.send(Request::Shown(self.backend_shown(*host)));
+		}
+	}
+
+	fn backend_shown(&self, host: HostId) -> bool {
+		self.shown && self.root().is_some_and(|r| r.key.host == host)
+	}
+
+	/// Whether root-relative events from this engine belong to the visible tree.
+	fn accepts_stream(&self, host: HostId) -> bool {
+		self.root().is_some_and(|root| {
+			root.key.host == host && self.stream_roots.get(&host) == Some(&root.key.path)
+		})
+	}
+
 	/// Writes the store when it is due.
 	fn persist_tick(&mut self) {
 		if !self.headless {
@@ -823,6 +845,10 @@ fn apply_run(
 	effects: &mut Vec<Effect>,
 ) {
 	let _span = tracing::trace_span!("filetree_listing_batch", host, count = run.len()).entered();
+	if !session.files.accepts_stream(host) {
+		run.clear();
+		return;
+	}
 	if run.len() <= SPLICED_RUN {
 		for event in run.drain(..) {
 			apply(session, host, event, view, Rows::Now, effects);
@@ -940,6 +966,12 @@ fn apply(
 	}
 	if let Event::OpDone { id, outcome } = event {
 		op_done(session, id, outcome, effects);
+		return;
+	}
+	if let Event::Opened { root, .. } = &event {
+		session.files.stream_roots.insert(host, root.clone());
+	}
+	if !session.files.accepts_stream(host) {
 		return;
 	}
 	let files = &mut session.files;
@@ -1630,4 +1662,47 @@ pub fn under_root(root: &Root, host: HostId, path: &Path) -> Option<RelPath> {
 	(root.key.host == host)
 		.then(|| rel_of(&root.key.path, path))
 		.flatten()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn only_the_shown_roots_host_runs_periodic_work() {
+		let mut files = Files::default();
+		files.shown = true;
+		files
+			.roots
+			.push(Root::new(RootKey { host: LOCAL, path: PathBuf::from("/a") }));
+		assert!(files.backend_shown(LOCAL));
+		assert!(!files.backend_shown(LOCAL + 1));
+		files
+			.roots
+			.insert(0, Root::new(RootKey { host: LOCAL + 1, path: PathBuf::from("/b") }));
+		assert!(!files.backend_shown(LOCAL), "switching host hides the previous engine");
+		assert!(files.backend_shown(LOCAL + 1));
+		files.shown = false;
+		assert!(!files.backend_shown(LOCAL));
+		assert!(!files.backend_shown(LOCAL + 1));
+	}
+
+	#[test]
+	fn root_relative_results_wait_for_the_matching_opened_boundary() {
+		let mut files = Files::default();
+		let a = RootKey { host: LOCAL, path: PathBuf::from("/a") };
+		let b = RootKey { host: LOCAL, path: PathBuf::from("/b") };
+		files.roots.push(Root::new(a.clone()));
+		files.stream_roots.insert(LOCAL, a.path.clone());
+		assert!(files.accepts_stream(LOCAL));
+		files.roots.insert(0, Root::new(b.clone()));
+		assert!(!files.accepts_stream(LOCAL), "queued A results cannot update B");
+		files.stream_roots.insert(LOCAL, b.path.clone());
+		assert!(files.accepts_stream(LOCAL));
+		files.roots.swap(0, 1);
+		assert!(!files.accepts_stream(LOCAL), "queued B results cannot update A on rapid return");
+		files.stream_roots.insert(LOCAL, a.path);
+		assert!(files.accepts_stream(LOCAL));
+		assert!(!files.accepts_stream(LOCAL + 1), "another host cannot update this tree");
+	}
 }

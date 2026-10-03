@@ -107,6 +107,10 @@
 //!   "<message>"|signed-in ["<username>"] [picture "<file>"]`: the closed-beta
 //!   gate in that state, as if the window were gated (headless runs never are;
 //!   see [`super::gate::Script`]).
+//! - `carly open|close|new|ask|stream|reply|chip|fail|tool|voice|heard|said|
+//!   alert|context …`: Carly, the assistant, in a state without omp, or one of
+//!   her Tern tools run for real (see [`super::carly::world::Script`];
+//!   desktop); `state.carly` describes her.
 //! - `update idle|checking|downloading <percent>|ready|installed|failed
 //!   "<message>"|unsupported "<message>"`: the auto update in that status, as
 //!   if the updater reported it (a fixed release, 0.2.0 (abcdef0); ready
@@ -237,6 +241,9 @@ pub enum World {
 	/// Auto update: `update …`.
 	#[cfg(not(target_os = "ios"))]
 	Update(super::update::Script),
+	/// Carly: `carly …`.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	Carly(super::carly::world::Script),
 	/// Plugins: `plugins fixtures`, `plugins run <action>`.
 	Plugins(Plugins),
 }
@@ -447,6 +454,8 @@ impl scenario::World for World {
 			"account" => super::gate::Script::parse(&words(a), fixture).map(Self::Account),
 			#[cfg(not(target_os = "ios"))]
 			"update" => super::update::Script::parse(&words(a)).map(Self::Update),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			"carly" => super::carly::world::Script::parse(&words(a)).map(Self::Carly),
 			"plugins" => match words(a).as_slice() {
 				["fixtures"] => Ok(Self::Plugins(Plugins::Fixtures)),
 				["run", action] => Ok(Self::Plugins(Plugins::Run((*action).to_owned()))),
@@ -618,6 +627,8 @@ impl scenario::World for World {
 			Self::Account(script) => return script.run(app),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => return script.run(app),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Carly(script) => return script.run(app),
 			Self::Plugins(Plugins::Fixtures) => {
 				if app.session.attached() {
 					return Err(CommandError::Failed(String::from(
@@ -729,6 +740,8 @@ impl fmt::Display for World {
 			Self::Account(script) => write!(f, "{script}"),
 			#[cfg(not(target_os = "ios"))]
 			Self::Update(script) => write!(f, "{script}"),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			Self::Carly(script) => write!(f, "{script}"),
 			Self::Plugins(Plugins::Fixtures) => write!(f, "plugins fixtures"),
 			Self::Plugins(Plugins::Run(name)) => write!(f, "plugins run {name}"),
 			Self::Plugins(Plugins::Expect(text)) => write!(f, "plugins expect {text:?}"),
@@ -1023,6 +1036,10 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		(
 			"update idle|checking|downloading <percent>|ready|installed|failed|unsupported ...",
 			"the auto update in that status",
+		),
+		(
+			"carly open|close|new|ask|stream|reply|chip|fail|tool|voice|heard|said|alert|context ...",
+			"Carly, the assistant: her states without omp, or one of her Tern tools run for real",
 		),
 		(
 			"plugins fixtures|run <action>|expect \"<text>\"",
@@ -1417,6 +1434,10 @@ impl Tern {
 		#[cfg(not(target_os = "ios"))]
 		{
 			state["update"] = super::update::state(self);
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		{
+			state["carly"] = super::carly::state(self);
 		}
 		state
 	}

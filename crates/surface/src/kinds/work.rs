@@ -776,6 +776,13 @@ fn apply_agent_collapsed<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, collapsed:
 	}
 }
 
+/// Whether a collapsible agent is drawn collapsed; `None` for anything else.
+pub fn collapsed(m: &Mounted) -> Option<bool> {
+	m.get::<Agent>()
+		.filter(|s| s.collapsible)
+		.map(|s| s.collapsed)
+}
+
 /// Flips an agent's local collapse state (the `toggle` action); `None` for
 /// anything else.
 pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<layout::Toggle> {

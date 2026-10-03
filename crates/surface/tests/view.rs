@@ -460,28 +460,58 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 	}
 }
 
-#[test]
-fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
+/// Content-addressed real bytes, sent through the protocol's blob verb.
+fn image_blob(bytes: &[u8]) -> (String, Vec<u8>) {
 	use base64::Engine as _;
 	use sha2::{Digest as _, Sha256};
 
-	let png = |w, h| {
-		let mut bytes = Vec::new();
-		stencil_image::encode_png(
-			w,
-			h,
-			&vec![stencil_ui::color::Rgba8::new(80, 120, 160, 255); (w * h) as usize],
-			&mut bytes,
-		)
-		.expect("PNG");
-		let id = format!("{:x}", Sha256::digest(&bytes));
-		let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-		let wire = format!("\x1b_tsp;b;id={id};mime=image/png;{data}\x1b\\").into_bytes();
-		(id, wire)
-	};
+	let id = format!("{:x}", Sha256::digest(bytes));
+	let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+	let wire = format!("\x1b_tsp;b;id={id};mime=image/png;{data}\x1b\\").into_bytes();
+	(id, wire)
+}
+
+/// A real PNG with the requested dimensions.
+fn image_png(w: u32, h: u32) -> (String, Vec<u8>) {
+	let mut bytes = Vec::new();
+	stencil_image::encode_png(
+		w,
+		h,
+		&vec![stencil_ui::color::Rgba8::new(80, 120, 160, 255); (w * h) as usize],
+		&mut bytes,
+	)
+	.expect("PNG");
+	image_blob(&bytes)
+}
+
+/// Drives actual UI timer wakeups without another protocol/node change.
+fn image_callbacks_until(pane: &mut Pane, done: impl Fn(&Pane) -> bool) {
+	let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+	while !done(pane) {
+		assert!(std::time::Instant::now() < deadline, "image callback timed out");
+		let due = pane
+			.app
+			.ui
+			.next_timer_due()
+			.expect("a pending decode wakes the UI");
+		pane.now = pane.now.max(due);
+		pane.app.ui.update(pane.now);
+		stencil_ui::run_callbacks(&mut pane.app);
+		std::thread::sleep(std::time::Duration::from_millis(1));
+	}
+}
+
+fn image_is_ready(pane: &Pane, id: &str) -> bool {
+	pane
+		.el(id)
+		.is_some_and(|el| pane.app.ui.has_class(el, "sf-zoom"))
+}
+
+#[test]
+fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 	let mut pane = Pane::new();
-	let (wide, wide_wire) = png(2, 1);
-	let (tall, tall_wire) = png(1, 2);
+	let (wide, wide_wire) = image_png(2, 1);
+	let (tall, tall_wire) = image_png(1, 2);
 	let mut blocks = vec![json!({"id": "image", "k": "image", "p": {"blob": wide, "w": 80}})];
 	blocks.extend((0..128).map(
 		|i| json!({"id": format!("padding{i}"), "k": "text", "p": {"text": format!("padding {i}")}}),
@@ -494,6 +524,9 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 	pane.screen.feed(&wide_wire);
 	pane.frame(json!([["set", "image", {"alt": "arrived"}]]));
 	pane.sync(None);
+	assert!(pane.app.ui.has_class(image, "missing"), "the native miss returns before upload");
+	assert!(!pane.app.ui.has_class(image, "sf-zoom"), "loading is not a fake drawn image");
+	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "image"));
 	assert!(!pane.app.ui.has_class(image, "missing"));
 	let frame = pane.app.ui.children(image)[0];
 	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([80.0, 40.0]));
@@ -505,6 +538,7 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 	pane.frame(json!([["set", "image", {"blob": tall, "alt": "replacement"}]]));
 	pane.sync(Some((0.0, 300.0)));
 	let image = pane.el("image").expect("image remounted");
+	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "image"));
 	let frame = pane.app.ui.children(image)[0];
 	assert!(!pane.app.ui.has_class(image, "missing"));
 	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([80.0, 160.0]));
@@ -524,6 +558,152 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 			.px(Property::MaxHeight, 0.0),
 		44.0
 	);
+}
+
+#[test]
+fn raster_completion_uses_latest_props_and_shares_one_upload() {
+	let mut pane = Pane::new();
+	let (blob, wire) = image_png(2, 1);
+	pane.screen.feed(&wire);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "row", "c": [
+		{"id": "a", "k": "image", "p": {"blob": blob, "w": 80}},
+		{"id": "b", "k": "image", "p": {"blob": blob, "w": 40}}
+	]}]]));
+	pane.sync(None);
+	assert!(pane.app.ui.images.is_empty(), "both misses only enqueue");
+	let a = pane.el("a").expect("loading image");
+	let card = pane.app.ui.children(a)[0];
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.node(card)
+			.attr("aria-busy".into())
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("true")
+	);
+	assert!(pane.app.ui.has_class(a, "missing"));
+	assert!(!pane.app.ui.has_class(a, "sf-zoom"));
+	pane.frame(json!([["set", "a", {"w": 120, "alt": "latest name", "max": {"h": "2lines"}}]]));
+	pane.sync(None);
+	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "a") && image_is_ready(pane, "b"));
+	assert_eq!(pane.app.ui.images.len(), 1, "one decode/upload serves both subscribers");
+	let frame = pane.app.ui.children(a)[0];
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([120.0, 60.0]));
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.node(frame)
+			.attr("alt".into())
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("latest name")
+	);
+	pane.app.ui.flush();
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.node(frame)
+			.style
+			.computed
+			.px(Property::MaxHeight, 0.0),
+		34.0
+	);
+	pane.click(a);
+	pane.sync(None);
+	assert!(
+		pane
+			.view
+			.take()
+			.iter()
+			.any(|output| matches!(output, Output::Zoom { at: 0, .. }))
+	);
+
+	let key = *pane.app.ui.images.keys().next().expect("shared upload");
+	pane.frame(json!([["del", "a"], ["del", "b"]]));
+	pane.sync(None);
+	pane.frame(json!([["add", "remount", "main", null,
+		{"id": "remount", "k": "image", "p": {"blob": blob, "w": 60}}
+	]]));
+	pane.sync(None);
+	assert!(image_is_ready(&pane, "remount"), "an idle cache hit draws without waiting");
+	let remount = pane.el("remount").expect("cached remount");
+	let frame = pane.app.ui.children(remount)[0];
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([60.0, 30.0]));
+	assert_eq!(pane.app.ui.images.len(), 1);
+	assert_eq!(pane.app.ui.images[&key].size, [2, 1], "the idle upload is reused");
+}
+
+#[test]
+fn raster_errors_become_truthful_placeholders_without_uploads() {
+	for (blob, wire) in [
+		image_blob(b"\x89PNG\r\n\x1a\nnot a valid PNG"),
+		image_png(stencil_surface::kinds::media::MAX_SIDE + 1, 1),
+	] {
+		let mut pane = Pane::new();
+		pane.screen.feed(&wire);
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "image", "k": "image", "p": {"blob": blob, "alt": "bad image"}}
+		]}]]));
+		pane.sync(None);
+		image_callbacks_until(&mut pane, |pane| {
+			let el = pane.el("image").expect("mounted");
+			let card = pane.app.ui.children(el)[0];
+			pane
+				.app
+				.ui
+				.node(card)
+				.attr("aria-busy".into())
+				.and_then(|v| v.text())
+				.as_deref()
+				== Some("false")
+		});
+		let el = pane.el("image").expect("error card");
+		assert!(pane.app.ui.has_class(el, "missing"));
+		assert!(!pane.app.ui.has_class(el, "sf-zoom"));
+		assert!(pane.app.ui.images.is_empty());
+	}
+}
+
+#[test]
+fn raster_replacement_and_unmount_before_callback_cannot_resurrect_pixels() {
+	let mut pane = Pane::new();
+	let (wide, wide_wire) = image_png(2, 1);
+	let (tall, tall_wire) = image_png(1, 2);
+	pane.screen.feed(&wide_wire);
+	pane.screen.feed(&tall_wire);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "image", "k": "image", "p": {"blob": wide, "w": 80}},
+		{"id": "gone", "k": "image", "p": {"blob": wide}}
+	]}]]));
+	pane.sync(None);
+	pane.frame(json!([["set", "image", {"blob": tall}], ["del", "gone"]]));
+	pane.sync(None);
+	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "image"));
+	assert!(pane.el("gone").is_none());
+	let el = pane.el("image").expect("replacement");
+	let frame = pane.app.ui.children(el)[0];
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([80.0, 160.0]));
+	assert_eq!(pane.app.ui.images.len(), 1, "the abandoned shared decode never uploads");
+
+	// Even a completed worker result must wait for the UI callback: removing
+	// its last subscriber before that callback cannot leave a live upload.
+	let (another, wire) = image_png(3, 1);
+	pane.screen.feed(&wire);
+	pane.frame(
+		json!([["add", "gone", "main", null, {"id": "gone", "k": "image", "p": {"blob": another}}]]),
+	);
+	pane.sync(None);
+	pane.frame(json!([["del", "gone"]]));
+	pane.sync(None);
+	pane.now += 16.0;
+	pane.app.ui.update(pane.now);
+	stencil_ui::run_callbacks(&mut pane.app);
+	assert!(pane.el("gone").is_none());
+	assert_eq!(pane.app.ui.images.len(), 1);
 }
 
 #[test]
@@ -1026,6 +1206,66 @@ fn typing_in_the_dock_leaves_the_transcript_alone() {
 }
 
 #[test]
+fn composer_focus_reverses_height_motion_and_releases_the_draft_cap() {
+	for still in [false, true] {
+		let mut pane = Pane::new();
+		pane.still = still;
+		pane.frame(json!([
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+					{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+						{"id": "ed", "k": "editor", "p": {"text": "first\nsecond", "maxLines": 8}},
+					]},
+					{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+						{"id": "model", "k": "text", "p": {"text": "Opus"}},
+					]},
+				]},
+			]}],
+			["focus", "ed"],
+		]));
+		pane.sync(None);
+		pane.now = 1000.0;
+		pane.app.ui.update(pane.now);
+		pane.sync(None);
+		let line = pane.el("line").expect("composer line");
+		let full = pane.app.ui.box_size(line)[1];
+		assert!(full >= 34.0, "both draft lines fit while focused");
+
+		pane.focused = false;
+		pane.sync(None);
+		pane.now = 1120.0;
+		pane.app.ui.update(pane.now);
+		pane.sync(None);
+		let closing = pane.app.ui.box_size(line)[1];
+		if still {
+			assert!(closing < 0.5, "reduced motion closes immediately");
+		} else {
+			assert!(closing > 0.0 && closing < full, "focus loss glides closed");
+		}
+
+		pane.focused = true;
+		pane.sync(None);
+		let reversed = pane.app.ui.box_size(line)[1];
+		if !still {
+			assert!((reversed - closing).abs() < 0.5, "reversal starts at the drawn height");
+		}
+		pane.now = 1600.0;
+		pane.app.ui.update(pane.now);
+		pane.sync(None);
+		assert!(
+			(pane.app.ui.box_size(line)[1] - full).abs() < 0.5,
+			"refocusing restores the entire draft"
+		);
+		pane.frame(json!([["set", "ed", {"text": "first\nsecond\nthird\nfourth"}]]));
+		pane.sync(None);
+		assert!(
+			pane.app.ui.box_size(line)[1] > full + 20.0,
+			"the landed animation does not cap later typing"
+		);
+	}
+}
+
+#[test]
 fn the_composer_grows_to_contain_wrapped_drafts() {
 	for in_row in [false, true] {
 		let mut pane = Pane::new();
@@ -1482,7 +1722,7 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 	let el = caption(&pane, "n").expect("the caption sits in the composer's bar");
 	assert_eq!(pane.app.ui.text_content(el), "Ack path refactor");
 	assert!(pane.app.ui.has_class(dock, "sf-unfocused"));
-	// Folded: the text line glides shut on the cap the view measured.
+	// The first frame measures new unfocused rows before their fold starts.
 	let line = pane.el("n.line").expect("line drawn");
 	assert!(pane.app.ui.box_size(line)[1] > 0.0, "the line starts from its height");
 	pane.now += 400.0;
@@ -1991,4 +2231,120 @@ fn a_picker_update_does_not_regrow_its_bars() {
 	pane.frame(json!([["set", "pk", {"items": item(0.4)}]]));
 	pane.sync(None);
 	assert!(!pane.app.ui.has_class(fill(&pane), "grow"), "an update jumps to the value");
+}
+
+/// The host find's current match in a view (`stencil_surface::find`).
+mod find {
+	use stencil_surface::find::{Hit, Query};
+	use stencil_ui::{NodeKind, gfx};
+
+	use super::*;
+
+	/// Occurrence `nth` of `query` in node `id`.
+	fn hit(id: &str, query: &str, nth: usize) -> Hit {
+		Hit { id: id.to_owned(), occurrence: Some((Query::new(query).expect("a query"), nth)) }
+	}
+
+	/// The viewport rects of the drawn `div.sf-find-mark`s.
+	fn marks(pane: &mut Pane) -> Vec<gfx::Rect> {
+		let ui = &mut pane.app.ui;
+		let els: Vec<NodeId> = ui
+			.nodes
+			.iter()
+			.filter(|&(id, _)| ui.is_attached(id) && ui.has_class(id, "sf-find-mark"))
+			.map(|(id, _)| id)
+			.collect();
+		els.into_iter().map(|el| ui.rect(el)).collect()
+	}
+
+	/// The drawn text from the left edge of `r` to the end of its text node.
+	fn text_at(pane: &Pane, r: gfx::Rect) -> String {
+		let ui = &pane.app.ui;
+		let at = ui
+			.text_position_at([r.x + 1.0, r.y + r.h / 2.0])
+			.expect("text under the mark");
+		match &ui.node(at.node).kind {
+			NodeKind::Text(text) => text[at.offset..].to_owned(),
+			NodeKind::Element(_) => String::new(),
+		}
+	}
+
+	#[test]
+	fn a_match_deep_in_a_long_answer_is_marked_and_measured_where_it_is() {
+		let mut pane = Pane::new();
+		let mut text: String = (0..30)
+			.map(|i| format!("Paragraph {i} says nothing.\n\n"))
+			.collect();
+		text.push_str("The **needle** sits here, and another needle.");
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "a", "k": "md", "p": {"text": text}},
+		]}]]));
+		pane.sync(None);
+		pane.view.set_hit(&mut pane.app.ui, Some(hit("a", "NEEDLE", 1)));
+		pane.sync(None);
+		let (top, h) = pane.view.hit_offset().expect("measured by the fit");
+		let answer = pane.el("a").expect("answer drawn");
+		let answer = pane.app.ui.rect(answer);
+		assert!(top > answer.h * 0.9 && h < answer.h / 10.0, "{top}+{h} in {answer:?}");
+		let marks = marks(&mut pane);
+		assert_eq!(marks.len(), 1, "one line");
+		assert!(text_at(&pane, marks[0]).starts_with("needle."), "the second occurrence");
+	}
+
+	#[test]
+	fn a_match_in_a_collapsed_tool_opens_it_once() {
+		let mut pane = Pane::new();
+		let output = format!("{}the needle", "line\n".repeat(20));
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "t", "k": "tool", "p": {"name": "bash", "title": "Bash", "status": "done",
+				"collapsible": true, "collapsed": true, "preview": {"lines": 3}, "key": "call-1"}, "c": [
+				{"id": "t.out", "k": "text", "p": {"text": output}},
+			]},
+		]}]]));
+		pane.sync(None);
+		let tool = pane.el("t").expect("tool drawn");
+		assert!(pane.app.ui.has_class(tool, "clamped"), "the needle starts clamped away");
+		pane.view.set_hit(&mut pane.app.ui, Some(hit("t.out", "needle", 0)));
+		pane.sync(None);
+		assert!(!pane.app.ui.has_class(tool, "collapsed"), "the match opens its tool");
+		assert_eq!(pane.view.take(), [Output::Event(
+			json!({"ev": "toggle", "id": "t", "key": "call-1", "collapsed": false, "sf": "s1"})
+		)]);
+		pane.sync(None);
+		let marks = marks(&mut pane);
+		assert_eq!(marks.len(), 1);
+		assert!(text_at(&pane, marks[0]).starts_with("needle"));
+		let shown = pane.app.ui.rect(tool);
+		assert!(marks[0].y + marks[0].h <= shown.y + shown.h, "inside the opened tool");
+		// Folded again by the user, it stays folded for the same match.
+		let head = pane.child(tool, "sf-tool-head");
+		pane.click(head);
+		pane.sync(None);
+		pane.sync(None);
+		assert!(pane.app.ui.has_class(tool, "collapsed"));
+	}
+
+	#[test]
+	fn a_match_virtualized_away_is_marked_once_it_mounts() {
+		let mut pane = Pane::new();
+		let blocks: Vec<Value> = (0..400)
+			.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
+			.collect();
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+		pane.sync(Some((0.0, 300.0)));
+		pane.view.set_hit(&mut pane.app.ui, Some(hit("t399", "block 399", 0)));
+		pane.sync(Some((0.0, 300.0)));
+		assert!(pane.el("t399").is_none());
+		assert_eq!(pane.view.hit_offset(), None, "nothing measured while not drawn");
+		let height = pane.view.height(&mut pane.app.ui);
+		pane.sync(Some((height - 300.0, height)));
+		pane.sync(Some((height - 300.0, height)));
+		let block = pane.el("t399").expect("mounted at the end");
+		let block = pane.app.ui.rect(block);
+		let marks = marks(&mut pane);
+		assert_eq!(marks.len(), 1, "marked once drawn");
+		assert!((marks[0].y - block.y).abs() < 1.0, "{marks:?} on {block:?}");
+		let rect = pane.view.hit_rect(&mut pane.app.ui).expect("measured");
+		assert!((rect.y - marks[0].y).abs() < 0.5, "{rect:?} vs {marks:?}");
+	}
 }

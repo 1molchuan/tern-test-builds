@@ -323,6 +323,7 @@ fn element(doc: &Document, node: NodeId, path: String, nth: String) -> Element {
 /// Every element with a class under `<body>`, in document order. Flushes
 /// style and layout first.
 pub fn elements(doc: &mut Document) -> Vec<Element> {
+	doc.resolve_styles(doc.body());
 	doc.flush();
 	let doc = &*doc;
 	let mut out = Vec::new();
@@ -358,6 +359,9 @@ pub fn elements(doc: &mut Document) -> Vec<Element> {
 
 /// Dumps `nodes` (e.g. selector matches), classless ones included.
 pub fn elements_of(doc: &mut Document, nodes: &[NodeId]) -> Vec<Element> {
+	for &node in nodes {
+		doc.resolve_styles(node);
+	}
 	doc.flush();
 	nodes
 		.iter()
