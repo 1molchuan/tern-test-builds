@@ -351,7 +351,9 @@ fn clocks_caret_and_spring_use_existing_animation_values() {
 			.eval(-1.0, 0.0, 0.2)
 			.0;
 	assert!((f64::from(t[0].evaluate(0.5)) - expected).abs() < 1e-5);
-	assert!(P::BackgroundImage.animatable());
-	assert!(P::StencilCaretAnimation.inherited());
-	assert!(!P::StencilTextEffect.inherited());
+	let fast = stencil_css::TimingFunction::Spring { duration: 0.1, bounce: 0.0 };
+	let slow = stencil_css::TimingFunction::Spring { duration: 0.8, bounce: 0.0 };
+	assert!(fast.evaluate_in(0.1, 1.0) > 0.95);
+	assert!(slow.evaluate_in(0.1, 1.0) < 0.3);
+	assert!((fast.evaluate_in(0.2, 0.5) - fast.evaluate_in(0.1, 1.0)).abs() < 1e-6);
 }

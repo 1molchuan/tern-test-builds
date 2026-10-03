@@ -292,13 +292,13 @@ impl Effect {
 			}
 		});
 		let underlying = track.frames.iter().find_map(|f| f.value.as_ref())?;
-		Some(sample_track(&track.frames, p, underlying))
+		Some(sample_track(&track.frames, p, underlying, self.timing.duration))
 	}
 }
 
 /// Samples a track at iteration progress `p` (Web Animations 1 §"The effect
 /// value of a keyframe effect"); neutral keyframes take `underlying`.
-pub fn sample_track(frames: &[Frame], p: f64, underlying: &Value) -> Value {
+pub fn sample_track(frames: &[Frame], p: f64, underlying: &Value, duration_ms: f64) -> Value {
 	let value = |f: &Frame| f.value.as_ref().unwrap_or(underlying).clone();
 	if frames.len() < 2 {
 		return frames.first().map_or_else(|| underlying.clone(), value);
@@ -314,7 +314,9 @@ pub fn sample_track(frames: &[Frame], p: f64, underlying: &Value) -> Value {
 	} else {
 		1.0
 	};
-	let eased = fa.easing.evaluate(local as f32);
+	let eased = fa
+		.easing
+		.evaluate_in(local as f32, (span * duration_ms / 1000.0) as f32);
 	if eased == 0.0 {
 		return value(fa);
 	}
@@ -410,11 +412,11 @@ pub fn sample(
 			let value = if declared {
 				let mut underlying = underlying.clone();
 				style::zoom_lengths(&mut underlying, zoom.recip());
-				let mut value = sample_track(&track.frames, p, &underlying);
+				let mut value = sample_track(&track.frames, p, &underlying, effect.timing.duration);
 				style::zoom_lengths(&mut value, zoom);
 				value
 			} else {
-				sample_track(&track.frames, p, underlying)
+				sample_track(&track.frames, p, underlying, effect.timing.duration)
 			};
 			match slot {
 				Ok(i) => out[i].1 = value,

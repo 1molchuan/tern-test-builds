@@ -59,7 +59,9 @@ impl TimingFunction {
 	/// `ease-out`.
 	pub const EASE_OUT: Self = Self::CubicBezier(0.0, 0.0, 0.58, 1.0);
 
-	/// Maps input progress `t` to output progress.
+	/// Maps unit progress to output progress; springs use their own response
+	/// interval. Timelines with an independent duration use
+	/// [`Self::evaluate_in`].
 	#[must_use]
 	pub fn evaluate(&self, t: f32) -> f32 {
 		match *self {
@@ -69,18 +71,31 @@ impl TimingFunction {
 					.solve(f64::from(t)) as f32
 			},
 			Self::Steps(steps, position) => evaluate_steps(steps, position, t),
-			Self::Spring { duration, bounce } => {
-				if t <= 0.0 {
-					return 0.0;
-				}
-				if t >= 1.0 {
-					return 1.0;
-				}
-				let spring =
-					crate::physics::SpringParams::from_duration(f64::from(duration), f64::from(bounce));
-				(1.0 + spring.eval(-1.0, 0.0, f64::from(t * duration)).0) as f32
-			},
+			Self::Spring { duration, .. } => self.evaluate_in(t, duration),
 		}
+	}
+}
+
+impl TimingFunction {
+	/// Samples a timeline lasting `seconds`; a spring's response remains
+	/// independent of playback time.
+	#[must_use]
+	pub fn evaluate_in(&self, t: f32, seconds: f32) -> f32 {
+		let Self::Spring { duration, bounce } = *self else {
+			return self.evaluate(t);
+		};
+		if t <= 0.0 {
+			return 0.0;
+		}
+		if t >= 1.0 {
+			return 1.0;
+		}
+		let spring =
+			crate::physics::SpringParams::from_duration(f64::from(duration), f64::from(bounce));
+		(1.0
+			+ spring
+				.eval(-1.0, 0.0, f64::from(t) * f64::from(seconds.max(0.0)))
+				.0) as f32
 	}
 }
 

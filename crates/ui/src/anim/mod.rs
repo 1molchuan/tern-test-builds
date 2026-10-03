@@ -146,6 +146,9 @@ pub struct AnimState {
 	lifted:       Vec<NodeId>,
 	/// Reused subtree walk stack.
 	stack:        Vec<NodeId>,
+	/// Nodes with CSS animations configured while unrendered
+	/// ([`NodeAnim::pending_css`]), awaiting a reveal to start.
+	pending:      FxHashSet<NodeId>,
 	/// [`hide_deferred`]'s answers per walked node: it or an ancestor hides
 	/// ([`crate::style::hidden_boundary_memo`]); cleared every pass, kept for
 	/// its capacity.
@@ -429,6 +432,11 @@ fn update<'k>(
 	let anim = &mut n.anim;
 	let was_hidden = std::mem::replace(&mut anim.hidden, !rendered);
 	anim.pending_css = !rendered && !keyframes::no_animations(new);
+	if anim.pending_css {
+		state.pending.insert(node);
+	} else {
+		state.pending.remove(&node);
+	}
 	if rendered {
 		let old = old.filter(|o| !was_hidden && !o.is(Property::Display, Keyword::None));
 		if let Some(old) = old {
@@ -451,14 +459,7 @@ fn update<'k>(
 pub(crate) fn start_revealed(doc: &mut Document) -> bool {
 	let now = doc.now;
 	let mut stack = std::mem::take(&mut doc.anim.stack);
-	let nodes = &doc.nodes;
-	stack.extend(
-		doc.anim
-			.effect_nodes
-			.iter()
-			.copied()
-			.filter(|&id| nodes.get(id).is_some_and(|n| n.anim.pending_css)),
-	);
+	stack.extend(doc.anim.pending.iter().copied());
 	let mut changed = false;
 	while let Some(node) = stack.pop() {
 		let Some(base) = doc.nodes.get(node).map(|n| Rc::clone(&n.style.base)) else {
@@ -476,10 +477,13 @@ pub(crate) fn start_revealed(doc: &mut Document) -> bool {
 	changed
 }
 
-/// Drops the sparse effect entry when a node is freed.
+/// Drops the sparse effect entries when a node is freed.
 pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 	if anim.indexed {
 		state.effect_nodes.remove(&node);
+	}
+	if anim.pending_css {
+		state.pending.remove(&node);
 	}
 }
 
@@ -490,23 +494,24 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 /// resumes the parked ones where the timeline is and starts the ones never
 /// started ([`crate::style::deferred_animation`]); finished and paused ones
 /// hold their values meanwhile. WAAPI animations keep advancing. Runs on a
-/// restyle while some boundary hides, over only nodes with effects, not once
-/// per hidden pane or clean descendant: effects parked by an earlier pass are
+/// restyle while some boundary hides, over only the nodes it can park (still
+/// sampled, or with CSS animations never started), not once per hidden pane,
+/// clean descendant or filling effect: effects parked by an earlier pass are
 /// skipped, and the walk for a hidden boundary above visits each ancestor
 /// once per pass.
 pub(crate) fn hide_deferred(doc: &mut Document) {
 	let mut stack = std::mem::take(&mut doc.anim.stack);
-	stack.extend(doc.anim.effect_nodes.iter().copied());
+	stack.extend(doc.anim.running.iter().copied());
+	stack.extend(doc.anim.pending.iter().copied());
 	let mut below = std::mem::take(&mut doc.anim.below_hidden);
 	let mut path = std::mem::take(&mut doc.anim.path);
 	below.clear();
 	let mut parked = false;
 	while let Some(node) = stack.pop() {
-		if !doc.nodes.contains_key(node) {
-			doc.anim.effect_nodes.remove(&node);
+		let Some(n) = doc.nodes.get(node) else {
 			continue;
-		}
-		let anim = &doc.nodes[node].anim;
+		};
+		let anim = &n.anim;
 		// Parked by an earlier pass: off the running list, marked for the reveal.
 		if !anim.queued && crate::style::awaits_reveal(&doc.nodes, node) {
 			continue;

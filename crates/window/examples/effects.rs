@@ -15,7 +15,7 @@ use stencil_kit::{
 	motion::{self, FlipRect, Spring, SpringAnimation, SpringCallbacks, SpringRun},
 };
 use stencil_ui::{
-	CaretAnimation, EventKind, HasUi, Key, NodeId, Tag, Ui,
+	AttrValue, CaretAnimation, EventKind, HasUi, Key, NodeId, Tag, Ui,
 	snapshot::{Snapshot, SnapshotPlayback, SnapshotStatus},
 };
 use stencil_window::{
@@ -116,8 +116,8 @@ fn node(ui: &mut Ui<Gallery>, parent: NodeId, tag: Tag, class: &str, text: &str)
 fn button(
 	ui: &mut Ui<Gallery>,
 	parent: NodeId,
-	id: &str,
-	label: &str,
+	id: impl Into<AttrValue>,
+	label: &'static str,
 	action: impl Fn(&mut Gallery) + 'static,
 ) -> NodeId {
 	let n = node(ui, parent, Tag::Button, "btn sm", label);
@@ -214,7 +214,7 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	);
 	ui.add_class(snapshot_stage, "fx-snapshot-stage");
 	for kind in ["fade", "blur", "wipe", "genie", "poof", "mirror"] {
-		button(&mut ui, t, &format!("snapshot-{kind}"), kind, move |a| a.capture(kind));
+		button(&mut ui, t, format!("snapshot-{kind}"), kind, move |a| a.capture(kind));
 	}
 	button(&mut ui, t, "filter-warp", "Warp", |a| a.start("warp"));
 	button(&mut ui, t, "filter-dissolve", "Dust", |a| a.start("dissolve"));
@@ -298,7 +298,7 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 		("Living color", "living"),
 		("Rim glow", "rim"),
 	] {
-		button(&mut ui, footer, &format!("effect-{kind}"), label, move |a| a.start(kind));
+		button(&mut ui, footer, format!("effect-{kind}"), label, move |a| a.start(kind));
 	}
 	let caret_input = node(&mut ui, footer, Tag::Input, "fx-caret", "");
 	for (name, value) in [

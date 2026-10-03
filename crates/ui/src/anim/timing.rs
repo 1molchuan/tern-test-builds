@@ -150,6 +150,10 @@ impl Timing {
 			Direction::AlternateReverse => odd,
 		};
 		let directed = if forwards { simple } else { 1.0 - simple };
-		Some(f64::from(self.easing.evaluate(directed as f32)))
+		Some(f64::from(
+			self
+				.easing
+				.evaluate_in(directed as f32, (self.duration / 1000.0) as f32),
+		))
 	}
 }
