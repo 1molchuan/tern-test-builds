@@ -1371,7 +1371,9 @@ impl Command {
 			},
 			Self::Equalize => {
 				let floor = super::stage::floor(app);
-				app.session.equalize(floor);
+				if let Some(id) = app.session.tab().map(|t| t.id) {
+					app.session.equalize(id, floor);
+				}
 			},
 			Self::NextPane => s.focus_cycle(1),
 			Self::PrevPane => s.focus_cycle(-1),

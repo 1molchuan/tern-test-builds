@@ -82,7 +82,7 @@ Storage](io.md#timers-and-time).
 
 | Method | Returns |
 | --- | --- |
-| `cx.session:panes()` | Every pane in a tab: `{pane, cwd, program, title}` each (`cwd` is `""` when unknown). |
+| `cx.session:panes()` | Every pane in a tab: `{pane, cwd, program, title, busy}` each (`cwd` is `""` when unknown; `busy` reports a running shell-integrated command). |
 | `cx.session:tabs()` | Every tab: `{id, name?, cwd, program, title, panes, busy}`, describing each tab's focused pane. |
 | `cx.session:focused()` | The focused pane's id, or `nil`. |
 | `cx.session:resolve(spec)` | The pane `spec` names, or `nil`. |
