@@ -322,6 +322,7 @@
 	z-index: 4;
 	width: 14px;
 	pointer-events: none;
+	visibility: hidden;
 	opacity: 0;
 	cursor: default;
 	transition: opacity 0.35s var(--ease);
@@ -336,6 +337,7 @@
 	}
 	&.has {
 		pointer-events: auto;
+		visibility: visible;
 	}
 	&.on,
 	&:hover,
@@ -371,7 +373,7 @@
    stays on the track while the content scrolls; the one being read (.on)
    is lit and longer, the hovered one longest and names itself (title).
    The thumb becomes a soft lens over them, fading as the bar does */
-.tv-bar.marked {
+.tv-bar.has.marked {
 	opacity: 1;
 	.tv-thumb {
 		right: 2px;

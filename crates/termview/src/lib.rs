@@ -1532,7 +1532,7 @@ impl Grid {
 			}
 			self.up = up;
 		}
-		self.sync_bar(ui, term, docked);
+		self.sync_bar(ui, term.screen(), docked);
 		let rows = i64::from(term.screen().rows());
 		let shown = self.hit.and_then(|(r, c, n)| {
 			let row = r.checked_add(offset)?;
@@ -2135,8 +2135,12 @@ impl Grid {
 	/// blocks reveal it themselves). The track is measured as last laid
 	/// out, with the dock it was laid out for (`docked`, [`Grid::docked`]),
 	/// even before the bar shows, so revealing it needs no layout pass.
-	fn sync_bar<A: 'static>(&mut self, ui: &mut Ui<A>, term: &Terminal, docked: Option<Docked>) {
-		let screen = term.screen();
+	fn sync_bar<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		screen: &stencil_term::Screen,
+		docked: Option<Docked>,
+	) {
 		let (offset, history) = (screen.display_offset(), screen.history_len());
 		if !self.layout.segmented()
 			&& let Some((was_offset, was_history)) = self.scrolled
@@ -2153,6 +2157,17 @@ impl Grid {
 		let shown = total > self.view_h && !screen.alt_screen();
 		ui.toggle_class(self.bar, "has", shown);
 		if !shown {
+			for el in self.ticks.drain(..) {
+				ui.remove(el);
+			}
+			self.tick_at.clear();
+			self.reading = None;
+			self.bar_geo = None;
+			self.grab = None;
+			self.bar_until = 0.0;
+			ui.remove_class(self.bar, "drag");
+			ui.remove_class(self.bar, "marked");
+			ui.remove_class(self.bar, "on");
 			return;
 		}
 		// The track stays laid out while invisible. A dock this draw moved
@@ -3378,6 +3393,81 @@ mod tests {
 		let (name, css) = SHEET;
 		let (_, errors) = stencil_ui::css::parse_stylesheet(css, name);
 		assert!(errors.is_empty(), "{name}: {errors:?}");
+	}
+
+	struct BarApp {
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for BarApp {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl TermHost for BarApp {
+		fn grid(&mut self, _id: u64) -> Option<GridMut<'_, Self>> {
+			panic!("scrollbar test does not dispatch grid input")
+		}
+
+		fn grid_menu(&mut self, _id: u64, _menu: GridMenu) {
+			panic!("scrollbar test does not open menus")
+		}
+
+		fn open_url(&mut self, _id: u64, _url: &str, _mods: Modifiers) {
+			panic!("scrollbar test does not open links")
+		}
+	}
+
+	#[test]
+	fn minimap_and_thumb_reset_when_overflow_ends_or_alt_screen_starts() {
+		for alternate in [false, true] {
+			let mut ui = Ui::<BarApp>::new();
+			ui.add_sheet(SHEET.0, SHEET.1);
+			ui.set_viewport(800.0, 600.0, 1.0);
+			let body = ui.body();
+			let mut grid = Grid::mount(&mut ui, body, 1);
+			ui.set_style(grid.root(), "width:800px;height:600px");
+			let mut screen = stencil_term::Screen::new(80, 24);
+			let key = SurfaceId::new(1).unwrap();
+			grid.block(&mut ui, key);
+			grid.set_marks(key, vec![Mark { top: 20.0, label: Rc::from("prompt") }]);
+			grid.anchors.push((0, key));
+			grid.layout = Layout::new(20.0, 0, 24, &[Span { row: 0, h: 1200.0 }], &[]);
+			grid.view_h = 600.0;
+			ui.update(0.0);
+			grid.show_bar(&mut ui);
+			grid.sync_bar(&mut ui, &screen, None);
+			assert_eq!(grid.ticks.len(), 1);
+			assert!(grid.bar_geo.is_some());
+			if alternate {
+				screen.feed(b"\x1b[?1049h");
+			} else {
+				grid.layout = Layout::new(20.0, 0, 24, &[], &[]);
+			}
+			grid.sync_bar(&mut ui, &screen, None);
+			assert!(grid.ticks.is_empty());
+			assert!(grid.tick_at.is_empty());
+			assert_eq!(grid.reading, None);
+			assert_eq!(grid.bar_geo, None);
+			assert_eq!(grid.bar_until, 0.0);
+			assert!(!ui.has_class(grid.bar, "has"));
+			assert!(!ui.has_class(grid.bar, "marked"));
+			assert!(!ui.has_class(grid.bar, "on"));
+			ui.flush();
+			assert_eq!(
+				ui.node(grid.bar).style.computed.keyword(P::Visibility),
+				Some(stencil_ui::css::Keyword::Hidden)
+			);
+			// Returning to overflow rebuilds live marks and thumb geometry.
+			if alternate {
+				screen.feed(b"\x1b[?1049l");
+			}
+			grid.layout = Layout::new(20.0, 0, 24, &[Span { row: 0, h: 1200.0 }], &[]);
+			grid.sync_bar(&mut ui, &screen, None);
+			assert_eq!(grid.ticks.len(), 1);
+			assert!(grid.bar_geo.is_some());
+		}
 	}
 
 	#[test]
