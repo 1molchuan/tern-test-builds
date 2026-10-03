@@ -4,7 +4,7 @@
 //! matching [`Host`](crate::Host) methods and events.
 //!
 //! Accessibility preferences are queried at window attach and observed on
-//! change: macOS uses NSWorkspace and iOS uses UIKit for all four signals;
+//! change: macOS uses `NSWorkspace` and iOS uses `UIKit` for all four signals;
 //! browsers use matchMedia for motion, transparency and contrast (no standard
 //! Differentiate Without Color signal). Windows uses client-area animation,
 //! High Contrast and Transparency Effects settings, but exposes no separate

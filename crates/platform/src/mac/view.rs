@@ -708,8 +708,9 @@ define_class!(
 		fn accessibility_changed(&self, _notification: &NSNotification) {
 			let workspace = NSWorkspace::sharedWorkspace();
 			let iv = self.ivars();
-			let settings: [(&Cell<bool>, bool, fn(bool) -> Event); 4] = [
-				(&iv.reduce_motion, workspace.accessibilityDisplayShouldReduceMotion(), Event::ReduceMotion),
+			let motion: fn(bool) -> Event = Event::ReduceMotion;
+			let settings = [
+				(&iv.reduce_motion, workspace.accessibilityDisplayShouldReduceMotion(), motion),
 				(&iv.reduce_transparency, workspace.accessibilityDisplayShouldReduceTransparency(), Event::ReduceTransparency),
 				(&iv.increase_contrast, workspace.accessibilityDisplayShouldIncreaseContrast(), Event::IncreaseContrast),
 				(&iv.differentiate_without_color, workspace.accessibilityDisplayShouldDifferentiateWithoutColor(), Event::DifferentiateWithoutColor),
