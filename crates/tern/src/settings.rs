@@ -982,6 +982,10 @@ pub struct Settings {
 	/// views (Settings › Git).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	pub git:                  stencil_git::settings::GitSettings,
+	/// Kick off to cloud: the machine size, the GitHub sign-in, which
+	/// ignored files travel (Settings › Hosts › Cloud).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	pub cloud:                cloud::CloudSettings,
 	/// SQLite blocks: DB Browser for SQLite's preferences and the recent
 	/// databases (Settings › Databases).
 	pub sqlite:               sqlite::SqliteSettings,
@@ -1196,6 +1200,8 @@ impl Default for Settings {
 			file_tree: FileTreeSettings::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 			git: stencil_git::settings::GitSettings::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			cloud: cloud::CloudSettings::default(),
 			sqlite: sqlite::SqliteSettings::default(),
 			notebook: notebook::NotebookSettings::default(),
 			carly: carly::CarlySettings::default(),
@@ -1299,12 +1305,6 @@ impl Settings {
 			}
 			Self::default()
 		});
-		settings.font_size = settings.font_size.clamp(FONT_RANGE.0, FONT_RANGE.1);
-		settings.opacity = settings.opacity.min(100);
-		settings.blur = settings.blur.min(MAX_BLUR);
-		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
-		settings.file_tree.width = settings
-			.file_tree
 		settings.clamp();
 		settings
 	}
@@ -1312,6 +1312,12 @@ impl Settings {
 	/// Keeps preferences within the same bounds used when loading settings.
 	pub fn clamp(&mut self) {
 		let settings = self;
+		settings.font_size = settings.font_size.clamp(FONT_RANGE.0, FONT_RANGE.1);
+		settings.opacity = settings.opacity.min(100);
+		settings.blur = settings.blur.min(MAX_BLUR);
+		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
+		settings.file_tree.width = settings
+			.file_tree
 			.width
 			.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH);
 		settings.frame_latency = settings.frame_latency.clamp(1, MAX_FRAME_LATENCY);
@@ -1376,6 +1382,8 @@ pub fn flush() {
 }
 
 pub mod carly;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod cloud;
 pub mod notebook;
 pub mod sqlite;
 #[cfg(not(target_arch = "wasm32"))]
