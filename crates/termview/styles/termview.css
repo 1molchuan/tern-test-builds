@@ -101,8 +101,9 @@
 /* ---------- surface hosts (Tern Surface Protocol): blocks drawn in their
    anchor rows' place (the grid sets top; height is the content's), the live
    surface's dock pinned to the bottom, overlays over the pane, and a
-   screen-mode surface covering it. The blocks end above the dock, or a
-   fading band into it (Grid::set_underlap: bottom and mask-image): the grid
+   screen-mode surface covering it. The blocks end above the dock, or run
+   on under it to its floor and fade out above that (Grid::set_underlap,
+   Grid::set_floor: bottom and mask-image): the grid
    sets them inline (and --tv-dock-h on the back pill), never a custom
    property on .tv, which every block would inherit */
 .tv-blocks {

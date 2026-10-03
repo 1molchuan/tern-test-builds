@@ -351,6 +351,7 @@ impl Views {
 			.filter(|surface| surface.mode() != SurfaceMode::Screen)
 			.last()
 			.map(|surface| surface.key());
+		let mut floor = None;
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surface.mode() == SurfaceMode::Screen;
@@ -384,12 +385,17 @@ impl Views {
 			if !cover {
 				grid.set_ruler(key, &m.view.ruler());
 			}
+			// The live inline surface's composer floors the pane's dock.
+			if tail == Some(key) {
+				floor = m.view.floor(ui, surface);
+			}
 			m.remark |= drawn;
 			changed |= drawn;
 			for (_, copy) in &mut m.copies {
 				copy.sync(ui, surface, &env);
 			}
 		}
+		grid.set_floor(floor);
 		changed
 	}
 

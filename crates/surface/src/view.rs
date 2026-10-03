@@ -262,11 +262,14 @@ impl Chat {
 		}
 	}
 
-	/// How far the transcript runs on under the dock, fading out (px): the
-	/// band this style's sheet keeps clear at the dock's top (its
-	/// `.sf-dock` padding), so messages slide under the composer instead of
-	/// ending at a hard edge above it. `None`: the transcript ends at the
-	/// dock (Console's flush prompt line).
+	/// The band the transcript fades out across above the composer (px):
+	/// it runs on under the dock, behind the rows floating over the
+	/// composer (HUD, queue, working row), down to the composer's column
+	/// ([`View::floor`]), instead of ending at a hard edge above the dock.
+	/// This style's sheet keeps that band clear at the dock's top (its
+	/// `.sf-dock` padding) for a dock with nothing over the composer.
+	/// `None`: the transcript ends at the dock (Console's flush prompt
+	/// line).
 	pub const fn underlap(self) -> Option<f32> {
 		match self {
 			Self::Reader => Some(24.0),
@@ -1397,6 +1400,18 @@ impl View {
 		self.st.borrow().images.pending_images()
 	}
 
+	/// The dock's child holding omp's composer (its column, or the strip a
+	/// chat style lays it on) as drawn: the transcript running on under
+	/// the dock ends at its top ([`stencil_termview::Grid::set_floor`],
+	/// [`Chat::underlap`]). `None` while omp shows no composer.
+	pub fn floor<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> Option<NodeId> {
+		let st = self.st.borrow();
+		let dock = st.regions[1];
+		let el = st.nodes.get(composer_node(surface.doc())?.id())?.el;
+		ui.inclusive_ancestors(el)
+			.find(|&a| ui.parent(a) == Some(dock))
+	}
+
 	/// The natural height of `main` (px, after layout).
 	pub fn height<A: 'static>(&self, ui: &mut Ui<A>) -> f32 {
 		let main = self.st.borrow().regions[0];
@@ -1865,11 +1880,15 @@ fn find<'d>(doc: &'d Document, root: &'d Node, want: impl Fn(&Node) -> bool) -> 
 	None
 }
 
-/// The dock's composer (omp's `omp.editor*` column) as drawn.
+/// The dock's composer column (omp's `omp.editor*`) node in `doc`, if omp
+/// shows one.
+fn composer_node(doc: &Document) -> Option<&Node> {
+	find_role(doc, doc.get("dock")?, |r| r.starts_with("omp.editor"))
+}
+
+/// The dock's composer ([`composer_node`]) as drawn.
 fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
-	let doc = cx.doc();
-	let node = find_role(doc, doc.get("dock")?, |r| r.starts_with("omp.editor"))?;
-	Some(cx.st.nodes.get(node.id())?.el)
+	Some(cx.st.nodes.get(composer_node(cx.doc())?.id())?.el)
 }
 
 /// Whether native editing may take `op` from the program, whichever editor
@@ -2081,7 +2100,7 @@ fn draft(doc: &Document, col: &Node) -> String {
 /// DOM changed.
 fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let name = cx.env.caption;
-	let col = composer_col(cx);
+	let col = composer_node(cx.doc());
 	let draft = col.map(|col| draft(cx.doc(), col)).unwrap_or_default();
 	let host = col
 		.filter(|_| !name.is_empty() || !draft.is_empty())
@@ -2120,7 +2139,7 @@ fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// the dock's composer bar, for chat styles that draw the bar as a status
 /// strip led by it (Console); others hide it. True when the DOM changed.
 fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let host = composer_col(cx).and_then(|col| bar_el(cx, col));
+	let host = composer_node(cx.doc()).and_then(|col| bar_el(cx, col));
 	let old = cx.st.brand.take().filter(|&el| cx.ui.contains(el));
 	let Some(host) = host else {
 		let Some(old) = old else {
@@ -2144,13 +2163,6 @@ fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	}
 	cx.st.brand = Some(el);
 	moved
-}
-
-/// The dock's composer column (`omp.editor*`) node, if omp shows one
-/// ([`composer`] is its drawn element).
-fn composer_col<'a, A: HasUi>(cx: &Cx<'a, A>) -> Option<&'a Node> {
-	let doc = cx.doc();
-	find_role(doc, doc.get("dock")?, |r| r.starts_with("omp.editor"))
 }
 
 /// The drawn element of composer column `col`'s bar (`omp.composer.bar`).

@@ -58,6 +58,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Fixed scrolling up a long omp chat snapping back down to the end: messages coming into view at their real height (taller or shorter than guessed) no longer move what you are reading, and resizing the pane keeps you on the same message
 - Fixed clicking into another pane sometimes leaving it unfocused, so keys and ⌘W still went to the pane you came from: clicking a video, PDF or audio file or a notebook's interactive output, or right-clicking an item in omp's transcript, now focuses its pane, as does tabbing into a block
 - Fixed bursts of `empty paths and horizontal/vertical lines cannot be filled` warnings in the terminal Tern was launched from, most often when opening the task manager: shapes with no area to fill (a straight line, or a meter's trace with only its first sample) are now skipped instead of handed to the rasterizer
+- Fixed omp's transcript disappearing above the HUD pills (jobs, todos, agents) when scrolled back; it now runs on behind the pills and the working row and fades out just above the composer
 
 ## 0.3.1
 

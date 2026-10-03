@@ -531,8 +531,9 @@
 
 /* ---------- dock: quiet rows over a 736px glass composer, a mono footer under it;
    whatever else omp docks (a pending diff, a live tool) sits on the measure too.
-   Its top 24px stay clear: the transcript slides under and fades out there
-   (Chat::underlap) */
+   The transcript slides on under the rows over the composer and fades out
+   in the 24px above it, which the dock's top keeps clear when nothing floats
+   there (Chat::underlap) */
 .sf-chat-reader.sf-dock {
 	padding-top: 24px;
 }

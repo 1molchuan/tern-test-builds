@@ -644,8 +644,9 @@
    pane, its bottom bar the toolbar; what omp docks above it (the working
    row, queued prompts, HUD pills) stays on the transcript's surface, in
    the rail's column, the working row's spinner as its node on the rail.
-   The transcript slides under the dock's top 20px and fades out there
-   (Chat::underlap) */
+   The transcript slides on under the rows over the paper and fades out in
+   the 20px above it, which the dock's top keeps clear when nothing floats
+   there (Chat::underlap) */
 .sf-chat-spine.sf-dock {
 	--sp-pad: max(16px, min(40px, 4%));
 	--sp-side: max(calc(var(--sp-pad) + var(--tv-px, 0px)), calc(50% - 420px));
