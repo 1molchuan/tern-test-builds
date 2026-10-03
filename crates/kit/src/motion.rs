@@ -1,6 +1,7 @@
-//! Motion helpers shared by every animated surface: a WAAPI keyframe builder,
-//! the page's damped spring (`step`, `springAnimate`, index.html
-//! L2037-2052) and the droplet stretch built on it ([`droplet`]).
+//! Motion helpers shared by every animated surface: analytic springs,
+//! interruptible follow, shape-correct FLIP, and document-time completion.
+//! [`SpringAnimation`] supplies modern duration/bounce presets; [`Follow`]
+//! drives trailing motion and bounded acceleration squash without layout.
 //!
 //! # Example
 //! ```ignore
@@ -25,6 +26,13 @@ use stencil_ui::{
 use crate::js::{clamp, fixed, js_num, js_round};
 
 pub mod fling;
+mod follow;
+mod run;
+mod shape;
+
+pub use follow::{Follow, FollowParams, FollowSample, SquashStretch};
+pub use run::{SpringAnimation, SpringCallbacks, SpringRun};
+pub use shape::{FlipGeometry, FlipRect, flip_morph_spring};
 
 /// One WAAPI keyframe under construction; converts into [`KeyframeSpec`].
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -89,20 +97,16 @@ impl Spring {
 		Self { x, v: 0.0 }
 	}
 
-	/// Advances `dt` seconds toward `target` with stiffness `k` and damping
-	/// `c`, in explicit Euler substeps of at most 1/240 s (`step`).
+	/// Advances `dt` seconds toward `target` using [`fling::SpringParams`]'s
+	/// analytic solution. Retargeting preserves position and velocity; long
+	/// frames do not require integration substeps.
 	pub fn step(&mut self, target: f64, k: f64, c: f64, dt: f64) {
-		#[expect(
-			clippy::cast_possible_truncation,
-			clippy::cast_sign_loss,
-			reason = "frame deltas are small and non-negative"
-		)]
-		let n = (dt * 240.0).ceil().max(1.0) as u32;
-		let h = dt / f64::from(n);
-		for _ in 0..n {
-			self.v += (-k * (self.x - target) - c * self.v) * h;
-			self.x += self.v * h;
+		if !dt.is_finite() || dt <= 0.0 {
+			return;
 		}
+		let (x, v) = (fling::SpringParams { k, c }).eval(self.x - target, self.v, dt);
+		self.x = target + x;
+		self.v = v;
 	}
 }
 
@@ -117,22 +121,29 @@ pub fn spring_frames(
 	c: f64,
 	mut frame_at: impl FnMut(f64, f64, f64) -> Frame,
 ) -> (Vec<KeyframeSpec>, f64) {
-	const DT: f64 = 1.0 / 60.0;
 	let mut out = Vec::new();
-	let mut o = Spring::default();
+	let duration = sample_spring(k, c, |x, v, t| out.push(frame_at(x, v, t).into()));
+	(out, duration)
+}
+
+/// Visits the shared legacy spring curve without allocating. The final
+/// sample replaces the last physical sample, so stateful frame builders
+/// advance on the same timeline even when only the reduced-motion endpoint
+/// is retained.
+fn sample_spring(k: f64, c: f64, mut sample: impl FnMut(f64, f64, f64)) -> f64 {
+	const DT: f64 = 1.0 / 60.0;
+	let mut spring = Spring::default();
 	let mut t = 0.0_f64;
 	loop {
-		out.push(frame_at(o.x, o.v, t).into());
-		if t > 2.4 || (t > 0.12 && (o.x - 1.0).abs() < 0.0015 && o.v.abs() < 0.02) {
+		if t > 2.4 || (t > 0.12 && (spring.x - 1.0).abs() < 0.0015 && spring.v.abs() < 0.02) {
+			sample(1.0, 0.0, t);
 			break;
 		}
-		o.step(1.0, k, c, DT);
+		sample(spring.x, spring.v, t);
+		spring.step(1.0, k, c, DT);
 		t += DT;
 	}
-	if let Some(last) = out.last_mut() {
-		*last = frame_at(1.0, 0.0, t).into();
-	}
-	(out, (t * 1000.0).max(16.0))
+	(t * 1000.0).max(16.0)
 }
 
 /// Runs [`spring_frames`] on `node` as a linear WAAPI animation with `fill`
@@ -143,9 +154,15 @@ pub fn spring_animate<A>(
 	k: f64,
 	c: f64,
 	fill: Fill,
-	frame_at: impl FnMut(f64, f64, f64) -> Frame,
+	mut frame_at: impl FnMut(f64, f64, f64) -> Frame,
 ) -> AnimId {
-	let (frames, duration) = spring_frames(k, c, frame_at);
+	let (frames, duration) = if ui.reduced_motion {
+		let mut last = Frame::new();
+		sample_spring(k, c, |x, v, t| last = frame_at(x, v, t));
+		(vec![last.into()], 0.0)
+	} else {
+		spring_frames(k, c, frame_at)
+	};
 	ui.animate(node, frames, timing(duration, TimingFunction::Linear, fill))
 }
 
@@ -330,6 +347,9 @@ pub fn flip<A: 'static>(
 	fade: f32,
 	timing: Timing,
 ) -> Option<AnimId> {
+	if ui.reduced_motion {
+		return None;
+	}
 	let (dx, dy) = (f64::from(from.x - to.x), f64::from(from.y - to.y));
 	if dx.abs() < 0.5 && dy.abs() < 0.5 && fade >= 1.0 {
 		return None;
@@ -357,6 +377,9 @@ pub fn flip_spring<A: 'static>(
 	(k, c): (f64, f64),
 	fill: Fill,
 ) -> Option<(AnimId, f64)> {
+	if ui.reduced_motion {
+		return None;
+	}
 	let (dx, dy) = (f64::from(from.x - to.x), f64::from(from.y - to.y));
 	if dx.abs() < 0.5 && dy.abs() < 0.5 {
 		return None;
@@ -409,8 +432,18 @@ pub fn reveal<A: 'static>(
 	radius: f32,
 	timing: Timing,
 ) -> AnimId {
-	let keys =
-		frames([reveal_frame(layout, from, pin, radius), reveal_frame(layout, to, pin, radius)]);
+	let (keys, timing) = if ui.reduced_motion {
+		(vec![reveal_frame(layout, to, pin, radius).into()], Timing {
+			duration: 0.0,
+			delay: 0.0,
+			..timing
+		})
+	} else {
+		(
+			frames([reveal_frame(layout, from, pin, radius), reveal_frame(layout, to, pin, radius)]),
+			timing,
+		)
+	};
 	ui.animate(node, keys, timing)
 }
 
@@ -439,7 +472,11 @@ pub fn reveal_spring<A: 'static>(
 			lerp(from.h, to.h, x) as f32,
 		)
 	};
-	let (keys, ms) = spring_frames(k, c, |x, _, _| reveal_frame(layout, at(x), pin, radius));
+	let (keys, ms) = if ui.reduced_motion {
+		(vec![reveal_frame(layout, to, pin, radius).into()], 0.0)
+	} else {
+		spring_frames(k, c, |x, _, _| reveal_frame(layout, at(x), pin, radius))
+	};
 	(ui.animate(node, keys, timing(ms, TimingFunction::Linear, fill)), ms)
 }
 
@@ -570,6 +607,9 @@ impl RailMorph {
 
 	/// Animates `node` through `f(x)` for each spring position `x`.
 	pub fn run<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId, f: impl Fn(f64) -> Frame) {
+		if ui.reduced_motion {
+			return;
+		}
 		let keys = frames(self.curve.iter().map(|&x| f(x)));
 		self
 			.anims
@@ -632,7 +672,7 @@ impl RailMorph {
 	/// Starts the end timer (`done` runs when every part rests) and hands
 	/// back the running morph.
 	pub fn start<A: 'static>(self, ui: &mut Ui<A>, done: impl FnOnce(&mut A) + 'static) -> MorphRun {
-		let timer = ui.after(self.ms, done);
+		let timer = ui.after(if ui.reduced_motion { 0.0 } else { self.ms }, done);
 		MorphRun { anims: self.anims, timer: Some(timer) }
 	}
 }
@@ -766,6 +806,26 @@ mod tests {
 		};
 		assert_eq!(values(0), ["0.3px", "-0.0px", "8.0px", "10.0px", "1.0px"]);
 		assert_eq!(values(1), ["0.25px", "14.125px", "820px", "0px", "22px"]);
+	}
+
+	#[test]
+	fn reduced_spring_evaluates_the_final_clock_and_stateful_builder() {
+		let mut ui = Ui::<()>::new();
+		let node = ui.create(stencil_ui::Tag::Div);
+		ui.reduced_motion = true;
+		let mut secondary = Spring::default();
+		let mut previous = 0.0;
+		let mut final_position = 0.0;
+		let animation = spring_animate(&mut ui, node, 190.0, 15.5, Fill::Both, |x, _, t| {
+			secondary.step(1.0, 320.0, 22.0, t - previous);
+			previous = t;
+			final_position = x;
+			Frame::new().set(Property::Opacity, (t / 0.09).min(1.0).to_string())
+		});
+		assert_eq!(ui.anim_duration(animation), Some(0.0));
+		assert_eq!(final_position, 1.0);
+		assert!(previous > 0.09, "the final clock, not t=0, must drive dependent tracks");
+		assert!((secondary.x - 1.0).abs() < 0.0015);
 	}
 
 	#[test]

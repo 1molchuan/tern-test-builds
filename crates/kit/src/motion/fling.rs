@@ -178,71 +178,8 @@ fn slope(pts: &[Sample]) -> (f64, f64) {
 	}
 }
 
-/// A damped spring's constants: stiffness `k` and damping `c` (unit mass).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpringParams {
-	/// Stiffness.
-	pub k: f64,
-	/// Damping.
-	pub c: f64,
-}
-
-impl SpringParams {
-	/// `SwiftUI`'s spring from its `response` (s, the undamped period) and
-	/// damping ratio `zeta`: `k = (2π/response)²`, `c = 4π·ζ/response`.
-	pub fn from_response(response: f64, zeta: f64) -> Self {
-		let w = std::f64::consts::TAU / response;
-		Self { k: w * w, c: 2.0 * zeta * w }
-	}
-
-	/// Position and velocity `t` s after starting at `x0` with velocity
-	/// `v0`, settling toward 0 (closed form for every damping regime).
-	pub fn eval(self, x0: f64, v0: f64, t: f64) -> (f64, f64) {
-		let w0 = self.k.sqrt();
-		let zeta = self.c / (2.0 * w0);
-		if (zeta - 1.0).abs() < 1e-6 {
-			// Critically damped: x = (A + B t) e^{-w t}.
-			let (a, b) = (x0, v0 + w0 * x0);
-			let e = (-w0 * t).exp();
-			return ((a + b * t) * e, (b - w0 * (a + b * t)) * e);
-		}
-		if zeta < 1.0 {
-			let wd = w0 * (1.0 - zeta * zeta).sqrt();
-			let (a, b) = (x0, (v0 + zeta * w0 * x0) / wd);
-			let e = (-zeta * w0 * t).exp();
-			let (s, c) = (wd * t).sin_cos();
-			let x = e * (a * c + b * s);
-			let v = e * ((b * wd - zeta * w0 * a) * c - (a * wd + zeta * w0 * b) * s);
-			return (x, v);
-		}
-		// Overdamped: two decaying exponentials.
-		let root = w0 * (zeta * zeta - 1.0).sqrt();
-		let (r1, r2) = (-zeta * w0 + root, -zeta * w0 - root);
-		let b = (v0 - r1 * x0) / (r2 - r1);
-		let a = x0 - b;
-		let (e1, e2) = ((r1 * t).exp(), (r2 * t).exp());
-		(a * e1 + b * e2, a * r1 * e1 + b * r2 * e2)
-	}
-
-	/// When a start at `x0` px with `v0` px/s has settled toward 0 (within
-	/// half a pixel, slower than 10 px/s, so the last frame's snap to the
-	/// target is invisible), in s (at most 2).
-	pub fn settle_time(self, x0: f64, v0: f64, hz: f64) -> f64 {
-		let dt = 1.0 / hz;
-		let mut step = 0.0_f64;
-		loop {
-			let t = step * dt;
-			if t >= 2.0 {
-				return t;
-			}
-			let (x, v) = self.eval(x0, v0, t);
-			if t > 0.05 && x.abs() < 0.5 && v.abs() < 10.0 {
-				return t;
-			}
-			step += 1.0;
-		}
-	}
-}
+/// The shared CSS/runtime/gesture analytic spring, in one unit-mass convention.
+pub use stencil_ui::css::physics::SpringParams;
 
 /// Samples a two-axis spring into linear keyframes at `hz`.
 ///
