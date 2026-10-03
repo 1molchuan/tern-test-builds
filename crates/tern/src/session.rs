@@ -2082,11 +2082,19 @@ impl Session {
 
 	/// Names the active tab (`None` or blank: back to its pane's label).
 	pub fn rename_tab(&mut self, name: Option<&str>) {
+		if let Some(id) = self.tab().map(|t| t.id) {
+			self.name_tab(id, name);
+		}
+	}
+
+	/// Names tab `id`, active or not (`None` or blank: back to its pane's
+	/// label).
+	pub fn name_tab(&mut self, id: u64, name: Option<&str>) {
 		let name = name
 			.map(str::trim)
 			.filter(|n| !n.is_empty())
 			.map(str::to_owned);
-		if let Some(tab) = self.tab_mut() {
+		if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
 			tab.name = name;
 		}
 		self.touch();

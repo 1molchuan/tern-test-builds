@@ -155,8 +155,22 @@ With no launch, or an empty one, the pane runs an interactive shell. A
 
 The tab opens with the leftmost leaf's pane, then each split adds its second
 side. A `cwd` deeper in the tree overrides one above it, and a leaf's
-`launch.cwd` overrides both. `tab` returns `nil` when the first pane can't
-open.
+`launch.cwd` overrides both. `tab` returns the tab's id, and names the tab
+it built even when another tab is active by the time it finishes.
+
+A second return value reports panes that couldn't start. When the first
+pane can't open, no tab opens and `tab` returns `nil` and the error. When a
+later split's new side can't start, for example a `launch.block` that no
+Ready plugin on the host defines, Tern leaves that side and its subtree out,
+builds and names the rest, and returns the tab's id with an error such as
+``could not start block `<kind>` ``. Tern toasts nothing, so check it:
+
+```lua
+local tab, err = cx.layout:tab(spec)
+if err then
+	cx:toast("error", "Workspace opened incomplete", err)
+end
+```
 
 ```lua
 tern.command({

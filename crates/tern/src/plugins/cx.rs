@@ -322,29 +322,43 @@ fn resize(app: &mut Tern, pane: u64, side: Dir, cells: f64) -> bool {
 
 /// `cx.layout:tab(spec)`: a tab whose first leaf runs `spec`'s leftmost
 /// launch, split by successive [`Session::split_at`]s into `spec`'s tree
-/// (`[1]` and `[2]` the sides of `split`; `cwd` inherited downwards);
-/// returns the tab's id.
+/// (`[1]` and `[2]` the sides of `split`; `cwd` inherited downwards), named
+/// `spec.name`; returns the tab's id (`None`: the first leaf could not
+/// start) and, when a pane could not start, an error naming it. A split
+/// whose new side could not start is left out with its subtree while the
+/// rest is built.
 ///
 /// [`Session::split_at`]: crate::session::Session::split_at
-fn workspace(app: &mut Tern, spec: &Table) -> mlua::Result<Option<i64>> {
+fn workspace(app: &mut Tern, spec: &Table) -> mlua::Result<(Option<i64>, Option<String>)> {
 	let cwd: Option<String> = spec.get("cwd")?;
 	let first = leaf(spec, cwd.as_deref())?;
+	let what = describe(&first);
 	let Some(pane) = app.session.new_tab_with(first) else {
-		return Ok(None);
+		return Ok((None, Some(format!("could not start {what}"))));
 	};
-	fill(app, spec, pane, cwd.as_deref())?;
-	if let Some(name) = spec.get::<Option<String>>("name")? {
-		let at = app.session.tabs.iter().position(|t| t.root.contains(pane));
-		if at.is_some_and(|at| at == app.session.active) {
-			app.session.rename_tab(Some(&name));
-		}
-	}
-	Ok(app
+	let mut missing = Vec::new();
+	let filled = fill(app, spec, pane, cwd.as_deref(), &mut missing);
+	let tab = app
 		.session
 		.tabs
 		.iter()
 		.find(|t| t.root.contains(pane))
-		.map(|t| lua_id(t.id)))
+		.map(|t| t.id);
+	if let (Some(tab), Some(name)) = (tab, spec.get::<Option<String>>("name")?) {
+		app.session.name_tab(tab, Some(&name));
+	}
+	filled?;
+	let error = (!missing.is_empty()).then(|| format!("could not start {}", missing.join(", ")));
+	Ok((tab.map(lua_id), error))
+}
+
+/// How an error names the pane `launch` would have run.
+fn describe(launch: &Launch) -> String {
+	match (&launch.block, &launch.command) {
+		(Some(block), _) => format!("block `{}`", block.kind),
+		(None, Some(command)) => format!("`{command}`"),
+		(None, None) => String::from("a shell"),
+	}
 }
 
 /// What the leftmost leaf of `spec` runs (`cwd` from above unless a node on
@@ -363,8 +377,15 @@ fn leaf(spec: &Table, cwd: Option<&str>) -> mlua::Result<Launch> {
 }
 
 /// Lays `spec`'s tree out from pane `pane`, which already runs its leftmost
-/// leaf.
-fn fill(app: &mut Tern, spec: &Table, pane: u64, cwd: Option<&str>) -> mlua::Result<()> {
+/// leaf. A split whose new side could not start is left out with its
+/// subtree and named in `missing`; the rest is still built.
+fn fill(
+	app: &mut Tern,
+	spec: &Table,
+	pane: u64,
+	cwd: Option<&str>,
+	missing: &mut Vec<String>,
+) -> mlua::Result<()> {
 	let own: Option<String> = spec.get("cwd")?;
 	let cwd = own.as_deref().or(cwd);
 	let (Some(first), Some(second)) = (spec.get::<Option<Table>>(1)?, spec.get::<Option<Table>>(2)?)
@@ -377,9 +398,15 @@ fn fill(app: &mut Tern, spec: &Table, pane: u64, cwd: Option<&str>) -> mlua::Res
 			.as_deref()
 			.unwrap_or("right"),
 	)?;
-	let Some(other) = app.session.split_at(pane, side, leaf(&second, cwd)?) else {
-		return Ok(());
-	};
-	fill(app, &first, pane, cwd)?;
-	fill(app, &second, other, cwd)
+	let launch = leaf(&second, cwd)?;
+	let what = describe(&launch);
+	let other = app.session.split_at(pane, side, launch);
+	fill(app, &first, pane, cwd, missing)?;
+	match other {
+		Some(other) => fill(app, &second, other, cwd, missing),
+		None => {
+			missing.push(what);
+			Ok(())
+		},
+	}
 }

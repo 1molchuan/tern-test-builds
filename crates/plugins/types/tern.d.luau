@@ -566,9 +566,10 @@ declare extern type LayoutCx with
 	function move(self, pane: number, target: number, dir: Dir): ()
 	--- Grows (or, negative, shrinks) `pane` toward `dir` by `cells`.
 	function resize(self, pane: number, dir: Dir, cells: number): ()
-	--- Builds a workspace tab from `spec`; returns the tab id. A failed split (unknown block kind) drops the rest of
-	--- that split silently; the tab is named only when it is the active tab.
-	function tab(self, spec: TabSpec): number?
+	--- Builds a workspace tab from `spec`, named `spec.name`; returns the tab id (nil when its first pane can't start)
+	--- and, when any pane couldn't start, an error (``could not start block `<kind>` ``). A split whose new side can't
+	--- start (an unknown block kind) is left out with its subtree; the rest is still built and named.
+	function tab(self, spec: TabSpec): (number?, string?)
 end
 
 --- Window only: the `cx` of window handlers, valid only during the call.

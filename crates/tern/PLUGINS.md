@@ -323,7 +323,7 @@ Pane and tab ids are Lua numbers. A remote host's panes carry a host tag that Te
   - `:new_tab(launch?) -> pane?`
   - `:split(target, dir, launch?) -> pane?` with `dir` one of `right|down|left|up`
   - `:focus(pane)`, `:close(pane)`, `:move(pane, target, dir)`, `:resize(pane, dir, cells)` (negative shrinks)
-  - `:tab(spec) -> tab?`: the workspace builder (below)
+  - `:tab(spec) -> (tab?, err?)`: the workspace builder (below)
 - `launch = {cwd?, command?, block?, args?}`: a shell (running `command` when set) or plugin block `block = "<plugin>.<kind>"`.
 - `cx:run(pane, text)`: types into a pane (end with `"\r"` to run).
 - `cx:open(target, how?)`: built-in open of a path or URL; routes don't run again.
@@ -333,7 +333,7 @@ Pane and tab ids are Lua numbers. A remote host's panes carry a host tag that Te
 
 Layout changes replicate to other windows of the session; focus stays this window's own.
 
-**Workspaces.** `cx.layout:tab(spec)` builds a tab from a tree: `spec = {cwd?, name?, split?, launch?, [1] = spec, [2] = spec}`; `[1]` and `[2]` are the two sides of `split`, `cwd` is inherited downward, a leaf runs its `launch` (default: a shell). If a split fails (an unknown block kind on the new side), the rest of that split is dropped silently. The tab is named only when it is the active tab. Run it from `window_start` to open a workspace at launch.
+**Workspaces.** `cx.layout:tab(spec)` builds a tab from a tree: `spec = {cwd?, name?, split?, launch?, [1] = spec, [2] = spec}`; `[1]` and `[2]` are the two sides of `split`, `cwd` is inherited downward, a leaf runs its `launch` (default: a shell). It returns the tab id (`nil` when the first leaf can't start, and no tab opens) and, when any pane couldn't start, a second value: an error string such as ``could not start block `<kind>` `` (several comma-separated; a command shows as `` `<command>` ``). A split whose new side can't start (an unknown block kind) is left out with its subtree while everything else is built and the tab named. Nothing is toasted: check the error (`local tab, err = cx.layout:tab(spec)`) and report it. Run it from `window_start` to open a workspace at launch.
 
 ## 5. Lifecycle
 

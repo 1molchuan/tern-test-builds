@@ -504,7 +504,7 @@ declare extern type LayoutCx with
 	function close(self, pane: number): ()
 	function move(self, pane: number, target: number, dir: Dir): ()
 	function resize(self, pane: number, dir: Dir, cells: number): ()
-	function tab(self, spec: TabSpec): number?
+	function tab(self, spec: TabSpec): (number?, string?)
 end
 
 type Dir = "right" | "down" | "left" | "up"
@@ -518,7 +518,7 @@ type Dir = "right" | "down" | "left" | "up"
 | `close(pane)` | Closes the pane | nothing |
 | `move(pane, target, dir)` | Moves `pane` to `target`'s `dir` edge | `true` when it moved (the declaration says nothing is returned) |
 | `resize(pane, dir, cells)` | Moves the pane's nearest divider toward `dir` by about `cells` cells; negative moves it the other way | `true` when a divider moved (the declaration says nothing is returned) |
-| `tab(spec)` | Builds a workspace tab | The tab id, or `nil` |
+| `tab(spec)` | Builds a workspace tab and names it | The tab id (`nil` when its first pane can't start), then an error string when any pane couldn't start ([Workspaces](#workspaces)) |
 
 `split`, `move` and `resize` raise ``unknown direction `<dir>` (right, down,
 left or up)``. `move` refuses (returns `false`) to move a pane to another
@@ -560,10 +560,29 @@ type TabSpec = {
 is a split between them along `split` (default `"right"`); a node without
 them is a leaf that runs its `launch`. `cwd` is inherited downward until a
 node names its own, and a leaf's `launch.cwd` wins over both. `name` on the
-root names the tab. A `launch` on a node that has children is ignored.
+root names the tab, whether or not it is the active one when the build
+ends. A `launch` on a node that has children is ignored.
 
 The leftmost leaf opens the tab; the tree is then filled by splitting, `[1]`
-before `[2]` at each level.
+before `[2]` at each level. `tab` returns two values: the tab's id, and an
+error string when a pane couldn't start (`nil` when all did).
+
+- When the leftmost leaf can't start (its `launch.block` names a kind no
+  Ready plugin on the host defines), no tab opens: ``nil, "could not start
+  block `<kind>`"``.
+- When a split's new side can't start, that side and everything under it
+  are left out, the rest of the tree is still built and the tab is named:
+  ``<id>, "could not start block `<kind>`"``. Several are listed,
+  comma-separated; a `command` leaf shows as `` `<command>` ``.
+
+Nothing is toasted for you; report the error the way your plugin should:
+
+```lua
+local tab, err = cx.layout:tab(spec)
+if err then
+	cx:toast("error", if tab then "Workspace opened incomplete" else "Workspace not opened", err)
+end
+```
 
 ```lua
 tern.on("window_start", function(cx)
