@@ -128,6 +128,10 @@ esac
 name=Tern-$version-$target
 export TERN_BUILD_COMMIT=${TERN_BUILD_COMMIT:-${GITHUB_SHA:-}}
 export TERN_VERSION=$version
+# No incremental state: CI restores its target directory from a cache rather
+# than editing in place, so incremental would only add to the cache.
+# .cargo/config.toml turns it on for every profile; the variable outranks it.
+export CARGO_INCREMENTAL=0
 
 # Reruns this script in a container of image $1 (the host's arch), after
 # the shell command $3 installs the build tools, with its Cargo target
