@@ -501,7 +501,7 @@ pub struct Styles {
 	uses_siblings: bool,
 	/// Some selector uses `:empty`.
 	uses_empty: bool,
-	/// A registered rule or keyframe can opt into automatic text motion.
+	/// A registered rule, keyframe or inline style can opt into text motion.
 	/// Like selector dependency flags, conservatively retained after removal.
 	uses_glyph_effects: bool,
 	/// Cascade slots handed out so far (UA included).
@@ -569,10 +569,21 @@ impl Styles {
 		self.uses_empty
 	}
 
-	/// Whether a registered sheet can opt into native glyph motion. Used to
-	/// resolve class changes before `set_text` only in opted-in documents.
+	/// Whether authored CSS can opt into native glyph motion. Used to resolve
+	/// pending styles before `set_text` only in opted-in documents.
 	pub(crate) const fn uses_glyph_effects(&self) -> bool {
 		self.uses_glyph_effects
+	}
+
+	/// Records inline opt-in at authoring time, before the next restyle, so
+	/// ordinary text mutations need not scan ancestor declarations.
+	pub(crate) fn register_inline_glyph_effects(&mut self, inline: &InlineStyle) {
+		if !self.uses_glyph_effects {
+			self.uses_glyph_effects = inline
+				.rest()
+				.iter()
+				.any(|declaration| declaration.property == Property::StencilTextEffect);
+		}
 	}
 
 	/// Whether some selector tests state `flag` on a compound that, apart

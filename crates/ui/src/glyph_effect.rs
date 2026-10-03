@@ -32,6 +32,9 @@
 //! to associate slots with source UTF-8 ranges. Effects inherit to descendant
 //! text; a nearer effect owner overrides an ancestor.
 //!
+//! CSS state is published by ordinary `flush`/scene preparation, not only by
+//! advancing the document clock. Inline owners need no padding or box of
+//! their own: their descendants' shaped clusters remain the effect slots.
 //! Motion uses document milliseconds, including freeze and `seek_animations`.
 //! Only replacing text changes layout. Sampling, setting and clearing effects
 //! invalidate paint alone and leave the normal cached glyph path untouched.
@@ -800,16 +803,7 @@ pub(crate) fn css_set_text(doc: &mut Document, node: NodeId, value: &str) -> boo
 	if doc.glyph_effects.committing || !doc.contains(node) {
 		return false;
 	}
-	let opted = doc.styles.uses_glyph_effects()
-		|| doc.inclusive_ancestors(node).any(|id| {
-			doc.node(id).inline.as_ref().is_some_and(|inline| {
-				inline
-					.rest()
-					.iter()
-					.any(|declaration| declaration.property == Property::StencilTextEffect)
-			})
-		});
-	if !opted {
+	if !doc.styles.uses_glyph_effects() {
 		return false;
 	}
 	// Initial DOM construction has no old presentation. Keep batched mounting
@@ -1062,6 +1056,9 @@ pub(crate) fn tick(doc: &mut Document) {
 
 /// A normal text mutation invalidates the captured shaped-slot mappings.
 pub(crate) fn text_changed(doc: &mut Document, node: NodeId) {
+	if doc.glyph_effects.entries.is_empty() {
+		return;
+	}
 	let mut at = Some(node);
 	while let Some(id) = at {
 		at = doc.parent(id);
@@ -1397,9 +1394,35 @@ mod tests {
 		let (mut doc, parent) = label("");
 		let child = doc.create(Tag::Span);
 		doc.append(parent, child);
-		let text = doc.append_text(child, "text");
+		let source = "office e\u{301} 👩‍💻 שלום";
+		let text = doc.append_text(child, source);
 		doc.set_glyph_effects(parent, &[gfx::GlyphEffect { opacity: 0.25, ..Default::default() }]);
 		assert_eq!(owner(&doc, text).unwrap().values[0].opacity, 0.25);
+		let parent_slots = doc.glyph_info(parent);
+		let child_slots = doc.glyph_info(child);
+		assert_eq!(
+			child_slots
+				.iter()
+				.map(|slot| (slot.node, slot.source.clone(), slot.cluster, slot.position))
+				.collect::<Vec<_>>(),
+			parent_slots
+				.iter()
+				.map(|slot| (slot.node, slot.source.clone(), slot.cluster, slot.position))
+				.collect::<Vec<_>>(),
+			"a boxless inline owner captures the same descendant clusters in the same space"
+		);
+		assert!(
+			child_slots
+				.iter()
+				.any(|slot| &source[slot.source.clone()] == "e\u{301}"),
+			"combining sequence stays one source cluster under an inline owner"
+		);
+		assert!(
+			child_slots
+				.iter()
+				.any(|slot| &source[slot.source.clone()] == "👩‍💻"),
+			"the complete ZWJ emoji belongs to the inline owner"
+		);
 		doc.set_glyph_effects(child, &[gfx::GlyphEffect { opacity: 0.75, ..Default::default() }]);
 		assert_eq!(owner(&doc, text).unwrap().values[0].opacity, 0.75);
 		doc.clear_glyph_effects(child);
@@ -1449,6 +1472,11 @@ mod tests {
 		doc.flush();
 		let shaped = doc.flush_times.laid_out;
 		let generation = doc.structure_generation();
+		let captured = doc.glyph_effects.entries[&node].snapshot.clusters.as_ptr();
+		let text = doc.glyph_effects.entries[&node].snapshot.clusters[0].node;
+		let shaped_glyphs = layout::inline_layout(&doc, text).unwrap().1.paragraph.lines[0].runs[0]
+			.glyphs
+			.as_ptr();
 		let first = |doc: &Document, cluster| {
 			let entry = &doc.glyph_effects.entries[&node];
 			entry.sample(cluster, 0, doc.now, entry.snapshot.clusters[cluster].glyphs[0].at)
@@ -1464,6 +1492,18 @@ mod tests {
 		assert!(leading.offset[0] > 0.0 && leading.offset[1] > leading.offset[0]);
 		assert!(leading.scale[0] < 1.0 && leading.scale[1] > 1.0 && leading.blur > 0.0);
 		assert_eq!(doc.flush_times.laid_out, shaped);
+		assert_eq!(
+			doc.glyph_effects.entries[&node].snapshot.clusters.as_ptr(),
+			captured,
+			"progress changes reuse the captured cluster map"
+		);
+		assert_eq!(
+			layout::inline_layout(&doc, text).unwrap().1.paragraph.lines[0].runs[0]
+				.glyphs
+				.as_ptr(),
+			shaped_glyphs,
+			"progress changes retain the original shaped glyph allocation"
+		);
 		assert_eq!(
 			doc.structure_generation(),
 			generation,
@@ -1527,6 +1567,39 @@ mod tests {
 		doc.flush();
 		assert!(!doc.glyph_effects_active(node));
 		assert_eq!(doc.text_content(node), "119");
+	}
+
+	#[test]
+	fn pending_inline_css_morph_captures_boxless_descendants() {
+		for replace_style in [false, true] {
+			let (mut doc, parent) = label("");
+			let child = doc.create(Tag::Span);
+			doc.append(parent, child);
+			doc.append_text(child, "cab!");
+			doc.flush();
+			assert!(!doc.styles.uses_glyph_effects());
+			if replace_style {
+				doc.set_style(child, "-stencil-text-effect:morph;-stencil-text-duration:100ms");
+			} else {
+				doc.style(child).text(Property::StencilTextEffect, "morph");
+				doc.style(child)
+					.text(Property::StencilTextDuration, "100ms");
+			}
+			doc.set_text(child, "abc");
+			let entry = &doc.glyph_effects.entries[&child];
+			let MotionKind::Morph { old, matched, used, .. } = &entry.motion.as_ref().unwrap().kind
+			else {
+				panic!("inline CSS morph expected");
+			};
+			assert_eq!(entry.snapshot.anchor, parent);
+			assert_eq!(matched, &[Some(1), Some(2), Some(0)]);
+			assert_eq!(used, &[true, true, true, false]);
+			assert_eq!(old.clusters[3].text, "!");
+			assert_eq!(doc.text_content(child), "abc");
+			doc.style(child).clear(Property::StencilTextEffect);
+			doc.flush();
+			assert!(!doc.glyph_effects.entries.contains_key(&child));
+		}
 	}
 
 	#[test]

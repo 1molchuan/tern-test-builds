@@ -551,13 +551,13 @@ const NO_LINES: Range<u32> = Range { start: u32::MAX, end: 0 };
 #[derive(Clone, Debug)]
 pub(super) struct Placement {
 	/// The node.
-	node:    NodeId,
+	pub(super) node: NodeId,
 	/// Spans it covers (an element's descendants' too).
-	spans:   Range<u32>,
+	spans:           Range<u32>,
 	/// Lines holding stops of those spans (empty when none does).
-	lines:   Range<u32>,
+	lines:           Range<u32>,
 	/// Index of its [`InlineElement`], or [`NO_ELEMENT`].
-	element: u32,
+	element:         u32,
 }
 
 /// The union of a run of consecutive caret stops of one span on one line:

@@ -1242,6 +1242,7 @@ impl Document {
 	/// declaration with [`Document::style`].
 	pub fn set_style(&mut self, id: NodeId, style: impl Into<InlineStyle>) {
 		let new = style.into();
+		self.styles.register_inline_glyph_effects(&new);
 		let new = (!new.is_empty()).then(|| Box::new(new));
 		if self.nodes[id].inline != new {
 			self.nodes[id].inline = new;

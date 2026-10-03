@@ -124,7 +124,6 @@ impl Document {
 		crate::glyph_effect::tick(self);
 		let scrolling = input::tick(self);
 		self.flush();
-		crate::glyph_effect::css_tick(self);
 		// After the flush: a class change since the last frame starts its
 		// transitions and animations during this restyle.
 		let animating = self.animating();
@@ -163,6 +162,7 @@ impl Document {
 			span.record("laid_out", self.flush_times.laid_out - before);
 			self.flush_times.layout_ms += ms_since(start);
 		}
+		crate::glyph_effect::css_tick(self);
 		crate::follow::tick(self);
 	}
 

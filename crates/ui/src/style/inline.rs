@@ -579,6 +579,9 @@ impl Style<'_> {
 		let node = &mut self.doc.nodes[self.id];
 		let inline = node.inline.get_or_insert_with(Box::default);
 		let changed = f(inline);
+		if changed {
+			self.doc.styles.register_inline_glyph_effects(inline);
+		}
 		if inline.is_empty() {
 			node.inline = None;
 		}

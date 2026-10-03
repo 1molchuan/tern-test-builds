@@ -1147,3 +1147,76 @@ fn field_overlays(
 	let r = gfx::Rect::new(e.snap_x(dx + x), dy + y, 1.0, h);
 	e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 }
+
+#[cfg(test)]
+mod tests {
+	use std::path::Path;
+
+	use super::*;
+
+	#[test]
+	fn css_reveal_scene_preserves_pixels_and_baked_glyph_cache() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.fonts
+			.add_face(
+				"Geist",
+				&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/GeistVariable.ttf"),
+				(100.0, 900.0),
+				false,
+			)
+			.unwrap();
+		doc.set_viewport(240.0, 64.0, 1.0);
+		assert!(
+			doc.add_sheet(
+				"glyph-pixels.css",
+				"body{margin:0}div{font-family:Geist;font-size:24px;color:black}
+				.reveal{-stencil-text-effect:reveal;
+				-stencil-text-offset:0 8px;-stencil-text-scale:.75 1.25;-stencil-text-blur:2px;
+				animation:resolve 100ms linear both}
+				@keyframes resolve{from{-stencil-progress:0}to{-stencil-progress:1}}"
+			)
+			.is_empty()
+		);
+		let node = doc.create(Tag::Div);
+		doc.append(doc.body(), node);
+		doc.set_text(node, "office e\u{301} שלום");
+		let frame = |doc: &mut Document, renderer: &mut gfx::Renderer| {
+			doc.flush();
+			let scene = doc.scene(&gpu, renderer).clone();
+			renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 240, 64, 1.0, Rgba::WHITE)
+		};
+		let plain = frame(&mut doc, &mut renderer);
+		let white = stencil_color::Rgba8([255; 4]);
+		assert!(plain.pixels.iter().any(|pixel| *pixel != white));
+		doc.add_class(node, "reveal");
+		let hidden = frame(&mut doc, &mut renderer);
+		assert!(
+			hidden.pixels.iter().all(|pixel| *pixel == white),
+			"forced layout publishes zero-progress CSS reveal without advancing time"
+		);
+		let cache_identity = |doc: &Document| {
+			let cache = doc.node(node).paint.inline.borrow();
+			let paint = cache.paint.borrow();
+			(cache.structure, paint[0].runs.as_ptr(), paint[0].glyphs.as_ptr())
+		};
+		let retained = cache_identity(&doc);
+		let laid_out = doc.flush_times.laid_out;
+		doc.seek_animations(50.0);
+		let halfway = frame(&mut doc, &mut renderer);
+		assert_ne!(halfway.pixels, hidden.pixels, "intermediate glyph effects paint visible ink");
+		assert_ne!(halfway.pixels, plain.pixels, "intermediate geometry is not final text");
+		assert_eq!(cache_identity(&doc), retained, "progress reuses the baked glyph path");
+		assert_eq!(doc.flush_times.laid_out, laid_out);
+		doc.seek_animations(100.0);
+		let finished = frame(&mut doc, &mut renderer);
+		assert_eq!(finished.pixels, plain.pixels, "identity reveal restores exact static pixels");
+		assert_eq!(cache_identity(&doc), retained);
+		doc.remove_class(node, "reveal");
+		let cleared = frame(&mut doc, &mut renderer);
+		assert_eq!(cleared.pixels, plain.pixels, "class removal restores ordinary glyph paint");
+	}
+}
