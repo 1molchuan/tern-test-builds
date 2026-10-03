@@ -16,6 +16,10 @@
 //! lists them; a machine the server released leaves the window.
 //! Disconnecting from a cloud host asks first ([`super::ask::release`]),
 //! since it releases the machine ([`released`]).
+//!
+//! The feature ships behind the `TERN_KICKOFF` flag
+//! ([`crate::kickoff::enabled`]), off by default: then this view stays
+//! empty, the command is not offered, and no keeper starts.
 
 use std::path::PathBuf;
 
@@ -87,6 +91,9 @@ pub fn mount(app: &mut Tern) {
 /// within the grace period keeps its machine).
 pub fn attach(app: &mut Tern, wake: Wake) {
 	app.kickoff.wake = Some(wake);
+	if !crate::kickoff::enabled() {
+		return;
+	}
 	let saved = remote::hosts()
 		.iter()
 		.any(|h| h.spec.endpoint_id().is_some());
@@ -109,10 +116,14 @@ fn start_keeper(app: &mut Tern) {
 	}
 }
 
-/// Whether Kick off to cloud can run: someone is signed in, no kick off
-/// runs, and the focused pane is this machine's, inside a git checkout.
+/// Whether Kick off to cloud can run: the feature is on
+/// ([`crate::kickoff::enabled`]), someone is signed in, no kick off runs,
+/// and the focused pane is this machine's, inside a git checkout.
 pub fn available(app: &Tern) -> bool {
-	gate::signed_in(app) && app.kickoff.job.is_none() && root(app).is_some()
+	crate::kickoff::enabled()
+		&& gate::signed_in(app)
+		&& app.kickoff.job.is_none()
+		&& root(app).is_some()
 }
 
 /// The checkout the focused pane is in, when the pane is this machine's.
@@ -127,7 +138,7 @@ fn root(app: &Tern) -> Option<PathBuf> {
 /// and says why not when it can't.
 pub fn start(app: &mut Tern) {
 	let _span = tracing::debug_span!("kickoff_start").entered();
-	if app.kickoff.job.is_some() {
+	if !crate::kickoff::enabled() || app.kickoff.job.is_some() {
 		return;
 	}
 	let Some(access) = gate::access(app).filter(|_| gate::signed_in(app)) else {

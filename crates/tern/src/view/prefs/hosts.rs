@@ -79,8 +79,11 @@ pub fn build(app: &mut Tern) {
 	);
 	#[cfg(not(target_arch = "wasm32"))]
 	known(app);
+	// Kick off to cloud ships behind its flag (off by default).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-	cloud(app);
+	if crate::kickoff::enabled() {
+		cloud(app);
+	}
 }
 
 /// One connected (or connecting) host's row.

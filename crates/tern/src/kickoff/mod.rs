@@ -13,7 +13,7 @@
 //! `tern kickoff apply DIR` ([`main`]) is the machine's side on the command
 //! line.
 
-use std::{path::Path, process::ExitCode};
+use std::{path::Path, process::ExitCode, sync::LazyLock};
 
 pub mod apply;
 pub mod capture;
@@ -59,6 +59,23 @@ pub fn main() -> ExitCode {
 	}
 }
 
+/// Whether Kick off to cloud is offered.
+///
+/// The `TERN_KICKOFF` environment variable, `1` to turn it on: the feature
+/// ships disabled, and without it the command, its Settings › Hosts ›
+/// Cloud page and the machine keeper stay out of the window.
+pub fn enabled() -> bool {
+	static ENABLED: LazyLock<bool> =
+		LazyLock::new(|| wanted(std::env::var("TERN_KICKOFF").ok().as_deref()));
+	*ENABLED
+}
+
+/// Whether `TERN_KICKOFF`'s value turns the feature on: only `1` does, so
+/// an empty or `0` value (or none at all) leaves it off.
+fn wanted(value: Option<&str>) -> bool {
+	value.is_some_and(|v| v.trim() == "1")
+}
+
 /// The project's name on the machine (`~/<name>`, the session's name): the
 /// checkout folder's name with every character outside `[A-Za-z0-9._-]`
 /// replaced by `-`, at most 64 characters; `project` for an unnamed root.
@@ -87,6 +104,16 @@ pub fn project_name(root: &Path) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn only_one_turns_the_feature_on() {
+		assert!(!wanted(None));
+		assert!(!wanted(Some("")));
+		assert!(!wanted(Some("0")));
+		assert!(!wanted(Some("true")));
+		assert!(wanted(Some("1")));
+		assert!(wanted(Some(" 1 ")));
+	}
 
 	#[test]
 	fn project_names_are_safe_folder_names() {

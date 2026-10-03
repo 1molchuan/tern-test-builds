@@ -213,6 +213,20 @@ fn reset_prefix(app: &mut Tern, _: &()) {
 	app.session.settings.keymap_prefix = String::from(DEFAULT_PREFIX);
 }
 
+/// Whether Kick off to cloud is offered ([`crate::kickoff::enabled`]); the
+/// web client and iOS have no kickoff module, so it is always off there.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+fn kickoff() -> bool {
+	crate::kickoff::enabled()
+}
+
+/// Whether Kick off to cloud is offered: always off where the app cannot
+/// kick off (the web client and iOS).
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+const fn kickoff() -> bool {
+	false
+}
+
 /// Every row, by topic and order: every action bound now or by default,
 /// and every palette command.
 fn rows(settings: &Settings) -> Vec<Rc<Row>> {
@@ -232,10 +246,12 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 		.collect();
 	let bound = keymap.binds().iter().chain(defaults.binds());
 	for action in bound.flat_map(|(_, actions)| actions).chain(&commands) {
-		// Only where notebooks and boards open do their keys show.
+		// Only where notebooks and boards open do their keys show, and Kick
+		// off to cloud only behind its flag.
 		let unsupported = (!crate::session::notebook::SUPPORTED
 			&& matches!(action, Action::Notebook(_)))
-			|| (!crate::session::board::SUPPORTED && matches!(action, Action::Board(_)));
+			|| (!crate::session::board::SUPPORTED && matches!(action, Action::Board(_)))
+			|| (matches!(action, Action::Run(Command::KickOff)) && !kickoff());
 		if !unsupported && !all.contains(&action) {
 			all.push(action);
 		}
@@ -703,6 +719,12 @@ mod tests {
 				.any(|r| r.label == Command::SignOut.label() && r.chords.is_empty())
 		);
 		assert!(rows.iter().all(|r| !r.changed && r.topic < TOPICS.len()));
+		// Kick off to cloud ships behind its flag: no row while it is off.
+		assert_eq!(
+			rows.iter().any(|r| r.label == Command::KickOff.label()),
+			super::kickoff(),
+			"the Kick off to cloud row follows the feature flag"
+		);
 	}
 
 	#[test]
