@@ -592,11 +592,14 @@ mod tests {
 		let prefix = "not part of the code\n";
 		let text: Arc<str> = Arc::from(format!("{prefix}{}\nnot code either", lines.join("\n")));
 		let mut at = prefix.len();
-		let rows: Vec<_> = lines.iter().map(|line| {
-			let row = at..at + line.len();
-			at = row.end + 1;
-			row
-		}).collect();
+		let rows: Vec<_> = lines
+			.iter()
+			.map(|line| {
+				let row = at..at + line.len();
+				at = row.end + 1;
+				row
+			})
+			.collect();
 		let mut h = Job::start(Grammar::Path(String::from("a.ts")), || {});
 		h.push_source(1, Arc::clone(&text), Arc::from(&rows[..5]));
 		h.push(1, Arc::from(lines[5..=BATCH].to_vec()));

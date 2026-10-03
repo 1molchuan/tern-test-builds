@@ -218,18 +218,24 @@ pub struct Sink<'m> {
 #[derive(Default)]
 pub struct Built {
 	/// Top-level headings as `(slug, element)`.
-	pub headings: Vec<(String, NodeId)>,
+	pub headings:       Vec<(String, NodeId)>,
 	/// The mermaid figures, in source order.
-	pub figures:  Vec<Figure>,
+	pub figures:        Vec<Figure>,
 	/// Images still waiting for the host.
-	pub images:   Images,
+	pub images:         Images,
 	/// A mermaid fence the source leaves open was drawn as code.
-	pub held:     bool,
+	pub held:           bool,
 	/// Mounted code bytes within an explicitly supplied source backing.
 	/// Other constructs are mapped by the read-only view's prepared rows.
 	pub visible_source: Option<Range<usize>>,
 	/// Mounted source rows, for precise read-only find/reveal glyph scoping.
-	pub source_rows: Vec<(Range<usize>, NodeId)>,
+	pub source_rows:    Vec<(Range<usize>, NodeId)>,
+	/// A spacer stands in for content by an estimated height: the DOM is
+	/// not yet as tall as the content.
+	pub estimated:      bool,
+	/// A mounted line of a windowed code block, whose height every line
+	/// shares: the spacers of the lines not mounted take it once measured.
+	pub code_line:      Option<NodeId>,
 }
 
 /// A drawn mermaid figure.
@@ -519,16 +525,31 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// Changes the finite content interval without changing the source.
 	/// `None` restores full rendering, including every source row.
 	pub fn set_window(&mut self, ui: &mut Ui<A>, window: Option<Range<f32>>) {
-		let measured = self.prepared.measure(ui);
+		let measured = self.prepared.measure(ui, self.root);
 		let painted = self.prepared.allow_overscan(ui);
 		if self.window == window && !measured && !painted {
 			return;
 		}
+		// A build that would mount the rows already mounted keeps their DOM:
+		// a move within them, or measurements and overscan that bring no row
+		// in or out (a streaming block measured after each append).
+		let held = self.window.is_some() && window.as_ref().is_some_and(|w| self.prepared.holds(w));
 		self.window = window;
+		if held {
+			return;
+		}
 		if self.window.is_some() && self.prepared.is_empty() {
 			self.prepared = window::Prepared::new(&self.source);
 		}
 		self.render(ui);
+	}
+
+	/// Whether the DOM is as tall as the content: drawn whole, or windowed
+	/// with every spacer standing in by measured extents. A host recording
+	/// the view's height as the content's should only take it then.
+	#[must_use]
+	pub const fn exact(&self) -> bool {
+		self.window.is_none() || self.prepared.exact()
 	}
 
 	/// The host should schedule another render after the first visible paint
@@ -550,10 +571,12 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// rather than highlighting an unrelated visible occurrence.
 	pub fn reveal_source(&mut self, ui: &mut Ui<A>, offset: usize, height: f32) -> f32 {
 		if self.window.is_none() {
-			if self.prepared.is_empty() { self.prepared = window::Prepared::new(&self.source); }
+			if self.prepared.is_empty() {
+				self.prepared = window::Prepared::new(&self.source);
+			}
 			return self.source_y(offset);
 		}
-		self.prepared.measure(ui);
+		self.prepared.measure(ui, self.root);
 		let target = offset.min(self.source.len().saturating_sub(1));
 		let height = height.max(1.0);
 		let mut low = 0.0;
@@ -562,11 +585,18 @@ impl<A: HasUi> MarkdownHandle<A> {
 		loop {
 			self.set_window(ui, Some(y..y + height));
 			let visible = self.visible_source();
-			if visible.contains(&target) || high - low <= 1.0 { return y; }
-			if !visible.is_empty() && target < visible.start { high = y; }
-			else { low = y; }
+			if visible.contains(&target) || high - low <= 1.0 {
+				return y;
+			}
+			if !visible.is_empty() && target < visible.start {
+				high = y;
+			} else {
+				low = y;
+			}
 			let next = (low + high) * 0.5;
-			if next == y { return y; }
+			if next == y {
+				return y;
+			}
 			y = next;
 		}
 	}
@@ -575,8 +605,11 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// return the whole source; an empty finite window returns an empty range.
 	#[must_use]
 	pub fn visible_source(&self) -> Range<usize> {
-		if self.window.is_none() { 0..self.source.len() }
-		else { self.prepared.visible_source() }
+		if self.window.is_none() {
+			0..self.source.len()
+		} else {
+			self.prepared.visible_source()
+		}
 	}
 
 	/// The mounted code/list/table row drawing this source byte. Scope a
@@ -584,7 +617,11 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// the returned range lets the host count occurrences within that row.
 	#[must_use]
 	pub fn source_row(&self, offset: usize) -> Option<(Range<usize>, NodeId)> {
-		self.source_rows.iter().find(|(range, _)| range.contains(&offset)).cloned()
+		self
+			.source_rows
+			.iter()
+			.find(|(range, _)| range.contains(&offset))
+			.cloned()
 	}
 
 	/// The complete source, never the mounted subset.
@@ -607,19 +644,27 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.render(ui);
 	}
 
-	/// Rebuilds only the prepared visible rows; all DOM work stays on the UI thread.
+	/// Rebuilds only the prepared visible rows; all DOM work stays on the UI
+	/// thread.
 	fn render(&mut self, ui: &mut Ui<A>) {
 		ui.clear_children(self.root);
 		let opts = Options { skip_title: self.skip_title };
 		let built = if let Some(range) = self.window.clone() {
 			self.prepared.build(
-				ui, self.root, &self.source, &opts, &self.defs, &self.hooks,
-				&mut self.highlights, self.streaming, range,
+				ui,
+				self.root,
+				&self.source,
+				&opts,
+				&self.defs,
+				&self.hooks,
+				&mut self.highlights,
+				self.streaming,
+				range,
 			)
 		} else {
 			let doc = stencil_markdown::parse_with(&self.source, &opts, &self.defs);
-			let mut builder = Builder::new(ui, &self.hooks, &mut self.highlights)
-				.streaming(self.streaming);
+			let mut builder =
+				Builder::new(ui, &self.hooks, &mut self.highlights).streaming(self.streaming);
 			builder.backing = Some(Arc::clone(&self.source));
 			builder.build(self.root, &doc)
 		};
@@ -668,33 +713,35 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 /// Builds a parsed document's DOM (the one renderer of kit markdown).
 pub struct Builder<'b, A: 'static> {
 	/// Target UI.
-	ui:         &'b mut Ui<A>,
+	ui:          &'b mut Ui<A>,
 	/// Host callbacks.
-	hooks:      &'b Hooks<A>,
+	hooks:       &'b Hooks<A>,
 	/// Cached highlights in code-block order.
-	highlights: &'b mut Vec<highlight::Fill>,
+	highlights:  &'b mut Vec<highlight::Fill>,
 	/// The source is still arriving.
-	streaming:  bool,
+	streaming:   bool,
 	/// Where a mapped render records its DOM.
-	sink:       Option<Sink<'b>>,
+	sink:        Option<Sink<'b>>,
 	/// What the build produced.
-	out:        Built,
+	out:         Built,
 	/// The next highlighted code block.
-	code_index: usize,
+	code_index:  usize,
 	/// The next source table, including tables with no mounted DOM.
 	table_index: usize,
 	/// The next block of the source map.
-	block:      u32,
+	block:       u32,
 	/// The next run of the current leaf.
-	run:        usize,
+	run:         usize,
 	/// The next task item.
-	task:       u32,
+	task:        u32,
 	/// Finite bounds within the document.
-	window:     Option<Range<f32>>,
+	window:      Option<Range<f32>>,
+	/// A code line's measured height (px); `None`: estimated.
+	code_line:   Option<f32>,
 	/// Estimated vertical position of the current block.
-	y:          f32,
+	y:           f32,
 	/// Owned source backing borrowed fence text and Copy callbacks.
-	backing:    Option<Arc<str>>,
+	backing:     Option<Arc<str>>,
 }
 
 impl<'b, A: HasUi> Builder<'b, A> {
@@ -718,9 +765,18 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			run: 0,
 			task: 0,
 			window: None,
+			code_line: None,
 			y: 0.0,
 			backing: None,
 		}
+	}
+
+	/// Windows code lines at a measured line height (px) rather than the
+	/// estimate.
+	#[must_use]
+	const fn code_line(mut self, height: Option<f32>) -> Self {
+		self.code_line = height;
+		self
 	}
 
 	/// Marks the source as still arriving (see [`MarkdownView::streaming`]).
@@ -806,13 +862,24 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// Records borrowed source bytes without allocating a source-map tree.
 	fn visible_text(&mut self, text: &str) {
-		if text.is_empty() { return; }
-		let Some(source) = &self.backing else { return; };
-		let Some(start) = (text.as_ptr() as usize).checked_sub(source.as_ptr() as usize) else { return; };
+		if text.is_empty() {
+			return;
+		}
+		let Some(source) = &self.backing else {
+			return;
+		};
+		let Some(start) = (text.as_ptr() as usize).checked_sub(source.as_ptr() as usize) else {
+			return;
+		};
 		let end = start.saturating_add(text.len());
-		if end > source.len() { return; }
+		if end > source.len() {
+			return;
+		}
 		match &mut self.out.visible_source {
-			Some(range) => { range.start = range.start.min(start); range.end = range.end.max(end); },
+			Some(range) => {
+				range.start = range.start.min(start);
+				range.end = range.end.max(end);
+			},
 			None => self.out.visible_source = Some(start..end),
 		}
 	}
@@ -881,6 +948,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, height) {
 			self.skip(block);
 			self.y += height;
+			self.out.estimated = true;
 			return self.spacer(parent, Tag::Div, height);
 		}
 		let index = self.enter();
@@ -994,7 +1062,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	fn spacer(&mut self, parent: NodeId, tag: Tag, height: f32) -> NodeId {
 		let el = self.el(parent, tag, &["md-window-space"]);
 		self.ui.set_attr(el, "aria-hidden", "true");
-		self.ui.set_style(el, format!("display:block;height:{height}px;margin:0;padding:0;pointer-events:none;user-select:none"));
+		self.ui.set_style(
+			el,
+			format!(
+				"display:block;height:{height}px;margin:0;padding:0;pointer-events:none;user-select:\
+				 none"
+			),
+		);
 		el
 	}
 
@@ -1029,6 +1103,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				continue;
 			}
 			if gap > 0.0 {
+				self.out.estimated = true;
 				self.spacer(list, Tag::Div, gap);
 				gap = 0.0;
 			}
@@ -1050,16 +1125,18 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				None => (self.el(list, Tag::Li, &[]), None),
 			};
 			self.record(li, index);
-			if let Some(n) = first.or_else(|| (self.window.is_some() && self.sink.is_none()).then_some(start).flatten()) {
+			if let Some(n) = first.or_else(|| {
+				(self.window.is_some() && self.sink.is_none())
+					.then_some(start)
+					.flatten()
+			}) {
 				// stencil-ui numbers markers from 1 and ignores `start`: the
 				// marker text is the item's own `list-style-type` string.
-				self
-					.ui
-					.set_style(
-						li,
-						InlineStyle::new()
-							.with(P::ListStyleType, Value::Str(format!("{}. ", n.saturating_add(k)))),
-					);
+				self.ui.set_style(
+					li,
+					InlineStyle::new()
+						.with(P::ListStyleType, Value::Str(format!("{}. ", n.saturating_add(k)))),
+				);
 			}
 			let t = self.el(li, Tag::Span, &["li-t"]);
 			let mut blocks = item.blocks.iter();
@@ -1087,6 +1164,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			self.y = top + height;
 		}
 		if gap > 0.0 {
+			self.out.estimated = true;
 			self.spacer(list, Tag::Div, gap);
 		}
 		list
@@ -1133,7 +1211,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let wrap = self.el(parent, Tag::Div, &["tbl"]);
 		let table = self.el(wrap, Tag::Table, &[]);
 		if self.window.is_some() {
-			self.ui.set_attr(table, "data-md-table", self.table_index.to_string());
+			self
+				.ui
+				.set_attr(table, "data-md-table", self.table_index.to_string());
 		}
 		self.table_index += 1;
 		let thead = self.el(table, Tag::Thead, &[]);
@@ -1180,11 +1260,14 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// One spanning empty row, not a cell for every invisible row.
 	fn table_space(&mut self, parent: NodeId, columns: usize, height: f32) {
+		self.out.estimated = true;
 		let tr = self.el(parent, Tag::Tr, &["md-window-space"]);
 		self.ui.set_attr(tr, "aria-hidden", "true");
 		let td = self.el(tr, Tag::Td, &[]);
 		self.ui.set_attr(td, "colspan", columns.to_string());
-		self.ui.set_style(td, format!("height:{height}px;padding:0;border:0"));
+		self
+			.ui
+			.set_style(td, format!("height:{height}px;padding:0;border:0"));
 	}
 
 	/// A `th`/`td` with the column's `text-align` inline style.
@@ -1223,21 +1306,28 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			(Arc::from(text), 0..text.len())
 		};
 		let finite = self.window.is_some() && self.sink.is_none();
+		if finite {
+			// Windowed lines and their spacers are blocks: inside the inline
+			// `code` they would line up side by side on one row.
+			self.ui.set_style(code, "display:block");
+		}
 		let mut targets = Vec::new();
 		let mut lines = Vec::new();
 		let mut gap = 0.0;
 		let mut drawn = false;
 		let mut byte = copied.start;
+		let line_h = self.code_line.unwrap_or(window::CODE_LINE);
 		for (row, line) in text.split('\n').enumerate() {
 			let source_line = byte..byte + line.len();
 			byte += line.len() + 1;
 			let top = self.y + window::CODE_HEAD;
-			self.y += window::CODE_LINE;
-			if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, window::CODE_LINE) {
-				gap += window::CODE_LINE;
+			self.y += line_h;
+			if self.sink.is_none() && !window::intersects(self.window.as_ref(), top, line_h) {
+				gap += line_h;
 				continue;
 			}
 			if gap > 0.0 {
+				self.out.estimated |= self.code_line.is_none();
 				self.spacer(code, Tag::Span, gap);
 				gap = 0.0;
 			}
@@ -1249,18 +1339,36 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				}
 			}
 			drawn = true;
-			if self.backing.as_ref().is_some_and(|source| Arc::ptr_eq(source, &full)) {
+			if self
+				.backing
+				.as_ref()
+				.is_some_and(|source| Arc::ptr_eq(source, &full))
+			{
 				match &mut self.out.visible_source {
 					Some(range) => range.end = source_line.end,
 					None => self.out.visible_source = Some(source_line.clone()),
 				}
 			}
 			let span = self.el(code, Tag::Span, &[]);
-			if self.backing.as_ref().is_some_and(|source| Arc::ptr_eq(source, &full)) {
+			if self
+				.backing
+				.as_ref()
+				.is_some_and(|source| Arc::ptr_eq(source, &full))
+			{
 				self.out.source_rows.push((source_line, span));
 			}
 			if finite {
-				self.ui.set_style(span, format!("display:block;min-height:{}px", window::CODE_LINE));
+				if line.is_empty() {
+					// An empty line keeps a line's height.
+					self
+						.ui
+						.set_style(span, format!("display:block;min-height:{line_h}px"));
+				} else {
+					self.ui.set_style(span, "display:block");
+					if self.out.code_line.is_none() {
+						self.out.code_line = Some(span);
+					}
+				}
 			}
 			if mapped {
 				self.source_text(span, line);
@@ -1276,6 +1384,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			}
 		}
 		if gap > 0.0 {
+			self.out.estimated |= self.code_line.is_none();
 			self.spacer(code, Tag::Span, gap);
 		}
 		if !lang.is_empty() {
@@ -1283,7 +1392,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				self.highlights.push(highlight::Fill::default());
 			}
 			if finite {
-				self.highlights[self.code_index].set_window(self.ui, Grammar::Name(lang), Arc::clone(&full), copied.clone(), targets);
+				self.highlights[self.code_index].set_window(
+					self.ui,
+					Grammar::Name(lang),
+					Arc::clone(&full),
+					copied.clone(),
+					targets,
+				);
 			} else {
 				self.highlights[self.code_index].set(self.ui, Grammar::Name(lang), lines);
 			}
@@ -1395,14 +1510,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		self
 			.ui
 			.set_attr(svg, "viewBox", format!("0 {} {} {total}", -math.height, math.width));
-		self
-			.ui
-			.set_style(
-				svg,
-				InlineStyle::new()
-					.with(P::Width, Length::Em(math.width))
-					.with(P::Height, Length::Em(total)),
-			);
+		self.ui.set_style(
+			svg,
+			InlineStyle::new()
+				.with(P::Width, Length::Em(math.width))
+				.with(P::Height, Length::Em(total)),
+		);
 		self.ui.set_attr(svg, "role", "img");
 		self.ui.set_attr(svg, "aria-label", tex.to_owned());
 		let fence = if matches!(style, Style::Display) {
@@ -1435,7 +1548,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	fn chip(&mut self, parent: NodeId, color: Rgba8) {
 		let chip = self.el(parent, Tag::Span, &["chip"]);
 		self.ui.set_attr(chip, "aria-hidden", "true");
-		self.ui
+		self
+			.ui
 			.set_style(chip, InlineStyle::new().with_text(P::Background, &color.to_string()));
 	}
 
@@ -1454,7 +1568,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	fn inlines(&mut self, parent: NodeId, nodes: &[Inline]) {
 		for node in nodes {
 			match node {
-				Inline::Text(t) | Inline::Html(t) | Inline::Code { text: t, .. } | Inline::Math { tex: t, .. } => self.visible_text(t),
+				Inline::Text(t)
+				| Inline::Html(t)
+				| Inline::Code { text: t, .. }
+				| Inline::Math { tex: t, .. } => self.visible_text(t),
 				Inline::Swatch { text, .. } => self.visible_text(text),
 				_ => {},
 			}
