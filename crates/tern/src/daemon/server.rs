@@ -97,8 +97,10 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 #[cfg(unix)]
 mod handoff;
 mod plugins;
+mod put;
 
 use plugins::Hook;
+use put::PutJob;
 
 /// How long the daemon lingers with no window and nothing running.
 const IDLE_EXIT: Duration = Duration::from_secs(10);
@@ -474,6 +476,9 @@ struct Daemon {
 	/// The host halves of this machine's plugins (`None`: none load here).
 	#[cfg(not(target_os = "ios"))]
 	plugins:    Option<stencil_plugins::host::Runtime>,
+	/// The writer thread's queue for [`Request::Put`] chunks (`None` until
+	/// the first).
+	puts:       Option<Sender<PutJob>>,
 }
 
 /// Why the loop ended.
@@ -759,6 +764,7 @@ impl Daemon {
 			relay: Relay::default(),
 			#[cfg(not(target_os = "ios"))]
 			plugins: None,
+			puts: None,
 		}
 	}
 
@@ -2065,6 +2071,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::SetKeepOpen { .. } => "set_keep_open",
 		Request::Inspect { .. } => "inspect",
 		Request::Process { .. } => "process",
+		Request::Put { .. } => "put",
 		Request::Capture { .. } => "capture",
 		Request::Key { .. } => "key",
 		Request::Mouse { .. } => "mouse",

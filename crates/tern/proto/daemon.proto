@@ -408,6 +408,17 @@ message Request {
   // This window takes relayed opens: only windows that said so get
   // `Reply.OpenCall`s.
   message Opens {}
+  // Write bytes into a file on the daemon's host (level 15): offset 0
+  // starts `<path>.part` afresh, later chunks continue it at `offset`,
+  // `done` moves it to `path`; files are the daemon user's alone (0600).
+  // `path` is absolute, or `~`/`~/…`/relative to the daemon user's home.
+  message Put {
+    uint64 id = 1;
+    string path = 2;
+    uint64 offset = 3;
+    bytes bytes = 4;
+    bool done = 5;
+  }
 
   oneof kind {
     Hello hello = 1;
@@ -451,6 +462,8 @@ message Request {
     Open open = 36;
     OpenAnswer open_answer = 37;
     Opens opens = 38;
+    // Level 15.
+    Put put = 39;
   }
   reserved 23, 29;
 }
@@ -745,6 +758,11 @@ message Reply {
     // The answer (`open::Reply` JSON).
     string reply = 2;
   }
+  // The answer to `Request.Put`: the chunk is written; with `done` the
+  // file is in place.
+  message Put {
+    uint64 id = 1;
+  }
 
   oneof kind {
     Welcome welcome = 1;
@@ -777,6 +795,8 @@ message Reply {
     Effects effects = 26;
     OpenCall open_call = 27;
     Open open = 28;
+    // Level 15.
+    Put put = 29;
   }
   reserved 17, 21;
 }

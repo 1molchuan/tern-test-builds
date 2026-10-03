@@ -70,6 +70,9 @@ const UPGRADE: Duration = Duration::from_secs(10);
 /// How long the daemon gets to answer a question ([`Client::inspect`],
 /// [`Client::process`], [`Client::capture`]).
 const QUERY: Duration = Duration::from_secs(10);
+/// How long the daemon gets to write one [`Client::put`] chunk (a slow
+/// disk, a crowded relay).
+const PUT_WAIT: Duration = Duration::from_secs(60);
 
 /// Whether a daemon of protocol level `version` on this machine becomes
 /// another build in place, keeping every program running
@@ -77,6 +80,21 @@ const QUERY: Duration = Duration::from_secs(10);
 #[cfg(not(target_arch = "wasm32"))]
 pub const fn upgrades_in_place(version: u32) -> bool {
 	cfg!(unix) && version >= wire::HANDOFF
+}
+
+/// Reads `source` into `buf` until it is full or the source ends; how much
+/// was read.
+fn fill(source: &mut impl io::Read, buf: &mut [u8]) -> io::Result<usize> {
+	let mut filled = 0;
+	while filled < buf.len() {
+		match source.read(&mut buf[filled..]) {
+			Ok(0) => break,
+			Ok(n) => filled += n,
+			Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
+			Err(error) => return Err(error),
+		}
+	}
+	Ok(filled)
 }
 
 /// How [`Client::restart_local`] restarted the daemon.
@@ -509,6 +527,7 @@ impl Shared {
 			Reply::Plugins { id: 0, catalog } => self.push(Update::Plugins(catalog)),
 			Reply::Inspect { id, .. }
 			| Reply::Process { id, .. }
+			| Reply::Put { id, .. }
 			| Reply::Capture { id, .. }
 			| Reply::Waited { id, .. }
 			| Reply::Error { id, .. }
@@ -1106,8 +1125,59 @@ impl Client {
 		}
 	}
 
-	/// Pane `pane`'s screen as the daemon has it, as `format`, under its
-	/// scrollback with `scrollback`.
+	/// Writes `bytes` at `offset` of `path` on the daemon's host (offset 0
+	/// starts the file afresh; `done` puts it in place as the user's alone,
+	/// mode 0600). `path` is absolute, or `~`/`~/…`/relative to the daemon
+	/// user's home. Daemons before [`wire::PUT`] do not answer.
+	///
+	/// # Errors
+	/// When the daemon cannot write it (a chunk out of order, no such
+	/// directory), does not answer in time or the connection drops.
+	pub fn put(&self, path: &str, offset: u64, bytes: Bytes, done: bool) -> io::Result<()> {
+		let path = path.to_owned();
+		match self.ask(|id| Request::Put { id, path, offset, bytes, done }, Some(PUT_WAIT))? {
+			Reply::Put { .. } => Ok(()),
+			_ => Err(unexpected()),
+		}
+	}
+
+	/// Copies `source` to `path` on the daemon's host in [`wire::PUT_CHUNK`]
+	/// pieces ([`Client::put`]), telling `progress` the bytes sent so far
+	/// after each; an empty source still makes the file. Returns the bytes
+	/// sent.
+	///
+	/// # Errors
+	/// When `source` cannot be read or a put fails.
+	pub fn upload(
+		&self,
+		path: &str,
+		source: &mut impl io::Read,
+		progress: &mut dyn FnMut(u64),
+	) -> io::Result<u64> {
+		let mut sent = 0u64;
+		let mut chunk = vec![0; wire::PUT_CHUNK];
+		let mut filled = fill(source, &mut chunk)?;
+		loop {
+			// The source's end is known before the chunk goes, so the last
+			// chunk says `done` and an empty source still makes the file.
+			let bytes = Bytes::copy_from_slice(&chunk[..filled]);
+			let next = if filled == wire::PUT_CHUNK {
+				fill(source, &mut chunk)?
+			} else {
+				0
+			};
+			let done = next == 0;
+			self.put(path, sent, bytes, done)?;
+			sent += filled as u64;
+			progress(sent);
+			if done {
+				return Ok(sent);
+			}
+			filled = next;
+		}
+	}
+
+	/// Pane `pane`'s screen as `format`, with the extras selected by `what`.
 	///
 	/// # Errors
 	/// When there is no such pane, the daemon does not answer in time or the

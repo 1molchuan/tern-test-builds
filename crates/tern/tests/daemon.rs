@@ -753,6 +753,44 @@ fn capture_reads_the_daemons_screen_as_text_html_and_ansi() {
 	assert!(ansi.contains("marker <tag> & \x1b[0;1mbold\x1b[m"), "{ansi:?}");
 }
 
+#[test]
+fn an_upload_lands_whole_as_the_users_own_and_chunks_out_of_order_are_refused() {
+	let d = daemon("put");
+	let (script, _) = connect_cli(&d.socket);
+	let dir = std::env::temp_dir().join(format!("tern-put-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let target = dir.join("nested").join("kickoff.bundle");
+	let payload: Vec<u8> = (0..(5 << 19)).map(|i| (i % 251) as u8).collect();
+	let mut reported = Vec::new();
+	let sent = script
+		.upload(target.to_str().expect("utf-8"), &mut payload.as_slice(), &mut |n| {
+			reported.push(n);
+		})
+		.expect("the upload");
+	assert_eq!(sent, payload.len() as u64);
+	assert_eq!(reported, [1 << 20, 2 << 20, 5 << 19], "progress after each chunk");
+	assert_eq!(std::fs::read(&target).expect("the file"), payload);
+	let mode = std::fs::metadata(&target)
+		.expect("meta")
+		.permissions()
+		.mode();
+	assert_eq!(mode & 0o777, 0o600, "the daemon user's alone");
+	let mut part = target.as_os_str().to_owned();
+	part.push(".part");
+	assert!(!Path::new(&part).exists(), "no part is left behind");
+	let empty = dir.join("empty");
+	let sent = script
+		.upload(empty.to_str().expect("utf-8"), &mut std::io::empty(), &mut |_| {})
+		.expect("an empty upload");
+	assert_eq!((sent, std::fs::read(&empty).expect("the file").len()), (0, 0));
+	let stray = dir.join("stray");
+	let error = script
+		.put(stray.to_str().expect("utf-8"), 5, Bytes::from_static(b"late"), true)
+		.expect_err("a chunk with no beginning");
+	assert!(!stray.exists() && error.kind() == std::io::ErrorKind::Other, "{error}");
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A settings directory of its own holding `json` as `settings.json`.
 fn settings_dir(name: &str, json: &str) -> PathBuf {
 	let dir = std::env::temp_dir().join(format!("tern-{name}-{}-config", std::process::id()));

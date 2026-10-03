@@ -45,18 +45,26 @@ use crate::{
 /// failing on them; the remote handshake's own version
 /// (`remote::proto::VERSION`) is separate. 14: plugins ([`PluginLaunch`],
 /// [`Reply::Welcome`]'s `plugins`, [`Request::PluginReload`],
-/// [`Request::BlockEvent`], the open relay and their replies).
+/// [`Request::BlockEvent`], the open relay and their replies). 15:
+/// [`Request::Put`], [`Reply::Put`].
 ///
 /// Bumped when a message, a field or a value is added, never a gate: peers
 /// of different levels serve each other, skipping what they do not know
 /// (the compatibility notes in `proto/daemon.proto`), and a window compares
 /// the daemon's to tell the user it is behind.
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
 /// and restore what they saved.
 pub const HANDOFF: u32 = 13;
+
+/// The first level whose daemons take [`Request::Put`]: kick off checks a
+/// cloud machine's.
+pub const PUT: u32 = 15;
+
+/// How many bytes one [`Request::Put`] carries at most.
+pub const PUT_CHUNK: usize = 1 << 20;
 
 /// The largest frame either side accepts (a snapshot of a huge scrollback
 /// fits well within it).
@@ -206,6 +214,22 @@ pub enum Request {
 		id:   u64,
 		/// The pane.
 		pane: u64,
+	},
+	/// Write `bytes` into a file on the daemon's host (level 15): offset 0
+	/// starts `<path>.part` afresh, later chunks continue it at `offset`,
+	/// `done` moves it to `path`; files are the daemon user's alone
+	/// (0600). Answered by [`Reply::Put`].
+	Put {
+		/// The client's id for the answer.
+		id:     u64,
+		/// Absolute, or `~`/`~/…`/relative to the daemon user's home.
+		path:   String,
+		/// Where in the file these bytes go.
+		offset: u64,
+		/// The chunk.
+		bytes:  Bytes,
+		/// The file is complete: move it into place.
+		done:   bool,
 	},
 	/// Pane `pane`'s screen as the daemon has it; answered by
 	/// [`Reply::Capture`].
@@ -928,6 +952,12 @@ pub enum Reply {
 		id:      u64,
 		/// The pane's processes.
 		process: ProcessInfo,
+	},
+	/// The answer to [`Request::Put`] `id`: the chunk is written; with
+	/// `done` the file is in place.
+	Put {
+		/// The request.
+		id: u64,
 	},
 	/// The answer to [`Request::Capture`] `id`.
 	Capture {
@@ -1913,6 +1943,13 @@ impl TryFrom<pb::Request> for Request {
 			Kind::SetKeepOpen(m) => Self::SetKeepOpen { pane: m.pane, on: m.on },
 			Kind::Inspect(m) => Self::Inspect { id: m.id },
 			Kind::Process(m) => Self::Process { id: m.id, pane: m.pane },
+			Kind::Put(m) => Self::Put {
+				id:     m.id,
+				path:   m.path,
+				offset: m.offset,
+				bytes:  m.bytes,
+				done:   m.done,
+			},
 			Kind::Capture(m) => Self::Capture {
 				id:         m.id,
 				pane:       m.pane,
@@ -2058,6 +2095,7 @@ impl From<&Reply> for pb::Reply {
 			&Reply::KeepOpen { pane, on } => Kind::KeepOpen(reply::KeepOpen { pane, on }),
 			Reply::Inspect { id, inspect } => Kind::Inspect(reply::Inspect::from((*id, inspect))),
 			Reply::Process { id, process } => Kind::Process(reply::Process::from((*id, process))),
+			&Reply::Put { id } => Kind::Put(reply::Put { id }),
 			Reply::Capture { id, text } => {
 				Kind::Capture(reply::Capture { id: *id, text: text.clone() })
 			},
@@ -2143,6 +2181,7 @@ impl TryFrom<pb::Reply> for Reply {
 				let (id, process) = m.into();
 				Self::Process { id, process }
 			},
+			Kind::Put(m) => Self::Put { id: m.id },
 			Kind::Capture(m) => Self::Capture { id: m.id, text: m.text },
 			Kind::Waited(m) => Self::Waited { id: m.id, status: m.status },
 			Kind::Error(m) => Self::Error { id: m.id, error: m.error },
@@ -2453,6 +2492,20 @@ mod tests {
 			Request::SetKeepOpen { pane: 7, on: false },
 			Request::Inspect { id: 1 },
 			Request::Process { id: 2, pane: 7 },
+			Request::Put {
+				id:     9,
+				path:   "~/kickoff.bundle".into(),
+				offset: 0,
+				bytes:  Bytes::from_static(b"PACK"),
+				done:   false,
+			},
+			Request::Put {
+				id:     10,
+				path:   "/tmp/x".into(),
+				offset: 4,
+				bytes:  Bytes::new(),
+				done:   true,
+			},
 			Request::Capture {
 				id:         3,
 				pane:       7,
@@ -2626,6 +2679,7 @@ mod tests {
 				id:      2,
 				inspect: Inspect { layout: None, panes: vec![], clients: vec![] },
 			},
+			Reply::Put { id: 9 },
 			Reply::Process {
 				id:      3,
 				process: ProcessInfo {
