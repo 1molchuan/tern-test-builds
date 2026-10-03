@@ -120,46 +120,46 @@ impl Default for NodeStyle {
 #[derive(Clone, Debug, Default)]
 struct NodeCache {
 	/// The element has been styled at least once.
-	styled:        bool,
+	styled:            bool,
 	/// Opt-in boundary: descendants may retain their last-resolved styles
 	/// while this element is `display: none`.
-	defer_hidden:  bool,
+	defer_hidden:      bool,
 	/// A hidden pass omitted the descendants.
-	deferred:      bool,
+	deferred:          bool,
 	/// The omitted pass lost nonlocal cascade or selector invalidation.
-	deferred_full: bool,
+	deferred_full:     bool,
 	/// Sparse descendant dirty paths remain to be consumed on resolution.
-	deferred_dirty: bool,
+	deferred_dirty:    bool,
 	/// Display under which the children were last resolved, before hiding.
-	deferred_display: Option<Keyword>,
+	deferred_display:  Option<Keyword>,
 	/// A canceled CSS effect must restart on reveal without restyling clean
 	/// siblings or losing a paused/filling effect from the sparse index.
 	restart_animation: bool,
 	/// Moved out of a deferred subtree: its old parent may have unpublished
 	/// inheritance and selector changes.
-	deferred_move: bool,
+	deferred_move:     bool,
 	/// Matched rules (element and pseudo-elements), ascending priority.
-	matched:       Vec<Matched>,
+	matched:           Vec<Matched>,
 	/// Inputs of the last match.
-	sig:           MatchSig,
+	sig:               MatchSig,
 	/// Inline declarations were present at the last cascade.
-	had_inline:    bool,
+	had_inline:        bool,
 	/// The element's custom properties are not simply its parent's (it
 	/// declares some): what changed in them is not what changed in the
 	/// parent's ([`VarMask::between`]).
-	own_vars:      bool,
+	own_vars:          bool,
 	/// First and last element children at the last restyle (`:first-child` /
 	/// `:last-child` invalidation).
-	edges:         (Option<NodeId>, Option<NodeId>),
+	edges:             (Option<NodeId>, Option<NodeId>),
 	/// Hash of the element children and their selector features at the last
 	/// restyle (`:nth-*` / `:*-of-type` invalidation).
-	siblings:      u64,
+	siblings:          u64,
 	/// Hash of the previous element sibling and its sibling-tested features
 	/// when its siblings last changed (`+` invalidation; 0 for none).
-	prev:          u64,
+	prev:              u64,
 	/// Properties in the last animation overlay. With an unchanged base,
 	/// only these and the current overlay can change computed values.
-	overlay:       Longhands,
+	overlay:           Longhands,
 }
 
 /// The selector-relevant features of an element at its last match.
@@ -476,64 +476,64 @@ const SELECTION_PRUNE_MIN: usize = 64;
 /// Stylesheets, rule index and document-wide cascade state.
 pub struct Styles {
 	/// Something needs restyling (set by [`Document::mark_style`] and friends).
-	pub dirty:        bool,
+	pub dirty: bool,
 	/// Rules by subject feature.
-	index:            RuleIndex,
+	index: RuleIndex,
 	/// `@keyframes` by name (later definitions win).
-	keyframes:        FxHashMap<String, css::Keyframes>,
+	keyframes: FxHashMap<String, css::Keyframes>,
 	/// Sheets in cascade order (the user-agent sheet first), each with the
 	/// rules and keyframes it filed so it can be dropped.
-	sheets:           Vec<SheetRecord>,
+	sheets: Vec<SheetRecord>,
 	/// What selectors test, for invalidation.
-	deps:             AncestorDeps,
+	deps: AncestorDeps,
 	/// Longhands some rule sets to `inherit` explicitly.
 	explicit_inherit: Box<[bool]>,
 	/// Some selector uses `:first-child` / `:last-child`.
-	uses_position:    bool,
+	uses_position: bool,
 	/// Some selector uses `:nth-*` / `:*-of-type`.
-	uses_siblings:    bool,
+	uses_siblings: bool,
 	/// Some selector uses `:empty`.
-	uses_empty:       bool,
+	uses_empty: bool,
 	/// Cascade slots handed out so far (UA included).
-	sheet_count:      u32,
+	sheet_count: u32,
 	/// The next restyle re-matches and recomputes everything.
-	full:             bool,
+	full: bool,
 	/// Every longhand at its initial value.
-	initial:          Rc<ComputedStyle>,
+	initial: Rc<ComputedStyle>,
 	/// Restyle walk state, kept to reuse its allocations.
-	walk:             Walk,
+	walk: Walk,
 	/// Opted-in boundaries, so ordinary eager documents do no hidden-effect
 	/// bookkeeping. Removed nodes are pruned at the next style pass.
-	hidden_roots:     FxHashSet<NodeId>,
+	hidden_roots: FxHashSet<NodeId>,
 	/// Demand resolution publishes existing inputs, not a new DOM mutation.
 	pub(crate) demand_resolution: bool,
 	/// Shared `::selection` styles, with a weak handle on the vars they were
 	/// computed from ([`Styles::cache_selection`]).
-	selection_cache:  FxHashMap<SelectionKey, (Weak<Vars>, Rc<ComputedStyle>)>,
+	selection_cache: FxHashMap<SelectionKey, (Weak<Vars>, Rc<ComputedStyle>)>,
 	/// `selection_cache` size at which the next insert drops dead entries.
-	selection_prune:  usize,
+	selection_prune: usize,
 }
 
 impl Default for Styles {
 	fn default() -> Self {
 		let mut styles = Self {
-			dirty:            true,
-			index:            RuleIndex::default(),
-			keyframes:        FxHashMap::default(),
-			sheets:           Vec::new(),
-			deps:             AncestorDeps::default(),
-			explicit_inherit: vec![false; Property::LONGHANDS.len()].into_boxed_slice(),
-			uses_position:    false,
-			uses_siblings:    false,
-			uses_empty:       false,
-			sheet_count:      0,
-			full:             true,
-			initial:          initial_style(),
-			walk:             Walk::default(),
-			hidden_roots:     FxHashSet::default(),
+			dirty:             true,
+			index:             RuleIndex::default(),
+			keyframes:         FxHashMap::default(),
+			sheets:            Vec::new(),
+			deps:              AncestorDeps::default(),
+			explicit_inherit:  vec![false; Property::LONGHANDS.len()].into_boxed_slice(),
+			uses_position:     false,
+			uses_siblings:     false,
+			uses_empty:        false,
+			sheet_count:       0,
+			full:              true,
+			initial:           initial_style(),
+			walk:              Walk::default(),
+			hidden_roots:      FxHashSet::default(),
 			demand_resolution: false,
-			selection_cache:  FxHashMap::default(),
-			selection_prune:  SELECTION_PRUNE_MIN,
+			selection_cache:   FxHashMap::default(),
+			selection_prune:   SELECTION_PRUNE_MIN,
 		};
 		sheet::load_user_agent(&mut styles);
 		styles
@@ -905,8 +905,8 @@ pub(crate) fn moving(doc: &mut Document, node: NodeId) {
 /// Invalidation that would be lost by omitting a boundary's children.
 #[derive(Clone, Copy)]
 struct DeferredPlan {
-	full: bool,
-	dirty: bool,
+	full:    bool,
+	dirty:   bool,
 	display: Option<Keyword>,
 }
 
@@ -1252,8 +1252,8 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 		if !walk.subjects.is_empty() && n.pseudo.is_none() {
 			let subjects = walk.subjects.len();
 			let deferred = DeferredPlan {
-				full: !walk.subjects.is_empty(),
-				dirty: flags.contains(Dirty::DESCENDANT),
+				full:    !walk.subjects.is_empty(),
+				dirty:   flags.contains(Dirty::DESCENDANT),
 				display: display_before,
 			};
 			if !defer_children(doc, node, pass.force, subjects, deferred, walk) {
@@ -1402,11 +1402,11 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 	}
 
 	let deferred = DeferredPlan {
-		full: pass.full
+		full:    pass.full
 			|| rematch_children
 			|| !walk.subjects.is_empty()
 			|| (change.inherit && !only_display(doc, change)),
-		dirty: flags.contains(Dirty::DESCENDANT),
+		dirty:   flags.contains(Dirty::DESCENDANT),
 		display: display_before,
 	};
 	if defer_children(doc, node, pass.force, subjects, deferred, walk) {

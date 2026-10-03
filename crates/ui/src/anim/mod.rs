@@ -62,24 +62,24 @@ pub struct KeyframeSpec {
 #[derive(Clone, Debug, Default)]
 pub struct NodeAnim {
 	/// Effects in composite order.
-	effects: Vec<Effect>,
+	effects:     Vec<Effect>,
 	/// Sampled values by property (sorted), applied over the base style.
-	overlay: Vec<(Property, Value)>,
+	overlay:     Vec<(Property, Value)>,
 	/// Listed in [`AnimState::running`].
-	queued:  bool,
+	queued:      bool,
 	/// Listed in [`AnimState::effect_nodes`].
-	indexed: bool,
+	indexed:     bool,
 	/// CSS animations configured while unrendered, awaiting reveal.
 	pending_css: bool,
 	/// The element did not render at its last style change (`display: none`
 	/// on it or an ancestor).
-	hidden:  bool,
+	hidden:      bool,
 	/// The element was disconnected since its last style: its next style
 	/// change has no before-change style (no transitions).
-	fresh:   bool,
+	fresh:       bool,
 	/// Timeline times `[from, until)` over which its last [`refresh`] found
 	/// every running effect holding still: [`tick`] skips it in between.
-	still:   [f64; 2],
+	still:       [f64; 2],
 }
 
 impl NodeAnim {

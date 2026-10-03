@@ -10,7 +10,8 @@ use std::rc::Rc;
 use stencil_color::Rgba;
 
 use super::{
-	ComputedStyle, SELECTION_PRUNE_MIN, font_smoothing, paragraph_style, restyle, text_style,
+	ComputedStyle, HiddenStyles, SELECTION_PRUNE_MIN, font_smoothing, paragraph_style, restyle,
+	text_style,
 };
 use crate::{
 	Dirty, Document, ElementState, NodeId, NodeKind, Tag,
@@ -1405,7 +1406,9 @@ fn deferred_warm_hide_show_keeps_clean_descendants_warm() {
 	let body = doc.body();
 	let pane = el(&mut doc, body, Tag::Div, "pane");
 	let branch = el(&mut doc, pane, Tag::Div, "");
-	let leaves: Vec<_> = (0..128).map(|_| el(&mut doc, branch, Tag::Div, "")).collect();
+	let leaves: Vec<_> = (0..128)
+		.map(|_| el(&mut doc, branch, Tag::Div, ""))
+		.collect();
 	let animated = el(&mut doc, branch, Tag::Div, "animated");
 	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
 	restyle(&mut doc);
@@ -1423,7 +1426,10 @@ fn deferred_warm_hide_show_keeps_clean_descendants_warm() {
 		let trace = doc.work_trace.take().expect("trace");
 		assert!(leaves.iter().all(|n| !trace.restyled.contains(n)));
 		assert!(!trace.restyled.contains(&branch));
-		assert!(!trace.restyled.contains(&animated), "effect restart needs no selector/cascade replay");
+		assert!(
+			!trace.restyled.contains(&animated),
+			"effect restart needs no selector/cascade replay"
+		);
 		assert!(!doc.node(animated).anim.is_empty(), "only the CSS effect restarts");
 		doc.now += 2.0;
 		crate::anim::tick(&mut doc);
@@ -1444,7 +1450,10 @@ fn deferred_warm_hide_show_keeps_clean_descendants_warm() {
 	let trace = doc.work_trace.take().expect("trace");
 	assert!(trace.restyled.contains(&leaves[3]) && trace.restyled.contains(&leaves[7]));
 	assert!(
-		leaves.iter().enumerate().all(|(i, n)| i == 3 || i == 7 || !trace.restyled.contains(n))
+		leaves
+			.iter()
+			.enumerate()
+			.all(|(i, n)| i == 3 || i == 7 || !trace.restyled.contains(n))
 	);
 	assert_eq!(px(&doc.node(leaves[3]).style.computed, Property::PaddingLeft), 7.0);
 	assert_eq!(px(&doc.node(leaves[7]).style.computed, Property::PaddingLeft), 7.0);
@@ -1458,23 +1467,43 @@ fn deferred_display_demand_and_changed_display_publish_blockification() {
 	let inline = el(&mut doc, pane, Tag::Span, "");
 	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
 	restyle(&mut doc);
-	assert!(doc.node(inline).style.computed.is(Property::Display, Keyword::Block));
+	assert!(
+		doc.node(inline)
+			.style
+			.computed
+			.is(Property::Display, Keyword::Block)
+	);
 	doc.add_class(pane, "off");
 	restyle(&mut doc);
 	let generation = doc.generation();
 	doc.resolve_styles(inline);
 	assert_eq!(doc.generation(), generation);
-	assert!(doc.node(inline).style.computed.is(Property::Display, Keyword::Inline));
+	assert!(
+		doc.node(inline)
+			.style
+			.computed
+			.is(Property::Display, Keyword::Inline)
+	);
 	doc.remove_class(pane, "off");
 	restyle(&mut doc);
-	assert!(doc.node(inline).style.computed.is(Property::Display, Keyword::Block));
+	assert!(
+		doc.node(inline)
+			.style
+			.computed
+			.is(Property::Display, Keyword::Block)
+	);
 
 	doc.add_class(pane, "off");
 	restyle(&mut doc);
 	doc.add_class(pane, "block");
 	doc.remove_class(pane, "off");
 	restyle(&mut doc);
-	assert!(doc.node(inline).style.computed.is(Property::Display, Keyword::Inline));
+	assert!(
+		doc.node(inline)
+			.style
+			.computed
+			.is(Property::Display, Keyword::Inline)
+	);
 }
 
 #[test]
@@ -1499,7 +1528,14 @@ fn deferred_hidden_subtrees_replay_all_invalidation_on_show() {
 		doc.append_text(b, "inherited");
 		let foreign = el(&mut doc, pane, Tag::Div, "foreign");
 		fillers(&mut doc, pane, 40);
-		doc.set_hidden_styles(pane, if defer { HiddenStyles::Deferred } else { HiddenStyles::Eager });
+		doc.set_hidden_styles(
+			pane,
+			if defer {
+				HiddenStyles::Deferred
+			} else {
+				HiddenStyles::Eager
+			},
+		);
 		doc.flush();
 		(doc, [scope, pane, row, a, b, foreign])
 	};
@@ -1668,7 +1704,14 @@ fn moving_out_of_a_deferred_boundary_replays_ancestors_and_inheritance() {
 		let dest = el(&mut doc, body, Tag::Div, "");
 		doc.set_style(source, "--gap:3px;font-size:10px");
 		doc.set_style(dest, "--gap:13px;font-size:30px");
-		doc.set_hidden_styles(source, if defer { HiddenStyles::Deferred } else { HiddenStyles::Eager });
+		doc.set_hidden_styles(
+			source,
+			if defer {
+				HiddenStyles::Deferred
+			} else {
+				HiddenStyles::Eager
+			},
+		);
 		doc.flush();
 		(doc, [source, branch, leaf, dest])
 	};
