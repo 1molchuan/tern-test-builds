@@ -2242,7 +2242,10 @@ mod find {
 
 	/// Occurrence `nth` of `query` in node `id`.
 	fn hit(id: &str, query: &str, nth: usize) -> Hit {
-		Hit { id: id.to_owned(), occurrence: Some((Query::new(query).expect("a query"), nth)) }
+		Hit {
+			id:         id.to_owned(),
+			occurrence: Some((Query::new(query).expect("a query"), nth)),
+		}
 	}
 
 	/// The viewport rects of the drawn `div.sf-find-mark`s.
@@ -2280,7 +2283,9 @@ mod find {
 			{"id": "a", "k": "md", "p": {"text": text}},
 		]}]]));
 		pane.sync(None);
-		pane.view.set_hit(&mut pane.app.ui, Some(hit("a", "NEEDLE", 1)));
+		pane
+			.view
+			.set_hit(&mut pane.app.ui, Some(hit("a", "NEEDLE", 1)));
 		pane.sync(None);
 		let (top, h) = pane.view.hit_offset().expect("measured by the fit");
 		let answer = pane.el("a").expect("answer drawn");
@@ -2304,7 +2309,9 @@ mod find {
 		pane.sync(None);
 		let tool = pane.el("t").expect("tool drawn");
 		assert!(pane.app.ui.has_class(tool, "clamped"), "the needle starts clamped away");
-		pane.view.set_hit(&mut pane.app.ui, Some(hit("t.out", "needle", 0)));
+		pane
+			.view
+			.set_hit(&mut pane.app.ui, Some(hit("t.out", "needle", 0)));
 		pane.sync(None);
 		assert!(!pane.app.ui.has_class(tool, "collapsed"), "the match opens its tool");
 		assert_eq!(pane.view.take(), [Output::Event(
@@ -2332,7 +2339,9 @@ mod find {
 			.collect();
 		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
 		pane.sync(Some((0.0, 300.0)));
-		pane.view.set_hit(&mut pane.app.ui, Some(hit("t399", "block 399", 0)));
+		pane
+			.view
+			.set_hit(&mut pane.app.ui, Some(hit("t399", "block 399", 0)));
 		pane.sync(Some((0.0, 300.0)));
 		assert!(pane.el("t399").is_none());
 		assert_eq!(pane.view.hit_offset(), None, "nothing measured while not drawn");

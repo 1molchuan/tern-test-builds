@@ -157,7 +157,7 @@ mod tests {
 		grown.children[0] = measured(20.0, 1);
 		assert_eq!(grown.y(on_measured), Some(30.0));
 		// Rewrapped at a new width: the same share again.
-		let mut rewrapped = r.clone();
+		let mut rewrapped = r;
 		rewrapped.children[0] = measured(200.0, 2);
 		assert_eq!(rewrapped.y(on_measured), Some(110.0));
 	}

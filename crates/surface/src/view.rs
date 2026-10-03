@@ -1872,7 +1872,7 @@ fn composer_rows<A: HasUi>(cx: &Cx<'_, A>) -> Vec<NodeId> {
 		.collect()
 }
 
-/// Remembers open heights after layout, without resolving the sync's writes.
+/// Measures new folded rows and remembers open heights at the frame's layout.
 fn measure_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if cx.st.folded {
 		for row in std::mem::take(&mut cx.st.fold_due) {
@@ -1913,7 +1913,7 @@ fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
 				Frame::new().set(Property::MaxHeight, format!("{from}px")),
 				Frame::new().set(Property::MaxHeight, format!("{to}px")),
 			]),
-			timing(FOLD_MS, TimingFunction::EASE, Fill::None),
+			timing(FOLD_MS, TimingFunction::CubicBezier(0.2, 0.7, 0.2, 1.0), Fill::None),
 		);
 		cx.st.fold_anims.insert(row, anim);
 	}
