@@ -8,6 +8,12 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
+## Unreleased
+
+### Fixed
+
+- Fixed omp's transcript jumping into place only after its composer finished folding or unfolding (switching panes): it now moves with the composer, instead of disappearing under it or leaving a gap above it
+
 ## 0.3.1
 
 ### Added

@@ -1130,8 +1130,10 @@ impl Grid {
 	/// `font-family`, `--tv-font`) changed and resizes `term` to
 	/// the columns and rows that fit the element (telling the program the
 	/// cell's pixel size); true when it must draw again: the grid size
-	/// changed, or the element's height while surface blocks show (the
-	/// content ends above the dock on its bottom edge).
+	/// changed, or the element's or the dock's height while surface blocks
+	/// show (the content ends above the dock on its bottom edge, so it
+	/// follows a dock growing or shrinking frame by frame, a composer
+	/// folding).
 	///
 	/// A shell waiting at its prompt
 	/// ([`stencil_term::Screen::redraws_prompt`]) hears of the size only
@@ -1188,7 +1190,10 @@ impl Grid {
 		let Some((cols, rows)) = grid_size(w - self.aside, h, m, self.options.padding) else {
 			return false;
 		};
-		let moved = (h - self.box_h).abs() >= 0.5 && !self.blocks.is_empty();
+		let redocked = self
+			.docked
+			.is_some_and(|(dock, ..)| (ui.box_size(self.dock)[1] - dock).abs() >= 0.5);
+		let moved = ((h - self.box_h).abs() >= 0.5 || redocked) && !self.blocks.is_empty();
 		self.box_h = h;
 		let screen = term.screen();
 		#[expect(
