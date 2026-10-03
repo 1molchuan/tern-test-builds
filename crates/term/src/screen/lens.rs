@@ -153,7 +153,12 @@ fn drain_all(scratch: &mut Screen, line: &mut OutputLine, emit: &mut dyn FnMut(&
 
 /// Appends a row of `scratch` to the line being joined, ending the line
 /// unless the row wraps.
-fn push_row(scratch: &Screen, line: &mut OutputLine, row: &Line, emit: &mut dyn FnMut(&OutputLine)) {
+fn push_row(
+	scratch: &Screen,
+	line: &mut OutputLine,
+	row: &Line,
+	emit: &mut dyn FnMut(&OutputLine),
+) {
 	let used = if row.wrapped {
 		row.cells().len()
 	} else {

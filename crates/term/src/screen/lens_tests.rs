@@ -19,11 +19,11 @@ use crate::{
 #[derive(Default)]
 struct TestLenses {
 	/// (line, typed) of every `open`.
-	asked: Mutex<Vec<(String, String)>>,
+	asked:  Mutex<Vec<(String, String)>>,
 	/// Every line a lens got.
-	seen:  Arc<Mutex<Vec<OutputLine>>>,
+	seen:   Arc<Mutex<Vec<OutputLine>>>,
 	/// `view` calls.
-	views: Arc<AtomicUsize>,
+	views:  Arc<AtomicUsize>,
 	/// Every block a lens was opened on.
 	opened: Arc<Mutex<Vec<SurfaceId>>>,
 }
@@ -161,7 +161,10 @@ fn assert_same(lensed: &Screen, plain: &Screen) {
 		(lensed.cursor.row, lensed.cursor.col, lensed.cursor.wrap_pending),
 		(plain.cursor.row, plain.cursor.col, plain.cursor.wrap_pending)
 	);
-	assert_eq!(lensed.capture(CaptureFormat::Text, true), plain.capture(CaptureFormat::Text, true));
+	assert_eq!(
+		lensed.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false },),
+		plain.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false },)
+	);
 }
 
 #[test]
@@ -351,12 +354,18 @@ fn opened_gets_the_block_and_set_lens_view_drives_native() {
 
 #[test]
 fn output_lines_match_what_a_lens_reads() {
-	for bytes in [&b"abcdefghijklmnopqrstuvwxyz\r\nshort\r\n"[..], b"50%\r100%\r\nab\rX\r\n\x1b[1mbold\x1b[m tail"] {
+	for bytes in [
+		&b"abcdefghijklmnopqrstuvwxyz\r\nshort\r\n"[..],
+		b"50%\r100%\r\nab\rX\r\n\x1b[1mbold\x1b[m tail",
+	] {
 		let (mut s, lenses) = lensed(10, 4, 100);
 		s.feed(run("ls").as_bytes());
 		s.feed(bytes);
 		s.feed(b"\x1b]133;D;0\x07");
-		let raw = block(&s).and_then(Surface::block_raw).expect("raw").to_owned();
+		let raw = block(&s)
+			.and_then(Surface::block_raw)
+			.expect("raw")
+			.to_owned();
 		assert_eq!(output_lines(&raw, 10), *lenses.seen.lock());
 	}
 }
@@ -386,7 +395,10 @@ fn a_program_surface_opening_aborts_the_capture() {
 	assert!(s.lens.is_none());
 	let modes: Vec<SurfaceMode> = s.surfaces().iter().map(Surface::mode).collect();
 	assert_eq!(modes, [SurfaceMode::Inline]);
-	assert!(s.capture(CaptureFormat::Text, false).starts_with("half\n"));
+	assert!(
+		s.capture(CaptureFormat::Text, crate::Capture::default())
+			.starts_with("half\n")
+	);
 }
 
 #[test]
@@ -478,11 +490,16 @@ fn captures_and_copies_read_a_block_as_its_output() {
 	s.feed(b"\x1b]133;A\x07$ ls\r\n");
 	s.feed(run("ls").as_bytes());
 	s.feed(b"\x1b[1ma\x1b[m\r\nb\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ");
-	assert_eq!(s.capture(CaptureFormat::Text, true), "$ ls\na\nb\n$\n");
+	assert_eq!(
+		s.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false },),
+		"$ ls\na\nb\n$\n"
+	);
 	assert_eq!(s.scrollback_text(), "$ ls\na\nb\n$\n");
-	let ansi = s.capture(CaptureFormat::Ansi, true);
+	let ansi =
+		s.capture(CaptureFormat::Ansi, crate::Capture { scrollback: true, surfaces: false });
 	assert!(ansi.contains("\x1b[1ma\x1b[m\r\nb\r\n"), "{ansi:?}");
-	let html = s.capture(CaptureFormat::Html, true);
+	let html =
+		s.capture(CaptureFormat::Html, crate::Capture { scrollback: true, surfaces: false });
 	assert!(html.contains(">a</span>\nb\n$"), "{html}");
 	assert_eq!(block(&s).and_then(Surface::block_text).as_deref(), Some("a\nb"));
 }

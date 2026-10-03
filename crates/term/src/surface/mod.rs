@@ -232,8 +232,10 @@ impl Surface {
 	#[must_use]
 	pub fn block_text(&self) -> Option<String> {
 		let raw = self.block_raw()?;
-		let mut text = crate::Screen::block_screen(raw, self.block_cols())
-			.capture(crate::CaptureFormat::Text, true);
+		let mut text = crate::Screen::block_screen(raw, self.block_cols()).capture(
+			crate::CaptureFormat::Text,
+			crate::Capture { scrollback: true, surfaces: false },
+		);
 		text.pop();
 		Some(text)
 	}

@@ -1391,8 +1391,10 @@ mod tests {
 			assert_eq!(batched.runs(row), scalar.runs(row), "row {row}");
 		}
 		assert_eq!(
-			batched.capture(CaptureFormat::Ansi, true),
-			scalar.capture(CaptureFormat::Ansi, true)
+			batched
+				.capture(CaptureFormat::Ansi, crate::Capture { scrollback: true, surfaces: false }),
+			scalar
+				.capture(CaptureFormat::Ansi, crate::Capture { scrollback: true, surfaces: false })
 		);
 		batched.select((0, 0), (3, 3));
 		scalar.select((0, 0), (3, 3));

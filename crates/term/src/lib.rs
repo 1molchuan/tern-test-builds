@@ -76,8 +76,8 @@ pub use self::{
 	prompt_bar::{PromptBar, PromptStyle, RowBar},
 	pty::{Inbox, Link, SYNC_TIMEOUT, Terminal},
 	screen::{
-		CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor, MAX_MARK_GROUP,
-		Marker, Run, Screen, SelectionMode,
+		Capture, CaptureFormat, CellUrl, CommandOutput, Corrupt, CursorShape, ExtraCursor,
+		MAX_MARK_GROUP, Marker, Run, Screen, SelectionMode,
 	},
 	surface::{
 		Blob, Document, Kind, Node, ProgramFeatures, ProgramPalette, Reveal, RevealAt, ScrollBy,

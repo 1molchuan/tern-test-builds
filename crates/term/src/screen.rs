@@ -42,7 +42,7 @@ use std::{
 use stencil_color::Rgb8;
 
 pub use self::{
-	export::CaptureFormat,
+	export::{Capture, CaptureFormat},
 	history::CommandOutput,
 	marks::{MAX_MARK_GROUP, Marker},
 	pack::Corrupt,
@@ -893,7 +893,10 @@ impl Screen {
 		let content = if grid_content > 0 {
 			content_before
 		} else {
-			self.history.rposition(reflow::has_content).map_or(0, |row| row + 1)
+			self
+				.history
+				.rposition(reflow::has_content)
+				.map_or(0, |row| row + 1)
 		};
 		let end = reflow::content_end(content, &track, |row| match row.checked_sub(history_len) {
 			Some(row) => main_grid.get(row),
@@ -903,7 +906,10 @@ impl Screen {
 		{
 			let _span =
 				tracing::trace_span!("reflow", lines = history_len + main_grid.len(), cols).entered();
-			for line in std::mem::take(&mut self.history).into_lines().chain(main_grid) {
+			for line in std::mem::take(&mut self.history)
+				.into_lines()
+				.chain(main_grid)
+			{
 				rewrap.push(line);
 			}
 		}
@@ -1916,7 +1922,10 @@ mod tests {
 		let all = "0\n1\n2\n3\n4\n5\n6\n7\n8\n";
 		assert_eq!(rows(&s), ["6", "7", "8"]);
 		assert_eq!(s.history_len(), 6);
-		assert_eq!(s.capture(CaptureFormat::Text, true), all);
+		assert_eq!(
+			s.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false },),
+			all
+		);
 		let cursor = s.cursor();
 		s.scroll_display(6);
 		s.select((0, 0), (2, 0));
@@ -1928,23 +1937,36 @@ mod tests {
 		assert_eq!(rows(&s), ["6", "7", "8"]);
 		assert_eq!(s.cursor(), cursor);
 		assert_eq!(s.history_len(), 6);
-		assert_eq!(s.capture(CaptureFormat::Text, true), all);
+		assert_eq!(
+			s.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false },),
+			all
+		);
 
 		let mut copy = Screen::restore(&s.save(), s.config.clone()).expect("screen");
 		copy.restore_history(&s.save_history()).expect("history");
-		assert_eq!(copy.capture(CaptureFormat::Text, true), all);
+		assert_eq!(
+			copy.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false },),
+			all
+		);
 		copy.resize(2, 3);
 		copy.resize(6, 5);
 		assert_eq!(rows(&copy), ["4", "5", "6", "7", "8"]);
 		assert_eq!(copy.history_len(), 4);
-		assert_eq!(copy.capture(CaptureFormat::Text, true), all);
+		assert_eq!(
+			copy.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false },),
+			all
+		);
 
 		copy.feed(b"\r\nabcdefghij");
-		let wrapped = copy.capture(CaptureFormat::Text, true);
+		let wrapped =
+			copy.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false });
 		assert_eq!(wrapped, format!("{all}abcdefghij\n"));
 		copy.resize(3, 5);
 		copy.resize(8, 5);
-		assert_eq!(copy.capture(CaptureFormat::Text, true), wrapped);
+		assert_eq!(
+			copy.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false },),
+			wrapped
+		);
 		copy.select_line(copy.cursor().expect("cursor").0);
 		assert_eq!(copy.selection_text().as_deref(), Some("abcdefghij"));
 	}
@@ -1961,7 +1983,10 @@ mod tests {
 		s.feed(b"\x1b[T");
 		assert_eq!(rows(&s), ["6", "", "9"]);
 		assert_eq!(s.history_len(), 6);
-		assert_eq!(s.capture(CaptureFormat::Text, true), "0\n1\n2\n3\n4\n5\n6\n\n9\n");
+		assert_eq!(
+			s.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false },),
+			"0\n1\n2\n3\n4\n5\n6\n\n9\n"
+		);
 	}
 
 	#[test]

@@ -30,18 +30,43 @@ pub enum CaptureFormat {
 	Ansi,
 }
 
+/// What a capture includes beyond the screen's visible cells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Capture {
+	/// Include the active screen's scrollback.
+	pub scrollback: bool,
+	/// Include surface main-region text for text and HTML.
+	pub surfaces:   bool,
+}
+
 impl Screen {
-	/// The active screen as `format`, under its scrollback with `scrollback`:
+	/// The active screen as `format`, including the extras selected by `what`:
 	/// one logical line per line of output, each ending in a newline.
 	#[must_use]
-	pub fn capture(&self, format: CaptureFormat, scrollback: bool) -> String {
+	pub fn capture(&self, format: CaptureFormat, what: Capture) -> String {
 		let raw = format == CaptureFormat::Ansi;
+		if what.surfaces
+			&& !raw
+			&& let Some(surface) = self
+				.surfaces
+				.live()
+				.filter(|s| s.mode() == SurfaceMode::Screen)
+		{
+			let text = surface.doc.text();
+			let lines = text.lines().map(Captured::Raw).collect::<Vec<_>>();
+			return match format {
+				CaptureFormat::Text => capture_text(&lines),
+				CaptureFormat::Html => self.capture_html(&lines),
+				CaptureFormat::Ansi => unreachable!(),
+			};
+		}
 		let blocks = if raw {
 			Vec::new()
 		} else {
-			self.block_screens(self.capture_first(scrollback))
+			self.block_screens(self.capture_first(what.scrollback))
 		};
-		let lines = self.capture_lines(self.capture_first(scrollback), &blocks, raw);
+		let lines =
+			self.capture_lines(self.capture_first(what.scrollback), &blocks, raw, what.surfaces);
 		match format {
 			CaptureFormat::Text => capture_text(&lines),
 			CaptureFormat::Html => self.capture_html(&lines),
@@ -79,6 +104,7 @@ impl Screen {
 		first: i64,
 		blocks: &'a [(SurfaceId, Self)],
 		raw: bool,
+		surfaces: bool,
 	) -> Vec<Captured<'a>> {
 		let mut lines: Vec<Captured<'a>> = Vec::new();
 		let mut current: Vec<(&Line, usize)> = Vec::new();
@@ -99,7 +125,23 @@ impl Screen {
 				if raw {
 					lines.push(Captured::Raw(block.block_raw().unwrap_or_default()));
 				} else if let Some((_, screen)) = blocks.iter().find(|(key, _)| *key == block.key()) {
-					lines.extend(screen.capture_lines(screen.capture_first(true), &[], false));
+					lines.extend(screen.capture_lines(screen.capture_first(true), &[], false, false));
+				}
+				continue;
+			}
+			if surfaces
+				&& !raw && let Some(surface) = line.surface.and_then(|key| self.surfaces.get(key))
+			{
+				if open {
+					lines.push(Captured::Cells(std::mem::take(&mut current)));
+					open = false;
+				}
+				let mut text = surface.doc.text();
+				if text.ends_with('\n') {
+					text.pop();
+				}
+				if !text.is_empty() {
+					lines.push(Captured::Text(text));
 				}
 				continue;
 			}
@@ -150,6 +192,10 @@ impl Screen {
 				Captured::Cells(cells) => cells.as_slice(),
 				Captured::Raw(raw) => {
 					escape_html(raw, &mut out);
+					continue;
+				},
+				Captured::Text(text) => {
+					escape_html(text, &mut out);
 					continue;
 				},
 			};
@@ -231,6 +277,8 @@ enum Captured<'a> {
 	Cells(Vec<(&'a Line, usize)>),
 	/// A lens block's raw output, as the command wrote it.
 	Raw(&'a str),
+	/// A surface document's main-region text.
+	Text(String),
 }
 
 /// Whether cell `col` of `line` shows nothing: a blank or a space in the
@@ -259,6 +307,7 @@ fn capture_text(lines: &[Captured<'_>]) -> String {
 				}
 			},
 			Captured::Raw(raw) => text.push_str(raw),
+			Captured::Text(value) => text.push_str(value),
 		}
 		out.push_str(text.trim_end());
 		out.push('\n');
@@ -273,6 +322,7 @@ fn capture_ansi(lines: &[Captured<'_>]) -> String {
 	let mut out = String::new();
 	for line in lines {
 		let line = match line {
+			Captured::Text(_) => unreachable!("ANSI captures exclude surface text"),
 			Captured::Cells(cells) => cells,
 			Captured::Raw(raw) => {
 				out.push_str(raw);
@@ -331,41 +381,98 @@ mod tests {
 		screen
 	}
 
+	/// A surface containing main text and dock text that captures must omit.
+	fn surfaced(mode: &str) -> Screen {
+		let mut screen =
+			Screen::with_config(20, 5, crate::Config { surfaces: true, ..crate::Config::default() });
+		screen.feed(b"grid\r\n");
+		let open = serde_json::json!({"id": "s1", "mode": mode});
+		let frame = serde_json::json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "text", "k": "text", "p": {"text": "surface <&>\nsecond"}}
+			]}],
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "dock_text", "k": "text", "p": {"text": "not captured"}}
+			]}]
+		]});
+		screen.feed(format!("\x1b_tsp;o;{open}\x1b\\").as_bytes());
+		screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		screen
+	}
+
+	#[test]
+	fn inline_surface_text_is_opt_in_and_html_escaped() {
+		let screen = surfaced("inline");
+		let plain = screen.capture(CaptureFormat::Text, Capture::default());
+		assert_eq!(plain, "grid\n");
+		let what = Capture { surfaces: true, ..Capture::default() };
+		assert_eq!(screen.capture(CaptureFormat::Text, what), "grid\nsurface <&>\nsecond\n");
+		let html = screen.capture(CaptureFormat::Html, what);
+		assert!(html.contains("grid\nsurface &lt;&amp;&gt;\nsecond\n"), "{html}");
+		assert!(!html.contains("not captured"));
+		assert_eq!(
+			screen.capture(CaptureFormat::Ansi, what),
+			screen.capture(CaptureFormat::Ansi, Capture::default()),
+		);
+	}
+
+	#[test]
+	fn screen_surface_replaces_the_grid_only_when_requested() {
+		let screen = surfaced("screen");
+		let what = Capture { surfaces: true, ..Capture::default() };
+		assert_eq!(screen.capture(CaptureFormat::Text, what), "surface <&>\nsecond\n");
+		let html = screen.capture(CaptureFormat::Html, what);
+		assert!(html.contains(">surface &lt;&amp;&gt;\nsecond\n</pre>"), "{html}");
+		assert!(!html.contains("grid"));
+		assert_eq!(screen.capture(CaptureFormat::Text, Capture::default()), "grid\n");
+		assert_eq!(
+			screen.capture(CaptureFormat::Ansi, what),
+			screen.capture(CaptureFormat::Ansi, Capture::default()),
+		);
+	}
+
 	#[test]
 	fn text_trims_blanks_and_the_empty_rows_below() {
 		let screen = fed(20, 5, b"one  \r\n\r\ntwo\r\n");
-		assert_eq!(screen.capture(CaptureFormat::Text, false), "one\n\ntwo\n");
+		assert_eq!(screen.capture(CaptureFormat::Text, crate::Capture::default()), "one\n\ntwo\n");
 	}
 
 	#[test]
 	fn wrapped_rows_join_into_one_line() {
 		let screen = fed(5, 4, b"abcdefgh\r\nx");
-		assert_eq!(screen.capture(CaptureFormat::Text, false), "abcdefgh\nx\n");
+		assert_eq!(screen.capture(CaptureFormat::Text, crate::Capture::default()), "abcdefgh\nx\n");
 	}
 
 	#[test]
 	fn the_scrollback_is_only_captured_when_asked() {
 		let screen = fed(10, 2, b"line 1\r\nline 2\r\nline 3\r\nline 4");
-		assert_eq!(screen.capture(CaptureFormat::Text, false), "line 3\nline 4\n");
-		assert_eq!(screen.capture(CaptureFormat::Text, true), "line 1\nline 2\nline 3\nline 4\n");
+		assert_eq!(
+			screen.capture(CaptureFormat::Text, crate::Capture::default()),
+			"line 3\nline 4\n"
+		);
+		assert_eq!(
+			screen
+				.capture(CaptureFormat::Text, crate::Capture { scrollback: true, surfaces: false },),
+			"line 1\nline 2\nline 3\nline 4\n"
+		);
 	}
 
 	#[test]
 	fn wide_characters_are_written_once() {
 		let screen = fed(10, 2, "日本x".as_bytes());
-		assert_eq!(screen.capture(CaptureFormat::Text, false), "日本x\n");
+		assert_eq!(screen.capture(CaptureFormat::Text, crate::Capture::default()), "日本x\n");
 		assert!(
 			screen
-				.capture(CaptureFormat::Html, false)
+				.capture(CaptureFormat::Html, crate::Capture::default())
 				.contains(">日本x\n</pre>")
 		);
-		assert_eq!(screen.capture(CaptureFormat::Ansi, false), "日本x\n");
+		assert_eq!(screen.capture(CaptureFormat::Ansi, crate::Capture::default()), "日本x\n");
 	}
 
 	#[test]
 	fn html_escapes_markup_and_quotes() {
 		let screen = fed(40, 2, b"<b>&\"x\"</b>");
-		let html = screen.capture(CaptureFormat::Html, false);
+		let html = screen.capture(CaptureFormat::Html, crate::Capture::default());
 		assert!(html.contains("&lt;b&gt;&amp;&quot;x&quot;&lt;/b&gt;"), "{html}");
 		assert!(!html.contains("<b>"), "{html}");
 	}
@@ -377,7 +484,7 @@ mod tests {
 		let red = screen
 			.resolve(&Pen { fg: Color::Indexed(1), ..Pen::default() }, false)
 			.fg;
-		let html = screen.capture(CaptureFormat::Html, false);
+		let html = screen.capture(CaptureFormat::Html, crate::Capture::default());
 		assert!(
 			html.contains(
 				"<span style=\"font-weight:bold;font-style:italic;text-decoration:underline;\">B</\
@@ -399,7 +506,7 @@ mod tests {
 	fn ansi_re_encodes_the_pens_and_resets_each_line() {
 		let screen = fed(40, 3, b"\x1b[1;31mhot\r\ncold\x1b[m ok");
 		assert_eq!(
-			screen.capture(CaptureFormat::Ansi, false),
+			screen.capture(CaptureFormat::Ansi, crate::Capture::default()),
 			"\x1b[0;1;38;5;1mhot\x1b[m\n\x1b[0;1;38;5;1mcold\x1b[m ok\n"
 		);
 	}
