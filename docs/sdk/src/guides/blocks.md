@@ -193,10 +193,10 @@ built-in action names are in [Building Views](views.md#actions-and-events).
 ## Updating in the background
 
 Handlers run when something happens to the block. To change the view on
-your own schedule (a poll, a finished process), change `state` from a timer
-or process callback and call `cx:render()`. Host-side timer and process
-callbacks receive no `cx`, so keep the block's `cx` from `init` in a
-closure.
+your own schedule (a poll, a finished process), change `state` from a timer,
+process or fetch callback and call `cx:render()`. Host-side timer, process
+and fetch callbacks receive no `cx`, so keep the block's `cx` from `init` in
+a closure.
 
 A block has no "closed" handler, so background work must notice the block
 is gone on its own. `tern.pane.list()` lists the host's panes whose program

@@ -23,7 +23,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added cross-platform process profiling with native support for Linux, macOS, and Windows
 - Added interactive flame graph visualization and function-level execution analysis
 - Added 'Profile' option to process context menus and footer views
-- Added Luau plugins: a folder with a `plugin.toml` in the plugins folder (`tern plugin dir`; on iOS, Tern's Plugins folder in the Files app) adds block types and command lenses, palette commands and key binds, overrides of built-in commands, routing of file opens and link clicks, tab and window titles, status line segments, global CSS, lifecycle hooks and workspaces opened at launch; `tern plugin list|reload|install|remove|link|unlink|types` and Preferences › Plugins manage them (see `PLUGINS.md`). Installing a plugin means trusting it: plugins can read and write files and run programs
+- Added Luau plugins: a folder with a `plugin.toml` in the plugins folder (`tern plugin dir`; on iOS, Tern's Plugins folder in the Files app) adds block types and command lenses, palette commands and key binds, overrides of built-in commands, routing of file opens and link clicks, tab and window titles, status line segments, global CSS, lifecycle hooks and workspaces opened at launch; `tern plugin list|reload|install|remove|link|unlink|types` and Preferences › Plugins manage them (see `PLUGINS.md`). Installing a plugin means trusting it: plugins can read and write files, run programs and make HTTP requests
 - Added `sudo tern remote update` to bring a machine set up with `tern remote install` to the newest Tern: open the link it prints and confirm the code to sign in, and it installs the new build and restarts the service; connected windows reconnect at once and each person's sessions move to the new build with their programs still running
 - Added System title bar (Preferences › Appearance) on Linux and Windows: the system's title bar and window controls above the tab bar instead of Tern's own
 
@@ -47,6 +47,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Fixed switching tabs with the pointer over a block stalling on long omp chats: a tab hidden while it lost the pointer's hover no longer restyles its whole transcript when shown again, only what the hover selectors reach
 - Improved plugin validation logic to prevent installation of invalid or incomplete manifests
 - Fixed clicking + sometimes sending you back to the tab you came from, or leaving the tab bar highlighting it over the new, empty tab while Tern kept switching between the two: a pane that redrew while the button was held no longer takes focus back once the new tab opens
 - Fixed clicking an item in a macOS right-click or ⋯ menu closing the menu without running its action

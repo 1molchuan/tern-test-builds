@@ -20,8 +20,8 @@
 //!
 //! Installing a plugin means trusting it: the VM sandbox (read-only
 //! libraries, a `require` confined to the plugin, time and memory budgets)
-//! is for robustness, and the `tern` API ([`api`]) reaches files and
-//! processes. Its Luau type definitions are [`TYPES`].
+//! is for robustness, and the `tern` API ([`api`]) reaches files, processes
+//! and the network. Its Luau type definitions are [`TYPES`].
 //!
 //! # Targets
 //!

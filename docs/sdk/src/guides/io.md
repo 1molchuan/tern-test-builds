@@ -1,10 +1,10 @@
 # Files, Processes, and Storage
 
 Both halves share the same I/O API: synchronous file access, a small
-key-value store, child processes with callbacks, timers, JSON, the
-environment and the log. Each call acts on the machine its context runs on:
-the host half's on the machine whose panes it serves, the window half's on
-the machine showing the window.
+key-value store, child processes and HTTP requests with callbacks, timers,
+JSON, the environment and the log. Each call acts on the machine its
+context runs on: the host half's on the machine whose panes it serves, the
+window half's on the machine showing the window.
 
 ```lua
 tern.process.run({ "git", "rev-parse", "--abbrev-ref", "HEAD" }, { cwd = "/srv/api" }, function(result, cx)
@@ -118,6 +118,75 @@ On iOS there are no processes: `tern.process.run` raises `tern.process is not
 available on iOS`. Check `tern.runtime.os` when a window half should also
 work on iPad.
 
+## Network: `tern.fetch`
+
+```text
+tern.fetch(url, opts?, callback)
+```
+
+Sends one HTTP request off the calling thread and calls
+`callback(result, cx?)` on the owning thread when the whole response has
+arrived or the request failed. Use it to talk to web APIs, webhooks and
+local servers without starting `curl`. Unlike processes it works on iOS, so
+a window half on iPad reaches the network this way.
+
+The request leaves from the context's machine: a host half fetches from the
+session daemon's machine (a remote host's plugins fetch from that host), a
+window half from the machine showing the window.
+
+```lua
+tern.fetch("https://api.github.com/repos/neovim/neovim/releases/latest", {
+	headers = { Accept = "application/vnd.github+json" },
+	timeout_ms = 10000,
+}, function(r, cx)
+	if r.error then
+		tern.log.warn("release check failed", r.error)
+	elseif r.status == 200 then
+		cx:toast("info", "Neovim " .. tern.json.decode(r.body).tag_name)
+	end
+end)
+```
+
+(A window entry; in a host entry `cx` is `nil`.) `opts` takes `method`
+(default `"GET"`), `headers`, `body` and `timeout_ms` (default 30 s, for the
+whole exchange):
+
+```lua
+tern.fetch("https://hooks.example.com/build", {
+	method = "POST",
+	headers = { ["Content-Type"] = "application/json" },
+	body = tern.json.encode({ status = "done" }),
+}, function(r)
+	if r.error or r.status >= 300 then
+		tern.log.warn("webhook failed", r.error or r.status)
+	end
+end)
+```
+
+Check the result in this order:
+
+- `error` is set when no whole response arrived: no such host, connection
+  refused, TLS failure, timeout, too many redirects, a body over 16 MiB.
+  `status` is then `0`, `headers` empty and `body` `""`. Show the text;
+  don't parse it.
+- `timed_out` is `true` when the timeout ended the request (`error` is set
+  too).
+- Otherwise `status` is whatever the server answered. A 404 or 500 is a
+  response, not an error: check it.
+
+Network failures never raise. Only a malformed call does: bad argument
+shapes, a URL that isn't absolute `http://` or `https://`, or a malformed
+URL, method or header. The URL must already be percent-encoded. Redirects
+are followed (up to 10), HTTPS certificates are checked against the
+system's trust store, and the proxy variables of the context's process are
+honored. See [Shared API](../reference/api-shared.md#network) for every
+detail.
+
+The callback runs like a process callback, as hook `fetch`: window callbacks
+get a fresh `cx` and 50 ms; host callbacks get no `cx` and 2 s. The
+callbacks of a VM that was dropped by a reload never run; the request itself
+still runs to its end.
+
 ## Timers and time
 
 `tern.timer(ms, fn)` calls `fn` once, `ms` milliseconds from now (negative
@@ -135,10 +204,11 @@ end
 tern.timer(60000, tick)
 ```
 
-All of a plugin's timer callbacks run as hook `timer`, and all its process
-callbacks as hook `process`. A hook that runs over budget is disabled until
-the next reload, so one slow timer callback stops every timer callback of
-that plugin. Timers die with their VM on reload.
+All of a plugin's timer callbacks run as hook `timer`, all its process
+callbacks as hook `process`, and all its fetch callbacks as hook `fetch`.
+A hook that runs over budget is disabled until the next reload, so one slow
+timer callback stops every timer callback of that plugin. Timers die with
+their VM on reload.
 
 `tern.now()` returns monotonic milliseconds, fractional, counted from the
 first call in the process. Use it for durations; it is no wall clock, and

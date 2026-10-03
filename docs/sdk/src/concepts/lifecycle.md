@@ -115,7 +115,7 @@ current folder and settings.
 | Blocks whose type is gone | The plugin was removed, disabled or failed, or the block was dropped from the manifest: the block ends with `no block type KIND on this host` and exit status 1. |
 | Running lens captures | Finish on the old worker, under the old code; the old worker exits when its last capture finishes. New commands go to the new worker. |
 | Finished lens captures | Their Lua state goes with the old VM; the next event from such a block rebuilds it on the new worker ([below](#lens-rehydration)). |
-| Hooks, the `spawn` filter, timers, pending process callbacks | End with the old VM; the new entry registers its own. |
+| Hooks, the `spawn` filter, timers, pending process and fetch callbacks | End with the old VM; the new entry registers its own. |
 | Hooks disabled by a tripped budget | Enabled again: the VM is new. |
 | `tern.kv`, files in the data folder | Unchanged. |
 

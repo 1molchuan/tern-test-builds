@@ -251,6 +251,105 @@ fn process_results_surface_through_ready() {
 }
 
 #[test]
+fn fetch_results_surface_through_ready() {
+	use std::{
+		io::{BufRead, BufReader, Read, Write},
+		net::TcpListener,
+	};
+
+	// Answers one request with a 404, returning the request it read.
+	let server = TcpListener::bind("127.0.0.1:0").unwrap();
+	let echo = format!("http://{}/x?y=1", server.local_addr().unwrap());
+	let served = thread::spawn(move || {
+		let (mut stream, _) = server.accept().unwrap();
+		let mut reader = BufReader::new(stream.try_clone().unwrap());
+		let (mut head, mut len) = (String::new(), 0);
+		loop {
+			let mut line = String::new();
+			reader.read_line(&mut line).unwrap();
+			if line == "\r\n" {
+				break;
+			}
+			if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+				len = n.trim().parse().unwrap();
+			}
+			head.push_str(&line);
+		}
+		let mut body = vec![0; len];
+		reader.read_exact(&mut body).unwrap();
+		stream
+			.write_all(
+				b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nX-Twice: a\r\nX-Twice: b\r\n\r\ngone",
+			)
+			.unwrap();
+		(head, body)
+	});
+	// Accepts connections (the backlog does) and never answers.
+	let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+	let silent_url = format!("http://{}/", silent.local_addr().unwrap());
+	// Nothing listens there.
+	let closed = TcpListener::bind("127.0.0.1:0")
+		.unwrap()
+		.local_addr()
+		.unwrap();
+
+	let f = fixture(&[]);
+	let globals = f.vm.lua().globals();
+	globals.set("ECHO", echo).unwrap();
+	globals.set("SILENT", silent_url).unwrap();
+	globals.set("CLOSED", format!("http://{closed}/")).unwrap();
+	run(
+		&f,
+		r#"
+		tern.fetch(ECHO, {method = "post", headers = {["X-Token"] = "t"}, body = "hi"}, function(r)
+			answered = r
+		end)
+		tern.fetch(SILENT, {timeout_ms = 100}, function(r) slow = r end)
+		tern.fetch(CLOSED, function(r) refused = r end)
+		"#,
+	)
+	.unwrap();
+	for call in [
+		"tern.fetch('ftp://example.com/', function() end)",
+		"tern.fetch('/relative', function() end)",
+		"tern.fetch('http://example.com/', {method = 'NO PE'}, function() end)",
+		"tern.fetch('http://example.com/', {headers = {['bad name'] = 'x'}}, function() end)",
+		"tern.fetch('http://example.com/', {})",
+	] {
+		let failure = eval::<()>(&f.vm, call).unwrap_err();
+		assert!(failure.message.contains("tern.fetch"), "{call}: {failure:?}");
+	}
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let mut done = 0;
+	while done < 3 && Instant::now() < deadline {
+		for r in f.vm.ready() {
+			assert_eq!(r.hook, "fetch");
+			f.vm
+				.call(r.hook, Duration::from_secs(1), |_| {
+					r.func.call::<()>(MultiValue::from_vec(r.args))
+				})
+				.unwrap();
+			done += 1;
+		}
+		thread::sleep(Duration::from_millis(10));
+	}
+	assert_eq!(done, 3);
+	let (head, body) = served.join().unwrap();
+	assert!(head.starts_with("POST /x?y=1 HTTP/1.1\r\n"), "{head}");
+	assert!(head.to_ascii_lowercase().contains("\r\nx-token: t\r\n"), "{head}");
+	assert_eq!(body, b"hi");
+	let summary: String = eval(
+		&f.vm,
+		"return table.concat({answered.status, answered.body, answered.headers['x-twice'], \
+		 tostring(answered.error), tostring(answered.timed_out), slow.status, \
+		 tostring(slow.timed_out), tostring(slow.error ~= nil), refused.status, \
+		 tostring(refused.timed_out), tostring(refused.error ~= nil)}, '|')",
+	)
+	.unwrap();
+	assert_eq!(summary, "404|gone|a, b|nil|false|0|true|true|0|false|true");
+}
+
+#[test]
 fn kv_and_fs() {
 	let f = fixture(&[]);
 	run(

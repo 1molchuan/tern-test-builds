@@ -196,7 +196,7 @@ impl Session {
 	/// (`tern plugin reload`, a change on disk): this machine's reload
 	/// reaches the window's plugins too.
 	pub(super) fn hear_reload(&mut self, host: HostId, json: &str) {
-		self.window_reload |= host == LOCAL;
+		self.window_reload |= host == hosts::LOCAL;
 		self.hear_catalog(host, Some(json));
 	}
 

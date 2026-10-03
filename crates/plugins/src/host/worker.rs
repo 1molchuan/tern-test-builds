@@ -2,8 +2,9 @@
 //!
 //! The thread loads the plugin's `host` entry with the host API
 //! (`tern.block`, `tern.lens`, `tern.on`, `tern.pane`), reports whether it
-//! loaded, then serves [`Msg`]s, due timers and finished processes until it
-//! is stopped (or, retired by a reload, until its last lens capture ends).
+//! loaded, then serves [`Msg`]s, due timers and ended processes and requests
+//! until it is stopped (or, retired by a reload, until its last lens capture
+//! ends).
 //! What Lua asks for through a `cx` (renders, saves, exits, frames, blobs,
 //! effects) is queued and applied after each call returns, so no handler
 //! runs inside another.
@@ -320,8 +321,8 @@ impl UserData for EffectCx {
 	}
 }
 
-/// The `cx` of a plugin block (valid for the block's life, so timers and
-/// process callbacks may keep it).
+/// The `cx` of a plugin block (valid for the block's life, so timer, process
+/// and fetch callbacks may keep it).
 struct BlockCx {
 	/// The pane.
 	pane: u64,

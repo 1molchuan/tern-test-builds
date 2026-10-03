@@ -59,8 +59,8 @@ commands, binds, overrides, routes and `available` checks. It works only
 during the call that received it. A `cx` kept in an upvalue and used later
 raises an error.
 
-Timer and process callbacks don't inherit the `cx` of the call that started
-them; they receive a fresh one:
+Timer, process and fetch callbacks don't inherit the `cx` of the call that
+started them; they receive a fresh one:
 
 ```lua
 tern.on("window_start", function(_cx)

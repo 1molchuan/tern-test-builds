@@ -28,8 +28,8 @@ The first line names the plugin (its manifest `name`) and the **hook**;
 the second is the first line of the error. Hook names are listed in
 [Runtime, Budgets, and JIT](../concepts/runtime.md#a-tripped-budget). Host
 failures toast in the windows showing the pane concerned, or in every window
-of the host for timers, process callbacks and `spawn`; window failures toast
-in that window.
+of the host for timers, process and fetch callbacks and `spawn`; window
+failures toast in that window.
 
 | Message | Cause | Fix |
 | --- | --- | --- |
@@ -146,6 +146,9 @@ Raised by `tern` members; the member pages give each in context.
 | `tern.process.run <program>: <io error>` | `tern.process.run` | The program could not start (not found, not executable) |
 | `tern.process.run(argv, opts?, cb): bad arguments` | `tern.process.run` | The arguments after `argv` are not `cb` or `opts, cb` |
 | `tern.process is not available on iOS` | `tern.process.run` | iOS forbids starting processes; branch on `tern.runtime.os` |
+| `tern.fetch(url, opts?, cb): bad arguments` | `tern.fetch` | The arguments are not `(url, cb)`, `(url, opts, cb)` or `(url, nil, cb)` |
+| `tern.fetch <url>: not an absolute http or https URL` | `tern.fetch` | Another scheme, a relative URL, or no host |
+| `tern.fetch <url>: <reason>` | `tern.fetch` | The URL, method, a header name or a header value is malformed; `<reason>` comes from the HTTP library (`invalid uri character`, `invalid HTTP method`, `invalid HTTP header name`, `failed to parse header value`). Network failures never raise; they arrive in `result.error` |
 | `tern.ui.<builder>: <argument>: <problem>` | `tern.ui.*` | See [Argument conversion](ui.md#argument-conversion) |
 | `tern.parse.<f>: lines…: expected …` | `tern.parse.*` | See [Parsers](ui.md#parsers) |
 | `cx:frame: ops must be a list` | Block `cx:frame` | |

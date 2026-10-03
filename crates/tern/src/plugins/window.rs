@@ -1133,7 +1133,8 @@ pub fn window_start(app: &mut Tern) {
 ///
 /// Reloads after a change on disk or a reload asked meanwhile, toasts
 /// formatter failures, hands the session's events to `tern.on` handlers
-/// and runs due timers and finished processes (each with a fresh `cx`).
+/// and runs due timers and ended processes and requests (each with a fresh
+/// `cx`).
 pub fn poll(app: &mut Tern) -> Option<Instant> {
 	let _span = tracing::trace_span!("plugins_poll").entered();
 	let dirty = app.plugins.watcher.as_ref().is_some_and(Watcher::dirty);

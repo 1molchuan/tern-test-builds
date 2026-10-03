@@ -497,11 +497,11 @@ type ToastLevel = "success" | "info" | "error"
 ```
 
 Window handlers that act get a `cx`: commands, binds, overrides, routes,
-`available` checks, window events, and window timer and process callbacks.
-A `cx` is valid only during the call that received it; using a stored one
-later raises an error. Timer and process callbacks get a fresh one. A call
-made through a `cx` while another of its calls is still running raises `cx is
-already in use`.
+`available` checks, window events, and window timer, process and fetch
+callbacks. A `cx` is valid only during the call that received it; using a
+stored one later raises an error. Timer, process and fetch callbacks get a
+fresh one. A call made through a `cx` while another of its calls is still
+running raises `cx is already in use`.
 
 | Member | Behavior | Raises |
 | --- | --- | --- |

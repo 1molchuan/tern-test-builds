@@ -62,6 +62,32 @@ export type ProcessResult = {
 	timed_out: boolean,
 }
 
+--- Options of `tern.fetch`.
+export type FetchOptions = {
+	--- HTTP method, any case (default `"GET"`).
+	method: string?,
+	--- Request headers; `User-Agent` is `Tern` unless set here.
+	headers: { [string]: string }?,
+	--- Request body bytes; without it no body is sent.
+	body: string?,
+	--- Fails the request when the whole exchange, redirects included, takes longer (default 30000).
+	timeout_ms: number?,
+}
+
+--- Outcome of `tern.fetch`.
+export type FetchResult = {
+	--- HTTP status (every status is a response); 0 when `error` is set.
+	status: number,
+	--- Response headers by lowercase name; a repeated header's values joined with `", "`.
+	headers: { [string]: string },
+	--- Response body bytes, at most 16 MiB.
+	body: string,
+	--- Why no whole response arrived (host, connection, TLS, timeout, body over 16 MiB); nil when one did.
+	error: string?,
+	--- True when the timeout ended the request.
+	timed_out: boolean,
+}
+
 --- A styled text span, as `tern.ui.span`, `link` and `path` return.
 export type Span = {
 	--- The text.
@@ -669,6 +695,11 @@ declare tern: {
 		run: ((argv: { string }, opts: ProcessOptions?, cb: (result: ProcessResult, cx: WindowCx?) -> ()) -> ())
 			& ((argv: { string }, cb: (result: ProcessResult, cx: WindowCx?) -> ()) -> ()),
 	},
+
+	--- Sends an HTTP(S) request from this context's machine on its own thread and calls `cb` with the whole response
+	--- (window: plus a fresh `cx`); a malformed URL, method or header raises, network failures set `result.error`.
+	fetch: ((url: string, opts: FetchOptions?, cb: (result: FetchResult, cx: WindowCx?) -> ()) -> ())
+		& ((url: string, cb: (result: FetchResult, cx: WindowCx?) -> ()) -> ()),
 
 	--- View builders, ported from Tern's built-in lenses (`stencil_lens::build`).
 	ui: {

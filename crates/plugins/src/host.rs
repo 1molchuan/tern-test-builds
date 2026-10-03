@@ -377,7 +377,7 @@ pub enum Out {
 pub(crate) enum Msg {
 	/// A request.
 	In(In),
-	/// A timer or process callback may be due.
+	/// A timer, process or fetch callback may be due.
 	Poke,
 	/// A reload replaced the worker: drop blocks and hooks, finish the lens
 	/// captures in flight, then end; acknowledge on the sender.

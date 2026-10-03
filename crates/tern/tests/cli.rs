@@ -545,11 +545,7 @@ fn open_wait_shows_files_beside_the_block_and_returns_once_they_close() {
 }
 
 /// Frames the real view until `probe` finds the requested state.
-fn view_until<T>(
-	app: &mut Tern,
-	what: &str,
-	mut probe: impl FnMut(&Tern) -> Option<T>,
-) -> T {
+fn view_until<T>(app: &mut Tern, what: &str, mut probe: impl FnMut(&Tern) -> Option<T>) -> T {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
 		app.poll();
@@ -621,16 +617,28 @@ fn a_view_answers_waiting_opens_with_a_daemon_attached_before_or_after_it() {
 		let (first, second) = (shown[1], shown[2]);
 		assert_eq!(shown[0], shell);
 		assert_eq!(
-			app.session.pane(first).and_then(|p| p.file()).expect("first file").file.path,
+			app.session
+				.pane(first)
+				.and_then(|p| p.file())
+				.expect("first file")
+				.file
+				.path,
 			first_path,
 		);
 		assert_eq!(
-			app.session.pane(second).and_then(|p| p.file()).expect("second file").file.path,
+			app.session
+				.pane(second)
+				.and_then(|p| p.file())
+				.expect("second file")
+				.file
+				.path,
 			second_path,
 		);
 		assert_eq!(app.session.focus_id(), Some(first));
 		assert_eq!(
-			replies.recv_timeout(Duration::from_secs(10)).expect("the opened reply"),
+			replies
+				.recv_timeout(Duration::from_secs(10))
+				.expect("the opened reply"),
 			json!({"reply": "opened", "blocks": [first, second]}),
 		);
 		app.session.close_pane(second);
@@ -640,7 +648,13 @@ fn a_view_answers_waiting_opens_with_a_daemon_attached_before_or_after_it() {
 			app.render();
 			thread::sleep(Duration::from_millis(20));
 		}
-		assert!(replies.try_recv().expect("the relay is listening").is_none(), "one file is open");
+		assert!(
+			replies
+				.try_recv()
+				.expect("the relay is listening")
+				.is_none(),
+			"one file is open"
+		);
 		app.session.close_pane(first);
 		let closed = view_until(&mut app, "the closed reply", |_| {
 			replies.try_recv().expect("the relay answers")

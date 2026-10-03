@@ -4,7 +4,7 @@ The full SDK documentation and example plugins are in `docs/sdk/` (an mdBook: `m
 
 A plugin is a folder with a `plugin.toml` and Luau files. It can add block types and command lenses, react to pane and window lifecycle, add palette commands and key binds, override built-in commands, route file opens and link clicks, format window chrome, add global CSS and lay out panes. The runtime is `crates/plugins` (`stencil-plugins`); Tern's window half is `crates/tern/src/plugins/`.
 
-**Installing a plugin means trusting it.** A plugin runs in-process with your rights: `tern.fs` writes anywhere, `tern.process` runs any program, `tern.pane.write` types into your shells. There is no permission system and no consent prompt. The Luau sandbox (no `io`/`os.execute`, `require` confined to the plugin folder, time and memory budgets) exists so a buggy plugin can't hang or crash Tern, not to contain a hostile one.
+**Installing a plugin means trusting it.** A plugin runs in-process with your rights: `tern.fs` writes anywhere, `tern.process` runs any program, `tern.fetch` reaches any HTTP(S) server the machine can (localhost and the local network included), `tern.pane.write` types into your shells. There is no permission system and no consent prompt. The Luau sandbox (no `io`/`os.execute`, `require` confined to the plugin folder, time and memory budgets) exists so a buggy plugin can't hang or crash Tern, not to contain a hostile one.
 
 ## 1. Package
 
@@ -95,7 +95,7 @@ A package has up to two halves, each its own Luau VM. `tern.context` says which 
 
 - **Remote hosts**: a plugin's host half runs on the machine whose panes it serves (install it there). Your local window half applies to every pane in your windows, remote ones included.
 - **Other clients**: plugin blocks and lens views are ordinary daemon panes and surfaces, so every window, iOS and the web tab show them. The web tab runs no Lua: window halves don't exist there, so it has no `tern.css` sheets; it does install its daemon's plugins' manifest `styles`.
-- **iOS**: Tern on iOS is a client only. It runs window halves (interpreted) and skips host entries; `tern.process.run` raises `tern.process is not available on iOS`.
+- **iOS**: Tern on iOS is a client only. It runs window halves (interpreted) and skips host entries; `tern.process.run` raises `tern.process is not available on iOS`; `tern.fetch` works.
 
 ## 4. The `tern` API
 
@@ -130,6 +130,7 @@ A package has up to two halves, each its own Luau VM. `tern.context` says which 
 **Processes**
 
 - `tern.process.run(argv, opts?, cb)`: runs `argv` on a pool thread; `opts = {cwd?, env?, stdin?, timeout_ms?}` (`cwd` relative to the plugin folder, `env` added to the inherited environment, `stdin` written then closed, `timeout_ms` kills). `cb(result, cx?)` with `result = {status, stdout, stderr, timed_out}`; `status` is -1 when killed or ended by a signal; each stream keeps at most 16 MiB. Window callbacks get a fresh `cx`. Spawn failures raise at the call.
+- `tern.fetch(url, opts?, cb)`: sends one HTTP/1.1 request from this context's machine on its own thread and returns at once; works on iOS too. `url` is an absolute, already percent-encoded `http`/`https` URL; `opts = {method?, headers?, body?, timeout_ms?}` (`method` default `"GET"`, any token, sent uppercase; `User-Agent` is `Tern` unless `headers` sets it; `body` sent with `Content-Length`, none without it; `timeout_ms` default 30000 covers the whole exchange, ≤ 0 means the default). `cb(result, cx?)` runs as hook `fetch` with `result = {status, headers, body, error?, timed_out}`; every HTTP status is a response; on failure (DNS, refused, TLS, timeout, over 10 redirects, body over 16 MiB) `error` holds the client's text, `status` is 0, `headers` empty, `body` `""`. Headers come back by lowercase name, repeats joined with `", "`. `Authorization` is dropped on redirect; a 307/308 of a request with a body fails. OS trust store, proxy variables honored, no compression or cookies, connections reused per VM. Window callbacks get a fresh `cx`. Bad arguments, a non-http(s) or relative URL, or a malformed URL/method/header raise at the call; network failures never raise.
 
 **View builders** (`tern.ui`, the same builders as Tern's built-in lenses; they return TSP nodes `{k, p?, c?}`). A span is `{t, s?, href?}`; `Spans` is a list of spans and strings, or one string.
 
@@ -195,7 +196,7 @@ A plugin block is a pane whose program is Lua, living in the daemon's pane table
 
 **Block `cx`:** `cx.pane`, `cx.cwd`, `cx.cols`, `cx.rows`, and
 
-- `cx:render()`: re-render after a change from a timer or process callback.
+- `cx:render()`: re-render after a change from a timer, process or fetch callback.
 - `cx:save()`: run `save` and persist now.
 - `cx:exit(code)`: end the block.
 - `cx:frame(ops)`: send raw TSP frame ops.
@@ -315,7 +316,7 @@ Events are delivered after the window renders, never in the middle of a session 
 
 #### Window `cx`
 
-A `cx` is valid only during the call that received it; a stored `cx` errors when used later. Timers and process callbacks get a fresh one.
+A `cx` is valid only during the call that received it; a stored `cx` errors when used later. Timers, process and fetch callbacks get a fresh one.
 
 Pane and tab ids are Lua numbers. A remote host's panes carry a host tag that Tern moves into lower bits for Lua so the id stays exact in a double; pass ids back unchanged and don't compare them across windows.
 

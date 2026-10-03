@@ -13,6 +13,7 @@ that down by capability.
 | Window half (`window` entry) | Yes | Yes | Yes | Yes | No |
 | Native code generation (`tern.runtime.jit`) | Yes, on CPUs Luau's code generator supports | Same | Same | No; always interpreted | Not applicable |
 | `tern.process.run` | Yes | Yes | Yes | Raises `tern.process is not available on iOS` | Not applicable |
+| `tern.fetch` | Yes | Yes | Yes | Yes | Not applicable |
 | Plugin blocks visible | Yes | Yes | Yes | Yes, from attached hosts | Yes, from the serving host |
 | Lens views visible | Yes | Yes | Yes | Yes, from attached hosts | Yes, from the serving host |
 | Plugin CSS | Local packages and attached remote hosts | Same | Same | Files-app packages and attached hosts | The serving host's manifest `styles`; no `tern.css` |
@@ -46,8 +47,8 @@ interpreter. There is no command line and no `git`: copy package folders
 into that folder, and use Preferences › Plugins or the palette's Reload
 plugins. Because the folder cannot be watched natively, Tern polls it every
 2 s. `tern.fs` works within what iOS lets the app reach, and
-`tern.process.run` raises. A window half on iOS still acts on every pane in
-the window, all of which belong to remote hosts.
+`tern.process.run` raises, while `tern.fetch` works. A window half on iOS
+still acts on every pane in the window, all of which belong to remote hosts.
 
 **Web tab.** The web tab (`tern web serve`) has a single host, the machine
 serving the page, and loads no plugins of its own. It receives that host's

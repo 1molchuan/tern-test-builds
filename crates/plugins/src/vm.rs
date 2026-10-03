@@ -4,8 +4,8 @@
 //!
 //! Every entry into Lua goes through [`Vm::call`], which sets the call's
 //! budget; a call that runs past it errors with `tern: <hook> exceeded <n>
-//! ms`, and its hook stays disabled until the VM is dropped. Timer and
-//! process callbacks never run on other threads: they surface through
+//! ms`, and its hook stays disabled until the VM is dropped. Timer, process
+//! and fetch callbacks never run on other threads: they surface through
 //! [`Vm::ready`] and the owner runs each under [`Vm::call`].
 
 use std::{
@@ -25,12 +25,12 @@ use mlua::{
 use parking_lot::Mutex;
 
 use crate::{
-	api::{self, process::Finished, timer::Timer},
+	api::{self, Finished, timer::Timer},
 	manifest::Package,
 };
 
-/// Wakes a VM's owner when a timer or process callback may be ready (called
-/// from any thread).
+/// Wakes a VM's owner when a timer, process or fetch callback may be ready
+/// (called from any thread).
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Most memory one VM may allocate.
@@ -75,7 +75,7 @@ pub struct Setup<'a> {
 	pub package: &'a Package,
 	/// The plugin's data directory (`TERN_PLUGIN_DATA`), created when missing.
 	pub data:    PathBuf,
-	/// Called when a timer or process callback may be ready.
+	/// Called when a timer, process or fetch callback may be ready.
 	pub wake:    Wake,
 }
 
@@ -118,11 +118,11 @@ impl fmt::Display for Failure {
 	}
 }
 
-/// A callback whose time came: `hook` is `"timer"` or `"process"`; call
-/// `func` with `args` (window owners append a fresh `cx`).
+/// A callback whose time came: `hook` is `"timer"`, `"process"` or
+/// `"fetch"`; call `func` with `args` (window owners append a fresh `cx`).
 #[derive(Debug)]
 pub struct Ready {
-	/// `"timer"` or `"process"`.
+	/// `"timer"`, `"process"` or `"fetch"`.
 	pub hook: &'static str,
 	/// The plugin's callback.
 	pub func: Function,
@@ -179,20 +179,20 @@ pub(crate) struct State {
 	tripped:              Cell<bool>,
 	/// Hooks that ran out of budget.
 	disabled:             RefCell<HashSet<String>>,
-	/// Next timer or process id.
+	/// Next timer or callback id.
 	next_id:              Cell<u64>,
 	/// Pending timers.
 	pub(crate) timers:    RefCell<Vec<Timer>>,
-	/// Callbacks of running processes, by id.
-	pub(crate) processes: RefCell<HashMap<u64, Function>>,
-	/// Processes that finished on their threads.
+	/// Callbacks of running processes and requests, by id.
+	pub(crate) callbacks: RefCell<HashMap<u64, Function>>,
+	/// Processes and requests that ended on their threads.
 	pub(crate) finished:  Arc<Mutex<Vec<Finished>>>,
 	/// `kv.json` as this VM last read or wrote it.
 	pub(crate) kv:        RefCell<crate::api::kv::Cache>,
 }
 
 impl State {
-	/// A fresh timer or process id.
+	/// A fresh timer or callback id.
 	pub(crate) fn id(&self) -> u64 {
 		let id = self.next_id.get() + 1;
 		self.next_id.set(id);
@@ -243,7 +243,7 @@ impl Vm {
 			disabled: RefCell::default(),
 			next_id: Cell::new(0),
 			timers: RefCell::default(),
-			processes: RefCell::default(),
+			callbacks: RefCell::default(),
 			finished: Arc::default(),
 			kv: RefCell::default(),
 		});
@@ -375,13 +375,13 @@ impl Vm {
 		})
 	}
 
-	/// Due timers and finished processes, oldest first; the owner calls each
-	/// under [`Vm::call`].
+	/// Due timers and ended processes and requests, oldest first; the owner
+	/// calls each under [`Vm::call`].
 	#[must_use]
 	pub fn ready(&self) -> Vec<Ready> {
 		let now = Instant::now();
 		let mut ready: Vec<(Instant, Ready)> = api::timer::due(&self.state, now);
-		ready.extend(api::process::finished(&self.lua, &self.state));
+		ready.extend(api::finished(&self.lua, &self.state));
 		ready.sort_by_key(|(at, _)| *at);
 		ready.into_iter().map(|(_, r)| r).collect()
 	}
@@ -397,7 +397,7 @@ impl Drop for Vm {
 	fn drop(&mut self) {
 		// Release callbacks while the VM is still open.
 		self.state.timers.borrow_mut().clear();
-		self.state.processes.borrow_mut().clear();
+		self.state.callbacks.borrow_mut().clear();
 	}
 }
 

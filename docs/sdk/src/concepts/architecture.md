@@ -107,8 +107,8 @@ it, so no handler runs inside another.
 Window halves run on the UI thread of each window, one VM per plugin per
 window. Every handler that can change the window receives a fresh `cx`
 scoped to that call: `cx`, `cx.session` and `cx.layout` stop working when
-the handler returns, and a stored `cx` raises when used later. Timers and
-process callbacks receive their own fresh `cx`.
+the handler returns, and a stored `cx` raises when used later. Timers,
+process and fetch callbacks receive their own fresh `cx`.
 
 While a window handler runs, the window's plugins are taken out of the
 window. A built-in reached from inside a handler (`cx:command("new_tab")`

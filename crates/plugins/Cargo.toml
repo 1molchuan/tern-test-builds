@@ -21,6 +21,8 @@ parking_lot.workspace = true
 stencil-platform.workspace = true
 stencil-surface.workspace = true
 toml.workspace = true
+# `tern.fetch`: blocking HTTP/1.1, one thread per request.
+ureq.workspace = true
 
 # Native codegen where executable memory is allowed: the workspace's one
 # member-selected dependency feature (iOS forbids JIT, so it runs the

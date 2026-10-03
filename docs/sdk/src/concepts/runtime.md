@@ -27,9 +27,9 @@ the read-only libraries and are shared by the entry and every module it
 loads, within that one VM.
 
 Files, processes, the environment and the network are reached only through
-`tern` (`tern.fs`, `tern.process`, `tern.getenv`); there is no other way out
-of the VM. That is a boundary for robustness, not a security boundary: those
-`tern` members can reach anything the user can. See
+`tern` (`tern.fs`, `tern.process`, `tern.fetch`, `tern.getenv`); there is no
+other way out of the VM. That is a boundary for robustness, not a security
+boundary: those `tern` members can reach anything the user can. See
 [Trust and Security](security.md).
 
 ## Modules
@@ -124,8 +124,8 @@ The hook is the unit that is disabled:
 
 | Context | Hook names |
 | --- | --- |
-| Host | `load` (the entry); `<block>.init`, `<block>.view`, `<block>.title`, `<block>.key`, `<block>.event`, `<block>.resize`, `<block>.save`; `<lens>.open`, `<lens>.line`, `<lens>.finish`, `<lens>.view`, `<lens>.event`; each `tern.on` event name (`command_started`, `cwd`, …) and `spawn`; `timer`; `process` |
-| Window | `load`; `command <id>`; `bind <n>`; `override <command>`; `available plugin.<plugin>.<id>`; `route.open`; `route.link`; `tab_title`; `window_title`; `status`; each `tern.on` event name (`window_start`, `focus`, …); `timer`; `process` |
+| Host | `load` (the entry); `<block>.init`, `<block>.view`, `<block>.title`, `<block>.key`, `<block>.event`, `<block>.resize`, `<block>.save`; `<lens>.open`, `<lens>.line`, `<lens>.finish`, `<lens>.view`, `<lens>.event`; each `tern.on` event name (`command_started`, `cwd`, …) and `spawn`; `timer`; `process`; `fetch` |
+| Window | `load`; `command <id>`; `bind <n>`; `override <command>`; `available plugin.<plugin>.<id>`; `route.open`; `route.link`; `tab_title`; `window_title`; `status`; each `tern.on` event name (`window_start`, `focus`, …); `timer`; `process`; `fetch` |
 
 So a `view` that trips stops rendering every block of that type, and one
 slow timer callback disables all of the plugin's timer callbacks in that VM.
@@ -140,7 +140,7 @@ and shown:
 
 | Failure | Toast (first line / second line) | Shown in |
 | --- | --- | --- |
-| A handler raised, returned a value of the wrong shape, or tripped its budget | "Plugin *name*: *hook* failed" / the error's first line | Host: the windows showing the pane concerned, or every window of the host for timers, process callbacks and the `spawn` filter. Window: that window. |
+| A handler raised, returned a value of the wrong shape, or tripped its budget | "Plugin *name*: *hook* failed" / the error's first line | Host: the windows showing the pane concerned, or every window of the host for timers, process and fetch callbacks and the `spawn` filter. Window: that window. |
 | A window entry failed to load | "Plugin *name* failed to load" / the error's first line | That window, unless the same failures were already reported by the previous load |
 | A host's catalog has problems or Failed plugins | "1 plugin has problems" or "*N* plugins have problems" / the first error | Every window attached to that host, when its catalog changes |
 | A block's `init` raised | The handler toast, and the block ends with exit status 1 and the error printed in the pane | Windows showing the block |
@@ -189,22 +189,24 @@ reload`, `plugin failed to load`, `plugin window entry failed to load`,
 `plugin keeps re-rendering; requests dropped`, `plugin bind left out` and
 `plugin style sheet has errors`. See [Debugging](../guides/debugging.md).
 
-## Timers and process callbacks
+## Timers, process and fetch callbacks
 
-`tern.timer` and `tern.process.run` callbacks never run on another thread.
-When a timer comes due or a process ends, the VM's owner is woken and runs
-the callback itself, on the same thread as every other handler of that VM:
+`tern.timer`, `tern.process.run` and `tern.fetch` callbacks never run on
+another thread. When a timer comes due, a process ends or a request
+finishes, the VM's owner is woken and runs the callback itself, on the same
+thread as every other handler of that VM:
 
 | Context | Runs on | Callback arguments | Budget |
 | --- | --- | --- | --- |
 | Host | The plugin's worker, between requests | `fn()`, `cb(result)` | 2 s |
 | Window | The window's UI thread, after it renders | `fn(cx)`, `cb(result, cx)`, each with a fresh `cx` | 50 ms |
 
-A process runs off the VM's thread; only its callback comes back. Because
-callbacks are serialized with every other handler, Lua state needs no
-locking, and a callback never interrupts a handler halfway. Due timers and
-finished processes run oldest first. Pending timers and process callbacks end
-with their VM, at the next reload. See
+A process or request runs off the VM's thread; only its callback comes back.
+Because callbacks are serialized with every other handler, Lua state needs
+no locking, and a callback never interrupts a handler halfway. Due timers,
+finished processes and finished requests run oldest first. Pending timers,
+process and fetch callbacks end with their VM, at the next reload; a process
+or request itself runs to its end. See
 [Files, Processes, and Storage](../guides/io.md).
 
 ## JIT

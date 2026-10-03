@@ -52,6 +52,7 @@ complete list of what a plugin can do directly. It is not a narrow list.
 | --- | --- | --- |
 | Files | `tern.fs` reads, writes and removes any path the daemon's user can, on the host | The same, on the machine the window runs on |
 | Programs | `tern.process.run` starts any program with any arguments, inheriting the daemon's environment plus `TERN_PLUGIN_DATA` | The same, from the window's process; raises on iOS |
+| Network | `tern.fetch` sends any HTTP(S) request, with any method, headers and body, from the daemon's machine | The same, from the machine the window runs on, iOS included |
 | Environment | `tern.getenv` reads the daemon's environment | `tern.getenv` reads the window's environment |
 | Shell input | `tern.pane.write` types into any pane on the host | `cx:run` types into any pane in the window, remote hosts' panes included |
 | New shells | The `spawn` filter can change the program, arguments, directory and environment of every shell the host starts | `cx.layout` opens tabs and splits running commands |
@@ -60,8 +61,10 @@ complete list of what a plugin can do directly. It is not a narrow list.
 | Your window | Effects in the windows showing the pane: toasts, the clipboard (`cx:copy`), and opening a path or URL (`cx:open`), which follows the same rules as clicking a link | Overrides of built-in commands, key binds, routes that see every open and link click first, chrome text, and style sheets over all of Tern's UI |
 
 `tern.process.run` takes an argument vector and starts the program directly,
-without a shell. There is no network API, but any program on the machine,
-such as `curl` or `ssh`, is one `tern.process.run` away.
+without a shell. `tern.fetch` reaches any HTTP(S) server the machine can,
+`localhost` and the local network included, so it is one more way data can
+leave the machine. Any other program, such as `curl` or `ssh`, is still one
+`tern.process.run` away.
 
 Plugin data is not private either. `<state>/plugin-data/<id>/` and
 `kv.json` are ordinary files that every plugin and program running as you
@@ -109,8 +112,8 @@ See [Packages and Manifests](packages.md#settings).
 **Installing.**
 
 - Read a plugin before you install it: `plugin.toml`, both entries, every
-  module they `require`, and every `tern.process.run`, `tern.fs.write`,
-  `tern.fs.remove`, `tern.pane.write` and `cx:run` call.
+  module they `require`, and every `tern.process.run`, `tern.fetch`,
+  `tern.fs.write`, `tern.fs.remove`, `tern.pane.write` and `cx:run` call.
 - Install the code you read. `tern plugin install` with a git URL makes a
   shallow clone of the default branch as it is at that moment, so what you
   install may not be what you reviewed earlier. To pin a commit, clone the
@@ -140,8 +143,8 @@ See [Packages and Manifests](packages.md#settings).
   without quoting, since that text runs in the user's shell; prefer
   `tern.process.run` with an argument vector.
 - Keep secrets out of `tern.kv` and the data folder, which are plain files.
-- Say in your README which programs the plugin runs and which files it
-  writes, so users can review it quickly.
+- Say in your README which programs the plugin runs, which servers it
+  contacts and which files it writes, so users can review it quickly.
 
 ## Related pages
 

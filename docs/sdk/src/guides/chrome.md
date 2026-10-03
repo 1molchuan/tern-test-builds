@@ -60,7 +60,7 @@ changes:
 Only that window refreshes; each window has its own window half. Calling
 `refresh` from a formatter raises `tern.chrome.refresh: not from a
 formatter` (it would run the formatter again on every frame): call it from a
-timer, a process callback, an event handler or a command.
+timer, a process or fetch callback, an event handler or a command.
 
 A segment that ticks calls it from a `tern.timer`, once a second while there
 is something to count, and stops the timer when there isn't, so an idle

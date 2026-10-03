@@ -360,9 +360,119 @@ end)
 
 (This sample is a window entry; in a host entry `cx` is `nil`.)
 
+## Network
+
+### `tern.fetch`
+
+```lua
+tern.fetch: ((url: string, opts: FetchOptions?, cb: (result: FetchResult, cx: WindowCx?) -> ()) -> ())
+	& ((url: string, cb: (result: FetchResult, cx: WindowCx?) -> ()) -> ())
+
+type FetchOptions = {
+	method: string?,
+	headers: { [string]: string }?,
+	body: string?,
+	timeout_ms: number?,
+}
+
+type FetchResult = {
+	status: number,
+	headers: { [string]: string },
+	body: string,
+	error: string?,
+	timed_out: boolean,
+}
+```
+
+Sends one HTTP/1.1 request from this context's machine, on its own thread,
+and returns nothing, at once. In the host context that is the session
+daemon's machine, so a remote host's plugins fetch from that host; in the
+window context it is the machine showing the window. When the whole response
+has been read, or the request failed, `cb` runs on the VM's thread as hook
+`fetch`. Unlike `tern.process.run`, it works on iOS.
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `url` | `string` | An absolute `http://` or `https://` URL, already percent-encoded (nothing is encoded for you) |
+| `opts` | `FetchOptions?` | May be omitted entirely: `fetch(url, cb)` |
+| `cb` | function | Receives the result; in the window context also a fresh window `cx` |
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `method` | `"GET"` | Any HTTP method token, case-insensitive (sent uppercase), so `"propfind"` works |
+| `headers` | none | Request headers, name → value; `User-Agent` is `Tern` unless set here |
+| `body` | none | Request body bytes, sent with `Content-Length`. Without `body` no body is sent; `""` sends an empty one |
+| `timeout_ms` | `30000` | The whole exchange (connecting, TLS, sending, response headers and body, every redirect) must finish within it, or the request fails with `timed_out = true`. Values ≤ 0 mean the default; `math.huge` means no practical limit |
+
+| Result field | Meaning |
+| --- | --- |
+| `status` | The HTTP status. Every status is a response: 404 or 500 is not an error. `0` when `error` is set |
+| `headers` | Response headers by lowercase name; a repeated header's values joined with `", "`. Empty when `error` is set |
+| `body` | Response body bytes (not checked for UTF-8), at most 16 MiB. `""` when `error` is set |
+| `error` | `nil` when a whole response arrived; otherwise why not (no such host, connection refused, TLS failure, timeout, too many redirects, a body over 16 MiB, …) |
+| `timed_out` | `true` when `timeout_ms` (or the 30 s default) ended the request |
+
+The `error` text comes from the HTTP client (for example `timeout: global`,
+`too many redirects`, `io: Connection refused (os error 61)`); show it, don't
+parse it.
+
+Raises at the call (network failures never raise; they arrive in
+`result.error`):
+
+- `tern.fetch(url, opts?, cb): bad arguments` when the arguments are not
+  `(url, cb)`, `(url, opts, cb)` or `(url, nil, cb)`;
+- `tern.fetch <url>: not an absolute http or https URL` for another scheme,
+  a relative URL or no host;
+- `tern.fetch <url>: <reason>` when the URL, method, a header name or a
+  header value is malformed; `<reason>` comes from the HTTP library (for
+  example `invalid uri character`, `invalid HTTP method`,
+  `invalid HTTP header name`, `failed to parse header value`).
+
+Redirects are followed, up to 10 (more fails with `error`). An
+`Authorization` header is not sent again after a redirect. A 307 or 308
+redirect of a request with a body fails with `error` instead of resending
+the body.
+
+HTTPS certificates are checked against the operating system's trust store.
+The context process's proxy variables (`ALL_PROXY`, `HTTPS_PROXY`,
+`HTTP_PROXY`, `NO_PROXY`, either case) are honored. No compression is
+requested and no cookies are kept between requests. Connections are kept
+alive and reused across one VM's requests. There is no cap on the number of
+requests in flight.
+
+Pending callbacks are dropped when the VM is (a reload); the request itself
+runs to its end. A failing host callback is toasted to every window.
+
+```lua
+tern.fetch("https://api.github.com/repos/neovim/neovim/releases/latest", {
+	headers = { Accept = "application/vnd.github+json" },
+	timeout_ms = 10000,
+}, function(r, cx)
+	if r.error then
+		tern.log.warn("release check failed", r.error)
+	elseif r.status == 200 then
+		cx:toast("info", "Neovim " .. tern.json.decode(r.body).tag_name)
+	end
+end)
+```
+
+(This sample is a window entry; in a host entry `cx` is `nil`.)
+
+```lua
+tern.fetch("https://hooks.example.com/build", {
+	method = "POST",
+	headers = { ["Content-Type"] = "application/json" },
+	body = tern.json.encode({ status = "done" }),
+}, function(r)
+	if r.error or r.status >= 300 then
+		tern.log.warn("webhook failed", r.error or r.status)
+	end
+end)
+```
+
 ## Related pages
 
 - [UI Builders](ui.md) for `tern.ui` and `tern.parse`.
 - [Files, Processes, and Storage](../guides/io.md) for patterns built on
-  these members.
+  these members, `tern.fetch` included.
 - [Limits](limits.md) for every cap mentioned here.

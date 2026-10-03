@@ -26,7 +26,8 @@ attaches, and after a reload that changed it). A window reload that fails
 with exactly the errors of the previous load doesn't toast them again, so a
 broken plugin is reported once per change, not once per reload. Host
 handler toasts go to the windows showing the pane concerned, or to every
-window of the host for timers, process callbacks and the `spawn` filter. See
+window of the host for timers, process and fetch callbacks and the `spawn`
+filter. See
 [Runtime, Budgets, and JIT](../concepts/runtime.md#failures-and-toasts).
 
 The hook in "Plugin *name*: *hook* failed" names the handler: `command
@@ -257,9 +258,9 @@ shot plugin-block
 ### A `cx` kept for later
 
 A window `cx` works only during the call that received it. Storing it in an
-upvalue and using it from a timer, a process callback or a later event
-raises an error. Timer and process callbacks get a fresh `cx` of their own;
-use that one.
+upvalue and using it from a timer, a process or fetch callback or a later
+event raises an error. Timer, process and fetch callbacks get a fresh `cx`
+of their own; use that one.
 
 ```lua
 tern.on("window_start", function(_cx)

@@ -81,12 +81,16 @@ truncate, so cap long views yourself.
 | --- | --- | --- | --- |
 | `tern.process.run` output | 16 MiB per stream | The rest is read and discarded | `plugins/src/api/process.rs` (`CAP`) |
 | `tern.process.run` timeout | None unless `timeout_ms` is given | The process is killed, `timed_out = true`, `status = -1` | `process.rs` |
+| `tern.fetch` response body | 16 MiB | The request fails with `error` (nothing is truncated) | `plugins/src/api/fetch.rs` (`CAP`) |
+| `tern.fetch` timeout | 30 s unless `timeout_ms` is given | The request fails with `timed_out = true` | `fetch.rs` (`TIMEOUT`) |
+| `tern.fetch` redirects | 10 | The request fails with `error` | `fetch.rs` |
 | `tern.json.encode` nesting | 128 levels | Raises `cannot encode tables nested this deep (or cyclic) as JSON` | `plugins/src/api/json.rs` (`MAX_DEPTH`) |
 | Integers in JSON | Exact up to 2^53 | Larger integral numbers encode as floats | `json.rs` |
 | `tern.process` on iOS | Not available | Raises `tern.process is not available on iOS` | `process.rs` |
 
-Timers, processes, `tern.kv` keys and `tern.fs` reads have no count or size
-caps of their own; the VM's memory limit and the call budget bound them.
+Timers, processes, requests in flight, `tern.kv` keys and `tern.fs` reads
+have no count or size caps of their own; the VM's memory limit and the call
+budget bound them.
 
 ## Watching and reload
 

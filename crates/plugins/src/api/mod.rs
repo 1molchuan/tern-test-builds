@@ -1,23 +1,56 @@
 //! The `tern` module both contexts share.
 //!
 //! It holds identity, logging, JSON, time, timers, key-value storage, files,
-//! processes, UI builders and parsers. Contexts add their own members
-//! (`tern.block`, `tern.command`, …) to the table `install` returns.
+//! processes, HTTP requests, UI builders and parsers. Contexts add their own
+//! members (`tern.block`, `tern.command`, …) to the table `install` returns.
+//!
+//! Processes and requests run on threads of their own ([`off_thread`]); what
+//! they end with waits in `State::finished` until [`finished`] hands it to
+//! the callback on the VM's thread.
 
-use std::{rc::Rc, sync::LazyLock, time::Instant};
+use std::{
+	rc::Rc,
+	sync::{Arc, LazyLock},
+	thread,
+	time::{Duration, Instant},
+};
 
-use mlua::{Lua, Table};
+use mlua::{Function, Lua, Table, Value};
 
-use crate::vm::State;
+use crate::vm::{Ready, State};
 
+mod fetch;
 mod fs;
 pub mod json;
 pub(crate) mod kv;
 mod log;
 mod parse;
-pub(crate) mod process;
+mod process;
 pub(crate) mod timer;
 mod ui;
+
+/// Longest `timeout_ms` honored (a century): longer ones, `math.huge`
+/// included, are this, which no clock overflows adding.
+const MAX_TIMEOUT: Duration = Duration::from_hours(100 * 365 * 24);
+
+/// A process or request that ended on its thread, waiting for [`finished`].
+pub(crate) struct Finished {
+	/// Its callback's id.
+	id:      u64,
+	/// When it ended.
+	at:      Instant,
+	/// What it ended with.
+	outcome: Outcome,
+}
+
+/// What a process or request ended with.
+enum Outcome {
+	/// `tern.process.run`'s exit.
+	#[cfg(not(target_os = "ios"))]
+	Process(process::Exit),
+	/// `tern.fetch`'s whole response, or why none arrived.
+	Fetch(Result<fetch::Answer, ureq::Error>),
+}
 
 /// Builds the `tern` table for the VM `state` belongs to.
 pub(crate) fn install(lua: &Lua, state: &Rc<State>) -> mlua::Result<Table> {
@@ -45,9 +78,91 @@ pub(crate) fn install(lua: &Lua, state: &Rc<State>) -> mlua::Result<Table> {
 	kv::install(lua, &tern, state)?;
 	fs::install(lua, &tern, state)?;
 	process::install(lua, &tern, state)?;
+	fetch::install(lua, &tern, state)?;
 	ui::install(lua, &tern)?;
 	parse::install(lua, &tern)?;
 	Ok(tern)
+}
+
+/// The processes and requests that ended since the last call and whose
+/// callbacks are still registered, each with when it ended.
+pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
+	let done = std::mem::take(&mut *state.finished.lock());
+	let mut ready = Vec::with_capacity(done.len());
+	for f in done {
+		let Some(func) = state.callbacks.borrow_mut().remove(&f.id) else {
+			continue;
+		};
+		let (hook, result) = match &f.outcome {
+			#[cfg(not(target_os = "ios"))]
+			Outcome::Process(exit) => ("process", process::table(lua, exit)),
+			Outcome::Fetch(response) => ("fetch", fetch::table(lua, response)),
+		};
+		match result {
+			Ok(t) => ready.push((f.at, Ready { hook, func, args: vec![Value::Table(t)] })),
+			Err(error) => {
+				tracing::warn!(plugin = state.id, hook, %error, "cannot hand a result to Lua");
+			},
+		}
+	}
+	ready
+}
+
+/// Runs `work` on a new thread named `name` and registers `cb` for its
+/// outcome: the thread queues it in `State::finished` and wakes the VM's
+/// owner, which hands it over through [`finished`].
+///
+/// # Errors
+/// When the thread cannot be started (`cb` is dropped).
+fn off_thread(
+	state: &State,
+	name: &str,
+	cb: Function,
+	work: impl FnOnce() -> Outcome + Send + 'static,
+) -> mlua::Result<()> {
+	let id = state.id();
+	let finished = Arc::clone(&state.finished);
+	let wake = Arc::clone(&state.wake);
+	thread::Builder::new()
+		.name(name.to_owned())
+		.spawn(move || {
+			let outcome = work();
+			finished
+				.lock()
+				.push(Finished { id, at: Instant::now(), outcome });
+			wake();
+		})
+		.map_err(mlua::Error::external)?;
+	// Only the VM's thread drains `finished`, so registering after the
+	// spawn cannot miss the outcome.
+	state.callbacks.borrow_mut().insert(id, cb);
+	Ok(())
+}
+
+/// The `opts?, cb` after the first argument of `tern.process.run` and
+/// `tern.fetch`: `(cb)`, `(opts, cb)` or `(nil, cb)`; `None` for any other
+/// shape.
+fn opts_and_callback(opts: Value, cb: Option<Function>) -> Option<(Option<Table>, Function)> {
+	match (opts, cb) {
+		(Value::Function(cb), None) => Some((None, cb)),
+		(Value::Table(opts), Some(cb)) => Some((Some(opts), cb)),
+		(Value::Nil, Some(cb)) => Some((None, cb)),
+		_ => None,
+	}
+}
+
+/// `opts.timeout_ms` as a duration of at most [`MAX_TIMEOUT`]; `None` when
+/// absent or not positive.
+///
+/// # Errors
+/// When `timeout_ms` is not a number.
+fn timeout(opts: &Table) -> mlua::Result<Option<Duration>> {
+	Ok(opts
+		.get::<Option<f64>>("timeout_ms")?
+		.filter(|ms| *ms > 0.0)
+		.map(|ms| {
+			Duration::try_from_secs_f64(ms / 1000.0).map_or(MAX_TIMEOUT, |t| t.min(MAX_TIMEOUT))
+		}))
 }
 
 /// Milliseconds on a monotonic clock (since the first call in the process).

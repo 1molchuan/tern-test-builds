@@ -59,6 +59,7 @@ serves both entries.
 | `tern.context`, `tern.plugin`, `tern.runtime` | yes | yes | [Shared](api-shared.md#identity) |
 | `tern.log`, `tern.json`, `tern.now`, `tern.getenv`, `tern.timer` | yes | yes | [Shared](api-shared.md) |
 | `tern.kv`, `tern.fs`, `tern.process` | yes | yes | [Shared](api-shared.md#storage) |
+| `tern.fetch` | yes | yes | [Shared](api-shared.md#network) |
 | `tern.ui`, `tern.parse` | yes | yes | [UI Builders](ui.md) |
 | `tern.block.define` | yes | no | [Host](api-host.md#ternblockdefine) |
 | `tern.lens.define` | yes | no | [Host](api-host.md#ternlensdefine) |
@@ -79,10 +80,10 @@ The handler context `cx` differs by what called the handler:
 | --- | --- | --- | --- |
 | Effect cx | Lens `open` and `event`, host event handlers | `toast`, `open`, `copy` | [Host](api-host.md#effect-cx) |
 | Block cx | Every block handler | Effect cx plus `pane`, `cwd`, `cols`, `rows`, `render`, `save`, `exit`, `frame`, `blob` | [Host](api-host.md#block-cx) |
-| Window cx | Commands, binds, overrides, routes, window events, window timers and process callbacks | `session`, `layout`, `run`, `open`, `new_block`, `command`, `toast`, `copy` | [Window](api-window.md#window-cx) |
+| Window cx | Commands, binds, overrides, routes, window events, window timers, process and fetch callbacks | `session`, `layout`, `run`, `open`, `new_block`, `command`, `toast`, `copy` | [Window](api-window.md#window-cx) |
 
-Chrome formatters receive no `cx`. Host timer and process callbacks receive
-none either.
+Chrome formatters receive no `cx`. Host timer, process and fetch callbacks
+receive none either.
 
 ## Notation
 
@@ -119,7 +120,7 @@ narrower or different, the member pages say so in their notes:
 ## Pages
 
 - [Shared API](api-shared.md): identity, logging, JSON, time, timers,
-  key/value storage, files, processes.
+  key/value storage, files, processes, HTTP requests.
 - [Host API](api-host.md): blocks, lenses, host events, panes, and their `cx`
   types.
 - [Window API](api-window.md): commands, binds, overrides, routes, chrome,
