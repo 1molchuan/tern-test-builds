@@ -94,7 +94,7 @@ A package has up to two halves, each its own Luau VM. `tern.context` says which 
 | Budget | 2 s per call (a stuck worker only stalls itself). | 4 ms for formatters and `available`, 50 ms for anything else. |
 
 - **Remote hosts**: a plugin's host half runs on the machine whose panes it serves (install it there). Your local window half applies to every pane in your windows, remote ones included.
-- **Other clients**: plugin blocks and lens views are ordinary daemon panes and surfaces, so every window, iOS and the web tab show them. The web tab runs no Lua: window halves don't exist there, and it shows plugin blocks and lens views without any plugin CSS.
+- **Other clients**: plugin blocks and lens views are ordinary daemon panes and surfaces, so every window, iOS and the web tab show them. The web tab runs no Lua: window halves don't exist there, so it has no `tern.css` sheets; it does install its daemon's plugins' manifest `styles`.
 - **iOS**: Tern on iOS is a client only. It runs window halves (interpreted) and skips host entries; `tern.process.run` raises `tern.process is not available on iOS`.
 
 ## 4. The `tern` API
@@ -292,11 +292,11 @@ Pure functions: no `cx`, 4 ms budget, cached per distinct input and re-run only 
 
 #### CSS
 
-- Manifest `styles` install as global sheet `plugin:local:<id>:styles`, after Tern's own sheets; a remote host's plugin styles are `plugin:<slot>:<id>:styles`.
+- Manifest `styles` install as global sheet `plugin:local:<id>:styles`, after Tern's own sheets; a remote host's plugin styles are `plugin:<slot>:<id>:styles`. The web tab installs its daemon's Ready plugins' `styles` from the catalog, as `plugin:0:<id>:styles`.
 - `tern.css(name, source)` installs or replaces sheet `plugin:local:<id>:<name>` (`name`: letters, digits, `_`, `-`; not `styles`).
 - Parse errors are logged; reload removes and re-adds every plugin sheet.
 
-Plugin blocks show up as `data-surface="plugin.<plugin>.<block>"` on `.sf-main`/`.sf-dock`/`.sf-layer` (not as `data-role`); lens blocks are `.sf-block[data-role='lens.plugin.<plugin>.<lens>']`. The web tab applies no plugin CSS.
+Plugin blocks show up as `data-surface="plugin.<plugin>.<block>"` on `.sf-main`/`.sf-dock`/`.sf-layer` (not as `data-role`); lens blocks are `.sf-block[data-role='lens.plugin.<plugin>.<lens>']`. The web tab runs no window entry, so `tern.css` sheets never reach it; manifest `styles` do.
 
 #### Window events: `tern.on(name, fn)`
 

@@ -15,7 +15,7 @@ that down by capability.
 | `tern.process.run` | Yes | Yes | Yes | Raises `tern.process is not available on iOS` | Not applicable |
 | Plugin blocks visible | Yes | Yes | Yes | Yes, from attached hosts | Yes, from the serving host |
 | Lens views visible | Yes | Yes | Yes | Yes, from attached hosts | Yes, from the serving host |
-| Plugin CSS | Local packages and attached remote hosts | Same | Same | Files-app packages and attached hosts | No |
+| Plugin CSS | Local packages and attached remote hosts | Same | Same | Files-app packages and attached hosts | The serving host's manifest `styles`; no `tern.css` |
 | `tern plugin` CLI | Yes | Yes | Yes | No | No |
 | Plugins folder watching | FSEvents | inotify | `ReadDirectoryChangesW` | Poll every 2 s | Not applicable |
 | `tern.runtime.os` | `"macos"` | `"linux"` | `"windows"` | `"ios"` | Not applicable |
@@ -52,17 +52,19 @@ the window, all of which belong to remote hosts.
 **Web tab.** The web tab (`tern web serve`) has a single host, the machine
 serving the page, and loads no plugins of its own. It receives that host's
 catalog, so it opens the same lens blocks as every other replica and shows
-plugin blocks, lens views and effects (toasts, clipboard, opens). It does
-not install the host's manifest `styles`: a desktop window installs its own
-machine's styles from its window runtime and only remote hosts' styles from
-catalogs, and the web tab has neither a window runtime nor a remote host,
-so plugin blocks and lens views appear with Tern's own styling there.
+plugin blocks, lens views and effects (toasts, clipboard, opens). It also
+installs the manifest `styles` of the host's Ready plugins from that
+catalog, as `plugin:0:<id>:styles`, so plugin blocks and lens views look as
+they do in a desktop window, and it re-installs them when the host's
+plugins reload. Sheets a window half adds with `tern.css` never reach it,
+since no window half runs there.
 
 **Plugin CSS.** A window installs the manifest `styles` of every package in
 its own plugins folder that the settings allow, as
 `plugin:local:<id>:styles`, plus the sheets its window halves add with
 `tern.css`. Each attached remote host's Ready plugins contribute
-`plugin:<host>:<id>:styles` from that host's catalog. See
+`plugin:<host>:<id>:styles` from that host's catalog; the web tab, which
+has no window runtime, installs its serving host's the same way. See
 [Chrome and Styling](../guides/chrome.md).
 
 **Watching.** Where a native watch cannot cover the tree (a network volume,

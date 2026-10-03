@@ -440,7 +440,9 @@ Raises ``tern.css: bad name `<name>` (letters, digits, `_` and `-`; not
 `styles`)``. CSS parse errors don't raise; they are logged as `plugin style
 sheet has errors`. A reload removes every plugin sheet and installs them
 again. (`tern.d.luau` names the sheet `plugin:<plugin>:<name>`; the runtime
-uses the `local` segment shown here.)
+uses the `local` segment shown here.) The web tab runs no window entry, so
+`tern.css` sheets never reach it; it installs the manifest `styles` of its
+daemon's Ready plugins from the catalog.
 
 A plugin block's region elements (`.sf-main`, `.sf-dock`, `.sf-layer`) carry
 `data-surface="plugin.<plugin>.<id>"`; lens blocks carry

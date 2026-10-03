@@ -157,6 +157,11 @@ where `<slot>` is the window's number for that host. Only manifest styles
 travel: `tern.css` belongs to window halves, and a remote host's window
 halves don't run in your windows. See [Distribution](distribution.md#remote-hosts).
 
+The web tab runs no Lua, so `tern.css` sheets never reach it. It installs
+the manifest `styles` of the Ready plugins of the daemon that served it, as
+`plugin:0:<id>:styles`, and re-installs them when that daemon's plugins
+reload.
+
 ### The cascade
 
 Plugin sheets sit after Tern's own sheets, so a rule of equal specificity

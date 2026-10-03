@@ -807,6 +807,7 @@ declare tern: {
 		refresh: () -> (),
 	--- Window only: installs global CSS as sheet `plugin:local:<id>:<name>`, replacing an earlier one of that name.
 	--- Plugin blocks carry `data-surface="plugin.<plugin>.<block>"` on `.sf-main`/`.sf-dock`/`.sf-layer`; lens blocks
-	--- are `.sf-block[data-role='lens.plugin.<plugin>.<lens>']`. The web tab applies no plugin CSS.
+	--- are `.sf-block[data-role='lens.plugin.<plugin>.<lens>']`. The web tab runs no window entry, so `tern.css`
+	--- sheets don't reach it; manifest `styles` do.
 	css: (name: string, source: string) -> (),
 }

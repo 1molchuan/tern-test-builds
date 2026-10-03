@@ -2,10 +2,12 @@
 //! the effects they ask for (toasts, opens, copies).
 //!
 //! Each host's catalog carries its plugins' manifest `styles`; they cascade
-//! over Tern's sheets as `plugin:<host>:<id>:styles`. This machine's are the
-//! window runtime's ([`crate::plugins`] installs `plugin:local:*` from the
-//! same packages and drops them on its reload), so only remote hosts' are
-//! installed here: one owner per sheet, never two copies of one plugin's.
+//! over Tern's sheets as `plugin:<host>:<id>:styles`. In a native window
+//! this machine's are the window runtime's ([`crate::plugins`] installs
+//! `plugin:local:*` from the same packages and drops them on its reload), so
+//! only remote hosts' are installed here: one owner per sheet, never two
+//! copies of one plugin's. The web tab runs no window runtime, so its host's
+//! (the daemon that served it, [`LOCAL`] there) are installed here too.
 
 use stencil_kit::ToastLevel;
 use stencil_plugins::{catalog::Status, effect::Effect};
@@ -15,7 +17,12 @@ use stencil_ui::Modifiers;
 use super::Tern;
 use crate::session::hosts::LOCAL;
 
-/// The remote hosts' plugin sheets in the document.
+/// Whether this machine's plugin sheets are the window runtime's (a native
+/// window) rather than its catalog's (the web tab, whose runtime runs no
+/// Lua).
+const RUNTIME_OWNS_LOCAL: bool = cfg!(not(target_arch = "wasm32"));
+
+/// The catalogs' plugin sheets in the document.
 #[derive(Debug, Default)]
 pub struct Sheets {
 	/// [`crate::session::Session::plugin_version`] at the last sync.
@@ -24,9 +31,10 @@ pub struct Sheets {
 	names:   Vec<String>,
 }
 
-/// Brings the remote hosts' plugin sheets in line with their catalogs when
-/// one changed: each Ready plugin with styles as
-/// `plugin:<host slot>:<id>:styles`, those gone removed.
+/// Brings the hosts' plugin sheets in line with their catalogs when one
+/// changed (this machine's only in the web tab, [`RUNTIME_OWNS_LOCAL`]):
+/// each Ready plugin with styles as `plugin:<host slot>:<id>:styles`, those
+/// gone removed.
 pub fn sync_css(app: &mut Tern) {
 	let version = app.session.plugin_version;
 	if app.plugin_sheets.version == Some(version) {
@@ -34,7 +42,12 @@ pub fn sync_css(app: &mut Tern) {
 	}
 	app.plugin_sheets.version = Some(version);
 	let mut names = Vec::new();
-	for host in app.session.hosts().iter().filter(|h| h.id != LOCAL) {
+	for host in app
+		.session
+		.hosts()
+		.iter()
+		.filter(|h| h.id != LOCAL || !RUNTIME_OWNS_LOCAL)
+	{
 		let styled = host
 			.catalog
 			.plugins

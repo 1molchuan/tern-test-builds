@@ -85,7 +85,8 @@ attached to.
 **Web tab.** The web tab runs no Lua at all. It still receives the catalog
 of its one host, the machine serving the page, so it opens the same lens
 blocks and shows the same plugin blocks and views as any other replica,
-though without the plugins' manifest styles.
+styled by the plugins' manifest `styles` from that catalog. Only `tern.css`
+sheets, which window halves add, are missing there.
 
 See the [Support Matrix](support-matrix.md) for the full breakdown.
 
@@ -167,7 +168,7 @@ every replica shares:
 | Plugins, each with id, name, version, description, icon and status | Preferences › Plugins, `tern plugin list`, problem toasts |
 | Block types (id, title, icon, `files`, `palette`) | "New *title* block" palette rows, "Open with *title*" in file menus, pane titles and icons |
 | Lens rules (id, `match` globs) | Lens claims on every replica |
-| Manifest `styles`, concatenated | Remote hosts' plugin styles in your window |
+| Manifest `styles`, concatenated | Remote hosts' plugin styles in your window; the serving host's in the web tab |
 | Problems | Folders that are not usable plugins, and why |
 | `jit` | Whether the host runs Luau with native code generation |
 
