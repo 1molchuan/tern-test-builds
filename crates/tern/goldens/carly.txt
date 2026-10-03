@@ -1,15 +1,20 @@
-# Carly, the assistant (⇧⌘Space): the glass pill at the window's top right
-# over the conversation's card. The pill's placeholder names the block she
-# knows the user is on; a question about it, her tool chips (one still
-# running) and a Markdown answer. No omp runs headless: `carly …` plays her
-# side.
+# Carly, the assistant (⇧⌘Space): Siri's liquid glass pill at the window's top
+# right over a card with her last answer. The pill's placeholder names the
+# block she knows the user is on; a question about it, her tool chips and a
+# Markdown answer whose long command wraps rather than scrolling sideways; the
+# pointer over her shows the × on the pill's corner. Asked again, the card
+# shows only the new question (no thread) and the microphone turns into her
+# thinking spinner. No omp runs headless: `carly …` plays her side.
 ready
 run "printf 'error[E0425]: cannot find value `total` in this scope\\n --> src/main.rs:12:5\\n'"
 carly open
 carly ask "why did my build fail?"
 carly chip ok "Read the zsh block"
-carly chip run "Search memory for the build"
-carly reply "The build stops at `src/main.rs:12`: **`total` isn't declared** in that scope. Declare it before the loop, then run `cargo build` again."
+carly chip ok "Search memory for the build"
+carly reply "The build stops at `src/main.rs:12`: **`total` isn't declared** in that scope. Declare it before the loop, then build again:\n\n```sh\ncargo build --release --target aarch64-apple-darwin --features tracing,metrics,serde\n```"
+hover .cy-pill
+wait 300
+shot carly
 carly ask "open that file"
 carly chip run "Open src/main.rs"
-shot carly
+shot carly-thinking

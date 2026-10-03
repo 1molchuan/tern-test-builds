@@ -1,6 +1,9 @@
-//! Carly, the personal assistant (⇧⌘Space, palette Ask Carly…): a glass
-//! pill at the window's top right in Siri's shape (her orb, "Ask Carly…",
-//! the microphone) over a card holding the conversation.
+//! Carly, the personal assistant (⇧⌘Space, palette Ask Carly…): a liquid
+//! glass pill at the window's top right in Siri's shape (her small glyph,
+//! "Ask Carly…", the microphone, which turns into a spinner while she
+//! thinks; a close button on the corner while the pointer is over her) over
+//! a card holding her last answer. Like Siri she shows no thread: each
+//! question replaces the card, while omp keeps the conversation.
 //!
 //! She runs on the user's omp ([`stencil_carly`]: `omp --mode rpc` on the
 //! model Settings › Carly picks, `@smol` by default) with Tern's tools
@@ -14,10 +17,11 @@
 //! without taking the keys (and post a notification while the window is in
 //! the background).
 //!
-//! Esc or ⇧⌘Space again closes her (the voice stops; a turn under way goes
-//! on and its answer comes back as a toast); a press outside closes her when
-//! she is idle. ↵ asks, ↑ recalls the last question, `/new` starts a new
-//! conversation, a click on the orb stops her mid-turn.
+//! Esc anywhere in her, the corner's ×, or ⇧⌘Space again closes her (the
+//! voice stops; a turn under way goes on and its answer comes back as a
+//! toast); a press outside closes her when she is idle. A press on her card
+//! keeps the keys with her. ↵ asks, ↑ recalls the last question, `/new`
+//! starts a new conversation, a click on the glyph stops her mid-turn.
 //!
 //! Headless windows never start omp: the `carly …` world commands play her
 //! states ([`world`]).
@@ -30,8 +34,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use stencil_carly::{Agent, Answer, Call, Event, Origin, ToolState, Voice};
 use stencil_icons::Icon;
-use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel};
-use stencil_ui::{Component as _, Event as UiEvent, EventKind, Key, NodeId, ScrollBlock, ui};
+use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel, lens::Lenses};
+use stencil_ui::{Component as _, Event as UiEvent, EventKind, Key, NodeId, ScrollBehavior, Tag, ui};
 use stencil_window::Wake;
 
 use super::Tern;
@@ -39,8 +43,18 @@ use super::Tern;
 /// The notification a heartbeat alert posts (its click opens Carly).
 pub const NOTIFICATION: &str = "carly";
 
-/// Most turns the card keeps.
-const MAX_TURNS: usize = 12;
+/// The pill's `backdrop-filter: url(#carly-lens)`.
+const LENS: &str = "carly-lens";
+
+/// The pill's size in CSS px (`.cy-pill`), the lens map's shape.
+const PILL: [u32; 2] = [440, 48];
+
+/// The lens's displacement per channel (R, G, B): the edge bends what is
+/// behind it, splitting colors a little.
+const LENS_SCALE: [f32; 3] = [-44.0, -50.0, -56.0];
+
+/// Ticks in the thinking spinner (`.cy-spin`).
+const SPIN_TICKS: u8 = 12;
 
 /// How often a `send_input` wait is looked at between output.
 const WAIT_TICK: Duration = Duration::from_millis(150);
@@ -58,7 +72,8 @@ pub struct Carly {
 	target:      Option<u64>,
 	/// The agent (desktop windows; none headless).
 	agent:       Option<Agent>,
-	/// The conversation the card shows, oldest first.
+	/// The turns events can still reach, oldest first: the card shows the
+	/// last; earlier ones stay while under way.
 	turns:       Vec<Turn>,
 	/// `send_input` calls waiting for output, by call id.
 	waits:       Vec<(String, tools::Wait)>,
@@ -80,6 +95,8 @@ pub struct Carly {
 	world:       Option<tools::Wait>,
 	/// What the root's attributes last showed.
 	shown:       Option<(String, bool)>,
+	/// The pill's refraction map.
+	lenses:      Lenses,
 }
 
 /// The pill's and card's nodes.
@@ -190,13 +207,17 @@ struct TurnDom {
 	error: NodeId,
 }
 
-/// Mounts the hidden pill and card into `<body>`.
+/// Mounts the hidden pill and card into `<body>` and registers the pill's
+/// lens.
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
+	// The root takes focus from a press on her card, so Esc and ⌘C stay hers.
 	let r = ui!(ui, body =>
-		<div id="carly" class="tn-carly" hidden data-phase="idle">
-			<div class="cy-pill" role="dialog" aria-label="Carly">
+		<div id="carly" class="tn-carly" role="dialog" aria-label="Carly" tabindex="-1" hidden
+			data-phase="idle" on:keydown={escape}>
+			<div class="cy-pill">
+				<span class="cy-glow" aria-hidden="true"></span>
 				<button ref=orb class="cy-orb" title="Carly" aria-label="Carly"
 					on:click={|app: &mut Tern, _| orb(app)}>
 					<span class="cy-blob a" aria-hidden="true"></span>
@@ -209,13 +230,24 @@ pub fn mount(app: &mut Tern) {
 					on:click={|app: &mut Tern, _| toggle_voice(app)}>
 					<i:mic/>
 				</button>
+				<span ref=spin class="cy-spin" aria-hidden="true"></span>
 			</div>
+			<button class="cy-close" title="Close  Esc" aria-label="Close Carly"
+				on:click={|app: &mut Tern, _| close(app)}>
+				<i:x/>
+			</button>
 			<div ref=card class="cy-card" hidden>
 				<div ref=log class="cy-log" role="log" aria-live="polite"></div>
 				<div ref=notice class="cy-notice" hidden></div>
 			</div>
 		</div>
 	);
+	for i in 0..SPIN_TICKS {
+		let tick = ui.create(Tag::Span);
+		ui.add_class(tick, "cy-tick");
+		ui.append(r.spin, tick);
+		ui.style(tick).var("--i", f32::from(i));
+	}
 	app.carly.nodes = Nodes {
 		root:   r.root,
 		orb:    r.orb,
@@ -230,6 +262,10 @@ pub fn mount(app: &mut Tern) {
 			close(app);
 		}
 	});
+	let h = f64::from(PILL[1]);
+	app.carly
+		.lenses
+		.set(&mut app.ui, LENS, PILL, h / 2.0, h * 0.42, LENS_SCALE, 0.25);
 }
 
 /// Gives Carly her agent once the window can be woken: desktop windows
@@ -310,9 +346,13 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.carly.open
 }
 
-/// Opens Carly with the keys, or closes her when she shows (⇧⌘Space).
+/// Opens Carly with the keys, or closes her when she has them (⇧⌘Space).
 pub fn toggle(app: &mut Tern) {
-	if app.carly.open && app.ui.focused() == Some(app.carly.nodes.input) {
+	let held = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.closest(f, "#carly").is_some());
+	if app.carly.open && held {
 		close(app);
 	} else {
 		open(app);
@@ -614,15 +654,17 @@ fn alert(app: &mut Tern, text: &str) {
 	}
 }
 
-/// Adds `turn` to the card, dropping the oldest past [`MAX_TURNS`].
+/// Shows `turn` in the card in place of the last one, dropping the turns
+/// that ended (one still under way keeps taking its events, unseen).
 fn push(app: &mut Tern, turn: Turn) {
-	app.carly.turns.push(turn);
-	while app.carly.turns.len() > MAX_TURNS {
-		let old = app.carly.turns.remove(0);
-		if let Some(dom) = old.dom {
-			app.ui.remove(dom.root);
+	let Tern { ui, carly, .. } = app;
+	carly.turns.retain_mut(|t| {
+		if let Some(dom) = t.dom.take() {
+			ui.remove(dom.root);
 		}
-	}
+		!t.done
+	});
+	carly.turns.push(turn);
 }
 
 /// The turn events apply to: the last one still under way.
@@ -672,7 +714,16 @@ fn toggle_voice(app: &mut Tern) {
 	poll(app);
 }
 
-/// The field's keys: ↵ asks, Esc closes, ↑/↓ walk the questions asked.
+/// Esc anywhere in Carly (her field, a button, the card) closes her.
+fn escape(app: &mut Tern, ev: &mut UiEvent) {
+	if ev.key == Some(Key::Escape) {
+		close(app);
+		ev.prevent();
+		ev.stop();
+	}
+}
+
+/// The field's keys: ↵ asks, ↑/↓ walk the questions asked.
 fn keydown(app: &mut Tern, ev: &mut UiEvent) {
 	let input = app.carly.nodes.input;
 	match ev.key {
@@ -681,7 +732,6 @@ fn keydown(app: &mut Tern, ev: &mut UiEvent) {
 			app.ui.set_input_value(input, "");
 			ask(app, &text);
 		},
-		Some(Key::Escape) => close(app),
 		Some(Key::Up) if !app.carly.history.is_empty() => {
 			let at = app
 				.carly
@@ -703,7 +753,8 @@ fn keydown(app: &mut Tern, ev: &mut UiEvent) {
 	ev.stop();
 }
 
-/// Draws what changed: the phase, the microphone, the turns and the notice.
+/// Draws what changed: the phase, the microphone, the last turn and the
+/// notice.
 pub fn sync(app: &mut Tern) {
 	let phase = phase(app);
 	let shown = (phase.clone(), app.carly.voice.on);
@@ -730,18 +781,18 @@ pub fn sync(app: &mut Tern) {
 	if let Some(notice) = &notice {
 		app.ui.set_text(n.notice, notice);
 	}
-	let mut last = None;
-	for i in 0..app.carly.turns.len() {
-		if app.carly.turns[i].dirty {
-			draw(app, i);
-			last = app.carly.turns[i].dom.as_ref().map(|d| d.root);
+	if let Some(i) = app.carly.turns.len().checked_sub(1)
+		&& app.carly.turns[i].dirty
+	{
+		let fresh = app.carly.turns[i].dom.is_none();
+		draw(app, i);
+		// A new answer reads from its top.
+		if fresh {
+			app.ui.scroll_to(n.log, 0.0, 0.0, ScrollBehavior::Instant);
 		}
 	}
 	let empty = app.carly.turns.is_empty() && notice.is_none();
 	app.ui.set_attr(n.card, "hidden", empty);
-	if let Some(node) = last {
-		app.ui.scroll_into_view(node, ScrollBlock::End);
-	}
 }
 
 /// The orb's phase: the voice's, else thinking while a turn runs, else
