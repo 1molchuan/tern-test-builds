@@ -11,14 +11,14 @@
 //! the canvas's left edge when the box starts off it.
 //!
 //! Colors come from the canvas's custom properties (`--fl-0` … `--fl-7` by
-//! binary, `--fl-app` for the process's own, `--fl-idle`, `--fl-thread`,
-//! `--fl-ink`, `--fl-ring`, `--fl-sel`), so both themes are the sheet's.
-//! Each function's box is a shade of its binary's color, the shade fixed by
-//! its name.
+//! crate or namespace, else by binary; `--fl-app` for the process's own
+//! crate; `--fl-idle`, `--fl-thread`, `--fl-ink`, `--fl-ring`, `--fl-sel`),
+//! so both themes are the sheet's. Each function's box is a shade of its
+//! family's color, the shade fixed by its name.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use stencil_platform::profile::{Label, Profile, Tree, short};
+use stencil_platform::profile::{Label, Profile, Tree, compact, short};
 use stencil_ui::{
 	PaintCx, Painter, VarColor,
 	color::Rgba,
@@ -39,6 +39,8 @@ const PAD: f32 = 4.0;
 pub const MIN_W: f32 = 0.75;
 /// The narrowest box labeled (px).
 const LABEL_W: f32 = 26.0;
+/// The narrowest a hovered or selected box's ring is drawn (px).
+const MARK_W: f32 = 4.0;
 /// A label's inset from its box's left edge (px).
 const INSET: f32 = 5.0;
 /// How long a zoom glides (ms).
@@ -87,7 +89,7 @@ struct Glide {
 	from:  [f64; 2],
 	/// The span it ends at.
 	to:    [f64; 2],
-	/// When it started (document ms; NaN until its first paint).
+	/// When it started (document ms).
 	start: f64,
 }
 
@@ -141,7 +143,7 @@ pub struct Flame {
 	pub zoom:     f32,
 	/// Motion is reduced: zooms jump.
 	pub reduced:  bool,
-	/// The canvas's content size last painted (window px).
+	/// The canvas's content size (window px), as laid out or last painted.
 	pub size:     [f32; 2],
 	/// Each frame's color.
 	tones:        Vec<Tone>,
@@ -264,9 +266,31 @@ impl Flame {
 		self.span[1] - self.span[0] < 1.0 - 1e-9
 	}
 
-	/// Zooms to `node`'s width (gliding unless motion is reduced) and makes
-	/// it the focus; the rows scroll so it shows.
-	pub fn zoom_to(&mut self, node: u32) {
+	/// Brings the span shown up to document time `now`: a glide in flight
+	/// eases toward its end. Whether one still flies.
+	pub fn advance(&mut self, now: f64) -> bool {
+		let Some(glide) = self.glide else {
+			self.shown = self.span;
+			return false;
+		};
+		let t = ((now - glide.start) / GLIDE_MS).clamp(0.0, 1.0);
+		if t >= 1.0 {
+			self.shown = glide.to;
+			self.glide = None;
+			return false;
+		}
+		let e = 1.0 - (1.0 - t).powi(4);
+		self.shown = [
+			glide.from[0] + (glide.to[0] - glide.from[0]) * e,
+			glide.from[1] + (glide.to[1] - glide.from[1]) * e,
+		];
+		true
+	}
+
+	/// Zooms to `node`'s width (gliding from document time `now` unless
+	/// motion is reduced) and makes it the focus; the rows scroll so it
+	/// shows.
+	pub fn zoom_to(&mut self, node: u32, now: f64) {
 		let Some(tree) = &self.tree else {
 			return;
 		};
@@ -282,23 +306,17 @@ impl Flame {
 		let y = PAD * self.zoom + depth * self.row();
 		if y < self.top {
 			self.top = (y - self.row()).max(0.0);
-		} else if y + self.row() > self.top + self.size[1] {
+		} else if self.size[1] > 0.0 && y + self.row() > self.top + self.size[1] {
 			self.top = (y + 2.0 * self.row() - self.size[1]).clamp(0.0, self.max_top());
 		}
 		self.focus = node;
-		self.glide_to(to);
-	}
-
-	/// Moves the span to `to`, gliding unless motion is reduced.
-	fn glide_to(&mut self, to: [f64; 2]) {
-		if self.reduced || self.size[0] <= 0.0 {
-			self.span = to;
-			self.shown = to;
-			self.glide = None;
-			return;
-		}
-		self.glide = Some(Glide { from: self.shown, to, start: f64::NAN });
+		self.advance(now);
 		self.span = to;
+		self.glide = (!self.reduced && self.size[0] > 0.0)
+			.then_some(Glide { from: self.shown, to, start: now });
+		if self.glide.is_none() {
+			self.shown = to;
+		}
 	}
 
 	/// Zooms the span by `factor` (below 1: in) around the share at canvas
@@ -347,7 +365,7 @@ impl Flame {
 		let y = PAD * self.zoom + depth.saturating_sub(1) as f32 * self.row();
 		if y < self.top {
 			self.top = y;
-		} else if y + self.row() > self.top + self.size[1] {
+		} else if self.size[1] > 0.0 && y + self.row() > self.top + self.size[1] {
 			self.top = (y + self.row() - self.size[1]).clamp(0.0, self.max_top());
 		}
 	}
@@ -412,16 +430,27 @@ impl Flame {
 	}
 }
 
-/// Each frame's color: its binary's slot (the process's own binary gets
-/// [`APP`], blocking waits [`IDLE`]) and a shade by its name.
+/// What colors frame `name` in `module`: its crate or namespace
+/// (`stencil_ui` in `<stencil_ui::tree::Document>::flush`, `CA` in
+/// `CA::Transaction::commit()`), else its binary.
+fn family<'a>(name: &'a str, module: &'a str) -> &'a str {
+	let bare = name
+		.trim_start_matches(['<', '&', '*', '(', '[', ' '])
+		.trim_start_matches("dyn ")
+		.trim_start_matches("mut ");
+	match bare.split_once("::") {
+		Some((head, _)) if !head.is_empty() && head.chars().all(|c| c.is_alphanumeric() || c == '_') => {
+			head
+		},
+		_ => module,
+	}
+}
+
+/// Each frame's color: its family's slot ([`family`]; the process's own
+/// crate gets [`APP`], blocking waits [`IDLE`]) and a shade by its name.
 fn tones(profile: &Profile) -> Vec<Tone> {
-	let own = profile
-		.meta
-		.path
-		.as_deref()
-		.and_then(|p| p.rsplit(['/', '\\']).next())
-		.unwrap_or(&profile.meta.process)
-		.to_owned();
+	let own = profile.meta.process.replace('-', "_");
+	let own_crate = format!("_{own}");
 	profile
 		.frames
 		.iter()
@@ -430,13 +459,14 @@ fn tones(profile: &Profile) -> Vec<Tone> {
 				.module
 				.and_then(|m| profile.modules.get(m as usize))
 				.map_or("", String::as_str);
+			let family = family(&f.name, module);
 			let slot = if f.idle {
 				IDLE
-			} else if !module.is_empty() && (module == own || module == profile.meta.process) {
+			} else if !own.is_empty() && (family == own || family.ends_with(&own_crate)) {
 				APP
 			} else {
 				#[expect(clippy::cast_possible_truncation, reason = "below HUES")]
-				let slot = (hash(module) % HUES as u64) as usize;
+				let slot = (hash(family) % HUES as u64) as usize;
 				slot
 			};
 			Tone { slot, shade: shade(&f.name) }
@@ -489,7 +519,7 @@ fn label_text(profile: &Profile, label: Label) -> String {
 	match label {
 		Label::Root => String::from("all"),
 		Label::Thread(t) => profile.threads[t as usize].clone(),
-		Label::Frame(f) => short(&profile.frames[f as usize].name).into_owned(),
+		Label::Frame(f) => compact(&short(&profile.frames[f as usize].name)).into_owned(),
 	}
 }
 
@@ -506,25 +536,8 @@ fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
 		return;
 	}
 	let _span = tracing::trace_span!("flame_paint", nodes = tree.nodes.len()).entered();
-	// The span: a glide in flight eases toward its end.
-	if let Some(glide) = &mut f.glide {
-		if glide.start.is_nan() {
-			glide.start = cx.now;
-		}
-		let t = ((cx.now - glide.start) / GLIDE_MS).clamp(0.0, 1.0);
-		let e = 1.0 - (1.0 - t).powi(4);
-		f.shown = [
-			glide.from[0] + (glide.to[0] - glide.from[0]) * e,
-			glide.from[1] + (glide.to[1] - glide.from[1]) * e,
-		];
-		if t < 1.0 {
-			cx.request_frame();
-		} else {
-			f.shown = glide.to;
-			f.glide = None;
-		}
-	} else {
-		f.shown = f.span;
+	if f.advance(cx.now) {
+		cx.request_frame();
 	}
 	f.top = f.top.clamp(0.0, f.max_top());
 	let scale = cx.scale;
@@ -691,7 +704,13 @@ fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
 	}
 	// The hovered and selected boxes, over their neighbors.
 	for &(id, rect) in &marks {
-		let radius = gfx::Radii::all(if rect.w > 6.0 { 3.0 } else { 0.0 });
+		// A sliver's ring still shows: it grows around the box's middle.
+		let rect = if rect.w < MARK_W {
+			gfx::Rect::new(rect.x + rect.w * 0.5 - MARK_W * 0.5, rect.y, MARK_W, rect.h)
+		} else {
+			rect
+		};
+		let radius = gfx::Radii::all(if rect.w > 6.0 { 3.0 } else { 1.0 });
 		if f.selected == Some(id) {
 			cx.scene
 				.ring(rect, radius, 2.0, &gfx::Paint::Solid(sel));

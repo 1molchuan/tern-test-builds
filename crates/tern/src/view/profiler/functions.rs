@@ -5,7 +5,7 @@
 use std::cmp::Reverse;
 
 use stencil_kit::RowView;
-use stencil_platform::profile::{Function, Profile, short};
+use stencil_platform::profile::{Function, Profile, compact, short};
 use stencil_ui::{NodeId, Tag, Ui, css::Length};
 
 use crate::view::Tern;
@@ -148,7 +148,7 @@ impl RowView<Tern> for Fill<'_> {
 		let bar = percent(f.own, self.whole) as f32;
 		ui.style(slot.own).var("--p", Length::Percent(bar));
 		ui.set_text(slot.total, &share(f.total, self.whole));
-		ui.set_text(slot.name, &short(&frame.name));
+		ui.set_text(slot.name, &compact(&short(&frame.name)));
 		ui.set_attr(node, "title", frame.name.clone());
 		ui.toggle_class(node, "idle", frame.idle);
 		ui.set_text(slot.from, self.profile.module(f.frame).unwrap_or_default());

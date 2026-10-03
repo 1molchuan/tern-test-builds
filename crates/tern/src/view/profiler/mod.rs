@@ -548,15 +548,29 @@ impl ProfilerView {
 		}
 	}
 
-	/// The heaviest node standing for frame `frame`.
+	/// The heaviest node standing for frame `frame`, one inside the zoom
+	/// first.
 	fn heaviest(&self, frame: u32) -> Option<u32> {
 		let tree = self.tree.as_ref()?;
+		let focus = self.flame.borrow().focus;
+		let inside = |mut at: u32| loop {
+			if at == focus {
+				return true;
+			}
+			if at == 0 {
+				return false;
+			}
+			at = tree.nodes[at as usize].parent;
+		};
 		let at = tree
 			.nodes
 			.iter()
 			.enumerate()
 			.filter(|(_, n)| n.label == Label::Frame(frame))
-			.max_by_key(|(i, n)| (n.total, std::cmp::Reverse(*i)))?
+			.max_by_key(|&(i, n)| {
+				let id = u32::try_from(i).unwrap_or(u32::MAX);
+				(inside(id), n.total, std::cmp::Reverse(i))
+			})?
 			.0;
 		u32::try_from(at).ok()
 	}
@@ -981,6 +995,12 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock, s
 	match show {
 		Show::Sampling | Show::Elsewhere => tick_dial(ui, view, block, profiles),
 		Show::Ready => {
+			// Zooms and reveals before the first paint scroll against the
+			// laid-out size.
+			let size = ui.client_size(view.canvas);
+			if size[0] > 0.0 && size[1] > 0.0 {
+				view.flame.borrow_mut().size = size;
+			}
 			let shape = Shape { thread: view.thread, hide_idle: !block.show_idle, inverted: block.inverted };
 			if view.shape != Some(shape) {
 				build(ui, view, shape);
@@ -1023,7 +1043,7 @@ fn build(ui: &mut Ui<Tern>, view: &mut ProfilerView, shape: Shape) {
 			};
 			let focus = found(&focus).unwrap_or(0);
 			flame.selected = selected.as_deref().and_then(found);
-			flame.zoom_to(focus);
+			flame.zoom_to(focus, ui.now);
 		}
 	}
 	if fresh {
@@ -1213,7 +1233,7 @@ fn crumbs(ui: &mut Ui<Tern>, view: &ProfilerView, focus: u32) {
 		let name = if node == 0 {
 			view.root_name()
 		} else {
-			profile::short(&view.label(node)).into_owned()
+			profile::compact(&profile::short(&view.label(node))).into_owned()
 		};
 		let full = view.label(node);
 		let c = ui!(ui, view.crumbs =>
@@ -1223,6 +1243,9 @@ fn crumbs(ui: &mut Ui<Tern>, view: &ProfilerView, focus: u32) {
 		if node == focus {
 			ui.add_class(c.root, "cur");
 			ui.set_attr(c.root, "aria-current", "true");
+		}
+		if node == 0 {
+			ui.add_class(c.root, "root");
 		}
 	}
 	let hint = if focus == 0 {

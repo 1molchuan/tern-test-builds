@@ -232,6 +232,7 @@ fn hover(app: &mut Tern, id: u64, node: u32) {
 	let canvas = view.canvas;
 	let rect = {
 		let mut flame = view.flame.borrow_mut();
+		flame.advance(app.ui.now);
 		flame.reveal(node);
 		flame.rect(node)
 	};

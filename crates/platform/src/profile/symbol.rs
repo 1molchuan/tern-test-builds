@@ -103,6 +103,71 @@ pub fn short(name: &str) -> Cow<'_, str> {
 	}
 }
 
+/// `name` without the crate and module paths before the last module of
+/// each path, for labels: `stencil_tern::view::stage::sync` reads
+/// `stage::sync`, `<stencil_ui::tree::Document>::flush` reads
+/// `<tree::Document>::flush`. Type and namespace segments (capitalized, as
+/// C++ classes are) stay.
+///
+/// ```
+/// use stencil_platform::profile::compact;
+///
+/// assert_eq!(compact("stencil_tern::view::stage::sync"), "stage::sync");
+/// assert_eq!(
+/// 	compact("<flate2::zlib::write::ZlibEncoder<…> as std::io::Write>::write"),
+/// 	"<write::ZlibEncoder<…> as io::Write>::write"
+/// );
+/// assert_eq!(compact("CA::Transaction::commit()"), "CA::Transaction::commit()");
+/// ```
+pub fn compact(name: &str) -> Cow<'_, str> {
+	let ident = |c: char| c.is_alphanumeric() || c == '_';
+	let module = |seg: &str| {
+		!seg.is_empty() && seg.chars().all(|c| c.is_lowercase() || c.is_ascii_digit() || c == '_')
+	};
+	let mut out = String::with_capacity(name.len());
+	let mut rest = name;
+	let mut changed = false;
+	let mut prev: Option<char> = None;
+	while let Some(c) = rest.chars().next() {
+		if !ident(c) || prev.is_some_and(ident) {
+			out.push(c);
+			prev = Some(c);
+			rest = &rest[c.len_utf8()..];
+			continue;
+		}
+		// A path from here: its segments while each is followed by `::`.
+		let mut segs: Vec<&str> = Vec::new();
+		let mut at = rest;
+		loop {
+			let len = at.find(|c: char| !ident(c)).unwrap_or(at.len());
+			match at[len..].strip_prefix("::") {
+				Some(after) if len > 0 => {
+					segs.push(&at[..len]);
+					at = after;
+				},
+				_ => break,
+			}
+		}
+		let modules = segs.iter().take_while(|s| module(s)).count();
+		let drop = modules.saturating_sub(1);
+		changed |= drop > 0;
+		for seg in &segs[drop..] {
+			out.push_str(seg);
+			out.push_str("::");
+		}
+		prev = Some(':');
+		rest = at;
+		if segs.is_empty() {
+			// Not a path: the identifier as it is.
+			let len = rest.find(|c: char| !ident(c)).unwrap_or(rest.len());
+			out.push_str(&rest[..len]);
+			prev = rest[..len].chars().last();
+			rest = &rest[len..];
+		}
+	}
+	if changed { Cow::Owned(out) } else { Cow::Borrowed(name) }
+}
+
 /// Whether a stack ending in `name` caught its thread parked in a blocking
 /// wait (a Mach message, a workqueue, a condition variable, a poll, a
 /// sleep): the leaves of idle threads on macOS, Linux and Windows.
@@ -147,7 +212,12 @@ pub fn is_idle(name: &str) -> bool {
 		"wait4_nocancel",
 		"accept",
 		"recvfrom",
+		"recvfrom_nocancel",
 		"recvmsg",
+		"read",
+		"read_nocancel",
+		"waitid",
+		"waitpid",
 		"start_wqthread",
 		// Linux: glibc's blocking calls.
 		"epoll_wait",

@@ -39,13 +39,9 @@ pub fn resync(app: &mut Tern, id: u64) {
 	}
 }
 
-/// A press anywhere in block `id`: it takes focus; the secondary button off
-/// the graph's boxes and the fields opens the pane menu.
+/// A press anywhere in block `id`: the secondary button off the graph's
+/// boxes and the fields opens the pane menu.
 pub fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
-	if app.session.focus_id() != Some(id) {
-		app.session.focus(id);
-		app.render();
-	}
 	if secondary(ev) && app.ui.closest(ev.target, "input").is_none() {
 		ev.prevent();
 		ev.stop();
@@ -57,9 +53,12 @@ pub fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 }
 
-/// The graph point under `ev` (window px from the canvas's top left).
+/// The graph point under `ev` (window px from the canvas's top left), the
+/// graph's span brought up to now.
 fn local(app: &mut Tern, id: u64, ev: &Event) -> Option<(f32, f32)> {
-	let canvas = app.stage.profiler(id)?.canvas;
+	let view = app.stage.profiler(id)?;
+	view.flame.borrow_mut().advance(app.ui.now);
+	let canvas = view.canvas;
 	let r = app.ui.rect(canvas);
 	Some((ev.x - r.x, ev.y - r.y))
 }
@@ -75,12 +74,13 @@ pub fn select(app: &mut Tern, id: u64, node: Option<u32>) {
 
 /// Zooms block `id` into `node` (the root: everything); it is selected.
 pub fn zoom(app: &mut Tern, id: u64, node: u32) {
+	let now = app.ui.now;
 	let Some(view) = ready(app, id) else {
 		return;
 	};
 	{
 		let mut flame = view.flame.borrow_mut();
-		flame.zoom_to(node);
+		flame.zoom_to(node, now);
 		if node != 0 {
 			flame.selected = Some(node);
 		}
@@ -149,9 +149,11 @@ pub fn graph_move(app: &mut Tern, id: u64, ev: &Event) {
 /// The pointer is at viewport (`vx`, `vy`) over block `id`'s graph: the
 /// box under it lights and the hover card shows beside it.
 pub fn hover_at(app: &mut Tern, id: u64, vx: f32, vy: f32) {
-	let Some(canvas) = app.stage.profiler(id).map(|v| v.canvas) else {
+	let Some(view) = app.stage.profiler(id) else {
 		return;
 	};
+	view.flame.borrow_mut().advance(app.ui.now);
+	let canvas = view.canvas;
 	let r = app.ui.rect(canvas);
 	let (x, y) = (vx - r.x, vy - r.y);
 	let Some(view) = ready(app, id) else {
@@ -475,8 +477,11 @@ pub fn pick(app: &mut Tern, id: u64, frame: Option<u32>) {
 	let cursor = view.cursor;
 	let Tern { ui, stage, .. } = app;
 	if let Some(view) = stage.profiler_mut(id) {
-		if let Some(row) = cursor {
-			view.pool.scroll_to(ui, row, false);
+		// A row out of view (or at its edge, where the foot opening may
+		// cover it) comes to the middle.
+		let shown = view.pool.visible();
+		if let Some(row) = cursor.filter(|&r| !(shown.start < r && r + 1 < shown.end)) {
+			view.pool.scroll_to(ui, row, true);
 		}
 		super::refill(ui, view);
 	}
@@ -535,7 +540,11 @@ pub fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
-	let Some(view) = ready(app, id) else {
+	let Some(view) = app
+		.stage
+		.profiler_mut(id)
+		.filter(|v| v.show == Show::Ready)
+	else {
 		return;
 	};
 	let len = view.rows.len();
@@ -553,6 +562,8 @@ pub fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 		ev.prevent();
 		ev.stop();
 		let frame = view.functions[view.rows[row]].frame;
+		// Stepping scrolls as little as it can.
+		view.pool.scroll_to(&mut app.ui, row, false);
 		pick(app, id, Some(frame));
 		return;
 	}

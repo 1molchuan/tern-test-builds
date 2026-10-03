@@ -21,6 +21,15 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Added interactive flame graph visualization and function-level execution analysis
 - Added 'Profile' option to process context menus and footer views
 
+### Changed
+
+- Simplified function paths in profiler views by removing redundant module prefixes
+- Improved flame graph color-coding by crate/namespace family
+- Refined zoom logic to prioritize local context within the current view
+- Enhanced visual feedback for selected narrow functions
+- Added activity bars to self-time metrics in function lists
+- Disabled automatic pane focus on internal profiler clicks
+
 ### Fixed
 
 - Fixed omp's transcript jumping into place only after its composer finished folding or unfolding (switching panes): it now moves with the composer, instead of disappearing under it or leaving a gap above it

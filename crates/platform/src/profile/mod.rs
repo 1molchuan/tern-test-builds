@@ -63,7 +63,7 @@ pub(crate) use self::record::Job;
 pub use self::record::{Phase, Recording};
 pub use self::{
 	model::{Builder, Frame, Function, Label, Meta, Node, Profile, Shape, Stack, Tree},
-	symbol::{demangle, is_idle, short},
+	symbol::{compact, demangle, is_idle, short},
 };
 
 /// Whether this target can record profiles ([`Recording`] samples

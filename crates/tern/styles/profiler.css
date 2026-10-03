@@ -247,7 +247,12 @@
 		background: var(--l1);
 		color: var(--t1);
 	}
+	&.root {
+		flex: none;
+	}
 	&.cur {
+		flex: 0 0 auto;
+		max-width: 45%;
 		color: var(--t1);
 		font-weight: 550;
 	}
@@ -278,6 +283,12 @@
 	outline: none;
 	font: 11.5px var(--mono);
 	cursor: default;
+	/* The selected box is the graph's focus mark. */
+	&:focus,
+	&:focus-visible {
+		outline: none;
+		box-shadow: none;
+	}
 }
 .fl-tip {
 	position: absolute;
@@ -447,16 +458,18 @@
 	font: 11.5px var(--mono);
 	color: var(--t2);
 	font-variant-numeric: tabular-nums;
+	/* self time carries a bar of its share behind the number, as the task
+	   manager's CPU does */
 	&.own::before {
 		content: '';
 		position: absolute;
 		right: 0;
-		top: 4px;
-		bottom: 4px;
+		top: 5px;
+		bottom: 5px;
 		width: var(--p, 0%);
 		max-width: 100%;
 		border-radius: 3px;
-		background: rgb(from var(--ink-pen) r g b/16%);
+		background: rgb(from var(--accent) r g b/13%);
 	}
 	&.total {
 		color: var(--t3);
