@@ -76,6 +76,11 @@ set, and a `set` updates the current file rather than writing back a stale
 copy. Two VMs setting at the same moment still race: the later rename wins.
 The store is meant for small state: every `set` serializes all of it.
 
+An absent file is an empty store. Read failures and invalid JSON raise an
+error instead of returning missing keys or overwriting the file. A failed
+reload preserves the last successful cache and retries on the next call.
+Failed writes remove their temporary files.
+
 ## Processes: `tern.process.run`
 
 ```text

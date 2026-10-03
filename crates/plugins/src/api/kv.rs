@@ -4,6 +4,8 @@
 //! Both halves of a plugin, and every window, share one file: each VM keeps
 //! the map it last saw with the file's stamp and reads the file again when
 //! the stamp changed, so a set never writes back another VM's stale copy.
+//! An absent file is an empty store. Other I/O errors and invalid JSON raise
+//! without replacing the last successful cache or allowing a set to write.
 
 use std::{
 	fs,
@@ -19,6 +21,9 @@ use serde_json::{Map, Value as Json};
 use super::json::{from_json, to_json};
 use crate::vm::State;
 
+#[cfg(test)]
+mod tests;
+
 /// Installs `tern.kv`.
 pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Result<()> {
 	let kv = lua.create_table()?;
@@ -26,7 +31,7 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 	kv.set(
 		"get",
 		lua.create_function(move |lua, key: String| {
-			let value = with_map(&st, |map| map.get(&key).cloned());
+			let value = with_map(&st, |map| map.get(&key).cloned())?;
 			value.map_or(Ok(Value::Nil), |v| from_json(lua, &v))
 		})?,
 	)?;
@@ -42,12 +47,11 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 					map.insert(key, value);
 				}
 				serde_json::to_string_pretty(map)
-			})
+			})?
 			.map_err(mlua::Error::external)?;
 			let path = st.data.join("kv.json");
-			write_atomic(&path, text.as_bytes())
-				.map_err(|e| mlua::Error::runtime(format!("tern.kv.set: {e}")))?;
-			st.kv.borrow_mut().stamp = stamp(&path);
+			write_atomic(&path, text.as_bytes()).map_err(mlua::Error::external)?;
+			st.kv.borrow_mut().stamp = stamp(&path).map_err(mlua::Error::external)?;
 			Ok(())
 		})?,
 	)?;
@@ -64,32 +68,43 @@ pub(crate) struct Cache {
 }
 
 /// The modification time and length of the file at `path`.
-fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
-	let meta = fs::metadata(path).ok()?;
-	Some((meta.modified().ok()?, meta.len()))
+fn stamp(path: &Path) -> std::io::Result<Option<(SystemTime, u64)>> {
+	match fs::metadata(path) {
+		Ok(meta) => Ok(Some((meta.modified()?, meta.len()))),
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+		Err(error) => Err(error),
+	}
 }
 
 /// Runs `f` on the store, read from disk when this VM has not seen the file
 /// as it is now.
-fn with_map<R>(state: &State, f: impl FnOnce(&mut Map<String, Json>) -> R) -> R {
+fn with_map<R>(state: &State, f: impl FnOnce(&mut Map<String, Json>) -> R) -> mlua::Result<R> {
 	let path = state.data.join("kv.json");
-	let now = stamp(&path);
+	let now = stamp(&path).map_err(mlua::Error::external)?;
 	let mut cache = state.kv.borrow_mut();
 	if cache.map.is_none() || cache.stamp != now {
-		cache.map = Some(
-			fs::read(&path)
-				.ok()
-				.and_then(|bytes| serde_json::from_slice(&bytes).ok())
-				.unwrap_or_default(),
-		);
+		let map = match fs::read(&path) {
+			Ok(bytes) => serde_json::from_slice(&bytes).map_err(mlua::Error::external)?,
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
+			Err(error) => return Err(mlua::Error::external(error)),
+		};
+		cache.map = Some(map);
 		cache.stamp = now;
 	}
-	f(cache.map.get_or_insert_default())
+	Ok(f(cache.map.get_or_insert_default()))
 }
 
 /// Writes `bytes` to `path` through a sibling temp file and a rename, so
 /// readers never see a partial file.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+	write_atomic_with(path, |tmp| fs::write(tmp, bytes))
+}
+
+/// Keeps cleanup identical for write and rename errors.
+fn write_atomic_with(
+	path: &Path,
+	write: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
 	/// Tells apart the temp files of VMs writing in one process at once.
 	static NEXT: AtomicU64 = AtomicU64::new(0);
 	if let Some(dir) = path.parent() {
@@ -97,8 +112,10 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 	}
 	let mut tmp = path.as_os_str().to_owned();
 	tmp.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-	fs::write(&tmp, bytes)?;
-	fs::rename(&tmp, path).inspect_err(|_| {
-		let _ = fs::remove_file(&tmp);
-	})
+	let tmp = Path::new(&tmp);
+	write(tmp)
+		.and_then(|()| fs::rename(tmp, path))
+		.inspect_err(|_| {
+			let _ = fs::remove_file(tmp);
+		})
 }
