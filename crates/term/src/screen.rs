@@ -486,6 +486,8 @@ pub struct Screen {
 	user_vars:           Vec<(String, String)>,
 	/// OSC 133 prompt options.
 	prompt_settings:     PromptSettings,
+	/// An OSC 133;B completed the current shell prompt.
+	prompt_ready:        bool,
 	/// Exit status of the last `OSC 133 D` (0 when it reported none).
 	last_exit_status:    i32,
 	/// Whether an `OSC 133;C` started a command that has not ended yet.
@@ -616,6 +618,7 @@ impl Screen {
 			cwd_host: None,
 			user_vars: Vec::new(),
 			prompt_settings: PromptSettings::default(),
+			prompt_ready: false,
 			last_exit_status: 0,
 			command_running: false,
 			notifications: Notifications::new(),
@@ -1121,6 +1124,14 @@ impl Screen {
 	#[must_use]
 	pub fn at_prompt(&self) -> bool {
 		self.modes.show_cursor && !self.alt_screen() && self.prompt_row().is_some()
+	}
+
+	/// Whether shell integration reported that the current prompt is fully
+	/// drawn (OSC 133;B). Unlike `at_prompt`, a partially drawn prompt is
+	/// not ready for automatic command submission.
+	#[must_use]
+	pub fn shell_prompt_ready(&self) -> bool {
+		self.prompt_ready && self.at_prompt() && !self.command_running
 	}
 
 	/// Takes the pending answers to terminal queries.

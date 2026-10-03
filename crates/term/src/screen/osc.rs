@@ -369,6 +369,7 @@ impl Screen {
 		let text = String::from_utf8_lossy(payload);
 		match text.as_bytes()[0] {
 			b'A' => {
+				self.prompt_ready = false;
 				// The shell starts (or continues) a prompt; the options of the
 				// previous prompt are forgotten.
 				self.prompt_settings = PROMPT_REDRAWS_DEFAULT;
@@ -387,7 +388,12 @@ impl Screen {
 				}
 				self.grid[self.cursor.row].prompt = kind;
 			},
+			b'B' => {
+				self.prompt_ready =
+					!self.alt_screen() && self.prompt_row().is_some() && !self.command_running;
+			},
 			b'C' => {
+				self.prompt_ready = false;
 				// The prompt is over before the command's output arrives.
 				self.end_live_bar();
 				self.grid[self.cursor.row].prompt = Prompt::Output;
@@ -402,6 +408,7 @@ impl Screen {
 				self.events.push(Event::CommandStarted { cmdline });
 			},
 			b'D' => {
+				self.prompt_ready = false;
 				let status = text
 					.get(2..)
 					.filter(|_| text.as_bytes().get(1) == Some(&b';'))
@@ -870,6 +877,31 @@ mod tests {
 		osc(&mut screen, "\x1b]1337;CurrentDir=/tmp\x07");
 		assert_eq!(screen.user_vars().len(), 2);
 		assert!(screen.take_events().is_empty());
+	}
+
+	#[test]
+	fn automatic_submission_requires_a_complete_prompt_not_startup_text() {
+		let mut screen = Screen::new(80, 8);
+		screen.feed(b"Startup question: ");
+		assert!(!screen.shell_prompt_ready());
+		osc(&mut screen, "\x1b]133;B\x07");
+		assert!(!screen.shell_prompt_ready(), "B without a prompt is not readiness");
+		osc(&mut screen, "\x1b]133;A\x07");
+		screen.feed(b"Partial prompt");
+		assert!(screen.at_prompt());
+		assert!(!screen.shell_prompt_ready(), "prompt start is not prompt completion");
+		osc(&mut screen, "\x1b]133;B\x07");
+		assert!(screen.shell_prompt_ready());
+		osc(&mut screen, "\x1b]133;C\x07");
+		assert!(!screen.shell_prompt_ready());
+		osc(&mut screen, "\x1b]133;D;130\x07");
+		assert!(!screen.shell_prompt_ready(), "an interrupted command is not a prompt");
+		osc(&mut screen, "\x1b]133;A\x07");
+		assert!(!screen.shell_prompt_ready(), "slow prompt hook");
+		osc(&mut screen, "\x1b]133;B\x07");
+		assert!(screen.shell_prompt_ready());
+		screen.feed(b"\x1bc");
+		assert!(!screen.shell_prompt_ready(), "reset discards prompt readiness");
 	}
 
 	#[test]
