@@ -125,13 +125,10 @@ impl Follow {
 			return sample;
 		}
 		self.applied = Some((node, sample));
-		ui.style(node).set(
-			Property::Transform,
-			vec![
-				TransformFn::translate(sample.position[0] as f32, sample.position[1] as f32),
-				TransformFn::Scale(sample.scale[0] as f32, sample.scale[1] as f32, 1.0),
-			],
-		);
+		ui.style(node).set(Property::Transform, vec![
+			TransformFn::translate(sample.position[0] as f32, sample.position[1] as f32),
+			TransformFn::Scale(sample.scale[0] as f32, sample.scale[1] as f32, 1.0),
+		]);
 		sample
 	}
 }

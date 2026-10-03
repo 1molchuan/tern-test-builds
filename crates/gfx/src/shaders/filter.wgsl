@@ -244,22 +244,22 @@ fn snapshot_warp(device: vec2f) -> vec4f {
 		return vec4f(0.0);
 	}
 	let bounds = fp.v[3];
-	let target = fp.v[4];
+	let destination = fp.v[4];
 	let local_position = spatial_local(device);
 	if local_position.z <= 1e-6 {
 		return vec4f(0.0);
 	}
 	let local = local_position.xy;
-	let top = mix(bounds.y, target.y, progress);
-	let height = max(mix(bounds.w, max(target.w, 0.0), progress), 1e-4);
+	let top = mix(bounds.y, destination.y, progress);
+	let height = max(mix(bounds.w, max(destination.w, 0.0), progress), 1e-4);
 	let v = (local.y - top) / height;
 	// Bend toward the nearest end of the destination as the material
 	// narrows. The inverse map stays single-valued at every active time.
-	let target_above = target.y + target.w * 0.5 < bounds.y + bounds.w * 0.5;
-	let throat = smoothstep(0.0, 1.0, clamp(select(v, 1.0 - v, target_above), 0.0, 1.0));
+	let destination_above = destination.y + destination.w * 0.5 < bounds.y + bounds.w * 0.5;
+	let throat = smoothstep(0.0, 1.0, clamp(select(v, 1.0 - v, destination_above), 0.0, 1.0));
 	let bend = clamp(progress + fp.v[7].y * sin(3.14159265 * progress) * (2.0 * throat - 1.0), 0.0, 1.0);
-	let left = mix(bounds.x, target.x, bend);
-	let width = max(mix(bounds.z, max(target.z, 0.0), bend), 1e-4);
+	let left = mix(bounds.x, destination.x, bend);
+	let width = max(mix(bounds.z, max(destination.z, 0.0), bend), 1e-4);
 	let u = (local.x - left) / width;
 	let normalized = vec2f(u, v);
 	let dx = spatial_device(local + vec2f(1.0, 0.0));

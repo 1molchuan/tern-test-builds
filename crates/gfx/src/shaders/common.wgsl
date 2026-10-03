@@ -123,18 +123,18 @@ fn clip_cov_at_scale(idx: u32, p: vec2f, scale: f32) -> f32 {
 	var cursor = idx;
 	var coverage = 1.0;
 	loop {
-		let meta = data[cursor + 3u];
+		let record = data[cursor + 3u];
 		var distance: f32;
-		if meta.x > 0.5 {
-			distance = shape_sample(u32(meta.z), p).z;
+		if record.x > 0.5 {
+			distance = shape_sample(u32(record.z), p).z;
 		} else {
 			distance = rrect_sd(p, data[cursor], data[cursor + 1u], data[cursor + 2u]);
 		}
 		coverage = min(coverage, edge_cov(distance * scale));
-		if coverage <= 0.0 || meta.y < 0.0 {
+		if coverage <= 0.0 || record.y < 0.0 {
 			break;
 		}
-		cursor = u32(meta.y);
+		cursor = u32(record.y);
 	}
 	return coverage;
 }

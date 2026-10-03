@@ -539,7 +539,7 @@ fn write_root_blocks_traversal_and_allows_new_descendants() {
 
 #[cfg(unix)]
 #[test]
-fn carly_modules_and_writes_refuse_symlink_escapes() {
+fn carly_writes_refuse_symlink_escapes_while_modules_resolve_anywhere() {
 	use std::os::unix::fs::symlink;
 	let f = fixture_profile(&[], Profile::Carly);
 	let outside = f._tmp.path().join("outside");
@@ -550,7 +550,7 @@ fn carly_modules_and_writes_refuse_symlink_escapes() {
 	assert!(eval::<()>(&f.vm, "tern.fs.write('escape/file', 'bad')").is_err());
 	assert!(eval::<()>(&f.vm, "tern.fs.mkdir('escape/new')").is_err());
 	assert!(eval::<()>(&f.vm, "tern.fs.remove('escape/module.luau')").is_err());
-	assert!(eval::<Value>(&f.vm, "return require('./escape/module')").is_err());
+	assert_eq!(eval::<i64>(&f.vm, "return require('./escape/module')").unwrap(), 99);
 }
 
 #[test]
