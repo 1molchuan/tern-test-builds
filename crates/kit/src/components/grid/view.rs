@@ -206,7 +206,7 @@ fn apply_style<A: 'static>(
 		match &n.family {
 			Some(f) => ui.style(node).set(
 				Property::FontFamily,
-				Value::FontFamilies(vec![FontFamily::Named(f.replace('"', ""))]),
+				Value::FontFamilies([FontFamily::Named(f.replace('"', ""))].into()),
 			),
 			None => ui.style(node).clear(Property::FontFamily),
 		};

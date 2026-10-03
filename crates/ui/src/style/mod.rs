@@ -1937,7 +1937,7 @@ fn renumber_marker(doc: &mut Document, item: NodeId, ordinal: usize) {
 pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
 	let mut families: Vec<text::Family> = Vec::new();
 	if let Value::FontFamilies(list) = style.get(Property::FontFamily) {
-		for family in list {
+		for family in list.iter() {
 			let mapped = match family {
 				FontFamily::Named(name) => named_family(name),
 				FontFamily::Generic(generic) => generic_family(*generic),

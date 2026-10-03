@@ -6,7 +6,7 @@
 //! in `0..=1`. `none` for list-valued properties (`box-shadow`, `transform`,
 //! `filter`) is the empty list.
 
-use std::{fmt, time::Duration};
+use std::{fmt, rc::Rc, time::Duration};
 
 use cssparser::{ParseError as CssError, Parser, Token};
 use stencil_color::{
@@ -738,6 +738,9 @@ pub enum TransitionTarget {
 }
 
 /// A typed property value.
+///
+/// The list payloads that appear in initial values (`Images` … `FontFamilies`)
+/// are `Rc<[T]>`, so cloning a computed value never allocates.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
 	/// `inherit` / `initial` / `unset`.
@@ -761,16 +764,16 @@ pub enum Value {
 	/// One corner radius: horizontal and vertical.
 	Radius(Length, Length),
 	/// Image layers (`background-image`, `mask-image`, `list-style-image`).
-	Images(Vec<Image>),
+	Images(Rc<[Image]>),
 	/// Position layers (`background-position`, `mask-position`).
-	Positions(Vec<Position>),
+	Positions(Rc<[Position]>),
 	/// Size layers.
-	Sizes(Vec<BgSize>),
+	Sizes(Rc<[BgSize]>),
 	/// Repeat layers.
-	Repeats(Vec<BgRepeat>),
+	Repeats(Rc<[BgRepeat]>),
 	/// A keyword list (clip/origin layers, composite ops, animation keyword
 	/// lists, decoration lines).
-	Keywords(Vec<Keyword>),
+	Keywords(Rc<[Keyword]>),
 	/// Shadows, front to back (`none` is empty).
 	Shadows(Vec<Shadow>),
 	/// Transform functions in application order (`none` is empty).
@@ -778,21 +781,21 @@ pub enum Value {
 	/// Filter functions in order (`none` is empty).
 	Filters(Vec<FilterFn>),
 	/// Easing functions.
-	Timings(Vec<TimingFunction>),
+	Timings(Rc<[TimingFunction]>),
 	/// Times in seconds.
-	Times(Vec<f32>),
+	Times(Rc<[f32]>),
 	/// `transition-property`.
-	TransitionProperties(Vec<TransitionTarget>),
+	TransitionProperties(Rc<[TransitionTarget]>),
 	/// `animation-name` (`None` is `none`).
-	AnimationNames(Vec<Option<String>>),
+	AnimationNames(Rc<[Option<String>]>),
 	/// `animation-iteration-count` (`infinite` is `f32::INFINITY`).
-	IterationCounts(Vec<f32>),
+	IterationCounts(Rc<[f32]>),
 	/// Grid track list.
 	GridTracks(Vec<TrackSize>),
 	/// A `grid-column` / `grid-row` placement: the start and end `<grid-line>`.
 	GridPlacement(GridLine, GridLine),
 	/// `font-family` list.
-	FontFamilies(Vec<FontFamily>),
+	FontFamilies(Rc<[FontFamily]>),
 	/// `content` items.
 	Content(Vec<ContentItem>),
 	/// `stroke-dasharray` lengths.
@@ -849,7 +852,7 @@ impl From<Rgba> for Value {
 /// One time (`animation-delay`, `transition-duration`).
 impl From<Duration> for Value {
 	fn from(v: Duration) -> Self {
-		Self::Times(vec![v.as_secs_f32()])
+		Self::Times([v.as_secs_f32()].into())
 	}
 }
 impl From<TransformFn> for Value {

@@ -580,7 +580,7 @@ fn length_or(input: &mut Parser<'_>, allowed: &[K], unitless: bool) -> PResult<V
 fn kw_list(input: &mut Parser<'_>, allowed: &[K]) -> PResult<Value> {
 	input
 		.parse_comma_separated(|i| values::keyword(i, allowed))
-		.map(Value::Keywords)
+		.map(|list| Value::Keywords(list.into()))
 }
 
 /// Parses a space-separated set of keywords (`none` / `normal` alone allowed if
@@ -599,7 +599,7 @@ fn kw_set(input: &mut Parser<'_>, alone: K, allowed: &[K]) -> PResult<Value> {
 	if list.is_empty() {
 		return invalid("expected a keyword");
 	}
-	Ok(Value::Keywords(list))
+	Ok(Value::Keywords(list.into()))
 }
 
 /// Parses `<line-width>` (`thin` / `medium` / `thick` map to 1 / 3 / 5 px).
@@ -700,7 +700,7 @@ fn transition_properties(input: &mut Parser<'_>) -> PResult<Value> {
 					.map_or(TransitionTarget::Unknown(name), TransitionTarget::Property),
 			})
 		})
-		.map(Value::TransitionProperties)
+		.map(|list| Value::TransitionProperties(list.into()))
 }
 
 /// Parses an `animation-name` entry.
@@ -837,7 +837,7 @@ fn list_style_type(input: &mut Parser<'_>) -> PResult<Value> {
 
 /// Parses `list-style-image`.
 fn list_style_image(input: &mut Parser<'_>) -> PResult<Value> {
-	values::image(input).map(|i| Value::Images(vec![i]))
+	values::image(input).map(|i| Value::Images([i].into()))
 }
 
 /// Parses one border-corner radius (`h [v]`).
@@ -903,7 +903,7 @@ fn scroll_snap_type(input: &mut Parser<'_>) -> PResult<Value> {
 	let strictness = input
 		.try_parse(|i| values::keyword(i, &[K::Mandatory, K::Proximity]))
 		.unwrap_or(K::Proximity);
-	Ok(Value::Keywords(vec![axis, strictness]))
+	Ok(Value::Keywords([axis, strictness].into()))
 }
 
 /// Parses `scroll-snap-align` (`[none | start | end | center]{1,2}`) into
@@ -914,7 +914,7 @@ fn scroll_snap_align(input: &mut Parser<'_>) -> PResult<Value> {
 	let inline = input
 		.try_parse(|i| values::keyword(i, SNAP))
 		.unwrap_or(block);
-	Ok(Value::Keywords(vec![block, inline]))
+	Ok(Value::Keywords([block, inline].into()))
 }
 
 /// Parses `color-scheme`.
@@ -998,16 +998,16 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::ColorScheme => color_scheme(input),
 		P::BackgroundImage | P::MaskImage => input
 			.parse_comma_separated(values::image)
-			.map(Value::Images),
+			.map(|list| Value::Images(list.into())),
 		P::BackgroundPosition | P::MaskPosition => input
 			.parse_comma_separated(values::position)
-			.map(Value::Positions),
+			.map(|list| Value::Positions(list.into())),
 		P::BackgroundSize | P::MaskSize => input
 			.parse_comma_separated(values::bg_size)
-			.map(Value::Sizes),
+			.map(|list| Value::Sizes(list.into())),
 		P::BackgroundRepeat | P::MaskRepeat => input
 			.parse_comma_separated(values::bg_repeat)
-			.map(Value::Repeats),
+			.map(|list| Value::Repeats(list.into())),
 		P::BackgroundOrigin | P::MaskOrigin => kw_list(input, BOXES),
 		P::BackgroundClip => kw_list(input, BG_CLIP),
 		P::MaskClip => kw_list(input, MASK_CLIP),
@@ -1040,7 +1040,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::MixBlendMode => kw(input, BLEND),
 		P::ClipPath => clip_path(input),
 		P::Zoom => zoom(input),
-		P::FontFamily => values::font_families(input).map(Value::FontFamilies),
+		P::FontFamily => values::font_families(input).map(|list| Value::FontFamilies(list.into())),
 		P::FontSize => font_size(input),
 		P::FontWeight => font_weight(input),
 		P::FontStyle => kw(input, &[K::Normal, K::Italic, K::Oblique]),
@@ -1095,17 +1095,19 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::Visibility => kw(input, &[K::Visible, K::Hidden, K::Collapse]),
 		P::TransitionProperty => transition_properties(input),
 		P::TransitionDuration | P::TransitionDelay | P::AnimationDuration | P::AnimationDelay => {
-			input.parse_comma_separated(values::time).map(Value::Times)
+			input
+				.parse_comma_separated(values::time)
+				.map(|list| Value::Times(list.into()))
 		},
 		P::TransitionTimingFunction | P::AnimationTimingFunction => input
 			.parse_comma_separated(values::timing)
-			.map(Value::Timings),
+			.map(|list| Value::Timings(list.into())),
 		P::AnimationName => input
 			.parse_comma_separated(animation_name)
-			.map(Value::AnimationNames),
+			.map(|list| Value::AnimationNames(list.into())),
 		P::AnimationIterationCount => input
 			.parse_comma_separated(iteration_count)
-			.map(Value::IterationCounts),
+			.map(|list| Value::IterationCounts(list.into())),
 		P::AnimationDirection => {
 			kw_list(input, &[K::Normal, K::Reverse, K::Alternate, K::AlternateReverse])
 		},
@@ -1117,7 +1119,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::OverscrollBehavior => {
 			let x = values::keyword(input, &[K::Auto, K::Contain, K::None])?;
 			match input.try_parse(|i| values::keyword(i, &[K::Auto, K::Contain, K::None])) {
-				Ok(y) if y != x => Ok(Value::Keywords(vec![x, y])),
+				Ok(y) if y != x => Ok(Value::Keywords([x, y].into())),
 				_ => Ok(Value::Keyword(x)),
 			}
 		},
@@ -1496,24 +1498,24 @@ fn layers(input: &mut Parser<'_>, mask: bool) -> PResult<Expanded> {
 	}
 	Ok(if mask {
 		vec![
-			(Property::MaskImage, Value::Images(images)),
-			(Property::MaskPosition, Value::Positions(positions)),
-			(Property::MaskSize, Value::Sizes(sizes)),
-			(Property::MaskRepeat, Value::Repeats(repeats)),
-			(Property::MaskOrigin, Value::Keywords(origins)),
-			(Property::MaskClip, Value::Keywords(clips)),
-			(Property::MaskComposite, Value::Keywords(composites)),
-			(Property::MaskMode, Value::Keywords(modes)),
+			(Property::MaskImage, Value::Images(images.into())),
+			(Property::MaskPosition, Value::Positions(positions.into())),
+			(Property::MaskSize, Value::Sizes(sizes.into())),
+			(Property::MaskRepeat, Value::Repeats(repeats.into())),
+			(Property::MaskOrigin, Value::Keywords(origins.into())),
+			(Property::MaskClip, Value::Keywords(clips.into())),
+			(Property::MaskComposite, Value::Keywords(composites.into())),
+			(Property::MaskMode, Value::Keywords(modes.into())),
 		]
 	} else {
 		vec![
 			(Property::BackgroundColor, color),
-			(Property::BackgroundImage, Value::Images(images)),
-			(Property::BackgroundPosition, Value::Positions(positions)),
-			(Property::BackgroundSize, Value::Sizes(sizes)),
-			(Property::BackgroundRepeat, Value::Repeats(repeats)),
-			(Property::BackgroundOrigin, Value::Keywords(origins)),
-			(Property::BackgroundClip, Value::Keywords(clips)),
+			(Property::BackgroundImage, Value::Images(images.into())),
+			(Property::BackgroundPosition, Value::Positions(positions.into())),
+			(Property::BackgroundSize, Value::Sizes(sizes.into())),
+			(Property::BackgroundRepeat, Value::Repeats(repeats.into())),
+			(Property::BackgroundOrigin, Value::Keywords(origins.into())),
+			(Property::BackgroundClip, Value::Keywords(clips.into())),
 		]
 	})
 }
@@ -1549,7 +1551,7 @@ fn font(input: &mut Parser<'_>) -> PResult<Expanded> {
 	} else {
 		Value::Keyword(K::Normal)
 	};
-	let families = values::font_families(input).map(Value::FontFamilies)?;
+	let families = values::font_families(input).map(|list| Value::FontFamilies(list.into()))?;
 	Ok(vec![
 		(Property::FontStyle, style.unwrap_or(Value::Keyword(K::Normal))),
 		(Property::FontWeight, weight.unwrap_or(Value::Number(400.0))),
@@ -1713,10 +1715,10 @@ fn transition(input: &mut Parser<'_>) -> PResult<Expanded> {
 		delays.push(item.delay);
 	}
 	Ok(vec![
-		(Property::TransitionProperty, Value::TransitionProperties(properties)),
-		(Property::TransitionDuration, Value::Times(durations)),
-		(Property::TransitionTimingFunction, Value::Timings(timings)),
-		(Property::TransitionDelay, Value::Times(delays)),
+		(Property::TransitionProperty, Value::TransitionProperties(properties.into())),
+		(Property::TransitionDuration, Value::Times(durations.into())),
+		(Property::TransitionTimingFunction, Value::Timings(timings.into())),
+		(Property::TransitionDelay, Value::Times(delays.into())),
 	])
 }
 
@@ -1826,14 +1828,14 @@ fn animation(input: &mut Parser<'_>) -> PResult<Expanded> {
 		states.push(item.state.unwrap_or(K::Running));
 	}
 	Ok(vec![
-		(Property::AnimationName, Value::AnimationNames(names)),
-		(Property::AnimationDuration, Value::Times(durations)),
-		(Property::AnimationTimingFunction, Value::Timings(timings)),
-		(Property::AnimationDelay, Value::Times(delays)),
-		(Property::AnimationIterationCount, Value::IterationCounts(counts)),
-		(Property::AnimationDirection, Value::Keywords(directions)),
-		(Property::AnimationFillMode, Value::Keywords(fills)),
-		(Property::AnimationPlayState, Value::Keywords(states)),
+		(Property::AnimationName, Value::AnimationNames(names.into())),
+		(Property::AnimationDuration, Value::Times(durations.into())),
+		(Property::AnimationTimingFunction, Value::Timings(timings.into())),
+		(Property::AnimationDelay, Value::Times(delays.into())),
+		(Property::AnimationIterationCount, Value::IterationCounts(counts.into())),
+		(Property::AnimationDirection, Value::Keywords(directions.into())),
+		(Property::AnimationFillMode, Value::Keywords(fills.into())),
+		(Property::AnimationPlayState, Value::Keywords(states.into())),
 	])
 }
 
@@ -1894,7 +1896,7 @@ fn list_style(input: &mut Parser<'_>) -> PResult<Expanded> {
 		if image.is_none()
 			&& let Ok(i) = input.try_parse(values::image)
 		{
-			image = Some(Value::Images(vec![i]));
+			image = Some(Value::Images([i].into()));
 			continue;
 		}
 		if ty.is_none() {
@@ -1908,7 +1910,7 @@ fn list_style(input: &mut Parser<'_>) -> PResult<Expanded> {
 	Ok(vec![
 		(Property::ListStyleType, ty),
 		(Property::ListStylePosition, position.unwrap_or(Value::Keyword(K::Outside))),
-		(Property::ListStyleImage, image.unwrap_or_else(|| Value::Images(vec![Image::None]))),
+		(Property::ListStyleImage, image.unwrap_or_else(|| Value::Images([Image::None].into()))),
 	])
 }
 

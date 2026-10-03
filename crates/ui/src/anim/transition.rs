@@ -38,19 +38,19 @@ impl<'a> Settings<'a> {
 	pub fn new(style: &'a ComputedStyle) -> Self {
 		let times = move |p: Property| -> &'a [f32] {
 			match style.get(p) {
-				Value::Times(t) => t.as_slice(),
+				Value::Times(t) => &t[..],
 				_ => &[],
 			}
 		};
 		Self {
 			targets:   match style.get(Property::TransitionProperty) {
-				Value::TransitionProperties(t) => t.as_slice(),
+				Value::TransitionProperties(t) => &t[..],
 				_ => &[],
 			},
 			durations: times(Property::TransitionDuration),
 			delays:    times(Property::TransitionDelay),
 			easings:   match style.get(Property::TransitionTimingFunction) {
-				Value::Timings(t) => t.as_slice(),
+				Value::Timings(t) => &t[..],
 				_ => &[],
 			},
 		}

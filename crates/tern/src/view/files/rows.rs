@@ -417,10 +417,9 @@ impl Fill<'_> {
 			ui.style(slot.tw).set(Property::MarginLeft, indent);
 			ui.style(node).set(
 				Property::BackgroundSize,
-				Value::Sizes(vec![BgSize::Explicit(
-					Some(Length::Px(indent)),
-					Some(Length::Percent(100.0)),
-				)]),
+				Value::Sizes(
+					[BgSize::Explicit(Some(Length::Px(indent)), Some(Length::Percent(100.0)))].into(),
+				),
 			);
 			ui.set_attr(node, "aria-level", u32::from(r.depth) + 1);
 		}

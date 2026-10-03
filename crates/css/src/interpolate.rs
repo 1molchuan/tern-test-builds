@@ -34,13 +34,13 @@ pub fn interpolate(a: &Value, b: &Value, t: f32) -> Option<Value> {
 		(V::Position(x), V::Position(y)) => V::Position(lerp_position(x, y, t)),
 		(V::Positions(x), V::Positions(y)) if x.len() == y.len() => V::Positions(
 			x.iter()
-				.zip(y)
+				.zip(y.iter())
 				.map(|(p, q)| lerp_position(p, q, t))
 				.collect(),
 		),
 		(V::Sizes(x), V::Sizes(y)) if x.len() == y.len() => V::Sizes(
 			x.iter()
-				.zip(y)
+				.zip(y.iter())
 				.map(|(p, q)| lerp_bg_size(p, q, t))
 				.collect::<Option<_>>()?,
 		),

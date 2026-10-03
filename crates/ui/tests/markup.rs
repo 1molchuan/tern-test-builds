@@ -118,7 +118,7 @@ fn footer_and_kbd_tags_with_ua_styles_and_text_transform() {
 	assert!(matches!(
 		style(r.key).get(stencil_ui::css::Property::FontFamily),
 		stencil_ui::css::Value::FontFamilies(f)
-			if f == &[stencil_ui::css::FontFamily::Generic(stencil_ui::css::GenericFamily::Monospace)]
+			if f[..] == [stencil_ui::css::FontFamily::Generic(stencil_ui::css::GenericFamily::Monospace)]
 	));
 	// The DOM keeps the source text; layout shapes the uppercased text (the
 	// transform inherits into the kbd).

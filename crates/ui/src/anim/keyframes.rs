@@ -26,7 +26,7 @@ fn cycle<T: Clone>(list: &[T], i: usize, default: T) -> T {
 macro_rules! list {
 	($style:expr, $p:ident, $variant:ident) => {
 		match $style.get(Property::$p) {
-			Value::$variant(v) => v.as_slice(),
+			Value::$variant(v) => &v[..],
 			_ => &[],
 		}
 	};

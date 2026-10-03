@@ -302,55 +302,62 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	let mut fresh = [0_u64; WORDS];
 	// Longhands whose value is the parent's.
 	let mut inherited = [0_u64; WORDS];
-	let mut values: Vec<Value> = Vec::with_capacity(LONGHANDS);
-	for (i, &p) in Property::LONGHANDS.iter().enumerate() {
-		let mut wide = |w: CssWide| {
-			if matches!(w, CssWide::Inherit) || (matches!(w, CssWide::Unset) && p.inherited()) {
-				inherited[i / 64] |= 1 << (i % 64);
-				parent.values[i].clone()
-			} else {
-				initial.values[i].clone()
-			}
-		};
-		let value = match declared.slots[i] {
-			Slot::None => wide(CssWide::Unset),
-			Slot::Wide(w) => wide(w),
-			Slot::Value(v) => {
-				fresh[i / 64] |= 1 << (i % 64);
-				v.clone()
-			},
-			Slot::Inline => match input.inline.and_then(|inline| inline.value(p)) {
-				Some(Value::Wide(w)) => wide(w),
-				Some(v) => {
-					fresh[i / 64] |= 1 << (i % 64);
-					v
-				},
-				None => wide(CssWide::Unset),
-			},
-			Slot::Unresolved(k) => {
-				let k = usize::from(k);
-				if resolved[k].is_none() && !failed[k] {
-					let (property, raw) = declared.unresolved[k];
-					match css::resolve_unresolved(property, raw, &lookup, scheme) {
-						Ok(list) => resolved[k] = Some(list),
-						Err(_) => failed[k] = true,
-					}
+	// One allocation, written in place: the iterator is `TrustedLen`.
+	let mut shared: Rc<[Value]> = Property::LONGHANDS
+		.iter()
+		.enumerate()
+		.map(|(i, &p)| {
+			let mut wide = |w: CssWide| {
+				if matches!(w, CssWide::Inherit) || (matches!(w, CssWide::Unset) && p.inherited()) {
+					inherited[i / 64] |= 1 << (i % 64);
+					parent.values[i].clone()
+				} else {
+					initial.values[i].clone()
 				}
-				match resolved[k]
-					.as_ref()
-					.and_then(|list| list.iter().find(|(q, _)| *q == p))
-				{
-					Some((_, Value::Wide(w))) => wide(*w),
-					Some((_, v)) => {
+			};
+			let value = match declared.slots[i] {
+				Slot::None => wide(CssWide::Unset),
+				Slot::Wide(w) => wide(w),
+				Slot::Value(v) => {
+					fresh[i / 64] |= 1 << (i % 64);
+					v.clone()
+				},
+				Slot::Inline => match input.inline.and_then(|inline| inline.value(p)) {
+					Some(Value::Wide(w)) => wide(w),
+					Some(v) => {
 						fresh[i / 64] |= 1 << (i % 64);
-						v.clone()
+						v
 					},
 					None => wide(CssWide::Unset),
-				}
-			},
-		};
-		values.push(value);
-	}
+				},
+				Slot::Unresolved(k) => {
+					let k = usize::from(k);
+					if resolved[k].is_none() && !failed[k] {
+						let (property, raw) = declared.unresolved[k];
+						match css::resolve_unresolved(property, raw, &lookup, scheme) {
+							Ok(list) => resolved[k] = Some(list),
+							Err(_) => failed[k] = true,
+						}
+					}
+					match resolved[k]
+						.as_ref()
+						.and_then(|list| list.iter().find(|(q, _)| *q == p))
+					{
+						Some((_, Value::Wide(w))) => wide(*w),
+						Some((_, v)) => {
+							fresh[i / 64] |= 1 << (i % 64);
+							v.clone()
+						},
+						None => wide(CssWide::Unset),
+					}
+				},
+			};
+			value
+		})
+		.collect();
+	let Some(values) = Rc::get_mut(&mut shared) else {
+		unreachable!("a freshly collected Rc is unique");
+	};
 	let is_fresh = |p: Property| fresh[p as usize / 64] & (1 << (p as usize % 64)) != 0;
 	// `zoom` computes to the effective zoom: the declared factor times the
 	// parent's. Lengths the parent computed are at its zoom, so they are
@@ -433,7 +440,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 			*k = blockified(*k);
 		}
 	}
-	ComputedStyle { values: values.into(), vars, reads_viewport: units.read_viewport }
+	ComputedStyle { values: shared, vars, reads_viewport: units.read_viewport }
 }
 
 /// Sets animated values over `style` with their `em` (against `style`'s font
@@ -552,13 +559,13 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 			length(&mut p.y, cx);
 		},
 		Value::Positions(list) => {
-			for p in list {
+			for p in Rc::make_mut(list).iter_mut() {
 				length(&mut p.x, cx);
 				length(&mut p.y, cx);
 			}
 		},
 		Value::Sizes(list) => {
-			for size in list {
+			for size in Rc::make_mut(list).iter_mut() {
 				if let BgSize::Explicit(w, h) = size {
 					w.iter_mut().chain(h.iter_mut()).for_each(|l| length(l, cx));
 				}
@@ -586,7 +593,9 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 				length(v, cx);
 			}
 		},
-		Value::Images(list) => list.iter_mut().for_each(|image| self::image(image, cx)),
+		Value::Images(list) => Rc::make_mut(list)
+			.iter_mut()
+			.for_each(|image| self::image(image, cx)),
 		_ => {},
 	}
 }

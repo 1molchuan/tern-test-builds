@@ -639,7 +639,7 @@ fn resolve(
 			}
 		}
 		if let Value::Keywords(lines) = es.get(Property::TextDecorationLine) {
-			for k in lines {
+			for k in lines.iter() {
 				let c = es.color(Property::TextDecorationColor);
 				match k {
 					Keyword::Underline => underline = underline.or(Some(c)),

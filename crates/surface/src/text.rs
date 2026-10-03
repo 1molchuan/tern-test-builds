@@ -212,7 +212,7 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 			// document clock's phase instead of restarting.
 			// A negative delay: `Duration` cannot say it, so the seconds go in as-is.
 			#[expect(clippy::cast_possible_truncation, reason = "CSS times are f32 seconds")]
-			let delay = CssValue::Times(vec![(-ui.now / 1000.0) as f32]);
+			let delay = CssValue::Times([(-ui.now / 1000.0) as f32].into());
 			ui.style(el).set(P::AnimationDelay, delay);
 		}
 		if let Some(href) = &span.href {

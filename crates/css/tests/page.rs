@@ -139,11 +139,14 @@ fn nav_row_expands_shorthands() {
 	assert_eq!(typed(rule, Property::FlexShrink), &Value::Number(0.0));
 	assert_eq!(
 		typed(rule, Property::TransitionProperty),
-		&Value::TransitionProperties(vec![
-			TransitionTarget::Property(Property::Background),
-			TransitionTarget::Property(Property::Color),
-			TransitionTarget::Property(Property::Transform),
-		])
+		&Value::TransitionProperties(
+			[
+				TransitionTarget::Property(Property::Background),
+				TransitionTarget::Property(Property::Color),
+				TransitionTarget::Property(Property::Transform),
+			]
+			.into()
+		)
 	);
 	let Value::Times(durations) = typed(rule, Property::TransitionDuration) else {
 		panic!("durations")
@@ -160,7 +163,7 @@ fn background_layer_position_and_size() {
 	let size = Some(Length::Px(16.0));
 	assert_eq!(
 		typed(rule, Property::BackgroundSize),
-		&Value::Sizes(vec![BgSize::Explicit(size.clone(), size)])
+		&Value::Sizes([BgSize::Explicit(size.clone(), size)].into())
 	);
 	let Value::Positions(positions) = typed(rule, Property::BackgroundPosition) else {
 		panic!("positions")
