@@ -19,6 +19,7 @@ mod fonts;
 pub mod fuzzy;
 pub mod highlight;
 pub mod js;
+pub mod lens;
 pub mod motion;
 pub mod scroll;
 pub mod scrollbar;
