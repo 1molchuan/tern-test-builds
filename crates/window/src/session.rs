@@ -690,6 +690,7 @@ impl<A: App> Session<A> {
 			Op::Thaw => self.thaw(),
 			Op::MotionAt(ms) => {
 				self.frozen = true;
+				self.poll_wakes();
 				for i in 0..self.slots.len() {
 					self.pane(i).doc().seek_animations(*ms);
 				}
@@ -1109,6 +1110,7 @@ impl<A: App> Session<A> {
 	/// frame's update, or the forced update after input). Returns whether
 	/// animations need another frame.
 	fn frame(&mut self) -> bool {
+		self.poll_wakes();
 		self.settle_menus();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let mut more = false;
@@ -1227,6 +1229,7 @@ impl<A: App> Session<A> {
 
 	/// Feeds one input event to the target; returns whether it was handled.
 	fn input(&mut self, event: InputEvent) -> bool {
+		self.poll_wakes();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let _input = tracing::trace_span!("input").entered();
 		let target = self.target();
@@ -1246,6 +1249,7 @@ impl<A: App> Session<A> {
 	/// Performs an assistive-technology action on the target, timed as
 	/// input; returns whether it was performed.
 	fn a11y(&mut self, request: &ActionRequest) -> bool {
+		self.poll_wakes();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let performed = self.target().accessibility_action(request);
 		self.wants = true;
@@ -1850,6 +1854,18 @@ mod tests {
 		let [first, second] = session.app().fields;
 		session.app().on_wake = Some(first);
 		session.refresh();
+		press_at(&mut session, below);
+		assert_eq!(log(&mut session), ["focus 0", "focusin 0", "down"]);
+
+		// Frozen frames and input turns still consume pending application wakes.
+		session.frozen = true;
+		session.app().on_wake = Some(second);
+		session.wake.send(()).unwrap();
+		session.frame();
+		assert_eq!(session.app().ui.focused(), Some(second));
+		assert_eq!(log(&mut session), ["focus 1", "focusin 1"]);
+		session.app().on_wake = Some(first);
+		session.wake.send(()).unwrap();
 		press_at(&mut session, below);
 		assert_eq!(log(&mut session), ["focus 0", "focusin 0", "down"]);
 
