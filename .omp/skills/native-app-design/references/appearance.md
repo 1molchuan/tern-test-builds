@@ -2,12 +2,12 @@
 
 The detail behind SKILL.md §8: framework evidence and Stencil guidance for our tokens (`crates/kit/styles/theme.css`). **[Runtime measurement] below means macOS 27.0 build 26A428 only**, not an Apple-wide constant. **[SDK/public API]** describes a documented contract; **[historical guidance]** and **[community example]** are not current runtime measurements. Unmarked prescriptions are **Stencil policy**, not framework behavior. L\* is CIE lightness (D65 sRGB-derived); contrast is WCAG.
 
-Contents: 1 Tiers · 2 Elevation in dark · 3 Shadows and rims · 4 Accent and state colors · 5 Materials per mode · 6 Text, icons, images · 7 Accessibility variants · 8 Switching · 9 Known gaps in our tokens
+Contents: 1 Tiers · 2 Elevation in dark · 3 Shadows and rims · 4 Accent and state colors · 5 Materials per mode · 6 Text, icons, images · 7 Accessibility variants · 8 Switching · 9 Current token contracts
 
 ## 1. Tiers are alpha of one ink
 
 - **[Runtime measurement]** `NSColor` label tiers resolve to black in Aqua / white in DarkAqua. Primary through quinary alphas are `216/255`, `127/255` light versus `140/255` dark, `66/255` light versus `63/255` dark, `25/255`, `12/255`; separator is `25/255`. Both secondary and tertiary are asymmetric. This describes these semantic colors, not all text; other text colors can be opaque. **[SDK/public API]** tertiary is disabled foreground and quinary is decorative, not general readable text.
-- Alpha tiers pick up the tint of whatever they sit on, such as glass or a wallpaper-tinted window, so one token serves both solid and translucent surfaces. Our hairlines `--l1..--l4` already work this way (`--l2` .09 is near, not equal to, the measured separator `25/255`). Our text tiers `--t1..--t4` are opaque hexes: correct on `--panel`, muddy on `html.glass` surfaces. On translucent surfaces, prefer the alpha ink tiers that already exist (`--ink2` .66/.70, `--ink3` .44/.42, `--ink4` .14) or `rgb(from var(--ink) r g b/.5)`.
+- Alpha tiers pick up their backdrop tint. Our hairlines `--l1..--l4` use that property (`--l2` .09 is near, not equal to, the measured separator `25/255`), but readable text must retain contrast on the rendered surface. Use `--t1..--t3` for primary/secondary/metadata text. `--ink3` (.44/.42) and `--ink4` (.14) are decorative, not readable text alternatives on glass. Do not imitate native alpha values without the native material pipeline.
 - **Tune neutral fills by rendered contrast, not a multiplier.** [Runtime measurement] AppKit `systemFill` through `quinarySystemFill` use black/white with the **same** light/dark alphas: `25/255`, `20/255`, `12/255`, `7/255`, `2/255`. There is no universal 2× dark-alpha rule; test the actual surface, backdrop and state in both themes.
 - **Stencil policy: neutral fills share the backdrop; semantic colors stay legible.** Use ink-alpha chips, wells and hovers when appropriate; keep meaning-bearing accent/status fills solid where backdrop drift would compromise contrast. Token-derived translucent tints (including decorative glass) still blend with what's behind and need composite checks. ([HIG Dark Mode](https://developer.apple.com/design/human-interface-guidelines/dark-mode))
 
@@ -57,8 +57,9 @@ Contents: 1 Tiers · 2 Elevation in dark · 3 Shadows and rims · 4 Accent and s
 
 - **[Runtime measurement] Scoped high-contrast colors:** primary label alpha is 1; secondary through quinary are light `193/255,142/255,89/255,38/255`, dark `178/255,127/255,76/255,38/255`. Separator is `89/255` light / `76/255` dark. Fill alphas in both modes are `51/255,38/255,25/255,12/255,7/255`. These are neither uniform +.2 text nor +.08 fill increments.
 - **Use a valid high-contrast appearance.** [SDK/public API] HC appearance names are for matching, not construction via `NSAppearance(named:)`; on the probed build that call resolved to ordinary Aqua/DarkAqua. The measurements used scoped private `_aquaAppearanceWithAccessibility:` / `_darkAquaAppearanceWithAccessibility:` factories with `true`, with genuine appearance identity verified. This is research methodology, not an app implementation API.
-- **Do not equate scoped HC with OS-wide Reduce Transparency.** Global Increase Contrast and Reduce Transparency were both false during these probes; even scoped HC windows resolved the tested visual-effect materials to ordinary VibrantLight/VibrantDark. OS-wide coupling and HC material rendering were not established. Stencil's intended Reduce Transparency fallback is solid surfaces (`html:not(.glass)` plus opaque `--pop-bg`/`--xp-bg`); headless rendering alone is not evidence that the accessibility preference is handled.
-- Test light, dark and each variant, separately and together. Our platform reports only `dark` today (`Event::Appearance`); these variants need the platform to expose them first (§9).
+- **Do not equate scoped HC with OS-wide Reduce Transparency.** Global Increase Contrast and Reduce Transparency were both false during these probes; even scoped HC windows resolved the tested visual-effect materials to ordinary VibrantLight/VibrantDark. OS-wide coupling and HC material rendering were not established by those measurements.
+- **Stencil now routes the actual preferences:** platform `Event::ReduceTransparency` / `Event::IncreaseContrast` and startup settings reach `Doc::{reduce_transparency,increase_contrast}`, then `Document::{set_reduced_transparency,set_increased_contrast}`. CSS uses `(prefers-reduced-transparency: reduce)` and `(prefers-contrast: more)`. Kit `motion.css` supplies opaque surface tokens, disables backdrop filters, and raises text/line contrast. Product-specific material overrides need matching fallbacks.
+- Test light, dark and both variants separately and together. Headless preference scenarios establish deterministic rendering behavior, not physical display results or a reconstruction of Apple's high-contrast materials.
 
 ## 8. Switching
 
@@ -66,13 +67,14 @@ Contents: 1 Tiers · 2 Elevation in dark · 3 Shadows and rims · 4 Accent and s
 - **Identical metrics in both themes:** no per-theme padding, size or blur-radius changes, so a switch never reflows.
 - **Follow the system.** The HIG warns against app-specific appearance settings. A content-creation surface may keep its authored colors inside dark chrome (the Pages model).
 
-## 9. Known gaps in our tokens
+## 9. Current token contracts
 
-These retained token observations are a snapshot, not a fresh audit. Fix confirmed issues in the kit, not per view.
-- `--ink3` (light 44% ink, ~2.8:1 on white) is used for real text in `crates/app/styles/transcript.css` and `sheets.css`. Either move that text to `--t3` or re-tier the ink alphas (`--ink2` ≈ `--t2`, `--ink3` ≈ `--t3`).
-- White on status fills is below 4.5:1: `--ok` (node checks and digits in Reel, checklist marks), `--bad` (conflict pills, `.btn.bad`), `--live` and `--ink-pen` (review cursor labels, dock attention pip). Fill-strength variants like `--accent-fill` would fix them.
-- White text on the brand `--grad` (`.btn.accent`, prefs and composer hero buttons, π avatar) drops to ~2:1 at the `#44cfff` end.
-- Missing platform signals: Increase Contrast and Reduce Transparency (only `dark` arrives today).
+Keep the fix in shared tokens and consume the correct role in every product, including omp panels, composer/pickers and tool/agent cards.
+- **Readable metadata:** `--t3`; keep `--ink3` decorative. The earlier observation (~2.8:1 for 44% ink on white) explains the restriction, not permission to use it for small labels.
+- **White-safe status fills:** use `--ok-fill`, `--bad-fill`, `--live-fill`, `--ink-pen-fill` (and `--accent-fill`) beneath white text/glyphs. Plain status tokens remain text/tint colors. Opacity or additional blending can invalidate the fill's contrast; inspect the final composite.
+- **Brand foreground:** white on the cyan end of `--grad` was ~2:1. Kit now supplies `--grad-ink: #05070b`; use it for hero buttons and brand marks instead of white.
+- **Tern themes:** `themes.rs::gradient_label` chooses per-theme black/white `--grad-ink`; if neither reads across both gradient endpoints and their conservative interior bound, `--tn-grad-face` supplies a neutral face and the gradient stays in the rim. Its success/error fill variants are corrected against white. These are chrome corrections, not changes to the terminal foreground/background or ANSI palette.
+- **Platform signals:** Reduce Transparency and Increase Contrast are routed (§7), not missing-engine work. Verify product CSS against both flags, rather than relying only on the theme switch.
 
 ### Evidence provenance and reproduction
 

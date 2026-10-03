@@ -1,10 +1,10 @@
 # Recipes — copy-ready CSS in the house style
 
-All snippets are lifted from shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/tern/styles`). Tokens only; a literal color carries both themes as `light-dark(light, dark)`, a tint is a relative color on its token (`rgb(from var(--accent) r g b/10%)`).
+Use these house recipes with the shipping sheets (`crates/kit/styles`, `crates/app/styles`, `crates/reel/styles/reel.css`, `crates/tern/styles`). Native effect grammar and copy-ready gallery declarations live in `engine-fx.md` and `crates/window/examples/effects/effects.css`. Prefer CSS extensions over custom painters. Use tokens; a literal product color carries both themes as `light-dark(light, dark)`, a tint is relative to its token (`rgb(from var(--accent) r g b/10%)`).
 
 Treat these as Stencil recipes, not recovered Apple constants. In particular, CSS blur/saturation, displacement lenses, chromatic fringes and press timings approximate a look; native Liquid Glass uses a distinct `glassBackground` pipeline whose private input values are not CSS-equivalent lengths. Read appearance §5 and touches §2/§6 for versioned evidence and limits.
 
-Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes · Dock
+Contents: Rim · Glass popover · Liquid glass bar · Contrast and cursors · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes · Dock
 
 ## Rim (edge catches light)
 ```css
@@ -23,7 +23,30 @@ Contents: Rim · Glass popover · Liquid glass bar · Panel · Nav row · Chip /
 Palette scale: radius 16, `blur(32px) saturate(190%)`, extra `0 0 120px -40px rgb(from var(--accent) r g b/35%)` bloom.
 
 ## Liquid glass bar (one hero per screen)
-See `crates/app/styles/glass.css` (`.glass`, `.glass::before` rim, `.glass::after` inner light + chromatic fringes `inset 2px 0 2px -1px rgba(255,90,130,.22), inset -2px 0 2px -1px rgba(60,140,255,.28)`, `.spec` pointer highlight at `var(--mx)`), `.glass.refract{backdrop-filter:url(#lens) saturate(1.8) brightness(1.05)}` with the lens from `crates/kit/src/lens.rs`, and the droplet open/close from `stencil_kit::motion::droplet`. Height 58, radius 29, `blur(6px) saturate(1.9)`.
+Use the current analytic refraction declaration from `crates/app/styles/glass.css`:
+```css
+.glass.refract {
+  backdrop-filter: blur(12px) analytic-lens(12px, 1px 1.5px 2px, 0.25px) saturate(1.25);
+}
+```
+For a true joined bud/merge, pair it with `-stencil-shape: shape-union(...)` rather than resizing a displacement map. `engine-fx.md` gives the complete grammar, including living `color-field`, perimeter rims and snapshot capture/removal. Keep the masked rim and separate content timing; ordinary box reveals can still use kit motion helpers.
+
+Every glass surface needs opaque and contrast variants. Kit routes the real preferences and supplies shared fallbacks; add product-specific treatment when overriding its materials. Gallery fallback pattern:
+```css
+@media (prefers-reduced-transparency: reduce) {
+  .glass.refract { backdrop-filter: none; background: var(--raise); }
+}
+@media (prefers-contrast: more) {
+  .glass { border: 1px solid var(--t2); }
+}
+```
+
+## Contrast and cursors
+
+- Use `--t3` for metadata; `--ink3` is decorative only.
+- White text/glyphs go on `--accent-fill`, `--ok-fill`, `--bad-fill`, `--live-fill` or `--ink-pen-fill`. Keep plain status tokens for text/tints.
+- Use `color:var(--grad-ink)` on `background:var(--grad)`. Kit's gradient ink is dark `#05070b`; Tern derives it per theme and uses a neutral `--tn-grad-face` with a gradient rim when no single ink is safe across the gradient. Preserve the terminal palette.
+- Use the arrow for buttons, app navigation and file-open items, including anchor-shaped app actions; use the pointer for true URL links. Retain resize/text cursors where they describe the interaction.
 
 ## Panel
 ```css

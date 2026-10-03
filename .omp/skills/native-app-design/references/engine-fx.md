@@ -1,66 +1,149 @@
-# Engine effects — what our renderer can build, and the primitives the rest needs
+# Engine effects — implemented CSS-first capabilities
 
-Use when a design calls for a signature effect (glass budding and merging, blur-replace, color fields and glows, ripples, per-glyph text, snapshot transitions). For *what Apple ships* (names, families, defaults, evidence), read `effects.md`. This file is **Stencil engineering scope**: whether CSS + kit builds an effect **today**, or it needs a new engine primitive (**P1–P9**), and where that primitive plugs in. Formulas credited to community rebuilds are [community], not Apple code; looks taken from the Siri/Control Center capture are [recorded] (touches §1); `[INFERENCE]` marks our reading.
+Use this reference to build Stencil effects. P1–P9 are implemented, not a future engine-work list. Prefer typed CSS extensions and ordinary transitions/keyframes; keep Rust for application state, input, capture/removal boundaries and compositions that actually need a controller. `effects.md` catalogs Apple's effect families and evidence; `framework-catalog.md` is the wider framework evidence inventory. Neither is the implementation contract.
 
-Contents: 1 Today vs needs · 2 Engine primitives · 3 The recorded macOS 26 effects, as plans
+The source of truth is `crates/css/src/native.rs`, the exported `stencil_css` types, `crates/ui/src/paint/native.rs`, and the runnable gallery `crates/window/examples/effects.rs` with `effects/effects.css`. These capabilities approximate effect families; they do **not** establish exact parity with Apple's private glass, text or compositing pipelines.
 
-## 1. Today vs needs
+Contents: 1 Capability map · 2 Copy-ready CSS · 3 Snapshot lifecycle · 4 Runtime contracts and limits · 5 Evidence and recorded compositions
 
-**Today (CSS + kit, no engine work):**
-- **Blur-replace and in-place swaps:** two stacked layers animating `opacity`, `transform` and `filter: blur()` (touches §8).
-- **Push, pop, fades, slides:** transitions and `@keyframes`.
-- **Matched geometry and zoom:** `flip_spring` / `reveal_spring`. Under a non-uniform scale, correct the radii per axis (`r/sx`, `r/sy`) and counter-scale the children; `reveal_spring`'s `clip-path` avoids both.
-- **Symbol-style effects on our stroked SVG icons:** stacked icons for replace, `@keyframes` or spring frames for bounce, wiggle, pulse and breathe, `stroke-dashoffset` for draw on/off. "By layer" variants need multi-path icons.
-- **Odometer digits:** per-digit DOM columns with a `mask-image` edge fade.
-- **Text shimmer:** `background-clip: text` with a sliding band (touches §9).
-- **Dot-ring spinner:** N tinted dots under one `steps()` rotation (touches §9).
-- **Glass materializing:** animate the backdrop `blur()`/`saturate()` and `kit::lens::set_scale` (refraction strength, no re-raster).
-- **Lens on a moving thumb of stable size:** the displacement map moves with the box.
-- **Press light from the touch point:** a radial highlight at `--px/--py` (touches §3).
-- **Text resolving per line:** a layer with blur. Per word or glyph means spans, which costs layout per node.
+## 1. Capability map
 
-**Approximations available today:**
-- **Living color inside hero glass:** an oversized blurred gradient sliding `background-position` (touches §7), or a kit `Painter` drawing a few moving radial-gradient prims.
-- **Edge glow:** masked rings carrying wide linear gradients that slide `background-position` (`conic-gradient` doesn't exist).
-- **Scroll edge effect:** a few stacked `backdrop-filter: blur()` bands with `mask-image` gradients.
-- **Budding:** `motion::droplet` from a ~16px rect on the parent's edge. It stretches a single rect; there is no neck between two shapes.
-
-**Needs an engine primitive:**
-
-| Effect | Needs |
+| Family | Implemented authoring surface |
 |---|---|
-| Glass budding, merging, absorption; presentations whose glass grows out of a control; unions at rest | P1 (+ P2 to refract through the union) |
-| Lens on a swelling or morphing shape | P2 |
-| Color field inside glass, perimeter edge glow, mesh gradient | P3 (masked by P1) |
-| Per-glyph text resolve, morph, numeric roll at scale | P4 |
-| Poof, genie, wipe/warp transitions, exit snapshots, mirrored background extension | P5 (+ P8 for poof) |
-| Press ripple distortion | P6 |
-| Goo merge of arbitrary content, additive glows and orbs, true variable blur | P7 |
-| Particles (sparks, confetti, poof dust) | P8 |
-| Second-order follow, acceleration squash, FLIP radius correction | P9 (kit only) |
+| P1 Smooth unions, buds, merges | `-stencil-shape: shape-union(...)`; rounded rectangles with optional superellipse exponent, shared fill/content clipping/lens geometry; no small fixed shape cap |
+| P2 Morphing refraction | `filter` / `backdrop-filter: analytic-lens(...)`; analytic normals, per-channel strengths, optional pre-blur; no resized displacement-map raster required |
+| P3 Living color, mesh, perimeter glow | `background-image: color-field(...)`, `mesh-gradient(...)`, `perimeter-gradient(...)`; field clock via `-stencil-time` |
+| P4 Text reveal, replacement, numeric roll | `-stencil-text-effect: reveal | morph | numeric`; retained shaped-cluster effects, no span per character |
+| P5 Subtree exit/replacement and mirror | CSS snapshot transition/duration/target plus `Ui::transition_subtree_then`; `snapshot-warp(...)`, `dissolve(...)`, `-stencil-background-extension: mirror` |
+| P6 Ripple | `filter` / `backdrop-filter: ripple(...)` with explicit `-stencil-time` |
+| P7 Goo, additive light, variable blur | Ordered `color-matrix(...)`, `variable-blur(...)`; painted `contrast`, `hue-rotate`, `invert`, `sepia`; `mix-blend-mode: plus-lighter` |
+| P8 Seeded particles | `-stencil-particles: particles(...)` with explicit clock; `stencil_kit::particles` and `effects::{poof,sparks,confetti}` for controlled emitters |
+| P9 Follow, squash, springs, shape-correct FLIP | `-stencil-follow`, `-stencil-follow-target`, `-stencil-squash`, `spring(duration, bounce)`; kit `motion::{Follow, SquashStretch, flip_morph_spring, SpringAnimation, SpringCallbacks}` |
 
-## 2. Engine primitives
+Ordinary CSS still handles fades, blur-replace, press light, shimmer, spinner rotation and SVG icon motion. Use `flip_spring` / `reveal_spring` for layout choreography. Do not replace a cheap static surface with a custom painter just because one is available.
 
-The renderer draws analytic SDF shapes in one instanced uber-shader (`crates/gfx/src/shaders/prim.wgsl`, shared SDFs in `common.wgsl`), runs whole-layer effects as `fmode` passes (`crates/gfx/src/shaders/filter.wgsl`, planned in `plan.rs::apply_filters`), and its whole vocabulary is the fixed `gfx::Filter` and prim `kind` enums (`crates/gfx/src/scene.rs`, `gpu_types.rs`). There is no per-element custom WGSL. A kit `Painter` (`Document::set_painter`; `PaintCx { scene, now, request_frame }` in `crates/ui/src/paint/mod.rs`) can already draw time-based content built from existing prims, which covers several stopgaps.
+## 2. Copy-ready CSS
 
-- **P1 — Smooth-union SDF shapes.** A prim `kind` that folds N rounded rects (≥ 8: rect, radii, optional squircle exponent) with quadratic smooth-min, `h = clamp(.5 + .5(b − a)/k, 0, 1); d = mix(b, a, h) − k·h(1 − h)`, reusing `rrect_sd`. Two shapes stay joined while their gap `g < k/2`, and the bulge peaks at `k/4`. A bud pulled away therefore thins and pinches off by itself; animating `k → 0` forces an early pinch. Kit springs drive it: spawn the child as an `h/2` circle inside the parent's edge, spring it to its target rect, and hold `k` near the merge distance ([community: LiquidGlassKit](https://github.com/DnV1eX/LiquidGlassKit), [IQ smin](https://iquilezles.org/articles/smin)). Plain smooth-union also swells shapes where they overlap; tune against a capture. Integration: `gpu_types.rs` `kind` + `shade_*` in `fs_prim` + `Scene`/`Cmd` + `plan.rs` emission.
-- **P2 — Analytic lens.** Compute the displacement inside the `DISPLACE` pass (`filter.wgsl` case 7) from the SDF normal (a rect, or the P1 union) instead of sampling the map pre-rasterized by `crates/kit/src/lens.rs`. Morphing glass then refracts without a new map per size; today the map cache is keyed by `w, h, r, band`.
-- **P3 — Color field.** A procedural fill prim with a time uniform, in three variants: (a) moving anchors with smoothstep falloff ([community: Aurora](https://github.com/tornikegomareli/Aurora/blob/main/Sources/Aurora/AuroraGlow.metal), about 11 anchors on Lissajous paths `0.5 + .42·(sin(t·fx + φx), cos(t·fy + φy))`, f .17–.43, reach `.55·max(w,h)`); (b) a vertex-colored mesh (MeshGradient-like); (P3b) a ring whose gradient runs along the perimeter, with a phase, reusing `border_perimeter` (`prim.wgsl`). Anchors travel through the data buffer (`push_data` in `plan.rs`), and the field is masked by P1.
-- **P4 — Per-glyph attributes.** Add alpha, dy and scale (and optionally a per-glyph blur level) to `GlyphInstance` + `Prim`, honored in the glyph cases of `fs_prim` and baked in `crates/ui/src/paint/text.rs`, plus a `Ui` API to animate a text node's glyphs. Glyphs are atlas quads carrying only key, x and y today.
-- **P5 — Subtree snapshot.** Render a node's subtree to an `ImageId` (`Renderer::render_to_texture` exists; only whole-viewport capture is exposed, through `crates/ui/src/effect.rs`), keep it alive after the node is removed, and composite it through a small library of transition filters. `Effect::Melt`'s two-layer composite is the template.
-- **P6 — Ripple filter.** `Filter::Ripple { center, t, amplitude, frequency, decay, speed }` as an `fmode` beside `DISPLACE`, which already carries the parent ↔ local matrices. Set `filter_margin` to the amplitude. The formula Apple ships in its WWDC24 sample code: `d = |p − o|`, `t′ = max(0, t − d/speed)`, `r = A·sin(f·t′)·e^(−decay·t′)`, sampled at `p + r·normalize(p − o)`.
-- **P7 — Filter and blend gaps.**
-  - An alpha color-matrix for the goo threshold (`α′ = 18α − 7` over a group blur animated 0 → 12 → 0; [community: CSS-Tricks](https://css-tricks.com/gooey-effect/)). This is the merge fallback for images and glyphs, which P1 can't describe as shapes.
-  - Paint `hue-rotate` and `contrast` through the existing `MATRIX` path; today they parse but are dropped in `crates/ui/src/paint/convert.rs`.
-  - Map `mix-blend-mode: plus-lighter` onto the existing `gfx::BlendMode::Plus`.
-  - A mask-driven variable blur.
-- **P8 — Particles.** The prim pipeline is already instanced, so this is a kit emitter: a `Painter` drawing N prims per frame, with lifetime, velocity, gravity, color over life and a seeded RNG so goldens stay deterministic. Additive blending comes from P7.
-- **P9 — Kit physics, no engine work.** A second-order follow filter (shake, wiggle, trailing highlights; [community: Pow](https://github.com/EmergeTools/Pow) uses f 3, ζ .85, r −.2), acceleration-driven squash (`scale(1+s, 1−s)`, |s| ≤ .15), FLIP radius correction with counter-scaled children, and a `spring_animate` callback at the perceptual duration alongside the one at settle.
+These declarations use the gallery's actual grammar; selectors are illustrative. Lengths accept the engine's length-percentages and `calc()`. CSS times require units (`ms` or `s`); typed `Value::Time` and native descriptor lifetimes use seconds. `-stencil-time` has no implicit running clock: animate it only while the effect is active.
 
-## 3. The recorded macOS 26 effects, as plans
+### Shape + analytic lens
 
-These are the four effects from the capture in touches §1 [recorded].
-- **Popup budding out of the bar:** P1 shape + kit springs (+ P2 for refraction). The content arrives on its own clock with blur-replace, which works today. Until P1 exists, use `motion::droplet` from a small rect on the parent's edge.
-- **Content blur-and-swap:** works today. P4 is needed only for per-glyph variants.
-- **Submit choreography:** chips absorbed into the bar (`flip` toward the bar, plus the P1 neck); mic → dot ring (today); the answer card budding (P1); the answer text resolving (today per line, P4 per glyph). Order and timings: touches §1, §5.
-- **Color field inside glass:** P3 masked by P1, under the glass rim. Today's stand-in is the sliding blurred wash plus a radial flare from the control (touches §7).
+```css
+.glass-bud {
+  -stencil-shape: shape-union(12px,
+    round-rect(18% 6% 64% 24% / 10px),
+    round-rect(44% 18% 12% 16% / 10px));
+  background: light-dark(rgb(83 143 235 / 50%), rgb(104 153 235 / 60%));
+  backdrop-filter: analytic-lens(12px, 6px 7px 8px);
+  transition: -stencil-shape 650ms spring(400ms, .15);
+}
+.glass-bud.open {
+  -stencil-shape: shape-union(12px,
+    round-rect(18% 6% 64% 24% / 10px),
+    round-rect(12% 48% 76% 44% / 16px));
+}
+```
+
+`round-rect(x y width height / radius / exponent)` accepts exponent 2–8 (default 2). Smoothness is nonnegative. Lens grammar is `analytic-lens(positive-band, red-strength green-strength blue-strength [, nonnegative-pre-blur])`; strengths may be signed. Use zero strengths rather than removing the filter when interpolating materialization.
+
+### Color fields, meshes and perimeter light
+
+```css
+.living {
+  background-image: color-field(
+    anchor(#397fff, 20% 40%, 110%, 25% 30%, .8 .6, 0 0),
+    anchor(#f34c8c, 50% 55%, 110%, 25% 30%, 1.1 .6, 1 2),
+    anchor(#f5b849, 80% 50%, 110%, 25% 30%, 1.4 .6, 2 4));
+  animation: color-time 1200ms linear both;
+}
+@keyframes color-time { from { -stencil-time: 0s; } to { -stencil-time: 3.6s; } }
+.mesh {
+  background-image: mesh-gradient(
+    vertices(vertex(#397fff, 0% 0%), vertex(#f34c8c, 100% 0%), vertex(#f5b849, 100% 100%), vertex(#397fff, 0% 100%)),
+    triangles(triangle(0 1 2), triangle(0 2 3)));
+}
+.rim-field {
+  background-image: perimeter-gradient(18px, 0, #397fff 0%, #f34c8c 33%, #f5b849 66%, #397fff 100%);
+}
+```
+
+Anchor grammar is `anchor(color, x y, positive-radius [, amplitude-x amplitude-y, frequency-x frequency-y, phase-x phase-y])`; frequencies are radians/second and phases radians. Perimeter phase is turns; use the masked-ring recipe to hollow the fill. Mesh triangles use distinct, valid zero-based vertex indices. Gallery colors demonstrate the grammar, not semantic product tokens: choose product tokens for shipped UI.
+
+### Text and numeric changes
+
+```css
+.resolve {
+  -stencil-text-effect: reveal;
+  -stencil-text-offset: 0px -3px;
+  -stencil-text-scale: .96 .96;
+  -stencil-text-blur: 4px;
+  -stencil-text-stagger: .018;
+  -stencil-text-duration: 400ms;
+  animation: text-reveal 850ms linear both;
+}
+@keyframes text-reveal { from { -stencil-progress: 0; } to { -stencil-progress: 1; } }
+.count {
+  font-variant-numeric: tabular-nums;
+  -stencil-text-effect: numeric;
+  -stencil-text-offset: 0px 18px;
+  -stencil-text-blur: 2px;
+  -stencil-text-duration: 350ms;
+}
+```
+
+Reveal uses explicit progress (default 1). `morph` and `numeric` react to ordinary `set_text`; authored/animated `-stencil-progress` overrides their automatic duration clock. Stagger is a nonnegative unitless fraction of the run, compressed for long text so progress 1 finishes every cluster. Ligatures, combining sequences and emoji clusters move together; slot order is shaped paint order, not Unicode scalar order. Use one shaped text node, not per-character DOM. Leave normal labels at `none`; removing the effect class releases old runs, and reduced motion shows committed final text. The public escape hatch is `stencil_ui::glyph_effect` and `Document::{reveal_glyphs,morph_text,roll_number,clear_glyph_effects}`, also available through `Ui`.
+
+### Ripple, filters, particles and follow
+
+```css
+.ripple.run { filter: ripple(50% 50%, 9px, 24, 5, 200); animation: ripple-time 1400ms linear; }
+@keyframes ripple-time { from { -stencil-time: 0s; } to { -stencil-time: 1.4s; } }
+.soft-edge { filter: variable-blur(12px, linear-gradient(90deg, transparent, black)); }
+.goo { filter: blur(2px) color-matrix(1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 18 -7); }
+.light { mix-blend-mode: plus-lighter; }
+.sparks.run { -stencil-particles: particles(sparks, 42, 32, 700ms, 160); animation: particle-time 1700ms linear both; }
+@keyframes particle-time { from { -stencil-time: 0s; } to { -stencil-time: 1.7s; } }
+.follow { -stencil-follow: follow(3 .85 -.2); -stencil-follow-target: 0px 0px; -stencil-squash: .15; }
+.follow.expanded { -stencil-follow-target: 135px 0px; }
+```
+
+Ripple arguments are center, amplitude, frequency, decay, speed (last three nonnegative). Color matrices require exactly 20 whitespace-separated numbers, four rows operating on straight RGBA; filter order is preserved. Particle kinds are `poof|sparks|confetti`, seed/count exact u32, optional positive lifetime (default 1s), optional gravity (default 120 CSS px/s²). Follow takes positive frequency in Hz, nonnegative damping, signed response; squash is bounded to 0–.15. CSS `spring()` requires positive duration and bounce strictly between −1 and 1; it shares `stencil_css::physics::SpringParams` with kit physics.
+
+## 3. Snapshot lifecycle
+
+```css
+.outgoing {
+  -stencil-snapshot-transition: genie;
+  -stencil-snapshot-duration: 700ms;
+  -stencil-snapshot-target: 50% 65% 12px 8px;
+}
+```
+
+CSS describes the exit; it does **not** implicitly capture on DOM removal. Request it with `Ui::transition_subtree_then(node, callback)`, as in the gallery. Capture occurs on the next paint after restyle/layout. Keep the source mounted until the callback reports `SnapshotStatus::Ready`; only then remove/replace it. Handle failed capture explicitly. Removing first yields `SourceRemoved`; hidden/empty/invalid geometry can also fail. The lower-level APIs are `Document::{capture_subtree, transition_subtree, play_snapshot}`, `Ui::capture_subtree_then` and `stencil_ui::snapshot::{Snapshot, SnapshotStatus, SnapshotPlayback}`.
+
+Capture isolates the real subtree, not the viewport: siblings and ancestor backgrounds are absent; ancestor transforms, clips, opacity and filters remain. Backdrop filters see the isolated capture's content, not an unrelated viewport copy. Inline-only capture selects the source's runs/decorations, not its whole paragraph. CSS snapshot target coordinates are viewport CSS pixels; percentages resolve against the viewport. A retained capture keeps its capture-time size/scale through source removal and viewport/device-scale changes.
+
+Transition values are `none|fade|blur|wipe-left|wipe-right|wipe-up|wipe-down|genie|poof`. For directly filtered content use `snapshot-warp(.5, 10px 20px 40px 50px, .35)` or `dissolve(.5, 42)`. `-stencil-background-extension: mirror` enables mirrored captured content; `Snapshot::draw_mirrored` is the explicit API.
+
+A snapshot owns a GPU image lease. Clones share it; drop all owners or call `release()` to release it once recorded scenes are finished. `release()` affects all clones, cancels playback and cancels a pending completion callback; `SnapshotPlayback::cancel()` stops the overlay without reverting DOM changes. Auto playback finishes and stops requesting frames; holding a snapshot handle still retains its image. Reduced motion turns snapshot travel/blur into a fade capped at 150ms.
+
+## 4. Runtime contracts and limits
+
+- **Interpolation:** matching topology interpolates native values and `background-image`; changed list lengths, mesh connectivity, particle kind/count/seed or dissolve seed are discrete. Native filters appearing/disappearing are topology changes, not silently identity-padded. Unregistered custom properties remain discrete; animate the typed property that consumes them.
+- **Masks:** variable blur accepts gradients or image URLs, not `none`. URL masks support image `data:` URLs and native local paths / `file://`, **not network fetching**. Missing/undecodable masks have no coverage. `mask-mode: alpha|match-source` reads alpha; `luminance` reads premultiplied sRGB luminance. Node/scene ownership retains GPU resources and drops obsolete masks.
+- **Cheap rest:** ordinary text uses its normal path; empty native styles allocate no effect resources. Static fields have no implicit tick. Keep loops finite or explicitly stop them, remove effect classes when no longer needed, and avoid per-frame custom-property changes on ancestors of large subtrees. `stencil_kit::effects::EffectController` supplies finite `trigger`, `cancel`, `seek`, `is_active` compositions where CSS is insufficient; attaching a painter replaces the node's previous painter.
+- **Accessibility:** platform preferences route through `Doc::{reduce_transparency,increase_contrast}` to document media settings. Author `(prefers-reduced-transparency: reduce)` and `(prefers-contrast: more)` alongside reduced motion; kit supplies opaque tokens, disabled backdrop filters and stronger text/lines. Test product-specific overrides too. Preserve a static state marker when motion is suppressed.
+- **Caret:** use `-stencil-caret-animation: auto|blink|breathe|steady|caret(on, off, fade)`. Example `caret(680ms, 320ms, 70ms)`; on must be positive, off/fade nonnegative. `auto` uses the document fallback; `blink` is 500/500/0ms, `breathe` 680/320/70ms. These are engine options, not universal Apple behavior.
+- **Haptics:** `stencil_window::System::haptic(HapticFeedback::{Alignment,LevelChange,Generic})` returns a request ID; results arrive as `SystemEvent::Haptic`. macOS uses public AppKit feedback, capability **Unverified**, outcome **Submitted** — not proof of physical delivery. Other native/web backends report unsupported; headless replies are simulations. Use tactile requests only for meaningful user actions and always retain visual feedback. Do not claim hardware verification from a request log.
+
+## 5. Evidence and recorded compositions
+
+Keep these sources and estimates separate from the implemented ABI:
+
+- **P1 [community]:** quadratic smooth-min `h = clamp(.5 + .5(b − a)/k, 0, 1); d = mix(b, a, h) − k·h(1 − h)`; for the facing-boundary construction the connection persists while gap `g < k/2`, with bulge `k/4`. Smooth union also swells overlap; tune against a capture. [LiquidGlassKit](https://github.com/DnV1eX/LiquidGlassKit), [IQ smin](https://iquilezles.org/articles/smin).
+- **P3 [community]:** [Aurora](https://github.com/tornikegomareli/Aurora/blob/main/Sources/Aurora/AuroraGlow.metal) uses about 11 anchors on Lissajous paths `0.5 + .42·(sin(t·fx + φx), cos(t·fy + φy))`, f .17–.43, reach `.55·max(w,h)`. These are source-example values, not our CSS defaults or Apple internals.
+- **P6 [Apple sample]:** WWDC24 ripple sample uses `d = |p − o|`, `t′ = max(0, t − d/speed)`, `r = A·sin(f·t′)·e^(−decay·t′)`, sampled at `p + r·normalize(p − o)`. See [Create custom visual effects](https://developer.apple.com/videos/play/wwdc2024/10151/).
+- **P7 [community]:** goo alpha threshold `α′ = 18α − 7` over group blur 0 → 12 → 0 ([CSS-Tricks](https://css-tricks.com/gooey-effect/)); useful for arbitrary images/glyphs that a rounded-rect union cannot describe.
+- **P9 [community]:** [Pow](https://github.com/EmergeTools/Pow) follow values f 3, ζ .85, r −.2 are an example, not a platform default. House acceleration squash stays within ±.15.
+
+The macOS 26 recording in touches §1 remains the timing/evidence source, not an implementation parity test. Build its four compositions now with: popup budding = P1 + P2 and independent content blur-replace; content swap = stacked layers or P4 for shaped-cluster motion; submit = FLIP absorption plus P1 neck, mic → dot ring, P1 answer bud, P4 text; living glass = P3 masked by P1 under the rim. Preserve the recording's ordering and estimates without presenting them as universal framework constants.
