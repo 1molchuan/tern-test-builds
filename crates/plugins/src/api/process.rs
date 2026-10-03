@@ -7,19 +7,19 @@ use std::rc::Rc;
 
 use mlua::{Function, Lua, Table, Value};
 
-use crate::vm::State;
+use crate::vm::{Awaitable, Cap, Profile, State};
 
 /// How a process ended.
 #[cfg(not(target_os = "ios"))]
 pub(super) struct Exit {
 	/// Exit status; -1 when killed or signaled.
-	status:    i32,
+	pub(super) status:    i32,
 	/// Captured standard output.
-	stdout:    Vec<u8>,
+	stdout:               Vec<u8>,
 	/// Captured standard error.
-	stderr:    Vec<u8>,
+	stderr:               Vec<u8>,
 	/// Whether `timeout_ms` killed it.
-	timed_out: bool,
+	pub(super) timed_out: bool,
 }
 
 /// Installs `tern.process`.
@@ -28,11 +28,25 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 	let state = Rc::clone(state);
 	process.set(
 		"run",
-		lua.create_function(move |_, (argv, opts, cb): (Vec<String>, Value, Option<Function>)| {
+		lua.create_function(move |lua, (argv, opts, cb): (Vec<String>, Value, Option<Function>)| {
+			state.check(Cap::Process)?;
 			let (opts, cb) = super::opts_and_callback(opts, cb).ok_or_else(|| {
 				mlua::Error::runtime("tern.process.run(argv, opts?, cb): bad arguments")
 			})?;
-			spawn(&state, &argv, opts.as_ref(), cb)
+			let value = if cb.is_none() {
+				Some(super::awaitable::hold(lua, &state, "process")?)
+			} else {
+				None
+			};
+			let id = match &value {
+				Some(value) => value.borrow::<Awaitable>()?.id,
+				None => state.id(),
+			};
+			spawn(&state, &argv, opts.as_ref(), id, cb)?;
+			if state.profile == Profile::Carly {
+				state.processes.borrow_mut().push((id, argv));
+			}
+			Ok(value.map_or(Value::Nil, Value::UserData))
 		})?,
 	)?;
 	tern.set("process", process)
@@ -54,7 +68,8 @@ fn spawn(
 	_state: &Rc<State>,
 	_argv: &[String],
 	_opts: Option<&Table>,
-	_cb: Function,
+	_id: u64,
+	_cb: Option<Function>,
 ) -> mlua::Result<()> {
 	Err(mlua::Error::runtime("tern.process is not available on iOS"))
 }
@@ -87,7 +102,8 @@ fn spawn(
 	state: &Rc<State>,
 	argv: &[String],
 	opts: Option<&Table>,
-	cb: Function,
+	id: u64,
+	cb: Option<Function>,
 ) -> mlua::Result<()> {
 	use std::{
 		io::{Read, Write},
@@ -136,7 +152,7 @@ fn spawn(
 		read(out.map(|p| Box::new(p) as Box<dyn Read + Send>)).map_err(mlua::Error::external)?;
 	let err =
 		read(err.map(|p| Box::new(p) as Box<dyn Read + Send>)).map_err(mlua::Error::external)?;
-	super::off_thread(state, "tern-plugin-process", cb, move || {
+	super::off_thread(state, "tern-plugin-process", id, cb, move || {
 		if let Some(mut input) = input {
 			let bytes = stdin.unwrap_or_default();
 			thread::spawn(move || {

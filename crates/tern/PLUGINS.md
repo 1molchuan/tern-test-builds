@@ -24,7 +24,7 @@ Unknown keys are errors. Every rule below is a load problem for that folder (`te
 | Key | Required | Rule |
 | --- | --- | --- |
 | `schema` | yes | Integer `1`. Anything else: `unsupported schema N`. |
-| `id` | yes | `^[a-z][a-z0-9-]{0,31}$`; unique on the machine (a later folder in sort order with the same id is a problem). |
+| `id` | yes | `^[a-z][a-z0-9-]{0,31}$`; unique on the machine (a later folder in sort order with the same id is a problem). `tern` is reserved for native kinds. |
 | `name` | yes | 1–64 characters. Palette group, toasts. |
 | `version` | yes | Free-form string. |
 | `description` | no | One line. |
@@ -121,6 +121,8 @@ A package has up to two halves, each its own Luau VM. `tern.context` says which 
 - `tern.now() -> number`: monotonic milliseconds, fractional.
 - `tern.getenv(name) -> string?`: the environment of this context's process.
 - `tern.timer(ms, fn) -> handle`: calls `fn` once after `ms`; window timers receive a fresh `cx`. `handle:cancel()` has no effect once it fired.
+- `tern.sleep(ms) -> Awaitable<nil>`: resolves after finite, nonnegative milliseconds on the owner's timer clock.
+- `Awaitable<T>` has `kind`, `id` and `a:next(fn)`. `fn(result, err, cx?)` runs on the VM's thread as hook `await`, under the normal callback budget; window callbacks get a fresh `cx`. Registering after completion still queues the callback. Carly's `lua` calls use `await(a)` instead.
 
 **Storage and files**
 
@@ -128,6 +130,8 @@ A package has up to two halves, each its own Luau VM. `tern.context` says which 
 - `tern.fs.read(path) -> string` (raw bytes, no UTF-8 check), `write(path, text)`, `list(path) -> {string}` (sorted names), `exists(path) -> boolean`, `mkdir(path)` (with parents), `remove(path)` (directories recursively). Synchronous, on this context's machine; relative paths resolve against the plugin folder; failures raise.
 
 **Processes**
+
+Without a callback, `tern.process.run(argv, opts?) -> Awaitable<ProcessResult>` and `tern.fetch(url, opts?) -> Awaitable<FetchResult>` return an async value. Existing callback forms below are unchanged. For example, `tern.process.run({"git", "status", "--short"}):next(function(r, err, cx) if err then error(err) end; cx:toast("info", r.stdout) end)` in a window plugin.
 
 - `tern.process.run(argv, opts?, cb)`: runs `argv` on a pool thread; `opts = {cwd?, env?, stdin?, timeout_ms?}` (`cwd` relative to the plugin folder, `env` added to the inherited environment, `stdin` written then closed, `timeout_ms` kills). `cb(result, cx?)` with `result = {status, stdout, stderr, timed_out}`; `status` is -1 when killed or ended by a signal; each stream keeps at most 16 MiB. Window callbacks get a fresh `cx`. Spawn failures raise at the call.
 - `tern.fetch(url, opts?, cb)`: sends one HTTP/1.1 request from this context's machine on its own thread and returns at once; works on iOS too. `url` is an absolute, already percent-encoded `http`/`https` URL; `opts = {method?, headers?, body?, timeout_ms?}` (`method` default `"GET"`, any token, sent uppercase; `User-Agent` is `Tern` unless `headers` sets it; `body` sent with `Content-Length`, none without it; `timeout_ms` default 30000 covers the whole exchange, ≤ 0 means the default). `cb(result, cx?)` runs as hook `fetch` with `result = {status, headers, body, error?, timed_out}`; every HTTP status is a response; on failure (DNS, refused, TLS, timeout, over 10 redirects, body over 16 MiB) `error` holds the client's text, `status` is 0, `headers` empty, `body` `""`. Headers come back by lowercase name, repeats joined with `", "`. `Authorization` is dropped on redirect; a 307/308 of a request with a body fails. OS trust store, proxy variables honored, no compression or cookies, connections reused per VM. Window callbacks get a fresh `cx`. Bad arguments, a non-http(s) or relative URL, or a malformed URL/method/header raise at the call; network failures never raise.
@@ -245,9 +249,51 @@ Hook `cx` has `toast`, `open` (through the window's `route.link`, then `route.op
 #### Panes
 
 - `tern.pane.write(pane, text)`: writes into a pane's pty (`cmd .. "\r"` runs it).
-- `tern.pane.list() -> {{pane, cwd?, program, title}}`. A block's own pane is listed before its `init` runs.
+- `tern.pane.list() -> {{pane, cwd?, program, title, busy}}`. A block's own pane is listed before its `init` runs. `busy` reports a running shell-integrated command, not general process activity.
 
 ### 4.3 Window context
+
+`cx.settings` exposes the whole `Settings` tree, not a curated subset:
+`:get("carly.model")`, `:set("terminal.font_size", 16)` (`font_size` is the
+canonical root key), `:set_many({["carly.model"] = "@smol", notebook =
+{start_on_open = true}})`, `:list(prefix?)`, and `:describe(key)`.
+Descriptions derive types/enums from serde, defaults from `Settings::default`,
+clamp ranges from the real clamp, and docs from the existing Rust fields.
+Patches validate atomically, merge nested preference objects, and use the ordinary
+settings save/application pipeline; headless sessions never persist them.
+`:themes()` lists theme names; setting `theme_dark`/`theme_light` to nil follows omp.
+`:keybinds()` lists user overrides, `:bind(chord, action_or_actions)` installs one,
+and `:unbind(chord)` leaves its keys to the program (empty override). Replacing
+`keybinds` with a table omitting a chord restores that chord's defaults. Use
+`cx.actions:keys()` for the effective keymap, including presets and plugins.
+
+`cx.procs` is desktop/local only, even on remote-host tabs. `list(options?)`,
+`find(name_or_pid)` and `children(pid)` return awaitables using the shared process
+sampler. `list` accepts `sort` (name/pid/user/cpu/memory/gpu/threads/disk),
+`descending`, case-insensitive substring filters `name`, `user`, `cwd`, `limit`
+(default 100, 1–5000), and `tree`; filters combine with AND. It returns
+`{local, sample, total, more, processes}` with process details and tree `depth`
+and ancestor `context`. `find` returns the busiest name match or exact PID,
+nil if absent; `children` returns immediate children only, at most 5000.
+Unknown cwd/user/executable details are nil. Ports/port filters are not exposed:
+the sampler has no sockets and socket-to-PID lookup requires a separate OS scan.
+`signal(pid, signal)` directly signals one positive PID using terminate/kill/
+interrupt/hangup/stop/continue and shares the direct tool's structured errors.
+`open()` opens and focuses a task-manager block beside focus (new tab if empty).
+`profile(pid, {seconds=20})` opens a profile block and awaits its top 25
+self-heavy functions (`name`, `self`, `total` sample counts) plus `pane`, `pid`,
+`process`, `samples`; duration 1–3600 seconds. OS profiler failures and block
+closure reject the awaitable. Carly uses `await(cx.procs:profile(pid, opts))`;
+plugins use `:next(function(result, err, cx) ... end)`.
+
+`cx.actions:list(query?)` discovers builtin and plugin palette commands, including
+unavailable rows, with id, label, group, effective key chords and availability.
+`cx.actions:describe(id)` describes one exact id; `cx.actions:keys()` maps each
+effective chord to its action ids in focus-resolution priority order.
+`cx.actions:run(id_or_exact_label)` and `cx:action(name)` share action dispatch;
+ambiguous labels fail, and closes use the same noninteractive behavior as Carly's
+`actions` tool.
+
 
 #### Commands: `tern.command(def)`
 
@@ -269,7 +315,7 @@ Hook `cx` has `toast`, `open` (through the window's `route.link`, then `route.op
 
 #### Routes
 
-- `tern.route.open(fn(req, cx) -> decision?)`: file opens a person asks for. `req = {path, line?, col?, host, how, origin}`; `path` is absolute (canonical when it exists); `host` is the file's host name; `how` is `default|beside|below|split|tab|replace|preview`; `origin` is `palette|files|drop|link|system|cli`. Runs before the built-in open (and before databases and notebooks take their blocks) for the palette, the Files pane, drops, file links in panes and file blocks, the system (Finder's Open With, the Dock), and `tern open` from any pane: a daemon pane's `tern open` is relayed by the daemon to a window that takes opens, and only when none does is it a plain structure edit. Opens Tern makes on its own (state snapshots, git and board views, Files previews) don't route.
+- `tern.route.open(fn(req, cx) -> decision?)`: file opens a person asks for. `req = {path, line?, col?, host, how, origin}`; `path` is absolute (canonical when it exists); `host` is the file's host name; `how` is `default|beside|below|split|tab|replace|preview`; `origin` is `palette|files|drop|link|system|cli|carly`. Runs before the built-in open (and before databases and notebooks take their blocks) for the palette, the Files pane, drops, file links in panes and file blocks, the system (Finder's Open With, the Dock), and `tern open` from any pane: a daemon pane's `tern open` is relayed by the daemon to a window that takes opens, and only when none does is it a plain structure edit. Opens Tern makes on its own (state snapshots, git and board views, Files previews) don't route.
 - `tern.route.link(fn(link, cx) -> decision?)`: link clicks in panes, the link menu's "Open link" items, surface and effect opens, and URLs the system hands Tern. `link = {url, pane, mods = {cmd, alt, shift, ctrl}}`. Runs before the built-in handling, so it can claim paths that don't exist and custom schemes.
 
 Handlers run in plugin order until one decides. Decisions:
@@ -289,7 +335,7 @@ Pure functions: no `cx`, 4 ms budget, cached per distinct input and re-run only 
 - `tern.chrome.refresh()`: drops this window's cached formatter results and redraws its tabs, status line and title on the next frame (it wakes the window). Call it when an answer depends on more than its input: a clock, a file, a process result. A segment that ticks calls it from a `tern.timer` (see `docs/sdk/examples/longrun`). Calling it from a formatter raises `tern.chrome.refresh: not from a formatter`.
 - `tern.chrome.tab_title(fn(tab) -> string?)`, `tab = {id, name?, cwd, program, title, panes, busy}`.
 - `tern.chrome.window_title(fn(win) -> string?)`, `win` a table of the window's state.
-- `tern.chrome.status(fn(pane) -> segments?)` for the focused pane (`{pane, cwd, program, title}`; in the window `cwd` is always a string, `""` when unknown); `segments = {{text, icon?, tone?, command?}}`, `command` an action name run on click. Segments render as `.sl-plugin` elements with `data-plugin="<id>"`.
+- `tern.chrome.status(fn(pane) -> segments?)` for the focused pane (`{pane, cwd, program, title, busy}`; in the window `cwd` is always a string, `""` when unknown, and `busy` becomes false on command completion or program exit); `segments = {{text, icon?, tone?, command?}}`, `command` an action name run on click. Segments render as `.sl-plugin` elements with `data-plugin="<id>"`.
 
 #### CSS
 
@@ -311,8 +357,180 @@ Plugin blocks show up as `data-surface="plugin.<plugin>.<block>"` on `.sf-main`/
 | `command_finished` | `({pane, line, status, took_ms}, cx)` |
 | `cwd` | `({pane, path}, cx)` |
 | `title` | `({pane, title}, cx)` |
+| `canvas_action` | `(ev, cx) -> boolean?`: only the canvas owner's handlers, in registration order; first truthy result consumes the action |
 
 Events are delivered after the window renders, never in the middle of a session change.
+
+#### Carly
+
+Desktop window plugins can expose functions without adding JSON-schema tools:
+
+```lua
+tern.carly.export("greet", {
+	sig = "(name: string) -> string",
+	doc = "Greet someone from this plugin.",
+}, function(name, cx, call)
+	return "Hello, " .. name
+end)
+
+tern.carly.export("later", {
+	sig = "() -> string", doc = "Answer from a callback.",
+}, function(cx, call)
+	tern.timer(25, function() call:reply("ready") end)
+	return call:wait(1000)
+end)
+
+tern.carly.context(function(cx)
+	return "Current pane " .. tostring(cx.session:focused())
+end)
+```
+
+Every loaded local window plugin's registered exports and context are available to
+Carly by default. Export handlers receive a fresh ordinary window-plugin `cx`;
+their shared APIs and later callbacks have normal plugin capabilities and budgets.
+Carly's own Lua tool can use the same environment, filesystem, process, network,
+pane and window APIs. `inspect`, `configure`, `actions`, `session` and `processes`
+are her higher-level tools for Tern's hosts, sessions, tabs, panes, settings,
+commands and local process inventory. `read_block` reads Markdown, boards, screens
+and other native blocks; `open` and `arrange` act on them directly. Installing a
+plugin means trusting its local code, not creating a new sandbox.
+
+Carly calls `await(plugins.hello.greet("Ada"))`. Every export returns an awaitable,
+even synchronous ones. `help()` lists registered exports; `help("plugins.hello")` gives
+their `sig` and `doc`. Lookup happens when called, so reload replaces exports without
+resetting Carly's VM; pending calls fail with `plugin <id> reloaded before answering`.
+
+An export name matches `[a-z][a-z0-9_]{0,23}`; at most 16 per plugin. `sig` and `doc`
+must each contain 1–1024 bytes. Functions receive positional arguments followed by
+`cx, call` and run under the usual 50 ms budget. Declare both trailing parameters
+even when unused; missing fixed arguments are padded with nil so optional arguments
+do not shift the context. Too many fixed arguments fail. Returns and arguments cross VMs as
+JSON-safe values: functions, userdata, threads, cycles and non-finite numbers raise
+with a value path. Multiple returns become an array; a single return remains one
+value. Encoded values are capped at 16 KiB.
+
+`call:reply(value)` and `call:fail(message)` answer once and return false after an
+answer, timeout, cancellation or reload; `call.cancelled` is then true. Return
+`call:wait(ms?)` to answer later (default 30000, maximum 120000 ms). The handle may
+survive in callbacks; its `cx` may not. No return and no answer is an immediate error.
+
+`tern.carly.context(fn)` replaces one provider; `fn(cx)` returns a string or nil.
+Each provider has 4 ms; failures and overruns are dropped. Request context appends
+a labelled **Plugins** heading, at most 400 characters per plugin and 1600 total,
+including the plugin's exported names.
+
+`cx:ask_carly(text)` opens Carly and submits a shown, nonempty question from any
+window-plugin context, including callbacks, exports and Carly's own tool context. `cx:action(name)` accepts the same action names as key binds, including other
+loaded plugins' commands. Carly has these same action capabilities, including all
+built-in commands, keymap-only actions and focused-view actions. Normal argument
+validation, lookup errors and operation failures still apply.
+
+Desktop window callbacks also expose durable scheduling. Every loaded window
+plugin can call `tern.carly.schedule(spec)`; Carly's Lua tool calls the same API.
+A plugin-created task records its creating plugin id in `by`.
+
+- `tern.carly.schedule(spec) -> id`: creates a task, or replaces `spec.id` while keeping its history. Errors name the invalid field; checks compile and dry-run before saving. `spec` has `title` (1–60 characters), exactly one of `when`/`on`, optional `check` source, `prompt`, anchor `pane`, `once`, event-watch `expires`, and replacement `id`. At most 50 tasks.
+- `when`: `in 20m`, `at 15:00`, `at 2026-10-04 09:00`, `every 30m`, `daily 09:00`, `weekdays 09:00`, or `mon,thu 18:30`. Intervals are at least five minutes for model turns, one minute for promptless checks.
+- `on`: `command_finished`, `command_started`, `pane_closed`, `pane_created`, `tab_created`, `tab_closed`, `title`, `cwd` or `focus`. Event tasks need a check or pane; `expires` defaults to `"12h"` and is at most `"7d"`. `once` defaults true for event tasks and `in`/`at`.
+- `check`: source returning `function(ev, cx, state)`. It runs synchronously in its own VM under 50 ms, never awaits, and saves JSON `state`. `nil` stays quiet; `false` ends the task; string/table plus `prompt` starts a Carly turn; a string without `prompt` becomes an alert. No check means every fire starts a turn. Creation sends `ev.ev = "dry_run"`; reopening sends `"resume"` so a watch can inspect current pane state.
+- `tern.carly.tasks() -> {TaskInfo}`: all windows' tasks, including heartbeat task 0. Each includes the spec, `id`, creating `window`, `by` (`carly|user|plugin:<id>|heartbeat`), `paused`, next RFC 3339 time and the last ten `runs` (`at`, `outcome`, optional `text`). Outcomes are `quiet|said|failed|missed|skipped`.
+- `tern.carly.cancel(id) -> boolean`: deletes a task; false if absent or built-in task 0. Manage heartbeat through the existing interval setting.
+
+Tasks persist across plugin reloads and launches, but fire only in their creating
+window. Settings › Carly › Scheduled manages them; `carly_tasks` opens that section.
+See the SDK guide below for reminder and event-watch examples.
+
+See the [SDK guide](../../docs/sdk/src/guides/carly.md) for a complete async example.
+
+#### Documents (desktop)
+
+`cx.docs:open(path, {how?, line?})` returns a pane; `new_note(title, markdown)`
+returns a session-owned Markdown note seeded with a title heading. Paths resolve
+against the focused pane's directory like file opens; line numbers start at one.
+
+The remaining methods return awaitables (`await(...)` in Carly, `:next(...)` in
+plugins): `read(path, {from?, lines?})` returns exact text; `outline(path)` returns
+`{title, level, line}` headings; `search(path, query)` returns literal,
+case-sensitive matches `{line, column, text}`. `write(path, text)` replaces all
+text, `append(path, text)` adds exact text at EOF, and `edit(path, spec)` accepts
+one of `{find, replace, all?}`, `{line, insert}` (before the line), or
+`{heading, append}` (at the section's end, keeping its subsections).
+Edits return `{from, to}`, an inclusive one-based changed line span. Missing
+find text and missing/ambiguous heading titles fail without changing anything.
+`save(path)` waits for a buffer save to be confirmed, returning true.
+
+Open documents include unsaved edits and use the shared buffer's undo history,
+dirty state and autosave. Closed files use an atomic same-directory write,
+preserving encoding and permissions; `write` can create a missing file when its
+parent exists. A concurrent buffer change while preparing an edit fails with a
+retry message rather than replacing newer text. Async calls fail after 30 seconds.
+
+#### Agent conversations
+
+`cx.agents:list()` lists agent blocks across sessions with `pane`, `command`,
+`model` when known, `cwd`, `state` (`idle`, `working`, `waiting_input`, `exited`)
+and `last_message`. Targets accept pane ids or `cx.session:resolve` specs.
+
+`cx.agents:start({prompt, cwd, command?, how?}) -> pane` uses New agent block
+placement (`how = "split" | "tab" | "replace_if_alone"` overrides the setting).
+Its window-owned prompt is pasted and submitted once input is ready, even if the
+launching VM resets. `:ask(agent, text)` pastes one prompt and submits it; no
+ready input is an error. `:interrupt(agent)` sends Ctrl-C; `:stop(agent)` closes
+the block and ends the program.
+
+Desktop `:wait(agent, {timeout?}) -> Awaitable<string?>` resolves when idle with the last
+assistant text; timeout is milliseconds, default 30000. Progress OSC 9;4 drives
+working/idle, paused progress or an ask overlay means waiting for input. A queued
+or newly submitted prompt is not idle. Gone/exited agents and timeout fail the
+awaitable. Carly uses `await(...)`; plugins use `:next(function(text, err, cx) … end)`.
+
+`:transcript(agent, {last?})` reads the omp TSP chat as chronological
+`{role = "user"|"assistant", text, tools}` records, excluding thinking and UI
+chrome. Tool records retain name, target, status, metadata and output text.
+`last` defaults to 50 (maximum 1000; zero returns none). Other agents without an
+omp chat surface return an empty transcript and no last assistant message.
+
+#### Canvases
+
+`tern.canvas` is a native, persistent block, not a package or Lua host worker. A window-only plugin or Carly can supply its view with the same `tern.ui` builders:
+
+- `cx.canvas:open(spec) -> (pane?, err?)`: `spec = {title, about?, view?, md?, dock?, how?, focus?}`. Supply `view` or Markdown `md`, not both. `how` defaults to `"beside"` and `focus` to true for plugins and Carly. On a host without canvas support it returns `nil, err`.
+- `cx.canvas:set(pane, change)`: `change = {title?, about?, view?, md?, dock?, set?}`. `set` maps paths within `view` (keys, or zero-based indices for unkeyed children) to a replacement node; `false` removes it. A new key appends under an existing parent. Unknown parents and invalid trees raise.
+- `cx.canvas:get(pane) -> CanvasInfo?`: reads this window's replica, including `view` and `dock`; `nil` for a non-canvas or a canvas not received yet.
+- `cx.canvas:list() -> {CanvasInfo}`: canvases in this session's replica, without `view` and `dock`.
+- `CanvasInfo = {pane, owner, title, about, view?, dock?}`.
+
+The owner is fixed at creation: a plugin's id, or `"carly"`. Every caller may read; plugin updates must name their own id, while Carly may update any canvas. Title, `about`, view and dock persist through plugin reloads and daemon restarts and replicate as an ordinary pane. The supplied root node is drawn, unlike a host block's region root. `dock` stays pinned at the bottom. Canvases take no keyboard input.
+
+The view root key `__canvas` is reserved for the hidden metadata node and raises synchronously. Other user keys are preserved, including the root key `"0"`.
+
+Limits, enforced before sending and again by the native host: an encoded change ≤ 256 KiB, ≤ 2000 nodes, depth ≤ 32, title ≤ 80 characters and `about` ≤ 2000 characters. `editor`, `input` and `image` nodes are rejected. Updates use an envelope on the existing pane-input transport, not a new daemon protocol request.
+
+Only `action` events are routed; toggle and selection remain local to the view. `ev = {pane, owner, act, node, value?, mods?, text?, title?, about?}` includes the clicked node id and text. In the clicking window, only the owner's `tern.on("canvas_action", fn)` handlers run. The first truthy return consumes it. Without a loaded or consuming handler, a plugin-owned action toasts `Nothing handles “<act>” here`.
+
+Carly's conversation VM instead registers `tern.carly.on_canvas(function(ev, cx) ... return true end)`. Its synchronous handlers have a fresh context with ordinary window-plugin API capabilities and the usual 50 ms window budget; async continuations use `:next`, not `await`. Handlers disappear when the conversation resets. Unhandled Carly clicks queue a shown agent turn carrying quoted JSON with the action, node text, title and durable `about`, which describes the button's purpose. The reply uses Carly's normal card/chips and toasts if her card is closed. iOS has no Carly fallback; the web client has no window handlers.
+
+```lua
+local pane, err = cx.canvas:open({
+	title = "CI",
+	about = "Retry updates this demonstration's status; it runs no programs.",
+	view = tern.ui.col({
+		tern.ui.node("text", { key = "status", text = "failing" }),
+		tern.ui.node("badge", {
+			key = "retry", text = "Retry", actions = { click = "retry" },
+		}),
+	}),
+})
+tern.on("canvas_action", function(ev, cx)
+	if ev.act ~= "retry" then return false end
+	cx.canvas:set(ev.pane, { set = {
+		status = tern.ui.node("text", { key = "status", text = "passing" }),
+	} })
+	return true
+end)
+```
+
+A complete window-only package is in `docs/sdk/examples/canvas`. The hello fixture's `plugin.hello.canvas` command and `plugin-canvas` / `carly-canvas` goldens exercise both ownership paths. Headless `carly last` shows the queued Action request, also exposed as `state.carly.last_tool`.
 
 #### Window `cx`
 
@@ -320,22 +538,62 @@ A `cx` is valid only during the call that received it; a stored `cx` errors when
 
 Pane and tab ids are Lua numbers. A remote host's panes carry a host tag that Tern moves into lower bits for Lua so the id stays exact in a double; pass ids back unchanged and don't compare them across windows.
 
+- `cx.sessions:list()` / `:current()` expose session id, name, host, lock, note and tab count. `:create({name?, cwd?})` creates and shows a session on the current host; `:switch(id_or_name?)`, `:rename(id_or_name, name)`, `:close(id_or_name?)`, `:lock(id_or_name?)` and `:unlock(id_or_name?)` reuse normal session operations. Omission or `"@current"` selects the current session. Close is raw (no interactive confirmation/lock guard); the final session remains open and empty.
+- `cx.hosts:list()` / `:current()` expose identity chains, connection state/detail, RTT in milliseconds and session/pane ids. Desktop `:add("user@host:port")` returns an awaitable resolving to the connected host or failing on connection failure/disconnect. A new key waits for ordinary verification: inspect `detail.fingerprint`, independently verify it, then `:trust(host, fingerprint)` (or use the host dialog). `:switch(host)` shows its last session; `:terminal(host, {cwd?, command?})` opens a focused shell tab and returns its pane. Host specs accept slots, names, addresses, `"local"` and `"@current"`. `:disconnect(host)` also forgets the remote host, leaving its programs running; local disconnect errors.
 - `cx.session:panes() -> {PaneInfo}`, `:tabs() -> {TabInfo}` (`cwd` always a string, `""` when unknown), `:focused() -> pane?`, `:resolve(spec) -> pane?` (`spec`: an id, `"@focused"`, a title or a program name).
+- Desktop `cx.session:settle(pane, ms?) -> Awaitable<string>` waits for shell completion (OSC 133), or the deadline, and returns the terminal's last output lines. Default 30000 ms, maximum 120000; closing the pane fails the awaitable. Plugins use `:next(function(text, err, cx) … end)`; Carly uses `await(cx.session:settle(pane))`. This shares `send_input`'s output settling rules.
+- `cx.session:pane(id_or_spec) -> PaneInfo?` adds window-only `kind`, `tab`, `focused`, `floating`, `busy`, `at_prompt`, `running = {line, ms}`, `last = {line, status, took_ms}`, `exited`, `error`, `alert`, `url`, `path` and `block`; `:panes()` receives the same projection. `program`, `busy`, `at_prompt`, `running`, `last` and `exited` exist only for terminal/agent kinds; native and plugin blocks are never described as shells. Host `tern.pane.list` retains its original four fields. `tern.chrome.status` preserves its existing `StatusPaneInfo` backing-program and busy fields for every kind.
+- `cx.session:read(id_or_spec, opts?) -> BlockRead | string | nil` reads real window-side models without focus. `opts.as = "text"` renders compact text; the default is a table with `kind` and `info`. Terminals include TSP text, plugin blocks expose text, browsers expose URL/title/loading/history (no JavaScript), files include unsaved edits, and git/database/notebook/board/procs/profile/screen expose their current model. Unloaded data is marked loading/failed/not sampled, never invented.
+  - `terminal/agent`: `lines`, `more`, `surface`; `plugin`: `title`, `text` from main/dock/layer; `browser`: `url`, `title`, `loading`, `progress`, `error`, `back`, `forward`, `driven`.
+  - `file`: `path`, `host`, `file_kind`, `mode`, `dirty`, `load`, `first`, `total`, `lines`, `caret`, `selection`; nontext files expose `size`, `image` or `hex` facts.
+  - `git`: `root`, `ready`, `provisional`, `head`, `upstream`, `operation`, `staged`, `unstaged`, `conflicts`, `selection`, `open`, `commits`, `stashes`, `running`.
+  - `database`: `path`, `memory`, `phase`, `read_only`, `dirty`, `area`, `schema`, `browse`, `execute`. Query rows retain SQL NULL and distinguish uncached rows.
+  - `notebook`: `path`, `phase`, `kernel`, `dirty`, `active`, `cells` with capped source/outputs and execution count/state/tags.
+  - `board`: `path`, `phase`, `view`, `filter`, `hide_done`, `lanes` with complete/folded and cards with text/done/tags/due/subtasks/cursor.
+  - `procs`: `sampled`, `totals`, `sort`, `descending`, `tree`, `filter`, `rows`, `selected`; `profile`: `process`, `pid`, `take`, `show`, `samples`, `functions` (name/self/total), `focus`, `thread`, `query`; `screen`: `host`, `display`, `phase`, `failure`, `control`, `frame = {w, h}`.
+  - Capped row lists report `more` or `<list>_more`; supported ranges include `first`/`total`. Unsupported per-kind builds return only `kind`/`info`.
+  - SQL NULL cells and uncached whole-row slots are `tern.json.null`; a loaded row is a table even if every cell is NULL. Empty arrays retain the shared JSON array tag; absent object fields are omitted.
+- `cx.session:surface(id_or_spec, opts?) -> SurfaceTree | string | nil` reads the live surface (else newest retained inline one), with metadata and `main`/`dock`/`layer` TSP wire nodes `{id, k, p?, c?, more?}`; whole omitted regions contribute to top-level `more`. `opts.root` selects one node. `cx.session:view(id_or_spec, opts?)` returns the block's exposed accessibility subtree without ids or bounds; hidden/unmounted blocks return `nil`, never gain focus.
+- `cx.session:event(id_or_spec, ev)` sends a TSP event to its program for plugins and Carly, for example `{ev = "action", id = "main.button", act = "click"}`.
+- `cx.screen:displays()` awaits local display ids, names, pixel sizes, scale and primary status. `cx.screen:share(display_id, {how = "view"})` opens a screen pane (`"control"` also forwards input); nil or `"main"` chooses the primary display. `status(pane)` reads connection/frame/failure facts; `stop(pane)` closes it. Pane arguments accept ids or session resolve specs.
+- `cx.notebook:open(path) -> nb` opens a notebook beside the focused pane. `:cells(nb) -> {NotebookCell}` returns all cells in order with stable numeric `id`, `nbformat_id`, `kind`, complete `source`, execution `count`, `state`, and full `outputs` (streams, rich MIME bundles, results and error tracebacks). These cell ids are not row indices; they last while the loaded view lives.
+- `cx.notebook:run(nb, {cell = id})` or `:run(nb, {all = true}) -> Awaitable<{NotebookCell}>` runs cells on the existing Python kernel, starting it off the UI thread if needed, and resolves with their complete output snapshots in run order. Python exceptions remain error outputs. Already-running targets error; closed notebooks, replaced cells and kernel loss fail outstanding awaits. No execution timeout is imposed; input prompts are handled by the notebook UI. VM reset drops the await, not the user's kernel execution.
+- `cx.notebook:add(nb, {kind = "code"|"markdown"|"raw", source = text, after = id?}) -> cell` inserts undoably (default append; `after = 0` prepends). `:edit(nb, cell, source)` undoably replaces source while retaining outputs; it refuses queued/running cells. `:kernel_status(nb) -> NotebookKernel` returns status/interpreter/input/failure details; `:kernel_restart(nb) -> Awaitable<NotebookKernel>` restarts without confirmation and resolves when the new kernel is idle. Plugins use `:next(function(result, err, cx) … end)`; Carly uses `await`.
+- Desktop `cx.git` takes a repo descriptor, local path, pane id or pane spec (`"@focused"`). Every method returns an Awaitable: Carly uses `await(...)`, plugins `:next(function(result, err, cx) … end)`. `repo(target)` reports root/branch/head/upstream/ahead/behind/operation; `status(repo)` groups staged, unstaged and conflict files.
+- `cx.git:log(repo, {limit = 50, path = "src/main.rs"})` follows that file's HEAD history; without `path` it reads the git graph across refs. `diff(repo, {path?, staged?, rev?})` returns unified text: unstaged by default, index for `staged = true`, or a commit patch for `rev` (not both).
+- `cx.git:stage(repo, {"path"})`, `unstage`, `commit(repo, message, {amend?})`, `branches(repo)`, `checkout(repo, name, {detached?})`, `create_branch(repo, name, {at?})`, `stash_push(repo, {message?})`, `stash_pop(repo, {index = 0})` use the same configured engine as git blocks. Mutations share their serialized worker, undo journal and refresh; errors reject normally. Paths are literal and repo-relative; an empty path list changes nothing. `open(repo, {how = "tab"})` returns a git pane id.
+- Desktop `cx.db:open(path, {read_only = true}?) -> Awaitable<Database>` opens an existing local SQLite file on an ordered database worker, without opening a pane. Relative paths use the focused pane's cwd (home without one). The opaque numeric handle belongs to its Lua VM, which owns the connection until dropped. SQLite opens read-only by default; only explicit `{read_only = false}` permits `:exec(db, sql) -> Awaitable<tern.json.null>`. Writes autocommit unless SQL explicitly starts a transaction.
+- `cx.db:tables(db) -> Awaitable<{string}>` lists main's user tables and views in name order; `:schema(db, table) -> Awaitable<string>` returns stored CREATE SQL or fails for an unknown name. `:query(db, sql, {limit = 1000}?) -> Awaitable<{columns, rows}>` accepts one row-producing read-only statement, even on writable handles. The limit caps returned rows; zero returns column names only. Rows are positional arrays: NULL is `tern.json.null`, blobs are `{blob = {byte, ...}}`, integers outside the exact Luau number range are `{integer = decimal_string}`, and nonfinite reals are `{real = "inf"|"-inf"}`. All operations run off the UI thread; errors fail the awaitable. Plugins use `:next(function(result, err, cx) … end)` and Carly uses `await`.
+- Desktop `cx.board:open(path, {how = "beside"}) -> pane` opens or reveals a task board. `boards()` awaits open boards and task/Kanban Markdown files at local pane cwds and checkout roots. `read(path_or_pane, {rows = 500})` awaits the common board-reader lanes/cards; `from` selects the first lane, `more` reports omitted data. Relative paths use the focused local pane's cwd.
+- `cx.board:add(board, {lane = "Doing", text = "Ship", tags = {"release"}, due = "2026-10-05", subtasks = {"Review"}})` awaits a card id. `move(card_id, lane_title_or_id, {position = 1})`, `check(card_id, true)`, `edit(card_id, {text?, tags?, due?})`, `remove(card_id)` all await completion. Supplied metadata replaces that field only; `{tags = {}}` clears tags, `{due = false}` clears due. Positions are one-based, counted without the moved card; omitted means append. Done-lane movement/checking follows the board engine.
+- `cx.board:add_lane(board, {title = "Review", position?})`, `rename_lane(board, lane_title_or_id, title)` and `remove_lane(board, lane_title_or_id)` await their changes (adding returns a lane id; removing also removes its cards). Card/lane ids from `read` or `add` are opaque, stable across edits, invalid after file reload/reopen; duplicate lane titles require ids. Open boards use their live model, Undo, rendering and autosave; closed boards retain model identities and save atomically off the window thread. Plugins use `:next(function(result, err, cx) … end)`; Carly uses `await`.
+- `cx.browser:call(op) -> Awaitable<BrowserResult>` runs the same operations as `tern browser`. Plugins use `:next(function(result, err, cx) … end)`; Carly uses `await(cx.browser:call({op = "snapshot", block = pane}))`. Browser failures resolve as `{error = {kind, message}}`, successes as `{ok = answer}`; VM reset drops late answers.
+- Browser `snapshot` takes `root?` (stable ref or CSS selector), `depth?`, `nodes?` (400, maximum 3000), `mode? = "outline" | "text"` and `format? = "tree" | "text"`. It returns URL/title, the visible accessibility-like tree or text, omitted-node count and iframe list; passwords are masked. It does not enable Tern's driven-page/dialog policy, though native platform evaluation installs its driver delegate. `act` takes `action = "click" | "fill" | "press" | "select" | "check" | "uncheck" | "hover" | "scroll"`, `ref`, `text?`, `keys?` (chord or array), `dx?`, `dy?`; stale refs answer `not_found`. Carly can use every browser operation with ordinary window-plugin capabilities.
+- `cx.session:sessions() -> {SessionInfo}` lists `{id, name, current, locked, tabs}`; `:layout(tab) -> TabLayout?` reads `{tab, root, floats, zoomed, focus}`. `root` has `pane` at a leaf, or `{split = "right"|"down", ratio, [1], [2]}`; floats are `{pane, over, corner = "tl"|"tr"|"bl"|"br"}`.
+- `cx.session:find_tab(spec, session?) -> tab?` matches a one-based position or title words in that session (default current); `:find_session(spec) -> session?` matches id, exact name, then name ignoring case; `:tab_of(pane) -> tab?` includes floats.
+- `TabInfo` also supplies `session`, `color`, `position` (one-based) and `pane` (focused); these invalidate the chrome formatter cache when changed.
 - `cx.layout`:
-  - `:new_tab(launch?) -> pane?`
-  - `:split(target, dir, launch?) -> pane?` with `dir` one of `right|down|left|up`
-  - `:focus(pane)`, `:close(pane)`, `:move(pane, target, dir)`, `:resize(pane, dir, cells)` (negative shrinks)
-  - `:tab(spec) -> (tab?, err?)`: the workspace builder (below)
+  - `:new_tab(launch?, reveal?) -> pane?`, `:split(target, dir, launch?, reveal?) -> pane?`, `:tab(spec, reveal?) -> (tab?, err?)`
+  - `:focus(pane)`; `:close(pane)` uses raw session close and has no return for plugins and Carly.
+  - `:move(pane, target, dir|"swap", reveal?) -> boolean`; `:resize(pane, dir, cells) -> boolean` (negative shrinks)
+  - `:move_to_tab(pane, tab, reveal?) -> (boolean, why?)`, `:move_to_new_tab(pane, session?, reveal?) -> (tab?, why?)`
+  - `:float(pane, over?, corner?, reveal?) -> (boolean, why?)`; `:dock(pane, target?, dir?, reveal?) -> (boolean, why?)`. Float defaults to the leaf taking its old area; dock defaults to its original split, else beside its owner.
+  - `:even(tab)`, `:name_tab(tab, name?)` (nil/blank restores the pane label), `:color_tab(tab, color?)` (nil clears), `:order_tab(tab, position)` (one-based), `:rename_session(session, name) -> (boolean, why?)`
+  - `:snapshot() -> LayoutSnapshot`, `:restore(snapshot) -> (boolean, why?)`: trees, floats, names, colors and order, not programs. Restore refuses if blocks opened or closed since, or a saved session disappeared.
+  - `:arrange({session?, rest?, tabs}) -> ({TabArrangement}?, why?)`: one atomic regrouping. Each group is `{tab?, name?, color?, blocks = {id_or_spec, ...}, split? = "columns"|"rows"|"grid"}`; tab accepts an id or `find_tab` spec. Empty `blocks` is rename-only. Groups lead the tab list in order, reuse an explicit tab or the tab holding most of their blocks (ties: first), and close emptied tabs without ending programs. `rest = "keep"` (default) leaves unmentioned blocks; `"last"` collects them into a final **Other** tab. Unknown/duplicate/cross-host blocks refuse before any change. Results contain `{id, position, name, blocks}`; focus stays with the previously focused block.
+- `reveal = {focus = boolean}`: plugins and Carly share existing defaults (including `move` revealing; a default `split` changes its target tab's focus without switching tabs). Explicit true reveals the result; false preserves shown focus. `dir` is `right|down|left|up`; colors are the tab menu's red/orange/yellow/green/teal/blue/purple/pink.
 - `launch = {cwd?, command?, block?, args?}`: a shell (running `command` when set) or plugin block `block = "<plugin>.<kind>"`.
 - `cx:run(pane, text)`: types into a pane (end with `"\r"` to run).
-- `cx:open(target, how?)`: built-in open of a path or URL; routes don't run again.
-- `cx:new_block(kind, args?, how?) -> pane?`: on the window's current host; `nil` (no toast) when no Ready plugin there defines `kind`.
+- `cx:open(target, how?, reveal?)`: built-in open of a path or URL; plugin calls don't run routes again. Carly's context routes file opens with origin `carly` and URLs through `tern.route.link`.
+- `cx:new_block(kind, args?, how?, reveal?) -> pane?`: on the window's current host; `nil` (no toast) when no Ready plugin there defines `kind`.
 - `cx:command(id)`: runs a built-in command (built-in ids only; else ``unknown command `<id>` ``); overrides don't run again.
 - `cx:toast(level, text, sub?)`, `cx:copy(text)`.
 
 Layout changes replicate to other windows of the session; focus stays this window's own.
 
-**Workspaces.** `cx.layout:tab(spec)` builds a tab from a tree: `spec = {cwd?, name?, split?, launch?, [1] = spec, [2] = spec}`; `[1]` and `[2]` are the two sides of `split`, `cwd` is inherited downward, a leaf runs its `launch` (default: a shell). It returns the tab id (`nil` when the first leaf can't start, and no tab opens) and, when any pane couldn't start, a second value: an error string such as ``could not start block `<kind>` `` (several comma-separated; a command shows as `` `<command>` ``). A split whose new side can't start (an unknown block kind) is left out with its subtree while everything else is built and the tab named. Nothing is toasted: check the error (`local tab, err = cx.layout:tab(spec)`) and report it. Run it from `window_start` to open a workspace at launch.
+**Carly contexts.** Carly has ordinary loaded-window-plugin API capabilities, including revealing moves, raw closes, typing into any specified pane, every command/action, processes and network requests. Normal argument validation, lookup errors, operation failures and resource budgets still apply. The first layout mutation captures one per-turn snapshot; when the turn ends, a changed arrangement offers one **Carly rearranged your workspace · Undo** toast. A scoped context expires after its call (including each coroutine slice).
+
+**Workspaces.** `cx.layout:tab(spec)` builds a tab from a tree: `spec = {cwd?, name?, split?, ratio?, launch?, [1] = spec, [2] = spec}`; `[1]` and `[2]` are the two sides of `split`, `cwd` is inherited downward, a leaf runs its `launch` (default: a shell). It returns the tab id (`nil` when the first leaf can't start, and no tab opens) and, when any pane couldn't start, a second value: an error string such as ``could not start block `<kind>` `` (several comma-separated; a command shows as `` `<command>` ``). A split whose new side can't start (an unknown block kind) is left out with its subtree while everything else is built and the tab named. Nothing is toasted: check the error (`local tab, err = cx.layout:tab(spec)`) and report it. Run it from `window_start` to open a workspace at launch.
 
 ## 5. Lifecycle
 
@@ -358,6 +616,9 @@ Layout changes replicate to other windows of the session; focus stays this windo
 - A call over budget raises `tern: <hook> exceeded <n> ms`, and that hook stays disabled until the next reload.
 - Any handler error shows a toast "Plugin `<name>`: `<hook>` failed" with the error's first line beneath, and is logged; host errors go to the windows of the pane concerned. The plugin keeps running; only that call is lost.
 - Budgets catch accidents (a loop, a slow parse). Long work belongs in `tern.process.run` or a timer, never in a loop on the UI thread.
+- Reads are capped: `lines` defaults to 60 (maximum 2000), `rows` to 25 (500), tree `nodes` to 500 (5000), and text `max_chars` to 8000 (64000). File `from` is one-based; terminal `scrollback` defaults to true; tree `depth` defaults to all (maximum 64). Omission markers name the option that reads further. Native read work counts toward the same 50 ms window budget.
+- Carly's async callbacks have ordinary window-plugin API capabilities and receive a fresh scoped context.
+- Carly's separate VM has a 64 MiB memory limit, captures `print` output, and has no plugin registration members. Its coroutine slices preempt the root after 8 ms and fail non-yieldable work after 50 ms; the driver additionally enforces 1 s CPU per call and a 30 s default wall timeout (120 s maximum). A failed Carly call does not disable future calls. Plugin budgets and disable-on-trip behavior above are unchanged.
 
 ## 7. JIT
 

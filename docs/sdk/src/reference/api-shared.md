@@ -221,6 +221,43 @@ tern.timer(60000, tick)
 Timers do not repeat; reschedule from the callback. A reload drops every
 pending timer with its VM.
 
+### Awaitables and `tern.sleep`
+
+```lua
+type Awaitable<T> = {
+	kind: string,
+	id: number,
+	next: (self: Awaitable<T>, fn: (result: T?, err: string?, cx: WindowCx?) -> ()) -> (),
+}
+tern.sleep: (ms: number) -> Awaitable<nil>
+```
+
+An awaitable holds an async operation's VM-local identity and result.
+`a:next(fn)` queues `fn(result, err, cx?)` on the VM's owning thread as
+hook `await`, under the normal callback budget. On success `err` is nil;
+on failure `result` is nil and `err` is a string. Window callbacks receive
+a fresh `cx`. Callbacks registered after completion are still queued,
+never called inline. Multiple callbacks may observe the same result.
+
+`tern.sleep(ms)` resolves with nil after finite, nonnegative milliseconds.
+The owner schedules it alongside ordinary timers; it does not block the VM.
+
+```lua
+tern.sleep(100):next(function(_, err, cx)
+	if err then error(err) end
+	cx:toast("info", "Finished waiting")
+end)
+```
+
+Carly's `lua` calls use `await(a)` instead of callbacks. Her VM captures `print`,
+has a 64 MiB memory limit and exposes `loadstring`. `require("name")` loads a saved
+snippet; use `tern.fs.read` and `loadstring` for source from any path. Her
+environment, filesystem, process and network APIs have ordinary window-plugin
+capabilities, including in async callbacks. Relative filesystem paths resolve
+against her VM's working directory; plugin registration APIs remain unavailable.
+Normal argument validation, operation failures, deadlines and resource budgets
+still apply. Ordinary plugin globals and budgets are unchanged.
+
 ## Storage
 
 ### `tern.kv`
@@ -237,7 +274,11 @@ A persistent map of JSON values in `<data>/kv.json`.
 | `get(key)` | The value stored under `key`, converted from JSON, or `nil` |
 | `set(key, value)` | Stores `value`; `nil` (or `tern.json.null`) deletes the key. The whole file is rewritten atomically (temp file and rename), pretty-printed |
 
-`set` raises the JSON conversion errors listed under [JSON](#json), and
+A missing store is an empty map. Both `get` and `set` raise when the store
+cannot be read or contains invalid JSON; these failures do not silently
+return `nil` or overwrite it. The last successfully loaded cache is retained,
+but is not served as a successful fallback: the next call retries loading.
+`set` also raises the JSON conversion errors listed under [JSON](#json), and
 `tern.kv.set: <io error>` when the file cannot be written.
 
 Both halves and every window's window half share the one file. Each VM
@@ -254,7 +295,7 @@ tern.kv.set("runs", runs)
 ### `tern.fs`
 
 ```lua
-tern.fs.read: (path: string) -> string
+tern.fs.read: (path: string, max_bytes: number?) -> string
 tern.fs.write: (path: string, text: string) -> ()
 tern.fs.list: (path: string) -> { string }
 tern.fs.exists: (path: string) -> boolean
@@ -268,7 +309,7 @@ working directory; `~` is not expanded.
 
 | Function | Behavior | Raises |
 | --- | --- | --- |
-| `read(path)` | The file's bytes as a Lua string (not checked for UTF-8) | `tern.fs.read <path>: <error>` |
+| `read(path, max_bytes?)` | Raw bytes (not checked for UTF-8); an optional nonnegative integer byte bound requires a regular, non-symlink file | `tern.fs.read <path>: <error>` |
 | `write(path, text)` | Creates or truncates the file and writes `text`; parent directories must exist | `tern.fs.write <path>: <error>` |
 | `list(path)` | Entry names of a directory, sorted, as an array | `tern.fs.list <path>: <error>` |
 | `exists(path)` | Whether the path exists (follows symlinks) | never |
@@ -276,6 +317,18 @@ working directory; `~` is not expanded.
 | `remove(path)` | Removes a file or symlink, or a directory with everything in it | `tern.fs.remove <path>: <error>` |
 
 The path in the error is the resolved absolute path.
+
+Use `tern.fs.read(path, 64 * 1024)` for untrusted small files. With a bound,
+directories, FIFOs, devices, and final-component symlinks/reparse points
+are rejected. The opened handle is checked, not just an earlier path stat:
+replacement races cannot redirect a read into a blocking FIFO or device.
+An oversized file is rejected before its contents are allocated or read;
+growth after the check is detected with at most `max_bytes` buffered bytes
+and a one-byte probe. This is implemented on both Unix and Windows.
+Symlinks in ancestor directories are still resolved normally. Without the
+bound, `read` retains ordinary filesystem read semantics, including following
+symlinks and unbounded allocation. A bound is not a wall-clock deadline:
+regular-file reads on slow disks or network filesystems can still block.
 
 Every call blocks the context's thread. In the window context that is the UI
 thread under a 50 ms budget: keep reads small, and move large or slow work to
@@ -294,6 +347,7 @@ tern.fs.write(notes .. "/today.md", "# Today\n")
 ```lua
 tern.process.run: ((argv: { string }, opts: ProcessOptions?, cb: (result: ProcessResult, cx: WindowCx?) -> ()) -> ())
 	& ((argv: { string }, cb: (result: ProcessResult, cx: WindowCx?) -> ()) -> ())
+	& ((argv: { string }, opts: ProcessOptions?) -> Awaitable<ProcessResult>)
 
 type ProcessOptions = {
 	cwd: string?,
@@ -313,6 +367,12 @@ type ProcessResult = {
 Starts `argv[1]` with arguments `argv[2..]` directly (no shell), on this
 context's machine, and returns at once. When the process exits and its
 output is read, `cb` runs on the VM's thread as hook `process`.
+
+Without `cb`, `run(argv, opts?)` returns an `Awaitable<ProcessResult>`.
+Use `:next(function(result, err, cx) ... end)` in a plugin or
+`await(tern.process.run(argv, opts))` in Carly's `lua` tool. Spawn failures
+still raise at the call; process failures are represented by the result's
+status, not an await error.
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
@@ -367,6 +427,7 @@ end)
 ```lua
 tern.fetch: ((url: string, opts: FetchOptions?, cb: (result: FetchResult, cx: WindowCx?) -> ()) -> ())
 	& ((url: string, cb: (result: FetchResult, cx: WindowCx?) -> ()) -> ())
+	& ((url: string, opts: FetchOptions?) -> Awaitable<FetchResult>)
 
 type FetchOptions = {
 	method: string?,
@@ -385,11 +446,16 @@ type FetchResult = {
 ```
 
 Sends one HTTP/1.1 request from this context's machine, on its own thread,
-and returns nothing, at once. In the host context that is the session
+and returns at once (nothing with a callback, an awaitable without one).
+In the host context that is the session
 daemon's machine, so a remote host's plugins fetch from that host; in the
 window context it is the machine showing the window. When the whole response
 has been read, or the request failed, `cb` runs on the VM's thread as hook
 `fetch`. Unlike `tern.process.run`, it works on iOS.
+
+Without `cb`, `fetch(url, opts?)` returns an `Awaitable<FetchResult>`.
+Network errors still set `result.error`; malformed arguments still raise
+at the call. The callback forms retain their existing signatures and hooks.
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |

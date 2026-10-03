@@ -17,7 +17,9 @@ use std::{
 
 use mlua::{Function, Lua, Table, Value};
 
-use crate::vm::{Ready, State};
+use crate::vm::{Cap, Profile, Ready, State};
+
+pub(crate) mod awaitable;
 
 mod fetch;
 mod fs;
@@ -70,11 +72,19 @@ pub(crate) fn install(lua: &Lua, state: &Rc<State>) -> mlua::Result<Table> {
 	tern.set("runtime", runtime)?;
 
 	tern.set("now", lua.create_function(|_, ()| Ok(now_ms()))?)?;
-	tern.set("getenv", lua.create_function(|_, name: String| Ok(std::env::var(name).ok()))?)?;
+	let gate = Rc::clone(state);
+	tern.set(
+		"getenv",
+		lua.create_function(move |_, name: String| {
+			gate.check(Cap::Env)?;
+			Ok(std::env::var(name).ok())
+		})?,
+	)?;
 
 	log::install(lua, &tern, state)?;
 	json::install(lua, &tern)?;
 	timer::install(lua, &tern, state)?;
+	awaitable::install(lua, &tern, state)?;
 	kv::install(lua, &tern, state)?;
 	fs::install(lua, &tern, state)?;
 	process::install(lua, &tern, state)?;
@@ -90,18 +100,33 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 	let done = std::mem::take(&mut *state.finished.lock());
 	let mut ready = Vec::with_capacity(done.len());
 	for f in done {
-		let Some(func) = state.callbacks.borrow_mut().remove(&f.id) else {
-			continue;
-		};
+		let callback = state.callbacks.borrow_mut().remove(&f.id);
+		#[cfg(not(target_os = "ios"))]
+		if state.profile == Profile::Carly
+			&& let Outcome::Process(exit) = &f.outcome
+		{
+			state
+				.process_outcomes
+				.borrow_mut()
+				.push((f.id, exit.status == 0 && !exit.timed_out));
+		}
 		let (hook, result) = match &f.outcome {
 			#[cfg(not(target_os = "ios"))]
 			Outcome::Process(exit) => ("process", process::table(lua, exit)),
 			Outcome::Fetch(response) => ("fetch", fetch::table(lua, response)),
 		};
 		match result {
-			Ok(t) => ready.push((f.at, Ready { hook, func, args: vec![Value::Table(t)] })),
+			Ok(t) => match callback {
+				Some((func, scope)) => {
+					ready.push((f.at, Ready { hook, scope, func, args: vec![Value::Table(t)] }))
+				},
+				None => awaitable::settle(lua, state, f.id, Ok(Value::Table(t))),
+			},
 			Err(error) => {
 				tracing::warn!(plugin = state.id, hook, %error, "cannot hand a result to Lua");
+				if callback.is_none() {
+					awaitable::settle(lua, state, f.id, Err(error.to_string()));
+				}
 			},
 		}
 	}
@@ -117,10 +142,10 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 fn off_thread(
 	state: &State,
 	name: &str,
-	cb: Function,
+	id: u64,
+	cb: Option<Function>,
 	work: impl FnOnce() -> Outcome + Send + 'static,
 ) -> mlua::Result<()> {
-	let id = state.id();
 	let finished = Arc::clone(&state.finished);
 	let wake = Arc::clone(&state.wake);
 	thread::Builder::new()
@@ -135,18 +160,25 @@ fn off_thread(
 		.map_err(mlua::Error::external)?;
 	// Only the VM's thread drains `finished`, so registering after the
 	// spawn cannot miss the outcome.
-	state.callbacks.borrow_mut().insert(id, cb);
+	if let Some(cb) = cb {
+		state
+			.callbacks
+			.borrow_mut()
+			.insert(id, (cb, state.callback_scope.get()));
+	}
 	Ok(())
 }
 
-/// The `opts?, cb` after the first argument of `tern.process.run` and
-/// `tern.fetch`: `(cb)`, `(opts, cb)` or `(nil, cb)`; `None` for any other
-/// shape.
-fn opts_and_callback(opts: Value, cb: Option<Function>) -> Option<(Option<Table>, Function)> {
+/// Optional options and callback of a process or fetch call; rejects other
+/// shapes.
+fn opts_and_callback(
+	opts: Value,
+	cb: Option<Function>,
+) -> Option<(Option<Table>, Option<Function>)> {
 	match (opts, cb) {
-		(Value::Function(cb), None) => Some((None, cb)),
-		(Value::Table(opts), Some(cb)) => Some((Some(opts), cb)),
-		(Value::Nil, Some(cb)) => Some((None, cb)),
+		(Value::Function(cb), None) => Some((None, Some(cb))),
+		(Value::Table(opts), cb) => Some((Some(opts), cb)),
+		(Value::Nil, cb) => Some((None, cb)),
 		_ => None,
 	}
 }

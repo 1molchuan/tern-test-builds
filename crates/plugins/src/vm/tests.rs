@@ -17,6 +17,10 @@ struct Fixture {
 }
 
 fn fixture(files: &[(&str, &str)]) -> Fixture {
+	fixture_profile(files, Profile::Plugin)
+}
+
+fn fixture_profile(files: &[(&str, &str)], profile: Profile) -> Fixture {
 	let tmp = tempfile::tempdir().unwrap();
 	let dir = tmp.path().join("plugin");
 	fs::create_dir_all(&dir).unwrap();
@@ -41,9 +45,10 @@ fn fixture(files: &[(&str, &str)]) -> Fixture {
 	let counter = Arc::clone(&wakes);
 	let vm = Vm::new(Setup {
 		context: Context::Host,
-		package: &package,
-		data:    tmp.path().join("data/test"),
-		wake:    Arc::new(move || {
+		owner: Owner::from(&package),
+		profile,
+		data: tmp.path().join("data/test"),
+		wake: Arc::new(move || {
 			counter.fetch_add(1, Ordering::SeqCst);
 		}),
 	})
@@ -314,7 +319,7 @@ fn fetch_results_surface_through_ready() {
 		"tern.fetch('/relative', function() end)",
 		"tern.fetch('http://example.com/', {method = 'NO PE'}, function() end)",
 		"tern.fetch('http://example.com/', {headers = {['bad name'] = 'x'}}, function() end)",
-		"tern.fetch('http://example.com/', {})",
+		"tern.fetch('http://example.com/', false)",
 	] {
 		let failure = eval::<()>(&f.vm, call).unwrap_err();
 		assert!(failure.message.contains("tern.fetch"), "{call}: {failure:?}");
@@ -377,6 +382,344 @@ fn kv_and_fs() {
 	let kv: serde_json::Value =
 		serde_json::from_slice(&fs::read(data.join("kv.json")).unwrap()).unwrap();
 	assert_eq!(kv, serde_json::json!({"count": 3, "list": []}));
+}
+
+#[test]
+fn carly_profile_captures_prints_and_executes_external_source() {
+	let f = fixture_profile(&[("snippet.luau", "return 42")], Profile::Carly);
+	let outside = f._tmp.path().join("outside.luau");
+	fs::write(&outside, "return 9").unwrap();
+	let path = serde_json::to_string(&outside.to_string_lossy()).unwrap();
+	let code = format!(
+		r#"
+		assert(type(loadstring) == "function")
+		assert(tern.command == nil and tern.bind == nil and tern.override == nil)
+		assert(tern.route == nil and tern.chrome == nil and tern.css == nil and tern.on == nil)
+		print("hello", 42, true, nil)
+		assert(require("snippet") == 42)
+		assert(loadstring(tern.fs.read({path}))() == 9)
+		persistent = (persistent or 0) + 1
+		return persistent
+	"#
+	);
+	let slice = || Slice { soft: Duration::from_millis(100), hard: Duration::from_secs(1) };
+	let thread = f.vm.load("lua#1", &code).unwrap();
+	let resumed = f.vm.resume(&thread, MultiValue::new(), slice());
+	assert!(matches!(&resumed, Step::Done(_)), "{resumed:?}");
+	assert_eq!(f.vm.take_prints(), "hello\t42\ttrue\tnil\n");
+	assert!(f.vm.take_prints().is_empty());
+	let thread = f.vm.load("lua#2", "return persistent + 1").unwrap();
+	let Step::Done(values) = f.vm.resume(&thread, MultiValue::new(), slice()) else {
+		panic!("second chunk failed");
+	};
+	assert!(matches!(values.front(), Some(Value::Integer(2))));
+	let plugin = fixture(&[]);
+	assert!(eval::<bool>(&plugin.vm, "return type(loadstring) == 'function'").unwrap());
+	assert!(plugin.vm.take_prints().is_empty());
+	let failure = eval::<()>(&f.vm, "local s = string.rep('x', 70 * 1024 * 1024)").unwrap_err();
+	assert!(failure.message.to_lowercase().contains("memory"), "{failure}");
+}
+
+#[test]
+fn slices_preempt_roots_and_interrupt_nested_coroutines() {
+	let f = fixture_profile(&[], Profile::Carly);
+	let yielding = f
+		.vm
+		.load("lua#yield", "local n = coroutine.yield(9); return n + 1")
+		.unwrap();
+	assert!(matches!(
+		f.vm.resume(&yielding, MultiValue::new(), Slice {
+			soft: Duration::from_millis(10),
+			hard: Duration::from_millis(50),
+		}),
+		Step::Yielded(_)
+	));
+	let Step::Done(result) =
+		f.vm
+			.resume(&yielding, MultiValue::from_vec(vec![Value::Integer(9)]), Slice {
+				soft: Duration::from_millis(10),
+				hard: Duration::from_millis(50),
+			})
+	else {
+		panic!("explicit yield did not resume");
+	};
+	assert!(matches!(result.front(), Some(Value::Integer(10))));
+	let thread = f.vm.load("lua#spin", "while true do end").unwrap();
+	assert!(matches!(
+		f.vm.resume(&thread, MultiValue::new(), Slice {
+			soft: Duration::from_millis(2),
+			hard: Duration::from_millis(50),
+		}),
+		Step::Preempted
+	));
+	// A user coroutine must not yield as if it were the driver's root.
+	let nested = f
+		.vm
+		.load(
+			"lua#nested",
+			r#"
+		local co = coroutine.create(function() while true do end end)
+		local ok, err = coroutine.resume(co)
+		if not ok then error(err) end
+	"#,
+		)
+		.unwrap();
+	let Step::Failed(error) = f.vm.resume(&nested, MultiValue::new(), Slice {
+		soft: Duration::from_millis(2),
+		hard: Duration::from_millis(10),
+	}) else {
+		panic!("nested coroutine escaped the hard budget");
+	};
+	assert!(error.contains("hard slice budget of 10 ms"), "{error}");
+	let hard = f.vm.load("lua#hard", "while true do end").unwrap();
+	assert!(matches!(
+		f.vm.resume(&hard, MultiValue::new(), Slice {
+			soft: Duration::from_secs(1),
+			hard: Duration::ZERO,
+		}),
+		Step::Failed(_)
+	));
+	let next = f.vm.load("lua#next", "return 7").unwrap();
+	assert!(matches!(
+		f.vm.resume(&next, MultiValue::new(), Slice {
+			soft: Duration::from_millis(10),
+			hard: Duration::from_millis(50),
+		}),
+		Step::Done(_)
+	));
+}
+
+#[test]
+fn gates_refuse_each_capability_before_side_effects() {
+	let f = fixture(&[]);
+	let seen = Rc::new(RefCell::new(Vec::new()));
+	let checked = Rc::clone(&seen);
+	f.vm.set_gate(Some(Rc::new(move |cap| {
+		checked.borrow_mut().push(cap);
+		Err(mlua::Error::runtime("refused by test gate"))
+	})));
+	for (code, cap) in [
+		("tern.process.run({'sh', '-c', 'exit 0'})", Cap::Process),
+		("tern.fetch('http://127.0.0.1/')", Cap::Fetch),
+		("tern.getenv('PATH')", Cap::Env),
+		("tern.fs.write('blocked', 'text')", Cap::FsWrite),
+		("tern.fs.mkdir('blocked')", Cap::FsWrite),
+		("tern.fs.remove('blocked')", Cap::FsWrite),
+	] {
+		let error = eval::<()>(&f.vm, code).unwrap_err();
+		assert!(error.message.contains("refused by test gate"), "{error}");
+		assert_eq!(seen.borrow().last(), Some(&cap));
+	}
+	assert!(!f.dir.join("blocked").exists());
+	assert!(eval::<bool>(&f.vm, "return tern.fs.exists('.')").unwrap());
+	f.vm.set_gate(None);
+	assert_eq!(
+		eval::<Option<String>>(&f.vm, "return tern.getenv('PATH')").unwrap(),
+		std::env::var("PATH").ok()
+	);
+}
+
+#[test]
+fn write_root_blocks_traversal_and_allows_new_descendants() {
+	let f = fixture(&[]);
+	let root = f.dir.join("workspace");
+	fs::create_dir(&root).unwrap();
+	f.vm.set_write_root(Some(root));
+	eval::<()>(&f.vm, "tern.fs.mkdir('workspace/a'); tern.fs.write('workspace/a/file', 'ok')")
+		.unwrap();
+	for code in [
+		"tern.fs.write('outside', 'bad')",
+		"tern.fs.mkdir('workspace/../outside')",
+		"tern.fs.remove('workspace/../snippet')",
+	] {
+		assert!(eval::<()>(&f.vm, code).is_err(), "{code}");
+	}
+	assert_eq!(fs::read_to_string(f.dir.join("workspace/a/file")).unwrap(), "ok");
+}
+
+#[cfg(unix)]
+#[test]
+fn carly_modules_and_writes_refuse_symlink_escapes() {
+	use std::os::unix::fs::symlink;
+	let f = fixture_profile(&[], Profile::Carly);
+	let outside = f._tmp.path().join("outside");
+	fs::create_dir(&outside).unwrap();
+	fs::write(outside.join("module.luau"), "return 99").unwrap();
+	symlink(&outside, f.dir.join("escape")).unwrap();
+	f.vm.set_write_root(Some(f.dir.clone()));
+	assert!(eval::<()>(&f.vm, "tern.fs.write('escape/file', 'bad')").is_err());
+	assert!(eval::<()>(&f.vm, "tern.fs.mkdir('escape/new')").is_err());
+	assert!(eval::<()>(&f.vm, "tern.fs.remove('escape/module.luau')").is_err());
+	assert!(eval::<Value>(&f.vm, "return require('./escape/module')").is_err());
+}
+
+#[test]
+fn awaitable_outcomes_are_taken_once_and_callbacks_use_ready() {
+	let f = fixture(&[]);
+	let value = f.vm.hold("window").unwrap();
+	let id = value.borrow::<Awaitable>().unwrap().id;
+	f.vm.lua().globals().set("a", value).unwrap();
+	eval::<()>(&f.vm, "a:next(function(result, err) answer = result; failure = err end)").unwrap();
+	assert!(f.vm.outcome(id).is_none());
+	f.vm.settle(id, Ok(Value::Integer(42)));
+	f.vm.settle(id, Err("ignored second settlement".into()));
+	let ready = f.vm.ready();
+	assert_eq!(ready.len(), 1);
+	assert_eq!(ready[0].hook, "await");
+	assert_eq!(ready[0].args.len(), 2);
+	ready[0]
+		.func
+		.call::<()>(MultiValue::from_vec(ready[0].args.clone()))
+		.unwrap();
+	assert_eq!(eval::<i64>(&f.vm, "return answer").unwrap(), 42);
+	assert!(matches!(f.vm.outcome(id), Some(Ok(Value::Integer(42)))));
+	assert!(f.vm.outcome(id).is_none());
+	let a = Awaitable::hold(f.vm.lua(), "window").unwrap();
+	let id = a.borrow::<Awaitable>().unwrap().id;
+	f.vm.lua().globals().set("a", a).unwrap();
+	Awaitable::settle(f.vm.lua(), id, Err("failed operation".into()));
+	eval::<()>(&f.vm, "a:next(function(result, err) answer = result; failure = err end)").unwrap();
+	let ready = f.vm.ready();
+	ready[0]
+		.func
+		.call::<()>(MultiValue::from_vec(ready[0].args.clone()))
+		.unwrap();
+	assert_eq!(eval::<String>(&f.vm, "return failure").unwrap(), "failed operation");
+	assert!(eval::<bool>(&f.vm, "return answer == nil").unwrap());
+}
+
+#[test]
+fn callbacks_keep_their_registration_policy_scope() {
+	let f = fixture_profile(&[], Profile::Carly);
+	f.vm.set_callback_scope(11);
+	eval::<()>(&f.vm, "tern.timer(0, function() end)").unwrap();
+	let a = f.vm.hold("window").unwrap();
+	let id = a.borrow::<Awaitable>().unwrap().id;
+	f.vm.lua().globals().set("a", a).unwrap();
+	eval::<()>(&f.vm, "a:next(function() end)").unwrap();
+	f.vm.set_callback_scope(22);
+	eval::<()>(&f.vm, "a:next(function() end)").unwrap();
+	f.vm.set_callback_scope(33);
+	f.vm.settle(id, Ok(Value::Nil));
+	let ready = f.vm.ready();
+	let mut scopes: Vec<_> = ready.iter().map(|r| (r.hook, r.scope)).collect();
+	scopes.sort();
+	assert_eq!(scopes, vec![("await", 11), ("await", 22), ("timer", 11)]);
+	// Late subscribers use the policy at subscription, not completion.
+	eval::<()>(&f.vm, "a:next(function() end)").unwrap();
+	f.vm.set_callback_scope(44);
+	assert_eq!(f.vm.ready()[0].scope, 33);
+}
+
+#[cfg(unix)]
+#[test]
+fn process_callbacks_keep_their_registration_policy_scope() {
+	let f = fixture_profile(&[], Profile::Carly);
+	f.vm.set_callback_scope(11);
+	eval::<()>(&f.vm, "tern.process.run({'sh', '-c', 'exit 0'}, function() end)").unwrap();
+	f.vm.set_callback_scope(22);
+	let deadline = Instant::now() + Duration::from_secs(5);
+	let ready = loop {
+		let ready = f.vm.ready();
+		if !ready.is_empty() {
+			break ready;
+		}
+		assert!(Instant::now() < deadline, "process callback never arrived");
+		thread::sleep(Duration::from_millis(5));
+	};
+	assert_eq!(ready[0].hook, "process");
+	assert_eq!(ready[0].scope, 11);
+}
+
+#[test]
+fn sleep_settles_on_the_owner_clock() {
+	let f = fixture(&[]);
+	let a: AnyUserData = eval(&f.vm, "return tern.sleep(0)").unwrap();
+	let id = a.borrow::<Awaitable>().unwrap().id;
+	assert!(f.vm.next_deadline().is_some());
+	assert!(f.vm.ready().is_empty());
+	assert!(matches!(f.vm.outcome(id), Some(Ok(Value::Nil))));
+	assert!(f.vm.next_deadline().is_none());
+	eval::<()>(&f.vm, "tern.sleep(0):next(function() slept = true end)").unwrap();
+	f.vm.lua().gc_collect().unwrap();
+	let ready = f.vm.ready();
+	assert_eq!(ready.len(), 1);
+	ready[0]
+		.func
+		.call::<()>(MultiValue::from_vec(ready[0].args.clone()))
+		.unwrap();
+	assert!(eval::<bool>(&f.vm, "return slept").unwrap());
+	for code in ["tern.sleep(-1)", "tern.sleep(math.huge)", "tern.sleep(0/0)"] {
+		assert!(eval::<Value>(&f.vm, code).is_err());
+	}
+}
+
+#[cfg(unix)]
+#[test]
+fn process_without_callback_settles_an_awaitable() {
+	let f = fixture_profile(&[], Profile::Carly);
+	let a: AnyUserData =
+		eval(&f.vm, "return tern.process.run({'sh', '-c', 'printf done'})").unwrap();
+	let id = a.borrow::<Awaitable>().unwrap().id;
+	let starts = f.vm.take_processes();
+	assert_eq!(starts, vec![(id, vec!["sh".into(), "-c".into(), "printf done".into()])]);
+	let deadline = Instant::now() + Duration::from_secs(5);
+	let result = loop {
+		assert!(f.vm.ready().is_empty());
+		if let Some(result) = f.vm.outcome(id) {
+			break result.unwrap();
+		}
+		assert!(Instant::now() < deadline, "process awaitable never settled");
+		thread::sleep(Duration::from_millis(5));
+	};
+	let Value::Table(result) = result else {
+		panic!("expected process result");
+	};
+	assert_eq!(result.get::<String>("stdout").unwrap(), "done");
+	assert_eq!(result.get::<i32>("status").unwrap(), 0);
+	assert_eq!(f.vm.take_process_outcomes(), vec![(id, true)]);
+	assert!(f.vm.outcome(id).is_none());
+}
+
+#[test]
+fn fetch_without_callback_settles_an_awaitable() {
+	use std::{io::Write, net::TcpListener};
+	let server = TcpListener::bind("127.0.0.1:0").unwrap();
+	let url = format!("http://{}/", server.local_addr().unwrap());
+	let worker = thread::spawn(move || {
+		let (mut stream, _) = server.accept().unwrap();
+		use std::io::{BufRead, BufReader};
+		let mut reader = BufReader::new(stream.try_clone().unwrap());
+		loop {
+			let mut line = String::new();
+			reader.read_line(&mut line).unwrap();
+			if line == "\r\n" {
+				break;
+			}
+		}
+		stream
+			.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+			.unwrap();
+	});
+	let f = fixture(&[]);
+	f.vm.lua().globals().set("url", url).unwrap();
+	let a: AnyUserData = eval(&f.vm, "return tern.fetch(url, {})").unwrap();
+	let id = a.borrow::<Awaitable>().unwrap().id;
+	let deadline = Instant::now() + Duration::from_secs(5);
+	let result = loop {
+		assert!(f.vm.ready().is_empty());
+		if let Some(result) = f.vm.outcome(id) {
+			break result.unwrap();
+		}
+		assert!(Instant::now() < deadline, "fetch awaitable never settled");
+		thread::sleep(Duration::from_millis(5));
+	};
+	let Value::Table(result) = result else {
+		panic!("expected fetch result");
+	};
+	assert_eq!(result.get::<String>("body").unwrap(), "ok");
+	assert_eq!(result.get::<u16>("status").unwrap(), 200);
+	worker.join().unwrap();
 }
 
 #[test]

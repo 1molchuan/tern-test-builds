@@ -18,7 +18,7 @@ use ureq::{
 };
 
 use super::Outcome;
-use crate::vm::State;
+use crate::vm::{Awaitable, Cap, State};
 
 /// Most response body bytes; a longer body fails the request.
 const CAP: u64 = 16 << 20;
@@ -55,14 +55,25 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 	let agent = OnceCell::new();
 	tern.set(
 		"fetch",
-		lua.create_function(move |_, (url, opts, cb): (String, Value, Option<Function>)| {
+		lua.create_function(move |lua, (url, opts, cb): (String, Value, Option<Function>)| {
+			state.check(Cap::Fetch)?;
 			let (opts, cb) = super::opts_and_callback(opts, cb)
 				.ok_or_else(|| mlua::Error::runtime("tern.fetch(url, opts?, cb): bad arguments"))?;
 			let out = outgoing(&url, opts.as_ref())?;
 			let agent = agent.get_or_init(http_agent).clone();
-			super::off_thread(&state, "tern-plugin-fetch", cb, move || {
+			let value = if cb.is_none() {
+				Some(super::awaitable::hold(lua, &state, "fetch")?)
+			} else {
+				None
+			};
+			let id = match &value {
+				Some(value) => value.borrow::<Awaitable>()?.id,
+				None => state.id(),
+			};
+			super::off_thread(&state, "tern-plugin-fetch", id, cb, move || {
 				Outcome::Fetch(send(&agent, out))
-			})
+			})?;
+			Ok(value.map_or(Value::Nil, Value::UserData))
 		})?,
 	)
 }

@@ -1,12 +1,14 @@
-//! One plugin's Luau VM for one context: sandboxed (`Lua::sandbox`),
-//! memory-limited, interrupted at a per-call deadline, with a `require`
-//! confined to the plugin directory and the shared `tern` API installed.
+//! One owner's Luau VM for one context: sandboxed (`Lua::sandbox`),
+//! memory-limited, interrupted at a per-call deadline, with `require` confined
+//! to its module directory and the shared `tern` API installed.
 //!
-//! Every entry into Lua goes through [`Vm::call`], which sets the call's
+//! Plugin entries go through [`Vm::call`], which sets the call's
 //! budget; a call that runs past it errors with `tern: <hook> exceeded <n>
 //! ms`, and its hook stays disabled until the VM is dropped. Timer, process
 //! and fetch callbacks never run on other threads: they surface through
 //! [`Vm::ready`] and the owner runs each under [`Vm::call`].
+//! Carly chunks use persistent globals and sliced root coroutines instead;
+//! async operations share awaitable results with ordinary plugin callbacks.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -19,8 +21,9 @@ use std::{
 };
 
 use mlua::{
-	Function, Lua, MultiValue, Table, Value, VmState,
+	AnyUserData, Function, Lua, MultiValue, Table, Thread, Value, VmState,
 	luau::{NavigateError, Require},
+	thread::ThreadStatus,
 };
 use parking_lot::Mutex;
 
@@ -32,6 +35,8 @@ use crate::{
 /// Wakes a VM's owner when a timer, process or fetch callback may be ready
 /// (called from any thread).
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+pub use crate::api::awaitable::Awaitable;
 
 /// Most memory one VM may allocate.
 const MEMORY_LIMIT: usize = 256 << 20;
@@ -67,12 +72,81 @@ impl Context {
 	}
 }
 
+/// Identity and module root of a VM's owner.
+pub struct Owner {
+	/// Stable owner id.
+	pub id:   String,
+	/// Display name for logs.
+	pub name: String,
+	/// Directory containing its modules.
+	pub dir:  PathBuf,
+}
+
+impl From<&Package> for Owner {
+	fn from(package: &Package) -> Self {
+		Self {
+			id:   package.id().to_owned(),
+			name: package.manifest.name.clone(),
+			dir:  package.dir.clone(),
+		}
+	}
+}
+
+/// Which runtime permissions and resource limits a VM installs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+	/// Existing trusted plugin behavior.
+	Plugin,
+	/// Assistant scratch space without dynamic code loading or registrations.
+	Carly,
+}
+
+/// A shared API capability checked before its side effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cap {
+	/// Launch a process.
+	Process,
+	/// Write, remove or create files.
+	FsWrite,
+	/// Make a network request.
+	Fetch,
+	/// Read the process environment.
+	Env,
+}
+
+/// The owner's policy check, absent for ordinary plugins.
+pub type Gate = Rc<dyn Fn(Cap) -> mlua::Result<()>>;
+
+/// Soft preemption and hard interruption budgets for one coroutine slice.
+#[derive(Clone, Copy, Debug)]
+pub struct Slice {
+	/// When the root coroutine should yield.
+	pub soft: Duration,
+	/// When even non-yieldable work must fail.
+	pub hard: Duration,
+}
+
+/// The result of resuming a call's root coroutine.
+#[derive(Debug)]
+pub enum Step {
+	/// The chunk returned these values.
+	Done(MultiValue),
+	/// The chunk explicitly yielded these values.
+	Yielded(MultiValue),
+	/// The soft slice budget suspended the chunk.
+	Preempted,
+	/// The chunk failed, with its traceback.
+	Failed(String),
+}
+
 /// What a VM is created for.
-pub struct Setup<'a> {
+pub struct Setup {
 	/// The context it runs.
 	pub context: Context,
-	/// The plugin.
-	pub package: &'a Package,
+	/// Identity and module root.
+	pub owner:   Owner,
+	/// Permissions and memory budget.
+	pub profile: Profile,
 	/// The plugin's data directory (`TERN_PLUGIN_DATA`), created when missing.
 	pub data:    PathBuf,
 	/// Called when a timer, process or fetch callback may be ready.
@@ -118,16 +192,18 @@ impl fmt::Display for Failure {
 	}
 }
 
-/// A callback whose time came: `hook` is `"timer"`, `"process"` or
-/// `"fetch"`; call `func` with `args` (window owners append a fresh `cx`).
+/// A due timer, process, fetch or await callback; window owners append a fresh
+/// `cx`.
 #[derive(Debug)]
 pub struct Ready {
-	/// `"timer"`, `"process"` or `"fetch"`.
-	pub hook: &'static str,
+	/// `"timer"`, `"process"`, `"fetch"` or `"await"`.
+	pub hook:  &'static str,
+	/// Owner-assigned policy scope captured when the callback was registered.
+	pub scope: u64,
 	/// The plugin's callback.
-	pub func: Function,
+	pub func:  Function,
 	/// Its arguments.
-	pub args: Vec<Value>,
+	pub args:  Vec<Value>,
 }
 
 /// One plugin's Luau VM for one context: sandboxed, memory-limited, with
@@ -156,39 +232,71 @@ struct Frame {
 	owner:    bool,
 }
 
+/// The active root coroutine's slice deadlines.
+struct Slicing {
+	thread: Thread,
+	soft:   Instant,
+	hard:   Instant,
+	ms:     u128,
+}
+
 /// What the VM and the `tern` API's callbacks share.
 pub(crate) struct State {
 	/// The context the VM runs.
-	pub(crate) context:   Context,
+	pub(crate) context: Context,
+	/// Owner-assigned scope captured by newly registered callbacks.
+	pub(crate) callback_scope: Cell<u64>,
+	/// Profile selecting assistant-only observers.
+	pub(crate) profile: Profile,
+	/// The owner's capability gate.
+	gate: RefCell<Option<Gate>>,
+	/// Optional filesystem write confinement.
+	write_root: RefCell<Option<PathBuf>>,
+	/// Captured assistant prints.
+	prints: RefCell<String>,
+	/// Active coroutine slice.
+	slicing: RefCell<Option<Slicing>>,
+	/// Whether an interrupt requested a root yield.
+	preempted: Cell<bool>,
+	/// Awaitables waiting for or holding a result.
+	pub(crate) awaits: RefCell<HashMap<u64, api::awaitable::Pending>>,
+	/// Await callbacks queued for the owner.
+	pub(crate) await_ready: RefCell<Vec<(Instant, Ready)>>,
+	/// Sleep awaitables and their deadlines.
+	pub(crate) sleeps: RefCell<Vec<(u64, Instant)>>,
+	/// Assistant processes launched, for owner-side chips.
+	pub(crate) processes: RefCell<Vec<(u64, Vec<String>)>>,
+	/// Finished assistant processes and their success flags.
+	pub(crate) process_outcomes: RefCell<Vec<(u64, bool)>>,
 	/// The plugin id.
-	pub(crate) id:        String,
+	pub(crate) id: String,
 	/// The plugin name.
-	pub(crate) name:      String,
+	pub(crate) name: String,
 	/// The package directory (absolute).
-	pub(crate) dir:       PathBuf,
+	pub(crate) dir: PathBuf,
 	/// The data directory.
-	pub(crate) data:      PathBuf,
+	pub(crate) data: PathBuf,
 	/// Wakes the owner.
-	pub(crate) wake:      Wake,
+	pub(crate) wake: Wake,
 	/// Whether native code generation is active.
-	pub(crate) jit:       bool,
+	pub(crate) jit: bool,
 	/// Budgets of the running calls, innermost last.
-	frames:               RefCell<Vec<Frame>>,
+	frames: RefCell<Vec<Frame>>,
 	/// Whether the innermost owning call ran out (every interrupt errors
 	/// until it returns).
-	tripped:              Cell<bool>,
+	tripped: Cell<bool>,
 	/// Hooks that ran out of budget.
-	disabled:             RefCell<HashSet<String>>,
+	disabled: RefCell<HashSet<String>>,
 	/// Next timer or callback id.
-	next_id:              Cell<u64>,
+	next_id: Cell<u64>,
 	/// Pending timers.
-	pub(crate) timers:    RefCell<Vec<Timer>>,
+	pub(crate) timers: RefCell<Vec<Timer>>,
 	/// Callbacks of running processes and requests, by id.
-	pub(crate) callbacks: RefCell<HashMap<u64, Function>>,
+	pub(crate) callbacks: RefCell<HashMap<u64, (Function, u64)>>,
 	/// Processes and requests that ended on their threads.
-	pub(crate) finished:  Arc<Mutex<Vec<Finished>>>,
+	pub(crate) finished: Arc<Mutex<Vec<Finished>>>,
 	/// `kv.json` as this VM last read or wrote it.
-	pub(crate) kv:        RefCell<crate::api::kv::Cache>,
+	pub(crate) kv: RefCell<crate::api::kv::Cache>,
 }
 
 impl State {
@@ -204,8 +312,68 @@ impl State {
 		self.dir.join(path)
 	}
 
+	/// Checks the current owner's policy before a side effect.
+	pub(crate) fn check(&self, cap: Cap) -> mlua::Result<()> {
+		if let Some(gate) = self.gate.borrow().as_ref() {
+			gate(cap)?;
+		}
+		Ok(())
+	}
+
+	/// Resolves a write and rejects escaping a configured root, including
+	/// symlinks.
+	pub(crate) fn write_path(&self, path: &str) -> mlua::Result<PathBuf> {
+		self.check(Cap::FsWrite)?;
+		let path = self.resolve(path);
+		if let Some(root) = self.write_root.borrow().as_ref() {
+			let canonical_root = root.canonicalize().map_err(mlua::Error::external)?;
+			// Canonicalize the existing ancestor; missing descendants cannot
+			// contain symlinks.
+			let mut ancestor = path.as_path();
+			let mut missing = Vec::new();
+			loop {
+				match std::fs::symlink_metadata(ancestor) {
+					Ok(_) => break,
+					Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+						missing.push(
+							ancestor
+								.file_name()
+								.ok_or_else(|| mlua::Error::runtime("tern.fs: invalid write path"))?,
+						);
+						ancestor = ancestor
+							.parent()
+							.ok_or_else(|| mlua::Error::runtime("tern.fs: invalid write path"))?;
+					},
+					Err(error) => return Err(mlua::Error::external(error)),
+				}
+			}
+			let mut resolved = ancestor.canonicalize().map_err(mlua::Error::external)?;
+			for part in missing.into_iter().rev() {
+				resolved.push(part);
+			}
+			if !normalize(&resolved).starts_with(&canonical_root) {
+				return Err(mlua::Error::runtime("tern.fs: write outside the allowed workspace"));
+			}
+		}
+		Ok(path)
+	}
+
 	/// The interrupt: errors once the innermost deadline passed.
-	fn interrupt(&self) -> mlua::Result<VmState> {
+	fn interrupt(&self, lua: &Lua) -> mlua::Result<VmState> {
+		if let Some(slice) = self.slicing.borrow().as_ref() {
+			let now = Instant::now();
+			if self.tripped.get() || now >= slice.hard {
+				self.tripped.set(true);
+				return Err(mlua::Error::runtime(format!(
+					"tern: lua exceeded hard slice budget of {} ms",
+					slice.ms
+				)));
+			}
+			if now >= slice.soft && lua.current_thread() == slice.thread {
+				self.preempted.set(true);
+				return Ok(VmState::Yield);
+			}
+		}
 		let frames = self.frames.borrow();
 		let Some(top) = frames.last() else {
 			return Ok(VmState::Continue);
@@ -223,17 +391,29 @@ impl Vm {
 	///
 	/// # Errors
 	/// When the VM cannot be set up.
-	pub fn new(setup: Setup<'_>) -> Result<Self, String> {
+	pub fn new(setup: Setup) -> Result<Self, String> {
 		let lua_error = |e: mlua::Error| e.to_string();
-		let dir = path::absolute(&setup.package.dir).map_err(|e| e.to_string())?;
+		let dir = path::absolute(&setup.owner.dir).map_err(|e| e.to_string())?;
 		if let Err(error) = std::fs::create_dir_all(&setup.data) {
-			tracing::warn!(plugin = setup.package.id(), %error, "cannot create the plugin data directory");
+			tracing::warn!(plugin = setup.owner.id, %error, "cannot create the VM data directory");
 		}
 		let jit = codegen();
 		let state = Rc::new(State {
 			context: setup.context,
-			id: setup.package.id().to_owned(),
-			name: setup.package.manifest.name.clone(),
+			callback_scope: Cell::new(0),
+			profile: setup.profile,
+			id: setup.owner.id,
+			name: setup.owner.name,
+			gate: RefCell::default(),
+			write_root: RefCell::default(),
+			prints: RefCell::default(),
+			slicing: RefCell::default(),
+			preempted: Cell::new(false),
+			awaits: RefCell::default(),
+			await_ready: RefCell::default(),
+			sleeps: RefCell::default(),
+			processes: RefCell::default(),
+			process_outcomes: RefCell::default(),
 			dir: dir.clone(),
 			data: setup.data,
 			wake: setup.wake,
@@ -249,27 +429,163 @@ impl Vm {
 		});
 
 		let lua = Lua::new();
+		lua.set_app_data(Rc::downgrade(&state));
 		lua.sandbox(true).map_err(lua_error)?;
-		lua.set_memory_limit(MEMORY_LIMIT).map_err(lua_error)?;
+		let memory = match setup.profile {
+			Profile::Plugin => MEMORY_LIMIT,
+			Profile::Carly => 64 << 20,
+		};
+		lua.set_memory_limit(memory).map_err(lua_error)?;
 		let weak: Weak<State> = Rc::downgrade(&state);
-		lua.set_interrupt(move |_| {
+		lua.set_interrupt(move |lua| {
 			weak
 				.upgrade()
-				.map_or(Ok(VmState::Continue), |s| s.interrupt())
+				.map_or(Ok(VmState::Continue), |s| s.interrupt(lua))
 		});
 		let api = api::install(&lua, &state).map_err(lua_error)?;
-		let require = confined_require(&lua, &dir, &api).map_err(lua_error)?;
+		let require = require_fn(&lua, &dir, &api, setup.profile).map_err(lua_error)?;
 		let globals = lua.globals();
-		let info: Function = api
-			.get::<Table>("log")
-			.and_then(|log| log.get("info"))
-			.map_err(lua_error)?;
 		globals.set("tern", &api).map_err(lua_error)?;
 		globals.set("require", require).map_err(lua_error)?;
-		globals.set("print", info).map_err(lua_error)?;
+		if setup.profile == Profile::Carly {
+			let weak = Rc::downgrade(&state);
+			let print = lua
+				.create_function(move |lua, args: MultiValue| {
+					let tostring: Function = lua.globals().get("tostring")?;
+					let mut line = String::new();
+					for (i, value) in args.into_iter().enumerate() {
+						if i > 0 {
+							line.push('\t');
+						}
+						line.push_str(&tostring.call::<String>(value)?);
+					}
+					tracing::debug!(%line, "Carly Lua print");
+					if let Some(state) = weak.upgrade() {
+						let mut prints = state.prints.borrow_mut();
+						prints.push_str(&line);
+						prints.push('\n');
+					}
+					Ok(())
+				})
+				.map_err(lua_error)?;
+			globals.set("print", print).map_err(lua_error)?;
+		} else {
+			let info: Function = api
+				.get::<Table>("log")
+				.and_then(|log| log.get("info"))
+				.map_err(lua_error)?;
+			globals.set("print", info).map_err(lua_error)?;
+		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		lua.enable_jit(true);
 		Ok(Self { api, state, jit, lua })
+	}
+
+	/// The policy scope captured by callbacks registered in this Lua VM.
+	pub fn callback_scope(lua: &Lua) -> u64 {
+		lua.app_data_ref::<Weak<State>>()
+			.and_then(|state| state.upgrade())
+			.map_or(0, |state| state.callback_scope.get())
+	}
+
+	/// Whether the innermost hook in this VM was a user command or function
+	/// bind.
+	pub fn user_gesture(lua: &Lua) -> bool {
+		lua.app_data_ref::<Weak<State>>()
+			.and_then(|state| state.upgrade())
+			.is_some_and(|state| {
+				state.frames.borrow().last().is_some_and(|frame| {
+					frame.hook.starts_with("command ") || frame.hook.starts_with("bind ")
+				})
+			})
+	}
+
+	/// Sets the policy scope captured by subsequently registered async
+	/// callbacks.
+	pub fn set_callback_scope(&self, scope: u64) {
+		self.state.callback_scope.set(scope);
+	}
+
+	/// Installs the owner's capability check for subsequent API calls.
+	pub fn set_gate(&self, gate: Option<Gate>) {
+		*self.state.gate.borrow_mut() = gate;
+	}
+
+	/// Confines writes to this directory; ordinary plugins leave it unset.
+	pub fn set_write_root(&self, root: Option<PathBuf>) {
+		*self.state.write_root.borrow_mut() = root;
+	}
+
+	/// Takes all prints captured since the previous drain.
+	pub fn take_prints(&self) -> String {
+		std::mem::take(&mut *self.state.prints.borrow_mut())
+	}
+
+	/// Takes assistant process starts for owner-side progress chips.
+	pub fn take_processes(&self) -> Vec<(u64, Vec<String>)> {
+		std::mem::take(&mut *self.state.processes.borrow_mut())
+	}
+
+	/// Takes assistant process completions and whether each exited successfully.
+	pub fn take_process_outcomes(&self) -> Vec<(u64, bool)> {
+		std::mem::take(&mut *self.state.process_outcomes.borrow_mut())
+	}
+
+	/// Compiles a named root coroutine using the VM's persistent globals.
+	pub fn load(&self, name: &str, code: &str) -> mlua::Result<Thread> {
+		self.lua.create_thread(
+			self
+				.lua
+				.load(code)
+				.set_name(format!("={name}"))
+				.into_function()?,
+		)
+	}
+
+	/// Resumes a root coroutine with cooperative soft and interrupting hard
+	/// budgets.
+	pub fn resume(&self, thread: &Thread, args: MultiValue, slice: Slice) -> Step {
+		let started = Instant::now();
+		*self.state.slicing.borrow_mut() = Some(Slicing {
+			thread: thread.clone(),
+			soft:   started + slice.soft,
+			hard:   started + slice.hard,
+			ms:     slice.hard.as_millis(),
+		});
+		self.state.preempted.set(false);
+		self.state.tripped.set(false);
+		let result = thread.resume::<MultiValue>(args);
+		self.state.slicing.borrow_mut().take();
+		let tripped = self.state.tripped.replace(false);
+		if tripped {
+			return Step::Failed(match result {
+				Err(error) => message(&error),
+				Ok(_) => {
+					format!("tern: lua exceeded hard slice budget of {} ms", slice.hard.as_millis())
+				},
+			});
+		}
+		match result {
+			Err(error) => Step::Failed(message(&error)),
+			Ok(values) if thread.status() == ThreadStatus::Finished => Step::Done(values),
+			Ok(values) if self.state.preempted.get() && values.is_empty() => Step::Preempted,
+			Ok(values) => Step::Yielded(values),
+		}
+	}
+
+	/// Creates an awaitable for an operation completed by the VM's owner.
+	pub fn hold(&self, kind: &'static str) -> mlua::Result<AnyUserData> {
+		api::awaitable::hold(&self.lua, &self.state, kind)
+	}
+
+	/// Completes an awaitable and queues its registered callbacks.
+	pub fn settle(&self, id: u64, result: Result<Value, String>) {
+		api::awaitable::settle(&self.lua, &self.state, id, result);
+	}
+
+	/// Takes a completed awaitable's result once.
+	pub fn outcome(&self, id: u64) -> Option<Result<Value, String>> {
+		api::awaitable::outcome(&self.state, id)
 	}
 
 	/// The VM.
@@ -375,13 +691,15 @@ impl Vm {
 		})
 	}
 
-	/// Due timers and ended processes and requests, oldest first; the owner
-	/// calls each under [`Vm::call`].
+	/// Settles due async results and returns queued callbacks, oldest first.
+	/// The owner calls each under [`Vm::call`].
 	#[must_use]
 	pub fn ready(&self) -> Vec<Ready> {
 		let now = Instant::now();
 		let mut ready: Vec<(Instant, Ready)> = api::timer::due(&self.state, now);
 		ready.extend(api::finished(&self.lua, &self.state));
+		api::awaitable::wake_sleepers(&self.lua, &self.state, now);
+		ready.extend(std::mem::take(&mut *self.state.await_ready.borrow_mut()));
 		ready.sort_by_key(|(at, _)| *at);
 		ready.into_iter().map(|(_, r)| r).collect()
 	}
@@ -389,7 +707,14 @@ impl Vm {
 	/// When the earliest pending timer is due.
 	#[must_use]
 	pub fn next_deadline(&self) -> Option<Instant> {
-		self.state.timers.borrow().iter().map(|t| t.due).min()
+		self
+			.state
+			.timers
+			.borrow()
+			.iter()
+			.map(|t| t.due)
+			.chain(self.state.sleeps.borrow().iter().map(|(_, due)| *due))
+			.min()
 	}
 }
 
@@ -398,6 +723,9 @@ impl Drop for Vm {
 		// Release callbacks while the VM is still open.
 		self.state.timers.borrow_mut().clear();
 		self.state.callbacks.borrow_mut().clear();
+		self.state.awaits.borrow_mut().clear();
+		self.state.await_ready.borrow_mut().clear();
+		self.state.slicing.borrow_mut().take();
 	}
 }
 
@@ -425,29 +753,42 @@ const fn codegen() -> bool {
 	false
 }
 
-/// `require`: `"tern"` returns the API table; other names go to Luau's
-/// require-by-string, confined to the plugin directory.
-fn confined_require(lua: &Lua, dir: &Path, api: &Table) -> mlua::Result<Function> {
-	let inner = lua.create_require_function(PluginRequire::new(dir.to_path_buf()))?;
+/// `require`: `"tern"` returns the API table; other modules stay in the owner
+/// directory.
+fn require_fn(lua: &Lua, dir: &Path, api: &Table, profile: Profile) -> mlua::Result<Function> {
+	let inner = lua.create_require_function(PluginRequire::new(dir.to_path_buf(), profile))?;
 	let api = api.clone();
-	lua.create_function(move |_, (name, rest): (Value, MultiValue)| {
+	lua.create_function(move |lua, (name, rest): (Value, MultiValue)| {
 		if let Value::String(s) = &name
 			&& s.as_bytes() == b"tern"
 		{
 			return Ok(MultiValue::from_vec(vec![Value::Table(api.clone())]));
 		}
+		let name = match name {
+			Value::String(s) if profile == Profile::Carly => {
+				let text = s.to_str()?;
+				if !text.starts_with('.') && !text.starts_with('@') && !text.starts_with('/') {
+					Value::String(lua.create_string(format!("./{text}"))?)
+				} else {
+					Value::String(s)
+				}
+			},
+			other => other,
+		};
 		let mut args = rest;
 		args.push_front(name);
 		inner.call::<MultiValue>(args)
 	})
 }
 
-/// Luau require-by-string navigation that never leaves the plugin
-/// directory (no `.luaurc` aliases).
+/// Luau require-by-string navigation; plugin paths stay in their package,
+/// Carly paths may resolve any file, and `.luaurc` aliases are disabled.
 #[derive(Debug)]
 struct PluginRequire {
-	/// The plugin directory (absolute, normalized).
+	/// The base directory for relative module paths (absolute, normalized).
 	root:     PathBuf,
+	/// Whether named scratch chunks may resolve modules from the root.
+	profile:  Profile,
 	/// The current module path, without extension.
 	module:   PathBuf,
 	/// The file the module path resolves to, if any.
@@ -458,9 +799,9 @@ impl PluginRequire {
 	/// Luau source extensions, in lookup order.
 	const EXTENSIONS: [&str; 2] = ["luau", "lua"];
 
-	fn new(root: PathBuf) -> Self {
+	fn new(root: PathBuf, profile: Profile) -> Self {
 		let root = normalize(&root);
-		Self { module: root.clone(), root, resolved: None }
+		Self { module: root.clone(), root, profile, resolved: None }
 	}
 
 	/// The file module path `path` names: `path.luau`, `path.lua` or
@@ -495,12 +836,26 @@ impl PluginRequire {
 		}
 	}
 
-	/// Points at module `module` when it lies inside the plugin directory.
+	/// Points at a module when it lies inside the owner's module directory.
 	fn go(&mut self, module: PathBuf) -> Result<(), NavigateError> {
-		if !module.starts_with(&self.root) {
+		if self.profile != Profile::Carly && !module.starts_with(&self.root) {
 			return Err(NavigateError::NotFound);
 		}
 		self.resolved = Self::resolve(&module)?;
+		if self.profile != Profile::Carly {
+			let file = self.resolved.as_deref().unwrap_or(&module);
+			let root = self
+				.root
+				.canonicalize()
+				.map_err(|_| NavigateError::NotFound)?;
+			if !file
+				.canonicalize()
+				.map_err(|_| NavigateError::NotFound)?
+				.starts_with(root)
+			{
+				return Err(NavigateError::NotFound);
+			}
+		}
 		self.module = module;
 		Ok(())
 	}
@@ -508,10 +863,16 @@ impl PluginRequire {
 
 impl Require for PluginRequire {
 	fn is_require_allowed(&self, chunk_name: &str) -> bool {
-		chunk_name.starts_with('@')
+		chunk_name.starts_with('@') || (self.profile == Profile::Carly && chunk_name.starts_with('='))
 	}
 
 	fn reset(&mut self, chunk_name: &str) -> Result<(), NavigateError> {
+		if self.profile == Profile::Carly && chunk_name.starts_with('=') {
+			// A virtual entry inside the root gives ./module its usual resolution.
+			self.module = self.root.join("__carly");
+			self.resolved = None;
+			return Ok(());
+		}
 		let name = chunk_name
 			.strip_prefix('@')
 			.ok_or(NavigateError::NotFound)?;
@@ -520,7 +881,7 @@ impl Require for PluginRequire {
 			_ => name,
 		};
 		let file = normalize(Path::new(name));
-		if !file.starts_with(&self.root) || !file.is_file() {
+		if (self.profile != Profile::Carly && !file.starts_with(&self.root)) || !file.is_file() {
 			return Err(NavigateError::NotFound);
 		}
 		let module = if file.file_stem().is_some_and(|s| s == "init") {
@@ -536,8 +897,39 @@ impl Require for PluginRequire {
 		Ok(())
 	}
 
-	fn jump_to_alias(&mut self, _path: &str) -> Result<(), NavigateError> {
-		Err(NavigateError::NotFound)
+	fn jump_to_alias(&mut self, path: &str) -> Result<(), NavigateError> {
+		if self.profile != Profile::Carly {
+			return Err(NavigateError::NotFound);
+		}
+		let path = Path::new(path);
+		let full;
+		let path = normalize(if path.is_absolute() {
+			path
+		} else {
+			full = self.root.join(path);
+			&full
+		});
+		let file = if path.is_file()
+			&& path
+				.extension()
+				.and_then(|ext| ext.to_str())
+				.is_some_and(|ext| Self::EXTENSIONS.contains(&ext))
+		{
+			Some(path)
+		} else {
+			Self::resolve(&path)?
+		}
+		.ok_or(NavigateError::NotFound)?;
+		self.module = if file.file_stem().is_some_and(|stem| stem == "init") {
+			file
+				.parent()
+				.map(Path::to_path_buf)
+				.ok_or(NavigateError::NotFound)?
+		} else {
+			file.with_extension("")
+		};
+		self.resolved = Some(file);
+		Ok(())
 	}
 
 	fn to_parent(&mut self) -> Result<(), NavigateError> {

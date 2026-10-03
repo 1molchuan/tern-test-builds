@@ -19,6 +19,8 @@ pub struct Timer {
 	pub due: Instant,
 	/// The callback.
 	func:    Function,
+	/// The owner's policy scope when registered.
+	scope:   u64,
 }
 
 /// What `tern.timer` returns.
@@ -51,7 +53,11 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 				.ok_or_else(|| mlua::Error::runtime("the plugin is gone"))?;
 			let id = state.id();
 			let due = Instant::now() + Duration::from_secs_f64(ms.max(0.0) / 1000.0);
-			state.timers.borrow_mut().push(Timer { id, due, func });
+			let scope = state.callback_scope.get();
+			state
+				.timers
+				.borrow_mut()
+				.push(Timer { id, due, func, scope });
 			Ok(Handle { id, state: Rc::downgrade(&state) })
 		})?,
 	)
@@ -65,7 +71,12 @@ pub fn due(state: &State, now: Instant) -> Vec<(Instant, Ready)> {
 		if t.due > now {
 			return true;
 		}
-		due.push((t.due, Ready { hook: "timer", func: t.func.clone(), args: Vec::new() }));
+		due.push((t.due, Ready {
+			hook:  "timer",
+			scope: t.scope,
+			func:  t.func.clone(),
+			args:  Vec::new(),
+		}));
 		false
 	});
 	due
