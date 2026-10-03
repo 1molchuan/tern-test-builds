@@ -597,6 +597,9 @@ fn read_rows(
 		.collect();
 	let width = columns.len();
 	let mut out = Rows { columns, decltypes, rows: Vec::new() };
+	if take == Some(0) {
+		return Ok(out);
+	}
 	let mut rows = stmt.raw_query();
 	let mut index = 0u64;
 	while let Some(row) = rows.next()? {
@@ -1200,6 +1203,21 @@ impl Conn {
 		} else {
 			read_rows(&mut stmt, offset, Some(limit), encoding)
 		}
+	}
+
+	/// Runs one row-producing, read-only statement, returning at most
+	/// `limit` rows. SQLite's prepared-statement classification enforces
+	/// this even on writable connections; writes belong in an explicit
+	/// execution operation instead. The SQL is not rewritten.
+	pub fn query_readonly(&self, sql: &str, limit: u64) -> Result<Rows> {
+		self.log.push(Source::App, sql);
+		let mut stmt = self.raw()?.prepare(sql)?;
+		if !stmt.readonly() || stmt.column_count() == 0 {
+			return Err(Error::Message(String::from(
+				"query requires a read-only statement that returns columns",
+			)));
+		}
+		read_rows(&mut stmt, 0, Some(limit), None)
 	}
 
 	/// Every row of `sql` (exports, small queries).
@@ -2023,6 +2041,8 @@ mod tests {
 		assert!(matches!(conn.set_savepoint("x"), Err(crate::Error::ReadOnly)));
 		assert!(conn.add_record(&ObjectId::main("t")).is_err());
 		assert!(conn.schema().table(&ObjectId::main("t")).is_some());
+		assert!(conn.raw().unwrap().is_readonly("main").unwrap());
+		assert!(conn.execute_clean("INSERT INTO t VALUES (1)", Source::User).is_err());
 	}
 
 	#[test]
@@ -2536,6 +2556,22 @@ mod tests {
 				.startup_sql_error
 				.is_some()
 		);
+	}
+
+	#[test]
+	fn readonly_query_caps_rows_and_refuses_writes_on_writable_connections() {
+		let conn = memory("CREATE TABLE t(v); INSERT INTO t VALUES (1), (2), (3);");
+		let rows = conn.query_readonly("SELECT v FROM t ORDER BY v", 2).unwrap();
+		assert_eq!(rows.columns, vec!["v"]);
+		assert_eq!(rows.rows, vec![vec![Value::Integer(1)], vec![Value::Integer(2)]]);
+		let empty = conn.query_readonly("SELECT v FROM t", 0).unwrap();
+		assert_eq!(empty.columns, vec!["v"]);
+		assert!(empty.rows.is_empty());
+		assert!(conn.query_readonly("INSERT INTO t VALUES (4) RETURNING v", 1).is_err());
+		assert!(conn.query_readonly("DELETE FROM t", 1).is_err());
+		assert!(conn.query_readonly("PRAGMA user_version = 1", 1).is_err());
+		assert!(conn.query_readonly("CREATE TEMP TABLE hidden(v)", 1).is_err());
+		assert_eq!(conn.query_value("SELECT count(*) FROM t").unwrap(), Value::Integer(3));
 	}
 
 	#[test]
