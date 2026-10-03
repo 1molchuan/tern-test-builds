@@ -74,6 +74,7 @@ impl Sampler {
 				.with_user(UpdateKind::OnlyIfNotSet)
 				.with_exe(UpdateKind::OnlyIfNotSet)
 				.with_cmd(UpdateKind::OnlyIfNotSet)
+				.with_cwd(UpdateKind::Always)
 				.without_tasks(),
 		);
 		let now = Instant::now();
@@ -120,6 +121,7 @@ impl Sampler {
 				parent: p.parent().map(|p| p.as_u32()),
 				name: p.name().to_string_lossy().into_owned(),
 				exe: p.exe().map(ToOwned::to_owned),
+				cwd: p.cwd().map(ToOwned::to_owned),
 				cmd: p
 					.cmd()
 					.iter()

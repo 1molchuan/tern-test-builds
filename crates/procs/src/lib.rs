@@ -84,6 +84,8 @@ pub struct Proc {
 	pub name:       String,
 	/// Executable path, when readable.
 	pub exe:        Option<PathBuf>,
+	/// Current working directory, when readable.
+	pub cwd:        Option<PathBuf>,
 	/// Command line arguments; empty when not readable.
 	pub cmd:        Vec<String>,
 	/// Owning user's name; `None` when unknown.

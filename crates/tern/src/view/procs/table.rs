@@ -424,6 +424,7 @@ mod tests {
 			parent: Some(parent),
 			name: name.to_owned(),
 			exe: None,
+			cwd: None,
 			cmd: vec![name.to_owned(), format!("--id={pid}")],
 			user: Some(String::from("can")),
 			state: State::Sleeping,
