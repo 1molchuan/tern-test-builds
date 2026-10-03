@@ -1305,13 +1305,19 @@ impl Settings {
 		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
 		settings.file_tree.width = settings
 			.file_tree
+		settings.clamp();
+		settings
+	}
+
+	/// Keeps preferences within the same bounds used when loading settings.
+	pub fn clamp(&mut self) {
+		let settings = self;
 			.width
 			.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH);
 		settings.frame_latency = settings.frame_latency.clamp(1, MAX_FRAME_LATENCY);
 		settings.sqlite.clamp();
 		settings.notebook.clamp();
 		settings.carly.clamp();
-		settings
 	}
 
 	/// Queues the settings to be written to [`config_dir`] off this thread

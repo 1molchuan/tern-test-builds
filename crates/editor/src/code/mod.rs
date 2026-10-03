@@ -1225,6 +1225,11 @@ impl CodeView {
 		}
 	}
 
+	/// The number of display columns between tab stops.
+	pub fn tab_width(&self) -> u32 {
+		self.map.tab()
+	}
+
 	/// Puts tab stops every `cells` cells (a host's tab size setting).
 	pub fn set_tab_width<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, cells: u32) {
 		if self.map.set_tab(cells) {

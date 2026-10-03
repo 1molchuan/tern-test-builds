@@ -37,6 +37,7 @@
 //! text. The `EditorHost` callbacks reach a cell's view through its editor
 //! id ([`code_id`]: the block and the cell's key under the top two bits).
 
+pub(crate) mod api;
 pub mod output;
 pub mod world;
 
@@ -1531,6 +1532,148 @@ pub fn open_path(app: &mut Tern, path: &Path, how: Where) -> Option<u64> {
 	let id = app.session.new_notebook(path, how);
 	app.render();
 	Some(id)
+}
+
+/// Reads loaded notebook cells, retaining source and textual output under the
+/// read caps.
+pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+	use stencil_notebook::Output;
+	let Some(view) = app.stage.notebook(id) else {
+		return json!({ "phase": "loading", "cells": [] });
+	};
+	let block = app.session.pane(id).and_then(Pane::notebook);
+	let mut value = json!({
+		"path": block.map(|b| b.path.to_string_lossy()),
+		"phase": match &view.phase {
+			Phase::Loading => json!("loading"), Phase::Ready => json!("ready"),
+			Phase::Failed(message) => json!({ "failed": message }),
+		},
+		"kernel": view.kernel.state(), "dirty": view.dirty(),
+		"active": view.model.as_ref().and_then(Model::active), "cells": [],
+	});
+	let Some(model) = &view.model else {
+		return value;
+	};
+	let from = caps
+		.from
+		.unwrap_or(1)
+		.saturating_sub(1)
+		.min(model.cells.len());
+	let clipped = |text: &str| {
+		let lines = text.lines().count();
+		(
+			super::read::prefix(text, caps.chars)
+				.lines()
+				.take(caps.lines)
+				.collect::<Vec<_>>()
+				.join("\n"),
+			lines.saturating_sub(caps.lines),
+		)
+	};
+	let selected = model.cells.iter().enumerate().skip(from).take(caps.rows);
+	let cells: Vec<_> = selected
+		.map(|(i, c)| {
+			let end = if caps.lines >= c.doc.text.len_lines() {
+				c.doc.text.len()
+			} else {
+				c.doc.text.line_to_byte(caps.lines)
+			};
+			let char_end: usize = c
+				.doc
+				.text
+				.chars_at(0)
+				.take(caps.chars.min(c.doc.text.byte_to_char(end)))
+				.map(char::len_utf8)
+				.sum();
+			let source = c.doc.text.text(0..end.min(char_end));
+			let outputs: Vec<_> = c
+				.outputs
+				.items()
+				.iter()
+				.take(caps.rows)
+				.map(|item| {
+					let mut output = match &item.output {
+						Output::Error { ename, evalue, .. } => json!({
+							"type": "error", "ename": super::read::prefix(ename, caps.chars),
+							"evalue": super::read::prefix(evalue, caps.chars),
+							"chars_clipped": super::read::prefix(ename, caps.chars).len() < ename.len()
+								|| super::read::prefix(evalue, caps.chars).len() < evalue.len(),
+						}),
+						other => ops::output_kind(other),
+					};
+					match &item.output {
+						Output::Stream { text, .. } => {
+							output["chars_clipped"] =
+								json!(super::read::prefix(text, caps.chars).len() < text.len());
+							let (text, more) = clipped(text);
+							output["text"] = json!(text);
+							output["more"] = json!(more);
+						},
+						Output::DisplayData { data, .. } | Output::ExecuteResult { data, .. } => {
+							output["mime"] = json!(data.0.keys().collect::<Vec<_>>());
+							if let Some(text) =
+								data.0.get("text/plain").and_then(serde_json::Value::as_str)
+							{
+								output["chars_clipped"] =
+									json!(super::read::prefix(text, caps.chars).len() < text.len());
+								let (text, more) = clipped(text);
+								output["text"] = json!(text);
+								output["more"] = json!(more);
+							}
+						},
+						Output::Error { traceback, .. } => {
+							let mut left = caps.lines;
+							let mut chars = caps.chars;
+							let mut text = String::new();
+							let mut total = 0;
+							let mut cut = false;
+							for frame in traceback {
+								total += frame.lines().count();
+								for line in frame.lines().take(left) {
+									if chars == 0 {
+										cut = true;
+										break;
+									}
+									if !text.is_empty() {
+										text.push('\n');
+										chars -= 1;
+									}
+									let prefix = super::read::prefix(line, chars);
+									cut |= prefix.len() < line.len();
+									text.push_str(prefix);
+									chars -= prefix.chars().count();
+									left -= 1;
+								}
+							}
+							output["text"] = json!(text);
+							output["more"] = json!(total.saturating_sub(caps.lines - left));
+							output["chars_clipped"] =
+								json!(cut || output["chars_clipped"].as_bool().unwrap_or(false));
+						},
+					}
+					output
+				})
+				.collect();
+			json!({
+				"index": i, "kind": match c.kind {
+					CellKind::Code => "code", CellKind::Markdown => "markdown", CellKind::Raw => "raw",
+				},
+				"count": c.count, "state": match c.run {
+					Run::Idle => "idle", Run::Queued => "queued", Run::Running(_) => "running",
+				},
+				"source": source, "source_more": c.doc.text.len_lines().saturating_sub(caps.lines),
+				"source_chars_clipped": char_end < end,
+				"outputs_more": c.outputs.items().len().saturating_sub(outputs.len()),
+				"outputs": outputs, "tags": c.tags(),
+			})
+		})
+		.collect();
+	value["first"] = json!(from + 1);
+	value["total"] = json!(model.cells.len());
+	value["more"] = json!(model.cells.len().saturating_sub(from + cells.len()));
+	value["cells"] = json!(cells);
+	value
 }
 
 /// Every notebook block's view for `state.notebook_blocks[]`.

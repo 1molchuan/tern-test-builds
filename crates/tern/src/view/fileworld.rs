@@ -1044,6 +1044,21 @@ fn mdlong(out: &mut dyn Write) -> std::io::Result<()> {
 	Ok(())
 }
 
+/// Reads a file block's current document window or its media and byte-selection
+/// facts.
+pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> Value {
+	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
+		return json!({});
+	};
+	let mut value = file::read_content(app, id, caps);
+	value["path"] = json!(block.file.path.to_string_lossy());
+	value["host"] = json!(block.file.host);
+	value["kind"] = json!(format!("{:?}", block.kind).to_lowercase());
+	value["mode"] = json!(block.mode.name());
+	value["dirty"] = json!(block.dirty);
+	value
+}
+
 /// The file blocks for `state.file_blocks[]`:
 /// every tab's, with what the views know cheaply.
 pub fn state(app: &mut Tern) -> Value {

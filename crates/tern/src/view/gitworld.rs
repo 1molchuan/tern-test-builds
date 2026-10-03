@@ -964,6 +964,109 @@ fn scope_name(scope: &Scope) -> String {
 	}
 }
 
+/// Reads one repository's live status and capped history without scanning other
+/// blocks.
+pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> Value {
+	let Some(view) = app.stage.git(id) else {
+		return json!({ "ready": false });
+	};
+	let mut value = json!({ "root": view.root, "ready": false });
+	let Some(repo) = app.session.repos.get(&view.root) else {
+		return value;
+	};
+	let snap = &repo.snap;
+	value["ready"] = json!(repo.ready);
+	value["provisional"] = json!(snap.provisional);
+	value["running"] = json!(repo.running.iter().map(|p| &p.label).collect::<Vec<_>>());
+	if !repo.ready && !snap.provisional {
+		return value;
+	}
+	value["head"] = match &snap.head {
+		Head::Branch { name, oid } => json!({ "branch": name, "oid": oid, "detached": false }),
+		Head::Detached { oid } => json!({ "branch": null, "oid": oid, "detached": true }),
+	};
+	value["upstream"] = json!(
+		snap
+			.branches
+			.iter()
+			.find(|b| b.remote.is_none() && Some(b.name.as_str()) == snap.head.branch())
+			.and_then(|b| b.upstream.as_ref().map(|name| json!({
+				"name": name, "ahead": b.ahead, "behind": b.behind,
+			})))
+	);
+	value["operation"] = json!(snap.operation.as_ref().map(|o| o.kind.as_str()));
+	value["selection"] = match &repo.sel {
+		Selection::None => json!({ "kind": "none" }),
+		Selection::Wip => json!({ "kind": "wip" }),
+		Selection::Commits { ids, .. } => json!({ "kind": "commits", "ids": ids }),
+	};
+	value["open"] = json!(repo.open.as_ref().map(|o| json!({
+		"path": o.request.path, "mode": format!("{:?}", o.mode).to_lowercase(),
+	})));
+	#[derive(Clone, Copy)]
+	enum Side {
+		Staged,
+		Unstaged,
+	}
+	let status = |side: Side| {
+		let change = |f: &stencil_git::model::WorkingFile| match side {
+			Side::Staged => f.staged,
+			Side::Unstaged => f.unstaged,
+		};
+		let files = snap.working.files.iter().filter(|f| change(f).is_some());
+		let total = files.clone().count();
+		let rows: Vec<_> = files
+			.take(caps.rows)
+			.map(|f| {
+				json!({
+					"path": f.path, "old_path": f.old_path, "change": change(f).map(|c| c.as_str()),
+				})
+			})
+			.collect();
+		(rows, total)
+	};
+	let (staged, staged_total) = status(Side::Staged);
+	let (unstaged, unstaged_total) = status(Side::Unstaged);
+	value["staged_more"] = json!(staged_total.saturating_sub(staged.len()));
+	value["unstaged_more"] = json!(unstaged_total.saturating_sub(unstaged.len()));
+	value["staged"] = json!(staged);
+	value["unstaged"] = json!(unstaged);
+	let conflicts = snap.working.files.iter().filter(|f| {
+		f.conflict.is_some()
+			|| f.staged == Some(stencil_git::model::Change::Conflicted)
+			|| f.unstaged == Some(stencil_git::model::Change::Conflicted)
+	});
+	let total = conflicts.clone().count();
+	let conflicts: Vec<_> = conflicts.take(caps.rows).map(|f| &f.path).collect();
+	value["conflicts_more"] = json!(total.saturating_sub(conflicts.len()));
+	value["conflicts"] = json!(conflicts);
+	let from = caps
+		.from
+		.unwrap_or(1)
+		.saturating_sub(1)
+		.min(snap.commits.len());
+	let commits: Vec<_> = snap
+		.commits
+		.iter()
+		.skip(from)
+		.take(caps.rows)
+		.map(|c| {
+			json!({
+				"id": c.id, "subject": super::read::prefix(&c.subject, caps.chars),
+				"author": super::read::prefix(&c.author, caps.chars), "time": c.time,
+				"subject_clipped": super::read::prefix(&c.subject, caps.chars).len() < c.subject.len(),
+			})
+		})
+		.collect();
+	value["first"] = json!(from + 1);
+	value["total"] = json!(snap.commits.len());
+	value["more"] = json!(snap.commits.len().saturating_sub(from + commits.len()));
+	value["has_more"] = json!(snap.has_more);
+	value["commits"] = json!(commits);
+	value["stashes"] = json!(snap.stashes.len());
+	value
+}
+
 /// Every git block for `state.git_blocks[]`.
 ///
 /// Each has its repository (head,

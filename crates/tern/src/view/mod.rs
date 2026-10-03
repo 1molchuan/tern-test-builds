@@ -96,6 +96,7 @@ pub mod qol;
 pub mod quicklook;
 #[cfg(target_os = "macos")]
 pub mod relocate;
+pub mod read;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod remoteworld;
 pub mod screen;

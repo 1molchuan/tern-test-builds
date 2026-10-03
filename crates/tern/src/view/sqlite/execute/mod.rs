@@ -631,6 +631,75 @@ pub fn find(app: &mut Tern, id: u64) -> bool {
 	true
 }
 
+/// Reads the active SQL tab without serializing the area's other editors.
+pub(super) fn read(view: &SqliteView, caps: &super::super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+	let Some(tab) = view.execute.tab() else {
+		return serde_json::Value::Null;
+	};
+	let end = if caps.lines >= tab.doc.text.len_lines() {
+		tab.doc.text.len()
+	} else {
+		tab.doc.text.line_to_byte(caps.lines)
+	};
+	let char_end: usize = tab
+		.doc
+		.text
+		.chars_at(0)
+		.take(caps.chars.min(tab.doc.text.byte_to_char(end)))
+		.map(char::len_utf8)
+		.sum();
+	let sql = tab.doc.text.text(0..end.min(char_end));
+	let mut value = json!({
+		"sql": sql, "sql_more": tab.doc.text.len_lines().saturating_sub(caps.lines),
+		"sql_chars_clipped": char_end < end,
+	});
+	match &tab.results {
+		results::Results::None => {},
+		results::Results::Query { model, .. } => {
+			if let serde_json::Value::Object(fields) = super::read_query(model, caps) {
+				for (key, field) in fields {
+					value[&key] = field;
+				}
+			}
+		},
+		results::Results::Rows(rows) => {
+			let from = caps
+				.from
+				.unwrap_or(1)
+				.saturating_sub(1)
+				.min(rows.rows.len());
+			let mut chars_clipped = 0;
+			let cells: Vec<_> = rows
+				.rows
+				.iter()
+				.skip(from)
+				.take(caps.rows)
+				.map(|row| {
+					let (cells, clipped) = super::read_row(row, 0, caps);
+					chars_clipped += clipped;
+					cells
+				})
+				.collect();
+			value["chars_clipped"] = json!(chars_clipped);
+			value["columns"] = json!(
+				rows
+					.columns
+					.iter()
+					.map(|s| super::super::read::prefix(s, caps.chars))
+					.collect::<Vec<_>>()
+			);
+			value["first"] = json!(from + 1);
+			value["more"] = json!(rows.rows.len().saturating_sub(from + cells.len()));
+			value["rows"] = json!(cells);
+		},
+	}
+	if tab.message.error {
+		value["error"] = json!(super::super::read::prefix(&tab.message.text, caps.chars));
+	}
+	value
+}
+
 /// The area's `state`: tabs, the running state, the last message, the
 /// results, diagnostics, completion and the log.
 pub fn state(view: &SqliteView) -> serde_json::Value {

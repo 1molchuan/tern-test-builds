@@ -32,10 +32,32 @@ pub enum Target {
 	Window,
 }
 
+/// The immediate outcome of a guarded close request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+	/// The target closed immediately.
+	Closed,
+	/// A confirmation or unsaved-data question is open.
+	Asking,
+	/// Closing was refused.
+	Refused,
+}
+
+impl Closing {
+	/// The plugin API's outcome string.
+	pub const fn key(self) -> &'static str {
+		match self {
+			Self::Closed => "closed",
+			Self::Asking => "asking",
+			Self::Refused => "refused",
+		}
+	}
+}
+
 /// Closes `target`, refusing in a locked session and asking first as
 /// [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
 /// says.
-pub fn close(app: &mut Tern, target: Target) {
+pub fn close(app: &mut Tern, target: Target) -> Closing {
 	if let Some(space) = locked(app, target) {
 		let name = app
 			.session
@@ -49,24 +71,32 @@ pub fn close(app: &mut Tern, target: Target) {
 			"Unlock the session to close it, its tabs or its blocks.",
 		);
 		app.render();
-		return;
+		return Closing::Refused;
 	}
 	// Databases with unwritten changes (or in-memory data) ask Write /
 	// Discard / Cancel first; the answer comes back here.
 	#[cfg(not(target_arch = "wasm32"))]
 	if super::sqlite::guard_close(app, target) {
-		return;
+		return Closing::Asking;
 	}
 	// Notebooks with unsaved changes ask Save / Don't Save / Cancel first.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	if super::notebook::guard_close(app, target) {
-		return;
+		return Closing::Asking;
 	}
 	let running = running(app, target);
 	if asks(app.session.settings.confirm_close, running.len()) {
 		super::ask::close(app, target, &running);
+		Closing::Asking
+	} else if let Target::Pane(id) = target {
+		if super::file::close_pane(app, id) {
+			Closing::Closed
+		} else {
+			Closing::Asking
+		}
 	} else {
 		perform(app, target);
+		Closing::Closed
 	}
 }
 

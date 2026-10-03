@@ -42,6 +42,7 @@
 //! button opens the card menu, on a lane header the lane menu. Changes undo
 //! until the file changes outside (a reload starts a new history).
 
+pub(crate) mod api;
 mod drag;
 mod io;
 mod ops;
@@ -163,6 +164,8 @@ pub struct BoardView {
 	board:     Board,
 	/// Its undo and redo.
 	history:   History,
+	/// Invalidates API card and lane references when the file reloads.
+	epoch:     u64,
 	/// The file's text as last read or written (`None`: no file yet).
 	disk:      Option<String>,
 	/// The file starts with a UTF-8 byte order mark (kept on writes).
@@ -596,6 +599,98 @@ pub fn markdown_file(app: &Tern) -> Option<PathBuf> {
 /// Open board…: asks which Markdown file.
 pub fn open_dialog(app: &mut Tern) {
 	io::open_dialog(app);
+}
+
+/// Reads one board's loaded lanes and cards without exposing its loading
+/// template.
+pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+	let Some(v) = app.stage.board(id) else {
+		return json!({ "phase": "loading" });
+	};
+	let block = app.session.pane(id).and_then(Pane::board);
+	let mut value = json!({
+		"path": block.map(|b| b.path.to_string_lossy()),
+		"view": block.map(|b| b.view.code()),
+		"hide_done": block.is_some_and(|b| b.hide_done),
+		"filter": super::read::prefix(&v.query, caps.chars),
+		"phase": match &v.phase {
+			Phase::Loading => "loading",
+			Phase::Ready => "ready",
+			Phase::Failed(_) => "failed",
+			Phase::Away => "away",
+		},
+	});
+	if let Phase::Failed(message) = &v.phase {
+		value["error"] = json!(super::read::prefix(message, caps.chars));
+	}
+	if v.phase != Phase::Ready {
+		return value;
+	}
+	let model = read_model(&v.board, caps);
+	for (key, field) in model.as_object().expect("board object") {
+		value[key] = field.clone();
+	}
+	if let Some(lanes) = value["lanes"].as_array_mut() {
+		for lane in lanes {
+			let id = LaneId(lane["id"].as_u64().unwrap_or_default());
+			lane["folded"] = json!(v.folded.contains(&id));
+			if let Some(cards) = lane["cards"].as_array_mut() {
+				for card in cards {
+					card["cursor"] = json!(v.cursor == card["id"].as_u64().map(CardId));
+				}
+			}
+		}
+	}
+	value
+}
+
+/// Reads the same bounded lanes and cards for mounted and closed board models.
+pub(crate) fn read_model(board: &Board, caps: &super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+	let mut left = caps.rows;
+	let from = caps
+		.from
+		.unwrap_or(1)
+		.saturating_sub(1)
+		.min(board.lanes.len());
+	let lanes: Vec<_> = board
+		.lanes
+		.iter()
+		.skip(from)
+		.take(caps.rows)
+		.map(|lane| {
+			let cards: Vec<_> = lane
+				.cards
+				.iter()
+				.take(left)
+				.map(|card| {
+					let meta = card.meta();
+					json!({
+						"id": card.id.0, "text": super::read::prefix(&card.text, caps.chars),
+						"text_clipped": super::read::prefix(&card.text, caps.chars).len() < card.text.len(),
+						"done": card.done(), "tags": meta.tags, "due": meta.due.map(|d| d.to_string()),
+						"subtasks": card.subtasks().map(|(done, total)| json!({
+							"done": done, "total": total,
+						})),
+						"cursor": false,
+					})
+				})
+				.collect();
+			left = left.saturating_sub(cards.len());
+			json!({
+				"id": lane.id.0,
+				"title": lane.title.as_deref().map(|s| super::read::prefix(s, caps.chars)),
+				"complete": lane.complete, "folded": false,
+				"more": lane.cards.len().saturating_sub(cards.len()), "cards": cards,
+			})
+		})
+		.collect();
+	let (open, done) = board.counts();
+	json!({
+		"open": open, "done": done, "first": from + 1, "total": board.lanes.len(),
+		"more": board.lanes.len().saturating_sub(from + lanes.len()), "lanes": lanes,
+	})
 }
 
 /// Every board block's view for `state.board_blocks[]`: the file, view,

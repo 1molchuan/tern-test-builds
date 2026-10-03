@@ -134,7 +134,7 @@ impl Sqlite {
 
 	/// The wake a new connection reports through (none yet: a no-op, the
 	/// next frame polls).
-	fn wake(&self) -> stencil_sqlite::Wake {
+	pub(crate) fn wake(&self) -> stencil_sqlite::Wake {
 		self.wake.clone().unwrap_or_else(|| Arc::new(|| {}))
 	}
 }
@@ -2980,6 +2980,163 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
 }
 
+/// Reads one database's loaded schema and the active browse and SQL tabs.
+pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+	let Some(v) = app.stage.sqlite(id) else {
+		return json!({ "phase": "opening" });
+	};
+	let Some(block) = app.session.pane(id).and_then(Pane::sqlite) else {
+		return json!({});
+	};
+	let mut value = json!({
+		"path": block.target.path(), "memory": matches!(block.target, Target::Memory),
+		"phase": match &v.phase {
+			Phase::Closed => json!("closed"), Phase::Opening => json!("opening"),
+			Phase::Open => json!("open"), Phase::Failed(e) => json!({ "failed": e }),
+		},
+		"read_only": v.status.read_only, "dirty": v.status.dirty, "area": block.area.code(),
+	});
+	if v.phase != Phase::Open {
+		return value;
+	}
+	let fields = |fields: &[stencil_sqlite::schema::Field],
+	              pk: &[stencil_sqlite::schema::IndexedColumn]| {
+		fields
+			.iter()
+			.map(|f| {
+				json!({
+					"name": super::read::prefix(&f.name, caps.chars),
+					"type": super::read::prefix(&f.ty, caps.chars), "notnull": f.not_null.is_some(),
+					"pk": pk.iter().any(|p| p.is_column(&f.name)),
+				})
+			})
+			.collect::<Vec<_>>()
+	};
+	let objects = v.schema.schemata.iter().flat_map(|(schema, objects)| {
+		objects
+			.tables
+			.iter()
+			.map(move |(name, table)| {
+				json!({
+					"name": name, "schema": schema, "kind": "table",
+					"columns": fields(&table.fields, table.primary_key_columns()),
+				})
+			})
+			.chain(objects.views.iter().map(move |(name, view)| {
+				json!({
+					"name": name, "schema": schema, "kind": "view",
+					"columns": fields(&view.fields, &[]),
+				})
+			}))
+			.chain(objects.indices.keys().map(
+				move |name| json!({ "name": name, "schema": schema, "kind": "index", "columns": [] }),
+			))
+			.chain(objects.triggers.keys().map(
+				move |name| json!({ "name": name, "schema": schema, "kind": "trigger", "columns": [] }),
+			))
+	});
+	let total: usize = v
+		.schema
+		.schemata
+		.values()
+		.map(|o| o.tables.len() + o.views.len() + o.indices.len() + o.triggers.len())
+		.sum();
+	let schema: Vec<_> = objects.take(caps.rows).collect();
+	value["schema_more"] = json!(total.saturating_sub(schema.len()));
+	value["schema"] = json!(schema);
+	if let Some(tab) = v.browse.tabs.get(v.browse.current) {
+		let mut browse = read_query(&tab.model, caps);
+		browse["table"] = json!(tab.table.to_string());
+		let sql = tab.query.select_sql(true);
+		let prefix = super::read::prefix(&sql, caps.chars);
+		browse["sql"] = json!(prefix);
+		browse["sql_chars_clipped"] = json!(prefix.len() < sql.len());
+		browse["selection"] = json!(
+			tab.grid
+				.selection()
+				.ranges()
+				.iter()
+				.map(|r| {
+					json!({ "rows": [r.rows.start, r.rows.end], "cols": [r.cols.start, r.cols.end] })
+				})
+				.collect::<Vec<_>>()
+		);
+		value["browse"] = browse;
+	}
+	value["execute"] = execute::read(v, caps);
+	value
+}
+
+/// Converts an actual SQL storage value, keeping NULL distinct from unloaded
+/// rows.
+fn read_cell(value: &stencil_sqlite::Value, caps: &super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+	match value {
+		stencil_sqlite::Value::Null => serde_json::Value::Null,
+		stencil_sqlite::Value::Integer(n) => json!(n),
+		stencil_sqlite::Value::Real(n) => json!(n),
+		stencil_sqlite::Value::Text(text) => json!(super::read::prefix(text, caps.chars)),
+		stencil_sqlite::Value::Blob(bytes) => json!({ "blob": bytes.len() }),
+	}
+}
+
+/// Converts one cached row, counting text cells whose contents were capped.
+fn read_row(
+	row: &[stencil_sqlite::Value],
+	offset: usize,
+	caps: &super::read::Caps,
+) -> (Vec<serde_json::Value>, usize) {
+	let mut clipped = 0;
+	let cells = row
+		.iter()
+		.skip(offset)
+		.map(|cell| {
+			let value = read_cell(cell, caps);
+			if let stencil_sqlite::Value::Text(text) = cell
+				&& value.as_str().is_some_and(|s| s.len() < text.len())
+			{
+				clipped += 1;
+			}
+			value
+		})
+		.collect();
+	(cells, clipped)
+}
+
+/// Reads only the requested window of a query's already cached rows.
+fn read_query(model: &browse::model::QueryModel, caps: &super::read::Caps) -> serde_json::Value {
+	use browse::model::RowCount;
+	use serde_json::json;
+	let count = match model.count() {
+		RowCount::Unknown => json!({ "state": "unknown" }),
+		RowCount::Partial(n) => json!({ "state": "partial", "rows": n }),
+		RowCount::Complete(n) => json!({
+			"state": "complete", "rows": n, "clipped": model.clipped(),
+		}),
+	};
+	let from = caps.from.unwrap_or(1).saturating_sub(1).min(model.rows());
+	let end = from.saturating_add(caps.rows).min(model.rows());
+	let mut chars_clipped = 0;
+	let rows: Vec<_> = (from..end)
+		.map(|i| {
+			model.row(i).map(|row| {
+				let (cells, clipped) = read_row(row, model.offset(), caps);
+				chars_clipped += clipped;
+				cells
+			})
+		})
+		.collect();
+	json!({
+		"count": count, "loaded": model.cache().loaded(),
+		"columns": model.columns().iter()
+			.map(|s| super::read::prefix(s, caps.chars)).collect::<Vec<_>>(),
+		"rows": rows, "first": from + 1, "more": model.rows().saturating_sub(end),
+		"unloaded": rows.iter().filter(|r| r.is_none()).count(), "chars_clipped": chars_clipped,
+		"error": model.error().map(|e| super::read::prefix(e, caps.chars)),
+	})
+}
+
 /// Every SQLite block's view for `state.sqlite_blocks[]`: what it holds,
 /// where its database stands, what it shows and each area's own state.
 pub fn state(app: &Tern) -> serde_json::Value {
@@ -3182,4 +3339,79 @@ pub fn image(app: &mut Tern, id: u64) -> Option<stencil_editor::ImageMut<'_, Ter
 	let (block, slot) = code_of(id)?;
 	(slot == cell::SLOT).then_some(())?;
 	cell::image(app, block)
+}
+
+#[cfg(test)]
+mod read_tests {
+	use std::sync::Arc;
+
+	use serde_json::json;
+	use stencil_sqlite::{
+		Db, Value,
+		conn::{OpenOptions, Target},
+	};
+
+	use super::{
+		browse::model::{QueryModel, Source},
+		read_cell, read_query,
+	};
+	use crate::{settings::sqlite::SqliteSettings, view::read::Caps};
+
+	#[test]
+	fn storage_values_keep_types_and_cap_unicode_text() {
+		let caps = Caps { chars: 2, ..Caps::default() };
+		assert_eq!(read_cell(&Value::Null, &caps), json!(null));
+		assert_eq!(read_cell(&Value::Integer(42), &caps), json!(42));
+		assert_eq!(read_cell(&Value::Real(2.5), &caps), json!(2.5));
+		assert_eq!(read_cell(&Value::Text(String::from("é界tail")), &caps), json!("é界"));
+		assert_eq!(read_cell(&Value::Blob(vec![0, 1, 2]), &caps), json!({ "blob": 3 }));
+	}
+
+	#[test]
+	fn unknown_queries_are_not_reported_as_loaded_empty_results() {
+		let value = read_query(&QueryModel::new(), &Caps::default());
+		assert_eq!(value["count"], json!({ "state": "unknown" }));
+		assert_eq!(value["loaded"], 0);
+		assert_eq!(value["rows"], json!([]));
+	}
+
+	#[test]
+	fn cached_rows_distinguish_sql_null_from_unloaded_and_obey_pagination() {
+		let db = Db::spawn(Arc::new(|| {}));
+		db.call(|c| c.open(Target::Memory, &OpenOptions::default()).unwrap())
+			.wait();
+		let mut model = QueryModel::new();
+		let mut source = Source::new(
+			String::from(
+				"SELECT NULL AS a UNION ALL SELECT 'é界tail' UNION ALL SELECT 2 UNION ALL SELECT 3 \
+				 UNION ALL SELECT 4 UNION ALL SELECT 5",
+			),
+			&SqliteSettings::default(),
+		);
+		source.chunk = 2;
+		source.thumbs = false;
+		model.start(&db, source, false);
+		while model.busy() {
+			db.call(|_| ()).wait();
+			model.poll();
+			model.follow_up(&db);
+		}
+		let caps = Caps { rows: 1, chars: 2, ..Caps::default() };
+		let first = read_query(&model, &caps);
+		assert_eq!(first["rows"], json!([[null]]));
+		assert_eq!(first["unloaded"], 0);
+		assert_eq!(first["more"], 5);
+		let second = read_query(&model, &Caps { from: Some(2), ..caps });
+		assert_eq!(second["rows"], json!([["é界"]]));
+		assert_eq!(second["chars_clipped"], 1);
+		let missing = read_query(&model, &Caps { from: Some(5), ..caps });
+		assert_eq!(missing["rows"], json!([null]));
+		assert_eq!(missing["unloaded"], 1);
+		let empty = read_query(&model, &Caps { rows: 0, ..caps });
+		assert_eq!(empty["rows"], json!([]));
+		assert_eq!(empty["more"], 6);
+		let past = read_query(&model, &Caps { from: Some(usize::MAX), ..caps });
+		assert_eq!(past["rows"], json!([]));
+		assert_eq!(past["more"], 0);
+	}
 }

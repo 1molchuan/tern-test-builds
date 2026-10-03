@@ -2058,6 +2058,97 @@ pub fn text(app: &Tern, id: u64) -> Option<String> {
 		.map(|t| t.borrow().text.to_string())
 }
 
+/// Reads the loaded file document without copying text outside the requested
+/// line window.
+pub(super) fn read_content(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+	let Some(doc) = app.files.doc_of_block(id) else {
+		return json!({ "load": "opening" });
+	};
+	let mut value = json!({
+		"load": match &doc.load {
+			Load::Opening => json!("opening"),
+			Load::Loading { done, total } => json!({ "done": done, "total": total }),
+			Load::Ready => json!("ready"), Load::Failed(_) => json!("failed"),
+		},
+	});
+	if doc.load != Load::Opening {
+		value["size"] = json!(doc.size);
+	}
+	if let Load::Failed(failure) = &doc.load {
+		value["error"] = json!(super::read::prefix(&failure.detail, caps.chars));
+	}
+	let block = app.session.pane(id).and_then(Pane::file);
+	let view = app.stage.file(id);
+	if let Some(bytes) = view.and_then(stencil_editor::FileView::hex_selection) {
+		value["hex"] = json!({ "selection": [bytes.start, bytes.end] });
+	}
+	if let Some(image) = view.and_then(stencil_editor::FileView::image_facts) {
+		value["image"] = json!({
+			"width": image.width, "height": image.height, "format": image.format,
+		});
+	}
+	if block.is_none_or(|b| !b.mode.is_text()) {
+		return value;
+	}
+	let Some(text) = &doc.text else {
+		return value;
+	};
+	let doc = text.borrow();
+	let total = doc.text.len_lines();
+	let current = view.and_then(stencil_editor::FileView::text_selection);
+	if let Some((selection, count)) = current {
+		let head = selection.head.min(doc.text.len());
+		let line = doc.text.byte_to_line(head);
+		let prefix = doc.text.text(doc.text.line_to_byte(line)..head);
+		let col = view
+			.and_then(stencil_editor::FileView::text_tab_width)
+			.map_or_else(
+				|| prefix.chars().count(),
+				|tab| {
+					stencil_editor::code::cells::col_from(&prefix, (0, 0), prefix.len(), tab) as usize
+				},
+			);
+		value["caret"] = json!({ "line": line + 1, "col": col + 1 });
+		value["selections"] = json!(count);
+		if selection.anchor != selection.head {
+			value["selection"] = json!({ "anchor": selection.anchor, "head": selection.head });
+		}
+	}
+	let default = value["caret"]["line"]
+		.as_u64()
+		.and_then(|n| usize::try_from(n).ok())
+		.map(|n| n.saturating_sub(caps.lines / 2).max(1))
+		.unwrap_or_else(|| block.map_or(1, |b| b.view.top as usize + 1));
+	let from = caps.from.unwrap_or(default).saturating_sub(1).min(total);
+	let mut chars = caps.chars;
+	let mut cut = false;
+	let end = from.saturating_add(caps.lines).min(total);
+	let lines: Vec<_> = (from..end)
+		.map(|line| {
+			let range = doc.text.line_range(line);
+			let bytes: usize = doc
+				.text
+				.chars_at(range.start)
+				.take(chars)
+				.take_while(|ch| *ch != '\n' && *ch != '\r')
+				.map(char::len_utf8)
+				.sum();
+			let stop = range.start.saturating_add(bytes).min(range.end);
+			cut |= stop < range.end;
+			let text = doc.text.text(range.start..stop);
+			chars = chars.saturating_sub(text.chars().count() + 1);
+			text.into_owned()
+		})
+		.collect();
+	value["chars_clipped"] = json!(cut);
+	value["first"] = json!(from + 1);
+	value["total"] = json!(total);
+	value["more"] = json!(total.saturating_sub(from + lines.len()));
+	value["lines"] = json!(lines);
+	value
+}
+
 /// Where file block `id`'s document load stands (`None`: it shows no
 /// document yet). For world commands and `state`.
 pub fn load(app: &Tern, id: u64) -> Option<Load> {
@@ -2084,6 +2175,91 @@ pub(super) fn open_text(app: &Tern, file: &FileRef) -> Option<(Rope, FileMeta)> 
 	let doc = app.files.doc_of(file).filter(|d| d.load == Load::Ready)?;
 	let text = doc.text.as_ref()?.borrow();
 	Some((text.text.clone(), text.meta.clone()))
+}
+
+/// The pane showing `file`, including while its document is still loading.
+pub(crate) fn document_pane(app: &Tern, file: &FileRef) -> Option<u64> {
+	app.session
+		.panes
+		.iter()
+		.find(|p| p.file().is_some_and(|b| b.file == *file))
+		.map(|p| p.id)
+}
+
+/// A ready document snapshot and its edit version, or its loading/error state.
+pub(crate) fn document_snapshot(app: &Tern, id: u64) -> Result<Option<(Rope, u64)>, String> {
+	let Some(doc) = app.files.doc_of_block(id) else {
+		return Ok(None);
+	};
+	match &doc.load {
+		Load::Opening | Load::Loading { .. } => return Ok(None),
+		Load::Failed(failure) => return Err(format!("{failure:?}")),
+		Load::Ready => {},
+	}
+	let text = doc
+		.text
+		.as_ref()
+		.ok_or("document is not editable text")?
+		.borrow();
+	Ok(Some((text.text.clone(), text.version)))
+}
+
+/// Applies an API edit through the document's undo, hub and autosave machinery.
+pub(crate) fn document_edit(
+	app: &mut Tern,
+	id: u64,
+	version: u64,
+	changes: ChangeSet,
+) -> Result<(), String> {
+	let doc = app.files.doc_of_block(id).ok_or("document was closed")?;
+	let text = doc.text.as_ref().ok_or("document is not text")?.clone();
+	let mut text = text.borrow_mut();
+	if text.version != version {
+		return Err(String::from("document changed while the edit was prepared; retry the edit"));
+	}
+	if let Some(reason) = &text.meta.read_only {
+		return Err(reason.clone());
+	}
+	changes.check(&text.text).map_err(|e| e.to_string())?;
+	let before = {
+		let Tern { ui, stage, .. } = app;
+		stage.file_mut(id).and_then(|view| view.position(ui, &text))
+	}
+	.map_or_else(
+		|| {
+			let block = app.session.pane(id).and_then(Pane::file);
+			let position = block.map_or_else(
+				|| stencil_textbuf::Selection::caret(0),
+				|b| position_of(&text.text, &b.view).selection,
+			);
+			stencil_textbuf::Selections::single(position)
+		},
+		|position| stencil_textbuf::Selections::single(position.selection),
+	);
+	let tx = Transaction {
+		after: before.mapped(&changes),
+		before,
+		changes,
+		kind: stencil_textbuf::EditKind::Replace,
+		at_ms: app.ui.now,
+	};
+	text.apply(&tx);
+	drop(text);
+	EditorHost::edited(app, id, &tx);
+	app.render();
+	Ok(())
+}
+
+/// Completes a document save only once its hub confirms it, or reports failure.
+pub(crate) fn document_saved(app: &Tern, id: u64) -> Result<bool, String> {
+	let doc = app.files.doc_of_block(id).ok_or("document was closed")?;
+	if let Some(failure) = &doc.save_failed {
+		return Err(format!("{failure:?}"));
+	}
+	if doc.bar != Bar::None {
+		return Err(String::from("document has a disk conflict; resolve it before saving"));
+	}
+	Ok(doc.saving.is_none())
 }
 
 /// Reads `range` of `file`'s bytes through its host's hub for force-click
@@ -2715,7 +2891,7 @@ pub fn link_path(app: &Tern, id: u64, url: &str) -> Option<(PathBuf, Option<u32>
 /// `file`'s path as the session identifies it: absolute (relative paths
 /// resolve against the focused pane's directory) and, on this machine,
 /// canonical when it exists (symlinks and `..` resolved).
-fn resolve(app: &Tern, file: &FileRef) -> PathBuf {
+pub(crate) fn resolve(app: &Tern, file: &FileRef) -> PathBuf {
 	if file.is_note() {
 		return file.path.clone();
 	}

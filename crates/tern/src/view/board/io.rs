@@ -97,6 +97,7 @@ fn apply(view: &mut BoardView, read: io::Result<Option<(String, bool)>>) {
 	let cursor = near(view.cursor);
 	let details = near(view.details);
 	view.board = text.as_deref().map_or_else(Board::template, Board::parse);
+	view.epoch = super::api::epoch();
 	view.disk = text;
 	view.bom = bom;
 	view.phase = Phase::Ready;
@@ -125,18 +126,20 @@ fn apply(view: &mut BoardView, read: io::Result<Option<(String, bool)>>) {
 /// there; a failure says so in a toast (the board keeps the change, and
 /// the next one tries again).
 pub(super) fn save(app: &mut Tern, id: u64) {
-	let Some(path) = path_of(app, id) else {
-		return;
-	};
-	let Some(view) = app.stage.board_mut(id) else {
-		return;
-	};
+	let _ = save_result(app, id);
+}
+
+/// Saves through the UI's autosave path, also reporting failures to API
+/// callers.
+pub(super) fn save_result(app: &mut Tern, id: u64) -> Result<(), String> {
+	let path = path_of(app, id).ok_or("board pane disappeared")?;
+	let view = app.stage.board_mut(id).ok_or("board view disappeared")?;
 	if view.phase != Phase::Ready {
-		return;
+		return Err("board has not loaded".into());
 	}
 	let text = view.board.to_markdown();
 	if view.disk.as_deref() == Some(text.as_str()) {
-		return;
+		return Ok(());
 	}
 	let _span = tracing::debug_span!("board_save", id, bytes = text.len()).entered();
 	let created = view.disk.is_none();
@@ -156,6 +159,7 @@ pub(super) fn save(app: &mut Tern, id: u64) {
 					pane:  None,
 				});
 			}
+			Ok(())
 		},
 		Err(e) => {
 			tracing::warn!(id, error = %e, "cannot save the board");
@@ -165,19 +169,20 @@ pub(super) fn save(app: &mut Tern, id: u64) {
 				sub:   e.to_string(),
 				pane:  Some(id),
 			});
+			Err(e.to_string())
 		},
 	}
 }
 
 /// Writes `bytes` to `path` as the file hub saves (desktop).
 #[cfg(not(target_arch = "wasm32"))]
-fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	crate::files::disk::save(path, [std::borrow::Cow::Borrowed(bytes)]).map(drop)
 }
 
 /// The web client writes no files (its blocks never load).
 #[cfg(target_arch = "wasm32")]
-fn write(_: &Path, _: &[u8]) -> io::Result<()> {
+pub(super) fn write(_: &Path, _: &[u8]) -> io::Result<()> {
 	Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 

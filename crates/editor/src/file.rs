@@ -780,6 +780,37 @@ impl FileView {
 		self.shown.as_ref().is_some_and(|s| s.saving)
 	}
 
+	/// The shown text editor's primary source selection and number of
+	/// selections.
+	///
+	/// Unlike [`Self::position`], this does not measure or move the scroll
+	/// anchor.
+	pub fn text_selection(&self) -> Option<(stencil_textbuf::Selection, usize)> {
+		match self.mode {
+			Mode::Text | Mode::Source => self
+				.code
+				.as_ref()
+				.map(|code| (code.selections().primary(), code.selections().len())),
+			Mode::Rendered => self.markdown.as_ref().map(|md| (md.selection(), 1)),
+			_ => None,
+		}
+	}
+
+	/// The shown code editor's display tab width, when a code editor is active.
+	pub fn text_tab_width(&self) -> Option<u32> {
+		match self.mode {
+			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::tab_width),
+			_ => None,
+		}
+	}
+
+	/// The selected byte range while the hex editor is shown.
+	pub fn hex_selection(&self) -> Option<std::ops::Range<usize>> {
+		(self.mode == Mode::Hex)
+			.then(|| self.hex.as_ref().map(HexView::selection))
+			.flatten()
+	}
+
 	/// The shown view's one-line summary for the toolbar's facts: where the
 	/// caret is (`Ln 12, Col 4`), the image's size (`1920 × 1080`), the
 	/// hex offset; empty while nothing is shown.

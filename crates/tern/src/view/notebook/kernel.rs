@@ -83,6 +83,8 @@ type Started = Result<(Kernel, PathBuf), String>;
 /// One block's kernel and what waits on it.
 #[derive(Default)]
 pub struct Runner {
+	/// Changes whenever this kernel shuts down, invalidating waits for old runs.
+	pub epoch:       u64,
 	/// The kernel, once started.
 	kernel:          Option<Kernel>,
 	/// A start in progress.
@@ -208,6 +210,7 @@ impl Runner {
 	/// Ends the kernel (gracefully, off the UI thread) and forgets what
 	/// waited on it.
 	pub fn shutdown(&mut self) {
+		self.epoch = self.epoch.wrapping_add(1);
 		if let Some(kernel) = self.kernel.take() {
 			tracing::info!(pid = ?kernel.pid(), "notebook kernel shutting down");
 			std::thread::Builder::new()

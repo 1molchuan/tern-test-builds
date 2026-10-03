@@ -646,6 +646,12 @@ fn is_field(app: &Tern, node: NodeId) -> bool {
 		&& !app.ui.has_class(node, super::screen::INPUT_CLASS)
 }
 
+/// Runs a named action through the same dispatch as a shortcut.
+pub(crate) fn named(app: &mut Tern, name: &str) -> Result<(), String> {
+	run(app, name.parse::<Action>().map_err(|error| error.to_string())?);
+	Ok(())
+}
+
 /// Runs a shortcut's action.
 pub(super) fn run(app: &mut Tern, action: Action) {
 	let _span = tracing::trace_span!("keymap_action").entered();

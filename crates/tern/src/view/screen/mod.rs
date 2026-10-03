@@ -1225,6 +1225,31 @@ pub fn window_blurred(app: &mut Tern) {
 	}
 }
 
+/// Reads connection and frame facts; the shared picture itself is not text.
+pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
+	use serde_json::json;
+	let Some(v) = app.stage.screen(id) else {
+		return json!({ "phase": "connecting", "host": host_name(app, hosts::host_of(id)) });
+	};
+	let block = block_of(app, id);
+	json!({
+		"host": host_name(app, hosts::host_of(id)),
+		"display": v.display.as_ref().map(|d| &d.id),
+		"phase": match &v.phase {
+			Phase::Connecting => "connecting", Phase::Live => "live", Phase::Failed(_) => "failed",
+		},
+		"failure": match &v.phase {
+			Phase::Failed(f) => Some(json!({
+				"kind": format!("{:?}", f.kind),
+				"message": super::read::prefix(&f.message, caps.chars),
+			})),
+			_ => None,
+		},
+		"control": block.control,
+		"frame": v.frame.map(|[w, h]| json!({ "w": w, "h": h })),
+	})
+}
+
 /// Every screen block's view for `state.screen_blocks`.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let blocks: Vec<serde_json::Value> = app

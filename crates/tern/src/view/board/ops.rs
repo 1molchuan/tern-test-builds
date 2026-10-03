@@ -88,6 +88,16 @@ fn shown_as(app: &Tern, id: u64) -> View {
 /// goes onto the undo stack and the file is written. `None` before the
 /// board is read.
 pub(super) fn change<R>(app: &mut Tern, id: u64, f: impl FnOnce(&mut Board) -> R) -> Option<R> {
+	change_result(app, id, f).map(|(value, _)| value)
+}
+
+/// The normal undo/autosave transaction, retaining its save result for API
+/// callers.
+pub(super) fn change_result<R>(
+	app: &mut Tern,
+	id: u64,
+	f: impl FnOnce(&mut Board) -> R,
+) -> Option<(R, Result<(), String>)> {
 	let view = view_mut(app, id)?;
 	if view.phase != Phase::Ready {
 		return None;
@@ -97,9 +107,9 @@ pub(super) fn change<R>(app: &mut Tern, id: u64, f: impl FnOnce(&mut Board) -> R
 	if view.board != before {
 		view.history.record(before);
 		view.rev += 1;
-		io::save(app, id);
+		return Some((out, io::save_result(app, id)));
 	}
-	Some(out)
+	Some((out, Ok(())))
 }
 
 /// Runs `f`, then glides the cards it moved to their new places.

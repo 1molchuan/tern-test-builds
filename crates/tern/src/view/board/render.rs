@@ -280,6 +280,7 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 		phase: Phase::Loading,
 		board: Board::template(),
 		history: stencil_board::History::new(),
+		epoch: super::api::epoch(),
 		disk: None,
 		bom: false,
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]

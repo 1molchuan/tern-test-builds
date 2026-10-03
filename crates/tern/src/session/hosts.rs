@@ -366,7 +366,12 @@ impl Session {
 	/// Pane `id`'s smoothed round-trip time, for a remote pane with a live
 	/// link (predictive echo), or the one [`Self::set_host_rtt`] stood in.
 	pub fn pane_rtt(&self, id: u64) -> Option<Duration> {
-		let host = self.remote_host_of(id)?;
+		self.host_rtt(host_of(id))
+	}
+
+	/// Host `id`'s measured round-trip time, or its automation override.
+	pub fn host_rtt(&self, id: HostId) -> Option<Duration> {
+		let host = self.host(id).filter(|h| !h.is_local())?;
 		if let Some(rtt) = host.rtt {
 			return Some(rtt);
 		}
