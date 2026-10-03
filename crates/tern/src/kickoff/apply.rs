@@ -201,19 +201,18 @@ fn configure(user: Option<&GitUser>) -> Result<(), String> {
 			}
 		}
 	}
-	execute(git(None, &[
-		"config",
-		"--global",
-		"url.https://github.com/.insteadOf",
-		"git@github.com:",
-	]))?;
-	execute(git(None, &[
-		"config",
-		"--global",
-		"--add",
-		"url.https://github.com/.insteadOf",
-		"ssh://git@github.com/",
-	]))
+	for url in ["git@github.com:", "ssh://git@github.com/"] {
+		execute(git(None, &[
+			"config",
+			"--global",
+			"--fixed-value",
+			"--replace-all",
+			"url.https://github.com/.insteadOf",
+			url,
+			url,
+		]))?;
+	}
+	Ok(())
 }
 
 /// `git [-C dir] <args>`, printing through the pane.
