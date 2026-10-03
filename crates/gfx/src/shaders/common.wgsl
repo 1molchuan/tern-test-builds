@@ -272,32 +272,43 @@ fn paint_stops(base: u32, count: u32, t: f32) -> vec4f {
 	return data[base + 2u * (count - 1u) + 1u];
 }
 
+// One axis of a tile: (coordinate within the tile, 1), or zero when the point
+// is outside the tile, in a `space` gap, or the repeat period is empty. Not a
+// loop over the two axes: FXC rejects that one with X3511 (unable to unroll),
+// which fails the whole pipeline.
+fn tile_axis(local: f32, extent: f32, gap: f32, repeat: f32) -> vec2f {
+	var at = local;
+	if repeat > 0.5 {
+		let period = extent + gap;
+		if period <= 0.0 {
+			return vec2f(0.0);
+		}
+		at -= floor(at / period) * period;
+	}
+	if at < 0.0 || at >= extent {
+		return vec2f(0.0);
+	}
+	return vec2f(at, 1.0);
+}
+
 // Tile geometry is origin.xy/extent.zw, followed by metadata containing
 // repeat.x/repeat.y/spacing.x/spacing.y. xy returns tile-local coordinates;
 // z is zero for an invalid tile, no-repeat exterior, or a `space` gap.
 // Untiled field/mesh coordinates still subtract their primitive origin.
 fn paint_tile_local(p: vec2f, tile: vec4f, metadata: vec4f, tiled: bool) -> vec3f {
-	var local = p - tile.xy;
+	let local = p - tile.xy;
 	if !tiled {
 		return vec3f(local, 1.0);
 	}
 	if any(tile.zw <= vec2f(0.0)) {
 		return vec3f(0.0);
 	}
-	let extent = tile.zw;
-	let period = extent + metadata.zw;
-	for (var axis = 0u; axis < 2u; axis++) {
-		if metadata[axis] > 0.5 {
-			if period[axis] <= 0.0 {
-				return vec3f(0.0);
-			}
-			local[axis] -= floor(local[axis] / period[axis]) * period[axis];
-		}
-		if local[axis] < 0.0 || local[axis] >= extent[axis] {
-			return vec3f(0.0);
-		}
+	let x = tile_axis(local.x, tile.z, metadata.z, metadata.x);
+	let y = tile_axis(local.y, tile.w, metadata.w, metadata.y);
+	if x.y == 0.0 || y.y == 0.0 {
+		return vec3f(0.0);
 	}
-	return vec3f(local, 1.0);
+	return vec3f(x.x, y.x, 1.0);
 }
 
 fn color_field(base: u32, p: vec2f) -> vec4f {

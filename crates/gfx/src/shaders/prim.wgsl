@@ -25,6 +25,33 @@ fn paint(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	return gradient(pr.paint, p, fp);
 }
 
+// A primitive's shading before its paint. FXC (Direct3D 12's compiler)
+// inlines every call, and a `paint` call site brings the whole gradient,
+// color-field, mesh and perimeter machinery with it; a call per primitive kind
+// took it about twelve seconds per pipeline, against one with a single call.
+// Kinds report what the paint is applied to instead, and `fs_prim` evaluates
+// the paint once.
+struct Shaded {
+	color: vec4f,
+	scale: f32,
+	ink:   u32,
+};
+
+// `color` is final: no paint.
+const INK_NONE: u32 = 0u;
+// The final color is the paint times `scale`.
+const INK_FILL: u32 = 1u;
+// The final color is `color` times the paint's alpha times `scale`.
+const INK_ALPHA: u32 = 2u;
+
+fn shaded_color(color: vec4f) -> Shaded {
+	return Shaded(color, 1.0, INK_NONE);
+}
+
+fn shaded_fill(scale: f32) -> Shaded {
+	return Shaded(vec4f(0.0), scale, INK_FILL);
+}
+
 // Coverage of the dashed (style 1) or dotted (style 2) pattern at p on a
 // border side of width `w`, `ring` being the plain ring coverage: a whole
 // number of periods per side, a dash or dot centered on each corner.
@@ -51,14 +78,14 @@ fn border_pattern(p: vec2f, pr: Prim, ring: f32) -> f32 {
 
 // Fill (p0 == 0), uniform ring or per-side border (p0 = widths t r b l,
 // p1 = styles t r b l: 0 solid, 1 dashed, 2 dotted).
-fn shade_rrect(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
+fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 	let outer = rrect_cov(p, pr.rect, pr.r0, pr.r1);
 	if outer <= 0.0 {
-		return vec4f(0.0);
+		return shaded_color(vec4f(0.0));
 	}
 	let w = pr.p0;
 	if all(w == vec4f(0.0)) {
-		return paint(pr, p, fp) * outer;
+		return shaded_fill(outer);
 	}
 	let ir = vec4f(pr.rect.x + w.w, pr.rect.y + w.x, pr.rect.z - w.y - w.w, pr.rect.w - w.x - w.z);
 	var inner = 0.0;
@@ -69,16 +96,16 @@ fn shade_rrect(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	}
 	var cov = outer * (1.0 - inner);
 	if cov <= 0.0 {
-		return vec4f(0.0);
+		return shaded_color(vec4f(0.0));
 	}
 	if any(pr.p1 != vec4f(0.0)) {
 		cov = border_pattern(p, pr, cov);
 		if cov <= 0.0 {
-			return vec4f(0.0);
+			return shaded_color(vec4f(0.0));
 		}
 	}
 	if pr.extra == NONE {
-		return paint(pr, p, fp) * cov;
+		return shaded_fill(cov);
 	}
 	// Side ownership: the side whose width-normalized distance is smallest;
 	// equal normalized distances trace the outer->inner corner diagonal.
@@ -109,7 +136,7 @@ fn shade_rrect(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 		let s = (d[m2] - d[m1]) * min(ws[m1], ws[m2]) * g.scale * 0.70710678;
 		color = mix(c2, c1, edge_cov(-s));
 	}
-	return color * cov;
+	return shaded_color(color * cov);
 }
 
 // Gaussian-blurred rounded rect: exact erf across x, 16-step erf-weighted
@@ -328,43 +355,39 @@ fn glyph_sample(uv: vec4f, local: vec2f, layer: i32, colored: bool) -> vec4f {
 	return vec4f(textureSampleLevel(mono_atlas, lin, at / size, layer, 0.0).r * coverage);
 }
 
-fn shade_glyph_effect(pr: Prim, p: vec2f, pc: vec2f, fp: vec2f) -> vec4f {
+fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
 	if any(pr.rect.zw <= vec2f(0.0)) || pr.p0.y <= 0.0 {
-		return vec4f(0.0);
+		return shaded_color(vec4f(0.0));
 	}
 	let colored = pr.kind == 9u;
 	let uv = pr.p1;
 	var local = (pc - pr.rect.xy) / pr.rect.zw * uv.zw;
 	local = select(local, uv.zw - local, pr.r0.xy < vec2f(0.0));
 	let sigma = max(pr.p0.z, 0.0);
-	var sample: vec4f;
-	if sigma <= 1e-4 {
-		sample = glyph_sample(uv, local, i32(pr.p0.x), colored);
-	} else {
-		// Opt-in bounded Gaussian quadrature. Half-sigma spacing (at least
-		// one device pixel) covers three sigma with at most 13x13 taps;
-		// static and zero-blur glyphs never enter this loop.
-		let spacing = max(1.0 / g.scale, sigma * 0.5);
-		let ratio = uv.zw / pr.rect.zw;
-		let radius = min(i32(ceil(3.0 * sigma / spacing)), 6);
-		var sum = vec4f(0.0);
-		var weights = 0.0;
-		for (var y = -radius; y <= radius; y++) {
-			for (var x = -radius; x <= radius; x++) {
-				let delta = vec2f(f32(x), f32(y)) * spacing;
-				let weight = exp(-0.5 * dot(delta / sigma, delta / sigma));
-				sum += glyph_sample(uv, local + delta * ratio, i32(pr.p0.x), colored) * weight;
-				weights += weight;
-			}
+	// Opt-in bounded Gaussian quadrature. Half-sigma spacing (at least one
+	// device pixel) covers three sigma with at most 13x13 taps. Static and
+	// zero-blur glyphs take the single unweighted tap at the center, so
+	// `glyph_sample` has one call site for the compiler to inline.
+	let spacing = max(1.0 / g.scale, sigma * 0.5);
+	let ratio = uv.zw / pr.rect.zw;
+	let radius = select(0, min(i32(ceil(3.0 * sigma / spacing)), 6), sigma > 1e-4);
+	let inv_sigma = 1.0 / max(sigma, 1e-4);
+	var sum = vec4f(0.0);
+	var weights = 0.0;
+	for (var y = -radius; y <= radius; y++) {
+		for (var x = -radius; x <= radius; x++) {
+			let delta = vec2f(f32(x), f32(y)) * spacing;
+			let weight = exp(-0.5 * dot(delta * inv_sigma, delta * inv_sigma));
+			sum += glyph_sample(uv, local + delta * ratio, i32(pr.p0.x), colored) * weight;
+			weights += weight;
 		}
-		sample = sum / max(weights, 1e-6);
 	}
+	let sample = sum / max(weights, 1e-6);
 	let opacity = clamp(pr.p0.y, 0.0, 1.0);
-	let ink = paint(pr, p, fp);
 	if colored {
-		return sample * (ink.a * opacity);
+		return Shaded(sample, opacity, INK_ALPHA);
 	}
-	return ink * (sample.r * opacity);
+	return shaded_fill(sample.r * opacity);
 }
 
 @fragment
@@ -380,25 +403,25 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 			discard;
 		}
 	}
-	var out = vec4f(0.0);
+	var s = shaded_color(vec4f(0.0));
 	switch pr.kind {
 		case 0u: {
-			out = shade_rrect(pr, p, fp);
+			s = shade_rrect(pr, p);
 		}
 		case 1u: {
-			out = shade_shadow(pr, p);
+			s = shaded_color(shade_shadow(pr, p));
 		}
 		case 2u: {
 			let uv = pr.p1;
 			let local = clamp(floor((pc - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
 			let a = textureLoad(mono_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0).r;
-			out = paint(pr, p, fp) * a;
+			s = shaded_fill(a);
 		}
 		case 3u: {
 			let uv = pr.p1;
 			let local = clamp(floor((pc - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
 			let c = textureLoad(color_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0);
-			out = c * paint(pr, p, fp).a;
+			s = Shaded(c, 1.0, INK_ALPHA);
 		}
 		case 4u: {
 			let uv = pr.p1.xy + (pc - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
@@ -415,28 +438,33 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 			if pr.p0.y > 0.5 {
 				c = vec4f(c.r);
 			}
-			out = c * (pr.p0.x * rrect_cov(p, pr.rect, pr.r0, pr.r1));
+			s = shaded_color(c * (pr.p0.x * rrect_cov(p, pr.rect, pr.r0, pr.r1)));
 		}
 		case 5u: {
 			let uv = pr.p1.xy + (pc - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
 			let c = textureSampleLevel(tex, lin, uv, 0.0);
 			let a = select(c.r, c.a, pr.p0.y > 0.5);
 			let inside = rrect_cov(p, pr.rect, vec4f(0.0), vec4f(0.0));
-			out = paint(pr, p, fp) * (a * inside);
+			s = shaded_fill(a * inside);
 		}
 		case 6u: {
-			out = paint(pr, p, fp) * shade_stroke(pr, p);
+			s = shaded_fill(shade_stroke(pr, p));
 		}
 		case 7u: {
-			let coverage = edge_cov(shape_sample(pr.extra, p).z * g.scale);
-			if coverage > 0.0 {
-				out = paint(pr, p, fp) * coverage;
-			}
+			s = shaded_fill(edge_cov(shape_sample(pr.extra, p).z * g.scale));
 		}
 		case 8u, 9u: {
-			out = shade_glyph_effect(pr, p, pc, fp);
+			s = shade_glyph_effect(pr, pc);
 		}
 		default: {}
+	}
+	var out = s.color;
+	if s.ink != INK_NONE {
+		out = vec4f(0.0);
+		if s.scale > 0.0 {
+			let ink = paint(pr, p, fp);
+			out = select(ink * s.scale, s.color * (ink.a * s.scale), s.ink == INK_ALPHA);
+		}
 	}
 	return out * clip;
 }
