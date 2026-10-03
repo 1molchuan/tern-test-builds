@@ -723,7 +723,9 @@ fn sync_view(app: &mut Tern, id: u64) {
 	// The cells' text: the editors take the px, the rest zooms by the ratio
 	// (notebook.css).
 	let zoom = f32::from(font) / f32::from(DEFAULT_FONT);
-	ui.style(view.root).var("--nb-fs", Length::Px(f32::from(font))).var("--nb-zoom", zoom);
+	ui.style(view.root)
+		.var("--nb-fs", Length::Px(f32::from(font)))
+		.var("--nb-zoom", zoom);
 	for (i, cell) in model.cells.iter().enumerate() {
 		let Some(cv) = view.views.get_mut(&cell.key) else {
 			continue;
@@ -835,7 +837,8 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, sh
 		view.sheet_modes.set_value(ui, sheet.code());
 	}
 	ui.toggle_class(view.root, "sheeted", shown.sheet.0.is_some());
-	ui.style(view.root).var("--nb-sheet-w", Length::Px(f32::from(shown.sheet.1)));
+	ui.style(view.root)
+		.var("--nb-sheet-w", Length::Px(f32::from(shown.sheet.1)));
 	ui.toggle_class(view.root, "empty", ready && shown.empty);
 	ui.set_attr(view.root, "aria-label", format!("Notebook {}", block.name()));
 	sync_state(ui, view, block, &shown.phase);
@@ -1207,7 +1210,9 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			"Close notebook"
 		})
 		.lead(Icon::X)
-		.on_click(move |app: &mut Tern| guard::close(app, guard::Target::Pane(id))),
+		.on_click(move |app: &mut Tern| {
+			guard::close(app, guard::Target::Pane(id));
+		}),
 	]
 }
 
@@ -1340,7 +1345,9 @@ fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 	)]
 	let width = raw.round() as u16;
 	let root = view.root;
-	app.ui.style(root).var("--nb-sheet-w", Length::Px(f32::from(width)));
+	app.ui
+		.style(root)
+		.var("--nb-sheet-w", Length::Px(f32::from(width)));
 	app.session.set_notebook_sheet_width(id, width);
 }
 

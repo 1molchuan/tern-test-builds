@@ -43,13 +43,19 @@ pub fn parse<'a>(
 
 /// Prepares only the inline leaves intersecting a source-byte window.
 pub fn parse_visible<'a>(
-	src: &'a str, skip_title: bool, defs: &Definitions, window: std::ops::Range<usize>,
+	src: &'a str,
+	skip_title: bool,
+	defs: &Definitions,
+	window: std::ops::Range<usize>,
 ) -> Document<'a> {
 	parse_filtered(src, skip_title, defs, None, Some(window))
 }
 
 fn parse_filtered<'a>(
-	src: &'a str, skip_title: bool, defs: &Definitions, map: Option<&mut SourceMap>,
+	src: &'a str,
+	skip_title: bool,
+	defs: &Definitions,
+	map: Option<&mut SourceMap>,
 	window: Option<std::ops::Range<usize>>,
 ) -> Document<'a> {
 	let lines = source_lines(src);
@@ -1484,7 +1490,9 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 	fn inlines(&self, content: &Content<'a>, m: &Mapper<'_>) -> (Vec<Inline<'a>>, Option<TextRuns>) {
 		if !m.on()
 			&& let Some(window) = &self.window
-			&& content.source_range(self.src).is_some_and(|span| span.end <= window.start || span.start >= window.end)
+			&& content
+				.source_range(self.src)
+				.is_some_and(|span| span.end <= window.start || span.start >= window.end)
 		{
 			return (Vec::new(), None);
 		}

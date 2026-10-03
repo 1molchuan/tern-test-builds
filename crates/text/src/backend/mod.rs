@@ -14,8 +14,7 @@ mod portable;
 
 #[cfg(coretext)]
 pub use coretext::{
-	Advances, FaceHandle, SizedHandle, fallback, glyph_mask, installed_generation, rasterize,
-	system,
+	Advances, FaceHandle, SizedHandle, fallback, glyph_mask, installed_generation, rasterize, system,
 };
 #[cfg(not(coretext))]
 pub use portable::{

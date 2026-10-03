@@ -825,7 +825,9 @@ fn answer_close(app: &mut Tern, blocks: &[u64], then: Then, button: usize) {
 				app.close_window = true;
 			}
 		},
-		Then::Close(target) => guard::close(app, target),
+		Then::Close(target) => {
+			guard::close(app, target);
+		},
 		Then::Quit => crate::view::commands::Command::Quit.run(app),
 	}
 	app.notebooks.continuing = false;

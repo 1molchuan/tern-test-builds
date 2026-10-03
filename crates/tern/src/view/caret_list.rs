@@ -120,7 +120,9 @@ impl CaretList {
 				.with(P::Left, left)
 				.with(P::Bottom, (vh - caret.y + GAP) / z)
 		} else {
-			InlineStyle::new().with(P::Left, left).with(P::Top, below / z)
+			InlineStyle::new()
+				.with(P::Left, left)
+				.with(P::Top, below / z)
 		};
 		ui.set_style(r.root, style);
 		Self { root: r.root, doc: r.doc, rows: nodes, sel: 0 }

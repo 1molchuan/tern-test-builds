@@ -196,7 +196,8 @@ fn run(job: &Job) {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn record(job: &Job) -> Result<(), Error> {
 	if let Some(dir) = job.out.parent() {
-		std::fs::create_dir_all(dir).map_err(|err| Error::Failed(format!("{}: {err}", dir.display())))?;
+		std::fs::create_dir_all(dir)
+			.map_err(|err| Error::Failed(format!("{}: {err}", dir.display())))?;
 	}
 	#[cfg(target_os = "linux")]
 	return super::linux::record(job);

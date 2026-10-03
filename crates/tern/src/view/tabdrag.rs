@@ -325,7 +325,9 @@ fn place(app: &mut Tern) {
 		if shift.abs() < 0.01 {
 			app.ui.style(slot.node).clear(Property::Transform);
 		} else {
-			app.ui.style(slot.node).set(Property::Transform, axis(shift));
+			app.ui
+				.style(slot.node)
+				.set(Property::Transform, axis(shift));
 		}
 	}
 	app.tab_drag.press = Some(p);

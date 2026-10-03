@@ -160,7 +160,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) {
 		ev.stop();
 		last.set(Some(h));
 		if !fixed.get() {
-			app.ui.set_style(page, InlineStyle::new().with(P::Height, h));
+			app.ui
+				.set_style(page, InlineStyle::new().with(P::Height, h));
 		}
 	});
 	let grip = ui.create(Tag::Div);
@@ -193,7 +194,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) {
 			return;
 		};
 		let h = (height + ev.y - y).max(MIN_HEIGHT);
-		app.ui.set_style(page, InlineStyle::new().with(P::Height, h));
+		app.ui
+			.set_style(page, InlineStyle::new().with(P::Height, h));
 	});
 	let up = Rc::clone(&drag);
 	let release = move |app: &mut Tern, _: &mut stencil_ui::Event| {
@@ -207,7 +209,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str) {
 	ui.on(grip, EventKind::DblClick, move |app: &mut Tern, ev| {
 		manual.set(false);
 		let h = reported.get().unwrap_or(HEIGHT);
-		app.ui.set_style(page, InlineStyle::new().with(P::Height, h));
+		app.ui
+			.set_style(page, InlineStyle::new().with(P::Height, h));
 		ev.stop();
 	});
 }

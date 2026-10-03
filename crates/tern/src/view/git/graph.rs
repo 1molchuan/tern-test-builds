@@ -975,7 +975,9 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot, items: usize) {
 	let top = px(items) * ROW_H;
 	let ui = &mut app.ui;
 	ui.style(spacer).set(P::Height, top + foot.height());
-	ui.style(node).set(P::Top, top).set(P::Height, foot.height());
+	ui.style(node)
+		.set(P::Top, top)
+		.set(P::Height, foot.height());
 	if g.foot_is.as_ref() == Some(&foot) {
 		return;
 	}
@@ -999,7 +1001,8 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot, items: usize) {
 						<span class="sk-bar sk-end" style={InlineStyle::new().with(P::Width, px(widths[2]))}/>
 					</div>
 				);
-				ui.style(r.root).set(P::AnimationDelay, Duration::from_millis(i as u64 * 70));
+				ui.style(r.root)
+					.set(P::AnimationDelay, Duration::from_millis(i as u64 * 70));
 			}
 		},
 		Foot::Empty { dirty } => {
@@ -1074,7 +1077,9 @@ fn on_scroll(app: &mut Tern, id: u64) {
 	let wips = g.model.as_ref().map_or(0, |m| m.wips.len());
 	let [left, top] = app.ui.node(scroller).scroll;
 	let z = app.ui.current_zoom(scroller);
-	app.ui.style(track).set(P::Transform, TransformFn::translate_x(-left / z));
+	app.ui
+		.style(track)
+		.set(P::Transform, TransformFn::translate_x(-left / z));
 	app.ui.toggle_class(root, "scrolled", top > 1.0);
 	refresh(app, id);
 	let Some(repo) = super::repo(app, id) else {

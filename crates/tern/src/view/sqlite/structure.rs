@@ -408,7 +408,8 @@ impl Listing {
 		self.font = pt;
 		let px = f32::from(pt.clamp(6, 32)) * 4.0 / 3.0;
 		// Tenths of a px, as the list's text has always been sized.
-		ui.style(self.list).var("--sq-st-fs", Length::Px((px * 10.0).round() / 10.0));
+		ui.style(self.list)
+			.var("--sq-st-fs", Length::Px((px * 10.0).round() / 10.0));
 	}
 
 	/// The current row.

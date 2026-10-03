@@ -1816,7 +1816,10 @@ mod tests {
 		assert_eq!(recognize("cargo t -p foo").as_deref(), Some("rust.test"));
 		assert_eq!(recognize("cargo nextest run --no-fail-fast").as_deref(), Some("rust.test"));
 		assert_eq!(recognize("cargo build --message-format=json").as_deref(), None);
-		assert_eq!(recognize("cargo check --message-format json-diagnostic-rendered-ansi").as_deref(), None);
+		assert_eq!(
+			recognize("cargo check --message-format json-diagnostic-rendered-ansi").as_deref(),
+			None
+		);
 		assert_eq!(recognize("cargo nextest list").as_deref(), None);
 		assert_eq!(recognize("gcc-13 -Wall -shared -o x.so x.c").as_deref(), Some("build.diag"));
 		assert_eq!(recognize("rustc --print cfg").as_deref(), None);

@@ -86,11 +86,7 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 			};
 			cx.scene.fill(rect, radii, &gfx::Paint::Solid(ink));
 		}
-		let sel = if o.hollow {
-			o.colors[2]
-		} else {
-			o.colors[1]
-		};
+		let sel = if o.hollow { o.colors[2] } else { o.colors[1] };
 		for r in &o.sel {
 			cx.scene.fill(
 				gfx::Rect::new(x0 + r.x, y0 + r.y, r.w, r.h),

@@ -26,8 +26,14 @@ fn color(property: Property, raw: &str, scheme: Scheme) -> Rgba {
 #[test]
 fn picks_the_branch_for_the_scheme() {
 	// A token's whole value: the branch is borrowed, no allocation per read.
-	assert!(matches!(pick_light_dark("light-dark(#fff, #000)", Scheme::Light), Cow::Borrowed("#fff")));
-	assert!(matches!(pick_light_dark(" light-dark(#fff,#000) ", Scheme::Dark), Cow::Borrowed("#000")));
+	assert!(matches!(
+		pick_light_dark("light-dark(#fff, #000)", Scheme::Light),
+		Cow::Borrowed("#fff")
+	));
+	assert!(matches!(
+		pick_light_dark(" light-dark(#fff,#000) ", Scheme::Dark),
+		Cow::Borrowed("#000")
+	));
 	assert!(matches!(
 		pick_light_dark("light-dark(light-dark(#1,#2), #3)", Scheme::Light),
 		Cow::Borrowed("#1")
@@ -40,20 +46,31 @@ fn picks_the_branch_for_the_scheme() {
 		pick_light_dark(shadow, Scheme::Dark),
 		"0 0 0 1px rgba(255,255,255,.2), inset 0 1px 0 black"
 	);
-	assert_eq!(pick_light_dark(shadow, Scheme::Light), "0 0 0 1px rgba(0,0,0,.1), inset 0 1px 0 white");
+	assert_eq!(
+		pick_light_dark(shadow, Scheme::Light),
+		"0 0 0 1px rgba(0,0,0,.1), inset 0 1px 0 white"
+	);
 	// Nothing to pick, inside strings included: the text itself.
-	assert!(matches!(pick_light_dark("1px solid red", Scheme::Dark), Cow::Borrowed("1px solid red")));
+	assert!(matches!(
+		pick_light_dark("1px solid red", Scheme::Dark),
+		Cow::Borrowed("1px solid red")
+	));
 	assert!(matches!(
 		pick_light_dark("\"light-dark(a, b)\"", Scheme::Dark),
 		Cow::Borrowed("\"light-dark(a, b)\"")
 	));
 	// Wrong arity stays as written, so the value fails to parse.
-	assert!(matches!(pick_light_dark("light-dark(#fff)", Scheme::Dark), Cow::Borrowed("light-dark(#fff)")));
+	assert!(matches!(
+		pick_light_dark("light-dark(#fff)", Scheme::Dark),
+		Cow::Borrowed("light-dark(#fff)")
+	));
 	assert!(matches!(
 		pick_light_dark("light-dark(a, b, c)", Scheme::Light),
 		Cow::Borrowed("light-dark(a, b, c)")
 	));
-	assert!(resolve_unresolved(Property::Color, "light-dark(#fff)", &|_| None, Scheme::Dark).is_err());
+	assert!(
+		resolve_unresolved(Property::Color, "light-dark(#fff)", &|_| None, Scheme::Dark).is_err()
+	);
 }
 
 #[test]
@@ -84,12 +101,10 @@ fn declarations_with_light_dark_defer_to_the_cascade() {
 	// Through a custom property: the branch is picked where the var is used.
 	let vars = |name: &str| (name == "--ink").then(|| "light-dark(#111, #eee)".to_owned());
 	let via_var = resolve_unresolved(Property::Color, "var(--ink)", &vars, Scheme::Dark).unwrap();
-	assert_eq!(via_var, [(Property::Color, Value::Color(Rgba::new(
-		238.0 / 255.0,
-		238.0 / 255.0,
-		238.0 / 255.0,
-		1.0
-	)))]);
+	assert_eq!(via_var, [(
+		Property::Color,
+		Value::Color(Rgba::new(238.0 / 255.0, 238.0 / 255.0, 238.0 / 255.0, 1.0))
+	)]);
 }
 
 #[test]

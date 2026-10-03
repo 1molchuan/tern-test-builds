@@ -25,8 +25,7 @@ use std::{fmt::Write as _, process::ExitCode};
 
 use cssparser::{Parser, Token};
 use stencil_css::{
-	Combinator, DeclValue, Declaration, Keyframes, Selector, StyleRule, Stylesheet,
-	parse_stylesheet,
+	Combinator, DeclValue, Declaration, Keyframes, Selector, StyleRule, Stylesheet, parse_stylesheet,
 };
 
 fn main() -> ExitCode {
@@ -54,11 +53,7 @@ fn main() -> ExitCode {
 	}
 	for (i, (x, y)) in a.rules.iter().zip(&b.rules).enumerate() {
 		if !same_rule(x, y) {
-			eprintln!(
-				"rule {i} differs\n  {before}: {}\n  {after}: {}",
-				describe(x),
-				describe(y)
-			);
+			eprintln!("rule {i} differs\n  {before}: {}\n  {after}: {}", describe(x), describe(y));
 			return ExitCode::FAILURE;
 		}
 	}
@@ -86,7 +81,7 @@ fn load(path: &str) -> Option<Stylesheet> {
 		Err(e) => {
 			eprintln!("{path}: {e}");
 			return None;
-		}
+		},
 	};
 	let (sheet, errors) = parse_stylesheet(&src, path);
 	if errors.is_empty() {
@@ -100,18 +95,19 @@ fn load(path: &str) -> Option<Stylesheet> {
 
 /// Equality ignoring source positions.
 fn same_rule(a: &StyleRule, b: &StyleRule) -> bool {
-	a.selectors == b.selectors && same_declarations(&a.declarations, &b.declarations) && a.media == b.media
+	a.selectors == b.selectors
+		&& same_declarations(&a.declarations, &b.declarations)
+		&& a.media == b.media
 }
 
-/// Equality of two `@keyframes` blocks, their declarations as [`same_declarations`].
+/// Equality of two `@keyframes` blocks, their declarations as
+/// [`same_declarations`].
 fn same_keyframes(a: &Keyframes, b: &Keyframes) -> bool {
 	a.name == b.name
 		&& a.frames.len() == b.frames.len()
-		&& a
-			.frames
-			.iter()
-			.zip(&b.frames)
-			.all(|(x, y)| x.offsets == y.offsets && same_declarations(&x.declarations, &y.declarations))
+		&& a.frames.iter().zip(&b.frames).all(|(x, y)| {
+			x.offsets == y.offsets && same_declarations(&x.declarations, &y.declarations)
+		})
 }
 
 /// Equality of declaration lists, raw-kept values as token streams.

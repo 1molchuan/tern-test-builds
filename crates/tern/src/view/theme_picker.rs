@@ -10,8 +10,8 @@
 //! reduced motion). [`contrast`] switches automatic contrast correction on
 //! the grids.
 
-use stencil_kit::{Kbd, fuzzy::fuzzy};
 use stencil_color::Rgba;
+use stencil_kit::{Kbd, fuzzy::fuzzy};
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, TimerId, css::Property as P, ui,
 };

@@ -689,7 +689,8 @@ fn grip_move<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 		let col = ui.rect(ed.col);
 		let z = ui.current_zoom(ed.col);
 		if let Some((_, edge, at)) = best {
-			ui.style(ed.menus.drop).set(P::Top, ((edge - col.y) / z - 1.0).round());
+			ui.style(ed.menus.drop)
+				.set(P::Top, ((edge - col.y) / z - 1.0).round());
 			ui.add_class(ed.menus.drop, "on");
 			if let Some(p) = &mut ed.menus.press {
 				p.to = Some(at);

@@ -128,7 +128,11 @@ fn header(meta: &mut Meta, line: &str) {
 				.and_then(|n| n.parse().ok())
 				.unwrap_or_default();
 			let unit = words.next().unwrap_or_default();
-			meta.interval_us = if unit.starts_with("micro") { n } else { n * 1000 };
+			meta.interval_us = if unit.starts_with("micro") {
+				n
+			} else {
+				n * 1000
+			};
 		}
 		return;
 	}
@@ -188,9 +192,7 @@ fn thread_name(line: &str) -> String {
 /// for an address without a symbol `???  (in Finder)  load address 0x… +
 /// 0x47b8  [0x…]`, named after its offset in the binary.
 fn frame(what: &str) -> (String, Option<&str>) {
-	let what = what
-		.rfind("  [0x")
-		.map_or(what, |at| &what[..at]);
+	let what = what.rfind("  [0x").map_or(what, |at| &what[..at]);
 	let Some(at) = what.rfind("  (in ") else {
 		return (what.trim().to_owned(), None);
 	};

@@ -686,7 +686,9 @@ fn sync_width(app: &mut Tern, open: bool) {
 	let over = open && panel - f32::from(width) < NARROW;
 	let want = (if open && !over { width } else { 0 }, over);
 	let root = app.tree.root;
-	app.ui.style(root).var("--ft-w", Length::Px(f32::from(width)));
+	app.ui
+		.style(root)
+		.var("--ft-w", Length::Px(f32::from(width)));
 	// The head's tools grow with the font, the width doesn't.
 	let narrow = f32::from(width) < f32::from(NARROW_HEAD) * zoom::factor(app);
 	app.ui.toggle_class(app.tree.root, "narrow", narrow);

@@ -1973,7 +1973,7 @@ fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane) {
 				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.restart(id); app.render(); }}>
 					<i:rewind/>{retry}<Kbds keys={&["↵"]}/>
 				</button>
-				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| super::guard::close(app, super::guard::Target::Pane(id))}>
+				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| { super::guard::close(app, super::guard::Target::Pane(id)); }}>
 					"Close"<Kbds keys={&Command::ClosePane.keys()}/>
 				</button>
 			</div>

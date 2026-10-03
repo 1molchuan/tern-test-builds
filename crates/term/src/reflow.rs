@@ -16,11 +16,11 @@
 //!
 //! * Push the scrollback (oldest first) followed by the grid rows, a row at a
 //!   time, so a long scrollback is never held unpacked whole, and split the
-//!   output the same way: the last `height` rows are the new grid, the rest
-//!   is the new scrollback, and if fewer than `height` rows come out the grid
-//!   is padded with blank rows at the bottom (the reflow drops the blank rows
-//!   below the content, [`content_end`]). The rows come out always `cols`
-//!   cells wide.
+//!   output the same way: the last `height` rows are the new grid, the rest is
+//!   the new scrollback, and if fewer than `height` rows come out the grid is
+//!   padded with blank rows at the bottom (the reflow drops the blank rows
+//!   below the content, [`content_end`]). The rows come out always `cols` cells
+//!   wide.
 //! * Then clamp every tracked point: rows to the new height (a row equal to the
 //!   result length means the point was below the content), columns to `cols -
 //!   1`.
@@ -36,7 +36,7 @@
 //!   as blank.
 //! * A prompt bar (`Line::bar`, drawn above its row) goes with the first row of
 //!   its logical line, and a row carrying one is never dropped as blank.
-//!   tracked point at column 0 of a blank row that does not continue the row
+//!   a tracked point at column 0 of a blank row that does not continue the row
 //!   above keeps that row (see the marker rule below), so a cursor waiting on a
 //!   fresh line keeps its place.
 
@@ -71,9 +71,9 @@ pub(crate) trait Output {
 ///   trailing blanks of its row lands past that row's last cell, clamped to the
 ///   last column);
 /// * points in the blank rows *below* the content — which are dropped — are
-///   rewritten to the row one past the output's end, so the caller can put
-///   the cursor right after the reflowed content (or scroll it into view when
-///   the grid is full);
+///   rewritten to the row one past the output's end, so the caller can put the
+///   cursor right after the reflowed content (or scroll it into view when the
+///   grid is full);
 /// * if there is no content at all, a point keeps its row and only the column
 ///   is clamped.
 ///

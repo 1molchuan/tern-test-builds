@@ -109,7 +109,8 @@ fn heatmap<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 			continue;
 		};
 		let ml = label(ui, mls, "ml", text);
-		ui.style(ml).var("--at", u32::try_from(at).unwrap_or(u32::MAX));
+		ui.style(ml)
+			.var("--at", u32::try_from(at).unwrap_or(u32::MAX));
 	}
 	let grid = ui.create(Tag::Div);
 	ui.add_class(grid, "grid");

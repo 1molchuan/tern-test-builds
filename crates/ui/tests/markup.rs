@@ -74,7 +74,13 @@ fn mounts_elements_refs_and_control_flow() {
 	assert!(ui.has_handler(r.go, EventKind::Click));
 	assert_eq!(ui.attr(r.root, "data-id").and_then(|v| v.text()).as_deref(), Some("x"));
 	// `gap` expands to row-gap + column-gap.
-	assert_eq!(ui.node(r.root).inline.as_deref().map_or(0, InlineStyle::len), 3);
+	assert_eq!(
+		ui.node(r.root)
+			.inline
+			.as_deref()
+			.map_or(0, InlineStyle::len),
+		3
+	);
 }
 
 #[test]

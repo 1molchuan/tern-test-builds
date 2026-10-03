@@ -151,7 +151,10 @@ impl Screen {
 	/// lines, bar): re-index it.
 	pub(super) fn bar_history_rebuilt(&mut self, bars: Vec<(usize, RowBar)>) {
 		let base = self.pushed - self.history.len() as u64;
-		self.bar_index = bars.into_iter().map(|(i, bar)| (base + i as u64, bar)).collect();
+		self.bar_index = bars
+			.into_iter()
+			.map(|(i, bar)| (base + i as u64, bar))
+			.collect();
 	}
 
 	/// `added` older lines are about to go before the scrollback, whose
@@ -456,7 +459,10 @@ mod tests {
 		// The `ls` prompt's row continues the long line: rewrapped five wide
 		// and three high, that line's first row has gone to the new
 		// scrollback by the time the bar's row is reached.
-		s.history.get_mut(2).expect("the long line's last row").wrapped = true;
+		s.history
+			.get_mut(2)
+			.expect("the long line's last row")
+			.wrapped = true;
 		s.resize(5, 3);
 		let bars = all(&s);
 		let seen: Vec<(&str, bool)> = bars
@@ -467,7 +473,10 @@ mod tests {
 		let first = bars[0].0;
 		assert_eq!(first, -(s.history_len() as i64), "the oldest line");
 		assert_eq!(line_text(&s, first), "xxxxx");
-		assert!(s.line_at_range(first).is_some_and(|line| line.bar.is_some()));
+		assert!(
+			s.line_at_range(first)
+				.is_some_and(|line| line.bar.is_some())
+		);
 	}
 
 	#[test]

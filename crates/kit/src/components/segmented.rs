@@ -89,8 +89,10 @@ impl SegmentedHandle {
 			ui.toggle_class(button, "on", on);
 			ui.set_attr(button, "aria-checked", if on { "true" } else { "false" });
 			if on {
-				ui.style(self.thumb)
-					.set(P::Transform, TransformFn::translate_x(Length::Percent((i - 1) as f32 * 100.0)));
+				ui.style(self.thumb).set(
+					P::Transform,
+					TransformFn::translate_x(Length::Percent((i - 1) as f32 * 100.0)),
+				);
 			}
 		}
 		crate::focus::rove(ui, self.root);

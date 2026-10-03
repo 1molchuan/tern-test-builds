@@ -228,7 +228,8 @@ fn follow(app: &mut Tern, id: u64, progress: f32) {
 	if let Some(node) = s.follow {
 		// Rubber-banded: the surface lags the fingers more as it goes.
 		let x = sign * FOLLOW_PX * p.mul_add(-0.35, 1.0) * p;
-		ui.style(node).set(P::Transform, TransformFn::translate_x(x));
+		ui.style(node)
+			.set(P::Transform, TransformFn::translate_x(x));
 	}
 }
 

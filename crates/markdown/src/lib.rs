@@ -358,7 +358,10 @@ pub fn parse_with<'a>(src: &'a str, opts: &Options, defs: &Definitions) -> Docum
 /// Whole-document reference definitions still resolve normally.
 #[allow(clippy::trivially_copy_pass_by_ref, reason = "matches the parse options API")]
 pub fn parse_visible<'a>(
-	src: &'a str, opts: &Options, defs: &Definitions, window: std::ops::Range<usize>,
+	src: &'a str,
+	opts: &Options,
+	defs: &Definitions,
+	window: std::ops::Range<usize>,
 ) -> Document<'a> {
 	block::parse_visible(src, opts.skip_title, defs, window)
 }

@@ -463,7 +463,8 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			if p != job.shown {
 				job.shown = p;
 				let ui = &mut app.ui;
-				ui.style(job.fill).set(P::Width, Length::Percent((p / 10) as f32));
+				ui.style(job.fill)
+					.set(P::Width, Length::Percent((p / 10) as f32));
 				ui.toggle_class(job.strip, "unknown", total == u64::MAX);
 				let text = if total == u64::MAX {
 					String::new()

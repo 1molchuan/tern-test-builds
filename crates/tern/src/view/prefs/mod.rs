@@ -449,7 +449,10 @@ impl PrefsApp for Tern {
 
 	fn groups(&self) -> Vec<Group<Page>> {
 		const SYSTEM: [Page; 3] = [Page::Sessions, Page::Hosts, Page::Advanced];
-		let app = Page::ALL.into_iter().filter(|p| !SYSTEM.contains(p)).collect();
+		let app = Page::ALL
+			.into_iter()
+			.filter(|p| !SYSTEM.contains(p))
+			.collect();
 		vec![Group::new("App", app), Group::new("System", SYSTEM.to_vec())]
 	}
 
@@ -669,7 +672,9 @@ fn sync_width(app: &mut Tern) {
 	}
 	app.prefs.width = Some(w);
 	let html = app.ui.root();
-	app.ui.style(html).var("--tn-sheet", Length::Px(f32::from(w)));
+	app.ui
+		.style(html)
+		.var("--tn-sheet", Length::Px(f32::from(w)));
 }
 
 /// Sizes the stage around the sheet, rebuilds the sheet when a setting

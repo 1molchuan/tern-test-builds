@@ -161,7 +161,8 @@ fn place(app: &mut Tern, id: u64) {
 	let z = ui.current_zoom(view.root);
 	let x = (drag.pointer.0 - drag.grab.0 - frame.x) / z;
 	let y = (drag.pointer.1 - drag.grab.1 - frame.y) / z;
-	ui.style(drag.node).set(Property::Transform, TransformFn::translate(x, y));
+	ui.style(drag.node)
+		.set(Property::Transform, TransformFn::translate(x, y));
 	if target == drag.target {
 		return;
 	}
@@ -321,7 +322,10 @@ fn land(app: &mut Tern, id: u64, drag: &Drag, to: Option<(usize, usize)>) {
 		app.ui.remove(slot);
 	}
 	app.ui.remove_class(drag.node, "lifted");
-	app.ui.style(drag.node).clear(Property::Transform).clear(Property::Width);
+	app.ui
+		.style(drag.node)
+		.clear(Property::Transform)
+		.clear(Property::Width);
 	let Some(view) = app.stage.board_mut(id) else {
 		return;
 	};

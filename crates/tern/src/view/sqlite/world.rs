@@ -231,7 +231,9 @@ impl Script {
 				});
 				app.render();
 			},
-			Self::Close => guard::close(app, guard::Target::Pane(id)),
+			Self::Close => {
+				guard::close(app, guard::Target::Pane(id));
+			},
 			Self::Structure(s) => return s.run(app, id),
 			Self::Browse(s) => return s.run(app, id),
 			Self::Execute(s) => return s.run(app, id),

@@ -64,7 +64,8 @@ pub fn painter(scene: &Shared) -> Painter {
 		let mut tokens = tokens.borrow_mut();
 		tokens[0].sync(cx.style, "--l1");
 		tokens[1].sync(cx.style, "--l2");
-		let lines = Lines { l1: tokens[0].get(Rgba::TRANSPARENT), l2: tokens[1].get(Rgba::TRANSPARENT) };
+		let lines =
+			Lines { l1: tokens[0].get(Rgba::TRANSPARENT), l2: tokens[1].get(Rgba::TRANSPARENT) };
 		paint(&scene.borrow(), lines, cx);
 	})
 }

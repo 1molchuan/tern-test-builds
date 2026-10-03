@@ -195,7 +195,10 @@ pub fn installed_generation() -> u64 {
 		#[cfg(not(target_os = "macos"))]
 		let distributed = None;
 		let observer = ptr::from_ref(&INSTALLED).cast::<c_void>();
-		for center in [distributed, CFNotificationCenter::local_center()].into_iter().flatten() {
+		for center in [distributed, CFNotificationCenter::local_center()]
+			.into_iter()
+			.flatten()
+		{
 			// SAFETY: the observer is a static (it is only an identifier here),
 			// the callback touches nothing but `INSTALLED`, and the observation
 			// lasts as long as the process.
@@ -239,7 +242,9 @@ fn installed_family(key: &str) -> Option<String> {
 		if families.as_ref().is_none_or(|(at, _)| *at != generation) {
 			*families = Some((generation, list_families()));
 		}
-		families.as_ref().and_then(|(_, names)| names.get(key).cloned())
+		families
+			.as_ref()
+			.and_then(|(_, names)| names.get(key).cloned())
 	})
 }
 

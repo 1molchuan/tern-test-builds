@@ -89,10 +89,8 @@ fn ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, done: usize, total: usize) -
 	} else {
 		done as f32 / total as f32
 	};
-	ui.style(fill).set(
-		P::StrokeDasharray,
-		CssValue::Dashes(vec![Length::Px(frac), Length::Px(1.0)]),
-	);
+	ui.style(fill)
+		.set(P::StrokeDasharray, CssValue::Dashes(vec![Length::Px(frac), Length::Px(1.0)]));
 	ui.toggle_class(svg, "full", total > 0 && done == total);
 	svg
 }
@@ -609,7 +607,8 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		let mc = el(ui, stats_el, Tag::Span, "model");
 		if let Some(tok) = p.str("thinking") {
 			let dot = el(ui, mc, Tag::I, "dot");
-			ui.style(dot).text(P::Background, &format!("var(--sf-p-{tok},var(--t4))"));
+			ui.style(dot)
+				.text(P::Background, &format!("var(--sf-p-{tok},var(--t4))"));
 		}
 		ui.append_text(mc, model.rsplit('/').next().unwrap_or(model));
 		ui.set_attr(mc, "title", model.to_owned());

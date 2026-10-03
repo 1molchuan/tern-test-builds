@@ -68,7 +68,10 @@ fn the_tree_puts_threads_under_the_root_and_the_heaviest_calls_leftmost() {
 		panic!("two threads: {:?}", root.children);
 	};
 	assert_eq!(tree.nodes[main as usize].label, Label::Thread(0));
-	assert_eq!(tree.nodes[log as usize].start, 100, "the lighter thread starts where the main one ends");
+	assert_eq!(
+		tree.nodes[log as usize].start, 100,
+		"the lighter thread starts where the main one ends"
+	);
 	let start = tree.nodes[main as usize].children[0];
 	let calls: Vec<u64> = tree.nodes[start as usize]
 		.children
@@ -124,10 +127,7 @@ fn function_totals_count_a_recursive_function_once_per_stack() {
 	let profile = parse(REPORT).expect("report");
 	let functions = profile.functions(Shape { hide_idle: true, ..Shape::default() });
 	let walk = frame(&profile, "tern::walk");
-	let row = functions
-		.iter()
-		.find(|f| f.frame == walk)
-		.expect("walk");
+	let row = functions.iter().find(|f| f.frame == walk).expect("walk");
 	assert_eq!((row.own, row.total), (15, 35), "the recursive stack counts once in its total");
 	assert_eq!(functions[0].frame, frame(&profile, "tern + 0x47b8"), "most self time first");
 }
@@ -135,8 +135,16 @@ fn function_totals_count_a_recursive_function_once_per_stack() {
 #[test]
 fn folded_stacks_read_back_as_they_were_written() {
 	let mut folder = Folder::new();
-	folder.add("main", [("_start", Some("tern")), ("_ZN4tern4main17h0123456789abcdefE", Some("tern"))], 3);
-	folder.add("main", [("_start", Some("tern")), ("_ZN4tern4main17h0123456789abcdefE", Some("tern"))], 2);
+	folder.add(
+		"main",
+		[("_start", Some("tern")), ("_ZN4tern4main17h0123456789abcdefE", Some("tern"))],
+		3,
+	);
+	folder.add(
+		"main",
+		[("_start", Some("tern")), ("_ZN4tern4main17h0123456789abcdefE", Some("tern"))],
+		2,
+	);
 	folder.add("io;worker", [("epoll_wait", None)], 7);
 	let meta = Meta {
 		process: String::from("tern"),

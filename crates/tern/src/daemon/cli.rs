@@ -172,8 +172,10 @@ browser driver even for a snapshot.",
 		"plugin",
 		"\
 `tern plugin` manages the plugins in the plugins directory (`tern plugin
-dir`). list shows the running daemon's plugins, else the directory's.
-install copies a package there: SRC is an https://, http://, git@ or
+dir`). list shows the \
+		 running daemon's plugins, else the directory's.
+install copies a package there: SRC is an https://, \
+		 http://, git@ or
 ssh:// URL or github.com/OWNER/REPO (cloned with git), else a directory
 (a leading ~ is the home directory); --force replaces an installed copy,
 never a linked one. link uses a package where it is (a <id>.path file

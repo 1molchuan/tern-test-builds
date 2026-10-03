@@ -33,9 +33,7 @@
 use kanal::Receiver;
 use stencil_icons::Icon;
 use stencil_kit::{Kbd, Kbds};
-use stencil_ui::{
-	Component, Event, ImageKey, InlineStyle, Key, NodeId, css::Property as P, ui,
-};
+use stencil_ui::{Component, Event, ImageKey, InlineStyle, Key, NodeId, css::Property as P, ui};
 
 use super::{Tern, commands::Command, gate, palette, picture::Picture, sessions};
 use crate::{
@@ -543,7 +541,9 @@ pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
 	let zoom = app.ui.current_zoom(card);
 	app.ui.set_style(
 		card,
-		InlineStyle::new().with(P::Left, left / zoom).with(P::Top, top / zoom),
+		InlineStyle::new()
+			.with(P::Left, left / zoom)
+			.with(P::Top, top / zoom),
 	);
 	let first = app
 		.ui

@@ -274,7 +274,10 @@ pub fn graph_pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
-	view.flame.borrow_mut().zoom_at(x, 1.0 / f64::from(ev.scale));
+	view
+		.flame
+		.borrow_mut()
+		.zoom_at(x, 1.0 / f64::from(ev.scale));
 	let canvas = view.canvas;
 	app.ui.mark_paint(canvas);
 }
@@ -462,12 +465,7 @@ pub fn pick(app: &mut Tern, id: u64, frame: Option<u32>) {
 		return;
 	};
 	view.picked = frame;
-	view.cursor = frame.and_then(|f| {
-		view
-			.rows
-			.iter()
-			.position(|&i| view.functions[i].frame == f)
-	});
+	view.cursor = frame.and_then(|f| view.rows.iter().position(|&i| view.functions[i].frame == f));
 	super::light(view);
 	if let Some(node) = frame.and_then(|f| view.heaviest(f)) {
 		let mut flame = view.flame.borrow_mut();
@@ -540,11 +538,7 @@ pub fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
-	let Some(view) = app
-		.stage
-		.profiler_mut(id)
-		.filter(|v| v.show == Show::Ready)
-	else {
+	let Some(view) = app.stage.profiler_mut(id).filter(|v| v.show == Show::Ready) else {
 		return;
 	};
 	let len = view.rows.len();
@@ -635,7 +629,8 @@ pub fn search_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(view) = app.stage.profiler(id) else {
 		return;
 	};
-	let (canvas, list, side, empty) = (view.canvas, view.list, view.side_open, view.query.is_empty());
+	let (canvas, list, side, empty) =
+		(view.canvas, view.list, view.side_open, view.query.is_empty());
 	match key {
 		Key::Down | Key::Enter => {
 			ev.prevent();

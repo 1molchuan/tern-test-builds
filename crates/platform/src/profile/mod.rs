@@ -4,8 +4,8 @@
 //!
 //! - macOS: `/usr/bin/sample` (every thread every millisecond, symbols read by
 //!   `CoreSymbolication`); the profile is its report, kept as written.
-//! - Linux: `perf record` (on-CPU samples at 999 Hz with call graphs) read
-//!   back through `perf script`; needs `perf` installed and a
+//! - Linux: `perf record` (on-CPU samples at 999 Hz with call graphs) read back
+//!   through `perf script`; needs `perf` installed and a
 //!   `kernel.perf_event_paranoid` that lets the user profile the process.
 //! - Windows: an in-process sampler: every thread is suspended in turn, its
 //!   stack walked and its frames named by `DbgHelp` (PDBs found beside the
@@ -146,8 +146,8 @@ impl From<io::Error> for Error {
 /// [`Error::Unreadable`] when the file cannot be read or is neither form;
 /// [`Error::Empty`] when it holds no stack.
 pub fn load(path: &Path) -> Result<Profile, Error> {
-	let bytes = std::fs::read(path)
-		.map_err(|err| Error::Unreadable(format!("{}: {err}", path.display())))?;
+	let bytes =
+		std::fs::read(path).map_err(|err| Error::Unreadable(format!("{}: {err}", path.display())))?;
 	parse(&String::from_utf8_lossy(&bytes))
 }
 

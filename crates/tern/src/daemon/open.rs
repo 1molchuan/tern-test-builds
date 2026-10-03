@@ -326,12 +326,18 @@ impl Replier {
 					return false;
 				};
 				line.push(b'\n');
-				stream.write_all(&line).and_then(|()| stream.flush()).is_ok()
+				stream
+					.write_all(&line)
+					.and_then(|()| stream.flush())
+					.is_ok()
 			},
 			Answer::Relay { client, call } => {
 				let native = match reply {
 					Reply::Opened { blocks } => Reply::Opened {
-						blocks: blocks.iter().map(|&b| crate::session::hosts::native(b)).collect(),
+						blocks: blocks
+							.iter()
+							.map(|&b| crate::session::hosts::native(b))
+							.collect(),
 					},
 					reply => reply.clone(),
 				};

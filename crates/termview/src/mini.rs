@@ -107,7 +107,9 @@ impl Mini {
 		frame.metrics = Some(m);
 		frame.invalidate();
 		drop(frame);
-		ui.style(self.root).var("--tv-fs", Length::Px(f32::from(font))).var("--tv-lh", Length::Px(h));
+		ui.style(self.root)
+			.var("--tv-fs", Length::Px(f32::from(font)))
+			.var("--tv-lh", Length::Px(h));
 		self.stale = true;
 	}
 

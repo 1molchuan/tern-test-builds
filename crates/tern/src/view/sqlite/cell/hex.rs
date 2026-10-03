@@ -21,8 +21,8 @@
 use std::ops::Range;
 
 use stencil_ui::{
-	BeforeInput, EditCommand, EditContext, Event, Key, NodeId, PointerButton, Ui, css::Property as P,
-	ui,
+	BeforeInput, EditCommand, EditContext, Event, Key, NodeId, PointerButton, Ui,
+	css::Property as P, ui,
 };
 
 use crate::view::Tern;

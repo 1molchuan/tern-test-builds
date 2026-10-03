@@ -763,16 +763,16 @@ fn state(app: &mut Tern, id: u64, show: &Show) {
 		},
 		Show::Loading => {
 			let sk = ui!(ui, n.state => <div class="kd-skel" aria-label="Loading"/>).root;
-			for (i, w) in [
-				62.0, 38.0, 74.0, 55.0, 0.0, 46.0, 68.0, 30.0, 58.0, 0.0, 71.0, 44.0, 36.0, 63.0, 52.0,
-			]
-				.iter()
-				.enumerate()
+			for (i, w) in
+				[62.0, 38.0, 74.0, 55.0, 0.0, 46.0, 68.0, 30.0, 58.0, 0.0, 71.0, 44.0, 36.0, 63.0, 52.0]
+					.iter()
+					.enumerate()
 			{
 				let r =
 					ui!(ui, sk => <div class="kd-sk-r"><span class="g"/><span ref=bar class="b"/></div>);
 				ui.style(r.bar).set(P::Width, Length::Percent(*w));
-				ui.style(r.root).set(P::AnimationDelay, Duration::from_millis(i as u64 * 40));
+				ui.style(r.root)
+					.set(P::AnimationDelay, Duration::from_millis(i as u64 * 40));
 			}
 		},
 		Show::Error(message) => {

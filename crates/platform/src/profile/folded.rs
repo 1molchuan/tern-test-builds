@@ -103,7 +103,8 @@ impl Folder {
 
 /// `text` fit for a frame: no separators, no line breaks.
 fn clean(text: &str) -> String {
-	text.chars()
+	text
+		.chars()
 		.map(|c| match c {
 			';' => ':',
 			'\n' | '\r' | '\t' => ' ',

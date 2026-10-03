@@ -1044,7 +1044,11 @@ fn plugin_layer(keyboard: Keyboard, preset: &Keymap, binds: &[(String, String)])
 			.iter()
 			.any(|(below, actions)| !actions.is_empty() && takes(&keys, true, below));
 		if taken {
-			tracing::warn!(keys = spelled, action = name, "plugin bind left out: the preset binds these keys");
+			tracing::warn!(
+				keys = spelled,
+				action = name,
+				"plugin bind left out: the preset binds these keys"
+			);
 			return None;
 		}
 		Some((keys, action))
@@ -2146,7 +2150,8 @@ mod tests {
 				.get(&keys("cmd+d"))
 				.contains(&Action::Run(Command::SplitRight))
 		);
-		let ghostty = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX), &[]).0;
+		let ghostty =
+			Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX), &[]).0;
 		assert_eq!(ghostty.get(&keys("cmd+k")), [Action::Run(Command::Clear)]);
 		assert_eq!(ghostty.get(&keys("cmd+digit_9")), [Action::LastTab]);
 		assert_eq!(ghostty.get(&keys("cmd+d")), [
@@ -2160,7 +2165,8 @@ mod tests {
 		assert_eq!(cmux.get(&keys("cmd+n")).first(), Some(&Action::Run(Command::NewTab)));
 		assert_eq!(cmux.get(&keys("cmd+k")), [Action::Run(Command::Clear)]);
 		// Ghostty's Linux keys on PCs, not its macOS ones moved to Ctrl+Shift.
-		let linux = Keymap::on(Keyboard::Linux, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX), &[]).0;
+		let linux =
+			Keymap::on(Keyboard::Linux, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX), &[]).0;
 		let get = |spelled: &str| {
 			linux
 				.get(&keybind_keys(Keyboard::Linux, spelled).expect(spelled))

@@ -13,8 +13,8 @@
 //!   serve`); `tern ctl` talks to one.
 //! - `tern daemon [--socket PATH]` runs the session daemon that keeps panes'
 //!   programs alive between windows (windows start it themselves).
-//! - `tern remote serve|install|update|login|trust|hosts|discover` is remoting: the
-//!   network service in front of session daemons and its tools
+//! - `tern remote serve|install|update|login|trust|hosts|discover` is remoting:
+//!   the network service in front of session daemons and its tools
 //!   (`stencil_tern::daemon::remote`).
 //! - `tern web serve [--listen ADDR:PORT] [--token FILE] [--assets DIR]
 //!   [--allow-origin ORIGIN]… [--access FILE]` serves the web client and the

@@ -56,10 +56,10 @@ use stencil_kit::{
 	},
 };
 use stencil_ui::{
-	Component, Event, EventKind, NodeId, PointerButton, ScrollPhase, Ui,
+	Component, Event, EventKind, InlineStyle, NodeId, PointerButton, ScrollPhase, Ui,
 	anim::{AnimId, Fill},
 	css::{Calc, Length, Position, Property, TimingFunction, TransformFn, Value},
-	gfx, ui, InlineStyle,
+	gfx, ui,
 };
 
 use super::{Tern, commands::Command, menus};
@@ -2111,7 +2111,8 @@ fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 			continue;
 		};
 		let corner = Corner::of(t.side == Side::Right, false);
-		app.ui.set_style(node, box_style(t.bx, &t.frame, corner, size));
+		app.ui
+			.set_style(node, box_style(t.bx, &t.frame, corner, size));
 		app.ui.toggle_class(node, "on", true);
 		app.ui.toggle_class(node, "r", t.side == Side::Right);
 		let fresh = !app.pip.tabs_laid.iter().any(|x| x.pane == t.pane)
@@ -2429,10 +2430,12 @@ fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 					Corner::BottomRight => 180.0,
 					Corner::BottomLeft => 270.0,
 				};
-				InlineStyle::new().with(Property::Opacity, 1.0).with(
-					Property::Transform,
-					vec![TransformFn::translate(x, y), TransformFn::rotate(turn)],
-				)
+				InlineStyle::new()
+					.with(Property::Opacity, 1.0)
+					.with(Property::Transform, vec![
+						TransformFn::translate(x, y),
+						TransformFn::rotate(turn),
+					])
 			},
 			_ => InlineStyle::new().with(Property::Opacity, 0.0),
 		};
@@ -3304,7 +3307,9 @@ pub fn pip_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		"Close block",
 		Icon::X,
 		Command::ClosePane.shortcut(),
-		Box::new(move |app| super::guard::close(app, super::guard::Target::Pane(id))),
+		Box::new(move |app| {
+			super::guard::close(app, super::guard::Target::Pane(id));
+		}),
 	));
 	menus::open_at(app, x, y, items);
 }

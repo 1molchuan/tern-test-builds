@@ -1002,7 +1002,9 @@ impl PromptSample {
 		drop(frame);
 		ui.set_style(
 			self.rows_el,
-			InlineStyle::new().with(P::Top, 0.0).with(P::Height, f32::from(SAMPLE_ROWS) * m.h),
+			InlineStyle::new()
+				.with(P::Top, 0.0)
+				.with(P::Height, f32::from(SAMPLE_ROWS) * m.h),
 		);
 		ui.mark_paint(self.rows_el);
 		self.bars.sync(ui, &shown, width, m.w);
@@ -1011,7 +1013,11 @@ impl PromptSample {
 				let (x, y) = (f32::from(c) * m.w, f32::from(r + 1) * m.h);
 				ui.set_style(
 					self.cursor,
-					InlineStyle::new().with(P::Left, x).with(P::Top, y).with(P::Width, m.w).with(P::Height, m.h),
+					InlineStyle::new()
+						.with(P::Left, x)
+						.with(P::Top, y)
+						.with(P::Width, m.w)
+						.with(P::Height, m.h),
 				);
 				ui.remove_class(self.cursor, "gone");
 			},

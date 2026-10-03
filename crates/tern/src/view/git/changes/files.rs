@@ -30,7 +30,9 @@ use stencil_git::{
 	ops::Op,
 	repo::{OpenMode, RepoSession},
 };
-use stencil_ui::{Event, EventKind, InlineStyle, Key, NodeId, PointerButton, css::Property as P, ui};
+use stencil_ui::{
+	Event, EventKind, InlineStyle, Key, NodeId, PointerButton, css::Property as P, ui,
+};
 
 use crate::view::{
 	Tern,
@@ -928,7 +930,9 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 /// Indents a tree row by `depth`.
 fn indent(app: &mut Tern, row: NodeId, depth: u16, tree: bool) {
 	if tree {
-		app.ui.style(row).set(P::PaddingLeft, 10.0 + f32::from(depth) * INDENT);
+		app.ui
+			.style(row)
+			.set(P::PaddingLeft, 10.0 + f32::from(depth) * INDENT);
 	}
 }
 

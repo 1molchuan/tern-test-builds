@@ -141,7 +141,8 @@ impl SplitHandle {
 	/// sizes still hold in layout). No callback runs.
 	pub fn set_fraction<A: 'static>(self, ui: &mut Ui<A>, fraction: f32) {
 		let f = fraction.clamp(0.0, 1.0);
-		ui.style(self.first).set(P::FlexBasis, Length::Percent(f * 100.0));
+		ui.style(self.first)
+			.set(P::FlexBasis, Length::Percent(f * 100.0));
 		ui.set_attr(self.grip, "data-f", format!("{f:.4}"));
 		ui.set_attr(self.grip, "aria-valuenow", format!("{:.0}", f * 100.0));
 	}

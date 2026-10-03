@@ -178,9 +178,9 @@ impl Default for Flame {
 
 /// A stable 64-bit hash of `text` (FNV-1a): colors stay put across runs.
 fn hash(text: &str) -> u64 {
-	text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
-		(h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-	})
+	text
+		.bytes()
+		.fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// A shade in `-0.07..=0.07` picked by `text`.
@@ -312,8 +312,11 @@ impl Flame {
 		self.focus = node;
 		self.advance(now);
 		self.span = to;
-		self.glide = (!self.reduced && self.size[0] > 0.0)
-			.then_some(Glide { from: self.shown, to, start: now });
+		self.glide = (!self.reduced && self.size[0] > 0.0).then_some(Glide {
+			from: self.shown,
+			to,
+			start: now,
+		});
 		if self.glide.is_none() {
 			self.shown = to;
 		}
@@ -439,7 +442,9 @@ fn family<'a>(name: &'a str, module: &'a str) -> &'a str {
 		.trim_start_matches("dyn ")
 		.trim_start_matches("mut ");
 	match bare.split_once("::") {
-		Some((head, _)) if !head.is_empty() && head.chars().all(|c| c.is_alphanumeric() || c == '_') => {
+		Some((head, _))
+			if !head.is_empty() && head.chars().all(|c| c.is_alphanumeric() || c == '_') =>
+		{
 			head
 		},
 		_ => module,
@@ -550,7 +555,11 @@ fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
 	for (color, name) in cache.fills.iter_mut().zip(FILL_VARS) {
 		color.sync(cx.style, name);
 	}
-	for (color, name) in cache.inks.iter_mut().zip(["--fl-ink", "--fl-ring", "--fl-sel"]) {
+	for (color, name) in cache
+		.inks
+		.iter_mut()
+		.zip(["--fl-ink", "--fl-ring", "--fl-sel"])
+	{
 		color.sync(cx.style, name);
 	}
 	let ink = cache.inks[0].get(Rgba::new(0.1, 0.1, 0.1, 1.0));
@@ -665,10 +674,7 @@ fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
 		'runs: for run in &line.runs {
 			let run_glyphs = para.run_glyphs(cx.fonts, run, mask, scale);
 			for (i, g) in run.glyphs.iter().enumerate() {
-				let end = run
-					.glyphs
-					.get(i + 1)
-					.map_or(run.x + run.width, |n| n.x);
+				let end = run.glyphs.get(i + 1).map_or(run.x + run.width, |n| n.x);
 				if !fits && end > limit {
 					cut = Some(g.x);
 					break 'runs;
@@ -712,13 +718,11 @@ fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
 		};
 		let radius = gfx::Radii::all(if rect.w > 6.0 { 3.0 } else { 1.0 });
 		if f.selected == Some(id) {
-			cx.scene
-				.ring(rect, radius, 2.0, &gfx::Paint::Solid(sel));
+			cx.scene.ring(rect, radius, 2.0, &gfx::Paint::Solid(sel));
 		} else {
 			cx.scene
 				.fill(rect, radius, &gfx::Paint::Solid(ring.fade(0.35)));
-			cx.scene
-				.ring(rect, radius, 1.0, &gfx::Paint::Solid(ring));
+			cx.scene.ring(rect, radius, 1.0, &gfx::Paint::Solid(ring));
 		}
 	}
 	// A scroll thumb while the rows outgrow the canvas.

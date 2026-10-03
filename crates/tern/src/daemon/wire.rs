@@ -1850,9 +1850,11 @@ impl From<&Request> for pb::Request {
 				Kind::Upgrade(request::Upgrade { id: *id, exe: exe.clone() })
 			},
 			&Request::PluginReload { id } => Kind::PluginReload(request::PluginReload { id }),
-			Request::BlockEvent { pane, block, event } => {
-				Kind::BlockEvent(request::BlockEvent { pane: *pane, block: *block, event: event.clone() })
-			},
+			Request::BlockEvent { pane, block, event } => Kind::BlockEvent(request::BlockEvent {
+				pane:  *pane,
+				block: *block,
+				event: event.clone(),
+			}),
 			Request::Open { id, request } => {
 				Kind::Open(request::Open { id: *id, request: request.clone() })
 			},
@@ -2509,7 +2511,11 @@ mod tests {
 			Request::BrowserAnswer { call: 3, json: String::from("{\"ok\":{}}") },
 			Request::Browsers,
 			Request::PluginReload { id: 5 },
-			Request::BlockEvent { pane: 7, block: u32::MAX, event: String::from("{\"click\":\"ü\"}") },
+			Request::BlockEvent {
+				pane:  7,
+				block: u32::MAX,
+				event: String::from("{\"click\":\"ü\"}"),
+			},
 			Request::Open { id: 6, request: String::from("{\"target\":\"https://x\"}") },
 			Request::OpenAnswer { call: 2, reply: String::from("{\"opened\":true}") },
 			Request::Opens,

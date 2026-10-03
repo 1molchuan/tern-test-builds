@@ -1330,14 +1330,14 @@ fn file_items(app: &Tern, query: &str) -> Vec<Item> {
 		.map(|(n, (group, file, rel))| {
 			let item = Item {
 				action: Action::OpenFile(n, false),
-				group: group.into(),
-				icon: stencil_editor::Kind::guess(&file.path).icon(),
-				label: file.name().to_owned(),
-				sub: rel
+				group:  group.into(),
+				icon:   stencil_editor::Kind::guess(&file.path).icon(),
+				label:  file.name().to_owned(),
+				sub:    rel
 					.rsplit_once('/')
 					.map(|(d, _)| format!("{d}/"))
 					.unwrap_or_default(),
-				keys: Vec::new(),
+				keys:   Vec::new(),
 				danger: false,
 			};
 			targets.push((file, line, col));

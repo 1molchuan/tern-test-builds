@@ -87,8 +87,10 @@ pub fn mount(app: &mut Tern, parent: NodeId, name: &str, email: &str, class: &st
 		ui.add_class(root, c);
 	}
 	ui.set_attr(root, "title", format!("{name} <{email}>"));
-	ui.style(root)
-		.text(P::Background, &stencil_kit::avatar_background(if key.is_empty() { name } else { &key }));
+	ui.style(root).text(
+		P::Background,
+		&stencil_kit::avatar_background(if key.is_empty() { name } else { &key }),
+	);
 	ui.append_text(root, &stencil_kit::initials(name));
 	let images = Rc::clone(&avatars.images);
 	let painted = key.clone();

@@ -192,7 +192,10 @@ fn a_million_lines_open_scroll_and_type_within_budget() {
 	}
 	app.ui.set_viewport(1440.0, 900.0, 2.0);
 	let body = app.ui.body();
-	app.ui.style(body).set(P::Display, K::Flex).set(P::Height, 900.0);
+	app.ui
+		.style(body)
+		.set(P::Display, K::Flex)
+		.set(P::Height, 900.0);
 	let view = CodeView::mount(&mut app.ui, body, 1, 0, Layout::Block);
 	app.view = Some(view);
 	let mut now = 0.0;

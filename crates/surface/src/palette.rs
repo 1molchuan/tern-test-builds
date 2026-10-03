@@ -10,8 +10,8 @@
 //!   token read it with the Tern mapping as fallback ([`crate::text`]);
 //!   `.sf-pal` rules color code highlighting and markdown from the `syntax*`
 //!   and `md*` ones.
-//! - `--sf-c-<semantic>` and the tone colors (`--sf-ok`, …): the semantic
-//!   span tokens and card tones resolved through the palette ([`SEMANTIC`],
+//! - `--sf-c-<semantic>` and the tone colors (`--sf-ok`, …): the semantic span
+//!   tokens and card tones resolved through the palette ([`SEMANTIC`],
 //!   [`TONES`]).
 //! - `--sf-tint-<tone>`, `--sf-sel`, `--sf-mark-bg`, `--sf-status-bg`: the
 //!   `ThemeBg` fills as translucent tints blended over Tern's surface, so glass

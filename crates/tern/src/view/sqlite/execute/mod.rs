@@ -405,11 +405,14 @@ fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSet
 		retile(ui, view.id, x, &want, settings);
 	}
 	if want.font.is_empty() {
-		ui.style(x.eds).var("--sq-ed-font", "var(--tv-font, var(--mono))");
+		ui.style(x.eds)
+			.var("--sq-ed-font", "var(--tv-font, var(--mono))");
 	} else {
-		ui.style(x.eds).var("--sq-ed-font", &format!("\"{}\", var(--mono)", want.font));
+		ui.style(x.eds)
+			.var("--sq-ed-font", &format!("\"{}\", var(--mono)", want.font));
 	}
-	ui.style(x.root).var("--sq-res-fs", Length::Px(super::font_px(want.res_size.max(6))));
+	ui.style(x.root)
+		.var("--sq-res-fs", Length::Px(super::font_px(want.res_size.max(6))));
 	ui.toggle_class(x.root, "tiled", want.tiling);
 	ui.toggle_class(x.root, "plain-errors", !want.errors);
 	for tab in &mut x.tabs {

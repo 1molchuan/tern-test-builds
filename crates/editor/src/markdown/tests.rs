@@ -99,7 +99,10 @@ fn app(text: &str) -> App {
 	}
 	app.ui.set_viewport(1280.0, 800.0, 2.0);
 	let body = app.ui.body();
-	app.ui.style(body).set(P::Display, K::Flex).set(P::Height, 800.0);
+	app.ui
+		.style(body)
+		.set(P::Display, K::Flex)
+		.set(P::Height, 800.0);
 	let mut ed = MarkdownEditor::mount(&mut app.ui, body, 1, waker);
 	ed.set_editable(&mut app.ui, true);
 	app.ed = Some(ed);

@@ -26,9 +26,7 @@ use stencil_editor::{
 };
 use stencil_kit::browser::{BrowserMut, BrowserView, Page};
 use stencil_textbuf::encoding;
-use stencil_ui::{
-	Component, Event, InlineStyle, Key, NodeId, css::Property as P, gfx::Rect, ui,
-};
+use stencil_ui::{Component, Event, InlineStyle, Key, NodeId, css::Property as P, gfx::Rect, ui};
 
 use super::{
 	Tern,

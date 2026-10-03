@@ -476,7 +476,8 @@ fn gap_fills<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Part], marks
 	let mut at = 0.0;
 	for (&f, part) in fills.iter().zip(parts) {
 		let mask = gap_mask(&gaps, at, part.value);
-		ui.style(f).text(Property::MaskImage, mask.as_deref().unwrap_or("none"));
+		ui.style(f)
+			.text(Property::MaskImage, mask.as_deref().unwrap_or("none"));
 		at += part.value;
 	}
 }
@@ -508,11 +509,11 @@ pub(crate) fn fill_bar<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Pa
 	let mut at = 0.0;
 	for (&f, part) in fills.iter().zip(parts) {
 		#[expect(clippy::cast_possible_truncation, reason = "CSS percentages")]
-		let (left, width) = (
-			Length::Percent((at * 100.0) as f32),
-			Length::Percent((part.value * 100.0) as f32),
-		);
-		ui.style(f).set(Property::Left, left).set(Property::Width, width.clone());
+		let (left, width) =
+			(Length::Percent((at * 100.0) as f32), Length::Percent((part.value * 100.0) as f32));
+		ui.style(f)
+			.set(Property::Left, left)
+			.set(Property::Width, width.clone());
 		if grow {
 			ui.animate(
 				f,

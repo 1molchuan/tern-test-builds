@@ -1221,7 +1221,8 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 fn overscroll<A: EditorHost>(ui: &mut Ui<A>, view: &mut CodeView, id: u64, slot: u32, delta: f32) {
 	view.over = scroll::rubber(view.over, delta);
 	ui.remove_class(view.text_el, "settle");
-	ui.style(view.text_el).set(P::Transform, TransformFn::translate_y(view.over));
+	ui.style(view.text_el)
+		.set(P::Transform, TransformFn::translate_y(view.over));
 	if let Some(t) = view.settle.take() {
 		ui.cancel_timer(t);
 	}
@@ -1232,7 +1233,8 @@ fn overscroll<A: EditorHost>(ui: &mut Ui<A>, view: &mut CodeView, id: u64, slot:
 		view.settle = None;
 		view.over = 0.0;
 		ui.add_class(view.text_el, "settle");
-		ui.style(view.text_el).set(P::Transform, TransformFn::translate_y(0.0));
+		ui.style(view.text_el)
+			.set(P::Transform, TransformFn::translate_y(0.0));
 	}));
 }
 

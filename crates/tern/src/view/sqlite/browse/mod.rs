@@ -1010,9 +1010,11 @@ fn apply_font(ui: &mut Ui<Tern>, grid: &Grid, family: &str, points: u8) {
 	let chosen = !family.trim().is_empty();
 	ui.toggle_class(grid.root(), "sq-own-font", chosen);
 	if chosen {
-		ui.style(grid.root()).var("--sq-cell-font", &format!("\"{family}\""));
+		ui.style(grid.root())
+			.var("--sq-cell-font", &format!("\"{family}\""));
 	}
-	ui.style(grid.root()).var("--sq-cell-size", Length::Px(font_px(points)));
+	ui.style(grid.root())
+		.var("--sq-cell-size", Length::Px(font_px(points)));
 }
 
 /// The grid's row height for a cell font of `points`: the kit's, or

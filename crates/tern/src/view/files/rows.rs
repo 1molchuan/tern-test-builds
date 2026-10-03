@@ -919,14 +919,16 @@ fn sticky(
 	};
 	ui.style(body).set(Property::ClipPath, clip);
 	if stickies.is_empty() {
-		ui.style(host).set(Property::Height, STICKY as f32 * stencil_kit::TREE_ROW);
+		ui.style(host)
+			.set(Property::Height, STICKY as f32 * stencil_kit::TREE_ROW);
 	}
 	while stickies.len() < STICKY {
 		let node = ui.create(Tag::Div);
 		ui.add_class(node, "tree-row");
 		ui.add_class(node, "ft-stuck");
 		ui.add_class(node, "parked");
-		ui.style(node).set(Property::Top, stickies.len() as f32 * stencil_kit::TREE_ROW);
+		ui.style(node)
+			.set(Property::Top, stickies.len() as f32 * stencil_kit::TREE_ROW);
 		ui.append(host, node);
 		let slot = fill.create(ui, node);
 		ui.remove_attr(node, "role");

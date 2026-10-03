@@ -38,10 +38,8 @@ use stencil_icons::Icon;
 use stencil_kit::fuzzy::fuzzy;
 use stencil_term::completion::{self, Item, ItemKind, Request};
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerType, ScrollBlock,
-	Ui,
-	css::Property as P,
-	ui,
+	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerType, ScrollBlock, Ui,
+	css::Property as P, ui,
 };
 
 use super::{Tern, palette::mark_hits};

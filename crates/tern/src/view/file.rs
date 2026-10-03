@@ -303,7 +303,11 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opt
 		path: open.file.path.to_string_lossy().into_owned(),
 		line: open.line,
 		col: open.col,
-		host: app.session.host(open.file.host).map(|h| h.name.clone()).unwrap_or_default(),
+		host: app
+			.session
+			.host(open.file.host)
+			.map(|h| h.name.clone())
+			.unwrap_or_default(),
 		how: String::from(how_name(open.how)),
 		origin,
 	};
@@ -2366,7 +2370,9 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 			}
 		},
 		FileAction::Compare => compare(app, id),
-		FileAction::Close => super::guard::close(app, super::guard::Target::Pane(id)),
+		FileAction::Close => {
+			super::guard::close(app, super::guard::Target::Pane(id));
+		},
 		FileAction::CopyAsMarkdown => {
 			if let Some(text) = text(app, id) {
 				copy_text(app, &text);
@@ -2506,14 +2512,24 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				.file(id)
 				.map(|v| v.more_entries(text.as_ref().map(|t| t.borrow()).as_deref()));
 			let menu = rows(id, entries.unwrap_or_default());
-			let file = app.session.pane(id).and_then(Pane::file).map(|b| b.file.clone());
+			let file = app
+				.session
+				.pane(id)
+				.and_then(Pane::file)
+				.map(|b| b.file.clone());
 			let openers = file.map(|f| openers(app, &f)).unwrap_or_default();
 			if openers.is_empty() {
 				menu
 			} else {
-				openers.into_iter().enumerate().fold(menu.separator(), |m, (i, (_, title))| {
-					m.item(Action::new(format!("file.{id}.open_with.{i}"), format!("Open with {title}")))
-				})
+				openers
+					.into_iter()
+					.enumerate()
+					.fold(menu.separator(), |m, (i, (_, title))| {
+						m.item(Action::new(
+							format!("file.{id}.open_with.{i}"),
+							format!("Open with {title}"),
+						))
+					})
 			}
 		},
 		MenuContext::Encoding => rows(id, encoding_entries(stored.map(|m| m.encoding))),
@@ -2692,7 +2708,11 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 			}
 		},
 		"open_with" => {
-			let file = app.session.pane(block).and_then(Pane::file).map(|b| b.file.clone());
+			let file = app
+				.session
+				.pane(block)
+				.and_then(Pane::file)
+				.map(|b| b.file.clone());
 			if let (Some(file), Ok(i)) = (file, arg.parse::<usize>()) {
 				open_with(app, &file, i);
 			}

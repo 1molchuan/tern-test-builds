@@ -398,7 +398,10 @@ fn show(app: &mut Tern, id: u64) {
 			grid.set_hit(ui, term, None);
 			let hit = surface_find::Hit {
 				id:         n.id.clone(),
-				occurrence: n.nth.zip(find.query.clone()).map(|(nth, query)| (query, nth)),
+				occurrence: n
+					.nth
+					.zip(find.query.clone())
+					.map(|(nth, query)| (query, nth)),
 			};
 			views.set_hit(ui, Some((n.key, &hit)));
 			// Drawn, the view measures the match in its next fit and

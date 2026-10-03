@@ -428,7 +428,10 @@ impl Builder {
 		let start = u32::try_from(self.profile.calls.len()).unwrap_or(u32::MAX);
 		self.profile.calls.extend_from_slice(calls);
 		let end = u32::try_from(self.profile.calls.len()).unwrap_or(u32::MAX);
-		self.profile.stacks.push(Stack { thread, calls: start..end, weight });
+		self
+			.profile
+			.stacks
+			.push(Stack { thread, calls: start..end, weight });
 	}
 
 	/// The profile.

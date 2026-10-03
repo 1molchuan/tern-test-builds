@@ -88,9 +88,11 @@ const NEW_FILES: [&str; 5] = ["TODO.md", "todo.md", "TASKS.md", "Tasks.md", "tas
 #[derive(Default)]
 pub struct Boards {
 	/// The window's wake (`Doc::waker`).
-	wake: Option<stencil_window::Wake>,
+	wake:             Option<stencil_window::Wake>,
 	/// The open Open board… dialog.
-	asks: Vec<stencil_window::DialogId>,
+	asks:             Vec<stencil_window::DialogId>,
+	/// Closed files retain model identities across API edits.
+	pub(crate) files: Arc<parking_lot::Mutex<HashMap<PathBuf, api::Closed>>>,
 }
 
 impl Boards {
@@ -468,7 +470,9 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	items.push(
 		MenuItem::new("Close board")
 			.lead(Icon::X)
-			.on_click(move |app: &mut Tern| guard::close(app, guard::Target::Pane(id))),
+			.on_click(move |app: &mut Tern| {
+				guard::close(app, guard::Target::Pane(id));
+			}),
 	);
 	items
 }

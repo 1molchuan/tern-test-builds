@@ -1451,8 +1451,10 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	// Foreign keys.
 	let list = d.n.lists[1];
 	ui.clear_children(list);
-	ui.style(list)
-		.var("--sq-cols", "minmax(140px,1fr) minmax(100px,.8fr) minmax(180px,1.6fr) minmax(200px,2fr)");
+	ui.style(list).var(
+		"--sq-cols",
+		"minmax(140px,1fr) minmax(100px,.8fr) minmax(180px,1.6fr) minmax(200px,2fr)",
+	);
 	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Columns"</span><span>"Name"</span><span>"References"</span><span>"SQL"</span></div>);
 	let fks = model.of_kind(1);
 	if fks.is_empty() {
@@ -1483,7 +1485,8 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	// Checks.
 	let list = d.n.lists[2];
 	ui.clear_children(list);
-	ui.style(list).var("--sq-cols", "minmax(220px,2fr) minmax(100px,.8fr) minmax(200px,2fr)");
+	ui.style(list)
+		.var("--sq-cols", "minmax(220px,2fr) minmax(100px,.8fr) minmax(200px,2fr)");
 	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Check"</span><span>"Name"</span><span>"SQL"</span></div>);
 	let checks = model.of_kind(2);
 	if checks.is_empty() {

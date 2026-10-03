@@ -52,10 +52,7 @@
 
 use std::ops::Range;
 
-use stencil_ui::{
-	InlineStyle, NodeId, ScrollBehavior, Tag, Ui,
-	css::Property,
-};
+use stencil_ui::{InlineStyle, NodeId, ScrollBehavior, Tag, Ui, css::Property};
 
 /// Tallest spacer in CSS px (2²⁴): taller lists scale to virtual pixels.
 pub const MAX_SPACER: f32 = 16_777_216.0;

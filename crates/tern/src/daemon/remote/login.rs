@@ -196,7 +196,10 @@ fn upgrade_outdated(daemon: UnixStream) {
 /// choice) that upgrades in place and speaks no newer protocol than this
 /// one (which would make it the newer build).
 fn outdated(welcome: &Welcome, commit: &str) -> bool {
-	welcome.build.as_deref().is_some_and(|build| build != commit)
+	welcome
+		.build
+		.as_deref()
+		.is_some_and(|build| build != commit)
 		&& upgrades_in_place(welcome.version)
 		&& welcome.version <= wire::VERSION
 }

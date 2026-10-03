@@ -94,7 +94,12 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 				super::file::openers(app, &FileRef { host, path })
 			});
 			for (i, (_, title)) in openers.into_iter().enumerate() {
-				m = m.item(act(&format!("files.open_with.{i}"), &format!("Open with {title}"), "", true));
+				m = m.item(act(
+					&format!("files.open_with.{i}"),
+					&format!("Open with {title}"),
+					"",
+					true,
+				));
 			}
 			m = m
 				.separator()

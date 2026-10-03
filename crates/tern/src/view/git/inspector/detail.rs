@@ -365,7 +365,9 @@ pub fn sync_message(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	match (open, height) {
 		(true, _) => {
-			ui.style(body).set(P::MaxHeight, K::None).set(P::Height, K::Auto);
+			ui.style(body)
+				.set(P::MaxHeight, K::None)
+				.set(P::Height, K::Auto);
 		},
 		(false, Some(h)) => {
 			ui.style(body).set(P::MaxHeight, K::None).set(P::Height, h);

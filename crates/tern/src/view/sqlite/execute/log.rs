@@ -241,9 +241,11 @@ pub fn sync_log(
 	if log.applied.as_ref() != Some(&font) {
 		log.code.set_font(ui, super::super::code_font_px(font.0));
 		if font.1.is_empty() {
-			ui.style(log.root).var("--sq-ed-font", "var(--tv-font, var(--mono))");
+			ui.style(log.root)
+				.var("--sq-ed-font", "var(--tv-font, var(--mono))");
 		} else {
-			ui.style(log.root).var("--sq-ed-font", &format!("\"{}\", var(--mono)", font.1));
+			ui.style(log.root)
+				.var("--sq-ed-font", &format!("\"{}\", var(--mono)", font.1));
 		}
 		log.applied = Some(font);
 	}

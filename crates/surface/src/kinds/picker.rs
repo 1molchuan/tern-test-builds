@@ -801,7 +801,8 @@ fn draw_marked<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span], marks
 /// An 18px provider mark: initials on the avatar gradient of `seed`.
 fn draw_mark<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, seed: &str) {
 	let m = el(ui, parent, Tag::Span, "pk-mark");
-	ui.style(m).text(P::Background, &stencil_kit::avatar_background(seed));
+	ui.style(m)
+		.text(P::Background, &stencil_kit::avatar_background(seed));
 	let initials: String = text
 		.chars()
 		.filter(|c| !c.is_whitespace())
@@ -850,7 +851,8 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 	ui.toggle_class(e, "arr-a", cx.stagger.is_some() && parity);
 	ui.toggle_class(e, "arr-b", cx.stagger.is_some() && !parity);
 	if let Some(i) = cx.stagger {
-		ui.style(e).set(P::AnimationDelay, Duration::from_millis(i as u64 * 24));
+		ui.style(e)
+			.set(P::AnimationDelay, Duration::from_millis(i as u64 * 24));
 	}
 	let item = match entry {
 		Entry::Group { label, count } => {
@@ -990,7 +992,8 @@ fn draw_entry<A: 'static>(ui: &mut Ui<A>, e: NodeId, entry: &Entry, cx: &Ctx<'_>
 			ui.toggle_class(c, "auto", chip.auto);
 			if let Some(dot) = &chip.dot {
 				let d = el(ui, c, Tag::I, "pk-cdot");
-				ui.style(d).text(P::Background, &format!("var(--sf-p-{dot},var(--t3))"));
+				ui.style(d)
+					.text(P::Background, &format!("var(--sf-p-{dot},var(--t3))"));
 			}
 			ui.append_text(c, &chip.text);
 		}
@@ -1814,7 +1817,8 @@ fn draw_strip<A: 'static>(ui: &mut Ui<A>, dom: Dom, strip: Option<Props<'_>>) {
 		ui.set_attr(b, "data-v", id.to_owned());
 		if let Some(dot) = c.str("dot") {
 			let d = el(ui, b, Tag::I, "pk-cdot");
-			ui.style(d).text(P::Background, &format!("var(--sf-p-{dot},var(--t3))"));
+			ui.style(d)
+				.text(P::Background, &format!("var(--sf-p-{dot},var(--t3))"));
 		}
 		let l = el(ui, b, Tag::Span, "lbl");
 		text::append(ui, l, &c.text("label"));

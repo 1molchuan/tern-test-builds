@@ -137,7 +137,10 @@ impl Session {
 
 	/// Records block `id` again into `path`; returns the file it showed.
 	pub fn rerecord_profile(&mut self, id: u64, path: PathBuf, take: Take) -> Option<PathBuf> {
-		let old = self.pane(id).and_then(Pane::profile).map(|b| b.path.clone());
+		let old = self
+			.pane(id)
+			.and_then(Pane::profile)
+			.map(|b| b.path.clone());
 		self.edit_profile(id, |block| {
 			block.path = path;
 			block.take = take;

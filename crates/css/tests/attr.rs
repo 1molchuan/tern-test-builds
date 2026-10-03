@@ -4,12 +4,7 @@ use stencil_css::{AttrOp, AttrSelector};
 
 /// `[a<op>value]`, with the `i` flag when `insensitive`.
 fn attr(op: AttrOp, value: &str, insensitive: bool) -> AttrSelector {
-	AttrSelector {
-		name: "a".to_owned(),
-		op,
-		value: value.to_owned(),
-		case_insensitive: insensitive,
-	}
+	AttrSelector { name: "a".to_owned(), op, value: value.to_owned(), case_insensitive: insensitive }
 }
 
 #[test]
@@ -37,7 +32,11 @@ fn operators_match_at_their_boundaries() {
 		(AttrOp::Substring, "", "abc", false),
 	];
 	for &(op, value, actual, expected) in cases {
-		assert_eq!(attr(op, value, false).matches(Some(actual)), expected, "{op:?} {value:?} {actual:?}");
+		assert_eq!(
+			attr(op, value, false).matches(Some(actual)),
+			expected,
+			"{op:?} {value:?} {actual:?}"
+		);
 	}
 	assert!(!attr(AttrOp::Exists, "", false).matches(None), "absent attributes never match");
 }

@@ -7,9 +7,9 @@ use std::{fmt, path::PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
 
+use super::Tern;
 #[cfg(not(target_arch = "wasm32"))]
 use super::{Show, Sort, input};
-use super::Tern;
 
 /// Where the committed profile fixtures live, under the crate.
 #[cfg(not(target_arch = "wasm32"))]
@@ -105,7 +105,9 @@ impl Script {
 					.iter()
 					.map(|ext| dir.join(format!("{name}.{ext}")))
 					.find(|p| p.exists())
-					.ok_or_else(|| CommandError::Failed(format!("no profile fixture is called {name:?}")))?;
+					.ok_or_else(|| {
+						CommandError::Failed(format!("no profile fixture is called {name:?}"))
+					})?;
 				super::open_path(app, &path);
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
@@ -197,7 +199,10 @@ fn frame(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 		.profiler(id)
 		.filter(|v| v.show == Show::Ready)
 		.ok_or_else(|| CommandError::Failed(String::from("the profile isn't shown yet")))?;
-	let profile = view.profile.as_ref().ok_or_else(|| CommandError::Failed(String::from("no profile")))?;
+	let profile = view
+		.profile
+		.as_ref()
+		.ok_or_else(|| CommandError::Failed(String::from("no profile")))?;
 	let named = |test: &dyn Fn(&str) -> bool| {
 		view
 			.functions

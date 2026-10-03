@@ -294,10 +294,14 @@ mod tests {
 
 	/// `style`'s px value for `property`.
 	fn px(style: &InlineStyle, property: P) -> Option<f32> {
-		style.declarations().into_iter().find(|d| d.property == property).and_then(|d| match d.value {
-			DeclValue::Value(Value::Length(Length::Px(v))) => Some(v),
-			_ => None,
-		})
+		style
+			.declarations()
+			.into_iter()
+			.find(|d| d.property == property)
+			.and_then(|d| match d.value {
+				DeclValue::Value(Value::Length(Length::Px(v))) => Some(v),
+				_ => None,
+			})
 	}
 
 	#[test]

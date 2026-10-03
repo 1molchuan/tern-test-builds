@@ -129,12 +129,7 @@ fn relative_rgb_keeps_or_rewrites_channels() {
 	check("rgb(from #3d6fff r g b / 10%)", [61.0 / 255.0, 111.0 / 255.0, 1.0, 0.1]);
 	check("rgba(from rgb(61 111 255 / .5) r g b / alpha)", [61.0 / 255.0, 111.0 / 255.0, 1.0, 0.5]);
 	// Keywords are 0..255 numbers that math and percentages mix with.
-	check("rgb(from #3d6fff calc(r / 2) 50% b / calc(alpha - .25))", [
-		30.5 / 255.0,
-		0.5,
-		1.0,
-		0.75,
-	]);
+	check("rgb(from #3d6fff calc(r / 2) 50% b / calc(alpha - .25))", [30.5 / 255.0, 0.5, 1.0, 0.75]);
 	check("rgb(from #3d6fff b g r)", [1.0, 111.0 / 255.0, 61.0 / 255.0, 1.0]);
 	// `none` is a missing channel (zero when displayed); the origin's alpha
 	// comes along when none is written.

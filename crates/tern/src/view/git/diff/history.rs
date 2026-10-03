@@ -110,7 +110,8 @@ pub fn sync(app: &mut Tern, id: u64) {
 			ui.style(n.hspace).set(P::Height, K::Auto);
 			for i in 0..8_u16 {
 				let r = ui!(ui, n.hspace => <div class="kd-hr sk"><span class="av"/><span class="l"><span ref=a/><span/></span></div>);
-				ui.style(r.a).set(P::Width, Length::Percent(f32::from(50 + (i * 17) % 40)));
+				ui.style(r.a)
+					.set(P::Width, Length::Percent(f32::from(50 + (i * 17) % 40)));
 				ui.style(r.root)
 					.set(P::AnimationDelay, Duration::from_millis(u64::from(i) * 60));
 			}

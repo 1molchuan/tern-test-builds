@@ -326,8 +326,10 @@ fn paint_sample(ui: &mut Ui<Tern>, node: NodeId, f: &CondFormat) {
 		style = style.with_text(P::Background, &f.bg);
 	}
 	if !f.font.is_empty() {
-		style = style
-			.with(P::FontFamily, Value::FontFamilies([FontFamily::Named(f.font.replace('"', ""))].into()));
+		style = style.with(
+			P::FontFamily,
+			Value::FontFamilies([FontFamily::Named(f.font.replace('"', ""))].into()),
+		);
 	}
 	if f.size > 0.0 {
 		style = style.with(P::FontSize, f.size * 4.0 / 3.0);

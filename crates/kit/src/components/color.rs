@@ -9,7 +9,9 @@ use std::{
 };
 
 use stencil_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui, css::Property as P};
+use stencil_ui::{
+	Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui, css::Property as P,
+};
 
 use crate::Theme;
 

@@ -122,7 +122,10 @@ pub fn short(name: &str) -> Cow<'_, str> {
 pub fn compact(name: &str) -> Cow<'_, str> {
 	let ident = |c: char| c.is_alphanumeric() || c == '_';
 	let module = |seg: &str| {
-		!seg.is_empty() && seg.chars().all(|c| c.is_lowercase() || c.is_ascii_digit() || c == '_')
+		!seg.is_empty()
+			&& seg
+				.chars()
+				.all(|c| c.is_lowercase() || c.is_ascii_digit() || c == '_')
 	};
 	let mut out = String::with_capacity(name.len());
 	let mut rest = name;
@@ -165,7 +168,11 @@ pub fn compact(name: &str) -> Cow<'_, str> {
 			rest = &rest[len..];
 		}
 	}
-	if changed { Cow::Owned(out) } else { Cow::Borrowed(name) }
+	if changed {
+		Cow::Owned(out)
+	} else {
+		Cow::Borrowed(name)
+	}
 }
 
 /// Whether a stack ending in `name` caught its thread parked in a blocking

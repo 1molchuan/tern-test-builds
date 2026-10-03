@@ -37,8 +37,7 @@ use stencil_image::{Bitmap, Format, Info, svg::Svg};
 use stencil_kit::{MenuItem, motion::fling::VelocityTracker, toast};
 use stencil_ui::{
 	Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton, PointerType, ScrollPhase, Ui,
-	css::Property as P,
-	paint::to_local, ui,
+	css::Property as P, paint::to_local, ui,
 };
 
 use super::{
@@ -817,7 +816,11 @@ impl ImageView {
 		let [x, y, w, h] = cam.rect();
 		ui.set_style(
 			self.ph,
-			InlineStyle::new().with(P::Left, x).with(P::Top, y).with(P::Width, w).with(P::Height, h),
+			InlineStyle::new()
+				.with(P::Left, x)
+				.with(P::Top, y)
+				.with(P::Width, w)
+				.with(P::Height, h),
 		);
 		ui.add_class(self.ph, "on");
 	}

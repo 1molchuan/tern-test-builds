@@ -504,7 +504,12 @@ impl Scrollback {
 			.pages
 			.into_iter()
 			.enumerate()
-			.flat_map(move |(i, page)| page.into_lines().into_iter().skip(if i == 0 { skip } else { 0 }))
+			.flat_map(move |(i, page)| {
+				page
+					.into_lines()
+					.into_iter()
+					.skip(if i == 0 { skip } else { 0 })
+			})
 			.chain(self.hot)
 	}
 

@@ -613,7 +613,12 @@ impl Doc for Tern {
 			// A registered link: as a link in the focused pane would open.
 			SystemEvent::OpenUrl(url) => {
 				let focus = self.session.focus_id().unwrap_or_default();
-				stencil_termview::TermHost::open_url(self, focus, url, stencil_ui::Modifiers::default());
+				stencil_termview::TermHost::open_url(
+					self,
+					focus,
+					url,
+					stencil_ui::Modifiers::default(),
+				);
 				return;
 			},
 			_ => {},

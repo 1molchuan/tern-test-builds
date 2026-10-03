@@ -41,7 +41,11 @@ struct Wait {
 /// Opens what `tern open` asked since the last call (on the window's
 /// wake): through this window's socket, then relayed by its daemons.
 pub fn poll(app: &mut Tern) {
-	let own = app.session.take_opens().into_iter().map(|i| (hosts::LOCAL, i));
+	let own = app
+		.session
+		.take_opens()
+		.into_iter()
+		.map(|i| (hosts::LOCAL, i));
 	let relayed = app.session.take_relayed_opens();
 	for (host, Incoming { request, mut reply }) in own.chain(relayed).collect::<Vec<_>>() {
 		let blocks = match open(app, &request, host) {
