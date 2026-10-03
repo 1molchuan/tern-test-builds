@@ -61,24 +61,27 @@ impl AttrSelector {
 	#[must_use]
 	pub fn matches(&self, actual: Option<&str>) -> bool {
 		let Some(actual) = actual else { return false };
-		let (actual, expected) = if self.case_insensitive {
-			(actual.to_ascii_lowercase(), self.value.to_ascii_lowercase())
-		} else {
-			(actual.to_owned(), self.value.clone())
+		let (actual, expected) = (actual.as_bytes(), self.value.as_bytes());
+		let eq = |a: &[u8]| {
+			if self.case_insensitive {
+				a.eq_ignore_ascii_case(expected)
+			} else {
+				a == expected
+			}
 		};
+		let n = expected.len();
 		match self.op {
 			AttrOp::Exists => true,
-			AttrOp::Equals => actual == expected,
-			AttrOp::Includes => actual.split_ascii_whitespace().any(|w| w == expected),
+			AttrOp::Equals => eq(actual),
+			AttrOp::Includes => actual
+				.split(u8::is_ascii_whitespace)
+				.any(|w| !w.is_empty() && eq(w)),
 			AttrOp::DashMatch => {
-				actual == expected
-					|| actual
-						.strip_prefix(expected.as_str())
-						.is_some_and(|r| r.starts_with('-'))
+				eq(actual) || (actual.len() > n && actual[n] == b'-' && eq(&actual[..n]))
 			},
-			AttrOp::Prefix => !expected.is_empty() && actual.starts_with(expected.as_str()),
-			AttrOp::Suffix => !expected.is_empty() && actual.ends_with(expected.as_str()),
-			AttrOp::Substring => !expected.is_empty() && actual.contains(expected.as_str()),
+			AttrOp::Prefix => n > 0 && actual.len() >= n && eq(&actual[..n]),
+			AttrOp::Suffix => n > 0 && actual.len() >= n && eq(&actual[actual.len() - n..]),
+			AttrOp::Substring => n > 0 && actual.windows(n).any(eq),
 		}
 	}
 }

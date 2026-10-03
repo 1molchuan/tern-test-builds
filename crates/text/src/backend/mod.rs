@@ -13,10 +13,14 @@ mod coretext;
 mod portable;
 
 #[cfg(coretext)]
-pub use coretext::{Advances, FaceHandle, SizedHandle, fallback, glyph_mask, rasterize, system};
+pub use coretext::{
+	Advances, FaceHandle, SizedHandle, fallback, glyph_mask, installed_generation, rasterize,
+	system,
+};
 #[cfg(not(coretext))]
 pub use portable::{
-	Advances, FaceHandle, Installed, SizedHandle, fallback, glyph_mask, rasterize, system,
+	Advances, FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_generation,
+	rasterize, system,
 };
 
 /// Largest bitmap edge rasterized, in device px.

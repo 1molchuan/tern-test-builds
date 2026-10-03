@@ -299,6 +299,13 @@ fn load(fonts: &mut FontSystem, pick: Pick) -> Option<FaceId> {
 	Some(id)
 }
 
+/// A counter of changes to the installed fonts, for retrying family lookups
+/// that missed: always 0, the platform's directories are scanned once per
+/// process ([`FontSystem::add_font_dir`] forgets the misses itself).
+pub const fn installed_generation() -> u64 {
+	0
+}
+
 /// Installed family `name` at CSS `weight` and style, plus whether italic
 /// must be synthesized. The system UI and monospace keys have no installed
 /// counterpart here: they resolve through [`FontSystem::alias`].

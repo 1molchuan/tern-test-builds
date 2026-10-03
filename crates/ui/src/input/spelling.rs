@@ -33,7 +33,7 @@
 use std::{ops::Range, sync::Arc};
 
 use super::field;
-use crate::{AttrValue, Document, NodeId, Tag};
+use crate::{Atom, AttrValue, Document, NodeId, Tag};
 
 /// Input types whose values are not prose (never spell-checked).
 const UNCHECKED_TYPES: [&str; 4] = ["password", "email", "url", "number"];
@@ -231,13 +231,14 @@ pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 /// offsets): none while spell checking is off for it, and not the word
 /// under the caret while it is being typed or composed.
 pub(crate) fn shown(doc: &Document, node: NodeId) -> Vec<Range<usize>> {
+	let input = &doc.node(node).input;
+	// Without marks there is nothing to show, checked or not.
+	let Some(state) = input.spelling.as_deref().filter(|s| !s.ranges.is_empty()) else {
+		return Vec::new();
+	};
 	if !active(doc, node) {
 		return Vec::new();
 	}
-	let input = &doc.node(node).input;
-	let Some(state) = input.spelling.as_deref() else {
-		return Vec::new();
-	};
 	let focused = doc.input.focused == Some(node);
 	let typing = state.typing.as_ref().filter(|_| focused);
 	let composing = focused && input.preedit.is_some();
@@ -289,6 +290,7 @@ impl Document {
 		if self.attr(field, "readonly").is_some() || self.attr(field, "disabled").is_some() {
 			return false;
 		}
+		let spellcheck = Atom::new("spellcheck");
 		let mut at = Some(field);
 		while let Some(node) = at {
 			let n = self.node(node);
@@ -297,7 +299,7 @@ impl Document {
 			let state = n
 				.attrs
 				.iter()
-				.find(|(name, _)| name.is("spellcheck"))
+				.find(|(name, _)| *name == spellcheck)
 				.and_then(|(_, value)| spellcheck_state(value));
 			if let Some(on) = state {
 				return on;

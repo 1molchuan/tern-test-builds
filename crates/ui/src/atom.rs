@@ -16,13 +16,27 @@ thread_local! {
 	static INTERNER: RefCell<Interner> = RefCell::new(Interner::default());
 }
 
-#[derive(Default)]
 struct Interner {
 	ids:     FxHashMap<Rc<str>, u32>,
 	strings: Vec<Rc<str>>,
 }
 
+/// Names interned at fixed indices, so hot paths compare against a constant
+/// instead of interning the name each time (index `i` is `Atom(i)`).
+const PRESET: [&str; 1] = ["id"];
+
+impl Default for Interner {
+	fn default() -> Self {
+		let strings: Vec<Rc<str>> = PRESET.iter().map(|&s| Rc::from(s)).collect();
+		let ids = (0..).zip(&strings).map(|(i, s)| (Rc::clone(s), i)).collect();
+		Self { ids, strings }
+	}
+}
+
 impl Atom {
+	/// The `id` attribute name.
+	pub const ID: Self = Self(0);
+
 	/// Interns `s`, returning the same atom for equal strings.
 	pub fn new(s: &str) -> Self {
 		INTERNER.with_borrow_mut(|interner| {

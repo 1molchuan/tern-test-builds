@@ -5,8 +5,14 @@
 mod raster;
 
 use std::{
+	cell::RefCell,
+	ffi::c_void,
 	ops::Deref,
 	ptr::{self, NonNull},
+	sync::{
+		Once,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use harfrust::{
@@ -14,13 +20,16 @@ use harfrust::{
 	font::{BuiltinFontFuncs, FontFuncs},
 };
 use objc2_core_foundation::{
-	CFData, CFDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, CGAffineTransform, CGSize,
+	CFData, CFDictionary, CFNotificationCenter, CFNotificationName,
+	CFNotificationSuspensionBehavior, CFNumber, CFRange, CFRetained, CFString, CFType,
+	CGAffineTransform, CGSize,
 };
 use objc2_core_graphics::{CGDataProvider, CGFont};
 use objc2_core_text::{
 	CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames, CTFontOrientation,
 	CTFontSymbolicTraits, CTFontTableOptions, CTFontUIFontType, kCTFontFamilyNameAttribute,
-	kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontVariationAttribute, kCTFontWeightTrait,
+	kCTFontManagerRegisteredFontsChangedNotification, kCTFontSymbolicTrait, kCTFontTraitsAttribute,
+	kCTFontVariationAttribute, kCTFontWeightTrait,
 };
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -166,23 +175,90 @@ pub fn family_font(name: &str, weight: f32, italic: bool) -> Option<CFRetained<C
 	accepts(&font).then_some(font)
 }
 
+/// Changes to the installed and registered fonts seen so far
+/// ([`installed_generation`]).
+static INSTALLED: AtomicU64 = AtomicU64::new(0);
+
+/// A counter of changes to the fonts CoreText finds, for retrying family
+/// lookups that missed: CoreText posts
+/// `kCTFontManagerRegisteredFontsChangedNotification` to the distributed
+/// center for fonts installed for the user or the session, and to the local
+/// one for fonts registered by the process; both are observed from the first
+/// call on.
+pub fn installed_generation() -> u64 {
+	static OBSERVE: Once = Once::new();
+	OBSERVE.call_once(|| {
+		// SAFETY: reading an immutable CoreText constant.
+		let name = unsafe { kCTFontManagerRegisteredFontsChangedNotification };
+		#[cfg(target_os = "macos")]
+		let distributed = CFNotificationCenter::distributed_center();
+		#[cfg(not(target_os = "macos"))]
+		let distributed = None;
+		let observer = ptr::from_ref(&INSTALLED).cast::<c_void>();
+		for center in [distributed, CFNotificationCenter::local_center()].into_iter().flatten() {
+			// SAFETY: the observer is a static (it is only an identifier here),
+			// the callback touches nothing but `INSTALLED`, and the observation
+			// lasts as long as the process.
+			unsafe {
+				center.add_observer(
+					observer,
+					Some(fonts_changed),
+					Some(name),
+					ptr::null(),
+					CFNotificationSuspensionBehavior::DeliverImmediately,
+				);
+			}
+		}
+	});
+	INSTALLED.load(Ordering::Relaxed)
+}
+
+/// The fonts-changed notification's callback: counts the change.
+unsafe extern "C-unwind" fn fonts_changed(
+	_center: *mut CFNotificationCenter,
+	_observer: *mut c_void,
+	_name: *const CFNotificationName,
+	_object: *const c_void,
+	_info: *const CFDictionary,
+) {
+	INSTALLED.fetch_add(1, Ordering::Relaxed);
+}
+
+thread_local! {
+	/// The installed families by [`family_key`], spelled as CoreText lists
+	/// them, as of an [`installed_generation`]: listing them is a round trip
+	/// to the font server.
+	static FAMILIES: RefCell<Option<(u64, FxHashMap<String, String>)>> = const { RefCell::new(None) };
+}
+
 /// The installed family whose [`family_key`] is `key`, spelled as CoreText
 /// lists it.
 fn installed_family(key: &str) -> Option<String> {
+	let generation = installed_generation();
+	FAMILIES.with_borrow_mut(|families| {
+		if families.as_ref().is_none_or(|(at, _)| *at != generation) {
+			*families = Some((generation, list_families()));
+		}
+		families.as_ref().and_then(|(_, names)| names.get(key).cloned())
+	})
+}
+
+/// The installed families by [`family_key`] (the first spelling CoreText
+/// lists for a key).
+fn list_families() -> FxHashMap<String, String> {
 	let _span = tracing::debug_span!("font_discovery").entered();
 	let start = std::time::Instant::now();
 	// SAFETY: plain CoreText query returning an array of CFStrings.
 	let names = unsafe { CTFontManagerCopyAvailableFontFamilyNames() };
 	// SAFETY: the array holds only CFStrings.
 	let names = unsafe { names.cast_unchecked::<CFString>() };
-	static LOGGED: std::sync::Once = std::sync::Once::new();
-	LOGGED.call_once(|| {
-		tracing::info!(count = names.len(), elapsed = ?start.elapsed(), "font database loaded");
-	});
-	names
-		.iter()
-		.map(|name| name.to_string())
-		.find(|name| family_key(name) == key)
+	tracing::info!(count = names.len(), elapsed = ?start.elapsed(), "font database loaded");
+	let mut families = FxHashMap::default();
+	for name in names.iter() {
+		let name = name.to_string();
+		families.entry(family_key(&name)).or_insert(name);
+	}
+	families
 }
 
 /// CoreText's best match for family `name` at a CSS weight and style, which

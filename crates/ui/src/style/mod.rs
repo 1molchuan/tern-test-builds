@@ -34,8 +34,10 @@
 //! style `Rc` (refreshed whenever the parent's computed style changes).
 
 mod cascade;
+mod groups;
 mod inline;
 mod matching;
+mod resolve;
 mod sheet;
 #[cfg(test)]
 mod tests;
@@ -54,6 +56,7 @@ pub(crate) use self::cascade::zoom_lengths;
 pub use self::inline::{InlineStyle, Style, VarValue};
 use self::{
 	cascade::{CascadeInput, WORDS, cascade},
+	groups::Values,
 	matching::{AncestorDeps, Bloom, Feature, STATES, Subject, element_bounds, matches_any},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
@@ -222,9 +225,9 @@ pub type Vars = FxHashMap<Rc<str>, Rc<str>>;
 /// Computed values of every longhand for one element or pseudo-element.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComputedStyle {
-	/// Shared, so a style that only takes new custom properties
-	/// ([`cascade::custom_vars`]) keeps its values without copying them.
-	values:             Rc<[Value]>,
+	/// In groups shared with the parent's, the undeclared style's and
+	/// earlier versions of this style ([`groups`]).
+	values:             Values,
 	/// Custom properties in scope.
 	pub vars:           Rc<Vars>,
 	/// Some value read the viewport (`vw`/`vh`, resolved to px like every
@@ -242,10 +245,7 @@ impl Default for ComputedStyle {
 thread_local! {
 	/// Every longhand at its initial value, parsed once per thread.
 	static INITIAL: Rc<ComputedStyle> = Rc::new(ComputedStyle {
-		values: Property::LONGHANDS
-			.iter()
-			.map(|p| p.initial().unwrap_or(Value::Keyword(Keyword::Auto)))
-			.collect(),
+		values: Values::from_fn(|p| p.initial().unwrap_or(Value::Keyword(Keyword::Auto))),
 		vars: Rc::default(),
 		reads_viewport: false,
 	});
@@ -264,12 +264,12 @@ impl ComputedStyle {
 
 	/// The computed value of longhand `p`. Panics on shorthands and `Custom`.
 	pub fn get(&self, p: Property) -> &Value {
-		&self.values[p as usize]
+		self.values.get(p)
 	}
 
 	/// Replaces the computed value of longhand `p`.
 	pub fn set(&mut self, p: Property, value: Value) {
-		Rc::make_mut(&mut self.values)[p as usize] = value;
+		self.values.set(p, value);
 	}
 
 	/// This style with the inherited longhands in `changed` taken from
@@ -288,7 +288,7 @@ impl ComputedStyle {
 
 	/// Iterates `(property, value)` over every longhand.
 	pub fn iter(&self) -> impl Iterator<Item = (Property, &Value)> {
-		Property::LONGHANDS.iter().copied().zip(self.values.iter())
+		Property::LONGHANDS.iter().map(|&p| (p, self.get(p)))
 	}
 
 	/// The value as a keyword, if it is one.
@@ -1418,15 +1418,14 @@ fn diff(
 	let mut invalidation = Invalidation::None;
 	let mut inherit = false;
 	let mut changed: Longhands = [0; WORDS];
-	let same_values = Rc::ptr_eq(&old.values, &new.values);
-	for (i, (a, b)) in old.values.iter().zip(new.values.iter()).enumerate() {
-		let p = Property::LONGHANDS[i];
-		if !same_values && candidates.is_none_or(|set| has_longhand(set, p)) && a != b {
+	old.values.for_each_difference(&new.values, |p| {
+		if candidates.is_none_or(|set| has_longhand(set, p)) {
+			let i = p as usize;
 			invalidation = invalidation.max(p.invalidation());
 			inherit |= p.inherited() || explicit_inherit[i] || p == Property::Display;
 			changed[i / 64] |= 1 << (i % 64);
 		}
-	}
+	});
 	let prunable = ![Property::FontSize, Property::FontWeight]
 		.into_iter()
 		.any(|p| has_longhand(&changed, p));
@@ -1515,7 +1514,6 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 	}
 	let hints = presentational_hints(n);
 	let vars = &n.style.base.vars;
-	let lookup = |name: &str| vars.get(name).map(|v| v.to_string());
 	let mut declared: Longhands = [0; WORDS];
 	// Records the declared value of changed longhand `p` (`None`: invalid at
 	// computed-value time, so `unset`); false when it reads the parent's.
@@ -1566,11 +1564,11 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 				if !longhands.iter().any(|&l| has_longhand(changed, l)) {
 					continue;
 				}
-				let resolved = css::resolve_unresolved(p, raw, &lookup, n.style.base.scheme()).ok();
+				let resolved = resolve::resolve(p, raw, vars, n.style.base.scheme());
 				for &l in longhands.iter().filter(|&&l| has_longhand(changed, l)) {
 					let value = resolved
 						.iter()
-						.flatten()
+						.flat_map(|list| list.iter())
 						.find(|(q, _)| *q == l)
 						.map(|(_, v)| v);
 					if !record(l, value) {
@@ -1666,7 +1664,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 		return Revar::Cascade;
 	}
 	let style =
-		ComputedStyle { values: Rc::clone(&base.values), vars, reads_viewport: base.reads_viewport };
+		ComputedStyle { values: base.values.clone(), vars, reads_viewport: base.reads_viewport };
 	Revar::Swapped(style, changed)
 }
 

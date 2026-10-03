@@ -423,6 +423,33 @@ fn changed_variables_recascade_only_their_readers() {
 }
 
 #[test]
+fn border_widths_are_initial_only_under_a_visible_style() {
+	let mut doc = doc_with(
+		".solid{border-top-style:solid;outline-style:dashed}
+		 .reset{border-top-style:solid;border-top-width:initial}
+		 .hidden{border-top-width:5px;outline-width:4px}
+		 .set{border-top-style:solid;border-top-width:5px}
+		 .kid{border-top-style:solid;border-top-width:inherit}",
+	);
+	let body = doc.body();
+	let [solid, reset, hidden, set] =
+		["solid", "reset", "hidden", "set"].map(|c| el(&mut doc, body, Tag::Div, c));
+	let kid = el(&mut doc, hidden, Tag::Div, "kid");
+	let medium = px(&ComputedStyle::initial(), Property::BorderTopWidth);
+	assert!(medium > 0.0);
+	let s = style(&mut doc, solid);
+	assert_eq!(px(&s, Property::BorderTopWidth), medium, "undeclared width under a style");
+	assert_eq!(px(&s, Property::OutlineWidth), medium);
+	assert_eq!(px(&s, Property::BorderLeftWidth), 0.0, "no style, no width");
+	assert_eq!(px(&style(&mut doc, reset), Property::BorderTopWidth), medium);
+	let s = style(&mut doc, hidden);
+	assert_eq!(px(&s, Property::BorderTopWidth), 0.0, "declared width under `none`");
+	assert_eq!(px(&s, Property::OutlineWidth), 0.0);
+	assert_eq!(px(&style(&mut doc, set), Property::BorderTopWidth), 5.0);
+	assert_eq!(px(&style(&mut doc, kid), Property::BorderTopWidth), 0.0, "inherits the computed 0");
+}
+
+#[test]
 fn before_generates_and_removes_node() {
 	let mut doc = doc_with(
 		".p::before{content:\"\";position:absolute;inset:0;border-radius:inherit}

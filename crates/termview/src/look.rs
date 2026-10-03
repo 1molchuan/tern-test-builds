@@ -1,11 +1,16 @@
 //! How a screen run is drawn: the theme's color slots ([`Tone`], [`Back`])
 //! a run's pen resolves to, and [`Inks`], the theme's colors read from the
-//! grid element's `termview.css` custom properties at paint time.
+//! grid element's `termview.css` custom properties at paint time (re-parsed
+//! only when a property's text or the color scheme changes).
+
+use std::rc::Rc;
 
 use stencil_term::{Attrs, Color, Palette, Run, Underline};
 use stencil_ui::{
-	ComputedStyle,
+	ComputedStyle, VarColor,
 	color::{Rgb8, Rgba},
+	css::Scheme,
+	style::Vars,
 };
 
 /// A color slot of the theme or an explicit color.
@@ -94,11 +99,59 @@ pub fn look(run: &Run, palette: &Palette, bold_bright: bool) -> Look {
 	Look { fg, back, attrs: pen.attrs, underline: pen.underline, ul_color }
 }
 
+/// The color properties [`Inks`] reads, in [`Inks::vars`] order: the
+/// foreground, background, selection, search marks 1–3, ANSI 0–15, the
+/// find's current match and the selection gradient's ends.
+const VARS: [&str; 25] = [
+	"--tv-fg",
+	"--tv-bg",
+	"--tv-sel",
+	"--tv-m1",
+	"--tv-m2",
+	"--tv-m3",
+	"--ansi0",
+	"--ansi1",
+	"--ansi2",
+	"--ansi3",
+	"--ansi4",
+	"--ansi5",
+	"--ansi6",
+	"--ansi7",
+	"--ansi8",
+	"--ansi9",
+	"--ansi10",
+	"--ansi11",
+	"--ansi12",
+	"--ansi13",
+	"--ansi14",
+	"--ansi15",
+	"--tv-hit",
+	"--tv-sel-a",
+	"--tv-sel-b",
+];
+
+/// Index in [`VARS`] of `--tv-m1`.
+const MARKS: usize = 3;
+/// Index in [`VARS`] of `--ansi0`.
+const ANSI: usize = 6;
+/// Index in [`VARS`] of `--tv-hit`.
+const HIT: usize = 22;
+/// Index in [`VARS`] of `--tv-sel-a`.
+const SEL_A: usize = 23;
+
 /// The theme's colors, from the grid element's custom properties
 /// (`--tv-fg`, `--tv-bg`, `--tv-sel`, `--tv-m1…3`, `--ansi0…15`), and the
 /// host's optional contrast minimum (`--tv-contrast`) and selection
-/// gradient (`--tv-sel-a`, `--tv-sel-b`).
+/// gradient (`--tv-sel-a`, `--tv-sel-b`). Kept across paints: [`Inks::sync`]
+/// skips a style whose custom properties and scheme it read last and
+/// re-parses only properties whose text or scheme changed.
+#[derive(Default)]
 pub struct Inks {
+	/// The custom property map and color scheme last synced from; holding
+	/// the map keeps its address from naming another one.
+	read:         Option<(Rc<Vars>, Scheme)>,
+	/// The properties of [`VARS`], as last parsed.
+	vars:         [VarColor; VARS.len()],
 	fg:           Rgba,
 	bg:           Rgba,
 	sel:          Rgba,
@@ -113,31 +166,43 @@ pub struct Inks {
 }
 
 impl Inks {
-	/// Reads the colors `style` inherits; unset or unparsable ones fall
-	/// back to the foreground (text) or transparent (fills).
-	pub fn of(style: &ComputedStyle) -> Self {
-		let clear = Rgba::new(0.0, 0.0, 0.0, 0.0);
-		let fg = style
-			.var_color("--tv-fg")
-			.unwrap_or(Rgba::new(0.5, 0.5, 0.5, 1.0));
-		Self {
-			fg,
-			bg: style.var_color("--tv-bg").unwrap_or(clear),
-			sel: style.var_color("--tv-sel").unwrap_or(clear),
-			marks: ["--tv-m1", "--tv-m2", "--tv-m3"].map(|n| style.var_color(n).unwrap_or(clear)),
-			ansi: std::array::from_fn(|i| style.var_color(&format!("--ansi{i}")).unwrap_or(fg)),
-			hit: style
-				.var_color("--tv-hit")
-				.unwrap_or(Rgba::new(0.96, 0.69, 0.24, 0.85)),
-			contrast: style
-				.var("--tv-contrast")
-				.and_then(|v| v.trim().parse::<f64>().ok())
-				.filter(|&min| min > 1.0),
-			sel_grad: style
-				.var_color("--tv-sel-a")
-				.zip(style.var_color("--tv-sel-b"))
-				.map(|(a, b)| (a.to_rgba8().rgb(), b.to_rgba8().rgb())),
+	/// Brings the colors up to date with the ones `style` inherits; unset
+	/// or unparsable ones fall back to the foreground (text) or transparent
+	/// (fills).
+	pub fn sync(&mut self, style: &ComputedStyle) {
+		let scheme = style.scheme();
+		// An element whose custom properties are unchanged keeps their map.
+		if self
+			.read
+			.as_ref()
+			.is_some_and(|(vars, at)| Rc::ptr_eq(vars, &style.vars) && *at == scheme)
+		{
+			return;
 		}
+		self.read = Some((Rc::clone(&style.vars), scheme));
+		self.contrast = style
+			.var("--tv-contrast")
+			.and_then(|v| v.trim().parse::<f64>().ok())
+			.filter(|&min| min > 1.0);
+		let mut changed = false;
+		for (var, name) in self.vars.iter_mut().zip(VARS) {
+			changed |= var.sync(style, name);
+		}
+		if !changed {
+			return;
+		}
+		let clear = Rgba::new(0.0, 0.0, 0.0, 0.0);
+		let vars = &self.vars;
+		self.fg = vars[0].get(Rgba::new(0.5, 0.5, 0.5, 1.0));
+		self.bg = vars[1].get(clear);
+		self.sel = vars[2].get(clear);
+		self.marks = std::array::from_fn(|i| vars[MARKS + i].get(clear));
+		self.ansi = std::array::from_fn(|i| vars[ANSI + i].get(self.fg));
+		self.hit = vars[HIT].get(Rgba::new(0.96, 0.69, 0.24, 0.85));
+		self.sel_grad = vars[SEL_A]
+			.color()
+			.zip(vars[SEL_A + 1].color())
+			.map(|(a, b)| (a.to_rgba8().rgb(), b.to_rgba8().rgb()));
 	}
 
 	/// The color of `tone`.

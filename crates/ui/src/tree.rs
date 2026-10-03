@@ -645,8 +645,8 @@ impl Nodes {
 	}
 
 	/// Frees `id`'s node.
-	fn remove(&mut self, id: NodeId) -> Option<Node> {
-		self.map.remove(id)
+	fn remove(&mut self, id: NodeId) {
+		self.map.remove(id);
 	}
 }
 
@@ -1013,7 +1013,16 @@ impl Document {
 		let Some(parent) = self.nodes[id].parent.take() else {
 			return false;
 		};
-		self.nodes[parent].children.retain(|&c| c != id);
+		let siblings = &mut self.nodes[parent].children;
+		// Children leave from the end most often (`set_text`, list tails).
+		let index = if siblings.last() == Some(&id) {
+			Some(siblings.len() - 1)
+		} else {
+			siblings.iter().position(|&c| c == id)
+		};
+		if let Some(index) = index {
+			siblings.remove(index);
+		}
 		self.element_moved(parent, id, false);
 		self.a11y.reparented(id);
 		self.children_dirty(parent);
@@ -1027,13 +1036,18 @@ impl Document {
 	}
 
 	/// Removes `id` and its whole subtree from the document and frees them.
+	/// Unlike [`Self::detach`], it leaves the subtree's animations alone: they
+	/// are freed with it.
 	pub fn remove(&mut self, id: NodeId) {
-		self.detach(id);
+		self.unlink(id);
 		let mut stack = vec![id];
 		while let Some(node) = stack.pop() {
-			if let Some(n) = self.nodes.remove(node) {
-				stack.extend(n.children);
-			}
+			let Some(n) = self.nodes.get_mut(node) else {
+				continue;
+			};
+			stack.append(&mut n.children);
+			self.layout.freed(&n.layout);
+			self.nodes.remove(node);
 		}
 		self.prune_web();
 	}

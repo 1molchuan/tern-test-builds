@@ -21,9 +21,47 @@ use crate::{
 pub struct Scratch {
 	/// Slots and holes in paint order: item index, element, whether it is a
 	/// hole.
-	marks: Vec<(usize, NodeId, bool)>,
+	marks:  Vec<(usize, NodeId, bool)>,
+	/// What `marks` were collected from: the paint order's
+	/// [`Plan::items_id`] and the document's structure generation (every
+	/// attribute edit bumps it); `None` before the first collection.
+	marked: Option<(u64, u64)>,
+	/// The slots' elements `marks` were collected for, in slot order.
+	slots:  Vec<NodeId>,
 	/// Visible hole boxes with the item index they paint at.
-	holes: Vec<(usize, WebHole)>,
+	holes:  Vec<(usize, WebHole)>,
+}
+
+impl Scratch {
+	/// Brings `marks` up to date with `plan`, scanning its items only when
+	/// they, an attribute or the slots changed since the last scan.
+	fn mark(&mut self, doc: &Document, plan: &Plan) {
+		let key = (plan.items_id, doc.structure_generation());
+		if self.marked == Some(key)
+			&& self
+				.slots
+				.iter()
+				.copied()
+				.eq(doc.web.iter().map(|s| s.node))
+		{
+			return;
+		}
+		self.marked = Some(key);
+		self.slots.clear();
+		self.slots.extend(doc.web.iter().map(|s| s.node));
+		let hole = Atom::new(HOLE);
+		self.marks.clear();
+		for (at, item) in plan.items.iter().enumerate() {
+			let Item::Box { node, .. } = *item else {
+				continue;
+			};
+			if self.slots.contains(&node) {
+				self.marks.push((at, node, false));
+			} else if doc.node(node).attr(hole).is_some() {
+				self.marks.push((at, node, true));
+			}
+		}
+	}
 }
 
 /// The attribute marking an element as a hole in the web views it paints
@@ -54,20 +92,10 @@ fn fill(
 	layers: &mut Vec<WebLayer>,
 	holes: &mut Vec<WebHole>,
 ) {
-	let Scratch { marks, holes: boxes } = scratch;
 	let plan = &*plan(doc);
-	let (hole, wheel) = (Atom::new(HOLE), Atom::new(WHEEL));
-	marks.clear();
-	for (at, item) in plan.items.iter().enumerate() {
-		let Item::Box { node, .. } = *item else {
-			continue;
-		};
-		if doc.web.iter().any(|s| s.node == node) {
-			marks.push((at, node, false));
-		} else if doc.node(node).attr(hole).is_some() {
-			marks.push((at, node, true));
-		}
-	}
+	scratch.mark(doc, plan);
+	let Scratch { marks, holes: boxes, .. } = scratch;
+	let wheel = Atom::new(WHEEL);
 	boxes.clear();
 	for &(at, node, is_hole) in &*marks {
 		if is_hole

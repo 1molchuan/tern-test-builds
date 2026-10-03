@@ -29,7 +29,7 @@ use skrifa::{
 use stencil_color::Rgb8;
 use tiny_skia::{FillRule, Mask, PathBuilder, Transform};
 
-pub use self::system::{Installed, fallback, system};
+pub use self::system::{Installed, fallback, installed_generation, system};
 use super::{MAX_EDGE, PAD, SKEW};
 use crate::{
 	fonts::{Face, FontInstance, SizedFont},

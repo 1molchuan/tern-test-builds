@@ -372,6 +372,9 @@ struct Scratch {
 	kids:     Vec<AkId>,
 	/// A text field's runs.
 	runs:     Vec<text::Run>,
+	/// Walk-up marks of the invalidation pass on nodes without an entry
+	/// ([`Cache::bare`]).
+	bare:     FxHashMap<NodeId, u8>,
 }
 
 /// What the incremental walk keeps between updates.
@@ -448,6 +451,7 @@ impl Cache {
 	pub(super) fn invalidate(&mut self, doc: &Document, record: &Record) {
 		let names = Names::new();
 		self.pass += 1;
+		self.scratch.bare.clear();
 		let changes = &record.nodes;
 		let mut refs_dirty = false;
 		for (&id, &bits) in changes {
@@ -588,9 +592,23 @@ impl Cache {
 				if done {
 					break;
 				}
+			} else if self.bare(node, MARK_NODE, MARK_NODE) {
+				break;
 			}
 			at = n.parent;
 		}
+	}
+
+	/// Marks node `node`, which has no entry, for walk-up `mark` of this
+	/// invalidation pass; returns whether a walk-up with one of `marks`
+	/// passed it before, having marked everything above it. Without it, the
+	/// walk-ups from the nodes of an inserted subtree would each climb it
+	/// to an entry.
+	fn bare(&mut self, node: NodeId, mark: u8, marks: u8) -> bool {
+		let bits = self.scratch.bare.entry(node).or_default();
+		let done = *bits & marks != 0;
+		*bits |= mark;
+		done
 	}
 
 	/// Node `id` moved: it refreshes its subtree's bounds; its ancestors
@@ -611,6 +629,8 @@ impl Cache {
 				if done {
 					break;
 				}
+			} else if self.bare(node, MARK_GEOMETRY, MARK_NODE | MARK_GEOMETRY) {
+				break;
 			}
 			at = n.parent;
 		}
@@ -632,6 +652,8 @@ impl Cache {
 				if done {
 					break;
 				}
+			} else if self.bare(node, MARK_NAME, MARK_NODE | MARK_GEOMETRY | MARK_NAME) {
+				break;
 			}
 			at = doc.node(node).parent;
 		}

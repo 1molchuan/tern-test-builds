@@ -25,6 +25,8 @@
 //! every unchanged stacking context and box it meets, redoing the copied
 //! steps for the current layout.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use glam::Mat4;
 use slotmap::SecondaryMap;
 
@@ -482,6 +484,9 @@ impl<T> NodeMap<T> {
 pub struct Plan {
 	/// Paint items in order.
 	pub items:          Vec<Item>,
+	/// Names [`Plan::items`]: every walk takes a fresh value, unique across
+	/// plans, so equal values mean equal items (`0`: never walked, empty).
+	pub items_id:       u64,
 	/// Geometry arena.
 	pub geos:           Vec<Geo>,
 	/// Clip arena.
@@ -1085,6 +1090,9 @@ impl Plan {
 	/// [`Plan::patch`] did not mark when `reuse`. A full build clears the
 	/// arenas first.
 	fn walk(&mut self, doc: &Document, reuse: bool) {
+		/// The last [`Plan::items_id`] a walk took.
+		static WALKS: AtomicU64 = AtomicU64::new(0);
+		self.items_id = WALKS.fetch_add(1, Ordering::Relaxed) + 1;
 		std::mem::swap(&mut self.items, &mut self.old_items);
 		std::mem::swap(&mut self.steps, &mut self.old_steps);
 		std::mem::swap(&mut self.escapes, &mut self.old_escapes);

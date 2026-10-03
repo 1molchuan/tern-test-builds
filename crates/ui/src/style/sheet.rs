@@ -330,7 +330,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Ma
 	};
 	let index = &styles.index;
 	if !index.ids.is_empty()
-		&& let Some(id) = n.attr(Atom::new("id")).and_then(AttrValue::text)
+		&& let Some(id) = n.attr(Atom::ID).and_then(AttrValue::text)
 		&& let Some(entries) = index.ids.get(&*id)
 	{
 		consider(entries);

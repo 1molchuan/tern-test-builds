@@ -143,6 +143,10 @@ pub struct InlineLayout {
 	pub origin:    [f32; 2],
 	/// Inline elements with their span ranges and box edges.
 	elements:      Vec<inline::InlineElement>,
+	/// The paragraph's stops united per span run and line.
+	segments:      Vec<inline::Segment>,
+	/// Where each line's `segments` begin, plus their end.
+	lines:         Vec<u32>,
 	/// Where each node's fragments are, sorted by node.
 	placements:    Vec<inline::Placement>,
 }
@@ -156,8 +160,9 @@ impl InlineLayout {
 		origin: [f32; 2],
 		elements: Vec<inline::InlineElement>,
 	) -> Self {
-		let placements = inline::placements(&paragraph, &spans, &elements);
-		Self { paragraph, spans, origin, elements, placements }
+		let (segments, lines) = inline::segments(&paragraph);
+		let placements = inline::placements(&segments, &lines, &spans, &elements);
+		Self { paragraph, spans, origin, elements, segments, lines, placements }
 	}
 
 	/// Fragments `(x, y, w, h)` of a node's inline content relative to the
@@ -188,6 +193,15 @@ pub struct LayoutState {
 	pass:        u64,
 	/// Scratch list of dirty nodes, reused across passes.
 	dirty_nodes: Vec<NodeId>,
+}
+
+impl LayoutState {
+	/// Frees the anonymous boxes of a node being freed, laid out as `layout`.
+	pub(crate) fn freed(&mut self, layout: &NodeLayout) {
+		for &k in &layout.data.anons {
+			self.anon.remove(k);
+		}
+	}
 }
 
 /// Recomputes geometry when anything is dirty; marks paint dirty for

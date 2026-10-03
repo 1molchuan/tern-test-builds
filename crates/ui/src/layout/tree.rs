@@ -1524,7 +1524,6 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 				doc.nodes[n].style.computed.keyword(P::WhiteSpace),
 				Some(K::Pre | K::PreWrap | K::BreakSpaces)
 			);
-			let restyled = doc.nodes[n].layout.data.styled == pass;
 			let mut ordered: Vec<(i32, taffy::NodeId)> = Vec::new();
 			for entry in entries {
 				match entry {
@@ -1544,6 +1543,11 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 							.copied()
 							.find(|&k| !anons.contains(&k) && doc.layout.anon[k].children == run);
 						let key = if let Some(k) = reused {
+							// Its text is styled after the holder's computed style
+							// (a child list change relays the holder out without
+							// restyling it) and its content's.
+							let holder = &doc.nodes[n].style.computed;
+							let restyled = !doc.layout.anon[k].built_from(holder);
 							let dirty =
 								restyled || run.iter().any(|&c| doc.nodes[c].layout.data.stamp == pass);
 							let a = &mut doc.layout.anon[k];
@@ -1794,8 +1798,6 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 	for n in rebuild {
 		build_children(doc, n, pass);
 	}
-	let nodes = &doc.nodes;
-	doc.layout.anon.retain(|_, a| nodes.contains_key(a.holder));
 	doc.layout.dirty_nodes = dirty;
 	pending
 }

@@ -2,7 +2,7 @@
 //! content, item building (text runs, inline-element edge spacers, atomic
 //! boxes), measurement as Taffy leaves, atomic placement and fragment rects.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use taffy::{
 	AvailableSpace, Baselines, Cache, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput,
@@ -83,6 +83,8 @@ pub(super) struct AnonBox {
 	built:         bool,
 	/// Paragraph settings from the holder.
 	para:          text::ParagraphStyle,
+	/// The holder's computed style `items` and `para` were built from.
+	holder_style:  Option<Rc<ComputedStyle>>,
 	/// `items` shaped: a width no paragraph in `results` has lays out from
 	/// it without shaping again (a pane resized re-wraps its text).
 	shaped:        Option<text::Shaped>,
@@ -98,6 +100,12 @@ impl AnonBox {
 	/// A new anonymous box over `children` of `holder`.
 	pub(super) fn new(holder: NodeId, children: Vec<NodeId>, flex_item: bool) -> Self {
 		Self { holder, children, flex_item, style: convert::anonymous_style(), ..Self::default() }
+	}
+
+	/// Whether the items were built from `holder`, the holder's computed
+	/// style: else they style its text after an older one.
+	pub(super) fn built_from(&self, holder: &Rc<ComputedStyle>) -> bool {
+		self.holder_style.as_ref().is_some_and(|s| Rc::ptr_eq(s, holder))
 	}
 
 	/// Drops built items and cached layouts.
@@ -117,6 +125,7 @@ impl AnonBox {
 		self.shaped = None;
 		self.results.clear();
 		let holder = &doc.nodes[self.holder].style.computed;
+		self.holder_style = Some(Rc::clone(holder));
 		// A zero-length run in the holder's style gives the root inline box's
 		// strut.
 		self.items.push(text::InlineItem::Text {
@@ -548,20 +557,63 @@ pub(super) struct Placement {
 	element: u32,
 }
 
-/// Indexes the fragments of the nodes of an IFC laid out as `paragraph`
-/// over `spans` and inline `elements`, by node: one pass over the stops,
-/// so [`span_rects`] visits only the lines a node is on.
+/// The union of a run of consecutive caret stops of one span on one line:
+/// what [`span_rects`] unites per node and line, without visiting every
+/// stop again.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Segment {
+	/// The span.
+	span: u32,
+	/// `[x0, y0, x1, y1]` relative to the content origin.
+	rect: [f32; 4],
+}
+
+/// The [`Segment`]s of `paragraph`, in line and visual order, and where each
+/// line's begin (one entry per line plus the end): one pass over the stops.
+pub(super) fn segments(paragraph: &text::Paragraph) -> (Vec<Segment>, Vec<u32>) {
+	let mut out: Vec<Segment> = Vec::new();
+	let mut lines = Vec::with_capacity(paragraph.lines.len() + 1);
+	for line in 0..paragraph.lines.len() {
+		let start = out.len();
+		lines.push(index(start));
+		for (span, (x, y, w, h)) in paragraph.stop_boxes(line) {
+			let rect = [x, y, x + w, y + h];
+			match out[start..].last_mut() {
+				Some(last) if last.span == span => last.rect = unite_rects(last.rect, rect),
+				_ => out.push(Segment { span, rect }),
+			}
+		}
+	}
+	lines.push(index(out.len()));
+	(out, lines)
+}
+
+/// A segment index as stored.
+fn index(i: usize) -> u32 {
+	u32::try_from(i).expect("segment count fits u32")
+}
+
+/// The union of two `[x0, y0, x1, y1]` rectangles.
+const fn unite_rects(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+	[a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+/// Indexes the fragments of the nodes of an IFC over `spans` and inline
+/// `elements`, by node, from its `segments` (per line from `lines`), so
+/// [`span_rects`] visits only the lines a node is on.
 pub(super) fn placements(
-	paragraph: &text::Paragraph,
+	segments: &[Segment],
+	lines: &[u32],
 	spans: &[NodeId],
 	elements: &[InlineElement],
 ) -> Vec<Placement> {
 	let mut span_lines = vec![NO_LINES; spans.len()];
-	for line in 0..paragraph.lines.len() {
-		for (span, _) in paragraph.stop_boxes(line) {
-			if let Some(r) = span_lines.get_mut(span as usize) {
-				r.start = r.start.min(line as u32);
-				r.end = r.end.max(line as u32 + 1);
+	for (line, range) in lines.windows(2).enumerate() {
+		let line = index(line);
+		for s in &segments[range[0] as usize..range[1] as usize] {
+			if let Some(r) = span_lines.get_mut(s.span as usize) {
+				r.start = r.start.min(line);
+				r.end = r.end.max(line + 1);
 			}
 		}
 	}
@@ -630,17 +682,16 @@ impl Iterator for Fragments<'_> {
 			let line = self.line;
 			self.line += 1;
 			let mut bounds: Option<[f32; 4]> = None;
-			for (span, (x, y, w, h)) in ifc.paragraph.stop_boxes(line as usize) {
+			let range = ifc.lines[line as usize] as usize..ifc.lines[line as usize + 1] as usize;
+			for s in &ifc.segments[range] {
 				// A node that is no element covers the spans it produced; an
 				// element every span in its range.
-				if !place.spans.contains(&span)
-					|| (element.is_none() && ifc.spans.get(span as usize) != Some(&place.node))
+				if !place.spans.contains(&s.span)
+					|| (element.is_none() && ifc.spans.get(s.span as usize) != Some(&place.node))
 				{
 					continue;
 				}
-				bounds = Some(bounds.map_or([x, y, x + w, y + h], |[x0, y0, x1, y1]| {
-					[x0.min(x), y0.min(y), x1.max(x + w), y1.max(y + h)]
-				}));
+				bounds = Some(bounds.map_or(s.rect, |b| unite_rects(b, s.rect)));
 			}
 			let Some([mut x0, y0, mut x1, y1]) = bounds else {
 				continue;

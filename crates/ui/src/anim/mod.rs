@@ -73,6 +73,9 @@ pub struct NodeAnim {
 	/// The element was disconnected since its last style: its next style
 	/// change has no before-change style (no transitions).
 	fresh:   bool,
+	/// Timeline times `[from, until)` over which its last [`refresh`] found
+	/// every running effect holding still: [`tick`] skips it in between.
+	still:   [f64; 2],
 }
 
 impl NodeAnim {
@@ -204,6 +207,13 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 	let mut list = std::mem::take(&mut doc.anim.running);
 	list.retain(|&node| {
 		if let Some(n) = doc.nodes.get_mut(node) {
+			// Nothing changes before its next change: its overlay, finishes and
+			// pending starts stand (a pending start changes on every tick).
+			let [from, until] = n.anim.still;
+			if from <= now && now < until {
+				doc.anim.changes_at(until);
+				return true;
+			}
 			n.anim.effects.iter_mut().for_each(|e| e.tick_pending(now));
 		}
 		let result = refresh(&mut doc.nodes, &mut doc.anim, now, node, None);
@@ -484,6 +494,7 @@ fn refresh(
 	if let Some(at) = next {
 		state.changes_at(at);
 	}
+	anim.still = [now, next.unwrap_or(now)];
 	let mut scratch = std::mem::take(&mut state.scratch);
 	scratch.clear();
 	effect::sample(&anim.effects, base, now, &mut scratch);

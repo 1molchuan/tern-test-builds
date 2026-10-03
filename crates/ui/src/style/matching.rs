@@ -141,7 +141,7 @@ impl Relaxed {
 				out.classes.push(class);
 			}
 		}
-		let id = compound.id.is_some().then(|| Atom::new("id"));
+		let id = compound.id.is_some().then_some(Atom::ID);
 		for name in compound.attrs.iter().map(|(name, _)| *name).chain(id) {
 			if !out.attrs.contains(&name) {
 				out.attrs.push(name);
@@ -393,7 +393,7 @@ impl AncestorDeps {
 		node: NodeId,
 		adjacent: bool,
 	) -> (bool, bool) {
-		let cx = MatchCx { doc, id_atom: Atom::new("id") };
+		let cx = MatchCx { doc };
 		let mut own = adjacent && self.adjacent_subject;
 		let mut below = adjacent
 			&& self
@@ -641,7 +641,7 @@ impl CompiledSelector {
 		{
 			return false;
 		}
-		let cx = MatchCx { doc, id_atom: Atom::new("id") };
+		let cx = MatchCx { doc };
 		match self.parts.len() {
 			0 => false,
 			n => cx.matches_at(&self.parts, n - 1, node, None),
@@ -694,7 +694,7 @@ impl CompiledCompound {
 			.selector_attrs
 			.extend(self.attrs.iter().map(|(name, _)| *name));
 		if self.id.is_some() {
-			deps.selector_attrs.insert(Atom::new("id"));
+			deps.selector_attrs.insert(Atom::ID);
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
@@ -771,8 +771,7 @@ impl CompiledCompound {
 			deps.add_descendant(Feature::Attr(*name), relaxed.without_attr(*name), subject);
 		}
 		if self.id.is_some() {
-			let id = Atom::new("id");
-			deps.add_descendant(Feature::Attr(id), relaxed.without_attr(id), subject);
+			deps.add_descendant(Feature::Attr(Atom::ID), relaxed.without_attr(Atom::ID), subject);
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
@@ -800,7 +799,7 @@ impl CompiledCompound {
 			.sibling_attrs
 			.extend(self.attrs.iter().map(|(name, _)| *name));
 		if self.id.is_some() {
-			deps.sibling_attrs.insert(Atom::new("id"));
+			deps.sibling_attrs.insert(Atom::ID);
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
@@ -898,9 +897,7 @@ impl CompiledPseudo {
 /// Matching context.
 struct MatchCx<'a> {
 	/// The document.
-	doc:     &'a Document,
-	/// The `id` attribute name.
-	id_atom: Atom,
+	doc: &'a Document,
 }
 
 impl MatchCx<'_> {
@@ -964,7 +961,7 @@ impl MatchCx<'_> {
 			return false;
 		}
 		if let Some(want) = &compound.id {
-			let actual = node.attr(self.id_atom).and_then(AttrValue::text);
+			let actual = node.attr(Atom::ID).and_then(AttrValue::text);
 			if actual.as_deref() != Some(&**want) {
 				return false;
 			}
@@ -1033,7 +1030,7 @@ pub(super) fn element_bounds(doc: &Document, parent: NodeId) -> (Option<NodeId>,
 /// Whether element `node` matches one of `subjects` (the active ones of
 /// descendant invalidation sets).
 pub(super) fn matches_any(doc: &Document, node: NodeId, subjects: &[(Subject, NodeId)]) -> bool {
-	let cx = MatchCx { doc, id_atom: Atom::new("id") };
+	let cx = MatchCx { doc };
 	subjects
 		.iter()
 		.any(|(parts, root)| cx.matches_at(parts, parts.len() - 1, node, Some(*root)))
@@ -1066,7 +1063,7 @@ fn feature_hash(kind: u8, value: impl Hash) -> u32 {
 }
 
 /// Calls `f` with the bloom hash of every feature of element `node`.
-fn element_features(node: &Node, id_atom: Atom, mut f: impl FnMut(u32)) {
+fn element_features(node: &Node, mut f: impl FnMut(u32)) {
 	if let Some(tag) = node.tag() {
 		f(feature_hash(0, tag));
 	}
@@ -1074,7 +1071,7 @@ fn element_features(node: &Node, id_atom: Atom, mut f: impl FnMut(u32)) {
 		if *value == AttrValue::Bool(false) {
 			continue;
 		}
-		if *name == id_atom
+		if *name == Atom::ID
 			&& let Some(text) = value.text()
 		{
 			f(feature_hash(1, &*text));
@@ -1122,7 +1119,7 @@ impl Bloom {
 	/// Adds an element's features (entering its subtree).
 	pub(super) fn push(&mut self, node: &Node) {
 		let counts = &mut self.counts;
-		element_features(node, Atom::new("id"), |h| {
+		element_features(node, |h| {
 			for s in Self::slots(h) {
 				counts[s] = counts[s].saturating_add(1);
 			}
@@ -1133,7 +1130,7 @@ impl Bloom {
 	/// [`Bloom::push`] of the same, unchanged node.
 	pub(super) fn pop(&mut self, node: &Node) {
 		let counts = &mut self.counts;
-		element_features(node, Atom::new("id"), |h| {
+		element_features(node, |h| {
 			for s in Self::slots(h) {
 				counts[s] = counts[s].saturating_sub(1);
 			}

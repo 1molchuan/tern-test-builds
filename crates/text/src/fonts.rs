@@ -2,10 +2,7 @@
 //! generic-family aliases, cascade fallback, interned font instances and line
 //! metrics.
 
-use std::{
-	path::{Path, PathBuf},
-	time::{Duration, Instant},
-};
+use std::path::{Path, PathBuf};
 
 use harfrust::{ShaperData, ShaperInstance, Tag, Variation};
 use rustc_hash::FxHashMap;
@@ -428,12 +425,10 @@ pub struct SizedFont {
 }
 
 /// Resolution of one system family per (rounded weight, italic): face and
-/// synthetic italic, or the time of a miss.
-type WeightCache = FxHashMap<(u16, bool), Result<(FaceId, bool), Instant>>;
-
-/// How long a failed system lookup stays cached before it is retried, so a
-/// font installed while the app runs resolves without a restart.
-const MISS_RETRY: Duration = Duration::from_secs(5);
+/// synthetic italic, or the [`backend::installed_generation`] of a miss,
+/// retried once the installed fonts change (a font installed while the app
+/// runs resolves without a restart).
+type WeightCache = FxHashMap<(u16, bool), Result<(FaceId, bool), u64>>;
 
 /// Family lookup key: lowercase without spaces, hyphens or underscores, so
 /// `Fira Code Nerd Font` finds the installed `FiraCode Nerd Font` and
@@ -833,9 +828,10 @@ impl FontSystem {
 	/// backend, cached.
 	fn system(&mut self, name: &str, weight: f32, italic: bool) -> Option<(FaceId, bool)> {
 		let key = (weight.round().clamp(0.0, 1000.0) as u16, italic);
+		let installed = backend::installed_generation();
 		match self.system.get(name).and_then(|entries| entries.get(&key)) {
 			Some(Ok(found)) => return Some(*found),
-			Some(Err(missed)) if missed.elapsed() < MISS_RETRY => return None,
+			Some(Err(missed)) if *missed == installed => return None,
 			_ => {},
 		}
 		let found = backend::system(self, name, weight, italic);
@@ -848,7 +844,7 @@ impl FontSystem {
 			.system
 			.entry(name.to_owned())
 			.or_default()
-			.insert(key, found.ok_or_else(Instant::now));
+			.insert(key, found.ok_or(installed));
 		found
 	}
 

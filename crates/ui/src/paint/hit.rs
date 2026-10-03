@@ -82,12 +82,26 @@ fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
 		let Some(p) = in_space(plan, geo.space, x, y) else {
 			continue;
 		};
+		let n = doc.node(node);
+		let svg = n.tag() == Some(crate::Tag::Svg) && !convert::hidden(&n.style.computed);
+		// Only `svg` shapes and inline content hit outside the border box:
+		// any other box missing the point is passed over before its clips
+		// and radii are resolved.
+		if !svg && n.layout.inline.is_none() {
+			let l = &n.layout;
+			let border = geometry::snap_rect(
+				gfx::Rect::new(geo.origin[0], geo.origin[1], l.width, l.height),
+				geo.snap,
+			);
+			if p.x < border.x || p.y < border.y || p.x >= border.right() || p.y >= border.bottom() {
+				continue;
+			}
+		}
 		if !clipped_in(plan, geo.clip, x, y) {
 			continue;
 		}
-		let n = doc.node(node);
 		let g = BoxGeom::of(doc, node, geo.origin, geo.snap);
-		if n.tag() == Some(crate::Tag::Svg) && !convert::hidden(&n.style.computed) {
+		if svg {
 			let axes = convert::overflow_clip(&n.style.computed);
 			let inside = !(axes[0] || axes[1]) || {
 				let c = g.content_box();

@@ -6,7 +6,10 @@ use std::rc::Rc;
 use smallvec::SmallVec;
 
 use super::{
-	ComputedStyle, InlineStyle, Vars,
+	ComputedStyle, InlineStyle, Longhands, Vars, for_each_longhand, has_longhand,
+	groups::Values,
+	initial_style,
+	resolve::{Expanded, resolve},
 	sheet::{Matched, Origin},
 };
 use crate::css::{
@@ -74,7 +77,9 @@ enum Item<'a> {
 /// Declared values of one element.
 struct Declared<'a> {
 	/// Per-longhand slot.
-	slots:      Vec<Slot<'a>>,
+	slots:      [Slot<'a>; LONGHANDS],
+	/// The longhands whose slot is not [`Slot::None`].
+	mask:       Longhands,
 	/// Custom property declarations in cascade order.
 	customs:    SmallVec<[(&'a str, &'a str); 4]>,
 	/// `var()`-containing declarations: property (maybe a shorthand) and raw
@@ -88,7 +93,7 @@ impl<'a> Declared<'a> {
 		let declaration = match item {
 			Item::Decl(d) => d,
 			Item::Slot(p) => {
-				self.slots[p as usize] = Slot::Inline;
+				self.put(p, Slot::Inline);
 				return;
 			},
 		};
@@ -100,33 +105,38 @@ impl<'a> Declared<'a> {
 				self.unresolved.push((property, raw.as_str()));
 				if property.is_shorthand() {
 					for &longhand in property.longhands() {
-						self.slots[longhand as usize] = Slot::Unresolved(index);
+						self.put(longhand, Slot::Unresolved(index));
 					}
 				} else {
-					self.slots[property as usize] = Slot::Unresolved(index);
+					self.put(property, Slot::Unresolved(index));
 				}
 			},
 			DeclValue::Value(Value::Wide(wide)) if property == Property::All => {
-				for (slot, &p) in self.slots.iter_mut().zip(Property::LONGHANDS) {
+				for &p in Property::LONGHANDS {
 					if p != Property::All {
-						*slot = Slot::Wide(*wide);
+						self.put(p, Slot::Wide(*wide));
 					}
 				}
 			},
 			DeclValue::Value(_) if property.is_shorthand() || property == Property::Custom => {},
-			DeclValue::Value(Value::Wide(wide)) => self.slots[property as usize] = Slot::Wide(*wide),
-			DeclValue::Value(value) => self.slots[property as usize] = Slot::Value(value),
+			DeclValue::Value(Value::Wide(wide)) => self.put(property, Slot::Wide(*wide)),
+			DeclValue::Value(value) => self.put(property, Slot::Value(value)),
 		}
 	}
-}
 
-/// Longhands and values a `var()` declaration expands to.
-type Expanded = Vec<(Property, Value)>;
+	/// Declares longhand `p` as `slot`.
+	fn put(&mut self, p: Property, slot: Slot<'a>) {
+		let i = p as usize;
+		self.slots[i] = slot;
+		self.mask[i / 64] |= 1 << (i % 64);
+	}
+}
 
 /// Runs the cascade for an element or pseudo-element.
 pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 	let mut declared = Declared {
-		slots:      vec![Slot::None; LONGHANDS],
+		slots:      [Slot::None; LONGHANDS],
+		mask:       [0; WORDS],
 		customs:    SmallVec::new(),
 		unresolved: SmallVec::new(),
 	};
@@ -275,10 +285,10 @@ fn applies(map: &Vars, parent: &Vars, own: &[(&str, Option<Rc<str>>)]) -> bool {
 fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) -> ComputedStyle {
 	let initial = input.initial;
 	let parent = input.parent.unwrap_or(initial);
-	let lookup = |name: &str| vars.get(name).map(|v| v.to_string());
-	let mut resolved: SmallVec<[Option<Expanded>; 4]> =
+	// Per pending `var()` declaration: `None` until resolved, then its
+	// longhands (`None`: invalid at computed-value time).
+	let mut resolved: SmallVec<[Option<Option<Expanded>>; 4]> =
 		SmallVec::from_elem(None, declared.unresolved.len());
-	let mut failed: SmallVec<[bool; 4]> = SmallVec::from_elem(false, declared.unresolved.len());
 	// `light-dark()` anywhere on the element picks by its own `color-scheme`,
 	// so that computes first (inherited unless declared; `initial` is light).
 	let scheme = match declared.slots[Property::ColorScheme as usize] {
@@ -288,77 +298,69 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		Slot::None | Slot::Wide(_) | Slot::Inline => parent.scheme(),
 		Slot::Unresolved(k) => {
 			let (property, raw) = declared.unresolved[usize::from(k)];
-			css::resolve_unresolved(property, raw, &lookup, parent.scheme())
-				.ok()
+			resolve(property, raw, &vars, parent.scheme())
 				.and_then(|list| {
 					list
-						.into_iter()
+						.iter()
 						.find(|(p, _)| *p == Property::ColorScheme)
-						.map(|(_, v)| Scheme::of(&v))
+						.map(|(_, v)| Scheme::of(v))
 				})
 				.unwrap_or_else(|| parent.scheme())
 		},
 	};
-	let mut fresh = [0_u64; WORDS];
+	// Undeclared longhands keep the groups they start from: the parent's
+	// values for inherited ones, the undeclared style's for reset ones.
+	let undeclared = undeclared_style();
+	let mut values = Values::sharing(&parent.values, &undeclared.values);
+	let mut fresh: Longhands = [0; WORDS];
 	// Longhands whose value is the parent's.
-	let mut inherited = [0_u64; WORDS];
-	// One allocation, written in place: the iterator is `TrustedLen`.
-	let mut shared: Rc<[Value]> = Property::LONGHANDS
-		.iter()
-		.enumerate()
-		.map(|(i, &p)| {
-			let mut wide = |w: CssWide| {
-				if matches!(w, CssWide::Inherit) || (matches!(w, CssWide::Unset) && p.inherited()) {
-					inherited[i / 64] |= 1 << (i % 64);
-					parent.values[i].clone()
-				} else {
-					initial.values[i].clone()
-				}
-			};
-			let value = match declared.slots[i] {
-				Slot::None => wide(CssWide::Unset),
-				Slot::Wide(w) => wide(w),
-				Slot::Value(v) => {
-					fresh[i / 64] |= 1 << (i % 64);
-					v.clone()
-				},
+	let mut inherited: Longhands = std::array::from_fn(|w| INHERITED[w] & !declared.mask[w]);
+	for (word, &bits) in declared.mask.iter().enumerate() {
+		let mut rest = bits;
+		while rest != 0 {
+			let i = word * 64 + rest.trailing_zeros() as usize;
+			let bit = rest & rest.wrapping_neg();
+			rest &= rest - 1;
+			let p = Property::LONGHANDS[i];
+			// The declared value, or the CSS-wide keyword it amounts to.
+			let cascaded = match declared.slots[i] {
+				Slot::None => Err(CssWide::Unset),
+				Slot::Wide(w) => Err(w),
+				Slot::Value(v) => Ok(v.clone()),
 				Slot::Inline => match input.inline.and_then(|inline| inline.value(p)) {
-					Some(Value::Wide(w)) => wide(w),
-					Some(v) => {
-						fresh[i / 64] |= 1 << (i % 64);
-						v
-					},
-					None => wide(CssWide::Unset),
+					Some(Value::Wide(w)) => Err(w),
+					Some(v) => Ok(v),
+					None => Err(CssWide::Unset),
 				},
 				Slot::Unresolved(k) => {
 					let k = usize::from(k);
-					if resolved[k].is_none() && !failed[k] {
+					let list = resolved[k].get_or_insert_with(|| {
 						let (property, raw) = declared.unresolved[k];
-						match css::resolve_unresolved(property, raw, &lookup, scheme) {
-							Ok(list) => resolved[k] = Some(list),
-							Err(_) => failed[k] = true,
-						}
-					}
-					match resolved[k]
-						.as_ref()
-						.and_then(|list| list.iter().find(|(q, _)| *q == p))
-					{
-						Some((_, Value::Wide(w))) => wide(*w),
-						Some((_, v)) => {
-							fresh[i / 64] |= 1 << (i % 64);
-							v.clone()
-						},
-						None => wide(CssWide::Unset),
+						resolve(property, raw, &vars, scheme)
+					});
+					match list.as_deref().and_then(|list| list.iter().find(|(q, _)| *q == p)) {
+						Some((_, Value::Wide(w))) => Err(*w),
+						Some((_, v)) => Ok(v.clone()),
+						None => Err(CssWide::Unset),
 					}
 				},
 			};
-			value
-		})
-		.collect();
-	let Some(values) = Rc::get_mut(&mut shared) else {
-		unreachable!("a freshly collected Rc is unique");
-	};
-	let is_fresh = |p: Property| fresh[p as usize / 64] & (1 << (p as usize % 64)) != 0;
+			match cascaded {
+				Ok(value) => {
+					fresh[word] |= bit;
+					*values.get_mut(p) = value;
+				},
+				Err(w) if matches!(w, CssWide::Inherit)
+					|| (matches!(w, CssWide::Unset) && INHERITED[word] & bit != 0) =>
+				{
+					inherited[word] |= bit;
+					values.copy(p, parent.get(p));
+				},
+				Err(_) => values.copy(p, initial.get(p)),
+			}
+		}
+	}
+	let is_fresh = |p: Property| has_longhand(&fresh, p);
 	// `zoom` computes to the effective zoom: the declared factor times the
 	// parent's. Lengths the parent computed are at its zoom, so they are
 	// rescaled to this element's; px this element declares are multiplied by
@@ -367,25 +369,25 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	let zoom = if input.svg_content {
 		1.0
 	} else {
-		match values[Property::Zoom as usize] {
+		match values.get(Property::Zoom) {
 			Value::Number(n) if is_fresh(Property::Zoom) => parent_zoom * n,
 			_ => parent_zoom,
 		}
 	};
-	values[Property::Zoom as usize] = Value::Number(zoom);
+	values.set(Property::Zoom, Value::Number(zoom));
 	let rezoom = zoom / parent_zoom;
 	if rezoom != 1.0 {
 		let mut units = Units::rescale(rezoom);
-		for (i, &p) in Property::LONGHANDS.iter().enumerate() {
-			if p != Property::Zoom && inherited[i / 64] & (1 << (i % 64)) != 0 {
-				absolutize(&mut values[i], &mut units);
+		for_each_longhand(&inherited, |p| {
+			if p != Property::Zoom {
+				absolutize(values.get_mut(p), &mut units);
 			}
-		}
+		});
 	}
 	let parent_size = parent.font_size() * rezoom;
 	let mut units = Units::new(parent_size, input.viewport, zoom);
 	if is_fresh(Property::FontSize)
-		&& let Value::Length(l) = &mut values[Property::FontSize as usize]
+		&& let Value::Length(l) = values.get_mut(Property::FontSize)
 	{
 		// Percentages of the parent's size are left for `resolve`.
 		units.cx.percent_base = parent_size;
@@ -393,54 +395,90 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		*l = Length::Px(l.resolve(&units.cx));
 		units.cx.percent_base = 0.0;
 	}
-	units.cx.em = match &values[Property::FontSize as usize] {
+	units.cx.em = match values.get(Property::FontSize) {
 		Value::Length(Length::Px(px)) => *px,
 		_ => 16.0,
 	};
-	for (i, &p) in Property::LONGHANDS.iter().enumerate() {
-		if p != Property::FontSize && is_fresh(p) {
-			absolutize(&mut values[i], &mut units);
+	for_each_longhand(&fresh, |p| {
+		if p != Property::FontSize {
+			absolutize(values.get_mut(p), &mut units);
 		}
-	}
+	});
 	if is_fresh(Property::Color)
-		&& values[Property::Color as usize] == Value::Keyword(Keyword::CurrentColor)
+		&& *values.get(Property::Color) == Value::Keyword(Keyword::CurrentColor)
 	{
-		values[Property::Color as usize] = parent.values[Property::Color as usize].clone();
+		values.copy(Property::Color, parent.get(Property::Color));
 	}
 	if is_fresh(Property::LineHeight)
-		&& let Value::Length(Length::Percent(pc)) = values[Property::LineHeight as usize]
+		&& let Value::Length(Length::Percent(pc)) = *values.get(Property::LineHeight)
 	{
-		values[Property::LineHeight as usize] = Value::Length(Length::Px(pc / 100.0 * units.cx.em));
+		values.set(Property::LineHeight, Value::Length(Length::Px(pc / 100.0 * units.cx.em)));
 	}
 	if let Value::Keyword(k @ (Keyword::Bolder | Keyword::Lighter)) =
-		values[Property::FontWeight as usize]
+		*values.get(Property::FontWeight)
 	{
 		let base = parent.number(Property::FontWeight).unwrap_or(400.0);
-		values[Property::FontWeight as usize] =
-			Value::Number(relative_weight(base, k == Keyword::Bolder));
+		values.set(Property::FontWeight, Value::Number(relative_weight(base, k == Keyword::Bolder)));
 	}
-	for (style, width) in [
-		(Property::BorderTopStyle, Property::BorderTopWidth),
-		(Property::BorderRightStyle, Property::BorderRightWidth),
-		(Property::BorderBottomStyle, Property::BorderBottomWidth),
-		(Property::BorderLeftStyle, Property::BorderLeftWidth),
-		(Property::OutlineStyle, Property::OutlineWidth),
-	] {
-		if matches!(values[style as usize], Value::Keyword(Keyword::None | Keyword::Hidden)) {
-			values[width as usize] = Value::Length(Length::Px(0.0));
+	for (style, width) in STYLED_WIDTHS {
+		if matches!(values.get(style), Value::Keyword(Keyword::None | Keyword::Hidden)) {
+			values.set(width, Value::Length(Length::Px(0.0)));
+		} else if !has_longhand(&declared.mask, width) {
+			// The undeclared style's width is the 0 of its `none` style.
+			values.copy(width, initial.get(width));
 		}
 	}
 	let out_of_flow = matches!(
-		values[Property::Position as usize],
+		values.get(Property::Position),
 		Value::Keyword(Keyword::Absolute | Keyword::Fixed)
 	);
-	if input.blockify || out_of_flow {
-		let display = &mut values[Property::Display as usize];
-		if let Value::Keyword(k) = display {
-			*k = blockified(*k);
-		}
+	if (input.blockify || out_of_flow)
+		&& let Value::Keyword(k) = *values.get(Property::Display)
+	{
+		values.set(Property::Display, Value::Keyword(blockified(k)));
 	}
-	ComputedStyle { values: shared, vars, reads_viewport: units.read_viewport }
+	ComputedStyle { values, vars, reads_viewport: units.read_viewport }
+}
+
+/// Border and outline styles with the width that computes to 0 under them
+/// when they are `none` or `hidden`.
+const STYLED_WIDTHS: [(Property, Property); 5] = [
+	(Property::BorderTopStyle, Property::BorderTopWidth),
+	(Property::BorderRightStyle, Property::BorderRightWidth),
+	(Property::BorderBottomStyle, Property::BorderBottomWidth),
+	(Property::BorderLeftStyle, Property::BorderLeftWidth),
+	(Property::OutlineStyle, Property::OutlineWidth),
+];
+
+/// Inherited longhands.
+const INHERITED: Longhands = {
+	let mut set = [0; WORDS];
+	let mut i = 0;
+	while i < LONGHANDS {
+		if Property::LONGHANDS[i].inherited() {
+			set[i / 64] |= 1 << (i % 64);
+		}
+		i += 1;
+	}
+	set
+};
+
+thread_local! {
+	/// What an element declaring nothing computes for every reset longhand:
+	/// the initial values, border and outline widths 0 under their initial
+	/// `none` styles. The cascade shares its reset groups.
+	static UNDECLARED: Rc<ComputedStyle> = {
+		let mut style = (*initial_style()).clone();
+		for (_, width) in STYLED_WIDTHS {
+			style.values.set(width, Value::Length(Length::Px(0.0)));
+		}
+		Rc::new(style)
+	};
+}
+
+/// The shared undeclared style ([`UNDECLARED`]).
+fn undeclared_style() -> Rc<ComputedStyle> {
+	UNDECLARED.with(Rc::clone)
 }
 
 /// Sets animated values over `style` with their `em` (against `style`'s font
@@ -452,14 +490,12 @@ pub(super) fn apply_overlay(
 	overlay: &[(Property, Value)],
 	viewport: [f32; 2],
 ) {
-	let values = Rc::make_mut(&mut style.values);
 	for (property, value) in overlay {
-		values[*property as usize] = value.clone();
+		style.values.copy(*property, value);
 	}
 	let mut units = Units::new(style.em(), viewport, 1.0);
-	let values = Rc::make_mut(&mut style.values);
 	for (property, _) in overlay {
-		absolutize(&mut values[*property as usize], &mut units);
+		absolutize(style.values.get_mut(*property), &mut units);
 	}
 	style.reads_viewport |= units.read_viewport;
 }

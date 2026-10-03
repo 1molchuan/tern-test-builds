@@ -539,7 +539,7 @@ mod tests {
 			doc.append(stage, node);
 			node
 		};
-		hole(
+		let over = hole(
 			&mut doc,
 			"position:absolute;left:150px;top:150px;width:100px;height:100px;border-radius:8px",
 		);
@@ -554,6 +554,11 @@ mod tests {
 		assert_eq!(cut.len(), 1, "the one beside it and the one under it do not cut");
 		assert_eq!(cut[0].rect, [150.0, 150.0, 100.0, 100.0]);
 		assert_eq!(cut[0].radius, [8.0; 4]);
+		// Over the same paint order, the attribute alone decides.
+		doc.remove_attr(over, "data-web-hole");
+		assert!(derive(&mut doc).0[0].holes.is_empty(), "unmarked, it cuts nothing");
+		doc.set_attr(over, "data-web-hole", true);
+		assert_eq!(derive(&mut doc).0[0].holes.len(), 1, "marked again, it cuts");
 		doc.set_style(page, "position:absolute;left:0;top:0;width:200px;height:200px;z-index:1");
 		let (layers, _) = derive(&mut doc);
 		assert!(layers[0].holes.is_empty(), "painting above them, nothing cuts it");

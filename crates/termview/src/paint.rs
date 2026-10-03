@@ -9,14 +9,18 @@
 //! narrower than them, so a fallback face never drifts off the grid.
 //!
 //! Shaping is cached per row and dropped when the row's runs or the cell
-//! metrics change; the theme's colors are read from the element's custom
-//! properties on each paint so theme switches need no redraw from the grid.
+//! metrics change; the theme's colors are synced from the element's custom
+//! properties on each paint ([`Inks::sync`], re-parsing only what changed)
+//! so theme switches need no redraw from the grid.
 //! With `--tv-contrast` set, text colors too faint for their cell's
 //! background are corrected ([`crate::contrast`], cached per pair); with
 //! `--tv-sel-a`/`--tv-sel-b` the selection takes the wash's color at its
 //! height in the window.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+	cell::{OnceCell, RefCell},
+	rc::Rc,
+};
 
 use stencil_term::{Attrs, PLACEHOLDER_CHAR, Palette, Run, Underline};
 use stencil_ui::{
@@ -61,6 +65,10 @@ pub struct Frame {
 	pub blink_off:   bool,
 	/// Contrast corrections for the current theme.
 	pub corrector:   Corrector,
+	/// The theme's colors as last painted.
+	inks:            Inks,
+	/// Buffers a paint fills, kept so steady paints allocate nothing.
+	scratch:         Scratch,
 	/// The emphasized search hit on screen: (row, column, columns).
 	pub hit:         Option<(u16, u16, u16)>,
 	/// Kitty graphics placements, in stacking order.
@@ -69,6 +77,20 @@ pub struct Frame {
 	/// row ([`crate::compose`]): the cells it covers are cleared to the
 	/// background first, the rest of the row showing around it.
 	pub composed:    Option<usize>,
+}
+
+/// Per-paint buffers of a [`Frame`], kept across paints for their storage.
+#[derive(Default)]
+struct Scratch {
+	/// The looks of the row being drawn, one per run.
+	looks:  Vec<Look>,
+	/// The glyphs of the run being drawn.
+	glyphs: Vec<gfx::GlyphInstance>,
+	/// Where each cell of the run being drawn starts in its text.
+	starts: Vec<usize>,
+	/// How far each glyph of the run being drawn moves onto its cell
+	/// ([`pin`]).
+	shifts: Vec<f32>,
 }
 
 /// One visible row.
@@ -187,12 +209,21 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	let Some(m) = frame.metrics else {
 		return;
 	};
-	let inks = Inks::of(cx.style);
-	let mut base = text_style(cx.style);
-	base.size = f32::from(m.font);
-	base.line_height = LineHeight::Px(m.h);
-	base.letter_spacing = 0.0;
-	let smoothing = font_smoothing(cx.style);
+	frame.inks.sync(cx.style);
+	let style = cx.style;
+	// The cell font's text style, built only when a row is shaped or a run
+	// underlined.
+	let cell = OnceCell::new();
+	let base = || {
+		cell.get_or_init(|| {
+			let mut base = text_style(style);
+			base.size = f32::from(m.font);
+			base.line_height = LineHeight::Px(m.h);
+			base.letter_spacing = 0.0;
+			base
+		})
+	};
+	let smoothing = font_smoothing(style);
 	let (ox, oy) = (cx.content.x, cx.content.y);
 	if let Some(h) = frame.clip_h {
 		cx.scene
@@ -213,6 +244,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		bold_bright,
 		blink_off,
 		corrector,
+		inks,
+		scratch: Scratch { looks, glyphs, starts, shifts },
 		hit,
 		pictures,
 		composed,
@@ -222,19 +255,12 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	let hit = *hit;
 	let grid_bg = inks.tone(crate::look::Tone::Bg).to_rgba8().rgb();
 	if let Some(min) = inks.contrast {
-		let anchors: Vec<Rgb8> = (1..=6)
-			.chain(9..=14)
-			.map(|i| inks.tone(crate::look::Tone::Ansi(i)).to_rgba8().rgb())
-			.collect();
+		// The chromatic ANSI colors, normal and bright.
+		let anchors: [Rgb8; 12] = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14]
+			.map(|i| inks.tone(crate::look::Tone::Ansi(i)).to_rgba8().rgb());
 		corrector.prepare(min, grid_bg, &anchors);
 	}
 	let window_h = cx.doc.viewport[1].max(1.0);
-	let mut glyphs = Vec::new();
-	// Where each cell of the run being drawn starts in its text, and how far
-	// each of its glyphs moves onto its cell ([`pin`]); kept to reuse their
-	// storage.
-	let mut starts: Vec<usize> = Vec::new();
-	let mut shifts: Vec<f32> = Vec::new();
 	for (r, row) in rows.iter_mut().enumerate() {
 		let Some(runs) = &row.runs else {
 			continue;
@@ -253,11 +279,9 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 					.fill(gfx::Rect::new(x0, y0, x1 - x0, y1 - y0), gfx::Radii::ZERO, &bg);
 			}
 		}
-		let looks: Vec<Look> = runs
-			.iter()
-			.map(|run| look(run, palette, *bold_bright))
-			.collect();
-		for (run, look) in runs.iter().zip(&looks) {
+		looks.clear();
+		looks.extend(runs.iter().map(|run| look(run, palette, *bold_bright)));
+		for (run, look) in runs.iter().zip(&*looks) {
 			let Some(back) = look.back else {
 				continue;
 			};
@@ -287,9 +311,9 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		let shaped = row.shaped.get_or_insert_with(|| {
 			runs
 				.iter()
-				.zip(&looks)
+				.zip(&*looks)
 				.map(|(run, look)| {
-					let mut style = base.clone();
+					let mut style = base().clone();
 					if look.attrs.contains(Attrs::BOLD) {
 						style.weight = 700.0;
 					}
@@ -299,7 +323,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				})
 				.collect()
 		});
-		for ((run, look), para) in runs.iter().zip(&looks).zip(shaped.iter()) {
+		for ((run, look), para) in runs.iter().zip(&*looks).zip(shaped.iter()) {
 			let Some(line) = para.lines.first() else {
 				continue;
 			};
@@ -329,7 +353,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				// mix widths; a run that does keeps its shaped places).
 				let cols = char_cols(run);
 				let pitch = cols.map(|w| f32::from(w) * m.w);
-				cell_starts(run, &mut starts);
+				cell_starts(run, starts);
 				// Box-drawing characters are stroked on the cell grid, not
 				// shaped: a face's glyphs overshoot the cell and bead into a
 				// dashed line (see [`boxdraw`]). Only one shaped as a cluster
@@ -366,7 +390,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				match pitch {
 					Some(p) => {
 						let center = cols == Some(2) && run.multicell.is_none();
-						pin(line, &starts, p, center, &mut shifts);
+						pin(line, starts, p, center, shifts);
 					},
 					None => shifts.clear(),
 				}
@@ -387,18 +411,16 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 						});
 					}
 				}
-				cx.scene.glyphs(&glyphs, &gfx::Paint::Solid(fg));
+				cx.scene.glyphs(glyphs, &gfx::Paint::Solid(fg));
 			}
 			let strike = look.attrs.contains(Attrs::STRIKE);
 			if look.underline == Underline::None && !strike {
 				continue;
 			}
-			let mut style = base.clone();
-			style.weight = if look.attrs.contains(Attrs::BOLD) {
-				700.0
-			} else {
-				base.weight
-			};
+			let mut style = base().clone();
+			if look.attrs.contains(Attrs::BOLD) {
+				style.weight = 700.0;
+			}
 			let metrics = cx.fonts.metrics(&style);
 			let t = snap(metrics.underline_thickness.max(1.0 / scale)).max(1.0 / scale);
 			let width = f32::from(run.cols) * m.w;
