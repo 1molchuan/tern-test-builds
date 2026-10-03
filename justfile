@@ -238,6 +238,14 @@ tern-omp-fixtures *names:
     cargo build -p stencil-tern --locked
     bun tools/tern/record-omp.ts {{ names }}
 
+# Benchmark Tern's frames over a dozen recorded omp sessions in four tabs: a seeded walk between
+# tabs and panes that scrolls them while recorded turns stream in (crates/tern/bench/omp/bench.txt;
+# tools/tern/omp-bench.ts records and regenerates it). Headless by default; `--live` in a window.
+[group('tern')]
+tern-omp-bench *args:
+    cargo build --release --locked -p stencil-tern
+    bun tools/tern/omp-bench.ts run {{ args }}
+
 # Regenerate the prompt style picker's previews (crates/tern/assets/prompt-previews/<style>.json),
 # one per preset in crates/term/shell/zsh/prompt-styles, from the zsh integration's sample mode
 # (a fixed set of facts: directory, git state, a failed 2.3s command, …).
