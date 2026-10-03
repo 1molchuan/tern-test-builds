@@ -397,9 +397,36 @@ pub fn sample(
 	now: f64,
 	out: &mut Vec<(Property, Value)>,
 ) {
+	sample_with(effects, base, out, |effect| effect.progress(now));
+}
+
+/// Samples a document seek before its running effects finish: each gets the
+/// same local time, while paused and previously finished effects hold still.
+pub fn sample_seek(
+	effects: &[Effect],
+	base: &ComputedStyle,
+	now: f64,
+	ms: f64,
+	out: &mut Vec<(Property, Value)>,
+) {
+	sample_with(effects, base, out, |effect| {
+		if effect.running() {
+			effect.timing.progress(ms)
+		} else {
+			effect.progress(now)
+		}
+	});
+}
+
+fn sample_with(
+	effects: &[Effect],
+	base: &ComputedStyle,
+	out: &mut Vec<(Property, Value)>,
+	progress: impl Fn(&Effect) -> Option<f64>,
+) {
 	let zoom = base.zoom();
 	for effect in effects {
-		let Some(p) = effect.progress(now) else {
+		let Some(p) = progress(effect) else {
 			continue;
 		};
 		let declared = zoom != 1.0 && !matches!(effect.kind, Kind::Transition { .. });

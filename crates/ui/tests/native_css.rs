@@ -128,15 +128,29 @@ fn all_procedural_backgrounds_use_css_tiles_tokens_and_keyframe_clock() {
 		first.pixel(100, 12).0[0] > first.pixel(130, 12).0[0],
 		"mesh vertices are not a hardcoded palette"
 	);
-	doc.seek_animations(1000.0);
+	doc.seek_animations(500.0);
 	let advanced = frame(&mut doc, &gpu, &mut renderer, 272, 100);
 	assert!(changed(&first, &advanced) > 100, "CSS time keyframes change field pixels");
 	doc.seek_animations(0.0);
 	let rewound = frame(&mut doc, &gpu, &mut renderer, 272, 100);
 	assert_eq!(first.pixels, rewound.pixels, "document seek exactly replays the field");
+	doc.seek_animations(500.0);
+	let replayed = frame(&mut doc, &gpu, &mut renderer, 272, 100);
+	assert_eq!(advanced.pixels, replayed.pixels, "repeated forward seek exactly replays pixels");
+
+	doc.seek_animations(1000.0);
+	let finished = frame(&mut doc, &gpu, &mut renderer, 272, 100);
+	assert!(changed(&replayed, &finished) > 100, "the final input step reaches its authored time");
+	doc.seek_animations(0.0);
+	let held = frame(&mut doc, &gpu, &mut renderer, 272, 100);
+	assert_eq!(
+		finished.pixels, held.pixels,
+		"finished effects hold; document seek moves running ones"
+	);
+
 	doc.add_class(perimeter, "phase");
 	let shifted = frame(&mut doc, &gpu, &mut renderer, 272, 100);
-	assert!(changed(&rewound, &shifted) > 100, "perimeter phase affects actual GPU paint");
+	assert!(changed(&held, &shifted) > 100, "perimeter phase affects actual GPU paint");
 }
 
 #[test]

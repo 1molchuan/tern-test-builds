@@ -83,16 +83,31 @@ pub struct NodeAnim {
 }
 
 impl NodeAnim {
-	/// Samples retained effects at an alternate document time without
-	/// mutating playback state; used to replay CSS follow input on seek.
-	pub(crate) fn sample_at(
+	/// Samples each running effect at its own local time, as a document
+	/// seek would, without finishing it or releasing its tracks. Paused and
+	/// finished effects retain their held values.
+	pub(crate) fn sample_seek(
 		&self,
 		base: &ComputedStyle,
 		now: f64,
+		ms: f64,
 		out: &mut Vec<(Property, Value)>,
 	) {
 		out.clear();
-		effect::sample(&self.effects, base, now, out);
+		effect::sample_seek(&self.effects, base, now, ms, out);
+	}
+
+	/// The highest-priority running input for a property, including its
+	/// delay. A filling effect alone is not a moving input.
+	pub(crate) fn running_source(&self, property: Property) -> Option<u64> {
+		self.effects.iter().rev().find_map(|effect| {
+			(effect.running()
+				&& effect
+					.tracks
+					.binary_search_by_key(&property, |track| track.property)
+					.is_ok())
+			.then_some(effect.id)
+		})
 	}
 
 	/// The animated values applied over the base style, sorted by property.
@@ -183,29 +198,47 @@ impl Document {
 	/// playing screen effect ([`crate::effect::Effect`]) `ms` into its
 	/// play: the frame `ms` into every motion under way, however long ago
 	/// each started. Effects `ms` has run past finish (as their end would
-	/// have them); paused and finished ones keep their time; a screen effect
-	/// still waiting for its capture starts from 0.
+	/// have them); paused and finished ones keep their time, including on
+	/// subsequent backward seeks. A screen effect still waiting for its
+	/// capture starts from 0. CSS followers replay a running input's curve;
+	/// after it finishes, their remaining physical tail is a separate segment.
 	///
 	/// Drivers pair it with a stopped timeline (the scenario's
 	/// `motion-at MS`) so a shot holds a motion mid-way; apps that end a
 	/// motion with a timer ([`crate::Ui::after`]) keep their mid-motion
 	/// state, because a stopped timeline fires no timers.
 	pub fn seek_animations(&mut self, ms: f64) {
+		// Resolve newly authored motion and retain its initial follow state
+		// before seeking. Replay inputs before refresh can finish or remove
+		// their keyframe tracks.
+		self.flush();
+		crate::follow::seek(self, ms);
 		let now = self.now;
-		for node in self.anim.running.clone() {
+		self.anim.next = None;
+		let mut running = std::mem::take(&mut self.anim.running);
+		running.retain(|&node| {
 			if let Some(n) = self.nodes.get_mut(node) {
 				for effect in n.anim.effects.iter_mut().filter(|e| e.running()) {
 					effect.seek(now, ms);
 				}
 			}
-			if refresh(&mut self.nodes, &mut self.anim, now, node, None).changed {
+			let result = refresh(&mut self.nodes, &mut self.anim, now, node, None);
+			if result.changed {
 				self.mark_animated(node);
 			}
-		}
+			if !result.running
+				&& let Some(n) = self.nodes.get_mut(node)
+			{
+				n.anim.queued = false;
+			}
+			result.running
+		});
+		running.append(&mut self.anim.running);
+		self.anim.running = running;
 		self.seek_effect(ms);
 		crate::painter_animation::seek(self, ms);
 		crate::glyph_effect::seek(self, ms);
-		crate::follow::seek(self, ms);
+		self.flush();
 	}
 
 	/// Whether a running effect's value changes from one frame to the next:

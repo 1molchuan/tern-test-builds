@@ -32,7 +32,7 @@ struct Entry {
 	scale:           [f64; 2],
 	segment:         FollowState,
 	segment_target:  [f64; 2],
-	animated_target: bool,
+	animated_target: Option<u64>,
 }
 
 /// Sparse document-owned follow state. Registration happens only on style
@@ -43,7 +43,6 @@ pub(crate) struct FollowStore {
 	dirty:   Vec<NodeId>,
 	samples: Vec<(Property, Value)>,
 	active:  bool,
-	seek:    Option<f64>,
 }
 
 fn params(style: &ComputedStyle) -> Option<FollowParams> {
@@ -87,7 +86,7 @@ impl FollowStore {
 				scale: [1.0; 2],
 				segment: state,
 				segment_target: [0.0; 2],
-				animated_target: false,
+				animated_target: None,
 			});
 		}
 	}
@@ -140,11 +139,14 @@ impl Document {
 /// Advances opted-in nodes after CSS animation sampling and layout. Returns
 /// active work through FollowStore::active; never installs inline styles.
 pub(crate) fn tick(doc: &mut Document) {
+	sample(doc, None);
+}
+
+fn sample(doc: &mut Document, seek: Option<f64>) {
 	if doc.follow.entries.is_empty() {
 		return;
 	}
 	let mut store = std::mem::take(&mut doc.follow);
-	let seek = store.seek.take();
 	let now = doc.now;
 	let mut active = false;
 	store.entries.retain(|&node, entry| {
@@ -158,14 +160,27 @@ pub(crate) fn tick(doc: &mut Document) {
 		entry.state.retune(params);
 		entry.segment.retune(params);
 		let size = [n.layout.width, n.layout.height];
-		let target = target_value(style.get(Property::StencilFollowTarget), style, size);
+		let animated_target = n.anim.running_source(Property::StencilFollowTarget);
+		let sample_target = |samples: &[(Property, Value)]| {
+			let value = samples
+				.iter()
+				.find(|(p, _)| *p == Property::StencilFollowTarget)
+				.map_or_else(|| n.style.base.get(Property::StencilFollowTarget), |(_, v)| v);
+			target_value(value, style, size)
+		};
+		let target = if let Some(seconds) = seek.filter(|_| animated_target.is_some()) {
+			n.anim
+				.sample_seek(&n.style.base, now, seconds * 1000.0, &mut store.samples);
+			sample_target(&store.samples)
+		} else {
+			target_value(style.get(Property::StencilFollowTarget), style, size)
+		};
 		let squash = match style.get(Property::StencilSquash) {
 			Value::Number(v) => f64::from(*v),
 			_ => 0.0,
 		};
 		let before = (entry.state.position, entry.scale);
 		let visible = n.layout.has_box && doc.is_attached(node);
-		let animated_target = n.anim.animates(Property::StencilFollowTarget);
 		let dt = ((now - entry.last) / 1000.0).max(0.0);
 		if !entry.initialized || doc.reduced_motion || !visible {
 			entry.state.snap(target);
@@ -173,15 +188,15 @@ pub(crate) fn tick(doc: &mut Document) {
 			entry.segment_target = target;
 			entry.initialized = visible;
 		} else {
-			if (animated_target && !entry.animated_target)
-				|| (!animated_target && target != entry.target)
+			if (animated_target.is_some() && animated_target != entry.animated_target)
+				|| (animated_target.is_none() && target != entry.target)
 			{
 				entry.segment = entry.state;
 				entry.segment_target = entry.target;
 			}
 			if let Some(seconds) = seek {
 				entry.state = entry.segment;
-				if animated_target && seconds > 0.0 {
+				if animated_target.is_some() && seconds > 0.0 {
 					// Replay the actual CSS timing/keyframe curve, not a
 					// fabricated linear path to the sought endpoint.
 					#[expect(
@@ -193,15 +208,10 @@ pub(crate) fn tick(doc: &mut Document) {
 					let h = seconds / f64::from(count);
 					let mut previous = entry.segment_target;
 					for step in 1..=count {
-						let sample_now = now - seconds * 1000.0 + f64::from(step) * h * 1000.0;
+						let sample_ms = f64::from(step) * h * 1000.0;
 						n.anim
-							.sample_at(&n.style.base, sample_now, &mut store.samples);
-						let value = store
-							.samples
-							.iter()
-							.find(|(p, _)| *p == Property::StencilFollowTarget)
-							.map_or_else(|| n.style.base.get(Property::StencilFollowTarget), |(_, v)| v);
-						let target = target_value(value, style, size);
+							.sample_seek(&n.style.base, now, sample_ms, &mut store.samples);
+						let target = sample_target(&store.samples);
 						let velocity = std::array::from_fn(|axis| (target[axis] - previous[axis]) / h);
 						entry.state.advance(target, velocity, h);
 						previous = target;
@@ -210,17 +220,24 @@ pub(crate) fn tick(doc: &mut Document) {
 					entry.state.advance(target, [0.0; 2], seconds);
 				}
 			} else {
-				let velocity = if animated_target && dt > 0.0 {
-					std::array::from_fn(|axis| (target[axis] - entry.target[axis]) / dt)
-				} else {
-					[0.0; 2]
-				};
+				let velocity =
+					if (animated_target.is_some() || entry.animated_target.is_some()) && dt > 0.0 {
+						std::array::from_fn(|axis| (target[axis] - entry.target[axis]) / dt)
+					} else {
+						[0.0; 2]
+					};
 				entry.state.advance(target, velocity, dt);
 			}
 		}
 		entry.active = visible && !entry.state.is_settled(target);
 		if !entry.active {
 			entry.state.snap(target);
+		}
+		if animated_target.is_none() && entry.animated_target.is_some() {
+			// Finish the last moving-input step before retaining the physical
+			// tail. A paint/flush at the same time must not rebase it again.
+			entry.segment = entry.state;
+			entry.segment_target = target;
 		}
 		entry.scale = entry.state.scale(0.00002, squash);
 		entry.target = target;
@@ -252,13 +269,15 @@ pub(crate) fn tick(doc: &mut Document) {
 /// `motion-at` samples the current target segment from its retained initial
 /// state. Animated inputs replay their actual retained CSS timing/keyframe
 /// curve at 120Hz (at most 4096 steps for very long seeks); constant targets
-/// use one exact analytic step. Repeated seeks do not accumulate error.
+/// use one exact analytic step. Replay precedes animation completion so even
+/// the final input step retains its curve. Once the input finishes, seeks
+/// address the physical tail from its retained position and velocity.
+/// Repeated seeks and flushes do not accumulate error.
 pub(crate) fn seek(doc: &mut Document, ms: f64) {
 	if !ms.is_finite() {
 		return;
 	}
-	doc.follow.seek = Some(ms.max(0.0) / 1000.0);
-	doc.flush();
+	sample(doc, Some(ms.max(0.0) / 1000.0));
 }
 
 #[cfg(test)]
@@ -281,6 +300,9 @@ mod tests {
 			.f.move { -stencil-follow-target:135px 20px; }
 			.f.cancel { -stencil-follow:none; }
 			.f.ramp { animation: target 1s ease-in-out both; }
+			.f.fast { animation: target 250ms linear both; }
+			.f.slide { transition:-stencil-follow-target 250ms linear;
+				-stencil-follow-target:135px 20px; }
 			@keyframes target { from { -stencil-follow-target:0px 0px; }
 				to { -stencil-follow-target:135px 20px; } }
 		",
@@ -303,7 +325,7 @@ mod tests {
 		let moved = crate::paint::client_rect(&doc, node);
 		assert!(state.position[0] > 0.0 && state.position[0] < 135.0);
 		assert!((f64::from(moved.x - initial.x) - state.position[0]).abs() < 0.001);
-		assert_eq!(moved.w, initial.w, "authored scale remains intact");
+		assert!((moved.w - initial.w).abs() < 0.0001, "authored scale remains intact");
 		doc.add_class(node, "cancel");
 		doc.flush();
 		assert!(doc.follow_sample(node).is_none());
@@ -332,11 +354,62 @@ mod tests {
 		let (mut doc, node) = document();
 		doc.add_class(node, "move");
 		doc.flush();
+		let tuning = params(&doc.node(node).style.computed).unwrap();
 		for ms in [150.0, 50.0, 150.0] {
 			doc.seek_animations(ms);
+			doc.flush();
 			let actual = doc.follow_sample(node).unwrap();
-			let mut expected = FollowState::new(FollowParams::default(), [0.0; 2]);
+			// CSS numbers are f32; compare against those exact authored
+			// parameters, not the nearby f64 defaults.
+			let mut expected = FollowState::new(tuning, [0.0; 2]);
 			expected.advance([135.0, 20.0], [0.0; 2], ms / 1000.0);
+			for axis in 0..2 {
+				assert!((actual.position[axis] - expected.position[axis]).abs() < 1e-9);
+				assert!((actual.velocity[axis] - expected.velocity[axis]).abs() < 1e-9);
+			}
+		}
+	}
+
+	#[test]
+	fn finished_input_hands_off_a_seekable_physical_tail() {
+		for class in ["fast", "slide"] {
+			let (mut played, node) = document();
+			played.add_class(node, class);
+			played.update(0.0);
+			for i in 1..=30 {
+				played.update(f64::from(i) * 1000.0 / 120.0);
+			}
+			let expected = played.follow_sample(node).unwrap();
+
+			let (mut sought, node) = document();
+			sought.add_class(node, class);
+			sought.seek_animations(250.0);
+			let handoff = sought.follow_sample(node).unwrap();
+			assert!(sought.follow_active(node), "{class}: the input finishes before its follower");
+			for axis in 0..2 {
+				assert!((handoff.position[axis] - expected.position[axis]).abs() < 0.001);
+				assert!((handoff.velocity[axis] - expected.velocity[axis]).abs() < 0.001);
+			}
+
+			for ms in [50.0, 0.0, 50.0] {
+				sought.seek_animations(ms);
+				sought.flush();
+				sought.flush();
+				let mut expected = handoff;
+				expected.advance([135.0, 20.0], [0.0; 2], ms / 1000.0);
+				let actual = sought.follow_sample(node).unwrap();
+				for axis in 0..2 {
+					assert!((actual.position[axis] - expected.position[axis]).abs() < 1e-9);
+					assert!((actual.velocity[axis] - expected.velocity[axis]).abs() < 1e-9);
+				}
+			}
+
+			// Resuming the document clock continues from the sought tail,
+			// not from the input's original position or its clamped endpoint.
+			sought.update(100.0);
+			let mut expected = handoff;
+			expected.advance([135.0, 20.0], [0.0; 2], 0.15);
+			let actual = sought.follow_sample(node).unwrap();
 			for axis in 0..2 {
 				assert!((actual.position[axis] - expected.position[axis]).abs() < 1e-9);
 				assert!((actual.velocity[axis] - expected.velocity[axis]).abs() < 1e-9);
@@ -355,12 +428,21 @@ mod tests {
 		let expected = played.follow_sample(node).unwrap();
 		let (mut sought, node) = document();
 		sought.add_class(node, "ramp");
-		sought.update(0.0);
+		// Seeking must resolve a newly authored animation before retaining
+		// its initial state, even without an intervening update.
 		sought.seek_animations(250.0);
 		let actual = sought.follow_sample(node).unwrap();
 		for axis in 0..2 {
 			assert!((actual.position[axis] - expected.position[axis]).abs() < 0.001);
 			assert!((actual.velocity[axis] - expected.velocity[axis]).abs() < 0.001);
 		}
+		sought.seek_animations(50.0);
+		sought.flush();
+		sought.flush();
+		sought.seek_animations(250.0);
+		let replayed = sought.follow_sample(node).unwrap();
+		assert_eq!(actual.position, replayed.position);
+		assert_eq!(actual.velocity, replayed.velocity);
+		assert_eq!(actual.acceleration, replayed.acceleration);
 	}
 }

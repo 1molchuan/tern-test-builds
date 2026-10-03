@@ -342,6 +342,48 @@ fn waapi_even_offsets_pause_seek_and_finish() {
 }
 
 #[test]
+fn document_seek_replays_pending_motion_but_keeps_paused_and_finished_times() {
+	let mut doc = Document::new();
+	let node = doc.create(Tag::Div);
+	let body = doc.body();
+	doc.append(body, node);
+	doc.update(0.0);
+	let id = doc.animate(node, vec![opacity_frame(None, "0"), opacity_frame(None, "1")], Timing {
+		duration: 1000.0,
+		fill: Fill::Both,
+		..Timing::default()
+	});
+	doc.anim_defer_start(id);
+	let opacity = |doc: &Document| doc.node(node).style.computed.number(P::Opacity);
+
+	for ms in [250.0, 750.0, 250.0] {
+		doc.seek_animations(ms);
+		doc.flush();
+		assert_eq!(doc.anim_current_time(id), Some(ms));
+		assert_close(opacity(&doc), (ms / 1000.0) as f32);
+	}
+	doc.update(50.0);
+	assert_eq!(doc.anim_current_time(id), Some(300.0), "seek ends the pending-start wait");
+	assert_close(opacity(&doc), 0.3);
+
+	doc.anim_pause(id);
+	doc.seek_animations(500.0);
+	assert_eq!(doc.anim_current_time(id), Some(300.0));
+	assert_close(opacity(&doc), 0.3);
+
+	doc.anim_play(id);
+	doc.seek_animations(1000.0);
+	assert_eq!(doc.anim_state(id), Some(AnimPlayState::Finished));
+	assert_close(opacity(&doc), 1.0);
+	assert!(!doc.animating(), "a seek processes completion without another clock tick");
+	assert_eq!(doc.take_finished(), vec![id]);
+	doc.seek_animations(0.0);
+	assert_eq!(doc.anim_current_time(id), Some(1000.0));
+	assert_close(opacity(&doc), 1.0);
+	assert!(doc.take_finished().is_empty());
+}
+
+#[test]
 fn a_deferred_start_holds_the_first_frame_until_two_ticks_pass() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));
