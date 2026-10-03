@@ -36,6 +36,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Unified CSS variables for text metadata and accent components across layouts and themes
 - Optimized UI rendering by caching prompt state for `omp.user` blocks to reduce metadata lookups during layout passes
 - Improved Carly's answer summaries by skipping Markdown fences and empty lines
 - Disabled input while Carly processes a question, dimming it and moving focus to the pill

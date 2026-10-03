@@ -278,20 +278,20 @@ html.tn-status {
 			color: var(--t1);
 		}
 	}
-	&[data-tone="accent"] {
+	&[data-tone='accent'] {
 		color: var(--accent);
 	}
-	&[data-tone="muted"] {
+	&[data-tone='muted'] {
 		color: var(--t4);
 	}
-	&[data-tone="ok"] {
+	&[data-tone='ok'] {
 		color: var(--ok);
 	}
-	&[data-tone="warn"] {
+	&[data-tone='warn'] {
 		color: var(--warn);
 	}
-	&[data-tone="error"],
-	&[data-tone="bad"] {
+	&[data-tone='error'],
+	&[data-tone='bad'] {
 		color: var(--bad);
 	}
 }

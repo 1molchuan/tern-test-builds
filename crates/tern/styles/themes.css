@@ -52,7 +52,19 @@ html.tn-themed {
 	.sf-chat-spine [data-role='omp.app.git.avatar'] {
 		color: var(--grad-ink);
 		border: 1px solid transparent;
-		background: var(--tn-grad-face) padding-box, var(--grad) border-box;
+		background:
+			var(--tn-grad-face) padding-box,
+			var(--grad) border-box;
+	}
+}
+html.tn-themed:not(.lay-studio) {
+	.sf-row[data-role='omp.btn'][data-tone='accent'],
+	.sf-list[data-role='omp.plan.options'] .sf-item:first-child {
+		color: var(--grad-ink);
+		border: 1px solid transparent;
+		background:
+			var(--tn-grad-face) padding-box,
+			var(--grad) border-box;
 	}
 }
 /* Studio primary controls deliberately use a neutral tinted pill instead
