@@ -6,6 +6,9 @@ carly lua "scratch = 41; print('hello', 'Lua'); return {answer = scratch + 1, ok
 shot carly-lua-values
 carly lua "scratch += 1; return scratch"
 shot carly-lua-persistence
+carly lua "local agents = cx.agents:list(); assert(await(agents) == agents); assert(await(nil) == nil); return await(42)"
+carly ok
+carly last "42"
 carly lua "print('before the error'); local function broken() error('a deliberate failure') end; broken()"
 shot carly-lua-error
 carly new

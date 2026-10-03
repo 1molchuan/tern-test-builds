@@ -152,8 +152,35 @@ impl Screen {
 	/// program input. It travels on its own buffer, which a terminal
 	/// mirroring a remote program forwards too. Dropped unless a program
 	/// listens ([`Surfaces::listening`]): an event naming a surface (`sf`)
-	/// needs that surface open, any other some surface.
+	/// needs that surface open, any other some surface. `send` additionally
+	/// requires the advertised capability, string text and a live editable
+	/// target.
 	pub fn surface_event(&mut self, event: &Value) {
+		if event.get("ev").and_then(Value::as_str) == Some("send") {
+			let Some(surface) = event
+				.get("sf")
+				.and_then(Value::as_str)
+				.and_then(|sf| self.surfaces.open_by_id(sf))
+				.and_then(|key| self.surfaces.get(key))
+			else {
+				return;
+			};
+			if !self.surfaces.features().send
+				|| surface.state() != SurfaceState::Live
+				|| event.get("text").and_then(Value::as_str).is_none()
+				|| event
+					.get("id")
+					.and_then(Value::as_str)
+					.and_then(|id| surface.doc().get(id))
+					.is_none_or(|node| {
+						!matches!(node.kind(), Kind::Editor | Kind::Input)
+							|| node.props().get("readonly").and_then(Value::as_bool) == Some(true)
+							|| node.props().get("disabled").and_then(Value::as_bool) == Some(true)
+							|| node.props().get("hidden").and_then(Value::as_bool) == Some(true)
+					}) {
+				return;
+			}
+		}
 		let listens = match event.get("sf").and_then(Value::as_str) {
 			Some(sf) => self.surfaces.open_by_id(sf).is_some(),
 			None => self.surfaces.listening(),

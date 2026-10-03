@@ -486,18 +486,61 @@ trait Pipe: Sized {
 impl<T> Pipe for T {}
 
 #[test]
+fn send_requires_capability_and_a_live_editable_target() {
+	let mut s = screen(80, 24, 100, 1 << 20);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "ed", "s1", null, {"id": "ed", "k": "editor", "p": {"text": ""}}],
+			["add", "label", "s1", null, {"id": "label", "k": "text", "p": {"text": "label"}}]
+		]}),
+	));
+	let send = json!({"ev": "send", "sf": "s1", "id": "ed", "text": "first\nsecond"});
+	s.surface_event(&send);
+	assert!(s.take_surface_input().is_empty(), "unsupported program");
+	s.feed(&msg("q", &json!({"q": "hello", "v": [1], "features": ["send"]})));
+	s.take_replies();
+	for invalid in [
+		json!({"ev": "send", "sf": "s1", "id": "ed"}),
+		json!({"ev": "send", "sf": "s1", "id": "ed", "text": 1}),
+		json!({"ev": "send", "id": "ed", "text": "no surface"}),
+		json!({"ev": "send", "sf": "missing", "id": "ed", "text": "missing"}),
+		json!({"ev": "send", "sf": "s1", "id": "label", "text": "not editable"}),
+		json!({"ev": "send", "sf": "s1", "id": "missing", "text": "not found"}),
+	] {
+		s.surface_event(&invalid);
+		assert!(s.take_surface_input().is_empty(), "{invalid}");
+	}
+	s.surface_event(&send);
+	assert_eq!(messages(&s.take_surface_input()), vec![(String::from("e"), send.clone())]);
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 2, "ops": [["set", "ed", {"readonly": true}]]})));
+	s.surface_event(&send);
+	assert!(s.take_surface_input().is_empty(), "readonly");
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 3, "ops": [["set", "ed", {"readonly": false}], ["suspend"]]}),
+	));
+	s.surface_event(&send);
+	assert!(s.take_surface_input().is_empty(), "suspended");
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	s.surface_event(&send);
+	assert!(s.take_surface_input().is_empty(), "closed");
+}
+
+#[test]
 fn the_hello_names_the_program_and_its_features_while_it_listens_and_across_a_snapshot() {
 	let mut s = screen(80, 24, 100, 1 << 20);
 	s.feed(&msg(
 		"q",
-		&json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit", "later", "undo"]}),
+		&json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit", "later", "undo", "send"]}),
 	));
 	s.take_replies();
 	assert_eq!(s.surfaces().app(), None, "no surface open yet");
 	assert_eq!(s.surfaces().features(), ProgramFeatures::default());
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	assert_eq!(s.surfaces().app(), Some("omp"));
-	let both = ProgramFeatures { edit: true, undo: true };
+	let both = ProgramFeatures { edit: true, undo: true, send: true };
 	assert_eq!(s.surfaces().features(), both, "unknown features are ignored");
 	// A window attaching later restores the name and features without
 	// answering them.

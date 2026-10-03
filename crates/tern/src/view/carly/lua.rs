@@ -22,10 +22,11 @@ use crate::{
 };
 
 const PRELUDE: &str = r#"
-local is_root = __root
-__root = nil
+local is_root, is_awaitable = __root, __awaitable
+__root, __awaitable = nil, nil
 function await(a)
 	if not is_root() then error('await: only at the top of a lua call, not inside your own coroutines', 2) end
+	if not is_awaitable(a) then return a end
 	local result, err = coroutine.yield(a)
 	if err ~= nil then error(err, 2) end
 	return result
@@ -203,8 +204,9 @@ pub fn definition() -> Tool {
 			 reads panes and tabs; cx.layout arranges them; cx:run/open/command act in the window. \
 			 The ordinary plugin APIs expose environment, files, processes, network and window \
 			 actions; loadstring and file-module require are available. await(x) waits for process, \
-			 fetch, sleep or terminal settle awaitables. Prints and return values are your answer. \
-			 help() lists topics; help('cx.layout') shows declarations.",
+			 fetch, sleep or terminal settle awaitables; synchronous values pass through unchanged. \
+			 Prints and return values are your answer. help() lists topics; help('cx.layout') shows \
+			 declarations.",
 		),
 		parameters:  json!({ "type": "object", "properties": {
 			"code": { "type": "string", "description": "A Luau chunk; return a value to see it." },
@@ -246,21 +248,7 @@ fn create(app: &Tern) -> Result<State, String> {
 	})?);
 	install_cx(vm.lua()).map_err(|error| error.to_string())?;
 	let root: Rc<RefCell<Option<Thread>>> = Rc::new(RefCell::new(None));
-	let current = root.clone();
-	vm.lua()
-		.globals()
-		.set(
-			"__root",
-			vm.lua()
-				.create_function(move |lua, ()| {
-					Ok(current
-						.borrow()
-						.as_ref()
-						.is_some_and(|root| *root == lua.current_thread()))
-				})
-				.map_err(|e| e.to_string())?,
-		)
-		.map_err(|e| e.to_string())?;
+	install_prelude(vm.lua(), &root).map_err(|e| e.to_string())?;
 	vm.lua()
 		.globals()
 		.set(
@@ -289,11 +277,6 @@ fn create(app: &Tern) -> Result<State, String> {
 				.map_err(|e| e.to_string())?,
 		)
 		.map_err(|e| e.to_string())?;
-	vm.lua()
-		.load(PRELUDE)
-		.set_name("=carly-prelude")
-		.exec()
-		.map_err(|e| e.to_string())?;
 	let canvas = Rc::new(RefCell::new(Vec::new()));
 	install_canvas(&vm, &canvas).map_err(|error| error.to_string())?;
 	Ok(State {
@@ -306,6 +289,26 @@ fn create(app: &Tern) -> Result<State, String> {
 		ready: VecDeque::new(),
 		canvas,
 	})
+}
+
+fn install_prelude(lua: &Lua, root: &Rc<RefCell<Option<Thread>>>) -> mlua::Result<()> {
+	let current = Rc::clone(root);
+	lua.globals().set(
+		"__root",
+		lua.create_function(move |lua, ()| {
+			Ok(current
+				.borrow()
+				.as_ref()
+				.is_some_and(|root| *root == lua.current_thread()))
+		})?,
+	)?;
+	lua.globals().set(
+		"__awaitable",
+		lua.create_function(|_, value: Value| {
+			Ok(matches!(value, Value::UserData(data) if data.is::<Awaitable>()))
+		})?,
+	)?;
+	lua.load(PRELUDE).set_name("=carly-prelude").exec()
 }
 
 fn install_canvas(vm: &Vm, handlers: &Rc<RefCell<Vec<Function>>>) -> mlua::Result<()> {
@@ -1076,20 +1079,7 @@ mod tests {
 	fn await_refuses_child_coroutines_and_empty_groups_do_not_yield() {
 		let lua = mlua::Lua::new();
 		let root: Rc<RefCell<Option<Thread>>> = Rc::new(RefCell::new(None));
-		let current = root.clone();
-		lua.globals()
-			.set(
-				"__root",
-				lua.create_function(move |lua, ()| {
-					Ok(current
-						.borrow()
-						.as_ref()
-						.is_some_and(|root| *root == lua.current_thread()))
-				})
-				.unwrap(),
-			)
-			.unwrap();
-		lua.load(PRELUDE).exec().unwrap();
+		install_prelude(&lua, &root).unwrap();
 		let thread = lua
 			.create_thread(
 				lua.load(
@@ -1110,6 +1100,53 @@ mod tests {
 		let result: mlua::Table = thread.resume(()).unwrap();
 		assert_eq!(result.raw_len(), 0);
 	}
+
+	#[test]
+	fn await_preserves_sync_values_and_only_yields_for_awaitables() {
+		let dir = tempfile::tempdir().unwrap();
+		let vm = Vm::new(Setup {
+			context: Context::Window,
+			owner:   Owner {
+				id:   String::from("carly"),
+				name: String::from("Carly"),
+				dir:  dir.path().to_path_buf(),
+			},
+			profile: Profile::Carly,
+			data:    dir.path().join("data"),
+			wake:    std::sync::Arc::new(|| {}),
+		})
+		.unwrap();
+		let lua = vm.lua();
+		let root = Rc::new(RefCell::new(None));
+		install_prelude(lua, &root).unwrap();
+		let deferred = vm.hold("test").unwrap();
+		lua.globals().set("deferred", deferred.clone()).unwrap();
+		let thread = lua
+			.create_thread(
+				lua.load(
+					"local rows = {{pane = 42}}; assert(await(42) == 42); assert(await(rows) == rows \
+					 and rows[1].pane == 42); assert(await(nil) == nil and await(false) == false); \
+					 assert(await(cx_value) == cx_value); return await(deferred)",
+				)
+				.into_function()
+				.unwrap(),
+			)
+			.unwrap();
+		lua.globals()
+			.set("cx_value", lua.create_userdata(TestValue).unwrap())
+			.unwrap();
+		*root.borrow_mut() = Some(thread.clone());
+		let yielded: AnyUserData = thread.resume(()).unwrap();
+		assert_eq!(
+			yielded.borrow::<Awaitable>().unwrap().id,
+			deferred.borrow::<Awaitable>().unwrap().id
+		);
+		let result: String = thread.resume(("finished", Value::Nil)).unwrap();
+		assert_eq!(result, "finished");
+	}
+
+	struct TestValue;
+	impl UserData for TestValue {}
 
 	#[test]
 	fn strings_are_raw_only_as_the_single_return() {

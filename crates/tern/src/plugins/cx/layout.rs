@@ -190,7 +190,8 @@ fn terminal_location(
 	Ok((host, path))
 }
 
-fn launch_dir(
+/// Expands a launch directory using the target host's shell home.
+pub(super) fn launch_dir(
 	session: &Session,
 	host: hosts::HostId,
 	cwd: Option<&Path>,

@@ -586,6 +586,8 @@ export type BrowserResult = {
 export type AgentBlock = {
 	pane: number, command: string?, model: string?, cwd: string,
 	state: "idle" | "working" | "waiting_input" | "exited", last_message: string?,
+	--- Why a queued prompt could not be delivered (for example, omp needs updating).
+	delivery_error: string?,
 }
 
 --- A chat message; tools retain the TSP call's name, target, status, metadata and text.
@@ -595,17 +597,20 @@ export type AgentMessage = {
 
 --- Window only: agent conversations; targets are pane ids or session resolve specs.
 declare extern type AgentsCx with
-	--- Lists agent blocks across all sessions, with progress/input state and last assistant text.
+	--- Synchronously lists agent blocks across all sessions, with progress/input state and last assistant text.
 	function list(self): { AgentBlock }
-	--- Opens an agent like New agent block and submits prompt once its input is ready.
+	--- Synchronously opens an agent; the window submits prompt once its editable composer is ready.
 	--- Omitted command/how use agent settings; queued prompts survive a Carly/plugin VM reset.
+	--- cwd "~"/"~/…" expands using the launch host's home. Native omp requires TSP send.
 	function start(self, opts: {
 		prompt: string, cwd: string, command: string?,
 		how: ("split" | "tab" | "replace_if_alone")?,
 	}): number
-	--- Pastes text as one prompt and presses Enter; errors if no agent input is ready.
+	--- Synchronously queues/submits one prompt; native omp uses one atomic TSP send event.
+	--- Queues until ready; blank/concurrent pending prompts or unsupported native omp error.
 	function ask(self, agent: number | string, text: string): ()
-	--- Desktop: resolves with last assistant text when idle; timeout is ms (default 30000).
+	--- Desktop async: resolves with last assistant text when idle; timeout is ms (default 30000).
+	--- Queued/newly submitted prompts are not idle; delivery errors reject the awaitable.
 	--- Carly uses await(...); plugins use :next(function(message, err, cx) ... end).
 	function wait(self, agent: number | string, opts: { timeout: number? }?): Awaitable<string?>
 	--- Last messages in chronological order (default 50, max 1000); last=0 returns none.

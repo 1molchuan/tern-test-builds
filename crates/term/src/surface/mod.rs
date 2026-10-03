@@ -333,6 +333,9 @@ pub struct ProgramFeatures {
 	/// `undo`: it applies `undo` events (§8.5). A host takes the undo key
 	/// from it in its editors only then.
 	pub undo: bool,
+	/// `send`: it atomically submits supplied text through the addressed
+	/// editable composer's ordinary submission path (§11.3).
+	pub send: bool,
 }
 
 impl ProgramFeatures {
@@ -344,6 +347,7 @@ impl ProgramFeatures {
 			match name {
 				"edit" => features.edit = true,
 				"undo" => features.undo = true,
+				"send" => features.send = true,
 				_ => {},
 			}
 		}
@@ -352,7 +356,7 @@ impl ProgramFeatures {
 
 	/// The names a `hello` lists for them.
 	pub(crate) fn names(self) -> Vec<&'static str> {
-		[("edit", self.edit), ("undo", self.undo)]
+		[("edit", self.edit), ("undo", self.undo), ("send", self.send)]
 			.into_iter()
 			.filter_map(|(name, on)| on.then_some(name))
 			.collect()

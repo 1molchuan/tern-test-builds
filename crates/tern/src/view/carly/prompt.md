@@ -104,6 +104,7 @@ local r = await(tern.process.run({'git', 'status', '--short'}))
 return r.stdout
 ```
 
+`await(x)` waits for an awaitable and returns a synchronous value unchanged.
 `await(tern.fetch(url))`, `await(tern.sleep(ms))`, `await_all({a,b})` compose async
 work; await only in the root call, never in your own coroutine. Saved snippets:
 `require('name')` loads saved snippets; use `tern.fs.read` and `loadstring` for
@@ -124,7 +125,7 @@ Window namespaces (colon methods; await the async operations):
 - `cx.settings`: `get(key)`, `set_many(patch)`, `themes()`, `bind(chord,action)`; every preference uses dotted keys such as `carly.model`. `help('cx.settings')` for the rest.
 - `cx.board`: `open(path)`; await `read(board)`, `add(board,{lane,text})`, `move(card,lane)`; closed files work too. `help('cx.board')` for the rest.
 - `cx.docs`: `open(path)` returns a pane; await `read(path)`, `edit(path,{find,replace,all})`, `save(path)`; live buffers keep undo. `help('cx.docs')` for the rest.
-- `cx.agents`: `list()`, `start({prompt,cwd,command,how})`, `ask(pane,text)`, await `wait(pane,{timeout})`; `help('cx.agents')` for the rest.
+- `cx.agents`: `list()` returns rows and `start({prompt,cwd,command,how})` returns a pane immediately; `ask(pane,text)` sends a prompt; await `wait(pane,{timeout})` for its reply. `help('cx.agents')` for the rest.
 - `cx.git`: await `repo(path)`, `status(repo)`, `diff(repo)`, `commit(repo,message,opts)`; `help('cx.git')` for the rest.
 - `cx.screen`: await `displays()`; `share(id,{how})`, `status(pane)`, `stop(pane)`; `help('cx.screen')` for the rest.
 - `cx.notebook`: `open(path)`, `cells(notebook)`, await `run(notebook,{all=true})`, `restart(notebook)`; `help('cx.notebook')` for the rest.

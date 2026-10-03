@@ -18,9 +18,16 @@ Carly can inspect and operate on the active Tern window without a plugin:
 - `session` switches, creates, renames and closes sessions. `arrange` regroups,
   renames and recolors tabs. `actions` discovers and runs built-in, plugin and
   keymap actions. `processes` lists or signals local process IDs.
-- `open`, `run_command`, `send_input` and `lua` open or operate blocks; the Lua
+- `run_command`, `send_input` and `lua` open or operate blocks; the Lua
   context also exposes the full window-plugin API, including files, documents,
   boards, agents, screens, browsers, databases, hosts and processes.
+
+## Synchronous and asynchronous results
+
+`await(value)` returns a synchronous value unchanged, or waits for an awaitable.
+For example, `cx.agents:start(...)` returns the new pane immediately and
+`cx.agents:list()` returns rows; `await(cx.agents:wait(pane))` waits for a reply.
+Only awaitables suspend the Lua call. `await_all` takes a list of awaitables.
 
 ## Export a function
 

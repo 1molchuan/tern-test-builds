@@ -12,81 +12,35 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- Exposed plugin-defined block types in the command palette for quick insertion
-- Added `carly ok` assertion to testing infrastructure
-- Added one-call Carly tab regrouping (`arrange`) and shared layout/session APIs for moving, naming, coloring and ordering tabs, split-tree inspection and arrangement snapshots; regrouping keeps focus on the same block and Carly offers one Undo per rearranging turn, while plugins and Carly share revealing moves and raw closes
-- Removed Carly-only plugin approvals, capability tiers, attendance and anchor gates, built-in command restrictions, and filesystem/environment limits; Carly uses the same Tern window-plugin APIs and local window plugins as the trusted Tern window
-- Added Carly's high-level inspection of hosts, sessions, tabs, panes, agents, settings, processes and native blocks, plus typed preference updates, session management, action discovery/execution and process signaling
-- Added shared capped pane/model, TSP surface and accessibility reads for plugins and Carly, plus awaitable browser snapshots and ref-based browser actions
-- Added persistent native canvases for plugins and Carly through `cx.canvas`; plugins update their own canvases, Carly can update any canvas, and clicked actions can start a Carly turn
-- Implemented viewport virtualization for large-scale content rendering to improve UI responsiveness and reduce memory usage for long documents and data sets
-- Added history navigation to Carly using arrow keys to recall previous questions
-- Added Carly, a personal assistant (⇧⌘Space, or Ask Carly… in the palette): a liquid glass pill in Siri's shape at the window's top right that knows which block you were on. Like Siri, your question stays in the pill, the microphone turns into a spinner while she thinks and the card under it shows only her last answer; Esc, or the × on the pill's corner, closes her, and she stays above web pages. She runs on your omp (the `@smol` model by default, Settings › Carly) and acts in Tern: she lists your tabs and blocks, reads a terminal's screen, a file or a page, types into terminals and waits for the command's output, switches tabs and blocks, opens links and files, starts terminals and runs Tern's commands. She remembers in Markdown files you can edit (Settings › Carly › Open memory), and her heartbeat goes through `HEARTBEAT.md` every 30 minutes and speaks up only when something needs you. The microphone talks to her out loud through omp's realtime voice (needs an omp with RPC live mode, signed in to ChatGPT)
-- Added profile inversion view to display flame graphs bottom‑up
-- Added profile zoom command for focusing on a specific function
-- Added profile pick command to highlight a function and its callers
-- Added profile sort total option to order functions by total time
-- Added profile idle on flag to include idle samples in profiling
-- Added cross-platform process profiling with native support for Linux, macOS, and Windows
-- Added interactive flame graph visualization and function-level execution analysis
-- Added 'Profile' option to process context menus and footer views
-- Added Luau plugins: a folder with a `plugin.toml` in the plugins folder (`tern plugin dir`; on iOS, Tern's Plugins folder in the Files app) adds block types and command lenses, palette commands and key binds, overrides of built-in commands, routing of file opens and link clicks, tab and window titles, status line segments, global CSS, lifecycle hooks and workspaces opened at launch; `tern plugin list|reload|install|remove|link|unlink|types` and Preferences › Plugins manage them (see `PLUGINS.md`). Installing a plugin means trusting it: plugins can read and write files, run programs and make HTTP requests
-- Added `sudo tern remote update` to bring a machine set up with `tern remote install` to the newest Tern: open the link it prints and confirm the code to sign in, and it installs the new build and restarts the service; connected windows reconnect at once and each person's sessions move to the new build with their programs still running
-- Added System title bar (Preferences › Appearance) on Linux and Windows: the system's title bar and window controls above the tab bar instead of Tern's own
+- Added Carly, a personal assistant: ⇧⌘Space (Alt+Shift+Space on Windows and Linux) or Ask Carly… in the palette opens a liquid glass pill at the window's top right that knows which block you were on. Ask, and the card under it shows her answer; ↑ and ↓ bring back earlier questions, Carly: New conversation starts over, and Esc or the × closes her (an answer that arrives while she's closed shows as a toast). She runs on your omp (the `@smol` model by default, Settings › Carly) and works Tern the way you do: she reads terminals, files, pages, git repositories, boards, databases and notebooks, types into terminals and waits for the output, opens files, links and new terminals, rearranges your tabs and splits (one Undo puts them back), changes settings, runs Tern's commands, stops processes, uses your plugins and puts up canvas blocks whose buttons she answers. The microphone talks with her out loud through omp's realtime voice (needs omp signed in to ChatGPT)
+- Added Carly's memory and scheduled tasks: she remembers in Markdown files you can edit (Open memory, in Settings › Carly), and keeps the reminders, recurring checks and watches you ask her for, plus a heartbeat that goes through your `HEARTBEAT.md` checklist every 30 minutes by default. Settings › Carly › Scheduled (Carly: Scheduled tasks in the palette) lists them to run, pause, edit or delete; she speaks up only when something needs you, with a notification when Tern isn't in front
+- Added Kick off to cloud (palette): sends the project in the focused pane as it is right now (its branch, uncommitted changes, untracked files and `.env` files) to a fresh cloud machine, connects to it and opens a session in the project there, so you carry on as if it were this machine. Settings › Hosts › Cloud sets the machine size (2, 4 or 8 vCPUs), whether your GitHub sign-in goes along so `git push` and `gh` work there, and which other ignored files travel. Disconnecting releases the machine after asking, deleting everything on it that isn't pushed, as do 10 minutes with no Tern window connected; a machine lasts a day at most. Needs a Stencil account with Stencil Cloud access
+- Added plugins, written in Luau: a folder with a `plugin.toml` in the plugins folder (`tern plugin dir`; on iOS, Tern's Plugins folder in the Files app) can add block types (New … block in the palette), command lenses, palette commands and key binds, replace built-in commands, open files and links its own way, and set tab and window titles, status line segments, CSS and workspaces opened at launch. `tern plugin install` (from a git URL or a folder), `list`, `reload`, `remove`, `link`, `unlink` and `types` (declarations for luau-lsp) and Settings › Plugins manage them. Installing a plugin means trusting it: plugins can read and write files, run programs and make network requests
+- Added profiling a process into a flame graph: pick a process in a task-manager block and choose Profile (in its right-click menu or the block's footer, or Profile process in the palette). Tern samples it for 20 seconds (⏎ stops sooner) and opens the flame graph beside it: double-click a box to zoom in and Esc to step back out, `i` flips between top-down and bottom-up, the Functions list sorts by self or total time and lights every call of the function you pick, and a thread picker, Search (⌘F) and an Idle switch for threads parked waiting narrow it down. Names are shortened and colored by crate or library. It uses `sample` on macOS, `perf` on Linux (Tern says how to install and allow it) and its own sampler on Windows, for processes on this machine
+- Added `sudo tern remote update` to bring a machine set up with `tern remote install` to the newest Tern: open the link it prints and confirm the code to sign in; connected windows reconnect at once and everyone's sessions carry on in the new version with their programs still running
+- Added System title bar (Settings › Appearance) on Linux and Windows: the system's title bar and window controls above the tab bar instead of Tern's own
+- Added support for the system's Reduce transparency and Increase contrast settings: the first makes the tab bar, palette, sheets, popovers and omp's composer opaque, without blur; the second strengthens text and outlines floating panels
+- Added `tern capture --surfaces`, which includes the text of omp chats in text and HTML captures
 
 ### Changed
 
-- Unified CSS variables for text metadata and accent components across layouts and themes
-- Optimized UI rendering by caching prompt state for `omp.user` blocks to reduce metadata lookups during layout passes
-- Improved Carly's answer summaries by skipping Markdown fences and empty lines
-- Disabled input while Carly processes a question, dimming it and moving focus to the pill
-- Added hover handling for the close button so the × appears only when the pointer is over the pill or the button
-- Refined Carly's thinking animation and input interaction for smoother usage
-- Plugins now receive an accurate list of active panes, including those currently initializing
-- Added support for plugins to skip rendering or saving state on key events by returning false
-- Plugin resize handlers are now optional; the host automatically triggers a render if no handler is defined
-- Plugin directory paths now support home directory expansion (~)
-- Suppressed debug logging for disabled plugin hooks to reduce terminal noise
-- Optimized UI responsiveness and rendering efficiency by introducing a multi-pass layout 'fit' lifecycle
-- Added 'flushes' metric to performance diagnostics to track layout pass frequency during high-load scenarios
-- Simplified function paths in profiler views by removing redundant module prefixes
-- Improved flame graph color-coding by crate/namespace family
-- Refined zoom logic to prioritize local context within the current view
-- Enhanced visual feedback for selected narrow functions
-- Added activity bars to self-time metrics in function lists
-- Disabled automatic pane focus on internal profiler clicks
 - On KDE Plasma and other Linux desktops that draw their own title bars, Tern's window now has the tab bar as its title bar with Tern's own minimize, maximize and close at its end, as on GNOME and Windows
+- Made buttons, tabs, menus and other controls show the arrow pointer, as native apps do; the hand now shows only over links
+- Made white text and icons on filled blue, green and red buttons, badges and checks easier to read
+- Made long omp chats lighter to open and switch to: images decode in the background, and long code blocks, lists and tables in a reply lay out only the part on screen
 
 ### Fixed
 
-- Fixed Carly intermittently discarding plugin-provided context due to false-positive timing checks
-- Fixed native blocks being described as idle shells in Carly's pane inspection; plugin status formatter inputs remain unchanged
-- Kept Carly's window context and its domain objects usable across Lua slices and awaits, while refusing context access outside a live call
-- Fixed omp's "F5 to retry" hint after an interrupted tool call rendering as a mono line at the pane's edge; it now takes the working row's place in every chat style, and function-key keycaps read `F5` instead of `f5`
-- Fixed omp's transcript disappearing above the HUD pills (jobs, todos, agents) when scrolled back; it now runs on behind the pills and the working row and fades out just above the composer
-- Required explicit approval of each `.tern-env` file's exact contents in the SDK's Directory Variables block before importing it into new shells; changed files need approval again, and bounded reads reject oversized files, symlinks and nonregular files without blocking on FIFOs
-- Fixed routed plugin files opening in the wrong host's session, including floating placements
-- Fixed plugin KV read errors silently discarding saved keys and failed writes leaving partial temporary files
-- Fixed Carly losing keyboard focus during terminal redraws, heartbeat alerts hiding requested answers, and conversation resets abandoning outstanding tool calls
-- Fixed Carly model changes made while busy taking effect only after an idle restart, and new conversations retaining stale memory instructions
-- Fixed Carly mistaking an interrupted command's completion for its replacement, typing commands into shell startup questions, ignoring the focused directory for new terminals, and opening requested floating files as tiled splits
-- Fixed transcript reading positions moving to another message after insertion, deletion or reordering, and minimap ticks remaining after the transcript stops overflowing
-- Fixed sticky content retaining stale paint and hit-test positions after its scroll container changes
-- Fixed Git preferences discarding unsubmitted input when their repository cache expires
-- Fixed the SDK's Review Queue accumulating polling loops after restart, Longrun clocks losing focus after reload or continuing after shell exit, and other Slow Commands blocks retaining cleared history
-- Fixed the Terraform SDK example copying truncated resource addresses containing `=`, and corrected the SDK's collapsible-card and retained block-context contracts
-- Fixed switching tabs with the pointer over a block stalling on long omp chats: a tab hidden while it lost the pointer's hover no longer restyles its whole transcript when shown again, only what the hover selectors reach
-- Improved plugin validation logic to prevent installation of invalid or incomplete manifests
-- Fixed clicking + sometimes sending you back to the tab you came from, or leaving the tab bar highlighting it over the new, empty tab while Tern kept switching between the two: a pane that redrew while the button was held no longer takes focus back once the new tab opens
-- Fixed clicking an item in a macOS right-click or ⋯ menu closing the menu without running its action
-- Fixed omp's transcript jumping into place only after its composer finished folding or unfolding (switching panes): it now moves with the composer, instead of disappearing under it or leaving a gap above it
-- Fixed scrolling a little inside long output (an expanded tool's or command's output) dragging the pane on through the output to its end or start: the view now stays where the scroll left it
-- Fixed scrolling up a long omp chat snapping back down to the end: messages coming into view at their real height (taller or shorter than guessed) no longer move what you are reading, and resizing the pane keeps you on the same message
-- Fixed scrolling through long omp replies bouncing back at every step, ping-ponging forever near a reply's summary or a long code block: what is in view now stays put while the reply's other parts settle to their real heights, a reply keeps its measured height when it scrolls out of view and back, and the content just past the screen is laid out before you reach it
-- Fixed code blocks in long omp transcripts showing blank, or with all their lines run together on one row
-- Fixed long omp transcripts sometimes opening short of their end, with the last turn's summary below the composer
-- Fixed clicking into another pane sometimes leaving it unfocused, so keys and ⌘W still went to the pane you came from: clicking a video, PDF or audio file or a notebook's interactive output, or right-clicking an item in omp's transcript, now focuses its pane, as does tabbing into a block
-- Fixed bursts of `empty paths and horizontal/vertical lines cannot be filled` warnings in the terminal Tern was launched from, most often when opening the task manager: shapes with no area to fill (a straight line, or a meter's trace with only its first sample) are now skipped instead of handed to the rasterizer
+- Fixed clicking + sometimes jumping back to the tab you came from, or leaving the tab bar on that tab while showing the new, empty one
+- Fixed clicking an item in a right-click or ⋯ menu on macOS closing the menu without running its action
+- Fixed clicking into another pane sometimes leaving keys and ⌘W with the pane you came from: clicking a video, PDF or audio file or a notebook's interactive output, right-clicking an item in omp's chat, or tabbing into a block now focuses its pane
+- Fixed switching to a tab with a long omp chat stalling when the pointer was over a block
+- Fixed scrolling up a long omp chat snapping you back toward the end as messages came into view taller or shorter than expected: what you're reading now stays put, also when the pane is resized
+- Fixed scrolling a little inside long output (an expanded tool's or command's output) carrying the pane on to the output's end or start
+- Fixed omp's chat disappearing above the jobs, todos and agents pills when scrolled back: it now runs on behind them and fades out just above the composer
+- Fixed omp's chat jumping into place only after the composer finished folding or unfolding as you switch panes: it now moves with the composer
+- Fixed omp's "F5 to retry" hint after an interrupted tool call showing as a stray line at the pane's edge: it now takes the working row's place
+- Fixed Find (⌘F) in omp chats landing on matches you couldn't see: the current match now opens the collapsed tool, card or section holding it, is highlighted and scrolls into view
 
 ## 0.3.1
 

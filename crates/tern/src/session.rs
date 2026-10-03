@@ -211,8 +211,10 @@ pub struct Pane {
 	pub command:             Option<String>,
 	/// An agent prompt queued or submitted before its first progress report.
 	pub agent_pending:       bool,
-	/// The initial agent prompt, handed to its program once input is ready.
+	/// A window-owned agent prompt, handed to its program once input is ready.
 	pub agent_prompt:        Option<String>,
+	/// Why a queued prompt cannot be delivered; reported by agent list/wait.
+	pub agent_error:         Option<String>,
 	/// The exited program's screen, its surfaces closed (kept to draw the
 	/// transcript it left without its live parts).
 	pub ended:               Option<Terminal>,
@@ -237,6 +239,7 @@ impl Pane {
 			command,
 			agent_pending: false,
 			agent_prompt: None,
+			agent_error: None,
 			term: None,
 			cwd,
 			cwd_host: None,
@@ -1108,10 +1111,10 @@ impl Session {
 			.any(|&id| self.pane(id).is_some_and(Pane::busy))
 	}
 
-	/// Home for an explicitly targeted shell (remote `~` is daemon-expanded).
+	/// The user's home for an explicit `~` path (remote `~` is daemon-expanded).
 	pub(crate) fn shell_home(&self, host: hosts::HostId) -> PathBuf {
 		if hosts::on_this_machine(host) {
-			self.home.clone()
+			home_dir()
 		} else {
 			hosts::remote_home()
 		}
@@ -2974,7 +2977,7 @@ impl Session {
 					Event::Progress { state, percent } => {
 						pane.progress = (state != ProgressState::Unset).then_some((state, percent));
 						pane.reports = true;
-						if state != ProgressState::Unset {
+						if state != ProgressState::Unset && pane.agent_prompt.is_none() {
 							pane.agent_pending = false;
 						}
 					},
@@ -3033,6 +3036,9 @@ impl Session {
 				self.close_pane(id);
 			} else if let Some(pane) = self.pane_mut(id) {
 				pane.exited = Some(status);
+				pane.agent_prompt = None;
+				pane.agent_pending = false;
+				pane.agent_error = None;
 				// A kept-open pane whose program succeeded just stays to be read.
 				if status == 0 {
 					continue;

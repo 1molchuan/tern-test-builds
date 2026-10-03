@@ -88,10 +88,10 @@ ESC _ tsp;f;{"sf":"s1","s":812,"ops":[["text","a41","append"," and then the pars
 1. **Detection.** omp writes the hello query followed by a DA1 sentinel. This is the pattern `ProcessTerminal` already uses for the kitty keyboard, OSC 11 and Glyph Protocol probes (`packages/tui/src/terminal.ts` DA1 sentinel owners).
 
    ```
-   ESC _ tsp;q;{"q":"hello","v":[1],"app":"omp","features":["edit","undo"],"ver":"14.2.0"} ESC \   ESC [ c
+   ESC _ tsp;q;{"q":"hello","v":[1],"app":"omp","features":["edit","undo","send"],"ver":"14.2.0"} ESC \   ESC [ c
    ```
 
-   `features` names what the program handles beyond v1: `edit`, it applies `edit` events (§11.3), so the terminal may keep a native selection in its editors (§8.5); `undo`, it applies `undo` events, so the terminal may take the undo key in them. A snapshot's replayed hello keeps them.
+   `features` names what the program handles beyond v1: `edit`, it applies `edit` events (§11.3), so the terminal may keep a native selection in its editors (§8.5); `undo`, it applies `undo` events, so the terminal may take the undo key in them; `send`, it atomically submits supplied text through an editable composer's normal submission path (§11.3). A snapshot's replayed hello keeps them.
 
    A terminal that answers DA1 without a `tsp;r` reply first doesn't support TSP. omp keeps its ANSI renderer.
 
@@ -386,6 +386,7 @@ Hover, scrolling, text selection, tooltips and the context menu are Tern-local. 
 | `focus` | `id` | A primary click asked for the keys: in an `editor`/`input` (not `readonly`) that isn't the focus (§5.1 `focus`), or in a `prefs` node while the focus is in a field outside it. The program moves its keyboard focus there (and answers with a `focus` op), or ignores it: a modal overlay keeps the keys. |
 | `edit` | `id`, `from`, `to`, `text`, `cursor`, `len` | Native editing (§8.5): replace UTF-16 `[from, to)` of editor `id`'s text with `text` (one undo unit), then put the caret at `cursor` in the result. `from == to` with an empty `text` only moves the caret. `len` is the UTF-16 length of the text Tern saw: the program ignores the event when its text has changed since (keys in flight). Sent only to a program whose `hello` lists the `edit` feature (§3). |
 | `undo` | `id` | Native editing (§8.5): undo the last change to editor `id`'s text through the program's own history (an `edit` is one step); nothing when there is none. Written to the pty in order with the keys around it, so it needs no `len`. Sent only to a program whose `hello` lists the `undo` feature (§3). |
+| `send` | `sf`, `id`, `text` | Submit the supplied prompt atomically through editable composer `id`'s ordinary program submission path, preserving multiline text, commands, attachments and history. `sf` and `id` are nonempty strings and `text` is a string. Sent only to a live, editable target on a program advertising `send`; invalid, suspended, closed or unsupported targets are ignored. It is not a paste followed by an Enter key. The program routes it to the editor owner; native UI submit actions remain unchanged. |
 | `error` | `s`, `op`, `msg` | A rejected op, a dropped chunk. |
 | `gone` | `ids` | Tern dropped these nodes or surfaces under its retention budget (§12), or an `adopt` found nothing. The program stops referencing them. |
 

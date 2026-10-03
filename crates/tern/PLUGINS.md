@@ -122,7 +122,7 @@ A package has up to two halves, each its own Luau VM. `tern.context` says which 
 - `tern.getenv(name) -> string?`: the environment of this context's process.
 - `tern.timer(ms, fn) -> handle`: calls `fn` once after `ms`; window timers receive a fresh `cx`. `handle:cancel()` has no effect once it fired.
 - `tern.sleep(ms) -> Awaitable<nil>`: resolves after finite, nonnegative milliseconds on the owner's timer clock.
-- `Awaitable<T>` has `kind`, `id` and `a:next(fn)`. `fn(result, err, cx?)` runs on the VM's thread as hook `await`, under the normal callback budget; window callbacks get a fresh `cx`. Registering after completion still queues the callback. Carly's `lua` calls use `await(a)` instead.
+- `Awaitable<T>` has `kind`, `id` and `a:next(fn)`. `fn(result, err, cx?)` runs on the VM's thread as hook `await`, under the normal callback budget; window callbacks get a fresh `cx`. Registering after completion still queues the callback. Carly's `lua` calls use `await(a)` instead; synchronous values passed to `await` return unchanged.
 
 **Storage and files**
 
@@ -468,21 +468,28 @@ retry message rather than replacing newer text. Async calls fail after 30 second
 #### Agent conversations
 
 `cx.agents:list()` lists agent blocks across sessions with `pane`, `command`,
-`model` when known, `cwd`, `state` (`idle`, `working`, `waiting_input`, `exited`)
-and `last_message`. Targets accept pane ids or `cx.session:resolve` specs.
+`model` when known, `cwd`, `state` (`idle`, `working`, `waiting_input`, `exited`),
+`delivery_error` when a queued prompt cannot be delivered, and `last_message`.
+Targets accept pane ids or `cx.session:resolve` specs. Inspection methods are synchronous.
 
 `cx.agents:start({prompt, cwd, command?, how?}) -> pane` uses New agent block
 placement (`how = "split" | "tab" | "replace_if_alone"` overrides the setting).
-Its window-owned prompt is pasted and submitted once input is ready, even if the
-launching VM resets. `:ask(agent, text)` pastes one prompt and submits it; no
-ready input is an error. `:interrupt(agent)` sends Ctrl-C; `:stop(agent)` closes
-the block and ends the program.
+`start` returns the pane synchronously; `cwd = "~"` or `"~/…"` expands using the
+launch host's shell home, including remote launches. Its window-owned prompt is
+submitted once the editable composer is ready, even if the launching VM resets.
+Synchronous `:ask(agent, text)` likewise queues until ready. Both preserve multiline
+text and send exactly one TSP `send` event to native omp advertising that feature,
+not a paste/Enter sequence. Older native omp fails with an actionable update error
+(`delivery_error` and `wait`); its queued prompt is retained, never typed raw.
+Other agents retain PTY submission. Blank prompts and concurrent pending prompts
+error rather than overwrite a queue. `:interrupt(agent)` synchronously sends
+Ctrl-C; `:stop(agent)` synchronously closes the block and ends the program.
 
 Desktop `:wait(agent, {timeout?}) -> Awaitable<string?>` resolves when idle with the last
 assistant text; timeout is milliseconds, default 30000. Progress OSC 9;4 drives
 working/idle, paused progress or an ask overlay means waiting for input. A queued
 or newly submitted prompt is not idle. Gone/exited agents and timeout fail the
-awaitable. Carly uses `await(...)`; plugins use `:next(function(text, err, cx) … end)`.
+awaitable, as do prompt delivery errors. Carly uses `await(...)`; plugins use `:next(function(text, err, cx) … end)`.
 
 `:transcript(agent, {last?})` reads the omp TSP chat as chronological
 `{role = "user"|"assistant", text, tools}` records, excluding thinking and UI
