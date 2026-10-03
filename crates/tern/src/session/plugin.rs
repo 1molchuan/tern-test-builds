@@ -358,6 +358,7 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		{
 			let paths = crate::plugins::paths();
+			let switches = crate::plugins::switches_for(self);
 			if let Some(local) = &mut self.plugins
 				&& paths.as_ref() == Some(&local.paths)
 			{
@@ -388,7 +389,6 @@ impl Session {
 
 	/// `catalog`, from this machine's runtime here, as this machine's,
 	/// unless a daemon runs its panes (whose catalog is then this
-			let switches = crate::plugins::switches_for(self);
 	/// machine's).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn hear_local_catalog(&mut self, catalog: Catalog) {
@@ -553,6 +553,8 @@ impl Session {
 	pub(super) fn poll_plugins(&mut self) -> bool {
 		#[cfg(not(target_os = "ios"))]
 		{
+			let stale = self.plugins.as_ref().is_some_and(|l| l.runtime.stale());
+			let switches = stale.then(|| crate::plugins::switches_for(self));
 			let Some(local) = &mut self.plugins else {
 				return false;
 			};
@@ -581,8 +583,6 @@ impl Session {
 	/// Applies one output of this machine's plugins here; true when the
 	/// session changed.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-			let stale = self.plugins.as_ref().is_some_and(|l| l.runtime.stale());
-			let switches = stale.then(|| crate::plugins::switches_for(self));
 	fn apply_out(&mut self, out: Out) -> bool {
 		match out {
 			Out::LensView { pane, block, view } => return self.put_lens_view(pane, block, view),
