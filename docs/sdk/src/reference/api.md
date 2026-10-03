@@ -67,6 +67,7 @@ serves both entries.
 | `tern.command`, `tern.bind`, `tern.override` | no | yes | [Window](api-window.md) |
 | `tern.route.open`, `tern.route.link` | no | yes | [Window](api-window.md#ternrouteopen) |
 | `tern.chrome.tab_title`, `window_title`, `status` | no | yes | [Window](api-window.md#chrome-formatters) |
+| `tern.chrome.refresh` | no | yes | [Window](api-window.md#ternchromerefresh) |
 | `tern.css` | no | yes | [Window](api-window.md#terncss) |
 
 `tern.on` exists in both contexts with different event sets; an event name
