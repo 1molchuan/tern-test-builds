@@ -1188,17 +1188,14 @@ fn schedule(app: &mut Tern) {
 /// A toast's line for a finished turn: its error, else its answer's first
 /// line.
 fn summary(turn: &Turn) -> String {
-	turn
-		.error
-		.clone()
-		.unwrap_or_else(|| {
-			// The first line of prose or code, never a Markdown fence.
-			let answer = turn.answer();
-			let line = answer
-				.lines()
-				.find(|line| !line.trim_start().starts_with("```") && !line.trim().is_empty());
-			clip(line.unwrap_or_default(), 120)
-		})
+	turn.error.clone().unwrap_or_else(|| {
+		// The first line of prose or code, never a Markdown fence.
+		let answer = turn.answer();
+		let line = answer
+			.lines()
+			.find(|line| !line.trim_start().starts_with("```") && !line.trim().is_empty());
+		clip(line.unwrap_or_default(), 120)
+	})
 }
 
 /// `text` cut to `max` characters with an ellipsis.

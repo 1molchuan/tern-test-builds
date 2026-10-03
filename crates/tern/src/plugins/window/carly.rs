@@ -438,14 +438,16 @@ pub(crate) fn context(app: &mut Tern) -> String {
 			};
 			let text = func
 				.and_then(|func| {
-					let started = Instant::now();
-					let result = p.vm.call("carly context", FORMATTER, |lua| {
-						cx::scoped(lua, app, &cx::Caller::Plugin(p.vm.id().to_owned()), |cx| {
-							func.call::<Option<String>>(cx)
+					// Vm::call enforces the provider's budget. A second wall-clock
+					// check can discard a successful call after scheduler
+					// preemption.
+					p.vm
+						.call("carly context", FORMATTER, |lua| {
+							cx::scoped(lua, app, &cx::Caller::Plugin(p.vm.id().to_owned()), |cx| {
+								func.call::<Option<String>>(cx)
+							})
 						})
-					});
-					(started.elapsed() <= FORMATTER)
-						.then(|| result.ok().flatten())
+						.ok()
 						.flatten()
 				})
 				.unwrap_or_default();
@@ -693,6 +695,7 @@ mod tests {
 		assert_eq!(context(&mut h.app), "");
 		let mut h = harness("tern.carly.context(function() return string.rep('x', 1000) end)");
 		let text = context(&mut h.app);
+		assert!(!text.is_empty(), "successful provider context must not be discarded");
 		assert_eq!(text.lines().last().unwrap().chars().count(), 400);
 	}
 

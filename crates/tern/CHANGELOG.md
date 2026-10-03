@@ -59,6 +59,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Fixed Carly intermittently discarding plugin-provided context due to false-positive timing checks
 - Fixed native blocks being described as idle shells in Carly's pane inspection; plugin status formatter inputs remain unchanged
 - Kept Carly's window context and its domain objects usable across Lua slices and awaits, while refusing context access outside a live call
 - Fixed omp's "F5 to retry" hint after an interrupted tool call rendering as a mono line at the pane's edge; it now takes the working row's place in every chat style, and function-key keycaps read `F5` instead of `f5`
