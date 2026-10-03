@@ -592,7 +592,8 @@ impl Session {
 
 	/// Gives host `host`, whose daemon kept nothing, one default session
 	/// with a tab (this machine: in place of the window's fresh tab, which
-	/// never started).
+	/// never started); a remote host asked to open at a project
+	/// ([`Session::open_fresh_at`]) gets that session, at its folder.
 	fn fresh_host(&mut self, host: HostId, mode: Adopt) {
 		if host == LOCAL {
 			let local = |id: &u64| host_of(*id) == LOCAL;
@@ -604,14 +605,15 @@ impl Session {
 			return;
 		}
 		let id = self.id_on(host);
-		let home = if host == LOCAL {
-			self.home.clone()
-		} else {
-			hosts::remote_home()
+		let start = self.host_mut(host).and_then(|h| h.start.take());
+		let (name, home) = match (host == LOCAL, start) {
+			(true, _) => (String::from(DEFAULT_SPACE), self.home.clone()),
+			(false, Some(start)) => (start.name, start.cwd),
+			(false, None) => (String::from(DEFAULT_SPACE), hosts::remote_home()),
 		};
 		self
 			.spaces
-			.push(Space { id, name: String::from(DEFAULT_SPACE), locked: false, note: None });
+			.push(Space { id, name, locked: false, note: None });
 		let shown = self.tab().map(|t| t.id);
 		let current = self.space;
 		self.open_tab(id, home);
@@ -1659,7 +1661,7 @@ mod tests {
 	#[test]
 	fn tab_colors_round_trip_and_older_tabs_read_uncolored() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		s.color_tab(Some(TabColor::Teal));
+		s.color_tab(s.tabs[0].id, Some(TabColor::Teal));
 		s.new_tab();
 		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
 		let back: Structure = serde_json::from_str(&json).expect("structure parses");

@@ -59,12 +59,14 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		},
 		Err(error) => return fail(error.message()),
 	};
-	let current = format!("{} ({})", crate::VERSION, update::short(crate::commit().unwrap_or_default()));
-	let installed = update::install_newest(&update::build_url(), &install, &token, &mut |release, size| {
-		#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
-		let mb = size as f64 / 1e6;
-		println!("Downloading Tern {}, {mb:.1} MB…", release.label());
-	});
+	let current =
+		format!("{} ({})", crate::VERSION, update::short(crate::commit().unwrap_or_default()));
+	let installed =
+		update::install_newest(&update::build_url(), &install, &token, &mut |release, size| {
+			#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
+			let mb = size as f64 / 1e6;
+			println!("Downloading Tern {}, {mb:.1} MB…", release.label());
+		});
 	match installed {
 		Ok(Some(release)) => println!("Installed Tern {} over {current}.", release.label()),
 		Ok(None) => {
@@ -77,8 +79,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(false) => println!("The service isn't running; it runs the new build once started."),
 		Ok(true) => match restart() {
 			Ok(()) => println!(
-				"Restarted the service: connected windows reconnect at once, and each user's \
-				 session daemon becomes the new build as they do, its programs running on."
+				"Restarted the service: connected windows reconnect at once, and each user's session \
+				 daemon becomes the new build as they do, its programs running on."
 			),
 			Err(why) => return fail(&format!("cannot restart the service: {why}")),
 		},

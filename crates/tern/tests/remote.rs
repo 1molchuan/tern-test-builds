@@ -33,7 +33,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use ssh_key::{Algorithm, LineEnding, PrivateKey, rand_core::OsRng};
+use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, rand_core::OsRng};
 use stencil_files::{
 	ops::{Op, UndoRecord},
 	proto::{Change, Event as FsEvent, Opts, Prio, Request as FsRequest},
@@ -748,7 +748,8 @@ fn commands_are_lensed_in_a_pane_a_window_took_from_the_host_as_in_one_it_starte
 	}
 	// Both windows have command lenses on and make their screens as Tern does.
 	let env = SurfaceEnv { enabled: true, lenses: true, ..SurfaceEnv::default() };
-	let config = profile::config(Theme::default(), profile::SCROLLBACK_LINES, stencil_lens::registry());
+	let config =
+		profile::config(Theme::default(), profile::SCROLLBACK_LINES, stencil_lens::registry());
 	let (mine, welcome) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("I log in");
 	mine.surfaces(env);
 
@@ -945,6 +946,27 @@ fn wrong_keys_denied_users_and_changed_host_keys_are_refused() {
 	}
 	// The right key still gets in.
 	let (client, _) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
+	client.detach();
+}
+
+#[test]
+fn the_devices_own_key_logs_in_without_an_agent_or_key_files() {
+	let (_tmp, dir) = scratch();
+	// Whatever the agent and `~/.ssh` hold, the host authorizes only the
+	// device key: the login below proves it is offered and signs.
+	let device = key(&dir.join("id_device"));
+	stencil_tern::device::import(&stencil_window::secrets(), &dir.join("id_device"))
+		.expect("the device key");
+	std::fs::remove_file(dir.join("id_device")).expect("no key file left");
+	authorize(&dir, &[&device]);
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+	let opts = Options { auth: Auth::Auto, ..options(&dir, &dir.join("none")) };
+	let (client, welcome) = connect_with(&spec, &opts).expect("the device key logs in");
+	let hop = welcome.identity.acting();
+	assert_eq!(hop.method, Method::SshKey);
+	let fingerprint = device.public_key().fingerprint(HashAlg::Sha256).to_string();
+	assert!(hop.principal.starts_with(&fingerprint), "the device key is the identity: {hop:?}");
 	client.detach();
 }
 

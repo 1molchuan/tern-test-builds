@@ -14,11 +14,11 @@
 //! - **System** (root, from launchd or systemd; `tern remote install` writes
 //!   the unit, `/etc/pam.d/tern` and a deny-all `/etc/tern/access.toml`, and
 //!   `tern remote update` ([`update`]) later installs the newest build and
-//!   restarts it, each user's daemon following in place): every
-//!   connection is a real login ([`login`]) — PAM account and session, the
-//!   user's groups, uid and gid, a `utmpx` entry so it shows in `who`, the
-//!   login environment and PAM's per-user limits — before the user's daemon is
-//!   found or started as that user.
+//!   restarts it, each user's daemon following in place): every connection is a
+//!   real login ([`login`]) — PAM account and session, the user's groups, uid
+//!   and gid, a `utmpx` entry so it shows in `who`, the login environment and
+//!   PAM's per-user limits — before the user's daemon is found or started as
+//!   that user.
 //! - **User** (`tern remote serve --user`): serves only the invoking user's own
 //!   daemon; no login switching. Its default policy lets the keys in
 //!   `~/.ssh/authorized_keys` in (and nothing else; never for root).
@@ -241,6 +241,8 @@ pub fn main() -> ExitCode {
 		#[cfg(all(unix, not(target_os = "ios")))]
 		"serve" => serve::main(rest),
 		#[cfg(all(unix, not(target_os = "ios")))]
+		"host-key" => serve::host_key_main(rest),
+		#[cfg(all(unix, not(target_os = "ios")))]
 		"install" => install::main(rest),
 		#[cfg(all(unix, not(target_os = "ios")))]
 		"update" => update::main(rest),
@@ -266,9 +268,9 @@ pub fn main() -> ExitCode {
 			eprintln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--access FILE] \
 				 [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
-				 tern remote install [--prefix DIR]\n       tern remote update\n       \
-				 tern remote trust HOST FINGERPRINT\n       \
-				 tern remote hosts | discover"
+				 tern remote host-key\n       tern remote install [--prefix DIR]\n       tern remote \
+				 update\n       tern remote trust HOST FINGERPRINT\n       tern remote hosts | \
+				 discover"
 			);
 			ExitCode::from(2)
 		},

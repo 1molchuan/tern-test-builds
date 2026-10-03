@@ -190,6 +190,35 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	Ok(out)
 }
 
+/// `tern remote host-key`: the `--user` service's iroh endpoint id and
+/// fingerprint as one JSON line, making the host key first if there is
+/// none (what a cloud machine's bootstrap reports back).
+pub(super) fn host_key_main(args: &[String]) -> ExitCode {
+	if !args.is_empty() {
+		eprintln!("usage: tern remote host-key");
+		return ExitCode::from(2);
+	}
+	let fail = |message: &str| {
+		eprintln!("tern remote host-key: {message}");
+		ExitCode::FAILURE
+	};
+	let Some(dir) = crate::settings::config_dir() else {
+		return fail("no config directory for the host key");
+	};
+	let key = match tls::HostKey::load_or_create(&dir) {
+		Ok(key) => key,
+		Err(error) => return fail(&format!("host key in {}: {error}", dir.display())),
+	};
+	println!(
+		"{}",
+		serde_json::json!({
+			"endpoint_id": key.secret_key().public().to_string(),
+			"fingerprint": key.fingerprint(),
+		})
+	);
+	ExitCode::SUCCESS
+}
+
 /// `tern remote serve [--user] [--listen ADDR:PORT] [--access FILE]
 /// [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none]
 /// [--no-iroh]`.

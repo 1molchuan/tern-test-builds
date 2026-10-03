@@ -132,10 +132,13 @@ impl Credential {
 	}
 }
 
-/// The keys `source` offers, agent keys (from the agent on `agent`:
-/// [`agent::socket`]) first; `Auto` then tries `identity_files` (the host's
-/// `IdentityFile`s) before the default key files, skipping any it cannot
-/// use (a public key whose private half is in the agent, an encrypted key).
+/// The keys `source` offers: for `Auto` this device's key
+/// ([`crate::device`]) first, so that it is within the keys a hello may
+/// offer however many the agent holds; then agent keys (from the agent on
+/// `agent`: [`agent::socket`]); `Auto` then tries `identity_files` (the
+/// host's `IdentityFile`s) before the default key files, skipping any it
+/// cannot use (a public key whose private half is in the agent, an
+/// encrypted key).
 ///
 /// # Errors
 /// When a named key file cannot be read or is encrypted, or `Agent` finds
@@ -147,6 +150,12 @@ pub(super) fn credentials(
 	identity_files: &[PathBuf],
 ) -> io::Result<Vec<Credential>> {
 	let mut out = Vec::new();
+	if *source == KeySource::Auto {
+		out.extend(device_key().map(|key| Credential {
+			public: key.public_key().clone(),
+			signer: Signer::File(Box::new(key)),
+		}));
+	}
 	if matches!(source, KeySource::Auto | KeySource::Agent) {
 		let socket = agent.ok_or_else(|| {
 			io::Error::new(
@@ -176,18 +185,24 @@ pub(super) fn credentials(
 					out.extend(key_file(path).ok());
 				}
 			}
-			// iOS has neither agent nor `~/.ssh`: the device's Keychain key.
-			#[cfg(target_os = "ios")]
-			if let Ok(key) = crate::device::key(&stencil_window::secrets()) {
-				out.push(Credential {
-					public: key.public_key().clone(),
-					signer: Signer::File(Box::new(key)),
-				});
-			}
 		},
 		KeySource::Agent => {},
 	}
 	Ok(out)
+}
+
+/// This device's key: on iOS, which has neither agent nor `~/.ssh`, made
+/// on first use; elsewhere only one Kick off already made (a cloud
+/// machine authorizes it).
+fn device_key() -> Option<PrivateKey> {
+	let secrets = stencil_window::secrets();
+	#[cfg(target_os = "ios")]
+	let key = crate::device::key(&secrets).map(Some);
+	#[cfg(not(target_os = "ios"))]
+	let key = crate::device::stored(&secrets);
+	key.inspect_err(|error| tracing::debug!(error = %error, "device key unavailable"))
+		.ok()
+		.flatten()
 }
 
 /// The unencrypted private key at `path` (encrypted keys belong in the

@@ -25,13 +25,25 @@ pub const PUBLIC_FILE: &str = "device.pub";
 /// parse.
 pub fn key(secrets: &Secrets) -> io::Result<PrivateKey> {
 	let _span = tracing::debug_span!("device_key").entered();
-	if let Some(pem) = secrets.get(ACCOUNT).map_err(io::Error::other)? {
-		return PrivateKey::from_openssh(pem).map_err(io::Error::other);
+	if let Some(key) = stored(secrets)? {
+		return Ok(key);
 	}
 	let mut key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).map_err(io::Error::other)?;
 	key.set_comment(format!("tern@{}", crate::daemon::identity::hostname()));
 	store(secrets, &key)?;
 	Ok(key)
+}
+
+/// This device's key in `secrets` if one was made; nothing is generated.
+///
+/// # Errors
+/// When the store cannot be read or holds a key that does not parse.
+pub fn stored(secrets: &Secrets) -> io::Result<Option<PrivateKey>> {
+	secrets
+		.get(ACCOUNT)
+		.map_err(io::Error::other)?
+		.map(|pem| PrivateKey::from_openssh(pem).map_err(io::Error::other))
+		.transpose()
 }
 
 /// Makes the unencrypted OpenSSH private key at `path` this device's key

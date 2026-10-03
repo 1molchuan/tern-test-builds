@@ -178,6 +178,17 @@ impl HostState {
 	}
 }
 
+/// Where a host whose daemon kept nothing opens its first session: a
+/// kicked-off project, its session named after it at its folder there
+/// ([`Session::open_fresh_at`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+	/// The session's name.
+	pub name: String,
+	/// The first tab's directory (the daemon expands `~`).
+	pub cwd:  PathBuf,
+}
+
 /// A machine the window's sessions run on.
 #[derive(Debug)]
 pub struct Host {
@@ -201,6 +212,9 @@ pub struct Host {
 	/// Show its sessions once attached (added from the palette, or the
 	/// host the window showed before a relaunch).
 	pub(super) show:      Option<Show>,
+	/// Where its first session opens when its daemon kept nothing (a
+	/// kicked-off project); taken once it attaches.
+	pub(super) start:     Option<Start>,
 	/// A round trip standing in for its link's (automation: an in-process
 	/// daemon's link has none; goldens set one to show predictive echo).
 	pub(super) rtt:       Option<Duration>,
@@ -261,6 +275,7 @@ impl Host {
 			published: String::new(),
 			space: None,
 			show: None,
+			start: None,
 			rtt: None,
 			held: None,
 			client: None,
@@ -345,6 +360,15 @@ impl Session {
 	/// Host `id`, mutably.
 	pub(super) fn host_mut(&mut self, id: HostId) -> Option<&mut Host> {
 		self.hosts.iter_mut().find(|h| h.id == id)
+	}
+
+	/// Opens remote host `id`'s first session at `start` (a kicked-off
+	/// project) when its daemon kept nothing, instead of the default
+	/// session at home; set before the host attaches.
+	pub fn open_fresh_at(&mut self, id: HostId, start: Start) {
+		if let Some(host) = self.host_mut(id).filter(|h| !h.is_local()) {
+			host.start = Some(start);
+		}
 	}
 
 	/// Whether the session is headless (no saved state, nothing looked up
@@ -696,6 +720,7 @@ impl Session {
 			published: String::new(),
 			space: None,
 			show,
+			start: None,
 			rtt: None,
 			held: None,
 			client: None,
