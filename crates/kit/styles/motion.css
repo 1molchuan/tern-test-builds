@@ -16,11 +16,20 @@
 		--xp-bg: light-dark(#fcfcfb, #1d1d21) !important;
 		--topbar-bg: var(--page) !important;
 		--tile-a: light-dark(#fff, #1e1e22) !important;
+		--tile-b: light-dark(#fafbfe, #141417) !important;
+		--sheet-a: var(--card) !important;
+		--sheet-b: var(--card) !important;
 	}
 	*,
 	*::before,
 	*::after {
 		backdrop-filter: none !important;
+	}
+}
+
+@media (prefers-reduced-transparency: reduce) {
+	.xp-shell {
+		background: rgb(from var(--xp-bg) r g b / 100%) !important;
 	}
 }
 
