@@ -187,8 +187,8 @@ pub(crate) struct State {
 	pub(crate) processes: RefCell<HashMap<u64, Function>>,
 	/// Processes that finished on their threads.
 	pub(crate) finished:  Arc<Mutex<Vec<Finished>>>,
-	/// `kv.json`, once read.
-	pub(crate) kv:        RefCell<Option<serde_json::Map<String, serde_json::Value>>>,
+	/// `kv.json` as this VM last read or wrote it.
+	pub(crate) kv:        RefCell<crate::api::kv::Cache>,
 }
 
 impl State {

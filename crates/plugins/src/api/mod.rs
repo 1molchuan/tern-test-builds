@@ -12,7 +12,7 @@ use crate::vm::State;
 
 mod fs;
 pub mod json;
-mod kv;
+pub(crate) mod kv;
 mod log;
 mod parse;
 pub(crate) mod process;
