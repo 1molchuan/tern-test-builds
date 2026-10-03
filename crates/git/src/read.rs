@@ -274,6 +274,16 @@ pub fn file_history(repo: &Repo, path: &str, limit: usize) -> Result<Vec<Commit>
 /// `max_bytes` at a line boundary with a marker line naming what was left
 /// out.
 pub fn patch(repo: &Repo, scope: &Scope, max_bytes: usize) -> Result<String, GitError> {
+	patch_path(repo, scope, None, max_bytes)
+}
+
+/// Unified patch text of a scope, optionally restricted to one literal path.
+pub fn patch_path(
+	repo: &Repo,
+	scope: &Scope,
+	path: Option<&str>,
+	max_bytes: usize,
+) -> Result<String, GitError> {
 	// Tree-to-tree patches render in process; index and worktree patches stay
 	// on git (the in-process index diff missed staged paths on a live
 	// index-v4 worktree).
@@ -288,9 +298,22 @@ pub fn patch(repo: &Repo, scope: &Scope, max_bytes: usize) -> Result<String, Git
 		let options = stencil_vcs::DiffOptions {
 			base: Some(base_of(repo, base)?),
 			head: Some(head.clone()),
+			files: path.into_iter().map(str::to_owned).collect(),
 			..Default::default()
 		};
 		return Ok(truncate(repo.vcs()?.diff_text(&options)?, max_bytes));
+	}
+	if let Some(path) = path {
+		let paths = [path];
+		let bytes = match scope {
+			Scope::Commit(id) => crate::diff::git_diff(repo, &[&base_of(repo, id)?, id], &paths)?,
+			Scope::Range { oldest, newest } => {
+				crate::diff::git_diff(repo, &[&base_of(repo, oldest)?, newest], &paths)?
+			},
+			Scope::Staged => crate::diff::git_diff(repo, &["--cached", "-M"], &paths)?,
+			Scope::Unstaged => crate::diff::unstaged_patch(repo, path, &["-M"], &paths)?,
+		};
+		return Ok(truncate(repo.config.encoding.decode(&bytes), max_bytes));
 	}
 	let bytes = match scope {
 		Scope::Commit(id) => tree_patch(repo, &base_of(repo, id)?, id)?,
@@ -1631,6 +1654,27 @@ mod tests {
 		assert_eq!(s.commits.len(), 1);
 		assert_eq!(s.commits[0].id, base);
 		assert!(!s.working.is_dirty());
+	}
+
+	#[test]
+	fn git_patch_path_filters_commits_and_keeps_literal_untracked_names() {
+		let t = TempRepo::new();
+		let name = "[literal]\nfile.txt";
+		t.write("other.txt", "other\n");
+		let id = t.commit(name, "first\n", "base");
+		let committed = patch_path(&t.repo, &Scope::Commit(id), Some(name), usize::MAX).unwrap();
+		assert!(committed.contains("+first"));
+		assert!(!committed.contains("other.txt"));
+		t.write(name, "second\n");
+		let changed = patch_path(&t.repo, &Scope::Unstaged, Some(name), usize::MAX).unwrap();
+		assert!(changed.contains("-first") && changed.contains("+second"));
+		t.write("new [file].txt", "untracked\n");
+		let untracked = patch_path(
+			&t.repo, &Scope::Unstaged, Some("new [file].txt"), usize::MAX,
+		).unwrap();
+		assert!(untracked.contains("+untracked"));
+		let empty = patch_path(&t.repo, &Scope::Staged, Some(name), usize::MAX).unwrap();
+		assert!(empty.is_empty());
 	}
 
 	#[test]

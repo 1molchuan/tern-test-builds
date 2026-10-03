@@ -436,6 +436,8 @@ pub struct RepoSession {
 	pub redo:            Vec<Record>,
 	/// Operations in flight.
 	pub running:         Vec<Pending>,
+	/// Completion listeners for operations requested by automation.
+	observers:           Vec<(u64, kanal::Sender<Result<String, String>>)>,
 	/// LFS / sparse / gitflow state (Preferences › Repository).
 	pub prefs:           Option<RepoPrefs>,
 	/// The AI answer shown in the inspector.
@@ -520,6 +522,7 @@ impl RepoSession {
 			undo: Vec::new(),
 			redo: Vec::new(),
 			running: Vec::new(),
+			observers: Vec::new(),
 			prefs: None,
 			ai: None,
 			last_fetch: None,
@@ -706,6 +709,11 @@ impl RepoSession {
 		quiet: Quiet,
 	) {
 		self.running.retain(|p| p.ticket != ticket);
+		if let Some(at) = self.observers.iter().position(|(id, _)| *id == ticket) {
+			let (_, sender) = self.observers.swap_remove(at);
+			let answer = result.as_ref().map(|outcome| outcome.message.clone()).map_err(Clone::clone);
+			let _ = sender.send(answer);
+		}
 		match result {
 			Ok(outcome) => {
 				match (&op, outcome.record) {
@@ -1821,6 +1829,17 @@ impl RepoSession {
 		self.submit(op);
 	}
 
+	/// Queues a mutation on the shared worker and reports its actual completion.
+	pub fn run_observed(&mut self, op: Op) -> Result<kanal::Receiver<Result<String, String>>, String> {
+		if !self.ready {
+			return Err(String::from("the repository is still loading"));
+		}
+		let (sender, receiver) = kanal::unbounded();
+		let ticket = self.submit(op);
+		self.observers.push((ticket, sender));
+		Ok(receiver)
+	}
+
 	/// Fetches every remote on its own (the auto-fetch clock): it spins like
 	/// [`Self::run`], but only a failure leaves a note. The caller checks
 	/// `ready`.
@@ -2170,6 +2189,33 @@ mod tests {
 			session.poll(notes, Quiet::default());
 			std::thread::sleep(Duration::from_millis(15));
 		}
+	}
+
+	#[test]
+	fn observed_git_mutations_report_errors_and_keep_journal_and_refresh() {
+		let repo = TempRepo::new("observed", 1);
+		let (mut s, mut notes) = open(&repo);
+		repo.write("f0.txt", "changed\n");
+		let staged = s.run_observed(Op::Stage(vec![String::from("f0.txt")])).unwrap();
+		settle(&mut s, &mut notes, |s| {
+			s.running.is_empty() && s.snap.working.staged().count() == 1
+		});
+		assert!(staged.recv().unwrap().is_ok());
+		let committed = s.run_observed(Op::Commit {
+			summary: String::from("automation"), body: String::new(), amend: false, push: false,
+		}).unwrap();
+		settle(&mut s, &mut notes, |s| {
+			s.running.is_empty() && s.snap.commits.first().is_some_and(|c| c.subject == "automation")
+		});
+		assert!(committed.recv().unwrap().is_ok());
+		assert_eq!(s.undo.len(), 1);
+		assert!(s.snap.working.files.is_empty());
+		let failed = s.run_observed(Op::Checkout(String::from("no-such-branch"))).unwrap();
+		settle(&mut s, &mut notes, |s| s.running.is_empty());
+		assert!(failed.recv().unwrap().is_err());
+		assert_eq!(s.undo.len(), 1);
+		s.ready = false;
+		assert!(s.run_observed(Op::StageAll).is_err());
 	}
 
 	#[test]
