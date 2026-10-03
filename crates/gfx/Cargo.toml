@@ -10,6 +10,7 @@ authors.workspace = true
 kanal.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+parking_lot.workspace = true
 rustc-hash.workspace = true
 stencil-color.workspace = true
 stencil-image.workspace = true

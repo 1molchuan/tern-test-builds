@@ -5,9 +5,10 @@ use std::{
 	borrow::Cow,
 	collections::VecDeque,
 	ops::Range,
-	sync::{Arc, Mutex, Weak},
+	sync::{Arc, Weak},
 };
 
+use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1285,10 +1286,7 @@ impl Renderer {
 	}
 
 	pub(crate) fn drain_retired_images(&mut self) {
-		let mut queue = self
-			.retired_images
-			.lock()
-			.unwrap_or_else(|e| e.into_inner());
+		let mut queue = self.retired_images.lock();
 		for id in queue.drain(..) {
 			if self
 				.image_leases

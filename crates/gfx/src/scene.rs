@@ -3,9 +3,10 @@
 
 use std::{
 	ops::Range,
-	sync::{Arc, Mutex, Weak},
+	sync::{Arc, Weak},
 };
 
+use parking_lot::Mutex;
 use stencil_color::Rgba;
 
 /// Axis-aligned rectangle in logical px.
@@ -205,10 +206,11 @@ pub struct RadialGradient {
 	pub tile:   Option<Tile>,
 }
 
-/// One analytic rounded rectangle. Exponent 2 uses elliptical corners;
-/// larger exponents produce squircle corners. Rendering clamps to 2..=8;
-/// nonfinite exponents use 2. Geometry uses gradient-normalized implicit
-/// distance.
+/// An analytic rounded rectangle with gradient-normalized implicit distance.
+///
+/// Exponent 2 uses elliptical corners; larger exponents produce squircle
+/// corners. Rendering clamps to 2..=8;
+/// nonfinite exponents use 2.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Shape {
 	/// Geometry in the current coordinate space.
@@ -247,7 +249,7 @@ impl ShapeSet {
 		} else {
 			0.0
 		};
-		bounds.map_or(Rect::default(), |b| b.outset(smoothness * 0.25 * (count - 1) as f32))
+		bounds.map_or_else(Rect::default, |b| b.outset(smoothness * 0.25 * (count - 1) as f32))
 	}
 }
 
@@ -480,7 +482,7 @@ impl ImageLease {
 }
 
 #[derive(Debug)]
-pub(crate) struct ImageRetirement {
+pub(super) struct ImageRetirement {
 	pub image: ImageId,
 	pub queue: Weak<Mutex<Vec<ImageId>>>,
 }
@@ -488,10 +490,7 @@ pub(crate) struct ImageRetirement {
 impl Drop for ImageRetirement {
 	fn drop(&mut self) {
 		if let Some(queue) = self.queue.upgrade() {
-			queue
-				.lock()
-				.unwrap_or_else(|e| e.into_inner())
-				.push(self.image);
+			queue.lock().push(self.image);
 		}
 	}
 }
