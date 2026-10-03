@@ -2,6 +2,7 @@
 ready
 carly open
 carly lua "reminder = tern.carly.schedule({title='Stand-up', when='in 20m', prompt='Remind the user: stand-up starts now.'}); return reminder"
+carly ok
 carly lua "for _, task in tern.carly.tasks() do if task.id == reminder then assert(task.by == 'carly' and task.once); return {title=task.title, by=task.by, once=task.once} end end; error('reminder missing')"
 carly last "Stand-up"
 shot carly-schedule-api

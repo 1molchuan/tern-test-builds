@@ -64,6 +64,9 @@ pub enum Script {
 	Context,
 	/// `carly last ["<contains>"]`.
 	Last(Option<String>),
+	/// `carly ok`: the last tool answer exists and is no error (a scenario's
+	/// assertion after `carly lua`, whose own errors only show in the card).
+	Ok,
 	/// Creates a task from its Lua API JSON spec.
 	TaskAdd(Value),
 	/// Fires a task's check or model turn.
@@ -177,10 +180,11 @@ impl Script {
 			Some("said") => Self::Said(rest()?),
 			Some("context") => Self::Context,
 			Some("last") => Self::Last(rest().ok()),
+			Some("ok") => Self::Ok,
 			_ => {
 				return Err(String::from(
 					"carly takes open, close, new, ask, stream, reply, chip, fail, tool, voice, heard, \
-					 said, task, lua, last or context",
+					 said, task, lua, last, ok or context",
 				));
 			},
 		})
@@ -303,6 +307,16 @@ impl Script {
 			},
 			Self::Heard(text) => super::apply_voice(app, Voice::Heard(text.clone(), true)),
 			Self::Said(text) => super::apply_voice(app, Voice::Said(text.clone(), true)),
+			Self::Ok => {
+				let answer = app
+					.carly
+					.last
+					.as_ref()
+					.ok_or_else(|| CommandError::Failed(String::from("carly ok: no answer")))?;
+				if answer.error {
+					return Err(CommandError::Failed(format!("carly ok: {}", answer.text)));
+				}
+			},
 			Self::Last(contains) => {
 				let answer = app
 					.carly
@@ -414,6 +428,7 @@ impl fmt::Display for Script {
 			Self::Lua(code) => write!(f, "carly lua {code:?}"),
 			Self::Last(Some(contains)) => write!(f, "carly last {contains:?}"),
 			Self::Last(None) => write!(f, "carly last"),
+			Self::Ok => write!(f, "carly ok"),
 			Self::Voice(Some(phase), level) => write!(f, "carly voice {phase} {level}"),
 			Self::Voice(None, _) => write!(f, "carly voice off"),
 			Self::Heard(text) => write!(f, "carly heard {text:?}"),

@@ -4,12 +4,14 @@ split right
 tab new
 tab new
 carly tool lua {"code":"original_tabs = cx.session:tabs(); original_focus = cx.session:focused(); return 'saved arrangement'"}
+carly ok
 carly close
 shot carly-arrange-before
 carly open
 carly tool arrange {"tabs":[{"tab":"1","name":"Build","color":"teal","blocks":["@focused"],"split":"rows"},{"tab":"2","name":"Logs","blocks":[]}],"rest":"keep"}
 carly last "Build"
 carly lua "local tabs = cx.session:tabs(); local panes = cx.session:panes(); local focused = cx.session:focused(); assert(cx.layout:move_to_tab(panes[1].pane, tabs[2].id, {focus=false})); cx.layout:name_tab(tabs[2].id, 'Editor'); cx.layout:color_tab(tabs[2].id, 'purple'); cx.layout:order_tab(tabs[2].id, 1); assert(cx.session:focused() == focused); return cx.session:layout(tabs[2].id)"
+carly ok
 carly close
 shot carly-arrange-after
 click .toast-act

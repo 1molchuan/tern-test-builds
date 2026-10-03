@@ -20,6 +20,7 @@ shot carly-exports-failure
 carly lua "local t = {}; t.self = t; return plugins.hello.greet(t)"
 carly last "args[1].self: cyclic table"
 carly lua "pending_export = plugins.hello.later(10000); return 'pending'"
+carly ok
 plugins fixtures
 carly lua "return await(pending_export)"
 carly last "reloaded before answering"

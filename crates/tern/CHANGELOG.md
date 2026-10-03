@@ -10,24 +10,15 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Fixed
-- Fixed native blocks being described as idle shells in Carly's pane inspection; plugin status formatter inputs remain unchanged
-
-- Kept Carly's window context and its domain objects usable across Lua slices and awaits, while refusing context access outside a live call
-- Fixed omp's "F5 to retry" hint after an interrupted tool call rendering as a mono line at the pane's edge; it now takes the working row's place in every chat style, and function-key keycaps read `F5` instead of `f5`
-- Fixed omp's transcript disappearing above the HUD pills (jobs, todos, agents) when scrolled back; it now runs on behind the pills and the working row and fades out just above the composer
-
 ### Added
 
+- Exposed plugin-defined block types in the command palette for quick insertion
+- Added `carly ok` assertion to testing infrastructure
 - Added one-call Carly tab regrouping (`arrange`) and shared layout/session APIs for moving, naming, coloring and ordering tabs, split-tree inspection and arrangement snapshots; regrouping keeps focus on the same block and Carly offers one Undo per rearranging turn, while plugins and Carly share revealing moves and raw closes
-
 - Removed Carly-only plugin approvals, capability tiers, attendance and anchor gates, built-in command restrictions, and filesystem/environment limits; Carly uses the same Tern window-plugin APIs and local window plugins as the trusted Tern window
 - Added Carly's high-level inspection of hosts, sessions, tabs, panes, agents, settings, processes and native blocks, plus typed preference updates, session management, action discovery/execution and process signaling
-
 - Added shared capped pane/model, TSP surface and accessibility reads for plugins and Carly, plus awaitable browser snapshots and ref-based browser actions
-
 - Added persistent native canvases for plugins and Carly through `cx.canvas`; plugins update their own canvases, Carly can update any canvas, and clicked actions can start a Carly turn
-
 - Implemented viewport virtualization for large-scale content rendering to improve UI responsiveness and reduce memory usage for long documents and data sets
 - Added history navigation to Carly using arrow keys to recall previous questions
 - Added Carly, a personal assistant (⇧⌘Space, or Ask Carly… in the palette): a liquid glass pill in Siri's shape at the window's top right that knows which block you were on. Like Siri, your question stays in the pill, the microphone turns into a spinner while she thinks and the card under it shows only her last answer; Esc, or the × on the pill's corner, closes her, and she stays above web pages. She runs on your omp (the `@smol` model by default, Settings › Carly) and acts in Tern: she lists your tabs and blocks, reads a terminal's screen, a file or a page, types into terminals and waits for the command's output, switches tabs and blocks, opens links and files, starts terminals and runs Tern's commands. She remembers in Markdown files you can edit (Settings › Carly › Open memory), and her heartbeat goes through `HEARTBEAT.md` every 30 minutes and speaks up only when something needs you. The microphone talks to her out loud through omp's realtime voice (needs an omp with RPC live mode, signed in to ChatGPT)
@@ -45,6 +36,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Improved Carly's answer summaries by skipping Markdown fences and empty lines
 - Disabled input while Carly processes a question, dimming it and moving focus to the pill
 - Added hover handling for the close button so the × appears only when the pointer is over the pill or the button
 - Refined Carly's thinking animation and input interaction for smoother usage
@@ -65,6 +57,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Fixed native blocks being described as idle shells in Carly's pane inspection; plugin status formatter inputs remain unchanged
+- Kept Carly's window context and its domain objects usable across Lua slices and awaits, while refusing context access outside a live call
+- Fixed omp's "F5 to retry" hint after an interrupted tool call rendering as a mono line at the pane's edge; it now takes the working row's place in every chat style, and function-key keycaps read `F5` instead of `f5`
+- Fixed omp's transcript disappearing above the HUD pills (jobs, todos, agents) when scrolled back; it now runs on behind the pills and the working row and fades out just above the composer
 - Required explicit approval of each `.tern-env` file's exact contents in the SDK's Directory Variables block before importing it into new shells; changed files need approval again, and bounded reads reject oversized files, symlinks and nonregular files without blocking on FIFOs
 - Fixed routed plugin files opening in the wrong host's session, including floating placements
 - Fixed plugin KV read errors silently discarding saved keys and failed writes leaving partial temporary files

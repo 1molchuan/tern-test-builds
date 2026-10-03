@@ -18,7 +18,7 @@ carly lua "return cx.notebook:add(nb, {kind = 'code', source = '', after = 99999
 carly last "no cell with that id"
 carly lua "return cx.notebook:run(nb, {cell = 999999})"
 carly last "no cell with that id"
-carly lua "cx.notebook:edit(nb, code, 'import time; time.sleep(1)'); old_run = cx.notebook:run(nb, {cell = code}); local ok, err = pcall(function() cx.notebook:edit(nb, code, '') end); assert(not ok); restart = cx.notebook:kernel_restart(nb); return err"
+carly lua "cx.notebook:edit(nb, code, 'import time; time.sleep(1)'); old_run = cx.notebook:run(nb, {cell = code}); local ok, err = pcall(function() cx.notebook:edit(nb, code, '') end); assert(not ok); restart = cx.notebook:kernel_restart(nb); return tostring(err)"
 carly last "cannot replace a queued or running cell"
 carly lua "return await(old_run)"
 carly last "kernel stopped or restarted during execution"

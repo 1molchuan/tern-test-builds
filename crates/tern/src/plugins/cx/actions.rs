@@ -45,7 +45,10 @@ use serde_json::{Value, json};
 use stencil_plugins::api::json::from_json;
 
 use super::{Shared, borrow};
-use crate::view::{Tern, commands::Command, keymap};
+use crate::{
+	session::file::Where,
+	view::{Tern, commands::Command, keymap},
+};
 
 /// The scoped palette and keymap context.
 pub(super) struct ActionsCx<'a> {
@@ -75,6 +78,9 @@ impl UserData for ActionsCx<'_> {
 	}
 }
 
+/// The id prefix of a palette "New <title> block" row (`block:hello.counter`).
+const BLOCK: &str = "block:";
+
 /// Discovery retains unavailable rows and the direct tool's original fields.
 pub(crate) fn rows(app: &Tern) -> Vec<Value> {
 	let mut rows: Vec<_> = Command::ALL
@@ -87,6 +93,17 @@ pub(crate) fn rows(app: &Tern) -> Vec<Value> {
 	for command in app.plugins.commands() {
 		rows.push(json!({ "id": command.action, "label": command.title,
 			"group": command.group, "kind": "plugin", "icon": command.icon }));
+	}
+	// The palette's "New <title> block" rows for the current host's blocks.
+	let s = &app.session;
+	if let Some(host) = s.host(s.current_host()) {
+		for entry in host.catalog.ready() {
+			for block in entry.blocks.iter().filter(|block| block.palette) {
+				rows.push(json!({ "id": format!("{BLOCK}{}.{}", entry.id, block.id),
+					"label": format!("New {} block", block.title), "group": entry.name,
+					"kind": "plugin", "icon": block.icon }));
+			}
+		}
 	}
 	for (chord, action) in app.plugins.binds() {
 		if !rows
@@ -186,6 +203,17 @@ pub(crate) fn run(app: &mut Tern, action: &str) -> Result<String, String> {
 	let id = row["id"].as_str().unwrap_or_default();
 	if Command::from_id(id).is_some() {
 		return run_command(app, id);
+	}
+	if let Some(kind) = id.strip_prefix(BLOCK) {
+		let host = app.session.current_host();
+		let opened = app
+			.session
+			.new_plugin_block(host, kind, Vec::new(), None, Where::Default);
+		app.render();
+		return match opened {
+			Some(_) => Ok(format!("Ran {}.", row["label"].as_str().unwrap_or(id))),
+			None => Err(format!("No Ready plugin here defines block type `{kind}`.")),
+		};
 	}
 	if crate::plugins::run_action(app, id) {
 		Ok(format!("Ran {}.", row["label"].as_str().unwrap_or(id)))

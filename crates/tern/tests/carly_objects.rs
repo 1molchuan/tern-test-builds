@@ -192,8 +192,8 @@ fn native_objects_preferences_sessions_and_actions() {
 	let markdown = tempfile::tempdir().expect("Markdown directory");
 	let path = markdown.path().join("objects.md");
 	std::fs::write(&path, "# Carly objects\n\nNative Markdown document.\n").unwrap();
-	let opened =
-		answer(&mut window, "open", json!({"target":path.to_string_lossy(), "place":"tab"}));
+	let code = format!("cx:open({:?}, 'tab')", path.to_string_lossy());
+	let opened = answer(&mut window, "lua", json!({ "code": code }));
 	assert_eq!(opened["error"], false, "{opened}");
 	run(&mut window, "ready");
 	let document = tool(&mut window, "inspect", json!({"object":"block"}));
