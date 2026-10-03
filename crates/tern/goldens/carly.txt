@@ -1,9 +1,9 @@
 # Carly, the assistant (⇧⌘Space): Siri's liquid glass pill at the window's top
-# right over a card with her last answer. The question stays in the pill,
-# bold and selected; the card holds only her tool chips and a Markdown answer
+# right over a card with her last answer. Asking empties the pill (the field
+# is consumed, ↑ recalls it); the card holds only her tool chips and a Markdown answer
 # whose long command wraps rather than scrolling sideways; the pointer over the
 # pill shows the × on its corner. Asked again, the old answer goes (no thread),
-# the question dims (the field is disabled while she works) and the microphone
+# the field dims (it is disabled while she works) and the microphone
 # turns into her thinking spinner until she has something to show. No omp runs
 # headless: `carly …` plays her side.
 ready
@@ -18,3 +18,14 @@ wait 300
 shot carly
 carly ask "open that file"
 shot carly-thinking
+
+# Thinking transfers the disabled field's keys to Carly, not the grid.
+font 14
+key Escape
+shot carly-thinking-dismissed
+carly open
+carly reply "The file is open."
+click .cy-reply
+font 13
+key Escape
+shot carly-card-dismissed

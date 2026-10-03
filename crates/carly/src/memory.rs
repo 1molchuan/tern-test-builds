@@ -168,6 +168,30 @@ impl Workspace {
 			}
 			out.push_str("\n</file>\n\n");
 		}
+		let snippets = self.root.join("snippets");
+		if let Ok(entries) = fs::read_dir(&snippets) {
+			let mut files: Vec<_> = entries
+				.flatten()
+				.filter(|entry| entry.path().extension().is_some_and(|ext| ext == "luau"))
+				.collect();
+			files.sort_by_key(|entry| entry.file_name());
+			if !files.is_empty() {
+				out.push_str("Saved Lua snippets (available to require; never auto-run):\n");
+			}
+			for entry in files {
+				let name = entry.file_name();
+				let name = name.to_string_lossy();
+				let text = fs::read_to_string(entry.path()).unwrap_or_default();
+				let doc = text
+					.lines()
+					.next()
+					.unwrap_or_default()
+					.trim()
+					.trim_start_matches('-')
+					.trim();
+				let _ = writeln!(out, "- {}: {}", name, doc.chars().take(200).collect::<String>());
+			}
+		}
 		out.trim_end().to_owned()
 	}
 
@@ -410,6 +434,21 @@ mod tests {
 		ws.ensure().unwrap();
 		assert_eq!(fs::read_to_string(ws.root().join(USER)).unwrap(), "Prefers terse answers.\n");
 		assert!(ws.root().join(MEMORY).is_file());
+	}
+
+	#[test]
+	fn bootstrap_lists_snippet_docs_without_their_code() {
+		let (_dir, ws) = workspace();
+		let snippets = ws.root().join("snippets");
+		fs::create_dir_all(&snippets).unwrap();
+		fs::write(snippets.join("z.luau"), "-- Last snippet\nerror('never execute me')").unwrap();
+		fs::write(snippets.join("a.luau"), "--- First snippet\nreturn 42").unwrap();
+		let text = ws.bootstrap(date(2026, 10, 3));
+		assert!(text.contains("- a.luau: First snippet"));
+		assert!(text.contains("- z.luau: Last snippet"));
+		assert!(text.find("a.luau").unwrap() < text.find("z.luau").unwrap());
+		assert!(!text.contains("never execute me"));
+		assert!(!text.contains("return 42"));
 	}
 
 	#[test]

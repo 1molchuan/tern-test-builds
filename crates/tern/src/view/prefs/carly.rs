@@ -1,11 +1,38 @@
 //! The Carly page: the assistant's preferences ([`CarlySettings`]): Agent
-//! (her model, her memory folder), Voice and Heartbeat.
+//! (her model, her memory folder), Voice and Scheduled.
 
+use std::collections::BTreeSet;
+
+use stencil_carly::schedule::TaskId;
 use stencil_kit::prefs::{Steps, actions, section, stepper, text};
-use stencil_ui::ui;
+use stencil_ui::{Event, NodeId, ui};
 
-use super::{super::commands::Command, Tern};
+use super::{
+	super::{
+		carly::tasks::{self, TaskEdit, TaskRow},
+		commands::Command,
+	},
+	Tern,
+};
 use crate::settings::carly::{CarlySettings, DEFAULT_MODEL, MAX_HEARTBEAT_MINUTES};
+
+/// Scheduled task disclosures and the unsaved inline editor.
+#[derive(Default)]
+pub(super) struct TaskPrefs {
+	expanded: BTreeSet<TaskId>,
+	editor:   Option<Editor>,
+	deleting: Option<TaskId>,
+}
+
+/// One task's unsaved fields and validation error.
+struct Editor {
+	id:     TaskId,
+	title:  String,
+	when:   String,
+	prompt: String,
+	check:  String,
+	error:  Option<String>,
+}
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
@@ -49,7 +76,13 @@ pub fn build(app: &mut Tern) {
 		|s, v| v.trim().clone_into(&mut s.carly.voice),
 	);
 
-	let sec = section(app, "Heartbeat");
+	let sec = section(app, "Scheduled");
+	app.ui.set_attr(sec, "id", "carly-scheduled");
+	scheduled(app, sec);
+}
+
+/// Builds the heartbeat's existing interval setting inside its task.
+fn heartbeat(app: &mut Tern, sec: NodeId) {
 	stepper(
 		app,
 		sec,
@@ -66,6 +99,236 @@ pub fn build(app: &mut Tern) {
 			zero: Some("Off"),
 		},
 	);
+}
+
+/// Builds task rows with their inline history and editor.
+fn scheduled(app: &mut Tern, sec: NodeId) {
+	let rows = tasks::rows(app);
+	let list = ui!(&mut app.ui, sec => <ul class="tn-ct-list"/>).root;
+	let empty = rows.iter().all(|r| r.id == TaskId(0));
+	for row in rows {
+		task(app, list, row);
+	}
+	if empty {
+		ui!(&mut app.ui, sec =>
+			<p class="pf-empty">"Ask Carly to schedule a reminder or watch for a change."</p>
+		);
+	}
+}
+
+/// Builds a task and its management controls.
+fn task(app: &mut Tern, list: NodeId, row: TaskRow) {
+	let id = row.id;
+	let expanded = app.prefs.carly.expanded.contains(&id);
+	let editing = app.prefs.carly.editor.as_ref().is_some_and(|e| e.id == id);
+	let line = row.state.clone().unwrap_or_else(|| {
+		row.next
+			.as_ref()
+			.map_or_else(|| row.trigger.clone(), |n| format!("{} · next {n}", row.trigger))
+	});
+	let r = ui!(&mut app.ui, list =>
+		<li class="tn-ct" data-task={id.0.to_string()}>
+			<div class="tn-ct-head">
+				<button class="tn-ct-title" aria-expanded={expanded.to_string()}
+					title={format!("Run history for {}", row.title)}
+					on:click={move |app: &mut Tern, _| {
+						if !app.prefs.carly.expanded.remove(&id) {
+							app.prefs.carly.expanded.insert(id);
+						}
+						stencil_kit::prefs::refresh(app);
+						app.render();
+					}}>{row.title.clone()}</button>
+				<span class="dim">{format!("· {}", row.by)}</span>
+				<span class="dim">{if row.window_here {
+					String::new()
+				} else {
+					format!("· window {}", if row.window.is_empty() { "1" } else { &row.window })
+				}}</span>
+			</div>
+			<div class="tn-ct-meta">{line}</div>
+			<div ref=last class="tn-ct-meta mono"/>
+			<div ref=acts class="tn-ct-acts"/>
+			<div ref=details/>
+		</li>
+	);
+	if let Some(last) = row.last {
+		app.ui.set_text(r.last, &last);
+	}
+	let paused = row.paused;
+	ui!(&mut app.ui, r.acts =>
+		<button class="btn quiet sm" title="Run this task now"
+			on:click={move |app: &mut Tern, _| {
+				tasks::run_now(app, id);
+				app.render();
+			}}>"Run now"</button>
+	);
+	ui!(&mut app.ui, r.acts =>
+		<button class="btn quiet sm" title="Pause or resume this task"
+			on:click={move |app: &mut Tern, _| {
+				tasks::set_paused(app, id, !paused);
+				app.render();
+			}}>
+			{if paused { "Resume" } else { "Pause" }}</button>
+	);
+	if id == TaskId(0) {
+		heartbeat(app, r.details);
+	} else {
+		ui!(&mut app.ui, r.acts =>
+			<button class="btn quiet sm" title="Edit this task"
+				on:click={move |app: &mut Tern, _| start_edit(app, id)}>"Edit"</button>
+		);
+		ui!(&mut app.ui, r.acts =>
+			<button class="btn quiet sm" title="Delete this scheduled task"
+				on:click={move |app: &mut Tern, _| {
+					app.prefs.carly.deleting = Some(id);
+					stencil_kit::prefs::refresh(app);
+					app.render();
+				}}>"Delete"</button>
+		);
+	}
+	if app.prefs.carly.deleting == Some(id) {
+		ui!(&mut app.ui, r.details =>
+			<div class="tn-ct-editor" role="group" aria-label="Confirm task deletion">
+				<p>"Delete this task? It will no longer run."</p>
+				<div class="tn-ct-acts">
+					<button class="btn sm" on:click={move |app: &mut Tern, _| {
+						app.prefs.carly.deleting = None;
+						if app.prefs.carly.editor.as_ref().is_some_and(|e| e.id == id) {
+							app.prefs.carly.editor = None;
+						}
+						tasks::remove(app, id);
+						stencil_kit::prefs::refresh(app);
+						app.render();
+					}}>"Delete task"</button>
+					<button class="btn quiet sm" on:click={|app: &mut Tern, _| {
+						app.prefs.carly.deleting = None;
+						stencil_kit::prefs::refresh(app);
+						app.render();
+					}}>"Keep task"</button>
+				</div>
+			</div>
+		);
+	}
+	if expanded {
+		let history = ui!(&mut app.ui, r.details =>
+			<ul class="tn-ct-history" aria-label="Recent runs"/>
+		)
+		.root;
+		if row.runs.is_empty() {
+			ui!(&mut app.ui, history => <li class="dim">"No runs yet."</li>);
+		}
+		for run in row.runs {
+			ui!(&mut app.ui, history => <li>{run}</li>);
+		}
+	}
+	if editing {
+		editor(app, r.details);
+	}
+}
+
+/// Opens an editor without changing the stored task.
+fn start_edit(app: &mut Tern, id: TaskId) {
+	let Some(row) = tasks::rows(app).into_iter().find(|row| row.id == id) else {
+		return;
+	};
+	app.prefs.carly.editor = Some(Editor {
+		id,
+		title: row.title,
+		when: row.when,
+		prompt: row.prompt.unwrap_or_default(),
+		check: row.check.unwrap_or_default(),
+		error: None,
+	});
+	stencil_kit::prefs::refresh(app);
+	app.render();
+}
+
+/// Builds labeled fields; edits stay intact when a run rebuilds the page.
+fn editor(app: &mut Tern, parent: NodeId) {
+	let Some(e) = app.prefs.carly.editor.as_ref() else {
+		return;
+	};
+	let values = [e.title.clone(), e.when.clone(), e.prompt.clone(), e.check.clone()];
+	let error = e.error.clone();
+	let form = ui!(&mut app.ui, parent => <div class="tn-ct-editor"/>).root;
+	for (index, (label, value)) in ["Title", "When", "Prompt", "Check"]
+		.into_iter()
+		.zip(values)
+		.enumerate()
+	{
+		let wrap = ui!(&mut app.ui, form =>
+			<label class="tn-ct-field"><span>{label}</span></label>
+		)
+		.root;
+		let input = if index < 2 {
+			ui!(&mut app.ui, wrap =>
+				<input class="pf-in" aria-label={label} spellcheck="false"
+					on:input={move |app: &mut Tern, ev: &mut Event| draft(app, ev.current, index)}/>
+			)
+			.root
+		} else {
+			ui!(&mut app.ui, wrap =>
+				<textarea class="pf-area" aria-label={label}
+					spellcheck={if index == 3 { "false" } else { "true" }}
+					on:input={move |app: &mut Tern, ev: &mut Event| draft(app, ev.current, index)}/>
+			)
+			.root
+		};
+		app.ui.set_input_value(input, &value);
+	}
+	if let Some(error) = error {
+		ui!(&mut app.ui, form => <div class="tn-ct-error" role="alert">{error}</div>);
+	}
+	ui!(&mut app.ui, form =>
+		<div class="tn-ct-acts">
+			<button class="btn sm" on:click={|app: &mut Tern, _| save(app)}>"Save"</button>
+			<button class="btn quiet sm" on:click={|app: &mut Tern, _| {
+				app.prefs.carly.editor = None;
+				stencil_kit::prefs::refresh(app);
+				app.render();
+			}}>"Cancel"</button>
+		</div>
+	);
+}
+
+/// Updates one unsaved field without rebuilding a focused input.
+fn draft(app: &mut Tern, input: NodeId, index: usize) {
+	let value = app.ui.input_value(input).to_owned();
+	let Some(e) = app.prefs.carly.editor.as_mut() else {
+		return;
+	};
+	match index {
+		0 => e.title = value,
+		1 => e.when = value,
+		2 => e.prompt = value,
+		_ => e.check = value,
+	}
+}
+
+/// Validates and dry-runs the check before committing the editor.
+fn save(app: &mut Tern) {
+	let Some(e) = app.prefs.carly.editor.as_ref() else {
+		return;
+	};
+	let optional = |s: &str| (!s.trim().is_empty()).then(|| s.to_owned());
+	let id = e.id;
+	let edit = TaskEdit {
+		title:  e.title.clone(),
+		when:   e.when.clone(),
+		prompt: optional(&e.prompt),
+		check:  optional(&e.check),
+	};
+	let result = tasks::edit(app, id, edit);
+	match result {
+		Ok(()) => app.prefs.carly.editor = None,
+		Err(error) => {
+			if let Some(e) = app.prefs.carly.editor.as_mut() {
+				e.error = Some(error);
+			}
+		},
+	}
+	stencil_kit::prefs::refresh(app);
+	app.render();
 }
 
 /// `settings` without what the page's text fields change as they are typed:

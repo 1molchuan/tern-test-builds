@@ -15,31 +15,25 @@
 
 use std::{
 	fmt::Write as _,
-	path::{Path, PathBuf},
+	sync::LazyLock,
 	time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 use stencil_carly::{Answer, Call, Tool};
 use stencil_term::CaptureFormat;
-use stencil_termview::TermHost as _;
 
-use super::super::{
-	Tern,
-	commands::Command,
-	file::{self, FileRef, Open, Where},
-};
+use super::super::Tern;
+#[cfg(test)]
+use super::super::commands::Command;
 use crate::{
 	daemon::wire,
-	layout::Dir,
-	session::{Body, Finished, Launch, Pane, display_path, hosts},
+	plugins::cx::{
+		Caller, layout_ext,
+		procs::{ProcessWait, inspect_processes, process_error, process_signal},
+	},
+	session::{Arrange, Body, Pane, Rest, Session, TabGroup, display_path, hosts},
 };
-
-/// Lines `read_block` returns by default.
-const READ_LINES: usize = 60;
-
-/// Most lines `read_block` returns.
-const MAX_READ_LINES: usize = 400;
 
 /// Lines a finished `send_input` wait shows.
 const WAIT_LINES: usize = 40;
@@ -50,195 +44,316 @@ const MAX_WAIT: Duration = Duration::from_mins(2);
 /// The shortest wait after a submit: output gets a moment to arrive.
 const MIN_SETTLE: Duration = Duration::from_millis(250);
 
-/// How long a new terminal's shell gets to show its prompt before its
-/// command is typed anyway.
-const PROMPT_WAIT: Duration = Duration::from_secs(10);
-
-/// The screen lines a request's context ends with.
-const CONTEXT_LINES: usize = 15;
-
-/// Most characters of one line in a context.
-const CONTEXT_LINE_CHARS: usize = 200;
-
-/// Commands Carly may not run: they close, quit or sign out.
-const FORBIDDEN: &[Command] = &[
-	Command::Quit,
-	Command::RestartTern,
-	Command::SignOut,
-	Command::RestartToUpdate,
-	Command::RestartSessionDaemon,
-	Command::Carly,
-];
-
-/// What Carly is told about Tern.
-pub fn guide() -> String {
-	String::from(
-		"Tern is the user's terminal app. A window holds sessions; a session holds tabs; a tab \
-		 holds blocks laid out in splits, some floating as pictures in picture. A block is a \
-		 terminal (a shell or an agent such as omp), a browser, a file, a git repository, a \
-		 database, a notebook, a task board, the task manager, a screen share or a profile. Blocks \
-		 have ids; `tern_state` lists them all with what runs in them.\n\nYour tools act in this \
-		 window. `read_block` before you reason about a block's contents; `send_input` types into \
-		 terminals (with `submit` and `wait_ms` it runs a command and returns its output); \
-		 `focus_block` and `switch_tab` move the user's focus; `open` shows URLs and files; \
-		 `new_terminal` starts shells and commands; `run_command` runs Tern's own commands (zoom, \
-		 split_right, new_git_block, next_layout, theme, preferences, …).",
-	)
+/// A tool's schema and its window implementation.
+pub struct Builtin {
+	/// What omp exposes to the model.
+	pub tool: Tool,
+	/// Runs the call in this window.
+	pub run:  fn(&mut Tern, &Call) -> Outcome,
 }
+
+/// The schemas and implementations of Carly's built-in tools.
+pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(build_registry);
 
 /// The tools omp's agent sees.
 pub fn definitions() -> Vec<Tool> {
+	BUILTINS
+		.iter()
+		.map(|builtin| builtin.tool.clone())
+		.collect()
+}
+
+fn arg<'a>(call: &'a Call, key: &str) -> &'a str {
+	call
+		.args
+		.get(key)
+		.and_then(Value::as_str)
+		.unwrap_or_default()
+		.trim()
+}
+
+/// What Carly is told about Tern.
+pub const GUIDE: &str = include_str!("prompt.md");
+
+/// The tools omp's agent sees.
+fn build_registry() -> Vec<Builtin> {
 	let block = json!({
 		"type": "string",
 		"description": "A block id, @focused (the block the user is on), a title or a program name (zsh, cargo, omp). Default @focused."
 	});
 	vec![
-		Tool {
-			name:        "tern_state",
-			label:       "Look around",
-			description: String::from(
-				"List the window's tabs and their blocks: id, kind, title, directory, what runs in \
-				 them and their state; marks the focused block. Other sessions are listed by name \
-				 unless all_sessions is set.",
-			),
-			parameters:  json!({
-				"type": "object",
-				"properties": {
-					"all_sessions": { "type": "boolean", "description": "List every session's tabs and blocks." }
+		Builtin {
+			run:  |app, call| {
+				if arg(call, "object") == "processes" {
+					inspect_processes(app, &call.args)
+				} else {
+					inspect(app, &call.args).into()
 				}
-			}),
+			},
+			tool: Tool {
+				name:        "inspect",
+				label:       "Inspect Tern objects",
+				description: String::from(
+					"Inspect structured Tern objects without moving focus: window/current session or \
+					 all sessions, hosts with identity and connection state, tabs with split layouts, \
+					 panes (including agents, files, boards and screen blocks), preferences or cached \
+					 process samples from this machine (not remote hosts). For a block's contents use \
+					 object=block or read_block. Processes use the existing background sampler, never \
+					 sample synchronously; the first sample waits up to 10 seconds, later calls can \
+					 return cached data.",
+				),
+				parameters:  json!({
+					"type": "object",
+					"properties": {
+						"object": { "type": "string", "enum": ["window","sessions","hosts","tabs","panes","agents","settings","processes","block"], "default": "window" },
+						"all_sessions": { "type": "boolean", "description": "Include tabs/panes from every session; sessions always lists every session." },
+						"block": block,
+						"rows": { "type": "integer", "minimum": 1, "maximum": 500 },
+						"from": { "type": "integer", "minimum": 1 },
+						"lines": { "type": "integer", "minimum": 1, "maximum": 2000 },
+						"max_chars": { "type": "integer", "minimum": 1, "maximum": 64000 },
+						"scrollback": { "type": "boolean" }
+					}
+				}),
+			},
 		},
-		Tool {
-			name:        "focus_block",
-			label:       "Focus block",
-			description: String::from(
-				"Move the user's focus to a block, switching tab and session as needed.",
-			),
-			parameters:  json!({
-				"type": "object",
-				"properties": { "block": block },
-				"required": ["block"]
-			}),
+		Builtin {
+			run:  |app, call| configure(app, &call.args).into(),
+			tool: Tool {
+				name:        "configure",
+				label:       "Configure preferences",
+				description: String::from(
+					"Read every setting as flat dotted keys and the theme catalog, or update any \
+					 persisted setting in one typed patch. Inspect settings first for names and \
+					 current values; enum spelling matches Tern's persisted preferences. The whole \
+					 patch validates before applying through Tern's normal save path. Shell and \
+					 new-block settings affect future blocks; scrollback updates live terminals.",
+				),
+				parameters:  json!({
+					"type": "object",
+					"additionalProperties": false,
+					"properties": { "settings": {
+						"type": "object",
+						"description": "Any leaf setting listed by inspect object=settings. Dotted paths and nested objects are accepted. Unknown names or invalid typed values reject the whole patch.",
+						"additionalProperties": true,
+						"properties": {
+							"appearance": { "type": "string", "enum": ["System","Light","Dark"] },
+							"theme_dark": { "type": "string", "description": "A name from themes." },
+							"theme_light": { "type": "string", "description": "A name from themes." },
+							"follow_omp_themes": { "type": "boolean" },
+							"layout": { "type": "string", "enum": ["Rail","Float","Tiles","Studio"] },
+							"font_size": { "type": "integer", "minimum": stencil_termview::FONT_RANGE.0, "maximum": stencil_termview::FONT_RANGE.1 },
+							"font_family": { "type": "string" },
+							"tabs": { "type": "string", "enum": ["Horizontal","Vertical"] },
+							"tabs_autohide": { "type": "boolean" },
+							"status_bar": { "type": "boolean" },
+							"pane_headers": { "type": "string", "enum": ["Never","Split","Always"] },
+							"confirm_close": { "type": "string", "enum": ["never","running_programs","always"] },
+							"material": { "type": "string", "enum": ["Glass","Clear","Solid"] },
+							"density": { "type": "string", "enum": ["Compact","Islands"] },
+							"opacity": { "type": "integer", "minimum": 0, "maximum": 100 },
+							"blur": { "type": "integer", "minimum": 0, "maximum": crate::settings::MAX_BLUR },
+							"scrollback_lines": { "type": "integer", "minimum": 0 },
+							"shell": { "type": "string" },
+							"agent_command": { "type": "string" },
+							"new_tabs": { "type": "string", "enum": ["Focused","Home"] },
+							"new_blocks": { "type": "string", "enum": ["Shell","Agent"] },
+							"agent_placement": { "type": "string", "enum": ["split","replace_if_alone","new_tab"] },
+							"copy_on_select": { "type": "boolean" }
+						}
+					} }
+				}),
+			},
 		},
-		Tool {
-			name:        "switch_tab",
-			label:       "Switch tab",
-			description: String::from("Activate a tab of the current session."),
-			parameters:  json!({
-				"type": "object",
-				"properties": {
-					"tab": { "type": "string", "description": "1-based position, next, previous, or words of the tab's title." }
-				},
-				"required": ["tab"]
-			}),
+		Builtin {
+			run:  |app, call| actions(app, &call.args).into(),
+			tool: Tool {
+				name:        "actions",
+				label:       "Discover or run actions",
+				description: String::from(
+					"Discover every built-in and registered plugin palette action by id, label and \
+					 group, including currently hidden palette rows and function keybind actions. With \
+					 action, execute its id or exact label through the ordinary handler. An ambiguous \
+					 label needs its id. Query filters discovery by words, not execution.",
+				),
+				parameters:  json!({
+					"type": "object",
+					"properties": {
+						"query": { "type": "string" },
+						"action": { "type": "string" }
+					}
+				}),
+			},
 		},
-		Tool {
-			name:        "read_block",
-			label:       "Read block",
-			description: String::from(
-				"Read what a block shows: a terminal's screen (its last lines, optionally with \
-				 scrollback), a file's text (unsaved edits included), a browser's address and title, \
-				 or what another block is.",
-			),
-			parameters:  json!({
-				"type": "object",
-				"properties": {
-					"block": block,
-					"lines": { "type": "integer", "description": "How many lines from the end (default 60, at most 400)." },
-					"scrollback": { "type": "boolean", "description": "Include the terminal's history above the screen." }
-				}
-			}),
+		Builtin {
+			run:  |app, call| match arg(call, "operation") {
+				"" | "list" => inspect_processes(app, &call.args),
+				"signal" => process_signal(app, &call.args).into(),
+				operation => Answer::err(
+					process_error(
+						"invalid_input",
+						format!("Unknown process operation `{operation}`."),
+						None,
+						None,
+					)
+					.to_string(),
+				)
+				.into(),
+			},
+			tool: Tool {
+				name:        "processes",
+				label:       "Manage processes",
+				description: String::from(
+					"List this machine's processes (PID, name, command and usage) through the cached \
+					 background sampler, or signal one positive PID directly. Remote hosts are not \
+					 targeted. Signal operations report ordinary OS errors; Windows supports only \
+					 terminate and kill. List waits up to 10 seconds for an initial sample.",
+				),
+				parameters:  json!({
+					"type": "object",
+					"properties": {
+						"operation": { "type": "string", "enum": ["list","signal"], "default": "list" },
+						"pid": { "type": "integer", "minimum": 1, "maximum": u32::MAX, "description": "The process id to signal." },
+						"signal": { "type": "string", "enum": ["terminate","kill","interrupt","hangup","stop","continue"] },
+						"rows": { "type": "integer", "minimum": 1, "maximum": 500 },
+						"from": { "type": "integer", "minimum": 1 },
+						"max_chars": { "type": "integer", "minimum": 1, "maximum": 64000 }
+					}
+				}),
+			},
 		},
-		Tool {
-			name:        "send_input",
-			label:       "Type",
-			description: String::from(
-				"Type into a terminal block: keys first (each like ctrl+c, up, enter, tab, escape), \
-				 then text, then Enter when submit is set. With wait_ms, wait for the output (until \
-				 the shell reports the command finished, or the time runs out) and return the \
-				 screen's last lines. Never submit a command that deletes, overwrites, pushes, \
-				 deploys or spends money unless the user asked for exactly that.",
-			),
-			parameters:  json!({
-				"type": "object",
-				"properties": {
-					"block": block,
-					"text": { "type": "string", "description": "Text to type (several lines are pasted)." },
-					"keys": { "type": "array", "items": { "type": "string" }, "description": "Keys to press before the text." },
-					"submit": { "type": "boolean", "description": "Press Enter after the text." },
-					"wait_ms": { "type": "integer", "description": "Wait up to this long for output (0 to 120000)." }
-				}
-			}),
+		Builtin {
+			run:  |app, call| session(app, &call.args).into(),
+			tool: Tool {
+				name:        "session",
+				label:       "Manage sessions",
+				description: String::from(
+					"List, switch, create, rename or close Tern sessions directly, without a picker. A \
+					 session is its numeric id or exact name (default current). Create switches to the \
+					 new session and opens its first tab. Close ends its programs.",
+				),
+				parameters:  json!({
+					"type": "object",
+					"properties": {
+						"operation": { "type": "string", "enum": ["list","switch","create","rename","close"], "default": "list" },
+						"session": { "type": ["string","integer"] },
+						"name": { "type": "string" }
+					}
+				}),
+			},
 		},
-		Tool {
-			name:        "open",
-			label:       "Open",
-			description: String::from(
-				"Open a URL in a browser block, or a file or folder (absolute, ~/…, or relative to \
-				 the focused block's directory; path:line works).",
-			),
-			parameters:  json!({
-				"type": "object",
-				"properties": {
-					"target": { "type": "string", "description": "A URL, a file path or a folder." },
-					"place": { "type": "string", "enum": ["default", "beside", "below", "tab", "pip"], "description": "Where it opens (default: Tern's usual place)." }
-				},
-				"required": ["target"]
-			}),
+		Builtin {
+			run:  arrange,
+			tool: Tool {
+				name:        "arrange",
+				label:       "Arrange tabs",
+				description: String::from(
+					"Rename, recolor, reorder and regroup tabs in one call without opening a picker. \
+					 Blocks move between tabs; tabs left empty close without ending programs. Use ids \
+					 or block specs from the window outline. Empty blocks means rename-only: \
+					 {tabs:[{tab:\"2\", name:\"Logs\", blocks:[]}]}. Focus stays on the same block. \
+					 Unmentioned blocks stay put unless rest is last (a final Other tab).",
+				),
+				parameters:  json!({
+					"type": "object",
+					"properties": {
+						"session": { "type": ["string", "integer"], "description": "Destination session id or name; default current." },
+						"rest": { "type": "string", "enum": ["keep", "last"] },
+						"tabs": { "type": "array", "items": {
+							"type": "object",
+							"properties": {
+								"tab": { "type": ["string", "integer"], "description": "Tab id, or string position/title; otherwise reuse the tab holding most blocks." },
+								"name": { "type": "string" },
+								"color": { "type": "string", "enum": ["red","orange","yellow","green","teal","blue","purple","pink"] },
+								"split": { "type": "string", "enum": ["columns","rows","grid"] },
+								"blocks": { "type": "array", "items": { "type": ["string","integer"] } }
+							},
+							"required": ["blocks"]
+						} }
+					},
+					"required": ["tabs"]
+				}),
+			},
 		},
-		Tool {
-			name:        "new_terminal",
-			label:       "New terminal",
-			description: String::from(
-				"Open a terminal block (the login shell) in a new tab or a split beside the focused \
-				 block; it takes focus. With command, the command is typed into the shell once it is \
-				 ready, so the block stays after it ends; with wait_ms too, the answer waits for its \
-				 output as send_input's does.",
-			),
-			parameters:  json!({
-				"type": "object",
-				"properties": {
-					"command": { "type": "string", "description": "A command line to run in the new shell." },
-					"wait_ms": { "type": "integer", "description": "Wait up to this long for the command's output (0 to 120000)." },
-					"cwd": { "type": "string", "description": "Where it starts (default the focused block's directory)." },
-					"place": { "type": "string", "enum": ["tab", "right", "down"], "description": "Default tab." }
-				}
-			}),
+		Builtin {
+			run:  |app, call| read_block(app, &call.args).into(),
+			tool: Tool {
+				name:        "read_block",
+				label:       "Read block",
+				description: String::from(
+					"Read what a block shows: a terminal's screen (its last lines, optionally with \
+					 scrollback), a file's text (unsaved edits included), a browser's address and \
+					 title, or native git/database/notebook/board/process/profile/screen data.",
+				),
+				parameters:  json!({
+					"type": "object",
+					"properties": {
+						"block": block,
+						"lines": { "type": "integer", "description": "How many text lines (default 60, at most 2000)." },
+						"rows": { "type": "integer", "description": "Native data records (default 25, at most 500)." },
+						"from": { "type": "integer", "description": "First file line, one-based." },
+						"max_chars": { "type": "integer", "description": "Text characters (default 8000, at most 64000)." },
+						"scrollback": { "type": "boolean", "description": "Include the terminal's history above the screen." }
+					}
+				}),
+			},
 		},
-		Tool {
-			name:        "run_command",
-			label:       "Run command",
-			description: String::from(
-				"Run one of Tern's own commands by id (zoom, split_right, split_down, new_git_block, \
-				 new_browser_block, next_layout, theme, preferences, files, find, …). An unknown id \
-				 answers with every id available now.",
-			),
-			parameters:  json!({
-				"type": "object",
-				"properties": { "command": { "type": "string" } },
-				"required": ["command"]
-			}),
+		Builtin {
+			run:  |app, call| send_input(app, &call.args),
+			tool: Tool {
+				name:        "send_input",
+				label:       "Type",
+				description: String::from(
+					"Type into a terminal block: keys first (each like ctrl+c, up, enter, tab, \
+					 escape), then text, then Enter when submit is set. With wait_ms, wait for the \
+					 output (until the shell reports the command finished, or the time runs out) and \
+					 return the screen's last lines.",
+				),
+				parameters:  json!({
+					"type": "object",
+					"properties": {
+						"block": block,
+						"text": { "type": "string", "description": "Text to type (several lines are pasted)." },
+						"keys": { "type": "array", "items": { "type": "string" }, "description": "Keys to press before the text." },
+						"submit": { "type": "boolean", "description": "Press Enter after the text." },
+						"wait_ms": { "type": "integer", "description": "Wait up to this long for output (0 to 120000)." }
+					}
+				}),
+			},
 		},
+		Builtin {
+			run:  |app, call| run_command(app, arg(call, "command")).into(),
+			tool: Tool {
+				name:        "run_command",
+				label:       "Run command",
+				description: String::from(
+					"Run one of Tern's own commands by id (zoom, split_right, split_down, \
+					 new_git_block, new_browser_block, next_layout, preferences, files, find, …). \
+					 Commands use Tern's ordinary handlers; closing directly ends the target as the \
+					 window plugin API does. An unknown id answers with every command id.",
+				),
+				parameters:  json!({
+					"type": "object",
+					"properties": { "command": { "type": "string" } },
+					"required": ["command"]
+				}),
+			},
+		},
+		Builtin { tool: super::lua::definition(), run: super::lua::run },
 	]
 }
 
-/// A terminal tool call waiting: `send_input` for its output, or
-/// `new_terminal` for its shell's prompt, to type its command.
+/// A terminal tool call waiting for command output.
 #[derive(Clone, Debug)]
 pub struct Wait {
 	/// The terminal block.
 	pane:     u64,
 	/// When the input went in.
 	started:  Instant,
-	/// When the answer comes regardless (or, while `typing`, when the
-	/// command is typed regardless).
+	/// When the answer comes regardless.
 	deadline: Instant,
-	/// How the wait ends early: when the shell reports commands, a newer
-	/// last command than the one before the submit.
+	/// How the wait ends early: the identity of a newly started command.
 	settle:   Settle,
-	/// A new terminal's command, typed once its shell shows its prompt,
-	/// and how long to wait for its output then.
-	typing:   Option<(String, Duration)>,
 }
 
 /// How a [`Wait`] may end before its deadline.
@@ -246,9 +361,9 @@ pub struct Wait {
 enum Settle {
 	/// Only at the deadline (no submit, or a shell that reports nothing).
 	Deadline,
-	/// Once the shell reports a command finished other than this last one
-	/// (`None`: none finished yet).
-	Finished(Option<(String, i32, Duration)>),
+	/// Once a command started after submission has finished. A predecessor
+	/// already running when input was sent cannot satisfy this identity.
+	Finished(u64),
 }
 
 /// What a tool call does now.
@@ -256,7 +371,47 @@ pub enum Outcome {
 	/// Its answer.
 	Now(Answer),
 	/// It waits for a terminal's output ([`finish`]).
-	Wait(Wait),
+	Wait(Pending),
+}
+
+/// A host tool waiting for terminal output, a Lua coroutine or a process
+/// sample.
+pub enum Pending {
+	/// A terminal's command output.
+	Term(Wait),
+	/// A sliced Lua call.
+	Lua(super::lua::LuaCall),
+	/// The process monitor's first snapshot.
+	Processes(ProcessWait),
+}
+
+impl Pending {
+	/// Advances a pending tool until it can answer.
+	pub fn step(&mut self, app: &mut Tern, now: Instant) -> Option<Answer> {
+		match self {
+			Self::Term(wait) => finish(app, wait, now),
+			Self::Lua(call) => super::lua::step(app, call, now),
+			Self::Processes(wait) => wait.step(app, now),
+		}
+	}
+
+	/// The next poll needed for this tool.
+	pub fn due(&self, app: &Tern, now: Instant) -> bool {
+		match self {
+			Self::Term(wait) => finish(app, wait, now).is_some(),
+			Self::Lua(call) => call.due(now),
+			Self::Processes(wait) => wait.due(now),
+		}
+	}
+
+	/// The next driver slice, process poll or terminal deadline.
+	pub fn deadline(&self) -> Instant {
+		match self {
+			Self::Term(wait) => deadline(wait),
+			Self::Lua(call) => call.next(),
+			Self::Processes(wait) => wait.deadline(),
+		}
+	}
 }
 
 impl From<Answer> for Outcome {
@@ -267,78 +422,15 @@ impl From<Answer> for Outcome {
 
 /// Runs `call` in the window.
 pub fn run(app: &mut Tern, call: &Call) -> Outcome {
-	let args = &call.args;
-	let text = |key: &str| {
-		args
-			.get(key)
-			.and_then(Value::as_str)
-			.map(str::trim)
-			.unwrap_or_default()
-	};
-	let outcome = match call.name.as_str() {
-		"tern_state" => Answer::ok(state(
-			app,
-			args
-				.get("all_sessions")
-				.and_then(Value::as_bool)
-				.unwrap_or(false),
-		))
-		.into(),
-		"focus_block" => focus_block(app, text("block")).into(),
-		"switch_tab" => switch_tab(app, text("tab")).into(),
-		"read_block" => read_block(app, args).into(),
-		"send_input" => send_input(app, args),
-		"open" => open(app, text("target"), text("place")).into(),
-		"new_terminal" => new_terminal(app, args),
-		"run_command" => run_command(app, text("command")).into(),
-		name => Answer::err(format!("Tern has no tool `{name}`")).into(),
-	};
+	let outcome = BUILTINS
+		.iter()
+		.find(|builtin| builtin.tool.name == call.name)
+		.map_or_else(
+			|| Answer::err(format!("Tern has no tool `{}`", call.name)).into(),
+			|builtin| (builtin.run)(app, call),
+		);
 	app.render();
 	outcome
-}
-
-/// Moves `wait` on at `now`: types a new terminal's command once its shell
-/// shows its prompt (or at the deadline), then answers as [`finish`] does.
-pub fn step(app: &mut Tern, wait: &mut Wait, now: Instant) -> Option<Answer> {
-	let Some((command, then)) = wait.typing.take() else {
-		return finish(app, wait, now);
-	};
-	let Some(pane) = app.session.pane(wait.pane) else {
-		return Some(Answer::err(format!("block {} closed", wait.pane)));
-	};
-	if !pane.at_prompt() && now < wait.deadline {
-		wait.typing = Some((command, then));
-		return None;
-	}
-	wait.settle = if pane.cwd_reported {
-		Settle::Finished(last_of(pane))
-	} else {
-		Settle::Deadline
-	};
-	let Some(term) = app
-		.session
-		.pane_mut(wait.pane)
-		.filter(|p| p.alive())
-		.and_then(|p| p.term.as_mut())
-	else {
-		return Some(Answer::err(format!("block {}'s shell did not start", wait.pane)));
-	};
-	term.write(format!("{command}\r").as_bytes());
-	if then.is_zero() {
-		return Some(Answer::ok(format!("Opened terminal block {} running `{command}`.", wait.pane)));
-	}
-	wait.started = now;
-	wait.deadline = now + then;
-	None
-}
-
-/// Whether [`step`] has something to do at `now` (the `carly tool` world
-/// command polls it).
-pub fn due(app: &Tern, wait: &Wait, now: Instant) -> bool {
-	match &wait.typing {
-		Some(_) => now >= wait.deadline || app.session.pane(wait.pane).is_none_or(Pane::at_prompt),
-		None => finish(app, wait, now).is_some(),
-	}
 }
 
 /// The answer to `wait` once it is due at `now`: the shell finished the
@@ -350,7 +442,7 @@ pub fn finish(app: &Tern, wait: &Wait, now: Instant) -> Option<Answer> {
 	let finished = match &wait.settle {
 		Settle::Deadline => false,
 		Settle::Finished(before) => {
-			pane.running.is_none() && last_of(pane) != *before && now >= wait.started + MIN_SETTLE
+			command_finished(pane, *before) && now >= wait.started + MIN_SETTLE
 		},
 	};
 	if !finished && now < wait.deadline {
@@ -378,6 +470,25 @@ pub fn finish(app: &Tern, wait: &Wait, now: Instant) -> Option<Answer> {
 	Some(Answer::ok(out.trim_end().to_owned()))
 }
 
+/// Waits for a pane's current command or the requested output deadline.
+pub fn settle(app: &Tern, pane: u64, ms: u64) -> Result<Wait, String> {
+	let block = app
+		.session
+		.pane(pane)
+		.ok_or_else(|| format!("block {pane} closed"))?;
+	let started = Instant::now();
+	Ok(Wait {
+		pane,
+		started,
+		deadline: started + Duration::from_millis(ms).min(MAX_WAIT),
+		settle: if block.running.is_some() && block.command_generation > 0 {
+			Settle::Finished(block.command_generation - 1)
+		} else {
+			Settle::Deadline
+		},
+	})
+}
+
 /// When `wait` is due at the latest.
 pub const fn deadline(wait: &Wait) -> Instant {
 	wait.deadline
@@ -385,7 +496,8 @@ pub const fn deadline(wait: &Wait) -> Instant {
 
 /// The context a request carries: the time, where the user is, and the
 /// block they were looking at (`target`) with the end of its screen.
-pub fn context(app: &Tern, target: Option<u64>) -> String {
+pub fn context(app: &mut Tern, target: Option<u64>) -> String {
+	let plugin_context = crate::plugins::carly_context(app);
 	let s = &app.session;
 	let mut out = String::new();
 	let now = jiff::Zoned::now();
@@ -406,21 +518,105 @@ pub fn context(app: &Tern, target: Option<u64>) -> String {
 			s.tab_title(&s.tabs[s.active])
 		);
 	}
+	out.push_str("Window outline:\n");
+	outline(app, &mut out);
 	let Some(pane) = target.and_then(|id| s.pane(id)) else {
 		out.push_str("Looking at: no block");
+		out.push_str(&plugin_context);
 		return out;
 	};
 	let _ = writeln!(out, "Looking at: {}", describe(app, pane));
-	if let Some(tail) = screen_tail(pane, CONTEXT_LINES, false) {
-		let tail: Vec<String> = tail
-			.lines()
-			.map(|line| line.chars().take(CONTEXT_LINE_CHARS).collect())
-			.collect();
-		let _ = write!(out, "Its screen ends with:\n```\n{}\n```", tail.join("\n"));
-	} else if let Some(f) = pane.file() {
-		let _ = write!(out, "File: {}", display_path(&f.file.path));
+	let caps = super::super::read::Caps {
+		lines: 15,
+		rows: 8,
+		chars: 1500,
+		scrollback: false,
+		..super::super::read::Caps::default()
+	};
+	if let Some(value) = super::super::read::read(app, pane.id, &caps) {
+		let text = super::super::read::text(super::super::read::kind(pane), &value, caps.chars);
+		let _ = write!(out, "What it shows:\n```\n{text}\n```");
 	}
+	out.push_str(&plugin_context);
 	out.trim_end().to_owned()
+}
+
+fn outline(app: &Tern, out: &mut String) {
+	let s = &app.session;
+	let mut lines = 0;
+	let mut emit = |line: String| {
+		if lines == 40 {
+			out.push_str("…\n");
+			return false;
+		}
+		lines += 1;
+		for c in line.chars().take(240) {
+			out.push(c);
+		}
+		out.push('\n');
+		true
+	};
+	for space in &s.spaces {
+		if !emit(format!(
+			"Session \"{}\"{}",
+			space.name,
+			if space.id == s.space {
+				" (current)"
+			} else {
+				""
+			}
+		)) {
+			return;
+		}
+		for index in s.space_tabs(space.id) {
+			let tab = &s.tabs[index];
+			if !emit(format!(
+				"  Tab {} [{}] \"{}\"{}{}",
+				s.tab_number(tab.id).unwrap_or_default(),
+				tab.id,
+				s.tab_title(tab),
+				if index == s.active && tab.space == s.space {
+					" (active)"
+				} else {
+					""
+				},
+				tab.color
+					.map_or(String::new(), |c| format!(" ({})", c.key()))
+			)) {
+				return;
+			}
+			if let Some(layout) = s.tree(tab.id) {
+				let mut line = format!("    Tree: {}", layout.root.outline());
+				for float in layout.floats {
+					let _ = write!(
+						line,
+						"; {} floats over {} ({})",
+						float.pane,
+						float.over,
+						crate::plugins::cx::layout_ext::corner_name(float.corner)
+					);
+				}
+				if !emit(line) {
+					return;
+				}
+			}
+			for id in tab.blocks() {
+				if let Some(pane) = s.pane(id) {
+					if !emit(format!(
+						"    {}{}",
+						describe(app, pane),
+						if Some(id) == s.focus_id() {
+							" ← focused"
+						} else {
+							""
+						}
+					)) {
+						return;
+					}
+				}
+			}
+		}
+	}
 }
 
 /// One line saying what block `pane` is: id, kind, title, directory and
@@ -443,7 +639,7 @@ pub fn describe(app: &Tern, pane: &Pane) -> String {
 		Body::Git(g) => {
 			let _ = write!(out, " · {}", display_path(&g.root));
 		},
-		_ => {
+		Body::Program if pane.plugin.is_none() => {
 			let _ = write!(out, " · {}", display_path(&pane.cwd));
 			if let Some(run) = pane.running.as_ref().filter(|r| !r.line.is_empty()) {
 				let _ = write!(out, " · running `{}`", run.line);
@@ -456,6 +652,9 @@ pub fn describe(app: &Tern, pane: &Pane) -> String {
 			if let Some(error) = &pane.error {
 				let _ = write!(out, " · could not start: {error}");
 			}
+		},
+		_ => {
+			let _ = write!(out, " · {}", display_path(&pane.cwd));
 		},
 	}
 	if app.session.is_pip(pane.id) {
@@ -485,116 +684,248 @@ const fn kind(pane: &Pane) -> &'static str {
 	}
 }
 
-/// `tern_state`: the current session's tabs and blocks (every session's
-/// with `all`).
-fn state(app: &Tern, all: bool) -> String {
+/// A bounded page of high-level objects.
+fn page(mut values: impl Iterator<Item = Value>, caps: &super::super::read::Caps) -> Value {
+	let from = caps.from.unwrap_or(1).saturating_sub(1);
+	let skipped = values.by_ref().take(from).count();
+	let rows: Vec<_> = values.by_ref().take(caps.rows).collect();
+	let more = values.count();
+	let total = skipped + rows.len() + more;
+	json!({ "rows": rows, "first": skipped + 1, "total": total, "more": more })
+}
+
+/// Session metadata is independent of which tab is visible.
+fn sessions(app: &Tern, caps: &super::super::read::Caps) -> Value {
+	crate::plugins::cx::places::sessions(app, caps)
+}
+
+/// Structured object inspection reuses the shared typed block reader.
+fn inspect(app: &mut Tern, args: &Value) -> Answer {
+	let caps = super::super::read::Caps::clamp(args);
+	let object = args
+		.get("object")
+		.and_then(Value::as_str)
+		.unwrap_or("window");
+	if object == "block" {
+		let id = match resolve(app, args.get("block").and_then(Value::as_str).unwrap_or("")) {
+			Ok(id) => id,
+			Err(answer) => return answer,
+		};
+		return super::super::read::read(app, id, &caps)
+			.map_or_else(|| Answer::err(format!("block {id} is gone")), json_answer);
+	}
+	if object == "settings" {
+		return preferences(app).map_or_else(Answer::err, json_answer);
+	}
+	let all = args
+		.get("all_sessions")
+		.and_then(Value::as_bool)
+		.unwrap_or(false);
 	let s = &app.session;
-	let focus = s.focus_id();
-	let mut out = String::new();
-	for space in &s.spaces {
-		let current = space.id == s.space;
-		let tabs = s.space_tabs(space.id);
-		if !current && !all {
-			continue;
-		}
-		let _ = writeln!(
-			out,
-			"Session \"{}\"{} — {} tab{}",
-			space.name,
-			if current { " (current)" } else { "" },
-			tabs.len(),
-			if tabs.len() == 1 { "" } else { "s" }
-		);
-		for (n, &index) in tabs.iter().enumerate() {
-			let tab = &s.tabs[index];
-			let active = current && index == s.active;
-			let _ = writeln!(
-				out,
-				"Tab {} \"{}\"{}",
-				n + 1,
-				s.tab_title(tab),
-				if active { " (active)" } else { "" }
-			);
-			for id in tab.blocks() {
-				let Some(pane) = s.pane(id) else {
-					continue;
-				};
-				let mark = if Some(id) == focus && active {
-					" ← focused"
-				} else {
-					""
-				};
-				let _ = writeln!(out, "  {}{mark}", describe(app, pane));
-			}
-		}
+	let tabs = || {
+		page(
+			s.tabs
+				.iter()
+				.enumerate()
+				.filter(|(_, tab)| all || tab.space == s.space)
+				.map(|(index, tab)| {
+					json!({
+						"id": tab.id, "session": tab.space, "host": hosts::host_of(tab.id),
+						"position": s.tab_number(tab.id), "title": s.tab_title(tab), "name": tab.name,
+						"color": tab.color.map(|color| color.key()), "active": index == s.active,
+						"focused": tab.focus, "zoomed": tab.zoomed, "layout": tab.root,
+						"floating": tab.pips, "panes": tab.blocks(), "visible": tab.visible(),
+					})
+				}),
+			&caps,
+		)
+	};
+	let panes = || {
+		page(
+			s.panes
+				.iter()
+				.filter(|pane| {
+					s.pane_space(pane.id)
+						.is_some_and(|space| all || space == s.space)
+				})
+				.map(|pane| crate::plugins::cx::agents::pane_info(app, pane)),
+			&caps,
+		)
+	};
+	let host_list = || crate::plugins::cx::places::host_list(app, &caps);
+	json_answer(match object {
+		"window" => json!({
+			"current_session": s.space, "active_tab": s.tab().map(|tab| tab.id),
+			"focused_pane": s.focus_id(), "sessions": sessions(app, &caps),
+			"hosts": host_list(), "tabs": tabs(), "panes": panes(),
+			"processes": super::super::procs::state(app),
+		}),
+		"sessions" => sessions(app, &caps),
+		"hosts" => host_list(),
+		"tabs" => tabs(),
+		"panes" => panes(),
+		"agents" => {
+			crate::plugins::cx::agents::inspect(app, &caps, crate::plugins::cx::agents::AgentScope {
+				all_sessions: all,
+			})
+		},
+		_ => return Answer::err(format!("Unknown inspect object `{object}`.")),
+	})
+}
+
+fn json_answer(value: Value) -> Answer {
+	Answer::ok(value.to_string())
+}
+
+fn preferences(app: &Tern) -> Result<Value, String> {
+	let mut settings = crate::plugins::cx::settings::list_all(&app.session.settings)?;
+	let settings = settings
+		.as_object_mut()
+		.ok_or("settings must serialize as an object")?;
+	if let Some(theme) = settings.remove("theme") {
+		settings.insert(String::from("appearance"), theme);
 	}
-	let others: Vec<String> = s
-		.spaces
-		.iter()
-		.filter(|x| x.id != s.space)
-		.map(|x| format!("\"{}\" ({} tabs)", x.name, s.space_tabs(x.id).len()))
-		.collect();
-	if !all && !others.is_empty() {
-		let _ = writeln!(out, "Other sessions: {}", others.join(", "));
+	Ok(json!({
+		"settings": settings,
+		"themes": app.session.themes.iter().map(|theme| theme.name.as_str()).collect::<Vec<_>>(),
+		"ephemeral": app.session.ephemeral(),
+	}))
+}
+
+fn configure(app: &mut Tern, args: &Value) -> Answer {
+	match crate::plugins::cx::settings::configure(app, args) {
+		Ok(()) => preferences(app).map_or_else(Answer::err, json_answer),
+		Err(error) => Answer::err(error),
 	}
-	out.trim_end().to_owned()
+}
+
+fn actions(app: &mut Tern, args: &Value) -> Answer {
+	use crate::plugins::cx::actions;
+	if let Some(action) = args.get("action").and_then(Value::as_str) {
+		return match actions::run(app, action) {
+			Ok(message) => Answer::ok(message),
+			Err(message) => Answer::err(message),
+		};
+	}
+	let query = args
+		.get("query")
+		.and_then(Value::as_str)
+		.unwrap_or("")
+		.to_lowercase();
+	let rows = actions::rows(app)
+		.into_iter()
+		.filter(|row| actions::matches(row, &query))
+		.collect::<Vec<_>>();
+	json_answer(json!({ "actions": rows }))
+}
+
+fn session(app: &mut Tern, args: &Value) -> Answer {
+	crate::plugins::cx::places::session(app, args).map_or_else(Answer::err, json_answer)
 }
 
 /// The block `spec` names (empty: the focused one).
 fn resolve(app: &Tern, spec: &str) -> Result<u64, Answer> {
 	let spec = if spec.is_empty() { "@focused" } else { spec };
 	app.session.resolve(spec).ok_or_else(|| {
-		Answer::err(format!("No block is called `{spec}`. tern_state lists the blocks."))
+		Answer::err(format!("No block is called `{spec}`. Inspect panes or use cx.session:panes()."))
 	})
 }
 
-/// `focus_block`.
-fn focus_block(app: &mut Tern, spec: &str) -> Answer {
-	let id = match resolve(app, spec) {
-		Ok(id) => id,
-		Err(answer) => return answer,
+/// The direct grouping tool and the Lua API use the same Rust arrangement
+/// operation.
+fn arrange(app: &mut Tern, call: &Call) -> Outcome {
+	let spec = match arrange_spec(&app.session, &call.args) {
+		Ok(spec) => spec,
+		Err(why) => return Answer::err(why).into(),
 	};
-	app.session.focus(id);
-	let Some(pane) = app.session.pane(id) else {
-		return Answer::err(format!("block {id} is gone"));
+	let caller = Caller::Carly {
+		origin: call.origin,
+		turn:   app
+			.carly
+			.agent
+			.as_ref()
+			.map_or(0, stencil_carly::Agent::turn),
 	};
-	Answer::ok(format!("Focused {}.", describe(app, pane)))
+	layout_ext::begin(app, &caller);
+	match app.session.arrange(&spec) {
+		Ok(_) => {
+			let mut answer = String::from("Window outline:\n");
+			outline(app, &mut answer);
+			Answer::ok(answer.trim_end()).into()
+		},
+		Err(why) => Answer::err(why).into(),
+	}
 }
 
-/// `switch_tab`.
-fn switch_tab(app: &mut Tern, spec: &str) -> Answer {
-	let s = &mut app.session;
-	let tabs = s.space_tabs(s.space);
-	match spec.to_lowercase().as_str() {
-		"next" => s.cycle_tab(1),
-		"previous" | "prev" => s.cycle_tab(-1),
-		word => {
-			let nth = match word.parse::<usize>() {
-				Ok(n) if (1..=tabs.len()).contains(&n) => n - 1,
-				Ok(_) => return Answer::err(format!("The session has {} tabs.", tabs.len())),
-				Err(_) => {
-					let found = tabs
-						.iter()
-						.position(|&i| s.tab_title(&s.tabs[i]).to_lowercase().contains(word));
-					match found {
-						Some(nth) => nth,
-						None => return Answer::err(format!("No tab's title holds `{spec}`.")),
-					}
-				},
-			};
-			s.select_space_tab(nth);
-		},
+fn arrange_spec(s: &Session, args: &Value) -> Result<Arrange, String> {
+	let session = match args.get("session") {
+		None | Some(Value::Null) => None,
+		Some(Value::String(spec)) => Some(
+			s.find_space(spec)
+				.ok_or_else(|| format!("unknown session `{spec}`"))?,
+		),
+		Some(value) => Some(value.as_u64().ok_or("session must be an id or name")?),
+	};
+	let space = session.unwrap_or(s.space);
+	let rest = match args.get("rest").and_then(Value::as_str) {
+		None | Some("keep") => Rest::Keep,
+		Some("last") => Rest::Last,
+		Some(name) => return Err(format!("unknown rest `{name}` (keep or last)")),
+	};
+	let groups = args
+		.get("tabs")
+		.and_then(Value::as_array)
+		.ok_or("tabs must be an array")?;
+	let mut tabs = Vec::with_capacity(groups.len());
+	for group in groups {
+		let tab = match group.get("tab") {
+			None | Some(Value::Null) => None,
+			Some(Value::String(spec)) => Some(
+				s.find_tab(spec, space)
+					.ok_or_else(|| format!("unknown tab `{spec}`"))?,
+			),
+			Some(value) => Some(value.as_u64().ok_or("tab must be an id or tab spec")?),
+		};
+		let values = group
+			.get("blocks")
+			.and_then(Value::as_array)
+			.ok_or("blocks must be an array")?;
+		let mut blocks = Vec::with_capacity(values.len());
+		for value in values {
+			blocks.push(match value {
+				Value::String(spec) => s
+					.resolve(spec)
+					.ok_or_else(|| format!("unknown block `{spec}`"))?,
+				value => value
+					.as_u64()
+					.ok_or("blocks must contain ids or block specs")?,
+			});
+		}
+		let name = group
+			.get("name")
+			.map(|v| v.as_str().map(str::to_owned).ok_or("name must be a string"))
+			.transpose()?;
+		let color = group
+			.get("color")
+			.map(|v| {
+				v.as_str()
+					.ok_or("color must be a string")
+					.map_err(str::to_owned)
+					.and_then(layout_ext::parse_color)
+			})
+			.transpose()?;
+		let split = group
+			.get("split")
+			.map(|v| {
+				v.as_str()
+					.ok_or("split must be a string")
+					.map_err(str::to_owned)
+					.and_then(layout_ext::grouping)
+			})
+			.transpose()?;
+		tabs.push(TabGroup { tab, name, color, blocks, split });
 	}
-	let s = &app.session;
-	let at = s
-		.space_tabs(s.space)
-		.iter()
-		.position(|&i| i == s.active)
-		.map_or(0, |n| n + 1);
-	match s.tab() {
-		Some(tab) => Answer::ok(format!("Tab {at} \"{}\" is active.", s.tab_title(tab))),
-		None => Answer::err("The session has no tabs."),
-	}
+	Ok(Arrange { session, tabs, rest })
 }
 
 /// `read_block`.
@@ -608,35 +939,19 @@ fn read_block(app: &Tern, args: &Value) -> Answer {
 		Ok(id) => id,
 		Err(answer) => return answer,
 	};
-	let Some(pane) = app.session.pane(id) else {
-		return Answer::err(format!("block {id} is gone"));
-	};
-	let lines = args
-		.get("lines")
-		.and_then(Value::as_u64)
-		.map_or(READ_LINES, |n| (n as usize).clamp(1, MAX_READ_LINES));
-	let scrollback = args
+	let mut caps = super::super::read::Caps::clamp(args);
+	caps.scrollback = args
 		.get("scrollback")
 		.and_then(Value::as_bool)
 		.unwrap_or(false);
-	let mut out = describe(app, pane);
-	out.push('\n');
-	if let Some(tail) = screen_tail(pane, lines, scrollback) {
-		out.push_str(&tail);
-	} else if pane.file().is_some() {
-		match file::text(app, id) {
-			Some(text) => out.push_str(&tail_of(&text, lines)),
-			None => out.push_str("(the file is not shown as text)"),
-		}
-	} else if let Some(page) = pane.page() {
-		let _ = write!(out, "Address: {}\nTitle: {}", page.url, page.title);
-		if let Some(error) = &page.error {
-			let _ = write!(out, "\nError: {error}");
-		}
-	} else {
-		out.push_str("(this block has no text to read)");
-	}
-	Answer::ok(out.trim_end().to_owned())
+	let Some(value) = super::super::read::read(app, id, &caps) else {
+		return Answer::err(format!("block {id} is gone"));
+	};
+	Answer::ok(super::super::read::text(
+		value["kind"].as_str().unwrap_or_default(),
+		&value,
+		caps.chars,
+	))
 }
 
 /// `send_input`.
@@ -669,8 +984,8 @@ fn send_input(app: &mut Tern, args: &Value) -> Outcome {
 		return Answer::err(format!("block {id} is gone")).into();
 	};
 	let label = describe(app, pane);
-	let settle = if submit && pane.cwd_reported {
-		Settle::Finished(last_of(pane))
+	let settle = if submit {
+		Settle::Finished(pane.command_generation)
 	} else {
 		Settle::Deadline
 	};
@@ -697,87 +1012,7 @@ fn send_input(app: &mut Tern, args: &Value) -> Outcome {
 		return Answer::ok(format!("Typed into {label}.")).into();
 	}
 	let started = Instant::now();
-	Outcome::Wait(Wait { pane: id, started, deadline: started + wait, settle, typing: None })
-}
-
-/// `open`.
-fn open(app: &mut Tern, target: &str, place: &str) -> Answer {
-	if target.is_empty() {
-		return Answer::err("open needs a target");
-	}
-	let focus = app.session.focus_id();
-	let local = focus.is_none_or(|id| hosts::host_of(id) == hosts::LOCAL);
-	let path = file::file_url(target).or_else(|| match focus {
-		Some(id) => file::link_path(app, id, target),
-		None => Path::new(target)
-			.is_absolute()
-			.then(|| (PathBuf::from(target), None, None)),
-	});
-	if let Some((path, line, col)) = path.filter(|(p, ..)| !local || !p.is_dir()) {
-		let how = match place {
-			"beside" | "pip" => Where::Beside,
-			"below" => Where::Below,
-			"tab" => Where::Tab,
-			_ => Where::Default,
-		};
-		let host = focus.map_or(hosts::LOCAL, hosts::host_of);
-		let shown = display_path(&path);
-		file::open(app, Open { file: FileRef { host, path }, line, col, how });
-		return Answer::ok(format!("Opened {shown}."));
-	}
-	if super::super::browser::is_web(target) || target.contains("://") {
-		let id = match place {
-			"beside" => Some(app.session.new_browser(target)),
-			"tab" => Some(app.session.new_browser_tab(target)),
-			"pip" => app.session.new_browser_pip(target),
-			_ => {
-				app.open_url(focus.unwrap_or_default(), target, stencil_ui::Modifiers::default());
-				return Answer::ok(format!("Opened {target}."));
-			},
-		};
-		return match id {
-			Some(id) => Answer::ok(format!("Opened {target} in browser block {id}.")),
-			None => Answer::err("No tab to open it in."),
-		};
-	}
-	app.open_url(focus.unwrap_or_default(), target, stencil_ui::Modifiers::default());
-	Answer::ok(format!("Opened {target}."))
-}
-
-/// `new_terminal`: a shell, with the command typed into it once it shows
-/// its prompt, so the block stays when the command ends.
-fn new_terminal(app: &mut Tern, args: &Value) -> Outcome {
-	let text = |key: &str| {
-		args
-			.get(key)
-			.and_then(Value::as_str)
-			.map(str::trim)
-			.filter(|t| !t.is_empty())
-	};
-	let cwd = text("cwd").map(|cwd| match cwd.strip_prefix("~/") {
-		Some(rest) => crate::session::home_dir().join(rest),
-		None => PathBuf::from(cwd),
-	});
-	let launch = Launch { cwd, command: None, block: None };
-	let id = match (text("place"), app.session.focus_id()) {
-		(Some("right"), Some(focus)) => app.session.split_at(focus, Dir::Right, launch),
-		(Some("down"), Some(focus)) => app.session.split_at(focus, Dir::Down, launch),
-		_ => app.session.new_tab_with(launch),
-	};
-	let Some(id) = id else {
-		return Answer::err("Tern could not open a terminal here.").into();
-	};
-	let Some(command) = text("command") else {
-		return Answer::ok(format!("Opened terminal block {id}.")).into();
-	};
-	let started = Instant::now();
-	Outcome::Wait(Wait {
-		pane: id,
-		started,
-		deadline: started + PROMPT_WAIT,
-		settle: Settle::Deadline,
-		typing: Some((command.to_owned(), wait_of(args))),
-	})
+	Outcome::Wait(Pending::Term(Wait { pane: id, started, deadline: started + wait, settle }))
 }
 
 /// A call's `wait_ms`, at most [`MAX_WAIT`] (none: zero).
@@ -790,17 +1025,10 @@ fn wait_of(args: &Value) -> Duration {
 
 /// `run_command`.
 fn run_command(app: &mut Tern, id: &str) -> Answer {
-	let allowed = |c: &Command| !c.danger() && !FORBIDDEN.contains(c) && c.available(app);
-	if let Some(command) = Command::from_id(id).filter(allowed) {
-		command.run(app);
-		return Answer::ok(format!("Ran {}.", command.label()));
+	match crate::plugins::cx::actions::run_command(app, id) {
+		Ok(message) => Answer::ok(message),
+		Err(message) => Answer::err(message),
 	}
-	let ids: Vec<String> = Command::ALL
-		.into_iter()
-		.filter(allowed)
-		.map(|c| format!("{} ({})", c.id(), c.label()))
-		.collect();
-	Answer::err(format!("`{id}` is not a command Carly can run. Available: {}", ids.join(", ")))
 }
 
 /// The last `lines` lines of `pane`'s terminal (its exited program's, once
@@ -808,7 +1036,12 @@ fn run_command(app: &mut Tern, id: &str) -> Answer {
 /// without one.
 fn screen_tail(pane: &Pane, lines: usize, scrollback: bool) -> Option<String> {
 	let term = pane.term.as_ref().or(pane.ended.as_ref())?;
-	Some(tail_of(&term.screen().capture(CaptureFormat::Text, scrollback), lines))
+	Some(tail_of(
+		&term
+			.screen()
+			.capture(CaptureFormat::Text, stencil_term::Capture { scrollback, surfaces: true }),
+		lines,
+	))
 }
 
 /// The last `lines` lines of `text`, a note of how many came before.
@@ -823,17 +1056,237 @@ fn tail_of(text: &str, lines: usize) -> String {
 	out
 }
 
-/// What identifies `pane`'s last finished command.
-fn last_of(pane: &Pane) -> Option<(String, i32, Duration)> {
-	pane
-		.last
-		.as_ref()
-		.map(|Finished { line, status, took }| (line.clone(), *status, *took))
+/// A completion belongs to this submission only if its start came later.
+fn command_finished(pane: &Pane, before: u64) -> bool {
+	pane.running.is_none() && pane.finished_generation.is_some_and(|id| id > before)
 }
 
 #[cfg(test)]
 mod tests {
+	use std::path::PathBuf;
+
 	use super::*;
+
+	fn command_app() -> Tern {
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			confirm_close: crate::settings::ConfirmClose::Never,
+			..Default::default()
+		};
+		Tern::new(Session::new(settings, std::env::temp_dir(), true))
+	}
+
+	#[test]
+	fn picker_commands_use_the_ordinary_command_handler() {
+		for command in [Command::Rename, Command::RenameSession] {
+			let mut ordinary = command_app();
+			let mut carly = command_app();
+			command.run(&mut ordinary);
+			let answer = run_command(&mut carly, command.id());
+			assert!(!answer.error, "{}: {}", command.id(), answer.text);
+			assert!(super::super::super::menus::editing(&ordinary));
+			assert_eq!(
+				super::super::super::menus::editing(&carly),
+				super::super::super::menus::editing(&ordinary),
+				"{} opens the same rename field",
+				command.id()
+			);
+		}
+	}
+
+	#[test]
+	fn close_commands_match_ordinary_immediate_close_results() {
+		for command in [Command::ClosePane, Command::CloseTab, Command::CloseSession] {
+			let mut ordinary = command_app();
+			let mut carly = command_app();
+			let ordinary_target = ordinary.session.focus_id().unwrap();
+			let carly_target = carly.session.focus_id().unwrap();
+			command.run(&mut ordinary);
+			let answer = run_command(&mut carly, command.id());
+			assert!(!answer.error, "{}: {}", command.id(), answer.text);
+			assert!(ordinary.session.pane(ordinary_target).is_none());
+			assert_eq!(
+				carly.session.pane(carly_target).is_none(),
+				ordinary.session.pane(ordinary_target).is_none(),
+				"{} closes the same target",
+				command.id()
+			);
+			assert_eq!(carly.session.tabs.len(), ordinary.session.tabs.len());
+		}
+	}
+
+	#[test]
+	fn close_commands_do_not_request_interactive_confirmation() {
+		for command in [Command::ClosePane, Command::CloseTab, Command::CloseSession] {
+			let mut app = command_app();
+			app.session.settings.confirm_close = crate::settings::ConfirmClose::Always;
+			let target = app.session.focus_id().unwrap();
+			let answer = run_command(&mut app, command.id());
+			assert!(!answer.error, "{}: {}", command.id(), answer.text);
+			assert!(app.session.pane(target).is_none(), "{}", command.id());
+			assert!(app.session.tabs.is_empty(), "{}", command.id());
+		}
+	}
+
+	#[test]
+	fn unknown_command_lists_every_builtin_without_filtering() {
+		let answer = run_command(&mut command_app(), "not_a_command");
+		assert!(answer.error);
+		assert!(answer.text.starts_with("Unknown command `not_a_command`."));
+		for command in Command::ALL {
+			assert!(answer.text.contains(command.id()), "{}", command.id());
+		}
+	}
+
+	#[test]
+	fn terminal_input_targets_a_non_focused_pane() {
+		use std::sync::Arc;
+
+		use parking_lot::Mutex;
+
+		struct Input(Arc<Mutex<Vec<u8>>>);
+
+		impl stencil_term::Link for Input {
+			fn write(&mut self, bytes: &[u8]) {
+				self.0.lock().extend_from_slice(bytes);
+			}
+
+			fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+			fn paste(&mut self, text: &str) {
+				self.write(text.as_bytes());
+			}
+
+			fn exit_status(&mut self) -> Option<i32> {
+				None
+			}
+
+			fn clear(&mut self) {}
+		}
+
+		let mut app = command_app();
+		let anchor = app.session.focus_id().unwrap();
+		app.session.new_tab();
+		let target = app.session.focus_id().unwrap();
+		assert_ne!(target, anchor);
+		app.session.focus(anchor);
+		let input = Arc::new(Mutex::new(Vec::new()));
+		let inbox = stencil_term::Inbox::new();
+		let screen = stencil_term::Screen::with_config(
+			80,
+			24,
+			crate::profile::config(
+				stencil_term::Theme::default(),
+				crate::profile::SCROLLBACK_LINES,
+				stencil_lens::registry(),
+			),
+		);
+		app.session.pane_mut(target).unwrap().term =
+			Some(stencil_term::Terminal::remote(screen, Box::new(Input(input.clone())), &inbox));
+		let Outcome::Now(answer) = send_input(
+			&mut app,
+			&json!({"block": target.to_string(), "text": "echo elsewhere", "submit": true}),
+		) else {
+			panic!("input without a wait must answer immediately");
+		};
+		assert!(!answer.error, "{}", answer.text);
+		assert_eq!(&*input.lock(), b"echo elsewhere\r");
+		assert_eq!(app.session.focus_id(), Some(anchor));
+	}
+
+	#[test]
+	fn an_interrupted_predecessor_cannot_complete_replacement_input() {
+		let mut session = crate::session::Session::new(
+			crate::settings::Settings::default(),
+			PathBuf::from("/tmp"),
+			true,
+		);
+		let id = session.focus_id().unwrap();
+		let pane = session.pane_mut(id).unwrap();
+		pane.command_generation = 7;
+		pane.finished_generation = Some(7);
+		pane.last = Some(crate::session::Finished {
+			line:   "same command".into(),
+			status: 130,
+			took:   Duration::from_secs(2),
+		});
+		let mut app = Tern::new(session);
+		let started = Instant::now();
+		let wait = Wait {
+			pane: id,
+			started,
+			deadline: started + Duration::from_secs(10),
+			settle: Settle::Finished(7),
+		};
+		let now = started + MIN_SETTLE;
+		assert!(finish(&app, &wait, now).is_none(), "predecessor finished during prompt hook");
+		let pane = app.session.pane_mut(id).unwrap();
+		pane.command_generation = 8;
+		pane.running = Some(crate::session::Running { line: "same command".into(), started });
+		assert!(finish(&app, &wait, now).is_none());
+		let pane = app.session.pane_mut(id).unwrap();
+		pane.running = None;
+		pane.finished_generation = Some(8);
+		pane.last.as_mut().unwrap().status = 0;
+		let answer = finish(&app, &wait, now).unwrap();
+		assert!(!answer.error);
+		assert!(answer.text.contains("status 0"), "same text and duration, different lifecycle");
+	}
+
+	#[test]
+	fn inspect_all_sessions_keeps_non_agent_panes() {
+		let mut app = command_app();
+		app.session.new_space(Some("Other".into()));
+		for all in [false, true] {
+			for object in ["window", "panes"] {
+				let answer = inspect(
+					&mut app,
+					&json!({
+						"object": object,
+						"all_sessions": all,
+					}),
+				);
+				assert!(!answer.error, "{}", answer.text);
+				let value: Value = serde_json::from_str(&answer.text).unwrap();
+				let panes = if object == "window" {
+					&value["panes"]
+				} else {
+					&value
+				};
+				assert_eq!(
+					panes["rows"].as_array().unwrap().len(),
+					if all { 2 } else { 1 },
+					"{object}: {value}"
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn request_outline_covers_inactive_tabs_and_command_status() {
+		let mut app = command_app();
+		let failed = app.session.focus_id().unwrap();
+		app.session.rename_tab(Some("Build"));
+		app.session.pane_mut(failed).unwrap().last = Some(crate::session::Finished {
+			line:   "false".into(),
+			status: 1,
+			took:   Duration::from_secs(1),
+		});
+		app.session.new_tab();
+		app.session.rename_tab(Some("Workers"));
+		let running = app.session.focus_id().unwrap();
+		app.session.pane_mut(running).unwrap().running =
+			Some(crate::session::Running { line: "sleep 3600".into(), started: Instant::now() });
+		let text = context(&mut app, Some(running));
+		assert!(text.contains("Session \"Default\" (current)"), "{text}");
+		assert!(text.contains("\"Build\""), "{text}");
+		assert!(text.contains("\"Workers\" (active)"), "{text}");
+		assert!(text.contains("Tree:"), "{text}");
+		assert!(text.contains(&format!("[{failed}] terminal")), "{text}");
+		assert!(text.contains("last `false` exited 1"), "{text}");
+		assert!(text.contains("running `sleep 3600`"), "{text}");
+		assert!(text.contains("← focused"), "{text}");
+	}
 
 	#[test]
 	fn tails_note_what_they_leave_out() {

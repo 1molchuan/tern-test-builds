@@ -6,7 +6,7 @@
 //! starts with the first job and stops after [`Config::idle`] with nothing to
 //! do. What omp says comes back from [`Agent::poll`] as [`Event`]s: the visible
 //! turn's reply and tool chips, the host's tool calls to run and answer
-//! ([`Agent::answer`]), heartbeat alerts and the voice's state. Memory tools
+//! ([`Agent::answer`]), scheduled task results and the voice's state. Memory tools
 //! run here, never reaching the host.
 //!
 //! A conversation spans a day: the child resumes it (`--continue`) until
@@ -22,23 +22,24 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use jiff::{Timestamp, Zoned, civil::Date};
+use jiff::{Zoned, civil::Date};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-	heartbeat::{self, Beats},
+	heartbeat,
 	memory::{self, Workspace},
 	prompt,
 	rpc::{Launcher, Process, Wake},
+	schedule::TaskId,
 };
 
 /// How long the child may sit idle before it is stopped (it holds hundreds
 /// of megabytes).
 pub const IDLE: Duration = Duration::from_mins(10);
 
-/// How long a heartbeat waits when Carly is busy before it tries again.
-const BEAT_RETRY: Duration = Duration::from_mins(1);
+/// The longest an escalated scheduled task may run.
+const TASK_LIMIT: Duration = Duration::from_mins(3);
 
 /// The events Carly's child streams (the rest are filtered out by omp).
 const EVENTS: &[&str] = &[
@@ -72,9 +73,9 @@ pub struct Config {
 /// A tool the host runs: what omp shows the model.
 #[derive(Clone, Debug)]
 pub struct Tool {
-	/// Its name (`focus_block`).
+	/// Its name (`read_block`).
 	pub name:        &'static str,
-	/// A short human label (`Focus block`).
+	/// A short human label (`Read block`).
 	pub label:       &'static str,
 	/// What it does, for the model.
 	pub description: String,
@@ -89,8 +90,10 @@ pub enum Origin {
 	User,
 	/// Delegated by the realtime voice.
 	Voice,
-	/// The heartbeat (silent unless it alerts).
-	Heartbeat,
+	/// A user clicked an action in a Carly-owned canvas.
+	Action,
+	/// A scheduled task (id zero is the heartbeat).
+	Task(TaskId),
 	/// The memory flush before a new conversation (silent).
 	Flush,
 }
@@ -98,7 +101,7 @@ pub enum Origin {
 impl Origin {
 	/// Whether the window shows the turn as it happens.
 	pub const fn shown(self) -> bool {
-		matches!(self, Self::User | Self::Voice)
+		matches!(self, Self::User | Self::Voice | Self::Action | Self::Task(_))
 	}
 }
 
@@ -117,11 +120,13 @@ pub enum ToolState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Call {
 	/// The call's id (what the answer names).
-	pub id:   String,
+	pub id:     String,
 	/// The tool.
-	pub name: String,
+	pub name:   String,
 	/// Its arguments.
-	pub args: Value,
+	pub args:   Value,
+	/// What started the turn that requested this call.
+	pub origin: Origin,
 }
 
 /// A tool's answer.
@@ -175,10 +180,6 @@ pub enum Event {
 	Cancel(String),
 	/// A shown turn ended: its reply, and the error when it failed.
 	Done(Origin, String, Option<String>),
-	/// The heartbeat is due: answer with [`Agent::beat`].
-	Beat,
-	/// The heartbeat found something.
-	Alert(String),
 	/// The realtime voice.
 	Voice(Voice),
 	/// omp could not start or stopped with work in flight.
@@ -206,13 +207,19 @@ struct Day {
 /// The running child and what is in flight on it.
 struct Child {
 	/// The process.
-	process: Process,
+	process:  Process,
 	/// The job sent and not settled, with its request id.
-	job:     Option<(String, Job)>,
+	job:      Option<(String, Job)>,
 	/// The agent run streaming now.
-	turn:    Option<Turn>,
+	turn:     Option<Turn>,
 	/// The id of a `live_start` waiting for its response.
-	live:    Option<String>,
+	live:     Option<String>,
+	/// The selector this child was launched with.
+	model:    String,
+	/// An orderly voice stop before replacing this child.
+	stopping: Option<String>,
+	/// The running task's ceiling, measured from sending its prompt.
+	deadline: Option<Instant>,
 }
 
 /// One agent run, from `agent_start` to its settling.
@@ -257,27 +264,34 @@ impl Turn {
 /// Carly's agent: one window's assistant.
 pub struct Agent {
 	/// How it runs.
-	config:    Config,
+	config:       Config,
 	/// The memory.
-	workspace: Workspace,
+	workspace:    Workspace,
 	/// Pokes the window when frames arrive.
-	wake:      Option<Wake>,
+	wake:         Option<Wake>,
 	/// The child, while it runs.
-	child:     Option<Child>,
+	child:        Option<Child>,
 	/// Jobs waiting for the child.
-	queue:     VecDeque<Job>,
+	queue:        VecDeque<Job>,
 	/// What the window hears next.
-	events:    Vec<Event>,
+	events:       Vec<Event>,
 	/// The last request id.
-	next:      u64,
+	next:         u64,
+	/// The in-memory identity of the omp conversation.
+	conversation: u64,
+	/// Stable identity of the current agent turn.
+	turn:         u64,
 	/// When something last happened (the idle stop counts from it).
-	active:    Instant,
-	/// The heartbeat's interval (`None`: off).
-	every:     Option<Duration>,
-	/// When the heartbeat is next looked at.
-	beat_at:   Option<Instant>,
+	active:       Instant,
 	/// The voice is on (or starting).
-	voice:     bool,
+	voice:        bool,
+	/// Voice choice to restore across an orderly child replacement.
+	voice_name:   String,
+	voice_resume: Option<String>,
+	/// A successful reset needs a freshly bootstrapped child.
+	refresh:      bool,
+	/// Host calls that have not been answered or cancelled.
+	calls:        Vec<String>,
 }
 
 impl Agent {
@@ -292,10 +306,14 @@ impl Agent {
 			queue: VecDeque::new(),
 			events: Vec::new(),
 			next: 0,
+			conversation: 0,
+			turn: 0,
 			active: Instant::now(),
-			every: None,
-			beat_at: None,
 			voice: false,
+			voice_name: String::new(),
+			voice_resume: None,
+			refresh: false,
+			calls: Vec::new(),
 		}
 	}
 
@@ -304,32 +322,28 @@ impl Agent {
 		self.wake = Some(wake);
 	}
 
+	/// Changes whenever omp successfully starts a new conversation.
+	pub const fn conversation(&self) -> u64 {
+		self.conversation
+	}
+
+	/// Identifies the current turn across all of its host calls.
+	pub const fn turn(&self) -> u64 {
+		self.turn
+	}
+
 	/// The memory workspace.
 	pub const fn workspace(&self) -> &Workspace {
 		&self.workspace
 	}
 
-	/// Uses `model` from the next start (a running child is stopped when
-	/// idle, so the change applies at once).
+	/// Uses `model` for the next request, after any in-flight work settles.
+	/// Voice is stopped and restored across the child replacement.
 	pub fn set_model(&mut self, model: &str) {
 		if self.config.model != model {
 			model.clone_into(&mut self.config.model);
-			if self.idle() {
-				self.child = None;
-			}
+			self.pump();
 		}
-	}
-
-	/// Runs the heartbeat every `every` (`None`: never).
-	pub fn set_heartbeat(&mut self, every: Option<Duration>) {
-		if self.every == every {
-			return;
-		}
-		self.every = every;
-		self.beat_at = every.map(|every| {
-			let due = Beats::load(&self.beats_file()).due_in(every, Timestamp::now());
-			Instant::now() + due
-		});
 	}
 
 	/// Whether a job or turn is in flight or waiting.
@@ -360,36 +374,45 @@ impl Agent {
 		self.pump();
 	}
 
-	/// Runs a heartbeat now (after [`Event::Beat`]): `false` when skipped,
-	/// because the checklist holds no task or Carly is busy (then it tries
-	/// again shortly).
-	pub fn beat(&mut self, context: &str) -> bool {
-		let Some(every) = self.every else {
-			return false;
-		};
-		if self.busy() || self.voice {
-			self.beat_at = Some(Instant::now() + BEAT_RETRY);
-			return false;
-		}
-		self.beat_at = Some(Instant::now() + every);
-		let beats = Beats { last: Some(Timestamp::now()) };
-		if let Err(e) = beats.save(&self.beats_file()) {
-			tracing::warn!(error = %e, "cannot record carly's heartbeat");
-		}
-		let Some(checklist) = self.workspace.checklist() else {
-			return false;
-		};
+	/// Queues a user-clicked canvas action, with the host's window context.
+	pub fn act(&mut self, text: &str, context: &str) {
 		self.rollover();
-		let text = prompt::request(context, &heartbeat::prompt(&checklist));
-		self.queue.push_back(Job::Prompt(text, Origin::Heartbeat));
+		self
+			.queue
+			.push_back(Job::Prompt(prompt::action(context, text), Origin::Action));
+		self.pump();
+	}
+
+	/// Runs task `id` unless Carly is busy or the voice is on.
+	pub fn run_task(&mut self, id: TaskId, title: &str, text: &str, context: &str) -> bool {
+		if self.busy() || self.voice {
+			return false;
+		}
+		self.rollover();
+		let title = serde_json::to_string(title).expect("a string serializes");
+		let text = format!(
+			"[task #{} {title}] Scheduled run. Reply exactly {} if nothing needs the user's \
+			 attention; otherwise reply with the result in one or two short sentences.\n\n{text}",
+			id.0,
+			heartbeat::ACK,
+		);
+		self.queue.push_back(Job::Prompt(prompt::request(context, &text), Origin::Task(id)));
 		self.pump();
 		true
 	}
 
-	/// Starts a new conversation: Carly saves what matters from this one
-	/// first (when it had any turns).
+	/// Starts a new conversation: outstanding host calls are cancelled and
+	/// Carly saves what matters after the current work settles. An accepted
+	/// reset reloads the workspace bootstrap before any subsequent request.
 	pub fn new_conversation(&mut self) {
-		if self.load_day().turns == 0 {
+		for id in std::mem::take(&mut self.calls) {
+			self.answer(&id, Answer::err("Cancelled: starting a new conversation"));
+			self
+				.events
+				.retain(|event| !matches!(event, Event::Call(call) if call.id == id));
+			self.events.push(Event::Cancel(id));
+		}
+		if self.load_day().turns == 0 && !self.busy() {
 			return;
 		}
 		self
@@ -399,11 +422,11 @@ impl Agent {
 		self.pump();
 	}
 
-	/// Stops what Carly is doing: the running turn ends, waiting prompts go.
+	/// Stops the running turn and discards waiting user prompts, keeping scheduled jobs.
 	pub fn abort(&mut self) {
 		self
 			.queue
-			.retain(|job| !matches!(job, Job::Prompt(_, Origin::User)));
+			.retain(|job| !matches!(job, Job::Prompt(_, Origin::User | Origin::Action)));
 		if let Some(child) = &self.child
 			&& (child.job.is_some() || child.turn.is_some())
 		{
@@ -417,6 +440,7 @@ impl Agent {
 			return;
 		}
 		self.voice = true;
+		voice.clone_into(&mut self.voice_name);
 		self.ensure_child();
 		let id = self.id();
 		let mut frame = json!({ "id": id, "type": "live_start", "instructions": prompt::LIVE });
@@ -431,6 +455,7 @@ impl Agent {
 
 	/// Stops the realtime voice.
 	pub fn voice_stop(&mut self) {
+		self.voice_resume = None;
 		if !self.voice {
 			return;
 		}
@@ -441,6 +466,10 @@ impl Agent {
 
 	/// Answers host tool call `id`.
 	pub fn answer(&mut self, id: &str, answer: Answer) {
+		self.calls.retain(|call| call != id);
+		self
+			.events
+			.retain(|event| !matches!(event, Event::Call(call) if call.id == id));
 		self.active = Instant::now();
 		if let Some(child) = &self.child {
 			child.process.send(&json!({
@@ -452,9 +481,16 @@ impl Agent {
 		}
 	}
 
-	/// Applies what omp said and returns what the window should hear; stops
-	/// an idle child and raises a due heartbeat.
+	/// Applies child frames, enforces task deadlines and stops an idle child.
 	pub fn poll(&mut self, now: Instant) -> Vec<Event> {
+		if self
+			.child
+			.as_ref()
+			.and_then(|child| child.deadline)
+			.is_some_and(|at| now >= at)
+		{
+			self.timeout_task();
+		}
 		if let Some(child) = &self.child {
 			let taken = child.process.take();
 			if !taken.frames.is_empty() {
@@ -481,18 +517,14 @@ impl Agent {
 			tracing::debug!("stopping carly's idle omp");
 			self.child = None;
 		}
-		if self.beat_at.is_some_and(|at| now >= at) {
-			self.beat_at = None;
-			self.events.push(Event::Beat);
-		}
 		std::mem::take(&mut self.events)
 	}
 
-	/// When [`Self::poll`] next has something to do on its own: the idle
-	/// stop or the heartbeat.
+	/// When polling is next needed for an idle stop or task deadline.
 	pub fn due(&self) -> Option<Instant> {
 		let idle = self.idle().then(|| self.active + self.config.idle);
-		match (idle, self.beat_at) {
+		let deadline = self.child.as_ref().and_then(|child| child.deadline);
+		match (idle, deadline) {
 			(Some(a), Some(b)) => Some(a.min(b)),
 			(a, b) => a.or(b),
 		}
@@ -502,7 +534,10 @@ impl Agent {
 	pub fn stop(&mut self) {
 		self.child = None;
 		self.queue.clear();
+		self.calls.clear();
 		self.voice = false;
+		self.voice_resume = None;
+		self.refresh = false;
 	}
 
 	/// Whether a running child has nothing to do.
@@ -523,12 +558,53 @@ impl Agent {
 
 	/// Sends the next job when the child is free, starting it first.
 	fn pump(&mut self) {
+		let replace = self
+			.child
+			.as_ref()
+			.is_some_and(|child| self.refresh || child.model != self.config.model);
+		if replace {
+			let Some(child) = self.child.as_ref() else {
+				return;
+			};
+			if child.job.is_some()
+				|| child.turn.is_some()
+				|| child.live.is_some()
+				|| child.stopping.is_some()
+			{
+				return;
+			}
+			if self.voice {
+				self.voice_resume = Some(self.voice_name.clone());
+				let id = self.id();
+				if let Some(child) = &mut self.child {
+					child
+						.process
+						.send(&json!({ "id": id, "type": "live_stop" }));
+					child.stopping = Some(id);
+				}
+				return;
+			}
+			self.child = None;
+			let refresh = std::mem::take(&mut self.refresh);
+			if refresh {
+				self.ensure_child();
+			}
+			if let Some(voice) = self.voice_resume.take() {
+				self.voice_start(&voice);
+			}
+		}
 		if self.queue.is_empty() {
 			return;
 		}
 		self.ensure_child();
 		let id = self.id();
-		let Some(child) = self.child.as_mut().filter(|c| c.job.is_none()) else {
+		let waits_for_turn =
+			matches!(self.queue.front(), Some(Job::NewSession | Job::Prompt(_, Origin::Flush)));
+		let Some(child) = self
+			.child
+			.as_mut()
+			.filter(|c| c.job.is_none() && (!waits_for_turn || c.turn.is_none()))
+		else {
 			return;
 		};
 		let Some(job) = self.queue.pop_front() else {
@@ -546,32 +622,40 @@ impl Agent {
 			},
 			Job::NewSession => json!({ "id": id, "type": "new_session" }),
 		};
+		self.active = Instant::now();
+		child.deadline =
+			matches!(&job, Job::Prompt(_, Origin::Task(_))).then(|| self.active + TASK_LIMIT);
 		child.process.send(&frame);
 		child.job = Some((id, job));
-		self.active = Instant::now();
 	}
 
-	/// Starts the child unless it runs: the system prompt as the workspace
-	/// stands, the host's tools and Carly's, the event filter, and the
-	/// conversation resumed (with a flush first when its day is over).
+	/// Starts the child with the workspace, tools and current conversation.
 	fn ensure_child(&mut self) {
 		if self.child.is_some() {
 			return;
 		}
 		let Some(wake) = self.wake.clone() else {
-			self
-				.events
-				.push(Event::Failed(String::from("Carly is not ready yet")));
-			self.queue.clear();
+			self.start_failed(String::from("Carly is not ready yet"));
 			return;
 		};
 		match self.spawn(wake) {
 			Ok(child) => self.child = Some(child),
-			Err(why) => {
-				self.queue.clear();
-				self.voice = false;
-				self.events.push(Event::Failed(why));
-			},
+			Err(why) => self.start_failed(why),
+		}
+	}
+
+	/// Failed launches still settle accepted tasks so their runner can record the failure.
+	fn start_failed(&mut self, why: String) {
+		let mut task = false;
+		for job in std::mem::take(&mut self.queue) {
+			if let Job::Prompt(_, origin @ Origin::Task(_)) = job {
+				self.settle(origin, None, Some(why.clone()));
+				task = true;
+			}
+		}
+		self.voice = false;
+		if !task {
+			self.events.push(Event::Failed(why));
 		}
 	}
 
@@ -630,22 +714,28 @@ impl Agent {
 		process
 			.send(&json!({ "type": "set_event_filter", "events": EVENTS, "messageUpdates": "delta" }));
 		self.active = Instant::now();
-		Ok(Child { process, job: None, turn: None, live: None })
+		Ok(Child {
+			process,
+			job: None,
+			turn: None,
+			live: None,
+			model: self.config.model.clone(),
+			stopping: None,
+			deadline: None,
+		})
 	}
 
-	/// Queues the flush and a new session when the conversation's day is
-	/// over and it had turns.
+	/// Starts the new day with a fresh session, saving any remembered turns
+	/// first.
 	fn rollover(&mut self) {
 		let day = self.load_day();
 		let today = Zoned::now().date();
-		if self.child.is_some()
-			&& day.turns > 0
-			&& day.day != Some(today)
-			&& !self.queue.contains(&Job::NewSession)
-		{
-			self
-				.queue
-				.push_back(Job::Prompt(String::from(prompt::FLUSH), Origin::Flush));
+		if self.child.is_some() && day.day != Some(today) && !self.queue.contains(&Job::NewSession) {
+			if day.turns > 0 {
+				self
+					.queue
+					.push_back(Job::Prompt(String::from(prompt::FLUSH), Origin::Flush));
+			}
 			self.queue.push_back(Job::NewSession);
 		}
 	}
@@ -667,6 +757,7 @@ impl Agent {
 			"host_tool_call" => self.host_call(&frame),
 			"host_tool_cancel" => {
 				if let Some(id) = frame.get("targetId").and_then(Value::as_str) {
+					self.calls.retain(|call| call != id);
 					self.events.push(Event::Cancel(id.to_owned()));
 				}
 			},
@@ -715,6 +806,22 @@ impl Agent {
 			.and_then(Value::as_bool)
 			.unwrap_or(false);
 		let error = || str_of(frame, "error");
+		if child.stopping.as_deref() == Some(id) {
+			child.stopping = None;
+			if ok {
+				self.voice = false;
+			} else {
+				// No agent work is in flight; retire the failed bridge without
+				// silently reconnecting it. Queued prompts still use the new child.
+				self.voice_resume = None;
+				self.voice = false;
+				self.events.push(Event::Voice(Voice::Ended(Some(format!(
+					"cannot restart Carly's voice: {}",
+					error()
+				)))));
+			}
+			return;
+		}
 		if child.live.as_deref() == Some(id) {
 			child.live = None;
 			if !ok {
@@ -735,13 +842,16 @@ impl Agent {
 			};
 			match job {
 				Job::NewSession => {
-					if ok {
+					if ok && frame.pointer("/data/cancelled").and_then(Value::as_bool) != Some(true) {
+						self.refresh = true;
+						self.conversation += 1;
 						self.save_day(Day { day: Some(Zoned::now().date()), turns: 0 });
 					} else {
 						tracing::warn!(error = %error(), "carly's new session failed");
 					}
 				},
 				Job::Prompt(_, origin) if !ok => {
+					child.deadline = None;
 					let turn = child.turn.take();
 					self.settle(origin, turn, Some(error()));
 				},
@@ -773,6 +883,7 @@ impl Agent {
 		let Some((_, Job::Prompt(_, origin))) = child.job.take() else {
 			return;
 		};
+		child.deadline = None;
 		let turn = child.turn.take();
 		let error = match frame.get("status").and_then(Value::as_str) {
 			Some("error") => Some(
@@ -791,18 +902,20 @@ impl Agent {
 	/// Tells the window how a turn of `origin` ended.
 	fn settle(&mut self, origin: Origin, turn: Option<Turn>, error: Option<String>) {
 		let text = turn.as_ref().map(Turn::text).unwrap_or_default();
+		let counts = match origin {
+			Origin::User | Origin::Voice | Origin::Action => true,
+			Origin::Task(_) => !heartbeat::is_ack(&text),
+			Origin::Flush => false,
+		};
+		if counts {
+			let mut day = self.load_day();
+			day.turns += 1;
+			day.day.get_or_insert_with(|| Zoned::now().date());
+			self.save_day(day);
+		}
 		match origin {
-			Origin::User | Origin::Voice => {
-				let mut day = self.load_day();
-				day.turns += 1;
-				day.day.get_or_insert_with(|| Zoned::now().date());
-				self.save_day(day);
+			Origin::User | Origin::Voice | Origin::Action | Origin::Task(_) => {
 				self.events.push(Event::Done(origin, text, error));
-			},
-			Origin::Heartbeat => match error {
-				Some(error) => tracing::warn!(%error, "carly's heartbeat failed"),
-				None if !heartbeat::is_ack(&text) => self.events.push(Event::Alert(text)),
-				None => {},
 			},
 			Origin::Flush => {
 				if let Some(error) = error {
@@ -824,6 +937,7 @@ impl Agent {
 			Some((_, Job::Prompt(_, origin))) => *origin,
 			_ => Origin::Voice,
 		};
+		self.turn += 1;
 		child.turn = Some(Turn { origin: Some(origin), ..Turn::default() });
 		if origin.shown() {
 			self.events.push(Event::Started(origin));
@@ -923,7 +1037,26 @@ impl Agent {
 		if let Some(answer) = self.memory_call(&name, &args) {
 			self.answer(&id, answer);
 		} else {
-			self.events.push(Event::Call(Call { id, name, args }));
+			let origin = self
+				.child
+				.as_ref()
+				.and_then(|child| {
+					child
+						.turn
+						.as_ref()
+						.and_then(|turn| turn.origin)
+						.or_else(|| {
+							child.job.as_ref().and_then(|(_, job)| match job {
+								Job::Prompt(_, origin) => Some(*origin),
+								Job::NewSession => None,
+							})
+						})
+				})
+				.unwrap_or(Origin::Voice);
+			self.calls.push(id.clone());
+			self
+				.events
+				.push(Event::Call(Call { id, name, args, origin }));
 		}
 	}
 
@@ -999,12 +1132,43 @@ impl Agent {
 		}
 	}
 
+	/// Retires a timed-out child so late frames cannot settle the task again.
+	fn timeout_task(&mut self) {
+		let Some(child) = self.child.take() else {
+			return;
+		};
+		child.process.send(&json!({ "type": "abort" }));
+		for id in std::mem::take(&mut self.calls) {
+			self.events.retain(|event| !matches!(event, Event::Call(call) if call.id == id));
+			self.events.push(Event::Cancel(id));
+		}
+		self.voice_resume = None;
+		self.refresh = false;
+		if let Some((_, Job::Prompt(_, origin @ Origin::Task(_)))) = child.job {
+			self.settle(origin, child.turn, Some(String::from("Task took too long")));
+		}
+		if self.voice {
+			self.voice = false;
+			self.events.push(Event::Voice(Voice::Ended(Some(String::from("Task took too long")))));
+		}
+		// Dropping the process closes stdin and kills a child that ignores abort.
+		// Unlike a process crash, a deadline never discards waiting jobs.
+	}
+
 	/// The child ended: whatever was in flight fails with `why`.
 	fn ended(&mut self, why: String) {
 		let Some(child) = self.child.take() else {
 			return;
 		};
 		tracing::debug!(reason = %why, "carly's omp ended");
+		for id in std::mem::take(&mut self.calls) {
+			self
+				.events
+				.retain(|event| !matches!(event, Event::Call(call) if call.id == id));
+			self.events.push(Event::Cancel(id));
+		}
+		self.voice_resume = None;
+		self.refresh = false;
 		let mut said = false;
 		if let Some((_, Job::Prompt(_, origin))) = child.job {
 			self.settle(origin, child.turn, Some(why.clone()));
@@ -1038,16 +1202,6 @@ impl Agent {
 			.chain(memory_tools().iter())
 			.find(|t| t.name == name)
 			.map_or_else(|| name.to_owned(), |t| t.label.to_owned())
-	}
-
-	/// Where the heartbeat's last run is kept (shared by the windows).
-	fn beats_file(&self) -> PathBuf {
-		self
-			.config
-			.state
-			.parent()
-			.unwrap_or(&self.config.state)
-			.join("heartbeat.json")
 	}
 
 	/// The conversation's day.
@@ -1200,13 +1354,22 @@ mod tests {
 
 	/// A stand-in for `omp --mode rpc`: logs its arguments and every line it
 	/// reads to `$CARLY_FAKE_LOG`, accepts commands with an id, and answers
-	/// prompts by what they say: `use-tool` calls the host's `focus_block`,
-	/// `remember` calls `memory_write`, `crash` dies saying why, `alert-me`
-	/// (a heartbeat checklist's task) alerts, any other heartbeat is all
-	/// clear, anything else gets `Hello there` in two parts.
+	/// prompts by what they say: `use-tool` streams tool events and calls
+	/// `read_block`, `remember` calls `memory_write`, `crash` dies saying why,
+	/// `alert-me` reports a failure, `heartbeat` is all clear, and anything
+	/// else gets `Hello there` in two parts.
 	const FAKE_OMP: &str = r#"
 log="$CARLY_FAKE_LOG"
 echo "args: $*" >> "$log"
+previous=
+for arg in "$@"; do
+	if [ "$previous" = "--system-prompt" ]; then
+		echo "bootstrap-begin" >> "$log"
+		cat "$arg" >> "$log"
+		echo "bootstrap-end" >> "$log"
+	fi
+	previous="$arg"
+done
 echo '{"type":"ready"}'
 reply() {
 	echo '{"type":"agent_start"}'
@@ -1219,7 +1382,10 @@ call() {
 	echo "{\"type\":\"host_tool_call\",\"id\":\"h-$1\",\"toolCallId\":\"t-$1\",\"toolName\":\"$1\",\"arguments\":$2}"
 	while IFS= read -r line; do
 		printf '%s\n' "$line" >> "$log"
-		case $line in *'"type":"host_tool_result"'*) return ;; esac
+		case $line in
+		*'"type":"host_tool_result"'*) return ;;
+		*'"type":"abort"'*) return 1 ;;
+		esac
 	done
 }
 while IFS= read -r line; do
@@ -1230,13 +1396,39 @@ while IFS= read -r line; do
 		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"prompt\",\"success\":true}"
 		case $line in
 		*crash*) echo "Error: boom" >&2; exit 1 ;;
-		*use-tool*) call focus_block '{"block":"3"}'; reply "$id" "Focused" ;;
+		*use-tool*)
+			echo '{"type":"agent_start"}'
+			echo '{"type":"message_update","messageId":"checking","assistantMessageEvent":{"type":"text_delta","delta":"Checking"}}'
+			echo '{"type":"tool_execution_start","toolCallId":"t-read_block","toolName":"read_block"}'
+			if call read_block '{"block":"3"}'; then
+				echo '{"type":"tool_execution_end","toolCallId":"t-read_block","toolName":"read_block","isError":false}'
+				echo '{"type":"message_end","messageId":"checking","message":{"role":"assistant","content":[],"stopReason":"stop"}}'
+				reply "$id" "Read"
+			else
+				echo '{"type":"agent_end"}'
+				echo "{\"type\":\"prompt_result\",\"id\":\"$id\",\"status\":\"aborted\"}"
+			fi ;;
 		*remember*) call memory_write '{"file":"daily","text":"likes tea"}'; reply "$id" "Saved" ;;
+		*"[memory flush]"*) call memory_write '{"file":"USER.md","text":"FRESH-PREFERENCE","mode":"replace"}'; reply "$id" "Saved" ;;
 		*alert-me*) reply "$id" "Build failed" ;;
 		*heartbeat*) reply "$id" "HEARTBEAT_OK" ;;
 		*) reply "$id" "Hello" " there" ;;
 		esac ;;
-	*'"type":"new_session"'*) echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"new_session\",\"success\":true}" ;;
+	*'"type":"new_session"'*)
+		cancelled=false
+		if [ -f "$log.cancel-reset" ]; then cancelled=true; fi
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"new_session\",\"success\":true,\"data\":{\"cancelled\":$cancelled}}" ;;
+	*'"type":"live_start"'*)
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_start\",\"success\":true}"
+		case $line in
+		*hold-voice*)
+			echo '{"type":"agent_start"}'
+			call read_block '{"block":"3"}'
+			echo '{"type":"agent_end","isTerminal":true}' ;;
+		esac ;;
+	*'"type":"live_stop"'*)
+		echo '{"type":"live_end"}'
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_stop\",\"success\":true}" ;;
 	esac
 done
 "#;
@@ -1278,9 +1470,9 @@ done
 					guide: String::from("Blocks in tabs."),
 				},
 				tools: vec![Tool {
-					name:        "focus_block",
-					label:       "Focus block",
-					description: String::from("Focuses a block."),
+					name:        "read_block",
+					label:       "Read block",
+					description: String::from("Reads a block."),
 					parameters:  json!({ "type": "object", "properties": {} }),
 				}],
 				idle: IDLE,
@@ -1334,7 +1526,7 @@ done
 		let log = fake.log();
 		assert!(log.contains("--model @smol"), "{log}");
 		assert!(!log.contains("--continue"), "a first conversation starts fresh: {log}");
-		assert!(log.contains(r#""name":"focus_block","label":"Focus block""#), "{log}");
+		assert!(log.contains(r#""name":"read_block","label":"Read block""#), "{log}");
 		assert!(log.contains(r#""properties":{}},"loadMode":"essential"}"#), "{log}");
 		assert!(log.contains(r#""name":"memory_write""#), "{log}");
 		assert!(log.contains(r"<context>\nFocused: block 3\n</context>\n\nhi"), "{log}");
@@ -1353,18 +1545,19 @@ done
 		assert_eq!(
 			call,
 			Some(Call {
-				id:   String::from("h-focus_block"),
-				name: String::from("focus_block"),
-				args: json!({ "block": "3" }),
+				id:     String::from("h-read_block"),
+				name:   String::from("read_block"),
+				args:   json!({ "block": "3" }),
+				origin: Origin::User,
 			})
 		);
 		fake
 			.carly
-			.answer("h-focus_block", Answer::ok("Focused block 3"));
+			.answer("h-read_block", Answer::ok("Read block 3"));
 		let events = fake.settled();
-		assert_eq!(events.last(), Some(&Event::Done(Origin::User, String::from("Focused"), None)));
+		assert_eq!(events.last(), Some(&Event::Done(Origin::User, String::from("Read"), None)));
 		let log = fake.log();
-		let answered = r#""result":{"content":[{"type":"text","text":"Focused block 3"}],"details":{}},"isError":false"#;
+		let answered = r#""result":{"content":[{"type":"text","text":"Read block 3"}],"details":{}},"isError":false"#;
 		assert!(log.contains(answered), "{log}");
 
 		fake.carly.ask("remember", "");
@@ -1373,6 +1566,48 @@ done
 		let notes = fs::read_to_string(fake.carly.workspace().daily(Zoned::now().date())).unwrap();
 		assert!(notes.contains(" likes tea\n"), "{notes}");
 		assert!(fake.log().contains("Saved to memory/"));
+	}
+
+	#[test]
+	fn host_calls_keep_unattended_and_voice_origins() {
+		let mut fake = Fake::new();
+		assert!(fake.carly.run_task(TaskId(0), "Heartbeat", "use-tool", ""));
+		let events = fake.until(|_, events| events.iter().any(|e| matches!(e, Event::Call(_))));
+		assert!(
+			events
+				.iter()
+				.any(|event| {
+					matches!(event, Event::Call(call) if call.origin == Origin::Task(TaskId(0)))
+				})
+		);
+		fake.carly.answer("h-read_block", Answer::ok("Read block 3"));
+		fake.until(|agent, _| !agent.busy());
+		// A voice delegation has no queued prompt job; omp starts it itself.
+		fake.carly.frame(json!({"type": "agent_start"}));
+		fake
+			.carly
+			.frame(json!({"type": "host_tool_call", "id": "voice",
+			"toolName": "read_block", "arguments": {}}));
+		assert!(
+			fake
+				.carly
+				.events
+				.iter()
+				.any(|event| matches!(event, Event::Call(call) if call.origin == Origin::Voice))
+		);
+		fake.carly.child.as_mut().unwrap().turn =
+			Some(Turn { origin: Some(Origin::Flush), ..Turn::default() });
+		fake
+			.carly
+			.frame(json!({"type": "host_tool_call", "id": "flush",
+			"toolName": "read_block", "arguments": {}}));
+		assert!(
+			fake
+				.carly
+				.events
+				.iter()
+				.any(|event| matches!(event, Event::Call(call) if call.origin == Origin::Flush))
+		);
 	}
 
 	#[test]
@@ -1387,35 +1622,326 @@ done
 	}
 
 	#[test]
-	fn the_heartbeat_speaks_only_to_alert_and_skips_an_empty_checklist() {
+	fn tasks_settle_when_the_child_cannot_start() {
 		let mut fake = Fake::new();
-		fake.carly.set_heartbeat(Some(Duration::from_hours(1)));
-		fake.carly.workspace().ensure().unwrap();
-		assert!(!fake.carly.beat(""), "the seeded checklist holds no task");
+		fake.carly.wake = None;
+		assert!(fake.carly.run_task(TaskId(3), "Reminder", "hi", ""));
+		assert_eq!(
+			fake.carly.poll(Instant::now()),
+			vec![Event::Done(
+				Origin::Task(TaskId(3)),
+				String::new(),
+				Some(String::from("Carly is not ready yet")),
+			)]
+		);
+		assert!(!fake.carly.busy());
+		assert_eq!(fake.carly.load_day().turns, 0);
+	}
+
+	#[test]
+	fn task_crashes_settle_as_task_errors() {
+		let mut fake = Fake::new();
+		assert!(fake.carly.run_task(TaskId(5), "Crash", "crash", ""));
+		assert_eq!(
+			fake.settled().last(),
+			Some(&Event::Done(
+				Origin::Task(TaskId(5)),
+				String::new(),
+				Some(String::from("omp stopped: boom")),
+			))
+		);
 		assert!(!fake.carly.running());
+		assert!(fake.carly.due().is_none());
+	}
 
-		let checklist = fake.carly.workspace().root().join(memory::HEARTBEAT);
-		fs::write(&checklist, "- check the builds\n").unwrap();
-		assert!(fake.carly.beat(""));
-		let events = fake.until(|carly, _| !carly.busy());
-		assert!(
-			!events
-				.iter()
-				.any(|e| matches!(e, Event::Alert(_) | Event::Done(..))),
-			"{events:?}"
-		);
+	#[test]
+	fn tasks_refuse_busy_agents_and_voice_without_queuing_work() {
+		let mut fake = Fake::new();
+		fake.carly.ask("use-tool", "");
+		assert!(!fake.carly.run_task(TaskId(1), "Reminder", "hi", ""));
+		assert!(fake.carly.queue.is_empty());
+		fake.until(|_, events| events.iter().any(|event| matches!(event, Event::Call(_))));
+		assert!(!fake.carly.run_task(TaskId(1), "Reminder", "hi", ""));
+		fake.carly.answer("h-read_block", Answer::ok("Read"));
+		fake.settled();
 
-		fs::write(&checklist, "- alert-me when a build fails\n").unwrap();
-		assert!(fake.carly.beat(""));
-		let events = fake.until(|_, events| events.iter().any(|e| matches!(e, Event::Alert(_))));
-		assert!(events.contains(&Event::Alert(String::from("Build failed"))), "{events:?}");
+		fake.carly.voice_start("");
+		assert!(!fake.carly.run_task(TaskId(1), "Reminder", "hi", ""));
+		assert!(fake.carly.queue.is_empty());
+	}
+
+	#[test]
+	fn tasks_show_started_reply_tool_and_done_with_the_call_origin() {
+		let mut fake = Fake::new();
+		let origin = Origin::Task(TaskId(4));
+		assert!(fake.carly.run_task(TaskId(4), "Release build", "use-tool", "Block 3"));
+		let mut events =
+			fake.until(|_, events| events.iter().any(|event| matches!(event, Event::Call(_))));
+		assert_eq!(events.first(), Some(&Event::Started(origin)));
+		assert!(events.contains(&Event::Reply(String::from("Checking"))), "{events:?}");
+		assert!(events.contains(&Event::Tool(
+			String::from("t-read_block"),
+			String::from("Read block"),
+			ToolState::Running,
+		)));
 		assert!(
-			!events
-				.iter()
-				.any(|e| matches!(e, Event::Started(_) | Event::Reply(_))),
-			"{events:?}"
+			events.iter().any(|event| matches!(event, Event::Call(call) if call.origin == origin))
 		);
-		assert_eq!(fake.carly.load_day().turns, 0, "heartbeats are no turns of the user's");
+		fake.carly.answer("h-read_block", Answer::ok("Read"));
+		events.extend(fake.settled());
+		assert!(events.contains(&Event::Tool(
+			String::from("t-read_block"),
+			String::from("Read block"),
+			ToolState::Done,
+		)));
+		assert_eq!(events.last(), Some(&Event::Done(origin, String::from("Read"), None)));
+		assert_eq!(fake.carly.load_day().turns, 1);
+		let log = fake.log();
+		assert!(log.contains(r#"[task #4 \"Release build\"]"#), "{log}");
+		assert!(log.contains(r"<context>\nBlock 3\n</context>"), "{log}");
+	}
+
+	#[test]
+	fn quiet_tasks_settle_visibly_but_only_said_tasks_count_for_resume() {
+		let mut fake = Fake::new();
+		let origin = Origin::Task(TaskId(0));
+		let quiet = heartbeat::prompt("- check the builds");
+		assert!(fake.carly.run_task(TaskId(0), "Heartbeat", &quiet, ""));
+		let events = fake.settled();
+		assert!(events.contains(&Event::Started(origin)));
+		assert_eq!(events.last(), Some(&Event::Done(origin, String::from("HEARTBEAT_OK"), None)));
+		assert_eq!(fake.carly.load_day().turns, 0);
+
+		assert!(fake.carly.run_task(TaskId(0), "Heartbeat", "alert-me", ""));
+		let events = fake.settled();
+		assert_eq!(events.last(), Some(&Event::Done(origin, String::from("Build failed"), None)));
+		assert_eq!(fake.carly.load_day().turns, 1);
+		fake.relaunch();
+		fake.carly.ask("follow up", "");
+		fake.settled();
+		assert!(fake.log().contains("--continue"));
+	}
+
+	#[test]
+	fn abort_stops_the_turn_and_preserves_queued_task_jobs() {
+		let mut fake = Fake::new();
+		fake.carly.ask("use-tool", "");
+		fake.until(|_, events| events.iter().any(|event| matches!(event, Event::Call(_))));
+		fake
+			.carly
+			.queue
+			.push_back(Job::Prompt(String::from("queued task"), Origin::Task(TaskId(2))));
+		fake.carly.ask("discard this question", "");
+		fake.carly.act("discard this action", "");
+		fake.carly.abort();
+		assert_eq!(
+			fake.carly.queue,
+			VecDeque::from([Job::Prompt(String::from("queued task"), Origin::Task(TaskId(2)))])
+		);
+		let events = fake.until(|agent, _| !agent.busy());
+		assert!(events.contains(&Event::Done(
+			Origin::User,
+			String::from("Checking"),
+			Some(String::from("Stopped")),
+		)));
+		assert!(events.contains(&Event::Done(
+			Origin::Task(TaskId(2)),
+			String::from("Hello there"),
+			None,
+		)));
+		let log = fake.log();
+		assert!(!log.contains("discard this question"), "{log}");
+		assert!(!log.contains("discard this action"), "{log}");
+	}
+
+	#[test]
+	fn task_deadlines_fail_once_cancel_calls_and_preserve_waiting_jobs() {
+		let mut fake = Fake::new();
+		let origin = Origin::Task(TaskId(1));
+		let before = Instant::now();
+		assert!(fake.carly.run_task(TaskId(1), "Slow task", "use-tool", ""));
+		let after = Instant::now();
+		fake.until(|_, events| events.iter().any(|event| matches!(event, Event::Call(_))));
+		let child = fake.carly.child.as_ref().unwrap();
+		let deadline = child.deadline.unwrap();
+		let request = child.job.as_ref().unwrap().0.clone();
+		assert_eq!(fake.carly.due(), Some(deadline));
+		assert!(deadline >= before + TASK_LIMIT && deadline <= after + TASK_LIMIT);
+		fake
+			.carly
+			.queue
+			.push_back(Job::Prompt(String::from("queued task"), Origin::Task(TaskId(2))));
+		fake.carly.ask("queued question", "");
+		let mut events = fake.carly.poll(deadline);
+		assert!(events.contains(&Event::Cancel(String::from("h-read_block"))));
+		assert!(events.contains(&Event::Done(
+			origin,
+			String::from("Checking"),
+			Some(String::from("Task took too long")),
+		)));
+		assert!(fake.carly.calls.is_empty());
+		// The original child is gone; even an injected late result cannot settle it twice.
+		fake.carly.frame(json!({"type": "prompt_result", "id": request, "status": "aborted"}));
+		events.extend(fake.until(|agent, _| !agent.busy()));
+		assert_eq!(
+			events
+				.iter()
+				.filter(|event| matches!(event, Event::Done(o, _, _) if *o == origin))
+				.count(),
+			1
+		);
+		assert!(events.contains(&Event::Done(
+			Origin::Task(TaskId(2)),
+			String::from("Hello there"),
+			None,
+		)));
+		assert!(events.contains(&Event::Done(Origin::User, String::from("Hello there"), None)));
+		assert!(fake.carly.child.as_ref().unwrap().deadline.is_none());
+	}
+
+	#[test]
+	fn an_empty_previous_day_still_changes_the_conversation() {
+		let mut fake = Fake::new();
+		fake.carly.ask("hi", "");
+		fake.settled();
+		let before = fake.carly.conversation();
+		fake
+			.carly
+			.save_day(Day { day: Some(Zoned::now().date().yesterday().unwrap()), turns: 0 });
+		fake.carly.ask("good morning", "");
+		fake.settled();
+		assert_eq!(fake.carly.conversation(), before + 1);
+		assert!(!fake.log().contains("[memory flush]"));
+	}
+
+	#[test]
+	fn explicit_new_conversation_changes_identity_after_omp_accepts() {
+		let mut fake = Fake::new();
+		fake.carly.ask("hi", "");
+		fake.settled();
+		let before = fake.carly.conversation();
+		fake.carly.new_conversation();
+		fake.until(|agent, _| !agent.busy());
+		assert_eq!(fake.carly.conversation(), before + 1);
+	}
+
+	#[test]
+	fn a_busy_model_change_preserves_work_and_applies_before_the_next_prompt() {
+		let mut fake = Fake::new();
+		fake.carly.ask("use-tool", "");
+		fake.until(|_, events| events.iter().any(|event| matches!(event, Event::Call(_))));
+		fake.carly.set_model("@next");
+		fake.carly.ask("next question", "");
+		assert_eq!(fake.log().matches("args:").count(), 1);
+		fake.carly.answer("h-read_block", Answer::ok("Read"));
+		let events = fake.until(|agent, _| !agent.busy());
+		assert_eq!(
+			events
+				.iter()
+				.filter(|e| matches!(e, Event::Done(_, _, None)))
+				.count(),
+			2
+		);
+		let log = fake.log();
+		let answer = log.find(r#""type":"host_tool_result""#).unwrap();
+		let launch = log.find("--model @next").unwrap();
+		let next = log.find("next question").unwrap();
+		assert!(answer < launch && launch < next, "{log}");
+		assert!(log[launch..].contains("--continue"), "{log}");
+	}
+
+	#[test]
+	fn a_model_change_waits_for_voice_work_and_restores_the_live_bridge() {
+		let mut fake = Fake::new();
+		fake.carly.voice_start("hold-voice");
+		fake.until(|_, events| events.iter().any(|event| matches!(event, Event::Call(_))));
+		fake.carly.set_model("@voice-next");
+		assert_eq!(fake.log().matches("args:").count(), 1);
+		fake.carly.answer("h-read_block", Answer::ok("Read"));
+		fake.until(|agent, events| {
+			agent.voice()
+				&& events.iter().any(|e| matches!(e, Event::Call(_)))
+				&& agent
+					.child
+					.as_ref()
+					.is_some_and(|child| child.model == "@voice-next")
+		});
+		let log = fake.log();
+		let stop = log.find(r#""type":"live_stop""#).unwrap();
+		let launch = log.find("--model @voice-next").unwrap();
+		let start = log.rfind(r#""type":"live_start""#).unwrap();
+		assert!(stop < launch && launch < start, "{log}");
+		assert!(log[start..].contains("hold-voice"), "{log}");
+		fake
+			.carly
+			.answer("h-read_block", Answer::ok("Read again"));
+		fake.until(|agent, _| !agent.busy());
+	}
+
+	#[test]
+	fn reset_bootstrap_includes_memory_saved_by_the_flush() {
+		let mut fake = Fake::new();
+		fake.carly.workspace.ensure().unwrap();
+		fs::write(fake.carly.workspace.root().join("USER.md"), "OLD-PREFERENCE").unwrap();
+		fake.carly.ask("hi", "");
+		fake.settled();
+		fake.carly.new_conversation();
+		fake.carly.ask("after reset", "");
+		fake.settled();
+		let log = fake.log();
+		let new = log.find(r#""type":"new_session""#).unwrap();
+		let bootstrap = log[new..].find("bootstrap-begin").unwrap() + new;
+		let ask = log.find("after reset").unwrap();
+		assert!(new < bootstrap && bootstrap < ask, "{log}");
+		assert!(log[bootstrap..ask].contains("FRESH-PREFERENCE"), "{log}");
+		assert!(!log[bootstrap..ask].contains("OLD-PREFERENCE"), "{log}");
+		assert_eq!(fake.carly.conversation(), 1);
+	}
+
+	#[test]
+	fn reset_settles_unpolled_calls_without_answering_known_calls_twice() {
+		for already_answered in [false, true] {
+			let mut fake = Fake::new();
+			fake.carly.ask("use-tool", "");
+			// Read actual child frames into the engine without draining its event
+			// queue.
+			let deadline = Instant::now() + Duration::from_secs(10);
+			while fake.carly.calls.is_empty() {
+				let frames = fake.carly.child.as_ref().unwrap().process.take().frames;
+				for frame in frames {
+					fake.carly.frame(frame);
+				}
+				assert!(Instant::now() < deadline);
+				thread::sleep(Duration::from_millis(10));
+			}
+			if already_answered {
+				fake
+					.carly
+					.answer("h-read_block", Answer::err("Conversation reset"));
+			}
+			fake.carly.new_conversation();
+			let events = fake.until(|agent, _| !agent.busy());
+			assert_eq!(fake.log().matches(r#""id":"h-read_block""#).count(), 1);
+			assert!(!events.iter().any(|e| matches!(e, Event::Call(_))), "{events:?}");
+			if !already_answered {
+				assert!(events.contains(&Event::Cancel(String::from("h-read_block"))));
+			}
+			assert_eq!(fake.carly.conversation(), 1);
+		}
+	}
+
+	#[test]
+	fn a_cancelled_reset_keeps_the_conversation_and_child() {
+		let mut fake = Fake::new();
+		fake.carly.ask("hi", "");
+		fake.settled();
+		let day = fake.carly.load_day();
+		fs::write(fake.log.with_extension("log.cancel-reset"), "").unwrap();
+		fake.carly.new_conversation();
+		fake.until(|agent, _| !agent.busy());
+		assert_eq!(fake.carly.conversation(), 0);
+		assert_eq!(fake.carly.load_day(), day);
+		assert_eq!(fake.log().matches("args:").count(), 1);
 	}
 
 	#[test]
@@ -1428,6 +1954,7 @@ done
 		fake.settled();
 		assert_eq!(fake.log().matches("--continue").count(), 1, "today's conversation resumes");
 
+		assert_eq!(fake.carly.conversation(), 0);
 		let yesterday = Zoned::now().date().yesterday().unwrap();
 		fake.carly.save_day(Day { day: Some(yesterday), turns: 2 });
 		fake.relaunch();
@@ -1438,6 +1965,10 @@ done
 		let new = log.rfind(r#""type":"new_session""#).expect("a new session");
 		let ask = log.rfind("good morning").expect("the question");
 		assert!(flush < new && new < ask, "{log}");
+		let bootstrap = log[new..].find("bootstrap-begin").unwrap() + new;
+		assert!(bootstrap < ask, "{log}");
+		assert!(log[bootstrap..ask].contains("FRESH-PREFERENCE"), "{log}");
 		assert_eq!(fake.carly.load_day(), Day { day: Some(Zoned::now().date()), turns: 1 });
+		assert_eq!(fake.carly.conversation(), 1);
 	}
 }

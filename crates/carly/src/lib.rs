@@ -1,5 +1,5 @@
 //! Carly, Tern's personal assistant, without its UI: an omp agent driven
-//! over RPC, her memory and her heartbeat.
+//! over RPC, her memory and her scheduled tasks.
 //!
 //! Carly runs on the user's own omp (`omp --mode rpc`, on the model role the
 //! host picks, `@smol` by default) with none of omp's coding tools: the host
@@ -10,7 +10,7 @@
 //! requests reach the same tools.
 //!
 //! ```text
-//!  window ──ask/beat/voice──▶ Carly ──JSON lines──▶ omp --mode rpc
+//!  window ──ask/task/voice─▶ Carly ──JSON lines──▶ omp --mode rpc
 //!     ▲                         │  ◀── frames ──────┘   (model, sign-ins)
 //!     └──── Event (reply, tool calls, alerts, voice) ┘
 //! ```
@@ -18,7 +18,8 @@
 //! - [`rpc`]: the child process and its line protocol.
 //! - [`agent`]: [`Agent`], the queue of work, turns and events.
 //! - [`memory`]: the workspace of Markdown files (openclaw's layout).
-//! - [`heartbeat`]: the periodic check and its all-clear contract.
+//! - [`heartbeat`]: the periodic check's prompt and all-clear contract.
+//! - [`schedule`]: persistent task definitions, triggers and run history.
 //! - [`prompt`]: the system prompt, the voice's instructions, requests.
 
 pub mod agent;
@@ -26,6 +27,8 @@ pub mod heartbeat;
 pub mod memory;
 pub mod prompt;
 pub mod rpc;
+pub mod schedule;
 
 pub use agent::{Agent, Answer, Call, Config, Event, IDLE, Origin, Tool, ToolState, Voice};
 pub use rpc::{Launcher, Wake};
+pub use schedule::{By, Days, Outcome, Run, Schedule, ScheduleError, Task, TaskId, When};

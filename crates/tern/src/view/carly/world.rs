@@ -9,18 +9,23 @@
 //! - `carly chip run|ok|bad "<label>"`: a tool chip on the turn under way.
 //! - `carly fail "<message>"`: the turn under way fails.
 //! - `carly tool <name> [<json>]`: runs one of her Tern tools in this window
-//!   (`state.carly.last_tool` holds the answer; a `send_input` or
-//!   `new_terminal` wait settles before the command does).
+//!   (`state.carly.last_tool` holds the answer; pending calls settle before the
+//!   command does).
 //! - `carly voice connecting|listening|speaking|working|off [<level>]`, `carly
 //!   heard "<text>"`, `carly said "<text>"`: the realtime voice.
-//! - `carly alert "<text>"`: a heartbeat alert.
+//! - `carly task add|fire|run|fail|event`: scheduled tasks and their outcomes.
+//! - `carly last ["<contains>"]`: shows the last tool answer or queued canvas
+//!   request, optionally requiring that it contains the given text.
 //! - `carly context`: what a question asked now would carry
 //!   (`state.carly.last_tool`).
 
 use std::{fmt, time::Instant};
 
 use serde_json::Value;
-use stencil_carly::{Answer, Call, Event, Origin, ToolState, Voice};
+use stencil_carly::{
+	Answer, Call, Event, Origin, ToolState, Voice,
+	schedule::{By, TaskId},
+};
 use stencil_window::{CommandError, Settle};
 
 use super::{VoiceView, tools};
@@ -47,16 +52,28 @@ pub enum Script {
 	Fail(String),
 	/// `carly tool <name> [<json>]`.
 	Tool(String, Value),
+	/// `carly lua "<code>"`.
+	Lua(String),
 	/// `carly voice <phase>|off [<level>]`.
 	Voice(Option<String>, f32),
 	/// `carly heard "<text>"`.
 	Heard(String),
 	/// `carly said "<text>"`.
 	Said(String),
-	/// `carly alert "<text>"`.
-	Alert(String),
 	/// `carly context`.
 	Context,
+	/// `carly last ["<contains>"]`.
+	Last(Option<String>),
+	/// Creates a task from its Lua API JSON spec.
+	TaskAdd(Value),
+	/// Fires a task's check or model turn.
+	TaskFire(TaskId),
+	/// Settles a simulated task turn.
+	TaskRun(TaskId, String),
+	/// Fails a simulated task turn.
+	TaskFail(TaskId, String),
+	/// Delivers a simulated shell completion event.
+	TaskEvent(u64, i32, String),
 }
 
 impl Script {
@@ -75,6 +92,37 @@ impl Script {
 				})
 		};
 		Ok(match words.first().copied() {
+			Some("task") => {
+				let id = || {
+					words
+						.get(2)
+						.and_then(|n| n.parse::<u32>().ok())
+						.map(TaskId)
+						.ok_or_else(|| String::from("task id: expected an integer"))
+				};
+				let text = || words.get(3..).map(|w| w.join(" ")).unwrap_or_default();
+				match words.get(1).copied() {
+					Some("add") => Self::TaskAdd(
+						serde_json::from_str(&words.get(2..).unwrap_or_default().join(" "))
+							.map_err(|why| format!("task spec: {why}"))?,
+					),
+					Some("fire") => Self::TaskFire(id()?),
+					Some("run") => Self::TaskRun(id()?, text()),
+					Some("fail") => Self::TaskFail(id()?, text()),
+					Some("event") if words.get(2) == Some(&"command_finished") => {
+						let pane = words
+							.get(3)
+							.and_then(|v| v.parse().ok())
+							.ok_or("task event pane: expected integer")?;
+						let status = words
+							.get(4)
+							.and_then(|v| v.parse().ok())
+							.ok_or("task event status: expected integer")?;
+						Self::TaskEvent(pane, status, words.get(5..).unwrap_or_default().join(" "))
+					},
+					_ => return Err(String::from("carly task takes add, fire, run, fail or event")),
+				}
+			},
 			Some("open") => Self::Open,
 			Some("close") => Self::Close,
 			Some("new") => Self::New,
@@ -82,6 +130,7 @@ impl Script {
 			Some("stream") => Self::Stream(rest()?),
 			Some("reply") => Self::Reply(rest()?),
 			Some("fail") => Self::Fail(rest()?),
+			Some("lua") => Self::Lua(rest()?),
 			Some("chip") => {
 				let state = match words.get(1).copied() {
 					Some("run") => ToolState::Running,
@@ -126,12 +175,12 @@ impl Script {
 			},
 			Some("heard") => Self::Heard(rest()?),
 			Some("said") => Self::Said(rest()?),
-			Some("alert") => Self::Alert(rest()?),
 			Some("context") => Self::Context,
+			Some("last") => Self::Last(rest().ok()),
 			_ => {
 				return Err(String::from(
 					"carly takes open, close, new, ask, stream, reply, chip, fail, tool, voice, heard, \
-					 said, alert or context",
+					 said, task, lua, last or context",
 				));
 			},
 		})
@@ -140,18 +189,57 @@ impl Script {
 	/// Puts the state in place.
 	///
 	/// # Errors
-	/// None: every command applies.
+	/// `carly last` fails when no answer exists or its required text is absent.
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
+			Self::TaskAdd(spec) => {
+				let id =
+					super::tasks::add(app, spec.clone(), By::User).map_err(CommandError::Failed)?;
+				app.carly.last = Some(Answer::ok(id.0.to_string()));
+			},
+			Self::TaskFire(id) => super::tasks::run_now(app, *id),
+			Self::TaskRun(id, text) | Self::TaskFail(id, text) => {
+				if !app
+					.carly
+					.turns
+					.iter()
+					.any(|t| t.task == Some(*id) && !t.done)
+				{
+					super::apply(app, Event::Started(Origin::Task(*id)));
+				}
+				let failed = matches!(self, Self::TaskFail(..));
+				super::apply(
+					app,
+					Event::Done(
+						Origin::Task(*id),
+						if failed { String::new() } else { text.clone() },
+						failed.then(|| text.clone()),
+					),
+				);
+			},
+			Self::TaskEvent(pane, status, line) => {
+				super::tasks::events(app, &[crate::plugins::Event::CommandFinished {
+					pane:    *pane,
+					status:  *status,
+					line:    line.clone(),
+					took_ms: 1200,
+				}]);
+			},
 			Self::Open => super::open(app),
 			Self::Close => super::close(app),
 			Self::New => super::new_conversation(app),
 			Self::Ask(text) => {
 				app.ui.set_input_value(app.carly.nodes.input, text);
 				super::submit(app);
+				if !app.carly.turns.iter().any(|t| t.started && !t.done) {
+					super::apply(app, Event::Started(Origin::User));
+				}
 			},
 			Self::Stream(text) => super::apply(app, Event::Reply(text.clone())),
-			Self::Reply(text) => super::apply(app, Event::Done(Origin::User, text.clone(), None)),
+			Self::Reply(text) => {
+				super::apply(app, Event::Started(Origin::User));
+				super::apply(app, Event::Done(Origin::User, text.clone(), None));
+			},
 			Self::Fail(error) => {
 				super::apply(app, Event::Done(Origin::User, String::new(), Some(error.clone())));
 			},
@@ -159,13 +247,31 @@ impl Script {
 				let id = format!("chip-{label}");
 				super::apply(app, Event::Tool(id, label.clone(), *state));
 			},
+			Self::Lua(code) => {
+				if app.carly.world.is_none() {
+					super::push(app, super::Turn::new(super::Kind::Asked, code.clone()));
+					super::apply(app, Event::Started(Origin::User));
+				}
+				let settle =
+					Self::Tool(String::from("lua"), serde_json::json!({ "code": code })).run(app)?;
+				if app.carly.world.is_none() {
+					if let Some(answer) = app.carly.last.clone() {
+						super::apply(app, Event::Done(Origin::User, literal(&answer.text), None));
+						super::sync(app);
+					}
+				}
+				return Ok(settle);
+			},
 			Self::Tool(name, args) => {
-				// Run again while a terminal wait has something to do: it types,
-				// then answers.
+				// Advance pending calls until they answer.
 				let outcome = app.carly.world.take().map_or_else(
 					|| {
-						let call =
-							Call { id: String::from("world"), name: name.clone(), args: args.clone() };
+						let call = Call {
+							id:     String::from("world"),
+							name:   name.clone(),
+							args:   args.clone(),
+							origin: Origin::User,
+						};
 						tools::run(app, &call)
 					},
 					tools::Outcome::Wait,
@@ -173,9 +279,13 @@ impl Script {
 				let answer = match outcome {
 					tools::Outcome::Now(answer) => Some(answer),
 					tools::Outcome::Wait(mut wait) => {
-						let answer = tools::step(app, &mut wait, Instant::now());
+						let answer = wait.step(app, Instant::now());
 						if answer.is_none() {
 							app.carly.world = Some(wait);
+							// World calls start outside Tern::poll; arm window/plugin
+							// callbacks before waiting, even when no shell wake
+							// arrives.
+							app.poll();
 							return Ok(Settle::Retry(waited));
 						}
 						answer
@@ -193,7 +303,30 @@ impl Script {
 			},
 			Self::Heard(text) => super::apply_voice(app, Voice::Heard(text.clone(), true)),
 			Self::Said(text) => super::apply_voice(app, Voice::Said(text.clone(), true)),
-			Self::Alert(text) => super::alert(app, text),
+			Self::Last(contains) => {
+				let answer = app
+					.carly
+					.last
+					.clone()
+					.ok_or_else(|| CommandError::Failed(String::from("carly last: no answer")))?;
+				if let Some(contains) = contains
+					&& !answer.text.contains(contains)
+				{
+					return Err(CommandError::Failed(format!(
+						"carly last: answer does not contain {contains:?}; answer was {:?}",
+						answer.text,
+					)));
+				}
+				if super::current(app).is_none() {
+					super::push(
+						app,
+						super::Turn::new(super::Kind::Asked, String::from("Last tool result")),
+					);
+					super::apply(app, Event::Started(Origin::Action));
+				}
+				super::apply(app, Event::Done(Origin::Action, literal(&answer.text), None));
+				super::open(app);
+			},
 			Self::Context => {
 				let target = app.carly.target.or_else(|| app.session.focus_id());
 				app.carly.last = Some(Answer::ok(tools::context(app, target)));
@@ -204,17 +337,64 @@ impl Script {
 	}
 }
 
+/// Preserves raw Lua output when the headless card renders Markdown.
+fn literal(text: &str) -> String {
+	let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+	let fence = "`".repeat(longest.max(2) + 1);
+	format!("{fence}text\n{text}\n{fence}")
+}
+
 /// Whether a `carly tool` wait has something to do (type or answer).
 fn waited(app: &Tern) -> bool {
 	app.carly
 		.world
 		.as_ref()
-		.is_none_or(|wait| tools::due(app, wait, Instant::now()))
+		.is_none_or(|wait| wait.due(app, Instant::now()))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::literal;
+
+	#[test]
+	fn last_shows_new_context_after_the_previous_turn_completed() {
+		use super::Script;
+		use crate::{session::Session, settings::Settings, view::Tern};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		Script::Ask(String::from("a question"))
+			.run(&mut app)
+			.unwrap();
+		Script::Reply(String::from("previous answer"))
+			.run(&mut app)
+			.unwrap();
+		Script::Context.run(&mut app).unwrap();
+		Script::Last(Some(String::from("Window outline")))
+			.run(&mut app)
+			.unwrap();
+		let turn = app.carly.turns.last().unwrap();
+		assert!(turn.reply.contains("Window outline"));
+		assert!(!turn.reply.contains("previous answer"));
+	}
+
+	#[test]
+	fn lua_output_preserves_lines_and_cannot_close_its_display_fence() {
+		let output = "hello\n→ 42\n```\nstack traceback:\nlua#3:1";
+		assert_eq!(literal(output), format!("````text\n{output}\n````"));
+		assert_eq!(literal("plain"), "```text\nplain\n```");
+	}
 }
 
 impl fmt::Display for Script {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
+			Self::TaskAdd(spec) => write!(f, "carly task add {spec}"),
+			Self::TaskFire(id) => write!(f, "carly task fire {}", id.0),
+			Self::TaskRun(id, text) => write!(f, "carly task run {} {text:?}", id.0),
+			Self::TaskFail(id, text) => write!(f, "carly task fail {} {text:?}", id.0),
+			Self::TaskEvent(pane, status, line) => {
+				write!(f, "carly task event command_finished {pane} {status} {line:?}")
+			},
 			Self::Open => write!(f, "carly open"),
 			Self::Close => write!(f, "carly close"),
 			Self::New => write!(f, "carly new"),
@@ -231,11 +411,13 @@ impl fmt::Display for Script {
 				write!(f, "carly chip {state} {label:?}")
 			},
 			Self::Tool(name, args) => write!(f, "carly tool {name} {args}"),
+			Self::Lua(code) => write!(f, "carly lua {code:?}"),
+			Self::Last(Some(contains)) => write!(f, "carly last {contains:?}"),
+			Self::Last(None) => write!(f, "carly last"),
 			Self::Voice(Some(phase), level) => write!(f, "carly voice {phase} {level}"),
 			Self::Voice(None, _) => write!(f, "carly voice off"),
 			Self::Heard(text) => write!(f, "carly heard {text:?}"),
 			Self::Said(text) => write!(f, "carly said {text:?}"),
-			Self::Alert(text) => write!(f, "carly alert {text:?}"),
 			Self::Context => write!(f, "carly context"),
 		}
 	}

@@ -1,0 +1,13 @@
+# Quiet model turns close a peek after about 1.2 seconds.
+ready
+carly task add {"title":"Everything looks good","when":"every 30m","prompt":"Check for anything needing attention."}
+carly task fire 1
+carly task run 1 "HEARTBEAT_OK"
+wait 1300
+shot carly-task-quiet
+# A press on the pill promotes a peek; quiet completion must not dismiss it.
+carly task fire 1
+click .cy-pill
+carly task run 1 "HEARTBEAT_OK"
+wait 1300
+shot carly-task-quiet-interacted

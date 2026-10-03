@@ -1,0 +1,29 @@
+# Scheduled tasks: heartbeat, daily reminder, paused watch, failed check and editable history.
+ready
+carly task add {"title":"Morning briefing","when":"daily 09:00","prompt":"Summarize today's priorities."}
+carly task add {"title":"Release build","on":"command_finished","check":"return function() return nil end","paused":true}
+carly task add {"title":"Dev server alive","when":"every 5m","check":"return function() return nil end"}
+carly task run 1 "Your release review starts at 09:30."
+carly task run 1 "HEARTBEAT_OK"
+carly task fail 3 "check exceeded 50 ms"
+prefs carly
+carly lua "cx:action('carly_tasks'); return 'Opened Scheduled tasks'"
+click ".tn-ct[data-task='1'] .tn-ct-title"
+shot prefs-carly-scheduled
+click ".tn-ct[data-task='3'] .tn-ct-acts button:nth-child(3)"
+click ".tn-ct-editor input[aria-label='When']"
+key Meta+a
+type "every someday"
+click ".tn-ct-editor .tn-ct-acts button"
+shot prefs-carly-scheduled-error
+# Exercise labeled controls through the assistive-technology route too.
+a11y click ".tn-ct-editor .tn-ct-acts button:nth-child(2)"
+a11y click ".tn-ct[data-task='2'] .tn-ct-acts button:nth-child(2)"
+a11y click ".tn-ct[data-task='2'] .tn-ct-acts button:nth-child(2)"
+a11y click ".tn-ct[data-task='2'] .tn-ct-acts button:nth-child(1)"
+a11y click ".tn-ct[data-task='3'] .tn-ct-acts button:nth-child(3)"
+a11y click ".tn-ct-editor .tn-ct-acts button:nth-child(1)"
+a11y click ".tn-ct[data-task='3'] .tn-ct-acts button:nth-child(4)"
+a11y click ".tn-ct-editor .tn-ct-acts button:nth-child(2)"
+a11y click ".tn-ct[data-task='3'] .tn-ct-acts button:nth-child(4)"
+a11y click ".tn-ct-editor .tn-ct-acts button:nth-child(1)"

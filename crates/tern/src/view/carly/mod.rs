@@ -3,9 +3,8 @@
 //! A liquid glass pill at the window's top right in Siri's shape (her small
 //! glyph, "Ask Carly…", the microphone, which turns into a spinner while
 //! she thinks; a close button on the corner while the pointer is over her)
-//! over a card holding her last answer. Like Siri the pill keeps the question
-//! (what she heard, for the voice) and the card only the answer, no thread:
-//! each question replaces it, while omp keeps the conversation. She stays
+//! over a card holding her last answer, no thread: each question replaces
+//! it, while omp keeps the conversation. She stays
 //! above web pages: the pill, the card and the × cut holes in the native
 //! views under them (`data-web-hole`).
 //!
@@ -24,13 +23,15 @@
 //! Esc anywhere in her, the corner's ×, or ⇧⌘Space again closes her (the
 //! voice stops; a turn under way goes on and its answer comes back as a
 //! toast); a press outside closes her when she is idle. A press on her card
-//! keeps the keys with her. ↵ asks (the question stays in the field,
-//! selected, so typing replaces it), ↑/↓ walk the questions asked, `/new`
-//! starts a new conversation, a click on the glyph stops her mid-turn.
+//! keeps the keys with her. ↵ asks (the field empties), ↑/↓ walk the
+//! questions asked, `/new` starts a new conversation, a click on the glyph
+//! stops her mid-turn.
 //!
 //! Headless windows never start omp: the `carly …` world commands play her
 //! states ([`world`]).
 
+pub mod lua;
+pub mod tasks;
 pub mod tools;
 pub mod world;
 
@@ -72,40 +73,56 @@ const WAIT_TICK: Duration = Duration::from_millis(150);
 #[derive(Default)]
 pub struct Carly {
 	/// The mounted DOM.
-	nodes:       Nodes,
+	nodes: Nodes,
 	/// She shows.
-	open:        bool,
+	open: bool,
+	/// An unsolicited task peek, without keyboard focus.
+	peek: bool,
+	/// Invalidates delayed quiet-peek dismissal after interaction.
+	peek_epoch: u64,
+	/// Window-owned scheduled tasks.
+	tasks: tasks::State,
 	/// What held focus when she opened.
-	restore:     Option<NodeId>,
+	restore: Option<NodeId>,
 	/// The block the user was on when she opened.
-	target:      Option<u64>,
+	target: Option<u64>,
 	/// The agent (desktop windows; none headless).
-	agent:       Option<Agent>,
+	agent: Option<Agent>,
 	/// The turns events can still reach, oldest first: the card shows the
 	/// last; earlier ones stay while under way.
-	turns:       Vec<Turn>,
+	turns: Vec<Turn>,
 	/// `send_input` calls waiting for output, by call id.
-	waits:       Vec<(String, tools::Wait)>,
+	waits: Vec<(String, tools::Pending)>,
+	/// Scratch VM shared by this conversation's Lua calls.
+	lua: Option<lua::State>,
+	/// The first pre-mutation arrangement in the current Carly turn.
+	pub(crate) arrangement: Option<(u64, Origin, crate::session::Arrangement)>,
+	/// Window operations awaiting terminal output, held by their Lua VM.
+	pub(crate) pending: Vec<crate::plugins::pending::Pending>,
+	/// The one timer re-polling window-kind awaits.
+	pub(crate) pending_timer: Option<Instant>,
+	/// Wakes this window when Carly's VM workers complete.
+	wake: Option<Wake>,
 	/// When the poll timer fires.
-	timer:       Option<Instant>,
+	timer: Option<Instant>,
 	/// The realtime voice.
-	voice:       VoiceView,
+	voice: VoiceView,
 	/// Questions asked, oldest first (↑ recalls them).
-	history:     Vec<String>,
+	pub(crate) history: Vec<String>,
 	/// The question ↑ shows.
-	recall:      Option<usize>,
+	recall: Option<usize>,
 	/// A problem shown under the pill (omp missing, the voice failed).
-	notice:      Option<String>,
+	notice: Option<String>,
 	/// The field's placeholder (it names the block she knows).
 	placeholder: String,
 	/// The last `carly tool` world command's answer.
-	last:        Option<Answer>,
+	pub(crate) last: Option<Answer>,
 	/// A `carly tool` world command's `send_input` waiting for output.
-	world:       Option<tools::Wait>,
+	world: Option<tools::Pending>,
 	/// What the root's attributes last showed.
-	shown:       Option<(String, bool)>,
+	shown: Option<(String, bool)>,
 	/// The pill's refraction map.
-	lenses:      Lenses,
+	lenses: Lenses,
 }
 
 /// The pill's and card's nodes.
@@ -147,38 +164,46 @@ enum Kind {
 	Asked,
 	/// Spoken.
 	Spoken,
-	/// A heartbeat alert.
+	/// A scheduled background turn.
+	Task,
+	/// A background result needing attention.
 	Alert,
 }
 
 /// One exchange in the card.
 struct Turn {
 	/// Where it came from.
-	kind:  Kind,
+	kind:    Kind,
+	/// Its agent has actually started (queued questions cannot take events).
+	started: bool,
+	/// The scheduled task, including heartbeat zero.
+	task:    Option<stencil_carly::schedule::TaskId>,
 	/// The question (typed, or what the voice heard).
-	asked: String,
+	asked:   String,
 	/// The heard transcript is final.
-	heard: bool,
+	heard:   bool,
 	/// Tool chips: call id, label, state.
-	chips: Vec<(String, String, ToolState)>,
+	chips:   Vec<(String, String, ToolState)>,
 	/// The agent's reply (Markdown).
-	reply: String,
+	reply:   String,
 	/// What the voice said.
-	said:  String,
+	said:    String,
 	/// Why it failed.
-	error: Option<String>,
+	error:   Option<String>,
 	/// It ended.
-	done:  bool,
+	done:    bool,
 	/// Its DOM, once drawn.
-	dom:   Option<TurnDom>,
+	dom:     Option<TurnDom>,
 	/// It changed since it was drawn.
-	dirty: bool,
+	dirty:   bool,
 }
 
 impl Turn {
 	fn new(kind: Kind, asked: String) -> Self {
 		Self {
 			kind,
+			started: false,
+			task: None,
 			asked,
 			heard: kind != Kind::Spoken,
 			chips: Vec::new(),
@@ -204,7 +229,7 @@ impl Turn {
 	/// Whether the card has something of it to show: work, an answer or a
 	/// failure (until then the pill's spinner is all she shows).
 	fn shows(&self) -> bool {
-		self.kind == Kind::Alert
+		matches!(self.kind, Kind::Alert | Kind::Task)
 			|| !self.chips.is_empty()
 			|| !self.answer().is_empty()
 			|| self.error.is_some()
@@ -286,7 +311,16 @@ pub fn mount(app: &mut Tern) {
 		notice: r.notice,
 	};
 	ui.on_capture(body, EventKind::PointerDown, |app: &mut Tern, ev| {
-		if app.carly.open && app.ui.closest(ev.target, "#carly").is_none() && !working(app) {
+		if !app.carly.open {
+			return;
+		}
+		if app.ui.closest(ev.target, "#carly").is_some() {
+			if app.carly.peek {
+				app.carly.peek = false;
+				app.carly.peek_epoch = app.carly.peek_epoch.wrapping_add(1);
+				open(app);
+			}
+		} else if app.carly.peek || !working(app) {
 			close(app);
 		}
 	});
@@ -299,6 +333,7 @@ pub fn mount(app: &mut Tern) {
 /// Gives Carly her agent once the window can be woken: desktop windows
 /// that keep state; headless runs never start omp.
 pub fn set_wake(app: &mut Tern, wake: Wake) {
+	app.carly.wake = Some(wake.clone());
 	if app.session.ephemeral() || app.carly.agent.is_some() {
 		return;
 	}
@@ -330,7 +365,10 @@ fn agent(app: &Tern) -> Option<Agent> {
 		model: app.session.settings.carly.model().to_owned(),
 		workspace,
 		state,
-		host: stencil_carly::prompt::Host { name: String::from("Tern"), guide: tools::guide() },
+		host: stencil_carly::prompt::Host {
+			name:  String::from("Tern"),
+			guide: String::from(tools::GUIDE),
+		},
 		tools: tools::definitions(),
 		idle: stencil_carly::IDLE,
 	}))
@@ -358,14 +396,11 @@ fn launch_omp() -> Result<std::process::Command, String> {
 /// window.
 pub fn configure(app: &mut Tern) {
 	let settings = &app.session.settings.carly;
-	let first = app.session.window_key().is_empty();
-	let every = (first && settings.heartbeat > 0)
-		.then(|| Duration::from_secs(u64::from(settings.heartbeat) * 60));
 	let model = settings.model().to_owned();
 	if let Some(agent) = &mut app.carly.agent {
 		agent.set_model(&model);
-		agent.set_heartbeat(every);
 	}
+	tasks::configure(app);
 	schedule(app);
 }
 
@@ -390,6 +425,8 @@ pub fn toggle(app: &mut Tern) {
 /// Opens Carly with the keys in her field, knowing the block the user is
 /// on.
 pub fn open(app: &mut Tern) {
+	app.carly.peek = false;
+	app.carly.peek_epoch = app.carly.peek_epoch.wrapping_add(1);
 	super::menus::close(app);
 	super::palette::close(app);
 	if !app.carly.open {
@@ -435,6 +472,8 @@ pub fn close(app: &mut Tern) {
 	hover(app, false);
 	let c = &mut app.carly;
 	c.open = false;
+	c.peek = false;
+	c.peek_epoch = c.peek_epoch.wrapping_add(1);
 	c.recall = None;
 	let root = c.nodes.root;
 	let moved = c.target != app.session.focus_id();
@@ -450,9 +489,16 @@ pub fn close(app: &mut Tern) {
 	}
 }
 
-/// Asks what her field holds about what the user is looking at. The pill
-/// keeps the question, selected so typing replaces it (Siri's way); `/new`
-/// starts a new conversation and empties the field.
+/// Opens Carly and submits a question from a plugin's user-initiated handler.
+pub fn ask(app: &mut Tern, text: &str) {
+	open(app);
+	app.ui.set_input_value(app.carly.nodes.input, text);
+	submit(app);
+}
+
+/// Asks what her field holds about what the user is looking at and empties
+/// the field, so the next opening starts blank (↑ recalls the question);
+/// `/new` starts a new conversation instead.
 fn submit(app: &mut Tern) {
 	let input = app.carly.nodes.input;
 	let text = app.ui.input_value(input).trim().to_owned();
@@ -464,13 +510,14 @@ fn submit(app: &mut Tern) {
 		new_conversation(app);
 		return;
 	}
-	app.ui.select_input(input);
+	app.ui.set_input_value(input, "");
 	app.carly.history.push(text.clone());
-	// The field shows the last question: ↑ goes to the one before.
-	app.carly.recall = Some(app.carly.history.len() - 1);
+	// The field is empty: ↑ recalls the question just asked.
+	app.carly.recall = None;
 	app.carly.notice = None;
 	push(app, Turn::new(Kind::Asked, text.clone()));
-	let context = tools::context(app, app.carly.target.or_else(|| app.session.focus_id()));
+	let target = app.carly.target.or_else(|| app.session.focus_id());
+	let context = tools::context(app, target);
 	match &mut app.carly.agent {
 		Some(agent) => agent.ask(&text, &context),
 		// Headless windows play her side with `carly …`; a desktop window
@@ -486,6 +533,26 @@ fn submit(app: &mut Tern) {
 	poll(app);
 }
 
+/// Queues a clicked canvas action without taking the keys from its pane.
+pub fn act(app: &mut Tern, pane: u64, payload: &str) {
+	let context = tools::context(app, Some(pane));
+	app.carly.target = Some(pane);
+	app.carly.notice = None;
+	push(app, Turn::new(Kind::Asked, String::from("Canvas action")));
+	match &mut app.carly.agent {
+		Some(agent) => agent.act(payload, &context),
+		None if app.session.ephemeral() => {
+			app.carly.last = Some(Answer::ok(stencil_carly::prompt::action(&context, payload)));
+		},
+		None => apply(
+			app,
+			Event::Failed(String::from("Carly needs Tern's configuration and cache folders")),
+		),
+	}
+	sync(app);
+	poll(app);
+}
+
 /// The pointer over the pill (or the ×) shows the corner's × (CSS
 /// `:hover`); over a web page it cuts through the page then, as the pill
 /// and the card always do.
@@ -495,6 +562,13 @@ fn hover(app: &mut Tern, on: bool) {
 
 /// Starts a new conversation: Carly saves what matters first.
 pub fn new_conversation(app: &mut Tern) {
+	// Settle host calls before the engine queues its reset. Dropping a wait
+	// alone leaves omp's host-tool promise unresolved.
+	for (id, _) in app.carly.waits.drain(..) {
+		if let Some(agent) = &mut app.carly.agent {
+			agent.answer(&id, Answer::err("Conversation reset"));
+		}
+	}
 	if let Some(agent) = &mut app.carly.agent {
 		agent.new_conversation();
 	}
@@ -504,7 +578,11 @@ pub fn new_conversation(app: &mut Tern) {
 		}
 	}
 	app.carly.notice = None;
-	app.carly.waits.clear();
+	if let Some(state) = app.carly.lua.take() {
+		crate::plugins::pending::cancel(app, state.vm().lua());
+	}
+	app.carly.world = None;
+	app.carly.arrangement = None;
 	sync(app);
 }
 
@@ -522,11 +600,13 @@ pub fn poll(app: &mut Tern) {
 	for event in events {
 		apply(app, event);
 	}
+	lua::poll(app);
+	tasks::poll(app);
 	let waits = std::mem::take(&mut app.carly.waits);
 	let before = waits.len();
 	let mut left = Vec::with_capacity(before);
 	for (id, mut wait) in waits {
-		match tools::step(app, &mut wait, now) {
+		match wait.step(app, now) {
 			Some(answer) => {
 				if let Some(agent) = &mut app.carly.agent {
 					agent.answer(&id, answer);
@@ -555,8 +635,36 @@ fn apply(app: &mut Tern, event: Event) {
 			{
 				push(app, Turn::new(Kind::Spoken, String::new()));
 			}
+			if let Some(turn) = app.carly.turns.last_mut() {
+				turn.started = true;
+			}
 		},
-		Event::Started(_) => {},
+		Event::Started(Origin::Task(id)) => {
+			let title = tasks::rows(app)
+				.into_iter()
+				.find(|row| row.id == id)
+				.map_or_else(|| format!("Task #{}", id.0), |row| row.title);
+			let mut turn = Turn::new(Kind::Task, title);
+			turn.started = true;
+			turn.task = Some(id);
+			push(app, turn);
+			if !app.carly.open {
+				show(app);
+				app.carly.peek = true;
+				app.carly.peek_epoch = app.carly.peek_epoch.wrapping_add(1);
+			}
+		},
+		Event::Started(Origin::User | Origin::Action) => {
+			if let Some(turn) = app
+				.carly
+				.turns
+				.iter_mut()
+				.find(|t| t.kind == Kind::Asked && !t.started && !t.done)
+			{
+				turn.started = true;
+			}
+		},
+		Event::Started(Origin::Flush) => {},
 		Event::Reply(text) => {
 			if let Some(turn) = current(app) {
 				turn.reply = text;
@@ -573,8 +681,20 @@ fn apply(app: &mut Tern, event: Event) {
 			}
 		},
 		Event::Call(call) => run_call(app, &call),
-		Event::Cancel(id) => app.carly.waits.retain(|(w, _)| *w != id),
+		Event::Cancel(id) => {
+			if let Some((_, tools::Pending::Lua(call))) =
+				app.carly.waits.iter().find(|(w, _)| *w == id)
+			{
+				call.cancel(app);
+			}
+			app.carly.waits.retain(|(w, _)| *w != id);
+		},
 		Event::Done(origin, text, error) => {
+			if let Origin::Task(id) = origin {
+				settle_task(app, id, &text, error);
+				finish_arrangement(app, origin);
+				return;
+			}
 			let shown = app.carly.open;
 			if let Some(turn) = current(app) {
 				if !text.is_empty() {
@@ -583,7 +703,7 @@ fn apply(app: &mut Tern, event: Event) {
 				turn.error = error;
 				turn.done = true;
 				turn.dirty = true;
-				if !shown && origin == Origin::User {
+				if !shown && matches!(origin, Origin::User | Origin::Action) {
 					let (text, sub) = (String::from("Carly"), summary(turn));
 					stencil_kit::toast_click(
 						&mut app.ui,
@@ -594,14 +714,8 @@ fn apply(app: &mut Tern, event: Event) {
 					);
 				}
 			}
+			finish_arrangement(app, origin);
 		},
-		Event::Beat => {
-			let context = tools::context(app, app.session.focus_id());
-			if let Some(agent) = &mut app.carly.agent {
-				agent.beat(&context);
-			}
-		},
-		Event::Alert(text) => alert(app, &text),
 		Event::Voice(voice) => apply_voice(app, voice),
 		Event::Failed(why) => {
 			if let Some(turn) = current(app) {
@@ -612,6 +726,43 @@ fn apply(app: &mut Tern, event: Event) {
 			app.carly.notice = Some(why);
 		},
 	}
+}
+
+/// Offers one layout undo when the turn that captured it finishes.
+fn finish_arrangement(app: &mut Tern, origin: Origin) {
+	let Some((_, captured, _)) = &app.carly.arrangement else {
+		return;
+	};
+	if *captured != origin {
+		return;
+	}
+	let (_, _, before) = app.carly.arrangement.take().expect("captured arrangement");
+	if before == app.session.snapshot() {
+		return;
+	}
+	let sub = format!("{} tabs · restores splits, names, colors and order", app.session.tabs.len());
+	stencil_kit::toast_action(
+		&mut app.ui,
+		ToastLevel::Info,
+		"Carly rearranged your workspace",
+		&sub,
+		"Undo",
+		"",
+		move |app: &mut Tern| {
+			if let Err(why) = app.session.restore(&before) {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Info,
+					"Could not undo rearrangement",
+					why,
+				);
+			}
+			app.render();
+			// Restored tabs are not newly opened tabs: show their titles and
+			// selected fill now.
+			super::tabbar::end_motion(app);
+		},
+	);
 }
 
 /// Runs a host tool call, answering at once or once its wait is over.
@@ -656,7 +807,7 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 			{
 				push(app, Turn::new(Kind::Spoken, String::new()));
 			}
-			// The pill shows what she heard, as it shows a typed question.
+			// The pill shows what she heard.
 			app.ui.set_input_value(app.carly.nodes.input, &text);
 			if let Some(turn) = app.carly.turns.last_mut() {
 				turn.asked = text;
@@ -692,16 +843,72 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 	}
 }
 
-/// Shows a heartbeat alert: the card opens without taking the keys, and a
-/// notification goes out while the window is in the background.
-fn alert(app: &mut Tern, text: &str) {
-	let mut turn = Turn::new(Kind::Alert, String::from("Heartbeat"));
-	text.clone_into(&mut turn.reply);
+/// Settles a task in its own turn even when a user's question is queued.
+fn settle_task(
+	app: &mut Tern,
+	id: stencil_carly::schedule::TaskId,
+	text: &str,
+	error: Option<String>,
+) {
+	if !app
+		.carly
+		.turns
+		.iter()
+		.any(|t| t.task == Some(id) && !t.done)
+	{
+		apply(app, Event::Started(Origin::Task(id)));
+	}
+	tasks::finished(app, id, text, error.as_deref());
+	let quiet = error.is_none() && stencil_carly::heartbeat::is_ack(text);
+	if let Some(turn) = app
+		.carly
+		.turns
+		.iter_mut()
+		.find(|t| t.task == Some(id) && !t.done)
+	{
+		turn.reply = if quiet {
+			String::new()
+		} else {
+			text.to_owned()
+		};
+		turn.error = error.clone();
+		turn.done = true;
+		turn.dirty = true;
+		if !quiet {
+			turn.kind = Kind::Alert;
+		}
+	}
+	if quiet {
+		let epoch = app.carly.peek_epoch;
+		app.ui.after(1200.0, move |app: &mut Tern| {
+			if app.carly.peek && app.carly.peek_epoch == epoch {
+				close(app);
+			}
+		});
+	} else {
+		if !app.carly.open {
+			show(app);
+		}
+		notify_task(app, error.as_deref().unwrap_or(text));
+	}
+}
+
+/// Shows a check's direct alert without starting a model turn.
+fn task_alert(app: &mut Tern, id: stencil_carly::schedule::TaskId, title: &str, text: &str) {
+	let mut turn = Turn::new(Kind::Alert, title.to_owned());
+	turn.task = Some(id);
+	turn.reply = text.to_owned();
+	turn.started = true;
 	turn.done = true;
 	push(app, turn);
 	if !app.carly.open {
 		show(app);
 	}
+	notify_task(app, text);
+	sync(app);
+}
+
+fn notify_task(app: &mut Tern, text: &str) {
 	if !app.session.window_focused {
 		app.system.notify(stencil_window::Notification {
 			id: String::from(NOTIFICATION),
@@ -727,13 +934,9 @@ fn push(app: &mut Tern, turn: Turn) {
 	ui.set_scroll(carly.nodes.log, 0.0, 0.0);
 }
 
-/// The turn events apply to: the last one still under way.
+/// The running turn, never a user's not-yet-started queued question.
 fn current(app: &mut Tern) -> Option<&mut Turn> {
-	app.carly
-		.turns
-		.iter_mut()
-		.rev()
-		.find(|t| !t.done && t.kind != Kind::Alert)
+	app.carly.turns.iter_mut().find(|t| t.started && !t.done)
 }
 
 /// Whether Carly works: a turn under way, the voice on, or a wait.
@@ -817,7 +1020,13 @@ pub fn sync(app: &mut Tern) {
 	let n = app.carly.nodes;
 	if app.carly.shown.as_ref() != Some(&shown) {
 		let busy = shown.0 == "thinking";
-		if busy != app.carly.shown.as_ref().is_some_and(|(p, _)| p == "thinking") {
+		if busy
+			!= app
+				.carly
+				.shown
+				.as_ref()
+				.is_some_and(|(p, _)| p == "thinking")
+		{
 			hold_field(app, busy);
 		}
 		app.ui.set_attr(n.root, "data-phase", phase);
@@ -851,8 +1060,8 @@ pub fn sync(app: &mut Tern) {
 }
 
 /// Disables the field (dimmed) while she works on its question, her root
-/// taking the keys meanwhile (Esc); the field takes them back, the question
-/// selected, once she is done.
+/// taking the keys meanwhile (Esc); the field takes them back once she is
+/// done.
 fn hold_field(app: &mut Tern, busy: bool) {
 	let Nodes { root, input, .. } = app.carly.nodes;
 	let focused = app.ui.focused();
@@ -887,10 +1096,9 @@ fn draw(app: &mut Tern, i: usize) {
 	let log = app.carly.nodes.log;
 	if app.carly.turns[i].dom.is_none() {
 		let ui = &mut app.ui;
-		// The question stays in the pill; an alert, which nobody asked for,
-		// says where it came from.
+		// An alert, which nobody asked for, says where it came from.
 		let turn = &app.carly.turns[i];
-		let (alert, head) = (turn.kind == Kind::Alert, turn.asked.clone());
+		let (alert, head) = (matches!(turn.kind, Kind::Alert | Kind::Task), turn.asked.clone());
 		let r = ui!(ui, log =>
 			<div class="cy-turn">
 				if alert {
@@ -954,8 +1162,11 @@ fn schedule(app: &mut Tern) {
 		.carly
 		.waits
 		.iter()
-		.map(|(_, w)| tools::deadline(w).min(now + WAIT_TICK))
+		.map(|(_, w)| w.deadline().min(now + WAIT_TICK))
+		.chain(lua::deadline(app))
 		.min();
+	let background = tasks::due(app);
+	let waits = waits.into_iter().chain(background).min();
 	let due = match (app.carly.agent.as_ref().and_then(Agent::due), waits) {
 		(Some(a), Some(b)) => Some(a.min(b)),
 		(a, b) => a.or(b),
@@ -999,6 +1210,8 @@ pub fn state(app: &Tern) -> Value {
 	let c = &app.carly;
 	json!({
 		"open": c.open,
+		"peek": c.peek,
+		"tasks": tasks::info(app),
 		"phase": phase(app),
 		"target": c.target,
 		"field": app.ui.input_value(c.nodes.input),
@@ -1006,7 +1219,10 @@ pub fn state(app: &Tern) -> Value {
 		"notice": c.notice,
 		"voice": c.voice.on.then(|| json!({ "phase": c.voice.phase, "level": c.voice.level })),
 		"turns": c.turns.iter().map(|t| json!({
-			"kind": match t.kind { Kind::Asked => "asked", Kind::Spoken => "spoken", Kind::Alert => "alert" },
+			"kind": match t.kind { Kind::Asked => "asked", Kind::Spoken => "spoken",
+				Kind::Task => "task", Kind::Alert => "alert" },
+			"started": t.started,
+			"task": t.task.map(|id| id.0),
 			"asked": t.asked,
 			"chips": t.chips.iter().map(|(_, label, state)| json!({ "label": label, "state": format!("{state:?}").to_lowercase() })).collect::<Vec<_>>(),
 			"answer": t.answer(),

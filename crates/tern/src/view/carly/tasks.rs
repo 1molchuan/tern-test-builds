@@ -1,0 +1,958 @@
+//! Persistent window-owned Carly tasks and isolated synchronous Lua checks.
+
+use std::{
+	cell::{RefCell, RefMut},
+	collections::{HashMap, HashSet},
+	hash::{Hash, Hasher},
+	path::Path,
+	time::{Duration, Instant},
+};
+
+use jiff::{SignedDuration, Timestamp, ToSpan, Zoned};
+use mlua::{Function, Value};
+use serde_json::{Value as Json, json};
+use stencil_carly::schedule::{By, Outcome, Run, Schedule, Task, TaskId, When};
+use stencil_plugins::{
+	api::json::{from_json, to_json_at},
+	vm::{Context, Owner, Profile, Setup, Vm},
+};
+
+use super::{Tern, tools};
+use crate::plugins::{
+	Event,
+	cx::{self, Caller},
+};
+
+const MAX_NAP: Duration = Duration::from_mins(5);
+const RETRY: Duration = Duration::from_mins(1);
+const CHECK_LIMIT: Duration = Duration::from_millis(50);
+
+/// Window-local compiled checks and the shared persistent schedule.
+#[derive(Default)]
+pub struct State {
+	store:   RefCell<Option<Schedule>>,
+	checks:  HashMap<TaskId, Check>,
+	pending: HashMap<TaskId, String>,
+	retries: HashMap<TaskId, Instant>,
+	resumed: HashSet<TaskId>,
+	running: HashSet<TaskId>,
+}
+
+struct Check {
+	source: String,
+	vm:     Vm,
+	func:   Function,
+}
+
+/// One Settings row, with its newest-first run history.
+pub struct TaskRow {
+	/// Stable task identity; zero is the heartbeat.
+	pub id:          TaskId,
+	/// The short display title.
+	pub title:       String,
+	/// Who created the task.
+	pub by:          String,
+	/// Human-readable trigger.
+	pub trigger:     String,
+	/// The next run, when timed.
+	pub next:        Option<String>,
+	/// Paused, failing or waiting status.
+	pub state:       Option<String>,
+	/// The most recent run summary.
+	pub last:        Option<String>,
+	/// Up to ten recent run summaries.
+	pub runs:        Vec<String>,
+	/// Whether its owner is this window.
+	pub window_here: bool,
+	/// The persistent owner window key.
+	pub window:      String,
+	/// The check's source.
+	pub check:       Option<String>,
+	/// The escalation instructions.
+	pub prompt:      Option<String>,
+	/// The editable trigger grammar.
+	pub when:        String,
+	/// Whether the task is paused.
+	pub paused:      bool,
+}
+
+/// Editable task fields from Settings.
+pub struct TaskEdit {
+	/// The short display title.
+	pub title:  String,
+	/// The trigger grammar.
+	pub when:   String,
+	/// Optional model instructions.
+	pub prompt: Option<String>,
+	/// Optional deterministic Luau check.
+	pub check:  Option<String>,
+}
+
+fn store(app: &Tern) -> RefMut<'_, Schedule> {
+	let mut slot = app.carly.tasks.store.borrow_mut();
+	if slot.is_none() {
+		let defs = super::workspace().map(|p| p.join("schedule.json"));
+		let runs = stencil_platform::user::Env::current()
+			.cache_dir("Tern")
+			.map(|p| p.join("carly/runs.json"));
+		*slot = Some(if app.session.ephemeral() {
+			Schedule::load(Path::new(""), Path::new(""))
+		} else {
+			Schedule::load(
+				defs.as_deref().unwrap_or(Path::new("")),
+				runs.as_deref().unwrap_or(Path::new("")),
+			)
+		});
+	}
+	let mut store = RefMut::map(slot, |slot| slot.as_mut().expect("initialized schedule"));
+	store.reload();
+	store
+}
+
+fn creator(by: &By) -> String {
+	match by {
+		By::Carly => String::from("Carly"),
+		By::User => String::from("You"),
+		By::Plugin(id) => format!("Plugin {id}"),
+		By::Heartbeat => String::from("Built-in"),
+	}
+}
+
+fn summary(run: &Run) -> String {
+	let outcome = format!("{:?}", run.outcome).to_lowercase();
+	let time = run
+		.at
+		.to_zoned(jiff::tz::TimeZone::system())
+		.time()
+		.strftime("%H:%M");
+	match run.text.as_deref() {
+		Some(text) => format!("{time} · {outcome}: {}", super::clip(text, 120)),
+		None => format!("{time} · {outcome}"),
+	}
+}
+
+fn local_time(at: Timestamp) -> String {
+	let now = Zoned::now();
+	let at = at.to_zoned(now.time_zone().clone());
+	let day = if at.date() == now.date() {
+		String::from("today")
+	} else if now.date().checked_add(1.days()).ok() == Some(at.date()) {
+		String::from("tomorrow")
+	} else {
+		at.strftime("%b %-d").to_string()
+	};
+	format!("{day} {}", at.strftime("%H:%M"))
+}
+
+fn trigger(app: &Tern, task: &Task) -> String {
+	match &task.when {
+		When::Heartbeat if app.session.settings.carly.heartbeat == 0 => String::from("Off"),
+		When::Heartbeat => format!("Every {} min", app.session.settings.carly.heartbeat.max(5)),
+		When::Once(at) => format!("At {}", local_time(*at)),
+		When::Every { every, .. } if every.as_secs() % 60 == 0 => {
+			format!("Every {} min", every.as_secs() / 60)
+		},
+		When::Every { every, .. } => format!("Every {every:#}"),
+		When::Daily { at, days } => {
+			let days = if *days == stencil_carly::schedule::Days::ALL {
+				String::from("Daily")
+			} else if *days == stencil_carly::schedule::Days::WEEKDAYS {
+				String::from("Weekdays")
+			} else {
+				task
+					.when
+					.describe()
+					.split(' ')
+					.next()
+					.unwrap_or_default()
+					.to_owned()
+			};
+			format!("{days} {}", at.strftime("%H:%M"))
+		},
+		When::On { event, expires } => {
+			let event = match (event.as_str(), task.pane) {
+				("command_finished", Some(pane)) => {
+					format!("block {} finishes a command", cx::lua_id(pane))
+				},
+				_ => event.replace('_', " "),
+			};
+			format!("When {event} · watching, expires {}", local_time(*expires))
+		},
+	}
+}
+
+/// Lists tasks for Settings, with the heartbeat first.
+pub fn rows(app: &Tern) -> Vec<TaskRow> {
+	let store = store(app);
+	store
+		.tasks()
+		.iter()
+		.map(|task| {
+			let window_here = task.window == app.session.window_key();
+			let runs: Vec<_> = store.runs(task.id).iter().map(summary).collect();
+			TaskRow {
+				id: task.id,
+				title: task.title.clone(),
+				by: creator(&task.by),
+				trigger: trigger(app, task),
+				next: store.next_run(task.id).map(local_time),
+				state: if let Some(why) = store.failing(task.id) {
+					Some(format!("Failing: {why}"))
+				} else if task.paused {
+					Some(String::from("Paused"))
+				} else if !window_here && !super::super::windows::is_open_key(&task.window) {
+					Some(format!(
+						"Waiting for window {}",
+						if task.window.is_empty() {
+							"1"
+						} else {
+							&task.window
+						}
+					))
+				} else {
+					None
+				},
+				last: store.runs(task.id).first().map(|run| {
+					if run.outcome == Outcome::Quiet && task.check.is_some() {
+						format!("quiet · checked {}×", store.quiet_count(task.id))
+					} else {
+						summary(run)
+					}
+				}),
+				runs,
+				window_here,
+				window: task.window.clone(),
+				check: task.check.clone(),
+				prompt: task.prompt.clone(),
+				when: task.when.describe(),
+				paused: task.paused,
+			}
+		})
+		.collect()
+}
+
+/// Fingerprints task rows to invalidate the Settings page.
+pub fn digest(app: &Tern) -> u64 {
+	let store = store(app);
+	let mut hash = std::collections::hash_map::DefaultHasher::new();
+	Zoned::now().date().hash(&mut hash);
+	for task in store.tasks() {
+		task.id.hash(&mut hash);
+		task.title.hash(&mut hash);
+		task.window.hash(&mut hash);
+		task.paused.hash(&mut hash);
+		task.check.hash(&mut hash);
+		task.prompt.hash(&mut hash);
+		task.pane.hash(&mut hash);
+		task.once.hash(&mut hash);
+		std::mem::discriminant(&task.by).hash(&mut hash);
+		if let By::Plugin(id) = &task.by {
+			id.hash(&mut hash);
+		}
+		std::mem::discriminant(&task.when).hash(&mut hash);
+		match &task.when {
+			When::Once(at) => at.hash(&mut hash),
+			When::Every { every, from } => {
+				every.hash(&mut hash);
+				from.hash(&mut hash);
+			},
+			When::Daily { at, days } => {
+				at.hash(&mut hash);
+				days.0.hash(&mut hash);
+			},
+			When::On { event, expires } => {
+				event.hash(&mut hash);
+				expires.hash(&mut hash);
+			},
+			When::Heartbeat => app.session.settings.carly.heartbeat.hash(&mut hash),
+		}
+		store.next_run(task.id).hash(&mut hash);
+		store.failing(task.id).hash(&mut hash);
+		store.quiet_count(task.id).hash(&mut hash);
+		for run in store.runs(task.id) {
+			run.at.hash(&mut hash);
+			std::mem::discriminant(&run.outcome).hash(&mut hash);
+			run.text.hash(&mut hash);
+		}
+	}
+	hash.finish()
+}
+
+/// Returns the Lua API's task information including all windows and history.
+pub fn info(app: &Tern) -> Json {
+	let store = store(app);
+	Json::Array(
+		store
+			.tasks()
+			.iter()
+			.map(|task| {
+				let mut spec = json!({
+					"id": task.id.0, "title": task.title, "when": task.when.describe(),
+					"check": task.check, "prompt": task.prompt, "pane": task.pane.map(|p| cx::lua_id(p)),
+					"once": task.once, "window": task.window, "paused": task.paused,
+					"by": match &task.by { By::Carly => String::from("carly"),
+						By::User => String::from("user"), By::Heartbeat => String::from("heartbeat"),
+						By::Plugin(id) => format!("plugin:{id}") },
+					"next": store.next_run(task.id).map(|t| t.to_string()),
+					"runs": store.runs(task.id),
+				});
+				if let When::On { event, expires } = &task.when {
+					spec
+						.as_object_mut()
+						.expect("task info object")
+						.remove("when");
+					spec["on"] = json!(event);
+					spec["expires"] = json!(expires.to_string());
+				}
+				spec
+			})
+			.collect(),
+	)
+}
+
+/// Applies the heartbeat interval to built-in task zero.
+pub fn configure(app: &mut Tern) {
+	let minutes = app.session.settings.carly.heartbeat;
+	let minutes = if minutes == 0 { 0 } else { minutes.max(5) };
+	store(app).set_heartbeat(
+		(minutes > 0 && !app.session.ephemeral())
+			.then(|| SignedDuration::from_secs(i64::from(minutes) * 60)),
+	);
+}
+
+fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
+	let dir = super::workspace().ok_or("check: no Carly workspace")?;
+	let cache = stencil_platform::user::Env::current()
+		.cache_dir("Tern")
+		.ok_or("check: no cache directory")?;
+	let vm = Vm::new(Setup {
+		context: Context::Window,
+		owner:   Owner { id: format!("schedule-{}", id.0), name: String::from("Carly check"), dir },
+		data:    cache.join("carly/checks"),
+		wake:    app
+			.carly
+			.wake
+			.clone()
+			.unwrap_or_else(|| std::sync::Arc::new(|| {})),
+		profile: Profile::Carly,
+	})
+	.map_err(|why| format!("check: {why}"))?;
+	let func = vm
+		.call(&format!("schedule {}", id.0), CHECK_LIMIT, |lua| {
+			let env = lua.create_table()?;
+			let mt = lua.create_table()?;
+			mt.set("__index", lua.globals())?;
+			env.set_metatable(Some(mt))?;
+			let tern = vm.api();
+			let carly = lua.create_table()?;
+			crate::plugins::install_carly_tasks(lua, &carly)?;
+			carly.set_readonly(true);
+			tern.set("carly", carly)?;
+			tern.set_readonly(true);
+			env.set("tern", tern)?;
+			lua.load(source)
+				.set_name(format!("=schedule {}", id.0))
+				.set_environment(env)
+				.eval::<Function>()
+		})
+		.map_err(|why| format!("check: {}", why.message))?;
+	Ok(Check { source: source.to_owned(), vm, func })
+}
+
+fn evaluate(
+	app: &mut Tern,
+	check: &Check,
+	id: TaskId,
+	event: &Json,
+	state: &Json,
+) -> Result<(Json, Json), String> {
+	check
+		.vm
+		.call(&format!("schedule {}", id.0), CHECK_LIMIT, |lua| {
+			let ev = from_json(lua, event)?;
+			let state = from_json(lua, state)?;
+			let caller = Caller::Carly { origin: stencil_carly::Origin::Task(id), turn: 0 };
+			cx::scoped(lua, app, &caller, |cx| {
+				let result: Value = check.func.call((ev, cx, state.clone()))?;
+				if !matches!(
+					result,
+					Value::Nil | Value::Boolean(false) | Value::String(_) | Value::Table(_)
+				) {
+					return Err(mlua::Error::runtime("check: expected nil, false, string or table"));
+				}
+				Ok((to_json_at(&result, "check")?, to_json_at(&state, "state")?))
+			})
+		})
+		.map_err(|why| format!("check: {}", why.message))
+}
+
+/// Validates, compiles and dry-runs a Lua task spec before persisting it.
+pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
+	let object = spec.as_object().ok_or("spec: expected a table")?;
+	let text = |key: &str| -> Result<Option<String>, String> {
+		match object.get(key) {
+			None | Some(Json::Null) => Ok(None),
+			Some(Json::String(text)) => Ok(Some(text.clone())),
+			_ => Err(format!("{key}: expected a string")),
+		}
+	};
+	let now = Zoned::now();
+	let when = match (text("when")?, text("on")?) {
+		(Some(_), Some(_)) => return Err(String::from("when: use either when or on, not both")),
+		(Some(when), None) => When::parse(&when, &now).map_err(|why| why.to_string())?,
+		(None, Some(event)) => {
+			let expiry = text("expires")?.unwrap_or_else(|| String::from("12h"));
+			let expires = match expiry.parse::<Timestamp>() {
+				Ok(at) => at,
+				Err(_) => now
+					.timestamp()
+					.checked_add(
+						expiry
+							.parse::<SignedDuration>()
+							.map_err(|why| format!("expires: {why}"))?,
+					)
+					.map_err(|why| why.to_string())?,
+			};
+			if expires <= now.timestamp()
+				|| expires.duration_since(now.timestamp()) > SignedDuration::from_secs(604_800)
+			{
+				return Err(String::from("expires: must be in the next seven days"));
+			}
+			When::On { event, expires }
+		},
+		_ => return Err(String::from("when: expected when or on")),
+	};
+	let id = match object.get("id") {
+		None => TaskId(u32::MAX),
+		Some(value) => TaskId(
+			u32::try_from(value.as_u64().ok_or("id: expected an integer")?)
+				.map_err(|_| "id: out of range")?,
+		),
+	};
+	if id == TaskId(0) {
+		return Err(String::from("id: heartbeat is edited in Settings"));
+	}
+	let boolean = |key: &str, default: bool| -> Result<bool, String> {
+		object.get(key).map_or(Ok(default), |v| {
+			v.as_bool()
+				.ok_or_else(|| format!("{key}: expected a boolean"))
+		})
+	};
+	let pane = object
+		.get("pane")
+		.filter(|v| !v.is_null())
+		.map(|v| {
+			v.as_i64()
+				.map(cx::app_id)
+				.ok_or("pane: expected an integer")
+		})
+		.transpose()?;
+	let task = Task {
+		id,
+		title: text("title")?.ok_or("title: required")?,
+		once: boolean("once", matches!(when, When::Once(_) | When::On { .. }))?,
+		when,
+		check: text("check")?,
+		prompt: text("prompt")?,
+		pane,
+		window: app.session.window_key().to_owned(),
+		by,
+		paused: boolean("paused", false)?,
+	};
+	task.validate().map_err(|why| why.to_string())?;
+	let initial = if let Some(source) = &task.check {
+		let check = compile(app, id, source)?;
+		Some(evaluate(app, &check, id, &json!({"ev":"dry_run"}), &json!({}))?.1)
+	} else {
+		None
+	};
+	let id = store(app).upsert(task).map_err(|why| why.to_string())?;
+	if let Some(state) = initial {
+		store(app)
+			.set_state(id, state)
+			.map_err(|why| why.to_string())?;
+	}
+	app.carly.tasks.checks.remove(&id);
+	app.carly.tasks.pending.remove(&id);
+	app.carly.tasks.retries.remove(&id);
+	app.carly.tasks.resumed.remove(&id);
+	super::schedule(app);
+	Ok(id)
+}
+
+/// Edits a task using the same validation and dry run as Lua creation.
+pub fn edit(app: &mut Tern, id: TaskId, edit: TaskEdit) -> Result<(), String> {
+	let old = store(app)
+		.tasks()
+		.iter()
+		.find(|t| t.id == id)
+		.cloned()
+		.ok_or("id: task not found")?;
+	let mut task = old;
+	task.title = edit.title;
+	if edit.when != task.when.describe() {
+		task.when = When::parse(&edit.when, &Zoned::now()).map_err(|why| why.to_string())?;
+	}
+	task.check = edit.check;
+	task.prompt = edit.prompt;
+	task.validate().map_err(|why| why.to_string())?;
+	if let Some(source) = &task.check {
+		let check = compile(app, id, source)?;
+		let state = store(app).state(id);
+		let state = if state.is_null() { json!({}) } else { state };
+		evaluate(app, &check, id, &json!({"ev":"dry_run"}), &state)?;
+	}
+	store(app).upsert(task).map_err(|why| why.to_string())?;
+	app.carly.tasks.checks.remove(&id);
+	app.carly.tasks.pending.remove(&id);
+	app.carly.tasks.retries.remove(&id);
+	super::schedule(app);
+	Ok(())
+}
+
+/// Pauses or resumes a task and re-arms this window's timer.
+pub fn set_paused(app: &mut Tern, id: TaskId, paused: bool) {
+	if let Err(why) = store(app).set_paused(id, paused) {
+		tracing::warn!(%why, "task pause failed");
+	}
+	app.carly.tasks.pending.remove(&id);
+	app.carly.tasks.retries.remove(&id);
+	if !paused {
+		app.carly.tasks.resumed.remove(&id);
+	}
+	super::schedule(app);
+}
+
+/// Removes a task; heartbeat zero cannot be removed.
+pub fn remove(app: &mut Tern, id: TaskId) {
+	cancel(app, id);
+}
+
+/// Cancels a task, returning false for missing tasks or heartbeat zero.
+pub fn cancel(app: &mut Tern, id: TaskId) -> bool {
+	let removed = store(app).remove(id).is_ok();
+	if removed {
+		app.carly.tasks.checks.remove(&id);
+		app.carly.tasks.pending.remove(&id);
+		app.carly.tasks.retries.remove(&id);
+	}
+	super::schedule(app);
+	removed
+}
+
+/// Finishes a model task and records its outcome.
+pub fn finished(app: &mut Tern, id: TaskId, text: &str, error: Option<&str>) {
+	app.carly.tasks.running.remove(&id);
+	let once = store(app)
+		.tasks()
+		.iter()
+		.any(|task| task.id == id && task.once);
+	let outcome = if error.is_some() {
+		Outcome::Failed
+	} else if stencil_carly::heartbeat::is_ack(text) {
+		Outcome::Quiet
+	} else {
+		Outcome::Said
+	};
+	let _ = store(app).record(id, Run {
+		at: Timestamp::now(),
+		outcome,
+		text: error
+			.map(str::to_owned)
+			.or_else(|| (!text.is_empty()).then(|| text.to_owned())),
+	});
+	if once && error.is_none() {
+		let _ = store(app).complete(id);
+	}
+}
+
+/// Runs a task immediately, preserving retry when Carly is occupied.
+pub fn run_now(app: &mut Tern, id: TaskId) {
+	fire(app, id, json!({"ev":"run_now"}));
+	super::sync(app);
+	super::schedule(app);
+}
+
+fn fire(app: &mut Tern, id: TaskId, event: Json) {
+	if app.carly.tasks.running.contains(&id) {
+		return;
+	}
+	app.carly.tasks.retries.remove(&id);
+	let Some(task) = store(app).tasks().iter().find(|t| t.id == id).cloned() else {
+		return;
+	};
+	if task.window != app.session.window_key() || task.paused {
+		return;
+	}
+	if matches!(task.when, When::On {expires, ..} if expires <= Timestamp::now()) {
+		let _ = store(app).record(id, Run {
+			at:      Timestamp::now(),
+			outcome: Outcome::Missed,
+			text:    Some(String::from("Watch expired")),
+		});
+		return;
+	}
+	let result = if let Some(text) = app.carly.tasks.pending.remove(&id) {
+		Some(text)
+	} else if let Some(source) = &task.check {
+		let mut checks = std::mem::take(&mut app.carly.tasks.checks);
+		let result = (|| {
+			if !checks.get(&id).is_some_and(|c| c.source == *source) {
+				checks.insert(id, compile(app, id, source)?);
+			}
+			let state = store(app).state(id);
+			let state = if state.is_null() { json!({}) } else { state };
+			let (value, next_state) = evaluate(app, &checks[&id], id, &event, &state)?;
+			if next_state != state {
+				store(app)
+					.set_state(id, next_state)
+					.map_err(|why| why.to_string())?;
+			}
+			Ok::<_, String>(value)
+		})();
+		app.carly.tasks.checks = checks;
+		match result {
+			Ok(Json::Null) => {
+				let _ = store(app).record(id, Run {
+					at:      Timestamp::now(),
+					outcome: Outcome::Quiet,
+					text:    None,
+				});
+				if matches!(task.when, When::Once(_)) {
+					let _ = store(app).defer(id, Timestamp::now() + SignedDuration::from_secs(60));
+				}
+				return;
+			},
+			Ok(Json::Bool(false)) => {
+				cancel(app, id);
+				return;
+			},
+			Ok(Json::String(text)) => Some(text),
+			Ok(value) => Some(value.to_string()),
+			Err(why) => {
+				let _ = store(app).record(id, Run {
+					at:      Timestamp::now(),
+					outcome: Outcome::Failed,
+					text:    Some(why),
+				});
+				if matches!(task.when, When::Once(_)) {
+					let _ = store(app).defer(id, Timestamp::now() + SignedDuration::from_secs(60));
+				}
+				return;
+			},
+		}
+	} else {
+		None
+	};
+	if task.check.is_some() && task.prompt.is_none() {
+		let text = result.unwrap_or_default();
+		super::task_alert(app, id, &task.title, &text);
+		let _ = store(app).record(id, Run {
+			at:      Timestamp::now(),
+			outcome: Outcome::Said,
+			text:    Some(text),
+		});
+		return;
+	}
+	let prompt = if id == TaskId(0) {
+		let checklist = app
+			.carly
+			.agent
+			.as_ref()
+			.and_then(|a| a.workspace().checklist());
+		match checklist {
+			Some(checklist) => stencil_carly::heartbeat::prompt(&checklist),
+			None if app.session.ephemeral() => String::from("Run the heartbeat checklist."),
+			None => {
+				let _ = store(app).record(id, Run {
+					at:      Timestamp::now(),
+					outcome: Outcome::Skipped,
+					text:    None,
+				});
+				return;
+			},
+		}
+	} else {
+		task.prompt.clone().unwrap_or_else(|| task.title.clone())
+	};
+	let mut text = prompt;
+	if let Some(result) = &result {
+		text.push_str("\nCheck result: ");
+		text.push_str(result);
+	}
+	let now = Timestamp::now();
+	if let When::Once(at) = task.when
+		&& at < now
+	{
+		text.push_str(&format!("\nDue {at}, running late."));
+	}
+	let missed = store(app).missed(id, now);
+	if missed > 0 {
+		text.push_str(&format!("\nRunning late; missed {missed} scheduled runs."));
+	}
+	let context = tools::context(app, task.pane.or_else(|| app.session.focus_id()));
+	let accepted = match &mut app.carly.agent {
+		Some(agent) => agent.run_task(id, &task.title, &text, &context),
+		None => app.session.ephemeral(),
+	};
+	if accepted {
+		app.carly.tasks.running.insert(id);
+		if app.session.ephemeral() {
+			super::apply(app, stencil_carly::Event::Started(stencil_carly::Origin::Task(id)));
+		}
+	} else {
+		app.carly
+			.tasks
+			.pending
+			.insert(id, result.unwrap_or_default());
+		app.carly.tasks.retries.insert(id, Instant::now() + RETRY);
+		let _ = store(app).defer(id, Timestamp::now() + SignedDuration::from_secs(60));
+	}
+}
+
+/// Runs due timed tasks and calls newly loaded event checks with a resume
+/// event.
+pub fn poll(app: &mut Tern) {
+	let expired: Vec<_> = store(app)
+		.tasks()
+		.iter()
+		.filter(|task| {
+			!task.paused
+				&& task.window == app.session.window_key()
+				&& match task.when {
+					When::Once(at) => {
+						Timestamp::now().duration_since(at) > SignedDuration::from_secs(43200)
+					},
+					When::On { expires, .. } => expires <= Timestamp::now(),
+					_ => false,
+				}
+		})
+		.map(|task| task.title.clone())
+		.collect();
+	let due = store(app).due(app.session.window_key(), Timestamp::now());
+	if !expired.is_empty() {
+		super::task_alert(
+			app,
+			TaskId(0),
+			"Missed scheduled tasks",
+			&format!("Missed while Tern was closed: {}", expired.join(", ")),
+		);
+	}
+	let retry: Vec<_> = app
+		.carly
+		.tasks
+		.retries
+		.iter()
+		.filter(|(_, at)| **at <= Instant::now())
+		.map(|(id, _)| *id)
+		.collect();
+	for id in retry {
+		fire(app, id, json!({"ev":"retry"}));
+	}
+	for id in due {
+		fire(app, id, json!({"ev":"timer"}));
+	}
+	let events: Vec<_> = store(app)
+		.tasks()
+		.iter()
+		.filter(|t| {
+			!t.paused && t.window == app.session.window_key() && matches!(t.when, When::On { .. })
+		})
+		.map(|t| t.id)
+		.collect();
+	for id in events {
+		if app.carly.tasks.resumed.insert(id) {
+			let since = store(app).runs(id).first().map(|r| r.at.to_string());
+			fire(app, id, json!({"ev":"resume", "since":since}));
+		}
+	}
+}
+
+/// Returns a bounded monotonic wake time for wall-clock scheduling.
+pub fn due(app: &Tern) -> Option<Instant> {
+	if app.session.ephemeral() {
+		return None;
+	}
+	let now = Instant::now();
+	let store = store(app);
+	let next = store
+		.tasks()
+		.iter()
+		.filter(|task| {
+			!task.paused
+				&& task.window == app.session.window_key()
+				&& !app.carly.tasks.running.contains(&task.id)
+		})
+		.filter_map(|task| match task.when {
+			When::On { expires, .. } => Some(expires),
+			_ => store.next_run(task.id),
+		})
+		.min();
+	let retry = app
+		.carly
+		.tasks
+		.retries
+		.values()
+		.copied()
+		.min()
+		.unwrap_or(now + MAX_NAP);
+	Some(
+		next
+			.map_or(now + MAX_NAP, |at| {
+				let seconds = (at.as_second() - Timestamp::now().as_second())
+					.max(0)
+					.cast_unsigned();
+				now + Duration::from_secs(seconds).min(MAX_NAP)
+			})
+			.min(retry),
+	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	fn app() -> Tern {
+		Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true))
+	}
+
+	#[test]
+	fn headless_heartbeat_only_runs_when_the_world_explicitly_fires_it() {
+		let mut app = app();
+		configure(&mut app);
+		poll(&mut app);
+		assert!(app.carly.turns.is_empty());
+		assert_eq!(store(&app).next_due(""), None);
+	}
+
+	#[test]
+	fn dry_run_validates_fields_and_persists_the_check_baseline() {
+		let mut app = app();
+		assert!(
+			add(&mut app, json!({"title":"Bad","when":"every 1m","prompt":"Check"}), By::User)
+				.unwrap_err()
+				.contains("when")
+		);
+		assert!(
+			add(&mut app, json!({"title":"Bad","when":"every 1m","check":"return 3"}), By::User)
+				.unwrap_err()
+				.contains("check")
+		);
+		let id = add(
+			&mut app,
+			json!({"title":"Counter","when":"every 1m",
+			"check":"return function(_, _, state) state.seen = (state.seen or 0) + 1 end"}),
+			By::Carly,
+		)
+		.unwrap();
+		assert_eq!(store(&app).state(id)["seen"], 1);
+		fire(&mut app, id, json!({"ev":"timer"}));
+		assert_eq!(store(&app).state(id)["seen"], 2);
+		assert_eq!(store(&app).runs(id)[0].outcome, Outcome::Quiet);
+		assert!(app.carly.turns.is_empty());
+	}
+
+	#[test]
+	fn checks_are_isolated_and_three_failures_pause_the_task() {
+		let mut app = app();
+		let first = add(
+			&mut app,
+			json!({"title":"First","when":"every 1m",
+			"check":"return function(ev) marker = 42; if ev.ev ~= 'dry_run' then error('broken') end end"}),
+			By::User,
+		)
+		.unwrap();
+		let second = add(
+			&mut app,
+			json!({"title":"Second","when":"every 1m",
+			"check":"return function() assert(marker == nil) end"}),
+			By::User,
+		)
+		.unwrap();
+		for _ in 0..3 {
+			fire(&mut app, first, json!({"ev":"timer"}));
+		}
+		assert!(
+			store(&app)
+				.tasks()
+				.iter()
+				.find(|t| t.id == first)
+				.unwrap()
+				.paused
+		);
+		assert_eq!(store(&app).failure_count(first), 3);
+		fire(&mut app, second, json!({"ev":"timer"}));
+		assert_eq!(store(&app).runs(second)[0].outcome, Outcome::Quiet);
+	}
+
+	#[test]
+	fn window_events_reach_matching_checks_and_keep_their_json_state() {
+		let mut app = app();
+		let id = add(&mut app, json!({"title":"Build watch","on":"command_finished",
+			"check":"return function(ev, _, state) if ev.ev == 'command_finished' then state.status = ev.status end end"}),
+			By::User).unwrap();
+		events(&mut app, &[Event::Title { pane: 7, title: String::from("building") }]);
+		assert!(store(&app).runs(id).is_empty());
+		events(&mut app, &[Event::CommandFinished {
+			pane:    7,
+			status:  1,
+			line:    String::from("cargo build"),
+			took_ms: 500,
+		}]);
+		assert_eq!(store(&app).state(id)["status"], 1);
+		assert_eq!(store(&app).runs(id)[0].outcome, Outcome::Quiet);
+		assert!(app.carly.turns.is_empty());
+	}
+
+	#[test]
+	fn a_false_check_ends_the_watch_and_heartbeat_cannot_be_cancelled() {
+		let mut app = app();
+		let id = add(
+			&mut app,
+			json!({"title":"Done","on":"command_finished",
+			"check":"return function(ev) if ev.ev ~= 'dry_run' then return false end end"}),
+			By::Plugin(String::from("ci")),
+		)
+		.unwrap();
+		fire(&mut app, id, json!({"ev":"resume"}));
+		assert!(!store(&app).tasks().iter().any(|task| task.id == id));
+		assert!(!cancel(&mut app, TaskId(0)));
+	}
+}
+
+/// Delivers the same drained window events plugins receive to task watches.
+pub fn events(app: &mut Tern, events: &[Event]) {
+	for event in events {
+		let mut payload = match event {
+			Event::Focus { pane, tab } => json!({"pane":cx::lua_id(*pane),"tab":cx::lua_id(*tab)}),
+			Event::PaneCreated { pane } | Event::PaneClosed { pane } => {
+				json!({"pane":cx::lua_id(*pane)})
+			},
+			Event::TabCreated { tab } | Event::TabClosed { tab } => json!({"tab":cx::lua_id(*tab)}),
+			Event::CommandStarted { pane, line } => json!({"pane":cx::lua_id(*pane),"line":line}),
+			Event::CommandFinished { pane, line, status, took_ms } => {
+				json!({"pane":cx::lua_id(*pane),"line":line,"status":status,"took_ms":took_ms})
+			},
+			Event::Cwd { pane, path } => json!({"pane":cx::lua_id(*pane),"path":path}),
+			Event::Title { pane, title } => json!({"pane":cx::lua_id(*pane),"title":title}),
+		};
+		payload["ev"] = json!(event.name());
+		let tasks: Vec<_> = store(app)
+			.tasks()
+			.iter()
+			.filter(|t| {
+				matches!(&t.when,
+			When::On {event: name, ..} if name == event.name())
+					&& (t.check.is_some()
+						|| t.pane.is_none()
+						|| payload["pane"].as_i64().map(cx::app_id) == t.pane)
+			})
+			.map(|t| t.id)
+			.collect();
+		for id in tasks {
+			fire(app, id, payload.clone());
+		}
+	}
+	super::schedule(app);
+}
