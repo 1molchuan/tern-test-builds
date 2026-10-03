@@ -275,7 +275,9 @@ pub fn sync_style(app: &mut Tern) {
 	if app.picker.alpha != Some(alpha) {
 		app.picker.alpha = Some(alpha);
 		let (panel, page) = glass_alpha(alpha.0, alpha.1);
-		ui.style(html).var("--tn-panel-a", panel).var("--tn-page-a", page);
+		ui.style(html)
+			.var("--tn-panel-a", panel)
+			.var("--tn-page-a", page);
 	}
 }
 
@@ -1135,19 +1137,25 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 		},
 		(Mode::MoveTo(pane), Pick::Tab(index)) => {
 			dismiss(app);
-			app.session.move_pane_to_tab(pane, index);
+			if app.session.move_pane_to_tab(pane, index) {
+				app.session.focus(pane);
+			}
 			app.render();
 			super::stage::focus_grid(app);
 		},
 		(Mode::MoveTo(pane), Pick::NewTab) => {
 			dismiss(app);
-			app.session.move_pane_to_new_tab(pane);
+			if app.session.move_pane_to_new_tab(pane) {
+				app.session.focus(pane);
+			}
 			app.render();
 			super::stage::focus_grid(app);
 		},
 		(Mode::MoveToSession(pane), Pick::Space(space)) => {
 			close(app);
-			app.session.move_pane_to_space(pane, space);
+			if app.session.move_pane_to_space(pane, space) {
+				app.session.focus(pane);
+			}
 			app.render();
 		},
 		(Mode::PipOver(pane), Pick::Block(owner)) => {
@@ -1160,6 +1168,7 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 				.session
 				.move_pane(pane, owner, crate::layout::Place::Float(corner))
 			{
+				app.session.focus(owner);
 				app.render();
 			}
 		},

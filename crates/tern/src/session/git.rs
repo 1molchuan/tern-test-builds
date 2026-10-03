@@ -93,13 +93,48 @@ impl super::Session {
 	/// Opens a git block on the repository at `root` beside the focused pane
 	/// (no tab open: a tab of its own); it takes focus. Returns its id.
 	pub fn open_git(&mut self, root: PathBuf) -> u64 {
+		self.new_git(root, super::file::Where::Beside)
+	}
+
+	/// Opens a local git block using the native block placement vocabulary.
+	pub fn new_git(&mut self, root: PathBuf, how: super::file::Where) -> u64 {
+		use super::{Axis, file::Where, hosts};
+
+		if self.current_host() != hosts::LOCAL {
+			self.switch_host(hosts::LOCAL);
+		}
+		if how == Where::Default
+			&& let Some(id) = self.git_blocks(&root).first().copied()
+		{
+			self.focus(id);
+			return id;
+		}
+		if let Where::Replace(id) = how
+			&& self.pane(id).and_then(Pane::git).is_some()
+		{
+			self.navigate_git(id, root);
+			self.focus(id);
+			return id;
+		}
 		let focus = self.focus_id();
 		let id = self.id();
 		tracing::debug!(id, path = %root.display(), "git block opened");
 		self
 			.panes
 			.push(Pane::git_block(id, GitBlock { root, back: Vec::new() }));
-		self.open_beside(focus, id);
+		match how {
+			Where::Tab => self.open_beside(None, id),
+			Where::Below => self.open_split(focus, id, Axis::Column),
+			Where::Split(target, dir) => self.split_file(target, id, dir),
+			Where::Pip => {
+				if self.open_pip(id).is_none() {
+					self.open_beside(None, id);
+				}
+			},
+			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) => {
+				self.open_beside(focus, id);
+			},
+		}
 		id
 	}
 
@@ -225,8 +260,9 @@ impl super::Session {
 		noted
 	}
 
-	/// Keeps repositories needed by git blocks or the visible Files git tab,
-	/// with a bounded grace period for repositories no view needs any more.
+	/// Keeps repositories needed by git blocks or visible repository views
+	/// (Files git tabs and Git preferences), with a bounded grace period for
+	/// repositories no view needs any more.
 	pub fn retain_repos(&mut self, keep: &[PathBuf]) {
 		let shown: Vec<PathBuf> = self
 			.panes

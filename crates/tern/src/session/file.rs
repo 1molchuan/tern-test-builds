@@ -204,6 +204,9 @@ pub enum Where {
 	Beside,
 	/// A new split below the focused pane.
 	Below,
+	/// A new floating pane over the focused pane's leaf, without changing
+	/// its split tree. Requires an existing tab.
+	Pip,
 	/// A new split on side `dir` of pane `id` (the leaf a `PiP` floats
 	/// over), in that pane's tab: a file dropped on a pane's edge.
 	Split(u64, Dir),
@@ -724,6 +727,12 @@ impl Session {
 					Axis::Row
 				};
 				self.open_split(focus, id, axis);
+				Opened { id, fresh: true }
+			},
+			Where::Pip => {
+				self.tab()?;
+				let id = self.add_file_block(file.clone(), rendered, false);
+				self.open_pip(id)?;
 				Opened { id, fresh: true }
 			},
 			Where::Split(target, dir) => {
@@ -1267,6 +1276,24 @@ mod tests {
 	fn open(s: &mut Session, path: &str, how: Where) -> Opened {
 		s.open_file(&Open::new(FileRef::local(path), how))
 			.expect("this machine is attached")
+	}
+
+	#[test]
+	fn pip_files_leave_the_split_tree_unchanged_even_when_a_pip_is_focused() {
+		let mut s = session();
+		let owner = s.focus_id().unwrap();
+		s.split(super::super::Axis::Row);
+		let leaf = s.focus_id().unwrap();
+		let root = s.tab().unwrap().root.clone();
+		let a = open(&mut s, "/tmp/floating-a.rs", Where::Pip);
+		assert_eq!(s.tab().unwrap().root, root);
+		assert_eq!(s.pip(a.id).unwrap().owner, leaf);
+		assert_eq!(s.focus_id(), Some(a.id));
+		let b = open(&mut s, "/tmp/floating-b.rs", Where::Pip);
+		assert_eq!(s.tab().unwrap().root, root);
+		assert_eq!(s.pip(b.id).unwrap().owner, leaf);
+		assert_eq!(s.tab().unwrap().root.leaves(), [owner, leaf]);
+		assert_eq!(s.tab().unwrap().pips.len(), 2);
 	}
 
 	#[test]

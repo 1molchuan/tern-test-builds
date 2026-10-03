@@ -316,11 +316,12 @@ fn link_items(id: u64, url: String, hyperlink: bool, target: LinkTarget) -> Vec<
 		}));
 		copy_item("Copy path", path)
 	} else if browser::is_web(&url) {
-		let outside = open_item("Open link in browser", Icon::Open, &url, hyperlink, move |app, url| {
-			if !super::routed_link(app, id, &url, Modifiers::default()) {
-				app.system.open_url(url);
-			}
-		});
+		let outside =
+			open_item("Open link in browser", Icon::Open, &url, hyperlink, move |app, url| {
+				if !super::routed_link(app, id, &url, Modifiers::default()) {
+					app.system.open_url(url);
+				}
+			});
 		let inside = open_item("Open link in Tern", Icon::Globe, &url, hyperlink, |app, url| {
 			browser::open(app, &url);
 		});
@@ -419,7 +420,9 @@ fn swatches(ui: &mut Ui<Tern>, current: Option<TabColor>) -> NodeId {
 			<button class="tn-tc-sw" class:on={on} data-tc={key} role="menuitemradio"
 				aria-checked={on.to_string()} aria-label={label} title={label}
 				on:click={move |app: &mut Tern, _| {
-					app.session.color_tab(color);
+					if let Some(id) = app.session.tab().map(|t| t.id) {
+						app.session.color_tab(id, color);
+					}
 					app.render();
 				}}/>
 		);

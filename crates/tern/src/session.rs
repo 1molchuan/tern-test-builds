@@ -166,58 +166,66 @@ impl Body {
 /// block kind (git, SQLite, notebook, board): its [`Body`].
 pub struct Pane {
 	/// Stable id (the view's grid key).
-	pub id:           u64,
+	pub id:                  u64,
 	/// The program, `None` before it starts, after it exits or when it
 	/// could not start.
-	pub term:         Option<Terminal>,
+	pub term:                Option<Terminal>,
 	/// The working directory: where it started, then what the shell reports
 	/// (OSC 7).
-	pub cwd:          PathBuf,
+	pub cwd:                 PathBuf,
 	/// The host that reported `cwd` when it isn't this machine (`ssh` in the
 	/// pane, or a remote host's shell): `cwd` names a directory there.
-	pub cwd_host:     Option<String>,
+	pub cwd_host:            Option<String>,
 	/// The shell reported its directory (OSC 7) at least once; otherwise
 	/// `cwd` is still where it started.
-	pub cwd_reported: bool,
+	pub cwd_reported:        bool,
 	/// The title the program set (OSC 0/2), empty when none. The running
 	/// command's first surface clears it: until then it is the shell's.
-	pub title:        String,
+	pub title:               String,
 	/// The running command opened a surface (a program speaking the surface
 	/// protocol); a new command resets it.
-	pub surfaced:     bool,
+	pub surfaced:            bool,
+	/// Monotonic identity of the latest shell-reported command start.
+	pub command_generation:  u64,
+	/// Identity of the command in `last`, never inferred from its text.
+	pub finished_generation: Option<u64>,
 	/// The command running now.
-	pub running:      Option<Running>,
+	pub running:             Option<Running>,
 	/// The last command that finished.
-	pub last:         Option<Finished>,
+	pub last:                Option<Finished>,
 	/// The program exited with this status (the pane stays to show it).
-	pub exited:       Option<i32>,
+	pub exited:              Option<i32>,
 	/// Why the program could not start.
-	pub error:        Option<String>,
+	pub error:               Option<String>,
 	/// The newest unseen [`Alert`] (the inbox keeps the rest).
-	pub alert:        Option<Alert>,
+	pub alert:               Option<Alert>,
 	/// Bells rung so far (the view flashes when it grows).
-	pub bells:        u32,
+	pub bells:               u32,
 	/// Progress the program reported (OSC 9;4): state and percent.
-	pub progress:     Option<(ProgressState, u8)>,
+	pub progress:            Option<(ProgressState, u8)>,
 	/// The running command reported progress at least once, so its
 	/// progress, not its lifetime, says whether it works ([`Pane::busy`]).
-	pub reports:      bool,
+	pub reports:             bool,
 	/// What an agent block runs through the login shell; `None` for a
 	/// shell block.
-	pub command:      Option<String>,
+	pub command:             Option<String>,
+	/// An agent prompt queued or submitted before its first progress report.
+	pub agent_pending:       bool,
+	/// The initial agent prompt, handed to its program once input is ready.
+	pub agent_prompt:        Option<String>,
 	/// The exited program's screen, its surfaces closed (kept to draw the
 	/// transcript it left without its live parts).
-	pub ended:        Option<Terminal>,
+	pub ended:               Option<Terminal>,
 	/// The last theme palette its program sent (omp's `t`).
-	pub palette:      crate::themes::Heard,
+	pub palette:             crate::themes::Heard,
 	/// What it shows.
-	pub body:         Body,
+	pub body:                Body,
 	/// The note attached to it (`note:<id>`, [`Session::pane_note`]):
 	/// the structure names it, so it outlives every block showing it.
-	pub note:         Option<String>,
+	pub note:                Option<String>,
 	/// The plugin block it runs in place of a program ([`Body::Program`]
 	/// still: its host runs the block like a program).
-	pub plugin:       Option<PluginPane>,
+	pub plugin:              Option<PluginPane>,
 }
 
 impl Pane {
@@ -227,6 +235,8 @@ impl Pane {
 		Self {
 			id,
 			command,
+			agent_pending: false,
+			agent_prompt: None,
 			term: None,
 			cwd,
 			cwd_host: None,
@@ -234,6 +244,8 @@ impl Pane {
 			title: String::new(),
 			surfaced: false,
 			running: None,
+			command_generation: 0,
+			finished_generation: None,
 			last: None,
 			exited: None,
 			error: None,
@@ -502,7 +514,7 @@ pub struct Space {
 }
 
 /// A tab: panes in a split tree.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tab {
 	/// Stable id.
 	pub id:     u64,
@@ -779,6 +791,8 @@ pub struct Session {
 	/// Lens views that arrived before their block ([`plugin`]), retried
 	/// on every poll for a while.
 	pending_views:      Vec<plugin::PendingView>,
+	/// Canvas envelopes waiting for their pane's terminal transport.
+	pending_canvas:     Vec<(u64, Vec<u8>)>,
 	/// What host plugins asked of the window (toasts, opens, copies), with
 	/// the pane they came from when known, oldest first
 	/// ([`Self::take_plugin_effects`]).
@@ -889,6 +903,7 @@ impl Session {
 			plugin_focus: None,
 			plugin_version: 0,
 			pending_views: Vec::new(),
+			pending_canvas: Vec::new(),
 			plugin_effects: Vec::new(),
 			window_reload: false,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
@@ -1036,7 +1051,7 @@ impl Session {
 	}
 
 	/// The index of the tab holding pane `id`.
-	fn tab_of(&self, id: u64) -> Option<usize> {
+	pub fn tab_of(&self, id: u64) -> Option<usize> {
 		self.tabs.iter().position(|t| t.holds(id))
 	}
 
@@ -1093,9 +1108,18 @@ impl Session {
 			.any(|&id| self.pane(id).is_some_and(Pane::busy))
 	}
 
+	/// Home for an explicitly targeted shell (remote `~` is daemon-expanded).
+	pub(crate) fn shell_home(&self, host: hosts::HostId) -> PathBuf {
+		if hosts::on_this_machine(host) {
+			self.home.clone()
+		} else {
+			hosts::remote_home()
+		}
+	}
+
 	/// Where a new pane starts: the focused pane's directory, else home
 	/// (the remote user's on a remote host).
-	fn start_dir(&self) -> PathBuf {
+	pub(crate) fn start_dir(&self) -> PathBuf {
 		match self.focused() {
 			Some(pane) => pane.cwd.clone(),
 			None if self.current_host() == hosts::LOCAL => self.home.clone(),
@@ -1363,6 +1387,20 @@ impl Session {
 		Some(pane)
 	}
 
+	/// Places a newly added, untiled block in a PiP over the focused leaf.
+	/// Returns `None` without changing layout when there is no owner.
+	pub(super) fn open_pip(&mut self, id: u64) -> Option<u64> {
+		let owner = self.tab()?.zoom_target();
+		if hosts::host_of(owner) != hosts::host_of(id) {
+			return None;
+		}
+		let at = self.panes.iter().position(|pane| pane.id == id)?;
+		let pane = self.panes.remove(at);
+		let id = self.new_pip(pane, owner, None)?;
+		self.focus(id);
+		Some(id)
+	}
+
 	/// Moves pane `pane`'s nearest divider toward `dir` by `step` (a
 	/// fraction of its split's area), every pane keeping `floor`; false
 	/// when no split on its path runs that way.
@@ -1528,18 +1566,37 @@ impl Session {
 	pub fn new_block(&mut self, kind: BlockKind) {
 		let command = self.command(kind);
 		let cwd = self.start_dir();
-		let focus = self.focus_id();
 		let placement = match kind {
 			BlockKind::Shell => AgentPlacement::Split,
 			BlockKind::Agent => self.settings.agent_placement,
 		};
+		self.open_block(cwd, command, placement);
+	}
+
+	/// Opens an agent with explicit launch data and the usual agent placement.
+	pub fn new_agent(
+		&mut self,
+		cwd: PathBuf,
+		command: String,
+		placement: Option<AgentPlacement>,
+	) -> u64 {
+		self.open_block(cwd, Some(command), placement.unwrap_or(self.settings.agent_placement))
+	}
+
+	/// Opens a program using the same placement as New agent block.
+	fn open_block(
+		&mut self,
+		cwd: PathBuf,
+		command: Option<String>,
+		placement: AgentPlacement,
+	) -> u64 {
+		let focus = self.focus_id();
+		let pane = self.add_block(cwd, command);
 		match placement {
 			AgentPlacement::NewTab if focus.is_some() => {
-				let pane = self.add_block(cwd, command);
 				self.open_beside(None, pane);
 			},
 			AgentPlacement::ReplaceIfAlone if let Some(alone) = self.idle_lone_shell() => {
-				let pane = self.add_block(cwd, command);
 				if let Some(tab) = self.tab_mut() {
 					tab.root = Node::Leaf(pane);
 					tab.focus = pane;
@@ -1553,11 +1610,9 @@ impl Session {
 				self.end(&[alone]);
 				self.touch();
 			},
-			_ => {
-				let pane = self.add_block(cwd, command);
-				self.open_beside(focus, pane);
-			},
+			_ => self.open_beside(focus, pane),
 		}
+		pane
 	}
 
 	/// The active tab's only pane when it is a shell (no command) whose
@@ -1813,10 +1868,9 @@ impl Session {
 		self.touch();
 	}
 
-	/// Gives the active tab's panes equal shares, as far as `floor` lets
-	/// them.
-	pub fn equalize(&mut self, floor: Floor) {
-		if let Some(tab) = self.tab_mut() {
+	/// Gives tab `id`'s panes equal shares, as far as `floor` lets them.
+	pub fn equalize(&mut self, id: u64, floor: Floor) {
+		if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
 			tab.root.equalize(floor);
 		}
 		self.touch();
@@ -2015,6 +2069,12 @@ impl Session {
 	/// Creates a space named `name` (`None` or blank: a random two-word
 	/// name), switches to it and opens its first tab; returns its id.
 	pub fn new_space(&mut self, name: Option<String>) -> u64 {
+		self.new_space_in(name, None)
+	}
+
+	/// Creates and shows a session whose first tab starts in `cwd` (default:
+	/// new-tab directory).
+	pub fn new_space_in(&mut self, name: Option<String>, cwd: Option<PathBuf>) -> u64 {
 		let name = name
 			.map(|n| n.trim().to_owned())
 			.filter(|n| !n.is_empty())
@@ -2024,7 +2084,8 @@ impl Session {
 			.spaces
 			.push(Space { id, name, locked: false, note: None });
 		self.switch_space(id);
-		self.new_tab();
+		let cwd = cwd.unwrap_or_else(|| self.tab_dir());
+		self.new_tab_in(cwd);
 		id
 	}
 
@@ -2100,9 +2161,9 @@ impl Session {
 		self.touch();
 	}
 
-	/// Labels the active tab with `color` (`None`: back to none).
-	pub fn color_tab(&mut self, color: Option<TabColor>) {
-		if let Some(tab) = self.tab_mut() {
+	/// Labels tab `id` with `color` (`None`: back to none).
+	pub fn color_tab(&mut self, id: u64, color: Option<TabColor>) {
+		if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
 			tab.color = color;
 		}
 		self.touch();
@@ -2194,8 +2255,8 @@ impl Session {
 	}
 
 	/// Moves pane `pane` to `place` beside or onto pane `target`, in its own
-	/// tab or another (a tab left empty closes); the moved pane takes focus,
-	/// its `PiPs` travel with it. `Place::Float` floats it over `target`
+	/// tab or another (a tab left empty closes); it takes the destination tab's
+	/// focus, its `PiPs` travel with it. `Place::Float` floats it over `target`
 	/// instead (see [`Self::float`]); a `PiP` moved beside a pane docks there.
 	/// False, nothing changed, for a drop onto itself or onto a `PiP`, unknown
 	/// panes or a pane on another host (its program cannot move machines).
@@ -2261,12 +2322,16 @@ impl Session {
 				}
 			}
 		}
-		self.focus(pane);
+		if let Some(at) = self.tab_of(pane) {
+			self.tabs[at].focus = pane;
+		}
+		self.touch();
 		true
 	}
 
 	/// Floats pane `pane` (a leaf or a `PiP`, of any tab on its host) over
-	/// leaf `target` in `corner`; focus goes to `target`.
+	/// leaf `target` in `corner`; its tab's focus goes to `target`, without
+	/// revealing it.
 	fn float_onto(&mut self, pane: u64, target: u64, corner: crate::layout::Corner) -> bool {
 		let (Some(from), Some(to)) = (self.tab_of(pane), self.tab_of(target)) else {
 			return false;
@@ -2274,7 +2339,8 @@ impl Session {
 		if from == to {
 			return if self.tabs[from].pip(pane).is_some() {
 				self.place_pip(pane, target, corner) && {
-					self.focus(target);
+					self.tabs[from].focus = target;
+					self.touch();
 					true
 				}
 			} else {
@@ -2306,7 +2372,8 @@ impl Session {
 			natural: None,
 		});
 		tab.zoomed = false;
-		self.focus(target);
+		tab.focus = target;
+		self.touch();
 		true
 	}
 
@@ -2337,7 +2404,7 @@ impl Session {
 	}
 
 	/// Moves pane `pane` (with its `PiPs`) into a new last tab of space
-	/// `space` and focuses it there; a pane alone in its tab takes the tab
+	/// `space` without revealing it; a pane alone in its tab takes the tab
 	/// along (its name and color). False, nothing changed, for unknown panes
 	/// or spaces, a tab's only pane into its own space, or a space on another
 	/// host (which toasts why: its program cannot move machines).
@@ -2359,7 +2426,7 @@ impl Session {
 			}
 			tab.space = space;
 			self.tabs.push(tab);
-			self.focus(pane);
+			self.touch();
 			// Switching back to a space shows one of its own tabs.
 			let tabs = &self.tabs;
 			self
@@ -2382,7 +2449,7 @@ impl Session {
 			zoomed: false,
 			pips,
 		});
-		self.focus(pane);
+		self.touch();
 		true
 	}
 
@@ -2421,7 +2488,11 @@ impl Session {
 		}
 		let focus = tab.focus;
 		if let Some(next) = tab.root.neighbor(focus, dir) {
-			return self.move_pane(focus, next, Place::Edge(dir));
+			let moved = self.move_pane(focus, next, Place::Edge(dir));
+			if moved {
+				self.focus(focus);
+			}
+			return moved;
 		}
 		let split = self.id();
 		let docked = self.tab_mut().is_some_and(|t| {
@@ -2691,6 +2762,16 @@ impl Session {
 		self.ephemeral
 	}
 
+	/// Clamps and applies a validated preference tree through the normal save
+	/// pipeline.
+	pub fn apply_settings(&mut self, mut settings: Settings) {
+		settings.clamp();
+		self.settings = settings;
+		self.save_settings();
+		let stencil_term::SurfaceEnv { dark, reduce_motion, .. } = self.surface_env;
+		self.set_surface_view(dark, reduce_motion);
+	}
+
 	/// Saves the settings (never for ephemeral sessions; written off this
 	/// thread); a failure becomes an error toast, at once or from
 	/// [`Self::poll`] once the write fails.
@@ -2731,6 +2812,7 @@ impl Session {
 		let daemon_changed = self.poll_attempts() | self.apply_daemon() | self.poll_plugins();
 		#[cfg(target_arch = "wasm32")]
 		let daemon_changed = self.apply_daemon();
+		self.flush_canvas();
 		let heard = self.plugin_events.len();
 		let visible: Vec<u64> = self.tab().map(Tab::visible).unwrap_or_default();
 		let focus = self.window_focused.then(|| self.focus_id()).flatten();
@@ -2807,6 +2889,10 @@ impl Session {
 								pane: pane.id,
 								line: cmdline.clone(),
 							});
+						pane.command_generation = pane
+							.command_generation
+							.checked_add(1)
+							.expect("shell command generation exhausted");
 						pane.running = Some(Running { line: cmdline, started: Instant::now() });
 						pane.surfaced = false;
 						pane.reports = false;
@@ -2859,6 +2945,7 @@ impl Session {
 							alerts.push((pane.id, Alert::Done(exit_status), Some(detail)));
 							toasts.push(finished_toast(pane.id, &run.line, exit_status, took));
 						}
+						pane.finished_generation = Some(pane.command_generation);
 						pane.last = Some(Finished { line: run.line, status: exit_status, took });
 					},
 					Event::Notification(n) => {
@@ -2887,6 +2974,9 @@ impl Session {
 					Event::Progress { state, percent } => {
 						pane.progress = (state != ProgressState::Unset).then_some((state, percent));
 						pane.reports = true;
+						if state != ProgressState::Unset {
+							pane.agent_pending = false;
+						}
 					},
 					Event::ClipboardWrite { target: ClipboardTarget::Clipboard, data } => {
 						let text = data
@@ -2933,6 +3023,7 @@ impl Session {
 				changed = true;
 			}
 		}
+		changed |= crate::plugins::cx::agents::poll(self);
 		self.hook_here(heard, &exits);
 		screens |= self.retry_lens_views(Instant::now());
 		for (id, status) in exits {
@@ -3052,6 +3143,12 @@ pub enum Polled {
 	State,
 }
 
+mod arrangement;
+pub(crate) use arrangement::Shown;
+pub use arrangement::{
+	Arrange, Arranged, Arrangement, Float, Grouping, Rest, TabArrangement, TabGroup, TabLayout,
+	TabSpec, TabTree,
+};
 pub(crate) mod attach;
 pub mod board;
 pub mod file;
@@ -3440,6 +3537,7 @@ mod tests {
 		assert_eq!(s.tabs.len(), 3);
 		assert!(!s.move_pane_to_new_tab(moved));
 		assert!(s.move_pane_to_tab(first, 2));
+		s.focus(first);
 		assert_eq!(s.tabs.len(), 2);
 		assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![moved, first]));
 		assert_eq!(s.focus_id(), Some(first));
@@ -3458,6 +3556,8 @@ mod tests {
 		s.switch_space(home);
 		// A split pane breaks out into a new last tab of the other session.
 		assert!(s.move_pane_to_space(moved, other));
+		assert_eq!(s.space, home, "core move does not reveal");
+		s.focus(moved);
 		assert_eq!(s.space, other);
 		assert_eq!(s.focus_id(), Some(moved));
 		assert_eq!(s.space_tabs(other).len(), 2);
@@ -3466,6 +3566,8 @@ mod tests {
 		let index = s.active;
 		s.tabs[index].name = Some(String::from("named"));
 		assert!(s.move_pane_to_space(moved, home));
+		assert_eq!(s.space, other, "core move does not reveal");
+		s.focus(moved);
 		assert_eq!(s.space, home);
 		assert_eq!(s.tab().and_then(|t| t.name.as_deref()), Some("named"));
 		assert_eq!(s.space_tabs(other).len(), 1);

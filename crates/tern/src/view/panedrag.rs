@@ -153,7 +153,9 @@ pub fn attach_tab(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, index: usize) {
 		ev.stop();
 		clear(app);
 		// A refusal (another host) toasts.
-		app.session.move_pane_to_tab(pane, index);
+		if app.session.move_pane_to_tab(pane, index) {
+			app.session.focus(pane);
+		}
 		app.render();
 	});
 }
@@ -192,7 +194,9 @@ pub fn attach_space(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, space: Option<u
 		clear(app);
 		let space = space.unwrap_or(app.session.space);
 		// A refusal (another host) toasts.
-		app.session.move_pane_to_space(pane, space);
+		if app.session.move_pane_to_space(pane, space) {
+			app.session.focus(pane);
+		}
 		app.render();
 	});
 }
@@ -309,6 +313,11 @@ fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
 	if let Some(place) = place
 		&& app.session.move_pane(moved, pane, place)
 	{
+		app.session.focus(if matches!(place, Place::Float(_)) {
+			pane
+		} else {
+			moved
+		});
 		app.render();
 	}
 }

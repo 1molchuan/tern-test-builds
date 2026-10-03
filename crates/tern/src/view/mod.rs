@@ -69,7 +69,7 @@ pub mod glass;
 pub mod guard;
 pub mod hosts;
 pub mod inbox;
-mod keymap;
+pub(crate) mod keymap;
 pub(crate) mod keys;
 pub mod lightbox;
 pub mod melt;

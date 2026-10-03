@@ -358,6 +358,7 @@ impl Nav {
 					app.render();
 					return Err(fail("the pane is already in that tab, or it is on another host"));
 				}
+				s.focus(pane);
 			},
 			Self::MovePaneToSession(name) => {
 				let s = &mut app.session;
@@ -369,6 +370,7 @@ impl Nav {
 						"the pane is its tab's only pane in that session, or it is on another host",
 					));
 				}
+				s.focus(pane);
 			},
 			Self::MovePaneToNewTab => {
 				let s = &mut app.session;
@@ -376,6 +378,7 @@ impl Nav {
 				if !s.move_pane_to_new_tab(pane) {
 					return Err(fail("the pane is its tab's only pane"));
 				}
+				s.focus(pane);
 			},
 			Self::Tidy => super::commands::Command::TidyTabTitle.run(app),
 			Self::PreviousTab => {

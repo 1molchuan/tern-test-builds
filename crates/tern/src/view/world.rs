@@ -54,13 +54,12 @@
 //!   daemon; see [`super::remoteworld`].
 //! - `plugins fixtures`: this process's plugins become
 //!   `crates/plugins/fixtures`, loaded into the window now, host halves
-//!   included (no daemon: one's plugins are its own), under the `plugins`
-//!   and `plugins_disabled` that `settings.json` saves (a headless
-//!   session's settings are otherwise the defaults); `plugins run <action>`
-//!   runs an action by name as a key would (`new_tab`,
-//!   `plugin.hello.say_hi`); `plugins expect "<text>"` waits (real time)
-//!   until a surface of the focused pane (a plugin block, a lens block's
-//!   native view) shows `text`.
+//!   included (no daemon: one's plugins are its own), under the `plugins` and
+//!   `plugins_disabled` that `settings.json` saves (a headless session's
+//!   settings are otherwise the defaults); `plugins run <action>` runs an
+//!   action by name as a key would (`new_tab`, `plugin.hello.say_hi`); `plugins
+//!   expect "<text>"` waits (real time) until a surface of the focused pane (a
+//!   plugin block, a lens block's native view) shows `text`.
 //! - `prefs [<page>]`, `prefs search "<query>"`, `prefs preview "<theme>"`,
 //!   `prefs known-hosts "<file>"`, `prefs close`: the preferences page (see
 //!   [`super::prefs::Script`]).
@@ -514,7 +513,9 @@ impl scenario::World for World {
 			Self::Zoom => s.toggle_zoom(),
 			Self::Equalize => {
 				let floor = super::stage::floor(app);
-				app.session.equalize(floor);
+				if let Some(id) = app.session.tab().map(|t| t.id) {
+					app.session.equalize(id, floor);
+				}
 			},
 			Self::Focus(Step::Dir(d)) => {
 				s.focus_dir(*d);
@@ -638,7 +639,8 @@ impl scenario::World for World {
 						"plugins fixtures: a daemon runs this machine's panes, with its own plugins",
 					)));
 				}
-				let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/fixtures");
+				let fixtures =
+					std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/fixtures");
 				crate::plugins::use_dir(fixtures);
 				// Both halves read their switches from the session's settings,
 				// which a headless session starts at the defaults.

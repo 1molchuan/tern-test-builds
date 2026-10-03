@@ -342,6 +342,7 @@ const fn how_name(how: Where) -> &'static str {
 		Where::Preview => "preview",
 		Where::Beside => "beside",
 		Where::Below => "below",
+		Where::Pip => "pip",
 		Where::Split(..) => "split",
 		Where::Tab => "tab",
 		Where::Replace(_) => "replace",

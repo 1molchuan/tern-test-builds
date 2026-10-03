@@ -16,10 +16,9 @@
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::collections::HashMap;
-use std::{path::PathBuf, sync::Arc, time::Duration};
-
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use std::path::Path;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,9 +32,9 @@ use stencil_plugins::{
 	host::{BlockLaunch, HostEvent, Out, PaneInfo, Runtime, SpawnSpec, Target},
 	manifest::Paths,
 };
-use stencil_term::{Screen, SurfaceId, SurfaceMode};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 use stencil_term::{Inbox, Terminal};
+use stencil_term::{Screen, SurfaceId, SurfaceMode};
 use web_time::Instant;
 
 use super::{
@@ -93,7 +92,7 @@ pub(super) struct Local {
 	/// The host runtime.
 	runtime: Runtime,
 	/// Where it loaded its plugins from.
-	paths:   Paths,
+	paths:   Option<Paths>,
 	/// The output inboxes of the plugin blocks it runs, by pane.
 	inboxes: HashMap<u64, Inbox>,
 	/// What each plugin block last saved, by pane (a restart resumes it).
@@ -113,6 +112,18 @@ impl Session {
 	/// What a pane running block type `kind` with `args` on host `host`
 	/// shows; `None` when no Ready plugin there defines it.
 	pub fn plugin_pane(&self, host: HostId, kind: &str, args: Vec<String>) -> Option<PluginPane> {
+		if kind == stencil_plugins::block::canvas::KIND {
+			let machine = self.host(host)?;
+			if (host != hosts::LOCAL || machine.client.is_some()) && !machine.catalog.canvas {
+				return None;
+			}
+			return Some(PluginPane {
+				kind: kind.to_owned(),
+				args,
+				title: String::from("Canvas"),
+				icon: String::from("sparkle"),
+			});
+		}
 		let (_, block) = self.host(host)?.catalog.block(kind)?;
 		Some(PluginPane {
 			kind: kind.to_owned(),
@@ -124,8 +135,9 @@ impl Session {
 
 	/// Opens a block of plugin type `kind` with `args` on host `host`, in
 	/// `cwd` (`None`: where a new pane starts there), placed where `how`
-	/// says; it takes focus. `None` when no Ready plugin there defines
-	/// `kind`.
+	/// says; it takes focus in that host's last session. A split target on
+	/// another host falls back beside that session's focus. `None` when no
+	/// Ready plugin there defines `kind`.
 	pub fn new_plugin_block(
 		&mut self,
 		host: HostId,
@@ -140,17 +152,55 @@ impl Session {
 			hosts::LOCAL => self.home.clone(),
 			_ => hosts::remote_home(),
 		});
+		// A tab's entire layout belongs to one host. Resolve the requested
+		// placement only after restoring that host's current session.
+		self.switch_host(host);
 		let focus = self.focus_id();
 		let id = self.add_pane_on(host, cwd, None, Some(plugin));
 		match how {
 			Where::Tab => self.open_beside(None, id),
+			Where::Pip => {
+				self.open_pip(id)?;
+			},
 			Where::Below => self.open_split(focus, id, Axis::Column),
-			Where::Split(target, dir) => self.split_file(target, id, dir),
+			Where::Split(target, dir) if hosts::host_of(target) == host => {
+				self.split_file(target, id, dir);
+			},
+			Where::Split(..) => self.open_beside(focus, id),
 			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) => {
 				self.open_beside(focus, id);
 			},
 		}
 		Some(id)
+	}
+
+	/// Writes a canvas envelope once its terminal transport exists.
+	pub(crate) fn write_canvas(&mut self, pane: u64, bytes: Vec<u8>) {
+		self.pending_canvas.push((pane, bytes));
+		if let Some(wake) = &self.wake {
+			wake();
+		}
+	}
+
+	/// Canvas envelopes not yet flushed, in input order.
+	pub(crate) fn queued_canvas(&self, pane: u64) -> impl Iterator<Item = &[u8]> {
+		self
+			.pending_canvas
+			.iter()
+			.filter_map(move |(id, bytes)| (*id == pane).then_some(bytes.as_slice()))
+	}
+
+	/// Flushes pending canvas input, dropping envelopes for closed panes.
+	pub(super) fn flush_canvas(&mut self) {
+		for (pane, bytes) in std::mem::take(&mut self.pending_canvas) {
+			if let Some(p) = self.pane_mut(pane) {
+				if let Some(term) = p.term.as_mut() {
+					term.write(&bytes);
+				} else {
+					self.pending_canvas.push((pane, bytes));
+				}
+			}
+		}
 	}
 
 	/// [`Self::new_plugin_block`] for a plugin's route decision: when host
@@ -247,7 +297,11 @@ impl Session {
 	/// Pane `pane`'s lens block `block` has view `view` (JSON; `None`: its
 	/// raw output) from its host; true when it showed at once.
 	pub(super) fn hear_lens_view(&mut self, pane: u64, block: u32, view: Option<String>) -> bool {
-		let view = match view.as_deref().map(serde_json::from_str::<Value>).transpose() {
+		let view = match view
+			.as_deref()
+			.map(serde_json::from_str::<Value>)
+			.transpose()
+		{
 			Ok(view) => view,
 			Err(error) => {
 				tracing::warn!(pane, block, error = %error, "cannot decode lens view");
@@ -360,7 +414,7 @@ impl Session {
 			let paths = crate::plugins::paths();
 			let switches = crate::plugins::switches_for(self);
 			if let Some(local) = &mut self.plugins
-				&& paths.as_ref() == Some(&local.paths)
+				&& paths == local.paths
 			{
 				if local.runtime.reload(switches) {
 					let catalog = local.runtime.catalog().clone();
@@ -410,8 +464,12 @@ impl Session {
 		};
 		let runtime = Runtime::load(paths.clone(), crate::plugins::switches_for(self), wake);
 		let catalog = runtime.catalog().clone();
-		self.plugins =
-			Some(Local { runtime, paths, inboxes: HashMap::new(), states: HashMap::new() });
+		self.plugins = Some(Local {
+			runtime,
+			paths: Some(paths),
+			inboxes: HashMap::new(),
+			states: HashMap::new(),
+		});
 		self.hear_local_catalog(catalog);
 	}
 
@@ -473,6 +531,16 @@ impl Session {
 	pub(super) fn start_block_here(&mut self, id: u64, plugin: &PluginPane, cwd: &Path) {
 		let (colors, scrollback, surfaces) = (self.colors, self.scrollback, self.surface_env);
 		let panes = self.pane_infos_here(Some(id));
+		if plugin.kind == stencil_plugins::block::canvas::KIND
+			&& self.local_plugins().is_none()
+			&& let Some(wake) = self.wake.clone()
+		{
+			let runtime = Runtime::native(wake);
+			let catalog = runtime.catalog().clone();
+			self.plugins =
+				Some(Local { runtime, paths: None, inboxes: HashMap::new(), states: HashMap::new() });
+			self.hear_local_catalog(catalog);
+		}
 		let started = match self.local_plugins() {
 			None => Err(format!("no block type {} on this host", plugin.kind)),
 			Some(local) => {
@@ -532,7 +600,8 @@ impl Session {
 	/// them.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	fn pane_infos_here(&self, starting: Option<u64>) -> Vec<PaneInfo> {
-		self.panes
+		self
+			.panes
 			.iter()
 			.filter(|p| hosts::host_of(p.id) == LOCAL && (p.term.is_some() || Some(p.id) == starting))
 			.map(|p| PaneInfo {
@@ -543,6 +612,7 @@ impl Session {
 					.as_ref()
 					.map_or_else(|| p.program_name(), |b| b.kind.clone()),
 				title:   p.label(),
+				busy:    p.running.is_some() && p.exited.is_none(),
 			})
 			.collect()
 	}
@@ -707,7 +777,10 @@ mod tests {
 				id: "hello".into(),
 				status: Status::Ready,
 				host: true,
-				lenses: vec![LensRule { id: "greet".into(), patterns: vec!["tern-hello *".into()] }],
+				lenses: vec![LensRule {
+					id:       "greet".into(),
+					patterns: vec!["tern-hello *".into()],
+				}],
 				..Entry::default()
 			}],
 			..Catalog::default()
@@ -806,6 +879,115 @@ mod tests {
 		assert_eq!((s.plugin_version, s.toasts.len()), (1, toasts), "unchanged: nothing new");
 	}
 
+	fn routing_session() -> (Session, u8, u64, u64) {
+		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let local = s.focus_id().unwrap();
+		let mut remote = crate::session::hosts::Host::local(1);
+		remote.id = 1;
+		remote.kind = crate::session::hosts::HostKind::Remote(String::from("test"));
+		s.hosts.push(remote);
+		s.new_space_on(1, Some(String::from("remote")));
+		let remote = s.focus_id().unwrap();
+		let catalog = Catalog {
+			plugins: vec![Entry {
+				id: "hello".into(),
+				status: Status::Ready,
+				host: true,
+				blocks: vec![stencil_plugins::catalog::BlockType {
+					id: "counter".into(),
+					title: "Counter".into(),
+					..Default::default()
+				}],
+				..Entry::default()
+			}],
+			..Catalog::default()
+		};
+		for host in [super::LOCAL, 1] {
+			s.hear_catalog(host, Some(&catalog.to_json()));
+		}
+		(s, 1, local, remote)
+	}
+
+	fn assert_host_layouts(s: &Session) {
+		for tab in &s.tabs {
+			let host = crate::session::hosts::host_of(tab.space);
+			assert_eq!(crate::session::hosts::host_of(tab.id), host);
+			for id in tab.blocks() {
+				assert_eq!(crate::session::hosts::host_of(id), host);
+				assert!(s.pane(id).is_some(), "every leaf has a pane");
+			}
+		}
+	}
+
+	#[test]
+	fn routed_blocks_switch_hosts_before_every_placement() {
+		use crate::{layout::Dir, session::file::Where};
+		for how in
+			[Where::Default, Where::Preview, Where::Beside, Where::Below, Where::Tab, Where::Pip]
+		{
+			let (mut s, remote_host, ..) = routing_session();
+			let id = s
+				.routed_plugin_block(super::LOCAL, "hello.counter", Vec::new(), None, how)
+				.unwrap();
+			assert_eq!(s.current_host(), super::LOCAL);
+			assert_eq!(s.focus_id(), Some(id));
+			assert_eq!(s.is_pip(id), how == Where::Pip);
+			assert_host_layouts(&s);
+			let target = id;
+			let id = s
+				.routed_plugin_block(
+					remote_host,
+					"hello.counter",
+					Vec::new(),
+					None,
+					Where::Split(target, Dir::Left),
+				)
+				.unwrap();
+			assert_eq!(s.current_host(), remote_host);
+			assert_eq!(s.focus_id(), Some(id));
+			assert_host_layouts(&s);
+		}
+	}
+
+	#[test]
+	fn missing_routed_type_leaves_host_and_layout_unchanged() {
+		let (mut s, _, _, remote) = routing_session();
+		let tabs = s.tabs.len();
+		let panes = s.panes.len();
+		assert_eq!(
+			s.routed_plugin_block(
+				super::LOCAL,
+				"hello.missing",
+				Vec::new(),
+				None,
+				super::Where::Default,
+			),
+			None,
+		);
+		assert_eq!(s.current_host(), 1);
+		assert_eq!(s.focus_id(), Some(remote));
+		assert_eq!((s.tabs.len(), s.panes.len()), (tabs, panes));
+		assert_host_layouts(&s);
+	}
+
+	#[test]
+	fn same_host_split_target_and_new_tab_are_preserved() {
+		use crate::{layout::Dir, session::file::Where};
+		let (mut s, host, _, target) = routing_session();
+		let tab = s.tab().unwrap().id;
+		let id = s
+			.new_plugin_block(host, "hello.counter", Vec::new(), None, Where::Split(target, Dir::Left))
+			.unwrap();
+		assert_eq!(s.tab().unwrap().id, tab);
+		assert_eq!(s.tab().unwrap().root.leaves(), vec![id, target]);
+		let id = s
+			.new_plugin_block(host, "hello.counter", Vec::new(), None, Where::Tab)
+			.unwrap();
+		assert_ne!(s.tab().unwrap().id, tab);
+		assert_eq!(s.tab().unwrap().root.leaves(), vec![id]);
+		assert_host_layouts(&s);
+	}
+
 	#[test]
 	fn plugin_block_rows_need_a_ready_type() {
 		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
@@ -832,7 +1014,13 @@ mod tests {
 		};
 		s.hear_catalog(super::LOCAL, Some(&catalog.to_json()));
 		let id = s
-			.new_plugin_block(super::LOCAL, "hello.counter", vec!["3".into()], None, super::Where::Default)
+			.new_plugin_block(
+				super::LOCAL,
+				"hello.counter",
+				vec!["3".into()],
+				None,
+				super::Where::Default,
+			)
 			.expect("a block");
 		let pane = s.pane(id).expect("the pane");
 		assert_eq!(pane.plugin.as_ref().map(|p| p.args.clone()), Some(vec![String::from("3")]));
