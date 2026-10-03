@@ -12,7 +12,7 @@ by a background process, and for a window command that opens a block.
 | --- | --- | --- |
 | `tern.block.define` with `init`, `title`, `view`, `key`, `event`, `save` | Host | The Review Queue block |
 | `tern.process.run` with `timeout_ms` and `env` | Host | Running `gh` off the worker thread |
-| `tern.timer`, `BlockCx:render`, `tern.pane.list` | Host | Polling while the pane exists |
+| `tern.timer`, `TimerHandle:cancel`, `BlockCx:render`, `tern.pane.list` | Host | One polling chain per block run, retired on restart or close |
 | `tern.json.decode` | Host | Reading `gh`'s JSON |
 | `ui.list` with `selected`, `max` and keyed items | Host | The list, its cursor and click events |
 | `ui.card`, `ui.md`, `ui.code`, badge `actions` | Host | Error views with Retry and Install buttons |
@@ -47,7 +47,8 @@ Every call into a host plugin runs on its worker with a 2-second budget,
 and a GitHub search can take longer than that. `tern.process.run` starts
 the program on a pool thread and returns at once; its callback runs later
 on the worker with the result. The block shows a progress bar until the
-first answer arrives, and each callback ends with `state.cx:render()`,
+first answer arrives. Each callback first checks that its state still
+belongs to the current run of the block, then ends with `state.cx:render()`,
 because Tern only re-runs `view` by itself after a handler.
 
 ```lua
@@ -73,12 +74,27 @@ block report that `gh` is missing.
 
 ### Polling, and stopping
 
-`init` starts the first refresh and a 2-minute `tern.timer`. The timer
-callback refreshes and arms the next one, so there is never more than one
-pending timer per block. Plugin blocks get no close callback, so each tick
-first checks that the block's pane is still in `tern.pane.list()`; when it
-is gone the chain simply stops. A `loading` flag keeps a manual refresh
-(`r`, Retry) from starting a second `gh` while one is running.
+`init` registers its state in a `running` table keyed by pane ID, starts
+the first refresh, and stores a 2-minute `tern.timer` handle. Restart keeps
+the same pane ID, so pane existence alone is not a lifetime check: the
+state object must also match `running[state.cx.pane]`.
+
+A replacement `init` retires the previous state before registering the new
+one: it cancels only the old state's timer and releases its PR list. Every
+refresh, process callback and timer callback checks that state identity.
+A stale callback cannot update the list, render, start another request, or
+rearm a timer; it cannot remove or cancel the replacement's state or timer.
+
+Plugin blocks get no close callback, so a live callback also checks
+`tern.pane.list()`. A disappeared pane retires its state and cancels its
+pending timer. With no process pending, that cleanup happens at the next
+2-minute tick. Already-started processes have no cancellation handle in
+this API: they finish or hit the existing 30-second timeout, and their
+stale results are ignored.
+
+The timer clears its handle before refreshing and arming the next one,
+keeping one pending timer per current run. A `loading` flag keeps manual
+refresh (`r`, Retry) from starting a second `gh` while one is running.
 
 ### Telling failures apart
 

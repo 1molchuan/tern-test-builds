@@ -102,13 +102,15 @@ The kinds and their props are listed in `crates/tern/SURFACE_PROTOCOL.md`.
 | `key` | Identity among siblings in a block view (see [Blocks](blocks.md#regions-node-ids-and-keys)) |
 | `tone` | Semantic color of the node's chrome (below) |
 | `role` | A name of yours, exposed to CSS as `data-role` |
-| `collapsed` | Makes the node collapsible; `true` starts it collapsed |
+| `collapsible` | On `card` and `section`, `true` enables the header's disclosure control |
+| `collapsed` | With `collapsible = true`, `true` starts the `card` or `section` collapsed; alone it does not fold the content |
 | `actions` | What a pointer does: `{ click = "name", dblclick = "name" }` |
 
 Builders leave `p` out when a node has no props, and the declaration types
 `p` as optional, so under `--!strict` set props through a local:
 
 ```lua
+local ui = tern.ui
 local function with(node: Node, props: { [string]: any }): Node
 	local p: { [string]: any } = node.p or {}
 	for k, v in props do
@@ -119,6 +121,11 @@ local function with(node: Node, props: { [string]: any }): Node
 end
 
 local retry = with(ui.badge("Retry", "accent"), { actions = { click = "retry" }, key = "retry" })
+local details = with(ui.card("Details", { ui.text("Expandable content") }), {
+	collapsible = true,
+	collapsed = true,
+})
+return ui.col({ retry, details }) -- lens view; for a block wrap in { main = ... }
 ```
 
 ## Actions and events

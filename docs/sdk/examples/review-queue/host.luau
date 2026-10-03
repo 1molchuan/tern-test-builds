@@ -54,7 +54,29 @@ type State = {
 	loading: boolean,
 	fetched: number?,
 	problem: Problem?,
+	timer: TimerHandle?,
 }
+
+-- A pane ID survives Restart; the state object identifies this block run.
+local running: { [number]: State } = {}
+
+local function retire(state: State)
+	if running[state.cx.pane] == state then
+		running[state.cx.pane] = nil
+	end
+	if state.timer then
+		state.timer:cancel()
+		state.timer = nil
+	end
+	-- A pending process may retain its callback until the 30-second timeout.
+	-- Release the old list now; its callback must not populate it again.
+	state.loading = false
+	state.prs = nil
+	state.shown = {}
+	state.cursor = nil
+	state.problem = nil
+	state.fetched = nil
+end
 
 -- Seconds since the epoch of an ISO 8601 UTC time (`2026-09-30T14:03:11Z`),
 -- by the days-from-civil algorithm: `os.time` with a table reads local time.
@@ -86,13 +108,18 @@ local function age(t: number): string
 	return s // 86400 .. "d"
 end
 
--- The pane still exists: the block's timer stops polling once it is gone.
-local function alive(pane: number): boolean
+-- Check this run first, not just its pane: Restart reuses the pane ID.
+-- Blocks have no close hook, so callbacks also retire a disappeared pane.
+local function alive(state: State): boolean
+	if running[state.cx.pane] ~= state then
+		return false
+	end
 	for _, p in tern.pane.list() do
-		if p.pane == pane then
+		if p.pane == state.cx.pane then
 			return true
 		end
 	end
+	retire(state)
 	return false
 end
 
@@ -214,11 +241,14 @@ end
 
 -- Loads the list in the background; the callback re-renders the block.
 local function refresh(state: State)
-	if state.loading then
+	if not alive(state) or state.loading then
 		return
 	end
 	state.loading = true
 	local spawn_error = run_gh(SEARCH, function(result)
+		if not alive(state) then
+			return
+		end
 		state.loading = false
 		if result.status ~= 0 then
 			state.problem = problem_of(result)
@@ -245,12 +275,16 @@ local function refresh(state: State)
 	end
 end
 
--- Polls every POLL_MS while the pane exists.
+-- One pending timer per live run, canceled explicitly when it is replaced.
 local function poll(state: State)
-	tern.timer(POLL_MS, function()
-		if not alive(state.cx.pane) then
+	if not alive(state) or state.timer then
+		return
+	end
+	state.timer = tern.timer(POLL_MS, function()
+		if not alive(state) then
 			return
 		end
+		state.timer = nil
 		refresh(state)
 		state.cx:render()
 		poll(state)
@@ -383,6 +417,10 @@ end
 
 tern.block.define("queue", {
 	init = function(cx: BlockCx, _args: { string }, saved: any): State
+		local previous = running[cx.pane]
+		if previous then
+			retire(previous)
+		end
 		local state: State = {
 			cx = cx,
 			prs = nil,
@@ -392,7 +430,9 @@ tern.block.define("queue", {
 			loading = false,
 			fetched = nil,
 			problem = nil,
+			timer = nil,
 		}
+		running[cx.pane] = state
 		refresh(state)
 		poll(state)
 		return state

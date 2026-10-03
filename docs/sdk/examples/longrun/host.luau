@@ -87,7 +87,14 @@ end
 -- Ticks once a second while a block is open and a command runs, so the
 -- elapsed times move; stops by itself when either is no longer true.
 local function schedule()
-	if tick ~= nil or next(running) == nil or next(blocks) == nil then
+	if next(running) == nil or next(blocks) == nil then
+		if tick ~= nil then
+			tick:cancel()
+			tick = nil
+		end
+		return
+	end
+	if tick ~= nil then
 		return
 	end
 	tick = tern.timer(1000, function()
@@ -127,10 +134,13 @@ tern.on("command_finished", function(ev: CommandFinishedEvent, cx: EffectCx)
 		end
 	end
 	refresh()
+	schedule()
 end)
 
 tern.on("pane_exited", function(ev: PaneExitedEvent, _cx: EffectCx)
 	running[ev.pane] = nil
+	refresh()
+	schedule()
 end)
 
 -- Block views.
@@ -242,11 +252,13 @@ local function clear(state: State)
 	table.clear(slow)
 	tern.kv.set("history", nil)
 	state.selected = 1
+	refresh()
 end
 
 local function nudge(delta: number)
 	local value = math.max(STEP_MS, threshold() + delta)
 	tern.kv.set("threshold_ms", value)
+	refresh()
 end
 
 tern.block.define("slow", {

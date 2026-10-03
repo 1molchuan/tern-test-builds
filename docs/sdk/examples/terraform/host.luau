@@ -179,7 +179,7 @@ local function resource_row(r: Resource, sym: string, style: string): Node
 	local p: { [string]: any } = node.p or {}
 	p.role = "terraform." .. r.action
 	p.title = "Copy address"
-	p.actions = { click = "copy:" .. r.addr }
+	p.actions = { click = "copy-address=" .. r.addr }
 	node.p = p
 	return node
 end
@@ -455,13 +455,10 @@ tern.lens.define("plan", {
 	view = view,
 
 	event = function(_state: State, ev: UiEvent, cx: EffectCx)
-		if ev.ev ~= "action" or type(ev.act) ~= "string" then
+		if ev.ev ~= "action" or ev.act ~= "copy-address" or type(ev.value) ~= "string" then
 			return
 		end
-		local addr = string.match(ev.act, "^copy:(.+)$")
-		if addr then
-			cx:copy(addr)
-			cx:toast("success", "Copied resource address", addr)
-		end
+		cx:copy(ev.value)
+		cx:toast("success", "Copied resource address", ev.value)
 	end,
 })

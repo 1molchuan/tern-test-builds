@@ -20,7 +20,7 @@ type Run = {
 -- Commands running now, by pane. Only commands this window half saw start:
 -- one already running when the plugin loaded has no entry.
 local running: { [number]: Run } = {}
--- The focused pane, as the last `focus` event (or `window_start`) said.
+-- The focused pane, refreshed from the current session on events and ticks.
 local focused: number? = nil
 -- The pending tick, while one is scheduled.
 local tick: TimerHandle? = nil
@@ -47,53 +47,76 @@ tern.command({
 
 tern.bind(if tern.runtime.os == "macos" then "cmd+alt+shift+l" else "ctrl+alt+shift+l", ACTION)
 
--- Redraws the segment once a second while the focused pane runs a command;
--- stops by itself when it no longer does.
+-- A reload need not emit window_start or focus. Every event and timer gets
+-- a fresh context; never retain one. Snapshots also detect shell exits that
+-- supplied no command_finished prompt mark.
+local function reconcile(cx: WindowCx)
+	focused = cx.session:focused()
+	local busy: { [number]: boolean } = {}
+	for _, pane in cx.session:panes() do
+		busy[pane.pane] = pane.busy
+	end
+	for pane in running do
+		if not busy[pane] then
+			running[pane] = nil
+		end
+	end
+end
+
+-- Exactly one timer while the focused pane has an observed running command.
 local function schedule()
-	if tick ~= nil or focused == nil or running[focused :: number] == nil then
+	if focused == nil or running[focused :: number] == nil then
+		if tick ~= nil then
+			tick:cancel()
+			tick = nil
+		end
 		return
 	end
-	tick = tern.timer(1000, function()
+	if tick ~= nil then
+		return
+	end
+	tick = tern.timer(1000, function(cx: WindowCx?)
 		tick = nil
-		if focused ~= nil and running[focused :: number] ~= nil then
-			tern.chrome.refresh()
-			schedule()
-		end
+		reconcile(cx :: WindowCx)
+		-- Refresh even when reconciliation removed the run, to erase its
+		-- last cached segment before stopping the clock.
+		tern.chrome.refresh()
+		schedule()
 	end)
 end
 
 tern.on("window_start", function(cx: WindowCx)
-	focused = cx.session:focused()
+	reconcile(cx)
 	schedule()
 end)
 
-tern.on("focus", function(ev: FocusEvent, _cx: WindowCx)
-	-- The formatter's input names the pane, so the segment follows focus on
-	-- its own; only the clock needs starting.
-	focused = ev.pane
+tern.on("focus", function(_ev: FocusEvent, cx: WindowCx)
+	reconcile(cx)
 	schedule()
 end)
 
-tern.on("command_started", function(ev: CommandStartedEvent, _cx: WindowCx)
-	if common.interactive(ev.line) then
-		return
+tern.on("command_started", function(ev: CommandStartedEvent, cx: WindowCx)
+	reconcile(cx)
+	if not common.interactive(ev.line) then
+		running[ev.pane] = { program = common.program(ev.line) or ev.line, started = tern.now() }
 	end
-	running[ev.pane] = { program = common.program(ev.line) or ev.line, started = tern.now() }
-	-- The formatter's last answer for this pane's input may be an earlier
-	-- run's time; drop it.
+	-- Drop any cached answer from an earlier run with the same input.
 	tern.chrome.refresh()
 	schedule()
 end)
 
-tern.on("command_finished", function(ev: CommandFinishedEvent, _cx: WindowCx)
-	if running[ev.pane] ~= nil then
-		running[ev.pane] = nil
-		tern.chrome.refresh()
-	end
+tern.on("command_finished", function(ev: CommandFinishedEvent, cx: WindowCx)
+	running[ev.pane] = nil
+	reconcile(cx)
+	tern.chrome.refresh()
+	schedule()
 end)
 
-tern.on("pane_closed", function(ev: PaneEvent, _cx: WindowCx)
+tern.on("pane_closed", function(ev: PaneEvent, cx: WindowCx)
 	running[ev.pane] = nil
+	reconcile(cx)
+	tern.chrome.refresh()
+	schedule()
 end)
 
 -- Whole seconds under a minute, then as `common.duration` writes them.
@@ -105,9 +128,16 @@ local function elapsed(ms: number): string
 end
 
 -- The formatter's answer depends on the clock, which is not part of its
--- input ({pane, cwd, program, title}), so Tern would keep showing its first
+-- input ({pane, cwd, program, title, busy}), so Tern would keep showing its first
 -- answer: the timer above calls `tern.chrome.refresh()` to drop it.
 tern.chrome.status(function(pane: PaneInfo): { StatusSegment }?
+	-- busy changes the formatter input even if program/title happen to stay
+	-- identical (for example a command that runs the login shell itself).
+	if not pane.busy then
+		running[pane.pane] = nil
+		schedule()
+		return nil
+	end
 	local run = running[pane.pane]
 	if run == nil then
 		return nil

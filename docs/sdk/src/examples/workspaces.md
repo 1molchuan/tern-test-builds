@@ -150,7 +150,7 @@ returns `true`, so the built-in doesn't run. Anywhere else it returns
 The status formatter returns the workspace's name for a pane inside an
 opened root. It reads only the in-memory `opened` table, never the disk:
 formatters run while Tern draws, under a 4 ms budget, and Tern caches each
-answer per input (`{pane, cwd, program, title}`) until a plugin reloads,
+answer per input (`{pane, cwd, program, title, busy}`) until a plugin reloads,
 registers something or calls `tern.chrome.refresh()`.
 
 `opened` is not part of that input, so a pane that already existed inside

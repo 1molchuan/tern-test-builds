@@ -17,7 +17,7 @@ that uses both halves for one feature, with a module they share.
 | `tern.timer`, `BlockCx:render` | Host | Live elapsed times, only while something runs |
 | `tern.command`, `tern.bind` | Window | "Show slow commands" and its key |
 | `cx.session:panes()`, `cx.layout:focus`, `cx:new_block` | Window | Focusing the block, or opening it |
-| `tern.on("window_start" / "focus" / "command_started" / "command_finished" / "pane_closed")` | Window | Knowing which pane has focus and what it runs |
+| Window events, `cx.session:focused()`, `cx.session:panes()` | Window | Refreshing focus and command liveness from current snapshots |
 | `tern.chrome.status`, `tern.chrome.refresh`, `tern.timer` | Window | A status segment with the focused pane's running time, ticking once a second |
 | `require("./common")` | Both | Shared parsing and formatting |
 
@@ -102,9 +102,15 @@ The host keeps every open block's `BlockCx` from `init` (a block's `cx`
 outlives the call that received it), and `schedule()` arms a one-second
 `tern.timer` only while at least one
 block is open and at least one command runs. The timer re-renders the
-blocks and schedules itself again, so it stops by itself when the last
-command ends or the last block closes, and `longrun` runs no timer while
-nothing is running.
+blocks and schedules itself again. Completion or shell exit cancels the
+tick immediately when the last command ends; the next tick prunes closed
+blocks and stops if none remain. `longrun` runs no timer while nothing is
+running.
+
+History and threshold changes call `refresh()` too: clearing in one block
+updates every other open block's history and count, and changing the
+threshold updates all their labels even when no command runs and no timer
+is scheduled. Each view clamps its own selection to the current history.
 
 Plugin blocks get no close callback. `prune()` drops a block whose pane is
 no longer in `tern.pane.list()`, but only after two seconds, because `init`
@@ -140,21 +146,34 @@ The window half keeps its own `running` table from the window's
 `command_started` and `command_finished` events: the program
 (`common.program`, so `FOO=1 cargo build` shows `cargo`) and `tern.now()`
 at the start. Interactive programs are left out, as in the history. It
-tracks the focused pane from `window_start` (`cx.session:focused()`) and
-the `focus` event.
+refreshes focus with `cx.session:focused()` on every relevant window event,
+including `command_started`, rather than relying on a startup event.
+Plugin reload can preserve the same focused pane without emitting
+`window_start` or `focus`; the next command still starts the clock.
 
-A status formatter is called with `{pane, cwd, program, title}` and Tern
-caches its answer per input, but the running time depends on the clock,
-which is not part of the input. Two things keep the segment current:
+A status formatter is called with `{pane, cwd, program, title, busy}` and
+Tern caches its answer per input, but the running time depends on the
+clock, which is not part of the input. The segment stays current as follows:
 
-- `schedule()` arms a one-second `tern.timer` while the focused pane runs a
-  command. Each tick calls `tern.chrome.refresh()`, which drops the cached
-  answers and redraws the status line, so the formatter runs again with the
-  new time; then it schedules the next tick. When the command ends or focus
-  moves to an idle pane, the next tick finds nothing running and stops, so
-  an idle window runs no timer. Focusing a running pane starts it again.
-- `command_started` and `command_finished` also call `refresh`, so a
-  cached answer from an earlier run with the same input never shows.
+- `schedule()` arms exactly one one-second `tern.timer` while the focused
+  pane has an observed running command. The callback receives a fresh
+  `WindowCx`; it refreshes focus and checks `cx.session:panes()`, dropping
+  runs for absent panes or those whose `busy` snapshot is false. It then
+  calls `tern.chrome.refresh()` even if the run ended, erasing the last
+  cached segment, and schedules again only if the focused command is live.
+- A shell that exits without supplying its next prompt mark may emit no
+  window `command_finished`. Its snapshot still becomes idle. The next
+  tick detects that and stops; the formatter also immediately hides an
+  idle pane's segment when its `busy` input changes. This works even when
+  the program and title are unchanged.
+- Command completion, pane closure and focus changes reconcile snapshots
+  and cancel any unneeded tick immediately. Command start/finish and pane
+  closure invalidate chrome, so an earlier run's cached time never shows.
+  Focusing an observed running pane starts its clock again.
+
+Contexts are never retained across callbacks. Only live focused commands
+drive snapshot checks: an idle window runs no timer, including after a
+reload, and the same snapshots work for remote panes.
 
 The formatter returns nothing during a command's first second, so quick
 commands don't flash a segment, and writes whole seconds under a minute

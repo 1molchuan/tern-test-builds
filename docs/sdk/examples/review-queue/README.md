@@ -16,6 +16,13 @@ When `gh` is missing or not signed in, the block says so and how to fix
 it; after a later failure it keeps the last list and notes the problem in
 its dock.
 
+Each running block keeps one polling chain. Restart cancels the previous
+run's timer, releases its list, and ignores its pending process result,
+even though the pane ID stays the same. Closing the pane retires the state
+on the next process callback or two-minute tick. An already-started `gh`
+finishes or hits the existing 30-second timeout; it cannot revive the old
+chain.
+
 ## Install
 
 The block runs `gh` on the machine that runs your panes, so install and

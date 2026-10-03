@@ -138,13 +138,24 @@ Each resource row is a text node whose props carry a click action:
 
 ```lua
 local p: { [string]: any } = node.p or {}
-p.actions = { click = "copy:" .. r.addr }
+p.actions = { click = "copy-address=" .. r.addr }
 node.p = p
 ```
 
 A click arrives in the lens's `event` handler as
-`{ev = "action", act = "copy:<addr>"}`. The handler copies the address with
-the event's `EffectCx` and confirms with a toast, both delivered to the
+`{ev = "action", act = "copy-address", value = "<addr>"}`. Only the first
+`=` separates the action name from its value, so addresses such as
+`terraform_data.item["a=b"]` arrive intact in `ev.value`. The handler uses
+that value without splitting or decoding it:
+
+```lua
+if ev.ev == "action" and ev.act == "copy-address" and type(ev.value) == "string" then
+	cx:copy(ev.value)
+	cx:toast("success", "Copied resource address", ev.value)
+end
+```
+
+The event's `EffectCx` delivers the copy and toast to the
 windows showing the pane. Lens state lives on the host worker for the last
 256 captures per plugin; clicking an older block replays `open`, `line` and
 `finish` over its saved output first, so the click works after a daemon

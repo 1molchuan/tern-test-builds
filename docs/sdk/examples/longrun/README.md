@@ -35,6 +35,13 @@ tern plugin link docs/sdk/examples/longrun
 ```
 
 The threshold is stored in the plugin's `kv.json` as `threshold_ms`; the
-block's `+` and `-` keys change it.
+block's `+` and `-` keys change it. Clearing history or changing the threshold
+refreshes every open Slow Commands block on that host, even while idle.
+
+The status clock refreshes focus and command liveness from window snapshots
+on events and on its one-second ticks. The next command after a plugin reload
+works without refocusing; a shell that exits without its next prompt mark
+loses its segment and stops the clock. No timer runs for an idle focused pane.
+Commands already running when the window half loads are not timed.
 
 Walkthrough: `docs/sdk/src/examples/longrun.md`.

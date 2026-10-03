@@ -35,7 +35,8 @@ Props every node takes:
 | `key` | Identity among its siblings: keeps the node's id, and Tern's view state (scroll, focus, collapsed), across reorders. Siblings must not share a key |
 | `tone` | Semantic color: `accent`, `success`, `warning`, `error`, `info`, `muted`, … |
 | `role` | A role string exposed as `data-role` for CSS |
-| `collapsed` | Makes the node collapsible; `true` starts it collapsed |
+| `collapsible` | On `card` and `section`, `true` enables the header's disclosure control |
+| `collapsed` | With `collapsible = true`, `true` starts the `card` or `section` collapsed; alone it does not fold the content |
 | `actions` | Pointer actions, e.g. `{ click = "name" }`; a custom name arrives as event `{ ev = "action", act = "name" }` (blocks and lenses) |
 
 Set props through `p`, creating it when the builder left it out:
@@ -46,6 +47,19 @@ local p: { [string]: any } = node.p or {}
 p.actions = { click = "retry" }
 p.key = "retry"
 node.p = p
+```
+
+To make a card initially folded and let the user expand it, set both props
+(the same applies to `section`):
+
+```lua
+local ui = tern.ui
+local details = ui.card("Details", { ui.text("Expandable content") })
+local p: { [string]: any } = details.p or {}
+p.collapsible = true
+p.collapsed = true
+details.p = p
+return details -- lens view; for a block use { main = ui.col({ details }) }
 ```
 
 ### Argument conversion
