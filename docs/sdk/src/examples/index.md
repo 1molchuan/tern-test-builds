@@ -1,6 +1,6 @@
 # Example Plugins
 
-Six complete plugins live in the repository under `docs/sdk/examples/`.
+Seven complete plugins live in the repository under `docs/sdk/examples/`.
 Each one solves a real problem end to end and is written against the
 current API, so it doubles as a reference for how the pieces fit together.
 Every page explains the design decisions and then includes the full
@@ -16,6 +16,7 @@ source.
 | [Long-Running Commands](longrun.md) (`longrun`) | Toasts slow commands as they finish and keeps their history | Host, window | `command_started`/`command_finished` host hooks, toasts, a history block with a live clock, a status segment, a module shared by both halves |
 | [Directory Variables](dirvars.md) (`dirvars`) | Loads `.tern-env` files into each new shell's environment | Host | The `spawn` filter and its time limit, `cwd` hooks that hint when the files change, a parser module |
 | [Project Workspaces](workspaces.md) (`workspaces`) | Opens the tabs and splits a project describes in `.tern/workspace.json` | Window | `cx.layout:tab` layouts, `window_start`, a `new_tab` override, a status segment, manifest CSS |
+| [Canvas Dashboard](../reference/api-window.md#canvas-cx) (`canvas-demo`) | Keeps a persistent dashboard with a Refresh action | Window | `cx.canvas` ownership, replica reads, keyed patches and owner-only `canvas_action` handlers |
 
 ## Which example to read
 
@@ -23,6 +24,7 @@ source.
 | --- | --- |
 | Turn a command's output into a native view | [Terraform Plans](terraform.md) |
 | Build an interactive block with keys and saved state | [JSON Explorer](jsonx.md), then [Review Queue](review-queue.md) |
+| Show persistent content without a host worker | [Canvas Dashboard](../reference/api-window.md#canvas-cx) |
 | Run a program in the background and keep a view fresh | [Review Queue](review-queue.md) |
 | Take over how a kind of file opens | [JSON Explorer](jsonx.md) |
 | React to commands in every pane | [Long-Running Commands](longrun.md) |

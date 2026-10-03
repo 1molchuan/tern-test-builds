@@ -1,0 +1,349 @@
+//! Window-authored native canvases, shared by plugins and Carly.
+
+use std::rc::Rc;
+
+use mlua::{Lua, LuaSerdeExt, Table, UserData, UserDataMethods};
+use serde_json::{Value, json};
+use stencil_plugins::block::{
+	canvas::{self, Canvas, Change},
+	input::{Decoder, Input},
+};
+
+use super::{Caller, SessionCx, Shared, app_id, borrow, lua_id};
+use crate::session::Session;
+
+/// The scoped owner of a canvas operation.
+pub(super) struct CanvasCx<'a> {
+	/// The scoped window.
+	pub(super) app:    Shared<'a>,
+	/// The caller whose identity owns updates.
+	pub(super) caller: Rc<Caller>,
+}
+
+fn owner(caller: &Caller) -> &str {
+	match caller {
+		Caller::Plugin(id) => id,
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		Caller::Carly { .. } => "carly",
+	}
+}
+
+fn change(lua: &Lua, spec: Table, caller: &Caller) -> mlua::Result<Change> {
+	let mut value: Value = lua.from_value(mlua::Value::Table(spec))?;
+	let object = value
+		.as_object_mut()
+		.ok_or_else(|| mlua::Error::runtime("canvas specification must be a table of fields"))?;
+	object.insert(String::from("owner"), Value::String(owner(caller).to_owned()));
+	Change::from_value(&value).map_err(mlua::Error::runtime)
+}
+
+impl UserData for CanvasCx<'_> {
+	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+		methods.add_method("open", |lua, cx, spec: Table| {
+			let focus = spec.get::<Option<bool>>("focus")?.unwrap_or(true);
+			let how = spec.get::<Option<String>>("how")?;
+			let update = change(lua, spec, &cx.caller)?;
+			let envelope = canvas::envelope(&update);
+			Canvas::default()
+				.apply(update)
+				.map_err(mlua::Error::runtime)?;
+			let mut app = borrow(&cx.app)?;
+			let before = app.session.focus_id();
+			super::layout_ext::begin(&mut app, &cx.caller);
+			let shown = super::layout_ext::Shown::capture(&app.session);
+			let how = super::super::how(how.as_deref().unwrap_or("beside"), before)
+				.ok_or_else(|| mlua::Error::runtime("unknown canvas placement"))?;
+			let host = app.session.current_host();
+
+			let Some(pane) = app
+				.session
+				.new_plugin_block(host, canvas::KIND, Vec::new(), None, how)
+			else {
+				return Ok((None, Some(String::from("this host's Tern has no canvas blocks"))));
+			};
+			if !focus {
+				shown.restore(&mut app.session);
+			}
+			app.session.write_canvas(pane, envelope);
+			Ok((Some(lua_id(pane)), None::<String>))
+		});
+		methods.add_method("set", |lua, cx, (pane, spec): (i64, Table)| {
+			let pane = app_id(pane);
+			let mut update = change(lua, spec, &cx.caller)?;
+			let mut app = borrow(&cx.app)?;
+			let mut current =
+				get(&app.session, pane).ok_or_else(|| mlua::Error::runtime("pane is not a canvas"))?;
+			if !matches!(cx.caller.as_ref(), Caller::Carly { .. }) {
+				if current.owner != owner(&cx.caller) {
+					return Err(mlua::Error::runtime("only the canvas owner may set it"));
+				}
+			} else {
+				update.owner = current.owner.clone();
+			}
+			current
+				.apply(update.clone())
+				.map_err(mlua::Error::runtime)?;
+			app.session.write_canvas(pane, canvas::envelope(&update));
+			Ok(())
+		});
+		methods.add_method("get", |lua, cx, pane: i64| {
+			let app = borrow(&cx.app)?;
+			get(&app.session, app_id(pane))
+				.map(|c| info(lua, app_id(pane), c, Content::Full))
+				.transpose()
+		});
+		methods.add_method("list", |lua, cx, ()| {
+			let app = borrow(&cx.app)?;
+			let out = lua.create_table()?;
+			for (pane, c) in list(&app.session) {
+				out.push(info(lua, pane, c, Content::Metadata)?)?;
+			}
+			Ok(out)
+		});
+	}
+}
+
+#[derive(Clone, Copy)]
+enum Content {
+	Full,
+	Metadata,
+}
+
+fn info(lua: &Lua, pane: u64, c: Canvas, content: Content) -> mlua::Result<Table> {
+	let out = lua.create_table()?;
+	out.set("pane", lua_id(pane))?;
+	out.set("owner", c.owner)?;
+	out.set("title", c.title)?;
+	out.set("about", c.about)?;
+	if matches!(content, Content::Full) {
+		if let Some(view) = c.view {
+			out.set("view", lua.to_value(&view)?)?;
+		}
+		if let Some(dock) = c.dock {
+			out.set("dock", lua.to_value(&dock)?)?;
+		}
+	}
+	Ok(out)
+}
+
+/// Reconstructs a canvas from this window's replica and queued changes.
+pub(crate) fn get(session: &Session, pane: u64) -> Option<Canvas> {
+	read(session, pane, Content::Full)
+}
+
+/// Reads canvas metadata without copying its rendered content.
+pub(crate) fn metadata(session: &Session, pane: u64) -> Option<Canvas> {
+	read(session, pane, Content::Metadata)
+}
+
+fn read(session: &Session, pane: u64, content: Content) -> Option<Canvas> {
+	let p = session.pane(pane)?;
+	if p.plugin.as_ref()?.kind != canvas::KIND {
+		return None;
+	}
+	let mut state = p.term.as_ref().and_then(|term| {
+		let sf = term
+			.screen()
+			.surfaces()
+			.iter()
+			.find(|sf| sf.role() == Some("plugin.tern.canvas"))?;
+		let doc = sf.doc();
+		let main = doc.get("main")?;
+		let metadata = doc.get(main.children().first()?.as_ref())?;
+		let mut value: Value = serde_json::from_str(metadata.text()).ok()?;
+		if matches!(content, Content::Full) {
+			value["view"] = main
+				.children()
+				.get(1)
+				.and_then(|id| doc.subtree_wire(id))
+				.map(node)
+				.unwrap_or(Value::Null);
+			value["dock"] = doc
+				.get("dock")
+				.and_then(|n| n.children().first())
+				.and_then(|id| doc.subtree_wire(id))
+				.map(node)
+				.unwrap_or(Value::Null);
+		}
+		Canvas::from_state(&value).ok()
+	});
+	let mut decoder = Decoder::default();
+	for bytes in session.queued_canvas(pane) {
+		for input in decoder.feed(bytes) {
+			if let Input::Canvas(value) = input {
+				let update = match content {
+					Content::Full => Change::from_value(&value).ok()?,
+					Content::Metadata => Change {
+						owner: value.get("owner")?.as_str()?.to_owned(),
+						title: value
+							.get("title")
+							.and_then(Value::as_str)
+							.map(str::to_owned),
+						about: value
+							.get("about")
+							.and_then(Value::as_str)
+							.map(str::to_owned),
+						..Change::default()
+					},
+				};
+				let c = state.get_or_insert_with(|| Canvas {
+					owner: update.owner.clone(),
+					title: String::from("Canvas"),
+					about: String::new(),
+					view:  None,
+					dock:  None,
+				});
+				c.apply(update).ok()?;
+			}
+		}
+	}
+	state
+}
+
+fn node(mut wire: Value) -> Value {
+	if let Some(object) = wire.as_object_mut() {
+		object.remove("id");
+	}
+	if let Some(children) = wire.get_mut("c").and_then(Value::as_array_mut) {
+		for child in children {
+			*child = node(std::mem::take(child));
+		}
+	}
+	wire
+}
+
+fn list(session: &Session) -> Vec<(u64, Canvas)> {
+	session
+		.panes
+		.iter()
+		.filter_map(|p| metadata(session, p.id).map(|c| (p.id, c)))
+		.collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+	use crate::{settings::Settings, view::file::Where};
+
+	#[test]
+	fn queued_canvas_is_readable_before_its_transport_starts() {
+		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let pane = s
+			.new_plugin_block(
+				crate::session::hosts::LOCAL,
+				canvas::KIND,
+				Vec::new(),
+				None,
+				Where::Beside,
+			)
+			.unwrap();
+		let change = Change::from_value(&json!({
+			"owner": "hello", "title": "CI", "about": "Retry checks the build",
+			"view": {"k": "col", "c": [{"k": "text", "p": {"key": "status", "text": "failing"}}]},
+		}))
+		.unwrap();
+		s.write_canvas(pane, canvas::envelope(&change));
+		let current = get(&s, pane).unwrap();
+		assert_eq!(
+			(current.owner.as_str(), current.about.as_str()),
+			("hello", "Retry checks the build"),
+		);
+		let update = Change::from_value(&json!({
+			"owner": "hello", "set": {"status": {"k": "text", "p": {"text": "passing"}}},
+		}))
+		.unwrap();
+		s.write_canvas(pane, canvas::envelope(&update));
+		assert_eq!(get(&s, pane).unwrap().view.unwrap()["c"][0]["p"]["text"], "passing");
+	}
+
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[test]
+	fn carly_can_open_and_focus_more_than_three_canvases() {
+		let s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let mut app = crate::view::Tern::new(s);
+		let lua = Lua::new();
+		let existing = app
+			.session
+			.new_plugin_block(
+				crate::session::hosts::LOCAL,
+				canvas::KIND,
+				Vec::new(),
+				None,
+				Where::Beside,
+			)
+			.unwrap();
+		app.session.write_canvas(
+			existing,
+			canvas::envelope(
+				&Change::from_value(&json!({
+					"owner": "hello", "title": "Plugin canvas",
+					"view": {"k": "text", "p": {"text": "Original"}},
+				}))
+				.unwrap(),
+			),
+		);
+		let caller = Caller::Carly {
+			origin: stencil_carly::Origin::Task(stencil_carly::schedule::TaskId(0)),
+			turn:   1,
+		};
+		super::super::scoped(&lua, &mut app, &caller, |cx| {
+			lua.globals().set("cx", cx)?;
+			lua.load(
+				"
+				for i=1,5 do
+					local pane, err = cx.canvas:open({title='Canvas '..i})
+					assert(pane, err)
+					assert(cx.session:focused() == pane)
+					cx.canvas:set(pane, {about='Updated'})
+				end
+				assert(#cx.canvas:list() == 6)
+				local other
+				for _, canvas in cx.canvas:list() do
+					if canvas.owner == 'hello' then other = canvas.pane end
+				end
+				assert(other)
+				cx.canvas:set(other, {title='Updated by Carly', view={k='text', p={text='Carly changed'}}})
+				local changed = cx.canvas:get(other)
+				assert(changed.owner == 'hello' and changed.title == 'Updated by Carly')
+			",
+			)
+			.exec()
+		})
+		.expect("Carly canvases");
+	}
+
+	#[test]
+	fn ordinary_panes_are_not_canvases() {
+		let s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		assert!(get(&s, s.focus_id().unwrap()).is_none());
+	}
+}
+
+/// Registers native and Ready host block discovery on the session context.
+pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
+	methods.add_method("block_types", |lua, cx, ()| {
+		let app = borrow(&cx.app)?;
+		let out = lua.create_table()?;
+		let host_id = app.session.current_host();
+		if app
+			.session
+			.plugin_pane(host_id, canvas::KIND, Vec::new())
+			.is_some()
+		{
+			out.push(lua.to_value(&json!({
+				"kind": canvas::KIND, "title": "Canvas", "icon": "sparkle", "palette": false,
+			}))?)?;
+		}
+		if let Some(host) = app.session.host(app.session.current_host()) {
+			for entry in host.catalog.ready() {
+				for block in &entry.blocks {
+					out.push(lua.to_value(&json!({"kind": format!("{}.{}", entry.id, block.id),
+						"title": block.title, "icon": block.icon, "palette": block.palette}))?)?;
+				}
+			}
+		}
+		Ok(out)
+	});
+}

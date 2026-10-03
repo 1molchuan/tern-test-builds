@@ -1,0 +1,798 @@
+//! Native, persisted `tern.canvas` blocks and their pane-input transport.
+//!
+//! Updates are atomic and owner-only. Paste and ordinary keys never update a
+//! canvas; window callers validate the same [`Change`] before sending it.
+
+use serde_json::{Map, Value, json};
+use stencil_term::surface::Kind;
+
+use super::{
+	SURFACE,
+	input::{Decoder, Input},
+	reconcile::View,
+};
+use crate::host::{Out, Shared};
+
+/// The built-in block kind, independent of the plugin catalog.
+pub const KIND: &str = "tern.canvas";
+/// Largest encoded update body, in bytes.
+pub const CHANGE_MAX: usize = 256 << 10;
+/// Most supplied nodes across the view and dock.
+pub const NODES_MAX: usize = 2_000;
+/// Deepest supplied node, counting the supplied root as one.
+pub const DEPTH_MAX: usize = 32;
+
+/// A canvas's durable state; an empty owner is only used before its first
+/// update.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Canvas {
+	/// Plugin id or `carly`, fixed by the first update.
+	pub owner: String,
+	/// Pane title, at most 80 characters.
+	pub title: String,
+	/// Action context, at most 2,000 characters.
+	pub about: String,
+	/// Drawn content root.
+	pub view:  Option<Value>,
+	/// Drawn bottom-bar root.
+	pub dock:  Option<Value>,
+}
+
+impl Default for Canvas {
+	fn default() -> Self {
+		Self {
+			owner: String::new(),
+			title: "Canvas".into(),
+			about: String::new(),
+			view:  None,
+			dock:  None,
+		}
+	}
+}
+
+/// One update; `Some(null)` clears a root, and a keyed `None` removes a child.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Change {
+	/// Identity of the sender, checked against the persisted owner.
+	pub owner: String,
+	/// Replacement title.
+	pub title: Option<String>,
+	/// Replacement action context.
+	pub about: Option<String>,
+	/// Replacement content root.
+	pub view:  Option<Value>,
+	/// Replacement dock root.
+	pub dock:  Option<Value>,
+	/// Relative content paths and their replacements, applied in order.
+	pub set:   Vec<(String, Option<Value>)>,
+}
+
+impl Change {
+	/// Decodes a window update, normalizing `md` to a Markdown node.
+	///
+	/// # Errors
+	/// Malformed fields, ambiguous `md` plus `view`, or a limit violation.
+	pub fn from_value(value: &Value) -> Result<Self, String> {
+		if value.to_string().len() > CHANGE_MAX {
+			return Err("canvas change exceeds 256 KiB".into());
+		}
+		let obj = value.as_object().ok_or("canvas change must be a table")?;
+		let text = |key: &str| -> Result<Option<String>, String> {
+			match obj.get(key) {
+				None | Some(Value::Null) => Ok(None),
+				Some(Value::String(s)) => Ok(Some(s.clone())),
+				Some(_) => Err(format!("canvas {key} must be a string")),
+			}
+		};
+		let mut change = Self {
+			owner: text("owner")?.ok_or("canvas owner is required")?,
+			title: text("title")?,
+			about: text("about")?,
+			view:  obj.get("view").cloned(),
+			dock:  obj.get("dock").cloned(),
+			set:   Vec::new(),
+		};
+		if let Some(md) = text("md")? {
+			if change.view.is_some() {
+				return Err("canvas change cannot contain both md and view".into());
+			}
+			change.view = Some(json!({"k": "md", "p": {"text": md}}));
+		}
+		if let Some(set) = obj.get("set").filter(|v| !v.is_null()) {
+			let set = set
+				.as_object()
+				.ok_or("canvas set must be a table of paths")?;
+			for (path, node) in set {
+				let node = if *node == Value::Bool(false) {
+					None
+				} else {
+					Some(node.clone())
+				};
+				change.set.push((path.clone(), node));
+			}
+		}
+		check(&change)?;
+		Ok(change)
+	}
+
+	/// The canonical transport body, with Markdown already normalized.
+	#[must_use]
+	pub fn value(&self) -> Value {
+		let mut obj = Map::new();
+		obj.insert("owner".into(), self.owner.clone().into());
+		for (key, value) in [("title", &self.title), ("about", &self.about)] {
+			if let Some(value) = value {
+				obj.insert(key.into(), value.clone().into());
+			}
+		}
+		for (key, value) in [("view", &self.view), ("dock", &self.dock)] {
+			if let Some(value) = value {
+				obj.insert(key.into(), value.clone());
+			}
+		}
+		if !self.set.is_empty() {
+			obj.insert(
+				"set".into(),
+				Value::Object(
+					self
+						.set
+						.iter()
+						.map(|(path, node)| (path.clone(), node.clone().unwrap_or(Value::Bool(false))))
+						.collect(),
+				),
+			);
+		}
+		Value::Object(obj)
+	}
+}
+
+impl Canvas {
+	/// Restores version-one saved state, rechecking the native limits.
+	///
+	/// # Errors
+	/// Unsupported version, missing metadata, or an invalid tree.
+	pub fn from_state(state: &Value) -> Result<Self, String> {
+		Self::restore(state).map(|(canvas, _)| canvas)
+	}
+
+	fn restore(state: &Value) -> Result<(Self, View), String> {
+		if state.get("v") != Some(&json!(1)) {
+			return Err("unsupported canvas state version".into());
+		}
+		let string = |key: &str| {
+			state
+				.get(key)
+				.and_then(Value::as_str)
+				.map(str::to_owned)
+				.ok_or_else(|| format!("canvas state needs {key}"))
+		};
+		let canvas = Self {
+			owner: string("owner")?,
+			title: string("title")?,
+			about: string("about")?,
+			view:  state.get("view").filter(|v| !v.is_null()).cloned(),
+			dock:  state.get("dock").filter(|v| !v.is_null()).cloned(),
+		};
+		let view = canvas.validate()?;
+		Ok((canvas, view))
+	}
+
+	/// Version-one state stored alongside the pane's launch.
+	#[must_use]
+	pub fn state(&self) -> Value {
+		json!({"v": 1, "owner": self.owner, "title": self.title, "about": self.about,
+			"view": self.view, "dock": self.dock})
+	}
+
+	/// Applies a whole replacement and keyed edits without partial changes.
+	/// Paths address children of `view` by `p.key` or their current index.
+	///
+	/// # Errors
+	/// Owner mismatch, malformed paths/trees, missing parents, or limits.
+	pub fn apply(&mut self, change: Change) -> Result<(), String> {
+		check(&change)?;
+		self.apply_checked(change).map(|_| ())
+	}
+
+	// The decoded change has already passed check; keep the reconciled view for
+	// the link.
+	fn apply_checked(&mut self, change: Change) -> Result<View, String> {
+		if !self.owner.is_empty() && self.owner != change.owner {
+			return Err("canvas owner mismatch".into());
+		}
+		let mut next = self.clone();
+		next.owner = change.owner;
+		if let Some(title) = change.title {
+			next.title = title;
+		}
+		if let Some(about) = change.about {
+			next.about = about;
+		}
+		if let Some(view) = change.view {
+			next.view = (!view.is_null()).then_some(view);
+		}
+		if let Some(dock) = change.dock {
+			next.dock = (!dock.is_null()).then_some(dock);
+		}
+		for (path, node) in change.set {
+			let root = next.view.as_mut().ok_or("canvas has no view to update")?;
+			set(root, &path, node)?;
+		}
+		let view = next.validate()?;
+		*self = next;
+		Ok(view)
+	}
+
+	/// Region roots wrap supplied content so its root is drawn too.
+	/// `main.__canvas` contains replica-readable metadata as hidden text.
+	#[must_use]
+	pub fn tree(&self) -> Value {
+		let metadata = json!({"v": 1, "owner": self.owner,
+			"title": self.title, "about": self.about});
+		let mut children = vec![json!({"k": "text", "p": {
+			"key": "__canvas", "hidden": true, "text": metadata.to_string(),
+		}})];
+		children.extend(self.view.iter().cloned());
+		let mut tree = json!({"main": {"k": "col", "c": children}});
+		if let Some(dock) = &self.dock {
+			tree["dock"] = json!({"k": "col", "c": [dock]});
+		}
+		tree
+	}
+
+	fn validate(&self) -> Result<View, String> {
+		owner(&self.owner)?;
+		text_limits(Some(&self.title), Some(&self.about))?;
+		if self
+			.view
+			.as_ref()
+			.and_then(|n| n.get("p"))
+			.and_then(|p| p.get("key"))
+			.and_then(Value::as_str)
+			== Some("__canvas")
+		{
+			return Err("canvas root key __canvas is reserved".into());
+		}
+		let mut count = 0;
+		for root in self.view.iter().chain(&self.dock) {
+			nodes(root, 1, &mut count)?;
+		}
+		View::new(&self.tree())
+	}
+}
+
+/// Checks update limits, kind vocabulary and sibling identities.
+///
+/// # Errors
+/// Invalid owner, text, node, path, or an encoded body over 256 KiB.
+pub fn check(change: &Change) -> Result<(), String> {
+	owner(&change.owner)?;
+	text_limits(change.title.as_deref(), change.about.as_deref())?;
+	if change.value().to_string().len() > CHANGE_MAX {
+		return Err("canvas change exceeds 256 KiB".into());
+	}
+	let mut count = 0;
+	for node in change
+		.view
+		.iter()
+		.chain(&change.dock)
+		.chain(change.set.iter().filter_map(|(_, node)| node.as_ref()))
+	{
+		if !node.is_null() {
+			nodes(node, 1, &mut count)?;
+			View::new(&json!({"main": node}))?;
+		}
+	}
+	if change
+		.view
+		.as_ref()
+		.and_then(|n| n.get("p"))
+		.and_then(|p| p.get("key"))
+		.and_then(Value::as_str)
+		== Some("__canvas")
+	{
+		return Err("canvas root key __canvas is reserved".into());
+	}
+	for (path, node) in &change.set {
+		if path.is_empty() || path.split('.').any(str::is_empty) {
+			return Err(format!("invalid canvas path {path:?}"));
+		}
+		if node.as_ref().is_some_and(Value::is_null) {
+			return Err("canvas set removes with false, not null".into());
+		}
+	}
+	Ok(())
+}
+
+/// Encodes an update on the ordered pane-input channel. Call [`check`] first.
+#[must_use]
+pub fn envelope(change: &Change) -> Vec<u8> {
+	let json = change.value().to_string();
+	let mut wire = Vec::with_capacity(json.len() + 16);
+	wire.extend_from_slice(b"\x1b_tern-canvas;");
+	wire.extend_from_slice(json.as_bytes());
+	wire.extend_from_slice(b"\x1b\\");
+	wire
+}
+
+fn owner(owner: &str) -> Result<(), String> {
+	let mut bytes = owner.bytes();
+	if owner.len() > 32
+		|| !bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+		|| !bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+	{
+		return Err("canvas owner must be a plugin id or carly".into());
+	}
+	Ok(())
+}
+
+fn text_limits(title: Option<&str>, about: Option<&str>) -> Result<(), String> {
+	if title.is_some_and(|s| s.chars().count() > 80) {
+		return Err("canvas title exceeds 80 characters".into());
+	}
+	if about.is_some_and(|s| s.chars().count() > 2_000) {
+		return Err("canvas about exceeds 2000 characters".into());
+	}
+	Ok(())
+}
+
+fn nodes(node: &Value, depth: usize, count: &mut usize) -> Result<(), String> {
+	*count += 1;
+	if *count > NODES_MAX {
+		return Err("canvas exceeds 2000 nodes".into());
+	}
+	if depth > DEPTH_MAX {
+		return Err("canvas exceeds depth 32".into());
+	}
+	let kind = node
+		.get("k")
+		.and_then(Value::as_str)
+		.ok_or("canvas node needs string k")?;
+	match Kind::parse(kind) {
+		None => return Err(format!("unknown canvas kind {kind:?}")),
+		Some(Kind::Editor | Kind::Input | Kind::Image) => {
+			return Err(format!("canvas kind {kind:?} is not supported"));
+		},
+		Some(_) => {},
+	}
+	if let Some(children) = node.get("c").and_then(Value::as_array) {
+		for child in children {
+			nodes(child, depth + 1, count)?;
+		}
+	}
+	Ok(())
+}
+
+fn child_key(node: &Value, index: usize) -> String {
+	match node.get("p").and_then(|p| p.get("key")) {
+		Some(Value::String(s)) => s.clone(),
+		Some(Value::Number(n)) => n.to_string(),
+		_ => index.to_string(),
+	}
+}
+
+fn set(root: &mut Value, path: &str, node: Option<Value>) -> Result<(), String> {
+	let mut parts = path.split('.').peekable();
+	let mut parent = root;
+	while let Some(key) = parts.next() {
+		let obj = parent
+			.as_object_mut()
+			.ok_or("canvas parent is not a node")?;
+		if parts.peek().is_none() {
+			let children = obj.entry("c").or_insert_with(|| json!([]));
+			if children.is_null() || children.as_object().is_some_and(Map::is_empty) {
+				*children = json!([]);
+			}
+			let children = children
+				.as_array_mut()
+				.ok_or("canvas children must be a list")?;
+			let index = children
+				.iter()
+				.enumerate()
+				.position(|(i, c)| child_key(c, i) == key);
+			match (index, node) {
+				(Some(i), Some(node)) => children[i] = keyed(node, key)?,
+				(Some(i), None) => {
+					children.remove(i);
+				},
+				(None, Some(node)) => children.push(keyed(node, key)?),
+				(None, None) => return Err(format!("unknown canvas path {path:?}")),
+			}
+			return Ok(());
+		}
+		let children = obj
+			.get_mut("c")
+			.and_then(Value::as_array_mut)
+			.ok_or_else(|| format!("unknown canvas parent in {path:?}"))?;
+		let index = children
+			.iter()
+			.enumerate()
+			.position(|(i, c)| child_key(c, i) == key)
+			.ok_or_else(|| format!("unknown canvas parent in {path:?}"))?;
+		parent = &mut children[index];
+	}
+	Err("empty canvas path".into())
+}
+
+fn keyed(mut node: Value, key: &str) -> Result<Value, String> {
+	let obj = node
+		.as_object_mut()
+		.ok_or("canvas replacement must be a node")?;
+	let props = obj.entry("p").or_insert_with(|| json!({}));
+	if props.is_null() {
+		*props = json!({});
+	}
+	let props = props
+		.as_object_mut()
+		.ok_or("canvas props must be a table")?;
+	props.insert("key".into(), key.into());
+	Ok(node)
+}
+
+/// A native canvas pane's link; it has no Lua worker and survives plugin
+/// reloads.
+pub struct CanvasLink {
+	pane:    u64,
+	canvas:  Canvas,
+	view:    View,
+	seq:     u64,
+	decoder: Decoder,
+	shared:  Shared,
+}
+
+impl CanvasLink {
+	pub(crate) fn new(pane: u64, saved: Option<&str>, shared: Shared) -> Result<Self, String> {
+		let (canvas, view) = match saved {
+			Some(saved) => {
+				Canvas::restore(&serde_json::from_str::<Value>(saved).map_err(|e| e.to_string())?)?
+			},
+			None => {
+				let canvas = Canvas::default();
+				let view = View::new(&canvas.tree())?;
+				(canvas, view)
+			},
+		};
+		let mut bytes = super::start("tern", "canvas", &canvas.title);
+		super::title(&mut bytes, &canvas.title);
+		super::frame(&mut bytes, 1, View::default().ops(&view, SURFACE));
+		shared.push(vec![Out::PaneBytes { pane, bytes }]);
+		Ok(Self { pane, canvas, view, seq: 1, decoder: Decoder::default(), shared })
+	}
+}
+
+impl std::fmt::Debug for CanvasLink {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("CanvasLink")
+			.field("pane", &self.pane)
+			.field("canvas", &self.canvas)
+			.finish_non_exhaustive()
+	}
+}
+
+impl stencil_term::Link for CanvasLink {
+	fn write(&mut self, bytes: &[u8]) {
+		for input in self.decoder.feed(bytes) {
+			let Input::Canvas(value) = input else {
+				continue;
+			};
+			let result = Change::from_value(&value).and_then(|change| {
+				let title_changed = change
+					.title
+					.as_ref()
+					.is_some_and(|title| *title != self.canvas.title);
+				self
+					.canvas
+					.apply_checked(change)
+					.map(|next| (next, title_changed))
+			});
+			let (next, title_changed) = match result {
+				Ok(result) => result,
+				Err(error) => {
+					tracing::debug!(pane = self.pane, %error, "rejected canvas update");
+					continue;
+				},
+			};
+			let mut bytes = Vec::new();
+			self.seq += 1;
+			super::frame(&mut bytes, self.seq, self.view.ops(&next, SURFACE));
+			if title_changed {
+				super::title(&mut bytes, &self.canvas.title);
+			}
+			self.view = next;
+			self
+				.shared
+				.push(vec![Out::PaneBytes { pane: self.pane, bytes }, Out::PaneState {
+					pane:  self.pane,
+					state: self.canvas.state().to_string(),
+				}]);
+		}
+	}
+
+	// Surface layout adapts in each replica; there is no host-side
+	// size-dependent view.
+	fn resize(&mut self, _cols: u16, _rows: u16, _width: u16, _height: u16) {}
+
+	// Paste is a distinct transport operation and must never impersonate an
+	// envelope.
+	fn paste(&mut self, _text: &str) {}
+
+	fn exit_status(&mut self) -> Option<i32> {
+		None
+	}
+
+	fn clear(&mut self) {
+		self
+			.shared
+			.push(vec![Out::PaneBytes { pane: self.pane, bytes: super::CLEAR.to_vec() }]);
+	}
+}
+
+impl Drop for CanvasLink {
+	fn drop(&mut self) {
+		let mut bytes = Vec::new();
+		super::close(&mut bytes, None);
+		self
+			.shared
+			.push(vec![Out::PaneBytes { pane: self.pane, bytes }]);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::sync::Arc;
+
+	use super::*;
+	use crate::{
+		host::{BlockLaunch, Runtime},
+		manifest::{Paths, Switches},
+	};
+
+	fn change(value: Value) -> Change {
+		let mut value = value;
+		value["owner"] = json!("hello");
+		Change::from_value(&value).unwrap()
+	}
+
+	fn text(key: &str, value: &str) -> Value {
+		json!({"k": "text", "p": {"key": key, "text": value}})
+	}
+
+	fn runtime(tmp: &tempfile::TempDir) -> Runtime {
+		Runtime::load(
+			Paths { plugins: tmp.path().join("empty-plugins"), data: tmp.path().join("data") },
+			Switches::default(),
+			Arc::new(|| {}),
+		)
+	}
+
+	fn bytes(outs: &[Out]) -> Vec<u8> {
+		outs
+			.iter()
+			.filter_map(|out| match out {
+				Out::PaneBytes { bytes, .. } => Some(bytes.as_slice()),
+				_ => None,
+			})
+			.flatten()
+			.copied()
+			.collect()
+	}
+
+	fn saved(outs: &[Out]) -> String {
+		outs
+			.iter()
+			.rev()
+			.find_map(|out| match out {
+				Out::PaneState { state, .. } => Some(state.clone()),
+				_ => None,
+			})
+			.expect("saved canvas state")
+	}
+
+	#[test]
+	fn replace_keyed_append_remove_and_atomic_errors() {
+		let mut canvas = Canvas::default();
+		canvas
+			.apply(change(json!({
+				"title": "CI", "about": "Retry a job",
+				"view": {"k": "col", "c": [
+					{"k": "row", "p": {"key": "jobs"}, "c": [text("build", "failing")]},
+				]},
+			})))
+			.unwrap();
+		canvas
+			.apply(change(json!({"set": {
+				"jobs.build": text("ignored-key", "passing"),
+				"jobs.test": text("test", "running"),
+			}})))
+			.unwrap();
+		assert_eq!(canvas.view.as_ref().unwrap()["c"][0]["c"][0], text("build", "passing"));
+		assert_eq!(canvas.view.as_ref().unwrap()["c"][0]["c"][1], text("test", "running"));
+		canvas
+			.apply(change(json!({"set": {"jobs.build": false}})))
+			.unwrap();
+		assert_eq!(canvas.view.as_ref().unwrap()["c"][0]["c"], json!([text("test", "running")]));
+		let before = canvas.clone();
+		let invalid = change(json!({"title": "Do not commit", "set": {
+			"jobs.test": text("test", "changed"), "missing.child": text("child", "bad"),
+		}}));
+		assert!(canvas.apply(invalid).unwrap_err().contains("parent"));
+		assert_eq!(canvas, before);
+		canvas
+			.apply(change(json!({"md": "# Ready", "dock": text("bar", "Actions")})))
+			.unwrap();
+		assert_eq!(canvas.view.as_ref().unwrap()["k"], "md");
+		assert_eq!(canvas.tree()["dock"]["c"][0], text("bar", "Actions"));
+		canvas
+			.apply(change(json!({"view": null, "dock": null})))
+			.unwrap();
+		assert!(canvas.view.is_none() && canvas.dock.is_none());
+	}
+
+	#[test]
+	fn limits_and_vocabulary_are_checked_before_commit() {
+		let mut canvas = Canvas::default();
+		canvas
+			.apply(change(json!({"title": "界".repeat(80), "about": "界".repeat(2000)})))
+			.unwrap();
+		for bad in [
+			json!({"title": "x".repeat(81)}),
+			json!({"about": "x".repeat(2001)}),
+			json!({"view": {"k": "unknown"}}),
+			json!({"view": {"k": "editor"}}),
+			json!({"view": {"k": "input"}}),
+			json!({"view": {"k": "image"}}),
+			json!({"view": text("__canvas", "collision")}),
+			json!({"view": {"k": "row", "c": [text("same", "a"), text("same", "b")]}}),
+			json!({"set": {"bad..path": false}}),
+			json!({"view": {"k": "md", "p": {"text": "x".repeat(CHANGE_MAX)}}}),
+		] {
+			let mut bad = bad;
+			bad["owner"] = json!("hello");
+			assert!(Change::from_value(&bad).is_err(), "{bad}");
+		}
+		let mut deep = json!({"k": "text"});
+		for _ in 1..DEPTH_MAX {
+			deep = json!({"k": "col", "c": [deep]});
+		}
+		canvas.apply(change(json!({"view": deep}))).unwrap();
+		let too_deep = json!({"k": "col", "c": [canvas.view.clone().unwrap()]});
+		assert!(
+			check(&Change { owner: "hello".into(), view: Some(too_deep), ..Change::default() })
+				.unwrap_err()
+				.contains("depth")
+		);
+
+		let many = json!({"k": "col", "c": vec![json!({"k": "text"}); NODES_MAX - 1]});
+		canvas.apply(change(json!({"view": many}))).unwrap();
+		let before = canvas.clone();
+		// Each change alone is small; total persisted nodes must still stay
+		// capped.
+		assert!(
+			canvas
+				.apply(change(json!({"set": {"extra": text("extra", "overflow")}})))
+				.unwrap_err()
+				.contains("2000")
+		);
+		assert_eq!(canvas, before);
+		assert!(Canvas::from_state(&json!({"v": 2})).is_err());
+	}
+
+	#[test]
+	fn envelope_decodes_split_body_and_terminator() {
+		let change = change(json!({"md": "Unicode: 界", "title": "CI"}));
+		let wire = envelope(&change);
+		for split in 2..wire.len() {
+			let mut decoder = Decoder::default();
+			assert!(decoder.feed(&wire[..split]).is_empty(), "split {split}");
+			assert_eq!(decoder.feed(&wire[split..]), [Input::Canvas(change.value())]);
+		}
+		let mut decoder = Decoder::default();
+		assert!(decoder.feed(b"\x1b_tern-canvas;not-json\x1b\\").is_empty());
+		assert!(decoder.feed(b"\x1b_tern-canvas;[]\x1b\\").is_empty());
+		let oversized =
+			format!("\x1b_tern-canvas;{{\"owner\":\"{}\"}}\x1b\\", "x".repeat(CHANGE_MAX));
+		assert!(decoder.feed(oversized.as_bytes()).is_empty());
+	}
+
+	#[test]
+	fn native_canvas_needs_no_plugin_directory() {
+		let mut rt = Runtime::native(Arc::new(|| {}));
+		assert!(rt.catalog().canvas);
+		assert!(rt.catalog().plugins.is_empty());
+		let mut link = rt
+			.start_block(31, &BlockLaunch { kind: KIND.into(), ..BlockLaunch::default() }, 80, 24)
+			.unwrap();
+		rt.drain();
+		link.write(&envelope(&change(json!({"md": "native canvas"}))));
+		let state = saved(&rt.drain());
+		assert_eq!(
+			Canvas::from_state(&serde_json::from_str(&state).unwrap())
+				.unwrap()
+				.view
+				.unwrap()["p"]["text"],
+			"native canvas",
+		);
+		rt.reload(Switches::default());
+		assert!(rt.catalog().canvas);
+		assert!(rt.catalog().plugins.is_empty());
+	}
+
+	#[test]
+	fn native_runtime_ignores_other_owners_and_pastes_and_restores() {
+		let tmp = tempfile::tempdir().unwrap();
+		let mut rt = runtime(&tmp);
+		assert!(rt.catalog().plugins.is_empty());
+		let launch = BlockLaunch { kind: KIND.into(), ..BlockLaunch::default() };
+		let mut link = rt.start_block(19, &launch, 80, 24).unwrap();
+		let start = bytes(&rt.drain());
+		let initial = Canvas::default();
+		let mut expected = super::super::start("tern", "canvas", "Canvas");
+		super::super::title(&mut expected, "Canvas");
+		super::super::frame(
+			&mut expected,
+			1,
+			View::default().ops(&View::new(&initial.tree()).unwrap(), SURFACE),
+		);
+		assert_eq!(start, expected);
+
+		let change = change(json!({"title": "CI", "about": "Retry builds",
+			"view": {"k": "col", "c": [text("status", "failing")]}}));
+		let wire = envelope(&change);
+		link.write(&wire[..20]);
+		assert!(rt.drain().is_empty());
+		link.write(&wire[20..]);
+		let changed = rt.drain();
+		let state = saved(&changed);
+		let mut updated = Canvas::default();
+		updated.apply(change).unwrap();
+		let mut expected = Vec::new();
+		super::super::frame(
+			&mut expected,
+			2,
+			View::new(&initial.tree())
+				.unwrap()
+				.ops(&View::new(&updated.tree()).unwrap(), SURFACE),
+		);
+		super::super::title(&mut expected, "CI");
+		assert_eq!(bytes(&changed), expected);
+		assert_eq!(Canvas::from_state(&serde_json::from_str(&state).unwrap()).unwrap(), updated);
+
+		let attack =
+			Change { owner: "other".into(), title: Some("Hijacked".into()), ..Change::default() };
+		link.write(&envelope(&attack));
+		link.paste(std::str::from_utf8(&wire).unwrap());
+		link.write(b"ordinary keys\x1b_tsp;e;{\"ev\":\"action\",\"act\":\"retry\"}\x1b\\");
+		assert!(rt.drain().is_empty());
+		assert_eq!(link.exit_status(), None);
+		rt.reload(Switches::default());
+		assert!(rt.drain().is_empty(), "reload must not restart a native canvas");
+
+		drop(link);
+		rt.drain();
+		drop(rt);
+		let rt = runtime(&tmp);
+		let restored = BlockLaunch { state: Some(state), ..launch };
+		let _link = rt.start_block(19, &restored, 120, 30).unwrap();
+		let mut expected = super::super::start("tern", "canvas", &updated.title);
+		super::super::title(&mut expected, &updated.title);
+		super::super::frame(
+			&mut expected,
+			1,
+			View::default().ops(&View::new(&updated.tree()).unwrap(), SURFACE),
+		);
+		assert_eq!(bytes(&rt.drain()), expected);
+		assert!(
+			rt.start_block(
+				20,
+				&BlockLaunch {
+					kind: KIND.into(),
+					state: Some("{\"v\":2}".into()),
+					..BlockLaunch::default()
+				},
+				80,
+				24
+			)
+			.is_err()
+		);
+	}
+}

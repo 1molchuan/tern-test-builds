@@ -43,7 +43,7 @@ use crate::{
 	catalog::{Catalog, Status},
 	effect::Effect,
 	manifest::Package,
-	vm::{Context, Failure, Setup, Vm, Wake},
+	vm::{Context, Failure, Owner, Profile, Setup, Vm, Wake},
 };
 
 /// Most lens captures a worker keeps state for.
@@ -248,6 +248,7 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 				t.set("cwd", p.cwd.as_deref())?;
 				t.set("program", p.program.as_str())?;
 				t.set("title", p.title.as_str())?;
+				t.set("busy", p.busy)?;
 				list.raw_push(t)?;
 			}
 			list.set_metatable(Some(lua.array_metatable()))?;
@@ -472,7 +473,13 @@ impl Worker {
 		wake: Wake,
 		spawn: Arc<AtomicBool>,
 	) -> Result<Self, String> {
-		let vm = Vm::new(Setup { context: Context::Host, package, data, wake })?;
+		let vm = Vm::new(Setup {
+			context: Context::Host,
+			owner: Owner::from(package),
+			profile: Profile::Plugin,
+			data,
+			wake,
+		})?;
 		let manifest = &package.manifest;
 		let host = Rc::new(HostState {
 			declared_blocks: manifest.blocks.iter().map(|b| b.id.clone()).collect(),
@@ -621,6 +628,7 @@ impl Worker {
 					match item {
 						Input::Key(key) => self.block_key(pane, &key),
 						Input::Event(event) => self.block_event(pane, &event),
+						Input::Canvas(_) => {},
 					}
 				}
 			},

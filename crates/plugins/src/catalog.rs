@@ -18,6 +18,10 @@ pub struct Catalog {
 	pub problems: Vec<Problem>,
 	/// Whether the host runs Luau with native code generation.
 	pub jit:      bool,
+	/// Whether this host supports the built-in `tern.canvas` block.
+	/// Missing on older hosts, which windows must not send canvas launches to.
+	#[serde(default)]
+	pub canvas:   bool,
 }
 
 /// One installed plugin.
@@ -157,7 +161,7 @@ impl Catalog {
 	}
 
 	/// The Ready plugins.
-	fn ready(&self) -> impl Iterator<Item = &Entry> {
+	pub fn ready(&self) -> impl Iterator<Item = &Entry> {
 		self.plugins.iter().filter(|e| e.status == Status::Ready)
 	}
 }
@@ -251,6 +255,7 @@ mod tests {
 			],
 			problems: vec![Problem { dir: "/p/x".into(), error: "no plugin.toml".into() }],
 			jit:      true,
+			canvas:   true,
 		};
 		let json = catalog.to_json();
 		assert!(json.contains(r#""status":"ready""#), "{json}");
@@ -258,5 +263,7 @@ mod tests {
 		assert!(json.contains(r#""status":{"failed":"bad"}"#), "{json}");
 		assert_eq!(Catalog::from_json(&json), Ok(catalog));
 		assert!(Catalog::from_json("{").is_err());
+		let old = r#"{"plugins":[],"problems":[],"jit":false}"#;
+		assert!(!Catalog::from_json(old).unwrap().canvas);
 	}
 }

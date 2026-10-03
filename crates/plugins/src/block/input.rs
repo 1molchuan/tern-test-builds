@@ -68,6 +68,8 @@ pub enum Input {
 	Key(Key),
 	/// A terminal → program TSP event (`{"ev": …}`).
 	Event(Value),
+	/// A native canvas update carried on pane input.
+	Canvas(Value),
 }
 
 /// Decodes a block's input stream; sequences split across writes are held
@@ -125,8 +127,18 @@ fn step(buf: &[u8]) -> Step {
 		return Step::Done(1, Some(Input::Key(Key::named("escape"))));
 	};
 	match next {
-		b'_' => string(buf, 2, false)
-			.map_or(Step::More, |(body, used)| Step::Done(used, event(body, b"tsp;e;"))),
+		b'_' => string(buf, 2, false).map_or(Step::More, |(body, used)| {
+			let input = if let Some(json) = body.strip_prefix(b"tern-canvas;") {
+				(json.len() <= super::canvas::CHANGE_MAX)
+					.then(|| serde_json::from_slice::<Value>(json).ok())
+					.flatten()
+					.filter(Value::is_object)
+					.map(Input::Canvas)
+			} else {
+				event(body, b"tsp;e;")
+			};
+			Step::Done(used, input)
+		}),
 		b']' => string(buf, 2, true)
 			.map_or(Step::More, |(body, used)| Step::Done(used, event(body, b"877;tsp;e;"))),
 		b'P' | b'^' | b'X' => {
@@ -511,6 +523,7 @@ mod tests {
 			.map(|i| match i {
 				Input::Key(k) => k,
 				Input::Event(e) => panic!("unexpected event {e}"),
+				Input::Canvas(c) => panic!("unexpected canvas update {c}"),
 			})
 			.collect()
 	}

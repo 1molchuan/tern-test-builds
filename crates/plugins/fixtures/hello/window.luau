@@ -3,6 +3,44 @@
 
 local tern = require("tern")
 
+if tern.carly then
+	tern.carly.export("greet", {
+		sig = "(name: string) -> string",
+		doc = "A greeting from the hello plugin.",
+	}, function(name, _cx, _call)
+		return "Hello, " .. name
+	end)
+
+	tern.carly.export("later", {
+		sig = "(ms: number?) -> string",
+		doc = "A greeting answered from a timer callback.",
+	}, function(ms, _cx, call)
+		tern.timer(ms or 0, function()
+			call:reply("Hello later")
+		end)
+		return call:wait(20000)
+	end)
+
+	tern.carly.export("fail", {
+		sig = "() -> never",
+		doc = "Demonstrates an explicit failed export.",
+	}, function(_cx, call)
+		call:fail("hello export failed")
+	end)
+
+	tern.carly.context(function(cx)
+		return "Hello sees " .. tostring(#cx.session:panes()) .. " panes."
+	end)
+
+	tern.command({
+		id = "ask",
+		title = "Ask Carly from hello",
+		run = function(cx)
+			cx:ask_carly("Explain this pane.")
+		end,
+	})
+end
+
 tern.command({
 	id = "say_hi",
 	title = "Say hi",
@@ -11,6 +49,42 @@ tern.command({
 		cx:toast("info", "Hello from a plugin", "hello.say_hi")
 	end,
 })
+
+local function canvas_view(status)
+	return tern.ui.col({
+		tern.ui.node("text", { key = "status", text = status }),
+		tern.ui.node("badge", {
+			key = "retry", text = "Retry", actions = { click = "retry" },
+		}),
+	})
+end
+
+tern.command({
+	id = "canvas",
+	title = "Hello canvas",
+	icon = "sparkle",
+	run = function(cx)
+		local pane, err = cx.canvas:open({
+			title = "Hello CI",
+			about = "Retry updates this demonstration's CI status.",
+			view = canvas_view("failing"),
+		})
+		if not pane then
+			cx:toast("error", "Canvas not opened", err)
+		end
+	end,
+})
+
+tern.on("canvas_action", function(ev, cx)
+	if ev.act ~= "retry" then
+		return false
+	end
+	cx.canvas:set(ev.pane, { set = {
+		status = tern.ui.node("text", { key = "status", text = "passing" }),
+	} })
+	cx:toast("info", "Hello canvas retried")
+	return true
+end)
 
 tern.bind("ctrl+alt+shift+h", "plugin.hello.say_hi")
 

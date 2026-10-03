@@ -166,6 +166,8 @@ pub struct PaneInfo {
 	pub program: String,
 	/// Its title.
 	pub title:   String,
+	/// Whether shell integration reports a running command.
+	pub busy:    bool,
 }
 
 /// What a plugin block pane runs.
@@ -539,7 +541,7 @@ impl Worker {
 /// The host halves of a machine's plugins.
 pub struct Runtime {
 	/// Where plugins and their data live.
-	paths:    Paths,
+	paths:    Option<Paths>,
 	/// The `plugins` settings.
 	switches: Switches,
 	/// What workers share.
@@ -573,6 +575,16 @@ impl Runtime {
 	/// wait in [`Runtime::drain`] or the directory changed.
 	#[must_use]
 	pub fn load(paths: Paths, switches: Switches, wake: Wake) -> Self {
+		Self::create(Some(paths), switches, wake)
+	}
+
+	/// Starts native blocks without loading or watching a plugin directory.
+	#[must_use]
+	pub fn native(wake: Wake) -> Self {
+		Self::create(None, Switches::default(), wake)
+	}
+
+	fn create(paths: Option<Paths>, switches: Switches, wake: Wake) -> Self {
 		let shared =
 			Shared { outbox: Arc::default(), wake, router: Router::default(), panes: Arc::default() };
 		let mut runtime = Self {
@@ -594,7 +606,12 @@ impl Runtime {
 	/// Reads the plugins directory, starts a worker per allowed host half and
 	/// builds the catalog.
 	fn start(&mut self) {
-		let installed = manifest::load(&self.paths.plugins);
+		let Some(paths) = &self.paths else {
+			self.catalog = Catalog { canvas: true, ..Catalog::default() };
+			self.json = self.catalog.to_json();
+			return;
+		};
+		let installed = manifest::load(&paths.plugins);
 		let mut entries: Vec<Entry> = Vec::with_capacity(installed.packages.len());
 		let mut starting = Vec::new();
 		for (at, package) in installed.packages.iter().enumerate() {
@@ -606,7 +623,7 @@ impl Runtime {
 			if package.manifest.host.is_none() {
 				continue;
 			}
-			let data = package.data_dir(&self.paths);
+			let data = package.data_dir(paths);
 			match worker::spawn(package.clone(), data, self.shared.clone()) {
 				Ok(spawned) => starting.push((at, spawned)),
 				Err(error) => entries[at].status = Status::Failed(error),
@@ -639,10 +656,10 @@ impl Runtime {
 			}
 		}
 		*self.shared.router.0.workers.write() = routes;
-		self.catalog = Catalog { plugins: entries, problems: installed.problems.clone(), jit };
+		self.catalog =
+			Catalog { plugins: entries, problems: installed.problems.clone(), jit, canvas: true };
 		self.json = self.catalog.to_json();
-		self.watcher =
-			Some(Watcher::new(&self.paths.plugins, &installed, Arc::clone(&self.shared.wake)));
+		self.watcher = Some(Watcher::new(&paths.plugins, &installed, Arc::clone(&self.shared.wake)));
 	}
 
 	/// Reloads every plugin with `switches`: workers restart, running blocks
@@ -737,12 +754,13 @@ impl Runtime {
 		Lenses::host(self.rules.clone(), HostLink::new(pane, self.shared.router.clone()))
 	}
 
-	/// Starts plugin block `launch.kind` in pane `pane`; its output arrives as
-	/// [`Out::PaneBytes`] for the pane's `Inbox`, and the returned link is the
-	/// pane's `Terminal::remote` link.
+	/// Starts plugin or native canvas block `launch.kind` in pane `pane`; output
+	/// arrives as [`Out::PaneBytes`] for the pane's `Inbox`, and the returned
+	/// link is the pane's `Terminal::remote` link.
 	///
 	/// # Errors
-	/// `no block type KIND on this host` when no Ready plugin defines it.
+	/// `no block type KIND on this host` when no Ready plugin defines it,
+	/// or invalid saved state for a native canvas.
 	pub fn start_block(
 		&self,
 		pane: u64,
@@ -750,6 +768,14 @@ impl Runtime {
 		cols: u16,
 		rows: u16,
 	) -> Result<Box<dyn stencil_term::Link>, String> {
+		if launch.kind == crate::block::canvas::KIND {
+			return crate::block::canvas::CanvasLink::new(
+				pane,
+				launch.state.as_deref(),
+				self.shared.clone(),
+			)
+			.map(|link| Box::new(link) as Box<dyn stencil_term::Link>);
+		}
 		let missing = || format!("no block type {} on this host", launch.kind);
 		let (entry, _) = self.catalog.block(&launch.kind).ok_or_else(missing)?;
 		let plugin = entry.id.clone();
