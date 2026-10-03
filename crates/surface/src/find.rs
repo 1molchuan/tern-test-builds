@@ -4,18 +4,18 @@
 //! may be virtualized away: it counts the occurrences of a [`Query`] in each
 //! node's own text and shows one at a time as a [`Hit`], occurrence `nth` of
 //! the query in node `id`. Every [`View::fit`] while it is set:
-//! - opens what hides the node, each once per match (one the user folds
-//!   again stays folded): a collapsed card, section, tool or agent above it,
-//!   as a click on its head does, the program told; the lead of a thought
-//!   chain such a section follows; the folded work run its block is in.
-//! - finds the occurrence in the node's drawn text (its element's text,
-//!   leaving out its descendant nodes' elements, whose text is theirs, and
-//!   the view's decorations) and marks it: a `div.sf-find-mark` over each
-//!   line it takes, in a `div.sf-deco.sf-find` overlay at `main`'s origin.
-//!   Drawn text holding fewer occurrences than the document's (markup the
-//!   source holds, such as a link's URL) marks its last one; none at all,
-//!   or a whole-node hit (a command block, found in raw output its drawn
-//!   view may not show), rings the node (`.sf-hit`) instead.
+//! - opens what hides the node, each once per match (one the user folds again
+//!   stays folded): a collapsed card, section, tool or agent above it, as a
+//!   click on its head does, the program told; the lead of a thought chain such
+//!   a section follows; the folded work run its block is in.
+//! - finds the occurrence in the node's drawn text (its element's text, leaving
+//!   out its descendant nodes' elements, whose text is theirs, and the view's
+//!   decorations) and marks it: a `div.sf-find-mark` over each line it takes,
+//!   in a `div.sf-deco.sf-find` overlay at `main`'s origin. Drawn text holding
+//!   fewer occurrences than the document's (markup the source holds, such as a
+//!   link's URL) marks its last one; none at all, or a whole-node hit (a
+//!   command block, found in raw output its drawn view may not show), rings the
+//!   node (`.sf-hit`) instead.
 //!
 //! [`View::hit_offset`] then says where the match is in `main`, for the host
 //! to scroll the pane to it, and [`View::hit_rect`] where it is on screen.
@@ -113,6 +113,11 @@ pub struct Found {
 }
 
 impl Found {
+	/// The protocol node whose unseen content an explicit find must reveal.
+	pub(crate) fn node(&self) -> &str {
+		&self.hit.id
+	}
+
 	/// Takes its marks off: the ring and the overlay; true when either was
 	/// shown.
 	fn unmark<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {

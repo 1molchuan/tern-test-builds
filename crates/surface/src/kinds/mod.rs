@@ -176,9 +176,18 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// Releases what dropping `m`'s element does not (images, toasts).
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut crate::view::State, m: &Mounted) {
+/// Releases what dropping `m`'s element (node `id`, still in the document
+/// when a window let go of it) does not (images, toasts), and keeps what it
+/// measured for its next mount.
+pub fn unmount<A: 'static>(
+	ui: &mut Ui<A>,
+	st: &mut crate::view::State,
+	id: Option<&str>,
+	m: &Mounted,
+) {
 	match m.kind {
+		Kind::Col => crate::flow::unmount(ui, m),
+		Kind::Md => md::unmount(ui, st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
 		Kind::Toast => chrome::unmount(ui, m),
 		_ => {},

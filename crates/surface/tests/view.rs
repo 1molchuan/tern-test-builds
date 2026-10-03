@@ -98,25 +98,26 @@ impl Pane {
 	fn sync(&mut self, viewport: Option<(f32, f32)>) -> bool {
 		let surface = self.screen.surfaces().live().expect("live surface");
 		let env = Env {
-			surfaces: self.screen.surfaces(),
-			dark: false,
-			reduce_motion: self.still,
-			program_colors: false,
+			surfaces:          self.screen.surfaces(),
+			dark:              false,
+			reduce_motion:     self.still,
+			program_colors:    false,
 			// The sheets' own size: no zoom, so their px are window px.
-			font: DESIGN_FONT,
-			cell: self.cell,
-			now: self.now,
-			viewport: viewport.map_or(Viewport::All, |(top, bottom)| Viewport::Range { top, bottom }),
-			visible: true,
-			sized_headings: false,
-			split_diffs: false,
-			fold_work: false,
-			chat: self.chat,
-			focused: self.focused,
-			caption: &self.caption,
-			native_editing: true,
+			font:              DESIGN_FONT,
+			cell:              self.cell,
+			now:               self.now,
+			viewport:          viewport
+				.map_or(Viewport::All, |(top, bottom)| Viewport::Range { top, bottom }),
+			visible:           true,
+			sized_headings:    false,
+			split_diffs:       false,
+			fold_work:         false,
+			chat:              self.chat,
+			focused:           self.focused,
+			caption:           &self.caption,
+			native_editing:    true,
 			markdown_composer: self.markdown,
-			plain_links: self.plain,
+			plain_links:       self.plain,
 		};
 		let synced = self.view.sync(&mut self.app.ui, surface, &env);
 		self.app.ui.update(self.now);
@@ -858,6 +859,74 @@ fn a_few_huge_blocks_virtualize_and_a_few_small_ones_do_not() {
 }
 
 #[test]
+fn published_ruler_keeps_the_same_message_after_structural_edits() {
+	let mut pane = Pane::new();
+	pane.still = true;
+	pane
+		.app
+		.ui
+		.add_sheet("anchor.css", ".sf-main>[data-role=anchor]{height:80px;margin:0}");
+	let blocks: Vec<Value> = (0..20)
+		.map(|i| {
+			json!({
+				"id": format!("a{i}"), "k": "text",
+				"p": {"text": format!("message {i}"), "role": "anchor"},
+			})
+		})
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.sync(None);
+	pane.sync(Some((0.0, 160.0)));
+	// The actual ruler published to Grid, not a synthetic index model.
+	let before = pane.view.ruler().clone();
+	let top = f64::from(before.top)
+		+ before.children[..4]
+			.iter()
+			.map(|c| f64::from(c.px))
+			.sum::<f64>();
+	let spot = before.spot(top + 10.0).expect("inside a4");
+	let id = before.children[4].id;
+	for ops in [
+		json!([["add", "new", "main", "a0", {"id": "new", "k": "text", "p": {"text": "new", "role": "anchor"}}]]),
+		json!([["del", "a0"]]),
+		json!([["move", "a4", "main", "a2"]]),
+	] {
+		#[expect(clippy::cast_possible_truncation, reason = "viewport px")]
+		let at = pane.view.ruler().y(spot).unwrap() as f32;
+		pane.frame(ops);
+		pane.sync(Some((at, at + 160.0)));
+		let now = pane.view.ruler();
+		let index = now
+			.children
+			.iter()
+			.position(|child| child.id == id)
+			.expect("a4 retains its identity");
+		let expected = f64::from(now.top)
+			+ now.children[..index]
+				.iter()
+				.map(|child| f64::from(child.px))
+				.sum::<f64>()
+			+ 10.0;
+		assert!((now.y(spot).unwrap() - expected).abs() < 0.1);
+		drop(now);
+		assert!(pane.el("a4").is_some(), "the anchored message stays mounted");
+	}
+	// Deleting the anchor itself uses its original slot, not an unrelated
+	// message's intra-child offset.
+	let at = pane.view.ruler().y(spot).unwrap();
+	pane.frame(json!([["del", "a4"]]));
+	#[expect(clippy::cast_possible_truncation, reason = "viewport px")]
+	pane.sync(Some((at as f32, at as f32 + 160.0)));
+	let now = pane.view.ruler();
+	let expected = f64::from(now.top)
+		+ now.children[..spot.index]
+			.iter()
+			.map(|child| f64::from(child.px))
+			.sum::<f64>();
+	assert_eq!(now.y(spot), Some(expected));
+}
+
+#[test]
 fn windowing_preserves_transcript_extent_and_settles_at_the_tail() {
 	for chat in Chat::ALL {
 		let mut pane = Pane::new();
@@ -982,14 +1051,21 @@ fn narrowing_keeps_a_windowed_tail_mounted() {
 		let height = pane.view.height(&mut pane.app.ui);
 		pane.sync(Some(((height - 450.0).max(0.0), height.max(450.0))));
 	}
-	let tail: Vec<_> = (70..80).map(|i| pane.el(&format!("t{i}"))).collect();
-	assert!(tail.iter().all(Option::is_some));
+	let tail: Vec<_> = (0..80)
+		.filter_map(|index| pane.el(&format!("t{index}")).map(|el| (index, el)))
+		.collect();
+	assert!(tail.last().is_some_and(|(index, _)| *index == 79));
 	for width in [760.0, 720.0, 680.0, 640.0] {
 		pane.app.ui.set_viewport(width, 600.0, 1.0);
 		let height = pane.view.height(&mut pane.app.ui);
 		pane.sync(Some((height - 450.0, height)));
-		let now: Vec<_> = (70..80).map(|i| pane.el(&format!("t{i}"))).collect();
-		assert_eq!(now, tail, "at {width}px the tail was remounted");
+		for &(index, el) in &tail {
+			assert_eq!(
+				pane.el(&format!("t{index}")),
+				Some(el),
+				"at {width}px visible block {index} was remounted"
+			);
+		}
 	}
 }
 
@@ -1954,40 +2030,168 @@ fn sync_data_cold(pane: &mut Pane, viewport: Viewport) {
 	pane.app.ui.flush();
 }
 
+/// A host scrolls in main-content coordinates, not a widget's local height.
+fn data_tail(pane: &mut Pane, id: &str, visible_height: f32) -> (f32, f32) {
+	let surface = pane.screen.surfaces().live().expect("live surface");
+	let (top, height) = pane
+		.view
+		.offset(&mut pane.app.ui, surface, id)
+		.expect("data origin in main");
+	let bottom = top + height;
+	((bottom - visible_height).max(top), bottom)
+}
+
 fn attached_data_rows(pane: &Pane, class: &str) -> Vec<NodeId> {
-	pane.app.ui.nodes.iter().filter_map(|(id, _)| {
-		(pane.app.ui.is_attached(id) && pane.app.ui.has_class(id, class)
-			&& !pane.app.ui.has_class(id, "head")).then_some(id)
-	}).collect()
+	pane
+		.app
+		.ui
+		.nodes
+		.iter()
+		.filter_map(|(id, _)| {
+			(pane.app.ui.is_attached(id)
+				&& pane.app.ui.has_class(id, class)
+				&& !pane.app.ui.has_class(id, "head"))
+			.then_some(id)
+		})
+		.collect()
+}
+
+#[test]
+fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {
+	for kind in ["col", "code", "md", "list"] {
+		let mut pane = Pane::new();
+		let content = match kind {
+			"col" => json!({"id":"large","k":"col","c":(0..10_050)
+				.map(|index| json!({"id":format!("row-{index}"),"k":"text","p":{"text":format!("row-{index:05}")}}))
+				.collect::<Vec<_>>()}),
+			"list" => json!({"id":"large","k":"list","c":(0..10_050)
+				.map(|index| json!({"id":format!("row-{index}"),"k":"item","p":{"label":format!("row-{index:05}")}}))
+				.collect::<Vec<_>>()}),
+			"code" => json!({"id":"large","k":"code","p":{"text":(0..10_050)
+				.map(|index| format!("row-{index:05}\n")).collect::<String>()}}),
+			_ => json!({"id":"large","k":"md","p":{"text":(0..10_050)
+				.map(|index| format!("- row-{index:05}\n")).collect::<String>()}}),
+		};
+		pane.frame(json!([["add","main","s1",null,{"id":"main","k":"col","c":[content]}]]));
+		sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
+		assert!(pane.app.ui.nodes.len() < 700, "{kind}: cold mount creates only the visible DOM");
+		pane.sync(Some((0.0, 300.0)));
+		let text = pane.app.ui.text_content(pane.app.ui.body());
+		assert!(text.contains("row-00000"), "{kind}: first visible row is real content");
+		assert!(!text.contains("row-10049"), "{kind}: invisible tail stays unmounted");
+		if kind == "code" || kind == "md" {
+			let query = stencil_surface::find::Query::new("row-10049").expect("query");
+			pane.view.set_hit(
+				&mut pane.app.ui,
+				Some(stencil_surface::find::Hit {
+					id:         "large".into(),
+					occurrence: Some((query, 0)),
+				}),
+			);
+			pane.sync(Some((0.0, 300.0)));
+			pane.sync(Some((0.0, 300.0)));
+			assert!(
+				pane
+					.app
+					.ui
+					.text_content(pane.app.ui.body())
+					.contains("row-10049"),
+				"{kind}: find reveals unseen source"
+			);
+			assert!(pane.view.hit_offset().is_some(), "{kind}: revealed match has actual geometry");
+		} else {
+			let total = pane.view.height(&mut pane.app.ui);
+			pane.sync(Some((total - 300.0, total)));
+			pane.sync(Some((total - 300.0, total)));
+			assert!(
+				pane
+					.app
+					.ui
+					.text_content(pane.app.ui.body())
+					.contains("row-10049"),
+				"{kind}: scrolling reveals the real tail"
+			);
+		}
+	}
+}
+
+#[test]
+fn an_unknown_cold_tail_never_means_render_everything() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add","main","s1",null,{"id":"main","k":"col","c":(0..10_050)
+		.map(|index|json!({"id":format!("row-{index}"),"k":"text","p":{"text":format!("tail-{index:05}")}}))
+		.collect::<Vec<_>>()}]]));
+	sync_data_cold(&mut pane, Viewport::Tail { height: 300.0 });
+	assert!(pane.app.ui.nodes.len() < 300, "a first-layout tail mounts a finite window");
+	let text = pane.app.ui.text_content(pane.app.ui.body());
+	assert!(text.contains("tail-10049"));
+	assert!(!text.contains("tail-00000"));
+	sync_data_cold(&mut pane, Viewport::Hidden);
+	assert!(
+		!pane
+			.app
+			.ui
+			.text_content(pane.app.ui.body())
+			.contains("tail-10049")
+	);
+	assert!(
+		pane.view.height(&mut pane.app.ui) > 100_000.0,
+		"hidden content keeps scroll extents, not DOM"
+	);
 }
 
 #[test]
 fn a_cold_table_mounts_only_its_window_and_scrolls_to_real_late_cells() {
 	let mut pane = Pane::new();
-	let rows: Vec<_> = (0..10_050).map(|i| json!({
-		"id": format!("r{i}"),
-		"cells": {"name": format!("row {i}"), "use": {"meter": {"value": 0.5}}},
-	})).collect();
+	let rows: Vec<_> = (0..10_050)
+		.map(|i| {
+			json!({
+				"id": format!("r{i}"),
+				"cells": {"name": format!("row {i}"), "use": {"meter": {"value": 0.5}}},
+			})
+		})
+		.collect();
 	let cols = json!([{"id": "name", "head": "Name", "grow": 1}, {"id": "use", "head": "Use"}]);
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "table", "k": "table", "p": {"cols": cols, "rows": rows}},
 	]}]]));
 	sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
-	assert!(attached_data_rows(&pane, "sf-tbl-row").len() <= 14, "cold DOM mounts no invisible overscan before paint");
+	assert!(
+		attached_data_rows(&pane, "sf-tbl-row").len() <= 14,
+		"cold DOM mounts no invisible overscan before paint"
+	);
 	pane.sync(Some((0.0, 300.0)));
 	let table = pane.el("table").expect("table");
-	let height = pane.app.ui.box_size(table)[1];
-	pane.sync(Some((height - 200.0, height)));
+	let tail = data_tail(&mut pane, "table", 200.0);
+	pane.sync(Some(tail));
 	let rows = attached_data_rows(&pane, "sf-tbl-row");
 	assert!(rows.len() < 40);
-	let last = rows.iter().copied().find(|&row| {
-		pane.app.ui.attr(row, "data-key").and_then(|v| v.text()).is_some_and(|id| id == "r10049")
-	}).expect("last raw row becomes a real row");
+	let last = rows
+		.iter()
+		.copied()
+		.find(|&row| {
+			pane
+				.app
+				.ui
+				.attr(row, "data-key")
+				.and_then(|v| v.text())
+				.is_some_and(|id| id == "r10049")
+		})
+		.expect("last raw row becomes a real row");
 	assert!(pane.app.ui.text_content(last).contains("row 10049"));
-	assert!(pane.app.ui.query_all(".sf-tbl-c .sf-meter[aria-valuenow=\"50\"]").expect("meters").len() > 0);
+	assert!(
+		pane
+			.app
+			.ui
+			.query_all(".sf-tbl-c .sf-meter[aria-valuenow=\"50\"]")
+			.expect("meters")
+			.len() > 0
+	);
 	// A streamed replacement invalidates raw row indices and column widths;
 	// explicit capture renders the complete replacement, not the old window.
-	let replacement: Vec<_> = (0..80).map(|i| json!({"id": format!("new{i}"), "cells": {"name": format!("new {i}")}})).collect();
+	let replacement: Vec<_> = (0..80)
+		.map(|i| json!({"id": format!("new{i}"), "cells": {"name": format!("new {i}")}}))
+		.collect();
 	pane.frame(json!([["set", "table", {"cols": cols, "rows": replacement}]]));
 	pane.sync(None);
 	assert_eq!(attached_data_rows(&pane, "sf-tbl-row").len(), 80);
@@ -1997,64 +2201,122 @@ fn a_cold_table_mounts_only_its_window_and_scrolls_to_real_late_cells() {
 #[test]
 fn a_cold_tree_expands_a_large_branch_without_mounting_its_invisible_labels() {
 	let mut pane = Pane::new();
-	let children: Vec<_> = (0..10_050).map(|i| json!({"id": format!("n{i}"), "label": format!("leaf {i}")})).collect();
+	let children: Vec<_> = (0..10_050)
+		.map(|i| json!({"id": format!("n{i}"), "label": format!("leaf {i}")}))
+		.collect();
 	let nodes = json!([{"id": "root", "label": "Root", "open": false, "children": children}]);
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "tree", "k": "tree", "p": {"nodes": nodes}},
 	]}]]));
 	sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
-	assert_eq!(attached_data_rows(&pane, "sf-tree-node").len(), 1, "closed children never cold-mount");
-	let root = pane.app.ui.query_all(".sf-tree-tw[data-key=\"root\"]").expect("root disclosure")[0];
+	assert_eq!(
+		attached_data_rows(&pane, "sf-tree-node").len(),
+		1,
+		"closed children never cold-mount"
+	);
+	let root = pane
+		.app
+		.ui
+		.query_all(".sf-tree-tw[data-key=\"root\"]")
+		.expect("root disclosure")[0];
 	pane.click(root);
 	pane.sync(Some((0.0, 300.0)));
 	assert!(attached_data_rows(&pane, "sf-tree-node").len() < 40);
 	let tree = pane.el("tree").expect("tree");
-	let height = pane.app.ui.box_size(tree)[1];
-	pane.sync(Some((height - 200.0, height)));
+	let tail = data_tail(&mut pane, "tree", 200.0);
+	pane.sync(Some(tail));
 	assert!(attached_data_rows(&pane, "sf-tree-node").len() < 40);
 	assert!(pane.app.ui.text_content(tree).contains("leaf 10049"));
-	let leaf = attached_data_rows(&pane, "sf-tree-node").into_iter().find(|&el| {
-		pane.app.ui.text_content(el) == "leaf 10049"
-	}).expect("late leaf");
-	assert_eq!(pane.app.ui.attr(leaf, "aria-level").and_then(|v| v.text()).as_deref(), Some("2"));
-	assert_eq!(pane.app.ui.attr(leaf, "aria-posinset").and_then(|v| v.text()).as_deref(), Some("10050"));
+	let leaf = attached_data_rows(&pane, "sf-tree-node")
+		.into_iter()
+		.find(|&el| pane.app.ui.text_content(el) == "leaf 10049")
+		.expect("late leaf");
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(leaf, "aria-level")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("2")
+	);
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(leaf, "aria-posinset")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("10050")
+	);
 	// Leaving and returning to the disclosure preserves a local expansion.
 	pane.sync(Some((0.0, 300.0)));
-	let root = pane.app.ui.query_all(".sf-tree-tw[data-key=\"root\"]").expect("root disclosure")[0];
-	let root_item = pane.app.ui.closest(root, ".sf-tree-node").expect("root item");
-	assert_eq!(pane.app.ui.attr(root_item, "aria-expanded").and_then(|v| v.text()).as_deref(), Some("true"));
+	let root = pane
+		.app
+		.ui
+		.query_all(".sf-tree-tw[data-key=\"root\"]")
+		.expect("root disclosure")[0];
+	let root_item = pane
+		.app
+		.ui
+		.closest(root, ".sf-tree-node")
+		.expect("root item");
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(root_item, "aria-expanded")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("true")
+	);
 	pane.click(root);
 	pane.sync(Some((0.0, 300.0)));
 	assert_eq!(attached_data_rows(&pane, "sf-tree-node").len(), 1);
-	assert!(pane.view.take().iter().any(|out| matches!(out, Output::Event(ev) if ev["ev"] == "toggle" && ev["collapsed"] == true)));
-	let children: Vec<_> = (0..25).map(|i| json!({"id": format!("full{i}"), "label": format!("full {i}")})).collect();
+	assert!(pane.view.take().iter().any(
+		|out| matches!(out, Output::Event(ev) if ev["ev"] == "toggle" && ev["collapsed"] == true)
+	));
+	let children: Vec<_> = (0..25)
+		.map(|i| json!({"id": format!("full{i}"), "label": format!("full {i}")}))
+		.collect();
 	pane.frame(json!([["set", "tree", {"nodes": [{"id": "root", "label": "Root", "open": false, "children": children}]}]]));
 	pane.sync(None);
-	assert_eq!(attached_data_rows(&pane, "sf-tree-node").len(), 26, "full capture retains the nested shut descendants");
+	assert_eq!(
+		attached_data_rows(&pane, "sf-tree-node").len(),
+		26,
+		"full capture retains the nested shut descendants"
+	);
 }
 
 #[test]
 fn a_cold_wrapping_kv_window_keeps_late_values_and_full_capture() {
 	let mut pane = Pane::new();
-	let items: Vec<_> = (0..10_050).map(|i| json!({"k": format!("key{i}"), "v": format!("value {i}\nsecond line")})).collect();
+	let items: Vec<_> = (0..10_050)
+		.map(|i| json!({"k": format!("key{i}"), "v": format!("value {i}\nsecond line")}))
+		.collect();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "kv", "k": "kv", "p": {"items": items}},
 	]}]]));
 	sync_data_cold(&mut pane, Viewport::Range { top: 0.0, bottom: 300.0 });
-	assert!(attached_data_rows(&pane, "sf-kv-item").len() <= 9, "wrapping rows mount no invisible overscan before paint");
+	assert!(
+		attached_data_rows(&pane, "sf-kv-item").len() <= 9,
+		"wrapping rows mount no invisible overscan before paint"
+	);
 	pane.sync(Some((0.0, 300.0)));
 	let kv = pane.el("kv").expect("kv");
-	let height = pane.app.ui.box_size(kv)[1];
-	pane.sync(Some((height - 150.0, height)));
+	let tail = data_tail(&mut pane, "kv", 150.0);
+	pane.sync(Some(tail));
 	assert!(attached_data_rows(&pane, "sf-kv-item").len() < 40);
 	assert!(pane.app.ui.text_content(kv).contains("value 10049"));
 	pane.app.ui.set_viewport(220.0, 600.0, 1.0);
 	pane.sync(Some((0.0, 300.0)));
 	assert!(attached_data_rows(&pane, "sf-kv-item").len() < 40, "rewrapping stays bounded");
-	let height = pane.app.ui.box_size(kv)[1];
-	pane.sync(Some((height - 150.0, height)));
+	let tail = data_tail(&mut pane, "kv", 150.0);
+	pane.sync(Some(tail));
 	assert!(pane.app.ui.text_content(kv).contains("value 10049"), "resize retains real late values");
-	pane.frame(json!([["set", "kv", {"items": [{"k": "one", "v": "a\nb"}, {"k": "two", "v": "c"}]}]]));
+	pane.frame(
+		json!([["set", "kv", {"items": [{"k": "one", "v": "a\nb"}, {"k": "two", "v": "c"}]}]]),
+	);
 	pane.sync(None);
 	assert_eq!(attached_data_rows(&pane, "sf-kv-item").len(), 2);
 	assert!(pane.app.ui.text_content(kv).contains("a\nb"));

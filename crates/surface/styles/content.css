@@ -376,7 +376,7 @@
 .sf-code.wrap .sf-lt {
 	overflow-wrap: anywhere;
 }
-.sf-code.virtual .sf-ln {
+.sf-code.virtual:not(.wrap) .sf-ln {
 	height: var(--sf-lh);
 	min-height: 0;
 }

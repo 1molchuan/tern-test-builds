@@ -129,18 +129,14 @@ fn math<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	match &mut s.view {
 		Some(view) => view.set_source(cx.ui, &source),
 		None => {
-			s.view = Some(md::mount_view(
-				cx.ui,
-				el,
-				md::Content {
-					source: &source,
-					streaming: false,
-					marks: md::Marks::default(),
-					definitions: Rc::default(),
-					state: Rc::downgrade(cx.rc),
-					window: None,
-				},
-			));
+			s.view = Some(md::mount_view(cx.ui, el, md::Content {
+				source:      &source,
+				streaming:   false,
+				marks:       md::Marks::default(),
+				definitions: Rc::default(),
+				state:       Rc::downgrade(cx.rc),
+				window:      None,
+			}));
 		},
 	}
 	s.source = source;

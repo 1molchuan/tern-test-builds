@@ -1,10 +1,11 @@
-//! Visible-first windows for large vertical protocol containers inside a transcript.
+//! Visible-first windows for large vertical protocol containers inside a
+//! transcript.
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_term::{Kind, Node};
-use stencil_ui::{HasUi, InlineStyle, NodeId, Tag, css::Property};
+use stencil_ui::{HasUi, InlineStyle, NodeId, Tag, Ui, css::Property};
 
 use crate::{
 	props::Props,
@@ -15,20 +16,36 @@ use crate::{
 /// A column's retained estimates and the rows it has already shown.
 #[derive(Default)]
 struct Flow {
-	window: Window,
-	ids: Vec<Arc<str>>,
-	stamps: Vec<u64>,
-	width: f32,
-	line: f32,
-	pads: Option<[NodeId; 2]>,
-	seen: FxHashSet<Arc<str>>,
-	active: bool,
+	window:      Window,
+	ids:         Vec<Arc<str>>,
+	stamps:      Vec<u64>,
+	positions:   FxHashMap<Arc<str>, usize>,
+	subtree:     u64,
+	version:     u64,
+	width:       f32,
+	line:        f32,
+	pads:        Option<[NodeId; 2]>,
+	seen:        FxHashSet<Arc<str>>,
+	active:      bool,
 	first_paint: Option<u64>,
+	/// The children mounted, by index.
+	mounted:     Range<usize>,
 }
 
 /// Whether a column has omitted content represented by spacers.
 pub(crate) fn active(m: &Mounted) -> bool {
 	m.get::<Flow>().is_some_and(|flow| flow.active)
+}
+
+/// Releases spacers that may be detached during an explicit full capture.
+pub(crate) fn unmount<A: 'static>(ui: &mut Ui<A>, m: &Mounted) {
+	if let Some(pads) = m.get::<Flow>().and_then(|flow| flow.pads) {
+		for pad in pads {
+			if ui.contains(pad) {
+				ui.remove(pad);
+			}
+		}
+	}
 }
 
 /// Creates flow spacers with the same style as transcript spacers.
@@ -43,7 +60,8 @@ fn pads<A: HasUi>(cx: &mut Cx<'_, A>, flow: &mut Flow) -> [NodeId; 2] {
 	})
 }
 
-/// Reconciles only a large column's visible children; false leaves ordinary flow alone.
+/// Reconciles only a large column's visible children; false leaves ordinary
+/// flow alone.
 pub(crate) fn reconcile<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &Node,
@@ -65,47 +83,71 @@ pub(crate) fn reconcile<A: HasUi>(
 				}
 			}
 		}
-		if let Some(flow) = m.state.as_mut().and_then(|state| state.downcast_mut::<Flow>()) {
+		if let Some(flow) = m
+			.state
+			.as_mut()
+			.and_then(|state| state.downcast_mut::<Flow>())
+		{
 			flow.active = false;
 		}
 		m.fit = None;
 		return false;
 	};
-	let mut flow = m.state.take()
+	let mut flow = m
+		.state
+		.take()
 		.and_then(|state| state.downcast::<Flow>().ok())
 		.unwrap_or_default();
 	let ids = node.children();
 	let width = cx.ui.box_size(slot)[0];
-	let width = if width > 0.0 { width } else { cx.ui.viewport[0] };
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "positive columns")]
-	let cols = (width / cx.env.cell.0.max(1.0)).floor().max(20.0) as usize;
-	let reset = flow.ids.as_slice() != ids || flow.width != width || flow.line != cx.st.line;
-	if flow.ids.as_slice() != ids {
+	let cols = cx.cols(width);
+	let children_changed =
+		flow.ids.len() != ids.len() || (flow.version != node.version() && flow.ids.as_slice() != ids);
+	let reset = children_changed || flow.width != width || flow.line != cx.st.line;
+	if children_changed {
 		flow.ids.clear();
 		flow.ids.extend(ids.iter().cloned());
 		flow.stamps.clear();
 		flow.stamps.resize(ids.len(), 0);
 		flow.window.resize(ids.len());
+		flow.mounted = 0..0;
+		flow.positions.clear();
+		flow.positions.extend(
+			ids.iter()
+				.cloned()
+				.enumerate()
+				.map(|(index, id)| (id, index)),
+		);
 	}
+	flow.version = node.version();
 	flow.width = width;
 	flow.line = cx.st.line;
 	let gap = cx.ui.node(slot).style.computed.px(Property::RowGap, 0.0);
 	flow.window.gap(gap);
-	for (index, id) in ids.iter().enumerate() {
-		let Some(child) = cx.doc().get(id) else { continue };
-		if reset || flow.stamps[index] != child.subtree() {
-			let height = if Props(child.props()).flag("hidden") {
-				0.0
-			} else {
-				view::content_rows(cx.doc(), child, cols).max(1.0) * cx.st.line
+	if reset || flow.subtree != node.subtree() {
+		for (index, id) in ids.iter().enumerate() {
+			let Some(child) = cx.doc().get(id) else {
+				continue;
 			};
-			flow.window.set(index, height);
-			flow.stamps[index] = child.subtree();
+			if reset || flow.stamps[index] != child.subtree() {
+				let height = if Props(child.props()).flag("hidden") {
+					0.0
+				} else {
+					view::content_rows(cx.doc(), child, cols).max(1.0) * cx.st.line
+				};
+				flow.window.set(index, height);
+				flow.stamps[index] = child.subtree();
+			}
 		}
+		flow.subtree = node.subtree();
 	}
 	let total = flow.window.total();
 	let height = (bounds.1 - bounds.0).max(cx.st.line);
-	flow.active = ids.len() > 64 || total > (height * 3.0).max(cx.st.line * 64.0);
+	// By the viewport, not the part of the column in it: that changes at
+	// every scroll step, and a column switching between windowed and whole
+	// settles to new heights each time, moving what the viewport shows.
+	let viewport = cx.viewport_height().max(cx.st.line);
+	flow.active = ids.len() > 64 || total > (viewport * 3.0).max(cx.st.line * 64.0);
 	if !flow.active {
 		if let Some(pads) = flow.pads {
 			for pad in pads {
@@ -118,8 +160,32 @@ pub(crate) fn reconcile<A: HasUi>(
 	}
 	let frames = cx.ui.painted_frames();
 	let prefetch = flow.first_paint.is_some_and(|first| frames > first);
-	let over = if prefetch { height.max(cx.st.line * 20.0) } else { 0.0 };
-	let selected = flow.window.slice(bounds, over);
+	let over = if prefetch {
+		height.max(cx.st.line * 20.0)
+	} else {
+		0.0
+	};
+	let bounds = cx
+		.st
+		.hit
+		.as_ref()
+		.and_then(|found| {
+			let mut at = cx.doc().get(found.node());
+			while let Some(child) = at {
+				if child.parent() == Some(node.id()) {
+					let index = flow.positions.get(child.id())?;
+					let top = flow.window.top(*index);
+					return Some((top, top + height));
+				}
+				at = child.parent().and_then(|parent| cx.doc().get(parent));
+			}
+			None
+		})
+		.unwrap_or(bounds);
+	let selected = flow
+		.window
+		.slice_holding(bounds, over, flow.mounted.clone());
+	flow.mounted = selected.range.clone();
 	if !selected.range.is_empty() && flow.first_paint.is_none() {
 		flow.first_paint = Some(frames);
 	}
@@ -132,7 +198,8 @@ pub(crate) fn reconcile<A: HasUi>(
 	let [above, below] = pads(cx, &mut flow);
 	let mut order = Vec::with_capacity(chosen.len() + 2);
 	if selected.above > 0.0 {
-		cx.ui.set_style(above, InlineStyle::new().with(Property::Height, cx.st.css(selected.above)));
+		cx.ui
+			.set_style(above, InlineStyle::new().with(Property::Height, cx.st.css(selected.above)));
 		order.push(above);
 	}
 	let base = cx.origin.unwrap_or_else(|| {
@@ -156,7 +223,8 @@ pub(crate) fn reconcile<A: HasUi>(
 		cx.origin = origin;
 	}
 	if selected.below > 0.0 {
-		cx.ui.set_style(below, InlineStyle::new().with(Property::Height, cx.st.css(selected.below)));
+		cx.ui
+			.set_style(below, InlineStyle::new().with(Property::Height, cx.st.css(selected.below)));
 		order.push(below);
 	}
 	view::place(cx.ui, slot, &order);
@@ -170,23 +238,32 @@ pub(crate) fn reconcile<A: HasUi>(
 
 /// Measures mounted children together and repicks the column's bounded window.
 pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
-	let Some(flow) = m.state.as_mut().and_then(|state| state.downcast_mut::<Flow>()) else {
+	let Some(flow) = m
+		.state
+		.as_mut()
+		.and_then(|state| state.downcast_mut::<Flow>())
+	else {
 		return;
 	};
 	if !flow.active {
 		return;
 	}
 	for id in &m.kids {
-		let Some(index) = flow.ids.iter().position(|candidate| **candidate == *id) else { continue };
+		let Some(&index) = flow.positions.get(id.as_str()) else {
+			continue;
+		};
 		if let Some(child) = cx.st.nodes.get(id) {
-			flow.window.set(index, view::block_height(cx.ui, child.el, 0.0));
+			flow
+				.window
+				.set(index, view::block_height(cx.ui, child.el, 0.0));
 		}
 	}
-	let pending = flow.first_paint.is_some_and(|first| cx.ui.painted_frames() <= first);
+	let pending = flow
+		.first_paint
+		.is_some_and(|first| cx.ui.painted_frames() <= first);
 	let slot = m.slot.unwrap_or(m.el);
 	reconcile(cx, node, m, slot);
 	if pending {
-		cx.st.dirty = true;
 		let now = cx.ui.now;
 		cx.ui.wake_at(now);
 	}

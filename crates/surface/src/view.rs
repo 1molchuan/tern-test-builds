@@ -142,7 +142,7 @@ pub enum Viewport {
 	/// A measured interval in pixels from `main`'s top.
 	Range {
 		/// First visible pixel.
-		top: f32,
+		top:    f32,
 		/// End of the visible interval.
 		bottom: f32,
 	},
@@ -527,6 +527,9 @@ pub struct State {
 	pass:              u64,
 	/// Shared raster uploads, retained briefly while blocks are virtualized.
 	pub(crate) images: kinds::media::ImageCache,
+	/// The chunk extents of `md` nodes a window unmounted, by node id: a
+	/// remount starts from what they measured, not from estimates.
+	pub(crate) kept:   FxHashMap<String, kinds::md::Extents>,
 	/// Queued output.
 	pub out:           Vec<Output>,
 	/// DOM changed outside a sync (local toggles); the next sync reports it.
@@ -563,6 +566,10 @@ pub struct State {
 	/// `main`: measured block extents, including margins and the following
 	/// gap, and the [`State::layout`] they were measured in.
 	heights:           FxHashMap<String, Child>,
+	/// Compact ruler identities, retaining the document's shared child IDs.
+	/// Pruned on structural edits; serials are never reassigned.
+	ruler_ids:         FxHashMap<Arc<str>, u64>,
+	ruler_serial:      u64,
 	/// `main`: counts its reflows (its width or look changed), from 1: an
 	/// extent measured in an earlier one is an estimate until measured again.
 	layout:            u32,
@@ -637,14 +644,16 @@ pub struct State {
 struct Drawn {
 	/// The document's version ([`Document::version`]): any node, the focus
 	/// and the `reveal` and `scroll` requests.
-	doc:     u64,
+	doc:      u64,
 	/// A command block (no chat skin).
-	block:   bool,
+	block:    bool,
 	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`] and
 	/// [`Env::sized_headings`].
-	flags:   [bool; 4],
+	flags:    [bool; 4],
 	/// [`Env::caption`].
-	caption: String,
+	caption:  String,
+	/// The content window requested by the host.
+	viewport: Viewport,
 }
 
 impl Drawn {
@@ -659,19 +668,22 @@ impl Drawn {
 			&& self.block == (surface.mode() == SurfaceMode::Block)
 			&& self.flags == Self::flags(env)
 			&& self.caption == env.caption
+			&& self.viewport == env.viewport
 	}
 
 	/// Records `surface` and `env` as drawn into `slot`.
 	fn record(slot: &mut Option<Self>, surface: &Surface, env: &Env<'_>) {
 		let d = slot.get_or_insert_with(|| Self {
-			doc:     0,
-			block:   false,
-			flags:   [false; 4],
-			caption: String::new(),
+			doc:      0,
+			block:    false,
+			flags:    [false; 4],
+			caption:  String::new(),
+			viewport: Viewport::All,
 		});
 		d.doc = surface.doc().version();
 		d.block = surface.mode() == SurfaceMode::Block;
 		d.flags = Self::flags(env);
+		d.viewport = env.viewport;
 		if d.caption != env.caption {
 			env.caption.clone_into(&mut d.caption);
 		}
@@ -684,49 +696,92 @@ impl Drawn {
 struct Window {
 	/// `main`'s `version` (its child list) `extents` and `sigs` follow;
 	/// `u64::MAX`: take them again.
-	version:   u64,
+	version:     u64,
 	/// `main`'s `subtree` stamp they were brought up to: only blocks
 	/// stamped later changed since.
-	subtree:   u64,
+	subtree:     u64,
 	/// Each block's extent ([`State::extent`]), in `main`'s order, from its
 	/// content top: the host's ruler ([`View::ruler`]).
-	ruler:     Ruler,
+	ruler:       Ruler,
+	/// Prefix extents for logarithmic window selection during scrolling.
+	prefix:      Vec<f32>,
+	index_dirty: bool,
 	/// Each block's [`decor_sig`], in `main`'s order.
-	sigs:      Vec<u64>,
+	sigs:        Vec<u64>,
 	/// Index in `main`'s children of the first block mounted.
-	first:     usize,
+	first:       usize,
 	/// A measurement moved a mounted block's extent: the next sync picks
 	/// the window again.
-	moved:     bool,
+	moved:       bool,
+	/// First visible paint; offscreen overscan waits for it to complete.
+	first_paint: Option<u64>,
+	/// The first visible frame is painted; bounded overscan may now mount.
+	prefetched:  bool,
 	/// The spacers' heights as set (CSS px; NaN: not yet).
-	pads:      [f32; 2],
+	pads:        [f32; 2],
 	/// The elements placed in `main`, in order (spacers included).
-	order:     Vec<NodeId>,
+	order:       Vec<NodeId>,
 	/// `main`'s blocks as of the last pick, mounted or not: one mounted
 	/// later that is listed here scrolled back into view.
-	listed:    FxHashSet<Arc<str>>,
+	listed:      FxHashSet<Arc<str>>,
 	/// `main`'s `version` `listed` follows (`u64::MAX`: none yet).
-	listed_at: u64,
+	listed_at:   u64,
 	/// The previous `order`'s buffer, reused for the next.
-	spare:     Vec<NodeId>,
+	spare:       Vec<NodeId>,
 }
 
 impl Window {
 	/// Nothing taken yet.
 	const fn new() -> Self {
 		Self {
-			version:   u64::MAX,
-			subtree:   0,
-			ruler:     Ruler { top: 0.0, children: Vec::new() },
-			sigs:      Vec::new(),
-			first:     0,
-			moved:     false,
-			pads:      [f32::NAN; 2],
-			order:     Vec::new(),
-			listed:    FxHashSet::with_hasher(rustc_hash::FxBuildHasher),
-			listed_at: u64::MAX,
-			spare:     Vec::new(),
+			version:     u64::MAX,
+			subtree:     0,
+			ruler:       Ruler { top: 0.0, children: Vec::new() },
+			prefix:      Vec::new(),
+			index_dirty: false,
+			sigs:        Vec::new(),
+			first:       0,
+			moved:       false,
+			first_paint: None,
+			prefetched:  false,
+			pads:        [f32::NAN; 2],
+			order:       Vec::new(),
+			listed:      FxHashSet::with_hasher(rustc_hash::FxBuildHasher),
+			listed_at:   u64::MAX,
+			spare:       Vec::new(),
 		}
+	}
+}
+
+impl Window {
+	/// Refreshes prefix extents only when content heights changed.
+	fn index(&mut self) {
+		if !self.index_dirty && self.prefix.len() == self.ruler.children.len() + 1 {
+			return;
+		}
+		self.prefix.clear();
+		self.prefix.push(0.0);
+		let mut top = 0.0;
+		for child in &self.ruler.children {
+			top += child.px;
+			self.prefix.push(top);
+		}
+		self.index_dirty = false;
+	}
+
+	/// The full estimated/measured content extent, excluding top padding.
+	fn total(&self) -> f32 {
+		self.prefix.last().copied().unwrap_or(0.0)
+	}
+
+	/// The blocks intersecting a main-relative pixel interval.
+	fn band(&self, lo: f32, hi: f32) -> (usize, usize) {
+		let len = self.ruler.children.len();
+		let lo = lo - self.ruler.top;
+		let hi = hi - self.ruler.top;
+		let first = self.prefix[1..].partition_point(|&end| end < lo);
+		let last = self.prefix[..len].partition_point(|&start| start <= hi);
+		(first.min(last), last)
 	}
 }
 
@@ -740,11 +795,18 @@ impl State {
 	/// The extent of `main`'s block `id` (px, its gap included): measured,
 	/// else estimated from its content rows, at least [`ESTIMATE_LINES`].
 	fn extent(&self, id: &str) -> Child {
-		self.heights.get(id).copied().unwrap_or_else(|| {
+		let mut child = self.heights.get(id).copied().unwrap_or_else(|| {
 			let rows = self.guesses.get(id).map_or(0.0, |g| g.2);
 			let gap = self.spacing.0;
-			Child { px: self.line * rows.max(ESTIMATE_LINES) + gap, after: gap, measured: 0 }
-		})
+			Child {
+				id:       0,
+				px:       self.line * rows.max(ESTIMATE_LINES) + gap,
+				after:    gap,
+				measured: 0,
+			}
+		});
+		child.id = self.ruler_ids.get(id).copied().unwrap_or(0);
+		child
 	}
 
 	/// Takes the host's `viewport` over `main` for this sync or fit, with
@@ -755,10 +817,23 @@ impl State {
 			Viewport::All => None,
 			Viewport::Hidden => Some(Sight::Hidden),
 			Viewport::Tail { height } => Some(Sight::Tail { height }),
-			Viewport::Range { top, bottom } => Some(Sight::Range {
-				px: (top, bottom),
-				spot: self.window.ruler.spot(f64::from(top)),
-			}),
+			Viewport::Range { top, bottom } => {
+				let end = self.window.ruler.top + self.window.total();
+				let after = self
+					.window
+					.ruler
+					.children
+					.last()
+					.map_or(0.0, |child| child.after);
+				let tail =
+					(!self.window.ruler.children.is_empty() && top > 0.0 && bottom >= end - after - 0.5)
+						.then_some(bottom - end);
+				Some(Sight::Range {
+					px: (top, bottom),
+					spot: self.window.ruler.spot(f64::from(top)),
+					tail,
+				})
+			},
 		};
 	}
 
@@ -769,11 +844,16 @@ impl State {
 		let (top, bottom, spot) = match self.sight? {
 			Sight::Hidden => return Some((0.0, 0.0)),
 			Sight::Tail { height } => {
-				let total = self.window.ruler.top
-					+ self.window.ruler.children.iter().map(|child| child.px).sum::<f32>();
+				let total = self.window.ruler.top + self.window.total();
 				return Some(((total - height).max(0.0), total.max(height)));
 			},
-			Sight::Range { px: (top, bottom), spot } => (top, bottom, spot),
+			Sight::Range { px: (top, bottom), spot, tail } => {
+				if let Some(padding) = tail {
+					let end = self.window.ruler.top + self.window.total() + padding;
+					return Some(((end - (bottom - top)).max(0.0), end));
+				}
+				(top, bottom, spot)
+			},
 		};
 		let Some(at) = spot.and_then(|s| self.window.ruler.y(s)) else {
 			return Some((top, bottom));
@@ -825,10 +905,7 @@ impl State {
 enum Sight {
 	Hidden,
 	Tail { height: f32 },
-	Range {
-		px: (f32, f32),
-		spot: Option<Spot>,
-	},
+	Range { px: (f32, f32), spot: Option<Spot>, tail: Option<f32> },
 }
 
 /// A prompt as [`View::marks`] last reported it.
@@ -927,15 +1004,15 @@ impl State {
 /// The context of one sync: the document, the DOM and the view state.
 pub struct Cx<'a, A: 'static> {
 	/// The DOM.
-	pub ui:      &'a mut Ui<A>,
+	pub ui:            &'a mut Ui<A>,
 	/// View state (borrowed from `rc` for the sync).
-	pub st:      &'a mut State,
+	pub st:            &'a mut State,
 	/// The shared state, for handlers.
-	pub rc:      &'a Rc<RefCell<State>>,
+	pub rc:            &'a Rc<RefCell<State>>,
 	/// Host state.
-	pub env:     &'a Env<'a>,
+	pub env:           &'a Env<'a>,
 	/// The surface drawn.
-	pub surface: &'a Surface,
+	pub surface:       &'a Surface,
 	/// Estimated top of the node being mounted in `main`, before layout.
 	pub(crate) origin: Option<f32>,
 }
@@ -999,11 +1076,38 @@ impl<'a, A: HasUi> Cx<'a, A> {
 		});
 	}
 
+	/// The text columns `width` px holds at the terminal's cell width, for
+	/// wrapped-height estimates ([`content_rows`], [`text_rows`]): at least
+	/// [`ESTIMATE_COLS`]; the viewport's width stands in before layout, and
+	/// without a cell nothing wraps.
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a column count")]
+	pub(crate) fn cols(&self, width: f32) -> usize {
+		let width = if width > 0.0 {
+			width
+		} else {
+			self.ui.viewport[0]
+		};
+		if width > 0.0 && self.env.cell.0 > 0.0 {
+			((width / self.env.cell.0) as usize).max(ESTIMATE_COLS)
+		} else {
+			usize::MAX
+		}
+	}
+
+	/// The host viewport's height over `main` (px); 0 without one.
+	pub(crate) fn viewport_height(&self) -> f32 {
+		self.st.sight().map_or(0.0, |(top, bottom)| bottom - top)
+	}
+
 	/// The part of `el` inside the host viewport, in px from `el`'s top:
 	/// `None` when `el` is not in `main` or there is no viewport (all of it
-	/// shows). Needs layout (fits have it).
+	/// shows). An `el` out of the viewport gets the part of it within what
+	/// `main` mounts around the viewport once that painted ([`State::bands`]):
+	/// its content is then mounted and measured before it scrolls into
+	/// view, rather than arriving as estimates that settle in sight. Needs
+	/// layout (fits have it).
 	pub fn visible_part(&self, el: NodeId) -> Option<(f32, f32)> {
-		let (top, bottom) = self.st.sight()?;
+		let sight = self.st.sight()?;
 		let main = self.st.regions[0];
 		if !self.ui.ancestors(el).any(|a| a == main) && self.origin.is_none() {
 			return None;
@@ -1013,11 +1117,18 @@ impl<'a, A: HasUi> Cx<'a, A> {
 		}
 		if !self.ui.node(el).layout.has_box {
 			let origin = self.origin.unwrap_or(0.0);
-			return Some(((top - origin).max(0.0), (bottom - origin).max(0.0)));
+			return Some(((sight.0 - origin).max(0.0), (sight.1 - origin).max(0.0)));
 		}
 		let (r, m) = (client_rect(self.ui, el), client_rect(self.ui, main));
 		let y = r.y - m.y + self.ui.node(main).scroll[1];
-		Some(((top - y).clamp(0.0, r.h), (bottom - y).clamp(0.0, r.h)))
+		let part =
+			|(top, bottom): (f32, f32)| ((top - y).clamp(0.0, r.h), (bottom - y).clamp(0.0, r.h));
+		let seen = part(sight);
+		if seen.1 > seen.0 || !self.st.window.prefetched {
+			return Some(seen);
+		}
+		let over = self.st.overscan(sight);
+		Some(part((sight.0 - over, sight.1 + over)))
 	}
 
 	/// Whether `node` sits inside a collapsible card or section that is
@@ -1083,6 +1194,7 @@ impl View {
 			orphans: FxHashMap::default(),
 			pass: 0,
 			images: kinds::media::ImageCache::default(),
+			kept: FxHashMap::default(),
 			out: Vec::new(),
 			dirty: false,
 			collapsed: FxHashMap::default(),
@@ -1100,6 +1212,8 @@ impl View {
 			sight: None,
 			pads,
 			heights: FxHashMap::default(),
+			ruler_ids: FxHashMap::default(),
+			ruler_serial: 0,
 			layout: 1,
 			guesses: FxHashMap::default(),
 			spacing: (0.0, 0.0),
@@ -1259,7 +1373,16 @@ impl View {
 		for (i, region) in ["main", "dock", "layer"].into_iter().enumerate() {
 			let el = cx.st.regions[i];
 			let stale = match (doc.get(region), cx.st.nodes.get(region)) {
-				(Some(node), Some(m)) => force || m.subtree != node.subtree(),
+				(Some(node), Some(m)) => {
+					force
+						|| m.subtree != node.subtree()
+						|| (i == 0
+							&& cx
+								.st
+								.drawn
+								.as_ref()
+								.is_none_or(|drawn| drawn.viewport != env.viewport))
+				},
 				(Some(_), None) | (None, Some(_)) => true,
 				(None, None) => false,
 			};
@@ -1309,6 +1432,7 @@ impl View {
 	/// (picking its window again only when the viewport leaves it), handles
 	/// a new `reveal`, runs the fits due deepest first, a `scroll` request,
 	/// drops evicted image uploads and keeps a pinned `reveal` in view.
+	/// Local pointer actions resolve here too, without waiting for a later tick.
 	/// Returns whether the DOM changed: the host lays out again before it
 	/// measures `main`.
 	///
@@ -1316,6 +1440,8 @@ impl View {
 	/// what the next one reads.
 	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
 		let _span = tracing::trace_span!("surface_fit").entered();
+		let dirty = self.st.borrow().dirty;
+		let synced = dirty && self.sync(ui, surface, env);
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;
@@ -1323,12 +1449,22 @@ impl View {
 		ui.flush();
 		let mut cx = Cx { ui, st, rc: &rc, env, surface, origin: None };
 		measure_fold(&mut cx);
+		if !cx.st.window.prefetched
+			&& cx
+				.st
+				.window
+				.first_paint
+				.is_some_and(|first| cx.ui.painted_frames() > first)
+		{
+			cx.st.window.prefetched = true;
+			cx.st.window.moved = true;
+		}
 		cx.st.set_sight(env.viewport);
 		let reflow = respace(&mut cx);
 		let viewport_moved = cx.st.viewport != env.viewport;
 		cx.st.viewport = env.viewport;
 		let main = cx.st.regions[0];
-		let mut changed = false;
+		let mut changed = synced;
 		if (reflow || viewport_moved)
 			&& (surface.doc().get("main").is_some() || cx.st.nodes.contains_key("main"))
 		{
@@ -2292,8 +2428,13 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 	if stale || decor {
 		cx.st.fits.push(id.to_owned());
 	}
+	let pending = cx
+		.st
+		.window
+		.first_paint
+		.is_some_and(|first| cx.ui.painted_frames() <= first);
 	cx.st
-		.fitter(id, FitWhen { resize: true, scroll: true, always: false });
+		.fitter(id, FitWhen { resize: true, scroll: true, always: pending });
 	changed
 }
 
@@ -2334,21 +2475,17 @@ fn decor_sig(doc: &Document, block: &Node) -> u64 {
 /// to `main`'s child list, else only those stamped since the last call;
 /// sets `decor` when a block's [`decor_sig`] changed (or all were taken).
 fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mut bool) -> bool {
+	let cols = cx.cols(cx.ui.node(cx.st.regions[0]).layout.width);
 	let doc = cx.doc();
 	let ids = node.children();
-	let width = cx.ui.node(cx.st.regions[0]).layout.width;
-	let width = if width > 0.0 { width } else { cx.ui.viewport[0] };
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a column count")]
-	let cols = if width > 0.0 && cx.env.cell.0 > 0.0 {
-		((width / cx.env.cell.0) as usize).max(ESTIMATE_COLS)
-	} else {
-		usize::MAX
-	};
 	let st = &mut *cx.st;
 	// Counts the rows of `block` when unmeasured and changed since counted.
 	let guess = |st: &mut State, id: &str, block: &Node| {
 		if !st.heights.contains_key(id)
-			&& st.guesses.get(id).is_none_or(|g| g.0 != block.subtree() || g.1 != cols)
+			&& st
+				.guesses
+				.get(id)
+				.is_none_or(|g| g.0 != block.subtree() || g.1 != cols)
 		{
 			let rows = content_rows(doc, block, cols);
 			st.guesses
@@ -2366,6 +2503,16 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 		if st.guesses.len() > ids.len() {
 			let live: FxHashSet<&str> = ids.iter().map(|id| &**id).collect();
 			st.guesses.retain(|id, _| live.contains(id.as_str()));
+		}
+		if fresh {
+			let live: FxHashSet<&str> = ids.iter().map(|id| &**id).collect();
+			st.ruler_ids.retain(|id, _| live.contains(&**id));
+			for id in ids {
+				if !st.ruler_ids.contains_key(&**id) {
+					st.ruler_serial += 1;
+					st.ruler_ids.insert(Arc::clone(id), st.ruler_serial);
+				}
+			}
 		}
 		let mut extents = std::mem::take(&mut st.window.ruler.children);
 		let mut sigs = std::mem::take(&mut st.window.sigs);
@@ -2389,6 +2536,7 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 			}
 		}
 		st.window.ruler.children = extents;
+		st.window.index_dirty = true;
 		st.window.sigs = sigs;
 		st.window.version = node.version();
 	} else if st.window.subtree != node.subtree() {
@@ -2400,7 +2548,11 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 				continue;
 			};
 			guess(st, id, block);
-			st.window.ruler.children[i] = st.extent(id);
+			let extent = st.extent(id);
+			if st.window.ruler.children[i] != extent {
+				st.window.ruler.children[i] = extent;
+				st.window.index_dirty = true;
+			}
 			let sig = decor_sig(doc, block);
 			if st.window.sigs[i] != sig {
 				st.window.sigs[i] = sig;
@@ -2409,9 +2561,9 @@ fn windowed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mu
 		}
 	}
 	st.window.subtree = node.subtree();
-	let total: f32 = st.window.ruler.children.iter().map(|e| e.px).sum();
-	cx.env.viewport == Viewport::Hidden
-		|| ids.len() > VIRTUAL_MIN || total > st.line * VIRTUAL_LINES
+	st.window.index();
+	let total = st.window.total();
+	cx.env.viewport == Viewport::Hidden || ids.len() > VIRTUAL_MIN || total > st.line * VIRTUAL_LINES
 }
 
 /// The rows `block`'s content takes wrapped at `cols` columns, roughly: the
@@ -2453,6 +2605,15 @@ pub(crate) fn content_rows(doc: &Document, block: &Node, cols: usize) -> f32 {
 	rows.rows as f32
 }
 
+/// The rows text `s` takes wrapped at `cols` columns, every line at least
+/// one (a blank line stands in for the margin between Markdown blocks).
+#[expect(clippy::cast_precision_loss, reason = "a row count")]
+pub(crate) fn text_rows(s: &str, cols: usize) -> f32 {
+	let mut rows = Wrapped { cols, rows: 0, col: 0 };
+	rows.text(s);
+	rows.rows as f32
+}
+
 /// Counts the rows of text wrapped at `cols` characters.
 struct Wrapped {
 	/// The wrap width.
@@ -2488,21 +2649,6 @@ impl Wrapped {
 	}
 }
 
-/// The blocks on `ruler` (indices, end exclusive) reaching into `lo..=hi`
-/// px of `main`.
-fn band(ruler: &Ruler, lo: f32, hi: f32) -> (usize, usize) {
-	let (mut first, mut last) = (ruler.children.len(), 0);
-	let mut y = ruler.top;
-	for (i, e) in ruler.children.iter().enumerate() {
-		if y + e.px >= lo && y <= hi {
-			first = first.min(i);
-			last = i + 1;
-		}
-		y += e.px;
-	}
-	(first.min(last), last)
-}
-
 /// The blocks around a viewport `main` mounts ([`State::bands`]), as
 /// (first, end) indices.
 struct Bands {
@@ -2518,12 +2664,26 @@ struct Bands {
 }
 
 impl State {
+	/// How far past `viewport` `main` mounts once it painted (px): its
+	/// height, at least 20 lines.
+	fn overscan(&self, (top, bottom): (f32, f32)) -> f32 {
+		(bottom - top).max(self.line * 20.0)
+	}
+
 	/// The [`Bands`] of `viewport` by the [`Window`]'s extents.
-	fn bands(&self, (top, bottom): (f32, f32)) -> Bands {
-		let over = (bottom - top).max(self.line * 20.0);
-		let ruler = &self.window.ruler;
-		let around = |n: f32| band(ruler, n.mul_add(-over, top), n.mul_add(over, bottom));
-		Bands { need: around(1.0), keep: around(2.0), hold: around(3.0) }
+	fn bands(&self, viewport: (f32, f32)) -> Bands {
+		let (top, bottom) = viewport;
+		let over = self.overscan(viewport);
+		let around = |n: f32| {
+			self
+				.window
+				.band(n.mul_add(-over, top), n.mul_add(over, bottom))
+		};
+		Bands {
+			need: around(if self.window.prefetched { 1.0 } else { 0.0 }),
+			keep: around(2.0),
+			hold: around(3.0),
+		}
 	}
 }
 
@@ -2567,6 +2727,9 @@ fn sync_window<A: HasUi>(
 	order: &mut Vec<NodeId>,
 ) -> bool {
 	let viewport = cx.st.sight().unwrap_or((0.0, f32::MAX));
+	let frames = cx.ui.painted_frames();
+	let pending =
+		cx.env.viewport != Viewport::Hidden && viewport.1 > viewport.0 && !cx.st.window.prefetched;
 	let gap = cx.st.spacing.0;
 	let ids = node.children();
 	let Bands { need, keep, hold } = if cx.env.viewport == Viewport::Hidden {
@@ -2581,14 +2744,8 @@ fn sync_window<A: HasUi>(
 		},
 		_ => need,
 	};
-	let (mut above, mut below) = (0.0, 0.0);
-	for (i, e) in cx.st.window.ruler.children.iter().enumerate() {
-		if i < first {
-			above += e.px;
-		} else if i >= last {
-			below += e.px;
-		}
-	}
+	let above = cx.st.window.prefix[first];
+	let below = cx.st.window.total() - cx.st.window.prefix[last];
 	let window = &ids[first..last];
 	// The same blocks as last time (a scroll within them, a settled
 	// measurement): nothing to unmount or list again.
@@ -2603,6 +2760,11 @@ fn sync_window<A: HasUi>(
 		m.kids.extend(window.iter().map(|id| id.to_string()));
 	}
 	cx.st.window.first = first;
+	if pending && first < last {
+		cx.st.window.first_paint.get_or_insert(frames);
+		let now = cx.ui.now;
+		cx.ui.wake_at(now);
+	}
 	let [pad_top, pad_bottom] = cx.st.pads;
 	if above > 0.0 {
 		order.push(pad_top);
@@ -2625,9 +2787,12 @@ fn sync_window<A: HasUi>(
 	}
 	if cx.st.window.listed_at != node.version() {
 		cx.st.window.listed_at = node.version();
-		cx.st.window.listed.clear();
-		cx.st.window.listed.extend(ids.iter().cloned());
+		cx.st
+			.window
+			.listed
+			.retain(|old| ids.iter().any(|id| id == old));
 	}
+	cx.st.window.listed.extend(window.iter().cloned());
 	if below > 0.0 {
 		order.push(pad_bottom);
 	}
@@ -2703,7 +2868,13 @@ fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: N
 				m.kids.push(id.to_string());
 			}
 			cx.origin = origin;
-			top += cx.st.window.ruler.children.get(index).map_or(cx.st.line, |child| child.px);
+			top += cx
+				.st
+				.window
+				.ruler
+				.children
+				.get(index)
+				.map_or(cx.st.line, |child| child.px);
 		}
 		place(cx.ui, slot, &order);
 	} else {
@@ -2786,7 +2957,8 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 				// included; an empty one that grows is a spacer and stays.
 				let spacer =
 					m.kids.is_empty() && Props(node.props()).num("grow").is_some_and(|g| g > 0.0);
-				let void = !spacer && !crate::flow::active(&m)
+				let void = !spacer
+					&& !crate::flow::active(&m)
 					&& m.kids.iter().all(|kid| {
 						cx.st.nodes.get(kid).is_none_or(|k| {
 							cx.ui.has_class(k.el, "sf-void") || cx.ui.has_class(k.el, "sf-hidden")
@@ -2876,7 +3048,7 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &st
 	for kid in &m.kids {
 		release(ui, st, doc, kid, id);
 	}
-	kinds::unmount(ui, st, &m);
+	kinds::unmount(ui, st, doc.get(id).map(|_| id), &m);
 	st.timers.remove(id);
 	if m.kind == Kind::Agent {
 		st.timers.remove(&kinds::work::sub_timer(id));
@@ -3249,7 +3421,7 @@ fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 	(main.style.computed.px(Property::RowGap, 0.0), main.layout.border[0] + main.layout.padding[0])
 }
 
-/// Runs the fits due (see the module docs); true when any ran.
+/// Runs pending fits; true only when they changed the rendered document.
 fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 	cx.ui.flush();
 	let widths = cx.st.regions.map(|el| cx.ui.box_size(el)[0]);
@@ -3262,7 +3434,7 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 			due.push(id.clone());
 		}
 	}
-	let ran = !due.is_empty();
+	let before = cx.ui.generation();
 	// Fits may queue more (a tail clamp moving the output in its body):
 	// those run in this pass, so nothing paints for a layout already gone.
 	// Rounds are capped against fits that keep queueing; the rest waits for
@@ -3274,7 +3446,7 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>, viewport_moved: bool) -> bool {
 		}
 		due = std::mem::take(&mut cx.st.refit);
 	}
-	ran
+	cx.ui.generation() != before
 }
 
 /// Fit rounds one [`fit_pass`] runs at most.
@@ -3396,7 +3568,12 @@ fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
 		// it heads.
 		let (own, after) = block_space(cx.ui, node.el, gap);
 		let px = own + fold::head_height(cx.ui, cx.st, id, gap);
-		let h = Child { px, after, measured: cx.st.layout };
+		let h = Child {
+			id: cx.st.ruler_ids.get(id.as_str()).copied().unwrap_or(0),
+			px,
+			after,
+			measured: cx.st.layout,
+		};
 		if let Some(height) = cx.st.heights.get_mut(id) {
 			changed |= (height.px - h.px).abs() > 0.5;
 			*height = h;
@@ -3406,7 +3583,12 @@ fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
 			cx.st.guesses.remove(id);
 		}
 		match cx.st.window.ruler.children.get_mut(first + i) {
-			Some(e) if ids.get(first + i).is_some_and(|b| **b == **id) => *e = h,
+			Some(e) if ids.get(first + i).is_some_and(|b| **b == **id) => {
+				if *e != h {
+					*e = h;
+					cx.st.window.index_dirty = true;
+				}
+			},
 			_ => lost = true,
 		}
 	}
@@ -3415,6 +3597,7 @@ fn measure_main<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if lost {
 		cx.st.window.version = u64::MAX;
 	}
+	cx.st.window.index();
 	// New heights move the window only once the viewport and its overscan
 	// reach past the blocks mounted (they settled shorter); without a
 	// viewport `main` never windows, so they leave the mounted blocks be.

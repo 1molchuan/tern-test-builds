@@ -333,42 +333,44 @@ struct Row {
 #[derive(Default)]
 struct CodeState {
 	/// Fixed elements (after the first render).
-	dom:     Option<Dom>,
+	dom:         Option<Dom>,
 	/// The complete source, shared with the highlight workers.
-	text:    Arc<str>,
+	text:        Arc<str>,
 	/// Byte ranges of its lines, without newline terminators.
-	ranges:  Arc<[Range<usize>]>,
+	ranges:      Arc<[Range<usize>]>,
 	/// Its lines.
-	lines:   Vec<Line>,
+	lines:       Vec<Line>,
 	/// Revision counter.
-	rev:     u64,
+	rev:         u64,
 	/// The grammar of the running or last highlight.
-	grammar: Option<Grammar>,
+	grammar:     Option<Grammar>,
 	/// The running highlight.
-	hl:      Option<Hl>,
+	hl:          Option<Hl>,
 	/// The path shown in the header.
-	path:    Option<String>,
+	path:        Option<String>,
 	/// Numbered gutter.
-	numbers: bool,
+	numbers:     bool,
 	/// The first line's number.
-	start:   usize,
+	start:       usize,
 	/// Marked lines (by index): tone and emphasized byte ranges.
-	marks:   FxHashMap<usize, (String, Vec<Range<usize>>)>,
+	marks:       FxHashMap<usize, (String, Vec<Range<usize>>)>,
 	/// Virtualized.
-	virt:    bool,
+	virt:        bool,
 	/// The mounted lines.
-	window:  Range<usize>,
+	window:      Range<usize>,
 	/// Mounted rows, in line order (`window`).
-	rows:    Vec<Row>,
-	/// Paint count of the first visible window; overscan waits for it to advance.
+	rows:        Vec<Row>,
+	/// Paint count of the first visible window; overscan waits for it to
+	/// advance.
 	first_paint: Option<u64>,
 	/// An explicit find target kept materialized until the match is cleared.
-	hit_line: Option<usize>,
-	/// Wrapped source lines have variable heights, including unmounted estimates.
-	heights: Window,
+	hit_line:    Option<usize>,
+	/// Wrapped source lines have variable heights, including unmounted
+	/// estimates.
+	heights:     Window,
 	/// Wrapping and geometry used by the estimates.
-	wrap: bool,
-	geometry: (f32, f32, f32),
+	wrap:        bool,
+	geometry:    (f32, f32, f32),
 }
 
 impl Lit for CodeState {
@@ -391,7 +393,13 @@ impl Lit for CodeState {
 		l.rev = self.rev;
 		let at = line.wrapping_sub(self.window.start);
 		if let Some(row) = self.rows.get_mut(at).filter(|r| r.index == line) {
-			paint_line(ui, row.txt, &self.text[self.ranges[line].clone()], l.spans.as_ref(), &row.gutter.emph);
+			paint_line(
+				ui,
+				row.txt,
+				&self.text[self.ranges[line].clone()],
+				l.spans.as_ref(),
+				&row.gutter.emph,
+			);
 			row.rev = l.rev;
 		}
 	}
@@ -418,10 +426,14 @@ impl CodeState {
 			slot.write(start..end);
 			start = end + 1;
 		}
-		// SAFETY: both identical split iterators have n items, initializing every range.
+		// SAFETY: both identical split iterators have n items, initializing every
+		// range.
 		let ranges = unsafe { ranges.assume_init() };
 		for (i, range) in ranges.iter().enumerate() {
-			let unchanged = self.ranges.get(i).is_some_and(|old| self.text[old.clone()] == text[range.clone()]);
+			let unchanged = self
+				.ranges
+				.get(i)
+				.is_some_and(|old| self.text[old.clone()] == text[range.clone()]);
 			match self.lines.get_mut(i) {
 				Some(_) if unchanged => {},
 				Some(line) => {
@@ -441,7 +453,8 @@ impl CodeState {
 		true
 	}
 
-	/// Estimates wrapped line extents from shared source; fitting replaces visible estimates.
+	/// Estimates wrapped line extents from shared source; fitting replaces
+	/// visible estimates.
 	fn reflow(&mut self, width: f32, cell: f32, line: f32, changed: bool) {
 		let geometry = (width, cell, line);
 		if !changed && self.geometry == geometry {
@@ -452,7 +465,11 @@ impl CodeState {
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "columns")]
 		let cols = (width / cell.max(1.0)).floor().max(1.0) as usize;
 		for (index, range) in self.ranges.iter().enumerate() {
-			let rows = self.text[range.clone()].chars().count().div_ceil(cols).max(1);
+			let rows = self.text[range.clone()]
+				.chars()
+				.count()
+				.div_ceil(cols)
+				.max(1);
 			#[expect(clippy::cast_precision_loss, reason = "wrapped row counts")]
 			self.heights.set(index, rows as f32 * line);
 		}
@@ -486,7 +503,13 @@ impl CodeState {
 			let line = &self.lines[i];
 			let gutter = self.gutter(i);
 			if row.rev != line.rev || row.gutter.emph != gutter.emph {
-				paint_line(ui, row.txt, &self.text[self.ranges[i].clone()], line.spans.as_ref(), &gutter.emph);
+				paint_line(
+					ui,
+					row.txt,
+					&self.text[self.ranges[i].clone()],
+					line.spans.as_ref(),
+					&gutter.emph,
+				);
 				row.rev = line.rev;
 			}
 			if row.gutter != gutter {
@@ -516,7 +539,8 @@ impl CodeState {
 			let below = self.lines.len().saturating_sub(window.end);
 			ui.set_style(
 				dom.pads[0],
-				InlineStyle::new().with_text(P::Height, &format!("calc({} * var(--sf-lh))", window.start)),
+				InlineStyle::new()
+					.with_text(P::Height, &format!("calc({} * var(--sf-lh))", window.start)),
 			);
 			ui.set_style(
 				dom.pads[1],
@@ -694,10 +718,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			s.heights.set(row.index, cx.ui.box_size(row.el)[1]);
 		}
 		bounds.map_or(0..n, |(top, bottom)| {
-			s.heights.slice(
-				(top - off, bottom - off),
-				if prefetch { cx.st.line * OVERSCAN as f32 } else { 0.0 },
-			).range
+			s.heights
+				.slice((top - off, bottom - off), if prefetch { cx.st.line * 40.0 } else { 0.0 })
+				.range
 		})
 	} else {
 		code_window(bounds, cx.st.line, off, n, if prefetch { OVERSCAN } else { 0 })
@@ -715,7 +738,6 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let pending = s.first_paint.is_some_and(|paint| first <= paint);
 	m.fit = Some(FitWhen { resize: true, scroll: true, always: pending });
 	if pending {
-		cx.st.dirty = true;
 		let now = cx.ui.now;
 		cx.ui.wake_at(now);
 	}
@@ -730,7 +752,10 @@ pub(crate) fn reveal_hit<A: HasUi>(
 ) -> Option<(NodeId, usize)> {
 	let s = m.state::<CodeState>();
 	let byte = query.find_in(&s.text).nth(nth)?.start;
-	let index = s.ranges.partition_point(|range| range.start <= byte).saturating_sub(1);
+	let index = s
+		.ranges
+		.partition_point(|range| range.start <= byte)
+		.saturating_sub(1);
 	let dom = s.dom?;
 	s.hit_line = Some(index);
 	s.sync_rows(cx.ui, dom, index.saturating_sub(3)..(index + 48).min(s.lines.len()));
@@ -741,7 +766,11 @@ pub(crate) fn reveal_hit<A: HasUi>(
 
 /// Releases a find-only source row; normal viewport fitting resumes.
 pub(crate) fn clear_hit(m: &mut Mounted) {
-	if let Some(s) = m.state.as_mut().and_then(|state| state.downcast_mut::<CodeState>()) {
+	if let Some(s) = m
+		.state
+		.as_mut()
+		.and_then(|state| state.downcast_mut::<CodeState>())
+	{
 		s.hit_line = None;
 	}
 }
@@ -754,7 +783,9 @@ fn code_window(
 	len: usize,
 	over: usize,
 ) -> Range<usize> {
-	let Some((top, bottom)) = bounds else { return 0..len };
+	let Some((top, bottom)) = bounds else {
+		return 0..len;
+	};
 	if bottom <= top {
 		return 0..0;
 	}

@@ -57,6 +57,7 @@
 
 pub mod clock;
 pub mod find;
+mod flow;
 pub mod fold;
 pub mod icons;
 pub mod kinds;
@@ -66,7 +67,6 @@ pub mod text;
 pub mod thoughts;
 pub mod tokens;
 pub mod view;
-mod flow;
 mod virtualize;
 
 pub use self::{

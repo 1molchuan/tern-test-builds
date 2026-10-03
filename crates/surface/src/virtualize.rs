@@ -2,13 +2,14 @@
 
 use std::ops::Range;
 
-/// Cached extents and prefix positions; measurements update the index once per fit.
+/// Cached extents and prefix positions; measurements update the index once per
+/// fit.
 #[derive(Default)]
 pub(crate) struct Window {
 	heights: Vec<f32>,
-	prefix: Vec<f32>,
-	gap: f32,
-	dirty: bool,
+	prefix:  Vec<f32>,
+	gap:     f32,
+	dirty:   bool,
 }
 
 /// Mounted indices and the space replacing omitted content.
@@ -28,6 +29,11 @@ impl Window {
 			self.heights.resize(len, 0.0);
 			self.dirty = true;
 		}
+	}
+
+	/// An item's estimated or measured height in window pixels.
+	pub fn height(&self, index: usize) -> f32 {
+		self.heights[index]
 	}
 
 	/// Sets an estimated or measured border-box height in window pixels.
@@ -80,7 +86,8 @@ impl Window {
 		self.prefix[index]
 	}
 
-	/// Selects intersecting items, without mounting overscan for an invisible interval.
+	/// Selects intersecting items, without mounting overscan for an invisible
+	/// interval.
 	pub fn slice(&mut self, bounds: (f32, f32), over: f32) -> Slice {
 		self.index();
 		let total = self.prefix.last().copied().unwrap_or(0.0);
@@ -92,12 +99,40 @@ impl Window {
 			let edge = if end < total { end - self.gap } else { end };
 			edge < bounds.0 - over
 		});
-		let end = self.prefix[..len]
-			.partition_point(|&top| top <= bounds.1 + over);
-		let range = start.min(end)..end;
+		let end = self.prefix[..len].partition_point(|&top| top <= bounds.1 + over);
+		self.span(start.min(end)..end)
+	}
+
+	/// [`Self::slice`], keeping the items mounted (`held`) while they still
+	/// cover it and reach no further than three overscans: a viewport moving
+	/// a little (as a scroll anchor corrects it) then mounts and unmounts
+	/// nothing at the window's edges, where items settling to new heights
+	/// would move it again.
+	pub fn slice_holding(&mut self, bounds: (f32, f32), over: f32, held: Range<usize>) -> Slice {
+		let need = self.slice(bounds, over);
+		if held.is_empty() || need.range.is_empty() || held.end > self.heights.len() {
+			return need;
+		}
+		let hold = self.slice(bounds, over * 3.0).range;
+		let covers = held.start <= need.range.start && need.range.end <= held.end;
+		if covers && hold.start <= held.start && held.end <= hold.end {
+			return self.span(held);
+		}
+		need
+	}
+
+	/// `range` mounted, with the space of the items around it.
+	fn span(&mut self, range: Range<usize>) -> Slice {
+		self.index();
+		let total = self.prefix.last().copied().unwrap_or(0.0);
 		let occupied = !range.is_empty();
 		let above = (self.prefix[range.start]
-			- if occupied && range.start > 0 { self.gap } else { 0.0 }).max(0.0);
+			- if occupied && range.start > 0 {
+				self.gap
+			} else {
+				0.0
+			})
+		.max(0.0);
 		let below = (total - self.prefix[range.end]).max(0.0);
 		Slice { range, above, below }
 	}
