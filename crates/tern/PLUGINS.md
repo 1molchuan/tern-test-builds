@@ -202,7 +202,7 @@ A plugin block is a pane whose program is Lua, living in the daemon's pane table
 - `cx:blob(bytes, mime) -> id`: store bytes for an `image` node's `blob` prop.
 - `cx:toast(level, text, sub?)` (`"success" | "info" | "error"`), `cx:open(target)` (path or URL; goes through the window's `route.link`, then `route.open` with origin `link`), `cx:copy(text)`: effects in the windows showing the pane.
 
-An `init` error ends the block with the error text shown and exit status 1. A block that fails to start toasts "Could not start the shell" (`no block type K on this host`) through the daemon, and "Could not start the block" without one.
+An `init` error ends the block with the error text shown and exit status 1. A block that fails to start (`no block type K on this host`) toasts "Could not start the block", through the daemon or without one, and its pane shows the same card.
 
 #### Lenses: `tern.lens.define(id, def)`
 

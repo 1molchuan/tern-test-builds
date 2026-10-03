@@ -183,8 +183,8 @@ enum Card {
 	None,
 	/// The program exited with a status.
 	Exited(i32, String),
-	/// The program could not start.
-	Error(String),
+	/// The program could not start (why; whether it is a plugin block).
+	Error(String, bool),
 }
 
 /// One mounted pane.
@@ -1942,7 +1942,7 @@ fn sync_head(
 /// Syncs a pane's exit or error card.
 fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane) {
 	let card = match (&pane.error, pane.exited) {
-		(Some(error), _) => Card::Error(error.clone()),
+		(Some(error), _) => Card::Error(error.clone(), pane.plugin.is_some()),
 		(None, Some(status)) => Card::Exited(status, display_path(&pane.cwd)),
 		(None, None) => Card::None,
 	};
@@ -1958,7 +1958,11 @@ fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane) {
 			return;
 		},
 		Card::Exited(status, cwd) => (format!("Shell exited with {status}"), cwd.clone(), "Restart"),
-		Card::Error(error) => (String::from("Could not start the shell"), error.clone(), "Retry"),
+		Card::Error(error, block) => (
+			format!("Could not start the {}", if *block { "block" } else { "shell" }),
+			error.clone(),
+			"Retry",
+		),
 	};
 	ui!(ui, view.card =>
 		<div class="tn-card" role="alert">
