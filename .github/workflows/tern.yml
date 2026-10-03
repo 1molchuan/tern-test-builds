@@ -92,12 +92,18 @@ jobs:
            run: git lfs pull --include "assets/**,crates/**"
 
          # LLVM (clang, ld64.lld, lld-link, llvm-rc) for both; the macOS
-         # disk image's tools.
+         # disk image's tools. Windows legs put LLVM 20 first on PATH: the
+         # MSVC STL cargo-xwin fetches, which Luau (mlua-sys) compiles
+         # against, rejects the Clang 18 Ubuntu 24.04 ships as `clang`.
          - name: Install the cross toolchains
            if: startsWith(matrix.target, 'macos-') || startsWith(matrix.target, 'windows-')
            run: |
               sudo apt-get update
               sudo apt-get install -y clang lld llvm cmake zlib1g-dev libbz2-dev hfsprogs zip unzip
+              if [[ ${{ matrix.target }} == windows-* ]]; then
+                 sudo apt-get install -y clang-20 lld-20 llvm-20
+                 echo /usr/lib/llvm-20/bin >>"$GITHUB_PATH"
+              fi
 
          # The pinned nightly, components and targets of rust-toolchain.toml
          # (Linux legs install it inside their container).

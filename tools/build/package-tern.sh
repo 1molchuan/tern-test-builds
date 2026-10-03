@@ -16,7 +16,8 @@
 #            with hfsprogs' mkfs.hfsplus write the disk image
 #   Windows  cargo-xwin, which fetches the MSVC CRT and Windows SDK and
 #            compiles with clang-cl, links with lld-link and compiles the
-#            icon resource with llvm-rc
+#            icon resource with llvm-rc; the MSVC STL it fetches, which
+#            Luau (mlua-sys) compiles against, needs Clang 19 or newer
 #   glibc    on AlmaLinux 8, so the binary needs no glibc newer than its
 #            2.28 (RHEL, Oracle and Rocky Linux 8, Debian 10 and later): off
 #            AlmaLinux the script reruns itself in an almalinux:8 container
