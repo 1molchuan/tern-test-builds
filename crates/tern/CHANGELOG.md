@@ -8,35 +8,35 @@ and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
 note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
-## Unreleased
+## 0.3.1
 
 ### Added
 
-- Added support for a JSON-based browser automation protocol, allowing tools like omp's browser tool to open pages and interact with Tern blocks natively
-- Added a Scrollback setting (Settings › Terminal › Scrolling; `scrollback_lines` in settings.json, 200,000 lines by default): how many lines each pane keeps. A change applies to running panes at once, so lowering it trims a long-running pane's scrollback without closing it
+- Added a Scrollback setting (Settings › Terminal › Scrolling, `scrollback_lines` in settings.json, 200,000 lines by default) for how many lines each pane keeps; a change applies to running panes at once
 
 ### Changed
 
-- omp's welcome is now a quiet splash instead of a colorful card: the omp mark beside its wordmark and version, then the greeting and a tip that fades away after a few seconds. The mark draws itself in omp's colors and settles in your theme's text color. Needs an omp that sends the new welcome; an older omp's card shows unstyled
-- Tern is about 20 MB smaller on disk: its builds no longer carry their symbol tables
-- Windows and session daemons of different Tern builds now work together: the daemon no longer has to be replaced after every update, Tern offers to restart it instead
-- Panes' saved screens and scrollback, Files panes, screen sharing and remote sign-in now keep working between Tern builds of different versions
-- Windows bring back a pane's long scrollback faster when they attach to the session daemon, and the daemon's own saves restore it faster too: only the scrollback pages with a shell prompt on them are unpacked now, so 100,000 lines of build output come back in about a tenth of a millisecond instead of 20 milliseconds
-- omp's browser tool talks to Tern in plain JSON, so it keeps opening its pages in Tern whichever versions of Tern and omp you run. Needs an omp released after this Tern; an older one uses its own Chromium
-- Restarting the session daemon to finish an update keeps every program running on macOS and Linux: the daemon becomes the new Tern in place and hands its panes over with their screens and scrollback, so omp sessions, builds and editors carry on instead of ending and coming back as shells. The daemon running when this update arrives predates it, so that one restart still restores panes the old way
+- Made updating Tern keep your programs running on macOS and Linux: restarting the session daemon hands its panes to the new version in place, so omp sessions, builds and editors carry on with their screens and scrollback (the first restart after installing this update still restores panes the old way)
+- Made Tern work with a session daemon from another Tern version: panes with their screens and scrollback, Files panes, screen sharing and remote sign-in keep working after an update, and Tern offers to restart the daemon instead of having to replace it
+- Restyled omp's welcome as a quiet splash: the omp mark beside its wordmark and version, and a tip that fades after a few seconds (needs a recent omp; an older omp's card shows unstyled)
+- Made omp's browser tool open its pages in Tern whichever versions of Tern and omp you run (needs a recent omp; an older one uses its own Chromium)
+- Made Tern about 20 MB smaller on disk
 
 ### Fixed
 
-- Fixed Korean, Chinese and Japanese characters drawn narrower than the two cells each takes with the default font, so a line of them ended early and the cursor sat far to the right of the text: every wide character is now centered in its two cells, decomposed Hangul (as macOS file names spell it) included
-- Fixed the session daemon's memory climbing by hundreds of megabytes during heavy output and staying there: its periodic crash-recovery save unpacked the whole scrollback only to keep its newest 2 MB. Find in scrollback no longer unpacks the whole scrollback and holds it in memory either, and Clear (⇧⌘K) and programs' clear-scrollback (`ESC[3J`) now give the scrollback's storage back instead of keeping it for reuse
-- Fixed resizing a pane with a long scrollback taking close to a gigabyte of memory at once, in the window and the session daemon alike: rewrapping the scrollback to the new width unpacked all of it. It now rewraps a page at a time, so a resize costs a few megabytes and is about a quarter faster. Making a pane narrower also no longer leaves it holding more lines than the Scrollback setting allows (twice as many and more, for good)
-- Fixed ⌘⌫, ⌘← and ⌘→ doing nothing in programs that turn on the kitty keyboard protocol (agent CLIs and other TUIs): they now always delete to the line's start and go to its start and end, as at the shell prompt. They are ordinary keybinds now (Settings › Keyboard), so `"cmd+backspace": "unbind"` hands the ⌘ chord itself to such a program
-- Fixed IME composition (Korean, Japanese, Chinese input) showing in a separate bordered box over the line: the text being composed is now drawn inline at the cursor, underlined, in the terminal's font and colors, covering only the cells it takes, with the cursor after it and the candidate window beside it
-- Fixed Tern on Windows drawing every frame on the CPU, slow and busy, on machines whose display driver has no Direct3D 12 (VMware and other VMs, older GPUs): it now renders on the GPU through the driver's Vulkan or OpenGL 4.3, without the window's translucency and material there. Settings › Advanced › Rendering names the graphics API in use
-- Fixed updating Tern opening onto blank panes running in the window: the new session daemon was started while the old one was still saving its sessions, found it still there and quit. Tern now waits for the old daemon to finish, so the update comes back with your sessions
-- Fixed panes restored after an update or a daemon restart coming back without the omp session that ran in them: its transcript and the line that started it vanished, along with the output of a command still running, and what did come back vanished at the new shell's first prompt. They now stay in the pane's scrollback
-- Fixed an omp you started yourself in a shell pane staying gone when the session daemon is restored (after a crash, replacing an older daemon, or a restart that can't keep programs running): the restored shell now runs `omp --resume` on that session at its first prompt, as agent panes already resumed theirs. An omp you had quit stays quit
-- Fixed a Tern started from a terminal in one of the session daemon's panes quitting the moment it replaced or restarted that daemon, leaving no Tern with the sessions: it now outlives the pane it was started from
+- Fixed updating Tern sometimes opening onto blank panes instead of your sessions
+- Fixed panes restored after an update or a daemon restart losing the omp transcript, the command that started it and the output of a command still running
+- Fixed an omp you started yourself in a shell pane not coming back when the session daemon is restored (after a crash or a restart that can't keep programs running): the shell now runs `omp --resume` on that session, while an omp you had quit stays quit
+- Fixed a Tern started from one of its own panes quitting when it replaced or restarted the session daemon, leaving no window with your sessions
+- Fixed the session daemon's memory climbing by hundreds of megabytes during heavy output and staying there; Find in scrollback also uses far less memory, and Clear (⇧⌘K) and programs that clear the scrollback now free it
+- Fixed resizing a pane with a long scrollback briefly using close to a gigabyte of memory, and narrowed panes keeping more lines than the Scrollback setting allows
+- Fixed Tern on Windows drawing on the CPU, slow and busy, when the graphics driver has no Direct3D 12 (VMs, older GPUs): it now uses the GPU through Vulkan or OpenGL, without window translucency, and Settings › Advanced › Rendering shows which is in use
+- Fixed right-click menus in the Files pane and file blocks, and ⋯ menus, showing nothing on Linux
+- Fixed ⌘⌫, ⌘← and ⌘→ doing nothing in programs that use the kitty keyboard protocol (agent CLIs, other TUIs): they now delete to the line's start and move to its start and end; `"cmd+backspace": "unbind"` in `keybinds` sends the chord to the program instead
+- Fixed IME composition (Korean, Japanese, Chinese) showing in a separate box over the line: the text being composed now shows underlined at the cursor, in the terminal's font
+- Fixed Korean, Chinese and Japanese characters drawn narrower than their two cells with the default font, so lines ended early and the cursor sat past the text
+- Fixed PowerShell on Windows drawing its prompt a row too low after omp exited, with typed text echoing on the row above
+- Fixed omp's plan review not scrolling to a section picked in its Contents or reached with ↑ and ↓
 
 ## 0.3.0
 
