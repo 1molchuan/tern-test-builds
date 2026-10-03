@@ -327,6 +327,32 @@ fn media_query_follows_viewport() {
 }
 
 #[test]
+fn accessibility_media_preferences_recascade_in_both_directions() {
+	let mut doc = doc_with(
+		".a{width:10px;height:10px}
+		 @media (prefers-reduced-transparency:reduce){.a{width:20px}}
+		 @media (prefers-reduced-transparency:no-preference){.a{width:12px}}
+		 @media (prefers-contrast:more){.a{height:30px}}
+		 @media (prefers-contrast:no-preference){.a{height:14px}}",
+	);
+	let body = doc.body();
+	let node = el(&mut doc, body, Tag::Div, "a");
+	let current = style(&mut doc, node);
+	assert_eq!(px(&current, Property::Width), 12.0);
+	assert_eq!(px(&current, Property::Height), 14.0);
+	doc.set_reduced_transparency(true);
+	doc.set_increased_contrast(true);
+	let current = style(&mut doc, node);
+	assert_eq!(px(&current, Property::Width), 20.0);
+	assert_eq!(px(&current, Property::Height), 30.0);
+	doc.set_reduced_transparency(false);
+	doc.set_increased_contrast(false);
+	let current = style(&mut doc, node);
+	assert_eq!(px(&current, Property::Width), 12.0);
+	assert_eq!(px(&current, Property::Height), 14.0);
+}
+
+#[test]
 fn resize_recascades_only_viewport_readers() {
 	let mut doc = doc_with(
 		".w{width:50vw} .v{--g:10vh} .u{margin-left:var(--g)} .f{width:10px}

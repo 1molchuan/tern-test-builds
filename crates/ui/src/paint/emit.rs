@@ -42,65 +42,73 @@ const CULL_SLACK: f32 = 2.0;
 /// Scene writer for one build.
 pub struct Emitter<'a> {
 	/// The document (read-only while painting).
-	pub doc:       &'a Document,
+	pub doc:            &'a Document,
 	/// Output display list.
-	pub scene:     &'a mut gfx::Scene,
+	pub scene:          &'a mut gfx::Scene,
 	/// Fonts (taken out of the document for the build).
-	pub fonts:     &'a mut txt::FontSystem,
+	pub fonts:          &'a mut txt::FontSystem,
 	/// GPU for uploads.
-	pub gpu:       &'a gfx::Gpu,
+	pub gpu:            &'a gfx::Gpu,
 	/// Renderer for uploads.
-	pub renderer:  &'a mut gfx::Renderer,
+	pub renderer:       &'a mut gfx::Renderer,
 	/// SVG image cache.
-	pub svgs:      &'a mut SvgCache,
+	pub svgs:           &'a mut SvgCache,
 	/// Vector mask cache for painters.
-	pub masks:     &'a mut super::MaskCache,
+	pub masks:          &'a mut super::MaskCache,
 	/// Layer ink bounds by node: `(generation, local rect)`.
-	pub ink:       &'a mut FxHashMap<NodeId, (u64, gfx::Rect)>,
+	pub ink:            &'a mut FxHashMap<NodeId, (u64, gfx::Rect)>,
 	/// SVG `text` boxes in user space, measured while painting.
-	pub texts:     &'a mut FxHashMap<NodeId, gfx::Rect>,
+	pub texts:          &'a mut FxHashMap<NodeId, gfx::Rect>,
 	/// Reused glyph buffer.
-	pub glyphs:    &'a mut Vec<gfx::GlyphInstance>,
+	pub glyphs:         &'a mut Vec<gfx::GlyphInstance>,
 	/// Raster scales of layer roots at the last build: `(ideal, used)`.
-	raster:        &'a mut FxHashMap<NodeId, super::Raster>,
+	raster:             &'a mut FxHashMap<NodeId, super::Raster>,
 	/// Texels per CSS px of the current layer's raster (the device scale at
 	/// the root): glyph sizes and pixel snapping follow it.
-	pub scale:     f32,
+	pub scale:          f32,
 	/// Raster translation of the current layer (texel fractions): local `x`
 	/// lands on texel `x·scale + offset`; see [`gfx::Layer::raster_offset`].
-	pub offset:    [f32; 2],
+	pub offset:         [f32; 2],
 	/// Device scale.
-	device:        f32,
+	device:             f32,
 	/// Document time.
-	pub now:       f64,
+	pub now:            f64,
 	/// Build counter.
-	pub frame:     u64,
+	pub frame:          u64,
 	/// Nodes whose painting depends on time (repaint next build).
-	pub timed:     &'a mut Vec<NodeId>,
+	pub timed:          &'a mut Vec<NodeId>,
 	/// Whether something asked for another frame.
-	pub animating: bool,
+	pub animating:      bool,
 	/// Snapping origin of the item being painted ([`super::order::Geo::snap`]).
-	pub snap:      [f32; 2],
+	pub snap:           [f32; 2],
 	/// The element whose background paints the canvas
 	/// ([`super::canvas_source`]).
-	canvas:        NodeId,
+	canvas:             NodeId,
 	/// Clip bookkeeping, reused across builds.
-	clips:         &'a mut Clips,
+	clips:              &'a mut Clips,
 	/// Where the current layer's clips start in [`Clips::active`].
-	start:         usize,
+	start:              usize,
 	/// Clip chain at the current layer's boundary.
-	base:          u32,
+	base:               u32,
 	/// The clip chain the current layer's pushed clips were last synced to
 	/// ([`Self::sync`]), when still known.
-	synced:        Option<u32>,
+	synced:             Option<u32>,
 	/// Whether boxes outside the clips are culled (tests turn it off).
-	cull:          bool,
+	cull:               bool,
 	/// Whether the document has a selection: its highlights may paint
 	/// where the text does not, so no paragraph is culled whole.
-	pub selecting: bool,
+	pub selecting:      bool,
+	/// Restricts inline runs/decorations to this subtree during capture.
+	pub capture_root:   Option<NodeId>,
+	/// Mirror sources omit ancestor effects/clips (the destination applies
+	/// them).
+	capture_local:      bool,
+	capture_viewport:   Option<gfx::Rect>,
+	/// Ancestor clip-chain entries omitted while producing a local source.
+	capture_omit_clips: Vec<u32>,
 	/// Bounds of the clips pushed in the current layer with the space they
 	/// are in ([`clip_bounds`]); `None` when it pushed none.
-	view:          Option<(gfx::Rect, u32)>,
+	view:               Option<(gfx::Rect, u32)>,
 }
 
 /// Clip bookkeeping of an [`Emitter`], kept in [`Caches`] so a build
@@ -160,18 +168,97 @@ impl<'a> Emitter<'a> {
 			synced: None,
 			cull,
 			selecting: crate::input::Bounds::new(doc).is_some(),
+			capture_root: None,
+			capture_local: false,
+			capture_viewport: None,
+			capture_omit_clips: Vec::new(),
 			view: None,
 		}
 	}
 
 	/// Paints every item of `plan`.
 	pub fn run(&mut self, plan: &Plan) {
+		self.run_selected(plan, None);
+	}
+
+	/// Paints only `root` and its descendants. Ancestor effect layers and
+	/// clip chains remain, but their decorations and all siblings are absent.
+	pub fn subtree(&mut self, plan: &Plan, root: NodeId) {
+		self.run_selected(plan, Some(root));
+	}
+
+	/// Renders a source whose destination reapplies ancestor effects.
+	pub fn subtree_local(&mut self, plan: &Plan, root: NodeId, viewport: gfx::Rect) {
+		self.capture_local = true;
+		self.capture_viewport = Some(viewport);
+		self.run_selected(plan, Some(root));
+	}
+
+	fn run_selected(&mut self, plan: &Plan, root: Option<NodeId>) {
 		let _span = tracing::trace_span!("emit").entered();
+		self.capture_root = root;
+		let inline_owner = root.and_then(|node| super::capture_inline_owner(self.doc, node));
+		if self.capture_local
+			&& let Some(root) = root
+		{
+			let outer = plan
+				.items
+				.iter()
+				.find_map(|item| match *item {
+					Item::Push { node, geo, .. } | Item::Box { node, geo, .. } if node == root => {
+						Some(plan.geos[geo as usize].clip)
+					},
+					_ => None,
+				})
+				.unwrap_or(NO_CLIP);
+			let mut at = outer;
+			while at != NO_CLIP {
+				self.capture_omit_clips.push(at);
+				at = plan.clips[at as usize].parent;
+			}
+		}
+		if root.is_some_and(|root| root != self.doc.root()) {
+			// A body's propagated canvas background belongs to the body when
+			// it is captured independently, not to the excluded document root.
+			self.canvas = self.doc.root();
+		}
 		self.clips.active.clear();
 		self.clips.layers.clear();
 		let mut at = 0;
 		while let Some(&item) = plan.items.get(at) {
 			at += 1;
+			if let Some(root) = root {
+				match item {
+					Item::Push { node, .. }
+						if !self.doc.inclusive_ancestors(node).any(|n| n == root)
+							&& !self.doc.inclusive_ancestors(root).any(|n| n == node) =>
+					{
+						// Entire unrelated stacking context, including nested layers.
+						let mut depth = 1;
+						while depth > 0 {
+							match plan.items[at] {
+								Item::Push { .. } => depth += 1,
+								Item::Pop => depth -= 1,
+								_ => {},
+							}
+							at += 1;
+						}
+						continue;
+					},
+					Item::Box { node, .. }
+						if Some(node) != inline_owner
+							&& !self.doc.inclusive_ancestors(node).any(|n| n == root) =>
+					{
+						continue;
+					},
+					Item::Scrollbar { node, .. }
+						if !self.doc.inclusive_ancestors(node).any(|n| n == root) =>
+					{
+						continue;
+					},
+					_ => {},
+				}
+			}
 			match item {
 				Item::Push { node, geo, space } => {
 					let geo = plan.geos[geo as usize];
@@ -220,7 +307,9 @@ impl<'a> Emitter<'a> {
 						.view
 						.and_then(|(rect, space)| (space == geo.space).then_some(rect));
 					if let Some(v) = view
+						&& root.is_none()
 						&& !self.selecting
+						&& !crate::glyph_effect::affects_subtree(self.doc, node)
 						&& flow_extent(self.doc, node).is_some_and(|[top, bottom]| {
 							geo.origin[1] + bottom < v.y || v.bottom() < geo.origin[1] + top
 						}) {
@@ -253,7 +342,9 @@ impl<'a> Emitter<'a> {
 		chain.clear();
 		let mut at = target;
 		while at != self.base && at != NO_CLIP {
-			chain.push(at);
+			if !self.capture_omit_clips.contains(&at) {
+				chain.push(at);
+			}
 			at = plan.clips[at as usize].parent;
 		}
 		chain.reverse();
@@ -296,6 +387,24 @@ impl<'a> Emitter<'a> {
 		} else {
 			origin
 		};
+		if self.capture_local
+			&& self.capture_root.is_some_and(|root| {
+				root != node
+					&& doc
+						.inclusive_ancestors(root)
+						.any(|ancestor| ancestor == node)
+			}) {
+			let bounds = self
+				.capture_viewport
+				.expect("local capture has viewport bounds");
+			let inverse = geometry::to_viewport(doc, node).inverse();
+			let mut layer =
+				gfx::Layer::new(geometry::map_rect(&inverse, &bounds).translate(local[0], local[1]));
+			if let Some(transform) = transform {
+				layer.transform = transform;
+			}
+			return layer;
+		}
 		let border = geometry::snap_rect(gfx::Rect::new(local[0], local[1], w, h), self.snap);
 		let mask = background::layer_mask(style, w, h);
 		let bounds = if mask.is_some() {
@@ -308,22 +417,45 @@ impl<'a> Emitter<'a> {
 			layer.transform = m;
 		}
 		layer.opacity = convert::opacity(style);
-		let lens = |id: &str| super::lens_filter(doc, id);
-		convert::filters(
+		layer.shape = super::native::layer_shape(self, node, style, w, h);
+		super::native::filters(
+			self,
+			node,
 			style,
-			convert::filter_list(style, Property::Filter),
-			&lens,
+			Property::Filter,
+			w,
+			h,
+			layer.bounds,
 			&mut layer.filters,
 		);
+		if let Some(effects) = doc.paint.effects.get(&node) {
+			layer.filters.extend(effects.filters.iter().cloned());
+			if effects.shape.is_some() {
+				layer.shape.clone_from(&effects.shape);
+			}
+			for image in &effects.images {
+				self.scene.retain_image(image);
+			}
+		}
 		// A `visibility: hidden` element paints no backdrop (its visible
 		// descendants still take its filters, opacity and mask).
 		if !convert::hidden(style) {
-			convert::filters(
+			let backdrop_bounds = layer.shape.as_ref().map_or(border, gfx::ShapeSet::bounds);
+			super::native::filters(
+				self,
+				node,
 				style,
-				convert::filter_list(style, Property::BackdropFilter),
-				&lens,
+				Property::BackdropFilter,
+				w,
+				h,
+				backdrop_bounds,
 				&mut layer.backdrop,
 			);
+		}
+		if !convert::hidden(style)
+			&& let Some(effects) = doc.paint.effects.get(&node)
+		{
+			layer.backdrop.extend(effects.backdrop.iter().cloned());
 		}
 		if !layer.backdrop.is_empty() {
 			layer.backdrop_shape = Some((border, convert::radii(style, w, h)));
@@ -437,7 +569,7 @@ impl<'a> Emitter<'a> {
 		{
 			return *r;
 		}
-		let r = ink(self.doc, node);
+		let r = source_ink(self.doc, node);
 		self.ink.insert(node, (generation, r));
 		r
 	}
@@ -453,18 +585,51 @@ impl<'a> Emitter<'a> {
 		if look.hidden {
 			return;
 		}
+		if self.capture_root.is_some_and(|root| {
+			!doc
+				.inclusive_ancestors(node)
+				.any(|ancestor| ancestor == root)
+		}) {
+			// An inline-only capture uses its ancestor's paragraph item,
+			// never that ancestor's background, painter or other runs.
+			let g = BoxGeom::of(doc, node, origin, self.snap);
+			let axes = convert::overflow_clip(&n.style.computed);
+			let clipped = axes[0] || axes[1] || n.tag().is_some_and(crate::Tag::is_text_field);
+			if clipped {
+				let (rect, radii) = if axes[0] || axes[1] {
+					g.overflow_clip(axes)
+				} else {
+					(g.padding_box(), g.padding_radii())
+				};
+				self.scene.push_clip(rect, radii);
+			}
+			text::paint_inline(self, node, origin, &g, None);
+			if clipped {
+				self.scene.pop_clip();
+			}
+			return;
+		}
 		let source = self.canvas;
 		let propagated = source != doc.root();
 		let paints_canvas = node == doc.root() && propagated;
-		let has_inline = n.layout.inline.is_some() || !n.layout.anonymous.is_empty();
+		let has_inline = n.layout.inline.is_some()
+			|| !n.layout.anonymous.is_empty()
+			|| crate::glyph_effect::has_effects(doc, node);
 		let svg = n.tag() == Some(crate::Tag::Svg) && !n.children.is_empty();
-		let content = n.painter.is_some() || has_inline || svg;
+		let particles =
+			matches!(n.style.computed.get(Property::StencilParticles), Value::Particles(Some(_)));
+		let extension = doc.paint.extensions.contains(node);
+		let content = n.painter.is_some() || has_inline || svg || particles || extension;
 		if !(paints_canvas || look.decorated || look.outline || content || n.layout.symbol.is_some())
 		{
 			// Nothing of its own to paint.
 			return;
 		}
-		let cull = self.cull && cullable(doc, node, n);
+		let cull = self.cull
+			&& !particles
+			&& !crate::glyph_effect::affects_subtree(doc, node)
+			&& !doc.paint.has_effects(node)
+			&& cullable(doc, node, n);
 		let view = view.filter(|_| cull);
 		// Whether the box's decorations and outline may show.
 		let own = view.is_none_or(|v| {
@@ -515,6 +680,14 @@ impl<'a> Emitter<'a> {
 				let r = r.outset(self.slack());
 				inner = Some(view.map_or(r, |v| v.intersect(&r)));
 			}
+		}
+		if extension {
+			doc.paint
+				.extensions
+				.paint(node, self.scene, origin, g.padding_box(), g.padding_radii());
+		}
+		if particles {
+			crate::particles::paint_css(doc, self.scene, node, style, g.content_box());
 		}
 		if let Some(painter) = n.painter.as_ref().map(Rc::clone) {
 			let animate = Cell::new(false);
@@ -660,7 +833,11 @@ pub(super) fn flow_extent(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
 
 /// Computes [`flow_extent`].
 fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
-	if node == doc.root() || n.painter.is_some() {
+	if node == doc.root()
+		|| n.painter.is_some()
+		|| doc.paint.has_effects(node)
+		|| matches!(n.style.computed.get(Property::StencilParticles), Value::Particles(Some(_)))
+	{
 		return None;
 	}
 	let look = Look::of_node(n);
@@ -902,10 +1079,33 @@ fn paint_outline(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 		.border(rect, radii, [width; 4], [color; 4], [line; 4]);
 }
 
-/// Paint extent of `node`'s subtree in its border-box space: border box,
-/// outer shadows, outline, filter spill, inline content and non-clipped
-/// descendants (through their transforms).
+/// Paint extent of `node`'s subtree after its filters, in border-box space.
 pub fn ink(doc: &Document, node: NodeId) -> gfx::Rect {
+	let mut bounds = source_ink(doc, node);
+	let n = doc.node(node);
+	bounds =
+		super::native::filter_bounds(&n.style.computed, n.layout.width, n.layout.height, bounds);
+	let margin = doc
+		.paint
+		.effects
+		.get(&node)
+		.map_or(0.0, |e| gfx::filter_margin(&e.filters));
+	if margin > 0.0 {
+		bounds = bounds.outset(margin);
+	}
+	if let Some(effects) = doc.paint.effects.get(&node) {
+		for filter in &effects.filters {
+			if let gfx::Filter::SnapshotWarp { target, .. } = filter {
+				bounds = bounds.union(target);
+			}
+		}
+	}
+	bounds
+}
+
+/// Source raster extent before this node's filters. Child filter output is
+/// included; the renderer grows this node's output during filter planning.
+fn source_ink(doc: &Document, node: NodeId) -> gfx::Rect {
 	let n = doc.node(node);
 	let style = &*n.style.computed;
 	let l = &n.layout;
@@ -913,9 +1113,17 @@ pub fn ink(doc: &Document, node: NodeId) -> gfx::Rect {
 	if let Some((outset, ..)) = outline(style).filter(|(outset, ..)| *outset > 0.0) {
 		r = r.union(&gfx::Rect::new(0.0, 0.0, l.width, l.height).outset(outset));
 	}
-	let margin = convert::filter_margin(style);
-	if margin > 0.0 {
-		r = r.outset(margin);
+	if matches!(style.get(Property::StencilParticles), Value::Particles(Some(_))) {
+		let content = BoxGeom::of(doc, node, [0.0; 2], [0.0; 2]).content_box();
+		if let Some(particles) = crate::particles::css_ink_bounds(doc, node, style, content) {
+			r = r.union(&particles);
+		}
+	}
+	if let Some(shape) = super::native::source_bounds(style, l.width, l.height) {
+		r = r.union(&shape);
+	}
+	if let Some(shape) = doc.paint.effects.get(&node).and_then(|e| e.shape.as_ref()) {
+		r = r.union(&shape.bounds());
 	}
 	for inline in l.inline.iter().chain(&l.anonymous) {
 		let p = &inline.paragraph;
@@ -929,10 +1137,11 @@ pub fn ink(doc: &Document, node: NodeId) -> gfx::Rect {
 	}
 	let axes = convert::overflow_clip(style);
 	if axes[0] && axes[1] {
-		return r;
+		return crate::glyph_effect::capture_bounds(doc, node, r);
 	}
 	if n.tag() == Some(crate::Tag::Svg) {
-		return super::svg::ink(doc, node).map_or(r, |content| r.union(&content));
+		let r = super::svg::ink(doc, node).map_or(r, |content| r.union(&content));
+		return crate::glyph_effect::capture_bounds(doc, node, r);
 	}
 	let mut stack: smallvec::SmallVec<[NodeId; 16]> =
 		doc.children(node).iter().rev().copied().collect();
@@ -949,7 +1158,7 @@ pub fn ink(doc: &Document, node: NodeId) -> gfx::Rect {
 		let child = geometry::map_rect(&m, &ink(doc, c));
 		r = r.union(&child);
 	}
-	r
+	crate::glyph_effect::capture_bounds(doc, node, r)
 }
 
 /// Snaps a CSS px coordinate to the device pixel grid.

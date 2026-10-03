@@ -72,8 +72,18 @@ impl SvgCache {
 /// Decodes an SVG `data:` URL (percent-encoded or base64).
 fn decode_data_url(url: &str) -> Option<Vec<u8>> {
 	let rest = url.trim().strip_prefix("data:")?;
-	let (meta, data) = rest.split_once(',')?;
+	let (meta, _) = rest.split_once(',')?;
 	if !meta.to_ascii_lowercase().starts_with("image/svg+xml") {
+		return None;
+	}
+	decode_image_url(url)
+}
+
+/// Decodes an image data URL, sharing the SVG background decoder's escaping.
+pub(super) fn decode_image_url(url: &str) -> Option<Vec<u8>> {
+	let rest = url.trim().strip_prefix("data:")?;
+	let (meta, data) = rest.split_once(',')?;
+	if !meta.to_ascii_lowercase().starts_with("image/") {
 		return None;
 	}
 	let decoded = percent_decode(data);
@@ -146,7 +156,16 @@ fn base64(input: &[u8]) -> Option<Vec<u8>> {
 
 /// Rasterizes SVG bytes at `scale` device px per CSS px into premultiplied
 /// RGBA, with the intrinsic CSS size.
-fn rasterize(bytes: &[u8], scale: f32) -> Option<(gfx::ImageData, [f32; 2])> {
+pub(super) fn rasterize(bytes: &[u8], scale: f32) -> Option<(gfx::ImageData, [f32; 2])> {
+	rasterize_limited(bytes, scale, stencil_image::Limits::NONE)
+}
+
+/// The shared SVG raster path, with a preallocation bound for external masks.
+pub(super) fn rasterize_limited(
+	bytes: &[u8],
+	scale: f32,
+	limits: stencil_image::Limits,
+) -> Option<(gfx::ImageData, [f32; 2])> {
 	let _span = tracing::trace_span!("svg_raster", bytes = bytes.len()).entered();
 	let svg = stencil_image::svg::Svg::parse(bytes)
 		.map_err(|_| {
@@ -154,11 +173,16 @@ fn rasterize(bytes: &[u8], scale: f32) -> Option<(gfx::ImageData, [f32; 2])> {
 		})
 		.ok()?;
 	let size = svg.size();
+	if !limits
+		.allow((size[0] * scale).ceil().max(1.0) as u32, (size[1] * scale).ceil().max(1.0) as u32)
+	{
+		return None;
+	}
 	if let Some(data) = super::turbulence::rasterize(svg.tree(), scale) {
 		return Some((data, size));
 	}
 	let raster = svg
-		.rasterize(scale, None, stencil_image::Limits::NONE)
+		.rasterize(scale, None, limits)
 		.map_err(|_| {
 			tracing::debug!(bytes = bytes.len(), scale, "cannot rasterize SVG background");
 		})

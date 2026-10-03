@@ -28,7 +28,10 @@ const PRESET: [&str; 1] = ["id"];
 impl Default for Interner {
 	fn default() -> Self {
 		let strings: Vec<Rc<str>> = PRESET.iter().map(|&s| Rc::from(s)).collect();
-		let ids = (0..).zip(&strings).map(|(i, s)| (Rc::clone(s), i)).collect();
+		let ids = (0..)
+			.zip(&strings)
+			.map(|(i, s)| (Rc::clone(s), i))
+			.collect();
 		Self { ids, strings }
 	}
 }

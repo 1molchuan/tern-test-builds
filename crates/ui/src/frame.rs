@@ -87,6 +87,32 @@ impl Document {
 		}
 	}
 
+	/// Selects opaque material fallbacks and re-evaluates transparency media
+	/// queries.
+	pub fn set_reduced_transparency(&mut self, on: bool) {
+		if self.reduced_transparency != on {
+			self.reduced_transparency = on;
+			style::environment_changed(self);
+		}
+	}
+
+	/// Re-evaluates contrast media queries when the platform preference changes.
+	pub fn set_increased_contrast(&mut self, on: bool) {
+		if self.increased_contrast != on {
+			self.increased_contrast = on;
+			style::environment_changed(self);
+		}
+	}
+
+	/// Exposes the platform's request for non-color state cues to controls and
+	/// painters.
+	pub fn set_differentiate_without_color(&mut self, on: bool) {
+		if self.differentiate_without_color != on {
+			self.differentiate_without_color = on;
+			style::environment_changed(self);
+		}
+	}
+
 	/// Advances the document to `now_ms` and brings style and layout up to date.
 	/// Returns whether another frame is needed (animated values changing, or
 	/// the last paint asked for one: settling layer rasters, scrollbar fades,
@@ -95,8 +121,10 @@ impl Document {
 	pub fn update(&mut self, now_ms: f64) -> bool {
 		self.set_time(now_ms);
 		anim::tick(self);
+		crate::glyph_effect::tick(self);
 		let scrolling = input::tick(self);
 		self.flush();
+		crate::glyph_effect::css_tick(self);
 		// After the flush: a class change since the last frame starts its
 		// transitions and animations during this restyle.
 		let animating = self.animating();
@@ -104,6 +132,8 @@ impl Document {
 			self.wake_at(at);
 		}
 		animating
+			|| self.glyph_effects.active()
+			|| input::caret_fading(self)
 			|| scrolling
 			|| self.paint.animating
 			|| self.effect.active()
@@ -129,9 +159,11 @@ impl Document {
 			let span = tracing::trace_span!("layout", laid_out = tracing::field::Empty).entered();
 			let before = self.flush_times.laid_out;
 			layout::layout(self);
+			crate::glyph_effect::layout_changed(&mut self.glyph_effects);
 			span.record("laid_out", self.flush_times.laid_out - before);
 			self.flush_times.layout_ms += ms_since(start);
 		}
+		crate::follow::tick(self);
 	}
 
 	/// Whether style or layout work is pending: reading sizes or positions
@@ -140,7 +172,8 @@ impl Document {
 		self.styles.dirty || self.layout.dirty
 	}
 
-	/// Completed display-list builds; content preparers use this to defer invisible work.
+	/// Completed display-list builds; content preparers use this to defer
+	/// invisible work.
 	pub const fn painted_frames(&self) -> u64 {
 		self.paint.frame
 	}
@@ -150,7 +183,7 @@ impl Document {
 	/// transition plays (each frame draws its next step) or a capture waits
 	/// for the next paint. Drivers keep presenting the last frame while it
 	/// is false.
-	pub const fn needs_paint(&self) -> bool {
+	pub fn needs_paint(&self) -> bool {
 		self.paint.dirty
 			|| self.styles.dirty
 			|| self.layout.dirty
@@ -166,7 +199,6 @@ impl Document {
 	/// ([`crate::screenshot`]).
 	pub fn scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> &gfx::Scene {
 		self.prepare_images(renderer, gpu);
-		crate::effect::release(self, renderer);
 		paint::build(self, gpu, renderer);
 		crate::effect::end_scene(self, gpu, renderer);
 		crate::screenshot::end_scene(self, gpu, renderer);

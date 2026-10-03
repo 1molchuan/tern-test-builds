@@ -55,7 +55,9 @@ pub(super) fn resolve(
 		{
 			return hit.clone();
 		}
-		let parsed = css::parse_expanded(property, &text).ok().map(Expanded::from);
+		let parsed = css::parse_expanded(property, &text)
+			.ok()
+			.map(Expanded::from);
 		if memo.len >= CAPACITY {
 			memo.parsed.clear();
 			memo.len = 0;

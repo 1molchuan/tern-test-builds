@@ -293,7 +293,7 @@ pub(super) fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 	};
 	for &c in chain.iter().rev() {
 		let n = doc.node(c);
-		m *= local_transform(n, &n.style.computed, vp);
+		m *= local_transform(doc, c, &n.style.computed, vp);
 	}
 	let mut sc = Scratch::default();
 	let Some(bbox) = content_extent(doc, node, Affine2::IDENTITY, vp, false, &mut sc) else {
@@ -329,12 +329,19 @@ const fn renders(tag: Tag) -> bool {
 
 /// The element's own transform: CSS `transform` when set (about
 /// `transform-origin`, view-box reference), else the `transform` attribute.
-fn local_transform(n: &Node, style: &ComputedStyle, vp: [f32; 2]) -> Affine2 {
-	match geometry::transform(style, vp[0], vp[1]) {
-		Some(m) => Affine2::from_cols_array(&[
+fn local_transform(doc: &Document, node: NodeId, style: &ComputedStyle, vp: [f32; 2]) -> Affine2 {
+	let affine = |m: Mat4| {
+		Affine2::from_cols_array(&[
 			m.x_axis.x, m.x_axis.y, m.y_axis.x, m.y_axis.y, m.w_axis.x, m.w_axis.y,
-		]),
-		None => attrs::transform(n),
+		])
+	};
+	let authored = geometry::transform(style, vp[0], vp[1])
+		.map_or_else(|| attrs::transform(doc.node(node)), affine);
+	if matches!(style.get(Property::StencilFollow), Value::Follow(Some(_))) {
+		let origin = geometry::origin(style, Property::TransformOrigin, vp[0], vp[1]);
+		affine(doc.follow.transform(node, origin)) * authored
+	} else {
+		authored
 	}
 }
 
@@ -410,7 +417,7 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2, mask: Option<&
 	if convert::display_none(style) {
 		return;
 	}
-	let m = parent * local_transform(n, style, cx.vp);
+	let m = parent * local_transform(doc, node, style, cx.vp);
 	if m.matrix2.determinant().abs() < 1e-12 {
 		return;
 	}
@@ -418,10 +425,13 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2, mask: Option<&
 	if opacity <= 0.0 {
 		return;
 	}
-	let filtered = convert::has_filters(style, Property::Filter);
+	let filtered = convert::has_filters(style, Property::Filter)
+		|| convert::has_filters(style, Property::BackdropFilter);
 	let clipped = matches!(style.get(Property::ClipPath), Value::ClipInset(_));
 	// Glyphs and clips cannot rotate: such elements draw in their own space.
-	let space = !axis_aligned(&m) && (tag == Tag::Text || clipped);
+	let space = super::native::local_space(style)
+		|| convert::has_filters(style, Property::BackdropFilter)
+		|| (!axis_aligned(&m) && (tag == Tag::Text || clipped));
 	let inner = if space { Affine2::IDENTITY } else { m };
 	let shape = tag != Tag::G;
 	let count = u8::from(paints(style, Property::Fill))
@@ -429,7 +439,7 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2, mask: Option<&
 	let fold = !filtered && (opacity >= 1.0 || (shape && count <= 1));
 	let layer = space || !fold;
 	if layer {
-		let Some(bounds) = content_extent(doc, node, inner, cx.vp, true, &mut cx.sc) else {
+		let Some(bounds) = source_extent(doc, node, inner, cx.vp, true, &mut cx.sc) else {
 			return;
 		};
 		let mut l = gfx::Layer::new(to_rect(bounds).outset(1.0));
@@ -437,8 +447,33 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2, mask: Option<&
 			l.transform = mat4(&m);
 		}
 		l.opacity = opacity;
-		let lens = |id: &str| super::lens_filter(doc, id);
-		convert::filters(style, convert::filter_list(style, Property::Filter), &lens, &mut l.filters);
+		super::native::filters(
+			cx.e,
+			node,
+			style,
+			Property::Filter,
+			cx.vp[0],
+			cx.vp[1],
+			l.bounds,
+			&mut l.filters,
+		);
+		l.shape = super::native::layer_shape(cx.e, node, style, cx.vp[0], cx.vp[1]);
+		if !convert::hidden(style) {
+			let border = gfx::Rect::new(0.0, 0.0, cx.vp[0], cx.vp[1]);
+			super::native::filters(
+				cx.e,
+				node,
+				style,
+				Property::BackdropFilter,
+				cx.vp[0],
+				cx.vp[1],
+				border,
+				&mut l.backdrop,
+			);
+			if !l.backdrop.is_empty() {
+				l.backdrop_shape = Some((border, convert::radii(style, cx.vp[0], cx.vp[1])));
+			}
+		}
 		let k = scale_of(&inner);
 		for f in &mut l.filters {
 			match f {
@@ -602,12 +637,34 @@ fn node_extent(
 	if !renders(tag) || convert::display_none(&n.style.computed) {
 		return None;
 	}
-	let m = parent * local_transform(n, &n.style.computed, vp);
+	let m = parent * local_transform(doc, node, &n.style.computed, vp);
 	content_extent(doc, node, m, vp, ink, sc)
 }
 
-/// Extent of `node`'s content in the space `m` maps its user space to.
+/// Extent after this node's filters, conservatively mapped through user space.
 fn content_extent(
+	doc: &Document,
+	node: NodeId,
+	m: Affine2,
+	vp: [f32; 2],
+	ink: bool,
+	sc: &mut Scratch,
+) -> Option<[Vec2; 2]> {
+	let source = source_extent(doc, node, m, vp, ink, sc)?;
+	if !ink {
+		return Some(source);
+	}
+	let local = map_bounds(&m.inverse(), source);
+	let filtered =
+		super::native::filter_bounds(&doc.node(node).style.computed, vp[0], vp[1], to_rect(local));
+	Some(map_bounds(&m, [
+		Vec2::new(filtered.x, filtered.y),
+		Vec2::new(filtered.right(), filtered.bottom()),
+	]))
+}
+
+/// Content before this node's filters; descendant filter output is included.
+fn source_extent(
 	doc: &Document,
 	node: NodeId,
 	m: Affine2,
@@ -664,12 +721,12 @@ fn content_extent(
 			Some([b[0] - Vec2::splat(hw), b[1] + Vec2::splat(hw)])
 		},
 	}?;
-	let margin = if ink {
-		convert::filter_margin(style) * k
-	} else {
-		0.0
-	};
-	Some([out[0] - Vec2::splat(margin), out[1] + Vec2::splat(margin)])
+	if ink && let Some(shape) = super::native::source_bounds(style, vp[0], vp[1]) {
+		let shape =
+			map_bounds(&m, [Vec2::new(shape.x, shape.y), Vec2::new(shape.right(), shape.bottom())]);
+		return Some([out[0].min(shape[0]), out[1].max(shape[1])]);
+	}
+	Some(out)
 }
 
 /// Text origin, font size and a generous width estimate (without shaping)
@@ -1040,7 +1097,7 @@ fn raster_node(
 	if !renders(tag) || tag == Tag::Text || convert::display_none(style) {
 		return;
 	}
-	let m = parent * local_transform(n, style, vp);
+	let m = parent * local_transform(doc, node, style, vp);
 	let alpha = alpha * convert::opacity(style);
 	if tag == Tag::G {
 		for &c in &n.children {
@@ -1066,6 +1123,9 @@ fn raster_node(
 			gfx::Paint::Solid(c) => c,
 			gfx::Paint::Linear(g) => g.stops.last()?.color,
 			gfx::Paint::Radial(g) => g.stops.last()?.color,
+			gfx::Paint::ColorField(g) => g.anchors.last()?.color,
+			gfx::Paint::Mesh(g) => g.vertices.last()?.color,
+			gfx::Paint::Perimeter(g) => g.stops.last()?.color,
 		};
 		tiny_skia::Color::from_rgba(c.r(), c.g(), c.b(), c.a())
 	};
@@ -1574,7 +1634,7 @@ fn hit_node(
 	if !renders(tag) || convert::display_none(style) {
 		return None;
 	}
-	let m = parent * local_transform(n, style, vp);
+	let m = parent * local_transform(doc, node, style, vp);
 	if tag == Tag::G {
 		return n
 			.children

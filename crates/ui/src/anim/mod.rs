@@ -83,6 +83,18 @@ pub struct NodeAnim {
 }
 
 impl NodeAnim {
+	/// Samples retained effects at an alternate document time without
+	/// mutating playback state; used to replay CSS follow input on seek.
+	pub(crate) fn sample_at(
+		&self,
+		base: &ComputedStyle,
+		now: f64,
+		out: &mut Vec<(Property, Value)>,
+	) {
+		out.clear();
+		effect::sample(&self.effects, base, now, out);
+	}
+
 	/// The animated values applied over the base style, sorted by property.
 	pub fn overlay(&self) -> &[(Property, Value)] {
 		&self.overlay
@@ -188,6 +200,9 @@ impl Document {
 			}
 		}
 		self.seek_effect(ms);
+		crate::painter_animation::seek(self, ms);
+		crate::glyph_effect::seek(self, ms);
+		crate::follow::seek(self, ms);
 	}
 
 	/// Whether a running effect's value changes from one frame to the next:
@@ -195,7 +210,7 @@ impl Document {
 	/// still ask for a frame at their next change instead
 	/// ([`Document::update`] schedules it with [`Document::wake_at`]).
 	pub fn animating(&self) -> bool {
-		self.anim.next_change().is_some_and(|at| at <= self.now)
+		self.anim.next_change().is_some_and(|at| at <= self.now) || self.follow.active()
 	}
 }
 
@@ -450,7 +465,9 @@ pub(crate) fn start_revealed(doc: &mut Document) -> bool {
 			continue;
 		};
 		let styles = &doc.styles;
-		if update(&mut doc.nodes, &mut doc.anim, now, node, None, &base, |name| styles.keyframes(name)) {
+		if update(&mut doc.nodes, &mut doc.anim, now, node, None, &base, |name| {
+			styles.keyframes(name)
+		}) {
 			doc.mark_animated(node);
 			changed = true;
 		}

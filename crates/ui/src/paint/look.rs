@@ -83,6 +83,7 @@ impl Look {
 		let perspective = style.px_opt(Property::Perspective, 0.0).is_some();
 		let translucent = convert::opacity(style) < 1.0;
 		let mask = has_mask(style);
+		let shape = super::native::has_shape(style);
 		// `will-change` of what composites in a layer, and of `filter`.
 		let composites =
 			convert::will_change(style, &["transform", "translate", "rotate", "scale", "opacity"]);
@@ -93,15 +94,17 @@ impl Look {
 				|| transform
 				|| !convert::filter_list(style, Property::Filter).is_empty()
 				|| !convert::filter_list(style, Property::BackdropFilter).is_empty()
-				|| mask || style
-				.keyword(Property::MixBlendMode)
-				.is_some_and(|k| k != Keyword::Normal)
+				|| mask || shape
+				|| style
+					.keyword(Property::MixBlendMode)
+					.is_some_and(|k| k != Keyword::Normal)
 				|| style.is(Property::Isolation, Keyword::Isolate)
 				|| composites
 				|| convert::will_change(style, &["filter"])
 				|| clip_path
 				|| perspective;
-		let layer = translucent
+		let layer = shape
+			|| translucent
 			|| convert::has_filters(style, Property::Filter)
 			|| convert::has_filters(style, Property::BackdropFilter)
 			|| (mask && !background::is_ring_mask(style))
@@ -163,11 +166,12 @@ pub fn refresh(n: &mut Node) {
 	if n.is_text() {
 		return;
 	}
-	let NodePaint { style, look, .. } = &mut n.paint;
+	let NodePaint { style, look, native, .. } = &mut n.paint;
 	if !style
 		.as_ref()
 		.is_some_and(|s| Rc::ptr_eq(s, &n.style.computed))
 	{
+		native.borrow_mut().refresh(&n.style.computed);
 		*look = Look::of(&n.style.computed);
 		*style = Some(Rc::clone(&n.style.computed));
 	}
@@ -190,6 +194,7 @@ fn decorated(style: &ComputedStyle) -> bool {
 	];
 	!convert::shadows(style).is_empty()
 		|| super::has_background(style)
+		|| matches!(style.get(Property::StencilParticles), Value::Particles(Some(_)))
 		|| background::is_ring_mask(style)
 		|| SIDES.iter().any(|&(sp, cp)| {
 			!matches!(style.keyword(sp), Some(Keyword::None | Keyword::Hidden) | None)
@@ -202,6 +207,16 @@ fn decorated(style: &ComputedStyle) -> bool {
 /// paint, in whole CSS px: each shadow's offset plus its blur's reach
 /// (`1.5 × blur`, three sigmas) and spread, the outline's width and offset.
 fn spill(style: &ComputedStyle) -> u32 {
+	// These declarations can place content arbitrarily far from the box.
+	// Exact geometry is resolved by the emitter once layout dimensions exist.
+	if super::native::has_shape(style)
+		|| matches!(style.get(Property::StencilParticles), Value::Particles(Some(_)))
+		|| convert::filter_list(style, Property::Filter)
+			.iter()
+			.any(|f| matches!(f, crate::css::FilterFn::SnapshotWarp { .. }))
+	{
+		return u32::MAX;
+	}
 	let mut spill = super::emit::outline(style).map_or(0.0, |(outset, ..)| outset.max(0.0));
 	for s in convert::shadows(style).iter().filter(|s| !s.inset) {
 		let s = convert::shadow(style, s);

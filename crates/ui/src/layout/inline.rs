@@ -105,7 +105,10 @@ impl AnonBox {
 	/// Whether the items were built from `holder`, the holder's computed
 	/// style: else they style its text after an older one.
 	pub(super) fn built_from(&self, holder: &Rc<ComputedStyle>) -> bool {
-		self.holder_style.as_ref().is_some_and(|s| Rc::ptr_eq(s, holder))
+		self
+			.holder_style
+			.as_ref()
+			.is_some_and(|s| Rc::ptr_eq(s, holder))
 	}
 
 	/// Drops built items and cached layouts.

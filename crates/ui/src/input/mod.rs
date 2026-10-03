@@ -58,6 +58,7 @@
 
 mod assist;
 mod autoscroll;
+mod caret;
 pub(crate) mod dispatch;
 mod drag;
 pub mod edit;
@@ -84,6 +85,8 @@ mod touch;
 use std::collections::VecDeque;
 
 pub(crate) use assist::perform as perform_action;
+pub use caret::CaretAnimation;
+pub(crate) use caret::{caret_due, caret_fading, caret_opacity};
 pub use drag::{Blob, DragData, DragImage, DragKinds, DragOps, DragOut, DropOp};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
 pub use momentum::{FLING_DECAY, FLING_MIN, FLING_STOP, RUBBER_BAND, SPRING_RATE};
@@ -900,8 +903,10 @@ pub struct InputState {
 	/// A text field's caret moved or its value changed: bring it into view
 	/// after layout.
 	reveal:             bool,
-	/// Caret blink phase last painted.
-	blink_on:           bool,
+	/// Caret opacity last painted.
+	caret_alpha:        f32,
+	/// Caret cycle shared by painting and scheduling.
+	caret_animation:    CaretAnimation,
 	/// The host's timestamp of the input being handled (document time ms),
 	/// until [`Ui::handle_input`] returns.
 	time:               Option<f64>,
@@ -1186,9 +1191,6 @@ pub(crate) fn scroll_range(doc: &Document, node: NodeId) -> Option<([f32; 2], [b
 	scroll::scroller(doc, node).map(|s| (s.max, s.user))
 }
 
-/// Blink half-period of the text caret, ms.
-const CARET_BLINK_MS: f64 = 500.0;
-
 /// The color the focused field's caret paints in: `caret-color`, else the
 /// text color.
 pub(crate) fn caret_color(style: &crate::ComputedStyle) -> stencil_color::Rgba {
@@ -1196,24 +1198,6 @@ pub(crate) fn caret_color(style: &crate::ComputedStyle) -> stencil_color::Rgba {
 		crate::css::Value::Color(c) => *c,
 		_ => style.color(crate::css::Property::Color),
 	}
-}
-
-/// Document time (ms) the focused text field's caret blinks next: `None`
-/// without a focused field, in a window that is not key, or when the caret
-/// is hidden or transparent (a field that only takes keys, like a
-/// terminal's, has nothing to blink).
-pub(crate) fn caret_due(doc: &Document) -> Option<f64> {
-	let node = focus::focused_field(doc)?;
-	if doc.input.window_blurred || doc.input.caret_hidden {
-		return None;
-	}
-	let n = doc.node(node);
-	if caret_color(&n.style.computed).0[3] <= 0.0 {
-		return None;
-	}
-	let epoch = n.input.caret_epoch;
-	let phases = ((doc.now - epoch).max(0.0) / CARET_BLINK_MS).floor();
-	Some(phases.mul_add(CARET_BLINK_MS, epoch) + CARET_BLINK_MS)
 }
 
 /// Advances time-based input state (touch momentum and overscroll springs,
@@ -1234,6 +1218,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 	let smoothing = smooth::tick(doc);
 	let autoscrolling = autoscroll::tick(doc);
 	let fading = scroll::tick(doc);
+	let mut caret_fading = false;
 	if let Some(node) = focus::focused_field(doc) {
 		// A caret move or value change outside `handle_input` (script value,
 		// focus) is brought into view here.
@@ -1242,19 +1227,12 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 			doc.flush();
 		}
 		field::reveal(doc, node, follow);
-		if !doc.input.window_blurred {
-			let elapsed = (doc.now - doc.node(node).input.caret_epoch).max(0.0);
-			let on = ((elapsed / CARET_BLINK_MS) as u64).is_multiple_of(2);
-			if on != doc.input.blink_on {
-				doc.input.blink_on = on;
-				doc.mark_repaint(node);
-			}
-		}
+		caret_fading = caret::tick(doc, node);
 	} else if focus::edit_context(doc).is_none() {
 		// A focused edit context keeps the caret its app reported.
 		doc.input.caret = None;
 	}
-	moving || settling || smoothing || autoscrolling || fading
+	moving || settling || smoothing || autoscrolling || fading || caret_fading
 }
 
 /// Runs the document's due input timers — the long press of a held touch —

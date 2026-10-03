@@ -136,6 +136,7 @@ impl<A: 'static> Ui<A> {
 			|| !self.callbacks.finish.is_empty()
 			|| !self.callbacks.captured.is_empty()
 			|| !self.callbacks.shots.is_empty()
+			|| self.snapshot_callbacks.pending()
 	}
 }
 
@@ -192,6 +193,7 @@ pub fn run_callbacks<A: HasUi>(app: &mut A) -> bool {
 			f(app, image.clone());
 		}
 	}
+	crate::snapshot::run_callbacks(app);
 	crate::input::run_due(app, A::ui);
 	app.ui().has_callbacks()
 }

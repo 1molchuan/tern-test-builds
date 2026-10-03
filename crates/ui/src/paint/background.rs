@@ -107,14 +107,16 @@ fn geometry<'a>(
 			(radius[0] > 0.0 && radius[1] > 0.0)
 				.then_some((Geometry::Radial { center: [cx, cy], radius }, &g.stops[..]))
 		},
-		Image::None | Image::Url(_) => None,
+		Image::None | Image::Url(_) | Image::ColorField(_) | Image::Mesh(_) | Image::Perimeter(_) => {
+			None
+		},
 	}
 }
 
 /// Resolves stop positions to offsets along a gradient of length `len`
 /// (CSS Images 3 §3.4.3: missing ends are 0 / 1, positions never decrease,
 /// missing runs spread evenly).
-fn stops(list: &[ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec<gfx::Stop>) {
+pub(super) fn stops(list: &[ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec<gfx::Stop>) {
 	out.clear();
 	let cx = style.length_context(len);
 	let count = list.len();
@@ -169,6 +171,9 @@ fn stops(list: &[ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec<gfx:
 /// A gradient image as a paint over a `w`×`h` box (geometry relative to its
 /// top-left).
 pub fn gradient_paint(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> Option<gfx::Paint> {
+	if let Some(paint) = super::native::paint(image, w, h, style) {
+		return Some(paint);
+	}
 	let (geo, list) = geometry(image, w, h, style)?;
 	let mut out = Vec::with_capacity(list.len());
 	Some(match geo {
@@ -209,6 +214,19 @@ pub fn offset(paint: &mut gfx::Paint, dx: f32, dy: f32) {
 			g.end = [g.end[0] + dx, g.end[1] + dy];
 		},
 		gfx::Paint::Radial(g) => g.center = [g.center[0] + dx, g.center[1] + dy],
+		gfx::Paint::ColorField(g) => {
+			for a in std::sync::Arc::make_mut(&mut g.anchors) {
+				a.position[0] += dx;
+				a.position[1] += dy;
+			}
+		},
+		gfx::Paint::Mesh(g) => {
+			for v in std::sync::Arc::make_mut(&mut g.vertices) {
+				v.position[0] += dx;
+				v.position[1] += dy;
+			}
+		},
+		gfx::Paint::Perimeter(g) => g.rect = g.rect.translate(dx, dy),
 	}
 }
 
@@ -218,6 +236,9 @@ const fn set_tile(paint: &mut gfx::Paint, tile: gfx::Tile) {
 		gfx::Paint::Solid(_) => {},
 		gfx::Paint::Linear(g) => g.tile = Some(tile),
 		gfx::Paint::Radial(g) => g.tile = Some(tile),
+		gfx::Paint::ColorField(g) => g.tile = Some(tile),
+		gfx::Paint::Mesh(g) => g.tile = Some(tile),
+		gfx::Paint::Perimeter(g) => g.tile = Some(tile),
 	}
 }
 
@@ -326,6 +347,43 @@ fn tile_origin(
 	]
 }
 
+/// Resolves image size, position and per-axis repeat (including round/space)
+/// once for both box fills and background-clipped glyphs.
+fn tile_layout(
+	style: &ComputedStyle,
+	i: usize,
+	area: &gfx::Rect,
+	intrinsic: Option<[f32; 2]>,
+) -> Option<gfx::Tile> {
+	let mut size = tile_size(&size_at(style, i), area, intrinsic, style);
+	if size.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+		return None;
+	}
+	let modes = repeat_at(style, i);
+	let modes = [modes.x, modes.y];
+	let extent = [area.w, area.h];
+	for axis in 0..2 {
+		if modes[axis] == RepeatStyle::Round && extent[axis] > 0.0 {
+			size[axis] = extent[axis] / (extent[axis] / size[axis]).round().max(1.0);
+		}
+	}
+	let mut origin = tile_origin(&position_at(style, i), area, size, style);
+	let mut repeat = modes.map(|mode| mode != RepeatStyle::NoRepeat);
+	let mut spacing = [0.0; 2];
+	for axis in 0..2 {
+		if modes[axis] == RepeatStyle::Space {
+			let count = (extent[axis] / size[axis]).floor();
+			if count >= 2.0 {
+				spacing[axis] = (extent[axis] - count * size[axis]) / (count - 1.0);
+				origin[axis] = [area.x, area.y][axis];
+			} else {
+				repeat[axis] = false;
+			}
+		}
+	}
+	Some(gfx::Tile { origin, size, repeat, spacing })
+}
+
 /// Paints `background-color` and every image layer not clipped to text.
 pub fn paint_background(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 	let list = images(style, Property::BackgroundImage);
@@ -359,30 +417,27 @@ fn paint_layer(
 		return;
 	}
 	let (area, _) = g.area(keyword_at(style, Property::BackgroundOrigin, i, Keyword::PaddingBox));
-	let size = size_at(style, i);
-	let repeat = repeat_at(style, i);
-	let rep = [repeat.x != RepeatStyle::NoRepeat, repeat.y != RepeatStyle::NoRepeat];
 	if let Image::Url(url) = image {
 		let Some((id, intrinsic)) = e.svgs.get(url, e.scale, e.gpu, e.renderer, e.frame) else {
 			return;
 		};
-		let tile = tile_size(&size, &area, Some(intrinsic), style);
-		if tile[0] < 0.5 || tile[1] < 0.5 {
+		let Some(tile) = tile_layout(style, i, &area, Some(intrinsic)) else {
+			return;
+		};
+		if tile.size[0] < 0.5 || tile.size[1] < 0.5 {
 			return;
 		}
-		let at = tile_origin(&position_at(style, i), &area, tile, style);
-		paint_image_tiles(e, id, &clip, &clip_radii, at, tile, rep);
+		paint_image_tiles(e, id, &clip, &clip_radii, tile);
 		return;
 	}
-	let tile = tile_size(&size, &area, None, style);
-	if tile[0] <= 0.0 || tile[1] <= 0.0 {
-		return;
-	}
-	let at = tile_origin(&position_at(style, i), &area, tile, style);
-	let Some(mut paint) = gradient_paint(image, tile[0], tile[1], style) else {
+	let Some(mut tile) = tile_layout(style, i, &area, None) else {
 		return;
 	};
-	let tile_rect = gfx::Rect::new(at[0], at[1], tile[0], tile[1]);
+	let at = tile.origin;
+	let Some(mut paint) = gradient_paint(image, tile.size[0], tile.size[1], style) else {
+		return;
+	};
+	let tile_rect = gfx::Rect::new(at[0], at[1], tile.size[0], tile.size[1]);
 	let covers = tile_rect.x <= clip.x + 0.01
 		&& tile_rect.y <= clip.y + 0.01
 		&& tile_rect.right() >= clip.right() - 0.01
@@ -393,11 +448,11 @@ fn paint_layer(
 		return;
 	}
 	let mut rect = clip;
-	if !rep[0] {
+	if !tile.repeat[0] {
 		rect.x = tile_rect.x;
 		rect.w = tile_rect.w;
 	}
-	if !rep[1] {
+	if !tile.repeat[1] {
 		rect.y = tile_rect.y;
 		rect.h = tile_rect.h;
 	}
@@ -405,11 +460,8 @@ fn paint_layer(
 	if rect.is_empty() {
 		return;
 	}
-	if rep[0] || rep[1] {
-		set_tile(&mut paint, gfx::Tile { origin: [at[0] - rect.x, at[1] - rect.y], size: tile });
-	} else {
-		offset(&mut paint, at[0] - rect.x, at[1] - rect.y);
-	}
+	tile.origin = [at[0] - rect.x, at[1] - rect.y];
+	set_tile(&mut paint, tile);
 	if rect == clip {
 		e.scene.fill(rect, clip_radii, &paint);
 	} else if clip_radii.is_zero() {
@@ -427,11 +479,11 @@ fn paint_image_tiles(
 	id: gfx::ImageId,
 	clip: &gfx::Rect,
 	radii: &gfx::Radii,
-	at: [f32; 2],
-	[tw, th]: [f32; 2],
-	rep: [bool; 2],
+	tile: gfx::Tile,
 ) {
 	const MAX_TILES: usize = 4096;
+	let gfx::Tile { origin: at, size: [tw, th], repeat: rep, spacing } = tile;
+	let step = [tw + spacing[0], th + spacing[1]];
 	let first = |start: f32, lo: f32, step: f32, repeat: bool| {
 		if repeat {
 			start - ((start - lo) / step).ceil() * step
@@ -439,8 +491,8 @@ fn paint_image_tiles(
 			start
 		}
 	};
-	let x0 = first(at[0], clip.x, tw, rep[0]);
-	let y0 = first(at[1], clip.y, th, rep[1]);
+	let x0 = first(at[0], clip.x, step[0], rep[0]);
+	let y0 = first(at[1], clip.y, step[1], rep[1]);
 	let x_end = if rep[0] { clip.right() } else { x0 + tw };
 	let y_end = if rep[1] { clip.bottom() } else { y0 + th };
 	e.scene.push_clip(*clip, *radii);
@@ -455,9 +507,9 @@ fn paint_image_tiles(
 					.image(r, gfx::Radii::ZERO, id, 1.0, gfx::Sampling::Linear);
 				count += 1;
 			}
-			x += tw;
+			x += step[0];
 		}
-		y += th;
+		y += step[1];
 	}
 	e.scene.pop_clip();
 }
@@ -532,23 +584,13 @@ pub fn text_paint(style: &ComputedStyle, g: &BoxGeom) -> Option<gfx::Paint> {
 			continue;
 		}
 		let (area, _) = g.area(keyword_at(style, Property::BackgroundOrigin, i, Keyword::PaddingBox));
-		let tile = tile_size(&size_at(style, i), &area, None, style);
-		if tile[0] <= 0.0 || tile[1] <= 0.0 {
-			continue;
-		}
-		let at = tile_origin(&position_at(style, i), &area, tile, style);
-		let Some(mut paint) = gradient_paint(image, tile[0], tile[1], style) else {
+		let Some(tile) = tile_layout(style, i, &area, None) else {
 			continue;
 		};
-		let covers = at[0] <= area.x
-			&& at[1] <= area.y
-			&& at[0] + tile[0] >= area.right()
-			&& at[1] + tile[1] >= area.bottom();
-		if covers {
-			offset(&mut paint, at[0], at[1]);
-		} else {
-			set_tile(&mut paint, gfx::Tile { origin: at, size: tile });
-		}
+		let Some(mut paint) = gradient_paint(image, tile.size[0], tile.size[1], style) else {
+			continue;
+		};
+		set_tile(&mut paint, tile);
 		return Some(paint);
 	}
 	let bottom = list.len().max(1) - 1;

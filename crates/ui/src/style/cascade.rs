@@ -6,9 +6,9 @@ use std::rc::Rc;
 use smallvec::SmallVec;
 
 use super::{
-	ComputedStyle, InlineStyle, Longhands, Vars, for_each_longhand, has_longhand,
+	ComputedStyle, InlineStyle, Longhands, Vars, for_each_longhand,
 	groups::Values,
-	initial_style,
+	has_longhand, initial_style,
 	resolve::{Expanded, resolve},
 	sheet::{Matched, Origin},
 };
@@ -338,7 +338,10 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 						let (property, raw) = declared.unresolved[k];
 						resolve(property, raw, &vars, scheme)
 					});
-					match list.as_deref().and_then(|list| list.iter().find(|(q, _)| *q == p)) {
+					match list
+						.as_deref()
+						.and_then(|list| list.iter().find(|(q, _)| *q == p))
+					{
 						Some((_, Value::Wide(w))) => Err(*w),
 						Some((_, v)) => Ok(v.clone()),
 						None => Err(CssWide::Unset),
@@ -350,8 +353,9 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 					fresh[word] |= bit;
 					*values.get_mut(p) = value;
 				},
-				Err(w) if matches!(w, CssWide::Inherit)
-					|| (matches!(w, CssWide::Unset) && INHERITED[word] & bit != 0) =>
+				Err(w)
+					if matches!(w, CssWide::Inherit)
+						|| (matches!(w, CssWide::Unset) && INHERITED[word] & bit != 0) =>
 				{
 					inherited[word] |= bit;
 					values.copy(p, parent.get(p));
@@ -428,10 +432,8 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 			values.copy(width, initial.get(width));
 		}
 	}
-	let out_of_flow = matches!(
-		values.get(Property::Position),
-		Value::Keyword(Keyword::Absolute | Keyword::Fixed)
-	);
+	let out_of_flow =
+		matches!(values.get(Property::Position), Value::Keyword(Keyword::Absolute | Keyword::Fixed));
 	if (input.blockify || out_of_flow)
 		&& let Value::Keyword(k) = *values.get(Property::Display)
 	{
@@ -586,6 +588,16 @@ fn relative_weight(parent: f32, bolder: bool) -> f32 {
 fn absolutize(value: &mut Value, cx: &mut Units) {
 	match value {
 		Value::Length(l) => length(l, cx),
+		Value::LengthPair(list) => list.iter_mut().for_each(|l| length(l, cx)),
+		Value::Particles(Some(particles)) => particles.gravity *= cx.zoom,
+		Value::Rect(list) => list.iter_mut().for_each(|l| length(l, cx)),
+		Value::ShapeUnion(Some(union)) => {
+			length(&mut union.smoothness, cx);
+			for shape in &mut union.shapes {
+				shape.rect.iter_mut().for_each(|l| length(l, cx));
+				length(&mut shape.radius, cx);
+			}
+		},
 		Value::Radius(h, v) => {
 			length(h, cx);
 			length(v, cx);
@@ -614,6 +626,23 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 				match f {
 					FilterFn::Blur(l) => length(l, cx),
 					FilterFn::DropShadow(s) => shadow(s, cx),
+					FilterFn::AnalyticLens { band, strength, pre_blur } => {
+						length(band, cx);
+						strength.iter_mut().for_each(|l| length(l, cx));
+						length(pre_blur, cx);
+					},
+					FilterFn::Ripple { center, amplitude, speed, .. } => {
+						center.iter_mut().for_each(|l| length(l, cx));
+						length(amplitude, cx);
+						*speed *= cx.zoom;
+					},
+					FilterFn::VariableBlur { sigma, mask } => {
+						length(sigma, cx);
+						image(mask, cx);
+					},
+					FilterFn::SnapshotWarp { target, .. } => {
+						target.iter_mut().for_each(|l| length(l, cx))
+					},
 					_ => {},
 				}
 			}
@@ -737,6 +766,26 @@ fn image(image: &mut Image, cx: &mut Units) {
 			length(&mut g.position.x, cx);
 			length(&mut g.position.y, cx);
 			g.stops
+				.iter_mut()
+				.filter_map(|s| s.position.as_mut())
+				.for_each(|l| length(l, cx));
+		},
+		Image::ColorField(field) => {
+			for anchor in &mut field.anchors {
+				anchor.position.iter_mut().for_each(|l| length(l, cx));
+				length(&mut anchor.radius, cx);
+				anchor.amplitude.iter_mut().for_each(|l| length(l, cx));
+			}
+		},
+		Image::Mesh(mesh) => {
+			for vertex in &mut mesh.vertices {
+				vertex.position.iter_mut().for_each(|l| length(l, cx));
+			}
+		},
+		Image::Perimeter(perimeter) => {
+			length(&mut perimeter.radius, cx);
+			perimeter
+				.stops
 				.iter_mut()
 				.filter_map(|s| s.position.as_mut())
 				.for_each(|l| length(l, cx));

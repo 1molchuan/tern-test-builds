@@ -16,8 +16,10 @@ use std::{
 	cell::{Ref, RefCell},
 	cmp::Ordering,
 	ops::Range,
+	rc::Rc,
 };
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use stencil_color::Rgba;
 
@@ -30,7 +32,7 @@ use super::{
 use crate::{
 	ComputedStyle, Document, NodeId, Tag,
 	css::{Keyword, Property, Value},
-	gfx, input, layout, style, text,
+	gfx, glyph_effect, input, layout, style, text,
 };
 
 /// Paragraph geometry and inline ancestors retained while the IFC's content
@@ -98,6 +100,8 @@ struct ParagraphPaint {
 	runs:       Vec<RunPaint>,
 	/// Glyph instances of the baked runs, each run's contiguous.
 	glyphs:     Vec<gfx::GlyphInstance>,
+	/// Reused only by opted-in glyph effects; the static path never fills it.
+	effects:    Vec<gfx::GlyphEffect>,
 }
 
 /// A glyph run's baked instances in [`ParagraphPaint::glyphs`] and what
@@ -263,8 +267,6 @@ fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache
 	n.paint.inline.borrow()
 }
 
-/// Caret blink half-period (ms).
-const BLINK: f64 = 500.0;
 /// Diameter of a spelling mark's dots (CSS px).
 const SPELLING_DOT: f32 = 2.0;
 /// Distance between the starts of consecutive spelling dots (CSS px).
@@ -343,7 +345,11 @@ pub fn paint_inline(
 	{
 		paragraph(e, root, inline, info, baked, bx, by, g, view);
 	}
-	if is_field && let Some(inline) = &n.layout.inline {
+	glyph_effect::paint_exits(e, root, [bx, by]);
+	if is_field
+		&& e.capture_root.is_none()
+		&& let Some(inline) = &n.layout.inline
+	{
 		spelling_marks(e, root, inline, bx, by);
 		field_overlays(e, root, inline, bx, by);
 	}
@@ -353,7 +359,7 @@ pub fn paint_inline(
 /// border box is at `origin`, may paint inside `view`: some paragraph
 /// [`ParagraphInfo::shows`] in it, or the document has a selection.
 pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rect) -> bool {
-	if e.selecting {
+	if e.selecting || glyph_effect::affects_subtree(e.doc, root) {
 		return true;
 	}
 	let doc = e.doc;
@@ -374,6 +380,9 @@ pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rec
 /// [`ParagraphInfo::shows`] bounds. Empty (`top > bottom`) without lines,
 /// infinite when some bound is not finite.
 pub fn extent(doc: &Document, root: NodeId) -> [f32; 2] {
+	if glyph_effect::affects_subtree(doc, root) {
+		return [f32::NEG_INFINITY, f32::INFINITY];
+	}
 	let n = doc.node(root);
 	let cache = prepared(doc, root, true);
 	let mut out = [f32::INFINITY, f32::NEG_INFINITY];
@@ -477,6 +486,9 @@ fn paragraph(
 	if para.lines.is_empty() {
 		return;
 	}
+	// Effects may move glyphs in from outside the ordinary paragraph bounds.
+	// Scene clips still apply; only this coarse pre-effect culling is disabled.
+	let view = view.filter(|_| !glyph_effect::affects_subtree(e.doc, root));
 	let dx = bx + inline.origin[0];
 	let dy = by + inline.origin[1];
 	if let Some(v) = view
@@ -487,13 +499,18 @@ fn paragraph(
 	}
 	baked.prepare(inline);
 	decorate_inline(e, info, bx, by, view);
-	selections(e, root, inline, dx, dy);
+	if e
+		.capture_root
+		.is_none_or(|capture| e.doc.inclusive_ancestors(root).any(|id| id == capture))
+	{
+		selections(e, root, inline, dx, dy);
+	}
 	let doc = e.doc;
 	let (scale, [ox, oy], snap) = (e.scale, e.offset, e.snap);
 	// What baked glyph keys and x, and glyph y, depend on.
 	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
 	let y_at = [dy.to_bits(), snap[1].to_bits(), scale.to_bits(), oy.to_bits()];
-	let ParagraphPaint { spans, positional, line_runs, runs, glyphs, .. } = baked;
+	let ParagraphPaint { spans, positional, line_runs, runs, glyphs, effects, .. } = baked;
 	for li in info.lines(para, dy, view) {
 		let line = &para.lines[li];
 		let exact = dy + line.baseline;
@@ -504,6 +521,13 @@ fn paragraph(
 		for (ri, run) in line.runs.iter().enumerate() {
 			let si = run.span as usize;
 			if si >= spans.len() || run.glyphs.is_empty() {
+				continue;
+			}
+			if e.capture_root.is_some_and(|capture| {
+				!doc
+					.inclusive_ancestors(inline.spans[si])
+					.any(|id| id == capture)
+			}) {
 				continue;
 			}
 			if let Some(v) = view {
@@ -555,12 +579,25 @@ fn paragraph(
 				}
 				bake.y = Some(y_at);
 			}
-			if joined {
-				e.scene.extend_glyphs(out, paint);
+			if glyph_effect::run_effects(
+				doc,
+				root,
+				inline.spans[si],
+				run,
+				inline.origin,
+				line.baseline,
+				effects,
+			) {
+				e.scene.glyphs_effects(out, effects, paint);
+				joined = false;
 			} else {
-				e.scene.glyphs(out, paint);
+				if joined {
+					e.scene.extend_glyphs(out, paint);
+				} else {
+					e.scene.glyphs(out, paint);
+				}
+				joined = true;
 			}
-			joined = true;
 			if info.underline.is_some() || info.strike.is_some() {
 				let metrics = &info.metrics;
 				let thickness =
@@ -580,6 +617,127 @@ fn paragraph(
 			}
 		}
 	}
+}
+
+/// Captures shaped source clusters and resolved paints before text replacement.
+/// Raw font/glyph IDs are retained, not scale-specific atlas bitmaps.
+pub(crate) fn capture_glyphs(doc: &mut Document, target: NodeId) -> glyph_effect::Snapshot {
+	let anchor = if doc.node(target).layout.has_box {
+		target
+	} else {
+		layout::inline_layout(doc, target)
+			.map(|(owner, _)| owner)
+			.unwrap_or_else(|| {
+				doc.inclusive_ancestors(target)
+					.find(|&id| doc.node(id).layout.has_box)
+					.unwrap_or(target)
+			})
+	};
+	let mut holders = Vec::new();
+	let mut seen = FxHashSet::default();
+	if let Some((holder, _)) = layout::inline_layout(doc, target) {
+		holders.push(holder);
+		seen.insert(holder);
+	}
+	let mut stack = vec![target];
+	while let Some(id) = stack.pop() {
+		let node = doc.node(id);
+		if (node.layout.inline.is_some() || !node.layout.anonymous.is_empty()) && seen.insert(id) {
+			holders.push(id);
+		}
+		stack.extend(node.children.iter().rev().copied());
+	}
+	let mut snapshot =
+		glyph_effect::Snapshot { anchor, clusters: Vec::new(), lookup: FxHashMap::default(), len: 0 };
+	let mut fonts = std::mem::take(&mut doc.fonts);
+	for holder in holders {
+		let relative = glyph_effect::relative_origin(doc, holder, anchor);
+		let geom = BoxGeom::of(doc, holder, relative, [0.0; 2]);
+		let n = doc.node(holder);
+		for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
+			for line in &inline.paragraph.lines {
+				for run in &line.runs {
+					let Some(&span) = inline.spans.get(run.span as usize) else {
+						continue;
+					};
+					if !doc.inclusive_ancestors(span).any(|id| id == target) {
+						continue;
+					}
+					let info = resolve(
+						doc,
+						&mut fonts,
+						holder,
+						inline,
+						run.span as usize,
+						relative,
+						&geom,
+						[0.0; 2],
+					);
+					if info.hidden {
+						continue;
+					}
+					let Some(paint) = info.paint else {
+						continue;
+					};
+					let paint = Rc::new(paint);
+					let source = match &doc.node(span).kind {
+						crate::NodeKind::Text(value) => value.as_str(),
+						_ if doc.node(span).tag().is_some_and(Tag::is_text_field) => {
+							doc.node(span).input.value.as_str()
+						},
+						_ => "",
+					};
+					// Cluster IDs are source byte offsets, even when visual bidi
+					// order decreases. A sorted boundary list also includes the
+					// complete multi-grapheme range of a ligature.
+					let mut boundaries: Vec<_> = run.glyphs.iter().map(|g| g.cluster as usize).collect();
+					boundaries.push(run.text_range.end);
+					boundaries.sort_unstable();
+					boundaries.dedup();
+					for glyph in &run.glyphs {
+						let start = glyph.cluster as usize;
+						let end = boundaries
+							.get(boundaries.partition_point(|&b| b <= start))
+							.copied()
+							.unwrap_or(run.text_range.end);
+						let key = (span, glyph.cluster);
+						let ci = if let Some(&ci) = snapshot.lookup.get(&key) {
+							ci
+						} else {
+							let ci = snapshot.clusters.len();
+							snapshot.lookup.insert(key, ci);
+							snapshot.clusters.push(glyph_effect::Cluster {
+								node:   span,
+								source: start..end,
+								text:   source.get(start..end).unwrap_or("").to_owned(),
+								first:  snapshot.len,
+								glyphs: Vec::new(),
+							});
+							ci
+						};
+						snapshot.clusters[ci]
+							.glyphs
+							.push(glyph_effect::CapturedGlyph {
+								glyph:        *glyph,
+								font:         run.font,
+								size:         run.size,
+								at:           [
+									relative[0] + inline.origin[0] + glyph.x,
+									relative[1] + inline.origin[1] + line.baseline + glyph.y,
+								],
+								mask:         info.mask,
+								paint:        Rc::clone(&paint),
+								paint_offset: [0.0; 2],
+								effect:       gfx::GlyphEffect::default(),
+							});
+						snapshot.len += 1;
+					}
+				}
+			}
+		}
+	}
+	doc.fonts = fonts;
+	snapshot
 }
 
 /// Whether text-field `root` is showing its placeholder.
@@ -809,6 +967,13 @@ fn decorate_inline(
 ) {
 	let doc = e.doc;
 	for decoration in &info.decorations {
+		if e.capture_root.is_some_and(|capture| {
+			!doc
+				.inclusive_ancestors(decoration.node)
+				.any(|id| id == capture)
+		}) {
+			continue;
+		}
 		for r in &info.rects[decoration.rects.clone()] {
 			let border = r.translate(bx, by);
 			if view.is_some_and(|v| emit::outside(&border.outset(decoration.spill), &v)) {
@@ -973,16 +1138,11 @@ fn field_overlays(
 		}
 		caret += p.cursor.map_or(p.text.len(), |c| c.1);
 	}
-	if doc.input.caret_hidden() {
+	let opacity = input::caret_opacity(doc, root);
+	if opacity <= 0.0 {
 		return;
 	}
-	// The blink repaints the field at each phase change (`input::tick`,
-	// woken by `input::caret_due`), not every frame.
-	let phase = ((e.now - n.input.caret_epoch).max(0.0) / BLINK) as u64;
-	if phase % 2 == 1 {
-		return;
-	}
-	let color = input::caret_color(style);
+	let color = input::caret_color(style).fade(opacity);
 	let (x, y, h) = para.caret(0, caret);
 	let r = gfx::Rect::new(e.snap_x(dx + x), dy + y, 1.0, h);
 	e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));

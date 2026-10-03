@@ -179,7 +179,10 @@ impl InlineStyle {
 	/// The typed value of slotted longhand `property` (or `transform`).
 	pub(crate) fn value(&self, property: Property) -> Option<Value> {
 		if property == Property::Transform {
-			return self.transform.as_ref().map(|t| Value::Transforms(t.to_vec()));
+			return self
+				.transform
+				.as_ref()
+				.map(|t| Value::Transforms(t.to_vec()));
 		}
 		self.slots.get(property).map(SlotValue::to_value)
 	}

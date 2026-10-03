@@ -191,6 +191,7 @@ fn add_parsed(
 			.map(|s| CompiledSelector::new(s, &mut styles.deps))
 			.collect();
 		for declaration in &rule.declarations {
+			styles.uses_glyph_effects |= declaration.property == Property::StencilTextEffect;
 			if declaration.property.is_shorthand() || declaration.property == Property::Custom {
 				continue;
 			}
@@ -225,6 +226,12 @@ fn add_parsed(
 		record.rules.push(compiled);
 	}
 	for keyframes in sheet.keyframes {
+		styles.uses_glyph_effects |= keyframes.frames.iter().any(|frame| {
+			frame
+				.declarations
+				.iter()
+				.any(|declaration| declaration.property == Property::StencilTextEffect)
+		});
 		if !styles.keyframes.contains_key(&keyframes.name) {
 			record.keyframes.push(keyframes.name.clone());
 		}
@@ -309,8 +316,13 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Ma
 		for entry in entries {
 			let rule = &entry.rule;
 			if let Some(media) = &rule.media
-				&& !media.matches(doc.viewport[0], doc.viewport[1], doc.reduced_motion)
-			{
+				&& !media.matches(
+					doc.viewport[0],
+					doc.viewport[1],
+					doc.reduced_motion,
+					doc.reduced_transparency,
+					doc.increased_contrast,
+				) {
 				continue;
 			}
 			let selector = &rule.selectors[usize::from(entry.selector)];

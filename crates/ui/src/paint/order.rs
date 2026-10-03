@@ -37,6 +37,7 @@ use slotmap::SecondaryMap;
 use super::{
 	geometry::{self, BoxGeom},
 	look::Look,
+	native,
 };
 use crate::{Document, Node, NodeId, gfx, layout};
 
@@ -151,22 +152,24 @@ enum Outcome {
 #[derive(Clone, Copy, Debug)]
 struct Transform {
 	/// The context root.
-	node:  NodeId,
+	node:        NodeId,
 	/// The context's outer geometry.
-	outer: u32,
+	outer:       u32,
 	/// The element's own transform ([`geometry::transform`]).
-	local: Mat4,
+	local:       Mat4,
+	/// Typed effects keep border-box-local coordinates even for translations.
+	force_space: bool,
 	/// The layout parent's perspective in its own border-box space, with the
 	/// parent and its geometry.
-	persp: Option<(NodeId, u32, Mat4)>,
+	persp:       Option<(NodeId, u32, Mat4)>,
 }
 
 impl Transform {
 	/// Recomputes `local` and `persp` from the boxes' current sizes. `false`
 	/// when either is gone (an identity transform).
 	fn refresh(&mut self, doc: &Document) -> bool {
-		let n = doc.node(self.node);
-		let Some(local) = geometry::transform(&n.style.computed, n.layout.width, n.layout.height)
+		let Some(local) = geometry::node_transform(doc, self.node)
+			.or_else(|| self.force_space.then_some(Mat4::IDENTITY))
 		else {
 			return false;
 		};
@@ -224,23 +227,32 @@ enum Step {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Sig {
 	/// The order's part of the node's look ([`Look::order`]).
-	look:           Look,
+	look:             Look,
 	/// Whether it generates a box.
-	has_box:        bool,
+	has_box:          bool,
 	/// Its layout parent ([`layout::layout_parent`]).
-	parent:         Option<NodeId>,
+	parent:           Option<NodeId>,
 	/// Whether `::-webkit-scrollbar { display: none }` hides its scrollbar.
-	hide_scrollbar: bool,
+	hide_scrollbar:   bool,
+	/// Whether sticky descendants can select this box as their scrollport.
+	scroll_container: bool,
+	/// Typed node filters or a shape mask require a local compositing surface.
+	effects:          bool,
 }
 
 impl Sig {
 	/// What the order reads of `node` (`n`, whose style looks like `look`).
 	fn new(doc: &Document, node: NodeId, n: &Node, look: Look) -> Self {
 		Self {
-			look:           look.order(),
-			has_box:        n.layout.has_box,
-			parent:         layout::layout_parent(doc, node),
-			hide_scrollbar: n.style.hide_scrollbar,
+			look:             look.order(),
+			has_box:          n.layout.has_box,
+			parent:           layout::layout_parent(doc, node),
+			hide_scrollbar:   n.style.hide_scrollbar,
+			// Hidden and clip share Look's clip/scroll bits, but only hidden
+			// is a sticky scrollport. A change must patch and reindex the
+			// descendant dependencies, not merely replay their old inputs.
+			scroll_container: geometry::is_scroll_container(&n.style.computed),
+			effects:          local_effects(doc, node),
 		}
 	}
 
@@ -626,10 +638,17 @@ pub struct Plan {
 /// item with an integer `z-index`.
 pub fn is_stacking_context(doc: &Document, node: NodeId, look: &Look) -> bool {
 	look.stacking
+		|| local_effects(doc, node)
 		|| (look.z_set
 			&& doc
 				.parent(node)
 				.is_some_and(|p| Look::of_node(doc.node(p)).items_stack))
+}
+
+/// Typed and CSS spatial effects operate in a node's border-box coordinate
+/// space.
+fn local_effects(doc: &Document, node: NodeId) -> bool {
+	doc.paint.has_effects(node) || native::local_space(&doc.node(node).style.computed)
 }
 
 /// Children that may generate paint items: none for `svg`, whose content its
@@ -995,7 +1014,7 @@ impl Plan {
 				}
 				let t = *t;
 				let m = self.matrix(&t);
-				self.apply(outcome, t.outer, m)
+				self.apply(outcome, t.outer, m, t.force_space)
 			},
 			Step::Clip { node, clip, geo, axes } => {
 				let Some((rect, radii)) = clip_shape(doc, node, self.geos[geo as usize], axes) else {
@@ -1013,10 +1032,7 @@ impl Plan {
 				g.snap = from.snap;
 				true
 			},
-			Step::Untransformed { node } => {
-				let n = doc.node(node);
-				geometry::transform(&n.style.computed, n.layout.width, n.layout.height).is_none()
-			},
+			Step::Untransformed { node } => geometry::node_transform(doc, node).is_none(),
 			Step::Scrollbar { node, shown } => {
 				let n = doc.node(node);
 				wants_scrollbar(n, &Look::of_node(n)) == shown
@@ -1149,14 +1165,14 @@ impl Plan {
 
 	/// Stores layer transform `m` of the context with outer geometry `outer`
 	/// into `outcome`. `false` when `m` no longer fits it.
-	fn apply(&mut self, outcome: Outcome, outer: u32, m: Mat4) -> bool {
+	fn apply(&mut self, outcome: Outcome, outer: u32, m: Mat4, force_space: bool) -> bool {
 		match (outcome, geometry::as_translation(&m)) {
 			(Outcome::Folded(geo), Some(t)) => {
 				let g = &mut self.geos[geo as usize];
 				g.origin = t;
 				g.snap = t;
 			},
-			(Outcome::Space(space), None) => {
+			(Outcome::Space(space), translation) if force_space || translation.is_none() => {
 				let outer = self.geos[outer as usize].space;
 				let to_viewport = self.spaces[outer as usize].to_viewport * m;
 				self.spaces[space as usize] = Space { to_viewport, transform: m };
@@ -1358,12 +1374,12 @@ impl Plan {
 		let live = self.live;
 		let n = doc.node(node);
 		let look = Look::of_node(n);
-		let style = &*n.style.computed;
-		let (w, h) = (n.layout.width, n.layout.height);
 		let mut geo = outer;
 		let mut space = None;
-		let local = if look.transform {
-			let local = geometry::transform(style, w, h);
+		let force_space = local_effects(doc, node);
+		let local = if look.transform || force_space {
+			let local =
+				geometry::node_transform(doc, node).or_else(|| force_space.then_some(Mat4::IDENTITY));
 			if local.is_none() {
 				self.steps.push(Step::Untransformed { node });
 			}
@@ -1378,11 +1394,11 @@ impl Plan {
 				geometry::perspective(&pn.style.computed, pn.layout.width, pn.layout.height)
 					.map(|p| (parent, pg, p))
 			});
-			let t = Transform { node, outer, local, persp };
+			let t = Transform { node, outer, local, force_space, persp };
 			let slot = &mut rec.slots.transform;
 			let transform = Self::fill(&mut self.transforms, &mut self.live, slot, t);
 			let m = self.matrix(&t);
-			let outcome = if geometry::as_translation(&m).is_some() {
+			let outcome = if !force_space && geometry::as_translation(&m).is_some() {
 				let g = self.geos[outer as usize];
 				geo = self.geo_in(&mut rec.slots.folded, g);
 				Outcome::Folded(geo)
@@ -1393,7 +1409,7 @@ impl Plan {
 				Outcome::Space(s)
 			};
 			self.steps.push(Step::Transform { transform, outcome });
-			self.apply(outcome, outer, m);
+			self.apply(outcome, outer, m, force_space);
 		}
 		let layered = space.is_some() || look.layer;
 		if layered {
@@ -1829,6 +1845,87 @@ mod tests {
 		doc.update(6.0);
 		assert_eq!(cached(&doc).0, initial);
 		assert!(doc.paint.order.plan.borrow().replayed <= 5);
+	}
+
+	#[test]
+	fn sticky_scrollport_changes_reindex_dependencies_before_sparse_resize() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"sticky-scrollport.css",
+			"body{margin:0}
+			.outer{position:absolute;left:0;top:0;width:100px;height:100px;overflow:auto}
+			.inner{display:flex;flex-direction:column;height:300px;overflow:hidden}
+			.spacer{height:150px;flex-shrink:0}
+			.sticky{position:sticky;bottom:0;height:20px;flex-shrink:0;width:100px}
+			.unrelated{position:absolute;left:200px;top:0;width:10px;height:10px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(300.0, 300.0, 1.0);
+		let el = |doc: &mut Document, parent: NodeId, class: &str| {
+			let n = doc.create(Tag::Div);
+			doc.add_class(n, class);
+			doc.append(parent, n);
+			n
+		};
+		let body = doc.body();
+		let outer = el(&mut doc, body, "outer");
+		let inner = el(&mut doc, outer, "inner");
+		// Use a preceding nonshrinking sibling: a margin on sticky itself
+		// also changes its containing-block clamp and hides this failure.
+		el(&mut doc, inner, "spacer");
+		let sticky = el(&mut doc, inner, "sticky");
+		for _ in 0..100 {
+			el(&mut doc, body, "unrelated");
+		}
+		doc.update(0.0);
+		let (initial, _) = cached(&doc);
+		assert_eq!(doc.rect(sticky).y, 150.0);
+
+		// Neither Look's clip nor scroll bits changes here. Sticky must
+		// switch from the inner hidden scrollport to the outer auto one.
+		doc.style(inner).text(P::Overflow, "clip");
+		doc.update(1.0);
+		let (switched, _) = cached(&doc);
+		assert_eq!(switched[0], initial[0], "changing scrollport does not rebuild");
+		assert!(switched[1] > initial[1], "scrollport identity invalidates dependencies");
+		assert_eq!(doc.rect(sticky).y, 80.0);
+		assert_eq!(crate::paint::hit_test(&doc, 10.0, 85.0), Some(sticky));
+
+		// The origins of both ancestors stay put; only the new scrollport's
+		// height changes, so geometry propagation alone cannot notify sticky.
+		doc.style(outer).set(P::Height, 120.0);
+		doc.update(2.0);
+		assert_eq!(doc.rect(sticky).y, 100.0);
+		assert_ne!(crate::paint::hit_test(&doc, 10.0, 85.0), Some(sticky));
+		assert_eq!(crate::paint::hit_test(&doc, 10.0, 105.0), Some(sticky));
+		assert_eq!(cached(&doc).0, switched, "resize reuses the patched order");
+		assert!(doc.paint.order.plan.borrow().replayed <= 12, "resize stays sparse");
+		same_geometry_and_hits(&doc);
+
+		for (i, scroll) in [40.0, 90.0, 0.0].into_iter().enumerate() {
+			doc.set_scroll(outer, 0.0, scroll);
+			doc.update(3.0 + i as f64);
+			assert_eq!(cached(&doc).0, switched, "scroll only replays geometry");
+			assert!(doc.paint.order.plan.borrow().replayed <= 12, "scroll stays sparse");
+			same_geometry_and_hits(&doc);
+		}
+
+		// Repeat the scrollport switch inside a nontranslation paint space.
+		doc.style(outer).text(P::Transform, "rotate(4deg)");
+		doc.style(inner).text(P::Overflow, "hidden");
+		doc.update(6.0);
+		same_geometry_and_hits(&doc);
+		doc.style(inner).text(P::Overflow, "clip");
+		doc.update(7.0);
+		let (transformed, _) = cached(&doc);
+		doc.style(outer).set(P::Height, 140.0);
+		doc.update(8.0);
+		assert_eq!(cached(&doc).0, transformed);
+		same_geometry_and_hits(&doc);
+		doc.set_scroll(outer, 0.0, 50.0);
+		doc.update(9.0);
+		assert_eq!(cached(&doc).0, transformed);
+		same_geometry_and_hits(&doc);
 	}
 
 	#[test]

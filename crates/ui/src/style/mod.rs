@@ -501,6 +501,9 @@ pub struct Styles {
 	uses_siblings: bool,
 	/// Some selector uses `:empty`.
 	uses_empty: bool,
+	/// A registered rule or keyframe can opt into automatic text motion.
+	/// Like selector dependency flags, conservatively retained after removal.
+	uses_glyph_effects: bool,
 	/// Cascade slots handed out so far (UA included).
 	sheet_count: u32,
 	/// The next restyle re-matches and recomputes everything.
@@ -524,23 +527,24 @@ pub struct Styles {
 impl Default for Styles {
 	fn default() -> Self {
 		let mut styles = Self {
-			dirty:             true,
-			index:             RuleIndex::default(),
-			keyframes:         FxHashMap::default(),
-			sheets:            Vec::new(),
-			deps:              AncestorDeps::default(),
-			explicit_inherit:  vec![false; Property::LONGHANDS.len()].into_boxed_slice(),
-			uses_position:     false,
-			uses_siblings:     false,
-			uses_empty:        false,
-			sheet_count:       0,
-			full:              true,
-			initial:           initial_style(),
-			walk:              Walk::default(),
-			hidden_roots:      FxHashSet::default(),
-			demand_resolution: false,
-			selection_cache:   FxHashMap::default(),
-			selection_prune:   SELECTION_PRUNE_MIN,
+			dirty:              true,
+			index:              RuleIndex::default(),
+			keyframes:          FxHashMap::default(),
+			sheets:             Vec::new(),
+			deps:               AncestorDeps::default(),
+			explicit_inherit:   vec![false; Property::LONGHANDS.len()].into_boxed_slice(),
+			uses_position:      false,
+			uses_siblings:      false,
+			uses_empty:         false,
+			uses_glyph_effects: false,
+			sheet_count:        0,
+			full:               true,
+			initial:            initial_style(),
+			walk:               Walk::default(),
+			hidden_roots:       FxHashSet::default(),
+			demand_resolution:  false,
+			selection_cache:    FxHashMap::default(),
+			selection_prune:    SELECTION_PRUNE_MIN,
 		};
 		sheet::load_user_agent(&mut styles);
 		styles
@@ -563,6 +567,12 @@ impl Styles {
 	/// emptying restyles it.
 	pub(crate) const fn tests_empty(&self) -> bool {
 		self.uses_empty
+	}
+
+	/// Whether a registered sheet can opt into native glyph motion. Used to
+	/// resolve class changes before `set_text` only in opted-in documents.
+	pub(crate) const fn uses_glyph_effects(&self) -> bool {
+		self.uses_glyph_effects
 	}
 
 	/// Whether some selector tests state `flag` on a compound that, apart
@@ -1469,7 +1479,10 @@ fn visit(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) {
 	let mut change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
 	doc.nodes[node].style.cache.styled = true;
 	walk.revealed |= display_before == Some(Keyword::None)
-		&& !doc.nodes[node].style.computed.is(Property::Display, Keyword::None);
+		&& !doc.nodes[node]
+			.style
+			.computed
+			.is(Property::Display, Keyword::None);
 
 	if need_cascade || change.inherit || style_dirty || rematch {
 		update_pseudo_styles(doc, node);
@@ -1775,14 +1788,54 @@ fn finalize(
 			doc.changed(node);
 		} else if matches!(invalidation, Invalidation::Layout | Invalidation::Composite) {
 			doc.moved(node);
-		} else {
+		} else if !vars.is_empty() || !prune.as_ref().is_some_and(glyph_paint_only) {
+			// Glyph-only attributes do not alter shaped text, resolved text
+			// paint, layout or accessibility. Preserve the inline bake cache.
 			doc.bump();
 		}
 	}
+	crate::glyph_effect::style_changed(&mut doc.glyph_effects, node, &computed);
+	doc.follow.style_changed(node, &computed, doc.now);
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
 	style.computed = computed;
 	Change { changed: true, vars, inherit, prune }
+}
+
+fn glyph_property(property: Property) -> bool {
+	matches!(
+		property,
+		Property::StencilTextEffect
+			| Property::StencilProgress
+			| Property::StencilTextStagger
+			| Property::StencilTextOffset
+			| Property::StencilTextScale
+			| Property::StencilTextBlur
+			| Property::StencilTextDuration
+	)
+}
+
+fn glyph_paint_only(changed: &Longhands) -> bool {
+	let mut only = true;
+	for_each_longhand(changed, |property| only &= glyph_property(property));
+	only
+}
+
+/// Animated glyph attributes change neither paragraph geometry nor resolved
+/// text paint. Include the last overlay so an animation finishing is safe too.
+pub(crate) fn glyph_animation_only(doc: &Document, node: NodeId) -> bool {
+	let n = doc.node(node);
+	let mut any = false;
+	let mut only = true;
+	for &(property, _) in n.anim.overlay() {
+		any = true;
+		only &= glyph_property(property);
+	}
+	for_each_longhand(&n.style.cache.overlay, |property| {
+		any = true;
+		only &= glyph_property(property);
+	});
+	any && only
 }
 
 /// The most expensive invalidation among changed longhands; whether
@@ -2518,7 +2571,7 @@ pub fn set_direction(
 	para.align = text_align(style, direction.resolves_rtl(text));
 }
 
-/// The reduced-motion preference changed: re-evaluate `@media`.
+/// An accessibility preference changed: re-evaluate `@media`.
 pub(crate) fn environment_changed(doc: &mut Document) {
 	doc.styles.invalidate_all();
 	let root = doc.root();
@@ -2539,9 +2592,10 @@ pub(crate) fn viewport_changed(doc: &mut Document, old: [f32; 2]) {
 		.iter()
 		.flat_map(|s| &s.rules)
 		.filter(|r| {
-			r.media
-				.as_ref()
-				.is_some_and(|m| m.matches(old[0], old[1], reduced) != m.matches(w, h, reduced))
+			r.media.as_ref().is_some_and(|m| {
+				m.matches(old[0], old[1], reduced, doc.reduced_transparency, doc.increased_contrast)
+					!= m.matches(w, h, reduced, doc.reduced_transparency, doc.increased_contrast)
+			})
 		})
 		.cloned()
 		.collect();

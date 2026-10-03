@@ -32,16 +32,18 @@
 
 mod background;
 mod convert;
-mod emit;
+pub(crate) mod emit;
+mod extension;
 mod geometry;
 mod hit;
 mod look;
 mod masks;
+pub(crate) mod native;
 mod order;
 pub(crate) mod scrollbar;
 pub mod svg;
 mod svg_image;
-mod text;
+pub(crate) mod text;
 mod turbulence;
 pub(crate) mod web;
 
@@ -202,26 +204,28 @@ impl PaintCx<'_> {
 /// Per-node paint bookkeeping.
 #[derive(Clone, Debug, Default)]
 pub struct NodePaint {
+	/// Typed native CSS payloads retained across unchanged paint builds.
+	pub(crate) native: RefCell<native::NativeCache>,
 	/// Bumped whenever the node's painted output changes (keys cached ink
 	/// bounds).
-	pub generation: u64,
+	pub generation:    u64,
 	/// The paint that last bumped `generation` ([`PaintState::frame`]).
-	bumped:         u64,
+	bumped:            u64,
 	/// Listed for a paint-order update, independently of display-list paint
 	/// invalidation: hit testing and web placement can consume it first.
-	order_pending:  Cell<bool>,
+	order_pending:     Cell<bool>,
 	/// The computed style `look` was derived from (held, so its address
 	/// cannot name another style while cached).
-	style:          Option<Rc<ComputedStyle>>,
+	style:             Option<Rc<ComputedStyle>>,
 	/// What painting reads of `style` ([`look::Look::of_node`]).
-	look:           look::Look,
+	look:              look::Look,
 	/// Paragraph bounds and inline ancestors with each paragraph's resolved
 	/// spans and baked glyph runs, retained across unchanged content and
 	/// scroll-only repaints.
-	inline:         RefCell<text::InlineCache>,
+	inline:            RefCell<text::InlineCache>,
 	/// `(generation, extent)` of the box's subtree culling bounds
 	/// ([`emit::flow_extent`]).
-	flow:           Cell<Option<(u64, Option<[f32; 2]>)>>,
+	flow:              Cell<Option<(u64, Option<[f32; 2]>)>>,
 }
 
 /// How a transformed layer was rasterized at the last build (for the
@@ -258,37 +262,71 @@ pub struct Caches {
 #[derive(Default)]
 pub struct PaintState {
 	/// Something needs repainting.
-	pub dirty:     bool,
+	pub dirty:        bool,
 	/// The last built display list.
-	pub scene:     gfx::Scene,
+	pub scene:        gfx::Scene,
 	/// The window's rounded corners ([`Document::set_window_corners`]).
-	corners:       Option<WindowCorners>,
+	corners:          Option<WindowCorners>,
 	/// SVG filters referenced by `backdrop-filter: url(#id)` / `filter:
 	/// url(#id)`, keyed by id without `#`: displacement lenses the app
 	/// registers (the page's `#lens` / `#xlens`). Unregistered or not yet
 	/// uploaded lenses are skipped.
-	pub lens:      FxHashMap<String, Lens>,
+	pub lens:         FxHashMap<String, Lens>,
+	/// Explicit node-local effect layers, applied after their CSS filters.
+	effects:          FxHashMap<NodeId, NodeEffects>,
+	/// CSS mirror extensions: retained source rasters, never viewport copies.
+	extensions:       extension::Extensions,
 	/// Whether the last build painted something time-based (caret, scrollbar
 	/// fade, animating painters) and wants another frame.
-	pub animating: bool,
-	order:         Order,
+	pub animating:    bool,
+	order:            Order,
 	/// Buffers of [`Document::web_layers`](crate::Document::web_layers).
-	web:           web::Scratch,
-	caches:        Caches,
+	web:              web::Scratch,
+	caches:           Caches,
 	/// Builds so far.
 	pub(crate) frame: u64,
-	timed:         Vec<NodeId>,
+	timed:            Vec<NodeId>,
 	/// Nodes flagged [`Dirty::PAINT`] since the last build, each listed once
 	/// (removed ones may linger).
-	flagged:       Vec<NodeId>,
+	flagged:          Vec<NodeId>,
 	/// The live nodes the last build found flagged.
-	dirty_nodes:   Vec<NodeId>,
+	dirty_nodes:      Vec<NodeId>,
 	/// Paints what builds cull outside the clips too (tests compare both).
 	#[cfg(test)]
-	pub unculled:  bool,
+	pub unculled:     bool,
+}
+
+/// Extra typed effects in border-box-local CSS pixels.
+#[derive(Default)]
+struct NodeEffects {
+	filters:  Vec<gfx::Filter>,
+	backdrop: Vec<gfx::Filter>,
+	shape:    Option<gfx::ShapeSet>,
+	/// Leases for image-backed filters, held until the node releases them.
+	images:   Vec<gfx::ImageLease>,
+}
+
+impl NodeEffects {
+	fn empty(&self) -> bool {
+		self.filters.is_empty() && self.backdrop.is_empty() && self.shape.is_none()
+	}
 }
 
 impl PaintState {
+	/// Whether `node` needs a local-coordinate effect layer.
+	pub(crate) fn has_effects(&self, node: NodeId) -> bool {
+		self
+			.effects
+			.get(&node)
+			.is_some_and(|effects| !effects.empty())
+	}
+
+	/// Drops a removed node's typed effects and owned image leases.
+	pub(crate) fn remove_effects(&mut self, node: NodeId) {
+		self.effects.remove(&node);
+		self.extensions.remove(node);
+	}
+
 	/// Lists node `id`, created flagged [`Dirty::PAINT`], for the next build.
 	pub(crate) fn created(&mut self, id: NodeId) {
 		self.flagged.push(id);
@@ -302,6 +340,78 @@ impl PaintState {
 	/// Notes for the paint order that an element left `parent`'s child list.
 	pub(crate) fn left(&mut self, parent: NodeId) {
 		self.order.plan.get_mut().left(parent);
+	}
+}
+
+impl Document {
+	/// Sets additional foreground filters, after CSS `filter`, in node-local
+	/// CSS pixels. Empty removes them. Raw image IDs are borrowed: keep their
+	/// images alive, or use [`Self::retain_filter_images`] for leased images.
+	pub fn set_filters(&mut self, node: NodeId, filters: Vec<gfx::Filter>) {
+		if !self.contains(node) {
+			return;
+		}
+		self.paint.effects.entry(node).or_default().filters = filters;
+		self.effects_changed(node);
+	}
+
+	/// Sets additional backdrop filters, after CSS `backdrop-filter`, in
+	/// node-local CSS pixels. Empty removes them. Images have the same
+	/// lifetime contract as [`Self::set_filters`].
+	pub fn set_backdrop_filters(&mut self, node: NodeId, filters: Vec<gfx::Filter>) {
+		if !self.contains(node) {
+			return;
+		}
+		self.paint.effects.entry(node).or_default().backdrop = filters;
+		self.effects_changed(node);
+	}
+
+	/// Masks both content and backdrop with a smooth union of node-local
+	/// shapes. `None` removes the additional mask; CSS clips still apply.
+	pub fn set_shape_mask(&mut self, node: NodeId, shape: Option<gfx::ShapeSet>) {
+		if !self.contains(node) {
+			return;
+		}
+		self.paint.effects.entry(node).or_default().shape = shape;
+		self.effects_changed(node);
+	}
+
+	/// Retains GPU images borrowed by the node's already-installed typed
+	/// filters. Replaces the previous list; unreferenced leases are ignored
+	/// and changing filters drops leases no longer used. Emitted scenes retain
+	/// their own clones, so removing the node cannot invalidate a built frame.
+	pub fn retain_filter_images(&mut self, node: NodeId, images: Vec<gfx::ImageLease>) {
+		if !self.contains(node) {
+			return;
+		}
+		self.paint.effects.entry(node).or_default().images = images;
+		self.effects_changed(node);
+	}
+
+	fn effects_changed(&mut self, node: NodeId) {
+		if let Some(effects) = self.paint.effects.get_mut(&node) {
+			let NodeEffects { filters, backdrop, images, .. } = effects;
+			images.retain(|image| {
+				filters
+					.iter()
+					.chain(backdrop.iter())
+					.any(|filter| match filter {
+						gfx::Filter::Displacement { map, .. } => *map == image.id(),
+						gfx::Filter::VariableBlur { mask, .. } => *mask == image.id(),
+						_ => false,
+					})
+			});
+		}
+		if self
+			.paint
+			.effects
+			.get(&node)
+			.is_some_and(NodeEffects::empty)
+		{
+			self.paint.effects.remove(&node);
+		}
+		self.changed(node);
+		self.flag_paint(node, Dirty::PAINT | Dirty::CONTENT);
 	}
 }
 
@@ -522,6 +632,263 @@ fn invalidate(doc: &mut Document, frame: u64) {
 	doc.paint.dirty_nodes = dirty;
 }
 
+/// The paragraph whose paint item contains an inline-only capture.
+fn capture_inline_owner(doc: &Document, node: NodeId) -> Option<NodeId> {
+	if doc.node(node).layout.has_box {
+		return None;
+	}
+	doc.inclusive_ancestors(node).skip(1).find(|&ancestor| {
+		let layout = &doc.node(ancestor).layout;
+		layout.inline.iter().chain(&layout.anonymous).any(|inline| {
+			inline.span_rects(node).next().is_some()
+				|| inline
+					.spans
+					.iter()
+					.any(|&span| doc.inclusive_ancestors(span).any(|n| n == node))
+		})
+	})
+}
+
+/// Renders just the selected subtree into a transparent, tightly cropped
+/// texture. Paint order and ancestor effect/clip chains are replayed from
+/// the same plan as the main scene; no viewport pixels are copied.
+pub(crate) fn capture_subtree(
+	doc: &mut Document,
+	node: NodeId,
+	gpu: &gfx::Gpu,
+	renderer: &mut gfx::Renderer,
+) -> Result<(gfx::ImageLease, crate::snapshot::SnapshotInfo), crate::snapshot::SnapshotError> {
+	capture_in(doc, node, None, gpu, renderer).map(|capture| (capture.image, capture.info))
+}
+
+struct SubtreeRaster {
+	image:        gfx::ImageLease,
+	info:         crate::snapshot::SnapshotInfo,
+	bounds:       gfx::Rect,
+	dependencies: Vec<(gfx::ImageId, Option<u64>)>,
+}
+
+/// Optional destination-local capture space for CSS background extensions.
+fn capture_in(
+	doc: &mut Document,
+	node: NodeId,
+	space: Option<NodeId>,
+	gpu: &gfx::Gpu,
+	renderer: &mut gfx::Renderer,
+) -> Result<SubtreeRaster, crate::snapshot::SnapshotError> {
+	use crate::snapshot::{SnapshotError, SnapshotInfo};
+	if !doc.contains(node) {
+		return Err(SnapshotError::SourceRemoved);
+	}
+	let mut plan = std::mem::take(doc.paint.order.plan.get_mut());
+	let built = doc.paint.order.built.get();
+	doc.paint.order.built.set(None);
+	let key = update(doc, &mut plan, built);
+	let inline_owner = capture_inline_owner(doc, node);
+	let painted = plan.items.iter().any(|item| {
+		matches!(item, order::Item::Box { node: candidate, .. }
+			if doc.inclusive_ancestors(*candidate).any(|n| n == node)
+				|| Some(*candidate) == inline_owner)
+	});
+	if !painted {
+		*doc.paint.order.plan.get_mut() = plan;
+		doc.paint.order.built.set(key);
+		return Err(SnapshotError::NoPaintBox);
+	}
+	let (local_bounds, to_viewport) = if let Some(owner) = inline_owner {
+		let holder = doc.node(owner);
+		let scroll = holder.painted_scroll();
+		let mut local: Option<gfx::Rect> = None;
+		for inline in holder.layout.inline.iter().chain(&holder.layout.anonymous) {
+			let mut include = |rect| {
+				let rect = convert::rect4(rect).translate(-scroll[0], -scroll[1]);
+				local = Some(local.map_or(rect, |bounds| bounds.union(&rect)));
+			};
+			if inline.span_rects(node).next().is_some() {
+				inline.span_rects(node).for_each(&mut include);
+			} else {
+				for &span in &inline.spans {
+					if doc.inclusive_ancestors(span).any(|n| n == node) {
+						inline.span_rects(span).for_each(&mut include);
+					}
+				}
+			}
+		}
+		(
+			crate::glyph_effect::capture_bounds(doc, owner, local.unwrap_or_default()),
+			geometry::to_viewport(doc, owner),
+		)
+	} else if doc.node(node).layout.has_box {
+		(emit::ink(doc, node), geometry::to_viewport(doc, node))
+	} else {
+		// A boxless grouping element (e.g. display:contents) still captures
+		// all of its descendant boxes, expressed in its nearest box's space.
+		let owner = doc
+			.inclusive_ancestors(node)
+			.skip(1)
+			.find(|&n| doc.node(n).layout.has_box)
+			.unwrap_or(doc.root());
+		let transform = geometry::to_viewport(doc, owner);
+		let inverse = transform.inverse();
+		let bounds = plan
+			.items
+			.iter()
+			.filter_map(|item| {
+				let order::Item::Box { node: child, .. } = *item else {
+					return None;
+				};
+				doc.inclusive_ancestors(child).any(|n| n == node).then(|| {
+					geometry::map_rect(
+						&(inverse * geometry::to_viewport(doc, child)),
+						&emit::ink(doc, child),
+					)
+				})
+			})
+			.reduce(|a, b| a.union(&b))
+			.unwrap_or_default();
+		(bounds, transform)
+	};
+	let mut bounds = geometry::map_rect(&to_viewport, &local_bounds);
+	// Ancestor filters still affect the isolated subtree. Include their
+	// spill in screen space without including their unrelated descendants.
+	for ancestor in doc
+		.inclusive_ancestors(node)
+		.skip(1)
+		.filter(|_| space.is_none())
+	{
+		let n = doc.node(ancestor);
+		let typed = doc.paint.effects.get(&ancestor);
+		if convert::filter_list(&n.style.computed, Property::Filter).is_empty()
+			&& typed.is_none_or(|effects| effects.filters.is_empty())
+		{
+			continue;
+		}
+		let transform = geometry::to_viewport(doc, ancestor);
+		let local = geometry::map_rect(&transform.inverse(), &bounds);
+		let mut filtered =
+			native::filter_bounds(&n.style.computed, n.layout.width, n.layout.height, local);
+		if let Some(typed) = typed {
+			filtered = filtered.outset(gfx::filter_margin(&typed.filters));
+			for filter in &typed.filters {
+				if let gfx::Filter::SnapshotWarp { target, .. } = filter {
+					filtered = filtered.union(target);
+				}
+			}
+		}
+		bounds = geometry::map_rect(&transform, &filtered);
+	}
+	let align = |bounds: gfx::Rect, scale: f32| {
+		if scale.is_finite() && scale > 0.0 {
+			let x = (bounds.x * scale).floor() / scale;
+			let y = (bounds.y * scale).floor() / scale;
+			gfx::Rect::new(
+				x,
+				y,
+				(bounds.right() * scale).ceil() / scale - x,
+				(bounds.bottom() * scale).ceil() / scale - y,
+			)
+		} else {
+			gfx::Rect::default()
+		}
+	};
+	let viewport_bounds = align(bounds, doc.scale);
+	let (to_capture, scale, capture_bounds) = if let Some(space) = space {
+		let transform = geometry::to_viewport(doc, space);
+		let inverse = transform.inverse();
+		let node = doc.node(space);
+		let scale = doc.scale
+			* gfx::transform_scale(
+				&transform,
+				&gfx::Rect::new(0.0, 0.0, node.layout.width, node.layout.height),
+			);
+		let bounds = geometry::map_rect(&(inverse * to_viewport), &local_bounds);
+		(inverse, scale, align(bounds, scale))
+	} else {
+		(glam::Mat4::IDENTITY, doc.scale, viewport_bounds)
+	};
+	let pixel_size =
+		[(capture_bounds.w * scale).round() as u32, (capture_bounds.h * scale).round() as u32];
+	let limit = gpu.device.limits().max_texture_dimension_2d;
+	if ![capture_bounds.x, capture_bounds.y, capture_bounds.w, capture_bounds.h]
+		.into_iter()
+		.all(f32::is_finite)
+		|| pixel_size.contains(&0)
+		|| pixel_size.iter().any(|&n| n > limit)
+	{
+		*doc.paint.order.plan.get_mut() = plan;
+		doc.paint.order.built.set(key);
+		return Err(SnapshotError::InvalidBounds);
+	}
+	let mut scene = gfx::Scene::new();
+	let mut crop = gfx::Layer::new(viewport_bounds);
+	crop.transform =
+		glam::Mat4::from_translation(glam::Vec3::new(-capture_bounds.x, -capture_bounds.y, 0.0))
+			* to_capture;
+	crop.raster_scale = Some(doc.scale);
+	crop.raster_offset = Some([0.0; 2]);
+	scene.push_layer(crop);
+	let corners = space
+		.is_none()
+		.then(|| doc.paint.corners.map(|c| c.shape(doc.viewport)))
+		.flatten();
+	if let Some((rect, radii)) = corners {
+		scene.push_clip(rect, radii);
+	}
+	let mut fonts = std::mem::take(&mut doc.fonts);
+	let mut caches = std::mem::take(&mut doc.paint.caches);
+	let mut timed = Vec::new();
+	{
+		let mut emitter = emit::Emitter::new(
+			doc,
+			&mut scene,
+			&mut fonts,
+			gpu,
+			renderer,
+			&mut caches,
+			doc.paint.frame,
+			&mut timed,
+		);
+		if space.is_some() {
+			emitter.subtree_local(&plan, node, viewport_bounds);
+		} else {
+			emitter.subtree(&plan, node);
+		}
+	}
+	if corners.is_some() {
+		scene.pop_clip();
+	}
+	scene.pop_layer();
+	let mut glyphs = crate::frame::GlyphSource { fonts: &mut fonts };
+	let image = renderer.render_to_texture(
+		gpu,
+		&scene,
+		&mut glyphs,
+		pixel_size[0],
+		pixel_size[1],
+		scale,
+		Rgba::TRANSPARENT,
+	);
+	let image = renderer.retire_image_on_drop(image);
+	let mut dependencies = Vec::new();
+	if space.is_some() {
+		for image in scene.image_dependencies() {
+			if !dependencies.iter().any(|(known, _)| *known == image) {
+				dependencies.push((image, renderer.image_version(image)));
+			}
+		}
+	}
+	doc.fonts = fonts;
+	doc.paint.caches = caches;
+	*doc.paint.order.plan.get_mut() = plan;
+	doc.paint.order.built.set(key);
+	Ok(SubtreeRaster {
+		image,
+		info: SnapshotInfo { local_bounds, viewport_bounds, to_viewport, scale, pixel_size },
+		bounds: capture_bounds,
+		dependencies,
+	})
+}
+
 /// Rebuilds [`PaintState::scene`], rasterizing and uploading images on first
 /// use.
 pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
@@ -529,6 +896,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	doc.paint.frame += 1;
 	let frame = doc.paint.frame;
 	invalidate(doc, frame);
+	extension::prepare(doc, gpu, renderer);
 	doc.paint.dirty = false;
 	let built = doc.paint.order.built.get();
 	let mut scene = std::mem::take(&mut doc.paint.scene);
@@ -569,6 +937,9 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	caches.ink.retain(|id, _| doc.nodes.contains_key(*id));
 	caches.texts.retain(|id, _| doc.nodes.contains_key(*id));
 	caches.raster.retain(|id, _| doc.nodes.contains_key(*id));
+	doc.paint
+		.effects
+		.retain(|id, _| doc.nodes.contains_key(*id));
 	doc.fonts = fonts;
 	let ps = &mut doc.paint;
 	ps.scene = scene;

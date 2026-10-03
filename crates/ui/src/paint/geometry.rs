@@ -34,9 +34,10 @@ const TRANSFORM_PROPERTIES: [Property; 4] =
 /// Whether any of `translate`, `rotate`, `scale` or `transform` is not
 /// `none`.
 pub fn has_transform(style: &ComputedStyle) -> bool {
-	TRANSFORM_PROPERTIES
-		.iter()
-		.any(|&p| matches!(style.get(p), Value::Transforms(t) if !t.is_empty()))
+	matches!(style.get(Property::StencilFollow), Value::Follow(Some(_)))
+		|| TRANSFORM_PROPERTIES
+			.iter()
+			.any(|&p| matches!(style.get(p), Value::Transforms(t) if !t.is_empty()))
 }
 
 /// The element's transform about its `transform-origin`, in its border-box
@@ -62,6 +63,20 @@ pub fn transform(style: &ComputedStyle, w: f32, h: f32) -> Option<Mat4> {
 	Some(translate(ox, oy) * m * translate(-ox, -oy))
 }
 
+/// The node's authored transform composed with CSS follow translation and
+/// acceleration squash. A declared follower keeps a transform space even at
+/// rest, matching ordinary CSS transforms' stacking and containing-block rules.
+pub fn node_transform(doc: &Document, node: NodeId) -> Option<Mat4> {
+	let n = doc.node(node);
+	let style = &n.style.computed;
+	let authored = transform(style, n.layout.width, n.layout.height);
+	if !matches!(style.get(Property::StencilFollow), Value::Follow(Some(_))) {
+		return authored;
+	}
+	let origin = origin(style, Property::TransformOrigin, n.layout.width, n.layout.height);
+	Some(doc.follow.transform(node, origin) * authored.unwrap_or(Mat4::IDENTITY))
+}
+
 /// The perspective a box applies to its transformed children, in its own
 /// border-box space; `None` for `perspective: none`.
 pub fn perspective(style: &ComputedStyle, w: f32, h: f32) -> Option<Mat4> {
@@ -81,7 +96,7 @@ pub fn as_translation(m: &Mat4) -> Option<[f32; 2]> {
 
 /// Whether `style` makes a scroll container (`overflow` other than `visible`
 /// / `clip` on either axis), the box `position: sticky` sticks to.
-fn is_scroll_container(style: &ComputedStyle) -> bool {
+pub(super) fn is_scroll_container(style: &ComputedStyle) -> bool {
 	[Property::OverflowX, Property::OverflowY]
 		.into_iter()
 		.any(|p| {
@@ -206,7 +221,7 @@ fn to_parent_in(doc: &Document, node: NodeId, content: bool) -> (Option<NodeId>,
 	};
 	let sticky = sticky_offset(doc, node);
 	let mut m = translate(l.x + sticky[0] - scroll[0], l.y + sticky[1] - scroll[1]);
-	if let Some(t) = transform(&n.style.computed, l.width, l.height) {
+	if let Some(t) = node_transform(doc, node) {
 		m *= t;
 		if let Some(p) = parent {
 			let pl = &doc.node(p).layout;

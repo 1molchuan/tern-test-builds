@@ -3,6 +3,7 @@
 
 use std::{
 	borrow::Cow,
+	cell::RefCell,
 	ops::{Deref, DerefMut, Index, IndexMut},
 	rc::Rc,
 };
@@ -672,63 +673,78 @@ impl IndexMut<NodeId> for Nodes {
 /// A retained document: `html > body > …`, styled by registered stylesheets.
 pub struct Document {
 	/// All nodes, attached or not.
-	pub nodes:             Nodes,
-	root:                  NodeId,
-	body:                  NodeId,
+	pub nodes: Nodes,
+	root: NodeId,
+	body: NodeId,
 	/// Viewport size in CSS px.
-	pub viewport:          [f32; 2],
+	pub viewport: [f32; 2],
 	/// Device pixels per CSS px.
-	pub scale:             f32,
+	pub scale: f32,
 	/// `prefers-reduced-motion: reduce`.
-	pub reduced_motion:    bool,
+	pub reduced_motion: bool,
+	/// `prefers-reduced-transparency: reduce`; custom painters use opaque
+	/// materials.
+	pub reduced_transparency: bool,
+	/// `prefers-contrast: more`; controls should retain clear boundaries.
+	pub increased_contrast: bool,
+	/// State must remain distinguishable without semantic color alone.
+	pub differentiate_without_color: bool,
 	/// Whether scrolling rubber-bands past a scroll container's ends (touch
 	/// pans here; trackpad views like terminal grids and code views consult
 	/// it too). On by default.
-	pub rubber_band:       bool,
+	pub rubber_band: bool,
 	/// Whether the engine coasts trackpad scrolls on after the fingers lift
 	/// (momentum-phase Wheel events): for hosts whose platform ends them
 	/// without momentum, where kinetic scrolling is the client's job
 	/// (Wayland's `axis_stop`). Off by default: AppKit, Windows and browsers
 	/// supply the momentum themselves.
-	pub kinetic_wheel:     bool,
+	pub kinetic_wheel: bool,
 	/// Document timeline time in ms (set by [`Document::set_time`] and
 	/// [`Document::update`]).
-	pub now:               f64,
+	pub now: f64,
 	/// The earliest frame asked for by [`Document::wake_at`].
-	pub(crate) wake:       Option<f64>,
+	pub(crate) wake: Option<f64>,
 	/// Fonts for shaping and glyph rasterization.
-	pub fonts:             text::FontSystem,
+	pub fonts: text::FontSystem,
 	/// Registered images.
-	pub images:            FxHashMap<ImageKey, ImageEntry>,
-	next_image:            u64,
+	pub images: FxHashMap<ImageKey, ImageEntry>,
+	/// Optional seek hooks for time-driven custom painters.
+	pub(crate) painter_timelines: FxHashMap<NodeId, crate::PainterTimeline>,
+	/// Sparse deterministic emitters configured entirely by CSS.
+	pub(crate) css_particles: RefCell<crate::particles::CssParticles>,
+	/// Sparse second-order follow state for CSS-opted nodes.
+	pub(crate) follow: crate::follow::FollowStore,
+	next_image: u64,
 	/// Stylesheets and cascade state.
-	pub styles:            style::Styles,
+	pub styles: style::Styles,
 	/// Animation timeline state.
-	pub anim:              anim::AnimState,
+	pub anim: anim::AnimState,
 	/// Layout state.
-	pub layout:            layout::LayoutState,
+	pub layout: layout::LayoutState,
 	/// Display list and layer caches.
-	pub paint:             paint::PaintState,
+	pub paint: paint::PaintState,
 	/// Pointer, focus and scroll state.
-	pub input:             input::InputState,
+	pub input: input::InputState,
 	/// Accessibility tree bookkeeping.
-	pub a11y:              a11y::A11yState,
+	pub a11y: a11y::A11yState,
 	/// Style and layout time spent in [`Document::flush`] since a driver last
 	/// took it (frame profiling).
-	pub flush_times:       crate::FlushTimes,
+	pub flush_times: crate::FlushTimes,
 	/// The elements behind `flush_times`, recorded while set (a driver's
 	/// diagnostic; takes them with `flush_times`).
-	pub work_trace:        Option<crate::WorkTrace>,
+	pub work_trace: Option<crate::WorkTrace>,
 	/// Screen transitions ([`crate::effect`]).
-	pub(crate) effect:     crate::effect::EffectState,
+	pub(crate) effect: crate::effect::EffectState,
+	/// Retained glyph-level transformations and text transitions.
+	pub(crate) glyph_effects: crate::glyph_effect::GlyphEffects,
 	/// Screenshots ([`crate::screenshot`]).
 	pub(crate) screenshot: crate::screenshot::ScreenshotState,
 	/// Web view slots ([`Document::embed_web`]).
-	pub(crate) web:        Vec<crate::WebSlot>,
+	pub(crate) web: Vec<crate::WebSlot>,
 	/// Change counter (see [`Document::generation`]).
-	generation:            u64,
+	generation: u64,
 	/// See [`Document::structure_generation`].
-	structure:             u64,
+	structure: u64,
 }
 
 impl Default for Document {
@@ -755,12 +771,18 @@ impl Document {
 			viewport: [800.0, 600.0],
 			scale: 1.0,
 			reduced_motion: false,
+			reduced_transparency: false,
+			increased_contrast: false,
+			differentiate_without_color: false,
 			rubber_band: true,
 			kinetic_wheel: false,
 			now: 0.0,
 			wake: None,
 			fonts: text::FontSystem::new(),
 			images: FxHashMap::default(),
+			painter_timelines: FxHashMap::default(),
+			css_particles: RefCell::default(),
+			follow: crate::follow::FollowStore::default(),
 			next_image: 0,
 			styles: style::Styles::default(),
 			anim: anim::AnimState::default(),
@@ -771,6 +793,7 @@ impl Document {
 			flush_times: crate::FlushTimes::default(),
 			work_trace: None,
 			effect: crate::effect::EffectState::default(),
+			glyph_effects: crate::glyph_effect::GlyphEffects::default(),
 			screenshot: crate::screenshot::ScreenshotState::default(),
 			web: Vec::new(),
 			generation: 0,
@@ -1053,6 +1076,11 @@ impl Document {
 			stack.append(&mut n.children);
 			self.layout.freed(&n.layout);
 			anim::freed(&mut self.anim, node, &n.anim);
+			self.glyph_effects.freed(node);
+			self.paint.remove_effects(node);
+			self.painter_timelines.remove(&node);
+			self.css_particles.borrow_mut().remove(node);
+			self.follow.remove(node);
 			self.nodes.remove(node);
 		}
 		self.prune_web();
@@ -1089,11 +1117,15 @@ impl Document {
 	/// Replaces the content of `id` with `text` (DOM `textContent = …`). On a
 	/// text node, sets its text.
 	pub fn set_text(&mut self, id: NodeId, text: &str) {
+		if crate::glyph_effect::css_set_text(self, id, text) {
+			return;
+		}
 		if let NodeKind::Text(current) = &mut self.nodes[id].kind {
 			if current != text {
 				// Text filling or emptying may flip the parent's `:empty`.
 				let flips = current.is_empty() != text.is_empty();
 				text.clone_into(current);
+				crate::glyph_effect::text_changed(self, id);
 				if flips
 					&& self.styles.tests_empty()
 					&& let Some(parent) = self.nodes[id].parent
@@ -1118,6 +1150,7 @@ impl Document {
 			self.set_text(only, text);
 			return;
 		}
+		crate::glyph_effect::text_changed(self, id);
 		self.clear_children(id);
 		if !text.is_empty() {
 			self.append_text(id, text);
@@ -1319,7 +1352,9 @@ impl Document {
 	/// Marks `id` as having changed animated values (the restyle records what
 	/// changed for the accessibility tree).
 	pub fn mark_animated(&mut self, id: NodeId) {
-		self.bump();
+		if !style::glyph_animation_only(self, id) {
+			self.bump();
+		}
 		self.nodes[id].dirty.insert(Dirty::ANIMATED);
 		self.mark_ancestors(id);
 	}
@@ -1424,15 +1459,17 @@ type NodeHandlers<A> = SmallVec<[(EventKind, Handler<A>); 2]>;
 /// document, so every DOM method is available on it; handler-aware methods
 /// ([`Ui::on`], [`Ui::on_capture`], [`Ui::remove`]) live here.
 pub struct Ui<A: 'static> {
-	pub(crate) doc:       Document,
-	handlers:             FxHashMap<NodeId, NodeHandlers<A>>,
+	pub(crate) doc: Document,
+	handlers: FxHashMap<NodeId, NodeHandlers<A>>,
 	/// Capture-phase handlers ([`Ui::on_capture`]).
-	captures:             FxHashMap<NodeId, NodeHandlers<A>>,
+	captures: FxHashMap<NodeId, NodeHandlers<A>>,
 	/// How many capture-phase handlers each kind has: dispatch walks the
 	/// capture phase only for these.
-	capturing:            FxHashMap<EventKind, usize>,
+	capturing: FxHashMap<EventKind, usize>,
 	/// Timers and animation-finish callbacks ([`crate::callbacks`]).
 	pub(crate) callbacks: crate::callbacks::Callbacks<A>,
+	/// One-shot callbacks waiting for retained subtree captures.
+	pub(crate) snapshot_callbacks: crate::snapshot::SnapshotCallbacks<A>,
 }
 
 impl<A: 'static> Default for Ui<A> {
@@ -1445,11 +1482,12 @@ impl<A: 'static> Ui<A> {
 	/// An empty UI.
 	pub fn new() -> Self {
 		Self {
-			doc:       Document::new(),
-			handlers:  FxHashMap::default(),
-			captures:  FxHashMap::default(),
-			capturing: FxHashMap::default(),
-			callbacks: crate::callbacks::Callbacks::default(),
+			doc:                Document::new(),
+			handlers:           FxHashMap::default(),
+			captures:           FxHashMap::default(),
+			capturing:          FxHashMap::default(),
+			callbacks:          crate::callbacks::Callbacks::default(),
+			snapshot_callbacks: crate::snapshot::SnapshotCallbacks::default(),
 		}
 	}
 

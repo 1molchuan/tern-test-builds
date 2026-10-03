@@ -18,7 +18,7 @@ const LONGHANDS: usize = Property::LONGHANDS.len();
 
 /// The groups, longhands that are usually declared together apart from the
 /// rarely declared (and list-valued) ones.
-const GROUPS: [&[Property]; 26] = {
+const GROUPS: [&[Property]; 32] = {
 	use Property as P;
 	[
 		// Reset.
@@ -147,6 +147,20 @@ const GROUPS: [&[Property]; 26] = {
 		],
 		&[P::OutlineWidth, P::OutlineStyle, P::OutlineColor, P::OutlineOffset],
 		&[P::Content, P::StopColor, P::StopOpacity, P::Rx, P::Ry, P::All],
+		// Keep animated clocks separate from retained shape and emitter payloads.
+		&[P::StencilProgress, P::StencilTime],
+		&[P::StencilShape],
+		&[
+			P::StencilTextEffect,
+			P::StencilTextStagger,
+			P::StencilTextOffset,
+			P::StencilTextScale,
+			P::StencilTextBlur,
+			P::StencilTextDuration,
+		],
+		&[P::StencilSnapshotTransition, P::StencilSnapshotDuration, P::StencilSnapshotTarget],
+		&[P::StencilBackgroundExtension, P::StencilParticles],
+		&[P::StencilFollow, P::StencilFollowTarget, P::StencilSquash],
 		// Inherited.
 		&[
 			P::Zoom,
@@ -159,7 +173,7 @@ const GROUPS: [&[Property]; 26] = {
 			P::FontVariantNumeric,
 			P::WebkitFontSmoothing,
 		],
-		&[P::Color, P::ColorScheme, P::CaretColor, P::ScrollbarColor],
+		&[P::Color, P::ColorScheme, P::CaretColor, P::ScrollbarColor, P::StencilCaretAnimation],
 		&[P::Cursor, P::PointerEvents, P::Visibility],
 		&[
 			P::TextAlign,
@@ -193,10 +207,7 @@ const GROUP_COUNT: usize = GROUPS.len();
 /// Each longhand's group and index in it (by `Property as usize`), checked
 /// at compile time: every longhand is in exactly one group, and no group
 /// mixes inherited and reset longhands.
-#[expect(
-	clippy::cast_possible_truncation,
-	reason = "26 groups of at most 13 longhands fit `u8`"
-)]
+#[expect(clippy::cast_possible_truncation, reason = "32 groups of at most 13 longhands fit `u8`")]
 const PLACE: [(u8, u8); LONGHANDS] = {
 	let mut place = [(u8::MAX, u8::MAX); LONGHANDS];
 	let mut g = 0;
@@ -235,7 +246,11 @@ impl Values {
 	/// group with `reset`.
 	pub(super) fn sharing(inherited: &Self, reset: &Self) -> Self {
 		Self(std::array::from_fn(|g| {
-			let source = if GROUPS[g][0].inherited() { inherited } else { reset };
+			let source = if GROUPS[g][0].inherited() {
+				inherited
+			} else {
+				reset
+			};
 			Rc::clone(&source.0[g])
 		}))
 	}

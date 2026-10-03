@@ -64,11 +64,16 @@ mod atom;
 pub mod callbacks;
 mod component;
 pub mod effect;
+pub mod follow;
 mod frame;
+pub mod glyph_effect;
 pub mod input;
 pub mod layout;
 pub mod paint;
+mod painter_animation;
+pub mod particles;
 pub mod screenshot;
+pub mod snapshot;
 pub mod style;
 mod tree;
 mod webview;
@@ -79,12 +84,14 @@ pub use component::{Child, Component, Fragment, Handle, IntoChild};
 pub use effect::Effect;
 pub use frame::{FlushTimes, WorkTrace};
 pub use input::{
-	AccessibleText, BeforeInput, Cursor, DragData, DragOps, DropOp, EditCommand, EditContext, Event,
-	EventKind, InputEvent, Key, KeyPress, Modifiers, Physical, Pointer, PointerButton, PointerType,
-	ScrollBehavior, ScrollBlock, ScrollPhase, Shortcut, ShortcutError, SwipeDirection, TextPos,
+	AccessibleText, BeforeInput, CaretAnimation, Cursor, DragData, DragOps, DropOp, EditCommand,
+	EditContext, Event, EventKind, InputEvent, Key, KeyPress, Modifiers, Physical, Pointer,
+	PointerButton, PointerType, ScrollBehavior, ScrollBlock, ScrollPhase, Shortcut, ShortcutError,
+	SwipeDirection, TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use paint::{PaintCx, Painter, WindowCorners};
+pub use painter_animation::PainterTimeline;
 pub use screenshot::Framing;
 pub use stencil_color as color;
 pub use stencil_css as css;
