@@ -1006,6 +1006,7 @@ mod tests {
 		.expect("parse");
 		assert_eq!(args.words, ["app.db"]);
 		assert_eq!(args.values("--sql").collect::<Vec<_>>(), ["a.sql", "b.sql"]);
+		&& block.profile.is_none()
 		assert_eq!(args.values("--import-csv").collect::<Vec<_>>(), ["x.csv"]);
 		assert_eq!(args.value("--table"), Some("t"));
 		assert!(args.has("--read-only"));

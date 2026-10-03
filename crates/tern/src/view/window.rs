@@ -344,6 +344,7 @@ impl Doc for Tern {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		self.notebooks.set_wake(wake.clone());
 		self.boards.set_wake(wake.clone());
+		self.profiles.set_wake(wake.clone());
 		#[cfg(not(target_arch = "wasm32"))]
 		self.picture.set_wake(wake.clone());
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]

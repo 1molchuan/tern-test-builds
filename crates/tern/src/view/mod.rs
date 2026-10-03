@@ -85,6 +85,7 @@ pub mod pip;
 pub mod place;
 pub mod prefs;
 pub mod procs;
+pub mod profiler;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod qol;
 pub mod quicklook;
@@ -150,6 +151,7 @@ const SHEETS: &[(&str, &str)] = &[
 	("tern-prefs.css", include_str!("../../styles/prefs.css")),
 	("files.css", include_str!("../../styles/files.css")),
 	("procs.css", include_str!("../../styles/procs.css")),
+	("profiler.css", include_str!("../../styles/profiler.css")),
 	("screen.css", include_str!("../../styles/screen.css")),
 	("sqlite.css", include_str!("../../styles/sqlite.css")),
 	("sqlite-browse.css", include_str!("../../styles/sqlite-browse.css")),
@@ -296,6 +298,8 @@ pub struct Tern {
 	pub notebooks:      notebook::Notebooks,
 	/// The board blocks' wake and Open board… dialog.
 	pub boards:         board::Boards,
+	/// The profile blocks' recordings and file reads.
+	pub profiles:       profiler::Profiles,
 	/// The force-click peek over a file block.
 	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
@@ -416,6 +420,7 @@ impl Tern {
 			automation: automation::Automation::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			opens: open::Opens::default(),
+			profiles: profiler::Profiles::default(),
 			links: termlinks::TermLinks::default(),
 			asks: ask::Asks::default(),
 			close_window: false,
@@ -567,6 +572,7 @@ impl Tern {
 		#[cfg(not(target_arch = "wasm32"))]
 		picture::poll(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		profiler::poll(self);
 		update::poll(self);
 		match self.session.poll() {
 			Polled::State => self.render(),

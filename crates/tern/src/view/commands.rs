@@ -54,6 +54,10 @@ pub enum Command {
 	/// Open a task-manager block (the machine's processes, Activity Monitor
 	/// style) beside the focused one.
 	NewTaskManagerBlock,
+	/// Profile the process selected in the focused task-manager block: a
+	/// profile block beside it samples its call stacks into a flame graph
+	/// ([`super::profiler`]).
+	ProfileProcess,
 	/// Open a screen block beside the focused one: the display of the
 	/// machine the current session runs on, live, with control
 	/// ([`super::screen`]).
@@ -342,7 +346,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 163] = [
+	pub const ALL: [Self; 164] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::SwitchSession,
@@ -361,6 +365,7 @@ impl Command {
 		Self::NewBrowserPip,
 		Self::OpenUrlInPip,
 		Self::NewTaskManagerBlock,
+		Self::ProfileProcess,
 		Self::NewScreenBlock,
 		Self::NewGitBlock,
 		Self::NewDatabase,
@@ -522,6 +527,7 @@ impl Command {
 			Self::NewAgentBlock => "New agent block",
 			Self::NewBrowserBlock => "New browser block…",
 			Self::NewTaskManagerBlock => "New task-manager block",
+			Self::ProfileProcess => "Profile process",
 			Self::NewScreenBlock => "New screen block",
 			Self::NewGitBlock => "New git block",
 			Self::NewDatabase => "New database…",
@@ -691,6 +697,7 @@ impl Command {
 			Self::NewAgentBlock => "new_agent_block",
 			Self::NewBrowserBlock => "new_browser_block",
 			Self::NewTaskManagerBlock => "new_task_manager_block",
+			Self::ProfileProcess => "profile_process",
 			Self::NewScreenBlock => "new_screen_block",
 			Self::NewGitBlock => "new_git_block",
 			Self::NewDatabase => "new_database",
@@ -912,6 +919,7 @@ impl Command {
 			Self::NewAgentBlock => Icon::Sparkle,
 			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
 			Self::NewTaskManagerBlock => Icon::Activity,
+			Self::ProfileProcess => Icon::Flame,
 			Self::NewScreenBlock => Icon::Monitor,
 			Self::NewGitBlock => Icon::Branch,
 			Self::NewDatabase
@@ -1074,6 +1082,8 @@ impl Command {
 			Self::RestartSessionDaemon => false,
 			// Only where this machine's processes can be read.
 			Self::NewTaskManagerBlock => stencil_procs::SUPPORTED,
+			// One process selected in a focused task-manager block.
+			Self::ProfileProcess => super::procs::profile_target(app).is_some(),
 			// The web client and iOS have no git blocks.
 			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 			Self::NewGitBlock => false,
@@ -1245,6 +1255,12 @@ impl Command {
 				return;
 			},
 			Self::NewGitBlock => {
+			Self::ProfileProcess => {
+				if let Some((pid, name)) = super::procs::profile_target(app) {
+					super::profiler::record(app, pid, &name);
+				}
+				return;
+			},
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				super::git::open(app);
 				return;
@@ -1355,7 +1371,7 @@ impl Command {
 				let block = false;
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 				let block = block || super::notebook::find(app);
-				let block = block || super::board::find(app);
+				let block = block || super::board::find(app) || super::profiler::focus_filter(app);
 				if !block && !super::procs::focus_filter(app) {
 					find::open(app);
 				}

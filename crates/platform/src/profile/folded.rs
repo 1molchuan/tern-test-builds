@@ -1,0 +1,178 @@
+//! Folded stacks: one line per distinct call stack, its frames outermost
+//! first joined by `;`, then a space and how many samples caught it (the
+//! format of Brendan Gregg's `stackcollapse` scripts and inferno).
+//!
+//! Profiles recorded on Linux and Windows are written this way after a
+//! header of `# key: value` lines that starts with `# tern-profile`; under
+//! that header the first frame of a line is its thread and a frame may name
+//! its binary as `name (in module)`, as `sample` reports do:
+//!
+//! ```text
+//! # tern-profile
+//! # process: tern
+//! # pid: 4242
+//! # tool: perf
+//! # interval-us: 1001
+//! # duration-ms: 5000
+//! main;_start (in tern);tern::main (in tern);tern::view::render (in tern) 12
+//! ```
+//!
+//! Folded files from other tools (no header) read as one thread named after
+//! the file's process: every frame a function.
+
+use std::{collections::HashMap, fmt::Write as _, io, path::Path};
+
+use super::{Builder, Error, Meta, Profile};
+
+/// The header's first line.
+const MAGIC: &str = "# tern-profile";
+
+/// Folded stacks being gathered: identical stacks add up.
+#[derive(Debug, Default)]
+pub struct Folder {
+	/// Weight by line (thread and frames, without the count).
+	lines: HashMap<String, u64>,
+}
+
+impl Folder {
+	/// No stacks yet.
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Adds `weight` samples that caught `thread` in `frames` (each a name
+	/// and its binary, outermost first).
+	pub fn add<'a>(
+		&mut self,
+		thread: &str,
+		frames: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+		weight: u64,
+	) {
+		let mut line = clean(thread);
+		let mut any = false;
+		for (name, module) in frames {
+			any = true;
+			line.push(';');
+			line.push_str(&clean(name));
+			if let Some(module) = module.filter(|m| !m.is_empty()) {
+				let _ = write!(line, " (in {})", clean(module));
+			}
+		}
+		if any && weight > 0 {
+			*self.lines.entry(line).or_default() += weight;
+		}
+	}
+
+	/// Whether nothing was added.
+	pub fn is_empty(&self) -> bool {
+		self.lines.is_empty()
+	}
+
+	/// The header for `meta` and the stacks, one per line in a stable
+	/// order.
+	pub fn text(&self, meta: &Meta) -> String {
+		let mut text = String::from(MAGIC);
+		text.push('\n');
+		let _ = writeln!(text, "# process: {}", clean(&meta.process));
+		let _ = writeln!(text, "# pid: {}", meta.pid);
+		if let Some(path) = &meta.path {
+			let _ = writeln!(text, "# path: {}", clean(path));
+		}
+		let _ = writeln!(text, "# tool: {}", clean(&meta.tool));
+		let _ = writeln!(text, "# interval-us: {}", meta.interval_us);
+		let _ = writeln!(text, "# duration-ms: {}", meta.duration_ms);
+		if let Some(started) = &meta.started {
+			let _ = writeln!(text, "# started: {}", clean(started));
+		}
+		let mut lines: Vec<(&String, &u64)> = self.lines.iter().collect();
+		lines.sort();
+		for (line, weight) in lines {
+			let _ = writeln!(text, "{line} {weight}");
+		}
+		text
+	}
+
+	/// Writes [`Folder::text`] to `out`.
+	///
+	/// # Errors
+	/// When `out` cannot be written.
+	pub fn write(&self, out: &Path, meta: &Meta) -> io::Result<()> {
+		std::fs::write(out, self.text(meta))
+	}
+}
+
+/// `text` fit for a frame: no separators, no line breaks.
+fn clean(text: &str) -> String {
+	text.chars()
+		.map(|c| match c {
+			';' => ':',
+			'\n' | '\r' | '\t' => ' ',
+			c => c,
+		})
+		.collect()
+}
+
+/// Reads folded stacks, with or without Tern's header.
+///
+/// # Errors
+/// [`Error::Unreadable`] when a line is not `frames count`.
+pub fn parse(text: &str) -> Result<Profile, Error> {
+	let _span = tracing::debug_span!("profile_parse_folded", bytes = text.len()).entered();
+	let ours = text.lines().next().is_some_and(|l| l.trim() == MAGIC);
+	let mut builder = Builder::new(Meta { tool: String::from("folded"), ..Meta::default() });
+	let mut calls = Vec::new();
+	let mut lone = None;
+	for (n, line) in text.lines().enumerate() {
+		let line = line.trim_end();
+		if line.is_empty() {
+			continue;
+		}
+		if let Some(rest) = line.strip_prefix('#') {
+			if ours && let Some((key, value)) = rest.split_once(':') {
+				header(builder.meta_mut(), key.trim(), value.trim());
+			}
+			continue;
+		}
+		let bad = || Error::Unreadable(format!("Line {} is not folded stacks: “{line}”", n + 1));
+		let (stack, weight) = line.rsplit_once(' ').ok_or_else(bad)?;
+		let weight: u64 = weight.parse().map_err(|_| bad())?;
+		let mut frames = stack.split(';');
+		let thread = if ours {
+			let name = frames.next().unwrap_or_default();
+			builder.thread(name)
+		} else {
+			*lone.get_or_insert_with(|| builder.thread("All threads"))
+		};
+		calls.clear();
+		for frame in frames.filter(|f| !f.is_empty()) {
+			let (name, module) = split_module(frame);
+			calls.push(builder.frame(name, module));
+		}
+		builder.stack(thread, &calls, weight);
+	}
+	Ok(builder.finish())
+}
+
+/// Fills `meta` from header line `key: value`.
+fn header(meta: &mut Meta, key: &str, value: &str) {
+	match key {
+		"process" => value.clone_into(&mut meta.process),
+		"pid" => meta.pid = value.parse().unwrap_or_default(),
+		"path" => meta.path = Some(value.to_owned()),
+		"tool" => value.clone_into(&mut meta.tool),
+		"interval-us" => meta.interval_us = value.parse().unwrap_or_default(),
+		"duration-ms" => meta.duration_ms = value.parse().unwrap_or_default(),
+		"started" => meta.started = Some(value.to_owned()),
+		_ => {},
+	}
+}
+
+/// A frame's name and binary: `name (in module)`, or the name alone.
+pub(super) fn split_module(frame: &str) -> (&str, Option<&str>) {
+	if let Some(inner) = frame.strip_suffix(')')
+		&& let Some((name, module)) = inner.rsplit_once(" (in ")
+	{
+		return (name.trim_end(), Some(module));
+	}
+	(frame, None)
+}

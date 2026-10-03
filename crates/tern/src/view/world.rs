@@ -91,6 +91,12 @@
 //!   rest, or back to the terminal (the gesture is the harness's `swipe up|down
 //!   [X Y] [to P] [hold]`).
 //! - `account signed-out|waiting|waitlisted ["<username>"]|failed
+//! - `profile fixture NAME|open PATH|record|stop|zoom "<function>"|root|
+//!   select|hover|pick "<function>"|none|find "<text>"|invert on|off|idle
+//!   on|off|thread "<name>"|all|sort self|total`: profile blocks (see
+//!   [`super::profiler::Script`]): a committed report from
+//!   goldens/fixtures/profile, or a recording of the focused task-manager
+//!   block's selected process; `state.profile_blocks` describes them.
 //!   "<message>"|signed-in ["<username>"] [picture "<file>"]`: the closed-beta
 //!   gate in that state, as if the window were gated (headless runs never are;
 //!   see [`super::gate::Script`]).
@@ -221,6 +227,8 @@ pub enum World {
 	Account(super::gate::Script),
 	/// Auto update: `update …`.
 	#[cfg(not(target_os = "ios"))]
+	/// Profile blocks: `profile …`.
+	Profile(super::profiler::Script),
 	Update(super::update::Script),
 }
 
@@ -428,6 +436,7 @@ impl scenario::World for World {
 				return Ok(Settle::Until { done: git_read, then: SETTLED_MS });
 			},
 			Self::LinkRead => {
+			"profile" => super::profiler::Script::parse(&words(a)).map(Self::Profile),
 				return Ok(Settle::Until { done: link_read, then: 100.0 });
 			},
 			Self::Run(line) => {
@@ -594,6 +603,10 @@ fn open_menu(app: &mut Tern, pane: bool) {
 		return;
 	};
 	let r = app.ui.rect(app.regions.panel);
+			Self::Profile(script) => {
+				app.render();
+				return script.run(app);
+			},
 	let menu = GridMenu { x: r.x + r.w * 0.5, y: r.y + r.h * 0.3, ..Default::default() };
 	menus::pane_menu(app, id, menu);
 }
@@ -694,6 +707,7 @@ fn expected(app: &Tern) -> bool {
 		return true;
 	};
 	app.session
+			Self::Profile(script) => write!(f, "{script}"),
 		.focused()
 		.and_then(|p| p.term.as_ref())
 		.is_some_and(|t| {
@@ -970,6 +984,12 @@ const HELP: stencil_window::Help = stencil_window::Help {
 		(
 			"NSSpeechRecognitionUsageDescription",
 			"A program running in Tern would like to use speech recognition."
+		),
+		(
+			"profile fixture|open|record|stop|zoom|select|hover|pick|find|invert|idle|thread|sort \
+			 ...",
+			"profile blocks: open a profile (fixtures from goldens/fixtures/profile) or record the \
+			 selected process, zoom, select and search the flame graph",
 		),
 		(
 			"NSAppleEventsUsageDescription",
@@ -1323,3 +1343,4 @@ impl Tern {
 		state
 	}
 }
+		state["profile_blocks"] = super::profiler::state(self);

@@ -14,6 +14,9 @@
 //!
 //! Ending a process asks first (a native message box, [`super::ask`]):
 //! Quit sends SIGTERM (`TerminateProcess` on Windows), Force Quit SIGKILL.
+//! Profile (the row menu, the foot, the palette's Profile process) samples
+//! the selected process's call stacks into a profile block beside the
+//! table ([`super::profiler`]).
 //!
 //! | keys (the table focused) | action |
 //! |---|---|
@@ -267,6 +270,8 @@ struct Foot {
 	cmd:   NodeId,
 	/// Stop or Continue.
 	pause: NodeId,
+	/// Profile (one process selected, where processes can be sampled).
+	profile: NodeId,
 }
 
 /// One task-manager block's mounted view.
@@ -454,6 +459,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 					<div class="pr-ft"><span ref=name class="pr-fn"/><span ref=facts class="pr-ff"/></div>
 					<div ref=cmd class="pr-fcmd"/>
 				</div>
+				<button ref=prof class="btn sm quiet" title="Sample its call stacks into a flame graph"
+					on:click={move |app: &mut Tern, _| profile_selected(app, id)}><i:flame/>"Profile"</button>
 				<button ref=stop class="btn sm quiet"
 					on:click={move |app: &mut Tern, _| pause_selected(app, id)}/>
 				<button class="btn sm quiet" title="Quit  ⌫"
@@ -521,6 +528,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 			facts: r.facts,
 			cmd:   r.cmd,
 			pause: r.stop,
+			profile: r.prof,
 		},
 		rows: Vec::new(),
 		query: String::new(),
@@ -809,6 +817,11 @@ fn sync_foot(ui: &mut Ui<Tern>, view: &mut ProcsView, snap: &Snapshot) {
 		},
 	);
 	ui.toggle_class(foot.pause, "none", cfg!(windows));
+	ui.toggle_class(
+		foot.profile,
+		"none",
+		picked.len() != 1 || !stencil_platform::profile::SUPPORTED,
+	);
 	if let [p] = picked.as_slice() {
 		ui.set_text(foot.name, &p.name);
 		ui.set_text(foot.facts, &facts(p, snap));
@@ -1271,6 +1284,29 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	true
 }
 
+/// The process to profile: the one selected in the focused task-manager
+/// block (id and name), where processes can be sampled.
+pub fn profile_target(app: &Tern) -> Option<(u32, String)> {
+	if !stencil_platform::profile::SUPPORTED {
+		return None;
+	}
+	let id = app.session.focus_id().filter(|_| focused(app))?;
+	let snap = app.procs.snapshot.as_deref()?;
+	match app.stage.procs(id)?.picked(snap).as_slice() {
+		[p] => Some((p.pid, p.name.clone())),
+		_ => None,
+	}
+}
+
+/// Profiles block `id`'s selected process (one) in a profile block beside
+/// it.
+fn profile_selected(app: &mut Tern, id: u64) {
+	if let [(pid, name)] = targets(app, id).as_slice() {
+		let (pid, name) = (*pid, name.clone());
+		super::profiler::record(app, pid, &name);
+	}
+}
+
 /// The selected processes of block `id` as signal targets: id and name.
 fn targets(app: &mut Tern, id: u64) -> Vec<(u32, String)> {
 	view_of(app, id).map_or_else(Vec::new, |(view, snap)| {
@@ -1385,7 +1421,17 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let exe = first.exe.clone().filter(|_| one);
 	let pid = first.pid;
 	let cmd = first.cmd.join(" ");
-	let mut items = vec![
+	let mut items = Vec::new();
+	if one && stencil_platform::profile::SUPPORTED {
+		items.push(
+			MenuItem::new("Profile")
+				.lead(Icon::Flame)
+				.sub(format!("{} s", super::profiler::SECONDS))
+				.on_click(move |app: &mut Tern| profile_selected(app, id)),
+		);
+		items.push(MenuItem::separator());
+	}
+	items.extend([
 		MenuItem::new(if one { "Quit…" } else { "Quit Processes…" })
 			.lead(Icon::X)
 			.sub("⌫")
@@ -1398,7 +1444,7 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		.lead(Icon::Bolt)
 		.sub("⌘⌫")
 		.on_click(move |app: &mut Tern| ask_quit(app, id, true)),
-	];
+	]);
 	if !cfg!(windows) {
 		items.push(
 			MenuItem::new(if stopped { "Continue" } else { "Stop" })

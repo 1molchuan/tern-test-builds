@@ -197,6 +197,7 @@ mod locale;
 mod mac;
 pub mod menu;
 mod plist;
+pub mod profile;
 pub mod secrets;
 mod share;
 pub mod spelling;

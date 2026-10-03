@@ -264,6 +264,8 @@ enum BodyView {
 	Notebook(NodeId),
 	/// A board block's lanes and cards.
 	Board(Box<super::board::BoardView>),
+	/// A profile block's flame graph.
+	Profile(Box<super::profiler::ProfilerView>),
 }
 
 impl BodyView {
@@ -413,6 +415,22 @@ impl BodyView {
 	fn board_mut(&mut self) -> Option<&mut super::board::BoardView> {
 		match self {
 			Self::Board(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The profile view.
+	fn profiler(&self) -> Option<&super::profiler::ProfilerView> {
+		match self {
+			Self::Profile(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The profile view, mutably.
+	fn profiler_mut(&mut self) -> Option<&mut super::profiler::ProfilerView> {
+		match self {
+			Self::Profile(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -710,6 +728,34 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.board())
 	}
 
+	/// Profile block `id`'s view.
+	pub fn profiler(&self, id: u64) -> Option<&super::profiler::ProfilerView> {
+		self
+			.panes
+			.iter()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.profiler())
+	}
+
+	/// Profile block `id`'s view, mutably.
+	pub fn profiler_mut(&mut self, id: u64) -> Option<&mut super::profiler::ProfilerView> {
+		self
+			.panes
+			.iter_mut()
+			.find(|v| v.id == id)
+			.and_then(|v| v.body.profiler_mut())
+	}
+
+	/// Every profile block's view.
+	pub fn profiler_views(&mut self) -> impl Iterator<Item = &mut super::profiler::ProfilerView> {
+		self.panes.iter_mut().filter_map(|v| v.body.profiler_mut())
+	}
+
+	/// Every profile block's view.
+	pub fn profiler_views_ref(&self) -> impl Iterator<Item = &super::profiler::ProfilerView> {
+		self.panes.iter().filter_map(|v| v.body.profiler())
+	}
+
 	/// Pane `id`'s surface views.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
 		self.panes.iter().find(|v| v.id == id).map(|v| &v.surfaces)
@@ -778,6 +824,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let sqlite = app.session.pane(id).and_then(|p| p.sqlite().cloned());
 	let notebook = app.session.pane(id).and_then(|p| p.notebook().cloned());
 	let board = app.session.pane(id).and_then(|p| p.board().cloned());
+	let profiled = app.session.pane(id).and_then(|p| p.profile().cloned());
 	let file = app
 		.session
 		.pane(id)
@@ -894,6 +941,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_icons::Icon::Kanban, ui, r.glyph);
 		ui.add_class(r.root, "board");
 		BodyView::Board(Box::new(super::board::mount(ui, r.body, id, &block)))
+	} else if let Some(block) = profiled {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_icons::Icon::Flame, ui, r.glyph);
+		ui.add_class(r.root, "profile");
+		BodyView::Profile(Box::new(super::profiler::mount(ui, r.body, id, &block)))
 	} else {
 		let mut grid = Grid::mount(ui, r.body, id);
 		grid.set_options(ui, profile::GRID);
@@ -1266,6 +1318,7 @@ pub fn sync(app: &mut Tern) {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 	super::notebook::sync(app);
 	super::board::sync(app);
+	super::profiler::sync(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
 		super::pip::unfloat(app, root, id);
@@ -1722,6 +1775,7 @@ fn sync_head(
 			|| pane.git().is_some()
 			|| pane.sqlite().is_some()
 			|| pane.notebook().is_some()
+			|| pane.profile().is_some()
 		{
 			String::new()
 		} else {
@@ -1765,6 +1819,7 @@ fn sync_head(
 		None if pane.git().is_some() => String::from("Git block"),
 		None if pane.sqlite().is_some() => format!("SQLite block, {}", head.title),
 		None if pane.notebook().is_some() => format!("Notebook block, {}", head.title),
+		None if pane.profile().is_some() => format!("Profile block, {}", head.title),
 		None if head.agent => String::from("Agent block"),
 		None => String::from("Shell block"),
 	};
@@ -2043,6 +2098,14 @@ pub fn focus_grid(app: &mut Tern) {
 		}
 		return;
 	}
+	if let Some(view) = stage.profiler(id) {
+		// A profile block: its graph takes the keys unless something in
+		// the block (the search, the functions sheet) holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
 	match stage.grid_mut(id) {
 		Some(grid) if !grid.focused(ui) => grid.focus(ui),
 		Some(_) => {},
@@ -2111,6 +2174,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	frames |= super::file::tick(app, &visible, window);
 	super::procs::fit(app);
 	super::board::fit(app);
+	super::profiler::fit(app);
 	frames |= super::screen::tick(app);
 	#[cfg(not(target_arch = "wasm32"))]
 	super::sqlite::fit(app);

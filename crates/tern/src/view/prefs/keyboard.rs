@@ -630,6 +630,7 @@ const fn topic(command: Command) -> usize {
 		| Command::NewTaskManagerBlock
 		| Command::NewBoardBlock
 		| Command::OpenBoard
+		| Command::ProfileProcess
 		| Command::OpenAsBoard
 		| Command::NewGitBlock
 		| Command::NewDatabase

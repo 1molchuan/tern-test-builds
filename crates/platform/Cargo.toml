@@ -1,6 +1,6 @@
 [package]
 name = "stencil-platform"
-description = "Host for Stencil: macOS window (integrated traffic lights, CAMetalLayer view, display link), Win32 window, Wayland toplevels or a web canvas; input, IME, cursors, clipboard."
+description = "Host for Stencil: macOS window (integrated traffic lights, CAMetalLayer view, display link), Win32 window, Wayland toplevels or a web canvas; input, IME, cursors, clipboard; process profiling (sample, perf, DbgHelp)."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -10,6 +10,7 @@ authors.workspace = true
 kanal.workspace = true
 accesskit.workspace = true
 bytemuck.workspace = true
+rustc-demangle.workspace = true
 stencil-color.workspace = true
 tracing.workspace = true
 

@@ -10,6 +10,12 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Added cross-platform process profiling with native support for Linux, macOS, and Windows
+- Added interactive flame graph visualization and function-level execution analysis
+- Added 'Profile' option to process context menus and footer views
+
 ### Fixed
 
 - Fixed omp's transcript jumping into place only after its composer finished folding or unfolding (switching panes): it now moves with the composer, instead of disappearing under it or leaving a gap above it

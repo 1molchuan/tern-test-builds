@@ -231,6 +231,10 @@ pub struct SavedPane {
 	/// older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) screen:   Option<super::ScreenBlock>,
+	/// A profile block's process, file and recording (`None`: not a
+	/// profile block; older structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) profiler: Option<super::ProfileBlock>,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -729,6 +733,7 @@ impl Session {
 					notebook: p.notebook().cloned(),
 					board:    p.board().cloned(),
 					screen:   p.screen().cloned(),
+					profiler: p.profile().cloned(),
 					restored: false,
 					note:     p.note.clone(),
 				})
@@ -805,8 +810,9 @@ impl Session {
 				saved.notebook,
 				saved.board,
 				saved.screen,
+				saved.profiler,
 			) {
-				(Some(at), browser, file, procs, git, sqlite, notebook, board, screen) => {
+				(Some(at), browser, file, procs, git, sqlite, notebook, board, screen, profiler) => {
 					let mut pane = old.swap_remove(at);
 					// Another window's browser block went elsewhere: this one
 					// follows.
@@ -848,6 +854,11 @@ impl Session {
 					if let (Some(block), Some(screen)) = (pane.screen_mut(), screen) {
 						*block = screen;
 					}
+					// Another window finished recording, recorded again or
+					// inverted it.
+					if let (Some(block), Some(profiler)) = (pane.profile_mut(), profiler) {
+						*block = profiler;
+					}
 					pane
 				},
 				(None, Some(url), ..) => {
@@ -864,13 +875,16 @@ impl Session {
 				(None, None, None, None, None, None, Some(notebook), ..) => {
 					Pane::notebook_block(id, saved.cwd, notebook)
 				},
-				(None, None, None, None, None, None, None, Some(board), _) => {
+				(None, None, None, None, None, None, None, Some(board), ..) => {
 					Pane::board_block(id, saved.cwd, board)
 				},
-				(None, None, None, None, None, None, None, None, Some(screen)) => {
+				(None, None, None, None, None, None, None, None, Some(screen), _) => {
 					Pane::screen_block(id, saved.cwd, screen)
 				},
-				(None, None, None, None, None, None, None, None, None) => {
+				(None, None, None, None, None, None, None, None, None, Some(profiler)) => {
+					Pane::profile_block(id, saved.cwd, profiler)
+				},
+				(None, None, None, None, None, None, None, None, None, None) => {
 					Pane::new(id, saved.cwd, saved.command)
 				},
 			};

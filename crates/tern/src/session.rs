@@ -6,7 +6,8 @@
 //! [`ProcsBlock`]), a repository (a git block, [`GitBlock`]), a database (a
 //! SQLite block, [`SqliteBlock`]), a Jupyter notebook (a notebook block,
 //! [`NotebookBlock`]), a Markdown task file (a board block,
-//! [`BoardBlock`]) or its host's display (a screen block, [`ScreenBlock`]).
+//! [`BoardBlock`]), its host's display (a screen block, [`ScreenBlock`]) or
+//! a process's sampled call stacks (a profile block, [`ProfileBlock`]).
 //!
 //! The session owns every [`Pane`] (its [`Terminal`], what shell integration
 //! reported — working directory, running and last command — and unseen
@@ -129,6 +130,9 @@ pub enum Body {
 	/// A screen block ([`screen`]); such a pane runs no program (the
 	/// session with its host is each window's).
 	Screen(ScreenBlock),
+	/// A profile block ([`profiler`]); such a pane runs no program (the
+	/// recording and the loaded profile are each window's).
+	Profile(Box<ProfileBlock>),
 }
 
 impl Body {
@@ -150,6 +154,7 @@ impl Body {
 			Self::Notebook(_) => stencil_icons::Icon::AppPython,
 			Self::Board(_) => stencil_icons::Icon::Kanban,
 			Self::Screen(_) => stencil_icons::Icon::Monitor,
+			Self::Profile(_) => stencil_icons::Icon::Flame,
 		}
 	}
 }
@@ -323,6 +328,7 @@ impl Pane {
 			Body::Notebook(block) => return Some(block.name()),
 			Body::Board(block) => return Some(block.name()),
 			Body::Screen(_) => return Some(screen::TITLE),
+			Body::Profile(block) => return Some(&block.process),
 			Body::Program => {},
 		}
 		let title = self.title.trim();
@@ -2895,6 +2901,7 @@ mod tests {
 	#[test]
 	fn an_agent_guards_closing_only_mid_turn() {
 		let running = |line: &str| Some(Running { line: line.into(), started: Instant::now() });
+pub mod profiler;
 		let mut omp = Pane::new(1, PathBuf::from("/tmp"), Some(String::from("omp")));
 		omp.running = running("omp");
 		assert!(!omp.runs_program(), "omp between turns, before any report");
@@ -2904,6 +2911,7 @@ mod tests {
 		let mut build = Pane::new(2, PathBuf::from("/tmp"), None);
 		build.running = running("sleep 100");
 		assert!(build.runs_program(), "a command that never reports");
+pub use profiler::ProfileBlock;
 		build.reports = true;
 		assert!(!build.runs_program(), "a reporting command with its progress cleared");
 	}

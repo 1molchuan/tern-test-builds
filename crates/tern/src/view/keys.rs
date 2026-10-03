@@ -319,7 +319,8 @@ const fn is_tern(action: &Action) -> bool {
 fn applies(app: &Tern, action: &Action) -> bool {
 	let browser = super::browser::focused(app);
 	let file = super::file::focused(app).and_then(|id| app.session.pane(id)?.file().map(|b| b.mode));
-	let procs = super::procs::focused(app);
+	// Task-manager and profile blocks have no terminal content.
+	let procs = super::procs::focused(app) || super::profiler::focused(app);
 	let git = in_git(app);
 	#[cfg(not(target_arch = "wasm32"))]
 	let sqlite = super::sqlite::focused(app).is_some();
@@ -736,7 +737,11 @@ fn restart_ended(app: &mut Tern) -> bool {
 /// Copies pane `id`'s selection; the grid flashes it and raises its
 /// "Copied" chip. False when nothing is selected.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	if super::procs::copy(app, id) || super::screen::copy(app, id) || super::board::copy(app, id) {
+	if super::procs::copy(app, id)
+		|| super::screen::copy(app, id)
+		|| super::board::copy(app, id)
+		|| super::profiler::copy(app, id)
+	{
 		return true;
 	}
 	#[cfg(not(target_arch = "wasm32"))]

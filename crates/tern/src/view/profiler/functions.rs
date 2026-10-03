@@ -1,0 +1,156 @@
+//! The functions sheet's rows: every function the flame graph shows with
+//! its self and total share, the most self time first (or the most total),
+//! filtered by the search. A row is a kit pool slot ([`Fill`]).
+
+use std::cmp::Reverse;
+
+use stencil_kit::RowView;
+use stencil_platform::profile::{Function, Profile, short};
+use stencil_ui::{NodeId, Tag, Ui, css::Length};
+
+use crate::view::Tern;
+
+/// What the sheet sorts by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+	/// Samples that ended in the function.
+	#[default]
+	Own,
+	/// Samples with the function anywhere on the stack.
+	Total,
+}
+
+impl Sort {
+	/// Its name in world commands and `state`.
+	pub const fn code(self) -> &'static str {
+		match self {
+			Self::Own => "self",
+			Self::Total => "total",
+		}
+	}
+}
+
+/// The rows `functions` shows sorted by `sort`, keeping those whose name
+/// holds `query` (lowercase; empty keeps all): indices into `functions`.
+pub fn arrange(profile: &Profile, functions: &[Function], sort: Sort, query: &str) -> Vec<usize> {
+	let mut rows: Vec<usize> = (0..functions.len())
+		.filter(|&i| {
+			query.is_empty()
+				|| profile.frames[functions[i].frame as usize]
+					.name
+					.to_lowercase()
+					.contains(query)
+		})
+		.collect();
+	if sort == Sort::Total {
+		rows.sort_by_key(|&i| (Reverse(functions[i].total), Reverse(functions[i].own), i));
+	}
+	rows
+}
+
+/// `part` of `whole` in percent.
+pub fn percent(part: u64, whole: u64) -> f64 {
+	if whole == 0 {
+		return 0.0;
+	}
+	#[expect(clippy::cast_precision_loss, reason = "shares shown to one decimal")]
+	let share = part as f64 * 100.0 / whole as f64;
+	share
+}
+
+/// A share as the sheet says it (`12.3%`, `<0.1%`).
+pub fn share(part: u64, whole: u64) -> String {
+	let p = percent(part, whole);
+	if part > 0 && p < 0.1 {
+		String::from("<0.1%")
+	} else {
+		format!("{p:.1}%")
+	}
+}
+
+/// One pooled row's elements and what they show.
+pub struct Cells {
+	/// Self share.
+	own:   NodeId,
+	/// Total share.
+	total: NodeId,
+	/// The function's name.
+	name:  NodeId,
+	/// Its binary.
+	from:  NodeId,
+	/// What it shows: the function and its picked and cursor state.
+	shown: Option<(usize, bool, bool, u64)>,
+}
+
+/// What rows fill from, borrowed per sync.
+pub struct Fill<'a> {
+	/// The profile.
+	pub profile:   &'a Profile,
+	/// Every function shown.
+	pub functions: &'a [Function],
+	/// The rows: indices into `functions`.
+	pub rows:      &'a [usize],
+	/// The samples shown (the shares' whole).
+	pub whole:     u64,
+	/// The picked function's frame.
+	pub picked:    Option<u32>,
+	/// The keyboard cursor's row.
+	pub cursor:    Option<usize>,
+	/// Bumped whenever what the rows show changes under the same indices.
+	pub epoch:     u64,
+}
+
+impl RowView<Tern> for Fill<'_> {
+	type Slot = Cells;
+
+	fn create(&mut self, ui: &mut Ui<Tern>, node: NodeId) -> Cells {
+		ui.add_class(node, "fl-row");
+		ui.set_attr(node, "role", "row");
+		let span = |ui: &mut Ui<Tern>, class: &str| {
+			let s = ui.create(Tag::Span);
+			ui.add_class(s, class);
+			ui.set_attr(s, "role", "gridcell");
+			ui.append(node, s);
+			s
+		};
+		let own = span(ui, "fl-c");
+		ui.add_class(own, "own");
+		let total = span(ui, "fl-c");
+		ui.add_class(total, "total");
+		let label = span(ui, "lbl");
+		let name = ui.create(Tag::Span);
+		ui.add_class(name, "fl-fn");
+		ui.append(label, name);
+		let from = ui.create(Tag::Span);
+		ui.add_class(from, "fl-fm");
+		ui.append(label, from);
+		Cells { own, total, name, from, shown: None }
+	}
+
+	fn fill(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Cells, row: usize) {
+		let Some(&at) = self.rows.get(row) else {
+			return;
+		};
+		let f = self.functions[at];
+		let picked = self.picked == Some(f.frame);
+		let cursor = self.cursor == Some(row);
+		let key = (at, picked, cursor, self.epoch);
+		if slot.shown == Some(key) {
+			return;
+		}
+		slot.shown = Some(key);
+		ui.toggle_class(node, "on", picked);
+		ui.toggle_class(node, "cur", cursor);
+		ui.set_attr(node, "aria-selected", if picked { "true" } else { "false" });
+		let frame = &self.profile.frames[f.frame as usize];
+		ui.set_text(slot.own, &share(f.own, self.whole));
+		#[expect(clippy::cast_possible_truncation, reason = "a percentage")]
+		let bar = percent(f.own, self.whole) as f32;
+		ui.style(slot.own).var("--p", Length::Percent(bar));
+		ui.set_text(slot.total, &share(f.total, self.whole));
+		ui.set_text(slot.name, &short(&frame.name));
+		ui.set_attr(node, "title", frame.name.clone());
+		ui.toggle_class(node, "idle", frame.idle);
+		ui.set_text(slot.from, self.profile.module(f.frame).unwrap_or_default());
+	}
+}
