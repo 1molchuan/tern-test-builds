@@ -150,7 +150,7 @@ html.has-dock {
 	min-width: 15px;
 	padding: 0 3px;
 	border-radius: 999px;
-	font: 500 9.5px/15px var(--mono);
+	font: 500 10px/15px var(--mono);
 	font-style: normal;
 	font-variant-numeric: tabular-nums;
 	text-align: center;
@@ -159,11 +159,11 @@ html.has-dock {
 	pointer-events: none;
 	&.att {
 		display: block;
-		background: var(--ink-pen);
+		background: var(--ink-pen-fill);
 	}
 	&.acc {
 		display: block;
-		background: var(--accent);
+		background: var(--accent-fill);
 	}
 	&.live {
 		display: block;

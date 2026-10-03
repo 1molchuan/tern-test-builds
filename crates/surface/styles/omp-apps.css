@@ -63,7 +63,6 @@
 	height: 26px;
 	border-radius: 7px;
 	color: var(--t3);
-	cursor: pointer;
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
@@ -86,7 +85,6 @@
 	height: 22px;
 	padding: 0 8px;
 	border-radius: 6px;
-	cursor: pointer;
 	font: 500 12px/1 var(--sans);
 	color: var(--t2);
 	transition:
@@ -278,7 +276,6 @@
 }
 .sf-row[data-role^='omp.app.git.sechead'] > .sf-row:first-child {
 	gap: 5px;
-	cursor: pointer;
 }
 .sf-row[data-role^='omp.app.git.sechead'] > .sf-row:first-child:hover {
 	color: var(--t1);
@@ -455,7 +452,6 @@
 	height: 28px;
 	padding: 0 10px 0 8px;
 	border-radius: 8px;
-	cursor: pointer;
 	font: 500 12.5px/1 var(--sans);
 	color: var(--t2);
 	transition:

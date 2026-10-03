@@ -404,7 +404,6 @@
 	right: 0;
 	height: 9px;
 	margin-top: -4.5px;
-	cursor: pointer;
 	&::before {
 		content: '';
 		position: absolute;
@@ -491,7 +490,7 @@
 	letter-spacing: -0.003em;
 	white-space: nowrap;
 	color: #fff;
-	background: var(--accent);
+	background: var(--accent-fill);
 	pointer-events: none;
 	box-shadow:
 		0 6px 18px -6px rgb(from var(--accent) r g b/60%),

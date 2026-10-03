@@ -412,7 +412,7 @@ html.lay-rail.tabs-v.tabs-auto #panel {
 	font-size: 12px;
 	font-weight: 500;
 	color: #fff;
-	background: var(--accent);
+	background: var(--accent-fill);
 	box-shadow: 0 6px 18px -6px rgb(from var(--accent) r g b/70%);
 }
 
@@ -435,7 +435,7 @@ html.lay-rail.tabs-v.tabs-auto #panel {
 }
 html.csd {
 	.csd-ctl .csd-close:hover {
-		background: var(--bad);
+		background: var(--bad-fill);
 		color: #fff;
 	}
 	#tabbar {

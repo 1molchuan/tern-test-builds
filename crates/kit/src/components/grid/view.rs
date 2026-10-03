@@ -449,7 +449,12 @@ impl RowSlot {
 		let node = el(ui, Tag::Div, "gr-row", plane);
 		ui.set_attr(node, "role", "row");
 		ui.set_attr(node, "hidden", true);
-		ui.set_style(node, InlineStyle::new().with(Property::Top, 0.0).with(Property::Height, stride));
+		ui.set_style(
+			node,
+			InlineStyle::new()
+				.with(Property::Top, 0.0)
+				.with(Property::Height, stride),
+		);
 		let fz = el(ui, Tag::Div, "gr-fz", node);
 		let num = el(ui, Tag::Div, "gr-rh", fz);
 		ui.set_attr(num, "role", "rowheader");
@@ -672,7 +677,9 @@ impl Grid {
 		ui.set_style(self.head, InlineStyle::new().with(Property::Height, height));
 		ui.set_style(
 			self.head_fz,
-			InlineStyle::new().with(Property::Width, sticky).with(Property::Height, height),
+			InlineStyle::new()
+				.with(Property::Width, sticky)
+				.with(Property::Height, height),
 		);
 		ui.set_style(self.corner, InlineStyle::new().with(Property::Width, head));
 		ui.set_attr(self.corner, "hidden", head == 0.0);
@@ -761,7 +768,9 @@ impl Grid {
 				}
 				ui.set_style(
 					slot,
-					InlineStyle::new().with(Property::Left, self.columns.x[p]).with(Property::Width, w),
+					InlineStyle::new()
+						.with(Property::Left, self.columns.x[p])
+						.with(Property::Width, w),
 				);
 			}
 		}
@@ -857,7 +866,8 @@ impl Grid {
 	fn new_row<A: 'static>(&self, ui: &mut Ui<A>) -> RowSlot {
 		let mut slot = RowSlot::new(ui, self.plane, self.stride);
 		let head = self.columns.head;
-		ui.style(slot.fz).set(Property::Width, self.columns.sticky());
+		ui.style(slot.fz)
+			.set(Property::Width, self.columns.sticky());
 		ui.style(slot.num).set(Property::Width, head);
 		ui.set_attr(slot.num, "hidden", head == 0.0);
 		for p in 0..self.columns.frozen {

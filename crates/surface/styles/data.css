@@ -50,7 +50,6 @@
 	font: 500 11.5px/1 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t3);
-	cursor: pointer;
 	user-select: none;
 	-webkit-user-select: none;
 	transition:
@@ -274,7 +273,6 @@
 	border-radius: 4px;
 	background: transparent;
 	color: var(--t4);
-	cursor: pointer;
 }
 .sf-tree-tw:hover {
 	color: var(--t1);

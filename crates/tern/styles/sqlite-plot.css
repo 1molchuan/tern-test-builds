@@ -379,7 +379,7 @@
 	}
 	.sq-pl-y.on & {
 		color: #fff;
-		background: var(--c, var(--accent));
+		background: var(--c, var(--accent-fill));
 		box-shadow: none;
 	}
 }

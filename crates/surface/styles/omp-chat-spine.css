@@ -158,7 +158,7 @@
 	border-radius: 50%;
 	font: 500 14px/28px var(--sans);
 	text-align: center;
-	color: #fff;
+	color: var(--grad-ink);
 	background: var(--grad);
 	box-shadow: 0 0 0 4px rgb(from var(--accent) r g b/14%);
 	pointer-events: none;
@@ -733,7 +733,6 @@
 	gap: 6px;
 	border-radius: 7px;
 	white-space: pre;
-	cursor: pointer;
 	font: 12px/1 var(--sans);
 	color: var(--t2);
 	background: none;
@@ -744,9 +743,6 @@
 .sf-chat-spine [data-role='omp.composer.thinking']:hover {
 	background: var(--l1);
 	color: var(--t1);
-}
-.sf-chat-spine [data-role='omp.composer.send'] {
-	cursor: pointer;
 }
 .sf-chat-spine [data-role='omp.composer.send'] .kbd {
 	height: 26px;
@@ -2600,9 +2596,9 @@
 .sf-chat-spine [data-role='omp.app.git.commit-info'] {
 	box-shadow: inset 0 -1px 0 var(--l2);
 }
-/* the initials in the surface color: the gradient's stops keep contrast with it in either appearance */
+/* The same contrast-safe ink as other gradient-backed identity marks. */
 .sf-chat-spine [data-role='omp.app.git.avatar'] {
-	color: var(--panel);
+	color: var(--grad-ink);
 	background: var(--grad);
 }
 /* ps: process rows as a table, the log in a hairline frame */

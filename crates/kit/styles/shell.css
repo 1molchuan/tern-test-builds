@@ -342,8 +342,8 @@ html.review .mode-seg .mthumb {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/25%);
 	}
 	&.accent {
-		color: #fff;
-		background: linear-gradient(135deg, var(--a1), var(--a2));
+		color: var(--grad-ink);
+		background: var(--grad);
 		box-shadow:
 			inset 0 1px 0 rgba(255, 255, 255, 0.35),
 			0 6px 18px -6px rgba(59, 108, 255, 0.55);
@@ -351,6 +351,10 @@ html.review .mode-seg .mthumb {
 			box-shadow:
 				inset 0 1px 0 rgba(255, 255, 255, 0.35),
 				0 8px 22px -6px rgba(59, 108, 255, 0.7);
+		}
+		.kbd {
+			color: inherit;
+			background: transparent;
 		}
 		&.sent {
 			background: var(--card);
@@ -412,8 +416,8 @@ html.review .mode-seg .mthumb {
 	display: grid;
 	place-items: center;
 	font: 500 11px/1 var(--sans);
-	color: #fff;
-	background: linear-gradient(135deg, #44cfff, #3b6cff);
+	color: var(--grad-ink);
+	background: var(--grad);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 0 0 3px var(--page);

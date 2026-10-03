@@ -25,7 +25,7 @@
 	--cn-gut: calc(3 * var(--sf-cw, 7.2px));
 	--cn-gap: calc(0.75 * var(--sf-lh, 17px));
 	--cn-head: var(--sf-p-mdHeading, var(--t1));
-	--cn-pane: var(--tn-pop, light-dark(#fcfcfa, #121318));
+	--cn-pane: var(--tn-pop, light-dark(#fcfcfa, #232327));
 	--cn-box: light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.02));
 	--cn-strip: light-dark(rgba(0, 0, 0, 0.03), rgba(0, 0, 0, 0.25));
 	--cn-sel: linear-gradient(90deg, rgb(from var(--accent) r g b/7%), transparent 70%);

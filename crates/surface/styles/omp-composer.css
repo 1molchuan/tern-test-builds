@@ -347,7 +347,6 @@
 	text-overflow: ellipsis;
 	font: 500 11.5px/1 var(--mono);
 	color: var(--t2);
-	cursor: pointer;
 	transition: color 0.15s var(--ease);
 }
 [data-role='omp.composer.crumb']:hover {
@@ -380,7 +379,6 @@
 	padding: 0 8px 0 3px;
 	border-radius: 999px;
 	color: var(--t3);
-	cursor: pointer;
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
@@ -505,7 +503,6 @@
 	letter-spacing: -0.003em;
 	color: var(--t2);
 	white-space: nowrap;
-	cursor: pointer;
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
@@ -593,9 +590,6 @@
 .sf-status[data-role='omp.composer.extras'] .sf-seg-ic {
 	color: var(--t4);
 }
-.sf-status[data-role='omp.composer.extras'] .sf-seg.sf-act {
-	cursor: pointer;
-}
 .sf-status[data-role='omp.composer.extras'] .sf-seg.sf-act:hover {
 	background: var(--l1);
 	color: var(--t1);
@@ -617,9 +611,6 @@
 	color: var(--bad);
 }
 /* send keycap, or Stop while a turn runs */
-[data-role='omp.composer.send'] {
-	cursor: pointer;
-}
 [data-role='omp.composer.send'] .kbd {
 	height: 24px;
 	min-width: 28px;
@@ -640,7 +631,6 @@
 	padding: 0 10px;
 	border-radius: 8px;
 	white-space: pre;
-	cursor: pointer;
 	font: 550 12px/1 var(--sans);
 	color: var(--bad);
 	background: rgb(from var(--sf-bad) r g b/8%);
@@ -975,7 +965,6 @@
 	border-radius: 999px;
 	font: 500 11.5px/1 var(--sans);
 	color: var(--t3);
-	cursor: pointer;
 }
 [data-role='omp.queue.edit']:hover {
 	background: var(--l2);
@@ -1003,7 +992,6 @@
 	background: var(--l1);
 	font: 500 12px/1 var(--sans);
 	color: var(--t2);
-	cursor: pointer;
 	animation: omp-rise 0.28s var(--out) both;
 	transition:
 		background-color 0.15s var(--ease),

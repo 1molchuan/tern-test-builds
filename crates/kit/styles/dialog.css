@@ -228,7 +228,7 @@
 	}
 	&.bad {
 		color: #fff;
-		background: linear-gradient(135deg, #f2777a, var(--bad));
+		background: var(--bad-fill);
 		box-shadow:
 			inset 0 1px 0 rgba(255, 255, 255, 0.3),
 			0 6px 18px -6px rgb(from var(--bad) r g b/60%);
@@ -239,7 +239,7 @@
 		}
 		.kbd {
 			color: #fff;
-			background: rgba(255, 255, 255, 0.18);
+			background: rgba(0, 0, 0, 0.12);
 			box-shadow: none;
 		}
 	}

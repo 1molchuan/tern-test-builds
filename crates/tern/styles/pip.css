@@ -51,7 +51,6 @@
 		box-shadow:
 			0 0 0 1px var(--l2),
 			0 0 0 1px rgba(0, 0, 0, 0.6),
-			0 0 42px -10px rgba(255, 255, 255, 0.07),
 			0 18px 50px -12px rgba(0, 0, 0, 0.55);
 	}
 	/* the rim: inside the card, so crops and morphs keep it */
@@ -80,7 +79,6 @@
 		[data-theme='dark'] & {
 			box-shadow:
 				0 0 0 1px var(--l2),
-				0 0 52px -8px rgba(255, 255, 255, 0.09),
 				0 28px 70px -14px rgba(0, 0, 0, 0.6);
 		}
 	}

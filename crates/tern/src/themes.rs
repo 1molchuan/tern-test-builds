@@ -47,7 +47,7 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::Value;
-use stencil_color::{ColorSpace, Oklab, Oklch, Rgb8, Rgba8};
+use stencil_color::{ColorSpace, Lab, Oklab, Oklch, Rgb8, Rgba8};
 use stencil_term::ProgramPalette;
 use stencil_termview::contrast::correct;
 use stencil_window::Wake;
@@ -91,39 +91,42 @@ pub struct Variant {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chrome {
 	/// `--page`: behind the sidebar and tab bar.
-	pub page:       Rgb8,
+	pub page:        Rgb8,
 	/// `--card`: lifted rows and buttons.
-	pub card:       Rgb8,
+	pub card:        Rgb8,
 	/// `--raise`: recessed fills.
-	pub raise:      Rgb8,
+	pub raise:       Rgb8,
 	/// `--code-bg` and `--tbl-head`: code blocks, source cards and table
 	/// heads, a step off the background.
-	pub code:       Rgb8,
-	/// Popovers, the palette and the picker (`--pop-bg`): in the dark a
-	/// lightness step over the background in its own hue, since a theme's
+	pub code:        Rgb8,
+	/// Popovers, the palette and the picker (`--pop-bg`): in the dark the
+	/// background lifted [`POP_LIFT`] in its own hue, since a theme's
 	/// card may be another hue (a slate card over near-black reads as a
 	/// light-blue palette); in the light the card.
-	pub pop:        Rgb8,
+	pub pop:         Rgb8,
 	/// `--t1`: primary chrome text; the `--l*` lines derive from it.
-	pub ink:        Rgb8,
+	pub ink:         Rgb8,
 	/// `--t2`, `--t3`, `--t4`: secondary, meta (omp's `muted`) and dim
 	/// (omp's `dim`) text.
-	pub tones:      [Rgb8; 3],
+	pub tones:       [Rgb8; 3],
 	/// `--accent`: selection, focus, primary.
-	pub accent:     Rgb8,
+	pub accent:      Rgb8,
 	/// `--accent-ink`: accent-colored text.
-	pub accent_ink: Rgb8,
+	pub accent_ink:  Rgb8,
+	/// `--accent-fill`: the accent under white text and glyphs (badges,
+	/// checked boxes, the current ref), darkened until white reads on it.
+	pub accent_fill: Rgb8,
 	/// `--a1`, `--a2`: the brand gradient's two stops.
-	pub grad:       [Rgb8; 2],
+	pub grad:        [Rgb8; 2],
 	/// The theme's two hues (accent, then its second): studio's tinted
 	/// pills, the selection gradient and the screenshot backdrop.
-	pub wash:       [Rgb8; 2],
+	pub wash:        [Rgb8; 2],
 	/// `--ok`, `--bad`, `--warn`: omp's `success`, `error` and `warning`.
-	pub status:     [Rgb8; 3],
+	pub status:      [Rgb8; 3],
 	/// `--live`: running work (live tab dots, a turn's composer ring, tool
 	/// spinners), apart from the accent, which marks what needs the user
 	/// ([`live`]).
-	pub live:       Rgb8,
+	pub live:        Rgb8,
 }
 
 /// A theme of the catalog.
@@ -836,10 +839,63 @@ fn tame(c: Rgb8) -> Rgb8 {
 	lch(l, ch.min(TIER_CHROMA), h)
 }
 
+/// Strengthens a chrome tier without weakening the tier below it. A theme
+/// with no remaining contrast headroom may share an ink across tiers.
+fn above(candidate: Rgb8, below: Rgb8, surfaces: &[Rgb8]) -> Rgb8 {
+	let stronger = surfaces.iter().fold(candidate, |ink, &on| {
+		let ceiling = Rgb8::BLACK.contrast(on).max(Rgb8::WHITE.contrast(on));
+		correct(ink, on, &[], (below.contrast(on) + 0.35).min(ceiling))
+	});
+	if surfaces
+		.iter()
+		.all(|&on| stronger.contrast(on) >= below.contrast(on))
+	{
+		stronger
+	} else {
+		below
+	}
+}
+
+/// Gradient foreground and, when no single ink reads across it, a neutral
+/// control face. Component minima conservatively bound sRGB interpolation's
+/// darkest interior; white's worst contrast is at the brighter endpoint.
+fn gradient_label(stops: [Rgb8; 2]) -> (Rgb8, Option<Rgb8>) {
+	let low = Rgb8(std::array::from_fn(|i| stops[0].0[i].min(stops[1].0[i])));
+	let black = Rgb8::BLACK.contrast(low);
+	let white = stops
+		.iter()
+		.map(|&c| Rgb8::WHITE.contrast(c))
+		.fold(f64::MAX, f64::min);
+	if black >= white {
+		(Rgb8::BLACK, (black < 4.5).then_some(Rgb8::WHITE))
+	} else {
+		(Rgb8::WHITE, (white < 4.5).then_some(Rgb8::BLACK))
+	}
+}
+
 /// `c` with its Oklch lightness moved by `dl`.
 fn relit(c: Rgb8, dl: f64) -> Rgb8 {
 	let Oklch([l, ch, h]) = c.to_oklch();
 	lch((l + dl).clamp(0.0, 1.0), ch, h)
+}
+
+/// How far (CIE L*) a dark theme's popovers sit above the panel they
+/// cover: a floating layer reads as lifted from +8 on, a little more
+/// leaves room for its 98% alpha.
+const POP_LIFT: f64 = 9.0;
+
+/// CIE L* of `c` (0–100).
+fn lightness(c: Rgb8) -> f64 {
+	c.to_oklch().to::<Lab>().0[0]
+}
+
+/// `c` relit in its own hue until its L* is `dl` above `c`'s.
+fn lifted(c: Rgb8, dl: f64) -> Rgb8 {
+	let target = lightness(c) + dl;
+	(1..=200)
+		.map(|step| relit(c, f64::from(step) * 0.005))
+		.find(|&l| lightness(l) >= target)
+		.unwrap_or(Rgb8::WHITE)
 }
 
 /// A theme's [`Variant`] (and whether it is dark): its `terminal` section,
@@ -876,16 +932,45 @@ fn derive(json: &Json) -> (bool, Variant) {
 		.unwrap_or(accent_raw);
 	let status = ["success", "error", "warning"]
 		.map(|name| token(name).map_or(foreground, |c| readable(c, 3.0)));
-	// The meta and faint tiers keep the theme's lightness and a hint of its
-	// hue, never a saturated color: synthwave's #5c2c6d `dim` as placeholder
-	// text is dark purple on black.
+	// omp's export card when it is a surface of the background's family (a
+	// card far from it, like light-poimandres' slate blue, is an export
+	// accent, not a lift): its lift, in the background's own hue. A card's
+	// hue is the theme's decoration for omp's boxes; as chrome (icon tiles,
+	// cards) it reads as a stray color: dark-synthwave's purple,
+	// dark-celestial's blue over near-black.
+	let card = json
+		.terminal(term.widget.as_ref())
+		.or_else(|| {
+			json
+				.export("cardBg")
+				.filter(|c| (c.to_oklch().0[0] - bg_l).abs() <= 0.2)
+		})
+		.map_or_else(|| mix(background, ink, 0.04), |c| lch(c.to_oklch().0[0], bg_c, bg_h));
+	let pop = if dark {
+		lifted(background, POP_LIFT)
+	} else {
+		card
+	};
+	// The meta and faint tiers keep a hint of the theme's hue, never a
+	// saturated color: synthwave's #5c2c6d `dim` as placeholder text is dark
+	// purple on black. Secondary and meta text read (4.5:1) on every surface
+	// they sit on: the panel, the page (sidebar, tab bar) and popovers; the
+	// faint tier is for disabled text and placeholders.
+	let legible = |c: Rgb8| {
+		[background, page, pop]
+			.into_iter()
+			.fold(c, |c, on| correct(c, on, &[], 4.5))
+	};
 	let muted = token("muted").map_or_else(|| mix(ink, background, 0.5), tame);
 	let dim = token("dim").map_or_else(|| mix(ink, background, 0.7), tame);
-	let tones = [
-		mix(ink, background, if dark { 0.25 } else { 0.32 }),
-		readable(muted, 2.8),
-		readable(dim, 2.3),
-	];
+	let meta = legible(muted);
+	let secondary = above(legible(mix(ink, background, if dark { 0.25 } else { 0.32 })), meta, &[
+		background, page, pop,
+	]);
+	let tones = [secondary, meta, readable(dim, 2.3)];
+	// Only chrome changes: terminal text and ANSI keep their original
+	// palette. Readable metadata never gets dimmed to rank it.
+	let chrome_ink = above(ink, secondary, &[background, page, pop]);
 
 	let mut ansi = json.ansi().unwrap_or_else(|| {
 		grow_ansi(json, background, foreground, [status[1], status[0], status[2]], dim)
@@ -901,34 +986,17 @@ fn derive(json: &Json) -> (bool, Variant) {
 		*c = readable(*c, floor);
 	}
 
-	// omp's export card when it is a surface of the background's family (a
-	// card far from it, like light-poimandres' slate blue, is an export
-	// accent, not a lift): its lift, in the background's own hue. A card's
-	// hue is the theme's decoration for omp's boxes; as chrome (icon tiles,
-	// cards) it reads as a stray color: dark-synthwave's purple,
-	// dark-celestial's blue over near-black.
-	let card = json
-		.terminal(term.widget.as_ref())
-		.or_else(|| {
-			json
-				.export("cardBg")
-				.filter(|c| (c.to_oklch().0[0] - bg_l).abs() <= 0.2)
-		})
-		.map_or_else(|| mix(background, ink, 0.04), |c| lch(c.to_oklch().0[0], bg_c, bg_h));
 	let chrome = Chrome {
 		page,
 		card,
 		raise: mix(background, ink, 0.07),
 		code: mix(background, ink, if dark { 0.035 } else { 0.025 }),
-		pop: if dark {
-			mix(background, ink, 0.06)
-		} else {
-			card
-		},
-		ink,
+		pop,
+		ink: chrome_ink,
 		tones,
 		accent,
 		accent_ink: readable(accent, 4.5),
+		accent_fill: correct(accent, Rgb8::WHITE, &[], 4.5),
 		grad: [readable(second, 3.0), accent],
 		wash: [accent, second],
 		status,
@@ -1040,8 +1108,14 @@ impl Variant {
 		let c = &self.chrome;
 		let [t2, t3, t4] = c.tones;
 		let [ok, bad, warn] = c.status;
+		let (grad_ink, grad_face) = gradient_label(c.grad);
+		let grad_face = grad_face.map_or_else(
+			|| String::from("linear-gradient(transparent, transparent)"),
+			|face| format!("linear-gradient({face}, {face})"),
+		);
 		let mut out = vec![
 			("--live", c.live.to_string()),
+			("--live-fill", correct(c.live, Rgb8::WHITE, &[], 4.5).to_string()),
 			("--tn-page", c.page.to_string()),
 			("--tn-pop", c.pop.to_string()),
 			("--tn-sel", self.selection.to_string()),
@@ -1056,10 +1130,15 @@ impl Variant {
 			("--t4", t4.to_string()),
 			("--accent", c.accent.to_string()),
 			("--accent-ink", c.accent_ink.to_string()),
+			("--accent-fill", c.accent_fill.to_string()),
 			("--a1", c.grad[0].to_string()),
 			("--a2", c.grad[1].to_string()),
+			("--grad-ink", grad_ink.to_string()),
+			("--tn-grad-face", grad_face),
 			("--ok", ok.to_string()),
 			("--bad", bad.to_string()),
+			("--ok-fill", correct(ok, Rgb8::WHITE, &[], 4.5).to_string()),
+			("--bad-fill", correct(bad, Rgb8::WHITE, &[], 4.5).to_string()),
 			("--warn", warn.to_string()),
 			("--tv-bg", self.background.to_string()),
 			("--tv-fg", self.foreground.to_string()),
@@ -1379,8 +1458,101 @@ mod tests {
 			assert!(accent >= 3.0, "{label}: accent {accent:.2}");
 			let cursor = v.cursor.contrast(v.cursor_text);
 			assert!(cursor >= 4.5, "{label}: text under the cursor {cursor:.2}");
-			let t3 = v.chrome.tones[1].contrast(bg);
-			assert!(t3 >= 2.8, "{label}: meta text {t3:.2}");
+			let fill = v.chrome.accent_fill.contrast(Rgb8::WHITE);
+			assert!(fill >= 4.5, "{label}: white on the accent fill {fill:.2}");
+			for (surface, on) in [("panel", bg), ("page", v.chrome.page), ("popover", v.chrome.pop)] {
+				for (tier, tone) in [("secondary", v.chrome.tones[0]), ("meta", v.chrome.tones[1])] {
+					let ratio = tone.contrast(on);
+					assert!(ratio >= 4.5, "{label}: {tier} text on the {surface} {ratio:.2}");
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn exported_chrome_tiers_keep_their_hierarchy() {
+		for theme in &Themes::builtin() {
+			let v = theme.variant;
+			let tokens = v.tokens();
+			for (token, color) in
+				[("--t1", v.chrome.ink), ("--t2", v.chrome.tones[0]), ("--t3", v.chrome.tones[1])]
+			{
+				assert_eq!(
+					tokens.iter().find(|(name, _)| *name == token).unwrap().1,
+					color.to_string(),
+				);
+			}
+			for on in [v.background, v.chrome.page, v.chrome.pop] {
+				let [secondary, meta, _] = v.chrome.tones;
+				assert!(
+					secondary.contrast(on) >= meta.contrast(on),
+					"{}: secondary below meta on {on}",
+					theme.name,
+				);
+				assert!(
+					v.chrome.ink.contrast(on) >= secondary.contrast(on),
+					"{}: primary below secondary on {on}",
+					theme.name,
+				);
+			}
+			for (token, tone) in [
+				("--ok-fill", v.chrome.status[0]),
+				("--bad-fill", v.chrome.status[1]),
+				("--live-fill", v.chrome.live),
+			] {
+				let fill = correct(tone, Rgb8::WHITE, &[], 4.5);
+				assert_eq!(tokens.iter().find(|(name, _)| *name == token).unwrap().1, fill.to_string(),);
+				assert!(fill.contrast(Rgb8::WHITE) >= 4.5, "{}: {token}", theme.name);
+			}
+		}
+	}
+
+	#[test]
+	fn gradient_labels_read_without_changing_the_theme_stops() {
+		for theme in &Themes::builtin() {
+			let stops = theme.variant.chrome.grad;
+			let (ink, face) = gradient_label(stops);
+			let tokens = theme.variant.tokens();
+			assert_eq!(
+				tokens
+					.iter()
+					.find(|(name, _)| *name == "--grad-ink")
+					.unwrap()
+					.1,
+				ink.to_string(),
+			);
+			for step in 0..=100 {
+				let t = f64::from(step) / 100.0;
+				let sample = face.unwrap_or_else(|| {
+					Rgb8(std::array::from_fn(|i| {
+						(f64::from(stops[0].0[i]) * (1.0 - t) + f64::from(stops[1].0[i]) * t).round()
+							as u8
+					}))
+				});
+				assert!(ink.contrast(sample) >= 4.5, "{}: gradient at {step}", theme.name);
+			}
+		}
+		assert!(gradient_label([Rgb8::BLACK, Rgb8::WHITE]).1.is_some());
+		assert_eq!(
+			gradient_label([Rgb8::from_u32(0x44cfff), Rgb8::from_u32(0x3b6cff)]),
+			(Rgb8::BLACK, None),
+		);
+	}
+
+	#[test]
+	fn exhausted_chrome_tiers_can_tie_without_dimming_metadata() {
+		let dark = [Rgb8::BLACK, Rgb8::from_u32(0x181820)];
+		assert_eq!(above(Rgb8::from_u32(0x888888), Rgb8::WHITE, &dark), Rgb8::WHITE);
+		let light = [Rgb8::WHITE, Rgb8::from_u32(0xeeeeee)];
+		assert_eq!(above(Rgb8::from_u32(0x888888), Rgb8::BLACK, &light), Rgb8::BLACK);
+	}
+
+	#[test]
+	fn dark_popovers_float_over_the_panel() {
+		for t in Themes::builtin().iter().filter(|t| t.dark) {
+			let v = t.variant;
+			let lift = lightness(v.chrome.pop) - lightness(v.background);
+			assert!(lift >= 8.0, "{}: popover {lift:.1} L* over the panel", t.name);
 		}
 	}
 

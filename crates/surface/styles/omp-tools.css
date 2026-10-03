@@ -94,9 +94,6 @@
 	margin: 0 -4px;
 	border-radius: 6px;
 }
-.sf-tool.collapsible > .sf-tool-head {
-	cursor: pointer;
-}
 .sf-tool.collapsible > .sf-tool-head:hover {
 	background: var(--sf-shade);
 }
@@ -706,7 +703,6 @@
 	margin: 0 -4px;
 	padding: 0 4px;
 	border-radius: 6px;
-	cursor: pointer;
 }
 .sf-ck-ph:hover {
 	background: var(--sf-shade);
@@ -905,7 +901,6 @@
 	margin: 0 -4px;
 	padding: 0 4px;
 	border-radius: 6px;
-	cursor: pointer;
 	color: var(--t2);
 }
 .sf-ck-rh:hover {
@@ -960,9 +955,6 @@
 	margin: 0 -4px;
 	padding: 0 4px;
 	border-radius: 6px;
-}
-.sf-agent.collapsible > .sf-agent-row {
-	cursor: pointer;
 }
 .sf-agent.collapsible > .sf-agent-row:hover {
 	background: var(--sf-shade);

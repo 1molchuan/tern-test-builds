@@ -598,7 +598,8 @@ impl DockHandle {
 			};
 			match shift {
 				Some(dy) => {
-					ui.style(mark.button).set(P::Transform, TransformFn::translate_y(dy));
+					ui.style(mark.button)
+						.set(P::Transform, TransformFn::translate_y(dy));
 				},
 				None => {
 					ui.style(mark.button).clear(P::Transform);

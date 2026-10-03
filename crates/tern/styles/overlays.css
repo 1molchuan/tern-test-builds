@@ -14,7 +14,6 @@
 .tn-cmdk {
 	top: 12vh;
 	width: min(640px, calc(100vw - 48px));
-	background: light-dark(rgba(255, 255, 255, 0.88), rgba(17, 17, 19, 0.93));
 	zoom: var(--tn-zoom, 1);
 	.ck-top {
 		height: 54px;
@@ -166,7 +165,6 @@
 	letter-spacing: 0;
 	color: var(--t4);
 	&.link {
-		cursor: pointer;
 		color: var(--t3);
 		transition:
 			background 0.15s var(--ease),
@@ -222,7 +220,7 @@
 	}
 	&.conflicted {
 		color: #fff;
-		background: var(--bad);
+		background: var(--bad-fill);
 		box-shadow: none;
 	}
 }
@@ -232,7 +230,7 @@
 	.av-img {
 		width: 22px;
 		height: 22px;
-		font-size: 9px;
+		font-size: 10px;
 		box-shadow: 0 0 0 1px var(--l2);
 	}
 }
@@ -480,7 +478,6 @@
 	flex: 1;
 	min-width: 0;
 	padding: 6px 0 0;
-	cursor: pointer;
 	&:focus-visible {
 		box-shadow: none;
 	}

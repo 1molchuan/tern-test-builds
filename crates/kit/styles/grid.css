@@ -166,7 +166,7 @@
 		transform: rotate(180deg);
 	}
 	b {
-		font: 500 9.5px/1 var(--mono);
+		font: 500 10px/1 var(--mono);
 		letter-spacing: 0;
 	}
 }

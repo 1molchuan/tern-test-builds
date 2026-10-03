@@ -384,7 +384,10 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 				<span class="tn-pg-n"><span class="nm">{name}</span><i:check/></span>
 			</button>
 		);
-		ui.set_style(r.sw, InlineStyle::new().with(P::BackgroundColor, Rgba::from(variant.background)));
+		ui.set_style(
+			r.sw,
+			InlineStyle::new().with(P::BackgroundColor, Rgba::from(variant.background)),
+		);
 		ui.set_style(r.fg, InlineStyle::new().with(P::Color, Rgba::from(variant.foreground)));
 		for color in variant.swatch() {
 			let dot = ui!(ui, r.dots => <i/>).root;

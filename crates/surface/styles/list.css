@@ -59,9 +59,6 @@
 		background-color 0.12s var(--ease),
 		box-shadow 0.12s var(--ease);
 }
-.sf-list .sf-item {
-	cursor: pointer;
-}
 .sf-list .sf-item:hover {
 	background-color: var(--l1);
 }
@@ -187,7 +184,6 @@
 	border-radius: 6px 6px 0 0;
 	color: var(--t3);
 	white-space: pre;
-	cursor: pointer;
 	transition:
 		color 0.15s var(--ease),
 		background-color 0.15s var(--ease),

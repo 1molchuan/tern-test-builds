@@ -332,9 +332,8 @@ fn features(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	}
 }
 
-/// Applies `theme`, lets its color transitions (`body{transition:background
-/// .4s}`) finish and settles code highlighting and diagrams, then writes the
-/// `size` (CSS px) frame to `path`.
+/// Applies `theme`, lets any running transitions finish and settles code
+/// highlighting and diagrams, then writes the `size` (CSS px) frame to `path`.
 fn shoot(
 	app: &mut App,
 	gpu: &gfx::Gpu,

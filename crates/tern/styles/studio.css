@@ -540,17 +540,17 @@ html.lay-studio {
 			0 0 0 1px var(--accent),
 			0 0 0 3px rgb(from var(--accent) r g b/16%);
 	}
-	/* hover fades in fast and out faster, as on the tabs */
+	/* Immediate targeting; only the departure fades. */
 	.pk-row,
 	.sf-ov-card .sf-list .sf-item,
 	.tn-cmdk .ck-item {
-		transition: background-color 0.05s var(--ease);
+		transition: background-color 0.15s var(--ease);
 	}
 	.pk-row:not(.grp):hover,
 	.sf-ov-card .sf-list .sf-item:hover,
 	.tn-cmdk .ck-item:not([aria-selected='true']):hover {
 		background-color: var(--l1);
-		transition-duration: 0.085s;
+		transition-duration: 0s;
 	}
 	.pk-row.sel:not(.grp):hover {
 		background-color: transparent;

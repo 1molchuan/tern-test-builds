@@ -26,10 +26,10 @@
 	height: 15px;
 	padding: 0 4px;
 	border-radius: 999px;
-	background: var(--accent);
+	background: var(--accent-fill);
 	color: #fff;
 	pointer-events: none;
-	font: 550 9.5px/15px var(--mono);
+	font: 550 10px/15px var(--mono);
 	text-align: center;
 	font-variant-numeric: tabular-nums;
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
@@ -76,7 +76,7 @@
 	flex-direction: column;
 	border-radius: 14px;
 	overflow: hidden;
-	background: light-dark(var(--pop-bg), rgba(20, 20, 22, 0.9));
+	background: var(--pop-bg);
 	-webkit-backdrop-filter: blur(28px) saturate(185%);
 	backdrop-filter: blur(28px) saturate(185%);
 	box-shadow:
@@ -184,7 +184,6 @@
 	border-radius: 9px;
 	font-size: 13px;
 	color: var(--t2);
-	cursor: pointer;
 	.tn-ib-list.arrive & {
 		animation: tnIbRow 0.34s var(--out) both;
 		animation-delay: calc(var(--i, 0) * 24ms);

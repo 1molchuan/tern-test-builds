@@ -41,6 +41,70 @@ html.tn-themed {
 	}
 }
 
+/* Text-bearing gradients retain their hue stops. A theme whose stops
+   cannot share readable ink gets a neutral face inside a gradient rim. */
+html.tn-themed {
+	.btn.accent:not(.sent),
+	.pf-mark,
+	.me,
+	.tn-gate-mark.brand,
+	.sf-chat-spine.sf-main > [data-role^='omp.assistant'] > .sf-md::before,
+	.sf-chat-spine [data-role='omp.app.git.avatar'] {
+		color: var(--grad-ink);
+		border: 1px solid transparent;
+		background: var(--tn-grad-face) padding-box, var(--grad) border-box;
+	}
+}
+/* Studio primary controls deliberately use a neutral tinted pill instead
+   of the gradient face; keep their foreground paired with that surface. */
+html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
+	color: var(--t1);
+	border-color: transparent;
+	background: var(--l2);
+	background-image: linear-gradient(
+		rgb(from var(--tv-sel-a) r g b/16%),
+		rgb(from var(--tv-sel-a) r g b/16%)
+	);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+	html.tn-themed {
+		--pop-bg: var(--tn-pop);
+		&.lay-float #tabbar {
+			background: var(--tn-pop);
+			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
+		}
+		.tn-cmdk,
+		.tn-thm,
+		.pk-sheet,
+		.tn-hd {
+			background: var(--tn-pop);
+			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
+		}
+	}
+}
+@media (prefers-contrast: more) {
+	html.tn-themed {
+		&.lay-float #tabbar {
+			background: var(--tn-pop);
+			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
+			outline: 1px solid var(--t2);
+		}
+		.tn-cmdk,
+		.tn-thm,
+		.pk-sheet,
+		.tn-hd {
+			background: var(--tn-pop);
+			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
+			outline: 1px solid var(--t2);
+		}
+	}
+}
+
 /* ---------- retint: a short cross-fade of the chrome when the theme or
    appearance changes (the class is only set when motion is allowed) */
 html.tn-retint body,
@@ -112,16 +176,13 @@ html.tn-retint .cmdk {
 		font-weight: inherit;
 		color: var(--accent-ink);
 	}
-	/* a theme made for the other appearance: listed after, dimmed, still pickable */
-	&.other {
-		.tn-sw,
-		.ck-label {
-			opacity: 0.5;
-		}
-		&[aria-selected='true'] .tn-sw,
-		&[aria-selected='true'] .ck-label {
-			opacity: 0.8;
-		}
+	/* Other-appearance themes remain readable and selectable. Their
+	   ordering, swatch and tooltip distinguish them, not disabled ink. */
+	&.other .ck-label {
+		color: var(--t2);
+	}
+	&.other[aria-selected='true'] .ck-label {
+		color: var(--t1);
 	}
 }
 .tn-thm-cur {

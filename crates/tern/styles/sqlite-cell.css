@@ -427,7 +427,7 @@
 		}
 		&:focus .b.cur {
 			color: light-dark(#fff, #000);
-			background: var(--accent);
+			background: light-dark(var(--accent-fill), var(--accent));
 			box-shadow: none;
 			&.lo {
 				color: var(--t1);

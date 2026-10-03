@@ -20,6 +20,5 @@ html.side-float .g-foot{padding:10px 6px 0 8px}
 .g-body{padding:10px 0}
 .g-line{display:flex;white-space:pre;font:12px/20px var(--mono);color:var(--t2)}
 .g-line .gut{width:52px;flex:none;text-align:right;padding-right:14px;color:var(--t4);font-size:11px}
-.g-line.add{background:rgba(47,174,116,.07)}
-.g-line.add .gut{box-shadow:inset 2px 0 0 rgba(47,174,116,.6)}
-[data-theme=dark] .g-line.add{background:rgba(62,207,142,.07)}
+.g-line.add{background:rgb(from var(--ok) r g b/7%)}
+.g-line.add .gut{box-shadow:inset 2px 0 0 rgb(from var(--ok) r g b/60%)}

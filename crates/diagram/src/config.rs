@@ -139,7 +139,7 @@ struct Tokens {
 const fn tokens(theme: Theme) -> Tokens {
 	match theme {
 		Theme::Light => Tokens { t3: "#8a8c94", card: "#ffffff" },
-		Theme::Dark => Tokens { t3: "#7c7c84", card: "#161619" },
+		Theme::Dark => Tokens { t3: "#8a8a92", card: "#161619" },
 	}
 }
 

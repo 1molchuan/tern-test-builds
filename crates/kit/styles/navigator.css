@@ -175,10 +175,10 @@ html.nv-rail {
 	padding: 0 4px;
 	border-radius: 999px;
 	display: none;
-	font: 600 9.5px/15px var(--mono);
+	font: 600 10px/15px var(--mono);
 	text-align: center;
 	color: #fff;
-	background: var(--accent);
+	background: var(--accent-fill);
 	box-shadow: 0 0 0 2px var(--page);
 	opacity: 0;
 	pointer-events: none;
@@ -190,7 +190,7 @@ html.nv-rail {
 	display: block;
 }
 .nv-tg .n {
-	background: var(--ink-pen);
+	background: var(--ink-pen-fill);
 	&.dot {
 		min-width: 0;
 		width: 8px;
@@ -208,7 +208,7 @@ html.nv-rail {
 	}
 }
 .nv-rfoot .n.warm {
-	background: var(--ink-pen);
+	background: var(--ink-pen-fill);
 }
 .nv.rail .nv-tg .n,
 .nv.rail .nv-kind .n,

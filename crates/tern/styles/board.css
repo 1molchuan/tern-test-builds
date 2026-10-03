@@ -533,7 +533,7 @@
 	.bd-sheet.done .bd-sh-top &,
 	.bd-sub.done & {
 		color: #fff;
-		background: var(--accent);
+		background: var(--accent-fill);
 		box-shadow: none;
 	}
 }

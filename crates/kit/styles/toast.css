@@ -38,7 +38,6 @@
 	}
 	/* toast_click: the whole toast is the target */
 	&.click {
-		cursor: pointer;
 		&:hover {
 			box-shadow:
 				0 0 0 1px var(--l3),
@@ -60,7 +59,6 @@
 		font: inherit;
 		font-size: 12.5px;
 		font-weight: 600;
-		cursor: pointer;
 		&:hover {
 			background: var(--l2);
 		}

@@ -134,7 +134,7 @@
 	place-items: center;
 	font: 600 10.5px/1 var(--sans);
 	color: #fff;
-	background: var(--accent);
+	background: var(--accent-fill);
 	box-shadow: 0 0 0 2px var(--panel);
 	&.tn-me {
 		box-shadow:
@@ -148,7 +148,7 @@
 		margin-left: -3px;
 	}
 	&.c1 {
-		background: var(--accent);
+		background: var(--accent-fill);
 	}
 	&.c2 {
 		background: var(--warn);
@@ -231,14 +231,15 @@ html.lay-rail .tn-peers {
 	flex-direction: column;
 	border-radius: 14px;
 	overflow: hidden;
-	background: light-dark(var(--pop-bg), rgba(20, 20, 22, 0.9));
-	-webkit-backdrop-filter: blur(28px) saturate(185%);
-	backdrop-filter: blur(28px) saturate(185%);
+	background: var(--pop-bg);
+	/* Only the small, source-anchored host card refracts. */
+	-webkit-backdrop-filter: blur(28px) saturate(160%) analytic-lens(10px, 1px 1px 1px);
+	backdrop-filter: blur(28px) saturate(160%) analytic-lens(10px, 1px 1px 1px);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 24px 60px -16px light-dark(rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0.75)),
 		inset 0 1px 0 var(--glass-hi);
-	animation: tnHpIn 0.24s var(--out);
+	animation: tnHpIn 0.28s spring(280ms, 0);
 	transform-origin: 0 0;
 	zoom: var(--tn-zoom, 1);
 }
@@ -246,6 +247,27 @@ html.lay-rail .tn-peers {
 	from {
 		opacity: 0;
 		transform: scale(0.97) translateY(-4px);
+	}
+}
+/* The lens is optional material, never a prerequisite for reading. */
+@media (prefers-reduced-motion: reduce) {
+	.tn-hp {
+		animation: none;
+	}
+}
+@media (prefers-reduced-transparency: reduce) {
+	html.tn-themed .tn-hp {
+		background: var(--tn-pop);
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+	}
+}
+@media (prefers-contrast: more) {
+	html.tn-themed .tn-hp {
+		background: var(--tn-pop);
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		outline: 1px solid var(--t2);
 	}
 }
 .tn-hp-head {
@@ -494,7 +516,7 @@ html.lay-rail .tn-peers {
 	box-sizing: border-box;
 	border-radius: 16px;
 	overflow: hidden;
-	background: light-dark(var(--pop-bg), rgba(20, 20, 22, 0.92));
+	background: var(--pop-bg);
 	-webkit-backdrop-filter: blur(28px) saturate(185%);
 	backdrop-filter: blur(28px) saturate(185%);
 	box-shadow:

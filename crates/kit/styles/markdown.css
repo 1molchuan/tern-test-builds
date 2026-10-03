@@ -128,7 +128,6 @@
 .md {
 	.cb {
 		&.toggle {
-			cursor: pointer;
 			transition:
 				box-shadow 0.15s var(--ease),
 				background 0.15s var(--ease);
@@ -137,7 +136,7 @@
 			}
 		}
 		&.on.toggle:hover {
-			background: var(--accent);
+			background: var(--accent-fill);
 			box-shadow: inset 0 0 0 20px rgba(255, 255, 255, 0.12);
 		}
 		&.toggle:focus-visible {

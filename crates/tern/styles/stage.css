@@ -160,7 +160,7 @@ html.tn-status .tn-head .tn-git {
 	}
 }
 .tn-body.link .tv {
-	cursor: pointer;
+	cursor: default;
 }
 
 /* unfocused panes recede to 80% (the profile's unfocused-split-opacity) */

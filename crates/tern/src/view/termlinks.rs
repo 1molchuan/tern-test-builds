@@ -3,8 +3,8 @@
 //! forms [`crate::pathlink`] reads.
 //!
 //! While the link modifier is held over a pane's cells, the path under the
-//! pointer is underlined in the accent color and the pointer turns to a
-//! hand, once the path is known to exist; the underline follows modifier
+//! pointer is underlined in the accent color with the native arrow once
+//! the path is known to exist; the underline follows modifier
 //! presses and releases without the pointer moving (the document's key
 //! listeners report them), and goes when the pointer leaves the pane.
 //! ⌘-click opens a file in a file block at the line and column (⌘⌥: in a
@@ -363,8 +363,8 @@ fn update(app: &mut Tern) {
 	show(app, shown);
 }
 
-/// Puts the underline (and the hand pointer) where `shown` says, or takes
-/// it away.
+/// Marks an in-app file target with its underline and native arrow, or
+/// takes the mark away. URLs retain the grid's own link pointer.
 fn show(app: &mut Tern, shown: Option<Shown>) {
 	let ui = &mut app.ui;
 	if let Some(old) = app.links.shown
@@ -387,7 +387,10 @@ fn show(app: &mut Tern, shown: Option<Shown>) {
 				let [x, y, w] = s.segs[k];
 				ui.set_style(
 					seg,
-					InlineStyle::new().with(P::Left, x).with(P::Top, y).with(P::Width, w),
+					InlineStyle::new()
+						.with(P::Left, x)
+						.with(P::Top, y)
+						.with(P::Width, w),
 				);
 			} else {
 				ui.set_style(seg, "display:none");

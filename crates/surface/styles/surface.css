@@ -25,7 +25,7 @@
 	--sf-warn: var(--warn);
 	--sf-bad: var(--bad);
 	--sf-info: light-dark(#0e89a8, #35c7e6);
-	--sf-muted: light-dark(#8a8c94, #757575);
+	--sf-muted: light-dark(#64666e, #939393);
 	--sf-neutral: light-dark(#181a2c, #fff);
 	--sf-user: var(--ink-pen);
 	--sf-c-muted: var(--t3);
@@ -98,9 +98,6 @@
 /* a col/row with nothing to show (view.rs): no box, so no gap around it */
 .sf-void {
 	display: none !important;
-}
-.sf-act {
-	cursor: pointer;
 }
 /* a `max.h` bound (view.rs `common`) clamps the node: what runs past it is cut, never
    drawn over its siblings (kinds that scroll their bound, `.sf-ansi.scroll`, win) */
@@ -227,6 +224,8 @@
 .sf-t-link,
 .sf-link {
 	color: var(--sf-c-link);
+}
+.sf-link {
 	cursor: pointer;
 }
 .sf-link:hover {
@@ -482,7 +481,6 @@ mark.sf-mark {
 	min-width: 0;
 }
 .sf-card.collapsible > .sf-card-head {
-	cursor: pointer;
 	border-radius: var(--r-card);
 }
 .sf-card.collapsible > .sf-card-head:hover {
@@ -665,7 +663,6 @@ mark.sf-mark {
 	color: var(--t2);
 }
 .sf-section.collapsible > .sf-section-head {
-	cursor: pointer;
 	border-radius: 6px;
 	margin: 0 -4px;
 	padding: 0 4px;

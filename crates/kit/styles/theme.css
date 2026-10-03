@@ -11,7 +11,7 @@
 	--l4: light-dark(rgba(24, 26, 44, 0.22), rgba(255, 255, 255, 0.24));
 	--t1: light-dark(#1b1c20, #ededed);
 	--t2: light-dark(#55575f, #a1a1a1);
-	--t3: light-dark(#8a8c94, #7c7c84);
+	--t3: light-dark(#6a6c74, #8a8a92);
 	--t4: light-dark(#b3b5bb, #55555c);
 	--ink: light-dark(#1b1c20, #ededed);
 	--ink2: light-dark(rgba(27, 28, 32, 0.66), rgba(237, 237, 237, 0.7));
@@ -20,13 +20,23 @@
 	--a1: #44cfff;
 	--a2: #3b6cff;
 	--grad: linear-gradient(135deg, var(--a1), var(--a2));
+	--grad-ink: #05070b;
 	--accent: light-dark(#3d6fff, #5a8cff);
 	--accent-ink: light-dark(#2448c4, #9dbcff);
+	/* accent painted under white text or glyphs (pips, checks, filled
+	   badges): ≥ 4.5:1 against #fff in both themes, so it darkens in dark
+	   where `--accent` brightens for rings and tints */
+	--accent-fill: light-dark(#2f63f0, #2a5fe0);
 	--live: #a86af4;
 	--ok: light-dark(#2fae74, #3ecf8e);
 	--warn: light-dark(#d98a0b, #f5a524);
 	--bad: light-dark(#e5484d, #ff6166);
 	--ink-pen: light-dark(#e8552d, #ff7040);
+	/* Filled controls carrying white ink use a separate, contrast-safe tone. */
+	--ok-fill: light-dark(#167a4d, #137348);
+	--bad-fill: light-dark(#bf3038, #b52c35);
+	--live-fill: light-dark(#7540bd, #6d37b5);
+	--ink-pen-fill: light-dark(#b43f1e, #a9391b);
 	--r-chip: 6px;
 	--r-ctl: 8px;
 	--r-card: 12px;
@@ -57,7 +67,7 @@
 	--well: light-dark(rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.035));
 	--well-line: light-dark(rgba(27, 28, 48, 0.065), rgba(255, 255, 255, 0.075));
 	--chip-bg: light-dark(rgba(27, 28, 48, 0.055), rgba(255, 255, 255, 0.07));
-	--pop-bg: light-dark(rgba(255, 255, 255, 0.82), rgba(24, 24, 27, 0.98));
+	--pop-bg: light-dark(rgba(255, 255, 255, 0.82), rgba(35, 35, 39, 0.98));
 	--glass-hi: light-dark(#fff, rgba(255, 255, 255, 0.05));
 	--rail: light-dark(rgb(96, 120, 178), rgb(110, 150, 255));
 	--cv-base: light-dark(#f7f7f5, #0f0f12);
@@ -149,7 +159,6 @@ body {
 	-webkit-font-smoothing: antialiased;
 	letter-spacing: -0.003em;
 	cursor: default;
-	transition: background 0.4s var(--ease);
 }
 button,
 input {
@@ -161,7 +170,6 @@ button {
 	background: none;
 	border: 0;
 	padding: 0;
-	cursor: pointer;
 	text-align: inherit;
 }
 svg {

@@ -274,7 +274,6 @@ html.tn-status {
 		height: 12px;
 	}
 	&.on {
-		cursor: pointer;
 		&:hover {
 			color: var(--t1);
 		}

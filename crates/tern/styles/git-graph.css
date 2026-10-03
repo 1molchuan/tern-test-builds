@@ -413,7 +413,7 @@
 	top: 4px;
 	width: 16px;
 	height: 16px;
-	font-size: 6.5px;
+	font-size: 10px;
 	z-index: 1;
 	box-shadow: 0 0 0 2px var(--lc);
 	&.head {
@@ -449,7 +449,6 @@
 	font: 500 11px/1 var(--sans);
 	white-space: nowrap;
 	color: var(--t1);
-	cursor: pointer;
 	background: rgb(from var(--lc) r g b/10%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--lc) r g b/26%);
 	transition:
@@ -495,12 +494,12 @@
 	}
 	&.head {
 		color: #fff;
-		background: var(--accent);
+		background: var(--accent-fill);
 		box-shadow:
 			inset 0 1px 0 rgba(255, 255, 255, 0.2),
 			0 1px 3px rgb(from var(--accent) r g b/35%);
 		&:hover {
-			background: var(--accent);
+			background: var(--accent-fill);
 			box-shadow:
 				inset 0 1px 0 rgba(255, 255, 255, 0.2),
 				0 2px 8px rgb(from var(--accent) r g b/45%);
@@ -510,7 +509,7 @@
 			stroke-width: 2.4;
 		}
 		.rb {
-			color: rgba(255, 255, 255, 0.8);
+			color: #fff;
 			box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.35);
 		}
 	}
@@ -550,7 +549,7 @@
 	}
 	&.hd {
 		color: #fff;
-		background: var(--accent);
+		background: var(--accent-fill);
 		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
 		> .ico {
 			color: #fff;
@@ -788,7 +787,7 @@
 	flex: none;
 	display: inline-grid;
 	place-items: center;
-	font: 600 8.5px/1 var(--sans);
+	font: 600 10px/1 var(--sans);
 	letter-spacing: 0.02em;
 	color: #fff;
 	box-shadow: 0 0 0 1.5px var(--card);
@@ -799,7 +798,7 @@
 	&.sm {
 		width: 16px;
 		height: 16px;
-		font-size: 7px;
+		font-size: 10px;
 	}
 	&.lg {
 		width: 28px;

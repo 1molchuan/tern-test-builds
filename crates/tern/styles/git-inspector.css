@@ -255,7 +255,6 @@
 		font-weight: 550;
 		letter-spacing: -0.016em;
 		color: var(--t1);
-		text-wrap: pretty;
 		overflow-wrap: anywhere;
 		user-select: text;
 	}
@@ -907,7 +906,7 @@
 			transform 0.2s var(--out);
 	}
 	&.on {
-		background: var(--accent);
+		background: var(--accent-fill);
 		box-shadow: none;
 		.ico {
 			opacity: 1;
@@ -992,7 +991,7 @@
 		flex: none;
 		display: grid;
 		place-items: center;
-		font: 600 9.5px/1 var(--mono);
+		font: 600 10px/1 var(--mono);
 		color: var(--t3);
 		background: var(--l1);
 		&.modified {
@@ -1019,7 +1018,7 @@
 		}
 		&.conflicted {
 			color: #fff;
-			background: var(--bad);
+			background: var(--bad-fill);
 		}
 		&.same {
 			background: none;
