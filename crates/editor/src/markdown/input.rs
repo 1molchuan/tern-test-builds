@@ -910,6 +910,14 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let Some(chord) = app.markdown_chord(&press) else {
 		return;
 	};
+	if run_chord(app, id, chord) {
+		ev.prevent();
+	}
+}
+
+/// Runs a named Markdown action, returning whether the current selection
+/// accepts it.
+pub fn run_chord<A: EditorHost>(app: &mut A, id: u64, chord: Chord) -> bool {
 	let did = with(app, id, |ed, ui, doc| {
 		Some(match chord {
 			Chord::Bold => ed.format(ui, doc, Marks::STRONG),
@@ -944,8 +952,10 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	})
 	.flatten();
 	if let Some(did) = did {
-		ev.prevent();
 		report(app, id, did);
+		true
+	} else {
+		false
 	}
 }
 

@@ -52,6 +52,7 @@ mod view;
 
 use std::{cell::RefCell, fmt::Write as _, ops::Range, rc::Rc, sync::Arc};
 
+pub use input::run_chord;
 pub(crate) use input::{menu_command, menu_diagram};
 use rustc_hash::FxHashMap;
 use stencil_kit::markdown::Picture;

@@ -687,7 +687,16 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 				Ui::handle_input(app, |app| &mut app.ui, InputEvent::Command(command));
 			}
 		},
-		Action::Code(_) | Action::Markdown(_) => {},
+		Action::Code(chord) => {
+			if let Some(id) = super::file::focused(app) {
+				stencil_editor::code::run_chord(app, id, 0, chord);
+			}
+		},
+		Action::Markdown(chord) => {
+			if let Some(id) = super::file::focused(app) {
+				stencil_editor::markdown::run_chord(app, id, chord);
+			}
+		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 		Action::Git(key) => git::run(app, key),
 		#[cfg(not(target_arch = "wasm32"))]
